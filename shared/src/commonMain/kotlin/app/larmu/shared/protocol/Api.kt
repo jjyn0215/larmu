@@ -4,6 +4,7 @@ import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.MemberStatus
+import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.ResponseVisibility
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
@@ -387,7 +388,11 @@ data class PlanOccurrenceDto(
     val optedIn: Boolean? = null,
 )
 
-/** G11 (S1-b): GET /plan?from&to&displayZoneId&formatLocale&hourCycle (≤31 days, own personal + joined group alarms). */
+/**
+ * G11 (S1-b): GET /plan?from&to&displayZoneId&formatLocale&hourCycle (≤31 days, own personal + joined group alarms).
+ * S1-c: the items are capped; when the cap is reached [to] is moved back to where the list is still complete, so a shorter
+ * [to] than requested means "continue with from = [to]".
+ */
 @Serializable
 data class SchedulePlanResponse(
     val displayZoneId: String,
@@ -420,6 +425,58 @@ data class TodayResponse(
     val items: List<PlanOccurrenceDto>,
     @Serializable(UtcInstantSerializer::class) val generatedAt: Instant,
 )
+
+/**
+ * S1-c (PRD 개정 7 FR-030): GET /ring-plan?from&to&displayZoneId&formatLocale&hourCycle — what a web tab may ring as a
+ * secondary alarm. Only alarms the caller takes part in (own personal + opted-in group alarms), plannedAt in [from, to)
+ * nearest first. The web drops the plan unless [userId] is the signed-in account, corrects its clock with [serverNow] and
+ * resumes the SSE stream after [cursor] (the caller's eventSeq at [generatedAt]). [truncated]: the item cap was reached and
+ * [to] was moved back to where the list is still complete, so the web refetches before [to].
+ */
+@Serializable
+data class RingPlanResponse(
+    val userId: String,
+    @Serializable(UtcInstantSerializer::class) val serverNow: Instant,
+    @Serializable(UtcInstantSerializer::class) val generatedAt: Instant,
+    @Serializable(DecimalLongSerializer::class) val cursor: Long,
+    @Serializable(UtcInstantSerializer::class) val from: Instant,
+    @Serializable(UtcInstantSerializer::class) val to: Instant,
+    val truncated: Boolean,
+    val items: List<RingPlanItem>,
+)
+
+/**
+ * One occurrence for web ringing. Deadlines come from the server ([lateRingUntil] = plannedAt+10분, [expiresAt] =
+ * plannedAt+60분) so the web holds no constants. [ownState]/[snoozeUntil]/[memberRevision] are the caller's own (SELF)
+ * state from any device; [snoozeCount]/[remoteSnoozeCount] are the server counts (총 3/원격 2). [remoteStopped] is a group
+ * command the server holds valid for the caller right now. Never another member's data or an actor.
+ */
+@Serializable
+data class RingPlanItem(
+    val occurrenceId: String,
+    val alarmId: String,
+    @Serializable(DecimalLongSerializer::class) val scheduleVersion: Long,
+    @Serializable(UtcInstantSerializer::class) val plannedAt: Instant,
+    @Serializable(UtcInstantSerializer::class) val expiresAt: Instant,
+    @Serializable(UtcInstantSerializer::class) val lateRingUntil: Instant,
+    val title: String,
+    val scope: AlarmScope,
+    val groupId: String? = null,
+    val localLabel: String,
+    val ownState: OwnKind,
+    @Serializable(UtcInstantSerializer::class) val snoozeUntil: Instant? = null,
+    val snoozeCount: Int,
+    val remoteSnoozeCount: Int,
+    @Serializable(DecimalLongSerializer::class) val memberRevision: Long,
+    val snoozeMinutes: Int,
+    val dismissScope: ActionScope,
+    val snoozeScope: ActionScope,
+    val remoteStopped: RingPlanRemoteStop? = null,
+)
+
+/** A valid group command on the caller's occurrence (W-D1): DISMISS stops it, SNOOZE rings again at [until]. */
+@Serializable
+data class RingPlanRemoteStop(val type: ActionType, @Serializable(UtcInstantSerializer::class) val until: Instant? = null)
 
 /**
  * A member's status as the viewer may see it (FR-012). D4: the server sends only the viewer's own row and the rows of

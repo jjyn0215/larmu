@@ -28,6 +28,7 @@ import app.larmu.shared.domain.FanOutPlanner
 import app.larmu.shared.domain.MemberActionGate
 import app.larmu.shared.domain.OccurrencePlanner
 import app.larmu.shared.domain.OwnActionRequest
+import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.OwnState
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.domain.PlannedOccurrence
@@ -62,12 +63,28 @@ import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
 
-/** Only registered, alarm-enabled Android sessions act on occurrences or report execution (MVP, FR-029, PRD 7.2). */
+/** Only registered, alarm-enabled Android sessions report execution/ACKs or send GROUP actions (MVP, FR-029, PRD 7.2). */
 fun requireAndroidActor(p: Principal) {
     if (p.kind == SessionKind.WEB || p.platform == Platform.WEB) forbidden("WEB_ACTION_NOT_SUPPORTED")
     if (p.platform != Platform.ANDROID) forbidden("PLATFORM_NOT_SUPPORTED")
     if (!p.alarmEnabled) forbidden("DEVICE_NOT_ALARM_ENABLED")
 }
+
+/**
+ * Who may act on an occurrence before the body is read: Android as before, and Web sessions (S1-c C2, FR-029 개정 7) whose
+ * scope is checked by [requireActionScope]. Web sessions pass CSRF/Origin in the route; `alarmEnabled` does not apply to them.
+ */
+fun requireActionActor(p: Principal) {
+    if (p.kind != SessionKind.WEB) requireAndroidActor(p)
+}
+
+/** A Web session acts on its own devices only (SELF_DEVICES); GROUP stays Android-only (W-D2/W-D3). */
+fun requireActionScope(p: Principal, scope: ActionScope) {
+    if (p.kind == SessionKind.WEB && scope != ActionScope.SELF_DEVICES) forbidden("WEB_ACTION_NOT_SUPPORTED")
+}
+
+/** Web SELF actions are online only: the client clock may be off by this much at most (no 30-day offline window). */
+val WEB_ACTION_CLOCK_WINDOW = 5.minutes
 
 class Actions(private val app: App) {
     private val clock get() = app.clock
@@ -163,11 +180,18 @@ class Actions(private val app: App) {
 
     /** POST /occurrences/{id}/actions: own state, gate, effects, receipts and outbox commit together (PRD 7.1/7.2). */
     fun Transaction.act(p: Principal, occurrenceId: UUID, req: OccurrenceActionRequest, requestId: String): ActionResponse {
-        requireAndroidActor(p)
+        requireActionActor(p)
+        requireActionScope(p, req.requestedScope)
         if (!app.limiter.tryHit("action:${p.userId}", 60, 1.minutes)) tooMany()
         Uuids.requireCanonical(req.actionId, "actionId")
         val now = clock.now()
+        val web = p.kind == SessionKind.WEB
+        if (web && (req.clientActionAt - now).absoluteValue > WEB_ACTION_CLOCK_WINDOW) policy("CLIENT_TIME_RANGE")
         val (alarm, o) = resolve(p.userId, occurrenceId, req.clientActionAt)
+        // Web SELF (C2): only an occurrence open now by the server clock — never ahead of time (it would silence the phone
+        // in advance), never after expiry.
+        if (web && now < o.plannedAt) policy("NOT_STARTED")
+        if (web && now >= o.expiresAt) policy("OCCURRENCE_CLOSED")
         materialize(alarm, o)
         val membership = alarm.groupId?.let { activeMembership(it, p.userId) }
         val participation = loadParticipation(alarm.id, p.userId)
@@ -183,6 +207,11 @@ class Actions(private val app: App) {
         val epochs = groupTargets.associate { UUID.fromString(it.first.userId) to it.second.epoch } + (p.userId to membership?.epoch)
         val locked = epochs.keys.sorted().associateWith { lockMember(occurrenceId, it, epochs[it]) }
         val (own, gate) = locked.getValue(p.userId)
+        // Tabs of one browser share an actionId per (occurrence, cycle, action), each under its own Idempotency-Key: the
+        // occurrence's last accepted action with that ID is answered again, never applied twice (web-ringing-plan 2.4, C2).
+        if (web && own.lastActionId == req.actionId && own.kind == (if (req.type == ActionType.DISMISS) OwnKind.DISMISSED else OwnKind.SNOOZED)) {
+            return ActionResponse(o.id, alarm.id.toString(), true, OwnStateDto.from(o.id, own), FanOutSummary("NONE", "SELF_SCOPE"))
+        }
         val domainReq = OwnActionRequest(req.actionId, req.type, req.requestedScope, req.baseMemberRevision, req.clientActionAt, req.snoozeUntil)
         val snoozeMinutes = participation?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
         return when (val result = ServerMemberReducer.acceptOwn(own, gate, domainReq, o, now, snoozeMinutes)) {

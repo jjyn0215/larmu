@@ -26,6 +26,8 @@ import app.larmu.server.service.Sync
 import app.larmu.server.service.SyncHub
 import app.larmu.server.service.idempotent
 import app.larmu.server.service.requestHash
+import app.larmu.server.service.requireActionActor
+import app.larmu.server.service.requireActionScope
 import app.larmu.server.service.requireAndroidActor
 import app.larmu.server.service.audit
 import app.larmu.server.db.Users
@@ -388,6 +390,14 @@ private fun Route.alarmRoutes(api: Api) {
         val from = call.instantParam("from"); val until = call.instantParam("to")
         call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { schedulePlan(p, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) } })
     }
+    get("/ring-plan") {
+        // One snapshot for cursor and states, so SSE resumed after `cursor` replays every change the plan does not show yet.
+        val p = call.principal(api); val q = call.request.queryParameters
+        val from = call.instantParam("from"); val until = call.instantParam("to")
+        call.respondJson(app.db.tx(readOnly = true, isolation = java.sql.Connection.TRANSACTION_REPEATABLE_READ) {
+            with(api.alarms) { ringPlan(p, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) }
+        })
+    }
     get("/today") {
         val p = call.principal(api); val q = call.request.queryParameters
         call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { today(p, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) } })
@@ -401,10 +411,12 @@ private fun Route.alarmRoutes(api: Api) {
         call.idempotentWrite(api, p, body) { HttpStatusCode.OK to encode(with(api.alarms) { revokeConsent(p, a, req.type, call.requestId) }) }
     }
     post("/occurrences/{id}/actions") {
-        // Platform authorization first: a Web session gets 403 WEB_ACTION_NOT_SUPPORTED whatever else is wrong (FR-029).
-        val p = call.principal(api, csrf = false)
-        requireAndroidActor(p)
+        // Platform authorization first (FR-029 개정 7): Android as before; a Web session needs CSRF/Origin and may only send
+        // SELF_DEVICES — GROUP is 403 WEB_ACTION_NOT_SUPPORTED before receipts or state are touched (S1-c C2).
+        val p = call.principal(api)
+        requireActionActor(p)
         val body = call.receiveBody(); val req = decodeStrict<OccurrenceActionRequest>(body); val occurrence = id()
+        requireActionScope(p, req.requestedScope)
         call.idempotentWrite(api, p, body) { HttpStatusCode.OK to encode(with(api.actions) { act(p, occurrence, req, call.requestId) }) }
     }
     get("/history/me") {

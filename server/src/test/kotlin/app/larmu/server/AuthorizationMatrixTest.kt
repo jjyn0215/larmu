@@ -44,6 +44,7 @@ class AuthorizationMatrixTest {
             env.clock.current = FIRST_PLANNED + 30.seconds
             val occ = occurrenceId(ga)
             val action = { """{"actionId":"${UUID.randomUUID()}","type":"DISMISS","requestedScope":"SELF_DEVICES","baseMemberRevision":"0","clientActionAt":"${env.clock.now()}"}""" }
+            val groupAction = { """{"actionId":"${UUID.randomUUID()}","type":"DISMISS","requestedScope":"CONSENTED_GROUP","baseMemberRevision":"0","clientActionAt":"${env.clock.now()}"}""" }
             val participation = """{"optedIn":true,"snoozeMinutes":5,"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,"baseRevision":"0"}"""
             val alarmPatch = """{"title":"X","schedule":$DAILY_0700,"baseRevision":"1"}"""
             val groupAlarmCreate = """{"scope":"GROUP","groupId":"$g","title":"X","schedule":$DAILY_0700}"""
@@ -56,7 +57,7 @@ class AuthorizationMatrixTest {
                 Post to "/groups", Post to "/alarms", Post to "/occurrences/$occ/actions", Post to "/sync/acks", Post to "/invites/accept",
                 Patch to "/account/preferences", Post to "/account/deletion", Put to "/alarms/$ga/participation", Post to "/sessions/revoke",
                 Get to "/alarms/$ga/devices", Get to "/groups/$g/invites", Get to "/account/export/${UUID.randomUUID()}/status",
-                Get to "/groups/$g/succession-preview", Get to "/plan", Post to "/devices/${owner.deviceId}/resync")
+                Get to "/groups/$g/succession-preview", Get to "/plan", Get to "/ring-plan", Post to "/devices/${owner.deviceId}/resync")
             for ((m, path) in sessionRoutes) { cases += Case("anon", m, path, "{}", Unauthorized); cases += Case("revoked", m, path, "{}", Unauthorized) }
             // Outsider: existence hidden (404) for group/alarm/device resources of others.
             listOf(Get to "/groups/$g", Patch to "/groups/$g", Post to "/groups/$g/invites", Get to "/alarms/$ga", Patch to "/alarms/$ga", Delete to "/alarms/$ga?baseRevision=1",
@@ -103,6 +104,7 @@ class AuthorizationMatrixTest {
                 Case("member", Delete, "/groups/$g/members/me?archive=true", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Delete, "/groups/$g/members/me?successorUserId=${admin.userId}", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Get, "/plan", null, OK),
+                Case("member", Get, "/ring-plan", null, OK),
                 Case("member", Post, "/devices/${owner.deviceId}/resync", "{}", NotFound),
                 Case("member", Post, "/devices/${member.deviceId}/resync", "{}", NoContent),
             )
@@ -123,10 +125,13 @@ class AuthorizationMatrixTest {
                 Case("owner", Get, "/groups/$g/succession-preview", null, OK),
                 Case("owner", Patch, "/groups/$g/members/${owner.userId}", """{"role":"MEMBER"}""", UnprocessableEntity, "CANNOT_CHANGE_OWN_ROLE"),
             )
-            // Web session: management with CSRF works, real-time control and execution ACK never (FR-029).
+            // Web session: management with CSRF works, SELF control of its own occurrence too (S1-c), GROUP control and
+            // execution ACK never (FR-029 개정 7). Member already dismissed `occ` from the phone, so SELF is an idempotent 200.
             cases += listOf(
                 Case("web", Get, "/groups/$g", null, OK),
-                Case("web", Post, "/occurrences/$occ/actions", action(), Forbidden, "WEB_ACTION_NOT_SUPPORTED"),
+                Case("web", Post, "/occurrences/$occ/actions", action(), OK),
+                Case("web", Post, "/occurrences/$occ/actions", groupAction(), Forbidden, "WEB_ACTION_NOT_SUPPORTED"),
+                Case("web", Get, "/ring-plan", null, OK),
                 Case("web", Post, "/sync/acks", acks, Forbidden, "WEB_ACTION_NOT_SUPPORTED"),
                 Case("web", Patch, "/devices/${web.deviceId}", """{"alarmEnabled":true}""", UnprocessableEntity, "WEB_CANNOT_RECEIVE_ALARMS"),
                 Case("web", Put, "/devices/${web.deviceId}/alarm-bindings/$ga", """{"enabled":true,"baseRevision":"0"}""", UnprocessableEntity, "WEB_CANNOT_RECEIVE_ALARMS"),

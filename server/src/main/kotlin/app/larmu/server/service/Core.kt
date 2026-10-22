@@ -62,6 +62,15 @@ object Limits {
     const val PAGE_DEFAULT = 50
     const val PAGE_MAX = 100
     const val PLAN_MAX_DAYS = 31
+    /**
+     * G11 `/plan` item cap (S1-c). The S1-b worst case (600 daily alarms × 31 days) was 18,600 items / 5.6 MiB; 2,000 keeps a
+     * response near 1 MiB even with 80-character titles, still covers 31 days for up to 64 daily alarms and 3 days at the worst
+     * density (docs/s1-verification.md 12절).
+     */
+    const val PLAN_MAX_ITEMS = 2_000
+    /** S1-c `/ring-plan`: default window now-60분 … now+48시간, at most 7 days, 200 nearest items (web-ringing-plan C1). */
+    const val RING_PLAN_MAX_DAYS = 7
+    const val RING_PLAN_MAX_ITEMS = 200
 }
 
 /** Server wall clock truncated to milliseconds so values round-trip through TIMESTAMPTZ and the wire unchanged. */

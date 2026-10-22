@@ -65,12 +65,14 @@ class ActionFanOutTest {
         }
     }
 
-    @Test fun webAndNonAndroidSessionsCannotAct() = TestEnv().use { env ->
+    @Test fun webGroupAndNonAndroidSessionsCannotAct() = TestEnv().use { env ->
         env.http {
             val f = family()
             val web = web("bob")
-            web.act(f.alarm, "DISMISS", at = env.clock.now()).expect(HttpStatusCode.Forbidden, "WEB_ACTION_NOT_SUPPORTED")
-            web.call(HttpMethod.Post, "/occurrences/${occurrenceId(f.alarm)}/actions", "{not json", csrf = null).expect(HttpStatusCode.Forbidden, "WEB_ACTION_NOT_SUPPORTED")
+            // S1-c: a Web session may act SELF only (S1cTest); GROUP stays Android-only, and CSRF comes first.
+            web.act(f.alarm, "DISMISS", "CONSENTED_GROUP", at = env.clock.now()).expect(HttpStatusCode.Forbidden, "WEB_ACTION_NOT_SUPPORTED")
+            web.call(HttpMethod.Post, "/occurrences/${occurrenceId(f.alarm)}/actions", "{not json", csrf = null).expect(HttpStatusCode.Forbidden, "CSRF_REQUIRED")
+            assertEquals(0L, env.db.blockingTx { sqlQuery("SELECT count(*) FROM member_states") { it.getLong(1) }.single() })
             web.post("/sync/acks", """{"acks":[]}""", idem = null).expect(HttpStatusCode.Forbidden, "WEB_ACTION_NOT_SUPPORTED")
             val ios = login("bob", installation = "ios-bob-1", platform = "IOS")
             ios.act(f.alarm, "DISMISS", at = env.clock.now()).expect(HttpStatusCode.Forbidden, "PLATFORM_NOT_SUPPORTED")

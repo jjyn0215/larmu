@@ -57,3 +57,27 @@ fun Transaction.viewerAlarms(userId: UUID, deletedAfter: Instant? = null): List<
 fun viewerOccurrences(alarms: List<ViewerAlarm>, from: Instant, until: Instant): List<ViewerOccurrence> =
     alarms.flatMap { a -> OccurrencePlanner.plan(a.alarm.timeline, from, until).map { ViewerOccurrence(a, it) } }
         .sortedWith(compareBy({ it.occurrence.plannedAt }, { it.occurrence.alarmId }))
+
+/** [items] is everything planned before [until]; [truncated] means [until] was moved back from the requested end. */
+class Capped<T>(val items: List<T>, val truncated: Boolean, val until: Instant)
+
+/**
+ * Caps [items] (ordered by [plannedAt]) at [max] without splitting one instant, so the kept list stays complete for the
+ * narrowed window and `from = until` continues it. An instant that alone holds more than [max] items is kept whole (the
+ * window always moves forward).
+ */
+fun <T> capByInstant(items: List<T>, max: Int, until: Instant, plannedAt: (T) -> Instant): Capped<T> {
+    if (items.size <= max) return Capped(items, false, until)
+    fun at(i: Int) = plannedAt(items[i])
+    var end = max
+    while (end > 0 && at(end - 1) == at(max)) end--
+    if (end == 0) {
+        end = max
+        while (end < items.size && at(end) == at(0)) end++
+        if (end == items.size) return Capped(items, false, until)
+    }
+    return Capped(items.subList(0, end), true, at(end))
+}
+
+fun capOccurrences(occurrences: List<ViewerOccurrence>, max: Int, until: Instant): Capped<ViewerOccurrence> =
+    capByInstant(occurrences, max, until) { it.occurrence.plannedAt }

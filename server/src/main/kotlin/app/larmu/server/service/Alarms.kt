@@ -5,6 +5,7 @@ import app.larmu.server.db.Alarms as AlarmsTable
 import app.larmu.server.db.Bindings
 import app.larmu.server.db.Devices
 import app.larmu.server.db.Effects
+import app.larmu.server.db.Gates
 import app.larmu.server.db.Groups as GroupsTable
 import app.larmu.server.db.Imports
 import app.larmu.server.db.MemberStates
@@ -38,6 +39,7 @@ import app.larmu.shared.domain.OwnState
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.domain.PlannedOccurrence
 import app.larmu.shared.domain.ResponseVisibility
+import app.larmu.shared.domain.RingingContract
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.Uuids
 import app.larmu.shared.domain.Zones
@@ -70,6 +72,9 @@ import app.larmu.shared.protocol.PlanOccurrenceDto
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.RemoteEffectRevoked
 import app.larmu.shared.protocol.RevokeType
+import app.larmu.shared.protocol.RingPlanItem
+import app.larmu.shared.protocol.RingPlanRemoteStop
+import app.larmu.shared.protocol.RingPlanResponse
 import app.larmu.shared.protocol.SchedulePlanResponse
 import app.larmu.shared.protocol.TodayResponse
 import kotlinx.datetime.Instant
@@ -443,17 +448,76 @@ class Alarms(private val app: App) {
     /**
      * G11 GET /plan: every occurrence of the alarms the caller can read (own personal + current groups, opted in or not) in
      * [from, until) (default now → 7 days, at most [Limits.PLAN_MAX_DAYS]), each with the caller's own [PlanOccurrenceDto.optedIn].
-     * Computed by the shared planner through [viewerOccurrences], the same function S1-c's ring-plan uses.
+     * Computed by the shared planner through [viewerOccurrences], the same function S1-c's ring-plan uses. At most
+     * [Limits.PLAN_MAX_ITEMS] items: past the cap `to` is moved back to where the list is complete ([capOccurrences]).
      */
     fun Transaction.schedulePlan(p: Principal, from: Instant?, until: Instant?, prefs: ViewPrefs): SchedulePlanResponse {
         val now = clock.now()
         val start = from ?: now
         val end = until ?: (start + 7.days)
         if (end < start || end - start > Limits.PLAN_MAX_DAYS.days) badRequest("PLAN_WINDOW_TOO_LARGE")
-        val items = viewerOccurrences(viewerAlarms(p.userId), start, end).map { v ->
+        val capped = capOccurrences(viewerOccurrences(viewerAlarms(p.userId), start, end), Limits.PLAN_MAX_ITEMS, end)
+        val items = capped.items.map { v ->
             occurrenceDto(v.occurrence, prefs, v.source.alarm.definition.title, v.source.alarm.scope).copy(optedIn = v.source.optedIn)
         }
-        return SchedulePlanResponse(prefs.zoneId, prefs.formatLocale, prefs.hourCycle, start, end, items, now)
+        return SchedulePlanResponse(prefs.zoneId, prefs.formatLocale, prefs.hourCycle, start, capped.until, items, now)
+    }
+
+    /**
+     * S1-c GET /ring-plan (C1, FR-030): occurrences of the alarms the caller takes part in — own personal alarms and group
+     * alarms opted in during the current membership — in [from, until) (default now-60분 … now+48시간, at most
+     * [Limits.RING_PLAN_MAX_DAYS]), nearest first, capped at [Limits.RING_PLAN_MAX_ITEMS]. An alarm deleted after an
+     * occurrence started keeps that occurrence until it expires (PRD 6.4). Same planning as G11 (`viewerAlarms` +
+     * `viewerOccurrences`); each item carries the caller's own state and [remoteStops], nothing about other members.
+     */
+    fun Transaction.ringPlan(p: Principal, from: Instant?, until: Instant?, prefs: ViewPrefs): RingPlanResponse {
+        val now = clock.now()
+        val start = from ?: (now - OCCURRENCE_WINDOW)
+        val end = until ?: (now + 48.hours)
+        if (end < start || end - start > Limits.RING_PLAN_MAX_DAYS.days) badRequest("PLAN_WINDOW_TOO_LARGE")
+        val cursor = Users.selectAll().where { Users.id eq p.userId }.single()[Users.eventSeq]
+        val alarms = viewerAlarms(p.userId, deletedAfter = start).filter { it.optedIn }
+        val capped = capOccurrences(viewerOccurrences(alarms, start, end), Limits.RING_PLAN_MAX_ITEMS, end)
+        val ids = capped.items.map { UUID.fromString(it.occurrence.id) }
+        val parts = if (alarms.isEmpty()) emptyMap() else Participations.selectAll().where {
+            (Participations.userId eq p.userId) and (Participations.alarmId inList alarms.map { it.alarm.id })
+        }.associate { it[Participations.alarmId] to it.toParticipation() }
+        val own = if (ids.isEmpty()) emptyMap() else MemberStates.selectAll().where { (MemberStates.userId eq p.userId) and (MemberStates.occurrenceId inList ids) }
+            .associateBy { it[MemberStates.occurrenceId] }
+        val gates = if (ids.isEmpty()) emptyMap() else Gates.selectAll().where { (Gates.userId eq p.userId) and (Gates.occurrenceId inList ids) }
+            .associateBy { it[Gates.occurrenceId] }
+        val stops = remoteStops(p.userId, ids, parts, now)
+        val items = capped.items.map { v ->
+            val o = v.occurrence; val a = v.source.alarm; val id = UUID.fromString(o.id)
+            val part = parts[a.id] ?: ownerParticipation(a.id, p.userId)
+            val state = own[id]?.toOwnState(0) ?: OwnState()
+            RingPlanItem(o.id, o.alarmId, o.scheduleVersion, o.plannedAt, o.expiresAt, o.plannedAt + RingingContract.LATE_RING_WINDOW, a.definition.title,
+                a.scope, a.groupId?.toString(), Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), state.kind, state.snoozeUntil,
+                gates[id]?.get(Gates.snoozeCount) ?: 0, gates[id]?.get(Gates.remoteSnoozeCount) ?: 0, state.revision, part.snoozeMinutes,
+                part.dismissScope, part.snoozeScope, stops[id])
+        }
+        return RingPlanResponse(p.userId.toString(), now, now, cursor, start, capped.until, capped.truncated, items)
+    }
+
+    /**
+     * W-D1 `remoteStopped`: group commands to [userId] that the server holds valid right now — not revoked (PENDING/APPLIED),
+     * inside their TTL (the same rule as the snapshot's [validEffects], PRD 6.4/7.3 제어 TTL), sent under the caller's current
+     * consent epoch of that action and current membership period. Dismiss wins; among snoozes the latest `until`. The web
+     * keeps what it already applied (its own ledger); a command first seen after its TTL is stale, as on Android.
+     */
+    private fun Transaction.remoteStops(userId: UUID, occurrences: List<UUID>, parts: Map<UUID, Participation>, now: Instant): Map<UUID, RingPlanRemoteStop> {
+        if (occurrences.isEmpty()) return emptyMap()
+        return Effects.selectAll().where {
+            (Effects.targetUserId eq userId) and (Effects.occurrenceId inList occurrences) and (Effects.status inList listOf("PENDING", "APPLIED")) and
+                (Effects.expiresAt greater now)
+        }.filter { row ->
+            val part = parts[row[Effects.alarmId]] ?: return@filter false
+            val type = ActionType.valueOf(row[Effects.type])
+            part.optedIn && part.allows(type) && part.consentEpoch(type) == row[Effects.targetConsentEpoch] && part.membershipEpoch == row[Effects.membershipEpoch]
+        }.groupBy { it[Effects.occurrenceId] }.mapValues { (_, rows) ->
+            if (rows.any { it[Effects.type] == ActionType.DISMISS.name }) RingPlanRemoteStop(ActionType.DISMISS)
+            else RingPlanRemoteStop(ActionType.SNOOZE, rows.mapNotNull { it[Effects.snoozeUntil] }.maxOrNull())
+        }
     }
 
     /** Alarms the user takes part in right now: own personal alarms and opted-in group alarms of the current period. */

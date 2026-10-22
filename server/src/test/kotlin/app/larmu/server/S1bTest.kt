@@ -448,12 +448,21 @@ class S1bTest {
                 res = ann.get("/plan?$window").expect(OK)
                 timings += (System.nanoTime() - started) / 1_000_000
             }
+            // S1-c cap: whole instants up to 2,000 items (3 × 600), `to` moved back; continuing from `to` gives all 18,600.
             val plan = res!!.decode<SchedulePlanResponse>()
-            assertEquals(18_600, plan.items.size)
-            assertEquals(600, plan.items.map { it.alarmId }.distinct().size)
+            assertEquals(1_800, plan.items.size)
+            assertEquals(Instant.parse("2026-10-22T22:00:00Z"), plan.to)
             val bytes = res!!.body.encodeToByteArray().size
-            println("plan worst case: items=${plan.items.size} bytes=$bytes ms=$timings")
+            println("plan worst case (first capped page): items=${plan.items.size} bytes=$bytes ms=$timings")
             assertTrue(timings.min() < 30_000, "sanity bound only: $timings")
+            val all = plan.items.toMutableList()
+            var page = plan
+            while (page.to != Instant.parse("2026-11-19T21:50:00Z")) {
+                page = ann.get("/plan?from=${page.to}&to=2026-11-19T21:50:00Z").expect(OK).decode<SchedulePlanResponse>()
+                all += page.items
+            }
+            assertEquals(18_600, all.size)
+            assertEquals(600, all.map { it.alarmId }.distinct().size)
         }
     }
 }

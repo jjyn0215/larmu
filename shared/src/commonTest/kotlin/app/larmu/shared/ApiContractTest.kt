@@ -17,7 +17,14 @@ import app.larmu.shared.protocol.ExecutionReport
 import app.larmu.shared.protocol.ExecutionStatus
 import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.RingPlanItem
+import app.larmu.shared.protocol.RingPlanRemoteStop
+import app.larmu.shared.protocol.RingPlanResponse
 import app.larmu.shared.protocol.SyncPage
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.OwnKind
 import kotlinx.datetime.Instant
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -93,5 +100,22 @@ class ApiContractTest {
         assertFailsWith<SerializationException> { ProtocolJson.strict.decodeFromString(DeletionRequest.serializer(), """{"confirm":true,"successors":[{"groupId":"g","userId":"u","role":"OWNER"}]}""") }
         assertEquals(3, ProtocolJson.strict.decodeFromString(GroupCreate.serializer(), """{"name":"F","color":3}""").color)
         assertFailsWith<SerializationException> { ProtocolJson.strict.decodeFromString(GroupCreate.serializer(), """{"name":"F","ownerId":"x"}""") }
+    }
+
+    /** S1-c C6: the ring-plan DTOs are new (no existing DTO changed); 64-bit values are decimal strings, absent options stay off the wire. */
+    @Test fun ringPlanContractIsDecimalAndTolerant() {
+        val at = Instant.parse("2026-10-19T22:00:00Z")
+        val item = RingPlanItem("o", "a", 2, at, Instant.parse("2026-10-19T23:00:00Z"), Instant.parse("2026-10-19T22:10:00Z"), "t", AlarmScope.PERSONAL,
+            null, "label", OwnKind.SNOOZED, Instant.parse("2026-10-19T22:05:30Z"), 1, 0, 9_007_199_254_740_993, 5, ActionScope.SELF_DEVICES, ActionScope.SELF_DEVICES)
+        val plan = RingPlanResponse("u", at, at, 9_007_199_254_740_993, at, at, false, listOf(item))
+        val text = ProtocolJson.strict.encodeToString(RingPlanResponse.serializer(), plan)
+        assertTrue("\"cursor\":\"9007199254740993\"" in text && "\"memberRevision\":\"9007199254740993\"" in text && "\"scheduleVersion\":\"2\"" in text, text)
+        assertTrue("groupId" !in text && "remoteStopped" !in text, text)
+        assertEquals(plan, ProtocolJson.tolerant.decodeFromString(RingPlanResponse.serializer(), text.replace("\"truncated\"", "\"later\":1,\"truncated\"")))
+        val stopped = item.copy(scope = AlarmScope.GROUP, groupId = "g", remoteStopped = RingPlanRemoteStop(ActionType.SNOOZE, Instant.parse("2026-10-19T22:06:00Z")))
+        val json = ProtocolJson.strict.encodeToString(RingPlanItem.serializer(), stopped)
+        assertTrue("\"remoteStopped\":{\"type\":\"SNOOZE\",\"until\":\"2026-10-19T22:06:00Z\"}" in json, json)
+        assertEquals(stopped, ProtocolJson.strict.decodeFromString(RingPlanItem.serializer(), json))
+        assertEquals(RingPlanRemoteStop(ActionType.DISMISS), ProtocolJson.tolerant.decodeFromString(RingPlanRemoteStop.serializer(), """{"type":"DISMISS"}"""))
     }
 }
