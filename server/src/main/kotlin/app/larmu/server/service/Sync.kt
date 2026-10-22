@@ -11,7 +11,6 @@ import app.larmu.server.db.sqlQuery
 import app.larmu.server.http.gone
 import app.larmu.shared.domain.AlarmAggregateReducer
 import app.larmu.shared.domain.AlarmRecord as SharedAlarmRecord
-import app.larmu.shared.protocol.AlarmDefinitionDto
 import app.larmu.shared.protocol.AlarmDelete
 import app.larmu.shared.protocol.BindingDto
 import app.larmu.shared.protocol.ParticipationDto
@@ -79,7 +78,7 @@ class Sync(private val app: App) {
             val shared = SharedAlarmRecord(a.id.toString(), a.definition, a.versions, a.revision, a.deletedAt)
             val kept = AlarmAggregateReducer.prune(shared, now - OCCURRENCE_WINDOW).versions
             SnapshotAlarm(
-                definition = AlarmDefinitionDto.from(a.definition),
+                definition = a.definitionDto,
                 versions = kept.map { ScheduleDto.from(it) },
                 participation = loadParticipation(a.id, p.userId)?.let { ParticipationDto.from(it) },
                 binding = bindings[a.id]?.let { BindingDto(p.deviceId.toString(), a.id.toString(), it[Bindings.enabled], it[Bindings.revision]) },

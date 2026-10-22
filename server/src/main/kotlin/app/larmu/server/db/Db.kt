@@ -14,7 +14,6 @@ import kotlinx.datetime.toJavaLocalDate
 import kotlinx.datetime.toKotlinInstant
 import kotlinx.datetime.toKotlinLocalDate
 import org.flywaydb.core.Flyway
-import org.jetbrains.exposed.exceptions.ExposedSQLException
 import org.jetbrains.exposed.sql.Column
 import org.jetbrains.exposed.sql.ColumnType
 import org.jetbrains.exposed.sql.Database
@@ -104,7 +103,8 @@ class Db(val dataSource: HikariDataSource, val database: Database, poolSize: Int
         while (true) {
             try {
                 return transaction(isolation, readOnly, database) { block() }
-            } catch (e: ExposedSQLException) {
+            } catch (e: java.sql.SQLException) {
+                // Exposed statements throw ExposedSQLException, raw sqlQuery/sqlUpdate the driver's own SQLException: both retry.
                 val state = e.sqlState
                 if ((state == "40001" || state == "40P01") && ++attempt < 3) continue
                 throw e

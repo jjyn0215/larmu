@@ -12,6 +12,7 @@ import app.larmu.server.db.RevocationJournalTable
 import app.larmu.server.db.Users
 import app.larmu.server.db.sqlQuery
 import app.larmu.server.db.sqlUpdate
+import app.larmu.server.http.badRequest
 import app.larmu.server.http.conflict
 import app.larmu.server.http.gone
 import app.larmu.server.http.notFound
@@ -23,17 +24,17 @@ import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.protocol.AccountData
 import app.larmu.shared.protocol.AccountExport
-import app.larmu.shared.protocol.AlarmDefinitionDto
-import app.larmu.shared.protocol.GroupRole
 import app.larmu.shared.protocol.JobAccepted
 import app.larmu.shared.protocol.JobStatus
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.SuccessorChoice
+import app.larmu.shared.domain.Uuids
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
-import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
@@ -61,6 +62,9 @@ data class JournalEntry(val seq: Long, val kind: String, val userId: String, val
 /** Upper bound for keeping a deleted account's queued SESSION_REVOKED pushes before the purge (review M-6). */
 val DELETION_PUSH_GRACE = kotlin.time.Duration.parse("10m")
 
+/** G6: a ready export can be downloaded for 15 minutes (design/final 계정 내보내기); a download still needs the 10-minute re-auth (D8). */
+val EXPORT_DOWNLOAD_WINDOW = 15.minutes
+
 class Rights(private val app: App, private val groups: Groups) {
     private val clock get() = app.clock
     private val log = LoggerFactory.getLogger(Rights::class.java)
@@ -78,8 +82,9 @@ class Rights(private val app: App, private val groups: Groups) {
         val user = Users.selectAll().where { Users.id eq userId }.single()
         val devices = liveDevices(app, userId).map { it.toDeviceDto(null) }
         val memberships = Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }.map { MembershipRow(it) }
-        val groupDtos = memberships.map { m -> with(groups) { groupDto(m.groupId, m) } }
-        val personal = loadAlarms { AlarmsTable.ownerUserId eq userId }.map { AlarmDefinitionDto.from(it.definition) }
+        // The would-be successor is another member's ID: a live hint for the Owner, never part of the user's own export (D1).
+        val groupDtos = memberships.map { m -> with(groups) { groupDto(m.groupId, m) }.copy(autoSuccessorUserId = null) }
+        val personal = loadAlarms { AlarmsTable.ownerUserId eq userId }.map { it.definitionDto }
         val parts = Participations.selectAll().where { Participations.userId eq userId }.map { ParticipationDto.from(it.toParticipation()) }
         val history = with(Alarms(app)) { history(principal, 0, 10_000).items }
         val effects = Effects.selectAll().where { Effects.targetUserId eq userId }.map { it.toEffectDto() }
@@ -96,14 +101,29 @@ class Rights(private val app: App, private val groups: Groups) {
         return JobAccepted(id.toString(), "PENDING", null, now)
     }
 
-    /** 200 with the export JSON once ready (download valid for 1 hour), 202 while pending, 410 when expired. */
-    fun Transaction.exportStatus(p: Principal, jobId: UUID): Pair<JobStatus, String?> {
+    /** Own job or 404; the status is EXPIRED once the download window has passed even before housekeeping marks it. */
+    private fun Transaction.exportJob(p: Principal, jobId: UUID): JobStatus {
         val row = ExportJobs.selectAll().where { (ExportJobs.id eq jobId) and (ExportJobs.userId eq p.userId) }.singleOrNull() ?: notFound()
-        val now = clock.now()
         val expires = row[ExportJobs.expiresAt]
-        if (row[ExportJobs.status] == "EXPIRED" || (expires != null && now >= expires)) gone("EXPORT_EXPIRED")
-        val status = JobStatus(jobId.toString(), row[ExportJobs.status], row[ExportJobs.requestedAt], row[ExportJobs.readyAt])
-        return status to row[ExportJobs.result]
+        val status = if (row[ExportJobs.status] == "READY" && expires != null && clock.now() >= expires) "EXPIRED" else row[ExportJobs.status]
+        return JobStatus(jobId.toString(), status, row[ExportJobs.requestedAt], row[ExportJobs.readyAt], expiresAt = expires)
+    }
+
+    /** GET /account/export/{jobId}/status (G6): always a JobStatus (no re-auth, no file), for the "다시 받기" timer. */
+    fun Transaction.exportJobStatus(p: Principal, jobId: UUID): JobStatus = exportJob(p, jobId)
+
+    /**
+     * GET /account/export/{jobId}: 200 with the export JSON while ready (download window [EXPORT_DOWNLOAD_WINDOW]), 202 while
+     * pending, 410 EXPORT_EXPIRED after the window, 422 EXPORT_FAILED for a failed job (G6: never "still processing").
+     */
+    fun Transaction.exportStatus(p: Principal, jobId: UUID): Pair<JobStatus, String?> {
+        val status = exportJob(p, jobId)
+        when (status.status) {
+            "EXPIRED" -> gone("EXPORT_EXPIRED")
+            "FAILED" -> policy("EXPORT_FAILED")
+        }
+        val result = if (status.status == "READY") ExportJobs.selectAll().where { ExportJobs.id eq jobId }.single()[ExportJobs.result] else null
+        return status to result
     }
 
     fun Transaction.completeExports(limit: Int = 5): Int {
@@ -114,7 +134,7 @@ class Rights(private val app: App, private val groups: Groups) {
             val active = Users.selectAll().where { Users.id eq userId }.single()[Users.deletionStatus] == "ACTIVE"
             if (!active) { ExportJobs.update({ ExportJobs.id eq job[ExportJobs.id] }) { it[status] = "FAILED" }; continue }
             val json = ProtocolJson.strict.encodeToString(AccountExport.serializer(), buildExport(userId))
-            ExportJobs.update({ ExportJobs.id eq job[ExportJobs.id] }) { it[status] = "READY"; it[readyAt] = now; it[expiresAt] = now + 1.hours; it[result] = json }
+            ExportJobs.update({ ExportJobs.id eq job[ExportJobs.id] }) { it[status] = "READY"; it[readyAt] = now; it[expiresAt] = now + EXPORT_DOWNLOAD_WINDOW; it[result] = json }
         }
         // Expired downloads are dropped, not kept (짧은 다운로드 수명).
         ExportJobs.update({ (ExportJobs.status eq "READY") and (ExportJobs.expiresAt less now) }) { it[status] = "EXPIRED"; it[result] = null }
@@ -124,20 +144,23 @@ class Rights(private val app: App, private val groups: Groups) {
     // ------------------------------------------------------------------ 삭제 (FR-016/019, PRD 5.3 탈퇴)
 
     /**
-     * Immediate part (same transaction): sessions/devices/routing revoked, memberships ended (ownership passes to a member who
-     * consented, otherwise the group is archived and its future occurrences cancelled), personal alarms tombstoned, journal entry.
-     * The rest (hard delete + Firebase account) runs as a tracked job; the status token works after the session is gone.
+     * Immediate part (same transaction): sessions/devices/routing revoked, memberships ended (an owned group goes to the chosen
+     * successor while still valid, else by the D1 automatic rule, else it is archived and its future occurrences cancelled),
+     * personal alarms tombstoned, journal entry. The rest (hard delete + Firebase account) runs as a tracked job; the status
+     * token works after the session is gone.
      */
-    fun Transaction.requestDeletion(p: Principal, accounts: Accounts, requestId: String): JobAccepted {
+    fun Transaction.requestDeletion(p: Principal, accounts: Accounts, successors: List<SuccessorChoice>, requestId: String): JobAccepted {
+        fun id(text: String) = runCatching { UUID.fromString(Uuids.requireCanonical(text)) }.getOrNull() ?: badRequest("INVALID_SUCCESSOR")
+        val chosen = successors.associate { id(it.groupId) to id(it.userId) }
+        if (chosen.size != successors.size) badRequest("INVALID_SUCCESSOR")
         val now = clock.now()
         val user = Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
         if (user[Users.deletionStatus] != "ACTIVE") conflict("DELETION_IN_PROGRESS")
         for (device in Devices.selectAll().where { (Devices.userId eq p.userId) and Devices.revokedAt.isNull() }.map { it[Devices.id] }) {
             with(accounts) { revokeDevice(p.userId, device, now, removeDevice = true, notifyDevice = device != p.deviceId) }
         }
-        for (m in Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.map { MembershipRow(it) }) {
-            if (m.role == GroupRole.OWNER) handOver(m.groupId, p.userId)
-            with(groups) { endMembership(m.groupId, p.userId, "ACCOUNT_DELETED") }
+        for (groupId in Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }) {
+            with(groups) { departAccount(groupId, p.userId, chosen[groupId]) }
         }
         for (alarm in loadAlarms { (AlarmsTable.ownerUserId eq p.userId) and AlarmsTable.deletedAt.isNull() }) {
             val deleted = (AlarmEditor.delete(alarm.definition, alarm.revision, now) as EditResult.Accepted).definition
@@ -155,15 +178,6 @@ class Rights(private val app: App, private val groups: Groups) {
         }
         audit(app, requestId, "DELETION_REQUEST", p.userId, null, null, "OK")
         return JobAccepted(id.toString(), "PENDING", token, now)
-    }
-
-    /** Ownership goes to an active member who consented (Admins first, then earliest joined); else the group is archived. */
-    private fun Transaction.handOver(groupId: UUID, owner: UUID) {
-        val successor = activeMembers(groupId).filter { it.userId != owner && it.successorConsent }
-            .sortedWith(compareBy({ it.role != GroupRole.ADMIN }, { it.row[Memberships.joinedAt] })).firstOrNull()
-        if (successor == null) { with(groups) { archive(groupId) }; return }
-        Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq owner) }) { it[role] = GroupRole.MEMBER.name }
-        Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq successor.userId) }) { it[role] = GroupRole.OWNER.name }
     }
 
     fun Transaction.deletionStatus(jobId: UUID, token: String?): JobStatus {
@@ -269,9 +283,8 @@ class Rights(private val app: App, private val groups: Groups) {
                 "ACCOUNT_DELETED" -> if (userRow[Users.deletionStatus] == "ACTIVE") {
                     sqlUpdate("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", now, user)
                     sqlUpdate("UPDATE devices SET revoked_at = ?, alarm_enabled = false, push_token_cipher = NULL, push_token_hash = NULL, session_epoch = session_epoch + 1 WHERE user_id = ? AND revoked_at IS NULL", now, user)
-                    for (m in Memberships.selectAll().where { (Memberships.userId eq user) and Memberships.removedAt.isNull() }.map { MembershipRow(it) }) {
-                        if (m.role == GroupRole.OWNER) handOver(m.groupId, user)
-                        with(groups) { endMembership(m.groupId, user, "ACCOUNT_DELETED", journaled = false) }
+                    for (groupId in Memberships.selectAll().where { (Memberships.userId eq user) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }) {
+                        with(groups) { departAccount(groupId, user, chosen = null, journaled = false) }
                     }
                     Users.update({ Users.id eq user }) {
                         it[deletionStatus] = "PENDING"; it[deletionRequestedAt] = now; it[accountEpoch] = maxOf(userRow[Users.accountEpoch], epoch)

@@ -33,6 +33,8 @@ import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.ReauthResponse
 import app.larmu.shared.protocol.RevokeScope
 import app.larmu.shared.protocol.SessionGrant
+import app.larmu.shared.protocol.ApplyState
+import app.larmu.shared.protocol.SyncFetchReason
 import app.larmu.shared.protocol.WebSessionResponse
 import kotlinx.datetime.Instant
 import kotlinx.serialization.builtins.ListSerializer
@@ -229,6 +231,7 @@ class Accounts(private val app: App) {
         if (!INSTALLATION.matches(req.installationId)) badRequest("INVALID_INSTALLATION_ID")
         if (req.planAlgorithmVersion != OccurrenceId.PLAN_ALGORITHM_VERSION) policy("PLAN_ALGORITHM_UNSUPPORTED")
         if (req.schemaVersion < 1) policy("SCHEMA_UNSUPPORTED")
+        req.displayName?.let { validDeviceName(it) }
         val caps = capabilitiesJson(req.capabilities)
         val now = clock.now()
         return app.db.tx {
@@ -259,6 +262,7 @@ class Accounts(private val app: App) {
             }
             if (req.pushToken != null) assignPushToken(deviceId, req.pushToken, req.pushEnvironment)
             val (_, token) = newSession(userId, deviceId, SessionKind.NATIVE, epoch, user[Users.accountEpoch], now)
+            notifyUserDevices(userId)
             audit(app, requestId, "DEVICE_LOGIN", userId, "device", deviceId.toString(), if (existing == null) "CREATED" else "REUSED")
             val device = Devices.selectAll().where { Devices.id eq deviceId }.single().toDeviceDto(deviceId)
             DeviceLoginResponse(device, SessionGrant(userId.toString(), deviceId.toString(), token, epoch, now + SessionPolicy.NATIVE_TTL))
@@ -284,6 +288,7 @@ class Accounts(private val app: App) {
                 it[alarmEnabled] = false; it[capabilities] = "[]"; it[sessionEpoch] = 1; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
             }
             val (sessionId, token) = newSession(userId, deviceId, SessionKind.WEB, 1, user[Users.accountEpoch], now)
+            notifyUserDevices(userId)
             audit(app, requestId, "WEB_LOGIN", userId, null, null, "OK")
             WebSessionResponse(userId.toString(), deviceId.toString(), csrfToken(sessionId), 1, now + SessionPolicy.WEB_TTL) to token
         }
@@ -358,6 +363,7 @@ class Accounts(private val app: App) {
         if (notifyDevice && device[Devices.platform] == Platform.ANDROID.name) emitSessionRevoked(app, userId, deviceId, oldEpoch)
         else assignPushToken(deviceId, null, null)
         notifyUser(userId) // open SSE streams re-check their session now (review M-5)
+        notifyUserDevices(userId)
         journal(app, if (removeDevice) "DEVICE_REVOKED" else "SESSION_REVOKED", userId, deviceId.toString(), null, oldEpoch + 1)
     }
 
@@ -376,9 +382,18 @@ class Accounts(private val app: App) {
         audit(app, requestId, "SESSION_REVOKE", p.userId, null, null, scope.name)
     }
 
+    /** GET /devices with the G1 summary: alarms the device should hold that are not applied yet (PENDING/SENT) or FAILED. */
     fun Transaction.listDevices(p: Principal): DeviceList {
         val rows = liveDevices(app, p.userId)
-        return DeviceList(rows.map { it.toDeviceDto(p.deviceId) }, rows.count { it[Devices.alarmEnabled] }, Limits.ALARM_DEVICES)
+        val alarmRows = rows.filter { it[Devices.platform] != Platform.WEB.name }
+        val states = applyStates(p.userId, with(Alarms(app)) { participatingAlarms(p.userId) }, alarmRows).entries.groupBy({ it.key.first }, { it.value.applyState })
+        return DeviceList(rows.map { r ->
+            val dto = r.toDeviceDto(p.deviceId)
+            if (r[Devices.platform] == Platform.WEB.name) dto else {
+                val mine = states[r[Devices.id]].orEmpty()
+                dto.copy(pendingAlarms = mine.count { it == ApplyState.PENDING || it == ApplyState.SENT }, failedAlarms = mine.count { it == ApplyState.FAILED })
+            }
+        }, rows.count { it[Devices.alarmEnabled] }, Limits.ALARM_DEVICES)
     }
 
     fun Transaction.updateDevice(p: Principal, deviceId: UUID, req: DeviceUpdate, requestId: String): DeviceDto {
@@ -391,6 +406,11 @@ class Accounts(private val app: App) {
             if (countAlarmDevices(p.userId, deviceId) >= Limits.ALARM_DEVICES) policy("DEVICE_LIMIT_EXCEEDED")
         }
         if (req.planAlgorithmVersion != null && req.planAlgorithmVersion != OccurrenceId.PLAN_ALGORITHM_VERSION) policy("PLAN_ALGORITHM_UNSUPPORTED")
+        req.displayName?.let { validDeviceName(it) }
+        if (req.alarmEnabled == false && device[Devices.alarmEnabled] && deviceId != p.deviceId) {
+            // G4: tell the device being switched off before it leaves the push set (emit only pushes alarm-enabled devices).
+            emitFetchHint(app, p.userId, SyncFetchReason.DEVICE_DISABLED, deviceId, device[Devices.sessionEpoch], push = PushRoute.ONLY_DEVICE, onlyDevice = deviceId)
+        }
         Devices.update({ Devices.id eq deviceId }) {
             req.alarmEnabled?.let { v -> it[alarmEnabled] = v }
             req.capabilities?.let { v -> it[capabilities] = capabilitiesJson(v) }
@@ -407,7 +427,14 @@ class Accounts(private val app: App) {
             if (device[Devices.platform] == Platform.WEB.name) policy("WEB_HAS_NO_PUSH")
             assignPushToken(deviceId, req.pushToken, req.pushEnvironment)
         }
+        notifyUserDevices(p.userId)
         return Devices.selectAll().where { Devices.id eq deviceId }.single().toDeviceDto(p.deviceId)
+    }
+
+    /** G3 (S1-b): validated now so clients learn the contract early; stored once the devices.display_name column exists. */
+    private fun validDeviceName(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.codePointCount(0, trimmed.length) !in 1..40 || trimmed.any { it.isISOControl() }) badRequest("INVALID_DEVICE_NAME")
     }
 
     private fun validName(name: String): String {

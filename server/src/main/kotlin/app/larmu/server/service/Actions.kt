@@ -289,6 +289,7 @@ class Actions(private val app: App) {
         val now = clock.now()
         var ignored = 0
         var acked = 0
+        var definitionAcked = false
         for (ack in batch.acks) {
             val eventId = runCatching { UUID.fromString(Uuids.requireCanonical(ack.eventId)) }.getOrNull()
             val event = eventId?.let { id -> SyncEvents.selectAll().where { (SyncEvents.eventId eq id) and (SyncEvents.userId eq p.userId) }.singleOrNull() }
@@ -304,6 +305,8 @@ class Actions(private val app: App) {
                     it[status] = ack.status.name; it[appliedRevision] = ack.appliedRevision; it[reason] = ack.reason?.take(64); it[receivedAt] = now
                 }
             }
+            // A definition ACK changes this device's apply state (G1): devices screens are told to refetch (G10).
+            if (event[SyncEvents.type] in setOf("ALARM_UPSERT", "ALARM_DELETE")) definitionAcked = true
             val effectId = event[SyncEvents.effectId]
             if (effectId != null && ack.status != AckStatus.RECEIVED) {
                 // Per-device application record; ACK is never a new USER action and never re-fans out (PRD 6.4 반향·확인).
@@ -322,6 +325,7 @@ class Actions(private val app: App) {
         for (report in batch.executions) {
             if (recordExecution(p, report, now)) executions++ else ignored++
         }
+        if (definitionAcked) notifyUserDevices(p.userId)
         return AckBatchResult(acked, executions, ignored)
     }
 

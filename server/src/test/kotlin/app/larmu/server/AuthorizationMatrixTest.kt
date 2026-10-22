@@ -54,14 +54,16 @@ class AuthorizationMatrixTest {
             val sessionRoutes = listOf(Get to "/devices", Get to "/groups", Get to "/groups/$g", Get to "/alarms/$ga", Get to "/alarms", Get to "/today",
                 Get to "/sync", Get to "/sync/snapshot", Get to "/events", Get to "/history/me", Get to "/account/data", Get to "/account/profile",
                 Post to "/groups", Post to "/alarms", Post to "/occurrences/$occ/actions", Post to "/sync/acks", Post to "/invites/accept",
-                Patch to "/account/preferences", Post to "/account/deletion", Put to "/alarms/$ga/participation", Post to "/sessions/revoke")
+                Patch to "/account/preferences", Post to "/account/deletion", Put to "/alarms/$ga/participation", Post to "/sessions/revoke",
+                Get to "/alarms/$ga/devices", Get to "/groups/$g/invites", Get to "/account/export/${UUID.randomUUID()}/status")
             for ((m, path) in sessionRoutes) { cases += Case("anon", m, path, "{}", Unauthorized); cases += Case("revoked", m, path, "{}", Unauthorized) }
             // Outsider: existence hidden (404) for group/alarm/device resources of others.
             listOf(Get to "/groups/$g", Patch to "/groups/$g", Post to "/groups/$g/invites", Get to "/alarms/$ga", Patch to "/alarms/$ga", Delete to "/alarms/$ga?baseRevision=1",
                 Put to "/alarms/$ga/participation", Post to "/alarms/$ga/consents/revoke", Get to "/alarms/$ga/plan", Get to "/groups/$g/occurrences",
                 Put to "/groups/$g/members/me/sharing", Delete to "/groups/$g/members/me", Patch to "/groups/$g/members/${member.userId}", Patch to "/groups/$g/members/me",
                 Get to "/alarms/$pa", Patch to "/devices/${owner.deviceId}", Delete to "/devices/${owner.deviceId}", Put to "/devices/${owner.deviceId}/alarm-bindings/$ga",
-                Post to "/occurrences/$occ/actions", Delete to "/invites/$inviteId",
+                Post to "/occurrences/$occ/actions", Delete to "/invites/$inviteId", Get to "/alarms/$ga/devices", Get to "/groups/$g/invites",
+                Delete to "/groups/$g/members/me?archive=true",
             ).forEach { (m, path) ->
                 val body = when {
                     path.endsWith("/participation") -> participation
@@ -93,6 +95,11 @@ class AuthorizationMatrixTest {
                 Case("member", Put, "/devices/${owner.deviceId}/alarm-bindings/$ga", """{"enabled":true,"baseRevision":"0"}""", NotFound),
                 Case("member", Post, "/occurrences/$occ/actions", action(), OK),
                 Case("member", Post, "/sync/acks", acks, OK),
+                Case("member", Get, "/alarms/$ga/devices", null, OK),
+                Case("member", Get, "/alarms/$pa/devices", null, NotFound),
+                Case("member", Get, "/groups/$g/invites", null, Forbidden, "ROLE_REQUIRED"),
+                Case("member", Delete, "/groups/$g/members/me?archive=true", null, Forbidden, "OWNER_REQUIRED"),
+                Case("member", Delete, "/groups/$g/members/me?successorUserId=${admin.userId}", null, Forbidden, "OWNER_REQUIRED"),
             )
             // Admin: manages the group and its alarms but never roles/ownership.
             cases += listOf(
@@ -101,6 +108,7 @@ class AuthorizationMatrixTest {
                 Case("admin", Patch, "/groups/$g/members/${owner.userId}", """{"role":"MEMBER"}""", Forbidden, "OWNER_REQUIRED"),
                 Case("admin", Patch, "/alarms/$ga", alarmPatch, OK),
                 Case("admin", Get, "/alarms/$pa", null, NotFound),
+                Case("admin", Get, "/groups/$g/invites", null, OK),
             )
             // Owner.
             cases += listOf(
@@ -116,6 +124,7 @@ class AuthorizationMatrixTest {
                 Case("web", Patch, "/devices/${web.deviceId}", """{"alarmEnabled":true}""", UnprocessableEntity, "WEB_CANNOT_RECEIVE_ALARMS"),
                 Case("web", Put, "/devices/${web.deviceId}/alarm-bindings/$ga", """{"enabled":true,"baseRevision":"0"}""", UnprocessableEntity, "WEB_CANNOT_RECEIVE_ALARMS"),
                 Case("web", Put, "/groups/$g/members/me/sharing", """{"shareResponse":true,"baseShareRevision":"0"}""", OK),
+                Case("web", Get, "/alarms/$ga/devices", null, OK),
             )
 
             val actors = mapOf("revoked" to revoked, "outsider" to outsider, "member" to member, "admin" to admin, "owner" to owner, "web" to web)

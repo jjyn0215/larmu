@@ -11,7 +11,6 @@ import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.MemberActionGate
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.domain.RingingContract
-import app.larmu.shared.protocol.AlarmDefinitionDto
 import app.larmu.shared.protocol.AlarmDelete
 import app.larmu.shared.protocol.AlarmUpsert
 import app.larmu.shared.protocol.Channel
@@ -27,6 +26,7 @@ import app.larmu.shared.protocol.Priority
 import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.SessionRevoked
+import app.larmu.shared.protocol.SyncFetchHint
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
@@ -235,7 +235,7 @@ fun Transaction.validEffects(alarmId: UUID, userId: UUID, now: Instant): List<Ef
     }.map { it.toEffectDto() }
 
 fun Transaction.alarmUpsertFor(alarm: AlarmRecord, userId: UUID, now: Instant): AlarmUpsert = AlarmUpsert(
-    definition = AlarmDefinitionDto.from(alarm.definition),
+    definition = alarm.definitionDto,
     participation = loadParticipation(alarm.id, userId)?.let { ParticipationDto.from(it) },
     ownStates = openOwnStates(alarm.id, userId, now),
     effects = validEffects(alarm.id, userId, now),
@@ -264,18 +264,24 @@ val OCCURRENCE_WINDOW = RingingContract.OCCURRENCE_EXPIRY
 
 // ------------------------------------------------------------------ SSE wake-ups
 
-/** Commit-time wake-ups from LISTEN (64 user shards, 64 group shards); payloads never carry IDs (PRD 6.2). */
+/**
+ * Commit-time wake-ups from LISTEN (64 user shards, 64 group shards, 64 user-device hint shards); payloads never carry IDs
+ * (PRD 6.2). A shard can be shared by other users/groups, so a hint may be spurious — it only ever asks for a refetch.
+ */
 class SyncHub {
     private fun shards() = Array(64) { MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     private val users = shards()
     private val groups = shards()
+    private val userHints = shards()
     val connections = AtomicInteger()
 
     fun userShard(i: Int): SharedFlow<Unit> = users[i and 63]
     fun groupShard(i: Int): SharedFlow<Unit> = groups[i and 63]
+    fun userHintShard(i: Int): SharedFlow<Unit> = userHints[i and 63]
     fun wakeUser(i: Int) { users[i and 63].tryEmit(Unit) }
     fun wakeGroup(i: Int) { groups[i and 63].tryEmit(Unit) }
-    fun wakeAll() { users.forEach { it.tryEmit(Unit) }; groups.forEach { it.tryEmit(Unit) } }
+    fun wakeUserHint(i: Int) { userHints[i and 63].tryEmit(Unit) }
+    fun wakeAll() { users.forEach { it.tryEmit(Unit) }; groups.forEach { it.tryEmit(Unit) }; userHints.forEach { it.tryEmit(Unit) } }
 
     companion object {
         fun groupShardOf(groupId: UUID) = groupId.hashCode() and 63
@@ -290,4 +296,24 @@ fun Transaction.notifyGroup(groupId: UUID) {
 /** Wakes the user's SSE streams (e.g. right after a session revocation) without a durable event (review M-5). */
 fun Transaction.notifyUser(userId: UUID) {
     sqlQuery("SELECT pg_notify('alarm_sync', (hashtext(?::text) & 63)::text)", userId.toString()) { }
+}
+
+/**
+ * G10: the user's device list, receiving flags or apply states changed. Open SSE streams send the non-durable
+ * `event: user {"kind":"DEVICES"}` so the devices screens refetch (there is no durable event for these).
+ */
+fun Transaction.notifyUserDevices(userId: UUID) {
+    sqlQuery("SELECT pg_notify('alarm_user', (hashtext(?::text) & 63)::text)", userId.toString()) { }
+}
+
+/**
+ * A durable SYNC_FETCH_HINT (G4/G10/D1): "re-read [aggregateId] over REST" for [reason]. [cursor] is the user's log position
+ * before this event. Group-scoped hints carry the membership epoch, so they follow the usual membership filtering.
+ */
+fun Transaction.emitFetchHint(app: App, userId: UUID, reason: String, aggregateId: UUID, revision: Long, groupId: UUID? = null,
+                              membershipEpoch: Long? = null, push: PushRoute = PushRoute.ALARM_DEVICES, onlyDevice: UUID? = null,
+                              excludeDevice: UUID? = null): Long? {
+    val cursor = sqlQuery("SELECT event_seq FROM users WHERE id = ?", userId) { it.getLong(1) }.singleOrNull() ?: return null
+    return emit(app, userId, EventSpec(MessageType.SYNC_FETCH_HINT, aggregateId, revision, SyncFetchHint(aggregateId.toString(), revision, cursor, reason),
+        groupId = groupId, membershipEpoch = membershipEpoch, push = push, onlyDevice = onlyDevice, excludeDevice = excludeDevice))
 }

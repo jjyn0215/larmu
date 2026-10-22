@@ -29,6 +29,7 @@ import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.AlarmDefinitionDto
 import app.larmu.shared.protocol.GroupRole
 import app.larmu.shared.protocol.ScheduleRuleDto
 import io.ktor.http.HttpStatusCode
@@ -169,6 +170,8 @@ class AlarmRecord(val row: ResultRow, val versions: List<ScheduleVersion>) {
     val current: ScheduleVersion get() = versions.first { it.version == row[Alarms.scheduleVersion] }
     val definition: AlarmDefinition get() = AlarmDefinition(id.toString(), scope, ownerUserId?.toString(), groupId?.toString(),
         row[Alarms.title], revision, current, deletedAt)
+    /** Wire form with the server time of the latest accepted write (G2 "언제"); updatedBy waits for S1-b (D5). */
+    val definitionDto: AlarmDefinitionDto get() = AlarmDefinitionDto.from(definition).copy(updatedAt = row[Alarms.updatedAt])
     val timeline: ScheduleTimeline get() = ScheduleTimeline(id.toString(), versions, deletedAt)
 }
 

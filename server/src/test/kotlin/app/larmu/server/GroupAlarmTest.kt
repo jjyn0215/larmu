@@ -74,14 +74,12 @@ class GroupAlarmTest {
             // Admin cannot change roles or the owner (FR-006).
             bob.patch("/groups/$g/members/${cat.userId}", """{"role":"ADMIN"}""").expect(HttpStatusCode.Forbidden, "OWNER_REQUIRED")
             bob.patch("/groups/$g/members/${owner.userId}", """{"role":"MEMBER"}""").expect(HttpStatusCode.Forbidden)
-            // Transfer needs the successor's consent.
-            owner.patch("/groups/$g/members/${cat.userId}", """{"role":"OWNER"}""").expect(HttpStatusCode.UnprocessableEntity, "SUCCESSOR_CONSENT_REQUIRED")
-            cat.patch("/groups/$g/members/me", """{"successorConsent":true}""").expect(HttpStatusCode.OK)
+            // D1: a direct transfer needs no prior consent; the old flag is still accepted but decides nothing.
+            cat.patch("/groups/$g/members/me", """{"successorConsent":false}""").expect(HttpStatusCode.OK)
             owner.patch("/groups/$g/members/${cat.userId}", """{"role":"OWNER"}""").expect(HttpStatusCode.OK)
             val detail = owner.get("/groups/$g").decode<GroupDetail>()
             assertEquals("OWNER", detail.members.first { it.userId == cat.userId }.role.name)
             assertEquals("ADMIN", detail.members.first { it.userId == owner.userId }.role.name)
-            cat.delete("/groups/$g/members/me").expect(HttpStatusCode.Conflict, "OWNER_TRANSFER_REQUIRED")
             // Leave → new epoch and sharing reset; rejoin → another new epoch, OFF defaults.
             bob.put("/groups/$g/members/me/sharing", """{"shareResponse":true,"baseShareRevision":"0"}""").expect(HttpStatusCode.OK)
             val alarm = owner.groupAlarm(g)

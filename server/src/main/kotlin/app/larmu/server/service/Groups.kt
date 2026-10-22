@@ -6,7 +6,10 @@ import app.larmu.server.db.Groups as GroupsTable
 import app.larmu.server.db.Invites
 import app.larmu.server.db.Memberships
 import app.larmu.server.db.Users
+import app.larmu.server.db.instant
+import app.larmu.server.db.sqlQuery
 import app.larmu.server.db.sqlUpdate
+import app.larmu.server.db.uuid
 import app.larmu.server.http.badRequest
 import app.larmu.server.http.conflict
 import app.larmu.server.http.forbidden
@@ -18,6 +21,7 @@ import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmEditor
 import app.larmu.shared.domain.ConsentPolicy
 import app.larmu.shared.domain.EditResult
+import app.larmu.shared.domain.OwnershipSuccession
 import app.larmu.shared.protocol.GroupCreate
 import app.larmu.shared.protocol.GroupDetail
 import app.larmu.shared.protocol.GroupDto
@@ -27,6 +31,8 @@ import app.larmu.shared.protocol.GroupRole
 import app.larmu.shared.protocol.GroupUpdate
 import app.larmu.shared.protocol.InviteCreate
 import app.larmu.shared.protocol.InviteCreated
+import app.larmu.shared.protocol.InviteDto
+import app.larmu.shared.protocol.InviteList
 import app.larmu.shared.protocol.InvitePreview
 import app.larmu.shared.protocol.MemberRoleUpdate
 import app.larmu.shared.protocol.MessageType
@@ -35,9 +41,12 @@ import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.SharingChanged
 import app.larmu.shared.protocol.SharingDto
 import app.larmu.shared.protocol.SharingUpdate
+import app.larmu.shared.protocol.SyncFetchReason
 import kotlinx.datetime.Instant
 import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.Transaction
 import org.jetbrains.exposed.sql.and
@@ -45,6 +54,7 @@ import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
 import java.util.UUID
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
@@ -71,8 +81,16 @@ class Groups(private val app: App) {
 
     fun Transaction.groupDto(groupId: UUID, m: MembershipRow): GroupDto {
         val g = groupRow(groupId)!!
+        val archived = g[GroupsTable.archivedAt] != null
+        // D1/G9: only the Owner learns who would inherit; other members' access times never leave the server.
+        val auto = if (m.role == GroupRole.OWNER && !archived) successorFor(groupId, m.userId) else null
         return GroupDto(groupId.toString(), g[GroupsTable.name], g[GroupsTable.revision], m.role, activeMembers(groupId).size,
-            g[GroupsTable.archivedAt] != null, m.epoch, m.shareResponse, m.shareRevision, m.successorConsent)
+            archived, m.epoch, m.shareResponse, m.shareRevision, m.successorConsent, autoSuccessorUserId = auto?.toString())
+    }
+
+    /** D2 (S1-b): orb color index, validated now and stored once groups.color exists. */
+    private fun validColor(color: Int?) {
+        if (color != null && color !in 0..5) badRequest("INVALID_COLOR")
     }
 
     private fun Transaction.activeGroupCount(userId: UUID): Long =
@@ -86,6 +104,7 @@ class Groups(private val app: App) {
 
     fun Transaction.create(p: Principal, req: GroupCreate, requestId: String): GroupDto {
         val name = validGroupName(req.name)
+        validColor(req.color)
         Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
         if (activeGroupCount(p.userId) >= Limits.GROUPS_PER_USER) policy("GROUP_LIMIT_EXCEEDED")
         val now = clock.now()
@@ -115,10 +134,12 @@ class Groups(private val app: App) {
 
     fun Transaction.update(p: Principal, groupId: UUID, req: GroupUpdate, requestId: String): GroupDto {
         val (m, group) = requireManager(p, groupId)
+        validColor(req.color)
         if (group[GroupsTable.revision] != req.baseRevision) conflict("REVISION_CONFLICT", group[GroupsTable.revision])
         GroupsTable.update({ GroupsTable.id eq groupId }) {
             it[name] = validGroupName(req.name); it[revision] = group[GroupsTable.revision] + 1; it[updatedAt] = clock.now()
         }
+        notifyGroup(groupId)
         audit(app, requestId, "GROUP_UPDATE", p.userId, "group", groupId.toString(), "OK")
         return groupDto(groupId, m)
     }
@@ -136,6 +157,7 @@ class Groups(private val app: App) {
             it[Invites.id] = id; it[Invites.groupId] = groupId; it[codeHmac] = Crypto.hmacHex(app.keys.invite, token); it[creatorId] = p.userId
             it[createdAt] = now; it[expiresAt] = expires; it[maxUses] = req.maxUses; it[usedCount] = 0
         }
+        notifyGroup(groupId)
         audit(app, requestId, "INVITE_CREATE", p.userId, "invite", id.toString(), "OK")
         return InviteCreated(id.toString(), token, expires, req.maxUses)
     }
@@ -145,7 +167,25 @@ class Groups(private val app: App) {
         val m = activeMembership(invite[Invites.groupId], p.userId) ?: notFound()
         if (m.role == GroupRole.MEMBER) forbidden("ROLE_REQUIRED")
         if (invite[Invites.revokedAt] == null) Invites.update({ Invites.id eq inviteId }) { it[revokedAt] = clock.now() }
+        notifyGroup(invite[Invites.groupId])
         audit(app, requestId, "INVITE_REVOKE", p.userId, "invite", inviteId.toString(), "OK")
+    }
+
+    /**
+     * G8: GET /groups/{id}/invites (Owner/Admin). Invites created within the longest TTL (7 days), newest first, as metadata
+     * only — the token is shown once at creation and never stored in clear.
+     */
+    fun Transaction.listInvites(p: Principal, groupId: UUID): InviteList {
+        val m = requireMember(p, groupId)
+        if (m.role == GroupRole.MEMBER) forbidden("ROLE_REQUIRED")
+        val rows = Invites.selectAll().where { (Invites.groupId eq groupId) and (Invites.createdAt greater (clock.now() - 7.days)) }
+            .orderBy(Invites.createdAt to SortOrder.DESC).limit(100).toList()
+        val creators = rows.mapNotNull { it[Invites.creatorId] }.distinct()
+        val names = if (creators.isEmpty()) emptyMap() else Users.selectAll().where { Users.id inList creators }.associate { it[Users.id] to it[Users.displayName] }
+        return InviteList(rows.map {
+            InviteDto(it[Invites.id].toString(), it[Invites.createdAt], it[Invites.expiresAt], it[Invites.maxUses], it[Invites.usedCount],
+                it[Invites.revokedAt] != null, it[Invites.creatorId]?.let { c -> names[c] })
+        })
     }
 
     /** Failed lookups are limited per user and IP; the token never appears in logs or URLs. */
@@ -209,51 +249,131 @@ class Groups(private val app: App) {
         audit(app, requestId, "INVITE_ACCEPT", p.userId, "group", groupId.toString(), "OK")
         val m = activeMembership(groupId, p.userId)!!
         loadAlarms { (Alarms.groupId eq groupId) and Alarms.deletedAt.isNull() }.forEach { emitAlarmChanged(app, it, listOf(p.userId)) }
+        notifyGroup(groupId)
         return groupDto(groupId, m)
     }
 
-    // ------------------------------------------------------------------ members
+    // ------------------------------------------------------------------ members and ownership (FR-006, D1 2026-10-22)
+    //
+    // Lock order for every membership/ownership change: the group row, then membership rows, then users rows (emit). With the
+    // group row taken first, concurrent leaves/transfers of one group run one after another and each re-reads roles under it.
 
     fun Transaction.updateRole(p: Principal, groupId: UUID, target: UUID, req: MemberRoleUpdate, requestId: String): GroupDetail {
+        val group = groupRow(groupId, forUpdate = true) ?: notFound()
         val actor = requireMember(p, groupId, forUpdate = true)
         if (actor.role != GroupRole.OWNER) forbidden("OWNER_REQUIRED")
-        val group = groupRow(groupId, forUpdate = true)!!
         if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
         val t = activeMembership(groupId, target, forUpdate = true) ?: notFound()
         if (t.userId == p.userId) policy("CANNOT_CHANGE_OWN_ROLE")
-        when (req.role) {
-            GroupRole.OWNER -> {
-                // Ownership moves only to a member who consented to receive it (PRD 3.2 FR-006 동의받은 소유권 이전).
-                if (!t.successorConsent) policy("SUCCESSOR_CONSENT_REQUIRED")
-                Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq p.userId) }) { it[role] = GroupRole.ADMIN.name }
-                Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq target) }) { it[role] = GroupRole.OWNER.name }
+        when {
+            req.role == GroupRole.OWNER -> {
+                // D1: a direct transfer moves ownership to the chosen member at once (no prior consent); the old Owner stays as Admin.
+                transferOwnership(groupId, p.userId, t, GroupRole.ADMIN, tellFrom = true, excludeDevice = p.deviceId)
                 audit(app, requestId, "OWNER_TRANSFER", p.userId, "group", groupId.toString(), "OK")
             }
-            else -> {
+            req.role != t.role -> {
                 Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq target) }) { it[role] = req.role.name }
+                val revision = bumpRevision(groupId)
+                emitFetchHint(app, target, SyncFetchReason.ROLE_CHANGED, groupId, revision, groupId, t.epoch)
+                notifyGroup(groupId)
                 audit(app, requestId, "ROLE_CHANGE", p.userId, "group", groupId.toString(), req.role.name)
             }
         }
-        GroupsTable.update({ GroupsTable.id eq groupId }) { it[revision] = group[GroupsTable.revision] + 1; it[updatedAt] = clock.now() }
         return detail(p, groupId)
     }
 
+    /** Deprecated by D1: the flag is stored for old clients but never decides succession. */
     fun Transaction.updateSelf(p: Principal, groupId: UUID, successorConsent: Boolean): GroupDto {
         requireMember(p, groupId, forUpdate = true)
         Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq p.userId) }) { it[Memberships.successorConsent] = successorConsent }
         return groupDto(groupId, activeMembership(groupId, p.userId)!!)
     }
 
-    fun Transaction.leave(p: Principal, groupId: UUID, requestId: String) {
+    /**
+     * DELETE /groups/{id}/members/me. An Owner may name [successor] (another current member whose account is not being deleted,
+     * else 422 SUCCESSOR_NOT_AVAILABLE) or [archive] the group (G7); otherwise the automatic rule picks the next Owner (D1).
+     * Only an Owner may pass either option.
+     */
+    fun Transaction.leave(p: Principal, groupId: UUID, successor: UUID?, archive: Boolean, requestId: String) {
+        val group = groupRow(groupId, forUpdate = true) ?: notFound()
         val m = requireMember(p, groupId, forUpdate = true)
-        groupRow(groupId, forUpdate = true)
-        if (m.role == GroupRole.OWNER) {
-            val others = activeMembers(groupId).filter { it.userId != p.userId }
-            if (others.isNotEmpty()) conflict("OWNER_TRANSFER_REQUIRED")
-            archive(groupId)
-        }
+        if (m.role != GroupRole.OWNER && (successor != null || archive)) forbidden("OWNER_REQUIRED")
+        if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null) handOver(groupId, p.userId, successor, archive, strictChoice = true, requestId)
         endMembership(groupId, p.userId, "LEFT")
         audit(app, requestId, "MEMBER_LEAVE", p.userId, "group", groupId.toString(), "OK")
+    }
+
+    /**
+     * Account deletion (or its re-application after a restore) for one group: an owned group goes to [chosen] while that is
+     * still a valid member, otherwise by the automatic rule, otherwise it is archived — the deletion itself never fails on it.
+     */
+    fun Transaction.departAccount(groupId: UUID, userId: UUID, chosen: UUID?, journaled: Boolean = true) {
+        val group = groupRow(groupId, forUpdate = true) ?: return
+        val m = activeMembership(groupId, userId, forUpdate = true) ?: return
+        if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null) handOver(groupId, userId, chosen, archive = false, strictChoice = false, requestId = null)
+        endMembership(groupId, userId, "ACCOUNT_DELETED", journaled)
+    }
+
+    /**
+     * D1 automatic succession when [owner] goes: shared [OwnershipSuccession] over the other current members (Admins first,
+     * join order; deletion in progress or no activity for [ServerConfig.successionInactiveAfter] skipped). Activity is the
+     * latest `last_seen_at` of any of the member's devices or browsers.
+     */
+    fun Transaction.successorFor(groupId: UUID, owner: UUID): UUID? {
+        val candidates = sqlQuery(
+            """SELECT m.user_id, m.role, m.joined_at, u.deletion_status <> 'ACTIVE' AS leaving,
+                      (SELECT max(d.last_seen_at) FROM devices d WHERE d.user_id = m.user_id) AS last_seen
+               FROM memberships m JOIN users u ON u.id = m.user_id
+               WHERE m.group_id = ? AND m.removed_at IS NULL AND m.user_id <> ?""",
+            groupId, owner,
+        ) { OwnershipSuccession.Candidate(it.uuid("user_id")!!.toString(), it.getString("role") == GroupRole.ADMIN.name, it.instant("joined_at")!!,
+            it.instant("last_seen"), it.getBoolean("leaving")) }
+        return OwnershipSuccession.pick(candidates, clock.now(), app.config.successionInactiveAfter)?.let(UUID::fromString)
+    }
+
+    /** The Owner is going: archive on request, else the chosen member, else the automatic successor, else archive. Group row held. */
+    private fun Transaction.handOver(groupId: UUID, owner: UUID, chosen: UUID?, archive: Boolean, strictChoice: Boolean, requestId: String?) {
+        if (archive) {
+            archive(groupId)
+            audit(app, requestId, "GROUP_ARCHIVE", owner, "group", groupId.toString(), "OWNER_LEFT")
+            return
+        }
+        val explicit = chosen?.let { c ->
+            activeMembership(groupId, c, forUpdate = true)?.takeIf { it.userId != owner && accountActive(it.userId) }
+        }
+        if (chosen != null && explicit == null && strictChoice) policy("SUCCESSOR_NOT_AVAILABLE")
+        val target = explicit ?: successorFor(groupId, owner)?.let { activeMembership(groupId, it, forUpdate = true) }
+        if (target == null) {
+            archive(groupId)
+            audit(app, requestId, "OWNER_SUCCESSION", owner, "group", groupId.toString(), "ARCHIVED")
+            return
+        }
+        transferOwnership(groupId, owner, target, GroupRole.MEMBER, tellFrom = false, excludeDevice = null)
+        audit(app, requestId, "OWNER_SUCCESSION", owner, "group", groupId.toString(), if (explicit != null) "CHOSEN" else "AUTO")
+    }
+
+    private fun Transaction.accountActive(userId: UUID): Boolean =
+        Users.selectAll().where { Users.id eq userId }.singleOrNull()?.get(Users.deletionStatus) == "ACTIVE"
+
+    /**
+     * One active Owner at any time (unique index): [from] is demoted to [fromRole] before [to] becomes Owner. The group revision
+     * moves and the members whose role changed get SYNC_FETCH_HINT(ROLE_CHANGED) (G10/D1); a leaving Owner is not told.
+     */
+    private fun Transaction.transferOwnership(groupId: UUID, from: UUID, to: MembershipRow, fromRole: GroupRole, tellFrom: Boolean, excludeDevice: UUID?) {
+        Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq from) }) { it[role] = fromRole.name }
+        Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq to.userId) }) { it[role] = GroupRole.OWNER.name }
+        val revision = bumpRevision(groupId)
+        emitFetchHint(app, to.userId, SyncFetchReason.ROLE_CHANGED, groupId, revision, groupId, to.epoch)
+        if (tellFrom) activeMembership(groupId, from)?.let {
+            emitFetchHint(app, from, SyncFetchReason.ROLE_CHANGED, groupId, revision, groupId, it.epoch, excludeDevice = excludeDevice)
+        }
+        notifyGroup(groupId)
+    }
+
+    private fun Transaction.bumpRevision(groupId: UUID): Long {
+        val next = groupRow(groupId)!![GroupsTable.revision] + 1
+        GroupsTable.update({ GroupsTable.id eq groupId }) { it[revision] = next; it[updatedAt] = clock.now() }
+        return next
     }
 
     /** Archives a group and tombstones its future occurrences; started ones stay closable by their members (PRD 5.3, 6.3). */

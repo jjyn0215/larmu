@@ -1,8 +1,10 @@
 package app.larmu.server
 
+import app.larmu.shared.domain.OwnershipSuccession
 import java.io.File
 import java.util.Base64
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 
 enum class AuthVerifierMode { FIREBASE, DEV_INSECURE, DISABLED }
@@ -34,6 +36,8 @@ class ServerConfig(
     val pollInterval: Duration = 20.seconds,
     val maxSseConnections: Int = 200,
     val dbPoolSize: Int = 16,
+    /** D1 "장기 미접속" for automatic ownership succession (SUCCESSION_INACTIVE_DAYS, default 30). */
+    val successionInactiveAfter: Duration = OwnershipSuccession.INACTIVE_AFTER,
 ) {
     val keys = Keys(masterKey)
     val firebaseCredentialsJson: ByteArray? = firebaseCredentialsB64?.let { Base64.getDecoder().decode(it.trim()) }
@@ -41,6 +45,7 @@ class ServerConfig(
 
     init {
         require(pollInterval in 1.seconds..30.seconds) { "poll interval must be ≤30s (PRD 6.2 10~30초)" }
+        require(successionInactiveAfter.isPositive()) { "succession inactivity must be positive" }
         if (isProduction) require(authVerifier != AuthVerifierMode.DEV_INSECURE) { "dev-insecure auth is not allowed in production" }
         if (authVerifier == AuthVerifierMode.FIREBASE || pushMode == PushMode.FCM) {
             require(!firebaseCredentialsFile.isNullOrBlank() || firebaseCredentialsJson != null) {
@@ -79,6 +84,7 @@ class ServerConfig(
                 revocationJournalDir = opt("REVOCATION_JOURNAL_DIR"),
                 workerEnabled = (opt("WORKER_ENABLED") ?: "true").toBoolean(),
                 pollInterval = (opt("WORKER_POLL_SECONDS") ?: "20").toInt().seconds,
+                successionInactiveAfter = opt("SUCCESSION_INACTIVE_DAYS")?.toInt()?.days ?: OwnershipSuccession.INACTIVE_AFTER,
             )
         }
 

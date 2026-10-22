@@ -1,7 +1,9 @@
 package app.larmu.server.http
 
+import app.larmu.shared.protocol.AlarmDto
 import app.larmu.shared.protocol.ApiError
 import app.larmu.shared.protocol.OwnStateDto
+import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolJson
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -21,20 +23,26 @@ import kotlinx.serialization.serializer
 import org.slf4j.LoggerFactory
 import java.util.UUID
 
-/** Typed API failure → `{code,messageKey,requestId,currentRevision?}` (PRD 7.2 오류). Never carries stack/secret text. */
+/**
+ * Typed API failure → `{code,messageKey,requestId,currentRevision?}` (PRD 7.2 오류). Never carries stack/secret text.
+ * A 409 may carry the caller's own latest view ([latestAlarm]/[participation], G2) so the client compares without a refetch.
+ */
 class ApiException(
     val status: HttpStatusCode,
     val code: String,
     val currentRevision: Long? = null,
     val memberState: OwnStateDto? = null,
+    val latestAlarm: AlarmDto? = null,
+    val participation: ParticipationDto? = null,
 ) : RuntimeException(code, null, false, false)
 
 fun badRequest(code: String = "BAD_REQUEST"): Nothing = throw ApiException(HttpStatusCode.BadRequest, code)
 fun unauthorized(code: String = "UNAUTHENTICATED"): Nothing = throw ApiException(HttpStatusCode.Unauthorized, code)
 fun forbidden(code: String = "FORBIDDEN"): Nothing = throw ApiException(HttpStatusCode.Forbidden, code)
 fun notFound(code: String = "NOT_FOUND"): Nothing = throw ApiException(HttpStatusCode.NotFound, code)
-fun conflict(code: String, currentRevision: Long? = null, state: OwnStateDto? = null): Nothing =
-    throw ApiException(HttpStatusCode.Conflict, code, currentRevision, state)
+fun conflict(code: String, currentRevision: Long? = null, state: OwnStateDto? = null, latestAlarm: AlarmDto? = null,
+             participation: ParticipationDto? = null): Nothing =
+    throw ApiException(HttpStatusCode.Conflict, code, currentRevision, state, latestAlarm, participation)
 fun gone(code: String): Nothing = throw ApiException(HttpStatusCode.Gone, code)
 fun policy(code: String): Nothing = throw ApiException(HttpStatusCode.UnprocessableEntity, code)
 fun tooMany(code: String = "RATE_LIMITED"): Nothing = throw ApiException(HttpStatusCode.TooManyRequests, code)
@@ -56,8 +64,10 @@ val RequestIdPlugin = createApplicationPlugin("RequestId") {
     }
 }
 
-fun errorBody(call: ApplicationCall, code: String, currentRevision: Long? = null, state: OwnStateDto? = null): String =
-    ProtocolJson.strict.encodeToString(ApiError.serializer(), ApiError(code, "error.${code.lowercase()}", call.requestId, currentRevision, state))
+fun errorBody(call: ApplicationCall, code: String, currentRevision: Long? = null, state: OwnStateDto? = null, latestAlarm: AlarmDto? = null,
+              participation: ParticipationDto? = null): String =
+    ProtocolJson.strict.encodeToString(ApiError.serializer(),
+        ApiError(code, "error.${code.lowercase()}", call.requestId, currentRevision, state, latestAlarm, participation))
 
 /** [onDenied] records security-relevant refusals (403/429) in their own transaction: the request's own one rolls back. */
 fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) -> Unit = { _, _ -> }) {
@@ -65,7 +75,7 @@ fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) 
     install(StatusPages) {
         exception<ApiException> { call, e ->
             if (e.status == HttpStatusCode.Forbidden || e.status == HttpStatusCode.TooManyRequests) runCatching { onDenied(call, e) }
-            call.respondText(errorBody(call, e.code, e.currentRevision, e.memberState), ContentType.Application.Json, e.status)
+            call.respondText(errorBody(call, e.code, e.currentRevision, e.memberState, e.latestAlarm, e.participation), ContentType.Application.Json, e.status)
         }
         // Strict decoding (unknown keys such as targetUserIds/ownerId/role), malformed JSON and domain `require` failures.
         exception<SerializationException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }

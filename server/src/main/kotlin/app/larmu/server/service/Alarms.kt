@@ -23,6 +23,7 @@ import app.larmu.server.http.forbidden
 import app.larmu.server.http.gone
 import app.larmu.server.http.notFound
 import app.larmu.server.http.policy
+import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmEditor
@@ -41,7 +42,7 @@ import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.Uuids
 import app.larmu.shared.domain.Zones
 import app.larmu.shared.protocol.AlarmCreate
-import app.larmu.shared.protocol.AlarmDefinitionDto
+import app.larmu.shared.protocol.AlarmDeviceList
 import app.larmu.shared.protocol.AlarmDto
 import app.larmu.shared.protocol.AlarmList
 import app.larmu.shared.protocol.AlarmPlanProjection
@@ -135,7 +136,7 @@ class Alarms(private val app: App) {
     }
 
     fun Transaction.dto(alarm: AlarmRecord, p: Principal, m: MembershipRow?): AlarmDto = AlarmDto(
-        AlarmDefinitionDto.from(alarm.definition),
+        alarm.definitionDto,
         loadParticipation(alarm.id, p.userId)?.let { ParticipationDto.from(it) },
         canEdit = alarm.deletedAt == null && (alarm.scope == AlarmScope.PERSONAL || m?.role != GroupRole.MEMBER),
         membershipEpoch = m?.epoch,
@@ -204,7 +205,8 @@ class Alarms(private val app: App) {
         val (alarm, m) = requireWritable(p, alarmId)
         val now = clock.now()
         when (val r = AlarmEditor.edit(alarm.definition, req.baseRevision, req.title, req.schedule.toRule(), now)) {
-            is EditResult.Conflict -> conflict("REVISION_CONFLICT", r.currentRevision)
+            // G2: the 409 carries the caller's view of the latest alarm (3-way comparison and draft rejection without a refetch).
+            is EditResult.Conflict -> conflict("REVISION_CONFLICT", r.currentRevision, latestAlarm = dto(alarm, p, m))
             EditResult.Gone -> gone("ALARM_DELETED")
             is EditResult.Accepted -> {
                 AlarmsTable.update({ AlarmsTable.id eq alarmId }) {
@@ -224,7 +226,7 @@ class Alarms(private val app: App) {
         val (alarm, m) = requireWritable(p, alarmId)
         val now = clock.now()
         when (val r = AlarmEditor.delete(alarm.definition, baseRevision, now)) {
-            is EditResult.Conflict -> conflict("REVISION_CONFLICT", r.currentRevision)
+            is EditResult.Conflict -> conflict("REVISION_CONFLICT", r.currentRevision, latestAlarm = dto(alarm, p, m))
             EditResult.Gone -> gone("ALARM_DELETED")
             is EditResult.Accepted -> AlarmsTable.update({ AlarmsTable.id eq alarmId }) {
                 it[revision] = r.definition.revision; it[deletedAt] = now; it[updatedAt] = now
@@ -300,7 +302,15 @@ class Alarms(private val app: App) {
         val (alarm, m) = requireReadable(p, alarmId, forUpdate = true)
         if (alarm.deletedAt != null) gone("ALARM_DELETED")
         val base = currentParticipation(alarm, p.userId, m)
-        if (req.baseRevision != base.revision) conflict("REVISION_CONFLICT", base.revision)
+        // G2: the server value travels with the 409 so a rejected re-consent adopts it at once (P8 ReconsentCas.adopt).
+        if (req.baseRevision != base.revision) conflict("REVISION_CONFLICT", base.revision, participation = ParticipationDto.from(base))
+        if (p.platform == Platform.WEB) {
+            // D9: the web may opt in/out and narrow or revoke, but never grant remote consent or widen a scope to the group.
+            val grants = (req.allowRemoteDismiss && !base.allowRemoteDismiss) || (req.allowRemoteSnooze && !base.allowRemoteSnooze)
+            val widens = (req.dismissScope == ActionScope.CONSENTED_GROUP && base.dismissScope != ActionScope.CONSENTED_GROUP) ||
+                (req.snoozeScope == ActionScope.CONSENTED_GROUP && base.snoozeScope != ActionScope.CONSENTED_GROUP)
+            if (grants || widens) forbidden("WEB_GRANT_NOT_SUPPORTED")
+        }
         if (alarm.scope == AlarmScope.PERSONAL) {
             if (!req.optedIn) policy("PERSONAL_ALWAYS_PARTICIPATES")
             if (req.allowRemoteDismiss || req.allowRemoteSnooze) policy("PERSONAL_SELF_ONLY")
@@ -378,7 +388,18 @@ class Alarms(private val app: App) {
         emit(app, p.userId, EventSpec(MessageType.PARTICIPATION_CHANGED, alarm.id, bumped.revision,
             ParticipationChanged(ParticipationDto.from(bumped), binding), groupId = alarm.groupId, membershipEpoch = m?.epoch,
             push = PushRoute.ONLY_DEVICE, onlyDevice = deviceId))
+        notifyUserDevices(p.userId)
         return binding
+    }
+
+    /** G1: GET /alarms/{id}/devices — the caller's own alarm-capable devices only (read for any reader of the alarm, web included). */
+    fun Transaction.alarmDevices(p: Principal, alarmId: UUID): AlarmDeviceList {
+        val (alarm, _) = requireReadable(p, alarmId)
+        val devices = alarmCapableDevices(app, p.userId)
+        val states = applyStates(p.userId, listOf(alarm), devices)
+        return AlarmDeviceList(alarm.id.toString(), alarm.revision, devices.map { d ->
+            states.getValue(d[Devices.id] to alarm.id).copy(current = d[Devices.id] == p.deviceId)
+        })
     }
 
     // ------------------------------------------------------------------ projections (Web never computes, PRD 4/6.5)
@@ -450,7 +471,10 @@ class Alarms(private val app: App) {
         return Triple(own, member, applied.mapNotNull { it.type })
     }
 
-    /** GET /groups/{id}/occurrences: date in the viewer's display zone; private members are `visible=false` (FR-012). */
+    /**
+     * GET /groups/{id}/occurrences: date in the viewer's display zone. D4: only the viewer's own row and sharing members' rows
+     * travel, the rest is `hiddenCount`; G5: each row's respondedAt and the occurrence's publicUpdatedAt (FR-012, shared groupView).
+     */
     fun Transaction.groupOccurrences(p: Principal, groupId: UUID, date: LocalDate?, cursor: Int, limit: Int, prefs: ViewPrefs): GroupOccurrencesPage {
         activeMembership(groupId, p.userId) ?: notFound()
         val now = clock.now()
@@ -466,14 +490,15 @@ class Alarms(private val app: App) {
         val items = page.map { (alarm, o) ->
             val participants = Participations.selectAll().where { (Participations.alarmId eq alarm.id) and (Participations.optedIn eq true) }
                 .associate { it[Participations.userId] to it[Participations.membershipEpoch] }
-            val views = members.filter { participants[it.userId] == it.epoch }.map { m ->
-                val (_, member, _) = memberView(o, m.userId, now)
-                val view = ResponseVisibility.project(p.userId.toString(),
-                    ResponseVisibility.MemberResponse(m.userId.toString(), member.status(now), member.dismissSource), m.shareResponse)
-                MemberStatusView(m.userId.toString(), names[m.userId] ?: "", view.visible, view.status, view.source)
+            val rows = members.filter { participants[it.userId] == it.epoch }.map { m ->
+                val (own, member, _) = memberView(o, m.userId, now)
+                val respondedAt = (listOfNotNull(own.actionAt) + member.effects.filter { it.applied }.map { it.learnedAt }).maxOrNull()
+                ResponseVisibility.GroupRow(m.userId.toString(), m.shareResponse, member.status(now), member.dismissSource, respondedAt)
             }
+            val view = ResponseVisibility.groupView(p.userId.toString(), rows)
+            val shown = view.rows.map { r -> MemberStatusView(r.userId, names[UUID.fromString(r.userId)] ?: "", true, r.status, r.source, r.respondedAt) }
             GroupOccurrenceDto(o.id, o.alarmId, alarm.definition.title, o.plannedAt, o.plannedAt.toLocalDateTime(zone).date,
-                Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), views)
+                Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), shown, view.hiddenCount, view.publicUpdatedAt)
         }
         return GroupOccurrencesPage(items, if (all.size > cursor + limit) (cursor + limit).toString() else null)
     }

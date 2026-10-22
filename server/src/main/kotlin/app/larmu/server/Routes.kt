@@ -53,6 +53,8 @@ import app.larmu.shared.protocol.ReauthRequest
 import app.larmu.shared.protocol.SelfMembershipUpdate
 import app.larmu.shared.protocol.SessionRevokeRequest
 import app.larmu.shared.protocol.SharingUpdate
+import app.larmu.shared.protocol.SseEvents
+import app.larmu.shared.protocol.UtcInstantSerializer
 import app.larmu.shared.protocol.WebSessionRequest
 import io.ktor.http.ContentType
 import io.ktor.http.Cookie
@@ -205,17 +207,24 @@ private fun Route.accountRoutes(api: Api) {
         call.idempotentWrite(api, p, body) { HttpStatusCode.Accepted to encode(with(api.rights) { requestExport(p, call.requestId) }) }
     }
     get("/account/export/{jobId}") {
+        // The file itself needs the 10-minute re-auth (D8); 15 minutes after ready it is gone (G6).
         val p = call.principal(api); api.accounts.requireRecentReauth(p)
         val (status, result) = app.db.tx(readOnly = true) { with(api.rights) { exportStatus(p, id("jobId")) } }
         if (result != null) {
             call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"larmu-export.json\"")
+            status.expiresAt?.let { call.response.header("X-Export-Expires-At", UtcInstantSerializer.format(it)) }
             call.respondRaw(result, HttpStatusCode.OK)
         } else call.respondJson(status, HttpStatusCode.Accepted)
     }
+    get("/account/export/{jobId}/status") {
+        val p = call.principal(api)
+        call.respondJson(app.db.tx(readOnly = true) { with(api.rights) { exportJobStatus(p, id("jobId")) } })
+    }
     post("/account/deletion") {
         val p = call.principal(api); api.accounts.requireRecentReauth(p); val body = call.receiveBody()
-        if (!decodeStrict<DeletionRequest>(body).confirm) badRequest("CONFIRMATION_REQUIRED")
-        call.idempotentWrite(api, p, body) { HttpStatusCode.Accepted to encode(with(api.rights) { requestDeletion(p, api.accounts, call.requestId) }) }
+        val req = decodeStrict<DeletionRequest>(body)
+        if (!req.confirm) badRequest("CONFIRMATION_REQUIRED")
+        call.idempotentWrite(api, p, body) { HttpStatusCode.Accepted to encode(with(api.rights) { requestDeletion(p, api.accounts, req.successors, call.requestId) }) }
     }
     get("/account/deletion/{jobId}") {
         // Works after the account's sessions are revoked: the capability is the one-time status token (X-Deletion-Token).
@@ -301,6 +310,10 @@ private fun Route.groupRoutes(api: Api) {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<InviteToken>(body)
         call.idempotentWrite(api, p, body) { HttpStatusCode.OK to encode(with(api.groups) { accept(p, req.token, call.clientRef(app), call.requestId) }) }
     }
+    get("/groups/{id}/invites") {
+        val p = call.principal(api); val g = id()
+        call.respondJson(app.db.tx(readOnly = true) { with(api.groups) { listInvites(p, g) } })
+    }
     delete("/invites/{id}") {
         val p = call.principal(api); val inviteId = id()
         call.idempotentWrite(api, p, "") { with(api.groups) { revokeInvite(p, inviteId, call.requestId) }; HttpStatusCode.NoContent to "" }
@@ -315,7 +328,11 @@ private fun Route.groupRoutes(api: Api) {
     }
     delete("/groups/{id}/members/me") {
         val p = call.principal(api); val g = id()
-        call.idempotentWrite(api, p, "") { with(api.groups) { leave(p, g, call.requestId) }; HttpStatusCode.NoContent to "" }
+        val q = call.request.queryParameters
+        val successor = q["successorUserId"]?.let { runCatching { parseUuid(it) }.getOrNull() ?: badRequest("INVALID_SUCCESSOR") }
+        val archive = when (q["archive"]) { null, "false" -> false; "true" -> true; else -> badRequest("INVALID_ARCHIVE") }
+        if (archive && successor != null) badRequest("SUCCESSOR_WITH_ARCHIVE")
+        call.idempotentWrite(api, p, "") { with(api.groups) { leave(p, g, successor, archive, call.requestId) }; HttpStatusCode.NoContent to "" }
     }
     put("/groups/{id}/members/me/sharing") {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<SharingUpdate>(body); val g = id()
@@ -343,6 +360,7 @@ private fun Route.alarmRoutes(api: Api) {
         call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { list(p, cursor, call.limit()) } })
     }
     get("/alarms/{id}") { val p = call.principal(api); val a = id(); call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { get(p, a) } }) }
+    get("/alarms/{id}/devices") { val p = call.principal(api); val a = id(); call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { alarmDevices(p, a) } }) }
     patch("/alarms/{id}") {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<AlarmUpdate>(body); val a = id()
         call.idempotentWrite(api, p, body) { HttpStatusCode.OK to encode(with(api.alarms) { update(p, a, req, call.requestId) }) }
@@ -408,7 +426,7 @@ private val SSE_PER_USER = java.util.concurrent.ConcurrentHashMap<UUID, java.uti
  * SSE (PRD 6.2 실시간 SSE): replays the durable log after `Last-Event-ID`/`cursor`, then waits on commit-time NOTIFY wake-ups
  * (user/group shards) with a 15s heartbeat. EVERY wake re-checks the session, re-reads the caller's current groups (listeners
  * follow joins/leaves) and drains the log (review M-5). `event: group` is a non-durable refresh hint, sent only while the caller
- * is still a member of a group in the woken shard.
+ * is still a member of a group in the woken shard; `event: user {"kind":"DEVICES"}` (G10) asks the devices screens to refetch.
  */
 private suspend fun RoutingContext.streamEvents(api: Api) {
     val app = api.app
@@ -429,6 +447,7 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
             val wake = Channel<String>(Channel.UNLIMITED)
             coroutineScope {
                 val userListener = launch { app.hub.userShard(shard).collect { wake.trySend("user") } }
+                val deviceListener = launch { app.hub.userHintShard(shard).collect { wake.trySend("devices") } }
                 val groupListeners = mutableMapOf<Int, kotlinx.coroutines.Job>()
                 fun follow(groups: List<UUID>): Set<Int> {
                     val shards = groups.map { SyncHub.groupShardOf(it) }.toSet()
@@ -453,14 +472,15 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
                             if (!page.hasMore) break
                         }
                         val hinted = reasons.mapNotNull { r -> r.removePrefix("group:").takeIf { r.startsWith("group:") }?.toIntOrNull() }
-                        if (hinted.any { it in shards }) write("event: group\ndata: {\"kind\":\"GROUP_STATUS\"}\n\n")
+                        if (hinted.any { it in shards }) write("event: ${SseEvents.GROUP}\ndata: {\"kind\":\"${SseEvents.KIND_GROUP_STATUS}\"}\n\n")
+                        if ("devices" in reasons) write("event: ${SseEvents.USER}\ndata: {\"kind\":\"${SseEvents.KIND_DEVICES}\"}\n\n")
                         if (reasons.isEmpty()) write(": heartbeat\n\n")
                         flush()
                         val first = withTimeoutOrNull(15.seconds) { wake.receive() }
                         reasons = if (first == null) emptyList() else buildList { add(first); while (true) add(wake.tryReceive().getOrNull() ?: break) }
                     }
                 } finally {
-                    userListener.cancel(); groupListeners.values.forEach { it.cancel() }
+                    userListener.cancel(); deviceListener.cancel(); groupListeners.values.forEach { it.cancel() }
                 }
             }
         }

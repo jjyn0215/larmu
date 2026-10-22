@@ -15,6 +15,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -54,8 +55,9 @@ class RightsTest {
         env.http {
             val ann = user("ann"); val bob = user("bob"); val cat = user("cat")
             val withSuccessor = ann.createGroup("Succession"); bob.join(ann.invite(withSuccessor))
-            bob.patch("/groups/$withSuccessor/members/me", """{"successorConsent":true}""").expect(HttpStatusCode.OK)
             val noSuccessor = ann.createGroup("Orphan"); cat.join(ann.invite(noSuccessor))
+            // D1: cat has not been seen for 31 days, so the automatic succession skips cat and archives "Orphan".
+            env.db.blockingTx { sqlUpdate("UPDATE devices SET last_seen_at = ? WHERE user_id = ?", env.clock.now() - 31.days, UUID.fromString(cat.userId)) }
             val orphanAlarm = ann.groupAlarm(noSuccessor)
             ann.personalAlarm()
             val tablet = login("ann", installation = "tablet-ann-1")
@@ -67,7 +69,7 @@ class RightsTest {
             ann.get("/devices").expect(HttpStatusCode.Unauthorized)
             tablet.get("/devices").expect(HttpStatusCode.Unauthorized)
             device("ann", installation = "install-ann-9").expect(HttpStatusCode.Forbidden, "ACCOUNT_DELETION_PENDING")
-            // Ownership went to the consenting successor; the other group is archived and its alarm tombstoned.
+            // Ownership went to the active member (D1 automatic succession); the other group is archived and its alarm tombstoned.
             assertEquals("OWNER", bob.get("/groups/$withSuccessor").decode<GroupDetail>().group.role.name)
             val orphan = cat.get("/groups/$noSuccessor").decode<GroupDetail>()
             assertTrue(orphan.group.archived)

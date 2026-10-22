@@ -230,14 +230,15 @@ class ActionFanOutTest {
             f.bob.act(f.alarm, "DISMISS", at = env.clock.now()).expect(HttpStatusCode.OK)
             fun members(r: Res) = r.json["items"]!!.toString()
             val hidden = f.owner.get("/groups/${f.group}/occurrences?date=2026-10-20").expect(HttpStatusCode.OK)
-            val bobView = hidden.json["items"]!!.toString()
-            assertTrue(bobView.contains("\"userId\":\"${f.bob.userId}\""))
-            val bobEntry = ProtocolJson.tolerant.parseToJsonElement(bobView).toString()
-            assertTrue(Regex("\\{\"userId\":\"${f.bob.userId}\",\"displayName\":\"Bob\",\"visible\":false}").containsMatchIn(bobEntry), bobEntry)
+            // D4: private participants (bob, cat) are not in the data at all, only counted.
+            val ownerView = hidden.json["items"]!!.toString()
+            assertTrue(f.bob.userId !in ownerView && "Bob" !in ownerView && f.cat.userId !in ownerView, ownerView)
+            assertTrue(ownerView.contains("\"hiddenCount\":2"), ownerView)
             // Bob always sees his own record.
             assertTrue(members(f.bob.get("/groups/${f.group}/occurrences?date=2026-10-20")).contains("\"status\":\"DISMISSED\""))
             f.bob.put("/groups/${f.group}/members/me/sharing", """{"shareResponse":true,"baseShareRevision":"0"}""").expect(HttpStatusCode.OK)
-            assertTrue(members(f.owner.get("/groups/${f.group}/occurrences?date=2026-10-20")).contains("\"status\":\"DISMISSED\",\"source\":\"SELF\""))
+            val shared = members(f.owner.get("/groups/${f.group}/occurrences?date=2026-10-20"))
+            assertTrue(shared.contains("\"status\":\"DISMISSED\",\"source\":\"SELF\"") && shared.contains("\"hiddenCount\":1"), shared)
             // OFF is fail-safe with a stale revision and hides the past again.
             f.bob.put("/groups/${f.group}/members/me/sharing", """{"shareResponse":false,"baseShareRevision":"0"}""").expect(HttpStatusCode.OK)
             assertTrue(!members(f.owner.get("/groups/${f.group}/occurrences?date=2026-10-20")).contains("DISMISSED"))

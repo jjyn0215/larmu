@@ -18,7 +18,11 @@ import app.larmu.server.service.activeMembership
 import app.larmu.server.service.loadParticipation
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.protocol.Channel as MessageChannel
+import app.larmu.shared.protocol.MessagePayload
 import app.larmu.shared.protocol.MessageType
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.SyncFetchHint
+import app.larmu.shared.protocol.SyncFetchReason
 import app.larmu.shared.protocol.PayloadBudget
 import app.larmu.shared.protocol.Priority
 import kotlinx.coroutines.CoroutineScope
@@ -192,7 +196,11 @@ class DeliveryWorker(
             epoch = item.sessionEpoch
             clearAfter = device[Devices.revokedAt] != null || device[Devices.sessionEpoch] != item.sessionEpoch
         } else {
-            if (device[Devices.revokedAt] != null || !device[Devices.alarmEnabled] || device[Devices.platform] != "ANDROID") return Prepared.Drop("NOT_ROUTABLE")
+            // G4: "your receiving was switched off" is the one message a now alarm-disabled device still gets (queued while enabled).
+            val offNotice = !device[Devices.alarmEnabled] && event.type == MessageType.SYNC_FETCH_HINT && eventRow[SyncEvents.aggregateId] == item.deviceId &&
+                runCatching { (ProtocolJson.tolerant.decodeFromString(MessagePayload.serializer(), eventRow[SyncEvents.payload]) as SyncFetchHint).reason }
+                    .getOrNull() == SyncFetchReason.DEVICE_DISABLED
+            if (device[Devices.revokedAt] != null || (!device[Devices.alarmEnabled] && !offNotice) || device[Devices.platform] != "ANDROID") return Prepared.Drop("NOT_ROUTABLE")
             if (device[Devices.sessionEpoch] != item.sessionEpoch) return Prepared.Drop("SESSION_STALE")
             val active = sqlQuery(
                 "SELECT 1 FROM sessions WHERE device_id = ? AND session_epoch = ? AND account_epoch = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1",
@@ -271,7 +279,7 @@ class Listener(
         while (isActive) {
             try {
                 DriverManager.getConnection(jdbcUrl, user, password).use { connection ->
-                    connection.createStatement().use { it.execute("LISTEN alarm_outbox; LISTEN alarm_sync; LISTEN alarm_group") }
+                    connection.createStatement().use { it.execute("LISTEN alarm_outbox; LISTEN alarm_sync; LISTEN alarm_group; LISTEN alarm_user") }
                     connected = true
                     backoff = 1.seconds
                     onOutbox(); hub.wakeAll()
@@ -283,6 +291,7 @@ class Listener(
                             "alarm_outbox" -> onOutbox()
                             "alarm_sync" -> n.parameter.toIntOrNull()?.let(hub::wakeUser)
                             "alarm_group" -> n.parameter.toIntOrNull()?.let(hub::wakeGroup)
+                            "alarm_user" -> n.parameter.toIntOrNull()?.let(hub::wakeUserHint)
                         }
                     }
                 }
