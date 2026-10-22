@@ -304,11 +304,14 @@ class Alarms(private val app: App) {
         val base = currentParticipation(alarm, p.userId, m)
         // G2: the server value travels with the 409 so a rejected re-consent adopts it at once (P8 ReconsentCas.adopt).
         if (req.baseRevision != base.revision) conflict("REVISION_CONFLICT", base.revision, participation = ParticipationDto.from(base))
-        if (p.platform == Platform.WEB) {
+        // Remote consent exists only while participating: an opted-out row counts as consent OFF (also rows written before this
+        // rule), so opting in again never revives an older consent (S1-a review, 동의 기본 꺼짐).
+        val effective = if (base.optedIn) base else ConsentPolicy.revoke(base, ActionType.entries.toSet()).copy(revision = base.revision)
+        if (p.platform == Platform.WEB && req.optedIn) {
             // D9: the web may opt in/out and narrow or revoke, but never grant remote consent or widen a scope to the group.
-            val grants = (req.allowRemoteDismiss && !base.allowRemoteDismiss) || (req.allowRemoteSnooze && !base.allowRemoteSnooze)
-            val widens = (req.dismissScope == ActionScope.CONSENTED_GROUP && base.dismissScope != ActionScope.CONSENTED_GROUP) ||
-                (req.snoozeScope == ActionScope.CONSENTED_GROUP && base.snoozeScope != ActionScope.CONSENTED_GROUP)
+            val grants = (req.allowRemoteDismiss && !effective.allowRemoteDismiss) || (req.allowRemoteSnooze && !effective.allowRemoteSnooze)
+            val widens = (req.dismissScope == ActionScope.CONSENTED_GROUP && effective.dismissScope != ActionScope.CONSENTED_GROUP) ||
+                (req.snoozeScope == ActionScope.CONSENTED_GROUP && effective.snoozeScope != ActionScope.CONSENTED_GROUP)
             if (grants || widens) forbidden("WEB_GRANT_NOT_SUPPORTED")
         }
         if (alarm.scope == AlarmScope.PERSONAL) {
@@ -316,8 +319,11 @@ class Alarms(private val app: App) {
             if (req.allowRemoteDismiss || req.allowRemoteSnooze) policy("PERSONAL_SELF_ONLY")
         }
         if (req.snoozeMinutes !in Participation.SNOOZE_MINUTES) badRequest("INVALID_SNOOZE_MINUTES")
-        var next = base
-        for (type in ActionType.entries) {
+        var next = effective
+        if (!req.optedIn) {
+            // Opting out is fail-safe: whatever consent/scope the request echoes, both remote consents end (new epochs, SELF).
+            next = ConsentPolicy.revoke(effective, ActionType.entries.toSet())
+        } else for (type in ActionType.entries) {
             val want = if (type == ActionType.DISMISS) req.allowRemoteDismiss else req.allowRemoteSnooze
             if (want && !next.allows(type) && !req.consentConfirmed) policy("CONSENT_CONFIRMATION_REQUIRED")
             next = ConsentPolicy.setAllow(next, type, want)
