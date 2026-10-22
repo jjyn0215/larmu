@@ -29,9 +29,9 @@ pnpm은 `~/.local/bin/pnpm`(필요 시 `export PATH="$HOME/.local/bin:$PATH"`). 
 메모리 때문에 빌드/테스트는 한 번에 하나씩 순차 실행한다.
 
 ```bash
-./gradlew :shared:jvmTest :shared:testDebugUnitTest :shared:storage:jvmTest :server:test
+./gradlew :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :server:test
 ./gradlew :androidApp:testDebugUnitTest :androidApp:assembleDebug
-# 단말 계측(에뮬레이터/redroid): :shared:assembleDebugAndroidTest(commonTest+fixture), :androidApp:assembleDebugAndroidTest
+# 단말 계측(에뮬레이터/redroid): :shared:assembleAndroidDeviceTest(commonTest+fixture), :androidApp:assembleDebugAndroidTest
 pnpm -C web install --frozen-lockfile && pnpm -C web build
 docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
 docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .
@@ -131,6 +131,10 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
+- **Android 빌드 플러그인 정리(P11, 2026-10-23)**: P2 임시 플래그 두 개를 지웠다. KMP 모듈(`:shared`·`:shared:storage`·`:shared:conformance`)은 `com.android.kotlin.multiplatform.library`,
+  androidApp은 AGP built-in Kotlin. KGP는 AGP 9.1.1·Gradle 9.3.1을 공식 범위에 넣는 최소 버전 **2.4.20**(서버 포함), Compose MP Gradle 플러그인 1.9.1 → **1.9.3**(AGP 9 지원 명시, 앱 Compose 라이브러리는 같음),
+  SQLDelight 2.1.0 → **2.3.2**(AGP 9 new DSL·built-in Kotlin 호환). Ktor·Exposed 등은 그대로. 근거 링크·검증은 [m4-sdk-changes](docs/m4-sdk-changes.md) 6절.
+  **태스크 이름이 바뀌었다**: `:shared:testDebugUnitTest` → `:shared:testAndroidHostTest`, `:shared:assembleDebugAndroidTest` → `:shared:assembleAndroidDeviceTest`(AGENTS.md·CI 반영). 계측 APK 기기 실행은 P2 에뮬레이터 회귀와 함께 대기.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 

@@ -11,10 +11,10 @@
 | shared·storage·conformance compileSdk, shared 계측 APK `testOptions.targetSdk` | 35 | 37 | 앱과 같은 SDK로 컴파일·계측 |
 | AGP | 8.11.1 | **9.1.1** | API 37.0은 AGP 9.1.1 이상 필요([AGP 호환표](https://developer.android.com/build/releases/about-agp)). 9.1 계열 최소 |
 | Gradle wrapper | 8.14 | **9.3.1**(-all, SHA-256 고정) | AGP 9.1의 최소 Gradle |
-| `gradle.properties` | — | `android.builtInKotlin=false`, `android.newDsl=false` | AGP 9 기본값이면 KMP 모듈의 `com.android.library`+`androidTarget()`와 앱의 `org.jetbrains.kotlin.android`가 막힌다([AGP 9.0](https://developer.android.com/build/releases/agp-9-0-0-release-notes)). 모듈 구조와 `:shared:testDebugUnitTest` 등 검증 태스크 이름을 그대로 두는 최소 경로 |
-| Kotlin / Compose MP / activity / WorkManager / Robolectric | 2.2.20 / 1.9.1 / 1.10.1 / 2.10.5 / 4.16.1 | **변경 없음** | **KGP 2.2.20은 공식 호환 범위(Gradle 8.14, AGP 8.11.1까지) 밖이며 빌드·테스트만 통과**([KGP 호환표](https://kotlinlang.org/docs/gradle-configure-project.html#apply-the-plugin)). KGP 상향은 P11(KMP 플러그인 이전)에 묶는다. **Compose MP 1.9.1과 AGP 9의 호환은 확인 필요**(이번 빌드는 통과). activity·WorkManager·Robolectric은 37 컴파일·테스트에 필요 없었음. 서버 runtime(`kotlin-stdlib-2.2.20`, jar 85개)도 그대로 |
+| `gradle.properties` | — | `android.builtInKotlin=false`, `android.newDsl=false` (**P11에서 삭제**, 6절) | AGP 9 기본값이면 KMP 모듈의 `com.android.library`+`androidTarget()`와 앱의 `org.jetbrains.kotlin.android`가 막힌다([AGP 9.0](https://developer.android.com/build/releases/agp-9-0-0-release-notes)). 모듈 구조와 `:shared:testDebugUnitTest` 등 검증 태스크 이름을 그대로 두는 최소 경로 |
+| Kotlin / Compose MP / activity / WorkManager / Robolectric | 2.2.20 / 1.9.1 / 1.10.1 / 2.10.5 / 4.16.1 | **변경 없음**(Kotlin·Compose MP는 P11에서 상향, 6절) | **KGP 2.2.20은 공식 호환 범위(Gradle 8.14, AGP 8.11.1까지) 밖이며 빌드·테스트만 통과**([KGP 호환표](https://kotlinlang.org/docs/gradle-configure-project.html#apply-the-plugin)). KGP 상향은 P11(KMP 플러그인 이전)에 묶는다. **Compose MP 1.9.1과 AGP 9의 호환은 확인 필요**(이번 빌드는 통과). activity·WorkManager·Robolectric은 37 컴파일·테스트에 필요 없었음. 서버 runtime(`kotlin-stdlib-2.2.20`, jar 85개)도 그대로 |
 
-**임시 플래그 수명 — 백로그 P11**: `android.newDsl=false`·`android.builtInKotlin=false`는 AGP 10에서 제거된다(지금도 설정 시 경고).
+**임시 플래그 수명 — 백로그 P11**(→ **2026-10-23 P11로 해소**, 아래 6절. 이 문단은 P2 당시 기록): `android.newDsl=false`·`android.builtInKotlin=false`는 AGP 10에서 제거된다(지금도 설정 시 경고).
 **AGP 10 상향 또는 compileSdk 38 상향 전, 늦어도 M4 종료 전**에 P11로 KMP 모듈을 `com.android.kotlin.multiplatform.library`로, 앱을 built-in Kotlin으로 옮기고 두 줄을 지운다.
 P11에서 KGP도 AGP 9 공식 호환 버전으로 올리고 Compose MP 호환을 확인한다. 이때 `:shared:testDebugUnitTest` 같은 태스크 이름이 바뀌므로 **AGENTS.md 검증 명령도 함께 바뀐다**.
 AGP 9의 `com.android.build.gradle.LibraryExtension` 사용 경고 3건(shared·storage·conformance)과 KGP 2.2.20의 `archives` 구성 경고(Gradle 10에서 오류 예정)도 P11에서 정리한다.
@@ -90,3 +90,49 @@ python3 -I docs/spikes/scripts/p2_probe.py <out> /tmp/p2-apk 10.0.11.3:5557 \
 `landscape_two_rings_sw600`·`gesture_back_ringing`은 보조 증거다.
 
 **실기기** — 사용하지 않음(지시).
+
+## 6. P11 — Android 빌드 플러그인 정리(2026-10-23)
+
+[m4-m5-plan](m4-m5-plan.md) P11. P2의 임시 플래그 두 개를 없애고 KGP를 공식 호환 범위로 올렸다. 소스 코드는 바꾸지 않았다(빌드 스크립트·버전·문서만).
+
+| 항목 | 이전 | 이후 | 근거 |
+|---|---|---|---|
+| KGP(Kotlin, 서버 포함) | 2.2.20 | **2.4.20** | [KGP 호환표](https://kotlinlang.org/docs/gradle-configure-project.html#apply-the-plugin)(2026-10-23 확인): 2.4.20–2.4.21 = Gradle 7.6.3–9.7.0·AGP 8.5.2–**9.3.1**, 2.4.0–2.4.10 = AGP **9.1.0**까지, 2.3.x = AGP 9.0.0까지. AGP 9.1.1·Gradle 9.3.1을 둘 다 범위에 넣는 최소 버전이 2.4.20. AGP 9.1.1 쪽 최소 KGP는 2.2.10([AGP 9.1 릴리스 노트](https://developer.android.com/build/releases/agp-9-1-0-release-notes)) |
+| `:shared`·`:shared:storage`·`:shared:conformance` | `com.android.library` + `androidTarget()` | **`com.android.kotlin.multiplatform.library`** + `kotlin { android { … } }` | [KMP Android 라이브러리 플러그인](https://developer.android.com/kotlin/multiplatform/plugin)(AGP 9에서 `com.android.library`+KMP는 built-in Kotlin과 같이 못 쓴다, [built-in Kotlin](https://developer.android.com/build/migrate-to-built-in-kotlin)). 서버 전용 빌드(`-PenableAndroid=false`, Android SDK 없음)를 위해 조건부 `apply`는 그대로 두고, DSL은 `kotlin.extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android")`로 쓴다 |
+| `:shared` 테스트 | `androidUnitTest`(자동), `androidInstrumentedTest` + `instrumentedTestVariant.sourceSetTree = test`, `testOptions.targetSdk = 37` | `withHostTest {}`, `withDeviceTestBuilder { sourceSetTreeName = "test" }`(commonTest가 계측에도 들어감), `instrumentationRunner`·`targetSdk { release(37) }`는 device test 블록 | 새 플러그인은 테스트가 기본 꺼짐(opt-in). 소스셋 이름 `androidDeviceTest`/`androidHostTest`(이 모듈들에는 해당 디렉터리가 없어 옮길 파일 없음) |
+| androidApp | `org.jetbrains.kotlin.android` | **AGP built-in Kotlin**(플러그인 삭제) | kapt·`android.kotlinOptions`·`kotlin.sourceSets` 미사용이라 플러그인 줄 삭제만 필요. `kotlin { jvmToolchain(17) }`, Compose 컴파일러·serialization 플러그인은 그대로 |
+| `gradle.properties` | `android.builtInKotlin=false`, `android.newDsl=false` | **삭제** | AGP 9 기본값(둘 다 true)으로 돌아감 |
+| 루트·카탈로그 플러그인 | `kotlin-android`, `android-library` | 삭제, `android-kotlin-multiplatform-library` 추가 | 더 쓰는 곳 없음 |
+| Compose MP(Gradle 플러그인) | 1.9.1 | **1.9.3** | Compose MP는 Kotlin 최소 2.1.0만 요구하고 Compose 컴파일러는 KGP와 같은 버전([Compose MP 호환](https://kotlinlang.org/docs/multiplatform/compose-compatibility-and-versioning.html)). Gradle 플러그인의 **AGP 9.0 지원은 1.9.3에 명시**([CHANGELOG 1.9.3](https://github.com/JetBrains/compose-multiplatform/blob/master/CHANGELOG.md), PR #5391) → 1.9 계열 최소. 앱이 쓰는 `compose.material3`는 1.9.1·1.9.3 모두 `org.jetbrains.compose.material3:material3:1.9.0`이라 APK의 Compose 라이브러리는 같다(runtime·ui·foundation 1.9.3, material3 1.4.0) |
+| SQLDelight | 2.1.0 | **2.3.2** | **AGP 9 new DSL 완전 호환(#6140)·built-in Kotlin 호환 수정(#6139)이 2.3.2**([CHANGELOG](https://github.com/sqldelight/sqldelight/blob/master/CHANGELOG.md); 2.2.0·2.3.0·2.3.1은 실패 릴리스). android-driver minSdk 23(앱 29). 생성 코드 차이 1건: `IS NOT NULL` 조건 열을 non-null로 추론 → `LocalLedger.kt` `selectRevocationErrors`의 `last_error!!`가 "불필요한 `!!`" 경고(동작 같음, 코드 미변경) |
+| Ktor 3.3.0 / Exposed 0.61.0 / serialization 1.9.0 / coroutines 1.10.2 / datetime 0.6.2 / activity / WorkManager / Robolectric | — | **변경 없음** | Kotlin 2.4 컴파일러가 이전 라이브러리를 그대로 읽고 테스트 통과. 서버 runtime은 `kotlin-stdlib-2.4.20`, `kotlin-reflect`는 전처럼 Ktor가 2.2.10을 가져온다 → 2.2.10 리플렉션이 2.4로 컴파일된 `shared`·서버 클래스(`OccurrenceActionRequest`, `PlannedOccurrence`, `ApplicationKt`)의 members·constructors를 읽는 것을 installDist classpath에서 따로 확인 |
+
+**태스크 이름 변경**(AGENTS.md·README 빌드 명령·CI 갱신)
+
+| 용도 | 이전 | 이후 |
+|---|---|---|
+| shared Android 단위(호스트 JVM) | `:shared:testDebugUnitTest` | **`:shared:testAndroidHostTest`** |
+| shared 계측 APK | `:shared:assembleDebugAndroidTest` → `…/apk/androidTest/debug/shared-debug-androidTest.apk` | **`:shared:assembleAndroidDeviceTest`** → `shared/build/outputs/apk/androidTest/shared-androidTest.apk` |
+| androidApp | `testDebugUnitTest`·`assembleDebug`·`checkDebugApkBoundary`·`assembleDebugAndroidTest` | 변경 없음 |
+
+계측 APK 패키지(`app.larmu.shared.test`, `app.larmu.debug.test`)와 러너(`androidx.test.runner.AndroidJUnitRunner`)는 같아서 `p2_probe.py`/`m2_probe.py`는 그대로 쓴다(`/tmp/p2-apk/shared-test.apk`만 위 새 경로에서 복사).
+
+**경고**: P2의 `LibraryExtension` 경고 3건·KGP `archives` 구성 경고·두 플래그 경고는 `--warning-mode=all`에서 0건.
+남은 것은 Kotlin 컴파일러 경고 7건(불필요한 `!!`·캐스트, 미사용 식: storage 1·storage 테스트 2·서버 테스트 4, 그중 storage 1건은 위 SQLDelight 추론 변화)과 기존 Android API deprecation 경고뿐이다. 동작과 무관하고, s1c 병합을 쉽게 하려고 소스를 고치지 않았다.
+
+**검증(로컬 LXC, 2026-10-23)** — 모두 실패·skip 0. 두 플래그 없이 실행.
+
+| 명령 | 결과 |
+|---|---|
+| `:shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :server:test`(테스트마다 `--rerun`, `--warning-mode=all`) | 26 · 25 · 37 · 135 — P2와 같다 |
+| conformance(위 실행의 테스트 출력) | shared JVM·Android host·서버 JVM 모두 **17 suite·453 cases·1,612 checks·실패 0**, suite별 cases/checks도 세 대상이 같다(P11 전 기준선과 같음) |
+| `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false`(`--rerun`) | 26 · 135 |
+| `:androidApp:testDebugUnitTest :androidApp:assembleDebug` | 단위 49, `checkDebugApkBoundary` 통과. `aapt`: `app.larmu.debug`, compileSdk 37, targetSdk 37, minSdk 29 |
+| `:androidApp:assembleDebugAndroidTest :shared:assembleAndroidDeviceTest` | 성공. 둘 다 targetSdk 37·minSdk 29·`AndroidJUnitRunner`, shared 계측 APK에 commonTest 6클래스(`ConformanceTest` 포함)와 fixture 포함. **기기 실행은 안 함**(P2 회귀와 함께 대기) |
+| 경계 검사 변조 시험 | androidApp에 `implementation(project(":shared:conformance"))` → `checkDebugApkBoundary` **실패**(`test-only conformance runner packaged`), 서버에 같은 줄 → `BoundaryTest.runtimeClasspathHasNoTestOrClientModules` **실패**(`[conformance-jvm.jar]`). 둘 다 되돌린 뒤 위 통과 결과를 얻음 |
+| `docker build -f deploy/server.Dockerfile -t lets-alarm-server:p11tmp .` | 167초, 컨테이너 안 Gradle BUILD SUCCESSFUL, `/app/lib` 85 jar — 기존 `:local`과 차이는 `kotlin-stdlib-2.2.20` → `2.4.20` 한 줄, 메인 클래스 `app.larmu.server.ApplicationKt`. 임시 태그 삭제 |
+| `pnpm -C web build`, `docker compose … config --quiet` | 통과(이번 변경과 무관, AGENTS.md 검증 전체로 실행) |
+
+iOS(`-PenableIos=true`)는 Mac 전용이라 실행하지 않았다(KMP iOS 타깃 선언은 바꾸지 않음).
+
+**바뀐 파일**: `build.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, `shared`·`shared/storage`·`shared/conformance`·`androidApp`의 `build.gradle.kts`, `.github/workflows/ci.yaml`, `AGENTS.md`, README(빌드 명령·결정 기록), 이 문서, m4-m5-plan P11 상태.
