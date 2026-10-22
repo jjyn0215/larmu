@@ -132,6 +132,20 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
     `pageshow(persisted)`면 따르는 탭으로 시작해 잠금을 다시 요청한다(T12b에 bfcache 복원 추가). 놓침(`missed`)은 끝 상태가 아니다: 놓친 뒤 받은 서버 스누즈는 `until`에 다음 차수를 울리고
     놓친 알람 띠는 남긴다(shared `latestPhase`와 같음). 이 브라우저 해제 토스트에 "이번 알람은 여기서 다시 울리지 않아요"를 붙인다(제안 문구 "이 알람은"은 다음 회차까지로 읽힐 수 있어 바꿈).
   - Android '이 기기만 해제'(M4 A5) 뒤 다른 기기 스누즈의 의미는 웹 '이 브라우저만 해제'와 같게 둔다: 그 회차에서 이 기기는 다시 울리지 않는다. shared 도메인 반영은 A5에서 한다.
+  - S1-c 구현(2026-10-23, s1-verification 12절): W-D1의 '서버가 유효하다고 본 effect'는 철회되지 않았고(PENDING/APPLIED) 제어 TTL(≤120초) 안이며 지금의 동의 epoch·멤버십 기간과 같은 그룹 명령이다
+    (스냅숏과 같은 기준, 오프라인 Android와 같음 — 오케스트레이터 결정). 한계: TTL이 지난 그룹 해제·스누즈는 웹에 보이지 않는다. 그래서 얼었다가 2분 넘게 지나 돌아온 탭은
+    `lateRingUntil`(10분) 안에서 늦게 울릴 수 있고, 그 사이 그룹 스누즈를 놓친 탭은 그 `until`에 울리지 않을 수 있다(휴대폰은 울림). `/ring-plan` 상한 200은 시각 단위(같은 시각은 쪼개지 않음,
+    최악 600항목)이고, `truncated`면 즉시 `from = to`로 이어 받아 병합하며 SSE는 첫 페이지 `cursor`부터 이어 받는다. `/plan` 상한은 2,000(선택 필드 `truncated`).
+    웹 `actionId`는 (회차, 차수, 행동)마다 하나이고 차수 사이에 재사용하지 않는다.
+  - **S1-c에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것**(s1-verification 12.2, 위 항목과 겹치는 것 제외):
+    - `/plan`이 잘리면 한 시각을 쪼개지 않는 위치에서 자르고 응답 `to`를 그 시각으로 당긴다(`[from, to)`는 빠짐없음). `truncated`는 기존 DTO에 마지막 선택 필드로만 더했다(오케스트레이터 허용). 사용처는 아직 없다.
+    - `/plan` 상한 2,000의 근거: 최악 쪽(80자 한글 제목) 974,876 B로 1 MiB 미만. 31일을 한 번에 받는 범위는 매일 알람 64개까지, 최악 밀도(600개)는 3일씩 11쪽.
+    - `baseMemberRevision`이 없으면 400(원래 필수 필드). 값 검사는 reducer 그대로다: 해제는 base가 낡아도 접수, 스누즈는 다르면 409 `MEMBER_REVISION_CONFLICT`+`memberState`.
+    - 같은 `actionId` 멱등은 **웹만**, 그 회차의 **마지막** 접수 행동만 기억한다(`member_states.last_action_id`, 호출자 본인 행만). 그 뒤 다른 행동이 있었으면 일반 규칙(해제 → 200, 스누즈 → 낡은 base로 409). Android는 기존 Idempotency-Key receipt 그대로.
+    - 웹 action 판정은 서버 시각: 시작 전 422 `NOT_STARTED`(허용 오차 없음, 5분 넘게 앞선 회차는 404), 만료 뒤 422 `OCCURRENCE_CLOSED`, `clientActionAt`이 서버 시각 ±5분 밖이면 422 `CLIENT_TIME_RANGE`.
+    - 웹 action은 CSRF·Origin 검사가 플랫폼 거부보다 먼저다: CSRF 없으면 403 `CSRF_REQUIRED`, Origin 없으면 403 `ORIGIN_REQUIRED`, 그다음 GROUP이면 403 `WEB_ACTION_NOT_SUPPORTED`. `/sync/acks`는 CSRF와 무관하게 `WEB_ACTION_NOT_SUPPORTED`.
+    - `RingPlanResponse`는 문서 필드 그대로(표시 시간대·로케일 echo 없음), `generatedAt == serverNow`. `/ring-plan`은 웹 전용으로 막지 않았다(Android 세션도 200, 읽기 전용·본인 데이터).
+    - 웹 계약 골든(`WebContractTest`)은 아직 없어 shared 계약 테스트로 대신했다. 웹 골든·zod는 웹 작업(P6/W1).
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
