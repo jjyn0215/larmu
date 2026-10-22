@@ -1,0 +1,200 @@
+package app.larmu.client
+
+import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.DeviceDto
+import app.larmu.shared.protocol.ParticipationDto
+import app.larmu.shared.protocol.SharingDto
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.Instant
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** P9 outbox sender over a fake store that applies the shared rule like `LocalLedger.fail` (MockEngine). */
+class OutboxSenderTest {
+    private val t0 = Instant.parse("2026-10-20T06:00:00Z")
+    private val revocations = setOf("CONSENT_REVOKE", "DEVICE_RECEIVE_OFF", "SHARE_OFF")
+
+    class Row(val entry: OutboxEntry, var status: String = "PENDING", var next: Instant, var lastStatus: Int? = null, var refused: Boolean = false)
+
+    inner class FakeStore : OutboxStore {
+        val rows = mutableListOf<Row>()
+        val answers = mutableListOf<Pair<String, Any>>()
+        var expedited = 0
+        fun add(kind: String, aggregate: String, payload: String = "{}", key: String = "key-${rows.size + 1}-$kind") =
+            Row(OutboxEntry(rows.size + 1L, key, kind, aggregate, payload, 0, kind in revocations), next = t0).also { rows += it }
+        fun row(kind: String) = rows.single { it.entry.kind == kind }
+        override fun due(now: Instant, limit: Int) = rows.filter { it.status == "PENDING" && it.next <= now }
+            .sortedBy { when { it.entry.revocation -> 0; it.entry.kind == "SESSION_REVOKE" -> 2; else -> 1 } }.take(limit).map { it.entry }
+        private fun end(entry: OutboxEntry, answer: Any) { rows.single { it.entry.id == entry.id }.status = "DONE"; answers += entry.kind to answer }
+        override fun complete(entry: OutboxEntry, answer: String) = end(entry, answer)
+        override fun completeConsentRevoke(entry: OutboxEntry, answer: ParticipationDto) = end(entry, answer)
+        override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) = end(entry, answer)
+        override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) = end(entry, answer)
+        override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean {
+            val row = rows.single { it.entry.id == entry.id }
+            val ends = ApiStatus.endsRow(entry.revocation, status)
+            row.lastStatus = status
+            if (ends) row.status = "DEAD" else { row.next = nextAttemptAt; row.refused = row.refused || ApiStatus.refused(entry.revocation, status) }
+            rows[rows.indexOf(row)] = Row(entry.copy(attempt = entry.attempt + 1), row.status, row.next, row.lastStatus, row.refused)
+            return ends
+        }
+        override fun expediteRevocations(now: Instant) { expedited++; rows.filter { it.entry.revocation && it.status == "PENDING" && it.next > now }.forEach { it.next = now } }
+    }
+
+    private fun sharing() = """{"groupId":"$GROUP","shareResponse":false,"shareRevision":"6"}"""
+
+    /** M4 착수 조건 3: each revocation's 2xx body reaches the ledger with the row's end; every kind goes to its route, revocations first. */
+    @Test fun answersReachTheLedgerTogetherWithTheRowsEnd() = runTest {
+        val store = FakeStore()
+        store.add("ACTION", OCCURRENCE, """{"actionId":"a"}""")
+        store.add("SESSION_REVOKE", DEVICE, """{"scope":"CURRENT"}""")
+        store.add("CONSENT_REVOKE", ALARM, """{"type":"DISMISS"}""")
+        store.add("DEVICE_RECEIVE_OFF", DEVICE, """{"alarmEnabled":false}""")
+        store.add("SHARE_OFF", GROUP, """{"shareResponse":false,"baseShareRevision":"5"}""")
+        store.add("ACK", DEVICE, """{"acks":[]}""")
+        store.add("IMPORT", USER, """{"importId":"i","alarms":[]}""")
+        val server = MockServer { s ->
+            when {
+                s.path.endsWith("/consents/revoke") -> json(participation())
+                s.path == "/devices/$DEVICE" -> json(device(enabled = false))
+                s.path.endsWith("/sharing") -> json(sharing())
+                s.path == "/sessions/revoke" -> respondNoContent()
+                else -> json("""{"ok":true}""")
+            }
+        }
+        val report = OutboxSender(server.api(), store, FixedClock(t0)).flush()
+        assertEquals(OutboxSender.Report(7, 0, 0, 0, null), report)
+        assertEquals(listOf("POST /alarms/$ALARM/consents/revoke", "PATCH /devices/$DEVICE", "PUT /groups/$GROUP/members/me/sharing",
+            "POST /occurrences/$OCCURRENCE/actions", "POST /sync/acks", "POST /imports", "POST /sessions/revoke"), server.seen.map { "${it.method} ${it.path}" })
+        assertEquals(store.rows.sortedBy { when { it.entry.revocation -> 0; it.entry.kind == "SESSION_REVOKE" -> 2; else -> 1 } }.map { it.entry.idempotencyKey },
+            server.seen.map { it.headers["Idempotency-Key"] }, "each row's own key")
+        assertEquals("""{"type":"DISMISS"}""", server.seen.first().body)
+        val answers = store.answers.toMap()
+        assertEquals(13L, (answers.getValue("CONSENT_REVOKE") as ParticipationDto).revision)
+        assertEquals(false, (answers.getValue("DEVICE_RECEIVE_OFF") as DeviceDto).alarmEnabled)
+        assertEquals(6L, (answers.getValue("SHARE_OFF") as SharingDto).shareRevision)
+        assertEquals("", answers.getValue("SESSION_REVOKE"))
+        assertTrue(store.rows.all { it.status == "DONE" })
+    }
+
+    /** FR-025 / PRD 6.4: a revocation ends only on 403/404/410; a refusal keeps it (6-hour cap); an ordinary row ends on a refusal. */
+    @Test fun failuresGoToTheStoreWithTheirStatus() = runTest {
+        val store = FakeStore()
+        val refused = store.add("CONSENT_REVOKE", ALARM)
+        val gone = store.add("SHARE_OFF", GROUP)
+        val rejected = store.add("ACTION", OCCURRENCE)
+        val server = MockServer { s ->
+            when {
+                s.path.endsWith("/consents/revoke") -> json("""{"code":"INVALID_TYPE","messageKey":"x","requestId":"r"}""", 400)
+                s.path.endsWith("/sharing") -> json("""{"code":"NOT_A_MEMBER","messageKey":"x","requestId":"r"}""", 404)
+                else -> json("""{"code":"NOT_STARTED","messageKey":"x","requestId":"r"}""", 422)
+            }
+        }
+        val report = OutboxSender(server.api(), store, FixedClock(t0), Random(7)).flush()
+        assertEquals(OutboxSender.Report(0, 3, 2, 0, null), report)
+        assertEquals(listOf("PENDING", "DEAD", "DEAD"), listOf(refused, gone, rejected).map { r -> store.rows.single { it.entry.id == r.entry.id }.status })
+        val kept = store.rows.single { it.entry.id == refused.entry.id }
+        assertTrue(kept.refused && kept.lastStatus == 400)
+        assertTrue(kept.next > t0 && kept.next <= t0 + 6.hours, "${kept.next}")
+    }
+
+    /** A pass stops at an answer every other row would get too; untried rows stay due. Retries reuse the row's key. */
+    @Test fun aPassStopsWhenTheServerOrNetworkIsDownAndRetriesWithTheSameKey() = runTest {
+        val store = FakeStore()
+        store.add("CONSENT_REVOKE", ALARM, key = "revoke-key-7")
+        store.add("ACTION", OCCURRENCE)
+        val clock = FixedClock(t0)
+        var up = false
+        val server = MockServer { s -> if (!up) json("""{"code":"UNAVAILABLE","messageKey":"x","requestId":"r"}""", 503, "Retry-After" to "120") else if (s.path.endsWith("revoke")) json(participation()) else json("{}") }
+        val sender = OutboxSender(server.api(), store, clock, Random(1))
+        assertEquals(OutboxSender.Report(0, 1, 0, 0, ApiStatus.Kind.BACKOFF), sender.flush())
+        assertEquals(1, server.seen.size, "the ACTION row was not tried")
+        val retryAt = store.row("CONSENT_REVOKE").next
+        assertTrue(retryAt >= t0 + 120.seconds && retryAt <= t0 + 10.minutes, "Retry-After honoured within the transient cap: $retryAt")
+        // Still down for the revoke: only the ACTION row is due now and gets the 503 too.
+        assertEquals(OutboxSender.Report(0, 1, 0, 0, ApiStatus.Kind.BACKOFF), sender.flush())
+        up = true
+        clock.now = t0 + 11.minutes
+        assertEquals(OutboxSender.Report(2, 0, 0, 0, null), sender.flush())
+        assertEquals(listOf("revoke-key-7", "revoke-key-7"), server.seen.filter { it.path.endsWith("revoke") }.map { it.headers["Idempotency-Key"] })
+        // No answer at all: the same.
+        store.add("SHARE_OFF", GROUP)
+        val offline = LarmuApi(io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { throw RuntimeException("offline") }), BASE, StaticAuth())
+        assertEquals(OutboxSender.Report(0, 1, 0, 0, ApiStatus.Kind.BACKOFF), OutboxSender(offline, store, clock).flush())
+        assertEquals(null, store.row("SHARE_OFF").lastStatus)
+    }
+
+    /** 10.2: an answer the sender cannot read (or about another target) is no answer — the revocation stays, same key next time. */
+    @Test fun anUnreadableRevocationAnswerKeepsTheRow() = runTest {
+        val store = FakeStore()
+        store.add("CONSENT_REVOKE", ALARM)
+        val server = MockServer { json(participation(alarmId = "3f2504e0-4f89-41d3-9a0c-0305e82c3301")) }
+        assertEquals(OutboxSender.Report(0, 1, 0, 0, ApiStatus.Kind.BACKOFF), OutboxSender(server.api(), store, FixedClock(t0)).flush())
+        assertEquals("PENDING" to null, store.row("CONSENT_REVOKE").let { it.status to it.lastStatus })
+        assertTrue(store.answers.isEmpty())
+    }
+
+    /** 401: the client renews the session once and repeats with the same key; when it cannot, the pass stops as REAUTH. */
+    @Test fun a401RenewsTheSessionOrStopsThePass() = runTest {
+        val store = FakeStore()
+        store.add("CONSENT_REVOKE", ALARM, key = "revoke-key-9")
+        store.add("ACTION", OCCURRENCE)
+        val server = MockServer { s -> if (s.headers["Authorization"] == "Bearer fresh") json(participation()) else json("""{"code":"SESSION_EXPIRED","messageKey":"x","requestId":"r"}""", 401) }
+        assertEquals(OutboxSender.Report(0, 1, 0, 0, ApiStatus.Kind.REAUTH), OutboxSender(server.api(StaticAuth(token = "stale")), store, FixedClock(t0)).flush())
+        assertEquals(401, store.row("CONSENT_REVOKE").lastStatus)
+        val renewed = MockServer { s -> if (s.headers["Authorization"] == "Bearer fresh") json(if (s.path.endsWith("revoke")) participation() else "{}") else json("{}", 401) }
+        val clock = FixedClock(t0 + 11.minutes)
+        assertEquals(OutboxSender.Report(2, 0, 0, 0, null), OutboxSender(renewed.api(StaticAuth(token = "stale", renewed = "fresh")), store, clock).flush())
+        assertEquals(listOf("revoke-key-9", "revoke-key-9"), renewed.seen.filter { it.path.endsWith("revoke") }.map { it.headers["Idempotency-Key"] })
+    }
+
+    /** Unroutable rows (ALARM_WRITE, a newer kind) are left untouched and do not hide the rows behind them. */
+    @Test fun unroutableRowsAreLeftAlone() = runTest {
+        val store = FakeStore()
+        repeat(3) { store.add("ALARM_WRITE", ALARM, key = "write-key-$it") }
+        store.add("SOMETHING_NEW", ALARM)
+        store.add("ACTION", OCCURRENCE)
+        val server = MockServer { json("{}") }
+        assertEquals(OutboxSender.Report(1, 0, 0, 4, null), OutboxSender(server.api(), store, FixedClock(t0), batch = 2).flush())
+        assertEquals(listOf("/occurrences/$OCCURRENCE/actions"), server.seen.map { it.path })
+        assertEquals(4, store.rows.count { it.status == "PENDING" && it.lastStatus == null })
+    }
+
+    /** M4 착수 조건 5: re-login/reconnect brings refused revocations (6-hour backoff) forward before the pass. */
+    @Test fun resumeSendsOpenRevocationsNow() = runTest {
+        val store = FakeStore()
+        store.add("CONSENT_REVOKE", ALARM).next = t0 + 5.hours
+        store.add("ACTION", OCCURRENCE).next = t0 + 5.hours
+        val server = MockServer { json(participation()) }
+        val sender = OutboxSender(server.api(), store, FixedClock(t0))
+        assertEquals(OutboxSender.Report(0, 0, 0, 0, null), sender.flush())
+        assertEquals(OutboxSender.Report(1, 0, 0, 0, null), sender.resume())
+        assertEquals(1, store.expedited)
+        assertEquals(listOf("/alarms/$ALARM/consents/revoke"), server.seen.map { it.path })
+    }
+
+    @Test fun backoffGrowsAndStaysUnderItsCap() {
+        val random = Random(42)
+        (1L..30L).forEach { attempt ->
+            val step = minOf(2_000L shl (attempt - 1).coerceAtMost(24).toInt(), 10.minutes.inWholeMilliseconds)
+            val d = Backoff.delay(attempt, Backoff.TRANSIENT_CAP, random).inWholeMilliseconds
+            assertTrue(d in step / 2..step, "attempt $attempt: $d not in ${step / 2}..$step")
+            assertTrue(Backoff.delay(attempt, Backoff.REFUSED_CAP, random) <= 6.hours)
+        }
+        val entry = OutboxEntry(1, "k", "CONSENT_REVOKE", ALARM, "{}", 20, revocation = true)
+        assertTrue(Backoff.next(entry, 422, null, t0, random) > t0 + 10.minutes, "a refused revocation waits beyond the transient cap")
+        assertTrue(Backoff.next(entry, 503, null, t0, random) <= t0 + 10.minutes)
+        assertTrue(Backoff.next(entry.copy(kind = "ACTION", revocation = false), 422, null, t0, random) <= t0 + 10.minutes)
+        assertEquals(t0 + 10.minutes, Backoff.next(entry.copy(attempt = 0), 429, 1.hours, t0, random), "Retry-After is capped")
+    }
+}
+
+private fun MockRequestHandleScope.respondNoContent() = respond("", HttpStatusCode.NoContent)

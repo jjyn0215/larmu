@@ -1,6 +1,9 @@
 package app.larmu.sync
 
-import app.larmu.engine.OutboxUploader.UploadResult
+import app.larmu.client.LarmuApi
+import app.larmu.client.OutboxRoutes
+import app.larmu.client.OutboxSender
+import app.larmu.client.SessionAuth
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.MemberEvent
 import app.larmu.shared.domain.MemberOccurrence
@@ -16,15 +19,34 @@ import app.larmu.shared.protocol.MessageType
 import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.ReceiverContext
 import app.larmu.shared.protocol.StopOccurrence
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import app.larmu.shared.domain.LocalConsent
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.protocol.ApiStatus
+import app.larmu.storage.AlarmDatabase
+import app.larmu.storage.LocalLedger
+import app.larmu.storage.OutboxItem
 import app.larmu.storage.OutboxKind
 import app.larmu.storage.OutboxRouting
+import app.larmu.storage.RevocationKind
+import app.larmu.storage.RevocationOutboxApi
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.runBlocking
+import kotlin.random.Random
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** M3 seam: outbox rows → M3 routes and FCM data → shared codec/validator → engine, without network or Firebase SDK. */
+/** Outbox rows → P9 client routes over the ledger (MockEngine) and FCM data → shared codec/validator → engine, without network or Firebase SDK. */
 class ServerContractTest {
     private val user = "11111111-1111-4111-8111-111111111111"
     private val device = "22222222-2222-4222-8222-222222222222"
@@ -33,23 +55,77 @@ class ServerContractTest {
     private val now = Instant.parse("2026-10-19T22:00:30Z")
     private val clock = object : Clock { override fun now() = now }
 
-    @Test fun outboxKindsMapToServerRoutesAndStatusesClassify() {
-        assertEquals(ApiCall("POST", "/api/v1/occurrences/$occurrence/actions"), ServerRoutes.forOutbox(OutboxKind.ACTION, occurrence))
-        assertEquals(ApiCall("POST", "/api/v1/alarms/a/consents/revoke"), ServerRoutes.forOutbox(OutboxKind.CONSENT_REVOKE, "a"))
-        assertNull(ServerRoutes.forOutbox(OutboxKind.ALARM_WRITE, "a"))
-        assertEquals(UploadResult.SENT, ServerRoutes.classify(200))
-        listOf(null, 401, 429, 500, 503).forEach { assertEquals(UploadResult.RETRY, ServerRoutes.classify(it), "$it") }
-        listOf(400, 403, 404, 409, 410, 422).forEach { assertEquals(UploadResult.TERMINAL, ServerRoutes.classify(it), "$it") }
-        // The shared rule agrees for ordinary rows; revocations end only on 403/404/410 (their 400/409/422 keep the row).
-        listOf(null, 400, 401, 403, 404, 408, 409, 410, 422, 429, 500, 503).forEach {
-            assertEquals(ServerRoutes.classify(it) == UploadResult.TERMINAL, OutboxRouting.ends("ACTION", it), "$it")
-            assertEquals(it in OutboxRouting.TERMINAL, OutboxRouting.ends("CONSENT_REVOKE", it), "revocation $it")
+    /** P9: every kind the ledger stores has a client route (ALARM_WRITE waits for the edit flow) and one reading of answers. */
+    @Test fun everyStoredKindHasARouteAndAnswersAreReadOnce() {
+        val kinds = (OutboxKind.entries.map { it.name } + RevocationKind.entries.map { it.name }).toSet()
+        kinds.forEach { kind -> if (kind == OutboxKind.ALARM_WRITE.name) assertNull(OutboxRoutes.of(kind, "a"), kind) else assertNotNull(OutboxRoutes.of(kind, "a"), kind) }
+        assertEquals(OutboxRoutes.Route(HttpMethod.Post, "/occurrences/$occurrence/actions"), OutboxRoutes.of("ACTION", occurrence))
+        assertEquals(OutboxRoutes.Route(HttpMethod.Patch, "/devices/$device"), OutboxRoutes.of("DEVICE_RECEIVE_OFF", device))
+        assertEquals(OutboxRoutes.Route(HttpMethod.Put, "/groups/$group/members/me/sharing"), OutboxRoutes.of("SHARE_OFF", group))
+        // The ledger's rule is the shared one (ApiStatus): revocations end only on 403/404/410, ordinary rows also on a refusal.
+        listOf(null, 400, 401, 403, 404, 408, 409, 410, 422, 429, 500, 503).forEach { status ->
+            kinds.forEach { kind ->
+                val revocation = OutboxRouting.isRevocation(kind)
+                assertEquals(ApiStatus.endsRow(revocation, status), OutboxRouting.ends(kind, status), "$kind $status")
+                assertEquals(ApiStatus.refused(revocation, status), OutboxRouting.refused(kind, status), "$kind $status")
+            }
+            assertEquals(status in OutboxRouting.TERMINAL, OutboxRouting.ends("CONSENT_REVOKE", status), "revocation $status")
+            assertEquals(status != null && !ApiStatus.retried(status), OutboxRouting.ends("ACTION", status), "ordinary $status")
         }
-        val sent = mutableListOf<Pair<ApiCall, String>>()
-        val uploader = ApiOutboxUploader { call, key, _ -> sent += call to key; 200 }
-        assertEquals(UploadResult.SENT, uploader.upload("action-1", "ACTION", occurrence, "{}"))
-        assertEquals("action-1", sent.single().second, "the action ID is the Idempotency-Key on every retry")
-        assertEquals(UploadResult.TERMINAL, uploader.upload("x", "BOGUS", occurrence, "{}"))
+        assertEquals(setOf(RevocationKind.CONSENT_REVOKE.name, RevocationKind.DEVICE_RECEIVE_OFF.name, RevocationKind.SHARE_OFF.name), kinds.filter(OutboxRouting::isRevocation).toSet())
+    }
+
+    /** s1-verification 10.6 M4 착수 조건 2·3·5 end to end: the client sender over the real ledger (in-memory SQLite, MockEngine). */
+    @OptIn(RevocationOutboxApi::class)
+    @Test fun theSenderHandsAnswersAndStatusesToTheLedger() = runBlocking {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AlarmDatabase.Schema.create(it) }
+        val ledger = LocalLedger(AlarmDatabase(driver))
+        val ns = "account:$user"
+        val alarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        ledger.saveConsent(ns, LocalConsent(Participation(alarm, user, true, 12, null, allowRemoteDismiss = true, dismissConsentEpoch = 2)))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), "revoke-c1", now)
+        ledger.applyServerReceive(ns, device, true)
+        ledger.enqueueRevocation(ns, RevocationKind.DEVICE_RECEIVE_OFF, device, """{"alarmEnabled":false}""", "receive-d1", now)
+        assertEquals(Outcome.APPLIED, ledger.applyServerSharing(ns, group, true, 5))
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, group, """{"shareResponse":false,"baseShareRevision":"5"}""", "share-s1", now)
+        ledger.enqueue(ns, OutboxItem("logout-1", OutboxKind.SESSION_REVOKE, device, "{}"), now)
+        var revokeAnswers = 0
+        val seen = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath.removePrefix("/api/v1")
+            seen += "${request.method.value} $path ${request.headers["Idempotency-Key"]}"
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            when {
+                path.endsWith("/consents/revoke") && revokeAnswers++ == 0 -> respond("""{"code":"INVALID_TYPE","messageKey":"x","requestId":"r"}""", HttpStatusCode.BadRequest, json)
+                path.endsWith("/consents/revoke") -> respond("""{"alarmId":"$alarm","userId":"$user","optedIn":true,"revision":"13","snoozeMinutes":5,"dismissScope":"SELF_DEVICES",""" +
+                    """"snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,"dismissConsentEpoch":"3","snoozeConsentEpoch":"0"}""", HttpStatusCode.OK, json)
+                path == "/devices/$device" -> respond("""{"deviceId":"$device","platform":"ANDROID","alarmEnabled":false,"hasPushToken":true,"createdAt":"2026-10-01T00:00:00Z"}""", HttpStatusCode.OK, json)
+                path.endsWith("/sharing") -> respond("""{"code":"NOT_A_MEMBER","messageKey":"x","requestId":"r"}""", HttpStatusCode.NotFound, json)
+                else -> respond("", HttpStatusCode.NoContent)
+            }
+        }
+        val api = LarmuApi(HttpClient(engine), "https://api.test/api/v1", SessionAuth.NONE)
+        val sender = OutboxSender(api, LedgerOutboxStore(ledger, ns), clock, Random(3))
+        // Revoke refused (400): kept and blocking, counted as sent so the session revoke may go; receive-off answer stored;
+        // sharing-off gone (404): ended, the server value decides again.
+        val first = sender.flush()
+        assertEquals(OutboxSender.Report(sent = 2, failed = 2, ended = 1, skipped = 0, stopped = null), first)
+        assertEquals(listOf("POST /alarms/$alarm/consents/revoke revoke-c1", "PATCH /devices/$device receive-d1", "PUT /groups/$group/members/me/sharing share-s1",
+            "POST /sessions/revoke logout-1"), seen)
+        assertEquals(false, ledger.loadConsent(ns, alarm, user)!!.allows(ActionType.DISMISS))
+        assertEquals(400, ledger.revocationErrors(ns).single().refusedStatus)
+        assertEquals(false, ledger.receiveEnabled(ns, device))
+        assertEquals(true, ledger.shareResponse(ns, group))
+        assertEquals(1, ledger.outboxCount(ns, "PENDING"))
+        // Waiting for its backoff it is not due; re-login/reconnect sends the revoke now and its answer ends it (R13, epoch 3).
+        assertEquals(0, sender.flush().sent)
+        assertEquals(1, sender.resume().sent)
+        val consent = ledger.loadConsent(ns, alarm, user)!!
+        assertEquals(Triple(13L, 3L, emptySet<ActionType>()), Triple(consent.confirmed.revision, consent.confirmed.dismissConsentEpoch, consent.pendingRevoke))
+        assertEquals("POST /alarms/$alarm/consents/revoke revoke-c1", seen.last(), "same key on every attempt")
+        assertEquals(0, ledger.outboxCount(ns, "PENDING"))
+        assertEquals(listOf(3L, 1L), listOf(ledger.outboxCount(ns, "DONE"), ledger.outboxCount(ns, "DEAD")))
+        driver.close()
     }
 
     private fun stop(eventId: String, sessionEpoch: Long = 3, membershipEpoch: Long = 2, expires: Instant = now + kotlin.time.Duration.parse("90s")): Map<String, String> {

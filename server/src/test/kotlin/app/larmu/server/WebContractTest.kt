@@ -1,0 +1,104 @@
+package app.larmu.server
+
+import app.larmu.shared.protocol.ApiStatus
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode.Companion.Accepted
+import io.ktor.http.HttpStatusCode.Companion.Conflict
+import io.ktor.http.HttpStatusCode.Companion.Created
+import io.ktor.http.HttpStatusCode.Companion.Forbidden
+import io.ktor.http.HttpStatusCode.Companion.OK
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * Web contract goldens (docs/m4-m5-plan.md 2.3, P9): real route answers as a browser session gets them, written to
+ * `server/build/web-contract/<Schema>[.<case>].json` for `pnpm -C web test:contract`, which parses each with the zod schema of
+ * that name (missing field or wrong type fails). Generated, never checked in. `ApiStatus.json` is the shared answer reading
+ * (`ApiStatus.of`) the web client mirrors.
+ */
+class WebContractTest {
+    private val dir = File(requireNotNull(System.getProperty("larmu.webContractDir")) { "larmu.webContractDir not set" })
+
+    private fun write(name: String, body: String) {
+        dir.mkdirs()
+        File(dir, "$name.json").writeText(body)
+    }
+
+    private fun Res.golden(name: String): Res = also { write(name, body) }
+
+    @Test fun routeAnswersForTheWeb() = TestEnv().use { env ->
+        dir.deleteRecursively()
+        env.http {
+            val ann = user("ann"); val bob = user("bob")
+            call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann"}""", origin = WEB_ORIGIN).expect(Created).golden("WebSessionResponse")
+            val web = web("ann")
+            web.get("/sessions/csrf").expect(OK).golden("CsrfResponse")
+            val profile = web.get("/account/profile").expect(OK).golden("ProfileDto")
+            web.patch("/account/preferences", """{"hourCycle":"H12","baseRevision":"${profile.str("profileRevision")}"}""").expect(OK).golden("ProfileDto.preferences")
+            web.get("/devices").expect(OK).golden("DeviceList")
+
+            // Groups and invites, as the web manages them.
+            val g = web.post("/groups", """{"name":"Family","color":2}""").expect(Created).golden("GroupDto").str("groupId")
+            val token = web.post("/groups/$g/invites", """{"ttlHours":24,"maxUses":3}""").expect(Created).golden("InviteCreated").str("token")
+            bob.post("/invites/preview", """{"token":"$token"}""", idem = null).expect(OK).golden("InvitePreview")
+            bob.join(token).expect(OK)
+            web.get("/groups").expect(OK).golden("GroupList")
+            val detail = web.get("/groups/$g").expect(OK).golden("GroupDetail")
+            web.get("/groups/$g/invites").expect(OK).golden("InviteList")
+            web.get("/groups/$g/succession-preview").expect(OK).golden("SuccessionPreview")
+
+            // Alarms: a group alarm both take part in (consent is granted on the phone, D9) and a personal one.
+            val a = web.post("/alarms", """{"scope":"GROUP","groupId":"$g","title":"Wake up","schedule":$DAILY_0700}""").expect(Created).golden("AlarmDto")
+                .json["definition"]!!.jsonObject["alarmId"]!!.jsonPrimitive.content
+            val mine = web.post("/alarms", """{"scope":"PERSONAL","title":"Mine","schedule":$DAILY_0700}""").expect(Created).golden("AlarmDto.personal")
+                .json["definition"]!!.jsonObject["alarmId"]!!.jsonPrimitive.content
+            ann.participate(a).expect(OK); bob.participate(a).expect(OK)
+            // A stale edit: the 409 carries the latest alarm for the comparison (G2).
+            web.patch("/alarms/$a", """{"title":"Late","schedule":$DAILY_0700,"baseRevision":"0"}""").expect(Conflict).golden("ApiError")
+            web.get("/alarms").expect(OK).golden("AlarmList")
+            web.get("/alarms/$a").expect(OK).golden("AlarmDto.participation")
+            web.get("/alarms/$a/devices").expect(OK).golden("AlarmDeviceList")
+            web.get("/alarms/$a/plan").expect(OK).golden("AlarmPlanProjection")
+            web.get("/plan").expect(OK).golden("SchedulePlanResponse")
+            web.get("/today").expect(OK).golden("TodayResponse")
+
+            // Ringing: Bob's group dismiss on Ann (remoteStopped), Ann's own web snooze on her personal alarm (ownState).
+            env.clock.current = FIRST_PLANNED + 30.seconds
+            ann.ringing(a).expect(OK)
+            bob.act(a, "DISMISS", "CONSENTED_GROUP", at = env.clock.now()).expect(OK)
+            web.act(mine, "SNOOZE", at = env.clock.now()).expect(OK).golden("ActionResponse")
+            val plan = web.get("/ring-plan").expect(OK).golden("RingPlanResponse")
+            assertTrue("remoteStopped" in plan.body && "snoozeUntil" in plan.body, plan.body)
+            web.get("/groups/$g/occurrences").expect(OK).golden("GroupOccurrencesPage")
+            web.get("/history/me").expect(OK).golden("HistoryPage")
+            web.get("/sync?cursor=0&limit=100").expect(OK).golden("SyncPage")
+            web.post("/sync/acks", """{"acks":[]}""", idem = null).expect(Forbidden, "WEB_ACTION_NOT_SUPPORTED").golden("ApiError.webAck")
+
+            // What the web may turn off: sharing, a remote consent, a phone's receiving.
+            val shareRevision = detail.json["group"]!!.jsonObject["shareRevision"]!!.jsonPrimitive.content
+            web.put("/groups/$g/members/me/sharing", """{"shareResponse":false,"baseShareRevision":"$shareRevision"}""").expect(OK).golden("SharingDto")
+            web.post("/alarms/$a/consents/revoke", """{"type":"SNOOZE"}""").expect(OK).golden("ParticipationDto")
+            web.patch("/devices/${ann.deviceId}", """{"alarmEnabled":false}""").expect(OK).golden("DeviceDto")
+
+            // Rights (D8: recent sign-in first).
+            web.post("/sessions/reauth", """{"idToken":"dev:ann"}""", idem = null).expect(OK).golden("ReauthResponse")
+            web.get("/account/data").expect(OK).golden("AccountData")
+            val job = web.post("/account/export").expect(Accepted).golden("JobAccepted").str("jobId")
+            web.get("/account/export/$job/status").expect(OK).golden("JobStatus")
+        }
+        // The shared answer reading, for the web client's mirror of it.
+        val statuses = listOf(null, 200, 201, 204, 304, 400, 401, 403, 404, 408, 409, 410, 422, 429, 500, 502, 503)
+        write("ApiStatus", JsonObject(mapOf("cases" to JsonArray(statuses.map {
+            JsonObject(mapOf("status" to (it?.let(::JsonPrimitive) ?: JsonNull), "kind" to JsonPrimitive(ApiStatus.of(it).name)))
+        }))).toString())
+        assertTrue(File(dir, "RingPlanResponse.json").isFile && File(dir, "ApiStatus.json").isFile)
+    }
+}

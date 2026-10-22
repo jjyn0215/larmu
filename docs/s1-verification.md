@@ -303,6 +303,14 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 4. 화면: `revocationErrors`의 `status == null`(마지막 시도에 응답 없음: 오프라인·타임아웃)은 오류로 보이지 말고 “연결되면 보내요”로 따로 다룬다. `refusedStatus != null`(서버가 거절)은 오류로 보이고 앱 업데이트·문의를 안내하며, 그 밖(5xx·429 등)은 “다시 보내는 중”으로 둔다. 거절된 철회는 세션 철회를 막지 않으므로 로그아웃 뒤에도 남아 같은 계정 재로그인 때 다시 간다는 것도 로그아웃 경고에 담는다.
 5. 재로그인·재연결 때 열린 철회 행의 `next_attempt_at`을 지금 시각으로 당긴다. 거절 백오프 상한(6시간) 때문에 “재로그인 때 다른 작업보다 먼저 보냄”(design/final 로그아웃·재로그인)이 지켜지지 않을 수 있어서다.
 
+**M4 착수 조건 상태(P9, 2026-10-23, 브랜치 `p9`, 로컬 검증만)**
+- 판정 단일 출처: shared `protocol/ApiStatus`(OK·REAUTH 401·BACKOFF 무응답/408/429/5xx·TERMINAL 403/404/410·REJECTED 그 밖, `endsRow`·`refused`). storage `OutboxRouting.ends`·`refused`는 이것에 위임(2xx 외 판정 동일, `ServerContractTest`가 저장 kind 8개 × 상태 12개로 고정), `:shared:client`도 이것을 쓰고, 웹은 서버 테스트가 쓴 `ApiStatus.json` 골든으로 같은지 확인한다. 앱의 M3 `ServerRoutes.classify`·`ApiTransport`·`ApiOutboxUploader`·엔진 `OutboxUploader` 포트는 지웠다(호출처 없음, 철회 400을 TERMINAL로 보던 판정이 사라짐).
+- 1 **완료**: `:shared:client` `ReceiveReadFence` — 이 클라이언트의 수신 쓰기(`POST /devices`, `PATCH /devices/{id}`, outbox 수신 끄기 포함, 응답 없이 끝나도)보다 먼저 시작한 `GET /devices`·`GET /sync/snapshot` 응답은 넘기지 않고 다시 읽는다(3회 뒤 `STALE_READ`). `DeviceDto` 수신 revision(서버 Flyway)은 여전히 사용자 결정 대기.
+- 2 **완료**: `markOutboxDone`·`markOutboxDead`에 `status = 'PENDING'` 가드, `fail()`은 끝난 행이면 false(`aFinishedRowStaysFinished`).
+- 3 **완료**: `OutboxSender`(`:shared:client`)가 철회 2xx 본문을 `OutboxStore.completeConsentRevoke/ReceiveOff/ShareOff`로, 실패는 상태째 `fail`로 넘긴다(본문을 못 읽거나 다른 대상의 응답이면 무응답 취급·행 유지). androidApp `LedgerOutboxStore`가 원장에 잇고, 실제 원장 + MockEngine 종단 테스트가 400 유지·404 종결·응답 본문 반영(R13)·같은 키 재전송을 고정. 백오프: 2초부터 지수, 일시 실패 상한 10분·철회 거절 상한 6시간, 단계 상위 절반에서 무작위(서버 워커와 같은 식), `Retry-After`는 상한 안에서 따름.
+- 4 **미착수(화면, A8)**: `revocationErrors` 표시 구분은 M4 화면 작업.
+- 5 **완료**: `LocalLedger.expediteRevocations(ns, now)`(열린 철회의 `next_attempt_at`을 지금으로, 다른 행·다른 namespace는 그대로) + `OutboxSender.resume()`(당긴 뒤 전송). 앱이 재로그인·재연결 때 부르는 연결은 I1/동기화 루프 몫.
+
 참고: v5 시점에 이미 거절된 행은 v6에서 `refused_status`가 NULL이라 다음 거절을 받을 때까지(최대 6시간) 세션 철회를 계속 막는다. 이는 안전한 쪽(철회 우선)으로 기울고 다음 시도에서 저절로 풀리므로 backfill(옛 `last_error`에서 거절 상태 복원)은 하지 않는다.
 
 ### 10.7 리뷰 alt2 재확인 반영 (조건부 승인, 커밋 `8c08d79`)

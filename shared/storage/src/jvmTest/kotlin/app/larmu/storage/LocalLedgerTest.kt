@@ -621,5 +621,69 @@ class LocalLedgerTest {
         listOf("ACTION", "IMPORT", "ACK", "SESSION_REVOKE", "ALARM_WRITE", "SOMETHING_NEW").forEach { assertEquals(false, OutboxRouting.keepWhenUnmapped(it), it) }
     }
 
+    /** s1-verification 10.6 M4 착수 조건 2: a late answer to a row that already ended (2xx or terminal) changes nothing. */
+    @Test fun aFinishedRowStaysFinished() {
+        val t0 = t("2026-10-13T06:00:00Z")
+        val device = "33333333-3333-4333-8333-333333333333"
+        val group = "99999999-9999-4999-8999-999999999999"
+        fun status(key: String) = driver.executeQuery(null, "SELECT status FROM outbox WHERE idempotency_key = '$key'",
+            { c -> c.next(); app.cash.sqldelight.db.QueryResult.Value(c.getString(0)) }, 0).value
+        fun id(key: String) = ledger.due(ns, t0).first { it.idempotency_key == key }.id
+        // Ordinary rows: DONE stays DONE after a late 404, DEAD stays DEAD after a late 2xx.
+        ledger.enqueue(ns, upload("a1"), t0)
+        ledger.enqueue(ns, upload("a2"), t0)
+        val a1 = id("a1"); val a2 = id("a2")
+        ledger.complete(a1)
+        assertEquals(false, ledger.fail(a1, 404, "gone", t0))
+        assertEquals(false, ledger.fail(a1, 503, "unavailable", t0))
+        assertEquals(true, ledger.fail(a2, 404, "gone", t0))
+        ledger.complete(a2)
+        assertEquals(false, ledger.fail(a2, 410, "gone", t0))
+        assertEquals(listOf("DONE", "DEAD"), listOf(status("a1"), status("a2")))
+        // Revocations: the answer ended it, a late terminal answer does not turn it DEAD; a terminal end is not revived by a late answer.
+        ledger.applyServerReceive(ns, device, true)
+        ledger.enqueueRevocation(ns, RevocationKind.DEVICE_RECEIVE_OFF, device, """{"alarmEnabled":false}""", "d1", t0)
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, group, """{"shareResponse":false,"baseShareRevision":"5"}""", "s1", t0)
+        val d1 = id("d1"); val s1 = id("s1")
+        ledger.completeReceiveOff(ns, d1, false)
+        assertEquals(false, ledger.fail(d1, 403, "gone", t0))
+        assertEquals(true, ledger.fail(s1, 404, "gone", t0))
+        ledger.completeShareOff(ns, s1, false, 6)
+        assertEquals(listOf("DONE", "DEAD"), listOf(status("d1"), status("s1")))
+        assertEquals(false, ledger.receiveEnabled(ns, device))
+        assertEquals(0, ledger.outboxCount(ns, "PENDING"))
+    }
+
+    /** s1-verification 10.6 M4 착수 조건 5: re-login/reconnect brings open revocations forward, nothing else. */
+    @Test fun reconnectBringsOpenRevocationsForward() {
+        val t0 = t("2026-10-13T06:00:00Z")
+        val sixHours = t("2026-10-13T12:00:00Z")
+        val now = t("2026-10-13T06:30:00Z")
+        ledger.saveConsent(ns, LocalConsent(Participation(alarm, user, true, 4, 3, allowRemoteDismiss = true, dismissConsentEpoch = 2)))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), "c1", t0)
+        ledger.enqueueRevocation(ns, RevocationKind.DEVICE_RECEIVE_OFF, "d", "{}", "d1", t0)
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, "g", "{}", "s1", t0)
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, "g2", "{}", "s2", t0)
+        ledger.enqueue(ns, upload("a1"), t0)
+        ledger.enqueue(other, upload("o1"), t0)
+        ledger.enqueueRevocation(other, RevocationKind.SHARE_OFF, "g", "{}", "o2", t0)
+        val rows = ledger.due(ns, t0).associate { it.idempotency_key to it.id }
+        // Refused (6-hour backoff), offline, rate limited, ended; the ordinary row and the other namespace wait too.
+        ledger.fail(rows.getValue("c1"), 400, "refused", sixHours)
+        ledger.fail(rows.getValue("d1"), null, "offline", sixHours)
+        ledger.fail(rows.getValue("s1"), 429, "slow down", sixHours)
+        ledger.fail(rows.getValue("s2"), 404, "gone", sixHours)
+        ledger.fail(rows.getValue("a1"), 503, "unavailable", sixHours)
+        ledger.due(other, t0).forEach { ledger.fail(it.id, 503, "unavailable", sixHours) }
+        assertEquals(emptyList(), ledger.due(ns, now).map { it.idempotency_key })
+        assertEquals(3, ledger.expediteRevocations(ns, now))
+        assertEquals(listOf("c1", "d1", "s1"), ledger.due(ns, now).map { it.idempotency_key })
+        assertEquals(emptyList(), ledger.due(other, now).map { it.idempotency_key })
+        // Already due rows are not pushed back; repeating it is harmless.
+        assertEquals(0, ledger.expediteRevocations(ns, now))
+        assertEquals(listOf("c1", "d1", "s1"), ledger.due(ns, now).map { it.idempotency_key })
+        assertEquals(400, ledger.revocationErrors(ns).first().refusedStatus)
+    }
+
     private fun db() = AlarmDatabase(driver)
 }

@@ -69,16 +69,3 @@ sealed interface ActionResult {
     data class Rejected(val reason: String) : ActionResult
 }
 
-/**
- * Uploading outbox rows. M3 maps rows to server routes (`sync.ApiOutboxUploader`); the HTTP transport arrives in M4, so
- * rows stay PENDING until then (PRD 6.4 큐). [aggregateId] is the occurrence/alarm the route is keyed by.
- */
-fun interface OutboxUploader {
-    fun upload(idempotencyKey: String, kind: String, aggregateId: String, payload: String): UploadResult
-
-    enum class UploadResult { SENT, RETRY, TERMINAL, NOT_CONFIGURED }
-
-    companion object {
-        val NONE = OutboxUploader { _, _, _, _ -> UploadResult.NOT_CONFIGURED }
-    }
-}

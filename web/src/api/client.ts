@@ -1,0 +1,246 @@
+import type { z } from 'zod';
+import * as S from './schemas';
+import { classifyStatus, type ApiKind } from './status';
+
+/*
+ * Web client for `/api/v1` (PRD 7.2, P9). The session is the HttpOnly cookie the server sets (same origin through Caddy, the
+ * browser sends it); the web stores no token (W1). Writes carry `X-CSRF-Token` — kept in memory only, from the sign-in answer or
+ * `GET /sessions/csrf` — and the caller's Idempotency-Key, reused on every repeat of the same write. Answers are read with the
+ * zod schemas and judged by `classifyStatus` (shared ApiStatus).
+ */
+
+export type ApiResult<T> =
+  | { ok: true; value: T; status: number; replayed: boolean }
+  | { ok: false; status: number | null; kind: ApiKind; code: string; error?: S.ApiErrorBody; retryAfterMs?: number };
+
+/** A 2xx whose body does not match its schema: treated as no answer (the same key repeats it). */
+export const UNREADABLE_ANSWER = 'UNREADABLE_ANSWER';
+/** The answer is about another account than the signed-in one (S1-c: drop it). */
+export const USER_MISMATCH = 'USER_MISMATCH';
+export const PAGING_STALLED = 'PAGING_STALLED';
+export const NO_ANSWER = 'NO_ANSWER';
+
+const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const KEY_SHAPE = /^[A-Za-z0-9._:-]{8,128}$/;
+
+export type Query = Record<string, string | number | boolean | null | undefined>;
+
+export interface RequestOptions<T> {
+  body?: unknown;
+  /** Required on writes the server keeps a receipt for; one per logical write (`newIdempotencyKey`), reused on retries. */
+  idempotencyKey?: string;
+  query?: Query;
+  /** null: an answer without body (204). */
+  schema: z.ZodType<T> | null;
+}
+
+export interface ApiClientOptions {
+  /** `/api/v1` (Caddy keeps the prefix); `VITE_API_BASE_URL` overrides it in development. */
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  /**
+   * 401: sign in again (Firebase JS → `signIn`) and resolve true to repeat the request once with the same key. Without it a
+   * 401 is returned as REAUTH.
+   */
+  reauthenticate?: () => Promise<boolean>;
+}
+
+export const newIdempotencyKey = (): string => crypto.randomUUID();
+
+export class ApiClient {
+  readonly baseUrl: string;
+  private readonly fetcher: typeof fetch;
+  private readonly relogin?: () => Promise<boolean>;
+  private csrfToken: string | null = null;
+
+  constructor(options: ApiClientOptions = {}) {
+    this.baseUrl = (options.baseUrl ?? '/api/v1').replace(/\/+$/, '');
+    this.fetcher = options.fetch ?? ((input, init) => fetch(input, init));
+    this.relogin = options.reauthenticate;
+  }
+
+  /** Forget the CSRF token (sign-out, account switch). */
+  clearSession(): void {
+    this.csrfToken = null;
+  }
+
+  async request<T>(method: string, path: string, options: RequestOptions<T>): Promise<ApiResult<T>> {
+    const key = options.idempotencyKey;
+    if (key !== undefined && !KEY_SHAPE.test(key)) throw new Error('Idempotency-Key must match ' + KEY_SHAPE.source);
+    let answer = await this.send(method, path, options);
+    if (answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
+      answer = await this.send(method, path, options);
+    }
+    if (answer.status === 401 && this.relogin && (await this.relogin())) {
+      answer = await this.send(method, path, options);
+    }
+    return this.read(answer, options.schema);
+  }
+
+  private async send(method: string, path: string, options: { body?: unknown; idempotencyKey?: string; query?: Query }): Promise<Raw> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
+    if (UNSAFE.has(method) && path !== '/sessions/web') {
+      if (this.csrfToken === null) await this.refreshCsrf();
+      if (this.csrfToken !== null) headers['X-CSRF-Token'] = this.csrfToken;
+    }
+    try {
+      const response = await this.fetcher(this.baseUrl + path + queryString(options.query), {
+        method, headers, credentials: 'same-origin', body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      });
+      const text = await response.text();
+      return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text) };
+    } catch {
+      return { status: null, text: '', headers: null, error: undefined };
+    }
+  }
+
+  private read<T>(raw: Raw, schema: z.ZodType<T> | null): ApiResult<T> {
+    const kind = classifyStatus(raw.status);
+    if (kind !== 'OK') {
+      const retryAfter = Number(raw.headers?.get('Retry-After') ?? NaN);
+      return {
+        ok: false, status: raw.status, kind, code: raw.status === null ? NO_ANSWER : raw.error?.code ?? `HTTP_${raw.status}`, error: raw.error,
+        retryAfterMs: Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter * 1000 : undefined,
+      };
+    }
+    const replayed = raw.headers?.get('Idempotency-Replayed') === 'true';
+    if (schema === null) return { ok: true, value: undefined as T, status: raw.status!, replayed };
+    let json: unknown;
+    try { json = JSON.parse(raw.text); } catch { return unreadable(); }
+    const parsed = schema.safeParse(json);
+    return parsed.success ? { ok: true, value: parsed.data, status: raw.status!, replayed } : unreadable();
+  }
+
+  /** `GET /sessions/csrf` for the current cookie session; false when there is none (signed out). */
+  async refreshCsrf(): Promise<boolean> {
+    try {
+      const response = await this.fetcher(this.baseUrl + '/sessions/csrf', { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      if (!response.ok) return false;
+      const parsed = S.CsrfResponse.safeParse(JSON.parse(await response.text()));
+      if (!parsed.success) return false;
+      this.csrfToken = parsed.data.csrfToken;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------------ session / account
+
+  /** `POST /sessions/web` with a fresh Firebase ID token: the server sets the cookie; the CSRF token is kept in memory. */
+  async signIn(idToken: string): Promise<ApiResult<z.infer<typeof S.WebSessionResponse>>> {
+    const result = await this.request('POST', '/sessions/web', { body: { idToken }, schema: S.WebSessionResponse });
+    if (result.ok) this.csrfToken = result.value.csrfToken;
+    return result;
+  }
+  async signOut(key: string) {
+    const result = await this.request('POST', '/sessions/revoke', { body: { scope: 'CURRENT' }, idempotencyKey: key, schema: null });
+    this.clearSession();
+    return result;
+  }
+  /** Recent Google sign-in for the rights API (D8). */
+  reauth(idToken: string) { return this.request('POST', '/sessions/reauth', { body: { idToken }, schema: S.ReauthResponse }); }
+  profile() { return this.request('GET', '/account/profile', { schema: S.ProfileDto }); }
+  updatePreferences(body: S.PreferencesUpdate, key: string) { return this.request('PATCH', '/account/preferences', { body, idempotencyKey: key, schema: S.ProfileDto }); }
+  updateProfile(body: S.ProfileUpdate, key: string) { return this.request('PATCH', '/account/profile', { body, idempotencyKey: key, schema: S.ProfileDto }); }
+  accountData() { return this.request('GET', '/account/data', { schema: S.AccountData }); }
+  requestExport(key: string) { return this.request('POST', '/account/export', { body: {}, idempotencyKey: key, schema: S.JobAccepted }); }
+  exportStatus(jobId: string) { return this.request('GET', `/account/export/${seg(jobId)}/status`, { schema: S.JobStatus }); }
+  requestDeletion(body: S.DeletionRequest, key: string) { return this.request('POST', '/account/deletion', { body, idempotencyKey: key, schema: S.JobAccepted }); }
+
+  // ------------------------------------------------------------------ devices
+
+  devices() { return this.request('GET', '/devices', { schema: S.DeviceList }); }
+  /** The web can turn a phone's receiving on or off (G4); the phone learns it through DEVICE_DISABLED. */
+  updateDevice(deviceId: string, body: S.DeviceUpdate, key: string) {
+    return this.request('PATCH', `/devices/${seg(deviceId)}`, { body, idempotencyKey: key, schema: S.DeviceDto });
+  }
+  deleteDevice(deviceId: string, key: string) { return this.request('DELETE', `/devices/${seg(deviceId)}`, { idempotencyKey: key, schema: null }); }
+
+  // ------------------------------------------------------------------ groups / invites
+
+  groups() { return this.request('GET', '/groups', { schema: S.GroupList }); }
+  group(groupId: string) { return this.request('GET', `/groups/${seg(groupId)}`, { schema: S.GroupDetail }); }
+  createGroup(body: S.GroupCreate, key: string) { return this.request('POST', '/groups', { body, idempotencyKey: key, schema: S.GroupDto }); }
+  updateGroup(groupId: string, body: S.GroupUpdate, key: string) { return this.request('PATCH', `/groups/${seg(groupId)}`, { body, idempotencyKey: key, schema: S.GroupDto }); }
+  createInvite(groupId: string, body: S.InviteCreate, key: string) {
+    return this.request('POST', `/groups/${seg(groupId)}/invites`, { body, idempotencyKey: key, schema: S.InviteCreated });
+  }
+  invites(groupId: string) { return this.request('GET', `/groups/${seg(groupId)}/invites`, { schema: S.InviteList }); }
+  revokeInvite(inviteId: string, key: string) { return this.request('DELETE', `/invites/${seg(inviteId)}`, { idempotencyKey: key, schema: null }); }
+  /** The invite token travels in the body only (it is in the URL fragment, never sent or logged). */
+  previewInvite(token: string) { return this.request('POST', '/invites/preview', { body: { token }, schema: S.InvitePreview }); }
+  acceptInvite(token: string, key: string) { return this.request('POST', '/invites/accept', { body: { token }, idempotencyKey: key, schema: S.GroupDto }); }
+  successionPreview(groupId: string) { return this.request('GET', `/groups/${seg(groupId)}/succession-preview`, { schema: S.SuccessionPreview }); }
+  updateMemberRole(groupId: string, userId: string, role: 'OWNER' | 'ADMIN' | 'MEMBER', key: string) {
+    return this.request('PATCH', `/groups/${seg(groupId)}/members/${seg(userId)}`, { body: { role }, idempotencyKey: key, schema: S.GroupDetail });
+  }
+  leaveGroup(groupId: string, key: string, choice: { successorUserId?: string; archive?: boolean } = {}) {
+    return this.request('DELETE', `/groups/${seg(groupId)}/members/me`, {
+      idempotencyKey: key, schema: null, query: { successorUserId: choice.successorUserId, archive: choice.archive ? 'true' : undefined },
+    });
+  }
+  setSharing(groupId: string, body: S.SharingUpdate, key: string) {
+    return this.request('PUT', `/groups/${seg(groupId)}/members/me/sharing`, { body, idempotencyKey: key, schema: S.SharingDto });
+  }
+  groupOccurrences(groupId: string, query: { date?: string; cursor?: number; limit?: number } & S.ViewQuery = {}) {
+    return this.request('GET', `/groups/${seg(groupId)}/occurrences`, { query, schema: S.GroupOccurrencesPage });
+  }
+
+  // ------------------------------------------------------------------ alarms / plans / actions
+
+  alarms(query: { cursor?: string; limit?: number } = {}) { return this.request('GET', '/alarms', { query, schema: S.AlarmList }); }
+  alarm(alarmId: string) { return this.request('GET', `/alarms/${seg(alarmId)}`, { schema: S.AlarmDto }); }
+  alarmDevices(alarmId: string) { return this.request('GET', `/alarms/${seg(alarmId)}/devices`, { schema: S.AlarmDeviceList }); }
+  createAlarm(body: S.AlarmCreate, key: string) { return this.request('POST', '/alarms', { body, idempotencyKey: key, schema: S.AlarmDto }); }
+  updateAlarm(alarmId: string, body: S.AlarmUpdate, key: string) { return this.request('PATCH', `/alarms/${seg(alarmId)}`, { body, idempotencyKey: key, schema: S.AlarmDto }); }
+  deleteAlarm(alarmId: string, baseRevision: string, key: string) {
+    return this.request('DELETE', `/alarms/${seg(alarmId)}`, { query: { baseRevision }, idempotencyKey: key, schema: S.AlarmDto });
+  }
+  alarmPlan(alarmId: string, query: { from?: string; to?: string } & S.ViewQuery = {}) {
+    return this.request('GET', `/alarms/${seg(alarmId)}/plan`, { query, schema: S.AlarmPlanProjection });
+  }
+  /** One page of `/plan`; `fetchPlan` (plans.ts) follows a truncated answer. */
+  planPage(query: { from?: string; to?: string } & S.ViewQuery = {}) { return this.request('GET', '/plan', { query, schema: S.SchedulePlanResponse }); }
+  /** One page of `/ring-plan`; `fetchRingPlan` (plans.ts) follows a truncated answer and checks the account. */
+  ringPlanPage(query: { from?: string; to?: string } & S.ViewQuery = {}) { return this.request('GET', '/ring-plan', { query, schema: S.RingPlanResponse }); }
+  today(query: S.ViewQuery = {}) { return this.request('GET', '/today', { query, schema: S.TodayResponse }); }
+  /** D9: the web only turns remote permissions off. */
+  revokeConsent(alarmId: string, body: S.ConsentRevokeRequest, key: string) {
+    return this.request('POST', `/alarms/${seg(alarmId)}/consents/revoke`, { body, idempotencyKey: key, schema: S.ParticipationDto });
+  }
+  /** Web SELF action (S1-c C2); build the body with `selfAction` (actions.ts). Its actionId is the Idempotency-Key. */
+  act(occurrenceId: string, body: S.OccurrenceActionRequest) {
+    return this.request('POST', `/occurrences/${seg(occurrenceId)}/actions`, { body, idempotencyKey: body.actionId, schema: S.ActionResponse });
+  }
+  history(query: { cursor?: number; limit?: number } = {}) { return this.request('GET', '/history/me', { query, schema: S.HistoryPage }); }
+  syncPage(cursor: string, limit?: number) { return this.request('GET', '/sync', { query: { cursor, limit }, schema: S.SyncPage }); }
+}
+
+type Raw = { status: number | null; text: string; headers: Headers | null; error: S.ApiErrorBody | undefined };
+
+function errorBody(status: number, text: string): S.ApiErrorBody | undefined {
+  if (status >= 200 && status <= 299) return undefined;
+  try {
+    const parsed = S.ApiError.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function unreadable<T>(): ApiResult<T> {
+  return { ok: false, status: null, kind: 'BACKOFF', code: UNREADABLE_ANSWER };
+}
+
+function queryString(query?: Query): string {
+  if (!query) return '';
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) if (value !== undefined && value !== null) params.append(name, String(value));
+  const text = params.toString();
+  return text ? '?' + text : '';
+}
+
+const seg = (id: string) => encodeURIComponent(id);

@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import { ApiClient, NO_ANSWER, UNREADABLE_ANSWER, newIdempotencyKey } from './client';
+import { classifyStatus } from './status';
+import { ALARM, USER, error, fakeFetch } from './testing';
+
+const participation = {
+  alarmId: ALARM, userId: USER, optedIn: true, revision: '9007199254740993', snoozeMinutes: 5, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES',
+  allowRemoteDismiss: false, allowRemoteSnooze: true, dismissConsentEpoch: '3', snoozeConsentEpoch: '2',
+};
+
+describe('ApiClient', () => {
+  it('sends the cookie session, the CSRF token from memory and the caller’s key on writes', async () => {
+    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'csrf-1' } } : { body: participation }));
+    const api = new ApiClient({ fetch: fetcher });
+    const result = await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-1');
+    expect(result.ok && result.value.revision).toBe('9007199254740993'); // 64-bit values stay exact decimal strings
+    expect(seen.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /sessions/csrf', `POST /alarms/${ALARM}/consents/revoke`]);
+    const post = seen[1];
+    expect(post.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-1', 'Idempotency-Key': 'revoke-key-1', 'Content-Type': 'application/json' });
+    expect(post.credentials).toBe('same-origin');
+    expect(post.body).toEqual({ type: 'DISMISS' });
+    // Reads carry neither; the token is fetched once and kept in memory only.
+    await api.profile();
+    expect(seen[2].headers['X-CSRF-Token']).toBeUndefined();
+    expect(seen[2].headers['Idempotency-Key']).toBeUndefined();
+    await api.revokeConsent(ALARM, { type: 'SNOOZE' }, 'revoke-key-2');
+    expect(seen.filter((r) => r.path === '/sessions/csrf')).toHaveLength(1);
+    await expect(api.revokeConsent(ALARM, { type: 'SNOOZE' }, 'short')).rejects.toThrow();
+    expect(newIdempotencyKey()).not.toBe(newIdempotencyKey());
+  });
+
+  it('signs in without CSRF and keeps the token it gets', async () => {
+    const session = { userId: USER, deviceId: 'web-1', csrfToken: 'csrf-signin', sessionEpoch: '1', expiresAt: '2026-10-27T00:00:00Z' };
+    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/web' ? { status: 201, body: session } : { body: participation }));
+    const api = new ApiClient({ fetch: fetcher });
+    expect((await api.signIn('id-token')).ok).toBe(true);
+    expect(seen[0].headers['X-CSRF-Token']).toBeUndefined();
+    await api.revokeConsent(ALARM, { type: 'BOTH' }, 'revoke-key-3');
+    expect(seen.map((r) => r.path)).toEqual(['/sessions/web', `/alarms/${ALARM}/consents/revoke`]);
+    expect(seen[1].headers['X-CSRF-Token']).toBe('csrf-signin');
+  });
+
+  it('repeats once with the same key after a CSRF refresh or a re-login', async () => {
+    let csrf = 'stale';
+    const { fetcher, seen } = fakeFetch((r) => {
+      if (r.path === '/sessions/csrf') return { body: { csrfToken: (csrf = 'fresh') } };
+      return r.headers['X-CSRF-Token'] === 'fresh' ? { body: participation } : { status: 403, body: error('CSRF_REQUIRED') };
+    });
+    const api = new ApiClient({ fetch: fetcher });
+    (api as unknown as { csrfToken: string }).csrfToken = csrf;
+    expect((await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-4')).ok).toBe(true);
+    expect(seen.filter((r) => r.method === 'POST').map((r) => [r.headers['X-CSRF-Token'], r.headers['Idempotency-Key']]))
+      .toEqual([['stale', 'revoke-key-4'], ['fresh', 'revoke-key-4']]);
+
+    let signedIn = false;
+    const relogin = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } } : signedIn ? { body: participation } : { status: 401, body: error('SESSION_EXPIRED') }));
+    const reauthed = new ApiClient({ fetch: relogin.fetcher, reauthenticate: async () => (signedIn = true) });
+    expect((await reauthed.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-5')).ok).toBe(true);
+    expect(relogin.seen.filter((r) => r.method === 'POST').map((r) => r.headers['Idempotency-Key'])).toEqual(['revoke-key-5', 'revoke-key-5']);
+    const noReauth = new ApiClient({ fetch: fakeFetch(() => ({ status: 401, body: error('SESSION_EXPIRED') })).fetcher });
+    expect(await noReauth.profile()).toMatchObject({ ok: false, kind: 'REAUTH', code: 'SESSION_EXPIRED', status: 401 });
+  });
+
+  it('reads every failure with the shared rule', async () => {
+    const cases: [number, string][] = [[400, 'REJECTED'], [401, 'REAUTH'], [403, 'TERMINAL'], [404, 'TERMINAL'], [408, 'BACKOFF'], [409, 'REJECTED'],
+      [410, 'TERMINAL'], [422, 'REJECTED'], [429, 'BACKOFF'], [500, 'BACKOFF'], [503, 'BACKOFF']];
+    for (const [status, kind] of cases) {
+      const api = new ApiClient({ fetch: fakeFetch(() => ({ status, body: { ...error(`C${status}`), currentRevision: '7' }, headers: { 'Retry-After': '30' } })).fetcher });
+      const result = await api.groups();
+      expect(result, String(status)).toMatchObject({ ok: false, status, kind, code: `C${status}`, retryAfterMs: 30_000 });
+      expect(!result.ok && result.error?.currentRevision).toBe('7');
+      expect(classifyStatus(status)).toBe(kind);
+    }
+    const proxy = new ApiClient({ fetch: fakeFetch(() => ({ status: 502, body: '<html>bad gateway</html>' })).fetcher });
+    expect(await proxy.groups()).toMatchObject({ ok: false, kind: 'BACKOFF', code: 'HTTP_502' });
+    const offline = new ApiClient({ fetch: fakeFetch(() => 'offline').fetcher });
+    expect(await offline.groups()).toMatchObject({ ok: false, status: null, kind: 'BACKOFF', code: NO_ANSWER });
+    const wrongType = new ApiClient({ fetch: fakeFetch(() => ({ body: { groups: 'nope', groupLimit: 10 } })).fetcher });
+    expect(await wrongType.groups()).toMatchObject({ ok: false, status: null, kind: 'BACKOFF', code: UNREADABLE_ANSWER });
+    const decimalAsNumber = new ApiClient({ fetch: fakeFetch(() => ({ body: { ...participation, revision: 13 } })).fetcher });
+    expect(await decimalAsNumber.revokeConsent(ALARM, { type: 'BOTH' }, 'revoke-key-6')).toMatchObject({ ok: false, code: UNREADABLE_ANSWER });
+  });
+
+  it('tolerates new fields, reports a replayed receipt and handles 204', async () => {
+    const { fetcher, seen } = fakeFetch((r) => r.method === 'DELETE' ? { status: 204 } : r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } }
+      : { body: { groups: [], groupLimit: 10, futureField: 1 }, headers: { 'Idempotency-Replayed': 'true' } });
+    const api = new ApiClient({ fetch: fetcher });
+    const groups = await api.groups();
+    expect(groups.ok && groups.replayed).toBe(true);
+    expect(groups.ok && 'futureField' in groups.value).toBe(false);
+    expect(await api.leaveGroup('g-1', 'leave-key-1', { archive: true })).toMatchObject({ ok: true, status: 204 });
+    expect(seen.at(-1)).toMatchObject({ method: 'DELETE', path: '/groups/g-1/members/me', query: { archive: 'true' } });
+  });
+});

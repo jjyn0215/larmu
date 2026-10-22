@@ -1,7 +1,5 @@
 package app.larmu.sync
 
-import app.larmu.engine.OutboxUploader
-import app.larmu.engine.OutboxUploader.UploadResult
 import app.larmu.shared.domain.MemberEvent
 import app.larmu.shared.domain.MemberReducer
 import app.larmu.shared.domain.RemoteEffect
@@ -17,64 +15,18 @@ import app.larmu.shared.protocol.ReceiverContext
 import app.larmu.shared.protocol.RemoteEffectRevoked
 import app.larmu.shared.protocol.SnoozeOccurrence
 import app.larmu.shared.protocol.StopOccurrence
-import app.larmu.storage.OutboxKind
 import kotlinx.datetime.Clock
 
 /*
- * M3 → M4 seam only (no HTTP client, no Firebase SDK yet). It pins how the M2 outbox rows map onto the M3 server API and
- * how an FCM data message reaches the engine through the shared codec/validator/reducer, so M4 only plugs in a transport.
+ * FCM side of the M3 → M4 seam (no Firebase SDK yet): how a data message reaches the engine through the shared
+ * codec/validator/reducer. The REST side — routes, answers, outbox sending — is the P9 client (`:shared:client`,
+ * `OutboxSender` over [LedgerOutboxStore]).
  */
 
 /** Server state/effect application entry points of the engine (implemented by EngineCore). */
 interface RemoteApplier {
     fun applyRemoteEffect(eventId: String, effect: RemoteEffect): MemberReducer.Reduced?
     fun applyServerEvent(occurrenceId: String, event: MemberEvent): MemberReducer.Reduced?
-}
-
-/** One HTTP request for an outbox row: same Idempotency-Key on every retry (PRD 6.4 큐). */
-data class ApiCall(val method: String, val path: String)
-
-object ServerRoutes {
-    const val API_BASE = "/api/v1"
-
-    /** null = not uploadable by the M3 seam yet (alarm writes need the M4 edit UI to pick PATCH/DELETE + baseRevision). */
-    fun forOutbox(kind: OutboxKind, aggregateId: String): ApiCall? = when (kind) {
-        OutboxKind.ACTION -> ApiCall("POST", "$API_BASE/occurrences/$aggregateId/actions")
-        OutboxKind.CONSENT_REVOKE -> ApiCall("POST", "$API_BASE/alarms/$aggregateId/consents/revoke")
-        OutboxKind.IMPORT -> ApiCall("POST", "$API_BASE/imports")
-        OutboxKind.ACK -> ApiCall("POST", "$API_BASE/sync/acks")
-        OutboxKind.SESSION_REVOKE -> ApiCall("POST", "$API_BASE/sessions/revoke")
-        OutboxKind.ALARM_WRITE -> null
-    }
-
-    /**
-     * PRD 6.4 큐·삭제: 2xx done; 429/5xx/transport errors retried with backoff; 401 retried after re-authentication;
-     * 400/403/404/409/410/422 terminal (the row ends, state is reconciled from the server, nothing is resurrected).
-     * Not for revocations: a CONSENT_REVOKE (and DEVICE_RECEIVE_OFF / SHARE_OFF) row ends only on 403/404/410 — its
-     * 400/409/422 keep the row queued (FR-025). The rule for every row is `OutboxRouting.ends`; this M3 classification does not
-     * know the kind and still says TERMINAL there, so the M4 flush hands the status to `LocalLedger.fail` instead of ending rows
-     * on TERMINAL (docs/s1-verification.md 10.6).
-     */
-    fun classify(status: Int?): UploadResult = when {
-        status == null -> UploadResult.RETRY
-        status in 200..299 -> UploadResult.SENT
-        status == 401 || status == 408 || status == 429 || status >= 500 -> UploadResult.RETRY
-        else -> UploadResult.TERMINAL
-    }
-}
-
-/** Transport supplied by M4 (Ktor client). Returns the HTTP status or null on a network failure. */
-fun interface ApiTransport {
-    fun send(call: ApiCall, idempotencyKey: String, body: String): Int?
-}
-
-/** Outbox uploader over [ApiTransport]: the engine's [OutboxUploader] port mapped to the M3 routes. */
-class ApiOutboxUploader(private val transport: ApiTransport) : OutboxUploader {
-    override fun upload(idempotencyKey: String, kind: String, aggregateId: String, payload: String): UploadResult {
-        val outboxKind = runCatching { OutboxKind.valueOf(kind) }.getOrNull() ?: return if (app.larmu.storage.OutboxRouting.keepWhenUnmapped(kind)) UploadResult.NOT_CONFIGURED else UploadResult.TERMINAL
-        val call = ServerRoutes.forOutbox(outboxKind, aggregateId) ?: return UploadResult.NOT_CONFIGURED
-        return ServerRoutes.classify(runCatching { transport.send(call, idempotencyKey, payload) }.getOrNull())
-    }
 }
 
 /**

@@ -27,20 +27,21 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
-    implementation(project(":shared")); implementation(project(":shared:storage"))
+    implementation(project(":shared")); implementation(project(":shared:storage")); implementation(project(":shared:client"))
     implementation(compose.material3); implementation(libs.activity.compose)
     implementation(libs.sqldelight.android.driver)
     implementation(libs.work.runtime)
     implementation(libs.coroutines)
     testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
-    testImplementation(libs.sqldelight.sqlite.driver)
+    testImplementation(libs.sqldelight.sqlite.driver); testImplementation(libs.ktor.client.mock)
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
     androidTestImplementation(kotlin("test")); androidTestImplementation(kotlin("test-junit"))
     androidTestImplementation(libs.androidx.test.runner); androidTestImplementation(libs.androidx.test.ext.junit)
 }
 
 // Boundary check on each debug variant's own APK: the test-only conformance runner must never be packaged, while the
-// shared domain must be (proves the scan reads real dex type descriptors). Runs after every assemble<Variant>.
+// shared domain must be (proves the scan reads real dex type descriptors) and so must the P9 API client the app sends with.
+// Runs after every assemble<Variant>.
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         val apkDir = variant.artifacts.get(SingleArtifact.APK)
@@ -58,7 +59,8 @@ androidComponents {
                     }
                     check("Lapp/larmu/shared/domain/OccurrenceId;" in dex) { "${apk.name}: shared domain missing, scan is not reading dex" }
                     check("Lapp/larmu/shared/conformance/" !in dex) { "${apk.name}: test-only conformance runner packaged" }
-                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain present, conformance absent")
+                    check("Lapp/larmu/client/OutboxSender;" in dex) { "${apk.name}: API client (:shared:client) missing" }
+                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain and API client present, conformance absent")
                 }
             }
         }

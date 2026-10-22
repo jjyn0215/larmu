@@ -38,6 +38,7 @@ import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.SeenEvents
 import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.ApiStatus
 import app.larmu.shared.protocol.ConsentRevokeRequest
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.RevokeType
@@ -70,12 +71,15 @@ enum class RevocationKind { CONSENT_REVOKE, DEVICE_RECEIVE_OFF, SHARE_OFF }
 @Target(AnnotationTarget.FUNCTION)
 annotation class RevocationOutboxApi
 
-/** Routing rules every outbox uploader shares (design/final 철회 outbox, PRD 6.4 큐·삭제). */
+/**
+ * Routing rules every outbox uploader shares (design/final 철회 outbox, PRD 6.4 큐·삭제). How an answer is read comes from
+ * [ApiStatus] (P9, the same rule as the API client); this object only adds which stored kinds are revocations.
+ */
 object OutboxRouting {
     private val REVOCATIONS = RevocationKind.entries.map { it.name }.toSet()
 
     /** PRD 6.4 큐·삭제: the answers that end a row for good — the target is gone or not ours. */
-    val TERMINAL: Set<Int> = setOf(403, 404, 410)
+    val TERMINAL: Set<Int> = ApiStatus.TERMINAL
 
     fun isRevocation(kind: String): Boolean = kind in REVOCATIONS
 
@@ -90,20 +94,14 @@ object OutboxRouting {
      * (retried with backoff and the same key). Any other answer ends an ordinary row — a retry cannot change a 400/409/422
      * either — but a revocation only on [TERMINAL]: FR-025, an off never lapses silently, so 400/409/422 keep it queued.
      */
-    fun ends(kind: String, status: Int?): Boolean = when {
-        status == null || retried(status) -> false
-        isRevocation(kind) -> status in TERMINAL
-        else -> true
-    }
+    fun ends(kind: String, status: Int?): Boolean = ApiStatus.endsRow(isRevocation(kind), status)
 
     /**
      * A revocation answer that keeps the row although the server received it and said no (400/409/422 and the like). The
      * revocation counts as sent from then on (PRD 6.4 해석: 거절 수신 = 보냄): it no longer holds the session revoke, while the row
      * stays queued and blocking and is sent again (also after the same account logs in again).
      */
-    fun refused(kind: String, status: Int?): Boolean = isRevocation(kind) && status != null && !retried(status) && status !in TERMINAL
-
-    private fun retried(status: Int) = status == 401 || status == 408 || status == 429 || status >= 500
+    fun refused(kind: String, status: Int?): Boolean = ApiStatus.refused(isRevocation(kind), status)
 }
 
 /**
@@ -613,11 +611,14 @@ class LocalLedger(private val db: AlarmDatabase) {
      * membership or device is gone and the server value decides. Otherwise the row stays queued (a revocation keeps blocking,
      * FR-025) and is tried again at [nextAttemptAt] — exponential backoff with jitter, same idempotency key — with [error] kept
      * on it for the app ([revocationErrors]); a revocation the server refused ([OutboxRouting.refused]) no longer holds the
-     * session revoke. Returns true if the row ended.
+     * session revoke. Returns true if the row ended. A row that already ended (a late answer after its 2xx or terminal answer)
+     * stays as it is (M4 착수 조건 2) and false is returned.
      */
     fun fail(id: Long, status: Int?, error: String, nextAttemptAt: Instant): Boolean = db.transactionWithResult {
         require(status == null || status !in 200..299) { "a 2xx completes the row" }
-        val kind = sync.selectOutboxById(id).executeAsOneOrNull()?.kind ?: return@transactionWithResult false
+        val row = sync.selectOutboxById(id).executeAsOneOrNull() ?: return@transactionWithResult false
+        if (row.status != PENDING) return@transactionWithResult false
+        val kind = row.kind
         val text = "${status ?: NO_ANSWER}: $error"
         val ends = OutboxRouting.ends(kind, status)
         when {
@@ -627,6 +628,13 @@ class LocalLedger(private val db: AlarmDatabase) {
         }
         ends
     }
+
+    /**
+     * Re-login or reconnect (design/final 로그아웃·재로그인: revocations go before anything else): every open revocation of [ns]
+     * waiting for a later attempt is due at [now] again, a refused one too (its backoff runs up to 6 hours). Other rows keep their
+     * backoff. Returns the number of rows moved.
+     */
+    fun expediteRevocations(ns: String, now: Instant): Long = sync.expediteRevocations(now.toEpochMilliseconds(), ns).value
 
     /** Revocations still queued after a failed attempt, oldest first (the app shows them; see [RevocationError]). */
     fun revocationErrors(ns: String): List<RevocationError> = sync.selectRevocationErrors(ns).executeAsList().map { r ->
@@ -681,6 +689,7 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     private companion object {
         const val KIND_ALARM = "ALARM"
+        const val PENDING = "PENDING"
         /** Status text of a failed attempt without any answer (offline, timeout). */
         const val NO_ANSWER = "no answer"
         /** cancel_reason of a started occurrence closed by the user's own local opt-out (not a CancelReason of the plan). */

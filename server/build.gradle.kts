@@ -45,5 +45,9 @@ tasks.test {
     dependsOn(tasks.installDist)
     inputs.dir(distLib).withPropertyName("installDistLib")
     jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dlarmu.installDistLib=" + distLib.get().absolutePath) }
+    // WebContractTest writes real route answers here for `pnpm -C web test:contract` (generated, not checked in).
+    val webContract = layout.buildDirectory.dir("web-contract")
+    outputs.dir(webContract).withPropertyName("webContract")
+    jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dlarmu.webContractDir=" + webContract.get().asFile.absolutePath) }
     testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

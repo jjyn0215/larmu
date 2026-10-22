@@ -1,0 +1,344 @@
+package app.larmu.client
+
+import app.larmu.shared.protocol.AccountData
+import app.larmu.shared.protocol.AckBatch
+import app.larmu.shared.protocol.AckBatchResult
+import app.larmu.shared.protocol.ActionResponse
+import app.larmu.shared.protocol.AlarmCreate
+import app.larmu.shared.protocol.AlarmDeviceList
+import app.larmu.shared.protocol.AlarmDto
+import app.larmu.shared.protocol.AlarmList
+import app.larmu.shared.protocol.AlarmPlanProjection
+import app.larmu.shared.protocol.AlarmUpdate
+import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.BindingDto
+import app.larmu.shared.protocol.BindingUpdate
+import app.larmu.shared.protocol.ConsentRevokeRequest
+import app.larmu.shared.protocol.DeletionRequest
+import app.larmu.shared.protocol.DeviceDto
+import app.larmu.shared.protocol.DeviceList
+import app.larmu.shared.protocol.DeviceLoginResponse
+import app.larmu.shared.protocol.DeviceRegistration
+import app.larmu.shared.protocol.DeviceUpdate
+import app.larmu.shared.protocol.EnrollRequest
+import app.larmu.shared.protocol.GroupCreate
+import app.larmu.shared.protocol.GroupDetail
+import app.larmu.shared.protocol.GroupDto
+import app.larmu.shared.protocol.GroupList
+import app.larmu.shared.protocol.GroupOccurrencesPage
+import app.larmu.shared.protocol.GroupUpdate
+import app.larmu.shared.protocol.HistoryPage
+import app.larmu.shared.protocol.ImportRequest
+import app.larmu.shared.protocol.ImportResult
+import app.larmu.shared.protocol.InviteCreate
+import app.larmu.shared.protocol.InviteCreated
+import app.larmu.shared.protocol.InviteList
+import app.larmu.shared.protocol.InvitePreview
+import app.larmu.shared.protocol.InviteToken
+import app.larmu.shared.protocol.JobAccepted
+import app.larmu.shared.protocol.JobStatus
+import app.larmu.shared.protocol.MemberRoleUpdate
+import app.larmu.shared.protocol.OccurrenceActionRequest
+import app.larmu.shared.protocol.ParticipationDto
+import app.larmu.shared.protocol.ParticipationUpdate
+import app.larmu.shared.protocol.PreferencesUpdate
+import app.larmu.shared.protocol.ProfileDto
+import app.larmu.shared.protocol.ProfileUpdate
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.ReauthRequest
+import app.larmu.shared.protocol.ReauthResponse
+import app.larmu.shared.protocol.RingPlanResponse
+import app.larmu.shared.protocol.SchedulePlanResponse
+import app.larmu.shared.protocol.SelfMembershipUpdate
+import app.larmu.shared.protocol.SessionRevokeRequest
+import app.larmu.shared.protocol.SharingDto
+import app.larmu.shared.protocol.SharingUpdate
+import app.larmu.shared.protocol.SuccessionPreview
+import app.larmu.shared.protocol.SyncPage
+import app.larmu.shared.protocol.SyncSnapshot
+import app.larmu.shared.protocol.TodayResponse
+import io.ktor.client.HttpClient
+import io.ktor.client.request.accept
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.content.TextContent
+import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.CancellationException
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.serializer
+
+/**
+ * PRD 7.2 REST client over `/api/v1` for Android and Desktop (P9; the web has its own in `web/src/api`). Wire shapes are the
+ * shared DTOs (`app.larmu.shared.protocol`): requests are encoded like the strict server reads them, answers are read
+ * tolerantly. Every answer is judged by [ApiStatus]; writes take the caller's Idempotency-Key ([newIdempotencyKey]) and a 401
+ * is repeated once with the same key after [SessionAuth.reauthenticate].
+ *
+ * Transport: [http] comes from the app with its engine (I1 picks it). [baseUrl] is `https://<host>/api/v1`; cleartext is
+ * refused unless [allowCleartext] (tests, a Tailscale-only dev server) — Android 17 local-network protection and the
+ * cleartext/CT defaults (docs/m4-sdk-changes.md 8) mean development goes over Tailscale or public HTTPS.
+ */
+class LarmuApi(
+    private val http: HttpClient,
+    baseUrl: String,
+    private val auth: SessionAuth,
+    allowCleartext: Boolean = false,
+    /** Shared by every device read and receive write of this client (M4 착수 조건 1). */
+    val receiveFence: ReceiveReadFence = ReceiveReadFence(),
+) {
+    val baseUrl: String = baseUrl.trimEnd('/')
+
+    init {
+        require(allowCleartext || this.baseUrl.startsWith("https://")) { "the API is reached over HTTPS only" }
+    }
+
+    /**
+     * One raw exchange. Adds the bearer token unless [authenticated] is false (sign-in calls that carry an ID token), the
+     * Idempotency-Key on writes, and repeats once after a 401 when the session could be renewed — same key, so the server
+     * applies the write at most once. Never throws for transport errors (status null); cancellation propagates.
+     */
+    suspend fun exchange(
+        method: HttpMethod, path: String, body: String? = null, idempotencyKey: String? = null,
+        query: List<Pair<String, String?>> = emptyList(), headers: Map<String, String> = emptyMap(), authenticated: Boolean = true,
+    ): Exchange {
+        require(idempotencyKey == null || IDEMPOTENCY_KEY_SHAPE.matches(idempotencyKey)) { "Idempotency-Key must match ${IDEMPOTENCY_KEY_SHAPE.pattern}" }
+        val receiveWrite = isReceiveWrite(method, path)
+        try {
+            val token = if (authenticated) auth.sessionToken() else null
+            val first = send(method, path, body, idempotencyKey, query, headers, token)
+            if (first.status != 401 || token == null || !auth.reauthenticate(token)) return first
+            return send(method, path, body, idempotencyKey, query, headers, auth.sessionToken())
+        } finally {
+            if (receiveWrite) receiveFence.writeFinished()
+        }
+    }
+
+    private suspend fun send(
+        method: HttpMethod, path: String, body: String?, idempotencyKey: String?, query: List<Pair<String, String?>>,
+        headers: Map<String, String>, token: String?,
+    ): Exchange = try {
+        val response = http.request(baseUrl + path) {
+            this.method = method
+            url { query.forEach { (name, value) -> if (value != null) parameters.append(name, value) } }
+            accept(ContentType.Application.Json)
+            if (token != null) header(HttpHeaders.Authorization, "Bearer $token")
+            if (idempotencyKey != null) header(Exchange.IDEMPOTENCY_KEY, idempotencyKey)
+            headers.forEach { (name, value) -> header(name, value) }
+            if (body != null) setBody(TextContent(body, ContentType.Application.Json))
+        }
+        Exchange(response.status.value, response.bodyAsText(), response.headers)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Exchange(null, "", null, e::class.simpleName ?: "transport failure")
+    }
+
+    // ------------------------------------------------------------------ account
+
+    suspend fun enroll(req: EnrollRequest) = call<ProfileDto>(HttpMethod.Post, "/account/enroll", json(req), authenticated = false)
+    suspend fun profile() = call<ProfileDto>(HttpMethod.Get, "/account/profile")
+    suspend fun updatePreferences(req: PreferencesUpdate, key: String) = call<ProfileDto>(HttpMethod.Patch, "/account/preferences", json(req), key)
+    suspend fun updateProfile(req: ProfileUpdate, key: String) = call<ProfileDto>(HttpMethod.Patch, "/account/profile", json(req), key)
+    /** Needs a recent re-authentication ([reauth], D8). */
+    suspend fun accountData() = call<AccountData>(HttpMethod.Get, "/account/data")
+    suspend fun requestExport(key: String) = call<JobAccepted>(HttpMethod.Post, "/account/export", "", key)
+    suspend fun exportStatus(jobId: String) = call<JobStatus>(HttpMethod.Get, "/account/export/${seg(jobId)}/status")
+
+    /** The export file once ready (200, raw `AccountExport` JSON to save as is), otherwise its status (202). */
+    suspend fun exportFile(jobId: String): ApiResult<ExportDownload> {
+        val ex = exchange(HttpMethod.Get, "/account/export/${seg(jobId)}")
+        return when (ex.status) {
+            200 -> ApiResult.Ok(ExportDownload.Ready(ex.body, ex.headers?.get("X-Export-Expires-At")?.let { runCatching { Instant.parse(it) }.getOrNull() }), 200)
+            else -> ex.read<JobStatus>().let { r -> if (r is ApiResult.Ok) ApiResult.Ok(ExportDownload.Pending(r.value), r.status) else r as ApiResult.Failure }
+        }
+    }
+
+    suspend fun requestDeletion(req: DeletionRequest, key: String) = call<JobAccepted>(HttpMethod.Post, "/account/deletion", json(req), key)
+    /** Works after the account's sessions are gone: the one-time status token is the capability. */
+    suspend fun deletionStatus(jobId: String, statusToken: String) =
+        call<JobStatus>(HttpMethod.Get, "/account/deletion/${seg(jobId)}", headers = mapOf("X-Deletion-Token" to statusToken), authenticated = false)
+
+    // ------------------------------------------------------------------ devices / sessions
+
+    /** Installation sign-in with a fresh Firebase ID token (201). A receive write for [receiveFence]. */
+    suspend fun registerDevice(req: DeviceRegistration) = call<DeviceLoginResponse>(HttpMethod.Post, "/devices", json(req), authenticated = false)
+
+    /** Own devices. A read that raced a receive write of this client is repeated, never handed out (M4 착수 조건 1). */
+    suspend fun devices(): ApiResult<DeviceList> = fencedRead { call(HttpMethod.Get, "/devices") }
+    suspend fun updateDevice(deviceId: String, req: DeviceUpdate, key: String) = call<DeviceDto>(HttpMethod.Patch, "/devices/${seg(deviceId)}", json(req), key)
+    suspend fun deleteDevice(deviceId: String, key: String) = callNoContent(HttpMethod.Delete, "/devices/${seg(deviceId)}", key = key)
+    suspend fun resyncDevice(deviceId: String, key: String) = callNoContent(HttpMethod.Post, "/devices/${seg(deviceId)}/resync", "", key)
+    suspend fun setBinding(deviceId: String, alarmId: String, req: BindingUpdate, key: String) =
+        call<BindingDto>(HttpMethod.Put, "/devices/${seg(deviceId)}/alarm-bindings/${seg(alarmId)}", json(req), key)
+    /** Recent Google sign-in for the rights API (D8), not a session renewal. */
+    suspend fun reauth(req: ReauthRequest) = call<ReauthResponse>(HttpMethod.Post, "/sessions/reauth", json(req))
+    suspend fun revokeSessions(req: SessionRevokeRequest, key: String) = callNoContent(HttpMethod.Post, "/sessions/revoke", json(req), key)
+    suspend fun importAlarms(req: ImportRequest, key: String) = call<ImportResult>(HttpMethod.Post, "/imports", json(req), key)
+
+    // ------------------------------------------------------------------ groups / invites
+
+    suspend fun createGroup(req: GroupCreate, key: String) = call<GroupDto>(HttpMethod.Post, "/groups", json(req), key)
+    suspend fun groups() = call<GroupList>(HttpMethod.Get, "/groups")
+    suspend fun group(groupId: String) = call<GroupDetail>(HttpMethod.Get, "/groups/${seg(groupId)}")
+    suspend fun updateGroup(groupId: String, req: GroupUpdate, key: String) = call<GroupDto>(HttpMethod.Patch, "/groups/${seg(groupId)}", json(req), key)
+    suspend fun createInvite(groupId: String, req: InviteCreate, key: String) = call<InviteCreated>(HttpMethod.Post, "/groups/${seg(groupId)}/invites", json(req), key)
+    /** The token travels in the body, never in a URL (no logging). */
+    suspend fun previewInvite(token: String) = call<InvitePreview>(HttpMethod.Post, "/invites/preview", json(InviteToken(token)))
+    suspend fun acceptInvite(token: String, key: String) = call<GroupDto>(HttpMethod.Post, "/invites/accept", json(InviteToken(token)), key)
+    suspend fun successionPreview(groupId: String) = call<SuccessionPreview>(HttpMethod.Get, "/groups/${seg(groupId)}/succession-preview")
+    suspend fun invites(groupId: String) = call<InviteList>(HttpMethod.Get, "/groups/${seg(groupId)}/invites")
+    suspend fun revokeInvite(inviteId: String, key: String) = callNoContent(HttpMethod.Delete, "/invites/${seg(inviteId)}", key = key)
+    suspend fun updateSelfMembership(groupId: String, req: SelfMembershipUpdate, key: String) =
+        call<GroupDto>(HttpMethod.Patch, "/groups/${seg(groupId)}/members/me", json(req), key)
+    suspend fun updateMemberRole(groupId: String, userId: String, req: MemberRoleUpdate, key: String) =
+        call<GroupDetail>(HttpMethod.Patch, "/groups/${seg(groupId)}/members/${seg(userId)}", json(req), key)
+    /** Leaving as Owner: [successorUserId] or [archive], otherwise automatic succession (D1). */
+    suspend fun leaveGroup(groupId: String, key: String, successorUserId: String? = null, archive: Boolean = false) =
+        callNoContent(HttpMethod.Delete, "/groups/${seg(groupId)}/members/me", key = key,
+            query = listOf("successorUserId" to successorUserId, "archive" to if (archive) "true" else null))
+    suspend fun setSharing(groupId: String, req: SharingUpdate, key: String) = call<SharingDto>(HttpMethod.Put, "/groups/${seg(groupId)}/members/me/sharing", json(req), key)
+    suspend fun groupOccurrences(groupId: String, date: LocalDate? = null, cursor: Int? = null, limit: Int? = null, view: ViewQuery = ViewQuery()) =
+        call<GroupOccurrencesPage>(HttpMethod.Get, "/groups/${seg(groupId)}/occurrences",
+            query = listOf("date" to date?.toString(), "cursor" to cursor?.toString(), "limit" to limit?.toString()) + view.params())
+
+    // ------------------------------------------------------------------ alarms / participation / actions
+
+    suspend fun createAlarm(req: AlarmCreate, key: String) = call<AlarmDto>(HttpMethod.Post, "/alarms", json(req), key)
+    suspend fun alarms(cursor: String? = null, limit: Int? = null) = call<AlarmList>(HttpMethod.Get, "/alarms", query = listOf("cursor" to cursor, "limit" to limit?.toString()))
+    suspend fun alarm(alarmId: String) = call<AlarmDto>(HttpMethod.Get, "/alarms/${seg(alarmId)}")
+    suspend fun alarmDevices(alarmId: String) = call<AlarmDeviceList>(HttpMethod.Get, "/alarms/${seg(alarmId)}/devices")
+    suspend fun updateAlarm(alarmId: String, req: AlarmUpdate, key: String) = call<AlarmDto>(HttpMethod.Patch, "/alarms/${seg(alarmId)}", json(req), key)
+    suspend fun deleteAlarm(alarmId: String, baseRevision: Long, key: String) =
+        call<AlarmDto>(HttpMethod.Delete, "/alarms/${seg(alarmId)}", key = key, query = listOf("baseRevision" to baseRevision.toString()))
+    suspend fun alarmPlan(alarmId: String, from: Instant? = null, to: Instant? = null, view: ViewQuery = ViewQuery()) =
+        call<AlarmPlanProjection>(HttpMethod.Get, "/alarms/${seg(alarmId)}/plan", query = window(from, to) + view.params())
+    suspend fun today(view: ViewQuery = ViewQuery()) = call<TodayResponse>(HttpMethod.Get, "/today", query = view.params())
+    suspend fun setParticipation(alarmId: String, req: ParticipationUpdate, key: String) =
+        call<ParticipationDto>(HttpMethod.Put, "/alarms/${seg(alarmId)}/participation", json(req), key)
+    /** Fail-safe revoke (PRD 6.4). The app queues it in the ledger instead (`LocalLedger.revokeConsentLocally`, [OutboxSender]). */
+    suspend fun revokeConsent(alarmId: String, req: ConsentRevokeRequest, key: String) =
+        call<ParticipationDto>(HttpMethod.Post, "/alarms/${seg(alarmId)}/consents/revoke", json(req), key)
+    /** The action ID is the Idempotency-Key (as for the queued ACTION row). */
+    suspend fun act(occurrenceId: String, req: OccurrenceActionRequest) =
+        call<ActionResponse>(HttpMethod.Post, "/occurrences/${seg(occurrenceId)}/actions", json(req), req.actionId)
+    suspend fun history(cursor: Int? = null, limit: Int? = null) = call<HistoryPage>(HttpMethod.Get, "/history/me", query = listOf("cursor" to cursor?.toString(), "limit" to limit?.toString()))
+
+    /**
+     * G11 `/plan` over [from, to): a truncated answer is followed at once with `from = to` (and the original [to]) until the
+     * list is complete, and the pages are merged (s1-verification 12.2). The merged answer keeps the first page's head.
+     */
+    suspend fun plan(from: Instant? = null, to: Instant? = null, view: ViewQuery = ViewQuery()): ApiResult<SchedulePlanResponse> {
+        var head: SchedulePlanResponse? = null
+        val items = mutableListOf<app.larmu.shared.protocol.PlanOccurrenceDto>()
+        var pageFrom = from
+        repeat(MAX_PAGES) {
+            val page = when (val r = call<SchedulePlanResponse>(HttpMethod.Get, "/plan", query = window(pageFrom, to) + view.params())) {
+                is ApiResult.Ok -> r.value
+                is ApiResult.Failure -> return r
+            }
+            val first = head ?: page.also { head = it }
+            items += page.items
+            if (!page.truncated) return ApiResult.Ok(first.copy(to = page.to, items = items.toList(), truncated = false), 200)
+            if (page.to <= page.from) return stalled()
+            pageFrom = page.to
+        }
+        return stalled()
+    }
+
+    /**
+     * S1-c `/ring-plan`, paged like [plan] (truncated → at once `from = to`; waiting until `to` would hide the next instant behind
+     * past occurrences). Every page must be about the signed-in account ([SessionAuth.userId]) — otherwise everything is
+     * dropped ([ApiResult.USER_MISMATCH]). The merged answer keeps the FIRST page's `cursor`, `serverNow` and `generatedAt`:
+     * the event stream resumes after that cursor.
+     */
+    suspend fun ringPlan(from: Instant? = null, to: Instant? = null, view: ViewQuery = ViewQuery()): ApiResult<RingPlanResponse> {
+        val expected = auth.userId()
+        var head: RingPlanResponse? = null
+        val items = mutableListOf<app.larmu.shared.protocol.RingPlanItem>()
+        var pageFrom = from
+        repeat(MAX_PAGES) {
+            val page = when (val r = call<RingPlanResponse>(HttpMethod.Get, "/ring-plan", query = window(pageFrom, to) + view.params())) {
+                is ApiResult.Ok -> r.value
+                is ApiResult.Failure -> return r
+            }
+            if ((expected != null && page.userId != expected) || (head != null && page.userId != head!!.userId)) {
+                return ApiResult.Failure(null, ApiStatus.Kind.REAUTH, ApiResult.USER_MISMATCH)
+            }
+            val first = head ?: page.also { head = it }
+            items += page.items
+            if (!page.truncated) return ApiResult.Ok(first.copy(to = page.to, items = items.toList(), truncated = false), 200)
+            if (page.to <= page.from) return stalled()
+            pageFrom = page.to
+        }
+        return stalled()
+    }
+
+    // ------------------------------------------------------------------ sync
+
+    suspend fun syncPage(cursor: Long, limit: Int? = null) = call<SyncPage>(HttpMethod.Get, "/sync", query = listOf("cursor" to cursor.toString(), "limit" to limit?.toString()))
+    /** One consistent read; it carries this device's receiving, so it is fenced like [devices]. */
+    suspend fun snapshot(): ApiResult<SyncSnapshot> = fencedRead { call(HttpMethod.Get, "/sync/snapshot") }
+    /** Android sessions only (Web 403). No receipt on the server: ACKs are idempotent by event ID. */
+    suspend fun acks(batch: AckBatch) = call<AckBatchResult>(HttpMethod.Post, "/sync/acks", json(batch))
+
+    // ------------------------------------------------------------------ helpers
+
+    private suspend inline fun <reified T> call(
+        method: HttpMethod, path: String, body: String? = null, key: String? = null, query: List<Pair<String, String?>> = emptyList(),
+        headers: Map<String, String> = emptyMap(), authenticated: Boolean = true,
+    ): ApiResult<T> = exchange(method, path, body, key, query, headers, authenticated).read(serializer<T>())
+
+    private suspend fun callNoContent(method: HttpMethod, path: String, body: String? = null, key: String? = null,
+                                      query: List<Pair<String, String?>> = emptyList()): ApiResult<Unit> {
+        val ex = exchange(method, path, body, key, query)
+        return if (ex.kind == ApiStatus.Kind.OK) ApiResult.Ok(Unit, ex.status!!, ex.replayed) else ex.failure()
+    }
+
+    private suspend fun <T> fencedRead(read: suspend () -> ApiResult<T>): ApiResult<T> {
+        repeat(FENCED_ATTEMPTS) {
+            val started = receiveFence.beginRead()
+            val result = read()
+            if (result !is ApiResult.Ok || receiveFence.isCurrent(started)) return result
+        }
+        return ApiResult.Failure(null, ApiStatus.Kind.BACKOFF, ApiResult.STALE_READ)
+    }
+
+    private fun stalled() = ApiResult.Failure(null, ApiStatus.Kind.BACKOFF, ApiResult.PAGING_STALLED)
+
+    private inline fun <reified T> json(value: T): String = ProtocolJson.strict.encodeToString(serializer<T>(), value)
+
+    private fun window(from: Instant?, to: Instant?) = listOf("from" to from?.toString(), "to" to to?.toString())
+
+    companion object {
+        /** A truncated plan needs at most 31 days / 1 instant per page; this only stops a server that never moves forward. */
+        const val MAX_PAGES = 64
+        /** A device read is repeated this often while receive writes keep finishing during it. */
+        const val FENCED_ATTEMPTS = 3
+
+        /** `POST /devices` and `PATCH /devices/{id}` change a device's receiving (or may). */
+        internal fun isReceiveWrite(method: HttpMethod, path: String): Boolean =
+            (method == HttpMethod.Post && path == "/devices") || (method == HttpMethod.Patch && path.startsWith("/devices/") && path.count { it == '/' } == 2)
+
+        internal fun seg(id: String): String = id.encodeURLPathPart()
+    }
+}
+
+/** `GET /account/export/{jobId}`: the file (save [json] unchanged; gone at [expiresAt]) or the job status while it is prepared. */
+sealed interface ExportDownload {
+    data class Ready(val json: String, val expiresAt: Instant?) : ExportDownload
+    data class Pending(val status: JobStatus) : ExportDownload
+}
+
+/** Reads a 2xx body with [answer]; an unreadable 2xx is a failure without a usable answer ([ApiResult.UNREADABLE_ANSWER]). */
+internal fun <T> Exchange.read(answer: DeserializationStrategy<T>): ApiResult<T> =
+    if (kind != ApiStatus.Kind.OK) failure()
+    else runCatching { ProtocolJson.tolerant.decodeFromString(answer, body) }
+        .fold({ ApiResult.Ok(it, status!!, replayed) }, { ApiResult.Failure(null, ApiStatus.Kind.BACKOFF, ApiResult.UNREADABLE_ANSWER) })
+
+internal inline fun <reified T> Exchange.read(): ApiResult<T> = read(serializer<T>())

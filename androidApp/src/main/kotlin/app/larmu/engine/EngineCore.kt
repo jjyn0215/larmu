@@ -446,7 +446,7 @@ class EngineCore(
         return results
     }
 
-    /** POST /occurrences/{id}/actions body; sent by the M3 uploader, the action ID is the idempotency key. */
+    /** POST /occurrences/{id}/actions body; sent by the outbox sender (`:shared:client`), the action ID is the idempotency key. */
     private fun actionOutbox(member: MemberOccurrence, o: PlannedOccurrence, action: MemberEvent.LocalAction): OutboxItem {
         val request = OccurrenceActionRequest(action.actionId, action.type, action.scope, member.confirmed.revision, action.at,
             action.snoozeMinutes?.let { action.at + it.minutes })

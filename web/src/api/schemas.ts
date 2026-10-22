@@ -1,0 +1,234 @@
+import { z } from 'zod';
+
+/*
+ * PRD 7.2 answers as the web reads them. Mirror of shared `protocol/Api.kt`·`Messages.kt` (written by hand, PRD 10 "OpenAPI 생성
+ * P1"); `pnpm test:contract` parses real route answers written by the server tests (WebContractTest) with these schemas, and
+ * fails on a missing field, a wrong type or a server field these schemas do not know. Unknown fields are dropped when reading
+ * (tolerant client, like ProtocolJson.tolerant). 64-bit revisions/epochs/cursors stay decimal strings (no precision loss);
+ * compare them with BigInt.
+ */
+
+export const decimal = z.string().regex(/^(0|[1-9][0-9]{0,18})$/, 'decimal string');
+export const instant = z.iso.datetime();
+export const localDate = z.iso.date();
+const minuteTime = z.string().regex(/^[0-2][0-9]:[0-5][0-9]$/, 'HH:mm');
+const int = z.number().int();
+/** Optional on the wire: the server omits absent values (explicitNulls = false); null is tolerated. */
+const opt = <T extends z.ZodType>(schema: T) => schema.nullish();
+
+export const HourCycle = z.enum(['H12', 'H23']);
+export const Platform = z.enum(['ANDROID', 'IOS', 'DESKTOP', 'WEB']);
+export const GroupRole = z.enum(['OWNER', 'ADMIN', 'MEMBER']);
+export const AlarmScope = z.enum(['PERSONAL', 'GROUP']);
+export const ActionType = z.enum(['DISMISS', 'SNOOZE']);
+export const ActionScope = z.enum(['SELF_DEVICES', 'CONSENTED_GROUP']);
+export const OwnKind = z.enum(['NONE', 'SNOOZED', 'DISMISSED']);
+export const MemberStatus = z.enum(['SCHEDULED', 'RINGING', 'SNOOZED', 'DISMISSED', 'MISSED', 'EXPIRED']);
+export const ResponseSource = z.enum(['SELF', 'GROUP_APPLIED']);
+export const ApplyState = z.enum(['PENDING', 'SENT', 'APPLIED', 'FAILED', 'OFF', 'UNKNOWN']);
+
+export const OwnStateDto = z.object({
+  occurrenceId: z.string(), kind: OwnKind, snoozeUntil: opt(instant), ownSnoozeCount: int, remoteSnoozeCount: int, revision: decimal,
+  actionAt: opt(instant), lastActionId: opt(z.string()),
+});
+
+export const ScheduleDto = z.object({
+  scheduleVersion: decimal, effectiveAt: instant, localTime: minuteTime, weekdays: int, zoneId: z.string(), startDate: localDate,
+  endDate: opt(localDate), enabled: z.boolean(),
+});
+
+export const AlarmDefinitionDto = z.object({
+  alarmId: z.string(), scope: AlarmScope, ownerUserId: opt(z.string()), groupId: opt(z.string()), title: z.string(), revision: decimal,
+  schedule: ScheduleDto, deletedAt: opt(instant), updatedAt: opt(instant), updatedByDisplayName: opt(z.string()),
+});
+
+export const ParticipationDto = z.object({
+  alarmId: z.string(), userId: z.string(), optedIn: z.boolean(), revision: decimal, membershipEpoch: opt(decimal), snoozeMinutes: int,
+  dismissScope: ActionScope, snoozeScope: ActionScope, allowRemoteDismiss: z.boolean(), allowRemoteSnooze: z.boolean(),
+  dismissConsentEpoch: decimal, snoozeConsentEpoch: decimal,
+});
+
+export const BindingDto = z.object({ deviceId: z.string(), alarmId: z.string(), enabled: z.boolean(), revision: decimal });
+
+export const AlarmDto = z.object({ definition: AlarmDefinitionDto, participation: opt(ParticipationDto), canEdit: z.boolean(), membershipEpoch: opt(decimal) });
+
+export const ApiError = z.object({
+  code: z.string(), messageKey: z.string(), requestId: z.string(), currentRevision: opt(decimal), memberState: opt(OwnStateDto),
+  latestAlarm: opt(AlarmDto), participation: opt(ParticipationDto),
+});
+
+// ------------------------------------------------------------------ account / devices / sessions
+
+export const ProfileDto = z.object({
+  userId: z.string(), displayName: z.string(), email: opt(z.string()), uiLanguage: z.string(), formatLocale: z.string(), displayZoneId: z.string(),
+  hourCycle: HourCycle, age16ConfirmedAt: instant, agePolicyVersion: z.string(), termsVersion: z.string(), privacyVersion: z.string(),
+  profileRevision: decimal,
+});
+
+export const DeviceDto = z.object({
+  deviceId: z.string(), platform: Platform, alarmEnabled: z.boolean(), capabilities: z.array(z.string()), engineVersion: opt(z.string()),
+  planAlgorithmVersion: opt(int), tzdbVersion: opt(z.string()), schemaVersion: opt(int), appVersion: opt(z.string()), osVersion: opt(z.string()),
+  hasPushToken: z.boolean(), lastSeenAt: opt(instant), createdAt: instant, current: z.boolean(), displayName: opt(z.string()),
+  pendingAlarms: opt(int), failedAlarms: opt(int),
+});
+
+export const DeviceList = z.object({ devices: z.array(DeviceDto), activeAlarmDevices: int, alarmDeviceLimit: int });
+
+export const WebSessionResponse = z.object({ userId: z.string(), deviceId: z.string(), csrfToken: z.string(), sessionEpoch: decimal, expiresAt: instant });
+export const CsrfResponse = z.object({ csrfToken: z.string() });
+export const ReauthResponse = z.object({ validUntil: instant });
+
+// ------------------------------------------------------------------ groups / invites
+
+export const OwnerChangeDto = z.object({ at: instant, reason: z.enum(['AUTO_LEFT', 'AUTO_DELETED', 'TRANSFER']), fromDisplayName: opt(z.string()) });
+
+export const GroupDto = z.object({
+  groupId: z.string(), name: z.string(), revision: decimal, role: GroupRole, memberCount: int, archived: z.boolean(), membershipEpoch: decimal,
+  shareResponse: z.boolean(), shareRevision: decimal, successorConsent: z.boolean(), color: opt(int), ownerChange: opt(OwnerChangeDto),
+});
+
+export const GroupMemberDto = z.object({ userId: z.string(), displayName: z.string(), role: GroupRole, joinedAt: instant });
+export const GroupDetail = z.object({ group: GroupDto, members: z.array(GroupMemberDto) });
+export const GroupList = z.object({ groups: z.array(GroupDto), groupLimit: int });
+export const SuccessionPreview = z.object({ groupId: z.string(), outcome: z.enum(['TRANSFER', 'ARCHIVE']), successorUserId: opt(z.string()) });
+export const InviteCreated = z.object({ inviteId: z.string(), token: z.string(), expiresAt: instant, maxUses: int });
+export const InvitePreview = z.object({
+  groupName: z.string(), inviterDisplayName: opt(z.string()), memberCount: int, expiresAt: instant, alreadyMember: z.boolean(),
+});
+export const InviteDto = z.object({
+  inviteId: z.string(), createdAt: instant, expiresAt: instant, maxUses: int, usedCount: int, revoked: z.boolean(), creatorDisplayName: opt(z.string()),
+});
+export const InviteList = z.object({ invites: z.array(InviteDto) });
+export const SharingDto = z.object({ groupId: z.string(), shareResponse: z.boolean(), shareRevision: decimal });
+
+// ------------------------------------------------------------------ alarms / projections
+
+export const AlarmList = z.object({ alarms: z.array(AlarmDto), nextCursor: opt(z.string()) });
+
+export const PlanOccurrenceDto = z.object({
+  occurrenceId: z.string(), alarmId: z.string(), scheduleVersion: decimal, plannedAt: instant, alarmLocalDate: localDate, displayLocalDate: localDate,
+  localLabel: z.string(), title: opt(z.string()), scope: opt(AlarmScope), optedIn: opt(z.boolean()),
+});
+
+export const SchedulePlanResponse = z.object({
+  displayZoneId: z.string(), formatLocale: z.string(), hourCycle: HourCycle, from: instant, to: instant, items: z.array(PlanOccurrenceDto),
+  generatedAt: instant, truncated: z.boolean(),
+});
+
+export const AlarmPlanProjection = z.object({
+  alarmId: z.string(), scheduleVersion: decimal, planAlgorithmVersion: int, displayZoneId: z.string(), formatLocale: z.string(), hourCycle: HourCycle,
+  occurrences: z.array(PlanOccurrenceDto), generatedAt: instant,
+});
+
+export const TodayResponse = z.object({
+  displayZoneId: z.string(), formatLocale: z.string(), hourCycle: HourCycle, items: z.array(PlanOccurrenceDto), generatedAt: instant,
+});
+
+export const RingPlanRemoteStop = z.object({ type: ActionType, until: opt(instant) });
+
+export const RingPlanItem = z.object({
+  occurrenceId: z.string(), alarmId: z.string(), scheduleVersion: decimal, plannedAt: instant, expiresAt: instant, lateRingUntil: instant,
+  title: z.string(), scope: AlarmScope, groupId: opt(z.string()), localLabel: z.string(), ownState: OwnKind, snoozeUntil: opt(instant),
+  snoozeCount: int, remoteSnoozeCount: int, memberRevision: decimal, snoozeMinutes: int, dismissScope: ActionScope, snoozeScope: ActionScope,
+  remoteStopped: opt(RingPlanRemoteStop),
+});
+
+export const RingPlanResponse = z.object({
+  userId: z.string(), serverNow: instant, generatedAt: instant, cursor: decimal, from: instant, to: instant, truncated: z.boolean(),
+  items: z.array(RingPlanItem),
+});
+
+export const MemberStatusView = z.object({
+  userId: z.string(), displayName: z.string(), visible: z.boolean(), status: opt(MemberStatus), source: opt(ResponseSource), respondedAt: opt(instant),
+});
+
+export const GroupOccurrenceDto = z.object({
+  occurrenceId: z.string(), alarmId: z.string(), title: z.string(), plannedAt: instant, displayLocalDate: localDate, localLabel: z.string(),
+  members: z.array(MemberStatusView), hiddenCount: int, publicUpdatedAt: opt(instant),
+});
+export const GroupOccurrencesPage = z.object({ items: z.array(GroupOccurrenceDto), nextCursor: opt(z.string()) });
+
+export const HistoryEffectDto = z.object({ type: ActionType, actorDisplayName: opt(z.string()) });
+export const HistoryItem = z.object({
+  occurrenceId: z.string(), alarmId: z.string(), title: opt(z.string()), plannedAt: instant, status: MemberStatus, source: opt(ResponseSource),
+  ownState: OwnStateDto, appliedEffects: z.array(ActionType), effects: opt(z.array(HistoryEffectDto)),
+});
+export const HistoryPage = z.object({ items: z.array(HistoryItem), nextCursor: opt(z.string()) });
+
+export const AlarmDeviceStatusDto = z.object({
+  deviceId: z.string(), platform: Platform, alarmEnabled: z.boolean(), current: z.boolean(), displayName: opt(z.string()), binding: opt(BindingDto),
+  applyState: ApplyState, appliedRevision: opt(decimal), updatedAt: opt(instant), lastSeenAt: opt(instant),
+});
+export const AlarmDeviceList = z.object({ alarmId: z.string(), revision: decimal, devices: z.array(AlarmDeviceStatusDto) });
+
+// ------------------------------------------------------------------ actions / sync
+
+export const FanOutSummary = z.object({ status: z.string(), reason: opt(z.string()), targeted: int, skipped: int });
+export const ActionResponse = z.object({ occurrenceId: z.string(), alarmId: z.string(), accepted: z.boolean(), state: OwnStateDto, fanOut: FanOutSummary });
+
+/** PRD 7.3 message types known to this web. Another `type` is a newer message: skipped, never a parse failure of the page. */
+export const MESSAGE_TYPES = ['ALARM_UPSERT', 'ALARM_DELETE', 'MEMBER_STATE_CHANGED', 'STOP_OCCURRENCE', 'SNOOZE_OCCURRENCE', 'CONSENT_CHANGED',
+  'REMOTE_EFFECT_REVOKED', 'SHARING_CHANGED', 'SESSION_REVOKED', 'PARTICIPATION_CHANGED', 'SYNC_FETCH_HINT'] as const;
+
+/** One event of `/sync` or SSE `event: envelope`; [payload] is JSON text of the typed body. */
+export const Envelope = z.object({
+  schemaVersion: int, eventId: z.string(), channel: z.enum(['STATE', 'COMMAND']), type: z.string(), planAlgorithmVersion: int,
+  engineCapabilities: z.array(z.string()), targetUserId: z.string(), targetDeviceId: z.string(), sessionEpoch: decimal, groupId: opt(z.string()),
+  membershipEpoch: opt(decimal), aggregateId: z.string(), aggregateRevision: decimal, eventSeq: decimal, effectId: opt(z.string()),
+  originActionId: opt(z.string()), source: opt(z.enum(['SELF', 'GROUP_REMOTE'])), targetConsentEpoch: opt(decimal), issuedAt: instant,
+  effectiveAt: opt(instant), expiresAt: opt(instant), payload: z.string(),
+});
+
+/** Events stay raw here: each is read on its own with [Envelope] (one unreadable event never drops the page). */
+export const SyncPage = z.object({ events: z.array(z.record(z.string(), z.unknown())), nextCursor: decimal, hasMore: z.boolean() });
+
+// ------------------------------------------------------------------ rights
+
+export const AccountData = z.object({
+  profile: ProfileDto, devices: z.array(DeviceDto), groups: z.array(GroupDto), personalAlarms: z.array(AlarmDefinitionDto),
+  participations: z.array(ParticipationDto), historyItems: int, generatedAt: instant,
+});
+export const JobAccepted = z.object({ jobId: z.string(), status: z.string(), statusToken: opt(z.string()), acceptedAt: instant });
+export const JobStatus = z.object({
+  jobId: z.string(), status: z.string(), requestedAt: instant, completedAt: opt(instant), steps: z.array(z.string()), expiresAt: opt(instant),
+});
+
+/** Answer schemas by DTO name (the golden files are named after them). */
+export const answerSchemas = {
+  ApiError, ProfileDto, DeviceDto, DeviceList, WebSessionResponse, CsrfResponse, ReauthResponse, GroupDto, GroupDetail, GroupList,
+  SuccessionPreview, InviteCreated, InvitePreview, InviteList, SharingDto, AlarmDto, AlarmList, ParticipationDto, SchedulePlanResponse,
+  AlarmPlanProjection, TodayResponse, RingPlanResponse, GroupOccurrencesPage, HistoryPage, AlarmDeviceList, ActionResponse, SyncPage,
+  AccountData, JobAccepted, JobStatus,
+} as const;
+
+export type ApiErrorBody = z.infer<typeof ApiError>;
+export type Profile = z.infer<typeof ProfileDto>;
+export type Device = z.infer<typeof DeviceDto>;
+export type Group = z.infer<typeof GroupDto>;
+export type Alarm = z.infer<typeof AlarmDto>;
+export type Participation = z.infer<typeof ParticipationDto>;
+export type Sharing = z.infer<typeof SharingDto>;
+export type RingPlan = z.infer<typeof RingPlanResponse>;
+export type RingPlanEntry = z.infer<typeof RingPlanItem>;
+export type SchedulePlan = z.infer<typeof SchedulePlanResponse>;
+export type Action = z.infer<typeof ActionResponse>;
+export type EnvelopeEvent = z.infer<typeof Envelope>;
+
+// ------------------------------------------------------------------ requests (encoded as the strict server reads them)
+
+export type OccurrenceActionRequest = {
+  actionId: string; type: z.infer<typeof ActionType>; requestedScope: 'SELF_DEVICES'; baseMemberRevision: string; clientActionAt: string; snoozeUntil?: string;
+};
+export type ConsentRevokeRequest = { type: 'DISMISS' | 'SNOOZE' | 'BOTH' };
+export type SharingUpdate = { shareResponse: boolean; baseShareRevision: string };
+export type DeviceUpdate = { alarmEnabled?: boolean; displayName?: string };
+export type ScheduleRule = { localTime: string; weekdays: number; zoneId: string; startDate: string; endDate?: string; enabled?: boolean };
+export type AlarmCreate = { scope: z.infer<typeof AlarmScope>; groupId?: string; title: string; schedule: ScheduleRule };
+export type AlarmUpdate = { title: string; schedule: ScheduleRule; baseRevision: string };
+export type GroupCreate = { name: string; color?: number };
+export type GroupUpdate = { name: string; baseRevision: string; color?: number };
+export type InviteCreate = { ttlHours?: number; maxUses?: number };
+export type PreferencesUpdate = { uiLanguage?: string; formatLocale?: string; displayZoneId?: string; hourCycle?: z.infer<typeof HourCycle>; baseRevision: string };
+export type ProfileUpdate = { displayName: string; baseRevision: string };
+export type DeletionRequest = { confirm: boolean; successors?: { groupId: string; userId: string }[] };
+export type ViewQuery = { displayZoneId?: string; formatLocale?: string; hourCycle?: z.infer<typeof HourCycle> };

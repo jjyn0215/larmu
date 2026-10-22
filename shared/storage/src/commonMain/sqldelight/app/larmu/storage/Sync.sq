@@ -115,8 +115,9 @@ selectRevocationErrors:
 SELECT kind, aggregate_id, attempt, last_error, refused_status FROM outbox WHERE owner_ns = ? AND status = 'PENDING'
   AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND last_error IS NOT NULL ORDER BY id;
 
+-- Only an open row ends (M4 착수 조건 2): a late answer never turns DONE into DEAD or back.
 markOutboxDone:
-UPDATE outbox SET status = 'DONE', last_error = NULL WHERE id = ?;
+UPDATE outbox SET status = 'DONE', last_error = NULL WHERE id = ? AND status = 'PENDING';
 
 markOutboxRetry:
 UPDATE outbox SET attempt = attempt + 1, next_attempt_at_ms = ?, last_error = ? WHERE id = ? AND status = 'PENDING';
@@ -125,7 +126,12 @@ markOutboxRefused:
 UPDATE outbox SET attempt = attempt + 1, next_attempt_at_ms = ?, last_error = ?, refused_status = ? WHERE id = ? AND status = 'PENDING';
 
 markOutboxDead:
-UPDATE outbox SET status = 'DEAD', last_error = ? WHERE id = ?;
+UPDATE outbox SET status = 'DEAD', last_error = ? WHERE id = ? AND status = 'PENDING';
+
+-- Re-login / reconnect (M4 착수 조건 5): open revocations waiting out a backoff (up to 6 hours after a refusal) go first now.
+expediteRevocations:
+UPDATE outbox SET next_attempt_at_ms = :now WHERE owner_ns = :ns AND status = 'PENDING'
+  AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND next_attempt_at_ms > :now;
 
 countOutbox:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = ?;

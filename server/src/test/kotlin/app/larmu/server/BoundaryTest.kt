@@ -53,6 +53,9 @@ class BoundaryTest {
         assertTrue(jars.any { it.startsWith("shared-jvm") }, "shared domain must be on the runtime classpath: $jars")
         val forbidden = jars.filter { jar -> listOf("conformance", "storage", "sqldelight", "sqlite", "compose", "android").any { it in jar.lowercase() } }
         assertTrue(forbidden.isEmpty(), "test/client-only jars on server runtime classpath: $forbidden")
+        // P9: the API client (:shared:client, jar client-jvm) and its HTTP client stack are the apps' side, never the server's.
+        val apiClient = jars.filter { it.startsWith("client-jvm") || it.startsWith("ktor-client-") }
+        assertTrue(apiClient.isEmpty(), "API client jars on server runtime classpath: $apiClient")
         // M3: Firebase Admin Java SDK is the server-side SDK (PRD 6.1); its Firestore/Storage clients stay excluded (PRD 6.6 RSS).
         assertTrue(jars.any { it.startsWith("firebase-admin") }, "firebase-admin missing: $jars")
         assertTrue(jars.none { "firestore" in it || it.startsWith("google-cloud-storage") }, "unused Firebase clients on classpath: $jars")
@@ -70,6 +73,9 @@ class BoundaryTest {
             "app.larmu.storage.LocalLedger",
             "androidx.compose.runtime.Composer",
             "android.content.Context",
+            // P9 API client (:shared:client): apps only.
+            "app.larmu.client.LarmuApi",
+            "app.larmu.client.OutboxSender",
             // Device-only Firebase/Play services classes. The server will use Firebase Admin Java SDK
             // (PRD 6.1/7.2), so com.google.firebase.FirebaseApp must stay allowed. Checked 2026-10-15:
             // none of these exist in the 115 runtime jars of com.google.firebase:firebase-admin:9.11.0
