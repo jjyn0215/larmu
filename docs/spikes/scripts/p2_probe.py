@@ -6,11 +6,16 @@ Reuses m2_probe.M2Probe (same evidence format, same restore). Added cases:
                                focus and play USAGE_ALARM audio (exact-alarm exemption); no AudioHardening entry for us.
   hardening_enforced_control   API37+ negative control: `cmd audio set-enable-hardening enable` removes the alarm
                                exemption, so the same flow must now show up as hardened (proves the check above is not
-                               vacuous). OBSERVED only; run it last (it changes a global audio setting of the disposable
-                               emulator).
+                               vacuous). OBSERVED only. Reverted with `set-enable-hardening disable` in finally; that
+                               switches all hardening off, which is not the factory default, so keep this case last (the
+                               emulator is deleted after the run).
   landscape_two_rings          two rings in landscape (targetSdk 36+ cannot restrict orientation on large screens): both
                                rings' buttons stay reachable (scroll), the first without scrolling.
-The predictive back check lives in the instrumented EngineDeviceTest (backKeyKeepsTheRingingScreenAndTheRing).
+  landscape_two_rings_sw600    the same on a large-screen configuration: `wm density` lowered until sw >= 600dp, then
+                               `wm density reset`.
+  gesture_back_ringing         gesture navigation, Back swiped from the left edge while the ringing screen is shown: the
+                               screen and the ring stay; the original navigation overlay is restored.
+The key-event Back check lives in the instrumented EngineDeviceTest (backKeyKeepsTheRingingScreenAndTheRing).
 Emulator results are not real-device results (no audible sound/felt vibration evidence).
 
 usage: p2_probe.py <out-dir> <apk-dir> <serial> <case,case,...|all> [--api N] [--boot-started-ms MS]
@@ -89,11 +94,13 @@ def hardening_enforced_control(self):
     try:
         r = _background_sound(self, name)
     finally:
-        self.save(f'{name}-command.txt', out)
+        reverted = self.sh('cmd audio set-enable-hardening disable')
+        self.save(f'{name}-command.txt', f'# enable\n{out}\n# disable (finally)\n{reverted}')
     hardened = bool(r['mine']) or not r['player'] or (bool(r['focus']) and r['focus']['event'] == 'AUDIO_FOCUS_DENIED')
     return self.record(name, [('enforcement without the alarm exemption is visible (focus denied, no started player or AudioHardening row)', hardened)],
-                       {'command': out[:200], 'focus': r['focus'] and r['focus'].get('event'), 'player': r['player'], 'ours': r['mine'][:5]},
-                       observe=True, note='global audio hardening left enabled on this disposable emulator')
+                       {'command': out[:200], 'reverted': reverted[:200], 'focus': r['focus'] and r['focus'].get('event'), 'player': r['player'],
+                        'ours': r['mine'][:5]},
+                       observe=True, note='reverted with set-enable-hardening disable (all hardening off, not the factory default): keep this case last')
 
 
 def _ui(self, tag):
@@ -112,18 +119,38 @@ def _inside(node, screen):
     return x1 > x0 and y1 > y0 and x1 <= screen[0] and y1 <= screen[1]
 
 
+def _smallest_width(self):
+    m = re.search(r'\bsw(\d+)dp\b', self.sh('am get-config'))
+    return int(m.group(1)) if m else None
+
+
 def landscape_two_rings(self):
-    name = 'landscape-two-rings'
+    return _landscape_two_rings(self, 'landscape-two-rings')
+
+
+def landscape_two_rings_sw600(self):
+    """Large-screen configuration on the phone emulator: density lowered so that sw >= 600dp (no extra image needed)."""
+    size = re.search(r'(\d+)x(\d+)', self.sh('wm size').splitlines()[0])
+    density = min(int(size.group(1)), int(size.group(2))) * 160 // 600 if size else 192
+    return _landscape_two_rings(self, 'landscape-two-rings-sw600', density)
+
+
+def _landscape_two_rings(self, name, density=None):
     accel, user = self.sh('settings get system accelerometer_rotation'), self.sh('settings get system user_rotation')
-    self.key('KEYCODE_WAKEUP')
-    self.sh(f'am start -W -n {self.pkg}/{m2.MAIN}')
-    self.align(25, margin=10)
-    t0 = self.mark()
-    created = [self.probe('create', inSec=25, mode='VIBRATE_ONLY', weekdays=0, zone='Asia/Seoul', title=t) for t in TITLES]
-    occs = [min(self.open_for(c['alarmId']), key=lambda o: o['plannedMs'])['occurrenceId'] for c in created]
-    rings = [self.wait_ring(t0, occ, c.get('plannedMs'))[0] for occ, c in zip(occs, created)]
-    ui = self.wait(t0, 'ALARM_UI', 30)
+    overridden = self.sh(f'wm density {density}') if density else None
+    occs, created = [], []
     try:
+        if density:
+            time.sleep(6)
+        sw = _smallest_width(self)
+        self.key('KEYCODE_WAKEUP')
+        self.sh(f'am start -W -n {self.pkg}/{m2.MAIN}')
+        self.align(25, margin=10)
+        t0 = self.mark()
+        created = [self.probe('create', inSec=25, mode='VIBRATE_ONLY', weekdays=0, zone='Asia/Seoul', title=t) for t in TITLES]
+        occs = [min(self.open_for(c['alarmId']), key=lambda o: o['plannedMs'])['occurrenceId'] for c in created]
+        rings = [self.wait_ring(t0, occ, c.get('plannedMs'))[0] for occ, c in zip(occs, created)]
+        ui = self.wait(t0, 'ALARM_UI', 30)
         self.sh('settings put system accelerometer_rotation 0')
         self.sh('settings put system user_rotation 1')
         time.sleep(4)
@@ -143,24 +170,86 @@ def landscape_two_rings(self):
     finally:
         self.sh(f'settings put system user_rotation {user if user.isdigit() else 0}')
         self.sh(f'settings put system accelerometer_rotation {accel if accel.isdigit() else 1}')
+        if density:
+            self.sh('wm density reset')
         for occ in occs:
             self.probe('dismiss', occ=occ)
         for c in created:
             self.probe('delete', alarm=c['alarmId'])
         time.sleep(2)
-    return self.record(name, [
+    checks = [
         ('both rang', all(rings)), ('ringing UI shown', bool(ui) and 'AlarmActivity' in focus), ('landscape applied', rot in (1, 3)),
         ('first ring Dismiss visible without scrolling', bool(dismiss0)),
         ('content fits or scrolls', fits or scrollable),
-        ('last ring Snooze reachable after scrolling', bool(snooze_end)), ('both ring titles seen', seen_titles == set(TITLES))],
-        {'screen': screen, 'fitsWithoutScroll': fits, 'scrollable': scrollable, 'rotation': rot})
+        ('last ring Snooze reachable after scrolling', bool(snooze_end)), ('both ring titles seen', seen_titles == set(TITLES))]
+    if density:
+        checks.insert(0, ('large-screen configuration (sw >= 600dp)', (sw or 0) >= 600))
+    return self.record(name, checks, {'screen': screen, 'fitsWithoutScroll': fits, 'scrollable': scrollable, 'rotation': rot,
+                                      'smallestWidthDp': sw, 'density': density, 'densityCommand': overridden})
+
+
+GESTURAL = 'com.android.internal.systemui.navbar.gestural'
+
+
+def _nav_overlay(self):
+    """Enabled navigation-bar overlay (gestural / threebutton / twobutton), None if none is listed as enabled."""
+    for line in self.sh('cmd overlay list').splitlines():
+        m = re.match(r'\s*\[x\]\s+(com\.android\.internal\.systemui\.navbar\.\S+)', line)
+        if m:
+            return m.group(1)
+    return None
+
+
+def gesture_back_ringing(self):
+    name = 'gesture-back-ringing'
+    original = _nav_overlay(self)
+    alarm = occ = None
+    try:
+        switched = self.sh(f'cmd overlay enable-exclusive --category {GESTURAL}')
+        time.sleep(5)
+        nav = _nav_overlay(self)
+        self.key('KEYCODE_WAKEUP')
+        self.sh(f'am start -W -n {self.pkg}/{m2.MAIN}')
+        t0 = self.mark()
+        alarm, planned, occ, _ = self.create(20, 'VIBRATE_ONLY')
+        ring, _, _ = self.wait_ring(t0, occ, planned)
+        ui = self.wait(t0, 'ALARM_UI', 30)
+        time.sleep(2)
+        size = re.search(r'(\d+)x(\d+)', self.sh('wm size').splitlines()[-1])
+        w, h = (int(size.group(1)), int(size.group(2))) if size else (720, 1280)
+        before = self.focus()
+        self.sh(f'input swipe 1 {h // 2} {w * 3 // 5} {h // 2} 300')
+        time.sleep(3)
+        self.capture(name, 'screen', 'focus')
+        after = self.focus()
+        stopped = self.rows(t0, 'RING_STOPPED', where=lambda r: r.get('occurrenceId') == occ)
+        still = [o for o in self.status().get('open', []) if o['occurrenceId'] == occ]
+    finally:
+        if occ:
+            self.probe('dismiss', occ=occ)
+        if alarm:
+            self.probe('delete', alarm=alarm)
+        if original and original != GESTURAL:
+            self.sh(f'cmd overlay enable-exclusive --category {original}')
+        elif not original:
+            self.sh(f'cmd overlay disable {GESTURAL}')
+        time.sleep(3)
+    return self.record(name, [
+        ('gesture navigation active', nav == GESTURAL), ('ring + ringing UI', bool(ring) and bool(ui) and 'AlarmActivity' in before),
+        ('edge-swipe Back keeps the ringing screen', 'AlarmActivity' in after), ('ring not stopped by Back', not stopped),
+        ('occurrence still RINGING', bool(still) and still[0]['status'] == 'RINGING'),
+        ('navigation overlay restored', _nav_overlay(self) == original)],
+        {'originalNav': original, 'switch': switched[:200]})
 
 
 m2.M2Probe.sound_background_hardening = sound_background_hardening
 m2.M2Probe.hardening_enforced_control = hardening_enforced_control
 m2.M2Probe.landscape_two_rings = landscape_two_rings
+m2.M2Probe.landscape_two_rings_sw600 = landscape_two_rings_sw600
+m2.M2Probe.gesture_back_ringing = gesture_back_ringing
 m2.CASES = ['instrumented', 'vibrate_background', 'sound_foreground_ui', 'sound_background_hardening', 'landscape_two_rings',
-            'screen_off_fsi', 'snooze_rering', 'lock_screen_fsi', 'direct_boot', 'hardening_enforced_control']
+            'landscape_two_rings_sw600', 'gesture_back_ringing', 'screen_off_fsi', 'snooze_rering', 'lock_screen_fsi', 'direct_boot',
+            'hardening_enforced_control']
 
 if __name__ == '__main__':
     m2.main()

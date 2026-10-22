@@ -12,11 +12,12 @@
 | AGP | 8.11.1 | **9.1.1** | API 37.0은 AGP 9.1.1 이상 필요([AGP 호환표](https://developer.android.com/build/releases/about-agp)). 9.1 계열 최소 |
 | Gradle wrapper | 8.14 | **9.3.1**(-all, SHA-256 고정) | AGP 9.1의 최소 Gradle |
 | `gradle.properties` | — | `android.builtInKotlin=false`, `android.newDsl=false` | AGP 9 기본값이면 KMP 모듈의 `com.android.library`+`androidTarget()`와 앱의 `org.jetbrains.kotlin.android`가 막힌다([AGP 9.0](https://developer.android.com/build/releases/agp-9-0-0-release-notes)). 모듈 구조와 `:shared:testDebugUnitTest` 등 검증 태스크 이름을 그대로 두는 최소 경로 |
-| Kotlin / Compose MP / activity / WorkManager / Robolectric | 2.2.20 / 1.9.1 / 1.10.1 / 2.10.5 / 4.16.1 | **변경 없음** | 37 컴파일·테스트에 필요 없었음. 서버 runtime(`kotlin-stdlib-2.2.20`, jar 85개)도 그대로 |
+| Kotlin / Compose MP / activity / WorkManager / Robolectric | 2.2.20 / 1.9.1 / 1.10.1 / 2.10.5 / 4.16.1 | **변경 없음** | **KGP 2.2.20은 공식 호환 범위(Gradle 8.14, AGP 8.11.1까지) 밖이며 빌드·테스트만 통과**([KGP 호환표](https://kotlinlang.org/docs/gradle-configure-project.html#apply-the-plugin)). KGP 상향은 P11(KMP 플러그인 이전)에 묶는다. **Compose MP 1.9.1과 AGP 9의 호환은 확인 필요**(이번 빌드는 통과). activity·WorkManager·Robolectric은 37 컴파일·테스트에 필요 없었음. 서버 runtime(`kotlin-stdlib-2.2.20`, jar 85개)도 그대로 |
 
-기술 부채(별도 작업): 두 opt-out 플래그는 AGP 10에서 제거된다(설정 시 경고). 그 전에 KMP 모듈을 `com.android.kotlin.multiplatform.library`로,
-앱을 built-in Kotlin으로 옮겨야 하며 이때 `:shared:testDebugUnitTest` 같은 태스크 이름과 AGENTS.md 검증 명령이 바뀐다.
-AGP 9의 `com.android.build.gradle.LibraryExtension` 사용 경고 3건(shared·storage·conformance)과 KGP 2.2.20의 `archives` 구성 경고(Gradle 10에서 오류 예정)도 그때 함께 정리한다.
+**임시 플래그 수명 — 백로그 P11**: `android.newDsl=false`·`android.builtInKotlin=false`는 AGP 10에서 제거된다(지금도 설정 시 경고).
+**AGP 10 상향 또는 compileSdk 38 상향 전, 늦어도 M4 종료 전**에 P11로 KMP 모듈을 `com.android.kotlin.multiplatform.library`로, 앱을 built-in Kotlin으로 옮기고 두 줄을 지운다.
+P11에서 KGP도 AGP 9 공식 호환 버전으로 올리고 Compose MP 호환을 확인한다. 이때 `:shared:testDebugUnitTest` 같은 태스크 이름이 바뀌므로 **AGENTS.md 검증 명령도 함께 바뀐다**.
+AGP 9의 `com.android.build.gradle.LibraryExtension` 사용 경고 3건(shared·storage·conformance)과 KGP 2.2.20의 `archives` 구성 경고(Gradle 10에서 오류 예정)도 P11에서 정리한다.
 AGP 9의 다른 기본값 변경(`targetSdk` 기본=compileSdk, 고유 namespace, 테스트 대상 빌드 타입만 단위 테스트 등)은 현재 설정에서 영향이 없었다.
 
 ## 2. 체크리스트(m4-m5-plan P2)
@@ -34,6 +35,8 @@ AGP 9의 다른 기본값 변경(`targetSdk` 기본=compileSdk, 고유 namespace
 | 9 | Safer Intents·intent redirection 보호(16), IntentSender BAL 강화(17 대상) | [16 대상 #safer-intents](https://developer.android.com/about/versions/16/behavior-changes-16#safer-intents), [16 전체 #intent-redirect-attacks](https://developer.android.com/about/versions/16/behavior-changes-all#intent-redirect-attacks), [17 대상 #activity-security](https://developer.android.com/about/versions/17/behavior-changes-17#activity-security) | 영향 없음 | extra에서 꺼낸 Intent를 실행하는 코드 없음. PendingIntent는 전부 명시적 + `FLAG_IMMUTABLE`. `ActivityOptions` BAL 모드 미사용. `intentMatchingFlags`는 opt-in이라 채택하지 않음(debug `EngineProbeReceiver`는 필터 없는 명시적 `-n` 브로드캐스트) |
 | 10 | `elegantTextHeight` 무시 등 텍스트 레이아웃 | [16 대상 #elegant-text-height](https://developer.android.com/about/versions/16/behavior-changes-16#elegant-text-height) | 영향 없음 | 속성 미사용. 영향 문자(아랍·태국·타밀 등)는 ko/en 범위 밖. fontScale 2.0 잘림 검사는 P5 Compose UI 테스트 |
 | 11 | One UI 9(S24+, Android 17) OEM 추가 제한 | — | 시험(V단계) | 이번 작업에서 실기기 미사용(지시) |
+| 12 | Direct Boot(`directBootAware`, `LOCKED_BOOT_COMPLETED`, DE 저장소) | 16·17 behavior changes 4개 문서(관련 항목 없음) | 영향 없음 + 회귀 시험 | 동작 변경 없음. 엔진 컴포넌트·울림 Activity의 `directBootAware`와 DE 사본 경로는 그대로(`ManifestContractTest`). targetSdk 상향 뒤 잠금 재부팅 → 첫 해제 전 울림 → 해제 후 병합을 `direct_boot`로 회귀 시험 — 대기 |
+| 13 | 알림 권한(`POST_NOTIFICATIONS`, 13 도입) | 16·17 behavior changes 4개 문서(관련 항목 없음) | 영향 없음 | 런타임 요청·거부 시 FGS 동작(M2 `notifications_denied` 통과)과 준비 상태 진단이 그대로. 17의 알림 관련 변경은 커스텀 뷰 크기 제한뿐(3절) |
 
 ## 3. 그 밖의 16·17 변경
 
@@ -55,7 +58,10 @@ AGP 9의 다른 기본값 변경(`targetSdk` 기본=compileSdk, 고유 namespace
 
 - 빌드: `gradle/wrapper/*`·`gradlew(.bat)`(9.3.1), `gradle/libs.versions.toml`(AGP 9.1.1), `gradle.properties`(opt-out 2개), `androidApp`·`shared`·`shared/storage`·`shared/conformance`의 `build.gradle.kts`(SDK 37).
 - 앱: `AndroidManifest.xml`(`enableOnBackInvokedCallback`), `AlarmActivity.kt`(스크롤, 주석), `AlarmRingingService.kt`(USAGE_ALARM 면제 주석).
-- 시험: `ManifestContractTest.kt`(뒤로 opt-in 단언), `EngineDeviceTest.kt`(계측 Back 시험 1개 추가 → 3개), `docs/spikes/scripts/p2_probe.py`(m2_probe 재사용 + 위 3개 케이스).
+- 시험: `ManifestContractTest.kt`(뒤로 opt-in 단언), `EngineDeviceTest.kt`(계측 Back 시험 1개 추가 → 3개), `docs/spikes/scripts/p2_probe.py`(m2_probe 재사용 + 아래 케이스).
+  - `sound_background_hardening`, `hardening_enforced_control`(API37+, 끝나면 `cmd audio set-enable-hardening disable`로 되돌림 — `disable`은 제한 전부 해제라 공장 기본값과 다르므로 이 케이스는 항상 마지막, 에뮬레이터는 시험 후 삭제)
+  - `landscape_two_rings`(폰 가로), `landscape_two_rings_sw600`(`wm density`로 sw600dp 이상 + 가로, 끝나면 `wm density reset`)
+  - `gesture_back_ringing`(제스처 내비로 바꾸고 왼쪽 가장자리 `input swipe` Back → 울림 화면·울림 유지, 끝나면 원래 내비 오버레이로 복원)
 
 ## 5. 검증
 
@@ -77,8 +83,10 @@ AGP 9의 다른 기본값 변경(`targetSdk` 기본=compileSdk, 고유 namespace
 차단이 풀리면(API35·36·37 각각, 컨테이너당 재부팅 1회):
 ```bash
 python3 -I docs/spikes/scripts/p2_probe.py <out> /tmp/p2-apk 10.0.11.3:5557 \
-  instrumented,vibrate_background,sound_foreground_ui,sound_background_hardening,landscape_two_rings,screen_off_fsi,snooze_rering,lock_screen_fsi,direct_boot,hardening_enforced_control --api <N>
+  instrumented,vibrate_background,sound_foreground_ui,sound_background_hardening,landscape_two_rings,landscape_two_rings_sw600,gesture_back_ringing,screen_off_fsi,snooze_rering,lock_screen_fsi,direct_boot,hardening_enforced_control --api <N>
 ```
-`/tmp/p2-apk`: `app.apk`(debug), `app-test.apk`, `shared-test.apk`. P2 완료 조건 중 "에뮬레이터 API35/36(+37) 엔진 계측 회귀 통과"와 위 표의 **시험** 항목(2·3·5·6)은 이 실행 전까지 열려 있다.
+`/tmp/p2-apk`: `app.apk`(debug), `app-test.apk`, `shared-test.apk`(LXC 재부팅 시 다시 빌드). P2를 닫는 조건(리뷰 2026-10-23): API 35·36·37 각각에서
+`instrumented`(Back 포함)·`sound_background_hardening`·`lock_screen_fsi`·`screen_off_fsi`·`direct_boot`·`landscape_two_rings` 통과. 그 전까지 위 표의 **시험** 항목(2·3·5·6·12)은 열려 있다.
+`landscape_two_rings_sw600`·`gesture_back_ringing`은 보조 증거다.
 
 **실기기** — 사용하지 않음(지시).
