@@ -460,12 +460,14 @@ class LocalLedger(private val db: AlarmDatabase) {
     /**
      * The revoke row [outboxId] got its 2xx: [answer] (the participation right after the revoke) is offered to the confirmed value
      * ([LocalConsent.revokeSettled]) and the row ends, in one transaction — never one without the other. Without a copy (the
-     * answer came before the snapshot after a re-login) the answer becomes it. Repeating it is harmless; a row that no longer
-     * exists (purged after it ended) changes nothing and returns null.
+     * answer came before the snapshot after a re-login) the answer becomes it. Only an open row takes its answer (M4 착수 조건 2):
+     * a repeat for a row that already ended (an earlier answer, a terminal one) changes nothing and returns the current copy; a
+     * row that no longer exists (purged after it ended) changes nothing and returns null.
      */
     fun completeConsentRevoke(ns: String, outboxId: Long, answer: Participation): LocalConsent? = db.transactionWithResult {
         val row = revocationRow(ns, outboxId, RevocationKind.CONSENT_REVOKE) ?: return@transactionWithResult null
         require(answer.alarmId == row.aggregate_id) { "answer for another alarm" }
+        if (row.status != PENDING) return@transactionWithResult loadConsent(ns, answer.alarmId, answer.userId)
         val settled = loadConsent(ns, answer.alarmId, answer.userId)?.revokeSettled(revokeTypes(row.payload), answer)
             ?: LocalConsent(answer, source = ConsentSource.LOCAL_REVOKE)
         sync.markOutboxDone(outboxId)
@@ -559,16 +561,21 @@ class LocalLedger(private val db: AlarmDatabase) {
         else sync.selectShareState(ns, groupId).executeAsOneOrNull()?.let { it.share_response == 1L }
     }
 
-    /** The receive-off row got its 2xx: the answer (the device's alarmEnabled after it) is stored and the row ends, together. */
+    /**
+     * The receive-off row got its 2xx: the answer (the device's alarmEnabled after it) is stored and the row ends, together. Only an
+     * open row takes it: receiving has no version, so a repeated answer (two passes at once) would undo a newer value.
+     */
     fun completeReceiveOff(ns: String, outboxId: Long, alarmEnabled: Boolean) = db.transaction {
         val row = revocationRow(ns, outboxId, RevocationKind.DEVICE_RECEIVE_OFF) ?: return@transaction
+        if (row.status != PENDING) return@transaction
         applyServerReceive(ns, row.aggregate_id, alarmEnabled)
         sync.markOutboxDone(outboxId)
     }
 
-    /** The sharing-off row got its 2xx: the answer (SharingDto) is offered like any server value and the row ends, together. */
+    /** The sharing-off row got its 2xx: the answer (SharingDto) is offered like any server value and the row ends, together (open rows only). */
     fun completeShareOff(ns: String, outboxId: Long, shareResponse: Boolean, shareRevision: Long) = db.transaction {
         val row = revocationRow(ns, outboxId, RevocationKind.SHARE_OFF) ?: return@transaction
+        if (row.status != PENDING) return@transaction
         applyServerSharing(ns, row.aggregate_id, shareResponse, shareRevision)
         sync.markOutboxDone(outboxId)
     }
@@ -635,6 +642,18 @@ class LocalLedger(private val db: AlarmDatabase) {
      * backoff. Returns the number of rows moved.
      */
     fun expediteRevocations(ns: String, now: Instant): Long = sync.expediteRevocations(now.toEpochMilliseconds(), ns).value
+
+    /**
+     * An ordinary row of a kind the uploader does not know (written by a newer version): ended as DEAD with [reason] instead of
+     * staying queued forever. Revocations are never dropped ([OutboxRouting.keepWhenUnmapped]). Returns true if the row ended.
+     */
+    fun drop(id: Long, reason: String): Boolean = db.transactionWithResult {
+        val row = sync.selectOutboxById(id).executeAsOneOrNull() ?: return@transactionWithResult false
+        require(!OutboxRouting.keepWhenUnmapped(row.kind)) { "a ${row.kind} row is never dropped" }
+        if (row.status != PENDING) return@transactionWithResult false
+        sync.markOutboxDead(reason, id)
+        true
+    }
 
     /** Revocations still queued after a failed attempt, oldest first (the app shows them; see [RevocationError]). */
     fun revocationErrors(ns: String): List<RevocationError> = sync.selectRevocationErrors(ns).executeAsList().map { r ->

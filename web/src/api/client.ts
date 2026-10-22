@@ -68,10 +68,19 @@ export class ApiClient {
     const key = options.idempotencyKey;
     if (key !== undefined && !KEY_SHAPE.test(key)) throw new Error('Idempotency-Key must match ' + KEY_SHAPE.source);
     let answer = await this.send(method, path, options);
-    if (answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
-      answer = await this.send(method, path, options);
-    }
-    if (answer.status === 401 && this.relogin && (await this.relogin())) {
+    let refreshed = false;
+    let reloggedIn = false;
+    // Each repeat at most once, same key: a stale CSRF token is renewed; after a re-login the old session's token is dropped
+    // first, so the repeat carries the new session's token (fetched by `send`).
+    for (;;) {
+      if (!refreshed && answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
+        refreshed = true;
+      } else if (!reloggedIn && answer.status === 401 && this.relogin && (await this.relogin())) {
+        reloggedIn = true;
+        this.clearSession();
+      } else {
+        break;
+      }
       answer = await this.send(method, path, options);
     }
     return this.read(answer, options.schema);

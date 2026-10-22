@@ -69,6 +69,8 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.TextContent
 import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.DeserializationStrategy
@@ -102,21 +104,46 @@ class LarmuApi(
      * One raw exchange. Adds the bearer token unless [authenticated] is false (sign-in calls that carry an ID token), the
      * Idempotency-Key on writes, and repeats once after a 401 when the session could be renewed — same key, so the server
      * applies the write at most once. Never throws for transport errors (status null); cancellation propagates.
+     *
+     * [expectedUserId]: the account the request belongs to (an outbox row's). With another account's session — or none — nothing
+     * is sent ([Exchange.ownerChanged], REAUTH). Independently of it, a 401 re-auth that lands in another account is never
+     * repeated (the server keys receipts by (user, key): it would be that account's new write).
+     *
+     * [onAnswer] stores what the answer means. For a receive write (`POST /devices`, `PATCH /devices/{id}`) it runs inside
+     * [ReceiveReadFence.finishWrite] — the write's answer is stored in the same step that makes older device reads stale.
      */
     suspend fun exchange(
         method: HttpMethod, path: String, body: String? = null, idempotencyKey: String? = null,
         query: List<Pair<String, String?>> = emptyList(), headers: Map<String, String> = emptyMap(), authenticated: Boolean = true,
+        expectedUserId: String? = null, onAnswer: ((Exchange) -> Unit)? = null,
     ): Exchange {
         require(idempotencyKey == null || IDEMPOTENCY_KEY_SHAPE.matches(idempotencyKey)) { "Idempotency-Key must match ${IDEMPOTENCY_KEY_SHAPE.pattern}" }
-        val receiveWrite = isReceiveWrite(method, path)
-        try {
-            val token = if (authenticated) auth.sessionToken() else null
-            val first = send(method, path, body, idempotencyKey, query, headers, token)
-            if (first.status != 401 || token == null || !auth.reauthenticate(token)) return first
-            return send(method, path, body, idempotencyKey, query, headers, auth.sessionToken())
-        } finally {
-            if (receiveWrite) receiveFence.writeFinished()
+        if (!isReceiveWrite(method, path)) {
+            return transfer(method, path, body, idempotencyKey, query, headers, authenticated, expectedUserId).also { onAnswer?.invoke(it) }
         }
+        var answer: Exchange? = null
+        try {
+            answer = transfer(method, path, body, idempotencyKey, query, headers, authenticated, expectedUserId)
+            return answer
+        } finally {
+            // Also when cancelled after sending: the write may have been applied, so older reads are stale either way.
+            withContext(NonCancellable) { receiveFence.finishWrite { answer?.let { onAnswer?.invoke(it) } } }
+        }
+    }
+
+    private suspend fun transfer(
+        method: HttpMethod, path: String, body: String?, idempotencyKey: String?, query: List<Pair<String, String?>>,
+        headers: Map<String, String>, authenticated: Boolean, expectedUserId: String?,
+    ): Exchange {
+        val session = if (authenticated) auth.current() else null
+        if (expectedUserId != null && session?.userId != expectedUserId) {
+            return Exchange(null, "", null, ApiResult.SESSION_OWNER_CHANGED, ownerChanged = true)
+        }
+        val first = send(method, path, body, idempotencyKey, query, headers, session?.token)
+        if (first.status != 401 || session == null || !auth.reauthenticate(session)) return first
+        val renewed = auth.current() ?: return first
+        if (renewed.userId != session.userId) return first.withOwnerChanged()
+        return send(method, path, body, idempotencyKey, query, headers, renewed.token)
     }
 
     private suspend fun send(
@@ -166,12 +193,23 @@ class LarmuApi(
 
     // ------------------------------------------------------------------ devices / sessions
 
-    /** Installation sign-in with a fresh Firebase ID token (201). A receive write for [receiveFence]. */
-    suspend fun registerDevice(req: DeviceRegistration) = call<DeviceLoginResponse>(HttpMethod.Post, "/devices", json(req), authenticated = false)
+    /**
+     * Installation sign-in with a fresh Firebase ID token (201). A receive write: store the answer's receiving in [store], which
+     * runs under [receiveFence] (M4 착수 조건 1); storing it later could undo a newer value.
+     */
+    suspend fun registerDevice(req: DeviceRegistration, store: (DeviceLoginResponse) -> Unit = {}): ApiResult<DeviceLoginResponse> =
+        receiveWrite(HttpMethod.Post, "/devices", json(req), null, authenticated = false, store)
 
-    /** Own devices. A read that raced a receive write of this client is repeated, never handed out (M4 착수 조건 1). */
-    suspend fun devices(): ApiResult<DeviceList> = fencedRead { call(HttpMethod.Get, "/devices") }
-    suspend fun updateDevice(deviceId: String, req: DeviceUpdate, key: String) = call<DeviceDto>(HttpMethod.Patch, "/devices/${seg(deviceId)}", json(req), key)
+    /**
+     * Own devices. Store receiving in [store] only — it runs under [receiveFence] and only for a read that started after this
+     * client's last receive write finished; a read that raced one is repeated, and after [FENCED_ATTEMPTS] the call fails as
+     * [ApiResult.STALE_READ] (kind BACKOFF, status null — not offline). The returned list is for display.
+     */
+    suspend fun devices(store: (DeviceList) -> Unit = {}): ApiResult<DeviceList> = fencedRead(store) { call(HttpMethod.Get, "/devices") }
+
+    /** A receive write when it carries `alarmEnabled`: store the answer in [store] (under [receiveFence]), see [registerDevice]. */
+    suspend fun updateDevice(deviceId: String, req: DeviceUpdate, key: String, store: (DeviceDto) -> Unit = {}): ApiResult<DeviceDto> =
+        receiveWrite(HttpMethod.Patch, "/devices/${seg(deviceId)}", json(req), key, authenticated = true, store)
     suspend fun deleteDevice(deviceId: String, key: String) = callNoContent(HttpMethod.Delete, "/devices/${seg(deviceId)}", key = key)
     suspend fun resyncDevice(deviceId: String, key: String) = callNoContent(HttpMethod.Post, "/devices/${seg(deviceId)}/resync", "", key)
     suspend fun setBinding(deviceId: String, alarmId: String, req: BindingUpdate, key: String) =
@@ -212,6 +250,7 @@ class LarmuApi(
     suspend fun createAlarm(req: AlarmCreate, key: String) = call<AlarmDto>(HttpMethod.Post, "/alarms", json(req), key)
     suspend fun alarms(cursor: String? = null, limit: Int? = null) = call<AlarmList>(HttpMethod.Get, "/alarms", query = listOf("cursor" to cursor, "limit" to limit?.toString()))
     suspend fun alarm(alarmId: String) = call<AlarmDto>(HttpMethod.Get, "/alarms/${seg(alarmId)}")
+    /** Apply state per own device (G1). Its `alarmEnabled` is not fenced: display only, never store it as receiving ([devices]). */
     suspend fun alarmDevices(alarmId: String) = call<AlarmDeviceList>(HttpMethod.Get, "/alarms/${seg(alarmId)}/devices")
     suspend fun updateAlarm(alarmId: String, req: AlarmUpdate, key: String) = call<AlarmDto>(HttpMethod.Patch, "/alarms/${seg(alarmId)}", json(req), key)
     suspend fun deleteAlarm(alarmId: String, baseRevision: Long, key: String) =
@@ -258,7 +297,7 @@ class LarmuApi(
      * the event stream resumes after that cursor.
      */
     suspend fun ringPlan(from: Instant? = null, to: Instant? = null, view: ViewQuery = ViewQuery()): ApiResult<RingPlanResponse> {
-        val expected = auth.userId()
+        val expected = auth.current()?.userId
         var head: RingPlanResponse? = null
         val items = mutableListOf<app.larmu.shared.protocol.RingPlanItem>()
         var pageFrom = from
@@ -282,8 +321,11 @@ class LarmuApi(
     // ------------------------------------------------------------------ sync
 
     suspend fun syncPage(cursor: Long, limit: Int? = null) = call<SyncPage>(HttpMethod.Get, "/sync", query = listOf("cursor" to cursor.toString(), "limit" to limit?.toString()))
-    /** One consistent read; it carries this device's receiving, so it is fenced like [devices]. */
-    suspend fun snapshot(): ApiResult<SyncSnapshot> = fencedRead { call(HttpMethod.Get, "/sync/snapshot") }
+    /**
+     * One consistent read. It carries this device's receiving, so it is fenced like [devices]: store it (at least `device`) in
+     * [store], under [receiveFence]; [ApiResult.STALE_READ] after [FENCED_ATTEMPTS] races.
+     */
+    suspend fun snapshot(store: (SyncSnapshot) -> Unit = {}): ApiResult<SyncSnapshot> = fencedRead(store) { call(HttpMethod.Get, "/sync/snapshot") }
     /** Android sessions only (Web 403). No receipt on the server: ACKs are idempotent by event ID. */
     suspend fun acks(batch: AckBatch) = call<AckBatchResult>(HttpMethod.Post, "/sync/acks", json(batch))
 
@@ -300,13 +342,20 @@ class LarmuApi(
         return if (ex.kind == ApiStatus.Kind.OK) ApiResult.Ok(Unit, ex.status!!, ex.replayed) else ex.failure()
     }
 
-    private suspend fun <T> fencedRead(read: suspend () -> ApiResult<T>): ApiResult<T> {
+    private suspend fun <T> fencedRead(store: (T) -> Unit, read: suspend () -> ApiResult<T>): ApiResult<T> {
         repeat(FENCED_ATTEMPTS) {
             val started = receiveFence.beginRead()
             val result = read()
-            if (result !is ApiResult.Ok || receiveFence.isCurrent(started)) return result
+            if (result !is ApiResult.Ok || receiveFence.applyIfCurrent(started) { store(result.value) }) return result
         }
         return ApiResult.Failure(null, ApiStatus.Kind.BACKOFF, ApiResult.STALE_READ)
+    }
+
+    private suspend inline fun <reified T> receiveWrite(method: HttpMethod, path: String, body: String, key: String?, authenticated: Boolean,
+                                                       noinline store: (T) -> Unit): ApiResult<T> {
+        var result: ApiResult<T> = ApiResult.Failure(null, ApiStatus.Kind.BACKOFF, ApiResult.NO_ANSWER)
+        exchange(method, path, body, key, authenticated = authenticated) { ex -> result = ex.read<T>().also { if (it is ApiResult.Ok) store(it.value) } }
+        return result
     }
 
     private fun stalled() = ApiResult.Failure(null, ApiStatus.Kind.BACKOFF, ApiResult.PAGING_STALLED)

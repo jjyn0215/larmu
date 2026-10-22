@@ -61,6 +61,21 @@ describe('ApiClient', () => {
     expect(await noReauth.profile()).toMatchObject({ ok: false, kind: 'REAUTH', code: 'SESSION_EXPIRED', status: 401 });
   });
 
+  it('after a re-login fetches the new session’s CSRF token before repeating (review alt2 5)', async () => {
+    // The server: the old session expired; after the re-login only the new session's token is accepted.
+    let session = 'old';
+    const { fetcher, seen } = fakeFetch((r) => {
+      if (r.path === '/sessions/csrf') return { body: { csrfToken: `csrf-${session}` } };
+      if (session === 'old') return { status: 401, body: error('SESSION_EXPIRED') };
+      return r.headers['X-CSRF-Token'] === 'csrf-new' ? { body: participation } : { status: 403, body: error('CSRF_REQUIRED') };
+    });
+    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { session = 'new'; return true; } });
+    expect(await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-7')).toMatchObject({ ok: true });
+    const posts = seen.filter((r) => r.method === 'POST');
+    expect(posts.map((r) => r.headers['Idempotency-Key'])).toEqual(['revoke-key-7', 'revoke-key-7']);
+    expect(posts.at(-1)?.headers['X-CSRF-Token']).toBe('csrf-new');
+  });
+
   it('reads every failure with the shared rule', async () => {
     const cases: [number, string][] = [[400, 'REJECTED'], [401, 'REAUTH'], [403, 'TERMINAL'], [404, 'TERMINAL'], [408, 'BACKOFF'], [409, 'REJECTED'],
       [410, 'TERMINAL'], [422, 'REJECTED'], [429, 'BACKOFF'], [500, 'BACKOFF'], [503, 'BACKOFF']];

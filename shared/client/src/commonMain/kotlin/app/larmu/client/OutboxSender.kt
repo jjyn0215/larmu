@@ -6,6 +6,8 @@ import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.SharingDto
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlin.random.Random
@@ -25,6 +27,9 @@ data class OutboxEntry(
  * ledger of the signed-in namespace (androidApp `LedgerOutboxStore`); the client never depends on storage.
  */
 interface OutboxStore {
+    /** The account these rows belong to: they go out only with that account's session, and answers must be about it. */
+    val ownerUserId: String
+
     /** Due rows, revocations first and the session revoke last (`LocalLedger.due`). */
     fun due(now: Instant, limit: Int): List<OutboxEntry>
 
@@ -44,15 +49,21 @@ interface OutboxStore {
 
     /** Re-login or reconnect: open revocations become due now (M4 착수 조건 5, `LocalLedger.expediteRevocations`). */
     fun expediteRevocations(now: Instant)
+
+    /** An ordinary row of a kind this version does not know: ended for good with [reason]. Never asked for a revocation. */
+    fun drop(entry: OutboxEntry, reason: String)
 }
 
 /** Outbox kinds (the stored `kind` strings of shared/storage) mapped onto the server routes. */
 object OutboxRoutes {
     data class Route(val method: HttpMethod, val path: String)
 
+    /** Known kinds this version does not send yet: ALARM_WRITE (the edit flow picks PATCH/DELETE and baseRevision, M4 A2). Kept. */
+    val NOT_YET: Set<String> = setOf("ALARM_WRITE")
+
     /**
-     * null: not sent by this version — ALARM_WRITE (the edit flow picks PATCH/DELETE and baseRevision, M4 A2) and kinds of a
-     * newer app. Such rows are left untouched, so a revocation is never dropped (`OutboxRouting.keepWhenUnmapped`).
+     * null: not sent by this version — [NOT_YET] kinds (kept) and unknown kinds. An unknown ordinary row is ended
+     * ([OutboxStore.drop]); an unknown revocation is kept, never dropped (`OutboxRouting.keepWhenUnmapped`).
      */
     fun of(kind: String, aggregateId: String): Route? {
         val id = LarmuApi.seg(aggregateId)
@@ -97,9 +108,11 @@ object Backoff {
 /**
  * Sends due outbox rows with their own Idempotency-Key (PRD 6.4 큐), revocations first. A 2xx ends the row together with what
  * the answer says: a revoke's participation, a receive-off's device, a sharing-off's sharing go to the ledger in the same
- * step (M4 착수 조건 3). Every other outcome goes to [OutboxStore.fail] with its status, which applies the shared rule
- * ([ApiStatus.endsRow]: a revocation ends only on 403/404/410). A pass stops at the first answer that will hit every
- * other row too (no answer, 401 after a failed re-auth, 408, 429, 5xx).
+ * step (M4 착수 조건 3; a receive-off inside [ReceiveReadFence.finishWrite], 조건 1). Every other outcome goes to
+ * [OutboxStore.fail] with its status, which applies the shared rule ([ApiStatus.endsRow]: a revocation ends only on 403/404/410).
+ * Rows go out only with the session of [OutboxStore.ownerUserId]; a pass stops when the session is another account's (nothing
+ * sent, nothing recorded) and at the first answer that will hit every other row too (no answer, 401 after a failed re-auth, 408,
+ * 429, 5xx). One pass at a time: [flush] and [resume] wait for a running pass.
  */
 class OutboxSender(
     private val api: LarmuApi,
@@ -111,13 +124,19 @@ class OutboxSender(
     /** [stopped]: why the pass ended before the queue did (rows not tried stay due); null when nothing due was left. */
     data class Report(val sent: Int, val failed: Int, val ended: Int, val skipped: Int, val stopped: ApiStatus.Kind?)
 
+    private val running = Mutex()
+
     /** Re-login or reconnect: open revocations first, now (design/final 로그아웃·재로그인), then everything due. */
-    suspend fun resume(): Report {
+    suspend fun resume(): Report = running.withLock {
         store.expediteRevocations(clock.now())
-        return flush()
+        pass()
     }
 
-    suspend fun flush(): Report {
+    suspend fun flush(): Report = running.withLock { pass() }
+
+    private class Step(val sent: Boolean = false, val ended: Boolean = false, val stop: ApiStatus.Kind? = null, val attempted: Boolean = true)
+
+    private suspend fun pass(): Report {
         var sent = 0; var failed = 0; var ended = 0
         val skipped = mutableSetOf<Long>()
         while (true) {
@@ -125,26 +144,41 @@ class OutboxSender(
             if (rows.isEmpty()) return Report(sent, failed, ended, skipped.size, null)
             for (row in rows) {
                 val route = OutboxRoutes.of(row.kind, row.aggregateId)
-                if (route == null) { skipped += row.id; continue }
-                val ex = api.exchange(route.method, route.path, row.payload, row.idempotencyKey)
-                if (ex.kind == ApiStatus.Kind.OK && settle(row, ex.body)) { sent++; continue }
-                // A 2xx whose body could not be read is no answer: the row stays and the same key fetches the same answer.
-                val status = if (ex.kind == ApiStatus.Kind.OK) null else ex.status
-                val reason = if (ex.kind == ApiStatus.Kind.OK) ApiResult.UNREADABLE_ANSWER else ex.message
-                failed++
-                if (store.fail(row, status, reason, Backoff.next(row, status, ex.retryAfter, clock.now(), random))) ended++
-                val kind = ApiStatus.of(status)
-                if (kind == ApiStatus.Kind.BACKOFF || kind == ApiStatus.Kind.REAUTH) return Report(sent, failed, ended, skipped.size, kind)
+                if (route == null) {
+                    if (row.revocation || row.kind in OutboxRoutes.NOT_YET) skipped += row.id
+                    else { store.drop(row, "UNKNOWN_KIND ${row.kind}"); ended++ }
+                    continue
+                }
+                var step = Step(attempted = false, stop = ApiStatus.Kind.BACKOFF)
+                api.exchange(route.method, route.path, row.payload, row.idempotencyKey, expectedUserId = store.ownerUserId) { ex -> step = record(row, ex) }
+                if (step.sent) sent++ else if (step.attempted) failed++
+                if (step.ended) ended++
+                step.stop?.let { return Report(sent, failed, ended, skipped.size, it) }
             }
         }
     }
 
-    /** Hands a 2xx to the store; false if the answer of a revocation cannot be read or is about another target. */
+    /** What one answer does to its row; runs where the API client stores answers (under the fence for a receive-off). */
+    private fun record(row: OutboxEntry, ex: Exchange): Step {
+        // Another account's session (or none): nothing was sent; the row waits for its own account.
+        if (ex.ownerChanged && ex.status == null) return Step(attempted = false, stop = ApiStatus.Kind.REAUTH)
+        if (ex.kind == ApiStatus.Kind.OK && settle(row, ex.body)) return Step(sent = true)
+        // A 2xx whose body could not be read (or is about another target or account) is no answer: the row stays and the same
+        // key fetches the same answer.
+        val status = if (ex.kind == ApiStatus.Kind.OK) null else ex.status
+        val reason = if (ex.kind == ApiStatus.Kind.OK) ApiResult.UNREADABLE_ANSWER else ex.message
+        val ended = store.fail(row, status, reason, Backoff.next(row, status, ex.retryAfter, clock.now(), random))
+        val kind = if (ex.ownerChanged) ApiStatus.Kind.REAUTH else ApiStatus.of(status)
+        return Step(ended = ended, stop = kind.takeIf { it == ApiStatus.Kind.BACKOFF || it == ApiStatus.Kind.REAUTH })
+    }
+
+    /** Hands a 2xx to the store; false if the answer of a revocation cannot be read or is about another target or account. */
     private fun settle(row: OutboxEntry, body: String): Boolean {
         val read = ProtocolJson.tolerant
         when (row.kind) {
             "CONSENT_REVOKE" -> {
-                val answer = runCatching { read.decodeFromString(ParticipationDto.serializer(), body) }.getOrNull()?.takeIf { it.alarmId == row.aggregateId } ?: return false
+                val answer = runCatching { read.decodeFromString(ParticipationDto.serializer(), body) }.getOrNull()
+                    ?.takeIf { it.alarmId == row.aggregateId && it.userId == store.ownerUserId } ?: return false
                 store.completeConsentRevoke(row, answer)
             }
             "DEVICE_RECEIVE_OFF" -> {

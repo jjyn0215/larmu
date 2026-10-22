@@ -65,7 +65,8 @@ class RevocationOrderTest {
         val unsent get() = row == Row.OPEN
         val holdsSession get() = unsent && refusedStatus == null
         fun learn(v: V) { if (known == null || newer(v, known!!)) known = v }
-        fun answer(v: V) { if (row != Row.GONE) { row = Row.DONE; learn(v) } }
+        /** Only the open row takes its answer; a repeat after it ended (answered, terminal, purged) changes nothing (review alt2 3). */
+        fun answer(v: V) { if (row == Row.OPEN) { row = Row.DONE; learn(v) } }
         fun terminal() { if (row == Row.OPEN) row = Row.ENDED }
         fun failed(status: Int?, error: String, refusal: Boolean) {
             if (row != Row.OPEN) return
@@ -173,7 +174,8 @@ class RevocationOrderTest {
     }
 
     @Test fun receiveOffInEveryOrder() {
-        // DeviceDto has no version: the latest server value wins, an older ON included (gap recorded in docs/s1-verification.md 10절).
+        // DeviceDto has no version: the latest server value wins, an older ON included (gap recorded in docs/s1-verification.md 10절);
+        // a repeated answer of the ended row is not a server value any more (it would undo a newer one, review alt2 3).
         val cases = everyOrder(RevocationKind.DEVICE_RECEIVE_OFF, device, mapOf(Ev.ANSWER to false, Ev.OLD to true, Ev.SAME to false, Ev.NEWER to true),
             { _, _ -> true },
             queue = { ledger ->

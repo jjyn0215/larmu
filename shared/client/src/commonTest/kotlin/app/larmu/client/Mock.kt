@@ -41,14 +41,14 @@ class MockServer(private val answer: suspend MockRequestHandleScope.(Seen) -> Ht
 fun MockRequestHandleScope.json(body: String, status: Int = 200, vararg headers: Pair<String, String>) =
     respond(body, HttpStatusCode.fromValue(status), headersOf(*(listOf(HttpHeaders.ContentType to "application/json") + headers).map { it.first to listOf(it.second) }.toTypedArray()))
 
-class StaticAuth(var token: String? = "s1", private val user: String? = USER, private val renewed: String? = null) : SessionAuth {
+/** Session double; [renewed]/[renewedUser]: what a 401 re-auth signs in to (null: re-auth fails). */
+class StaticAuth(var token: String? = "s1", var user: String = USER, private val renewed: String? = null, private val renewedUser: String = user) : SessionAuth {
     var reauths = 0
-    override fun sessionToken() = token
-    override fun userId() = user
-    override suspend fun reauthenticate(rejectedToken: String): Boolean {
+    override fun current() = token?.let { SessionCredentials(it, user) }
+    override suspend fun reauthenticate(rejected: SessionCredentials): Boolean {
         reauths++
         if (renewed == null) return false
-        token = renewed
+        token = renewed; user = renewedUser
         return true
     }
 }

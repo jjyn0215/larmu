@@ -4,6 +4,7 @@ import app.larmu.client.LarmuApi
 import app.larmu.client.OutboxRoutes
 import app.larmu.client.OutboxSender
 import app.larmu.client.SessionAuth
+import app.larmu.client.SessionCredentials
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.MemberEvent
 import app.larmu.shared.domain.MemberOccurrence
@@ -104,8 +105,12 @@ class ServerContractTest {
                 else -> respond("", HttpStatusCode.NoContent)
             }
         }
-        val api = LarmuApi(HttpClient(engine), "https://api.test/api/v1", SessionAuth.NONE)
-        val sender = OutboxSender(api, LedgerOutboxStore(ledger, ns), clock, Random(3))
+        val session = object : SessionAuth {
+            override fun current() = SessionCredentials("session-token", user)
+            override suspend fun reauthenticate(rejected: SessionCredentials) = false
+        }
+        val api = LarmuApi(HttpClient(engine), "https://api.test/api/v1", session)
+        val sender = OutboxSender(api, LedgerOutboxStore(ledger, ns, user), clock, Random(3))
         // Revoke refused (400): kept and blocking, counted as sent so the session revoke may go; receive-off answer stored;
         // sharing-off gone (404): ended, the server value decides again.
         val first = sender.flush()

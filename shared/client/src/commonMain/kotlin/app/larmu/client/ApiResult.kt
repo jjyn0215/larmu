@@ -28,29 +28,46 @@ sealed interface ApiResult<out T> {
     companion object {
         /** A 2xx whose body this client could not read: treated as no answer (the same key repeats it, PRD 6.4 큐). */
         const val UNREADABLE_ANSWER = "UNREADABLE_ANSWER"
-        /** A read that started before the last receive write of this client finished, discarded (M4 착수 조건 1). */
+        /**
+         * A device read kept losing to receive writes of this client and was discarded (M4 착수 조건 1). It comes as kind BACKOFF
+         * with status null like no answer, but the device is online: show nothing as offline, just read again later.
+         */
         const val STALE_READ = "STALE_READ"
         /** The answer is about another account than the signed-in one (S1-c: drop it; the session changed). */
         const val USER_MISMATCH = "USER_MISMATCH"
         /** A truncated plan page did not move forward. */
         const val PAGING_STALLED = "PAGING_STALLED"
+        /**
+         * The session is not (or after a 401 re-auth no longer) the account the request belongs to: nothing is sent with another
+         * account's session (the server keys receipts by (user, Idempotency-Key), so it would be a new write for that account).
+         */
+        const val SESSION_OWNER_CHANGED = "SESSION_OWNER_CHANGED"
         const val NO_ANSWER = "NO_ANSWER"
     }
 }
 
 fun <T> ApiResult<T>.valueOrNull(): T? = (this as? ApiResult.Ok)?.value
 
-/** One HTTP exchange as the transport saw it; [status] null when there was no answer ([failure] says why). */
-class Exchange(val status: Int?, val body: String, val headers: Headers?, val failure: String? = null) {
-    val kind: ApiStatus.Kind get() = ApiStatus.of(status)
+/**
+ * One HTTP exchange as the transport saw it; [status] null when there was no answer ([failure] says why). [ownerChanged]: the
+ * session belonged to another account than expected — with status null nothing was sent, with 401 the re-auth signed in to
+ * another account and the request was not repeated. Either way it reads as REAUTH.
+ */
+class Exchange(val status: Int?, val body: String, val headers: Headers?, val failure: String? = null, val ownerChanged: Boolean = false) {
+    val kind: ApiStatus.Kind get() = if (ownerChanged) ApiStatus.Kind.REAUTH else ApiStatus.of(status)
     val replayed: Boolean get() = headers?.get(IDEMPOTENCY_REPLAYED) == "true"
     val retryAfter: Duration? get() = headers?.get(HttpHeaders.RetryAfter)?.trim()?.toLongOrNull()?.takeIf { it >= 0 }?.seconds
     val error: ApiError? by lazy { if (status == null || status in 200..299) null else runCatching { ProtocolJson.tolerant.decodeFromString(ApiError.serializer(), body) }.getOrNull() }
     /** Short text for logs and the outbox row: the server code, the HTTP status or the transport failure. Never the body. */
-    val message: String get() = failure ?: error?.code ?: "HTTP $status"
+    val message: String get() = if (ownerChanged) ApiResult.SESSION_OWNER_CHANGED else failure ?: error?.code ?: "HTTP $status"
 
-    fun failure(): ApiResult.Failure =
-        ApiResult.Failure(status, kind, if (status == null) ApiResult.NO_ANSWER else error?.code ?: "HTTP_$status", error, retryAfter)
+    fun failure(): ApiResult.Failure = ApiResult.Failure(status, kind, when {
+        ownerChanged -> ApiResult.SESSION_OWNER_CHANGED
+        status == null -> ApiResult.NO_ANSWER
+        else -> error?.code ?: "HTTP_$status"
+    }, error, retryAfter)
+
+    internal fun withOwnerChanged() = Exchange(status, body, headers, failure, ownerChanged = true)
 
     companion object {
         const val IDEMPOTENCY_KEY = "Idempotency-Key"
@@ -58,28 +75,29 @@ class Exchange(val status: Int?, val body: String, val headers: Headers?, val fa
     }
 }
 
+/** The current session as one snapshot: its bearer token and the account it belongs to, read together. */
+data class SessionCredentials(val token: String, val userId: String)
+
 /**
  * The native session as the client needs it (Android, Desktop). The app owns sign-in (I1: Credential Manager → Firebase ID token
- * → `POST /devices`); the client only asks for the bearer token and, after a 401, for a fresh one.
+ * → `POST /devices`); the client only asks for the current session and, after a 401, for a fresh one. Token and account come as
+ * one [SessionCredentials] so a request is never checked against one account and sent with another's token.
  */
 interface SessionAuth {
-    /** `Authorization: Bearer` value of the current session, null while signed out (the request then goes without it). */
-    fun sessionToken(): String?
-
-    /** The signed-in account; answers about another account are dropped (ring-plan `userId`). Null: not checked. */
-    fun userId(): String?
+    /** The current session, null while signed out (the request then goes without `Authorization`). */
+    fun current(): SessionCredentials?
 
     /**
-     * A request sent with [rejectedToken] got 401. Sign in again unless the session already changed since (concurrent 401s —
-     * implementations coalesce them) and return true when [sessionToken] may be tried once more with the same Idempotency-Key.
+     * A request sent with [rejected] got 401. Sign in again unless the session already changed since (concurrent 401s —
+     * implementations coalesce them) and return true when [current] may be tried once more with the same Idempotency-Key. The
+     * client repeats only if [current] is still the same account ([ApiResult.SESSION_OWNER_CHANGED] otherwise).
      */
-    suspend fun reauthenticate(rejectedToken: String): Boolean
+    suspend fun reauthenticate(rejected: SessionCredentials): Boolean
 
     companion object {
         val NONE: SessionAuth = object : SessionAuth {
-            override fun sessionToken(): String? = null
-            override fun userId(): String? = null
-            override suspend fun reauthenticate(rejectedToken: String) = false
+            override fun current(): SessionCredentials? = null
+            override suspend fun reauthenticate(rejected: SessionCredentials) = false
         }
     }
 }

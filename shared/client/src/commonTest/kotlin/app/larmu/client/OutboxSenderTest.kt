@@ -7,6 +7,7 @@ import app.larmu.shared.protocol.SharingDto
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Instant
 import kotlin.random.Random
@@ -24,8 +25,10 @@ class OutboxSenderTest {
 
     class Row(val entry: OutboxEntry, var status: String = "PENDING", var next: Instant, var lastStatus: Int? = null, var refused: Boolean = false)
 
-    inner class FakeStore : OutboxStore {
+    inner class FakeStore(override val ownerUserId: String = USER) : OutboxStore {
         val rows = mutableListOf<Row>()
+        var receiveOffUnderFence: Boolean? = null
+        var fence: ReceiveReadFence? = null
         val answers = mutableListOf<Pair<String, Any>>()
         var expedited = 0
         fun add(kind: String, aggregate: String, payload: String = "{}", key: String = "key-${rows.size + 1}-$kind") =
@@ -36,7 +39,7 @@ class OutboxSenderTest {
         private fun end(entry: OutboxEntry, answer: Any) { rows.single { it.entry.id == entry.id }.status = "DONE"; answers += entry.kind to answer }
         override fun complete(entry: OutboxEntry, answer: String) = end(entry, answer)
         override fun completeConsentRevoke(entry: OutboxEntry, answer: ParticipationDto) = end(entry, answer)
-        override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) = end(entry, answer)
+        override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) { receiveOffUnderFence = fence?.locked; end(entry, answer) }
         override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) = end(entry, answer)
         override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean {
             val row = rows.single { it.entry.id == entry.id }
@@ -47,6 +50,10 @@ class OutboxSenderTest {
             return ends
         }
         override fun expediteRevocations(now: Instant) { expedited++; rows.filter { it.entry.revocation && it.status == "PENDING" && it.next > now }.forEach { it.next = now } }
+        override fun drop(entry: OutboxEntry, reason: String) {
+            check(!entry.revocation) { "a revocation is never dropped" }
+            rows.single { it.entry.id == entry.id }.status = "DEAD"; answers += entry.kind to reason
+        }
     }
 
     private fun sharing() = """{"groupId":"$GROUP","shareResponse":false,"shareRevision":"6"}"""
@@ -70,8 +77,11 @@ class OutboxSenderTest {
                 else -> json("""{"ok":true}""")
             }
         }
-        val report = OutboxSender(server.api(), store, FixedClock(t0)).flush()
+        val api = server.api()
+        store.fence = api.receiveFence
+        val report = OutboxSender(api, store, FixedClock(t0)).flush()
         assertEquals(OutboxSender.Report(7, 0, 0, 0, null), report)
+        assertEquals(true, store.receiveOffUnderFence, "a receive-off's answer is stored under the fence (M4 착수 조건 1)")
         assertEquals(listOf("POST /alarms/$ALARM/consents/revoke", "PATCH /devices/$DEVICE", "PUT /groups/$GROUP/members/me/sharing",
             "POST /occurrences/$OCCURRENCE/actions", "POST /sync/acks", "POST /imports", "POST /sessions/revoke"), server.seen.map { "${it.method} ${it.path}" })
         assertEquals(store.rows.sortedBy { when { it.entry.revocation -> 0; it.entry.kind == "SESSION_REVOKE" -> 2; else -> 1 } }.map { it.entry.idempotencyKey },
@@ -156,16 +166,61 @@ class OutboxSenderTest {
         assertEquals(listOf("revoke-key-9", "revoke-key-9"), renewed.seen.filter { it.path.endsWith("revoke") }.map { it.headers["Idempotency-Key"] })
     }
 
-    /** Unroutable rows (ALARM_WRITE, a newer kind) are left untouched and do not hide the rows behind them. */
-    @Test fun unroutableRowsAreLeftAlone() = runTest {
+    /** ALARM_WRITE (not sent yet) and an unknown revocation are kept and do not hide the rows behind them; an unknown ordinary kind ends. */
+    @Test fun unroutableRowsAreKeptOrEnded() = runTest {
         val store = FakeStore()
         repeat(3) { store.add("ALARM_WRITE", ALARM, key = "write-key-$it") }
         store.add("SOMETHING_NEW", ALARM)
+        store.rows += Row(OutboxEntry(99, "new-off-key", "NEW_OFF", ALARM, "{}", 0, revocation = true), next = t0)
         store.add("ACTION", OCCURRENCE)
         val server = MockServer { json("{}") }
-        assertEquals(OutboxSender.Report(1, 0, 0, 4, null), OutboxSender(server.api(), store, FixedClock(t0), batch = 2).flush())
+        assertEquals(OutboxSender.Report(1, 0, 1, 4, null), OutboxSender(server.api(), store, FixedClock(t0), batch = 2).flush())
         assertEquals(listOf("/occurrences/$OCCURRENCE/actions"), server.seen.map { it.path })
+        assertEquals("DEAD", store.row("SOMETHING_NEW").status)
+        assertEquals("UNKNOWN_KIND SOMETHING_NEW", store.answers.toMap()["SOMETHING_NEW"])
         assertEquals(4, store.rows.count { it.status == "PENDING" && it.lastStatus == null })
+    }
+
+    /** Review alt2 1: rows go out only with their account's session; another account's answer never settles them. */
+    @Test fun rowsGoOutOnlyWithTheirAccountsSession() = runTest {
+        val other = "99999999-9999-4999-8999-999999999999"
+        // Switched to B while A's pass runs: the next row is not sent with B's session and nothing is recorded on it.
+        val store = FakeStore()
+        store.add("CONSENT_REVOKE", ALARM, key = "revoke-key-a")
+        store.add("ACTION", OCCURRENCE, key = "action-key-a")
+        val auth = StaticAuth(token = "a-token")
+        val server = MockServer { s -> if (s.path.endsWith("/consents/revoke")) { auth.token = "b-token"; auth.user = other; json(participation()) } else json("{}") }
+        assertEquals(OutboxSender.Report(1, 0, 0, 0, ApiStatus.Kind.REAUTH), OutboxSender(server.api(auth), store, FixedClock(t0)).flush())
+        assertEquals(listOf("Bearer a-token"), server.seen.map { it.headers["Authorization"] })
+        assertEquals(Triple("PENDING", null, 0L), store.row("ACTION").let { Triple(it.status, it.lastStatus, it.entry.attempt) })
+        // A 401 re-auth that lands in B: A's revoke is recorded as a 401 and not repeated with B's token.
+        val revoke = FakeStore().also { it.add("CONSENT_REVOKE", ALARM, key = "revoke-key-b") }
+        val expired = MockServer { s -> if (s.headers["Authorization"] == "Bearer b-token") json(participation()) else json("{}", 401) }
+        val report = OutboxSender(expired.api(StaticAuth(token = "a-token", renewed = "b-token", renewedUser = other)), revoke, FixedClock(t0)).flush()
+        assertEquals(OutboxSender.Report(0, 1, 0, 0, ApiStatus.Kind.REAUTH), report)
+        assertEquals(listOf("Bearer a-token"), expired.seen.map { it.headers["Authorization"] })
+        assertEquals("PENDING" to 401, revoke.row("CONSENT_REVOKE").let { it.status to it.lastStatus })
+        // An answer about another user (a confused session) is no answer: the revoke stays.
+        val confused = FakeStore().also { it.add("CONSENT_REVOKE", ALARM) }
+        OutboxSender(MockServer { json(participation().replace(USER, other)) }.api(), confused, FixedClock(t0)).flush()
+        assertEquals("PENDING" to null, confused.row("CONSENT_REVOKE").let { it.status to it.lastStatus })
+        assertTrue(confused.answers.isEmpty())
+    }
+
+    /** Review alt2 3: passes never overlap (a periodic flush and a resume), so no row goes out twice. */
+    @Test fun passesNeverOverlap() = runTest {
+        val store = FakeStore()
+        store.add("ACTION", OCCURRENCE)
+        store.add("SHARE_OFF", GROUP)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val server = MockServer { s -> gate.await(); json(if (s.path.endsWith("/sharing")) sharing() else "{}") }
+        val sender = OutboxSender(server.api(), store, FixedClock(t0))
+        val a = async { sender.flush() }
+        val b = async { sender.resume() }
+        kotlinx.coroutines.yield()
+        gate.complete(Unit)
+        assertEquals(2, a.await().sent + b.await().sent)
+        assertEquals(listOf("/groups/$GROUP/members/me/sharing", "/occurrences/$OCCURRENCE/actions"), server.seen.map { it.path })
     }
 
     /** M4 착수 조건 5: re-login/reconnect brings refused revocations (6-hour backoff) forward before the pass. */

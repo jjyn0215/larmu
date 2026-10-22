@@ -654,6 +654,42 @@ class LocalLedgerTest {
         assertEquals(0, ledger.outboxCount(ns, "PENDING"))
     }
 
+    /** Review alt2 (P9) 3: a repeated answer (two passes at once) for a row that already ended never overwrites a newer value. */
+    @Test fun aLateAnswerToAnEndedRowChangesNothing() {
+        val t0 = t("2026-10-13T06:00:00Z")
+        val device = "33333333-3333-4333-8333-333333333333"
+        val group = "99999999-9999-4999-8999-999999999999"
+        fun id(key: String) = ledger.due(ns, t0).first { it.idempotency_key == key }.id
+        ledger.applyServerReceive(ns, device, true)
+        ledger.enqueueRevocation(ns, RevocationKind.DEVICE_RECEIVE_OFF, device, """{"alarmEnabled":false}""", "d1", t0)
+        val d1 = id("d1")
+        ledger.completeReceiveOff(ns, d1, false)
+        ledger.applyServerReceive(ns, device, true)  // turned on again elsewhere, read after the off
+        ledger.completeReceiveOff(ns, d1, false)     // the second pass hands over the same answer
+        assertEquals(true, ledger.receiveEnabled(ns, device))
+        assertEquals(Outcome.APPLIED, ledger.applyServerSharing(ns, group, true, 5))
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, group, """{"shareResponse":false,"baseShareRevision":"5"}""", "s1", t0)
+        val s1 = id("s1")
+        assertEquals(true, ledger.fail(s1, 404, "gone", t0))
+        ledger.completeShareOff(ns, s1, false, 6)    // an answer after the terminal one is not taken
+        assertEquals(true, ledger.shareResponse(ns, group))
+        val on = Participation(alarm, user, true, 4, 3, allowRemoteDismiss = true, dismissConsentEpoch = 2)
+        ledger.saveConsent(ns, LocalConsent(on))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), "c1", t0)
+        val c1 = id("c1")
+        assertEquals(true, ledger.fail(c1, 410, "gone", t0))
+        ledger.completeConsentRevoke(ns, c1, on.copy(revision = 6, allowRemoteDismiss = false, dismissConsentEpoch = 3))
+        assertEquals(4L, ledger.loadConsent(ns, alarm, user)!!.confirmed.revision)
+        // An ordinary row of an unknown kind can be ended with a reason; a revocation never is.
+        ledger.enqueue(ns, OutboxItem("w1", OutboxKind.ALARM_WRITE, alarm, "{}"), t0)
+        val w1 = id("w1")
+        assertEquals(true, ledger.drop(w1, "UNKNOWN_KIND"))
+        assertEquals(false, ledger.drop(w1, "UNKNOWN_KIND"))
+        assertEquals(3, ledger.outboxCount(ns, "DEAD"))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.SNOOZE), "c2", t0)
+        assertFails { ledger.drop(id("c2"), "UNKNOWN_KIND") }
+    }
+
     /** s1-verification 10.6 M4 착수 조건 5: re-login/reconnect brings open revocations forward, nothing else. */
     @Test fun reconnectBringsOpenRevocationsForward() {
         val t0 = t("2026-10-13T06:00:00Z")

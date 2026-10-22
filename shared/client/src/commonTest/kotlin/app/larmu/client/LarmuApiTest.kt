@@ -73,6 +73,25 @@ class LarmuApiTest {
         assertEquals(0, signedIn.reauths)
     }
 
+    /** Review alt2 1: a request never goes out with another account's session — neither after a 401 re-auth nor when expected. */
+    @Test fun nothingIsSentWithAnotherAccountsSession() = runTest {
+        val other = "99999999-9999-4999-8999-999999999999"
+        val server = MockServer { s -> if (s.headers["Authorization"] == "Bearer b-token") json(participation()) else json("""{"code":"SESSION_EXPIRED","messageKey":"x","requestId":"r"}""", 401) }
+        val switched = StaticAuth(token = "a-token", renewed = "b-token", renewedUser = other)
+        val f = assertIs<ApiResult.Failure>(server.api(switched).revokeConsent(ALARM, ConsentRevokeRequest(RevokeType.DISMISS), "revoke-key-1"))
+        assertEquals(Triple(401, ApiStatus.Kind.REAUTH, ApiResult.SESSION_OWNER_CHANGED), Triple(f.status, f.kind, f.code))
+        assertEquals(listOf("Bearer a-token"), server.seen.map { it.headers["Authorization"] }, "not repeated with B's token")
+        // A request that belongs to A is not sent at all while B (or nobody) is signed in.
+        server.seen.clear()
+        val ex = server.api(StaticAuth(token = "b-token", user = other)).exchange(HttpMethod.Post, "/alarms/$ALARM/consents/revoke", "{}", "revoke-key-2", expectedUserId = USER)
+        assertEquals(Triple(null, ApiStatus.Kind.REAUTH, true), Triple(ex.status, ex.kind, ex.ownerChanged))
+        server.api(StaticAuth(token = null)).exchange(HttpMethod.Post, "/alarms/$ALARM/consents/revoke", "{}", "revoke-key-3", expectedUserId = USER)
+        assertEquals(emptyList(), server.seen)
+        // Same account after the re-auth: repeated as before.
+        val same = MockServer { s -> if (s.headers["Authorization"] == "Bearer a2") json(participation()) else json("{}", 401) }
+        assertIs<ApiResult.Ok<*>>(same.api(StaticAuth(token = "a1", renewed = "a2")).revokeConsent(ALARM, ConsentRevokeRequest(RevokeType.DISMISS), "revoke-key-4"))
+    }
+
     @Test fun everyAnswerIsReadByTheSharedRule() = runTest {
         val expected = mapOf(400 to ApiStatus.Kind.REJECTED, 401 to ApiStatus.Kind.REAUTH, 403 to ApiStatus.Kind.TERMINAL, 404 to ApiStatus.Kind.TERMINAL,
             408 to ApiStatus.Kind.BACKOFF, 409 to ApiStatus.Kind.REJECTED, 410 to ApiStatus.Kind.TERMINAL, 422 to ApiStatus.Kind.REJECTED,

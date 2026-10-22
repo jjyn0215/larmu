@@ -11,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** s1-verification 12.2/12.6 truncated paging and 10.6 M4 착수 조건 1 (stale device reads). */
 class PlanAndFenceTest {
@@ -74,7 +75,7 @@ class PlanAndFenceTest {
         assertEquals(listOf("2026-11-19T00:00:00Z", "2026-11-19T00:00:00Z"), server.seen.map { it.query["to"] })
     }
 
-    /** M4 착수 조건 1: a GET /devices that started before the receive-off PATCH finished is not handed out; it is read again. */
+    /** M4 착수 조건 1: a GET /devices that started before the receive-off PATCH finished is never stored; it is read again. */
     @Test fun aDeviceReadThatRacedAReceiveWriteIsReadAgain() = runTest {
         val firstReadArrived = CompletableDeferred<Unit>()
         val releaseFirstRead = CompletableDeferred<Unit>()
@@ -87,20 +88,29 @@ class PlanAndFenceTest {
             }
         }
         val api = server.api()
-        val read = async { api.devices() }
+        var ledger: Boolean? = null
+        val stored = mutableListOf<Pair<String, Boolean>>()
+        val read = async { api.devices { list -> assertTrue(api.receiveFence.locked); ledger = list.devices.single().alarmEnabled; stored += "read" to ledger!! } }
         firstReadArrived.await()
-        assertIs<ApiResult.Ok<*>>(api.updateDevice(DEVICE, DeviceUpdate(alarmEnabled = false), "receive-off-1"))
+        assertIs<ApiResult.Ok<*>>(api.updateDevice(DEVICE, DeviceUpdate(alarmEnabled = false), "receive-off-1") { d ->
+            assertTrue(api.receiveFence.locked, "the write's answer is stored under the fence"); ledger = d.alarmEnabled; stored += "write" to d.alarmEnabled
+        })
         releaseFirstRead.complete(Unit)
-        val list = assertIs<ApiResult.Ok<app.larmu.shared.protocol.DeviceList>>(read.await()).value
-        assertEquals(false, list.devices.single().alarmEnabled, "the stale ON never reaches the caller")
+        assertIs<ApiResult.Ok<app.larmu.shared.protocol.DeviceList>>(read.await())
+        assertEquals(listOf("write" to false, "read" to false), stored, "the stale ON is never stored")
+        assertEquals(false, ledger)
         assertEquals(listOf("GET", "PATCH", "GET"), server.seen.map { it.method })
         // A queued receive-off (the outbox goes through exchange) fences reads as well; a read started after it is current.
         val fence = ReceiveReadFence()
         val outboxApi = MockServer { json(device()) }.api(fence = fence)
         val before = fence.beginRead()
-        outboxApi.exchange(HttpMethod.Patch, OutboxRoutes.of("DEVICE_RECEIVE_OFF", DEVICE)!!.path, """{"alarmEnabled":false}""", "receive-off-2")
-        assertFalse(fence.isCurrent(before))
-        assertEquals(true, fence.isCurrent(fence.beginRead()))
+        var answered = false
+        outboxApi.exchange(HttpMethod.Patch, OutboxRoutes.of("DEVICE_RECEIVE_OFF", DEVICE)!!.path, """{"alarmEnabled":false}""", "receive-off-2") {
+            answered = true; assertTrue(fence.locked)
+        }
+        assertTrue(answered)
+        assertFalse(fence.applyIfCurrent(before) { error("a stale read is never stored") })
+        assertTrue(fence.applyIfCurrent(fence.beginRead()) {})
         // Other writes do not fence; an answerless receive write still does (it may have been applied).
         val other = fence.beginRead()
         outboxApi.exchange(HttpMethod.Post, "/devices/$DEVICE/resync", "", "resync-key-1")
@@ -110,20 +120,34 @@ class PlanAndFenceTest {
         assertFalse(fence.isCurrent(other))
     }
 
+    /** Review alt2 2: a read that passed while a receive write was in flight is stored before that write's answer, never after. */
+    @Test fun aReadIsNeverStoredAfterAReceiveWrite() = runTest {
+        var ledger = true
+        val patchGate = CompletableDeferred<Unit>()
+        val server = MockServer { s -> if (s.method == "GET") json(deviceList(enabled = true)) else { patchGate.await(); json(device(enabled = false)) } }
+        val api = server.api()
+        val write = async { api.updateDevice(DEVICE, DeviceUpdate(alarmEnabled = false), "receive-key-5") { ledger = it.alarmEnabled } }
+        yield()
+        api.devices { ledger = it.devices.single().alarmEnabled }  // arrives while the PATCH is in flight: stored now
+        patchGate.complete(Unit); write.await()                   // then the write's answer
+        assertEquals(false, ledger)
+    }
+
     @Test fun readsThatKeepRacingGiveUpAsStale() = runTest {
         lateinit var api: LarmuApi
         val snapshot = """{"cursor":"9","generatedAt":"2026-10-20T00:00:00Z","profile":{"userId":"$USER","displayName":"A","uiLanguage":"ko","formatLocale":"ko-KR",""" +
             """"displayZoneId":"Asia/Seoul","hourCycle":"H23","age16ConfirmedAt":"2026-10-01T00:00:00Z","agePolicyVersion":"2026-10","termsVersion":"1","privacyVersion":"1",""" +
             """"profileRevision":"1"},"device":${device(enabled = true)},"sessionEpoch":"1","groups":[],"alarms":[]}"""
         val server = MockServer { s ->
-            if (s.method == "GET") { api.receiveFence.writeFinished(); yield(); json(if (s.path == "/devices") deviceList(true) else snapshot) } else json(device())
+            if (s.method == "GET") { api.receiveFence.finishWrite {}; yield(); json(if (s.path == "/devices") deviceList(true) else snapshot) } else json(device())
         }
         api = server.api()
-        assertEquals(ApiResult.STALE_READ, assertIs<ApiResult.Failure>(api.devices()).code)
+        val f = assertIs<ApiResult.Failure>(api.devices { error("never stored") })
+        assertEquals(Triple(ApiResult.STALE_READ, ApiStatus.Kind.BACKOFF, null), Triple(f.code, f.kind, f.status))
         assertEquals(LarmuApi.FENCED_ATTEMPTS, server.seen.size)
         // The snapshot carries this device's receiving too, so it is fenced the same way.
         server.seen.clear()
-        assertEquals(ApiResult.STALE_READ, assertIs<ApiResult.Failure>(api.snapshot()).code)
+        assertEquals(ApiResult.STALE_READ, assertIs<ApiResult.Failure>(api.snapshot { error("never stored") }).code)
         assertEquals(List(LarmuApi.FENCED_ATTEMPTS) { "/sync/snapshot" }, server.seen.map { it.path })
     }
 }
