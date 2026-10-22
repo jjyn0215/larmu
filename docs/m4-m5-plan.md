@@ -96,11 +96,11 @@ design/final 이관 2건(개인 알람 이름 칩 CAS 경로 통일, 재동의 C
 | W6 | 반응형·마감 | 768px 이하 전 화면, Safari/Firefox 모션 대체, 배포 경로, 모바일 브라우저에서 울림 설정 숨김(`pointer:coarse`+UA Client Hints `mobile`) | `pnpm -C web build`, Caddy 배포본에 포함 | M | W2~W5, W12 |
 | W7 | 보조 울림 온보딩(개정 7) | 기기 화면 “이 브라우저에서 울리기”(기본 꺼짐, 브라우저 로컬) → ① 보조 알람 한계 ② 알림 권한(버튼 클릭 안에서 `Notification.requestPermission`, 거부 시 브라우저별 되돌리는 법) ③ 소리 시험(`AudioContext.resume` + 2초 재생 “들렸나요”), 탭 잠재우기 예외 안내 | design `web-ring-setup`·`web-ring-denied` | M | W1, S1-c |
 | W8 | 스케줄러 | 전용 Worker: 다음 울림까지 `setTimeout`(30초씩 끊어 재설정) + 15초 확인, `serverNow`로 시계 보정, 절전 복귀 감지. 목록 갱신: 시작·SSE·`visibilitychange`·`online`·15분, IndexedDB 캐시(48시간) | 판정은 서버 필드만(회차 계산 0), vitest 가짜 시계 | L | S1-c |
-| W9 | 울림 화면·알림 | 웹 울림 대화상자(`alertdialog`, Esc 무시): 해제/스누즈 ‘이 브라우저만’(로컬 3회) + 보조 ‘내 기기 모두’(SELF, 온라인 전용) + “휴대폰은 따로 울려요”, 그룹 전체 없음. 알림 `requireInteraction`·`tag`=회차, 본문은 알람 이름만, 소리 미허용 띠, 10분 자동 종료, 휴대폰 SELF·유효 그룹 명령이면 정지(W-D1) | design `web-ring`·`web-ring-multi`·`web-ring-snoozed`·`web-ring-stopped`·`web-sound-locked` | L | W8 |
+| W9 | 울림 화면·알림 | 웹 울림 대화상자(`alertdialog`, Esc 무시, 첫 포커스 제목, Enter 해제는 버튼 포커스일 때만): 해제/스누즈 ‘이 브라우저만’(이 브라우저에서 센 3회, 서버 스누즈 횟수와 따로) + 보조 ‘내 기기 모두’(SELF, 온라인 전용) + “휴대폰은 따로 울려요”(이 알람이 적용된 Android 기기가 있을 때만, 없으면 “휴대폰도 울리고 있다면 따로 꺼야 해요”), 그룹 전체 없음. 알림 `requireInteraction`·`tag`=회차#차수, 본문은 알람 이름만, 소리 미허용 띠, 10분 자동 종료, 휴대폰 SELF·유효 그룹 명령(`remoteStopped{type, until}`)이면 정지, 그룹 스누즈 띠 | design `web-ring`·`web-ring-multi`·`web-ring-snoozed`·`web-ring-again`·`web-ring-stopped`·`web-ring-group`·`web-sound-locked` | L | W8 |
 | W10 | 놓친 알람 | 탭 복귀·새로고침(`document.wasDiscarded`)·절전 복귀: `lateRingUntil`(+10분) 이내 한 번 지연 울림, `expiresAt`(+60분) 이내 소리 없는 알림 + 띠, 휴대폰에서 이미 해제한 회차 제외 | design `web-ring-late`·`web-missed` | M | W8 |
-| W11 | 다중 탭 | Web Locks 리더(`larmu:ringer:<userId>`)·BroadcastChannel 상태 공유·IndexedDB 회차 원장(같은 회차 한 번), 리더 교대 | Playwright 탭 2~3개 | M | W8 |
+| W11 | 다중 탭 | Web Locks 리더(`larmu:ringer:<userId>`)·리더 생존(15초 beat, 45초 넘게 끊기면 `steal`로 이어받음 — 값은 M5 확인)·BroadcastChannel 상태 공유·IndexedDB 회차 원장(키 `{occurrenceId, cycle}`, 상태 `ringing(startedAt)/dismissed/snoozed(until)/stopped/missed`). **울리는 중 리더 탭 닫기 → `startedAt+10분` 안이면 이어 울림**, **스누즈 `until`에 다음 차수로 다시 울림** | Playwright 탭 2~3개(울리는 중 리더 닫기·스누즈 재울림 포함), freeze·절전 탭은 수동(T12b) | M | W8 |
 | W12 | 배너·문구 교체 | `web.bannerB` 등 배너·`web.cannot1/2`·`dev.webNever` 교체(design/final i18n 기준), 탭이 숨겨질 때 1회 “탭을 닫거나 PC가 잠들면 울리지 않아요” | 키 추가는 `ui-contract` 요청 목록 | S | P4 |
-| W13 | 세션·개인정보 | 로그아웃·401·`SESSION_REVOKED` → 회차 캐시·원장 삭제·울림 중지, CSP `worker-src 'self'`, 소리 파일 자체 호스팅 | — | S | W1 |
+| W13 | 세션·개인정보 | 로그아웃·401·`SESSION_REVOKED`·계정 전환 → BroadcastChannel로 모든 탭에 알려 회차 캐시·원장 삭제·울림 중지, `/ring-plan` 응답 `userId`가 다르면 버림, CSP `worker-src 'self'`, 소리 파일 자체 호스팅 | — | S | W1 |
 
 웹 보조 울림(W7~W13)은 약 9~13일이라 M5가 2~3주 → **4~5주**가 됐다(PRD 개정 7, 버퍼에서 약 3주). 결정 W-D1~W-D10은 [web-ringing-plan 8절](web-ringing-plan.md).
 
@@ -109,7 +109,7 @@ design/final 이관 2건(개인 알람 이름 칩 CAS 경로 통일, 재동의 C
 | ID | 작업 | 완료 조건 | 규모 | 의존 |
 |---|---|---|---|---|
 | S1 | 서버 보강(P7 공백분 + §1.7 쿠키/Origin/`CF-Connecting-IP`·Caddy 정적 문서 경로) | `:server:test` 통과, Flyway 변경 시 별도 승인, oracle-test3 배포는 사용자 확인 후 | S~M | P7 |
-| S1-c | 웹 보조 울림 서버(개정 7, **S1-b와 같은 창**): `GET /ring-plan`(C1, G11 `/plan`과 계산 함수 공유)·웹 세션 SELF action 허용·GROUP 403(C2)·`/sync/acks` 웹 403 유지(C3)·shared `RingPlanResponse`/`RingPlanItem` 새 DTO(C6, 오케스트레이터 직렬 작업)·테스트(C7). Flyway 없음 | `:server:test`(`ringPlanOnlyOptedInWithOwnState`·`webSelfActionAllowedGroupForbidden`·`webAcksStillForbidden`) | M(3~5일) | S1-b |
+| S1-c | 웹 보조 울림 서버(개정 7, **S1-b와 같은 창**): `GET /ring-plan`(C1, G11 `/plan`과 계산 함수 공유)·웹 세션 SELF action 허용·GROUP 403(C2)·`/sync/acks` 웹 403 유지(C3)·shared `RingPlanResponse`/`RingPlanItem` 새 DTO(C6, 오케스트레이터 직렬 작업)·테스트(C7). Flyway 없음 | `:server:test`(`ringPlanOnlyOptedInWithOwnState`·`ringPlanUserIdAndRemoteStopped`·`webSelfActionAllowedGroupForbidden`(미래 회차·만료 뒤 거부, `baseMemberRevision` 필수, 같은 `actionId` 멱등)·`webAcksStillForbidden`·C5 이벤트 로그 고정) | M(3~5일) | G11 계산 함수(S1-b와 같은 창, Flyway 승인과 무관) |
 | I1 | Android 실제 Google 로그인 | Credential Manager(`GetGoogleIdOption`, serverClientId=P3 웹 클라이언트 ID) → Firebase Auth → ID token → `POST /account/enroll`·`/devices`, 운영 서버에서 200·세션 저장, 로그아웃·재로그인·계정 A→B 격리(`owner_ns`) | M | P3, P9, A6 |
 | I2 | 실제 FCM | `FirebaseMessagingService` → `PushMessageAdapter`(기존), 토큰/FID 등록·회전(m3 "FID 재검토" 결론 포함), HIGH 현재 울림 STOP/SNOOZE·NORMAL state·`SYNC_FETCH_HINT` → REST 증분, 실제 전송 1건 이상 운영에서 확인 | M | I1 |
 | I3 | 동기화 대사 | outbox 전송(철회 우선)·cursor 증분·410 → snapshot 전체 대사·로컬 해제 원장 보존, 앱 foreground 재연결 | M | I1, P8 |
@@ -212,7 +212,7 @@ Web 에이전트는 P4 직후 P6부터 띄울 수 있고, W1 이후는 P9(API �
 | Android UI | 화면 상태별 렌더, semantics(이름·역할·48dp), fontScale 2.0·RTL·ko/en, 블러/모션 줄이기 분기, 뒤로 처리 | Robolectric + Compose UI test(`createComposeRule`), 스크린샷 비교는 선택(도입 시 Roborazzi 1개만) |
 | Android 계측 | 엔진 회귀(M2 계측 그대로) + 로그인 없는 핵심 흐름(생성→예약→울림 화면→해제) | 에뮬레이터 API29/31/33/35/36(+37) |
 | 웹 | 컴포넌트·가드·계약 | vitest + Testing Library, `test:contract`, `pnpm build` |
-| 서버 | S1 변경·`WebContractTest`·Web 403 | `:server:test` |
+| 서버 | S1 변경·`WebContractTest`·Web GROUP·ACK 403·S1-c | `:server:test` |
 
 ### 4.2 실기기 3대(무선 디버깅+Tailscale, 이 LXC의 adb)
 
@@ -290,6 +290,14 @@ rename 제외(바꾸지 않음): 회차 ID namespace 문자열·planAlgorithmVer
 | D9 | 공유 UI 모듈(`:shared:ui`, §1.6) 채택과 AGENTS.md 모듈 규칙 갱신 | **결정(2026-10-22): 채택** — AGENTS.md 모듈 규칙 갱신 완료, 모듈 골격은 P10 |
 
 위 표와 번호 체계가 다른 **M4 API 공백 결정**([m4-api-gap 2.2](m4-api-gap.md)의 D1~D9)은 2026-10-22 모두 확정됐다: D1 소유권 자동 승계(나가기·계정 삭제 시 Admin→Member 가입 순, 삭제 진행 중·30일 미접속 제외, 없으면 보관, 직접 넘기기 즉시·수락 단계 없음), D2 그룹 색 서버 저장, D3 그룹별 표시 이름 없음, D4 비공개 행 미전송, D5 409 수정자 표시, D6 CAS 보수 유지, D7 초대 수락 재인증 없음, D8 내보내기 10~15분 재인증, D9 웹 동의 읽기 전용·철회만. 작업 반영: A6·A8·W3·W4·W5(위 표), 서버 S1-a G9(교체)·S1-b Flyway 묶음(G3·D2·D5·G9b). 로드맵·SwiftUI·초대 링크 형식은 문서 머리말·§1.6·§1.7.
+
+### 5.3 열린 항목 — M4/M5 이관 후보(웹 보조 울림 리뷰, 2026-10-22)
+
+| # | 항목 | 지금 | 처리 |
+|---|---|---|---|
+| O1 | 기기 목록에 웹 행이 여러 개일 때 “이 브라우저에서 켜짐/꺼짐” | 시안은 모든 웹 행에 붙음(시드는 웹 행 1개) | W5에서 **현재 세션의 웹 행에만** 붙이고 다른 웹 행은 “보조 알람 · 탭이 열려 있을 때만”만(다른 브라우저 설정은 알 수 없음) |
+| O2 | 모바일 브라우저 판정 | `pointer:coarse`와 UA Client Hints `mobile`을 AND로 할지 OR로 할지, 태블릿(iPad·Android 태블릿), UA-CH가 없는 Safari 처리 미정 | W6에서 실제 기기로 정하고 결정을 README에 기록 |
+| O3 | C5: 휴대폰 SELF 행동·그룹 effect가 그 사용자 이벤트 로그에 `MEMBER_STATE_CHANGED` 등으로 남아 웹 세션 `/sync`·SSE로 읽히는지 | 코드 구조상 남는 것으로 보이나 미확인 | S1-c 테스트로 고정(m4-api-gap 2.2b C5·C7) |
 
 ## 6. 첫 주 착수 추천
 

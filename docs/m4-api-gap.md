@@ -194,14 +194,14 @@ envelope 종류(`Msg:50-62`): `ALARM_UPSERT`, `ALARM_DELETE`, `MEMBER_STATE_CHAN
 
 | ID | 우선 | 규모 | 내용 | 계약 변경 | Flyway |
 |---|---|---|---|---|---|
-| C1 | P0 | M | **`GET /api/v1/ring-plan?from&to&displayZoneId&formatLocale&hourCycle`**: 기본 `from=now-60분`·`to=now+48시간`(최대 7일), 본인 개인 알람 + opt-in한 그룹 알람의 회차만(비참여·비활성 제외, 이미 시작된 회차는 삭제돼도 만료까지), 서버가 shared `OccurrencePlanner`로 계산, 상한 200(`truncated`). 항목에 `ownState`·`snoozeUntil`(휴대폰 SELF 반영)과 `remoteStopped`(서버가 지금 유효하다고 본 그룹 effect, W-D1 — 웹은 적용 ACK 없음), `lateRingUntil`(+10분)·`expiresAt`(+60분). 타 멤버 정보·actor 없음. G11 `/plan`과 계산 함수 공유 | 새 DTO `RingPlanResponse`·`RingPlanItem` | 없음 |
-| C2 | P0 | S | **웹 SELF action**: `requireAndroidActor` → Web 세션이면 `requestedScope == SELF_DEVICES`만 통과(CSRF 켬, `DEVICE_NOT_ALARM_ENABLED` 미적용, `clientActionAt` 허용 범위 약 5분), GROUP은 403 `WEB_ACTION_NOT_SUPPORTED`(W-D2·W-D3) | 없음 | 없음 |
+| C1 | P0 | M | **`GET /api/v1/ring-plan?from&to&displayZoneId&formatLocale&hourCycle`**: 기본 `from=now-60분`·`to=now+48시간`(최대 7일), 본인 개인 알람 + opt-in한 그룹 알람의 회차만(비참여·비활성 제외, 이미 시작된 회차는 삭제돼도 만료까지), 서버가 shared `OccurrencePlanner`로 계산, 상한 200(`truncated`). 응답에 `userId`(웹은 지금 로그인한 계정과 다르면 버림). 항목에 `ownState`·`snoozeUntil`(휴대폰 SELF 반영)과 `remoteStopped?{type: DISMISS|SNOOZE, until?}`(서버가 지금 유효하다고 본 그룹 effect, W-D1 — 웹은 적용 ACK 없음, 그룹 스누즈는 `until`에 다시 울림, effect가 나중에 철회돼도 자동 재울림 없음), `lateRingUntil`(+10분)·`expiresAt`(+60분). 타 멤버 정보·actor 없음. G11 `/plan`과 계산 함수 공유 | 새 DTO `RingPlanResponse`·`RingPlanItem` | 없음 |
+| C2 | P0 | S | **웹 SELF action**: `requireAndroidActor` → Web 세션이면 `requestedScope == SELF_DEVICES`만 통과(CSRF 켬, `DEVICE_NOT_ALARM_ENABLED` 미적용, `clientActionAt` 허용 범위 약 5분), GROUP은 403 `WEB_ACTION_NOT_SUPPORTED`(W-D2·W-D3). 웹 SELF 규칙: **시작~만료(`expiresAt`) 사이 회차만**(미래 회차·만료 뒤는 거부), **`baseMemberRevision` 필수**. **`actionId` 공유**: 웹 리더 탭이 (회차, 스누즈 차수, 행동)마다 한 번 만들어 IndexedDB 원장에 두고 BroadcastChannel로 모든 탭에 알린다 — 다른 탭이나 재시도에서 누르면 같은 `actionId`라 서버 receipt로 한 번만 접수된다 | 없음 | 없음 |
 | C3 | — | 0 | `/sync/acks` 웹 403 유지(실행·적용 ACK 없음 → `device_executions`·G1·원격 스누즈 RINGING 증거와 무관, W-D7) | 없음 | 없음 |
 | C4 | — | 0 | 웹 기기 행은 지금처럼 `alarmEnabled=false`, 5대·G1 제외(W-D7). “이 브라우저에서 울리기”는 브라우저 로컬(W-D6)이라 서버 필드 없음 | 없음 | 없음 |
 | C5 | P0 | S | SSE 새 이벤트 없음: 웹은 `ALARM_UPSERT/DELETE`·`PARTICIPATION_CHANGED`·`MEMBER_STATE_CHANGED`·`CONSENT_CHANGED`·`REMOTE_EFFECT_REVOKED`·`STOP/SNOOZE_OCCURRENCE`·`SESSION_REVOKED` → 1초 디바운스로 C1 다시 받기. 휴대폰 SELF 행동·그룹 effect가 대상 사용자 로그에 남는지 테스트로 고정 | 없음 | 없음 |
-| C6·C7 | P0 | S | `WebContractTest` 골든에 ring-plan, 서버 테스트 `ringPlanOnlyOptedInWithOwnState`·`webSelfActionAllowedGroupForbidden`·`webAcksStillForbidden`, 기존 Web403 테스트 수정 | — | — |
+| C6·C7 | P0 | S | `WebContractTest` 골든에 ring-plan, 서버 테스트 `ringPlanOnlyOptedInWithOwnState`·`ringPlanUserIdAndRemoteStopped`(응답 `userId`, 유효 effect의 `remoteStopped{type, until}`, 철회 뒤 사라짐)·`webSelfActionAllowedGroupForbidden`(CSRF·GROUP 403, **미래 회차·만료 뒤 거부, `baseMemberRevision` 없으면 400, 같은 `actionId` 재전송 멱등**, SELF 후 Android STOP outbox)·`webAcksStillForbidden`·C5 이벤트 로그 고정, 기존 Web403 테스트 수정 | — | — |
 
-규모 합계 M(약 3~5일), Flyway 없음. 시점은 **S1-b와 같은 창**(W-D10, G11과 계산 함수를 같이 만든다). shared DTO 추가는 P8 동결 뒤라 오케스트레이터 직렬 작업이다. 웹 W7~W13은 C1·C2 뒤.
+규모 합계 M(약 3~5일), Flyway 없음. 의존은 **G11 계산 함수**뿐이라 S1-b와 같은 창에서 하되 S1-b의 Flyway 승인과는 무관하다(W-D10). shared DTO 추가는 P8 동결 뒤라 오케스트레이터 직렬 작업이다. 웹 W7~W13은 C1·C2 뒤.
 
 ### 2.3 주의(구현 규칙, 서버 변경 아님)
 

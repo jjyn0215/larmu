@@ -103,6 +103,11 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
     W-D8 FR-030 P0(보조): 출시 게이트는 오표시·중복 0·놓친 알람 표시·권한 거부 처리이고 정시성은 아님 · W-D9 모바일 브라우저는 울림 설정 숨김 ·
     W-D10 일정 +약 3주(M5 2~3주 → 4~5주, 버퍼에서), 서버 S1-c(`/ring-plan`·웹 SELF action, Flyway 없음)는 S1-b와 같은 창.
   - D9(웹 원격 동의 켜기 금지·철회만)는 그대로다. 웹 `/sync/acks`는 계속 403. 실제 백그라운드 스로틀링·탭 잠재우기·절전·Firefox/Safari 확인은 사용자 PC 수동(web-ringing-plan 6.1).
+  - 리뷰(alt2) 조건부 승인 반영(2026-10-22): **‘이 브라우저만’ 스누즈 횟수는 브라우저 로컬이고 서버 스누즈 횟수와 따로 센다**(오케스트레이터 결정, FR-030에 기록, 대화상자에 “이 브라우저에서 남은 횟수”로 표시).
+    회차 원장은 키 `{occurrenceId, cycle(스누즈 차수)}`·상태 `ringing(startedAt)/dismissed/snoozed(until)/stopped/missed`로 정의하고, 울리는 중 리더 탭이 닫히면 `startedAt+10분` 안에서 이어 울리며 스누즈는 `until`에 다음 차수로 다시 울린다.
+    리더 생존은 15초 beat·45초 넘게 끊기면 `steal`로 이어받음(제안값, M5 확인). `/ring-plan` 응답에 `userId`(다른 계정 응답은 버림), 로그아웃·계정 전환은 BroadcastChannel로 모든 탭에 알린다.
+    `RingPlanItem.remoteStopped{type, until?}`(그룹 effect가 철회돼도 자동 재울림 없음), 웹 SELF는 시작~만료 회차만·`baseMemberRevision` 필수·탭 간 같은 `actionId`.
+    “휴대폰은 따로 울려요”는 그 알람이 적용된 Android 기기가 있을 때만 쓰고, 지연은 “1분 넘게 늦을 수도”로 바꿔 수치는 M6 측정 뒤 확정한다.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
