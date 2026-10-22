@@ -72,6 +72,23 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
     D9 웹은 범위·원격 수신 동의 읽기 전용, 철회(끄기)만 허용하고 켜기는 앱에서만.
   - 로드맵: MVP(M4~M7) 뒤 Desktop(M10, Compose Desktop, Windows·Linux 먼저)을 iOS(M9)보다 먼저, 그동안 iOS 준비(iPhone·Apple 개발자 계정·TestFlight). iOS 화면은 SwiftUI(로직은 KMP 공통),
     macOS 화면 방식(SwiftUI vs Compose Desktop)은 M10 착수 시 결정. 도메인 `larmu.app`(Cloudflare, 사용자 소유), 초대 링크 `https://larmu.app/invite#<token>`(토큰은 fragment).
+- **S1-a 서버·P8 구현에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것** — 근거·테스트는 [s1-verification](docs/s1-verification.md) 3·4·6·8절, PRD 개정 6에 반영.
+  - 기기 적용 상태(G1)에 `UNKNOWN`(확인 전) 추가: 그 기기의 **현재 세션** 증거가 없을 때(변경을 만든 기기가 아직 ACK 전, 푸시 주소 없음, 변경·재로그인 뒤 스냅숏만 받고 보고 전,
+    이벤트가 30일 보존 로그보다 오래됨, 로그아웃한 기기). 재로그인·로그아웃은 세션 epoch를 올려 이전 ACK를 무효로 한다. 클라이언트는 스냅숏 적용 뒤 `AckBatch.alarms`로 보고해 APPLIED로 바꾼다.
+    UNKNOWN은 미적용으로 세지 않는다(`pendingAlarms`=PENDING+SENT, `failedAlarms`=FAILED). 화면 표시는 시안 상태 모델의 “확인 전”(회색 링).
+  - 내보내기(G6·D8): 실패 job은 202가 아니라 **422 `EXPORT_FAILED`**, 상태 전용 `GET /account/export/{jobId}/status`(재인증 없음), 다운로드 응답 헤더 `X-Export-Expires-At`, 다운로드는 10분 재인증 유지.
+  - 소유권(D1): 나갈 때 지정한 후계자가 무효면 **422 `SUCCESSOR_NOT_AVAILABLE`**(사용자가 다시 고름), 계정 삭제의 지정은 자동 규칙으로 대체(삭제를 막지 않음).
+    미접속 기준은 **정확히 30일도 제외**(`now - 최근 활동 >= 30일`, 최근 활동 = 그 사용자 모든 기기·브라우저 `last_seen_at` 최댓값, 5분 단위 갱신), 서버 설정 `SUCCESSION_INACTIVE_DAYS`(기본 30).
+    같은 가입 시각이면 userId가 작은 쪽. 승계 결과는 `GroupDto`·열람·내보내기에 넣지 않고 **Owner 전용 `GET /groups/{id}/succession-preview`**(호출 때 1회 계산·사용자당 시간 20회)로만 준다 —
+    조회마다 다시 계산하면 Owner가 다른 멤버의 재접속 시각을 추적할 수 있어서다(사유는 말하지 않음, 결과 변화로 짐작할 여지는 시간당 20회로 제한). 화면은 나가기·삭제 흐름에서만 부른다.
+    `successorConsent` 열·필드는 호환을 위해 남기되 어떤 판정에도 쓰지 않는다(삭제는 출시 전 정리 때).
+  - **참여를 끄면 그 알람의 원격 해제·스누즈 수신 동의도 철회**(새 epoch·SELF·대기 명령 취소·철회 원장, 웹 포함). 다시 참여해도 되살아나지 않고 앱 2단계로 다시 받는다.
+    웹 세션의 동의 켜기·범위 넓히기는 서버에서도 403 `WEB_GRANT_NOT_SUPPORTED`(D9를 서버가 강제).
+  - Flyway **V3 `device_alarm_acks`는 로컬·테스트에만 적용**했다. 운영 배포(= 자동 마이그레이션)는 사용자 승인 후이고, S1-b 묶음(G3·D2·D5·G9b)은 V4로 V3와 함께 승인받는다.
+  - storage v4(기기 DB, `3.sqm`): 철회류(`RevocationKind` `DEVICE_RECEIVE_OFF`·`SHARE_OFF`, 동의 철회)는 먼저 보내고 세션 철회는 마지막. 계정 purge 때 대기 중 철회는 남기고 초안은 지운다
+    (“초안 버리고 로그아웃”일 때만 purge). 오프라인 재동의는 R0 기준 임시 동의로 저장하고 신규 명령 수신 허용에는 쓰지 않는다(서버 수락 뒤에만). 새 kind는 `OutboxKind`가 아니라 `RevocationKind`로 분리
+    (androidApp `ServerContract`가 매핑하기 전에는 넣지 않음).
+  - 409 3-way 비교 필드는 이름·시각·반복(요일+종료일 한 묶음)·시간대·시작일·켜짐 6개(시안은 4개), 양쪽이 다르게 바꾼 필드는 기본 최신, 고른 조합이 무효면 최신 그대로.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 

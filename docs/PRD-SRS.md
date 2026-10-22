@@ -2,7 +2,7 @@
 
 작성일: 2026-10-07 · 개정일: 2026-10-22 · 버전: 6.0 · 상태: 글로벌 출시·연령·전파 정책·1인 개발 계획 확정 / 구현·출시 검증 대기
 
-변경 이력 — **개정 6, 2026-10-22: 사용자 결정(M4 API 공백 D1~D9·로드맵).** 앱 이름 Larmu(영문 표기만, 작업명 Let's alarm)·패키지 `app.larmu`·도메인 `larmu.app`, 초대 링크 `https://larmu.app/invite#<token>`(토큰은 fragment). 그룹 소유권은 **자동 승계**(D1, FR-006의 ‘동의받은 이전’을 대체: 거절 대신 받은 사람의 즉시 다시 넘기기 권리), 그룹 색 서버 저장(D2), 그룹별 표시 이름 없음(D3), 비공개 참여자 행 미전송(D4), 409 비교의 수정자 표시(D5), participation CAS 보수 유지(D6), 초대 수락 재인증 없음(D7), 내보내기 10~15분 다시 받기는 재인증(D8), 웹은 범위·수신 동의 읽기 전용·철회만(D9). 로드맵은 MVP 뒤 Desktop(M10, Windows·Linux 먼저)을 iOS(M9)보다 먼저, iOS 화면은 SwiftUI. 1·3.1·3.2(FR-006)·4·5.3·6.5·7.1·7.2·8·10·11·12절을 갱신. 근거: [m4-api-gap 2.2](m4-api-gap.md), [m4-m5-plan 5.2](m4-m5-plan.md).
+변경 이력 — **개정 6, 2026-10-22: 사용자 결정(M4 API 공백 D1~D9·로드맵).** 앱 이름 Larmu(영문 표기만, 작업명 Let's alarm)·패키지 `app.larmu`·도메인 `larmu.app`, 초대 링크 `https://larmu.app/invite#<token>`(토큰은 fragment). 그룹 소유권은 **자동 승계**(D1, FR-006의 ‘동의받은 이전’을 대체: 거절 대신 받은 사람의 즉시 다시 넘기기 권리), 그룹 색 서버 저장(D2), 그룹별 표시 이름 없음(D3), 비공개 참여자 행 미전송(D4), 409 비교의 수정자 표시(D5), participation CAS 보수 유지(D6), 초대 수락 재인증 없음(D7), 내보내기 10~15분 다시 받기는 재인증(D8), 웹은 범위·수신 동의 읽기 전용·철회만(D9). 로드맵은 MVP 뒤 Desktop(M10, Windows·Linux 먼저)을 iOS(M9)보다 먼저, iOS 화면은 SwiftUI. 1·3.1·3.2(FR-006·FR-008)·4·5.3·6.5·7.1·7.2·8·10·11·12절을 갱신. 서버 S1 구현 결정(기기 적용 상태 ‘확인 전’(UNKNOWN), 참여 끄기 = 원격 수신 동의 철회, 승계 결과는 Owner 전용 미리보기, 지정 후계자 무효 422, 웹 동의 켜기 서버 403, 내보내기 실패 422)도 반영. 근거: [m4-api-gap 2.2](m4-api-gap.md), [m4-m5-plan 5.2](m4-m5-plan.md), [s1-verification 3·4절](s1-verification.md).
 
 변경 이력 — **개정 5 보완, 2026-10-15: 사용자 결정(구현 중).** M0를 redroid 스파이크·로컬/배포 검증으로 완료 처리하고, Direct Boot/잠금·API29~35 에뮬레이터·실제 소리/진동·OEM 실기기 증거는 M0 완료 조건에서 M2 완료 조건으로 옮겼다(5.2의 "M0 실기기 spike" 항목 포함). 10절 M0/M2 행을 갱신.
 
@@ -59,8 +59,8 @@
 |---|---|
 | 개인 알람 | 비로그인에서는 설치 단위 로컬 소유. 로그인 후 사용자 소유로 이전하면 본인의 선택된 알람 지원 기기에 동기화(MVP Android, 이후 iOS/Desktop). 그룹에 노출하지 않는다. |
 | 그룹 알람 | 그룹 소유·Owner/Admin 정의 관리. Member도 자기 행동과 동의 기반 그룹 전파 가능, 관리자 지위가 타인 제어 동의를 대신하지 않음. 작성자 탈퇴로 일정 자동 소실 없음. |
-| 그룹 소유권(개정 6) | active Owner는 항상 1명. **자동 승계:** Owner가 그룹을 나가거나 계정을 삭제하면 Admin 중 가입 순 → 없으면 Member 중 가입 순으로 즉시 이전. 계정 삭제 진행 중이거나 **장기 미접속(모든 기기·웹 세션의 최근 접속이 30일 이상, 서버 설정값)**인 멤버는 자동 대상에서 제외하고, 대상이 없으면 그룹을 보관(미래 회차 취소). 새 Owner에게 알리고 새 Owner도 바로 다른 멤버에게 넘길 수 있다. **직접 넘기기:** Owner가 고른 현재 멤버에게 즉시 이전하고 이전 Owner는 Admin이 된다. 받은 사람의 수락·거절·대기 상태와 사전 동의 스위치는 두지 않으며, 원치 않는 사람은 즉시 다시 넘겨 보호한다. 계정 삭제 흐름에서 그룹마다 승계자를 고를 수 있고 고르지 않으면 자동 규칙을 쓴다. Owner는 승계 대신 그룹 보관 후 나가기를 고를 수 있다. 30일 기준은 제안값이며 베타(M7) 데이터로 재검토한다. |
-| 참여 | 그룹 가입만으로 알람을 활성화하지 않는다. 알람별 opt-in 기본 OFF. 참여 시 “앞으로 생성되는 알람 자동 참여” 옵션은 제공하지 않는다. 시간 변경에도 참여는 유지하되 변경 알림·기기 적용 상태를 표시한다. |
+| 그룹 소유권(개정 6) | active Owner는 항상 1명. **자동 승계:** Owner가 그룹을 나가거나 계정을 삭제하면 Admin 중 가입 순 → 없으면 Member 중 가입 순으로 즉시 이전. 계정 삭제 진행 중이거나 **장기 미접속(모든 기기·웹 세션의 최근 접속으로부터 30일 이상 — 정확히 30일도 제외, 서버 설정값)**인 멤버는 자동 대상에서 제외하고, 대상이 없으면 그룹을 보관(미래 회차 취소). 새 Owner에게 알리고 새 Owner도 바로 다른 멤버에게 넘길 수 있다. **직접 넘기기:** Owner가 고른 현재 멤버에게 즉시 이전하고 이전 Owner는 Admin이 된다. 받은 사람의 수락·거절·대기 상태와 사전 동의 스위치는 두지 않으며, 원치 않는 사람은 즉시 다시 넘겨 보호한다. 계정 삭제 흐름에서 그룹마다 승계자를 고를 수 있고 고르지 않으면 자동 규칙을 쓴다. 나갈 때 고른 사람이 그사이 대상이 아니게 되면 다시 고르게 하고(자동으로 넘기지 않음), 계정 삭제에서는 자동 규칙으로 대체한다. 자동 대상은 Owner에게만 나가기·삭제 흐름의 미리보기로 보이며 다른 멤버의 접속 시각이나 제외 사유는 보이지 않는다. Owner는 승계 대신 그룹 보관 후 나가기를 고를 수 있다. 30일 기준은 제안값이며 베타(M7) 데이터로 재검토한다. |
+| 참여 | 그룹 가입만으로 알람을 활성화하지 않는다. 알람별 opt-in 기본 OFF. 참여 시 “앞으로 생성되는 알람 자동 참여” 옵션은 제공하지 않는다. 시간 변경에도 참여는 유지하되 변경 알림·기기 적용 상태를 표시한다. 참여를 끄면 그 알람의 원격 해제·스누즈 수신 동의도 철회한다(새 epoch·SELF·대기 명령 취소, 웹 포함). 다시 참여해도 동의는 되살아나지 않고 앱 2단계로 다시 받는다(개정 6). |
 | 개인별 설정 | 기기별 소리/진동/음량·수신자별 스누즈5/10/15분(기본5), 회차 총3회. 다른 멤버의 원격은 현재 RINGING만·최대2회(한도-1), 본인 직접1회 보호·SNOOZED 연쇄 금지·동일 발신자/대상/회차60초 cooldown. 카운트 접수 소비·미적용 환급 없음(7.1), 타인 정의 변경 없음 |
 | 행동별 전파 범위 | 알람별 본인 설정을 **dismissScope / snoozeScope로 분리**, 각각 SELF_DEVICES(내 기기만, 기본) 또는 CONSENTED_GROUP(그룹 전체). 개인 알람은 SELF만. 그룹 전체라는 UI 명칭에도 ‘동의한 참여 멤버만’ 설명을 고정. 해제 동의가 스누즈 동의를 포함하지 않도록 분리한다. |
 | 수신 동의·늦잠 안전장치 | 참여자가 알람별 allowRemoteDismiss / allowRemoteSnooze를 각각 선택, 기본 false. ‘다른 멤버가 내 알람을 해제/스누즈하는 것 허용’의 효과·늦잠 위험 설명 후 동의. 해당 동의 OFF인 멤버는 그 행동을 본인 기기 범위로만 사용; 동의 ON+범위 GROUP인 발신자의 행동만 해당 유형에 동의한 수신자에게 적용. 그룹 전체 성공/즉시 반영 보장 없음. |
@@ -84,7 +84,7 @@ P0: Android+Web MVP부터 필수, 출시 차단 조건. P1: 개선·출시 후 i
 | FR-005 P0 | 그룹 생성·초대·가입·탈퇴 | G 유효 초대 / W 로그인·그룹 미리보기 후 수락 / T 서버만 멤버십 생성, 알람 참여 OFF; 만료·회수·중복 초대 안전 처리 |
 | FR-006 P0 | Owner/Admin/Member 권한·소유권 승계 | G Member / W 남의 일정 수정·토큰 수정 요청 / T 403, 데이터·예약 불변; Owner는 Admin 임명/해제와 고른 멤버에게 소유권 즉시 이전 가능(받은 사람은 거절 대신 즉시 다시 넘길 수 있음). G Owner·Admin/Member 있음 / W Owner가 나가거나 계정 삭제 / T 3.1 자동 승계(삭제 시 고른 승계자 우선)·새 Owner 알림, 후보 없으면 보관·삭제를 막지 않음(개정 6, 이전 ‘동의받은 이전’ 대체) |
 | FR-007 P0 | 그룹 알람 작성·반복·수정·삭제 | G Admin·최신 revision / W 서버에 저장 / T 정의·revision·effectiveAt 확정, 참여 기기에 배포; 오래된 revision 수정은 409와 비교 화면(최신 변경의 수정자·시각 표시) |
-| FR-008 P0 | 멤버별 참여/탈퇴 및 기기별 수신 | G 그룹 알람 참여 OFF / W opt-in, 이후 opt-out / T 본인 예약만 생성/취소; 오프라인 opt-out도 해당 기기에서 즉시 반영 |
+| FR-008 P0 | 멤버별 참여/탈퇴 및 기기별 수신 | G 그룹 알람 참여 OFF / W opt-in, 이후 opt-out / T 본인 예약만 생성/취소; 오프라인 opt-out도 해당 기기에서 즉시 반영. opt-out은 그 알람의 원격 수신 동의도 철회하고 재참여로 되살리지 않음(개정 6) |
 | FR-009 P0 | 오프라인/Direct Boot·소리/진동 정확 울림 | G DE 예약·권한 정상, CE 잠금/네트워크 없음 / W 시각 도달 / T 세션 만료/탈퇴 미확인을 이유로 취소하지 않고 같은 울림 FGS·반복 진동/소리·허용 FSI·10분 timeout. 재연결/USER_UNLOCKED 검증 후 제거/대사 |
 | FR-010 P0 | 해제 범위 선택·동의 기반 전파 | G A/B는 해제 수신 허용, C는 불허 / W A가 GROUP 범위로 현재 회차 해제 / T A 즉시 정지·B만 원격 대상·C/다음 회차 불변. SELF면 A의 기기만, A 동의 OFF면 GROUP 거부 |
 | FR-011 P0 | 현재 울림만 원격 스누즈·본인 1회 보호 | G 동의한 B가 RINGING/대기 상태·총 한도3 / W A GROUP 스누즈 / T 현재 RINGING B만 적용, SNOOZED/B가 쓰는 로컬 스누즈 불변. 원격 최대2·총3·중복1회·발신자60초 cooldown, 본인이 아직 쓰지 않은 직접1회를 보호 |
@@ -123,7 +123,7 @@ Android와 향후 Desktop의 앱 UI는 Compose Multiplatform 공유 UI 모듈로
 | 함께 | 그룹 목록, 그룹별 다음 알람·참여 상태. 상세에는 일정과 현재 회차 응답·업데이트 시각. 정확한 수면 상태·랭킹·미응답 비난 문구 없음. 그룹 색(6색 중 하나)은 만들 때 고르고 서버에 저장해 모든 기기·웹에서 같게 보인다. |
 | 초대 미리보기 | 그룹 이름·초대자·멤버 수·공유 정보 설명 → 가입 확인 → 원하는 알람만 참여. 초대 링크 클릭만으로 가입/울림 활성화 금지. 그룹 만들기·초대 수락의 이름 칸은 계정 표시 이름을 고치며 “모든 그룹에 같은 이름”을 안내한다. |
 | 그룹 소유권 | 소유자 나가기: 자동 승계 대상(“나가면 ○○님이 소유자가 돼요”)·다른 멤버에게 넘기고 나가기·보관하고 나가기. 직접 넘기기는 확인 후 즉시. 넘겨받은 사람에게 “이 그룹의 소유자가 되었어요” 알림·배너와 “다른 멤버에게 넘기기”. 요청·수락 대기 화면 없음(3.1). |
-| 기기 / 준비 상태 | 기기별 수신 ON/OFF, 마지막 적용 revision·접속, 정확 알람/알림/전체 화면/음량/배터리 상태. 문제별 해결 버튼과 시험 울림. |
+| 기기 / 준비 상태 | 기기별 수신 ON/OFF, 마지막 적용 revision·접속, 정확 알람/알림/전체 화면/음량/배터리 상태. 문제별 해결 버튼과 시험 울림. 알람별 기기 적용 상태는 저장 대기·서버 저장·전달됨·적용됨·실패·꺼짐에 **확인 전**(서버에 그 기기의 현재 세션 증거가 없음: 아직 보고 전·푸시 주소 없음·스냅숏만 받음·로그아웃 등)을 더하고, 확인 전은 미적용으로 세지 않는다(개정 6). |
 | 기록 | 오늘/이전 날짜별 본인 응답·스누즈·자동 종료·미확인. 그룹 상세에서는 허용된 멤버 응답만. |
 | 계정·설정 | ko/en·지역 형식/시간대, 운영자·문의 이메일·정보 열람/JSON 이전·삭제. 그룹별 응답 공개 기본 OFF, 알람별 해제/스누즈 범위·수신 허용 각각 OFF/SELF 기본. 철회·원격 미확인 설명. 계정 삭제는 소유 그룹마다 “소유권이 △△님에게 넘어가요. 다른 사람을 고를까요?” 단계(고르지 않으면 자동 승계, 대상 없으면 보관). |
 | Web / PC 브라우저 | 일정·참여·그룹·계정/데이터 관리와 허용된 현황 조회만. 실시간 해제/스누즈 버튼 없음·알람 action API 불가, 서버 저장/Android 적용 상태 표시. 해제/스누즈 범위·원격 수신 동의는 읽기 전용이고 철회(끄기)만 허용, 켜기는 Android 앱의 위험 설명을 거친다(개정 6). |
@@ -406,18 +406,18 @@ effective 상태는 shared reducer가 ownState와 현 기기에 적법하게 적
 | POST /imports | importId·localAlarmId·정의 → 서버 id/revision 매핑; (user,importId,localAlarmId) 멱등, 원본 로컬 예약 유지 |
 | POST /groups; PATCH /groups/{id} | 이름·color(0~5)/baseRevision → group; Owner/Admin의 허용 필드만 |
 | POST /groups/{id}/invites; POST /invites/accept; DELETE /invites/{id} | 만료/상한 또는 초대코드 → 초대/멤버십; 생성·회수 Owner/Admin, 수락은 로그인 세션+rate limit(재인증 없음, 개정 6). 링크는 `https://larmu.app/invite#<token>`이며 토큰은 fragment에만 두고 preview/accept 본문으로 보낸다 |
-| PATCH /groups/{id}/members/{uid}; DELETE /groups/{id}/members/me | role 또는 탈퇴 → 새 membershipEpoch. role=OWNER는 Owner만, 고른 현재 멤버에게 즉시 이전(이전 Owner는 Admin, 수락 단계 없음). Owner 탈퇴는 successorUserId(선택) 또는 3.1 자동 승계, archive=true면 보관 후 탈퇴. 새 Owner에게 알림 신호; Admin은 Owner 변경 불가 |
+| PATCH /groups/{id}/members/{uid}; DELETE /groups/{id}/members/me; GET /groups/{id}/succession-preview | role 또는 탈퇴 → 새 membershipEpoch. role=OWNER는 Owner만, 고른 현재 멤버에게 즉시 이전(이전 Owner는 Admin, 수락 단계 없음). Owner 탈퇴는 successorUserId(선택, 무효면 422 SUCCESSOR_NOT_AVAILABLE) 또는 3.1 자동 승계, archive=true면 보관 후 탈퇴. 새 Owner에게 알림 신호; Admin은 Owner 변경 불가. 자동 승계 대상은 Owner 전용 미리보기로만(호출 때 계산·사용자당 시간 20회, GroupDto·열람·내보내기에 없음) |
 | POST /alarms; PATCH /alarms/{id}; DELETE /alarms/{id} | 정의·baseRevision → revision/scheduleVersion/effectiveAt; 개인 본인, 그룹 Owner/Admin |
 | GET /alarms/{id}/plan; GET /today | displayZoneId/formatLocale/hourCycle·기간≤31일 → 동일 UTC/ID·각 로캘 표시 projection; Web 계산 금지 |
 | PUT /groups/{id}/members/me/sharing | shareResponse/baseShareRevision → 본인 공개 설정·revision, OFF 즉시 이후 조회/스트림 필터·다른 멤버 변경 금지 |
-| PUT /alarms/{id}/participation; PUT /devices/{id}/alarm-bindings/{alarmId} | 본인 opt-in/간격/행동별 scope·allow/baseRevision → epoch/설정, 신규 허용은 최신 CAS·명시 동의(CAS는 participation revision 단위로 보수 유지: 다른 기기의 binding·간격 변경도 충돌로 봄, 개정 6); 타인 지정 금지 |
-| POST /alarms/{id}/consents/revoke | 본인 type=DISMISS/SNOOZE/BOTH·멱등 키 → 현재 허용 false/epoch 증가·scope SELF·대기 effect 취소. stale baseRevision로 철회 거절 금지. 웹 UI는 범위·수신 동의를 이 철회로만 바꾸고 켜기는 Android 앱에서만 제공(개정 6, 서버 API 변경 없음) |
+| PUT /alarms/{id}/participation; PUT /devices/{id}/alarm-bindings/{alarmId}; GET /alarms/{id}/devices | 본인 opt-in/간격/행동별 scope·allow/baseRevision → epoch/설정, 신규 허용은 최신 CAS·명시 동의(CAS는 participation revision 단위로 보수 유지: 다른 기기의 binding·간격 변경도 충돌로 봄, 개정 6); 타인 지정 금지. opt-out은 원격 수신 동의 철회를 함께 수행. Web 세션의 동의 켜기·범위 넓히기는 403 WEB_GRANT_NOT_SUPPORTED. 본인 기기별 적용 상태(UNKNOWN 포함) 조회 |
+| POST /alarms/{id}/consents/revoke | 본인 type=DISMISS/SNOOZE/BOTH·멱등 키 → 현재 허용 false/epoch 증가·scope SELF·대기 effect 취소. stale baseRevision로 철회 거절 금지. 웹은 범위·수신 동의를 이 철회로만 바꾸고 켜기는 Android 앱에서만(개정 6, 서버도 Web 세션의 켜기를 거부) |
 | POST /occurrences/{id}/actions | 등록·활성 Android 기기 세션만(MVP), actionId·type·requestedScope·baseMemberRevision·clientActionAt → 본인 상태/대상 effect 접수. Web 세션은403 WEB_ACTION_NOT_SUPPORTED; targetUserIds 금지. 원격 스누즈 대상별 RINGING/주기·총3/원격2/60초 검사 |
 | GET /groups/{id}/occurrences; GET /history/me | 날짜·cursor → 현재 멤버에게 허용된 현황 / 본인 기록; 공유 OFF 멤버의 행은 내려주지 않고 비공개 인원 수(hiddenCount)만(개정 6) |
 | GET /sync?cursor=…; GET /sync/snapshot; GET /events | 증분 state/command·cursor / 일관된 snapshot / SSE; 세션·현재 인가마다 필터링 |
 | POST /sync/acks | eventId·appliedRevision·실행 seq/status/ringingCycleId → ACK/현재 울림 보고; 등록된 본인 활성 Android 기기만·Web403 WEB_ACTION_NOT_SUPPORTED. 서버 수신시각·수신자별 적용 증거 |
 | POST /sessions/revoke; POST /account/deletion; GET /account/deletion | 세션 철회 / 최근 재인증·소유 그룹별 승계자(선택) → 즉시 revoke·소유 그룹 승계 또는 보관·202 jobId / 처리 상태. 고른 승계자가 그 사이 대상이 아니게 되면 자동 승계로 대체하고 삭제를 막지 않음 |
-| GET /account/data; POST /account/export; GET /account/export/{jobId}; PATCH /account/profile | 열람/JSON portability job·본인 정정 → 재인증·본인 범위/기한·다운로드 수명 15분. 다운로드도 최근 재인증 창(10분) 안이어야 하므로 10~15분 사이 다시 받기는 재인증을 거친다(개정 6). 타인 개인 기록·토큰·권한 비밀 제외. profile의 displayName은 모든 그룹에 쓰는 이름 |
+| GET /account/data; POST /account/export; GET /account/export/{jobId}; PATCH /account/profile | 열람/JSON portability job·본인 정정 → 재인증·본인 범위/기한·다운로드 수명 15분. 다운로드도 최근 재인증 창(10분) 안이어야 하므로 10~15분 사이 다시 받기는 재인증을 거친다(개정 6). 실패 job은 422 EXPORT_FAILED, 상태는 재인증 없는 상태 전용 경로로 본다. 타인 개인 기록·토큰·권한 비밀 제외. profile의 displayName은 모든 그룹에 쓰는 이름 |
 
 action API는 계획/회차·본인 참여·시작/만료를 검증한다. SELF는 기존 규칙, GROUP는 서버 확정 actor scope/동의와 모든 대상 현재 참여/동의 epoch를 검사해 대상별 effect만 생성한다. arbitrary target·미동의자/미래 회차 요청은 거부. 대상별 거부/횟수 소진은 skip, 자기 해제는 타인 실패와 무관. 원격 스누즈는 대상의 최신30초 RINGING 보고/주기·단말 현재 울림, 총3/원격2·동일 발신자60초 cooldown을 검증; SNOOZED/미확인 대상은 skip. 웹은 관리 쓰기에 CSRF를 유지하되 actions/실행 ACK는 서버 플랫폼 인가로 차단한다. 오프라인 자기 행동은 30일 안 기록 접수 가능하나 지연 GROUP은 120초 초과/회차 만료 시 타인 fan-out 없음. clientActionAt은 시각 증명이 아니며 서버 범위 검사·rate limit로 남용 방지.
 

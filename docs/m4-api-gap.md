@@ -1,6 +1,6 @@
 # M4·M5 API 공백 점검 (P7)
 
-작성 2026-10-22 · 결정 반영 2026-10-22(2.2 결정 열, G9 교체·G9b 추가) · 읽기 전용 점검(코드·빌드·테스트 실행 없음) · 기준: [design/final](../design/final/README.md)(화면 32개·상태 모델·전이표·구현 단계 검증 항목), [PRD-SRS 개정5](PRD-SRS.md) 3·4·7절, [m4-m5-plan](m4-m5-plan.md) P7.
+작성 2026-10-22 · 결정 반영 2026-10-22(2.2 결정 열, G9 교체·G9b 추가) · S1-a 구현 결과와 이 문서와 다른 점은 [s1-verification](s1-verification.md) 3·4절(승계 결과는 `GroupDto` 대신 Owner 전용 `succession-preview`, 적용 상태 `UNKNOWN`, 참여 끄기 = 동의 철회, 웹 동의 켜기 403 등) · 읽기 전용 점검(코드·빌드·테스트 실행 없음) · 기준: [design/final](../design/final/README.md)(화면 32개·상태 모델·전이표·구현 단계 검증 항목), [PRD-SRS 개정5](PRD-SRS.md) 3·4·7절, [m4-m5-plan](m4-m5-plan.md) P7.
 대상: 현재 서버 라우트·서비스와 shared protocol DTO. 점검 중 패키지가 `dev.letsalarm.*` → `app.larmu.*`로 옮겨졌다. 줄 번호는 이동 후 파일 기준이고 내용은 이동 전과 같다.
 
 근거 위치 약어(모두 저장소 루트 기준):
@@ -71,7 +71,7 @@
 | group 상세 응답 행 | 공개 멤버만 + “N명 비공개”, 업데이트 시각 = 공개 응답 시각의 최댓값 | `GET /groups/{id}/occurrences` 멤버별 응답 시각, 회차별 공개 갱신 시각 | 부분 — `MemberStatusView`에 응답 시각이 없어 업데이트 시각을 만들 수 없다. 비공개 참여자도 `userId`·`displayName`이 담긴 채 `visible=false`로 내려온다 | `Api:350-367`, `Alarms:454-478` | **서버 추가 G5**(`respondedAt`·`publicUpdatedAt`). 비공개 행 제거는 **D4 → (a)**(`hiddenCount`만) |
 | group “그룹 명령 보낸 사람”(공개일 때만 이름) | 발신자 식별 | `EffectDto.actorUserId`(공개일 때만 채움) | 있음(회차·snapshot) | `Events:215`, `Msg:162` | 클라이언트만(그룹 멤버 이름과 연결) |
 | members(멤버와 역할) | 역할·가입일, 역할 변경(Owner만) | `GET /groups/{id}` → `GroupDetail`, `PATCH /groups/{id}/members/{uid} {role}` → 403 `OWNER_REQUIRED` | 있음 | `Routes:287`, `Routes:312`, `Groups:217-238` | 불필요 |
-| members·leave-owner 자동 승계 대상 | 나가면 누가 소유자가 되는지(D1 자동 승계) | `GroupDto.autoSuccessorUserId?`(Owner에게만) | **없음** — 지금은 사전 동의(`successorConsent`) 모델이라 본인 동의 값만 `GroupDto`에 있다 | `Api:194`, `Api:198-203` | **서버 추가 G9**(교체) |
+| leave-owner·delete 자동 승계 대상 | 나가면 누가 소유자가 되는지(D1 자동 승계, 나가기·삭제 흐름에서만) | Owner 전용 `GET /groups/{id}/succession-preview`(설계 당시 `GroupDto.autoSuccessorUserId?`) | **없음** — 지금은 사전 동의(`successorConsent`) 모델이라 본인 동의 값만 `GroupDto`에 있다 | `Api:194`, `Api:198-203` | **서버 추가 G9**(교체) |
 | leave-owner 나가기(자동 승계)·다른 멤버에게 넘기고 나가기, members 직접 넘기기(즉시) | Owner 탈퇴 = 자동 승계 또는 고른 사람, 직접 넘기기 = 수락 없이 즉시 | `DELETE /groups/{id}/members/me`(`successorUserId?`), `PATCH /groups/{id}/members/{uid} {role: OWNER}` | **없음** — 서버는 “상대가 미리 `successorConsent`를 켬 → Owner가 `role=OWNER` 지정” 모델이다(아니면 422 `SUCCESSOR_CONSENT_REQUIRED`), Owner 탈퇴는 다른 멤버가 있으면 409 | `Routes:308-315`, `Groups:226-230`, `Groups:247-256` | **D1 → 자동 승계**, **서버 추가 G9**(교체) |
 | leave-owner “보관하고 나가기” | 다른 멤버가 있어도 보관 후 나가기 | Owner 보관 탈퇴 | **없음** — 다른 멤버가 있으면 409 `OWNER_TRANSFER_REQUIRED`, 보관은 혼자 남았을 때만 | `Groups:247-256` | **서버 추가 G7** |
 | 멤버 나가기 | 탈퇴·새 epoch | `DELETE /groups/{id}/members/me` | 있음 | `Routes:316` | 불필요 |
@@ -111,7 +111,7 @@
 | data 계정 데이터 열람 | 재인증 후 본인 데이터 | `GET /account/data` → `AccountData` | 있음 | `Routes:199`, `Api:462-470` | 불필요 |
 | data 내보내기 | 재인증 → 처리 중 → 완료(파일)/실패, **완료부터 15분 미만만 다시 받기** | `POST /account/export` 202 → `GET /account/export/{jobId}` 202(`JobStatus`)/200(파일)/410 `EXPORT_EXPIRED`, `JobStatus.expiresAt` | 부분 — 다운로드 수명이 **1시간**이고 `JobStatus`에 만료 시각이 없다. `FAILED`도 202로 온다. 다운로드에도 10분 재인증이 필요해 “15분 안 다시 받기”가 10분 뒤에는 401 `REAUTH_REQUIRED`가 된다 | `Rights:98-117`, `Routes:207-214`, `Api:498-504`, `Accounts:72` | **서버 추가 G6**(15분·`expiresAt`·실패 응답 상태). 재인증 창 정합은 **D8 → (b)** 10~15분 다시 받기는 재인증 |
 | delete 계정 삭제 4단계 | 접수 ✓ · 접근 철회 ✓ · 서버 삭제(7일 이내) · 꺼진 기기 정리(연결되면) | `POST /account/deletion` 202 `statusToken` → `GET /account/deletion/{jobId}`(`X-Deletion-Token`) `steps=REVOKED,SERVER_DATA_DELETED,AUTH_ACCOUNT_DELETED` | 있음 — 단계 이름이 화면과 1:1은 아니다 | `Routes:215-225`, `Rights:150-222` | 클라이언트만(접수=job 존재, 7일 기한=`requestedAt`+7일, 꺼진 기기 정리=로컬 문구) |
-| delete 소유 그룹 승계 선택 | 그룹마다 “소유권이 △△님에게 넘어가요. 다른 사람을 고를까요?”(고르지 않으면 자동, 대상 없으면 보관) | `GroupDto.autoSuccessorUserId?`, `POST /account/deletion {successors?}` | 부분 — 삭제 요청에 승계자 지정이 없고 삭제 승계도 사전 동의 모델 | `Rights:150-222` | **G9**(교체) |
+| delete 소유 그룹 승계 선택 | 그룹마다 “소유권이 △△님에게 넘어가요. 다른 사람을 고를까요?”(고르지 않으면 자동, 대상 없으면 보관) | `succession-preview`, `POST /account/deletion {successors?}` | 부분 — 삭제 요청에 승계자 지정이 없고 삭제 승계도 사전 동의 모델 | `Rights:150-222` | **G9**(교체) |
 | 이 기기 데이터 삭제·로컬 내보내기 | 로컬만 | — | 서버 불필요 | — | 클라이언트만 |
 
 ### 1.7 웹 전용(M5)
@@ -122,7 +122,7 @@
 | web-cal(주간 캘린더) | 한 주의 모든 회차 | 같은 집계 projection(기간 ≤31일) | 부분(알람마다 plan N회 호출로 대체 가능) | `Routes:355-359` | **G11** |
 | web-peek 열기·저장·409 | 연 때의 revision으로 조건부 저장, 409 비교 대화상자 | `GET /alarms/{id}`, `PATCH`, 409 최신 | 부분(1.2 conflict와 같음) | `Routes:345-349` | **G2** |
 | web-peek 기기별 적용 표·다시 보내기 | 내 기기별 상태 | G1·G12 | **없음** | — | **G1·G12** |
-| web-peek 범위·동의 | 범위·수신 동의 읽기 전용, 철회(끄기)만, 켜기는 “앱에서 켜세요” | `consents/revoke`(웹 세션 허용) | 있음 | `Routes:364-371` | **D9 → (a)**(서버 변경 없음, m4-m5-plan W4 갱신) |
+| web-peek 범위·동의 | 범위·수신 동의 읽기 전용, 철회(끄기)만, 켜기는 “앱에서 켜세요” | `consents/revoke`(웹 세션 허용) | 있음 | `Routes:364-371` | **D9 → (a)**(m4-m5-plan W4 갱신, 서버는 S1에서 켜기 403 추가) |
 | web-groups(현황) | 그룹 알람 회차·공개 응답·업데이트 시각 | `GET /groups/{id}/occurrences?date&displayZoneId&formatLocale&hourCycle` | 부분(1.4 group과 같음) | `Routes:324-331` | **G5**·**D4** |
 | web-members 역할 메뉴·소유권 넘기기 대화상자 | 역할 변경, 소유권 즉시 넘기기 | `PATCH /groups/{id}/members/{uid}` | 역할 있음, 즉시 넘기기는 1.4 | `Routes:312` | **D1**·**G9**(교체) |
 | web 그룹 알람 탭 | 그룹 알람 목록·적용 요약 | `GET /alarms` 그룹으로 거르기 + G1 | 부분 | `Routes:340-344` | 클라이언트만 + G1 |
@@ -163,7 +163,7 @@ envelope 종류(`Msg:50-62`): `ALARM_UPSERT`, `ALARM_DELETE`, `MEMBER_STATE_CHAN
 | G6 | P0 | S | **내보내기**: 다운로드 수명 1시간 → 15분, `JobStatus.expiresAt?`, `FAILED`는 202가 아닌 상태 코드(예: 200 + status=FAILED, 또는 422 `EXPORT_FAILED`)로 구분 | `JobStatus` 선택 필드 | 없음 | data·web 데이터 |
 | G7 | P0 | S | **보관하고 나가기**: `DELETE /groups/{id}/members/me?archive=true`(Owner만, 다른 멤버가 있어도 `archive()` 뒤 탈퇴). 없으면 G9 자동 승계(또는 `successorUserId`) | 쿼리 파라미터 | 없음 | leave-owner |
 | G8 | P0 | S | **초대 목록**: `GET /groups/{id}/invites`(Owner/Admin) → `{inviteId, expiresAt, maxUses, usedCount, revoked, creatorDisplayName?, createdAt}`, 토큰 없음 | 새 DTO | 없음 | group·web 초대 |
-| G9 | P0 | M | **(교체, D1) 소유권 자동 승계·직접 넘기기·삭제 시 지정** — 이전 ‘승계 동의 노출’은 불필요. ① 판정: shared domain 순수 함수(예: `OwnershipSuccession`) — Admin 가입 순(`joined_at`) → Member 가입 순, 계정 삭제 진행 중·최근 접속 30일 이상(그 사용자 기기·웹 세션 `last_seen_at` 최댓값, 서버 설정값) 제외, 없으면 보관. fixture로 고정하고 서버만 호출 ② `DELETE /groups/{id}/members/me`: Owner면 `successorUserId?`(현재 멤버·삭제 진행 중 아님) 또는 자동 승계, `archive=true`면 보관(G7). 지금의 409 `OWNER_TRANSFER_REQUIRED` 제거 ③ `PATCH /groups/{id}/members/{uid} {role: OWNER}`: 즉시 이전(이전 Owner → ADMIN). `successorConsent` 검사·422 `SUCCESSOR_CONSENT_REQUIRED`를 없애고 `PATCH /groups/{id}/members/me`(승계 동의)·`GroupDto.successorConsent`는 서버가 무시(필드 삭제는 호환 규칙상 출시 전 정리 때) ④ `POST /account/deletion {successors?: [{groupId, userId}]}`: 지정이 그 사이 무효가 되면 자동 규칙으로 대체(삭제를 막지 않음) ⑤ `GroupDto.autoSuccessorUserId?`(Owner에게만, 다른 멤버의 접속 시각은 내보내지 않음) ⑥ 새 Owner에게 `SYNC_FETCH_HINT(reason=ROLE_CHANGED)`·`notifyGroup`(G10) | `GroupDto`·탈퇴·삭제 요청 선택 필드 | 없음 | leave-owner·members·owner-new·delete·web-members·web 계정 |
+| G9 | P0 | M | **(교체, D1) 소유권 자동 승계·직접 넘기기·삭제 시 지정** — 이전 ‘승계 동의 노출’은 불필요. ① 판정: shared domain 순수 함수(예: `OwnershipSuccession`) — Admin 가입 순(`joined_at`) → Member 가입 순, 계정 삭제 진행 중·최근 접속 30일 이상(그 사용자 기기·웹 세션 `last_seen_at` 최댓값, 서버 설정값) 제외, 없으면 보관. fixture로 고정하고 서버만 호출 ② `DELETE /groups/{id}/members/me`: Owner면 `successorUserId?`(현재 멤버·삭제 진행 중 아님) 또는 자동 승계, `archive=true`면 보관(G7). 지금의 409 `OWNER_TRANSFER_REQUIRED` 제거 ③ `PATCH /groups/{id}/members/{uid} {role: OWNER}`: 즉시 이전(이전 Owner → ADMIN). `successorConsent` 검사·422 `SUCCESSOR_CONSENT_REQUIRED`를 없애고 `PATCH /groups/{id}/members/me`(승계 동의)·`GroupDto.successorConsent`는 서버가 무시(필드 삭제는 호환 규칙상 출시 전 정리 때) ④ `POST /account/deletion {successors?: [{groupId, userId}]}`: 지정이 그 사이 무효가 되면 자동 규칙으로 대체(삭제를 막지 않음) ⑤ 자동 승계 대상 표시: ~~`GroupDto.autoSuccessorUserId?`~~ → 구현은 Owner 전용 `GET /groups/{id}/succession-preview`(호출 때 1회 계산·사용자당 시간 20회, 열람·내보내기에 없음 — 조회마다 다시 계산하면 다른 멤버의 재접속 시각을 추적할 수 있어서, s1-verification 4절). 화면은 나가기·삭제 흐름에서만 부른다 ⑥ 새 Owner에게 `SYNC_FETCH_HINT(reason=ROLE_CHANGED)`·`notifyGroup`(G10) | `GroupDto`·탈퇴·삭제 요청 선택 필드 | 없음 | leave-owner·members·owner-new·delete·web-members·web 계정 |
 | G10 | P0 | S | **SSE·동기화 힌트 보강**: `accept`·`updateRole`·`update`·초대 생성/폐기에 `notifyGroup`. 역할이 바뀐 멤버에게는 `SYNC_FETCH_HINT(reason=ROLE_CHANGED)`(편집 가능 여부·초안 판정용). 기기 변화는 `event: user {"kind":"DEVICES"}` 비영속 힌트 | `SyncFetchHint.reason` 값 + SSE 이벤트 이름 | 없음 | 함께·members·devices·web 전반 |
 | G3 | P1 | S | **기기 이름**: `DeviceRegistration.displayName?`·`DeviceUpdate.displayName?`·`DeviceDto.displayName?`(모델명, 1~40자) | 선택 필드 3개 | **1열** | devices·edit·result·web-devices |
 | G11 | P1 | S | **일정 집계 projection**: `GET /plan?from&to&displayZoneId&formatLocale&hourCycle`(≤31일, 내 개인 알람 + 가입 그룹 알람 전체, 회차마다 `optedIn`) | 새 응답 DTO(`PlanOccurrenceDto` 재사용) | 없음 | web 표 ‘다음’·web-cal |
@@ -187,7 +187,7 @@ envelope 종류(`Msg:50-62`): `ALARM_UPSERT`, `ALARM_DELETE`, `MEMBER_STATE_CHAN
 | D6 | participation CAS 범위: 다른 기기의 binding 변경·스누즈 간격 변경도 재동의를 거절시킨다 | (a) 유지(보수적, 클라 규칙만) (b) `ParticipationUpdate`에 `baseDismissConsentEpoch?/baseSnoozeConsentEpoch?`를 두고 동의 켜기만 epoch로 CAS(S) | (a)로 시작하고 I5에서 거절률을 보고 결정 | **(a)** 보수적 유지(I5 거절률은 계속 관찰) |
 | D7 | PRD 7.2 “초대 수락은 재인증” vs 서버(재인증 없음, rate limit만) | (a) 문서를 서버에 맞춰 고침 (b) 수락에 `requireRecentReauth` 추가 | (a). 로그인 직후 흐름이라 재인증이 중복된다. README 결정 기록 | **(a)** PRD 개정 6 7.2를 서버에 맞춤(재인증 없음) |
 | D8 | 내보내기 “15분 안 다시 받기” vs 다운로드 재인증 창 10분 | (a) 다운로드는 job 소유자·15분 만료만 검사(재인증은 요청 때만) (b) 10분 뒤 다시 받으려면 재인증(시안 “만료 경계에서 새 재인증” 문구와 맞음) | (b). 서버 변경 없음, 클라이언트가 401 `REAUTH_REQUIRED`를 재인증 시트로 연결 | **(b)** 10~15분 다시 받기는 재인증(서버 변경 없음, G6의 15분·`expiresAt`은 그대로) |
-| D9 | 웹의 범위·수신 동의 편집: 시안 피크는 읽기 전용, m4-m5-plan W4는 편집(2단계 동의) | (a) 시안대로 읽기 전용, 철회만 허용 (b) W4대로 편집 | 사용자 결정(서버는 둘 다 지원). 결정 결과를 m4-m5-plan W4와 시안 README 중 하나에 반영 | **(a)** 웹은 읽기 전용 + 철회만, 켜기는 “앱에서 켜세요” 안내. m4-m5-plan W4·시안 README에 반영(서버 변경 없음) |
+| D9 | 웹의 범위·수신 동의 편집: 시안 피크는 읽기 전용, m4-m5-plan W4는 편집(2단계 동의) | (a) 시안대로 읽기 전용, 철회만 허용 (b) W4대로 편집 | 사용자 결정(서버는 둘 다 지원). 결정 결과를 m4-m5-plan W4와 시안 README 중 하나에 반영 | **(a)** 웹은 읽기 전용 + 철회만, 켜기는 “앱에서 켜세요” 안내. m4-m5-plan W4·시안 README에 반영. 구현에서 서버도 Web 세션의 켜기·범위 넓히기를 403 `WEB_GRANT_NOT_SUPPORTED`로 거부(s1-verification) |
 
 ### 2.3 주의(구현 규칙, 서버 변경 아님)
 
