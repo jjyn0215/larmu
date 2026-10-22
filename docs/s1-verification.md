@@ -2,7 +2,7 @@
 
 범위: [m4-api-gap](m4-api-gap.md) 2.4의 **P8 창(shared 계약)** 과 **S1-a**(G1·G2·G4·G5·G6·G7/G9→D1·G8·G10, D4·D9), 사용자 결정 D1~D9(2026-10-22).
 기준: PRD 개정 6, [m4-m5-plan](m4-m5-plan.md) P8·S1·2.2, design/final 상태 모델·전이표.
-커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절), 재검증 2차 반영 `042ccf3`(10절). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
+커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절), 재검증 2차 반영 `042ccf3`(10절), 리뷰 alt2 반영 `980c983`(10.6절). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
 **Flyway V3(`device_alarm_acks`)가 추가됐다**(리뷰 1번). 서버가 시작할 때 자동 적용되므로 이 커밋 이후 서버를 oracle-test3에 배포하면 운영 DB가 바뀐다 — **배포 전 사용자 승인 필요**, 로컬·테스트 DB에만 적용했다.
 m4-m5-plan P8의 storage v4·`DefinitionMerge.threeWay`·초안 전이는 8절(`app_preference`·기록 조회 쿼리는 아직, 5절), 동의·철회 단일 진실 모델과 storage v5는 10절.
 
@@ -11,8 +11,8 @@ m4-m5-plan P8의 storage v4·`DefinitionMerge.threeWay`·초안 전이는 8절(`
 | 명령 | 결과(전 → 후) |
 |---|---|
 | `./gradlew :shared:jvmTest :shared:testDebugUnitTest :server:test --rerun` | 성공. shared JVM 24 → **26**, Android unit 23 → **25**, server 100 → 114 → 121(리뷰 회귀 7) → **122**(재검증 1), 실패/skip 0. 재검증 2차는 수가 같고 fixture 흐름만 늘었다(아래 conformance) |
-| `./gradlew :shared:storage:jvmTest --rerun` | 성공. 13 → 17(v3→v4 마이그레이션 1, 초안·철회 outbox·임시 동의 3) → 20(재검증 3) → **31**(재검증 2차: 순서 전수 3, 원장 7, v4→v5 마이그레이션 1) |
-| `./gradlew :androidApp:compileDebugKotlin` + `:androidApp:testDebugUnitTest --rerun` | 성공. 49 → 49. 앱 코드는 재검증 2번의 `ServerContract.kt` 한 줄만 바뀜(재검증 2차는 테스트 `EngineCoreTest` 2줄). assemble은 실행하지 않음 |
+| `./gradlew :shared:storage:jvmTest --rerun` | 성공. 13 → 17(v3→v4 마이그레이션 1, 초안·철회 outbox·임시 동의 3) → 20(재검증 3) → 31(재검증 2차: 순서 전수 3, 원장 7, v4→v5 마이그레이션 1) → **35**(리뷰 alt2: 순서 전수 3, 거절 철회 1) |
+| `./gradlew :androidApp:compileDebugKotlin` + `:androidApp:testDebugUnitTest --rerun` | 성공. 49 → 49. 앱 코드는 재검증 2번의 `ServerContract.kt` 한 줄만 바뀜(재검증 2차는 테스트 `EngineCoreTest` 2줄, 리뷰 alt2는 그중 1줄 `dead` → `fail`). assemble은 실행하지 않음 |
 | 보조: `-PenableAndroid=false -PenableIos=false :server:test` | 성공. 새 테스트는 먼저 구현 전 코드로 돌려 실패를 확인한 뒤 구현(S1-a **14/14**, 리뷰 회귀 **7/7** 실패 → 수정 → 통과) |
 | `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet` | 성공 |
 | `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .` | 성공(아래 1.1) |
@@ -131,7 +131,7 @@ V3 이전의 `delivery_acks`는 세션을 알 수 없어 옮기지 않았다: �
 **S1-b(Flyway 없음)**: G11 `GET /plan`(계약 `SchedulePlanResponse`), G12 `POST /devices/{id}/resync`(reason `RESYNC`), G13 `HistoryItem.effects`.
 
 **P8 나머지 중 아직 안 한 것**: `app_preference`(언어·12/24·주 시작·테마·볼륨 키·첫 저장 여부, UI 전용·purge 제외)와 날짜 범위 기록 조회 쿼리(A7). 둘 다 화면 작업(A1/A7)과 함께 정하는 편이 낫다고 보고 넘겼다.
-**Android 연동(androidApp 담당)**: 새 `RevocationKind`(`DEVICE_RECEIVE_OFF` → `PATCH /devices/{id} {alarmEnabled:false}`, `SHARE_OFF` → `PUT /groups/{id}/members/me/sharing {shareResponse:false}`)의 경로 매핑은 아직 없다. 재검증 2번으로 `enqueueRevocation`은 `@OptIn(RevocationOutboxApi::class)` 없이는 부를 수 없고, `ApiOutboxUploader`의 “모르는 kind” 분기 한 줄을 `OutboxRouting.keepWhenUnmapped`로 바꿔 알려진 철회 kind는 TERMINAL이 아니라 NOT_CONFIGURED(행 유지)가 된다. 매핑을 넣을 때 opt-in을 연다. 앱은 서버 값(스냅숏·이벤트·응답)을 `applyServerConsent`·`applyServerReceive`·`applyServerSharing`으로 원장에 넣고, 판정은 `loadConsent`·`receiveEnabled`·`shareResponse`로 읽는다(대기 중 끄기 우선). 철회 행은 2xx 본문(ParticipationDto·DeviceDto·SharingDto)과 함께 `completeConsentRevoke`·`completeReceiveOff`·`completeShareOff`로만 끝낸다(`complete`는 거부, 본문을 못 읽으면 RETRY). 지금 `ApiTransport.send`는 상태 코드만 돌려주므로 본문 전달을 넣어야 한다(10절).
+**Android 연동(androidApp 담당)**: 새 `RevocationKind`(`DEVICE_RECEIVE_OFF` → `PATCH /devices/{id} {alarmEnabled:false}`, `SHARE_OFF` → `PUT /groups/{id}/members/me/sharing {shareResponse:false}`)의 경로 매핑은 아직 없다. 재검증 2번으로 `enqueueRevocation`은 `@OptIn(RevocationOutboxApi::class)` 없이는 부를 수 없고, `ApiOutboxUploader`의 “모르는 kind” 분기 한 줄을 `OutboxRouting.keepWhenUnmapped`로 바꿔 알려진 철회 kind는 TERMINAL이 아니라 NOT_CONFIGURED(행 유지)가 된다. 매핑을 넣을 때 opt-in을 연다. 앱은 서버 값(스냅숏·이벤트·응답)을 `applyServerConsent`·`applyServerReceive`·`applyServerSharing`으로 원장에 넣고, 판정은 `loadConsent`·`receiveEnabled`·`shareResponse`로 읽는다(대기 중 끄기 우선). 철회 행은 2xx 본문(ParticipationDto·DeviceDto·SharingDto)과 함께 `completeConsentRevoke`·`completeReceiveOff`·`completeShareOff`로만 끝낸다(`complete`는 거부, 본문을 못 읽으면 다시 보냄). 실패 응답은 상태 코드와 함께 `fail(id, status, error, nextAttemptAt)`로 넘기고 종결 여부는 shared `OutboxRouting.ends`가 정한다(철회는 403/404/410만). 지금 `ApiTransport.send`는 상태 코드만 돌려주므로 본문 전달을 넣어야 한다(10.6 M4 착수 조건).
 
 **검증 공백**: 실제 앱(FCM 수신 → ACK)으로 G1 상태가 바뀌는지는 I2/I3에서, 운영 PostgreSQL에서의 동시성·성능은 배포 후 확인. Android assemble·앱 단위 테스트·웹 빌드는 이번에 실행하지 않았다(계약 추가가 앱 컴파일을 깨지 않는 것만 확인).
 
@@ -167,7 +167,7 @@ README 결정 기록에 아래를 옮겨 적어야 한다(이 작업은 README�
 - 승계 미리보기 결과는 (Owner, 그룹)마다 24시간 유지하고 멤버 구성이 바뀔 때만 다시 계산한다(활동 변화로는 바뀌지 않음).
 - 정의를 적용한 기기는 스냅숏으로 받은 것과 자기가 저장한 것도 `AckBatch.alarms`로 보고한다(3.1).
 - 동의·기기 수신·응답 공개는 **확정값(서버 응답만 씀) + 보내지 않은 끄기(outbox의 열린 행)** 두 사실을 읽을 때 조합해 판정한다. 확정값에 대기 표시를 써 넣지 않는다(storage v5에서 `consent_state.pending_revoke_*` 제거). 서버 값은 보내지 않은 철회를 지우지 못한다(10절).
-- 철회 행은 서버 응답을 확정값에 반영하면서 같은 트랜잭션에서만 끝난다. 종결 응답(400/403/404/410)이면 끄기도 끝나고 서버 값이 정한다.
+- 철회 행은 서버 응답을 확정값에 반영하면서 같은 트랜잭션에서만 끝난다. 종결 응답(403/404/410)이면 끄기도 끝나고 서버 값이 정한다. 400/409/422는 종결이 아니다: 행을 남겨 차단을 유지하고, 같은 멱등 키로 백오프 재시도하며, 오류를 앱이 보여 준다(10.6).
 - 기기 수신(`DeviceDto.alarmEnabled`)은 버전이 없어 마지막 서버 값이 이긴다. 앱은 철회 outbox를 보낸 뒤 기기 목록을 받는다(근본 해결은 서버 버전, 10.5).
 
 ## 8. P8 나머지 — 3-way·초안·임시 동의·storage v4 (커밋 `b6c9fee`·`3049f34`)
@@ -234,7 +234,8 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 | 로컬 철회 T | — | +T(같은 트랜잭션) | T 취소, R0 이후 철회에 T | 출처 LOCAL_REVOKE, 즉시 차단 |
 | 서버 값 S | 더 새로우면 S | — | — | 사본이 없으면(재로그인 직후) S로 만든다 |
 | 철회 2xx 응답 A | 더 새로우면 A | 그 행 DONE(같은 트랜잭션) | — | 사본이 없으면 A로 만든다. 반복 무해, purge로 사라진 행이면 무시 |
-| 철회 종결(400/403/404/410) | — | 그 행 DEAD | — | 끄기도 끝, 서버 값이 정한다 |
+| 철회 종결(403/404/410) | — | 그 행 DEAD | — | 끄기도 끝, 서버 값이 정한다(PRD 6.4 종결) |
+| 철회 거절(400/409/422)·무응답·401/408/429/5xx | — | 행 유지(시도 수+1, 다음 시도 시각, 오류 기록) | — | 계속 차단, `revocationErrors`로 표시, 세션 철회도 계속 기다림(10.6) |
 | 철회 행에 `complete(id)` | — | 거부 | — | 응답 없이 행만 끝내는 길을 없앴다 |
 | 재동의 CAS base | — | 열린 철회가 있으면 계산 거부 | R0 vs 확정값(마지막 철회 응답 또는 더 새 값) | 사이에 다른 쓰기가 있으면 거절·채택 |
 | 재동의 200 R / 409 S | 더 새로우면 R / S | — | 비움 | 미반영 배지 규칙 그대로 |
@@ -247,17 +248,17 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 
 - shared `LocalConsent`: `applyServer`·`acceptGrant`·`rejectGrant`는 `pendingRevoke`를 바꾸지 않는다(이전에는 서버가 OFF를 보이면 지웠다). 새 전이 `revokeSettled(types, answer)`·`revokeDropped(types)`. `reconsentBase(response = null)`은 열린 철회가 있으면 오류, 응답을 생략하면 확정값을 쓴다. 다른 알람·사용자 값은 거부.
 - storage v5(`4.sqm`): `consent_state`를 다시 만들며 `pending_revoke_dismiss/snooze`를 빼고 나머지 열을 그대로 복사, `device_receive`·`share_state` 추가. v4의 대기 표시 중 열린 행이 없는 것(고착)은 사라지고 열린 행이 있는 것은 그 행으로 계속 막힌다. 앱은 아직 outbox를 보내지 않아(M4 전) 실제 기기에 “끝났는데 응답이 반영 안 된” 철회 행은 없다.
-- `LocalLedger`: `revokeConsentLocally(…, idempotencyKey, now)`(payload를 types로 만듦, 키 중복이면 실패), `applyServerConsent`, `completeConsentRevoke`, `acceptConsentGrant`, `rejectConsentGrant`, `applyServerReceive`, `applyServerSharing`, `completeReceiveOff`, `completeShareOff`, `receiveEnabled(ns, deviceId): Boolean?`, `shareResponse(ns, groupId): Boolean?`. `enqueueRevocation`은 동의 철회를 받지 않는다. `saveConsent`는 큐에 없는 대기 철회와 뒤로 가는 확정값을 거부한다.
+- `LocalLedger`: `revokeConsentLocally(…, idempotencyKey, now)`(payload를 types로 만듦, 키 중복이면 실패), `applyServerConsent`, `completeConsentRevoke`, `acceptConsentGrant`, `rejectConsentGrant`, `applyServerReceive`, `applyServerSharing`, `completeReceiveOff`, `completeShareOff`, `receiveEnabled(ns, deviceId): Boolean?`, `shareResponse(ns, groupId): Boolean?`, 실패 응답 `fail`·`revocationErrors`(10.6). `enqueueRevocation`은 동의 철회를 받지 않는다. `saveConsent`는 큐에 없는 대기 철회와 뒤로 가는 확정값을 거부한다.
 - androidApp: 테스트 `EngineCoreTest` 2줄(행 없이 대기 철회를 저장하던 지름길 → `revokeConsentLocally` 뒤 종결). 앱 코드는 그대로다.
 
 ### 10.4 테스트
 
 | 테스트 | 고정하는 것 |
 |---|---|
-| `RevocationOrderTest` 3개(동의·응답 공개·기기 수신) | 철회 응답×2·더 오래된/같은/더 새 서버 값·로그아웃 또는 종결의 **모든 순서**(종류마다 540). 구현과 따로 쓴 참조 모델(행이 열렸는가, purge 이후 가장 새 서버 값)과 매 단계 확정값·허용·수신 guard·epoch·due(세션 철회 보류)·로그아웃 경고 수를 비교하고, 같은 DB를 새 원장으로 다시 읽어도 같아야 한다(재시작). 변이 검사: 응답 무시·열린 행 무시·공개 revision 무시·수신 응답 누락을 넣으면 각각 실패 |
+| `RevocationOrderTest` 단일 행 3개(동의·응답 공개·기기 수신) | 철회 응답×2·더 오래된/같은/더 새 서버 값·로그아웃·종결(404)·거절(400)의 **모든 순서**(종류마다 540 → 리뷰 alt2에서 1,020). 구현과 따로 쓴 참조 모델(행이 열렸는가, purge 이후 가장 새 서버 값)과 매 단계 확정값·허용·수신 guard·epoch·due(세션 철회 보류)·로그아웃 경고 수를 비교하고, 같은 DB를 새 원장으로 다시 읽어도 같아야 한다(재시작). 변이 검사: 응답 무시·열린 행 무시·공개 revision 무시·수신 응답 누락을 넣으면 각각 실패 |
 | `aRevokeAnswerInEitherOrderNeverLeavesTheRevokeBehind` | codex P2 그대로: 응답 먼저/동기화 먼저, R12 중복, R13 허용 |
 | `aRevokeTakenAfterTheReloginNeverSticks` | 철회 → 로그아웃 → 재로그인 스냅숏 차단 → 응답 → R13 허용 |
-| `anUnreadableRevokeBlocksBothUntilItEnds` | payload 해석 실패 = 둘 다 차단, 종결·응답으로 끝남 |
+| `anUnreadableRevokeBlocksBothUntilItEnds` | payload 해석 실패 = 둘 다 차단, 서버 400은 행 유지·오류 표시, 404 또는 응답으로만 끝남 |
 | `aPendingRevokeExistsOnlyAsAQueuedRow` | 행 없는 대기 철회 저장 거부, 철회 열 없음, `complete` 거부(세 종류), 종류·namespace·알람 불일치 거부, 없는 행 무시 |
 | `aStaleCopyCanNeitherRollBackNorReviveARevoke` | 응답 전에 읽은 사본을 응답 뒤 저장 → 거부, 저장값 유지 |
 | `reconsentWaitsForTheRevokeAnswerAcrossARestart` | 응답 전 CAS 계산 거부, 재시작 뒤 저장값만으로 base(R12 = R0+1) → 수락 |
@@ -271,8 +272,29 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 
 ### 10.5 결정·남은 이슈
 
-- **종결된 철회는 막지 않는다**: 400/403/404/410이면 끄기도 끝난다. 계속 막으면 다시 켤 방법이 없는 고착이 되고, 종결 대상(없어진 알람·멤버십·기기)은 명령을 받지 않는다(PRD 6.4 종결 규칙).
+- **종결된 철회는 막지 않는다**: 403/404/410이면 끄기도 끝난다(400/409/422는 종결이 아님, 10.6). 계속 막으면 다시 켤 방법이 없는 고착이 되고, 종결 대상(없어진 알람·멤버십·기기)은 명령을 받지 않는다(PRD 6.4 종결 규칙).
 - **철회 응답이 사본을 만든다**: 재로그인 뒤 스냅숏보다 응답이 먼저 오면 응답으로 사본을 만든다(뒤늦은 옛 스냅숏을 거르려고). 로그아웃 직후 응답이 도착하면 그 계정 namespace에 본인 동의 1행이 남는다(같은 계정이 다시 로그인하면 그 값에서 이어 가고, 다른 계정은 namespace가 달라 보지 않는다).
 - **기기 수신은 서버 버전이 없다**: 마지막 서버 값이 이겨서, 철회 응답 전에 요청한 `GET /devices`가 응답 뒤에 도착하면 ON으로 돌아간다(순서 전수 테스트가 이 계약을 그대로 고정). 앱은 철회 outbox를 보낸 뒤 기기 목록을 받아야 한다. 근본 해결은 `DeviceDto`에 수신 revision을 두는 것(S1-b 후보, 서버·Flyway 변경이라 사용자 결정 필요).
 - **앱 연동(M4)**: 업로더가 철회 행의 2xx 본문을 원장에 넘겨야 한다(`ApiTransport.send`는 지금 상태 코드만 돌려줌). 이번 작업은 앱 코드를 바꾸지 않았다.
 - 검증은 로컬 LXC 단위·통합 테스트뿐이고 실기기·운영 서버 검증은 하지 않았다.
+
+### 10.6 리뷰 alt2 반영 (조건부 승인, 커밋 `980c983`)
+
+| # | 지적 | 수정 | 테스트 |
+|---|---|---|---|
+| 주요 | 철회 행을 400/422로 끝내면 끄기가 조용히 풀림(FR-025). PRD 6.4의 종결은 403/404/410뿐 | 실패 응답 입구를 `fail(id, status, error, nextAttemptAt)` 하나로 바꿨다(`retry`·`dead` 대체). 종결 판단은 shared `OutboxRouting.ends`: 무응답·401·408·429·5xx는 모든 행이 유지, 그 밖의 거절은 일반 행만 종결, **철회는 403/404/410에서만 종결**. 거절된 철회는 PENDING으로 남아 계속 막고, 시도 수·오류가 행에 남아 `revocationErrors(ns)`가 앱에 돌려준다 | 먼저 재현(400·422로 끝낸 동의 철회·수신 끄기가 바로 허용됨 → 실패) 뒤 `aRefusedRevocationKeepsBlockingUntilATerminalAnswer`(세 종류 × 상태 9가지 유지, 오류 목록, 재시도 시각 전에는 세션 철회도 안 나감, 403/404/410에서만 끝, 일반 행은 422로 끝, 2xx 거부), `anUnreadableRevokeBlocksBothUntilItEnds` 갱신, 순서 전수에 거절 추가 |
+| 경미 | `receiveEnabled`·`shareResponse`의 두 쿼리가 한 읽기 트랜잭션이 아님 | 둘 다 트랜잭션으로 묶음. 같은 모양인 `loadConsent`(사본 + 열린 철회)도 묶음 | 기존 테스트 |
+| 경미 | 순서 테스트에 빠진 조합 | 같은 종류 철회 2행(철회 → 오프라인 재동의 → 재철회, 두 번째 철회가 재동의를 취소; 사이에 다른 기기 재동의가 있는 경우 720·없는 경우 120), BOTH와 단일 혼합(단일 먼저 720·BOTH 먼저 120), 철회 행 + 대기 재동의(144: CAS는 응답 뒤에만, R0와 그때의 확정값으로 사용/거절, purge는 재동의도 지움) | `RevocationOrderTest` 6개, 모두 참조 모델과 매 단계 비교 + 재시작 |
+| 문서 | M4 착수 조건 | 아래 | — |
+
+변이 검사(각각 넣고 실패 확인 후 원복): 400을 철회 종결로 취급 → 5개 실패, 열린 철회 행을 첫 행만 읽음 → BOTH 혼합 등 2개 실패(같은 종류 2행은 첫 행만 읽어도 같은 결과라 구별 못 함), BOTH를 DISMISS로 읽음 → BOTH 혼합 실패, 한 행의 응답이 같은 알람의 다른 철회 행까지 끝냄 → 같은 종류 2행·BOTH 혼합 실패, 철회 응답 전 CAS 허용 → 재동의 3개 실패.
+
+**거절된 철회의 재시도 정책(결정)**: 기존 outbox 규칙(PRD 6.4 큐·삭제)을 그대로 따른다.
+- 같은 멱등 키로 다시 보낸다. 다음 시도 시각은 업로더가 지수 백오프 + full jitter로 계산해 `fail`에 넘긴다. 상한은 일시 실패(무응답·401·408·429·5xx) 10분(서버 워커와 같음), 철회 거절(400/409/422) 6시간이다. 같은 요청이 같은 거절을 받는 동안 서버·배터리 부담을 줄이고, 앱 업데이트나 서버 수정 뒤에는 늦어도 6시간 안에 다시 간다. 이 상한은 M4 업로더가 지킨다(원장은 넘겨받은 시각만 저장).
+- 포기하지 않는다. 끄기는 403/404/410(대상이 사라짐) 또는 2xx 응답으로만 끝난다. 그동안 이 기기는 계속 막고, 로그아웃 경고의 철회 수에 들어가며, 세션 철회도 기다린다(PRD 6.4 세션: 끝나지 않은 철회를 모두 보낸 뒤).
+- 사용자 표시: `revocationErrors(ns)`가 실패가 한 번 이상 기록된 열린 철회를 돌려준다(종류·대상·시도 수·마지막 HTTP 상태, 응답이 없었으면 null·오류 문구). 문구는 M4 화면 작업에서 정한다(예: “이 기기에서는 꺼져 있어요 · 서버에 아직 반영되지 않았어요”, 상태가 400/409/422면 앱 업데이트·문의 안내 추가).
+
+**M4 착수 조건**(이 조건 없이 앱 연동을 시작하지 않는다)
+1. `receiveEnabled`를 예약·울림 판정에 연결하기 전에, 이 클라이언트가 한 마지막 수신 쓰기(`PATCH /devices/{id}` 응답 반영, `completeReceiveOff`) 완료보다 **먼저 시작한** `GET /devices` 응답을 버리는 클라이언트 가드를 넣는다. `DeviceDto`에 수신 revision을 두는 서버 변경(Flyway)은 사용자 결정 대기다.
+2. `markOutboxDone`·`markOutboxDead`에 상태 가드를 넣는다(PENDING에서만 전이). 지금은 `markOutboxRetry`만 PENDING 가드가 있어, 끝난 행에 늦은 실패·완료가 오면 DONE과 DEAD가 서로 덮인다(철회의 열림 여부는 둘 다 닫힘이라 판정에는 영향 없음).
+3. 업로더가 철회 2xx 응답 본문(ParticipationDto·DeviceDto·SharingDto)을 `completeConsentRevoke`·`completeReceiveOff`·`completeShareOff`로 원장에 넘긴다. `ApiTransport.send`가 본문을 돌려주게 바꾸고, 실패는 상태 코드째 `fail`에 넘긴다(앱 `ServerRoutes.classify`의 TERMINAL로 직접 끝내지 않는다).
