@@ -1,0 +1,113 @@
+/* 시안 D — Quiet premium minimal. 무채색 + 강조색 1개(Ember).
+   대비 값은 README "토큰" 표 참고(스크립트로 계산). 글자 rem(= sp), 간격·터치 px(= dp). */
+
+@font-face {
+  font-family: "Pretendard Variable";
+  src: url("../assets/fonts/PretendardVariable.woff2") format("woff2-variations"),
+       url("../assets/fonts/PretendardVariable.woff2") format("woff2");
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root,
+[data-theme="light"] {
+  --bg: #f2f2f0;            /* grouped 배경 */
+  --surface: #ffffff;       /* inset 카드 */
+  --surface-2: #e6e6e3;     /* 세그먼트 트랙·눌림 */
+  --surface-3: #d9d9d5;
+  --line: #e2e2df;          /* 장식 구분선 */
+  --line-strong: #8a8a86;   /* 스위치·입력 경계 3.1~3.5:1 */
+  --ink: #111111;           /* 16.9:1 */
+  --ink-2: #4a4a48;         /* 7.9:1 */
+  --ink-3: #6a6a66;         /* 4.9:1(bg) / 5.4:1(surface) */
+  --accent: #b8400f;        /* Ember — 켜짐·다음 알람·포커스. 흰 위 5.6:1 */
+  --on-accent: #ffffff;
+  --accent-soft: #f6e6dd;
+  --warn: #8a4b00;          /* 6.8:1 */
+  --danger: #a3261b;
+  --primary: #111111;       /* 주 버튼은 잉크 반전 */
+  --on-primary: #ffffff;
+  --scrim: rgba(17, 17, 17, 0.42);
+  --toast: #1c1c1d;
+  --on-toast: #f2f2ef;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
+  --frame: #1b1b1c;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #0b0b0c;
+  --surface: #18181a;
+  --surface-2: #26262a;
+  --surface-3: #313136;
+  --line: #2a2a2d;
+  --line-strong: #76767a;   /* 3.9:1 */
+  --ink: #f2f2ef;           /* 17.5:1 */
+  --ink-2: #b9b9b4;         /* 9.0:1 */
+  --ink-3: #9a9a94;         /* 6.3:1 */
+  --accent: #ff8e5e;        /* 7.8:1 */
+  --on-accent: #1c0a02;     /* 8.5:1 */
+  --accent-soft: #33190e;
+  --warn: #f0b35a;
+  --danger: #ff8f84;
+  --primary: #f2f2ef;
+  --on-primary: #0b0b0c;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --toast: #f2f2ef;
+  --on-toast: #111111;
+  --shadow: none;
+  --frame: #2c2c2f;
+  color-scheme: dark;
+}
+
+:root {
+  /* 울림 화면은 테마와 무관하게 항상 어둡다 */
+  --ring-bg: #0a0a0b;
+  --ring-ink: #f5f5f2;      /* 18.1:1 */
+  --ring-ink-2: #b9b9b4;    /* 10.1:1 */
+  --ring-line: #8c8c88;     /* 5.9:1 */
+  --ring-accent: #ff8e5e;
+
+  --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+    "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+
+  /* 타이포 — 얇고 큰 숫자 + 트래킹 라벨 */
+  --fs-ring: min(7.5rem, 128px);   /* 120 / w200 */
+  --fs-hero: min(5rem, 96px);      /* 80 / w200 */
+  --fs-time: min(2.75rem, 60px);   /* 44 / w250 */
+  --fs-title: 1.75rem;             /* 28 / w600 */
+  --fs-head: 1.0625rem;            /* 17 / w600 */
+  --fs-body: 1rem;                 /* 16 */
+  --fs-sub: 0.875rem;              /* 14 */
+  --fs-label: 0.75rem;             /* 12 / w600 / 0.14em */
+
+  --w-thin: 200;
+  --w-light: 300;
+  --w-reg: 420;
+  --w-med: 540;
+  --w-semi: 640;
+
+  --track: 0.14em;
+
+  /* 간격 4dp 격자, 넓은 거터 */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px;
+  --gutter: 20px;
+  --r-card: 14px;
+  --r-sheet: 24px;
+  --touch: 48px;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --dur: 180ms;
+
+  /* 모션 — 스프링 곡선(--sp-*)·시간(--sp-*-d)은 motion.js가 linear()로 채운다. 아래는 미지원 대체값 */
+  --e-out: cubic-bezier(.2, 0, 0, 1);
+  --e-in: cubic-bezier(.4, 0, 1, 1);
+  --e-std: cubic-bezier(.4, 0, .2, 1);
+  --sp-nav: cubic-bezier(.2, .8, .2, 1);       --sp-nav-d: 500ms;
+  --sp-shared: cubic-bezier(.2, .8, .2, 1);    --sp-shared-d: 460ms;
+  --sp-seg: cubic-bezier(.25, 1.02, .5, 1);    --sp-seg-d: 340ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur: 0ms; }
+}

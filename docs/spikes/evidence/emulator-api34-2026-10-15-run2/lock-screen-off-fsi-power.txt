@@ -1,0 +1,4 @@
+  mWakefulness=Awake
+Wake Locks: size=2
+  PARTIAL_WAKE_LOCK              'dev.letsalarm.android.debug:spike' ACQ=-12s692ms (uid=10194 pid=5974)
+  PARTIAL_WAKE_LOCK              '*vibrator*' ACQ=-12s691ms (uid=1000 pid=539 ws=WorkSource{10194})

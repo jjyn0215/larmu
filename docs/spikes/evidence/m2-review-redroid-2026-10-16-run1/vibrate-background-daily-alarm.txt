@@ -1,0 +1,27 @@
+    RTC_WAKEUP #33: Alarm{d573678 type 0 origWhen 1792175520000 whenElapsed 111945479 dev.letsalarm.android.debug}
+      tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+      type=RTC_WAKEUP origWhen=2026-10-17 03:32:00.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x3
+      policyWhenElapsed: requester=+23h59m56s843ms app_standby=-3s124ms device_idle=-- battery_saver=--
+      whenElapsed=+23h59m56s843ms maxWhenElapsed=+23h59m56s843ms
+      Alarm clock:
+        triggerTime=2026-10-17 03:32:00.000
+        showIntent=PendingIntent{98af151: PendingIntentRecord{50262fc dev.letsalarm.android.debug startActivity}}
+--
+    RTC_WAKEUP #42: Alarm{a45cab7 type 0 origWhen 1792261920000 whenElapsed 198345479 dev.letsalarm.android.debug}
+      tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+      type=RTC_WAKEUP origWhen=2026-10-18 03:32:00.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x3
+      policyWhenElapsed: requester=+1d23h59m56s843ms app_standby=-3s101ms device_idle=-- battery_saver=--
+      whenElapsed=+1d23h59m56s843ms maxWhenElapsed=+1d23h59m56s843ms
+      Alarm clock:
+        triggerTime=2026-10-18 03:32:00.000
+        showIntent=PendingIntent{4054224: PendingIntentRecord{50262fc dev.letsalarm.android.debug startActivity}}
+--
+  Next wake from idle: Alarm{d573678 type 0 origWhen 1792175520000 whenElapsed 111945479 dev.letsalarm.android.debug}
+    tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+    type=RTC_WAKEUP origWhen=2026-10-17 03:32:00.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x3
+    policyWhenElapsed: requester=+23h59m56s843ms app_standby=-3s124ms device_idle=-- battery_saver=--
+    whenElapsed=+23h59m56s843ms maxWhenElapsed=+23h59m56s843ms
+    Alarm clock:
+      triggerTime=2026-10-17 03:32:00.000
+      showIntent=PendingIntent{98af151: PendingIntentRecord{50262fc dev.letsalarm.android.debug startActivity}}
+--

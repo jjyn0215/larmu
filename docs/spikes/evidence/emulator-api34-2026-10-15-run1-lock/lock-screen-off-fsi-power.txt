@@ -1,0 +1,8 @@
+  mWakefulness=Asleep
+Wake Locks: size=6
+  PARTIAL_WAKE_LOCK              'IntentOp:.chimera.container.InitConfigOperation' ACQ=-59s897ms (uid=10131 pid=1451 ws=WorkSource{10131 com.google.android.gms})
+  PARTIAL_WAKE_LOCK              'IntentOp:.chimera.container.InitConfigOperation' ACQ=-59s460ms (uid=10131 pid=1451 ws=WorkSource{10131 com.google.android.gms})
+  PARTIAL_WAKE_LOCK              'IntentOp:.chimera.container.InitConfigOperation' ACQ=-57s868ms (uid=10131 pid=1451 ws=WorkSource{10131 com.google.android.gms})
+  PARTIAL_WAKE_LOCK              'IntentOp:.chimera.container.InitConfigOperation' ACQ=-57s725ms (uid=10131 pid=1451 ws=WorkSource{10131 com.google.android.gms})
+  PARTIAL_WAKE_LOCK              'IntentOp:.chimera.container.InitConfigOperation' ACQ=-56s708ms (uid=10131 pid=1451 ws=WorkSource{10131 com.google.android.gms})
+  PARTIAL_WAKE_LOCK              '*gms_scheduler*/com.google.android.gms/.phenotype.service.sync.PhenotypeConfigurator' ACQ=-13s325ms (uid=10131 pid=1349 ws=WorkSource{10131 com.google.android.gms})

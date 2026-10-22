@@ -1,0 +1,27 @@
+    RTC_WAKEUP #45: Alarm{526808f type 0 origWhen 1792169760000 whenElapsed 86662018 dev.letsalarm.android.debug}
+      tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+      type=RTC_WAKEUP origWhen=2026-10-16 16:56:00.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x3
+      policyWhenElapsed: requester=+23h59m55s650ms app_standby=-4s198ms device_idle=-- battery_saver=-- tare=-4s198ms
+      whenElapsed=+23h59m55s650ms maxWhenElapsed=+23h59m55s650ms
+      Alarm clock:
+        triggerTime=2026-10-16 16:56:00.000
+        showIntent=PendingIntent{a2a7f1c: PendingIntentRecord{5ea1c4b dev.letsalarm.android.debug startActivity}}
+--
+    RTC_WAKEUP #47: Alarm{77910fa type 0 origWhen 1792256160000 whenElapsed 173062018 dev.letsalarm.android.debug}
+      tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+      type=RTC_WAKEUP origWhen=2026-10-17 16:56:00.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x3
+      policyWhenElapsed: requester=+1d23h59m55s650ms app_standby=-4s149ms device_idle=-- battery_saver=-- tare=-4s149ms
+      whenElapsed=+1d23h59m55s650ms maxWhenElapsed=+1d23h59m55s650ms
+      Alarm clock:
+        triggerTime=2026-10-17 16:56:00.000
+        showIntent=PendingIntent{d1496ab: PendingIntentRecord{5ea1c4b dev.letsalarm.android.debug startActivity}}
+--
+  Next wake from idle: Alarm{526808f type 0 origWhen 1792169760000 whenElapsed 86662018 dev.letsalarm.android.debug}
+    tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+    type=RTC_WAKEUP origWhen=2026-10-16 16:56:00.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x3
+    policyWhenElapsed: requester=+23h59m55s650ms app_standby=-4s198ms device_idle=-- battery_saver=-- tare=-4s198ms
+    whenElapsed=+23h59m55s650ms maxWhenElapsed=+23h59m55s650ms
+    Alarm clock:
+      triggerTime=2026-10-16 16:56:00.000
+      showIntent=PendingIntent{a2a7f1c: PendingIntentRecord{5ea1c4b dev.letsalarm.android.debug startActivity}}
+--

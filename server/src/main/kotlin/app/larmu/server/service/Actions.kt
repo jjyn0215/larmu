@@ -1,0 +1,356 @@
+package app.larmu.server.service
+
+import app.larmu.server.db.Alarms as AlarmsTable
+import app.larmu.server.db.Cooldowns
+import app.larmu.server.db.DeliveryAcks
+import app.larmu.server.db.EffectApplications
+import app.larmu.server.db.Effects
+import app.larmu.server.db.Gates
+import app.larmu.server.db.MemberStates
+import app.larmu.server.db.Memberships
+import app.larmu.server.db.Occurrences
+import app.larmu.server.db.Participations
+import app.larmu.server.db.SyncEvents
+import app.larmu.server.db.instant
+import app.larmu.server.db.sqlQuery
+import app.larmu.server.db.sqlUpdate
+import app.larmu.server.http.badRequest
+import app.larmu.server.http.conflict
+import app.larmu.server.http.forbidden
+import app.larmu.server.http.notFound
+import app.larmu.server.http.policy
+import app.larmu.server.http.tooMany
+import app.larmu.shared.domain.ActionGate
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.FanOutPlanner
+import app.larmu.shared.domain.MemberActionGate
+import app.larmu.shared.domain.OccurrencePlanner
+import app.larmu.shared.domain.OwnActionRequest
+import app.larmu.shared.domain.OwnState
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.PlannedOccurrence
+import app.larmu.shared.domain.ServerMemberReducer
+import app.larmu.shared.domain.Uuids
+import app.larmu.shared.protocol.AckBatch
+import app.larmu.shared.protocol.AckBatchResult
+import app.larmu.shared.protocol.AckStatus
+import app.larmu.shared.protocol.ActionResponse
+import app.larmu.shared.protocol.EffectDto
+import app.larmu.shared.protocol.EffectSource
+import app.larmu.shared.protocol.ExecutionReport
+import app.larmu.shared.protocol.FanOutSummary
+import app.larmu.shared.protocol.MemberStateChanged
+import app.larmu.shared.protocol.MessageType
+import app.larmu.shared.protocol.OccurrenceActionRequest
+import app.larmu.shared.protocol.OwnStateDto
+import app.larmu.shared.protocol.Platform
+import app.larmu.shared.protocol.SnoozeOccurrence
+import app.larmu.shared.protocol.StopOccurrence
+import java.util.UUID
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.datetime.Instant
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
+import org.jetbrains.exposed.sql.Transaction
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.insertIgnore
+import org.jetbrains.exposed.sql.or
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.update
+
+/** Only registered, alarm-enabled Android sessions act on occurrences or report execution (MVP, FR-029, PRD 7.2). */
+fun requireAndroidActor(p: Principal) {
+    if (p.kind == SessionKind.WEB || p.platform == Platform.WEB) forbidden("WEB_ACTION_NOT_SUPPORTED")
+    if (p.platform != Platform.ANDROID) forbidden("PLATFORM_NOT_SUPPORTED")
+    if (!p.alarmEnabled) forbidden("DEVICE_NOT_ALARM_ENABLED")
+}
+
+class Actions(private val app: App) {
+    private val clock get() = app.clock
+
+    /** Alarms the user may act on now, including ones deleted while an occurrence could still be open (PRD 6.4 마지막 단락). */
+    private fun Transaction.actionableAlarms(userId: UUID, since: Instant): List<AlarmRecord> {
+        val groups = Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }
+        return loadAlarms {
+            ((AlarmsTable.ownerUserId eq userId) or (AlarmsTable.groupId inList groups)) and (AlarmsTable.deletedAt.isNull() or (AlarmsTable.deletedAt greater since))
+        }
+    }
+
+    /**
+     * Resolves a client occurrence ID against the server's own planning of alarms the user can access: the ID is only
+     * accepted if shared planning of a verified definition produces it (forged/stale IDs → 404, PRD 7.1 Occurrence).
+     */
+    fun Transaction.resolve(userId: UUID, occurrenceId: UUID, around: Instant): Pair<AlarmRecord, PlannedOccurrence> {
+        Occurrences.selectAll().where { Occurrences.id eq occurrenceId }.singleOrNull()?.let { row ->
+            val alarm = loadAlarm(row[Occurrences.alarmId]) ?: notFound()
+            val o = OccurrencePlanner.verify(alarm.timeline, row[Occurrences.scheduleVersion], row[Occurrences.plannedAt]) ?: notFound()
+            if (accessible(alarm, userId)) return alarm to o
+            notFound()
+        }
+        val from = around - OCCURRENCE_WINDOW - MemberActionGate.CLOCK_SKEW
+        val until = around + MemberActionGate.CLOCK_SKEW
+        for (alarm in actionableAlarms(userId, from)) {
+            val o = OccurrencePlanner.plan(alarm.timeline, from, until).firstOrNull { it.id == occurrenceId.toString() } ?: continue
+            materialize(alarm, o)
+            return alarm to o
+        }
+        notFound()
+    }
+
+    private fun Transaction.accessible(alarm: AlarmRecord, userId: UUID) = when (alarm.scope) {
+        AlarmScope.PERSONAL -> alarm.ownerUserId == userId
+        AlarmScope.GROUP -> activeMembership(alarm.groupId!!, userId) != null
+    }
+
+    fun Transaction.materialize(alarm: AlarmRecord, o: PlannedOccurrence) {
+        Occurrences.insertIgnore {
+            it[id] = UUID.fromString(o.id); it[alarmId] = alarm.id; it[scheduleVersion] = o.scheduleVersion; it[plannedAt] = o.plannedAt
+            it[localDate] = o.localDate; it[expiresAt] = o.expiresAt; it[createdAt] = clock.now()
+        }
+    }
+
+    /** Ensures state+gate rows exist and locks them (FOR UPDATE) so concurrent actions on one member serialize. */
+    private fun Transaction.lockMember(occurrenceId: UUID, userId: UUID, membershipEpoch: Long?): Pair<OwnState, ActionGate> {
+        MemberStates.insertIgnore {
+            it[MemberStates.occurrenceId] = occurrenceId; it[MemberStates.userId] = userId; it[ownKind] = "NONE"; it[ownSnoozeCount] = 0
+            it[revision] = 0; it[MemberStates.membershipEpoch] = membershipEpoch
+        }
+        Gates.insertIgnore { it[Gates.occurrenceId] = occurrenceId; it[Gates.userId] = userId; it[actionRevision] = 0; it[snoozeCount] = 0; it[remoteSnoozeCount] = 0 }
+        val gate = loadGate(occurrenceId, userId, forUpdate = true)
+        return loadOwnState(occurrenceId, userId, forUpdate = true) to gate
+    }
+
+    /**
+     * Conditional atomic count update (PRD 7.1 MemberActionGate, NFR-004): applies only if nobody changed the gate since it
+     * was read under lock and the caps still hold; the DB CHECKs (≤3/≤2) are the last line.
+     */
+    private fun Transaction.writeGate(occurrenceId: UUID, userId: UUID, before: ActionGate, after: ActionGate) {
+        val updated = sqlUpdate(
+            "UPDATE member_action_gates SET action_revision = ?, snooze_count = ?, remote_snooze_count = ? " +
+                "WHERE occurrence_id = ? AND user_id = ? AND action_revision = ? AND snooze_count <= ? AND remote_snooze_count <= ?",
+            after.actionRevision, after.snoozeCount, after.remoteSnoozeCount, occurrenceId, userId, before.actionRevision,
+            MemberActionGate.MAX_TOTAL_SNOOZES - (after.snoozeCount - before.snoozeCount),
+            MemberActionGate.MAX_REMOTE_SNOOZES - (after.remoteSnoozeCount - before.remoteSnoozeCount),
+        )
+        check(updated == 1) { "gate changed concurrently" }
+        for ((actor, at) in after.lastRemoteByActor) {
+            if (before.lastRemoteByActor[actor] == at) continue
+            sqlUpdate(
+                "INSERT INTO remote_snooze_cooldowns(occurrence_id, user_id, actor_id, last_at) VALUES (?, ?, ?, ?) " +
+                    "ON CONFLICT (occurrence_id, user_id, actor_id) DO UPDATE SET last_at = EXCLUDED.last_at",
+                occurrenceId, userId, UUID.fromString(actor), at,
+            )
+        }
+    }
+
+    private fun Transaction.writeOwn(occurrenceId: UUID, userId: UUID, own: OwnState, now: Instant) {
+        MemberStates.update({ (MemberStates.occurrenceId eq occurrenceId) and (MemberStates.userId eq userId) }) {
+            it[ownKind] = own.kind.name; it[ownSnoozeUntil] = own.snoozeUntil; it[ownSnoozeCount] = own.ownSnoozeCount; it[revision] = own.revision
+            it[actionAt] = own.actionAt; it[lastActionId] = own.lastActionId?.let(UUID::fromString); it[receivedAt] = now
+        }
+    }
+
+    /** Freshest execution report of the target's devices for this occurrence (≤30s RINGING evidence is checked by shared). */
+    private fun Transaction.ringingEvidence(occurrenceId: UUID, userId: UUID): FanOutPlanner.RingingEvidence? =
+        sqlQuery(
+            "SELECT status, reported_at, ringing_cycle_id FROM device_executions WHERE occurrence_id = ? AND user_id = ? ORDER BY reported_at DESC LIMIT 1",
+            occurrenceId, userId,
+        ) { rs -> FanOutPlanner.RingingEvidence(rs.instant("reported_at")!!, rs.getString("status") == "RINGING", rs.getString("ringing_cycle_id") ?: "") }.firstOrNull()
+
+    /** POST /occurrences/{id}/actions: own state, gate, effects, receipts and outbox commit together (PRD 7.1/7.2). */
+    fun Transaction.act(p: Principal, occurrenceId: UUID, req: OccurrenceActionRequest, requestId: String): ActionResponse {
+        requireAndroidActor(p)
+        if (!app.limiter.tryHit("action:${p.userId}", 60, 1.minutes)) tooMany()
+        Uuids.requireCanonical(req.actionId, "actionId")
+        val now = clock.now()
+        val (alarm, o) = resolve(p.userId, occurrenceId, req.clientActionAt)
+        materialize(alarm, o)
+        val membership = alarm.groupId?.let { activeMembership(it, p.userId) }
+        val participation = loadParticipation(alarm.id, p.userId)
+            ?: if (alarm.scope == AlarmScope.PERSONAL) Participation(alarm.id.toString(), p.userId.toString(), true, 1, null) else null
+        val ringHere = ExecutionEvidence.exists(this, occurrenceId, p.userId)
+        if (alarm.scope == AlarmScope.GROUP) {
+            val current = participation != null && participation.optedIn && participation.membershipEpoch == membership?.epoch
+            // A legitimately started occurrence can still be closed by its member even after an opt-out (PRD 6.4).
+            if (!current && !ringHere) forbidden("NOT_PARTICIPATING")
+        }
+        // Lock every gate this action may touch in one global order (user ID) so concurrent actors never deadlock.
+        val groupTargets = if (alarm.scope == AlarmScope.GROUP && req.requestedScope == ActionScope.CONSENTED_GROUP) fanOutCandidates(alarm, p.userId) else emptyList()
+        val epochs = groupTargets.associate { UUID.fromString(it.first.userId) to it.second.epoch } + (p.userId to membership?.epoch)
+        val locked = epochs.keys.sorted().associateWith { lockMember(occurrenceId, it, epochs[it]) }
+        val (own, gate) = locked.getValue(p.userId)
+        val domainReq = OwnActionRequest(req.actionId, req.type, req.requestedScope, req.baseMemberRevision, req.clientActionAt, req.snoozeUntil)
+        val snoozeMinutes = participation?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
+        return when (val result = ServerMemberReducer.acceptOwn(own, gate, domainReq, o, now, snoozeMinutes)) {
+            is ServerMemberReducer.Result.Rejected -> policy(result.code)
+            is ServerMemberReducer.Result.Conflict -> conflict(if (result.code == "TERMINAL") "OCCURRENCE_DISMISSED" else "MEMBER_REVISION_CONFLICT",
+                result.own.revision, OwnStateDto.from(o.id, result.own))
+            is ServerMemberReducer.Result.AlreadyDismissed ->
+                ActionResponse(o.id, alarm.id.toString(), true, OwnStateDto.from(o.id, result.own), FanOutSummary("NONE", "ALREADY_DISMISSED"))
+            is ServerMemberReducer.Result.Accepted -> {
+                writeOwn(occurrenceId, p.userId, result.own, now)
+                if (result.gate != gate) writeGate(occurrenceId, p.userId, gate, result.gate)
+                val state = OwnStateDto.from(o.id, result.own.copy(remoteSnoozeCount = result.gate.remoteSnoozeCount))
+                emitOwn(p, alarm, o, membership, req, state, result.gate, now)
+                if (membership?.shareResponse == true) notifyGroup(alarm.groupId!!)
+                val fanOut = if (req.requestedScope == ActionScope.CONSENTED_GROUP)
+                    fanOut(p, alarm, o, membership, participation, domainReq, now, groupTargets, locked) else FanOutSummary("NONE", "SELF_SCOPE")
+                audit(app, requestId, "OCCURRENCE_ACTION", p.userId, "occurrence", o.id, "${req.type}/${req.requestedScope}/${fanOut.status}")
+                ActionResponse(o.id, alarm.id.toString(), true, state, fanOut)
+            }
+        }
+    }
+
+    /** Own devices: HIGH STOP/SNOOZE to a device ringing this occurrence, NORMAL MEMBER_STATE_CHANGED to the rest (PRD 7.3). */
+    private fun Transaction.emitOwn(p: Principal, alarm: AlarmRecord, o: PlannedOccurrence, m: MembershipRow?, req: OccurrenceActionRequest,
+                                    state: OwnStateDto, gate: ActionGate, now: Instant) {
+        val occurrence = UUID.fromString(o.id)
+        val ttl = minOf(now + MemberActionGate.CONTROL_TTL, o.expiresAt)
+        val command = if (req.type == ActionType.DISMISS) StopOccurrence(alarm.id.toString(), o.id, state.revision, state = state)
+        else SnoozeOccurrence(alarm.id.toString(), o.id, state.revision, gate.actionRevision, state.snoozeUntil!!, gate.snoozeCount, gate.remoteSnoozeCount, state = state)
+        emit(app, p.userId, EventSpec(if (req.type == ActionType.DISMISS) MessageType.STOP_OCCURRENCE else MessageType.SNOOZE_OCCURRENCE,
+            occurrence, state.revision, command, groupId = alarm.groupId, membershipEpoch = m?.epoch, occurrenceId = occurrence,
+            originActionId = UUID.fromString(req.actionId), source = EffectSource.SELF, expiresAt = ttl,
+            push = PushRoute.RINGING_ONLY, excludeDevice = p.deviceId))
+        emit(app, p.userId, EventSpec(MessageType.MEMBER_STATE_CHANGED, occurrence, state.revision, MemberStateChanged(alarm.id.toString(), state),
+            groupId = alarm.groupId, membershipEpoch = m?.epoch, occurrenceId = occurrence, push = PushRoute.NOT_RINGING, excludeDevice = p.deviceId))
+    }
+
+    /**
+     * Consent-based GROUP fan-out (PRD 6.4, FR-010/011): targets come only from the server (current opted-in members who allow
+     * this action type); every candidate gate is locked in user-ID order before shared [FanOutPlanner] decides, so concurrent
+     * actors serialize per target and the counts can never pass remote ≤2 / total ≤3.
+     */
+    /** Current opted-in members (other than the actor) with their active membership, ordered by user ID. */
+    private fun Transaction.fanOutCandidates(alarm: AlarmRecord, actor: UUID): List<Pair<Participation, MembershipRow>> {
+        val members = activeMembers(alarm.groupId!!).associateBy { it.userId }
+        return Participations.selectAll().where {
+            (Participations.alarmId eq alarm.id) and (Participations.optedIn eq true)
+        }.map { it.toParticipation() }.filter { it.userId != actor.toString() }.sortedBy { it.userId }
+            .mapNotNull { part -> members[UUID.fromString(part.userId)]?.let { part to it } }
+    }
+
+    private fun Transaction.fanOut(p: Principal, alarm: AlarmRecord, o: PlannedOccurrence, m: MembershipRow?, actorParticipation: Participation?,
+                                   req: OwnActionRequest, now: Instant, targets: List<Pair<Participation, MembershipRow>>,
+                                   locked: Map<UUID, Pair<OwnState, ActionGate>>): FanOutSummary {
+        val groupId = alarm.groupId ?: return FanOutSummary("NONE", "PERSONAL_ALARM")
+        if (m == null || actorParticipation == null) return FanOutSummary("NONE", "ACTOR_NOT_PARTICIPATING")
+        val occurrence = UUID.fromString(o.id)
+        val candidates = targets.map { (part, member) ->
+            val user = UUID.fromString(part.userId)
+            val (own, gate) = locked.getValue(user)
+            FanOutPlanner.Candidate(part, member.active, member.epoch, own, gate, ringingEvidence(occurrence, user))
+        }
+        val plan = FanOutPlanner.plan(FanOutPlanner.Actor(p.userId.toString(), actorParticipation.copy(membershipEpoch = m.epoch), m.active, m.shareResponse),
+            alarm.scope, o, req, now, candidates)
+        if (plan.noFanOut != null) return FanOutSummary("NONE", plan.noFanOut)
+        var targeted = 0
+        for (effect in plan.effects) {
+            val target = UUID.fromString(effect.targetUserId)
+            val effectId = UUID.fromString(effect.effectId)
+            val inserted = Effects.insertIgnore {
+                it[id] = effectId; it[originActionId] = UUID.fromString(req.actionId); it[actorId] = p.userId
+                it[visibleActorId] = effect.visibleActorId?.let(UUID::fromString); it[targetUserId] = target; it[occurrenceId] = occurrence
+                it[alarmId] = alarm.id; it[type] = effect.type.name; it[targetConsentEpoch] = effect.targetConsentEpoch
+                it[targetActionRevision] = plan.gates[effect.targetUserId]?.actionRevision; it[membershipEpoch] = effect.membershipEpoch
+                it[snoozeUntil] = effect.snoozeUntil; it[snoozeCount] = effect.snoozeCount; it[remoteSnoozeCount] = effect.remoteSnoozeCount
+                it[ringingCycleId] = effect.ringingCycleId; it[expiresAt] = effect.expiresAt; it[effectRevision] = 1; it[status] = "PENDING"
+                it[createdAt] = now; it[updatedAt] = now
+            }.insertedCount
+            if (inserted == 0) continue // the same origin action never re-expands its target set (PRD 6.4 멱등 재전송)
+            val before = candidates.first { it.participation.userId == effect.targetUserId }.gate
+            plan.gates[effect.targetUserId]?.let { writeGate(occurrence, target, before, it) }
+            targeted++
+            val dto = EffectDto(effect.effectId, req.actionId, o.id, effect.type, effect.targetConsentEpoch, effect.expiresAt, effect.snoozeUntil,
+                effect.snoozeCount, effect.remoteSnoozeCount, effect.ringingCycleId, effect.visibleActorId)
+            val targetOwn = candidates.first { it.participation.userId == effect.targetUserId }.own
+            val gate = plan.gates[effect.targetUserId]
+            val payload = if (effect.type == ActionType.DISMISS) StopOccurrence(alarm.id.toString(), o.id, targetOwn.revision, effect = dto)
+            else SnoozeOccurrence(alarm.id.toString(), o.id, targetOwn.revision, gate!!.actionRevision, effect.snoozeUntil!!, gate.snoozeCount,
+                gate.remoteSnoozeCount, effect.ringingCycleId, effect = dto)
+            emit(app, target, EventSpec(if (effect.type == ActionType.DISMISS) MessageType.STOP_OCCURRENCE else MessageType.SNOOZE_OCCURRENCE,
+                occurrence, targetOwn.revision, payload, groupId = groupId, membershipEpoch = effect.membershipEpoch, occurrenceId = occurrence,
+                effectId = effectId, originActionId = UUID.fromString(req.actionId), source = EffectSource.GROUP_REMOTE,
+                targetConsentEpoch = effect.targetConsentEpoch, expiresAt = effect.expiresAt, push = PushRoute.ALARM_DEVICES))
+        }
+        // The actor sees aggregate accepted/skipped counts only (PRD 6.4 공개 OFF).
+        return FanOutSummary("ACCEPTED", null, targeted, plan.skipped.size)
+    }
+
+    // ------------------------------------------------------------------ ACK / execution reports (PRD 7.3)
+
+    fun Transaction.acks(p: Principal, batch: AckBatch): AckBatchResult {
+        requireAndroidActor(p)
+        if (batch.acks.size > 100 || batch.executions.size > 100) badRequest("BATCH_TOO_LARGE")
+        val now = clock.now()
+        var ignored = 0
+        var acked = 0
+        for (ack in batch.acks) {
+            val eventId = runCatching { UUID.fromString(Uuids.requireCanonical(ack.eventId)) }.getOrNull()
+            val event = eventId?.let { id -> SyncEvents.selectAll().where { (SyncEvents.eventId eq id) and (SyncEvents.userId eq p.userId) }.singleOrNull() }
+            if (event == null) { ignored++; continue }
+            val existing = DeliveryAcks.selectAll().where { (DeliveryAcks.eventId eq eventId) and (DeliveryAcks.deviceId eq p.deviceId) }.singleOrNull()
+            if (existing == null) {
+                DeliveryAcks.insertIgnore {
+                    it[DeliveryAcks.eventId] = eventId; it[deviceId] = p.deviceId; it[status] = ack.status.name
+                    it[appliedRevision] = ack.appliedRevision; it[reason] = ack.reason?.take(64); it[receivedAt] = now
+                }
+            } else if (existing[DeliveryAcks.status] != AckStatus.APPLIED.name) {
+                DeliveryAcks.update({ (DeliveryAcks.eventId eq eventId) and (DeliveryAcks.deviceId eq p.deviceId) }) {
+                    it[status] = ack.status.name; it[appliedRevision] = ack.appliedRevision; it[reason] = ack.reason?.take(64); it[receivedAt] = now
+                }
+            }
+            val effectId = event[SyncEvents.effectId]
+            if (effectId != null && ack.status != AckStatus.RECEIVED) {
+                // Per-device application record; ACK is never a new USER action and never re-fans out (PRD 6.4 반향·확인).
+                EffectApplications.insertIgnore {
+                    it[EffectApplications.effectId] = effectId; it[deviceId] = p.deviceId; it[consentEpoch] = event[SyncEvents.targetConsentEpoch] ?: 0
+                    it[result] = ack.status.name; it[appliedAt] = now
+                }
+                if (ack.status == AckStatus.APPLIED) {
+                    val changed = Effects.update({ (Effects.id eq effectId) and (Effects.status eq "PENDING") }) { it[status] = "APPLIED"; it[updatedAt] = now }
+                    if (changed > 0) event[SyncEvents.groupId]?.let { g -> if (activeMembership(g, p.userId)?.shareResponse == true) notifyGroup(g) }
+                }
+            }
+            acked++
+        }
+        var executions = 0
+        for (report in batch.executions) {
+            if (recordExecution(p, report, now)) executions++ else ignored++
+        }
+        return AckBatchResult(acked, executions, ignored)
+    }
+
+    /** Execution report: identity verified by shared planning, reportedAt = server time, older executionSeq discarded. */
+    private fun Transaction.recordExecution(p: Principal, report: ExecutionReport, now: Instant): Boolean {
+        val alarmId = runCatching { UUID.fromString(Uuids.requireCanonical(report.alarmId)) }.getOrNull() ?: return false
+        val alarm = loadAlarm(alarmId) ?: return false
+        if (!accessible(alarm, p.userId)) return false
+        val o = OccurrencePlanner.verify(alarm.timeline, report.scheduleVersion, report.plannedAt) ?: return false
+        if (o.id != report.occurrenceId || now >= o.expiresAt + 1.days) return false
+        materialize(alarm, o)
+        val occurrence = UUID.fromString(o.id)
+        sqlUpdate(
+            """INSERT INTO device_executions(device_id, occurrence_id, user_id, status, started_at, stopped_at, reason, applied_revision,
+                                             execution_seq, ringing_cycle_id, reported_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (device_id, occurrence_id) DO UPDATE SET status = EXCLUDED.status, started_at = EXCLUDED.started_at,
+                   stopped_at = EXCLUDED.stopped_at, reason = EXCLUDED.reason, applied_revision = EXCLUDED.applied_revision,
+                   execution_seq = EXCLUDED.execution_seq, ringing_cycle_id = EXCLUDED.ringing_cycle_id, reported_at = EXCLUDED.reported_at
+               WHERE device_executions.execution_seq < EXCLUDED.execution_seq""",
+            p.deviceId, occurrence, p.userId, report.status.name, report.startedAt, report.stoppedAt, report.reason?.take(64), report.appliedRevision,
+            report.executionSeq, report.ringingCycleId?.take(64), now,
+        )
+        return true
+    }
+}
+
+private object ExecutionEvidence {
+    fun exists(tx: Transaction, occurrenceId: UUID, userId: UUID): Boolean = with(tx) {
+        sqlQuery("SELECT 1 FROM device_executions WHERE occurrence_id = ? AND user_id = ? LIMIT 1", occurrenceId, userId) { true }.isNotEmpty()
+    }
+}

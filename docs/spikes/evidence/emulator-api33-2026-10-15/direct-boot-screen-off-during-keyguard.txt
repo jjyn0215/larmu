@@ -1,0 +1,6 @@
+mDisplayHomeButtonHandlers=    mKeyguardOccluded=true mKeyguardOccludedChanged=false mPendingKeyguardOccluded=true
+showingAndNotOccluded=true
+occluded=true
+mCurrentFocus=Window{295d335 u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmActivity}
+mFocusedApp=ActivityRecord{dad5f47 u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmActivity} t6}
+isKeyguardShowing=true

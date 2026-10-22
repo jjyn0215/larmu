@@ -1,0 +1,2 @@
+s.zip: OK
+3.0G	/home/test/letsalarm-emu/sysimg/android-34

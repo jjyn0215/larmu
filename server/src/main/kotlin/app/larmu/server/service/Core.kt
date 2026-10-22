@@ -1,0 +1,266 @@
+package app.larmu.server.service
+
+import app.larmu.server.Crypto
+import app.larmu.server.ServerConfig
+import app.larmu.server.auth.AuthAdmin
+import app.larmu.server.auth.IdTokenVerifier
+import app.larmu.server.db.AlarmVersions
+import app.larmu.server.db.Alarms
+import app.larmu.server.db.AuditEvents
+import app.larmu.server.db.Cooldowns
+import app.larmu.server.db.Db
+import app.larmu.server.db.Gates
+import app.larmu.server.db.MemberStates
+import app.larmu.server.db.Memberships
+import app.larmu.server.db.Participations
+import app.larmu.server.db.Receipts
+import app.larmu.server.http.ApiException
+import app.larmu.server.http.badRequest
+import app.larmu.server.http.conflict
+import app.larmu.server.push.PushSender
+import app.larmu.shared.domain.ActionGate
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.OwnKind
+import app.larmu.shared.domain.OwnState
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.domain.ScheduleTimeline
+import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.GroupRole
+import app.larmu.shared.protocol.ScheduleRuleDto
+import io.ktor.http.HttpStatusCode
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalTime
+import org.jetbrains.exposed.sql.Op
+import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.Transaction
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.insertIgnore
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.update
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+
+/** PRD 3.2 initial limits, applied by the server and explained with 422. */
+object Limits {
+    const val ALARM_DEVICES = 5
+    const val GROUPS_PER_USER = 10
+    const val MEMBERS_PER_GROUP = 20
+    const val ACTIVE_ALARMS_PER_GROUP = 50
+    const val PERSONAL_ALARMS = 100
+    const val PAGE_DEFAULT = 50
+    const val PAGE_MAX = 100
+    const val PLAN_MAX_DAYS = 31
+}
+
+/** Server wall clock truncated to milliseconds so values round-trip through TIMESTAMPTZ and the wire unchanged. */
+class ServerClock(private val clock: Clock) {
+    fun now(): Instant = Instant.fromEpochMilliseconds(clock.now().toEpochMilliseconds())
+}
+
+/** Process-wide services shared by routes, the delivery worker and housekeeping (one JVM, PRD 6.2). */
+class App(
+    val config: ServerConfig,
+    val db: Db,
+    clock: Clock,
+    val verifier: IdTokenVerifier,
+    val authAdmin: AuthAdmin,
+    val push: PushSender,
+) {
+    val clock = ServerClock(clock)
+    val keys = config.keys
+    val limiter = RateLimiter(this.clock)
+    val hub = SyncHub()
+}
+
+/** Response captured for an Idempotency-Key receipt. */
+class Stored(val status: HttpStatusCode, val body: String, val replayed: Boolean = false)
+
+private val KEY_PATTERN = Regex("[A-Za-z0-9._:-]{8,128}")
+
+/**
+ * Idempotency receipts (PRD 7.1 ActionReceipt, 7.2): the receipt row is inserted first in the same transaction as the
+ * write. A concurrent duplicate blocks on the unique key and then replays; a different body under the same key is 409.
+ * Failed requests roll back (nothing to replay), so only committed successes are stored, kept 30 days.
+ */
+fun Transaction.idempotent(userId: UUID, key: String?, requestHash: String, now: Instant, op: Transaction.() -> Stored): Stored {
+    if (key == null || !KEY_PATTERN.matches(key)) badRequest("IDEMPOTENCY_KEY_REQUIRED")
+    val inserted = Receipts.insertIgnore {
+        it[Receipts.userId] = userId; it[idemKey] = key; it[Receipts.requestHash] = requestHash; it[createdAt] = now
+    }.insertedCount
+    if (inserted == 0) {
+        val row = Receipts.selectAll().where { (Receipts.userId eq userId) and (Receipts.idemKey eq key) }.single()
+        if (row[Receipts.requestHash] != requestHash) conflict("IDEMPOTENCY_CONFLICT")
+        val status = row[Receipts.responseStatus] ?: conflict("IDEMPOTENCY_IN_PROGRESS")
+        return Stored(HttpStatusCode.fromValue(status), row[Receipts.responseBody] ?: "", replayed = true)
+    }
+    val result = op()
+    Receipts.update({ (Receipts.userId eq userId) and (Receipts.idemKey eq key) }) {
+        it[responseStatus] = result.status.value; it[responseBody] = result.body
+    }
+    return result
+}
+
+fun requestHash(method: String, path: String, body: String) = Crypto.sha256Hex("$method $path\n$body")
+
+/** In-memory sliding-window limiter (single JVM). Used for invite enumeration, logins and action floods (PRD 8). */
+class RateLimiter(private val clock: ServerClock) {
+    private val hits = ConcurrentHashMap<String, ArrayDeque<Long>>()
+
+    /** Records a hit and returns false if [limit] is already reached within [window]. */
+    fun tryHit(key: String, limit: Int, window: Duration): Boolean {
+        val now = clock.now().toEpochMilliseconds()
+        val deque = hits.computeIfAbsent(key) { ArrayDeque() }
+        synchronized(deque) {
+            while (deque.isNotEmpty() && deque.first() <= now - window.inWholeMilliseconds) deque.removeFirst()
+            if (deque.size >= limit) return false
+            deque.addLast(now)
+            return true
+        }
+    }
+
+    fun count(key: String, window: Duration): Int {
+        val now = clock.now().toEpochMilliseconds()
+        val deque = hits[key] ?: return 0
+        synchronized(deque) { return deque.count { it > now - window.inWholeMilliseconds } }
+    }
+
+    fun reset() = hits.clear()
+}
+
+/** Security audit with keyed truncated references only (PRD 5.3 식별자를 축소한 보안 감사 90일). */
+fun Transaction.audit(app: App, requestId: String?, action: String, actor: UUID?, targetType: String?, target: String?, result: String) {
+    AuditEvents.insert {
+        it[at] = app.clock.now(); it[AuditEvents.requestId] = requestId; it[AuditEvents.action] = action
+        it[actorRef] = actor?.let { a -> Crypto.ref(app.keys.audit, a.toString()) }
+        it[AuditEvents.targetType] = targetType
+        it[targetRef] = target?.let { t -> Crypto.ref(app.keys.audit, t) }
+        it[AuditEvents.result] = result
+    }
+}
+
+// ------------------------------------------------------------------ row ↔ shared domain mapping
+
+fun ScheduleRuleDto.toRule() = ScheduleRule(localTime, WeekdaySet(weekdays), zoneId, startDate, endDate, enabled)
+
+fun hhmm(t: LocalTime) = "${t.hour.toString().padStart(2, '0')}:${t.minute.toString().padStart(2, '0')}"
+
+fun ResultRow.toVersion() = ScheduleVersion(
+    this[AlarmVersions.version], this[AlarmVersions.effectiveAt],
+    ScheduleRule(LocalTime.parse(this[AlarmVersions.localTime]), WeekdaySet(this[AlarmVersions.weekdays]), this[AlarmVersions.zoneId],
+        this[AlarmVersions.startDate], this[AlarmVersions.endDate], this[AlarmVersions.enabled]),
+)
+
+/** One alarm row with all its kept schedule versions. */
+class AlarmRecord(val row: ResultRow, val versions: List<ScheduleVersion>) {
+    val id: UUID get() = row[Alarms.id]
+    val scope: AlarmScope get() = AlarmScope.valueOf(row[Alarms.scope])
+    val groupId: UUID? get() = row[Alarms.groupId]
+    val ownerUserId: UUID? get() = row[Alarms.ownerUserId]
+    val revision: Long get() = row[Alarms.revision]
+    val deletedAt: Instant? get() = row[Alarms.deletedAt]
+    val current: ScheduleVersion get() = versions.first { it.version == row[Alarms.scheduleVersion] }
+    val definition: AlarmDefinition get() = AlarmDefinition(id.toString(), scope, ownerUserId?.toString(), groupId?.toString(),
+        row[Alarms.title], revision, current, deletedAt)
+    val timeline: ScheduleTimeline get() = ScheduleTimeline(id.toString(), versions, deletedAt)
+}
+
+fun Transaction.loadAlarm(id: UUID, forUpdate: Boolean = false): AlarmRecord? {
+    val query = Alarms.selectAll().where { Alarms.id eq id }
+    val row = (if (forUpdate) query.forUpdate() else query).singleOrNull() ?: return null
+    val versions = AlarmVersions.selectAll().where { AlarmVersions.alarmId eq id }.map { it.toVersion() }.sortedBy { it.version }
+    return AlarmRecord(row, versions)
+}
+
+fun Transaction.loadAlarms(where: org.jetbrains.exposed.sql.SqlExpressionBuilder.() -> Op<Boolean>): List<AlarmRecord> {
+    val rows = Alarms.selectAll().where(where).toList()
+    if (rows.isEmpty()) return emptyList()
+    val ids = rows.map { it[Alarms.id] }
+    val versions = AlarmVersions.selectAll().where { AlarmVersions.alarmId inList ids }.groupBy({ it[AlarmVersions.alarmId] }, { it.toVersion() })
+    return rows.map { r -> AlarmRecord(r, versions[r[Alarms.id]].orEmpty().sortedBy { it.version }) }
+}
+
+fun ResultRow.toParticipation() = Participation(
+    this[Participations.alarmId].toString(), this[Participations.userId].toString(), this[Participations.optedIn], this[Participations.revision],
+    this[Participations.membershipEpoch], this[Participations.snoozeMinutes], ActionScope.valueOf(this[Participations.dismissScope]),
+    ActionScope.valueOf(this[Participations.snoozeScope]), this[Participations.allowRemoteDismiss], this[Participations.allowRemoteSnooze],
+    this[Participations.dismissConsentEpoch], this[Participations.snoozeConsentEpoch],
+)
+
+fun Transaction.loadParticipation(alarmId: UUID, userId: UUID, forUpdate: Boolean = false): Participation? {
+    val q = Participations.selectAll().where { (Participations.alarmId eq alarmId) and (Participations.userId eq userId) }
+    return (if (forUpdate) q.forUpdate() else q).singleOrNull()?.toParticipation()
+}
+
+fun Transaction.saveParticipation(p: Participation, now: Instant, consentChanged: Boolean) {
+    val alarm = UUID.fromString(p.alarmId)
+    val user = UUID.fromString(p.userId)
+    val exists = Participations.selectAll().where { (Participations.alarmId eq alarm) and (Participations.userId eq user) }.count() > 0
+    fun fill(it: org.jetbrains.exposed.sql.statements.UpdateBuilder<*>) {
+        it[Participations.optedIn] = p.optedIn; it[Participations.revision] = p.revision; it[Participations.membershipEpoch] = p.membershipEpoch
+        it[Participations.snoozeMinutes] = p.snoozeMinutes; it[Participations.dismissScope] = p.dismissScope.name; it[Participations.snoozeScope] = p.snoozeScope.name
+        it[Participations.allowRemoteDismiss] = p.allowRemoteDismiss; it[Participations.allowRemoteSnooze] = p.allowRemoteSnooze
+        it[Participations.dismissConsentEpoch] = p.dismissConsentEpoch; it[Participations.snoozeConsentEpoch] = p.snoozeConsentEpoch
+        it[Participations.updatedAt] = now
+        if (consentChanged) it[Participations.consentChangedAt] = now
+    }
+    if (exists) Participations.update({ (Participations.alarmId eq alarm) and (Participations.userId eq user) }) { fill(it) }
+    else Participations.insert { it[Participations.alarmId] = alarm; it[Participations.userId] = user; fill(it) }
+}
+
+fun ResultRow.toOwnState(remoteSnoozeCount: Int) = OwnState(
+    OwnKind.valueOf(this[MemberStates.ownKind]), this[MemberStates.ownSnoozeUntil], this[MemberStates.ownSnoozeCount], remoteSnoozeCount,
+    this[MemberStates.revision], this[MemberStates.actionAt], this[MemberStates.lastActionId]?.toString(),
+)
+
+fun Transaction.loadOwnState(occurrenceId: UUID, userId: UUID, forUpdate: Boolean = false): OwnState {
+    val gate = loadGate(occurrenceId, userId)
+    val q = MemberStates.selectAll().where { (MemberStates.occurrenceId eq occurrenceId) and (MemberStates.userId eq userId) }
+    return (if (forUpdate) q.forUpdate() else q).singleOrNull()?.toOwnState(gate.remoteSnoozeCount) ?: OwnState(remoteSnoozeCount = gate.remoteSnoozeCount)
+}
+
+fun Transaction.loadGate(occurrenceId: UUID, userId: UUID, forUpdate: Boolean = false): ActionGate {
+    val q = Gates.selectAll().where { (Gates.occurrenceId eq occurrenceId) and (Gates.userId eq userId) }
+    val row = (if (forUpdate) q.forUpdate() else q).singleOrNull() ?: return ActionGate()
+    val cooldowns = Cooldowns.selectAll().where { (Cooldowns.occurrenceId eq occurrenceId) and (Cooldowns.userId eq userId) }
+        .associate { it[Cooldowns.actorId].toString() to it[Cooldowns.lastAt] }
+    return ActionGate(row[Gates.actionRevision], row[Gates.snoozeCount], row[Gates.remoteSnoozeCount], cooldowns)
+}
+
+/** Current (not removed) membership of [userId] in [groupId]. */
+class MembershipRow(val row: ResultRow) {
+    val groupId: UUID get() = row[Memberships.groupId]
+    val userId: UUID get() = row[Memberships.userId]
+    val role: GroupRole get() = GroupRole.valueOf(row[Memberships.role])
+    val epoch: Long get() = row[Memberships.membershipEpoch]
+    val shareResponse: Boolean get() = row[Memberships.shareResponse]
+    val shareRevision: Long get() = row[Memberships.shareRevision]
+    val successorConsent: Boolean get() = row[Memberships.successorConsent]
+    val active: Boolean get() = row[Memberships.removedAt] == null
+}
+
+fun Transaction.loadMembership(groupId: UUID, userId: UUID, forUpdate: Boolean = false): MembershipRow? {
+    val q = Memberships.selectAll().where { (Memberships.groupId eq groupId) and (Memberships.userId eq userId) }
+    return (if (forUpdate) q.forUpdate() else q).singleOrNull()?.let { MembershipRow(it) }
+}
+
+fun Transaction.activeMembership(groupId: UUID, userId: UUID, forUpdate: Boolean = false): MembershipRow? =
+    loadMembership(groupId, userId, forUpdate)?.takeIf { it.active }
+
+fun Transaction.activeMembers(groupId: UUID): List<MembershipRow> =
+    Memberships.selectAll().where { (Memberships.groupId eq groupId) and Memberships.removedAt.isNull() }.map { MembershipRow(it) }
+
+/** Users who may read an alarm right now: the personal owner or the group's current members. */
+fun Transaction.alarmAudience(alarm: AlarmRecord): List<UUID> = when (alarm.scope) {
+    AlarmScope.PERSONAL -> listOfNotNull(alarm.ownerUserId)
+    AlarmScope.GROUP -> activeMembers(alarm.groupId!!).map { it.userId }
+}
+
+fun apiError(status: HttpStatusCode, code: String): Nothing = throw ApiException(status, code)

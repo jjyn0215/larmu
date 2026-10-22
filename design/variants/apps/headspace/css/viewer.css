@@ -1,0 +1,87 @@
+/* 시안 뷰어(기기 프레임·화면 목록·노트). 제품 UI가 아니다. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: var(--font);
+  background: #EFE6DA;
+  color: #2D2118;
+  -webkit-font-smoothing: antialiased;
+}
+[data-theme='dark'] body { background: #0F0B1C; color: #EDE3F2; }
+button, input { font: inherit; color: inherit; }
+.sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+#viewer { min-height: 100%; display: flex; flex-direction: column; }
+.v-bar {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 10px 18px; background: rgba(255, 252, 247, .86); border-bottom: 1px solid #E3D5C3;
+  position: sticky; top: 0; z-index: 50; backdrop-filter: blur(8px);
+}
+[data-theme='dark'] .v-bar { background: rgba(24, 18, 40, .9); border-color: #2E2549; }
+.v-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; }
+.v-title span { color: #6A4E3A; font-weight: 700; }
+[data-theme='dark'] .v-title span { color: #CDBFD8; }
+.v-ctrls { display: flex; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; align-items: center; }
+.v-seg { display: inline-flex; background: #F3E8DA; border-radius: 999px; padding: 3px; }
+[data-theme='dark'] .v-seg { background: #241C3B; }
+.v-seg button, .v-btn {
+  min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
+  font-size: 13.5px; font-weight: 700; color: inherit;
+}
+.v-seg button.on { background: #fff; box-shadow: 0 1px 4px rgba(90, 50, 20, .15); }
+[data-theme='dark'] .v-seg button.on { background: #3A3058; }
+.v-btn { background: #F3E8DA; }
+[data-theme='dark'] .v-btn { background: #241C3B; }
+.v-btn[aria-pressed='true'] { background: #3B2618; color: #FFF7EC; }
+[data-theme='dark'] .v-btn[aria-pressed='true'] { background: #FFE1A8; color: #241C3B; }
+.v-btn.accent { background: #B5481A; color: #fff; }
+[data-theme='dark'] .v-btn.accent { background: #FFB27A; color: #2B1306; }
+.v-seg button:focus-visible, .v-btn:focus-visible, .v-item:focus-visible, .v-pat a:focus-visible { outline: 3px solid #B5481A; outline-offset: 2px; }
+
+.v-body { flex: 1; display: grid; grid-template-columns: 210px 1fr 300px; gap: 0; min-height: 0; }
+.v-list { padding: 18px 12px; overflow: auto; border-inline-end: 1px solid #E3D5C3; }
+[data-theme='dark'] .v-list, [data-theme='dark'] .v-notes { border-color: #2E2549; }
+.v-list-t, .v-notes-k { margin: 0 0 8px; font-size: 12px; font-weight: 800; letter-spacing: .04em; color: #7F6250; }
+[data-theme='dark'] .v-list-t, [data-theme='dark'] .v-notes-k { color: #BCAAA6; }
+.v-list ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.v-item {
+  width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: 0; border-radius: 14px;
+  background: transparent; cursor: pointer; text-align: start; font-size: 14px; font-weight: 700;
+}
+.v-item:hover { background: rgba(181, 72, 26, .07); }
+.v-item.on { background: #3B2618; color: #FFF7EC; }
+[data-theme='dark'] .v-item.on { background: #FFE1A8; color: #241C3B; }
+.v-n { font-size: 11.5px; opacity: .7; font-variant-numeric: tabular-nums; }
+.v-hint { margin: 14px 4px 0; font-size: 12px; line-height: 1.5; color: #7F6250; }
+[data-theme='dark'] .v-hint { color: #BCAAA6; }
+
+.v-stage { display: grid; place-items: start center; padding: 18px; overflow: auto; --phone-k: 1; }
+.v-stage.is-web { place-items: stretch; padding: 18px; }
+.v-notes { padding: 20px 18px; overflow: auto; border-inline-start: 1px solid #E3D5C3; font-size: 14px; line-height: 1.55; }
+.v-notes-t { margin: 0 0 14px; font-size: 20px; font-weight: 800; }
+.v-pat, .v-pol { margin: 0 0 18px; padding-inline-start: 18px; display: grid; gap: 6px; }
+.v-pat a { color: #A8410F; font-weight: 700; text-underline-offset: 3px; }
+[data-theme='dark'] .v-pat a { color: #FFC196; }
+.v-fine { font-size: 12px; color: #7F6250; }
+[data-theme='dark'] .v-fine { color: #BCAAA6; }
+
+/* 기기 프레임 412×915(dp) */
+.phone {
+  position: relative; width: 412px; height: 915px; border-radius: 46px; overflow: hidden;
+  background: var(--bg); color: var(--ink);
+  box-shadow: 0 0 0 10px #2A1D14, 0 0 0 11px #4A3A2E, 0 40px 80px -30px rgba(70, 40, 10, .55);
+  transform: scale(var(--phone-k)); transform-origin: top center;
+  margin-bottom: calc((var(--phone-k) - 1) * 915px);
+  isolation: isolate;
+}
+[data-theme='dark'] .phone { box-shadow: 0 0 0 10px #05030C, 0 0 0 11px #2E2549, 0 40px 80px -30px rgba(0, 0, 0, .8); }
+.screen { position: absolute; inset: 0; view-transition-name: screen; }
+
+@media (max-width: 1180px) {
+  .v-body { grid-template-columns: 180px 1fr; }
+  .v-notes { display: none; }
+}
+@media (max-width: 760px) {
+  .v-body { grid-template-columns: 1fr; }
+  .v-list { display: none; }
+}

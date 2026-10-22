@@ -1,0 +1,115 @@
+package app.larmu.engine
+
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.CompactOccurrence
+import app.larmu.shared.domain.CompactPhase
+import app.larmu.shared.domain.MemberEvent
+import app.larmu.shared.domain.PlannedOccurrence
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * Device-protected (DE) minimum (PRD 6.3.7): time, occurrence ID, ringing mode and explicit cancels, plus a
+ * write-ahead journal of this device's own execution events. No title, account, token or consent is stored here.
+ * The CE ledger stays the authority; this file only lets the device ring and record actions before first unlock.
+ */
+interface DirectBootStore {
+    fun load(): DeSnapshot
+    fun save(snapshot: DeSnapshot)
+}
+
+@Serializable
+data class DeSnapshot(
+    val version: Int = 1,
+    val entries: List<DeEntry> = emptyList(),
+    val cancelled: List<DeCancel> = emptyList(),
+    val journal: List<DeEvent> = emptyList(),
+    /** Same-boot snooze countdowns recorded at the snooze action (PRD 6.3.9). */
+    val snoozeClocks: List<DeSnoozeClock> = emptyList(),
+) {
+    fun isCancelled(occurrenceId: String) = cancelled.any { it.occurrenceId == occurrenceId }
+    fun entry(occurrenceId: String) = entries.firstOrNull { it.occurrenceId == occurrenceId }
+    fun journalFor(occurrenceId: String) = journal.filter { it.occurrenceId == occurrenceId }
+
+    companion object {
+        val CODEC = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    }
+}
+
+/** One open occurrence: the shared [CompactOccurrence] plus how this device rings it. */
+@Serializable
+data class DeEntry(
+    val occurrenceId: String,
+    val alarmId: String,
+    val scheduleVersion: Long,
+    val plannedAtMs: Long,
+    val localDate: String,
+    val phase: CompactPhase,
+    val snoozeUntilMs: Long? = null,
+    val snoozeLearnedAtMs: Long? = null,
+    val cycleId: String? = null,
+    val ringAtMs: Long? = null,
+    val totalSnoozes: Int = 0,
+    val mode: RingingMode,
+    val snoozeMinutes: Int,
+) {
+    fun compact() = CompactOccurrence(
+        PlannedOccurrence(occurrenceId, alarmId, scheduleVersion, ms(plannedAtMs), LocalDate.parse(localDate)),
+        phase, snoozeUntilMs?.let(::ms), snoozeLearnedAtMs?.let(::ms), cycleId, ringAtMs?.let(::ms), totalSnoozes,
+    )
+
+    companion object {
+        fun of(c: CompactOccurrence, mode: RingingMode, snoozeMinutes: Int) = DeEntry(
+            c.occurrence.id, c.occurrence.alarmId, c.occurrence.scheduleVersion, c.occurrence.plannedAt.toEpochMilliseconds(),
+            c.occurrence.localDate.toString(), c.phase, c.snoozeUntil?.toEpochMilliseconds(), c.snoozeLearnedAt?.toEpochMilliseconds(),
+            c.ringCycleId, c.ringAt?.toEpochMilliseconds(), c.totalSnoozes, mode, snoozeMinutes,
+        )
+    }
+}
+
+/** Monotonic countdown of one own snooze: due at [elapsedDueMs] (elapsedRealtime) in boot [boot]; [untilMs] is its UTC value. */
+@Serializable
+data class DeSnoozeClock(val occurrenceId: String, val untilMs: Long, val boot: Int, val elapsedDueMs: Long)
+
+/** Explicit local cancel written before the CE commit; dropped once [untilMs] (occurrence expiry) passes. */
+@Serializable
+data class DeCancel(val occurrenceId: String, val untilMs: Long)
+
+enum class DeEventKind { RING_STARTED, RING_TIMED_OUT, RECOVERY_MISSED, LOCAL_ACTION }
+
+/** Journal row = one shared [MemberEvent]; [key] makes merging into CE idempotent. */
+@Serializable
+data class DeEvent(
+    val key: String,
+    val occurrenceId: String,
+    val kind: DeEventKind,
+    val atMs: Long,
+    val cycleId: String? = null,
+    val actionId: String? = null,
+    val actionType: ActionType? = null,
+    val scope: ActionScope? = null,
+    val snoozeMinutes: Int? = null,
+) {
+    fun toMemberEvent(): MemberEvent = when (kind) {
+        DeEventKind.RING_STARTED -> MemberEvent.RingStarted(cycleId!!, ms(atMs))
+        DeEventKind.RING_TIMED_OUT -> MemberEvent.RingTimedOut(cycleId!!, ms(atMs))
+        DeEventKind.RECOVERY_MISSED -> MemberEvent.RecoveryMissed(ms(atMs))
+        DeEventKind.LOCAL_ACTION -> MemberEvent.LocalAction(actionId!!, actionType!!, scope ?: ActionScope.SELF_DEVICES, ms(atMs), snoozeMinutes)
+    }
+
+    companion object {
+        fun of(occurrenceId: String, event: MemberEvent): DeEvent = when (event) {
+            is MemberEvent.RingStarted -> DeEvent("ring:${event.cycleId}", occurrenceId, DeEventKind.RING_STARTED, event.at.toEpochMilliseconds(), cycleId = event.cycleId)
+            is MemberEvent.RingTimedOut -> DeEvent("timeout:${event.cycleId}", occurrenceId, DeEventKind.RING_TIMED_OUT, event.at.toEpochMilliseconds(), cycleId = event.cycleId)
+            is MemberEvent.RecoveryMissed -> DeEvent("missed:$occurrenceId", occurrenceId, DeEventKind.RECOVERY_MISSED, event.at.toEpochMilliseconds())
+            is MemberEvent.LocalAction -> DeEvent("action:${event.actionId}", occurrenceId, DeEventKind.LOCAL_ACTION, event.at.toEpochMilliseconds(),
+                actionId = event.actionId, actionType = event.type, scope = event.scope, snoozeMinutes = event.snoozeMinutes)
+            else -> throw IllegalArgumentException("only this device's own execution events are journaled in DE")
+        }
+    }
+}
+
+private fun ms(value: Long) = Instant.fromEpochMilliseconds(value)

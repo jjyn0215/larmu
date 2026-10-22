@@ -1,0 +1,2 @@
+  mCurrentFocus=Window{f3fd590 u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmActivity}
+  mFocusedApp=ActivityRecord{8be8f78 u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmActivity t49}

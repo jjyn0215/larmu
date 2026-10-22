@@ -1,0 +1,43 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  Last ANR service:
+ServiceRecord{f89070d u0 com.google.android.gms/.geotimezone.GeoTimeZoneService}
+    intent={act=android.service.timezone.PrimaryLocationTimeZoneProviderService cmp=com.google.android.gms/.geotimezone.GeoTimeZoneService}
+    packageName=com.google.android.gms
+    processName=com.google.android.gms.persistent
+    permission=android.permission.BIND_TIME_ZONE_PROVIDER_SERVICE
+    baseDir=/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk
+    dataDir=/data/user/0/com.google.android.gms
+    app=ProcessRecord{9fa6bc6 1454:com.google.android.gms.persistent/u0a131}
+    mAllowWhileInUsePermissionInFgsReason=DENIED
+    allowUiJobScheduling=false
+    recentCallingPackage=android
+    recentCallingUid=1000
+    allowStartForeground=DENIED
+    startForegroundCount=0
+    infoAllowStartForeground=null
+    createTime=-21s912ms startingBgTimeout=--
+    lastActivity=-21s911ms restartTime=-- createdFromFg=true
+    executeNesting=2 executeFg=true executingStart=-21s426ms
+    destroying=true destroyTime=-21s427ms
+
+  Destroying services:
+  * Destroy ServiceRecord{dce293b u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService}
+    intent={cmp=dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService}
+    packageName=dev.letsalarm.android.debug
+    processName=dev.letsalarm.android.debug
+    baseDir=/data/app/~~98I7XirFdyk02F6RGFtDuw==/dev.letsalarm.android.debug-C1iiDEN4EdtdzMxr85FYRQ==/base.apk
+    dataDir=/data/user/0/dev.letsalarm.android.debug
+    app=ProcessRecord{5156522 2369:dev.letsalarm.android.debug/u0a192}
+    mAllowWhileInUsePermissionInFgsReason=DENIED
+    allowUiJobScheduling=false
+    recentCallingPackage=dev.letsalarm.android.debug
+    recentCallingUid=10192
+    allowStartForeground=DENIED
+    startForegroundCount=1
+    infoAllowStartForeground=null
+    createTime=-9s295ms startingBgTimeout=--
+    lastActivity=-9s294ms restartTime=-- createdFromFg=true
+    startRequested=false delayedStop=false stopIfKilled=true callStart=false lastStartId=1
+ startCommandResult=2
+    executeNesting=1 executeFg=false executingStart=-2s376ms
+    destroying=true destroyTime=-2s379ms

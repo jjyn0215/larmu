@@ -1,0 +1,63 @@
+/* 웹 관리(데스크톱) — 회색 바탕 위 흰 카드, 큰 굵은 문장 헤드라인 */
+
+.browser {
+  width: 100%; max-width: 1180px; min-height: 760px; display: flex; flex-direction: column;
+  border-radius: 14px; overflow: hidden; background: var(--bg); box-shadow: 0 20px 50px rgba(0,0,0,.14);
+  border: 1px solid var(--line);
+}
+.browser-bar { display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 14px; background: var(--fill); }
+.browser-bar .dots { display: inline-flex; gap: 6px; }
+.browser-bar .dots i { width: 11px; height: 11px; border-radius: 50%; background: var(--line-ui); opacity: .6; }
+.browser-bar .url { flex: 1; max-width: 520px; height: 26px; border-radius: 8px; background: var(--surface); font-size: 12.5px; color: var(--ink-3); display: flex; align-items: center; padding: 0 12px; }
+.web { position: relative; flex: 1; display: flex; flex-direction: column; }
+.web-top { display: flex; align-items: center; gap: 10px; height: 64px; padding: 0 24px 0 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.web-user { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.web-banner {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 12px 24px;
+  background: var(--warn-tint); color: var(--warn-ink); font-size: 14.5px; line-height: 1.5;
+}
+.web-banner p { margin: 0; }
+.web-body { flex: 1; display: grid; grid-template-columns: 220px 1fr; align-items: start; position: relative; }
+.web-nav { display: grid; gap: 4px; padding: 20px 12px; }
+.web-nav button {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border: 0; border-radius: 12px;
+  background: transparent; font-size: 15px; font-weight: 600; color: var(--ink-2); text-align: left;
+}
+.web-nav button[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
+.web-main { padding: 28px 32px 40px 12px; min-width: 0; }
+.web-main h1, .web-login h1 { margin: 4px 0 6px; font-size: 28px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.38; white-space: pre-line; }
+.web-main h1 .em { color: var(--primary-ink); }
+.web-main h1:focus, .web-drawer h2:focus, .web-login h1:focus { outline: none; }
+.web-sub { margin: 0 0 20px; font-size: 14.5px; color: var(--ink-3); }
+.web-card { background: var(--surface); border-radius: 20px; box-shadow: var(--shadow-card); overflow: hidden; margin-bottom: 16px; }
+.web-table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+.web-table th { text-align: left; font-size: 12.5px; font-weight: 600; color: var(--ink-3); padding: 14px 12px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.web-table th:first-child, .web-table td:first-child { padding-left: 22px; }
+.web-table td { padding: 6px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.web-table tr:last-child td { border-bottom: 0; }
+.web-table td.t { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.web-table tr.off td { color: var(--ink-3); }
+.web-foot { font-size: 13px; color: var(--ink-3); line-height: 1.6; margin: 8px 4px 0; }
+.web-cols { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; margin-top: 18px; }
+.web-list { padding: 8px 0; }
+.web-list .row[aria-current="true"] { background: var(--primary-tint); }
+.web-resp { list-style: none; margin: 0; padding: 0; }
+.web-drawer {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 380px; z-index: 6; display: flex; flex-direction: column;
+  padding: 24px; background: var(--surface); box-shadow: -12px 0 32px rgba(0,0,0,.12); overflow-y: auto;
+}
+.wd-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 16px; }
+.wd-head h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.4; white-space: pre-line; letter-spacing: -0.02em; }
+.web-drawer .notice { margin: 0 0 16px; }
+.web-input {
+  width: 100%; height: 52px; border: 0; border-bottom: 2px solid var(--line-ui); background: transparent; border-radius: 0;
+  font-size: 20px; font-weight: 600; padding: 0 2px; color: var(--ink);
+}
+.web-input:focus { outline: none; border-bottom-color: var(--primary); }
+.web-input:disabled { opacity: .55; }
+.wd-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.wd-days .day { min-height: 48px; }
+.web-login { max-width: 520px; margin: 64px auto; padding: 0 24px; }
+.web-login p { font-size: 15px; color: var(--ink-2); margin: 0 0 18px; }
+.web-login .consent-row { padding-left: 0; }
+.web-toasts { position: absolute; left: 0; right: 0; bottom: 28px; z-index: 20; display: grid; justify-items: center; pointer-events: none; }

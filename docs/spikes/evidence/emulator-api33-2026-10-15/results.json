@@ -1,0 +1,230 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "adb over LAN relay + install",
+        "ok": true
+      },
+      {
+        "check": "sdk matches",
+        "ok": true
+      },
+      {
+        "check": "FBE ro.crypto.type=file",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "firstBootSeconds": 84.1,
+      "props": {
+        "ro.build.version.sdk": "33",
+        "ro.build.version.release": "13",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64x:13/TE1A.240213.009/12342917:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "ro.crypto.state": "encrypted",
+        "ro.product.cpu.abi": "x86_64"
+      },
+      "status": {
+        "sdk": 33,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "useExact": true,
+        "scheduleExact": false
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "policy-vibrate-background",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x0 (API 33)",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 14552,
+      "requestedType": 0,
+      "actualType": 0,
+      "focus": null
+    },
+    "note": ""
+  },
+  {
+    "case": "policy-sound-foreground",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x2 (API 33)",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "audio focus granted",
+        "ok": true
+      },
+      {
+        "check": "foreground in-app UI",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2243,
+      "requestedType": 2,
+      "actualType": 2,
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 1,
+        "afterStartMs": 75
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "lock-screen-off-fsi",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "PIN keyguard showing before",
+        "ok": true
+      },
+      {
+        "check": "screen asleep before",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": false
+      },
+      {
+        "check": "FSI launched alarm activity",
+        "ok": true
+      },
+      {
+        "check": "alarm activity focused over keyguard (showWhenLocked)",
+        "ok": true
+      },
+      {
+        "check": "notification posted during ring",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": null,
+      "secondsToFocusOverKeyguard": 13.2,
+      "keyguardShowingDuringRing": true,
+      "uiInteractive": true,
+      "actualType": null
+    },
+    "note": ""
+  },
+  {
+    "case": "direct-boot-screen-off",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "rebooted",
+        "ok": true
+      },
+      {
+        "check": "user RUNNING_LOCKED after boot",
+        "ok": true
+      },
+      {
+        "check": "LOCKED_BOOT_COMPLETED delivered while locked",
+        "ok": true
+      },
+      {
+        "check": "BOOT_COMPLETED not delivered before unlock",
+        "ok": true
+      },
+      {
+        "check": "rescheduled from DE with same UTC",
+        "ok": true
+      },
+      {
+        "check": "fired while still locked",
+        "ok": true
+      },
+      {
+        "check": "FGS started by alarm trigger only",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x0",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "rebootBootSeconds": 53.0,
+      "fireDelayMs": 3,
+      "userStateAfterBoot": "RUNNING_LOCKED",
+      "userStateDuringRing": "RUNNING_LOCKED",
+      "screenBeforeFire": "Asleep",
+      "keyguardShowingBeforeFire": true,
+      "secondsToFocusOverKeyguard": 11.5,
+      "uiSource": "notification",
+      "wakefulnessDuringRing": "Awake",
+      "notificationRecordDuringRing": true
+    },
+    "note": ""
+  },
+  {
+    "case": "unlock-after-direct-boot-screen-off",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "user RUNNING_UNLOCKED",
+        "ok": true
+      },
+      {
+        "check": "BOOT_COMPLETED after unlock",
+        "ok": false
+      },
+      {
+        "check": "no duplicate ring after unlock",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "attempts": 1,
+      "eventsAfterUnlock": []
+    },
+    "note": ""
+  }
+]

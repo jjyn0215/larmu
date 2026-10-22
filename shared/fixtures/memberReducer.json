@@ -1,0 +1,172 @@
+{
+ "description": "PRD 6.4/7.1 per (occurrence, member) reducer on one device. Expected values are hand-derived from the PRD rules (see note per scenario). Defaults: occurrence plannedAt 2026-10-13T07:00:00Z (expires 08:00Z), user = self, effect target/occurrence/membershipEpoch = scenario values, consent = allow true with the effect's epoch.",
+ "occurrenceId": "5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b",
+ "self": "11111111-1111-4111-8111-111111111111",
+ "plannedAt": "2026-10-13T07:00:00Z",
+ "scenarios": [
+  {"name": "ring-snooze-ring-dismiss", "note": "own snooze re-rings at snoozeUntil; dismiss is terminal and blocks later rings/actions", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:00:30Z", "status": "RINGING", "totalSnoozeCount": 0, "canSnooze": 5}},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:02:00Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:03:00Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:07:00Z", "totalSnoozeCount": 1, "journal": {"a1": "PENDING"}}},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:07:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:07:01Z", "status": "RINGING"}},
+   {"event": "localAction", "actionId": "a2", "type": "DISMISS", "at": "2026-10-13T07:08:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:08:01Z", "status": "DISMISSED", "dismissSource": "SELF", "nextRingAt": null}},
+   {"event": "ringStarted", "cycleId": "c3", "at": "2026-10-13T07:09:00Z", "expect": "REJECTED", "reason": "DISMISSED"},
+   {"event": "localAction", "actionId": "a3", "type": "SNOOZE", "at": "2026-10-13T07:09:00Z", "snoozeMinutes": 5, "expect": "REJECTED", "reason": "TERMINAL"},
+   {"check": {"at": "2026-10-13T09:00:00Z", "status": "DISMISSED"}}
+  ]},
+  {"name": "terminal-wins-over-reordered-state", "note": "local dismiss stays terminal while an older-causal snooze state arrives; later non-terminal state after confirmed dismiss is rejected; same eventId duplicate; lower revision stale", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "DISMISS", "at": "2026-10-13T07:01:00Z", "expect": "APPLIED"},
+   {"event": "serverState", "eventId": "e1", "at": "2026-10-13T07:01:10Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:05:00Z", "ownSnoozeCount": 1, "revision": 1, "lastActionId": "b1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:01:11Z", "status": "DISMISSED", "dismissSource": "SELF", "ownKind": "SNOOZED"}},
+   {"event": "serverState", "eventId": "e2", "at": "2026-10-13T07:01:20Z", "state": {"kind": "DISMISSED", "ownSnoozeCount": 1, "revision": 2, "lastActionId": "a1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:01:21Z", "status": "DISMISSED", "ownKind": "DISMISSED", "journal": {"a1": "ACCEPTED"}}},
+   {"event": "serverState", "eventId": "e3", "at": "2026-10-13T07:01:30Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:10:00Z", "ownSnoozeCount": 2, "revision": 3, "lastActionId": "b2"}, "expect": "REJECTED", "reason": "TERMINAL"},
+   {"event": "serverState", "eventId": "e2", "at": "2026-10-13T07:01:40Z", "state": {"kind": "DISMISSED", "ownSnoozeCount": 1, "revision": 2, "lastActionId": "a1"}, "expect": "DUPLICATE"},
+   {"event": "serverState", "eventId": "e4", "at": "2026-10-13T07:01:50Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:05:00Z", "ownSnoozeCount": 1, "revision": 1, "lastActionId": "b1"}, "expect": "STALE"},
+   {"event": "serverState", "eventId": "e5", "at": "2026-10-13T07:01:55Z", "state": {"kind": "DISMISSED", "ownSnoozeCount": 1, "revision": 2, "lastActionId": "a1"}, "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T07:02:00Z", "status": "DISMISSED", "ownKind": "DISMISSED"}}
+  ]},
+  {"name": "idempotent-replays", "note": "same actionId / cycleId / effectId (new eventId) are no-ops", "membershipEpoch": "3", "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:05Z", "expect": "DUPLICATE"},
+   {"event": "ringStarted", "cycleId": "c9", "at": "2026-10-13T07:00:06Z", "expect": "REJECTED", "reason": "ALREADY_RINGING"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:00:30Z", "effect": {"effectId": "f1", "type": "SNOOZE", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z", "snoozeUntil": "2026-10-13T07:05:30Z", "snoozeCount": 1, "remoteSnoozeCount": 1, "ringingCycleId": "c1"}, "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x2", "at": "2026-10-13T07:00:40Z", "effect": {"effectId": "f1", "type": "SNOOZE", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z", "snoozeUntil": "2026-10-13T07:05:30Z", "snoozeCount": 1, "remoteSnoozeCount": 1, "ringingCycleId": "c1"}, "expect": "DUPLICATE"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:00:50Z", "effect": {"effectId": "f2", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z"}, "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T07:01:00Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:05:30Z", "totalSnoozeCount": 1, "effects": {"f1": true}}},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:05:30Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:06:00Z", "snoozeMinutes": 10, "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:06:01Z", "snoozeMinutes": 10, "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T07:06:02Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:16:00Z", "totalSnoozeCount": 2}}
+  ]},
+  {"name": "own-snooze-from-other-device", "note": "SELF_DEVICES sync: a newer own snooze stops this device's ring and re-rings at snoozeUntil", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "serverState", "eventId": "e1", "at": "2026-10-13T07:01:30Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:06:00Z", "ownSnoozeCount": 1, "revision": 1, "actionAt": "2026-10-13T07:01:00Z", "lastActionId": "b1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:01:31Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:06:00Z", "totalSnoozeCount": 1}},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:06:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:06:01Z", "status": "RINGING"}}
+  ]},
+  {"name": "late-learned-snooze-never-rings", "note": "a snooze learned after its snoozeUntil creates no new ring; closes at expiry", "membershipEpoch": null, "steps": [
+   {"event": "serverState", "eventId": "e1", "at": "2026-10-13T07:20:00Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:06:00Z", "ownSnoozeCount": 1, "revision": 1, "lastActionId": "b1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:20:01Z", "status": "SNOOZED", "nextRingAt": null}},
+   {"check": {"at": "2026-10-13T08:00:00Z", "status": "EXPIRED", "nextRingAt": null}}
+  ]},
+  {"name": "timeout-is-missed-not-dismissed", "note": "10-minute auto stop is unanswered; an own dismissal from another device still wins", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "ringTimedOut", "cycleId": "c1", "at": "2026-10-13T07:10:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:10:01Z", "status": "MISSED", "dismissSource": null, "nextRingAt": null}},
+   {"event": "ringTimedOut", "cycleId": "c1", "at": "2026-10-13T07:10:02Z", "expect": "STALE"},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:11:00Z", "expect": "REJECTED", "reason": "MISSED"},
+   {"event": "serverState", "eventId": "e1", "at": "2026-10-13T07:12:00Z", "state": {"kind": "DISMISSED", "revision": 1, "lastActionId": "b1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:30:00Z", "status": "DISMISSED", "dismissSource": "SELF"}}
+  ]},
+  {"name": "timeout-then-own-snooze-elsewhere", "note": "own snooze from another device after this device timed out re-arms this device", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "ringTimedOut", "cycleId": "c1", "at": "2026-10-13T07:10:00Z", "expect": "APPLIED"},
+   {"event": "serverState", "eventId": "e1", "at": "2026-10-13T07:10:30Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:15:00Z", "ownSnoozeCount": 1, "revision": 1, "lastActionId": "b1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:10:31Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:15:00Z"}},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:15:00Z", "expect": "APPLIED"}
+  ]},
+  {"name": "remote-dismiss-is-not-own-response", "note": "applied GROUP effect stops ringing; own state stays NONE and the source is GROUP_APPLIED", "membershipEpoch": "3", "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:01:00Z", "effect": {"effectId": "f1", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:03:00Z"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:01:01Z", "status": "DISMISSED", "dismissSource": "GROUP_APPLIED", "ownKind": "NONE", "nextRingAt": null}},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:02:00Z", "expect": "REJECTED", "reason": "DISMISSED"},
+   {"event": "localAction", "actionId": "a1", "type": "DISMISS", "at": "2026-10-13T07:02:00Z", "expect": "REJECTED", "reason": "TERMINAL"}
+  ]},
+  {"name": "remote-snooze-only-while-ringing-same-cycle", "note": "no SNOOZED chaining, ringingCycleId must match the current ring", "membershipEpoch": "3", "steps": [
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T06:59:00Z", "effect": {"effectId": "f1", "type": "SNOOZE", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:01:00Z", "snoozeUntil": "2026-10-13T07:04:00Z", "ringingCycleId": "c1"}, "expect": "REJECTED", "reason": "NOT_RINGING"},
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x2", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f2", "type": "SNOOZE", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z", "snoozeUntil": "2026-10-13T07:05:10Z", "ringingCycleId": "c0"}, "expect": "REJECTED", "reason": "CYCLE_MISMATCH"},
+   {"event": "effect", "eventId": "x3", "at": "2026-10-13T07:00:20Z", "effect": {"effectId": "f3", "type": "SNOOZE", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z", "snoozeUntil": "2026-10-13T07:05:20Z", "snoozeCount": 1, "remoteSnoozeCount": 1, "ringingCycleId": "c1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:00:21Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:05:20Z", "ownKind": "NONE", "totalSnoozeCount": 1, "effects": {"f1": false, "f2": false, "f3": true}}},
+   {"event": "effect", "eventId": "x4", "at": "2026-10-13T07:00:40Z", "effect": {"effectId": "f4", "type": "SNOOZE", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z", "snoozeUntil": "2026-10-13T07:05:40Z", "snoozeCount": 2, "remoteSnoozeCount": 2, "ringingCycleId": "c1"}, "expect": "REJECTED", "reason": "NOT_RINGING"},
+   {"check": {"at": "2026-10-13T07:00:41Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:05:20Z", "totalSnoozeCount": 2}}
+  ]},
+  {"name": "receiver-consent-guards", "note": "current local consent decides; pending revoke and re-consent epochs block stale commands", "membershipEpoch": "3", "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f1", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z"}, "consent": {"allow": false, "epoch": 2}, "expect": "REJECTED", "reason": "CONSENT_OFF"},
+   {"event": "effect", "eventId": "x2", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f2", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z"}, "consent": {"allow": true, "epoch": 2, "pendingRevoke": true}, "expect": "REJECTED", "reason": "PENDING_REVOKE"},
+   {"event": "effect", "eventId": "x3", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f3", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z"}, "consent": {"allow": true, "epoch": 4}, "expect": "REJECTED", "reason": "CONSENT_EPOCH"},
+   {"event": "effect", "eventId": "x4", "at": "2026-10-13T07:02:00Z", "effect": {"effectId": "f4", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z"}, "expect": "REJECTED", "reason": "TTL_EXPIRED"},
+   {"event": "effect", "eventId": "x5", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f5", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z", "membershipEpoch": "2"}, "expect": "REJECTED", "reason": "MEMBERSHIP_EPOCH"},
+   {"event": "effect", "eventId": "x6", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f6", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z", "targetUserId": "22222222-2222-4222-8222-222222222222"}, "expect": "REJECTED", "reason": "WRONG_TARGET"},
+   {"check": {"at": "2026-10-13T07:00:20Z", "status": "RINGING"}}
+  ]},
+  {"name": "effect-revocation", "note": "revoke before delivery blocks it; revoke after application does not re-ring", "membershipEpoch": "3", "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "effectRevoked", "eventId": "r1", "effectId": "f1", "at": "2026-10-13T07:00:05Z", "expect": "APPLIED"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:00:10Z", "effect": {"effectId": "f1", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z"}, "expect": "REJECTED", "reason": "REVOKED"},
+   {"check": {"at": "2026-10-13T07:00:11Z", "status": "RINGING"}},
+   {"event": "effect", "eventId": "x2", "at": "2026-10-13T07:00:20Z", "effect": {"effectId": "f2", "type": "DISMISS", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:02:00Z"}, "expect": "APPLIED"},
+   {"event": "effectRevoked", "eventId": "r2", "effectId": "f2", "at": "2026-10-13T07:00:30Z", "expect": "APPLIED"},
+   {"event": "effectRevoked", "eventId": "r3", "effectId": "f2", "at": "2026-10-13T07:00:31Z", "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T07:00:40Z", "status": "DISMISSED", "dismissSource": "GROUP_APPLIED", "effects": {"f1": false, "f2": true}}}
+  ]},
+  {"name": "total-snooze-limit-counts-remote", "note": "own 2 + remote 1 = 3: own snooze blocked, dismiss still allowed", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:01:00Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:06:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a2", "type": "SNOOZE", "at": "2026-10-13T07:07:00Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"event": "serverState", "eventId": "e1", "at": "2026-10-13T07:07:30Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:12:00Z", "ownSnoozeCount": 2, "remoteSnoozeCount": 1, "revision": 3, "lastActionId": "a2"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:08:00Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:12:00Z", "totalSnoozeCount": 3, "journal": {"a1": "ACCEPTED", "a2": "ACCEPTED"}}},
+   {"event": "ringStarted", "cycleId": "c3", "at": "2026-10-13T07:12:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:12:01Z", "status": "RINGING", "canSnooze": null}},
+   {"event": "localAction", "actionId": "a3", "type": "SNOOZE", "at": "2026-10-13T07:13:00Z", "snoozeMinutes": 5, "expect": "REJECTED", "reason": "SNOOZE_LIMIT"},
+   {"event": "localAction", "actionId": "a4", "type": "DISMISS", "at": "2026-10-13T07:13:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:13:01Z", "status": "DISMISSED"}}
+  ]},
+  {"name": "snooze-must-end-before-expiry", "note": "snoozeUntil must be before plannedAt+60min; ring cut by EXPIRED at 08:00", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:50:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:50:01Z", "status": "RINGING", "canSnooze": 5}},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:50:00Z", "snoozeMinutes": 15, "expect": "REJECTED", "reason": "PAST_EXPIRY"},
+   {"event": "localAction", "actionId": "a2", "type": "SNOOZE", "at": "2026-10-13T07:50:00Z", "snoozeMinutes": 7, "expect": "REJECTED", "reason": "INVALID_SNOOZE"},
+   {"event": "localAction", "actionId": "a3", "type": "SNOOZE", "at": "2026-10-13T07:50:00Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:55:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:59:59Z", "status": "RINGING"}},
+   {"check": {"at": "2026-10-13T08:00:00Z", "status": "EXPIRED", "nextRingAt": null}},
+   {"event": "localAction", "actionId": "a4", "type": "DISMISS", "at": "2026-10-13T08:00:00Z", "expect": "REJECTED", "reason": "TERMINAL"}
+  ]},
+  {"name": "conflict-reconciles-to-server", "note": "409: the confirmed state from another device wins for the future; the local execution is not rolled back to ringing", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:01:00Z", "snoozeMinutes": 10, "expect": "APPLIED"},
+   {"event": "actionResult", "actionId": "a1", "accepted": false, "at": "2026-10-13T07:02:00Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:05:30Z", "ownSnoozeCount": 1, "revision": 1, "lastActionId": "b9"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:02:01Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:05:30Z", "totalSnoozeCount": 1, "journal": {"a1": "REJECTED"}}},
+   {"event": "actionResult", "actionId": "zz", "accepted": true, "at": "2026-10-13T07:02:02Z", "expect": "REJECTED", "reason": "UNKNOWN_ACTION"}
+  ]},
+  {"name": "ack-keeps-later-local-action", "note": "a late ack for an earlier action is ordered at that action, so the newer local snooze still decides", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:01:00Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:06:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a2", "type": "SNOOZE", "at": "2026-10-13T07:07:00Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"event": "actionResult", "actionId": "a1", "accepted": true, "at": "2026-10-13T07:08:00Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:06:00Z", "ownSnoozeCount": 1, "revision": 1, "lastActionId": "a1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:08:01Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:12:00Z", "totalSnoozeCount": 2, "journal": {"a1": "ACCEPTED", "a2": "PENDING"}}}
+  ]},
+  {"name": "membership-epoch-isolation", "note": "state from a left/old or not-yet-synced membership epoch is not applied", "membershipEpoch": "3", "steps": [
+   {"event": "serverState", "eventId": "e1", "membershipEpoch": "2", "at": "2026-10-13T06:00:00Z", "state": {"kind": "DISMISSED", "revision": 5}, "expect": "REJECTED", "reason": "MEMBERSHIP_EPOCH"},
+   {"event": "serverState", "eventId": "e2", "membershipEpoch": "4", "at": "2026-10-13T06:00:00Z", "state": {"kind": "DISMISSED", "revision": 5}, "expect": "REJECTED", "reason": "MEMBERSHIP_EPOCH"},
+   {"event": "serverState", "eventId": "e3", "membershipEpoch": null, "at": "2026-10-13T06:00:00Z", "state": {"kind": "DISMISSED", "revision": 5}, "expect": "REJECTED", "reason": "MEMBERSHIP_EPOCH"},
+   {"check": {"at": "2026-10-13T06:00:01Z", "status": "SCHEDULED", "nextRingAt": "2026-10-13T07:00:00Z"}},
+   {"event": "serverState", "eventId": "e4", "membershipEpoch": "3", "at": "2026-10-13T06:00:02Z", "state": {"kind": "DISMISSED", "revision": 5}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T06:00:03Z", "status": "DISMISSED", "nextRingAt": null}}
+  ]},
+  {"name": "pre-ring-dismiss", "note": "dismissing an upcoming occurrence prevents its ring", "membershipEpoch": null, "steps": [
+   {"check": {"at": "2026-10-13T06:50:00Z", "status": "SCHEDULED", "nextRingAt": "2026-10-13T07:00:00Z", "canSnooze": null}},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T06:50:00Z", "snoozeMinutes": 5, "expect": "REJECTED", "reason": "NOT_RINGING"},
+   {"event": "localAction", "actionId": "a2", "type": "DISMISS", "at": "2026-10-13T06:50:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T06:50:01Z", "status": "DISMISSED", "nextRingAt": null}},
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "REJECTED", "reason": "DISMISSED"}
+  ]},
+  {"name": "recovery-missed", "note": "reconcile marks a never-rung occurrence missed; it never rings afterwards", "membershipEpoch": null, "steps": [
+   {"event": "recoveryMissed", "at": "2026-10-13T07:15:00Z", "expect": "APPLIED"},
+   {"event": "recoveryMissed", "at": "2026-10-13T07:16:00Z", "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T07:15:01Z", "status": "MISSED", "nextRingAt": null}},
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:16:00Z", "expect": "REJECTED", "reason": "MISSED"},
+   {"check": {"at": "2026-10-13T08:30:00Z", "status": "MISSED"}}
+  ]}
+ ]
+}

@@ -1,0 +1,66 @@
+[
+  {
+    "case": "setup",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": false
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "redroid/redroid_x86_64/redroid_x86_64:15/AP3A.240905.015.A2/eng.frank.00000000.000000:userdebug/test-keys",
+        "ro.crypto.type": "",
+        "persist.sys.timezone": "Asia/Seoul"
+      },
+      "tzdata": "008.001|2024a|001",
+      "caps": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": "reconciled"
+    },
+    "note": ""
+  },
+  {
+    "case": "instrumented",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "dev.letsalarm.shared.test all passed",
+        "ok": false
+      },
+      {
+        "check": "dev.letsalarm.android.debug.test all passed",
+        "ok": false
+      }
+    ],
+    "metrics": {
+      "tests": {
+        "dev.letsalarm.shared.test": "FAIL: ?",
+        "dev.letsalarm.android.debug.test": "FAIL: ?"
+      }
+    },
+    "note": ""
+  }
+]

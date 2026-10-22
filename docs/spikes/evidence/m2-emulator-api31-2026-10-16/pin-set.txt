@@ -1,0 +1,2 @@
+Lock screen disabled set to false
+Pin set to '1234'

@@ -1,0 +1,72 @@
+/* 시안 D — 웹 관리(데스크톱, 최소 1024px 프레임) */
+.browser { width: min(1240px, 100%); min-width: 1024px; height: 800px; border-radius: 14px; overflow: hidden; background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgba(0, 0, 0, .12); display: flex; flex-direction: column; position: relative; }
+.br-bar { height: 40px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 16px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.br-dots { display: flex; gap: 6px; }
+.br-dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--surface-3); }
+.br-url { flex: 1; max-width: 420px; margin: 0 auto; height: 26px; border-radius: 8px; background: var(--surface); font-size: var(--fs-label); color: var(--ink-3); display: flex; align-items: center; justify-content: center; letter-spacing: .02em; }
+.wapp { flex: 1; display: grid; grid-template-columns: 232px 1fr; min-height: 0; position: relative; }
+.wside { border-inline-end: 1px solid var(--line); padding: 24px 14px; display: flex; flex-direction: column; gap: 2px; }
+.wbrand { font-weight: var(--w-semi); font-size: 1.0625rem; letter-spacing: -0.01em; padding: 0 12px 24px; }
+.wside .lbl { padding: 0 12px 8px; }
+.wnav { min-height: var(--touch); border: 0; background: none; text-align: start; padding: 0 12px; border-radius: 10px; color: var(--ink-2); font-weight: var(--w-med); font-size: var(--fs-sub); }
+.wnav:hover:not(:disabled) { background: var(--surface-2); }
+.wnav.cur { background: var(--surface); color: var(--ink); font-weight: var(--w-semi); box-shadow: inset 0 0 0 1px var(--line); }
+.wnav:disabled { color: var(--ink-3); }
+.wside-u { margin-top: auto; padding: 12px; font-size: var(--fs-sub); font-weight: var(--w-semi); display: flex; flex-direction: column; }
+.wside-u span { font-weight: var(--w-reg); color: var(--ink-3); font-size: var(--fs-label); }
+.wcol { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.wbanner { flex: none; display: flex; align-items: center; gap: 10px; padding: 12px 36px; border-bottom: 1px solid var(--line); background: var(--surface); font-size: var(--fs-sub); color: var(--ink-2); }
+.wbanner strong { color: var(--ink); font-weight: var(--w-semi); }
+.wmain { flex: 1; overflow: auto; padding: 36px 36px 48px; }
+.wh { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 24px; }
+.wh .seg { width: 280px; }
+.wtitle { font-size: 2rem; font-weight: var(--w-semi); letter-spacing: -0.025em; margin-top: 4px; }
+.wsub { color: var(--ink-3); font-size: var(--fs-sub); margin-top: 4px; }
+.wcard { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--shadow); overflow: hidden; }
+[data-theme="dark"] .wcard { box-shadow: inset 0 0 0 1px var(--line); }
+.wcard > .row + .row { border-top: 1px solid var(--line); }
+.wpad { padding: 20px 0 0; }
+.wcard-h { padding: 16px 16px 4px; }
+.wt { width: 100%; border-collapse: collapse; font-size: var(--fs-sub); }
+.wt th { text-align: start; font-size: var(--fs-label); font-weight: var(--w-semi); letter-spacing: var(--track); text-transform: uppercase; color: var(--ink-3); padding: 14px 16px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.wt td { padding: 14px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; color: var(--ink-2); }
+.wt tr:last-child td { border-bottom: 0; }
+.wt tr.off .t-web, .wt tr.off .wt-name { color: var(--ink-3); }
+.wt .t-web { color: var(--ink); }
+.wt td:nth-child(2) { min-width: 190px; }
+.wt td:nth-child(4) { min-width: 150px; }
+.wt-name { display: block; color: var(--ink); font-weight: var(--w-med); font-size: var(--fs-body); }
+.wt-sub { display: block; color: var(--ink-3); font-size: var(--fs-label); margin-top: 2px; }
+.wt-act { text-align: end; }
+.wt-plain td:first-child { color: var(--ink); font-weight: var(--w-med); }
+.sr-col { width: 1%; }
+.wst { display: inline-flex; flex-direction: column; color: var(--ink-2); }
+.wst.warn { flex-direction: row; align-items: center; gap: 8px; color: var(--warn); font-weight: var(--w-semi); }
+.wst-s { font-size: var(--fs-label); color: var(--ink-3); }
+.wnote { margin-top: 16px; font-size: var(--fs-sub); color: var(--ink-3); }
+.wgrid { display: grid; grid-template-columns: 280px 1fr; gap: 20px; align-items: start; }
+.wstack { display: flex; flex-direction: column; gap: 16px; }
+.wlist { display: flex; flex-direction: column; }
+.wli { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px; border: 0; background: none; text-align: start; }
+.wli + .wli { border-top: 1px solid var(--line); }
+.wli.cur { background: var(--surface-2); }
+.wli.cur .row-s { color: var(--ink-2); }
+.wli:focus-visible { outline-offset: -3px; }
+.wdrawer-layer { position: absolute; inset: 0; z-index: 6; display: flex; justify-content: flex-end; }
+.wdrawer { position: relative; width: 420px; height: 100%; background: var(--surface); padding: 20px 28px 28px; overflow: auto; display: flex; flex-direction: column; gap: 16px; animation: din 240ms var(--ease); box-shadow: -1px 0 0 var(--line); }
+@keyframes din { from { transform: translateX(24px); opacity: .6; } }
+.wd-head { display: flex; justify-content: space-between; align-items: center; }
+.wd-t { font-size: 1.375rem; font-weight: var(--w-semi); }
+.wd-time { display: flex; align-items: center; gap: 4px; }
+.wd-time input { width: 120px; font-size: 4rem; font-weight: var(--w-thin); border: 0; background: var(--surface-2); border-radius: 14px; text-align: center; -moz-appearance: textfield; appearance: textfield; padding: 4px 0; }
+.wd-time input::-webkit-inner-spin-button, .wd-time input::-webkit-outer-spin-button { -webkit-appearance: none; }
+.wd-time span { font-size: 3rem; font-weight: var(--w-thin); color: var(--ink-3); }
+.wf { display: flex; flex-direction: column; gap: 6px; }
+.wf input, .wf select { min-height: var(--touch); border-radius: 12px; border: 0; box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--surface); padding: 0 14px; }
+.wf input:focus-visible, .wf select:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); outline: none; }
+.days-web { margin-top: 0; justify-content: flex-start; gap: 6px; }
+.wd-act { display: flex; gap: 8px; margin-top: auto; }
+.wd-act .btn-primary { flex: 1; }
+.wlogin { max-width: 420px; margin: 60px auto; display: flex; flex-direction: column; gap: 12px; }
+.wlogin .btn { width: 100%; margin-top: 8px; }
+.toasts.web { left: auto; right: 24px; bottom: 24px; width: 360px; }

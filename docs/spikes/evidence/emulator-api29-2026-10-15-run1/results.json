@@ -1,0 +1,187 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "adb over LAN relay + install",
+        "ok": true
+      },
+      {
+        "check": "sdk matches",
+        "ok": true
+      },
+      {
+        "check": "FBE ro.crypto.type=file",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "firstBootSeconds": 28.7,
+      "props": {
+        "ro.build.version.sdk": "29",
+        "ro.build.version.release": "10",
+        "ro.build.fingerprint": "google/sdk_gphone_x86_64/generic_x86_64:10/QSR1.211112.011/13135432:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "ro.crypto.state": "encrypted",
+        "ro.product.cpu.abi": "x86_64"
+      },
+      "status": {
+        "sdk": 29,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "useExact": false,
+        "scheduleExact": false
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "policy-vibrate-background",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x0 (API 29)",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 19550,
+      "requestedType": 0,
+      "actualType": 0,
+      "focus": null
+    },
+    "note": ""
+  },
+  {
+    "case": "policy-sound-foreground",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x2 (API 29)",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "audio focus granted",
+        "ok": true
+      },
+      {
+        "check": "foreground in-app UI",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1,
+      "requestedType": 2,
+      "actualType": 2,
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 1,
+        "afterStartMs": 34
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "lock-screen-off-fsi",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "PIN keyguard showing before",
+        "ok": false
+      },
+      {
+        "check": "screen asleep before",
+        "ok": false
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FSI launched alarm activity",
+        "ok": true
+      },
+      {
+        "check": "alarm activity focused over keyguard (showWhenLocked)",
+        "ok": true
+      },
+      {
+        "check": "notification posted during ring",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2,
+      "secondsToFocusOverKeyguard": 0.0,
+      "keyguardShowingDuringRing": false,
+      "uiInteractive": true,
+      "actualType": 0
+    },
+    "note": ""
+  },
+  {
+    "case": "<lambda>",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "no exception",
+        "ok": false
+      }
+    ],
+    "metrics": {},
+    "note": "out, stderr = self._communicate(input, endtime, timeout)\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.11/subprocess.py\", line 2060, in _communicate\n    self._check_timeout(endtime, orig_timeout, stdout, stderr)\n  File \"/usr/lib/python3.11/subprocess.py\", line 1251, in _check_timeout\n    raise TimeoutExpired(\nsubprocess.TimeoutExpired: Command '['/home/devuser/android-sdk/platform-tools/adb', '-s', '10.0.11.3:5557', 'shell', 'am start -W -n dev.letsalarm.android.debug/dev.letsalarm.android.AlarmSpikeActivity --es op stop']' timed out after 90 seconds\n"
+  },
+  {
+    "case": "unlock-after-direct-boot-screen-off",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "user RUNNING_UNLOCKED",
+        "ok": true
+      },
+      {
+        "check": "BOOT_COMPLETED after unlock",
+        "ok": false
+      },
+      {
+        "check": "no duplicate ring after unlock",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "attempts": 1,
+      "eventsAfterUnlock": []
+    },
+    "note": ""
+  }
+]

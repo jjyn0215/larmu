@@ -1,0 +1,36 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{34243a0 u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService c:dev.letsalarm.android.debug}
+    intent={cmp=dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService}
+    packageName=dev.letsalarm.android.debug
+    processName=dev.letsalarm.android.debug
+    targetSdkVersion=35
+    baseDir=/data/app/~~1IphLHgBfzqX4F4CXRnAcw==/dev.letsalarm.android.debug-xuvzEB23KZEaLVh79yUe8A==/base.apk
+    dataDir=/data/user/0/dev.letsalarm.android.debug
+    app=ProcessRecord{c62fe22 12939:dev.letsalarm.android.debug/u0a91}
+    useNewWiuLogic_forCapabilities()=true
+    useNewWiuLogic_forStart()=true
+    useNewBfslLogic()=true
+    mAllowWiu_noBinding=DENIED
+    mAllowWiu_inBindService=DENIED
+    mAllowWiu_byBindings=DENIED
+    getFgsAllowWiu_legacy=DENIED
+    getFgsAllowWiu_new=DENIED
+    getFgsAllowWiu_forStart=DENIED
+    getFgsAllowWiu_forCapabilities=DENIED
+    allowUiJobScheduling=false
+    recentCallingPackage=dev.letsalarm.android.debug
+    recentCallingUid=10091
+    mAllowStart_noBinding=ALARM_MANAGER_ALARM_CLOCK
+    mAllowStart_inBindService=DENIED
+    mAllowStart_byBindings=DENIED
+    getFgsAllowStart_legacy=ALARM_MANAGER_ALARM_CLOCK
+    getFgsAllowStart_new=ALARM_MANAGER_ALARM_CLOCK
+    getFgsAllowStart=ALARM_MANAGER_ALARM_CLOCK
+    startForegroundCount=1
+    infoAllowStartForeground=[callingPackage: dev.letsalarm.android.debug; callingUid: 10091; uidState: RCVR; uidBFSL: n/a; intent: Intent { cmp=dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService (has extras) }; code:ALARM_MANAGER_ALARM_CLOCK; tempAllowListReason:<d05d834 Intent { dat=spike://occurrence/... flg=0x10 cmp=dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver }/u0,reasonCode:ALARM_MANAGER_ALARM_CLOCK,duration:10000,callingUid:10091>; targetSdkVersion:35; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null: isBindService:false]
+    isForeground=true foregroundId=77 types=0x00000400 foregroundNoti=Notification(channel=spike-ringing shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|HIGH_PRIORITY color=0x00000000 category=alarm vis=PRIVATE)
+    createTime=-1m0s564ms startingBgTimeout=--
+    lastActivity=-1m0s563ms restartTime=-1m0s563ms createdFromFg=false
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1
+ startCommandResult=2

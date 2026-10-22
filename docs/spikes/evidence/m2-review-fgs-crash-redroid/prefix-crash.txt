@@ -1,0 +1,30 @@
+--------- beginning of crash
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: FATAL EXCEPTION: main
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: Process: dev.letsalarm.android.schedule.debug, PID: 4012
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: android.app.RemoteServiceException$ForegroundServiceDidNotStartInTimeException: Context.startForegroundService() did not then call Service.startForeground(): ServiceRecord{3cdfa1a u0 dev.letsalarm.android.schedule.debug/dev.letsalarm.android.engine.AlarmRingingService c:dev.letsalarm.android.schedule.debug}
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.app.ActivityThread.generateForegroundServiceDidNotStartInTimeException(ActivityThread.java:2271)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.app.ActivityThread.throwRemoteServiceException(ActivityThread.java:2239)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.app.ActivityThread.-$$Nest$mthrowRemoteServiceException(Unknown Source:0)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.app.ActivityThread$H.handleMessage(ActivityThread.java:2557)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.os.Handler.dispatchMessage(Handler.java:107)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.os.Looper.loopOnce(Looper.java:232)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.os.Looper.loop(Looper.java:317)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.app.ActivityThread.main(ActivityThread.java:8705)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at java.lang.reflect.Method.invoke(Native Method)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:580)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:886)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: Caused by: android.app.StackTrace: Last startServiceCommon() call for this service was made here
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.app.ContextImpl.startServiceCommon(ContextImpl.java:1981)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.app.ContextImpl.startForegroundService(ContextImpl.java:1935)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.content.ContextWrapper.startForegroundService(ContextWrapper.java:832)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at android.content.ContextWrapper.startForegroundService(ContextWrapper.java:832)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at dev.letsalarm.android.probe.EngineProbeReceiver.run(EngineProbeReceiver.kt:89)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at dev.letsalarm.android.probe.EngineProbeReceiver.onReceive$lambda$1(EngineProbeReceiver.kt:42)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at dev.letsalarm.android.probe.EngineProbeReceiver.$r8$lambda$aSROoG3akNZQIFRD42fHSRHFDqA(Unknown Source:0)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at dev.letsalarm.android.probe.EngineProbeReceiver$$ExternalSyntheticLambda1.invoke(D8$$SyntheticClass:0)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at dev.letsalarm.android.engine.EngineHost.submit$lambda$0(EngineHost.kt:35)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at dev.letsalarm.android.engine.EngineHost.$r8$lambda$P__Nv3f5onNTC5U0UGyyG7lq9sI(Unknown Source:0)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at dev.letsalarm.android.engine.EngineHost$$ExternalSyntheticLambda0.run(D8$$SyntheticClass:0)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1145)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:644)
+10-16 03:22:43.650  4012  4012 E AndroidRuntime: 	at java.lang.Thread.run(Thread.java:1012)

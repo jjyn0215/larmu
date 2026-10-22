@@ -1,0 +1,19 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{7e25ee8 u0 dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmRingingService}
+    intent={cmp=dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmRingingService}
+    packageName=dev.letsalarm.android.debug
+    processName=dev.letsalarm.android.debug
+    baseDir=/data/app/~~_Zdf3jwN_DUryldCyjibxw==/dev.letsalarm.android.debug-VBM0BLwEEk__0mQ27iEiMw==/base.apk
+    dataDir=/data/user/0/dev.letsalarm.android.debug
+    app=ProcessRecord{dcaf81 1290:dev.letsalarm.android.debug/u0a149}
+    allowWhileInUsePermissionInFgs=false
+    recentCallingPackage=dev.letsalarm.android.debug
+    recentCallingUid=10149
+    allowStartForeground=302
+    startForegroundCount=1
+    infoAllowStartForeground=[callingPackage: dev.letsalarm.android.debug; callingUid: 10149; uidState: RCVR; intent: Intent { cmp=dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmRingingService (has extras) }; code:ALARM_MANAGER_WHILE_IDLE; tempAllowListReason:<broadcast:u0a149:dev.letsalarm.android.action.ALARM_TRIGGER,reason:,reasonCode:ALARM_MANAGER_WHILE_IDLE,duration:10000,callingUid:10149>; targetSdkVersion:35; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null]
+    isForeground=true foregroundId=1001 foregroundNoti=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0xe2 color=0x00000000 category=alarm actions=2 vis=PRIVATE publicVersion=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0x0 color=0x00000000 category=alarm vis=PRIVATE))
+    createTime=-4s482ms startingBgTimeout=--
+    lastActivity=-4s481ms restartTime=-4s481ms createdFromFg=false
+    startRequested=true delayedStop=false stopIfKilled=false callStart=true lastStartId=1

@@ -1,0 +1,17 @@
+{
+  "description": "PRD 3.1/6.3.9 reconcile decision, late = now - plannedAt. SCHEDULE: late<0. LATE_RING: 0<=late<=10min (now==plannedAt is due). MISSED: 10min<late<60min. EXPIRED: late>=60min. handled wins.",
+  "plannedAt": "2026-10-13T07:00:00Z",
+  "cases": [
+    {"now": "2026-10-13T06:59:59Z", "handled": false, "action": "SCHEDULE"},
+    {"now": "2026-10-13T06:59:59.999Z", "handled": false, "action": "SCHEDULE"},
+    {"now": "2026-10-13T07:00:00Z", "handled": false, "action": "LATE_RING"},
+    {"now": "2026-10-13T07:10:00Z", "handled": false, "action": "LATE_RING"},
+    {"now": "2026-10-13T07:10:01Z", "handled": false, "action": "MISSED"},
+    {"now": "2026-10-13T07:59:59Z", "handled": false, "action": "MISSED"},
+    {"now": "2026-10-13T08:00:00Z", "handled": false, "action": "EXPIRED"},
+    {"now": "2026-10-13T08:00:01Z", "handled": false, "action": "EXPIRED"},
+    {"now": "2026-10-13T06:00:00Z", "handled": true, "action": "ALREADY_HANDLED"},
+    {"now": "2026-10-13T07:05:00Z", "handled": true, "action": "ALREADY_HANDLED"},
+    {"now": "2026-10-13T09:00:00Z", "handled": true, "action": "ALREADY_HANDLED"}
+  ]
+}

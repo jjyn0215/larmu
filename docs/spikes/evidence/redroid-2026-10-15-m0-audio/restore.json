@@ -1,0 +1,27 @@
+{
+  "baseline": {
+    "timezone": "Asia/Seoul",
+    "autoTimeZone": "1",
+    "autoTime": "1",
+    "deepEnabled": "false",
+    "lightEnabled": "false",
+    "forceIdle": "false",
+    "deepState": "ACTIVE",
+    "lightState": "ACTIVE",
+    "wakefulness": "Awake",
+    "ourPackages": []
+  },
+  "after": {
+    "timezone": "Asia/Seoul",
+    "autoTimeZone": "1",
+    "autoTime": "1",
+    "deepEnabled": "false",
+    "lightEnabled": "false",
+    "forceIdle": "false",
+    "deepState": "ACTIVE",
+    "lightState": "ACTIVE",
+    "wakefulness": "Awake",
+    "ourPackages": []
+  },
+  "diff": {}
+}

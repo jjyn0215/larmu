@@ -1,0 +1,4 @@
+# players
+(none for package uid)
+# focus stack
+source:android.os.BinderProxy@71bcdd7 -- pack: dev.letsalarm.android.debug -- client: android.media.AudioManager@33d5a54dev.letsalarm.android.spike.SpikeRingingService$$ExternalSyntheticLambda0@39d3dfd -- gain: GAIN_TRANSIENT -- flags:  -- loss: none -- notified: true -- limbofalse -- uid: 10209 -- attr: AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null -- sdk:35

@@ -1,0 +1,116 @@
+/* Let’s alarm — Toss 패턴 시안 · 디자인 토큰
+   색은 자체 팔레트(새벽 비취 + 초록빛 회색). Toss 파랑·회색 값과 Toss Product Sans는 쓰지 않는다.
+   대비 수치는 README 색 표 참고(/tmp 스크립트로 계산). */
+
+@font-face {
+  font-family: 'Pretendard Variable';
+  src: url('../assets/fonts/PretendardVariable.woff2') format('woff2-variations'),
+       url('../assets/fonts/PretendardVariable.woff2') format('woff2');
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --font: 'Pretendard Variable', Pretendard, system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans KR', sans-serif;
+
+  /* 회색 바탕 위 흰 카드 */
+  --bg: #F2F5F3;          /* 탭 화면 바탕 */
+  --surface: #FFFFFF;     /* 카드·상세 화면 */
+  --fill: #EAEFEC;        /* 보조(톤) 버튼·세그먼트 트랙·칩 */
+  --fill-2: #DDE4E0;      /* 눌림 */
+  --band: #F2F5F3;        /* 상세 화면 섹션 구분 띠 */
+  --line: #E3E9E5;        /* 장식 구분선 */
+  --line-ui: #86928C;     /* 스위치 꺼짐·입력 테두리(UI 3:1) */
+
+  --ink: #16201B;         /* 헤드라인·본문 16.7:1 */
+  --ink-2: #47534D;       /* 보조 8.0:1 */
+  --ink-3: #66726C;       /* 메타 5.0:1(흰) / 4.6:1(회색 바탕) */
+
+  --primary: #0B7D57;     /* 주 버튼(흰 글자 5.1:1) */
+  --primary-press: #096A4A;
+  --on-primary: #FFFFFF;
+  --primary-tint: #E0F3EA;
+  --primary-tint-2: #C9EBDB;
+  --primary-ink: #086345; /* 강조 글자 7.3:1 */
+
+  --warn-tint: #FFF1DB;
+  --warn-ink: #7A4A00;    /* 6.7:1 */
+  --danger: #B42318;      /* 6.6:1 */
+  --danger-tint: #FDECEA;
+
+  --scrim: rgba(10, 16, 13, .48);
+  --shadow-card: 0 1px 2px rgba(16, 32, 24, .04);
+  --shadow-sheet: 0 -8px 32px rgba(16, 32, 24, .14);
+
+  /* 울림 화면(테마 무관, 항상 밤) */
+  --ring-bg-1: #0B1310;
+  --ring-bg-2: #13261D;
+  --ring-ink: #FFFFFF;
+  --ring-ink-2: #B9C4BE;
+  --ring-dismiss: #3DDC97;
+  --ring-on-dismiss: #05170F;
+  --ring-tonal: rgba(255, 255, 255, .12);
+
+  /* 타이포 — 한 화면 한 질문의 큰 굵은 문장 */
+  --fs-question: 1.625rem;  /* 26 / 700, 행간 1.38 */
+  --fs-tab-title: 1.625rem;
+  --fs-amount: 2rem;        /* 큰 시각(카드) 32 / 700 */
+  --fs-amount-xl: 3.5rem;   /* 키패드 입력 시각 56 / 700 */
+  --fs-ring: 5.5rem;        /* 울림 시각 88 / 700 */
+  --fs-title: 1.0625rem;    /* 17 / 600 목록 제목·CTA */
+  --fs-body: 0.9375rem;     /* 15 */
+  --fs-sub: 0.8125rem;      /* 13 메타 */
+  --fs-cap: 0.75rem;        /* 12 탭 라벨 */
+
+  /* 형태 */
+  --r-card: 20px;
+  --r-cta: 16px;
+  --r-row: 14px;
+  --r-chip: 10px;
+  --r-sheet: 24px;
+  --gutter: 20px;
+  --touch: 48px;
+  --cta-h: 56px;
+
+  /* 모션(README 모션 표와 같은 값 — Mobbin은 정지 화면이라 값은 이 시안이 정함) */
+  --ease-out: cubic-bezier(.22, .9, .3, 1);
+  --ease-press: cubic-bezier(.3, 0, .5, 1);
+  --dur-press: 110ms;
+  --dur-roll: 420ms;
+  --ease-roll: cubic-bezier(.2, .95, .3, 1.12);
+  --dur-step-in: 300ms;
+  --dur-step-out: 140ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0E1311;
+  --surface: #19201C;
+  --fill: #242C28;
+  --fill-2: #2E3833;
+  --band: #0E1311;
+  --line: #26302B;
+  --line-ui: #6B7872;
+
+  --ink: #EDF2EF;
+  --ink-2: #B9C4BE;
+  --ink-3: #93A09A;
+
+  --primary: #34C38A;
+  --primary-press: #2BAA77;
+  --on-primary: #05170F;
+  --primary-tint: #173A2B;
+  --primary-tint-2: #1E4A37;
+  --primary-ink: #7FE0B4;
+
+  --warn-tint: #2E2410;
+  --warn-ink: #FFCB7A;
+  --danger: #FF9C93;
+  --danger-tint: #3A1714;
+
+  --scrim: rgba(0, 0, 0, .6);
+  --shadow-card: none;
+  --shadow-sheet: 0 -8px 32px rgba(0, 0, 0, .5);
+}

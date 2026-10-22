@@ -1,0 +1,132 @@
+/* tokens.css — Locket 패턴 시안 “Glow”: 색·타이포·모양·모션 토큰(자체 팔레트, Locket 색 값 미사용) */
+@font-face {
+  font-family: 'Pretendard Variable';
+  src: url('../assets/fonts/PretendardVariable.woff2') format('woff2-variations');
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font: 'Pretendard Variable', Pretendard, -apple-system, 'Noto Sans KR', 'Apple SD Gothic Neo', system-ui, sans-serif;
+
+  /* 모양 */
+  --r-xs: 10px;
+  --r-s: 14px;
+  --r-m: 20px;
+  --r-l: 28px;
+  --r-xl: 40px;
+  --r-card: 48px;        /* 뷰파인더 카드(초타원 느낌의 큰 라운드) */
+  --r-pill: 999px;
+  --touch: 48px;
+  --gutter: 16px;
+
+  /* 타이포 */
+  --fs-hero: 104px;      /* 울림 시각 */
+  --fs-card: 92px;       /* 오늘 카드 시각 */
+  --fs-display: 30px;    /* 가운데 큰 제목 */
+  --fs-title: 22px;
+  --fs-sub: 18px;
+  --fs-body: 16px;
+  --fs-small: 14px;
+  --fs-label: 13px;
+
+  /* 모션(기본값 — motion.js가 스프링 linear()로 덮어씀) */
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(.3, 1.35, .5, 1);
+  --dur-fast: 140ms;
+  --dur-mid: 260ms;
+  --dur-slow: 420ms;
+}
+
+/* ── 다크(기본): 따뜻한 검정 + 해돋이 엠버 ── */
+:root, [data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0D0B0A;
+  --bg-glow: #2A1710;
+  --surface: #181513;
+  --surface-2: #231F1C;
+  --surface-3: #312B27;
+  --glass: rgba(28, 24, 21, .78);
+  --glass-strong: rgba(22, 19, 17, .92);
+  --ink: #FBF5EE;
+  --ink-2: #D3C8BD;
+  --ink-3: #ABA095;
+  --line: #3A332E;
+  --line-strong: #85796F;
+
+  --accent: #FF8A5C;          /* 해돋이 엠버 — 주 버튼·선택 링 */
+  --on-accent: #1E0B03;
+  --accent-ink: #FFA27E;      /* 어두운 면 위 강조 글자 */
+  --accent-tint: #3A1E14;
+  --sun-a: #FFC978;           /* 그라데이션 링 시작 */
+  --sun-b: #FF8A5C;
+  --sun-c: #FF6F91;           /* 그라데이션 링 끝(로즈) */
+
+  --st-dismiss: #7EE0B5;      /* 해제 */
+  --st-snooze: #BBA9FF;       /* 스누즈 */
+  --st-group: #8CC8FF;        /* 그룹 명령 적용 */
+  --st-ring: #FFB27E;         /* 울리는 중 */
+  --st-on: #1A0F08;           /* 상태 배지 위 글자 */
+  --warn-bg: #3A2C12;
+  --warn-ink: #FFD27A;
+  --danger: #FF8F86;
+
+  --shadow-float: 0 18px 40px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .4);
+  --shadow-card: 0 30px 60px -20px rgba(0, 0, 0, .7);
+}
+
+/* ── 라이트 ── */
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #FBF7F2;
+  --bg-glow: #FFE3D2;
+  --surface: #FFFFFF;
+  --surface-2: #F3ECE4;
+  --surface-3: #E6DCD1;
+  --glass: rgba(255, 252, 248, .82);
+  --glass-strong: rgba(255, 252, 248, .95);
+  --ink: #1B1411;
+  --ink-2: #4C4038;
+  --ink-3: #685B51;
+  --line: #E4D9CE;
+  --line-strong: #8C7E72;
+
+  --accent: #B5451A;
+  --on-accent: #FFFFFF;
+  --accent-ink: #A23D14;
+  --accent-tint: #FFE6D9;
+  --sun-a: #F0A43A;
+  --sun-b: #E0652F;
+  --sun-c: #D9466F;
+
+  --st-dismiss: #137A50;
+  --st-snooze: #5B45C4;
+  --st-group: #1D69B0;
+  --st-ring: #B5451A;
+  --st-on: #FFFFFF;
+  --warn-bg: #FFF0CC;
+  --warn-ink: #6E4A00;
+  --danger: #B3261E;
+
+  --shadow-float: 0 14px 34px rgba(60, 30, 10, .16), 0 2px 6px rgba(60, 30, 10, .08);
+  --shadow-card: 0 28px 50px -24px rgba(80, 40, 10, .45);
+}
+
+/* ── 하늘(카드 아트) 5종: 테마와 무관하게 늘 어두운 위쪽 → 글자 대비 고정 ── */
+[data-sky='dawn']   { --s1: #1D1424; --s2: #4A2238; --s3: #B9485A; --hz: #FF8A5C; --sun: #FFD9A0; }
+[data-sky='mist']   { --s1: #121730; --s2: #2D2F66; --s3: #6F64C9; --hz: #A996FF; --sun: #F1EAFF; }
+[data-sky='meadow'] { --s1: #0C1D1B; --s2: #173F38; --s3: #2F8F72; --hz: #74D9A8; --sun: #F3FFD2; }
+[data-sky='ember']  { --s1: #1B100B; --s2: #4A1F12; --s3: #B5481F; --hz: #FF7A45; --sun: #FFE0B0; }
+[data-sky='sea']    { --s1: #0B1724; --s2: #173A5C; --s3: #2F75B0; --hz: #6FB2FF; --sun: #E6F4FF; }
+
+/* 아바타 톤 8종(추상 이니셜 아바타, 글자는 항상 짙은 잉크) */
+.tone-peach  { --t1: #FFC9A6; --t2: #FF8A5C; }
+.tone-rose   { --t1: #FFC0D0; --t2: #FF7A9C; }
+.tone-lilac  { --t1: #DCCFFF; --t2: #9F88FF; }
+.tone-sky    { --t1: #C2E3FF; --t2: #6FB2FF; }
+.tone-mint   { --t1: #C3F7E0; --t2: #5FD3A2; }
+.tone-butter { --t1: #FFEDB0; --t2: #FFC66B; }
+.tone-sand   { --t1: #F3DEC7; --t2: #D3A982; }
+.tone-clay   { --t1: #F8C3B1; --t2: #DE7F62; }

@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Larmu.Ringing" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

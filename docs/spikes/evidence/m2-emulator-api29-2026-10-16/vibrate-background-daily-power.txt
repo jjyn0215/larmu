@@ -1,0 +1,8 @@
+  mWakefulness=Awake
+Wake Locks: size=6
+  PARTIAL_WAKE_LOCK              'AudioIn' ACQ=-2m51s180ms LONG (uid=1041 ws=WorkSource{10122})
+  PARTIAL_WAKE_LOCK              '*job*/com.android.dialer/com.android.voicemail.impl.scheduling.TaskSchedulerJobService' ACQ=-2m20s212ms LONG (uid=1000 pid=1943 ws=WorkSource{10105})
+  PARTIAL_WAKE_LOCK              'IntentOp:.chimera.container.InitConfigOperation' ACQ=-22s352ms (uid=10117 pid=2519 ws=WorkSource{10117 com.google.android.gms})
+  PARTIAL_WAKE_LOCK              'letsalarm:ringing' ACQ=-3s182ms (uid=10146 pid=6673)
+  PARTIAL_WAKE_LOCK              '*vibrator*' ACQ=-3s180ms (uid=1000 pid=1943 ws=WorkSource{10146})
+  PARTIAL_WAKE_LOCK              '*gms_scheduler*/com.google.android.gms/.chimera.container.ConfigService' ACQ=-2s215ms (uid=10117 pid=2086 ws=WorkSource{10117 com.google.android.gms})

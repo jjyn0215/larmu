@@ -1,0 +1,3 @@
+          type=RTC_WAKEUP tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver 
+          type=RTC_WAKEUP tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver 
+          type=RTC_WAKEUP tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver 

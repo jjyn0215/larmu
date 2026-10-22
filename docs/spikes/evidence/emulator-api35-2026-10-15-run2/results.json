@@ -1,0 +1,295 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "adb over LAN relay + install",
+        "ok": true
+      },
+      {
+        "check": "sdk matches",
+        "ok": true
+      },
+      {
+        "check": "FBE ro.crypto.type=file",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "firstBootSeconds": 68.2,
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "ro.crypto.state": "encrypted",
+        "ro.product.cpu.abi": "x86_64"
+      },
+      "status": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "useExact": true,
+        "scheduleExact": false
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "policy-vibrate-background",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x400 (API 35)",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 285,
+      "requestedType": 1024,
+      "actualType": 1024,
+      "focus": null
+    },
+    "note": ""
+  },
+  {
+    "case": "policy-sound-foreground",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x402 (API 35)",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "audio focus granted",
+        "ok": true
+      },
+      {
+        "check": "foreground in-app UI",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 61,
+      "requestedType": 1026,
+      "actualType": 1026,
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 1,
+        "afterStartMs": 47
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "lock-screen-off-fsi",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "PIN keyguard showing before",
+        "ok": true
+      },
+      {
+        "check": "screen asleep before",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FSI launched alarm activity",
+        "ok": true
+      },
+      {
+        "check": "alarm activity focused over keyguard (showWhenLocked)",
+        "ok": false
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 32,
+      "keyguardShowingDuringRing": true,
+      "uiInteractive": true,
+      "actualType": 1024
+    },
+    "note": ""
+  },
+  {
+    "case": "direct-boot-screen-on",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "rebooted",
+        "ok": true
+      },
+      {
+        "check": "user RUNNING_LOCKED after boot",
+        "ok": true
+      },
+      {
+        "check": "LOCKED_BOOT_COMPLETED delivered while locked",
+        "ok": true
+      },
+      {
+        "check": "BOOT_COMPLETED not delivered before unlock",
+        "ok": true
+      },
+      {
+        "check": "rescheduled from DE with same UTC",
+        "ok": true
+      },
+      {
+        "check": "fired while still locked",
+        "ok": true
+      },
+      {
+        "check": "FGS started by alarm trigger only",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x400",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "rebootBootSeconds": 50.3,
+      "fireDelayMs": 35,
+      "userStateAfterBoot": "RUNNING_LOCKED",
+      "userStateDuringRing": "RUNNING_LOCKED",
+      "screenBeforeFire": "Awake",
+      "keyguardShowingBeforeFire": true,
+      "alarmUiShown": false,
+      "uiSource": null,
+      "wakefulnessDuringRing": "Awake",
+      "notificationRecordDuringRing": false
+    },
+    "note": ""
+  },
+  {
+    "case": "unlock-after-direct-boot-screen-on",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "user RUNNING_UNLOCKED",
+        "ok": true
+      },
+      {
+        "check": "BOOT_COMPLETED after unlock",
+        "ok": true
+      },
+      {
+        "check": "no duplicate ring after unlock",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "attempts": 1,
+      "eventsAfterUnlock": [
+        "RECONCILE_EMPTY",
+        "STATUS"
+      ]
+    },
+    "note": ""
+  },
+  {
+    "case": "direct-boot-screen-off",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "rebooted",
+        "ok": true
+      },
+      {
+        "check": "user RUNNING_LOCKED after boot",
+        "ok": true
+      },
+      {
+        "check": "LOCKED_BOOT_COMPLETED delivered while locked",
+        "ok": true
+      },
+      {
+        "check": "BOOT_COMPLETED not delivered before unlock",
+        "ok": true
+      },
+      {
+        "check": "rescheduled from DE with same UTC",
+        "ok": true
+      },
+      {
+        "check": "fired while still locked",
+        "ok": true
+      },
+      {
+        "check": "FGS started by alarm trigger only",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x400",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "rebootBootSeconds": 50.5,
+      "fireDelayMs": 55,
+      "userStateAfterBoot": "RUNNING_LOCKED",
+      "userStateDuringRing": "RUNNING_LOCKED",
+      "screenBeforeFire": "Asleep",
+      "keyguardShowingBeforeFire": true,
+      "alarmUiShown": false,
+      "uiSource": null,
+      "wakefulnessDuringRing": "Asleep",
+      "notificationRecordDuringRing": false
+    },
+    "note": ""
+  },
+  {
+    "case": "<lambda>",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "no exception",
+        "ok": false
+      }
+    ],
+    "metrics": {},
+    "note": "thon3.11/subprocess.py\", line 1207, in communicate\n    stdout, stderr = self._communicate(input, endtime, timeout)\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.11/subprocess.py\", line 2060, in _communicate\n    self._check_timeout(endtime, orig_timeout, stdout, stderr)\n  File \"/usr/lib/python3.11/subprocess.py\", line 1251, in _check_timeout\n    raise TimeoutExpired(\nsubprocess.TimeoutExpired: Command '['/home/devuser/android-sdk/platform-tools/adb', '-s', '10.0.11.3:5557', 'logcat', '-d', '-v', 'raw', '-s', 'AlarmSpike:I']' timed out after 30 seconds\n"
+  }
+]

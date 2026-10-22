@@ -1,0 +1,90 @@
+/* 일러스트 색·은은한 반복 움직임(구름 흐름·반짝임). 모든 색은 tokens.css 변수에서 온다. */
+.art { display: block; width: 100%; height: 100%; overflow: hidden; }
+.art-emblem, .art-together, .art-window, .art-stretch, .art-bell { overflow: visible; }
+.art .st-a { stop-color: var(--sky-a); }
+.art .st-b { stop-color: var(--sky-b); }
+.art .st-c { stop-color: var(--sky-c); }
+.a-sun { fill: var(--sun); }
+.a-sun-core { fill: var(--sun-core); opacity: .55; }
+.a-halo { fill: var(--halo); }
+.a-halo.h1 { opacity: .55; }
+.a-halo.h2 { opacity: .32; }
+.a-halo.h3 { opacity: .18; }
+.a-bitem { fill: #fff; }
+[data-theme='dark'] .a-bitem { fill: #000; }
+[data-theme='dark'] .a-sun-core { opacity: .35; }
+[data-theme='dark'] .a-halo.h1 { opacity: .22; }
+[data-theme='dark'] .a-halo.h2 { opacity: .14; }
+[data-theme='dark'] .a-halo.h3 { opacity: .08; }
+.a-star { fill: var(--spark); opacity: 0; }
+[data-theme='dark'] .a-star { opacity: .85; transform-box: fill-box; transform-origin: center; animation: twinkle 4.2s ease-in-out infinite; }
+.a-cloud { fill: var(--cloud); }
+.a-cloud2 { fill: var(--surface-2); }
+.a-spark { fill: var(--spark); transform-box: fill-box; transform-origin: center; animation: twinkle 3.6s ease-in-out infinite; }
+[data-theme='light'] .art-emblem .a-spark { fill: var(--sun); }
+.a-hill1 { fill: var(--hill-1); }
+.a-hill2 { fill: var(--hill-2); }
+.a-hill3 { fill: var(--hill-3); }
+.a-ground { fill: var(--bg); }
+.a-wall { fill: var(--wall); }
+.a-frame { fill: var(--frame); }
+.a-glass { fill: var(--sky-b); }
+.a-mullion { fill: none; stroke: var(--frame); stroke-width: 7; stroke-linecap: round; }
+.a-mullion.thin { stroke-width: 3; }
+.a-rod { fill: var(--hill-3); }
+.a-curtain { fill: var(--curtain); }
+.a-sill { fill: var(--hill-2); }
+.a-pot { fill: var(--hill-3); }
+.a-leaf { fill: var(--leaf); }
+.a-leaf2 { fill: var(--leaf-2); }
+.a-skin { fill: var(--skin); }
+.a-arm { fill: none; stroke: var(--skin); stroke-width: 15; stroke-linecap: round; }
+.a-hair { fill: var(--hill-4); }
+.a-pillow { fill: var(--cloud); }
+.a-blanket { fill: var(--blanket); }
+.a-fold { fill: none; stroke: var(--blanket-2); stroke-width: 5; stroke-linecap: round; }
+.a-arc { fill: none; stroke: var(--sun); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 2 10; opacity: .7; }
+.a-arc2 { stroke: var(--hill-3); opacity: .5; }
+.a-orb { mix-blend-mode: multiply; }
+[data-theme='dark'] .a-orb { mix-blend-mode: screen; opacity: .9; }
+.a-orb.o1 { fill: var(--orb-1); }
+.a-orb.o2 { fill: var(--orb-2); }
+.a-orb.o3 { fill: var(--orb-3); }
+.a-wave { fill: none; stroke: var(--hill-3); stroke-width: 4; stroke-linecap: round; opacity: .7; }
+.a-steam { fill: none; stroke: var(--hill-2); stroke-width: 3; stroke-linecap: round; }
+.a-handle { fill: none; stroke: var(--hill-3); stroke-width: 4; stroke-linecap: round; }
+.a-line { fill: none; stroke: var(--hill-2); stroke-width: 2; stroke-linecap: round; }
+.a-road { fill: none; stroke: var(--cloud); stroke-width: 6; stroke-linecap: round; }
+.a-b1 { fill: var(--band-1); }
+.a-b2 { fill: var(--band-2); }
+.a-b3 { fill: var(--band-3); }
+.a-b4 { fill: var(--band-4); }
+.a-b5 { fill: var(--band-5); }
+
+/* 구름은 천천히 흐른다 */
+.a-cloud.c1 { animation: drift 46s ease-in-out infinite alternate; }
+.a-cloud.c2 { animation: drift 38s ease-in-out -12s infinite alternate-reverse; }
+.a-cloud.c3 { animation: drift 54s ease-in-out -20s infinite alternate; }
+.a-spark.s2 { animation-delay: 1.2s; }
+.a-spark.s3 { animation-delay: 2.1s; }
+
+/* 상징 타일 */
+.emblem {
+  --em: 56px; --tint: var(--honey-soft);
+  width: var(--em); height: var(--em); flex: none; display: inline-grid; place-items: center; overflow: hidden;
+  border-radius: calc(var(--em) * .34); background: var(--tint);
+}
+.emblem .art { width: 100%; height: 100%; }
+.tint-honey { --tint: var(--honey-soft); }
+.tint-sky { --tint: var(--sky-soft); }
+.tint-lilac { --tint: var(--lilac-soft); }
+.tint-peach { --tint: var(--peach-soft); }
+.tint-sage { --tint: var(--sage-soft); }
+/* 그룹·알람 상징별 바탕 */
+.tint-book { --tint: var(--sage-soft); }
+.tint-sprout { --tint: var(--sage-soft); }
+.tint-road { --tint: var(--peach-soft); }
+.tint-cup { --tint: var(--peach-soft); }
+.tint-sunhill, .tint-window { --tint: var(--honey-soft); }
+.tint-cloud { --tint: var(--sky-soft); }
+.tint-moon { --tint: var(--lilac-soft); }

@@ -1,0 +1,5 @@
+mKeyguardOccluded=true mKeyguardOccludedChanged=false mPendingKeyguardOccluded=true
+occluded=true
+mCurrentFocus=Window{c663b03 u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmActivity}
+mFocusedApp=ActivityRecord{c7c9f9b u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmActivity t9}
+isKeyguardShowing=true

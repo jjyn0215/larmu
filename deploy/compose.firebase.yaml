@@ -1,0 +1,15 @@
+# Overlay: real Firebase Auth (ID token verify, account deletion) and FCM once the console-issued service-account key exists
+# OUTSIDE the repository, e.g. ~/.config/letsalarm/firebase-admin-letsalarm-dev.json (mode 600). Containers get it as
+# base64 from a separate env file (mode 600) because the non-root image user cannot read a 600 bind mount:
+#   umask 077; printf 'FIREBASE_CREDENTIALS_B64=%s\n' "$(base64 -w0 ~/.config/letsalarm/firebase-admin-letsalarm-dev.json)" \
+#     > ~/.config/letsalarm/firebase.env
+#   docker compose --env-file <app env> --env-file ~/.config/letsalarm/firebase.env \
+#     -f deploy/compose.yaml -f deploy/compose.firebase.yaml up -d
+# Local `./gradlew :server:run` can use FIREBASE_CREDENTIALS_FILE=<path> directly instead.
+services:
+  server:
+    environment:
+      AUTH_VERIFIER: firebase
+      PUSH_SENDER: fcm
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-letsalarm-dev}
+      FIREBASE_CREDENTIALS_B64: ${FIREBASE_CREDENTIALS_B64:?FIREBASE_CREDENTIALS_B64 required}

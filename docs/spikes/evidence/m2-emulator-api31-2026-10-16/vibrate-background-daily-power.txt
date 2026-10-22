@@ -1,0 +1,5 @@
+  mWakefulness=Awake
+Wake Locks: size=3
+  PARTIAL_WAKE_LOCK              '*telephony-radio*' ACQ=-53s754ms (uid=1001 pid=1086 ws=WorkSource{1001 com.android.phone})
+  PARTIAL_WAKE_LOCK              'letsalarm:ringing' ACQ=-3s105ms (uid=10145 pid=6544)
+  PARTIAL_WAKE_LOCK              '*vibrator*' ACQ=-3s98ms (uid=1000 pid=536 ws=WorkSource{10145})

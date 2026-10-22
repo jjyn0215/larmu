@@ -1,0 +1,42 @@
+-- Device-local engine state (M2, schema v3). Never synced to the server.
+
+-- How this device rings an alarm and its local receive switch (PRD 3.1 기기별 소리/진동, 7.1 DeviceAlarmBinding copy).
+CREATE TABLE device_alarm_setting (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  ringing_mode TEXT NOT NULL CHECK (ringing_mode IN ('SOUND', 'VIBRATE_ONLY')),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, alarm_id)
+);
+
+-- Last OS registration per occurrence: exact alarm clock or the inexact fallback (PRD 6.3.3, NFR-002 KPI split).
+CREATE TABLE os_reservation (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  api TEXT NOT NULL CHECK (api IN ('ALARM_CLOCK', 'ALLOW_WHILE_IDLE')),
+  trigger_at_ms INTEGER NOT NULL,
+  registered_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id)
+);
+
+upsertDeviceSetting:
+INSERT OR REPLACE INTO device_alarm_setting VALUES ?;
+
+selectDeviceSetting:
+SELECT * FROM device_alarm_setting WHERE owner_ns = ? AND alarm_id = ?;
+
+upsertReservation:
+INSERT OR REPLACE INTO os_reservation VALUES ?;
+
+deleteReservation:
+DELETE FROM os_reservation WHERE owner_ns = ? AND occurrence_id = ?;
+
+selectReservation:
+SELECT * FROM os_reservation WHERE owner_ns = ? AND occurrence_id = ?;
+
+selectReservations:
+SELECT * FROM os_reservation WHERE owner_ns = ? ORDER BY trigger_at_ms, occurrence_id;
+
+purgeDeviceSettings: DELETE FROM device_alarm_setting WHERE owner_ns = ?;
+purgeReservations: DELETE FROM os_reservation WHERE owner_ns = ?;

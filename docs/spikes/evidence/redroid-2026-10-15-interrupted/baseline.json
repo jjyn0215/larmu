@@ -1,0 +1,12 @@
+{
+  "timezone": "Asia/Seoul",
+  "deep": "ACTIVE",
+  "light": "ACTIVE",
+  "force": "false",
+  "screen": "true",
+  "autoTimezone": "true",
+  "packages": "",
+  "power": "  mWakefulness=Awake",
+  "deepEnabled": "0",
+  "lightEnabled": "0"
+}

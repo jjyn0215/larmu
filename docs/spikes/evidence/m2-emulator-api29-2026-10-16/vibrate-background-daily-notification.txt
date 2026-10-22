@@ -1,0 +1,31 @@
+    NotificationRecord(0x0a188de7: pkg=dev.letsalarm.android.debug user=UserHandle{0} id=1001 tag=null importance=4 key=0|dev.letsalarm.android.debug|1001|null|10146appImportanceLocked=false: Notification(channel=alarm_ringing_v1 pri=2 contentView=null vibrate=null sound=null defaults=0x0 flags=0xe2 color=0x00000000 category=alarm actions=2 vis=PRIVATE publicVersion=Notification(channel=alarm_ringing_v1 pri=0 contentView=null vibrate=null sound=null defaults=0x0 flags=0x0 color=0x00000000 category=alarm vis=PRIVATE)))
+      uid=10146 userId=0
+      opPkg=dev.letsalarm.android.debug
+      icon=Icon(typ=RESOURCE pkg=dev.letsalarm.android.debug id=0x0108002e) / android:drawable/ic_lock_idle_alarm
+      flags=0xe2
+      pri=2
+      key=0|dev.letsalarm.android.debug|1001|null|10146
+      seen=true
+      groupKey=0|dev.letsalarm.android.debug|1001|null|10146
+      fullscreenIntent=PendingIntent{f5afd94: PendingIntentRecord{501bd9d dev.letsalarm.android.debug startActivity (whitelist: df1fdc9:+30s0ms)}}
+      contentIntent=PendingIntent{779403d: PendingIntentRecord{501bd9d dev.letsalarm.android.debug startActivity (whitelist: df1fdc9:+30s0ms)}}
+      deleteIntent=null
+      number=0
+      groupAlertBehavior=0
+      tickerText=null
+      contentView=null
+      bigContentView=null
+      headsUpContentView=null
+      color=0x00000000      timeout=unknown
+      actions={
+          [0] "Dismiss" -> PendingIntent{c612032: PendingIntentRecord{bab9474 dev.letsalarm.android.debug broadcastIntent (whitelist: df1fdc9:+30s0ms)}}
+          [1] "Snooze 5 min" -> PendingIntent{5d62183: PendingIntentRecord{df1c212 dev.letsalarm.android.debug broadcastIntent (whitelist: df1fdc9:+30s0ms)}}
+        }
+      extras={
+          android.title=String (probe)
+          android.reduced.images=Boolean (true)
+          android.text=String (Ringing · 5:55 PM)
+          android.appInfo=ApplicationInfo (ApplicationInfo{9d4e2b0 dev.letsalarm.android.debug})
+      }
+      stats=SingleNotificationStats{posttimeElapsedMs=213534, posttimeToFirstClickMs=-1, posttimeToDismissMs=-1, airtimeCount=1, airtimeMs=0, currentAirtimeStartElapsedMs=214253, airtimeExpandedMs=0, posttimeToFirstVisibleExpansionMs=774, currentAirtimeExpandedStartElapsedMs=214308, requestedImportance=4, naturalImportance=4, isNoisy=false}
+--

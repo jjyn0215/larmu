@@ -1,0 +1,74 @@
+package app.larmu.engine
+
+import android.content.Context
+import app.cash.sqldelight.driver.android.AndroidSqliteDriver
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.RingingContract
+import app.larmu.storage.AlarmDatabase
+import app.larmu.storage.LocalLedger
+import kotlinx.datetime.Clock
+import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/** Process-wide engine: one thread owns the ledger, the DE file and every OS side effect, so nothing interleaves. */
+class EngineHost private constructor(private val context: Context) {
+    val env = AndroidEnv(context)
+    private val log: EngineLog = AndroidEngineLog
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "larmu-engine") }
+    private var opened: LocalLedger? = null
+    private val ringing = AndroidRingingPort(context, log)
+
+    /** CE ledger, opened lazily and only after the user unlocked (credential-encrypted storage). */
+    private fun ledger(): LocalLedger? {
+        if (!env.isUserUnlocked()) return null
+        return opened ?: LocalLedger(AlarmDatabase(AndroidSqliteDriver(AlarmDatabase.Schema, context, DB_NAME))).also { opened = it }
+    }
+
+    val core = EngineCore(::ledger, AtomicFileDirectBootStore(context, log), AndroidAlarmPort(context, env), ringing, env, Clock.System,
+        { UUID.randomUUID().toString() }, log)
+
+    fun submit(onError: ((Throwable) -> Unit)? = null, done: (() -> Unit)? = null, block: (EngineCore) -> Unit) {
+        executor.execute {
+            try {
+                block(core)
+            } catch (error: Throwable) {
+                log.event("ENGINE_ERROR", "error" to error.javaClass.simpleName, "detail" to error.message)
+                onError?.invoke(error)
+            } finally {
+                done?.invoke()
+            }
+        }
+    }
+
+    fun <T> call(block: (EngineCore) -> T): T = executor.submit(Callable { block(core) }).get()
+
+    /**
+     * Last resort when the engine itself failed during an alarm trigger: an armed alarm must not go silent because of a
+     * storage error (PRD 9.1 장애). Rings once with defaults; the next reconcile records the real outcome.
+     */
+    fun failOpen(occurrenceId: String, error: Throwable) {
+        val now = Clock.System.now()
+        log.event("RING_FAIL_OPEN", "occurrenceId" to occurrenceId, "error" to error.javaClass.simpleName)
+        if (RingingRegistry.get(occurrenceId) != null) return
+        ringing.start(RingRequest(occurrenceId, "unknown", UUID.randomUUID().toString(), now, now, now + RingingContract.MAX_RINGING,
+            RingingMode.SOUND, Participation.DEFAULT_SNOOZE_MINUTES, false, false, false, null, false))
+    }
+
+    companion object {
+        const val DB_NAME = "ledger.db"
+        @Volatile private var instance: EngineHost? = null
+
+        fun get(context: Context): EngineHost = instance ?: synchronized(this) {
+            instance ?: EngineHost(context.applicationContext).also { instance = it }
+        }
+
+        /** Tests only: Robolectric creates a new Application per test, so the process-wide host must be dropped. */
+        @androidx.annotation.VisibleForTesting
+        fun resetForTest() = synchronized(this) {
+            instance?.executor?.shutdownNow()
+            instance = null
+        }
+    }
+}

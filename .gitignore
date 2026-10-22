@@ -1,0 +1,31 @@
+**/build/
+.gradle/
+.kotlin/
+.idea/
+local.properties
+.env
+.env.*
+!.env.example
+**/node_modules/
+web/dist/
+*.jks
+*.keystore
+*.log
+*.tsbuildinfo
+**/google-services.json
+**/GoogleService-Info.plist
+**/*service-account*.json
+**/firebase-admin*.json
+**/firebase.env
+# Signing keys/certs and local backups (2026-10-22, before the first local commit)
+*.p12
+*.pk8
+*.pem
+*.key
+keystore.properties
+*.bak
+*.bak-*
+# Build/debug artifacts outside build/
+*.apk
+*.aab
+*.hprof

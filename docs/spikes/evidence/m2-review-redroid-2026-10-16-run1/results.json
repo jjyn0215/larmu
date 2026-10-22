@@ -1,0 +1,245 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "redroid/redroid_x86_64/redroid_x86_64:15/AP3A.240905.015.A2/eng.frank.00000000.000000:userdebug/test-keys",
+        "ro.crypto.type": "",
+        "persist.sys.timezone": "Asia/Seoul"
+      },
+      "tzdata": "008.001|2024a|001",
+      "caps": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": "reconciled"
+    },
+    "note": ""
+  },
+  {
+    "case": "instrumented",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "dev.letsalarm.shared.test all passed",
+        "ok": true
+      },
+      {
+        "check": "dev.letsalarm.android.debug.test all passed",
+        "ok": false
+      }
+    ],
+    "metrics": {
+      "tests": {
+        "dev.letsalarm.shared.test": 20,
+        "dev.letsalarm.android.debug.test": "FAIL: Tests run: 2,  Failures: 1"
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "fgs-start-without-exact-permission",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "startForegroundService accepted (app in foreground)",
+        "ok": true
+      },
+      {
+        "check": "startForeground attempted and outcome recorded",
+        "ok": true
+      },
+      {
+        "check": "no ForegroundServiceDidNotStartInTimeException",
+        "ok": true
+      },
+      {
+        "check": "process alive",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "outcome": {
+        "event": "FGS_START_REJECTED",
+        "type": 1024,
+        "policyType": null,
+        "error": "SecurityException"
+      },
+      "sdk": 35
+    },
+    "note": ""
+  },
+  {
+    "case": "vibrate-background-daily",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "two occurrences armed as ALARM_CLOCK",
+        "ok": true
+      },
+      {
+        "check": "trigger decision LATE_RING (due)",
+        "ok": true
+      },
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x400",
+        "ok": true
+      },
+      {
+        "check": "replenished next two after trigger",
+        "ok": true
+      },
+      {
+        "check": "dismiss applied",
+        "ok": true
+      },
+      {
+        "check": "ring stopped DISMISS",
+        "ok": true
+      },
+      {
+        "check": "cleanup released vibration+wake lock",
+        "ok": true
+      },
+      {
+        "check": "outbox holds the dismiss",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 4,
+      "ringLateMs": 4,
+      "fgsType": 1024,
+      "hasVibrator": null,
+      "armedBefore": 2,
+      "armedAfter": 2
+    },
+    "note": ""
+  },
+  {
+    "case": "snooze-rering",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "first ring",
+        "ok": true
+      },
+      {
+        "check": "snooze from the ringing UI",
+        "ok": true
+      },
+      {
+        "check": "outputs released on snooze",
+        "ok": true
+      },
+      {
+        "check": "SNOOZE_ARMED as ALARM_CLOCK at snoozeUntil",
+        "ok": false
+      },
+      {
+        "check": "re-rang at snoozeUntil with a new cycle",
+        "ok": true
+      },
+      {
+        "check": "second trigger decision LATE_RING (snooze due)",
+        "ok": false
+      },
+      {
+        "check": "cleanup after second dismiss",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "snoozeUntilMs": 1792089482716,
+      "reRingLateMs": 302712,
+      "tapped": "Snooze 5 min · my devices only"
+    },
+    "note": ""
+  },
+  {
+    "case": "receive-off-on-while-snoozed",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "rang and snoozed",
+        "ok": true
+      },
+      {
+        "check": "switch OFF closed the started occurrence",
+        "ok": true
+      },
+      {
+        "check": "no OS alarm while OFF",
+        "ok": true
+      },
+      {
+        "check": "ON re-arms the next two only",
+        "ok": true
+      },
+      {
+        "check": "no re-ring of the snoozed occurrence after OFF→ON",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "snoozeUntilMs": 1792089840860,
+      "alarmsAfterOn": 2
+    },
+    "note": ""
+  },
+  {
+    "case": "timezone-change-same-utc",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "TIMEZONE_CHANGED reconcile",
+        "ok": true
+      },
+      {
+        "check": "device zone changed",
+        "ok": true
+      },
+      {
+        "check": "same occurrence IDs and UTC triggers",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "triggers": {
+        "b92bb49c-0f84-5b1c-af4b-cab7120a27ce": 1792090500000,
+        "8bb5e71d-8498-57f3-950b-a01716e9a3cd": 1792176900000
+      }
+    },
+    "note": ""
+  }
+]

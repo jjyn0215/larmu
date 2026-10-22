@@ -1,0 +1,13 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{94e085d u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService}
+    intent={cmp=dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService}
+    packageName=dev.letsalarm.android.debug
+    processName=dev.letsalarm.android.debug
+    baseDir=/data/app/dev.letsalarm.android.debug-ybMK0VsyxO-LdR8h_mLW6w==/base.apk
+    dataDir=/data/user/0/dev.letsalarm.android.debug
+    app=ProcessRecord{82e3e66 3445:dev.letsalarm.android.debug/u0a146}
+    isForeground=true foregroundId=77 foregroundNoti=Notification(channel=spike-ringing pri=2 contentView=null vibrate=null sound=null defaults=0x0 flags=0xe2 color=0x00000000 category=alarm vis=PRIVATE)
+    createTime=-3s389ms startingBgTimeout=--
+    lastActivity=-3s389ms restartTime=-3s389ms createdFromFg=true
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1

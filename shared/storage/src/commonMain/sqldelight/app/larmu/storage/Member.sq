@@ -1,0 +1,112 @@
+-- Per (occurrence, user) reducer state split as in the domain (PRD 6.4 effect와 상태 분리).
+CREATE TABLE member_state (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  planned_at_ms INTEGER NOT NULL,
+  membership_epoch INTEGER,
+  kind TEXT NOT NULL CHECK (kind IN ('NONE', 'SNOOZED', 'DISMISSED')),
+  snooze_until_ms INTEGER,
+  own_snooze_count INTEGER NOT NULL,
+  remote_snooze_count INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  action_at_ms INTEGER,
+  last_action_id TEXT,
+  confirmed_seq INTEGER NOT NULL,
+  confirmed_learned_at_ms INTEGER,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id, user_id)
+);
+
+-- The user's own actions: written atomically with the outbox row, executed before upload.
+CREATE TABLE action_journal (
+  owner_ns TEXT NOT NULL,
+  action_id TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('DISMISS', 'SNOOZE')),
+  scope TEXT NOT NULL CHECK (scope IN ('SELF_DEVICES', 'CONSENTED_GROUP')),
+  at_ms INTEGER NOT NULL,
+  snooze_until_ms INTEGER,
+  base_revision INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'ACCEPTED', 'REJECTED')),
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, action_id)
+);
+CREATE INDEX action_journal_by_occurrence ON action_journal(owner_ns, occurrence_id, user_id, seq);
+
+-- EffectApplication: this device's verdict per remote effect (applied, rejected or revoked).
+CREATE TABLE effect_application (
+  owner_ns TEXT NOT NULL,
+  effect_id TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  type TEXT CHECK (type IN ('DISMISS', 'SNOOZE')),
+  applied INTEGER NOT NULL CHECK (applied IN (0, 1)),
+  rejection TEXT,
+  revoked INTEGER NOT NULL CHECK (revoked IN (0, 1)),
+  snooze_until_ms INTEGER,
+  snooze_count INTEGER,
+  remote_snooze_count INTEGER,
+  seq INTEGER NOT NULL,
+  learned_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, effect_id)
+);
+CREATE INDEX effect_by_occurrence ON effect_application(owner_ns, occurrence_id, user_id, seq);
+
+-- Device execution marks (ring cycles / misses), local only.
+CREATE TABLE execution_mark (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('RING', 'MISS')),
+  cycle_id TEXT,
+  at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id, user_id, seq)
+);
+
+-- Bounded eventId memory per scope (occurrence or aggregate) for idempotent replays.
+CREATE TABLE seen_event (
+  owner_ns TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, scope_id, event_id)
+);
+
+upsertMember:
+INSERT OR REPLACE INTO member_state VALUES ?;
+
+selectMember:
+SELECT * FROM member_state WHERE owner_ns = ? AND occurrence_id = ? AND user_id = ?;
+
+upsertJournal:
+INSERT OR REPLACE INTO action_journal VALUES ?;
+
+selectJournal:
+SELECT * FROM action_journal WHERE owner_ns = ? AND occurrence_id = ? AND user_id = ? ORDER BY seq;
+
+selectPendingJournal:
+SELECT * FROM action_journal WHERE owner_ns = ? AND status = 'PENDING' ORDER BY at_ms, seq;
+
+upsertEffect:
+INSERT OR REPLACE INTO effect_application VALUES ?;
+
+selectEffects:
+SELECT * FROM effect_application WHERE owner_ns = ? AND occurrence_id = ? AND user_id = ? ORDER BY seq;
+
+insertMark:
+INSERT OR IGNORE INTO execution_mark VALUES ?;
+
+selectMarks:
+SELECT * FROM execution_mark WHERE owner_ns = ? AND occurrence_id = ? AND user_id = ? ORDER BY seq;
+
+insertSeen:
+INSERT OR IGNORE INTO seen_event VALUES ?;
+
+selectSeen:
+SELECT event_id FROM seen_event WHERE owner_ns = ? AND scope_id = ? ORDER BY ordinal;
+
+deleteSeen:
+DELETE FROM seen_event WHERE owner_ns = ? AND scope_id = ?;

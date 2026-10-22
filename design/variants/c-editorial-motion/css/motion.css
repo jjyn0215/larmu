@@ -1,0 +1,148 @@
+/* 시안 C 모션 — View Transitions 규칙, 반복·마스크 보조 스타일, 모션 줄이기.
+   스프링 이징(--spr-*)은 js/motion.js가 CSS linear()로 채운다(미지원이면 cubic-bezier 대체). */
+
+:root {
+  --spr-page: cubic-bezier(.2, .8, .2, 1); --spr-page-dur: 460ms;
+  --spr-morph: cubic-bezier(.2, .8, .2, 1); --spr-morph-dur: 560ms;
+  --spr-sheet: cubic-bezier(.2, .8, .2, 1); --spr-sheet-dur: 520ms;
+  --mo-in: cubic-bezier(.4, 0, 1, 1);
+  --mo-out: cubic-bezier(.2, .7, .1, 1);
+  --vt-r: 48px;
+  --vt-c: #1C1A18;
+}
+
+/* ---------- 누름 피드백(요소가 유지되는 동안이라 CSS 전환으로 충분) ---------- */
+.chip .chip-p, .gcard, .rbtn, .btn, .fab, .circle-btn, .day { transition: transform 120ms var(--mo-out); }
+.chip:active:not(:disabled) .chip-p, .day:active { transform: scale(.94); }
+.gcard:active { transform: scale(.985); }
+.rbtn:active:not(:disabled), .btn:active:not(:disabled), .fab:active, .circle-btn:active { transform: scale(.97); }
+
+/* ---------- 세그먼트 선택 알약(이동 중에만 존재) ---------- */
+.seg { position: relative; }
+.seg-b { position: relative; z-index: 1; }
+.seg-ind { position: absolute; z-index: 0; background: var(--ink); transform-origin: 0 50%; pointer-events: none; }
+.seg-moving .seg-b[aria-checked='true'] { background: transparent; }
+
+/* ---------- 에디토리얼 등장: 아래 가장자리 마스크 ---------- */
+.mo-mask { clip-path: inset(-0.4em -0.4em -0.08em -0.4em); }
+.mo-chars { display: inline-block; white-space: nowrap; }
+.mo-ch { display: inline-block; }
+.mo-line { display: block; }
+.done-title .it, .done-rest { display: inline-block; }
+.done-rest { width: 100%; }
+
+/* ---------- 토스트: 재렌더에도 이어지는 등장·퇴장(--age 음수 지연) ---------- */
+.toast { animation: toast-life 3600ms linear var(--age, 0ms) both; }
+@keyframes toast-life {
+  0% { opacity: 0; transform: translateY(14px) scale(.98); animation-timing-function: cubic-bezier(.2, .7, .1, 1); }
+  9% { opacity: 1; transform: none; }
+  93% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(.4, 0, 1, 1); }
+  100% { opacity: 0; transform: translateY(6px); }
+}
+@keyframes toast-life-r { 0% { opacity: 0; } 4% { opacity: 1; } 96% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---------- 울림: 해제 버튼 둘레 숨결(보일 때만 .mo-live) ---------- */
+.ring:not(.done) .rbtn-dismiss { position: relative; }
+.ring:not(.done) .rbtn-dismiss::before {
+  content: ''; position: absolute; inset: -7px; border-radius: 47px; pointer-events: none;
+  box-shadow: 0 0 0 2px rgba(255, 246, 236, .75); opacity: 0;
+}
+.ring.mo-live:not(.done) .rbtn-dismiss::before { animation: ring-breath 3.2s cubic-bezier(.3, .1, .3, 1) var(--ring-age, 0ms) infinite; }
+@keyframes ring-breath {
+  0% { opacity: 0; transform: scale(.985); }
+  28% { opacity: .8; }
+  100% { opacity: 0; transform: scale(1.04, 1.14); }
+}
+html[data-page-hidden] .rbtn-dismiss::before { animation-play-state: paused !important; }
+
+/* ---------- View Transitions ----------
+   문서 전체는 캡처하지 않는다(뷰어 사이드바는 그대로). 기기 화면(.screen)만 'screen'으로, 탭 바는 따로. */
+:root { view-transition-name: none; }
+.screen { view-transition-name: screen; }
+.tab-wrap { view-transition-name: tabbar; }
+.device { background: var(--bg); }
+::view-transition-group(screen) { overflow: clip; border-radius: var(--vt-r); }
+::view-transition-group(*) { animation-duration: var(--spr-page-dur); animation-timing-function: var(--spr-page); }
+::view-transition-group(tabbar) { animation-duration: 0s; }
+::view-transition-old(tabbar) { animation: vt-fade-out 120ms linear both; }
+::view-transition-new(tabbar) { animation: vt-fade-in 200ms linear both; }
+
+/* 푸시/뒤로: 잡지 넘김 — 새 쪽은 오른쪽에서 조금, 이전 쪽은 왼쪽으로 조금 물러나며 흐려짐 */
+html[data-vt="push"]::view-transition-old(screen) { animation: vt-out-left 260ms var(--mo-in) both; mix-blend-mode: normal; }
+html[data-vt="push"]::view-transition-new(screen) { animation: vt-in-right var(--spr-page-dur) var(--spr-page) both; mix-blend-mode: normal; }
+html[data-vt="pop"]::view-transition-old(screen) { animation: vt-out-right 240ms var(--mo-in) both; mix-blend-mode: normal; }
+html[data-vt="pop"]::view-transition-new(screen) { animation: vt-in-left var(--spr-page-dur) var(--spr-page) both; mix-blend-mode: normal; }
+/* 탭: 같은 판의 다른 면 — 짧은 크로스페이드(헤드라인 등장은 JS) */
+html[data-vt="tab"]::view-transition-old(screen) { animation: vt-fade-out 140ms linear both; }
+html[data-vt="tab"]::view-transition-new(screen) { animation: vt-fade-in 220ms linear 60ms both; }
+/* 편집 열기/닫기: 아래에서 올라오는 원고지 */
+html[data-vt="up"]::view-transition-old(screen) { animation: vt-recede var(--spr-sheet-dur) var(--spr-sheet) both; mix-blend-mode: normal; }
+html[data-vt="up"]::view-transition-new(screen) { animation: vt-in-up var(--spr-sheet-dur) var(--spr-sheet) both; mix-blend-mode: normal; }
+html[data-vt="down"]::view-transition-old(screen) { animation: vt-out-down 300ms var(--mo-in) both; z-index: 1; mix-blend-mode: normal; }
+html[data-vt="down"]::view-transition-new(screen) { animation: vt-return var(--spr-sheet-dur) var(--spr-sheet) both; mix-blend-mode: normal; }
+
+/* 그룹 카드 → 그룹 상세: 카드(질감 사진)가 머리의 그룹 색 면으로 펼쳐지고, 이름은 제목 자리로 */
+html[data-vt^="share"]::view-transition-group(g-band),
+html[data-vt^="share"]::view-transition-group(g-title) { animation-duration: var(--spr-morph-dur); animation-timing-function: var(--spr-morph); }
+html[data-vt^="share"]::view-transition-image-pair(g-band) { overflow: hidden; background: var(--vt-c); }
+html[data-vt="share"]::view-transition-image-pair(g-band) { animation: vt-r32-open var(--spr-morph-dur) var(--spr-morph) both; }
+html[data-vt="share-back"]::view-transition-image-pair(g-band) { animation: vt-r32-close var(--spr-morph-dur) var(--spr-morph) both; }
+html[data-vt^="share"]::view-transition-old(g-band), html[data-vt^="share"]::view-transition-new(g-band) { height: 100%; object-fit: cover; object-position: 50% 0; mix-blend-mode: normal; }
+html[data-vt="share"]::view-transition-old(g-band) { animation: vt-fade-out 440ms linear 60ms both; }
+html[data-vt="share"]::view-transition-new(g-band) { animation: vt-fade-in 300ms linear 120ms both; }
+html[data-vt="share-back"]::view-transition-old(g-band) { animation: vt-fade-out 220ms linear both; }
+html[data-vt="share-back"]::view-transition-new(g-band) { animation: vt-fade-in 320ms linear 80ms both; }
+/* 글자 대비: 이동 중인 제목에 어두운 그림자를 깔아 사진·단색 어느 위에서도 흰 글자가 떠 보이게 */
+html[data-vt^="share"]::view-transition-group(g-title) { filter: drop-shadow(0 1px 6px rgba(10, 8, 7, .45)); }
+/* 크기가 다른 두 제목이 겹쳐 보이는 시간을 줄인다: 이전 제목은 빨리 빠지고 새 제목이 이어받음 */
+html[data-vt^="share"]::view-transition-old(g-title) { animation: vt-fade-out 200ms linear both; mix-blend-mode: normal; }
+html[data-vt^="share"]::view-transition-new(g-title) { animation: vt-fade-in 240ms linear 90ms both; mix-blend-mode: normal; }
+html[data-vt="share"]::view-transition-old(g-ctop), html[data-vt="share"]::view-transition-old(g-cbot) { animation: vt-fade-out 140ms linear both; }
+html[data-vt="share-back"]::view-transition-new(g-ctop), html[data-vt="share-back"]::view-transition-new(g-cbot) { animation: vt-fade-in 260ms linear 320ms both; }
+html[data-vt^="share"]::view-transition-old(screen) { animation: vt-fade-out 180ms linear both; }
+html[data-vt^="share"]::view-transition-new(screen) { animation: vt-fade-in 260ms linear 150ms both; }
+
+/* 받은 초대 썸네일 → 초대장 표지 */
+html[data-vt^="invite"]::view-transition-group(inv-art) { animation-duration: var(--spr-morph-dur); animation-timing-function: var(--spr-morph); }
+html[data-vt^="invite"]::view-transition-image-pair(inv-art) { overflow: hidden; background: var(--vt-c); }
+html[data-vt="invite"]::view-transition-image-pair(inv-art) { animation: vt-r20-open var(--spr-morph-dur) var(--spr-morph) both; }
+html[data-vt="invite-back"]::view-transition-image-pair(inv-art) { animation: vt-r20-close var(--spr-morph-dur) var(--spr-morph) both; }
+html[data-vt^="invite"]::view-transition-old(inv-art), html[data-vt^="invite"]::view-transition-new(inv-art) { height: 100%; object-fit: cover; object-position: 50% 100%; mix-blend-mode: normal; }
+html[data-vt="invite"]::view-transition-old(inv-art) { animation: vt-fade-out 360ms linear 40ms both; }
+html[data-vt="invite"]::view-transition-new(inv-art) { animation: vt-fade-in 320ms linear 100ms both; }
+html[data-vt="invite-back"]::view-transition-old(inv-art) { animation: vt-fade-out 220ms linear both; }
+html[data-vt="invite-back"]::view-transition-new(inv-art) { animation: vt-fade-in 300ms linear 80ms both; }
+html[data-vt^="invite"]::view-transition-old(screen) { animation: vt-fade-out 180ms linear both; }
+html[data-vt^="invite"]::view-transition-new(screen) { animation: vt-fade-in 260ms linear 150ms both; }
+
+@keyframes vt-fade-out { to { opacity: 0; } }
+@keyframes vt-fade-in { from { opacity: 0; } }
+@keyframes vt-out-left { to { transform: translateX(-8%); opacity: 0; } }
+@keyframes vt-in-right { from { transform: translateX(12%); opacity: 0; } }
+@keyframes vt-out-right { to { transform: translateX(12%); opacity: 0; } }
+@keyframes vt-in-left { from { transform: translateX(-8%); opacity: 0; } }
+@keyframes vt-in-up { from { transform: translateY(100%); } }
+@keyframes vt-recede { to { transform: scale(.96); opacity: .5; } }
+@keyframes vt-out-down { to { transform: translateY(100%); } }
+@keyframes vt-return { from { transform: scale(.96); opacity: .5; } }
+@keyframes vt-r32-open { from { border-radius: 32px; } to { border-radius: 0; } }
+@keyframes vt-r32-close { from { border-radius: 0; } to { border-radius: 32px; } }
+@keyframes vt-r20-open { from { border-radius: 20px; } to { border-radius: 0; } }
+@keyframes vt-r20-close { from { border-radius: 0; } to { border-radius: 20px; } }
+
+/* 시안 뷰어 */
+.v-motion { display: flex; flex-direction: column; gap: 4px; }
+.v-motion .v-btn { margin-top: 4px; }
+.v-hint { margin: 0 0 4px 26px; font: 500 12px/1.45 var(--sans); color: var(--ink-3); }
+
+/* ---------- 모션 줄이기: OS 설정 또는 뷰어 토글(html.mo-reduce) ----------
+   JS(motion.js)는 View Transition을 건너뛰고 WAAPI를 140ms 페이드로 바꾼다. CSS는 이동 전환을 끄고 반복을 멈춘다. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  .toast { animation-name: toast-life-r !important; }
+  .rbtn-dismiss::before { animation: none !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*), ::view-transition-image-pair(*) { animation: none !important; }
+}
+html.mo-reduce *, html.mo-reduce *::before, html.mo-reduce *::after { transition-duration: 1ms !important; scroll-behavior: auto !important; }
+html.mo-reduce .toast { animation-name: toast-life-r !important; }
+html.mo-reduce .rbtn-dismiss::before { animation: none !important; }

@@ -1,0 +1,12 @@
+    RTC_WAKEUP #3: Alarm{bc0345b type 0 origWhen 1792050526319 whenElapsed 145849812 dev.letsalarm.android.debug}
+      tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver
+        showIntent=PendingIntent{ccb0036: PendingIntentRecord{191e38 dev.letsalarm.android.debug startActivity}}
+      operation=PendingIntent{c43bb37: PendingIntentRecord{f6ba8a4 dev.letsalarm.android.debug broadcastIntent}}
+  Next wake from idle: Alarm{bc0345b type 0 origWhen 1792050526319 whenElapsed 145849812 dev.letsalarm.android.debug}
+    tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver
+      showIntent=PendingIntent{ccb0036: PendingIntentRecord{191e38 dev.letsalarm.android.debug startActivity}}
+    operation=PendingIntent{c43bb37: PendingIntentRecord{f6ba8a4 dev.letsalarm.android.debug broadcastIntent}}
+          type=RTC_WAKEUP tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver 
+          type=RTC_WAKEUP tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver 
+      *walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver
+      *walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver

@@ -1,0 +1,133 @@
+{"event": "STATUS", "wallMs": 1792050179707, "elapsedMs": 145503201, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": false, "zone": "Asia/Seoul", "pending": false}
+{"event": "CANCEL", "wallMs": 1792050277249, "elapsedMs": 145600742}
+{"event": "SCHEDULED", "wallMs": 1792050277289, "elapsedMs": 145600783, "case": "normal-1", "reason": "SCHEDULE", "plannedMs": 1792050280249, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050277291, "elapsedMs": 145600784, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792050277342, "elapsedMs": 145600836, "action": "android.intent.action.MY_PACKAGE_REPLACED"}
+{"event": "SCHEDULED", "wallMs": 1792050277347, "elapsedMs": 145600840, "case": "normal-1", "reason": "android.intent.action.MY_PACKAGE_REPLACED", "plannedMs": 1792050280249, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050277348, "elapsedMs": 145600842, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050282356, "elapsedMs": 145605849, "case": "normal-1", "plannedMs": 1792050280249, "delayMs": 2105, "monotonicDelayMs": 2097, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050282371, "elapsedMs": 145605864, "case": "normal-1", "mode": "vibrate", "type": 1024, "durationMs": 3000, "hasVibrator": false, "fsi": true}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792050282371, "elapsedMs": 145605864, "case": "normal-1"}
+{"event": "ALARM_UI", "wallMs": 1792050282385, "elapsedMs": 145605878, "source": "foreground", "case": "normal-1"}
+{"event": "TIMEOUT", "wallMs": 1792050285379, "elapsedMs": 145608872, "case": "normal-1"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050285382, "elapsedMs": 145608876, "case": "normal-1", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050285685, "elapsedMs": 145609178}
+{"event": "SCHEDULED", "wallMs": 1792050285694, "elapsedMs": 145609187, "case": "normal-2", "reason": "SCHEDULE", "plannedMs": 1792050288685, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050285695, "elapsedMs": 145609188, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050290703, "elapsedMs": 145614196, "case": "normal-2", "plannedMs": 1792050288685, "delayMs": 2018, "monotonicDelayMs": 2017, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050290711, "elapsedMs": 145614204, "case": "normal-2", "mode": "vibrate", "type": 1024, "durationMs": 3000, "hasVibrator": false, "fsi": true}
+{"event": "TIMEOUT", "wallMs": 1792050293715, "elapsedMs": 145617208, "case": "normal-2"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050293717, "elapsedMs": 145617210, "case": "normal-2", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050293864, "elapsedMs": 145617357}
+{"event": "SCHEDULED", "wallMs": 1792050293872, "elapsedMs": 145617365, "case": "normal-3", "reason": "SCHEDULE", "plannedMs": 1792050296864, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050293874, "elapsedMs": 145617367, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050298880, "elapsedMs": 145622374, "case": "normal-3", "plannedMs": 1792050296864, "delayMs": 2016, "monotonicDelayMs": 2016, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050298887, "elapsedMs": 145622381, "case": "normal-3", "mode": "vibrate", "type": 1024, "durationMs": 3000, "hasVibrator": false, "fsi": true}
+{"event": "TIMEOUT", "wallMs": 1792050301890, "elapsedMs": 145625384, "case": "normal-3"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050301893, "elapsedMs": 145625387, "case": "normal-3", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050302091, "elapsedMs": 145625584}
+{"event": "SCHEDULED", "wallMs": 1792050302098, "elapsedMs": 145625591, "case": "doze-attempt", "reason": "SCHEDULE", "plannedMs": 1792050317091, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050302098, "elapsedMs": 145625592, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "CANCEL", "wallMs": 1792050302233, "elapsedMs": 145625726}
+{"event": "STATUS", "wallMs": 1792050302233, "elapsedMs": 145625727, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": false}
+{"event": "STATUS", "wallMs": 1792050329824, "elapsedMs": 145653317, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": false}
+{"event": "AUDIO_FOCUS", "wallMs": 1792050329831, "elapsedMs": 145653324, "result": 1}
+{"event": "MEDIA_STARTED", "wallMs": 1792050329850, "elapsedMs": 145653343, "playing": true}
+{"event": "FGS_STARTED", "wallMs": 1792050329852, "elapsedMs": 145653345, "case": "fgs-sound", "mode": "sound", "type": 1026, "durationMs": 3000, "hasVibrator": false, "fsi": true}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792050329852, "elapsedMs": 145653346, "case": "fgs-sound"}
+{"event": "ALARM_UI", "wallMs": 1792050329866, "elapsedMs": 145653360, "source": "foreground", "case": "fgs-sound"}
+{"event": "TIMEOUT", "wallMs": 1792050332857, "elapsedMs": 145656351, "case": "fgs-sound"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050332865, "elapsedMs": 145656358, "case": "fgs-sound", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "STATUS", "wallMs": 1792050333002, "elapsedMs": 145656496, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": false}
+{"event": "AUDIO_FOCUS", "wallMs": 1792050333007, "elapsedMs": 145656501, "result": 1}
+{"event": "MEDIA_STARTED", "wallMs": 1792050333018, "elapsedMs": 145656511, "playing": true}
+{"event": "FGS_STARTED", "wallMs": 1792050333021, "elapsedMs": 145656514, "case": "fgs-mediaOnly", "mode": "mediaOnly", "type": 2, "durationMs": 3000, "hasVibrator": false, "fsi": true}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792050333021, "elapsedMs": 145656514, "case": "fgs-mediaOnly"}
+{"event": "ALARM_UI", "wallMs": 1792050333036, "elapsedMs": 145656530, "source": "foreground", "case": "fgs-mediaOnly"}
+{"event": "TIMEOUT", "wallMs": 1792050336029, "elapsedMs": 145659522, "case": "fgs-mediaOnly"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050336036, "elapsedMs": 145659529, "case": "fgs-mediaOnly", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050336148, "elapsedMs": 145659641}
+{"event": "SCHEDULED", "wallMs": 1792050336159, "elapsedMs": 145659652, "case": "foreground-back", "reason": "SCHEDULE", "plannedMs": 1792050344148, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050336160, "elapsedMs": 145659653, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050344156, "elapsedMs": 145667649, "case": "foreground-back", "plannedMs": 1792050344148, "delayMs": 8, "monotonicDelayMs": 7, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050344164, "elapsedMs": 145667657, "case": "foreground-back", "mode": "vibrate", "type": 1024, "durationMs": 8000, "hasVibrator": false, "fsi": true}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792050344164, "elapsedMs": 145667657, "case": "foreground-back"}
+{"event": "ALARM_UI", "wallMs": 1792050344175, "elapsedMs": 145667668, "source": "foreground", "case": "foreground-back"}
+{"event": "BACK_CONSUMED", "wallMs": 1792050344419, "elapsedMs": 145667912}
+{"event": "TIMEOUT", "wallMs": 1792050352174, "elapsedMs": 145675668, "case": "foreground-back"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050352178, "elapsedMs": 145675672, "case": "foreground-back", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050372827, "elapsedMs": 145696320}
+{"event": "SCHEDULED", "wallMs": 1792050372835, "elapsedMs": 145696328, "case": "latency-8s-1", "reason": "SCHEDULE", "plannedMs": 1792050380827, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050372835, "elapsedMs": 145696329, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050380835, "elapsedMs": 145704328, "case": "latency-8s-1", "plannedMs": 1792050380827, "delayMs": 8, "monotonicDelayMs": 7, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050380842, "elapsedMs": 145704335, "case": "latency-8s-1", "mode": "vibrate", "type": 1024, "durationMs": 1500, "hasVibrator": false, "fsi": true}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792050380842, "elapsedMs": 145704335, "case": "latency-8s-1"}
+{"event": "ALARM_UI", "wallMs": 1792050380850, "elapsedMs": 145704343, "source": "foreground", "case": "latency-8s-1"}
+{"event": "TIMEOUT", "wallMs": 1792050382347, "elapsedMs": 145705840, "case": "latency-8s-1"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050382350, "elapsedMs": 145705843, "case": "latency-8s-1", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050382530, "elapsedMs": 145706023}
+{"event": "SCHEDULED", "wallMs": 1792050382540, "elapsedMs": 145706033, "case": "latency-8s-2", "reason": "SCHEDULE", "plannedMs": 1792050390530, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050382541, "elapsedMs": 145706034, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050390539, "elapsedMs": 145714032, "case": "latency-8s-2", "plannedMs": 1792050390530, "delayMs": 8, "monotonicDelayMs": 8, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050390546, "elapsedMs": 145714039, "case": "latency-8s-2", "mode": "vibrate", "type": 1024, "durationMs": 1500, "hasVibrator": false, "fsi": true}
+{"event": "TIMEOUT", "wallMs": 1792050392046, "elapsedMs": 145715540, "case": "latency-8s-2"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050392049, "elapsedMs": 145715542, "case": "latency-8s-2", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050392344, "elapsedMs": 145715837}
+{"event": "SCHEDULED", "wallMs": 1792050392351, "elapsedMs": 145715844, "case": "latency-8s-3", "reason": "SCHEDULE", "plannedMs": 1792050400344, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050392351, "elapsedMs": 145715845, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050400356, "elapsedMs": 145723849, "case": "latency-8s-3", "plannedMs": 1792050400344, "delayMs": 12, "monotonicDelayMs": 11, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050400365, "elapsedMs": 145723858, "case": "latency-8s-3", "mode": "vibrate", "type": 1024, "durationMs": 1500, "hasVibrator": false, "fsi": true}
+{"event": "TIMEOUT", "wallMs": 1792050401867, "elapsedMs": 145725360, "case": "latency-8s-3"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050401869, "elapsedMs": 145725362, "case": "latency-8s-3", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "STATUS", "wallMs": 1792050402167, "elapsedMs": 145725660, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": false}
+{"event": "CANCEL", "wallMs": 1792050402301, "elapsedMs": 145725795}
+{"event": "STATUS", "wallMs": 1792050402302, "elapsedMs": 145725796, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": false}
+{"event": "CANCEL", "wallMs": 1792050420960, "elapsedMs": 145744454}
+{"event": "SCHEDULED", "wallMs": 1792050420968, "elapsedMs": 145744462, "case": "fsi-denied-foreground", "reason": "SCHEDULE", "plannedMs": 1792050428960, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050420969, "elapsedMs": 145744462, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": false, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050428967, "elapsedMs": 145752461, "case": "fsi-denied-foreground", "plannedMs": 1792050428960, "delayMs": 7, "monotonicDelayMs": 7, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050428974, "elapsedMs": 145752468, "case": "fsi-denied-foreground", "mode": "vibrate", "type": 1024, "durationMs": 2500, "hasVibrator": false, "fsi": false}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792050428974, "elapsedMs": 145752468, "case": "fsi-denied-foreground"}
+{"event": "ALARM_UI", "wallMs": 1792050428985, "elapsedMs": 145752478, "source": "foreground", "case": "fsi-denied-foreground"}
+{"event": "TIMEOUT", "wallMs": 1792050431481, "elapsedMs": 145754975, "case": "fsi-denied-foreground"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050431484, "elapsedMs": 145754977, "case": "fsi-denied-foreground", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050431663, "elapsedMs": 145755156}
+{"event": "SCHEDULED", "wallMs": 1792050431671, "elapsedMs": 145755165, "case": "screen-off-fsi", "reason": "SCHEDULE", "plannedMs": 1792050439663, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050431672, "elapsedMs": 145755166, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "FIRED", "wallMs": 1792050439674, "elapsedMs": 145763167, "case": "screen-off-fsi", "plannedMs": 1792050439663, "delayMs": 10, "monotonicDelayMs": 11, "idle": false}
+{"event": "FGS_STARTED", "wallMs": 1792050439681, "elapsedMs": 145763174, "case": "screen-off-fsi", "mode": "vibrate", "type": 1024, "durationMs": 5000, "hasVibrator": false, "fsi": true}
+{"event": "ALARM_UI", "wallMs": 1792050439909, "elapsedMs": 145763403, "source": "notification", "case": "screen-off-fsi"}
+{"event": "TIMEOUT", "wallMs": 1792050444686, "elapsedMs": 145768180, "case": "screen-off-fsi"}
+{"event": "FGS_CLEANUP", "wallMs": 1792050444690, "elapsedMs": 145768184, "case": "screen-off-fsi", "wakeHeld": false, "player": false, "vibrator": false}
+{"event": "CANCEL", "wallMs": 1792050445010, "elapsedMs": 145768503}
+{"event": "STATUS", "wallMs": 1792050445011, "elapsedMs": 145768504, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": false}
+{"event": "CANCEL", "wallMs": 1792050473657, "elapsedMs": 145797150}
+{"event": "SCHEDULED", "wallMs": 1792050473668, "elapsedMs": 145797161, "case": "timezone-update", "reason": "SCHEDULE", "plannedMs": 1792050533657, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050473673, "elapsedMs": 145797166, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792050473768, "elapsedMs": 145797261, "action": "android.intent.action.TIMEZONE_CHANGED"}
+{"event": "SCHEDULED", "wallMs": 1792050473782, "elapsedMs": 145797275, "case": "timezone-update", "reason": "android.intent.action.TIMEZONE_CHANGED", "plannedMs": 1792050533657, "fixedZone": "Asia/Seoul", "systemZone": "America/Los_Angeles"}
+{"event": "STATUS", "wallMs": 1792050473783, "elapsedMs": 145797276, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "America/Los_Angeles", "pending": true}
+{"event": "SCHEDULED", "wallMs": 1792050474976, "elapsedMs": 145798469, "case": "timezone-update", "reason": "DEBUG_SIMULATED_TIME_SET", "plannedMs": 1792050533657, "fixedZone": "Asia/Seoul", "systemZone": "America/Los_Angeles"}
+{"event": "STATUS", "wallMs": 1792050474976, "elapsedMs": 145798470, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "America/Los_Angeles", "pending": true}
+{"event": "STATUS", "wallMs": 1792050475031, "elapsedMs": 145798524, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "America/Los_Angeles", "pending": true}
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792050475031, "elapsedMs": 145798525, "action": "dev.letsalarm.spike.PRIVATE_PROBE"}
+{"event": "SCHEDULED", "wallMs": 1792050475033, "elapsedMs": 145798526, "case": "timezone-update", "reason": "dev.letsalarm.spike.PRIVATE_PROBE", "plannedMs": 1792050533657, "fixedZone": "Asia/Seoul", "systemZone": "America/Los_Angeles"}
+{"event": "STATUS", "wallMs": 1792050475033, "elapsedMs": 145798527, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "America/Los_Angeles", "pending": true}
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792050476760, "elapsedMs": 145800254, "action": "android.intent.action.MY_PACKAGE_REPLACED"}
+{"event": "SCHEDULED", "wallMs": 1792050476800, "elapsedMs": 145800293, "case": "timezone-update", "reason": "android.intent.action.MY_PACKAGE_REPLACED", "plannedMs": 1792050533657, "fixedZone": "Asia/Seoul", "systemZone": "America/Los_Angeles"}
+{"event": "STATUS", "wallMs": 1792050476801, "elapsedMs": 145800295, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "America/Los_Angeles", "pending": true}
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792050477714, "elapsedMs": 145801207, "action": "android.intent.action.TIMEZONE_CHANGED"}
+{"event": "SCHEDULED", "wallMs": 1792050477717, "elapsedMs": 145801211, "case": "timezone-update", "reason": "android.intent.action.TIMEZONE_CHANGED", "plannedMs": 1792050533657, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050477719, "elapsedMs": 145801212, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "CANCEL", "wallMs": 1792050477793, "elapsedMs": 145801286}
+{"event": "STATUS", "wallMs": 1792050477794, "elapsedMs": 145801288, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": false}
+{"event": "CANCEL", "wallMs": 1792050518319, "elapsedMs": 145841812}
+{"event": "SCHEDULED", "wallMs": 1792050518330, "elapsedMs": 145841823, "case": "force-stop", "reason": "SCHEDULE", "plannedMs": 1792050526319, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792050518331, "elapsedMs": 145841824, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792050528781, "elapsedMs": 145852274, "action": "android.intent.action.LOCKED_BOOT_COMPLETED"}
+{"event": "RECONCILE_PAST_SKIPPED", "wallMs": 1792050528813, "elapsedMs": 145852307, "reason": "android.intent.action.LOCKED_BOOT_COMPLETED"}
+{"event": "STATUS", "wallMs": 1792050528815, "elapsedMs": 145852309, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "STATUS", "wallMs": 1792050528835, "elapsedMs": 145852328, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792050529214, "elapsedMs": 145852708, "action": "android.intent.action.BOOT_COMPLETED"}
+{"event": "RECONCILE_PAST_SKIPPED", "wallMs": 1792050529215, "elapsedMs": 145852708, "reason": "android.intent.action.BOOT_COMPLETED"}
+{"event": "STATUS", "wallMs": 1792050529217, "elapsedMs": 145852710, "package": "dev.letsalarm.android.debug", "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "notifications": true, "zone": "Asia/Seoul", "pending": true}

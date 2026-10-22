@@ -1,0 +1,23 @@
+이 디렉터리가 JVM/Android/향후 Native/Desktop/서버 테스트 입력의 유일한 원본이다.
+Gradle `generateFixtures`가 JSON 원문 UTF-8 바이트를 hex 청크로 commonTest에 생성하고(문자열 보간 없음),
+서버는 `:server:test`에서 이 디렉터리를 직접 읽는다. 판정 코드는 테스트 전용 모듈 `shared/conformance`의
+`app.larmu.shared.conformance.Conformance` 1벌이며 fixture 파일과 러너 목록이 다르면 테스트가 실패한다.
+
+| 파일 | 내용 (PRD) | 기대값 출처 |
+|---|---|---|
+| wallTimeToUtc.json | 고정 IANA 벽시계→UTC, 30/45분 오프셋·DST gap/overlap (6.3.8) | M0 손계산, reference.py가 재검사 |
+| recovery.json | SCHEDULE/LATE_RING/MISSED/EXPIRED/ALREADY_HANDLED, 0·10·60분 경계 (3.1, 6.3.9) | M0 손계산 |
+| stringEscaping.json | `$`·삼중 따옴표·역슬래시·한글/개행 원문 보존 | 고정 문자열 |
+| sha1.json | FIPS 180 SHA-1 벡터·패딩 경계·멀티바이트 | `tools/reference.py`(hashlib) |
+| occurrenceId.json | UUIDv5 namespace·정규화 이름/바이트·RFC 예시·effect ID·거부 입력 (6.3.1) | reference.py(uuid) |
+| plan.json | Seoul/LA/London/Kolkata/Kathmandu, DST 시작/종료, 자정·요일·윤일, 일회성/종료일/비활성, 당일 수정, 버전 경계, 삭제 tombstone, Apia 하루 건너뜀, LA/Kolkata/Seoul 표시 (6.3, FR-017) | reference.py(zoneinfo, 별도 계획 구현) |
+| reconcile.json | 대체/삭제 취소·시작 회차 버전 고정·같은 instant 중복 방지·지연 울림/누락/만료·스누즈/울림 복구 (6.3.6/6.3.9, FR-014), 규칙 없는 Direct Boot 사본 `pinned` (6.3.7, M2), 같은 부팅 monotonic 스누즈 (6.3.9, M2 리뷰) | 손계산 |
+| memberReducer.json | terminal 우선·역순/중복·journal/ack·effect 분리·동의 guard·철회·스누즈 상한·만료·epoch 격리 (6.4, 7.1) | 손계산 |
+| consent.json | 동의/범위 정책·pending revoke·서버 fan-out(대상 선정·RINGING 30초·원격2/총3·60초)·공개 독립 (3.1, 6.4) | 손계산 |
+| consentMatrix.json | DISMISS/SNOOZE × actor 동의/범위 × 요청 범위 × 수신자 해제/스누즈 동의 × share 96조합 (9.1) | reference.py(독립 공식) |
+| snoozeGate.json | MemberActionGate 행렬·cooldown·본인 행동 서버 수락(409/422/30일/시계) (7.1, FR-011) | 손계산 |
+| revision.json | revision/epoch guard·삭제 high-watermark·CAS 편집·멱등 receipt·버전 보존 (6.4) | 손계산 |
+| protocol.json | 봉투/본문 wire 바이트·FCM data·3,500B 경계·hint 강등·decimal-string·수신 검증·우선순위·targetUserIds 거부·미지 필드 전방 호환 (7.3, FR-028) | reference.py(명시 필드 순서로 직렬화) |
+
+`python3 -I shared/fixtures/tools/reference.py`는 생성 대상 파일을 다시 쓰고 wallTimeToUtc를 검사한다. 결과 diff가 없어야 한다.
+Android unit test는 호스트 JVM tzdb로 실행되므로 단말 tzdb 동일성은 별도 계측 시험(M2)이 필요하다. 웹에는 계획 로직을 복제하지 않는다.

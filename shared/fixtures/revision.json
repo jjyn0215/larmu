@@ -1,0 +1,73 @@
+{
+ "description": "PRD 6.4 순서·중복: per-aggregate revision guard, epochs, alarm upsert/delete high-watermark, baseRevision CAS edits, idempotency receipts. Hand-derived.",
+ "alarm": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+ "guard": [
+  {"current": null, "incoming": 1, "expect": "APPLIED"},
+  {"current": 5, "incoming": 6, "expect": "APPLIED"},
+  {"current": 5, "incoming": 5, "expect": "DUPLICATE"},
+  {"current": 5, "incoming": 4, "expect": "STALE"},
+  {"current": "9007199254740992", "incoming": "9007199254740993", "expect": "APPLIED"}
+ ],
+ "epochs": [
+  {"current": "3", "incoming": "3", "expect": "MATCH"},
+  {"current": "3", "incoming": "2", "expect": "STALE"},
+  {"current": "3", "incoming": "4", "expect": "AHEAD"},
+  {"current": null, "incoming": null, "expect": "MATCH"},
+  {"current": "3", "incoming": null, "expect": "STALE"},
+  {"current": null, "incoming": "1", "expect": "STALE"}
+ ],
+ "alarmSequences": [
+  {"name": "upsert-ordering-and-tombstone", "steps": [
+   {"op": "upsert", "eventId": "e1", "revision": 1, "scheduleVersion": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00", "expect": "APPLIED"},
+   {"op": "upsert", "eventId": "e1", "revision": 1, "scheduleVersion": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00", "expect": "DUPLICATE"},
+   {"op": "upsert", "eventId": "e2", "revision": 3, "scheduleVersion": 2, "effectiveAt": "2026-10-12T21:00:00Z", "localTime": "07:30", "expect": "APPLIED"},
+   {"op": "upsert", "eventId": "e3", "revision": 2, "scheduleVersion": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00", "expect": "STALE"},
+   {"op": "upsert", "eventId": "e4", "revision": 3, "scheduleVersion": 2, "effectiveAt": "2026-10-12T21:00:00Z", "localTime": "07:30", "expect": "DUPLICATE"},
+   {"check": {"revision": 3, "versions": [1, 2], "tombstoned": false, "title": "rev3"}},
+   {"op": "delete", "eventId": "e5", "revision": 4, "deletedAt": "2026-10-12T22:02:00Z", "expect": "APPLIED"},
+   {"op": "upsert", "eventId": "e6", "revision": 5, "scheduleVersion": 3, "effectiveAt": "2026-10-13T00:00:00Z", "localTime": "08:00", "expect": "REJECTED", "reason": "GONE"},
+   {"op": "delete", "eventId": "e7", "revision": 6, "deletedAt": "2026-10-12T22:05:00Z", "expect": "DUPLICATE"},
+   {"check": {"revision": 4, "versions": [1, 2], "tombstoned": true, "deletedAt": "2026-10-12T22:02:00Z"}}
+  ]},
+  {"name": "delete-arrives-first", "steps": [
+   {"op": "delete", "eventId": "d1", "revision": 7, "deletedAt": "2026-10-12T22:02:00Z", "expect": "APPLIED"},
+   {"op": "upsert", "eventId": "u1", "revision": 3, "scheduleVersion": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00", "expect": "REJECTED", "reason": "GONE"},
+   {"op": "upsert", "eventId": "u2", "revision": 9, "scheduleVersion": 2, "effectiveAt": "2026-10-02T00:00:00Z", "localTime": "07:00", "expect": "REJECTED", "reason": "GONE"},
+   {"check": {"revision": 7, "versions": [], "tombstoned": true}}
+  ]},
+  {"name": "stale-delete-ignored", "steps": [
+   {"op": "upsert", "eventId": "u1", "revision": 5, "scheduleVersion": 2, "effectiveAt": "2026-10-02T00:00:00Z", "localTime": "07:00", "expect": "APPLIED"},
+   {"op": "delete", "eventId": "d1", "revision": 4, "deletedAt": "2026-10-12T22:02:00Z", "expect": "STALE"},
+   {"check": {"revision": 5, "versions": [2], "tombstoned": false}}
+  ]},
+  {"name": "schedule-order-guard", "steps": [
+   {"op": "upsert", "eventId": "u1", "revision": 2, "scheduleVersion": 2, "effectiveAt": "2026-10-12T00:00:00Z", "localTime": "07:00", "expect": "APPLIED"},
+   {"op": "upsert", "eventId": "u2", "revision": 3, "scheduleVersion": 3, "effectiveAt": "2026-10-11T00:00:00Z", "localTime": "07:30", "expect": "REJECTED", "reason": "SCHEDULE_ORDER"},
+   {"check": {"revision": 2, "versions": [2], "tombstoned": false}}
+  ]}
+ ],
+ "prune": {"versions": [
+   {"scheduleVersion": 1, "effectiveAt": "2026-10-01T00:00:00Z"},
+   {"scheduleVersion": 2, "effectiveAt": "2026-10-10T00:00:00Z"},
+   {"scheduleVersion": 3, "effectiveAt": "2026-10-12T00:00:00Z"}],
+  "cases": [
+   {"retainAfter": "2026-10-11T00:00:00Z", "expect": [2, 3]},
+   {"retainAfter": "2026-10-09T23:59:59Z", "expect": [1, 2, 3]},
+   {"retainAfter": "2026-10-10T00:00:00Z", "expect": [2, 3]},
+   {"retainAfter": "2026-10-20T00:00:00Z", "expect": [3]}
+  ]},
+ "edits": {"start": {"revision": 1, "scheduleVersion": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00", "title": "Wake"},
+  "steps": [
+   {"op": "edit", "baseRevision": 1, "title": "Wake up", "localTime": "07:00", "acceptedAt": "2026-10-12T10:00:00Z", "expect": "ACCEPTED", "revision": 2, "scheduleVersion": 1, "effectiveAt": "2026-10-01T00:00:00Z", "newScheduleVersion": false},
+   {"op": "edit", "baseRevision": 2, "title": "Wake up", "localTime": "07:30", "acceptedAt": "2026-10-12T11:00:00Z", "expect": "ACCEPTED", "revision": 3, "scheduleVersion": 2, "effectiveAt": "2026-10-12T11:00:00Z", "newScheduleVersion": true},
+   {"op": "edit", "baseRevision": 1, "title": "Stale", "localTime": "06:00", "acceptedAt": "2026-10-12T12:00:00Z", "expect": "CONFLICT", "currentRevision": 3},
+   {"op": "edit", "baseRevision": 3, "title": "Wake up", "localTime": "07:45", "acceptedAt": "2026-10-12T10:30:00Z", "expect": "ACCEPTED", "revision": 4, "scheduleVersion": 3, "effectiveAt": "2026-10-12T11:00:00.001Z", "newScheduleVersion": true, "note": "local clock moved back: effectiveAt stays strictly increasing"},
+   {"op": "delete", "baseRevision": 4, "acceptedAt": "2026-10-12T13:00:00Z", "expect": "ACCEPTED", "revision": 5, "scheduleVersion": 3, "deletedAt": "2026-10-12T13:00:00Z"},
+   {"op": "edit", "baseRevision": 5, "title": "Back", "localTime": "07:00", "acceptedAt": "2026-10-12T14:00:00Z", "expect": "GONE"}
+  ]},
+ "receipts": [
+  {"existing": null, "requestHash": "h1", "expect": "NEW"},
+  {"existing": {"key": "k1", "requestHash": "h1", "result": "r1"}, "requestHash": "h1", "expect": "REPLAY", "result": "r1"},
+  {"existing": {"key": "k1", "requestHash": "h1", "result": "r1"}, "requestHash": "h2", "expect": "CONFLICT"}
+ ]
+}

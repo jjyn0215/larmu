@@ -1,0 +1,22 @@
+    RTC_WAKEUP #5: Alarm{2404da8 type 0 origWhen 1792053376000 whenElapsed 148699494 dev.letsalarm.android.debug}
+      tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver
+      type=RTC_WAKEUP origWhen=2026-10-15 17:36:16.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x3
+      policyWhenElapsed: requester=+8s94ms app_standby=-58ms device_idle=-- battery_saver=--
+      whenElapsed=+8s94ms maxWhenElapsed=+8s94ms
+      Alarm clock:
+        triggerTime=2026-10-15 17:36:16.000
+        showIntent=PendingIntent{4fa70c1: PendingIntentRecord{3430066 dev.letsalarm.android.debug startActivity}}
+      operation=PendingIntent{28a6fa7: PendingIntentRecord{5209c54 dev.letsalarm.android.debug broadcastIntent}}
+      idle-options=Bundle[{android.pendingIntent.backgroundActivityAllowed=2, android:broadcast.temporaryAppAllowlistReasonCode=301, android:broadcast.temporaryAppAllowlistDuration=10000, android:broadcast.temporaryAppAllowlistReason=, android:broadcast.temporaryAppAllowlistType=0, android:broadcast.flags=8}]
+--
+  Next wake from idle: Alarm{2404da8 type 0 origWhen 1792053376000 whenElapsed 148699494 dev.letsalarm.android.debug}
+    tag=*walarm*:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver
+    type=RTC_WAKEUP origWhen=2026-10-15 17:36:16.000 window=0 exactAllowReason=policy_permission repeatInterval=0 count=0 flags=0x3
+    policyWhenElapsed: requester=+8s94ms app_standby=-58ms device_idle=-- battery_saver=--
+    whenElapsed=+8s94ms maxWhenElapsed=+8s94ms
+    Alarm clock:
+      triggerTime=2026-10-15 17:36:16.000
+      showIntent=PendingIntent{4fa70c1: PendingIntentRecord{3430066 dev.letsalarm.android.debug startActivity}}
+    operation=PendingIntent{28a6fa7: PendingIntentRecord{5209c54 dev.letsalarm.android.debug broadcastIntent}}
+    idle-options=Bundle[{android.pendingIntent.backgroundActivityAllowed=2, android:broadcast.temporaryAppAllowlistReasonCode=301, android:broadcast.temporaryAppAllowlistDuration=10000, android:broadcast.temporaryAppAllowlistReason=, android:broadcast.temporaryAppAllowlistType=0, android:broadcast.flags=8}]
+--

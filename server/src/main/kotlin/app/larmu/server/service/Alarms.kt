@@ -1,0 +1,527 @@
+package app.larmu.server.service
+
+import app.larmu.server.db.AlarmVersions
+import app.larmu.server.db.Alarms as AlarmsTable
+import app.larmu.server.db.Bindings
+import app.larmu.server.db.Devices
+import app.larmu.server.db.Effects
+import app.larmu.server.db.Groups as GroupsTable
+import app.larmu.server.db.Imports
+import app.larmu.server.db.MemberStates
+import app.larmu.server.db.Memberships
+import app.larmu.server.db.Occurrences
+import app.larmu.server.db.Participations
+import app.larmu.server.db.Users
+import app.larmu.server.db.sqlQuery
+import app.larmu.server.db.uuid
+import app.larmu.server.db.instant
+import app.larmu.server.db.intOrNull
+import app.larmu.server.db.jdbc
+import app.larmu.server.http.badRequest
+import app.larmu.server.http.conflict
+import app.larmu.server.http.forbidden
+import app.larmu.server.http.gone
+import app.larmu.server.http.notFound
+import app.larmu.server.http.policy
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmEditor
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.ConsentPolicy
+import app.larmu.shared.domain.EditResult
+import app.larmu.shared.domain.EffectRecord
+import app.larmu.shared.domain.MemberOccurrence
+import app.larmu.shared.domain.OccurrenceId
+import app.larmu.shared.domain.OccurrencePlanner
+import app.larmu.shared.domain.OwnState
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.PlannedOccurrence
+import app.larmu.shared.domain.ResponseVisibility
+import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.domain.Uuids
+import app.larmu.shared.domain.Zones
+import app.larmu.shared.protocol.AlarmCreate
+import app.larmu.shared.protocol.AlarmDefinitionDto
+import app.larmu.shared.protocol.AlarmDto
+import app.larmu.shared.protocol.AlarmList
+import app.larmu.shared.protocol.AlarmPlanProjection
+import app.larmu.shared.protocol.AlarmUpdate
+import app.larmu.shared.protocol.BindingDto
+import app.larmu.shared.protocol.BindingUpdate
+import app.larmu.shared.protocol.ConsentChanged
+import app.larmu.shared.protocol.GroupOccurrenceDto
+import app.larmu.shared.protocol.GroupOccurrencesPage
+import app.larmu.shared.protocol.GroupRole
+import app.larmu.shared.protocol.HistoryItem
+import app.larmu.shared.protocol.HistoryPage
+import app.larmu.shared.protocol.HourCycle
+import app.larmu.shared.protocol.ImportRequest
+import app.larmu.shared.protocol.ImportMapping
+import app.larmu.shared.protocol.ImportResult
+import app.larmu.shared.protocol.MemberStatusView
+import app.larmu.shared.protocol.MessageType
+import app.larmu.shared.protocol.OwnStateDto
+import app.larmu.shared.protocol.ParticipationChanged
+import app.larmu.shared.protocol.ParticipationDto
+import app.larmu.shared.protocol.ParticipationUpdate
+import app.larmu.shared.protocol.PlanOccurrenceDto
+import app.larmu.shared.protocol.Platform
+import app.larmu.shared.protocol.RemoteEffectRevoked
+import app.larmu.shared.protocol.RevokeType
+import app.larmu.shared.protocol.TodayResponse
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
+import kotlinx.datetime.toJavaInstant
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.datetime.plus
+import kotlinx.datetime.DateTimeUnit
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
+import org.jetbrains.exposed.sql.Transaction
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.insert
+import org.jetbrains.exposed.sql.or
+import org.jetbrains.exposed.sql.selectAll
+import org.jetbrains.exposed.sql.update
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.UUID
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+
+/** Viewer-side rendering only; identity/UTC always come from shared planning (PRD 4 글로벌 형식, 7.1 AlarmPlanProjection). */
+object Labels {
+    fun label(at: Instant, zoneId: String, formatLocale: String, hourCycle: HourCycle): String {
+        val locale = Locale.forLanguageTag(formatLocale)
+        val zoned = at.toJavaInstant().atZone(ZoneId.of(zoneId))
+        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(zoned)
+        val weekday = DateTimeFormatter.ofPattern("EEE", locale).format(zoned)
+        val time = DateTimeFormatter.ofPattern(if (hourCycle == HourCycle.H23) "HH:mm" else if (locale.language == "ko") "a h:mm" else "h:mm a", locale).format(zoned)
+        return "$date ($weekday) $time"
+    }
+}
+
+class ViewPrefs(val zoneId: String, val formatLocale: String, val hourCycle: HourCycle)
+
+class Alarms(private val app: App) {
+    private val clock get() = app.clock
+
+    // ------------------------------------------------------------------ access (PRD 8 인가 / IDOR)
+
+    /** Readable by the personal owner or a current group member; otherwise 404 (existence hidden). */
+    fun Transaction.requireReadable(p: Principal, alarmId: UUID, forUpdate: Boolean = false): Pair<AlarmRecord, MembershipRow?> {
+        val alarm = loadAlarm(alarmId, forUpdate) ?: notFound()
+        return when (alarm.scope) {
+            AlarmScope.PERSONAL -> if (alarm.ownerUserId == p.userId) alarm to null else notFound()
+            AlarmScope.GROUP -> alarm to (activeMembership(alarm.groupId!!, p.userId) ?: notFound())
+        }
+    }
+
+    /** Personal: owner. Group: Owner/Admin of a non-archived group (Member → 403, FR-006). */
+    fun Transaction.requireWritable(p: Principal, alarmId: UUID): Pair<AlarmRecord, MembershipRow?> {
+        val (alarm, m) = requireReadable(p, alarmId, forUpdate = true)
+        if (m != null) {
+            if (m.role == GroupRole.MEMBER) forbidden("ROLE_REQUIRED")
+            if (GroupsTable.selectAll().where { GroupsTable.id eq m.groupId }.single()[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
+        }
+        if (alarm.deletedAt != null) gone("ALARM_DELETED")
+        return alarm to m
+    }
+
+    fun Transaction.dto(alarm: AlarmRecord, p: Principal, m: MembershipRow?): AlarmDto = AlarmDto(
+        AlarmDefinitionDto.from(alarm.definition),
+        loadParticipation(alarm.id, p.userId)?.let { ParticipationDto.from(it) },
+        canEdit = alarm.deletedAt == null && (alarm.scope == AlarmScope.PERSONAL || m?.role != GroupRole.MEMBER),
+        membershipEpoch = m?.epoch,
+    )
+
+    private fun Transaction.insertAlarm(id: UUID, def: AlarmDefinition, createdBy: UUID, now: Instant) {
+        AlarmsTable.insert {
+            it[AlarmsTable.id] = id; it[scope] = def.scope.name; it[ownerUserId] = def.ownerUserId?.let(UUID::fromString)
+            it[groupId] = def.groupId?.let(UUID::fromString); it[title] = def.title; it[revision] = def.revision
+            it[scheduleVersion] = def.scheduleVersion; it[effectiveAt] = def.effectiveAt; it[AlarmsTable.createdBy] = createdBy
+            it[createdAt] = now; it[updatedAt] = now
+        }
+        insertVersion(id, def.schedule)
+    }
+
+    private fun Transaction.insertVersion(id: UUID, v: ScheduleVersion) {
+        AlarmVersions.insert {
+            it[alarmId] = id; it[version] = v.version; it[effectiveAt] = v.effectiveAt; it[localTime] = hhmm(v.rule.localTime)
+            it[weekdays] = v.rule.weekdays.bits; it[zoneId] = v.rule.zoneId; it[startDate] = v.rule.startDate; it[endDate] = v.rule.endDate
+            it[enabled] = v.rule.enabled
+        }
+    }
+
+    private fun Transaction.personalCount(userId: UUID) =
+        AlarmsTable.selectAll().where { (AlarmsTable.ownerUserId eq userId) and AlarmsTable.deletedAt.isNull() }.count()
+
+    private fun ownerParticipation(alarmId: UUID, userId: UUID) = Participation(alarmId.toString(), userId.toString(), optedIn = true, revision = 1, membershipEpoch = null)
+
+    // ------------------------------------------------------------------ alarm writes (FR-007, PRD 6.3 effectiveAt)
+
+    fun Transaction.create(p: Principal, req: AlarmCreate, requestId: String): AlarmDto {
+        val now = clock.now()
+        val id = UUID.randomUUID()
+        val schedule = ScheduleVersion(1, now, req.schedule.toRule())
+        val m: MembershipRow?
+        val def = when (req.scope) {
+            AlarmScope.PERSONAL -> {
+                if (req.groupId != null) badRequest("PERSONAL_ALARM_HAS_NO_GROUP")
+                Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
+                if (personalCount(p.userId) >= Limits.PERSONAL_ALARMS) policy("ALARM_LIMIT_EXCEEDED")
+                m = null
+                AlarmDefinition(id.toString(), AlarmScope.PERSONAL, p.userId.toString(), null, req.title, 1, schedule)
+            }
+            AlarmScope.GROUP -> {
+                val groupId = req.groupId?.let { runCatching { UUID.fromString(Uuids.requireCanonical(it, "groupId")) }.getOrNull() } ?: badRequest("GROUP_REQUIRED")
+                val membership = activeMembership(groupId, p.userId) ?: notFound()
+                if (membership.role == GroupRole.MEMBER) forbidden("ROLE_REQUIRED")
+                val group = GroupsTable.selectAll().where { GroupsTable.id eq groupId }.forUpdate().single()
+                if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
+                val active = AlarmsTable.selectAll().where { (AlarmsTable.groupId eq groupId) and AlarmsTable.deletedAt.isNull() }.count()
+                if (active >= Limits.ACTIVE_ALARMS_PER_GROUP) policy("GROUP_ALARM_LIMIT_EXCEEDED")
+                m = membership
+                AlarmDefinition(id.toString(), AlarmScope.GROUP, null, groupId.toString(), req.title, 1, schedule)
+            }
+        }
+        insertAlarm(id, def, p.userId, now)
+        // Personal alarms belong to their owner (SELF only); group alarms start opted-out for everyone, creator included (PRD 3.1 참여).
+        if (def.scope == AlarmScope.PERSONAL) saveParticipation(ownerParticipation(id, p.userId), now, consentChanged = false)
+        val alarm = loadAlarm(id)!!
+        emitAlarmChanged(app, alarm, excludeDevice = p.deviceId)
+        audit(app, requestId, "ALARM_CREATE", p.userId, "alarm", id.toString(), def.scope.name)
+        return dto(alarm, p, m)
+    }
+
+    fun Transaction.update(p: Principal, alarmId: UUID, req: AlarmUpdate, requestId: String): AlarmDto {
+        val (alarm, m) = requireWritable(p, alarmId)
+        val now = clock.now()
+        when (val r = AlarmEditor.edit(alarm.definition, req.baseRevision, req.title, req.schedule.toRule(), now)) {
+            is EditResult.Conflict -> conflict("REVISION_CONFLICT", r.currentRevision)
+            EditResult.Gone -> gone("ALARM_DELETED")
+            is EditResult.Accepted -> {
+                AlarmsTable.update({ AlarmsTable.id eq alarmId }) {
+                    it[title] = r.definition.title; it[revision] = r.definition.revision; it[scheduleVersion] = r.definition.scheduleVersion
+                    it[effectiveAt] = r.definition.effectiveAt; it[updatedAt] = now
+                }
+                if (r.newScheduleVersion) insertVersion(alarmId, r.definition.schedule)
+            }
+        }
+        val updated = loadAlarm(alarmId)!!
+        emitAlarmChanged(app, updated, excludeDevice = p.deviceId)
+        audit(app, requestId, "ALARM_UPDATE", p.userId, "alarm", alarmId.toString(), "OK")
+        return dto(updated, p, m)
+    }
+
+    fun Transaction.delete(p: Principal, alarmId: UUID, baseRevision: Long, requestId: String): AlarmDto {
+        val (alarm, m) = requireWritable(p, alarmId)
+        val now = clock.now()
+        when (val r = AlarmEditor.delete(alarm.definition, baseRevision, now)) {
+            is EditResult.Conflict -> conflict("REVISION_CONFLICT", r.currentRevision)
+            EditResult.Gone -> gone("ALARM_DELETED")
+            is EditResult.Accepted -> AlarmsTable.update({ AlarmsTable.id eq alarmId }) {
+                it[revision] = r.definition.revision; it[deletedAt] = now; it[updatedAt] = now
+            }
+        }
+        val deleted = loadAlarm(alarmId)!!
+        emitAlarmChanged(app, deleted, excludeDevice = p.deviceId)
+        audit(app, requestId, "ALARM_DELETE", p.userId, "alarm", alarmId.toString(), "OK")
+        return dto(deleted, p, m)
+    }
+
+    fun Transaction.get(p: Principal, alarmId: UUID): AlarmDto {
+        val (alarm, m) = requireReadable(p, alarmId)
+        return dto(alarm, p, m)
+    }
+
+    /** Personal alarms plus alarms of current groups, ordered by ID with an opaque cursor (page 50, max 100). */
+    fun Transaction.list(p: Principal, cursor: UUID?, limit: Int): AlarmList {
+        val memberships = Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.associate { it[Memberships.groupId] to MembershipRow(it) }
+        val groups = memberships.keys.toList()
+        val alarms = loadAlarms {
+            val owned = (AlarmsTable.ownerUserId eq p.userId) or (AlarmsTable.groupId inList groups)
+            val alive = owned and AlarmsTable.deletedAt.isNull()
+            if (cursor != null) alive and (AlarmsTable.id greater cursor) else alive
+        }.sortedBy { it.id.toString() } // PostgreSQL orders UUIDs bytewise = lowercase hex order (java.util.UUID.compareTo is signed)
+        val page = alarms.take(limit)
+        return AlarmList(page.map { dto(it, p, it.groupId?.let(memberships::get)) }, if (alarms.size > limit) page.last().id.toString() else null)
+    }
+
+    /** POST /imports: (user, importId, localAlarmId) idempotent; the local UUID is kept when free so occurrence IDs don't change. */
+    fun Transaction.import(p: Principal, req: ImportRequest, requestId: String): ImportResult {
+        val importId = runCatching { UUID.fromString(Uuids.requireCanonical(req.importId, "importId")) }.getOrNull() ?: badRequest("INVALID_IMPORT_ID")
+        if (req.alarms.size !in 1..Limits.PERSONAL_ALARMS) badRequest("INVALID_IMPORT")
+        Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
+        val now = clock.now()
+        val mappings = req.alarms.map { item ->
+            if (item.localAlarmId.length !in 1..64) badRequest("INVALID_LOCAL_ALARM_ID")
+            val existing = Imports.selectAll().where { (Imports.userId eq p.userId) and (Imports.importId eq importId) and (Imports.localAlarmId eq item.localAlarmId) }.singleOrNull()
+            if (existing != null) {
+                val a = loadAlarm(existing[Imports.alarmId])!!
+                return@map ImportMapping(item.localAlarmId, a.id.toString(), a.revision)
+            }
+            if (personalCount(p.userId) >= Limits.PERSONAL_ALARMS) policy("ALARM_LIMIT_EXCEEDED")
+            val local = runCatching { UUID.fromString(Uuids.requireCanonical(item.localAlarmId)) }.getOrNull()
+            val id = local?.takeIf { loadAlarm(it) == null } ?: UUID.randomUUID()
+            if (item.scheduleVersion < 1) badRequest("INVALID_SCHEDULE_VERSION")
+            val schedule = ScheduleVersion(item.scheduleVersion, minOf(item.effectiveAt, now), item.schedule.toRule())
+            val def = AlarmDefinition(id.toString(), AlarmScope.PERSONAL, p.userId.toString(), null, item.title, 1, schedule)
+            insertAlarm(id, def, p.userId, now)
+            saveParticipation(ownerParticipation(id, p.userId), now, consentChanged = false)
+            Imports.insert { it[userId] = p.userId; it[Imports.importId] = importId; it[localAlarmId] = item.localAlarmId; it[alarmId] = id; it[createdAt] = now }
+            emitAlarmChanged(app, loadAlarm(id)!!, excludeDevice = p.deviceId)
+            ImportMapping(item.localAlarmId, id.toString(), 1)
+        }
+        audit(app, requestId, "IMPORT", p.userId, null, null, "${mappings.size}")
+        return ImportResult(importId.toString(), mappings)
+    }
+
+    // ------------------------------------------------------------------ participation / consent (PRD 3.1, 6.4, FR-008/010/011/025)
+
+    private fun Transaction.currentParticipation(alarm: AlarmRecord, userId: UUID, m: MembershipRow?): Participation {
+        val stored = loadParticipation(alarm.id, userId, forUpdate = true)
+        return when {
+            stored == null && alarm.scope == AlarmScope.PERSONAL -> ownerParticipation(alarm.id, userId)
+            stored == null -> Participation(alarm.id.toString(), userId.toString(), optedIn = false, revision = 0, membershipEpoch = m!!.epoch)
+            // A new membership period starts from the (already revoked, opted-out) row with the new epoch.
+            m != null && stored.membershipEpoch != m.epoch -> stored.copy(membershipEpoch = m.epoch, optedIn = false)
+            else -> stored
+        }
+    }
+
+    fun Transaction.setParticipation(p: Principal, alarmId: UUID, req: ParticipationUpdate, requestId: String): ParticipationDto {
+        val (alarm, m) = requireReadable(p, alarmId, forUpdate = true)
+        if (alarm.deletedAt != null) gone("ALARM_DELETED")
+        val base = currentParticipation(alarm, p.userId, m)
+        if (req.baseRevision != base.revision) conflict("REVISION_CONFLICT", base.revision)
+        if (alarm.scope == AlarmScope.PERSONAL) {
+            if (!req.optedIn) policy("PERSONAL_ALWAYS_PARTICIPATES")
+            if (req.allowRemoteDismiss || req.allowRemoteSnooze) policy("PERSONAL_SELF_ONLY")
+        }
+        if (req.snoozeMinutes !in Participation.SNOOZE_MINUTES) badRequest("INVALID_SNOOZE_MINUTES")
+        var next = base
+        for (type in ActionType.entries) {
+            val want = if (type == ActionType.DISMISS) req.allowRemoteDismiss else req.allowRemoteSnooze
+            if (want && !next.allows(type) && !req.consentConfirmed) policy("CONSENT_CONFIRMATION_REQUIRED")
+            next = ConsentPolicy.setAllow(next, type, want)
+            val scope = if (type == ActionType.DISMISS) req.dismissScope else req.snoozeScope
+            next = when (val r = ConsentPolicy.setScope(next, type, scope, alarm.scope)) {
+                is ConsentPolicy.Result.Ok -> r.participation
+                is ConsentPolicy.Result.Rejected -> policy(r.code)
+            }
+        }
+        next = next.copy(optedIn = req.optedIn, snoozeMinutes = req.snoozeMinutes, revision = base.revision)
+        if (next == base && loadParticipation(alarm.id, p.userId) != null) return ParticipationDto.from(base)
+        next = next.copy(revision = base.revision + 1)
+        val now = clock.now()
+        val consentChanged = next.allowRemoteDismiss != base.allowRemoteDismiss || next.allowRemoteSnooze != base.allowRemoteSnooze
+        saveParticipation(next, now, consentChanged)
+        val revoked = ActionType.entries.filter { base.allows(it) && !next.allows(it) || (base.optedIn && !next.optedIn) }.toSet()
+        if (revoked.isNotEmpty()) revokePendingEffects(app, alarm.id, p.userId, revoked, alarm.groupId, m?.epoch)
+        revoked.filter { base.allows(it) && !next.allows(it) }.forEach { journal(app, "CONSENT_REVOKED", p.userId, alarm.id.toString(), it.name, next.consentEpoch(it)) }
+        // Opt-in/out changes who appears in the group's occurrence view (review m-5).
+        if (alarm.groupId != null && next.optedIn != base.optedIn) notifyGroup(alarm.groupId!!)
+        val onlyConsent = next.optedIn == base.optedIn && next.snoozeMinutes == base.snoozeMinutes
+        val dto = ParticipationDto.from(next)
+        emit(app, p.userId, EventSpec(if (onlyConsent) MessageType.CONSENT_CHANGED else MessageType.PARTICIPATION_CHANGED, alarm.id, next.revision,
+            if (onlyConsent) ConsentChanged(dto) else ParticipationChanged(dto), groupId = alarm.groupId, membershipEpoch = m?.epoch))
+        if (consentChanged) audit(app, requestId, "CONSENT_CHANGE", p.userId, "alarm", alarm.id.toString(),
+            "D=${next.allowRemoteDismiss},S=${next.allowRemoteSnooze}")
+        return dto
+    }
+
+    /** Fail-safe revocation: no baseRevision, idempotent, pending effects cancelled in the same commit (PRD 6.4, FR-025). */
+    fun Transaction.revokeConsent(p: Principal, alarmId: UUID, type: RevokeType, requestId: String): ParticipationDto {
+        val (alarm, m) = requireReadable(p, alarmId, forUpdate = true)
+        val types = when (type) { RevokeType.DISMISS -> setOf(ActionType.DISMISS); RevokeType.SNOOZE -> setOf(ActionType.SNOOZE); RevokeType.BOTH -> ActionType.entries.toSet() }
+        val base = currentParticipation(alarm, p.userId, m)
+        val next = ConsentPolicy.revoke(base, types)
+        val now = clock.now()
+        if (next != base) {
+            saveParticipation(next, now, consentChanged = true)
+            types.filter { base.allows(it) }.forEach { journal(app, "CONSENT_REVOKED", p.userId, alarm.id.toString(), it.name, next.consentEpoch(it)) }
+            emit(app, p.userId, EventSpec(MessageType.CONSENT_CHANGED, alarm.id, next.revision, ConsentChanged(ParticipationDto.from(next)),
+                groupId = alarm.groupId, membershipEpoch = m?.epoch))
+        }
+        revokePendingEffects(app, alarm.id, p.userId, types, alarm.groupId, m?.epoch)
+        audit(app, requestId, "CONSENT_REVOKE", p.userId, "alarm", alarm.id.toString(), type.name)
+        return ParticipationDto.from(next)
+    }
+
+    fun Transaction.setBinding(p: Principal, deviceId: UUID, alarmId: UUID, req: BindingUpdate): BindingDto {
+        val device = Devices.selectAll().where { (Devices.id eq deviceId) and (Devices.userId eq p.userId) and Devices.revokedAt.isNull() }
+            .forUpdate().singleOrNull() ?: notFound()
+        if (device[Devices.platform] == Platform.WEB.name) policy("WEB_CANNOT_RECEIVE_ALARMS")
+        val (alarm, m) = requireReadable(p, alarmId)
+        if (alarm.deletedAt != null) gone("ALARM_DELETED")
+        val participation = currentParticipation(alarm, p.userId, m)
+        if (req.enabled && !participation.optedIn) policy("PARTICIPATION_REQUIRED")
+        val current = Bindings.selectAll().where { (Bindings.deviceId eq deviceId) and (Bindings.alarmId eq alarmId) }.forUpdate().singleOrNull()
+        val revision = current?.get(Bindings.revision) ?: 0
+        if (req.baseRevision != revision) conflict("REVISION_CONFLICT", revision)
+        val now = clock.now()
+        if (current?.get(Bindings.enabled) == req.enabled) return BindingDto(deviceId.toString(), alarmId.toString(), req.enabled, revision)
+        if (current == null) Bindings.insert { it[Bindings.deviceId] = deviceId; it[Bindings.alarmId] = alarmId; it[enabled] = req.enabled; it[Bindings.revision] = 1; it[updatedAt] = now }
+        else Bindings.update({ (Bindings.deviceId eq deviceId) and (Bindings.alarmId eq alarmId) }) { it[enabled] = req.enabled; it[Bindings.revision] = revision + 1; it[updatedAt] = now }
+        val binding = BindingDto(deviceId.toString(), alarmId.toString(), req.enabled, revision + 1)
+        // The participation aggregate moves forward so the change is never discarded as a duplicate (review M-4); the binding itself
+        // is projected only to its own device and pushed only there.
+        val bumped = participation.copy(revision = participation.revision + 1)
+        saveParticipation(bumped, now, consentChanged = false)
+        emit(app, p.userId, EventSpec(MessageType.PARTICIPATION_CHANGED, alarm.id, bumped.revision,
+            ParticipationChanged(ParticipationDto.from(bumped), binding), groupId = alarm.groupId, membershipEpoch = m?.epoch,
+            push = PushRoute.ONLY_DEVICE, onlyDevice = deviceId))
+        return binding
+    }
+
+    // ------------------------------------------------------------------ projections (Web never computes, PRD 4/6.5)
+
+    fun Transaction.prefs(p: Principal, zone: String?, locale: String?, hourCycle: String?): ViewPrefs {
+        val user = Users.selectAll().where { Users.id eq p.userId }.single()
+        val z = zone ?: user[Users.displayZoneId]
+        Zones.requireIana(z)
+        val l = locale ?: user[Users.formatLocale]
+        if (!Regex("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*").matches(l)) badRequest("INVALID_LOCALE")
+        val h = hourCycle?.let { runCatching { HourCycle.valueOf(it.uppercase()) }.getOrNull() ?: badRequest("INVALID_HOUR_CYCLE") } ?: HourCycle.valueOf(user[Users.hourCycle])
+        return ViewPrefs(z, l, h)
+    }
+
+    fun occurrenceDto(o: PlannedOccurrence, prefs: ViewPrefs, title: String?, scope: AlarmScope?) = PlanOccurrenceDto(
+        o.id, o.alarmId, o.scheduleVersion, o.plannedAt, o.localDate,
+        o.plannedAt.toLocalDateTime(TimeZone.of(prefs.zoneId)).date, Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), title, scope,
+    )
+
+    fun Transaction.plan(p: Principal, alarmId: UUID, from: Instant?, until: Instant?, prefs: ViewPrefs): AlarmPlanProjection {
+        val (alarm, _) = requireReadable(p, alarmId)
+        val now = clock.now()
+        val start = from ?: now
+        val end = until ?: (start + 7.days)
+        if (end < start || end - start > Limits.PLAN_MAX_DAYS.days) badRequest("PLAN_WINDOW_TOO_LARGE")
+        val occurrences = OccurrencePlanner.plan(alarm.timeline, start, end)
+        return AlarmPlanProjection(alarm.id.toString(), alarm.current.version, OccurrenceId.PLAN_ALGORITHM_VERSION, prefs.zoneId, prefs.formatLocale,
+            prefs.hourCycle, occurrences.map { occurrenceDto(it, prefs, null, null) }, now)
+    }
+
+    /** Alarms the user takes part in right now: own personal alarms and opted-in group alarms of the current period. */
+    fun Transaction.participatingAlarms(userId: UUID): List<AlarmRecord> {
+        val memberships = Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }.associate { it[Memberships.groupId] to it[Memberships.membershipEpoch] }
+        val parts = Participations.selectAll().where { (Participations.userId eq userId) and (Participations.optedIn eq true) }.map { it.toParticipation() }
+        val ids = parts.map { UUID.fromString(it.alarmId) }
+        if (ids.isEmpty()) return emptyList()
+        return loadAlarms { (AlarmsTable.id inList ids) and AlarmsTable.deletedAt.isNull() }.filter { a ->
+            when (a.scope) {
+                AlarmScope.PERSONAL -> a.ownerUserId == userId
+                AlarmScope.GROUP -> memberships[a.groupId] != null && parts.first { it.alarmId == a.id.toString() }.membershipEpoch == memberships[a.groupId]
+            }
+        }
+    }
+
+    fun Transaction.today(p: Principal, prefs: ViewPrefs): TodayResponse {
+        val now = clock.now()
+        val items = participatingAlarms(p.userId).flatMap { a ->
+            OccurrencePlanner.plan(a.timeline, now - OCCURRENCE_WINDOW, now + 24.hours).map { occurrenceDto(it, prefs, a.definition.title, a.scope) }
+        }.sortedBy { it.plannedAt }
+        return TodayResponse(prefs.zoneId, prefs.formatLocale, prefs.hourCycle, items, now)
+    }
+
+    /** Shared server-side view of one member's occurrence: own state + applied group effects, through the shared reducer state. */
+    private fun Transaction.memberView(o: PlannedOccurrence, userId: UUID, now: Instant): Triple<OwnState, MemberOccurrence, List<ActionType>> {
+        val occurrenceId = UUID.fromString(o.id)
+        val own = loadOwnState(occurrenceId, userId)
+        val applied = sqlQuery(
+            """SELECT e.id, e.type, e.snooze_until, e.snooze_count, e.remote_snooze_count, min(a.applied_at) AS applied_at
+               FROM remote_effects e JOIN effect_applications a ON a.effect_id = e.id AND a.result = 'APPLIED'
+               WHERE e.occurrence_id = ? AND e.target_user_id = ? GROUP BY e.id""",
+            occurrenceId, userId,
+        ) { rs ->
+            EffectRecord(rs.getString("id"), ActionType.valueOf(rs.getString("type")), applied = true, rejection = null, revoked = false,
+                snoozeUntil = rs.instant("snooze_until"), snoozeCount = rs.intOrNull("snooze_count"), remoteSnoozeCount = rs.intOrNull("remote_snooze_count"),
+                seq = 0, learnedAt = rs.instant("applied_at")!!)
+        }.mapIndexed { i, r -> r.copy(seq = (i + 1).toLong()) }
+        val member = MemberOccurrence(o.id, userId.toString(), o.plannedAt, null, confirmed = own, confirmedSeq = applied.size + 1L,
+            confirmedLearnedAt = own.actionAt, effects = applied, seq = applied.size + 1L)
+        return Triple(own, member, applied.mapNotNull { it.type })
+    }
+
+    /** GET /groups/{id}/occurrences: date in the viewer's display zone; private members are `visible=false` (FR-012). */
+    fun Transaction.groupOccurrences(p: Principal, groupId: UUID, date: LocalDate?, cursor: Int, limit: Int, prefs: ViewPrefs): GroupOccurrencesPage {
+        activeMembership(groupId, p.userId) ?: notFound()
+        val now = clock.now()
+        val zone = TimeZone.of(prefs.zoneId)
+        val day = date ?: now.toLocalDateTime(zone).date
+        val from = day.atStartOfDayIn(zone)
+        val until = day.plus(1, DateTimeUnit.DAY).atStartOfDayIn(zone)
+        val alarms = loadAlarms { (AlarmsTable.groupId eq groupId) and (AlarmsTable.deletedAt.isNull() or (AlarmsTable.deletedAt greater from)) }
+        val members = activeMembers(groupId)
+        val names = Users.selectAll().where { Users.id inList members.map { it.userId } }.associate { it[Users.id] to (it[Users.displayName] ?: "") }
+        val all = alarms.flatMap { a -> OccurrencePlanner.plan(a.timeline, from, until).map { a to it } }.sortedBy { it.second.plannedAt }
+        val page = all.drop(cursor).take(limit)
+        val items = page.map { (alarm, o) ->
+            val participants = Participations.selectAll().where { (Participations.alarmId eq alarm.id) and (Participations.optedIn eq true) }
+                .associate { it[Participations.userId] to it[Participations.membershipEpoch] }
+            val views = members.filter { participants[it.userId] == it.epoch }.map { m ->
+                val (_, member, _) = memberView(o, m.userId, now)
+                val view = ResponseVisibility.project(p.userId.toString(),
+                    ResponseVisibility.MemberResponse(m.userId.toString(), member.status(now), member.dismissSource), m.shareResponse)
+                MemberStatusView(m.userId.toString(), names[m.userId] ?: "", view.visible, view.status, view.source)
+            }
+            GroupOccurrenceDto(o.id, o.alarmId, alarm.definition.title, o.plannedAt, o.plannedAt.toLocalDateTime(zone).date,
+                Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), views)
+        }
+        return GroupOccurrencesPage(items, if (all.size > cursor + limit) (cursor + limit).toString() else null)
+    }
+
+    /** GET /history/me: own records of the last 30 days, newest first (PRD 5.3 30일 최소 기록, FR-013). */
+    fun Transaction.history(p: Principal, cursor: Int, limit: Int): HistoryPage {
+        val now = clock.now()
+        val rows = MemberStates.join(Occurrences, org.jetbrains.exposed.sql.JoinType.INNER, MemberStates.occurrenceId, Occurrences.id).selectAll().where {
+            (MemberStates.occurrenceId eq Occurrences.id) and (MemberStates.userId eq p.userId) and (Occurrences.plannedAt greater (now - 30.days))
+        }.toList()
+        val effectsOnly = Effects.selectAll().where { (Effects.targetUserId eq p.userId) and (Effects.createdAt greater (now - 30.days)) }
+            .map { it[Effects.occurrenceId] }.toSet()
+        val occurrenceIds = (rows.map { it[Occurrences.id] } + effectsOnly).toSet()
+        val occurrences = Occurrences.selectAll().where { Occurrences.id inList occurrenceIds.toList() }.toList().sortedByDescending { it[Occurrences.plannedAt] }
+        // A former member keeps their own records but not the group's current alarm title (review m-3).
+        val activeGroups = Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }.toSet()
+        val titles = AlarmsTable.selectAll().where { AlarmsTable.id inList occurrences.map { it[Occurrences.alarmId] }.distinct() }
+            .associate { it[AlarmsTable.id] to it[AlarmsTable.title].takeIf { _ -> it[AlarmsTable.groupId]?.let { g -> g in activeGroups } ?: true } }
+        val page = occurrences.drop(cursor).take(limit)
+        val items = page.map { row ->
+            val o = PlannedOccurrence(row[Occurrences.id].toString(), row[Occurrences.alarmId].toString(), row[Occurrences.scheduleVersion], row[Occurrences.plannedAt], row[Occurrences.localDate])
+            val (own, member, applied) = memberView(o, p.userId, now)
+            HistoryItem(o.id, o.alarmId, titles[row[Occurrences.alarmId]], o.plannedAt, member.status(now), member.dismissSource, OwnStateDto.from(o.id, own), applied)
+        }
+        return HistoryPage(items, if (occurrences.size > cursor + limit) (cursor + limit).toString() else null)
+    }
+}
+
+/**
+ * Cancels not-yet-applied effects to [userId] (revocation/opt-out/leave). Applied ones stay applied: revocation never
+ * re-rings (PRD 3.1 철회). The device is told with REMOTE_EFFECT_REVOKED (pending revoke wins locally anyway).
+ */
+fun Transaction.revokePendingEffects(app: App, alarmId: UUID, userId: UUID, types: Set<ActionType>, groupId: UUID?, membershipEpoch: Long?, closesMembership: Boolean = false) {
+    if (types.isEmpty()) return
+    val now = app.clock.now()
+    val revoked = sqlQuery(
+        "UPDATE remote_effects SET status = 'REVOKED', updated_at = ?, effect_revision = effect_revision + 1 " +
+            "WHERE alarm_id = ? AND target_user_id = ? AND status = 'PENDING' AND type = ANY(?) RETURNING id, occurrence_id",
+        now, alarmId, userId, jdbcTextArray(types.map { it.name }),
+    ) { it.uuid("id")!! to it.uuid("occurrence_id")!! }
+    for ((occurrence, effects) in revoked.groupBy({ it.second }, { it.first })) {
+        // Sum of this target's effect revisions on the occurrence: grows with every revocation, never a wall-clock value (review m-4).
+        val revision = sqlQuery("SELECT COALESCE(SUM(effect_revision), 0) FROM remote_effects WHERE occurrence_id = ? AND target_user_id = ?",
+            occurrence, userId) { it.getLong(1) }.single()
+        emit(app, userId, EventSpec(MessageType.REMOTE_EFFECT_REVOKED, occurrence, revision,
+            RemoteEffectRevoked(occurrence.toString(), effects.map { it.toString() }), groupId = groupId, membershipEpoch = membershipEpoch,
+            closesMembership = closesMembership, occurrenceId = occurrence))
+    }
+}
+
+fun Transaction.jdbcTextArray(values: List<String>): java.sql.Array = jdbc().createArrayOf("text", values.toTypedArray())

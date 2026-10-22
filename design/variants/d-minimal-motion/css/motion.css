@@ -1,0 +1,104 @@
+/* 시안 D 모션 — View Transitions 규칙, 오도미터, 눌림 촉감, 반복 정지, 모션 줄이기.
+   스프링 곡선(--sp-*)과 시간(--sp-*-d)은 js/motion.js가 linear()로 채운다(미지원이면 tokens.css 대체값). */
+
+/* ---------- 오도미터 숫자 ---------- */
+.odo-w { white-space: nowrap; }
+.dg, .dg-in { display: inline-block; }
+.dg { position: relative; }
+.dg.rolling { clip-path: inset(-0.06em -0.1em); }
+.dg-old { position: absolute; left: 0; top: 0; }
+
+.is-ghost { pointer-events: none; }
+
+/* ---------- 눌림 촉감(누르는 동안만, 화면이 다시 그려지기 전) ---------- */
+.btn, .btn-chip, .day, .tp-a, .rbtn, .icon-btn, .row-btn, .arow-main, .tab, .check { transition: transform 110ms var(--e-out); }
+.btn:active:not(:disabled), .btn-chip:active:not(:disabled), .tp-a:active:not(:disabled), .icon-btn:active, .check:active { transform: scale(.97); }
+.day:active:not(:disabled) { transform: scale(.92); }
+.rbtn:active:not(:disabled) { transform: scale(.985); }
+.row-btn:active, .arow-main:active, .tab:active { transform: scale(.992); }
+
+/* ---------- View Transitions ----------
+   이름 붙은 영역: status(상태 바) · scr(폰 화면) · tabs · tabdot(탭 점) · toasts · sheet · gesture · wmain(웹 본문)
+   · ts-h/ts-c/ts-m(행 시각 ↔ 편집 시각, 전환 동안만). 나머지(뷰어·폰 틀)는 root로 즉시 바뀐다. */
+.phone .status { view-transition-name: status; }
+.phone .scr { view-transition-name: scr; }
+.phone .tabs { view-transition-name: tabs; }
+.tab.cur .tab-dot { view-transition-name: tabdot; }
+.toasts { view-transition-name: toasts; }
+.sheet-layer:not(.is-ghost) { view-transition-name: sheet; }
+.gesture { view-transition-name: gesture; }
+.wmain { view-transition-name: wmain; }
+/* 탭 바의 배경 흐림은 전환 스냅샷 위에서 흐린 띠로 남으므로 전환 동안만 끈다(88% 불투명 배경은 유지) */
+html[data-vt] .tabs { backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+html:not([data-vt="theme"]):not([data-vt="view"])::view-transition-old(root) { animation: none; opacity: 0; }
+html:not([data-vt="theme"]):not([data-vt="view"])::view-transition-new(root) { animation: none; }
+html[data-vt="theme"]::view-transition-old(root),
+html[data-vt="theme"]::view-transition-new(root) { animation-duration: 320ms; animation-timing-function: var(--e-std); }
+html[data-vt="view"]::view-transition-old(root),
+html[data-vt="view"]::view-transition-new(root) { animation-duration: 240ms; animation-timing-function: var(--e-std); }
+
+::view-transition-group(*) { animation-duration: 280ms; animation-timing-function: var(--e-std); }
+/* 폰 화면은 폰 모서리 안에서만 움직인다(위층에 그려지므로 직접 잘라 줌) */
+::view-transition-group(scr) { overflow: clip; border-radius: 0 0 48px 48px; animation-duration: var(--sp-nav-d); animation-timing-function: var(--sp-nav); }
+::view-transition-group(status) { overflow: clip; border-radius: 48px 48px 0 0; }
+::view-transition-group(tabs) { overflow: clip; border-radius: 0 0 48px 48px; }
+::view-transition-group(wmain) { overflow: clip; }
+
+/* 푸시/팝: 24px만 밀고 이전 화면은 12px 물러나며 110ms에 사라짐 — 두 화면이 겹쳐 보이는 구간을 최소화(정밀·조용) */
+html[data-vt="push"]::view-transition-old(scr) { animation: 110ms var(--e-in) both vt-out-l; }
+html[data-vt="push"]::view-transition-new(scr) { animation: var(--sp-nav-d) var(--sp-nav) 30ms both vt-in-r; }
+html[data-vt="pop"]::view-transition-old(scr) { animation: 110ms var(--e-in) both vt-out-r; }
+html[data-vt="pop"]::view-transition-new(scr) { animation: var(--sp-nav-d) var(--sp-nav) 30ms both vt-in-l; }
+html[data-vt="push"]::view-transition-old(tabs), html[data-vt="pop"]::view-transition-old(tabs),
+html[data-vt="push"]::view-transition-old(tabdot), html[data-vt="pop"]::view-transition-old(tabdot) { animation: 110ms var(--e-in) both vt-fade-out; }
+html[data-vt="push"]::view-transition-new(tabs), html[data-vt="pop"]::view-transition-new(tabs),
+html[data-vt="push"]::view-transition-new(tabdot), html[data-vt="pop"]::view-transition-new(tabdot) { animation: 220ms var(--e-out) 80ms both vt-fade-in; }
+
+/* 탭: 크로스페이드 + 6px, 탭 점은 그룹 위치가 미끄러짐 */
+html[data-vt="tab"]::view-transition-old(scr) { animation: 120ms var(--e-in) both vt-fade-out; }
+html[data-vt="tab"]::view-transition-new(scr) { animation: 260ms var(--e-out) 60ms both vt-in-up; }
+::view-transition-group(tabdot) { animation-duration: var(--sp-seg-d); animation-timing-function: var(--sp-seg); }
+
+/* 화면 목록 이동·초기화: 페이드만 */
+html[data-vt="fade"]::view-transition-old(scr) { animation: 140ms var(--e-in) both vt-fade-out; }
+html[data-vt="fade"]::view-transition-new(scr) { animation: 240ms var(--e-out) 40ms both vt-fade-in; }
+
+/* 울림 등장: 이전 화면이 어둠(폰 바탕 = 울림 바탕)으로 가라앉고, 울림 화면이 뒤따름. 숫자는 motion.js가 천천히 밝힘 */
+html[data-vt="ring"]::view-transition-old(scr) { animation: 280ms var(--e-std) both vt-fade-out; }
+html[data-vt="ring"]::view-transition-new(scr) { animation: 420ms var(--e-out) 120ms both vt-fade-in; }
+html[data-vt="ring"]::view-transition-group(status) { animation-duration: 380ms; }
+/* 울림 끝(해제·스누즈): 울림이 살짝 작아지며 어둠으로 빠지고, 이전 화면이 돌아온다 */
+html[data-vt="ring-out"]::view-transition-old(scr) { animation: 360ms var(--e-in) both vt-sink; }
+html[data-vt="ring-out"]::view-transition-new(scr) { animation: 360ms var(--e-out) 160ms both vt-fade-in; }
+html[data-vt="ring-out"]::view-transition-new(tabs) { animation: 300ms var(--e-out) 220ms both vt-fade-in; }
+
+/* 행 시각 → 편집 큰 시각(공유 요소). 스냅샷 크기가 달라도 글자 비율이 같아 찌그러지지 않는다 */
+::view-transition-group(ts-h), ::view-transition-group(ts-c), ::view-transition-group(ts-m) { animation-duration: var(--sp-shared-d); animation-timing-function: var(--sp-shared); }
+
+/* 시트가 열린 채 화면이 바뀌면 시트만 페이드 */
+::view-transition-old(sheet) { animation: 180ms var(--e-in) both vt-fade-out; }
+
+/* 웹 관리 본문 */
+html[data-vt="web"]::view-transition-old(wmain) { animation: 120ms var(--e-in) both vt-fade-out; }
+html[data-vt="web"]::view-transition-new(wmain) { animation: 240ms var(--e-out) 40ms both vt-in-up; }
+
+@keyframes vt-out-l { to { opacity: 0; transform: translateX(-12px); } }
+@keyframes vt-out-r { to { opacity: 0; transform: translateX(12px); } }
+@keyframes vt-in-r { from { opacity: 0; transform: translateX(24px); } }
+@keyframes vt-in-l { from { opacity: 0; transform: translateX(-24px); } }
+@keyframes vt-in-up { from { opacity: 0; transform: translateY(6px); } }
+@keyframes vt-fade-out { to { opacity: 0; } }
+@keyframes vt-fade-in { from { opacity: 0; } }
+@keyframes vt-sink { to { opacity: 0; transform: scale(.985); } }
+
+/* ---------- 반복 애니메이션은 보일 때만 ---------- */
+html.doc-hidden .ring.lit .ring-glow i, html.doc-hidden .ring.lit .pulse,
+.ring.lit.offscreen .ring-glow i, .ring.lit.offscreen .pulse { animation-play-state: paused; }
+
+/* ---------- 모션 줄이기(html.rm = prefers-reduced-motion 또는 뷰어 토글) ----------
+   이동·튐·반복 없음. JS는 View Transition을 건너뛰고 120ms 안팎 페이드만 쓴다. */
+html.rm .ring-glow i, html.rm .pulse { animation: none !important; }
+html.rm .ring-glow { transition: opacity 160ms linear; }
+html.rm .btn, html.rm .btn-chip, html.rm .day, html.rm .tp-a, html.rm .rbtn, html.rm .icon-btn,
+html.rm .row-btn, html.rm .arow-main, html.rm .tab, html.rm .check { transition: none; transform: none !important; }

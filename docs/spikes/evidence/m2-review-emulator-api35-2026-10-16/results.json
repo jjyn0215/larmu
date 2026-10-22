@@ -1,0 +1,206 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "persist.sys.timezone": "Etc/UTC"
+      },
+      "tzdata": "008.001|2024a|001",
+      "caps": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": "reconciled"
+    },
+    "note": ""
+  },
+  {
+    "case": "instrumented",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "dev.letsalarm.shared.test all passed",
+        "ok": true
+      },
+      {
+        "check": "dev.letsalarm.android.debug.test all passed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "tests": {
+        "dev.letsalarm.shared.test": 20,
+        "dev.letsalarm.android.debug.test": 2
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "snooze-monotonic-clock-change",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "clock 3 min back: re-armed at now+remaining, rang 5 real minutes after the snooze",
+        "ok": true
+      },
+      {
+        "check": "clock 20 min forward: not missed, rang 5 real minutes after the snooze",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "back": {
+        "snoozeUntilUtc": 1792092243263,
+        "status": "SNOOZED",
+        "triggerMs": 1792092063247,
+        "expectedTriggerMs": 1792092063431,
+        "realMsToReRing": 299921,
+        "timeSetReconcile": true
+      },
+      "forward": {
+        "snoozeUntilUtc": 1792092365190,
+        "status": "SNOOZED",
+        "triggerMs": 1792093565197,
+        "expectedTriggerMs": 1792093565637,
+        "realMsToReRing": 299630,
+        "timeSetReconcile": true
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "fgs-start-without-exact-permission",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "startForegroundService accepted (app in foreground)",
+        "ok": true
+      },
+      {
+        "check": "startForeground attempted and outcome recorded",
+        "ok": true
+      },
+      {
+        "check": "no ForegroundServiceDidNotStartInTimeException",
+        "ok": true
+      },
+      {
+        "check": "process alive",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "outcome": {
+        "event": "FGS_START_REJECTED",
+        "type": 1024,
+        "policyType": null,
+        "error": "SecurityException"
+      },
+      "sdk": 35
+    },
+    "note": ""
+  },
+  {
+    "case": "direct-boot-ring-dismiss-before-unlock",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "rebooted",
+        "ok": true
+      },
+      {
+        "check": "user RUNNING_LOCKED after boot",
+        "ok": true
+      },
+      {
+        "check": "LOCKED_BOOT reconcile from DE only",
+        "ok": true
+      },
+      {
+        "check": "re-armed from DE at the same UTC",
+        "ok": true
+      },
+      {
+        "check": "fired before first unlock (DE trigger)",
+        "ok": true
+      },
+      {
+        "check": "ring has no title before unlock (generic name)",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x400",
+        "ok": true
+      },
+      {
+        "check": "ringing UI over keyguard",
+        "ok": true
+      },
+      {
+        "check": "dismiss recorded in DE journal while locked",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "unlocked with PIN",
+        "ok": true
+      },
+      {
+        "check": "DE journal merged into CE after unlock",
+        "ok": true
+      },
+      {
+        "check": "action queued in outbox once",
+        "ok": true
+      },
+      {
+        "check": "no duplicate ring after unlock",
+        "ok": true
+      },
+      {
+        "check": "ledger state matches the action",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "rebootSeconds": 43.8,
+      "lateMs": 68,
+      "keyguardBefore": true,
+      "tapped": null,
+      "deJournalBeforeUnlock": 2,
+      "mergeApplied": 2
+    },
+    "note": ""
+  }
+]

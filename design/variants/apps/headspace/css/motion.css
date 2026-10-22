@@ -1,0 +1,72 @@
+/* 모션 M1~M7 키프레임·View Transition 규칙·모션 줄이기. 값은 README 모션 스펙과 같다. */
+
+/* M1 해돋이: 해가 언덕 뒤에서 천천히 떠오르고 후광이 번진다 */
+.a-sun-g.rise { animation: sun-rise var(--t-rise) var(--ease-dawn) both; }
+.a-sun-g.rise .a-halo { transform-box: fill-box; transform-origin: center; animation: halo-in 1700ms var(--ease-dawn) both; }
+.a-sun-g.rise .a-halo.h1 { animation-delay: 200ms; }
+.a-sun-g.rise .a-halo.h2 { animation-delay: 380ms; }
+.a-sun-g.rise .a-halo.h3 { animation-delay: 560ms; }
+.a-orbs.rise .a-orb { transform-box: fill-box; transform-origin: center; animation: orb-in 1200ms var(--ease-dawn) both; }
+.a-orbs.rise .o2 { animation-delay: 160ms; }
+.a-orbs.rise .o3 { animation-delay: 320ms; }
+@keyframes sun-rise { from { transform: translateY(54px); } to { transform: none; } }
+@keyframes halo-in { from { transform: scale(.55); opacity: 0; } }
+@keyframes orb-in { from { transform: translateY(26px) scale(.8); opacity: 0; } }
+@keyframes drift { from { transform: translateX(-16px); } to { transform: translateX(16px); } }
+@keyframes twinkle { 0%, 100% { opacity: .35; transform: scale(.75); } 50% { opacity: 1; transform: scale(1); } }
+
+/* M2 숨 쉬는 후광: 4초 들숨 · 4초 날숨 */
+.ring .halo.h1 { animation: breathe var(--t-breath) var(--ease-soft) infinite; }
+.ring .halo.h2 { animation: breathe var(--t-breath) var(--ease-soft) .5s infinite; }
+.ring .halo.h3 { animation: breathe var(--t-breath) var(--ease-soft) 1s infinite; }
+.ring .ring-glow { animation: breathe-glow var(--t-breath) var(--ease-soft) infinite; }
+.ring .live-dot { animation: live 1.8s ease-in-out infinite; }
+.ring .art-bands .band { animation: sway 14s ease-in-out infinite alternate; }
+.ring .art-bands .b2, .ring .art-bands .b5 { animation-duration: 18s; animation-direction: alternate-reverse; }
+.ring .art-bands .b3 { animation-duration: 22s; }
+@keyframes breathe { 0%, 100% { transform: translate(-50%, -50%) scale(.9); } 50% { transform: translate(-50%, -50%) scale(1.07); } }
+@keyframes breathe-glow { 0%, 100% { opacity: .65; transform: translate(-50%, -50%) scale(.94); } 50% { opacity: 1; transform: translate(-50%, -50%) scale(1.04); } }
+@keyframes live { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes sway { from { transform: translateX(-8px); } to { transform: translateX(8px); } }
+@keyframes zz-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+
+/* 울림 진입: 띠가 아래에서 차오른다(버튼은 움직이지 않고 처음부터 누를 수 있다) */
+.phone.ring-enter .art-bands.back { animation: band-rise 1400ms var(--ease-dawn) both; }
+.phone.ring-enter .art-bands.front { animation: band-rise 1700ms var(--ease-dawn) both; }
+.phone.ring-enter .ring-head { animation: fade-up 800ms var(--ease-dawn) .1s both; }
+@keyframes band-rise { from { transform: translateY(90px); opacity: .2; } }
+@keyframes fade-up { from { transform: translateY(14px); opacity: 0; } }
+
+/* M5 화면 전환(View Transitions). 뷰어 바깥(root)은 움직이지 않는다 */
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-group(screen) { animation-duration: var(--t-screen); }
+::view-transition-old(tabbar), ::view-transition-new(tabbar) { animation-duration: 320ms; }
+html[data-vt='push']::view-transition-old(screen) { animation: vt-out 260ms var(--ease-out-quick) both; }
+html[data-vt='push']::view-transition-new(screen) { animation: vt-rise 520ms var(--ease-dawn) both; }
+html[data-vt='back']::view-transition-old(screen) { animation: vt-sink 300ms var(--ease-out-quick) both; }
+html[data-vt='back']::view-transition-new(screen) { animation: vt-in 460ms var(--ease-dawn) both; }
+html[data-vt='tab']::view-transition-old(screen) { animation: vt-out 220ms var(--ease-out-quick) both; }
+html[data-vt='tab']::view-transition-new(screen) { animation: vt-breathe-in 420ms var(--ease-dawn) both; }
+html[data-vt='step']::view-transition-old(screen) { animation: vt-left-out 280ms var(--ease-out-quick) both; }
+html[data-vt='step']::view-transition-new(screen) { animation: vt-right-in 480ms var(--ease-dawn) both; }
+html[data-vt='hero']::view-transition-old(screen), html[data-vt='hero-back']::view-transition-old(screen) { animation: vt-out 300ms var(--ease-out-quick) both; }
+html[data-vt='hero']::view-transition-new(screen), html[data-vt='hero-back']::view-transition-new(screen) { animation: vt-in 460ms var(--ease-dawn) 90ms both; }
+html[data-vt='hero'] .vt-hero, html[data-vt='hero-back'] .vt-hero { view-transition-name: hero; }
+::view-transition-group(hero) { animation-duration: 640ms; animation-timing-function: var(--ease-soft); z-index: 5; }
+::view-transition-old(hero), ::view-transition-new(hero) { animation-duration: 640ms; height: 100%; object-fit: contain; }
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; } }
+@keyframes vt-rise { from { opacity: 0; transform: translateY(18px); } }
+@keyframes vt-sink { to { opacity: 0; transform: translateY(14px); } }
+@keyframes vt-breathe-in { from { opacity: 0; transform: scale(.985); } }
+@keyframes vt-left-out { to { opacity: 0; transform: translateX(-28px); } }
+@keyframes vt-right-in { from { opacity: 0; transform: translateX(32px); } }
+
+/* 모션 줄이기: 뷰어 토글 또는 OS 설정 */
+html[data-motion='reduce'] *, html[data-motion='reduce'] *::before, html[data-motion='reduce'] *::after {
+  animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important; transition-delay: 0ms !important; scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}

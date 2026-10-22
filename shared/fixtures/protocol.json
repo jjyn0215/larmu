@@ -1,0 +1,387 @@
+{
+ "description": "PRD 7.3 wire format. Golden bytes produced by tools/reference.py with explicit field order; Kotlin must encode identically.",
+ "golden": [
+  {
+   "name": "alarm-upsert-worst-case",
+   "wire": "{\"schemaVersion\":1,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000001\",\"channel\":\"STATE\",\"type\":\"ALARM_UPSERT\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"membershipEpoch\":\"7\",\"aggregateId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"aggregateRevision\":\"9007199254740993\",\"eventSeq\":\"18446744\",\"issuedAt\":\"2026-10-12T21:00:00.500Z\",\"effectiveAt\":\"2026-10-12T21:00:00Z\",\"payload\":\"{\\\"type\\\":\\\"ALARM_UPSERT\\\",\\\"definition\\\":{\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"scope\\\":\\\"GROUP\\\",\\\"groupId\\\":\\\"99999999-9999-4999-8999-999999999999\\\",\\\"title\\\":\\\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\\\",\\\"revision\\\":\\\"9007199254740993\\\",\\\"schedule\\\":{\\\"scheduleVersion\\\":\\\"3\\\",\\\"effectiveAt\\\":\\\"2026-10-12T21:00:00Z\\\",\\\"localTime\\\":\\\"07:00\\\",\\\"weekdays\\\":31,\\\"zoneId\\\":\\\"America/Argentina/Buenos_Aires\\\",\\\"startDate\\\":\\\"2026-10-01\\\",\\\"endDate\\\":\\\"2027-12-31\\\",\\\"enabled\\\":true}},\\\"participation\\\":{\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"userId\\\":\\\"11111111-1111-4111-8111-111111111111\\\",\\\"optedIn\\\":true,\\\"revision\\\":\\\"12\\\",\\\"membershipEpoch\\\":\\\"7\\\",\\\"snoozeMinutes\\\":15,\\\"dismissScope\\\":\\\"CONSENTED_GROUP\\\",\\\"snoozeScope\\\":\\\"CONSENTED_GROUP\\\",\\\"allowRemoteDismiss\\\":true,\\\"allowRemoteSnooze\\\":true,\\\"dismissConsentEpoch\\\":\\\"5\\\",\\\"snoozeConsentEpoch\\\":\\\"6\\\"},\\\"binding\\\":{\\\"deviceId\\\":\\\"d1d1d1d1-0000-4000-8000-000000000001\\\",\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"enabled\\\":true,\\\"revision\\\":\\\"2\\\"},\\\"ownStates\\\":[{\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"kind\\\":\\\"SNOOZED\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"ownSnoozeCount\\\":1,\\\"remoteSnoozeCount\\\":1,\\\"revision\\\":\\\"8\\\",\\\"actionAt\\\":\\\"2026-10-12T22:00:00.123Z\\\",\\\"lastActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\"}],\\\"effects\\\":[{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"SNOOZE\\\",\\\"targetConsentEpoch\\\":\\\"6\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"snoozeCount\\\":2,\\\"remoteSnoozeCount\\\":1,\\\"ringingCycleId\\\":\\\"c-0001\\\",\\\"actorUserId\\\":\\\"22222222-2222-4222-8222-222222222222\\\"}]}\"}",
+   "fcmBytes": 2646,
+   "fcmData": {
+    "schemaVersion": "1",
+    "eventId": "aaaaaaaa-0000-4000-8000-000000000001",
+    "channel": "STATE",
+    "type": "ALARM_UPSERT",
+    "planAlgorithmVersion": "1",
+    "engineCapabilities": "[]",
+    "targetUserId": "11111111-1111-4111-8111-111111111111",
+    "targetDeviceId": "d1d1d1d1-0000-4000-8000-000000000001",
+    "sessionEpoch": "4",
+    "groupId": "99999999-9999-4999-8999-999999999999",
+    "membershipEpoch": "7",
+    "aggregateId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "aggregateRevision": "9007199254740993",
+    "eventSeq": "18446744",
+    "issuedAt": "2026-10-12T21:00:00.500Z",
+    "effectiveAt": "2026-10-12T21:00:00Z",
+    "payload": "{\"type\":\"ALARM_UPSERT\",\"definition\":{\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"scope\":\"GROUP\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"title\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\",\"revision\":\"9007199254740993\",\"schedule\":{\"scheduleVersion\":\"3\",\"effectiveAt\":\"2026-10-12T21:00:00Z\",\"localTime\":\"07:00\",\"weekdays\":31,\"zoneId\":\"America/Argentina/Buenos_Aires\",\"startDate\":\"2026-10-01\",\"endDate\":\"2027-12-31\",\"enabled\":true}},\"participation\":{\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"userId\":\"11111111-1111-4111-8111-111111111111\",\"optedIn\":true,\"revision\":\"12\",\"membershipEpoch\":\"7\",\"snoozeMinutes\":15,\"dismissScope\":\"CONSENTED_GROUP\",\"snoozeScope\":\"CONSENTED_GROUP\",\"allowRemoteDismiss\":true,\"allowRemoteSnooze\":true,\"dismissConsentEpoch\":\"5\",\"snoozeConsentEpoch\":\"6\"},\"binding\":{\"deviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"enabled\":true,\"revision\":\"2\"},\"ownStates\":[{\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"kind\":\"SNOOZED\",\"snoozeUntil\":\"2026-10-12T22:15:00Z\",\"ownSnoozeCount\":1,\"remoteSnoozeCount\":1,\"revision\":\"8\",\"actionAt\":\"2026-10-12T22:00:00.123Z\",\"lastActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}],\"effects\":[{\"effectId\":\"e0e0e0e0-0000-4000-8000-000000000001\",\"originActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"type\":\"SNOOZE\",\"targetConsentEpoch\":\"6\",\"expiresAt\":\"2026-10-12T22:02:00Z\",\"snoozeUntil\":\"2026-10-12T22:15:00Z\",\"snoozeCount\":2,\"remoteSnoozeCount\":1,\"ringingCycleId\":\"c-0001\",\"actorUserId\":\"22222222-2222-4222-8222-222222222222\"}]}"
+   }
+  },
+  {
+   "name": "stop-compact-command",
+   "wire": "{\"schemaVersion\":1,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000002\",\"channel\":\"COMMAND\",\"type\":\"STOP_OCCURRENCE\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"membershipEpoch\":\"7\",\"aggregateId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"aggregateRevision\":\"3\",\"eventSeq\":\"19\",\"effectId\":\"e0e0e0e0-0000-4000-8000-000000000001\",\"originActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"source\":\"GROUP_REMOTE\",\"targetConsentEpoch\":\"5\",\"issuedAt\":\"2026-10-12T22:00:00Z\",\"expiresAt\":\"2026-10-12T22:02:00Z\",\"payload\":\"{\\\"type\\\":\\\"STOP_OCCURRENCE\\\",\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"memberStateRevision\\\":\\\"3\\\",\\\"effect\\\":{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"DISMISS\\\",\\\"targetConsentEpoch\\\":\\\"5\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\"}}\"}",
+   "fcmBytes": 1143,
+   "fcmData": {
+    "schemaVersion": "1",
+    "eventId": "aaaaaaaa-0000-4000-8000-000000000002",
+    "channel": "COMMAND",
+    "type": "STOP_OCCURRENCE",
+    "planAlgorithmVersion": "1",
+    "engineCapabilities": "[]",
+    "targetUserId": "11111111-1111-4111-8111-111111111111",
+    "targetDeviceId": "d1d1d1d1-0000-4000-8000-000000000001",
+    "sessionEpoch": "4",
+    "groupId": "99999999-9999-4999-8999-999999999999",
+    "membershipEpoch": "7",
+    "aggregateId": "5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b",
+    "aggregateRevision": "3",
+    "eventSeq": "19",
+    "effectId": "e0e0e0e0-0000-4000-8000-000000000001",
+    "originActionId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "source": "GROUP_REMOTE",
+    "targetConsentEpoch": "5",
+    "issuedAt": "2026-10-12T22:00:00Z",
+    "expiresAt": "2026-10-12T22:02:00Z",
+    "payload": "{\"type\":\"STOP_OCCURRENCE\",\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"memberStateRevision\":\"3\",\"effect\":{\"effectId\":\"e0e0e0e0-0000-4000-8000-000000000001\",\"originActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"type\":\"DISMISS\",\"targetConsentEpoch\":\"5\",\"expiresAt\":\"2026-10-12T22:02:00Z\"}}"
+   }
+  },
+  {
+   "name": "escaping-title",
+   "wire": "{\"schemaVersion\":1,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000003\",\"channel\":\"STATE\",\"type\":\"ALARM_UPSERT\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"membershipEpoch\":\"7\",\"aggregateId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"aggregateRevision\":\"9007199254740993\",\"eventSeq\":\"18446744\",\"issuedAt\":\"2026-10-12T21:00:00.500Z\",\"effectiveAt\":\"2026-10-12T21:00:00Z\",\"payload\":\"{\\\"type\\\":\\\"ALARM_UPSERT\\\",\\\"definition\\\":{\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"scope\\\":\\\"GROUP\\\",\\\"groupId\\\":\\\"99999999-9999-4999-8999-999999999999\\\",\\\"title\\\":\\\"quote \\\\\\\" backslash \\\\\\\\ newline \\\\n $x ${y} 한글\\\",\\\"revision\\\":\\\"9007199254740993\\\",\\\"schedule\\\":{\\\"scheduleVersion\\\":\\\"3\\\",\\\"effectiveAt\\\":\\\"2026-10-12T21:00:00Z\\\",\\\"localTime\\\":\\\"07:00\\\",\\\"weekdays\\\":31,\\\"zoneId\\\":\\\"America/Argentina/Buenos_Aires\\\",\\\"startDate\\\":\\\"2026-10-01\\\",\\\"endDate\\\":\\\"2027-12-31\\\",\\\"enabled\\\":true}},\\\"participation\\\":{\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"userId\\\":\\\"11111111-1111-4111-8111-111111111111\\\",\\\"optedIn\\\":true,\\\"revision\\\":\\\"12\\\",\\\"membershipEpoch\\\":\\\"7\\\",\\\"snoozeMinutes\\\":15,\\\"dismissScope\\\":\\\"CONSENTED_GROUP\\\",\\\"snoozeScope\\\":\\\"CONSENTED_GROUP\\\",\\\"allowRemoteDismiss\\\":true,\\\"allowRemoteSnooze\\\":true,\\\"dismissConsentEpoch\\\":\\\"5\\\",\\\"snoozeConsentEpoch\\\":\\\"6\\\"},\\\"binding\\\":{\\\"deviceId\\\":\\\"d1d1d1d1-0000-4000-8000-000000000001\\\",\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"enabled\\\":true,\\\"revision\\\":\\\"2\\\"},\\\"ownStates\\\":[{\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"kind\\\":\\\"SNOOZED\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"ownSnoozeCount\\\":1,\\\"remoteSnoozeCount\\\":1,\\\"revision\\\":\\\"8\\\",\\\"actionAt\\\":\\\"2026-10-12T22:00:00.123Z\\\",\\\"lastActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\"}],\\\"effects\\\":[{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"SNOOZE\\\",\\\"targetConsentEpoch\\\":\\\"6\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"snoozeCount\\\":2,\\\"remoteSnoozeCount\\\":1,\\\"ringingCycleId\\\":\\\"c-0001\\\",\\\"actorUserId\\\":\\\"22222222-2222-4222-8222-222222222222\\\"}]}\"}",
+   "fcmBytes": 2378,
+   "fcmData": {
+    "schemaVersion": "1",
+    "eventId": "aaaaaaaa-0000-4000-8000-000000000003",
+    "channel": "STATE",
+    "type": "ALARM_UPSERT",
+    "planAlgorithmVersion": "1",
+    "engineCapabilities": "[]",
+    "targetUserId": "11111111-1111-4111-8111-111111111111",
+    "targetDeviceId": "d1d1d1d1-0000-4000-8000-000000000001",
+    "sessionEpoch": "4",
+    "groupId": "99999999-9999-4999-8999-999999999999",
+    "membershipEpoch": "7",
+    "aggregateId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "aggregateRevision": "9007199254740993",
+    "eventSeq": "18446744",
+    "issuedAt": "2026-10-12T21:00:00.500Z",
+    "effectiveAt": "2026-10-12T21:00:00Z",
+    "payload": "{\"type\":\"ALARM_UPSERT\",\"definition\":{\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"scope\":\"GROUP\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"title\":\"quote \\\" backslash \\\\ newline \\n $x ${y} 한글\",\"revision\":\"9007199254740993\",\"schedule\":{\"scheduleVersion\":\"3\",\"effectiveAt\":\"2026-10-12T21:00:00Z\",\"localTime\":\"07:00\",\"weekdays\":31,\"zoneId\":\"America/Argentina/Buenos_Aires\",\"startDate\":\"2026-10-01\",\"endDate\":\"2027-12-31\",\"enabled\":true}},\"participation\":{\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"userId\":\"11111111-1111-4111-8111-111111111111\",\"optedIn\":true,\"revision\":\"12\",\"membershipEpoch\":\"7\",\"snoozeMinutes\":15,\"dismissScope\":\"CONSENTED_GROUP\",\"snoozeScope\":\"CONSENTED_GROUP\",\"allowRemoteDismiss\":true,\"allowRemoteSnooze\":true,\"dismissConsentEpoch\":\"5\",\"snoozeConsentEpoch\":\"6\"},\"binding\":{\"deviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"enabled\":true,\"revision\":\"2\"},\"ownStates\":[{\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"kind\":\"SNOOZED\",\"snoozeUntil\":\"2026-10-12T22:15:00Z\",\"ownSnoozeCount\":1,\"remoteSnoozeCount\":1,\"revision\":\"8\",\"actionAt\":\"2026-10-12T22:00:00.123Z\",\"lastActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}],\"effects\":[{\"effectId\":\"e0e0e0e0-0000-4000-8000-000000000001\",\"originActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"type\":\"SNOOZE\",\"targetConsentEpoch\":\"6\",\"expiresAt\":\"2026-10-12T22:02:00Z\",\"snoozeUntil\":\"2026-10-12T22:15:00Z\",\"snoozeCount\":2,\"remoteSnoozeCount\":1,\"ringingCycleId\":\"c-0001\",\"actorUserId\":\"22222222-2222-4222-8222-222222222222\"}]}"
+   }
+  }
+ ],
+ "oversize": {
+  "wire": "{\"schemaVersion\":1,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000004\",\"channel\":\"STATE\",\"type\":\"ALARM_UPSERT\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"membershipEpoch\":\"7\",\"aggregateId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"aggregateRevision\":\"9007199254740993\",\"eventSeq\":\"18446744\",\"issuedAt\":\"2026-10-12T21:00:00.500Z\",\"effectiveAt\":\"2026-10-12T21:00:00Z\",\"payload\":\"{\\\"type\\\":\\\"ALARM_UPSERT\\\",\\\"definition\\\":{\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"scope\\\":\\\"GROUP\\\",\\\"groupId\\\":\\\"99999999-9999-4999-8999-999999999999\\\",\\\"title\\\":\\\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\\\",\\\"revision\\\":\\\"9007199254740993\\\",\\\"schedule\\\":{\\\"scheduleVersion\\\":\\\"3\\\",\\\"effectiveAt\\\":\\\"2026-10-12T21:00:00Z\\\",\\\"localTime\\\":\\\"07:00\\\",\\\"weekdays\\\":31,\\\"zoneId\\\":\\\"America/Argentina/Buenos_Aires\\\",\\\"startDate\\\":\\\"2026-10-01\\\",\\\"endDate\\\":\\\"2027-12-31\\\",\\\"enabled\\\":true}},\\\"participation\\\":{\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"userId\\\":\\\"11111111-1111-4111-8111-111111111111\\\",\\\"optedIn\\\":true,\\\"revision\\\":\\\"12\\\",\\\"membershipEpoch\\\":\\\"7\\\",\\\"snoozeMinutes\\\":15,\\\"dismissScope\\\":\\\"CONSENTED_GROUP\\\",\\\"snoozeScope\\\":\\\"CONSENTED_GROUP\\\",\\\"allowRemoteDismiss\\\":true,\\\"allowRemoteSnooze\\\":true,\\\"dismissConsentEpoch\\\":\\\"5\\\",\\\"snoozeConsentEpoch\\\":\\\"6\\\"},\\\"binding\\\":{\\\"deviceId\\\":\\\"d1d1d1d1-0000-4000-8000-000000000001\\\",\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"enabled\\\":true,\\\"revision\\\":\\\"2\\\"},\\\"ownStates\\\":[{\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"kind\\\":\\\"SNOOZED\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"ownSnoozeCount\\\":1,\\\"remoteSnoozeCount\\\":1,\\\"revision\\\":\\\"8\\\",\\\"actionAt\\\":\\\"2026-10-12T22:00:00.123Z\\\",\\\"lastActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\"},{\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"kind\\\":\\\"SNOOZED\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"ownSnoozeCount\\\":1,\\\"remoteSnoozeCount\\\":1,\\\"revision\\\":\\\"8\\\",\\\"actionAt\\\":\\\"2026-10-12T22:00:00.123Z\\\",\\\"lastActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\"},{\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"kind\\\":\\\"SNOOZED\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"ownSnoozeCount\\\":1,\\\"remoteSnoozeCount\\\":1,\\\"revision\\\":\\\"8\\\",\\\"actionAt\\\":\\\"2026-10-12T22:00:00.123Z\\\",\\\"lastActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\"},{\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"kind\\\":\\\"SNOOZED\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"ownSnoozeCount\\\":1,\\\"remoteSnoozeCount\\\":1,\\\"revision\\\":\\\"8\\\",\\\"actionAt\\\":\\\"2026-10-12T22:00:00.123Z\\\",\\\"lastActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\"}],\\\"effects\\\":[{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"SNOOZE\\\",\\\"targetConsentEpoch\\\":\\\"6\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"snoozeCount\\\":2,\\\"remoteSnoozeCount\\\":1,\\\"ringingCycleId\\\":\\\"c-0001\\\",\\\"actorUserId\\\":\\\"22222222-2222-4222-8222-222222222222\\\"},{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"SNOOZE\\\",\\\"targetConsentEpoch\\\":\\\"6\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"snoozeCount\\\":2,\\\"remoteSnoozeCount\\\":1,\\\"ringingCycleId\\\":\\\"c-0001\\\",\\\"actorUserId\\\":\\\"22222222-2222-4222-8222-222222222222\\\"},{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"SNOOZE\\\",\\\"targetConsentEpoch\\\":\\\"6\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"snoozeCount\\\":2,\\\"remoteSnoozeCount\\\":1,\\\"ringingCycleId\\\":\\\"c-0001\\\",\\\"actorUserId\\\":\\\"22222222-2222-4222-8222-222222222222\\\"},{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"SNOOZE\\\",\\\"targetConsentEpoch\\\":\\\"6\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\",\\\"snoozeUntil\\\":\\\"2026-10-12T22:15:00Z\\\",\\\"snoozeCount\\\":2,\\\"remoteSnoozeCount\\\":1,\\\"ringingCycleId\\\":\\\"c-0001\\\",\\\"actorUserId\\\":\\\"22222222-2222-4222-8222-222222222222\\\"}]}\"}",
+  "fcmBytes": 4800,
+  "cursor": "18446744",
+  "hintWire": "{\"schemaVersion\":1,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000004\",\"channel\":\"STATE\",\"type\":\"SYNC_FETCH_HINT\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"membershipEpoch\":\"7\",\"aggregateId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"aggregateRevision\":\"9007199254740993\",\"eventSeq\":\"18446744\",\"issuedAt\":\"2026-10-12T21:00:00.500Z\",\"payload\":\"{\\\"type\\\":\\\"SYNC_FETCH_HINT\\\",\\\"aggregateId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"revision\\\":\\\"9007199254740993\\\",\\\"cursor\\\":\\\"18446744\\\",\\\"reason\\\":\\\"PAYLOAD_TOO_LARGE\\\"}\"}",
+  "hintBytes": 709
+ },
+ "sizeBoundary": [
+  {
+   "label": "ascii",
+   "char": "a",
+   "count": 3492,
+   "suffix": "",
+   "bytes": 3500,
+   "fits": true
+  },
+  {
+   "label": "ascii",
+   "char": "a",
+   "count": 3493,
+   "suffix": "",
+   "bytes": 3501,
+   "fits": false
+  },
+  {
+   "label": "hangul-3-bytes",
+   "char": "한",
+   "count": 1164,
+   "suffix": "",
+   "bytes": 3500,
+   "fits": true
+  },
+  {
+   "label": "hangul-3-bytes",
+   "char": "한",
+   "count": 1164,
+   "suffix": "a",
+   "bytes": 3501,
+   "fits": false
+  },
+  {
+   "label": "quote-escaped-2-bytes",
+   "char": "\"",
+   "count": 1746,
+   "suffix": "",
+   "bytes": 3500,
+   "fits": true
+  },
+  {
+   "label": "quote-escaped-2-bytes",
+   "char": "\"",
+   "count": 1746,
+   "suffix": "a",
+   "bytes": 3501,
+   "fits": false
+  },
+  {
+   "label": "emoji-4-bytes",
+   "char": "😀",
+   "count": 873,
+   "suffix": "",
+   "bytes": 3500,
+   "fits": true
+  }
+ ],
+ "decimal": {
+  "valid": [
+   "0",
+   "1",
+   "9007199254740993",
+   "9223372036854775807"
+  ],
+  "invalid": [
+   "",
+   "01",
+   "+1",
+   "-1",
+   "1e3",
+   "1.0",
+   " 1",
+   "9223372036854775808",
+   "0x10"
+  ]
+ },
+ "forwardCompat": {
+  "base": "{\"schemaVersion\":1,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000002\",\"channel\":\"COMMAND\",\"type\":\"STOP_OCCURRENCE\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"membershipEpoch\":\"7\",\"aggregateId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"aggregateRevision\":\"3\",\"eventSeq\":\"19\",\"effectId\":\"e0e0e0e0-0000-4000-8000-000000000001\",\"originActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"source\":\"GROUP_REMOTE\",\"targetConsentEpoch\":\"5\",\"issuedAt\":\"2026-10-12T22:00:00Z\",\"expiresAt\":\"2026-10-12T22:02:00Z\",\"payload\":\"{\\\"type\\\":\\\"STOP_OCCURRENCE\\\",\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"memberStateRevision\\\":\\\"3\\\",\\\"effect\\\":{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"DISMISS\\\",\\\"targetConsentEpoch\\\":\\\"5\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\"}}\"}",
+  "withUnknownFields": "{\"schemaVersion\":1,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000002\",\"channel\":\"COMMAND\",\"type\":\"STOP_OCCURRENCE\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"groupId\":\"99999999-9999-4999-8999-999999999999\",\"membershipEpoch\":\"7\",\"aggregateId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"aggregateRevision\":\"3\",\"eventSeq\":\"19\",\"effectId\":\"e0e0e0e0-0000-4000-8000-000000000001\",\"originActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"source\":\"GROUP_REMOTE\",\"targetConsentEpoch\":\"5\",\"issuedAt\":\"2026-10-12T22:00:00Z\",\"expiresAt\":\"2026-10-12T22:02:00Z\",\"payload\":\"{\\\"type\\\":\\\"STOP_OCCURRENCE\\\",\\\"alarmId\\\":\\\"7c9e6679-7425-40de-944b-e07fc1f90ae7\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"memberStateRevision\\\":\\\"3\\\",\\\"effect\\\":{\\\"effectId\\\":\\\"e0e0e0e0-0000-4000-8000-000000000001\\\",\\\"originActionId\\\":\\\"0f8fad5b-d9cb-469f-a165-70867728950e\\\",\\\"occurrenceId\\\":\\\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\\\",\\\"type\\\":\\\"DISMISS\\\",\\\"targetConsentEpoch\\\":\\\"5\\\",\\\"expiresAt\\\":\\\"2026-10-12T22:02:00Z\\\",\\\"futureEffectField\\\":true},\\\"futurePayloadField\\\":1}\",\"futureEnvelopeField\":\"x\"}",
+  "fcmWithUnknownKey": {
+   "schemaVersion": "1",
+   "eventId": "aaaaaaaa-0000-4000-8000-000000000002",
+   "channel": "COMMAND",
+   "type": "STOP_OCCURRENCE",
+   "planAlgorithmVersion": "1",
+   "engineCapabilities": "[]",
+   "targetUserId": "11111111-1111-4111-8111-111111111111",
+   "targetDeviceId": "d1d1d1d1-0000-4000-8000-000000000001",
+   "sessionEpoch": "4",
+   "groupId": "99999999-9999-4999-8999-999999999999",
+   "membershipEpoch": "7",
+   "aggregateId": "5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b",
+   "aggregateRevision": "3",
+   "eventSeq": "19",
+   "effectId": "e0e0e0e0-0000-4000-8000-000000000001",
+   "originActionId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+   "source": "GROUP_REMOTE",
+   "targetConsentEpoch": "5",
+   "issuedAt": "2026-10-12T22:00:00Z",
+   "expiresAt": "2026-10-12T22:02:00Z",
+   "payload": "{\"type\":\"STOP_OCCURRENCE\",\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"memberStateRevision\":\"3\",\"effect\":{\"effectId\":\"e0e0e0e0-0000-4000-8000-000000000001\",\"originActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"type\":\"DISMISS\",\"targetConsentEpoch\":\"5\",\"expiresAt\":\"2026-10-12T22:02:00Z\"}}",
+   "futureKey": "v"
+  },
+  "newerSchema": "{\"schemaVersion\":2,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000009\",\"channel\":\"STATE\",\"type\":\"FUTURE_TYPE\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"aggregateId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"aggregateRevision\":\"1\",\"eventSeq\":\"20\",\"issuedAt\":\"2026-10-12T22:00:00Z\",\"payload\":\"{\\\"type\\\":\\\"FUTURE_TYPE\\\"}\"}",
+  "unknownTypeSameSchema": "{\"schemaVersion\":1,\"eventId\":\"aaaaaaaa-0000-4000-8000-000000000009\",\"channel\":\"STATE\",\"type\":\"FUTURE_TYPE\",\"planAlgorithmVersion\":1,\"engineCapabilities\":[],\"targetUserId\":\"11111111-1111-4111-8111-111111111111\",\"targetDeviceId\":\"d1d1d1d1-0000-4000-8000-000000000001\",\"sessionEpoch\":\"4\",\"aggregateId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"aggregateRevision\":\"1\",\"eventSeq\":\"20\",\"issuedAt\":\"2026-10-12T22:00:00Z\",\"payload\":\"{\\\"type\\\":\\\"FUTURE_TYPE\\\"}\"}"
+ },
+ "validator": {
+  "base": {
+   "schemaVersion": 1,
+   "eventId": "aaaaaaaa-0000-4000-8000-000000000002",
+   "channel": "COMMAND",
+   "type": "STOP_OCCURRENCE",
+   "planAlgorithmVersion": 1,
+   "engineCapabilities": [],
+   "targetUserId": "11111111-1111-4111-8111-111111111111",
+   "targetDeviceId": "d1d1d1d1-0000-4000-8000-000000000001",
+   "sessionEpoch": "4",
+   "groupId": "99999999-9999-4999-8999-999999999999",
+   "membershipEpoch": "7",
+   "aggregateId": "5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b",
+   "aggregateRevision": "3",
+   "eventSeq": "19",
+   "effectId": "e0e0e0e0-0000-4000-8000-000000000001",
+   "originActionId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+   "source": "GROUP_REMOTE",
+   "targetConsentEpoch": "5",
+   "issuedAt": "2026-10-12T22:00:00Z",
+   "expiresAt": "2026-10-12T22:02:00Z",
+   "payload": "{\"type\":\"STOP_OCCURRENCE\",\"alarmId\":\"7c9e6679-7425-40de-944b-e07fc1f90ae7\",\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"memberStateRevision\":\"3\",\"effect\":{\"effectId\":\"e0e0e0e0-0000-4000-8000-000000000001\",\"originActionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"occurrenceId\":\"5f1d2c3b-4a59-4e6f-8a7b-9c0d1e2f3a4b\",\"type\":\"DISMISS\",\"targetConsentEpoch\":\"5\",\"expiresAt\":\"2026-10-12T22:02:00Z\"}}"
+  },
+  "ctx": {
+   "userId": "11111111-1111-4111-8111-111111111111",
+   "deviceId": "d1d1d1d1-0000-4000-8000-000000000001",
+   "sessionEpoch": "4",
+   "membershipEpochs": {
+    "99999999-9999-4999-8999-999999999999": "7"
+   }
+  },
+  "cases": [
+   {
+    "name": "accepted",
+    "now": "2026-10-12T22:01:00Z",
+    "expect": null
+   },
+   {
+    "name": "schema-newer",
+    "set": {
+     "schemaVersion": 2
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "UNSUPPORTED",
+    "reason": "SCHEMA_VERSION"
+   },
+   {
+    "name": "plan-algorithm",
+    "set": {
+     "planAlgorithmVersion": 2
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "UNSUPPORTED",
+    "reason": "PLAN_ALGORITHM"
+   },
+   {
+    "name": "channel-mismatch",
+    "set": {
+     "channel": "STATE"
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "FAILED",
+    "reason": "CHANNEL_MISMATCH"
+   },
+   {
+    "name": "command-without-ttl",
+    "remove": [
+     "expiresAt"
+    ],
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "FAILED",
+    "reason": "COMMAND_TTL_MISSING"
+   },
+   {
+    "name": "command-ttl-121s",
+    "set": {
+     "expiresAt": "2026-10-12T22:02:01Z"
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "FAILED",
+    "reason": "COMMAND_TTL_TOO_LONG"
+   },
+   {
+    "name": "other-install",
+    "set": {
+     "targetDeviceId": "d1d1d1d1-0000-4000-8000-000000000002"
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "STALE",
+    "reason": "TARGET_MISMATCH"
+   },
+   {
+    "name": "other-user",
+    "set": {
+     "targetUserId": "22222222-2222-4222-8222-222222222222"
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "STALE",
+    "reason": "TARGET_MISMATCH"
+   },
+   {
+    "name": "old-session",
+    "set": {
+     "sessionEpoch": "3"
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "STALE",
+    "reason": "SESSION_EPOCH"
+   },
+   {
+    "name": "old-membership",
+    "set": {
+     "membershipEpoch": "6"
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "STALE",
+    "reason": "MEMBERSHIP_EPOCH"
+   },
+   {
+    "name": "left-group",
+    "ctx": {
+     "membershipEpochs": {}
+    },
+    "now": "2026-10-12T22:01:00Z",
+    "expect": "STALE",
+    "reason": "MEMBERSHIP_EPOCH"
+   },
+   {
+    "name": "ttl-passed",
+    "now": "2026-10-12T22:02:00Z",
+    "expect": "STALE",
+    "reason": "EXPIRED"
+   }
+  ]
+ },
+ "priority": [
+  {
+   "type": "STOP_OCCURRENCE",
+   "ringing": true,
+   "expect": "HIGH"
+  },
+  {
+   "type": "STOP_OCCURRENCE",
+   "ringing": false,
+   "expect": "NORMAL"
+  },
+  {
+   "type": "SNOOZE_OCCURRENCE",
+   "ringing": true,
+   "expect": "HIGH"
+  },
+  {
+   "type": "ALARM_UPSERT",
+   "ringing": true,
+   "expect": "NORMAL"
+  },
+  {
+   "type": "MEMBER_STATE_CHANGED",
+   "ringing": true,
+   "expect": "NORMAL"
+  },
+  {
+   "type": "SYNC_FETCH_HINT",
+   "ringing": true,
+   "expect": "NORMAL"
+  }
+ ],
+ "actionRequests": {
+  "valid": [
+   "{\"actionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"type\":\"SNOOZE\",\"requestedScope\":\"CONSENTED_GROUP\",\"baseMemberRevision\":\"3\",\"clientActionAt\":\"2026-10-12T22:01:00Z\",\"snoozeUntil\":\"2026-10-12T22:06:00Z\"}"
+  ],
+  "invalid": [
+   "{\"actionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"type\":\"SNOOZE\",\"requestedScope\":\"CONSENTED_GROUP\",\"baseMemberRevision\":\"3\",\"clientActionAt\":\"2026-10-12T22:01:00Z\",\"snoozeUntil\":\"2026-10-12T22:06:00Z\",\"targetUserIds\":[\"22222222-2222-4222-8222-222222222222\"]}",
+   "{\"actionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"type\":\"SNOOZE\",\"requestedScope\":\"CONSENTED_GROUP\",\"baseMemberRevision\":3,\"clientActionAt\":\"2026-10-12T22:01:00Z\",\"snoozeUntil\":\"2026-10-12T22:06:00Z\"}",
+   "{\"actionId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"type\":\"SNOOZE\",\"requestedScope\":\"CONSENTED_GROUP\",\"baseMemberRevision\":\"03\",\"clientActionAt\":\"2026-10-12T22:01:00Z\",\"snoozeUntil\":\"2026-10-12T22:06:00Z\"}"
+  ]
+ },
+ "instants": [
+  {
+   "in": "2026-10-13T07:00:00+09:00",
+   "out": "2026-10-12T22:00:00Z"
+  },
+  {
+   "in": "2026-10-12T22:00:00.5Z",
+   "out": "2026-10-12T22:00:00.500Z"
+  },
+  {
+   "in": "2026-10-12T22:00:00.000001Z",
+   "out": "2026-10-12T22:00:00.000001000Z"
+  }
+ ]
+}

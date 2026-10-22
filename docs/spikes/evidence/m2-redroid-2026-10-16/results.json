@@ -1,0 +1,504 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "redroid/redroid_x86_64/redroid_x86_64:15/AP3A.240905.015.A2/eng.frank.00000000.000000:userdebug/test-keys",
+        "ro.crypto.type": "",
+        "persist.sys.timezone": "Asia/Seoul"
+      },
+      "tzdata": "008.001|2024a|001",
+      "caps": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": "reconciled"
+    },
+    "note": ""
+  },
+  {
+    "case": "instrumented",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "dev.letsalarm.shared.test all passed",
+        "ok": true
+      },
+      {
+        "check": "dev.letsalarm.android.debug.test all passed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "tests": {
+        "dev.letsalarm.shared.test": 20,
+        "dev.letsalarm.android.debug.test": 2
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "vibrate-background-daily",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "two occurrences armed as ALARM_CLOCK",
+        "ok": true
+      },
+      {
+        "check": "trigger decision LATE_RING (due)",
+        "ok": true
+      },
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x400",
+        "ok": true
+      },
+      {
+        "check": "replenished next two after trigger",
+        "ok": true
+      },
+      {
+        "check": "dismiss applied",
+        "ok": true
+      },
+      {
+        "check": "ring stopped DISMISS",
+        "ok": true
+      },
+      {
+        "check": "cleanup released vibration+wake lock",
+        "ok": true
+      },
+      {
+        "check": "outbox holds the dismiss",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 3,
+      "ringLateMs": 3,
+      "fgsType": 1024,
+      "hasVibrator": null,
+      "armedBefore": 2,
+      "armedAfter": 2
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-foreground-ui-dismiss",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x402",
+        "ok": true
+      },
+      {
+        "check": "in-app switch to ringing UI",
+        "ok": true
+      },
+      {
+        "check": "audio focus requested and result recorded",
+        "ok": true
+      },
+      {
+        "check": "player started",
+        "ok": true
+      },
+      {
+        "check": "UI dismiss button tapped",
+        "ok": true
+      },
+      {
+        "check": "dismiss recorded",
+        "ok": true
+      },
+      {
+        "check": "cleanup released audio+focus+wake lock",
+        "ok": true
+      },
+      {
+        "check": "ringing UI finished",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 3,
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 1
+      },
+      "audioSource": "system",
+      "tapped": "Dismiss · my devices only"
+    },
+    "note": ""
+  },
+  {
+    "case": "screen-off-fsi",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "screen asleep before",
+        "ok": true
+      },
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FSI launched ringing UI",
+        "ok": true
+      },
+      {
+        "check": "screen turned on",
+        "ok": true
+      },
+      {
+        "check": "ringing UI focused (showWhenLocked if locked)",
+        "ok": true
+      },
+      {
+        "check": "dismiss from the ringing UI",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 4,
+      "keyguardBefore": false,
+      "uiLocked": false
+    },
+    "note": ""
+  },
+  {
+    "case": "two-alarms-same-minute",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "same planned minute",
+        "ok": true
+      },
+      {
+        "check": "both rang once",
+        "ok": true
+      },
+      {
+        "check": "one service, two active rings",
+        "ok": true
+      },
+      {
+        "check": "dismissing one keeps the other ringing",
+        "ok": true
+      },
+      {
+        "check": "cleanup after the last",
+        "ok": true
+      }
+    ],
+    "metrics": {},
+    "note": ""
+  },
+  {
+    "case": "snooze-rering",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "first ring",
+        "ok": true
+      },
+      {
+        "check": "snooze from the ringing UI",
+        "ok": true
+      },
+      {
+        "check": "outputs released on snooze",
+        "ok": true
+      },
+      {
+        "check": "SNOOZE_ARMED as ALARM_CLOCK at snoozeUntil",
+        "ok": true
+      },
+      {
+        "check": "re-rang at snoozeUntil with a new cycle",
+        "ok": true
+      },
+      {
+        "check": "second trigger decision LATE_RING (snooze due)",
+        "ok": true
+      },
+      {
+        "check": "cleanup after second dismiss",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "snoozeUntilMs": 1792080062330,
+      "reRingLateMs": 302331,
+      "tapped": "Snooze 5 min · my devices only"
+    },
+    "note": ""
+  },
+  {
+    "case": "timezone-change-same-utc",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "TIMEZONE_CHANGED reconcile",
+        "ok": true
+      },
+      {
+        "check": "device zone changed",
+        "ok": true
+      },
+      {
+        "check": "same occurrence IDs and UTC triggers",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "triggers": {
+        "ed894286-74af-5ba0-a6b0-96cabe7a83e8": 1792080720000,
+        "6a6ffe32-e9df-5f6e-9871-239e4be8d124": 1792167120000
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "package-replaced",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "reinstall",
+        "ok": true
+      },
+      {
+        "check": "MY_PACKAGE_REPLACED reconcile",
+        "ok": true
+      },
+      {
+        "check": "still exactly two OS alarms",
+        "ok": true
+      },
+      {
+        "check": "same occurrences/triggers",
+        "ok": true
+      }
+    ],
+    "metrics": {},
+    "note": ""
+  },
+  {
+    "case": "notifications-denied",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "readiness reports notifications off",
+        "ok": true
+      },
+      {
+        "check": "ring still starts (FGS)",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {},
+    "note": ""
+  },
+  {
+    "case": "doze-deep-idle-ring",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "deep IDLE before scheduling",
+        "ok": true
+      },
+      {
+        "check": "still IDLE before fire",
+        "ok": true
+      },
+      {
+        "check": "rang from IDLE",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 3,
+      "forceIdle": [
+        "Now forced in to deep idle mode"
+      ]
+    },
+    "note": ""
+  },
+  {
+    "case": "force-stop-then-relaunch",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "force-stop removed our OS alarms (expected limitation)",
+        "ok": true
+      },
+      {
+        "check": "no ring while force-stopped",
+        "ok": true
+      },
+      {
+        "check": "relaunch reconcile arms an immediate LATE trigger",
+        "ok": true
+      },
+      {
+        "check": "late ring once after relaunch",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 51180
+    },
+    "note": ""
+  },
+  {
+    "case": "process-killed-while-ringing-resume",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "process gone after stop-app",
+        "ok": true
+      },
+      {
+        "check": "relaunch arms a RESUME trigger",
+        "ok": true
+      },
+      {
+        "check": "resumed the same cycle with the original deadline",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "alarmsAfterStopApp": 0
+    },
+    "note": ""
+  },
+  {
+    "case": "exact-permission-denied-limited",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "readiness reports exact off",
+        "ok": true
+      },
+      {
+        "check": "inexact fallback recorded (ALLOW_WHILE_IDLE)",
+        "ok": true
+      },
+      {
+        "check": "limited ring without FGS",
+        "ok": true
+      },
+      {
+        "check": "limited notification posted",
+        "ok": true
+      },
+      {
+        "check": "re-grant reconciles to ALARM_CLOCK",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "inexactLateMs": 32406,
+      "caps": {
+        "sdk": 35,
+        "exact": false,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "timeout-10min",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "ring",
+        "ok": true
+      },
+      {
+        "check": "deadline recorded as unanswered (RingTimedOut applied)",
+        "ok": true
+      },
+      {
+        "check": "rang ~10 min",
+        "ok": true
+      },
+      {
+        "check": "cleanup incl. wake lock",
+        "ok": true
+      },
+      {
+        "check": "occurrence closed, nothing open",
+        "ok": true
+      },
+      {
+        "check": "never rings again",
+        "ok": true
+      },
+      {
+        "check": "no outbox row for an auto stop",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "ringingMs": 600064
+    },
+    "note": ""
+  }
+]

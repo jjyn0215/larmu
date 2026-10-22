@@ -1,0 +1,133 @@
+/* Let's alarm — 시안 A 모션판 "Dawn motion": 모션 전용 규칙.
+   --ease-*·--dur-*는 js/motion.js가 스프링(response·감쇠비)을 표본화해 linear()로 넣는다(아래는 JS가 없을 때의 근사값).
+   --spd는 뷰어 ‘재생 속도’(1 = 기본, 0.25 = 4배 느리게, 검토용). 값은 README “모션 스펙” 표와 같다. */
+
+:root {
+  --spd: 1;
+  --ease-nav: cubic-bezier(.2, .9, .3, 1);      --dur-nav: 560ms;
+  --ease-shared: cubic-bezier(.2, .9, .3, 1);   --dur-shared: 400ms;
+  --ease-pop: cubic-bezier(.3, 1.3, .5, 1);     --dur-pop: 520ms;
+  --ease-press: cubic-bezier(.3, 1.3, .5, 1);   --dur-press: 420ms;
+}
+
+/* ───────── 상주 층 ───────── */
+/* 결과 연출(빛 번짐) 층: 시트 위·토스트 아래 */
+.fx { position: absolute; inset: 0; z-index: 50; pointer-events: none; overflow: hidden; border-radius: inherit; }
+/* 해제: 누른 버튼에서 아침 빛이 번진다(그라디언트 1장 + transform·opacity, 블러 없음) */
+/* 원(지름 = 누른 점에서 가장 먼 모서리까지 ×2)이 자기 가장자리에서 0이 되게 그려, 커지는 동안 모서리 경계가 생기지 않는다 */
+.bloom { position: absolute; border-radius: 50%; opacity: 0; will-change: transform, opacity;
+  background: radial-gradient(circle closest-side, rgba(255, 246, 236, .96) 0%, rgba(255, 226, 200, .72) 34%, rgba(255, 208, 172, .3) 64%, rgba(255, 208, 172, 0) 100%); }
+/* 닫히는 시트가 내려가는 층(조작 불가, 보조기술에서 숨김) */
+.layer-out { position: absolute; inset: 0; z-index: 39; pointer-events: none; }
+
+/* ───────── 유리 버튼 눌림: 살짝 눌리고 유리가 빛을 머금음 → 뗄 때 스프링 복귀 ───────── */
+.btn, .icon-btn, .chip, .day, .tab, .fab, .rbtn, .gcard, .ready-strip, .acct, .acard {
+  transition: transform var(--dur-press) var(--ease-press), background-color .2s var(--ease), box-shadow .2s var(--ease), color .2s, opacity .2s;
+}
+:is(.btn, .icon-btn, .chip, .day, .gcard, .ready-strip, .acct):active:not([disabled]) {
+  transform: scale(.96); transition-duration: calc(90ms / var(--spd)), .2s, .12s, .2s, .2s; transition-timing-function: ease-out;
+}
+.rbtn:active:not([disabled]) { transform: scale(.975); transition-duration: calc(90ms / var(--spd)); transition-timing-function: ease-out; }
+.fab:active { transform: scale(.92); transition-duration: calc(90ms / var(--spd)); transition-timing-function: ease-out; }
+.acard:has(> .acard-main:active) { transform: scale(.985); transition-duration: calc(90ms / var(--spd)); transition-timing-function: ease-out; }
+.tab:active { transform: scale(.94); transition-duration: calc(90ms / var(--spd)); }
+:is(.btn-glass, .icon-btn, .chip, .day, .rbtn-snooze, .gcard, .ready-strip, .seg > button, .tab):active:not([disabled]),
+.acard:has(> .acard-main:active) {
+  box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 100vmax rgba(255, 255, 255, .08);
+}
+
+/* ───────── 목록: 새로 추가된 카드 테두리가 한 번 빛남 ───────── */
+.acard.is-new::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
+  border: 1.5px solid var(--arc-b); box-shadow: 0 0 22px color-mix(in srgb, var(--arc-b) 45%, transparent);
+  animation: newRing calc(2s / var(--spd)) var(--ease) var(--new-delay, 0s) both; }
+@keyframes newRing { 0% { opacity: 0; } 22% { opacity: 1; } 100% { opacity: 0; } }
+
+/* 울림 링 호흡: 휴대폰이 화면 밖이거나 탭이 숨으면 멈춘다 */
+.phone[data-idle] .ring-halo, .phone[data-idle] .acard.is-new::after { animation-play-state: paused; }
+
+/* ───────── View Transitions ─────────
+   이름은 전환 중(html[data-vt])에만 붙인다. view-transition-name은 backdrop root를 만들어 유리 블러가 하늘을 못 보게 하므로
+   평소에는 비워 둔다. 루트(뷰어·하늘)는 애니메이션 없이 새 상태를 그대로 보여 주고, 하늘 보간은 실제 DOM에서 계속 돈다. */
+html[data-vt] .phone .screen { view-transition-name: screen; }
+html[data-vt] .phone .statusbar { view-transition-name: statusbar; }
+html[data-vt] .phone .tabbar { view-transition-name: tabbar; }
+html[data-vt] .phone .fab { view-transition-name: fab; }
+html[data-vt] .phone .layer { view-transition-name: sheets; }
+html[data-vt] .phone .fx { view-transition-name: fx; }
+
+::view-transition-group(root) { animation: none; }
+::view-transition-old(root) { animation: none; opacity: 0; }
+::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/* 화면 내용: 휴대폰 모서리 밖으로 새지 않게 잘라 낸다 */
+::view-transition-group(screen) { animation: none; }
+::view-transition-image-pair(screen) { overflow: hidden; border-radius: var(--phone-r, 40px); }
+::view-transition-old(screen), ::view-transition-new(screen) { mix-blend-mode: normal; }
+/* Chrome은 전환이 도는 동안 입력을 막는다 → 전환에는 ‘이전 화면이 빠지는’ 짧은 애니메이션만 두고(150–240ms),
+   새 화면 등장은 실제 DOM에서 WAAPI(js/motion.js MO.enter)로 한다. 새 그림은 실시간이라 그 등장이 그대로 보인다. */
+::view-transition-new(screen) { animation: none; }
+html[data-vt='push']::view-transition-old(screen) { animation: vt-out-up calc(170ms / var(--spd)) cubic-bezier(.4, 0, 1, 1) both; }
+html[data-vt='pop']::view-transition-old(screen) { animation: vt-out-down calc(190ms / var(--spd)) cubic-bezier(.4, 0, 1, 1) both; }
+html[data-vt='tab']::view-transition-old(screen) { animation: vt-tab-out calc(150ms / var(--spd)) cubic-bezier(.4, 0, 1, 1) both; }
+html[data-vt='ring-in']::view-transition-old(screen) { animation: vt-recede calc(240ms / var(--spd)) cubic-bezier(.4, 0, .2, 1) both; }
+html[data-vt='ring-out']::view-transition-old(screen) { animation: vt-fade-out calc(240ms / var(--spd)) linear both; }
+html[data-vt='ring-out'][data-vt-fx='dismiss']::view-transition-old(screen) { animation: vt-wash calc(340ms / var(--spd)) cubic-bezier(.2, .6, .3, 1) both; }
+html[data-vt='ring-out'][data-vt-fx='snooze']::view-transition-old(screen) { animation: vt-sink calc(420ms / var(--spd)) cubic-bezier(.45, 0, .75, .5) both; }
+
+@keyframes vt-out-up { to { opacity: 0; transform: translateY(-14px); } }
+@keyframes vt-out-down { to { opacity: 0; transform: translateY(22px); } }
+@keyframes vt-tab-out { to { opacity: 0; transform: translateX(calc(var(--vt-dir, 1) * -18px)); } }
+@keyframes vt-recede { to { opacity: 0; transform: scale(.94); } }
+@keyframes vt-wash { 40% { opacity: .35; } to { opacity: 0; transform: scale(1.05); } }
+@keyframes vt-sink { 55% { opacity: .2; } to { opacity: 0; transform: translateY(64px) scale(.98); } }
+@keyframes vt-fade { from { opacity: 0; } }
+@keyframes vt-fade-out { to { opacity: 0; } }
+
+/* 상태 막대·결과 층: 새 상태(실시간)를 그대로 */
+::view-transition-group(statusbar), ::view-transition-group(fx) { animation: none; }
+::view-transition-old(statusbar), ::view-transition-old(fx) { animation: none; opacity: 0; }
+::view-transition-new(statusbar), ::view-transition-new(fx) { animation: none; mix-blend-mode: normal; }
+
+/* 탭 바: 새 그림은 실시간(indicator 이동·나타날 때 올라옴은 실제 DOM의 WAAPI), 사라질 때만 아래로 빠짐 */
+::view-transition-group(tabbar) { animation: none; }
+::view-transition-old(tabbar):not(:only-child) { animation: none; opacity: 0; }
+::view-transition-new(tabbar) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(tabbar):only-child { animation: vt-bar-out calc(200ms / var(--spd)) cubic-bezier(.4, 0, 1, 1) both; }
+@keyframes vt-bar-out { to { opacity: 0; transform: translateY(28px); } }
+
+/* FAB: 오늘 탭을 떠날 때 돌며 작아짐(돌아올 때 피어나는 것은 실제 DOM의 WAAPI) */
+::view-transition-group(fab) { animation: none; }
+::view-transition-old(fab):not(:only-child) { animation: none; opacity: 0; }
+::view-transition-new(fab) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(fab):only-child { animation: vt-fab-out calc(160ms / var(--spd)) cubic-bezier(.4, 0, 1, 1) both; }
+@keyframes vt-fab-out { to { opacity: 0; transform: scale(.4) rotate(90deg); } }
+
+/* 시트 층: 화면이 바뀌며 닫히는 시트는 짧게 사라짐 */
+::view-transition-group(sheets) { animation: none; }
+::view-transition-old(sheets) { animation: vt-fade-out calc(160ms / var(--spd)) linear both; }
+::view-transition-new(sheets) { animation: none; mix-blend-mode: normal; }
+
+/* 공유 요소: 그룹 구슬 → 상세 구슬, 카드 시각 → 편집 다이얼 시각, FAB(+) → 편집 다이얼(원이 링으로 피어남) */
+::view-transition-group(vt-orb), ::view-transition-group(vt-time), ::view-transition-group(vt-dial) {
+  animation-duration: var(--dur-shared); animation-timing-function: var(--ease-shared); z-index: 5; }
+::view-transition-old(vt-dial) { animation: vt-fade-out calc(200ms / var(--spd)) linear both; }
+::view-transition-new(vt-dial) { animation: vt-fade calc(320ms / var(--spd)) linear calc(80ms / var(--spd)) both; }
+::view-transition-old(vt-orb):only-child, ::view-transition-old(vt-time):only-child, ::view-transition-old(vt-dial):only-child {
+  animation: vt-fade-out calc(160ms / var(--spd)) linear both; }
+
+/* ───────── 모션 줄이기(prefers-reduced-motion 또는 뷰어 토글 → html[data-reduce='1']) ─────────
+   이동·튐·반복은 끄고 짧은 페이드만. 정보 표시(울림 자동 종료 궤도 점)는 10초 단위 계단으로만 갱신한다. */
+html[data-reduce='1'] .ring-halo { animation: none; opacity: 0; }
+html[data-reduce='1'] .ring-orbit { animation-timing-function: steps(60, end); will-change: auto; }
+html[data-reduce='1'] .acard.is-new::after { animation: none; }
+html[data-reduce='1'] :is(.btn, .icon-btn, .chip, .day, .tab, .fab, .rbtn, .gcard, .ready-strip, .acct, .acard),
+html[data-reduce='1'] :is(.btn, .icon-btn, .chip, .day, .tab, .fab, .rbtn, .gcard, .ready-strip, .acct):active,
+html[data-reduce='1'] .acard:has(> .acard-main:active) { transform: none; transition: background-color .12s linear, box-shadow .12s linear, color .12s linear; }
+html[data-reduce='1'] .sw::before, html[data-reduce='1'] .sw::after { transition-duration: .12s; transition-timing-function: linear; }
+html[data-reduce='1'] .toast { animation: toastFade calc(160ms / var(--spd)) linear; }
+html[data-reduce='1'] .drawer { animation: fade calc(160ms / var(--spd)) linear; }
+@keyframes toastFade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  /* JS가 없을 때도 반복은 멈춘다 */
+  .ring-halo { animation: none; }
+}

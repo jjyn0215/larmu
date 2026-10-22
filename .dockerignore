@@ -1,0 +1,13 @@
+.git
+.gradle
+.kotlin
+**/build
+**/node_modules
+web/dist
+.env*
+**/.env*
+local.properties
+**/google-services.json
+**/GoogleService-Info.plist
+**/*service-account*.json
+**/firebase-admin*.json

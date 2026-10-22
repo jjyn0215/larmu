@@ -1,0 +1,1153 @@
+{
+ "description": "PRD 6.3 occurrence planning across schedule versions. Expected values from tools/reference.py (zoneinfo).",
+ "cases": [
+  {
+   "name": "seoul-weekdays-0700",
+   "note": "FR-017 weekly MON-FRI, display in LA/Kolkata only changes labels",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-11T00:00:00Z",
+    "until": "2026-10-19T00:00:00Z"
+   },
+   "display": [
+    "America/Los_Angeles",
+    "Asia/Kolkata"
+   ],
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "392b0aab-2381-5b01-9dc5-b9e0f15bebcb",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-11T22:00:00Z",
+     "localDate": "2026-10-12",
+     "display": {
+      "America/Los_Angeles": "2026-10-11T15:00",
+      "Asia/Kolkata": "2026-10-12T03:30"
+     }
+    },
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13",
+     "display": {
+      "America/Los_Angeles": "2026-10-12T15:00",
+      "Asia/Kolkata": "2026-10-13T03:30"
+     }
+    },
+    {
+     "id": "b052e490-5ab3-5acd-a01c-00966073c114",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-13T22:00:00Z",
+     "localDate": "2026-10-14",
+     "display": {
+      "America/Los_Angeles": "2026-10-13T15:00",
+      "Asia/Kolkata": "2026-10-14T03:30"
+     }
+    },
+    {
+     "id": "3e74273b-c81f-55bd-b6d1-86e02e144b91",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-14T22:00:00Z",
+     "localDate": "2026-10-15",
+     "display": {
+      "America/Los_Angeles": "2026-10-14T15:00",
+      "Asia/Kolkata": "2026-10-15T03:30"
+     }
+    },
+    {
+     "id": "39b10ee8-50a4-5c0d-ada9-dbc506ea0da6",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-15T22:00:00Z",
+     "localDate": "2026-10-16",
+     "display": {
+      "America/Los_Angeles": "2026-10-15T15:00",
+      "Asia/Kolkata": "2026-10-16T03:30"
+     }
+    },
+    {
+     "id": "a38d5065-47b4-5a52-86a3-3287b628155f",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-18T22:00:00Z",
+     "localDate": "2026-10-19",
+     "display": {
+      "America/Los_Angeles": "2026-10-18T15:00",
+      "Asia/Kolkata": "2026-10-19T03:30"
+     }
+    }
+   ]
+  },
+  {
+   "name": "seoul-midnight-sunday",
+   "note": "00:00 local Sunday is Saturday in UTC; weekday is the alarm-zone date",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "00:00",
+     "weekdays": [
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-10T00:00:00Z",
+    "until": "2026-10-25T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "8675e0e1-5e01-51f3-858e-c437a2a19181",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-10T15:00:00Z",
+     "localDate": "2026-10-11"
+    },
+    {
+     "id": "add13f26-46a4-5e3a-875b-72b64adeef40",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-17T15:00:00Z",
+     "localDate": "2026-10-18"
+    },
+    {
+     "id": "1f0a8835-8a0e-529e-9d44-2e4df7bcc542",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-24T15:00:00Z",
+     "localDate": "2026-10-25"
+    }
+   ]
+  },
+  {
+   "name": "la-dst-start-gap",
+   "note": "2026-03-08 02:30 does not exist -> 03:30 PDT",
+   "alarmId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-03-01T00:00:00Z",
+     "localTime": "02:30",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "America/Los_Angeles",
+     "startDate": "2026-03-07",
+     "endDate": "2026-03-09",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-03-01T00:00:00Z",
+    "until": "2026-03-31T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "bb0af3be-eb96-5cdd-8ff3-21bd8658fd28",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-03-07T10:30:00Z",
+     "localDate": "2026-03-07"
+    },
+    {
+     "id": "f9efe88c-2545-5f63-9f69-a44831c018db",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-03-08T10:30:00Z",
+     "localDate": "2026-03-08"
+    },
+    {
+     "id": "f70912b6-aaba-5d09-9f0f-076b64ddba5a",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-03-09T09:30:00Z",
+     "localDate": "2026-03-09"
+    }
+   ]
+  },
+  {
+   "name": "la-dst-end-overlap",
+   "note": "2026-11-01 01:30 happens twice -> earlier (PDT) only",
+   "alarmId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "01:30",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "America/Los_Angeles",
+     "startDate": "2026-10-31",
+     "endDate": "2026-11-02",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-01T00:00:00Z",
+    "until": "2026-11-30T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "a1ae5cac-18bd-5d16-8787-4cfef45133e3",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-31T08:30:00Z",
+     "localDate": "2026-10-31"
+    },
+    {
+     "id": "594850c6-68d1-58b8-b8d9-bfffc921af28",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-11-01T08:30:00Z",
+     "localDate": "2026-11-01"
+    },
+    {
+     "id": "86a5212b-c7d5-5696-baf0-ecf5d6a2e621",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-11-02T09:30:00Z",
+     "localDate": "2026-11-02"
+    }
+   ]
+  },
+  {
+   "name": "london-dst-start-gap",
+   "note": "2026-03-29 01:30 does not exist -> 02:30 BST",
+   "alarmId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-03-01T00:00:00Z",
+     "localTime": "01:30",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Europe/London",
+     "startDate": "2026-03-28",
+     "endDate": "2026-03-30",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-03-01T00:00:00Z",
+    "until": "2026-03-31T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "0f2708ec-21ab-590e-817a-ba0a8b0af79c",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-03-28T01:30:00Z",
+     "localDate": "2026-03-28"
+    },
+    {
+     "id": "9a2d2518-3a2a-56ae-a218-2241bb8eb11a",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-03-29T01:30:00Z",
+     "localDate": "2026-03-29"
+    },
+    {
+     "id": "c7447b3f-c08f-58b1-a8ae-71474e910797",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-03-30T00:30:00Z",
+     "localDate": "2026-03-30"
+    }
+   ]
+  },
+  {
+   "name": "london-dst-end-overlap",
+   "note": "2026-10-25 01:30 twice -> earlier (BST)",
+   "alarmId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "01:30",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Europe/London",
+     "startDate": "2026-10-24",
+     "endDate": "2026-10-26",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-01T00:00:00Z",
+    "until": "2026-10-31T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "971ad403-bfd9-5f2b-afce-f91623947dd2",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-24T00:30:00Z",
+     "localDate": "2026-10-24"
+    },
+    {
+     "id": "4be7ea3d-6181-5abd-8056-0676b594f3af",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-25T00:30:00Z",
+     "localDate": "2026-10-25"
+    },
+    {
+     "id": "5072d8d5-ef6f-567c-9818-58dbca530fbe",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-26T01:30:00Z",
+     "localDate": "2026-10-26"
+    }
+   ]
+  },
+  {
+   "name": "kolkata-half-hour-local-date",
+   "note": "+05:30: 00:15 MON local is Sunday 18:45Z",
+   "alarmId": "9b2d6e4a-1f3c-4b8a-8e2d-5c6f7a8b9c0d",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "00:15",
+     "weekdays": [
+      "MON"
+     ],
+     "zoneId": "Asia/Kolkata",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-10T00:00:00Z",
+    "until": "2026-10-27T00:00:00Z"
+   },
+   "display": [
+    "Asia/Seoul"
+   ],
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "155bf6d0-c6ee-54bc-8b67-78603b214c20",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-11T18:45:00Z",
+     "localDate": "2026-10-12",
+     "display": {
+      "Asia/Seoul": "2026-10-12T03:45"
+     }
+    },
+    {
+     "id": "36f5a92d-a141-53b3-b7e9-8b9610ef8f57",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-18T18:45:00Z",
+     "localDate": "2026-10-19",
+     "display": {
+      "Asia/Seoul": "2026-10-19T03:45"
+     }
+    },
+    {
+     "id": "132d4e69-269f-5dcf-abda-20071389e723",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-25T18:45:00Z",
+     "localDate": "2026-10-26",
+     "display": {
+      "Asia/Seoul": "2026-10-26T03:45"
+     }
+    }
+   ]
+  },
+  {
+   "name": "kathmandu-45-minutes",
+   "note": "+05:45: 05:30 local is previous UTC day 23:45Z",
+   "alarmId": "9b2d6e4a-1f3c-4b8a-8e2d-5c6f7a8b9c0d",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "05:30",
+     "weekdays": [
+      "MON",
+      "THU"
+     ],
+     "zoneId": "Asia/Kathmandu",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-11T00:00:00Z",
+    "until": "2026-10-20T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "e57137b4-cd51-5c96-b138-f2d7b66d62d3",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-11T23:45:00Z",
+     "localDate": "2026-10-12"
+    },
+    {
+     "id": "6c46b59f-4d07-5cda-bf50-e8b8f43be90d",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-14T23:45:00Z",
+     "localDate": "2026-10-15"
+    },
+    {
+     "id": "0df4b8bc-cdd1-5134-8c54-1a8d75e1cd2c",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-18T23:45:00Z",
+     "localDate": "2026-10-19"
+    }
+   ]
+  },
+  {
+   "name": "leap-day-weekly",
+   "note": "2028-02-29 is a Tuesday",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2028-01-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "TUE"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2028-02-27",
+     "endDate": "2028-03-08",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2028-01-01T00:00:00Z",
+    "until": "2028-12-31T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "a919aa13-f534-53e5-a2d0-60347591e6ec",
+     "scheduleVersion": 1,
+     "plannedAt": "2028-02-28T22:00:00Z",
+     "localDate": "2028-02-29"
+    },
+    {
+     "id": "42869b06-e487-5cde-b45c-45caf48ae3af",
+     "scheduleVersion": 1,
+     "plannedAt": "2028-03-06T22:00:00Z",
+     "localDate": "2028-03-07"
+    }
+   ]
+  },
+  {
+   "name": "leap-day-one-time",
+   "note": "one-time rule: empty weekdays, fires on startDate only",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2028-01-01T00:00:00Z",
+     "localTime": "09:00",
+     "weekdays": [],
+     "zoneId": "Europe/London",
+     "startDate": "2028-02-29",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2028-01-01T00:00:00Z",
+    "until": "2028-12-31T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "4179f5af-fc69-5a51-ab93-5568fb1399b4",
+     "scheduleVersion": 1,
+     "plannedAt": "2028-02-29T09:00:00Z",
+     "localDate": "2028-02-29"
+    }
+   ]
+  },
+  {
+   "name": "one-time-before-effective",
+   "note": "created after the one-time instant: nothing (no back-fill)",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-12T22:00:01Z",
+     "localTime": "07:00",
+     "weekdays": [],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-13",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-01T00:00:00Z",
+    "until": "2026-11-01T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": []
+  },
+  {
+   "name": "created-exactly-at-occurrence",
+   "note": "effectiveAt is exclusive: an occurrence at the acceptance instant belongs to nobody",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-12T22:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "next",
+    "after": "2026-10-12T21:00:00Z",
+    "count": 2
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "b052e490-5ab3-5acd-a01c-00966073c114",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-13T22:00:00Z",
+     "localDate": "2026-10-14"
+    },
+    {
+     "id": "3e74273b-c81f-55bd-b6d1-86e02e144b91",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-14T22:00:00Z",
+     "localDate": "2026-10-15"
+    }
+   ]
+  },
+  {
+   "name": "end-date-inclusive",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-12",
+     "endDate": "2026-10-14",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-01T00:00:00Z",
+    "until": "2026-11-01T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "392b0aab-2381-5b01-9dc5-b9e0f15bebcb",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-11T22:00:00Z",
+     "localDate": "2026-10-12"
+    },
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "b052e490-5ab3-5acd-a01c-00966073c114",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-13T22:00:00Z",
+     "localDate": "2026-10-14"
+    }
+   ]
+  },
+  {
+   "name": "disabled-version",
+   "note": "enabled=false plans nothing",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": false
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-01T00:00:00Z",
+    "until": "2026-11-01T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": []
+  },
+  {
+   "name": "same-day-edit-later",
+   "note": "07:00 rang; edit at 07:30 KST to 08:00 creates a new occurrence today (no lastTriggeredDate)",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    },
+    {
+     "version": 2,
+     "effectiveAt": "2026-10-12T22:30:00Z",
+     "localTime": "08:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-12T00:00:00Z",
+    "until": "2026-10-15T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "21ce7693-7ad0-58a8-b7ef-19d0e2dc90e1",
+     "scheduleVersion": 2,
+     "plannedAt": "2026-10-12T23:00:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "1b5cde17-5083-5122-942a-85f5bde2b7ca",
+     "scheduleVersion": 2,
+     "plannedAt": "2026-10-13T23:00:00Z",
+     "localDate": "2026-10-14"
+    },
+    {
+     "id": "9502bad7-4148-5cc5-82d7-21bdd5475d89",
+     "scheduleVersion": 2,
+     "plannedAt": "2026-10-14T23:00:00Z",
+     "localDate": "2026-10-15"
+    }
+   ]
+  },
+  {
+   "name": "same-day-edit-earlier",
+   "note": "edit at 07:30 KST to 06:30: today's 06:30 already passed -> next is tomorrow",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    },
+    {
+     "version": 2,
+     "effectiveAt": "2026-10-12T22:30:00Z",
+     "localTime": "06:30",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-12T00:00:00Z",
+    "until": "2026-10-15T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "e327e669-45e4-5e0c-9f58-0275199562b7",
+     "scheduleVersion": 2,
+     "plannedAt": "2026-10-13T21:30:00Z",
+     "localDate": "2026-10-14"
+    },
+    {
+     "id": "15a82e47-cf5c-5d11-b38f-62422df45664",
+     "scheduleVersion": 2,
+     "plannedAt": "2026-10-14T21:30:00Z",
+     "localDate": "2026-10-15"
+    }
+   ]
+  },
+  {
+   "name": "edit-before-ring",
+   "note": "edit at 06:00 KST to 07:30: today's v1 07:00 is superseded, v2 07:30 owns today",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    },
+    {
+     "version": 2,
+     "effectiveAt": "2026-10-12T21:00:00Z",
+     "localTime": "07:30",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-12T00:00:00Z",
+    "until": "2026-10-14T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "f12b7920-4605-5f34-8936-b3f31496e123",
+     "scheduleVersion": 2,
+     "plannedAt": "2026-10-12T22:30:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "944c62f7-72c5-5021-914e-c01454a03acc",
+     "scheduleVersion": 2,
+     "plannedAt": "2026-10-13T22:30:00Z",
+     "localDate": "2026-10-14"
+    }
+   ]
+  },
+  {
+   "name": "disable-then-reenable",
+   "note": "re-enable is a new version: same wall time gets a new ID",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    },
+    {
+     "version": 2,
+     "effectiveAt": "2026-10-12T21:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": false
+    },
+    {
+     "version": 3,
+     "effectiveAt": "2026-10-12T21:30:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-12T00:00:00Z",
+    "until": "2026-10-14T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "00066b44-cc49-53dd-989b-6687b7e661e4",
+     "scheduleVersion": 3,
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "d5eddedb-e61c-59da-b73d-716e4a01f2de",
+     "scheduleVersion": 3,
+     "plannedAt": "2026-10-13T22:00:00Z",
+     "localDate": "2026-10-14"
+    }
+   ]
+  },
+  {
+   "name": "delete-tombstone",
+   "note": "deleted 07:02 KST: today's 07:00 stays (in progress), later ones are gone",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "deletedAt": "2026-10-12T22:02:00Z",
+   "query": {
+    "kind": "plan",
+    "from": "2026-10-12T00:00:00Z",
+    "until": "2026-10-20T00:00:00Z"
+   },
+   "expected": [
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    }
+   ]
+  },
+  {
+   "name": "next-two-across-versions",
+   "note": "Android keeps the next two armed; crosses the v1->v2 boundary",
+   "alarmId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    },
+    {
+     "version": 2,
+     "effectiveAt": "2026-10-13T12:00:00Z",
+     "localTime": "09:00",
+     "weekdays": [
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Asia/Seoul",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "next",
+    "after": "2026-10-12T21:00:00Z",
+    "count": 2
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "eb2f75a7-4c1d-5202-b059-9d3c42a2c342",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-10-12T22:00:00Z",
+     "localDate": "2026-10-13"
+    },
+    {
+     "id": "cebb09a4-743c-5c36-beda-7f10a2ade223",
+     "scheduleVersion": 2,
+     "plannedAt": "2026-10-17T00:00:00Z",
+     "localDate": "2026-10-17"
+    }
+   ]
+  },
+  {
+   "name": "next-weekly-after-now",
+   "alarmId": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2026-10-01T00:00:00Z",
+     "localTime": "06:45",
+     "weekdays": [
+      "WED"
+     ],
+     "zoneId": "America/Los_Angeles",
+     "startDate": "2026-10-01",
+     "endDate": null,
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "next",
+    "after": "2026-10-28T13:45:00Z",
+    "count": 3
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "2bd35ceb-6b2c-5a70-beff-c8e26b1d524e",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-11-04T14:45:00Z",
+     "localDate": "2026-11-04"
+    },
+    {
+     "id": "b618bd89-7e29-5b38-84b6-95bb51cc56bd",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-11-11T14:45:00Z",
+     "localDate": "2026-11-11"
+    },
+    {
+     "id": "0113c19f-fc9f-5472-94a7-a72986136414",
+     "scheduleVersion": 1,
+     "plannedAt": "2026-11-18T14:45:00Z",
+     "localDate": "2026-11-18"
+    }
+   ]
+  },
+  {
+   "name": "apia-skipped-day",
+   "note": "Pacific/Apia skipped 2011-12-30: one occurrence per instant, later date kept",
+   "alarmId": "9b2d6e4a-1f3c-4b8a-8e2d-5c6f7a8b9c0d",
+   "versions": [
+    {
+     "version": 1,
+     "effectiveAt": "2011-12-01T00:00:00Z",
+     "localTime": "07:00",
+     "weekdays": [
+      "MON",
+      "TUE",
+      "WED",
+      "THU",
+      "FRI",
+      "SAT",
+      "SUN"
+     ],
+     "zoneId": "Pacific/Apia",
+     "startDate": "2011-12-29",
+     "endDate": "2012-01-01",
+     "enabled": true
+    }
+   ],
+   "query": {
+    "kind": "plan",
+    "from": "2011-12-01T00:00:00Z",
+    "until": "2012-02-01T00:00:00Z"
+   },
+   "deletedAt": null,
+   "expected": [
+    {
+     "id": "06f66dce-c905-59c9-8d3d-3a81bfa0dbaf",
+     "scheduleVersion": 1,
+     "plannedAt": "2011-12-29T17:00:00Z",
+     "localDate": "2011-12-29"
+    },
+    {
+     "id": "cbcc37bf-3feb-57d9-861a-90e963bd9d1a",
+     "scheduleVersion": 1,
+     "plannedAt": "2011-12-30T17:00:00Z",
+     "localDate": "2011-12-31"
+    },
+    {
+     "id": "5eb93a85-67cf-58bd-960a-1633863e8b5c",
+     "scheduleVersion": 1,
+     "plannedAt": "2011-12-31T17:00:00Z",
+     "localDate": "2012-01-01"
+    }
+   ]
+  }
+ ]
+}

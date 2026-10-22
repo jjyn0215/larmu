@@ -1,0 +1,3 @@
+force-idle: Now forced in to deep idle mode
+before schedule: IDLE
+after schedule: IDLE

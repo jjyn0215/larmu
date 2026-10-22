@@ -1,0 +1,114 @@
+/* Let's alarm — Spotify 패턴 시안 토큰. 색 값은 자체 팔레트(브랜드 그린 미사용). */
+@font-face {
+  font-family: "Pretendard LA";
+  src: url("../assets/fonts/PretendardVariable.woff2") format("woff2");
+  font-weight: 45 920;
+  font-display: swap;
+}
+
+:root {
+  --font: "Pretendard LA", system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif;
+
+  /* 타이포 — 굵은 위계(800~900), 좁은 자간 */
+  --fs-hero: clamp(2.5rem, 2.1rem + 2vw, 3rem);   /* 그룹·편집 대형 제목 40~48 */
+  --fs-display: 1.75rem;   /* 탭 제목 28 */
+  --fs-time-ring: 4.5rem;  /* 울림 시각 72 */
+  --fs-time-hero: 3.5rem;  /* 다음 울림 56 */
+  --fs-time-row: 1.375rem; /* 목록 시각 22 */
+  --fs-title: 1.125rem;    /* 섹션 제목 18 */
+  --fs-body: 1rem;
+  --fs-body-s: .875rem;
+  --fs-label: .8125rem;
+  --fs-micro: .75rem;
+
+  /* 간격·모양 */
+  --g: 16px;            /* 화면 거터 */
+  --r-thumb: 6px;       /* 커버 썸네일 */
+  --r-card: 10px;       /* 카드·미니 바 */
+  --r-sheet: 16px;      /* 시트 상단 */
+  --r-dialog: 14px;
+  --touch: 48px;
+
+  /* 모션(README 모션 스펙과 같은 값) */
+  --ease-out: cubic-bezier(.2, .9, .1, 1);     /* 펼침·푸시 감속 */
+  --ease-std: cubic-bezier(.3, 0, 0, 1);       /* 화면 전환 */
+  --ease-in: cubic-bezier(.4, 0, 1, 1);        /* 접힘 가속 */
+  --ease-pop: cubic-bezier(.3, 1.6, .5, 1);    /* 스위치 노브·좋아요식 튐 */
+  --t-press: 100ms;
+  --t-chip: 180ms;
+  --t-push: 320ms;
+  --t-expand: 420ms;
+}
+
+/* 다크(기본) */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0F0E13;
+  --surface-1: #1B1A21;
+  --surface-2: #26242E;
+  --surface-3: #34313D;
+  --scrim: rgba(6, 5, 9, .62);
+  --ink: #F5F3F7;
+  --ink-2: #BDB8C6;
+  --ink-3: #A29DAC;
+  --line: #2E2C36;
+  --line-strong: #77727F;
+  --accent: #FFB067;        /* 애프터글로 살구 */
+  --on-accent: #1E0F02;
+  --accent-ink: #FFB878;
+  --accent-tint: #3A2616;
+  --lilac: #C3B1FF;         /* 소셜·그룹 */
+  --on-lilac: #1A1233;
+  --lilac-tint: #2A2340;
+  --danger: #FF8F86;
+  --danger-tint: #3A1714;
+  --warn-ink: #FFD27A;
+  --warn-tint: #3A2C12;
+  --toast-bg: #F5F3F7;
+  --toast-ink: #0F0E13;
+  --toast-act: #9A4400;
+  --dialog-bg: #F5F3F7;     /* 어두운 화면 위 밝은 확인 대화상자 */
+  --dialog-ink: #17141C;
+  --dialog-ink-2: #4A4552;
+  --dialog-btn: #A34700;
+  --on-dialog-btn: #FFFFFF;
+  --chip: #26242E;
+  --tab-fade: linear-gradient(to top, rgba(15,14,19,.98) 55%, rgba(15,14,19,0));
+  --shadow-sheet: 0 -8px 32px rgba(0,0,0,.45);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F6F4F1;
+  --surface-1: #FFFFFF;
+  --surface-2: #ECE9E4;
+  --surface-3: #DCD8D1;
+  --scrim: rgba(23, 20, 28, .45);
+  --ink: #17141C;
+  --ink-2: #4A4552;
+  --ink-3: #625C69;
+  --line: #DEDAD3;
+  --line-strong: #847E8A;
+  --accent: #A34700;
+  --on-accent: #FFFFFF;
+  --accent-ink: #8E3E00;
+  --accent-tint: #FBE6D5;
+  --lilac: #5B3FC4;
+  --on-lilac: #FFFFFF;
+  --lilac-tint: #E9E3FF;
+  --danger: #B3261E;
+  --danger-tint: #FCEBE9;
+  --warn-ink: #6E4A00;
+  --warn-tint: #FFF0CC;
+  --toast-bg: #17141C;
+  --toast-ink: #F5F3F7;
+  --toast-act: #FFB878;
+  --dialog-bg: #FFFFFF;
+  --dialog-ink: #17141C;
+  --dialog-ink-2: #4A4552;
+  --dialog-btn: #A34700;
+  --on-dialog-btn: #FFFFFF;
+  --chip: #E3DFD9;
+  --tab-fade: linear-gradient(to top, rgba(246,244,241,.98) 55%, rgba(246,244,241,0));
+  --shadow-sheet: 0 -8px 28px rgba(23,20,28,.18);
+}

@@ -1,0 +1,6 @@
+mDisplayHomeButtonHandlers=    mKeyguardOccluded=true mKeyguardOccludedChanged=false mPendingKeyguardOccluded=true
+showingAndNotOccluded=true
+occluded=true
+mCurrentFocus=Window{326f746 u0 dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmActivity}
+mFocusedApp=AppWindowToken{f105c1f token=Token{6e373be ActivityRecord{7c1ba79 u0 dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmActivity t2}}}
+mFocusedApp=Token{6e373be ActivityRecord{7c1ba79 u0 dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmActivity t2}}

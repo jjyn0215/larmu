@@ -1,0 +1,98 @@
+[
+  {
+    "case": "sound-background-screen-off",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "background FGS systemExempted|mediaPlayback 0x402",
+        "ok": true
+      },
+      {
+        "check": "MediaPlayer playing (not audible proof)",
+        "ok": true
+      },
+      {
+        "check": "cleanup released audio",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1,
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 4,
+        "afterStartMs": 318
+      },
+      "audioStartAfterPlanMs": 366
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-background-screen-off",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "background FGS systemExempted|mediaPlayback 0x402",
+        "ok": true
+      },
+      {
+        "check": "MediaPlayer playing (not audible proof)",
+        "ok": true
+      },
+      {
+        "check": "cleanup released audio",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2,
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 4,
+        "afterStartMs": 311
+      },
+      "audioStartAfterPlanMs": 342
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-background-screen-off",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "background FGS systemExempted|mediaPlayback 0x402",
+        "ok": true
+      },
+      {
+        "check": "MediaPlayer playing (not audible proof)",
+        "ok": true
+      },
+      {
+        "check": "cleanup released audio",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1,
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 4,
+        "afterStartMs": 311
+      },
+      "audioStartAfterPlanMs": 340
+    },
+    "note": ""
+  }
+]

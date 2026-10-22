@@ -1,0 +1,281 @@
+{"event": "RECONCILE", "wallMs": 1792079390397, "elapsedMs": 15815876, "reason": "LOCKED_BOOT_COMPLETED", "storage": "CE", "decisions": 0, "exact": true}
+{"event": "RECONCILE", "wallMs": 1792079390482, "elapsedMs": 15815961, "reason": "BOOT_COMPLETED", "storage": "CE", "decisions": 0, "exact": true}
+{"event": "RECONCILE", "wallMs": 1792079390606, "elapsedMs": 15816085, "reason": "PERIODIC", "storage": "CE", "decisions": 0, "exact": true}
+{"event": "ARMED", "wallMs": 1792079393622, "elapsedMs": 15819101, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792079400000}
+{"event": "ALARM_CREATED", "wallMs": 1792079393635, "elapsedMs": 15819114, "alarmId": "9b5815ae-e6e9-4469-b9b1-181dde93d6e6", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792079400024, "elapsedMs": 15825503, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 3, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792079400047, "elapsedMs": 15825526, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792079400086, "elapsedMs": 15825565, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "cycleId": "92d48d8c-5f86-497e-979c-5ee08a5a6459", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079400000, "untilMs": 1792080000003, "lateMs": 3}
+{"event": "DE_MERGE", "wallMs": 1792079400090, "elapsedMs": 15825569, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792079400098, "elapsedMs": 15825577, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792079400102, "elapsedMs": 15825581, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "mode": "VIBRATE_ONLY", "remainingMs": 599905, "hasVibrator": false, "active": 1}
+{"event": "DE_MERGE", "wallMs": 1792079400283, "elapsedMs": 15825762, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792079400284, "elapsedMs": 15825763, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "reason": "SNOOZE", "ringingMs": 281, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792079400287, "elapsedMs": 15825766, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "ARMED", "wallMs": 1792079400333, "elapsedMs": 15825812, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "kind": "SNOOZE", "api": "ALARM_CLOCK", "atMs": 1792079700251}
+{"event": "DE_MERGE", "wallMs": 1792079400335, "elapsedMs": 15825814, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079400342, "elapsedMs": 15825821, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "type": "SNOOZE", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": 1792079700251}
+{"event": "DE_MERGE", "wallMs": 1792079400369, "elapsedMs": 15825848, "events": 1, "applied": 1}
+{"event": "DE_MERGE", "wallMs": 1792079400418, "elapsedMs": 15825897, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079400423, "elapsedMs": 15825902, "occurrenceId": "0785adc9-d558-588c-a6ea-7f34f97d69d7", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ALARM_DELETED", "wallMs": 1792079400456, "elapsedMs": 15825935, "alarmId": "9b5815ae-e6e9-4469-b9b1-181dde93d6e6"}
+{"event": "ARMED", "wallMs": 1792079400530, "elapsedMs": 15826009, "occurrenceId": "f73d26c8-9d1e-52e0-bc9f-229fd46a6f54", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792079460000}
+{"event": "ALARM_CREATED", "wallMs": 1792079400537, "elapsedMs": 15826016, "alarmId": "b263b2ed-6e30-45e3-81ee-55523f6a41d9", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792079460020, "elapsedMs": 15885499, "occurrenceId": "f73d26c8-9d1e-52e0-bc9f-229fd46a6f54", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 2, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792079460041, "elapsedMs": 15885520, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792079460071, "elapsedMs": 15885550, "occurrenceId": "f73d26c8-9d1e-52e0-bc9f-229fd46a6f54", "cycleId": "9377324c-d34a-4bdc-a8c5-8fb3be069ea8", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079460000, "untilMs": 1792080060002, "lateMs": 2}
+{"event": "DE_MERGE", "wallMs": 1792079460074, "elapsedMs": 15885552, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792079460079, "elapsedMs": 15885558, "occurrenceId": "f73d26c8-9d1e-52e0-bc9f-229fd46a6f54", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792079460083, "elapsedMs": 15885561, "occurrenceId": "f73d26c8-9d1e-52e0-bc9f-229fd46a6f54", "mode": "VIBRATE_ONLY", "remainingMs": 599923, "hasVibrator": false, "active": 1}
+{"event": "DE_MERGE", "wallMs": 1792079460243, "elapsedMs": 15885722, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792079460243, "elapsedMs": 15885722, "occurrenceId": "f73d26c8-9d1e-52e0-bc9f-229fd46a6f54", "reason": "DISMISS", "ringingMs": 241, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792079460246, "elapsedMs": 15885724, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792079460264, "elapsedMs": 15885743, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079460270, "elapsedMs": 15885748, "occurrenceId": "f73d26c8-9d1e-52e0-bc9f-229fd46a6f54", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ALARM_DELETED", "wallMs": 1792079460298, "elapsedMs": 15885777, "alarmId": "b263b2ed-6e30-45e3-81ee-55523f6a41d9"}
+{"event": "ARMED", "wallMs": 1792079460896, "elapsedMs": 15886375, "occurrenceId": "3f1d7281-8020-58c9-8037-330b20420a05", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792079520000}
+{"event": "ARMED", "wallMs": 1792079460924, "elapsedMs": 15886403, "occurrenceId": "17325c2e-2f4d-5297-aaec-9aa5f0ee6684", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792165920000}
+{"event": "ALARM_CREATED", "wallMs": 1792079460938, "elapsedMs": 15886417, "alarmId": "d1434060-0a1d-4644-83cd-53e35dfe300b", "mode": "VIBRATE_ONLY", "oneTime": false}
+{"event": "ARMED", "wallMs": 1792079520053, "elapsedMs": 15945532, "occurrenceId": "17325c2e-2f4d-5297-aaec-9aa5f0ee6684", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792165920000}
+{"event": "ARMED", "wallMs": 1792079520083, "elapsedMs": 15945562, "occurrenceId": "5b1a93f5-2827-52a6-b992-077d416f63c4", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792252320000}
+{"event": "TRIGGER", "wallMs": 1792079520083, "elapsedMs": 15945562, "occurrenceId": "3f1d7281-8020-58c9-8037-330b20420a05", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 3, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792079520109, "elapsedMs": 15945587, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792079520152, "elapsedMs": 15945631, "occurrenceId": "3f1d7281-8020-58c9-8037-330b20420a05", "cycleId": "f146e92b-75e9-465b-9c98-f1f89c6b7fe3", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079520000, "untilMs": 1792080120003, "lateMs": 3}
+{"event": "DE_MERGE", "wallMs": 1792079520155, "elapsedMs": 15945634, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792079520163, "elapsedMs": 15945642, "occurrenceId": "3f1d7281-8020-58c9-8037-330b20420a05", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792079520166, "elapsedMs": 15945645, "occurrenceId": "3f1d7281-8020-58c9-8037-330b20420a05", "mode": "VIBRATE_ONLY", "remainingMs": 599840, "hasVibrator": false, "active": 1}
+{"event": "DE_MERGE", "wallMs": 1792079524238, "elapsedMs": 15949717, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792079524239, "elapsedMs": 15949718, "occurrenceId": "3f1d7281-8020-58c9-8037-330b20420a05", "reason": "DISMISS", "ringingMs": 4236, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792079524242, "elapsedMs": 15949720, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "ARMED", "wallMs": 1792079524287, "elapsedMs": 15949766, "occurrenceId": "17325c2e-2f4d-5297-aaec-9aa5f0ee6684", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792165920000}
+{"event": "ARMED", "wallMs": 1792079524303, "elapsedMs": 15949782, "occurrenceId": "5b1a93f5-2827-52a6-b992-077d416f63c4", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792252320000}
+{"event": "DE_MERGE", "wallMs": 1792079524305, "elapsedMs": 15949784, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079524313, "elapsedMs": 15949792, "occurrenceId": "3f1d7281-8020-58c9-8037-330b20420a05", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ALARM_DELETED", "wallMs": 1792079524556, "elapsedMs": 15950035, "alarmId": "d1434060-0a1d-4644-83cd-53e35dfe300b"}
+{"event": "RECONCILE", "wallMs": 1792079524769, "elapsedMs": 15950247, "reason": "FOREGROUND", "storage": "CE", "decisions": 5, "exact": true}
+{"event": "ARMED", "wallMs": 1792079525319, "elapsedMs": 15950798, "occurrenceId": "c9829c37-961d-56f0-a567-79d42c17304f", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792079580000}
+{"event": "ALARM_CREATED", "wallMs": 1792079525327, "elapsedMs": 15950805, "alarmId": "b8029a26-370b-41e2-9785-e1596bc7bdf6", "mode": "SOUND", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792079580022, "elapsedMs": 16005500, "occurrenceId": "c9829c37-961d-56f0-a567-79d42c17304f", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 3, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792079580042, "elapsedMs": 16005521, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792079580073, "elapsedMs": 16005552, "occurrenceId": "c9829c37-961d-56f0-a567-79d42c17304f", "cycleId": "798ea28f-4252-47d8-8926-5db55999ea8a", "mode": "SOUND", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079580000, "untilMs": 1792080180003, "lateMs": 3}
+{"event": "DE_MERGE", "wallMs": 1792079580075, "elapsedMs": 16005554, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792079580080, "elapsedMs": 16005559, "occurrenceId": "c9829c37-961d-56f0-a567-79d42c17304f", "requestedType": 1026, "actualType": 1026, "sdk": 35}
+{"event": "AUDIO_FOCUS_GRANTED", "wallMs": 1792079580084, "elapsedMs": 16005563, "attempts": 1}
+{"event": "AUDIO_STARTED", "wallMs": 1792079580110, "elapsedMs": 16005589, "source": "system", "playing": true}
+{"event": "RING_OUTPUTS", "wallMs": 1792079580110, "elapsedMs": 16005589, "occurrenceId": "c9829c37-961d-56f0-a567-79d42c17304f", "mode": "SOUND", "remainingMs": 599922, "hasVibrator": false, "active": 1}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792079580110, "elapsedMs": 16005589, "occurrenceId": "c9829c37-961d-56f0-a567-79d42c17304f"}
+{"event": "ALARM_UI", "wallMs": 1792079580138, "elapsedMs": 16005617, "rings": 1, "locked": false}
+{"event": "DE_MERGE", "wallMs": 1792079584091, "elapsedMs": 16009569, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792079584107, "elapsedMs": 16009586, "occurrenceId": "c9829c37-961d-56f0-a567-79d42c17304f", "reason": "DISMISS", "ringingMs": 4104, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792079584118, "elapsedMs": 16009597, "released_vibration": true, "released_audio": true, "released_focus": true, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792079584120, "elapsedMs": 16009599, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079584126, "elapsedMs": 16009605, "occurrenceId": "c9829c37-961d-56f0-a567-79d42c17304f", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "RECONCILE", "wallMs": 1792079584175, "elapsedMs": 16009654, "reason": "FOREGROUND", "storage": "CE", "decisions": 6, "exact": true}
+{"event": "ALARM_DELETED", "wallMs": 1792079587251, "elapsedMs": 16012730, "alarmId": "b8029a26-370b-41e2-9785-e1596bc7bdf6"}
+{"event": "ARMED", "wallMs": 1792079587478, "elapsedMs": 16012957, "occurrenceId": "6a1b9432-8f59-513c-89fc-ab646e1a7062", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792079640000}
+{"event": "ALARM_CREATED", "wallMs": 1792079587486, "elapsedMs": 16012965, "alarmId": "ce63639f-0c90-4f00-8c23-eeb3a2b11725", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792079640024, "elapsedMs": 16065503, "occurrenceId": "6a1b9432-8f59-513c-89fc-ab646e1a7062", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 4, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792079640045, "elapsedMs": 16065524, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792079640085, "elapsedMs": 16065564, "occurrenceId": "6a1b9432-8f59-513c-89fc-ab646e1a7062", "cycleId": "cfd842c9-9071-4870-ac91-a352e6fbdfde", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079640000, "untilMs": 1792080240004, "lateMs": 4}
+{"event": "DE_MERGE", "wallMs": 1792079640088, "elapsedMs": 16065567, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792079640093, "elapsedMs": 16065572, "occurrenceId": "6a1b9432-8f59-513c-89fc-ab646e1a7062", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792079640095, "elapsedMs": 16065574, "occurrenceId": "6a1b9432-8f59-513c-89fc-ab646e1a7062", "mode": "VIBRATE_ONLY", "remainingMs": 599911, "hasVibrator": false, "active": 1}
+{"event": "ALARM_UI", "wallMs": 1792079640346, "elapsedMs": 16065825, "rings": 1, "locked": false}
+{"event": "DE_MERGE", "wallMs": 1792079645275, "elapsedMs": 16070754, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792079645276, "elapsedMs": 16070755, "occurrenceId": "6a1b9432-8f59-513c-89fc-ab646e1a7062", "reason": "DISMISS", "ringingMs": 5272, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792079645278, "elapsedMs": 16070757, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792079645322, "elapsedMs": 16070801, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079645329, "elapsedMs": 16070808, "occurrenceId": "6a1b9432-8f59-513c-89fc-ab646e1a7062", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ALARM_DELETED", "wallMs": 1792079646446, "elapsedMs": 16071925, "alarmId": "ce63639f-0c90-4f00-8c23-eeb3a2b11725"}
+{"event": "ARMED", "wallMs": 1792079646642, "elapsedMs": 16072121, "occurrenceId": "efede607-f8c3-55c4-b59d-6a2476d75e32", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792079700000}
+{"event": "ALARM_CREATED", "wallMs": 1792079646649, "elapsedMs": 16072128, "alarmId": "9e59ab10-1499-4f7c-8d99-bd728bc59c3a", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "ARMED", "wallMs": 1792079646777, "elapsedMs": 16072256, "occurrenceId": "034722af-9d27-5850-9e2b-c9f981e16303", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792079700000}
+{"event": "ALARM_CREATED", "wallMs": 1792079646794, "elapsedMs": 16072273, "alarmId": "faa6a342-cb91-45d6-98c3-8f979cd42488", "mode": "SOUND", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792079700026, "elapsedMs": 16125505, "occurrenceId": "034722af-9d27-5850-9e2b-c9f981e16303", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 3, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792079700047, "elapsedMs": 16125526, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792079700078, "elapsedMs": 16125557, "occurrenceId": "034722af-9d27-5850-9e2b-c9f981e16303", "cycleId": "aa0358b4-2ec9-470b-b70c-93568a2a142d", "mode": "SOUND", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079700000, "untilMs": 1792080300003, "lateMs": 3}
+{"event": "DE_MERGE", "wallMs": 1792079700082, "elapsedMs": 16125560, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792079700087, "elapsedMs": 16125566, "occurrenceId": "034722af-9d27-5850-9e2b-c9f981e16303", "requestedType": 1026, "actualType": 1026, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792079700091, "elapsedMs": 16125570, "occurrenceId": "034722af-9d27-5850-9e2b-c9f981e16303", "mode": "SOUND", "remainingMs": 599916, "hasVibrator": false, "active": 1}
+{"event": "TRIGGER", "wallMs": 1792079700116, "elapsedMs": 16125595, "occurrenceId": "efede607-f8c3-55c4-b59d-6a2476d75e32", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 92, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792079700136, "elapsedMs": 16125615, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792079700166, "elapsedMs": 16125645, "occurrenceId": "efede607-f8c3-55c4-b59d-6a2476d75e32", "cycleId": "e7448ccc-72aa-4b10-bf71-245bc9680db4", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079700000, "untilMs": 1792080300092, "lateMs": 92}
+{"event": "DE_MERGE", "wallMs": 1792079700168, "elapsedMs": 16125647, "events": 1, "applied": 0}
+{"event": "RING_OUTPUTS", "wallMs": 1792079700170, "elapsedMs": 16125649, "occurrenceId": "efede607-f8c3-55c4-b59d-6a2476d75e32", "mode": "VIBRATE_ONLY", "remainingMs": 599922, "hasVibrator": false, "active": 2}
+{"event": "AUDIO_FOCUS_DENIED", "wallMs": 1792079703017, "elapsedMs": 16128496, "attempts": 30}
+{"event": "AUDIO_STARTED", "wallMs": 1792079703048, "elapsedMs": 16128527, "source": "system", "playing": true}
+{"event": "DE_MERGE", "wallMs": 1792079718566, "elapsedMs": 16144045, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792079718566, "elapsedMs": 16144045, "occurrenceId": "efede607-f8c3-55c4-b59d-6a2476d75e32", "reason": "DISMISS", "ringingMs": 18474, "remaining": 1}
+{"event": "DE_MERGE", "wallMs": 1792079718588, "elapsedMs": 16144067, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079718595, "elapsedMs": 16144073, "occurrenceId": "efede607-f8c3-55c4-b59d-6a2476d75e32", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "DE_MERGE", "wallMs": 1792079720696, "elapsedMs": 16146175, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792079720696, "elapsedMs": 16146175, "occurrenceId": "034722af-9d27-5850-9e2b-c9f981e16303", "reason": "DISMISS", "ringingMs": 20693, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792079720713, "elapsedMs": 16146192, "released_vibration": true, "released_audio": true, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792079720718, "elapsedMs": 16146197, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079720724, "elapsedMs": 16146203, "occurrenceId": "034722af-9d27-5850-9e2b-c9f981e16303", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ALARM_DELETED", "wallMs": 1792079720830, "elapsedMs": 16146309, "alarmId": "9e59ab10-1499-4f7c-8d99-bd728bc59c3a"}
+{"event": "ALARM_DELETED", "wallMs": 1792079720884, "elapsedMs": 16146363, "alarmId": "faa6a342-cb91-45d6-98c3-8f979cd42488"}
+{"event": "RECONCILE", "wallMs": 1792079721066, "elapsedMs": 16146544, "reason": "FOREGROUND", "storage": "CE", "decisions": 9, "exact": true}
+{"event": "ARMED", "wallMs": 1792079721172, "elapsedMs": 16146651, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792079760000}
+{"event": "ALARM_CREATED", "wallMs": 1792079721178, "elapsedMs": 16146657, "alarmId": "3bf92f93-20c6-4a36-b4aa-ec340b70a6a4", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792079760021, "elapsedMs": 16185500, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 2, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792079760042, "elapsedMs": 16185521, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792079760074, "elapsedMs": 16185553, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "cycleId": "3e68bd55-bf46-4591-a822-ab9607633a05", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079760000, "untilMs": 1792080360002, "lateMs": 2}
+{"event": "DE_MERGE", "wallMs": 1792079760076, "elapsedMs": 16185555, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792079760081, "elapsedMs": 16185560, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792079760083, "elapsedMs": 16185562, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "mode": "VIBRATE_ONLY", "remainingMs": 599921, "hasVibrator": false, "active": 1}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792079760083, "elapsedMs": 16185562, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc"}
+{"event": "ALARM_UI", "wallMs": 1792079760099, "elapsedMs": 16185578, "rings": 1, "locked": false}
+{"event": "DE_MERGE", "wallMs": 1792079762370, "elapsedMs": 16187849, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792079762371, "elapsedMs": 16187850, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "reason": "SNOOZE", "ringingMs": 2369, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792079762374, "elapsedMs": 16187853, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "ARMED", "wallMs": 1792079762433, "elapsedMs": 16187911, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "kind": "SNOOZE", "api": "ALARM_CLOCK", "atMs": 1792080062330}
+{"event": "DE_MERGE", "wallMs": 1792079762437, "elapsedMs": 16187916, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792079762444, "elapsedMs": 16187923, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "type": "SNOOZE", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": 1792080062330}
+{"event": "ARMED", "wallMs": 1792079762482, "elapsedMs": 16187961, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "kind": "SNOOZE", "api": "ALARM_CLOCK", "atMs": 1792080062330}
+{"event": "RECONCILE", "wallMs": 1792079762514, "elapsedMs": 16187993, "reason": "FOREGROUND", "storage": "CE", "decisions": 10, "exact": true}
+{"event": "TRIGGER", "wallMs": 1792080062356, "elapsedMs": 16487835, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "kind": "SNOOZE", "decision": "LATE_RING", "lateMs": 302331, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792080062385, "elapsedMs": 16487864, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792080062416, "elapsedMs": 16487895, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "cycleId": "1e4c73c9-9ef2-4d70-9c56-ce9d3c6b0bcb", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792079760000, "untilMs": 1792080662331, "lateMs": 302331}
+{"event": "DE_MERGE", "wallMs": 1792080062418, "elapsedMs": 16487897, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792080062423, "elapsedMs": 16487902, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792080062426, "elapsedMs": 16487905, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "mode": "VIBRATE_ONLY", "remainingMs": 599908, "hasVibrator": false, "active": 1}
+{"event": "DE_MERGE", "wallMs": 1792080062874, "elapsedMs": 16488353, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792080062874, "elapsedMs": 16488353, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "reason": "DISMISS", "ringingMs": 543, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792080062880, "elapsedMs": 16488359, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792080062902, "elapsedMs": 16488381, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792080062908, "elapsedMs": 16488387, "occurrenceId": "8bd94b8f-b5c5-5f53-a03c-aa0ff597f0cc", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ALARM_DELETED", "wallMs": 1792080063039, "elapsedMs": 16488518, "alarmId": "3bf92f93-20c6-4a36-b4aa-ec340b70a6a4"}
+{"event": "ARMED", "wallMs": 1792080063211, "elapsedMs": 16488690, "occurrenceId": "ed894286-74af-5ba0-a6b0-96cabe7a83e8", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080720000}
+{"event": "ARMED", "wallMs": 1792080063245, "elapsedMs": 16488724, "occurrenceId": "6a6ffe32-e9df-5f6e-9871-239e4be8d124", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792167120000}
+{"event": "ALARM_CREATED", "wallMs": 1792080063254, "elapsedMs": 16488733, "alarmId": "51a55072-975e-4072-8850-eb601accd199", "mode": "VIBRATE_ONLY", "oneTime": false}
+{"event": "ARMED", "wallMs": 1792080063517, "elapsedMs": 16488995, "occurrenceId": "ed894286-74af-5ba0-a6b0-96cabe7a83e8", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080720000}
+{"event": "ARMED", "wallMs": 1792080063540, "elapsedMs": 16489019, "occurrenceId": "6a6ffe32-e9df-5f6e-9871-239e4be8d124", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792167120000}
+{"event": "RECONCILE", "wallMs": 1792080063571, "elapsedMs": 16489049, "reason": "TIMEZONE_CHANGED", "storage": "CE", "decisions": 12, "exact": true}
+{"event": "ARMED", "wallMs": 1792080064712, "elapsedMs": 16490191, "occurrenceId": "ed894286-74af-5ba0-a6b0-96cabe7a83e8", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080720000}
+{"event": "ARMED", "wallMs": 1792080064745, "elapsedMs": 16490224, "occurrenceId": "6a6ffe32-e9df-5f6e-9871-239e4be8d124", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792167120000}
+{"event": "RECONCILE", "wallMs": 1792080064798, "elapsedMs": 16490277, "reason": "TIMEZONE_CHANGED", "storage": "CE", "decisions": 12, "exact": true}
+{"event": "ALARM_DELETED", "wallMs": 1792080065854, "elapsedMs": 16491332, "alarmId": "51a55072-975e-4072-8850-eb601accd199"}
+{"event": "ARMED", "wallMs": 1792080065991, "elapsedMs": 16491470, "occurrenceId": "58cde76f-56d9-5786-9ebf-3cd3a3c09333", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080720000}
+{"event": "ARMED", "wallMs": 1792080066030, "elapsedMs": 16491509, "occurrenceId": "b6393da7-131d-5edf-812b-3e0d6fc89f14", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792167120000}
+{"event": "ALARM_CREATED", "wallMs": 1792080066037, "elapsedMs": 16491516, "alarmId": "6c47da45-ac7b-4e14-965b-9b0a99a31961", "mode": "VIBRATE_ONLY", "oneTime": false}
+{"event": "ARMED", "wallMs": 1792080067690, "elapsedMs": 16493169, "occurrenceId": "58cde76f-56d9-5786-9ebf-3cd3a3c09333", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080720000}
+{"event": "ARMED", "wallMs": 1792080067710, "elapsedMs": 16493188, "occurrenceId": "b6393da7-131d-5edf-812b-3e0d6fc89f14", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792167120000}
+{"event": "RECONCILE", "wallMs": 1792080067806, "elapsedMs": 16493285, "reason": "MY_PACKAGE_REPLACED", "storage": "CE", "decisions": 14, "exact": true}
+{"event": "ALARM_DELETED", "wallMs": 1792080070629, "elapsedMs": 16496108, "alarmId": "6c47da45-ac7b-4e14-965b-9b0a99a31961"}
+{"event": "ARMED", "wallMs": 1792080071189, "elapsedMs": 16496668, "occurrenceId": "cccc8a71-322f-5488-aa08-ee451b6a62bf", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080120000}
+{"event": "ALARM_CREATED", "wallMs": 1792080071202, "elapsedMs": 16496681, "alarmId": "ec6ad369-f1cc-4c5a-861e-5d7b5885d425", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792080120028, "elapsedMs": 16545507, "occurrenceId": "cccc8a71-322f-5488-aa08-ee451b6a62bf", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 4, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792080120061, "elapsedMs": 16545539, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792080120098, "elapsedMs": 16545577, "occurrenceId": "cccc8a71-322f-5488-aa08-ee451b6a62bf", "cycleId": "f1d33f0f-256f-4ab5-843f-d3b8a0a2f245", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792080120000, "untilMs": 1792080720004, "lateMs": 4}
+{"event": "DE_MERGE", "wallMs": 1792080120102, "elapsedMs": 16545581, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792080120111, "elapsedMs": 16545590, "occurrenceId": "cccc8a71-322f-5488-aa08-ee451b6a62bf", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792080120114, "elapsedMs": 16545593, "occurrenceId": "cccc8a71-322f-5488-aa08-ee451b6a62bf", "mode": "VIBRATE_ONLY", "remainingMs": 599893, "hasVibrator": false, "active": 1}
+{"event": "DE_MERGE", "wallMs": 1792080120653, "elapsedMs": 16546132, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792080120654, "elapsedMs": 16546132, "occurrenceId": "cccc8a71-322f-5488-aa08-ee451b6a62bf", "reason": "DISMISS", "ringingMs": 650, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792080120657, "elapsedMs": 16546136, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792080120684, "elapsedMs": 16546163, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792080120690, "elapsedMs": 16546169, "occurrenceId": "cccc8a71-322f-5488-aa08-ee451b6a62bf", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ALARM_DELETED", "wallMs": 1792080120824, "elapsedMs": 16546303, "alarmId": "ec6ad369-f1cc-4c5a-861e-5d7b5885d425"}
+{"event": "ARMED", "wallMs": 1792080123115, "elapsedMs": 16548594, "occurrenceId": "0956ac09-f8db-508f-bfd1-4994ad437d24", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080180000}
+{"event": "ALARM_CREATED", "wallMs": 1792080123123, "elapsedMs": 16548602, "alarmId": "35bf0d8e-8ab3-4013-b8c8-b92159cf7984", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792080180028, "elapsedMs": 16605507, "occurrenceId": "0956ac09-f8db-508f-bfd1-4994ad437d24", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 3, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792080180049, "elapsedMs": 16605528, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792080180080, "elapsedMs": 16605559, "occurrenceId": "0956ac09-f8db-508f-bfd1-4994ad437d24", "cycleId": "12610b47-2da0-4ece-9e5a-a493d19c08e6", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792080180000, "untilMs": 1792080780003, "lateMs": 3}
+{"event": "DE_MERGE", "wallMs": 1792080180083, "elapsedMs": 16605562, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792080180088, "elapsedMs": 16605566, "occurrenceId": "0956ac09-f8db-508f-bfd1-4994ad437d24", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792080180090, "elapsedMs": 16605569, "occurrenceId": "0956ac09-f8db-508f-bfd1-4994ad437d24", "mode": "VIBRATE_ONLY", "remainingMs": 599915, "hasVibrator": false, "active": 1}
+{"event": "ALARM_UI", "wallMs": 1792080180372, "elapsedMs": 16605851, "rings": 1, "locked": false}
+{"event": "DE_MERGE", "wallMs": 1792080180937, "elapsedMs": 16606416, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792080180939, "elapsedMs": 16606418, "occurrenceId": "0956ac09-f8db-508f-bfd1-4994ad437d24", "reason": "DISMISS", "ringingMs": 936, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792080180941, "elapsedMs": 16606420, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792080180973, "elapsedMs": 16606452, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792080180995, "elapsedMs": 16606473, "occurrenceId": "0956ac09-f8db-508f-bfd1-4994ad437d24", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ALARM_DELETED", "wallMs": 1792080181250, "elapsedMs": 16606729, "alarmId": "35bf0d8e-8ab3-4013-b8c8-b92159cf7984"}
+{"event": "ARMED", "wallMs": 1792080181474, "elapsedMs": 16606953, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080300000}
+{"event": "ALARM_CREATED", "wallMs": 1792080181482, "elapsedMs": 16606960, "alarmId": "e11beff1-652c-4d55-98c2-063bcc3900ed", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "ARMED", "wallMs": 1792080345595, "elapsedMs": 16771074, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "kind": "LATE", "api": "ALARM_CLOCK", "atMs": 1792080345396}
+{"event": "RECONCILE", "wallMs": 1792080345629, "elapsedMs": 16771108, "reason": "FOREGROUND", "storage": "CE", "decisions": 17, "exact": true}
+{"event": "ARMED", "wallMs": 1792080345937, "elapsedMs": 16771416, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "kind": "LATE", "api": "ALARM_CLOCK", "atMs": 1792080345771}
+{"event": "RECONCILE", "wallMs": 1792080345961, "elapsedMs": 16771440, "reason": "LOCKED_BOOT_COMPLETED", "storage": "CE", "decisions": 17, "exact": true}
+{"event": "ARMED", "wallMs": 1792080346074, "elapsedMs": 16771553, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "kind": "LATE", "api": "ALARM_CLOCK", "atMs": 1792080345964}
+{"event": "RECONCILE", "wallMs": 1792080346098, "elapsedMs": 16771577, "reason": "PERIODIC", "storage": "CE", "decisions": 17, "exact": true}
+{"event": "ARMED", "wallMs": 1792080346209, "elapsedMs": 16771688, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "kind": "LATE", "api": "ALARM_CLOCK", "atMs": 1792080346099}
+{"event": "RECONCILE", "wallMs": 1792080346227, "elapsedMs": 16771705, "reason": "BOOT_COMPLETED", "storage": "CE", "decisions": 17, "exact": true}
+{"event": "TRIGGER", "wallMs": 1792080351198, "elapsedMs": 16776677, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "kind": "LATE", "decision": "LATE_RING", "lateMs": 51180, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792080351228, "elapsedMs": 16776706, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792080351261, "elapsedMs": 16776740, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "cycleId": "5dd6a273-f7b2-4a2b-b205-f81af65ca87e", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792080300000, "untilMs": 1792080951180, "lateMs": 51180}
+{"event": "DE_MERGE", "wallMs": 1792080351263, "elapsedMs": 16776742, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792080351270, "elapsedMs": 16776749, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792080351274, "elapsedMs": 16776752, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "mode": "VIBRATE_ONLY", "remainingMs": 599909, "hasVibrator": false, "active": 1}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792080351274, "elapsedMs": 16776753, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b"}
+{"event": "ALARM_UI", "wallMs": 1792080351293, "elapsedMs": 16776772, "rings": 1, "locked": false}
+{"event": "DE_MERGE", "wallMs": 1792080352125, "elapsedMs": 16777604, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792080352127, "elapsedMs": 16777605, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "reason": "DISMISS", "ringingMs": 947, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792080352129, "elapsedMs": 16777608, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792080352153, "elapsedMs": 16777632, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792080352164, "elapsedMs": 16777643, "occurrenceId": "6d21a3ab-f548-5250-a974-6d4b0adde46b", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "RECONCILE", "wallMs": 1792080352232, "elapsedMs": 16777710, "reason": "FOREGROUND", "storage": "CE", "decisions": 17, "exact": true}
+{"event": "ALARM_DELETED", "wallMs": 1792080352306, "elapsedMs": 16777785, "alarmId": "e11beff1-652c-4d55-98c2-063bcc3900ed"}
+{"event": "ARMED", "wallMs": 1792080352563, "elapsedMs": 16778042, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080420000}
+{"event": "ALARM_CREATED", "wallMs": 1792080352572, "elapsedMs": 16778050, "alarmId": "fa173a3f-407c-402c-80f7-1631568fd79d", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792080420022, "elapsedMs": 16845501, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 3, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792080420051, "elapsedMs": 16845530, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792080420085, "elapsedMs": 16845564, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "cycleId": "a713a304-ebe9-4e15-889a-9deaa69ad46b", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792080420000, "untilMs": 1792081020003, "lateMs": 3}
+{"event": "DE_MERGE", "wallMs": 1792080420087, "elapsedMs": 16845566, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792080420093, "elapsedMs": 16845571, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792080420095, "elapsedMs": 16845574, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "mode": "VIBRATE_ONLY", "remainingMs": 599910, "hasVibrator": false, "active": 1}
+{"event": "ARMED", "wallMs": 1792080427318, "elapsedMs": 16852797, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "kind": "RESUME", "api": "ALARM_CLOCK", "atMs": 1792080427100}
+{"event": "RECONCILE", "wallMs": 1792080427343, "elapsedMs": 16852821, "reason": "FOREGROUND", "storage": "CE", "decisions": 18, "exact": true}
+{"event": "TRIGGER", "wallMs": 1792080432313, "elapsedMs": 16857792, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "kind": "RESUME", "decision": "RESUME_RING", "lateMs": 12284, "storage": "CE"}
+{"event": "RING_RESUMED", "wallMs": 1792080432351, "elapsedMs": 16857830, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "cycleId": "a713a304-ebe9-4e15-889a-9deaa69ad46b", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792080420000, "untilMs": 1792081020003, "lateMs": 3}
+{"event": "FGS_STARTED", "wallMs": 1792080432360, "elapsedMs": 16857839, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792080432363, "elapsedMs": 16857842, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "mode": "VIBRATE_ONLY", "remainingMs": 587643, "hasVibrator": false, "active": 1}
+{"event": "FOREGROUND_UI_DISPATCH", "wallMs": 1792080432363, "elapsedMs": 16857842, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b"}
+{"event": "ALARM_UI", "wallMs": 1792080432388, "elapsedMs": 16857867, "rings": 1, "locked": false}
+{"event": "DE_MERGE", "wallMs": 1792080432804, "elapsedMs": 16858283, "events": 1, "applied": 1}
+{"event": "RING_STOPPED", "wallMs": 1792080432806, "elapsedMs": 16858285, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "reason": "DISMISS", "ringingMs": 12803, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792080432808, "elapsedMs": 16858287, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792080432841, "elapsedMs": 16858319, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792080432847, "elapsedMs": 16858326, "occurrenceId": "2267c17a-b6ab-5e43-984c-4ac7ad25425b", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "RECONCILE", "wallMs": 1792080432941, "elapsedMs": 16858420, "reason": "FOREGROUND", "storage": "CE", "decisions": 18, "exact": true}
+{"event": "ALARM_DELETED", "wallMs": 1792080433030, "elapsedMs": 16858509, "alarmId": "fa173a3f-407c-402c-80f7-1631568fd79d"}
+{"event": "RECONCILE", "wallMs": 1792080436490, "elapsedMs": 16861969, "reason": "LOCKED_BOOT_COMPLETED", "storage": "CE", "decisions": 0, "exact": false}
+{"event": "RECONCILE", "wallMs": 1792080436586, "elapsedMs": 16862065, "reason": "BOOT_COMPLETED", "storage": "CE", "decisions": 0, "exact": false}
+{"event": "ARMED", "wallMs": 1792080436725, "elapsedMs": 16862204, "occurrenceId": "91cfbce1-0ca9-575f-ad0d-a65daea4f670", "kind": "PLANNED", "api": "ALLOW_WHILE_IDLE", "atMs": 1792080480000}
+{"event": "ARMED", "wallMs": 1792080436755, "elapsedMs": 16862234, "occurrenceId": "7d0acda1-88db-5e6b-a326-bea771b36474", "kind": "PLANNED", "api": "ALLOW_WHILE_IDLE", "atMs": 1792166880000}
+{"event": "ALARM_CREATED", "wallMs": 1792080436766, "elapsedMs": 16862245, "alarmId": "107b8b90-aadd-4c6d-ba2c-553ecc61ee16", "mode": "VIBRATE_ONLY", "oneTime": false}
+{"event": "ARMED", "wallMs": 1792080436810, "elapsedMs": 16862288, "occurrenceId": "91cfbce1-0ca9-575f-ad0d-a65daea4f670", "kind": "PLANNED", "api": "ALLOW_WHILE_IDLE", "atMs": 1792080480000}
+{"event": "ARMED", "wallMs": 1792080436830, "elapsedMs": 16862309, "occurrenceId": "7d0acda1-88db-5e6b-a326-bea771b36474", "kind": "PLANNED", "api": "ALLOW_WHILE_IDLE", "atMs": 1792166880000}
+{"event": "RECONCILE", "wallMs": 1792080436840, "elapsedMs": 16862319, "reason": "PERIODIC", "storage": "CE", "decisions": 2, "exact": false}
+{"event": "ARMED", "wallMs": 1792080512453, "elapsedMs": 16937932, "occurrenceId": "7d0acda1-88db-5e6b-a326-bea771b36474", "kind": "PLANNED", "api": "ALLOW_WHILE_IDLE", "atMs": 1792166880000}
+{"event": "ARMED", "wallMs": 1792080512486, "elapsedMs": 16937965, "occurrenceId": "de096de4-7f54-5db8-bc99-69b47a8c60b1", "kind": "PLANNED", "api": "ALLOW_WHILE_IDLE", "atMs": 1792253280000}
+{"event": "TRIGGER", "wallMs": 1792080512487, "elapsedMs": 16937965, "occurrenceId": "91cfbce1-0ca9-575f-ad0d-a65daea4f670", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 32406, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792080512511, "elapsedMs": 16937990, "events": 1, "applied": 1}
+{"event": "RING_LIMITED", "wallMs": 1792080512567, "elapsedMs": 16938046, "occurrenceId": "91cfbce1-0ca9-575f-ad0d-a65daea4f670", "reason": "NO_EXACT_ALARM"}
+{"event": "RING_STARTED", "wallMs": 1792080512568, "elapsedMs": 16938047, "occurrenceId": "91cfbce1-0ca9-575f-ad0d-a65daea4f670", "cycleId": "991b6780-5101-49f7-8e79-d4a2420352e6", "mode": "VIBRATE_ONLY", "result": "LIMITED_NOTIFICATION", "plannedMs": 1792080480000, "untilMs": 1792081112406, "lateMs": 32406}
+{"event": "DE_MERGE", "wallMs": 1792080512572, "elapsedMs": 16938050, "events": 1, "applied": 0}
+{"event": "DE_MERGE", "wallMs": 1792080515435, "elapsedMs": 16940914, "events": 1, "applied": 1}
+{"event": "ARMED", "wallMs": 1792080515483, "elapsedMs": 16940962, "occurrenceId": "7d0acda1-88db-5e6b-a326-bea771b36474", "kind": "PLANNED", "api": "ALLOW_WHILE_IDLE", "atMs": 1792166880000}
+{"event": "ARMED", "wallMs": 1792080515497, "elapsedMs": 16940976, "occurrenceId": "de096de4-7f54-5db8-bc99-69b47a8c60b1", "kind": "PLANNED", "api": "ALLOW_WHILE_IDLE", "atMs": 1792253280000}
+{"event": "DE_MERGE", "wallMs": 1792080515500, "elapsedMs": 16940979, "events": 1, "applied": 0}
+{"event": "ACTION", "wallMs": 1792080515508, "elapsedMs": 16940987, "occurrenceId": "91cfbce1-0ca9-575f-ad0d-a65daea4f670", "type": "DISMISS", "scope": "SELF_DEVICES", "storage": "CE", "snoozeUntilMs": null}
+{"event": "ARMED", "wallMs": 1792080515617, "elapsedMs": 16941096, "occurrenceId": "7d0acda1-88db-5e6b-a326-bea771b36474", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792166880000}
+{"event": "ARMED", "wallMs": 1792080515632, "elapsedMs": 16941111, "occurrenceId": "de096de4-7f54-5db8-bc99-69b47a8c60b1", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792253280000}
+{"event": "RECONCILE", "wallMs": 1792080515640, "elapsedMs": 16941119, "reason": "SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED", "storage": "CE", "decisions": 3, "exact": true}
+{"event": "ALARM_DELETED", "wallMs": 1792080516810, "elapsedMs": 16942289, "alarmId": "107b8b90-aadd-4c6d-ba2c-553ecc61ee16"}
+{"event": "ARMED", "wallMs": 1792080517310, "elapsedMs": 16942789, "occurrenceId": "ac525dee-46f8-51ff-8fa9-e85857282817", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792080540000}
+{"event": "ALARM_CREATED", "wallMs": 1792080517315, "elapsedMs": 16942794, "alarmId": "7751019a-6d5f-431c-a09e-f74052be3701", "mode": "VIBRATE_ONLY", "oneTime": true}
+{"event": "TRIGGER", "wallMs": 1792080540029, "elapsedMs": 16965508, "occurrenceId": "ac525dee-46f8-51ff-8fa9-e85857282817", "kind": "PLANNED", "decision": "LATE_RING", "lateMs": 3, "storage": "CE"}
+{"event": "DE_MERGE", "wallMs": 1792080540052, "elapsedMs": 16965531, "events": 1, "applied": 1}
+{"event": "RING_STARTED", "wallMs": 1792080540086, "elapsedMs": 16965565, "occurrenceId": "ac525dee-46f8-51ff-8fa9-e85857282817", "cycleId": "93b6d266-f59d-423f-afd9-69bc4112c13f", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792080540000, "untilMs": 1792081140003, "lateMs": 3}
+{"event": "DE_MERGE", "wallMs": 1792080540089, "elapsedMs": 16965568, "events": 1, "applied": 0}
+{"event": "FGS_STARTED", "wallMs": 1792080540097, "elapsedMs": 16965576, "occurrenceId": "ac525dee-46f8-51ff-8fa9-e85857282817", "requestedType": 1024, "actualType": 1024, "sdk": 35}
+{"event": "RING_OUTPUTS", "wallMs": 1792080540100, "elapsedMs": 16965579, "occurrenceId": "ac525dee-46f8-51ff-8fa9-e85857282817", "mode": "VIBRATE_ONLY", "remainingMs": 599906, "hasVibrator": false, "active": 1}
+{"event": "RING_DEADLINE", "wallMs": 1792081140067, "elapsedMs": 17565546, "occurrenceId": "ac525dee-46f8-51ff-8fa9-e85857282817", "cycleId": "93b6d266-f59d-423f-afd9-69bc4112c13f"}
+{"event": "RING_STOPPED", "wallMs": 1792081140068, "elapsedMs": 17565547, "occurrenceId": "ac525dee-46f8-51ff-8fa9-e85857282817", "reason": "TIMEOUT", "ringingMs": 600065, "remaining": 0}
+{"event": "FGS_CLEANUP", "wallMs": 1792081140072, "elapsedMs": 17565550, "released_vibration": true, "released_audio": false, "released_focus": false, "released_wakeLock": true, "wakeLockHeldAfter": false}
+{"event": "DE_MERGE", "wallMs": 1792081140123, "elapsedMs": 17565602, "events": 1, "applied": 1}
+{"event": "DE_MERGE", "wallMs": 1792081140144, "elapsedMs": 17565623, "events": 1, "applied": 0}
+{"event": "RING_TIMEOUT", "wallMs": 1792081140150, "elapsedMs": 17565629, "occurrenceId": "ac525dee-46f8-51ff-8fa9-e85857282817", "cycleId": "93b6d266-f59d-423f-afd9-69bc4112c13f", "outcome": "APPLIED"}
+{"event": "ALARM_DELETED", "wallMs": 1792081171297, "elapsedMs": 17596776, "alarmId": "7751019a-6d5f-431c-a09e-f74052be3701"}

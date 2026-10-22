@@ -1,0 +1,93 @@
+/* 알람 앱 최종 시안 — 디자인 토큰(구현 기준). README “디자인 토큰” 표와 같은 값.
+   Compose: SkyTokens(4단계 × 테마) + AppTypography + Dimens, React: CSS 변수 그대로.
+   하늘·잉크 색은 등록 속성(@property)이라 WAAPI가 시계 방향 경로로 보간한다(js/motion.js). 정지 상태는 아래 값 그대로다. */
+
+@font-face {
+  font-family: 'PretendardV';
+  src: url('../assets/fonts/PretendardVariable.woff2') format('woff2-variations'),
+       url('../assets/fonts/PretendardVariable.woff2') format('woff2');
+  font-weight: 45 920;
+  font-display: swap;
+}
+
+@property --s1 { syntax: '<color>'; inherits: true; initial-value: #0A1130; }
+@property --s2 { syntax: '<color>'; inherits: true; initial-value: #1F275A; }
+@property --s3 { syntax: '<color>'; inherits: true; initial-value: #463C70; }
+@property --s4 { syntax: '<color>'; inherits: true; initial-value: #583A5E; }
+@property --glow { syntax: '<color>'; inherits: true; initial-value: rgba(255, 170, 130, .18); }
+@property --ink { syntax: '<color>'; inherits: true; initial-value: #F6F4FF; }
+@property --ink-2 { syntax: '<color>'; inherits: true; initial-value: rgba(246, 244, 255, .86); }
+@property --ink-3 { syntax: '<color>'; inherits: true; initial-value: rgba(246, 244, 255, .78); }
+@property --glass { syntax: '<color>'; inherits: true; initial-value: rgba(14, 16, 44, .34); }
+@property --line { syntax: '<color>'; inherits: true; initial-value: rgba(255, 255, 255, .16); }
+@property --stars { syntax: '<number>'; inherits: true; initial-value: 0; }
+
+:root {
+  /* 타이포: Pretendard Variable(OFL). 숫자는 가는 굵기(200)·tabular. 글자 크기는 rem(= sp, 글꼴 확대 반영), 간격·터치는 px(= dp) */
+  --font: 'PretendardV', 'Pretendard Variable', Pretendard, system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
+  --fs-ring: min(6.25rem, 128px);   /* 울림 시·분(세로 쌓기) — 큰 글꼴에서 비선형 상한 */
+  --fs-dial: min(4rem, 80px);       /* 다이얼 가운데 시각 */
+  --fs-dial-md: min(3.25rem, 68px); /* 첫 화면·빈 상태 다이얼 */
+  --fs-card: min(2.75rem, 60px);    /* 알람 카드 시각 */
+  --fs-row: min(1.75rem, 40px);     /* 목록·표 시각 */
+  --fs-title-xl: 2.125rem;          /* 첫 시작 헤드라인(300 + 650 강조) */
+  --fs-title-l: 2rem;               /* 탭 헤드라인 “오늘/함께/기록” */
+  --fs-title-m: 1.375rem;           /* 시트 제목·울림 이름·결과 제목 */
+  --fs-title-s: 1.125rem;           /* 상단 앱 바 제목·카드 이름 */
+  --fs-body: 1rem; --fs-body-s: .9375rem; --fs-label: .875rem; --fs-caption: .8125rem; --fs-micro: .75rem;
+  --fw-num: 200; --fw-num-ring: 180; --fw-regular: 400; --fw-medium: 550; --fw-strong: 650;
+
+  /* 간격(4 격자)·모서리·터치 */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-7: 28px; --sp-8: 32px;
+  --gutter: 20px;
+  --r-field: 18px; --r-card: 26px; --r-group: 28px; --r-sheet: 32px; --r-dialog: 28px; --r-pill: 999px;
+  --touch: 48px;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+}
+
+/* ───────── 하늘 4단계(정지점 4개 + 아래쪽 글로 + 별) ───────── */
+.skyhost { position: relative; isolation: isolate; color: var(--ink); background: var(--s1); }
+.skyhost[data-sky='night'] { --s1: #060A1E; --s2: #0C1435; --s3: #151E48; --s4: #212A5A; --glow: rgba(132, 120, 220, .20); --stars: .9; }
+.skyhost[data-sky='dawn']  { --s1: #0A1130; --s2: #1F275A; --s3: #463C70; --s4: #583A5E; --glow: rgba(255, 170, 130, .18); --stars: .5; }
+.skyhost[data-sky='dusk']  { --s1: #14122F; --s2: #2F2455; --s3: #563666; --s4: #62384E; --glow: rgba(255, 150, 110, .18); --stars: .28; }
+.skyhost[data-sky='day']   { --s1: #A8C7EC; --s2: #CADCF2; --s3: #EDE3E8; --s4: #F7DCCB; --glow: rgba(255, 236, 214, .70); --stars: 0; }
+/* ‘항상 어둡게’는 별도 하늘이 없다: LA.skyOf()가 모든 시간대를 night로 바꾼다(README “테마”) */
+
+/* ───────── 테마(잉크·유리·강조) ───────── */
+.skyhost[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #F6F4FF; --ink-2: rgba(246, 244, 255, .86); --ink-3: rgba(246, 244, 255, .78);
+  --glass: rgba(14, 16, 44, .34); --glass-hi: rgba(255, 255, 255, .10); --glass-strong: rgba(12, 14, 38, .56);
+  --bar: rgba(16, 18, 46, .80); --sheet: rgba(20, 22, 54, .90); --scrim: rgba(3, 4, 16, .55); --dialog: rgba(24, 26, 62, .96);
+  --line: rgba(255, 255, 255, .16); --line-strong: rgba(255, 255, 255, .52);
+  --chip: rgba(255, 255, 255, .10); --seg-on: rgba(255, 255, 255, .20);
+  --accent: #FFD3B0; --on-accent: #1A1C3B; --accent-ink: #FFCDA6;
+  --dismiss: #FFF1E3; --on-dismiss: #1A1C3B; --on-dismiss-2: #41456F;
+  --group: #DCD0FF; --warn: #FFCF7A; --danger: #FFCBC4; --danger-solid: #FFB4AA; --on-danger: #3A0A06; --ok: #A6E8C6;
+  --knob-off: rgba(255, 255, 255, .88);
+  --arc-a: #A99BFF; --arc-b: #FFC59A; --dial-track: rgba(255, 255, 255, .26); --dial-tick: rgba(255, 255, 255, .34);
+  --shadow: 0 10px 30px rgba(0, 0, 0, .18); --shadow-float: 0 12px 30px rgba(0, 0, 0, .18); --shadow-sheet: 0 -10px 40px rgba(0, 0, 0, .25);
+  --focus: #FFD3B0; --ripple: rgba(255, 255, 255, .16);
+  /* 블러 없음(Android 10~11·저사양) 대체: 같은 위치의 반투명 단색. 대비가 오히려 좋아진다 */
+  --glass-solid: rgba(16, 18, 48, .72); --glass-strong-solid: rgba(14, 16, 42, .80); --bar-solid: rgba(16, 18, 46, .94); --sheet-solid: rgba(20, 22, 54, .98);
+}
+.skyhost[data-theme='light'] {
+  color-scheme: light;
+  --ink: #151A38; --ink-2: #394066; --ink-3: #454D72;
+  --glass: rgba(255, 255, 255, .56); --glass-hi: rgba(255, 255, 255, .9); --glass-strong: rgba(255, 255, 255, .78);
+  --bar: rgba(255, 255, 255, .84); --sheet: rgba(252, 250, 255, .94); --scrim: rgba(28, 32, 70, .30); --dialog: rgba(252, 250, 255, .98);
+  --line: rgba(255, 255, 255, .80); --line-strong: rgba(21, 26, 56, .58);
+  --chip: rgba(21, 26, 56, .07); --seg-on: rgba(255, 255, 255, .95);
+  --accent: #23285A; --on-accent: #FFFFFF; --accent-ink: #7A3710;
+  --dismiss: #23285A; --on-dismiss: #FFFFFF; --on-dismiss-2: #D9DCF2;
+  --group: #4A35A6; --warn: #6E4100; --danger: #8F1D16; --danger-solid: #8F1D16; --on-danger: #FFFFFF; --ok: #17583B;
+  --knob-off: #FFFFFF;
+  --arc-a: #6A5BD0; --arc-b: #E0814A; --dial-track: rgba(21, 26, 56, .22); --dial-tick: rgba(21, 26, 56, .34);
+  --shadow: 0 10px 30px rgba(40, 52, 110, .10); --shadow-float: 0 12px 30px rgba(40, 52, 110, .14); --shadow-sheet: 0 -10px 40px rgba(40, 52, 110, .16);
+  --focus: #23285A; --ripple: rgba(21, 26, 56, .12);
+  --glass-solid: rgba(255, 255, 255, .84); --glass-strong-solid: rgba(255, 255, 255, .90); --bar-solid: rgba(255, 255, 255, .95); --sheet-solid: rgba(252, 250, 255, .99);
+}
+
+/* ───────── 블러 없음(Android 10~11·저사양): 유리 토큰을 반투명 단색으로 교체 ───────── */
+html[data-noblur='1'] .skyhost { --glass: var(--glass-solid); --glass-strong: var(--glass-strong-solid); --bar: var(--bar-solid); --sheet: var(--sheet-solid); }

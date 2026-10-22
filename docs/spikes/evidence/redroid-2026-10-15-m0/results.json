@@ -1,0 +1,732 @@
+[
+  {
+    "case": "setup-use-exact",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "installed",
+        "ok": true
+      },
+      {
+        "check": "USE_EXACT_ALARM -> exact=true",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "status": {
+        "event": "STATUS",
+        "wallMs": 1792050179707,
+        "elapsedMs": 145503201,
+        "package": "dev.letsalarm.android.debug",
+        "exact": true,
+        "useExact": true,
+        "scheduleExact": false,
+        "fsi": true,
+        "notifications": false,
+        "zone": "Asia/Seoul",
+        "pending": false
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "exact-foreground-1",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock used",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted 0x400",
+        "ok": true
+      },
+      {
+        "check": "cleanup by TIMEOUT",
+        "ok": true
+      },
+      {
+        "check": "wake lock released",
+        "ok": true
+      },
+      {
+        "check": "foreground in-app UI dispatch",
+        "ok": true
+      },
+      {
+        "check": "back consumed, still ringing until timeout",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2,
+      "fgsStartAfterPlanMs": 19,
+      "ringingMs": 5018
+    },
+    "note": ""
+  },
+  {
+    "case": "exact-foreground-2",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock used",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted 0x400",
+        "ok": true
+      },
+      {
+        "check": "cleanup by TIMEOUT",
+        "ok": true
+      },
+      {
+        "check": "wake lock released",
+        "ok": true
+      },
+      {
+        "check": "foreground in-app UI dispatch",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 0,
+      "fgsStartAfterPlanMs": 13,
+      "ringingMs": 5017
+    },
+    "note": ""
+  },
+  {
+    "case": "exact-foreground-3",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock used",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted 0x400",
+        "ok": true
+      },
+      {
+        "check": "cleanup by TIMEOUT",
+        "ok": true
+      },
+      {
+        "check": "wake lock released",
+        "ok": true
+      },
+      {
+        "check": "foreground in-app UI dispatch",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1,
+      "fgsStartAfterPlanMs": 12,
+      "ringingMs": 5017
+    },
+    "note": ""
+  },
+  {
+    "case": "exact-background-1",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock used",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted 0x400",
+        "ok": true
+      },
+      {
+        "check": "cleanup by TIMEOUT",
+        "ok": true
+      },
+      {
+        "check": "wake lock released",
+        "ok": true
+      },
+      {
+        "check": "no activity launched while unlocked+screen on (heads-up only)",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2,
+      "fgsStartAfterPlanMs": 21,
+      "ringingMs": 5012
+    },
+    "note": ""
+  },
+  {
+    "case": "exact-background-2",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock used",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted 0x400",
+        "ok": true
+      },
+      {
+        "check": "cleanup by TIMEOUT",
+        "ok": true
+      },
+      {
+        "check": "wake lock released",
+        "ok": true
+      },
+      {
+        "check": "no activity launched while unlocked+screen on (heads-up only)",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2,
+      "fgsStartAfterPlanMs": 21,
+      "ringingMs": 5012
+    },
+    "note": ""
+  },
+  {
+    "case": "exact-background-3",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "setAlarmClock used",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted 0x400",
+        "ok": true
+      },
+      {
+        "check": "cleanup by TIMEOUT",
+        "ok": true
+      },
+      {
+        "check": "wake lock released",
+        "ok": true
+      },
+      {
+        "check": "no activity launched while unlocked+screen on (heads-up only)",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1,
+      "fgsStartAfterPlanMs": 14,
+      "ringingMs": 5011
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-foreground-dismiss",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted|mediaPlayback 0x402",
+        "ok": true
+      },
+      {
+        "check": "audio focus granted + MediaPlayer playing (not audible proof)",
+        "ok": true
+      },
+      {
+        "check": "playback config USAGE_ALARM started",
+        "ok": true
+      },
+      {
+        "check": "dismiss cleanup",
+        "ok": true
+      },
+      {
+        "check": "audio/focus/vibration/wake lock were held and released",
+        "ok": true
+      },
+      {
+        "check": "no wake lock after",
+        "ok": true
+      },
+      {
+        "check": "no active player after",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2
+    },
+    "note": ""
+  },
+  {
+    "case": "screen-off-fsi-allowed",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "screen asleep before trigger",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS started",
+        "ok": true
+      },
+      {
+        "check": "fsi capability as configured",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "FSI launched alarm activity",
+        "ok": true
+      },
+      {
+        "check": "screen turned on",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1,
+      "wakefulnessAfterTrigger": "Awake",
+      "uiInteractive": true
+    },
+    "note": ""
+  },
+  {
+    "case": "screen-off-fsi-denied",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "screen asleep before trigger",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FGS started",
+        "ok": true
+      },
+      {
+        "check": "fsi capability as configured",
+        "ok": false
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "no full-screen activity when FSI denied",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1,
+      "wakefulnessAfterTrigger": "Asleep",
+      "uiInteractive": null
+    },
+    "note": ""
+  },
+  {
+    "case": "fsi-denied-foreground",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "fsi=false reported",
+        "ok": false
+      },
+      {
+        "check": "in-app transition still shows ringing UI",
+        "ok": true
+      }
+    ],
+    "metrics": {},
+    "note": ""
+  },
+  {
+    "case": "notifications-denied-background",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "notifications=false reported",
+        "ok": true
+      },
+      {
+        "check": "FGS still started",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2
+    },
+    "note": "Notification visibility with POST_NOTIFICATIONS denied: see -notification.txt; the FGS runs without a visible alarm notification/FSI."
+  },
+  {
+    "case": "doze-force-idle",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "deep IDLE before trigger",
+        "ok": false
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "fired within 5s",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2,
+      "idleFlagAtFire": false,
+      "deepStateAfterFire": "ACTIVE"
+    },
+    "note": ""
+  },
+  {
+    "case": "timezone-change",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "TIMEZONE_CHANGED delivered to exported=false receiver",
+        "ok": true
+      },
+      {
+        "check": "rescheduled with identical UTC",
+        "ok": true
+      },
+      {
+        "check": "shell cannot send TIME_SET (protected)",
+        "ok": true
+      },
+      {
+        "check": "simulated TIME_SET reconcile keeps UTC",
+        "ok": true
+      },
+      {
+        "check": "fired at fixed-zone instant while system zone is LA",
+        "ok": true
+      },
+      {
+        "check": "zone restored",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2
+    },
+    "note": "Real TIME_SET/manual clock change not exercised: shell is not system and setting the clock would move the host clock."
+  },
+  {
+    "case": "package-replaced",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "reinstall ok",
+        "ok": true
+      },
+      {
+        "check": "MY_PACKAGE_REPLACED delivered",
+        "ok": true
+      },
+      {
+        "check": "one OS alarm after re-register",
+        "ok": false
+      },
+      {
+        "check": "fired once",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 3,
+      "osAlarmEntries": 2
+    },
+    "note": ""
+  },
+  {
+    "case": "stop-app-process-kill",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "process gone after stop-app",
+        "ok": true
+      },
+      {
+        "check": "alarm kept",
+        "ok": true
+      },
+      {
+        "check": "fired after process stop",
+        "ok": true
+      },
+      {
+        "check": "FGS started",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 191
+    },
+    "note": "am stop-app approximates OS process death; real LMK/recents swipe on OEM devices is not covered."
+  },
+  {
+    "case": "force-stop",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "alarm removed by force-stop",
+        "ok": true
+      },
+      {
+        "check": "no ring while force-stopped",
+        "ok": true
+      },
+      {
+        "check": "relaunch reconcile schedules one late ring within 10 min",
+        "ok": true
+      },
+      {
+        "check": "late ring fired once",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateFireDelayMs": 16221,
+      "recoveryBroadcastsAfterRelaunch": [
+        "android.intent.action.LOCKED_BOOT_COMPLETED",
+        "android.intent.action.BOOT_COMPLETED"
+      ]
+    },
+    "note": "Force-stop is an expected no-ring condition (PRD 6.3.10); late ring happens only after the user relaunches."
+  },
+  {
+    "case": "sched-denied-vibrate",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "exact=false",
+        "ok": true
+      },
+      {
+        "check": "inexact fired",
+        "ok": true
+      },
+      {
+        "check": "no systemExempted FGS, limited notification only",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1
+    },
+    "note": ""
+  },
+  {
+    "case": "sched-denied-sound",
+    "verdict": "OBSERVED",
+    "checks": [
+      {
+        "check": "inexact fired",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 3,
+      "fgsResult": {
+        "event": "FGS_START_NOT_ALLOWED",
+        "wallMs": 1792053770017,
+        "elapsedMs": 149093510,
+        "case": "sched-denied-sound",
+        "error": "android.app.ForegroundServiceStartNotAllowedException",
+        "detail": "startForegroundService() not allowed due to mAllowStartForeground false: service dev.letsalarm.android.schedule.debug/dev.letsalarm.android.spike.SpikeRingingService"
+      }
+    },
+    "note": "Observation of mediaPlayback-only background start after an inexact alarm."
+  },
+  {
+    "case": "sched-denied-forced-system-exempted",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "systemExempted rejected without exact permission",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "error": "java.lang.SecurityException",
+      "detail": "Starting FGS with type systemExempted callerApp=ProcessRecord{789d336 13092:dev.letsalarm.android.schedule.debug/u0a92} targetSDK=35 requires permissions: all of the permissions allOf=true [android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED] any of the permissions allOf=false [android.permission."
+    },
+    "note": ""
+  },
+  {
+    "case": "sched-grant",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "initially inexact",
+        "ok": true
+      },
+      {
+        "check": "SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED delivered",
+        "ok": true
+      },
+      {
+        "check": "re-registered with setAlarmClock",
+        "ok": true
+      },
+      {
+        "check": "fired within 5s",
+        "ok": true
+      },
+      {
+        "check": "systemExempted FGS",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2
+    },
+    "note": ""
+  },
+  {
+    "case": "sched-revoke-pending",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "exact alarm scheduled before revoke",
+        "ok": true
+      },
+      {
+        "check": "relaunch reconcile falls back to inexact late ring",
+        "ok": true
+      },
+      {
+        "check": "fallback rings as limited (no systemExempted)",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "processAfterRevoke": "gone",
+      "firedWhileRevoked": 0,
+      "osAlarmAfterRevoke": false,
+      "lateFireDelayMs": 14565
+    },
+    "note": ""
+  },
+  {
+    "case": "timeout-10min",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "FGS running at 1 min",
+        "ok": true
+      },
+      {
+        "check": "wake lock held while ringing",
+        "ok": true
+      },
+      {
+        "check": "TIMEOUT at ~10 min",
+        "ok": true
+      },
+      {
+        "check": "cleanup reason TIMEOUT",
+        "ok": true
+      },
+      {
+        "check": "service gone after",
+        "ok": true
+      },
+      {
+        "check": "wake lock released",
+        "ok": true
+      },
+      {
+        "check": "notification removed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "ringingMs": 600054
+    },
+    "note": ""
+  },
+  {
+    "case": "sched-missed",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "reconcile records MISSED after >10 min",
+        "ok": true
+      },
+      {
+        "check": "no late ring",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 663711,
+      "scheduledAt": 1792053870956
+    },
+    "note": ""
+  }
+]

@@ -1,0 +1,191 @@
+-- v1 (M0 spike, never shipped: reservation_ledger without alarm/owner columns) -> v2 (M1 ledger).
+-- M0 rows cannot be mapped to owner_ns/alarm_id, so they are dropped. LedgerMigrationTest proves that
+-- migrate(1->2) yields exactly the fresh v2 schema. Statements mirror the .sq DDL in file order.
+CREATE TABLE alarm_definition (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('PERSONAL', 'GROUP')),
+  owner_user_id TEXT,
+  group_id TEXT,
+  title TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  schedule_version INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  -- CONFIRMED = server state, LOCAL_PENDING = offline personal edit awaiting CAS on base_revision, CONFLICT = 409 to resolve.
+  sync_state TEXT NOT NULL CHECK (sync_state IN ('CONFIRMED', 'LOCAL_PENDING', 'CONFLICT')),
+  base_revision INTEGER,
+  PRIMARY KEY (owner_ns, alarm_id)
+);
+
+CREATE TABLE schedule_version (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  schedule_version INTEGER NOT NULL,
+  effective_at_ms INTEGER NOT NULL,
+  local_time TEXT NOT NULL,
+  weekdays INTEGER NOT NULL CHECK (weekdays BETWEEN 0 AND 127),
+  zone_id TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  PRIMARY KEY (owner_ns, alarm_id, schedule_version)
+);
+
+CREATE TABLE revision_mark (
+  owner_ns TEXT NOT NULL,
+  aggregate_kind TEXT NOT NULL CHECK (aggregate_kind IN ('ALARM', 'PARTICIPATION', 'MEMBER_STATE')),
+  aggregate_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  tombstoned INTEGER NOT NULL DEFAULT 0 CHECK (tombstoned IN (0, 1)),
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (owner_ns, aggregate_kind, aggregate_id)
+);
+
+CREATE TABLE occurrence (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  schedule_version INTEGER NOT NULL,
+  planned_at_ms INTEGER NOT NULL,
+  local_date TEXT NOT NULL,
+  -- ARMED/SNOOZE_ARMED: should be registered at desired_at_ms. CANCELLED: tombstone, never re-armed.
+  -- FINALIZED: outcome recorded, nothing registered.
+  desired_state TEXT NOT NULL CHECK (desired_state IN ('ARMED', 'SNOOZE_ARMED', 'CANCELLED', 'FINALIZED')),
+  desired_at_ms INTEGER,
+  applied_state TEXT NOT NULL CHECK (applied_state IN ('NONE', 'REGISTERED', 'REMOVED', 'FAILED')),
+  applied_at_ms INTEGER,
+  cancel_reason TEXT,
+  outcome TEXT,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id)
+);
+
+CREATE INDEX occurrence_by_alarm ON occurrence(owner_ns, alarm_id, planned_at_ms);
+
+CREATE INDEX occurrence_by_desired ON occurrence(owner_ns, desired_state, desired_at_ms);
+
+CREATE TABLE member_state (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  planned_at_ms INTEGER NOT NULL,
+  membership_epoch INTEGER,
+  kind TEXT NOT NULL CHECK (kind IN ('NONE', 'SNOOZED', 'DISMISSED')),
+  snooze_until_ms INTEGER,
+  own_snooze_count INTEGER NOT NULL,
+  remote_snooze_count INTEGER NOT NULL,
+  revision INTEGER NOT NULL,
+  action_at_ms INTEGER,
+  last_action_id TEXT,
+  confirmed_seq INTEGER NOT NULL,
+  confirmed_learned_at_ms INTEGER,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id, user_id)
+);
+
+CREATE TABLE action_journal (
+  owner_ns TEXT NOT NULL,
+  action_id TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('DISMISS', 'SNOOZE')),
+  scope TEXT NOT NULL CHECK (scope IN ('SELF_DEVICES', 'CONSENTED_GROUP')),
+  at_ms INTEGER NOT NULL,
+  snooze_until_ms INTEGER,
+  base_revision INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'ACCEPTED', 'REJECTED')),
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, action_id)
+);
+
+CREATE INDEX action_journal_by_occurrence ON action_journal(owner_ns, occurrence_id, user_id, seq);
+
+CREATE TABLE effect_application (
+  owner_ns TEXT NOT NULL,
+  effect_id TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  type TEXT CHECK (type IN ('DISMISS', 'SNOOZE')),
+  applied INTEGER NOT NULL CHECK (applied IN (0, 1)),
+  rejection TEXT,
+  revoked INTEGER NOT NULL CHECK (revoked IN (0, 1)),
+  snooze_until_ms INTEGER,
+  snooze_count INTEGER,
+  remote_snooze_count INTEGER,
+  seq INTEGER NOT NULL,
+  learned_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, effect_id)
+);
+
+CREATE INDEX effect_by_occurrence ON effect_application(owner_ns, occurrence_id, user_id, seq);
+
+CREATE TABLE execution_mark (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('RING', 'MISS')),
+  cycle_id TEXT,
+  at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id, user_id, seq)
+);
+
+CREATE TABLE seen_event (
+  owner_ns TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, scope_id, event_id)
+);
+
+CREATE TABLE outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_ns TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('ACTION', 'CONSENT_REVOKE', 'ALARM_WRITE', 'IMPORT', 'ACK', 'SESSION_REVOKE')),
+  aggregate_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'DONE', 'DEAD')),
+  attempt INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at_ms INTEGER NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  last_error TEXT
+);
+
+CREATE INDEX outbox_due ON outbox(owner_ns, status, next_attempt_at_ms);
+
+CREATE TABLE consent_state (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  opted_in INTEGER NOT NULL CHECK (opted_in IN (0, 1)),
+  revision INTEGER NOT NULL,
+  membership_epoch INTEGER,
+  snooze_minutes INTEGER NOT NULL,
+  dismiss_scope TEXT NOT NULL,
+  snooze_scope TEXT NOT NULL,
+  allow_remote_dismiss INTEGER NOT NULL CHECK (allow_remote_dismiss IN (0, 1)),
+  allow_remote_snooze INTEGER NOT NULL CHECK (allow_remote_snooze IN (0, 1)),
+  dismiss_consent_epoch INTEGER NOT NULL,
+  snooze_consent_epoch INTEGER NOT NULL,
+  pending_revoke_dismiss INTEGER NOT NULL CHECK (pending_revoke_dismiss IN (0, 1)),
+  pending_revoke_snooze INTEGER NOT NULL CHECK (pending_revoke_snooze IN (0, 1)),
+  PRIMARY KEY (owner_ns, alarm_id, user_id)
+);
+
+CREATE TABLE sync_cursor (
+  owner_ns TEXT NOT NULL PRIMARY KEY,
+  event_seq INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE session (
+  owner_ns TEXT NOT NULL PRIMARY KEY,
+  local_owner_id TEXT,
+  account_id TEXT,
+  installation_id TEXT NOT NULL,
+  session_epoch INTEGER NOT NULL,
+  import_id TEXT
+);
+
+DROP TABLE reservation_ledger;

@@ -1,0 +1,1 @@
+Broadcast completed: result=0, data="{"cmd":"fgs","wallMs":1792088563631,"result":{"occurrenceId":"probe-fgs-1792088563628","started":true,"error":null}}"

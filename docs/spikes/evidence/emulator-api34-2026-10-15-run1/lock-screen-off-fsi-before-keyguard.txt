@@ -1,0 +1,5 @@
+mKeyguardOccluded=false mKeyguardOccludedChanged=false mPendingKeyguardOccluded=false
+occluded=false
+mCurrentFocus=Window{4611f33 u0 NotificationShade}
+mFocusedApp=ActivityRecord{492d13e u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t7}
+isKeyguardShowing=true

@@ -1,0 +1,21 @@
+{
+    auto_https off
+}
+:80 {
+    handle /api/* {
+        reverse_proxy server:{$SERVER_PORT:8080} {
+            flush_interval -1
+            # Single trusted hop: the API trusts only the last X-Forwarded-For entry (rate limits, review M-1).
+            header_up X-Forwarded-For {remote_host}
+        }
+    }
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
+}
+# HTTP is inside Tailscale; bind the published port only to the Tailscale IP.
+# Optional HTTPS: obtain tailscale cert for the actual full MagicDNS *.ts.net name
+# outside this repo, mount key/cert read-only, and configure explicit tls paths.
+# No public domain / ACME / public TLS is assumed. Never commit certificate keys.

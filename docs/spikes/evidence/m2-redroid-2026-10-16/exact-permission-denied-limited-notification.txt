@@ -1,0 +1,31 @@
+    NotificationRecord(0x0c416750: pkg=dev.letsalarm.android.schedule.debug user=UserHandle{0} id=34093 tag=null importance=4 key=0|dev.letsalarm.android.schedule.debug|34093|null|10099: Notification(channel=alarm_limited_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=HIGH_PRIORITY color=0x00000000 category=alarm actions=2 vis=PRIVATE publicVersion=Notification(channel=alarm_limited_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=0 color=0x00000000 category=alarm vis=PRIVATE)))
+      uid=10099 userId=0
+      opPkg=dev.letsalarm.android.schedule.debug
+      icon=Icon(typ=RESOURCE pkg=dev.letsalarm.android.schedule.debug id=0x0108002e)
+      flags=HIGH_PRIORITY
+      originalFlags=HIGH_PRIORITY
+      pri=2
+      key=0|dev.letsalarm.android.schedule.debug|34093|null|10099
+      seen=true
+      groupKey=0|dev.letsalarm.android.schedule.debug|34093|null|10099
+      notification=
+            fullscreenIntent=PendingIntent{d338d49: PendingIntentRecord{a73818f dev.letsalarm.android.schedule.debug startActivity (allowlist: b341a48:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            contentIntent=PendingIntent{375964e: PendingIntentRecord{a73818f dev.letsalarm.android.schedule.debug startActivity (allowlist: b341a48:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            deleteIntent=null
+            number=0
+            groupAlertBehavior=0
+            when=1792080512559/1792080512559
+            tickerText=null
+            vis=0
+            contentView=null
+            bigContentView=null
+            headsUpContentView=null
+            color=0x00000000
+            timeout=PT9M59.847S
+            actions={
+                [0] "Dismiss" -> PendingIntent{b30f36f: PendingIntentRecord{64f08ee dev.letsalarm.android.schedule.debug broadcastIntent (allowlist: b341a48:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+                [1] "Snooze 5 min" -> PendingIntent{4dda87c: PendingIntentRecord{841ec1c dev.letsalarm.android.schedule.debug broadcastIntent (allowlist: b341a48:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+              }
+            extras={
+                android.title=String (probe)
+--

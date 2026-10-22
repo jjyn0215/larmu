@@ -1,0 +1,2 @@
+s.zip: OK
+2.9G	/home/test/letsalarm-emu/sysimg/android-32

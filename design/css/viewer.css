@@ -1,0 +1,89 @@
+/* 시안 뷰어(앱 바깥 크롬). 앱 글자 확대의 영향을 받지 않도록 px만 쓴다. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: var(--font);
+  background: #e9eeeb;
+  color: var(--c-ink);
+  -webkit-font-smoothing: antialiased;
+  font-size: 14px;
+}
+[data-theme="dark"] body { background: #050a08; }
+
+.vw { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+.vw-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+  padding: 10px 16px; background: var(--c-surface); border-bottom: 1px solid var(--c-line);
+  font-size: 13px; position: relative; z-index: 5;
+}
+.vw-brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 15px; margin-right: 6px; }
+.vw-brand small { font-weight: 600; color: var(--c-ink-3); font-size: 12px; }
+.vw-group { display: flex; align-items: center; gap: 6px; }
+.vw-group > span { color: var(--c-ink-3); font-weight: 600; font-size: 12px; }
+.vw-seg { display: inline-flex; background: var(--c-surface-2); border-radius: 999px; padding: 3px; }
+.vw-seg button, .vw-btn {
+  font: inherit; font-size: 13px; font-weight: 650; border: 0; background: transparent; color: var(--c-ink-2);
+  padding: 7px 12px; border-radius: 999px; cursor: pointer; min-height: 32px;
+}
+.vw-seg button[aria-pressed="true"] { background: var(--c-surface); color: var(--c-ink); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+.vw-btn { background: var(--c-surface-2); color: var(--c-ink); }
+.vw-btn.primary { background: var(--c-brand); color: var(--c-on-brand); }
+.vw-btn:hover, .vw-seg button:hover { filter: brightness(0.97); }
+.vw-spacer { flex: 1; }
+.vw-select { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--c-line-strong); background: var(--c-surface); color: var(--c-ink); min-height: 32px; }
+
+.vw-main { display: grid; grid-template-columns: 232px 1fr 300px; min-height: 0; }
+.vw-main.web { grid-template-columns: 232px 1fr; }
+.vw-main.web .vw-notes { display: none; }
+.vw-index, .vw-notes { overflow-y: auto; background: var(--c-surface); padding: 14px 10px 24px; }
+.vw-index { border-right: 1px solid var(--c-line); }
+.vw-notes { border-left: 1px solid var(--c-line); padding: 16px 18px 24px; font-size: 13px; line-height: 1.55; }
+.vw-index h2, .vw-notes h2 { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-ink-3); margin: 14px 8px 6px; }
+.vw-index button {
+  display: flex; width: 100%; text-align: start; font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--c-ink-2);
+  padding: 7px 10px; border-radius: 8px; cursor: pointer; gap: 8px; align-items: baseline;
+}
+.vw-index button .n { color: var(--c-ink-3); font-size: 11px; min-width: 18px; font-variant-numeric: tabular-nums; }
+.vw-index button[aria-current="true"] { background: var(--c-brand-tint); color: var(--c-brand-ink); font-weight: 700; }
+.vw-index button:hover { background: var(--c-surface-2); }
+.vw-notes h3 { font-size: 15px; margin: 4px 0 8px; }
+.vw-notes ul { padding-inline-start: 18px; margin: 6px 0 12px; }
+.vw-notes li { margin: 3px 0; }
+.vw-notes .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--c-surface-2); color: var(--c-ink-2); margin: 0 4px 4px 0; }
+.vw-notes .ios { background: var(--c-sun-tint); color: var(--c-sun-ink); border-radius: 10px; padding: 8px 10px; margin: 8px 0; }
+.vw-notes .opts { display: grid; gap: 6px; margin-top: 10px; }
+.vw-notes label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+
+.vw-stage { overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 20px; min-width: 0; }
+.vw-main.web .vw-stage { padding: 16px; }
+
+/* Android 기기 프레임(412×915dp) */
+.device {
+  background: #1b1f1d; border-radius: 44px; padding: 10px; box-shadow: 0 24px 60px rgba(10, 30, 20, 0.28);
+  flex: none; position: relative;
+}
+.device-screen {
+  width: 412px; height: 915px; border-radius: 34px; overflow: hidden; position: relative; background: var(--c-bg);
+  isolation: isolate;
+}
+.device-caption { text-align: center; color: var(--c-ink-3); font-size: 12px; margin-top: 10px; }
+
+/* 브라우저 프레임(웹 관리) */
+.browser {
+  width: 100%; max-width: 1360px; min-width: 1024px; height: calc(100vh - 140px); min-height: 640px;
+  border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(10, 30, 20, 0.22); background: var(--c-bg);
+  display: grid; grid-template-rows: auto 1fr; border: 1px solid var(--c-line);
+}
+.browser-bar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; background: var(--c-surface-2); border-bottom: 1px solid var(--c-line); font-size: 12px; }
+.browser-dots { display: flex; gap: 6px; }
+.browser-dots i { width: 11px; height: 11px; border-radius: 50%; background: var(--c-line-strong); opacity: 0.6; display: block; }
+.browser-url { flex: 1; background: var(--c-surface); border-radius: 999px; padding: 6px 14px; color: var(--c-ink-2); font-size: 12px; max-width: 560px; }
+
+@media (max-width: 1180px) {
+  .vw-main { grid-template-columns: 200px 1fr; }
+  .vw-notes { display: none; }
+}
+@media (max-width: 760px) {
+  .vw-main, .vw-main.web { grid-template-columns: 1fr; }
+  .vw-index { display: none; }
+}

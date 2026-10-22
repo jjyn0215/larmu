@@ -1,0 +1,198 @@
+{
+ "description": "PRD 6.3 마지막 단락/6.3.6/6.3.9, FR-014 reconcile of one alarm against the local ledger. Hand-derived. Zone Africa/Abidjan (UTC+0, no DST) keeps wall time = UTC. Ledger member state is built by replaying memberReducer events. Expected keys are 'v<version>@<plannedAt>'. Scenarios with \"pinned\": true run Reconciler.reconcilePinned (Direct Boot copy without the rule, PRD 6.3.7): nothing generated, nothing cancelled as out of plan. A run may give \"monotonicSnooze\" (same-boot countdown, PRD 6.3.9): {key: {snoozeUntil, dueAt}}, used only while the stored snooze still ends at snoozeUntil.",
+ "alarm": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+ "zoneId": "Africa/Abidjan",
+ "startDate": "2026-10-01",
+ "scenarios": [
+  {"name": "fresh-arms-next-two", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "ledger": [],
+   "runs": [{"now": "2026-10-13T06:00:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "REGISTER", "at": "2026-10-13T07:00:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"}}}]},
+  {"name": "edit-before-ring-cancels-superseded", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}, {"version": 2, "effectiveAt": "2026-10-13T06:00:00Z", "localTime": "07:30"}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z"}, {"version": 1, "plannedAt": "2026-10-14T07:00:00Z"}],
+   "runs": [{"now": "2026-10-13T06:00:30Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "CANCEL", "reason": "SUPERSEDED"},
+    "v1@2026-10-14T07:00:00Z": {"action": "CANCEL", "reason": "SUPERSEDED"},
+    "v2@2026-10-13T07:30:00Z": {"action": "REGISTER", "at": "2026-10-13T07:30:00Z"},
+    "v2@2026-10-14T07:30:00Z": {"action": "REGISTER", "at": "2026-10-14T07:30:00Z"}}}]},
+  {"name": "same-day-later-edit-after-dismiss", "note": "dismissed 07:00 is finalized, edit to 08:00 at 07:30 rings again today",
+   "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}, {"version": 2, "effectiveAt": "2026-10-13T07:30:00Z", "localTime": "08:00"}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}, {"event": "localAction", "actionId": "a1", "type": "DISMISS", "at": "2026-10-13T07:01:00Z"}]},
+              {"version": 1, "plannedAt": "2026-10-14T07:00:00Z"}],
+   "runs": [{"now": "2026-10-13T07:30:10Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "FINALIZE"},
+    "v1@2026-10-14T07:00:00Z": {"action": "CANCEL", "reason": "SUPERSEDED"},
+    "v2@2026-10-13T08:00:00Z": {"action": "REGISTER", "at": "2026-10-13T08:00:00Z"},
+    "v2@2026-10-14T08:00:00Z": {"action": "REGISTER", "at": "2026-10-14T08:00:00Z"}}}]},
+  {"name": "tombstones-and-finalized-are-quiet", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}, {"version": 2, "effectiveAt": "2026-10-13T07:30:00Z", "localTime": "08:00"}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "finalized": true, "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}, {"event": "localAction", "actionId": "a1", "type": "DISMISS", "at": "2026-10-13T07:01:00Z"}]},
+              {"version": 1, "plannedAt": "2026-10-14T07:00:00Z", "cancelled": true}],
+   "runs": [{"now": "2026-10-13T07:30:10Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "NONE"},
+    "v1@2026-10-14T07:00:00Z": {"action": "NONE"},
+    "v2@2026-10-13T08:00:00Z": {"action": "REGISTER", "at": "2026-10-13T08:00:00Z"},
+    "v2@2026-10-14T08:00:00Z": {"action": "REGISTER", "at": "2026-10-14T08:00:00Z"}}}]},
+  {"name": "started-occurrence-keeps-its-version", "note": "edit during ringing: the ringing v1 occurrence resumes until its deadline; v2 adds 07:20 today",
+   "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}, {"version": 2, "effectiveAt": "2026-10-13T07:05:00Z", "localTime": "07:20"}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}]}],
+   "runs": [{"now": "2026-10-13T07:06:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "RESUME_RING", "at": "2026-10-13T07:06:00Z", "until": "2026-10-13T07:10:00Z"},
+    "v2@2026-10-13T07:20:00Z": {"action": "REGISTER", "at": "2026-10-13T07:20:00Z"},
+    "v2@2026-10-14T07:20:00Z": {"action": "REGISTER", "at": "2026-10-14T07:20:00Z"}}}]},
+  {"name": "same-instant-new-version-suppressed", "note": "v2 accepted just before 07:00 but this device already rang v1 07:00: no second ring at the same instant",
+   "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}, {"version": 2, "effectiveAt": "2026-10-13T06:59:50Z", "localTime": "07:00", "weekdays": ["MON", "TUE", "WED", "THU", "FRI"]}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:10Z"}]}],
+   "runs": [{"now": "2026-10-13T07:00:20Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "RESUME_RING", "at": "2026-10-13T07:00:20Z", "until": "2026-10-13T07:10:10Z"},
+    "v2@2026-10-13T07:00:00Z": {"action": "CANCEL", "reason": "DUPLICATE_INSTANT"},
+    "v2@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v2@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "delete-keeps-ringing-cancels-future", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "deletedAt": "2026-10-13T07:02:00Z",
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}]}, {"version": 1, "plannedAt": "2026-10-14T07:00:00Z"}],
+   "runs": [{"now": "2026-10-13T07:03:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "RESUME_RING", "at": "2026-10-13T07:03:00Z", "until": "2026-10-13T07:10:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "CANCEL", "reason": "DELETED"}}}]},
+  {"name": "expired-unarmed-old-version-same-instant", "note": "review #5: old-version entry without member state and past expiry vs a new version at the same instant: no ring, no wrong cancel",
+   "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}, {"version": 2, "effectiveAt": "2026-10-13T06:59:50Z", "localTime": "07:00", "weekdays": ["MON", "TUE", "WED", "THU", "FRI"]}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z"}],
+   "runs": [
+    {"now": "2026-10-13T08:00:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "FINALIZE"},
+     "v2@2026-10-13T07:00:00Z": {"action": "NONE"},
+     "v2@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v2@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:05:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "CANCEL", "reason": "SUPERSEDED"},
+     "v2@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:05:00Z", "until": "2026-10-13T07:15:00Z"},
+     "v2@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v2@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:59:59Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "CANCEL", "reason": "SUPERSEDED"},
+     "v2@2026-10-13T07:00:00Z": {"action": "MARK_MISSED"},
+     "v2@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v2@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "finalized-expired-old-version-without-member", "note": "review #5: a finalized expired entry without member state stays quiet and blocks nothing",
+   "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}, {"version": 2, "effectiveAt": "2026-10-13T06:59:50Z", "localTime": "07:00", "weekdays": ["MON", "TUE", "WED", "THU", "FRI"]}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "finalized": true}],
+   "runs": [{"now": "2026-10-13T08:00:01Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "NONE"},
+    "v2@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v2@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "boot-recovery-windows", "note": "M0 RecoveryPolicy through the ledger: <=10min late ring, MISSED, expiry at +60min",
+   "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z"}],
+   "runs": [
+    {"now": "2026-10-13T07:05:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:05:00Z", "until": "2026-10-13T07:15:00Z"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:10:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:10:00Z", "until": "2026-10-13T07:20:00Z"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:15:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "MARK_MISSED"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T08:00:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "FINALIZE"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "never-armed-due-occurrence", "note": "an occurrence the device never armed (e.g. synced late) still gets one late ring within 10 minutes",
+   "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "ledger": [],
+   "runs": [{"now": "2026-10-13T07:04:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:04:00Z", "until": "2026-10-13T07:14:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "snooze-recovery", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}, {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:02:00Z", "snoozeMinutes": 5}]}],
+   "runs": [
+    {"now": "2026-10-13T07:05:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "REGISTER_SNOOZE", "at": "2026-10-13T07:07:00Z"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:12:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:12:00Z", "until": "2026-10-13T07:22:00Z"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:20:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "MARK_MISSED"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T08:00:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "FINALIZE"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "interrupted-ring", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}]}],
+   "runs": [
+    {"now": "2026-10-13T07:05:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "RESUME_RING", "at": "2026-10-13T07:05:00Z", "until": "2026-10-13T07:10:00Z"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:11:00Z", "expected": {
+     "v1@2026-10-13T07:00:00Z": {"action": "TIME_OUT"},
+     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+     "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "timed-out-is-finalized", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}, {"event": "ringTimedOut", "cycleId": "c1", "at": "2026-10-13T07:10:00Z"}]}],
+   "runs": [{"now": "2026-10-13T07:12:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "FINALIZE"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "unknown-timeline-keeps-started-only", "note": "no definition (e.g. not synced yet): never-started entries are cancelled, the ringing one continues", "versions": null,
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}]}, {"version": 1, "plannedAt": "2026-10-14T07:00:00Z"}],
+   "runs": [{"now": "2026-10-13T07:03:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "RESUME_RING", "at": "2026-10-13T07:03:00Z", "until": "2026-10-13T07:10:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "CANCEL", "reason": "OUT_OF_PLAN"}}}]},
+  {"name": "disabled-version-cancels", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}, {"version": 2, "effectiveAt": "2026-10-13T06:00:00Z", "localTime": "07:00", "enabled": false}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z"}, {"version": 1, "plannedAt": "2026-10-14T07:00:00Z"}],
+   "runs": [{"now": "2026-10-13T06:30:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "CANCEL", "reason": "SUPERSEDED"},
+    "v1@2026-10-14T07:00:00Z": {"action": "CANCEL", "reason": "SUPERSEDED"}}}]},
+  {"name": "pinned-direct-boot-copy", "note": "DE copy holds a snoozed and a future occurrence; without the rule nothing is generated or cancelled as out of plan", "pinned": true, "versions": null,
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}, {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:02:00Z", "snoozeMinutes": 5}]},
+    {"version": 1, "plannedAt": "2026-10-14T07:00:00Z"}],
+   "runs": [{"now": "2026-10-13T07:05:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "REGISTER_SNOOZE", "at": "2026-10-13T07:07:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"}}},
+    {"now": "2026-10-13T07:12:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:12:00Z", "until": "2026-10-13T07:22:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"}}},
+    {"now": "2026-10-13T07:20:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "MARK_MISSED"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"}}},
+    {"now": "2026-10-14T07:03:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "FINALIZE"},
+    "v1@2026-10-14T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-14T07:03:00Z", "until": "2026-10-14T07:13:00Z"}}}]},
+  {"name": "pinned-interrupted-ring", "note": "reboot while ringing before unlock: resume within the deadline, time out after it; an explicit cancel stays quiet", "pinned": true, "versions": null,
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}]},
+    {"version": 1, "plannedAt": "2026-10-14T07:00:00Z", "cancelled": true}],
+   "runs": [{"now": "2026-10-13T07:05:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "RESUME_RING", "at": "2026-10-13T07:05:00Z", "until": "2026-10-13T07:10:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "NONE"}}},
+    {"now": "2026-10-13T07:11:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "TIME_OUT"},
+    "v1@2026-10-14T07:00:00Z": {"action": "NONE"}}}]},
+  {"name": "monotonic-snooze-clock-change", "note": "snooze 07:01+5min; the wall clock is changed mid-snooze, the platform reports the monotonic due time", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}],
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z", "events": [{"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z"}, {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:01:00Z", "snoozeMinutes": 5}]}],
+   "runs": [{"now": "2026-10-13T06:32:00Z", "monotonicSnooze": {"v1@2026-10-13T07:00:00Z": {"snoozeUntil": "2026-10-13T07:06:00Z", "dueAt": "2026-10-13T06:36:00Z"}}, "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "REGISTER_SNOOZE", "at": "2026-10-13T06:36:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"}}},
+    {"now": "2026-10-13T07:20:00Z", "monotonicSnooze": {"v1@2026-10-13T07:00:00Z": {"snoozeUntil": "2026-10-13T07:06:00Z", "dueAt": "2026-10-13T07:24:00Z"}}, "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "REGISTER_SNOOZE", "at": "2026-10-13T07:24:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:24:00Z", "monotonicSnooze": {"v1@2026-10-13T07:00:00Z": {"snoozeUntil": "2026-10-13T07:06:00Z", "dueAt": "2026-10-13T07:24:00Z"}}, "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:24:00Z", "until": "2026-10-13T07:34:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:20:00Z", "monotonicSnooze": {"v1@2026-10-13T07:00:00Z": {"snoozeUntil": "2026-10-13T07:07:00Z", "dueAt": "2026-10-13T07:24:00Z"}}, "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "MARK_MISSED"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:20:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "MARK_MISSED"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]}
+ ]
+}

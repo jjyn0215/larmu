@@ -1,0 +1,36 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{64cdbef u0 dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmRingingService c:dev.letsalarm.android.debug}
+    intent={cmp=dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmRingingService}
+    packageName=dev.letsalarm.android.debug
+    processName=dev.letsalarm.android.debug
+    targetSdkVersion=35
+    baseDir=/data/app/~~xl3xNJAEktjLgZrwBQzSGw==/dev.letsalarm.android.debug-ASgqmUpO5ztIzpkHaW7tUg==/base.apk
+    dataDir=/data/user/0/dev.letsalarm.android.debug
+    app=ProcessRecord{24e57ad 5686:dev.letsalarm.android.debug/u0a96}
+    useNewWiuLogic_forCapabilities()=true
+    useNewWiuLogic_forStart()=true
+    useNewBfslLogic()=true
+    mAllowWiu_noBinding=PROC_STATE_TOP
+    mAllowWiu_inBindService=DENIED
+    mAllowWiu_byBindings=DENIED
+    getFgsAllowWiu_legacy=PROC_STATE_TOP
+    getFgsAllowWiu_new=PROC_STATE_TOP
+    getFgsAllowWiu_forStart=PROC_STATE_TOP
+    getFgsAllowWiu_forCapabilities=PROC_STATE_TOP
+    allowUiJobScheduling=true
+    recentCallingPackage=dev.letsalarm.android.debug
+    recentCallingUid=10096
+    mAllowStart_noBinding=PROC_STATE_TOP
+    mAllowStart_inBindService=DENIED
+    mAllowStart_byBindings=DENIED
+    getFgsAllowStart_legacy=PROC_STATE_TOP
+    getFgsAllowStart_new=PROC_STATE_TOP
+    getFgsAllowStart=PROC_STATE_TOP
+    startForegroundCount=1
+    infoAllowStartForeground=[callingPackage: dev.letsalarm.android.debug; callingUid: 10096; uidState: TOP ; uidBFSL: [BFSL]; intent: Intent { cmp=dev.letsalarm.android.debug/dev.letsalarm.android.engine.AlarmRingingService (has extras) }; code:PROC_STATE_TOP; tempAllowListReason:<5c23993 dev.letsalarm.android.action.ALARM_TRIGGER/u0,reasonCode:ALARM_MANAGER_ALARM_CLOCK,duration:10000,callingUid:10096>; targetSdkVersion:35; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null: isBindService:false]
+    isForeground=true foregroundId=1001 types=0x00000402 foregroundNoti=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|HIGH_PRIORITY color=0x00000000 category=alarm actions=2 vis=PRIVATE publicVersion=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=0 color=0x00000000 category=alarm vis=PRIVATE))
+    createTime=-1s563ms startingBgTimeout=--
+    lastActivity=-1s563ms restartTime=-1s563ms createdFromFg=true
+    startRequested=true delayedStop=false stopIfKilled=false callStart=true lastStartId=1
+ startCommandResult=1

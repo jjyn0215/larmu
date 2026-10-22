@@ -1,0 +1,4 @@
+  mWakefulness=Awake
+Wake Locks: size=2
+  PARTIAL_WAKE_LOCK              'letsalarm:ringing' ACQ=-5s288ms (uid=10174 pid=6831)
+  PARTIAL_WAKE_LOCK              '*vibrator*' ACQ=-5s286ms (uid=1000 pid=506 ws=WorkSource{10174})

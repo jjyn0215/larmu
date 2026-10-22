@@ -1,0 +1,2 @@
+s.zip: OK
+2.7G	/home/test/letsalarm-emu/sysimg/android-29

@@ -1,0 +1,23 @@
+{
+  "baseline": {
+    "timezone": "Etc/UTC",
+    "autoTimeZone": "1",
+    "autoTime": "1",
+    "deepEnabled": "true",
+    "lightEnabled": "true",
+    "deepState": "ACTIVE",
+    "wakefulness": "Awake",
+    "ourPackages": []
+  },
+  "after": {
+    "timezone": "Etc/UTC",
+    "autoTimeZone": "1",
+    "autoTime": "1",
+    "deepEnabled": "true",
+    "lightEnabled": "true",
+    "deepState": "ACTIVE",
+    "wakefulness": "Awake",
+    "ourPackages": []
+  },
+  "diff": {}
+}

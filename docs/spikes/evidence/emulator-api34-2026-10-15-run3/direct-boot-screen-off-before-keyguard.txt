@@ -1,0 +1,5 @@
+mDisplayHomeButtonHandlers=    mKeyguardOccluded=false mKeyguardOccludedChanged=false mPendingKeyguardOccluded=false
+occluded=false
+mCurrentFocus=Window{b40075a u0 NotificationShade}
+mFocusedApp=ActivityRecord{89a7e7e u0 com.android.settings/.FallbackHome t5}
+isKeyguardShowing=true

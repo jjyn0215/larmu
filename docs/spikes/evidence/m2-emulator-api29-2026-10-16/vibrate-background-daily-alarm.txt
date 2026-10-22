@@ -1,0 +1,36 @@
+    RTC_WAKEUP #0: Alarm{a78e591 type 0 when 1792173300000 dev.letsalarm.android.debug}
+      tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+      type=0 expectedWhenElapsed=+23h59m56s767ms expectedMaxWhenElapsed=+23h59m56s767ms whenElapsed=+23h59m56s767ms maxWhenElapsed=+23h59m56s767ms when=2026-10-16 17:55:00.000
+      window=0 repeatInterval=0 count=0 flags=0x3
+      Alarm clock:
+        triggerTime=2026-10-16 17:55:00.000
+        showIntent=PendingIntent{a921cf6: PendingIntentRecord{fe85857 dev.letsalarm.android.debug startActivity}}
+      operation=PendingIntent{14d78f7: PendingIntentRecord{6cbe2cf dev.letsalarm.android.debug broadcastIntent}}
+--
+    RTC_WAKEUP #0: Alarm{83b1282 type 0 when 1792259700000 dev.letsalarm.android.debug}
+      tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+      type=0 expectedWhenElapsed=+1d23h59m56s767ms expectedMaxWhenElapsed=+1d23h59m56s767ms whenElapsed=+1d23h59m56s767ms maxWhenElapsed=+1d23h59m56s767ms when=2026-10-17 17:55:00.000
+      window=0 repeatInterval=0 count=0 flags=0x3
+      Alarm clock:
+        triggerTime=2026-10-17 17:55:00.000
+        showIntent=PendingIntent{356ad93: PendingIntentRecord{fe85857 dev.letsalarm.android.debug startActivity}}
+      operation=PendingIntent{77ce1d0: PendingIntentRecord{3d9b5c9 dev.letsalarm.android.debug broadcastIntent}}
+--
+    RTC_WAKEUP #0: Alarm{f30679f type 0 when 2107446760865 dev.letsalarm.android.debug}
+      tag=*walarm*:ACTION_FORCE_STOP_RESCHEDULE
+      type=0 expectedWhenElapsed=+3649d23h57m37s632ms expectedMaxWhenElapsed=+3649d23h57m37s632ms whenElapsed=+3649d23h57m37s632ms maxWhenElapsed=+3649d23h57m37s632ms when=2036-10-12 17:52:40.865
+      window=0 repeatInterval=0 count=0 flags=0x1
+      operation=PendingIntent{b28c0ec: PendingIntentRecord{daa3cb5 dev.letsalarm.android.debug broadcastIntent}}
+Batch{a146fda num=1 start=9223370244768089078 end=9223372036854775807}:
+    RTC #0: Alarm{bbddebb type 1 when 9223372036854775807 com.google.android.gms}
+      tag=*alarm*:com.google.android.gms.update.INSTALL_UPDATE
+--
+  Next wake from idle: Alarm{a78e591 type 0 when 1792173300000 dev.letsalarm.android.debug}
+    tag=*walarm*:dev.letsalarm.android.action.ALARM_TRIGGER
+    type=0 expectedWhenElapsed=+23h59m56s767ms expectedMaxWhenElapsed=+23h59m56s767ms whenElapsed=+23h59m56s767ms maxWhenElapsed=+23h59m56s767ms when=2026-10-16 17:55:00.000
+    window=0 repeatInterval=0 count=0 flags=0x3
+    Alarm clock:
+      triggerTime=2026-10-16 17:55:00.000
+      showIntent=PendingIntent{a921cf6: PendingIntentRecord{fe85857 dev.letsalarm.android.debug startActivity}}
+    operation=PendingIntent{14d78f7: PendingIntentRecord{6cbe2cf dev.letsalarm.android.debug broadcastIntent}}
+--

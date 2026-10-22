@@ -1,0 +1,38 @@
+/* viewer.css — 시안 뷰어(도구 막대, 기기 프레임, 디자인 노트). 앱 디자인과 별개 */
+html, body { margin: 0; min-height: 100%; }
+body { font-family: var(--font); background: #E9E5DF; color: #1B1530; }
+html[data-theme="dark"] body { background: #07060C; color: #ECE8F6; }
+.vbar { position: sticky; top: 0; z-index: 100; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 14px; background: #FFFFFF; border-bottom: 1px solid #D6D0C8; }
+html[data-theme="dark"] .vbar { background: #121020; border-color: #2C2742; }
+.vbrand { display: flex; align-items: center; gap: 8px; margin-inline-end: 6px; font-weight: 850; letter-spacing: -.02em; }
+.vbrand small { font-weight: 650; color: #4A4460; }
+html[data-theme="dark"] .vbrand small { color: #B8B2CC; }
+.vbar select, .vbar button { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid #B9B2C4; background: #F6F3EE; color: #1B1530; font: inherit; font-size: .8125rem; font-weight: 650; }
+html[data-theme="dark"] .vbar select, html[data-theme="dark"] .vbar button { background: #1C1930; color: #ECE8F6; border-color: #3B3557; }
+.vbar button[aria-pressed="true"] { background: #1B1530; color: #fff; border-color: #1B1530; }
+html[data-theme="dark"] .vbar button[aria-pressed="true"] { background: #ECE8F6; color: #140F24; }
+.vbar button.primary { background: #C93D18; border-color: #C93D18; color: #fff; font-weight: 800; }
+.vbar :focus-visible { outline: 3px solid #5B3DF5; outline-offset: 2px; }
+.vclock { margin-inline-start: auto; font-size: .8125rem; font-weight: 750; color: #4A4460; font-variant-numeric: tabular-nums; }
+html[data-theme="dark"] .vclock { color: #B8B2CC; }
+.vmain { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 24px; padding: 18px 24px 40px; align-items: start; }
+.stage { display: grid; justify-items: center; }
+.frame-fit { transform-origin: top center; }
+.phone-shell { padding: 10px; border-radius: 50px; background: #0E0B16; box-shadow: 0 30px 80px rgba(27, 21, 48, .32), inset 0 0 0 2px #2C2742; }
+.notes { position: sticky; top: 72px; max-height: calc(100vh - 96px); overflow: auto; padding: 16px 18px; border-radius: 16px; background: #FFFFFF; border: 1px solid #D6D0C8; font-size: .875rem; line-height: 1.55; }
+html[data-theme="dark"] .notes { background: #121020; border-color: #2C2742; }
+.notes h2 { margin: 0 0 8px; font-size: 1.0625rem; font-weight: 850; }
+.notes h3 { margin: 14px 0 6px; font-size: .8125rem; font-weight: 800; color: #4A4460; }
+html[data-theme="dark"] .notes h3 { color: #B8B2CC; }
+.notes ul { margin: 0; padding-inline-start: 18px; }
+.notes li + li { margin-top: 4px; }
+.notes a { color: #4D33D6; }
+html[data-theme="dark"] .notes a { color: #AE9DFF; }
+.vmain.wide { grid-template-columns: 1fr; }
+.vmain.wide .notes { position: static; max-height: none; max-width: 1240px; width: 100%; justify-self: center; box-sizing: border-box; }
+html.bare body { background: var(--paper); }
+html.bare .vbar, html.bare .notes { display: none; }
+html.bare .vmain { display: block; padding: 0; }
+html.bare .phone-shell { padding: 0; border-radius: 0; box-shadow: none; background: none; }
+html.bare .phone { border-radius: 0; }
+@media (max-width: 900px) { .vmain { grid-template-columns: 1fr; } .notes { position: static; max-height: none; } }

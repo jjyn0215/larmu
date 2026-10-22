@@ -1,0 +1,46 @@
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792054727067, "elapsedMs": 150050561, "action": "android.intent.action.LOCKED_BOOT_COMPLETED"}
+{"event": "RECONCILE_EMPTY", "wallMs": 1792054727069, "elapsedMs": 150050562, "reason": "android.intent.action.LOCKED_BOOT_COMPLETED"}
+{"event": "STATUS", "wallMs": 1792054727078, "elapsedMs": 150050571, "reason": "android.intent.action.LOCKED_BOOT_COMPLETED", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": null}
+{"event": "STATUS", "wallMs": 1792054727100, "elapsedMs": 150050594, "reason": "status", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": null}
+{"event": "RECOVERY_RECEIVED", "wallMs": 1792054727594, "elapsedMs": 150051088, "action": "android.intent.action.BOOT_COMPLETED"}
+{"event": "RECONCILE_EMPTY", "wallMs": 1792054727595, "elapsedMs": 150051088, "reason": "android.intent.action.BOOT_COMPLETED"}
+{"event": "STATUS", "wallMs": 1792054727596, "elapsedMs": 150051090, "reason": "android.intent.action.BOOT_COMPLETED", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": null}
+{"event": "CANCEL", "wallMs": 1792054727794, "elapsedMs": 150051288, "reason": "OP_STOP"}
+{"event": "STATUS", "wallMs": 1792054727796, "elapsedMs": 150051289, "reason": "stop", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": null}
+{"event": "CANCEL", "wallMs": 1792054728822, "elapsedMs": 150052315, "reason": "RESCHEDULE"}
+{"event": "SCHEDULED", "wallMs": 1792054728848, "elapsedMs": 150052342, "api": "setAlarmClock", "case": "sound-background-screen-off", "reason": "SCHEDULE", "plannedMs": 1792054740000, "triggerAtMs": 1792054740000, "late": false, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792054728850, "elapsedMs": 150052343, "reason": "schedule", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": "sound-background-screen-off"}
+{"event": "FIRED", "wallMs": 1792054740013, "elapsedMs": 150063506, "case": "sound-background-screen-off", "plannedMs": 1792054740000, "delayMs": 1, "idle": false, "interactive": false, "systemZone": "Asia/Seoul"}
+{"event": "FGS_STARTED", "wallMs": 1792054740023, "elapsedMs": 150063517, "case": "sound-background-screen-off", "mode": "SOUND", "source": "ALARM", "requestedType": 1026, "actualType": 1026, "limitation": null, "durationMs": 5000, "fsi": true, "notifications": true, "exact": true}
+{"event": "VIBRATION_REQUESTED", "wallMs": 1792054740029, "elapsedMs": 150063523, "case": "sound-background-screen-off", "hasVibrator": false}
+{"event": "ALARM_UI", "wallMs": 1792054740277, "elapsedMs": 150063771, "source": "notification", "case": "sound-background-screen-off", "interactive": true}
+{"event": "AUDIO_FOCUS_GRANTED", "wallMs": 1792054740342, "elapsedMs": 150063835, "case": "sound-background-screen-off", "attempts": 4, "afterStartMs": 318}
+{"event": "AUDIO_STARTED", "wallMs": 1792054740366, "elapsedMs": 150063859, "case": "sound-background-screen-off", "playing": true}
+{"event": "TIMEOUT", "wallMs": 1792054745031, "elapsedMs": 150068524, "case": "sound-background-screen-off", "ringingMs": 5007}
+{"event": "FGS_CLEANUP", "wallMs": 1792054745059, "elapsedMs": 150068553, "case": "sound-background-screen-off", "reason": "TIMEOUT", "ringingMs": 5036, "released": {"vibration": true, "audio": true, "focus": true, "wakeLock": true}}
+{"event": "CANCEL", "wallMs": 1792054745574, "elapsedMs": 150069067, "reason": "OP_STOP"}
+{"event": "STATUS", "wallMs": 1792054745576, "elapsedMs": 150069069, "reason": "stop", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": null}
+{"event": "CANCEL", "wallMs": 1792054746633, "elapsedMs": 150070127, "reason": "RESCHEDULE"}
+{"event": "SCHEDULED", "wallMs": 1792054746642, "elapsedMs": 150070136, "api": "setAlarmClock", "case": "sound-background-screen-off", "reason": "SCHEDULE", "plannedMs": 1792054758000, "triggerAtMs": 1792054758000, "late": false, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792054746644, "elapsedMs": 150070138, "reason": "schedule", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": "sound-background-screen-off"}
+{"event": "FIRED", "wallMs": 1792054758009, "elapsedMs": 150081503, "case": "sound-background-screen-off", "plannedMs": 1792054758000, "delayMs": 2, "idle": false, "interactive": false, "systemZone": "Asia/Seoul"}
+{"event": "FGS_STARTED", "wallMs": 1792054758014, "elapsedMs": 150081508, "case": "sound-background-screen-off", "mode": "SOUND", "source": "ALARM", "requestedType": 1026, "actualType": 1026, "limitation": null, "durationMs": 5000, "fsi": true, "notifications": true, "exact": true}
+{"event": "VIBRATION_REQUESTED", "wallMs": 1792054758018, "elapsedMs": 150081511, "case": "sound-background-screen-off", "hasVibrator": false}
+{"event": "ALARM_UI", "wallMs": 1792054758276, "elapsedMs": 150081769, "source": "notification", "case": "sound-background-screen-off", "interactive": true}
+{"event": "AUDIO_FOCUS_GRANTED", "wallMs": 1792054758325, "elapsedMs": 150081818, "case": "sound-background-screen-off", "attempts": 4, "afterStartMs": 311}
+{"event": "AUDIO_STARTED", "wallMs": 1792054758342, "elapsedMs": 150081835, "case": "sound-background-screen-off", "playing": true}
+{"event": "TIMEOUT", "wallMs": 1792054763018, "elapsedMs": 150086511, "case": "sound-background-screen-off", "ringingMs": 5004}
+{"event": "FGS_CLEANUP", "wallMs": 1792054763047, "elapsedMs": 150086540, "case": "sound-background-screen-off", "reason": "TIMEOUT", "ringingMs": 5033, "released": {"vibration": true, "audio": true, "focus": true, "wakeLock": true}}
+{"event": "CANCEL", "wallMs": 1792054763353, "elapsedMs": 150086846, "reason": "OP_STOP"}
+{"event": "STATUS", "wallMs": 1792054763354, "elapsedMs": 150086848, "reason": "stop", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": null}
+{"event": "CANCEL", "wallMs": 1792054764408, "elapsedMs": 150087902, "reason": "RESCHEDULE"}
+{"event": "SCHEDULED", "wallMs": 1792054764416, "elapsedMs": 150087909, "api": "setAlarmClock", "case": "sound-background-screen-off", "reason": "SCHEDULE", "plannedMs": 1792054776000, "triggerAtMs": 1792054776000, "late": false, "fixedZone": "Asia/Seoul", "systemZone": "Asia/Seoul"}
+{"event": "STATUS", "wallMs": 1792054764418, "elapsedMs": 150087911, "reason": "schedule", "package": "dev.letsalarm.android.debug", "sdk": 35, "exact": true, "useExact": true, "scheduleExact": false, "fsi": true, "fsiAppOpMode": 0, "notifications": true, "alarmVolume": 6, "systemZone": "Asia/Seoul", "pending": "sound-background-screen-off"}
+{"event": "FIRED", "wallMs": 1792054776008, "elapsedMs": 150099501, "case": "sound-background-screen-off", "plannedMs": 1792054776000, "delayMs": 1, "idle": false, "interactive": false, "systemZone": "Asia/Seoul"}
+{"event": "FGS_STARTED", "wallMs": 1792054776013, "elapsedMs": 150099507, "case": "sound-background-screen-off", "mode": "SOUND", "source": "ALARM", "requestedType": 1026, "actualType": 1026, "limitation": null, "durationMs": 5000, "fsi": true, "notifications": true, "exact": true}
+{"event": "VIBRATION_REQUESTED", "wallMs": 1792054776018, "elapsedMs": 150099511, "case": "sound-background-screen-off", "hasVibrator": false}
+{"event": "ALARM_UI", "wallMs": 1792054776243, "elapsedMs": 150099737, "source": "notification", "case": "sound-background-screen-off", "interactive": true}
+{"event": "AUDIO_FOCUS_GRANTED", "wallMs": 1792054776324, "elapsedMs": 150099818, "case": "sound-background-screen-off", "attempts": 4, "afterStartMs": 311}
+{"event": "AUDIO_STARTED", "wallMs": 1792054776340, "elapsedMs": 150099834, "case": "sound-background-screen-off", "playing": true}
+{"event": "TIMEOUT", "wallMs": 1792054781018, "elapsedMs": 150104512, "case": "sound-background-screen-off", "ringingMs": 5005}
+{"event": "FGS_CLEANUP", "wallMs": 1792054781046, "elapsedMs": 150104540, "case": "sound-background-screen-off", "reason": "TIMEOUT", "ringingMs": 5033, "released": {"vibration": true, "audio": true, "focus": true, "wakeLock": true}}

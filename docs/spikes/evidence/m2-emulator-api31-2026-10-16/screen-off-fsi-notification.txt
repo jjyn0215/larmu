@@ -1,0 +1,31 @@
+    NotificationRecord(0x0ec9d80b: pkg=dev.letsalarm.android.debug user=UserHandle{0} id=1001 tag=null importance=4 key=0|dev.letsalarm.android.debug|1001|null|10145: Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0xe2 color=0x00000000 category=alarm actions=2 vis=PRIVATE publicVersion=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0x0 color=0x00000000 category=alarm vis=PRIVATE)))
+      uid=10145 userId=0
+      opPkg=dev.letsalarm.android.debug
+      icon=Icon(typ=RESOURCE pkg=dev.letsalarm.android.debug id=0x0108002e)
+      flags=0xe2
+      pri=2
+      key=0|dev.letsalarm.android.debug|1001|null|10145
+      seen=false
+      groupKey=0|dev.letsalarm.android.debug|1001|null|10145
+      notification=
+            fullscreenIntent=PendingIntent{f4686e8: PendingIntentRecord{94efb41 dev.letsalarm.android.debug startActivity (allowlist: de30dbf:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            contentIntent=PendingIntent{d925101: PendingIntentRecord{94efb41 dev.letsalarm.android.debug startActivity (allowlist: de30dbf:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            deleteIntent=null
+            number=0
+            groupAlertBehavior=0
+            when=1792086240052
+            tickerText=null
+            contentView=null
+            bigContentView=null
+            headsUpContentView=null
+            color=0x00000000
+            timeout=unknown
+            actions={
+                [0] "Dismiss" -> PendingIntent{3c0fba6: PendingIntentRecord{3cd684b dev.letsalarm.android.debug broadcastIntent (allowlist: de30dbf:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+                [1] "Snooze 5 min" -> PendingIntent{e3be9e7: PendingIntentRecord{93e7228 dev.letsalarm.android.debug broadcastIntent (allowlist: de30dbf:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+              }
+            extras={
+                android.title=String (probe)
+                android.reduced.images=Boolean (true)
+                android.text=String (Ringing · 5:44 PM)
+--

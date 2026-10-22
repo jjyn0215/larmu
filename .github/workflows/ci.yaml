@@ -1,0 +1,60 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      # Shared fixture expectations come from an independent Python reference (zoneinfo/uuid/hashlib).
+      - run: python3 -I shared/fixtures/tools/reference.py && git diff --exit-code -- shared/fixtures
+      # AGENTS.md verification set; storage and Android unit tests were missing from the M0 draft.
+      - run: ./gradlew -PenableIos=false :shared:jvmTest :shared:testDebugUnitTest :shared:storage:jvmTest :server:test
+      - run: ./gradlew -PenableIos=false :androidApp:testDebugUnitTest :androidApp:assembleDebug
+      # Server-only configuration must keep building without the Android SDK or SQLDelight.
+      - run: ./gradlew -PenableAndroid=false -PenableIos=false :server:installDist
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm -C web install --frozen-lockfile
+      - run: pnpm -C web build
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/server.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+      # M3: PostgreSQL + pgBackRest image for PITR (same pinned base, amd64+arm64 for the A1 VM).
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/postgres-pitr.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false

@@ -1,0 +1,31 @@
+    NotificationRecord(0x07b37fca: pkg=dev.letsalarm.android.debug user=UserHandle{0} id=77 tag=null importance=4 key=0|dev.letsalarm.android.debug|77|null|10192: Notification(channel=spike-ringing shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0xe2 color=0x00000000 category=alarm vis=PRIVATE))
+      uid=10192 userId=0
+      opPkg=dev.letsalarm.android.debug
+      icon=Icon(typ=RESOURCE pkg=dev.letsalarm.android.debug id=0x0108002e)
+      flags=0xe2
+      originalFlags=0xc2
+      pri=2
+      key=0|dev.letsalarm.android.debug|77|null|10192
+      seen=false
+      groupKey=0|dev.letsalarm.android.debug|77|null|10192
+      notification=
+            fullscreenIntent=PendingIntent{899253b: PendingIntentRecord{e65ef76 dev.letsalarm.android.debug startActivity (allowlist: 2d977e7:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            contentIntent=PendingIntent{92f0458: PendingIntentRecord{e65ef76 dev.letsalarm.android.debug startActivity (allowlist: 2d977e7:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            deleteIntent=null
+            number=0
+            groupAlertBehavior=0
+            when=1792068427367
+            tickerText=null
+            vis=0
+            contentView=null
+            bigContentView=null
+            headsUpContentView=null
+            color=0x00000000
+            timeout=unknown
+            extras={
+                android.title=String (Let's alarm Spike)
+                android.reduced.images=Boolean (true)
+                android.text=String (VIBRATE_ONLY · lock-screen-off-fsi)
+                android.appInfo=ApplicationInfo (ApplicationInfo{67d9b1 dev.letsalarm.android.debug})
+            }
+--

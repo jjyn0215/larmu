@@ -1,0 +1,69 @@
+-- Local ledger (PRD 6.2/7.1 로컬 전용 원장). Every row carries owner_ns: the pre-login local owner or the
+-- account namespace, so data of different accounts never mixes. Instants are epoch milliseconds (UTC).
+-- SQL stays within SQLite 3.22 (Android API 29): INSERT OR REPLACE/IGNORE, no UPSERT clause.
+
+CREATE TABLE alarm_definition (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('PERSONAL', 'GROUP')),
+  owner_user_id TEXT,
+  group_id TEXT,
+  title TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  schedule_version INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  -- CONFIRMED = server state, LOCAL_PENDING = offline personal edit awaiting CAS on base_revision, CONFLICT = 409 to resolve.
+  sync_state TEXT NOT NULL CHECK (sync_state IN ('CONFIRMED', 'LOCAL_PENDING', 'CONFLICT')),
+  base_revision INTEGER,
+  PRIMARY KEY (owner_ns, alarm_id)
+);
+
+-- Schedule version history: started occurrences keep their version, servers verify claimed IDs.
+CREATE TABLE schedule_version (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  schedule_version INTEGER NOT NULL,
+  effective_at_ms INTEGER NOT NULL,
+  local_time TEXT NOT NULL,
+  weekdays INTEGER NOT NULL CHECK (weekdays BETWEEN 0 AND 127),
+  zone_id TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  PRIMARY KEY (owner_ns, alarm_id, schedule_version)
+);
+
+-- Highest revision seen per aggregate kind, including deletions (PRD 6.4 삭제 high-watermark).
+CREATE TABLE revision_mark (
+  owner_ns TEXT NOT NULL,
+  aggregate_kind TEXT NOT NULL CHECK (aggregate_kind IN ('ALARM', 'PARTICIPATION', 'MEMBER_STATE')),
+  aggregate_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  tombstoned INTEGER NOT NULL DEFAULT 0 CHECK (tombstoned IN (0, 1)),
+  deleted_at_ms INTEGER,
+  PRIMARY KEY (owner_ns, aggregate_kind, aggregate_id)
+);
+
+upsertDefinition:
+INSERT OR REPLACE INTO alarm_definition VALUES ?;
+
+selectDefinition:
+SELECT * FROM alarm_definition WHERE owner_ns = ? AND alarm_id = ?;
+
+selectDefinitions:
+SELECT * FROM alarm_definition WHERE owner_ns = ? ORDER BY alarm_id;
+
+insertVersion:
+INSERT OR IGNORE INTO schedule_version VALUES ?;
+
+selectVersions:
+SELECT * FROM schedule_version WHERE owner_ns = ? AND alarm_id = ? ORDER BY schedule_version;
+
+deleteVersionsBelow:
+DELETE FROM schedule_version WHERE owner_ns = ? AND alarm_id = ? AND schedule_version < ?;
+
+upsertRevisionMark:
+INSERT OR REPLACE INTO revision_mark VALUES ?;
+
+selectRevisionMark:
+SELECT * FROM revision_mark WHERE owner_ns = ? AND aggregate_kind = ? AND aggregate_id = ?;

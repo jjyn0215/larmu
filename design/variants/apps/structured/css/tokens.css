@@ -1,0 +1,113 @@
+/* tokens.css — Let’s alarm “Structured 패턴” 시안 · 자체 팔레트 “하루 리본”
+   색은 의미를 가진다: Ember = 개인 알람, Iris = 그룹 알람, Lagoon = 스누즈 구간, Flare = 지금, 무채색 = 꺼짐·참여 안 함.
+   Structured의 코럴/핑크 값·아이콘·글꼴은 쓰지 않는다. 대비 값은 README 표(스크립트 계산). */
+@font-face {
+  font-family: "Pretendard Variable";
+  src: url("../assets/fonts/PretendardVariable.woff2") format("woff2-variations");
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+
+  /* 라이트 */
+  --paper: #F4F1EC;          /* 화면 바탕(따뜻한 종이) */
+  --surface: #FFFFFF;        /* 하루 시트·카드 */
+  --surface-2: #F3F0F8;      /* 행 묶음·세그먼트 */
+  --surface-3: #E7E2F0;      /* 트랙·눌림 */
+  --ink: #1B1530;            /* 17.6:1 */
+  --ink-2: #4A4460;          /* 9.2:1 */
+  --ink-3: #6A6480;          /* 5.6:1 (paper 5.0) */
+  --line: #E4E0EC;
+  --line-strong: #8A84A0;    /* UI 경계 3.6:1 */
+
+  --ember: #E04A22;          /* 개인 알약 채움(흰 아이콘 4.1:1) */
+  --ember-strong: #C93D18;   /* 주 버튼·강조 글자 5.0:1 */
+  --ember-tint: #FFE6DB;
+  --ember-text: #B23614;     /* 종이 위 작은 강조 글자 5.4:1 */
+  --flare-text: #A80E43;     /* 분홍 칩 글자 6.1:1 */
+  --on-ember: #FFFFFF;
+  --iris: #5B3DF5;           /* 그룹 6.1:1 */
+  --iris-strong: #4D33D6;    /* 7.6:1 */
+  --iris-tint: #E9E4FF;
+  --on-iris: #FFFFFF;
+  --lagoon: #0A7F72;         /* 스누즈 4.9:1 */
+  --lagoon-2: #5CC9BB;       /* 줄무늬 보조(장식) */
+  --lagoon-tint: #D9F4EF;
+  --on-lagoon: #FFFFFF;
+  --flare: #D11454;          /* 지금 선 5.3:1 */
+  --flare-tint: #FFE1EA;
+  --sun-ink: #7A4A00;        /* 주의 글자 6.8:1 on sun-tint */
+  --sun-tint: #FFF0D2;
+  --sun: #FFB547;
+  --ok: #18794E;
+  --danger: #B3261E;
+
+  /* 하늘(헤더) — 시간대별 4단계. JS가 data-sky를 바꾼다 */
+  --sky-1: #FFD7BD; --sky-2: #FFEBDD; --sky-3: var(--paper); --sun-c: #FFB547; --sun-glow: rgba(255, 150, 80, .45);
+
+  --sh-1: 0 1px 2px rgba(27, 21, 48, .06), 0 6px 20px rgba(27, 21, 48, .07);
+  --sh-2: 0 10px 40px rgba(27, 21, 48, .16), 0 2px 6px rgba(27, 21, 48, .08);
+  --sh-fab: 0 10px 24px rgba(201, 61, 24, .38), 0 2px 6px rgba(27, 21, 48, .12);
+  --glass: rgba(255, 255, 255, .82);
+
+  --r-xs: 10px; --r-s: 14px; --r-m: 20px; --r-l: 28px; --r-xl: 34px;
+  --touch: 48px;
+  --gutter: 20px;
+
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-io: cubic-bezier(.6, 0, .3, 1);
+  color-scheme: light;
+}
+
+[data-sky="night"] { --sky-1: #CFC8F2; --sky-2: #E6E1F7; --sun-c: #F3E7B8; --sun-glow: rgba(140, 120, 230, .35); }
+[data-sky="dawn"]  { --sky-1: #FFC9A6; --sky-2: #FFE6D5; --sun-c: #FFB547; --sun-glow: rgba(255, 140, 70, .5); }
+[data-sky="day"]   { --sky-1: #BFE3F2; --sky-2: #E3F2F6; --sun-c: #FFD15C; --sun-glow: rgba(255, 210, 90, .45); }
+[data-sky="dusk"]  { --sky-1: #F7B9C8; --sky-2: #F8DDE4; --sun-c: #FF9A62; --sun-glow: rgba(240, 110, 120, .42); }
+
+[data-theme="dark"] {
+  --paper: #0F0D1A;
+  --surface: #181528;
+  --surface-2: #221E36;
+  --surface-3: #2E2948;
+  --ink: #ECE8F6;            /* 14.8:1 on surface */
+  --ink-2: #B8B2CC;          /* 8.7:1 */
+  --ink-3: #9A94AE;          /* 6.1:1 */
+  --line: #2C2742;
+  --line-strong: #6E6888;    /* 3.2:1 */
+
+  --ember: #FF7A50;          /* 짙은 아이콘 7.3:1 */
+  --ember-strong: #FF8A62;
+  --ember-tint: #3A1E1A;
+  --ember-text: #FF8A62;
+  --flare-text: #FF7DA3;
+  --on-ember: #140F24;
+  --iris: #9B87FF;           /* 6.5:1 */
+  --iris-strong: #AE9DFF;
+  --iris-tint: #27214A;
+  --on-iris: #140F24;
+  --lagoon: #3CD3C0;         /* 10.0:1 */
+  --lagoon-2: #1C7F74;
+  --lagoon-tint: #12302E;
+  --on-lagoon: #140F24;
+  --flare: #FF5C8A;          /* 6.1:1 */
+  --flare-tint: #3A1426;
+  --sun-ink: #FFCB7A;
+  --sun-tint: #2E2410;
+  --ok: #6FD8A4;
+  --danger: #FF9C93;
+
+  --sky-1: #2B2160; --sky-2: #1A1638; --sky-3: var(--paper); --sun-c: #F3E7B8; --sun-glow: rgba(160, 140, 255, .28);
+  --sh-1: 0 0 0 1px var(--line);
+  --sh-2: 0 0 0 1px var(--line), 0 18px 50px rgba(0, 0, 0, .55);
+  --sh-fab: 0 10px 28px rgba(255, 122, 80, .30);
+  --glass: rgba(34, 30, 54, .86);
+  color-scheme: dark;
+}
+[data-theme="dark"] [data-sky="dawn"], [data-theme="dark"][data-sky="dawn"] { --sky-1: #4A2A4E; --sky-2: #221A36; --sun-c: #FFB547; --sun-glow: rgba(255, 140, 70, .30); }
+[data-theme="dark"] [data-sky="day"], [data-theme="dark"][data-sky="day"] { --sky-1: #1F3550; --sky-2: #17203A; --sun-c: #FFD15C; --sun-glow: rgba(255, 210, 90, .22); }
+[data-theme="dark"] [data-sky="dusk"], [data-theme="dark"][data-sky="dusk"] { --sky-1: #4B2140; --sky-2: #221630; --sun-c: #FF9A62; --sun-glow: rgba(240, 110, 120, .26); }
+[data-theme="dark"] [data-sky="night"], [data-theme="dark"][data-sky="night"] { --sky-1: #2B2160; --sky-2: #1A1638; --sun-c: #F3E7B8; --sun-glow: rgba(160, 140, 255, .28); }

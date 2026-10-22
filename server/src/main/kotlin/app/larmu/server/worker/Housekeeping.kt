@@ -1,0 +1,74 @@
+package app.larmu.server.worker
+
+import app.larmu.server.db.sqlUpdate
+import app.larmu.server.service.App
+import app.larmu.server.service.Rights
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.slf4j.LoggerFactory
+import java.io.File
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Background maintenance in the same JVM: rights jobs, revocation-journal export and retention (PRD 5.3: 기록 30일, 로그/감사 90일,
+ * 90일 미접속 기기 비활성화; PRD 7.2: receipt 30일). Every statement is batch-limited to keep transactions short.
+ */
+class Housekeeping(
+    private val app: App,
+    private val rights: Rights,
+    private val metrics: WorkerMetrics?,
+    private val interval: Duration = 60.seconds,
+) {
+    private val log = LoggerFactory.getLogger(Housekeeping::class.java)
+
+    fun start(scope: CoroutineScope): Job = scope.launch {
+        while (isActive) {
+            delay(interval)
+            try { runOnce() } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                log.warn("housekeeping failed: {}", e::class.simpleName)
+            }
+        }
+    }
+
+    suspend fun runOnce() {
+        app.db.tx { with(rights) { completeExports() } }
+        rights.processDeletions()
+        app.config.revocationJournalDir?.let { dir -> app.db.tx { with(rights) { exportJournal(File(dir)) } } }
+        val now = app.clock.now()
+        val counts = app.db.tx {
+            mapOf(
+                "effectsExpired" to sqlUpdate("UPDATE remote_effects SET status = 'EXPIRED', updated_at = ? WHERE status = 'PENDING' AND expires_at <= ?", now, now),
+                "receipts" to sqlUpdate("DELETE FROM action_receipts WHERE ctid IN (SELECT ctid FROM action_receipts WHERE created_at < ? LIMIT 5000)", now - 30.days),
+                "events" to sqlUpdate(
+                    """WITH del AS (
+                           DELETE FROM sync_events WHERE (user_id, event_seq) IN
+                               (SELECT user_id, event_seq FROM sync_events WHERE created_at < ? ORDER BY created_at, event_seq LIMIT 5000)
+                           RETURNING user_id, event_seq)
+                       UPDATE users u SET event_floor = GREATEST(u.event_floor, d.mx)
+                       FROM (SELECT user_id, max(event_seq) AS mx FROM del GROUP BY user_id) d WHERE u.id = d.user_id""",
+                    now - 30.days,
+                ),
+                "outbox" to sqlUpdate("DELETE FROM delivery_outbox WHERE ctid IN (SELECT ctid FROM delivery_outbox WHERE status IN ('sent','dead') AND created_at < ? LIMIT 5000)", now - 7.days),
+                "occurrences" to sqlUpdate("DELETE FROM occurrences WHERE ctid IN (SELECT ctid FROM occurrences WHERE expires_at < ? LIMIT 2000)", now - 30.days),
+                "audit" to sqlUpdate("DELETE FROM audit_events WHERE ctid IN (SELECT ctid FROM audit_events WHERE at < ? LIMIT 5000)", now - 90.days),
+                "journal" to sqlUpdate("DELETE FROM revocation_journal WHERE exported_at IS NOT NULL AND at < ?", now - 90.days),
+                "inactiveDevices" to sqlUpdate(
+                    "UPDATE devices SET alarm_enabled = false, push_token_cipher = NULL, push_token_hash = NULL, updated_at = ? " +
+                        "WHERE revoked_at IS NULL AND alarm_enabled AND last_seen_at < ?", now, now - 90.days),
+                // A revoked device keeps its token only until SESSION_REVOKED could be delivered (PRD 5.3 철회 즉시 라우팅 제외).
+                "revokedTokens" to sqlUpdate("UPDATE devices SET push_token_cipher = NULL, push_token_hash = NULL WHERE revoked_at < ? AND push_token_hash IS NOT NULL", now - 1.days),
+                "webDevices" to sqlUpdate(
+                    "DELETE FROM sessions WHERE device_id IN (SELECT id FROM devices WHERE platform = 'WEB' AND revoked_at < ?)", now - 30.days,
+                ) + sqlUpdate("DELETE FROM devices WHERE platform = 'WEB' AND revoked_at < ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.device_id = devices.id)", now - 30.days),
+            )
+        }
+        val changed = counts.filterValues { it > 0 }
+        if (changed.isNotEmpty() || metrics != null) log.info("housekeeping {} worker[{}] sse={}", changed, metrics, app.hub.connections.get())
+    }
+}

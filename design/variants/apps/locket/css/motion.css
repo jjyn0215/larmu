@@ -1,0 +1,70 @@
+/* motion.css — 키프레임·View Transitions·모션 줄이기. 값은 README ‘모션 스펙’과 같다. */
+
+/* ── View Transitions: 기기 안 요소만 이름을 가진다 ── */
+.screen { view-transition-name: la-screen; }
+.tabbar { view-transition-name: la-tabbar; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-group(*) { animation-duration: var(--dur-nav, 380ms); animation-timing-function: var(--ease-nav, cubic-bezier(.2, .85, .25, 1)); }
+/* 화면 스냅샷은 기기 밖으로 새지 않게 자른다 */
+::view-transition-image-pair(la-screen) { overflow: clip; }
+html:not(.is-bare)::view-transition-image-pair(la-screen) { border-radius: 0 0 42px 42px; }
+
+html[data-vt='push']::view-transition-old(la-screen) { animation: vt-out-left var(--dur-nav) var(--ease-nav) both; }
+html[data-vt='push']::view-transition-new(la-screen) { animation: vt-in-right var(--dur-nav) var(--ease-nav) both; }
+html[data-vt='pop']::view-transition-old(la-screen) { animation: vt-out-right var(--dur-nav) var(--ease-nav) both; }
+html[data-vt='pop']::view-transition-new(la-screen) { animation: vt-in-left var(--dur-nav) var(--ease-nav) both; }
+html[data-vt='up']::view-transition-old(la-screen) { animation: vt-sink 300ms cubic-bezier(.3, 0, .2, 1) both; }
+html[data-vt='up']::view-transition-new(la-screen) { animation: vt-rise var(--dur-nav) var(--ease-nav) both; }
+html[data-vt='down']::view-transition-old(la-screen) { animation: vt-drop 260ms cubic-bezier(.4, 0, 1, 1) both; }
+html[data-vt='down']::view-transition-new(la-screen) { animation: vt-unsink var(--dur-nav) var(--ease-nav) both; }
+html[data-vt='tab']::view-transition-old(la-screen) { animation: vt-fade-out 120ms linear both; }
+html[data-vt='tab']::view-transition-new(la-screen) { animation: vt-tab-in 260ms cubic-bezier(.2, .8, .2, 1) 60ms both; }
+html[data-vt='fade']::view-transition-old(la-screen) { animation: vt-fade-out 160ms linear both; }
+html[data-vt='fade']::view-transition-new(la-screen) { animation: vt-fade-in 220ms linear both; }
+/* 해제: 울림 화면은 밝아지며 사라지고, 카드(vf-hero)는 결과 카드로 이어짐 */
+html[data-vt='moment']::view-transition-old(la-ring) { animation: vt-ring-out 420ms cubic-bezier(.4, 0, .2, 1) both; }
+html[data-vt='moment']::view-transition-old(la-screen) { animation: none; opacity: 0; }
+html[data-vt='moment']::view-transition-new(la-screen) { animation: vt-fade-in 360ms linear 140ms both; }
+html[data-vt='moment']::view-transition-group(vf-hero) { animation-duration: 560ms; animation-timing-function: var(--ease-launch, cubic-bezier(.2, .85, .25, 1)); }
+::view-transition-old(vf-hero), ::view-transition-new(vf-hero) { height: 100%; object-fit: cover; }
+::view-transition-old(vf-hero) { animation: vt-fade-out 200ms linear both; }
+::view-transition-new(vf-hero) { animation: vt-fade-in 260ms linear 60ms both; }
+::view-transition-old(la-tabbar) { animation: vt-fade-out 120ms linear both; }
+::view-transition-new(la-tabbar) { animation: vt-fade-in 200ms linear 80ms both; }
+::view-transition-old(g-faces), ::view-transition-new(g-faces) { height: 100%; object-fit: contain; }
+
+@keyframes vt-in-right { from { transform: translateX(100%); } }
+@keyframes vt-out-left { to { transform: translateX(-26%); opacity: .5; } }
+@keyframes vt-in-left { from { transform: translateX(-26%); opacity: .5; } }
+@keyframes vt-out-right { to { transform: translateX(100%); } }
+@keyframes vt-rise { from { transform: translateY(16%); opacity: 0; } }
+@keyframes vt-sink { to { transform: scale(.95); opacity: 0; } }
+@keyframes vt-drop { to { transform: translateY(12%); opacity: 0; } }
+@keyframes vt-unsink { from { transform: scale(.96); opacity: 0; } }
+@keyframes vt-fade-out { to { opacity: 0; } }
+@keyframes vt-fade-in { from { opacity: 0; } }
+@keyframes vt-tab-in { from { opacity: 0; transform: scale(.985); } }
+@keyframes vt-ring-out { 0% { opacity: 1; filter: brightness(1); } 35% { opacity: 1; filter: brightness(1.6); } 100% { opacity: 0; filter: brightness(1.2); } }
+
+/* ── 반복·상태 키프레임 ── */
+@keyframes breathe { 0%, 100% { transform: translateX(-50%) scale(1); opacity: .9; } 50% { transform: translateX(-50%) scale(1.08); opacity: 1; } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.8); } }
+@keyframes ring-draw { from { stroke-dashoffset: 100; } }
+@keyframes ring-turn { to { transform: rotate(360deg); } }
+@keyframes badge-pop { from { transform: scale(0); } }
+@keyframes face-nudge { 0% { transform: scale(1); } 40% { transform: scale(.74); } 100% { transform: scale(.8); } }
+@keyframes meter { to { stroke-dashoffset: 100; } }
+@keyframes glow-pulse { 0%, 100% { box-shadow: 0 0 0 2.5px #FFC978, 0 0 26px rgba(255, 138, 92, .5); } 50% { box-shadow: 0 0 0 2.5px #FFC978, 0 0 46px rgba(255, 138, 92, .85); } }
+.av[data-state='ringing'] .av-ring { animation: ring-turn 8s linear infinite; }
+.av[data-state='ringing'] .av-ring circle { animation: none; }
+
+/* ── 모션 줄이기: 이동·튐·반복 끔(정보성 진행선은 유지) ── */
+html[data-motion='reduce'] *, html[data-motion='reduce'] *::before, html[data-motion='reduce'] *::after {
+  animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important;
+  transition-duration: 1ms !important; scroll-behavior: auto !important;
+}
+html[data-motion='reduce'] .rm-arc { animation-duration: var(--left, 30s) !important; }
+html[data-motion='reduce'] .pg-item .vf { transform: none; opacity: 1; }
+html[data-motion='reduce'] .spinner { border-style: dotted; }

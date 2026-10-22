@@ -1,0 +1,28 @@
+# 저장소 규칙
+
+역할은 구현 담당. 기준 docs/PRD-SRS.md 개정5, 특히6/9/10절을 우선한다.
+로컬 커밋은 작업 단위로 알아서 한다(2026-10-22 사용자 지시). 원격 추가·push는 사용자 지시 전까지 금지. 커밋 전 비밀 파일이 gitignore로 빠졌는지 확인한다.
+oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM. 우리 앱(~/letsalarm, Compose 프로젝트 letsalarm)만 배포/변경. 기존 컨테이너·포트·방화벽·호스트 패키지 변경 금지, 전역 prune 금지. sudo·파괴적 작업은 사용자 승인 후에만.
+teamproject1 코드 복사 금지.
+문서와 다른 결정은 README와 보고에 기록한다. 비밀/env/토큰/키 원문 출력 금지.
+
+- shared/domain: UI/OS 비의존 공통 시간·회차·reducer·epoch·프로토콜. 플랫폼에 복제 금지.
+- shared/storage: SQLDelight 로컬 원장. 서버에는 로컬 DB 드라이버/UI/인증 SDK 의존 금지.
+- androidApp: 네이티브 예약/DE/FGS 어댑터와 Android 전용 연동(권한·예측형 뒤로·블러·알림·위젯). Boot Receiver는 예약만.
+  공통 Compose 화면·상태·토큰은 shared/ui(commonMain, Android·Desktop 공용)에 둔다.
+- shared/ui: 공통 Compose 화면·상태·토큰·문자열(commonMain), 플랫폼 기능은 포트 인터페이스 뒤로. `:shared`·`:shared:storage`·`:shared:client`만 의존,
+  `android.*`/`androidx.activity` 직접 import는 androidMain에서만. 서버는 shared/ui 미의존.
+- server: shared 도메인 의존, 인가/Exposed/Flyway, 단일 JVM 워커. 웹은 projection만.
+- fixtures: shared/fixtures가 모든 플랫폼 공통 입력 원본. 예약 성공을 실제 울림으로 보고 금지.
+- shared/conformance: 테스트 전용 fixture 판정 러너. :shared commonTest·:server test만 의존, 앱/서버 런타임 의존 금지(APK dex·서버 runtime classpath 검사).
+- 메모리/빌드/테스트는 순차 실행한다. 실기기와 서버 운영 검증을 로컬 결과와 구분한다.
+
+검증: `./gradlew :shared:jvmTest :shared:testDebugUnitTest :server:test`,
+`./gradlew :androidApp:assembleDebug`, `pnpm -C web build`,
+`docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet`,
+`docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
+서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
+
+API 경로: 제품 API는 `/api/v1/...`, 프로세스 health는 `/api/health`.
+Caddy `handle /api/*`는 prefix를 보존한다. 웹 API base는 `/api/v1`.
+저장소 검증에는 `./gradlew :shared:storage:jvmTest`를 포함한다. 서버만 플래그에서는 이 태스크가 없으므로 플래그 없이 따로 실행한다(예: `./gradlew :shared:jvmTest :shared:storage:jvmTest :server:test` 또는 `./gradlew :shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 후 `./gradlew :shared:storage:jvmTest`).

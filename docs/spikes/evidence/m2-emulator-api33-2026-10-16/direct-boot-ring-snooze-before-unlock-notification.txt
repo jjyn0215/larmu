@@ -1,0 +1,31 @@
+    NotificationRecord(0x08aa5195: pkg=dev.letsalarm.android.debug user=UserHandle{0} id=1001 tag=null importance=4 key=0|dev.letsalarm.android.debug|1001|null|10174: Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0xe2 color=0x00000000 category=alarm actions=2 vis=PRIVATE publicVersion=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0x0 color=0x00000000 category=alarm vis=PRIVATE)))
+      uid=10174 userId=0
+      opPkg=dev.letsalarm.android.debug
+      icon=Icon(typ=RESOURCE pkg=dev.letsalarm.android.debug id=0x0108002e)
+      flags=0xe2
+      originalFlags=0xc2
+      pri=2
+      key=0|dev.letsalarm.android.debug|1001|null|10174
+      seen=false
+      groupKey=0|dev.letsalarm.android.debug|1001|null|10174
+      notification=
+            fullscreenIntent=PendingIntent{39e52aa: PendingIntentRecord{3937a4 dev.letsalarm.android.debug startActivity (allowlist: 89ef70e:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            contentIntent=PendingIntent{1152e9b: PendingIntentRecord{3937a4 dev.letsalarm.android.debug startActivity (allowlist: 89ef70e:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            deleteIntent=null
+            number=0
+            groupAlertBehavior=0
+            when=1792084800036
+            tickerText=null
+            contentView=null
+            bigContentView=null
+            headsUpContentView=null
+            color=0x00000000
+            timeout=unknown
+            actions={
+                [0] "Dismiss" -> PendingIntent{11a4238: PendingIntentRecord{428d90d dev.letsalarm.android.debug broadcastIntent (allowlist: 89ef70e:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+                [1] "Snooze 5 min" -> PendingIntent{7ab7211: PendingIntentRecord{6a22637 dev.letsalarm.android.debug broadcastIntent (allowlist: 89ef70e:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+              }
+            extras={
+                android.title=String (Alarm)
+                android.reduced.images=Boolean (true)
+--

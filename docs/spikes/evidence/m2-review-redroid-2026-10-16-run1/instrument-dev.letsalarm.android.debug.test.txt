@@ -1,0 +1,73 @@
+INSTRUMENTATION_STATUS: class=dev.letsalarm.android.engine.EngineDeviceTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=2
+INSTRUMENTATION_STATUS: stream=
+dev.letsalarm.android.engine.EngineDeviceTest:
+INSTRUMENTATION_STATUS: test=snoozeRearmsAnExactAlarmClockAtSnoozeUntil
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=dev.letsalarm.android.engine.EngineDeviceTest
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=2
+INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: expected:<2026-10-15T18:35:00.246Z> but was:<2026-10-15T18:35:00.214Z>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:120)
+	at kotlin.test.junit.JUnitAsserter.assertEquals(JUnitSupport.kt:32)
+	at kotlin.test.AssertionsKt__AssertionsKt.assertEquals(Assertions.kt:63)
+	at kotlin.test.AssertionsKt.assertEquals(Unknown Source:1)
+	at kotlin.test.AssertionsKt__AssertionsKt.assertEquals$default(Assertions.kt:62)
+	at kotlin.test.AssertionsKt.assertEquals$default(Unknown Source:1)
+	at dev.letsalarm.android.engine.EngineDeviceTest.snoozeRearmsAnExactAlarmClockAtSnoozeUntil(EngineDeviceTest.kt:94)
+
+INSTRUMENTATION_STATUS: stream=
+Error in snoozeRearmsAnExactAlarmClockAtSnoozeUntil(dev.letsalarm.android.engine.EngineDeviceTest):
+java.lang.AssertionError: expected:<2026-10-15T18:35:00.246Z> but was:<2026-10-15T18:35:00.214Z>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:120)
+	at kotlin.test.junit.JUnitAsserter.assertEquals(JUnitSupport.kt:32)
+	at kotlin.test.AssertionsKt__AssertionsKt.assertEquals(Assertions.kt:63)
+	at kotlin.test.AssertionsKt.assertEquals(Unknown Source:1)
+	at kotlin.test.AssertionsKt__AssertionsKt.assertEquals$default(Assertions.kt:62)
+	at kotlin.test.AssertionsKt.assertEquals$default(Unknown Source:1)
+	at dev.letsalarm.android.engine.EngineDeviceTest.snoozeRearmsAnExactAlarmClockAtSnoozeUntil(EngineDeviceTest.kt:94)
+
+INSTRUMENTATION_STATUS: test=snoozeRearmsAnExactAlarmClockAtSnoozeUntil
+INSTRUMENTATION_STATUS_CODE: -2
+INSTRUMENTATION_STATUS: class=dev.letsalarm.android.engine.EngineDeviceTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=2
+INSTRUMENTATION_STATUS: stream=
+INSTRUMENTATION_STATUS: test=realAlarmTriggerRingsAndDismissIsRecordedThenCleanedUp
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: class=dev.letsalarm.android.engine.EngineDeviceTest
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=AndroidJUnitRunner
+INSTRUMENTATION_STATUS: numtests=2
+INSTRUMENTATION_STATUS: stream=.
+INSTRUMENTATION_STATUS: test=realAlarmTriggerRingsAndDismissIsRecordedThenCleanedUp
+INSTRUMENTATION_STATUS_CODE: 0
+INSTRUMENTATION_RESULT: stream=
+
+Time: 115.3
+There was 1 failure:
+1) snoozeRearmsAnExactAlarmClockAtSnoozeUntil(dev.letsalarm.android.engine.EngineDeviceTest)
+java.lang.AssertionError: expected:<2026-10-15T18:35:00.246Z> but was:<2026-10-15T18:35:00.214Z>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:120)
+	at kotlin.test.junit.JUnitAsserter.assertEquals(JUnitSupport.kt:32)
+	at kotlin.test.AssertionsKt__AssertionsKt.assertEquals(Assertions.kt:63)
+	at kotlin.test.AssertionsKt.assertEquals(Unknown Source:1)
+	at kotlin.test.AssertionsKt__AssertionsKt.assertEquals$default(Assertions.kt:62)
+	at kotlin.test.AssertionsKt.assertEquals$default(Unknown Source:1)
+	at dev.letsalarm.android.engine.EngineDeviceTest.snoozeRearmsAnExactAlarmClockAtSnoozeUntil(EngineDeviceTest.kt:94)
+
+FAILURES!!!
+Tests run: 2,  Failures: 1
+
+
+INSTRUMENTATION_CODE: -1

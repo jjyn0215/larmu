@@ -1,0 +1,4 @@
+onError: commandError=true message=INSTRUMENTATION_FAILED: dev.letsalarm.android.debug.test/androidx.test.runner.AndroidJUnitRunner
+INSTRUMENTATION_STATUS: Error=Unable to find instrumentation info for: ComponentInfo{dev.letsalarm.android.debug.test/androidx.test.runner.AndroidJUnitRunner}
+INSTRUMENTATION_STATUS: id=ActivityManagerService
+INSTRUMENTATION_STATUS_CODE: -1

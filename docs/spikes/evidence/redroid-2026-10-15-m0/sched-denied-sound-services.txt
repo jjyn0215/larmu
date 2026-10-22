@@ -1,0 +1,33 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{a8cbd1c u0 dev.letsalarm.android.schedule.debug/dev.letsalarm.android.spike.SpikeRingingService c:dev.letsalarm.android.schedule.debug}
+    intent={cmp=dev.letsalarm.android.schedule.debug/dev.letsalarm.android.spike.SpikeRingingService}
+    packageName=dev.letsalarm.android.schedule.debug
+    processName=dev.letsalarm.android.schedule.debug
+    targetSdkVersion=35
+    baseDir=/data/app/~~aB3Db8aYc6XiB5W529Xvdw==/dev.letsalarm.android.schedule.debug-jMKA369hoHYPeIA0OD8JMA==/base.apk
+    dataDir=/data/user/0/dev.letsalarm.android.schedule.debug
+    app=null
+    useNewWiuLogic_forCapabilities()=true
+    useNewWiuLogic_forStart()=true
+    useNewBfslLogic()=true
+    mAllowWiu_noBinding=DENIED
+    mAllowWiu_inBindService=DENIED
+    mAllowWiu_byBindings=DENIED
+    getFgsAllowWiu_legacy=DENIED
+    getFgsAllowWiu_new=DENIED
+    getFgsAllowWiu_forStart=DENIED
+    getFgsAllowWiu_forCapabilities=DENIED
+    allowUiJobScheduling=false
+    recentCallingPackage=dev.letsalarm.android.schedule.debug
+    recentCallingUid=10092
+    mAllowStart_noBinding=DENIED
+    mAllowStart_inBindService=DENIED
+    mAllowStart_byBindings=DENIED
+    getFgsAllowStart_legacy=DENIED
+    getFgsAllowStart_new=DENIED
+    getFgsAllowStart=DENIED
+    startForegroundCount=0
+    infoAllowStartForeground=[callingPackage: dev.letsalarm.android.schedule.debug; callingUid: 10092; uidState: RCVR; uidBFSL: n/a; intent: Intent { cmp=dev.letsalarm.android.schedule.debug/dev.letsalarm.android.spike.SpikeRingingService (has extras) }; code:DENIED; tempAllowListReason:<null>; targetSdkVersion:35; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null: isBindService:false]
+    createTime=-2s710ms startingBgTimeout=--
+    lastActivity=-2s710ms restartTime=-- createdFromFg=false

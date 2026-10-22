@@ -1,0 +1,9 @@
+  mWakefulness=Awake
+Wake Locks: size=7
+  PARTIAL_WAKE_LOCK              '*alarm*' ACQ=-7s869ms (uid=1000 pid=495 ws=WorkSource{10120})
+  PARTIAL_WAKE_LOCK              'Icing' ACQ=-207ms (uid=10120 pid=1369 ws=WorkSource{10120 com.google.android.gms})
+  PARTIAL_WAKE_LOCK              'dev.letsalarm.android.debug:spike' ACQ=-7s799ms (uid=10174 pid=2464)
+  PARTIAL_WAKE_LOCK              '*vibrator*' ACQ=-7s773ms (uid=1000 pid=495 ws=WorkSource{10174})
+  PARTIAL_WAKE_LOCK              '*job*/com.google.android.dialer/com.android.voicemail.impl.scheduling.TaskSchedulerJobService#200' ACQ=-2s19ms (uid=1000 pid=495 ws=WorkSource{10112 com.google.android.dialer})
+  PARTIAL_WAKE_LOCK              '*job*/com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService#-1000008' ACQ=-1s904ms (uid=1000 pid=495 ws=WorkSource{10119 com.google.android.googlequicksearchbox})
+  PARTIAL_WAKE_LOCK              '*job*/com.google.android.googlequicksearchbox/com.google.android.apps.gsa.tasks.BackgroundTasksJobService#-43' ACQ=-518ms (uid=1000 pid=495 ws=WorkSource{10119 com.google.android.googlequicksearchbox})

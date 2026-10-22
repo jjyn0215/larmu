@@ -1,0 +1,68 @@
+/* 디자인 토큰 — M3 역할 색(시드 기반, js/color.js가 런타임에 덮어씀) · 타입 스케일 · 모양 · 모션 */
+@font-face {
+  font-family: 'Pretendard Variable';
+  src: url('../assets/fonts/PretendardVariable.woff2') format('woff2-variations');
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* 기본 시드 '살구 새벽'(LCh h62 c46) 라이트 — JS 비활성 대비 fallback */
+  --md-primary: #8c4f19; --md-on-primary: #ffffff; --md-primary-container: #ffdcc4; --md-on-primary-container: #2b1700;
+  --md-secondary: #725a49; --md-on-secondary: #ffffff; --md-secondary-container: #fbddc9; --md-on-secondary-container: #2a1704;
+  --md-tertiary: #51652f; --md-on-tertiary: #ffffff; --md-tertiary-container: #d5ebac; --md-on-tertiary-container: #171e00;
+  --md-error: #b2292a; --md-on-error: #ffffff; --md-error-container: #ffdad5; --md-on-error-container: #3c0700;
+  --md-surface: #fef8f4; --md-on-surface: #1f1b18; --md-on-surface-variant: #50453d;
+  --md-surface-container-lowest: #ffffff; --md-surface-container-low: #f9f2ee; --md-surface-container: #f3ede9;
+  --md-surface-container-high: #ede7e3; --md-surface-container-highest: #e7e1dd;
+  --md-outline: #81756d; --md-outline-variant: #d2c4bb;
+  --md-inverse-surface: #342f2d; --md-inverse-on-surface: #f6f0ec; --md-inverse-primary: #ffb781;
+  --md-primary-fixed: #ffdcc4; --md-on-primary-fixed: #2b1700; --md-primary-fixed-dim: #ffb781;
+  --md-ring-bg: #251400; --md-ring-bg-2: #1b2800; --md-ring-shape: #5b2d00; --md-ring-shape-2: #763c04;
+  --md-ring-on: #fef8f4; --md-ring-on-variant: #ffbf8f; --md-ring-snooze: #4a3525; --md-ring-snooze-on: #ffe3d0; --md-ring-outline: #c68149;
+
+  /* 타입 스케일(M3, rem = sp). 한국어는 굵기를 한 단계 올림. 전용 글꼴 대신 Pretendard(OFL) */
+  --font: 'Pretendard Variable', Pretendard, system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans KR', sans-serif;
+  --display-l: 500 3.5625rem/4rem var(--font);   /* 57/64 */
+  --display-m: 500 2.8125rem/3.25rem var(--font); /* 45/52 */
+  --headline-l: 600 2rem/2.5rem var(--font);      /* 32/40 */
+  --headline-m: 600 1.75rem/2.25rem var(--font);  /* 28/36 */
+  --headline-s: 600 1.5rem/2rem var(--font);      /* 24/32 */
+  --title-l: 600 1.375rem/1.75rem var(--font);    /* 22/28 */
+  --title-m: 600 1rem/1.5rem var(--font);         /* 16/24 */
+  --title-s: 600 0.875rem/1.25rem var(--font);    /* 14/20 */
+  --body-l: 400 1rem/1.5rem var(--font);
+  --body-m: 400 0.875rem/1.25rem var(--font);
+  --body-s: 400 0.75rem/1rem var(--font);
+  --label-l: 600 0.875rem/1.25rem var(--font);
+  --label-m: 600 0.75rem/1rem var(--font);
+
+  /* 모양(M3 Expressive corner scale) */
+  --shape-xs: 4px; --shape-sm: 8px; --shape-md: 12px; --shape-lg: 16px; --shape-lg-inc: 20px;
+  --shape-xl: 28px; --shape-xl-inc: 32px; --shape-xxl: 48px; --shape-full: 999px;
+
+  /* 높이(그림자는 FAB·메뉴·스낵바에만; 카드는 tonal surface로 구분) */
+  --elev-1: 0 1px 2px rgb(0 0 0 / .18), 0 1px 3px 1px rgb(0 0 0 / .08);
+  --elev-3: 0 1px 3px rgb(0 0 0 / .18), 0 4px 8px 3px rgb(0 0 0 / .10);
+
+  /* 모션 — JS(Motion.install)가 스프링 linear() 곡선과 정착 시간으로 덮어씀 */
+  --ease-emph: cubic-bezier(.2, 0, 0, 1);
+  --ease-emph-decel: cubic-bezier(.05, .7, .1, 1);
+  --ease-emph-accel: cubic-bezier(.3, 0, .8, .15);
+  --spring-fast-spatial: var(--ease-emph); --dur-fast-spatial: 350ms;
+  --spring-default-spatial: var(--ease-emph); --dur-default-spatial: 450ms;
+  --spring-slow-spatial: var(--ease-emph); --dur-slow-spatial: 650ms;
+  --spring-fast-effects: linear; --dur-fast-effects: 150ms;
+  --spring-default-effects: linear; --dur-default-effects: 230ms;
+  --spring-slow-effects: linear; --dur-slow-effects: 330ms;
+
+  --touch: 48px;
+  --gutter: 16px;
+}
+
+/* 모션 줄이기: JS가 :root 인라인으로 넣은 값보다 우선하도록 !important */
+.reduce-motion {
+  --dur-fast-spatial: 0ms !important; --dur-default-spatial: 0ms !important; --dur-slow-spatial: 0ms !important;
+  --dur-fast-effects: 90ms !important; --dur-default-effects: 90ms !important; --dur-slow-effects: 90ms !important;
+}

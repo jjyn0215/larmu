@@ -1,0 +1,664 @@
+package app.larmu.engine
+
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmEditor
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.CompactOccurrence
+import app.larmu.shared.domain.CompactPhase
+import app.larmu.shared.domain.EditResult
+import app.larmu.shared.domain.LedgerEntry
+import app.larmu.shared.domain.LocalConsent
+import app.larmu.shared.domain.MemberActionGate
+import app.larmu.shared.domain.MemberEvent
+import app.larmu.shared.domain.MemberOccurrence
+import app.larmu.shared.domain.MemberReducer
+import app.larmu.shared.domain.MemberStatus
+import app.larmu.shared.domain.MonotonicSnooze
+import app.larmu.shared.domain.Outcome
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.PlannedOccurrence
+import app.larmu.shared.domain.ReceiverConsent
+import app.larmu.shared.domain.ReconcileAction
+import app.larmu.shared.domain.ReconcileDecision
+import app.larmu.shared.domain.Reconciler
+import app.larmu.shared.domain.RemoteEffect
+import app.larmu.shared.domain.RingingContract
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.protocol.OccurrenceActionRequest
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.storage.AppliedState
+import app.larmu.storage.DeviceAlarmSetting
+import app.larmu.storage.LocalLedger
+import app.larmu.storage.OutboxItem
+import app.larmu.storage.OutboxKind
+import app.larmu.storage.RingingModeSetting
+import app.larmu.storage.Session
+import app.larmu.sync.RemoteApplier
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+
+/**
+ * Android alarm engine core (PRD 6.3). Plain Kotlin over ports so it runs in JVM tests; all calls come from one
+ * engine thread. It never plans or judges by itself: the shared [Reconciler] decides what to arm/ring/close and the
+ * shared [MemberReducer] decides whether an event or action applies. This class only orders the side effects:
+ *
+ * - CE (credential storage) unlocked: the SQLDelight [LocalLedger] is the authority. Every own execution event is first
+ *   appended to the DE journal (write-ahead), then applied to CE, then the DE copy is re-projected (PRD 6.3.7, 6.4).
+ * - CE locked (Direct Boot): only the DE copy exists. It is judged with [Reconciler.reconcilePinned]; events wait in the
+ *   DE journal and are merged idempotently after unlock. Session expiry/membership is never guessed while locked.
+ * - Recovery paths only schedule (an overdue or interrupted ring gets an immediate OS trigger); the ringing service is
+ *   started only from an alarm trigger (M0 contract, boot FGS limits).
+ */
+class EngineCore(
+    private val ledgerAccess: () -> LocalLedger?,
+    private val de: DirectBootStore,
+    private val os: OsAlarmPort,
+    private val ringing: RingingPort,
+    private val env: EngineEnv,
+    private val clock: Clock,
+    private val newId: () -> String,
+    private val log: EngineLog,
+) : RemoteApplier {
+    data class EngineSession(val ns: String, val userId: String)
+
+    data class NewAlarm(
+        val title: String,
+        val rule: ScheduleRule,
+        val mode: RingingMode = RingingMode.SOUND,
+        val snoozeMinutes: Int = Participation.DEFAULT_SNOOZE_MINUTES,
+    )
+
+    // ------------------------------------------------------------------ session / alarm definitions
+
+    /** The active namespace; a pre-login install gets a local owner (PRD 7.1 로컬 전용 원장). */
+    fun session(ledger: LocalLedger): EngineSession {
+        ledger.sessions().firstOrNull()?.let { return EngineSession(it.owner_ns, it.account_id ?: it.local_owner_id!!) }
+        val owner = newId()
+        val session = Session("local:$owner", owner, null, newId(), 0, null)
+        ledger.saveSession(session)
+        return EngineSession(session.owner_ns, owner)
+    }
+
+    /** Creates a personal alarm owned by this install. Returns null while CE is locked (no definition edits before unlock). */
+    fun createLocalAlarm(spec: NewAlarm): String? {
+        val ledger = ledgerAccess() ?: return null
+        val s = session(ledger)
+        val now = clock.now()
+        val alarmId = newId()
+        val definition = AlarmDefinition(alarmId, AlarmScope.PERSONAL, s.userId, null, spec.title, 1, ScheduleVersion(1, now, spec.rule))
+        ledger.inTransaction {
+            ledger.saveDefinition(s.ns, definition)
+            ledger.saveConsent(s.ns, LocalConsent(Participation(alarmId, s.userId, true, 1, null, spec.snoozeMinutes)))
+            ledger.saveDeviceSetting(s.ns, DeviceAlarmSetting(alarmId, spec.mode.setting(), true), now)
+        }
+        reconcileAndApply(ledger, s, alarmId, now)
+        project(ledger, s, now)
+        log.event("ALARM_CREATED", "alarmId" to alarmId, "mode" to spec.mode.name, "oneTime" to spec.rule.isOneTime)
+        return alarmId
+    }
+
+    /** Rule/title edit through the shared editor (new scheduleVersion only when the rule changes). */
+    fun editLocalAlarm(alarmId: String, title: String, rule: ScheduleRule): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = session(ledger)
+        val now = clock.now()
+        val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
+        val result = AlarmEditor.edit(current, current.revision, title, rule, now) as? EditResult.Accepted ?: return false
+        if (result.newScheduleVersion) markCancelled(ledger, s, alarmId, now, includeStarted = false)
+        ledger.saveDefinition(s.ns, result.definition)
+        reconcileAndApply(ledger, s, alarmId, now)
+        project(ledger, s, now)
+        log.event("ALARM_EDITED", "alarmId" to alarmId, "scheduleVersion" to result.definition.scheduleVersion)
+        return true
+    }
+
+    /** Deletion closes future occurrences only; a ringing/snoozed one is finished by the user (PRD 6.3). */
+    fun deleteLocalAlarm(alarmId: String): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = session(ledger)
+        val now = clock.now()
+        val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
+        val result = AlarmEditor.delete(current, current.revision, now) as? EditResult.Accepted ?: return false
+        markCancelled(ledger, s, alarmId, now, includeStarted = false)
+        ledger.saveDefinition(s.ns, result.definition)
+        reconcileAndApply(ledger, s, alarmId, now)
+        project(ledger, s, now)
+        log.event("ALARM_DELETED", "alarmId" to alarmId)
+        return true
+    }
+
+    fun setRingingMode(alarmId: String, mode: RingingMode): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = session(ledger)
+        val now = clock.now()
+        val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, mode.setting(), true)
+        ledger.saveDeviceSetting(s.ns, setting.copy(mode = mode.setting()), now)
+        project(ledger, s, now)
+        return true
+    }
+
+    /**
+     * This device's receive switch (local copy of DeviceAlarmBinding). Off is the user's own local opt-out (PRD 6.4 마지막
+     * 단락): the current ring/snooze of this alarm is closed too (tombstone, no fake dismissal, member state kept), unstarted
+     * occurrences without member state are released so switching on again arms the same IDs; started ones never come back.
+     */
+    fun setReceiving(alarmId: String, enabled: Boolean): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = session(ledger)
+        val now = clock.now()
+        val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, RingingModeSetting.SOUND, enabled)
+        if (!enabled) markCancelled(ledger, s, alarmId, now, includeStarted = true)
+        val closed = ledger.inTransaction {
+            ledger.saveDeviceSetting(s.ns, setting.copy(enabled = enabled), now)
+            if (enabled) emptyList() else ledger.cancelStartedForOptOut(s.ns, alarmId, s.userId, now)
+        }
+        closed.forEach { release(ledger, s, it, now) }
+        reconcileAndApply(ledger, s, alarmId, now)
+        project(ledger, s, now)
+        log.event("RECEIVE_SWITCH", "alarmId" to alarmId, "enabled" to enabled, "closedStarted" to closed.size)
+        return true
+    }
+
+    // ------------------------------------------------------------------ reconcile (PRD 6.3.6 self-healing)
+
+    /**
+     * Full reconcile + idempotent re-registration of every armed occurrence with the same PendingIntent (no OS listing).
+     * Runs on app start/foreground, boot, unlock, package replace, time/zone change, exact-permission change, periodic work.
+     */
+    fun reconcileAll(reason: String) {
+        val ledger = ledgerAccess() ?: return directBootReconcile(reason, triggered = null)
+        val s = session(ledger)
+        val now = clock.now()
+        mergeDirectBoot(ledger, s, now)
+        var decisions = 0
+        ledger.alarmIds(s.ns).forEach { decisions += reconcileAndApply(ledger, s, it, now).size }
+        // Journal entries whose occurrence only now exists in the ledger merge here; re-judge those alarms before projecting.
+        mergeDirectBoot(ledger, s, now).values.filter { it.reduced.outcome == Outcome.APPLIED }
+            .mapNotNull { ledger.occurrence(s.ns, it.occurrenceId)?.alarm_id }.toSet()
+            .forEach { reconcileAndApply(ledger, s, it, now) }
+        project(ledger, s, now)
+        log.event("RECONCILE", "reason" to reason, "storage" to "CE", "decisions" to decisions, "exact" to env.exactAlarmAllowed())
+    }
+
+    private fun reconcileAndApply(ledger: LocalLedger, s: EngineSession, alarmId: String, now: Instant, trigger: String? = null): List<ReconcileDecision> {
+        val decisions = ledger.reconcileAlarm(s.ns, alarmId, s.userId, now, eligible(ledger, s, alarmId), snoozeClock(de.load(), now))
+        decisions.forEach { if (it.occurrence.id != trigger) apply(ledger, s, it, now) }
+        return decisions
+    }
+
+    /** Group alarms ring only when opted in; any alarm only while this device's receive switch is on. */
+    private fun eligible(ledger: LocalLedger, s: EngineSession, alarmId: String): Boolean {
+        if (ledger.deviceSetting(s.ns, alarmId)?.enabled == false) return false
+        val definition = ledger.loadRecord(s.ns, alarmId)?.definition
+        return definition?.scope != AlarmScope.GROUP || ledger.loadConsent(s.ns, alarmId, s.userId)?.confirmed?.optedIn == true
+    }
+
+    private fun apply(ledger: LocalLedger, s: EngineSession, d: ReconcileDecision, now: Instant) {
+        val o = d.occurrence
+        when (d.action) {
+            ReconcileAction.REGISTER -> arm(ledger, s, o, d.at!!, TriggerKind.PLANNED, now)
+            ReconcileAction.REGISTER_SNOOZE -> arm(ledger, s, o, d.at!!, TriggerKind.SNOOZE, now)
+            // Recovery only schedules: an overdue ring gets an immediate trigger, the alarm trigger starts the FGS.
+            ReconcileAction.LATE_RING -> arm(ledger, s, o, now, TriggerKind.LATE, now)
+            ReconcileAction.RESUME_RING -> {
+                val ring = ledger.loadMember(s.ns, o.id, s.userId)?.currentRing
+                if (ring == null || !ringing.isActive(o.id, ring.cycleId)) arm(ledger, s, o, now, TriggerKind.RESUME, now)
+            }
+            ReconcileAction.TIME_OUT, ReconcileAction.MARK_MISSED, ReconcileAction.FINALIZE, ReconcileAction.CANCEL -> release(ledger, s, o.id, now)
+            ReconcileAction.NONE -> if (ledger.reservation(s.ns, o.id) != null) release(ledger, s, o.id, now)
+        }
+    }
+
+    private fun arm(ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence, at: Instant, kind: TriggerKind, now: Instant) {
+        val api = os.arm(OsTrigger(o.id, o.alarmId, at, kind))
+        if (api == null) {
+            ledger.markApplied(s.ns, o.id, AppliedState.FAILED, at, now)
+            log.event("ARM_FAILED", "occurrenceId" to o.id, "kind" to kind.name)
+            return
+        }
+        ledger.markApplied(s.ns, o.id, AppliedState.REGISTERED, at, now)
+        ledger.recordReservation(s.ns, o.id, api, at, now)
+        log.event("ARMED", "occurrenceId" to o.id, "kind" to kind.name, "api" to api.name, "atMs" to at.toEpochMilliseconds())
+    }
+
+    /** OS reservation removed and any ring of a now closed occurrence stopped (e.g. dismissed through another path). */
+    private fun release(ledger: LocalLedger, s: EngineSession, occurrenceId: String, now: Instant) {
+        os.disarm(occurrenceId)
+        ringing.stop(occurrenceId, StopReason.CLOSED)
+        ledger.markApplied(s.ns, occurrenceId, AppliedState.REMOVED, null, now)
+        ledger.clearReservation(s.ns, occurrenceId)
+    }
+
+    // ------------------------------------------------------------------ alarm trigger
+
+    /** AlarmReceiver entry: the ledger is re-checked and the next occurrences replenished before anything rings. */
+    fun onTrigger(occurrenceId: String, kind: TriggerKind) {
+        val ledger = ledgerAccess() ?: return directBootReconcile("TRIGGER", triggered = occurrenceId)
+        val s = session(ledger)
+        val now = clock.now()
+        mergeDirectBoot(ledger, s, now)
+        val row = ledger.occurrence(s.ns, occurrenceId)
+        if (row == null) {
+            os.disarm(occurrenceId)
+            log.event("TRIGGER_STALE", "occurrenceId" to occurrenceId, "kind" to kind.name, "reason" to "UNKNOWN")
+            return
+        }
+        val decisions = reconcileAndApply(ledger, s, row.alarm_id, now, trigger = occurrenceId)
+        val d = decisions.firstOrNull { it.occurrence.id == occurrenceId }
+        log.event("TRIGGER", "occurrenceId" to occurrenceId, "kind" to kind.name, "decision" to d?.action?.name,
+            "lateMs" to (now - Instant.fromEpochMilliseconds(row.planned_at_ms)).inWholeMilliseconds, "storage" to "CE")
+        when (d?.action) {
+            ReconcileAction.LATE_RING -> startRing(ledger, s, d, now)
+            ReconcileAction.RESUME_RING -> resumeRing(ledger, s, d)
+            null -> os.disarm(occurrenceId)
+            else -> apply(ledger, s, d, now)
+        }
+        project(ledger, s, now)
+    }
+
+    private fun startRing(ledger: LocalLedger, s: EngineSession, d: ReconcileDecision, now: Instant) {
+        val o = d.occurrence
+        val cycle = newId()
+        val reduced = recordEvent(ledger, s, o, MemberEvent.RingStarted(cycle, now))
+        // The trigger is consumed: no OS reservation exists while the occurrence rings.
+        ledger.markApplied(s.ns, o.id, AppliedState.REMOVED, null, now)
+        ledger.clearReservation(s.ns, o.id)
+        if (reduced.outcome != Outcome.APPLIED) {
+            log.event("RING_REJECTED", "occurrenceId" to o.id, "outcome" to reduced.outcome.name, "reason" to reduced.reason)
+            return
+        }
+        startRinging(ringRequest(ledger, s, o, reduced.state, cycle, now, d.ringUntil!!, resumed = false))
+    }
+
+    private fun resumeRing(ledger: LocalLedger, s: EngineSession, d: ReconcileDecision) {
+        val o = d.occurrence
+        val member = ledger.loadMember(s.ns, o.id, s.userId) ?: return
+        val ring = member.currentRing ?: return
+        ledger.markApplied(s.ns, o.id, AppliedState.REMOVED, null, d.at!!)
+        ledger.clearReservation(s.ns, o.id)
+        if (ringing.isActive(o.id, ring.cycleId)) return
+        startRinging(ringRequest(ledger, s, o, member, ring.cycleId, ring.at, d.ringUntil!!, resumed = true))
+    }
+
+    private fun ringRequest(
+        ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence, member: MemberOccurrence,
+        cycle: String, startedAt: Instant, until: Instant, resumed: Boolean,
+    ): RingRequest {
+        val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)
+        val minutes = consent?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
+        return RingRequest(
+            o.id, o.alarmId, cycle, o.plannedAt, startedAt, until, mode(ledger, s, o.alarmId), minutes,
+            member.canSnooze(clock.now(), minutes), scopeOf(consent, ActionType.DISMISS) == ActionScope.CONSENTED_GROUP,
+            scopeOf(consent, ActionType.SNOOZE) == ActionScope.CONSENTED_GROUP, ledger.loadRecord(s.ns, o.alarmId)?.definition?.title, resumed,
+        )
+    }
+
+    private fun startRinging(request: RingRequest) {
+        val result = ringing.start(request)
+        log.event(if (request.resumed) "RING_RESUMED" else "RING_STARTED", "occurrenceId" to request.occurrenceId, "cycleId" to request.cycleId,
+            "mode" to request.mode.name, "result" to result.name, "plannedMs" to request.plannedAt.toEpochMilliseconds(),
+            "untilMs" to request.ringUntil.toEpochMilliseconds(), "lateMs" to (request.startedAt - request.plannedAt).inWholeMilliseconds)
+    }
+
+    /** Service timer at the ring deadline (10 min or occurrence expiry): unanswered, never a user dismissal (PRD 3.1). */
+    fun onRingDeadline(occurrenceId: String, cycleId: String) {
+        val now = clock.now()
+        val ledger = ledgerAccess()
+        if (ledger == null) {
+            directBootEvent(occurrenceId, MemberEvent.RingTimedOut(cycleId, now))
+            ringing.stop(occurrenceId, StopReason.TIMEOUT)
+            directBootReconcile("TIMEOUT", triggered = null)
+            return
+        }
+        val s = session(ledger)
+        ringing.stop(occurrenceId, StopReason.TIMEOUT)
+        val row = ledger.occurrence(s.ns, occurrenceId) ?: return
+        val reduced = recordEvent(ledger, s, ledger.planned(row), MemberEvent.RingTimedOut(cycleId, now))
+        reconcileAndApply(ledger, s, row.alarm_id, now)
+        project(ledger, s, now)
+        log.event("RING_TIMEOUT", "occurrenceId" to occurrenceId, "cycleId" to cycleId, "outcome" to reduced.outcome.name)
+    }
+
+    // ------------------------------------------------------------------ the user's own actions (PRD 6.4 오프라인 행동)
+
+    /** Dismiss/snooze on this device: recorded atomically (journal + outbox) before ringing stops. */
+    fun localAction(occurrenceId: String, type: ActionType): ActionResult {
+        val elapsed = env.elapsedRealtimeMs()
+        val ledger = ledgerAccess() ?: return directBootAction(occurrenceId, type, elapsed)
+        val s = session(ledger)
+        val now = clock.now()
+        mergeDirectBoot(ledger, s, now)
+        val row = ledger.occurrence(s.ns, occurrenceId) ?: run {
+            // Not in the ledger (e.g. a fail-open ring): nothing to record, but the user must be able to stop it.
+            ringing.stop(occurrenceId, StopReason.CLOSED)
+            return ActionResult.Rejected("UNKNOWN_OCCURRENCE")
+        }
+        val o = ledger.planned(row)
+        val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)
+        val minutes = consent?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
+        val action = MemberEvent.LocalAction(newId(), type, scopeOf(consent, type), now, if (type == ActionType.SNOOZE) minutes else null)
+        val dryRun = MemberReducer.reduce(initialMember(ledger, s, o), action)
+        if (dryRun.outcome != Outcome.APPLIED) return rejected(occurrenceId, type, dryRun)
+        val reduced = recordEvent(ledger, s, o, action) { withSnoozeClock(it, occurrenceId, action, elapsed) }
+        if (reduced.outcome != Outcome.APPLIED) return rejected(occurrenceId, type, reduced)
+        ringing.stop(occurrenceId, if (type == ActionType.DISMISS) StopReason.DISMISS else StopReason.SNOOZE)
+        reconcileAndApply(ledger, s, o.alarmId, now)
+        project(ledger, s, now)
+        val until = reduced.state.journal.last { it.actionId == action.actionId }.snoozeUntil
+        log.event("ACTION", "occurrenceId" to occurrenceId, "type" to type.name, "scope" to action.scope.name, "storage" to "CE",
+            "snoozeUntilMs" to until?.toEpochMilliseconds())
+        return ActionResult.Applied(type, until)
+    }
+
+    private fun rejected(occurrenceId: String, type: ActionType, reduced: MemberReducer.Reduced): ActionResult {
+        val reason = reduced.reason ?: reduced.outcome.name
+        log.event("ACTION_REJECTED", "occurrenceId" to occurrenceId, "type" to type.name, "reason" to reason)
+        return ActionResult.Rejected(reason)
+    }
+
+    /** GROUP only with the user's own current consent for that action; a pending revoke falls back to SELF. */
+    private fun scopeOf(consent: LocalConsent?, type: ActionType): ActionScope =
+        if (consent != null && consent.allows(type)) consent.confirmed.scope(type) else ActionScope.SELF_DEVICES
+
+    // ------------------------------------------------------------------ M3 seam: receiving server state/effects
+
+    /**
+     * GROUP_REMOTE STOP/SNOOZE for this user (PRD 6.4 수신자별 행동): judged by the shared EffectGuard against this
+     * device's *current local* consent (pending revoke wins). While CE is locked group control is deferred (6.3.7): null.
+     */
+    override fun applyRemoteEffect(eventId: String, effect: RemoteEffect): MemberReducer.Reduced? {
+        val ledger = ledgerAccess() ?: return null
+        val s = session(ledger)
+        val now = clock.now()
+        val row = ledger.occurrence(s.ns, effect.occurrenceId) ?: return null
+        val o = ledger.planned(row)
+        val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)?.receiver(effect.type) ?: ReceiverConsent(false, 0, false, null)
+        return applyMemberEvent(ledger, s, o, MemberEvent.EffectDelivered(eventId, effect, consent, now), now)
+    }
+
+    /** MEMBER_STATE_CHANGED / own-device commands / ACK results / revocations, through the shared reducer. */
+    override fun applyServerEvent(occurrenceId: String, event: MemberEvent): MemberReducer.Reduced? {
+        val ledger = ledgerAccess() ?: return null
+        val s = session(ledger)
+        val row = ledger.occurrence(s.ns, occurrenceId) ?: return null
+        return applyMemberEvent(ledger, s, ledger.planned(row), event, clock.now())
+    }
+
+    private fun applyMemberEvent(ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence, event: MemberEvent, now: Instant): MemberReducer.Reduced {
+        val reduced = ledger.reduceMember(s.ns, initialMember(ledger, s, o), event)
+        if (reduced.state.status(now) != MemberStatus.RINGING) ringing.stop(o.id, StopReason.CLOSED)
+        reconcileAndApply(ledger, s, o.alarmId, now)
+        project(ledger, s, now)
+        log.event("SERVER_EVENT", "occurrenceId" to o.id, "event" to event::class.simpleName, "outcome" to reduced.outcome.name, "reason" to reduced.reason)
+        return reduced
+    }
+
+    // ------------------------------------------------------------------ CE write-ahead + Direct Boot projection
+
+    private fun initialMember(ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence): MemberOccurrence =
+        ledger.loadMember(s.ns, o.id, s.userId)
+            ?: MemberOccurrence(o.id, s.userId, o.plannedAt, ledger.loadConsent(s.ns, o.alarmId, s.userId)?.confirmed?.membershipEpoch)
+
+    /** DE journal first (survives a crash and a reboot before unlock), then the idempotent merge applies it to CE. */
+    private fun recordEvent(
+        ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence, event: MemberEvent, extra: (DeSnapshot) -> DeSnapshot = { it },
+    ): MemberReducer.Reduced {
+        val entry = DeEvent.of(o.id, event)
+        val snapshot = extra(de.load())
+        de.save(snapshot.copy(journal = snapshot.journal.filterNot { it.key == entry.key } + entry))
+        return mergeDirectBoot(ledger, s, clock.now())[entry.key]?.reduced
+            ?: error("journal entry ${entry.key} was not merged")
+    }
+
+    /**
+     * USER_UNLOCKED/BOOT merge (PRD 6.3.7 본인 행동 DE journal 병합) and the second half of every CE write. Replays are
+     * idempotent: ring cycles and action IDs are deduplicated by the shared reducer, actions reuse their ID as outbox key.
+     * Entries stay in the DE file until [project] rewrites it, so a crash in between replays them safely.
+     */
+    private data class Merged(val occurrenceId: String, val reduced: MemberReducer.Reduced)
+
+    private fun mergeDirectBoot(ledger: LocalLedger, s: EngineSession, now: Instant): Map<String, Merged> {
+        val journal = de.load().journal
+        if (journal.isEmpty()) return emptyMap()
+        val results = linkedMapOf<String, Merged>()
+        journal.forEach { e ->
+            val row = ledger.occurrence(s.ns, e.occurrenceId)
+            if (row == null) {
+                // Not (yet) in the ledger: kept in DE and retried after the next ledger update (see project()).
+                log.event("DE_MERGE_PENDING", "occurrenceId" to e.occurrenceId, "kind" to e.kind.name, "key" to e.key)
+                return@forEach
+            }
+            val o = ledger.planned(row)
+            val initial = initialMember(ledger, s, o)
+            results[e.key] = Merged(e.occurrenceId, when (val event = e.toMemberEvent()) {
+                is MemberEvent.LocalAction -> ledger.recordLocalAction(s.ns, initial, event, actionOutbox(initial, o, event), now)
+                else -> ledger.reduceMember(s.ns, initial, event)
+            })
+        }
+        log.event("DE_MERGE", "events" to journal.size, "applied" to results.values.count { it.reduced.outcome == Outcome.APPLIED },
+            "pending" to (journal.size - results.size))
+        return results
+    }
+
+    /** POST /occurrences/{id}/actions body; sent by the M3 uploader, the action ID is the idempotency key. */
+    private fun actionOutbox(member: MemberOccurrence, o: PlannedOccurrence, action: MemberEvent.LocalAction): OutboxItem {
+        val request = OccurrenceActionRequest(action.actionId, action.type, action.scope, member.confirmed.revision, action.at,
+            action.snoozeMinutes?.let { action.at + it.minutes })
+        return OutboxItem(action.actionId, OutboxKind.ACTION, o.id, ProtocolJson.strict.encodeToString(OccurrenceActionRequest.serializer(), request))
+    }
+
+    /** Rewrites the DE copy from CE: open occurrences only, merged journal cleared, expired cancel marks dropped. */
+    private fun project(ledger: LocalLedger, s: EngineSession, now: Instant) {
+        val merged = mergeDirectBoot(ledger, s, now).keys
+        val snapshot = de.load()
+        val entries = ledger.openOccurrences(s.ns).mapNotNull { row ->
+            val o = ledger.planned(row)
+            val compact = CompactOccurrence.of(o, ledger.loadMember(s.ns, o.id, s.userId), now) ?: return@mapNotNull null
+            val minutes = ledger.loadConsent(s.ns, o.alarmId, s.userId)?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
+            DeEntry.of(compact, mode(ledger, s, o.alarmId), minutes)
+        }
+        // Only merged events leave the journal. An unmerged one (its occurrence is not in the ledger) waits for a later ledger
+        // update, bounded by occurrence expiry + the offline record window (30 days), then it is logged and dropped.
+        val (expired, keepJournal) = snapshot.journal.filterNot { it.key in merged }
+            .partition { now - Instant.fromEpochMilliseconds(it.atMs) > JOURNAL_RETENTION }
+        expired.forEach { log.event("DE_JOURNAL_EXPIRED", "key" to it.key, "occurrenceId" to it.occurrenceId, "kind" to it.kind.name, "atMs" to it.atMs) }
+        // A mark is obsolete once CE (committed) holds the occurrence open again, e.g. the receive switch turned back on.
+        val open = entries.map { it.occurrenceId }.toSet()
+        val cancelled = snapshot.cancelled.filter { it.untilMs > now.toEpochMilliseconds() && it.occurrenceId !in open }
+        // A countdown matters only while that exact snooze is still pending in this boot.
+        val snoozed = entries.filter { it.phase == CompactPhase.SNOOZED }.associate { it.occurrenceId to it.snoozeUntilMs }
+        val clocks = snapshot.snoozeClocks.filter { snoozed[it.occurrenceId] == it.untilMs && it.boot == env.bootCount() }
+        de.save(snapshot.copy(entries = entries, cancelled = cancelled, journal = keepJournal, snoozeClocks = clocks))
+    }
+
+    /**
+     * Explicit local cancels reach DE before the CE commit (PRD 6.3.7: 이미 DE에 반영된 취소는 유지): future unstarted
+     * occurrences, plus the ringing/snoozed ones for a local opt-out ([includeStarted]).
+     */
+    private fun markCancelled(ledger: LocalLedger, s: EngineSession, alarmId: String, now: Instant, includeStarted: Boolean) {
+        val marks = ledger.openOccurrences(s.ns).filter { it.alarm_id == alarmId }.map { ledger.planned(it) }
+            .filter {
+                val status = ledger.loadMember(s.ns, it.id, s.userId)?.status(now) ?: MemberStatus.SCHEDULED
+                (it.plannedAt > now && status == MemberStatus.SCHEDULED) || (includeStarted && (status == MemberStatus.RINGING || status == MemberStatus.SNOOZED))
+            }
+            .map { DeCancel(it.id, it.expiresAt.toEpochMilliseconds()) }
+        if (marks.isEmpty()) return
+        val snapshot = de.load()
+        de.save(snapshot.copy(cancelled = snapshot.cancelled.filterNot { c -> marks.any { it.occurrenceId == c.occurrenceId } } + marks))
+    }
+
+    private fun mode(ledger: LocalLedger, s: EngineSession, alarmId: String): RingingMode =
+        when (ledger.deviceSetting(s.ns, alarmId)?.mode) {
+            RingingModeSetting.VIBRATE_ONLY -> RingingMode.VIBRATE_ONLY
+            else -> RingingMode.SOUND
+        }
+
+    // ------------------------------------------------------------------ same-boot monotonic snooze (PRD 6.3.9)
+
+    /** Adds the countdown of an own snooze, measured on the monotonic clock of this boot ([elapsed] read with the action time). */
+    private fun withSnoozeClock(snapshot: DeSnapshot, occurrenceId: String, action: MemberEvent.LocalAction, elapsed: Long?): DeSnapshot {
+        val minutes = action.snoozeMinutes ?: return snapshot
+        val boot = env.bootCount() ?: return snapshot
+        elapsed ?: return snapshot
+        val record = DeSnoozeClock(occurrenceId, (action.at + minutes.minutes).toEpochMilliseconds(), boot, elapsed + minutes.minutes.inWholeMilliseconds)
+        return snapshot.copy(snoozeClocks = snapshot.snoozeClocks.filterNot { it.occurrenceId == occurrenceId } + record)
+    }
+
+    /** Countdowns of this boot expressed in the current wall time; other boots fall back to the UTC snoozeUntil. */
+    private fun snoozeClock(snapshot: DeSnapshot, now: Instant): Map<String, MonotonicSnooze> {
+        val boot = env.bootCount() ?: return emptyMap()
+        val elapsed = env.elapsedRealtimeMs() ?: return emptyMap()
+        // Wall and monotonic clocks drift by milliseconds between reads; only a real clock change (≥2 s) moves the trigger.
+        return snapshot.snoozeClocks.filter { it.boot == boot }.mapNotNull {
+            val until = Instant.fromEpochMilliseconds(it.untilMs)
+            val due = now + (it.elapsedDueMs - elapsed).milliseconds
+            if ((due - until).absoluteValue < MONOTONIC_TOLERANCE) null else it.occurrenceId to MonotonicSnooze(until, due)
+        }.toMap()
+    }
+
+    // ------------------------------------------------------------------ Direct Boot (CE locked)
+
+    private fun replay(entry: DeEntry, snapshot: DeSnapshot): MemberOccurrence =
+        MemberReducer.reduceAll(entry.compact().seed(DE_USER), snapshot.journalFor(entry.occurrenceId).map { it.toMemberEvent() }).first
+
+    /**
+     * LOCKED_BOOT_COMPLETED and every event before first unlock: the DE copy is judged by the shared reconciler without
+     * the rule. Recovery only schedules; [triggered] (an alarm trigger) may ring. Cancelled marks are never re-armed.
+     */
+    fun directBootReconcile(reason: String, triggered: String?) {
+        val now = clock.now()
+        val snapshot = de.load()
+        snapshot.entries.filter { snapshot.isCancelled(it.occurrenceId) }.forEach { os.disarm(it.occurrenceId) }
+        val live = snapshot.entries.filterNot { snapshot.isCancelled(it.occurrenceId) }
+        val members = live.associate { it.occurrenceId to replay(it, snapshot) }
+        val decisions = Reconciler.reconcilePinned(live.map { LedgerEntry(it.compact().occurrence, member = members.getValue(it.occurrenceId)) }, now,
+            snoozeClock(snapshot, now))
+        val events = mutableListOf<DeEvent>()
+        val rings = mutableListOf<RingRequest>()
+        decisions.forEach { d ->
+            val entry = live.first { it.occurrenceId == d.occurrence.id }
+            val member = members.getValue(entry.occurrenceId)
+            val trigger = d.occurrence.id == triggered
+            // snoozeAllowed is judged on the ringing state (after RingStarted), exactly as in the CE path.
+            fun request(ringing: MemberOccurrence, cycle: String, startedAt: Instant, resumed: Boolean) = RingRequest(entry.occurrenceId, entry.alarmId, cycle,
+                d.occurrence.plannedAt, startedAt, d.ringUntil!!, entry.mode, entry.snoozeMinutes, ringing.canSnooze(now, entry.snoozeMinutes), false, false, null, resumed)
+            when (d.action) {
+                ReconcileAction.REGISTER -> armDirect(d.occurrence, d.at!!, TriggerKind.PLANNED)
+                ReconcileAction.REGISTER_SNOOZE -> armDirect(d.occurrence, d.at!!, TriggerKind.SNOOZE)
+                ReconcileAction.LATE_RING -> if (trigger) {
+                    val started = MemberEvent.RingStarted(newId(), now)
+                    events += DeEvent.of(entry.occurrenceId, started)
+                    rings += request(MemberReducer.reduce(member, started).state, started.cycleId, now, resumed = false)
+                } else armDirect(d.occurrence, now, TriggerKind.LATE)
+                ReconcileAction.RESUME_RING -> {
+                    val ring = member.currentRing!!
+                    if (!ringing.isActive(entry.occurrenceId, ring.cycleId)) {
+                        if (trigger) rings += request(member, ring.cycleId, ring.at, resumed = true) else armDirect(d.occurrence, now, TriggerKind.RESUME)
+                    }
+                }
+                ReconcileAction.TIME_OUT -> {
+                    events += DeEvent.of(entry.occurrenceId, MemberEvent.RingTimedOut(member.currentRing!!.cycleId, now))
+                    os.disarm(entry.occurrenceId)
+                    ringing.stop(entry.occurrenceId, StopReason.TIMEOUT)
+                }
+                ReconcileAction.MARK_MISSED -> {
+                    events += DeEvent.of(entry.occurrenceId, MemberEvent.RecoveryMissed(now))
+                    os.disarm(entry.occurrenceId)
+                }
+                ReconcileAction.FINALIZE, ReconcileAction.CANCEL, ReconcileAction.NONE -> {
+                    os.disarm(entry.occurrenceId)
+                    ringing.stop(entry.occurrenceId, StopReason.CLOSED)
+                }
+            }
+        }
+        // Write-ahead: the journal reaches DE before anything rings.
+        if (events.isNotEmpty()) de.save(snapshot.copy(journal = snapshot.journal + events))
+        if (triggered != null && decisions.none { it.occurrence.id == triggered && it.action in RINGING_ACTIONS }) {
+            log.event("TRIGGER_STALE", "occurrenceId" to triggered, "storage" to "DE", "cancelled" to snapshot.isCancelled(triggered))
+            if (decisions.none { it.occurrence.id == triggered }) os.disarm(triggered)
+        }
+        rings.forEach(::startRinging)
+        log.event("RECONCILE", "reason" to reason, "storage" to "DE", "decisions" to decisions.size, "events" to events.size, "exact" to env.exactAlarmAllowed())
+    }
+
+    private fun armDirect(o: PlannedOccurrence, at: Instant, kind: TriggerKind) {
+        val api = os.arm(OsTrigger(o.id, o.alarmId, at, kind))
+        log.event(if (api == null) "ARM_FAILED" else "ARMED", "occurrenceId" to o.id, "kind" to kind.name, "api" to api?.name,
+            "atMs" to at.toEpochMilliseconds(), "storage" to "DE")
+    }
+
+    private fun directBootAction(occurrenceId: String, type: ActionType, elapsed: Long?): ActionResult {
+        val now = clock.now()
+        val snapshot = de.load()
+        val entry = snapshot.entry(occurrenceId)?.takeUnless { snapshot.isCancelled(occurrenceId) }
+            ?: return ActionResult.Rejected("UNKNOWN_OCCURRENCE")
+        // Group scope needs the CE consent copy: before unlock every own action is SELF (group control deferred).
+        val action = MemberEvent.LocalAction(newId(), type, ActionScope.SELF_DEVICES, now, if (type == ActionType.SNOOZE) entry.snoozeMinutes else null)
+        val reduced = MemberReducer.reduce(replay(entry, snapshot), action)
+        if (reduced.outcome != Outcome.APPLIED) return rejected(occurrenceId, type, reduced)
+        de.save(withSnoozeClock(snapshot, occurrenceId, action, elapsed).let { it.copy(journal = it.journal + DeEvent.of(occurrenceId, action)) })
+        ringing.stop(occurrenceId, if (type == ActionType.DISMISS) StopReason.DISMISS else StopReason.SNOOZE)
+        directBootReconcile("ACTION", triggered = null)
+        val until = reduced.state.journal.last().snoozeUntil
+        log.event("ACTION", "occurrenceId" to occurrenceId, "type" to type.name, "scope" to action.scope.name, "storage" to "DE",
+            "snoozeUntilMs" to until?.toEpochMilliseconds())
+        return ActionResult.Applied(type, until)
+    }
+
+    /** Appends one DE event only when the shared reducer would apply it to the DE replay. */
+    private fun directBootEvent(occurrenceId: String, event: MemberEvent) {
+        val snapshot = de.load()
+        val entry = snapshot.entry(occurrenceId) ?: return
+        if (MemberReducer.reduce(replay(entry, snapshot), event).outcome != Outcome.APPLIED) return
+        de.save(snapshot.copy(journal = snapshot.journal + DeEvent.of(occurrenceId, event)))
+    }
+
+    // ------------------------------------------------------------------ status (debug probe, diagnostics)
+
+    data class OccurrenceStatus(
+        val occurrenceId: String, val alarmId: String, val plannedAt: Instant, val desired: String, val desiredAt: Instant?,
+        val applied: String, val api: String?, val triggerAt: Instant?, val status: MemberStatus, val cycleId: String?, val totalSnoozes: Int,
+    )
+
+    data class Status(
+        val unlocked: Boolean, val ns: String?, val alarms: List<String>, val open: List<OccurrenceStatus>, val pendingOutbox: Long,
+        val deEntries: Int, val deJournal: Int, val deCancelled: Int, val exact: Boolean,
+    )
+
+    fun status(): Status {
+        val snapshot = de.load()
+        val ledger = ledgerAccess()
+            ?: return Status(false, null, emptyList(), emptyList(), 0, snapshot.entries.size, snapshot.journal.size, snapshot.cancelled.size, env.exactAlarmAllowed())
+        val s = session(ledger)
+        val now = clock.now()
+        val open = ledger.openOccurrences(s.ns).map { row ->
+            val member = ledger.loadMember(s.ns, row.occurrence_id, s.userId)
+            val reservation = ledger.reservation(s.ns, row.occurrence_id)
+            OccurrenceStatus(row.occurrence_id, row.alarm_id, Instant.fromEpochMilliseconds(row.planned_at_ms), row.desired_state,
+                row.desired_at_ms?.let(Instant::fromEpochMilliseconds), row.applied_state, reservation?.api,
+                reservation?.trigger_at_ms?.let(Instant::fromEpochMilliseconds),
+                member?.status(now) ?: if (now >= Instant.fromEpochMilliseconds(row.planned_at_ms) + 60.minutes) MemberStatus.EXPIRED else MemberStatus.SCHEDULED,
+                member?.currentRing?.cycleId, member?.totalSnoozeCount ?: 0)
+        }
+        return Status(true, s.ns, ledger.alarmIds(s.ns), open, ledger.outboxCount(s.ns, "PENDING"), snapshot.entries.size, snapshot.journal.size,
+            snapshot.cancelled.size, env.exactAlarmAllowed())
+    }
+
+    companion object {
+        /** Placeholder user for DE replays; merges into CE always use the session user. */
+        const val DE_USER = "direct-boot"
+        private val RINGING_ACTIONS = setOf(ReconcileAction.LATE_RING, ReconcileAction.RESUME_RING)
+        /** Unmerged DE journal retention: occurrence expiry + the offline own-action record window (M1: 30 days). */
+        val JOURNAL_RETENTION = RingingContract.OCCURRENCE_EXPIRY + MemberActionGate.OFFLINE_RECORD_WINDOW
+        /** Below this, wall vs monotonic differences are read jitter/NTP slew, not a clock change; the UTC trigger stays. */
+        val MONOTONIC_TOLERANCE = 2.seconds
+
+        private fun RingingMode.setting() = if (this == RingingMode.VIBRATE_ONLY) RingingModeSetting.VIBRATE_ONLY else RingingModeSetting.SOUND
+    }
+}

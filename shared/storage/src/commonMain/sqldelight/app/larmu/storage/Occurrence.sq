@@ -1,0 +1,76 @@
+-- Planned occurrences with desired vs applied OS reservation (PRD 6.3.6: ledger desired/applied, commit before OS).
+CREATE TABLE occurrence (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  schedule_version INTEGER NOT NULL,
+  planned_at_ms INTEGER NOT NULL,
+  local_date TEXT NOT NULL,
+  -- ARMED/SNOOZE_ARMED: should be registered at desired_at_ms. CANCELLED: tombstone, never re-armed.
+  -- FINALIZED: outcome recorded, nothing registered.
+  desired_state TEXT NOT NULL CHECK (desired_state IN ('ARMED', 'SNOOZE_ARMED', 'CANCELLED', 'FINALIZED')),
+  desired_at_ms INTEGER,
+  applied_state TEXT NOT NULL CHECK (applied_state IN ('NONE', 'REGISTERED', 'REMOVED', 'FAILED')),
+  applied_at_ms INTEGER,
+  cancel_reason TEXT,
+  outcome TEXT,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id)
+);
+CREATE INDEX occurrence_by_alarm ON occurrence(owner_ns, alarm_id, planned_at_ms);
+CREATE INDEX occurrence_by_desired ON occurrence(owner_ns, desired_state, desired_at_ms);
+
+insertOccurrenceIfAbsent:
+INSERT OR IGNORE INTO occurrence VALUES ?;
+
+selectOccurrence:
+SELECT * FROM occurrence WHERE owner_ns = ? AND occurrence_id = ?;
+
+selectOccurrencesForAlarm:
+SELECT * FROM occurrence WHERE owner_ns = ? AND alarm_id = ? ORDER BY planned_at_ms, occurrence_id;
+
+-- Reconcile input: every open row plus recent tombstones. Older terminal rows can never be plan candidates again
+-- (the planner only looks back to plannedAt+60min), so they stay as history without slowing every reconcile.
+selectOccurrencesForReconcile:
+SELECT * FROM occurrence
+WHERE owner_ns = :ns AND alarm_id = :alarmId AND (planned_at_ms >= :since OR desired_state NOT IN ('CANCELLED', 'FINALIZED'))
+ORDER BY planned_at_ms, occurrence_id;
+
+-- Open rows of every alarm (Direct Boot projection, ringing lookup).
+selectOpenOccurrences:
+SELECT * FROM occurrence WHERE owner_ns = ? AND desired_state IN ('ARMED', 'SNOOZE_ARMED') ORDER BY planned_at_ms, occurrence_id;
+
+-- Tombstones are sticky: a cancelled or finalized row is never moved back to an armed state.
+setDesired:
+UPDATE occurrence SET desired_state = :desired, desired_at_ms = :desiredAt, cancel_reason = :reason, updated_at_ms = :now
+WHERE owner_ns = :ns AND occurrence_id = :id AND desired_state NOT IN ('CANCELLED', 'FINALIZED');
+
+-- Release (not tombstone) a never-started row of an alarm this device no longer receives (opt-out / receive switch off),
+-- so a later opt-in arms the same deterministic occurrence ID again. Only a plain ARMED row with no member state at all
+-- (never rang, snoozed, answered or touched by a server/effect event) may go; anything else stays as a tombstone.
+releaseOccurrence:
+DELETE FROM occurrence
+WHERE owner_ns = :ns AND occurrence_id = :id AND desired_state = 'ARMED'
+  AND NOT EXISTS (SELECT 1 FROM member_state m WHERE m.owner_ns = :ns AND m.occurrence_id = :id);
+
+finalizeOccurrence:
+UPDATE occurrence SET desired_state = 'FINALIZED', desired_at_ms = NULL, outcome = :outcome, updated_at_ms = :now
+WHERE owner_ns = :ns AND occurrence_id = :id AND desired_state != 'CANCELLED';
+
+setApplied:
+UPDATE occurrence SET applied_state = :applied, applied_at_ms = :appliedAt, updated_at_ms = :now
+WHERE owner_ns = :ns AND occurrence_id = :id;
+
+-- Rows whose OS reservation differs from the desired one (self-healing re-registration, no OS listing needed).
+selectUnapplied:
+SELECT * FROM occurrence
+WHERE owner_ns = ? AND (
+  (desired_state IN ('ARMED', 'SNOOZE_ARMED') AND (applied_state != 'REGISTERED' OR applied_at_ms IS NOT desired_at_ms)) OR
+  (desired_state IN ('CANCELLED', 'FINALIZED') AND applied_state = 'REGISTERED')
+)
+ORDER BY planned_at_ms;
+
+-- Direct Boot minimum: what must be re-armed at LOCKED_BOOT_COMPLETED (time, id, explicit cancels).
+selectArmed:
+SELECT occurrence_id, alarm_id, desired_state, desired_at_ms FROM occurrence
+WHERE owner_ns = ? AND desired_state IN ('ARMED', 'SNOOZE_ARMED') ORDER BY desired_at_ms;

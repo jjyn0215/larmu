@@ -1,0 +1,19 @@
+-- v2 (M1 ledger) -> v3 (M2 Android engine): two device-local tables, existing rows untouched.
+-- LedgerMigrationTest proves migrate(2->3) keeps v2 rows and yields exactly the fresh v3 schema.
+CREATE TABLE device_alarm_setting (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  ringing_mode TEXT NOT NULL CHECK (ringing_mode IN ('SOUND', 'VIBRATE_ONLY')),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, alarm_id)
+);
+
+CREATE TABLE os_reservation (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  api TEXT NOT NULL CHECK (api IN ('ALARM_CLOCK', 'ALLOW_WHILE_IDLE')),
+  trigger_at_ms INTEGER NOT NULL,
+  registered_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id)
+);

@@ -1,0 +1,4 @@
+  mWakefulness=Awake
+Wake Locks: size=2
+  PARTIAL_WAKE_LOCK                 'dev.letsalarm.android.debug:spike' ACQ=-2s406ms (uid=10091 pid=9889)
+  PARTIAL_WAKE_LOCK                 'AudioMix' ACQ=-168ms (uid=1041 ws=WorkSource{10091})

@@ -1,0 +1,163 @@
+/* Let's alarm × Duolingo 패턴 시안 — 디자인 토큰
+   색은 자체 팔레트(Dawn Violet + Tangerine + Mint). Duolingo 브랜드 색 값은 쓰지 않는다. */
+
+@font-face {
+  font-family: "LA Round";
+  src: url("../assets/fonts/Nunito-Variable.ttf") format("truetype");
+  font-weight: 200 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: "LA Pretendard";
+  src: url("../assets/fonts/PretendardVariable.woff2") format("woff2");
+  font-weight: 45 920;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  /* 바탕·글자 */
+  --bg: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-2: #F5F3FA;
+  --surface-3: #E9E5F2;
+  --line: #E7E3F0;          /* 카드 테두리(장식) */
+  --line-strong: #8F87A6;   /* 입력·스위치 경계 3.4:1 */
+  --ink: #2A2540;           /* 14.6:1 */
+  --ink-2: #4F4866;         /* 8.6:1 */
+  --ink-3: #6B6482;         /* 5.6:1 */
+
+  /* 브랜드: Dawn Violet */
+  --brand: #6C47FF;
+  --brand-edge: #4E2CD1;    /* 입체 버튼 아래 두께 */
+  --on-brand: #FFFFFF;      /* 5.3:1 */
+  --brand-ink: #5530E0;     /* 7.3:1 */
+  --brand-tint: #EFEAFF;
+  --brand-tint-line: #C9BBFF;
+
+  /* 해돋이 Tangerine — 연속 기록·스누즈 */
+  --sun: #FF8B2E;
+  --sun-edge: #D8681A;
+  --on-sun: #3A1700;        /* 6.9:1 */
+  --sun-ink: #9A4300;
+  --sun-tint: #FFF1E3;
+  --sun-tint-line: #FFD3AB;
+
+  /* Mint — 해제·성공 */
+  --mint: #14C38E;
+  --mint-edge: #0E9A6F;
+  --on-mint: #053D2B;       /* 5.4:1 */
+  --mint-ink: #0B7352;
+  --mint-tint: #E3F9F0;
+  --mint-tint-line: #A9EBD3;
+
+  /* Rose — 위험 */
+  --rose: #DB2F4C;
+  --rose-edge: #A81E37;
+  --on-rose: #FFFFFF;       /* 4.6:1 */
+  --rose-ink: #B0203A;
+  --rose-tint: #FFE9EC;
+  --rose-tint-line: #FFC1CB;
+
+  /* Sky — 정보·시험 울림 */
+  --sky: #1F6FE0;
+  --sky-edge: #1652AD;
+  --on-sky: #FFFFFF;
+  --sky-ink: #1A5FB8;
+  --sky-tint: #E7F1FF;
+  --sky-tint-line: #B7D3FF;
+
+  /* 울림 화면(테마 무관) */
+  --ring-top: #1E1250;
+  --ring-mid: #3A2390;
+  --ring-glow: #FF9A45;
+  --ring-ink: #FFFFFF;
+  --ring-ink-2: #D9CFFF;
+  --ring-dismiss: #3EE0A8;
+  --ring-dismiss-edge: #1FA97B;
+  --ring-on-dismiss: #053D2B;
+
+  /* 타이포 */
+  --font: "LA Round", "LA Pretendard", "Pretendard", system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --fs-display: 1.75rem;    /* 28 — 탭 제목 */
+  --fs-hero-time: 4rem;     /* 64 — 다음 울림 */
+  --fs-ring-time: 5.25rem;  /* 84 — 울림 시각 */
+  --fs-row-time: 2rem;      /* 32 — 목록 시각 */
+  --fs-title: 1.375rem;     /* 22 */
+  --fs-title-s: 1.125rem;   /* 18 */
+  --fs-body: 1rem;
+  --fs-body-s: 0.9375rem;
+  --fs-label: 0.8125rem;    /* 13 — 섹션 머리말 */
+
+  /* 간격·모양 */
+  --gutter: 16px;
+  --r-s: 10px;
+  --r-m: 16px;
+  --r-l: 20px;
+  --r-xl: 28px;
+  --edge: 4px;              /* 입체 두께 */
+  --touch: 48px;
+  --focus: 0 0 0 3px var(--bg), 0 0 0 6px var(--brand);
+
+  /* 모션 — JS(motion.js)가 스프링을 linear()로 계산해 덮어쓴다. 아래는 linear() 미지원 fallback */
+  --ease-pop: cubic-bezier(.34, 1.56, .64, 1);
+  --dur-pop: 420ms;
+  --ease-sheet: cubic-bezier(.22, 1.2, .36, 1);
+  --dur-sheet: 380ms;
+  --ease-screen: cubic-bezier(.2, .9, .3, 1);
+  --dur-screen: 320ms;
+  --ease-progress: cubic-bezier(.3, 1.4, .5, 1);
+  --dur-progress: 600ms;
+  --ease-press: cubic-bezier(.3, 1.6, .5, 1);
+  --dur-press: 220ms;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #14111D;
+  --surface: #1D1929;
+  --surface-2: #262136;
+  --surface-3: #312A45;
+  --line: #342D48;
+  --line-strong: #6E6688;   /* 3.2:1 */
+  --ink: #F3F0FA;
+  --ink-2: #C9C2DB;
+  --ink-3: #A79FBD;
+
+  --brand: #9B82FF;
+  --brand-edge: #5B3FD6;
+  --on-brand: #170A40;
+  --brand-ink: #B9A6FF;
+  --brand-tint: #2A2248;
+  --brand-tint-line: #5A47A8;
+
+  --sun: #FF9A45;
+  --sun-edge: #B95A12;
+  --on-sun: #3A1700;
+  --sun-ink: #FFB877;
+  --sun-tint: #3A2614;
+  --sun-tint-line: #7A4A1E;
+
+  --mint: #2BD49E;
+  --mint-edge: #12855F;
+  --on-mint: #04301F;
+  --mint-ink: #6BE6BC;
+  --mint-tint: #133126;
+  --mint-tint-line: #24664D;
+
+  --rose: #FF6B80;
+  --rose-edge: #B53247;
+  --on-rose: #3D0711;
+  --rose-ink: #FF9AA8;
+  --rose-tint: #3A1820;
+  --rose-tint-line: #7A3140;
+
+  --sky: #5C9DFF;
+  --sky-edge: #2E62B8;
+  --on-sky: #071C3D;
+  --sky-ink: #8DB9FF;
+  --sky-tint: #16253F;
+  --sky-tint-line: #2F4D7E;
+
+  --focus: 0 0 0 3px var(--bg), 0 0 0 6px var(--brand);
+}

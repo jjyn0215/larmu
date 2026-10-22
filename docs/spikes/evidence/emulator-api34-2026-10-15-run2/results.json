@@ -1,0 +1,117 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "adb over LAN relay + install",
+        "ok": true
+      },
+      {
+        "check": "sdk matches",
+        "ok": true
+      },
+      {
+        "check": "FBE ro.crypto.type=file",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "firstBootSeconds": 0.1,
+      "props": {
+        "ro.build.version.sdk": "34",
+        "ro.build.version.release": "14",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "ro.crypto.state": "encrypted",
+        "ro.product.cpu.abi": "x86_64"
+      },
+      "status": {
+        "sdk": 34,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "useExact": true,
+        "scheduleExact": false
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "lock-screen-off-fsi",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "PIN keyguard showing before",
+        "ok": true
+      },
+      {
+        "check": "screen asleep before",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "FSI launched alarm activity",
+        "ok": true
+      },
+      {
+        "check": "alarm activity focused over keyguard (showWhenLocked)",
+        "ok": true
+      },
+      {
+        "check": "notification posted during ring",
+        "ok": false
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 5,
+      "secondsToFocusOverKeyguard": 11.9,
+      "keyguardShowingDuringRing": true,
+      "uiInteractive": true,
+      "actualType": 1024
+    },
+    "note": ""
+  },
+  {
+    "case": "<lambda>",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "no exception",
+        "ok": false
+      }
+    ],
+    "metrics": {},
+    "note": "eep = self.wait_locked_asleep(name + '-before')\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/home/devuser/projects/alarm/docs/spikes/scripts/emulator_probe.py\", line 103, in wait_locked_asleep\n    asleep = self.wakefulness()\n             ^^^^^^^^^^^^^^^^^^\n  File \"/home/devuser/projects/alarm/docs/spikes/scripts/emulator_probe.py\", line 97, in wakefulness\n    return re.search(r'mWakefulness=(\\w+)', self.sh('dumpsys power')).group(1)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAttributeError: 'NoneType' object has no attribute 'group'\n"
+  },
+  {
+    "case": "unlock-after-direct-boot-screen-off",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "user RUNNING_UNLOCKED",
+        "ok": false
+      },
+      {
+        "check": "BOOT_COMPLETED after unlock",
+        "ok": false
+      },
+      {
+        "check": "no duplicate ring after unlock",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "attempts": 3,
+      "eventsAfterUnlock": []
+    },
+    "note": ""
+  }
+]

@@ -1,0 +1,6 @@
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = "larmu"
+include(":shared", ":shared:conformance", ":server")
+if (providers.gradleProperty("enableAndroid").getOrElse("true").toBoolean()) include(":androidApp")
+if (providers.gradleProperty("enableAndroid").getOrElse("true").toBoolean() || providers.gradleProperty("enableIos").getOrElse("false").toBoolean()) include(":shared:storage")

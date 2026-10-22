@@ -1,0 +1,288 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "34",
+        "ro.build.version.release": "14",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:14/UE1A.230829.050/12077443:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "persist.sys.timezone": "Etc/UTC"
+      },
+      "tzdata": "007.001|2023a|001",
+      "caps": {
+        "sdk": 34,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": []
+    },
+    "note": ""
+  },
+  {
+    "case": "instrumented",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "dev.letsalarm.shared.test all passed",
+        "ok": true
+      },
+      {
+        "check": "dev.letsalarm.android.debug.test all passed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "tests": {
+        "dev.letsalarm.shared.test": 20,
+        "dev.letsalarm.android.debug.test": 2
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "vibrate-background-daily",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "two occurrences armed as ALARM_CLOCK",
+        "ok": true
+      },
+      {
+        "check": "trigger decision LATE_RING (due)",
+        "ok": true
+      },
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x400",
+        "ok": true
+      },
+      {
+        "check": "replenished next two after trigger",
+        "ok": true
+      },
+      {
+        "check": "dismiss applied",
+        "ok": true
+      },
+      {
+        "check": "ring stopped DISMISS",
+        "ok": true
+      },
+      {
+        "check": "cleanup released vibration+wake lock",
+        "ok": true
+      },
+      {
+        "check": "outbox holds the dismiss",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 36,
+      "ringLateMs": 36,
+      "fgsType": 1024,
+      "hasVibrator": null,
+      "armedBefore": 2,
+      "armedAfter": 2
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-foreground-ui-dismiss",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x402",
+        "ok": true
+      },
+      {
+        "check": "in-app switch to ringing UI",
+        "ok": true
+      },
+      {
+        "check": "audio focus requested and result recorded",
+        "ok": true
+      },
+      {
+        "check": "player started",
+        "ok": true
+      },
+      {
+        "check": "UI dismiss button tapped",
+        "ok": true
+      },
+      {
+        "check": "dismiss recorded",
+        "ok": true
+      },
+      {
+        "check": "cleanup released audio+focus+wake lock",
+        "ok": true
+      },
+      {
+        "check": "ringing UI finished",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 4,
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 1
+      },
+      "audioSource": "system",
+      "tapped": "Dismiss · my devices only"
+    },
+    "note": ""
+  },
+  {
+    "case": "screen-off-fsi-pin",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "screen asleep before",
+        "ok": true
+      },
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FSI launched ringing UI",
+        "ok": true
+      },
+      {
+        "check": "screen turned on",
+        "ok": true
+      },
+      {
+        "check": "ringing UI focused (showWhenLocked if locked)",
+        "ok": true
+      },
+      {
+        "check": "dismiss from the ringing UI",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "keyguard still locked after dismiss (no unlock bypass)",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 5,
+      "keyguardBefore": true,
+      "uiLocked": true
+    },
+    "note": ""
+  },
+  {
+    "case": "direct-boot-ring-dismiss-before-unlock",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "rebooted",
+        "ok": true
+      },
+      {
+        "check": "user RUNNING_LOCKED after boot",
+        "ok": true
+      },
+      {
+        "check": "LOCKED_BOOT reconcile from DE only",
+        "ok": true
+      },
+      {
+        "check": "re-armed from DE at the same UTC",
+        "ok": true
+      },
+      {
+        "check": "fired before first unlock (DE trigger)",
+        "ok": true
+      },
+      {
+        "check": "ring has no title before unlock (generic name)",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x400",
+        "ok": true
+      },
+      {
+        "check": "ringing UI over keyguard",
+        "ok": true
+      },
+      {
+        "check": "dismiss recorded in DE journal while locked",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "unlocked with PIN",
+        "ok": true
+      },
+      {
+        "check": "DE journal merged into CE after unlock",
+        "ok": true
+      },
+      {
+        "check": "action queued in outbox once",
+        "ok": true
+      },
+      {
+        "check": "no duplicate ring after unlock",
+        "ok": true
+      },
+      {
+        "check": "ledger state matches the action",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "rebootSeconds": 33.6,
+      "lateMs": 26,
+      "keyguardBefore": true,
+      "tapped": "Dismiss · my devices only @ 360,695 (bounds from an earlier dump of the same screen)",
+      "deJournalBeforeUnlock": 2,
+      "mergeApplied": 2
+    },
+    "note": ""
+  }
+]

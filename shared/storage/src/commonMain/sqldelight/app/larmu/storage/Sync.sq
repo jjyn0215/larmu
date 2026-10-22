@@ -1,0 +1,112 @@
+-- Offline outbox (PRD 6.4 큐·삭제): same idempotency key on every retry, terminal codes end the row.
+CREATE TABLE outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_ns TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('ACTION', 'CONSENT_REVOKE', 'ALARM_WRITE', 'IMPORT', 'ACK', 'SESSION_REVOKE')),
+  aggregate_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'DONE', 'DEAD')),
+  attempt INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at_ms INTEGER NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  last_error TEXT
+);
+CREATE INDEX outbox_due ON outbox(owner_ns, status, next_attempt_at_ms);
+
+-- Own participation/consent copy plus local revocations not yet acknowledged.
+CREATE TABLE consent_state (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  opted_in INTEGER NOT NULL CHECK (opted_in IN (0, 1)),
+  revision INTEGER NOT NULL,
+  membership_epoch INTEGER,
+  snooze_minutes INTEGER NOT NULL,
+  dismiss_scope TEXT NOT NULL,
+  snooze_scope TEXT NOT NULL,
+  allow_remote_dismiss INTEGER NOT NULL CHECK (allow_remote_dismiss IN (0, 1)),
+  allow_remote_snooze INTEGER NOT NULL CHECK (allow_remote_snooze IN (0, 1)),
+  dismiss_consent_epoch INTEGER NOT NULL,
+  snooze_consent_epoch INTEGER NOT NULL,
+  pending_revoke_dismiss INTEGER NOT NULL CHECK (pending_revoke_dismiss IN (0, 1)),
+  pending_revoke_snooze INTEGER NOT NULL CHECK (pending_revoke_snooze IN (0, 1)),
+  PRIMARY KEY (owner_ns, alarm_id, user_id)
+);
+
+-- Account eventSeq cursor (PRD 6.4 복구) and session identity (PRD 7.1 로컬 전용 원장, 6.4 세션).
+CREATE TABLE sync_cursor (
+  owner_ns TEXT NOT NULL PRIMARY KEY,
+  event_seq INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE session (
+  owner_ns TEXT NOT NULL PRIMARY KEY,
+  local_owner_id TEXT,
+  account_id TEXT,
+  installation_id TEXT NOT NULL,
+  session_epoch INTEGER NOT NULL,
+  import_id TEXT
+);
+
+insertOutbox:
+INSERT OR IGNORE INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error)
+VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, ?, NULL);
+
+selectOutboxByKey:
+SELECT * FROM outbox WHERE idempotency_key = ?;
+
+selectDueOutbox:
+SELECT * FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND next_attempt_at_ms <= ? ORDER BY next_attempt_at_ms, id LIMIT ?;
+
+markOutboxDone:
+UPDATE outbox SET status = 'DONE', last_error = NULL WHERE id = ?;
+
+markOutboxRetry:
+UPDATE outbox SET attempt = attempt + 1, next_attempt_at_ms = ?, last_error = ? WHERE id = ? AND status = 'PENDING';
+
+markOutboxDead:
+UPDATE outbox SET status = 'DEAD', last_error = ? WHERE id = ?;
+
+countOutbox:
+SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = ?;
+
+upsertConsent:
+INSERT OR REPLACE INTO consent_state VALUES ?;
+
+selectConsent:
+SELECT * FROM consent_state WHERE owner_ns = ? AND alarm_id = ? AND user_id = ?;
+
+selectCursor:
+SELECT event_seq FROM sync_cursor WHERE owner_ns = ?;
+
+setCursor:
+INSERT OR REPLACE INTO sync_cursor VALUES ?;
+
+resetCursor:
+DELETE FROM sync_cursor WHERE owner_ns = ?;
+
+upsertSession:
+INSERT OR REPLACE INTO session VALUES ?;
+
+selectSession:
+SELECT * FROM session WHERE owner_ns = ?;
+
+selectSessions:
+SELECT * FROM session ORDER BY owner_ns;
+
+-- Logout/account switch: drop one namespace entirely, never another account's rows.
+purgeOutbox: DELETE FROM outbox WHERE owner_ns = ?;
+purgeConsent: DELETE FROM consent_state WHERE owner_ns = ?;
+purgeCursor: DELETE FROM sync_cursor WHERE owner_ns = ?;
+purgeSession: DELETE FROM session WHERE owner_ns = ?;
+purgeDefinitions: DELETE FROM alarm_definition WHERE owner_ns = ?;
+purgeVersions: DELETE FROM schedule_version WHERE owner_ns = ?;
+purgeRevisionMarks: DELETE FROM revision_mark WHERE owner_ns = ?;
+purgeOccurrences: DELETE FROM occurrence WHERE owner_ns = ?;
+purgeMembers: DELETE FROM member_state WHERE owner_ns = ?;
+purgeJournal: DELETE FROM action_journal WHERE owner_ns = ?;
+purgeEffects: DELETE FROM effect_application WHERE owner_ns = ?;
+purgeMarks: DELETE FROM execution_mark WHERE owner_ns = ?;
+purgeSeen: DELETE FROM seen_event WHERE owner_ns = ?;

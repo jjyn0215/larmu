@@ -1,0 +1,21 @@
+  mWakefulness=Dozing
+  10-15 16:44:42.366 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:44:45.380 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:44:50.709 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:44:53.716 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:44:58.885 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:45:01.893 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:45:29.828 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:45:32.863 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:45:33.007 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:45:36.035 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:45:44.161 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:45:52.176 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:46:20.840 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:46:22.348 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:46:30.544 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:46:32.048 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:46:40.362 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:46:41.868 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:47:08.972 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:47:11.483 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike

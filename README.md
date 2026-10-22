@@ -1,0 +1,296 @@
+# Larmu
+
+앱 이름 Larmu(영문 표기만, 2026-10-21 확정 · 이전 작업명 Let’s alarm). 패키지 `app.larmu`(2026-10-22 rename, 아래 "Larmu rename" 절).
+
+기준 [PRD-SRS 개정5](docs/PRD-SRS.md). Android+관리 웹 MVP, 공통 도메인 shared,
+Compose Multiplatform, SQLDelight, 단일 Ktor JVM+Exposed/Flyway/PostgreSQL.
+로컬 커밋은 작업 단위로 하고 원격 추가·push는 하지 않는다(2026-10-22 사용자 지시). 기존 프로젝트(teamproject1) 코드는 복사하지 않았다.
+oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM이며 우리 앱(`~/letsalarm`, Compose 프로젝트 `letsalarm`)만
+배포/변경한다. 기존 컨테이너·포트·방화벽·호스트 패키지 변경과 전역 prune은 하지 않고, sudo·파괴적 작업은 사용자 승인 후에만 한다.
+
+## 구조
+
+- shared: UI/OS 비의존 domain(고정 IANA 계획 seam, 울림/복구 계약 `RingingContract`/`RecoveryPolicy`), commonTest
+- shared/fixtures: 모든 플랫폼 공통 JSON 입력 원본(DST gap/overlap·30/45분 오프셋·대사 결정·escaping)
+- shared/storage: SQLDelight 로컬 원장(클라이언트 전용, 서버 미의존)
+- androidApp: M2 알람 엔진(`engine/`: 예약·울림 FGS·AlarmActivity·Direct Boot·복구·WorkManager, 아래 M2 절), 최소 Compose UI,
+  API 레벨별 FGS/권한 정책(`RingingPolicy`, `RingingCapabilities`), debug 전용 엔진 프로브(`src/debug/.../probe`)·M0 스파이크와
+  권한 회수 실험용 flavor 오버레이(`src/scheduleExact`)
+- server: M3 단일 Ktor JVM — `/api/v1` 제품 API·인가/동의·원자 스누즈 카운트·SSE, outbox 전달 워커(NOTIFY+SKIP LOCKED/lease→FCM),
+  housekeeping(보존·권리 작업·철회 원장), Exposed/Flyway(V2), Firebase Admin(인증/FCM, 키 있을 때만), Testcontainers 통합 테스트
+- web: React/TypeScript/Vite 관리 페이지(울림/행동 제어 없음, API base `/api/v1`)
+- deploy: 로컬 Compose, oracle-test3 런타임 Compose, Caddy, Dockerfile, 백업/런북
+- docs/spikes: redroid 스파이크 체크리스트·증거·프로브 스크립트
+
+## 빌드/실행
+
+JDK17, Android SDK35/build-tools35, Node22+ 및 pnpm10.11.0, Docker가 필요하다.
+pnpm은 `~/.local/bin/pnpm`(필요 시 `export PATH="$HOME/.local/bin:$PATH"`). `ANDROID_HOME` 또는 local.properties의 sdk.dir.
+메모리 때문에 빌드/테스트는 한 번에 하나씩 순차 실행한다.
+
+```bash
+./gradlew :shared:jvmTest :shared:testDebugUnitTest :shared:storage:jvmTest :server:test
+./gradlew :androidApp:testDebugUnitTest :androidApp:assembleDebug
+# 단말 계측(에뮬레이터/redroid): :shared:assembleDebugAndroidTest(commonTest+fixture), :androidApp:assembleDebugAndroidTest
+pnpm -C web install --frozen-lockfile && pnpm -C web build
+docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
+docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .
+# 서버만: -PenableAndroid=false -PenableIos=false, iOS는 Mac에서 -PenableIos=true
+# 권한 회수 스파이크 APK: -PspikeSchedulePermission=true :androidApp:assembleDebug
+```
+
+서버 로컬 실행은 JDBC_URL/DB_USER/DB_PASSWORD(+선택 APP_MASTER_KEY, AUTH_VERIFIER, PUSH_SENDER)를 외부 환경으로 준 뒤
+`./gradlew -PenableAndroid=false :server:run`. `/api/health`는 프로세스 health, `/api/health/ready`는 DB+LISTEN. 제품 API는 `/api/v1/...`,
+Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.md](deploy/README.md), 검증 기록은 [docs/m0-verification.md](docs/m0-verification.md).
+
+## 결정/한계
+
+- 패키지 `app.larmu`(debug `app.larmu.debug`, M0~M3는 `dev.letsalarm.android`), minSdk29, compile/targetSdk35는 M0 빌드 기준(제출 시 재확정).
+  USE_EXACT_ALARM(API33+)·SCHEDULE_EXACT_ALARM(maxSdk32).
+- FGS 타입(PRD 5.2/6.3.4): API34+ 진동 전용 systemExempted, 실제 오디오는 systemExempted|mediaPlayback.
+  API29~33은 systemExempted를 전달하지 않는다(진동 NONE, 소리 mediaPlayback). **정확 알람 권한이 없으면 모든 모드에서 FGS를
+  시작하지 않고 "제한" 알림으로 기록한다**(redroid: inexact 알람에서 mediaPlayback도 백그라운드 시작 거부, systemExempted는 SecurityException).
+  무음 오디오 루프로 우회하지 않는다. 근거·증거는 [스파이크 문서](docs/spikes/m0-android-alarm-spike.md).
+- API35 백그라운드 알람 직후 오디오 포커스 요청이 일시 실패하므로 진동을 먼저 시작하고 포커스를 짧게 재시도한다(M2 확정).
+- 지연 복구: 최초 시각+10분 이내 미처리 회차는 1회 지연 울림, 이후 MISSED, +60분부터 EXPIRED(회차 종료·재울림 없음, shared `RecoveryPolicy`).
+  복구 Receiver는 예약만 하고 실제 FGS는 알람 트리거에서 시작한다. AlarmManager 최소 5초 futurity로 지연 울림은 약 5초 뒤 발생한다.
+- **M0는 2026-10-15 사용자 결정으로 완료 처리**했다(redroid 스파이크·로컬/배포 검증). 실기기/에뮬레이터 항목
+  (Direct Boot·잠금화면·API29~35·실제 소리/진동·OEM)은 M2 완료 조건으로 옮겼다(PRD 10절, 문서와 다른 결정).
+  redroid는 상태/프로토콜 회귀용이며 호스트 커널 시계를 공유해 수동 시각 변경(TIME_SET) 시험을 하지 않았다.
+  공식 에뮬레이터 컨테이너 사전 증거는 [m0-emulator-container.md](docs/spikes/m0-emulator-container.md).
+- 계획/ID·reducer·프로토콜·로컬 원장은 M1(아래 절). 실제 예약/울림/DE/스누즈 엔진은 M2, outbox claim/NOTIFY/delivery는 M3.
+- 서버는 shared JVM domain만 사용, SQLDelight/Compose/Android/Firebase 클래스 부재를 테스트로 고정한다.
+- 배포 이미지/base는 amd64/arm64 manifest digest 고정. 운영은 Tailscale 내부 HTTP, Caddy만 Tailscale IP:80 publish.
+  같은 VM 일일 논리 백업만 있으며 OCI Object Storage PITR/SOPS+age bootstrap/외부 철회 원장은 후속 gate.
+- 기본 UI 문자열은 en(`values/`), 한국어는 `values-ko/`(PRD ko/en fallback).
+
+## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
+
+사용자 결정 D1(전체 rename): Android뿐 아니라 shared(모든 하위 모듈)·server의 Kotlin 패키지까지 `dev.letsalarm.*` → `app.larmu.*`.
+**바꾸면 데이터·호환이 깨지는 값은 유지**했고, 애매한 것은 유지 쪽으로 판단했다. 계획서 권장(Android만)과 다른 결정이다.
+
+바꾼 것:
+
+- Kotlin 패키지·디렉터리: `dev.letsalarm.android.*` → `app.larmu.*`(`.android` 단계를 없애 Android namespace `app.larmu`와 일치, `R`이 같은 패키지),
+  `dev.letsalarm.{shared,storage,server}.*` → `app.larmu.{shared,storage,server}.*`. Android library namespace `app.larmu.shared`·`app.larmu.storage`·
+  `app.larmu.shared.conformance`, SQLDelight `packageName` `app.larmu.storage`, 생성 fixture 소스 경로, Gradle `rootProject.name` `larmu`, 웹 패키지 `larmu-web`.
+- applicationId `app.larmu`(debug `app.larmu.debug`, M0 스파이크 flavor `app.larmu.schedule(.debug)`). Application 클래스 `LarmuApp`, 테마 `Theme.Larmu.Ringing`,
+  울림 `taskAffinity` `app.larmu.ringing`(스파이크·androidx-startup authority는 `${applicationId}` 기반이라 자동).
+- 앱 내부 식별자: intent action `app.larmu.action.ALARM_TRIGGER`/`ALARM_ACTION`, PendingIntent data URI `larmu://…`, WorkManager unique work `larmu.reconcile`,
+  스레드 `larmu-engine`, wake lock 태그 `larmu:ringing`, 로그 태그 `LarmuEngine`/`LarmuProbe`(probe 스크립트 필터 포함).
+  applicationId가 바뀌면 새 앱(새 샌드박스·AlarmManager 등록·알림 채널)이라 기존 예약과 섞이지 않는다.
+- 사용자 표시명: `app_name` "Larmu", debug 스파이크 "Larmu Spike", 웹 title·h1 "Larmu", 계정 내보내기 파일명 `larmu-export.json`,
+  auth 예시의 `oAuthBrandDisplayName` "Larmu (dev)"(예시만 바꿨다. 실제 Firebase OAuth 브랜드는 다시 배포하지 않아 아직 "Let's alarm (dev)").
+- 서버: 메인 클래스 `app.larmu.server.ApplicationKt`(installDist 시작 스크립트 → Docker `ENTRYPOINT /app/bin/server`), 로거 이름, 프로세스 내부 FirebaseApp 이름 `larmu`,
+  테스트 system property `larmu.fixtures`/`larmu.runtimeClasspath`/`larmu.installDistLib`.
+- 경계 검사 문자열: APK dex `Lapp/larmu/shared/domain/OccurrenceId;` 존재·`Lapp/larmu/shared/conformance/` 부재, `BoundaryTest`의 `app.larmu.storage.*`.
+- 스파이크 스크립트(`docs/spikes/scripts/*.py`)의 패키지·컴포넌트·로그 태그.
+- 구현 메모: 패키지 첫 단계 `app`이 서버의 `app: App` 변수 등과 겹쳐 완전 한정 이름(`app.larmu.…X`)이 변수 접근으로 해석된다.
+  코드 안 완전 한정 이름은 import로 바꿨고, 이름이 겹치는 `shared.domain.AlarmRecord`는 `SharedAlarmRecord` 별칭으로 가져온다. 앞으로도 `app.larmu.` 완전 한정 표기는 쓰지 않는다.
+
+유지한 것(바꾸지 않음)과 근거:
+
+| 값 | 근거 |
+|---|---|
+| UUIDv5 namespace 입력 `urn:letsalarm:occurrence:v1`·`urn:letsalarm:effect:v1`과 그 상수(`Ids.kt`·`ActionGate.kt`), planAlgorithmVersion | 바꾸면 모든 회차·effect ID가 바뀌어 서버 DB·로컬 원장·멱등 키와 어긋난다 |
+| `shared/fixtures/*.json` 기대값, `tools/reference.py` | 변경 0(재생성 결과도 동일). conformance 13 suite 수치가 rename 전과 같다 |
+| 서버 DB 스키마·테이블명·Flyway V1/V2 | 구 이름이 들어 있지 않고 파일도 바이트 단위로 같다(체크섬 불변). 로컬 SQLDelight `.sq`·`.sqm`도 같다 |
+| 토큰·키 형식, 프로토콜 메시지 `type`·버전 문자열 | 구 이름이 들어 있지 않아 바뀐 것이 없다(서버·구버전 앱 호환) |
+| Firebase 프로젝트 ID `letsalarm-dev`(authDomain `letsalarm-dev.firebaseapp.com`), 테스트용 가짜 ID `letsalarm-test`, 프로젝트·Web 앱 표시 이름 | 프로젝트 ID는 바꿀 수 없다. 표시 이름 변경은 요청 범위 밖 |
+| Firebase 구 Android 앱 `dev.letsalarm.android`·`.debug` | D4: 실제 로그인(I1) 검증 후 삭제(사용자 확인) |
+| oracle-test3 Compose 프로젝트 `letsalarm`, `~/letsalarm`, VM 이미지 태그 `letsalarm-server:<ID>`, 볼륨 `letsalarm_*` | 운영 중인 배포·볼륨·런북과 같아야 한다 |
+| 로컬 Compose 프로젝트 `lets-alarm`, 이미지 `lets-alarm-server:local`·`lets-alarm-postgres:local`, PITR 리허설 `letsalarm-pitr` | 로컬 볼륨 이름·AGENTS.md 검증 명령·리허설 스크립트와 묶여 있다(애매 → 유지) |
+| 컨테이너 경로 `/var/lib/letsalarm/revocations`, pgBackRest repo 경로 `/letsalarm`, 백업 오류 문구 | 운영 볼륨 마운트·복원 런북(`reapply-revocations`)·백업 연속성. 이미지와 Compose를 동시에 바꿔야 해 이득이 없다 |
+| 저장소 밖 `~/.config/letsalarm/`(Firebase 키·설정) | 기존 비밀 보관 위치(로컬·런북) |
+| 에뮬레이터 호스트 `~/letsalarm-emu`, 이미지 `letsalarm-emu:api35-google_apis-r09`, 컨테이너 `letsalarm-emu-api*` | 시험 VM(10.0.11.3)에 이미 만들어진 자원 |
+| 로컬 DB `ledger.db`, DE `engine-direct-boot.json`, 알림 채널 `alarm_ringing_v1`·`alarm_limited_v1` | 구 이름이 없어 그대로. applicationId 변경으로 새 샌드박스가 되므로 구 패키지 개발 설치의 데이터는 옮기지 않는다(버려도 됨, 구 앱은 기기에서 따로 지울 수 있다) |
+| `design/` 시안(문구·localStorage 키 `letsalarm-final-v3` 등) | 구현 기준 보관본이며 제품 코드가 아니다. 키를 바꾸면 저장된 시연 상태만 초기화된다 |
+| 문서 이력: `docs/m0~m3-*`, `docs/m2-plan.md`, `docs/spikes/m0-*.md`, `docs/spikes/evidence/`, PRD-SRS 개정5 제목, deploy/README의 과거 release 기록 | 당시 사실의 기록 |
+
+검증(로컬, 2026-10-22): rename 전 저장소 백업 `~/backups/alarm-pre-rename-20261022T154754.tgz`(600). 결과는 [m4-m5-plan P1·P3](docs/m4-m5-plan.md) 상태 칸에 적었다.
+서버 메인 클래스명이 바뀌었으므로 oracle-test3는 다음 배포 때 새 이미지가 필요하다(이번에는 배포하지 않음, deploy/README).
+
+## M1 shared 도메인 + 공통 fixture
+
+계획·근거는 [docs/m1-plan.md](docs/m1-plan.md), 검증 기록은 [docs/m1-verification.md](docs/m1-verification.md).
+
+- `shared` domain(UI/OS 비의존): 정의/스케줄 버전 타임라인·고정 IANA 계획(`OccurrencePlanner`, `WallTime`)·UUIDv5 회차 ID
+  (`OccurrenceId`, 순수 Kotlin SHA-1)·대사(`Reconciler`, M0 `RecoveryPolicy`/`RingingContract` 재사용)·멤버 reducer(`MemberReducer`)·
+  동의/fan-out(`Consent.kt`, `FanOutPlanner`)·MemberActionGate(`ServerMemberReducer`)·revision/epoch/멱등(`Revision.kt`).
+- `shared` protocol: PRD 7.3 봉투/본문 DTO(kotlinx.serialization, decimal-string), FCM data 3,500B 판정과
+  `SYNC_FETCH_HINT` 강등, 클라이언트 수신 디코드(`decodeForClient`/`decodeFcmForClient`)와 봉투 검증.
+- `shared/conformance`(테스트 전용 모듈): fixture 판정 러너 1벌. `:shared` commonTest(JVM·Android unit)와 `:server` test만 의존하고
+  앱 APK·서버 런타임에는 들어가지 않는다(`checkDebugApkBoundary` dex 스캔, BoundaryTest의 서버 runtime classpath 검사).
+- `shared/storage`: SQLDelight v2 원장(정의·버전·회차 desired/applied·멤버 상태·journal·effect 적용·outbox·동의·cursor·session,
+  계정 namespace 격리)과 `LocalLedger`. v1(M0 `reservation_ledger`)→v2 마이그레이션은 새 스키마와 구조 동일성을 테스트한다.
+- 회차 ID: `uuid5(c55fd2f2-1569-5362-b84e-8ace7f38f41b, "<alarmId 소문자>|<scheduleVersion 십진>|<plannedAt UTC YYYY-MM-DDTHH:MM:SSZ>")`,
+  namespace = `uuid5(NAMESPACE_URL, "urn:letsalarm:occurrence:v1")`, planAlgorithmVersion=1. 규칙 변경은 새 버전/namespace.
+- fixture 기대값: 시간/ID/wire는 Python 표준 라이브러리 참조 구현(`shared/fixtures/tools/reference.py`)으로 생성, reducer/동의/gate/대사는 PRD 규칙 손계산.
+
+M1에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
+
+- UUIDv5용 SHA-1은 외부 KMP 라이브러리 대신 common 순수 Kotlin 구현(의존성 추가 없음). 근거: FIPS 벡터·JDK `MessageDigest` 교차 검사·Python uuid 기대값.
+- `enabled` 토글도 scheduleVersion을 올린다(재활성화 시 취소된 회차 ID 재생성 금지를 지키기 위해). 제목만 바꾸면 버전 유지.
+- `effectiveAt`은 배타적: 버전 k는 `effectiveAt_k < plannedAt ≤ effectiveAt_(k+1)`을 소유. 로컬 시계가 뒤로 가도 effectiveAt은 직전+1ms로 단조 증가.
+- 하루 전체가 건너뛰어진 경우(Pacific/Apia 2011-12-30) 같은 instant는 1회차, 실제 존재하는 뒤 날짜로 표기.
+- 같은 알람의 새 버전 회차가 이미 시작/응답한 이전 버전 회차와 같은 instant면 취소(`DUPLICATE_INSTANT`, 이중 울림 방지).
+- 스누즈 종료 시각은 회차 만료(plannedAt+60분) 이전이어야 한다. 울림 주기는 `min(시작+10분, 만료)`에 끝난다.
+- 자동 종료(10분)와 지연 창 경과는 기기별 MISSED(미응답)이며 전파하지 않는다. 다른 본인 기기의 해제(DISMISSED)가 이를 덮고,
+  다른 본인 기기의 이후 스누즈는 이 기기를 다시 울린다. 스누즈를 지난 뒤에 알게 되면 울리지 않는다.
+- GROUP fan-out은 시작된 회차(plannedAt 이후)만, 수신 거절 사유는 대상별 skip. 발신자는 집계만 본다. 원격 effect의 actor ID는 발신자 공개 ON일 때만 수신 payload에 싣는다.
+- 오프라인 본인 행동 기록 창 30일·클라이언트 시계 앞섬 허용 5분은 M1 가정(PRD 7.2의 30일 기록과 범위 검사를 구체화).
+- 서버 409(동시 스누즈)는 확정 상태가 앞으로의 결정을 이기되 이미 실행한 로컬 정지는 되돌리지 않는다. 로컬 총 스누즈 수는 보수적으로(최대값) 센다.
+- FCM 크기는 data 맵을 JSON 객체로 최종 직렬화한 UTF-8 바이트(escape 포함)로 잰다. decimal-string은 음수·선행 0·지수 표기를 거부한다.
+- conformance 러너는 테스트 전용 모듈 `:shared:conformance`에 둔다(`:shared`의 commonTest가 이 모듈에, 이 모듈이 `:shared` main에 의존하는
+  프로젝트 간 순환이지만 태스크 그래프는 비순환). 이를 위해 `Sha1`을 public으로 열었다(이름 기반 ID 전용, 보안 용도 아님).
+- 계획 범위 상한: `plan` 창 ≤366일, `next` 개수 ≤100. 넘으면 예외이며 조용히 자르지 않는다(이전 400일 고정 상한은 100개 요청을 약 57개로 잘랐다).
+
+프로토콜 호환 규칙(PRD 10절 90일 호환, M1 리뷰 반영):
+
+- 클라이언트는 서버 메시지(FCM data·sync·SSE·snapshot)를 `ProtocolJson.tolerant`(미지 키 무시)로 읽는다. 서버는 클라이언트 요청을
+  `ProtocolJson.strict`(미지 키 거부)로 읽어 `targetUserIds` 같은 필드 밀수를 막는다. 인코딩은 둘이 같다.
+- 같은 schemaVersion 안에서 허용되는 변경: 기본값/nullable인 선택 필드 추가뿐. 필드 삭제·이름/타입/의미 변경, enum 값·메시지 타입 추가는
+  파괴적 변경이므로 schemaVersion을 올린다. 구버전 앱은 더 높은 schemaVersion을 `UNSUPPORTED`로 ACK하고 기존 예약을 유지한 채 REST로 복구한다.
+- 같은 schemaVersion인데 해석할 수 없는 메시지(미지 타입 등)는 서버 계약 위반으로 `FAILED` ACK. 서버는 구버전 설치(planAlgorithmVersion/
+  engineCapabilities 보고 기준)에 90일간 이전 스키마를 보낸다(M3). 새 요청 필드는 서버를 먼저 배포한 뒤 클라이언트가 보낸다.
+- decimal-string 범위 초과(19자리 > Long.MAX)·형식 오류는 `SerializationException`(400)으로 처리한다.
+- 로컬 원장 시각은 epoch ms 정수(정렬/인덱스), SQL은 Android API29 SQLite 3.22 범위(UPSERT 절 미사용). M0 `reservation_ledger` 행은 출시 전 스파이크 데이터라 마이그레이션에서 버린다.
+
+
+## M2 Android 알람 엔진
+
+계획·진행은 [docs/m2-plan.md](docs/m2-plan.md), 검증 기록은 [docs/m2-verification.md](docs/m2-verification.md).
+
+- `androidApp/engine`: `EngineCore`(순수 Kotlin, 포트만 의존) + Android 어댑터. 계획·지연/누락/만료·울림/스누즈/해제 판정은 전부 shared
+  (`LocalLedger.reconcileAlarm` → `Reconciler`, `MemberReducer`, `EffectGuard`)가 하고 Android는 OS 부작용 순서만 정한다.
+  - 예약: `AndroidAlarmPort` — `setAlarmClock` 우선, 정확 권한 없음/예약 중 `SecurityException`이면 `setAndAllowWhileIdle`(기록 `ALLOW_WHILE_IDLE`).
+    회차 ID data URI+고정 requestCode의 immutable PendingIntent 1개, 같은 회차 재등록은 교체(복구 이벤트마다 전체 재등록, OS 목록 조회 없음).
+  - 트리거: `AlarmReceiver`(goAsync, 단일 엔진 스레드) → 원장 재대사로 판정(LATE_RING=새 울림 주기, RESUME_RING=기존 주기 재개, 그 외 STALE)·다음 2회차 보충 →
+    `RingStarted` 기록 → `AlarmRingingService`(정확 권한 有) 또는 FGS 없는 제한 알림(無).
+  - 울림: 단일 `AlarmRingingService`(`RingingPolicy` 타입), 진동 즉시·반복 waveform, 오디오 포커스 100ms×30 재시도, 회차별 deadline(10분 또는 만료),
+    해제/스누즈/timeout 시 소리·진동·포커스·wake lock 일괄 해제, 진동 전용 모드는 오디오 없음. `AlarmActivity`(독립 task·showWhenLocked/turnScreenOn·
+    finishAndRemoveTask, Back 무시)와 FSI, 앱 활성 시 내부 전환(`ForegroundTracker`).
+  - 복구: `RecoveryReceiver`(BOOT/LOCKED_BOOT/USER_UNLOCKED/MY_PACKAGE_REPLACED/TIME_SET/TIMEZONE_CHANGED/정확 권한 변경)·MainActivity foreground·
+    `ReconcileWorker`(WorkManager 고유 15분). 복구 경로는 예약만 하고(지연/재개는 즉시 트리거) FGS는 알람 트리거에서만 시작.
+  - CE/DE: CE는 SQLDelight `ledger.db`(잠금 해제 후에만 연다). DE는 `engine-direct-boot.json`(AtomicFile fsync) — 회차별 compact 상태·모드·스누즈 분,
+    명시 취소 표식, 본인 실행 이벤트 journal. 본인 이벤트는 `DE journal → CE 반영 → DE 재투영` 순서(write-ahead), 잠금 중에는 DE만으로
+    `Reconciler.reconcilePinned` 판정 후 USER_UNLOCKED/BOOT_COMPLETED에서 CE로 멱등 병합.
+  - 로컬 행동: `localAction` → shared reducer 사전 판정 → journal+outbox(`OccurrenceActionRequest`, actionId=멱등 키) 한 트랜잭션 → 울림 정지.
+    서버 전송은 M3(`OutboxUploader` seam만, 행은 PENDING 유지). 수신 effect는 `applyRemoteEffect`가 로컬 현재 동의로 `EffectGuard` 적용(전송 경로 M3).
+- shared 추가: `CompactOccurrence`(DE 사본↔`MemberOccurrence` 시드, 판정 아님), `Reconciler.reconcilePinned`, reconcile fixture `pinned` 2개 시나리오.
+- storage v3(`2.sqm`): `device_alarm_setting`(기기별 소리/진동·수신 스위치), `os_reservation`(EXACT/INEXACT 기록). reconcile 입력 축소 쿼리, 수신 OFF 시 release.
+- debug 전용 `EngineProbeReceiver`(exported, release 미포함)로 스크립트 시험: `docs/spikes/scripts/m2_probe.py`, 에뮬레이터 1회 실행 `m2_emulator_run.sh`.
+- 고정 버전: SQLDelight android-driver 2.1.0, WorkManager 2.10.5, Robolectric 4.16.1, androidx.test core/runner 1.7.0·ext.junit 1.3.0, JUnit 4.13.2.
+
+M2에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
+
+- DE 최소 저장(§6.3.7 "시각/회차ID/모드/명시 취소")에 **울림/스누즈 phase·스누즈 횟수·cycleId·본인 실행 journal**을 더했다. 잠금 중 재부팅된 울림 재개,
+  스누즈 재예약·3회 상한, 해제 후 재부팅 시 재울림 0을 CE 없이 shared 판정으로 지키기 위해서다. 제목·계정·토큰·동의는 넣지 않는다.
+- 잠금 해제 전 본인 행동은 범위를 SELF로 기록한다(그룹 범위는 CE의 동의 사본이 필요, §6.3.7 "group 제어 보류").
+- 스누즈 카운트다운(§6.3.9): **리뷰 반영으로 "monotonic 미구현" 결정을 철회하고 구현**했다. 본인 스누즈 때 `elapsedRealtime`+BOOT_COUNT를
+  DE에 기록하고, 같은 부팅이면 shared `Reconciler`에 `MonotonicSnooze`(현재 벽시계로 환산한 만료)를 넘겨 TIME_SET 때 OS 예약을 다시 계산한다.
+  재부팅·다른 스누즈·2초 미만 차이(벽시계/monotonic 읽기 지터)는 UTC `snoozeUntil`을 쓴다. 다른 기기/원격 스누즈는 UTC.
+- 오디오 포커스를 3초(100ms×30) 안에 못 받으면 `AUDIO_FOCUS_DENIED`로 기록하고 **포커스 없이 재생**한다(포커스는 협조 규칙, 알람을 무음으로 두지 않음).
+  단 **통화 중(`MODE_IN_CALL`/`MODE_IN_COMMUNICATION`)에는 포커스 요청·강제 재생을 하지 않고 진동만** 하다가 통화가 끝나면 소리를 시작하며,
+  재생 중 통화가 시작되면 일시정지 후 재개한다(`AudioPolicy`, 리뷰 6).
+  소리는 시스템 기본 알람 URI, 실패 시 앱 내장 합성 톤(`res/raw/alarm_tone.wav`, 이 저장소에서 생성).
+- 제한 모드(정확 권한 없음)의 알림 채널은 1회성 알람 소리+진동을 낸다(FGS·루프 없음, 10분 `setTimeoutAfter`).
+- 트리거 처리 중 엔진 예외 시 **fail-open**: 기본값으로 1회 울리고(`RING_FAIL_OPEN`), 다음 대사가 실제 결과를 기록한다.
+- 프로세스가 울림 중 죽으면 `START_STICKY` 재시작 또는 다음 대사(앱 foreground/주기 작업)가 RESUME 즉시 트리거를 걸어 같은 cycle·같은 deadline으로 재개한다.
+  null intent 재시작은 대사만 요청하고 `START_NOT_STICKY`로 끝낸다(복원할 상태가 새 프로세스에 없음, 리뷰 4). STICKY는 울림이 활성인 동안만.
+- `startForegroundService` 뒤에는 정책 타입이 없어도(정확 권한이 트리거와 시작 사이에 회수됨) **반드시 `startForeground`를 호출**한다.
+  `startForeground` 없이 멈추면 `ForegroundServiceDidNotStartInTimeException`으로 앱이 죽는다(AOSP API29~35 `bringDownServiceLocked`, redroid API35에서
+  재현). `startForeground`는 정책 검사 전에 그 의무를 해제하므로 거부 예외(SecurityException 등) 뒤 stopSelf는 안전하다 → 제한 알림·진단 기록(리뷰 5).
+- 앱 시작 대사는 MainActivity foreground에서만(수신기 때문에 뜬 프로세스마다 하지 않음). WorkManager는 on-demand 초기화(startup provider 제거, CE 해제 후만 사용).
+- reconcile 입력은 열린 행+최근 2일 행만(`selectOccurrencesForReconcile`): 오래된 종료 행은 계획 후보가 될 수 없어 기록으로만 남긴다(기록 정리/보존은 M4/M3).
+- 수신 불가(그룹 미참여·기기 수신 OFF) 알람의 회차는 **member_state가 전혀 없는 ARMED 행만** release(삭제)해 재참여 시 같은 회차 ID로
+  다시 무장한다(그 ID에 관한 울림·스누즈 횟수·응답·journal·effect가 하나도 없을 때만 재사용이 안전). 그 밖의 행은 tombstone.
+  **기기 수신 스위치 OFF는 본인 로컬 opt-out**이라 현재 울림/스누즈도 닫는다(`LOCAL_OPT_OUT` tombstone, 해제로 위장하지 않고 스누즈 횟수 등 member 상태 보존),
+  다시 켜도 그 회차는 울리지 않는다(리뷰 1). 서버발 미참여/철회의 현재 울림 처리는 M3(검증 후 취소).
+- DE journal 중 원장에 아직 회차가 없는 항목은 지우지 않고 다음 원장 갱신 뒤 다시 병합한다. 회차 만료+오프라인 기록 창(30일)을 넘으면
+  `DE_JOURNAL_EXPIRED`로 기록하고 버린다(리뷰 2). 같은 대사에서 늦게 병합되면 해당 알람을 다시 판정한다.
+- shared 계측 테스트 APK는 `testOptions.targetSdk=35`(API35 이미지의 Play Protect가 targetSdk 29 APK 설치를 막음).
+- M0 debug 스파이크(`src/debug/.../spike`)는 M0 재현용으로 남겼다(별도 컴포넌트·채널, 엔진과 무관).
+
+M2 검증 요약([docs/m2-verification.md](docs/m2-verification.md)): 단위 shared 21/20·storage 12·androidApp 36·server 7, 단말 계측(공통 fixture 20+엔진 2)을
+redroid API35와 공식 에뮬레이터 API29/31/32/33/34/35에서 통과. Direct Boot(재부팅→첫 해제 전 울림→UI 해제/스누즈→해제 후 병합)는 에뮬레이터 6개 API 통과.
+리뷰(Gemini) 반영 후 단위 shared 21/20·storage 13·androidApp 47·server 7, redroid·에뮬레이터 API35 회귀 통과(m2-verification "리뷰 반영").
+**실제 소리/진동 출력·OEM·실기기는 미검증이며 M2 해당 완료 조건은 아직 충족되지 않았다.** 볼륨 키 스누즈/해제는 M4로 이연.
+
+
+## M3 서버 API/동기화/전달/백업
+
+계획·API↔PRD 7.2 매핑·스키마·인가 매트릭스·워커 설계는 [docs/m3-plan.md](docs/m3-plan.md), 검증 기록은 [docs/m3-verification.md](docs/m3-verification.md).
+배포·PITR·복구 런북은 [deploy/README.md](deploy/README.md). oracle-test3에는 2026-10-18 재배포했다(release `20261018T084254Z`, Flyway V2, disabled fail-closed; [m3-verification 7절](docs/m3-verification.md)).
+  같은 날 16:04 UTC에 jackson2를 고친 release `20261018T160217Z`로 **Firebase 모드(`auth=FIREBASE, push=FCM`)로 전환**했다(스키마 변경 없음, [9절](docs/m3-verification.md)).
+  리뷰 반영(공개키 조회 실패 503) release `20261018T220405Z`를 22:06 UTC에 같은 방식으로 재배포했다([10절](docs/m3-verification.md)).
+  ID token 401/503 재분류와 보강 테스트를 담은 현재 release `20261018T223644Z`는 22:38 UTC에 배포했다([11·12절](docs/m3-verification.md)).
+
+- server `service/`: Accounts(enroll 16+·Google 전용·기기 로그인/5대·세션 epoch·웹 쿠키/CSRF·재인증), Groups(초대 HMAC·역할/승계·탈퇴 epoch·공유),
+  Alarms(CAS·버전·import·참여/동의·철회·바인딩·projection), Actions(`ServerMemberReducer`+`FanOutPlanner`를 잠금 순서 고정 트랜잭션으로 감쌈),
+  Sync(로그/필터/snapshot), Rights(열람·export·삭제·철회 원장·재적용), Events(수신자 본인 payload·outbox enqueue). 판정은 모두 shared 호출.
+- 워커: 전용 LISTEN 연결, NOTIFY 즉시 + 20초 백업 폴링, `FOR UPDATE SKIP LOCKED` batch50·lease 30초 commit 후 전송(병렬 4), lease owner 조건부 완료,
+  전송 직전 재인가(세션/멤버십/동의 epoch·TTL), 지수 backoff+jitter, UNREGISTERED 토큰 제거, 3,500B 초과 `SYNC_FETCH_HINT`.
+- 인증/전송 seam: `IdTokenVerifier`(firebase/dev-insecure/disabled), `AuthAdmin`, `PushSender`(fcm/log/disabled). 테스트는 가짜 구현, 운영 기본은 disabled.
+- 백업: pgBackRest(PITR) 이미지·sidecar(healthcheck)·설정, 로컬 복원 리허설 스크립트, 외부 철회 원장 JSONL sink + `reapply-revocations`.
+  **현재 oracle-test3 운영 백업은 일일 pg_dump뿐이라 RPO ≤5분(NFR-005)을 충족하지 못한다**(PITR은 OCI 자격증명 후 전환, compose.oracle.yaml 주석).
+- Android: `sync/ServerContract.kt` — outbox kind→API 경로·응답 분류(`ApiOutboxUploader`), FCM data→shared 디코드/검증→엔진(`PushMessageAdapter`).
+  HTTP 전송·FCM 서비스·로그인은 M4.
+- Firebase 개발 프로젝트 `letsalarm-dev`(Android `app.larmu`·`app.larmu.debug`(debug SHA-1·SHA-256, 2026-10-22 등록), 구 `dev.letsalarm.android`·`.debug`는 D4에 따라 유지, Web 앱). 설정 파일은 `~/.config/letsalarm/firebase/`(600)와
+  gitignore된 `androidApp/src/debug/google-services.json`. Google 로그인 공급자는 2026-10-19 CLI(`firebase deploy --only auth`)로 활성화했고 FCM API(`fcm.googleapis.com`)는
+  켜져 있다. 설정 파일을 다시 받아 `oauth_client`가 생겼다(m3-verification 4.1). 서비스 계정 키는 확보했다(로컬 `~/.config/letsalarm/firebase-admin-letsalarm-dev.json`, VM `~/letsalarm/firebase.env`, 둘 다 600).
+  운영 Firebase 모드 첫 시도(2026-10-18 15:32 UTC)는 `google-http-client-jackson2` 누락으로 실패해 롤백했다(8절). 의존성과 회귀 테스트를 추가한 뒤 16:04 UTC에 전환했다(9절).
+  가짜·만료·위조 토큰 로그인은 503 대신 401이다. 실제 Google 로그인 token과 실제 FCM 전송은 앱 로그인/기기 등록(M4) 이후에 검증한다.
+  지원 이메일이 들어가는 auth용 `firebase.json`은 저장소에 두지 않는다. 예시는 플레이스홀더를 넣은 `deploy/firebase/firebase.auth.example.json`이고, 절차는 deploy/README에 있다.
+
+M3에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
+
+- API DTO 계약을 shared `protocol/Api.kt`에 추가했다(로직 없음, 서버 strict/클라이언트 tolerant). 기존 M1 메시지·`AckRequest`는 바꾸지 않았다.
+- `POST /devices`는 Firebase ID token으로 하는 **설치 로그인**(기기 등록/재사용+새 세션·sessionEpoch++)이다. 경로 추가: `POST /sessions/web`,
+  `GET /sessions/csrf`, `POST /sessions/reauth`, `POST /invites/preview`(토큰은 본문으로만), `GET /account/profile`, `GET /devices|/groups|/groups/{id}|/alarms|/alarms/{id}`,
+  `PATCH /groups/{id}/members/me`(승계 동의), `GET /api/health/ready`.
+- `GET /account/deletion`은 **`GET /account/deletion/{jobId}` + `X-Deletion-Token`**(삭제 요청 시 1회 발급)으로 바꿨다. 삭제 요청 즉시 세션이 철회돼
+  세션 기반 조회가 불가능하기 때문이다.
+- Idempotency-Key 예외: 토큰을 발급하는 `POST /devices`·`/sessions/web`·`/sessions/reauth`(토큰을 receipt에 저장하지 않음), subject 기준 자연 멱등
+  `POST /account/enroll`, eventId 기준 자연 멱등 `POST /sync/acks`. receipt는 **성공 응답만** 저장한다(실패는 롤백되어 재시도 시 재평가).
+- 실행 보고는 `AckBatch.executions[]`(`ExecutionReport`: occurrenceId와 alarmId/scheduleVersion/plannedAt; 서버가 shared 계획으로 ID를 검증, reportedAt=서버 시각).
+- 회차 행동은 occurrenceId만 받으므로 서버가 접근 가능한 알람을 clientActionAt 주변에서 shared `OccurrencePlanner`로 다시 계획해 ID를 찾고
+  `occurrences`에 upsert한다(요청 필드 추가 없음, 위조 ID 404).
+- 본인 행동 전파: 다른 본인 기기에 `STOP/SNOOZE_OCCURRENCE(source=SELF)`(그 회차가 울리는 기기만 HIGH)와 `MEMBER_STATE_CHANGED`(나머지 NORMAL) 두 이벤트를
+  기록하고, 행동한 기기에는 push하지 않는다(동기 응답으로 확정).
+- 멤버십 epoch는 탈퇴 시 +1, 재가입 시 다시 +1. 탈퇴 통지(`PARTICIPATION_CHANGED`, 철회된 effect)는 **직전 epoch**를 실어(closesMembership) 기기가 수락하며,
+  이전 기간의 나머지 이벤트는 sync/SSE/워커 모두에서 제외된다.
+- 그룹 알람 작성자도 자동 참여하지 않는다(모두 기본 OFF). 개인 알람은 소유자 참여가 고정(opt-out 422)이고 SELF 전용.
+- 웹 세션은 WEB 기기 행(alarmEnabled=false)+HttpOnly/SameSite=Strict 쿠키, CSRF는 `X-CSRF-Token`=HMAC(sessionId)+Origin allowlist.
+  Tailscale/로컬 HTTP에서는 `WEB_COOKIE_SECURE=false`(공인 TLS 도입 시 `__Host-` Secure 쿠키).
+- 재인증: 권리 API는 Google 로그인 시각(`auth_time`)으로부터 10분 이내만 허용(토큰 갱신으로 연장 불가, iat 미사용).
+- 웹 쿠키 세션 생성·쿠키 기반 쓰기는 Origin 필수(allowlist). 레이트리밋 IP는 Caddy가 덮어쓴 `X-Forwarded-For`의 마지막 항목(신뢰 프록시 1단)만 사용.
+- SSE는 Ktor SSE 플러그인 대신 `respondTextWriter`로 구현(스트림 전 401/410 반환). user/group 64-shard NOTIFY와 15초 heartbeat(세션 재검사).
+  `event: group`은 비영속 새로고침 힌트이며 공유 ON 멤버의 변화에만 발생한다.
+- firebase-admin 9.11.0의 기본 JSON factory(`ApiClientUtils`)는 `google-http-client-jackson2`의 `JacksonFactory`인데, POM은 이 모듈을 Firestore/Storage 쪽에만 맡긴다.
+  그래서 두 클라이언트를 제외한 대신 `google-http-client-jackson2` 2.2.0(libraries-bom 26.88.1의 google-http-client와 같은 버전)을 직접 추가했다. 이 모듈이 jackson-core 2.18.2를 끌어오고 jackson-bom 2.18.2가 정렬해, Flyway가 요청한 jackson-databind·annotations도 2.15.2에서 2.18.2로 올라갔다(서버 테스트 67개·Flyway 검증 통과).
+  `FirebaseRuntimeTest`(더미 서비스 계정으로 실제 SDK 초기화·401 경로·FCM mock 전송)와 `BoundaryTest`의 classpath 검사가 이 상태를 고정한다.
+- 로그인 ID token 오류 분류(PRD 7.2 "401 세션, 503 일시 장애"):
+  - SDK 호출 전 입력 검사(4096자 상한, compact JWT/base64url/UTF-8/JSON 객체·필드 타입, 필수 숫자 exp/iat/auth_time)와 SDK 장애 처리를 분리한다. 이 검사는 인증 성공 근거가 아니다. 검증은 계속 `verifyIdToken(idToken, true)`를 사용하며 서명 검증 뒤 사용자 조회로 철회·비활성을 확인한다.
+  - 401 허용 목록: 토큰 형식·서명·aud/iss/sub/iat·tenant 결함 `INVALID_ID_TOKEN`, 만료 `ID_TOKEN_EXPIRED`, 철회·비활성 `ID_TOKEN_REVOKED`, SDK가 명확히 판정한 사용자 부재 `INVALID_ID_TOKEN`.
+  - 503: disabled 모드 `AUTH_NOT_CONFIGURED`. 공개키 조회/파싱(`200 + []` 포함), 사용자 조회 네트워크·5xx·타임아웃·응답 파싱, 서버 자격증명/SDK/암호화 장애 및 알 수 없는 오류는 `AUTH_UNAVAILABLE`(재시도 가능). `INVALID_ID_TOKEN`이라도 기본 ErrorCode/원인 체인이 런타임 암호화 장애이면 503이며, 사용자 조회 5xx는 본문의 `USER_NOT_FOUND`보다 우선한다.
+  - **알 수 없음의 기본값은 503**: 토큰 결함이라는 증거 없이 사용자 로그아웃을 유도하지 않는다. 503도 identity/세션을 발급하지 않는 인증 거부이므로 fail-closed다. 취소는 전파하고 JVM 치명적 Error는 인증 오류로 삼키지 않는다.
+  - 응답은 code/messageKey/requestId만, WARN은 고정 분류/SDK enum만 담는다. token·상위 메시지·원인·스택을 응답/로그에 붙이지 않는다. Android outbox 분류도 5xx를 RETRY로 본다.
+  - 고정 버전 소스별 분류표와 결정적 테스트 결과: [m3-verification 11절](docs/m3-verification.md#11-firebase-id-token-오류-재분류--로컬-수정-운영-미배포-2026-10-19). PRD 오류 범주의 구체화이며 인증 정책·스키마·SDK 버전 변경은 없다.
+  - 잔여 위험: 공개키 endpoint가 이상한 **200 객체**(빈 `{}` 또는 토큰 kid가 없는 키 목록)를 주면 SDK는 서명 불일치와 구분할 수 없어 401이 된다(11.2).
+    SDK(firebase-admin·google-api-client·google-http-client·google-oauth-client) 업그레이드 때는 11.1 소스 대조를 다시 한다(deploy/README 업데이트 체크리스트).
+- gax(`com.google.api.gax`)는 넣지 않았다. jdeps로 보면 firebase-admin 9.11.0에서 Firestore/Storage 래퍼를 뺀 누락 참조는 두 가지뿐이다.
+  - `gax.paging.Page`: 목록 API의 `ListUsersPage`·`ListProviderConfigsPage`·`ListTenantsPage`·`ListVersionsPage`만 참조한다.
+  - `FirestoreOptions`: `FirebaseOptions`의 Firestore 설정 메서드만 참조한다.
+  우리가 호출하는 API는 `verifyIdToken(…, checkRevoked=true)`·`deleteUser`·`FirebaseMessaging.send`뿐이다. `FirebaseRuntimeTest`가 이 경로를 gax 없는 classpath에서 실행한다
+  (삭제 성공/USER_NOT_FOUND/거부, FCM 성공/UNREGISTERED). 목록 API를 쓰게 되면 gax를 추가하고 테스트를 늘린다.
+- Firebase Admin SDK 9.11.0은 Firestore/Storage를 제외하고 Netty를 4.2.18로 정렬했다. 이 버전은 registration token 대상 전송을 deprecated(FID 권장)하므로
+  기기 주소 체계는 M4에서 재검토한다. 컨테이너에는 키를 base64 env(600 env 파일)로 준다(비root 컨테이너가 600 bind mount를 못 읽음).
+- 외부 철회 원장은 DB 테이블 + 60초 주기 JSONL 디렉터리 sink(별도 볼륨)다. OCI Object Storage 업로드는 자격증명 이후. 복원 후 `server reapply-revocations <dir>`:
+  원장 epoch를 기준으로 값 멱등(복원 상태가 원장보다 새면 유지, 낡았으면 원장 epoch까지 올림·행 없으면 OFF로 생성), 재적용은 원장을 다시 쓰지 않는다.
+- 바인딩 변경은 participation revision을 올리고(중복 오인 방지) 해당 기기에만 바인딩을 투영·전송한다. 공식 리뷰 반영 내역은 m3-verification 6절.
+- 감사 로그는 actor/target을 HMAC 축약 참조로만 저장하고, 403/429는 요청 트랜잭션과 별도로 기록한다(요청 롤백과 무관하게 남김).
+- effect `APPLIED`는 대상의 첫 기기 ACK APPLIED로 전환하고 기기별 결과는 `effect_applications`에 둔다. 원격 스누즈 RINGING 증거는 대상 사용자의 그 회차 최신 실행 보고 1건.
+- PRD 7.2 목록에 없는 Admin의 타 멤버 강제 제거(kick)는 구현하지 않았다. 서버는 schema 1만 보낸다(구버전 분기는 schema 2 도입 시).
+- 저장소 루트에 `firebase.json`을 두지 않았다. auth 배포 설정에는 지원 이메일(개인정보)이 들어가고, 루트에 두면 플레이스홀더 값 그대로 실수로 배포될 수 있다.
+  저장소에는 `deploy/firebase/firebase.auth.example.json`(이메일 자리 `<SUPPORT_EMAIL>`)만 두고, 실제 파일은 저장소 밖 임시 디렉터리에서 만들어 배포한 뒤 지운다.

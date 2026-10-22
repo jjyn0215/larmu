@@ -1,0 +1,4 @@
+redroid/redroid_x86_64/redroid_x86_64:15/AP3A.240905.015.A2/eng.frank.00000000.000000:userdebug/test-keys
+15
+35
+x86_64

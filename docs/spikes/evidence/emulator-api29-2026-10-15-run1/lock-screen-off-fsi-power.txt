@@ -1,0 +1,6 @@
+  mWakefulness=Awake
+Wake Locks: size=4
+  PARTIAL_WAKE_LOCK              '*job*/com.android.dialer/com.android.voicemail.impl.scheduling.TaskSchedulerJobService' ACQ=-1m35s984ms LONG (uid=1000 pid=1933 ws=WorkSource{10106})
+  PARTIAL_WAKE_LOCK              'IntentOp:.chimera.container.InitConfigOperation' ACQ=-8s901ms (uid=10118 pid=2504 ws=WorkSource{10118 com.google.android.gms})
+  PARTIAL_WAKE_LOCK              'dev.letsalarm.android.debug:spike' ACQ=-8s599ms (uid=10146 pid=3445)
+  PARTIAL_WAKE_LOCK              '*vibrator*' ACQ=-8s595ms (uid=1000 pid=1933 ws=WorkSource{10146})

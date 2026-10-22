@@ -1,0 +1,388 @@
+package app.larmu.storage
+
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmAggregateReducer
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmRecord
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.CancelReason
+import app.larmu.shared.domain.EffectRecord
+import app.larmu.shared.domain.EffectRejection
+import app.larmu.shared.domain.JournalEntry
+import app.larmu.shared.domain.JournalStatus
+import app.larmu.shared.domain.LedgerEntry
+import app.larmu.shared.domain.LocalConsent
+import app.larmu.shared.domain.Mark
+import app.larmu.shared.domain.MemberEvent
+import app.larmu.shared.domain.MemberOccurrence
+import app.larmu.shared.domain.MemberReducer
+import app.larmu.shared.domain.MemberStatus
+import app.larmu.shared.domain.MonotonicSnooze
+import app.larmu.shared.domain.Outcome
+import app.larmu.shared.domain.OwnKind
+import app.larmu.shared.domain.OwnState
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.PlannedOccurrence
+import app.larmu.shared.domain.ReconcileAction
+import app.larmu.shared.domain.ReconcileDecision
+import app.larmu.shared.domain.Reconciler
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.domain.ScheduleTimeline
+import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.domain.SeenEvents
+import app.larmu.shared.domain.WeekdaySet
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
+import kotlin.time.Duration.Companion.days
+
+enum class SyncState { CONFIRMED, LOCAL_PENDING, CONFLICT }
+
+enum class AppliedState { NONE, REGISTERED, REMOVED, FAILED }
+
+enum class OutboxKind { ACTION, CONSENT_REVOKE, ALARM_WRITE, IMPORT, ACK, SESSION_REVOKE }
+
+/** Device ringing preference (PRD 3.1 기기별 소리/진동). */
+enum class RingingModeSetting { SOUND, VIBRATE_ONLY }
+
+/** OS API used for a reservation: the exact alarm clock or the inexact fallback outside the 5s KPI (PRD 6.3.3). */
+enum class ReservationApi { ALARM_CLOCK, ALLOW_WHILE_IDLE }
+
+data class DeviceAlarmSetting(val alarmId: String, val mode: RingingModeSetting, val enabled: Boolean)
+
+data class OutboxItem(val idempotencyKey: String, val kind: OutboxKind, val aggregateId: String, val payload: String)
+
+/**
+ * Typed façade over the SQLDelight ledger (PRD 6.2/7.1). Every write that the domain requires to be atomic runs
+ * in one SQLite transaction; the OS reservation happens only after commit (callers use [unapplied] and
+ * [markApplied]). All rows are scoped by [ownerNs] (local owner or account), never mixed.
+ */
+class LocalLedger(private val db: AlarmDatabase) {
+    private val defs get() = db.definitionQueries
+    private val occ get() = db.occurrenceQueries
+    private val mem get() = db.memberQueries
+    private val sync get() = db.syncQueries
+    private val device get() = db.deviceQueries
+
+    /** Groups several façade calls into one SQLite transaction (nested calls join it). */
+    fun <T> inTransaction(block: () -> T): T = db.transactionWithResult { block() }
+
+    // ---------------- definitions ----------------
+
+    fun loadRecord(ns: String, alarmId: String): AlarmRecord? {
+        val mark = defs.selectRevisionMark(ns, KIND_ALARM, alarmId).executeAsOneOrNull()
+        val row = defs.selectDefinition(ns, alarmId).executeAsOneOrNull()
+        if (mark == null && row == null) return null
+        val versions = defs.selectVersions(ns, alarmId).executeAsList().map { it.toDomain() }
+        val definition = row?.let { r ->
+            val current = versions.first { it.version == r.schedule_version }
+            AlarmDefinition(r.alarm_id, AlarmScope.valueOf(r.scope), r.owner_user_id, r.group_id, r.title, r.revision, current, r.deleted_at_ms?.let(::instant))
+        }
+        return AlarmRecord(alarmId, definition, versions, mark?.revision ?: definition!!.revision, mark?.deleted_at_ms?.let(::instant),
+            SeenEvents(mem.selectSeen(ns, alarmScope(alarmId)).executeAsList()))
+    }
+
+    fun timeline(ns: String, alarmId: String): ScheduleTimeline? = loadRecord(ns, alarmId)?.timeline()
+
+    /** Alarms with a stored definition (including tombstoned ones that may still own an open occurrence). */
+    fun alarmIds(ns: String): List<String> = defs.selectDefinitions(ns).executeAsList().map { it.alarm_id }
+
+    /** Local (offline personal) or confirmed definition write, keeping the version history. */
+    fun saveDefinition(ns: String, definition: AlarmDefinition, syncState: SyncState = SyncState.CONFIRMED, baseRevision: Long? = null) = db.transaction {
+        val record = loadRecord(ns, definition.id)
+        val versions = ((record?.versions ?: emptyList()).filter { it.version != definition.scheduleVersion } + definition.schedule)
+        saveRecord(ns, AlarmRecord(definition.id, definition, versions, definition.revision, definition.deletedAt, record?.seen ?: SeenEvents()), syncState, baseRevision)
+    }
+
+    /** ALARM_UPSERT through the shared reducer; persisted only when applied. */
+    fun applyAlarmUpsert(ns: String, eventId: String, definition: AlarmDefinition): Outcome = db.transactionWithResult {
+        val result = AlarmAggregateReducer.upsert(loadRecord(ns, definition.id), eventId, definition)
+        saveRecord(ns, result.record, SyncState.CONFIRMED, null)
+        result.outcome
+    }
+
+    /** ALARM_DELETE: tombstone high-watermark even if the definition never arrived. */
+    fun applyAlarmDelete(ns: String, eventId: String, alarmId: String, revision: Long, deletedAt: Instant): Outcome = db.transactionWithResult {
+        val result = AlarmAggregateReducer.delete(loadRecord(ns, alarmId), eventId, revision, deletedAt, alarmId)
+        saveRecord(ns, result.record, SyncState.CONFIRMED, null)
+        result.outcome
+    }
+
+    private fun saveRecord(ns: String, record: AlarmRecord, syncState: SyncState, baseRevision: Long?) {
+        record.versions.forEach { v -> defs.insertVersion(v.toRow(ns, record.alarmId)) }
+        record.definition?.let { d ->
+            defs.upsertDefinition(Alarm_definition(ns, d.id, d.scope.name, d.ownerUserId, d.groupId, d.title, d.revision, d.scheduleVersion,
+                d.deletedAt?.toEpochMilliseconds(), syncState.name, baseRevision))
+        }
+        defs.upsertRevisionMark(Revision_mark(ns, KIND_ALARM, record.alarmId, record.revision, if (record.isTombstoned) 1 else 0, record.deletedAt?.toEpochMilliseconds()))
+        saveSeen(ns, alarmScope(record.alarmId), record.seen)
+    }
+
+    // ---------------- member state ----------------
+
+    fun loadMember(ns: String, occurrenceId: String, userId: String): MemberOccurrence? {
+        val row = mem.selectMember(ns, occurrenceId, userId).executeAsOneOrNull() ?: return null
+        return MemberOccurrence(
+            occurrenceId = occurrenceId,
+            userId = userId,
+            plannedAt = instant(row.planned_at_ms),
+            membershipEpoch = row.membership_epoch,
+            confirmed = OwnState(OwnKind.valueOf(row.kind), row.snooze_until_ms?.let(::instant), row.own_snooze_count.toInt(),
+                row.remote_snooze_count.toInt(), row.revision, row.action_at_ms?.let(::instant), row.last_action_id),
+            confirmedSeq = row.confirmed_seq,
+            confirmedLearnedAt = row.confirmed_learned_at_ms?.let(::instant),
+            journal = mem.selectJournal(ns, occurrenceId, userId).executeAsList().map {
+                JournalEntry(it.action_id, ActionType.valueOf(it.type), ActionScope.valueOf(it.scope), instant(it.at_ms),
+                    it.snooze_until_ms?.let(::instant), it.base_revision, JournalStatus.valueOf(it.status), it.seq)
+            },
+            effects = mem.selectEffects(ns, occurrenceId, userId).executeAsList().map {
+                EffectRecord(it.effect_id, it.type?.let(ActionType::valueOf), it.applied == 1L, it.rejection?.let(EffectRejection::valueOf),
+                    it.revoked == 1L, it.snooze_until_ms?.let(::instant), it.snooze_count?.toInt(), it.remote_snooze_count?.toInt(), it.seq, instant(it.learned_at_ms))
+            },
+            marks = mem.selectMarks(ns, occurrenceId, userId).executeAsList().map {
+                if (it.kind == "RING") Mark.Ring(it.cycle_id!!, instant(it.at_ms), it.seq) else Mark.Miss(instant(it.at_ms), it.seq)
+            },
+            seq = row.seq,
+            seen = SeenEvents(mem.selectSeen(ns, memberScope(occurrenceId, userId)).executeAsList()),
+        )
+    }
+
+    fun saveMember(ns: String, m: MemberOccurrence) = db.transaction { writeMember(ns, m) }
+
+    private fun writeMember(ns: String, m: MemberOccurrence) {
+        val c = m.confirmed
+        mem.upsertMember(Member_state(ns, m.occurrenceId, m.userId, m.plannedAt.toEpochMilliseconds(), m.membershipEpoch, c.kind.name,
+            c.snoozeUntil?.toEpochMilliseconds(), c.ownSnoozeCount.toLong(), c.remoteSnoozeCount.toLong(), c.revision,
+            c.actionAt?.toEpochMilliseconds(), c.lastActionId, m.confirmedSeq, m.confirmedLearnedAt?.toEpochMilliseconds(), m.seq))
+        m.journal.forEach { j ->
+            mem.upsertJournal(Action_journal(ns, j.actionId, m.occurrenceId, m.userId, j.type.name, j.scope.name, j.at.toEpochMilliseconds(),
+                j.snoozeUntil?.toEpochMilliseconds(), j.baseRevision, j.status.name, j.seq))
+        }
+        m.effects.forEach { e ->
+            mem.upsertEffect(Effect_application(ns, e.effectId, m.occurrenceId, m.userId, e.type?.name, if (e.applied) 1 else 0, e.rejection?.name,
+                if (e.revoked) 1 else 0, e.snoozeUntil?.toEpochMilliseconds(), e.snoozeCount?.toLong(), e.remoteSnoozeCount?.toLong(), e.seq, e.learnedAt.toEpochMilliseconds()))
+        }
+        m.marks.forEach { k ->
+            when (k) {
+                is Mark.Ring -> mem.insertMark(Execution_mark(ns, m.occurrenceId, m.userId, k.seq, "RING", k.cycleId, k.at.toEpochMilliseconds()))
+                is Mark.Miss -> mem.insertMark(Execution_mark(ns, m.occurrenceId, m.userId, k.seq, "MISS", null, k.at.toEpochMilliseconds()))
+            }
+        }
+        saveSeen(ns, memberScope(m.occurrenceId, m.userId), m.seen)
+    }
+
+    /** Load (or start from [initial]) → shared reducer → persist in one transaction. */
+    fun reduceMember(ns: String, initial: MemberOccurrence, event: MemberEvent): MemberReducer.Reduced = db.transactionWithResult {
+        val current = loadMember(ns, initial.occurrenceId, initial.userId) ?: initial
+        MemberReducer.reduce(current, event).also { if (it.state != current) writeMember(ns, it.state) }
+    }
+
+    /**
+     * The user's own dismiss/snooze: journal row and outbox row commit together or not at all, before the
+     * device stops ringing (PRD 6.4 오프라인 행동: DB 원자 기록 후 즉시 실행). A rejected action writes nothing.
+     */
+    fun recordLocalAction(ns: String, initial: MemberOccurrence, action: MemberEvent.LocalAction, upload: OutboxItem, now: Instant): MemberReducer.Reduced =
+        db.transactionWithResult {
+            val current = loadMember(ns, initial.occurrenceId, initial.userId) ?: initial
+            val reduced = MemberReducer.reduce(current, action)
+            if (reduced.outcome == Outcome.APPLIED) {
+                writeMember(ns, reduced.state)
+                val inserted = sync.insertOutbox(ns, upload.idempotencyKey, upload.kind.name, upload.aggregateId, upload.payload,
+                    now.toEpochMilliseconds(), now.toEpochMilliseconds()).value
+                check(inserted == 1L) { "duplicate idempotency key ${upload.idempotencyKey}" }
+            }
+            reduced
+        }
+
+    // ---------------- occurrences / reconcile ----------------
+
+    fun occurrences(ns: String, alarmId: String): List<Occurrence> = occ.selectOccurrencesForAlarm(ns, alarmId).executeAsList()
+
+    fun occurrence(ns: String, occurrenceId: String): Occurrence? = occ.selectOccurrence(ns, occurrenceId).executeAsOneOrNull()
+
+    /** Rows still armed or ringing (ARMED/SNOOZE_ARMED), across alarms. */
+    fun openOccurrences(ns: String): List<Occurrence> = occ.selectOpenOccurrences(ns).executeAsList()
+
+    fun planned(row: Occurrence): PlannedOccurrence = row.toPlanned()
+
+    /**
+     * Runs the shared [Reconciler] for one alarm and stores the desired reservation state in the same
+     * transaction. MARK_MISSED/TIME_OUT are applied to the member state immediately; cancelled/finalized rows
+     * are tombstones that later runs cannot re-arm. Returns the decisions for the platform adapter.
+     *
+     * [eligible] = false means this device must not ring the alarm now (group alarm not opted in, receive switch off):
+     * the rule is ignored. A never-started row without any member state is released (deleted) instead of tombstoned,
+     * because opting in again must arm the same deterministic ID; reusing it is safe exactly then, as nothing about it
+     * exists yet (no ring, snooze count, response, journal or effect). A row with member state becomes a tombstone.
+     * Started occurrences continue here; an explicit local opt-out closes them with [cancelStartedForOptOut].
+     * [snoozeClock] carries same-boot monotonic snooze due times (PRD 6.3.9).
+     */
+    fun reconcileAlarm(
+        ns: String, alarmId: String, userId: String, now: Instant, eligible: Boolean = true,
+        snoozeClock: Map<String, MonotonicSnooze> = emptyMap(),
+    ): List<ReconcileDecision> = db.transactionWithResult {
+        val timeline = if (eligible) timeline(ns, alarmId) else null
+        val rows = occ.selectOccurrencesForReconcile(ns, alarmId, (now - RECONCILE_LOOKBACK).toEpochMilliseconds()).executeAsList()
+        val ledger = rows.map { r ->
+            LedgerEntry(r.toPlanned(), r.desired_state == "CANCELLED", r.desired_state == "FINALIZED", loadMember(ns, r.occurrence_id, userId))
+        }
+        val decisions = Reconciler.reconcile(timeline, ledger, now, snoozeClock = snoozeClock)
+        val nowMs = now.toEpochMilliseconds()
+        val known = rows.map { it.occurrence_id }.toSet()
+        decisions.forEach { d ->
+            val o = d.occurrence
+            if (d.action == ReconcileAction.NONE && o.id !in known) return@forEach
+            occ.insertOccurrenceIfAbsent(Occurrence(ns, o.id, o.alarmId, o.scheduleVersion, o.plannedAt.toEpochMilliseconds(), o.localDate.toString(),
+                "ARMED", o.plannedAt.toEpochMilliseconds(), AppliedState.NONE.name, null, null, null, nowMs))
+            val base = ledger.firstOrNull { it.occurrence.id == o.id }?.member ?: MemberOccurrence(o.id, userId, o.plannedAt, null)
+            when (d.action) {
+                ReconcileAction.REGISTER, ReconcileAction.LATE_RING, ReconcileAction.RESUME_RING ->
+                    occ.setDesired("ARMED", d.at?.toEpochMilliseconds(), null, nowMs, ns, o.id)
+                ReconcileAction.REGISTER_SNOOZE -> occ.setDesired("SNOOZE_ARMED", d.at?.toEpochMilliseconds(), null, nowMs, ns, o.id)
+                ReconcileAction.CANCEL ->
+                    if (!eligible && d.cancelReason == CancelReason.OUT_OF_PLAN && ledger.none { it.occurrence.id == o.id && it.member != null } &&
+                        occ.releaseOccurrence(ns, o.id).value == 1L) Unit
+                    else occ.setDesired("CANCELLED", null, d.cancelReason?.name, nowMs, ns, o.id)
+                ReconcileAction.FINALIZE -> occ.finalizeOccurrence(base.status(now).name, nowMs, ns, o.id)
+                ReconcileAction.MARK_MISSED, ReconcileAction.TIME_OUT -> {
+                    val event = if (d.action == ReconcileAction.TIME_OUT) MemberEvent.RingTimedOut(base.currentRing!!.cycleId, now) else MemberEvent.RecoveryMissed(now)
+                    val reduced = MemberReducer.reduce(base, event)
+                    if (reduced.state != base) writeMember(ns, reduced.state)
+                    occ.finalizeOccurrence(reduced.state.status(now).name, nowMs, ns, o.id)
+                }
+                ReconcileAction.NONE -> Unit
+            }
+        }
+        decisions
+    }
+
+    /**
+     * The user's own local opt-out (receive switch off) also closes this alarm's current ring/snooze on this device
+     * (PRD 6.4 마지막 단락), without recording a user dismissal: the row becomes a LOCAL_OPT_OUT tombstone and the member
+     * state (ring marks, snooze count) is kept as it was. Returns the closed occurrence IDs.
+     */
+    fun cancelStartedForOptOut(ns: String, alarmId: String, userId: String, now: Instant): List<String> = db.transactionWithResult {
+        occ.selectOpenOccurrences(ns).executeAsList().filter { it.alarm_id == alarmId }.mapNotNull { row ->
+            val status = loadMember(ns, row.occurrence_id, userId)?.status(now) ?: return@mapNotNull null
+            if (status != MemberStatus.RINGING && status != MemberStatus.SNOOZED) return@mapNotNull null
+            occ.setDesired("CANCELLED", null, CANCEL_LOCAL_OPT_OUT, now.toEpochMilliseconds(), ns, row.occurrence_id)
+            row.occurrence_id
+        }
+    }
+
+    /** Record what the OS adapter actually did, after the ledger commit. */
+    fun markApplied(ns: String, occurrenceId: String, applied: AppliedState, at: Instant?, now: Instant) {
+        occ.setApplied(applied.name, at?.toEpochMilliseconds(), now.toEpochMilliseconds(), ns, occurrenceId)
+    }
+
+    fun unapplied(ns: String): List<Occurrence> = occ.selectUnapplied(ns).executeAsList()
+
+    /** OS adapter detail for diagnostics/KPI split; written after the OS call, removed when the reservation is released. */
+    fun recordReservation(ns: String, occurrenceId: String, api: ReservationApi, triggerAt: Instant, now: Instant) {
+        device.upsertReservation(Os_reservation(ns, occurrenceId, api.name, triggerAt.toEpochMilliseconds(), now.toEpochMilliseconds()))
+    }
+
+    fun clearReservation(ns: String, occurrenceId: String) { device.deleteReservation(ns, occurrenceId) }
+    fun reservation(ns: String, occurrenceId: String): Os_reservation? = device.selectReservation(ns, occurrenceId).executeAsOneOrNull()
+    fun reservations(ns: String): List<Os_reservation> = device.selectReservations(ns).executeAsList()
+
+    // ---------------- device settings ----------------
+
+    fun saveDeviceSetting(ns: String, setting: DeviceAlarmSetting, now: Instant) {
+        device.upsertDeviceSetting(Device_alarm_setting(ns, setting.alarmId, setting.mode.name, if (setting.enabled) 1 else 0, now.toEpochMilliseconds()))
+    }
+
+    fun deviceSetting(ns: String, alarmId: String): DeviceAlarmSetting? = device.selectDeviceSetting(ns, alarmId).executeAsOneOrNull()?.let {
+        DeviceAlarmSetting(it.alarm_id, RingingModeSetting.valueOf(it.ringing_mode), it.enabled == 1L)
+    }
+
+    /** Direct Boot minimum view: what to re-arm at LOCKED_BOOT_COMPLETED. */
+    fun armed(ns: String): List<SelectArmed> = occ.selectArmed(ns).executeAsList()
+
+    // ---------------- consent ----------------
+
+    fun saveConsent(ns: String, consent: LocalConsent) {
+        val p = consent.confirmed
+        sync.upsertConsent(Consent_state(ns, p.alarmId, p.userId, if (p.optedIn) 1 else 0, p.revision, p.membershipEpoch, p.snoozeMinutes.toLong(),
+            p.dismissScope.name, p.snoozeScope.name, if (p.allowRemoteDismiss) 1 else 0, if (p.allowRemoteSnooze) 1 else 0,
+            p.dismissConsentEpoch, p.snoozeConsentEpoch, if (ActionType.DISMISS in consent.pendingRevoke) 1 else 0, if (ActionType.SNOOZE in consent.pendingRevoke) 1 else 0))
+    }
+
+    fun loadConsent(ns: String, alarmId: String, userId: String): LocalConsent? = sync.selectConsent(ns, alarmId, userId).executeAsOneOrNull()?.let { r ->
+        LocalConsent(
+            Participation(r.alarm_id, r.user_id, r.opted_in == 1L, r.revision, r.membership_epoch, r.snooze_minutes.toInt(), ActionScope.valueOf(r.dismiss_scope),
+                ActionScope.valueOf(r.snooze_scope), r.allow_remote_dismiss == 1L, r.allow_remote_snooze == 1L, r.dismiss_consent_epoch, r.snooze_consent_epoch),
+            buildSet { if (r.pending_revoke_dismiss == 1L) add(ActionType.DISMISS); if (r.pending_revoke_snooze == 1L) add(ActionType.SNOOZE) },
+        )
+    }
+
+    /** Local revoke blocks immediately and queues the fail-safe server write in the same transaction. */
+    fun revokeConsentLocally(ns: String, alarmId: String, userId: String, types: Set<ActionType>, upload: OutboxItem, now: Instant): LocalConsent = db.transactionWithResult {
+        val current = requireNotNull(loadConsent(ns, alarmId, userId)) { "no participation for $alarmId" }
+        current.revokeLocally(types).also {
+            saveConsent(ns, it)
+            sync.insertOutbox(ns, upload.idempotencyKey, upload.kind.name, upload.aggregateId, upload.payload, now.toEpochMilliseconds(), now.toEpochMilliseconds())
+        }
+    }
+
+    // ---------------- outbox ----------------
+
+    fun enqueue(ns: String, item: OutboxItem, now: Instant): Boolean =
+        sync.insertOutbox(ns, item.idempotencyKey, item.kind.name, item.aggregateId, item.payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+
+    fun due(ns: String, now: Instant, limit: Long = 50): List<Outbox> = sync.selectDueOutbox(ns, now.toEpochMilliseconds(), limit).executeAsList()
+    fun complete(id: Long) { sync.markOutboxDone(id) }
+    fun retry(id: Long, nextAttemptAt: Instant, error: String) { sync.markOutboxRetry(nextAttemptAt.toEpochMilliseconds(), error, id) }
+    /** 403/404/410 and other terminal answers end the row; it is never retried (PRD 6.4 큐·삭제). */
+    fun dead(id: Long, error: String) { sync.markOutboxDead(error, id) }
+    fun outboxCount(ns: String, status: String): Long = sync.countOutbox(ns, status).executeAsOne()
+
+    // ---------------- cursor / session ----------------
+
+    fun cursor(ns: String): Long? = sync.selectCursor(ns).executeAsOneOrNull()
+
+    /** Cursors only move forward; a FULL_SYNC_REQUIRED (410) calls [resetCursor] explicitly. */
+    fun advanceCursor(ns: String, eventSeq: Long, now: Instant) = db.transaction {
+        if (eventSeq > (cursor(ns) ?: -1)) sync.setCursor(Sync_cursor(ns, eventSeq, now.toEpochMilliseconds()))
+    }
+
+    fun resetCursor(ns: String) { sync.resetCursor(ns) }
+
+    fun saveSession(session: Session) { sync.upsertSession(session) }
+    fun session(ns: String): Session? = sync.selectSession(ns).executeAsOneOrNull()
+    fun sessions(): List<Session> = sync.selectSessions().executeAsList()
+
+    /** Logout/account switch: removes exactly one namespace (reservations are cancelled by the adapter first). */
+    fun purgeNamespace(ns: String) = db.transaction {
+        listOf(sync::purgeOutbox, sync::purgeConsent, sync::purgeCursor, sync::purgeSession, sync::purgeDefinitions, sync::purgeVersions,
+            sync::purgeRevisionMarks, sync::purgeOccurrences, sync::purgeMembers, sync::purgeJournal, sync::purgeEffects, sync::purgeMarks,
+            sync::purgeSeen, device::purgeDeviceSettings, device::purgeReservations).forEach { it(ns) }
+    }
+
+    // ---------------- helpers ----------------
+
+    private fun saveSeen(ns: String, scope: String, seen: SeenEvents) {
+        mem.deleteSeen(ns, scope)
+        seen.ids.forEachIndexed { i, id -> mem.insertSeen(Seen_event(ns, scope, id, i.toLong())) }
+    }
+
+    private fun Schedule_version.toDomain() = ScheduleVersion(schedule_version, instant(effective_at_ms), ScheduleRule(
+        LocalTime.parse(local_time), WeekdaySet(weekdays.toInt()), zone_id, LocalDate.parse(start_date), end_date?.let(LocalDate::parse), enabled == 1L))
+
+    private fun ScheduleVersion.toRow(ns: String, alarmId: String) = Schedule_version(ns, alarmId, version, effectiveAt.toEpochMilliseconds(),
+        rule.localTime.toString().take(5), rule.weekdays.bits.toLong(), rule.zoneId, rule.startDate.toString(), rule.endDate?.toString(), if (rule.enabled) 1 else 0)
+
+    private fun Occurrence.toPlanned() = PlannedOccurrence(occurrence_id, alarm_id, schedule_version, instant(planned_at_ms), LocalDate.parse(local_date))
+
+    private companion object {
+        const val KIND_ALARM = "ALARM"
+        /** cancel_reason of a started occurrence closed by the user's own local opt-out (not a CancelReason of the plan). */
+        const val CANCEL_LOCAL_OPT_OUT = "LOCAL_OPT_OUT"
+        /** Terminal rows older than this are left out of reconcile input (see selectOccurrencesForReconcile). */
+        val RECONCILE_LOOKBACK = 2.days
+        fun instant(ms: Long) = Instant.fromEpochMilliseconds(ms)
+        fun alarmScope(alarmId: String) = "alarm:$alarmId"
+        fun memberScope(occurrenceId: String, userId: String) = "member:$occurrenceId:$userId"
+    }
+}

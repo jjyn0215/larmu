@@ -1,0 +1,214 @@
+/* 시안 B 모션 레이어 — b-night.css(원본과 같은 파일) 위에 덮어쓴다.
+   변형은 transform·opacity·translate·scale 위주. 색 전환(카드 켜기/끄기)과 삭제 시 높이 접힘만 예외(한 번만 실행).
+   무한 반복(별·카드 하늘 흐름·해 호흡·해제 버튼 후광)은 .in-view(IntersectionObserver)일 때만 재생, 탭이 숨으면 정지. */
+
+/* ── 6. 별: 두 겹이 다른 주기로 반짝인다(투명도만) ── */
+.stars { background-image: none !important; animation: none !important; }
+.stars::before, .stars::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+.stars::before {
+  background-image:
+    radial-gradient(1.6px 1.6px at 8% 14%, #fff 50%, transparent 52%),
+    radial-gradient(1.8px 1.8px at 37% 9%, #fff 50%, transparent 52%),
+    radial-gradient(1.5px 1.5px at 61% 12%, #fff 50%, transparent 52%),
+    radial-gradient(2px 2px at 86% 8%, #fff 50%, transparent 52%),
+    radial-gradient(1.4px 1.4px at 55% 44%, #fff 50%, transparent 52%),
+    radial-gradient(1.3px 1.3px at 30% 58%, #fff 50%, transparent 52%);
+  animation: twinkle-a 5.2s ease-in-out infinite alternate;
+  animation-delay: var(--loop-t, 0ms);
+}
+.stars::after {
+  background-image:
+    radial-gradient(1.2px 1.2px at 22% 32%, #fff 50%, transparent 52%),
+    radial-gradient(1.1px 1.1px at 46% 27%, #fff 50%, transparent 52%),
+    radial-gradient(1.2px 1.2px at 74% 30%, #fff 50%, transparent 52%),
+    radial-gradient(1.2px 1.2px at 93% 24%, #fff 50%, transparent 52%),
+    radial-gradient(1.1px 1.1px at 15% 46%, #fff 50%, transparent 52%),
+    radial-gradient(1.1px 1.1px at 81% 48%, #fff 50%, transparent 52%);
+  animation: twinkle-b 7.4s ease-in-out infinite alternate;
+  animation-delay: calc(var(--loop-t, 0ms) - 2600ms);
+}
+.stars.dense::before {
+  background-image:
+    radial-gradient(1.6px 1.6px at 8% 6%, #fff 50%, transparent 52%),
+    radial-gradient(1.8px 1.8px at 37% 4%, #fff 50%, transparent 52%),
+    radial-gradient(1.5px 1.5px at 61% 6%, #fff 50%, transparent 52%),
+    radial-gradient(2px 2px at 88% 5%, #fff 50%, transparent 52%),
+    radial-gradient(1.4px 1.4px at 55% 22%, #fff 50%, transparent 52%),
+    radial-gradient(1.3px 1.3px at 30% 31%, #fff 50%, transparent 52%),
+    radial-gradient(1.3px 1.3px at 68% 36%, #fff 50%, transparent 52%),
+    radial-gradient(1.2px 1.2px at 42% 42%, #fff 50%, transparent 52%);
+}
+.stars.dense::after {
+  background-image:
+    radial-gradient(1.2px 1.2px at 22% 14%, #fff 50%, transparent 52%),
+    radial-gradient(1.1px 1.1px at 46% 12%, #fff 50%, transparent 52%),
+    radial-gradient(1.2px 1.2px at 74% 15%, #fff 50%, transparent 52%),
+    radial-gradient(1.2px 1.2px at 94% 18%, #fff 50%, transparent 52%),
+    radial-gradient(1.1px 1.1px at 12% 24%, #fff 50%, transparent 52%),
+    radial-gradient(1.1px 1.1px at 81% 28%, #fff 50%, transparent 52%),
+    radial-gradient(1px 1px at 4% 36%, #fff 50%, transparent 52%),
+    radial-gradient(1px 1px at 92% 40%, #fff 50%, transparent 52%);
+}
+.stars.faint::before, .stars.faint::after { animation: none; }
+@keyframes twinkle-a { from { opacity: 1; } to { opacity: .35; } }
+@keyframes twinkle-b { from { opacity: .4; } to { opacity: 1; } }
+
+/* ── 4. 알람 카드: 하늘 피부를 별도 층으로(뜨고 지는 연출 + 은은한 흐름) ── */
+.sky-dawn    { --skin-flow: linear-gradient(100deg, #FFE7C9 0%, #FFC2A1 27.5%, #F59A92 50%, #FFC2A1 72.5%, #FFE7C9 100%); }
+.sky-sunrise { --skin-flow: linear-gradient(100deg, #FFF3D1 0%, #FFD08A 25%, #FFA45C 50%, #FFD08A 75%, #FFF3D1 100%); }
+.sky-dusk    { --skin-flow: linear-gradient(100deg, #FFDCE6 0%, #EBB3E3 25%, #BCA0F6 50%, #EBB3E3 75%, #FFDCE6 100%); }
+.sky-moon    { --skin-flow: linear-gradient(100deg, #EEF1FF 0%, #C9D3FF 25%, #9FB0F7 50%, #C9D3FF 75%, #EEF1FF 100%); }
+.al-card { background: var(--surface-2); isolation: isolate; transition: color 420ms ease, box-shadow 600ms ease; }
+.al-card.off { border: 0; }
+.al-card::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1.5px dashed var(--line-strong);
+  opacity: 0; pointer-events: none; transition: opacity 420ms ease;
+}
+.al-card.off::after { opacity: 1; }
+.al-sky { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; z-index: -1; pointer-events: none; }
+.al-skin {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 200%; background: var(--skin-flow); translate: 0 0;
+  animation: skin-flow 18s ease-in-out infinite alternate;
+  animation-delay: calc(var(--loop-t, 0ms) + var(--loop-salt, 0ms));
+}
+@keyframes skin-flow { from { transform: translateX(0); } to { transform: translateX(-18%); } }
+.al-card.off .al-skin { translate: 0 101%; animation-play-state: paused; }
+.al-glow {
+  position: absolute; left: 6%; right: 6%; top: 10%; height: 180%; opacity: 0;
+  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(255, 248, 228, .95) 0%, rgba(255, 220, 170, .55) 42%, rgba(255, 220, 170, 0) 70%);
+}
+.al-card.fx-rise .al-skin { transition: translate var(--dur-rise, 775ms) var(--ease-rise, cubic-bezier(.2, .8, .2, 1)); }
+.al-card.fx-set .al-skin { transition: translate 640ms cubic-bezier(.45, 0, .55, 1); }
+.al-card .al-time, .al-card .al-name, .al-card .al-meta { transition: background-color 420ms ease, color 420ms ease; }
+.al-card.fx-leaving { overflow: hidden; }
+.fx-instant, .fx-instant *, .fx-instant::after { transition: none !important; }
+
+/* 스위치 손잡이: 스프링(knob) */
+.sw-knob { transition: transform var(--dur-knob, 180ms) var(--ease-knob, cubic-bezier(.2, 0, 0, 1)), background-color .18s; }
+
+/* 세그먼트: 선택 썸이 미끄러진다 */
+.seg { position: relative; }
+.seg-opt { position: relative; z-index: 1; transition: color 220ms ease; }
+.seg-opt.fx-under { background: transparent !important; box-shadow: none !important; }
+.seg-thumb { position: absolute; z-index: 0; pointer-events: none; transform-origin: 0 50%; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
+
+/* 탭 알약: 아이콘 뒤 별도 요소(탭 사이를 미끄러짐) */
+.tab-ic { position: relative; isolation: isolate; }
+.tab.on .tab-ic { background: none; }
+.tab-pill { position: absolute; inset: 0; border-radius: 16px; background: var(--tab-ind); z-index: -1; }
+
+/* ── 5. 숫자 롤링 ── */
+.roll-word { white-space: nowrap; }
+.roll-slot { display: inline-block; position: relative; }
+.roll-new { display: inline-block; }
+.roll-old { position: absolute; left: 0; top: 0; }
+
+/* ── 7. 울림·첫 시작: 해 ── */
+.horizon-sun {
+  transform-origin: 50% 100%;
+  animation: sun-breathe 7s ease-in-out infinite alternate;
+  animation-delay: var(--loop-t, 0ms);
+}
+@keyframes sun-breathe { from { transform: translate(-50%, 6px) scale(1); } to { transform: translate(-50%, 0) scale(1.035); } }
+.ring-night { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: linear-gradient(180deg, #010210 0%, #04051A 55%, #090824 100%); }
+.ring-dismiss::after {
+  content: ""; position: absolute; inset: -2px; border-radius: inherit; border: 2px solid rgba(255, 214, 160, .75);
+  pointer-events: none; opacity: 0;
+  animation: halo 2.6s cubic-bezier(.2, .6, .3, 1) infinite;
+  animation-delay: var(--loop-t, 0ms);
+}
+@keyframes halo { 0% { transform: scale(1); opacity: .7; } 70%, 100% { transform: scale(1.08, 1.2); opacity: 0; } }
+.as-fill { width: 100%; transform-origin: 0 50%; transition: transform 1s linear; }
+
+/* ── 8. 결과 연출 유령 ── */
+.fx-ghost { pointer-events: none; }
+.fx-ring { position: absolute; inset: 0; z-index: 35; overflow: hidden; }
+.fx-ring > .ring { height: 100%; }
+.fx-dawn {
+  position: absolute; inset: 0; opacity: 0;
+  background: radial-gradient(130% 85% at 50% 78%, #FFF4DE 0%, #FFDDB0 34%, #F6B3A2 64%, #B990CF 100%);
+}
+.fx-ring .ring > .fx-sun {
+  position: absolute; left: 50%; top: 60%; width: 320px; height: 320px; border-radius: 50%; z-index: 0; pointer-events: none;
+  background: radial-gradient(circle closest-side, #FFF7E4 0%, #FFE4B2 24%, rgba(255, 198, 132, .72) 46%, rgba(240, 140, 130, .3) 72%, rgba(240, 140, 130, 0) 100%);
+}
+.fx-night { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: #03041A; }
+.fx-ember {
+  position: absolute; left: 0; top: 0; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; z-index: 36; opacity: 0;
+  background: radial-gradient(circle, #FFF8E6 0%, #FFD39A 42%, rgba(255, 194, 122, 0) 72%);
+}
+
+/* ── 1·2. View Transitions ── */
+html[data-vt] .phone-screen { view-transition-name: b-screen; }
+html[data-vt] .phone-screen > .status-bar { view-transition-name: b-status; }
+html[data-vt] .phone-screen > .tabbar { view-transition-name: b-tabbar; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 180ms; }
+::view-transition-group(b-screen) { overflow: clip; border-radius: 44px; }
+::view-transition-group(b-tabbar) { overflow: clip; }
+::view-transition-old(b-tabbar):only-child { animation: 220ms cubic-bezier(.4, 0, 1, 1) both vt-drop; }
+::view-transition-new(b-tabbar):only-child { animation: var(--dur-sheet) var(--ease-sheet) both vt-lift; }
+
+/* 탭: 페이드 스루 + 하늘이 살짝 내려앉음, 탭 바는 새 상태 그대로(알약만 이동) */
+html[data-vt="tab"]::view-transition-old(b-screen) { animation: 140ms cubic-bezier(.4, 0, 1, 1) both vt-out; }
+html[data-vt="tab"]::view-transition-new(b-screen) { animation: 300ms 70ms cubic-bezier(0, 0, .2, 1) both vt-in-down; }
+html[data-vt="tab"]::view-transition-old(b-tabbar) { animation: none; opacity: 0; }
+html[data-vt="tab"]::view-transition-new(b-tabbar) { animation: none; }
+
+/* 하위 화면 푸시/팝 */
+html[data-vt="push"]::view-transition-old(b-screen) { animation: 260ms cubic-bezier(.4, 0, 1, 1) both vt-out-left; }
+html[data-vt="push"]::view-transition-new(b-screen) { animation: var(--dur-morph) var(--ease-morph) both vt-in-right, 200ms 40ms linear both vt-in; }
+html[data-vt="pop"]::view-transition-old(b-screen) { animation: 240ms cubic-bezier(.4, 0, 1, 1) both vt-out-right; }
+html[data-vt="pop"]::view-transition-new(b-screen) { animation: var(--dur-morph) var(--ease-morph) both vt-in-left, 200ms 40ms linear both vt-in; }
+
+/* 카드 ↔ 편집 시트(공유 요소): 카드 경계가 시트로 커지고, 시각 칩이 큰 시각으로 날아간다 */
+html[data-vt^="sheet"]::view-transition-old(b-screen) { animation: 200ms linear both vt-out; }
+html[data-vt^="sheet"]::view-transition-new(b-screen) { animation: 240ms 60ms linear both vt-in; }
+::view-transition-group(al-sheet) {
+  overflow: clip; border-radius: 28px 28px 44px 44px;
+  animation-duration: var(--dur-morph); animation-timing-function: var(--ease-morph);
+}
+::view-transition-group(al-time) { animation-duration: var(--dur-morph); animation-timing-function: var(--ease-morph); }
+/* 열 때: 카드 그림은 금방 빠지고 시트가 불투명하게 커진다. 닫을 때: 시트가 줄어든 뒤 끝에서 카드 그림이 나타난다. */
+::view-transition-old(al-sheet) { animation: 110ms linear both vt-out; }
+::view-transition-new(al-sheet) { animation: 110ms linear both vt-in; }
+html[data-vt="sheet-close"]::view-transition-old(al-sheet) { animation: 150ms 210ms linear both vt-out; }
+html[data-vt="sheet-close"]::view-transition-new(al-sheet) { animation: 150ms 150ms linear both vt-in; }
+::view-transition-old(al-time) { animation: 140ms linear both vt-out; }
+::view-transition-new(al-time) { animation: 220ms 90ms linear both vt-in; }
+html[data-vt="sheet-close"]::view-transition-old(al-time) { animation: 160ms 160ms linear both vt-out; }
+html[data-vt="sheet-close"]::view-transition-new(al-time) { animation: 160ms 160ms linear both vt-in; }
+::view-transition-new(al-sheet):only-child { animation: var(--dur-sheet) var(--ease-sheet) both vt-sheet-up; }
+::view-transition-old(al-sheet):only-child { animation: 280ms cubic-bezier(.4, 0, 1, 1) both vt-sheet-down; }
+
+html.bare-view::view-transition-group(b-screen) { border-radius: 0; }
+html.bare-view::view-transition-group(al-sheet) { border-radius: 28px 28px 0 0; }
+
+/* 밤 ↔ 새벽 테마: 천천히 교차 */
+html[data-vt="theme"]::view-transition-old(*), html[data-vt="theme"]::view-transition-new(*) { animation-duration: 420ms; }
+
+/* 모션 줄이기: 짧은 교차 페이드만 */
+html[data-vt="fade"]::view-transition-group(*) { animation-duration: 0s; }
+html[data-vt="fade"]::view-transition-old(*) { animation: 140ms linear both vt-out; }
+html[data-vt="fade"]::view-transition-new(*) { animation: 140ms linear both vt-in; }
+
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; } }
+@keyframes vt-in-down { from { opacity: 0; transform: translateY(-10px); } }
+@keyframes vt-out-left { to { opacity: 0; transform: translateX(-14%); } }
+@keyframes vt-in-right { from { transform: translateX(32%); } }
+@keyframes vt-out-right { to { opacity: 0; transform: translateX(24%); } }
+@keyframes vt-in-left { from { transform: translateX(-18%); } }
+@keyframes vt-sheet-up { from { transform: translateY(100%); } }
+@keyframes vt-sheet-down { to { transform: translateY(100%); } }
+@keyframes vt-drop { to { transform: translateY(100%); } }
+@keyframes vt-lift { from { transform: translateY(100%); } }
+
+/* ── 반복은 보일 때만(각 animation 단축 선언보다 뒤에 둔다: 단축 속성이 play-state를 running으로 되돌리므로) ── */
+.stars::before, .stars::after, .al-skin, .horizon-sun, .ring-dismiss::after { animation-play-state: paused; }
+.stars.in-view::before, .stars.in-view::after, .al-card.in-view .al-skin, .horizon-sun.in-view, .ring-dismiss.in-view::after { animation-play-state: running; }
+.al-card.off .al-skin { animation-play-state: paused; }
+html.doc-hidden *, html.doc-hidden *::before, html.doc-hidden *::after { animation-play-state: paused !important; }
+
+/* ── 모션 줄이기(시스템 또는 뷰어 토글): 반복·이동 끄기. 짧은 페이드는 WAAPI·VT에서 따로 남긴다 ── */
+html[data-reduce-motion] *, html[data-reduce-motion] *::before, html[data-reduce-motion] *::after { animation: none !important; transition: none !important; }
+html[data-reduce-motion] .al-card.off .al-skin { translate: none; opacity: 0; }

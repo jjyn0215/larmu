@@ -1,0 +1,140 @@
+/* Let's alarm — Apple 패턴 시안 디자인 토큰
+   색은 Let's alarm 자체 팔레트(라군 틸 + 바이올렛 + 앰버)이며 Apple 시스템 색 값을 쓰지 않는다.
+   글꼴은 시스템 글꼴 스택(Apple 기기에서는 시스템 글꼴, 그 밖에서는 Pretendard Variable). */
+
+@font-face {
+  font-family: "Pretendard Variable";
+  src: url("../assets/fonts/PretendardVariable.woff2") format("woff2-variations");
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --font: -apple-system, BlinkMacSystemFont, "Pretendard Variable", Pretendard, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+
+  /* 바탕(grouped) · 카드(elevated) */
+  --bg: #F1F3F2;
+  --bg-elev: #FFFFFF;
+  --bg-elev-2: #FFFFFF;
+  --sheet-bg: #F1F3F2;
+  --fill: #E3E7E5;
+  --fill-2: #ECEFEE;
+  --fill-press: #D6DCD9;
+
+  /* 글자 */
+  --label: #0E1412;
+  --label-2: #4C5551;
+  --label-3: #5F6864;
+  --label-on-fill: #3F4844;
+
+  /* 선 */
+  --sep: #D9DEDB;
+  --line-strong: #7A8480;
+
+  /* 강조 */
+  --tint: #086A77;
+  --tint-press: #05525C;
+  --on-tint: #FFFFFF;
+  --tint-soft: #DCEFF1;
+  --group: #5A43C4;
+  --group-soft: #ECE8FB;
+  --sun: #9C4F00;
+  --sun-soft: #FFF0DB;
+  --ok: #1B7440;
+  --ok-soft: #E1F3E7;
+  --warn: #8F5200;
+  --warn-soft: #FFF1DA;
+  --danger: #C02C28;
+  --danger-soft: #FCE9E8;
+
+  /* 재질(glass/vibrancy) */
+  --glass: rgba(250, 252, 251, .72);
+  --glass-strong: rgba(255, 255, 255, .86);
+  --glass-line: rgba(255, 255, 255, .7);
+  --glass-shadow: 0 8px 28px rgba(16, 28, 24, .14), 0 1px 3px rgba(16, 28, 24, .08);
+  --edge-fade: linear-gradient(to bottom, rgba(241, 243, 242, .96) 0%, rgba(241, 243, 242, .78) 55%, rgba(241, 243, 242, 0) 100%);
+  --scrim: rgba(8, 14, 12, .34);
+
+  /* 울림 화면(테마 무관) */
+  --ring-a: #08101F;
+  --ring-b: #1C1746;
+  --ring-c: #4A2440;
+  --ring-glow: #C2683A;
+  --ring-ink: #F6F7FB;
+  --ring-ink-2: #C9CEDB;
+  --ring-dismiss-bg: #F6F7FB;
+  --ring-dismiss-ink: #0B1220;
+
+  /* 타이포 램프(rem = Dynamic Type 확대 반영) */
+  --fs-large: 2.125rem;     /* 34 · 700 */
+  --fs-title1: 1.75rem;     /* 28 */
+  --fs-title2: 1.375rem;    /* 22 · 700 섹션 헤더 */
+  --fs-title3: 1.25rem;     /* 20 · 600 */
+  --fs-headline: 1.0625rem; /* 17 · 600 */
+  --fs-body: 1.0625rem;     /* 17 */
+  --fs-callout: 1rem;       /* 16 */
+  --fs-sub: .9375rem;       /* 15 */
+  --fs-foot: .8125rem;      /* 13 */
+  --fs-cap: .75rem;         /* 12 */
+  --fs-row-time: min(2.875rem, 64px);   /* 46 · 300 알람 행 시각 */
+  --fs-next-time: min(2.5rem, 56px);    /* 40 · 700 다음 울림 */
+  --fs-ring-time: min(6rem, 112px);     /* 96 · 200 울림 시각 */
+
+  /* 형태 */
+  --r-card: 26px;
+  --r-row: 26px;
+  --r-sheet: 38px;
+  --r-alert: 30px;
+  --r-pill: 999px;
+  --touch: 48px;
+  --gutter: 16px;
+
+  /* 모션(스프링은 js/motion.js가 linear()로 계산해 --ease-switch 등에 주입) */
+  --ease-out: cubic-bezier(.22, .9, .3, 1);
+  --ease-switch: cubic-bezier(.3, 1.3, .5, 1);
+  --dur-switch: 320ms;
+  --dur-fade: 200ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --bg-elev: #151918;
+  --bg-elev-2: #1E2321;
+  --sheet-bg: #101413;
+  --fill: #2A302E;
+  --fill-2: #232927;
+  --fill-press: #363D3A;
+
+  --label: #F2F5F4;
+  --label-2: #B4BDB9;
+  --label-3: #97A09C;
+  --label-on-fill: #C3CBC7;
+
+  --sep: #2C3331;
+  --line-strong: #7D8783;
+
+  --tint: #5CCFDB;
+  --tint-press: #8FE0E8;
+  --on-tint: #03252A;
+  --tint-soft: #0F3237;
+  --group: #B6A9FF;
+  --group-soft: #241E45;
+  --sun: #FFB75E;
+  --sun-soft: #33240F;
+  --ok: #63D592;
+  --ok-soft: #12301F;
+  --warn: #F3B45E;
+  --warn-soft: #33240F;
+  --danger: #FF7F76;
+  --danger-soft: #3A1715;
+
+  --glass: rgba(34, 40, 38, .72);
+  --glass-strong: rgba(40, 46, 44, .9);
+  --glass-line: rgba(255, 255, 255, .1);
+  --glass-shadow: 0 8px 28px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .08);
+  --edge-fade: linear-gradient(to bottom, rgba(0, 0, 0, .94) 0%, rgba(0, 0, 0, .7) 55%, rgba(0, 0, 0, 0) 100%);
+  --scrim: rgba(0, 0, 0, .52);
+}

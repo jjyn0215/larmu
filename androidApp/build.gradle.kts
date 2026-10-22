@@ -1,0 +1,68 @@
+import com.android.build.api.artifact.SingleArtifact
+import java.util.zip.ZipFile
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.compose)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.kotlin.serialization)
+}
+android {
+    namespace = "app.larmu"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "app.larmu"; minSdk = 29; targetSdk = 35; versionCode = 2; versionName = "0.0.2"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildFeatures { compose = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    buildTypes { debug { applicationIdSuffix = ".debug" } }
+    // Robolectric needs merged resources/manifest; one test JVM at a time (AGENTS.md: sequential, memory-bound).
+    testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxHeapSize = "1536m"; it.maxParallelForks = 1 } } }
+    // M0 spike only: overlay src/scheduleExact to swap USE_EXACT_ALARM for a revocable SCHEDULE_EXACT_ALARM.
+    if (providers.gradleProperty("spikeSchedulePermission").getOrElse("false").toBoolean()) {
+        flavorDimensions += "exactPermission"
+        productFlavors { create("scheduleExact") { dimension = "exactPermission"; applicationIdSuffix = ".schedule" } }
+    }
+}
+kotlin { jvmToolchain(17) }
+dependencies {
+    implementation(project(":shared")); implementation(project(":shared:storage"))
+    implementation(compose.material3); implementation(libs.activity.compose)
+    implementation(libs.sqldelight.android.driver)
+    implementation(libs.work.runtime)
+    implementation(libs.coroutines)
+    testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
+    testImplementation(libs.sqldelight.sqlite.driver)
+    testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
+    androidTestImplementation(kotlin("test")); androidTestImplementation(kotlin("test-junit"))
+    androidTestImplementation(libs.androidx.test.runner); androidTestImplementation(libs.androidx.test.ext.junit)
+}
+
+// Boundary check on each debug variant's own APK: the test-only conformance runner must never be packaged, while the
+// shared domain must be (proves the scan reads real dex type descriptors). Runs after every assemble<Variant>.
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        val apkDir = variant.artifacts.get(SingleArtifact.APK)
+        val loader = variant.artifacts.getBuiltArtifactsLoader()
+        val suffix = variant.name.replaceFirstChar { it.uppercase() }
+        val check = tasks.register("check${suffix}ApkBoundary") {
+            inputs.dir(apkDir)
+            doLast {
+                val apks = requireNotNull(loader.load(apkDir.get())) { "no APK metadata" }.elements.map { File(it.outputFile) }
+                check(apks.isNotEmpty()) { "no APK for ${variant.name}" }
+                apks.forEach { apk ->
+                    val dex = ZipFile(apk).use { zip ->
+                        zip.entries().asSequence().filter { Regex("classes\\d*\\.dex").matches(it.name) }
+                            .joinToString("") { zip.getInputStream(it).readBytes().toString(Charsets.ISO_8859_1) }
+                    }
+                    check("Lapp/larmu/shared/domain/OccurrenceId;" in dex) { "${apk.name}: shared domain missing, scan is not reading dex" }
+                    check("Lapp/larmu/shared/conformance/" !in dex) { "${apk.name}: test-only conformance runner packaged" }
+                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain present, conformance absent")
+                }
+            }
+        }
+        tasks.matching { it.name == "assemble$suffix" }.configureEach { finalizedBy(check) }
+    }
+}

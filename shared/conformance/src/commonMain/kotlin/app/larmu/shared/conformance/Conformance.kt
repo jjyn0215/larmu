@@ -1,0 +1,764 @@
+package app.larmu.shared.conformance
+
+import app.larmu.shared.domain.ActionGate
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmAggregateReducer
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmEditor
+import app.larmu.shared.domain.AlarmRecord
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.ConsentPolicy
+import app.larmu.shared.domain.EditResult
+import app.larmu.shared.domain.EffectId
+import app.larmu.shared.domain.Epochs
+import app.larmu.shared.domain.FanOutPlanner
+import app.larmu.shared.domain.LedgerEntry
+import app.larmu.shared.domain.LocalConsent
+import app.larmu.shared.domain.MemberActionGate
+import app.larmu.shared.domain.MemberEvent
+import app.larmu.shared.domain.MemberOccurrence
+import app.larmu.shared.domain.MemberReducer
+import app.larmu.shared.domain.MonotonicSnooze
+import app.larmu.shared.domain.MemberStatus
+import app.larmu.shared.domain.OccurrenceId
+import app.larmu.shared.domain.OccurrencePlanner
+import app.larmu.shared.domain.OwnActionRequest
+import app.larmu.shared.domain.OwnKind
+import app.larmu.shared.domain.OwnState
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.PlannedOccurrence
+import app.larmu.shared.domain.Receipts
+import app.larmu.shared.domain.ReceiverConsent
+import app.larmu.shared.domain.Reconciler
+import app.larmu.shared.domain.RecoveryAction
+import app.larmu.shared.domain.RecoveryPolicy
+import app.larmu.shared.domain.RemoteEffect
+import app.larmu.shared.domain.ResponseVisibility
+import app.larmu.shared.domain.RevisionGuard
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.domain.ScheduleTimeline
+import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.domain.ServerMemberReducer
+import app.larmu.shared.domain.Sha1
+import app.larmu.shared.domain.Uuids
+import app.larmu.shared.domain.WallTime
+import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.AlarmDefinitionDto
+import app.larmu.shared.protocol.AlarmUpsert
+import app.larmu.shared.protocol.DecimalLongSerializer
+import app.larmu.shared.protocol.Envelope
+import app.larmu.shared.protocol.EnvelopeValidator
+import app.larmu.shared.protocol.MessageType
+import app.larmu.shared.protocol.OccurrenceActionRequest
+import app.larmu.shared.protocol.OwnStateDto
+import app.larmu.shared.protocol.ParticipationDto
+import app.larmu.shared.protocol.PayloadBudget
+import app.larmu.shared.protocol.ProtocolCodec
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.ReceiverContext
+import app.larmu.shared.protocol.StopOccurrence
+import app.larmu.shared.protocol.UtcInstantSerializer
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * Executes the shared JSON fixtures (shared/fixtures) against the domain (PRD 9.1 KMP 동일성, NFR-012).
+ * Lives in commonMain so the server JVM, Android and future iOS/Desktop run the *same* judging code on their
+ * own classpath; tests only feed fixture text and assert an empty failure list. Unknown suite names fail, so a
+ * new fixture file cannot be skipped silently.
+ */
+object Conformance {
+    val SUITES: List<String> = listOf(
+        "consent", "consentMatrix", "memberReducer", "occurrenceId", "plan", "protocol", "reconcile", "recovery", "revision",
+        "sha1", "snoozeGate", "stringEscaping", "wallTimeToUtc",
+    )
+
+    data class Report(val suite: String, val cases: Int, val checks: Int, val failures: List<String>) {
+        val passed: Boolean get() = failures.isEmpty()
+    }
+
+    fun run(suite: String, fixtureJson: String): Report {
+        val root = Json.parseToJsonElement(fixtureJson).jsonObject
+        val ctx = Ctx()
+        when (suite) {
+            "wallTimeToUtc" -> wallTime(ctx, root)
+            "recovery" -> recovery(ctx, root)
+            "stringEscaping" -> ctx.case("value") { ctx.eq("value", "\$name \${template} \"\"\" \\ 한글\n", root.str("value")) }
+            "sha1" -> sha1(ctx, root)
+            "occurrenceId" -> occurrenceId(ctx, root)
+            "plan" -> plan(ctx, root)
+            "reconcile" -> reconcile(ctx, root)
+            "memberReducer" -> memberReducer(ctx, root)
+            "consent" -> consent(ctx, root)
+            "consentMatrix" -> consentMatrix(ctx, root)
+            "snoozeGate" -> snoozeGate(ctx, root)
+            "revision" -> revision(ctx, root)
+            "protocol" -> protocol(ctx, root)
+            else -> throw IllegalArgumentException("no conformance runner for fixture '$suite'")
+        }
+        return Report(suite, ctx.cases, ctx.checks, ctx.failures)
+    }
+}
+
+private class Ctx {
+    var cases = 0
+    var checks = 0
+    val failures = mutableListOf<String>()
+    private var current = ""
+
+    fun case(name: String, block: () -> Unit) {
+        cases++
+        val previous = current
+        current = if (previous.isEmpty()) name else "$previous/$name"
+        try { block() } catch (e: Throwable) { failures += "$current: threw ${e::class.simpleName}: ${e.message}" }
+        current = previous
+    }
+
+    fun eq(label: String, expected: Any?, actual: Any?) {
+        checks++
+        if (expected != actual) failures += "$current: $label expected <$expected> but was <$actual>"
+    }
+
+    fun fails(label: String, block: () -> Unit) {
+        checks++
+        if (runCatching(block).isSuccess) failures += "$current: $label expected failure but succeeded"
+    }
+}
+
+// ---- JSON helpers ----
+private fun JsonObject.has(k: String) = containsKey(k)
+private fun JsonObject.opt(k: String): JsonElement? = get(k)?.takeUnless { it is JsonNull }
+private fun JsonObject.str(k: String) = getValue(k).jsonPrimitive.content
+private fun JsonObject.optStr(k: String) = opt(k)?.jsonPrimitive?.content
+private fun JsonObject.long(k: String) = str(k).toLong()
+private fun JsonObject.optLong(k: String) = optStr(k)?.toLong()
+private fun JsonObject.int(k: String) = str(k).toInt()
+private fun JsonObject.optInt(k: String) = optStr(k)?.toInt()
+private fun JsonObject.bool(k: String) = getValue(k).jsonPrimitive.booleanOrNull ?: error("$k not boolean")
+private fun JsonObject.optBool(k: String) = opt(k)?.jsonPrimitive?.booleanOrNull
+private fun JsonObject.instant(k: String) = Instant.parse(str(k))
+private fun JsonObject.optInstant(k: String) = optStr(k)?.let(Instant::parse)
+private fun JsonObject.obj(k: String) = getValue(k).jsonObject
+private fun JsonObject.optObj(k: String) = opt(k)?.jsonObject
+private fun JsonObject.arr(k: String) = getValue(k).jsonArray
+private fun JsonObject.objs(k: String) = arr(k).map { it.jsonObject }
+private fun fmt(i: Instant?) = i?.let(UtcInstantSerializer::format)
+private fun minute(text: String) = LocalTime(text.substring(0, 2).toInt(), text.substring(3, 5).toInt())
+private fun hex(bytes: ByteArray) = bytes.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+private val DAY_NAMES = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+private fun weekdays(names: JsonArray?) = if (names == null) WeekdaySet.EVERY_DAY
+    else WeekdaySet.of(*names.map { DayOfWeek.entries[DAY_NAMES.indexOf(it.jsonPrimitive.content)] }.toTypedArray())
+
+/** Epoch field: missing key → [default], explicit null → null. */
+private fun JsonObject.epoch(k: String, default: Long?) = if (has(k)) optLong(k) else default
+
+// ---- suites ----
+private fun wallTime(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
+    ctx.case(c.str("name")) {
+        ctx.eq("utc", c.instant("utc"), WallTime.toInstant(LocalDateTime.parse(c.str("local")), TimeZone.of(c.str("zone"))))
+    }
+}
+
+private fun recovery(ctx: Ctx, root: JsonObject) {
+    val planned = root.instant("plannedAt")
+    val cases = root.objs("cases")
+    ctx.case("covers-all-actions") { ctx.eq("actions", RecoveryAction.entries.toSet(), cases.map { RecoveryAction.valueOf(it.str("action")) }.toSet()) }
+    cases.forEach { c ->
+        ctx.case(c.str("now")) { ctx.eq("action", c.str("action"), RecoveryPolicy.decide(planned, c.instant("now"), c.bool("handled")).name) }
+    }
+}
+
+private fun sha1(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
+    ctx.case(c.str("name")) {
+        val input = c.optStr("utf8")?.encodeToByteArray() ?: c.str("repeat").repeat(c.int("times")).encodeToByteArray()
+        ctx.eq("sha1", c.str("sha1"), hex(Sha1.digest(input)))
+    }
+}
+
+private fun occurrenceId(ctx: Ctx, root: JsonObject) {
+    ctx.case("namespace") {
+        val ns = root.obj("namespace")
+        ctx.eq("derived", ns.str("uuid"), Uuids.v5(ns.str("base"), ns.str("name").encodeToByteArray()))
+        ctx.eq("constant", ns.str("uuid"), OccurrenceId.NAMESPACE)
+        val effect = root.obj("effectNamespace")
+        ctx.eq("effect derived", effect.str("uuid"), Uuids.v5(effect.str("base"), effect.str("name").encodeToByteArray()))
+        ctx.eq("effect constant", effect.str("uuid"), EffectId.NAMESPACE)
+    }
+    root.objs("rfcExamples").forEach { c ->
+        ctx.case("rfc ${c.str("name")}") { ctx.eq("uuid", c.str("uuid"), Uuids.v5(c.str("namespace"), c.str("name").encodeToByteArray())) }
+    }
+    root.objs("cases").forEach { c ->
+        ctx.case(c.str("note")) {
+            val version = c.long("scheduleVersion")
+            val at = c.instant("plannedAt")
+            val name = OccurrenceId.canonicalName(c.str("alarmId"), version, at)
+            ctx.eq("name", c.str("name"), name)
+            ctx.eq("nameHex", c.str("nameHex"), hex(name.encodeToByteArray()))
+            ctx.eq("id", c.str("id"), OccurrenceId.of(c.str("alarmId"), version, at))
+        }
+    }
+    root.objs("invalid").forEach { c ->
+        ctx.case("invalid ${c.str("note")}") {
+            ctx.fails("of") { OccurrenceId.of(c.str("alarmId"), c.long("scheduleVersion"), c.instant("plannedAt")) }
+        }
+    }
+    root.objs("effects").forEach { c ->
+        ctx.case("effect ${c.str("type")} ${c.str("targetUserId")}") {
+            ctx.eq("id", c.str("id"), EffectId.of(c.str("originActionId"), c.str("targetUserId"), ActionType.valueOf(c.str("type"))))
+        }
+    }
+}
+
+private fun version(o: JsonObject, zoneId: String? = null, startDate: String? = null) = ScheduleVersion(
+    o.long("version"), o.instant("effectiveAt"),
+    ScheduleRule(
+        minute(o.str("localTime")), weekdays(o.opt("weekdays")?.jsonArray), zoneId ?: o.str("zoneId"),
+        LocalDate.parse(startDate ?: o.str("startDate")), o.optStr("endDate")?.let(LocalDate::parse), o.optBool("enabled") ?: true,
+    ),
+)
+
+private fun plan(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
+    ctx.case(c.str("name")) {
+        val versions = c.objs("versions").map { v -> version(v) }
+        val timeline = ScheduleTimeline(c.str("alarmId"), versions, c.optInstant("deletedAt"))
+        val q = c.obj("query")
+        val actual = when (q.str("kind")) {
+            "plan" -> OccurrencePlanner.plan(timeline, q.instant("from"), q.instant("until"))
+            else -> OccurrencePlanner.next(timeline, q.instant("after"), q.int("count"))
+        }
+        val displayZones = c.opt("display")?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+        fun render(id: String, v: Long, at: String, date: String, display: Map<String, String>) = "$id v$v $at $date $display"
+        val expected = c.objs("expected").map { e ->
+            render(e.str("id"), e.long("scheduleVersion"), e.str("plannedAt"), e.str("localDate"),
+                e.optObj("display")?.mapValues { it.value.jsonPrimitive.content }.orEmpty())
+        }
+        ctx.eq("occurrences", expected, actual.map { o ->
+            render(o.id, o.scheduleVersion, fmt(o.plannedAt)!!, o.localDate.toString(), displayZones.associateWith { z ->
+                o.plannedAt.toLocalDateTime(TimeZone.of(z)).toString().take(16)
+            })
+        })
+        actual.forEach { o ->
+            ctx.eq("verify ${o.id}", o, OccurrencePlanner.verify(timeline, o.scheduleVersion, o.plannedAt))
+            ctx.eq("verify wrong version ${o.id}", null, OccurrencePlanner.verify(timeline, o.scheduleVersion + 1, o.plannedAt))
+        }
+    }
+}
+
+// ---- member reducer ----
+private const val SELF = "11111111-1111-4111-8111-111111111111"
+
+private fun ownState(o: JsonObject?) = if (o == null) OwnState() else OwnState(
+    kind = o.optStr("kind")?.let(OwnKind::valueOf) ?: OwnKind.NONE,
+    snoozeUntil = o.optInstant("snoozeUntil"),
+    ownSnoozeCount = o.optInt("ownSnoozeCount") ?: 0,
+    remoteSnoozeCount = o.optInt("remoteSnoozeCount") ?: 0,
+    revision = o.optLong("revision") ?: 0,
+    actionAt = o.optInstant("actionAt"),
+    lastActionId = o.optStr("lastActionId"),
+)
+
+private fun memberEvent(e: JsonObject, occurrenceId: String, user: String, epoch: Long?): MemberEvent = when (val kind = e.str("event")) {
+    "ringStarted" -> MemberEvent.RingStarted(e.str("cycleId"), e.instant("at"))
+    "ringTimedOut" -> MemberEvent.RingTimedOut(e.str("cycleId"), e.instant("at"))
+    "recoveryMissed" -> MemberEvent.RecoveryMissed(e.instant("at"))
+    "localAction" -> MemberEvent.LocalAction(e.str("actionId"), ActionType.valueOf(e.str("type")),
+        e.optStr("scope")?.let(ActionScope::valueOf) ?: ActionScope.SELF_DEVICES, e.instant("at"), e.optInt("snoozeMinutes"))
+    "actionResult" -> MemberEvent.ActionResult(e.str("actionId"), e.bool("accepted"), e.optObj("state")?.let(::ownState), e.instant("at"))
+    "serverState" -> MemberEvent.ServerState(e.str("eventId"), e.epoch("membershipEpoch", epoch), ownState(e.obj("state")), e.instant("at"))
+    "effect" -> {
+        val f = e.obj("effect")
+        val effect = RemoteEffect(
+            f.str("effectId"), f.optStr("originActionId") ?: "origin", f.optStr("occurrenceId") ?: occurrenceId,
+            f.optStr("targetUserId") ?: user, ActionType.valueOf(f.str("type")), f.long("targetConsentEpoch"),
+            f.epoch("membershipEpoch", epoch), f.instant("expiresAt"), f.optInstant("snoozeUntil"), f.optInt("snoozeCount"),
+            f.optInt("remoteSnoozeCount"), f.optStr("ringingCycleId"),
+        )
+        val c = e.optObj("consent") ?: JsonObject(emptyMap())
+        val consent = ReceiverConsent(c.optBool("allow") ?: true, c.optLong("epoch") ?: effect.targetConsentEpoch,
+            c.optBool("pendingRevoke") ?: false, c.epoch("membershipEpoch", epoch))
+        MemberEvent.EffectDelivered(e.str("eventId"), effect, consent, e.instant("at"))
+    }
+    "effectRevoked" -> MemberEvent.EffectRevoked(e.str("eventId"), e.str("effectId"), e.instant("at"))
+    else -> error("unknown event $kind")
+}
+
+private fun checkMember(ctx: Ctx, s: MemberOccurrence, c: JsonObject) {
+    val at = c.instant("at")
+    if (c.has("status")) ctx.eq("status@${fmt(at)}", c.str("status"), s.status(at).name)
+    if (c.has("nextRingAt")) ctx.eq("nextRingAt@${fmt(at)}", c.optStr("nextRingAt"), fmt(s.nextRingAt(at)))
+    if (c.has("totalSnoozeCount")) ctx.eq("totalSnoozeCount", c.int("totalSnoozeCount"), s.totalSnoozeCount)
+    if (c.has("canSnooze")) {
+        val minutes = c.optInt("canSnooze")
+        ctx.eq("canSnooze(${minutes ?: 5})", minutes != null, s.canSnooze(at, minutes ?: 5))
+    }
+    if (c.has("dismissSource")) ctx.eq("dismissSource", c.optStr("dismissSource"), s.dismissSource?.name)
+    if (c.has("ownKind")) ctx.eq("ownKind", c.str("ownKind"), s.confirmed.kind.name)
+    c.optObj("journal")?.forEach { (id, status) -> ctx.eq("journal $id", status.jsonPrimitive.content, s.journal.firstOrNull { it.actionId == id }?.status?.name) }
+    c.optObj("effects")?.forEach { (id, applied) -> ctx.eq("effect $id applied", applied.jsonPrimitive.booleanOrNull, s.effects.firstOrNull { it.effectId == id }?.applied) }
+}
+
+private fun memberReducer(ctx: Ctx, root: JsonObject) {
+    val occurrenceId = root.str("occurrenceId")
+    val user = root.str("self")
+    val planned = root.instant("plannedAt")
+    root.objs("scenarios").forEach { sc ->
+        ctx.case(sc.str("name")) {
+            val epoch = sc.optLong("membershipEpoch")
+            var state = MemberOccurrence(occurrenceId, user, planned, epoch)
+            sc.objs("steps").forEachIndexed { i, step ->
+                val check = step.optObj("check")
+                if (check != null) { checkMember(ctx, state, check); return@forEachIndexed }
+                val result = MemberReducer.reduce(state, memberEvent(step, occurrenceId, user, epoch))
+                state = result.state
+                ctx.eq("step$i ${step.str("event")} outcome", step.str("expect"), result.outcome.name)
+                if (step.has("reason")) ctx.eq("step$i reason", step.str("reason"), result.reason)
+            }
+        }
+    }
+}
+
+// ---- reconcile ----
+private fun reconcile(ctx: Ctx, root: JsonObject) {
+    val alarm = root.str("alarm")
+    val zoneId = root.str("zoneId")
+    val zone = TimeZone.of(zoneId)
+    root.objs("scenarios").forEach { sc ->
+        ctx.case(sc.str("name")) {
+            val versions = sc.opt("versions")?.jsonArray?.map { version(it.jsonObject, zoneId, root.str("startDate")) }
+            val timeline = versions?.let { ScheduleTimeline(alarm, it, sc.optInstant("deletedAt")) }
+            val ledger = sc.objs("ledger").map { e ->
+                val v = e.long("version")
+                val at = e.instant("plannedAt")
+                val occurrence = PlannedOccurrence(OccurrenceId.of(alarm, v, at), alarm, v, at, at.toLocalDateTime(zone).date)
+                val events = e.opt("events")?.jsonArray?.map { memberEvent(it.jsonObject, occurrence.id, SELF, null) }.orEmpty()
+                val member = if (events.isEmpty()) null else MemberReducer.reduceAll(MemberOccurrence(occurrence.id, SELF, at, null), events).first
+                LedgerEntry(occurrence, e.optBool("cancelled") ?: false, e.optBool("finalized") ?: false, member)
+            }
+            val pinned = sc.optBool("pinned") ?: false
+            if (pinned) require(timeline == null) { "pinned scenarios have no rule" }
+            sc.objs("runs").forEach { run ->
+                val now = run.instant("now")
+                ctx.case("now=${fmt(now)}") {
+                    val clock = run.optObj("monotonicSnooze")?.entries?.associate { (key, v) ->
+                        val e = ledger.single { "v${it.occurrence.scheduleVersion}@${fmt(it.occurrence.plannedAt)}" == key }
+                        e.occurrence.id to MonotonicSnooze(v.jsonObject.instant("snoozeUntil"), v.jsonObject.instant("dueAt"))
+                    } ?: emptyMap()
+                    val decisions = if (pinned) Reconciler.reconcilePinned(ledger, now, clock)
+                        else Reconciler.reconcile(timeline, ledger, now, snoozeClock = clock)
+                    val actual = decisions.associate { d ->
+                        "v${d.occurrence.scheduleVersion}@${fmt(d.occurrence.plannedAt)}" to "${d.action} at=${fmt(d.at)} until=${fmt(d.ringUntil)} reason=${d.cancelReason}"
+                    }
+                    val expected = run.obj("expected").mapValues { (_, v) ->
+                        val o = v.jsonObject
+                        "${o.str("action")} at=${o.optStr("at")} until=${o.optStr("until")} reason=${o.optStr("reason")}"
+                    }
+                    ctx.eq("decisions", expected, actual)
+                }
+            }
+        }
+    }
+}
+
+// ---- consent / fan-out ----
+private fun participation(o: JsonObject, alarm: String) = Participation(
+    alarmId = o.optStr("alarmId") ?: alarm,
+    userId = o.str("userId"),
+    optedIn = o.optBool("optedIn") ?: true,
+    revision = o.optLong("revision") ?: 1,
+    membershipEpoch = o.epoch("membershipEpoch", 7),
+    snoozeMinutes = o.optInt("snoozeMinutes") ?: Participation.DEFAULT_SNOOZE_MINUTES,
+    dismissScope = o.optStr("dismissScope")?.let(ActionScope::valueOf) ?: ActionScope.SELF_DEVICES,
+    snoozeScope = o.optStr("snoozeScope")?.let(ActionScope::valueOf) ?: ActionScope.SELF_DEVICES,
+    allowRemoteDismiss = o.optBool("allowRemoteDismiss") ?: false,
+    allowRemoteSnooze = o.optBool("allowRemoteSnooze") ?: false,
+    dismissConsentEpoch = o.optLong("dismissConsentEpoch") ?: 0,
+    snoozeConsentEpoch = o.optLong("snoozeConsentEpoch") ?: 0,
+)
+
+private fun gate(o: JsonObject?) = if (o == null) ActionGate() else ActionGate(
+    o.optLong("actionRevision") ?: 0, o.optInt("snoozeCount") ?: 0, o.optInt("remoteSnoozeCount") ?: 0,
+    o.optObj("lastRemoteByActor")?.mapValues { Instant.parse(it.value.jsonPrimitive.content) }.orEmpty(),
+)
+
+private fun renderGate(g: ActionGate) = "rev=${g.actionRevision} total=${g.snoozeCount} remote=${g.remoteSnoozeCount} last=${g.lastRemoteByActor.mapValues { fmt(it.value) }.toList().sortedBy { it.first }}"
+
+private fun consent(ctx: Ctx, root: JsonObject) {
+    val alarm = root.str("alarm")
+    root.objs("policy").forEach { c ->
+        ctx.case("policy ${c.str("name")}") {
+            var p = participation(c.obj("start"), alarm)
+            c.objs("ops").forEach { op ->
+                val type = op.optStr("type")?.let(ActionType::valueOf)
+                when (op.str("op")) {
+                    "setAllow" -> p = ConsentPolicy.setAllow(p, type!!, op.bool("allow"))
+                    "revoke" -> p = ConsentPolicy.revoke(p, op.arr("types").map { ActionType.valueOf(it.jsonPrimitive.content) }.toSet())
+                    "setScope" -> when (val r = ConsentPolicy.setScope(p, type!!, ActionScope.valueOf(op.str("scope")), AlarmScope.valueOf(op.str("alarmScope")))) {
+                        is ConsentPolicy.Result.Ok -> { ctx.eq("setScope", op.str("expect"), "OK"); p = r.participation }
+                        is ConsentPolicy.Result.Rejected -> ctx.eq("setScope", op.str("expect"), r.code)
+                    }
+                }
+            }
+            val actual = mapOf(
+                "allowRemoteDismiss" to p.allowRemoteDismiss.toString(), "dismissConsentEpoch" to p.dismissConsentEpoch.toString(), "dismissScope" to p.dismissScope.name,
+                "allowRemoteSnooze" to p.allowRemoteSnooze.toString(), "snoozeConsentEpoch" to p.snoozeConsentEpoch.toString(), "snoozeScope" to p.snoozeScope.name,
+                "revision" to p.revision.toString(),
+            )
+            c.obj("expected").forEach { (k, v) -> ctx.eq(k, v.jsonPrimitive.content, actual[k]) }
+        }
+    }
+    root.objs("localConsent").forEach { c ->
+        ctx.case("local ${c.str("name")}") {
+            var local = LocalConsent(participation(c.obj("confirmed"), alarm))
+            c.objs("steps").forEachIndexed { i, step ->
+                val check = step.optObj("check")
+                if (check != null) {
+                    check.optObj("allows")?.forEach { (t, v) -> ctx.eq("step$i allows $t", v.jsonPrimitive.booleanOrNull, local.allows(ActionType.valueOf(t))) }
+                    if (check.has("pending")) ctx.eq("step$i pending", check.arr("pending").map { it.jsonPrimitive.content }.toSet(), local.pendingRevoke.map { it.name }.toSet())
+                    check.optObj("receiver")?.let { r ->
+                        val actual = local.receiver(ActionType.valueOf(r.str("type")))
+                        ctx.eq("step$i receiver", "${r.bool("allow")} ${r.long("epoch")} ${r.bool("pendingRevoke")}", "${actual.allow} ${actual.epoch} ${actual.pendingRevoke}")
+                    }
+                    return@forEachIndexed
+                }
+                when (step.str("op")) {
+                    "revokeLocally" -> local = local.revokeLocally(step.arr("types").map { ActionType.valueOf(it.jsonPrimitive.content) }.toSet())
+                    "applyServer" -> {
+                        val (next, outcome) = local.applyServer(participation(step.obj("server"), alarm))
+                        local = next
+                        ctx.eq("step$i outcome", step.str("expect"), outcome.name)
+                    }
+                }
+            }
+        }
+    }
+    val planned = root.instant("plannedAt")
+    val occurrence = PlannedOccurrence(OccurrenceId.of(alarm, 1, planned), alarm, 1, planned, planned.toLocalDateTime(TimeZone.UTC).date)
+    val actionId = root.str("actionId")
+    root.objs("fanOut").forEach { c ->
+        ctx.case("fanOut ${c.str("name")}") {
+            val a = c.obj("actor")
+            val actorId = a.str("userId")
+            val actor = FanOutPlanner.Actor(actorId, participation(JsonObject(a.obj("participation") + ("userId" to JsonPrimitive(actorId))), alarm),
+                a.optBool("membershipActive") ?: true, a.optBool("shareResponse") ?: false)
+            val r = c.obj("request")
+            val request = OwnActionRequest(actionId, ActionType.valueOf(r.str("type")), ActionScope.valueOf(r.str("requestedScope")), 0, r.instant("clientActionAt"))
+            val candidates = c.objs("candidates").map { k ->
+                FanOutPlanner.Candidate(
+                    participation(k.obj("participation"), alarm), k.optBool("membershipActive") ?: true, k.epoch("currentMembershipEpoch", 7),
+                    ownState(k.optObj("own")), gate(k.optObj("gate")),
+                    k.optObj("ringing")?.let { FanOutPlanner.RingingEvidence(it.instant("reportedAt"), it.bool("ringing"), it.str("cycleId")) },
+                )
+            }
+            val plan = FanOutPlanner.plan(actor, AlarmScope.valueOf(c.str("alarmScope")), occurrence, request, c.instant("serverReceivedAt"), candidates)
+            val e = c.obj("expected")
+            ctx.eq("noFanOut", e.optStr("noFanOut"), plan.noFanOut)
+            ctx.eq("effects", e.objs("effects").map { x ->
+                "${x.str("targetUserId")} ${x.str("type")} epoch=${x.long("targetConsentEpoch")} m=${x.optLong("membershipEpoch")} exp=${x.str("expiresAt")} " +
+                    "until=${x.optStr("snoozeUntil")} sc=${x.optInt("snoozeCount")} rsc=${x.optInt("remoteSnoozeCount")} cyc=${x.optStr("ringingCycleId")} actor=${x.optStr("visibleActorId")}"
+            }, plan.effects.map { x ->
+                "${x.targetUserId} ${x.type} epoch=${x.targetConsentEpoch} m=${x.membershipEpoch} exp=${fmt(x.expiresAt)} " +
+                    "until=${fmt(x.snoozeUntil)} sc=${x.snoozeCount} rsc=${x.remoteSnoozeCount} cyc=${x.ringingCycleId} actor=${x.visibleActorId}"
+            })
+            plan.effects.forEach { x -> ctx.eq("effectId ${x.targetUserId}", EffectId.of(actionId, x.targetUserId, x.type), x.effectId) }
+            ctx.eq("skipped", e.obj("skipped").mapValues { it.value.jsonPrimitive.content }, plan.skipped.mapValues { it.value.name })
+            ctx.eq("gates", e.obj("gates").mapValues { renderGate(gate(it.value.jsonObject)) }, plan.gates.mapValues { renderGate(it.value) })
+        }
+    }
+    root.objs("visibility").forEachIndexed { i, c ->
+        ctx.case("visibility $i") {
+            val view = ResponseVisibility.project(c.str("viewer"), ResponseVisibility.MemberResponse(c.str("member"), MemberStatus.valueOf(c.str("status")),
+                c.optStr("source")?.let(ResponseVisibility.Source::valueOf)), c.bool("shareResponse"))
+            val x = c.obj("expected")
+            ctx.eq("view", "${x.bool("visible")} ${x.optStr("status")} ${x.optStr("source")}", "${view.visible} ${view.status?.name} ${view.source?.name}")
+        }
+    }
+}
+
+private fun consentMatrix(ctx: Ctx, root: JsonObject) {
+    val alarm = root.str("alarm")
+    val actorId = root.str("actor")
+    val targetId = root.str("target")
+    val planned = root.instant("plannedAt")
+    val occurrence = PlannedOccurrence(OccurrenceId.of(alarm, 1, planned), alarm, 1, planned, planned.toLocalDateTime(TimeZone.UTC).date)
+    root.objs("cases").forEachIndexed { i, c ->
+        val type = ActionType.valueOf(c.str("type"))
+        ctx.case("$i ${c.str("type")} actor=${c.str("actor")} req=${c.str("requested")} rd=${c.bool("recipientAllowDismiss")} rs=${c.bool("recipientAllowSnooze")} share=${c.bool("shareResponse")}") {
+            val allow = c.bool("actorAllow")
+            val scope = ActionScope.valueOf(c.str("actorScope"))
+            val actorParticipation = if (type == ActionType.DISMISS) Participation(alarm, actorId, true, 1, 7, allowRemoteDismiss = allow, dismissScope = scope)
+                else Participation(alarm, actorId, true, 1, 7, allowRemoteSnooze = allow, snoozeScope = scope)
+            val target = Participation(alarm, targetId, true, 1, 7, allowRemoteDismiss = c.bool("recipientAllowDismiss"),
+                allowRemoteSnooze = c.bool("recipientAllowSnooze"), dismissConsentEpoch = 1, snoozeConsentEpoch = 1)
+            val plan = FanOutPlanner.plan(
+                FanOutPlanner.Actor(actorId, actorParticipation, true, c.bool("shareResponse")), AlarmScope.GROUP, occurrence,
+                OwnActionRequest("0f8fad5b-d9cb-469f-a165-70867728950e", type, ActionScope.valueOf(c.str("requested")), 0, root.instant("clientActionAt")),
+                root.instant("serverReceivedAt"),
+                listOf(FanOutPlanner.Candidate(target, true, 7, OwnState(), ActionGate(), FanOutPlanner.RingingEvidence(root.instant("ringingReportedAt"), true, "c1"))),
+            )
+            ctx.eq("noFanOut", c.optStr("noFanOut"), plan.noFanOut)
+            ctx.eq("targeted", c.bool("targeted"), plan.effects.any { it.targetUserId == targetId && it.type == type })
+            ctx.eq("skipped", c.optStr("skipped"), plan.skipped[targetId]?.name)
+            ctx.eq("visibleActorId", c.optStr("visibleActorId"), plan.effects.firstOrNull()?.visibleActorId)
+        }
+    }
+}
+
+// ---- snooze gate ----
+private fun snoozeGate(ctx: Ctx, root: JsonObject) {
+    val actor = root.str("actor")
+    val planned = root.instant("plannedAt")
+    val now = planned
+    root.objs("matrix").forEach { c ->
+        ctx.case("own=${c.int("own")} remote=${c.int("remote")}") {
+            val g = ActionGate(snoozeCount = c.int("own") + c.int("remote"), remoteSnoozeCount = c.int("remote"))
+            ctx.eq("remoteSkip", c.optStr("remoteSkip"), MemberActionGate.remoteSkip(g, actor, now)?.name)
+            ctx.eq("ownAllowed", c.bool("ownAllowed"), g.snoozeCount < MemberActionGate.MAX_TOTAL_SNOOZES)
+        }
+    }
+    root.objs("cooldown").forEachIndexed { i, c ->
+        ctx.case("cooldown $i") {
+            ctx.eq("skip", c.optStr("expect"), MemberActionGate.remoteSkip(gate(JsonObject(mapOf("lastRemoteByActor" to c.obj("lastRemoteByActor")))), actor, c.instant("now"))?.name)
+        }
+    }
+    val occurrence = PlannedOccurrence(OccurrenceId.of("7c9e6679-7425-40de-944b-e07fc1f90ae7", 1, planned), "7c9e6679-7425-40de-944b-e07fc1f90ae7", 1, planned,
+        planned.toLocalDateTime(TimeZone.UTC).date)
+    root.objs("ownActions").forEach { c ->
+        ctx.case(c.str("name")) {
+            val r = c.obj("request")
+            val request = OwnActionRequest(r.str("actionId"), ActionType.valueOf(r.str("type")), ActionScope.SELF_DEVICES, r.long("baseMemberRevision"),
+                r.instant("clientActionAt"), r.optInstant("snoozeUntil"))
+            val result = ServerMemberReducer.acceptOwn(ownState(c.optObj("own")), gate(c.optObj("gate")), request, occurrence, c.instant("now"), c.int("snoozeMinutes"))
+            val e = c.obj("expected")
+            val (kind, code, own, g) = when (result) {
+                is ServerMemberReducer.Result.Accepted -> listOf("ACCEPTED", null, result.own, result.gate)
+                is ServerMemberReducer.Result.AlreadyDismissed -> listOf("ALREADY_DISMISSED", null, result.own, null)
+                is ServerMemberReducer.Result.Conflict -> listOf("CONFLICT", result.code, result.own, null)
+                is ServerMemberReducer.Result.Rejected -> listOf("REJECTED", result.code, null, null)
+            }
+            ctx.eq("result", e.str("result"), kind)
+            if (e.has("code")) ctx.eq("code", e.str("code"), code)
+            e.optObj("own")?.forEach { (k, v) ->
+                val s = own as OwnState
+                val actual = when (k) {
+                    "kind" -> s.kind.name; "snoozeUntil" -> fmt(s.snoozeUntil); "ownSnoozeCount" -> s.ownSnoozeCount.toString()
+                    "remoteSnoozeCount" -> s.remoteSnoozeCount.toString(); "revision" -> s.revision.toString(); "lastActionId" -> s.lastActionId
+                    else -> error("unknown own field $k")
+                }
+                ctx.eq("own.$k", (v as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content, actual)
+            }
+            e.optObj("gate")?.let { x ->
+                val actual = g as ActionGate
+                ctx.eq("gate", "${x.long("actionRevision")} ${x.int("snoozeCount")} ${x.int("remoteSnoozeCount")}",
+                    "${actual.actionRevision} ${actual.snoozeCount} ${actual.remoteSnoozeCount}")
+            }
+        }
+    }
+}
+
+// ---- revision ----
+private fun revision(ctx: Ctx, root: JsonObject) {
+    val alarm = root.str("alarm")
+    root.objs("guard").forEachIndexed { i, c -> ctx.case("guard $i") { ctx.eq("decision", c.str("expect"), RevisionGuard.decide(c.optLong("current"), c.long("incoming")).name) } }
+    root.objs("epochs").forEachIndexed { i, c -> ctx.case("epoch $i") { ctx.eq("check", c.str("expect"), Epochs.check(c.optLong("current"), c.optLong("incoming")).name) } }
+    fun definition(op: JsonObject) = AlarmDefinition(alarm, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "rev${op.long("revision")}", op.long("revision"),
+        ScheduleVersion(op.long("scheduleVersion"), op.instant("effectiveAt"), ScheduleRule(minute(op.str("localTime")), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 1))))
+    root.objs("alarmSequences").forEach { sc ->
+        ctx.case(sc.str("name")) {
+            var record: AlarmRecord? = null
+            sc.objs("steps").forEachIndexed { i, step ->
+                val check = step.optObj("check")
+                if (check != null) {
+                    val r = record!!
+                    ctx.eq("step$i revision", check.long("revision"), r.revision)
+                    ctx.eq("step$i versions", check.arr("versions").map { it.jsonPrimitive.content.toLong() }, r.versions.map { it.version })
+                    ctx.eq("step$i tombstoned", check.bool("tombstoned"), r.isTombstoned)
+                    if (check.has("title")) ctx.eq("step$i title", check.str("title"), r.definition?.title)
+                    if (check.has("deletedAt")) ctx.eq("step$i deletedAt", check.str("deletedAt"), fmt(r.deletedAt))
+                    return@forEachIndexed
+                }
+                val result = when (step.str("op")) {
+                    "upsert" -> AlarmAggregateReducer.upsert(record, step.str("eventId"), definition(step))
+                    else -> AlarmAggregateReducer.delete(record, step.str("eventId"), step.long("revision"), step.instant("deletedAt"), alarm)
+                }
+                record = result.record
+                ctx.eq("step$i outcome", step.str("expect"), result.outcome.name)
+                if (step.has("reason")) ctx.eq("step$i reason", step.str("reason"), result.reason)
+            }
+        }
+    }
+    val prune = root.obj("prune")
+    val pruneVersions = prune.objs("versions").map { v ->
+        ScheduleVersion(v.long("scheduleVersion"), v.instant("effectiveAt"), ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 1)))
+    }
+    prune.objs("cases").forEach { c ->
+        ctx.case("prune ${c.str("retainAfter")}") {
+            val pruned = AlarmAggregateReducer.prune(AlarmRecord(alarm, null, pruneVersions, 3), c.instant("retainAfter"))
+            ctx.eq("versions", c.arr("expect").map { it.jsonPrimitive.content.toLong() }, pruned.versions.map { it.version })
+        }
+    }
+    val edits = root.obj("edits")
+    ctx.case("edits") {
+        val s = edits.obj("start")
+        fun rule(time: String) = ScheduleRule(minute(time), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 1))
+        var current = AlarmDefinition(alarm, AlarmScope.PERSONAL, SELF, null, s.str("title"), s.long("revision"),
+            ScheduleVersion(s.long("scheduleVersion"), s.instant("effectiveAt"), rule(s.str("localTime"))))
+        edits.objs("steps").forEachIndexed { i, step ->
+            val result = when (step.str("op")) {
+                "edit" -> AlarmEditor.edit(current, step.long("baseRevision"), step.str("title"), rule(step.str("localTime")), step.instant("acceptedAt"))
+                else -> AlarmEditor.delete(current, step.long("baseRevision"), step.instant("acceptedAt"))
+            }
+            when (result) {
+                is EditResult.Accepted -> {
+                    ctx.eq("step$i result", step.str("expect"), "ACCEPTED")
+                    current = result.definition
+                    ctx.eq("step$i revision", step.long("revision"), current.revision)
+                    ctx.eq("step$i scheduleVersion", step.long("scheduleVersion"), current.scheduleVersion)
+                    if (step.has("effectiveAt")) ctx.eq("step$i effectiveAt", step.str("effectiveAt"), fmt(current.effectiveAt))
+                    if (step.has("newScheduleVersion")) ctx.eq("step$i newScheduleVersion", step.bool("newScheduleVersion"), result.newScheduleVersion)
+                    if (step.has("deletedAt")) ctx.eq("step$i deletedAt", step.str("deletedAt"), fmt(current.deletedAt))
+                }
+                is EditResult.Conflict -> {
+                    ctx.eq("step$i result", step.str("expect"), "CONFLICT")
+                    ctx.eq("step$i currentRevision", step.long("currentRevision"), result.currentRevision)
+                }
+                EditResult.Gone -> ctx.eq("step$i result", step.str("expect"), "GONE")
+            }
+        }
+    }
+    root.objs("receipts").forEachIndexed { i, c ->
+        ctx.case("receipt $i") {
+            val existing = c.optObj("existing")?.let { Receipts.Receipt(it.str("key"), it.str("requestHash"), it.str("result")) }
+            val actual = when (val r = Receipts.check(existing, c.str("requestHash"))) {
+                Receipts.Check.New -> "NEW"
+                Receipts.Check.Conflict -> "CONFLICT"
+                is Receipts.Check.Replay -> "REPLAY ${r.result}"
+            }
+            ctx.eq("check", listOfNotNull(c.str("expect"), c.optStr("result")).joinToString(" "), actual)
+        }
+    }
+}
+
+// ---- protocol ----
+private fun protocol(ctx: Ctx, root: JsonObject) {
+    val json = ProtocolJson.strict
+    val forward = root.obj("forwardCompat")
+    ctx.case("forward-compat") {
+        val base = ProtocolCodec.decodeForClient(forward.str("base")) as ProtocolCodec.ClientDecode.Ok
+        val extended = ProtocolCodec.decodeForClient(forward.str("withUnknownFields"))
+        ctx.eq("unknown fields ignored by client", base.payload, (extended as? ProtocolCodec.ClientDecode.Ok)?.payload)
+        ctx.eq("envelope ignoring payload text", base.envelope, (extended as? ProtocolCodec.ClientDecode.Ok)?.envelope?.copy(payload = base.envelope.payload))
+        ctx.fails("strict envelope decode rejects unknown fields") { ProtocolJson.strict.decodeFromString(Envelope.serializer(), forward.str("withUnknownFields")) }
+        val fcm = ProtocolCodec.decodeFcmForClient(forward.obj("fcmWithUnknownKey").mapValues { it.value.jsonPrimitive.content })
+        ctx.eq("fcm unknown key ignored", base.envelope, (fcm as? ProtocolCodec.ClientDecode.Ok)?.envelope)
+        ctx.eq("newer schema", ProtocolCodec.ClientDecode.Unsupported("aaaaaaaa-0000-4000-8000-000000000009", "SCHEMA_VERSION"), ProtocolCodec.decodeForClient(forward.str("newerSchema")))
+        ctx.eq("unknown type in same schema", ProtocolCodec.ClientDecode.Failed("aaaaaaaa-0000-4000-8000-000000000009", "MALFORMED"), ProtocolCodec.decodeForClient(forward.str("unknownTypeSameSchema")))
+        ctx.eq("not json", ProtocolCodec.ClientDecode.Failed(null, "NOT_JSON_OBJECT"), ProtocolCodec.decodeForClient("[1]"))
+    }
+    root.objs("golden").forEach { g ->
+        ctx.case(g.str("name")) {
+            val wire = g.str("wire")
+            val envelope = ProtocolCodec.decodeEnvelope(wire)
+            ctx.eq("re-encoded wire", wire, ProtocolCodec.encodeEnvelope(envelope))
+            val payload = ProtocolCodec.decodePayload(envelope)
+            ctx.eq("payload re-encoded", envelope.payload, ProtocolCodec.encodePayload(payload))
+            val data = ProtocolCodec.toFcmData(envelope)
+            ctx.eq("fcm data", g.obj("fcmData").mapValues { it.value.jsonPrimitive.content }, data)
+            ctx.eq("fcm bytes", g.int("fcmBytes"), PayloadBudget.measure(data))
+            ctx.eq("fcm round trip", envelope, ProtocolCodec.fromFcmData(data))
+            ctx.eq("fits", true, PayloadBudget.fits(data))
+            when (payload) {
+                is AlarmUpsert -> {
+                    val definition = payload.definition.toDomain()
+                    ctx.eq("definition round trip", payload.definition, AlarmDefinitionDto.from(definition))
+                    payload.participation?.let { ctx.eq("participation round trip", it, ParticipationDto.from(it.toDomain())) }
+                    payload.ownStates.forEach { ctx.eq("own round trip", it, OwnStateDto.from(it.occurrenceId, it.toDomain())) }
+                    payload.effects.forEach { ctx.eq("effect target", envelope.targetUserId, it.toDomain(envelope.targetUserId, envelope.membershipEpoch).targetUserId) }
+                }
+                is StopOccurrence -> {
+                    ctx.eq("compact command", true, PayloadBudget.measure(data) <= PayloadBudget.COMPACT_COMMAND_TARGET_BYTES)
+                    ctx.eq("type", MessageType.STOP_OCCURRENCE, envelope.type)
+                }
+                else -> Unit
+            }
+        }
+    }
+    ctx.case("oversize-downgrades-to-fetch-hint") {
+        val o = root.obj("oversize")
+        val envelope = ProtocolCodec.decodeEnvelope(o.str("wire"))
+        val delivery = PayloadBudget.forRecipient(envelope, o.long("cursor"))
+        val hint = delivery as? PayloadBudget.Delivery.Hint ?: error("expected hint, got $delivery")
+        ctx.eq("original bytes", o.int("fcmBytes"), hint.originalBytes)
+        ctx.eq("hint data", ProtocolCodec.toFcmData(ProtocolCodec.decodeEnvelope(o.str("hintWire"))), hint.data)
+        ctx.eq("hint bytes", o.int("hintBytes"), hint.bytes)
+        ctx.eq("command downgraded", false, hint.commandDowngraded)
+    }
+    root.objs("sizeBoundary").forEach { b ->
+        ctx.case("size ${b.str("label")} ${b.int("count")}${b.str("suffix")}") {
+            val data = mapOf("k" to b.str("char").repeat(b.int("count")) + b.str("suffix"))
+            ctx.eq("bytes", b.int("bytes"), PayloadBudget.measure(data))
+            ctx.eq("fits", b.bool("fits"), PayloadBudget.fits(data))
+        }
+    }
+    val decimal = root.obj("decimal")
+    decimal.arr("valid").forEach { v ->
+        val text = v.jsonPrimitive.content
+        ctx.case("decimal ok $text") { ctx.eq("round trip", "\"$text\"", json.encodeToString(DecimalLongSerializer, json.decodeFromString(DecimalLongSerializer, "\"$text\""))) }
+    }
+    decimal.arr("invalid").forEach { v ->
+        val text = v.jsonPrimitive.content
+        ctx.case("decimal bad '$text'") { ctx.fails("decode") { json.decodeFromString(DecimalLongSerializer, "\"$text\"") } }
+    }
+    val validator = root.obj("validator")
+    val base = validator.obj("base")
+    val baseCtx = validator.obj("ctx")
+    validator.objs("cases").forEach { c ->
+        ctx.case("validate ${c.str("name")}") {
+            val mutated = (base + c.optObj("set").orEmpty()).filterKeys { it !in (c.opt("remove")?.jsonArray?.map { k -> k.jsonPrimitive.content }.orEmpty()) }
+            val envelope = ProtocolJson.tolerant.decodeFromJsonElement(Envelope.serializer(), JsonObject(mutated))
+            val ctxObj = JsonObject(baseCtx + c.optObj("ctx").orEmpty())
+            val receiver = ReceiverContext(ctxObj.str("userId"), ctxObj.str("deviceId"), ctxObj.long("sessionEpoch"),
+                ctxObj.obj("membershipEpochs").mapValues { it.value.jsonPrimitive.content.toLong() })
+            val verdict = EnvelopeValidator.validate(envelope, receiver, c.instant("now"))
+            ctx.eq("verdict", "${c.optStr("expect")} ${c.optStr("reason")}", "${verdict.ack?.name} ${verdict.reason}")
+        }
+    }
+    root.objs("priority").forEach { c ->
+        ctx.case("priority ${c.str("type")} ${c.bool("ringing")}") {
+            ctx.eq("priority", c.str("expect"), ProtocolCodec.priority(MessageType.valueOf(c.str("type")), c.bool("ringing")).name)
+        }
+    }
+    val requests = root.obj("actionRequests")
+    requests.arr("valid").forEach { r ->
+        ctx.case("request ok") { json.decodeFromString(OccurrenceActionRequest.serializer(), r.jsonPrimitive.content).also { ctx.eq("type", ActionType.SNOOZE, it.type) } }
+    }
+    requests.arr("invalid").forEachIndexed { i, r ->
+        ctx.case("request rejected $i") { ctx.fails("strict decode") { json.decodeFromString(OccurrenceActionRequest.serializer(), r.jsonPrimitive.content) } }
+    }
+    ctx.case("smuggled target list only passes a tolerant decoder") {
+        // Server request decoding must use strict: the tolerant decoder would silently drop targetUserIds.
+        val smuggled = requests.arr("invalid")[0].jsonPrimitive.content
+        ctx.eq("tolerant drops it", ActionType.SNOOZE, ProtocolJson.tolerant.decodeFromString(OccurrenceActionRequest.serializer(), smuggled).type)
+        ctx.fails("strict rejects it") { ProtocolJson.strict.decodeFromString(OccurrenceActionRequest.serializer(), smuggled) }
+    }
+    root.objs("instants").forEach { c ->
+        ctx.case("instant ${c.str("in")}") { ctx.eq("format", c.str("out"), UtcInstantSerializer.format(Instant.parse(c.str("in")))) }
+    }
+}
+
+private fun JsonObject?.orEmpty(): JsonObject = this ?: JsonObject(emptyMap())

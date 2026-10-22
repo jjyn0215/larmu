@@ -1,0 +1,108 @@
+/* Let's alarm — Linear 편 디자인 토큰.
+   Linear의 "다크 우선·1px 경계·미세한 광택·촘촘한 밀도" 원리만 차용했고 색 값은 자체 팔레트다
+   (Linear 인디고/보라 계열 미사용, Let's alarm 새벽 민트 + 앰버). 대비는 README 표 참고. */
+@font-face {
+  font-family: "Pretendard Variable";
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+  src: url("../assets/fonts/PretendardVariable.woff2") format("woff2-variations");
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #08090a;          /* 뷰어 바탕 */
+  --surface: #0e1012;     /* 화면 바탕 */
+  --surface-2: #14171a;   /* 카드·목록 */
+  --surface-3: #1a1e22;   /* 칩·호버 */
+  --surface-4: #22272c;   /* 선택·눌림 */
+  --line: #202429;        /* 장식 1px */
+  --line-2: #2b3036;      /* 카드 테두리 */
+  --line-hi: rgba(255, 255, 255, .07); /* 카드 윗변 광택선 */
+  --line-strong: #6e7782; /* 입력·스위치 꺼짐(UI 3:1) */
+  --text: #eceef1;
+  --text-2: #aab1ba;
+  --text-3: #8d95a0;
+  --accent: #5cd6a0;
+  --on-accent: #03140b;
+  --accent-ink: #7de3b5;
+  --accent-soft: #11291f;
+  --amber: #f0b560;
+  --amber-soft: #2a2112;
+  --red: #ff7d73;
+  --red-soft: #2e1514;
+  --cyan: #6cc9e8;
+  --cyan-soft: #10232b;
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, 0) 55%);
+  --sheen-strong: linear-gradient(180deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, .01) 60%);
+  --glow: radial-gradient(120% 80% at 50% -20%, rgba(92, 214, 160, .10), transparent 60%);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, .06), 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .4);
+  --shadow-card: 0 1px 0 rgba(0, 0, 0, .4);
+  --scrim: rgba(3, 4, 5, .62);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #e9ebee;
+  --surface: #fbfbfc;
+  --surface-2: #ffffff;
+  --surface-3: #f2f3f5;
+  --surface-4: #e8eaed;
+  --line: #e6e8eb;
+  --line-2: #dcdfe3;
+  --line-hi: rgba(255, 255, 255, .9);
+  --line-strong: #7a818b;
+  --text: #121417;
+  --text-2: #4a5059;
+  --text-3: #5e656f;
+  --accent: #0b7a4b;
+  --on-accent: #ffffff;
+  --accent-ink: #086a40;
+  --accent-soft: #e3f3ea;
+  --amber: #955400;
+  --amber-soft: #fbf0df;
+  --red: #c0352b;
+  --red-soft: #fbe9e7;
+  --cyan: #0a6c8a;
+  --cyan-soft: #e2f2f7;
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(255, 255, 255, 0) 60%);
+  --sheen-strong: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(246, 247, 249, 1));
+  --glow: radial-gradient(120% 80% at 50% -20%, rgba(11, 122, 75, .07), transparent 60%);
+  --shadow-pop: 0 0 0 1px rgba(16, 18, 22, .07), 0 12px 32px rgba(16, 18, 22, .14), 0 2px 6px rgba(16, 18, 22, .06);
+  --shadow-card: 0 1px 2px rgba(16, 18, 22, .05);
+  --scrim: rgba(16, 18, 22, .32);
+}
+
+:root {
+  --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Pretendard Variable", Pretendard, monospace;
+
+  /* 타이포 램프(앱: rem = sp) — 굵기 500~680, 자간 음수로 정밀한 인상 */
+  --fs-title: 1.5rem;        /* 24 / 680 화면 제목 */
+  --fs-hero: min(3.5rem, 72px);   /* 56 / 620 다음 울림 시각 */
+  --fs-ring: min(5.5rem, 112px);  /* 88 / 600 울림 시각 */
+  --fs-row-time: min(1.375rem, 32px); /* 22 / 620 목록 시각 */
+  --fs-body: .9375rem;       /* 15 / 520 행 제목 */
+  --fs-sub: .8125rem;        /* 13 / 480 메타·섹션 머리 */
+  --fs-cap: .75rem;          /* 12 / 560 칩·배지 */
+  --fs-kbd: .6875rem;        /* 11 단축키 */
+  --track-tight: -.022em;
+
+  /* 형태 */
+  --r-xs: 6px;
+  --r-s: 8px;
+  --r-m: 12px;
+  --r-l: 16px;
+  --r-xl: 22px;
+  --pill: 999px;
+  --touch: 48px;
+
+  /* 모션(우리가 정한 값 — Mobbin은 정지 이미지) */
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-std: cubic-bezier(.2, .8, .2, 1);
+  --ease-sheet: cubic-bezier(.32, .72, 0, 1);
+  --dur-1: 90ms;
+  --dur-2: 140ms;
+  --dur-3: 220ms;
+}

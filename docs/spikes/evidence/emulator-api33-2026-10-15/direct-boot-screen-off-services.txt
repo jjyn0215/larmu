@@ -1,0 +1,19 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{f4384a2 u0 dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService}
+    intent={cmp=dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService}
+    packageName=dev.letsalarm.android.debug
+    processName=dev.letsalarm.android.debug
+    baseDir=/data/app/~~mFaMXU1AfePuAk-ROAsVGw==/dev.letsalarm.android.debug-Fec-uQHrm0io1P9av67MOA==/base.apk
+    dataDir=/data/user/0/dev.letsalarm.android.debug
+    app=ProcessRecord{af0da8b 1426:dev.letsalarm.android.debug/u0a174}
+    allowWhileInUsePermissionInFgs=false
+    recentCallingPackage=dev.letsalarm.android.debug
+    recentCallingUid=10174
+    allowStartForeground=ALARM_MANAGER_ALARM_CLOCK
+    startForegroundCount=1
+    infoAllowStartForeground=[callingPackage: dev.letsalarm.android.debug; callingUid: 10174; uidState: RCVR; intent: Intent { cmp=dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeRingingService (has extras) }; code:ALARM_MANAGER_ALARM_CLOCK; tempAllowListReason:<broadcast:u0a174:dev.letsalarm.android.debug/dev.letsalarm.android.spike.SpikeAlarmReceiver,reason:,reasonCode:ALARM_MANAGER_ALARM_CLOCK,duration:10000,callingUid:10174>; targetSdkVersion:35; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null]
+    isForeground=true foregroundId=77 foregroundNoti=Notification(channel=spike-ringing shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0xe2 color=0x00000000 category=alarm vis=PRIVATE)
+    createTime=-11s769ms startingBgTimeout=--
+    lastActivity=-11s767ms restartTime=-11s767ms createdFromFg=false
+    startRequested=true delayedStop=false stopIfKilled=true callStart=true lastStartId=1

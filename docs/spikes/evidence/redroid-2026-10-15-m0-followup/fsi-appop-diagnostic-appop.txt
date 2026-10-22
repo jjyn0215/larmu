@@ -1,0 +1,2 @@
+Uid mode: USE_FULL_SCREEN_INTENT: allow
+USE_FULL_SCREEN_INTENT: deny

@@ -1,0 +1,130 @@
+name: lets-alarm
+# Local development / rehearsal stack (localhost only). Production uses compose.oracle.yaml (runtime-only, no builds).
+# Every container has mem_limit/cpus (PRD 6.6). Firebase credentials are added with compose.firebase.yaml only.
+services:
+  caddy:
+    image: caddy:2.10.0-alpine@sha256:ae4458638da8e1a91aafffb231c5f8778e964bca650c8a8cb23a7e8ac557aa3c
+    mem_limit: 150m
+    cpus: 0.10
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8080}
+    ports:
+      - "${CADDY_BIND_IP:-127.0.0.1}:${CADDY_PORT:-8088}:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../web/dist:/srv:ro
+      - caddy_data:/data
+    depends_on:
+      server:
+        condition: service_healthy
+  server:
+    image: ${SERVER_IMAGE:-lets-alarm-server:local}
+    build:
+      context: ..
+      dockerfile: deploy/server.Dockerfile
+    mem_limit: 2g
+    cpus: 0.55
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: ${SERVER_HOST:-0.0.0.0}
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      JDBC_URL: ${JDBC_URL:-jdbc:postgresql://postgres:5432/alarm}
+      DB_USER: ${DB_USER:-alarm}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+      DEPLOY_ENV: ${DEPLOY_ENV:-dev}
+      APP_MASTER_KEY: ${APP_MASTER_KEY:?APP_MASTER_KEY required}
+      AUTH_VERIFIER: ${AUTH_VERIFIER:-disabled}
+      PUSH_SENDER: ${PUSH_SENDER:-disabled}
+      WEB_ORIGINS: ${WEB_ORIGINS:-http://localhost:8088}
+      WEB_COOKIE_SECURE: ${WEB_COOKIE_SECURE:-false}
+      WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-20}
+      REVOCATION_JOURNAL_DIR: /var/lib/letsalarm/revocations
+      JAVA_OPTS: -Xmx1280m -XX:MaxDirectMemorySize=192m
+    volumes:
+      - revocations:/var/lib/letsalarm/revocations
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD-SHELL, 'curl --fail --silent "http://localhost:$${SERVER_PORT}/api/health/ready"']
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    stop_grace_period: 20s
+  postgres:
+    image: ${POSTGRES_IMAGE:-lets-alarm-postgres:local}
+    build:
+      context: ..
+      dockerfile: deploy/postgres-pitr.Dockerfile
+    mem_limit: 3g
+    cpus: 0.60
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-alarm}
+      POSTGRES_USER: ${DB_USER:-alarm}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+      PGBACKREST_REPO1_CIPHER_PASS: ${PGBACKREST_CIPHER_PASS:?PGBACKREST_CIPHER_PASS required}
+      PGBACKREST_PG1_USER: ${DB_USER:-alarm}
+    # PITR (PRD 6.7): archive_timeout 60s bounds RPO under low traffic; archive-push is asynchronous with a bounded spool.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=32
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=pgbackrest --stanza=alarm archive-push %p
+      - -c
+      - archive_timeout=60
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - pg_socket:/var/run/postgresql
+      - pgbackrest_repo:/var/lib/pgbackrest
+      - pgbackrest_spool:/var/spool/pgbackrest
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  pgbackrest:
+    image: ${POSTGRES_IMAGE:-lets-alarm-postgres:local}
+    user: postgres
+    mem_limit: 500m
+    cpus: 0.10
+    restart: unless-stopped
+    entrypoint: [/bin/sh, /scripts/pitr-loop.sh]
+    environment:
+      PGBACKREST_REPO1_CIPHER_PASS: ${PGBACKREST_CIPHER_PASS:?PGBACKREST_CIPHER_PASS required}
+      PGBACKREST_PG1_USER: ${DB_USER:-alarm}
+    # Newest backup ≤26h old and last archive check ≤90 min (review M-7).
+    healthcheck:
+      test: [CMD-SHELL, /bin/sh /scripts/pitr-health.sh]
+      interval: 5m
+      timeout: 30s
+      retries: 2
+      start_period: 10m
+      start_interval: 15s
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - pg_socket:/var/run/postgresql
+      - pgbackrest_repo:/var/lib/pgbackrest
+      - pgbackrest_spool:/var/spool/pgbackrest
+      - ./backup:/scripts:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  postgres_data:
+  pg_socket:
+  pgbackrest_repo:
+  pgbackrest_spool:
+  revocations:
+  caddy_data:

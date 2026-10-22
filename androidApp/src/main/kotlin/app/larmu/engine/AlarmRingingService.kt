@@ -1,0 +1,289 @@
+package app.larmu.engine
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import app.larmu.R
+
+/**
+ * The one ringing FGS for sound and vibration modes (PRD 5.2 울림 FGS, 6.3.4). Type per [RingingPolicy] (API34+
+ * systemExempted, real audio adds mediaPlayback; API29~33 never pass unknown types). Vibration starts immediately and
+ * repeats; audio waits for focus with short retries (M0: API35 grants focus ~0.3s after a background start). Each ring
+ * stops at its own deadline (10 min or occurrence expiry); dismiss/snooze/timeout release sound, vibration, focus and
+ * the wake lock together. Vibrate-only mode plays no audio at all (no silent loop).
+ */
+class AlarmRingingService : Service() {
+    private class Active(val request: RingRequest, val timeout: Runnable)
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val active = linkedMapOf<String, Active>()
+    private var vibrator: Vibrator? = null
+    private var player: MediaPlayer? = null
+    private var focus: AudioFocusRequest? = null
+    private var audioPending = false
+    private var wake: PowerManager.WakeLock? = null
+    private var foregroundType = -1
+    private val log: EngineLog get() = AndroidEngineLog
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        current = this
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val request = intent?.let(RingExtras::get)
+        if (request == null) {
+            // Sticky restart after the process died while ringing. Nothing to restore in this new process: the ledger decides
+            // and an alarm trigger (RESUME) restarts the ring, so this start must not be sticky again (review item 4).
+            log.event("RINGING_SERVICE_RESTART", "active" to active.size)
+            if (active.isEmpty()) {
+                EngineHost.get(this).submit { it.reconcileAll("SERVICE_RESTART") }
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            return START_STICKY
+        }
+        if (!enterForeground(request)) return if (active.isEmpty()) START_NOT_STICKY else START_STICKY
+        if (RingingRegistry.get(request.occurrenceId)?.request?.cycleId != request.cycleId) {
+            // Stopped (dismissed/closed) before the service got here.
+            log.event("RING_SKIPPED_STOPPED", "occurrenceId" to request.occurrenceId)
+            if (active.isEmpty()) {
+                finishService()
+                return START_NOT_STICKY
+            }
+            refreshForeground()
+            return START_STICKY
+        }
+        begin(request)
+        // Sticky only while a ring is active: its state lives in the ledger, a restart reconciles and resumes it.
+        return START_STICKY
+    }
+
+    /**
+     * startForeground must follow startForegroundService, even for a skipped request and even when the policy finds no
+     * eligible type any more (exact permission revoked between trigger and start): stopping a service that never called
+     * startForeground crashes the app (AOSP ActiveServices.bringDownServiceLocked → ForegroundServiceDidNotStartInTimeException,
+     * API29~35, reproduced on redroid API35). startForeground clears that obligation before its policy checks, so a rejection
+     * thrown by it (ForegroundServiceStartNotAllowedException, SecurityException) is safe to answer with stopSelf.
+     * Without a policy type the type the alarm would normally use is attempted; the OS decides, the result is recorded.
+     */
+    private fun enterForeground(request: RingRequest): Boolean {
+        val modes = active.values.map { it.request.mode } + request.mode
+        val mode = if (RingingMode.SOUND in modes) RingingMode.SOUND else RingingMode.VIBRATE_ONLY
+        val caps = RingingCapabilities.read(this)
+        val plan = RingingPolicy.fgsPlan(caps.sdkInt, mode, caps.exactAlarm)
+        val type = plan?.type ?: RingingPolicy.fgsPlan(caps.sdkInt, mode, exactAlarmAllowed = true)!!.type
+        return try {
+            val notification = runCatching { RingingNotifications.ringing(this, request, active.size + 1) }
+                .getOrElse { RingingNotifications.minimal(this) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notification, type)
+            else startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notification)
+            if (type != foregroundType) log.event("FGS_STARTED", "occurrenceId" to request.occurrenceId, "requestedType" to type,
+                "actualType" to (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) foregroundServiceType else null), "sdk" to caps.sdkInt,
+                "policyType" to plan?.type)
+            foregroundType = type
+            true
+        } catch (error: Exception) {
+            log.event("FGS_START_REJECTED", "occurrenceId" to request.occurrenceId, "type" to type, "policyType" to plan?.type,
+                "error" to error.javaClass.simpleName, "detail" to error.message)
+            RingingRegistry.remove(request.occurrenceId)
+            RingingRegistry.put(RingingRegistry.ActiveRing(request, limited = true))
+            RingingNotifications.showLimited(this, request)
+            if (active.isEmpty()) finishService()
+            false
+        }
+    }
+
+    private fun begin(request: RingRequest) {
+        active.remove(request.occurrenceId)?.let { handler.removeCallbacks(it.timeout) }
+        val timeout = Runnable {
+            log.event("RING_DEADLINE", "occurrenceId" to request.occurrenceId, "cycleId" to request.cycleId)
+            EngineHost.get(this).submit { it.onRingDeadline(request.occurrenceId, request.cycleId) }
+        }
+        active[request.occurrenceId] = Active(request, timeout)
+        val remaining = (request.ringUntil.toEpochMilliseconds() - System.currentTimeMillis()).coerceAtLeast(0)
+        handler.postDelayed(timeout, remaining)
+        acquireWakeLock(remaining)
+        startVibration()
+        if (request.mode == RingingMode.SOUND) startAudio()
+        log.event("RING_OUTPUTS", "occurrenceId" to request.occurrenceId, "mode" to request.mode.name, "remainingMs" to remaining,
+            "hasVibrator" to vibrator?.hasVibrator(), "active" to active.size)
+        ForegroundTracker.resumedActivity()?.takeUnless { it is AlarmActivity }?.let { activity ->
+            log.event("FOREGROUND_UI_DISPATCH", "occurrenceId" to request.occurrenceId)
+            activity.startActivity(Intent(activity, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /** Called on the main thread by [AndroidRingingPort.stop] after the ledger recorded the reason. */
+    fun stopRing(occurrenceId: String, reason: StopReason) {
+        val removed = active.remove(occurrenceId) ?: return
+        handler.removeCallbacks(removed.timeout)
+        log.event("RING_STOPPED", "occurrenceId" to occurrenceId, "reason" to reason.name,
+            "ringingMs" to (System.currentTimeMillis() - removed.request.startedAt.toEpochMilliseconds()), "remaining" to active.size)
+        if (active.isEmpty()) finishService() else refreshForeground()
+    }
+
+    private fun refreshForeground() {
+        val latest = active.values.last().request
+        if (active.values.none { it.request.mode == RingingMode.SOUND }) releaseAudio()
+        getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, RingingNotifications.ringing(this, latest, active.size))
+    }
+
+    /** Releases every output together and records what was actually held, so cleanup evidence is not hard-coded. */
+    private fun finishService() {
+        val held = listOf("vibration" to (vibrator != null), "audio" to (player != null), "focus" to (focus != null), "wakeLock" to (wake?.isHeld == true))
+        releaseOutputs()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        log.event("FGS_CLEANUP", *held.map { (k, v) -> "released_$k" to v }.toTypedArray(), "wakeLockHeldAfter" to (wake?.isHeld == true))
+    }
+
+    private fun acquireWakeLock(remainingMs: Long) {
+        val lock = wake ?: getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "larmu:ringing").also { wake = it }
+        lock.setReferenceCounted(false)
+        lock.acquire(remainingMs + WAKE_MARGIN_MS)
+    }
+
+    private fun startVibration() {
+        if (vibrator != null) return
+        val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) getSystemService(VibratorManager::class.java).defaultVibrator
+            else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
+        vibrator = device
+        val effect = VibrationEffect.createWaveform(VIBRATION_PATTERN, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) device.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        else @Suppress("DEPRECATION") device.vibrate(effect, ALARM_ATTRIBUTES)
+    }
+
+    private val soundActive get() = active.values.any { it.request.mode == RingingMode.SOUND }
+
+    private var focusAttempts = 0
+    private var waitingForCall = false
+
+    private fun startAudio(first: Boolean = true) {
+        if (player != null || (audioPending && first)) return
+        audioPending = true
+        val audio = getSystemService(AudioManager::class.java)
+        if (AudioPolicy.inCall(audio.mode)) {
+            // In a call: vibration only, no focus request and no playback into the call; re-check until the call ended.
+            if (!waitingForCall) log.event("AUDIO_DEFERRED_IN_CALL", "mode" to audio.mode)
+            waitingForCall = true
+            focusAttempts = 0
+            handler.postDelayed({ if (audioPending && soundActive) startAudio(first = false) }, AudioPolicy.CALL_CHECK_MS)
+            return
+        }
+        waitingForCall = false
+        val request = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(ALARM_ATTRIBUTES)
+            .setOnAudioFocusChangeListener { log.event("AUDIO_FOCUS_CHANGE", "value" to it) }.build()
+        val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        focusAttempts++
+        when (AudioPolicy.next(audio.mode, granted, focusAttempts)) {
+            AudioPolicy.Step.RETRY_FOCUS -> {
+                handler.postDelayed({ if (audioPending && soundActive) startAudio(first = false) }, AudioPolicy.FOCUS_RETRY_MS)
+                return
+            }
+            AudioPolicy.Step.WAIT_FOR_CALL_END -> {
+                if (granted) audio.abandonAudioFocusRequest(request)
+                handler.postDelayed({ if (audioPending && soundActive) startAudio(first = false) }, AudioPolicy.CALL_CHECK_MS)
+                return
+            }
+            AudioPolicy.Step.PLAY, AudioPolicy.Step.PLAY_WITHOUT_FOCUS -> Unit
+        }
+        if (granted) focus = request
+        // Focus is cooperative: after the retry window the alarm still plays (recorded), it never goes silent for it.
+        log.event(if (granted) "AUDIO_FOCUS_GRANTED" else "AUDIO_FOCUS_DENIED", "attempts" to focusAttempts)
+        player = createPlayer()
+        audioPending = false
+        watchCalls()
+    }
+
+    /** While sound plays, a call that starts later pauses it; it continues once the call ended. */
+    private fun watchCalls() {
+        handler.postDelayed({
+            val p = player ?: return@postDelayed
+            if (!soundActive) return@postDelayed
+            val inCall = AudioPolicy.inCall(getSystemService(AudioManager::class.java).mode)
+            runCatching {
+                if (inCall && p.isPlaying) { p.pause(); log.event("AUDIO_PAUSED_IN_CALL") }
+                else if (!inCall && !p.isPlaying) { p.start(); log.event("AUDIO_RESUMED_AFTER_CALL") }
+            }
+            watchCalls()
+        }, AudioPolicy.CALL_CHECK_MS)
+    }
+
+    private fun createPlayer(): MediaPlayer? {
+        val system = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
+        val sources = listOfNotNull(system?.let { "system" to it }, "bundled" to null)
+        for ((label, uri) in sources) {
+            val created = runCatching {
+                MediaPlayer().apply {
+                    setAudioAttributes(ALARM_ATTRIBUTES)
+                    if (uri != null) setDataSource(this@AlarmRingingService, uri)
+                    else resources.openRawResourceFd(R.raw.alarm_tone).use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+                    isLooping = true
+                    prepare()
+                    start()
+                }
+            }
+            created.onSuccess { log.event("AUDIO_STARTED", "source" to label, "playing" to it.isPlaying); return it }
+            created.onFailure { log.event("AUDIO_SOURCE_FAILED", "source" to label, "error" to it.javaClass.simpleName) }
+        }
+        log.event("AUDIO_FAILED")
+        return null
+    }
+
+    private fun releaseAudio() {
+        audioPending = false
+        waitingForCall = false
+        focusAttempts = 0
+        player?.runCatching { stop(); release() }
+        player = null
+        focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
+        focus = null
+    }
+
+    private fun releaseOutputs() {
+        handler.removeCallbacksAndMessages(null)
+        active.clear()
+        vibrator?.cancel()
+        vibrator = null
+        releaseAudio()
+        wake?.let { if (it.isHeld) it.release() }
+        wake = null
+    }
+
+    override fun onDestroy() {
+        if (active.isNotEmpty()) log.event("RINGING_SERVICE_DESTROYED", "active" to active.size)
+        releaseOutputs()
+        if (current === this) current = null
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile var current: AlarmRingingService? = null
+            private set
+        private const val WAKE_MARGIN_MS = 5_000L
+        /** Repeating alarm waveform: 0.8s on / 0.6s off, repeated from index 0. */
+        val VIBRATION_PATTERN = longArrayOf(0, 800, 600)
+        val ALARM_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+
+        fun startIntent(context: Context, request: RingRequest): Intent = RingExtras.put(Intent(context, AlarmRingingService::class.java), request)
+
+    }
+}

@@ -1,0 +1,551 @@
+package app.larmu.engine
+
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.CompactPhase
+import app.larmu.shared.domain.JournalStatus
+import app.larmu.shared.domain.LocalConsent
+import app.larmu.shared.domain.Mark
+import app.larmu.shared.domain.MemberEvent
+import app.larmu.shared.domain.MemberStatus
+import app.larmu.shared.domain.OccurrenceId
+import app.larmu.shared.domain.Outcome
+import app.larmu.shared.domain.OwnKind
+import app.larmu.shared.domain.OwnState
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.RemoteEffect
+import app.larmu.shared.domain.ResponseVisibility
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.OccurrenceActionRequest
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.storage.ReservationApi
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+
+/**
+ * EngineCore over the real shared domain + SQLDelight ledger (JDBC SQLite) with fake OS ports (PRD 6.3, 9.2 Android 계측의
+ * JVM 부분). Every ring/arm/close decision asserted here comes from the shared Reconciler/MemberReducer.
+ */
+class EngineCoreTest {
+    private val seoul = TimeZone.of("Asia/Seoul")
+    private fun kst(text: String): Instant = LocalDateTime.parse(text).toInstant(seoul)
+    private val rig = EngineRig(kst("2026-10-20T06:00"))
+    private val daily = ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 20))
+
+    @AfterTest fun close() = rig.close()
+
+    private fun create(rule: ScheduleRule = daily, mode: RingingMode = RingingMode.SOUND) =
+        assertNotNull(rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", rule, mode)))
+
+    private fun occ(alarmId: String, local: String, version: Long = 1) = OccurrenceId.of(alarmId, version, kst(local))
+    /** Real time passing (wall + monotonic advance together); a target in the past is a wall-clock change. */
+    private fun at(local: String) = to(kst(local))
+    private fun to(target: Instant) { if (target >= rig.clock.now) rig.advance(target - rig.clock.now) else rig.setWall(target) }
+    private fun member(occurrenceId: String) = rig.ledger.loadMember(rig.session().ns, occurrenceId, rig.session().userId)
+
+    /** The OS delivers an armed alarm once and forgets it, then the receiver calls the engine. */
+    private fun fire(occurrenceId: String, kind: TriggerKind = TriggerKind.PLANNED) {
+        rig.os.armed.remove(occurrenceId)
+        rig.core.onTrigger(occurrenceId, kind)
+    }
+
+    @Test fun createArmsTheNextTwoOccurrencesAsAlarmClocks() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        val tomorrow = occ(alarm, "2026-10-21T07:00")
+        assertEquals(setOf(today, tomorrow), rig.os.armed.keys)
+        assertEquals(kst("2026-10-20T07:00"), rig.os.at(today))
+        assertTrue(rig.os.armed.values.all { it.second == ReservationApi.ALARM_CLOCK && it.first.kind == TriggerKind.PLANNED })
+        assertEquals("ALARM_CLOCK", rig.ledger.reservation(rig.session().ns, today)!!.api)
+        // DE copy holds exactly the armed minimum.
+        assertEquals(listOf(today, tomorrow), rig.de.snapshot.entries.map { it.occurrenceId })
+        assertTrue(rig.de.snapshot.entries.all { it.phase == CompactPhase.SCHEDULED && it.mode == RingingMode.SOUND && it.snoozeMinutes == 5 })
+        // Idempotent: reconciling again re-registers the same two, never more.
+        rig.core.reconcileAll("APP_START")
+        assertEquals(setOf(today, tomorrow), rig.os.armed.keys)
+    }
+
+    @Test fun triggerRechecksLedgerRingsAndReplenishes() {
+        val alarm = create(mode = RingingMode.VIBRATE_ONLY)
+        val today = occ(alarm, "2026-10-20T07:00")
+        to(kst("2026-10-20T07:00") + 2.seconds)
+        fire(today, TriggerKind.PLANNED)
+        val ring = rig.ringing.started.single()
+        assertEquals(today, ring.occurrenceId)
+        assertEquals(RingingMode.VIBRATE_ONLY, ring.mode)
+        assertEquals(kst("2026-10-20T07:10") + 2.seconds, ring.ringUntil, "10 minutes from the ring start")
+        assertEquals("Wake", ring.title)
+        assertTrue(ring.snoozeAllowed)
+        assertEquals(MemberStatus.RINGING, member(today)!!.status(rig.clock.now))
+        // Replenished: the consumed trigger is gone, the next two future occurrences are armed.
+        assertEquals(setOf(occ(alarm, "2026-10-21T07:00"), occ(alarm, "2026-10-22T07:00")), rig.os.armed.keys)
+        assertEquals(CompactPhase.RINGING, rig.de.snapshot.entry(today)!!.phase)
+        assertTrue(rig.de.snapshot.journal.isEmpty(), "merged journal cleared by the projection")
+        // A duplicate delivery of the same trigger does not start a second ring.
+        fire(today, TriggerKind.PLANNED)
+        assertEquals(1, rig.ringing.started.size)
+    }
+
+    @Test fun staleTriggersNeverRing() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T06:59")
+        fire(today, TriggerKind.PLANNED)
+        assertTrue(rig.ringing.started.isEmpty(), "early trigger")
+        assertEquals(kst("2026-10-20T07:00"), rig.os.at(today), "re-armed at the planned time")
+        fire("11111111-1111-4111-8111-111111111111", TriggerKind.PLANNED)
+        assertTrue(rig.ringing.started.isEmpty(), "unknown occurrence")
+        assertEquals(listOf("UNKNOWN"), rig.events("TRIGGER_STALE").map { it["reason"] })
+    }
+
+    @Test fun dismissIsRecordedWithOutboxBeforeRingingStopsAndNeverRingsAgainAfterClockBack() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        val s = rig.session()
+        var recordedBeforeStop = false
+        rig.ringing.beforeStop = { recordedBeforeStop = member(it)?.journal?.any { j -> j.type == ActionType.DISMISS } == true && rig.ledger.outboxCount(s.ns, "PENDING") == 1L }
+        at("2026-10-20T07:01")
+        assertEquals(ActionResult.Applied(ActionType.DISMISS, null), rig.core.localAction(today, ActionType.DISMISS))
+        assertTrue(recordedBeforeStop, "journal+outbox committed before the stop (PRD 6.4)")
+        assertEquals(listOf(today to StopReason.DISMISS), rig.ringing.stopped)
+        val outbox = rig.ledger.due(s.ns, rig.clock.now).single()
+        val request = ProtocolJson.strict.decodeFromString(OccurrenceActionRequest.serializer(), outbox.payload)
+        assertEquals(ActionType.DISMISS, request.type)
+        assertEquals(ActionScope.SELF_DEVICES, request.requestedScope)
+        assertEquals(kst("2026-10-20T07:01"), request.clientActionAt)
+        assertEquals(outbox.idempotency_key, request.actionId)
+        assertEquals("FINALIZED", rig.ledger.occurrence(s.ns, today)!!.desired_state)
+        assertNull(rig.de.snapshot.entry(today))
+        // Clock moved back an hour: the dismissed occurrence is never armed or rung again (PRD 6.3.9).
+        at("2026-10-20T06:05")
+        rig.core.reconcileAll("TIME_SET")
+        assertTrue(today !in rig.os.armed.keys)
+        fire(today, TriggerKind.PLANNED)
+        assertEquals(1, rig.ringing.started.size)
+        // A second dismiss is rejected without a new outbox row.
+        assertIs<ActionResult.Rejected>(rig.core.localAction(today, ActionType.DISMISS))
+        assertEquals(1, rig.ledger.outboxCount(s.ns, "PENDING"))
+    }
+
+    @Test fun snoozeArmsTheSnoozeAndTheTotalLimitIsThree() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        var t = kst("2026-10-20T07:01")
+        repeat(3) { round ->
+            to(t)
+            val result = assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE), "snooze ${round + 1}")
+            assertEquals(t + 5.minutes, result.snoozeUntil)
+            assertEquals(TriggerKind.SNOOZE, rig.os.trigger(today).kind)
+            assertEquals(t + 5.minutes, rig.os.at(today))
+            assertEquals(CompactPhase.SNOOZED, rig.de.snapshot.entry(today)!!.phase)
+            to(t + 5.minutes)
+            fire(today, TriggerKind.SNOOZE)
+            assertEquals(round + 2, rig.ringing.started.size, "rings again after snooze ${round + 1}")
+            t += 6.minutes
+        }
+        to(t)
+        assertEquals(ActionResult.Rejected("SNOOZE_LIMIT"), rig.core.localAction(today, ActionType.SNOOZE))
+        assertTrue(rig.ringing.active.containsKey(today), "a rejected snooze keeps ringing")
+        assertEquals(3, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertTrue(rig.ringing.started.last().snoozeAllowed.not(), "UI is told no snooze is left")
+    }
+
+    @Test fun ringDeadlineIsUnansweredAndNeverRingsAgain() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        val cycle = rig.ringing.started.single().cycleId
+        at("2026-10-20T07:10")
+        rig.core.onRingDeadline(today, cycle)
+        assertEquals(listOf(today to StopReason.TIMEOUT), rig.ringing.stopped)
+        assertEquals(MemberStatus.MISSED, member(today)!!.status(rig.clock.now))
+        assertTrue(member(today)!!.journal.isEmpty(), "auto stop is not a user dismissal")
+        at("2026-10-20T07:11")
+        rig.core.reconcileAll("PERIODIC")
+        fire(today, TriggerKind.RESUME)
+        assertEquals(1, rig.ringing.started.size)
+        assertEquals(0, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+    }
+
+    @Test fun bootRecoveryOnlySchedulesLateRingsWithinTenMinutesThenMissedThenExpired() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        rig.os.reboot()
+        at("2026-10-20T07:04")
+        rig.core.reconcileAll("BOOT_COMPLETED")
+        assertTrue(rig.ringing.started.isEmpty(), "recovery never starts the ringing service")
+        assertEquals(TriggerKind.LATE to kst("2026-10-20T07:04"), rig.os.trigger(today).let { it.kind to it.at })
+        fire(today, TriggerKind.LATE)
+        assertEquals(kst("2026-10-20T07:04"), rig.ringing.started.single().startedAt)
+        assertEquals(kst("2026-10-20T07:14"), rig.ringing.started.single().ringUntil)
+
+        // Another day: powered off past the late window → MISSED; past +60 min → closed, no ring.
+        val tomorrow = occ(alarm, "2026-10-21T07:00")
+        rig.os.reboot()
+        at("2026-10-21T07:11")
+        rig.core.reconcileAll("BOOT_COMPLETED")
+        assertTrue(tomorrow !in rig.os.armed.keys)
+        assertEquals(MemberStatus.MISSED, member(tomorrow)!!.status(rig.clock.now))
+        val third = occ(alarm, "2026-10-22T07:00")
+        rig.os.reboot()
+        at("2026-10-22T08:00")
+        rig.core.reconcileAll("BOOT_COMPLETED")
+        assertTrue(third !in rig.os.armed.keys)
+        assertEquals("FINALIZED", rig.ledger.occurrence(rig.session().ns, third)!!.desired_state)
+        assertEquals(1, rig.ringing.started.size)
+    }
+
+    @Test fun interruptedRingResumesTheSameCycleAndDeadline() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        val first = rig.ringing.started.single()
+        rig.ringing.processDeath()
+        at("2026-10-20T07:03")
+        rig.core.reconcileAll("SERVICE_RESTART")
+        assertEquals(TriggerKind.RESUME, rig.os.trigger(today).kind)
+        fire(today, TriggerKind.RESUME)
+        val resumed = rig.ringing.started.last()
+        assertTrue(resumed.resumed)
+        assertEquals(first.cycleId, resumed.cycleId)
+        assertEquals(first.ringUntil, resumed.ringUntil, "deadline is not reset by recovery")
+        // While it rings, reconciles do not arm another resume trigger.
+        rig.core.reconcileAll("PERIODIC")
+        assertTrue(today !in rig.os.armed.keys)
+    }
+
+    @Test fun directBootRingsFromDeCopyAndMergesIdempotentlyAfterUnlock() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        // Reboot before 07:00, CE locked until the user unlocks.
+        rig.os.reboot()
+        rig.env.unlocked = false
+        at("2026-10-20T06:30")
+        rig.core.reconcileAll("LOCKED_BOOT_COMPLETED")
+        assertEquals(kst("2026-10-20T07:00"), rig.os.at(today), "same UTC instant re-armed from DE")
+        assertTrue(rig.ringing.started.isEmpty())
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        val ring = rig.ringing.started.single()
+        assertNull(ring.title, "no title in DE / on the lock screen")
+        assertEquals(occ(alarm, "2026-10-21T07:00"), rig.os.armed.keys.single(), "tomorrow stays armed from DE")
+        at("2026-10-20T07:02")
+        assertEquals(ActionResult.Applied(ActionType.DISMISS, null), rig.core.localAction(today, ActionType.DISMISS))
+        assertEquals(listOf(DeEventKind.RING_STARTED, DeEventKind.LOCAL_ACTION), rig.de.snapshot.journal.map { it.kind })
+        assertNull(member(today), "CE untouched before unlock")
+        // A second reboot before unlock: the dismissed occurrence is not re-armed or rung from DE.
+        rig.os.reboot()
+        rig.core.reconcileAll("LOCKED_BOOT_COMPLETED")
+        assertTrue(today !in rig.os.armed.keys)
+
+        rig.env.unlocked = true
+        at("2026-10-20T07:30")
+        rig.core.reconcileAll("USER_UNLOCKED")
+        val merged = member(today)!!
+        assertEquals(MemberStatus.DISMISSED, merged.status(rig.clock.now))
+        assertEquals(ActionScope.SELF_DEVICES, merged.journal.single().scope)
+        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertTrue(rig.de.snapshot.journal.isEmpty())
+        // Replaying the same journal (crash before the DE rewrite) changes nothing.
+        rig.de.snapshot = rig.de.snapshot.copy(journal = listOf(DeEvent.of(today, MemberEvent.RingStarted(ring.cycleId, kst("2026-10-20T07:00"))),
+            DeEvent.of(today, merged.journal.single().let { MemberEvent.LocalAction(it.actionId, it.type, it.scope, it.at) })))
+        rig.core.reconcileAll("BOOT_COMPLETED")
+        assertEquals(merged, member(today))
+        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertEquals(setOf(occ(alarm, "2026-10-21T07:00"), occ(alarm, "2026-10-22T07:00")), rig.os.armed.keys)
+    }
+
+    @Test fun directBootSnoozeAndTimeoutMergeIntoTheLedger() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        rig.env.unlocked = false
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        assertTrue(rig.ringing.started.single().snoozeAllowed, "snooze offered while ringing before unlock")
+        at("2026-10-20T07:01")
+        assertEquals(kst("2026-10-20T07:06"), assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE)).snoozeUntil)
+        assertEquals(TriggerKind.SNOOZE to kst("2026-10-20T07:06"), rig.os.trigger(today).let { it.kind to it.at })
+        at("2026-10-20T07:06")
+        fire(today, TriggerKind.SNOOZE)
+        val second = rig.ringing.started.last()
+        assertEquals(2, rig.ringing.started.size)
+        at("2026-10-20T07:16")
+        rig.core.onRingDeadline(today, second.cycleId)
+        rig.core.reconcileAll("PERIODIC")
+        assertTrue(today !in rig.os.armed.keys)
+
+        rig.env.unlocked = true
+        rig.core.reconcileAll("USER_UNLOCKED")
+        val merged = member(today)!!
+        assertEquals(MemberStatus.MISSED, merged.status(rig.clock.now))
+        assertEquals(listOf(ActionType.SNOOZE), merged.journal.map { it.type })
+        assertEquals(JournalStatus.PENDING, merged.journal.single().status)
+        assertEquals(2, merged.marks.count { it is Mark.Ring })
+        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+    }
+
+    @Test fun explicitCancelReachesDeBeforeTheLedgerSoACrashCannotResurrectIt() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        // Crash on the projection write right after the CE delete commit.
+        rig.de.failSaveAt = rig.de.saves + 2
+        runCatching { rig.core.deleteLocalAlarm(alarm) }
+        assertTrue(rig.de.snapshot.isCancelled(today))
+        assertEquals(2, rig.de.snapshot.entries.size, "stale entries are still in the DE file")
+        rig.de.failSaveAt = null
+        rig.os.reboot()
+        rig.env.unlocked = false
+        at("2026-10-20T07:00")
+        rig.core.reconcileAll("LOCKED_BOOT_COMPLETED")
+        assertTrue(today !in rig.os.armed.keys)
+        fire(today, TriggerKind.PLANNED)
+        assertTrue(rig.ringing.started.isEmpty())
+    }
+
+    @Test fun withoutExactPermissionTheFallbackIsInexactAndTheRingIsLimited() {
+        rig.env.exact = false
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        assertEquals(ReservationApi.ALLOW_WHILE_IDLE, rig.os.armed.getValue(today).second)
+        assertEquals("ALLOW_WHILE_IDLE", rig.ledger.reservation(rig.session().ns, today)!!.api)
+        at("2026-10-20T07:03")
+        fire(today, TriggerKind.PLANNED)
+        assertEquals(listOf("LIMITED_NOTIFICATION"), rig.events("RING_STARTED").map { it["result"] })
+        // Permission granted later: SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED re-registers as alarm clocks.
+        rig.env.exact = true
+        rig.core.reconcileAll("SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED")
+        assertTrue(rig.os.armed.values.all { it.second == ReservationApi.ALARM_CLOCK })
+    }
+
+    @Test fun fixedZoneKeepsTheSameUtcWhenTheDeviceZoneChanges() {
+        val alarm = create()
+        val before = rig.os.armed.mapValues { it.value.first.at }
+        val previous = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Los_Angeles"))
+            rig.core.reconcileAll("TIMEZONE_CHANGED")
+        } finally {
+            java.util.TimeZone.setDefault(previous)
+        }
+        assertEquals(before, rig.os.armed.mapValues { it.value.first.at })
+        assertEquals(kst("2026-10-20T07:00"), rig.os.at(occ(alarm, "2026-10-20T07:00")))
+    }
+
+    @Test fun editSupersedesUnstartedOccurrencesAndArmsTheNewVersion() {
+        val alarm = create()
+        at("2026-10-20T06:10")
+        assertTrue(rig.core.editLocalAlarm(alarm, "Wake", daily.copy(localTime = LocalTime(7, 30))))
+        val old = occ(alarm, "2026-10-20T07:00")
+        assertTrue(old !in rig.os.armed.keys)
+        assertTrue(rig.de.snapshot.isCancelled(old))
+        assertEquals(setOf(occ(alarm, "2026-10-20T07:30", 2), occ(alarm, "2026-10-21T07:30", 2)), rig.os.armed.keys)
+    }
+
+    @Test fun twoAlarmsAtTheSameMinuteRingSeparately() {
+        val a = create()
+        val b = create(mode = RingingMode.VIBRATE_ONLY)
+        at("2026-10-20T07:00")
+        fire(occ(a, "2026-10-20T07:00"))
+        fire(occ(b, "2026-10-20T07:00"))
+        assertEquals(2, rig.ringing.active.size)
+        rig.core.localAction(occ(a, "2026-10-20T07:00"), ActionType.DISMISS)
+        assertEquals(setOf(occ(b, "2026-10-20T07:00")), rig.ringing.active.keys)
+    }
+
+    @Test fun groupAlarmRingsOnlyWhenOptedInAndRemoteEffectsPassTheLocalConsentGuard() {
+        val s = rig.session()
+        val alarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val group = AlarmDefinition(alarm, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "Study", 1,
+            ScheduleVersion(1, kst("2026-10-01T00:00"), daily))
+        assertEquals(Outcome.APPLIED, rig.ledger.applyAlarmUpsert(s.ns, "e1", group))
+        val participation = Participation(alarm, s.userId, false, 1, 3)
+        rig.ledger.saveConsent(s.ns, LocalConsent(participation))
+        rig.core.reconcileAll("SYNC")
+        assertTrue(rig.os.armed.isEmpty(), "not opted in")
+        val optedIn = participation.copy(optedIn = true, revision = 2, allowRemoteDismiss = true, dismissConsentEpoch = 4)
+        rig.ledger.saveConsent(s.ns, LocalConsent(optedIn))
+        rig.core.reconcileAll("SYNC")
+        val today = occ(alarm, "2026-10-20T07:00")
+        assertEquals(2, rig.os.armed.size)
+
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        fun effect(id: String, epoch: Long) = RemoteEffect(id, "origin-$id", today, s.userId, ActionType.DISMISS, epoch, 3, kst("2026-10-20T07:02"))
+        // Stale consent epoch: rejected, still ringing.
+        assertEquals(Outcome.REJECTED, rig.core.applyRemoteEffect("ev1", effect("f1", 3))!!.outcome)
+        assertTrue(rig.ringing.active.containsKey(today))
+        // Local revoke pending: rejected even with the right epoch (PRD 6.4 pending revoke 우선).
+        rig.ledger.saveConsent(s.ns, LocalConsent(optedIn, setOf(ActionType.DISMISS)))
+        assertEquals("PENDING_REVOKE", rig.core.applyRemoteEffect("ev2", effect("f2", 4))!!.reason)
+        assertTrue(rig.ringing.active.containsKey(today))
+        // Current consent: applied, ringing stops, recorded as GROUP_APPLIED (not an own response, no outbox).
+        rig.ledger.saveConsent(s.ns, LocalConsent(optedIn))
+        assertEquals(Outcome.APPLIED, rig.core.applyRemoteEffect("ev3", effect("f3", 4))!!.outcome)
+        assertTrue(!rig.ringing.active.containsKey(today))
+        assertEquals(ResponseVisibility.Source.GROUP_APPLIED, member(today)!!.dismissSource)
+        assertEquals(0, rig.ledger.outboxCount(s.ns, "PENDING"))
+        // While CE is locked, group control is deferred.
+        rig.env.unlocked = false
+        assertNull(rig.core.applyRemoteEffect("ev4", effect("f4", 4)))
+    }
+
+    @Test fun receiveSwitchOffReleasesAndOnArmsTheSameOccurrences() {
+        val alarm = create()
+        val armed = rig.os.armed.keys.toSet()
+        rig.core.setReceiving(alarm, false)
+        assertTrue(rig.os.armed.isEmpty())
+        assertTrue(rig.de.snapshot.entries.isEmpty())
+        assertEquals(2, rig.de.snapshot.cancelled.size)
+        rig.core.setReceiving(alarm, true)
+        assertEquals(armed, rig.os.armed.keys)
+        assertTrue(rig.de.snapshot.cancelled.isEmpty(), "re-opened occurrences are no longer cancel-marked in DE")
+    }
+
+    // ---------------- review (Gemini) items: written to fail first ----------------
+
+    @Test fun reviewReceiveOffWhileSnoozedCancelsTheCurrentRingAndOnNeverResurrectsIt() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE))
+        val outbox = rig.ledger.outboxCount(rig.session().ns, "PENDING")
+        rig.core.setReceiving(alarm, false)
+        // PRD 6.4 끝 단락: a local opt-out also cancels the current (snoozed) ring, without a fake user dismissal.
+        assertTrue(today !in rig.os.armed.keys, "snooze re-ring cancelled by the local receive switch")
+        assertEquals(MemberStatus.SNOOZED, member(today)!!.status(rig.clock.now))
+        assertEquals(1, member(today)!!.totalSnoozeCount)
+        assertTrue(member(today)!!.journal.none { it.type == ActionType.DISMISS })
+        rig.core.setReceiving(alarm, true)
+        assertTrue(today !in rig.os.armed.keys, "re-enabling never resurrects a started occurrence")
+        assertEquals(1, member(today)!!.totalSnoozeCount, "snooze count kept")
+        at("2026-10-20T07:06")
+        fire(today, TriggerKind.SNOOZE)
+        rig.core.reconcileAll("PERIODIC")
+        assertEquals(1, rig.ringing.started.size, "no re-ring after OFF→ON")
+        assertEquals(setOf(occ(alarm, "2026-10-21T07:00"), occ(alarm, "2026-10-22T07:00")), rig.os.armed.keys)
+        assertEquals(outbox, rig.ledger.outboxCount(rig.session().ns, "PENDING"), "toggling records no user action")
+    }
+
+    @Test fun reviewReceiveOffKeepsAnOccurrenceThatHasMemberStateAsATombstone() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        val state = OwnState(OwnKind.NONE, revision = 1)
+        assertEquals(Outcome.APPLIED, rig.core.applyServerEvent(today, MemberEvent.ServerState("s1", null, state, rig.clock.now))!!.outcome)
+        rig.core.setReceiving(alarm, false)
+        assertNotNull(rig.ledger.occurrence(rig.session().ns, today), "a row with member state is never deleted")
+        assertEquals("CANCELLED", rig.ledger.occurrence(rig.session().ns, today)!!.desired_state)
+        rig.core.setReceiving(alarm, true)
+        assertTrue(today !in rig.os.armed.keys)
+        assertEquals(occ(alarm, "2026-10-21T07:00"), rig.os.armed.keys.single())
+    }
+
+    @Test fun reviewDirectBootJournalForAnOccurrenceNotYetInTheLedgerIsKeptAndMergedLater() {
+        val alarm = create()
+        val later = occ(alarm, "2026-10-22T07:00")
+        assertNull(rig.ledger.occurrence(rig.session().ns, later))
+        val action = MemberEvent.LocalAction("00000000-0000-4000-8000-999999999999", ActionType.DISMISS,
+            ActionScope.SELF_DEVICES, kst("2026-10-20T06:00"))
+        rig.de.snapshot = rig.de.snapshot.copy(journal = listOf(DeEvent.of(later, action)))
+        rig.core.reconcileAll("USER_UNLOCKED")
+        assertEquals(listOf("action:${action.actionId}"), rig.de.snapshot.journal.map { it.key }, "unmerged entry kept for a retry")
+        at("2026-10-21T06:00")
+        rig.core.reconcileAll("PERIODIC")
+        assertTrue(rig.de.snapshot.journal.isEmpty(), "merged once the occurrence exists in the ledger")
+        assertEquals(MemberStatus.DISMISSED, member(later)!!.status(rig.clock.now))
+        assertTrue(later !in rig.os.armed.keys)
+        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        // Retention: an entry that can never merge is dropped (and logged) after expiry + the 30-day offline window.
+        val stale = MemberEvent.LocalAction("00000000-0000-4000-8000-888888888888", ActionType.DISMISS,
+            ActionScope.SELF_DEVICES, kst("2026-09-01T07:00"))
+        rig.de.snapshot = rig.de.snapshot.copy(journal = listOf(DeEvent.of("11111111-1111-4111-8111-111111111111", stale)))
+        rig.core.reconcileAll("PERIODIC")
+        assertTrue(rig.de.snapshot.journal.isEmpty())
+        assertEquals(listOf("action:${stale.actionId}"), rig.events("DE_JOURNAL_EXPIRED").map { it["key"] })
+    }
+
+    @Test fun reviewSnoozeCountsDownMonotonicallyWhenTheClockMovesBack() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE))
+        rig.advance(60.seconds)
+        rig.setWall(kst("2026-10-20T06:32"))
+        rig.core.reconcileAll("TIME_SET")
+        assertEquals(kst("2026-10-20T06:36"), rig.os.at(today), "re-armed at now + remaining monotonic countdown (4 min)")
+        at("2026-10-20T06:36")
+        fire(today, TriggerKind.SNOOZE)
+        assertEquals(2, rig.ringing.started.size, "rings 5 real minutes after the snooze")
+    }
+
+    @Test fun reviewSnoozeCountsDownMonotonicallyWhenTheClockJumpsForward() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE))
+        rig.advance(60.seconds)
+        rig.setWall(kst("2026-10-20T07:20"))
+        rig.core.reconcileAll("TIME_SET")
+        assertEquals(MemberStatus.SNOOZED, member(today)!!.status(rig.clock.now), "not missed: only 1 real minute passed")
+        assertEquals(kst("2026-10-20T07:24"), rig.os.at(today))
+        at("2026-10-20T07:24")
+        fire(today, TriggerKind.SNOOZE)
+        assertEquals(2, rig.ringing.started.size)
+    }
+
+    @Test fun reviewAfterARebootTheSnoozeFallsBackToUtc() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE))
+        rig.reboot()
+        rig.setWall(kst("2026-10-20T07:03"))
+        rig.core.reconcileAll("BOOT_COMPLETED")
+        assertEquals(kst("2026-10-20T07:06"), rig.os.at(today), "UTC snoozeUntil after reboot")
+    }
+
+    @Test fun reviewDirectBootSnoozeAlsoCountsDownMonotonically() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        rig.env.unlocked = false
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE))
+        rig.advance(60.seconds)
+        rig.setWall(kst("2026-10-20T06:32"))
+        rig.core.reconcileAll("TIME_SET")
+        assertEquals(kst("2026-10-20T06:36"), rig.os.at(today))
+    }
+
+}

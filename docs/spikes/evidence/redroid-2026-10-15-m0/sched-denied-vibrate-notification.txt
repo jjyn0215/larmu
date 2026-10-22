@@ -1,0 +1,31 @@
+    NotificationRecord(0x0e6bdf37: pkg=dev.letsalarm.android.schedule.debug user=UserHandle{0} id=77 tag=null importance=4 key=0|dev.letsalarm.android.schedule.debug|77|null|10092: Notification(channel=spike-ringing shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|HIGH_PRIORITY color=0x00000000 category=alarm vis=PRIVATE))
+      uid=10092 userId=0
+      opPkg=dev.letsalarm.android.schedule.debug
+      icon=Icon(typ=RESOURCE pkg=dev.letsalarm.android.schedule.debug id=0x0108002e)
+      flags=ONGOING_EVENT|HIGH_PRIORITY
+      originalFlags=ONGOING_EVENT|HIGH_PRIORITY
+      pri=2
+      key=0|dev.letsalarm.android.schedule.debug|77|null|10092
+      seen=true
+      groupKey=0|dev.letsalarm.android.schedule.debug|77|null|10092
+      notification=
+            fullscreenIntent=PendingIntent{d7afca4: PendingIntentRecord{4e64d97 dev.letsalarm.android.schedule.debug startActivity (allowlist: 4f9c76f:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            contentIntent=PendingIntent{12fba0d: PendingIntentRecord{4e64d97 dev.letsalarm.android.schedule.debug startActivity (allowlist: 4f9c76f:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            deleteIntent=null
+            number=0
+            groupAlertBehavior=0
+            when=1792053759012/1792053759012
+            tickerText=null
+            vis=0
+            contentView=null
+            bigContentView=null
+            headsUpContentView=null
+            color=0x00000000
+            timeout=PT0S
+            extras={
+                android.title=String (Let's alarm Spike)
+                android.reduced.images=Boolean (true)
+                android.text=String (limited · sched-denied-vibrate)
+                android.appInfo=ApplicationInfo (ApplicationInfo{f105dc2 dev.letsalarm.android.schedule.debug})
+            }
+--

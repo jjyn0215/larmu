@@ -1,0 +1,11 @@
+{
+  "description": "PRD 6.3.8 fixed IANA wall time to UTC. gap=shift forward by gap, overlap=earlier instant.",
+  "cases": [
+    {"name": "seoul", "alarmId": "sample", "scheduleVersion": 1, "local": "2026-10-13T07:00:00", "zone": "Asia/Seoul", "utc": "2026-10-12T22:00:00Z"},
+    {"name": "kolkata-half-hour", "alarmId": "sample", "scheduleVersion": 1, "local": "2026-10-13T07:00:00", "zone": "Asia/Kolkata", "utc": "2026-10-13T01:30:00Z"},
+    {"name": "kathmandu-45-minutes", "alarmId": "sample", "scheduleVersion": 1, "local": "2026-10-13T07:00:00", "zone": "Asia/Kathmandu", "utc": "2026-10-13T01:15:00Z"},
+    {"name": "los-angeles-gap", "alarmId": "sample", "scheduleVersion": 1, "local": "2026-03-08T02:30:00", "zone": "America/Los_Angeles", "utc": "2026-03-08T10:30:00Z"},
+    {"name": "los-angeles-overlap-earlier", "alarmId": "sample", "scheduleVersion": 1, "local": "2026-11-01T01:30:00", "zone": "America/Los_Angeles", "utc": "2026-11-01T08:30:00Z"},
+    {"name": "london-gap", "alarmId": "sample", "scheduleVersion": 1, "local": "2026-03-29T01:30:00", "zone": "Europe/London", "utc": "2026-03-29T01:30:00Z"}
+  ]
+}

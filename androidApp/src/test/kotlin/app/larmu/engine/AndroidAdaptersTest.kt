@@ -1,0 +1,247 @@
+package app.larmu.engine
+
+import android.app.AlarmManager
+import android.app.Application
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Looper
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
+import app.larmu.shared.domain.CompactPhase
+import app.larmu.storage.ReservationApi
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowPowerManager
+
+/** Android adapters on Robolectric 4.16.1 (pinned). Behaviour on real devices is verified separately (emulator/redroid). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AndroidAdaptersTest {
+    private val context: Application = ApplicationProvider.getApplicationContext()
+    private val alarms get() = context.getSystemService(AlarmManager::class.java)
+    private val log = EngineLog { _, _ -> }
+
+    @Before fun setUp() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        RingingRegistry.rings.value.forEach { RingingRegistry.remove(it.request.occurrenceId) }
+    }
+
+    @After fun tearDown() = EngineHost.resetForTest()
+
+    private fun trigger(id: String, at: Instant = Instant.fromEpochMilliseconds(System.currentTimeMillis()) + 30.minutes, kind: TriggerKind = TriggerKind.PLANNED) =
+        OsTrigger(id, "alarm-1", at, kind)
+
+    private fun request(id: String = "occ-1", mode: RingingMode = RingingMode.VIBRATE_ONLY): RingRequest {
+        val now = Clock.System.now()
+        return RingRequest(id, "alarm-1", "cycle-1", now, now, now + 10.minutes, mode, 5, true, false, false, "Wake", false)
+    }
+
+    @Test fun alarmClockPerOccurrenceWithImmutableIdempotentPendingIntent() {
+        val port = AndroidAlarmPort(context, AndroidEnv(context))
+        val first = trigger("occ-1")
+        assertEquals(ReservationApi.ALARM_CLOCK, port.arm(first))
+        assertEquals(ReservationApi.ALARM_CLOCK, port.arm(first.copy(kind = TriggerKind.SNOOZE, at = first.at + 5.minutes)))
+        port.arm(trigger("occ-2"))
+        val scheduled = shadowOf(alarms).scheduledAlarms
+        assertEquals(2, scheduled.size, "re-registering the same occurrence replaces its alarm")
+        val occ1 = scheduled.single { shadowOf(it.operation).savedIntent.data == AndroidAlarmPort.occurrenceUri("occ-1") }
+        assertNotNull(occ1.alarmClockInfo, "user-visible alarm uses setAlarmClock")
+        assertEquals((first.at + 5.minutes).toEpochMilliseconds(), occ1.triggerAtMs)
+        assertTrue(shadowOf(occ1.operation).isImmutable)
+        assertEquals(TriggerKind.SNOOZE.name, shadowOf(occ1.operation).savedIntent.getStringExtra(AndroidAlarmPort.EXTRA_KIND))
+        port.disarm("occ-1")
+        assertEquals(listOf(AndroidAlarmPort.occurrenceUri("occ-2")), shadowOf(alarms).scheduledAlarms.map { shadowOf(it.operation).savedIntent.data })
+        port.disarm("never-armed")
+    }
+
+    @Test fun withoutExactPermissionTheInexactFallbackIsUsed() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val port = AndroidAlarmPort(context, AndroidEnv(context))
+        assertEquals(ReservationApi.ALLOW_WHILE_IDLE, port.arm(trigger("occ-1")))
+        val alarm = shadowOf(alarms).scheduledAlarms.single()
+        assertNull(alarm.alarmClockInfo)
+        assertTrue(alarm.isAllowWhileIdle)
+        assertEquals(AlarmManager.RTC_WAKEUP, alarm.type)
+    }
+
+    @Test fun directBootStoreIsInDeviceProtectedStorageAndSurvivesCorruption() {
+        val store = AtomicFileDirectBootStore(context, log)
+        assertEquals(DeSnapshot(), store.load())
+        val snapshot = DeSnapshot(entries = listOf(DeEntry("occ-1", "alarm-1", 1, 1_000, "2026-10-20", CompactPhase.SCHEDULED,
+            mode = RingingMode.SOUND, snoozeMinutes = 5)), cancelled = listOf(DeCancel("occ-0", 9_000)))
+        store.save(snapshot)
+        val file = File(context.createDeviceProtectedStorageContext().filesDir, AtomicFileDirectBootStore.FILE_NAME)
+        assertTrue(file.exists())
+        assertEquals(snapshot, AtomicFileDirectBootStore(context, log).load(), "a new process reads what was fsync'ed")
+        file.writeText("{not json")
+        assertEquals(DeSnapshot(), AtomicFileDirectBootStore(context, log).load())
+    }
+
+    @Test fun ringingPortStartsTheForegroundServiceOnlyWithExactPermission() {
+        val port = AndroidRingingPort(context, log)
+        assertEquals(RingStart.FOREGROUND_SERVICE, port.start(request("occ-1")))
+        val started = shadowOf(context).nextStartedService
+        assertEquals(AlarmRingingService::class.java.name, started.component!!.className)
+        assertEquals("occ-1", RingExtras.get(started)!!.occurrenceId)
+        assertTrue(port.isActive("occ-1", "cycle-1"))
+
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        assertEquals(RingStart.LIMITED_NOTIFICATION, port.start(request("occ-2")))
+        assertNull(shadowOf(context).nextStartedService, "no FGS without the exact permission (M0)")
+        val limited = shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.single()
+        assertEquals(RingingNotifications.CHANNEL_LIMITED, limited.channelId)
+        assertNotNull(limited.fullScreenIntent)
+        assertTrue(RingingRegistry.get("occ-2")!!.limited)
+        port.stop("occ-2", StopReason.DISMISS)
+        assertEquals(0, shadowOf(context.getSystemService(NotificationManager::class.java)).size())
+    }
+
+    @Test fun serviceVibratesHoldsWakeLockAndReleasesEverythingOnStop() {
+        val r = request("occ-1", RingingMode.VIBRATE_ONLY)
+        RingingRegistry.put(RingingRegistry.ActiveRing(r, limited = false))
+        val controller = Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, r)).create().startCommand(0, 1)
+        val service = controller.get()
+        val shadow = shadowOf(service)
+        assertEquals(RingingNotifications.FGS_NOTIFICATION_ID, shadow.lastForegroundNotificationId)
+        val notification = shadow.lastForegroundNotification
+        assertEquals(RingingNotifications.CHANNEL_RINGING, notification.channelId)
+        assertNotNull(notification.fullScreenIntent)
+        assertEquals(2, notification.actions.size)
+        val fgs = ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }.single { "\"FGS_STARTED\"" in it }
+        assertTrue("\"requestedType\":1024" in fgs, "API35 vibrate-only = systemExempted: $fgs")
+        val vibrator = shadowOf(context.getSystemService(VibratorManager::class.java).defaultVibrator)
+        assertTrue(vibrator.isVibrating)
+        assertEquals(AlarmRingingService.VIBRATION_PATTERN.toList(), vibrator.pattern.toList())
+        assertEquals(0, vibrator.repeat)
+        val wake = ShadowPowerManager.getLatestWakeLock()
+        assertTrue(wake.isHeld)
+
+        service.stopRing("occ-1", StopReason.DISMISS)
+        assertFalse(vibrator.isVibrating)
+        assertFalse(wake.isHeld)
+        assertTrue(shadow.isForegroundStopped)
+        assertTrue(shadow.isStoppedBySelf)
+        assertTrue(ShadowLog.getLogsForTag(AndroidEngineLog.TAG).any { "\"FGS_CLEANUP\"" in it.msg && "\"released_wakeLock\":true" in it.msg })
+    }
+
+    @Test @Config(sdk = [29]) fun api29VibrateOnlyNeverPassesSystemExempted() {
+        val r = request("occ-1", RingingMode.VIBRATE_ONLY)
+        RingingRegistry.put(RingingRegistry.ActiveRing(r, limited = false))
+        Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, r)).create().startCommand(0, 1)
+        val fgs = ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }.single { "\"FGS_STARTED\"" in it }
+        assertTrue("\"requestedType\":0" in fgs, fgs)
+        assertTrue(shadowOf(context.getSystemService(Vibrator::class.java)).isVibrating)
+    }
+
+    @Test fun soundModeRequestsAlarmAudioFocus() {
+        val r = request("occ-1", RingingMode.SOUND)
+        RingingRegistry.put(RingingRegistry.ActiveRing(r, limited = false))
+        Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, r)).create().startCommand(0, 1)
+        shadowOf(Looper.getMainLooper()).idle()
+        val focus = shadowOf(context.getSystemService(android.media.AudioManager::class.java)).lastAudioFocusRequest
+        assertEquals(android.media.AudioAttributes.USAGE_ALARM, (focus.audioFocusRequest as android.media.AudioFocusRequest).audioAttributes.usage)
+        val fgs = ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }.single { "\"FGS_STARTED\"" in it }
+        assertTrue("\"requestedType\":1026" in fgs, "API35 sound = systemExempted|mediaPlayback: $fgs")
+    }
+
+    @Test fun serviceStartedForAnAlreadyStoppedRingStillEntersAndLeavesForeground() {
+        val r = request("occ-9")
+        val controller = Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, r)).create().startCommand(0, 1)
+        val shadow = shadowOf(controller.get())
+        assertEquals(RingingNotifications.FGS_NOTIFICATION_ID, shadow.lastForegroundNotificationId, "startForeground honoured")
+        assertTrue(shadow.isStoppedBySelf)
+        assertFalse(shadowOf(context.getSystemService(VibratorManager::class.java).defaultVibrator).isVibrating)
+    }
+
+    @Test fun periodicReconcileIsOneUniqueFifteenMinuteWork() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        ReconcileScheduler.ensure(context)
+        ReconcileScheduler.ensure(context)
+        val infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork(ReconcileScheduler.UNIQUE_WORK).get()
+        assertEquals(1, infos.size)
+        assertEquals(WorkInfo.State.ENQUEUED, infos.single().state)
+        assertEquals(15.minutes.inWholeMilliseconds, infos.single().periodicityInfo!!.repeatIntervalMillis)
+    }
+
+    @Test fun lockedBootRecoveryOnlySchedulesFromDe() {
+        // DE copy with one due-in-the-future occurrence; CE is not even opened by this path.
+        val at = Clock.System.now() + 30.minutes
+        AtomicFileDirectBootStore(context, log).save(DeSnapshot(entries = listOf(DeEntry("8c9b2b4e-5c1d-4a52-9d7d-2f6f0c1e1a01", "7c9e6679-7425-40de-944b-e07fc1f90ae7", 1,
+            at.toEpochMilliseconds() / 1000 * 1000, "2026-10-20", CompactPhase.SCHEDULED, mode = RingingMode.SOUND, snoozeMinutes = 5))))
+        val host = EngineHost.get(context)
+        host.call { it.directBootReconcile("LOCKED_BOOT_COMPLETED", triggered = null) }
+        val alarm = shadowOf(alarms).scheduledAlarms.single()
+        assertEquals(at.toEpochMilliseconds() / 1000 * 1000, alarm.triggerAtMs)
+        assertNull(shadowOf(context).nextStartedService, "boot path never starts the ringing service")
+    }
+
+    @Test fun manifestReceiversDeclareTheRecoveryActions() {
+        val intent = Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED).setPackage(context.packageName)
+        val receivers = context.packageManager.queryBroadcastReceivers(intent, 0).map { it.activityInfo.name }
+        assertTrue(RecoveryReceiver::class.java.name in receivers, receivers.toString())
+        assertTrue(context.packageManager.queryBroadcastReceivers(Intent(Intent.ACTION_USER_UNLOCKED).setPackage(context.packageName), 0)
+            .any { it.activityInfo.name == RecoveryReceiver::class.java.name })
+    }
+
+    // ---------------- review (Gemini) items: written to fail first ----------------
+
+    @Test fun reviewNullIntentRestartWithNothingToRestoreIsNotSticky() {
+        val service = Robolectric.buildService(AlarmRingingService::class.java).create().get()
+        assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(null, 0, 1))
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test fun reviewWithoutAnEligibleTypeTheServiceStillCallsStartForegroundBeforeStopping() {
+        // Exact permission revoked between the trigger and the service start: stopping without startForeground would
+        // crash the app (ActiveServices.bringDownServiceLocked -> SERVICE_FOREGROUND_CRASH_MSG, AOSP API29~35).
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val r = request("occ-1")
+        RingingRegistry.put(RingingRegistry.ActiveRing(r, limited = false))
+        val controller = Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, r)).create()
+        shadowOf(controller.get()).setThrowInStartForeground(SecurityException("systemExempted needs the exact alarm permission"))
+        controller.startCommand(0, 1)
+        val shadow = shadowOf(controller.get())
+        assertTrue(ShadowLog.getLogsForTag(AndroidEngineLog.TAG).any { "\"FGS_START_REJECTED\"" in it.msg && "SecurityException" in it.msg },
+            "startForeground was attempted (and refused) before stopping")
+        assertTrue(shadow.isStoppedBySelf)
+        assertTrue(RingingRegistry.get("occ-1")!!.limited)
+        assertEquals(RingingNotifications.CHANNEL_LIMITED, shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.single().channelId)
+    }
+
+    @Test fun reviewDuringACallTheAlarmVibratesAndDefersAudioUntilTheCallEnds() {
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+        audio.mode = android.media.AudioManager.MODE_IN_CALL
+        val r = request("occ-1", RingingMode.SOUND)
+        RingingRegistry.put(RingingRegistry.ActiveRing(r, limited = false))
+        Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, r)).create().startCommand(0, 1)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+        assertTrue(shadowOf(context.getSystemService(VibratorManager::class.java).defaultVibrator).isVibrating)
+        assertNull(shadowOf(audio).lastAudioFocusRequest, "no focus request / forced playback during a call")
+        assertTrue(ShadowLog.getLogsForTag(AndroidEngineLog.TAG).none { "\"AUDIO_STARTED\"" in it.msg || "\"AUDIO_FOCUS_DENIED\"" in it.msg })
+        audio.mode = android.media.AudioManager.MODE_NORMAL
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3))
+        assertNotNull(shadowOf(audio).lastAudioFocusRequest, "audio resumes once the call ended")
+    }
+
+}

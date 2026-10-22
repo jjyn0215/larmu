@@ -1,0 +1,110 @@
+/* Let’s alarm — Airbnb 패턴 편 디자인 토큰.
+   색은 자체 “테라코타 새벽” 팔레트(Airbnb Rausch #FF385C·Babu·Hof 값 미사용).
+   스프링 이징(--spring-*)은 js/motion.js가 linear()로 계산해 덮어쓴다. 여기 값은 linear() 미지원 브라우저용 대체값. */
+@font-face {
+  font-family: "Pretendard Variable";
+  src: url("../assets/fonts/PretendardVariable.woff2") format("woff2-variations");
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --font: "Pretendard Variable", "Pretendard", system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif;
+
+  --c-bg: #FFFFFF;
+  --c-surface: #FFFFFF;
+  --c-surface-2: #F5F2EE;   /* 회색 버튼·플랫 카드·구획 띠 */
+  --c-surface-3: #EBE6E0;
+  --c-ink: #1F1A17;         /* 17.2:1 */
+  --c-ink-2: #5A524C;       /* 7.7:1 */
+  --c-ink-3: #6B625B;       /* 6.0:1 / surface-2 5.3:1 */
+  --c-line: #E7E1DB;
+  --c-line-strong: #8A8079; /* 입력·스위치 경계 3.9:1 */
+
+  --c-accent: #B4461A;      /* 테라코타. 흰 글자 5.5:1 */
+  --c-accent-ink: #A8431C;  /* 흰 배경 글자 6.0:1 */
+  --c-on-accent: #FFFFFF;
+  --c-accent-grad: linear-gradient(100deg, #A8431C 0%, #C2501F 100%); /* 흰 글자 6.0~4.7:1 */
+  --c-accent-tint: #FBEDE5;
+
+  --c-dark-btn: #1F1A17;    /* “다음”·시트 주 버튼(검정 계열) */
+  --c-on-dark-btn: #FFFFFF;
+
+  --c-ok: #1E7A46;          /* 상태 점·글자 5.4:1 */
+  --c-warn-ink: #8A5A00;    /* sun-tint 위 5.4:1 */
+  --c-warn-tint: #FFF3DC;
+  --c-danger: #B3261E;      /* 6.5:1 */
+  --c-danger-tint: #FCEBE9;
+
+  --c-scrim: rgba(20, 16, 13, .48);
+  --sh-card: 0 1px 2px rgba(31, 26, 23, .08), 0 6px 20px rgba(31, 26, 23, .08);
+  --sh-float: 0 2px 6px rgba(31, 26, 23, .10), 0 10px 28px rgba(31, 26, 23, .14);
+  --sh-pill: 0 1px 2px rgba(31, 26, 23, .06), 0 4px 16px rgba(31, 26, 23, .12);
+
+  /* 타이포: 굵은 원형 산세리프 위계(Pretendard로 대체) */
+  --fs-hero: 2.125rem;   /* 34 큰 제목 “오늘/함께/기록” */
+  --fs-time-xl: 4.5rem;  /* 울림 72 */
+  --fs-time-l: 2.75rem;  /* 히어로 44 */
+  --fs-time-m: 1.75rem;  /* 행 28 */
+  --fs-title: 1.375rem;  /* 22 섹션 */
+  --fs-title-s: 1.0625rem; /* 17 카드 제목 */
+  --fs-body: 1rem;
+  --fs-body-s: .875rem;
+  --fs-label: .8125rem;
+
+  --r-xs: 8px;
+  --r-s: 12px;
+  --r-m: 16px;
+  --r-l: 20px;
+  --r-xl: 28px;
+  --r-pill: 999px;
+
+  --touch: 48px;
+  --gutter: 20px;
+
+  --spring-snappy: cubic-bezier(.2, .9, .3, 1.02);
+  --spring-snappy-dur: 400ms;
+  --spring-gentle: cubic-bezier(.2, .9, .25, 1.06);
+  --spring-gentle-dur: 640ms;
+  --spring-sheet: cubic-bezier(.2, .85, .25, 1);
+  --spring-sheet-dur: 540ms;
+  --spring-bouncy: cubic-bezier(.34, 1.56, .64, 1);
+  --spring-bouncy-dur: 760ms;
+  --ease-out-expo: cubic-bezier(.16, 1, .3, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg: #141210;
+  --c-surface: #1D1A17;
+  --c-surface-2: #26221F;
+  --c-surface-3: #302B27;
+  --c-ink: #F4EFEA;         /* 15.2:1 */
+  --c-ink-2: #CFC6BE;       /* 10.3:1 */
+  --c-ink-3: #A89E95;       /* surface-2 6.0:1 */
+  --c-line: #332E2A;
+  --c-line-strong: #8E837A;
+
+  --c-accent: #FF9A6B;
+  --c-accent-ink: #FFA77A;
+  --c-on-accent: #2A1006;   /* 8.6:1 */
+  --c-accent-grad: linear-gradient(100deg, #FF8A57 0%, #FFB088 100%); /* 7.7~10.1:1 */
+  --c-accent-tint: #3A2116;
+
+  --c-dark-btn: #F4EFEA;
+  --c-on-dark-btn: #1F1A17;
+
+  --c-ok: #6FD69B;
+  --c-warn-ink: #FFD08A;
+  --c-warn-tint: #2E2410;
+  --c-danger: #FF9C93;
+  --c-danger-tint: #3A1714;
+
+  --c-scrim: rgba(0, 0, 0, .6);
+  --sh-card: 0 0 0 1px #2E2925;
+  --sh-float: 0 0 0 1px #3A3430, 0 10px 28px rgba(0, 0, 0, .5);
+  --sh-pill: 0 0 0 1px #3A3430, 0 6px 18px rgba(0, 0, 0, .45);
+}

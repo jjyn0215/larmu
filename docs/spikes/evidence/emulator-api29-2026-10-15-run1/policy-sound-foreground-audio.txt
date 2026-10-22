@@ -1,0 +1,4 @@
+# players
+ID:39 -- type:android.media.MediaPlayer -- u/pid:10146/3445 -- state:started -- attr:AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null
+# focus stack
+source:android.os.BinderProxy@25e1129 -- pack: dev.letsalarm.android.debug -- client: android.media.AudioManager@5544715dev.letsalarm.android.spike.SpikeRingingService$$ExternalSyntheticLambda0@1c8da2a -- gain: GAIN_TRANSIENT -- flags:  -- loss: none -- notified: true -- uid: 10146 -- attr: AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null -- sdk:35

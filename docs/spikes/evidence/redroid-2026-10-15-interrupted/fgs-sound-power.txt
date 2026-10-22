@@ -1,0 +1,9 @@
+  mWakefulness=Awake
+  PARTIAL_WAKE_LOCK                 'dev.letsalarm.android.debug:spike' ACQ=-1s138ms (uid=10089 pid=7811)
+  10-15 16:44:42.366 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:44:45.380 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:44:50.709 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:44:53.716 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:44:58.885 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)
+  10-15 16:45:01.893 - 10089 (dev.letsalarm.android.debug) - REL dev.letsalarm.android.debug:spike
+  10-15 16:45:29.828 - 10089 (dev.letsalarm.android.debug) - ACQ dev.letsalarm.android.debug:spike (partial)

@@ -1,0 +1,2 @@
+{"event":"FGS_START_REJECTED","wallMs":1792088563641,"elapsedMs":24989120,"occurrenceId":"probe-fgs-1792088563628","type":null,"error":"IllegalStateException","detail":"no eligible FGS type"}
+{"event":"FGS_CLEANUP","wallMs":1792088563648,"elapsedMs":24989127,"released_vibration":false,"released_audio":false,"released_focus":false,"released_wakeLock":false,"wakeLockHeldAfter":false}

@@ -1,0 +1,116 @@
+/* Let’s alarm — Notion 패턴 시안 토큰.
+   “종이와 잉크”: 거의 흑백 + 은은한 회색 면, 강조는 딥 틸 하나. Notion 색 값은 쓰지 않았다(README 색 표). */
+@font-face {
+  font-family: 'Pretendard Variable';
+  font-weight: 45 920;
+  font-style: normal;
+  font-display: swap;
+  src: url('../assets/fonts/PretendardVariable.woff2') format('woff2-variations');
+}
+
+:root {
+  color-scheme: light;
+  /* 면 */
+  --bg: #FFFFFF;            /* 페이지(문서) */
+  --side: #F6F5F1;          /* 사이드바·시트·뷰어 바탕 */
+  --surface-2: #EFEDE8;     /* 콜아웃·세그먼트 트랙·선택 */
+  --hover: rgba(35, 34, 30, .055);
+  --press: rgba(35, 34, 30, .09);
+  --line: #E6E4DE;          /* 장식 구분선 */
+  --line-strong: #8F8B83;   /* 입력·스위치 테두리 3.4:1 */
+  --scrim: rgba(20, 19, 17, .38);
+  /* 글자 */
+  --ink: #23221E;           /* 본문 15.9:1 */
+  --ink-2: #5A5750;         /* 보조 7.2:1 */
+  --ink-3: #6B6861;         /* 메타·속성 이름 5.6:1(사이드 5.1, 콜아웃 4.75) */
+  --placeholder: #6B6861;
+  /* 강조 — 딥 틸 하나만 */
+  --accent: #1C6B62;        /* 스위치 켜짐·링크·포커스 6.3:1 */
+  --on-accent: #FFFFFF;
+  --accent-tint: #E2F0EC;
+  --primary: #23221E;       /* 주 버튼은 잉크(흑백 원칙) */
+  --on-primary: #FFFFFF;
+  --danger: #B5321F;        /* 6.1:1 */
+  --danger-tint: #FBE9E5;
+  --warn-bg: #FBF2D9; --warn-ink: #6A4B0C;   /* 7.2:1 */
+  /* 태그(선택 속성) 6색 — 배경 / 글자 대비 6.2~6.9:1 */
+  --t-gray-bg: #EEEDE9;  --t-gray: #55524B;
+  --t-sand-bg: #F6ECDA;  --t-sand: #74501C;
+  --t-rose-bg: #F8E4DF;  --t-rose: #8A2E22;
+  --t-sage-bg: #E1EEE5;  --t-sage: #2A5E3E;
+  --t-sky-bg: #E0ECF6;   --t-sky: #22547E;
+  --t-lilac-bg: #ECE6F5; --t-lilac: #5A3E89;
+  /* 커버(자체 그라디언트) */
+  --cover-dawn: linear-gradient(115deg, #F2DCC8 0%, #EBCFD8 48%, #CCD8EC 100%);
+  --cover-sage: linear-gradient(115deg, #DCE9D9 0%, #CFE2E2 55%, #E4E6D2 100%);
+  --cover-sand: linear-gradient(115deg, #F1E4C9 0%, #EAD6BD 50%, #E5DDD0 100%);
+  --cover-lilac: linear-gradient(115deg, #E4DDF2 0%, #D9E3F2 55%, #EFE3EA 100%);
+  /* 울림 화면(라이트/다크 공통) */
+  --ring-bg: #141412; --ring-ink: #FFFFFF; --ring-ink-2: #B9B5AD; --ring-btn: #F4F2EC; --ring-line: #3A3833;
+
+  /* 타이포 — Pretendard, 문서처럼 읽히는 행간 */
+  --font: 'Pretendard Variable', Pretendard, -apple-system, 'Segoe UI', system-ui, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --fs-page: 2rem;          /* 32 페이지 제목(앱) */
+  --fs-page-web: 2.5rem;    /* 40 페이지 제목(웹) */
+  --fs-h2: 1.25rem;         /* 20 섹션 */
+  --fs-h3: 1.0625rem;       /* 17 블록 제목 */
+  --fs-body: 1rem;          /* 16 본문, 행간 1.6 */
+  --fs-small: .875rem;      /* 14 속성 이름·보조 */
+  --fs-tag: .8125rem;       /* 13 태그·메타 */
+  --fs-time-xl: min(6rem, 120px);   /* 울림 시각 */
+  --fs-time-l: min(3.25rem, 80px);  /* 다음 울림 */
+  --fs-time-m: min(1.625rem, 44px); /* 목록 시각 */
+
+  /* 형태 */
+  --r-xs: 4px;  /* 태그 */
+  --r-s: 6px;   /* 버튼·행 hover */
+  --r-m: 10px;  /* 콜아웃·카드·메뉴 */
+  --r-l: 16px;  /* 시트 */
+  --touch: 48px;
+  --sh-menu: 0 0 0 1px rgba(35,34,30,.08), 0 4px 10px rgba(35,34,30,.08), 0 12px 32px rgba(35,34,30,.10);
+  --sh-card: 0 0 0 1px rgba(35,34,30,.07), 0 2px 4px rgba(35,34,30,.04);
+
+  /* 모션 — README 모션 표와 같은 값(정지 이미지 근거, 속도·곡선은 우리가 정함) */
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-std: cubic-bezier(.4, 0, .2, 1);
+  --d-fast: 120ms;   /* 메뉴·팝오버 */
+  --d-mid: 180ms;    /* 토글 펼침·토스트·태그 */
+  --d-peek: 220ms;   /* 사이드 피크·페이지 */
+  --d-sheet: 260ms;  /* 바텀 시트 */
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1B1A18;
+  --side: #232220;
+  --surface-2: #2B2A27;
+  --hover: rgba(236, 234, 229, .06);
+  --press: rgba(236, 234, 229, .1);
+  --line: #34322F;
+  --line-strong: #76726B;
+  --scrim: rgba(0, 0, 0, .55);
+  --ink: #ECEAE5;
+  --ink-2: #B8B4AC;
+  --ink-3: #9E9A92;
+  --placeholder: #9E9A92;
+  --accent: #6CC7B9;
+  --on-accent: #0B2521;
+  --accent-tint: #1E3532;
+  --primary: #ECEAE5;
+  --on-primary: #1B1A18;
+  --danger: #FF9B8C;
+  --danger-tint: #3B201C;
+  --warn-bg: #332A14; --warn-ink: #F0CF7E;
+  --t-gray-bg: #34322F;  --t-gray: #CFCBC3;
+  --t-sand-bg: #3A2F1E;  --t-sand: #EBC58A;
+  --t-rose-bg: #3D2420;  --t-rose: #F3A99D;
+  --t-sage-bg: #1F3428;  --t-sage: #9FD3B0;
+  --t-sky-bg: #1D2E3D;   --t-sky: #9CC6EA;
+  --t-lilac-bg: #2E2640; --t-lilac: #CDB8F0;
+  --cover-dawn: linear-gradient(115deg, #4A3A30 0%, #45323C 48%, #2F3A4C 100%);
+  --cover-sage: linear-gradient(115deg, #2F3D2E 0%, #2A3B3B 55%, #3B3D2C 100%);
+  --cover-sand: linear-gradient(115deg, #463B27 0%, #433526 50%, #3B352C 100%);
+  --cover-lilac: linear-gradient(115deg, #3A3348 0%, #2E3646 55%, #423641 100%);
+  --sh-menu: 0 0 0 1px rgba(255,255,255,.08), 0 6px 18px rgba(0,0,0,.4), 0 14px 38px rgba(0,0,0,.35);
+  --sh-card: 0 0 0 1px rgba(255,255,255,.07);
+}

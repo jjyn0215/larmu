@@ -1,0 +1,286 @@
+# M4 Android UI · M5 웹 관리 — 구현 계획
+
+작성 2026-10-22 · 상태: 계획 — P1·P3 완료(2026-10-22), 나머지 구현 전 · 기준: [PRD-SRS 개정5](PRD-SRS.md) 3.2·4·5.2·6.4·6.5·9·10절, [design/final](../design/final/README.md)(상태 모델·토큰·모션·구현 단계 검증 항목),
+[ANDROID-CONVENTIONS](../design/final/ANDROID-CONVENTIONS.md), [m2-verification](m2-verification.md) 6절(실기기 미검증), [m3-plan](m3-plan.md)·[m3-verification](m3-verification.md)(API·Firebase 모드).
+
+M4 완료 조건(PRD 10): 온보딩/연령·알람/그룹/현황·행동별 동의/범위·기록/권리·ko/en/로캘/RTL 대비·접근성, 개인정보/약관 원고.
+M5 완료 조건: React 일정/참여/그룹/계정·데이터 관리/현황·Google 16+·서버 projection·CSRF·권리/문의, 울림/해제/스누즈 요청 없음·서버 Web 403.
+여기에 M4로 넘어온 것을 더한다: Android HTTP 전송·FCM 수신·Credential Manager 로그인·snapshot 대사(m3-plan 144), 볼륨 키 스누즈/해제(m2 리뷰 7),
+design/final 이관 2건(개인 알람 이름 칩 CAS 경로 통일, 재동의 CAS 거절 시 결과 화면/스낵바 중복 표시 정리), **M2 실기기 완료 조건**(실제 소리·진동·OEM·Direct Boot 실기기).
+
+로드맵(사용자 결정 2026-10-22): MVP(M4~M7, Android+웹) 뒤 **Desktop(M10, Compose Desktop, Windows·Linux 먼저)을 iOS(M9)보다 먼저** 하고, 그동안 iOS 준비(iPhone·Apple 개발자 계정·TestFlight 테스터)를 병행한다.
+그래서 M4 화면·상태·토큰은 처음부터 공유 UI 모듈(§1.6)에 둔다. 도메인 `larmu.app`(Cloudflare)은 M5 HTTPS·Firebase 승인 도메인·개인정보처리방침 URL에 쓴다(§1.7, DNS 변경은 사용자 승인 후).
+
+## 0. 현재 상태(출발점)
+
+| 영역 | 있는 것 | 없는 것 |
+|---|---|---|
+| shared domain/protocol | 계획·회차 ID·reducer·동의 epoch·fan-out·revision/멱등, PRD 7.3 메시지, `protocol/Api.kt` API DTO(서버 strict / 클라 tolerant) | UI용 projection 헬퍼(현지 형식은 플랫폼), outbox 재시도 정책의 공통화 여부 확인 |
+| shared/storage(v3) | 정의·버전·회차·member·journal·effect·outbox(ACTION/CONSENT_REVOKE/ALARM_WRITE/IMPORT/ACK/SESSION_REVOKE)·consent(pending_revoke)·cursor·session, `owner_ns` 격리, `purgeNamespace` | 대기 초안(base 스냅숏), 임시 동의(pending grant), 기기 수신 끄기·응답 공개 끄기 철회 항목, 기록 조회 쿼리, 앱 설정 |
+| androidApp | M2 엔진(`engine/`), `sync/ServerContract.kt`(outbox→경로 매핑·FCM 디코드 seam), 최소 Compose `MainActivity`, ko/en strings | HTTP 클라이언트·FCM 서비스·로그인·화면 전부, 테마, 내비게이션 |
+| server | M3 `/api/v1` 전 경로(devices·sessions/web·reauth·csrf·groups·invites·alarms·participation·consents/revoke·bindings·today·plan·history/me·sync·snapshot·events(SSE)·account/*), Firebase 모드 운영 중 | 화면 대비 API 공백 점검 전(아래 P7) |
+| web | Vite+React19+TS 빈 골격, `apiBaseUrl=/api/v1` | 전부 |
+| 식별자 | (출발점) applicationId `dev.letsalarm.android`(`.debug`), compile/targetSdk 35, Firebase `letsalarm-dev`에 구 패키지 등록. **P1·P3로 `app.larmu`(`.debug`) 전환·Firebase 등록 완료(2026-10-22)** | compile/targetSdk 상향(P2) |
+
+## 1. 작업 분해
+
+규모: S ≤1일, M 2~4일, L 5일+(1인 기준, 에이전트 실행 시간 아님). 의존은 작업 ID.
+
+### 1.1 선행(P) — 순서대로, M4/M5 병렬 착수 전에 끝낸다
+
+| ID | 작업 | 입력 | 산출물 | 완료 조건 | 규모 | 의존 |
+|---|---|---|---|---|---|---|
+| P1 | **패키지 rename** `app.larmu` — **완료 2026-10-22**(아래 상태, D1=전체) | 사용자 결정(앱 이름·패키지) | androidApp `namespace`/`applicationId`=`app.larmu`(debug `app.larmu.debug`), Kotlin 패키지 `app.larmu.*`로 이동, manifest `taskAffinity`·authority·채널 ID·DE 파일 경로·`checkDebugApkBoundary`의 dex 문자열, 프로브 스크립트(`docs/spikes/scripts`)의 패키지명, 사용자 표시명 `Larmu`(app_name·웹 title) | `:androidApp:testDebugUnitTest :androidApp:assembleDebug` 통과, APK `aapt dump badging` 패키지 확인, 구 패키지 문자열 grep 0(문서 이력 제외) | M | — |
+| P2 | **compile/targetSdk 상향 + 동작 변경 대응** | Play 대상 API 요구(제출 시점 재확인), Android 16(API 36)·17(API 37) behavior changes 문서 | `compileSdk/targetSdk` 최신 안정(37, SDK/AGP 미지원이면 36)·AGP/Kotlin/Compose/activity 등 필요한 최소 상향, `docs/m4-sdk-changes.md`(변경 항목별 영향·대응·시험) | 아래 체크리스트 각 항목에 "영향 없음/수정/시험"이 기록됨, 단위 테스트·assemble·에뮬레이터 API35/36(+37 이미지가 있으면) 엔진 계측 회귀 통과 | M~L | P1 |
+| P3 | **Firebase 앱 재등록**(letsalarm-dev) — **완료 2026-10-22**(아래 상태) | P1 패키지, debug keystore SHA-1/256 | `app.larmu`·`app.larmu.debug` Android 앱 등록, 새 `google-services.json`(gitignore 유지, 저장소 밖 원본 600), Web 앱 설정값(공개 config)을 `web/.env.local`(gitignore)로 | `oauth_client`(type 3 = 웹 클라이언트 ID)가 들어 있음, 비밀 원문 출력 없음, 구 패키지 앱은 M4 통합 확인 뒤 삭제(사용자 확인) | S | P1 |
+| P4 | **UI 계약(단일 출처)**: 토큰·문자열 | `design/final/css/tokens.css`, `js/i18n.js`(836키 ko/en) | `ui-contract/tokens.json`(하늘 4단계×테마·잉크/유리/블러 없음 대체·타이포·간격·모서리·모션 스프링), `ui-contract/i18n/{en,ko}.json`(키 `a.b`→Android `a_b`), 생성기 2개: Gradle 태스크(→ `:shared:ui` build/generated `LarmuTokens.kt` + Compose MP 리소스 `composeResources/values*/strings.xml`), web은 JSON 직접 import + 빌드 시 CSS 변수 생성. 엔진 알림·울림 Activity 문자열은 기존 Android `res/values*`에 유지 | 생성물 결정적(두 번 실행 diff 0), ko/en 키 누락 0 검사, `{app}`→`Larmu` 치환, 기존 엔진 strings.xml 키와 충돌 0 | M | P1 |
+| P10 | **공유 UI 모듈 `:shared:ui`**(§1.6) | §1.6 | KMP 모듈(android + desktop JVM 타깃, iOS는 M9), 플랫폼 포트 인터페이스, Compose MP 리소스 파이프라인(P4 생성기 출력처), `-PenableDesktop` 플래그 | android·desktop 둘 다 컴파일, desktop JVM에서 Compose UI 테스트 1개 통과, 서버 runtime classpath·APK 경계 검사에 위반 0 | M | P4 |
+| P5 | **Compose 테마·공용 컴포넌트 기반**(`:shared:ui` commonMain, 블러·예측형 뒤로는 androidMain) | P4 생성물, 이식 메모 | `ui/theme`(SkyTokens·AppColors·AppTypography·Dimens, Pretendard 글꼴 리소스·OFL 고지), 하늘 배경(보간)·유리(API31+ 블러 / 29~30·lowRam·절전 → solid 토큰), 리플, 스낵바, 대화상자, 하단 시트(손잡이), 스위치·세그먼트·배지·적용 상태 아이콘, edge-to-edge·예측형 뒤로 기본 | 컴포넌트 카탈로그 debug 화면 1개, Compose UI 테스트(desktop JVM 우선 + Robolectric 일부: 접근 이름·48dp·fontScale 2.0 잘림 없음), 블러 분기 단위 테스트 | L | P10, P2 |
+| P6 | **React 테마·공용 기반** | P4 생성물 | `web/src/theme`(CSS 변수·`data-sky`/`data-theme`/`data-noblur`), 라우터·레이아웃(사이드 내비, 고정 배너 "울림/해제는 앱에서"), 공용 컴포넌트(표·사이드 피크·대화상자·역할 메뉴·스위치·배지), i18n 로더 | `pnpm -C web build`·타입 검사 통과, vitest(컴포넌트 role/aria) 통과 | M | P4 |
+| P7 | **API 공백 점검·계약 고정** | 화면 32개 × `/api/v1` 경로, `protocol/Api.kt` | 표: 화면 동작 → 경로·DTO·오류 코드(409/410/422/403 WEB_ACTION_NOT_SUPPORTED). 공백 목록(예: Owner 승계 "수락 요청" 흐름 vs 서버 successor 모델, export 파일 링크 15분, 웹 초대 목록, 기기 "최근 연결" 시각) → 서버 보강은 **별도 작업 S1**로 분리 | 공백마다 "서버 추가 / 화면 축소 / 사용자 결정" 중 하나로 판정 | S | — |
+| P8 | **storage v4 + shared 보강**(§3 매핑) | §3 표 | `3.sqm`: `definition_draft`, `consent_state` 임시 동의 열, outbox kind `DEVICE_RECEIVE_OFF`·`SHARE_OFF`(CHECK 변경), `app_preference`, 기록 조회 쿼리. shared: 3-way 비교(`DefinitionMerge`), 초안 전이, 철회 우선 순서 정책 | `:shared:jvmTest :shared:storage:jvmTest` 통과, v3→v4 마이그레이션 구조 동일성 테스트, fixture 추가(3-way 비교·초안 재전송·CAS 거절 채택) | M | P7 |
+| P9 | **API 클라이언트(단일 출처)** | `protocol/Api.kt`, `ServerContract.kt` | Android: `:shared:client`(KMP, ktor-client + shared protocol, 저장소·UI 비의존, 서버 미의존) — 인증 헤더·Idempotency-Key·오류 분류(401 재인증/403·404·410 terminal/429·5xx backoff)·outbox 전송기. Web: `web/src/api`(fetch + 쿠키·`X-CSRF-Token`, zod 스키마) | client 단위 테스트(MockEngine), `BoundaryTest`에 서버 runtime classpath에 `:shared:client` 없음 추가, web 계약 테스트(아래 2.2) | M | P7 |
+
+**P1·P3 상태(2026-10-22, 로컬 검증 · 운영 배포 안 함)**
+- P1: D1=전체 rename. Kotlin 패키지 `app.larmu.*`(Android는 `.android` 단계 없이 namespace와 일치), applicationId `app.larmu`/`app.larmu.debug`, Gradle `rootProject.name` `larmu`. 유지 목록·근거는 README "Larmu rename".
+  검증: `:shared:jvmTest` 24·`:shared:testDebugUnitTest` 23·`:server:test` 100(서버 전용 플래그 재실행도 24·100)·`:shared:storage:jvmTest` 13·`:androidApp:testDebugUnitTest` 49, 실패/skip 0.
+  `:androidApp:assembleDebug` + `checkDebugApkBoundary` 통과, `aapt dump badging` `package: name='app.larmu.debug'`·label `Larmu`, APK 전체에서 `letsalarm` 0바이트.
+  conformance 13 suite(369 cases·1216 checks/대상)가 shared JVM·Android unit·서버 JVM 모두 rename 전 기준선과 같다. `pnpm -C web build`(title `Larmu`)·Compose `config --quiet` 통과.
+  `docker build`(GRADLE_MAX_WORKERS=2) 179초, 이미지 시작 스크립트 메인 클래스 `app.larmu.server.ApplicationKt`, `/app/lib` 85 jar에 구 패키지 0, `--network none` 기동 시 설정 파싱 뒤 DB 연결 거부에서만 멈춤(설정·클래스 오류 없음).
+  저장소 grep: 남은 `letsalarm`/`Let's alarm`은 전부 유지 목록 또는 문서 이력(바꿀 것 0).
+- P3: `letsalarm-dev`에 `app.larmu`("Larmu Android")·`app.larmu.debug`("Larmu Android debug", debug keystore SHA-1·SHA-256) 등록. 구 `dev.letsalarm.android(.debug)`는 D4대로 유지.
+  `google-services.json`(프로젝트 전체 4 client)을 `~/.config/letsalarm/firebase/`(600, 이전 파일 `.bak-20261022`)와 gitignore된 `androidApp/src/debug/`에 반영.
+  `oauth_client`: `app.larmu.debug` type1 1·type3 1(Android client 인증서 = debug SHA-1), `app.larmu` type3 1(SHA 없음). Web client(type 3) ID는 1개로 공통.
+  Web SDK 설정은 바뀌지 않았고 값은 `web/.env.local`(gitignore, 600, `VITE_FIREBASE_*`)에 두었다. 실제 Google 로그인은 I1에서 검증.
+
+**P2 조사 체크리스트(targetSdk 36/37)** — 각 항목을 공식 behavior changes 문서로 확인해 `m4-sdk-changes.md`에 기록:
+- [ ] edge-to-edge 강제·opt-out 제거(36) → P5에서 전 화면 인셋 처리, 울림 Activity 포함
+- [ ] 예측형 뒤로 기본 활성·`onBackPressed`/`KEYCODE_BACK` 미전달(36) → `AlarmActivity`의 Back 무시를 `OnBackPressedCallback`/`OnBackInvokedCallback`으로 이전, 볼륨 키 처리와 충돌 확인
+- [ ] 대화면(sw600dp+) 방향·크기 조정 제한 무시(36) → 울림·다이얼 화면 가로/분할 화면 깨짐 확인
+- [ ] JobScheduler/WorkManager 실행 할당량 변화(36) → `ReconcileWorker` 15분 주기 영향
+- [ ] 오디오 포커스·백그라운드 오디오 제한(15 이후 강화분, 17 신규 여부) → `AudioPolicy` 재검증
+- [ ] FGS 타입·`systemExempted`·`mediaPlayback` 조건, FSI(`canUseFullScreenIntent`) 변경 여부
+- [ ] 정확 알람(`USE_EXACT_ALARM`/`SCHEDULE_EXACT_ALARM`) 정책 변경 여부
+- [ ] 로컬 네트워크 접근 권한(17 대상 시 강제 여부) → 개발용 LAN 서버 접속, Tailscale 100.x는 해당 여부
+- [ ] Safer Intents·intent redirection 보호 → `EngineProbeReceiver`(debug)·PendingIntent
+- [ ] `elegantTextHeight` 무시 등 텍스트 레이아웃 변화 → 200% 글꼴 화면 재확인
+- [ ] One UI 9(S24+, Android 17)의 OEM 추가 제한은 실기기 V단계에서
+
+### 1.2 M4 화면 묶음(A) — Android Agent
+
+화면 키는 `design/final` 목록. 각 묶음 공통 완료 조건: ko/en·12/24·fontScale 2.0·RTL 의사 로캘·TalkBack 이름/순서·모션 줄이기 분기·블러 없음 분기, Compose UI 테스트, 시안 대비 스크린샷(에뮬레이터 API35·A40급 API30) 첨부.
+
+| ID | 묶음 | 화면 | 핵심 | 규모 | 의존 |
+|---|---|---|---|---|---|
+| A1 | 앱 골격 | 탭(오늘/함께/기록)·떠 있는 알약 탭 바·FAB·설정 진입, 내비게이션(공유 요소·예측형 뒤로), 상태 홀더(ViewModel↔`LocalLedger`/엔진 `EngineHost`), 온라인 가드(`requireOnline`) | 엔진과는 기존 포트만 사용, UI가 판정하지 않음 | M | P5 |
+| A2 | 첫 시작·오늘·준비 상태 | welcome·today·readiness·result | 무연령 "바로 만들기", 다음 울림·남은 시간·배지(OFF/저장 대기/원격 미확인/DST/다른 시간대), 준비 상태 진단+해결 버튼+1분 시험 울림 "들렸나요", 첫 저장 결과 화면 | M | A1 |
+| A3 | 알람 편집 | edit·edit-new·edit-kb·conflict·draft | 24시간 커스텀 다이얼(semantics slider·5분 스냅·관성)+`TimeInput`, 요일·시간대 시트(IANA 검색)·DST 미리보기, 개인/그룹, 소리·스누즈, 저장=스낵바+실행 취소, 409 3-way 비교, 오프라인 그룹 초안, **개인 알람 이름 칩도 편집기 저장 경로(CAS·초안)로 통일**(이관 1) | L | A1, P8 |
+| A4 | 동의·범위 | consent(2단계)·편집기 수신 허용/범위 | 철회 즉시 반영(epoch++·로컬 차단·outbox), 켜기는 2단계 후 저장(임시 epoch), CAS 거절 → snapshot 채택·"재동의 미반영" 배지·스낵바, **결과 화면과 스낵바 중 한쪽만**(이관 2) | M | A3, P8 |
+| A5 | 울림 UI 보강 | ring·ring-multi | M2 `AlarmActivity`를 시안으로 교체(엔진 경로 불변): 궤도 링·해제(크림)/스누즈(유리)·항상 "이 기기만 해제"·범위 표시·오프라인 "2분" 문구·동시 울림 목록·"모두 해제(이 기기만)"·잠금화면 일반 이름, **볼륨 키 스누즈/해제**(설정 옵션) | M | A1 |
+| A6 | 계정·그룹 | age·migrate·together·group·members·group-new·leave-owner·invite | 16+ 자기 확인 → Credential Manager → 이전 선택, 그룹 만들기·초대 링크(공유 시트/복사)·딥링크 초대 미리보기(링크만으로 가입 금지)·역할·승계·나가기/보관, 공개 OFF 멤버 비노출 규칙 | L | A1, P9 (로그인 실연동은 I1) |
+| A7 | 기록 | history | 날짜별 본인 응답·스누즈·자동 종료·미확인, 로컬 기록/계정 기록 캐시 분리, 그룹 상세에는 허용 응답만, 중복 1회 표시 | S~M | A1, P8 |
+| A8 | 설정·기기·권리 | settings·devices·device-limit·data·delete | 언어(per-app locale)·12/24·지역 형식·주 시작·테마, 응답 공개, 기기 n/5·422 흐름(자동 축출 없음), 내 데이터(재인증→export→SAF 저장), 이 기기 데이터 삭제, 계정 삭제 4단계, 로그아웃(철회 우선 전송·초안 경고), 개인정보/약관 원고 화면 | L | A1, P9 |
+
+### 1.3 M5 웹 묶음(W) — Web Agent
+
+공통 완료 조건: ko/en, 키보드 탐색·aria 역할(README 접근성), 모든 쓰기 온라인 전용 가드, 해제/스누즈 UI·요청 0(정적 검사: `/occurrences/` POST·`/sync/acks` 호출 0), 1280px·**768px 이하**(내비→상/하단, 표→카드, 캘린더→일별, 피크→전체 화면 시트).
+
+| ID | 묶음 | 화면 | 핵심 | 규모 | 의존 |
+|---|---|---|---|---|---|
+| W1 | 로그인·세션 | 16+ 확인 → Firebase JS Google 로그인 → `POST /sessions/web`, CSRF 획득·재시도, 401 재인증 | 쿠키 HttpOnly/SameSite=Strict는 서버 책임, 웹은 토큰 저장 0 | M | P6, P9 |
+| W2 | 일정 | web(표)·web-cal(주간 캘린더)·web-peek | 서버 projection(`/today`·`/alarms/{id}/plan`, locale·displayZoneId 전달)만 표시, 웹은 회차 계산 0, 피크 `?peek=id`, `baseRevision` CAS → 409 비교 대화상자(앱과 같은 규칙) | L | W1 |
+| W3 | 그룹 | web-groups(현황)·web-members(멤버와 권한·역할 메뉴·승계 요청)·그룹 알람 탭·초대 | 업데이트 시각 = 공개 응답 최댓값, 비공개 멤버 비노출, 응답 공개 켜기 설명 대화상자 | M~L | W1 |
+| W4 | 참여·동의 | 알람별 참여·범위·수신 동의(2단계)·철회 | 앱과 같은 문구·전이(서버 확정 후 표시), 오프라인이면 차단 | M | W2 |
+| W5 | 기기·계정·데이터 | web-devices, 계정·데이터(export 재인증→진행→JSON, 삭제 4단계), 문의·운영자 | 기기 수신 끄기, 15분 링크 만료 처리 | M | W1 |
+| W6 | 반응형·마감 | 768px 이하 전 화면, Safari/Firefox 모션 대체, 배포 경로 | `pnpm -C web build`, Caddy 배포본에 포함 | M | W2~W5 |
+
+### 1.4 통합(I)
+
+| ID | 작업 | 완료 조건 | 규모 | 의존 |
+|---|---|---|---|---|
+| S1 | 서버 보강(P7 공백분 + §1.7 쿠키/Origin/`CF-Connecting-IP`·Caddy 정적 문서 경로) | `:server:test` 통과, Flyway 변경 시 별도 승인, oracle-test3 배포는 사용자 확인 후 | S~M | P7 |
+| I1 | Android 실제 Google 로그인 | Credential Manager(`GetGoogleIdOption`, serverClientId=P3 웹 클라이언트 ID) → Firebase Auth → ID token → `POST /account/enroll`·`/devices`, 운영 서버에서 200·세션 저장, 로그아웃·재로그인·계정 A→B 격리(`owner_ns`) | M | P3, P9, A6 |
+| I2 | 실제 FCM | `FirebaseMessagingService` → `PushMessageAdapter`(기존), 토큰/FID 등록·회전(m3 "FID 재검토" 결론 포함), HIGH 현재 울림 STOP/SNOOZE·NORMAL state·`SYNC_FETCH_HINT` → REST 증분, 실제 전송 1건 이상 운영에서 확인 | M | I1 |
+| I3 | 동기화 대사 | outbox 전송(철회 우선)·cursor 증분·410 → snapshot 전체 대사·로컬 해제 원장 보존, 앱 foreground 재연결 | M | I1, P8 |
+| I4 | 웹 실연동 | `https://larmu.app`(§1.7)에서 웹 로그인·Secure 쿠키·CSRF·쓰기·Web 403, privacy/terms URL 응답 확인 | S~M | W1, S1, D3 |
+| I5 | E2E 스모크 | 2명×2기기+웹(풀 3명×2기기는 M6): 그룹 생성→초대→참여→GROUP 해제/스누즈 동의 ON/OFF·공개 ON/OFF·철회 | M | I2, I3, I4 |
+
+### 1.5 실기기·ARTEMIS(V) — §4
+
+### 1.6 Desktop 확장 대비 UI 구조
+
+| 층 | 위치 | 내용 |
+|---|---|---|
+| 공통 UI | `:shared:ui` commonMain | 화면 Composable, 화면 상태·프레젠터(StateFlow, 판정은 shared 호출), 토큰·테마·공용 컴포넌트, 문자열(Compose MP 리소스), 내비게이션(JetBrains navigation-compose MP) |
+| 플랫폼 포트 | `:shared:ui` commonMain 인터페이스 | `EnginePort`(예약·시험 울림·준비 상태 조회), `PermissionPort`, `AuthPort`(Android Credential Manager / Desktop 브라우저 OAuth), `SharePort`, `FileSavePort`(SAF / 파일 선택기), `BackPort`, `GlassCapability`(블러 가능 여부), `Haptics`, `LocaleFormat`(12/24·지역 형식·주 시작) |
+| Android 구현 | `:shared:ui` androidMain + `androidApp` | 블러(RenderEffect), `PredictiveBackHandler`, 권한 런처, per-app locale, edge-to-edge. 엔진·FGS·DE·`AlarmActivity`·FCM·Receiver는 `androidApp`에 그대로(울림 화면 Composable만 공통에서 가져다 씀) |
+| Desktop 구현 | `:shared:ui` desktopMain(M4는 컴파일·테스트만) | M10에서 엔진·트레이·패키징 추가. M4에서는 포트를 가짜로 채운 미리보기 실행까지만 |
+
+- 비용: P10 약 3~5일 추가(모듈·리소스 파이프라인·포트), Android 전용 API를 포트 뒤로 넣는 간접층, Compose MP 리소스와 per-app locale 연동 검증(S), 빌드 시 desktop 타깃 컴파일 추가(작음).
+- 이득: M10에서 화면 재작성 없음, Compose UI 테스트를 Robolectric보다 가벼운 desktop JVM에서 돌릴 수 있음(공용 LXC에 유리).
+- 규칙: `:shared:ui`는 `:shared`·`:shared:storage`(common API)·`:shared:client`만 의존, `android.*`/`androidx.activity` 직접 import는 androidMain에서만(정적 검사). 서버는 `:shared:ui` 미의존(BoundaryTest). AGENTS.md의 "androidApp: Compose UI" 규칙과 다르므로 README·AGENTS.md 갱신 대상으로 기록한다. → AGENTS.md는 2026-10-22 갱신(D9).
+- 대안(비권장): UI를 `androidApp`에 두고 M10에 이전 — 지금은 싸지만 M10에서 화면 전체를 다시 옮기고 Android 의존을 걷어내야 한다.
+
+### 1.7 웹 HTTPS·도메인(`larmu.app`)
+
+`.app`은 HSTS 프리로드 TLD라 HTTPS만 가능하다. DNS·Cloudflare 설정 변경은 사용자 승인 후에만 한다.
+
+| 항목 | 계획 |
+|---|---|
+| 노출 방식 | 권장: **Cloudflare Tunnel**(`cloudflared`를 Compose 프로젝트 `letsalarm` 안 컨테이너로) — VM 방화벽·호스트 포트·기존 서비스 변경 없이 아웃바운드 연결만 사용. 대안: VM 80/443 공개(방화벽 변경이라 금지 대상, 승인 필요) |
+| 경로 | `https://larmu.app/`(웹), `/api/v1`·`/api/health`(Caddy가 prefix 보존, 같은 출처라 CORS 불필요), Tailscale IP:80 내부 경로는 운영 점검용으로 유지 |
+| 서버 설정 | `WEB_COOKIE_SECURE=true` + `__Host-` 쿠키, Origin allowlist에 `https://larmu.app`, 레이트리밋 IP는 터널 뒤 `CF-Connecting-IP`를 Caddy에서 한 번만 신뢰하도록 변경(현행 XFF 마지막 항목 규칙 갱신, S1) |
+| Firebase | 승인 도메인에 `larmu.app` 추가(`localhost`는 개발용 유지), 웹 앱 config는 `web/.env.local`·배포 env |
+| 정적 문서 | `https://larmu.app/privacy`·`/terms`·`/support`(ko/en, Play Console 개인정보처리방침 URL), 운영자·문의 이메일은 D7 |
+| 앱 링크 | 초대 `https://larmu.app/invite/...` + `/.well-known/assetlinks.json`(`app.larmu` 서명 SHA-256; debug·업로드 키·Play 앱 서명 키) → Android App Links, 앱 없으면 웹 초대 미리보기 |
+| 공개 시점 | 공개되면 위협 모델이 Tailscale 내부 → 인터넷으로 바뀐다(레이트리밋·감사 로그·업타임 감시 PRD M7 항목 앞당김). 시점은 D3 |
+
+## 2. 병렬 진행(Implementation 에이전트 2개)
+
+### 2.1 순서
+
+```
+주1~2: P1 → P2 ∥ (P3, P7) → P4 → P10 → P8 ∥ P9        (직렬 위주, Android 에이전트 1 + 오케스트레이터)
+주2~ : [Android 에이전트] P5 → A1 → A2/A5 → A3 → A4 → A6/A7/A8 → I1~I3
+       [Web 에이전트]     P6 → W1 → W2 → W3/W4 → W5 → W6 → I4
+주5~ : I5, V
+```
+
+Web 에이전트는 P4 직후 P6부터 띄울 수 있고, W1 이후는 P9(API 클라이언트·계약 테스트)가 끝난 뒤 진행한다. 동시 에이전트는 Implementation 2 + 리뷰/계획 1 이하.
+
+### 2.2 파일·모듈 소유
+
+| 경로 | 소유 | 다른 쪽 규칙 |
+|---|---|---|
+| `androidApp/**`·`shared/ui/**` | Android | Web 수정 금지 |
+| `web/**` | Web | Android 수정 금지 |
+| `ui-contract/**`(토큰·문자열) | P4 이후 **Android 에이전트 단독 쓰기** | Web은 새 키를 "요청 목록"(`ui-contract/REQUESTS.md`가 아니라 보고)으로 오케스트레이터에 전달 → Android 쪽 다음 커밋 지점에 일괄 추가. 키 이름은 `web.*`/`app.*`/`common.*` 접두로 충돌 회피 |
+| `shared/**`·`shared/storage/**`·`shared/client/**` | P8/P9 이후 **동결**, 변경은 오케스트레이터가 별도 작업으로 직렬 실행 | DTO 추가는 "선택 필드만"(README 호환 규칙) |
+| `server/**`·`deploy/**` | S1 작업자(한 번에 1개) | 두 에이전트 모두 수정 금지 |
+| `README.md`·`docs/**` | 각자 자기 절(`docs/m4-*.md`, `docs/m5-*.md`)만, README 반영은 오케스트레이터 | — |
+
+### 2.3 공유물 단일 출처
+
+| 공유물 | 출처 | Android | Web | 일치 검사 |
+|---|---|---|---|---|
+| API 계약 | `shared/protocol/Api.kt`(서버 strict) | 같은 DTO(`:shared:client`) | zod 스키마+TS 타입(수동, PRD 10 "OpenAPI 생성 P1") | `:server:test`의 `WebContractTest`가 실제 라우트 응답 골든 JSON을 `server/build/web-contract/`에 쓰고, `pnpm -C web test:contract`가 그 JSON을 zod로 파싱(필드 누락·타입 불일치 실패). 골든은 생성물이라 저장소에 두지 않음 |
+| 문자열 | `ui-contract/i18n/{en,ko}.json` | 생성 Compose MP 리소스(`%1$s` 순서 고정, plurals) | JSON 직접 import | 생성기의 키 누락·자리표시자 개수 검사 |
+| 토큰 | `ui-contract/tokens.json`(값은 `design/final/css/tokens.css`에서 1회 이관) | 생성 `LarmuTokens.kt`(`:shared:ui`) | 생성 CSS 변수 | tokens.css ↔ tokens.json 값 비교 스크립트(이관 시 1회 + 디자인 변경 시) |
+| 오류 문구 | 서버 `messageKey` | 같은 키를 i18n에 | 같음 | 서버 messageKey 목록 ↔ i18n 키 존재 검사 |
+
+### 2.4 빌드·자원 규칙(공용 LXC 4코어·12GiB)
+
+- Gradle은 **동시에 1개**(Android 에이전트만 실행). `nice -n 10 ./gradlew --max-workers=2 …`, 끝나면 `./gradlew --stop`. Web 에이전트는 pnpm/vite/vitest만.
+- `:server:test`(Testcontainers)는 오케스트레이터가 정한 시점에만. 에뮬레이터·redroid는 10.0.11.3 VM(교대 사용, 동시에 둘 다 띄우지 않음).
+- 각 에이전트는 작업 묶음 끝에만 전체 검증 명령, 중간엔 해당 모듈 테스트만.
+
+## 3. design/final 상태 모델 ↔ shared/storage 매핑
+
+| 시안 상태 | 이미 있음(M1~M3) | 새로 필요(P8) |
+|---|---|---|
+| 확정 일정 `def`+`revision` | `alarm_definition`(CONFIRMED)·`schedule_version`·`revision_mark`, `AlarmAggregateReducer`, `AlarmEditor` | — |
+| 대기 초안 `{baseDef, baseRev, draft, at}` | `sync_state LOCAL_PENDING/CONFLICT`+`base_revision`(개인 오프라인 편집용, 정의 자체를 덮어씀) | **`definition_draft`**(owner_ns, alarm_id, base_def_json, base_revision, draft_def_json, created_at, status PENDING/REJECTED·reject_code). 그룹 초안은 확정 정의를 바꾸지 않고 예약하지 않음(신규 그룹 초안 revision 0). 개인 알람은 기존 방식(로컬 즉시 적용+LOCAL_PENDING) 유지하되 3-way 비교용 base 스냅숏은 같은 테이블에 저장. shared `DefinitionMerge.threeWay(base, mine, latest)` — 양쪽 변경 필드 기본 최신, fixture로 고정 |
+| 동의 `allowRemote*`·`consentEpoch`·`consentSource`·`consentPending` | `consent_state`(allow·epoch·pending_revoke), `LocalConsent`, `ConsentPolicy`, `revokeConsentLocally`(+CONSENT_REVOKE outbox) | `consent_state`에 `pending_grant_dismiss/snooze`·`pending_grant_epoch`(임시), `source`(SNAPSHOT/LOCAL_REVOKE/EXPLICIT). CAS 거절 시 서버 snapshot 값 채택 전이를 shared에 추가(fixture: 거절→OFF·SELF·서버 epoch) |
+| 계정 캐시 | `owner_ns`=계정 namespace, `purgeNamespace` | 로그아웃 전 경고용 카운트 쿼리(미전송 초안·철회), 기록 캐시 조회. 초안은 사용자가 "버리고 로그아웃"할 때만 purge |
+| 철회 outbox(동의 철회·기기 수신 끄기·응답 공개 끄기) | `outbox`(CONSENT_REVOKE, SESSION_REVOKE), 멱등 키·재시도 | outbox kind **`DEVICE_RECEIVE_OFF`·`SHARE_OFF`** 추가, `due()`에 **철회류 우선 정렬**, **계정 purge에서 철회류 제외**(같은 계정 재로그인 때 먼저 전송, 다른 계정은 조회 안 함). 토큰·멤버·일정은 넣지 않음 |
+| 기기 로컬(`installation`·로컬 알람·로컬 기록·설정·준비 상태) | `session.installation_id`, 로컬 owner_ns, `device_alarm_setting`, `os_reservation`, M2 준비 상태 진단 | **`app_preference`**(언어·12/24·지역 형식·주 시작·테마·볼륨 키 동작·첫 저장 여부·"미적용 결과 1회 표시" 기록) — UI 전용, 계정 purge 대상 아님 |
+| 기록(로컬/계정) | `member_state`·`action_journal`·`execution_mark`·`effect_application` | 날짜 범위 기록 조회 쿼리(회차+본인 상태+전달 상태 SERVER_ACCEPTED/연결되면/보내지 않음), 보존 정리(M2 이연) |
+| 기기 적용 상태(저장 대기→서버 저장→전달됨→적용됨/실패/꺼짐) | 서버 `effect_applications`·ACK, 로컬 `occurrence.applied` | 다른 기기 상태는 서버 projection(`GET /devices`)만 표시. 로컬 계산 금지 |
+
+원칙: 판정(초안 전이·3-way·동의 전이·철회 우선)은 shared 1벌, Android는 저장·표시, 웹은 서버 결과 표시. 웹은 영속 오프라인 초안 없음(시안 결정).
+
+## 4. 검증 계획
+
+### 4.1 자동 테스트
+
+| 수준 | 대상 | 도구 |
+|---|---|---|
+| shared/storage | 3-way 비교·초안 전이·CAS 거절 채택·철회 우선·v3→v4 마이그레이션 | `:shared:jvmTest :shared:storage:jvmTest`, 공통 fixture(+Android 계측) |
+| client | 오류 분류·backoff·Idempotency-Key 재사용·401 재인증 | `:shared:client` MockEngine |
+| Android UI | 화면 상태별 렌더, semantics(이름·역할·48dp), fontScale 2.0·RTL·ko/en, 블러/모션 줄이기 분기, 뒤로 처리 | Robolectric + Compose UI test(`createComposeRule`), 스크린샷 비교는 선택(도입 시 Roborazzi 1개만) |
+| Android 계측 | 엔진 회귀(M2 계측 그대로) + 로그인 없는 핵심 흐름(생성→예약→울림 화면→해제) | 에뮬레이터 API29/31/33/35/36(+37) |
+| 웹 | 컴포넌트·가드·계약 | vitest + Testing Library, `test:contract`, `pnpm build` |
+| 서버 | S1 변경·`WebContractTest`·Web 403 | `:server:test` |
+
+### 4.2 실기기 3대(무선 디버깅+Tailscale, 이 LXC의 adb)
+
+| 기기 | 역할 |
+|---|---|
+| Galaxy S24+ (Android 17, One UI 9) | 최신 OS·targetSdk 동작, 삼성 절전, 블러 경로, FCM/로그인 |
+| Galaxy A40 (Android 11) | API30: 블러 없음·POST_NOTIFICATIONS 없음·SCHEDULE_EXACT_ALARM 불필요 경로, 저사양 성능, 삼성 구형 절전 |
+| IMUZ K11 (Android 15 AOSP) | 비삼성 AOSP 동작. **GMS 유무 먼저 확인**(`pm list packages com.google.android.gms`) — 없으면 로컬 전용·FCM 미지원 안내(FR-027) 기기로 지정 |
+
+| # | 항목(M2 이월 포함) | 방법 | 합격 |
+|---|---|---|---|
+| D1 | 실제 소리·진동 출력 | 기본 알람 URI·내장 톤, 소리/진동 전용 모드, 사람 청취+녹음(타 기기 마이크) | 시작~정지 실제 출력, 10분 timeout 정리 |
+| D2 | 무음·진동 모드·음량 0·DND(알람 허용/전체 차단)·채널 차단 | 각 설정 × 소리 모드 | 정책대로 들림/제한 진단 표시, 우회 없음 |
+| D3 | 삼성 절전(절전 모드·사용 안 하는 앱 절전·딥 슬립 목록)·AOSP 배터리 제한 | 설정 후 6h/12h 방치 알람 | 정시 울림 또는 진단 안내 정확 |
+| D4 | 재부팅·잠금(PIN, 첫 해제 전 Direct Boot) | 예정 전/울림 중/스누즈 중 재부팅 | DE 울림·해제 후 병합·중복 0 |
+| D5 | 화면 OFF·Doze·최근 앱 스와이프·강제 종료 | 각 1회 이상 | 강제 종료는 "울림 불가 + 재실행 대사"가 기대값 |
+| D6 | FSI 토글(API34+)·잠금화면 일반 이름·알림 액션 버튼·볼륨 키 | 설정 끄기/켜기 | 진단 일치, 대체 경로 동작 |
+| D7 | 통화 중 울림(진동만→종료 후 소리) | 실제 통화 | `AudioPolicy` 기대대로 |
+| D8 | 정시율 | debug 프로브로 기기당 ≥100회(1~2분 간격 배치 + 실제 아침 알람 7일), planned vs 트리거·`AUDIO_STARTED` 기록 | 보고만(KPI 판정·2주 1만 회는 M6). 예약 성공을 울림으로 세지 않음 |
+| D9 | UI: 200% 글꼴·TalkBack 다이얼·햇빛 가독성(가는 숫자)·블러 비용(S24+ 프레임, A40 solid) | 수동 + `dumpsys gfxinfo` | 잘림 0, 프레임 저하 기록 |
+| D10 | 로그인·FCM 실연동(GMS 기기) | I1/I2 시나리오 | 운영 서버 확인, HIGH 현재 울림 정지 지연 측정(보고만) |
+
+기록: FR/NFR ID·빌드 해시·기기·OS·권한·예정/관측 시각·결과·증거 경로를 `docs/m4-verification.md`에. 에뮬레이터·redroid 결과와 섞지 않는다.
+
+### 4.3 ARTEMIS 시범(화면 흐름 회귀 전용)
+
+- 대상: 에뮬레이터(google_apis) 1대 우선, 그다음 S24+ 1대. redroid는 GMS/화면 차이로 제외.
+- 시나리오 6개 이내: 첫 시작→로컬 알람 생성→오늘 확인 / 편집·요일·시간대 / 준비 상태→시험 울림 화면 진입 / 기록 / 설정 언어 ko↔en / (시험 계정) 그룹 만들기→초대 링크.
+- 제외: 정시성·실제 소리·Direct Boot 판정(엔진 검증 아님), 실계정·실데이터·실명 화면(캡처가 Gemini로 감). 시험 계정·시드 데이터만, API 키는 로컬 env(출력 금지).
+- 산출: 시나리오별 통과/실패·스크린샷 경로·소요 시간, 수동 테스트 대비 발견 결함 수로 계속 쓸지 판단(M4 말).
+
+### 4.4 리뷰 운용
+
+| 대상 | 1차 | 2차(필요 시) |
+|---|---|---|
+| P1·P2·P8·P9(공통 기반·저장소·SDK) | Review(Gemini) | Review(alt, codex) — 마이그레이션·동의 전이 등 고위험만 |
+| M4 묶음(A) — Claude 작성 | Review(Gemini) | Review(alt, codex)는 A4·A5·I3만 |
+| M5 묶음(W) — 작성 계열이 Claude면 | Review(Gemini) | Review(alt2, Claude)는 쓰지 않음(같은 계열) |
+| Codex가 작성한 코드 | Review(alt2, Claude) 또는 Review(Gemini) | — |
+
+리뷰는 묶음 단위(2~3묶음마다 1회), 지적은 먼저 실패 테스트로 재현 후 수정(M2 관례). 같은 문제 2회 실패 시 Hard problems.
+
+## 5. 위험·미결
+
+### 5.1 위험
+
+| # | 위험 | 대응 |
+|---|---|---|
+| R1 | targetSdk 37용 SDK/AGP 미지원·플러그인 호환 깨짐 | P2 첫날 확인, 안 되면 36(Play 요구 충족)으로 하고 37은 실기기(S24+)에서 targetSdk 36 앱으로 동작 확인 |
+| R2 | 예측형 뒤로 기본화가 울림 화면 Back 무시를 깸 | P2 체크리스트, A5에서 계측 테스트 |
+| R3 | 웹 Google 로그인은 Tailscale IP HTTP 출처에서 쓰기 어렵다(Firebase 승인 도메인·Secure 쿠키) | W1은 `localhost`로 개발, 운영은 `https://larmu.app`(§1.7) 전환 후 I4. 터널 도입 전까지 운영 웹 로그인 시험 보류 |
+| R4 | K11에 GMS가 없으면 로그인·FCM 시험 불가 | 로컬 전용 기기로 역할 변경, GMS 기기는 S24+·A40·에뮬레이터 |
+| R5 | 패키지 rename 중 UUIDv5 namespace(`urn:letsalarm:occurrence:v1`)·DB 이름·Compose 프로젝트명까지 바꾸면 회차 ID·운영이 깨짐 | rename 범위에서 명시 제외(아래), grep 예외 목록 |
+| R6 | 두 에이전트의 `ui-contract`·shared 동시 수정 충돌 | 2.2 소유 규칙, 요청은 오케스트레이터 경유 |
+| R7 | 커스텀 다이얼·블러·하늘 보간 성능(A40) | P5에서 A40 측정 먼저, 기준 미달이면 solid 토큰·보간 단순화 |
+| R8 | LXC 과부하·세션 한도 | 2.4 규칙, 묶음을 작게, 에이전트 3개 이하 |
+| R10 | Compose MP 리소스가 Android per-app locale(`setApplicationLocales`)·RTL을 따르지 않을 가능성 | P10에서 먼저 확인, 안 되면 Android 쪽만 `LocalConfiguration` 기반 로케일 주입 어댑터 |
+| R11 | 공개 도메인 노출로 공격면 증가(현재 내부 HTTP 전제) | Cloudflare Access·레이트리밋·감사 로그 확인 후 공개, 외부 업타임 감시 앞당김 |
+| R9 | 철회 outbox "암호화된 로컬 원장"(시안 검증 항목) 해석 | 기본은 Android CE 저장소(FBE) + 토큰 미저장으로 충족한다고 보고 README에 기록. SQLCipher는 도입하지 않음(결정 D5) |
+
+rename 제외(바꾸지 않음): 회차 ID namespace 문자열·planAlgorithmVersion, 서버 DB/Compose 프로젝트 `letsalarm`·`~/letsalarm`·Firebase 프로젝트 ID `letsalarm-dev`, 프로토콜 필드명. 실제 적용한 유지 목록·근거는 [README "Larmu rename"](../README.md#larmu-rename-2026-10-22-m4-m5-plan-p1p3).
+
+### 5.2 사용자 결정 필요
+
+| # | 질문 | 권장 |
+|---|---|---|
+| D1 | rename 범위: Android만(`app.larmu`) vs shared·server Kotlin 패키지(`dev.letsalarm.*`)와 Gradle `rootProject.name`까지 | **결정(2026-10-22): 전체** — P1 완료. (당초 권장: **Android만 지금**, 나머지는 사용자 비노출이라 유지(혼재는 README에 기록). 전체 rename은 병렬 착수 전이 아니면 충돌이 커서 지금 아니면 출시 후) |
+| D2 | targetSdk 목표 37(최신) vs 36(Play 최소) | 37 시도, 안 되면 36 |
+| D3 | `larmu.app` 공개 방식·시점: Cloudflare Tunnel(`letsalarm` Compose 안 `cloudflared`, 방화벽 무변경) vs VM 80/443 공개, 공개 시점 M5 통합(I4) vs M7 베타 직전. Cloudflare Access로 베타 전 접근 제한할지 | Tunnel + I4 시점 공개하되 베타 전까지 Cloudflare Access(허용 계정만)로 제한. DNS·터널 토큰 발급은 사용자 작업 |
+| D4 | Firebase 구 패키지(`dev.letsalarm.android(.debug)`) 앱 삭제 시점 | I1 통과 후 삭제 |
+| D5 | 철회 outbox 암호화: CE 저장소로 충족 vs SQLCipher 추가 | CE 저장소로 충족 |
+| D6 | 웹 멤버 표의 타 멤버 참여 여부 노출(시안 미결) | 숨김 유지(시안 기본) |
+| D7 | 개인정보처리방침·약관 원고·운영자 이름·문의 이메일 | 원고 초안은 에이전트가 작성, 실제 이름/이메일은 사용자 입력(출시 전) |
+| D8 | ARTEMIS용 Gemini API 키·시험 Google 계정 2~3개 준비 | 사용자 준비, 키는 로컬 env |
+| D9 | 공유 UI 모듈(`:shared:ui`, §1.6) 채택과 AGENTS.md 모듈 규칙 갱신 | **결정(2026-10-22): 채택** — AGENTS.md 모듈 규칙 갱신 완료, 모듈 골격은 P10 |
+
+## 6. 첫 주 착수 추천
+
+1. **P1 패키지 rename**(D1 답 받은 뒤) → 바로 **P3 Firebase 재등록**(콘솔/CLI는 사용자 확인 하에). 이어서 **P10 `:shared:ui` 골격**(D9).
+2. **P2 targetSdk 상향 조사·적용**(체크리스트 문서 + 엔진 계측 회귀) — 이후 모든 UI 작업의 바닥.
+3. **P7 API 공백 점검**(읽기 전용, Planning 에이전트로 P1·P2와 병렬 가능) → 결과로 P8/S1 범위 확정.
+
+P4(UI 계약)는 2주 차 초에 시작해 끝나는 대로 Web 에이전트(P6)를 띄운다. `larmu.app` 터널·DNS(D3)는 사용자 승인만 받으면 W1과 병행 가능(S1에 서버 설정 포함).

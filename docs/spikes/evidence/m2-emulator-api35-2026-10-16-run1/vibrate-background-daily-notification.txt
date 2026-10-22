@@ -1,0 +1,31 @@
+    NotificationRecord(0x08f1318f: pkg=dev.letsalarm.android.debug user=UserHandle{0} id=1001 tag=null importance=4 key=0|dev.letsalarm.android.debug|1001|null|10209: Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|HIGH_PRIORITY color=0x00000000 category=alarm actions=2 vis=PRIVATE publicVersion=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=0 color=0x00000000 category=alarm vis=PRIVATE)))
+      uid=10209 userId=0
+      opPkg=dev.letsalarm.android.debug
+      icon=Icon(typ=RESOURCE pkg=dev.letsalarm.android.debug id=0x0108002e)
+      flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|HIGH_PRIORITY
+      originalFlags=ONGOING_EVENT|FOREGROUND_SERVICE|HIGH_PRIORITY
+      pri=2
+      key=0|dev.letsalarm.android.debug|1001|null|10209
+      seen=true
+      groupKey=0|dev.letsalarm.android.debug|1001|null|10209
+      notification=
+            fullscreenIntent=PendingIntent{f65dc1c: PendingIntentRecord{5dafb92 dev.letsalarm.android.debug startActivity (allowlist: d7c82da:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            contentIntent=PendingIntent{1177025: PendingIntentRecord{5dafb92 dev.letsalarm.android.debug startActivity (allowlist: d7c82da:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            deleteIntent=null
+            number=0
+            groupAlertBehavior=0
+            when=1792081500255/1792081500255
+            tickerText=null
+            vis=0
+            contentView=null
+            bigContentView=null
+            headsUpContentView=null
+            color=0x00000000
+            timeout=PT0S
+            actions={
+                [0] "Dismiss" -> PendingIntent{cc435fa: PendingIntentRecord{94ded1d dev.letsalarm.android.debug broadcastIntent (allowlist: d7c82da:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+                [1] "Snooze 5 min" -> PendingIntent{15957ab: PendingIntentRecord{d4d1f4 dev.letsalarm.android.debug broadcastIntent (allowlist: d7c82da:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+              }
+            extras={
+                android.title=String (probe)
+--

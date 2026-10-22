@@ -1,0 +1,13 @@
+{
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Larmu (dev)",
+        "supportEmail": "<SUPPORT_EMAIL>",
+        "authorizedRedirectUris": [
+          "https://letsalarm-dev.firebaseapp.com/__/auth/handler"
+        ]
+      }
+    }
+  }
+}

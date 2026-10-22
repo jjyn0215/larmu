@@ -1,0 +1,168 @@
+[
+  {
+    "case": "followup-setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "installed",
+        "ok": true
+      },
+      {
+        "check": "exact=true",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "status": {
+        "event": "STATUS",
+        "wallMs": 1792054578190,
+        "elapsedMs": 149901684,
+        "reason": "android.intent.action.LOCKED_BOOT_COMPLETED",
+        "package": "dev.letsalarm.android.debug",
+        "sdk": 35,
+        "exact": true,
+        "useExact": true,
+        "scheduleExact": false,
+        "fsi": true,
+        "fsiAppOpMode": 0,
+        "notifications": true,
+        "alarmVolume": 6,
+        "systemZone": "Asia/Seoul",
+        "pending": null
+      }
+    },
+    "note": ""
+  },
+  {
+    "case": "fsi-appop-diagnostic",
+    "verdict": "OBSERVED",
+    "checks": [
+      {
+        "check": "appop deny reflected in raw mode",
+        "ok": false
+      }
+    ],
+    "metrics": {
+      "deniedLiveProcess": {
+        "fsi": true,
+        "fsiAppOpMode": 0
+      },
+      "deniedFreshProcess": {
+        "fsi": true,
+        "fsiAppOpMode": 0
+      },
+      "allowed": {
+        "fsi": true,
+        "fsiAppOpMode": 0
+      },
+      "shellAppop": "Uid mode: USE_FULL_SCREEN_INTENT: allow\nUSE_FULL_SCREEN_INTENT: deny"
+    },
+    "note": "Observation: does canUseFullScreenIntent() follow the appop the Settings toggle changes?"
+  },
+  {
+    "case": "policy-label-background",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "systemExempted",
+        "ok": true
+      },
+      {
+        "check": "limitation null (policy path)",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-background-screen-off",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "background FGS systemExempted|mediaPlayback 0x402",
+        "ok": true
+      },
+      {
+        "check": "MediaPlayer playing (not audible proof)",
+        "ok": false
+      },
+      {
+        "check": "cleanup released audio",
+        "ok": false
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 1
+    },
+    "note": ""
+  },
+  {
+    "case": "doze-idle-then-schedule",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "deep IDLE before scheduling",
+        "ok": true
+      },
+      {
+        "check": "still IDLE right after scheduling",
+        "ok": true
+      },
+      {
+        "check": "setAlarmClock",
+        "ok": true
+      },
+      {
+        "check": "fired within 5s",
+        "ok": true
+      },
+      {
+        "check": "FGS systemExempted",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 3,
+      "idleFlagAtFire": false,
+      "deepAfterFire": "INACTIVE"
+    },
+    "note": ""
+  },
+  {
+    "case": "sched-denied-sound-policy",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "inexact fallback",
+        "ok": true
+      },
+      {
+        "check": "fired",
+        "ok": true
+      },
+      {
+        "check": "limited notification, no FGS start attempt",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "fireDelayMs": 2
+    },
+    "note": ""
+  }
+]

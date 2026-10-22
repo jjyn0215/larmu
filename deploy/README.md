@@ -1,0 +1,264 @@
+# oracle-test3 배포·운영 런북
+
+> **현재 상태(2026-10-18 22:38 UTC~):** oracle-test3는 M3 서버를 **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. release는 `20261018T223644Z`(ID token 401/503 재분류, [m3-verification 11·12절](../docs/m3-verification.md))이고,
+> 직전 Firebase 지원 release는 `20261018T220405Z`다. Flyway는 V1·V2이며, PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용).
+> 이력: 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
+> `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(아래 "되돌리기").
+>
+> **다음 운영 배포 메모(2026-10-22 Larmu rename, 미배포):** 서버 Kotlin 패키지가 `app.larmu.server`로 바뀌어 메인 클래스가 `app.larmu.server.ApplicationKt`다.
+> 시작 스크립트 `bin/server`가 메인 클래스를 담으므로 **다음 배포 때는 새 server 배포본·새 이미지(`letsalarm-server:<새 UTC-ID>`)가 필요하다.** 구 이미지에 새 release 파일만 섞지 않는다.
+> Compose 프로젝트 `letsalarm`·`~/letsalarm`·볼륨·`/var/lib/letsalarm/revocations`·Flyway(V1·V2)·`FIREBASE_PROJECT_ID=letsalarm-dev`는 그대로라 `.env`·`firebase.env` 변경은 없다.
+> 롤백은 기존 release·이미지로 그대로 가능하다(스키마 변경 없음). 근거와 유지 목록은 [README "Larmu rename"](../README.md#larmu-rename-2026-10-22-m4-m5-plan-p1p3).
+
+`ubuntu@100.89.229.73`(oracle-test3)는 기존 서비스와 공용 VM이다. 우리 앱 `~/letsalarm`과
+Compose 프로젝트 **letsalarm**만 배포/변경한다. 기존 컨테이너·포트·방화벽·호스트 패키지 변경과 전역 prune은 금지,
+sudo·파괴적 작업은 사용자 승인 후에만 한다. 로컬 커밋만 하고 원격 추가·push는 하지 않는다(2026-10-22).
+Docker 접근은 2026-10-15 승인된 `sudo -n usermod -aG docker ubuntu`로 설정됐으며 이후 배포에는 sudo를 쓰지 않는다.
+
+## 배치와 접근
+
+- `~/letsalarm/.env`: VM에서만 난수 DB 비밀번호 생성, 600. 로컬로 복사/출력하지 않는다.
+- `~/letsalarm/releases/<UTC-ID>/`: deploy, 사전 빌드 server 배포본, web/dist.
+- `~/letsalarm/current`: 현재 release 심볼릭 링크. Compose는 실제 release 경로를 사용한다.
+- `~/letsalarm/backups`: 700, dump/checksum 각각 600. `records/`는 사전/배포/검증 기록.
+- Caddy **100.89.229.73:80만 publish**. 80 충돌 시 비어 있는 8088/8089를 선택해 `.env`의 CADDY_PORT만 변경한다.
+- `compose.oracle.yaml`은 Tailscale IP를 고정하고 server/DB/backup 호스트 포트를 만들지 않는다.
+- 제품 API `/api/v1/...`, health `/api/health`, 웹 base `/api/v1`. Caddy `handle /api/*`로 prefix 보존.
+- 내부 HTTP만 사용한다. 공개 도메인/공인 TLS는 구성하지 않는다.
+
+로컬 개발용 `compose.yaml`은 localhost:8088을 기본으로 사용하는 별도 구성이다.
+운영에는 **runtime 전용 compose.oracle.yaml**을 사용해 원격 Gradle 빌드를 막는다.
+
+## 빌드와 배포
+
+로컬 LXC에서 실행한다. `server:installDist`의 JVM jar는 CPU 독립적이며, 대상 ARM64 JRE 위에서 실행한다.
+LXC는 다른 작업과 공용(4코어)이다. Gradle은 `nice -n 10 ./gradlew --max-workers=2 …`로 하나씩 실행하고 끝나면 `./gradlew --stop`을 실행한다.
+`deploy/server.Dockerfile`은 `--build-arg GRADLE_MAX_WORKERS=<n>`(기본 2)을 받고, 내부 Gradle을 in-process Kotlin과 `nice`로 실행한다.
+VM에서는 JRE 이미지에 배포본을 COPY하고 비특권 사용자를 만드는 가벼운 이미지 단계만 실행한다.
+호스트/컨테이너 패키지 설치나 QEMU/binfmt 변경은 필요하지 않다.
+
+```bash
+./gradlew -PenableAndroid=false -PenableIos=false :shared:jvmTest :server:test :server:installDist --no-daemon
+PATH="$HOME/.local/bin:$PATH" pnpm -C web build
+# 별도 staging 디렉터리에 다음 구조로 복사한다(.env/소스/Gradle 캐시 제외):
+# server/ = server/build/install/server/ 내용
+# web/dist/ = web/dist/
+# deploy/ = compose.oracle.yaml, Caddyfile, server-runtime.Dockerfile, backup/
+# tar/scp로 ~/letsalarm/releases/<UTC-ID>/ 에 전송한다.
+```
+
+배포/업데이트 전에 VM에서 `free -h`, `df -h /`, `ss -lnt`, `docker stats --no-stream`을 기록한다.
+기존 서비스 지연/OOM·MemAvailable 2GB 미만/디스크80% 이상이면 새 배포를 보류한다.
+기존 컨테이너 ID/StartedAt/RestartCount와 22/111/3552/6052/6055 TCP 응답을 전후 비교한다.
+
+원격 VM에서 사용한다:
+
+```bash
+base="$HOME/letsalarm"
+release="$base/releases/<UTC-ID>"
+docker build -f "$release/deploy/server-runtime.Dockerfile" -t "letsalarm-server:<UTC-ID>" "$release"
+docker image inspect --format '{{.Id}} {{.Architecture}}' 'letsalarm-server:<UTC-ID>'
+# .env의 SERVER_IMAGE를 위 태그로 변경한다. DB_PASSWORD는 유지한다.
+# 최초 .env는 VM의 secrets.token_urlsafe(48) 등으로 생성하며 umask 077 / chmod 600을 적용한다.
+# 필요한 값: SERVER_IMAGE, CADDY_PORT, DB_NAME=alarm, DB_USER=alarm, DB_PASSWORD,
+# JDBC_URL=jdbc:postgresql://postgres:5432/alarm, SERVER_HOST=0.0.0.0, SERVER_PORT=8080,
+# BACKUP_DIR=/home/ubuntu/letsalarm/backups, BACKUP_UID=1001, BACKUP_GID=1001.
+# SERVER_HOST=0.0.0.0은 컨테이너 내부 listen이며 호스트 publish는 Caddy Tailscale IP만이다.
+# Firebase 모드(2026-10-18~)에서는 두 번째 env 파일을 반드시 겹친다. 빠뜨리면 server가 disabled 모드로 재생성된다.
+docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" config --quiet
+docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" up -d --no-build --wait --wait-timeout 180
+# 성공 후 current 링크를 해당 release로 교체한다. 실제 검증 전 기존 release/image를 삭제하지 않는다.
+```
+
+`.env` 전체나 `compose config`의 전체 출력은 비밀을 포함하므로 출력/공유하지 않는다.
+기존 DB 볼륨이 있으면 POSTGRES_PASSWORD만 바꿔도 실제 DB 암호는 바뀌지 않는다. 이번 배포는 신규 볼륨/신규 비밀번호다.
+
+## 검증·자원 예산
+
+```bash
+base="$HOME/letsalarm"
+release="$(readlink -f "$base/current")"
+# firebase.env(600)가 있으면 Firebase 모드로 겹친다. 없으면 disabled(fail-closed). 운영은 2026-10-18부터 이 파일이 있다.
+fb=(); [ -f "$base/firebase.env" ] && fb=(--env-file "$base/firebase.env")
+dc() { docker compose -p letsalarm --env-file "$base/.env" "${fb[@]}" -f "$release/deploy/compose.oracle.yaml" "$@"; }
+dc ps
+docker stats --no-stream
+# 로컬 LXC에서:
+curl --fail http://100.89.229.73/api/health
+curl --fail http://100.89.229.73/
+# 원격 VM에서:
+dc exec -T postgres psql -U alarm -d alarm -c 'SELECT version, description, success FROM flyway_schema_history;'
+```
+
+PostgreSQL 3GiB/0.60 CPU, API+워커 2GiB/0.55 CPU(힙1280MiB), Caddy150MiB/0.10 CPU,
+backup500MiB/0.10 CPU. 모든 컨테이너 `unless-stopped`, json-file 로그10MB×3 제한.
+Docker inspect의 Memory/NanoCpus/RestartPolicy/PortBindings를 확인한다(Env 전체 출력 금지).
+기존 서비스+OS 보호4GB/0.60 CPU, 관측100MB/0.05 및 캐시 여유는 다른 서비스에 재할당하지 않는다.
+현재 측정은 단일 시점 smoke이며 공용 동시부하/장기 자원 SLI를 대신하지 않는다.
+
+## 일일 백업·복원
+
+`backup`은 같은 PostgreSQL17.5 ARM64 이미지로 실행하는 앱 전용 컨테이너다.
+호스트 cron/systemd/패키지는 변경하지 않는다. 서버 health/Flyway 완료 후 시작하고 스키마가 없으면 백업을 거부한다.
+실패 시 5분 뒤 재시도한다. 시작 시 1회, 이후 **매일 03:15 KST(18:15 UTC)** 실행한다.
+인증은 VM `.env`→컨테이너 환경에서만 전달한다. `pg_dump -Fc --no-owner --no-acl`,
+`pg_restore --list` 검사, 원자 rename, SHA256 기록 후 **7일 이상 된 앱 dump/checksum만** 삭제한다.
+실패하면 완성본으로 표시하지 않으며 기존 백업을 먼저 지우지 않는다. 26시간 이내 완성 dump가 없으면 backup unhealthy다.
+
+```bash
+# 위 dc 함수가 정의된 원격 셸에서 수동 백업:
+dc exec -T backup /bin/sh /scripts/backup-once.sh
+docker logs --tail 10 letsalarm-backup-1
+cd "$base/backups"
+# 실제 선택한 파일의 checksum을 확인한다.
+sha256sum -c 'alarm-<UTC>-<PID>.dump.sha256'
+```
+
+복원은 운영 DB에 덮어쓰지 않고 충돌하지 않는 **신규 임시 DB**에서 리허설한다:
+
+```bash
+restore_db="alarm_restore_$(date -u +%Y%m%d%H%M%S)"
+backup_file="$base/backups/alarm-<UTC>-<PID>.dump"
+dc exec -T postgres createdb -U alarm "$restore_db"
+# pg_restore 실패 시에도 아래 dropdb로 이번에 만든 임시 DB만 정리한다.
+dc exec -T postgres pg_restore -U alarm -d "$restore_db" --no-owner --no-acl --exit-on-error < "$backup_file"
+dc exec -T postgres psql -U alarm -d "$restore_db" -c 'SELECT version, success FROM flyway_schema_history; SELECT count(*) FROM outbox;'
+dc exec -T postgres dropdb -U alarm "$restore_db"
+```
+
+운영 복원은 API/backup을 중지하고 별도 복원 DB/볼륨에서 검증한 뒤 연결 전환한다.
+삭제/동의/세션 epoch를 최신 외부 철회 원장으로 재적용하고 만료 큐를 정리해야 한다(M3 게이트).
+**현재는 같은 VM의 일일 논리 백업으로, VM 소실 보호·WAL PITR·RPO5분을 제공하지 않는다.**
+OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·21일 PITR/최대30일 보존,
+외부 철회 원장·키의 VM 외부 보관·외부 백업 실패 경보를 연결한다. pgbackrest.conf.example은 후속 참고일 뿐 활성 설정이 아니다.
+
+## 업데이트·롤백
+
+- 업데이트: 로컬 빌드/테스트→새 release 전송→VM 런타임 이미지 빌드→수동 백업→새 이미지 태그와 새 실제 release 경로로 `up -d --no-build --wait`→검증→current 교체.
+  - 스키마 변경 확인: VM에 unzip이 없으므로 python3 zipfile로 이전/새 `lib/server.jar`의 `db/migration/*.sql` 목록·해시를 비교한다.
+  - **Firebase SDK 업그레이드 체크리스트**: firebase-admin·google-api-client·google-http-client(jackson2 포함)·google-oauth-client 중 하나라도 버전이 바뀌면
+    [m3-verification 11.1](../docs/m3-verification.md) 소스 대조(호출 순서·예외 래핑·HTTP 오류 변환)를 새 버전 태그로 다시 한다.
+    이어서 11.2 분류표와 `FirebaseRuntimeTest`의 기대값을 갱신하고, jdeps 누락 참조와 installDist lib(`BoundaryTest`)를 다시 확인한 뒤 배포한다.
+  - SERVER_IMAGE 교체 전 `cp -p .env .env.bak-<UTC-ID>`(600 유지), 이후 `sed -i 's|^SERVER_IMAGE=.*|SERVER_IMAGE=letsalarm-server:<UTC-ID>|'`.
+  - postgres 정의가 같으면 Compose가 재생성하지 않는다. 기존 서비스(esphome/arcane) ID·StartedAt·RestartCount와 22/111/3552/6052/6055를 전후 비교한다.
+- server/backup/Caddy 설정과 bind source가 바뀌면 해당 앱 컨테이너만 재생성한다. 기존 서비스에는 명령을 실행하지 않는다.
+- 롤백: 이전 이미지 태그를 `.env`의 SERVER_IMAGE에 복원(`.env.bak-<배포 ID>`)하고 이전 release의 compose로 `up -d --no-build --wait`, current 교체, health/웹/DB 확인.
+  `dc` 함수는 쓰지 않고 env 파일을 명시한다. `firebase.env`는 되돌릴 release가 Firebase 모드를 지원할 때만 붙인다(`20261018T160217Z` 이후).
+  정확한 명령은 "운영 Firebase 모드 전환 → 되돌리기"에 있다.
+- Flyway는 자동 down-migration을 하지 않는다. 비호환 DB 변경이 있으면 이미지 롤백만 하지 말고 사전 백업을 별도 DB로 복원해 호환성을 확인한다.
+- 이전 release/image와 검증된 backup은 롤백 검증 전 유지한다. Docker 전역 prune/호스트 볼륨 rollback 금지.
+
+## 완전 제거 절차 (이번 배포에서는 실행하지 않음)
+
+제거 요청 시 필요한 dump를 별도 안전한 위치에 확보하고 이름/라벨이 letsalarm인지 확인한 뒤 실행한다.
+
+```bash
+# 현재 release로 정의한 dc 함수만 사용한다. 다른 Compose 프로젝트를 대상으로 하지 않는다.
+dc down --volumes
+# letsalarm_default, letsalarm_postgres_data, letsalarm_caddy_data가 제거됐는지 확인한다.
+# 사용하지 않는 letsalarm-server:<해당 release> 태그만 docker image rm으로 제거할 수 있다.
+# 공유 JRE/PostgreSQL/Caddy 이미지와 기존 서비스 이미지는 지우지 않는다.
+# 마지막 명령은 release/.env/백업/기록을 모두 영구 삭제한다.
+test "$base" = "$HOME/letsalarm" && rm -rf -- "$base"
+```
+
+호스트 Docker 그룹·기존 서비스·방화벽·다른 디렉터리는 제거 절차에서도 자동으로 변경하지 않는다.
+
+## M3 재배포 체크리스트 (사용자 승인 후) — 2026-10-18 1~4 수행
+
+V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0 서버는 V2에서 제거된 `outbox`를 쓰기 때문이다. server/backup을 중지하고 배포 직전 dump를 복원한 뒤 이전 이미지와 release로 올린다([일일 백업·복원](#일일-백업복원), [업데이트·롤백](#업데이트롤백)). V1·V2가 동일한 release 사이의 롤백과 구분한다.
+`docker compose exec -T`는 원격 셸의 stdin을 소비한다. ssh heredoc으로 스크립트를 넘기면 뒷부분이 사라지므로 스크립트 파일을 쓰거나 `</dev/null`을 붙인다.
+
+1. VM `.env`(600)에 새 비밀 추가: `APP_MASTER_KEY`(`python3 -c 'import base64,secrets;print(base64.b64encode(secrets.token_bytes(32)).decode())'`를
+   VM에서 생성, 출력/복사 금지). 이 키가 바뀌면 세션·초대·푸시 토큰 암호화가 모두 무효가 되므로 VM 밖(오프라인)에도 보관한다.
+2. 인증/전송: Firebase 서비스 계정 키가 준비되기 전에는 `AUTH_VERIFIER=disabled`, `PUSH_SENDER=disabled`(기본값). 로그인 API는 503
+   `AUTH_NOT_CONFIGURED`, health/ready·웹 정적 파일은 정상. 키가 준비되면 `FIREBASE_CREDENTIALS_B64`(키 JSON base64, 600 env 파일)와
+   `AUTH_VERIFIER=firebase`, `PUSH_SENDER=fcm`, `FIREBASE_PROJECT_ID`를 설정한다. `dev-insecure`는 `DEPLOY_ENV=production`에서 기동 거부.
+   2026-10-18 16:04 UTC부터 Firebase 모드로 운영 중이다(현재 release `20261018T223644Z`). 키는 VM `~/letsalarm/firebase.env`(600)에 있다(아래 "운영 Firebase 모드 전환").
+   **`20261018T084254Z` 및 그 이전 이미지**는 jackson2가 없어 Firebase 모드로 기동하지 못한다. 그 이미지로 되돌릴 때는 `firebase.env`를 빼야 한다.
+   DB 복원 없이 돌아갈 수 있는 것은 정확히 `20261018T084254Z`뿐이고, 그보다 이전 M0 release는 V2 이전 dump 복원이 필요하다(아래 "되돌리기", m3-verification 11.4).
+3. Flyway V2는 M0 `outbox` 테이블(제품 데이터 없음)을 제거하고 핵심 스키마를 만든다. 배포 전 수동 백업(`backup-once.sh`)을 받는다.
+   `backup-once.sh`의 스키마 확인은 `public.users` 기준으로 바뀌었다(V2 이후).
+4. healthcheck가 `/api/health/ready`(DB+LISTEN 연결)로 바뀌었다. `revocations` 볼륨(외부 철회 원장 sink)이 추가됐다.
+5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
+   `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
+
+## Firebase 인증 공급자 (`letsalarm-dev`) — 2026-10-19 Google 활성화
+
+`firebase.json`은 저장소 루트에 두지 않는다. 지원 이메일은 개인정보이기 때문이다. 예시 파일은 [firebase/firebase.auth.example.json](firebase/firebase.auth.example.json)이다.
+모든 명령에 `--project letsalarm-dev`를 붙인다. 같은 계정의 다른 프로젝트는 대상으로 삼지 않는다.
+
+1. `umask 077; d=$(mktemp -d)`로 임시 디렉터리를 만들고, 예시를 `$d/firebase.json`으로 복사한다. 이어서 `<SUPPORT_EMAIL>`을 그 자리에서 바꾼다. 이 값은 로그인 계정 또는 그 계정이 관리하는 그룹 주소이며, 출력하거나 커밋하지 않는다.
+2. `cd "$d" && firebase deploy --only auth --project letsalarm-dev --dry-run --non-interactive`로 미리 본 뒤 `--dry-run`을 빼고 실행한다.
+   CLI는 기존 Web 앱으로 `provisionFirebaseApp`을 호출해 Google 공급자를 켠다. Web 앱이 없으면 `Default Web App`을 새로 만든다.
+3. `rm -rf "$d"`. 실패하면 `$d/firebase-debug.log`에 요청 본문(이메일 포함)이 남을 수 있으므로 함께 지운다.
+4. 확인: Identity Toolkit Admin v2 `GET projects/letsalarm-dev/defaultSupportedIdpConfigs/google.com`의 `enabled`만 본다. clientSecret은 출력하지 않는다.
+   FCM은 Service Usage `GET projects/letsalarm-dev/services/fcm.googleapis.com`의 `state`를 본다.
+5. 공급자를 바꾼 뒤에는 `firebase apps:sdkconfig ANDROID <appId> --project letsalarm-dev --out <staging>`으로 설정을 다시 받는다.
+   받은 파일은 `~/.config/letsalarm/firebase/`(600, 이전 파일은 `.bak`)와 `androidApp/src/debug/google-services.json`에 반영한다. 저장소 안에는 `.bak`를 두지 않는다.
+6. 서비스 계정 키(2026-10-19 확보): 콘솔 프로젝트 설정 → 서비스 계정 → Firebase Admin SDK → "새 비공개 키 생성".
+   로컬에서는 `~/.config/letsalarm/firebase-admin-letsalarm-dev.json`(600)에 둔다. 운영은 아래 절차를 따른다.
+
+### 운영 Firebase 모드 전환 (oracle-test3)
+
+`compose.firebase.yaml`은 로컬 `compose.yaml`용이고 release에 들어가지 않는다. 운영은 `compose.oracle.yaml`의 passthrough 변수에 **두 번째 env 파일**을 겹친다.
+`.env`는 바꾸지 않는다. 이 파일을 빼고 실행하면 disabled 모드가 된다(fail-closed).
+
+```bash
+# 로컬 LXC: 키 base64를 stdin 파이프로만 보낸다(인자·history·평문 사본 없음)
+{ printf 'AUTH_VERIFIER=firebase\nPUSH_SENDER=fcm\nFIREBASE_PROJECT_ID=letsalarm-dev\nFIREBASE_CREDENTIALS_B64='
+  base64 -w0 ~/.config/letsalarm/firebase-admin-letsalarm-dev.json; printf '\n'; } |
+  ssh ubuntu@100.89.229.73 'umask 077; t=$(mktemp ~/letsalarm/.firebase.env.XXXXXX); cat > "$t"; chmod 600 "$t"; mv "$t" ~/letsalarm/firebase.env'
+# VM: 전환(server만 재생성). 사전에 config --hash '*'로 server만 바뀌는지, --dry-run으로 재생성 대상을 확인한다.
+dcf() { docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" "$@"; }
+dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
+# 되돌리기는 dc 함수를 쓰지 않는다(firebase.env를 자동으로 겹치므로 disabled가 되지 않는다). 아래 "되돌리기"의 명시적 명령을 쓴다.
+```
+
+- 전환 뒤 확인: 시작 로그 `auth=FIREBASE, push=FCM`와 `firebase admin initialized`, 로그에 키 흔적 없음, health/ready/웹 200,
+  가짜·만료 토큰으로 로그인하면 503이 아니라 401(`INVALID_ID_TOKEN`/`ID_TOKEN_EXPIRED`), 세션 API 401, 기존 서비스 전후 동일.
+- 위 "검증·자원 예산"의 `dc` 함수는 `firebase.env`가 있으면 자동으로 겹친다. 직접 `docker compose`를 칠 때도 두 env 파일을 모두 준다.
+- 이력: 2026-10-18 15:32 UTC 시도는 `NoClassDefFoundError: …jackson2.JacksonFactory`로 실패해 25초 만에 롤백했다(m3-verification 8절).
+  같은 날 16:04 UTC에 jackson2를 추가한 release `20261018T160217Z`를 배포해 전환했다(9절). 이어서 22:06 `20261018T220405Z`(10절), 22:38 `20261018T223644Z`(12절)을 같은 방식으로 배포했다.
+  새 release는 caddy·backup도 경로가 바뀌어 함께 재생성된다.
+- 되돌리기(`dc` 함수 금지 — env 파일을 명시한다. `base=$HOME/letsalarm`):
+  - disabled 모드로, 같은 release 유지:
+    `docker compose -p letsalarm --env-file "$base/.env" -f "$base/releases/<현재 ID>/deploy/compose.oracle.yaml" up -d --no-build --no-deps --wait server`.
+  - Firebase 모드를 유지한 채 직전 release로(직전 release도 jackson2 포함, 현재는 `20261018T220405Z`):
+    `cp -p "$base/.env.bak-<현재 배포 ID>" "$base/.env"` →
+    `docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$base/releases/<직전 ID>/deploy/compose.oracle.yaml" up -d --no-build --wait`
+    → `ln -sfn "$base/releases/<직전 ID>" "$base/current"`.
+  - **정확히 `20261018T084254Z`로**(jackson2 없음, Firebase 모드 불가): `cp -p "$base/.env.bak-20261018T160217Z" "$base/.env"` →
+    `docker compose -p letsalarm --env-file "$base/.env" -f "$base/releases/20261018T084254Z/deploy/compose.oracle.yaml" up -d --no-build --wait`(**firebase.env 없이**)
+    → current 교체. 이 release와 Firebase 전환 release들의 스키마는 같다(V1·V2). 이 경우에만 DB 복원 없이 되돌린다.
+  - **더 이전 M0 release**(예: `20261015T090459Z`, V1·`outbox` 테이블 필요)는 위 명령의 적용 대상이 아니다.
+    [M3 재배포 체크리스트](#m3-재배포-체크리스트-사용자-승인-후--2026-10-18-14-수행)와 [일일 백업·복원](#일일-백업복원)에 따라
+    server/backup 중지 → V2 적용 전 dump를 별도 DB로 복원·검증 → M0 DB/이미지/release로 복귀한다. 파괴적 DB 복원은 사용자 승인 후 수행한다.
+
+## M3 PITR (pgBackRest) — 로컬 검증 완료, OCI 연결은 자격증명 대기
+
+- 선택: **pgBackRest**(PRD 6.7 결정 유지). WAL-G 대비: repository 암호화(aes-256-cbc)·time 기반 보존·S3 호환(OCI)·비동기
+  archive-push spool 상한·`check`/`info`/`restore --type=time` 런북이 한 도구로 정리되고 PGDG 패키지로 버전 고정이 쉽다.
+- 구성(`compose.yaml`): postgres = `postgres-pitr.Dockerfile`(postgres:17.5 digest + pgbackrest 2.59.3 고정), `archive_mode=on`,
+  `archive_timeout=60`(저트래픽 RPO 상한), `archive_command=pgbackrest … archive-push`. sidecar `pgbackrest`(같은 이미지, 500MiB/0.10 CPU)가
+  stanza 생성 → 첫 full(당일 18:30 중복 방지) → 매일 18:30 UTC diff(일요일 full) → 매시 `check`. 보존: full 21일(time), diff 7개, 최대 30일 내 만료.
+  healthcheck `pitr-health.sh`: repo의 최신 백업 ≤26시간·마지막 archive check ≤90분이 아니면 unhealthy.
+- OCI Object Storage: `pgbackrest.conf`의 repo1을 env로 덮어쓴다(`PGBACKREST_REPO1_TYPE=s3`, `…_S3_ENDPOINT=<namespace>.compat.objectstorage.ap-chuncheon-1.oraclecloud.com`,
+  `…_S3_REGION=ap-chuncheon-1`, `…_S3_URI_STYLE=path`, `…_S3_BUCKET`, `…_S3_KEY/KEY_SECRET`=Customer Secret Key, `PGBACKREST_REPO1_CIPHER_PASS`).
+  bucket은 비공개·버전/삭제 권한 분리, 암호 passphrase와 S3 키는 VM 밖에도 보관.
+- 리허설: `deploy/backup/pitr-rehearsal.sh`(로컬 전용, 별도 프로젝트 `letsalarm-pitr`, 비밀은 임시 600 디렉터리에서 생성·미출력).
+  스모크 → full 백업 → T 이전/이후 쓰기·동의 철회 → WAL switch·check → 정지 → **새 볼륨**에 `restore --type=time --target=T` →
+  검증 → `server reapply-revocations <journal-dir>` → 검증 → 정리. 결과는 docs/m3-verification.md.
+
+## M3 복구 런북 (PRD 6.7)
+
+1. 외부 경보/장애 확인 → `dc stop caddy server`(쓰기 중지) → 영향 공지.
+2. 대상 시각 T 결정(장애 직전 또는 오류 쓰기 직전). 기존 볼륨은 지우지 않는다.
+3. 새 볼륨에 복원: `docker run --rm --user postgres --env-file <pgbr env> -v <new-vol>:/var/lib/postgresql/data -v <repo or S3 env> <pitr image>
+   pgbackrest --stanza=alarm --type=time --target="T" --target-action=promote restore`.
+4. 복원 볼륨으로 postgres 기동(원본과 같은 `max_connections` 이상), 승격 확인(`SELECT NOT pg_is_in_recovery()`).
+5. **서비스 개방 전** 외부 철회 원장 재적용: `docker run --rm … <server image> reapply-revocations /var/lib/letsalarm/revocations`
+   (계정 삭제·세션/기기 철회·멤버십 종료·행동 동의 철회·공유 OFF를 원장 epoch 기준 값 멱등으로 재적용 — 복원 상태가 더 새면 유지,
+   낡았으면 원장 epoch까지 올림, 행이 없으면 OFF로 생성; 원장 재기록 없음; 만료 큐/effect 폐기). 필요 시 `POST /sessions/revoke ALL` 대체로
+   모든 사용자 재인증(account_epoch 증가)을 운영 SQL로 수행.
+6. compose의 postgres 볼륨을 복원 볼륨으로 바꿔 기동 → health/ready → API/SSE/FCM smoke → 개방. RPO/RTO 실측을 records/에 남긴다.
