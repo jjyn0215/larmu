@@ -2,7 +2,7 @@
 
 범위: [m4-api-gap](m4-api-gap.md) 2.4의 **P8 창(shared 계약)** 과 **S1-a**(G1·G2·G4·G5·G6·G7/G9→D1·G8·G10, D4·D9), 사용자 결정 D1~D9(2026-10-22).
 기준: PRD 개정 6, [m4-m5-plan](m4-m5-plan.md) P8·S1·2.2, design/final 상태 모델·전이표.
-커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절), 재검증 2차 반영 `042ccf3`(10절), 리뷰 alt2 반영 `980c983`(10.6절), 재확인 반영 `8c08d79`(10.7절), S1-b는 11절, S1-c 웹 보조 울림 서버 `d1a5ae2`(12절, Flyway 없음). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
+커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절), 재검증 2차 반영 `042ccf3`(10절), 리뷰 alt2 반영 `980c983`(10.6절), 재확인 반영 `8c08d79`(10.7절), S1-b는 11절, S1-c 웹 보조 울림 서버 `d1a5ae2`·`060f558`(12절, Flyway 없음). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
 **Flyway V3(`device_alarm_acks`)가 추가됐다**(리뷰 1번). 서버가 시작할 때 자동 적용되므로 이 커밋 이후 서버를 oracle-test3에 배포하면 운영 DB가 바뀐다 — **배포 전 사용자 승인 필요**, 로컬·테스트 DB에만 적용했다.
 m4-m5-plan P8의 storage v4·`DefinitionMerge.threeWay`·초안 전이는 8절(`app_preference`·기록 조회 쿼리는 아직, 5절), 동의·철회 단일 진실 모델과 storage v5는 10절.
 
@@ -450,7 +450,7 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 | `docker build`·`compose config` | 실행 안 함(deploy 변경 없음) |
 
 
-## 12. S1-c 웹 보조 울림 서버 (2026-10-23, 브랜치 `s1c`, 커밋 `d1a5ae2`)
+## 12. S1-c 웹 보조 울림 서버 (2026-10-23, 브랜치 `s1c`, 커밋 `d1a5ae2`, 리뷰 alt2 조건부 승인 반영 `060f558`·12.6, master 병합 뒤 재검증 12.4)
 
 범위: [m4-api-gap](m4-api-gap.md) 2.2b C1~C7, [web-ringing-plan](web-ringing-plan.md) 3절, PRD 개정 7 FR-029/030, 11.3에서 넘어온 G11 상한. **Flyway 없음**(스키마·인덱스 변경 없음). androidApp·web·deploy 변경 없음. shared는 **새 DTO 3개만** 추가했다(기존 DTO 필드 변경 없음, `SchedulePlanResponse`는 KDoc만). 모든 결과는 로컬 LXC이며 운영(oracle-test3) 배포·검증은 하지 않았다.
 
@@ -494,13 +494,21 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 
 ### 12.4 검증 (순차, `nice -n 10`, `flock`, `--max-workers=2`, load 4 미만에서 시작)
 
+**최종(리뷰 반영 `060f558` + master `124a393` 병합 뒤, P11: KGP 2.4.20·KMP Android library 플러그인·새 태스크 이름)**:
+
 | 명령 | 결과 |
 |---|---|
-| `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false --rerun` | 성공. shared JVM 26 → **27**, server 135 → **144**(S1cTest 9), 매트릭스 **128** 케이스, 실패/skip 0 |
-| 레드 확인 | `Routes.kt`·`Actions.kt`만 master로 되돌려(나머지 커밋 코드 유지 — 테스트가 `capByInstant`·`Limits`를 직접 쓴다) S1cTest·ActionFanOutTest·매트릭스 실행 → **9/19 실패**(S1cTest 7, Web403 1, 매트릭스 1). 통과한 2개는 기존 동작 고정(`webAcksStillForbidden`)과 순수 함수(`capKeepsWholeInstants…`). 되돌린 뒤 작업 트리 깨끗함 확인 |
-| `:shared:storage:jvmTest --rerun`(플래그 없이) | 성공 37/37 |
-| `:shared:testDebugUnitTest :androidApp:testDebugUnitTest --rerun`(플래그 없이) | 성공 shared Android unit 25 → **26**, androidApp **49**/49 |
-| `docker build`·`compose config`·`pnpm -C web build`·`assembleDebug` | 실행 안 함(deploy·web·androidApp 변경 없음) |
+| `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false --rerun` | 성공. shared JVM **28**, server **147**(S1cTest 12), 매트릭스 **128** 케이스, 실패/skip 0 |
+| `:shared:storage:jvmTest :shared:testAndroidHostTest :androidApp:testDebugUnitTest --rerun`(플래그 없이) | 성공 storage **37**, shared Android host **27**, androidApp **49** |
+| `:androidApp:assembleDebug`(플래그 없이) | 성공(debug APK 30,206,927 B) |
+| conformance | 세 대상(shared JVM·shared Android host·서버 JVM) 모두 **17 suite 453 cases·1,612 checks·실패 0**(S1-c는 fixture를 바꾸지 않음) |
+| `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet` | 성공 |
+| `docker build`(임시 태그 `lets-alarm-server:s1c-check`, `nice`·`flock`) | 성공 2분 38초, linux/amd64 `sha256:81b3dcee…`, 304MB, `/app/lib` 85 jar(storage·conformance·sqldelight·sqlite jar 0, `kotlin-stdlib-2.4.20`). 확인 뒤 태그 삭제 |
+| `pnpm -C web build` | 실행 안 함(web 변경 없음, 병합에도 web 변경 없음) |
+
+병합 전(첫 커밋 `d1a5ae2`, P11 이전 태스크 이름): server 135 → 144, shared JVM 26 → 27, `:shared:storage:jvmTest` 37, `:shared:testDebugUnitTest`(P11 뒤 `:shared:testAndroidHostTest`) 25 → 26, androidApp 49.
+레드 확인(첫 커밋): `Routes.kt`·`Actions.kt`만 master로 되돌려(나머지 커밋 코드 유지 — 테스트가 `capByInstant`·`Limits`를 직접 쓴다) S1cTest·ActionFanOutTest·매트릭스 실행 → **9/19 실패**(S1cTest 7, Web403 1, 매트릭스 1). 통과한 2개는 기존 동작 고정(`webAcksStillForbidden`)과 순수 함수(`capKeepsWholeInstants…`). 되돌린 뒤 작업 트리 깨끗함 확인.
+측정(12.3)은 병합 뒤에도 같다(`/plan` 쪽 크기만 `"truncated"` 필드만큼 +17 B: 974,893 B·570,199 B).
 
 ### 12.5 남은 이슈
 
@@ -521,4 +529,4 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 | TTL | 회차 만료까지 해제로 유지할지 | **현행 유지**(오케스트레이터 결정). 한계(늦은 울림, 놓친 그룹 스누즈 `until`) 12.2 기록, 테스트 `groupSnoozePastItsTtlIsNotShownToTheWeb`(`until`이 남아도 TTL 120초 뒤 사라짐) |
 | 테스트 누락 | Origin 없음, 다른 사용자 같은 `actionId`, 나간 그룹 | `webActionNeedsOriginAndNeverLeaksAcrossUsers`: Origin 없으면 403 `ORIGIN_REQUIRED`; 다른 사용자가 같은 `actionId`·본문·Idempotency-Key를 보내도 재생 없이 그 사람의 새 행동(각자 gate 1, `last_action_id`는 각자 행), 같은 ID로 해제해도 그 사람만 바뀜; 나간 그룹 회차는 이미 만들어진 회차·아직 없는 회차 모두 404 |
 
-S1cTest 9 → **12**, shared JVM 27 → **28**(병합 전 확인: `:shared:jvmTest`, S1bTest·S1cTest 통과).
+S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27**(최종 검증은 12.4).
