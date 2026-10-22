@@ -30,6 +30,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -111,8 +112,9 @@ class S1aReviewTest {
             assertEquals(SuccessionOutcome.TRANSFER, first.outcome); assertEquals(adm.userId, first.successorUserId)
             adm.get("/groups/$g/succession-preview").expect(Forbidden, "OWNER_REQUIRED")
             user("out").get("/groups/$g/succession-preview").expect(NotFound)
-            // Everyone else long inactive → the answer is "archive", with no names.
+            // Everyone else long inactive → (after the day-long cache) the answer is "archive", with no names.
             env.db.blockingTx { sqlUpdate("UPDATE devices SET last_seen_at = ? WHERE user_id IN (?, ?)", env.clock.now() - 40.days, UUID.fromString(adm.userId), UUID.fromString(mem.userId)) }
+            env.clock.advance(25.hours)
             val archive = owner.get("/groups/$g/succession-preview").expect(OK).decode<SuccessionPreview>()
             assertEquals(SuccessionOutcome.ARCHIVE, archive.outcome); assertNull(archive.successorUserId)
             // Polling is cut off: the preview cannot be used to watch someone come back online.
@@ -126,6 +128,26 @@ class S1aReviewTest {
             Housekeeping(env.app, env.api.rights, null).runOnce()
             val body = owner.get("/account/export/${job.jobId}").expect(OK).body
             assertFalse("utoSuccessor" in body || adm.userId in body || mem.userId in body, body)
+        }
+    }
+
+    @Test fun successionPreviewIsStableForADayUnlessMembershipChanges() = TestEnv().use { env ->
+        env.http {
+            val owner = user("own"); val adm = user("adm"); val mem = user("mem")
+            val g = owner.createGroup(); val t = owner.invite(g, uses = 5); adm.join(t); env.clock.advance(1.minutes); mem.join(t)
+            owner.patch("/groups/$g/members/${adm.userId}", """{"role":"ADMIN"}""").expect(OK)
+            suspend fun preview() = owner.get("/groups/$g/succession-preview").expect(OK).decode<SuccessionPreview>().successorUserId
+            assertEquals(adm.userId, preview())
+            // Activity alone never changes the answer within a day, so the preview cannot be used to watch someone go quiet or return.
+            env.db.blockingTx { sqlUpdate("UPDATE devices SET last_seen_at = ? WHERE user_id = ?", env.clock.now() - 40.days, UUID.fromString(adm.userId)) }
+            assertEquals(adm.userId, preview())
+            // A membership change (join, leave, role) is not an activity signal: the answer is computed again.
+            env.clock.advance(1.minutes); val newcomer = user("new"); newcomer.join(t).expect(OK)
+            assertEquals(mem.userId, preview())
+            env.db.blockingTx { sqlUpdate("UPDATE devices SET last_seen_at = ? WHERE user_id = ?", env.clock.now() - 40.days, UUID.fromString(mem.userId)) }
+            assertEquals(mem.userId, preview())
+            env.clock.advance(25.hours)
+            assertEquals(newcomer.userId, preview(), "after a day the activity rule applies again")
         }
     }
 

@@ -63,6 +63,9 @@ import kotlin.time.Duration.Companion.minutes
 /** How many succession previews one user may ask for per hour (S1-a review: no polling of others' activity). */
 const val SUCCESSION_PREVIEW_PER_HOUR = 20
 
+/** A succession preview answer is kept this long unless the group's membership changes (S1-a re-review). */
+val SUCCESSION_PREVIEW_TTL = 24.hours
+
 /** An Owner's explicit leave choice, journaled as `successor=<uuid>` or `archive` (PRD 6.7 re-application). */
 data class OwnerChoice(val successor: UUID?, val archive: Boolean) {
     fun encode() = if (archive) "archive" else "successor=$successor"
@@ -79,6 +82,11 @@ data class OwnerChoice(val successor: UUID?, val archive: Boolean) {
 
 class Groups(private val app: App) {
     private val clock get() = app.clock
+
+    private class CachedPreview(val membership: String, val at: Instant, val preview: SuccessionPreview)
+
+    /** (owner, group) → last preview; single JVM, a restart only means one fresh computation. */
+    private val previews = java.util.concurrent.ConcurrentHashMap<Pair<UUID, UUID>, CachedPreview>()
 
     fun Transaction.groupRow(groupId: UUID, forUpdate: Boolean = false): ResultRow? {
         val q = GroupsTable.selectAll().where { GroupsTable.id eq groupId }
@@ -345,16 +353,25 @@ class Groups(private val app: App) {
     }
 
     /**
-     * D1 (G9) GET /groups/{id}/succession-preview: Owner only, computed once per call for the leave/delete confirmation, and
-     * rate limited so it cannot be polled to follow another member's activity (S1-a review). Never says who was skipped or why.
+     * D1 (G9) GET /groups/{id}/succession-preview: Owner only, for the leave/delete confirmation. The answer is kept for
+     * [SUCCESSION_PREVIEW_TTL] and recomputed earlier only when the membership itself changes (who, role, membership period,
+     * archived) — never because someone became active or inactive — and calls are rate limited, so the preview cannot be
+     * polled to follow another member's activity (S1-a review and re-review). Never says who was skipped or why; the actual
+     * leave/deletion always decides with the live rule.
      */
     fun Transaction.successionPreview(p: Principal, groupId: UUID): SuccessionPreview {
         val m = requireMember(p, groupId)
         if (m.role != GroupRole.OWNER) forbidden("OWNER_REQUIRED")
         if (!app.limiter.tryHit("succession-preview:${p.userId}", SUCCESSION_PREVIEW_PER_HOUR, 1.hours)) tooMany()
+        val now = clock.now()
         val archived = groupRow(groupId)!![GroupsTable.archivedAt] != null
+        val membership = activeMembers(groupId).sortedBy { it.userId.toString() }.joinToString(";") { "${it.userId}:${it.role}:${it.epoch}" } + "|$archived"
+        previews[p.userId to groupId]?.takeIf { it.membership == membership && now - it.at < SUCCESSION_PREVIEW_TTL }?.let { return it.preview }
         val successor = if (archived) null else successorFor(groupId, p.userId)
-        return SuccessionPreview(groupId.toString(), if (successor == null) SuccessionOutcome.ARCHIVE else SuccessionOutcome.TRANSFER, successor?.toString())
+        val preview = SuccessionPreview(groupId.toString(), if (successor == null) SuccessionOutcome.ARCHIVE else SuccessionOutcome.TRANSFER, successor?.toString())
+        if (previews.size > 10_000) previews.entries.removeIf { now - it.value.at >= SUCCESSION_PREVIEW_TTL }
+        previews[p.userId to groupId] = CachedPreview(membership, now, preview)
+        return preview
     }
 
     /**

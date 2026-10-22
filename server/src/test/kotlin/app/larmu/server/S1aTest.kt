@@ -46,6 +46,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -337,8 +338,9 @@ class S1aTest {
             assertEquals(adminA.userId, preview().successorUserId)
             early.get("/groups/$g/succession-preview").expect(Forbidden, "OWNER_REQUIRED")
             assertFalse("utoSuccessor" in owner.get("/groups/$g").body, "group reads never carry the successor")
-            // 30 days or more without any request: skipped.
+            // 30 days or more without any request: skipped (the preview answer is kept for a day, so look again a day later).
             env.lastSeen(adminA.userId, env.clock.now() - 30.days)
+            env.clock.advance(25.hours)
             assertEquals(adminB.userId, preview().successorUserId)
             owner.delete("/groups/$g/members/me").expect(NoContent)
             val d = adminB.get("/groups/$g").decode<GroupDetail>()
