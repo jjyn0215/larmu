@@ -1,0 +1,36 @@
+import { createContext, useContext } from 'react';
+
+export type NotificationState = NotificationPermission | 'unsupported';
+
+/**
+ * What the shell needs from features that come later: the web session (W1) and this browser's ringing setting (W7).
+ * Until they exist the defaults describe a signed-out browser with ringing off.
+ */
+export interface ShellStatus {
+  signedIn: boolean;
+  /** “Ring in this browser” (browser-local, off by default, web-ringing-plan W-D6). */
+  ringEnabled: boolean;
+  notificationPermission: NotificationState;
+}
+
+export function currentNotificationPermission(): NotificationState {
+  return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
+}
+
+export const defaultShellStatus = (): ShellStatus => ({ signedIn: false, ringEnabled: false, notificationPermission: currentNotificationPermission() });
+
+export const ShellStatusContext = createContext<ShellStatus | null>(null);
+
+export function useShellStatus(): ShellStatus {
+  return useContext(ShellStatusContext) ?? defaultShellStatus();
+}
+
+/** The five banner states of the design (webring.js W.banner), in priority order. */
+export type BannerState = 'mobile' | 'signedOut' | 'denied' | 'on' | 'off';
+
+export function bannerState(status: ShellStatus, mobile: boolean): BannerState {
+  if (mobile) return 'mobile';
+  if (!status.signedIn) return 'signedOut';
+  if (status.ringEnabled && status.notificationPermission === 'denied') return 'denied';
+  return status.ringEnabled ? 'on' : 'off';
+}

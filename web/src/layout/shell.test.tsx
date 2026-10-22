@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { AppRoutes } from '../app/App';
+import { translate } from '../i18n/strings';
+import { navigate } from '../router/router';
+import { media, Providers, renderUi } from '../test/dom';
+import { BANNER_COPY, RingBanner } from './RingBanner';
+import { bannerState, ShellStatusContext, type ShellStatus } from './shellStatus';
+
+const status = (s: Partial<ShellStatus>): ShellStatus => ({ signedIn: true, ringEnabled: false, notificationPermission: 'default', ...s });
+
+describe('ringing banner (PRD 개정 7: “탭이 열려 있을 때만 보조로 울려요”)', () => {
+  it('state priority: phone browser > signed out > blocked notifications > on > off', () => {
+    expect(bannerState(status({ ringEnabled: true }), true)).toBe('mobile');
+    expect(bannerState(status({ signedIn: false, ringEnabled: true }), false)).toBe('signedOut');
+    expect(bannerState(status({ ringEnabled: true, notificationPermission: 'denied' }), false)).toBe('denied');
+    expect(bannerState(status({ ringEnabled: true, notificationPermission: 'granted' }), false)).toBe('on');
+    expect(bannerState(status({ ringEnabled: false, notificationPermission: 'denied' }), false)).toBe('off');
+  });
+
+  it('on: the backup-alarm sentence and its limits, no button', () => {
+    renderUi(<RingBanner state="on" onAction={() => {}} />);
+    const note = screen.getByRole('note');
+    expect(note.textContent).toContain('이 브라우저는 탭이 열려 있을 때만 보조로 울려요.');
+    expect(note.textContent).toContain('휴대폰 알람을 함께 쓰세요');
+    expect(within(note).queryByRole('button')).toBeNull();
+  });
+
+  it('off and blocked offer the way to the setting; phone and signed-out only explain', () => {
+    const onAction = vi.fn();
+    const { rerender } = renderUi(<RingBanner state="off" onAction={onAction} />);
+    expect(screen.getByRole('note').textContent).toContain('이 브라우저에서 울리기가 꺼져 있어요.');
+    fireEvent.click(screen.getByRole('button', { name: '켜기' }));
+    expect(onAction).toHaveBeenCalledWith('off');
+
+    rerender(<RingBanner state="denied" onAction={onAction} />);
+    expect(screen.getByRole('note').textContent).toContain('알림이 차단돼 있어요.');
+    fireEvent.click(screen.getByRole('button', { name: '고치는 법' }));
+    expect(onAction).toHaveBeenLastCalledWith('denied');
+
+    rerender(<RingBanner state="mobile" onAction={onAction} />);
+    expect(screen.getByRole('note').textContent).toContain('휴대폰 브라우저에서는 울리지 않아요.');
+    expect(screen.queryByRole('button')).toBeNull();
+
+    rerender(<RingBanner state="signedOut" onAction={onAction} />);
+    expect(screen.getByRole('note').textContent).toContain('탭이 열려 있을 때만 보조로 울려요');
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('every state has ko and en copy', () => {
+    for (const copy of Object.values(BANNER_COPY)) {
+      for (const lang of ['ko', 'en'] as const) {
+        expect(translate(lang, copy.lead).trim()).not.toBe('');
+        expect(translate(lang, copy.body).trim()).not.toBe('');
+      }
+    }
+  });
+});
+
+function renderApp(s: Partial<ShellStatus> = {}, lang: 'ko' | 'en' = 'ko') {
+  return render(
+    <Providers lang={lang}>
+      <ShellStatusContext.Provider value={status(s)}>
+        <AppRoutes />
+      </ShellStatusContext.Provider>
+    </Providers>,
+  );
+}
+
+describe('app shell: side nav, skip link, routes', () => {
+  it('unknown paths go to schedules; landmarks and the current page are marked', () => {
+    window.history.replaceState(null, '', '/nowhere');
+    renderApp();
+    expect(window.location.pathname).toBe('/schedules');
+    const nav = screen.getByRole('navigation', { name: '관리 메뉴' });
+    const links = within(nav).getAllByRole('link');
+    expect(links.map((a) => a.textContent)).toEqual(['일정', '그룹', '기기', '계정·데이터']);
+    expect(within(nav).getByRole('link', { name: '일정' }).getAttribute('aria-current')).toBe('page');
+    expect(within(nav).getByRole('link', { name: '그룹' }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('main')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: '일정' })).toBeTruthy();
+    expect(document.title).toBe('일정 · Larmu');
+  });
+
+  it('the skip link is the first focusable element and moves focus to <main>', () => {
+    window.history.replaceState(null, '', '/schedules');
+    const { container } = renderApp();
+    const first = container.querySelector<HTMLElement>('a[href], button');
+    expect(first?.textContent).toBe('본문으로 건너뛰기');
+    fireEvent.click(first!);
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+  });
+
+  it('a nav click changes page, title and moves focus to the new heading; Back does too', () => {
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({}, 'en');
+    fireEvent.click(screen.getByRole('link', { name: 'Devices' }));
+    expect(window.location.pathname).toBe('/devices');
+    const heading = screen.getByRole('heading', { level: 1, name: 'Devices' });
+    expect(document.activeElement).toBe(heading);
+    expect(document.title).toBe('Devices · Larmu');
+    expect(screen.getByRole('link', { name: 'Devices' }).getAttribute('aria-current')).toBe('page');
+
+    act(() => {
+      window.history.replaceState(null, '', '/groups');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Groups' }));
+  });
+
+  it('query changes keep focus where it is', () => {
+    window.history.replaceState(null, '', '/schedules');
+    renderApp();
+    const link = screen.getByRole('link', { name: '그룹' });
+    link.focus();
+    act(() => navigate('/schedules?peek=a1'));
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('the banner reflects the shell status and its button opens the devices page', () => {
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ signedIn: true, ringEnabled: false });
+    fireEvent.click(within(screen.getByRole('note')).getByRole('button', { name: '켜기' }));
+    expect(window.location.pathname).toBe('/devices');
+  });
+
+  it('a phone browser gets the phone banner (pointer: coarse)', () => {
+    media.set('(pointer: coarse)', true);
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ signedIn: true, ringEnabled: true });
+    expect(screen.getByRole('note').dataset.state).toBe('mobile');
+  });
+});

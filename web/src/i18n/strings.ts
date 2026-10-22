@@ -1,0 +1,38 @@
+/**
+ * UI strings straight from the shared contract (m4-m5-plan P4): ui-contract/i18n/strings.json is key → { ko, en },
+ * already with `Larmu` written in place of `{app}`. The web picks one language and fills `{name}` placeholders;
+ * nothing is generated, so a new key is usable as soon as it is in strings.json (ui-contract/README for the steps).
+ */
+import strings from '../../../ui-contract/i18n/strings.json';
+
+export type Lang = 'ko' | 'en';
+export const LANGS: readonly Lang[] = ['ko', 'en'];
+/** Android's default resources are English (values/), Korean is values-ko: the web falls back the same way. */
+export const DEFAULT_LANG: Lang = 'en';
+
+export type StringKey = keyof typeof strings;
+export type Params = Readonly<Record<string, string | number>>;
+
+const PLACEHOLDER = /\{(\w+)\}/g;
+
+/** `{name}` → params.name. A placeholder without a value stays as written so a missing argument shows up, never as "undefined". */
+export function format(template: string, params?: Params): string {
+  if (!params) return template;
+  // A replacer function: `$&`, `$1` in user text (alarm or member names) are inserted literally.
+  return template.replace(PLACEHOLDER, (whole, name: string) => (Object.hasOwn(params, name) ? String(params[name]) : whole));
+}
+
+export function translate(lang: Lang, key: StringKey, params?: Params): string {
+  return format(strings[key][lang], params);
+}
+
+export const hasKey = (key: string): key is StringKey => Object.hasOwn(strings, key);
+
+/** First supported language in the user's preference list (`navigator.languages`), by primary subtag: ko-KR → ko, en-GB → en. */
+export function pickLang(preferred: readonly string[] | undefined, fallback: Lang = DEFAULT_LANG): Lang {
+  for (const tag of preferred ?? []) {
+    const primary = tag.toLowerCase().split(/[-_]/)[0];
+    if ((LANGS as readonly string[]).includes(primary)) return primary as Lang;
+  }
+  return fallback;
+}
