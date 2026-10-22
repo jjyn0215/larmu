@@ -316,7 +316,7 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 변이 검사(넣고 실패 확인 후 원복): 세션 게이트가 거절 표시를 무시 → 6개 실패, 일시 실패도 거절로 표시 → 5개 실패, 이후 일시 실패가 거절 표시를 지움 → 4개 실패.
 마이그레이션 비교는 SQLite가 추가 열을 `"\n, refused_status INTEGER)"`로 붙여 쓰기 때문에 쉼표 앞 공백도 무시하도록 정규화를 넓혔다(열 구조는 `PRAGMA table_info`로 따로 비교).
 
-## 11. S1-b 서버 보강 (2026-10-22, 브랜치 `s1b`, 커밋 `3eee718`)
+## 11. S1-b 서버 보강 (2026-10-22, 브랜치 `s1b`, 커밋 `3eee718`, 리뷰 alt2 조건부 승인 반영 `e8182e7`·11.6)
 
 범위: [m4-api-gap](m4-api-gap.md) 2.4의 **S1-b** — Flyway V4 묶음(G3·D2·D5·G9b)과 G11·G12·G13. 계약(P8, 2절)은 이미 있어 **shared/protocol·androidApp·web·deploy 변경 없음**. S1-c(`/ring-plan`)는 하지 않았다(계산 함수만 공유 가능하게, 11.2 G11). 5절의 S1-b 목록은 이 절로 대체한다.
 모든 결과는 로컬 LXC(Testcontainers PostgreSQL 17.5)이며 **운영(oracle-test3) 배포·마이그레이션은 하지 않았다**(11.5 승인 요청).
@@ -345,6 +345,7 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 | G12 | `POST /devices/{id}/resync` → 204. 본인·철회 안 된 기기(아니면 404), 웹 행 422 `WEB_CANNOT_RECEIVE_ALARMS`, 받기 꺼짐 422 `DEVICE_NOT_ALARM_ENABLED`, 기기당 10분 3회(429), `Idempotency-Key` 재전송은 재생(힌트 1개). `SYNC_FETCH_HINT(RESYNC)`(aggregateId = 그 기기, aggregateRevision = 그 사용자 로그 위치라 매번 커짐)를 그 기기에만 푸시. 웹 세션도 호출 가능(웹 피크 “다시 보내기”) | `g12ResyncHintsOnlyThatDeviceAndIsLimited` |
 | G13 | `HistoryItem.effects`: 적용된 그룹 명령(적용 순서). `actorDisplayName`은 `visible_actor_id`가 있고(행동 때 공개), **지금도** 보는 사람·보낸 사람이 그 그룹의 현재 멤버이며 보낸 사람이 응답 공개 중이고 계정이 활성일 때만. 적용된 명령이 없으면 `effects` 생략(바이트 호환), `appliedEffects`는 그대로 | `g13HistoryNamesTheSenderOnlyWhileShared` |
 | 인가 | 매트릭스에 `/plan`(익명·철회 401, 멤버·웹 200), resync(익명·철회 401, 외부인·남의 기기 404, 본인 204, 웹 행 422) 추가 | 112 → **123** 케이스 |
+| 리뷰 alt2 추가 | G9b 복원 재적용 경로, G13 보낸 사람이 나가거나 계정 삭제, `/plan` 정확히 31일·+1ms, `America/New_York` DST 두 주(손계산 기대값), 최악 600알람×31일(11.3 G11 크기) | `g9bRestoreReapplicationKeepsTheReason`, `g13SenderWhoLeavesOrDeletesIsNotNamed`, `g11PlanAcceptsExactlyThirtyOneDays`, `g11PlanFollowsDstTransitionsInAlarmZone`, `g11WorstCasePlanIsCompleteAndMeasured` |
 
 공통: `memberView`의 적용 effect 조회에 `ORDER BY applied_at, id`를 넣었다(그 전에는 순서 미정이라 reducer 입력 seq가 실행마다 달라질 수 있었다).
 
@@ -356,11 +357,13 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 | D5 노출 조건 | 작성자가 그룹을 떠났거나 계정 삭제(진행 중 포함)면 이름 없음(“언제”만) | 떠난 사람의 현재 이름을 알리지 않음(review m-3과 같은 원칙) |
 | D5 V4 이전 데이터 | 확실한 것만 backfill(11.1), 수정된 그룹 알람은 NULL | 마지막 수정자를 알 수 없음. 그룹 보관 같은 시스템 변경도 NULL |
 | G9b 보는 사람 | 현재 Owner에게만 | design/final은 `g.role === 'owner'`일 때만 배너를 그림 |
+| **G9b 이름 = D5 원칙의 예외** | `AUTO_LEFT`와 나가며 고른 `TRANSFER`는 이미 그룹을 떠난 이전 Owner의 **현재** 이름을 새 Owner에게 보인다(계정이 활성일 때). D5·G13은 떠난 사람의 이름을 보이지 않는다 | 문구 `own.newBody`(“{name}님이 나가서…”)가 이름을 요구해서다. 떠난 뒤 바꾼 이름도 보인다. **재검토 항목**: 화면 문구를 정할 때(아래 문구 공백과 함께) 이름 없는 문구로 바꿀지 다시 본다. 넘긴 시점 이름을 따로 저장하는 방법은 이름 사본이 남아 쓰지 않았다 |
 | G9b 사유 매핑 | 나가기·계정 삭제에서 **고른 후계자도 `TRANSFER`** | 문서는 사유 3개만 정의. 고른 사람은 “넘김”이고 가입 순 자동이 아니다 |
 | G9b 문구 공백 | 계정 삭제 흐름에서 고른 후계자 = `TRANSFER` + 이름 없음 | design/final 문구는 `own.newBody`(나가서·가입 순)와 `own.newBodyAnon`(계정 삭제·가입 순)뿐이라 넘김(이름 있음/없음) 문구가 필요하다 → 화면·i18n 작업에 요청 |
 | G9b·G13 내보내기 | 내보내기에서 이전 Owner 이름·명령 보낸 사람 이름을 뺌(사유·명령 종류는 남김) | 내보내기는 본인 데이터만(Rights 원칙) |
 | G13 이름 조건 | 문서(“visibleActorId 기준, 공개일 때만”)보다 엄격: 지금도 공개 중·둘 다 현재 멤버 | 응답 공개 끄기(철회, `SHARING_OFF` 원장)가 지난 기록의 이름에도 적용된다. 다시 켜면 다시 보인다 |
-| G11 크기 | 상한·`truncated` 없음(계약에 없음) | 최악 개인 100 + 그룹 10×50 = 600 알람 × 31일 매일 ≈ 18,600항목. 필요하면 계약에 cursor/truncated 추가(오케스트레이터 직렬 작업) |
+| G11 크기 | 상한·`truncated` 없음(계약에 없음). **S1-c 계약 창에서 `truncated`/cursor와 함께 처리**(리뷰 alt2) | 측정(`g11WorstCasePlanIsCompleteAndMeasured`, 로컬 LXC·in-process 테스트 클라이언트·Testcontainers PG): 한 사용자 최악(개인 100 + 그룹 10×50 = 600알람, 매일) × 31일 = **18,600항목, 5,884,838 B(약 5.6 MiB), 443 ms(첫 호출)·252 ms·265 ms**. 한 트랜잭션에서 메모리로 만든다(테스트 JVM 1 GiB에서 문제 없음) |
+| 힌트 revision | `SyncFetchHint`의 revision(envelope aggregateRevision)은 **순서 키가 아님**을 `SyncFetchReason` KDoc에 명시(코드 변경 없음) | 같은 기기 aggregate에 DEVICE_DISABLED는 세션 epoch, RESYNC는 로그 위치를 써서 숫자 기준이 다르다(리뷰 alt2 경미 5). 순서는 eventSeq로만 |
 | G12 응답·한도 | 204, 기기당 10분 3회, 푸시 주소가 없는 기기도 204(힌트는 로그에만 남아 다음 동기화 때 봄) | 계약 없음(“rate limit”만) |
 | G3 지우기 | 이름을 지우는 요청 없음(`displayName` null = 변경 없음). 웹 행은 로그인 때 이름 없음(PATCH로는 지정 가능) | 계약 그대로 |
 | 넣지 않은 것 | `memberships.successor_consent` 삭제(출시 전 정리), `DeviceDto` 수신 revision(10.6 M4 착수 조건 1, 사용자 결정 대기), `sync_events(user_id, aggregate_id)` 인덱스(선택) | 범위 밖 또는 결정 대기. V4에 묶지 않았다 |
@@ -369,7 +372,7 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 
 | 명령 | 결과 |
 |---|---|
-| `:server:test -PenableAndroid=false -PenableIos=false` | 성공 **130/130**(122 → S1bTest 7 + DatabaseTest V3→V4 1), 매트릭스 123 케이스, conformance suite 결과 기존과 같음 |
+| `:server:test -PenableAndroid=false -PenableIos=false` | 성공 **130/130**(122 → S1bTest 7 + DatabaseTest V3→V4 1), 매트릭스 123 케이스, conformance suite 결과 기존과 같음. 리뷰 alt2 반영 뒤 11.6 |
 | 레드 확인 | master의 `server/src/main`에 새 테스트만 얹어 실행 → **10/10 실패**(S1bTest 7, DatabaseTest 2, 매트릭스 1) → 커밋 코드로 되돌려 통과 |
 | `:shared:jvmTest --rerun`(서버만 플래그) | 성공 26/26 |
 | `:shared:storage:jvmTest --rerun`(플래그 없이) | 성공 37/37 |
@@ -388,8 +391,21 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 | V4 | 11.1의 열 6개·CHECK 4개 추가, `alarms.updated_by` backfill | 기존 행은 NULL(+ backfill) |
 
 되돌리기:
-1. **코드만**: 이전 이미지로 되돌린다. V3·V4는 추가만(새 테이블·NULL 열)이라 이전 코드가 그대로 쓰고 쓰기도 실패하지 않는다. Flyway 11 기본값(`ignoreMigrationPatterns=*:future`)은 DB에만 있는 이후 버전을 무시하므로 이전 이미지도 기동한다(Flyway 기본 동작 근거, 로컬에서 따로 시험하지는 않음).
-2. **스키마까지**(기기 이름·그룹 색·소유권 변경 원인·마지막 수정자·적용 증거가 사라짐):
+1. **코드만**: 이전 이미지로 되돌린다. V3·V4는 추가만(새 테이블·NULL 열)이라 이전 코드가 그대로 쓰고 쓰기도 실패하지 않는다. **로컬 확인(리뷰 alt2)**: master `6ec460f` 서버 코드(Flyway V1~V3)를 s1b의 V1~V4가 적용된 Testcontainers DB에 붙였다(임시 worktree의 일회성 테스트, 끝난 뒤 worktree 삭제). Flyway는 `Successfully validated 4 migrations` 뒤 `WARN Schema "public" has a version (4) that is newer than the latest available migration (3)`만 남기고 기동했고(11.8.2 기본 `ignoreMigrationPatterns=*:future`), `/api/health/ready` = ready, 가입·기기 로그인·그룹 생성·초대 수락·그룹 알람 생성·수정·`GET /groups`·`/devices`·`/sync/snapshot`·소유권 직접 넘기기가 모두 200이었다. `flyway_schema_history`는 4행 그대로.
+   - **다시 V4 코드로 올릴 때 정리**: 이전 코드는 `alarms.updated_by`·`groups.owner_*`를 쓰지 않으므로, 되돌린 동안의 수정·승계가 다시 올린 뒤 **예전 작성자·예전 사유(다른 사람 이름)**로 보인다. 이전 코드의 purge도 두 열을 지우지 않는다. **서버를 멈춘 상태에서, V4 이미지를 띄우기 직전에** 실행한다(`:rollback_at` = V4 이미지를 멈춘 시각, 이르게 잡아도 손해는 원인·수정자 표시가 빠지는 것뿐). 되돌린 동안 만든 기기·그룹은 이름·색이 NULL로 남는다(클라이언트 대체 표시, 정리 불필요).
+     ```sql
+     BEGIN;
+     -- D5: 개인 알람의 작성자는 늘 소유자, 그 사이 쓰인 그룹 알람은 모름.
+     UPDATE alarms SET updated_by = owner_user_id WHERE scope = 'PERSONAL';
+     UPDATE alarms SET updated_by = NULL WHERE scope = 'GROUP' AND updated_at > :rollback_at;
+     -- G9b: 이전 코드의 소유권 이전·보관·이름 변경은 groups.updated_at만 올린다 → 그 사이 바뀐 그룹의 기록을 지운다(원인 없는 배너).
+     UPDATE groups SET owner_changed_at = NULL, owner_change_reason = NULL, previous_owner_id = NULL WHERE updated_at > :rollback_at;
+     -- 그 사이 purge된 계정의 ID.
+     UPDATE alarms SET updated_by = NULL WHERE updated_by IN (SELECT id FROM users WHERE deletion_status = 'DELETED');
+     UPDATE groups SET previous_owner_id = NULL WHERE previous_owner_id IN (SELECT id FROM users WHERE deletion_status = 'DELETED');
+     COMMIT;
+     ```
+2. **스키마까지**(기기 이름·그룹 색·소유권 변경 원인·마지막 수정자·적용 증거가 사라짐). **이전 이미지로 바꾼 뒤 또는 서버를 멈춘 뒤에만 실행한다** — V4 코드가 도는 중에 열을 지우면 그 코드의 쿼리가 실패한다:
    ```sql
    BEGIN;
    ALTER TABLE alarms DROP COLUMN updated_by;
@@ -401,6 +417,31 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
    -- DROP TABLE device_alarm_acks; DELETE FROM flyway_schema_history WHERE version = '3';
    COMMIT;
    ```
-3. 권장 순서: 배포 전 운영 DB 백업(Compose 프로젝트 letsalarm의 PostgreSQL, pg_dump 또는 볼륨 스냅숏) → 이미지 빌드·배포(자동 마이그레이션) → `/api/health/ready`와 `flyway_schema_history`에서 3·4 확인.
+3. 권장 순서: 배포 전 운영 DB 백업(Compose 프로젝트 letsalarm의 PostgreSQL, pg_dump 또는 볼륨 스냅숏, **끝난 뒤** 배포) → 이미지 빌드·배포(자동 마이그레이션) → `/api/health/ready`와 `flyway_schema_history`에서 3·4 확인.
+
+`lock_timeout`(리뷰 alt2 1c): **V4에 넣지 않았다.** 마이그레이션은 서버가 기동할 때 `Db.open`에서 워커·LISTEN·HTTP보다 먼저 돌고, 서버는 컨테이너 하나(단일 JVM)이며 Compose가 이전 컨테이너를 내린 뒤 새 컨테이너를 띄운다. 그래서 V4가 잠금을 기다릴 상대는 운영자 세션(백업 `pg_dump`·psql)뿐이고, 그때는 기다리는 쪽이 맞다(백업이 끝나야 함). 대기 중에 막히는 앱 트래픽도 없다. `lock_timeout`을 두면 이 정상 대기가 기동 실패 → `restart: unless-stopped` 재시작 반복으로 바뀐다. 대상 테이블이 작아 잠금을 잡은 뒤의 작업도 짧다. 서버를 두 개 이상 동시에 띄우는 배포(롤링)로 바뀌면 그때 마이그레이션 첫 줄에 `SET LOCAL lock_timeout`을 넣는다.
 
 README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 응답·한도, D5 이름은 실시간 응답에만.
+
+### 11.6 리뷰 alt2 조건부 승인 반영 (커밋 `e8182e7`, 문서)
+
+| # | 지적 | 반영 |
+|---|---|---|
+| 경미 1 | 코드만 되돌렸다 다시 올리면 D5·G9b 값이 틀림 / 스키마 되돌리기 순서 / `lock_timeout` | 11.5: 다시 올릴 때 정리 SQL, “이전 이미지로 바꾼 뒤 또는 서버를 멈춘 뒤”, `lock_timeout`을 넣지 않는 이유 |
+| 확인 필요 | 이전 이미지가 V4 DB에서 기동하는지 | 로컬에서 실제 확인(11.5 1번): 기동·기본 API 정상 |
+| 경미 3 | G9b와 D5의 이름 규칙이 다름 | 11.3에 예외로 기록, 문구 확정 때 재검토 |
+| 경미 4 | `/plan` 상한 없음 | S1-c 계약 창에서 `truncated`/cursor. 최악 크기·시간 측정(11.3) |
+| 경미 5 | 힌트 revision 기준이 둘 | `SyncFetchReason` KDoc(shared/protocol 주석만, 코드 동일) |
+| 경미 6 | 테스트 누락 | 11.2 “리뷰 alt2 추가” 5개(V4 잠금 시간 측정은 하지 않음: 대상 테이블이 작음) |
+
+검증(순차, 한 번에 한 태스크 묶음, load 4 미만에서 시작):
+
+| 명령 | 결과 |
+|---|---|
+| `:server:test -PenableAndroid=false -PenableIos=false` | 성공 **135/135**(130 + 리뷰 alt2 추가 5), 매트릭스 123 케이스. 최악 `/plan` 두 번째 측정 309·237·322 ms(크기 같음) |
+| `:shared:jvmTest --rerun`(서버만 플래그) | 성공 26/26(protocol KDoc만 바뀜) |
+| `:shared:storage:jvmTest --rerun`(플래그 없이) | 성공 37/37 |
+| 이전 이미지 on V4(임시 worktree, 일회성) | 성공 1/1(11.5 1번), worktree·컨테이너 정리함 |
+| `:shared:testDebugUnitTest`·`:androidApp:testDebugUnitTest` | 실행 안 함: shared 변경은 KDoc 주석뿐, androidApp 변경 없음 |
+| `docker build`·`compose config` | 실행 안 함(deploy 변경 없음) |
+
