@@ -2,7 +2,7 @@
 
 범위: [m4-api-gap](m4-api-gap.md) 2.4의 **P8 창(shared 계약)** 과 **S1-a**(G1·G2·G4·G5·G6·G7/G9→D1·G8·G10, D4·D9), 사용자 결정 D1~D9(2026-10-22).
 기준: PRD 개정 6, [m4-m5-plan](m4-m5-plan.md) P8·S1·2.2, design/final 상태 모델·전이표.
-커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절), 재검증 2차 반영 `042ccf3`(10절), 리뷰 alt2 반영 `980c983`(10.6절), 재확인 반영 `8c08d79`(10.7절). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
+커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절), 재검증 2차 반영 `042ccf3`(10절), 리뷰 alt2 반영 `980c983`(10.6절), 재확인 반영 `8c08d79`(10.7절), S1-b는 11절, S1-c 웹 보조 울림 서버 `d1a5ae2`(12절, Flyway 없음). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
 **Flyway V3(`device_alarm_acks`)가 추가됐다**(리뷰 1번). 서버가 시작할 때 자동 적용되므로 이 커밋 이후 서버를 oracle-test3에 배포하면 운영 DB가 바뀐다 — **배포 전 사용자 승인 필요**, 로컬·테스트 DB에만 적용했다.
 m4-m5-plan P8의 storage v4·`DefinitionMerge.threeWay`·초안 전이는 8절(`app_preference`·기록 조회 쿼리는 아직, 5절), 동의·철회 단일 진실 모델과 storage v5는 10절.
 
@@ -449,3 +449,63 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 | `:shared:testDebugUnitTest`·`:androidApp:testDebugUnitTest` | 실행 안 함: shared 변경은 KDoc 주석뿐, androidApp 변경 없음 |
 | `docker build`·`compose config` | 실행 안 함(deploy 변경 없음) |
 
+
+## 12. S1-c 웹 보조 울림 서버 (2026-10-23, 브랜치 `s1c`, 커밋 `d1a5ae2`)
+
+범위: [m4-api-gap](m4-api-gap.md) 2.2b C1~C7, [web-ringing-plan](web-ringing-plan.md) 3절, PRD 개정 7 FR-029/030, 11.3에서 넘어온 G11 상한. **Flyway 없음**(스키마·인덱스 변경 없음). androidApp·web·deploy 변경 없음. shared는 **새 DTO 3개만** 추가했다(기존 DTO 필드 변경 없음, `SchedulePlanResponse`는 KDoc만). 모든 결과는 로컬 LXC이며 운영(oracle-test3) 배포·검증은 하지 않았다.
+
+### 12.1 구현
+
+| ID | 구현 | 테스트(`S1cTest` 외) |
+|---|---|---|
+| C1 | `GET /api/v1/ring-plan?from&to&displayZoneId&formatLocale&hourCycle`: 기본 `now-60분`~`now+48시간`, 최대 7일(초과·역순 400 `PLAN_WINDOW_TOO_LARGE`). G11과 같은 `viewerAlarms(userId, deletedAfter = from)` + `viewerOccurrences`에서 **참여 중인 것만**(개인 + 현재 멤버십 기간의 opt-in 그룹 알람, 비활성 규칙·비참여·나간 그룹 제외, 시작 뒤 삭제된 알람은 그 회차만). 응답 `RingPlanResponse{userId, serverNow, generatedAt, cursor, from, to, truncated, items}` — `cursor`는 같은 REPEATABLE READ 트랜잭션에서 읽은 사용자 eventSeq라 그 뒤 SSE `Last-Event-ID`로 빠짐없이 이어진다. 항목 `RingPlanItem`은 문서 필드 그대로(`ownState`=`OwnKind`, `snoozeCount`/`remoteSnoozeCount`=서버 gate 횟수, `memberRevision`, `snoozeMinutes`·범위는 내 참여, `lateRingUntil`=+10분, `expiresAt`=+60분). 다른 멤버 ID·이름·actor 없음 | `ringPlanOnlyOptedInWithOwnState`, `ringPlanWindowFollowsDstAndBounds`(New York DST 손계산), `ringPlanUserIdAndRemoteStopped` |
+| C1 `remoteStopped` | `RingPlanRemoteStop{type, until?}`: 나를 대상으로 한 effect 중 **PENDING/APPLIED**(철회 아님) · **TTL 안**(`expires_at > now`, 스냅숏 `validEffects`와 같은 규칙) · 그 행동의 **현재 동의 epoch**와 같고 현재 멤버십 기간·참여 중인 것. 해제가 있으면 DISMISS, 아니면 스누즈 중 가장 늦은 `until` | 같은 테스트: 그룹 스누즈 → SNOOZE(until), 그룹 해제가 우선, 휴대폰이 적용(APPLIED)한 해제도 동의 철회 뒤에는 epoch가 달라 빠짐, 대기 스누즈는 철회로 REVOKED → 사라짐, 재동의 뒤 새 해제는 다시 보이고 TTL(120초) 지나면 사라짐 |
+| G11 상한 | `/plan` 최대 **2,000항목**. 넘으면 한 시각(plannedAt)을 쪼개지 않는 위치에서 자르고 응답 `to`를 그 시각으로 당긴다(`[from, to)`는 빠짐없음, 다음 요청 `from = to`). 한 시각만으로 상한을 넘으면 그 시각 전체를 준다(항상 앞으로 진행) | `capKeepsWholeInstantsAndMovesTheEndBack`, `planAndRingPlanWorstCaseAreCappedAndMeasured`, `S1bTest.g11WorstCasePlanIsCompleteAndMeasured`(1쪽 1,800 + 이어 받기 = 18,600) |
+| C1 상한 | `/ring-plan` 최대 **200항목**(문서값), 같은 자르기 규칙 + `truncated=true` | 최악 측정(12.3) |
+| C2 | `POST /occurrences/{id}/actions`: Web 세션은 **CSRF·Origin 검사**(`principal(csrf = true)`), 본문을 읽은 뒤 `requestedScope != SELF_DEVICES`면 403 `WEB_ACTION_NOT_SUPPORTED`(receipt·상태 변경 전). `DEVICE_NOT_ALARM_ENABLED`은 웹에 적용하지 않음. 웹 SELF 규칙: `clientActionAt`이 서버 시각 ±5분 밖이면 422 `CLIENT_TIME_RANGE`, **서버 시각으로** 시작 전이면 422 `NOT_STARTED`, 만료(`expiresAt`) 뒤면 422 `OCCURRENCE_CLOSED`(기존 코드 재사용). 같은 `actionId`: 그 회차의 마지막 접수 행동이 같은 ID이고 상태가 그 행동 결과(해제/스누즈)면 다시 적용하지 않고 지금 상태를 200으로 돌려준다(다른 Idempotency-Key로 와도). 그 밖은 기존 reducer·gate 그대로(Android STOP/SNOOZE HIGH는 RINGING 기기에만) | `webSelfActionAllowedGroupForbidden`, `webSelfActionOnGroupAlarmStaysSelf`, `ActionFanOutTest.webGroupAndNonAndroidSessionsCannotAct`(수정), 매트릭스 |
+| C3·D9 | `/sync/acks`는 웹이면 CSRF와 무관하게 403 `WEB_ACTION_NOT_SUPPORTED`(`device_executions` 0행). 웹 동의 켜기 403 `WEB_GRANT_NOT_SUPPORTED` 그대로 | `webAcksStillForbidden` |
+| C5 | **확인됨, 수정 불필요**: 휴대폰 SELF 행동은 사용자 로그에 `SNOOZE/STOP_OCCURRENCE`(source SELF) + `MEMBER_STATE_CHANGED`를, 그룹 effect는 대상 로그에 `STOP/SNOOZE_OCCURRENCE`(source GROUP_REMOTE)를 남긴다(`emit`이 푸시 대상과 무관하게 먼저 로그에 씀). 웹 세션이 ring-plan `cursor`부터 `/sync`와 SSE(쿠키)로 같은 순서로 읽는다. effect가 철회되면 그 명령은 재생되지 않고 `CONSENT_CHANGED`·`REMOTE_EFFECT_REVOKED`가 남는다. 대상의 `MEMBER_STATE_CHANGED`는 그룹 effect로는 생기지 않는다(effect와 자기 상태 분리, PRD 6.4) — 웹은 C5 목록대로 STOP/SNOOZE·REVOKED 이벤트에도 ring-plan을 다시 받는다 | `phoneSelfAndGroupEffectsReachTheWebSessionLog` |
+| C6 | shared `RingPlanResponse`·`RingPlanItem`·`RingPlanRemoteStop`(중첩 `remoteStopped{type, until?}`를 위한 세 번째 새 DTO). 64비트 값은 십진 문자열, 없는 선택 필드는 직렬화하지 않음 | `ApiContractTest.ringPlanContractIsDecimalAndTolerant` |
+| 인가 | 매트릭스에 `/ring-plan`(익명·철회 401, 멤버·웹 200), 웹 SELF 200(이미 휴대폰으로 해제된 회차 → 멱등), 웹 GROUP 403 추가 | 123 → **128** 케이스 |
+
+### 12.2 결정·문서와 다른 점
+
+| 항목 | 결정 | 근거·영향 |
+|---|---|---|
+| **G11 `truncated` 필드 대신 `to` 당기기** | `SchedulePlanResponse`에 `truncated`를 넣지 않고, 잘렸으면 응답 `to`가 요청보다 앞선다(“`from = to`로 이어 받기”, KDoc에 명시) | 지시 “기존 DTO는 바꾸지 않는다”. 모양이 그대로라 호환 문제 없고 `/plan` 사용처는 아직 없다(web·app 모두). 명시 필드가 필요하면 `truncated: Boolean = false` 선택 필드 1줄 추가(오케스트레이터 직렬 작업) |
+| `/plan` 상한값 2,000 | 측정 근거(12.3): 최악 페이지(80자 한글 제목) 974,876 B로 1 MiB 미만. 31일 전체를 한 번에 받는 범위 = 매일 알람 64개까지, 최악 밀도(600개)에서는 3일씩 11쪽 | S1-b 측정 18,600항목·5.6 MiB는 짧은 제목 기준이라 실제 최악은 더 크다(80자 제목 31일 한 번이면 약 9.6 MiB, 쪽 크기로 계산) |
+| ring-plan 200은 “시각 단위” | 한 시각에 200개를 넘으면 그 시각 전체를 준다(최악 600항목, 440,219 B). 시각 중간에서 자르면 같은 시각의 나머지를 다음 요청으로 이어 받을 방법이 없다(`from`이 그 시각을 다시 포함) | 웹 스케줄러는 `truncated`면 `to` 전에 다시 받는다 |
+| `remoteStopped`의 “만료” = effect TTL | 제어 TTL(≤120초, `min(수락+120초, 회차 만료)`)이 지난 effect는 내리지 않는다(스냅숏·로그 재생과 같은 기준) | 웹을 “적용 ACK 없는 또 하나의 기기”로 본 해석: 오프라인이던 Android도 TTL 뒤에 받은 명령은 적용하지 않는다. **영향**: 얼린 탭·절전 PC가 그룹 해제 뒤 2분을 넘겨 돌아오면 `lateRingUntil`(10분) 안에서 늦게 울릴 수 있다 → 남은 이슈 1 |
+| `baseMemberRevision` 필수의 뜻 | 요청에 없으면 400(strict 디코딩, 원래 필수 필드). 값 검사는 reducer 그대로: 해제는 base가 낡아도 접수(종료 상태·동시 스누즈와 교환 가능), 스누즈는 다르면 409 `MEMBER_REVISION_CONFLICT`+`memberState` | shared reducer·fixture를 바꾸지 않음 |
+| 같은 `actionId` 멱등 범위 | **웹만**, 그 회차의 **마지막** 접수 행동만 기억(`member_states.last_action_id`). 그 뒤 다른 행동이 있었으면 일반 규칙(해제 → 200 `AlreadyDismissed`, 스누즈 → 낡은 base로 409)이라 횟수가 두 번 줄지 않는다. Android는 기존 Idempotency-Key receipt만(동작 변경 없음) | 웹은 리더가 (회차, 차수, 행동)마다 actionId를 하나 만들어 탭이 공유한다(2.4). 같은 키·같은 본문 재전송은 receipt 재생(`Idempotency-Replayed`) |
+| 웹 시작 판정은 서버 시각 | 시작 전(`now < plannedAt`)은 422 `NOT_STARTED`, 5분 넘게 앞선 회차는 해석 창 밖이라 404(위조 ID와 같음). 허용 오차 없음 | 웹은 `serverNow`로 시계를 맞추고 정시 뒤에 울리므로 실제로 걸릴 일이 거의 없다. 미래 회차를 미리 끄면 휴대폰이 그 시각에 울리지 않게 되므로 엄격하게 둔다 |
+| CSRF가 플랫폼 거부보다 먼저 | CSRF 없는 웹 action은 403 `CSRF_REQUIRED`(이전 `WEB_ACTION_NOT_SUPPORTED`). `/sync/acks`는 그대로 CSRF와 무관하게 `WEB_ACTION_NOT_SUPPORTED` | 웹이 이제 쓰기를 할 수 있는 경로라 다른 쓰기와 같은 순서 |
+| `RingPlanResponse` 필드 | 문서 목록 그대로(표시 시간대·로케일 echo 없음), `generatedAt == serverNow`(한 번 읽은 서버 시각) | — |
+| ring-plan 세션 | 웹 전용으로 막지 않았다(Android 세션도 200) | 읽기 전용·본인 데이터. 매트릭스에 포함 |
+| “WebContractTest 골든” | 저장소에 아직 없다(P6/W1). shared 계약 테스트로 대신했고 웹 골든·zod는 웹 작업 | — |
+
+### 12.3 측정 (로컬 LXC, in-process 테스트 클라이언트, Testcontainers PG)
+
+| 경우 | 결과 |
+|---|---|
+| `/plan` 최악(600알람 매일, 31일, **80자 한글 제목**) | 11쪽(1,800 × 10 + 600), 쪽당 최대 **974,876 B**, 쪽마다 18~90 ms. 합계 18,600·중복 없음 |
+| `/plan` 최악(S1-b와 같은 짧은 제목) | 첫 쪽 1,800항목 **570,182 B**, 85~153 ms(S1-b 전체 한 번 5,884,838 B·252~443 ms) |
+| `/ring-plan` 최악(600알람 모두 참여, 기본 창) | **600항목**(첫 시각 전체, `truncated`, `to` = 다음 날), **440,219 B**, 23~28 ms. `from = to`로 이어 받아 6쪽 만에 7일 창 끝 |
+
+### 12.4 검증 (순차, `nice -n 10`, `flock`, `--max-workers=2`, load 4 미만에서 시작)
+
+| 명령 | 결과 |
+|---|---|
+| `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false --rerun` | 성공. shared JVM 26 → **27**, server 135 → **144**(S1cTest 9), 매트릭스 **128** 케이스, 실패/skip 0 |
+| 레드 확인 | `Routes.kt`·`Actions.kt`만 master로 되돌려(나머지 커밋 코드 유지 — 테스트가 `capByInstant`·`Limits`를 직접 쓴다) S1cTest·ActionFanOutTest·매트릭스 실행 → **9/19 실패**(S1cTest 7, Web403 1, 매트릭스 1). 통과한 2개는 기존 동작 고정(`webAcksStillForbidden`)과 순수 함수(`capKeepsWholeInstants…`). 되돌린 뒤 작업 트리 깨끗함 확인 |
+| `:shared:storage:jvmTest --rerun`(플래그 없이) | 성공 37/37 |
+| `:shared:testDebugUnitTest :androidApp:testDebugUnitTest --rerun`(플래그 없이) | 성공 shared Android unit 25 → **26**, androidApp **49**/49 |
+| `docker build`·`compose config`·`pnpm -C web build`·`assembleDebug` | 실행 안 함(deploy·web·androidApp 변경 없음) |
+
+### 12.5 남은 이슈
+
+1. **TTL 뒤에 돌아온 탭의 그룹 해제**(12.2): 2분 넘게 얼었던 탭은 그룹 해제를 모른 채 지연 울림할 수 있다. 바꾸려면 서버가 DISMISS effect를 회차 만료까지(또는 APPLIED면 TTL과 무관하게) `remoteStopped`로 내리면 된다(코드 몇 줄, 계약 변경 없음). Android 오프라인 기기 규칙과 달라지므로 **사용자/오케스트레이터 결정** 필요.
+2. G11 `truncated` 명시 필드가 필요하면 shared 직렬 작업(12.2 첫 행).
+3. 웹 쪽 계약 반영(W 작업): zod 스키마·골든, 스누즈 요청의 `snoozeUntil = clientActionAt + snoozeMinutes`(항목의 `snoozeMinutes`), `truncated`면 `to` 전에 다시 받기, 응답 `userId`가 로그인 계정과 다르면 버리기.
+4. README 결정 기록 반영(오케스트레이터): 12.2 표, ring-plan·`/plan` 상한값, 웹 action 오류 코드(`CSRF_REQUIRED`·`NOT_STARTED`·`OCCURRENCE_CLOSED`·`CLIENT_TIME_RANGE`).
+5. 운영 검증 없음: 실제 브라우저 울림은 I4(https), 이 서버 변경은 Flyway가 없어 V3·V4 승인과 독립으로 배포할 수 있지만 s1c 브랜치는 V3·V4가 든 master 기준이다.

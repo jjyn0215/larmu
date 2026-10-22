@@ -306,7 +306,7 @@ rename 제외(바꾸지 않음): 회차 ID namespace 문자열·planAlgorithmVer
 |---|---|---|---|
 | O1 | 기기 목록에 웹 행이 여러 개일 때 “이 브라우저에서 켜짐/꺼짐” | 시안은 모든 웹 행에 붙음(시드는 웹 행 1개) | W5에서 **현재 세션의 웹 행에만** 붙이고 다른 웹 행은 “보조 알람 · 탭이 열려 있을 때만”만(다른 브라우저 설정은 알 수 없음) |
 | O2 | 모바일 브라우저 판정 | `pointer:coarse`와 UA Client Hints `mobile`을 AND로 할지 OR로 할지, 태블릿(iPad·Android 태블릿), UA-CH가 없는 Safari 처리 미정 | W6에서 실제 기기로 정하고 결정을 README에 기록 |
-| O3 | C5: 휴대폰 SELF 행동·그룹 effect가 그 사용자 이벤트 로그에 `MEMBER_STATE_CHANGED` 등으로 남아 웹 세션 `/sync`·SSE로 읽히는지 | 코드 구조상 남는 것으로 보이나 미확인 | S1-c 테스트로 고정(m4-api-gap 2.2b C5·C7) |
+| O3 | C5: 휴대폰 SELF 행동·그룹 effect가 그 사용자 이벤트 로그에 `MEMBER_STATE_CHANGED` 등으로 남아 웹 세션 `/sync`·SSE로 읽히는지 | **확인됨(S1-c)**: SELF는 `MEMBER_STATE_CHANGED`+STOP/SNOOZE(SELF), 그룹 effect는 STOP/SNOOZE(GROUP_REMOTE)로 남고 웹 `/sync`·SSE로 읽힘 | `S1cTest.phoneSelfAndGroupEffectsReachTheWebSessionLog`([s1-verification](s1-verification.md) 12절) |
 
 ## 6. 첫 주 착수 추천
 
