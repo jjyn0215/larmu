@@ -13,7 +13,8 @@ data class DraftContent(val title: String, val rule: ScheduleRule) {
 
 /**
  * 409 three-way comparison (design/final 충돌: base / 내 초안 / 최신). Per field: changed on one side only → that side;
- * changed on both sides to different values → a conflict whose default is the latest value until the user picks.
+ * changed on both sides to different values → a conflict whose default is the latest value until the user picks. If the
+ * default combination is not a valid rule, nothing is merged automatically ([Merge.merged] is null, [Merge.needsChoice]).
  * Weekdays and end date form one field ([Field.REPEAT]) because a one-time rule has no end date.
  */
 object DefinitionMerge {
@@ -36,10 +37,17 @@ object DefinitionMerge {
         fun value(side: Side): Any? = when (side) { Side.BASE -> base; Side.MINE -> mine; Side.LATEST -> latest }
     }
 
-    data class Merge(val fields: List<FieldMerge>, val latest: DraftContent) {
+    data class Merge(val fields: List<FieldMerge>) {
         val conflicts: List<Field> get() = fields.filter { it.conflict }.map { it.field }
         val mineOnly: List<Field> get() = fields.filter { it.mineChanged && !it.latestChanged }.map { it.field }
         val latestOnly: List<Field> get() = fields.filter { it.latestChanged && !it.mineChanged }.map { it.field }
+        /** Whether the default sides form a valid rule. */
+        val defaultValid: Boolean get() = resolve() != null
+        /**
+         * What the user must decide (no automatic merge beyond this): the conflicts; when the default combination is not a valid
+         * rule, every field on which mine and latest differ, one-sided changes included.
+         */
+        val needsChoice: List<Field> get() = if (defaultValid) conflicts else fields.filter { it.mine != it.latest }.map { it.field }
 
         /**
          * The content for [choices] (others take their default side), or null if the combination is not a valid rule
@@ -54,8 +62,8 @@ object DefinitionMerge {
             }.getOrNull()
         }
 
-        /** Default result; if even that is not a valid rule, the latest definition unchanged. */
-        val merged: DraftContent get() = resolve() ?: latest
+        /** The default result, or null when the default combination is not a valid rule and the user must choose ([needsChoice]). */
+        val merged: DraftContent? get() = resolve()
     }
 
     private fun fields(c: DraftContent): Map<Field, Any?> = mapOf(
@@ -65,7 +73,7 @@ object DefinitionMerge {
 
     fun threeWay(base: DraftContent, mine: DraftContent, latest: DraftContent): Merge {
         val b = fields(base); val m = fields(mine); val l = fields(latest)
-        return Merge(Field.entries.map { f -> FieldMerge(f, b[f], m[f], l[f]) }, latest)
+        return Merge(Field.entries.map { f -> FieldMerge(f, b[f], m[f], l[f]) })
     }
 }
 

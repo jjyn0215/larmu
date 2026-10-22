@@ -922,9 +922,10 @@ private fun merge(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c -
         val baseObj = c.obj("base")
         val m = DefinitionMerge.threeWay(content(baseObj), content(c.obj("mine"), baseObj), content(c.obj("latest"), baseObj))
         val x = c.obj("expected")
-        ctx.eq("merged", x.str("merged"), renderContent(m.merged))
-        ctx.eq("valid", x.optBool("valid") ?: true, m.resolve() != null)
+        ctx.eq("merged", x.optStr("merged"), renderContent(m.merged))
+        ctx.eq("valid", x.optBool("valid") ?: true, m.defaultValid)
         ctx.eq("conflicts", x.arr("conflicts").map { it.jsonPrimitive.content }, m.conflicts.map { it.name })
+        ctx.eq("needsChoice", (x.opt("needsChoice") ?: x.getValue("conflicts")).jsonArray.map { it.jsonPrimitive.content }, m.needsChoice.map { it.name })
         ctx.eq("mineOnly", x.arr("mineOnly").map { it.jsonPrimitive.content }, m.mineOnly.map { it.name })
         ctx.eq("latestOnly", x.arr("latestOnly").map { it.jsonPrimitive.content }, m.latestOnly.map { it.name })
         c.opt("resolve")?.jsonArray?.forEachIndexed { i, r ->

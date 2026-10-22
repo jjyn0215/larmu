@@ -8,19 +8,19 @@
   {"name": "same-change-on-both-sides-is-no-conflict", "base": {}, "mine": {"time": "07:30"}, "latest": {"time": "07:30"},
    "expected": {"merged": "Wake|07:30|127|Asia/Seoul|2026-10-20|null|true", "conflicts": [], "mineOnly": [], "latestOnly": []}},
   {"name": "conflict-defaults-to-latest", "base": {}, "mine": {"time": "07:30"}, "latest": {"time": "08:00"},
-   "expected": {"merged": "Wake|08:00|127|Asia/Seoul|2026-10-20|null|true", "conflicts": ["TIME"], "mineOnly": [], "latestOnly": []},
+   "expected": {"merged": "Wake|08:00|127|Asia/Seoul|2026-10-20|null|true", "conflicts": ["TIME"], "needsChoice": ["TIME"], "mineOnly": [], "latestOnly": []},
    "resolve": [{"choices": {"TIME": "MINE"}, "expected": "Wake|07:30|127|Asia/Seoul|2026-10-20|null|true"},
                {"choices": {"TIME": "BASE"}, "expected": "Wake|07:00|127|Asia/Seoul|2026-10-20|null|true"}]},
   {"name": "weekdays-conflict", "base": {}, "mine": {"weekdays": 31}, "latest": {"weekdays": 0},
-   "expected": {"merged": "Wake|07:00|0|Asia/Seoul|2026-10-20|null|true", "conflicts": ["REPEAT"], "mineOnly": [], "latestOnly": []},
+   "expected": {"merged": "Wake|07:00|0|Asia/Seoul|2026-10-20|null|true", "conflicts": ["REPEAT"], "needsChoice": ["REPEAT"], "mineOnly": [], "latestOnly": []},
    "resolve": [{"choices": {"REPEAT": "MINE"}, "expected": "Wake|07:00|31|Asia/Seoul|2026-10-20|null|true"}]},
   {"name": "end-date-travels-with-weekdays", "base": {"endDate": "2026-12-31"}, "mine": {"weekdays": 0, "endDate": null}, "latest": {"endDate": "2026-11-30"},
-   "expected": {"merged": "Wake|07:00|127|Asia/Seoul|2026-10-20|2026-11-30|true", "conflicts": ["REPEAT"], "mineOnly": [], "latestOnly": []},
+   "expected": {"merged": "Wake|07:00|127|Asia/Seoul|2026-10-20|2026-11-30|true", "conflicts": ["REPEAT"], "needsChoice": ["REPEAT"], "mineOnly": [], "latestOnly": []},
    "resolve": [{"choices": {"REPEAT": "MINE"}, "expected": "Wake|07:00|0|Asia/Seoul|2026-10-20|null|true"}]},
   {"name": "zone-and-pause-combine", "base": {}, "mine": {"enabled": false}, "latest": {"zone": "America/Los_Angeles"},
    "expected": {"merged": "Wake|07:00|127|America/Los_Angeles|2026-10-20|null|false", "conflicts": [], "mineOnly": ["ENABLED"], "latestOnly": ["ZONE"]}},
-  {"name": "invalid-default-falls-back-to-latest", "base": {"endDate": "2027-03-31"}, "mine": {"startDate": "2027-01-10"}, "latest": {"endDate": "2026-11-30"},
-   "expected": {"merged": "Wake|07:00|127|Asia/Seoul|2026-10-20|2026-11-30|true", "valid": false, "conflicts": [], "mineOnly": ["START_DATE"], "latestOnly": ["REPEAT"]},
+  {"name": "invalid-default-needs-a-choice", "base": {"endDate": "2027-03-31"}, "mine": {"startDate": "2027-01-10"}, "latest": {"endDate": "2026-11-30"},
+   "expected": {"merged": null, "valid": false, "needsChoice": ["REPEAT", "START_DATE"], "conflicts": [], "mineOnly": ["START_DATE"], "latestOnly": ["REPEAT"]},
    "resolve": [{"choices": {"START_DATE": "BASE"}, "expected": "Wake|07:00|127|Asia/Seoul|2026-10-20|2026-11-30|true"},
                {"choices": {"REPEAT": "BASE"}, "expected": "Wake|07:00|127|Asia/Seoul|2027-01-10|2027-03-31|true"},
                {"choices": {}, "expected": null}]},
@@ -28,6 +28,6 @@
    "mine": {"title": "Mine", "time": "06:00", "weekdays": 31, "zone": "Europe/London", "startDate": "2026-10-21", "enabled": false},
    "latest": {"title": "Latest", "time": "06:30", "weekdays": 96, "zone": "America/Los_Angeles", "startDate": "2026-10-22", "endDate": "2027-01-01"},
    "expected": {"merged": "Latest|06:30|96|America/Los_Angeles|2026-10-22|2027-01-01|false", "conflicts": ["TITLE", "TIME", "REPEAT", "ZONE", "START_DATE"],
-    "mineOnly": ["ENABLED"], "latestOnly": []}}
+    "needsChoice": ["TITLE", "TIME", "REPEAT", "ZONE", "START_DATE"], "mineOnly": ["ENABLED"], "latestOnly": []}}
  ]
 }
