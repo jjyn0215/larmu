@@ -67,7 +67,7 @@ fun interface ApiTransport {
 /** Outbox uploader over [ApiTransport]: the engine's [OutboxUploader] port mapped to the M3 routes. */
 class ApiOutboxUploader(private val transport: ApiTransport) : OutboxUploader {
     override fun upload(idempotencyKey: String, kind: String, aggregateId: String, payload: String): UploadResult {
-        val outboxKind = runCatching { OutboxKind.valueOf(kind) }.getOrNull() ?: return UploadResult.TERMINAL
+        val outboxKind = runCatching { OutboxKind.valueOf(kind) }.getOrNull() ?: return if (app.larmu.storage.OutboxRouting.keepWhenUnmapped(kind)) UploadResult.NOT_CONFIGURED else UploadResult.TERMINAL
         val call = ServerRoutes.forOutbox(outboxKind, aggregateId) ?: return UploadResult.NOT_CONFIGURED
         return ServerRoutes.classify(runCatching { transport.send(call, idempotencyKey, payload) }.getOrNull())
     }

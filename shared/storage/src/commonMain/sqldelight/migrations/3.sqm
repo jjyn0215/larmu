@@ -52,6 +52,11 @@ CREATE TABLE outbox (
 INSERT INTO outbox(id, owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error)
 SELECT id, owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox_v3;
 
+-- Keep the AUTOINCREMENT high-water mark (ids of rows deleted before the rebuild are never handed out again).
+DELETE FROM sqlite_sequence WHERE name = 'outbox';
+
+INSERT INTO sqlite_sequence(name, seq) SELECT 'outbox', seq FROM sqlite_sequence WHERE name = 'outbox_v3';
+
 DROP TABLE outbox_v3;
 
 CREATE INDEX outbox_due ON outbox(owner_ns, status, next_attempt_at_ms);
@@ -88,9 +93,11 @@ CREATE TABLE consent_state (
   CHECK ((pending_grant_dismiss = 0 AND pending_grant_snooze = 0) = (grant_base_revision IS NULL))
 );
 
+-- A row with a pending revoke got its current value from a local revoke.
 INSERT INTO consent_state(owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope,
-  allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_revoke_dismiss, pending_revoke_snooze)
+  allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_revoke_dismiss, pending_revoke_snooze, source)
 SELECT owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope,
-  allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_revoke_dismiss, pending_revoke_snooze FROM consent_state_v3;
+  allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_revoke_dismiss, pending_revoke_snooze,
+  CASE WHEN pending_revoke_dismiss = 1 OR pending_revoke_snooze = 1 THEN 'LOCAL_REVOKE' ELSE 'SNAPSHOT' END FROM consent_state_v3;
 
 DROP TABLE consent_state_v3;

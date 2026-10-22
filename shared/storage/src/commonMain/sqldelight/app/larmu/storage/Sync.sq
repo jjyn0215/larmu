@@ -70,11 +70,18 @@ VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, ?, NULL);
 selectOutboxByKey:
 SELECT * FROM outbox WHERE idempotency_key = ?;
 
--- Revocations first, the session revoke last (it ends the session the others need), then by due time.
+-- Revocations first, the session revoke last (it ends the session the others need), then by due time. While any revocation
+-- of the namespace is still open (even one waiting for its retry) the session revoke is not handed out at all.
 selectDueOutbox:
 SELECT * FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND next_attempt_at_ms <= ?
+  AND (kind <> 'SESSION_REVOKE' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
+    AND r.kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF')) = 0)
 ORDER BY CASE kind WHEN 'CONSENT_REVOKE' THEN 0 WHEN 'DEVICE_RECEIVE_OFF' THEN 0 WHEN 'SHARE_OFF' THEN 0 WHEN 'SESSION_REVOKE' THEN 2 ELSE 1 END,
   next_attempt_at_ms, id LIMIT ?;
+
+-- Open revocations of one aggregate: they win over a snapshot after the same account logs in again (design/final).
+selectOpenRevocationPayloads:
+SELECT payload FROM outbox WHERE owner_ns = ? AND kind = ? AND aggregate_id = ? AND status = 'PENDING';
 
 countPendingRevocations:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF');

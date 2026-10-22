@@ -34,6 +34,7 @@ import kotlin.test.assertFails
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@OptIn(RevocationOutboxApi::class)
 class LocalLedgerTest {
     private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AlarmDatabase.Schema.create(it) }
     private val ledger = LocalLedger(AlarmDatabase(driver))
@@ -179,7 +180,7 @@ class LocalLedgerTest {
     @Test fun pendingRevokePersistsWithItsUpload() {
         val participation = Participation(alarm, user, true, 4, 3, allowRemoteSnooze = true, snoozeScope = ActionScope.CONSENTED_GROUP, snoozeConsentEpoch = 2)
         ledger.saveConsent(ns, LocalConsent(participation))
-        val revoked = ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.SNOOZE), OutboxItem("rv1", OutboxKind.CONSENT_REVOKE, alarm, "{}"), t("2026-10-13T06:00:00Z"))
+        val revoked = ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.SNOOZE), OutboxItem("rv1", OutboxKind.CONSENT_REVOKE, alarm, """{"type":"SNOOZE"}"""), t("2026-10-13T06:00:00Z"))
         assertEquals(false, revoked.allows(ActionType.SNOOZE))
         assertEquals(revoked, ledger.loadConsent(ns, alarm, user))
         assertEquals(1, ledger.outboxCount(ns, "PENDING"))
@@ -297,7 +298,7 @@ class LocalLedgerTest {
         ledger.enqueue(ns, OutboxItem("c1", OutboxKind.CONSENT_REVOKE, alarm, "{}"), t("2026-10-13T06:00:07Z"))
         ledger.enqueueRevocation(other, RevocationKind.SHARE_OFF, "g1", "{}", "o1", t0)
         val order = ledger.due(ns, t("2026-10-13T06:01:00Z")).map { it.idempotency_key }
-        assertEquals(listOf("r1", "r2", "c1", "a1", "s1"), order, "revocations first, the session revoke last")
+        assertEquals(listOf("r1", "r2", "c1", "a1"), order, "revocations first; the session revoke waits until none is open")
         assertEquals(LogoutWarning(0, 3), ledger.logoutWarning(ns))
         ledger.complete(ledger.due(ns, t("2026-10-13T06:01:00Z")).first { it.idempotency_key == "r1" }.id)
         ledger.purgeNamespace(ns)
@@ -308,7 +309,7 @@ class LocalLedgerTest {
     @Test fun pendingGrantPersistsAndAdoptsTheServerValueOnRejection() {
         val on = Participation(alarm, user, true, 4, 3, allowRemoteDismiss = true, dismissScope = ActionScope.CONSENTED_GROUP, dismissConsentEpoch = 2)
         ledger.saveConsent(ns, LocalConsent(on))
-        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), OutboxItem("rv1", OutboxKind.CONSENT_REVOKE, alarm, "{}"), t("2026-10-13T06:00:00Z"))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), OutboxItem("rv1", OutboxKind.CONSENT_REVOKE, alarm, """{"type":"DISMISS"}"""), t("2026-10-13T06:00:00Z"))
         val granted = ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS))
         assertEquals(granted, ledger.loadConsent(ns, alarm, user))
         assertEquals(4, granted.pendingGrant!!.baseRevision)
@@ -323,6 +324,64 @@ class LocalLedgerTest {
         assertEquals(app.larmu.shared.domain.ConsentSource.SNAPSHOT, stored.source)
         assertNull(stored.pendingGrant)
         assertEquals(server, stored.confirmed)
+    }
+
+    // ---------------- re-review (2026-10-22) ----------------
+
+    @Test fun sessionRevokeWaitsForEveryOpenRevocation() {
+        val t0 = t("2026-10-13T06:00:00Z")
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, "g1", "{}", "r1", t0)
+        ledger.enqueue(ns, OutboxItem("s1", OutboxKind.SESSION_REVOKE, "device", "{}"), t0)
+        ledger.enqueue(ns, upload("a1"), t0)
+        val r1 = ledger.due(ns, t0).first { it.idempotency_key == "r1" }
+        ledger.retry(r1.id, t("2026-10-13T06:05:00Z"), "503")
+        // The revocation waits for its retry: the session revoke must not go first and end the session it still needs.
+        assertEquals(listOf("a1"), ledger.due(ns, t("2026-10-13T06:01:00Z")).map { it.idempotency_key })
+        assertEquals(listOf("r1", "a1"), ledger.due(ns, t("2026-10-13T06:05:00Z")).map { it.idempotency_key })
+        ledger.complete(r1.id)
+        assertEquals(listOf("a1", "s1"), ledger.due(ns, t("2026-10-13T06:05:00Z")).map { it.idempotency_key })
+    }
+
+    @Test fun pendingRevocationsBeatTheSnapshotAfterAPurge() {
+        val t0 = t("2026-10-13T06:00:00Z")
+        val on = Participation(alarm, user, true, 4, 3, allowRemoteDismiss = true, allowRemoteSnooze = true, dismissScope = ActionScope.CONSENTED_GROUP,
+            snoozeScope = ActionScope.CONSENTED_GROUP, dismissConsentEpoch = 2, snoozeConsentEpoch = 2)
+        ledger.saveConsent(ns, LocalConsent(on))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), OutboxItem("rv1", OutboxKind.CONSENT_REVOKE, alarm, """{"type":"DISMISS"}"""), t0)
+        ledger.purgeNamespace(ns)
+        assertNull(ledger.loadConsent(ns, alarm, user))
+        // Same account, next login: the revoke has not reached the server, whose snapshot still says ON. The pending revoke wins.
+        ledger.saveConsent(ns, LocalConsent(on))
+        val loaded = ledger.loadConsent(ns, alarm, user)!!
+        assertEquals(false, loaded.allows(ActionType.DISMISS))
+        assertEquals(true, loaded.allows(ActionType.SNOOZE))
+        assertEquals(false, loaded.receiver(ActionType.DISMISS).allow && !loaded.receiver(ActionType.DISMISS).pendingRevoke)
+        // A payload that cannot be read counts as both types (fail-safe).
+        ledger.enqueue(ns, OutboxItem("rv2", OutboxKind.CONSENT_REVOKE, alarm, "not json"), t0)
+        assertEquals(setOf(ActionType.DISMISS, ActionType.SNOOZE), ledger.loadConsent(ns, alarm, user)!!.pendingRevoke)
+        // Once the server shows them revoked and the rows are done, nothing is held back any more.
+        ledger.due(ns, t0).forEach { ledger.complete(it.id) }
+        val off = on.copy(revision = 6, allowRemoteDismiss = false, allowRemoteSnooze = false, dismissScope = ActionScope.SELF_DEVICES,
+            snoozeScope = ActionScope.SELF_DEVICES, dismissConsentEpoch = 3, snoozeConsentEpoch = 3)
+        ledger.saveConsent(ns, ledger.loadConsent(ns, alarm, user)!!.applyServer(off).first)
+        assertEquals(emptySet(), ledger.loadConsent(ns, alarm, user)!!.pendingRevoke)
+        // Receiving-off and sharing-off follow the same rule against the snapshot's device/group values.
+        val device = "33333333-3333-4333-8333-333333333333"; val group = "99999999-9999-4999-8999-999999999999"
+        ledger.enqueueRevocation(ns, RevocationKind.DEVICE_RECEIVE_OFF, device, """{"alarmEnabled":false}""", "d1", t0)
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, group, """{"shareResponse":false}""", "s1", t0)
+        ledger.purgeNamespace(ns)
+        assertEquals(false, ledger.receiveEnabled(ns, device, serverValue = true))
+        assertEquals(true, ledger.receiveEnabled(ns, "44444444-4444-4444-8444-444444444444", serverValue = true))
+        assertEquals(false, ledger.shareResponse(ns, group, serverValue = true))
+        assertEquals(false, ledger.receiveEnabled(other, device, serverValue = false))
+        ledger.due(ns, t0).forEach { ledger.complete(it.id) }
+        assertEquals(true, ledger.receiveEnabled(ns, device, serverValue = true))
+        assertEquals(true, ledger.shareResponse(ns, group, serverValue = true))
+    }
+
+    @Test fun revocationKindsAreKeptWhenAnUploaderCannotRouteThem() {
+        RevocationKind.entries.forEach { assertTrue(OutboxRouting.keepWhenUnmapped(it.name), it.name) }
+        listOf("ACTION", "IMPORT", "ACK", "SESSION_REVOKE", "ALARM_WRITE", "SOMETHING_NEW").forEach { assertEquals(false, OutboxRouting.keepWhenUnmapped(it), it) }
     }
 
     private fun db() = AlarmDatabase(driver)

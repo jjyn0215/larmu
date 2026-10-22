@@ -37,6 +37,9 @@ import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.SeenEvents
 import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.ConsentRevokeRequest
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.RevokeType
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
@@ -55,6 +58,28 @@ enum class OutboxKind { ACTION, CONSENT_REVOKE, ALARM_WRITE, IMPORT, ACK, SESSIO
  * the stored `kind` strings share the outbox table (CONSENT_REVOKE is the same string in both).
  */
 enum class RevocationKind { CONSENT_REVOKE, DEVICE_RECEIVE_OFF, SHARE_OFF }
+
+/**
+ * Queuing revocation rows needs an uploader that routes every [RevocationKind] (or at least keeps such rows, see
+ * [OutboxRouting.keepWhenUnmapped]); an uploader that ends unknown kinds as terminal would drop the revocation silently.
+ */
+@RequiresOptIn(message = "Uploaders must route RevocationKind rows (or keep them, OutboxRouting.keepWhenUnmapped) before any are queued.")
+@Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION)
+annotation class RevocationOutboxApi
+
+/** Routing rules every outbox uploader shares (design/final 철회 outbox). */
+object OutboxRouting {
+    private val REVOCATIONS = RevocationKind.entries.map { it.name }.toSet()
+
+    fun isRevocation(kind: String): Boolean = kind in REVOCATIONS
+
+    /**
+     * A stored kind the uploader cannot route (yet): a revocation is kept PENDING for a later version — dropping it would leave
+     * the server side ON — while any other unknown kind ends as terminal.
+     */
+    fun keepWhenUnmapped(kind: String): Boolean = isRevocation(kind)
+}
 
 /** What a logout would leave behind (design/final 로그아웃·재로그인): unsent drafts are lost, revocations stay queued. */
 data class LogoutWarning(val drafts: Long, val revocations: Long)
@@ -318,13 +343,18 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     // ---------------- consent ----------------
 
-    fun saveConsent(ns: String, consent: LocalConsent) {
+    /**
+     * Stores the device copy. Consent revokes still queued in this namespace's outbox are kept as pending whatever [consent]
+     * says — after a logout/login the snapshot's ON never beats them (design/final: 스냅숏보다 pending revoke 우선).
+     */
+    fun saveConsent(ns: String, consent: LocalConsent) = db.transaction {
         val p = consent.confirmed
         val g = consent.pendingGrant
+        val pending = consent.pendingRevoke + queuedConsentRevokes(ns, p.alarmId)
         fun flag(types: Set<ActionType>?, t: ActionType): Long = if (types != null && t in types) 1 else 0
         sync.upsertConsent(Consent_state(ns, p.alarmId, p.userId, if (p.optedIn) 1 else 0, p.revision, p.membershipEpoch, p.snoozeMinutes.toLong(),
             p.dismissScope.name, p.snoozeScope.name, if (p.allowRemoteDismiss) 1 else 0, if (p.allowRemoteSnooze) 1 else 0,
-            p.dismissConsentEpoch, p.snoozeConsentEpoch, flag(consent.pendingRevoke, ActionType.DISMISS), flag(consent.pendingRevoke, ActionType.SNOOZE),
+            p.dismissConsentEpoch, p.snoozeConsentEpoch, flag(pending, ActionType.DISMISS), flag(pending, ActionType.SNOOZE),
             flag(g?.types, ActionType.DISMISS), flag(g?.types, ActionType.SNOOZE), g?.baseRevision,
             flag(g?.baseAllowed, ActionType.DISMISS), flag(g?.baseAllowed, ActionType.SNOOZE), flag(g?.revokedSince, ActionType.DISMISS),
             flag(g?.revokedSince, ActionType.SNOOZE), consent.source.name, flag(consent.unmet, ActionType.DISMISS), flag(consent.unmet, ActionType.SNOOZE)))
@@ -335,7 +365,7 @@ class LocalLedger(private val db: AlarmDatabase) {
         LocalConsent(
             Participation(r.alarm_id, r.user_id, r.opted_in == 1L, r.revision, r.membership_epoch, r.snooze_minutes.toInt(), ActionScope.valueOf(r.dismiss_scope),
                 ActionScope.valueOf(r.snooze_scope), r.allow_remote_dismiss == 1L, r.allow_remote_snooze == 1L, r.dismiss_consent_epoch, r.snooze_consent_epoch),
-            types(r.pending_revoke_dismiss, r.pending_revoke_snooze),
+            types(r.pending_revoke_dismiss, r.pending_revoke_snooze) + queuedConsentRevokes(ns, alarmId),
             r.grant_base_revision?.let { base ->
                 PendingGrant(types(r.pending_grant_dismiss, r.pending_grant_snooze), base, types(r.grant_base_allow_dismiss, r.grant_base_allow_snooze),
                     types(r.grant_revoked_dismiss, r.grant_revoked_snooze))
@@ -402,8 +432,33 @@ class LocalLedger(private val db: AlarmDatabase) {
      * Queues a revocation already applied on this device (design/final 철회 outbox): sent before other rows, kept on purge.
      * [aggregateId] is the alarm (consent), the device (receive off) or the group (sharing off).
      */
+    @RevocationOutboxApi
     fun enqueueRevocation(ns: String, kind: RevocationKind, aggregateId: String, payload: String, idempotencyKey: String, now: Instant): Boolean =
         sync.insertOutbox(ns, idempotencyKey, kind.name, aggregateId, payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+
+    /**
+     * "스냅숏보다 pending revoke 우선" (design/final): this account's device receiving as the app must treat it — a queued
+     * receive-off wins over the snapshot's `alarmEnabled` until the server has taken it.
+     */
+    fun receiveEnabled(ns: String, deviceId: String, serverValue: Boolean): Boolean =
+        serverValue && openRevocations(ns, RevocationKind.DEVICE_RECEIVE_OFF, deviceId).isEmpty()
+
+    /** Same rule for response sharing: a queued sharing-off wins over the snapshot's `shareResponse`. */
+    fun shareResponse(ns: String, groupId: String, serverValue: Boolean): Boolean =
+        serverValue && openRevocations(ns, RevocationKind.SHARE_OFF, groupId).isEmpty()
+
+    private fun openRevocations(ns: String, kind: RevocationKind, aggregateId: String): List<String> =
+        sync.selectOpenRevocationPayloads(ns, kind.name, aggregateId).executeAsList()
+
+    /** Types of the consent revokes still queued for [alarmId]; a payload that cannot be read counts as both (fail-safe). */
+    private fun queuedConsentRevokes(ns: String, alarmId: String): Set<ActionType> =
+        openRevocations(ns, RevocationKind.CONSENT_REVOKE, alarmId).flatMap { payload ->
+            when (runCatching { ProtocolJson.tolerant.decodeFromString(ConsentRevokeRequest.serializer(), payload).type }.getOrNull()) {
+                RevokeType.DISMISS -> listOf(ActionType.DISMISS)
+                RevokeType.SNOOZE -> listOf(ActionType.SNOOZE)
+                else -> ActionType.entries
+            }
+        }.toSet()
 
     /** Counts for the logout warning: only what actually exists is mentioned (design/final 로그아웃). */
     fun logoutWarning(ns: String) = LogoutWarning(defs.countDrafts(ns).executeAsOne(), sync.countPendingRevocations(ns).executeAsOne())
