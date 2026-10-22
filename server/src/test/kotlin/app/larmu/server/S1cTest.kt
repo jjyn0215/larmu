@@ -206,6 +206,60 @@ class S1cTest {
         }
     }
 
+    /**
+     * Review M1: past occurrences fill the default window first. With 150 alarms at 06:00 and 100 at 07:00, the 06:50 plan is
+     * the 06:00 page only — asking again before `to` returns the same page, paging at once with `from = to` shows 07:00.
+     */
+    @Test fun ringPlanPagesOnAtOnceWhenPastOccurrencesFillTheCap() = TestEnv().use { env ->
+        env.http {
+            val ann = user("ann"); val web = web("ann")
+            val owner = UUID.fromString(ann.userId); val now = env.clock.now() // 06:50 Asia/Seoul
+            env.db.blockingTx {
+                sqlUpdate("""INSERT INTO alarms(id, scope, owner_user_id, title, revision, schedule_version, effective_at, created_by, updated_by, created_at, updated_at)
+                    SELECT gen_random_uuid(), 'PERSONAL', ?, CASE WHEN i <= 150 THEN 'Six ' ELSE 'Seven ' END || i, 1, 1, ?, ?, ?, ?, ?
+                    FROM generate_series(1, 250) i""", owner, now - 1.hours, owner, owner, now, now)
+                sqlUpdate("""INSERT INTO alarm_versions(alarm_id, version, effective_at, local_time, weekdays, zone_id, start_date, enabled)
+                    SELECT id, 1, effective_at, CASE WHEN title LIKE 'Six %' THEN '06:00' ELSE '07:00' END, 127, 'Asia/Seoul', DATE '2026-10-20', true
+                    FROM alarms""")
+            }
+            val six = FIRST_PLANNED - 1.hours
+            val first = web.ringPlan()
+            assertEquals(true, first.truncated); assertEquals(FIRST_PLANNED, first.to)
+            assertEquals(List(150) { six }, first.items.map { it.plannedAt })
+            env.clock.advance(9.minutes)
+            val again = web.ringPlan()
+            assertEquals(first.items.map { it.occurrenceId }, again.items.map { it.occurrenceId }, "06:59: still the 06:00 page")
+            assertEquals(FIRST_PLANNED, again.to)
+            val windowEnd = env.clock.now() + 48.hours
+            val pages = mutableListOf(again)
+            while (pages.last().truncated) pages += web.ringPlan("?from=${pages.last().to}&to=$windowEnd")
+            val merged = pages.flatMap { it.items }
+            assertEquals(100, pages[1].items.size); assertTrue(pages[1].items.all { it.plannedAt == FIRST_PLANNED })
+            assertEquals(650, merged.size); assertEquals(650, merged.map { it.occurrenceId }.toSet().size)
+            assertEquals(5, pages.size); assertEquals(windowEnd, pages.last().to)
+            assertTrue(pages.all { it.cursor >= again.cursor }, "SSE resumes after the first page's cursor")
+        }
+    }
+
+    /** Documented limit (W-D1, 12.2): a group snooze is shown only inside its TTL, even though its `until` is still ahead. */
+    @Test fun groupSnoozePastItsTtlIsNotShownToTheWeb() = TestEnv().use { env ->
+        env.http {
+            val owner = user("own"); val bob = user("bob")
+            val g = owner.createGroup(); bob.join(owner.invite(g)).expect(OK)
+            val a = owner.groupAlarm(g)
+            owner.participate(a).expect(OK); bob.participate(a).expect(OK)
+            val bobWeb = web("bob")
+            env.clock.current = FIRST_PLANNED + 30.seconds
+            bob.ringing(a, seq = 1).expect(OK)
+            val at = env.clock.now()
+            assertEquals(1, owner.act(a, "SNOOZE", "CONSENTED_GROUP", at = at).expect(OK).decode<ActionResponse>().fanOut.targeted)
+            suspend fun stop() = bobWeb.ringPlan().items.first { it.occurrenceId == occurrenceId(a) }.remoteStopped
+            assertEquals(RingPlanRemoteStop(ActionType.SNOOZE, at + 5.minutes), stop())
+            env.clock.advance(120.seconds)
+            assertNull(stop(), "TTL over at ${env.clock.now()} although until ${at + 5.minutes} is ahead")
+        }
+    }
+
     // ------------------------------------------------------------------ C2
 
     @Test fun webSelfActionAllowedGroupForbidden() = TestEnv().use { env ->
@@ -285,6 +339,43 @@ class S1cTest {
             assertEquals(0L, env.db.blockingTx { sqlQuery("SELECT count(*) FROM remote_effects") { it.getLong(1) }.single() })
             // A group alarm Bob does not take part in stays closed to him.
             bobWeb.act(other, "DISMISS", at = env.clock.now()).expect(Forbidden, "NOT_PARTICIPATING")
+        }
+    }
+
+    @Test fun webActionNeedsOriginAndNeverLeaksAcrossUsers() = TestEnv().use { env ->
+        env.http {
+            val owner = user("own"); val bob = user("bob")
+            val g = owner.createGroup(); bob.join(owner.invite(g)).expect(OK)
+            val a = owner.groupAlarm(g)
+            owner.participate(a).expect(OK); bob.participate(a).expect(OK)
+            val ownerWeb = web("own"); val bobWeb = web("bob")
+            env.clock.current = FIRST_PLANNED + 30.seconds
+            val now = env.clock.now(); val occ = occurrenceId(a); val path = "/occurrences/$occ/actions"
+            val x = UUID.randomUUID().toString()
+            val snooze = """{"actionId":"$x","type":"SNOOZE","requestedScope":"SELF_DEVICES","baseMemberRevision":"0","clientActionAt":"$now","snoozeUntil":"${now + 5.minutes}"}"""
+            ownerWeb.call(HttpMethod.Post, path, snooze, origin = null).expect(Forbidden, "ORIGIN_REQUIRED")
+            val key = newKey()
+            ownerWeb.post(path, snooze, idem = key).expect(OK)
+            // Another user with the very same actionId, body and Idempotency-Key: his own fresh action, never the owner's receipt.
+            val bobRes = bobWeb.post(path, snooze, idem = key).expect(OK)
+            assertNull(bobRes.headers["Idempotency-Replayed"])
+            assertEquals(1 to 0, env.gate(owner.userId, occ)); assertEquals(1 to 0, env.gate(bob.userId, occ))
+            val lastIds = env.db.blockingTx {
+                sqlQuery("SELECT user_id, last_action_id, own_kind FROM member_states WHERE occurrence_id = ?", UUID.fromString(occ)) {
+                    it.getString(1) to (it.getString(2) to it.getString(3))
+                }.toMap()
+            }
+            assertEquals(mapOf(owner.userId to (x to "SNOOZED"), bob.userId to (x to "SNOOZED")), lastIds)
+            // The repeat shortcut reads only the caller's own row: Bob dismissing under the same ID changes Bob alone.
+            assertEquals(OwnKind.DISMISSED, bobWeb.post(path, actionBody("DISMISS", now, x, base = "1")).expect(OK).decode<ActionResponse>().state.kind)
+            assertEquals("SNOOZED", env.db.blockingTx {
+                sqlQuery("SELECT own_kind FROM member_states WHERE occurrence_id = ? AND user_id = ?", UUID.fromString(occ), UUID.fromString(owner.userId)) { it.getString(1) }.single()
+            })
+            // After leaving the group its occurrences are not found, materialized or not.
+            val later = owner.groupAlarm(g, "Later")
+            bob.delete("/groups/$g/members/me").expect(io.ktor.http.HttpStatusCode.NoContent)
+            bobWeb.act(a, "DISMISS", at = env.clock.now()).expect(NotFound)
+            bobWeb.act(later, "DISMISS", at = env.clock.now()).expect(NotFound)
         }
     }
 
@@ -406,8 +497,8 @@ class S1cTest {
                 assertTrue(page.items.size <= Limits.PLAN_MAX_ITEMS && page.items.all { it.plannedAt >= from && it.plannedAt < page.to })
                 sizes += res.body.encodeToByteArray().size
                 all += page.items.map { it.occurrenceId }
-                if (page.to == end) break
-                assertEquals(1_800, page.items.size)
+                if (page.to == end) { assertEquals(false, page.truncated); break }
+                assertEquals(1_800, page.items.size); assertEquals(true, page.truncated)
                 from = page.to
             }
             assertEquals(18_600, all.size); assertEquals(18_600, all.toSet().size)

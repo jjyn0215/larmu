@@ -449,7 +449,8 @@ class Alarms(private val app: App) {
      * G11 GET /plan: every occurrence of the alarms the caller can read (own personal + current groups, opted in or not) in
      * [from, until) (default now → 7 days, at most [Limits.PLAN_MAX_DAYS]), each with the caller's own [PlanOccurrenceDto.optedIn].
      * Computed by the shared planner through [viewerOccurrences], the same function S1-c's ring-plan uses. At most
-     * [Limits.PLAN_MAX_ITEMS] items: past the cap `to` is moved back to where the list is complete ([capOccurrences]).
+     * [Limits.PLAN_MAX_ITEMS] items: past the cap `to` is moved back to where the list is complete and `truncated` is set
+     * ([capOccurrences]).
      */
     fun Transaction.schedulePlan(p: Principal, from: Instant?, until: Instant?, prefs: ViewPrefs): SchedulePlanResponse {
         val now = clock.now()
@@ -460,7 +461,7 @@ class Alarms(private val app: App) {
         val items = capped.items.map { v ->
             occurrenceDto(v.occurrence, prefs, v.source.alarm.definition.title, v.source.alarm.scope).copy(optedIn = v.source.optedIn)
         }
-        return SchedulePlanResponse(prefs.zoneId, prefs.formatLocale, prefs.hourCycle, start, capped.until, items, now)
+        return SchedulePlanResponse(prefs.zoneId, prefs.formatLocale, prefs.hourCycle, start, capped.until, items, now, capped.truncated)
     }
 
     /**

@@ -460,7 +460,7 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 |---|---|---|
 | C1 | `GET /api/v1/ring-plan?from&to&displayZoneId&formatLocale&hourCycle`: 기본 `now-60분`~`now+48시간`, 최대 7일(초과·역순 400 `PLAN_WINDOW_TOO_LARGE`). G11과 같은 `viewerAlarms(userId, deletedAfter = from)` + `viewerOccurrences`에서 **참여 중인 것만**(개인 + 현재 멤버십 기간의 opt-in 그룹 알람, 비활성 규칙·비참여·나간 그룹 제외, 시작 뒤 삭제된 알람은 그 회차만). 응답 `RingPlanResponse{userId, serverNow, generatedAt, cursor, from, to, truncated, items}` — `cursor`는 같은 REPEATABLE READ 트랜잭션에서 읽은 사용자 eventSeq라 그 뒤 SSE `Last-Event-ID`로 빠짐없이 이어진다. 항목 `RingPlanItem`은 문서 필드 그대로(`ownState`=`OwnKind`, `snoozeCount`/`remoteSnoozeCount`=서버 gate 횟수, `memberRevision`, `snoozeMinutes`·범위는 내 참여, `lateRingUntil`=+10분, `expiresAt`=+60분). 다른 멤버 ID·이름·actor 없음 | `ringPlanOnlyOptedInWithOwnState`, `ringPlanWindowFollowsDstAndBounds`(New York DST 손계산), `ringPlanUserIdAndRemoteStopped` |
 | C1 `remoteStopped` | `RingPlanRemoteStop{type, until?}`: 나를 대상으로 한 effect 중 **PENDING/APPLIED**(철회 아님) · **TTL 안**(`expires_at > now`, 스냅숏 `validEffects`와 같은 규칙) · 그 행동의 **현재 동의 epoch**와 같고 현재 멤버십 기간·참여 중인 것. 해제가 있으면 DISMISS, 아니면 스누즈 중 가장 늦은 `until` | 같은 테스트: 그룹 스누즈 → SNOOZE(until), 그룹 해제가 우선, 휴대폰이 적용(APPLIED)한 해제도 동의 철회 뒤에는 epoch가 달라 빠짐, 대기 스누즈는 철회로 REVOKED → 사라짐, 재동의 뒤 새 해제는 다시 보이고 TTL(120초) 지나면 사라짐 |
-| G11 상한 | `/plan` 최대 **2,000항목**. 넘으면 한 시각(plannedAt)을 쪼개지 않는 위치에서 자르고 응답 `to`를 그 시각으로 당긴다(`[from, to)`는 빠짐없음, 다음 요청 `from = to`). 한 시각만으로 상한을 넘으면 그 시각 전체를 준다(항상 앞으로 진행) | `capKeepsWholeInstantsAndMovesTheEndBack`, `planAndRingPlanWorstCaseAreCappedAndMeasured`, `S1bTest.g11WorstCasePlanIsCompleteAndMeasured`(1쪽 1,800 + 이어 받기 = 18,600) |
+| G11 상한 | `/plan` 최대 **2,000항목**. 넘으면 한 시각(plannedAt)을 쪼개지 않는 위치에서 자르고 응답 `to`를 그 시각으로 당긴다(`[from, to)`는 빠짐없음, 다음 요청 `from = to`), `truncated=true`(12.6 L1). 한 시각만으로 상한을 넘으면 그 시각 전체를 준다(항상 앞으로 진행) | `capKeepsWholeInstantsAndMovesTheEndBack`, `planAndRingPlanWorstCaseAreCappedAndMeasured`, `S1bTest.g11WorstCasePlanIsCompleteAndMeasured`(1쪽 1,800 + 이어 받기 = 18,600) |
 | C1 상한 | `/ring-plan` 최대 **200항목**(문서값), 같은 자르기 규칙 + `truncated=true` | 최악 측정(12.3) |
 | C2 | `POST /occurrences/{id}/actions`: Web 세션은 **CSRF·Origin 검사**(`principal(csrf = true)`), 본문을 읽은 뒤 `requestedScope != SELF_DEVICES`면 403 `WEB_ACTION_NOT_SUPPORTED`(receipt·상태 변경 전). `DEVICE_NOT_ALARM_ENABLED`은 웹에 적용하지 않음. 웹 SELF 규칙: `clientActionAt`이 서버 시각 ±5분 밖이면 422 `CLIENT_TIME_RANGE`, **서버 시각으로** 시작 전이면 422 `NOT_STARTED`, 만료(`expiresAt`) 뒤면 422 `OCCURRENCE_CLOSED`(기존 코드 재사용). 같은 `actionId`: 그 회차의 마지막 접수 행동이 같은 ID이고 상태가 그 행동 결과(해제/스누즈)면 다시 적용하지 않고 지금 상태를 200으로 돌려준다(다른 Idempotency-Key로 와도). 그 밖은 기존 reducer·gate 그대로(Android STOP/SNOOZE HIGH는 RINGING 기기에만) | `webSelfActionAllowedGroupForbidden`, `webSelfActionOnGroupAlarmStaysSelf`, `ActionFanOutTest.webGroupAndNonAndroidSessionsCannotAct`(수정), 매트릭스 |
 | C3·D9 | `/sync/acks`는 웹이면 CSRF와 무관하게 403 `WEB_ACTION_NOT_SUPPORTED`(`device_executions` 0행). 웹 동의 켜기 403 `WEB_GRANT_NOT_SUPPORTED` 그대로 | `webAcksStillForbidden` |
@@ -472,12 +472,12 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 
 | 항목 | 결정 | 근거·영향 |
 |---|---|---|
-| **G11 `truncated` 필드 대신 `to` 당기기** | `SchedulePlanResponse`에 `truncated`를 넣지 않고, 잘렸으면 응답 `to`가 요청보다 앞선다(“`from = to`로 이어 받기”, KDoc에 명시) | 지시 “기존 DTO는 바꾸지 않는다”. 모양이 그대로라 호환 문제 없고 `/plan` 사용처는 아직 없다(web·app 모두). 명시 필드가 필요하면 `truncated: Boolean = false` 선택 필드 1줄 추가(오케스트레이터 직렬 작업) |
+| G11 잘림 표시 | 잘렸으면 응답 `to`가 요청보다 앞선다(“`from = to`로 이어 받기”) + **선택 필드 `truncated: Boolean = false`**(리뷰 L1로 추가, 12.6). 기존 필드는 그대로 | 처음엔 지시 “기존 DTO는 바꾸지 않는다”에 따라 `to` 당기기만 했다. `to`를 생략한 요청은 잘린 값과 기본값을 구분하기 어려워 오케스트레이터가 추가만 하는 변경으로 허용. `/plan` 사용처는 아직 없다(web·app 모두) |
 | `/plan` 상한값 2,000 | 측정 근거(12.3): 최악 페이지(80자 한글 제목) 974,876 B로 1 MiB 미만. 31일 전체를 한 번에 받는 범위 = 매일 알람 64개까지, 최악 밀도(600개)에서는 3일씩 11쪽 | S1-b 측정 18,600항목·5.6 MiB는 짧은 제목 기준이라 실제 최악은 더 크다(80자 제목 31일 한 번이면 약 9.6 MiB, 쪽 크기로 계산) |
-| ring-plan 200은 “시각 단위” | 한 시각에 200개를 넘으면 그 시각 전체를 준다(최악 600항목, 440,219 B). 시각 중간에서 자르면 같은 시각의 나머지를 다음 요청으로 이어 받을 방법이 없다(`from`이 그 시각을 다시 포함) | 웹 스케줄러는 `truncated`면 `to` 전에 다시 받는다 |
-| `remoteStopped`의 “만료” = effect TTL | 제어 TTL(≤120초, `min(수락+120초, 회차 만료)`)이 지난 effect는 내리지 않는다(스냅숏·로그 재생과 같은 기준) | 웹을 “적용 ACK 없는 또 하나의 기기”로 본 해석: 오프라인이던 Android도 TTL 뒤에 받은 명령은 적용하지 않는다. **영향**: 얼린 탭·절전 PC가 그룹 해제 뒤 2분을 넘겨 돌아오면 `lateRingUntil`(10분) 안에서 늦게 울릴 수 있다 → 남은 이슈 1 |
+| **상한 200은 시각 단위(같은 시각은 쪼개지 않음)** | 한 시각에 200개를 넘으면 그 시각 전체를 준다(최악 600항목, 440,219 B). 시각 중간에서 자르면 같은 시각의 나머지를 다음 요청으로 이어 받을 방법이 없다(`from`이 그 시각을 다시 포함) | **웹 지침(리뷰 M1로 수정)**: `truncated`면 **즉시** `from = to`(끝은 원래 `to`)로 잘리지 않을 때까지 이어 받아 병합하고, SSE는 **첫 페이지 `cursor`**부터 이어 받는다. `to`까지 기다렸다 같은 기본 창으로 다시 받으면 안 된다 — 기본 창은 `now-60분`부터라 지난 회차가 상한을 먼저 채우고, 그 시각이 지나기 전에는 같은 페이지만 온다(06:00 회차 150개 + 07:00 회차 100개면 06:59에도 06:00 페이지뿐) |
+| `remoteStopped`의 “만료” = effect TTL(**유지, 오케스트레이터 결정 2026-10-23**) | 제어 TTL(≤120초, `min(수락+120초, 회차 만료)`)이 지난 effect는 내리지 않는다(스냅숏·로그 재생과 같은 기준) | 웹을 “적용 ACK 없는 또 하나의 기기”로 본 해석: 오프라인이던 Android도 TTL 뒤에 받은 명령은 적용하지 않는다(PRD 6.4 “수신자가 offline이면 TTL 내 전달만”, shared `EffectGuard` `TTL_EXPIRED`). **한계**: TTL이 지난 그룹 해제·스누즈는 웹에 보이지 않는다 → ① 얼었다(절전·탭 잠재우기) 2분 넘게 지나 돌아온 탭은 그룹 해제를 모른 채 `lateRingUntil`(10분) 안에서 **늦게 울릴 수 있고** ② 그 사이 그룹 스누즈를 놓친 탭은 그 `until`에 **울리지 않을 수 있다**(휴대폰은 울림, web-ringing-plan 재확인 2 ⑤ “놓친 뒤 받은 서버 스누즈”는 웹이 TTL 안에 본 스누즈에만 해당). 늦게 울리는 쪽은 알람에서 안전한 방향이다 |
 | `baseMemberRevision` 필수의 뜻 | 요청에 없으면 400(strict 디코딩, 원래 필수 필드). 값 검사는 reducer 그대로: 해제는 base가 낡아도 접수(종료 상태·동시 스누즈와 교환 가능), 스누즈는 다르면 409 `MEMBER_REVISION_CONFLICT`+`memberState` | shared reducer·fixture를 바꾸지 않음 |
-| 같은 `actionId` 멱등 범위 | **웹만**, 그 회차의 **마지막** 접수 행동만 기억(`member_states.last_action_id`). 그 뒤 다른 행동이 있었으면 일반 규칙(해제 → 200 `AlreadyDismissed`, 스누즈 → 낡은 base로 409)이라 횟수가 두 번 줄지 않는다. Android는 기존 Idempotency-Key receipt만(동작 변경 없음) | 웹은 리더가 (회차, 차수, 행동)마다 actionId를 하나 만들어 탭이 공유한다(2.4). 같은 키·같은 본문 재전송은 receipt 재생(`Idempotency-Replayed`) |
+| 같은 `actionId` 멱등 범위 | **웹만**, 그 회차의 **마지막** 접수 행동만 기억(`member_states.last_action_id`, 호출자 본인 행만 봄 — 다른 사용자와 ID가 겹쳐도 새지 않음). 그 뒤 다른 행동이 있었으면 일반 규칙(해제 → 200 `AlreadyDismissed`, 스누즈 → 낡은 base로 409). Android는 기존 Idempotency-Key receipt만(동작 변경 없음). **웹 계약: `actionId`는 차수 사이에 재사용 금지**(리뷰 L2, `RingPlanItem`·`OccurrenceActionRequest` KDoc) — 휴대폰이 그 사이 새 행동을 했는데 탭이 최신 base로 옛 ID를 보내면 스누즈가 한 번 더 소모될 수 있다 | 웹은 리더가 (회차, 차수, 행동)마다 actionId를 하나 만들어 탭이 공유한다(2.4). 같은 키·같은 본문 재전송은 receipt 재생(`Idempotency-Replayed`, receipt는 (사용자, 키) 단위) |
 | 웹 시작 판정은 서버 시각 | 시작 전(`now < plannedAt`)은 422 `NOT_STARTED`, 5분 넘게 앞선 회차는 해석 창 밖이라 404(위조 ID와 같음). 허용 오차 없음 | 웹은 `serverNow`로 시계를 맞추고 정시 뒤에 울리므로 실제로 걸릴 일이 거의 없다. 미래 회차를 미리 끄면 휴대폰이 그 시각에 울리지 않게 되므로 엄격하게 둔다 |
 | CSRF가 플랫폼 거부보다 먼저 | CSRF 없는 웹 action은 403 `CSRF_REQUIRED`(이전 `WEB_ACTION_NOT_SUPPORTED`). `/sync/acks`는 그대로 CSRF와 무관하게 `WEB_ACTION_NOT_SUPPORTED` | 웹이 이제 쓰기를 할 수 있는 경로라 다른 쓰기와 같은 순서 |
 | `RingPlanResponse` 필드 | 문서 목록 그대로(표시 시간대·로케일 echo 없음), `generatedAt == serverNow`(한 번 읽은 서버 시각) | — |
@@ -504,8 +504,21 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 
 ### 12.5 남은 이슈
 
-1. **TTL 뒤에 돌아온 탭의 그룹 해제**(12.2): 2분 넘게 얼었던 탭은 그룹 해제를 모른 채 지연 울림할 수 있다. 바꾸려면 서버가 DISMISS effect를 회차 만료까지(또는 APPLIED면 TTL과 무관하게) `remoteStopped`로 내리면 된다(코드 몇 줄, 계약 변경 없음). Android 오프라인 기기 규칙과 달라지므로 **사용자/오케스트레이터 결정** 필요.
-2. G11 `truncated` 명시 필드가 필요하면 shared 직렬 작업(12.2 첫 행).
-3. 웹 쪽 계약 반영(W 작업): zod 스키마·골든, 스누즈 요청의 `snoozeUntil = clientActionAt + snoozeMinutes`(항목의 `snoozeMinutes`), `truncated`면 `to` 전에 다시 받기, 응답 `userId`가 로그인 계정과 다르면 버리기.
+1. ~~TTL 뒤에 돌아온 탭의 그룹 해제~~ → **현행 TTL 규칙 유지**(오케스트레이터 결정 2026-10-23), 한계는 12.2에 기록, README W-D1 문구는 오케스트레이터가 넣는다.
+2. ~~G11 `truncated` 명시 필드~~ → 12.6 L1로 추가.
+3. 웹 쪽 계약 반영(W 작업): zod 스키마·골든, 스누즈 요청의 `snoozeUntil = clientActionAt + snoozeMinutes`(항목의 `snoozeMinutes`), **`truncated`면 즉시 `from = to`로 이어 받아 병합하고 SSE는 첫 페이지 `cursor`부터**, `actionId`는 차수마다 새로(재사용 금지), 응답 `userId`가 로그인 계정과 다르면 버리기.
 4. README 결정 기록 반영(오케스트레이터): 12.2 표, ring-plan·`/plan` 상한값, 웹 action 오류 코드(`CSRF_REQUIRED`·`NOT_STARTED`·`OCCURRENCE_CLOSED`·`CLIENT_TIME_RANGE`).
 5. 운영 검증 없음: 실제 브라우저 울림은 I4(https), 이 서버 변경은 Flyway가 없어 V3·V4 승인과 독립으로 배포할 수 있지만 s1c 브랜치는 V3·V4가 든 master 기준이다.
+
+### 12.6 리뷰 alt2 조건부 승인 반영 (2026-10-23)
+
+| # | 지적 | 반영 |
+|---|---|---|
+| M1 | `truncated` 때 “`to` 전에 다시 받기” 지침은 지난 회차가 상한을 채우면 다음 시각을 그 시각이 지날 때까지 숨긴다 | 지침을 “즉시 `from = to`로 이어 받아 병합, SSE는 첫 페이지 `cursor`”로 고침(12.2, 12.5-3, `RingPlanResponse`·`SchedulePlanResponse` KDoc). 회귀 `ringPlanPagesOnAtOnceWhenPastOccurrencesFillTheCap`: 06:50에 06:00 회차 150개 + 07:00 회차 100개 → 첫 쪽은 06:00 150개·`to=07:00`, 06:59에 같은 요청도 같은 쪽, `from = to` 이어 받기 5쪽으로 650개 모두(07:00 100개는 둘째 쪽) |
+| L1 | `/plan`에 `truncated` 없음 | `SchedulePlanResponse.truncated: Boolean = false` 선택 필드를 마지막에 추가(기존 필드 그대로, `encodeDefaults`라 이제 `"truncated":false`가 실린다 — tolerant 클라이언트는 영향 없음). `ApiContractTest.planTruncatedIsAnOptionalAddition`, 최악 테스트에서 쪽마다 확인 |
+| L2 | 웹 `actionId` 멱등은 마지막 행동만 기억 | 웹 계약에 “차수 사이 재사용 금지” 명시(12.2, KDoc) |
+| L3 | 상한 200을 넘겨 줄 수 있음 | 12.2에 “상한 200은 시각 단위(같은 시각은 쪼개지 않음)” |
+| TTL | 회차 만료까지 해제로 유지할지 | **현행 유지**(오케스트레이터 결정). 한계(늦은 울림, 놓친 그룹 스누즈 `until`) 12.2 기록, 테스트 `groupSnoozePastItsTtlIsNotShownToTheWeb`(`until`이 남아도 TTL 120초 뒤 사라짐) |
+| 테스트 누락 | Origin 없음, 다른 사용자 같은 `actionId`, 나간 그룹 | `webActionNeedsOriginAndNeverLeaksAcrossUsers`: Origin 없으면 403 `ORIGIN_REQUIRED`; 다른 사용자가 같은 `actionId`·본문·Idempotency-Key를 보내도 재생 없이 그 사람의 새 행동(각자 gate 1, `last_action_id`는 각자 행), 같은 ID로 해제해도 그 사람만 바뀜; 나간 그룹 회차는 이미 만들어진 회차·아직 없는 회차 모두 404 |
+
+S1cTest 9 → **12**, shared JVM 27 → **28**(병합 전 확인: `:shared:jvmTest`, S1bTest·S1cTest 통과).

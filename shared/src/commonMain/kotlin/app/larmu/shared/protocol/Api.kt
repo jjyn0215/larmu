@@ -390,8 +390,8 @@ data class PlanOccurrenceDto(
 
 /**
  * G11 (S1-b): GET /plan?from&to&displayZoneId&formatLocale&hourCycle (≤31 days, own personal + joined group alarms).
- * S1-c: the items are capped; when the cap is reached [to] is moved back to where the list is still complete, so a shorter
- * [to] than requested means "continue with from = [to]".
+ * S1-c: the items are capped without splitting one instant. [truncated] (S1-c, optional): the cap was reached and [to] was
+ * moved back to where the list is still complete — request again at once with `from = [to]` (and the original `to`).
  */
 @Serializable
 data class SchedulePlanResponse(
@@ -402,6 +402,7 @@ data class SchedulePlanResponse(
     @Serializable(UtcInstantSerializer::class) val to: Instant,
     val items: List<PlanOccurrenceDto>,
     @Serializable(UtcInstantSerializer::class) val generatedAt: Instant,
+    val truncated: Boolean = false,
 )
 
 /** PRD 7.1 AlarmPlanProjection. */
@@ -430,8 +431,11 @@ data class TodayResponse(
  * S1-c (PRD 개정 7 FR-030): GET /ring-plan?from&to&displayZoneId&formatLocale&hourCycle — what a web tab may ring as a
  * secondary alarm. Only alarms the caller takes part in (own personal + opted-in group alarms), plannedAt in [from, to)
  * nearest first. The web drops the plan unless [userId] is the signed-in account, corrects its clock with [serverNow] and
- * resumes the SSE stream after [cursor] (the caller's eventSeq at [generatedAt]). [truncated]: the item cap was reached and
- * [to] was moved back to where the list is still complete, so the web refetches before [to].
+ * resumes the SSE stream after [cursor] (the caller's eventSeq at [generatedAt]). [truncated]: the item cap (200, counted
+ * in whole instants — one instant is never split) was reached and [to] was moved back to where the list is still complete.
+ * The web then requests again at once with `from = [to]` (and the original `to`) until not truncated, merges the pages and
+ * resumes SSE after the FIRST page's [cursor]. Waiting until [to] is wrong: past occurrences fill the default window first,
+ * so the same request returns the same page until those instants are over.
  */
 @Serializable
 data class RingPlanResponse(
@@ -450,6 +454,8 @@ data class RingPlanResponse(
  * plannedAt+60분) so the web holds no constants. [ownState]/[snoozeUntil]/[memberRevision] are the caller's own (SELF)
  * state from any device; [snoozeCount]/[remoteSnoozeCount] are the server counts (총 3/원격 2). [remoteStopped] is a group
  * command the server holds valid for the caller right now. Never another member's data or an actor.
+ * A web SELF action (`POST /occurrences/{id}/actions`) uses [memberRevision] as `baseMemberRevision` and one `actionId` per
+ * (occurrence, cycle, action), shared by the browser's tabs; an `actionId` is never reused for another cycle.
  */
 @Serializable
 data class RingPlanItem(

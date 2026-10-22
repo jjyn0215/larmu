@@ -265,7 +265,11 @@ object SyncFetchReason {
     const val RESYNC = "RESYNC"
 }
 
-/** POST /occurrences/{id}/actions body. There is no target list: targets are server-decided (FR-010). */
+/**
+ * POST /occurrences/{id}/actions body. There is no target list: targets are server-decided (FR-010).
+ * Web sessions (S1-c): SELF_DEVICES only, one [actionId] per (occurrence, cycle, action) shared by the browser's tabs and never
+ * reused for another cycle (the server answers a repeat of the last accepted [actionId] without applying it again).
+ */
 @Serializable
 data class OccurrenceActionRequest(
     val actionId: String,

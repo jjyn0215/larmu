@@ -20,6 +20,7 @@ import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.RingPlanItem
 import app.larmu.shared.protocol.RingPlanRemoteStop
 import app.larmu.shared.protocol.RingPlanResponse
+import app.larmu.shared.protocol.SchedulePlanResponse
 import app.larmu.shared.protocol.SyncPage
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
@@ -117,5 +118,15 @@ class ApiContractTest {
         assertTrue("\"remoteStopped\":{\"type\":\"SNOOZE\",\"until\":\"2026-10-19T22:06:00Z\"}" in json, json)
         assertEquals(stopped, ProtocolJson.strict.decodeFromString(RingPlanItem.serializer(), json))
         assertEquals(RingPlanRemoteStop(ActionType.DISMISS), ProtocolJson.tolerant.decodeFromString(RingPlanRemoteStop.serializer(), """{"type":"DISMISS"}"""))
+    }
+
+    /** S1-c L1: `/plan` gained only an optional `truncated` (default false); an S1-b body still decodes. */
+    @Test fun planTruncatedIsAnOptionalAddition() {
+        val s1b = """{"displayZoneId":"Asia/Seoul","formatLocale":"ko-KR","hourCycle":"H23","from":"2026-10-19T21:50:00Z","to":"2026-10-22T22:00:00Z","items":[],"generatedAt":"2026-10-19T21:50:00Z"}"""
+        val old = ProtocolJson.tolerant.decodeFromString(SchedulePlanResponse.serializer(), s1b)
+        assertEquals(false, old.truncated)
+        val text = ProtocolJson.strict.encodeToString(SchedulePlanResponse.serializer(), old.copy(truncated = true))
+        assertTrue(text.endsWith(",\"truncated\":true}"), text)
+        assertEquals(true, ProtocolJson.tolerant.decodeFromString(SchedulePlanResponse.serializer(), text).truncated)
     }
 }
