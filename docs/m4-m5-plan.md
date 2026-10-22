@@ -1,10 +1,10 @@
 # M4 Android UI · M5 웹 관리 — 구현 계획
 
-작성 2026-10-22 · 상태: 계획 — P1·P3·P7 완료, M4 API 결정 D1~D9 확정(2026-10-22, [m4-api-gap 2.2](m4-api-gap.md)·PRD 개정 6), 나머지 구현 전 · 기준: [PRD-SRS 개정5→6](PRD-SRS.md) 3.2·4·5.2·6.4·6.5·9·10절, [design/final](../design/final/README.md)(상태 모델·토큰·모션·구현 단계 검증 항목),
+작성 2026-10-22 · 상태: 계획 — P1·P3·P7 완료, M4 API 결정 D1~D9 확정(2026-10-22, [m4-api-gap 2.2](m4-api-gap.md)·PRD 개정 6), 웹 보조 울림 W-D1~W-D10 확정(2026-10-22, [web-ringing-plan](web-ringing-plan.md)·PRD 개정 7), 나머지 구현 전 · 기준: [PRD-SRS 개정 7](PRD-SRS.md) 3.2·4·5.2·6.4·6.5·9·10절, [design/final](../design/final/README.md)(상태 모델·토큰·모션·구현 단계 검증 항목),
 [ANDROID-CONVENTIONS](../design/final/ANDROID-CONVENTIONS.md), [m2-verification](m2-verification.md) 6절(실기기 미검증), [m3-plan](m3-plan.md)·[m3-verification](m3-verification.md)(API·Firebase 모드).
 
 M4 완료 조건(PRD 10): 온보딩/연령·알람/그룹/현황·행동별 동의/범위·기록/권리·ko/en/로캘/RTL 대비·접근성, 개인정보/약관 원고.
-M5 완료 조건: React 일정/참여/그룹/계정·데이터 관리/현황·Google 16+·서버 projection·CSRF·권리/문의, 울림/해제/스누즈 요청 없음·서버 Web 403.
+M5 완료 조건(PRD 개정 7, 4~5주): React 일정/참여/그룹/계정·데이터 관리/현황·Google 16+·서버 projection·CSRF·권리/문의 + **탭이 열려 있을 때만 울리는 보조 알람**(FR-030: 알림·소리·울림 화면·다중 탭·놓친 알람·모바일 브라우저 숨김), 웹 SELF 해제·스누즈, 서버 Web GROUP·ACK 403.
 여기에 M4로 넘어온 것을 더한다: Android HTTP 전송·FCM 수신·Credential Manager 로그인·snapshot 대사(m3-plan 144), 볼륨 키 스누즈/해제(m2 리뷰 7),
 design/final 이관 2건(개인 알람 이름 칩 CAS 경로 통일, 재동의 CAS 거절 시 결과 화면/스낵바 중복 표시 정리), **M2 실기기 완료 조건**(실제 소리·진동·OEM·Direct Boot 실기기).
 
@@ -37,7 +37,7 @@ design/final 이관 2건(개인 알람 이름 칩 CAS 경로 통일, 재동의 C
 | P4 | **UI 계약(단일 출처)**: 토큰·문자열 | `design/final/css/tokens.css`, `js/i18n.js`(836키 ko/en) | `ui-contract/tokens.json`(하늘 4단계×테마·잉크/유리/블러 없음 대체·타이포·간격·모서리·모션 스프링), `ui-contract/i18n/{en,ko}.json`(키 `a.b`→Android `a_b`), 생성기 2개: Gradle 태스크(→ `:shared:ui` build/generated `LarmuTokens.kt` + Compose MP 리소스 `composeResources/values*/strings.xml`), web은 JSON 직접 import + 빌드 시 CSS 변수 생성. 엔진 알림·울림 Activity 문자열은 기존 Android `res/values*`에 유지 | 생성물 결정적(두 번 실행 diff 0), ko/en 키 누락 0 검사, `{app}`→`Larmu` 치환, 기존 엔진 strings.xml 키와 충돌 0 | M | P1 |
 | P10 | **공유 UI 모듈 `:shared:ui`**(§1.6) | §1.6 | KMP 모듈(android + desktop JVM 타깃. iOS 화면은 SwiftUI라 이 모듈에 iOS 타깃을 두지 않음, macOS는 M10 결정), 플랫폼 포트 인터페이스, Compose MP 리소스 파이프라인(P4 생성기 출력처), `-PenableDesktop` 플래그 | android·desktop 둘 다 컴파일, desktop JVM에서 Compose UI 테스트 1개 통과, 서버 runtime classpath·APK 경계 검사에 위반 0 | M | P4 |
 | P5 | **Compose 테마·공용 컴포넌트 기반**(`:shared:ui` commonMain, 블러·예측형 뒤로는 androidMain) | P4 생성물, 이식 메모 | `ui/theme`(SkyTokens·AppColors·AppTypography·Dimens, Pretendard 글꼴 리소스·OFL 고지), 하늘 배경(보간)·유리(API31+ 블러 / 29~30·lowRam·절전 → solid 토큰), 리플, 스낵바, 대화상자, 하단 시트(손잡이), 스위치·세그먼트·배지·적용 상태 아이콘, edge-to-edge·예측형 뒤로 기본 | 컴포넌트 카탈로그 debug 화면 1개, Compose UI 테스트(desktop JVM 우선 + Robolectric 일부: 접근 이름·48dp·fontScale 2.0 잘림 없음), 블러 분기 단위 테스트 | L | P10, P2 |
-| P6 | **React 테마·공용 기반** | P4 생성물 | `web/src/theme`(CSS 변수·`data-sky`/`data-theme`/`data-noblur`), 라우터·레이아웃(사이드 내비, 고정 배너 "울림/해제는 앱에서"), 공용 컴포넌트(표·사이드 피크·대화상자·역할 메뉴·스위치·배지), i18n 로더 | `pnpm -C web build`·타입 검사 통과, vitest(컴포넌트 role/aria) 통과 | M | P4 |
+| P6 | **React 테마·공용 기반** | P4 생성물 | `web/src/theme`(CSS 변수·`data-sky`/`data-theme`/`data-noblur`), 라우터·레이아웃(사이드 내비, 고정 배너 "탭이 열려 있을 때만 보조로 울려요" — 꺼짐·알림 차단·모바일 문구 포함, 개정 7), 공용 컴포넌트(표·사이드 피크·대화상자·역할 메뉴·스위치·배지), i18n 로더 | `pnpm -C web build`·타입 검사 통과, vitest(컴포넌트 role/aria) 통과 | M | P4 |
 | P7 | **API 공백 점검·계약 고정** | 화면 32개 × `/api/v1` 경로, `protocol/Api.kt` | 표: 화면 동작 → 경로·DTO·오류 코드(409/410/422/403 WEB_ACTION_NOT_SUPPORTED). 공백 목록(예: Owner 승계 "수락 요청" 흐름 vs 서버 successor 모델, export 파일 링크 15분, 웹 초대 목록, 기기 "최근 연결" 시각) → 서버 보강은 **별도 작업 S1**로 분리 | 공백마다 "서버 추가 / 화면 축소 / 사용자 결정" 중 하나로 판정 | S | — |
 | P8 | **storage v4 + shared 보강**(§3 매핑) | §3 표 | `3.sqm`: `definition_draft`, `consent_state` 임시 동의 열, outbox kind `DEVICE_RECEIVE_OFF`·`SHARE_OFF`(CHECK 변경), `app_preference`, 기록 조회 쿼리. shared: 3-way 비교(`DefinitionMerge`), 초안 전이, 철회 우선 순서 정책 | `:shared:jvmTest :shared:storage:jvmTest` 통과, v3→v4 마이그레이션 구조 동일성 테스트, fixture 추가(3-way 비교·초안 재전송·CAS 거절 채택) | M | P7 |
 | P9 | **API 클라이언트(단일 출처)** | `protocol/Api.kt`, `ServerContract.kt` | Android: `:shared:client`(KMP, ktor-client + shared protocol, 저장소·UI 비의존, 서버 미의존) — 인증 헤더·Idempotency-Key·오류 분류(401 재인증/403·404·410 terminal/429·5xx backoff)·outbox 전송기. Web: `web/src/api`(fetch + 쿠키·`X-CSRF-Token`, zod 스키마) | client 단위 테스트(MockEngine), `BoundaryTest`에 서버 runtime classpath에 `:shared:client` 없음 추가, web 계약 테스트(아래 2.2) | M | P7 |
@@ -84,27 +84,37 @@ design/final 이관 2건(개인 알람 이름 칩 CAS 경로 통일, 재동의 C
 
 ### 1.3 M5 웹 묶음(W) — Web Agent
 
-공통 완료 조건: ko/en, 키보드 탐색·aria 역할(README 접근성), 모든 쓰기 온라인 전용 가드, 해제/스누즈 UI·요청 0(정적 검사: `/occurrences/` POST·`/sync/acks` 호출 0), 1280px·**768px 이하**(내비→상/하단, 표→카드, 캘린더→일별, 피크→전체 화면 시트).
+공통 완료 조건: ko/en, 키보드 탐색·aria 역할(README 접근성), 모든 쓰기 온라인 전용 가드, **GROUP 해제/스누즈 UI·요청 0과 `/sync/acks` 호출 0**(정적 검사: `/occurrences/` POST는 `requestedScope=SELF_DEVICES`만, 개정 7), 1280px·**768px 이하**(내비→상/하단, 표→카드, 캘린더→일별, 피크→전체 화면 시트).
 
 | ID | 묶음 | 화면 | 핵심 | 규모 | 의존 |
 |---|---|---|---|---|---|
 | W1 | 로그인·세션 | 16+ 확인 → Firebase JS Google 로그인 → `POST /sessions/web`, CSRF 획득·재시도, 401 재인증 | 쿠키 HttpOnly/SameSite=Strict는 서버 책임, 웹은 토큰 저장 0 | M | P6, P9 |
-| W2 | 일정 | web(표)·web-cal(주간 캘린더)·web-peek | 서버 projection(`/today`·`/alarms/{id}/plan`, locale·displayZoneId 전달)만 표시, 웹은 회차 계산 0, 피크 `?peek=id`, `baseRevision` CAS → 409 비교 대화상자(앱과 같은 규칙) | L | W1 |
+| W2 | 일정 | web(표)·web-cal(주간 캘린더)·web-peek | 서버 projection(`/today`·`/alarms/{id}/plan`, locale·displayZoneId 전달)만 표시, 웹은 회차 계산 0, 피크 `?peek=id`, `baseRevision` CAS → 409 비교 대화상자(앱과 같은 규칙), 피크에 알람별 “이 브라우저에서 울리기” 행(브라우저 로컬, 개정 7) | L | W1 |
 | W3 | 그룹 | web-groups(현황)·web-members(멤버와 권한·역할 메뉴·소유권 넘기기 확인 대화상자(즉시))·그룹 알람 탭·초대 | 업데이트 시각 = 공개 응답 최댓값, 비공개 멤버 비노출(서버가 행을 주지 않음 D4), 응답 공개 켜기 설명 대화상자, 새 소유자 안내 | M~L | W1 |
 | W4 | 참여·동의 | 알람별 참여, 범위·수신 동의는 **읽기 전용 + 철회(끄기)만**(D9), 켜기는 “앱에서 켜세요” 안내 | 철회는 `consents/revoke`·앱과 같은 문구(서버 확정 후 표시), 오프라인이면 차단. 웹에 2단계 동의 화면 없음 | S~M | W2 |
-| W5 | 기기·계정·데이터 | web-devices, 계정·데이터(export 재인증→진행→JSON, 삭제: 소유 그룹 승계자 선택 → 재인증 → 4단계), 문의·운영자 | 기기 수신 끄기, 15분 링크 만료·10분 뒤 다시 받기 재인증 처리 | M | W1 |
-| W6 | 반응형·마감 | 768px 이하 전 화면, Safari/Firefox 모션 대체, 배포 경로 | `pnpm -C web build`, Caddy 배포본에 포함 | M | W2~W5 |
+| W5 | 기기·계정·데이터 | web-devices, 계정·데이터(export 재인증→진행→JSON, 삭제: 소유 그룹 승계자 선택 → 재인증 → 4단계), 문의·운영자 | 기기 수신 끄기, 15분 링크 만료·10분 뒤 다시 받기 재인증 처리, 웹 행 “보조 알람 · 탭이 열려 있을 때만”(5대·적용 상태 제외) | M | W1 |
+| W6 | 반응형·마감 | 768px 이하 전 화면, Safari/Firefox 모션 대체, 배포 경로, 모바일 브라우저에서 울림 설정 숨김(`pointer:coarse`+UA Client Hints `mobile`) | `pnpm -C web build`, Caddy 배포본에 포함 | M | W2~W5, W12 |
+| W7 | 보조 울림 온보딩(개정 7) | 기기 화면 “이 브라우저에서 울리기”(기본 꺼짐, 브라우저 로컬) → ① 보조 알람 한계 ② 알림 권한(버튼 클릭 안에서 `Notification.requestPermission`, 거부 시 브라우저별 되돌리는 법) ③ 소리 시험(`AudioContext.resume` + 2초 재생 “들렸나요”), 탭 잠재우기 예외 안내 | design `web-ring-setup`·`web-ring-denied` | M | W1, S1-c |
+| W8 | 스케줄러 | 전용 Worker: 다음 울림까지 `setTimeout`(30초씩 끊어 재설정) + 15초 확인, `serverNow`로 시계 보정, 절전 복귀 감지. 목록 갱신: 시작·SSE·`visibilitychange`·`online`·15분, IndexedDB 캐시(48시간) | 판정은 서버 필드만(회차 계산 0), vitest 가짜 시계 | L | S1-c |
+| W9 | 울림 화면·알림 | 웹 울림 대화상자(`alertdialog`, Esc 무시): 해제/스누즈 ‘이 브라우저만’(로컬 3회) + 보조 ‘내 기기 모두’(SELF, 온라인 전용) + “휴대폰은 따로 울려요”, 그룹 전체 없음. 알림 `requireInteraction`·`tag`=회차, 본문은 알람 이름만, 소리 미허용 띠, 10분 자동 종료, 휴대폰 SELF·유효 그룹 명령이면 정지(W-D1) | design `web-ring`·`web-ring-multi`·`web-ring-snoozed`·`web-ring-stopped`·`web-sound-locked` | L | W8 |
+| W10 | 놓친 알람 | 탭 복귀·새로고침(`document.wasDiscarded`)·절전 복귀: `lateRingUntil`(+10분) 이내 한 번 지연 울림, `expiresAt`(+60분) 이내 소리 없는 알림 + 띠, 휴대폰에서 이미 해제한 회차 제외 | design `web-ring-late`·`web-missed` | M | W8 |
+| W11 | 다중 탭 | Web Locks 리더(`larmu:ringer:<userId>`)·BroadcastChannel 상태 공유·IndexedDB 회차 원장(같은 회차 한 번), 리더 교대 | Playwright 탭 2~3개 | M | W8 |
+| W12 | 배너·문구 교체 | `web.bannerB` 등 배너·`web.cannot1/2`·`dev.webNever` 교체(design/final i18n 기준), 탭이 숨겨질 때 1회 “탭을 닫거나 PC가 잠들면 울리지 않아요” | 키 추가는 `ui-contract` 요청 목록 | S | P4 |
+| W13 | 세션·개인정보 | 로그아웃·401·`SESSION_REVOKED` → 회차 캐시·원장 삭제·울림 중지, CSP `worker-src 'self'`, 소리 파일 자체 호스팅 | — | S | W1 |
+
+웹 보조 울림(W7~W13)은 약 9~13일이라 M5가 2~3주 → **4~5주**가 됐다(PRD 개정 7, 버퍼에서 약 3주). 결정 W-D1~W-D10은 [web-ringing-plan 8절](web-ringing-plan.md).
 
 ### 1.4 통합(I)
 
 | ID | 작업 | 완료 조건 | 규모 | 의존 |
 |---|---|---|---|---|
 | S1 | 서버 보강(P7 공백분 + §1.7 쿠키/Origin/`CF-Connecting-IP`·Caddy 정적 문서 경로) | `:server:test` 통과, Flyway 변경 시 별도 승인, oracle-test3 배포는 사용자 확인 후 | S~M | P7 |
+| S1-c | 웹 보조 울림 서버(개정 7, **S1-b와 같은 창**): `GET /ring-plan`(C1, G11 `/plan`과 계산 함수 공유)·웹 세션 SELF action 허용·GROUP 403(C2)·`/sync/acks` 웹 403 유지(C3)·shared `RingPlanResponse`/`RingPlanItem` 새 DTO(C6, 오케스트레이터 직렬 작업)·테스트(C7). Flyway 없음 | `:server:test`(`ringPlanOnlyOptedInWithOwnState`·`webSelfActionAllowedGroupForbidden`·`webAcksStillForbidden`) | M(3~5일) | S1-b |
 | I1 | Android 실제 Google 로그인 | Credential Manager(`GetGoogleIdOption`, serverClientId=P3 웹 클라이언트 ID) → Firebase Auth → ID token → `POST /account/enroll`·`/devices`, 운영 서버에서 200·세션 저장, 로그아웃·재로그인·계정 A→B 격리(`owner_ns`) | M | P3, P9, A6 |
 | I2 | 실제 FCM | `FirebaseMessagingService` → `PushMessageAdapter`(기존), 토큰/FID 등록·회전(m3 "FID 재검토" 결론 포함), HIGH 현재 울림 STOP/SNOOZE·NORMAL state·`SYNC_FETCH_HINT` → REST 증분, 실제 전송 1건 이상 운영에서 확인 | M | I1 |
 | I3 | 동기화 대사 | outbox 전송(철회 우선)·cursor 증분·410 → snapshot 전체 대사·로컬 해제 원장 보존, 앱 foreground 재연결 | M | I1, P8 |
-| I4 | 웹 실연동 | `https://larmu.app`(§1.7)에서 웹 로그인·Secure 쿠키·CSRF·쓰기·Web 403, privacy/terms URL 응답 확인 | S~M | W1, S1, D3 |
-| I5 | E2E 스모크 | 2명×2기기+웹(풀 3명×2기기는 M6): 그룹 생성→초대→참여→GROUP 해제/스누즈 동의 ON/OFF·공개 ON/OFF·철회 | M | I2, I3, I4 |
+| I4 | 웹 실연동 | `https://larmu.app`(§1.7)에서 웹 로그인·Secure 쿠키·CSRF·쓰기·Web GROUP 403, privacy/terms URL 응답 확인, **웹 보조 울림 1회 실제 확인**(알림·Web Locks는 HTTPS/localhost에서만) | S~M | W1, S1, S1-c, D3 |
+| I5 | E2E 스모크 | 2명×2기기+웹(풀 3명×2기기는 M6): 그룹 생성→초대→참여→GROUP 해제/스누즈 동의 ON/OFF·공개 ON/OFF·철회, **웹 탭 + 휴대폰 동시 울림·휴대폰 해제로 탭 정지·웹 ‘내 기기 모두’로 휴대폰 정지** | M | I2, I3, I4 |
 
 ### 1.5 실기기·ARTEMIS(V) — §4
 
@@ -144,7 +154,7 @@ design/final 이관 2건(개인 알람 이름 칩 CAS 경로 통일, 재동의 C
 ```
 주1~2: P1 → P2 ∥ (P3, P7) → P4 → P10 → P8 ∥ P9        (직렬 위주, Android 에이전트 1 + 오케스트레이터)
 주2~ : [Android 에이전트] P5 → A1 → A2/A5 → A3 → A4 → A6/A7/A8 → I1~I3
-       [Web 에이전트]     P6 → W1 → W2 → W3/W4 → W5 → W6 → I4
+       [Web 에이전트]     P6 → W1 → W2 → W3/W4 → W5 → W7/W8 → W9~W11 → W12/W13 → W6 → I4   (W7~ 는 S1-c 뒤)
 주5~ : I5, V
 ```
 

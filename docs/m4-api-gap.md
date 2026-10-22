@@ -129,7 +129,8 @@
 | web 초대 | 만들기·목록·폐기 | 1.4 | 부분 | — | **G8** |
 | web-devices `기기·받기·적용·최근 연결` | | `GET /devices`·`PATCH` + G1 | 부분 | — | **G1·G3** |
 | web 계정·데이터 | 내보내기·삭제 재인증 → 진행 | 1.6과 같음 | 부분 | — | **G6** |
-| 웹 해제/스누즈 차단 | 요청 0·서버 403 | `actions`·`sync/acks` 403 `WEB_ACTION_NOT_SUPPORTED` | 있음 | `Routes:372-378`, `Routes:396-399` | 불필요 |
+| 웹 해제/스누즈(개정 7로 바뀜) | 본인 SELF 해제·스누즈는 허용(온라인·CSRF), GROUP 요청 0·서버 403, 실행 ACK 403 | `actions`(웹 SELF만)·`sync/acks` 403 `WEB_ACTION_NOT_SUPPORTED` | 부분 — 지금은 웹 `actions` 전부 403(`requireAndroidActor`) | `Routes:372-378`, `Routes:396-399`, `Actions.kt:66` | **서버 추가 S1-c C2**(웹 SELF만 열기), acks 403 유지(C3) |
+| 웹 보조 울림 회차 목록(개정 7) | 탭이 열려 있을 때만 울리기 위한 다가올 회차·내 상태 | `GET /ring-plan` → `RingPlanResponse{serverNow, generatedAt, cursor, from, to, truncated, items}`, 항목 `RingPlanItem{occurrenceId, alarmId, scheduleVersion, plannedAt, expiresAt, lateRingUntil, title, scope, groupId?, localLabel, ownState, snoozeUntil?, snoozeCount, remoteSnoozeCount, memberRevision, snoozeMinutes, dismissScope, snoozeScope, remoteStopped?}` | **없음** | — | **서버 추가 S1-c C1**(새 DTO, Flyway 없음) |
 
 ### 1.8 실시간 갱신(SSE `GET /events`)
 
@@ -189,6 +190,19 @@ envelope 종류(`Msg:50-62`): `ALARM_UPSERT`, `ALARM_DELETE`, `MEMBER_STATE_CHAN
 | D8 | 내보내기 “15분 안 다시 받기” vs 다운로드 재인증 창 10분 | (a) 다운로드는 job 소유자·15분 만료만 검사(재인증은 요청 때만) (b) 10분 뒤 다시 받으려면 재인증(시안 “만료 경계에서 새 재인증” 문구와 맞음) | (b). 서버 변경 없음, 클라이언트가 401 `REAUTH_REQUIRED`를 재인증 시트로 연결 | **(b)** 10~15분 다시 받기는 재인증(서버 변경 없음, G6의 15분·`expiresAt`은 그대로) |
 | D9 | 웹의 범위·수신 동의 편집: 시안 피크는 읽기 전용, m4-m5-plan W4는 편집(2단계 동의) | (a) 시안대로 읽기 전용, 철회만 허용 (b) W4대로 편집 | 사용자 결정(서버는 둘 다 지원). 결정 결과를 m4-m5-plan W4와 시안 README 중 하나에 반영 | **(a)** 웹은 읽기 전용 + 철회만, 켜기는 “앱에서 켜세요” 안내. m4-m5-plan W4·시안 README에 반영. 구현에서 서버도 Web 세션의 켜기·범위 넓히기를 403 `WEB_GRANT_NOT_SUPPORTED`로 거부(s1-verification) |
 
+### 2.2b 웹 보조 울림 서버 항목(S1-c, PRD 개정 7·[web-ringing-plan](web-ringing-plan.md) 3절, 결정 W-D1~W-D10 확정 2026-10-22)
+
+| ID | 우선 | 규모 | 내용 | 계약 변경 | Flyway |
+|---|---|---|---|---|---|
+| C1 | P0 | M | **`GET /api/v1/ring-plan?from&to&displayZoneId&formatLocale&hourCycle`**: 기본 `from=now-60분`·`to=now+48시간`(최대 7일), 본인 개인 알람 + opt-in한 그룹 알람의 회차만(비참여·비활성 제외, 이미 시작된 회차는 삭제돼도 만료까지), 서버가 shared `OccurrencePlanner`로 계산, 상한 200(`truncated`). 항목에 `ownState`·`snoozeUntil`(휴대폰 SELF 반영)과 `remoteStopped`(서버가 지금 유효하다고 본 그룹 effect, W-D1 — 웹은 적용 ACK 없음), `lateRingUntil`(+10분)·`expiresAt`(+60분). 타 멤버 정보·actor 없음. G11 `/plan`과 계산 함수 공유 | 새 DTO `RingPlanResponse`·`RingPlanItem` | 없음 |
+| C2 | P0 | S | **웹 SELF action**: `requireAndroidActor` → Web 세션이면 `requestedScope == SELF_DEVICES`만 통과(CSRF 켬, `DEVICE_NOT_ALARM_ENABLED` 미적용, `clientActionAt` 허용 범위 약 5분), GROUP은 403 `WEB_ACTION_NOT_SUPPORTED`(W-D2·W-D3) | 없음 | 없음 |
+| C3 | — | 0 | `/sync/acks` 웹 403 유지(실행·적용 ACK 없음 → `device_executions`·G1·원격 스누즈 RINGING 증거와 무관, W-D7) | 없음 | 없음 |
+| C4 | — | 0 | 웹 기기 행은 지금처럼 `alarmEnabled=false`, 5대·G1 제외(W-D7). “이 브라우저에서 울리기”는 브라우저 로컬(W-D6)이라 서버 필드 없음 | 없음 | 없음 |
+| C5 | P0 | S | SSE 새 이벤트 없음: 웹은 `ALARM_UPSERT/DELETE`·`PARTICIPATION_CHANGED`·`MEMBER_STATE_CHANGED`·`CONSENT_CHANGED`·`REMOTE_EFFECT_REVOKED`·`STOP/SNOOZE_OCCURRENCE`·`SESSION_REVOKED` → 1초 디바운스로 C1 다시 받기. 휴대폰 SELF 행동·그룹 effect가 대상 사용자 로그에 남는지 테스트로 고정 | 없음 | 없음 |
+| C6·C7 | P0 | S | `WebContractTest` 골든에 ring-plan, 서버 테스트 `ringPlanOnlyOptedInWithOwnState`·`webSelfActionAllowedGroupForbidden`·`webAcksStillForbidden`, 기존 Web403 테스트 수정 | — | — |
+
+규모 합계 M(약 3~5일), Flyway 없음. 시점은 **S1-b와 같은 창**(W-D10, G11과 계산 함수를 같이 만든다). shared DTO 추가는 P8 동결 뒤라 오케스트레이터 직렬 작업이다. 웹 W7~W13은 C1·C2 뒤.
+
 ### 2.3 주의(구현 규칙, 서버 변경 아님)
 
 1. **초대 링크의 토큰은 URL fragment에 둔다**(`https://larmu.app/invite#<token>`). 서버 계약은 토큰을 본문으로만 받는다(`Api:221`). m4-m5-plan §1.7의 `/invite/...` 경로형이면 Caddy·Cloudflare 접근 로그에 토큰이 남는다. App Links는 경로 `/invite`만 매칭한다.
@@ -204,7 +218,7 @@ shared는 P8/P9 뒤 동결되므로(m4-m5-plan 2.2) **계약(DTO)은 모두 P8 �
 |---|---|---|---|
 | P8 창(shared 계약) | P8과 함께, 병렬 착수 전 | G1·G2·G3·G5·G6·G8·G9(교체)·G9b·G11·G13의 DTO 선택 필드·새 DTO, G4·G10·G12의 `SyncFetchHint.reason` 값, D2·D4·D5 결정분(`color`·`hiddenCount`·`updatedByDisplayName`), G9의 승계 판정 순수 함수·fixture | 동결 뒤 DTO 추가는 오케스트레이터 직렬 작업이 되어 두 에이전트를 막는다. `WebContractTest` 골든·zod 스키마의 출발점 |
 | **S1-a(선행 필수)** | P9 끝나기 전, A3·A4·A6·A8·W2~W5 착수 전 | **G1, G2, G4, G5, G6, G7, G8, G9(교체: 자동 승계·직접 넘기기·삭제 시 지정), G10**, D4(a) | 편집·충돌·동의 CAS·기기·그룹·데이터 화면의 상태 모델(초안 거절, 재동의 채택, 기기 적용 아이콘, 공개 업데이트 시각)이 이 필드 없이는 구현하거나 시험할 수 없다. 모두 Flyway 없이 가능 |
-| S1-b(병행 가능) | M4/M5 진행 중 | Flyway 1회로 묶어 승인: G3·D5(a)·D2(a)·G9b. 그 밖에 G11, G12, G13 | 화면은 대체 표시(기기 이름 = 플랫폼·OS, 웹 ‘다음’ = 알람별 plan)로 먼저 갈 수 있다 |
+| S1-b(병행 가능) | M4/M5 진행 중 | Flyway 1회로 묶어 승인: G3·D5(a)·D2(a)·G9b. 그 밖에 G11, G12, G13. **S1-c(웹 보조 울림 C1·C2, 2.2b)를 같은 창에서**(G11과 계산 공유, Flyway 없음) | 화면은 대체 표시(기기 이름 = 플랫폼·OS, 웹 ‘다음’ = 알람별 plan)로 먼저 갈 수 있다 |
 | S1 공통(m4-m5-plan §1.7) | I4 전 | `__Host-` 쿠키·Origin `https://larmu.app`·`CF-Connecting-IP` 신뢰 1회 규칙, Caddy 정적 문서 경로 | 이번 점검 범위 밖, 계획 그대로 |
 
 규모 합계(2026-10-22 결정 반영): S1-a는 M 2개(G1·G9) + S 7개 + D4(약 5~7일), S1-b는 S 6~7개(약 3~4일, Flyway 승인 대기 별도). 그룹 색(D2)은 Flyway 전까지 화면이 groupId 해시 색으로 대체 표시할 수 있다.

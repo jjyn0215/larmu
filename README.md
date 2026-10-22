@@ -2,7 +2,7 @@
 
 앱 이름 Larmu(영문 표기만, 2026-10-21 확정 · 이전 작업명 Let’s alarm). 패키지 `app.larmu`(2026-10-22 rename, 아래 "Larmu rename" 절).
 
-기준 [PRD-SRS 개정5](docs/PRD-SRS.md). Android+관리 웹 MVP, 공통 도메인 shared,
+기준 [PRD-SRS 개정 7](docs/PRD-SRS.md). Android + 웹(관리 + 탭이 열려 있을 때만 울리는 보조 알람) MVP, 공통 도메인 shared,
 Compose Multiplatform, SQLDelight, 단일 Ktor JVM+Exposed/Flyway/PostgreSQL.
 로컬 커밋은 작업 단위로 하고 원격 추가·push는 하지 않는다(2026-10-22 사용자 지시). 기존 프로젝트(teamproject1) 코드는 복사하지 않았다.
 oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM이며 우리 앱(`~/letsalarm`, Compose 프로젝트 `letsalarm`)만
@@ -18,7 +18,7 @@ oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM이며 우리 앱(`~
   권한 회수 실험용 flavor 오버레이(`src/scheduleExact`)
 - server: M3 단일 Ktor JVM — `/api/v1` 제품 API·인가/동의·원자 스누즈 카운트·SSE, outbox 전달 워커(NOTIFY+SKIP LOCKED/lease→FCM),
   housekeeping(보존·권리 작업·철회 원장), Exposed/Flyway(V2), Firebase Admin(인증/FCM, 키 있을 때만), Testcontainers 통합 테스트
-- web: React/TypeScript/Vite 관리 페이지(울림/행동 제어 없음, API base `/api/v1`)
+- web: React/TypeScript/Vite 관리 페이지(지금은 골격, API base `/api/v1`). PRD 개정 7로 M5에서 탭이 열려 있을 때만 울리는 보조 알람과 본인 SELF 해제·스누즈를 더한다(그룹 제어 없음)
 - deploy: 로컬 Compose, oracle-test3 런타임 Compose, Caddy, Dockerfile, 백업/런북
 - docs/spikes: redroid 스파이크 체크리스트·증거·프로브 스크립트
 
@@ -94,6 +94,15 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - 서버 응답(동기화·재동의 200·409 본문)은 revision이 더 크고 동의 epoch를 낮추지 않을 때만 반영한다(`LocalConsent.isNewer`) — 늦게 온 응답이 철회를 되돌리지 않는다.
   - 409 3-way 비교 필드는 이름·시각·반복(요일+종료일 한 묶음)·시간대·시작일·켜짐 6개(시안은 4개), 양쪽이 다르게 바꾼 필드는 기본 최신. 기본 조합이 규칙상 무효(시작일 > 종료일 등)면
     자동 병합하지 않고 다른 필드 전부를 사용자가 고르게 한다(`needsChoice`, 마지막 쓰기 우선 없음).
+- **2026-10-22 사용자 결정: 웹 보조 울림(W-D1~W-D10 모두 권장안) → [PRD 개정 7](docs/PRD-SRS.md)**. 근거 [web-ringing-plan](docs/web-ringing-plan.md), 작업 [m4-m5-plan](docs/m4-m5-plan.md) W7~W13·S1-c,
+  서버 항목 [m4-api-gap](docs/m4-api-gap.md) 2.2b, 화면 [design/final](design/final/README.md). 이전의 “웹은 관리 전용·울리지 않음”(PRD 개정 6까지)을 바꾼 결정이다.
+  - 웹은 **탭이 열려 있을 때만(백그라운드 탭 포함) 울리는 보조 알람**: 브라우저 알림 + 소리 + 웹 울림 화면. 서비스워커 웹 푸시·서버 정시 푸시 없음, 정시 SLI 제외. 회차는 서버 `GET /ring-plan`이 준다(웹은 계산하지 않음).
+  - W-D1 그룹 명령(서버가 유효하다고 본 effect)과 휴대폰 SELF 행동이면 탭도 멈춘다(웹은 적용 ACK 없음) · W-D2 웹 ‘내 기기 모두’(SELF) 해제·스누즈 허용(온라인 전용) ·
+    W-D3 웹 GROUP 행동 불허(403, P2 유지) · W-D4 기본 범위 이름 ‘이 브라우저만’(서버 기록 없음) · W-D5 휴대폰과 동시 울림 ·
+    W-D6 “이 브라우저에서 울리기”는 브라우저 로컬·기본 꺼짐·켜면 참여 중인 모든 알람·알람별 끄기 · W-D7 5대 제한·적용 상태(G1) 제외, 기기 목록에 “보조 알람 · 탭이 열려 있을 때만” ·
+    W-D8 FR-030 P0(보조): 출시 게이트는 오표시·중복 0·놓친 알람 표시·권한 거부 처리이고 정시성은 아님 · W-D9 모바일 브라우저는 울림 설정 숨김 ·
+    W-D10 일정 +약 3주(M5 2~3주 → 4~5주, 버퍼에서), 서버 S1-c(`/ring-plan`·웹 SELF action, Flyway 없음)는 S1-b와 같은 창.
+  - D9(웹 원격 동의 켜기 금지·철회만)는 그대로다. 웹 `/sync/acks`는 계속 403. 실제 백그라운드 스로틀링·탭 잠재우기·절전·Firefox/Safari 확인은 사용자 PC 수동(web-ringing-plan 6.1).
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
