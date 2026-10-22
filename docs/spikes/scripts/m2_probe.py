@@ -282,7 +282,8 @@ class M2Probe:
             'lightEnabled': (re.search(r'mLightEnabled=(\w+)', idle) or [None, '?'])[1],
             'deepState': self.sh('dumpsys deviceidle get deep'),
             'wakefulness': self.wakefulness(),
-            'ourPackages': sorted(l for l in self.sh('pm list packages').splitlines() if 'larmu' in l),
+            # 구 패키지(dev.letsalarm.*)가 시험 기기에 남아 있으면 함께 감지하기 위함
+            'ourPackages': sorted(l for l in self.sh('pm list packages').splitlines() if 'larmu' in l or 'letsalarm' in l),
         }
 
     def installed(self, pkg):

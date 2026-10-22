@@ -29,3 +29,5 @@ keystore.properties
 *.apk
 *.aab
 *.hprof
+__pycache__/
+*.pyc

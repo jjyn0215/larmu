@@ -168,7 +168,8 @@ class Probe:
             'deepState': self.sh('dumpsys deviceidle get deep'),
             'lightState': self.sh('dumpsys deviceidle get light'),
             'wakefulness': re.search(r'mWakefulness=(\w+)', power).group(1),
-            'ourPackages': sorted(l for l in self.sh('pm list packages').splitlines() if 'larmu' in l),
+            # 구 패키지(dev.letsalarm.*)가 시험 기기에 남아 있으면 함께 감지하기 위함
+            'ourPackages': sorted(l for l in self.sh('pm list packages').splitlines() if 'larmu' in l or 'letsalarm' in l),
         }
 
     def installed(self, pkg):
