@@ -17,11 +17,12 @@ teamproject1 코드 복사 금지.
 - shared/conformance: 테스트 전용 fixture 판정 러너. :shared commonTest·:server test만 의존, 앱/서버 런타임 의존 금지(APK dex·서버 runtime classpath 검사).
 - 메모리/빌드/테스트는 순차 실행한다. 실기기와 서버 운영 검증을 로컬 결과와 구분한다.
 
-검증: `./gradlew :shared:jvmTest :shared:testDebugUnitTest :server:test`,
+검증: `./gradlew :shared:jvmTest :shared:testAndroidHostTest :server:test`,
 `./gradlew :androidApp:assembleDebug`, `pnpm -C web build`,
 `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet`,
 `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
+KMP 모듈은 `com.android.kotlin.multiplatform.library`(P11): Android 단위는 `:shared:testAndroidHostTest`, 계측 APK는 `:shared:assembleAndroidDeviceTest`·`:androidApp:assembleDebugAndroidTest`.
 
 API 경로: 제품 API는 `/api/v1/...`, 프로세스 health는 `/api/health`.
 Caddy `handle /api/*`는 prefix를 보존한다. 웹 API base는 `/api/v1`.

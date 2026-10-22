@@ -1,18 +1,26 @@
+import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.android.library) apply false
+    alias(libs.plugins.android.kotlin.multiplatform.library) apply false
 }
 val enableAndroid = providers.gradleProperty("enableAndroid").getOrElse("true").toBoolean()
-if (enableAndroid) apply(plugin = "com.android.library")
+if (enableAndroid) apply(plugin = "com.android.kotlin.multiplatform.library")
 kotlin {
     jvmToolchain(17)
     jvm()
-    if (enableAndroid) androidTarget {
-        // M2: the same commonTest (conformance fixtures included) also runs as an instrumented test on a device/emulator,
-        // so the shared domain is checked on ART with the device tzdb, not only on the host JVM (NFR-012).
-        @OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
-        instrumentedTestVariant.sourceSetTree.set(org.jetbrains.kotlin.gradle.plugin.KotlinSourceSetTree.test)
+    if (enableAndroid) extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
+        namespace = "app.larmu.shared"; compileSdk = 37; minSdk = 29
+        // commonTest runs on the host JVM against the Android variant (:shared:testAndroidHostTest)...
+        withHostTest {}
+        // ...and, M2, as an instrumented test on a device/emulator, so the shared domain (conformance fixtures included)
+        // is checked on ART with the device tzdb, not only on the host JVM (NFR-012). The test APK would otherwise
+        // target minSdk 29, which Play Protect on API35 images blocks at install.
+        withDeviceTestBuilder { sourceSetTreeName = "test" }.configure {
+            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+            targetSdk { version = release(37) }
+        }
     }
     if (providers.gradleProperty("enableIos").getOrElse("false").toBoolean()) {
         iosArm64()
@@ -22,14 +30,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies { api(libs.datetime); api(libs.serialization) }
         commonTest.dependencies { implementation(kotlin("test")); implementation(libs.serialization); implementation(project(":shared:conformance")) }
-        if (enableAndroid) getByName("androidInstrumentedTest").dependencies { implementation(libs.androidx.test.runner); implementation(kotlin("test-junit")) }
+        if (enableAndroid) getByName("androidDeviceTest").dependencies { implementation(libs.androidx.test.runner); implementation(kotlin("test-junit")) }
     }
-}
-if (enableAndroid) extensions.configure<com.android.build.gradle.LibraryExtension> {
-    namespace = "app.larmu.shared"; compileSdk = 37
-    defaultConfig { minSdk = 29; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
-    // The instrumented test APK would otherwise target minSdk 29, which Play Protect on API35 images blocks at install.
-    testOptions { targetSdk = 37 }
 }
 // Generate the exact same JSON source for every commonTest target, including Native.
 val generateFixtures by tasks.registering {

@@ -19,6 +19,8 @@ dependencies {
     implementation(libs.google.http.client.jackson2)
     // firebase-admin raises part of Netty to 4.2.18 while Ktor 3.3.0 brings 4.2.4; keep every Netty module on one version.
     implementation(platform("io.netty:netty-bom:4.2.18.Final"))
+    // Ktor 3.3.0 brings kotlin-reflect 2.2.10; keep it on the build's Kotlin version like kotlin-stdlib (P11 review).
+    constraints { implementation(libs.kotlin.reflect) }
     testImplementation(kotlin("test")); testImplementation(libs.ktor.test); testImplementation(libs.testcontainers.postgres)
     testImplementation(project(":shared:conformance"))
 }

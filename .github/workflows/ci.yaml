@@ -15,12 +15,12 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
       # Shared fixture expectations come from an independent Python reference (zoneinfo/uuid/hashlib).
       - run: python3 -I shared/fixtures/tools/reference.py && git diff --exit-code -- shared/fixtures
       # AGENTS.md verification set; storage and Android unit tests were missing from the M0 draft.
-      - run: ./gradlew -PenableIos=false :shared:jvmTest :shared:testDebugUnitTest :shared:storage:jvmTest :server:test
+      - run: ./gradlew -PenableIos=false :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :server:test
       - run: ./gradlew -PenableIos=false :androidApp:testDebugUnitTest :androidApp:assembleDebug
       # Server-only configuration must keep building without the Android SDK or SQLDelight.
       - run: ./gradlew -PenableAndroid=false -PenableIos=false :server:installDist
