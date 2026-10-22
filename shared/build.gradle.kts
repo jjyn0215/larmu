@@ -26,10 +26,10 @@ kotlin {
     }
 }
 if (enableAndroid) extensions.configure<com.android.build.gradle.LibraryExtension> {
-    namespace = "app.larmu.shared"; compileSdk = 35
+    namespace = "app.larmu.shared"; compileSdk = 37
     defaultConfig { minSdk = 29; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     // The instrumented test APK would otherwise target minSdk 29, which Play Protect on API35 images blocks at install.
-    testOptions { targetSdk = 35 }
+    testOptions { targetSdk = 37 }
 }
 // Generate the exact same JSON source for every commonTest target, including Native.
 val generateFixtures by tasks.registering {

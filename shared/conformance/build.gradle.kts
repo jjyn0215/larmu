@@ -14,4 +14,4 @@ kotlin {
     applyDefaultHierarchyTemplate()
     sourceSets.commonMain.dependencies { api(project(":shared")) }
 }
-if (enableAndroid) extensions.configure<com.android.build.gradle.LibraryExtension> { namespace = "app.larmu.shared.conformance"; compileSdk = 35; defaultConfig { minSdk = 29 } }
+if (enableAndroid) extensions.configure<com.android.build.gradle.LibraryExtension> { namespace = "app.larmu.shared.conformance"; compileSdk = 37; defaultConfig { minSdk = 29 } }

@@ -10,9 +10,9 @@ plugins {
 }
 android {
     namespace = "app.larmu"
-    compileSdk = 35
+    compileSdk = 37
     defaultConfig {
-        applicationId = "app.larmu"; minSdk = 29; targetSdk = 35; versionCode = 2; versionName = "0.0.2"
+        applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 2; versionName = "0.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
