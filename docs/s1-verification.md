@@ -2,7 +2,7 @@
 
 범위: [m4-api-gap](m4-api-gap.md) 2.4의 **P8 창(shared 계약)** 과 **S1-a**(G1·G2·G4·G5·G6·G7/G9→D1·G8·G10, D4·D9), 사용자 결정 D1~D9(2026-10-22).
 기준: PRD 개정 6, [m4-m5-plan](m4-m5-plan.md) P8·S1·2.2, design/final 상태 모델·전이표.
-커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
+커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
 **Flyway V3(`device_alarm_acks`)가 추가됐다**(리뷰 1번). 서버가 시작할 때 자동 적용되므로 이 커밋 이후 서버를 oracle-test3에 배포하면 운영 DB가 바뀐다 — **배포 전 사용자 승인 필요**, 로컬·테스트 DB에만 적용했다.
 m4-m5-plan P8의 storage v4·`DefinitionMerge.threeWay`·초안 전이는 8절(`app_preference`·기록 조회 쿼리는 아직, 5절).
 
@@ -10,20 +10,20 @@ m4-m5-plan P8의 storage v4·`DefinitionMerge.threeWay`·초안 전이는 8절(`
 
 | 명령 | 결과(전 → 후) |
 |---|---|
-| `./gradlew :shared:jvmTest :shared:testDebugUnitTest :server:test --rerun` | 성공. shared JVM 24 → **26**, Android unit 23 → **25**, server 100 → 114 → **121**(리뷰 회귀 7), 실패/skip 0 |
-| `./gradlew :shared:storage:jvmTest --rerun` | 성공. 13 → **17**(v3→v4 마이그레이션 1, 초안·철회 outbox·임시 동의 3) |
-| `./gradlew :androidApp:compileDebugKotlin` + `:androidApp:testDebugUnitTest` | 성공(앱 코드 변경 없음). storage 동작(정렬·purge)이 바뀌어 앱 단위 테스트도 돌렸다: 49 → 49. assemble은 실행하지 않음 |
+| `./gradlew :shared:jvmTest :shared:testDebugUnitTest :server:test --rerun` | 성공. shared JVM 24 → **26**, Android unit 23 → **25**, server 100 → 114 → 121(리뷰 회귀 7) → **122**(재검증 1), 실패/skip 0 |
+| `./gradlew :shared:storage:jvmTest --rerun` | 성공. 13 → 17(v3→v4 마이그레이션 1, 초안·철회 outbox·임시 동의 3) → **20**(재검증 3) |
+| `./gradlew :androidApp:compileDebugKotlin` + `:androidApp:testDebugUnitTest --rerun` | 성공. 49 → 49. 앱 코드는 재검증 2번의 `ServerContract.kt` 한 줄만 바뀜. assemble은 실행하지 않음 |
 | 보조: `-PenableAndroid=false -PenableIos=false :server:test` | 성공. 새 테스트는 먼저 구현 전 코드로 돌려 실패를 확인한 뒤 구현(S1-a **14/14**, 리뷰 회귀 **7/7** 실패 → 수정 → 통과) |
 | `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet` | 성공 |
 | `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .` | 성공(아래 1.1) |
 | `pnpm -C web build` | 실행하지 않음(웹 변경 없음, 웹은 Kotlin 계약에 컴파일 의존 없음) |
 
-conformance: 13 suite 369 cases·1,216 checks → S1-a 때 15 suite 404·1,285 → **17 suite 440 cases·1,459 checks**(대상마다). shared JVM·Android unit·서버 JVM 세 대상의 suite별 cases/checks/failures가 같다(`consent` 31→36, `reconsent` 18·42 → 24·92(기기 흐름 6), 새 `succession` 12·12, 새 `merge` 9·52, 새 `draft` 21·72).
+conformance: 13 suite 369 cases·1,216 checks → S1-a 때 15 suite 404·1,285 → P8 나머지 17 suite 440·1,459 → **17 suite 444 cases·1,492 checks**(대상마다, 재검증). shared JVM·Android unit·서버 JVM 세 대상의 suite별 cases/checks/failures가 같다(`consent` 31→36, `reconsent` 18·42 → 28·116(기기 흐름 10), 새 `succession` 12·12, 새 `merge` 9·61, 새 `draft` 21·72).
 인가 매트릭스(AuthorizationMatrixTest) 90 → 106 → **112** 케이스.
 
 ### 1.1 Docker 이미지
 
-`docker build`(내부 Gradle `GRADLE_MAX_WORKERS=2`) 최종 2분 53초, linux/amd64 `sha256:c4c57638…`, 304MB(S1-a 때 2분 58초 `c9d49415…`). `/app/lib` 85 jar, storage·conformance·sqldelight·sqlite jar 0.
+`docker build`(내부 Gradle `GRADLE_MAX_WORKERS=2`) 최종(재검증 반영 뒤) 2분 56초, linux/amd64 `sha256:b7d09569…`, 304MB(S1-a 때 2분 58초 `c9d49415…`, P8 나머지 때 2분 53초 `c4c57638…`). `/app/lib` 85 jar, storage·conformance·sqldelight·sqlite jar 0.
 `server.jar`에 `db/migration/V3__device_alarm_acks.sql`이 들어 있다 — 이 이미지를 띄우면 V3가 적용된다. 이미지 기동·운영 배포는 하지 않았다.
 
 ## 2. P8 공통 계약 (shared, 커밋 `15e4077`)
@@ -89,7 +89,10 @@ APPLIED·FAILED·SENT의 ACK 증거는 `device_alarm_acks`(V3)에 남아 30일 �
 | `PENDING` | C 이벤트의 현재 세션 전송이 대기·재시도 중 |
 | `UNKNOWN` | 위 어느 것도 아님: 변경을 만든 기기(푸시 제외)가 아직 ACK 안 함, 푸시 주소 없음, 변경 뒤(또는 재로그인 뒤) 스냅숏만 받고 보고 안 함, C 이벤트가 보존 로그(30일)보다 오래됨, 로그아웃한 기기 |
 
-요약 `pendingAlarms` = PENDING+SENT, `failedAlarms` = FAILED. UNKNOWN은 “미적용”으로 세지 않는다. 클라이언트는 스냅숏 적용 뒤 `AckBatch.alarms`로 보고해 UNKNOWN을 APPLIED로 바꾼다(I3).
+요약 `pendingAlarms` = PENDING+SENT, `failedAlarms` = FAILED. UNKNOWN은 “미적용”으로 세지 않는다.
+
+**클라이언트 계약(I3, 재검증 7번)**: 기기는 정의를 적용할 때마다 그 사실을 서버에 알린다 — 푸시·동기화로 받은 정의 이벤트는 `acks`(APPLIED, `appliedRevision`)로, 이벤트가 없는 경우는 `AckBatch.alarms`(`alarmId`, `appliedRevision`)로 보고한다. 이벤트가 없는 경우는 ① 로그인·재로그인·410 뒤 스냅숏으로 받은 정의 ② **자기가 저장한 변경**(서버는 변경을 만든 기기에 푸시를 보내지 않는다. 같은 이벤트가 동기화 로그에는 있어 나중에 ACK할 수도 있지만, 계약은 저장 응답(200/201)의 `revision`을 적용한 직후 `AckBatch.alarms`로 바로 보고하는 것)이다. 보고하지 않으면 그 기기는 UNKNOWN으로 남는다.
+
 V3 이전의 `delivery_acks`는 세션을 알 수 없어 옮기지 않았다: 배포 직후 기존 기기는 다음 ACK·보고 전까지 UNKNOWN.
 `Db.blockingTx`는 직렬화 실패·deadlock(40001/40P01)을 Exposed 예외뿐 아니라 원시 JDBC 예외에서도 최대 3회 재시도한다(그룹 간 교차 emit 등 드문 교착 대비).
 
@@ -128,7 +131,7 @@ V3 이전의 `delivery_acks`는 세션을 알 수 없어 옮기지 않았다: �
 **S1-b(Flyway 없음)**: G11 `GET /plan`(계약 `SchedulePlanResponse`), G12 `POST /devices/{id}/resync`(reason `RESYNC`), G13 `HistoryItem.effects`.
 
 **P8 나머지 중 아직 안 한 것**: `app_preference`(언어·12/24·주 시작·테마·볼륨 키·첫 저장 여부, UI 전용·purge 제외)와 날짜 범위 기록 조회 쿼리(A7). 둘 다 화면 작업(A1/A7)과 함께 정하는 편이 낫다고 보고 넘겼다.
-**Android 연동(androidApp 담당)**: `ServerContract.ApiOutboxUploader`는 모르는 kind를 TERMINAL로 끝낸다. 새 `RevocationKind`(`DEVICE_RECEIVE_OFF` → `PATCH /devices/{id} {alarmEnabled:false}`, `SHARE_OFF` → `PUT /groups/{id}/members/me/sharing {shareResponse:false}`)를 매핑하기 **전에는** 이 kind를 넣지 말 것.
+**Android 연동(androidApp 담당)**: 새 `RevocationKind`(`DEVICE_RECEIVE_OFF` → `PATCH /devices/{id} {alarmEnabled:false}`, `SHARE_OFF` → `PUT /groups/{id}/members/me/sharing {shareResponse:false}`)의 경로 매핑은 아직 없다. 재검증 2번으로 `enqueueRevocation`은 `@OptIn(RevocationOutboxApi::class)` 없이는 부를 수 없고, `ApiOutboxUploader`의 “모르는 kind” 분기 한 줄을 `OutboxRouting.keepWhenUnmapped`로 바꿔 알려진 철회 kind는 TERMINAL이 아니라 NOT_CONFIGURED(행 유지)가 된다. 매핑을 넣을 때 opt-in을 연다. 앱은 스냅숏의 `device.alarmEnabled`·그룹 `shareResponse`를 그대로 쓰지 말고 `LocalLedger.receiveEnabled`·`shareResponse`를 거친다(대기 중 끄기 우선).
 
 **검증 공백**: 실제 앱(FCM 수신 → ACK)으로 G1 상태가 바뀌는지는 I2/I3에서, 운영 PostgreSQL에서의 동시성·성능은 배포 후 확인. Android assemble·앱 단위 테스트·웹 빌드는 이번에 실행하지 않았다(계약 추가가 앱 컴파일을 깨지 않는 것만 확인).
 
@@ -158,13 +161,17 @@ README 결정 기록에 아래를 옮겨 적어야 한다(이 작업은 README�
 - 참여를 끄면 그 알람의 원격 해제·스누즈 수신 동의도 철회된다(웹 포함, 다시 참여해도 되살아나지 않음).
 - Flyway **V3 `device_alarm_acks`는 로컬·테스트에만 적용**, 운영 배포(=자동 마이그레이션)는 사용자 승인 후.
 - storage v4(기기 DB): 철회류 outbox(`RevocationKind`)는 먼저 보내고 세션 철회는 마지막, 계정 purge 때 대기 중 철회는 남고 초안은 지운다(“초안 버리고 로그아웃”일 때만 purge), 오프라인 재동의는 R0 기준 임시 동의로 저장하고 신규 명령 수신에는 쓰지 않는다.
-- 409 3-way 비교 필드는 이름·시각·반복(요일+종료일 한 묶음)·시간대·시작일·켜짐 6개, 양쪽이 다르게 바꾼 필드는 기본 최신, 조합이 무효면 최신 그대로.
+- 409 3-way 비교 필드는 이름·시각·반복(요일+종료일 한 묶음)·시간대·시작일·켜짐 6개, 양쪽이 다르게 바꾼 필드는 기본 최신, 기본 조합이 무효면 자동 병합 없이 다른 필드 전부를 사용자가 고른다(`needsChoice`).
+- 서버 응답(동기화·재동의 200·409 본문)은 revision이 더 크고 동의 epoch를 낮추지 않을 때만 반영한다(늦게 온 응답이 철회를 되돌리지 않음).
+- 끝나지 않은 철회가 있으면 세션 철회(로그아웃)는 보내지 않고 기다린다. 로그아웃·재로그인 뒤에도 대기 중인 동의 철회·기기 수신 끄기·응답 공개 끄기가 서버 스냅숏보다 우선한다.
+- 승계 미리보기 결과는 (Owner, 그룹)마다 24시간 유지하고 멤버 구성이 바뀔 때만 다시 계산한다(활동 변화로는 바뀌지 않음).
+- 정의를 적용한 기기는 스냅숏으로 받은 것과 자기가 저장한 것도 `AckBatch.alarms`로 보고한다(3.1).
 
 ## 8. P8 나머지 — 3-way·초안·임시 동의·storage v4 (커밋 `b6c9fee`·`3049f34`)
 
 | 항목 | 구현 | 검증 |
 |---|---|---|
-| `DefinitionMerge.threeWay`(shared) | 필드: TITLE·TIME·REPEAT(요일+종료일, 한 번 울림에는 종료일이 없어서 묶음)·ZONE·START_DATE·ENABLED. 한쪽만 바뀜 → 그쪽, 양쪽이 같게 바꿈 → 그 값, 다르게 바꿈 → 충돌(기본 최신). `resolve(choices)`는 무효 규칙(시작일 > 종료일 등)이면 null → 사용자에게 다른 선택을 받게 하고, 기본 조합도 무효면 `merged` = 최신 그대로 | `merge.json` 9케이스(무효 기본값 폴백·전 필드 충돌 포함) |
+| `DefinitionMerge.threeWay`(shared) | 필드: TITLE·TIME·REPEAT(요일+종료일, 한 번 울림에는 종료일이 없어서 묶음)·ZONE·START_DATE·ENABLED. 한쪽만 바뀜 → 그쪽, 양쪽이 같게 바꿈 → 그 값, 다르게 바꿈 → 충돌(기본 최신). `needsChoice` = 사용자가 정해야 하는 필드(충돌). 기본 조합이 무효 규칙(시작일 > 종료일 등)이면 **자동 병합 없음**: `defaultValid=false`, `merged=null`, mine과 latest가 다른 모든 필드(한쪽만 바뀐 것 포함)가 `needsChoice`(재검증 3번, 이전의 “최신 그대로” 폴백 제거). `resolve(choices)`는 무효 조합이면 null | `merge.json` 9케이스(무효 기본값 → 선택 필요, 전 필드 충돌 포함) |
 | `DraftPolicy`·`DefinitionDraft`(shared) | 시작 때 확정 정의를 base로 복사, 재편집·재시도·재전송에 base 고정, 신규 초안은 rev 0·base 없음·생성(POST, 같은 Idempotency-Key), 3-way 해결 뒤에만 최신을 base로. 응답 분류: 2xx 확정(초안 삭제) / 409 `REVISION_CONFLICT` 충돌(초안 유지) / 409 `IDEMPOTENCY_IN_PROGRESS`·401·429·5xx·응답 없음 재시도 / 404 `NOT_FOUND` 거절 / 그 밖의 4xx는 그 코드로 거절(초안·base 유지) | `draft.json` 응답 18·흐름 3(강등 거절 → 재편집 → 재시도, 신규 초안 보관 거절, 충돌 → 해결 → 삭제 거절) |
 | 기기 임시 동의(shared `LocalConsent`) | `pendingGrant`(R0, R0 때 켜져 있던 종류, R0 이후 철회한 종류), `source`, `unmet`. `grantLocally`(첫 임시 켜기에서 R0 고정), `revokeLocally`(대기 중인 같은 종류의 임시 켜기 취소), `reconsentBase`(대기 철회 응답 또는 철회가 없으면 현재 확정값으로 `ReconsentCas` 판정), `acceptGrant`, `rejectGrant`(서버 값 채택·`unmet`), `clearUnmet`. 임시 켜기는 수신 명령 허용에 쓰지 않는다(서버 수락 뒤에만) | `reconsent.json` local 6흐름(수락, 사이 쓰기로 거절·채택, 확정값 이동 거절, 이동 없음 수락, 철회가 임시 켜기 취소, 대기 철회 미응답 오류) |
 | storage v4(`3.sqm`) | `definition_draft`(base/draft 열 분리, scope·group_id, 상태·사유, 키), `consent_state`에 임시 동의·출처·unmet 열(+ “임시 켜기가 있으면 R0가 있다” CHECK), outbox kind `DEVICE_RECEIVE_OFF`·`SHARE_OFF`. SQLite 3.22(API 29)는 CHECK·제약 열을 제자리에서 못 바꾸므로 outbox·consent_state를 **이름 변경 → 새로 만들기 → 복사 → 옛 표 삭제**로 다시 만든다 | `LedgerMigrationTest`: v3 행 보존(outbox id·상태·시도 횟수, consent 값), 새 열 기본값, AUTOINCREMENT 이어짐, v3는 새 kind 거부·v4는 허용, 새로 만든 v4 스키마와 동일(열 하나를 일부러 빼면 실패함을 확인) |
@@ -172,7 +179,25 @@ README 결정 기록에 아래를 옮겨 적어야 한다(이 작업은 README�
 
 결정:
 - 새 kind는 `OutboxKind`에 넣지 않고 `RevocationKind`로 분리했다. androidApp `ServerContract.forOutbox`가 `OutboxKind`의 빠짐없는 `when`이라 값을 늘리면 앱 컴파일이 깨진다(이번 작업은 androidApp 수정 금지). 저장 문자열은 같은 outbox 표를 쓴다(5절 Android 연동 주의).
-- 세션 철회(`SESSION_REVOKE`)는 정렬 맨 뒤: 먼저 보내면 같은 세션이 필요한 나머지 업로드가 401이 된다. 계정 purge에서 대기 중인 세션 철회는 지금처럼 지운다(토큰이 없어 보낼 수 없음).
+- 세션 철회(`SESSION_REVOKE`)는 정렬 맨 뒤이고, 같은 namespace에 끝나지 않은 철회(재시도 대기 포함)가 하나라도 있으면 **아예 내주지 않는다**(재검증 2번): 먼저 나가면 철회가 쓸 세션이 끝난다. 철회가 영구히 실패(5xx 반복)하면 서버 쪽 세션 철회도 그만큼 늦어진다 — 로컬 세션·캐시는 이미 지워지므로 개인정보 면에서 철회 쪽을 우선했다. 계정 purge에서 대기 중인 세션 철회는 지금처럼 지운다(토큰이 없어 보낼 수 없음).
 - 초안 내용은 JSON이 아니라 열로 저장했다(CHECK로 불변식 고정: 신규 ⇔ base 없음, 거절 ⇔ 사유 있음, 그룹 ⇔ group_id).
 - 3-way 비교에 시작일·켜짐까지 넣었다(시안은 4필드). 시안에 없는 필드는 대개 한쪽만 바뀌므로 화면에는 충돌 필드만 보여 주면 된다.
+
+## 9. 재검증 반영 (2026-10-22, codex 반려 P1·P2 · Claude 조건부 중 2·낮음 5)
+
+각 항목은 먼저 fixture·테스트로 재현해 실패를 확인한 뒤 고쳤다(shared fixture 20건 어긋남, storage 4건, 서버 1건 실패 → 수정 → 통과).
+
+| # | 지적 | 수정 | 커밋 | 테스트 |
+|---|---|---|---|---|
+| codex P1 | `acceptGrant`·`rejectGrant`가 revision 비교 없이 확정값을 덮어, 최신 철회 R12/OFF 뒤 늦은 R11/ON 응답이 동의·epoch를 되돌림 | `LocalConsent.isNewer`(revision이 더 크고 동의 epoch를 낮추지 않음)를 `applyServer`(아니면 STALE)·`acceptGrant`·`rejectGrant` 모든 응답 경로에 적용. 오래된 응답은 임시 켜기를 더 새 확정값 기준으로 정리만 한다(`unmet`) | `7cc7943` | `reconsent.json` local: 늦은 수락·늦은 거절·epoch 역행 |
+| codex P2 | 철회 우선이 “보낼 시각이 된 행” 사이에서만 보장 → 재시도 대기 철회가 있으면 `SESSION_REVOKE`가 먼저 나가 세션 종료 | `selectDueOutbox`: 끝나지 않은 철회가 하나라도 있으면 `SESSION_REVOKE`를 고르지 않음 | `37e1f8e` | `sessionRevokeWaitsForEveryOpenRevocation`, 기존 정렬 테스트 갱신 |
+| Claude 중 1 | purge 뒤 재로그인하면 `consent_state`(대기 철회 표시)가 사라져 스냅숏의 ON이 원격 명령을 허용 | 저장·읽기 때 같은 namespace의 끝나지 않은 `CONSENT_REVOKE` 행(payload `type`, 못 읽으면 둘 다)으로 대기 철회를 다시 세움. 기기 수신 끄기·응답 공개 끄기는 `receiveEnabled`·`shareResponse`가 같은 규칙 | `37e1f8e` | `pendingRevocationsBeatTheSnapshotAfterAPurge` |
+| Claude 중 2 | `enqueueRevocation`이 public인데 앱 업로더는 모르는 kind를 TERMINAL → 철회가 조용히 사라질 수 있음 | `@RequiresOptIn` `RevocationOutboxApi`, `OutboxRouting.keepWhenUnmapped`(알려진 철회 kind는 행 유지), 앱 `ServerContract.kt`의 모르는 kind 분기 **한 줄**을 이 함수로(NOT_CONFIGURED) | `37e1f8e` | `revocationKindsAreKeptWhenAnUploaderCannotRouteThem`, `:androidApp:testDebugUnitTest` 49 통과 |
+| Claude 낮음~중 3 | 무효 기본 병합이 충돌 없이 최신을 돌려줘 사실상 LWW | `defaultValid`·`needsChoice` 노출, 무효면 `merged=null`·다른 필드 전부 선택 대상 | `c5fe7f3` | `merge.json` `invalid-default-needs-a-choice`(기대값 수정), 모든 케이스에 `needsChoice` 검사 |
+| Claude 낮음 4 | 승계 미리보기 제한이 약함 | (Owner, 그룹)별 24시간 캐시, 멤버 구성(누구·역할·멤버십 기간·보관)이 바뀔 때만 재계산, 시간당 20회 제한 유지. 실제 나가기·삭제는 항상 실시간 규칙 | `8132bff` | `successionPreviewIsStableForADayUnlessMembershipChanges`, 기존 미리보기 테스트는 하루 뒤 재확인으로 갱신 |
+| Claude 낮음 5 | `grantLocally` 빈 집합 | `require(types.isNotEmpty())` | `7cc7943` | `reconsent.json` `empty-grant-is-an-error` |
+| Claude 낮음 6 | 3.sqm: 대기 철회 행의 출처·AUTOINCREMENT 시퀀스 | 대기 철회가 있던 행은 `LOCAL_REVOKE`, `sqlite_sequence`를 옛 표에서 복사(삭제된 id 재사용 없음) | `37e1f8e` | `LedgerMigrationTest`(삭제된 id 3 다음은 4, 출처 LOCAL_REVOKE) |
+| Claude 낮음 7 | 변경을 만든 기기의 보고 계약 | 3.1 “클라이언트 계약” | 문서 | — |
+
+androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 
