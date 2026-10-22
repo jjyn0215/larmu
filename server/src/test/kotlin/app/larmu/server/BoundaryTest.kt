@@ -18,7 +18,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.serialization.SerializationException
 import kotlin.test.*
 
-/** AGENTS.md boundary: the server reuses shared domain but never loads local DB, UI or device SDK classes. */
+/** AGENTS.md boundary: the server reuses shared domain but never loads local DB, UI (:shared:ui) or device SDK classes. */
 class BoundaryTest {
     @Test fun sharedDomainRunsOnServerJvm() {
         val planned = Instant.parse("2026-10-13T07:00:00Z")
@@ -51,11 +51,13 @@ class BoundaryTest {
     @Test fun runtimeClasspathHasNoTestOrClientModules() {
         val jars = requireNotNull(System.getProperty("larmu.runtimeClasspath")) { "larmu.runtimeClasspath not set" }.split("|")
         assertTrue(jars.any { it.startsWith("shared-jvm") }, "shared domain must be on the runtime classpath: $jars")
-        val forbidden = jars.filter { jar -> listOf("conformance", "storage", "sqldelight", "sqlite", "compose", "android").any { it in jar.lowercase() } }
+        val forbidden = jars.filter { jar -> listOf("conformance", "storage", "sqldelight", "sqlite", "compose", "android", "skiko").any { it in jar.lowercase() } }
         assertTrue(forbidden.isEmpty(), "test/client-only jars on server runtime classpath: $forbidden")
         // P9: the API client (:shared:client, jar client-jvm) and its HTTP client stack are the apps' side, never the server's.
         val apiClient = jars.filter { it.startsWith("client-jvm") || it.startsWith("ktor-client-") }
         assertTrue(apiClient.isEmpty(), "API client jars on server runtime classpath: $apiClient")
+        // Shared UI (P10): the :shared:ui desktop jar is ui-desktop.jar; Compose MP desktop jars are ui-*/runtime-*/foundation-* too.
+        assertTrue(jars.none { it.startsWith("ui-") || it.startsWith("foundation-") || it.startsWith("components-resources") }, "shared UI/Compose jars on server runtime classpath: $jars")
         // M3: Firebase Admin Java SDK is the server-side SDK (PRD 6.1); its Firestore/Storage clients stay excluded (PRD 6.6 RSS).
         assertTrue(jars.any { it.startsWith("firebase-admin") }, "firebase-admin missing: $jars")
         assertTrue(jars.none { "firestore" in it || it.startsWith("google-cloud-storage") }, "unused Firebase clients on classpath: $jars")
@@ -76,6 +78,11 @@ class BoundaryTest {
             // P9 API client (:shared:client): apps only.
             "app.larmu.client.LarmuApi",
             "app.larmu.client.OutboxSender",
+            // Shared UI (P10): ports, generated contract code, Compose MP resources and the desktop Skia runtime.
+            "app.larmu.ui.platform.PlatformPorts",
+            "app.larmu.ui.contract.LarmuTokens",
+            "org.jetbrains.compose.resources.StringResource",
+            "org.jetbrains.skiko.Library",
             // Device-only Firebase/Play services classes. The server will use Firebase Admin Java SDK
             // (PRD 6.1/7.2), so com.google.firebase.FirebaseApp must stay allowed. Checked 2026-10-15:
             // none of these exist in the 115 runtime jars of com.google.firebase:firebase-admin:9.11.0

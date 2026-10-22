@@ -23,6 +23,8 @@ teamproject1 코드 복사 금지.
 `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
 KMP 모듈은 `com.android.kotlin.multiplatform.library`(P11): Android 단위는 `:shared:testAndroidHostTest`, 계측 APK는 `:shared:assembleAndroidDeviceTest`·`:androidApp:assembleDebugAndroidTest`.
+공유 UI·UI 계약(P4·P10): `./gradlew :shared:ui:desktopTest`(Android SDK 없이: `-PenableAndroid=false -PenableDesktop=true`),
+`node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs && pnpm -C web test:gen`. 문구 원본은 `ui-contract/i18n/strings.json`(추가 절차는 ui-contract/README).
 
 API 경로: 제품 API는 `/api/v1/...`, 프로세스 health는 `/api/health`.
 Caddy `handle /api/*`는 prefix를 보존한다. 웹 API base는 `/api/v1`.

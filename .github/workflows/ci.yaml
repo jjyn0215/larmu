@@ -22,6 +22,8 @@ jobs:
       # AGENTS.md verification set; storage and Android unit tests were missing from the M0 draft.
       - run: ./gradlew -PenableIos=false :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :server:test
       - run: ./gradlew -PenableIos=false :androidApp:testDebugUnitTest :androidApp:assembleDebug
+      # P10 shared UI: desktop JVM Compose UI test + ui-contract strings round trip (checkUiBoundary runs before compiling).
+      - run: ./gradlew -PenableIos=false :shared:ui:desktopTest
       # Server-only configuration must keep building without the Android SDK or SQLDelight.
       - run: ./gradlew -PenableAndroid=false -PenableIos=false :server:installDist
   web:
@@ -37,6 +39,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm -C web install --frozen-lockfile
+      # UI contract: strings.json rules + design snapshot inclusion, tokens.json = tokens.css/motion.js, web CSS generator.
+      - run: node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs
+      - run: pnpm -C web test:gen
       - run: pnpm -C web build
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
   image:

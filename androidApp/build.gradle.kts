@@ -27,7 +27,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
-    implementation(project(":shared")); implementation(project(":shared:storage")); implementation(project(":shared:client"))
+    implementation(project(":shared")); implementation(project(":shared:storage")); implementation(project(":shared:client")); implementation(project(":shared:ui"))
     implementation(compose.material3); implementation(libs.activity.compose)
     implementation(libs.sqldelight.android.driver)
     implementation(libs.work.runtime)
@@ -60,7 +60,13 @@ androidComponents {
                     check("Lapp/larmu/shared/domain/OccurrenceId;" in dex) { "${apk.name}: shared domain missing, scan is not reading dex" }
                     check("Lapp/larmu/shared/conformance/" !in dex) { "${apk.name}: test-only conformance runner packaged" }
                     check("Lapp/larmu/client/OutboxSender;" in dex) { "${apk.name}: API client (:shared:client) missing" }
-                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain and API client present, conformance absent")
+                    // Shared UI (P10): common ports and generated contract code are packaged, desktop-only code and Skia are not.
+                    check("Lapp/larmu/ui/platform/PlatformPorts;" in dex && "Lapp/larmu/ui/contract/LarmuTokens;" in dex) { "${apk.name}: shared UI missing" }
+                    check("Lapp/larmu/ui/platform/PreviewPorts;" !in dex) { "${apk.name}: desktop-only preview ports packaged" }
+                    check("Lorg/jetbrains/skiko/" !in dex) { "${apk.name}: desktop Skia runtime packaged" }
+                    val strings = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.filter { it.startsWith("assets/composeResources/") && "strings" in it }.toList() }
+                    check(strings.any { "/values/" in it } && strings.any { "/values-ko/" in it }) { "${apk.name}: ui-contract strings (values, values-ko) not packaged: $strings" }
+                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain, API client and UI present, conformance and desktop code absent, ${strings.size} contract string tables")
                 }
             }
         }

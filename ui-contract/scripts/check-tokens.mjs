@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+// Compares ui-contract/tokens.json with its design sources (m4-m5-plan 2.3: once at migration, again on every design change):
+//   css/tokens.css      every custom property per block (:root, data-sky, data-theme, no-blur), every data-sky/data-theme
+//                       block (one only tokens.css has fails) and the @property initial values
+//   js/motion.js        SPRINGS [response, damping]
+//   css/app.css·web.css the set of backdrop-filter blur radii
+// Values are compared after normalising whitespace, quotes and number spelling (.20 = 0.2), so formatting never hides a change.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const read = (p) => readFileSync(root + p, 'utf8');
+
+export function norm(value) {
+  return String(value).toLowerCase().replace(/['"]/g, '').replace(/\s+/g, ' ').replace(/\s*([,()])\s*/g, '$1').trim()
+    .replace(/#[0-9a-f]{3,8}\b|-?\d*\.?\d+/g, (m) => (m.startsWith('#') ? m : String(Number(m))));
+}
+
+export function parseCss(css) {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const blocks = {};
+  for (const m of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = m[1].trim().replace(/\s+/g, ' ');
+    const decls = blocks[selector] || (blocks[selector] = {});
+    for (const d of m[2].split(';')) {
+      const i = d.indexOf(':');
+      if (i > 0) decls[d.slice(0, i).trim()] = d.slice(i + 1).trim();
+    }
+  }
+  return blocks;
+}
+
+const px = (n) => `${n}px`;
+const shadow = (s) => `0 ${s.y}px ${s.blur}px ${s.color}`;
+
+/** Expected CSS blocks (custom property → value) from tokens.json, keyed like tokens.css selectors. */
+export function expectedBlocks(t) {
+  const rootVars = { '--font': t.typography.font.join(', ') };
+  for (const [k, v] of Object.entries(t.typography.size)) rootVars[`--${k}`] = v.maxPx == null ? `${v.rem}rem` : `min(${v.rem}rem, ${v.maxPx}px)`;
+  for (const [k, v] of Object.entries(t.typography.weight)) rootVars[`--${k}`] = String(v);
+  for (const group of [t.spacing, t.radius, t.size]) for (const [k, v] of Object.entries(group)) rootVars[`--${k}`] = px(v);
+  for (const [k, v] of Object.entries(t.motion.easing)) rootVars[`--${k}`] = `cubic-bezier(${v.join(', ')})`;
+  const blocks = { ':root': rootVars };
+  for (const [name, s] of Object.entries(t.sky.stages)) {
+    blocks[`.skyhost[data-sky='${name}']`] = Object.fromEntries(['s1', 's2', 's3', 's4', 'glow', 'stars'].map((k) => [`--${k}`, String(s[k])]));
+  }
+  for (const [name, th] of Object.entries(t.theme.themes)) {
+    const vars = { 'color-scheme': name };
+    for (const [k, v] of Object.entries(th.colors)) vars[`--${k}`] = v;
+    for (const [k, v] of Object.entries(th.shadows)) vars[`--${k}`] = shadow(v);
+    blocks[`.skyhost[data-theme='${name}']`] = vars;
+  }
+  blocks["html[data-noblur='1'] .skyhost"] = Object.fromEntries(Object.entries(t.theme.noBlur).map(([k, v]) => [`--${k}`, `var(--${v})`]));
+  return blocks;
+}
+
+export function initialValue(t, k) {
+  const { initial } = t.interpolation;
+  if (k in initial && k !== 'sky' && k !== 'theme') return initial[k];
+  const sky = t.sky.stages[initial.sky];
+  return k in sky ? sky[k] : t.theme.themes[initial.theme].colors[k];
+}
+
+export function check(tokens, sources) {
+  const problems = [];
+  const css = parseCss(sources.tokensCss);
+  let compared = 0;
+  const expected = expectedBlocks(tokens);
+  // A sky stage or theme that only tokens.css has (new block) is a difference too, not just values in known blocks.
+  for (const selector of Object.keys(css)) {
+    if (/\[data-(sky|theme)=/.test(selector) && !(selector in expected)) problems.push(`${selector}: block in tokens.css, missing from tokens.json`);
+  }
+  for (const [selector, want] of Object.entries(expected)) {
+    const have = Object.fromEntries(Object.entries(css[selector] || {}).filter(([k]) => k.startsWith('--') || k in want));
+    for (const k of new Set([...Object.keys(want), ...Object.keys(have)])) {
+      compared++;
+      if (!(k in have)) problems.push(`${selector} ${k}: in tokens.json, not in tokens.css`);
+      else if (!(k in want)) problems.push(`${selector} ${k}: in tokens.css, missing from tokens.json`);
+      else if (norm(have[k]) !== norm(want[k])) problems.push(`${selector} ${k}: tokens.css ${have[k]} ≠ tokens.json ${want[k]}`);
+    }
+  }
+  // @property registrations: the animated set; initial values = initial sky + theme unless overridden.
+  const registered = {};
+  for (const m of sources.tokensCss.matchAll(/@property\s+--([\w-]+)\s*\{[^}]*initial-value:\s*([^;]+);/g)) registered[m[1]] = m[2].trim();
+  const { animated } = tokens.interpolation;
+  for (const k of new Set([...animated, ...Object.keys(registered)])) {
+    compared++;
+    const want = initialValue(tokens, k);
+    if (!(k in registered)) problems.push(`@property --${k}: animated in tokens.json, not registered in tokens.css`);
+    else if (!animated.includes(k)) problems.push(`@property --${k}: registered in tokens.css, not animated in tokens.json`);
+    else if (norm(registered[k]) !== norm(want)) problems.push(`@property --${k}: initial ${registered[k]} ≠ ${want}`);
+  }
+  // Springs.
+  const springSrc = sources.motionJs.slice(sources.motionJs.indexOf('const SPRINGS = {'));
+  const springs = {};
+  for (const m of springSrc.slice(0, springSrc.indexOf('};')).matchAll(/(\w+):\s*\[([\d.]+),\s*([\d.]+)\]/g)) springs[m[1]] = [Number(m[2]), Number(m[3])];
+  for (const k of new Set([...Object.keys(springs), ...Object.keys(tokens.motion.springs)])) {
+    compared++;
+    const s = tokens.motion.springs[k];
+    if (!s) problems.push(`spring ${k}: in motion.js, missing from tokens.json`);
+    else if (!springs[k]) problems.push(`spring ${k}: in tokens.json, not in motion.js`);
+    else if (s.response !== springs[k][0] || s.damping !== springs[k][1]) problems.push(`spring ${k}: motion.js ${springs[k]} ≠ ${s.response},${s.damping}`);
+  }
+  // Blur radii: same set of values as the backdrop-filter radii used by the design CSS.
+  const radii = new Set([...sources.appCss.matchAll(/backdrop-filter:\s*blur\((\d+)px\)/g)].map((m) => Number(m[1])));
+  const blur = new Set(Object.values(tokens.blur));
+  compared++;
+  if ([...radii].some((r) => !blur.has(r)) || [...blur].some((r) => !radii.has(r))) {
+    problems.push(`blur radii: design css ${[...radii].sort((a, b) => a - b)} ≠ tokens.json ${[...blur].sort((a, b) => a - b)}`);
+  }
+  return { problems, compared };
+}
+
+function main() {
+  const tokens = JSON.parse(read('ui-contract/tokens.json'));
+  const { problems, compared } = check(tokens, {
+    tokensCss: read('design/final/css/tokens.css'),
+    motionJs: read('design/final/js/motion.js'),
+    appCss: read('design/final/css/app.css') + read('design/final/css/web.css'),
+  });
+  if (problems.length) {
+    problems.forEach((p) => console.error(p));
+    console.error(`${problems.length} difference(s) between ui-contract/tokens.json and design/final`);
+    process.exit(1);
+  }
+  console.log(`ui-contract/tokens.json matches design/final (${compared} values: tokens.css, motion.js springs, blur radii)`);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();

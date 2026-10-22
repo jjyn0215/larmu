@@ -31,3 +31,5 @@ keystore.properties
 *.hprof
 __pycache__/
 *.pyc
+# Build-time CSS from ui-contract/tokens.json (web/scripts/gen-tokens-css.mjs)
+web/src/generated/
