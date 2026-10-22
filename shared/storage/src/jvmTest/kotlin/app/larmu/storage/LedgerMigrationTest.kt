@@ -27,7 +27,10 @@ class LedgerMigrationTest {
         QueryResult.Value(rows)
     }, 0).value
 
-    /** Structure (columns, PKs, defaults, indexes) plus whitespace/comment-normalized DDL including CHECKs. */
+    /**
+     * Structure (columns, PKs, defaults, indexes) plus whitespace/comment-normalized DDL including CHECKs. ALTER TABLE ADD COLUMN
+     * (v6) appends "\n, column" to the stored DDL, so whitespace before a comma is dropped too.
+     */
     private fun SqlDriver.schema(): List<String> {
         val objects = strings("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name", 4)
         val tables = strings("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name", 1)
@@ -38,7 +41,7 @@ class LedgerMigrationTest {
                 listOf("$t:index:$idx") + strings("PRAGMA index_info($name)", 3).map { "$t:$name:$it" }
             }
         }
-        val normalized = objects.map { row -> row.replace(Regex("--[^\n]*"), "").replace(Regex("\\s+"), " ").replace("( ", "(").replace(" )", ")") }
+        val normalized = objects.map { row -> row.replace(Regex("--[^\n]*"), "").replace(Regex("\\s+"), " ").replace("( ", "(").replace(" )", ")").replace(" ,", ",") }
         return normalized + columns + indexes
     }
 
@@ -50,7 +53,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(5, AlarmDatabase.Schema.version)
+        assertEquals(6, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -148,7 +151,7 @@ class LedgerMigrationTest {
                 "VALUES ('ns', 'r1', 'CONSENT_REVOKE', '$stuck', '{\"type\":\"DISMISS\"}', 'DONE', 1000, 900), " +
                 "('ns', 'r2', 'CONSENT_REVOKE', '$queued', '{\"type\":\"DISMISS\"}', 'PENDING', 1000, 950)", 0)
             val before = d.strings("SELECT $columns FROM consent_state ORDER BY alarm_id", 23)
-            AlarmDatabase.Schema.migrate(d, 4, 5)
+            AlarmDatabase.Schema.migrate(d, 4, AlarmDatabase.Schema.version)
             assertEquals(fresh, d.schema())
             assertEquals(before, d.strings("SELECT $columns FROM consent_state ORDER BY alarm_id", 23))
             val ledger = LocalLedger(AlarmDatabase(d))
@@ -166,6 +169,31 @@ class LedgerMigrationTest {
             assertEquals(false, ledger.receiveEnabled("ns", "d1"))
             assertEquals(app.larmu.shared.domain.Outcome.APPLIED, ledger.applyServerSharing("ns", "g1", true, 3))
             assertEquals(true, ledger.shareResponse("ns", "g1"))
+        }
+    }
+
+    /**
+     * Review alt2 re-check (v5→v6): outbox gets refused_status (null for every existing row, so an open revocation still holds the
+     * session revoke until the server refuses it); rows and ids survive and the result equals the fresh v6 schema.
+     */
+    @Test fun migrationFromV5AddsTheRefusalMark() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 5)
+            d.execute(null, "INSERT INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error) " +
+                "VALUES ('ns', 'r1', 'SHARE_OFF', 'g1', '{}', 'PENDING', 2, 1000, 900, '503: unavailable'), " +
+                "('ns', 's1', 'SESSION_REVOKE', 'device', '{}', 'PENDING', 0, 1000, 950, NULL)", 0)
+            val before = d.strings("SELECT id, idempotency_key, kind, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox ORDER BY id", 8)
+            AlarmDatabase.Schema.migrate(d, 5, 6)
+            assertEquals(fresh, d.schema())
+            assertEquals(before, d.strings("SELECT id, idempotency_key, kind, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox ORDER BY id", 8))
+            assertEquals(listOf("null", "null"), d.strings("SELECT refused_status FROM outbox ORDER BY id", 1))
+            val ledger = LocalLedger(AlarmDatabase(d))
+            val at = kotlinx.datetime.Instant.fromEpochMilliseconds(1000)
+            assertEquals(listOf("r1"), ledger.due("ns", at).map { it.idempotency_key }, "an unrefused revocation still holds the session revoke")
+            ledger.fail(ledger.due("ns", at).single().id, 400, "refused", at)
+            assertEquals(listOf("r1", "s1"), ledger.due("ns", at).map { it.idempotency_key })
         }
     }
 }

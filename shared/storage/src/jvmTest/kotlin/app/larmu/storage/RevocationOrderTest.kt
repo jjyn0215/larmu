@@ -16,12 +16,14 @@ import kotlin.time.Duration.Companion.hours
 
 /**
  * Every order of the events around revocations (P8 2nd re-review, review alt2): answers (also twice), server values older than,
- * equal to and newer than them, a logout and the same account's login (purge), a refusal (400) or a terminal answer (404), and
- * an offline re-consent. The expected state comes from reference models written from the rules alone, not from the ledger:
- * - unsent: a revocation row neither answered nor ended by 403/404/410 (a refusal keeps it, with its error shown);
+ * equal to and newer than them, a logout and the same account's login (purge), a refusal (400), a transient failure (503) or a
+ * terminal answer (404), and an offline re-consent. The expected state comes from reference models written from the rules
+ * alone, not from the ledger:
+ * - unsent: a revocation row neither answered nor ended by 403/404/410 (a refusal or a transient failure keeps it, with its error);
  * - known: the newest server value since the last purge (by revision; device receiving has no version, so the latest);
  * - effective: what is known, turned off while something unsent covers it;
- * - the session revoke is handed out only while nothing is unsent, and a purge drops it;
+ * - the session revoke is handed out only while no unsent revocation is unrefused (a refusal reached the server: PRD 6.4 해석,
+ *   거절 수신 = 보냄), and a purge drops it;
  * - a re-consent CAS is computed only when nothing is unsent, from R0 and the confirmed value (m4-api-gap 2.3-2).
  * After every step the ledger must match the model, and a second ledger over the same database (a restart) must read the same.
  */
@@ -50,19 +52,27 @@ class RevocationOrderTest {
     // ---------------- one revocation of each kind ----------------
 
     /** ANSWER = the row's own 2xx answer; OLD / SAME / NEWER = a server value older than, equal to, newer than it. */
-    private enum class Ev { ANSWER, OLD, SAME, NEWER, PURGE, TERMINAL, REFUSED }
+    private enum class Ev { ANSWER, OLD, SAME, NEWER, PURGE, TERMINAL, REFUSED, UNAVAILABLE }
 
     private enum class Row { OPEN, DONE, ENDED, GONE }
 
     private class Model<V>(var known: V?, private val newer: (V, V) -> Boolean) {
         var row = Row.OPEN
-        var refusals = 0L
+        var attempts = 0L
+        var last: Pair<Int?, String>? = null
+        var refusedStatus: Int? = null
         var sessionQueued = true
         val unsent get() = row == Row.OPEN
+        val holdsSession get() = unsent && refusedStatus == null
         fun learn(v: V) { if (known == null || newer(v, known!!)) known = v }
         fun answer(v: V) { if (row != Row.GONE) { row = Row.DONE; learn(v) } }
         fun terminal() { if (row == Row.OPEN) row = Row.ENDED }
-        fun refused() { if (row == Row.OPEN) refusals++ }
+        fun failed(status: Int?, error: String, refusal: Boolean) {
+            if (row != Row.OPEN) return
+            attempts++
+            last = status to error
+            if (refusal) refusedStatus = status
+        }
         fun purge() { if (row != Row.OPEN) row = Row.GONE; known = null; sessionQueued = false }
     }
 
@@ -72,6 +82,8 @@ class RevocationOrderTest {
         listOf(Ev.TERMINAL, Ev.OLD, Ev.SAME, Ev.NEWER, Ev.PURGE),
         listOf(Ev.REFUSED, Ev.REFUSED, Ev.ANSWER, Ev.SAME, Ev.NEWER, Ev.PURGE),
         listOf(Ev.REFUSED, Ev.TERMINAL, Ev.OLD, Ev.NEWER, Ev.PURGE),
+        listOf(Ev.UNAVAILABLE, Ev.REFUSED, Ev.UNAVAILABLE, Ev.ANSWER, Ev.PURGE),
+        listOf(Ev.UNAVAILABLE, Ev.UNAVAILABLE, Ev.SAME, Ev.TERMINAL, Ev.PURGE),
     )
 
     /**
@@ -91,11 +103,12 @@ class RevocationOrderTest {
             fun verify(label: String) {
                 check(ledger, model, label)
                 check(LocalLedger(AlarmDatabase(driver)), model, "$label (restart)")
-                assertEquals(listOfNotNull("revocation".takeIf { model.unsent }, "logout".takeIf { model.sessionQueued && !model.unsent }),
+                assertEquals(listOfNotNull("revocation".takeIf { model.unsent }, "logout".takeIf { model.sessionQueued && !model.holdsSession }),
                     ledger.due(ns, horizon).map { if (it.id == row) "revocation" else it.idempotency_key }, "$label: due")
                 assertEquals(if (model.unsent) 1L else 0L, ledger.logoutWarning(ns).revocations, "$label: logout warning")
-                assertEquals(if (model.unsent && model.refusals > 0) listOf(RevocationError(kind, target, model.refusals, 400, "refused")) else emptyList(),
-                    ledger.revocationErrors(ns), "$label: errors")
+                val last = model.last
+                assertEquals(if (model.unsent && last != null) listOf(RevocationError(kind, target, model.attempts, last.first, last.second, model.refusedStatus))
+                    else emptyList(), ledger.revocationErrors(ns), "$label: errors")
             }
             verify("$order start")
             order.forEachIndexed { i, ev ->
@@ -103,7 +116,8 @@ class RevocationOrderTest {
                     Ev.ANSWER -> values.getValue(ev).let { answer(ledger, row, it); model.answer(it) }
                     Ev.OLD, Ev.SAME, Ev.NEWER -> values.getValue(ev).let { serve(ledger, it); model.learn(it) }
                     Ev.TERMINAL -> { ledger.fail(row, 404, "gone", retryAt); model.terminal() }
-                    Ev.REFUSED -> { ledger.fail(row, 400, "refused", retryAt); model.refused() }
+                    Ev.REFUSED -> { ledger.fail(row, 400, "refused", retryAt); model.failed(400, "refused", refusal = true) }
+                    Ev.UNAVAILABLE -> { ledger.fail(row, 503, "unavailable", retryAt); model.failed(503, "unavailable", refusal = false) }
                     Ev.PURGE -> { ledger.purgeNamespace(ns); model.purge() }
                 }
                 verify("$order @$i $ev")
@@ -111,7 +125,7 @@ class RevocationOrderTest {
         }
     }.size
 
-    private val singleRowCases = 360 + 60 + 120 + 360 + 120
+    private val singleRowCases = 360 + 60 + 120 + 360 + 120 + 60 + 60
 
     @Test fun consentRevokeInEveryOrder() {
         // R11 before this device's revoke, R12 its answer (DISMISS off), R13 a re-consent the server wrote after it. SNOOZE stays on.

@@ -17,6 +17,7 @@ import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.ReceiverContext
 import app.larmu.shared.protocol.StopOccurrence
 import app.larmu.storage.OutboxKind
+import app.larmu.storage.OutboxRouting
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlin.test.Test
@@ -39,6 +40,11 @@ class ServerContractTest {
         assertEquals(UploadResult.SENT, ServerRoutes.classify(200))
         listOf(null, 401, 429, 500, 503).forEach { assertEquals(UploadResult.RETRY, ServerRoutes.classify(it), "$it") }
         listOf(400, 403, 404, 409, 410, 422).forEach { assertEquals(UploadResult.TERMINAL, ServerRoutes.classify(it), "$it") }
+        // The shared rule agrees for ordinary rows; revocations end only on 403/404/410 (their 400/409/422 keep the row).
+        listOf(null, 400, 401, 403, 404, 408, 409, 410, 422, 429, 500, 503).forEach {
+            assertEquals(ServerRoutes.classify(it) == UploadResult.TERMINAL, OutboxRouting.ends("ACTION", it), "$it")
+            assertEquals(it in OutboxRouting.TERMINAL, OutboxRouting.ends("CONSENT_REVOKE", it), "revocation $it")
+        }
         val sent = mutableListOf<Pair<ApiCall, String>>()
         val uploader = ApiOutboxUploader { call, key, _ -> sent += call to key; 200 }
         assertEquals(UploadResult.SENT, uploader.upload("action-1", "ACTION", occurrence, "{}"))

@@ -1,0 +1,4 @@
+-- v5 -> v6 (review alt2 re-check): a revocation the server received and refused (400/409/422 …) counts as sent, so it no longer
+-- holds the session revoke (PRD 6.4 해석: 거절 수신 = 보냄); the row itself stays queued and blocking. refused_status keeps the
+-- latest refusal (null = never refused). LedgerMigrationTest proves migrate(5->6) keeps the rows and yields the fresh v6 schema.
+ALTER TABLE outbox ADD COLUMN refused_status INTEGER;

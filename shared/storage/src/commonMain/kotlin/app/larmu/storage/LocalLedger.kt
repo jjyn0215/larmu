@@ -91,17 +91,29 @@ object OutboxRouting {
      * either — but a revocation only on [TERMINAL]: FR-025, an off never lapses silently, so 400/409/422 keep it queued.
      */
     fun ends(kind: String, status: Int?): Boolean = when {
-        status == null || status == 401 || status == 408 || status == 429 || status >= 500 -> false
+        status == null || retried(status) -> false
         isRevocation(kind) -> status in TERMINAL
         else -> true
     }
+
+    /**
+     * A revocation answer that keeps the row although the server received it and said no (400/409/422 and the like). The
+     * revocation counts as sent from then on (PRD 6.4 해석: 거절 수신 = 보냄): it no longer holds the session revoke, while the row
+     * stays queued and blocking and is sent again (also after the same account logs in again).
+     */
+    fun refused(kind: String, status: Int?): Boolean = isRevocation(kind) && status != null && !retried(status) && status !in TERMINAL
+
+    private fun retried(status: Int) = status == 401 || status == 408 || status == 429 || status >= 500
 }
 
 /**
  * A revocation still queued after a failed attempt (design/final 철회 outbox): the app shows that the off holds on this device
- * but the server has not taken it. [status] is the last HTTP answer, null when there was none.
+ * but the server has not taken it. [status] is the last attempt's HTTP answer, null when there was none (offline, timeout);
+ * [refusedStatus] the latest refusal ([OutboxRouting.refused]), kept through later failures, null if never refused.
  */
-data class RevocationError(val kind: RevocationKind, val aggregateId: String, val attempts: Long, val status: Int?, val error: String)
+data class RevocationError(
+    val kind: RevocationKind, val aggregateId: String, val attempts: Long, val status: Int?, val error: String, val refusedStatus: Int? = null,
+)
 
 /** What a logout would leave behind (design/final 로그아웃·재로그인): unsent drafts are lost, revocations stay queued. */
 data class LogoutWarning(val drafts: Long, val revocations: Long)
@@ -600,21 +612,27 @@ class LocalLedger(private val db: AlarmDatabase) {
      * and is never retried; for a revocation that is only 403/404/410 (PRD 6.4), and the off ends with it — the alarm,
      * membership or device is gone and the server value decides. Otherwise the row stays queued (a revocation keeps blocking,
      * FR-025) and is tried again at [nextAttemptAt] — exponential backoff with jitter, same idempotency key — with [error] kept
-     * on it for the app ([revocationErrors]). Returns true if the row ended.
+     * on it for the app ([revocationErrors]); a revocation the server refused ([OutboxRouting.refused]) no longer holds the
+     * session revoke. Returns true if the row ended.
      */
     fun fail(id: Long, status: Int?, error: String, nextAttemptAt: Instant): Boolean = db.transactionWithResult {
         require(status == null || status !in 200..299) { "a 2xx completes the row" }
         val kind = sync.selectOutboxById(id).executeAsOneOrNull()?.kind ?: return@transactionWithResult false
         val text = "${status ?: NO_ANSWER}: $error"
         val ends = OutboxRouting.ends(kind, status)
-        if (ends) sync.markOutboxDead(text, id) else sync.markOutboxRetry(nextAttemptAt.toEpochMilliseconds(), text, id)
+        when {
+            ends -> sync.markOutboxDead(text, id)
+            OutboxRouting.refused(kind, status) -> sync.markOutboxRefused(nextAttemptAt.toEpochMilliseconds(), text, status!!.toLong(), id)
+            else -> sync.markOutboxRetry(nextAttemptAt.toEpochMilliseconds(), text, id)
+        }
         ends
     }
 
     /** Revocations still queued after a failed attempt, oldest first (the app shows them; see [RevocationError]). */
     fun revocationErrors(ns: String): List<RevocationError> = sync.selectRevocationErrors(ns).executeAsList().map { r ->
         val text = r.last_error!!
-        RevocationError(RevocationKind.valueOf(r.kind), r.aggregate_id, r.attempt, text.substringBefore(": ").toIntOrNull(), text.substringAfter(": "))
+        RevocationError(RevocationKind.valueOf(r.kind), r.aggregate_id, r.attempt, text.substringBefore(": ").toIntOrNull(), text.substringAfter(": "),
+            r.refused_status?.toInt())
     }
     fun outboxCount(ns: String, status: String): Long = sync.countOutbox(ns, status).executeAsOne()
 

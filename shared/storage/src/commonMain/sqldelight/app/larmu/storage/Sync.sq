@@ -1,6 +1,8 @@
 -- Offline outbox (PRD 6.4 큐·삭제): same idempotency key on every retry, terminal codes end the row. Revocations (consent revoke,
 -- device receive off, response sharing off; v4) are sent first and survive an account purge (design/final 철회 outbox). An open
 -- revocation row is the only record that the off has not reached the server (v5); it ends together with the server's answer.
+-- refused_status (v6): the latest refusal (400/409/422 …) of a revocation that stays queued; the server received it, so it no
+-- longer holds the session revoke (PRD 6.4 해석: 거절 수신 = 보냄). Null = never refused.
 CREATE TABLE outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_ns TEXT NOT NULL,
@@ -12,7 +14,8 @@ CREATE TABLE outbox (
   attempt INTEGER NOT NULL DEFAULT 0,
   next_attempt_at_ms INTEGER NOT NULL,
   created_at_ms INTEGER NOT NULL,
-  last_error TEXT
+  last_error TEXT,
+  refused_status INTEGER
 );
 CREATE INDEX outbox_due ON outbox(owner_ns, status, next_attempt_at_ms);
 
@@ -92,11 +95,11 @@ selectOutboxById:
 SELECT * FROM outbox WHERE id = ?;
 
 -- Revocations first, the session revoke last (it ends the session the others need), then by due time. While any revocation
--- of the namespace is still open (even one waiting for its retry) the session revoke is not handed out at all.
+-- of the namespace is still unsent (open, even one waiting for its retry, and never refused) the session revoke is not handed out.
 selectDueOutbox:
 SELECT * FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND next_attempt_at_ms <= ?
   AND (kind <> 'SESSION_REVOKE' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
-    AND r.kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF')) = 0)
+    AND r.kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND r.refused_status IS NULL) = 0)
 ORDER BY CASE kind WHEN 'CONSENT_REVOKE' THEN 0 WHEN 'DEVICE_RECEIVE_OFF' THEN 0 WHEN 'SHARE_OFF' THEN 0 WHEN 'SESSION_REVOKE' THEN 2 ELSE 1 END,
   next_attempt_at_ms, id LIMIT ?;
 
@@ -109,7 +112,7 @@ SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND kind I
 
 -- Open revocations whose last attempt failed: the off holds on this device but the server has not taken it (the app shows it).
 selectRevocationErrors:
-SELECT kind, aggregate_id, attempt, last_error FROM outbox WHERE owner_ns = ? AND status = 'PENDING'
+SELECT kind, aggregate_id, attempt, last_error, refused_status FROM outbox WHERE owner_ns = ? AND status = 'PENDING'
   AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND last_error IS NOT NULL ORDER BY id;
 
 markOutboxDone:
@@ -117,6 +120,9 @@ UPDATE outbox SET status = 'DONE', last_error = NULL WHERE id = ?;
 
 markOutboxRetry:
 UPDATE outbox SET attempt = attempt + 1, next_attempt_at_ms = ?, last_error = ? WHERE id = ? AND status = 'PENDING';
+
+markOutboxRefused:
+UPDATE outbox SET attempt = attempt + 1, next_attempt_at_ms = ?, last_error = ?, refused_status = ? WHERE id = ? AND status = 'PENDING';
 
 markOutboxDead:
 UPDATE outbox SET status = 'DEAD', last_error = ? WHERE id = ?;

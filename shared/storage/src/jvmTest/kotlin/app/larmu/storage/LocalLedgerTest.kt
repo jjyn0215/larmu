@@ -386,7 +386,7 @@ class LocalLedgerTest {
         val row = ledger.due(ns, t0).single().id
         assertEquals(false, ledger.fail(row, 400, "BAD_REQUEST", t("2026-10-13T06:10:00Z")))
         assertEquals(ActionType.entries.toSet(), ledger.loadConsent(ns, alarm, user)!!.pendingRevoke)
-        assertEquals(listOf(RevocationError(RevocationKind.CONSENT_REVOKE, alarm, 1, 400, "BAD_REQUEST")), ledger.revocationErrors(ns))
+        assertEquals(listOf(RevocationError(RevocationKind.CONSENT_REVOKE, alarm, 1, 400, "BAD_REQUEST", 400)), ledger.revocationErrors(ns))
         // Only a terminal answer (the alarm is gone) ends it; then the server value decides.
         assertEquals(true, ledger.fail(row, 404, "NOT_FOUND", t("2026-10-13T06:20:00Z")))
         assertEquals(LocalConsent(on), ledger.loadConsent(ns, alarm, user))
@@ -564,14 +564,14 @@ class LocalLedgerTest {
         }
         assertEquals(listOf(false, false, false), effective())
         assertEquals(3, ledger.logoutWarning(ns).revocations)
-        // The error stays on each row for the app: what, which target, how many attempts, the last answer.
-        assertEquals(listOf(RevocationError(RevocationKind.CONSENT_REVOKE, alarm, 9, 422, "refused"),
-            RevocationError(RevocationKind.DEVICE_RECEIVE_OFF, device, 9, 422, "refused"), RevocationError(RevocationKind.SHARE_OFF, group, 9, 422, "refused")),
-            ledger.revocationErrors(ns))
-        // Tried again at the given time with the same key; nothing (not even the session revoke) goes out before.
+        // The error stays on each row for the app: what, which target, how many attempts, the last answer, the latest refusal.
+        assertEquals(listOf(RevocationError(RevocationKind.CONSENT_REVOKE, alarm, 9, 422, "refused", 422),
+            RevocationError(RevocationKind.DEVICE_RECEIVE_OFF, device, 9, 422, "refused", 422),
+            RevocationError(RevocationKind.SHARE_OFF, group, 9, 422, "refused", 422)), ledger.revocationErrors(ns))
+        // Tried again at the given time with the same key. Refused, they count as sent: the session revoke does not wait for them.
         ledger.enqueue(ns, OutboxItem("logout", OutboxKind.SESSION_REVOKE, "device", "{}"), t0)
-        assertEquals(emptyList(), ledger.due(ns, t0).map { it.idempotency_key })
-        assertEquals(listOf("c1", "d1", "s1"), ledger.due(ns, later).map { it.idempotency_key })
+        assertEquals(listOf("logout"), ledger.due(ns, t0).map { it.idempotency_key })
+        assertEquals(listOf("c1", "d1", "s1", "logout"), ledger.due(ns, later).map { it.idempotency_key })
         // A terminal answer (403/404/410: the alarm, device or membership is gone) ends each; the server value decides.
         assertEquals(listOf(true, true, true), rows.zip(listOf(403, 404, 410)).map { (id, status) -> ledger.fail(id, status, "gone", later) })
         assertEquals(listOf(true, true, true), effective())
@@ -582,6 +582,38 @@ class LocalLedgerTest {
         assertEquals(true, ledger.fail(ledger.due(ns, later).first { it.idempotency_key == "a1" }.id, 422, "UNPROCESSABLE", later))
         assertFails { ledger.fail(rows[0], 200, "ok", later) }
         assertEquals(false, ledger.fail(999, 404, "gone", later))
+    }
+
+    /** Review alt2 re-check (orchestrator decision): PRD 6.4 해석 — a refusal reached the server, so the revoke counts as sent. */
+    @Test fun aRefusedRevocationReleasesTheSessionRevokeButKeepsBlocking() {
+        val t0 = t("2026-10-13T06:00:00Z")
+        ledger.saveConsent(ns, LocalConsent(Participation(alarm, user, true, 4, 3, allowRemoteDismiss = true, dismissConsentEpoch = 2)))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), "c1", t0)
+        ledger.enqueue(ns, OutboxItem("logout", OutboxKind.SESSION_REVOKE, "device", "{}"), t0)
+        val row = ledger.due(ns, t0).single().id
+        // Only a transient failure so far: the session revoke still waits.
+        ledger.fail(row, 503, "unavailable", t0)
+        assertEquals(listOf("c1"), ledger.due(ns, t0).map { it.idempotency_key })
+        // The server received it and refused it (400): it counts as sent, so the session revoke may go (PRD 6.4 해석).
+        ledger.fail(row, 400, "refused", t0)
+        assertEquals(listOf("c1", "logout"), ledger.due(ns, t0).map { it.idempotency_key })
+        // A later transient failure does not take that back; the revoke itself stays queued and blocking.
+        ledger.fail(row, 503, "unavailable", t0)
+        assertEquals(listOf("c1", "logout"), ledger.due(ns, t0).map { it.idempotency_key })
+        assertEquals(false, ledger.loadConsent(ns, alarm, user)!!.allows(ActionType.DISMISS))
+        assertEquals(listOf(RevocationError(RevocationKind.CONSENT_REVOKE, alarm, 3, 503, "unavailable", 400)), ledger.revocationErrors(ns))
+        // Logout: the revoke survives the purge (the session revoke does not) and goes first after the same account logs in again.
+        ledger.purgeNamespace(ns)
+        assertEquals(listOf("c1"), ledger.due(ns, t0).map { it.idempotency_key })
+        ledger.applyServerConsent(ns, Participation(alarm, user, true, 4, 3, allowRemoteDismiss = true, dismissConsentEpoch = 2))
+        assertEquals(false, ledger.loadConsent(ns, alarm, user)!!.allows(ActionType.DISMISS))
+        ledger.enqueue(ns, upload("a1"), t0)
+        assertEquals(listOf("c1", "a1"), ledger.due(ns, t0).map { it.idempotency_key })
+        // A revoke that met only transient failures still holds the next session revoke.
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.SNOOZE), "c2", t0)
+        ledger.enqueue(ns, OutboxItem("logout2", OutboxKind.SESSION_REVOKE, "device", "{}"), t0)
+        ledger.fail(ledger.due(ns, t0).first { it.idempotency_key == "c2" }.id, null, "offline", t0)
+        assertEquals(listOf("c1", "c2", "a1"), ledger.due(ns, t0).map { it.idempotency_key })
     }
 
     @Test fun revocationKindsAreKeptWhenAnUploaderCannotRouteThem() {

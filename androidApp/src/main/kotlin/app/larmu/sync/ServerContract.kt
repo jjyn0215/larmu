@@ -50,6 +50,10 @@ object ServerRoutes {
     /**
      * PRD 6.4 큐·삭제: 2xx done; 429/5xx/transport errors retried with backoff; 401 retried after re-authentication;
      * 400/403/404/409/410/422 terminal (the row ends, state is reconciled from the server, nothing is resurrected).
+     * Not for revocations: a CONSENT_REVOKE (and DEVICE_RECEIVE_OFF / SHARE_OFF) row ends only on 403/404/410 — its
+     * 400/409/422 keep the row queued (FR-025). The rule for every row is `OutboxRouting.ends`; this M3 classification does not
+     * know the kind and still says TERMINAL there, so the M4 flush hands the status to `LocalLedger.fail` instead of ending rows
+     * on TERMINAL (docs/s1-verification.md 10.6).
      */
     fun classify(status: Int?): UploadResult = when {
         status == null -> UploadResult.RETRY
