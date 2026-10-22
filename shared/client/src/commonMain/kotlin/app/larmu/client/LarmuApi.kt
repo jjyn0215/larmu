@@ -82,6 +82,9 @@ import kotlinx.serialization.serializer
  * tolerantly. Every answer is judged by [ApiStatus]; writes take the caller's Idempotency-Key ([newIdempotencyKey]) and a 401
  * is repeated once with the same key after [SessionAuth.reauthenticate].
  *
+ * One instance per app process (with its one [receiveFence] and one [OutboxSender]): the fence only orders device reads and
+ * receive writes that go through the same instance, so a second client would bypass it.
+ *
  * Transport: [http] comes from the app with its engine (I1 picks it). [baseUrl] is `https://<host>/api/v1`; cleartext is
  * refused unless [allowCleartext] (tests, a Tailscale-only dev server) — Android 17 local-network protection and the
  * cleartext/CT defaults (docs/m4-sdk-changes.md 8) mean development goes over Tailscale or public HTTPS.
@@ -91,7 +94,7 @@ class LarmuApi(
     baseUrl: String,
     private val auth: SessionAuth,
     allowCleartext: Boolean = false,
-    /** Shared by every device read and receive write of this client (M4 착수 조건 1). */
+    /** Shared by every device read and receive write of this client (M4 착수 조건 1); never shared with or replaced by another. */
     val receiveFence: ReceiveReadFence = ReceiveReadFence(),
 ) {
     val baseUrl: String = baseUrl.trimEnd('/')
@@ -205,7 +208,7 @@ class LarmuApi(
      * client's last receive write finished; a read that raced one is repeated, and after [FENCED_ATTEMPTS] the call fails as
      * [ApiResult.STALE_READ] (kind BACKOFF, status null — not offline). The returned list is for display.
      */
-    suspend fun devices(store: (DeviceList) -> Unit = {}): ApiResult<DeviceList> = fencedRead(store) { call(HttpMethod.Get, "/devices") }
+    suspend fun devices(store: (DeviceList) -> Unit): ApiResult<DeviceList> = fencedRead(store) { call(HttpMethod.Get, "/devices") }
 
     /** A receive write when it carries `alarmEnabled`: store the answer in [store] (under [receiveFence]), see [registerDevice]. */
     suspend fun updateDevice(deviceId: String, req: DeviceUpdate, key: String, store: (DeviceDto) -> Unit = {}): ApiResult<DeviceDto> =
@@ -325,7 +328,7 @@ class LarmuApi(
      * One consistent read. It carries this device's receiving, so it is fenced like [devices]: store it (at least `device`) in
      * [store], under [receiveFence]; [ApiResult.STALE_READ] after [FENCED_ATTEMPTS] races.
      */
-    suspend fun snapshot(store: (SyncSnapshot) -> Unit = {}): ApiResult<SyncSnapshot> = fencedRead(store) { call(HttpMethod.Get, "/sync/snapshot") }
+    suspend fun snapshot(store: (SyncSnapshot) -> Unit): ApiResult<SyncSnapshot> = fencedRead(store) { call(HttpMethod.Get, "/sync/snapshot") }
     /** Android sessions only (Web 403). No receipt on the server: ACKs are idempotent by event ID. */
     suspend fun acks(batch: AckBatch) = call<AckBatchResult>(HttpMethod.Post, "/sync/acks", json(batch))
 

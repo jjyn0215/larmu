@@ -13,6 +13,7 @@ oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM이며 우리 앱(`~
 - shared: UI/OS 비의존 domain(고정 IANA 계획 seam, 울림/복구 계약 `RingingContract`/`RecoveryPolicy`), commonTest
 - shared/fixtures: 모든 플랫폼 공통 JSON 입력 원본(DST gap/overlap·30/45분 오프셋·대사 결정·escaping)
 - shared/storage: SQLDelight 로컬 원장(클라이언트 전용, 서버 미의존)
+- shared/client: Android·Desktop API 클라이언트(P9, ktor-client + shared, 원장은 `OutboxStore` 포트 뒤로, 서버 미의존)
 - androidApp: M2 알람 엔진(`engine/`: 예약·울림 FGS·AlarmActivity·Direct Boot·복구·WorkManager, 아래 M2 절), 최소 Compose UI,
   API 레벨별 FGS/권한 정책(`RingingPolicy`, `RingingCapabilities`), debug 전용 엔진 프로브(`src/debug/.../probe`)·M0 스파이크와
   권한 회수 실험용 flavor 오버레이(`src/scheduleExact`)
@@ -29,10 +30,11 @@ pnpm은 `~/.local/bin/pnpm`(필요 시 `export PATH="$HOME/.local/bin:$PATH"`). 
 메모리 때문에 빌드/테스트는 한 번에 하나씩 순차 실행한다.
 
 ```bash
-./gradlew :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :server:test
+./gradlew :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :shared:client:jvmTest :server:test
 ./gradlew :androidApp:testDebugUnitTest :androidApp:assembleDebug
 # 단말 계측(에뮬레이터/redroid): :shared:assembleAndroidDeviceTest(commonTest+fixture), :androidApp:assembleDebugAndroidTest
-pnpm -C web install --frozen-lockfile && pnpm -C web build
+pnpm -C web install --frozen-lockfile && pnpm -C web build && pnpm -C web test
+pnpm -C web test:contract   # :server:test(WebContractTest)가 쓴 골든 기준, 골든이 소스보다 오래되면 실패 → 그 테스트를 --rerun
 docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
 docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .
 # 서버만: -PenableAndroid=false -PenableIos=false, iOS는 Mac에서 -PenableIos=true
@@ -145,7 +147,7 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
     - 웹 action 판정은 서버 시각: 시작 전 422 `NOT_STARTED`(허용 오차 없음, 5분 넘게 앞선 회차는 404), 만료 뒤 422 `OCCURRENCE_CLOSED`, `clientActionAt`이 서버 시각 ±5분 밖이면 422 `CLIENT_TIME_RANGE`.
     - 웹 action은 CSRF·Origin 검사가 플랫폼 거부보다 먼저다: CSRF 없으면 403 `CSRF_REQUIRED`, Origin 없으면 403 `ORIGIN_REQUIRED`, 그다음 GROUP이면 403 `WEB_ACTION_NOT_SUPPORTED`. `/sync/acks`는 CSRF와 무관하게 `WEB_ACTION_NOT_SUPPORTED`.
     - `RingPlanResponse`는 문서 필드 그대로(표시 시간대·로케일 echo 없음), `generatedAt == serverNow`. `/ring-plan`은 웹 전용으로 막지 않았다(Android 세션도 200, 읽기 전용·본인 데이터).
-    - 웹 계약 골든(`WebContractTest`)은 아직 없어 shared 계약 테스트로 대신했다. 웹 골든·zod는 웹 작업(P6/W1).
+    - 웹 계약 골든(`WebContractTest`)은 이때 없어 shared 계약 테스트로 대신했다 → P9에서 추가(아래 API 클라이언트 항목).
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
@@ -162,6 +164,20 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
 - **공유 UI 모듈(P10, 2026-10-23)**: `shared/ui`(android + desktop JVM, iOS 없음). 플래그 `-PenableDesktop`은 기본값이 enableAndroid를 따르고, 서버 전용 플래그(`-PenableAndroid=false -PenableIos=false`)에서는 모듈이 빠진다(Docker 빌드 영향 없음).
   검증 명령 추가: `./gradlew :shared:ui:desktopTest`(Android SDK 없이: `-PenableAndroid=false -PenableDesktop=true`). 문서와 다르거나 문서가 정하지 않아 정한 것: 의존은 아직 `:shared`만(`:shared:storage`는 쓰는 화면이 생길 때, 그때 settings의 storage include 조건에 desktop 추가 필요),
   androidApp이 지금부터 `:shared:ui`에 의존(APK 경계 검사 대상), 포트는 §1.6 이름만 둔 골격(메서드는 P5·A 작업에서 늘림), 데스크톱 가짜 포트는 desktopMain `PreviewPorts`. 문자열 왕복 테스트는 headless JVM에서 `getSystemResourceEnvironment()`가 AWT DPI를 읽어 실패하므로 컴포지션의 `rememberResourceEnvironment()`를 쓴다.
+- **API 클라이언트(P9, 2026-10-23, 리뷰 alt2 승인)**: HTTP 응답 판정의 단일 출처는 shared `protocol/ApiStatus`(OK · REAUTH 401 · BACKOFF 무응답/408/429/5xx ·
+  TERMINAL 403/404/410 · REJECTED 그 밖)다. storage `OutboxRouting`, Android/Desktop 클라이언트 `:shared:client`, 웹 `web/src/api`가 같은 규칙을 쓰고, 웹은 서버 테스트가 쓴 `ApiStatus.json` 골든과 대조한다.
+  `:shared:client`는 `:shared`·ktor-client만 의존하고(원장은 `OutboxStore` 포트 뒤로) 서버 런타임에는 없다(BoundaryTest). 웹은 fetch·쿠키·메모리 CSRF·zod. 문서와 다르거나 문서가 정하지 않아 정한 것:
+  - **계정 일치**: outbox 행은 그 계정(`OutboxStore.ownerUserId`)의 세션으로만 보낸다. 다른 계정이 로그인해 있으면 보내지도 기록하지도 않고 pass를 멈추며, 401 재인증이 다른 계정으로 끝나면 재전송하지 않는다(`SESSION_OWNER_CHANGED` —
+    서버 영수증이 (user, Idempotency-Key) 단위라 다른 계정에는 새 쓰기가 된다). 철회 응답도 그 계정 것일 때만 받는다. 세션은 토큰·계정을 한 스냅숏(`SessionCredentials`)으로 넘긴다.
+  - **프로세스당 하나**: `LarmuApi`·`ReceiveReadFence`·`OutboxSender`는 앱 프로세스마다 하나다. outbox pass는 Mutex로 겹치지 않고, 철회 응답은 열린(PENDING) 행만 반영한다(끝난 행에 다시 온 응답이 새 값을 덮지 않음, `markOutboxDone/Dead`·`fail()`도 PENDING에서만).
+  - **기기 수신 값**(`alarmEnabled`, 서버 버전 없음): 같은 프로세스 안에서 수신 쓰기 응답(`finishWrite`)과 기기 읽기(`devices(store)`·`snapshot(store)`, `store` 필수)의 "확인+원장 반영"을 한 Mutex 아래 한 단계로 한다.
+    끝난 쓰기보다 먼저 시작한 읽기는 반영하지 않고 다시 읽는다(3회 뒤 `STALE_READ`: BACKOFF·status null이지만 오프라인이 아님). 다른 기기·프로세스의 순서는 보장하지 않는다(수신 revision은 서버 Flyway라 사용자 결정 대기). `alarmDevices()`의 `alarmEnabled`는 표시 전용.
+  - **재시도**: 2초부터 지수, 일시 실패 상한 10분·철회 거절 상한 6시간, jitter는 서버 워커와 같은 식(단계 상위 절반, s1-verification 10.6의 "full jitter"와 다름), `Retry-After`는 상한 안에서 따른다. 재로그인·재연결 때 열린 철회를 지금으로 당긴다(`resume()`).
+  - **라우트 없는 kind**: `ALARM_WRITE`(편집 흐름 전)와 이 버전이 아는 철회 kind는 남기고, 그 밖의 모르는 kind는 DEAD(`UNKNOWN_KIND`)로 정리한다. `outbox.kind` CHECK 제약 때문에 모르는 kind는 다운그레이드 없이는 생기지 않는다.
+  - `truncated`인 `/plan`·`/ring-plan`은 즉시 `from = to`로 이어 받아 합친다(ring-plan은 첫 쪽 `cursor`). ring-plan `userId`가 로그인 계정과 다르면 버린다(REAUTH). base URL은 HTTPS만(테스트·Tailscale 개발은 `allowCleartext`).
+  - **웹 계약**: `WebContractTest`가 실제 라우트 응답 골든과 `manifest.json`을 `server/build/web-contract/`(생성물)에 쓰고 `pnpm -C web test:contract`가 zod로 읽는다. 필드 누락·타입 불일치·웹이 모르는 서버 필드, 골든이 shared commonMain·server main·테스트(TestEnv 포함)보다 오래된 경우 실패한다. CI는 같은 job에서 `:server:test` 바로 뒤에 돌린다.
+    웹은 재로그인 뒤 옛 CSRF를 버리고 같은 키로 재전송한다.
+  - androidApp의 M3 seam(`ServerRoutes`·`ApiTransport`·`ApiOutboxUploader`, 엔진 `OutboxUploader` 포트)은 지웠다(호출처 없음, 철회 400을 TERMINAL로 보던 판정도 함께 사라짐). debug APK는 ktor-client만큼 약 2.7 MB 늘었다(R8 미적용).
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
@@ -253,6 +269,9 @@ M1에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 - 같은 schemaVersion인데 해석할 수 없는 메시지(미지 타입 등)는 서버 계약 위반으로 `FAILED` ACK. 서버는 구버전 설치(planAlgorithmVersion/
   engineCapabilities 보고 기준)에 90일간 이전 스키마를 보낸다(M3). 새 요청 필드는 서버를 먼저 배포한 뒤 클라이언트가 보낸다.
 - decimal-string 범위 초과(19자리 > Long.MAX)·형식 오류는 `SerializationException`(400)으로 처리한다.
+- **REST 응답 enum 확장(P9 리뷰, M4 이관)**: REST 응답에는 schemaVersion이 없다. 객체 필드 추가는 호환된다(Kotlin tolerant·웹 zod 모두 모르는 필드를 버리고, 웹 계약 테스트에서만 실패해 스키마 갱신을 알린다).
+  **enum 값 추가는 호환되지 않는다**: 지금 클라이언트는 모르는 enum 값이 든 응답 전체를 읽지 못한다(Kotlin tolerant 디코딩도 실패, 웹 `z.enum`도 실패 → `UNREADABLE_ANSWER`·BACKOFF 반복).
+  그래서 응답 enum 값은 그 값을 아는 클라이언트가 배포된 뒤에만 보내거나 새 필드로 낸다. 모르는 값을 UNKNOWN으로 받게 바꾸는 것(Kotlin `coerceInputValues`+UNKNOWN 항목, zod `.catch`)은 M4에서 정한다([m4-m5-plan](docs/m4-m5-plan.md)).
 - 로컬 원장 시각은 epoch ms 정수(정렬/인덱스), SQL은 Android API29 SQLite 3.22 범위(UPSERT 절 미사용). M0 `reservation_ledger` 행은 출시 전 스파이크 데이터라 마이그레이션에서 버린다.
 
 
@@ -333,7 +352,7 @@ redroid API35와 공식 에뮬레이터 API29/31/32/33/34/35에서 통과. Direc
 - 인증/전송 seam: `IdTokenVerifier`(firebase/dev-insecure/disabled), `AuthAdmin`, `PushSender`(fcm/log/disabled). 테스트는 가짜 구현, 운영 기본은 disabled.
 - 백업: pgBackRest(PITR) 이미지·sidecar(healthcheck)·설정, 로컬 복원 리허설 스크립트, 외부 철회 원장 JSONL sink + `reapply-revocations`.
   **현재 oracle-test3 운영 백업은 일일 pg_dump뿐이라 RPO ≤5분(NFR-005)을 충족하지 못한다**(PITR은 OCI 자격증명 후 전환, compose.oracle.yaml 주석).
-- Android: `sync/ServerContract.kt` — outbox kind→API 경로·응답 분류(`ApiOutboxUploader`), FCM data→shared 디코드/검증→엔진(`PushMessageAdapter`).
+- Android: outbox 전송은 `sync/LedgerOutboxStore` + `:shared:client` `OutboxSender`(kind→API 경로·응답 판정, P9), FCM data→shared 디코드/검증→엔진은 `sync/ServerContract.kt`(`PushMessageAdapter`).
   HTTP 전송·FCM 서비스·로그인은 M4.
 - Firebase 개발 프로젝트 `letsalarm-dev`(Android `app.larmu`·`app.larmu.debug`(debug SHA-1·SHA-256, 2026-10-22 등록), 구 `dev.letsalarm.android`·`.debug`는 D4에 따라 유지, Web 앱). 설정 파일은 `~/.config/letsalarm/firebase/`(600)와
   gitignore된 `androidApp/src/debug/google-services.json`. Google 로그인 공급자는 2026-10-19 CLI(`firebase deploy --only auth`)로 활성화했고 FCM API(`fcm.googleapis.com`)는

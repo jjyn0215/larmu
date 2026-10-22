@@ -41,7 +41,7 @@ design/final 이관 2건(개인 알람 이름 칩 CAS 경로 통일, 재동의 C
 | P6 | **React 테마·공용 기반** | P4 생성물 | `web/src/theme`(CSS 변수·`data-sky`/`data-theme`/`data-noblur`), 라우터·레이아웃(사이드 내비, 고정 배너 "탭이 열려 있을 때만 보조로 울려요" — 꺼짐·알림 차단·모바일 문구 포함, 개정 7), 공용 컴포넌트(표·사이드 피크·대화상자·역할 메뉴·스위치·배지), i18n 로더 | `pnpm -C web build`·타입 검사 통과, vitest(컴포넌트 role/aria) 통과 | M | P4 |
 | P7 | **API 공백 점검·계약 고정** | 화면 32개 × `/api/v1` 경로, `protocol/Api.kt` | 표: 화면 동작 → 경로·DTO·오류 코드(409/410/422/403 WEB_ACTION_NOT_SUPPORTED). 공백 목록(예: Owner 승계 "수락 요청" 흐름 vs 서버 successor 모델, export 파일 링크 15분, 웹 초대 목록, 기기 "최근 연결" 시각) → 서버 보강은 **별도 작업 S1**로 분리 | 공백마다 "서버 추가 / 화면 축소 / 사용자 결정" 중 하나로 판정 | S | — |
 | P8 | **storage v4 + shared 보강**(§3 매핑) | §3 표 | `3.sqm`: `definition_draft`, `consent_state` 임시 동의 열, outbox kind `DEVICE_RECEIVE_OFF`·`SHARE_OFF`(CHECK 변경), `app_preference`, 기록 조회 쿼리. shared: 3-way 비교(`DefinitionMerge`), 초안 전이, 철회 우선 순서 정책 | `:shared:jvmTest :shared:storage:jvmTest` 통과, v3→v4 마이그레이션 구조 동일성 테스트, fixture 추가(3-way 비교·초안 재전송·CAS 거절 채택) | M | P7 |
-| P9 | **API 클라이언트(단일 출처)** — **로컬 완료·리뷰 대기 2026-10-23**(브랜치 `p9`, [s1-verification 10.6](s1-verification.md) M4 착수 조건 상태) | `protocol/Api.kt`, `ServerContract.kt` | Android: `:shared:client`(KMP, ktor-client + shared protocol, 저장소·UI 비의존, 서버 미의존) — 인증 헤더·Idempotency-Key·오류 분류(401 재인증/403·404·410 terminal/429·5xx backoff)·outbox 전송기. Web: `web/src/api`(fetch + 쿠키·`X-CSRF-Token`, zod 스키마) | client 단위 테스트(MockEngine), `BoundaryTest`에 서버 runtime classpath에 `:shared:client` 없음 추가, web 계약 테스트(아래 2.2) | M | P7 |
+| P9 | **API 클라이언트(단일 출처)** — **로컬 완료·Review(alt2) 승인 2026-10-23**(master `1f2971e`, [s1-verification 10.6](s1-verification.md) M4 착수 조건 상태, README 결정 기록, 이관은 §5.4) | `protocol/Api.kt`, `ServerContract.kt` | Android: `:shared:client`(KMP, ktor-client + shared protocol, 저장소·UI 비의존, 서버 미의존) — 인증 헤더·Idempotency-Key·오류 분류(401 재인증/403·404·410 terminal/429·5xx backoff)·outbox 전송기. Web: `web/src/api`(fetch + 쿠키·`X-CSRF-Token`, zod 스키마) | client 단위 테스트(MockEngine), `BoundaryTest`에 서버 runtime classpath에 `:shared:client` 없음 추가, web 계약 테스트(아래 2.2) | M | P7 |
 
 **P1·P3 상태(2026-10-22, 로컬 검증 · 운영 배포 안 함)**
 - P1: D1=전체 rename. Kotlin 패키지 `app.larmu.*`(Android는 `.android` 단계 없이 namespace와 일치), applicationId `app.larmu`/`app.larmu.debug`, Gradle `rootProject.name` `larmu`. 유지 목록·근거는 README "Larmu rename".
@@ -322,6 +322,16 @@ rename 제외(바꾸지 않음): 회차 ID namespace 문자열·planAlgorithmVer
 | O1 | 기기 목록에 웹 행이 여러 개일 때 “이 브라우저에서 켜짐/꺼짐” | 시안은 모든 웹 행에 붙음(시드는 웹 행 1개) | W5에서 **현재 세션의 웹 행에만** 붙이고 다른 웹 행은 “보조 알람 · 탭이 열려 있을 때만”만(다른 브라우저 설정은 알 수 없음) |
 | O2 | 모바일 브라우저 판정 | `pointer:coarse`와 UA Client Hints `mobile`을 AND로 할지 OR로 할지, 태블릿(iPad·Android 태블릿), UA-CH가 없는 Safari 처리 미정 | W6에서 실제 기기로 정하고 결정을 README에 기록 |
 | O3 | C5: 휴대폰 SELF 행동·그룹 effect가 그 사용자 이벤트 로그에 `MEMBER_STATE_CHANGED` 등으로 남아 웹 세션 `/sync`·SSE로 읽히는지 | **확인됨(S1-c)**: SELF는 `MEMBER_STATE_CHANGED`+STOP/SNOOZE(SELF), 그룹 effect는 STOP/SNOOZE(GROUP_REMOTE)로 남고 웹 `/sync`·SSE로 읽힘 | `S1cTest.phoneSelfAndGroupEffectsReachTheWebSessionLog`([s1-verification](s1-verification.md) 12절) |
+
+### 5.4 M4 이관 후보 — P9 API 클라이언트 리뷰(2026-10-23)
+
+| # | 항목 | 지금 | 처리 |
+|---|---|---|---|
+| O4 | 웹 재로그인이 다른 계정으로 끝나는 경우(다중 탭) | `web/src/api`는 재로그인 뒤 같은 키로 한 번 재전송하고, ring-plan만 `userId`가 다르면 버린다. 다른 탭에서 계정이 바뀐 것을 쓰기 전에 알아채는 장치는 없다 | W1·W11: 재로그인 결과 `userId`를 로그인 계정과 비교해 다르면 재전송하지 않고 전 탭에 알림(BroadcastChannel), 서버 영수증이 (user, key) 단위라 다른 계정에는 새 쓰기가 되는 점을 테스트로 고정 |
+| O5 | release R8/minify와 release APK 크기 기준 | debug만 빌드(R8 미적용). P9 ktor-client로 debug APK 약 +2.7 MB, P10 UI 포함 45,324,065 B | M4 안에서 release 빌드 타입에 R8(ktor·kotlinx-serialization·SQLDelight keep 규칙) 켜고, release APK 크기 기준선을 정해 CI에서 넘으면 실패 |
+| O6 | ktor 엔진 선택 | `:shared:client`는 엔진 없이 `HttpClient`를 받는다(테스트는 MockEngine) | I1: Android 엔진(OkHttp 또는 Android/CIO)·Desktop 엔진을 정하고 실제 접속(Tailscale·HTTPS, Android 17 로컬 네트워크 권한) 시험, `SessionAuth` 구현(동시 401 재인증 합치기)·재로그인/재연결 때 `OutboxSender.resume()` 연결 |
+| O7 | REST 응답 enum 확장 | 모르는 enum 값이 든 응답은 Kotlin·웹 모두 통째로 못 읽음(README 호환 규칙) | 모르는 값을 UNKNOWN으로 받을지(Kotlin `coerceInputValues`+UNKNOWN, zod `.catch`) 정하고 DTO별로 적용 |
+| O8 | 302/307 리다이렉트를 받은 쓰기 | `ApiStatus`는 3xx를 REJECTED로 읽어 일반 outbox 행을 끝낸다(Caddy·서버는 지금 리다이렉트를 내지 않음) | I1 실제 접속에서 리다이렉트가 없는지 확인, 생기면 BACKOFF로 바꿀지 결정 |
 
 ## 6. 첫 주 착수 추천
 

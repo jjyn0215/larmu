@@ -14,8 +14,8 @@ import kotlin.concurrent.atomics.incrementAndFetch
  *
  * Reads and writes take ticks from one counter. A read is stored only through [applyIfCurrent] and a write's answer only through
  * [finishWrite]; both run under one lock, so the check and the store are one step: a read that started before a finished write
- * is never stored after it, and a read that started after it is stored after the write's answer. One fence per client (one per
- * app process). Not covered: another process or device (the server orders those; a receive revision would need a server
+ * is never stored after it, and a read that started after it is stored after the write's answer. One fence per app process,
+ * owned by the one [LarmuApi] (a second fence or client would order nothing against this one). Not covered: another process or device (the server orders those; a receive revision would need a server
  * change), and values stored outside these two calls (e.g. `alarmDevices` is display-only).
  */
 @OptIn(ExperimentalAtomicApi::class)

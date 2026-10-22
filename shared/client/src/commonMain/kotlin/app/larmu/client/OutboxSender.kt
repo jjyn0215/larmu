@@ -50,7 +50,10 @@ interface OutboxStore {
     /** Re-login or reconnect: open revocations become due now (M4 착수 조건 5, `LocalLedger.expediteRevocations`). */
     fun expediteRevocations(now: Instant)
 
-    /** An ordinary row of a kind this version does not know: ended for good with [reason]. Never asked for a revocation. */
+    /**
+     * A row of a kind this version neither routes nor knows as a revocation: ended for good with [reason]. Never asked for a
+     * row marked [OutboxEntry.revocation].
+     */
     fun drop(entry: OutboxEntry, reason: String)
 }
 
@@ -62,8 +65,12 @@ object OutboxRoutes {
     val NOT_YET: Set<String> = setOf("ALARM_WRITE")
 
     /**
-     * null: not sent by this version — [NOT_YET] kinds (kept) and unknown kinds. An unknown ordinary row is ended
-     * ([OutboxStore.drop]); an unknown revocation is kept, never dropped (`OutboxRouting.keepWhenUnmapped`).
+     * null: not sent by this version — [NOT_YET] kinds (kept) and kinds it does not know. A row the store marks as a revocation
+     * ([OutboxEntry.revocation], i.e. a `RevocationKind` this version knows) is kept even without a route
+     * (`OutboxRouting.keepWhenUnmapped`); any other unknown kind is ended ([OutboxStore.drop]) — a kind this version does not know
+     * cannot be recognised as a revocation either. Unknown kinds are not reachable today: `outbox.kind` has a CHECK constraint
+     * listing this schema's eight kinds, so one could only appear after a downgrade to an older app (not possible on Android
+     * without uninstalling, and an older app does not open a newer schema).
      */
     fun of(kind: String, aggregateId: String): Route? {
         val id = LarmuApi.seg(aggregateId)
@@ -112,7 +119,8 @@ object Backoff {
  * [OutboxStore.fail] with its status, which applies the shared rule ([ApiStatus.endsRow]: a revocation ends only on 403/404/410).
  * Rows go out only with the session of [OutboxStore.ownerUserId]; a pass stops when the session is another account's (nothing
  * sent, nothing recorded) and at the first answer that will hit every other row too (no answer, 401 after a failed re-auth, 408,
- * 429, 5xx). One pass at a time: [flush] and [resume] wait for a running pass.
+ * 429, 5xx). One pass at a time: [flush] and [resume] wait for a running pass — so one sender per app process (per signed-in
+ * account's store, over the process's one [LarmuApi]); two senders would overlap again.
  */
 class OutboxSender(
     private val api: LarmuApi,

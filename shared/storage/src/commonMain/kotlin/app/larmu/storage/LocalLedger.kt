@@ -644,8 +644,9 @@ class LocalLedger(private val db: AlarmDatabase) {
     fun expediteRevocations(ns: String, now: Instant): Long = sync.expediteRevocations(now.toEpochMilliseconds(), ns).value
 
     /**
-     * An ordinary row of a kind the uploader does not know (written by a newer version): ended as DEAD with [reason] instead of
-     * staying queued forever. Revocations are never dropped ([OutboxRouting.keepWhenUnmapped]). Returns true if the row ended.
+     * A row of a kind the uploader does not route and that is not a revocation: ended as DEAD with [reason] instead of staying
+     * queued forever. Revocations are never dropped ([OutboxRouting.keepWhenUnmapped]). Returns true if the row ended. (The
+     * `outbox.kind` CHECK constraint admits only this schema's kinds, so an unknown kind needs a downgrade to appear at all.)
      */
     fun drop(id: Long, reason: String): Boolean = db.transactionWithResult {
         val row = sync.selectOutboxById(id).executeAsOneOrNull() ?: return@transactionWithResult false
