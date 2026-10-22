@@ -128,6 +128,10 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
     **서버 상태 대사** — 모든 차수는 시작 직전에 최신 서버 상태를 확인한다: 서버 해제면 `stopped`, 서버 `snoozeUntil > now`면 울리지 않고 `stopped(snooze, until)`, 서버 스누즈는 `until`로 중복 제거,
     우선순위 해제 > 더 늦게 받은 서버 스누즈 `until` > 로컬 스누즈(이 브라우저 해제·‘스누즈 끝내기’는 그 회차의 끝 상태로 유지 — 같은 `until`을 다시 받아도).
     **그룹 effect 철회(오케스트레이터 결정)**: 해제·멈춤은 되돌리지 않고, 이미 받은 스누즈 `until`은 유지해 그 시각에 다시 울린다. Android `MemberReducer.effectRevoked`·`MemberOccurrence`의 적용 결과 유지 의미와 같음을 확인했다.
+  - 리뷰(alt2) 재확인 2 승인 뒤 반영(2026-10-23): 리더 잠금을 얻을 때마다(처음·이어받기·`steal`) `leaderEpoch` +1. `freeze` 때 `AudioContext.suspend()`, `resume` 뒤에는 epoch 확인 후에만 소리,
+    `pageshow(persisted)`면 따르는 탭으로 시작해 잠금을 다시 요청한다(T12b에 bfcache 복원 추가). 놓침(`missed`)은 끝 상태가 아니다: 놓친 뒤 받은 서버 스누즈는 `until`에 다음 차수를 울리고
+    놓친 알람 띠는 남긴다(shared `latestPhase`와 같음). 이 브라우저 해제 토스트에 "이번 알람은 여기서 다시 울리지 않아요"를 붙인다(제안 문구 "이 알람은"은 다음 회차까지로 읽힐 수 있어 바꿈).
+  - Android '이 기기만 해제'(M4 A5) 뒤 다른 기기 스누즈의 의미는 웹 '이 브라우저만 해제'와 같게 둔다: 그 회차에서 이 기기는 다시 울리지 않는다. shared 도메인 반영은 A5에서 한다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
