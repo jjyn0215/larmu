@@ -246,7 +246,7 @@
     const body = auto ? t('own.leaveAuto', { name: LA.loc(auto.name) }) : cands.length ? t('own.leaveNoAuto') : t('own.leaveNone');
     return UI.sheetWrap(t('own.leaveTitle'), [h('p', null, body),
       h('div', { class: 'list glass' },
-        auto ? UI.rowBtn('logout', t('own.leaveAutoRow', { name: LA.loc(auto.name) }), t('own.leaveAutoSub', { name: LA.loc(auto.name) }), () => M.dialog('leave', { id: g.id, auto: true }), 'lo-auto') : null,
+        auto ? UI.rowBtn('logout', t('own.leaveAutoRow', { name: LA.loc(auto.name) }), t('own.leaveAutoSub', { name: LA.loc(auto.name) }), () => M.dialog('leave', { id: g.id, to: auto.id }), 'lo-auto') : null,
         cands.length ? UI.rowBtn('crown', t('own.transferLeave'), t('own.transferLeaveSub'), () => M.sheet('transfer', { id: g.id, purpose: 'leave' }), 'lo-transfer') : null,
         UI.rowBtn('archive', t('own.archiveLeave'), t('own.archiveLeaveSub'), () => M.dialog('archive', { id: g.id }), 'lo-archive')),
       h('p', { class: 'small', style: { 'margin-top': '12px' } }, t('own.autoRule'))],
@@ -330,8 +330,8 @@
   DL.leave = function (args) {
     const g = LA.group(args.id);
     if (!g) return null;
-    // to = 직접 고른 사람(무효면 서버 422 → 다시 고르기), auto = 지정 없이 나가기(서버가 그때의 자동 규칙으로 확정)
-    const to = args.to ? g.members.find((m) => m.id === args.to) : args.auto ? LA.autoSuccessor(g) : null;
+    // to = 확인 화면에 보인 사람. 자동 대상도 지정으로 보낸다(서버 미리보기는 24시간 유지라 실시간 규칙과 다를 수 있음) — 무효면 422 → 다시 고르기
+    const to = args.to ? g.members.find((m) => m.id === args.to) : null;
     return UI.dialogWrap(t('lg.title', { name: LA.loc(g.name) }), [h('p', null, t('lg.body')), to ? h('p', { 'data-k': 'lg-to' }, t('lg.toOwner', { name: LA.loc(to.name) })) : null],
       [btn('btn-text', 'lg-no', t('common.cancel'), () => M.closeDialog()), btn('btn-text danger-ink', 'lg-yes', t('lg.confirm'), () => M.leaveGroup(g.id, false, args.to || null))], { icon: 'logout' });
   };
