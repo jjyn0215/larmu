@@ -108,7 +108,7 @@ P0: Android+Web MVP부터 필수, 출시 차단 조건. P1: 개선·출시 후 i
 | FR-027 P0 | 글로벌 배포·서비스 지원 안내 | G Play/FCM 지원 여부가 다른 지역 / W 스토어/공유 기능 접근 / T 가능한 모든 지원 국가 배포·비지원 상태 설명, FCM 장애 때 로컬 예약 유지·공유 성공 오표시 없음 |
 | FR-028 P0 | 푸시 우선순위·수신자 최소 payload | G 현재 울림 Android/Doze 미래 회차·20명 그룹 / W STOP/SNOOZE 또는 정의 변경 전달 / T 현재 제어 HIGH/가시 알림 변경·일반 NORMAL, 타인 현황0·3,500B 초과 fetch hint·기존 예약 유지 |
 | FR-029 P0 | 웹 제어 경계(개정 7 재작성) | G Web 세션 / W 일정·참여 저장, 본인 회차 SELF 해제·스누즈, GROUP 행동·실행/적용 ACK·원격 동의 켜기·범위 넓히기 요청 / T 앞의 둘은 CSRF/인가 검증 후 정상(SELF는 온라인 전용), 뒤의 셋은 403(`WEB_ACTION_NOT_SUPPORTED`/`WEB_GRANT_NOT_SUPPORTED`)·웹 UI에 그룹 전체 해제/스누즈 없음 |
-| FR-030 P0(보조) | 웹 보조 울림(개정 7) | G 이 브라우저에서 울리기 ON·알림 권한·탭 열림(백그라운드 포함) / W 회차 시각 도달 / T 알림+소리(허용된 경우)+울림 화면, 같은 브라우저 탭이 여러 개여도 한 번, 해제·스누즈 기본 ‘이 브라우저만’(서버 기록·그룹 현황에 남지 않음, 스누즈 횟수는 이 브라우저에서 따로 세고 서버 스누즈 횟수와 합치지 않음)·보조 ‘내 기기 모두’(SELF, 서버 횟수). 스누즈는 끝나는 시각에 다음 차수로 다시 울리고, 울리는 중 리더 탭이 닫혀도 다른 탭이 10분 안에서 이어 울린다. 탭 잠재우기·종료·절전 뒤 복귀 시 10분 이내는 한 번 지연 울림, 60분 이내는 놓친 알람 표시. **출시 게이트는 오표시(울린 것처럼 기록)·중복 울림 0·놓친 알람 표시·권한 거부 처리**이고 정시성은 게이트가 아니다 |
+| FR-030 P0(보조) | 웹 보조 울림(개정 7) | G 이 브라우저에서 울리기 ON·알림 권한·탭 열림(백그라운드 포함) / W 회차 시각 도달 / T 알림+소리(허용된 경우)+울림 화면, 같은 브라우저 탭이 여러 개여도 한 번, 해제·스누즈 기본 ‘이 브라우저만’(서버 기록·그룹 현황에 남지 않음, 스누즈 횟수는 이 브라우저에서 따로 세고 서버 스누즈 횟수와 합치지 않음)·보조 ‘내 기기 모두’(SELF, 서버 횟수). 스누즈는 끝나는 시각에 다음 차수로 다시 울리고, 울리는 중 리더 탭이 닫혀도 다른 탭이 10분 안에서 이어 울린다. 휴대폰·그룹 명령으로 이미 해제됐거나 스누즈 중인 차수는 울리지 않는다(차수 시작 직전 서버 상태 확인). 탭 잠재우기·종료·절전 뒤 복귀 시 10분 이내는 한 번 지연 울림, 60분 이내는 놓친 알람 표시. **출시 게이트는 오표시(울린 것처럼 기록)·중복 울림 0·놓친 알람 표시·권한 거부 처리**이고 정시성은 게이트가 아니다 |
 
 계정당 알람 지원 활성 기기 합계 5대(MVP Android), 가입 그룹 10개, 그룹당 멤버 20명·활성 알람 50개, 개인 활성 알람 100개를 초기 상한으로 둔다. 서버·shared에서 같은 제한을 적용하고 422로 설명한다. 제한 상향은 부하·비용 검증 후 결정한다.
 
@@ -248,7 +248,7 @@ Play 대상 연령은 13+로 선택하고 아동 대상이 아닌 앱/Families �
 | Ktor API 모듈 | Account/Device·Group/Invite·Alarm/Participation·Occurrence/Action·Sync/Audit, shared domain 재사용. 인가는 서버 전용; 모듈형 단일 서비스 |
 | DB·transactional outbox | 정의/행동/이벤트를 같은 트랜잭션으로 확정. 계정별 eventSeq, 기기 ACK, 삭제 원장, 멱등 키 저장 |
 | 전달 워커 / DB 작업 큐 | API와 같은 Ktor JVM의 supervised 백그라운드 코루틴. outbox INSERT 트랜잭션의 PostgreSQL NOTIFY를 주 신호로 사용, LISTEN 전용 연결 1개. FOR UPDATE SKIP LOCKED로 due 행 짧게 claim·lease commit 후 전송, 네트워크 I/O 중 DB 잠금 금지. 실패 backoff/lease 복구·eventId 멱등·Firebase Admin Java SDK→FCM(이후 APNs) |
-| Web 보조 울림(개정 7) | 전용 Worker 타이머 + 주기 확인, Web Locks로 브라우저당 울리는 탭 1개(리더가 주기적으로 생존 시각을 기록하고 끊기면 다른 탭이 이어받음), BroadcastChannel로 탭 간 상태·로그아웃·계정 전환 공유, 회차 원장(IndexedDB, 키 회차+스누즈 차수, 상태 울림 중·해제·스누즈·멈춤·놓침)으로 같은 차수 한 번·울리던 차수는 10분 안에서 이어 울림·스누즈는 다음 차수. SSE 이벤트 → 회차 목록 다시 받기. 서버 정시 책임 없음 |
+| Web 보조 울림(개정 7) | 전용 Worker 타이머 + 주기 확인, Web Locks로 브라우저당 울리는 탭 1개(리더가 전용 Worker에서 주기적으로 생존 시각을 기록하고 끊기면 다른 탭이 이어받음, 빼앗을 때 올린 리더 epoch로 깨어난 이전 리더는 울리지 못함), BroadcastChannel로 탭 간 상태·로그아웃·계정 전환 공유, 회차 원장(IndexedDB, 키 회차+스누즈 차수, 상태 울림 중·해제·스누즈·멈춤·놓침)으로 같은 차수 한 번·울리던 차수는 10분 안에서 이어 울림·스누즈는 다음 차수. 차수를 시작하기 직전에 서버 상태(휴대폰·그룹 해제/스누즈)와 맞춘다(해제 > 더 늦게 받은 서버 스누즈 > 로컬 스누즈). SSE 이벤트 → 회차 목록 다시 받기. 서버 정시 책임 없음 |
 | 실시간 SSE | 활성 클라이언트만 연결. PostgreSQL LISTEN/NOTIFY는 힌트, durable event log+cursor가 권위. 알림 유실 시 재조회; iOS 백그라운드 연결은 유지하지 않음 |
 | Caddy / 운영 | TLS·웹 정적 파일·API reverse proxy, 익명화 경량 관측·삭제 작업·PITR·런북. 로컬 울림을 서버 기능 플래그로 중지하지 않음 |
 
@@ -416,7 +416,7 @@ effective 상태는 shared reducer가 ownState와 현 기기에 적법하게 적
 | PUT /groups/{id}/members/me/sharing | shareResponse/baseShareRevision → 본인 공개 설정·revision, OFF 즉시 이후 조회/스트림 필터·다른 멤버 변경 금지 |
 | PUT /alarms/{id}/participation; PUT /devices/{id}/alarm-bindings/{alarmId}; GET /alarms/{id}/devices | 본인 opt-in/간격/행동별 scope·allow/baseRevision → epoch/설정, 신규 허용은 최신 CAS·명시 동의(CAS는 participation revision 단위로 보수 유지: 다른 기기의 binding·간격 변경도 충돌로 봄, 개정 6); 타인 지정 금지. opt-out은 원격 수신 동의 철회를 함께 수행. Web 세션의 동의 켜기·범위 넓히기는 403 WEB_GRANT_NOT_SUPPORTED. 본인 기기별 적용 상태(UNKNOWN 포함) 조회 |
 | POST /alarms/{id}/consents/revoke | 본인 type=DISMISS/SNOOZE/BOTH·멱등 키 → 현재 허용 false/epoch 증가·scope SELF·대기 effect 취소. stale baseRevision로 철회 거절 금지. 웹은 범위·수신 동의를 이 철회로만 바꾸고 켜기는 Android 앱에서만(개정 6, 서버도 Web 세션의 켜기를 거부) |
-| GET /ring-plan | from(기본 now−60분)·to(기본 now+48시간, 최대 7일)·displayZoneId/formatLocale/hourCycle → userId(다른 계정 응답은 웹이 버림)·본인 개인 알람 + opt-in한 그룹 알람의 회차(서버 계산, 상태 ownState·snoozeUntil·유효 그룹 effect `remoteStopped{type DISMISS/SNOOZE, until?}`(철회돼도 자동 재울림 없음), lateRingUntil·expiresAt 포함, serverNow·cursor, 타 멤버 정보 없음). 웹 보조 울림용(S1-c, 개정 7) |
+| GET /ring-plan | from(기본 now−60분)·to(기본 now+48시간, 최대 7일)·displayZoneId/formatLocale/hourCycle → userId(다른 계정 응답은 웹이 버림)·본인 개인 알람 + opt-in한 그룹 알람의 회차(서버 계산, 상태 ownState·snoozeUntil·유효 그룹 effect `remoteStopped{type DISMISS/SNOOZE, until?}`(철회돼도 해제·멈춤은 되돌리지 않고 받은 스누즈 until은 유지), lateRingUntil·expiresAt 포함, serverNow·cursor, 타 멤버 정보 없음). 웹 보조 울림용(S1-c, 개정 7) |
 | POST /occurrences/{id}/actions | 등록·활성 Android 기기 세션, 그리고 Web 세션의 SELF만(개정 7, 온라인·CSRF, 시작~만료 사이 회차만·baseMemberRevision 필수·탭 간 같은 actionId), actionId·type·requestedScope·baseMemberRevision·clientActionAt → 본인 상태/대상 effect 접수. Web 세션의 GROUP은 403 WEB_ACTION_NOT_SUPPORTED; targetUserIds 금지. 원격 스누즈 대상별 RINGING/주기·총3/원격2/60초 검사 |
 | GET /groups/{id}/occurrences; GET /history/me | 날짜·cursor → 현재 멤버에게 허용된 현황 / 본인 기록; 공유 OFF 멤버의 행은 내려주지 않고 비공개 인원 수(hiddenCount)만(개정 6) |
 | GET /sync?cursor=…; GET /sync/snapshot; GET /events | 증분 state/command·cursor / 일관된 snapshot / SSE; 세션·현재 인가마다 필터링 |

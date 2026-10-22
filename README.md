@@ -119,9 +119,15 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - D9(웹 원격 동의 켜기 금지·철회만)는 그대로다. 웹 `/sync/acks`는 계속 403. 실제 백그라운드 스로틀링·탭 잠재우기·절전·Firefox/Safari 확인은 사용자 PC 수동(web-ringing-plan 6.1).
   - 리뷰(alt2) 조건부 승인 반영(2026-10-22): **‘이 브라우저만’ 스누즈 횟수는 브라우저 로컬이고 서버 스누즈 횟수와 따로 센다**(오케스트레이터 결정, FR-030에 기록, 대화상자에 “이 브라우저에서 남은 횟수”로 표시).
     회차 원장은 키 `{occurrenceId, cycle(스누즈 차수)}`·상태 `ringing(startedAt)/dismissed/snoozed(until)/stopped/missed`로 정의하고, 울리는 중 리더 탭이 닫히면 `startedAt+10분` 안에서 이어 울리며 스누즈는 `until`에 다음 차수로 다시 울린다.
-    리더 생존은 15초 beat·45초 넘게 끊기면 `steal`로 이어받음(제안값, M5 확인). `/ring-plan` 응답에 `userId`(다른 계정 응답은 버림), 로그아웃·계정 전환은 BroadcastChannel로 모든 탭에 알린다.
-    `RingPlanItem.remoteStopped{type, until?}`(그룹 effect가 철회돼도 자동 재울림 없음), 웹 SELF는 시작~만료 회차만·`baseMemberRevision` 필수·탭 간 같은 `actionId`.
+    리더 생존은 15초 beat로 끊기면 `steal`로 이어받음(끊김 기준은 재확인에서 45초 → 90초, 아래). `/ring-plan` 응답에 `userId`(다른 계정 응답은 버림), 로그아웃·계정 전환은 BroadcastChannel로 모든 탭에 알린다.
+    `RingPlanItem.remoteStopped{type, until?}`(철회 뒤 의미는 아래 재확인), 웹 SELF는 시작~만료 회차만·`baseMemberRevision` 필수·탭 간 같은 `actionId`.
     “휴대폰은 따로 울려요”는 그 알람이 적용된 Android 기기가 있을 때만 쓰고, 지연은 “1분 넘게 늦을 수도”로 바꿔 수치는 M6 측정 뒤 확정한다.
+  - 리뷰(alt2) 재확인 반영(2026-10-23, [web-ringing-plan](docs/web-ringing-plan.md) 2.4): **리더 펜싱** — 원장 `leaderEpoch`를 `steal` 때 +1, 울림 시작·이어 울림은 IndexedDB readwrite 트랜잭션에서 epoch·상태가 기대값일 때만(CAS).
+    이전 리더는 잠금 `request()`의 `AbortError`, `resume`·`visibilitychange` 때 다시 읽은 더 큰 epoch, BroadcastChannel의 더 큰 epoch에 소리·알림을 멈추고 따르는 탭이 된다.
+    하트비트는 전용 Worker에서 15초, 끊김 기준은 Chrome intensive throttling(1분 묶음)보다 긴 **90초**(제안값, M5 실측 T12b).
+    **서버 상태 대사** — 모든 차수는 시작 직전에 최신 서버 상태를 확인한다: 서버 해제면 `stopped`, 서버 `snoozeUntil > now`면 울리지 않고 `stopped(snooze, until)`, 서버 스누즈는 `until`로 중복 제거,
+    우선순위 해제 > 더 늦게 받은 서버 스누즈 `until` > 로컬 스누즈(이 브라우저 해제·‘스누즈 끝내기’는 그 회차의 끝 상태로 유지 — 같은 `until`을 다시 받아도).
+    **그룹 effect 철회(오케스트레이터 결정)**: 해제·멈춤은 되돌리지 않고, 이미 받은 스누즈 `until`은 유지해 그 시각에 다시 울린다. Android `MemberReducer.effectRevoked`·`MemberOccurrence`의 적용 결과 유지 의미와 같음을 확인했다.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 

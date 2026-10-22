@@ -1,6 +1,6 @@
 # 웹 보조 울림 — 변경 계획
 
-작성 2026-10-22 · 리뷰(alt2) 조건부 승인 반영 2026-10-22(회차 원장·리더 생존·remoteStopped·웹 SELF 규칙·문구) · 상태: **결정 확정**(8절 W-D1~W-D10 모두 권장안, 2026-10-22) → [PRD 개정 7](PRD-SRS.md)·[m4-m5-plan](m4-m5-plan.md) W7~W13·S1-c·[m4-api-gap](m4-api-gap.md) 2.2b·[design/final](../design/final/README.md)에 반영. 작성 당시는 읽기 전용 점검(코드·빌드·테스트 실행 없음) · 근거: 사용자 결정(2026-10-22) “웹은 **탭이 열려 있을 때만(백그라운드 탭 포함) 울리는 보조 기기**”.
+작성 2026-10-22 · 리뷰(alt2) 조건부 승인 반영 2026-10-22(회차 원장·리더 생존·remoteStopped·웹 SELF 규칙·문구) · 재확인 반영 2026-10-23(리더 펜싱·서버 상태 대사·그룹 철회 뒤 스누즈 유지) · 상태: **결정 확정**(8절 W-D1~W-D10 모두 권장안, 2026-10-22) → [PRD 개정 7](PRD-SRS.md)·[m4-m5-plan](m4-m5-plan.md) W7~W13·S1-c·[m4-api-gap](m4-api-gap.md) 2.2b·[design/final](../design/final/README.md)에 반영. 작성 당시는 읽기 전용 점검(코드·빌드·테스트 실행 없음) · 근거: 사용자 결정(2026-10-22) “웹은 **탭이 열려 있을 때만(백그라운드 탭 포함) 울리는 보조 기기**”.
 기준: [PRD-SRS 개정 6](PRD-SRS.md) 1·2·3.1·3.2·4·5.1·6·7·8·9·10절, [m4-m5-plan](m4-m5-plan.md) M5·W1~W6·I4, [m4-api-gap](m4-api-gap.md) D9·G11, [s1-verification](s1-verification.md) 3절 D9, [design/final](../design/final/README.md), 서버 `Routes.kt`·`service/Actions.kt`·`Alarms.kt`·`Accounts.kt`·`Events.kt`.
 
 사용자가 정한 범위(이 문서의 전제, 다시 묻지 않음)
@@ -92,9 +92,11 @@
 | 항목 | 권장 |
 |---|---|
 | 울리는 탭 | **Web Locks**(`navigator.locks.request('larmu:ringer:<userId>')`)로 리더 1개만 스케줄·소리·알림. 리더 탭이 닫히면 잠금이 풀려 다음 탭이 이어받음 |
-| 리더 생존(리뷰 반영) | 얼린 탭(freeze)·절전 탭은 잠금을 쥔 채 멈출 수 있다. 리더는 15초마다 원장에 `beatAt`을 쓰고 BroadcastChannel로 알린다. 다른 탭은 45초 넘게 갱신이 없으면 `navigator.locks.request(…, {steal: true})`로 리더를 빼앗아 이어받는다(값은 제안, M5 확인 항목 T12b) |
+| 리더 생존(리뷰 반영·재확인) | 얼린 탭(freeze)·절전 탭은 잠금을 쥔 채 멈출 수 있다. **하트비트는 전용 Worker**가 15초마다 원장에 `beatAt`을 쓰고 BroadcastChannel로 알린다(메인 스레드 타이머는 Chrome이 5분 넘게 숨긴 탭에서 1분 단위로 묶는다 — intensive throttling). 다른 탭은 **90초** 넘게 갱신이 없으면(1분 묶음보다 길게) `navigator.locks.request(…, {steal: true})`로 리더를 빼앗아 이어받는다. 15초·90초는 제안값이고 **M5 실측 대상**(T12b) |
+| 리더 펜싱(리뷰 재확인) | `steal`로 잠금을 빼앗아도 얼었던 이전 리더는 깨어날 때까지 모르고, 깨어나는 순간 Worker 타이머·재생 중이던 오디오가 먼저 돌 수 있다. 그래서 원장에 **`leaderEpoch`**를 두고 `steal`한 탭이 +1 한다. **울림 시작·이어 울림은 IndexedDB readwrite 트랜잭션 안에서 `leaderEpoch`가 자기 것과 같고 그 (회차, 차수)의 상태가 기대값일 때만 쓴다**(CAS: 새 차수는 행이 없을 때, 이어 울림은 같은 `startedAt`의 `ringing`일 때. 실패하면 울리지 않음). 이전 리더는 ① 잠금 `request()` promise가 `AbortError`로 거부될 때 ② Page Lifecycle `resume`·`visibilitychange`가 와서 원장의 `leaderEpoch`를 다시 읽었더니 자기 것보다 클 때 ③ BroadcastChannel로 더 큰 epoch를 받았을 때 **소리·알림을 즉시 멈추고 따르는 탭**이 된다(울림 화면은 따르는 탭에도 보임) |
 | 탭 간 상태 | **BroadcastChannel**(`larmu:<userId>`): 울림 시작·해제·스누즈·목록 갱신·**로그아웃·계정 전환**을 알림 → 모든 탭이 울림 화면을 보이고 어느 탭에서 눌러도 함께 멈춤, 로그아웃·계정 전환이면 모든 탭이 원장·캐시를 지우고 멈춤 |
 | 회차 원장(리뷰 반영) | IndexedDB, 사용자별. 키 = `{occurrenceId, cycle}`(cycle = 스누즈 차수, 0부터), 상태 = `ringing(startedAt)` · `dismissed` · `snoozed(until)` · `stopped` · `missed`. 같은 (회차, 차수)는 한 번만 울린다. **리더를 넘겨받은 탭은 그 차수가 `ringing`이고 `startedAt+10분` 이내면 남은 시간만큼 소리를 이어 낸다**(자동 종료 기준은 처음 시작 시각, 지나면 `missed`). **스누즈는 `until`에 다음 차수로 다시 울린다**(이 브라우저·내 기기 모두·휴대폰·그룹 명령 모두). 알림 `tag = occurrenceId#cycle` |
+| 서버 상태 대사(reconcile, 리뷰 재확인) | 원장만 보고 울릴 차수를 정하지 않는다. **모든 차수는 시작 직전에 최신 서버 상태**(`/ring-plan` 항목의 `ownState`·`snoozeUntil`·`remoteStopped`)를 원장에 맞춘 뒤 정한다. ① 서버가 해제(휴대폰·‘내 기기 모두’ SELF 해제, 그룹 해제)면 그 차수를 `stopped(dismiss)`로 닫고 울리지 않는다. ② 서버 스누즈 `until > now`면 지금 차수를 울리지 않고 `stopped(snooze, until)`로만 갱신한다(울리는 중이면 멈춤) → `until`에 다음 차수. ③ 서버 스누즈는 `until` 값으로 중복을 거른다: 원장에 반영한 `until`을 목록에서 다시 받아도 새 차수를 만들지 않는다. ④ 우선순위는 **해제 > 더 늦게 받은 서버 스누즈의 `until` > 로컬 스누즈**다(‘이 브라우저만’ 스누즈 대기 중에 휴대폰 스누즈가 오면 서버 `until`을 따르고, 이미 쓴 로컬 횟수는 그대로). 이 브라우저의 해제와 ‘스누즈 끝내기’는 지금처럼 그 회차의 끝 상태라, 같은 `until`을 다시 받아도 그 로컬 해제를 유지한다 |
 | Web Locks 미지원 | 지원 기준 브라우저(Chrome·Edge·Firefox·Safari 15.4+)는 모두 지원. 미지원이면 울림 설정을 끄고 안내(대체 구현 안 함) |
 | 다른 브라우저·다른 PC | 서로 모름 → 각각 울림. ‘이 브라우저만’은 그 브라우저만 멈춤 |
 
@@ -117,7 +119,7 @@
 |---|---|---|---|
 | C1 | **`GET /api/v1/ring-plan?from&to&displayZoneId&formatLocale&hourCycle`** | 기본 `from=now-60분`, `to=now+48시간`(최대 7일). 본인 개인 알람 + **opt-in한** 그룹 알람의 회차만(비참여·비활성·삭제 제외, 이미 시작된 회차는 삭제돼도 만료까지 포함 — PRD 6.4 마지막 단락). 서버가 shared `OccurrencePlanner`로 계산(DST·IANA). 항목 상한 200(가까운 순, `truncated`) | M |
 | C1 응답 | `RingPlanResponse{userId, serverNow, generatedAt, cursor, from, to, truncated, items}` | `userId`가 지금 로그인한 계정과 다르면 응답을 버린다(계정 전환 경합). `serverNow`로 PC 시계 차이 보정, `cursor`(사용자 eventSeq)로 SSE `Last-Event-ID` 이어 받기 | — |
-| C1 항목 | `RingPlanItem{occurrenceId, alarmId, scheduleVersion, plannedAt, expiresAt, lateRingUntil, title, scope, groupId?, localLabel, ownState, snoozeUntil?, snoozeCount, remoteSnoozeCount, memberRevision, snoozeMinutes, dismissScope, snoozeScope, remoteStopped?}` | `ownState`·`snoozeUntil`로 휴대폰 SELF 행동 반영(스누즈면 `snoozeUntil`에 다시 울림), `remoteStopped?{type: DISMISS|SNOOZE, until?}`는 서버가 지금 유효하다고 보는 그룹 effect(내 동의 epoch 일치·철회/만료 아님, W-D1 확정)이고, 그룹 스누즈면 `until`에 다음 차수로 다시 울린다. effect가 나중에 철회돼도 웹은 자동으로 다시 울리지 않는다(Android의 “이미 적용 결과 자동 재울림 없음”과 같음). `lateRingUntil = plannedAt+10분`·`expiresAt = plannedAt+60분`을 서버가 내려 웹이 상수를 갖지 않게 함. 개인정보: 타 멤버 정보·actor 없음 | — |
+| C1 항목 | `RingPlanItem{occurrenceId, alarmId, scheduleVersion, plannedAt, expiresAt, lateRingUntil, title, scope, groupId?, localLabel, ownState, snoozeUntil?, snoozeCount, remoteSnoozeCount, memberRevision, snoozeMinutes, dismissScope, snoozeScope, remoteStopped?}` | `ownState`·`snoozeUntil`로 휴대폰 SELF 행동 반영(스누즈면 `snoozeUntil`에 다시 울림), `remoteStopped?{type: DISMISS|SNOOZE, until?}`는 서버가 지금 유효하다고 보는 그룹 effect(내 동의 epoch 일치·철회/만료 아님, W-D1 확정)이고, 그룹 스누즈면 `until`에 다음 차수로 다시 울린다. **effect가 나중에 철회돼도 해제·멈춤은 되돌리지 않고, 이미 받은 스누즈 `until`은 유지해 그 시각에 다시 울린다**(Android의 적용 결과 유지와 같음 — shared `MemberReducer.effectRevoked`는 이미 적용된 effect를 되돌리지 않고, `MemberOccurrence`는 그 스누즈 `until`에 다시 울린다). `lateRingUntil = plannedAt+10분`·`expiresAt = plannedAt+60분`을 서버가 내려 웹이 상수를 갖지 않게 함. 개인정보: 타 멤버 정보·actor 없음 | — |
 | C1 대안 | G11 `GET /plan`(S1-b, 아직 미구현)에 `includeState=true`로 합치기 | 같은 계산을 쓰지만 G11은 관리 화면용(31일·비참여 포함), 울림용은 상태·짧은 창·참여만이라 **분리 권장**. 내부 계산 함수는 공유 | — |
 | C2 | **웹 SELF action 허용** | `requireAndroidActor`를 `requireActor(p, req)`로: Web 세션이면 `requestedScope == SELF_DEVICES`만 통과(CSRF 검사 유지 — 지금 action 경로는 `csrf=false`라 웹일 때 켜야 함), GROUP은 403 `WEB_ACTION_NOT_SUPPORTED`. 웹은 `alarmEnabled=false`라 `DEVICE_NOT_ALARM_ENABLED`를 웹에는 적용하지 않음. 오프라인 30일 지연 접수는 웹에 불필요(`clientActionAt` 범위를 짧게, 예: 5분). **웹 SELF 규칙(리뷰 반영)**: 시작~만료 사이 회차만 허용하고 미래 회차는 거부, `baseMemberRevision` 필수, `actionId`는 (회차, 차수, 행동)마다 리더가 한 번 만들어 BroadcastChannel로 모든 탭에 공유(다른 탭에서 다시 눌러도 같은 `actionId` → 멱등). 원격 스누즈 RINGING 증거는 웹 행동과 무관 | S |
 | C3 | `/sync/acks` | **웹 403 유지**(실행·적용 ACK 없음). 그래서 웹 울림은 `device_executions`에 없고 원격 스누즈 대상 판정·G1에 영향 없음 | 0 |
@@ -136,7 +138,7 @@
 | W8 | 스케줄러 | 전용 Worker: 다음 울림까지 `setTimeout`(최대 30초씩 끊어 재설정) + 15초 주기 확인(`now ≥ due`), 시계 보정 `offset = serverNow − Date.now()`. 시계 점프(절전 복귀) 감지 → 놓친 알람 처리. 목록 갱신: 시작·SSE 이벤트·`visibilitychange`(visible)·`online`·15분 주기. 목록은 IndexedDB에 캐시(오프라인이면 캐시로 계속, 갱신 시각 표시). 판정은 서버 필드만 사용(회차 계산 0) | L | S1-c |
 | W9 | 울림 화면·알림 | design/final 울림 화면(궤도 링·큰 해제/스누즈)을 웹 대화상자(`alertdialog`)로: 해제/스누즈(‘이 브라우저만’ 기본) + 보조 버튼 “내 기기 모두”(C2, 온라인 전용) + 범위 표시 + “휴대폰은 따로 울려요”(이 알람이 적용된 Android 기기가 있을 때만, 없으면 “휴대폰도 울리고 있다면 따로 꺼야 해요”). 첫 포커스는 제목(Enter 해제는 버튼에 포커스가 있을 때만), ‘이 브라우저만’ 스누즈는 이 브라우저에서 센 횟수(서버 스누즈 횟수와 따로)를 표시. 알림 `requireInteraction`·`tag`=회차#차수, 알림 클릭 → 탭 포커스 → 울림 화면. 소리는 미리 디코딩한 AudioBuffer 반복, 소리 미허용이면 “소리 켜기” 띠(알림만 울림). **10분 자동 종료**(미응답 기록은 브라우저 로컬만), 스누즈 카운트다운 | L | W8 |
 | W10 | 놓친 알람 | 탭 복귀·새로고침(`document.wasDiscarded` 포함)·절전 복귀 때: `lateRingUntil` 이내면 한 번 “지연 울림 · N분 늦었어요”, 그 뒤 `expiresAt` 이내면 소리 없는 알림 + 배너 “07:00 알람을 이 브라우저에서 놓쳤어요”, 그 뒤는 목록만. 휴대폰에서 이미 해제된 회차(ownState)는 놓침으로 띄우지 않음 | M | W8 |
-| W11 | 다중 탭 | Web Locks 리더·리더 생존 확인(beat 15초·45초 넘으면 steal)·BroadcastChannel 상태 공유·IndexedDB 회차 원장(2.4, `{occurrenceId, cycle}`). **울리는 중 리더 탭 닫기 → 남은 시간 이어 울림**, **스누즈 뒤 다음 차수로 다시 울림** | M | W8 |
+| W11 | 다중 탭 | Web Locks 리더·리더 생존 확인(전용 Worker beat 15초·90초 넘으면 steal)·**`leaderEpoch` 펜싱·CAS**·BroadcastChannel 상태 공유·IndexedDB 회차 원장(2.4, `{occurrenceId, cycle}`)·**차수 시작 전 서버 상태 대사**. Playwright: **울리는 중 리더 탭 닫기 → 남은 시간 이어 울림**, **스누즈 뒤 다음 차수로 다시 울림**, **휴대폰 스누즈를 먼저 받은 뒤 웹 타이머 도달(안 울림)**, **같은 `until`을 반복 수신(새 차수 없음)** | M | W8 |
 | W12 | 배너·문구 교체 | `web.bannerB` “이 브라우저에서는 알람이 울리지 않아요.” → “이 브라우저는 탭이 열려 있을 때만 보조로 울려요.”(울리기 꺼짐이면 “이 브라우저에서 울리기가 꺼져 있어요 · 켜기”), `web.banner`·`web.cannot1/2`·`dev.webNever` 교체, 탭이 숨겨질 때 1회 “탭을 닫거나 PC가 잠들면 울리지 않아요” 토스트 | S | P4(문구 키는 Android 에이전트 단독 쓰기 → 요청 목록) |
 | W13 | 세션·개인정보 | 로그아웃·401·`SESSION_REVOKED`·계정 전환 → BroadcastChannel로 모든 탭에 알려 캐시·원장 삭제·울림 중지·“로그인이 끝나 이 브라우저에서 울리지 않아요”, `/ring-plan` 응답의 `userId`가 다르면 버림. 알림 본문은 알람 이름만. CSP `worker-src 'self'`, 소리 파일 자체 호스팅 | S | W1 |
 
@@ -183,7 +185,7 @@
 | T10 | 알림 권한 거부·OS 방해 금지(집중 모드) | 화면 안내, 알림 없음 기록 | ☐ | ☐ | ☐ | ☐ |
 | T11 | `requireInteraction`·`tag` 동작, 알림 클릭 → 탭 포커스 | 유지·중복 없음 | ☐ | ☐ | ☐ | ☐ |
 | T12 | 탭 3개 + 리더 탭 닫기(울리기 전·**울리는 중**) + **스누즈 뒤 다시 울림** | 한 번만 울림, 울리는 중 닫으면 남은 시간 이어 울림, 스누즈 `until`에 다음 차수 한 번, 교대 후 다음 회차 울림 | ☐ | ☐ | ☐ | ☐ |
-| T12b | 리더 탭 freeze(Chrome 탭 얼림·`chrome://discards` freeze)·절전 탭 | 다른 탭이 beat 끊김(45초) 뒤 리더를 이어받아 울림, 얼었던 탭이 깨어나도 중복 없음 — **M5 확인 항목**(값 조정) | ☐ | ☐ | ☐ | ☐ |
+| T12b | 리더 탭 freeze(Chrome 탭 얼림·`chrome://discards` freeze)·절전 탭, **5분 넘게 숨긴 리더 탭** | 다른 탭이 beat 끊김(90초) 뒤 리더를 이어받아 울림, 얼었던 탭이 깨어나도 중복 없음(**깨어난 이전 리더의 오디오 정지**), **5분 이상 숨긴 리더가 빼앗기지 않음**(Worker 하트비트) — **M5 실측 항목**(값 조정) | ☐ | ☐ | ☐ | ☐ |
 | T13 | 휴대폰 SELF 해제·스누즈 | 웹 정지/스누즈까지 지연 | ☐ | ☐ | ☐ | ☐ |
 | T14 | 웹 ‘내 기기 모두’ 해제 | 휴대폰 실제 정지(Android 원격 정지 실측과 같은 방식) | ☐ | ☐ | ☐ | ☐ |
 | T15 | PC 시계 ±3분 틀림 | `serverNow` 보정으로 정시 | ☐ | ☐ | ☐ | ☐ |
