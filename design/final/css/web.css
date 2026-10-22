@@ -74,12 +74,12 @@
 .peek h3 { margin: 18px 0 6px; font-size: var(--fs-label); color: var(--ink-2); font-weight: 650; letter-spacing: .02em; }
 .prop { display: grid; grid-template-columns: minmax(110px, 140px) minmax(0, 1fr); gap: 8px 12px; align-items: center; min-height: 48px; padding: 4px 0; }
 .prop + .prop { border-top: 1px solid var(--line); }
-.prop .pk { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: var(--fs-label); }
+.prop .pk { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: var(--fs-label); overflow-wrap: anywhere; } /* 2026-10-22: 200%에서 긴 낱말이 값 칸(스위치) 위로 넘치던 기존 결함 수정 */
 .prop .pv { min-width: 0; font-size: var(--fs-body-s); }
 .field.sm { min-height: var(--touch); padding: 4px 12px; border-radius: 12px; font-size: var(--fs-body-s); width: auto; max-width: 100%; }
 .peek-time { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .days.sm { justify-content: flex-start; }
-.days.sm .day { width: 44px; min-width: var(--touch); }
+.days.sm .day { flex: 0 0 auto; width: auto; min-width: var(--touch); max-width: none; padding-inline: 10px; } /* 2026-10-22: 영어·200%에서 글자가 원 밖으로 넘치던 기존 결함 수정(내용만큼 넓어지는 알약) */
 .lock-line { display: flex; gap: 6px; align-items: center; margin: 8px 0 0; }
 .occ-mini .occ-row { padding: 6px 2px; }
 .peek-save { position: sticky; bottom: -24px; margin: 18px -22px -24px; padding: 12px 22px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
@@ -121,3 +121,40 @@
 /* 2026-10-22 결정 반영: 피크의 ‘허용함 + 끄기’ 한 줄(D9), 새 소유자 안내의 동작 줄(D1) */
 .pv-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
 .note-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+/* 웹 보조 울림(PRD 개정 7 · js/webring.js). 앱 울림 화면의 해제(크림)·스누즈(유리) 재질을 그대로 쓰고 데스크톱 대화상자로 줄였다 */
+.web-banner .grow { flex: 1 1 auto; min-width: 0; }
+.wdialog.wring { width: min(520px, calc(100% - 48px)); top: 50%; max-height: calc(100% - 48px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.wr-late { display: flex; gap: 8px; align-items: center; margin: 0; padding: 10px 14px; border-radius: 16px; background: var(--chip); color: var(--warn) !important; font-weight: 600; }
+.wr-main { display: flex; gap: 16px; align-items: center; }
+.wr-main h2 { margin: 2px 0 0; font-size: 1.375rem; }
+.wr-main p { margin: 2px 0 0; }
+.wr-ic { width: 56px; height: 56px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--chip); color: var(--accent-ink); }
+.wr-time { font-size: min(3.5rem, 72px); line-height: 1; font-weight: var(--fw-num); letter-spacing: -.02em; }
+.wr-sound { display: flex; gap: 10px; align-items: center; min-height: var(--touch); padding: 10px 14px; border-radius: 16px; border: 1px dashed var(--line-strong); background: transparent; color: var(--ink); text-align: start; font: inherit; }
+.wr-sound b { font-weight: 650; }
+.wr-others { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border-radius: 16px; background: var(--chip); }
+.wr-others .ro-row { display: flex; gap: 12px; align-items: baseline; }
+.wr-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.wr-acts .rbtn-dismiss { min-height: 88px; }
+.wr-note { display: flex; gap: 8px; align-items: center; margin: 0 !important; color: var(--ink-2); font-size: var(--fs-label); }
+.wr-more { display: flex; flex-wrap: wrap; gap: 8px; }
+.wr-heard { display: flex; gap: 8px; align-items: center; color: var(--ink) !important; font-weight: 600; }
+.wnotif { position: absolute; z-index: 40; top: 12px; inset-inline-end: 12px; width: min(340px, calc(100% - 24px)); display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px;
+  border: 1px solid #3A3E66; background: #20233F; color: #F2F2F8; text-align: start; font: inherit; font-size: var(--fs-label); box-shadow: 0 16px 40px rgba(0,0,0,.45); }
+.wnotif .wn-app { display: flex; gap: 8px; align-items: center; color: #C9CBE6; font-size: var(--fs-caption); }
+.wnotif .wn-src { margin-inline-start: auto; }
+.wnotif .wn-t { font-weight: 650; font-size: var(--fs-body-s); }
+.wnotif .wn-b { color: #C9CBE6; }
+.wband { margin-bottom: 14px; align-items: center; }
+.wband .grow { flex: 1 1 auto; min-width: 0; }
+.wband .btn { flex: none; }
+.wband.warn > .ic { color: var(--warn); }
+.wring-panel { margin-bottom: 16px; }
+.wring-panel .opt { display: flex; gap: 16px; align-items: center; }
+.wring-panel h2 { margin: 0; }
+.wring-panel .callout { margin: 12px 0 0; align-items: center; }
+.wrp-state { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 10px 0 4px; }
+.wsetup .sheet-step { margin: 0 0 4px; font-size: var(--fs-caption); color: var(--accent-ink); font-weight: 650; letter-spacing: .03em; }
+.wperm { position: absolute; z-index: 35; top: 8px; inset-inline-start: 16px; width: min(360px, calc(100% - 32px)); padding: 16px; border-radius: 12px; border: 1px solid #3A3E66; background: #20233F; color: #F2F2F8; box-shadow: 0 16px 40px rgba(0,0,0,.45); }
+.wperm p { margin: 0 0 10px; color: #F2F2F8; }

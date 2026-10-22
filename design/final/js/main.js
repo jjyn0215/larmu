@@ -46,7 +46,9 @@
     ['', '앱 · 울림'], ['ring', '울림'], ['ring-multi', '동시 울림'], ['history', '기록'],
     ['', '앱 · 함께'], ['together', '함께'], ['group', '그룹 상세'], ['members', '멤버와 역할'], ['group-new', '그룹 만들기'], ['leave-owner', '나가기 · 소유권 자동 승계'], ['owner-new', '소유권 넘겨받음'], ['invite', '초대 미리보기'],
     ['', '앱 · 설정'], ['settings', '계정·설정'], ['readiness', '준비 상태'], ['devices', '기기 · 적용 상태'], ['device-limit', '기기 5대 초과'], ['data', '내 데이터'], ['delete', '계정 삭제'],
-    ['', '웹 관리'], ['web', '일정 · 표'], ['web-cal', '일정 · 캘린더'], ['web-peek', '사이드 피크'], ['web-groups', '그룹 현황'], ['web-members', '멤버와 권한'], ['web-devices', '기기']
+    ['', '웹 관리'], ['web', '일정 · 표'], ['web-cal', '일정 · 캘린더'], ['web-peek', '사이드 피크'], ['web-groups', '그룹 현황'], ['web-members', '멤버와 권한'], ['web-devices', '기기'],
+    ['', '웹 보조 울림'], ['web-ring-setup', '켜기 ①~③ 온보딩'], ['web-ring-denied', '알림 권한 거부'], ['web-ring', '웹 울림'], ['web-ring-late', '지연 울림'], ['web-ring-multi', '동시 울림'],
+    ['web-ring-snoozed', '스누즈 카운트다운'], ['web-ring-stopped', '휴대폰에서 멈춤'], ['web-sound-locked', '소리 잠김'], ['web-missed', '놓친 알람'], ['web-mobile', '모바일 브라우저(숨김)']
   ];
   const NOTES = {
     welcome: { p: ['TIDE 홈의 하늘 + 큰 인사말', 'Bevel 24시간 링'], r: ['무연령 ‘바로 알람 만들기’ 우선', '계정·그룹은 16+ 자기 확인 → Google', '로고는 심볼, 앱 이름은 사전 appName 한 곳'], a: ['edge-to-edge: 상태 막대·내비게이션 바 밑까지 하늘', '시스템 뒤로 = 앱 닫기(홈으로 줄어드는 예측형 애니메이션)'] },
@@ -63,7 +65,7 @@
     settings: { p: ['유리 목록 묶음'], r: ['언어·12/24·기본 시간대 분리(언어가 시각·ID를 바꾸지 않음)', '그룹별 응답 공개 기본 꺼짐', '원격 허용 목록·철회 설명', '운영자·문의는 출시 전 입력'], a: ['언어: Android 13+ 앱별 언어(per-app language)와 연동'] },
     data: { p: ['로컬/계정 카드 분리'], r: ['JSON = 본인 데이터만(타인 응답·토큰 제외)', '계정 삭제: 소유 그룹마다 “소유권이 △△님에게 넘어가요. 다른 사람을 고를까요?” → 재인증 → 진행 상태 4단계', '고르지 않으면 자동 승계, 받을 사람 없으면 보관 · 삭제를 막지 않음'], a: ['파일 저장은 Storage Access Framework(CreateDocument)'] },
     devices: { p: ['Linear 상태 아이콘 → 궤도 링(저장 대기 → 서버 저장 → 전달됨 → 적용됨, 실패)'], r: ['알람 받을 기기 5대, 6번째는 422 → 직접 끄기(자동 축출 없음)', '적용됨 ≠ 울림 성공', '웹은 알람 기기 아님'], a: ['90일 미접속 기기는 받기 꺼짐'] },
-    web: { p: ['Notion: 표 ⇄ 캘린더 보기, 사이드 피크, 사람별 역할 메뉴', 'Linear: 기기별 적용 상태'], r: ['고정 배너 “이 브라우저에서는 알람이 울리지 않아요”', '해제·스누즈 UI 없음', '서버 계산 다음 울림·적용 상태', '범위는 읽기 전용, 원격 받기는 끄기(철회)만 · 켜기는 Android 앱에서', '소유권 넘기기 확인 대화상자(즉시)'], a: ['768px 이하는 단일 열 · 피크 → 전체 화면 시트(M5)'] }
+    web: { p: ['Notion: 표 ⇄ 캘린더 보기, 사이드 피크, 사람별 역할 메뉴', 'Linear: 기기별 적용 상태', '앱 울림 화면 재질(크림 해제·유리 스누즈) → 웹 울림 대화상자'], r: ['고정 배너 “탭이 열려 있을 때만 보조로 울려요”(꺼짐·알림 차단·모바일은 다른 문구)', '보조 울림: 기본 꺼짐·브라우저 로컬, 해제·스누즈 기본 ‘이 브라우저만’, 보조 ‘내 기기 모두’(온라인), 그룹 전체 없음', '휴대폰과 동시에 울림, 휴대폰·그룹에서 멈추면 탭도 멈춤 · 5대·적용 상태 대상 아님 · 모바일 브라우저는 울림 설정 숨김', '놓친 알람: 10분 안 지연 울림, 60분 안 소리 없는 알림 + 띠', '서버 계산 다음 울림·적용 상태', '범위는 읽기 전용, 원격 받기는 끄기(철회)만 · 켜기는 Android 앱에서', '소유권 넘기기 확인 대화상자(즉시)'], a: ['768px 이하는 단일 열 · 피크 → 전체 화면 시트(M5)'] }
   };
   const MOTION_NOTES = {
     welcome: ['링 호가 지금 → 07:00으로 그려지고 목표점이 떠오름'],
@@ -155,6 +157,9 @@
   function openScreen(k) {
     const ui = U();
     ui.sheet = null; ui.dialog = null; ui.webPeek = null; ui.webDialog = null; ui.webMenu = null;
+    ['webRinging', 'webSnoozed', 'webMissed', 'webNotif', 'webPermPrompt', 'webPermFixed'].forEach((x) => { ui[x] = null; });
+    ui.webMobile = k === 'web-mobile';
+    if (/^web-(ring|sound|missed|mobile)/.test(k)) { openWebRing(k); return; }
     const web = { web: ['schedules', 'table'], 'web-cal': ['schedules', 'calendar'], 'web-peek': ['schedules', 'table'], 'web-groups': ['groups', null, 'status'], 'web-members': ['groups', null, 'members'], 'web-devices': ['devices'] }[k];
     if (web) {
       if (!S().loggedIn) LA.store.reset('demo');
@@ -211,6 +216,25 @@
     M.go(k);
   }
   app.openScreen = openScreen;
+  /* 웹 보조 울림 시연(js/webring.js). 제품에서는 서버 회차 목록 + Worker 타이머가 울림을 시작한다 */
+  function openWebRing(k) {
+    const ui = U();
+    if (!S().loggedIn) LA.store.reset('demo');
+    const W = LA.web, r = W.ringState();
+    ui.view = 'web'; ui.webView = 'table'; ui.webPeek = null; ui.webDialog = null; ui.webMenu = null;
+    ui.webPage = /setup|denied|mobile/.test(k) ? 'devices' : 'schedules';
+    if (k === 'web-ring-setup') ui.webDialog = { kind: 'ringSetup', step: 'limits' };
+    else if (k === 'web-ring-denied') { r.on = true; r.perm = 'denied'; ui.webDialog = { kind: 'ringSetup', step: 'denied' }; }
+    else if (k !== 'web-mobile') { r.on = true; r.perm = 'granted'; r.sound = k === 'web-sound-locked' ? 'locked' : 'ok'; }
+    LA.store.save();
+    if (k === 'web-ring' || k === 'web-sound-locked' || k === 'web-ring-snoozed' || k === 'web-ring-stopped') W.startRing('a-fam');
+    if (k === 'web-ring-late') W.wakeUp('a-work', 4);
+    if (k === 'web-ring-multi') W.startRing('a-work', { others: ['a-fam'] });
+    if (k === 'web-ring-snoozed') W.ringSnooze();
+    if (k === 'web-ring-stopped') W.remoteStop('phone');
+    if (k === 'web-missed') W.wakeUp('a-work', 35);
+    app.render();
+  }
   /* 네트워크 상태: 다시 연결되면 보내기 대기 초안·그룹 행동·저장 대기를 처리(mobile.js M.onReconnect) */
   app.setOnline = function (v) {
     const st = S();
@@ -250,7 +274,10 @@
     brandEl.textContent = t('appName');
     document.title = t('appName') + ' — 최종 시안';
     const r = ui.route.name, sh = ui.sheet && ui.sheet.name;
-    const cur = ui.view === 'web' ? (ui.webPeek ? 'web-peek' : ui.webPage === 'groups' ? (ui.webTab === 'members' ? 'web-members' : 'web-groups') : ui.webPage === 'devices' ? 'web-devices' : ui.webView === 'calendar' ? 'web-cal' : 'web')
+    const RW = ui.webRinging;
+    const cur = ui.view === 'web' ? (RW ? (RW.late ? 'web-ring-late' : RW.others.length ? 'web-ring-multi' : LA.web.ringState().sound !== 'ok' ? 'web-sound-locked' : 'web-ring')
+      : ui.webDialog && ui.webDialog.kind === 'ringSetup' ? (ui.webDialog.step === 'denied' ? 'web-ring-denied' : 'web-ring-setup')
+      : ui.webMobile ? 'web-mobile' : ui.webMissed && ui.webMissed.length ? 'web-missed' : ui.webSnoozed ? 'web-ring-snoozed' : ui.webPeek ? 'web-peek' : ui.webPage === 'groups' ? (ui.webTab === 'members' ? 'web-members' : 'web-groups') : ui.webPage === 'devices' ? 'web-devices' : ui.webView === 'calendar' ? 'web-cal' : 'web')
       : sh === 'readiness' ? 'readiness' : (sh === 'age' || sh === 'google') ? 'age' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || (sh === 'transfer' && ui.sheet.args && ui.sheet.args.purpose === 'leave')) ? 'leave-owner'
         : r === 'group' && (LA.group(ui.route.id) || {}).ownerNotice ? 'owner-new'
         : r === 'edit' ? (ui.draft && ui.draft._isNew ? (ui.timeInput === 'keyboard' ? 'edit-kb' : 'edit-new') : 'edit') : r === 'ring' && ui.ring && ui.ring.others.length ? 'ring-multi' : r;
@@ -448,7 +475,8 @@
     MO.diff(win, snap, null);
     const peekKey = ui.webPeek ? (ui.webPeek.id || 'new') : null;
     if (peekKey && peekKey !== lastPeek && !MO.reduced()) { const p = win.querySelector('.peek'); if (p) MO.anim(p, [{ opacity: 0, transform: 'translateX(32px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' }); }
-    if (ui.webDialog) { const f = win.querySelector('.wdialog button'); if (f) f.focus({ preventScroll: true }); }
+    if (ui.webRinging) { const f = (focusKey && win.querySelector('.wring [data-k="' + focusKey + '"]')) || win.querySelector('.wring [data-k="wr-dismiss"]'); if (f) f.focus({ preventScroll: true }); }
+    else if (ui.webDialog) { const f = (focusKey && win.querySelector('.wdialog [data-k="' + focusKey + '"]')) || win.querySelector('.wdialog button'); if (f) f.focus({ preventScroll: true }); }
     else if (peekKey && peekKey !== lastPeek) { const f = win.querySelector('.peek-title'); if (f) f.focus({ preventScroll: true }); }
     else if (focusKey) { const el = win.querySelector('[data-k="' + focusKey + '"]'); if (el) el.focus({ preventScroll: true }); }
     else if (lastView !== 'web') { const tt = win.querySelector('#web-title'); if (tt) tt.focus({ preventScroll: true }); }
@@ -459,7 +487,8 @@
   function systemBack() {
     const ui = U();
     if (ui.view === 'web') {
-      if (ui.webDialog) ui.webDialog = null; else if (ui.webMenu) ui.webMenu = null; else if (ui.webPeek) ui.webPeek = null; else return;
+      if (ui.webRinging) return; // 웹 울림은 Esc로 닫지 않는다(해제·스누즈로만)
+      if (ui.webDialog) { ui.webDialog = null; ui.webPermPrompt = false; } else if (ui.webMenu) ui.webMenu = null; else if (ui.webPeek) ui.webPeek = null; else return;
       app.render(); return;
     }
     M.systemBack();

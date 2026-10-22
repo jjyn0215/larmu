@@ -85,6 +85,7 @@
     const ui = U();
     ['exportJob', 'webExport', 'draft', 'webPeek', 'webDialog', 'webMenu', 'webDel', 'delStep', 'delSucc', 'sheet', 'dialog', 'newGroup', 'toast'].forEach((k) => { ui[k] = null; });
     ui.stack = []; ui.webGroup = null;
+    if (LA.web && LA.web.clearRing) LA.web.clearRing(); // 웹 보조 울림: 회차 캐시·원장 삭제, 울림 중지
     if (ui.ring && !st.alarms.some((a) => a.id === ui.ring.alarmId)) ui.ring = null;
   };
   /* 내 데이터: 이 기기(로컬)와 계정(서버)을 나눠 보이고, JSON 내보내기는 본인 데이터만(타인 응답·토큰 제외) */

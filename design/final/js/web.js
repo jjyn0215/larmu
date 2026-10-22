@@ -1,4 +1,5 @@
-/* 알람 앱 최종 시안 — 웹 관리(조회·관리 전용). 해제·스누즈 UI 없음, 알람이 울리지 않는다는 고정 배너.
+/* 알람 앱 최종 시안 — 웹 관리 + 탭이 열려 있을 때만 울리는 보조 알람(PRD 개정 7, 울림 부분은 js/webring.js). 그룹 해제·스누즈 UI 없음.
+   고정 배너는 “탭이 열려 있을 때만 보조로 울려요”(울리기 꺼짐·알림 차단·모바일 브라우저면 그에 맞는 문구).
    Notion 차용(시안 A 유리로 다시 그림): 일정 표 ⇄ 주간 캘린더 보기, 행 ‘열기’ → 오른쪽 사이드 피크(표는 계속 조작 가능), 그룹 사람별 역할 메뉴(설명 + 체크).
    Linear 차용: 사이드 피크·표·기기 목록의 기기별 적용 상태 아이콘. */
 (function () {
@@ -16,8 +17,7 @@
   W.render = function (phase) {
     const st = S(), ui = U();
     const host = h('div', { class: 'web skyhost', 'data-sky': LA.skyOf(phase), 'data-theme': LA.themeOf(phase) }, h('div', { class: 'sky', 'aria-hidden': 'true' }));
-    host.append(h('div', { class: 'web-banner', role: 'note' }, icon('bellOff', 22),
-      h('div', null, h('b', null, t('web.bannerB')), h('span', null, t('web.banner')))));
+    host.append(W.banner());
     if (!st.loggedIn) {
       host.append(ui.webDel && ui.webDel.state === 'status' ? h('main', { class: 'web-main web-login' }, delStatus()) : loginView());
       return wrapWin(host, 'login');
@@ -29,6 +29,7 @@
     nav.append(h('div', { class: 'me' }, h('span', { class: 'avatar sm', 'aria-hidden': 'true' }, LA.loc(st.user.initial)),
       h('span', null, h('span', { class: 'me-n' }, LA.loc(st.user.name)), h('span', { class: 'muted me-e' }, st.user.email))));
     const main = h('main', { class: 'web-main', id: 'web-main' });
+    W.bands().forEach((b) => main.append(b)); // 소리 잠김·스누즈 카운트다운·놓친 알람
     if (ui.webPage === 'groups') main.append(groupsPage());
     else if (ui.webPage === 'devices') main.append(devicesPage());
     else if (ui.webPage === 'account') main.append(accountPage());
@@ -36,10 +37,15 @@
     const body = h('div', { class: 'web-body' + (ui.webPeek && ui.webPage === 'schedules' ? ' has-peek' : '') }, main);
     if (ui.webPeek && ui.webPage === 'schedules') body.append(peek());
     host.append(nav, body);
-    if (ui.webDialog) {
+    if (ui.webRinging) { // 웹 울림 대화상자가 가장 위(바깥을 눌러도 닫히지 않음, Esc 무시)
       nav.inert = true; body.inert = true;
-      host.append(h('div', { class: 'scrim', onclick: () => { ui.webDialog = null; rerender(); } }), webDialog());
+      host.append(h('div', { class: 'scrim' }), W.ringDialog());
+    } else if (ui.webDialog) {
+      nav.inert = true; body.inert = true;
+      host.append(h('div', { class: 'scrim', onclick: () => { ui.webDialog = null; ui.webPermPrompt = false; rerender(); } }), webDialog());
     }
+    const nt = W.notif();
+    if (nt) host.append(nt);
     if (ui.toast) host.append(h('div', { class: 'toast web-toast', role: 'status', 'aria-live': 'polite' }, ui.toast.msg));
     return wrapWin(host, ui.webPage);
   };
@@ -193,6 +199,8 @@
     if (!canDef) panel.append(h('p', { class: 'muted small lock-line' }, icon('lock', 16), t('web.onlyAdmin')));
     if (a) {
       panel.append(prop('users', t(g ? 'sw.join' : 'sw.on'), UI.sw(g ? a.participating : a.enabled, LA.mobile.alarmName(a) + ' ' + t(g ? 'sw.join' : 'sw.on'), (v) => { if (!W.requireOnline()) return; if (g) { a.participating = v; if (!v) LA.mobile.optOutRevoke(a); } else a.enabled = v; pend(a); }, { k: 'pk-on' })));
+      const rr = W.peekRingRow(a, prop); // 알람별 이 브라우저에서 울리기(브라우저 로컬)
+      if (rr) panel.append(rr);
       if (g) { // 범위·원격 받기: 읽기 전용, 끄기(철회)만 웹에서 — 켜기는 Android 앱의 위험 설명 2단계(2026-10-22 결정 D9)
         panel.append(prop('shield', t('scope.dismiss'), h('span', null, LA.mobile.scopeLabel(a.dismissScope))), prop('shield', t('scope.snooze'), h('span', null, LA.mobile.scopeLabel(a.snoozeScope))));
         [['dismiss', 'allowRemoteDismiss'], ['snooze', 'allowRemoteSnooze']].forEach(([type, key]) => {
@@ -368,6 +376,7 @@
   function webDialog() {
     const ui = U(), d = ui.webDialog;
     const close = () => { ui.webDialog = null; rerender(); };
+    if (d.kind === 'ringSetup') return W.setupDialog(d);
     if (d.kind === 'transfer') {
       const g = LA.group(d.gid), m = g.members.find((x) => x.id === d.mid);
       return h('div', { class: 'wdialog glass', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'wd-t' },
@@ -441,13 +450,14 @@
     const st = S();
     const frag = h('div');
     const n = st.devices.filter((d) => !d.web && d.receive).length;
-    frag.append(h('div', { class: 'web-head' }, h('div', null, h('h1', { id: 'web-title', tabindex: '-1' }, t('set.devices')), h('p', null, t('dev.count', { n, max: 5 }) + ' · ' + t('dev.webNever')))));
+    frag.append(h('div', { class: 'web-head' }, h('div', null, h('h1', { id: 'web-title', tabindex: '-1' }, t('set.devices')), h('p', null, t('dev.count', { n, max: 5 }) + ' · ' + t('dev.webNotCounted')))));
+    frag.append(W.ringPanel());
     const tbl = h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['device', 'receive', 'apply', 'seen'].map((k) => h('th', { scope: 'col' }, t('web.col.' + k))))));
     const tb = h('tbody');
     st.devices.forEach((d) => {
       const w = LA.mobile.deviceWorst(d);
       tb.append(h('tr', null,
-        h('td', null, h('div', { class: 'mcell' }, icon(d.kind === 'web' ? 'globe' : d.kind, 22), h('div', null, h('div', { class: 'nm' }, d.name + (d.web ? ' · ' + t('web.thisBrowser') : '')), h('div', { class: 'sub' }, d.web ? t('dev.notAlarm') : d.os)))),
+        h('td', null, h('div', { class: 'mcell' }, icon(d.kind === 'web' ? 'globe' : d.kind, 22), h('div', null, h('div', { class: 'nm' }, d.name + (d.web ? ' · ' + t('web.thisBrowser') : '')), h('div', { class: 'sub' }, d.web ? W.webRowSub(d) : d.os)))),
         h('td', null, d.web ? h('span', { class: 'muted' }, t('dev.notAlarm')) : UI.sw(d.receive, t('dev.receiveA11y', { name: d.name }), (v) => {
           if (!W.requireOnline()) return;
           if (v && st.devices.filter((x) => !x.web && x.receive).length >= 5) { U().webDialog = { kind: 'limit' }; rerender(); return; }
