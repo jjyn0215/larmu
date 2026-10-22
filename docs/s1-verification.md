@@ -1,24 +1,25 @@
 # P8 공통 계약 · S1-a 서버 보강 검증 기록 (2026-10-22)
 
 범위: [m4-api-gap](m4-api-gap.md) 2.4의 **P8 창(shared 계약)** 과 **S1-a**(G1·G2·G4·G5·G6·G7/G9→D1·G8·G10, D4·D9), 사용자 결정 D1~D9(2026-10-22).
-기준: PRD 개정 6, [m4-m5-plan](m4-m5-plan.md) P8·S1·2.2, design/final 상태 모델·전이표. Flyway 변경 없음(S1-b로 미룸).
-커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`. 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
+기준: PRD 개정 6, [m4-m5-plan](m4-m5-plan.md) P8·S1·2.2, design/final 상태 모델·전이표.
+커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
+**Flyway V3(`device_alarm_acks`)가 추가됐다**(리뷰 1번). 서버가 시작할 때 자동 적용되므로 이 커밋 이후 서버를 oracle-test3에 배포하면 운영 DB가 바뀐다 — **배포 전 사용자 승인 필요**, 로컬·테스트 DB에만 적용했다.
 이번 범위에는 m4-m5-plan P8의 storage v4(`definition_draft`·임시 동의 열·outbox kind 추가)와 `DefinitionMerge.threeWay`가 **들어 있지 않다**(5절).
 
 ## 1. 검증 명령 (순차, `nice -n 10`, `--max-workers=2`)
 
 | 명령 | 결과(전 → 후) |
 |---|---|
-| `./gradlew :shared:jvmTest :shared:testDebugUnitTest :server:test --rerun` | 성공. shared JVM 24 → **26**, Android unit 23 → **25**, server 100 → **114**, 실패/skip 0 |
+| `./gradlew :shared:jvmTest :shared:testDebugUnitTest :server:test --rerun` | 성공. shared JVM 24 → **26**, Android unit 23 → **25**, server 100 → 114 → **121**(리뷰 회귀 7), 실패/skip 0 |
 | `./gradlew :shared:storage:jvmTest --rerun` | 성공. 13 → 13 |
 | `./gradlew :androidApp:compileDebugKotlin --rerun` | 성공(shared 계약 변경이 앱 컴파일을 깨지 않음). assemble·앱 단위 테스트는 실행하지 않음 |
-| 보조: `-PenableAndroid=false -PenableIos=false :server:test` | 성공. 114(새 테스트는 먼저 구현 전 코드로 돌려 **14/14 실패**를 확인한 뒤 구현) |
+| 보조: `-PenableAndroid=false -PenableIos=false :server:test` | 성공. 새 테스트는 먼저 구현 전 코드로 돌려 실패를 확인한 뒤 구현(S1-a **14/14**, 리뷰 회귀 **7/7** 실패 → 수정 → 통과) |
 | `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet` | 성공 |
 | `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .` | 성공(아래 1.1) |
 | `pnpm -C web build` | 실행하지 않음(웹 변경 없음, 웹은 Kotlin 계약에 컴파일 의존 없음) |
 
 conformance: 13 suite 369 cases·1,216 checks → **15 suite 404 cases·1,285 checks**(대상마다). shared JVM·Android unit·서버 JVM 세 대상의 suite별 cases/checks/failures가 같다(`consent` 31→36, 새 `reconsent` 18·42, 새 `succession` 12·12).
-인가 매트릭스(AuthorizationMatrixTest) 90 → **106** 케이스.
+인가 매트릭스(AuthorizationMatrixTest) 90 → 106 → **112** 케이스.
 
 ### 1.1 Docker 이미지
 
@@ -32,7 +33,7 @@ conformance: 13 suite 369 cases·1,216 checks → **15 suite 404 cases·1,285 ch
 
 | 항목 | 계약 | 서버 |
 |---|---|---|
-| G1 | `ApplyState{PENDING,SENT,APPLIED,FAILED,OFF,UNKNOWN}`, `AlarmDeviceStatusDto`, `AlarmDeviceList`, `DeviceDto.pendingAlarms?/failedAlarms?` | S1-a |
+| G1 | `ApplyState{PENDING,SENT,APPLIED,FAILED,OFF,UNKNOWN}`, `AlarmDeviceStatusDto`, `AlarmDeviceList`, `DeviceDto.pendingAlarms?/failedAlarms?`, 적용 보고 `AckBatch.alarms: [AlarmApplyReport{alarmId, appliedRevision}]`·`AckBatchResult.alarms`(리뷰 1번) | S1-a |
 | G2 | `ApiError.latestAlarm?: AlarmDto`, `ApiError.participation?: ParticipationDto`, `AlarmDefinitionDto.updatedAt?` | S1-a |
 | D5 | `AlarmDefinitionDto.updatedByDisplayName?` | S1-b(Flyway) |
 | G3 | `DeviceRegistration/DeviceUpdate/DeviceDto.displayName?`(1~40자) | 형식 검사만(400 `INVALID_DEVICE_NAME`), 저장 S1-b |
@@ -41,7 +42,7 @@ conformance: 13 suite 369 cases·1,216 checks → **15 suite 404 cases·1,285 ch
 | G5·D4 | `MemberStatusView.respondedAt?`, `GroupOccurrenceDto.hiddenCount`(기본 0)·`publicUpdatedAt?` | S1-a |
 | G6 | `JobStatus.expiresAt?` | S1-a |
 | G8 | `InviteDto`, `InviteList` | S1-a |
-| D1(G9) | `GroupDto.autoSuccessorUserId?`(Owner에게만), `DeletionRequest.successors: [SuccessorChoice{groupId,userId}]`, `MemberRoleUpdate`·`SelfMembershipUpdate`·`GroupDto.successorConsent` 문서 갱신(사용 안 함) | S1-a |
+| D1(G9) | `SuccessionPreview{groupId, outcome: TRANSFER/ARCHIVE, successorUserId?}`(리뷰 2번에서 `GroupDto.autoSuccessorUserId`를 없애고 대체), `DeletionRequest.successors: [SuccessorChoice{groupId,userId}]`, `MemberRoleUpdate`·`SelfMembershipUpdate`·`GroupDto.successorConsent` 문서 갱신(사용 안 함) | S1-a |
 | G9b | `GroupDto.ownerChange?: OwnerChangeDto{at, reason: AUTO_LEFT/AUTO_DELETED/TRANSFER, fromDisplayName?}` | S1-b(Flyway 3열) |
 | D2 | `GroupCreate/GroupUpdate.color?`(0~5), `GroupDto.color?` | 형식 검사만(400 `INVALID_COLOR`), 저장 S1-b |
 | G11 | `PlanOccurrenceDto.optedIn?`, `SchedulePlanResponse` | S1-b |
@@ -61,17 +62,35 @@ fixture(기대값은 구현과 별도로 손계산, `shared/fixtures/README.md`)
 
 | ID | 구현 | 테스트(`S1aTest` 외) |
 |---|---|---|
-| G1 | `GET /alarms/{id}/devices`(읽을 수 있는 사람의 **본인** 알람 가능 기기만, 웹 행 없음, 웹 세션도 조회 가능). 판정(`service/ApplyStatus.kt`): 받기 꺼짐·binding 꺼짐·참여 안 함 → `OFF` / APPLIED ACK의 최대 revision ≥ 현재 → `APPLIED` / 현재 revision의 최신 정의 이벤트 기준: FAILED·UNSUPPORTED ACK·dead 전송 → `FAILED`, 그 밖의 ACK·sent 전송 → `SENT`, 대기 전송 → `PENDING`, 이 기기 기록 없음 → `UNKNOWN`. `GET /devices`에 `pendingAlarms`(PENDING+SENT)·`failedAlarms`(참여 중 알람 기준, 웹 행은 null) | `g1ApplyStatePerOwnDevice`(전달≠적용, 새 revision에서 이전 APPLIED 미인정, FAILED, 요약, 스냅숏 기기 UNKNOWN, OFF 2종, 외부인 404), 매트릭스 |
+| G1 | `GET /alarms/{id}/devices`(읽을 수 있는 사람의 **본인** 알람 가능 기기만, 웹 행 없음, 웹 세션도 조회 가능). 판정은 3.1(리뷰 1번으로 기기 **현재 세션** 기준·`device_alarm_acks`). `GET /devices`에 `pendingAlarms`(PENDING+SENT)·`failedAlarms`(참여 중 알람 기준, 웹 행은 null). `POST /sync/acks`의 `alarms` 보고는 읽을 수 있는 알람·존재하는 revision(1..현재)만 받고 나머지는 `ignored` | `g1ApplyStatePerOwnDevice`(전달≠적용, 새 revision에서 이전 APPLIED 미인정, FAILED, 요약, 스냅숏 기기 UNKNOWN, OFF 2종, 외부인 404), `S1aReviewTest.g1…` 2개, 매트릭스 |
 | G2 | 알람 PATCH/DELETE 409에 `latestAlarm`(호출자 시점의 `AlarmDto`: 정의·내 참여·canEdit), 참여 PUT 409에 `participation`. 정의 `updatedAt` = `alarms.updated_at`(REST·snapshot·ALARM_UPSERT·내보내기) | `g2ConflictBodiesCarryTheLatestState`, `reconsentRuleMatchesServerRevisions`(shared 규칙을 실제 서버 revision에 적용: 철회 응답 base 수락, 다른 기기 binding 변경 시 거절·409 채택) |
 | G4 | `PATCH /devices/{id} {alarmEnabled:false}`가 **다른** 기기를 끌 때, 끄기 직전에 `SYNC_FETCH_HINT(DEVICE_DISABLED, aggregateId=그 기기, revision=sessionEpoch)`를 그 기기에만 넣는다. 워커의 전송 직전 재인가가 꺼진 기기를 버리므로 이 힌트만 예외로 통과시킨다. 자기 자신 끄기·이미 꺼짐은 힌트 없음 | `g4DisablingAnotherDeviceHintsThatDeviceFirst`(대상 기기 1건만 푸시, 이후 푸시 제외) |
 | G5·D4 | `GET /groups/{id}/occurrences`가 shared `groupView`로 비공개 참여자 행을 **데이터에서 제거**하고 `hiddenCount`만 보낸다. 행마다 `respondedAt` = 본인 행동 시각·적용된 그룹 명령 시각 중 최신, `publicUpdatedAt` | `g5d4…`(비공개 ID·이름이 응답 본문에 없음, 내 비공개 응답은 나에게만 보이고 시각 계산 제외), `ActionFanOutTest.sharingFilters…`를 D4 기대값으로 갱신 |
 | G6·D8 | 다운로드 수명 1시간 → **15분**(`EXPORT_DOWNLOAD_WINDOW`), 200 파일에 `X-Export-Expires-At` 헤더, 새 `GET /account/export/{jobId}/status`(재인증 없이 `JobStatus`·`expiresAt`, 만료 후 `EXPIRED`), 실패 job은 **422 `EXPORT_FAILED`**(이전 202). 다운로드는 10분 재인증 유지(D8 (b)) | `g6ExportDownloadWindowIsFifteenMinutes`(12분 401 → 재인증 → 200, 15분 410, FAILED 422), `RightsTest` |
-| G7·G9 → D1 | `DELETE /groups/{id}/members/me[?successorUserId=…\|?archive=true]`: Owner만 옵션 사용(아니면 403 `OWNER_REQUIRED`), 지정 대상은 다른 현재 멤버·삭제 진행 중 아님(아니면 **422 `SUCCESSOR_NOT_AVAILABLE`**), 둘 다 주면 400. 옵션이 없으면 자동 승계, 대상이 없으면 보관. 409 `OWNER_TRANSFER_REQUIRED` 제거. `PATCH …/members/{uid} {role:OWNER}`는 사전 동의 없이 즉시 이전(이전 Owner → ADMIN, 422 `SUCCESSOR_CONSENT_REQUIRED` 제거). `POST /account/deletion {successors}`: 형식 오류는 400, 무효 지정은 자동 규칙으로 대체(삭제를 막지 않음). 바뀐 역할마다 `ROLE_CHANGED` 힌트·`notifyGroup`. `GroupDto.autoSuccessorUserId`는 Owner에게만 | `d1OwnerLeavingHandsOverByRule`(Admin 가입 순, 30일 경계 제외, Member 순, 비활성만 남으면 보관), `d1DirectTransferChosenSuccessorAndArchive`, `d1ConcurrentLeavesAndTransfersKeepOneOwner`(동시 나가기 4회·동시 넘기기·나가기+넘기기 동시, 활성 Owner 항상 1명), `d1DeletionUsesChosenSuccessorsAndFallsBack`, `GroupAlarmTest`·`RightsTest` 갱신 |
+| G7·G9 → D1 | `DELETE /groups/{id}/members/me[?successorUserId=…\|?archive=true]`: Owner만 옵션 사용(아니면 403 `OWNER_REQUIRED`), 지정 대상은 다른 현재 멤버·삭제 진행 중 아님(아니면 **422 `SUCCESSOR_NOT_AVAILABLE`**), 둘 다 주면 400. 옵션이 없으면 자동 승계, 대상이 없으면 보관. 409 `OWNER_TRANSFER_REQUIRED` 제거. `PATCH …/members/{uid} {role:OWNER}`는 사전 동의 없이 즉시 이전(이전 Owner → ADMIN, 422 `SUCCESSOR_CONSENT_REQUIRED` 제거). `POST /account/deletion {successors}`: 형식 오류는 400, 무효 지정은 자동 규칙으로 대체(삭제를 막지 않음). 바뀐 역할마다 `ROLE_CHANGED` 힌트·`notifyGroup`. 승계 미리보기는 `GET /groups/{id}/succession-preview`(Owner만, 호출 때 1회 계산, 사용자당 시간 20회 → 429) | `d1OwnerLeavingHandsOverByRule`(Admin 가입 순, 30일 경계 제외, Member 순, 비활성만 남으면 보관), `d1DirectTransferChosenSuccessorAndArchive`, `d1ConcurrentLeavesAndTransfersKeepOneOwner`(동시 나가기 4회·동시 넘기기·나가기+넘기기 동시, 활성 Owner 항상 1명), `d1DeletionUsesChosenSuccessorsAndFallsBack`, `GroupAlarmTest`·`RightsTest` 갱신 |
 | G8 | `GET /groups/{id}/invites`(Owner/Admin, Member 403 `ROLE_REQUIRED`, 외부인 404): 최근 7일(최대 TTL) 생성분, 최신순, 최대 100, 토큰 없음 | `g8InviteListForManagersWithoutTokens`, 매트릭스 |
 | G10 | `notifyGroup`: 초대 수락·그룹 이름 변경·역할 변경/이전·초대 생성/폐기. 역할이 바뀐 멤버에게 `ROLE_CHANGED`(그룹 revision). 기기 변화(로그인·웹 세션·기기 PATCH·제거·binding·정의 ACK)는 새 NOTIFY 채널 `alarm_user` → SSE `event: user` / `data: {"kind":"DEVICES"}` | `g10GroupAndDeviceChangesWakeStreams`(LISTEN 연결로 채널·샤드 확인), `g10SseSendsUserDevicesHint`(실제 SSE 출력) |
-| D9 | 웹 세션의 참여 PUT은 켜기·끄기·좁히기·철회만: 원격 동의를 새로 켜거나 범위를 그룹으로 넓히면 **403 `WEB_GRANT_NOT_SUPPORTED`**. `consents/revoke`는 그대로 허용 | `d9WebMayRevokeButNeverGrantOrWiden` |
+| D9 | 웹 세션의 참여 PUT은 켜기·끄기·좁히기·철회만: 원격 동의를 새로 켜거나 범위를 그룹으로 넓히면 **403 `WEB_GRANT_NOT_SUPPORTED`**. `consents/revoke`는 그대로 허용. 리뷰 5번: **참여를 끄면 그 알람의 원격 해제·스누즈 수신 동의도 철회**(요청에 실린 동의·범위 값은 무시, epoch 증가·SELF·대기 명령 취소·철회 원장), 참여가 꺼진 행의 동의는 OFF로 본다(그 전에 남은 행 포함) | `d9WebMayRevokeButNeverGrantOrWiden`, `S1aReviewTest.optingOutRevokes…` |
 
-공통 변경: 소유권·멤버십 변경은 **그룹 행 → 멤버십 행 → users 행(emit)** 순서로 잠근다(`updateRole`·`leave`·계정 삭제·복원 재적용). 같은 그룹의 동시 요청은 순서대로 실행되고 각자 잠금 뒤 역할을 다시 읽는다.
+공통 변경: 소유권·멤버십 변경은 **그룹 행 → 멤버십 행 → users 행(emit)** 순서로 잠근다(`updateRole`·`leave`·초대 수락·계정 삭제(가진 그룹 행을 UUID 순으로 먼저)·복원 재적용, 리뷰 3번). 같은 그룹의 동시 요청은 순서대로 실행되고 각자 잠금 뒤 역할을 다시 읽는다.
+Owner가 명시한 선택(`successor=<id>`·`archive`)은 `MEMBERSHIP_ENDED` 철회 원장 detail에 남고, 복원 재적용이 그 멤버가 다시 Owner인 상태를 만나면 먼저 그 선택(무효면 자동 규칙)으로 넘긴 뒤 멤버십을 끝낸다(리뷰 4번).
+
+### 3.1 G1 적용 상태 정의(리뷰 1번 이후)
+
+증거는 기기의 **현재 세션**(`devices.session_epoch`) 것만 쓴다. 같은 설치의 재로그인·로그아웃은 세션 epoch를 올리므로 그 전 ACK·전송은 무효가 된다.
+APPLIED·FAILED·SENT의 ACK 증거는 `device_alarm_acks`(V3)에 남아 30일 동기화 로그 정리와 무관하다. 현재 revision = C.
+
+| 상태 | 언제 |
+|---|---|
+| `OFF` | 기기 받기 꺼짐, 이 알람 binding 꺼짐, 또는 참여 안 함(그룹 알람은 현재 멤버십 기간의 참여만) |
+| `APPLIED` | 현재 세션이 revision ≥ C를 APPLIED로 ACK했거나 `AckBatch.alarms`로 보고 |
+| `FAILED` | 현재 세션이 C를 FAILED/UNSUPPORTED로 ACK, 또는 C 이벤트의 현재 세션 전송이 dead |
+| `SENT` | 현재 세션이 C를 RECEIVED/STALE로 ACK, 또는 C 이벤트가 현재 세션으로 FCM에 넘겨짐(전달 ≠ 적용) |
+| `PENDING` | C 이벤트의 현재 세션 전송이 대기·재시도 중 |
+| `UNKNOWN` | 위 어느 것도 아님: 변경을 만든 기기(푸시 제외)가 아직 ACK 안 함, 푸시 주소 없음, 변경 뒤(또는 재로그인 뒤) 스냅숏만 받고 보고 안 함, C 이벤트가 보존 로그(30일)보다 오래됨, 로그아웃한 기기 |
+
+요약 `pendingAlarms` = PENDING+SENT, `failedAlarms` = FAILED. UNKNOWN은 “미적용”으로 세지 않는다. 클라이언트는 스냅숏 적용 뒤 `AckBatch.alarms`로 보고해 UNKNOWN을 APPLIED로 바꾼다(I3).
+V3 이전의 `delivery_acks`는 세션을 알 수 없어 옮기지 않았다: 배포 직후 기존 기기는 다음 ACK·보고 전까지 UNKNOWN.
 `Db.blockingTx`는 직렬화 실패·deadlock(40001/40P01)을 Exposed 예외뿐 아니라 원시 JDBC 예외에서도 최대 3회 재시도한다(그룹 간 교차 emit 등 드문 교착 대비).
 
 ## 4. 결정·문서와 다른 점
@@ -83,8 +102,10 @@ fixture(기대값은 구현과 별도로 손계산, `shared/fixtures/README.md`)
 | 지정 후계자 무효 | 나가기는 422 `SUCCESSOR_NOT_AVAILABLE`(사용자가 바로 다시 고름), 계정 삭제는 자동 규칙으로 대체 | 삭제 권리를 승계 선택이 막지 않게(m4-api-gap G9 ④) |
 | successorConsent | `memberships.successor_consent` 열·`PATCH /groups/{id}/members/me`·`GroupDto.successorConsent`는 남기되 **어떤 판정에도 쓰지 않음** | 호환 규칙(필드 삭제는 출시 전 정리 때, Flyway) |
 | 새 Owner 신호 | `SYNC_FETCH_HINT(ROLE_CHANGED)` + `notifyGroup`. 별도 reason(OWNERSHIP_TRANSFERRED)은 두지 않음 | m4-api-gap G9 ⑥. 원인 배너는 G9b(S1-b) |
-| autoSuccessorUserId 노출 | Owner의 `GroupDto`에만, **내보내기·열람(`/account/data`)에서는 제거** | 다른 멤버의 ID라 본인 데이터 내보내기 규칙(타인 데이터 0)에 어긋남. 다른 멤버의 접속 시각은 어디에도 내보내지 않음. 다만 Owner는 “건너뛴 Admin이 있다”는 사실로 그 Admin의 장기 미접속을 짐작할 수 있다(남는 위험) |
-| G1 `UNKNOWN` | 계약에 상태 1개 추가. 변경을 만든 기기(푸시 제외)·푸시 주소 없는 기기·변경 뒤 로그인해 스냅숏으로 받은 기기는 `UNKNOWN`이고 요약 `pendingAlarms`에 세지 않음 | 서버에는 “스냅숏을 적용했다”는 증거가 없다. 거짓 “미적용”보다 “모름”이 안전. 클라이언트가 정의 이벤트를 ACK(APPLIED, appliedRevision)하면 바로 `APPLIED` |
+| 승계 결과 노출 | `GroupDto`에서 빼고 `GET /groups/{id}/succession-preview`로만(Owner, 호출 때 1회 계산, 사용자당 시간 20회), 내보내기·열람에는 없음 | 리뷰 2번: 조회마다 다시 계산되면 Owner가 다른 Admin의 재접속 시각을 ~5분 단위로 추적할 수 있었다. 사유(누구를 왜 건너뛰었는지)는 말하지 않는다. 다만 미리보기 결과가 바뀌는 것으로 장기 미접속을 짐작할 여지는 남는다(시간당 20회로 제한) |
+| G1 `UNKNOWN` | 계약에 상태 1개 추가(정의는 3.1) | 서버에 증거가 없을 때 거짓 “미적용”보다 “모름”이 안전 |
+| G1 증거 저장 | Flyway V3 `device_alarm_acks`(기기·알람당 1행, 세션 epoch 포함) | 리뷰 1번. 재로그인 무효·30일 로그 정리와 무관. **운영 미적용** |
+| 참여 끄기 | 원격 해제·스누즈 수신 동의도 철회 | 리뷰 5번(동의 기본 꺼짐). 다시 참여하면 동의는 처음부터 다시 받는다(앱 2단계, 웹은 켤 수 없음) |
 | G6 실패 상태 | 422 `EXPORT_FAILED` + 상태 전용 경로 | 200 파일과 200 JobStatus가 둘 다 JSON이라 구분이 모호해서 |
 | G8 범위 | 최근 7일 생성분(만료·폐기·소진 포함, 상태는 필드로 판단) | 최대 TTL이 7일 |
 | SSE `event: user` | 사용자 샤드(64) 단위라 같은 샤드의 다른 사용자 변화로도 올 수 있음 | `event: group`과 같은 비영속 “다시 읽기” 힌트라 데이터 노출 없음 |
@@ -101,6 +122,7 @@ fixture(기대값은 구현과 별도로 손계산, `shared/fixtures/README.md`)
 | D5 | `alarms.updated_by` → `AlarmDefinitionDto.updatedByDisplayName`(삭제된 사용자는 null) | 계약 완료 |
 | G9b | `groups.owner_changed_at`·`owner_change_reason`·`previous_owner_id` → `GroupDto.ownerChange` | 계약 완료 |
 | 정리 | `memberships.successor_consent` 열·관련 필드 삭제(출시 전) | — |
+| (이미 V3) | `device_alarm_acks`는 리뷰 1번으로 **V3에 들어가 있다**. S1-b 묶음은 V4가 되며, V3와 함께 운영 적용 승인을 받는다 | — |
 | (선택) | `sync_events(user_id, aggregate_id)` 인덱스(G1 조회, 사용자 로그가 31일 보존이라 지금은 순차 스캔으로 충분) | — |
 
 **S1-b(Flyway 없음)**: G11 `GET /plan`(계약 `SchedulePlanResponse`), G12 `POST /devices/{id}/resync`(reason `RESYNC`), G13 `HistoryItem.effects`.
@@ -108,3 +130,30 @@ fixture(기대값은 구현과 별도로 손계산, `shared/fixtures/README.md`)
 **P8 나머지(이번 범위 밖)**: storage v4(`definition_draft`, `consent_state` 임시 동의·출처 열, outbox `DEVICE_RECEIVE_OFF`·`SHARE_OFF`, `app_preference`, 철회류 우선 정렬)와 `DefinitionMerge.threeWay`·초안 전이 fixture. `ReconsentCas`·`ConsentSource`는 이 저장소 작업이 쓸 판정 함수다.
 
 **검증 공백**: 실제 앱(FCM 수신 → ACK)으로 G1 상태가 바뀌는지는 I2/I3에서, 운영 PostgreSQL에서의 동시성·성능은 배포 후 확인. Android assemble·앱 단위 테스트·웹 빌드는 이번에 실행하지 않았다(계약 추가가 앱 컴파일을 깨지 않는 것만 확인).
+
+## 6. 이중 리뷰 반영 (2026-10-22, codex 조건부 P2 1건 · Claude 조건부)
+
+각 항목은 먼저 회귀 테스트(`S1aReviewTest`)로 재현해 실패를 확인한 뒤 고쳤다(7/7 실패 → 통과).
+
+| # | 지적 | 수정 | 커밋 | 테스트 |
+|---|---|---|---|---|
+| 1 | G1: 재로그인 뒤에도 이전 세션의 APPLIED가 쓰임 / `sync_events`(30일 정리)에 묶여 오래된 알람이 영구 UNKNOWN | V3 `device_alarm_acks`(세션 epoch 포함), 현재 세션 증거만 사용(3.1), 스냅숏 적용 보고 `AckBatch.alarms` | `d2adbef` | `g1AppliedBelongsToTheSessionThatReportedIt`(재로그인 → UNKNOWN, 보고 → APPLIED, 미래 revision·남의 알람 무시, 로그아웃 → UNKNOWN), `g1AppliedSurvivesSyncLogRetention`(31일 뒤 로그 0건에도 APPLIED) |
+| 2 | 승계 결과가 GroupDto 조회마다 재계산되어 재접속 추적 가능 | 필드 제거, `GET /groups/{id}/succession-preview`(Owner만·1회 계산·시간당 20회) | `d75d794` | `successionPreviewIsOwnerOnlyRateLimitedAndNeverExported`, `S1aTest.d1OwnerLeaving…`, 매트릭스 |
+| 3 | 계정 삭제·초대 수락이 users → group 순으로 잠가 반대 순서 | 그룹 행 먼저(삭제는 가진 그룹 전부를 UUID 순으로), 그다음 users 행 | `d75d794` | `deletionAndInviteAcceptTakeTheGroupBeforeTheUser`(다른 연결이 그룹 행을 쥔 동안 두 요청이 users 행을 잡지 않음을 `FOR UPDATE NOWAIT`로 확인), `ownerLeavingWhileSuccessorDeletesOrAJoinerAccepts`(동시 3회 + 수락 동시) |
+| 4 | 복원 재적용이 사용자가 고른 후계자를 무시 | `MEMBERSHIP_ENDED` detail에 `successor=<id>`/`archive`, 재적용 때 다시 Owner인 멤버는 그 선택(무효면 자동)으로 먼저 넘김 | `d75d794` | `restoreReappliesTheChosenSuccessorOrFallsBack` |
+| 5 | 참여를 꺼도 원격 동의 플래그가 남아 다시 참여하면 되살아남 | 참여 끄기 = 두 동의 철회(새 epoch·SELF·대기 명령 취소·원장), 꺼진 행의 동의는 OFF로 취급 | `1a7a349` | `optingOutRevokesRemoteConsentSoItNeverComesBack` |
+| 6 | 내보내기에 승계 정보가 섞이지 않는지 회귀 검사 | (2번으로 필드 자체가 없음) | `1a7a349` | `successionPreview…NeverExported`(내보내기 본문에 `autoSuccessor`·다른 멤버 ID 없음), `RightsTest` |
+| 7 | 문서 | 이 문서 3.1·4·6·7절 | — | — |
+
+## 7. README 반영 필요 (오케스트레이터)
+
+README 결정 기록에 아래를 옮겨 적어야 한다(이 작업은 README를 고치지 않았다).
+
+- G1 적용 상태에 `UNKNOWN` 추가(3.1의 정의), 스냅숏 적용 보고 `AckBatch.alarms`, 증거는 기기 현재 세션 기준.
+- G6 실패한 내보내기는 202가 아니라 **422 `EXPORT_FAILED`**, 상태 전용 `GET /account/export/{jobId}/status`, 다운로드 응답 헤더 `X-Export-Expires-At`.
+- D1 나가기에서 지정한 후계자가 무효면 **422 `SUCCESSOR_NOT_AVAILABLE`**(계정 삭제는 자동 규칙으로 대체).
+- 자동 승계 미접속 기준은 **정확히 30일도 제외**(`now - 최근 활동 >= 30일`), 서버 설정 `SUCCESSION_INACTIVE_DAYS`.
+- 승계 결과는 `GroupDto`·내보내기·열람에 넣지 않고 Owner 전용 미리보기(시간당 20회)로만.
+- 참여를 끄면 그 알람의 원격 해제·스누즈 수신 동의도 철회된다(웹 포함, 다시 참여해도 되살아나지 않음).
+- Flyway **V3 `device_alarm_acks`는 로컬·테스트에만 적용**, 운영 배포(=자동 마이그레이션)는 사용자 승인 후.
+
