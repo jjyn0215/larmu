@@ -315,3 +315,92 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 
 변이 검사(넣고 실패 확인 후 원복): 세션 게이트가 거절 표시를 무시 → 6개 실패, 일시 실패도 거절로 표시 → 5개 실패, 이후 일시 실패가 거절 표시를 지움 → 4개 실패.
 마이그레이션 비교는 SQLite가 추가 열을 `"\n, refused_status INTEGER)"`로 붙여 쓰기 때문에 쉼표 앞 공백도 무시하도록 정규화를 넓혔다(열 구조는 `PRAGMA table_info`로 따로 비교).
+
+## 11. S1-b 서버 보강 (2026-10-22, 브랜치 `s1b`, 커밋 `3eee718`)
+
+범위: [m4-api-gap](m4-api-gap.md) 2.4의 **S1-b** — Flyway V4 묶음(G3·D2·D5·G9b)과 G11·G12·G13. 계약(P8, 2절)은 이미 있어 **shared/protocol·androidApp·web·deploy 변경 없음**. S1-c(`/ring-plan`)는 하지 않았다(계산 함수만 공유 가능하게, 11.2 G11). 5절의 S1-b 목록은 이 절로 대체한다.
+모든 결과는 로컬 LXC(Testcontainers PostgreSQL 17.5)이며 **운영(oracle-test3) 배포·마이그레이션은 하지 않았다**(11.5 승인 요청).
+
+### 11.1 Flyway V4 `V4__names_colors_owner_change.sql`
+
+| 테이블 | 추가 열 | 제약 | 기존 행 |
+|---|---|---|---|
+| `devices` | `display_name TEXT` | `char_length` 1~40 | NULL |
+| `groups` | `color SMALLINT` | 0~5 | NULL |
+| `groups` | `owner_changed_at TIMESTAMPTZ`·`owner_change_reason TEXT`·`previous_owner_id UUID` | 사유 `AUTO_LEFT/AUTO_DELETED/TRANSFER`, 시각과 사유는 함께 NULL/NOT NULL(`groups_owner_change_complete`) | NULL |
+| `alarms` | `updated_by UUID` | — | backfill: 개인 알람 = `owner_user_id`, revision 1 그룹 알람 = `created_by`, 그 밖(수정된 그룹 알람) NULL |
+
+- NULL 허용 열 추가와 UPDATE 2문뿐(테이블 재작성·새 잠금 패턴 없음). 적용 때 `devices`·`groups`·`alarms`에 짧은 ACCESS EXCLUSIVE(CHECK 검증 스캔, alarms backfill).
+- `updated_by`·`previous_owner_id`에 FK를 두지 않았다(`created_by`·`invites.creator_id`와 같음): FK 검사가 users 행에 KEY SHARE 잠금을 더해 기존 users `FOR UPDATE` 경로와 새 대기를 만들지 않게. 계정 purge가 두 열을 NULL로 지운다.
+
+### 11.2 구현
+
+| ID | 구현 | 테스트(`S1bTest`) |
+|---|---|---|
+| G3 | `POST /devices`·`PATCH /devices/{id}`의 `displayName` 저장(앞뒤 공백 제거, 1~40 코드포인트, 제어문자 400 `INVALID_DEVICE_NAME`). 재로그인에 이름이 없으면 기존 이름 유지. `DeviceDto`(목록·로그인·스냅숏·내보내기)·`AlarmDeviceStatusDto`(G1)에 채움 | `g3DeviceNameIsStoredAndShownOnOwnDeviceViews` |
+| D2 | `POST /groups`·`PATCH /groups/{id}`의 `color` 저장, PATCH에 없으면 유지. NULL = 클라이언트의 groupId 해시 색 | `d2GroupColorIsStoredForEveryMember` |
+| D5 | `updated_by`: 생성·가져오기 = 만든 사람, PATCH·DELETE = 호출자, 그룹 보관(시스템) = NULL, 계정 삭제 tombstone = 본인. `updatedByDisplayName`은 **실시간 응답에만**(`GET /alarms`·`/alarms/{id}`·쓰기 응답·409 `latestAlarm`·스냅숏), 작성자 계정이 활성이고 그룹 알람이면 지금도 그 그룹 멤버일 때만 | `d5LatestWriterIsNamedInLiveViewsOnly`(동기화 로그 payload에 이름 없음 확인 포함) |
+| G9b | 소유권이 옮겨질 때마다 groups에 시각·사유·이전 Owner. `GroupDto.ownerChange`는 **현재 Owner에게만**. 사유: 직접 넘기기·나가기 때 고른 후계자·계정 삭제 때 고른 후계자 = `TRANSFER`, 나가기 자동 = `AUTO_LEFT`, 삭제 자동 = `AUTO_DELETED`(복원 재적용은 원장 detail의 `LEFT`/`ACCOUNT_DELETED`로 같은 규칙). `fromDisplayName` = 이전 Owner의 현재 이름, 그 계정이 활성일 때만 | `g9bNewOwnerSeesWhyAndFromWhom`(purge 뒤 `previous_owner_id` 정리 포함) |
+| G11 | `GET /plan?from&to&displayZoneId&formatLocale&hourCycle`: 기본 now~+7일, 31일 초과·역순 400 `PLAN_WINDOW_TOO_LARGE`, 형식 오류 400 `INVALID_FROM/TO`. 내 개인 알람 + 현재 그룹의 삭제되지 않은 알람 전체, 회차마다 `title`·`scope`·`optedIn`(개인 true, 그룹은 현재 멤버십 기간의 참여), plannedAt → alarmId 순. 웹 세션 허용. 계산은 `service/Plans.kt`의 `viewerAlarms(userId, deletedAfter?)` + `viewerOccurrences(alarms, from, until)`(shared `OccurrencePlanner`) — S1-c는 같은 함수에 opt-in만 거르고 `deletedAfter`로 시작된 회차를 만료까지 남기면 된다 | `g11PlanListsEveryReadableAlarmWithOwnOptIn` |
+| G12 | `POST /devices/{id}/resync` → 204. 본인·철회 안 된 기기(아니면 404), 웹 행 422 `WEB_CANNOT_RECEIVE_ALARMS`, 받기 꺼짐 422 `DEVICE_NOT_ALARM_ENABLED`, 기기당 10분 3회(429), `Idempotency-Key` 재전송은 재생(힌트 1개). `SYNC_FETCH_HINT(RESYNC)`(aggregateId = 그 기기, aggregateRevision = 그 사용자 로그 위치라 매번 커짐)를 그 기기에만 푸시. 웹 세션도 호출 가능(웹 피크 “다시 보내기”) | `g12ResyncHintsOnlyThatDeviceAndIsLimited` |
+| G13 | `HistoryItem.effects`: 적용된 그룹 명령(적용 순서). `actorDisplayName`은 `visible_actor_id`가 있고(행동 때 공개), **지금도** 보는 사람·보낸 사람이 그 그룹의 현재 멤버이며 보낸 사람이 응답 공개 중이고 계정이 활성일 때만. 적용된 명령이 없으면 `effects` 생략(바이트 호환), `appliedEffects`는 그대로 | `g13HistoryNamesTheSenderOnlyWhileShared` |
+| 인가 | 매트릭스에 `/plan`(익명·철회 401, 멤버·웹 200), resync(익명·철회 401, 외부인·남의 기기 404, 본인 204, 웹 행 422) 추가 | 112 → **123** 케이스 |
+
+공통: `memberView`의 적용 effect 조회에 `ORDER BY applied_at, id`를 넣었다(그 전에는 순서 미정이라 reducer 입력 seq가 실행마다 달라질 수 있었다).
+
+### 11.3 결정·문서와 다른 점
+
+| 항목 | 결정 | 근거·영향 |
+|---|---|---|
+| D5 이름 채널 | `updatedByDisplayName`은 실시간 응답(REST·409·스냅숏)에만, **동기화 로그(ALARM_UPSERT)에는 넣지 않음** | 31일 보존 로그에 다른 사람 이름을 복사해 두면 이름 변경·계정 삭제(PRD 5.3 작성자 정보 제거) 뒤에도 남는다. 409 비교 화면은 `latestAlarm`으로 받는다. 앱이 푸시로 받은 정의에는 이름이 없다 |
+| D5 노출 조건 | 작성자가 그룹을 떠났거나 계정 삭제(진행 중 포함)면 이름 없음(“언제”만) | 떠난 사람의 현재 이름을 알리지 않음(review m-3과 같은 원칙) |
+| D5 V4 이전 데이터 | 확실한 것만 backfill(11.1), 수정된 그룹 알람은 NULL | 마지막 수정자를 알 수 없음. 그룹 보관 같은 시스템 변경도 NULL |
+| G9b 보는 사람 | 현재 Owner에게만 | design/final은 `g.role === 'owner'`일 때만 배너를 그림 |
+| G9b 사유 매핑 | 나가기·계정 삭제에서 **고른 후계자도 `TRANSFER`** | 문서는 사유 3개만 정의. 고른 사람은 “넘김”이고 가입 순 자동이 아니다 |
+| G9b 문구 공백 | 계정 삭제 흐름에서 고른 후계자 = `TRANSFER` + 이름 없음 | design/final 문구는 `own.newBody`(나가서·가입 순)와 `own.newBodyAnon`(계정 삭제·가입 순)뿐이라 넘김(이름 있음/없음) 문구가 필요하다 → 화면·i18n 작업에 요청 |
+| G9b·G13 내보내기 | 내보내기에서 이전 Owner 이름·명령 보낸 사람 이름을 뺌(사유·명령 종류는 남김) | 내보내기는 본인 데이터만(Rights 원칙) |
+| G13 이름 조건 | 문서(“visibleActorId 기준, 공개일 때만”)보다 엄격: 지금도 공개 중·둘 다 현재 멤버 | 응답 공개 끄기(철회, `SHARING_OFF` 원장)가 지난 기록의 이름에도 적용된다. 다시 켜면 다시 보인다 |
+| G11 크기 | 상한·`truncated` 없음(계약에 없음) | 최악 개인 100 + 그룹 10×50 = 600 알람 × 31일 매일 ≈ 18,600항목. 필요하면 계약에 cursor/truncated 추가(오케스트레이터 직렬 작업) |
+| G12 응답·한도 | 204, 기기당 10분 3회, 푸시 주소가 없는 기기도 204(힌트는 로그에만 남아 다음 동기화 때 봄) | 계약 없음(“rate limit”만) |
+| G3 지우기 | 이름을 지우는 요청 없음(`displayName` null = 변경 없음). 웹 행은 로그인 때 이름 없음(PATCH로는 지정 가능) | 계약 그대로 |
+| 넣지 않은 것 | `memberships.successor_consent` 삭제(출시 전 정리), `DeviceDto` 수신 revision(10.6 M4 착수 조건 1, 사용자 결정 대기), `sync_events(user_id, aggregate_id)` 인덱스(선택) | 범위 밖 또는 결정 대기. V4에 묶지 않았다 |
+
+### 11.4 검증 (순차, `nice -n 10`, `--max-workers=2`)
+
+| 명령 | 결과 |
+|---|---|
+| `:server:test -PenableAndroid=false -PenableIos=false` | 성공 **130/130**(122 → S1bTest 7 + DatabaseTest V3→V4 1), 매트릭스 123 케이스, conformance suite 결과 기존과 같음 |
+| 레드 확인 | master의 `server/src/main`에 새 테스트만 얹어 실행 → **10/10 실패**(S1bTest 7, DatabaseTest 2, 매트릭스 1) → 커밋 코드로 되돌려 통과 |
+| `:shared:jvmTest --rerun`(서버만 플래그) | 성공 26/26 |
+| `:shared:storage:jvmTest --rerun`(플래그 없이) | 성공 37/37 |
+| `:shared:testDebugUnitTest`·`:androidApp:testDebugUnitTest` | 실행 안 함: shared·androidApp 변경 없음(`git diff master -- shared androidApp` 비어 있음) |
+| `docker build`·`compose config` | 실행 안 함(deploy 변경 없음, 부하 규칙). 이 커밋의 이미지는 V4를 포함하므로 배포 전에 빌드해야 한다 |
+
+마이그레이션 두 경로: **빈 DB → V1~V4**(`DatabaseTest.migrationsApply…`, 모든 서버 테스트 DB도 빈 DB에서 V4까지), **V3 데이터 → V4**(`DatabaseTest.v4UpgradesV3DataAndBackfillsOnlyWhatIsCertain`: Flyway `target=3`으로 만든 DB에 사용자·기기·그룹·멤버십·알람 4종(개인 rev4, 그룹 rev1, 그룹 rev2, 만든 사람 없는 그룹 rev1)을 넣은 뒤 `Db.open`으로 V4 — 행 보존, 새 열 NULL, backfill 규칙, 새 CHECK 5종 거부·경계값(40자 한글) 허용).
+
+### 11.5 운영 적용 승인 요청 요약 (V3 + V4)
+
+운영 DB가 지금 어느 버전인지 이 작업에서는 확인하지 않았다(운영 접속 없음) → **V3·V4 모두 미적용으로 가정**한다. 서버가 시작할 때 Flyway가 자동 적용하므로 이 브랜치가 든 이미지를 oracle-test3에 띄우는 순간 둘 다 적용된다.
+
+| 버전 | 변경 | 데이터 |
+|---|---|---|
+| V3 `device_alarm_acks` | 새 테이블(`device_id`·`alarm_id`·`session_epoch`·`status`·`revision`·`applied_revision`·`at`, PK(기기, 알람), FK devices·alarms `ON DELETE CASCADE`) + 인덱스 `alarm_id`. 기존 테이블 변경 없음 | 빈 테이블로 시작(배포 직후 기존 기기는 다음 ACK·보고 전까지 G1 `UNKNOWN`, 3.1) |
+| V4 | 11.1의 열 6개·CHECK 4개 추가, `alarms.updated_by` backfill | 기존 행은 NULL(+ backfill) |
+
+되돌리기:
+1. **코드만**: 이전 이미지로 되돌린다. V3·V4는 추가만(새 테이블·NULL 열)이라 이전 코드가 그대로 쓰고 쓰기도 실패하지 않는다. Flyway 11 기본값(`ignoreMigrationPatterns=*:future`)은 DB에만 있는 이후 버전을 무시하므로 이전 이미지도 기동한다(Flyway 기본 동작 근거, 로컬에서 따로 시험하지는 않음).
+2. **스키마까지**(기기 이름·그룹 색·소유권 변경 원인·마지막 수정자·적용 증거가 사라짐):
+   ```sql
+   BEGIN;
+   ALTER TABLE alarms DROP COLUMN updated_by;
+   ALTER TABLE groups DROP CONSTRAINT groups_owner_change_complete,
+     DROP COLUMN previous_owner_id, DROP COLUMN owner_change_reason, DROP COLUMN owner_changed_at, DROP COLUMN color;
+   ALTER TABLE devices DROP COLUMN display_name;
+   DELETE FROM flyway_schema_history WHERE version = '4';
+   -- V3까지 되돌릴 때만:
+   -- DROP TABLE device_alarm_acks; DELETE FROM flyway_schema_history WHERE version = '3';
+   COMMIT;
+   ```
+3. 권장 순서: 배포 전 운영 DB 백업(Compose 프로젝트 letsalarm의 PostgreSQL, pg_dump 또는 볼륨 스냅숏) → 이미지 빌드·배포(자동 마이그레이션) → `/api/health/ready`와 `flyway_schema_history`에서 3·4 확인.
+
+README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 응답·한도, D5 이름은 실시간 응답에만.
