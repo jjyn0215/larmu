@@ -301,6 +301,9 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
 2. `markOutboxDone`·`markOutboxDead`에 상태 가드를 넣는다(PENDING에서만 전이). 지금은 `markOutboxRetry`·`markOutboxRefused`만 PENDING 가드가 있어, 끝난 행에 늦은 실패·완료가 오면 DONE과 DEAD가 서로 덮인다. `fail()`도 같다: 이미 끝난 행에 종결 응답(403/404/410)이 늦게 오면 `markOutboxDead`가 DONE을 DEAD로 바꾼다. 이 가드로 함께 막는다(철회의 열림 여부는 DONE·DEAD 모두 닫힘이라 지금 판정에는 영향 없음).
 3. 업로더가 철회 2xx 응답 본문(ParticipationDto·DeviceDto·SharingDto)을 `completeConsentRevoke`·`completeReceiveOff`·`completeShareOff`로 원장에 넘긴다. `ApiTransport.send`가 본문을 돌려주게 바꾸고, 실패는 상태 코드째 `fail`에 넘긴다(앱 `ServerRoutes.classify`의 TERMINAL로 직접 끝내지 않는다. 그 주석에 철회 예외를 적었다).
 4. 화면: `revocationErrors`의 `status == null`(마지막 시도에 응답 없음: 오프라인·타임아웃)은 오류로 보이지 말고 “연결되면 보내요”로 따로 다룬다. `refusedStatus != null`(서버가 거절)은 오류로 보이고 앱 업데이트·문의를 안내하며, 그 밖(5xx·429 등)은 “다시 보내는 중”으로 둔다. 거절된 철회는 세션 철회를 막지 않으므로 로그아웃 뒤에도 남아 같은 계정 재로그인 때 다시 간다는 것도 로그아웃 경고에 담는다.
+5. 재로그인·재연결 때 열린 철회 행의 `next_attempt_at`을 지금 시각으로 당긴다. 거절 백오프 상한(6시간) 때문에 “재로그인 때 다른 작업보다 먼저 보냄”(design/final 로그아웃·재로그인)이 지켜지지 않을 수 있어서다.
+
+참고: v5 시점에 이미 거절된 행은 v6에서 `refused_status`가 NULL이라 다음 거절을 받을 때까지(최대 6시간) 세션 철회를 계속 막는다. 이는 안전한 쪽(철회 우선)으로 기울고 다음 시도에서 저절로 풀리므로 backfill(옛 `last_error`에서 거절 상태 복원)은 하지 않는다.
 
 ### 10.7 리뷰 alt2 재확인 반영 (조건부 승인, 커밋 `8c08d79`)
 
