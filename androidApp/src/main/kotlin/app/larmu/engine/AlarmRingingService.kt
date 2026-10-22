@@ -280,6 +280,11 @@ class AlarmRingingService : Service() {
         private const val WAKE_MARGIN_MS = 5_000L
         /** Repeating alarm waveform: 0.8s on / 0.6s off, repeated from index 0. */
         val VIBRATION_PATTERN = longArrayOf(0, 800, 600)
+        /**
+         * USAGE_ALARM for both the player and the focus request is load-bearing on Android 17 (targetSdk 37): a background
+         * FGS without while-in-use capability may only play/request focus for USAGE_ALARM streams while the app holds the
+         * exact-alarm permission; anything else fails silently (focus: AUDIOFOCUS_REQUEST_FAILED).
+         */
         val ALARM_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
 

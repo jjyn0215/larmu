@@ -1,0 +1,84 @@
+# P2 — compile/targetSdk 37 상향과 Android 16·17 동작 변경 대응
+
+작성 2026-10-23 · 기준: [m4-m5-plan](m4-m5-plan.md) P2 행·"P2 조사 체크리스트", 공식 문서(developer.android.com, 2026-10-22 확인)
+· 판정: **영향 없음**(코드·설정 변경 불필요) / **수정**(이번에 바꿈) / **시험**(기기에서 확인해야 닫힘). 에뮬레이터 결과는 실기기 결과가 아니다.
+
+## 1. 결정
+
+| 항목 | 이전 | 이후 | 이유 |
+|---|---|---|---|
+| compileSdk / targetSdk | 35 / 35 | **37 / 37** (`android-37.0` 플랫폼) | 계획의 "최신 안정". Play 요구는 2026-08-31부터 신규·업데이트 **36 이상**([target-sdk](https://developer.android.com/google/play/requirements/target-sdk)), 37은 그보다 한 단계 앞섬 |
+| shared·storage·conformance compileSdk, shared 계측 APK `testOptions.targetSdk` | 35 | 37 | 앱과 같은 SDK로 컴파일·계측 |
+| AGP | 8.11.1 | **9.1.1** | API 37.0은 AGP 9.1.1 이상 필요([AGP 호환표](https://developer.android.com/build/releases/about-agp)). 9.1 계열 최소 |
+| Gradle wrapper | 8.14 | **9.3.1**(-all, SHA-256 고정) | AGP 9.1의 최소 Gradle |
+| `gradle.properties` | — | `android.builtInKotlin=false`, `android.newDsl=false` | AGP 9 기본값이면 KMP 모듈의 `com.android.library`+`androidTarget()`와 앱의 `org.jetbrains.kotlin.android`가 막힌다([AGP 9.0](https://developer.android.com/build/releases/agp-9-0-0-release-notes)). 모듈 구조와 `:shared:testDebugUnitTest` 등 검증 태스크 이름을 그대로 두는 최소 경로 |
+| Kotlin / Compose MP / activity / WorkManager / Robolectric | 2.2.20 / 1.9.1 / 1.10.1 / 2.10.5 / 4.16.1 | **변경 없음** | 37 컴파일·테스트에 필요 없었음. 서버 runtime(`kotlin-stdlib-2.2.20`, jar 85개)도 그대로 |
+
+기술 부채(별도 작업): 두 opt-out 플래그는 AGP 10에서 제거된다(설정 시 경고). 그 전에 KMP 모듈을 `com.android.kotlin.multiplatform.library`로,
+앱을 built-in Kotlin으로 옮겨야 하며 이때 `:shared:testDebugUnitTest` 같은 태스크 이름과 AGENTS.md 검증 명령이 바뀐다.
+AGP 9의 `com.android.build.gradle.LibraryExtension` 사용 경고 3건(shared·storage·conformance)과 KGP 2.2.20의 `archives` 구성 경고(Gradle 10에서 오류 예정)도 그때 함께 정리한다.
+AGP 9의 다른 기본값 변경(`targetSdk` 기본=compileSdk, 고유 namespace, 테스트 대상 빌드 타입만 단위 테스트 등)은 현재 설정에서 영향이 없었다.
+
+## 2. 체크리스트(m4-m5-plan P2)
+
+| # | 항목 | 근거 | 판정 | 대응·시험 |
+|---|---|---|---|---|
+| 1 | edge-to-edge 강제·opt-out 제거(36) | [16 대상 #edge-to-edge](https://developer.android.com/about/versions/16/behavior-changes-16#edge-to-edge) | 영향 없음 | `windowOptOutEdgeToEdgeEnforcement`를 쓴 적 없음. targetSdk 35부터 이미 강제였고 `MainActivity`·`AlarmActivity`는 `safeDrawingPadding()` 적용. 전 화면 인셋은 P5 범위 |
+| 2 | 예측형 뒤로 기본 활성, `onBackPressed`·`KEYCODE_BACK` 미전달(36) | [16 대상 #predictive-back](https://developer.android.com/about/versions/16/behavior-changes-16#predictive-back), [16 전체 #three-button-predictive-back](https://developer.android.com/about/versions/16/behavior-changes-all#three-button-predictive-back) | **수정 + 시험** | `AlarmActivity`는 이미 `OnBackPressedCallback(true)`(androidx activity가 API33+에서 `OnBackInvokedCallback`으로 연결)라 Back은 계속 소비된다. `onBackPressed`/`onKeyDown(BACK)` 재정의는 앱 어디에도 없음. **`<application android:enableOnBackInvokedCallback="true">`** 추가로 API33~35도 같은 경로. `ManifestContractTest`에 단언, 계측 `EngineDeviceTest.backKeyKeepsTheRingingScreenAndTheRing`(실제 울림 중 Back 주입 → 화면·울림 유지 → 해제 시 종료) 추가 — **기기 실행 대기**(5절). 볼륨 키: 아직 처리 코드 없음. 바뀐 것은 Back뿐이고 볼륨 키는 그대로 `onKeyDown`/`dispatchKeyEvent`로 오므로 A5 구현과 충돌 없음 |
+| 3 | 대화면(sw600dp+) 방향·크기·비율 제한 무시(36, 37은 opt-out도 없음) | [16 대상 #adaptive-layouts](https://developer.android.com/about/versions/16/behavior-changes-16#adaptive-layouts), [17 대상 #large-screen-ignore-constraints](https://developer.android.com/about/versions/17/behavior-changes-17#large-screen-ignore-constraints) | **수정(소) + 시험** | `screenOrientation`·`resizeableActivity`·비율 제한·`PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY` 모두 미사용. 울림 화면은 세로 고정이 아니라서 가로·분할 화면에서 동시 울림 2개면 두 번째 버튼이 화면 밖으로 밀렸다 → `verticalScroll` 추가(내용이 짧으면 기존처럼 가운데). 회전 재생성: 울림 상태는 프로세스의 `RingingRegistry`라 유지. 다이얼(A3)·시안 울림(A5)은 완료 조건에 가로·분할 화면 포함 필요. 시험: `p2_probe.py landscape_two_rings` — 대기 |
+| 4 | JobScheduler/WorkManager 실행 할당량(16, 전체 앱) | [16 전체 #job-quota-opt](https://developer.android.com/about/versions/16/behavior-changes-all#job-quota-opt), [FGS 변경](https://developer.android.com/develop/background-work/services/fgs/changes) | 영향 없음 | `ReconcileWorker`(15분 주기)는 자가 복구 보조 경로이고 정시 울림은 `setAlarmClock`. 할당량으로 늦어져도 다음 대사 시점(포그라운드·부팅·트리거)이 따로 있다. abandoned job 사유 변경은 WorkManager 비대상 |
+| 5 | 오디오 포커스·백그라운드 오디오 제한(17 신규) | [17 대상 #bg-audio](https://developer.android.com/about/versions/17/behavior-changes-17#bg-audio), [17 전체 #bg-audio](https://developer.android.com/about/versions/17/behavior-changes-all#bg-audio), [bg-audio 상세](https://developer.android.com/about/versions/17/changes/bg-audio) | **시험**(코드는 주석만) | 전체 앱: 보이는 Activity 또는 `shortService`가 아닌 FGS 필요 → 울림 FGS(`systemExempted\|mediaPlayback`) 충족. targetSdk 37: 백그라운드 FGS는 while-in-use 필요, **단 정확 알람 권한 보유 + `USAGE_ALARM` 스트림이면 면제**. 알람 트리거로 시작한 FGS는 WIU가 없을 가능성이 높아 이 면제에 기댄다. 플레이어와 포커스 요청 모두 `ALARM_ATTRIBUTES`(USAGE_ALARM), API33+는 `USE_EXACT_ALARM`(회수 불가) → 조건 충족. 볼륨 변경 API는 쓰지 않음. 위반 시 재생은 **조용히 무음**, 포커스는 `AUDIOFOCUS_REQUEST_FAILED`라서 현재 로그(`AUDIO_FOCUS_DENIED` 후 `AUDIO_STARTED`)로는 구분이 안 된다 → API37 에뮬레이터에서 `dumpsys audio`의 player 상태·`AudioHardening` 행으로 확인(`sound_background_hardening`) + 면제 제거 대조군(`cmd audio set-enable-hardening enable`, `hardening_enforced_control`) — 대기. 실제 소리는 S24+(One UI 9) V단계 |
+| 6 | FGS 타입·`systemExempted`·`mediaPlayback` 조건, FSI(`canUseFullScreenIntent`) | [FGS 타입](https://developer.android.com/develop/background-work/services/fgs/service-types), [FGS 변경](https://developer.android.com/develop/background-work/services/fgs/changes), 16·17 behavior changes 4개 문서 | 영향 없음 + 시험 | 16·17 문서에 FGS 타입·FSI 변경 없음. `systemExempted` 자격(정확 알람 권한)·`mediaPlayback`의 BOOT_COMPLETED 금지(15)는 그대로이고 Boot Receiver는 예약만 함. FSI는 14의 `canUseFullScreenIntent` 진단을 이미 사용. 시험: API36/37에서 FGS 0x400/0x402·잠금 화면 FSI — 대기 |
+| 7 | 정확 알람(`USE_EXACT_ALARM`/`SCHEDULE_EXACT_ALARM`) 정책 | [알람 가이드](https://developer.android.com/develop/background-work/services/alarms), [17 릴리스 노트](https://developer.android.com/about/versions/17/release-notes) | 영향 없음 | 16·17 동작 변경 없음. 17의 `setExactAndAllowWhileIdle(OnAlarmListener)` 신규 API는 프로세스 생존이 전제라 알람 시계 경로(`setAlarmClock`+PendingIntent)와 무관. Play 정책상 알람 시계 앱의 `USE_EXACT_ALARM` 사용은 그대로 해당(제출 시 재확인) |
+| 8 | 로컬 네트워크 접근 권한(17 대상 시 강제) | [17 대상 #local-network-protection-permission](https://developer.android.com/about/versions/17/behavior-changes-17#local-network-protection-permission), [권한 안내](https://developer.android.com/privacy-and-security/local-network-permission), [로컬 네트워크 정의](https://developer.android.com/privacy-and-security/local-network-definition) | 영향 없음(현재) + 결정 | 앱에 HTTP 클라이언트가 아직 없음(P9). 정의상 로컬 = Wi-Fi·Ethernet 같은 broadcast 인터페이스의 RFC1918·CGNAT(100.64/10)·link-local·멀티캐스트이며 **VPN·셀룰러는 제외** → Tailscale(100.x, VPN 인터페이스) 경유 oracle-test3 접속과 공개 HTTPS(`larmu.app`)는 해당 없음. Wi-Fi LAN 개발 서버나 에뮬레이터 호스트 별칭 `10.0.2.2`(RFC1918)는 권한 없이 막힐 수 있다 → `ACCESS_LOCAL_NETWORK`는 선언하지 않고, P9/I1 개발 접속은 Tailscale 또는 HTTPS로 한다(필요하면 그때 재판정) |
+| 9 | Safer Intents·intent redirection 보호(16), IntentSender BAL 강화(17 대상) | [16 대상 #safer-intents](https://developer.android.com/about/versions/16/behavior-changes-16#safer-intents), [16 전체 #intent-redirect-attacks](https://developer.android.com/about/versions/16/behavior-changes-all#intent-redirect-attacks), [17 대상 #activity-security](https://developer.android.com/about/versions/17/behavior-changes-17#activity-security) | 영향 없음 | extra에서 꺼낸 Intent를 실행하는 코드 없음. PendingIntent는 전부 명시적 + `FLAG_IMMUTABLE`. `ActivityOptions` BAL 모드 미사용. `intentMatchingFlags`는 opt-in이라 채택하지 않음(debug `EngineProbeReceiver`는 필터 없는 명시적 `-n` 브로드캐스트) |
+| 10 | `elegantTextHeight` 무시 등 텍스트 레이아웃 | [16 대상 #elegant-text-height](https://developer.android.com/about/versions/16/behavior-changes-16#elegant-text-height) | 영향 없음 | 속성 미사용. 영향 문자(아랍·태국·타밀 등)는 ko/en 범위 밖. fontScale 2.0 잘림 검사는 P5 Compose UI 테스트 |
+| 11 | One UI 9(S24+, Android 17) OEM 추가 제한 | — | 시험(V단계) | 이번 작업에서 실기기 미사용(지시) |
+
+## 3. 그 밖의 16·17 변경
+
+| 변경 | 근거 | 판정 | 메모 |
+|---|---|---|---|
+| 16KB 페이지 호환 모드(16 전체) | [#16-kb-compatibility-mode](https://developer.android.com/about/versions/16/behavior-changes-all#16-kb-compatibility-mode) | 영향 없음 | APK의 유일한 네이티브 라이브러리 `libandroidx.graphics.path.so`(4 ABI): `zipalign -c -P 16` 통과, arm64·x86_64 LOAD 정렬 16384 |
+| ordered broadcast 우선순위 범위(16 전체) | [#ordered-broadcast-priority](https://developer.android.com/about/versions/16/behavior-changes-all#ordered-broadcast-priority) | 영향 없음 | `priority` 미사용 |
+| `announceForAccessibility` 폐기(16 전체) | [#disruptive-a11y](https://developer.android.com/about/versions/16/behavior-changes-all#disruptive-a11y) | 영향 없음 | 미사용. M4 화면은 `liveRegion`/`paneTitle` 사용 |
+| 자동 테마 아이콘(16 QPR2) | [#themed-app-icons](https://developer.android.com/about/versions/16/behavior-changes-all#themed-app-icons) | 영향 없음(현재) | 런처 아이콘 작업(P5) 때 monochrome 레이어 제공 |
+| `scheduleAtFixedRate` 누락 실행 1회(16 대상) | [#schedule-at-fixed-rate](https://developer.android.com/about/versions/16/behavior-changes-16#schedule-at-fixed-rate) | 영향 없음 | `ScheduledExecutorService` 미사용(Handler 지연 호출) |
+| 위젯 RemoteViews 비트맵 메모리 한도(17 대상) | [#memory-limit-widget](https://developer.android.com/about/versions/17/behavior-changes-17#memory-limit-widget) | 영향 없음(현재) | 위젯 구현 시 `1.5 × 화면 폭 × 높이 × 4` 바이트 이하 |
+| 커스텀 알림 뷰 크기 제한(17) | [17 릴리스 노트](https://developer.android.com/about/versions/17/release-notes) | 영향 없음 | 표준 템플릿만 사용(`RemoteViews` 없음) |
+| lock-free `MessageQueue`, `static final` 반사 쓰기 금지(17 대상) | [#lock-free-messagequeue](https://developer.android.com/about/versions/17/behavior-changes-17#lock-free-messagequeue), [#static-final-fields](https://developer.android.com/about/versions/17/behavior-changes-17#static-final-fields) | 영향 없음 | 앱 코드에 반사·JNI 없음. Robolectric 시험은 `@Config(sdk=[35]/[29])` 고정 |
+| ECH·CT 기본 활성(17 대상), `usesCleartextTraffic` 폐기 예정(17 전체) | [#ech-by-default](https://developer.android.com/about/versions/17/behavior-changes-17#ech-by-default), [#ct-default](https://developer.android.com/about/versions/17/behavior-changes-17#ct-default), [#uses-clear-traffic-deprecation](https://developer.android.com/about/versions/17/behavior-changes-all#uses-clear-traffic-deprecation) | 영향 없음(현재) | P9: 공개 CA(CT 기록) 인증서의 HTTPS만, 평문이 필요하면 network security config로. I1에서 실제 접속 시험 |
+| 암시적 URI 권한 부여 중단(18 예고) | [#restrict-implicit-uri-grants](https://developer.android.com/about/versions/17/behavior-changes-all#restrict-implicit-uri-grants) | 영향 없음(현재) | A6 초대 공유는 텍스트, A8 내보내기 파일 공유 시 `FLAG_GRANT_READ_URI_PERMISSION` 명시 |
+| 앱 메모리 한도·IME 회전·keystore 한도·교차 프로필 loopback(17 전체), SMS OTP·CP2·블루투스·건강 권한·MediaStore·`setContentCaptureEnabled` | 17 전체·대상, 16 대상 | 영향 없음 | 해당 API 미사용 |
+
+## 4. 바뀐 파일
+
+- 빌드: `gradle/wrapper/*`·`gradlew(.bat)`(9.3.1), `gradle/libs.versions.toml`(AGP 9.1.1), `gradle.properties`(opt-out 2개), `androidApp`·`shared`·`shared/storage`·`shared/conformance`의 `build.gradle.kts`(SDK 37).
+- 앱: `AndroidManifest.xml`(`enableOnBackInvokedCallback`), `AlarmActivity.kt`(스크롤, 주석), `AlarmRingingService.kt`(USAGE_ALARM 면제 주석).
+- 시험: `ManifestContractTest.kt`(뒤로 opt-in 단언), `EngineDeviceTest.kt`(계측 Back 시험 1개 추가 → 3개), `docs/spikes/scripts/p2_probe.py`(m2_probe 재사용 + 위 3개 케이스).
+
+## 5. 검증
+
+**로컬(LXC, 2026-10-23)** — 모두 실패·skip 0.
+
+| 명령 | 결과 |
+|---|---|
+| `:androidApp:testDebugUnitTest :androidApp:assembleDebug` | 단위 49 통과, `checkDebugApkBoundary` 통과. `aapt`: `app.larmu.debug`, compileSdk 37, targetSdkVersion 37, minSdk 29 |
+| `:androidApp:assembleDebugAndroidTest :shared:assembleDebugAndroidTest` | 성공(계측 APK 둘 다 targetSdk 37) |
+| `:shared:jvmTest :shared:testDebugUnitTest :shared:storage:jvmTest :server:test` | 26 · 25 · 37 · 135 |
+| `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false`(`--rerun`) | 26 · 135 |
+| `docker build -f deploy/server.Dockerfile`(임시 태그, 확인 후 삭제) | 162초, 컨테이너 안 Gradle 9.3.1 BUILD SUCCESSFUL, `/app/lib` 85 jar(기존 `:local`과 같은 수, `kotlin-stdlib-2.2.20`), 메인 클래스 `app.larmu.server.ApplicationKt` |
+| `pnpm -C web build`, `docker compose … config --quiet` | 생략(이번 변경과 무관: web·compose 파일 미변경) |
+
+**에뮬레이터/redroid — 미실행(차단)**. 추측으로 통과 처리하지 않았다.
+- 공식 에뮬레이터(10.0.11.3): VM 루트 디스크 62G 중 여유 **1.2G(99%)**. API36(`x86_64-36_r07.zip`, 1.9GB, SHA-1 `c6bf44bd…`)·API37(`x86_64-37.0_r08.zip`, 2.1GB, SHA-1 `a266cfbc…`, 에뮬레이터 37.2.11+ 필요 — 기존 이미지의 37.2.12로 충분) google_apis 이미지는 저장소에 있지만 풀 공간이 없고, 가드 하한(여유 10GB) 때문에 API35 컨테이너도 띄울 수 없다. 우리 소유가 아닌 이미지·데이터가 대부분이라 정리는 사용자 결정.
+- redroid 15(API35): 컨테이너는 실행 중이지만 VM 호스트→컨테이너(172.17.0.2) 브리지 통신이 끊겨 `:5555`가 LAN·SSH 터널 모두 연결되지 않는다(docker-proxy SYN-SENT, 호스트 ping 실패). 복구에는 컨테이너 재시작이 필요해 하지 않았다.
+
+차단이 풀리면(API35·36·37 각각, 컨테이너당 재부팅 1회):
+```bash
+python3 -I docs/spikes/scripts/p2_probe.py <out> /tmp/p2-apk 10.0.11.3:5557 \
+  instrumented,vibrate_background,sound_foreground_ui,sound_background_hardening,landscape_two_rings,screen_off_fsi,snooze_rering,lock_screen_fsi,direct_boot,hardening_enforced_control --api <N>
+```
+`/tmp/p2-apk`: `app.apk`(debug), `app-test.apk`, `shared-test.apk`. P2 완료 조건 중 "에뮬레이터 API35/36(+37) 엔진 계측 회귀 통과"와 위 표의 **시험** 항목(2·3·5·6)은 이 실행 전까지 열려 있다.
+
+**실기기** — 사용하지 않음(지시).

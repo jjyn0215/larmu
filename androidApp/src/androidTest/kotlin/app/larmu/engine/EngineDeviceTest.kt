@@ -1,8 +1,13 @@
 package app.larmu.engine
 
+import android.app.Instrumentation
+import android.content.Intent
 import android.util.Log
+import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.MemberStatus
 import app.larmu.shared.domain.ScheduleRule
@@ -94,5 +99,38 @@ class EngineDeviceTest {
         assertEquals(until, open.triggerAt)
         assertEquals("ALARM_CLOCK", open.api)
         assertEquals(MemberStatus.SNOOZED, open.status)
+    }
+
+    /**
+     * targetSdk 36+: KEYCODE_BACK is no longer dispatched and onBackPressed is not called; the ringing screen must still
+     * swallow Back (only dismiss/snooze stop a ring). The injected key goes through the platform back path of each API.
+     */
+    @Test fun backKeyKeepsTheRingingScreenAndTheRing() {
+        val planned = nextMinute(5.seconds)
+        val alarmId = createOneTime(planned, RingingMode.VIBRATE_ONLY)
+        val occurrence = host.call { it.status() }.open.single { it.alarmId == alarmId }.occurrenceId
+        assertNotNull(waitFor(planned - Clock.System.now() + 60.seconds) { RingingRegistry.get(occurrence) }, "alarm fired")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        context.startActivity(Intent(context, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val activity = assertNotNull(waitFor(30.seconds) { resumedAlarmActivity(instrumentation) }, "ringing screen resumed")
+
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        instrumentation.waitForIdleSync()
+        Thread.sleep(1_000)
+        assertTrue(!activity.isFinishing, "Back did not finish the ringing screen")
+        assertEquals(activity, resumedAlarmActivity(instrumentation), "ringing screen still resumed after Back")
+        assertNotNull(RingingRegistry.get(occurrence), "ring still active after Back")
+        assertEquals(MemberStatus.RINGING, host.call { it.status() }.open.single { it.occurrenceId == occurrence }.status)
+
+        assertIs<ActionResult.Applied>(host.call { it.localAction(occurrence, ActionType.DISMISS) })
+        assertNotNull(waitFor(10.seconds) { if (activity.isFinishing || activity.isDestroyed) true else null }, "ringing screen closed after dismiss")
+    }
+
+    private fun resumedAlarmActivity(instrumentation: Instrumentation): AlarmActivity? {
+        var found: AlarmActivity? = null
+        instrumentation.runOnMainSync {
+            found = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<AlarmActivity>().firstOrNull()
+        }
+        return found
     }
 }

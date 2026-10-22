@@ -11,7 +11,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <application android:name=".LarmuApp" android:label="@string/app_name" android:allowBackup="false" android:supportsRtl="true">
+    <!-- Predictive back on API33~35 too (default from targetSdk 36): Back reaches OnBackPressedCallback via OnBackInvokedCallback, never onBackPressed. -->
+    <application android:name=".LarmuApp" android:label="@string/app_name" android:allowBackup="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="true">
         <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity>
         <activity android:name=".engine.AlarmActivity" android:theme="@style/Theme.Larmu.Ringing" android:exported="false" android:directBootAware="true"
             android:taskAffinity="app.larmu.ringing" android:excludeFromRecents="true" android:launchMode="singleTask" android:showWhenLocked="true" android:turnScreenOn="true" />

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,7 +41,9 @@ import java.util.Date
 /**
  * Dedicated ringing screen (PRD 6.3.5, 4 울림 화면 원칙): own task affinity, excluded from recents, shown over the lock
  * screen and turning the screen on; finishes with finishAndRemoveTask when nothing rings. Back is consumed: only an
- * explicit dismiss/snooze (recorded first by the engine) stops a ring. Minimal M2 UI; the full design is M4.
+ * explicit dismiss/snooze (recorded first by the engine) stops a ring. From targetSdk 36 Back arrives only as a predictive
+ * back callback (no onBackPressed/KEYCODE_BACK), which the always-enabled OnBackPressedCallback receives through androidx
+ * (manifest opt-in makes API33~35 the same). Minimal M2 UI; the full design is M4.
  */
 class AlarmActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,8 +77,11 @@ class AlarmActivity : ComponentActivity() {
 private fun RingingScreen(rings: List<RingingRegistry.ActiveRing>, locked: Boolean, act: (String, ActionType, (String) -> Unit) -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     Surface(Modifier.fillMaxSize()) {
-        // targetSdk 35 is edge-to-edge: keep the controls clear of system bars and centered below a heads-up.
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+        // Edge-to-edge since targetSdk 35, no opt-out from 36: keep the controls clear of system bars and centered below a heads-up.
+        // Scrolls when it does not fit (landscape, split screen; from 36 large screens ignore orientation/resize limits):
+        // every ring's buttons stay reachable. verticalScroll keeps the min height, so short content stays centered.
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
             rings.forEach { ring ->
                 val r = ring.request
                 val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.plannedAt.toEpochMilliseconds()))

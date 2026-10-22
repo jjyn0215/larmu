@@ -27,6 +27,11 @@ class ManifestContractTest {
         assertEquals("true", activity.attr("turnScreenOn"))
         assertEquals("true", activity.attr("excludeFromRecents"))
         assertEquals("app.larmu.ringing", activity.attr("taskAffinity"))
+        // targetSdk 36+ never calls onBackPressed/KEYCODE_BACK: Back is only consumed through the predictive back callback,
+        // opted in app-wide so API33~35 take the same path. An activity-level "false" would bring the legacy path back.
+        val application = doc.getElementsByTagName("application").item(0) as Element
+        assertEquals("true", application.attr("enableOnBackInvokedCallback"))
+        assertEquals("", activity.attr("enableOnBackInvokedCallback"))
     }
 
     @Test fun engineComponentsRunBeforeFirstUnlockAndStayPrivate() {
