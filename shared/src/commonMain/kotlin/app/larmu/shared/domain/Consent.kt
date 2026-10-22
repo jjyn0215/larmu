@@ -115,6 +115,7 @@ data class LocalConsent(
 
     /** Offline OFF→ON after the two-step consent: R0 is fixed at the first grant and never moves to the latest. */
     fun grantLocally(types: Set<ActionType>): LocalConsent {
+        require(types.isNotEmpty()) { "nothing to grant" }
         val g = pendingGrant ?: PendingGrant(emptySet(), confirmed.revision, ActionType.entries.filter { confirmed.allows(it) }.toSet(), pendingRevoke)
         return copy(pendingGrant = g.copy(types = g.types + types), source = ConsentSource.EXPLICIT, unmet = unmet - types)
     }
@@ -131,14 +132,28 @@ data class LocalConsent(
         return ReconsentCas.base(g.baseRevision, g.baseAllowed, g.revokedSince, server)
     }
 
+    /**
+     * A server value is taken only if it is strictly newer by revision and lowers no consent epoch. Every answer path (sync,
+     * grant 200, 409 body) goes through this, so a delayed answer can never roll a later revoke back.
+     */
+    fun isNewer(server: Participation): Boolean =
+        RevisionGuard.decide(confirmed.revision, server.revision) == Outcome.APPLIED &&
+            server.dismissConsentEpoch >= confirmed.dismissConsentEpoch && server.snoozeConsentEpoch >= confirmed.snoozeConsentEpoch
+
+    /** A grant answer older than what is already confirmed: the grant is settled against the newer confirmed value. */
+    private fun settledAgainstConfirmed(): LocalConsent =
+        LocalConsent(confirmed, pendingRevoke, null, ConsentSource.SNAPSHOT, unmet + pendingGrant?.types.orEmpty().filterNot { confirmed.allows(it) })
+
     /** The grant PUT answered 200. */
     fun acceptGrant(response: Participation): LocalConsent {
+        if (!isNewer(response)) return settledAgainstConfirmed()
         val a = ReconsentCas.accepted(response, pendingGrant?.types.orEmpty())
         return LocalConsent(response, pendingRevoke.filter { response.allows(it) }.toSet(), null, a.source, a.unmet)
     }
 
     /** Rejected before sending or by a 409 carrying the server participation: adopt it, ask again for the unmet types. */
     fun rejectGrant(server: Participation): LocalConsent {
+        if (!isNewer(server)) return settledAgainstConfirmed()
         val a = ReconsentCas.adopt(server, pendingGrant?.types.orEmpty())
         return LocalConsent(server, pendingRevoke.filter { server.allows(it) }.toSet(), null, a.source, unmet + a.unmet)
     }
@@ -149,6 +164,7 @@ data class LocalConsent(
     fun applyServer(server: Participation): Pair<LocalConsent, Outcome> {
         val decision = RevisionGuard.decide(confirmed.revision, server.revision)
         if (decision != Outcome.APPLIED) return this to decision
+        if (!isNewer(server)) return this to Outcome.STALE
         // A pending revoke clears only once the server shows that type revoked; a pending grant waits for its own CAS.
         val stillPending = pendingRevoke.filter { server.allows(it) }.toSet()
         return copy(confirmed = server, pendingRevoke = stillPending) to Outcome.APPLIED

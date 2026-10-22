@@ -1,5 +1,5 @@
 {
- "description": "P8 re-consent CAS (docs/m4-api-gap.md 2.3-2, design/final 오프라인 재동의). Hand-derived: expectedRevision = R0 + number of revoked types that were ON at R0; the revoke response is the new base only if its revision equals that and every revoked type is OFF in it, otherwise the grant is rejected and the server value adopted (D6 conservative). Participation defaults as in consent.json: userId=user, optedIn=true, revision=1, membershipEpoch='7', snoozeMinutes=5, scopes SELF_DEVICES, allow false, epochs 0.",
+ "description": "P8 re-consent CAS (docs/m4-api-gap.md 2.3-2, design/final 오프라인 재동의). Every server answer (sync, grant 200, 409 body) is applied only if strictly newer by revision and never lowers a consent epoch, so a delayed answer cannot roll a revoke back. Hand-derived: expectedRevision = R0 + number of revoked types that were ON at R0; the revoke response is the new base only if its revision equals that and every revoked type is OFF in it, otherwise the grant is rejected and the server value adopted (D6 conservative). Participation defaults as in consent.json: userId=user, optedIn=true, revision=1, membershipEpoch='7', snoozeMinutes=5, scopes SELF_DEVICES, allow false, epochs 0.",
  "alarm": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
  "user": "11111111-1111-4111-8111-111111111111",
  "base": [
@@ -126,6 +126,25 @@
   {"name": "pending-revoke-must-be-answered-first", "confirmed": {"revision": "4", "allowRemoteDismiss": true}, "steps": [
    {"op": "revokeLocally", "types": ["DISMISS"]},
    {"op": "grantLocally", "types": ["DISMISS"]},
-   {"op": "base", "response": null, "expect": "ERROR"}]}
+   {"op": "base", "response": null, "expect": "ERROR"}]},
+  {"name": "delayed-accept-never-rolls-back-a-newer-revoke", "confirmed": {"revision": "10", "dismissConsentEpoch": "5"}, "steps": [
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "base", "response": null, "expect": "USE 10"},
+   {"op": "applyServer", "server": {"revision": "12", "dismissConsentEpoch": "7"}, "expect": "APPLIED"},
+   {"op": "accept", "response": {"revision": "11", "allowRemoteDismiss": true, "dismissConsentEpoch": "6", "dismissScope": "CONSENTED_GROUP"}},
+   {"check": {"allows": {"DISMISS": false}, "revision": "12", "dismissConsentEpoch": "7", "pendingGrant": null, "unmet": ["DISMISS"], "source": "SNAPSHOT"}}]},
+  {"name": "delayed-reject-never-rolls-back", "confirmed": {"revision": "10", "dismissConsentEpoch": "5"}, "steps": [
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "applyServer", "server": {"revision": "12", "allowRemoteDismiss": true, "dismissConsentEpoch": "6"}, "expect": "APPLIED"},
+   {"op": "reject", "server": {"revision": "11", "dismissConsentEpoch": "5"}},
+   {"check": {"allows": {"DISMISS": true}, "revision": "12", "dismissConsentEpoch": "6", "pendingGrant": null, "unmet": [], "source": "SNAPSHOT"}}]},
+  {"name": "newer-revision-with-an-older-epoch-is-stale", "confirmed": {"revision": "10", "dismissConsentEpoch": "5"}, "steps": [
+   {"op": "applyServer", "server": {"revision": "11", "allowRemoteDismiss": true, "dismissConsentEpoch": "4"}, "expect": "STALE"},
+   {"check": {"allows": {"DISMISS": false}, "revision": "10", "dismissConsentEpoch": "5"}},
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "accept", "response": {"revision": "11", "allowRemoteDismiss": true, "dismissConsentEpoch": "4"}},
+   {"check": {"allows": {"DISMISS": false}, "revision": "10", "dismissConsentEpoch": "5", "unmet": ["DISMISS"]}}]},
+  {"name": "empty-grant-is-an-error", "confirmed": {"revision": "4"}, "steps": [
+   {"op": "grantLocally", "types": [], "expect": "ERROR"}]}
  ]
 }

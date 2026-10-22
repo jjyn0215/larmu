@@ -581,7 +581,8 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
                 }
                 when (step.str("op")) {
                     "revokeLocally" -> local = local.revokeLocally(actionTypes(step.arr("types")))
-                    "grantLocally" -> local = local.grantLocally(actionTypes(step.arr("types")))
+                    "grantLocally" -> if (step.optStr("expect") == "ERROR") ctx.fails("step$i grantLocally") { local.grantLocally(actionTypes(step.arr("types"))) }
+                        else local = local.grantLocally(actionTypes(step.arr("types")))
                     "applyServer" -> {
                         val (next, outcome) = local.applyServer(part(step.obj("server")))
                         local = next
