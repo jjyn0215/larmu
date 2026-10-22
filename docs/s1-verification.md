@@ -398,6 +398,9 @@ androidApp 변경은 위 한 줄뿐이다(지시 범위 내 최소 수정).
      -- D5: 개인 알람의 작성자는 늘 소유자, 그 사이 쓰인 그룹 알람은 모름.
      UPDATE alarms SET updated_by = owner_user_id WHERE scope = 'PERSONAL';
      UPDATE alarms SET updated_by = NULL WHERE scope = 'GROUP' AND updated_at > :rollback_at;
+     -- revision 1 그룹 알람(되돌린 동안 이전 코드가 만든 것 포함)의 마지막 수정자는 확실히 만든 사람 → V4 backfill 규칙과 맞춘다.
+     -- 위 줄 뒤(그 줄이 다시 지우지 않게), 아래 purge 정리 앞(삭제된 계정이면 다시 지워지게)에 둔다.
+     UPDATE alarms SET updated_by = created_by WHERE scope = 'GROUP' AND revision = 1 AND updated_by IS NULL;
      -- G9b: 이전 코드의 소유권 이전·보관·이름 변경은 groups.updated_at만 올린다 → 그 사이 바뀐 그룹의 기록을 지운다(원인 없는 배너).
      UPDATE groups SET owner_changed_at = NULL, owner_change_reason = NULL, previous_owner_id = NULL WHERE updated_at > :rollback_at;
      -- 그 사이 purge된 계정의 ID.
@@ -433,6 +436,7 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 | 경미 4 | `/plan` 상한 없음 | S1-c 계약 창에서 `truncated`/cursor. 최악 크기·시간 측정(11.3) |
 | 경미 5 | 힌트 revision 기준이 둘 | `SyncFetchReason` KDoc(shared/protocol 주석만, 코드 동일) |
 | 경미 6 | 테스트 누락 | 11.2 “리뷰 alt2 추가” 5개(V4 잠금 시간 측정은 하지 않음: 대상 테이블이 작음) |
+| 선택 제안 | 다시 올릴 때 revision 1 그룹 알람의 작성자가 NULL로 남음 | 11.5 정리 SQL에 `updated_by = created_by`(revision 1 그룹 알람) 한 줄 추가(2026-10-23, 문서만 — 이 SQL은 실행·테스트하지 않음) |
 
 검증(순차, 한 번에 한 태스크 묶음, load 4 미만에서 시작):
 
