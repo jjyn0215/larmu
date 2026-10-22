@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { Envelope, answerSchemas } from './schemas';
@@ -7,12 +7,22 @@ import { classifyStatus } from './status';
 /*
  * `pnpm test:contract` (docs/m4-m5-plan.md 2.3): the real route answers `:server:test` wrote (WebContractTest) must read with
  * these schemas — a missing field or a wrong type fails, and so does a server field the web schema does not know (the schema
- * would drop it silently). Run `./gradlew :server:test --tests app.larmu.server.WebContractTest -PenableAndroid=false` first;
- * LARMU_WEB_CONTRACT_DIR points elsewhere.
+ * would drop it silently). Run `./gradlew :server:test --tests app.larmu.server.WebContractTest -PenableAndroid=false` first
+ * (CI runs it in the same job right after `:server:test`); LARMU_WEB_CONTRACT_DIR points elsewhere. Goldens older than the
+ * shared protocol or server sources, or not all from one run (manifest.json), fail: they would check an old contract.
  */
 const dir = process.env.LARMU_WEB_CONTRACT_DIR ?? fileURLToPath(new URL('../../../server/build/web-contract', import.meta.url));
-const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort() : [];
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const all = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort() : [];
+const files = all.filter((f) => f !== 'manifest.json');
 const read = (file: string): unknown => JSON.parse(readFileSync(`${dir}/${file}`, 'utf8'));
+
+/** Newest modification time under [path] (sources that define the contract). */
+function newest(path: string): number {
+  const stat = statSync(path);
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  return Math.max(0, ...readdirSync(path).map((name) => newest(`${path}/${name}`)));
+}
 
 /** Paths present in [input] but not in what the schema kept: server fields the web does not know yet. */
 function dropped(input: unknown, kept: unknown, path = '$'): string[] {
@@ -28,6 +38,15 @@ describe('web contract goldens', () => {
     expect(files.length, `no goldens in ${dir}: run ./gradlew :server:test --tests app.larmu.server.WebContractTest`).toBeGreaterThan(0);
     const names = new Set(files.map((f) => f.split('.')[0]));
     expect([...Object.keys(answerSchemas), 'ApiStatus'].filter((n) => !names.has(n)), 'schemas without a golden').toEqual([]);
+  });
+
+  it('are fresh: one run, newer than the sources that define the contract', () => {
+    expect(all, 'manifest.json missing: goldens from an older WebContractTest').toContain('manifest.json');
+    const manifest = read('manifest.json') as { generatedAtMs: number; files: string[] };
+    expect(files, 'golden files differ from the run that wrote the manifest').toEqual(manifest.files);
+    const sources = ['shared/src/commonMain/kotlin/app/larmu/shared/protocol', 'server/src/main', 'server/src/test/kotlin/app/larmu/server/WebContractTest.kt'];
+    const stale = sources.filter((p) => newest(root + p) > manifest.generatedAtMs);
+    expect(stale, 'sources changed after the goldens were written: run WebContractTest again').toEqual([]);
   });
 
   for (const file of files.filter((f) => f !== 'ApiStatus.json')) {

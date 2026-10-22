@@ -22,7 +22,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * Web contract goldens (docs/m4-m5-plan.md 2.3, P9): real route answers as a browser session gets them, written to
  * `server/build/web-contract/<Schema>[.<case>].json` for `pnpm -C web test:contract`, which parses each with the zod schema of
  * that name (missing field or wrong type fails). Generated, never checked in. `ApiStatus.json` is the shared answer reading
- * (`ApiStatus.of`) the web client mirrors.
+ * (`ApiStatus.of`) the web client mirrors; `manifest.json` (wall-clock time and file list) lets the web check reject stale goldens.
  */
 class WebContractTest {
     private val dir = File(requireNotNull(System.getProperty("larmu.webContractDir")) { "larmu.webContractDir not set" })
@@ -100,5 +100,9 @@ class WebContractTest {
             JsonObject(mapOf("status" to (it?.let(::JsonPrimitive) ?: JsonNull), "kind" to JsonPrimitive(ApiStatus.of(it).name)))
         }))).toString())
         assertTrue(File(dir, "RingPlanResponse.json").isFile && File(dir, "ApiStatus.json").isFile)
+        // Written last: the web check refuses goldens older than the protocol/server sources or not from this run.
+        val files = dir.list()!!.filter { it.endsWith(".json") }.sorted()
+        write("manifest", JsonObject(mapOf("generatedAtMs" to JsonPrimitive(System.currentTimeMillis()),
+            "files" to JsonArray(files.map(::JsonPrimitive)))).toString())
     }
 }

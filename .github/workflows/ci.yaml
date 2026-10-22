@@ -20,7 +20,19 @@ jobs:
       # Shared fixture expectations come from an independent Python reference (zoneinfo/uuid/hashlib).
       - run: python3 -I shared/fixtures/tools/reference.py && git diff --exit-code -- shared/fixtures
       # AGENTS.md verification set; storage and Android unit tests were missing from the M0 draft.
-      - run: ./gradlew -PenableIos=false :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :server:test
+      - run: ./gradlew -PenableIos=false :shared:jvmTest :shared:testAndroidHostTest :shared:storage:jvmTest :shared:client:jvmTest :server:test
+      # P9 web contract: the goldens :server:test just wrote (WebContractTest → server/build/web-contract) read with the web's zod
+      # schemas. Same job, right after the server tests, so the goldens are never from another run.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm -C web install --frozen-lockfile
+      - run: pnpm -C web test:contract
       - run: ./gradlew -PenableIos=false :androidApp:testDebugUnitTest :androidApp:assembleDebug
       # P10 shared UI: desktop JVM Compose UI test + ui-contract strings round trip (checkUiBoundary runs before compiling).
       - run: ./gradlew -PenableIos=false :shared:ui:desktopTest
@@ -42,6 +54,8 @@ jobs:
       # UI contract: strings.json rules + design snapshot inclusion, tokens.json = tokens.css/motion.js, web CSS generator.
       - run: node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs
       - run: pnpm -C web test:gen
+      # P9 web API client unit tests (vitest; the contract goldens run in the kotlin job).
+      - run: pnpm -C web test
       - run: pnpm -C web build
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
   image:

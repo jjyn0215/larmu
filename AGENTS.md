@@ -14,11 +14,14 @@ teamproject1 코드 복사 금지.
   `android.*`/`androidx.activity` 직접 import는 androidMain에서만. 서버는 shared/ui 미의존.
 - server: shared 도메인 의존, 인가/Exposed/Flyway, 단일 JVM 워커. 웹은 projection만.
 - fixtures: shared/fixtures가 모든 플랫폼 공통 입력 원본. 예약 성공을 실제 울림으로 보고 금지.
+- shared/client: Android·Desktop API 클라이언트(P9). `:shared`·ktor-client만 의존(저장소는 `OutboxStore` 포트 뒤로), 서버 미의존(BoundaryTest).
+  HTTP 응답 판정은 shared `protocol/ApiStatus` 하나(storage `OutboxRouting`·웹 `web/src/api`도 같은 규칙).
 - shared/conformance: 테스트 전용 fixture 판정 러너. :shared commonTest·:server test만 의존, 앱/서버 런타임 의존 금지(APK dex·서버 runtime classpath 검사).
 - 메모리/빌드/테스트는 순차 실행한다. 실기기와 서버 운영 검증을 로컬 결과와 구분한다.
 
-검증: `./gradlew :shared:jvmTest :shared:testAndroidHostTest :server:test`,
-`./gradlew :androidApp:assembleDebug`, `pnpm -C web build`,
+검증: `./gradlew :shared:jvmTest :shared:testAndroidHostTest :shared:client:jvmTest :server:test`,
+`./gradlew :androidApp:assembleDebug`, `pnpm -C web build`, `pnpm -C web test`,
+`pnpm -C web test:contract`(`:server:test` 또는 `--tests app.larmu.server.WebContractTest` 바로 뒤, 골든이 소스보다 오래되면 실패),
 `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet`,
 `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
