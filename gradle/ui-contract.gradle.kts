@@ -1,22 +1,22 @@
-// P4 UI contract generator (m4-m5-plan P4, 2.3): ui-contract/tokens.json and ui-contract/i18n/{en,ko}.json, the single
-// source shared with web, become LarmuTokens.kt, LarmuStringArgs.kt and Compose MP resources values{,-ko}/strings.xml.
-// Output is deterministic (sorted keys, fixed formatting, no timestamps). The task fails instead of generating when
-// ko/en keys or placeholders differ, a key cannot become a resource name, {app} was left unreplaced, or a name collides
-// with the engine strings that stay in androidApp res/values*.
+// P4 UI contract generator (m4-m5-plan P4, 2.3): ui-contract/tokens.json and ui-contract/i18n/strings.json (key → ko/en),
+// the single source shared with web, become LarmuTokens.kt, LarmuStringArgs.kt and Compose MP values{,-ko}/strings.xml.
+// Output is deterministic (sorted keys, fixed formatting, no timestamps). The task fails instead of generating when a
+// key lacks ko or en, placeholders differ, a key cannot become a resource name, {app} is left in, or a name collides
+// with the engine strings that stay in androidApp res/values*. ui-contract/scripts/strings.mjs checks the same rules.
 import groovy.json.JsonSlurper
 import java.math.BigDecimal
 import java.math.RoundingMode
 
 abstract class GenerateUiContract : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val tokens: RegularFileProperty
-    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val i18n: DirectoryProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val strings: RegularFileProperty
     /** androidApp res/values(-ko)/strings.xml: engine notification and ringing Activity strings keep living there. */
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val engineStrings: ConfigurableFileCollection
     @get:OutputDirectory abstract val kotlinDir: DirectoryProperty
     @get:OutputDirectory abstract val resourcesDir: DirectoryProperty
 
     @TaskAction fun generate() {
-        val strings = Strings.load(i18n.get().asFile, engineStrings.files)
+        val strings = Strings.load(this.strings.get().asFile, engineStrings.files)
         val kotlin = kotlinDir.get().asFile.apply { deleteRecursively() }.resolve("app/larmu/ui/contract").apply { mkdirs() }
         kotlin.resolve("LarmuTokens.kt").writeText(Tokens.kotlin(JsonSlurper().parse(tokens.get().asFile) as Map<*, *>))
         kotlin.resolve("LarmuStringArgs.kt").writeText(strings.argsKotlin())
@@ -31,7 +31,7 @@ abstract class GenerateUiContract : DefaultTask() {
     class Strings(val names: Map<String, String>, val values: Map<String, Map<String, String>>, val args: Map<String, List<String>>) {
         fun xml(lang: String): String = buildString {
             append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
-            append("<!-- Generated from ui-contract/i18n/$lang.json by generateUiContract. Do not edit. -->\n<resources>\n")
+            append("<!-- Generated from ui-contract/i18n/strings.json ($lang) by generateUiContract. Do not edit. -->\n<resources>\n")
             for ((key, name) in names) {
                 var text = values.getValue(lang).getValue(key)
                 args[name]?.forEachIndexed { i, arg -> text = text.replace("{$arg}", "%${i + 1}\$s") }
@@ -41,7 +41,7 @@ abstract class GenerateUiContract : DefaultTask() {
         }
 
         fun argsKotlin(): String = buildString {
-            append("// Generated from ui-contract/i18n/*.json by generateUiContract (gradle/ui-contract.gradle.kts). Do not edit.\n")
+            append("// Generated from ui-contract/i18n/strings.json by generateUiContract (gradle/ui-contract.gradle.kts). Do not edit.\n")
             append("package app.larmu.ui.contract\n\n")
             append("/**\n * Placeholder order of every formatted string resource: `%1\$s` is the first name and so on, fixed by the order of\n")
             append(" * first appearance in the en text (ko may repeat or reorder them). Keys are resource names (`res.snack` → `res_snack`).\n */\n")
@@ -60,17 +60,17 @@ abstract class GenerateUiContract : DefaultTask() {
                 .replace("\n", "\\n").replace("\t", "\\t")
 
             @Suppress("UNCHECKED_CAST")
-            fun load(dir: File, engine: Set<File>): Strings {
-                val values = listOf("en", "ko").associateWith { lang ->
-                    (JsonSlurper().parse(dir.resolve("$lang.json")) as Map<String, Any?>).mapValues { (k, v) ->
-                        v as? String ?: throw GradleException("ui-contract/i18n/$lang.json: $k is not a string")
-                    }
-                }
+            fun load(file: File, engine: Set<File>): Strings {
                 val problems = mutableListOf<String>()
-                val en = values.getValue("en"); val ko = values.getValue("ko")
-                (en.keys - ko.keys).forEach { problems += "missing in ko.json: $it" }
-                (ko.keys - en.keys).forEach { problems += "missing in en.json: $it" }
-                val keys = en.keys.intersect(ko.keys).sorted()
+                val entries = JsonSlurper().parse(file) as Map<String, Any?>
+                val values = listOf("en", "ko").associateWith { lang ->
+                    entries.mapNotNull { (k, v) ->
+                        val text = (v as? Map<String, Any?>)?.get(lang) as? String
+                        if (text == null) problems += "$k: missing $lang"
+                        text?.let { k to it }
+                    }.toMap()
+                }
+                val keys = values.getValue("en").keys.intersect(values.getValue("ko").keys).sorted()
 
                 // a.b → a_b (and region.ko-KR → region_ko_KR): Compose MP accessors and Android resource names are identifiers.
                 val names = keys.associateWith { it.replace('.', '_').replace('-', '_') }
@@ -85,7 +85,7 @@ abstract class GenerateUiContract : DefaultTask() {
                 for (k in keys) {
                     val perLang = values.mapValues { (_, m) -> m.getValue(k) }
                     perLang.forEach { (lang, v) ->
-                        if ("{app}" in v) problems += "$lang $k: {app} left unreplaced (run ui-contract/scripts/extract-i18n.mjs)"
+                        if ("{app}" in v) problems += "$lang $k: write Larmu instead of {app}"
                         if (composeFormat.containsMatchIn(v)) problems += "$lang $k: literal %N\$s/%N\$d would be read as a format argument"
                         if ('{' in placeholder.replace(v, "") || '}' in placeholder.replace(v, "")) problems += "$lang $k: stray brace"
                     }
@@ -94,7 +94,7 @@ abstract class GenerateUiContract : DefaultTask() {
                     if (koSet != order.toSet()) problems += "$k: placeholders differ (en $order, ko $koSet)"
                     if (order.isNotEmpty()) args[names.getValue(k)] = order
                 }
-                if (problems.isNotEmpty()) throw GradleException("ui-contract/i18n: ${problems.size} problem(s)\n" + problems.joinToString("\n"))
+                if (problems.isNotEmpty()) throw GradleException("ui-contract/i18n/strings.json: ${problems.size} problem(s)\n" + problems.joinToString("\n"))
                 return Strings(names, values, args)
             }
         }
@@ -209,7 +209,7 @@ tasks.register<GenerateUiContract>("generateUiContract") {
     description = "Generates LarmuTokens.kt, LarmuStringArgs.kt and Compose MP strings from ui-contract/."
     val contract = rootProject.layout.projectDirectory.dir("ui-contract")
     tokens.set(contract.file("tokens.json"))
-    i18n.set(contract.dir("i18n"))
+    strings.set(contract.file("i18n/strings.json"))
     engineStrings.from(rootProject.fileTree("androidApp/src/main/res") { include("values*/strings.xml") })
     kotlinDir.set(layout.buildDirectory.dir("generated/ui-contract/kotlin"))
     resourcesDir.set(layout.buildDirectory.dir("generated/ui-contract/composeResources"))

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Build-time CSS variables from the shared UI contract (m4-m5-plan P4): ui-contract/tokens.json → src/generated/tokens.css.
-// Strings are not generated: the web imports ui-contract/i18n/{en,ko}.json directly.
+// Strings are not generated: the web imports ui-contract/i18n/strings.json (key → { ko, en }) directly.
 // Host attributes (P6 sets them from the same sky/theme decision as Android): data-sky = night|dawn|day|dusk,
 // data-theme = dark|light, data-noblur = 1 on an ancestor (or the host) swaps glass tokens for solid fallbacks.
 // Springs become --ease-<name>: linear(…) and --dur-<name> with the design motion engine's sampling (design/final/js/motion.js).

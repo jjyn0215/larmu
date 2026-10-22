@@ -21,8 +21,8 @@ import kotlin.test.assertNotNull
 /** P4 → P10 pipeline: every ui-contract string comes back verbatim from the generated Compose MP resources, per locale. */
 class UiContractResourcesTest {
     private val contract = File(requireNotNull(System.getProperty("larmu.uiContract")) { "larmu.uiContract not set" })
-    private fun strings(lang: String) =
-        Json.parseToJsonElement(contract.resolve("i18n/$lang.json").readText()).jsonObject.mapValues { it.value.jsonPrimitive.content }
+    private fun strings(lang: String) = Json.parseToJsonElement(contract.resolve("i18n/strings.json").readText()).jsonObject
+        .mapValues { it.value.jsonObject.getValue(lang).jsonPrimitive.content }
 
     // The environment a composition sees for [lang]. getSystemResourceEnvironment() reads the screen DPI through AWT,
     // which a headless test JVM does not have, and the ResourceEnvironment constructor is internal.

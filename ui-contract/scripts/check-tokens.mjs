@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Compares ui-contract/tokens.json with its design sources (m4-m5-plan 2.3: once at migration, again on every design change):
-//   css/tokens.css      every custom property per block (:root, data-sky, data-theme, no-blur) and the @property initial values
+//   css/tokens.css      every custom property per block (:root, data-sky, data-theme, no-blur), every data-sky/data-theme
+//                       block (one only tokens.css has fails) and the @property initial values
 //   js/motion.js        SPRINGS [response, damping]
 //   css/app.css·web.css the set of backdrop-filter blur radii
 // Values are compared after normalising whitespace, quotes and number spelling (.20 = 0.2), so formatting never hides a change.
@@ -64,7 +65,12 @@ export function check(tokens, sources) {
   const problems = [];
   const css = parseCss(sources.tokensCss);
   let compared = 0;
-  for (const [selector, want] of Object.entries(expectedBlocks(tokens))) {
+  const expected = expectedBlocks(tokens);
+  // A sky stage or theme that only tokens.css has (new block) is a difference too, not just values in known blocks.
+  for (const selector of Object.keys(css)) {
+    if (/\[data-(sky|theme)=/.test(selector) && !(selector in expected)) problems.push(`${selector}: block in tokens.css, missing from tokens.json`);
+  }
+  for (const [selector, want] of Object.entries(expected)) {
     const have = Object.fromEntries(Object.entries(css[selector] || {}).filter(([k]) => k.startsWith('--') || k in want));
     for (const k of new Set([...Object.keys(want), ...Object.keys(have)])) {
       compared++;

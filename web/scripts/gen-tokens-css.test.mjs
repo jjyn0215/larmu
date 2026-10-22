@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import en from '../../ui-contract/i18n/en.json' with { type: 'json' };
-import ko from '../../ui-contract/i18n/ko.json' with { type: 'json' };
+import strings from '../../ui-contract/i18n/strings.json' with { type: 'json' };
 import { norm, parseCss } from '../../ui-contract/scripts/check-tokens.mjs';
+import { validate } from '../../ui-contract/scripts/strings.mjs';
 import { generateCss, TOKENS_PATH, writeTokensCss } from './gen-tokens-css.mjs';
 
 const design = (p) => readFileSync(fileURLToPath(new URL(`../../design/final/${p}`, import.meta.url)), 'utf8');
@@ -71,12 +71,9 @@ test('spring easings equal the design motion engine (motion.js install())', () =
   assert.deepEqual(['nav', 'sheet', 'morph', 'rise'].map((k) => root[`--dur-${k}`]), ['621ms', '671ms', '392ms', '637ms']);
 });
 
-test('ui-contract i18n imports directly: same keys in ko/en, {app} already replaced', () => {
-  assert.deepEqual(Object.keys(ko), Object.keys(en));
-  assert.ok(Object.keys(en).length >= 968);
-  for (const lang of [en, ko]) for (const [k, v] of Object.entries(lang)) {
-    assert.equal(typeof v, 'string', k);
-    assert.ok(!v.includes('{app}'), k);
-  }
-  assert.equal(en['notif.title'], 'Allow Larmu to send you notifications?');
+test('ui-contract strings import directly: every key has ko and en, {app} already written as Larmu', () => {
+  assert.ok(Object.keys(strings).length >= 968);
+  assert.deepEqual(validate(strings), []);
+  assert.equal(strings['notif.title'].en, 'Allow Larmu to send you notifications?');
+  assert.equal(strings['tabs.today'].ko, '오늘');
 });
