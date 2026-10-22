@@ -39,8 +39,16 @@ object ReconsentCas {
             return Base.Use(confirmed)
         }
         require(response.alarmId == confirmed.alarmId && response.userId == confirmed.userId) { "response for another participation" }
-        val untouched = response.revision == expectedRevision(confirmed, revoked) && revoked.none { response.allows(it) }
-        return if (untouched) Base.Use(response) else Base.Rejected(response)
+        return base(confirmed.revision, ActionType.entries.filter { confirmed.allows(it) }.toSet(), revoked, response)
+    }
+
+    /**
+     * The same rule from stored primitives (R0, the types ON at R0, the types revoked since): [server] is the last revoke
+     * answer, or the current confirmed value when nothing was revoked since R0.
+     */
+    fun base(baseRevision: Long, baseAllowed: Set<ActionType>, revoked: Set<ActionType>, server: Participation): Base {
+        val untouched = server.revision == baseRevision + revoked.count { it in baseAllowed } && revoked.none { server.allows(it) }
+        return if (untouched) Base.Use(server) else Base.Rejected(server)
     }
 
     /** The grant PUT answered 200: the response is the new confirmed value (epoch confirmed). */

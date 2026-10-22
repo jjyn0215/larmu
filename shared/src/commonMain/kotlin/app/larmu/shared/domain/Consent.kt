@@ -84,22 +84,74 @@ object ConsentPolicy {
 }
 
 /**
- * Device copy of the user's own participation: the confirmed server state plus local revocations not yet
- * acknowledged. A pending revoke beats an older `true` state (PRD 6.4: 로컬 pending revoke 우선).
+ * An offline OFF→ON waiting for the server CAS (design/final consentPending, P8): [baseRevision] R0 and the types that were
+ * ON at R0 (the confirmed state when the first offline grant was made), and every type revoked locally since R0.
  */
-data class LocalConsent(val confirmed: Participation, val pendingRevoke: Set<ActionType> = emptySet()) {
+data class PendingGrant(val types: Set<ActionType>, val baseRevision: Long, val baseAllowed: Set<ActionType>, val revokedSince: Set<ActionType>)
+
+/**
+ * Device copy of the user's own participation: the confirmed server state plus local revocations not yet
+ * acknowledged. A pending revoke beats an older `true` state (PRD 6.4: 로컬 pending revoke 우선). A [pendingGrant] is shown as
+ * "ON · 확인 대기" but never allows incoming commands: only the server's acceptance makes it [confirmed]. [unmet] keeps the
+ * grants the server did not take ("재동의 미반영") until the next explicit save.
+ */
+data class LocalConsent(
+    val confirmed: Participation,
+    val pendingRevoke: Set<ActionType> = emptySet(),
+    val pendingGrant: PendingGrant? = null,
+    val source: ConsentSource = ConsentSource.SNAPSHOT,
+    val unmet: Set<ActionType> = emptySet(),
+) {
     fun allows(type: ActionType) = confirmed.allows(type) && type !in pendingRevoke
     fun receiver(type: ActionType) = ReceiverConsent(confirmed.allows(type), confirmed.consentEpoch(type), type in pendingRevoke, confirmed.membershipEpoch)
 
-    /** Local revoke: blocks immediately, server write is retried with an idempotency key. */
-    fun revokeLocally(types: Set<ActionType>) = copy(pendingRevoke = pendingRevoke + types)
+    /** Local revoke: blocks immediately, server write is retried with an idempotency key. It also cancels a pending grant of that type. */
+    fun revokeLocally(types: Set<ActionType>) = copy(
+        pendingRevoke = pendingRevoke + types,
+        pendingGrant = pendingGrant?.let { g -> g.copy(types = g.types - types, revokedSince = g.revokedSince + types).takeIf { it.types.isNotEmpty() } },
+        source = ConsentSource.LOCAL_REVOKE,
+        unmet = unmet - types,
+    )
+
+    /** Offline OFF→ON after the two-step consent: R0 is fixed at the first grant and never moves to the latest. */
+    fun grantLocally(types: Set<ActionType>): LocalConsent {
+        val g = pendingGrant ?: PendingGrant(emptySet(), confirmed.revision, ActionType.entries.filter { confirmed.allows(it) }.toSet(), pendingRevoke)
+        return copy(pendingGrant = g.copy(types = g.types + types), source = ConsentSource.EXPLICIT, unmet = unmet - types)
+    }
+
+    /**
+     * The base for the grant CAS ([ReconsentCas]): [response] is the answer to the last pending revoke, or null when no revoke
+     * was made since R0 (then the confirmed value is checked against R0 directly).
+     */
+    fun reconsentBase(response: Participation?): ReconsentCas.Base {
+        val g = requireNotNull(pendingGrant) { "no pending grant" }
+        if (response == null) require(g.revokedSince.isEmpty()) { "pending revokes must be answered first" }
+        val server = response ?: confirmed
+        require(server.alarmId == confirmed.alarmId && server.userId == confirmed.userId) { "response for another participation" }
+        return ReconsentCas.base(g.baseRevision, g.baseAllowed, g.revokedSince, server)
+    }
+
+    /** The grant PUT answered 200. */
+    fun acceptGrant(response: Participation): LocalConsent {
+        val a = ReconsentCas.accepted(response, pendingGrant?.types.orEmpty())
+        return LocalConsent(response, pendingRevoke.filter { response.allows(it) }.toSet(), null, a.source, a.unmet)
+    }
+
+    /** Rejected before sending or by a 409 carrying the server participation: adopt it, ask again for the unmet types. */
+    fun rejectGrant(server: Participation): LocalConsent {
+        val a = ReconsentCas.adopt(server, pendingGrant?.types.orEmpty())
+        return LocalConsent(server, pendingRevoke.filter { server.allows(it) }.toSet(), null, a.source, unmet + a.unmet)
+    }
+
+    /** A new explicit save clears the "재동의 미반영" badge. */
+    fun clearUnmet() = copy(unmet = emptySet())
 
     fun applyServer(server: Participation): Pair<LocalConsent, Outcome> {
         val decision = RevisionGuard.decide(confirmed.revision, server.revision)
         if (decision != Outcome.APPLIED) return this to decision
-        // A pending revoke clears only once the server shows that type revoked.
+        // A pending revoke clears only once the server shows that type revoked; a pending grant waits for its own CAS.
         val stillPending = pendingRevoke.filter { server.allows(it) }.toSet()
-        return LocalConsent(server, stillPending) to Outcome.APPLIED
+        return copy(confirmed = server, pendingRevoke = stillPending) to Outcome.APPLIED
     }
 }
 

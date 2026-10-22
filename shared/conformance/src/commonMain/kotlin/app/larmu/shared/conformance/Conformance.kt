@@ -9,6 +9,10 @@ import app.larmu.shared.domain.AlarmEditor
 import app.larmu.shared.domain.AlarmRecord
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.ConsentPolicy
+import app.larmu.shared.domain.DefinitionMerge
+import app.larmu.shared.domain.DraftContent
+import app.larmu.shared.domain.DraftPolicy
+import app.larmu.shared.domain.DefinitionDraft
 import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.EffectId
 import app.larmu.shared.domain.Epochs
@@ -88,8 +92,8 @@ import kotlin.time.Duration.Companion.days
  */
 object Conformance {
     val SUITES: List<String> = listOf(
-        "consent", "consentMatrix", "memberReducer", "occurrenceId", "plan", "protocol", "reconcile", "reconsent", "recovery", "revision",
-        "sha1", "snoozeGate", "stringEscaping", "succession", "wallTimeToUtc",
+        "consent", "consentMatrix", "draft", "memberReducer", "merge", "occurrenceId", "plan", "protocol", "reconcile", "reconsent", "recovery",
+        "revision", "sha1", "snoozeGate", "stringEscaping", "succession", "wallTimeToUtc",
     )
 
     data class Report(val suite: String, val cases: Int, val checks: Int, val failures: List<String>) {
@@ -115,6 +119,8 @@ object Conformance {
             "protocol" -> protocol(ctx, root)
             "reconsent" -> reconsent(ctx, root)
             "succession" -> succession(ctx, root)
+            "merge" -> merge(ctx, root)
+            "draft" -> draft(ctx, root)
             else -> throw IllegalArgumentException("no conformance runner for fixture '$suite'")
         }
         return Report(suite, ctx.cases, ctx.checks, ctx.failures)
@@ -554,6 +560,46 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
                 "$kind rev=${p.revision} d=${p.dismissConsentEpoch} s=${p.snoozeConsentEpoch}")
         }
     }
+    root.objs("local").forEach { c ->
+        ctx.case("local ${c.str("name")}") {
+            var local = LocalConsent(part(c.obj("confirmed")))
+            c.objs("steps").forEachIndexed { i, step ->
+                val check = step.optObj("check")
+                if (check != null) {
+                    check.optObj("allows")?.forEach { (t, v) -> ctx.eq("step$i allows $t", v.jsonPrimitive.booleanOrNull, local.allows(ActionType.valueOf(t))) }
+                    if (check.has("pendingRevoke")) ctx.eq("step$i pendingRevoke", check.arr("pendingRevoke").map { it.jsonPrimitive.content }.sorted(), typeNames(local.pendingRevoke))
+                    if (check.has("pendingGrant")) ctx.eq("step$i pendingGrant", check.opt("pendingGrant")?.jsonArray?.map { it.jsonPrimitive.content }?.sorted(),
+                        local.pendingGrant?.types?.let(::typeNames))
+                    check.optStr("grantBase")?.let { ctx.eq("step$i grantBase", it.toLong(), local.pendingGrant?.baseRevision) }
+                    if (check.has("baseAllowed")) ctx.eq("step$i baseAllowed", check.arr("baseAllowed").map { it.jsonPrimitive.content }.sorted(), local.pendingGrant?.baseAllowed?.let(::typeNames))
+                    if (check.has("revokedSince")) ctx.eq("step$i revokedSince", check.arr("revokedSince").map { it.jsonPrimitive.content }.sorted(), local.pendingGrant?.revokedSince?.let(::typeNames))
+                    check.optStr("source")?.let { ctx.eq("step$i source", it, local.source.name) }
+                    if (check.has("unmet")) ctx.eq("step$i unmet", check.arr("unmet").map { it.jsonPrimitive.content }.sorted(), typeNames(local.unmet))
+                    check.optStr("revision")?.let { ctx.eq("step$i revision", it.toLong(), local.confirmed.revision) }
+                    check.optStr("dismissConsentEpoch")?.let { ctx.eq("step$i dismissConsentEpoch", it.toLong(), local.confirmed.dismissConsentEpoch) }
+                    return@forEachIndexed
+                }
+                when (step.str("op")) {
+                    "revokeLocally" -> local = local.revokeLocally(actionTypes(step.arr("types")))
+                    "grantLocally" -> local = local.grantLocally(actionTypes(step.arr("types")))
+                    "applyServer" -> {
+                        val (next, outcome) = local.applyServer(part(step.obj("server")))
+                        local = next
+                        ctx.eq("step$i outcome", step.str("expect"), outcome.name)
+                    }
+                    "base" -> {
+                        val actual = runCatching { render(local.reconsentBase(step.optObj("response")?.let(::part))) }
+                            .fold({ (kind, p) -> "$kind ${p.revision}" }, { "ERROR" })
+                        ctx.eq("step$i base", step.str("expect"), actual)
+                    }
+                    "accept" -> local = local.acceptGrant(part(step.obj("response")))
+                    "reject" -> local = local.rejectGrant(part(step.obj("server")))
+                    "clearUnmet" -> local = local.clearUnmet()
+                    else -> error("unknown op ${step.str("op")}")
+                }
+            }
+        }
+    }
     root.objs("adopt").forEach { c ->
         ctx.case("adopt ${c.str("name")}") {
             val server = part(c.obj("server"))
@@ -857,3 +903,78 @@ private fun protocol(ctx: Ctx, root: JsonObject) {
 }
 
 private fun JsonObject?.orEmpty(): JsonObject = this ?: JsonObject(emptyMap())
+
+private fun content(o: JsonObject, defaults: JsonObject = JsonObject(emptyMap())): DraftContent {
+    fun pick(k: String) = if (o.containsKey(k)) o[k] else defaults[k]
+    fun str(k: String, d: String) = pick(k)?.takeUnless { it is JsonNull }?.jsonPrimitive?.content ?: d
+    val end = pick("endDate")?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
+    return DraftContent(str("title", "Wake"), ScheduleRule(minute(str("time", "07:00")), WeekdaySet(str("weekdays", "127").toInt()), str("zone", "Asia/Seoul"),
+        LocalDate.parse(str("startDate", "2026-10-20")), end?.let(LocalDate::parse), str("enabled", "true").toBoolean()))
+}
+
+private fun renderContent(c: DraftContent?) = c?.let { "${it.title}|${it.rule.localTime.toString().take(5)}|${it.rule.weekdays.bits}|${it.rule.zoneId}|" +
+    "${it.rule.startDate}|${it.rule.endDate}|${it.rule.enabled}" }
+
+private fun merge(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
+    ctx.case(c.str("name")) {
+        // mine/latest describe changes on top of the base (a key present with null clears it).
+        val baseObj = c.obj("base")
+        val m = DefinitionMerge.threeWay(content(baseObj), content(c.obj("mine"), baseObj), content(c.obj("latest"), baseObj))
+        val x = c.obj("expected")
+        ctx.eq("merged", x.str("merged"), renderContent(m.merged))
+        ctx.eq("valid", x.optBool("valid") ?: true, m.resolve() != null)
+        ctx.eq("conflicts", x.arr("conflicts").map { it.jsonPrimitive.content }, m.conflicts.map { it.name })
+        ctx.eq("mineOnly", x.arr("mineOnly").map { it.jsonPrimitive.content }, m.mineOnly.map { it.name })
+        ctx.eq("latestOnly", x.arr("latestOnly").map { it.jsonPrimitive.content }, m.latestOnly.map { it.name })
+        c.opt("resolve")?.jsonArray?.forEachIndexed { i, r ->
+            val choices = r.jsonObject.obj("choices").map { (k, v) -> DefinitionMerge.Field.valueOf(k) to DefinitionMerge.Side.valueOf(v.jsonPrimitive.content) }.toMap()
+            ctx.eq("resolve$i", r.jsonObject.optStr("expected"), renderContent(m.resolve(choices)))
+        }
+    }
+}
+
+private fun draft(ctx: Ctx, root: JsonObject) {
+    val alarm = root.str("alarm"); val group = root.str("group"); val now = root.instant("now")
+    root.objs("outcomes").forEachIndexed { i, c ->
+        ctx.case("outcome $i ${c.optInt("status")} ${c.optStr("code")}") {
+            val actual = when (val o = DraftPolicy.outcome(c.optInt("status"), c.optStr("code"))) {
+                DraftPolicy.Outcome.Confirmed -> "CONFIRMED"
+                DraftPolicy.Outcome.Conflict -> "CONFLICT"
+                DraftPolicy.Outcome.Retry -> "RETRY"
+                is DraftPolicy.Outcome.Rejected -> "REJECTED ${o.code}"
+            }
+            ctx.eq("outcome", c.str("expected"), actual)
+        }
+    }
+    fun definition(o: JsonObject) = AlarmDefinition(alarm, AlarmScope.GROUP, null, group, o.str("title"), o.long("revision"),
+        ScheduleVersion(1, Instant.parse("2026-10-19T00:00:00Z"), content(JsonObject(emptyMap())).rule))
+    fun titled(title: String) = content(JsonObject(mapOf("title" to JsonPrimitive(title))))
+    root.objs("flows").forEach { c ->
+        ctx.case("flow ${c.str("name")}") {
+            var d: DefinitionDraft? = null
+            c.objs("steps").forEachIndexed { i, step ->
+                val check = step.optObj("check")
+                if (check != null) {
+                    if (check.optBool("dropped") == true) { ctx.eq("step$i dropped", null, d); return@forEachIndexed }
+                    val x = d ?: error("no draft at step $i")
+                    check.optStr("request")?.let { ctx.eq("step$i request", it, DraftPolicy.request(x).name) }
+                    check.optStr("baseRevision")?.let { ctx.eq("step$i baseRevision", it.toLong(), x.baseRevision) }
+                    if (check.has("baseTitle")) ctx.eq("step$i baseTitle", check.optStr("baseTitle"), x.base?.title)
+                    check.optStr("draftTitle")?.let { ctx.eq("step$i draftTitle", it, x.draft.title) }
+                    check.optStr("status")?.let { ctx.eq("step$i status", it, x.status.name) }
+                    if (check.has("rejectCode")) ctx.eq("step$i rejectCode", check.optStr("rejectCode"), x.rejectCode)
+                    check.optStr("key")?.let { ctx.eq("step$i key", it, x.idempotencyKey) }
+                    return@forEachIndexed
+                }
+                d = when (step.str("op")) {
+                    "start" -> DraftPolicy.start(alarm, step.optObj("confirmed")?.let(::definition), titled(step.str("title")), step.str("key"), now, groupId = group)
+                    "reedit" -> DraftPolicy.reedit(d!!, titled(step.str("title")), step.str("key"), now)
+                    "retry" -> DraftPolicy.retry(d!!, now)
+                    "answer" -> DraftPolicy.apply(d!!, DraftPolicy.outcome(step.optInt("status"), step.optStr("code")), now)
+                    "resolved" -> DraftPolicy.resolved(d!!, definition(step.obj("latest")), titled(step.str("title")), step.str("key"), now)
+                    else -> error("unknown op ${step.str("op")}")
+                }
+            }
+        }
+    }
+}

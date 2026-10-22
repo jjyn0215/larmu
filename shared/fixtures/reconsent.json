@@ -85,5 +85,47 @@
   {"name": "rejected-both-pending-snooze-allowed", "result": "REJECTED", "pendingGrant": ["DISMISS", "SNOOZE"],
    "server": {"revision": "9", "allowRemoteSnooze": true, "snoozeConsentEpoch": "8", "dismissConsentEpoch": "5"},
    "expected": {"source": "SNAPSHOT", "unmet": ["DISMISS"], "allowRemoteDismiss": false, "dismissConsentEpoch": "5", "dismissScope": "SELF_DEVICES", "revision": "9"}}
+ ],
+ "local": [
+  {"name": "offline-revoke-then-regrant-accepted", "confirmed": {"revision": "4", "allowRemoteDismiss": true, "dismissConsentEpoch": "2", "dismissScope": "CONSENTED_GROUP"}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"check": {"allows": {"DISMISS": false}, "pendingRevoke": ["DISMISS"], "pendingGrant": null, "source": "LOCAL_REVOKE"}},
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"check": {"allows": {"DISMISS": false}, "pendingGrant": ["DISMISS"], "grantBase": "4", "baseAllowed": ["DISMISS"], "revokedSince": ["DISMISS"], "source": "EXPLICIT"}},
+   {"op": "applyServer", "server": {"revision": "5", "dismissConsentEpoch": "3"}, "expect": "APPLIED"},
+   {"check": {"pendingRevoke": [], "pendingGrant": ["DISMISS"], "allows": {"DISMISS": false}}},
+   {"op": "base", "response": {"revision": "5", "dismissConsentEpoch": "3"}, "expect": "USE 5"},
+   {"op": "accept", "response": {"revision": "6", "allowRemoteDismiss": true, "dismissConsentEpoch": "4", "dismissScope": "CONSENTED_GROUP"}},
+   {"check": {"allows": {"DISMISS": true}, "pendingGrant": null, "source": "EXPLICIT", "unmet": [], "revision": "6", "dismissConsentEpoch": "4"}}]},
+  {"name": "another-write-in-between-rejects-and-adopts", "confirmed": {"revision": "4", "allowRemoteDismiss": true, "dismissConsentEpoch": "2"}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "applyServer", "server": {"revision": "6", "dismissConsentEpoch": "3"}, "expect": "APPLIED"},
+   {"op": "base", "response": {"revision": "6", "dismissConsentEpoch": "3"}, "expect": "REJECTED 6"},
+   {"op": "reject", "server": {"revision": "6", "dismissConsentEpoch": "3"}},
+   {"check": {"allows": {"DISMISS": false}, "pendingGrant": null, "pendingRevoke": [], "source": "SNAPSHOT", "unmet": ["DISMISS"], "revision": "6", "dismissConsentEpoch": "3"}},
+   {"op": "clearUnmet"},
+   {"check": {"unmet": []}}]},
+  {"name": "grant-only-but-confirmed-moved", "confirmed": {"revision": "4", "dismissConsentEpoch": "3"}, "steps": [
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"check": {"grantBase": "4", "baseAllowed": [], "revokedSince": [], "pendingGrant": ["DISMISS"]}},
+   {"op": "applyServer", "server": {"revision": "5", "dismissConsentEpoch": "3", "snoozeMinutes": 10}, "expect": "APPLIED"},
+   {"op": "base", "response": null, "expect": "REJECTED 5"},
+   {"op": "reject", "server": {"revision": "5", "dismissConsentEpoch": "3", "snoozeMinutes": 10}},
+   {"check": {"unmet": ["DISMISS"], "source": "SNAPSHOT", "pendingGrant": null}}]},
+  {"name": "grant-only-nothing-moved", "confirmed": {"revision": "4", "dismissConsentEpoch": "3"}, "steps": [
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "base", "response": null, "expect": "USE 4"}]},
+  {"name": "revoking-a-pending-grant-cancels-it", "confirmed": {"revision": "4"}, "steps": [
+   {"op": "grantLocally", "types": ["DISMISS", "SNOOZE"]},
+   {"op": "revokeLocally", "types": ["SNOOZE"]},
+   {"check": {"pendingGrant": ["DISMISS"], "revokedSince": ["SNOOZE"], "pendingRevoke": ["SNOOZE"], "baseAllowed": [], "source": "LOCAL_REVOKE"}},
+   {"op": "base", "response": {"revision": "4"}, "expect": "USE 4"},
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"check": {"pendingGrant": null, "pendingRevoke": ["DISMISS", "SNOOZE"]}}]},
+  {"name": "pending-revoke-must-be-answered-first", "confirmed": {"revision": "4", "allowRemoteDismiss": true}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "base", "response": null, "expect": "ERROR"}]}
  ]
 }
