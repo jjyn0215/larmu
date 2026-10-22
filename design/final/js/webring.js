@@ -17,7 +17,7 @@
   const toast = (m) => M.toast(m);
   const MAX_SNZ = 3;
 
-  /* 이 브라우저·이 계정의 설정과 회차 원장(같은 회차 두 번 울리지 않기). 다른 계정으로 로그인하면 새로 시작 */
+  /* 이 브라우저·이 계정의 설정과 회차 원장. 다른 계정으로 로그인하면 새로 시작(제품: /ring-plan 응답의 userId가 다르면 버리고 모든 탭에 알림) */
   W.ringState = function () {
     const st = S();
     const id = st.user ? st.user.id : null;
@@ -27,8 +27,35 @@
   W.ringOn = () => S().loggedIn && !U().webMobile && W.ringState().on && W.ringState().perm === 'granted';
   /* 이 브라우저에서 울릴 알람: 계정 알람 중 참여 중(개인은 켜짐, 그룹은 opt-in)이고 알람별로 끄지 않은 것 */
   W.ringable = (a) => !!a && a.owner !== 'local' && LA.armed(a) && !W.ringState().off[a.id];
-  const occKey = (id, ms) => id + '@' + Math.round(ms / 60000);
   const occMsOf = (a) => { const z = LA.zoned(LA.TZ, LA.nowMs()); return LA.wallToUtc(LA.TZ, z.y, z.m, z.d, a.hour, a.minute).ms; };
+  /* 이 알람이 적용된 Android 기기가 있으면 “휴대폰은 따로 울려요”, 없으면 단정하지 않는다 */
+  W.hasPhone = (a) => S().devices.some((d) => !d.web && d.receive && LA.applyOf(a, d) === 'applied');
+
+  /* ---------- 회차 원장(제품: IndexedDB, 사용자별) ----------
+     키 = {occurrenceId, cycle(스누즈 차수, 0부터)}, 값 = ringing{startedAt} · dismissed · snoozed{until, by} · stopped{by, kind, until?} · missed.
+     - 같은 (회차, 차수)는 한 번만 울린다(리더 교대·새로고침 포함).
+     - 리더를 넘겨받은 탭: 그 차수가 ringing이고 startedAt+10분 이내면 남은 시간만큼 소리를 이어 낸다(자동 종료 기준은 처음 시작 시각). 지나면 missed(미응답).
+     - 스누즈(이 브라우저·내 기기 모두·휴대폰·그룹 명령)는 until에 다음 차수로 다시 울린다. 그룹 명령 철회로 자동 재울림하지 않는다.
+     - 리더 생존: 리더는 LEADER_BEAT_MS마다 원장에 beatAt을 쓰고 BroadcastChannel로 알린다. 다른 탭은 LEADER_STALE_MS 넘게 갱신이 없으면(탭 freeze·절전 탭)
+       Web Locks `steal`로 리더를 이어받는다(실제 동작은 M5 확인 항목). 시안은 ‘리더 교대’만 시연한다. */
+  const LEADER_BEAT_MS = 15000, LEADER_STALE_MS = 45000; // 제안값 — M5 실측으로 확정
+  W.LEADER = { beatMs: LEADER_BEAT_MS, staleMs: LEADER_STALE_MS };
+  const RING_MS = 10 * 60000;
+  const occId = (a) => a.id + '@' + Math.round(occMsOf(a) / 60000);
+  const lkey = (oid, c) => oid + '#' + c;
+  function cur(oid) { const r = W.ringState(); let c = 0; while (r.ledger[lkey(oid, c + 1)]) c++; return { cycle: c, e: r.ledger[lkey(oid, c)] || null }; }
+  /* 지금 울릴 차수: 새 회차(0) · 이어 울림(같은 차수) · 스누즈 만료(다음 차수) · 없음 */
+  function due(oid) {
+    const now = LA.nowMs(), { cycle, e } = cur(oid);
+    if (!e) return { cycle: 0, resume: false };
+    if (e.state === 'ringing') { if (now < e.startedAt + RING_MS) return { cycle, resume: true, startedAt: e.startedAt }; e.state = 'missed'; return null; }
+    if ((e.state === 'snoozed' || (e.state === 'stopped' && e.kind === 'snooze')) && e.until && now >= e.until) return { cycle: cycle + 1, resume: false };
+    return null;
+  }
+  const localSnz = (oid) => { const r = W.ringState(); let n = 0; for (let c = 0; r.ledger[lkey(oid, c)]; c++) { const e = r.ledger[lkey(oid, c)]; if (e.state === 'snoozed' && e.by === 'here') n++; } return n; };
+  W.ledgerOf = (alarmId) => { const a = LA.alarm(alarmId); return a ? cur(occId(a)) : null; };
+  W.localSnoozeLeft = (alarmId) => { const a = LA.alarm(alarmId); return a ? MAX_SNZ - localSnz(occId(a)) : 0; };
+  const setCur = (alarmId, val) => { const a = LA.alarm(alarmId); const oid = occId(a); W.ringState().ledger[lkey(oid, cur(oid).cycle)] = val; };
 
   /* ---------- 상단 배너(기존 “울리지 않아요” 문구 교체) ---------- */
   W.banner = function () {
@@ -48,63 +75,83 @@
     const o = opts || {}, ui = U(), r = W.ringState();
     const a = LA.alarm(alarmId);
     if (!W.ringOn() || !W.ringable(a)) return false;
-    const occMs = occMsOf(a); // 회차 계획 시각(늦게 알아도 같은 회차)
-    if (r.ledger[occKey(a.id, occMs)]) return false; // 이미 울렸거나 끝난 회차(리더 교대·새로고침에도 한 번)
-    const others = (o.others || []).filter((id) => W.ringable(LA.alarm(id)));
-    [a.id].concat(others).forEach((id) => { r.ledger[occKey(id, occMs)] = 'rung'; });
-    ui.webRinging = { alarmId: a.id, occMs, late: o.late || 0, others, started: Date.now(), snz: 0 };
+    const plan = due(occId(a));
+    if (!plan) return false; // 이미 끝났거나(해제·멈춤·놓침) 스누즈 대기 중인 차수
+    const now = LA.nowMs();
+    const others = (o.others || []).map((id) => LA.alarm(id)).filter((b) => W.ringable(b) && due(occId(b)) && !due(occId(b)).resume).map((b) => b.id);
+    r.ledger[lkey(occId(a), plan.cycle)] = { state: 'ringing', startedAt: plan.resume ? plan.startedAt : now };
+    others.forEach((id) => { const b = LA.alarm(id), p = due(occId(b)); r.ledger[lkey(occId(b), p.cycle)] = { state: 'ringing', startedAt: now }; });
+    ui.webRinging = { alarmId: a.id, occMs: occMsOf(a), cycle: plan.cycle, resumed: !!plan.resume, startedAt: plan.resume ? plan.startedAt : now, late: o.late || 0, others };
     ui.webSnoozed = null;
-    ui.webNotif = { kind: 'ring', alarmId: a.id, occMs }; // 알림: requireInteraction·tag=회차, 본문은 알람 이름만
+    ui.webNotif = { kind: 'ring', alarmId: a.id, occMs: occMsOf(a) }; // 알림: requireInteraction·tag=회차#차수, 본문은 알람 이름만
     save(); rerender();
     return true;
   };
   function next(R) {
     const ui = U();
-    if (R.others.length) { const [n, ...rest] = R.others; ui.webRinging = Object.assign({}, R, { alarmId: n, others: rest, snz: 0 }); ui.webNotif = { kind: 'ring', alarmId: n, occMs: R.occMs }; }
-    else { ui.webRinging = null; ui.webNotif = null; }
+    if (R.others.length) {
+      const [n, ...rest] = R.others; const b = LA.alarm(n); const c = cur(occId(b));
+      ui.webRinging = Object.assign({}, R, { alarmId: n, cycle: c.cycle, resumed: false, startedAt: c.e ? c.e.startedAt : LA.nowMs(), others: rest });
+      ui.webNotif = { kind: 'ring', alarmId: n, occMs: R.occMs };
+    } else { ui.webRinging = null; ui.webNotif = null; }
   }
   /* ‘이 브라우저만’ 해제: 서버 호출 없음(기록·그룹 현황에 남지 않음). all = 같이 울리는 것 모두 */
   W.ringDismiss = function (all) {
-    const ui = U(), R = ui.webRinging, r = W.ringState();
+    const ui = U(), R = ui.webRinging;
     if (!R) return;
-    [R.alarmId].concat(all ? R.others : []).forEach((id) => { r.ledger[occKey(id, R.occMs)] = 'dismissed'; });
-    if (all) { ui.webRinging = null; ui.webNotif = null; } else next(R);
-    save(); rerender(); toast(t(all ? 'wr.dismissedAll' : 'wr.dismissedHere', { n: 1 + R.others.length }));
-  };
-  /* ‘이 브라우저만’ 스누즈: 브라우저 로컬 횟수(총 3번), 간격은 내 참여 설정 */
-  W.ringSnooze = function () {
-    const ui = U(), R = ui.webRinging, r = W.ringState();
-    if (!R || R.snz >= MAX_SNZ) return;
     const a = LA.alarm(R.alarmId);
-    r.ledger[occKey(R.alarmId, R.occMs)] = 'snoozed';
-    const snz = R.snz + 1;
+    [R.alarmId].concat(all ? R.others : []).forEach((id) => setCur(id, { state: 'dismissed', by: 'here' }));
+    if (all) { ui.webRinging = null; ui.webNotif = null; } else next(R);
+    save(); rerender(); toast(all ? t('wr.dismissedAll', { n: 1 + R.others.length }) : t(W.hasPhone(a) ? 'wr.dismissedHere' : 'wr.dismissedHereMaybe'));
+  };
+  /* ‘이 브라우저만’ 스누즈: 브라우저 로컬 횟수(총 3번, 서버 스누즈 횟수와 따로 셈), 간격은 내 참여 설정. until에 다음 차수로 다시 울림 */
+  W.ringSnooze = function () {
+    const ui = U(), R = ui.webRinging;
+    if (!R || W.localSnoozeLeft(R.alarmId) <= 0) return;
+    const a = LA.alarm(R.alarmId);
+    const until = LA.nowMs() + a.snoozeMin * 60000;
+    setCur(a.id, { state: 'snoozed', by: 'here', until });
     next(R);
-    ui.webSnoozed = { alarmId: a.id, occMs: R.occMs, until: LA.nowMs() + a.snoozeMin * 60000, snz, by: 'here' };
+    ui.webSnoozed = { alarmId: a.id, occMs: R.occMs, until, by: 'here' };
     save(); rerender(); toast(t('wr.snoozedHere', { min: a.snoozeMin }));
   };
-  /* ‘내 기기 모두’(SELF): 서버 접수 → 내 Android에도 기존 경로로 정지/스누즈. 웹은 오프라인 큐가 없어 온라인 전용. 그룹 전체는 웹에 없음(W-D3) */
+  /* ‘내 기기 모두’(SELF): 서버 접수 → 내 Android에도 기존 경로로 정지/스누즈(서버 스누즈 횟수 사용). 웹은 오프라인 큐가 없어 온라인 전용. 그룹 전체는 웹에 없음(W-D3).
+     actionId는 (회차, 차수, 행동)마다 한 번 만들어 BroadcastChannel로 탭에 공유한다 — 다른 탭에서 다시 눌러도 같은 actionId라 서버가 한 번만 접수 */
   W.ringAllDevices = function (kind) {
-    const ui = U(), R = ui.webRinging, st = S(), r = W.ringState();
+    const ui = U(), R = ui.webRinging, st = S();
     if (!R || !W.requireOnline('wr.needOnline')) return;
     const a = LA.alarm(R.alarmId);
     a.occ = a.occ || { state: 'idle', count: 0, until: 0 };
     if (kind === 'snooze' && (a.occ.count || 0) >= MAX_SNZ) return;
     if (kind === 'snooze') a.occ.count = (a.occ.count || 0) + 1;
     st.history.unshift({ id: LA.uid('h'), at: LA.nowMs(), alarmId: a.id, name: a.name, kind, n: kind === 'snooze' ? a.occ.count : undefined, mins: kind === 'snooze' ? a.snoozeMin : undefined, scope: 'self', source: 'web', store: 'account' });
-    r.ledger[occKey(a.id, R.occMs)] = kind === 'snooze' ? 'snoozed' : 'dismissed';
+    const until = LA.nowMs() + a.snoozeMin * 60000;
+    setCur(a.id, kind === 'snooze' ? { state: 'snoozed', by: 'all', until } : { state: 'dismissed', by: 'all' });
     next(R);
-    if (kind === 'snooze') ui.webSnoozed = { alarmId: a.id, occMs: R.occMs, until: LA.nowMs() + a.snoozeMin * 60000, snz: a.occ.count, by: 'all' };
+    if (kind === 'snooze') ui.webSnoozed = { alarmId: a.id, occMs: R.occMs, until, by: 'all' };
     save(); rerender(); toast(t(kind === 'snooze' ? 'wr.snoozedAll' : 'wr.dismissedAllDevices', { min: a.snoozeMin }));
   };
-  /* 휴대폰 SELF 해제·스누즈, 유효한 그룹 명령(W-D1): 서버 상태가 바뀌어(SSE → 목록 다시 받기) 탭도 멈춘다. 비공개 발신자는 이름 없음 */
-  W.remoteStop = function (by, kind) {
-    const ui = U(), R = ui.webRinging, r = W.ringState();
+  /* 휴대폰 SELF 해제·스누즈, 서버가 유효하다고 본 그룹 명령(W-D1, RingPlanItem.remoteStopped{type, until?}): 서버 상태가 바뀌어(SSE → 목록 다시 받기) 탭도 멈춘다.
+     비공개 발신자는 이름 없음. 그룹 명령이 나중에 철회돼도 이 탭은 자동으로 다시 울리지 않는다(이미 적용 결과 자동 재울림 없음) */
+  W.remoteStop = function (by, kind, untilMs) {
+    const ui = U(), R = ui.webRinging;
     if (!R) return;
     const a = LA.alarm(R.alarmId);
-    r.ledger[occKey(R.alarmId, R.occMs)] = 'stopped';
+    const until = kind === 'snooze' ? (untilMs || LA.nowMs() + a.snoozeMin * 60000) : null;
+    setCur(a.id, { state: 'stopped', by, kind: kind || 'dismiss', until });
     next(R);
-    if (kind === 'snooze') ui.webSnoozed = { alarmId: a.id, occMs: R.occMs, until: LA.nowMs() + a.snoozeMin * 60000, by };
-    save(); rerender(); toast(t(by === 'phone' ? (kind === 'snooze' ? 'wr.snoozedPhone' : 'wr.stoppedPhone') : 'wr.stoppedGroup'));
+    if (kind === 'snooze') ui.webSnoozed = { alarmId: a.id, occMs: R.occMs, until, by };
+    save(); rerender();
+    toast(t(by === 'phone' ? (kind === 'snooze' ? 'wr.snoozedPhone' : 'wr.stoppedPhone') : (kind === 'snooze' ? 'wr.snoozedGroup' : 'wr.stoppedGroup')));
+  };
+  /* 스누즈 대기 끝내기(띠): 다음 차수로 울리지 않게 해제로 닫는다(이 브라우저만) */
+  W.endSnooze = function () {
+    const ui = U(), sz = ui.webSnoozed;
+    if (!sz) return;
+    const a = LA.alarm(sz.alarmId);
+    setCur(sz.alarmId, { state: 'dismissed', by: 'here' });
+    ui.webSnoozed = null; save(); rerender();
+    toast(t(a && W.hasPhone(a) ? 'wr.dismissedHere' : 'wr.dismissedHereMaybe'));
   };
   /* 탭 복귀·새로고침·절전 복귀: lateRingUntil(+10분) 이내면 한 번 지연 울림, expiresAt(+60분) 이내면 놓친 알람(소리 없는 알림 + 띠), 그 뒤는 목록만 */
   W.wakeUp = function (alarmId, lateMin) {
@@ -112,13 +159,28 @@
     if (!W.ringOn() || !W.ringable(a)) return null;
     if (lateMin <= 10) return W.startRing(alarmId, { late: lateMin }) ? 'late' : null;
     if (lateMin <= 60) {
-      const occMs = occMsOf(a);
-      W.ringState().ledger[occKey(a.id, occMs)] = 'missed';
-      ui.webMissed = (ui.webMissed || []).concat([{ alarmId: a.id, occMs }]);
-      ui.webNotif = { kind: 'missed', alarmId: a.id, occMs };
+      const p = due(occId(a));
+      if (!p) return null;
+      W.ringState().ledger[lkey(occId(a), p.cycle)] = { state: 'missed' };
+      ui.webMissed = (ui.webMissed || []).concat([{ alarmId: a.id, occMs: occMsOf(a) }]);
+      ui.webNotif = { kind: 'missed', alarmId: a.id, occMs: occMsOf(a) };
       save(); rerender(); return 'missed';
     }
     return null;
+  };
+  /* 시연용: 울리던 리더 탭이 닫혀 이 탭이 이어받음(elapsedMin분 울린 뒤), 스누즈 시각이 지나 다음 차수로 다시 울림 */
+  W.demoTakeover = function (alarmId, elapsedMin) {
+    const ui = U(), a = LA.alarm(alarmId);
+    if (!W.startRing(alarmId)) return false;
+    cur(occId(a)).e.startedAt -= elapsedMin * 60000;
+    ui.webRinging = null; ui.webNotif = null; // 리더 탭이 사라짐(이 탭에는 울림이 없던 상태)
+    return W.startRing(alarmId);
+  };
+  W.demoSnoozeDue = function (alarmId) {
+    const a = LA.alarm(alarmId), c = cur(occId(a));
+    if (c.e && c.e.until) c.e.until = LA.nowMs() - 1000;
+    U().webSnoozed = null;
+    return W.startRing(alarmId);
   };
 
   /* ---------- 웹 울림 대화상자(앱 울림 화면 원칙: 큰 해제·스누즈 분리, 범위 표시, 기본값을 몰래 바꾸지 않음) ---------- */
@@ -127,29 +189,32 @@
     const a = R && LA.alarm(R.alarmId);
     if (!a) { ui.webRinging = null; return null; }
     const g = a.kind === 'group' ? LA.group(a.groupId) : null;
-    const left = MAX_SNZ - R.snz;
+    const left = W.localSnoozeLeft(a.id); // ‘이 브라우저만’ 스누즈 남은 횟수(서버 횟수와 따로)
+    const remainMin = Math.max(1, Math.ceil((R.startedAt + RING_MS - LA.nowMs()) / 60000));
     const serverLeft = MAX_SNZ - ((a.occ && a.occ.count) || 0);
     const top = h('div', { class: 'badges' }, UI.badge(t('ring.ringing'), 'warn'), g ? UI.badge(t('badge.groupOf', { name: LA.loc(g.name) }), 'group') : UI.badge(t('badge.personal'), null), UI.badge(t('wr.assist'), 'off'));
     const dlg = h('div', { class: 'wdialog wring glass', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'wr-t', 'aria-describedby': 'wr-d', 'data-k': 'wring' },
       R.late ? h('p', { class: 'wr-late', 'data-k': 'wr-late' }, icon('clock', 18), t('wr.late', { n: R.late })) : null,
+      R.resumed ? h('p', { class: 'wr-late', 'data-k': 'wr-resumed' }, icon('sync', 18), t('wr.resumed')) : null,
+      R.cycle > 0 ? h('p', { class: 'wr-late', 'data-k': 'wr-again' }, icon('snooze', 18), t('wr.again', { n: R.cycle })) : null,
       top,
       h('div', { class: 'wr-main' }, g ? UI.orb(g.orb, 56, '', g.id) : h('span', { class: 'wr-ic', 'aria-hidden': 'true' }, icon('alarm', 28)),
-        h('div', { class: 'grow' }, h('div', { class: 'wr-time thin num' }, fmt.time(a.hour, a.minute)), h('h2', { id: 'wr-t' }, M.alarmName(a)),
-          h('p', { id: 'wr-d', class: 'muted small' }, fmt.days(a.days) + ' · ' + t('wr.snzLeft', { n: left })))),
+        h('div', { class: 'grow' }, h('div', { class: 'wr-time thin num' }, fmt.time(a.hour, a.minute)), h('h2', { id: 'wr-t', tabindex: '-1' }, M.alarmName(a)),
+          h('p', { id: 'wr-d', class: 'muted small' }, fmt.days(a.days) + ' · ' + t('wr.snzLeftHere', { n: left })))),
       r.sound !== 'ok' ? h('button', { class: 'wr-sound', 'data-k': 'wr-sound', onclick: () => { r.sound = 'ok'; save(); rerender(); } }, icon('volume', 18), h('span', null, h('b', null, t('wr.soundLockedB')), t('wr.soundLocked'))) : null,
       R.others.length ? h('div', { class: 'wr-others' }, h('div', { class: 'small muted' }, t('ring.alsoRinging', { n: R.others.length })),
         R.others.map((id) => { const o = LA.alarm(id); return o ? h('div', { class: 'ro-row' }, h('span', { class: 'thin num' }, fmt.time(o.hour, o.minute)), h('span', null, M.alarmName(o))) : null; })) : null,
       h('div', { class: 'wr-acts' },
         h('button', { class: 'rbtn rbtn-snooze', 'data-k': 'wr-snooze', disabled: left <= 0, onclick: () => W.ringSnooze(), 'aria-label': left > 0 ? t('wr.snoozeA11y', { min: a.snoozeMin, n: left }) : t('ring.snoozeSpent') },
-          h('span', { class: 'l1' }, left > 0 ? t('ring.snooze', { min: a.snoozeMin }) : t('ring.snoozeSpentShort')), h('span', { class: 'l2' }, t('wr.scopeHere') + ' · ' + t('ring.left', { n: left }))),
+          h('span', { class: 'l1' }, left > 0 ? t('ring.snooze', { min: a.snoozeMin }) : t('ring.snoozeSpentShort')), h('span', { class: 'l2' }, t('wr.scopeHere') + ' · ' + t('wr.leftHere', { n: left }))),
         h('button', { class: 'rbtn rbtn-dismiss', 'data-k': 'wr-dismiss', onclick: () => W.ringDismiss(false), 'aria-label': t('ring.dismiss') + ', ' + t('wr.scopeHere') },
           h('span', { class: 'l1' }, t('ring.dismiss')), h('span', { class: 'l2' }, t('wr.scopeHere')))),
-      h('p', { class: 'wr-note', 'data-k': 'wr-phone' }, icon('phone', 16), t('wr.phoneStill')),
+      h('p', { class: 'wr-note', 'data-k': 'wr-phone' }, icon('phone', 16), t(W.hasPhone(a) ? 'wr.phoneStill' : 'wr.phoneMaybe')),
       h('div', { class: 'wr-more' },
         R.others.length ? h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'wr-all-here', onclick: () => W.ringDismiss(true) }, t('wr.dismissAllHere', { n: 1 + R.others.length })) : null,
         h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'wr-snooze-all', disabled: serverLeft <= 0, onclick: () => W.ringAllDevices('snooze') }, t('wr.snoozeAll', { min: a.snoozeMin })),
         h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'wr-dismiss-all', onclick: () => W.ringAllDevices('dismiss') }, t('wr.dismissAll'))),
-      h('p', { class: 'muted small' }, (st.online ? t('wr.allNote') : t('wr.allOffline')) + ' ' + t('wr.autoStop')));
+      h('p', { class: 'muted small' }, (st.online ? t('wr.allNote') : t('wr.allOffline')) + ' ' + t('wr.autoStopIn', { n: remainMin })));
     return dlg;
   };
 
@@ -178,8 +243,8 @@
     if (ui.webSnoozed) {
       const sz = ui.webSnoozed, a = LA.alarm(sz.alarmId);
       if (a) out.push(h('div', { class: 'note glass wband', role: 'status', 'data-k': 'wband-snooze' }, icon('snooze', 20),
-        h('div', { class: 'grow' }, h('b', null, t('wr.snzBandB', { name: M.alarmName(a), time: fmt.msTime(sz.until) })), t(sz.by === 'phone' ? 'wr.snzByPhone' : sz.by === 'all' ? 'wr.snzByAll' : 'wr.snzByHere')),
-        h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'wband-snooze-end', onclick: () => { ui.webSnoozed = null; save(); rerender(); toast(t('wr.dismissedHere')); } }, t('wr.endSnooze'))));
+        h('div', { class: 'grow' }, h('b', null, t('wr.snzBandB', { name: M.alarmName(a), time: fmt.msTime(sz.until) })), t(sz.by === 'phone' ? 'wr.snzByPhone' : sz.by === 'group' ? 'wr.snzByGroup' : sz.by === 'all' ? 'wr.snzByAll' : 'wr.snzByHere')),
+        h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'wband-snooze-end', onclick: () => W.endSnooze() }, t('wr.endSnooze'))));
     }
     (ui.webMissed || []).forEach((m, i) => {
       const a = LA.alarm(m.alarmId);

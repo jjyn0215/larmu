@@ -48,7 +48,7 @@
     ['', '앱 · 설정'], ['settings', '계정·설정'], ['readiness', '준비 상태'], ['devices', '기기 · 적용 상태'], ['device-limit', '기기 5대 초과'], ['data', '내 데이터'], ['delete', '계정 삭제'],
     ['', '웹 관리'], ['web', '일정 · 표'], ['web-cal', '일정 · 캘린더'], ['web-peek', '사이드 피크'], ['web-groups', '그룹 현황'], ['web-members', '멤버와 권한'], ['web-devices', '기기'],
     ['', '웹 보조 울림'], ['web-ring-setup', '켜기 ①~③ 온보딩'], ['web-ring-denied', '알림 권한 거부'], ['web-ring', '웹 울림'], ['web-ring-late', '지연 울림'], ['web-ring-multi', '동시 울림'],
-    ['web-ring-snoozed', '스누즈 카운트다운'], ['web-ring-stopped', '휴대폰에서 멈춤'], ['web-sound-locked', '소리 잠김'], ['web-missed', '놓친 알람'], ['web-mobile', '모바일 브라우저(숨김)']
+    ['web-ring-snoozed', '스누즈 카운트다운'], ['web-ring-again', '스누즈 뒤 다시 울림'], ['web-ring-takeover', '리더 탭 교대 · 이어 울림'], ['web-ring-stopped', '휴대폰에서 멈춤'], ['web-ring-group', '그룹 명령으로 멈춤(스누즈)'], ['web-sound-locked', '소리 잠김'], ['web-missed', '놓친 알람'], ['web-mobile', '모바일 브라우저(숨김)']
   ];
   const NOTES = {
     welcome: { p: ['TIDE 홈의 하늘 + 큰 인사말', 'Bevel 24시간 링'], r: ['무연령 ‘바로 알람 만들기’ 우선', '계정·그룹은 16+ 자기 확인 → Google', '로고는 심볼, 앱 이름은 사전 appName 한 곳'], a: ['edge-to-edge: 상태 막대·내비게이션 바 밑까지 하늘', '시스템 뒤로 = 앱 닫기(홈으로 줄어드는 예측형 애니메이션)'] },
@@ -232,6 +232,9 @@
     if (k === 'web-ring-multi') W.startRing('a-work', { others: ['a-fam'] });
     if (k === 'web-ring-snoozed') W.ringSnooze();
     if (k === 'web-ring-stopped') W.remoteStop('phone');
+    if (k === 'web-ring-group') { W.startRing('a-fam'); W.remoteStop('group', 'snooze'); }
+    if (k === 'web-ring-takeover') W.demoTakeover('a-fam', 3);
+    if (k === 'web-ring-again') { W.startRing('a-fam'); W.ringSnooze(); W.demoSnoozeDue('a-fam'); }
     if (k === 'web-missed') W.wakeUp('a-work', 35);
     app.render();
   }
@@ -275,9 +278,9 @@
     document.title = t('appName') + ' — 최종 시안';
     const r = ui.route.name, sh = ui.sheet && ui.sheet.name;
     const RW = ui.webRinging;
-    const cur = ui.view === 'web' ? (RW ? (RW.late ? 'web-ring-late' : RW.others.length ? 'web-ring-multi' : LA.web.ringState().sound !== 'ok' ? 'web-sound-locked' : 'web-ring')
+    const cur = ui.view === 'web' ? (RW ? (RW.late ? 'web-ring-late' : RW.resumed ? 'web-ring-takeover' : RW.cycle > 0 ? 'web-ring-again' : RW.others.length ? 'web-ring-multi' : LA.web.ringState().sound !== 'ok' ? 'web-sound-locked' : 'web-ring')
       : ui.webDialog && ui.webDialog.kind === 'ringSetup' ? (ui.webDialog.step === 'denied' ? 'web-ring-denied' : 'web-ring-setup')
-      : ui.webMobile ? 'web-mobile' : ui.webMissed && ui.webMissed.length ? 'web-missed' : ui.webSnoozed ? 'web-ring-snoozed' : ui.webPeek ? 'web-peek' : ui.webPage === 'groups' ? (ui.webTab === 'members' ? 'web-members' : 'web-groups') : ui.webPage === 'devices' ? 'web-devices' : ui.webView === 'calendar' ? 'web-cal' : 'web')
+      : ui.webMobile ? 'web-mobile' : ui.webMissed && ui.webMissed.length ? 'web-missed' : ui.webSnoozed ? (ui.webSnoozed.by === 'group' ? 'web-ring-group' : 'web-ring-snoozed') : ui.webPeek ? 'web-peek' : ui.webPage === 'groups' ? (ui.webTab === 'members' ? 'web-members' : 'web-groups') : ui.webPage === 'devices' ? 'web-devices' : ui.webView === 'calendar' ? 'web-cal' : 'web')
       : sh === 'readiness' ? 'readiness' : (sh === 'age' || sh === 'google') ? 'age' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || (sh === 'transfer' && ui.sheet.args && ui.sheet.args.purpose === 'leave')) ? 'leave-owner'
         : r === 'group' && (LA.group(ui.route.id) || {}).ownerNotice ? 'owner-new'
         : r === 'edit' ? (ui.draft && ui.draft._isNew ? (ui.timeInput === 'keyboard' ? 'edit-kb' : 'edit-new') : 'edit') : r === 'ring' && ui.ring && ui.ring.others.length ? 'ring-multi' : r;
@@ -475,7 +478,8 @@
     MO.diff(win, snap, null);
     const peekKey = ui.webPeek ? (ui.webPeek.id || 'new') : null;
     if (peekKey && peekKey !== lastPeek && !MO.reduced()) { const p = win.querySelector('.peek'); if (p) MO.anim(p, [{ opacity: 0, transform: 'translateX(32px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' }); }
-    if (ui.webRinging) { const f = (focusKey && win.querySelector('.wring [data-k="' + focusKey + '"]')) || win.querySelector('.wring [data-k="wr-dismiss"]'); if (f) f.focus({ preventScroll: true }); }
+    // 웹 울림: 첫 포커스는 제목(실수 Enter로 해제되지 않게). 다시 그릴 때는 대화상자 안에서 누르던 버튼으로 되돌린다
+    if (ui.webRinging) { const f = (focusKey && win.querySelector('.wring [data-k="' + focusKey + '"]')) || win.querySelector('.wring #wr-t'); if (f) f.focus({ preventScroll: true }); }
     else if (ui.webDialog) { const f = (focusKey && win.querySelector('.wdialog [data-k="' + focusKey + '"]')) || win.querySelector('.wdialog button'); if (f) f.focus({ preventScroll: true }); }
     else if (peekKey && peekKey !== lastPeek) { const f = win.querySelector('.peek-title'); if (f) f.focus({ preventScroll: true }); }
     else if (focusKey) { const el = win.querySelector('[data-k="' + focusKey + '"]'); if (el) el.focus({ preventScroll: true }); }
