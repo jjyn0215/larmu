@@ -1,6 +1,8 @@
-# Let's alarm — PRD + SRS
+# Larmu — PRD + SRS
 
-작성일: 2026-10-07 · 개정일: 2026-10-12 · 버전: 5.0 · 상태: 글로벌 출시·연령·전파 정책·1인 개발 계획 확정 / 구현·출시 검증 대기
+작성일: 2026-10-07 · 개정일: 2026-10-22 · 버전: 6.0 · 상태: 글로벌 출시·연령·전파 정책·1인 개발 계획 확정 / 구현·출시 검증 대기
+
+변경 이력 — **개정 6, 2026-10-22: 사용자 결정(M4 API 공백 D1~D9·로드맵).** 앱 이름 Larmu(영문 표기만, 작업명 Let's alarm)·패키지 `app.larmu`·도메인 `larmu.app`, 초대 링크 `https://larmu.app/invite#<token>`(토큰은 fragment). 그룹 소유권은 **자동 승계**(D1, FR-006의 ‘동의받은 이전’을 대체: 거절 대신 받은 사람의 즉시 다시 넘기기 권리), 그룹 색 서버 저장(D2), 그룹별 표시 이름 없음(D3), 비공개 참여자 행 미전송(D4), 409 비교의 수정자 표시(D5), participation CAS 보수 유지(D6), 초대 수락 재인증 없음(D7), 내보내기 10~15분 다시 받기는 재인증(D8), 웹은 범위·수신 동의 읽기 전용·철회만(D9). 로드맵은 MVP 뒤 Desktop(M10, Windows·Linux 먼저)을 iOS(M9)보다 먼저, iOS 화면은 SwiftUI. 1·3.1·3.2(FR-006)·4·5.3·6.5·7.1·7.2·8·10·11·12절을 갱신. 근거: [m4-api-gap 2.2](m4-api-gap.md), [m4-m5-plan 5.2](m4-m5-plan.md).
 
 변경 이력 — **개정 5 보완, 2026-10-15: 사용자 결정(구현 중).** M0를 redroid 스파이크·로컬/배포 검증으로 완료 처리하고, Direct Boot/잠금·API29~35 에뮬레이터·실제 소리/진동·OEM 실기기 증거는 M0 완료 조건에서 M2 완료 조건으로 옮겼다(5.2의 "M0 실기기 spike" 항목 포함). 10절 M0/M2 행을 갱신.
 
@@ -21,7 +23,7 @@
 | 문제 | 공유 시간표를 매번 따로 설정하고, 여러 기기에서 중복 울림을 수동으로 끄며, 상대방의 알람 해제를 실제 기상으로 오인한다. 푸시·서버에 의존하면 인터넷 단절 때 기본 알람도 실패한다. |
 | 비전 | “함께 시간을 맞추되, 깨는 방식은 각자가 정한다.” 신뢰할 수 있는 개인 알람 위에 참여 동의 기반의 그룹 경험을 얹는다. |
 | 주요 목표 | 정확한 로컬 울림, 동일 계정 기기 간 해제·스누즈 동기화, 그룹 일정 공유, 동의한 멤버의 응답 현황, 사용자 스스로 해결할 수 있는 권한 진단, 지속 운영 가능한 출시 |
-| 플랫폼 | MVP: Android 10/API 29 이상 + React 관리 웹/PWA(PC 브라우저 포함, 울림 없음). 출시 후 P1: iOS 26+ AlarmKit, P2: Compose Desktop(Windows/Linux/macOS, 최선 노력 울림). Android/iOS/Desktop 앱은 KMP·Compose Multiplatform, targetSdk는 Play 제출 시 확정. |
+| 플랫폼 | MVP: Android 10/API 29 이상 + React 관리 웹/PWA(PC 브라우저 포함, 울림 없음). 출시 후 P1: iOS 26+ AlarmKit, P2: Compose Desktop(Windows/Linux/macOS, 최선 노력 울림). 착수 순서는 Desktop(M10, Windows·Linux 먼저) → iOS(M9)(개정 6). 앱 로직은 KMP 공통, 화면은 Android·Desktop이 Compose Multiplatform 공유 UI·iOS는 SwiftUI, macOS 화면 방식은 M10 착수 시 결정. targetSdk는 Play 제출 시 확정. |
 | 출시 국가·언어 | Google Play가 제공되는 가능한 모든 국가. Play/FCM 미제공 지역은 배포/공유 지원에서 자연 제외, 현지 우회 경로 없음. ko/en 시작, 추가 언어는 출시 후. 계정 없는 로컬 사용은 서버 지역 가용성과 무관. |
 | 연령·운영 | 로컬 알람은 연령 제한 없음. 계정/그룹은 전 세계 공통 만 16세 이상 자기 확인. Play 대상 13+·아동 대상 아님/Families 비적용으로 신고. 운영자는 사용자 본인(개인 개발자), 1인 개발/운영. |
 | 비목표 | 실제 기상 판정·의료/재난/업무 안전 경보·사전 동의 없는 타인의 원격 강제 기상/강제 해제·iOS26 미만 정확 알람 대체·웹 울림·PC 정시 보장·수면 분석·채팅/광고 |
@@ -57,6 +59,7 @@
 |---|---|
 | 개인 알람 | 비로그인에서는 설치 단위 로컬 소유. 로그인 후 사용자 소유로 이전하면 본인의 선택된 알람 지원 기기에 동기화(MVP Android, 이후 iOS/Desktop). 그룹에 노출하지 않는다. |
 | 그룹 알람 | 그룹 소유·Owner/Admin 정의 관리. Member도 자기 행동과 동의 기반 그룹 전파 가능, 관리자 지위가 타인 제어 동의를 대신하지 않음. 작성자 탈퇴로 일정 자동 소실 없음. |
+| 그룹 소유권(개정 6) | active Owner는 항상 1명. **자동 승계:** Owner가 그룹을 나가거나 계정을 삭제하면 Admin 중 가입 순 → 없으면 Member 중 가입 순으로 즉시 이전. 계정 삭제 진행 중이거나 **장기 미접속(모든 기기·웹 세션의 최근 접속이 30일 이상, 서버 설정값)**인 멤버는 자동 대상에서 제외하고, 대상이 없으면 그룹을 보관(미래 회차 취소). 새 Owner에게 알리고 새 Owner도 바로 다른 멤버에게 넘길 수 있다. **직접 넘기기:** Owner가 고른 현재 멤버에게 즉시 이전하고 이전 Owner는 Admin이 된다. 받은 사람의 수락·거절·대기 상태와 사전 동의 스위치는 두지 않으며, 원치 않는 사람은 즉시 다시 넘겨 보호한다. 계정 삭제 흐름에서 그룹마다 승계자를 고를 수 있고 고르지 않으면 자동 규칙을 쓴다. Owner는 승계 대신 그룹 보관 후 나가기를 고를 수 있다. 30일 기준은 제안값이며 베타(M7) 데이터로 재검토한다. |
 | 참여 | 그룹 가입만으로 알람을 활성화하지 않는다. 알람별 opt-in 기본 OFF. 참여 시 “앞으로 생성되는 알람 자동 참여” 옵션은 제공하지 않는다. 시간 변경에도 참여는 유지하되 변경 알림·기기 적용 상태를 표시한다. |
 | 개인별 설정 | 기기별 소리/진동/음량·수신자별 스누즈5/10/15분(기본5), 회차 총3회. 다른 멤버의 원격은 현재 RINGING만·최대2회(한도-1), 본인 직접1회 보호·SNOOZED 연쇄 금지·동일 발신자/대상/회차60초 cooldown. 카운트 접수 소비·미적용 환급 없음(7.1), 타인 정의 변경 없음 |
 | 행동별 전파 범위 | 알람별 본인 설정을 **dismissScope / snoozeScope로 분리**, 각각 SELF_DEVICES(내 기기만, 기본) 또는 CONSENTED_GROUP(그룹 전체). 개인 알람은 SELF만. 그룹 전체라는 UI 명칭에도 ‘동의한 참여 멤버만’ 설명을 고정. 해제 동의가 스누즈 동의를 포함하지 않도록 분리한다. |
@@ -64,8 +67,8 @@
 | 철회 | 본인만 동의 수정. 철회는 해당 기기 로컬 즉시 차단·서버 수락 즉시 후속 fan-out/미적용 effect 차단. 오프라인 다른 기기에 철회가 도달하기 전 기존 명령 적용은 막을 수 없음을 표시. 재동의는 새 consentEpoch, 과거 명령 되살림 없음. 이미 적용된 해제를 자동 재울림으로 되돌리지 않음. |
 | 일정과 현재 울림 | 정의 수정/비활성화/삭제는 앞으로의 회차에 적용한다. 이미 시작된 울림·스누즈 회차는 본인의 행동으로 종료한다. 본인이 실행한 탈퇴/로그아웃은 로컬 즉시 취소한다. 원격 세션 만료/탈퇴는 DE 잠금·offline 중 추정하지 않고 USER_UNLOCKED/재연결 뒤 검증한다. |
 | 기기 참여 | 새 알람 지원 기기는 ‘알람 받을 기기’ 확인 후 활성화. Web은 항상 조회·관리 전용. iOS/Desktop도 출시 후 같은 opt-in·epoch 적용. 동시 울림은 명시적 선택; 대표 기기 자동 선출은 MVP 제외. |
-| 응답 공유 | 멤버별 그룹 설정 ‘내 해제·스누즈를 그룹에 공개’ 토글 shareResponse, 기본 OFF. 행동 전파/수신 동의와 독립. 철회 뒤 과거 기록도 그룹 조회/스트림에서 숨긴다. 본인 이력·기기 동기화는 유지, 참여/표시 이름은 가입 전에 공개 범위를 설명. |
-| 기록 표현 | 본인 해제/스누즈와 ‘그룹 명령 적용’을 구분. 타인 명령 수신을 본인의 기상 응답으로 추론하지 않음. 비공개 멤버는 ‘현황 비공개’, 기기 울림은 최근 실행 보고가 있을 때만 표시. |
+| 응답 공유 | 멤버별 그룹 설정 ‘내 해제·스누즈를 그룹에 공개’ 토글 shareResponse, 기본 OFF. 행동 전파/수신 동의와 독립. 철회 뒤 과거 기록도 그룹 조회/스트림에서 숨긴다. 본인 이력·기기 동기화는 유지, 참여/표시 이름은 가입 전에 공개 범위를 설명. 표시 이름은 계정 단위 하나이며 그룹별 이름은 두지 않는다(개정 6). |
+| 기록 표현 | 본인 해제/스누즈와 ‘그룹 명령 적용’을 구분. 타인 명령 수신을 본인의 기상 응답으로 추론하지 않음. 비공개 멤버는 ‘현황 비공개’, 기기 울림은 최근 실행 보고가 있을 때만 표시. 서버는 비공개 멤버의 현황 행 자체를 내려주지 않고 인원 수만 준다(개정 6). |
 | 종료 기준 | Android/Desktop 한 번의 울림은 최대 10분 후 자동 종료(미응답), 최초 시각+60분 뒤 도메인 회차 종료. iOS 시스템 울림 지속/자동 종료 제어는 P1 PoC 게이트이며 이 규칙과 동등하다고 가정하지 않는다. 종료된 회차를 재접속으로 새로 울리지 않는다. |
 
 ### 3.2 기능 명세
@@ -79,8 +82,8 @@ P0: Android+Web MVP부터 필수, 출시 차단 조건. P1: 개선·출시 후 i
 | FR-003 P0 | MVP Google 단독 로그인·16+ 확인·안전 이전 | G 로컬 N개 / W 16+ 자기 확인 후 Google 로그인·이전 동의 / T 멱등 이전·ACK 후 소유 전환. 미확인/16 미만은 계정·그룹 진입/생성 거부하고 로컬 N개 유지 |
 | FR-004 P0 | 기기 등록·활성화·철회·5대 제한 | G 본인 활성 알람 기기 5대 / W 추가 수신 기기 POST / T 422 DEVICE_LIMIT_EXCEEDED·기기 관리 화면 유도, 자동 축출 없음. 같은 설치 재시도는 멱등, 명시 철회 후 새 기기 활성화 |
 | FR-005 P0 | 그룹 생성·초대·가입·탈퇴 | G 유효 초대 / W 로그인·그룹 미리보기 후 수락 / T 서버만 멤버십 생성, 알람 참여 OFF; 만료·회수·중복 초대 안전 처리 |
-| FR-006 P0 | Owner/Admin/Member 권한 | G Member / W 남의 일정 수정·토큰 수정 요청 / T 403, 데이터·예약 불변; Owner는 Admin 임명/해제 및 동의받은 소유권 이전 가능 |
-| FR-007 P0 | 그룹 알람 작성·반복·수정·삭제 | G Admin·최신 revision / W 서버에 저장 / T 정의·revision·effectiveAt 확정, 참여 기기에 배포; 오래된 revision 수정은 409와 비교 화면 |
+| FR-006 P0 | Owner/Admin/Member 권한·소유권 승계 | G Member / W 남의 일정 수정·토큰 수정 요청 / T 403, 데이터·예약 불변; Owner는 Admin 임명/해제와 고른 멤버에게 소유권 즉시 이전 가능(받은 사람은 거절 대신 즉시 다시 넘길 수 있음). G Owner·Admin/Member 있음 / W Owner가 나가거나 계정 삭제 / T 3.1 자동 승계(삭제 시 고른 승계자 우선)·새 Owner 알림, 후보 없으면 보관·삭제를 막지 않음(개정 6, 이전 ‘동의받은 이전’ 대체) |
+| FR-007 P0 | 그룹 알람 작성·반복·수정·삭제 | G Admin·최신 revision / W 서버에 저장 / T 정의·revision·effectiveAt 확정, 참여 기기에 배포; 오래된 revision 수정은 409와 비교 화면(최신 변경의 수정자·시각 표시) |
 | FR-008 P0 | 멤버별 참여/탈퇴 및 기기별 수신 | G 그룹 알람 참여 OFF / W opt-in, 이후 opt-out / T 본인 예약만 생성/취소; 오프라인 opt-out도 해당 기기에서 즉시 반영 |
 | FR-009 P0 | 오프라인/Direct Boot·소리/진동 정확 울림 | G DE 예약·권한 정상, CE 잠금/네트워크 없음 / W 시각 도달 / T 세션 만료/탈퇴 미확인을 이유로 취소하지 않고 같은 울림 FGS·반복 진동/소리·허용 FSI·10분 timeout. 재연결/USER_UNLOCKED 검증 후 제거/대사 |
 | FR-010 P0 | 해제 범위 선택·동의 기반 전파 | G A/B는 해제 수신 허용, C는 불허 / W A가 GROUP 범위로 현재 회차 해제 / T A 즉시 정지·B만 원격 대상·C/다음 회차 불변. SELF면 A의 기기만, A 동의 OFF면 GROUP 거부 |
@@ -110,20 +113,21 @@ P0: Android+Web MVP부터 필수, 출시 차단 조건. P1: 개선·출시 후 i
 
 탭은 **오늘 / 함께 / 기록**, 설정은 상단 프로필·기기 진단 진입점으로 배치한다. 기존 화면 구조는 계승하지 않는다.
 
-Android와 향후 iOS/Desktop의 앱 UI는 Compose Multiplatform으로 공유하되 권한 안내·울림·OS 설정 이동은 플랫폼 어댑터를 사용한다. shared 모듈은 UI를 참조하지 않아 iOS UI가 접근성/성능 기준에 미달하면 SwiftUI로 교체할 수 있다. 웹은 별도 React UI이며 서버가 계산한 다음 회차·현지 표시값을 보여줄 뿐 알람 계획/회차 ID를 계산하지 않는다.
+Android와 향후 Desktop의 앱 UI는 Compose Multiplatform 공유 UI 모듈로 공유하되 권한 안내·울림·OS 설정 이동은 플랫폼 어댑터를 사용한다. iOS 화면은 SwiftUI로 만들고 로직은 KMP shared를 그대로 쓴다(개정 6). macOS 화면 방식(SwiftUI 또는 Compose Desktop)은 M10 착수 시 정한다. shared 모듈은 UI를 참조하지 않는다. 웹은 별도 React UI이며 서버가 계산한 다음 회차·현지 표시값을 보여줄 뿐 알람 계획/회차 ID를 계산하지 않는다.
 
 | 화면 | 내용 / 행동 |
 |---|---|
 | 첫 시작 | 무연령 ‘바로 알람 만들기’ 우선. 계정/그룹 진입 때만 ‘만 16세 이상’ 자기 확인→Google 로그인, 생년월일·신분증·Google 연령 추정 없음. 미확인이면 로컬로 돌아감. |
 | 오늘 | 다음 울림 시각·남은 시간·개인/그룹 구분·참여 기기·준비 상태. ‘추가’ 버튼과 OFF/동기화 대기/원격 미확인 배지. |
 | 알람 편집 | 시간·요일·이름·시간대 → 개인/그룹 선택 → 개인 소리·스누즈 미리보기. 그룹 선택 시 권한 확인·참여자별 설정이 분리됨을 설명. 저장 후 ‘다음 울림’과 적용 기기 표시. |
-| 함께 | 그룹 목록, 그룹별 다음 알람·참여 상태. 상세에는 일정과 현재 회차 응답·업데이트 시각. 정확한 수면 상태·랭킹·미응답 비난 문구 없음. |
-| 초대 미리보기 | 그룹 이름·초대자·멤버 수·공유 정보 설명 → 가입 확인 → 원하는 알람만 참여. 초대 링크 클릭만으로 가입/울림 활성화 금지. |
+| 함께 | 그룹 목록, 그룹별 다음 알람·참여 상태. 상세에는 일정과 현재 회차 응답·업데이트 시각. 정확한 수면 상태·랭킹·미응답 비난 문구 없음. 그룹 색(6색 중 하나)은 만들 때 고르고 서버에 저장해 모든 기기·웹에서 같게 보인다. |
+| 초대 미리보기 | 그룹 이름·초대자·멤버 수·공유 정보 설명 → 가입 확인 → 원하는 알람만 참여. 초대 링크 클릭만으로 가입/울림 활성화 금지. 그룹 만들기·초대 수락의 이름 칸은 계정 표시 이름을 고치며 “모든 그룹에 같은 이름”을 안내한다. |
+| 그룹 소유권 | 소유자 나가기: 자동 승계 대상(“나가면 ○○님이 소유자가 돼요”)·다른 멤버에게 넘기고 나가기·보관하고 나가기. 직접 넘기기는 확인 후 즉시. 넘겨받은 사람에게 “이 그룹의 소유자가 되었어요” 알림·배너와 “다른 멤버에게 넘기기”. 요청·수락 대기 화면 없음(3.1). |
 | 기기 / 준비 상태 | 기기별 수신 ON/OFF, 마지막 적용 revision·접속, 정확 알람/알림/전체 화면/음량/배터리 상태. 문제별 해결 버튼과 시험 울림. |
 | 기록 | 오늘/이전 날짜별 본인 응답·스누즈·자동 종료·미확인. 그룹 상세에서는 허용된 멤버 응답만. |
-| 계정·설정 | ko/en·지역 형식/시간대, 운영자·문의 이메일·정보 열람/JSON 이전·삭제. 그룹별 응답 공개 기본 OFF, 알람별 해제/스누즈 범위·수신 허용 각각 OFF/SELF 기본. 철회·원격 미확인 설명. |
-| Web / PC 브라우저 | 일정·참여·그룹·계정/데이터 관리와 허용된 현황 조회만. 실시간 해제/스누즈 버튼 없음·알람 action API 불가, 서버 저장/Android 적용 상태 표시 |
-| iOS 앱(P1) | 평상시 Compose UI, 울림은 AlarmKit 시스템 UI의 제한된 제목/버튼 구성. 사용자 정의 전체 울림 화면을 대체 UI로 강제하지 않고 ‘원격 정지 미확인’ 상태 제공. |
+| 계정·설정 | ko/en·지역 형식/시간대, 운영자·문의 이메일·정보 열람/JSON 이전·삭제. 그룹별 응답 공개 기본 OFF, 알람별 해제/스누즈 범위·수신 허용 각각 OFF/SELF 기본. 철회·원격 미확인 설명. 계정 삭제는 소유 그룹마다 “소유권이 △△님에게 넘어가요. 다른 사람을 고를까요?” 단계(고르지 않으면 자동 승계, 대상 없으면 보관). |
+| Web / PC 브라우저 | 일정·참여·그룹·계정/데이터 관리와 허용된 현황 조회만. 실시간 해제/스누즈 버튼 없음·알람 action API 불가, 서버 저장/Android 적용 상태 표시. 해제/스누즈 범위·원격 수신 동의는 읽기 전용이고 철회(끄기)만 허용, 켜기는 Android 앱의 위험 설명을 거친다(개정 6). |
+| iOS 앱(P1) | 평상시 SwiftUI 화면(로직은 shared), 울림은 AlarmKit 시스템 UI의 제한된 제목/버튼 구성. 사용자 정의 전체 울림 화면을 대체 UI로 강제하지 않고 ‘원격 정지 미확인’ 상태 제공. |
 | Desktop 앱(P2) | Compose Desktop의 넓은 관리 화면·최선 노력 울림. ‘PC 절전/종료 시 울리지 않음’과 휴대폰 병행 안내. |
 
 **울림 화면 원칙:** 해제/스누즈별 현재 범위 ‘내 기기만’ 또는 ‘그룹 전체(동의한 멤버)’를 표시, 큰 해제와 스누즈 버튼 분리. 로컬 행동은 네트워크를 기다리지 않고 그룹 범위는 동의 위험을 설정 단계에서 설명하며 울림 화면에서 기본값을 몰래 바꾸지 않는다. 항상 ‘이 기기만 해제’ 탈출 동작을 제공하고 그룹 대상 pending/미확인·오프라인 한계를 표시한다. 공개 OFF 수신자의 개별 행동/적용 결과는 그룹 화면에 노출하지 않는다. 잠금화면은 일반 이름만, 세부 정보는 잠금 해제 후. 여러 알람 ‘내 현재 알람 모두 해제’는 자기 기기에만 적용하고 그룹 fan-out을 만들지 않는다.
@@ -173,7 +177,7 @@ FGS 확인 결과: [현재 foreground service types](https://developer.android.c
 
 | 데이터 | 목적 / 접근 / 보유 설계 |
 |---|---|
-| 인증 UID·이메일·표시 이름 | 인증·지원; 그룹에는 선택한 표시 이름만. 탈퇴 시 인증 제공자와 서비스 모두 삭제. Google 프로필 사진은 수집하지 않음 |
+| 인증 UID·이메일·표시 이름 | 인증·지원; 그룹에는 계정 표시 이름만(그룹별 이름 없음). 탈퇴 시 인증 제공자와 서비스 모두 삭제. Google 프로필 사진은 수집하지 않음 |
 | 연령 자기 확인·동의 | age16ConfirmedAt·policyVersion만, 실제 생년월일/연령/신분증 미수집. 그룹 공유/행동별 허용·철회 epoch는 현재 설정+최소 감사만 보존. 미확인 로컬 사용자는 서버 프로필 없음 |
 | 기기 설치 ID·FCM 토큰·OS/앱 버전·준비 상태 | 배송·진단; 본인과 최소 권한 서버만. 토큰은 암호화·로그 마스킹. 철회 즉시 라우팅 제외, 90일 미접속 기기는 비활성화 |
 | 알람 정의·그룹 멤버십 | 일정·접근 제어; 개인은 본인, 그룹은 현재 멤버만. 이름에 민감 내용을 넣지 않도록 안내. 위치·주소·연락처 수집 없음 |
@@ -185,7 +189,7 @@ FGS 확인 결과: [현재 foreground service types](https://developer.android.c
 
 비로그인 데이터는 서버에 보내지 않는다. 로그인 이전 업로드는 동의받은 알람만 처리한다. 로컬 기록과 서버 기록의 범위를 화면에 구분한다. 앱 내부 계정 삭제와 로그인 가능한 웹 삭제 경로를 모두 제공하고, 앱이 없어도 신청 가능하도록 재인증·계정 복구/지원 경로를 둔다. 이는 [Play 계정 삭제 요구](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en)에 따른다.
 
-탈퇴 수락 즉시 세션·기기·멤버십 접근 철회, 온라인 로컬 예약 정리, 주 저장소·인증 계정은 7일 이내 삭제 목표. 법정 보관이 필요한 항목만 근거·기간을 따로 고지한다. 그룹 소유 알람의 공동 데이터는 유지하되 삭제 사용자의 작성자/응답/별칭은 제거한다. Owner는 사전 동의한 승계자가 있으면 이전, 없으면 그룹 아카이브·미래 알람 취소; 계정 삭제를 승계자 부재 때문에 막지 않는다. 오프라인 단말의 기존 예약을 즉시 원격 제거할 수는 없으며 삭제 완료 화면에 서버 삭제와 단말 정리를 분리한다.
+탈퇴 수락 즉시 세션·기기·멤버십 접근 철회, 온라인 로컬 예약 정리, 주 저장소·인증 계정은 7일 이내 삭제 목표. 법정 보관이 필요한 항목만 근거·기간을 따로 고지한다. 그룹 소유 알람의 공동 데이터는 유지하되 삭제 사용자의 작성자/응답/별칭은 제거한다. Owner의 소유 그룹은 삭제 요청에서 고른 승계자, 고르지 않았거나 그 사람이 더는 대상이 아니면 3.1 자동 승계 규칙으로 이전하고, 대상이 없으면 그룹 보관·미래 알람 취소; 계정 삭제를 승계자 부재 때문에 막지 않는다(개정 6). 오프라인 단말의 기존 예약을 즉시 원격 제거할 수는 없으며 삭제 완료 화면에 서버 삭제와 단말 정리를 분리한다.
 
 운영 주체는 **사용자 본인·개인 개발자**다. 처리방침에 운영자 실명/표시 주체와 문의 이메일을 기재하고 앱/웹/스토어에서 연결한다. 구체 이름·이메일은 발행 전 입력 작업이며 이 문서에 임의로 만들지 않는다. 국가는 Play/FCM 제공 지역 전체, 계정/그룹 연령은 공통 16+ 자기 확인; 로컬 사용은 제한 없음. 13~15세는 로컬만, 16~17세도 부모/가족 관리 계정 없이 공통 계정 계약 적용. 미성년 가족 계정/보호자 승인 흐름은 향후 범위. 생년월일 수집이나 Google 프로필로 연령 추론하지 않는다.
 
@@ -301,8 +305,8 @@ FCM 자립형 본문은 **수신자 본인**의 정의·참여/기기 binding·o
 | 플랫폼 | 엔진 / 계약 / 한계 |
 |---|---|
 | Web(MVP) | React 일정/참여/그룹/계정·데이터 관리+현황 조회 전용. 서버 계획 projection 표시·울림/실시간 해제/스누즈 요청 없음. 향후 웹 제어는 별도 제품/보안 gate(P2) |
-| iOS(P1, 26+) | Swift AlarmKit 래퍼가 shared 계획·회차 ID를 예약하고 시스템 action/AppIntent를 shared reducer·SQLDelight outbox로 전달. AlarmKit 권한/NSAlarmKitUsageDescription 필수, 시스템 울림 UI는 정해진 틀의 제목/버튼만 구성. UI는 Compose 기본, 부적합 시 SwiftUI 교체. iOS 26 미만의 일반 알림을 정확 알람으로 제공하지 않음. |
-| Desktop(P2) | Windows/Linux/macOS 확정. Compose Desktop+shared·OS별 재생/스케줄 어댑터, 실행·깨어 있음 기준 최선 노력. 종료/절전 시 미울림, 복귀 지연 규칙·정시 SLI 제외. 최소 OS/CPU·자동 실행 범위만 후속 결정. |
+| iOS(P1, 26+) | Swift AlarmKit 래퍼가 shared 계획·회차 ID를 예약하고 시스템 action/AppIntent를 shared reducer·SQLDelight outbox로 전달. AlarmKit 권한/NSAlarmKitUsageDescription 필수, 시스템 울림 UI는 정해진 틀의 제목/버튼만 구성. 화면은 SwiftUI, 로직은 shared(개정 6). iOS 26 미만의 일반 알림을 정확 알람으로 제공하지 않음. |
+| Desktop(P2) | Windows/Linux/macOS 확정, Windows·Linux 먼저(M10, iOS M9보다 먼저 착수). Compose Desktop+shared 공유 UI·OS별 재생/스케줄 어댑터, macOS 화면 방식(SwiftUI 또는 Compose Desktop)은 M10 착수 시 결정, 실행·깨어 있음 기준 최선 노력. 종료/절전 시 미울림, 복귀 지연 규칙·정시 SLI 제외. 최소 OS/CPU·자동 실행 범위만 후속 결정. |
 
 iOS 전파는 서버 Firebase Admin Java SDK→FCM→APNs이며 APNs 인증키·bundle ID·환경을 분리한다. 백그라운드/silent push는 전달·실행 기회가 보장되지 않으므로 원격 해제 신뢰도가 낮다. 로컬 시스템 해제는 즉시 처리하되 서버 업로드·타 기기 전파는 지연될 수 있고 UI에 ACK 미확인을 표시한다. Android HIGH 우선순위 개념을 iOS에 그대로 적용하지 않는다. 시스템 action 뒤 shared 실행/원장 접근이 제한되면 최소 보호 journal 후 다음 허용 실행 때 대사한다. [AlarmKit 시스템 UI·권한](https://developer.apple.com/videos/play/wwdc2025/230/), [Apple 백그라운드 push](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)
 
@@ -368,12 +372,12 @@ Object Storage와 볼륨 백업은 VM과 장애 경계가 다르나 동일 리�
 
 | 엔티티 | 주요 필드 | 제약 |
 |---|---|---|
-| User | id, authSubject, displayName, uiLanguage, formatLocale, displayZoneId, age16ConfirmedAt, agePolicyVersion, termsVersion, privacyVersion, accountEpoch, deletionStatus, createdAt | 16+ 확인 없는 서비스 계정/그룹 사용 금지. DOB/실연령 미보관, 언어/형식/시간대 독립; local-only User 생성 없음 |
+| User | id, authSubject, displayName, uiLanguage, formatLocale, displayZoneId, age16ConfirmedAt, agePolicyVersion, termsVersion, privacyVersion, accountEpoch, deletionStatus, createdAt | 16+ 확인 없는 서비스 계정/그룹 사용 금지. DOB/실연령 미보관, 언어/형식/시간대 독립; local-only User 생성 없음. displayName은 모든 그룹 공통(그룹별 이름 없음) |
 | Device / DeviceSession | id, userId, installationId, platform, alarmEnabled, capabilities, engineVersion, planAlgorithmVersion, tzdbVersion, sessionEpoch, pushTokenCipher, pushEnvironment, lastSeenAt, revokedAt | userId 불변; 플랫폼 ANDROID/IOS/DESKTOP/WEB·Web alarmEnabled=false. 활성 알람 기기≤5(계정 잠금 직렬화), 설치 멱등·자동 축출 없음. 공개키 불필요; iOS26+/AlarmKit·Desktop bestEffort |
-| Group | id, name, ownerId, revision, archivedAt | 이름 1~60자, active Owner 정확히 1명; Owner 변경 원자적 |
-| Membership | groupId, userId, role, membershipEpoch, shareResponse=false, shareRevision, joinedAt, removedAt | UNIQUE; 응답 공개는 그룹별 멤버 본인만 수정, 재가입 false·새 epoch. 조회 시 현재 shareResponse 적용 |
+| Group | id, name, color, ownerId, revision, archivedAt | 이름 1~60자, color 0~5 정수(서버 저장, 모든 클라이언트 같은 색), active Owner 정확히 1명; Owner 변경(직접 넘기기·자동 승계·삭제 시 지정)은 원자적 |
+| Membership | groupId, userId, role, membershipEpoch, shareResponse=false, shareRevision, joinedAt, removedAt | UNIQUE; 응답 공개는 그룹별 멤버 본인만 수정, 재가입 false·새 epoch. 조회 시 현재 shareResponse 적용. 자동 승계 순서는 role(Admin→Member)·joinedAt, 제외 판정은 계정 삭제 진행·사용자 기기/세션 lastSeenAt 최댓값 30일(3.1). 그룹별 표시 이름 필드 없음 |
 | Invite | id, groupId, codeHmac, expiresAt, maxUses, usedCount, revokedAt, creatorId | 서버 생성·해시만 저장; 유효 기간 24시간 기본, 최대 7일; 사용 횟수 트랜잭션으로 제한 |
-| AlarmDefinition | id, scope, ownerUserId/groupId, title, enabled, localTime, weekdays, zoneId, startDate/endDate, revision, scheduleVersion, effectiveAt, deletedAt | scope에 맞는 소유 필드 정확히 하나; 제목 1~80자; 반복은 요일 비트셋 또는 일회성 날짜; null 의미 API 명시 |
+| AlarmDefinition | id, scope, ownerUserId/groupId, title, enabled, localTime, weekdays, zoneId, startDate/endDate, revision, scheduleVersion, effectiveAt, updatedAt, updatedBy, deletedAt | scope에 맞는 소유 필드 정확히 하나; 제목 1~80자; 반복은 요일 비트셋 또는 일회성 날짜; null 의미 API 명시. updatedBy는 409 비교 화면의 수정자 표시 이름으로만 내보냄(개정 6) |
 | Participation | alarmId, userId, optedIn, revision, membershipEpoch, snoozeMinutes, dismissScope=SELF_DEVICES, snoozeScope=SELF_DEVICES, allowRemoteDismiss=false, allowRemoteSnooze=false, dismissConsentEpoch, snoozeConsentEpoch, consentChangedAt | 본인만 수정, 행동별 동의/범위 분리. GROUP에는 발신자 해당 허용 ON 필요; OFF 시 scope SELF로 원자 축소, 재동의 새 epoch·개인 알람 SELF만 |
 | DeviceAlarmBinding | deviceId, alarmId, enabled, revision | 자기 기기만 수정, 해당 알람 접근권+사용자 참여 필요 |
 | Occurrence | id, alarmId, scheduleVersion, plannedAt, localDate, expiresAt, status | 결정적 ID·계획 불변, 서버 미생성이라도 검증된 정의에서 계산해 upsert; 취소된 회차 재생성 금지 |
@@ -400,24 +404,24 @@ effective 상태는 shared reducer가 ownState와 현 기기에 적법하게 적
 | POST /account/enroll; PATCH /account/preferences | Google ID token·age16Confirmed=true·정책 버전 → 서비스 User; false/미제공이면 403 AGE_REQUIRED. locale/displayZoneId 본인 수정. ID token만으로 enroll/그룹 권한 부여 금지 |
 | POST /devices; PATCH /devices/{id}; DELETE /devices/{id} | 본인 설치ID·플랫폼/capability·토큰·수신 선택 → server device/session. userId 불변·동일 설치 멱등, 계정별 직렬화로 활성 알람 기기 5대 초과 422 DEVICE_LIMIT_EXCEEDED. 자동 축출 없이 명시 철회 화면, Web alarmEnabled=false |
 | POST /imports | importId·localAlarmId·정의 → 서버 id/revision 매핑; (user,importId,localAlarmId) 멱등, 원본 로컬 예약 유지 |
-| POST /groups; PATCH /groups/{id} | 이름/baseRevision → group; Owner/Admin의 허용 필드만 |
-| POST /groups/{id}/invites; POST /invites/accept; DELETE /invites/{id} | 만료/상한 또는 초대코드 → 초대/멤버십; 생성·회수 Owner/Admin, 수락은 재인증·rate limit |
-| PATCH /groups/{id}/members/{uid}; DELETE /groups/{id}/members/me | role/승계 동의 또는 탈퇴 → 새 membershipEpoch; Admin은 Owner 변경 불가 |
+| POST /groups; PATCH /groups/{id} | 이름·color(0~5)/baseRevision → group; Owner/Admin의 허용 필드만 |
+| POST /groups/{id}/invites; POST /invites/accept; DELETE /invites/{id} | 만료/상한 또는 초대코드 → 초대/멤버십; 생성·회수 Owner/Admin, 수락은 로그인 세션+rate limit(재인증 없음, 개정 6). 링크는 `https://larmu.app/invite#<token>`이며 토큰은 fragment에만 두고 preview/accept 본문으로 보낸다 |
+| PATCH /groups/{id}/members/{uid}; DELETE /groups/{id}/members/me | role 또는 탈퇴 → 새 membershipEpoch. role=OWNER는 Owner만, 고른 현재 멤버에게 즉시 이전(이전 Owner는 Admin, 수락 단계 없음). Owner 탈퇴는 successorUserId(선택) 또는 3.1 자동 승계, archive=true면 보관 후 탈퇴. 새 Owner에게 알림 신호; Admin은 Owner 변경 불가 |
 | POST /alarms; PATCH /alarms/{id}; DELETE /alarms/{id} | 정의·baseRevision → revision/scheduleVersion/effectiveAt; 개인 본인, 그룹 Owner/Admin |
 | GET /alarms/{id}/plan; GET /today | displayZoneId/formatLocale/hourCycle·기간≤31일 → 동일 UTC/ID·각 로캘 표시 projection; Web 계산 금지 |
 | PUT /groups/{id}/members/me/sharing | shareResponse/baseShareRevision → 본인 공개 설정·revision, OFF 즉시 이후 조회/스트림 필터·다른 멤버 변경 금지 |
-| PUT /alarms/{id}/participation; PUT /devices/{id}/alarm-bindings/{alarmId} | 본인 opt-in/간격/행동별 scope·allow/baseRevision → epoch/설정, 신규 허용은 최신 CAS·명시 동의; 타인 지정 금지 |
-| POST /alarms/{id}/consents/revoke | 본인 type=DISMISS/SNOOZE/BOTH·멱등 키 → 현재 허용 false/epoch 증가·scope SELF·대기 effect 취소. stale baseRevision로 철회 거절 금지 |
+| PUT /alarms/{id}/participation; PUT /devices/{id}/alarm-bindings/{alarmId} | 본인 opt-in/간격/행동별 scope·allow/baseRevision → epoch/설정, 신규 허용은 최신 CAS·명시 동의(CAS는 participation revision 단위로 보수 유지: 다른 기기의 binding·간격 변경도 충돌로 봄, 개정 6); 타인 지정 금지 |
+| POST /alarms/{id}/consents/revoke | 본인 type=DISMISS/SNOOZE/BOTH·멱등 키 → 현재 허용 false/epoch 증가·scope SELF·대기 effect 취소. stale baseRevision로 철회 거절 금지. 웹 UI는 범위·수신 동의를 이 철회로만 바꾸고 켜기는 Android 앱에서만 제공(개정 6, 서버 API 변경 없음) |
 | POST /occurrences/{id}/actions | 등록·활성 Android 기기 세션만(MVP), actionId·type·requestedScope·baseMemberRevision·clientActionAt → 본인 상태/대상 effect 접수. Web 세션은403 WEB_ACTION_NOT_SUPPORTED; targetUserIds 금지. 원격 스누즈 대상별 RINGING/주기·총3/원격2/60초 검사 |
-| GET /groups/{id}/occurrences; GET /history/me | 날짜·cursor → 현재 멤버에게 허용된 현황 / 본인 기록; 공유 OFF의 행동 필드 필터링 |
+| GET /groups/{id}/occurrences; GET /history/me | 날짜·cursor → 현재 멤버에게 허용된 현황 / 본인 기록; 공유 OFF 멤버의 행은 내려주지 않고 비공개 인원 수(hiddenCount)만(개정 6) |
 | GET /sync?cursor=…; GET /sync/snapshot; GET /events | 증분 state/command·cursor / 일관된 snapshot / SSE; 세션·현재 인가마다 필터링 |
 | POST /sync/acks | eventId·appliedRevision·실행 seq/status/ringingCycleId → ACK/현재 울림 보고; 등록된 본인 활성 Android 기기만·Web403 WEB_ACTION_NOT_SUPPORTED. 서버 수신시각·수신자별 적용 증거 |
-| POST /sessions/revoke; POST /account/deletion; GET /account/deletion | 세션 철회 / 최근 재인증 → 즉시 revoke·202 jobId / 처리 상태 |
-| GET /account/data; POST /account/export; GET /account/export/{jobId}; PATCH /account/profile | 열람/JSON portability job·본인 정정 → 재인증·본인 범위/기한·짧은 다운로드 수명. 타인 개인 기록·토큰·권한 비밀 제외 |
+| POST /sessions/revoke; POST /account/deletion; GET /account/deletion | 세션 철회 / 최근 재인증·소유 그룹별 승계자(선택) → 즉시 revoke·소유 그룹 승계 또는 보관·202 jobId / 처리 상태. 고른 승계자가 그 사이 대상이 아니게 되면 자동 승계로 대체하고 삭제를 막지 않음 |
+| GET /account/data; POST /account/export; GET /account/export/{jobId}; PATCH /account/profile | 열람/JSON portability job·본인 정정 → 재인증·본인 범위/기한·다운로드 수명 15분. 다운로드도 최근 재인증 창(10분) 안이어야 하므로 10~15분 사이 다시 받기는 재인증을 거친다(개정 6). 타인 개인 기록·토큰·권한 비밀 제외. profile의 displayName은 모든 그룹에 쓰는 이름 |
 
 action API는 계획/회차·본인 참여·시작/만료를 검증한다. SELF는 기존 규칙, GROUP는 서버 확정 actor scope/동의와 모든 대상 현재 참여/동의 epoch를 검사해 대상별 effect만 생성한다. arbitrary target·미동의자/미래 회차 요청은 거부. 대상별 거부/횟수 소진은 skip, 자기 해제는 타인 실패와 무관. 원격 스누즈는 대상의 최신30초 RINGING 보고/주기·단말 현재 울림, 총3/원격2·동일 발신자60초 cooldown을 검증; SNOOZED/미확인 대상은 skip. 웹은 관리 쓰기에 CSRF를 유지하되 actions/실행 ACK는 서버 플랫폼 인가로 차단한다. 오프라인 자기 행동은 30일 안 기록 접수 가능하나 지연 GROUP은 120초 초과/회차 만료 시 타인 fan-out 없음. clientActionAt은 시각 증명이 아니며 서버 범위 검사·rate limit로 남용 방지.
 
-오류: 400 형식, 401 세션, 403 인가, 404 비노출/없음, 409 revision/멱등 충돌, 410 삭제·cursor 만료, 422 정책, 429 상한, 503 일시 장애. 응답은 code/messageKey/requestId/currentRevision(권한 있는 경우)이며 내부 스택·비밀을 포함하지 않는다. 이미 삭제된 alarm에 대한 지연 행동은 기록 가능 여부를 검증하되 정의 upsert 금지. 멱등 receipt는 30일 보존, 만료된 제어 요청은 실행하지 않는다.
+오류: 400 형식, 401 세션, 403 인가, 404 비노출/없음, 409 revision/멱등 충돌, 410 삭제·cursor 만료, 422 정책, 429 상한, 503 일시 장애. 응답은 code/messageKey/requestId/currentRevision(권한 있는 경우)이며 내부 스택·비밀을 포함하지 않는다. 알람 409는 비교 화면용 최신 정의(수정 시각·수정자 표시 이름), participation 409는 최신 participation을 선택 필드로 함께 준다(개정 6). 이미 삭제된 alarm에 대한 지연 행동은 기록 가능 여부를 검증하되 정의 upsert 금지. 멱등 receipt는 30일 보존, 만료된 제어 요청은 실행하지 않는다.
 
 ### 7.3 메시지 스키마
 
@@ -459,7 +463,7 @@ TLS+FCM 발신 인증+서버 인가+대상/revision/epoch 검증을 MVP 신뢰 �
 | 인증·기기 위장·연령 | Google 단독 MVP·Firebase token+서비스 User 16+ 확인/정책 버전·기기 세션 검사. Firebase 인증만으로 그룹 사용 불가. 최근 재인증 유지, 자기 확인은 실연령 증명 아님·확인된 정책 위반 계정 정지/삭제 문의 흐름 |
 | 인가 / IDOR | 매 요청·이벤트 구독에 현재 user/device/group membership 검사. 사용자 제공 ownerId/role 무시. 필드 allowlist·불변 소유권·서버만 멤버십 변경. SQL 파라미터화·제약 및 통합 테스트 |
 | 기기 신뢰 | FCM 토큰은 전달 주소이며 인증 수단 아님. Firebase 재인증+서버 발급 기기 세션으로 소유권 검증, 계정 전환 새 sessionEpoch. 공개키/메시지 키 바인딩 없음·타 계정 outbox 전송 금지 |
-| 초대 열거·재사용 | 128비트 무작위 링크 토큰, 서버 HMAC 저장·만료·회수·제한 사용. 코드/URL 토큰 로깅 금지, 인증 사용자·IP별 실패 제한. 단순 6자리 숫자코드 미사용. 초대로 Admin 권한 자동 부여 금지 |
+| 초대 열거·재사용 | 128비트 무작위 링크 토큰, 서버 HMAC 저장·만료·회수·제한 사용. 토큰은 URL fragment(`https://larmu.app/invite#<token>`)에만 두어 요청 경로·프록시/CDN 접근 로그에 남지 않게 하고(App Links는 경로 `/invite`만 매칭), 코드/URL 토큰 로깅 금지, 인증 사용자·IP별 실패 제한. 단순 6자리 숫자코드 미사용. 초대로 Admin 권한 자동 부여 금지 |
 | 푸시 재전송·조작 | HTTPS TLS·FCM 프로젝트 발신 인증/서버 자격 보호·서버 인가·대상 세션/멤버십/동의 epoch·revision·회차/TTL 검증. 메시지 자체 서명/키 회전은 MVP 제거: 이 신뢰 경계에서 중복·stale 제어에 충분, 클라이언트 상주 비밀/추가 키 운영을 줄임. 서버 침해 방어/E2E 보장은 아님 |
 | 로그아웃 누수 | 로컬 세션 폐기와 예약/Direct Boot 정리가 우선. 서버 revoke 실패는 비밀 없는 pending revoke로 재시도; 이전 푸시여도 epoch 불일치 시 거부 |
 | 오프라인 철회 한계 | 서버에서 탈퇴·기기 철회 시 라우팅·조회 즉시 차단. 단말이 영구 오프라인이면 기존 일정 제거는 보장 불가; 연결 시 권한 snapshot으로 제거. 보안을 위해 무조건 만료시키면 오프라인 울림을 잃으므로 로컬 예약에는 짧은 인증 lease를 적용하지 않음 |
@@ -535,14 +539,14 @@ API 29/31/32/33/34/35 및 출시 당시 최신 안정 OS를 검증한다. 전체
 | M1 shared 도메인+fixture | 3주 | 정의/IANA/DST/회차 ID·멤버 reducer·effect/동의/epoch·멱등·프로토콜·SQLDelight 원장. JVM/Android fixture 동일 결과·서버 권위 경계 |
 | M2 Android 알람 엔진 | 4주 | AlarmManager/FGS/Activity/Direct Boot/WorkManager·로컬 울림/해제/스누즈·복구·API29+ 실기기. native 계획/동의 적용 경계 통과. M0에서 이동: Direct Boot·PIN 잠금화면/FSI·API29~35 에뮬레이터 행동, 실제 소리/진동 출력·OEM 절전 실기기 증거 |
 | M3 서버 API/동기화/전달/백업 | 4주 | 단일 Ktor JVM API+코루틴 워커·NOTIFY+SKIP LOCKED/lease·Google16+·인가/동의·원자 snooze 카운트/멱등·SSE/FCM NORMAL/HIGH·recipient payload/hint·PITR/권리 API·공용 예산 |
-| M4 Android UI | 4주 | 온보딩/연령·알람/그룹/현황·행동별 동의/범위·기록/권리·ko/en/로캘/RTL 대비·접근성, 개인정보/약관 원고 |
-| M5 웹 관리 | 2~3주 | React 일정/참여/그룹/계정·데이터관리/현황·Google16+·서버 projection·CSRF·권리/문의. 울림/해제/스누즈 요청없음·서버Web403 |
+| M4 Android UI | 4주 | 온보딩/연령·알람/그룹/현황·행동별 동의/범위·기록/권리·ko/en/로캘/RTL 대비·접근성, 개인정보/약관 원고. 화면·상태는 Android·Desktop 공용 Compose 모듈에 둔다 |
+| M5 웹 관리 | 2~3주 | React 일정/참여/그룹/계정·데이터관리/현황·Google16+·서버 projection·CSRF·권리/문의. 울림/해제/스누즈 요청없음·서버Web403. 범위·수신 동의는 읽기 전용·철회만 |
 | M6 통합·신뢰성 매트릭스 | 3주 | Android OEM 장시간·진동 FGS/HIGH 현재 울림 KPI·NOTIFY crash/hint 경계·스누즈 남용/웹403/5대422·global locale/DST·동의 조합/철회·3명×2기기+웹·SDK/권리/국외 이전 checklist·공용 동시부하/분리 판단·복원 훈련. 실기기 시험 축소 금지 |
 | M7 비공개 테스트+스토어 등록 | 최소 14일+약 3주 | 베타 시작 전 무료 외부 HTTPS 업타임/경보 도입. 신규 개인 계정 12명 이상 연속 14일 opt-in·실사용 피드백·프로덕션 접근 신청/승인·신원/기기 확인. 출시 전 PAYG/과금·대시보드/경량 대안·권리/처리자/Data safety·대상 13+/Families 비적용·가능한 지원 국가 전체·Play 권한 선언 확인 |
 | 버퍼 | 20%, 약 5~6주 | 심사/기기 결함/테스터 유지/개인 개발 지연, 총 출시 약 7~8개월 |
 | M8 출시 후 안정화 | 출시 후 2주 | 5%→20%→100% 각 최소 48시간 관찰, 울림/동의/누수/크래시 악화 시 배포 중단·수정. 추가 언어/P1은 안정화 뒤 |
-| M9 iOS P1 | 첫 스파이크 1~2주, 이후 별도 | Mac/iPhone 부재·macOS Actions/클라우드 Mac·서명/계정 예산과 iPhone(iOS26+) 1대 또는 TestFlight 실기기 검증자 확보 후 착수. 6.5 전체 항목·AlarmKit/shared·Compose/SwiftUI·원격 동의/철회·APNs·App Store 검증 |
-| M10 Desktop P2 | 출시 후 별도 | Windows/Linux/macOS·각 OS CI MSI/EXE/DEB/AppImage/DMG·macOS 러너·서명/공증·절전 복귀·지원 최소 OS/CPU/자동 실행 확정, 정시 SLI 제외 |
+| M10 Desktop P2(먼저) | 출시 후 별도, M9보다 먼저 | Windows·Linux 먼저, 이어 macOS(화면 방식 SwiftUI 또는 Compose Desktop은 착수 시 결정)·각 OS CI MSI/EXE/DEB/AppImage/DMG·macOS 러너·서명/공증·절전 복귀·지원 최소 OS/CPU/자동 실행 확정, 정시 SLI 제외. M4 공유 UI 모듈 재사용 |
+| M9 iOS P1(다음) | 첫 스파이크 1~2주, 이후 별도 | M10 동안 iOS 준비(iPhone·Apple 개발자 계정·TestFlight 테스터) 병행. Mac/iPhone 부재·macOS Actions/클라우드 Mac·서명/계정 예산과 iPhone(iOS26+) 1대 또는 TestFlight 실기기 검증자 확보 후 착수. 6.5 전체 항목·AlarmKit/shared·SwiftUI 화면·원격 동의/철회·APNs·App Store 검증 |
 
 개인 Play 계정 요건은 신규 개인 계정(2023-11-13 이후 생성)의 최소 12명 연속 14일 opt-in 비공개 테스트를 전제로 한다. 미리 16+ Google/Android 실사용 테스터를 여유 있게 모집한다. 이탈 후 재가입은 연속 기간을 다시 계산하며, 기간 충족만으로 출시가 자동 승인되는 것은 아니다. 테스트/개선 내용으로 프로덕션 접근 신청, 운영자 신원·연락처 및 Console 요구 Android 기기 확인을 완료한다. [공식 비공개 테스트 요건](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en), [개인 계정 신원·등록·기기 확인](https://support.google.com/googleplay/android-developer/answer/6112435?hl=en)
 
@@ -554,7 +558,7 @@ API 29/31/32/33/34/35 및 출시 당시 최신 안정 OS를 검증한다. 전체
 
 **개정5 MVP 단순화 목록:** 웹 실시간 제어는 P2; 메시지 서명/키 회전은 신뢰 경계 변경 시 P2 재검토; App Check/Play Integrity 강제 적용은 P2(현재 서버 인가 유지); OpenAPI 자동 SDK 생성 파이프라인은 P1(현재 DTO/문서 계약·웹 타입 수동 검증 유지). API/워커는 단일 프로세스, snooze는 조건부 원자 UPDATE+멱등으로 단순화했다. PITR·세션/동의 인가·Direct Boot·공통 fixture·현황 증분/SSE·권리 API는 P0 유지.
 
-MVP 뒤 로드맵: iOS(P1 M9), Desktop(P2 M10), 추가 언어. 제품 범위 밖: 미성년 가족/보호자 관리 계정, iOS26 미만 정확 알람 대체·Wear OS·웹 울림·PC 정시 보장·임의 원격 ring/비동의 stop·외부 캘린더·위치/수면 센서·광고/공개 그룹/랭킹. 그룹 해제/스누즈는 범위 밖이 아니라 3.1의 개별 동의 계약 안에서 지원한다. 미완성 P1/P2 메뉴 비노출.
+MVP 뒤 로드맵(개정 6): Desktop(P2 M10, Windows·Linux 먼저) → iOS(P1 M9, SwiftUI 화면), 그 사이 iOS 준비(iPhone·Apple 개발자 계정·TestFlight) 병행, 추가 언어. P1/P2 표기와 M 번호는 유지하고 착수 순서만 바꿨다. 제품 범위 밖: 미성년 가족/보호자 관리 계정, iOS26 미만 정확 알람 대체·Wear OS·웹 울림·PC 정시 보장·임의 원격 ring/비동의 stop·외부 캘린더·위치/수면 센서·광고/공개 그룹/랭킹. 그룹 해제/스누즈는 범위 밖이 아니라 3.1의 개별 동의 계약 안에서 지원한다. 미완성 P1/P2 메뉴 비노출.
 
 ## 11. 리스크·대응·Open Questions
 
@@ -580,6 +584,7 @@ MVP 뒤 로드맵: iOS(P1 M9), Desktop(P2 M10), 추가 언어. 제품 범위 밖
 | 범위 과다·글로벌 운영 | UI/서버/정책/동의 구현과 다국가 문의가 일정 초과 | Google/API29/ko-en/P0로 절제·추가 언어/플랫폼 후순위·20% 버퍼·7~8개월 추정. 신뢰성·14일 테스트/권리 gate 축소 금지 |
 | 연령 자기 확인·지역 정책 차이 | 허위 연령·13+ 신고와 실제 사용/현지 요구 불일치 | OAuth 전 확인+서버 16+ gate·DOB 미수집·로컬 무연령, 출시 checklist와 정책 위반 계정 문의/삭제. 가족 미성년 계정 미제공·신고 내용 검증 |
 | 공개 OFF와 그룹 제어 | 제어 효과 자체가 다른 멤버 행동을 간접 드러냄·철회/유실 레이스 | 응답 공개와 제어 동의 독립·serverOnly actor/최소 payload·미적용 effect epoch guard. 소규모 그룹의 간접 추론을 완전히 막는다고 보장하지 않음 |
+| 그룹 소유권 자동 승계(개정 6) | 원치 않는 사람이 소유자가 됨·오래 안 쓰는 사람에게 넘어가 그룹 관리 공백 | Admin→Member 가입 순·삭제 진행/30일 미접속 제외·새 Owner 알림과 즉시 다시 넘기기·보관 선택. 30일은 제안값, 베타 데이터로 조정. 접속 시각은 다른 멤버에게 노출하지 않고 서버가 대상만 계산 |
 | 비공개 테스트 모집/심사 | 12명 연속 유지 실패·프로덕션 승인 지연 | 16+ 실제 테스터 사전 모집·여유 인원·opt-in 연속 기간/피드백 증빙·M7/버퍼 유지, 자동 출시 약속 없음 |
 
 다음 표는 해결한 사용자 결정과 남은 기술/실행 항목을 구분한다. 필수 checklist 입력값/증빙은 제품 정책 재논의가 아니다.
@@ -595,8 +600,9 @@ MVP 뒤 로드맵: iOS(P1 M9), Desktop(P2 M10), 추가 언어. 제품 범위 밖
 | OQ-07 해결 | 홈 리전 춘천·oracle-test3 AD-1 A1 2/12·공용 사용 확정, 대체 복구 용량은 런북 작업 | M0/M6 |
 | OQ-08 실행 항목 | PAYG 상태/필요 전환·무료/과금/회수 정책 증빙, 사용자 미결 아님·2/12 계획 유지 | M7 출시 전·정책 변경 시 |
 | OQ-09 남음 | 개발 SaaS 없음·베타 전 무료 업타임 확정. 출시 전 지표 대시보드(Grafana Cloud 무료 등)/경량 대안·계정·PII 필터·보존만 선택 | M7 베타/출시 게이트 |
-| OQ-10 남음 | Mac/iPhone 없음·CI/실기기 확보 전제 확정. AlarmKit IANA/보충/예약수/오프라인·스누즈/종료/UI·push/동의 철회 계약은 1~2주 스파이크로 확인 | M9 착수 전제/첫 스파이크 |
-| OQ-11 세부 남음 | Windows/Linux/macOS·패키지·macOS CI 확정. 최소 OS/CPU·자동 실행·서명/공증 공급자·예산/계정은 후속 선택 | M10 착수 전 |
+| OQ-10 남음 | Mac/iPhone 없음·CI/실기기 확보 전제 확정. iOS 화면은 SwiftUI로 확정(개정 6), 준비(iPhone·Apple 개발자 계정·TestFlight)는 M10 동안 병행. AlarmKit IANA/보충/예약수/오프라인·스누즈/종료/UI·push/동의 철회 계약은 1~2주 스파이크로 확인 | M9 착수 전제/첫 스파이크 |
+| OQ-11 세부 남음 | Windows/Linux/macOS·패키지·macOS CI 확정, Windows·Linux 먼저·M9보다 먼저(개정 6). macOS 화면 방식(SwiftUI 또는 Compose Desktop)·최소 OS/CPU·자동 실행·서명/공증 공급자·예산/계정은 후속 선택 | M10 착수 전 |
+| OQ-12 해결 | M4 화면 대비 API 공백 결정 D1~D9(2026-10-22): 소유권 자동 승계(3.1)·그룹 색 서버 저장·그룹별 표시 이름 없음·비공개 행 미전송·409 수정자 표시·participation CAS 보수 유지·초대 수락 재인증 없음·내보내기 10~15분 재인증·웹 동의 읽기 전용/철회만. 장기 미접속 30일은 제안값으로 베타에서 재검토 | M4/M5·서버 S1, M7 재검토 |
 
 전용 VM 분리·ARM64 용량·backup/복구 실측·테스터 유지·처리방침 연락처/권리 기한 입력은 확인 작업이다. 사용자에게 남은 정책/기술 선택은 OQ-09~11만 보고한다. 글로벌 배포/16+·동의·1인 일정·비용 가정을 OQ로 되돌리지 않는다.
 
@@ -625,6 +631,7 @@ MVP 뒤 로드맵: iOS(P1 M9), Desktop(P2 M10), 추가 언어. 제품 범위 밖
 | 개정 2 VM 신규 선택·외부 SaaS 기본 도입 | 변경: 춘천 기존 oracle-test3 공용·기존 서비스 보호 예산/컨테이너 상한·분리 게이트. 개발 SaaS 없음, 베타 전 업타임·출시 전 대시보드 결정 |
 | 개정 2 iOS/PC 착수 조건 미정 | 구체화: Mac/iPhone 부재·macOS CI/실기기 확보·AlarmKit 1~2주 스파이크, Windows/Linux/macOS·각 패키지·서명/공증 비용 |
 | 개정4 복잡한 제어/운영 계약 | 변경: 단일 Ktor/NOTIFY·조건부 카운트/멱등·서명 제거·웹 제어 P2, 본인 payload/fetch 경계·현재 울림 HIGH/systemExempted 진동·Direct Boot 절대 규칙 |
+| 개정 5 동의받은 소유권 이전·iOS Compose UI·iOS 먼저 | 변경(개정 6): 자동 승계+즉시 넘기기(수락 단계 없음), iOS 화면 SwiftUI, 출시 후 Desktop(M10)을 iOS(M9)보다 먼저 |
 | 개정 3 SELF 전파만·운영 정책 일부 미정 | 변경: 행동별 SELF/GROUP와 개별 수신 동의/철회·RemoteEffect, 공개 OFF 독립 유지. 글로벌 Play/FCM·16+ 계정/무연령 로컬·개인 개발자·1인 일정/비용·권리 checklist 확정 |
 
 이 문서의 P0 요구사항과 테스트 게이트를 구현·QA·출시 판단의 공통 기준으로 사용한다.

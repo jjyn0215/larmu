@@ -63,6 +63,15 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
 - 배포 이미지/base는 amd64/arm64 manifest digest 고정. 운영은 Tailscale 내부 HTTP, Caddy만 Tailscale IP:80 publish.
   같은 VM 일일 논리 백업만 있으며 OCI Object Storage PITR/SOPS+age bootstrap/외부 철회 원장은 후속 gate.
 - 기본 UI 문자열은 en(`values/`), 한국어는 `values-ko/`(PRD ko/en fallback).
+- **2026-10-22 사용자 결정(M4 API 공백 D1~D9·로드맵) → [PRD 개정 6](docs/PRD-SRS.md)**. 근거·서버 항목은 [m4-api-gap 2.2](docs/m4-api-gap.md), 작업 반영은 [m4-m5-plan](docs/m4-m5-plan.md) 5.2, 화면은 [design/final](design/final/README.md).
+  - D1 그룹 소유권 **자동 승계**: Owner가 나가거나 계정을 삭제하면 Admin 가입 순 → Member 가입 순(계정 삭제 진행 중·최근 접속 30일 이상 제외, 30일은 제안값), 대상이 없으면 보관.
+    새 Owner에게 알림 + 바로 다른 멤버에게 넘기기. Owner의 직접 넘기기는 고른 멤버에게 즉시(이전 Owner는 Admin). 계정 삭제 흐름에서 그룹마다 승계자를 고를 수 있고 고르지 않으면 자동 규칙.
+    사전 동의 스위치·요청-수락·대기 상태는 없다. PRD FR-006의 “동의받은 소유권 이전”을 이 모델(거절 대신 즉시 다시 넘기기 권리)로 바꿨다. 서버는 m4-api-gap G9(교체)·G9b.
+  - D2 그룹 색 0~5 서버 저장 · D3 그룹별 표시 이름 없음(그룹 만들기·초대 수락 칸은 계정 표시 이름 편집 + “모든 그룹에 같은 이름”) · D4 비공개 참여자 행은 서버가 보내지 않고 `hiddenCount`만 ·
+    D5 409 비교 화면에 “누가 바꿨는지” · D6 participation CAS 보수 유지 · D7 초대 수락 재인증 없음(PRD 7.2를 서버에 맞춤) · D8 내보내기 10~15분 다시 받기는 재인증 ·
+    D9 웹은 범위·원격 수신 동의 읽기 전용, 철회(끄기)만 허용하고 켜기는 앱에서만.
+  - 로드맵: MVP(M4~M7) 뒤 Desktop(M10, Compose Desktop, Windows·Linux 먼저)을 iOS(M9)보다 먼저, 그동안 iOS 준비(iPhone·Apple 개발자 계정·TestFlight). iOS 화면은 SwiftUI(로직은 KMP 공통),
+    macOS 화면 방식(SwiftUI vs Compose Desktop)은 M10 착수 시 결정. 도메인 `larmu.app`(Cloudflare, 사용자 소유), 초대 링크 `https://larmu.app/invite#<token>`(토큰은 fragment).
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
