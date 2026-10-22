@@ -26,6 +26,7 @@ import app.larmu.shared.protocol.AccountData
 import app.larmu.shared.protocol.AccountExport
 import app.larmu.shared.protocol.JobAccepted
 import app.larmu.shared.protocol.JobStatus
+import app.larmu.shared.protocol.GroupRole
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ProtocolJson
@@ -82,8 +83,7 @@ class Rights(private val app: App, private val groups: Groups) {
         val user = Users.selectAll().where { Users.id eq userId }.single()
         val devices = liveDevices(app, userId).map { it.toDeviceDto(null) }
         val memberships = Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }.map { MembershipRow(it) }
-        // The would-be successor is another member's ID: a live hint for the Owner, never part of the user's own export (D1).
-        val groupDtos = memberships.map { m -> with(groups) { groupDto(m.groupId, m) }.copy(autoSuccessorUserId = null) }
+        val groupDtos = memberships.map { m -> with(groups) { groupDto(m.groupId, m) } }
         val personal = loadAlarms { AlarmsTable.ownerUserId eq userId }.map { it.definitionDto }
         val parts = Participations.selectAll().where { Participations.userId eq userId }.map { ParticipationDto.from(it.toParticipation()) }
         val history = with(Alarms(app)) { history(principal, 0, 10_000).items }
@@ -154,12 +154,15 @@ class Rights(private val app: App, private val groups: Groups) {
         val chosen = successors.associate { id(it.groupId) to id(it.userId) }
         if (chosen.size != successors.size) badRequest("INVALID_SUCCESSOR")
         val now = clock.now()
+        fun memberOf() = Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }
+        // Lock order group → membership → users (as leave/transfer/accept, S1-a review): the group rows first, in one fixed order.
+        memberOf().sortedBy { it.toString() }.forEach { g -> with(groups) { groupRow(g, forUpdate = true) } }
         val user = Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
         if (user[Users.deletionStatus] != "ACTIVE") conflict("DELETION_IN_PROGRESS")
         for (device in Devices.selectAll().where { (Devices.userId eq p.userId) and Devices.revokedAt.isNull() }.map { it[Devices.id] }) {
             with(accounts) { revokeDevice(p.userId, device, now, removeDevice = true, notifyDevice = device != p.deviceId) }
         }
-        for (groupId in Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }) {
+        for (groupId in memberOf()) {
             with(groups) { departAccount(groupId, p.userId, chosen[groupId]) }
         }
         for (alarm in loadAlarms { (AlarmsTable.ownerUserId eq p.userId) and AlarmsTable.deletedAt.isNull() }) {
@@ -317,6 +320,10 @@ class Rights(private val app: App, private val groups: Groups) {
                     // Whatever the restored row looks like (active or already removed), the epoch ends up at least at the journal's,
                     // so a rejoin after the restore never reuses an epoch whose messages may still be around (PRD 6.4/6.7).
                     val group = e.subjectId?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: continue
+                    // An Owner again in the restored state hands over first: the journaled explicit choice if still valid, else the
+                    // automatic rule (D1), so the restore never leaves the group without an Owner.
+                    if (loadMembership(group, user)?.let { it.active && it.epoch < epoch && it.role == GroupRole.OWNER } == true)
+                        with(groups) { handOverOnRestore(group, user, OwnerChoice.decode(e.detail)) }
                     val m = loadMembership(group, user, forUpdate = true)
                     if (m == null) {
                         // First join and leave both after T: recreate the ended period so a rejoin starts above the journal epoch.

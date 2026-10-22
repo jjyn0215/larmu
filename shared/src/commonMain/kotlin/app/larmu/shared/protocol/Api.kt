@@ -215,11 +215,6 @@ data class GroupDto(
     val successorConsent: Boolean = false,
     /** D2 (S1-b). */
     val color: Int? = null,
-    /**
-     * D1 (G9, Owner only): who would become Owner if the Owner left or deleted the account now without choosing; null for
-     * an Owner means the group would be archived. Other members' access times are never exposed, only this result.
-     */
-    val autoSuccessorUserId: String? = null,
     /** G9b (S1-b): why the current Owner got the group, for the "you are the Owner now" banner. */
     val ownerChange: OwnerChangeDto? = null,
 )
@@ -243,6 +238,15 @@ data class GroupMemberDto(
 )
 
 @Serializable data class GroupDetail(val group: GroupDto, val members: List<GroupMemberDto>)
+
+@Serializable enum class SuccessionOutcome { TRANSFER, ARCHIVE }
+
+/**
+ * D1 (G9): GET /groups/{id}/succession-preview — Owner only, for the leave/delete confirmation screens. Computed once per
+ * call and rate limited, so it cannot be polled to follow another member's activity; it never says why someone was skipped.
+ */
+@Serializable
+data class SuccessionPreview(val groupId: String, val outcome: SuccessionOutcome, val successorUserId: String? = null)
 
 @Serializable data class GroupList(val groups: List<GroupDto>, val groupLimit: Int)
 

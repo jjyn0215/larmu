@@ -310,6 +310,10 @@ private fun Route.groupRoutes(api: Api) {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<InviteToken>(body)
         call.idempotentWrite(api, p, body) { HttpStatusCode.OK to encode(with(api.groups) { accept(p, req.token, call.clientRef(app), call.requestId) }) }
     }
+    get("/groups/{id}/succession-preview") {
+        val p = call.principal(api); val g = id()
+        call.respondJson(app.db.tx(readOnly = true) { with(api.groups) { successionPreview(p, g) } })
+    }
     get("/groups/{id}/invites") {
         val p = call.principal(api); val g = id()
         call.respondJson(app.db.tx(readOnly = true) { with(api.groups) { listInvites(p, g) } })

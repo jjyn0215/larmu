@@ -18,6 +18,7 @@ import app.larmu.shared.protocol.JobAccepted
 import app.larmu.shared.protocol.JobStatus
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.SuccessionPreview
 import app.larmu.shared.protocol.SyncFetchReason
 import app.larmu.shared.protocol.SyncPage
 import app.larmu.shared.protocol.UtcInstantSerializer
@@ -331,13 +332,14 @@ class S1aTest {
             owner.patch("/groups/$g/members/${adminB.userId}", """{"role":"ADMIN"}""").expect(OK)
             owner.patch("/groups/$g/members/${adminA.userId}", """{"role":"ADMIN"}""").expect(OK)
             val alarm = owner.groupAlarm(g)
-            // Admins first, by join time (not by when they became Admin); only the Owner sees the result.
-            assertEquals(adminA.userId, owner.get("/groups/$g").decode<GroupDetail>().group.autoSuccessorUserId)
-            assertNull(early.get("/groups/$g").decode<GroupDetail>().group.autoSuccessorUserId)
-            assertFalse("lastSeenAt" in owner.get("/groups/$g").body, "other members' access times are not exposed")
+            // Admins first, by join time (not by when they became Admin); only the Owner may ask, and only on demand.
+            suspend fun preview() = owner.get("/groups/$g/succession-preview").expect(OK).decode<SuccessionPreview>()
+            assertEquals(adminA.userId, preview().successorUserId)
+            early.get("/groups/$g/succession-preview").expect(Forbidden, "OWNER_REQUIRED")
+            assertFalse("utoSuccessor" in owner.get("/groups/$g").body, "group reads never carry the successor")
             // 30 days or more without any request: skipped.
             env.lastSeen(adminA.userId, env.clock.now() - 30.days)
-            assertEquals(adminB.userId, owner.get("/groups/$g").decode<GroupDetail>().group.autoSuccessorUserId)
+            assertEquals(adminB.userId, preview().successorUserId)
             owner.delete("/groups/$g/members/me").expect(NoContent)
             val d = adminB.get("/groups/$g").decode<GroupDetail>()
             assertEquals("OWNER", d.group.role.name)

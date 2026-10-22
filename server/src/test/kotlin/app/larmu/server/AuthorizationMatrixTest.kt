@@ -55,7 +55,8 @@ class AuthorizationMatrixTest {
                 Get to "/sync", Get to "/sync/snapshot", Get to "/events", Get to "/history/me", Get to "/account/data", Get to "/account/profile",
                 Post to "/groups", Post to "/alarms", Post to "/occurrences/$occ/actions", Post to "/sync/acks", Post to "/invites/accept",
                 Patch to "/account/preferences", Post to "/account/deletion", Put to "/alarms/$ga/participation", Post to "/sessions/revoke",
-                Get to "/alarms/$ga/devices", Get to "/groups/$g/invites", Get to "/account/export/${UUID.randomUUID()}/status")
+                Get to "/alarms/$ga/devices", Get to "/groups/$g/invites", Get to "/account/export/${UUID.randomUUID()}/status",
+                Get to "/groups/$g/succession-preview")
             for ((m, path) in sessionRoutes) { cases += Case("anon", m, path, "{}", Unauthorized); cases += Case("revoked", m, path, "{}", Unauthorized) }
             // Outsider: existence hidden (404) for group/alarm/device resources of others.
             listOf(Get to "/groups/$g", Patch to "/groups/$g", Post to "/groups/$g/invites", Get to "/alarms/$ga", Patch to "/alarms/$ga", Delete to "/alarms/$ga?baseRevision=1",
@@ -63,7 +64,7 @@ class AuthorizationMatrixTest {
                 Put to "/groups/$g/members/me/sharing", Delete to "/groups/$g/members/me", Patch to "/groups/$g/members/${member.userId}", Patch to "/groups/$g/members/me",
                 Get to "/alarms/$pa", Patch to "/devices/${owner.deviceId}", Delete to "/devices/${owner.deviceId}", Put to "/devices/${owner.deviceId}/alarm-bindings/$ga",
                 Post to "/occurrences/$occ/actions", Delete to "/invites/$inviteId", Get to "/alarms/$ga/devices", Get to "/groups/$g/invites",
-                Delete to "/groups/$g/members/me?archive=true",
+                Delete to "/groups/$g/members/me?archive=true", Get to "/groups/$g/succession-preview",
             ).forEach { (m, path) ->
                 val body = when {
                     path.endsWith("/participation") -> participation
@@ -98,6 +99,7 @@ class AuthorizationMatrixTest {
                 Case("member", Get, "/alarms/$ga/devices", null, OK),
                 Case("member", Get, "/alarms/$pa/devices", null, NotFound),
                 Case("member", Get, "/groups/$g/invites", null, Forbidden, "ROLE_REQUIRED"),
+                Case("member", Get, "/groups/$g/succession-preview", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Delete, "/groups/$g/members/me?archive=true", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Delete, "/groups/$g/members/me?successorUserId=${admin.userId}", null, Forbidden, "OWNER_REQUIRED"),
             )
@@ -109,11 +111,13 @@ class AuthorizationMatrixTest {
                 Case("admin", Patch, "/alarms/$ga", alarmPatch, OK),
                 Case("admin", Get, "/alarms/$pa", null, NotFound),
                 Case("admin", Get, "/groups/$g/invites", null, OK),
+                Case("admin", Get, "/groups/$g/succession-preview", null, Forbidden, "OWNER_REQUIRED"),
             )
             // Owner.
             cases += listOf(
                 Case("owner", Patch, "/groups/$g/members/${member.userId}", """{"role":"MEMBER"}""", OK),
                 Case("owner", Get, "/alarms/$pa", null, OK),
+                Case("owner", Get, "/groups/$g/succession-preview", null, OK),
                 Case("owner", Patch, "/groups/$g/members/${owner.userId}", """{"role":"MEMBER"}""", UnprocessableEntity, "CANNOT_CHANGE_OWN_ROLE"),
             )
             // Web session: management with CSRF works, real-time control and execution ACK never (FR-029).

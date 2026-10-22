@@ -41,6 +41,8 @@ import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.SharingChanged
 import app.larmu.shared.protocol.SharingDto
 import app.larmu.shared.protocol.SharingUpdate
+import app.larmu.shared.protocol.SuccessionOutcome
+import app.larmu.shared.protocol.SuccessionPreview
 import app.larmu.shared.protocol.SyncFetchReason
 import kotlinx.datetime.Instant
 import org.jetbrains.exposed.sql.ResultRow
@@ -57,6 +59,23 @@ import java.util.UUID
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+
+/** How many succession previews one user may ask for per hour (S1-a review: no polling of others' activity). */
+const val SUCCESSION_PREVIEW_PER_HOUR = 20
+
+/** An Owner's explicit leave choice, journaled as `successor=<uuid>` or `archive` (PRD 6.7 re-application). */
+data class OwnerChoice(val successor: UUID?, val archive: Boolean) {
+    fun encode() = if (archive) "archive" else "successor=$successor"
+
+    companion object {
+        fun decode(detail: String?): OwnerChoice? {
+            val tokens = detail?.split(' ').orEmpty()
+            if ("archive" in tokens) return OwnerChoice(null, archive = true)
+            val id = tokens.firstOrNull { it.startsWith("successor=") }?.removePrefix("successor=") ?: return null
+            return runCatching { UUID.fromString(id) }.getOrNull()?.let { OwnerChoice(it, archive = false) }
+        }
+    }
+}
 
 class Groups(private val app: App) {
     private val clock get() = app.clock
@@ -81,11 +100,8 @@ class Groups(private val app: App) {
 
     fun Transaction.groupDto(groupId: UUID, m: MembershipRow): GroupDto {
         val g = groupRow(groupId)!!
-        val archived = g[GroupsTable.archivedAt] != null
-        // D1/G9: only the Owner learns who would inherit; other members' access times never leave the server.
-        val auto = if (m.role == GroupRole.OWNER && !archived) successorFor(groupId, m.userId) else null
         return GroupDto(groupId.toString(), g[GroupsTable.name], g[GroupsTable.revision], m.role, activeMembers(groupId).size,
-            archived, m.epoch, m.shareResponse, m.shareRevision, m.successorConsent, autoSuccessorUserId = auto?.toString())
+            g[GroupsTable.archivedAt] != null, m.epoch, m.shareResponse, m.shareRevision, m.successorConsent)
     }
 
     /** D2 (S1-b): orb color index, validated now and stored once groups.color exists. */
@@ -224,8 +240,9 @@ class Groups(private val app: App) {
         val now = clock.now()
         val probe = validInvite(p, token, ip, now, forUpdate = false)
         val groupId = probe[Invites.groupId]
-        Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
+        // Lock order group → membership → users, as every membership/ownership change (S1-a review).
         val group = groupRow(groupId, forUpdate = true)!!
+        Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
         if (group[GroupsTable.archivedAt] != null) gone("INVITE_EXPIRED")
         activeMembership(groupId, p.userId)?.let { return groupDto(groupId, it) }
         if (activeMembers(groupId).size >= Limits.MEMBERS_PER_GROUP) policy("GROUP_FULL")
@@ -298,8 +315,9 @@ class Groups(private val app: App) {
         val group = groupRow(groupId, forUpdate = true) ?: notFound()
         val m = requireMember(p, groupId, forUpdate = true)
         if (m.role != GroupRole.OWNER && (successor != null || archive)) forbidden("OWNER_REQUIRED")
-        if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null) handOver(groupId, p.userId, successor, archive, strictChoice = true, requestId)
-        endMembership(groupId, p.userId, "LEFT")
+        val choice = if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null)
+            handOver(groupId, p.userId, successor, archive, strictChoice = true, requestId) else null
+        endMembership(groupId, p.userId, "LEFT", choice = choice)
         audit(app, requestId, "MEMBER_LEAVE", p.userId, "group", groupId.toString(), "OK")
     }
 
@@ -310,8 +328,33 @@ class Groups(private val app: App) {
     fun Transaction.departAccount(groupId: UUID, userId: UUID, chosen: UUID?, journaled: Boolean = true) {
         val group = groupRow(groupId, forUpdate = true) ?: return
         val m = activeMembership(groupId, userId, forUpdate = true) ?: return
-        if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null) handOver(groupId, userId, chosen, archive = false, strictChoice = false, requestId = null)
-        endMembership(groupId, userId, "ACCOUNT_DELETED", journaled)
+        val choice = if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null)
+            handOver(groupId, userId, chosen, archive = false, strictChoice = false, requestId = null) else null
+        endMembership(groupId, userId, "ACCOUNT_DELETED", journaled, choice)
+    }
+
+    /**
+     * Restore re-application of a journaled MEMBERSHIP_ENDED (PRD 6.7) for a member who is Owner again in the restored state:
+     * hand over first, with the journaled explicit choice if it is still valid, else by the automatic rule.
+     */
+    fun Transaction.handOverOnRestore(groupId: UUID, owner: UUID, choice: OwnerChoice?) {
+        val group = groupRow(groupId, forUpdate = true) ?: return
+        val m = activeMembership(groupId, owner, forUpdate = true) ?: return
+        if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null)
+            handOver(groupId, owner, choice?.successor, choice?.archive == true, strictChoice = false, requestId = null)
+    }
+
+    /**
+     * D1 (G9) GET /groups/{id}/succession-preview: Owner only, computed once per call for the leave/delete confirmation, and
+     * rate limited so it cannot be polled to follow another member's activity (S1-a review). Never says who was skipped or why.
+     */
+    fun Transaction.successionPreview(p: Principal, groupId: UUID): SuccessionPreview {
+        val m = requireMember(p, groupId)
+        if (m.role != GroupRole.OWNER) forbidden("OWNER_REQUIRED")
+        if (!app.limiter.tryHit("succession-preview:${p.userId}", SUCCESSION_PREVIEW_PER_HOUR, 1.hours)) tooMany()
+        val archived = groupRow(groupId)!![GroupsTable.archivedAt] != null
+        val successor = if (archived) null else successorFor(groupId, p.userId)
+        return SuccessionPreview(groupId.toString(), if (successor == null) SuccessionOutcome.ARCHIVE else SuccessionOutcome.TRANSFER, successor?.toString())
     }
 
     /**
@@ -331,12 +374,15 @@ class Groups(private val app: App) {
         return OwnershipSuccession.pick(candidates, clock.now(), app.config.successionInactiveAfter)?.let(UUID::fromString)
     }
 
-    /** The Owner is going: archive on request, else the chosen member, else the automatic successor, else archive. Group row held. */
-    private fun Transaction.handOver(groupId: UUID, owner: UUID, chosen: UUID?, archive: Boolean, strictChoice: Boolean, requestId: String?) {
+    /**
+     * The Owner is going: archive on request, else the chosen member, else the automatic successor, else archive. Group row
+     * held. Returns the explicit choice that was honoured (journaled, so a restore re-applies it) or null for the automatic rule.
+     */
+    private fun Transaction.handOver(groupId: UUID, owner: UUID, chosen: UUID?, archive: Boolean, strictChoice: Boolean, requestId: String?): OwnerChoice? {
         if (archive) {
             archive(groupId)
             audit(app, requestId, "GROUP_ARCHIVE", owner, "group", groupId.toString(), "OWNER_LEFT")
-            return
+            return OwnerChoice(null, archive = true)
         }
         val explicit = chosen?.let { c ->
             activeMembership(groupId, c, forUpdate = true)?.takeIf { it.userId != owner && accountActive(it.userId) }
@@ -346,10 +392,11 @@ class Groups(private val app: App) {
         if (target == null) {
             archive(groupId)
             audit(app, requestId, "OWNER_SUCCESSION", owner, "group", groupId.toString(), "ARCHIVED")
-            return
+            return null
         }
         transferOwnership(groupId, owner, target, GroupRole.MEMBER, tellFrom = false, excludeDevice = null)
         audit(app, requestId, "OWNER_SUCCESSION", owner, "group", groupId.toString(), if (explicit != null) "CHOSEN" else "AUTO")
+        return explicit?.let { OwnerChoice(it.userId, archive = false) }
     }
 
     private fun Transaction.accountActive(userId: UUID): Boolean =
@@ -393,7 +440,7 @@ class Groups(private val app: App) {
      * consents revoked (new consent epochs), pending effects to this user revoked, and a closing PARTICIPATION_CHANGED that
      * still carries the old epoch so the member's devices accept it (PRD 3.1 철회, 6.4 세션/멤버십 격리).
      */
-    fun Transaction.endMembership(groupId: UUID, userId: UUID, reason: String, journaled: Boolean = true) {
+    fun Transaction.endMembership(groupId: UUID, userId: UUID, reason: String, journaled: Boolean = true, choice: OwnerChoice? = null) {
         val now = clock.now()
         val m = loadMembership(groupId, userId, forUpdate = true) ?: return
         if (!m.active) return
@@ -412,8 +459,9 @@ class Groups(private val app: App) {
             emit(app, userId, EventSpec(MessageType.PARTICIPATION_CHANGED, alarm.id, next.revision, ParticipationChanged(ParticipationDto.from(next)),
                 groupId = groupId, membershipEpoch = m.epoch, closesMembership = true))
         }
-        // Re-applying the journal after a restore must not write new journal entries (PRD 6.7).
-        if (journaled) journal(app, "MEMBERSHIP_ENDED", userId, groupId.toString(), reason, m.epoch + 1)
+        // Re-applying the journal after a restore must not write new journal entries (PRD 6.7). An Owner's explicit choice
+        // (successor or archive) travels in the detail so the restore re-applies it.
+        if (journaled) journal(app, "MEMBERSHIP_ENDED", userId, groupId.toString(), listOfNotNull(reason, choice?.encode()).joinToString(" "), m.epoch + 1)
         notifyGroup(groupId)
     }
 

@@ -64,7 +64,7 @@ class ApiContractTest {
     @Test fun p8AdditionsAreOptionalAndTolerant() {
         val m3Group = """{"groupId":"g","name":"F","revision":"1","role":"OWNER","memberCount":1,"archived":false,"membershipEpoch":"1","shareResponse":false,"shareRevision":"0"}"""
         val g = ProtocolJson.tolerant.decodeFromString(GroupDto.serializer(), m3Group)
-        assertEquals(null, g.autoSuccessorUserId); assertEquals(null, g.color); assertEquals(null, g.ownerChange)
+        assertEquals(null, g.color); assertEquals(null, g.ownerChange)
         val m3Occurrence = """{"occurrenceId":"o","alarmId":"a","title":"t","plannedAt":"2026-10-19T22:00:00Z","displayLocalDate":"2026-10-20","localLabel":"x","members":[]}"""
         val o = ProtocolJson.tolerant.decodeFromString(GroupOccurrenceDto.serializer(), m3Occurrence)
         assertEquals(0, o.hiddenCount); assertEquals(null, o.publicUpdatedAt)
