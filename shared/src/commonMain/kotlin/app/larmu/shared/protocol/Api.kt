@@ -539,10 +539,21 @@ data class ExecutionReport(
     @Serializable(DecimalLongSerializer::class) val appliedRevision: Long? = null,
 )
 
-/** POST /sync/acks body: event ACKs and execution reports, at most 100 each. */
-@Serializable data class AckBatch(val acks: List<AckRequest> = emptyList(), val executions: List<ExecutionReport> = emptyList())
+/**
+ * POST /sync/acks body: event ACKs, execution reports and [alarms] apply reports, at most 100 each. [alarms] (G1) is how a
+ * device says which definition revision it holds after a snapshot (login, 410 resync), where there is no event to ACK.
+ */
+@Serializable
+data class AckBatch(
+    val acks: List<AckRequest> = emptyList(),
+    val executions: List<ExecutionReport> = emptyList(),
+    val alarms: List<AlarmApplyReport> = emptyList(),
+)
 
-@Serializable data class AckBatchResult(val acks: Int, val executions: Int, val ignored: Int)
+/** "This device (current session) has applied [appliedRevision] of [alarmId]." Ignored for unreadable alarms or future revisions. */
+@Serializable data class AlarmApplyReport(val alarmId: String, @Serializable(DecimalLongSerializer::class) val appliedRevision: Long)
+
+@Serializable data class AckBatchResult(val acks: Int, val executions: Int, val ignored: Int, val alarms: Int = 0)
 
 // ------------------------------------------------------------------ rights
 

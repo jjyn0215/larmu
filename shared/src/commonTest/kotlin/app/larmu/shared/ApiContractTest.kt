@@ -80,6 +80,10 @@ class ApiContractTest {
             """{"alarmId":"a","revision":"3","devices":[{"deviceId":"d","platform":"ANDROID","alarmEnabled":true,"applyState":"APPLIED","appliedRevision":"3"}]}""")
         assertEquals(ApplyState.APPLIED, list.devices.single().applyState)
         assertEquals(SyncFetchReason.PAYLOAD_TOO_LARGE, PayloadBudget.HINT_REASON)
+        // An M3 ack batch still decodes on the (strict) server; apply reports are optional.
+        assertEquals(emptyList(), ProtocolJson.strict.decodeFromString(AckBatch.serializer(), """{"acks":[]}""").alarms)
+        val report = ProtocolJson.strict.decodeFromString(AckBatch.serializer(), """{"alarms":[{"alarmId":"a","appliedRevision":"3"}]}""")
+        assertEquals(3L, report.alarms.single().appliedRevision)
     }
 
     @Test fun p8RequestAdditionsStayStrict() {

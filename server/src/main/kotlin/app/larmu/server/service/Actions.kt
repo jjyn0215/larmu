@@ -285,7 +285,7 @@ class Actions(private val app: App) {
 
     fun Transaction.acks(p: Principal, batch: AckBatch): AckBatchResult {
         requireAndroidActor(p)
-        if (batch.acks.size > 100 || batch.executions.size > 100) badRequest("BATCH_TOO_LARGE")
+        if (batch.acks.size > 100 || batch.executions.size > 100 || batch.alarms.size > 100) badRequest("BATCH_TOO_LARGE")
         val now = clock.now()
         var ignored = 0
         var acked = 0
@@ -305,8 +305,16 @@ class Actions(private val app: App) {
                     it[status] = ack.status.name; it[appliedRevision] = ack.appliedRevision; it[reason] = ack.reason?.take(64); it[receivedAt] = now
                 }
             }
-            // A definition ACK changes this device's apply state (G1): devices screens are told to refetch (G10).
-            if (event[SyncEvents.type] in setOf("ALARM_UPSERT", "ALARM_DELETE")) definitionAcked = true
+            // A definition ACK is apply evidence of this device session (G1); devices screens are told to refetch (G10).
+            if (event[SyncEvents.type] in setOf("ALARM_UPSERT", "ALARM_DELETE")) {
+                val alarm = loadAlarm(event[SyncEvents.aggregateId])
+                if (alarm != null) {
+                    val revision = event[SyncEvents.aggregateRevision]
+                    val applied = if (ack.status == AckStatus.APPLIED) minOf(ack.appliedRevision ?: revision, alarm.revision).takeIf { it > 0 } else null
+                    recordAlarmAck(p.deviceId, p.sessionEpoch, alarm.id, ack.status.name, revision, applied, now)
+                    definitionAcked = true
+                }
+            }
             val effectId = event[SyncEvents.effectId]
             if (effectId != null && ack.status != AckStatus.RECEIVED) {
                 // Per-device application record; ACK is never a new USER action and never re-fans out (PRD 6.4 반향·확인).
@@ -325,8 +333,16 @@ class Actions(private val app: App) {
         for (report in batch.executions) {
             if (recordExecution(p, report, now)) executions++ else ignored++
         }
-        if (definitionAcked) notifyUserDevices(p.userId)
-        return AckBatchResult(acked, executions, ignored)
+        // Apply reports (after a snapshot there is no event to ACK): readable alarms and revisions that exist only.
+        var reported = 0
+        for (report in batch.alarms) {
+            val alarm = runCatching { UUID.fromString(Uuids.requireCanonical(report.alarmId)) }.getOrNull()?.let { loadAlarm(it) }
+            if (alarm == null || !accessible(alarm, p.userId) || report.appliedRevision !in 1..alarm.revision) { ignored++; continue }
+            recordAlarmAck(p.deviceId, p.sessionEpoch, alarm.id, AckStatus.APPLIED.name, report.appliedRevision, report.appliedRevision, now)
+            reported++
+        }
+        if (definitionAcked || reported > 0) notifyUserDevices(p.userId)
+        return AckBatchResult(acked, executions, ignored, reported)
     }
 
     /** Execution report: identity verified by shared planning, reportedAt = server time, older executionSeq discarded. */

@@ -6,7 +6,9 @@ import app.larmu.server.db.Memberships
 import app.larmu.server.db.Participations
 import app.larmu.server.db.instant
 import app.larmu.server.db.jdbc
+import app.larmu.server.db.longOrNull
 import app.larmu.server.db.sqlQuery
+import app.larmu.server.db.sqlUpdate
 import app.larmu.server.db.uuid
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.protocol.AlarmDeviceStatusDto
@@ -24,46 +26,65 @@ import java.util.UUID
 
 private class LatestDefinitionEvent(val eventId: UUID, val revision: Long)
 private class Evidence(val status: String, val at: Instant?)
+private class SessionAck(val sessionEpoch: Long, val status: String, val revision: Long, val appliedRevision: Long?, val at: Instant)
 
 private fun Transaction.uuidArray(ids: Collection<UUID>): java.sql.Array = jdbc().createArrayOf("uuid", ids.toTypedArray())
 
 /**
+ * G1 evidence: a definition ACK or apply report of [deviceId]'s current session [sessionEpoch] (device_alarm_acks, V3). A newer
+ * session replaces older rows; within a session the highest event revision decides the status and the highest applied
+ * revision is kept. Independent of the 30-day sync log.
+ */
+fun Transaction.recordAlarmAck(deviceId: UUID, sessionEpoch: Long, alarmId: UUID, status: String, revision: Long, appliedRevision: Long?, now: Instant) {
+    sqlUpdate(
+        """INSERT INTO device_alarm_acks(device_id, alarm_id, session_epoch, status, revision, applied_revision, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (device_id, alarm_id) DO UPDATE SET
+               status = CASE WHEN device_alarm_acks.session_epoch < EXCLUDED.session_epoch OR EXCLUDED.revision >= device_alarm_acks.revision
+                             THEN EXCLUDED.status ELSE device_alarm_acks.status END,
+               revision = CASE WHEN device_alarm_acks.session_epoch < EXCLUDED.session_epoch THEN EXCLUDED.revision
+                               ELSE GREATEST(device_alarm_acks.revision, EXCLUDED.revision) END,
+               applied_revision = CASE WHEN device_alarm_acks.session_epoch < EXCLUDED.session_epoch THEN EXCLUDED.applied_revision
+                                       ELSE GREATEST(device_alarm_acks.applied_revision, EXCLUDED.applied_revision) END,
+               session_epoch = EXCLUDED.session_epoch,
+               at = EXCLUDED.at
+           WHERE device_alarm_acks.session_epoch <= EXCLUDED.session_epoch""",
+        deviceId, alarmId, sessionEpoch, status, revision, appliedRevision, now,
+    )
+}
+
+/**
  * G1: apply state of each alarm definition on each of the user's alarm-capable devices (design/final 기기 적용 상태), from the
- * server's own records only — the user's latest ALARM_UPSERT/ALARM_DELETE event per alarm, that event's delivery row and ACK
- * per device, and the highest revision any APPLIED ACK reported. A successful push is never an applied claim (PRD 7.3).
+ * server's own records of the device's **current session** only (devices.session_epoch): a re-login or logout makes earlier
+ * evidence meaningless, and nothing is inferred from a successful push (PRD 7.3). Current revision = C:
  *
- * Order of judgement: receiving off, binding off or not participating → OFF; an APPLIED ACK at or above the current
- * revision → APPLIED; otherwise the latest event of the current revision: FAILED/UNSUPPORTED ACK or dead delivery → FAILED,
- * any other ACK or a sent delivery → SENT, a queued delivery → PENDING, nothing for this device (the device that made the
- * change, no push address, or registered later and got it from its login snapshot) → UNKNOWN; no event of the current
- * revision in the retained log → UNKNOWN.
+ * - OFF: receiving off, binding off, or not participating.
+ * - APPLIED: the session ACKed APPLIED (or reported, AckBatch.alarms) revision ≥ C.
+ * - FAILED: the session ACKed FAILED/UNSUPPORTED for C, or C's push to this session died.
+ * - SENT: the session ACKed RECEIVED/STALE for C, or C's push to this session was handed to FCM.
+ * - PENDING: C's push to this session is queued.
+ * - UNKNOWN: none of these — the device made the change itself and has not ACKed, has no push address, logged in after the
+ *   change and has not reported, or C's event is older than the retained log.
  */
 fun Transaction.applyStates(userId: UUID, alarms: List<AlarmRecord>, devices: List<ResultRow>): Map<Pair<UUID, UUID>, AlarmDeviceStatusDto> {
     if (alarms.isEmpty() || devices.isEmpty()) return emptyMap()
     val alarmIds = alarms.map { it.id }
     val deviceIds = devices.map { it[Devices.id] }
+    val acks = sqlQuery(
+        "SELECT device_id, alarm_id, session_epoch, status, revision, applied_revision, at FROM device_alarm_acks WHERE device_id = ANY(?) AND alarm_id = ANY(?)",
+        uuidArray(deviceIds), uuidArray(alarmIds),
+    ) { (it.uuid("device_id")!! to it.uuid("alarm_id")!!) to
+        SessionAck(it.getLong("session_epoch"), it.getString("status"), it.getLong("revision"), it.longOrNull("applied_revision"), it.instant("at")!!) }.toMap()
     val latest = sqlQuery(
         """SELECT DISTINCT ON (aggregate_id) aggregate_id, event_id, aggregate_revision FROM sync_events
            WHERE user_id = ? AND type IN ('ALARM_UPSERT', 'ALARM_DELETE') AND aggregate_id = ANY(?)
            ORDER BY aggregate_id, event_seq DESC""",
         userId, uuidArray(alarmIds),
     ) { it.uuid("aggregate_id")!! to LatestDefinitionEvent(it.uuid("event_id")!!, it.getLong("aggregate_revision")) }.toMap()
-    val applied = sqlQuery(
-        """SELECT a.device_id, e.aggregate_id, max(COALESCE(a.applied_revision, e.aggregate_revision)) AS revision, max(a.received_at) AS at
-           FROM delivery_acks a JOIN sync_events e ON e.event_id = a.event_id
-           WHERE e.user_id = ? AND e.type IN ('ALARM_UPSERT', 'ALARM_DELETE') AND e.aggregate_id = ANY(?) AND a.device_id = ANY(?) AND a.status = 'APPLIED'
-           GROUP BY a.device_id, e.aggregate_id""",
-        userId, uuidArray(alarmIds), uuidArray(deviceIds),
-    ) { (it.uuid("device_id")!! to it.uuid("aggregate_id")!!) to (it.getLong("revision") to it.instant("at")) }.toMap()
     val events = latest.values.map { it.eventId }
-    val acks = if (events.isEmpty()) emptyMap() else sqlQuery(
-        "SELECT event_id, device_id, status, received_at FROM delivery_acks WHERE event_id = ANY(?) AND device_id = ANY(?)",
-        uuidArray(events), uuidArray(deviceIds),
-    ) { (it.uuid("event_id")!! to it.uuid("device_id")!!) to Evidence(it.getString("status"), it.instant("received_at")) }.toMap()
     val deliveries = if (events.isEmpty()) emptyMap() else sqlQuery(
-        "SELECT event_id, device_id, status, COALESCE(sent_at, created_at) AS at FROM delivery_outbox WHERE event_id = ANY(?) AND device_id = ANY(?)",
+        "SELECT event_id, device_id, session_epoch, status, COALESCE(sent_at, created_at) AS at FROM delivery_outbox WHERE event_id = ANY(?) AND device_id = ANY(?)",
         uuidArray(events), uuidArray(deviceIds),
-    ) { (it.uuid("event_id")!! to it.uuid("device_id")!!) to Evidence(it.getString("status"), it.instant("at")) }.toMap()
+    ) { Triple(it.uuid("event_id")!!, it.uuid("device_id")!!, it.getLong("session_epoch")) to Evidence(it.getString("status"), it.instant("at")) }.toMap()
     val bindings = Bindings.selectAll().where { (Bindings.deviceId inList deviceIds) and (Bindings.alarmId inList alarmIds) }
         .associate { (it[Bindings.deviceId] to it[Bindings.alarmId]) to BindingDto(it[Bindings.deviceId].toString(), it[Bindings.alarmId].toString(), it[Bindings.enabled], it[Bindings.revision]) }
     val epochs = Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }
@@ -79,30 +100,31 @@ fun Transaction.applyStates(userId: UUID, alarms: List<AlarmRecord>, devices: Li
     val out = HashMap<Pair<UUID, UUID>, AlarmDeviceStatusDto>()
     for (device in devices) {
         val deviceId = device[Devices.id]
+        val session = device[Devices.sessionEpoch]
         for (alarm in alarms) {
             val binding = bindings[deviceId to alarm.id]
-            val appliedRevision = applied[deviceId to alarm.id]
+            val ack = acks[deviceId to alarm.id]?.takeIf { it.sessionEpoch == session }
+            val current = alarm.revision
             val (state, at) = when {
                 !device[Devices.alarmEnabled] || binding?.enabled == false || !participating(alarm) -> ApplyState.OFF to null
-                appliedRevision != null && appliedRevision.first >= alarm.revision -> ApplyState.APPLIED to appliedRevision.second
+                ack?.appliedRevision != null && ack.appliedRevision >= current -> ApplyState.APPLIED to ack.at
+                ack != null && ack.revision == current && ack.status in setOf("FAILED", "UNSUPPORTED") -> ApplyState.FAILED to ack.at
+                ack != null && ack.revision == current -> ApplyState.SENT to ack.at
                 else -> {
-                    val event = latest[alarm.id]?.takeIf { it.revision == alarm.revision }
-                    val ack = event?.let { acks[it.eventId to deviceId] }
-                    val delivery = event?.let { deliveries[it.eventId to deviceId] }
-                    when {
-                        event == null -> ApplyState.UNKNOWN to null
-                        ack != null && ack.status in setOf("FAILED", "UNSUPPORTED") -> ApplyState.FAILED to ack.at
-                        ack != null -> ApplyState.SENT to ack.at
-                        delivery?.status == "dead" -> ApplyState.FAILED to delivery.at
-                        delivery?.status == "sent" -> ApplyState.SENT to delivery.at
-                        delivery != null -> ApplyState.PENDING to delivery.at
-                        else -> ApplyState.UNKNOWN to null
+                    val event = latest[alarm.id]?.takeIf { it.revision == current }
+                    when (val delivery = event?.let { deliveries[Triple(it.eventId, deviceId, session)] }) {
+                        null -> ApplyState.UNKNOWN to null
+                        else -> when (delivery.status) {
+                            "dead" -> ApplyState.FAILED
+                            "sent" -> ApplyState.SENT
+                            else -> ApplyState.PENDING
+                        } to delivery.at
                     }
                 }
             }
             out[deviceId to alarm.id] = AlarmDeviceStatusDto(
                 deviceId = deviceId.toString(), platform = Platform.valueOf(device[Devices.platform]), alarmEnabled = device[Devices.alarmEnabled],
-                binding = binding, applyState = state, appliedRevision = appliedRevision?.first, updatedAt = at, lastSeenAt = device[Devices.lastSeenAt],
+                binding = binding, applyState = state, appliedRevision = ack?.appliedRevision, updatedAt = at, lastSeenAt = device[Devices.lastSeenAt],
             )
         }
     }

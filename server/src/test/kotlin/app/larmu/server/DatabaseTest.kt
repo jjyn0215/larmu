@@ -9,13 +9,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Flyway V1→V2 on PostgreSQL 17.5 and commit-time NOTIFY of the delivery queue (PRD 6.2). */
+/** Flyway V1→V3 on PostgreSQL 17.5 and commit-time NOTIFY of the delivery queue (PRD 6.2). */
 class DatabaseTest {
     @Test fun migrationsApplyAndNotifyFiresOnlyAfterCommit() {
         val name = Pg.freshDatabase()
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2"), versions)
+            assertEquals(listOf("1", "2", "3"), versions)
             val legacy = db.blockingTx { sqlQuery("SELECT to_regclass('public.outbox') IS NULL") { it.getBoolean(1) } }.single()
             assertTrue(legacy, "M0 skeleton queue is replaced")
             DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { listener ->
