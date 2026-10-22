@@ -15,7 +15,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v4
       # Shared fixture expectations come from an independent Python reference (zoneinfo/uuid/hashlib).
       - run: python3 -I shared/fixtures/tools/reference.py && git diff --exit-code -- shared/fixtures
