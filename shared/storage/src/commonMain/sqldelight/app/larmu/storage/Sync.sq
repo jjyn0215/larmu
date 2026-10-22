@@ -107,6 +107,11 @@ SELECT payload FROM outbox WHERE owner_ns = ? AND kind = ? AND aggregate_id = ? 
 countPendingRevocations:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF');
 
+-- Open revocations whose last attempt failed: the off holds on this device but the server has not taken it (the app shows it).
+selectRevocationErrors:
+SELECT kind, aggregate_id, attempt, last_error FROM outbox WHERE owner_ns = ? AND status = 'PENDING'
+  AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND last_error IS NOT NULL ORDER BY id;
+
 markOutboxDone:
 UPDATE outbox SET status = 'DONE', last_error = NULL WHERE id = ?;
 

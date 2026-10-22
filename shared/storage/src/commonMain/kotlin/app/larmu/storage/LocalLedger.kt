@@ -70,9 +70,12 @@ enum class RevocationKind { CONSENT_REVOKE, DEVICE_RECEIVE_OFF, SHARE_OFF }
 @Target(AnnotationTarget.FUNCTION)
 annotation class RevocationOutboxApi
 
-/** Routing rules every outbox uploader shares (design/final 철회 outbox). */
+/** Routing rules every outbox uploader shares (design/final 철회 outbox, PRD 6.4 큐·삭제). */
 object OutboxRouting {
     private val REVOCATIONS = RevocationKind.entries.map { it.name }.toSet()
+
+    /** PRD 6.4 큐·삭제: the answers that end a row for good — the target is gone or not ours. */
+    val TERMINAL: Set<Int> = setOf(403, 404, 410)
 
     fun isRevocation(kind: String): Boolean = kind in REVOCATIONS
 
@@ -81,7 +84,24 @@ object OutboxRouting {
      * the server side ON — while any other unknown kind ends as terminal.
      */
     fun keepWhenUnmapped(kind: String): Boolean = isRevocation(kind)
+
+    /**
+     * Whether a non-2xx answer [status] (null: none) ends a row of [kind] for good. No answer, 401, 408, 429 and 5xx never do
+     * (retried with backoff and the same key). Any other answer ends an ordinary row — a retry cannot change a 400/409/422
+     * either — but a revocation only on [TERMINAL]: FR-025, an off never lapses silently, so 400/409/422 keep it queued.
+     */
+    fun ends(kind: String, status: Int?): Boolean = when {
+        status == null || status == 401 || status == 408 || status == 429 || status >= 500 -> false
+        isRevocation(kind) -> status in TERMINAL
+        else -> true
+    }
 }
+
+/**
+ * A revocation still queued after a failed attempt (design/final 철회 outbox): the app shows that the off holds on this device
+ * but the server has not taken it. [status] is the last HTTP answer, null when there was none.
+ */
+data class RevocationError(val kind: RevocationKind, val aggregateId: String, val attempts: Long, val status: Int?, val error: String)
 
 /** What a logout would leave behind (design/final 로그아웃·재로그인): unsent drafts are lost, revocations stay queued. */
 data class LogoutWarning(val drafts: Long, val revocations: Long)
@@ -375,12 +395,17 @@ class LocalLedger(private val db: AlarmDatabase) {
             flag(g?.revokedSince, ActionType.SNOOZE), consent.source.name, flag(consent.unmet, ActionType.DISMISS), flag(consent.unmet, ActionType.SNOOZE)))
     }
 
-    fun loadConsent(ns: String, alarmId: String, userId: String): LocalConsent? = sync.selectConsent(ns, alarmId, userId).executeAsOneOrNull()?.let { r ->
+    /** The device copy with its queued revokes, read in one transaction. */
+    fun loadConsent(ns: String, alarmId: String, userId: String): LocalConsent? = db.transactionWithResult {
+        sync.selectConsent(ns, alarmId, userId).executeAsOneOrNull()?.let { r -> consent(ns, r) }
+    }
+
+    private fun consent(ns: String, r: Consent_state): LocalConsent {
         fun types(dismiss: Long, snooze: Long) = buildSet { if (dismiss == 1L) add(ActionType.DISMISS); if (snooze == 1L) add(ActionType.SNOOZE) }
-        LocalConsent(
+        return LocalConsent(
             Participation(r.alarm_id, r.user_id, r.opted_in == 1L, r.revision, r.membership_epoch, r.snooze_minutes.toInt(), ActionScope.valueOf(r.dismiss_scope),
                 ActionScope.valueOf(r.snooze_scope), r.allow_remote_dismiss == 1L, r.allow_remote_snooze == 1L, r.dismiss_consent_epoch, r.snooze_consent_epoch),
-            queuedConsentRevokes(ns, alarmId),
+            queuedConsentRevokes(ns, r.alarm_id),
             r.grant_base_revision?.let { base ->
                 PendingGrant(types(r.pending_grant_dismiss, r.pending_grant_snooze), base, types(r.grant_base_allow_dismiss, r.grant_base_allow_snooze),
                     types(r.grant_revoked_dismiss, r.grant_revoked_snooze))
@@ -511,16 +536,18 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     /**
      * "스냅숏보다 pending revoke 우선" (design/final): receiving as the app must treat it — false while an off is queued for
-     * [deviceId], otherwise the server value; null while no server value is known.
+     * [deviceId], otherwise the server value; null while no server value is known. Both are read in one transaction.
      */
-    fun receiveEnabled(ns: String, deviceId: String): Boolean? =
+    fun receiveEnabled(ns: String, deviceId: String): Boolean? = db.transactionWithResult {
         if (openRevocations(ns, RevocationKind.DEVICE_RECEIVE_OFF, deviceId).isNotEmpty()) false
         else sync.selectDeviceReceive(ns, deviceId).executeAsOneOrNull()?.let { it == 1L }
+    }
 
     /** Same rule for response sharing in [groupId]. */
-    fun shareResponse(ns: String, groupId: String): Boolean? =
+    fun shareResponse(ns: String, groupId: String): Boolean? = db.transactionWithResult {
         if (openRevocations(ns, RevocationKind.SHARE_OFF, groupId).isNotEmpty()) false
         else sync.selectShareState(ns, groupId).executeAsOneOrNull()?.let { it.share_response == 1L }
+    }
 
     /** The receive-off row got its 2xx: the answer (the device's alarmEnabled after it) is stored and the row ends, together. */
     fun completeReceiveOff(ns: String, outboxId: Long, alarmEnabled: Boolean) = db.transaction {
@@ -568,13 +595,27 @@ class LocalLedger(private val db: AlarmDatabase) {
         sync.markOutboxDone(id)
     }
 
-    fun retry(id: Long, nextAttemptAt: Instant, error: String) { sync.markOutboxRetry(nextAttemptAt.toEpochMilliseconds(), error, id) }
-
     /**
-     * 403/404/410 and other terminal answers end the row; it is never retried (PRD 6.4 큐·삭제). For a revocation the queued off
-     * ends with it: the alarm, membership or device is gone, and the server value decides from then on.
+     * Row [id] got a non-2xx answer [status] (null: none — offline, timeout). When [OutboxRouting.ends] it, the row becomes DEAD
+     * and is never retried; for a revocation that is only 403/404/410 (PRD 6.4), and the off ends with it — the alarm,
+     * membership or device is gone and the server value decides. Otherwise the row stays queued (a revocation keeps blocking,
+     * FR-025) and is tried again at [nextAttemptAt] — exponential backoff with jitter, same idempotency key — with [error] kept
+     * on it for the app ([revocationErrors]). Returns true if the row ended.
      */
-    fun dead(id: Long, error: String) { sync.markOutboxDead(error, id) }
+    fun fail(id: Long, status: Int?, error: String, nextAttemptAt: Instant): Boolean = db.transactionWithResult {
+        require(status == null || status !in 200..299) { "a 2xx completes the row" }
+        val kind = sync.selectOutboxById(id).executeAsOneOrNull()?.kind ?: return@transactionWithResult false
+        val text = "${status ?: NO_ANSWER}: $error"
+        val ends = OutboxRouting.ends(kind, status)
+        if (ends) sync.markOutboxDead(text, id) else sync.markOutboxRetry(nextAttemptAt.toEpochMilliseconds(), text, id)
+        ends
+    }
+
+    /** Revocations still queued after a failed attempt, oldest first (the app shows them; see [RevocationError]). */
+    fun revocationErrors(ns: String): List<RevocationError> = sync.selectRevocationErrors(ns).executeAsList().map { r ->
+        val text = r.last_error!!
+        RevocationError(RevocationKind.valueOf(r.kind), r.aggregate_id, r.attempt, text.substringBefore(": ").toIntOrNull(), text.substringAfter(": "))
+    }
     fun outboxCount(ns: String, status: String): Long = sync.countOutbox(ns, status).executeAsOne()
 
     // ---------------- cursor / session ----------------
@@ -622,6 +663,8 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     private companion object {
         const val KIND_ALARM = "ALARM"
+        /** Status text of a failed attempt without any answer (offline, timeout). */
+        const val NO_ANSWER = "no answer"
         /** cancel_reason of a started occurrence closed by the user's own local opt-out (not a CancelReason of the plan). */
         const val CANCEL_LOCAL_OPT_OUT = "LOCAL_OPT_OUT"
         /** Terminal rows older than this are left out of reconcile input (see selectOccurrencesForReconcile). */

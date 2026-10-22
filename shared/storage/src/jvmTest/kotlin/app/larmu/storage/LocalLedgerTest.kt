@@ -164,8 +164,8 @@ class LocalLedgerTest {
         assertEquals(false, ledger.enqueue(ns, upload("k1"), t0))
         val due = ledger.due(ns, t0)
         assertEquals(listOf("k1", "k2"), due.map { it.idempotency_key })
-        ledger.retry(due[0].id, t("2026-10-13T06:00:30Z"), "503")
-        ledger.dead(due[1].id, "403")
+        assertEquals(false, ledger.fail(due[0].id, 503, "unavailable", t("2026-10-13T06:00:30Z")))
+        assertEquals(true, ledger.fail(due[1].id, 403, "forbidden", t0))
         assertTrue(ledger.due(ns, t0).isEmpty())
         assertEquals(listOf("k1"), ledger.due(ns, t("2026-10-13T06:00:30Z")).map { it.idempotency_key })
         assertEquals(1, ledger.due(ns, t("2026-10-13T06:00:30Z")).single().attempt)
@@ -345,7 +345,7 @@ class LocalLedgerTest {
         ledger.enqueue(ns, OutboxItem("s1", OutboxKind.SESSION_REVOKE, "device", "{}"), t0)
         ledger.enqueue(ns, upload("a1"), t0)
         val r1 = ledger.due(ns, t0).first { it.idempotency_key == "r1" }
-        ledger.retry(r1.id, t("2026-10-13T06:05:00Z"), "503")
+        ledger.fail(r1.id, 503, "unavailable", t("2026-10-13T06:05:00Z"))
         // The revocation waits for its retry: the session revoke must not go first and end the session it still needs.
         assertEquals(listOf("a1"), ledger.due(ns, t("2026-10-13T06:01:00Z")).map { it.idempotency_key })
         assertEquals(listOf("r1", "a1"), ledger.due(ns, t("2026-10-13T06:05:00Z")).map { it.idempotency_key })
@@ -382,9 +382,15 @@ class LocalLedgerTest {
         ledger.enqueue(ns, OutboxItem("rv1", OutboxKind.CONSENT_REVOKE, alarm, "not json"), t0)
         assertEquals(ActionType.entries.toSet(), ledger.loadConsent(ns, alarm, user)!!.pendingRevoke)
         assertEquals(false, ledger.loadConsent(ns, alarm, user)!!.allows(ActionType.SNOOZE))
-        // The server cannot read it either (400, terminal): the block ends with the row and the server value decides.
-        ledger.dead(ledger.due(ns, t0).single().id, "400")
+        // The server cannot read it either (400): not terminal for a revocation, so both stay blocked and the error shows.
+        val row = ledger.due(ns, t0).single().id
+        assertEquals(false, ledger.fail(row, 400, "BAD_REQUEST", t("2026-10-13T06:10:00Z")))
+        assertEquals(ActionType.entries.toSet(), ledger.loadConsent(ns, alarm, user)!!.pendingRevoke)
+        assertEquals(listOf(RevocationError(RevocationKind.CONSENT_REVOKE, alarm, 1, 400, "BAD_REQUEST")), ledger.revocationErrors(ns))
+        // Only a terminal answer (the alarm is gone) ends it; then the server value decides.
+        assertEquals(true, ledger.fail(row, 404, "NOT_FOUND", t("2026-10-13T06:20:00Z")))
         assertEquals(LocalConsent(on), ledger.loadConsent(ns, alarm, user))
+        assertEquals(emptyList(), ledger.revocationErrors(ns))
         // Answered instead, it ends the same way, the answer taken as the newer value.
         ledger.enqueue(ns, OutboxItem("rv2", OutboxKind.CONSENT_REVOKE, alarm, "{}"), t0)
         assertEquals(ActionType.entries.toSet(), ledger.loadConsent(ns, alarm, user)!!.pendingRevoke)
@@ -534,8 +540,48 @@ class LocalLedgerTest {
         // An off the server refuses for good (the device is gone) ends with its row: the server value decides.
         ledger.enqueueRevocation(ns, RevocationKind.DEVICE_RECEIVE_OFF, device, """{"alarmEnabled":false}""", "d2", t0)
         assertEquals(false, ledger.receiveEnabled(ns, device))
-        ledger.dead(ledger.due(ns, t0).single().id, "404")
+        assertEquals(true, ledger.fail(ledger.due(ns, t0).single().id, 404, "device gone", t0))
         assertEquals(true, ledger.receiveEnabled(ns, device))
+    }
+
+    /** Review alt2: PRD 6.4 ends a row only on 403/404/410; every other answer keeps a revocation queued and blocking (FR-025). */
+    @Test fun aRefusedRevocationKeepsBlockingUntilATerminalAnswer() {
+        val t0 = t("2026-10-13T06:00:00Z")
+        val later = t("2026-10-13T07:00:00Z")
+        val device = "33333333-3333-4333-8333-333333333333"
+        val group = "99999999-9999-4999-8999-999999999999"
+        ledger.saveConsent(ns, LocalConsent(Participation(alarm, user, true, 4, 3, allowRemoteDismiss = true, dismissConsentEpoch = 2)))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), "c1", t0)
+        ledger.applyServerReceive(ns, device, true)
+        ledger.enqueueRevocation(ns, RevocationKind.DEVICE_RECEIVE_OFF, device, """{"alarmEnabled":false}""", "d1", t0)
+        assertEquals(Outcome.APPLIED, ledger.applyServerSharing(ns, group, true, 5))
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, group, """{"shareResponse":false,"baseShareRevision":"5"}""", "s1", t0)
+        val rows = ledger.due(ns, t0).map { it.id }
+        fun effective() = listOf(ledger.loadConsent(ns, alarm, user)!!.allows(ActionType.DISMISS), ledger.receiveEnabled(ns, device), ledger.shareResponse(ns, group))
+        // No answer, retryable answers and refusals a retry cannot change (400/409/422) alike keep all three queued and blocking.
+        listOf(null, 401, 408, 429, 500, 503, 400, 409, 422).forEach { status ->
+            rows.forEach { assertEquals(false, ledger.fail(it, status, "refused", later), "status $status") }
+        }
+        assertEquals(listOf(false, false, false), effective())
+        assertEquals(3, ledger.logoutWarning(ns).revocations)
+        // The error stays on each row for the app: what, which target, how many attempts, the last answer.
+        assertEquals(listOf(RevocationError(RevocationKind.CONSENT_REVOKE, alarm, 9, 422, "refused"),
+            RevocationError(RevocationKind.DEVICE_RECEIVE_OFF, device, 9, 422, "refused"), RevocationError(RevocationKind.SHARE_OFF, group, 9, 422, "refused")),
+            ledger.revocationErrors(ns))
+        // Tried again at the given time with the same key; nothing (not even the session revoke) goes out before.
+        ledger.enqueue(ns, OutboxItem("logout", OutboxKind.SESSION_REVOKE, "device", "{}"), t0)
+        assertEquals(emptyList(), ledger.due(ns, t0).map { it.idempotency_key })
+        assertEquals(listOf("c1", "d1", "s1"), ledger.due(ns, later).map { it.idempotency_key })
+        // A terminal answer (403/404/410: the alarm, device or membership is gone) ends each; the server value decides.
+        assertEquals(listOf(true, true, true), rows.zip(listOf(403, 404, 410)).map { (id, status) -> ledger.fail(id, status, "gone", later) })
+        assertEquals(listOf(true, true, true), effective())
+        assertEquals(emptyList(), ledger.revocationErrors(ns))
+        assertEquals(listOf("logout"), ledger.due(ns, later).map { it.idempotency_key })
+        // An ordinary row still ends on a refusal; a 2xx is never a failure; a row that is gone changes nothing.
+        ledger.enqueue(ns, upload("a1"), t0)
+        assertEquals(true, ledger.fail(ledger.due(ns, later).first { it.idempotency_key == "a1" }.id, 422, "UNPROCESSABLE", later))
+        assertFails { ledger.fail(rows[0], 200, "ok", later) }
+        assertEquals(false, ledger.fail(999, 404, "gone", later))
     }
 
     @Test fun revocationKindsAreKeptWhenAnUploaderCannotRouteThem() {

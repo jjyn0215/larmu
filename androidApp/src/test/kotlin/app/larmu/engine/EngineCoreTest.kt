@@ -403,7 +403,7 @@ class EngineCoreTest {
         assertTrue(rig.ringing.active.containsKey(today))
         // Current consent: applied, ringing stops, recorded as GROUP_APPLIED (not an own response, no outbox).
         // (The queued revoke is the only record of it; ending it as terminal leaves the confirmed consent deciding again.)
-        rig.ledger.dead(rig.ledger.due(s.ns, rig.clock.now).single().id, "TEST")
+        rig.ledger.fail(rig.ledger.due(s.ns, rig.clock.now).single().id, 404, "TEST", rig.clock.now)
         assertEquals(Outcome.APPLIED, rig.core.applyRemoteEffect("ev3", effect("f3", 4))!!.outcome)
         assertTrue(!rig.ringing.active.containsKey(today))
         assertEquals(ResponseVisibility.Source.GROUP_APPLIED, member(today)!!.dismissSource)
