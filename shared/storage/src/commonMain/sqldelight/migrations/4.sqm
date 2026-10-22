@@ -1,0 +1,60 @@
+-- v4 (P8) -> v5 (P8 2nd re-review): a revoke the server has not taken yet is read from the open outbox row only (LocalLedger), so
+-- consent_state loses its pending_revoke copy, which could outlive the revocation and block receiving for good. Server-confirmed
+-- device receiving and response sharing get their own tables, written from server answers only.
+-- SQLite 3.22 (API 29) has no DROP COLUMN: consent_state is renamed, created with the current DDL, copied without the two
+-- columns, and the old table dropped. LedgerMigrationTest proves migrate(4->5) keeps the rows and yields the fresh v5 schema.
+ALTER TABLE consent_state RENAME TO consent_state_v4;
+
+CREATE TABLE consent_state (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  opted_in INTEGER NOT NULL CHECK (opted_in IN (0, 1)),
+  revision INTEGER NOT NULL,
+  membership_epoch INTEGER,
+  snooze_minutes INTEGER NOT NULL,
+  dismiss_scope TEXT NOT NULL,
+  snooze_scope TEXT NOT NULL,
+  allow_remote_dismiss INTEGER NOT NULL CHECK (allow_remote_dismiss IN (0, 1)),
+  allow_remote_snooze INTEGER NOT NULL CHECK (allow_remote_snooze IN (0, 1)),
+  dismiss_consent_epoch INTEGER NOT NULL,
+  snooze_consent_epoch INTEGER NOT NULL,
+  pending_grant_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_dismiss IN (0, 1)),
+  pending_grant_snooze INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_snooze IN (0, 1)),
+  grant_base_revision INTEGER,
+  grant_base_allow_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (grant_base_allow_dismiss IN (0, 1)),
+  grant_base_allow_snooze INTEGER NOT NULL DEFAULT 0 CHECK (grant_base_allow_snooze IN (0, 1)),
+  grant_revoked_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (grant_revoked_dismiss IN (0, 1)),
+  grant_revoked_snooze INTEGER NOT NULL DEFAULT 0 CHECK (grant_revoked_snooze IN (0, 1)),
+  source TEXT NOT NULL DEFAULT 'SNAPSHOT' CHECK (source IN ('SNAPSHOT', 'LOCAL_REVOKE', 'EXPLICIT')),
+  unmet_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (unmet_dismiss IN (0, 1)),
+  unmet_snooze INTEGER NOT NULL DEFAULT 0 CHECK (unmet_snooze IN (0, 1)),
+  PRIMARY KEY (owner_ns, alarm_id, user_id),
+  CHECK ((pending_grant_dismiss = 0 AND pending_grant_snooze = 0) = (grant_base_revision IS NULL))
+);
+
+INSERT INTO consent_state(owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope,
+  allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_grant_dismiss, pending_grant_snooze,
+  grant_base_revision, grant_base_allow_dismiss, grant_base_allow_snooze, grant_revoked_dismiss, grant_revoked_snooze, source,
+  unmet_dismiss, unmet_snooze)
+SELECT owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope,
+  allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_grant_dismiss, pending_grant_snooze,
+  grant_base_revision, grant_base_allow_dismiss, grant_base_allow_snooze, grant_revoked_dismiss, grant_revoked_snooze, source,
+  unmet_dismiss, unmet_snooze FROM consent_state_v4;
+
+DROP TABLE consent_state_v4;
+
+CREATE TABLE device_receive (
+  owner_ns TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  alarm_enabled INTEGER NOT NULL CHECK (alarm_enabled IN (0, 1)),
+  PRIMARY KEY (owner_ns, device_id)
+);
+
+CREATE TABLE share_state (
+  owner_ns TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  share_response INTEGER NOT NULL CHECK (share_response IN (0, 1)),
+  share_revision INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, group_id)
+);

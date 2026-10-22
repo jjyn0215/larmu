@@ -398,11 +398,12 @@ class EngineCoreTest {
         assertEquals(Outcome.REJECTED, rig.core.applyRemoteEffect("ev1", effect("f1", 3))!!.outcome)
         assertTrue(rig.ringing.active.containsKey(today))
         // Local revoke pending: rejected even with the right epoch (PRD 6.4 pending revoke 우선).
-        rig.ledger.saveConsent(s.ns, LocalConsent(optedIn, setOf(ActionType.DISMISS)))
+        rig.ledger.revokeConsentLocally(s.ns, alarm, s.userId, setOf(ActionType.DISMISS), "rv1", rig.clock.now)
         assertEquals("PENDING_REVOKE", rig.core.applyRemoteEffect("ev2", effect("f2", 4))!!.reason)
         assertTrue(rig.ringing.active.containsKey(today))
         // Current consent: applied, ringing stops, recorded as GROUP_APPLIED (not an own response, no outbox).
-        rig.ledger.saveConsent(s.ns, LocalConsent(optedIn))
+        // (The queued revoke is the only record of it; ending it as terminal leaves the confirmed consent deciding again.)
+        rig.ledger.dead(rig.ledger.due(s.ns, rig.clock.now).single().id, "TEST")
         assertEquals(Outcome.APPLIED, rig.core.applyRemoteEffect("ev3", effect("f3", 4))!!.outcome)
         assertTrue(!rig.ringing.active.containsKey(today))
         assertEquals(ResponseVisibility.Source.GROUP_APPLIED, member(today)!!.dismissSource)

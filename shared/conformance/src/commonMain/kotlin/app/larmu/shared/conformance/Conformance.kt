@@ -445,6 +445,7 @@ private fun consent(ctx: Ctx, root: JsonObject) {
                         val actual = local.receiver(ActionType.valueOf(r.str("type")))
                         ctx.eq("step$i receiver", "${r.bool("allow")} ${r.long("epoch")} ${r.bool("pendingRevoke")}", "${actual.allow} ${actual.epoch} ${actual.pendingRevoke}")
                     }
+                    check.optLong("revision")?.let { ctx.eq("step$i revision", it, local.confirmed.revision) }
                     return@forEachIndexed
                 }
                 when (step.str("op")) {
@@ -454,6 +455,9 @@ private fun consent(ctx: Ctx, root: JsonObject) {
                         local = next
                         ctx.eq("step$i outcome", step.str("expect"), outcome.name)
                     }
+                    "revokeSettled" -> local = local.revokeSettled(actionTypes(step.arr("types")), participation(step.obj("answer"), alarm))
+                    "revokeDropped" -> local = local.revokeDropped(actionTypes(step.arr("types")))
+                    else -> error("unknown op ${step.str("op")}")
                 }
             }
         }
@@ -577,10 +581,16 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
                     if (check.has("unmet")) ctx.eq("step$i unmet", check.arr("unmet").map { it.jsonPrimitive.content }.sorted(), typeNames(local.unmet))
                     check.optStr("revision")?.let { ctx.eq("step$i revision", it.toLong(), local.confirmed.revision) }
                     check.optStr("dismissConsentEpoch")?.let { ctx.eq("step$i dismissConsentEpoch", it.toLong(), local.confirmed.dismissConsentEpoch) }
+                    check.optObj("receiver")?.let { r ->
+                        val actual = local.receiver(ActionType.valueOf(r.str("type")))
+                        ctx.eq("step$i receiver", "${r.bool("allow")} ${r.long("epoch")} ${r.bool("pendingRevoke")}", "${actual.allow} ${actual.epoch} ${actual.pendingRevoke}")
+                    }
                     return@forEachIndexed
                 }
                 when (step.str("op")) {
                     "revokeLocally" -> local = local.revokeLocally(actionTypes(step.arr("types")))
+                    "revokeSettled" -> local = local.revokeSettled(actionTypes(step.arr("types")), part(step.obj("answer")))
+                    "revokeDropped" -> local = local.revokeDropped(actionTypes(step.arr("types")))
                     "grantLocally" -> if (step.optStr("expect") == "ERROR") ctx.fails("step$i grantLocally") { local.grantLocally(actionTypes(step.arr("types"))) }
                         else local = local.grantLocally(actionTypes(step.arr("types")))
                     "applyServer" -> {

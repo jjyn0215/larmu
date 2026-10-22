@@ -32,6 +32,7 @@ import app.larmu.shared.domain.PlannedOccurrence
 import app.larmu.shared.domain.ReconcileAction
 import app.larmu.shared.domain.ReconcileDecision
 import app.larmu.shared.domain.Reconciler
+import app.larmu.shared.domain.RevisionGuard
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
@@ -54,8 +55,9 @@ enum class OutboxKind { ACTION, CONSENT_REVOKE, ALARM_WRITE, IMPORT, ACK, SESSIO
 /**
  * The revocation outbox (design/final 철회 outbox, v4): ① remote consent revoke ② this account's device receiving off
  * ③ response sharing off. Already applied on this device, only the server write is pending; these rows are sent before
- * anything else and survive an account purge. Kept apart from [OutboxKind] so existing exhaustive mappings stay valid;
- * the stored `kind` strings share the outbox table (CONSENT_REVOKE is the same string in both).
+ * anything else and survive an account purge. An open row is the only record that the off is unsent (v5), and it ends only
+ * together with the server's answer (LocalLedger.complete* methods) or as terminal. Kept apart from [OutboxKind] so existing
+ * exhaustive mappings stay valid; the stored `kind` strings share the outbox table (CONSENT_REVOKE is the same string in both).
  */
 enum class RevocationKind { CONSENT_REVOKE, DEVICE_RECEIVE_OFF, SHARE_OFF }
 
@@ -341,20 +343,33 @@ class LocalLedger(private val db: AlarmDatabase) {
     /** Direct Boot minimum view: what to re-arm at LOCKED_BOOT_COMPLETED. */
     fun armed(ns: String): List<SelectArmed> = occ.selectArmed(ns).executeAsList()
 
-    // ---------------- consent ----------------
+    // ---------------- consent (one source per fact) ----------------
+    //
+    // confirmed = consent_state: the newest server value taken (sync, snapshot, event, a revoke's or grant's answer).
+    // unsent    = the open CONSENT_REVOKE outbox rows of the alarm (payload type, unreadable = both); never copied anywhere.
+    // receiving = confirmed ON and not unsent (LocalConsent.allows / receiver).
+    // A revoke row ends only together with its answer (completeConsentRevoke) or as terminal (dead); from then on the confirmed
+    // value alone decides, so a revoke can neither outlive the server taking it nor vanish before.
 
     /**
-     * Stores the device copy. Consent revokes still queued in this namespace's outbox are kept as pending whatever [consent]
-     * says — after a logout/login the snapshot's ON never beats them (design/final: 스냅숏보다 pending revoke 우선).
+     * Stores the device copy: the confirmed value, the pending grant, source and badge. [LocalConsent.pendingRevoke] is not
+     * stored — it is read back from the outbox — so it must already be queued there ([revokeConsentLocally]). A stale copy is
+     * refused rather than written: the confirmed value never moves back (revision or a consent epoch lower than stored).
      */
     fun saveConsent(ns: String, consent: LocalConsent) = db.transaction {
         val p = consent.confirmed
+        val queued = queuedConsentRevokes(ns, p.alarmId)
+        require(queued.containsAll(consent.pendingRevoke)) { "pending revokes are read from the outbox: ${consent.pendingRevoke - queued} is not queued" }
+        sync.selectConsent(ns, p.alarmId, p.userId).executeAsOneOrNull()?.let { s ->
+            require(p.revision >= s.revision && p.dismissConsentEpoch >= s.dismiss_consent_epoch && p.snoozeConsentEpoch >= s.snooze_consent_epoch) {
+                "stale copy of ${p.alarmId}: the confirmed value never moves back"
+            }
+        }
         val g = consent.pendingGrant
-        val pending = consent.pendingRevoke + queuedConsentRevokes(ns, p.alarmId)
         fun flag(types: Set<ActionType>?, t: ActionType): Long = if (types != null && t in types) 1 else 0
         sync.upsertConsent(Consent_state(ns, p.alarmId, p.userId, if (p.optedIn) 1 else 0, p.revision, p.membershipEpoch, p.snoozeMinutes.toLong(),
             p.dismissScope.name, p.snoozeScope.name, if (p.allowRemoteDismiss) 1 else 0, if (p.allowRemoteSnooze) 1 else 0,
-            p.dismissConsentEpoch, p.snoozeConsentEpoch, flag(pending, ActionType.DISMISS), flag(pending, ActionType.SNOOZE),
+            p.dismissConsentEpoch, p.snoozeConsentEpoch,
             flag(g?.types, ActionType.DISMISS), flag(g?.types, ActionType.SNOOZE), g?.baseRevision,
             flag(g?.baseAllowed, ActionType.DISMISS), flag(g?.baseAllowed, ActionType.SNOOZE), flag(g?.revokedSince, ActionType.DISMISS),
             flag(g?.revokedSince, ActionType.SNOOZE), consent.source.name, flag(consent.unmet, ActionType.DISMISS), flag(consent.unmet, ActionType.SNOOZE)))
@@ -365,7 +380,7 @@ class LocalLedger(private val db: AlarmDatabase) {
         LocalConsent(
             Participation(r.alarm_id, r.user_id, r.opted_in == 1L, r.revision, r.membership_epoch, r.snooze_minutes.toInt(), ActionScope.valueOf(r.dismiss_scope),
                 ActionScope.valueOf(r.snooze_scope), r.allow_remote_dismiss == 1L, r.allow_remote_snooze == 1L, r.dismiss_consent_epoch, r.snooze_consent_epoch),
-            types(r.pending_revoke_dismiss, r.pending_revoke_snooze) + queuedConsentRevokes(ns, alarmId),
+            queuedConsentRevokes(ns, alarmId),
             r.grant_base_revision?.let { base ->
                 PendingGrant(types(r.pending_grant_dismiss, r.pending_grant_snooze), base, types(r.grant_base_allow_dismiss, r.grant_base_allow_snooze),
                     types(r.grant_revoked_dismiss, r.grant_revoked_snooze))
@@ -384,13 +399,53 @@ class LocalLedger(private val db: AlarmDatabase) {
         current.grantLocally(types).also { saveConsent(ns, it) }
     }
 
-    /** Local revoke blocks immediately and queues the fail-safe server write in the same transaction. */
-    fun revokeConsentLocally(ns: String, alarmId: String, userId: String, types: Set<ActionType>, upload: OutboxItem, now: Instant): LocalConsent = db.transactionWithResult {
-        val current = requireNotNull(loadConsent(ns, alarmId, userId)) { "no participation for $alarmId" }
-        current.revokeLocally(types).also {
-            saveConsent(ns, it)
-            sync.insertOutbox(ns, upload.idempotencyKey, upload.kind.name, upload.aggregateId, upload.payload, now.toEpochMilliseconds(), now.toEpochMilliseconds())
+    /**
+     * Local revoke: blocks at once and queues the fail-safe server write in the same transaction. The payload is built here, so
+     * what blocks is exactly what is sent.
+     */
+    fun revokeConsentLocally(ns: String, alarmId: String, userId: String, types: Set<ActionType>, idempotencyKey: String, now: Instant): LocalConsent =
+        db.transactionWithResult {
+            require(types.isNotEmpty()) { "nothing to revoke" }
+            val current = requireNotNull(loadConsent(ns, alarmId, userId)) { "no participation for $alarmId" }
+            val type = if (types.size == ActionType.entries.size) RevokeType.BOTH else RevokeType.valueOf(types.single().name)
+            val payload = ProtocolJson.strict.encodeToString(ConsentRevokeRequest.serializer(), ConsentRevokeRequest(type))
+            check(sync.insertOutbox(ns, idempotencyKey, OutboxKind.CONSENT_REVOKE.name, alarmId, payload, now.toEpochMilliseconds(),
+                now.toEpochMilliseconds()).value == 1L) { "duplicate idempotency key $idempotencyKey" }
+            current.revokeLocally(types).also { saveConsent(ns, it) }
         }
+
+    /** A server value (sync, snapshot, event): taken only if newer ([LocalConsent.applyServer]); the first one creates the copy. */
+    fun applyServerConsent(ns: String, server: Participation): Pair<LocalConsent, Outcome> = db.transactionWithResult {
+        val (next, outcome) = loadConsent(ns, server.alarmId, server.userId)?.applyServer(server)
+            ?: (LocalConsent(server, queuedConsentRevokes(ns, server.alarmId)) to Outcome.APPLIED)
+        if (outcome == Outcome.APPLIED) saveConsent(ns, next)
+        next to outcome
+    }
+
+    /**
+     * The revoke row [outboxId] got its 2xx: [answer] (the participation right after the revoke) is offered to the confirmed value
+     * ([LocalConsent.revokeSettled]) and the row ends, in one transaction — never one without the other. Without a copy (the
+     * answer came before the snapshot after a re-login) the answer becomes it. Repeating it is harmless; a row that no longer
+     * exists (purged after it ended) changes nothing and returns null.
+     */
+    fun completeConsentRevoke(ns: String, outboxId: Long, answer: Participation): LocalConsent? = db.transactionWithResult {
+        val row = revocationRow(ns, outboxId, RevocationKind.CONSENT_REVOKE) ?: return@transactionWithResult null
+        require(answer.alarmId == row.aggregate_id) { "answer for another alarm" }
+        val settled = loadConsent(ns, answer.alarmId, answer.userId)?.revokeSettled(revokeTypes(row.payload), answer)
+            ?: LocalConsent(answer, source = ConsentSource.LOCAL_REVOKE)
+        sync.markOutboxDone(outboxId)
+        saveConsent(ns, settled)
+        loadConsent(ns, answer.alarmId, answer.userId)
+    }
+
+    /** The grant CAS answered 200 ([LocalConsent.acceptGrant]). */
+    fun acceptConsentGrant(ns: String, response: Participation): LocalConsent = updateConsent(ns, response) { it.acceptGrant(response) }
+
+    /** The grant was rejected before sending ([app.larmu.shared.domain.ReconsentCas.Base.Rejected]) or by a 409 body ([LocalConsent.rejectGrant]). */
+    fun rejectConsentGrant(ns: String, server: Participation): LocalConsent = updateConsent(ns, server) { it.rejectGrant(server) }
+
+    private fun updateConsent(ns: String, p: Participation, transition: (LocalConsent) -> LocalConsent): LocalConsent = db.transactionWithResult {
+        transition(requireNotNull(loadConsent(ns, p.alarmId, p.userId)) { "no participation for ${p.alarmId}" }).also { saveConsent(ns, it) }
     }
 
     // ---------------- definition drafts (P8, design/final 대기 초안) ----------------
@@ -429,44 +484,96 @@ class LocalLedger(private val db: AlarmDatabase) {
         sync.insertOutbox(ns, item.idempotencyKey, item.kind.name, item.aggregateId, item.payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
 
     /**
-     * Queues a revocation already applied on this device (design/final 철회 outbox): sent before other rows, kept on purge.
-     * [aggregateId] is the alarm (consent), the device (receive off) or the group (sharing off).
+     * Queues a device receive-off or sharing-off already applied on this device (design/final 철회 outbox): sent before other
+     * rows, kept on purge, ended only with its answer ([completeReceiveOff], [completeShareOff]). [aggregateId] is the device or
+     * the group. A consent revoke goes through [revokeConsentLocally], which builds its payload.
      */
     @RevocationOutboxApi
-    fun enqueueRevocation(ns: String, kind: RevocationKind, aggregateId: String, payload: String, idempotencyKey: String, now: Instant): Boolean =
-        sync.insertOutbox(ns, idempotencyKey, kind.name, aggregateId, payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+    fun enqueueRevocation(ns: String, kind: RevocationKind, aggregateId: String, payload: String, idempotencyKey: String, now: Instant): Boolean {
+        require(kind != RevocationKind.CONSENT_REVOKE) { "consent revokes go through revokeConsentLocally" }
+        return sync.insertOutbox(ns, idempotencyKey, kind.name, aggregateId, payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+    }
+
+    // Device receiving and response sharing follow the consent model: the server value (device_receive / share_state, written from
+    // server answers only) and the queued off (open outbox row) are kept apart and combined when read.
+
+    /** A device's receiving as the server answered (POST/GET/PATCH /devices). DeviceDto has no version: the latest answer wins. */
+    fun applyServerReceive(ns: String, deviceId: String, alarmEnabled: Boolean) {
+        sync.upsertDeviceReceive(Device_receive(ns, deviceId, if (alarmEnabled) 1 else 0))
+    }
+
+    /** Response sharing in [groupId] as the server answered (GroupDto, SharingDto, SHARING_CHANGED): only a newer shareRevision is taken. */
+    fun applyServerSharing(ns: String, groupId: String, shareResponse: Boolean, shareRevision: Long): Outcome = db.transactionWithResult {
+        RevisionGuard.decide(sync.selectShareState(ns, groupId).executeAsOneOrNull()?.share_revision, shareRevision).also {
+            if (it == Outcome.APPLIED) sync.upsertShareState(Share_state(ns, groupId, if (shareResponse) 1 else 0, shareRevision))
+        }
+    }
 
     /**
-     * "스냅숏보다 pending revoke 우선" (design/final): this account's device receiving as the app must treat it — a queued
-     * receive-off wins over the snapshot's `alarmEnabled` until the server has taken it.
+     * "스냅숏보다 pending revoke 우선" (design/final): receiving as the app must treat it — false while an off is queued for
+     * [deviceId], otherwise the server value; null while no server value is known.
      */
-    fun receiveEnabled(ns: String, deviceId: String, serverValue: Boolean): Boolean =
-        serverValue && openRevocations(ns, RevocationKind.DEVICE_RECEIVE_OFF, deviceId).isEmpty()
+    fun receiveEnabled(ns: String, deviceId: String): Boolean? =
+        if (openRevocations(ns, RevocationKind.DEVICE_RECEIVE_OFF, deviceId).isNotEmpty()) false
+        else sync.selectDeviceReceive(ns, deviceId).executeAsOneOrNull()?.let { it == 1L }
 
-    /** Same rule for response sharing: a queued sharing-off wins over the snapshot's `shareResponse`. */
-    fun shareResponse(ns: String, groupId: String, serverValue: Boolean): Boolean =
-        serverValue && openRevocations(ns, RevocationKind.SHARE_OFF, groupId).isEmpty()
+    /** Same rule for response sharing in [groupId]. */
+    fun shareResponse(ns: String, groupId: String): Boolean? =
+        if (openRevocations(ns, RevocationKind.SHARE_OFF, groupId).isNotEmpty()) false
+        else sync.selectShareState(ns, groupId).executeAsOneOrNull()?.let { it.share_response == 1L }
+
+    /** The receive-off row got its 2xx: the answer (the device's alarmEnabled after it) is stored and the row ends, together. */
+    fun completeReceiveOff(ns: String, outboxId: Long, alarmEnabled: Boolean) = db.transaction {
+        val row = revocationRow(ns, outboxId, RevocationKind.DEVICE_RECEIVE_OFF) ?: return@transaction
+        applyServerReceive(ns, row.aggregate_id, alarmEnabled)
+        sync.markOutboxDone(outboxId)
+    }
+
+    /** The sharing-off row got its 2xx: the answer (SharingDto) is offered like any server value and the row ends, together. */
+    fun completeShareOff(ns: String, outboxId: Long, shareResponse: Boolean, shareRevision: Long) = db.transaction {
+        val row = revocationRow(ns, outboxId, RevocationKind.SHARE_OFF) ?: return@transaction
+        applyServerSharing(ns, row.aggregate_id, shareResponse, shareRevision)
+        sync.markOutboxDone(outboxId)
+    }
+
+    /** Outbox row [id] if it still exists; it must be a [kind] row of [ns]. */
+    private fun revocationRow(ns: String, id: Long, kind: RevocationKind): Outbox? = sync.selectOutboxById(id).executeAsOneOrNull()?.also {
+        require(it.owner_ns == ns && it.kind == kind.name) { "outbox row $id is not a ${kind.name} of $ns" }
+    }
 
     private fun openRevocations(ns: String, kind: RevocationKind, aggregateId: String): List<String> =
         sync.selectOpenRevocationPayloads(ns, kind.name, aggregateId).executeAsList()
 
-    /** Types of the consent revokes still queued for [alarmId]; a payload that cannot be read counts as both (fail-safe). */
+    /** Types of the consent revokes still queued for [alarmId]. */
     private fun queuedConsentRevokes(ns: String, alarmId: String): Set<ActionType> =
-        openRevocations(ns, RevocationKind.CONSENT_REVOKE, alarmId).flatMap { payload ->
-            when (runCatching { ProtocolJson.tolerant.decodeFromString(ConsentRevokeRequest.serializer(), payload).type }.getOrNull()) {
-                RevokeType.DISMISS -> listOf(ActionType.DISMISS)
-                RevokeType.SNOOZE -> listOf(ActionType.SNOOZE)
-                else -> ActionType.entries
-            }
-        }.toSet()
+        openRevocations(ns, RevocationKind.CONSENT_REVOKE, alarmId).flatMap(::revokeTypes).toSet()
+
+    /** What one consent revoke row turns off; a payload that cannot be read counts as both (fail-safe). */
+    private fun revokeTypes(payload: String): Set<ActionType> =
+        when (runCatching { ProtocolJson.tolerant.decodeFromString(ConsentRevokeRequest.serializer(), payload).type }.getOrNull()) {
+            RevokeType.DISMISS -> setOf(ActionType.DISMISS)
+            RevokeType.SNOOZE -> setOf(ActionType.SNOOZE)
+            else -> ActionType.entries.toSet()
+        }
 
     /** Counts for the logout warning: only what actually exists is mentioned (design/final 로그아웃). */
     fun logoutWarning(ns: String) = LogoutWarning(defs.countDrafts(ns).executeAsOne(), sync.countPendingRevocations(ns).executeAsOne())
 
     fun due(ns: String, now: Instant, limit: Long = 50): List<Outbox> = sync.selectDueOutbox(ns, now.toEpochMilliseconds(), limit).executeAsList()
-    fun complete(id: Long) { sync.markOutboxDone(id) }
+
+    /** A 2xx for any other row. A revocation ends only together with its answer ([completeConsentRevoke], [completeReceiveOff], [completeShareOff]). */
+    fun complete(id: Long) {
+        val kind = sync.selectOutboxById(id).executeAsOneOrNull()?.kind ?: return
+        require(!OutboxRouting.isRevocation(kind)) { "a $kind row ends only together with the server answer" }
+        sync.markOutboxDone(id)
+    }
+
     fun retry(id: Long, nextAttemptAt: Instant, error: String) { sync.markOutboxRetry(nextAttemptAt.toEpochMilliseconds(), error, id) }
-    /** 403/404/410 and other terminal answers end the row; it is never retried (PRD 6.4 큐·삭제). */
+
+    /**
+     * 403/404/410 and other terminal answers end the row; it is never retried (PRD 6.4 큐·삭제). For a revocation the queued off
+     * ends with it: the alarm, membership or device is gone, and the server value decides from then on.
+     */
     fun dead(id: Long, error: String) { sync.markOutboxDead(error, id) }
     fun outboxCount(ns: String, status: String): Long = sync.countOutbox(ns, status).executeAsOne()
 
@@ -490,7 +597,8 @@ class LocalLedger(private val db: AlarmDatabase) {
      * (the user chose "초안 버리고 로그아웃"). Pending revocations stay for the same account's next login.
      */
     fun purgeNamespace(ns: String) = db.transaction {
-        listOf(sync::purgeOutbox, sync::purgeDrafts, sync::purgeConsent, sync::purgeCursor, sync::purgeSession, sync::purgeDefinitions, sync::purgeVersions,
+        listOf(sync::purgeOutbox, sync::purgeDrafts, sync::purgeConsent, sync::purgeDeviceReceive, sync::purgeShareState, sync::purgeCursor,
+            sync::purgeSession, sync::purgeDefinitions, sync::purgeVersions,
             sync::purgeRevisionMarks, sync::purgeOccurrences, sync::purgeMembers, sync::purgeJournal, sync::purgeEffects, sync::purgeMarks,
             sync::purgeSeen, device::purgeDeviceSettings, device::purgeReservations).forEach { it(ns) }
     }

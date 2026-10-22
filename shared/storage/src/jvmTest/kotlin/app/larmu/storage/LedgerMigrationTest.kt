@@ -50,7 +50,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(4, AlarmDatabase.Schema.version)
+        assertEquals(5, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -80,7 +80,7 @@ class LedgerMigrationTest {
     /**
      * P8 (v3→v4) rebuilds outbox and consent_state (CHECK and constrained columns cannot change in place) and adds
      * definition_draft: every v3 row survives with the new columns at their defaults, AUTOINCREMENT continues, the new
-     * revocation kinds are accepted, and the result equals the fresh v4 schema.
+     * revocation kinds are accepted, and (through v5) the result equals the fresh current schema.
      */
     @Test fun migrationFromM2RebuildsTablesWithoutLosingRows() {
         val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
@@ -95,26 +95,77 @@ class LedgerMigrationTest {
             d.execute(null, "INSERT INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, next_attempt_at_ms, created_at_ms) " +
                 "VALUES ('ns', 'k9', 'ACK', 'e', '{}', 'DONE', 0, 0)", 0)
             d.execute(null, "DELETE FROM outbox WHERE idempotency_key = 'k9'", 0)
+            // The revoke behind the v3 consent row's pending flag, still queued.
+            d.execute(null, "INSERT INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, next_attempt_at_ms, created_at_ms) " +
+                "VALUES ('ns', 'k5', 'CONSENT_REVOKE', '7c9e6679-7425-40de-944b-e07fc1f90ae7', '{\"type\":\"SNOOZE\"}', 'PENDING', 1000, 990)", 0)
             d.execute(null, "INSERT INTO consent_state VALUES ('ns', '7c9e6679-7425-40de-944b-e07fc1f90ae7', '11111111-1111-4111-8111-111111111111', 1, 4, 3, 10, " +
                 "'CONSENTED_GROUP', 'SELF_DEVICES', 1, 0, 2, 0, 0, 1)", 0)
             // v3 rejects the new kinds (that is why the table is rebuilt).
             assertTrue(runCatching { d.execute(null, "INSERT INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, next_attempt_at_ms, created_at_ms) " +
                 "VALUES ('ns', 'x', 'SHARE_OFF', 'g', '{}', 'PENDING', 0, 0)", 0) }.isFailure)
             val before = d.strings("SELECT id, idempotency_key, kind, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox ORDER BY id", 8)
-            AlarmDatabase.Schema.migrate(d, 3, 4)
+            AlarmDatabase.Schema.migrate(d, 3, AlarmDatabase.Schema.version)
             assertEquals(fresh, d.schema())
             assertEquals(before, d.strings("SELECT id, idempotency_key, kind, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox ORDER BY id", 8))
             val ledger = LocalLedger(AlarmDatabase(d))
             val consent = ledger.loadConsent("ns", "7c9e6679-7425-40de-944b-e07fc1f90ae7", "11111111-1111-4111-8111-111111111111")!!
             assertEquals(4, consent.confirmed.revision); assertEquals(10, consent.confirmed.snoozeMinutes); assertEquals(2, consent.confirmed.dismissConsentEpoch)
-            assertEquals(setOf(app.larmu.shared.domain.ActionType.SNOOZE), consent.pendingRevoke)
+            assertEquals(setOf(app.larmu.shared.domain.ActionType.SNOOZE), consent.pendingRevoke, "read from the still queued row")
             assertEquals(null, consent.pendingGrant); assertTrue(consent.unmet.isEmpty())
             // A row with a pending revoke came from a local revoke.
             assertEquals(app.larmu.shared.domain.ConsentSource.LOCAL_REVOKE, consent.source)
             // New kinds work and ids continue after the copied rows.
             assertTrue(ledger.enqueueRevocation("ns", RevocationKind.SHARE_OFF, "g1", "{}", "k3", kotlinx.datetime.Instant.fromEpochMilliseconds(2000)))
-            assertEquals("4|SHARE_OFF", d.strings("SELECT id, kind FROM outbox WHERE idempotency_key = 'k3'", 2).single())
-            assertEquals(LogoutWarning(0, 1), ledger.logoutWarning("ns"))
+            assertEquals("5|SHARE_OFF", d.strings("SELECT id, kind FROM outbox WHERE idempotency_key = 'k3'", 2).single())
+            assertEquals(LogoutWarning(0, 2), ledger.logoutWarning("ns"))
+        }
+    }
+
+    /**
+     * P8 2nd re-review (v4→v5): consent_state is rebuilt without its pending_revoke copy and the server-confirmed switch tables
+     * are added. Every other consent column survives; a copy whose revoke had already ended (the stuck case) no longer blocks,
+     * a revoke still queued keeps blocking through its outbox row, and the result equals the fresh v5 schema.
+     */
+    @Test fun migrationFromP8DropsTheQueuedRevokeCopy() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        val user = "11111111-1111-4111-8111-111111111111"
+        val stuck = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val queued = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+        val granted = "9c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val columns = "owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope, allow_remote_dismiss, " +
+            "allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_grant_dismiss, pending_grant_snooze, grant_base_revision, " +
+            "grant_base_allow_dismiss, grant_base_allow_snooze, grant_revoked_dismiss, grant_revoked_snooze, source, unmet_dismiss, unmet_snooze"
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 4)
+            fun consent(alarm: String, values: String, pendingDismiss: Int) = d.execute(null,
+                "INSERT INTO consent_state($columns, pending_revoke_dismiss, pending_revoke_snooze) VALUES ('ns', '$alarm', '$user', $values, $pendingDismiss, 0)", 0)
+            // R13 ON after the revoke was taken, but the v4 copy still says pending: the codex P2 state.
+            consent(stuck, "1, 13, 3, 5, 'SELF_DEVICES', 'SELF_DEVICES', 1, 0, 7, 0, 0, 0, NULL, 0, 0, 0, 0, 'LOCAL_REVOKE', 0, 0", 1)
+            consent(queued, "1, 4, 3, 5, 'CONSENTED_GROUP', 'SELF_DEVICES', 1, 0, 2, 0, 0, 0, NULL, 0, 0, 0, 0, 'LOCAL_REVOKE', 0, 0", 1)
+            consent(granted, "1, 6, NULL, 10, 'SELF_DEVICES', 'SELF_DEVICES', 0, 0, 3, 1, 1, 0, 4, 1, 0, 1, 0, 'EXPLICIT', 0, 1", 0)
+            d.execute(null, "INSERT INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, next_attempt_at_ms, created_at_ms) " +
+                "VALUES ('ns', 'r1', 'CONSENT_REVOKE', '$stuck', '{\"type\":\"DISMISS\"}', 'DONE', 1000, 900), " +
+                "('ns', 'r2', 'CONSENT_REVOKE', '$queued', '{\"type\":\"DISMISS\"}', 'PENDING', 1000, 950)", 0)
+            val before = d.strings("SELECT $columns FROM consent_state ORDER BY alarm_id", 23)
+            AlarmDatabase.Schema.migrate(d, 4, 5)
+            assertEquals(fresh, d.schema())
+            assertEquals(before, d.strings("SELECT $columns FROM consent_state ORDER BY alarm_id", 23))
+            val ledger = LocalLedger(AlarmDatabase(d))
+            val dismiss = app.larmu.shared.domain.ActionType.DISMISS
+            assertEquals(emptySet(), ledger.loadConsent("ns", stuck, user)!!.pendingRevoke)
+            assertEquals(true, ledger.loadConsent("ns", stuck, user)!!.allows(dismiss), "the re-consent R13 counts again")
+            assertEquals(setOf(dismiss), ledger.loadConsent("ns", queued, user)!!.pendingRevoke)
+            assertEquals(false, ledger.loadConsent("ns", queued, user)!!.allows(dismiss))
+            val grant = ledger.loadConsent("ns", granted, user)!!
+            assertEquals(app.larmu.shared.domain.PendingGrant(setOf(dismiss), 4, setOf(dismiss), setOf(dismiss)), grant.pendingGrant)
+            assertEquals(setOf(app.larmu.shared.domain.ActionType.SNOOZE), grant.unmet)
+            assertEquals(app.larmu.shared.domain.ConsentSource.EXPLICIT, grant.source)
+            // The new tables work through the generated queries.
+            ledger.applyServerReceive("ns", "d1", false)
+            assertEquals(false, ledger.receiveEnabled("ns", "d1"))
+            assertEquals(app.larmu.shared.domain.Outcome.APPLIED, ledger.applyServerSharing("ns", "g1", true, 3))
+            assertEquals(true, ledger.shareResponse("ns", "g1"))
         }
     }
 }

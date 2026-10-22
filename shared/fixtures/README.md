@@ -15,10 +15,10 @@ Gradle `generateFixtures`가 JSON 원문 UTF-8 바이트를 hex 청크로 common
 | reconcile.json | 대체/삭제 취소·시작 회차 버전 고정·같은 instant 중복 방지·지연 울림/누락/만료·스누즈/울림 복구 (6.3.6/6.3.9, FR-014), 규칙 없는 Direct Boot 사본 `pinned` (6.3.7, M2), 같은 부팅 monotonic 스누즈 (6.3.9, M2 리뷰) | 손계산 |
 | draft.json | 대기 초안 전이: 시작 시 base 복사·재편집/재시도/재전송에 base 고정·신규 초안 rev 0 생성·3-way 해결 뒤에만 최신 base, 응답(상태·코드) → 확정/충돌/재시도/거절 (P8, design/final 대기 초안) | 손계산 |
 | memberReducer.json | terminal 우선·역순/중복·journal/ack·effect 분리·동의 guard·철회·스누즈 상한·만료·epoch 격리 (6.4, 7.1) | 손계산 |
-| consent.json | 동의/범위 정책·pending revoke·서버 fan-out(대상 선정·RINGING 30초·원격2/총3·60초)·공개 독립 (3.1, 6.4), 그룹 현황 보기(비공개 행 제외·hiddenCount·publicUpdatedAt, D4·G5) | 손계산 |
+| consent.json | 동의/범위 정책·pending revoke(미전송 철회는 자기 응답 `revokeSettled`·종결 `revokeDropped`로만 풀리고 서버 값은 풀지 못함, 응답 순서·역전·중복)·서버 fan-out(대상 선정·RINGING 30초·원격2/총3·60초)·공개 독립 (3.1, 6.4), 그룹 현황 보기(비공개 행 제외·hiddenCount·publicUpdatedAt, D4·G5) | 손계산 |
 | consentMatrix.json | DISMISS/SNOOZE × actor 동의/범위 × 요청 범위 × 수신자 해제/스누즈 동의 × share 96조합 (9.1) | reference.py(독립 공식) |
 | snoozeGate.json | MemberActionGate 행렬·cooldown·본인 행동 서버 수락(409/422/30일/시계) (7.1, FR-011) | 손계산 |
-| reconsent.json | 오프라인 재동의 CAS: 철회 응답 revision = R0 + 실제로 꺼진 종류 수일 때만 새 base, 아니면 거절·서버 값 채택(OFF·SELF·서버 epoch, 출처 SNAPSHOT), 서버 ConsentPolicy 모사(m4-api-gap 2.3-2, D6), 기기 쪽 임시 동의 전이(LocalConsent 철회·임시 켜기·수락·거절 채택) | 손계산 |
+| reconsent.json | 오프라인 재동의 CAS: 철회 응답 revision = R0 + 실제로 꺼진 종류 수일 때만 새 base, 아니면 거절·서버 값 채택(OFF·SELF·서버 epoch, 출처 SNAPSHOT), 서버 ConsentPolicy 모사(m4-api-gap 2.3-2, D6), 기기 쪽 임시 동의 전이(LocalConsent 철회·임시 켜기·철회 응답 뒤에만 CAS·수락·거절 채택·409 채택) | 손계산 |
 | revision.json | revision/epoch guard·삭제 high-watermark·CAS 편집·멱등 receipt·버전 보존 (6.4) | 손계산 |
 | succession.json | 소유권 자동 승계: Admin → Member, 가입 순, 삭제 진행 중·30일 이상 미접속 제외(경계 포함), 없으면 보관 (D1) | 손계산 |
 | protocol.json | 봉투/본문 wire 바이트·FCM data·3,500B 경계·hint 강등·decimal-string·수신 검증·우선순위·targetUserIds 거부·미지 필드 전방 호환 (7.3, FR-028) | reference.py(명시 필드 순서로 직렬화) |

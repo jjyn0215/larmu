@@ -1,5 +1,5 @@
 {
- "description": "PRD 3.1/6.4/7.1 action consent, server fan-out and response visibility. Hand-derived. Participation defaults: alarmId=alarm, optedIn=true, revision=1, membershipEpoch='7', snoozeMinutes=5, scopes SELF_DEVICES, allow false, epochs 0. Candidate defaults: membershipActive=true, currentMembershipEpoch='7', own NONE rev0, empty gate, no ringing evidence. Occurrence plannedAt 2026-10-13T07:00:00Z (expires 08:00Z).",
+ "description": "PRD 3.1/6.4/7.1 action consent, server fan-out and response visibility. Hand-derived. Local consent (P8 re-review): an unsent revoke (pending) blocks until its own answer (revokeSettled; the answer is taken only if newer) or a terminal refusal (revokeDropped); a server value never clears it. Participation defaults: alarmId=alarm, optedIn=true, revision=1, membershipEpoch='7', snoozeMinutes=5, scopes SELF_DEVICES, allow false, epochs 0. Candidate defaults: membershipActive=true, currentMembershipEpoch='7', own NONE rev0, empty gate, no ringing evidence. Occurrence plannedAt 2026-10-13T07:00:00Z (expires 08:00Z).",
  "alarm": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
  "actionId": "0f8fad5b-d9cb-469f-a165-70867728950e",
  "plannedAt": "2026-10-13T07:00:00Z",
@@ -37,9 +37,74 @@
    {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 6, "allowRemoteSnooze": true, "snoozeScope": "CONSENTED_GROUP", "snoozeConsentEpoch": 2, "allowRemoteDismiss": true, "dismissConsentEpoch": 1, "snoozeMinutes": 10}, "expect": "APPLIED"},
    {"check": {"allows": {"DISMISS": true, "SNOOZE": false}, "pending": ["SNOOZE"]}},
    {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 7, "allowRemoteSnooze": false, "snoozeConsentEpoch": 3, "allowRemoteDismiss": true, "dismissConsentEpoch": 1, "snoozeMinutes": 10}, "expect": "APPLIED"},
-   {"check": {"allows": {"DISMISS": true, "SNOOZE": false}, "pending": [], "receiver": {"type": "SNOOZE", "allow": false, "epoch": 3, "pendingRevoke": false}}},
+   {"check": {"allows": {"DISMISS": true, "SNOOZE": false}, "pending": ["SNOOZE"], "receiver": {"type": "SNOOZE", "allow": false, "epoch": 3, "pendingRevoke": true}}},
+   {"op": "revokeSettled", "types": ["SNOOZE"], "answer": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 7, "allowRemoteSnooze": false, "snoozeConsentEpoch": 3, "allowRemoteDismiss": true, "dismissConsentEpoch": 1, "snoozeMinutes": 10}},
+   {"check": {"allows": {"DISMISS": true, "SNOOZE": false}, "pending": [], "revision": 7, "receiver": {"type": "SNOOZE", "allow": false, "epoch": 3, "pendingRevoke": false}}},
    {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 6, "allowRemoteSnooze": true, "snoozeConsentEpoch": 2}, "expect": "STALE"},
    {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 7, "allowRemoteSnooze": false, "snoozeConsentEpoch": 3, "allowRemoteDismiss": true, "dismissConsentEpoch": 1, "snoozeMinutes": 10}, "expect": "DUPLICATE"}
+  ]},
+  {"name": "server-values-never-clear-an-unsent-revoke", "note": "R12 OFF is another device's revoke and R13 ON a later re-grant while this device's revoke is still unsent: it keeps blocking until its own answer", "confirmed": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 11, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 5}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}, "expect": "APPLIED"},
+   {"check": {"allows": {"DISMISS": false}, "pending": ["DISMISS"], "receiver": {"type": "DISMISS", "allow": false, "epoch": 6, "pendingRevoke": true}}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 13, "allowRemoteDismiss": true, "dismissConsentEpoch": 7}, "expect": "APPLIED"},
+   {"check": {"allows": {"DISMISS": false}, "pending": ["DISMISS"], "receiver": {"type": "DISMISS", "allow": true, "epoch": 7, "pendingRevoke": true}}},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 14, "dismissConsentEpoch": 8}},
+   {"check": {"allows": {"DISMISS": false}, "pending": [], "revision": 14, "receiver": {"type": "DISMISS", "allow": false, "epoch": 8, "pendingRevoke": false}}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 13, "allowRemoteDismiss": true, "dismissConsentEpoch": 7}, "expect": "STALE"},
+   {"check": {"allows": {"DISMISS": false}, "revision": 14}}
+  ]},
+  {"name": "answer-first-then-sync-then-re-consent", "note": "codex P2 (2nd re-review): the revoke's own answer R12 ends it; the same R12 again (answer or sync) is a duplicate and a later re-consent R13 allows again", "confirmed": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 11, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 5}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}},
+   {"check": {"allows": {"DISMISS": false}, "pending": [], "revision": 12, "receiver": {"type": "DISMISS", "allow": false, "epoch": 6, "pendingRevoke": false}}},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}},
+   {"check": {"pending": [], "revision": 12}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}, "expect": "DUPLICATE"},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 13, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 7}, "expect": "APPLIED"},
+   {"check": {"allows": {"DISMISS": true}, "pending": [], "revision": 13, "receiver": {"type": "DISMISS", "allow": true, "epoch": 7, "pendingRevoke": false}}}
+  ]},
+  {"name": "sync-first-then-answer-then-re-consent", "note": "codex P2 order: sync shows R12 before the revoke's answer; the revoke still blocks until its answer, then R13 allows", "confirmed": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 11, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 5}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}, "expect": "APPLIED"},
+   {"check": {"allows": {"DISMISS": false}, "pending": ["DISMISS"], "receiver": {"type": "DISMISS", "allow": false, "epoch": 6, "pendingRevoke": true}}},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}},
+   {"check": {"allows": {"DISMISS": false}, "pending": [], "revision": 12, "receiver": {"type": "DISMISS", "allow": false, "epoch": 6, "pendingRevoke": false}}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}, "expect": "DUPLICATE"},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 13, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 7}, "expect": "APPLIED"},
+   {"check": {"allows": {"DISMISS": true}, "receiver": {"type": "DISMISS", "allow": true, "epoch": 7, "pendingRevoke": false}}}
+  ]},
+  {"name": "late-answer-and-stale-sync-never-roll-back", "note": "R13 (a re-grant the server wrote after this revoke) arrives first: the late answer R12 only ends the revoke, a stale R11 is ignored", "confirmed": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 11, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 5}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 13, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 7}, "expect": "APPLIED"},
+   {"check": {"allows": {"DISMISS": false}, "pending": ["DISMISS"]}},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}},
+   {"check": {"allows": {"DISMISS": true}, "pending": [], "revision": 13, "receiver": {"type": "DISMISS", "allow": true, "epoch": 7, "pendingRevoke": false}}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 11, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 5}, "expect": "STALE"},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}, "expect": "STALE"},
+   {"check": {"allows": {"DISMISS": true}, "revision": 13}}
+  ]},
+  {"name": "dropped-revoke-falls-back-to-the-server-value", "note": "a terminal refusal (the alarm or membership is gone) ends the block; the server value decides (PRD 6.4 terminal)", "confirmed": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 11, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 5}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"check": {"allows": {"DISMISS": false}, "pending": ["DISMISS"]}},
+   {"op": "revokeDropped", "types": ["DISMISS"]},
+   {"check": {"allows": {"DISMISS": true}, "pending": [], "revision": 11, "receiver": {"type": "DISMISS", "allow": true, "epoch": 5, "pendingRevoke": false}}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6}, "expect": "APPLIED"},
+   {"check": {"allows": {"DISMISS": false}}}
+  ]},
+  {"name": "two-revokes-settle-independently", "note": "each type stays blocked until its own revoke is answered", "confirmed": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 11, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 5, "allowRemoteSnooze": true, "snoozeScope": "CONSENTED_GROUP", "snoozeConsentEpoch": 3}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "revokeLocally", "types": ["SNOOZE"]},
+   {"check": {"allows": {"DISMISS": false, "SNOOZE": false}, "pending": ["DISMISS", "SNOOZE"]}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6, "allowRemoteSnooze": true, "snoozeScope": "CONSENTED_GROUP", "snoozeConsentEpoch": 3}, "expect": "APPLIED"},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 12, "dismissConsentEpoch": 6, "allowRemoteSnooze": true, "snoozeScope": "CONSENTED_GROUP", "snoozeConsentEpoch": 3}},
+   {"check": {"allows": {"DISMISS": false, "SNOOZE": false}, "pending": ["SNOOZE"], "receiver": {"type": "SNOOZE", "allow": true, "epoch": 3, "pendingRevoke": true}}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 13, "dismissConsentEpoch": 6, "snoozeConsentEpoch": 4}, "expect": "APPLIED"},
+   {"check": {"pending": ["SNOOZE"], "receiver": {"type": "SNOOZE", "allow": false, "epoch": 4, "pendingRevoke": true}}},
+   {"op": "revokeSettled", "types": ["SNOOZE"], "answer": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 13, "dismissConsentEpoch": 6, "snoozeConsentEpoch": 4}},
+   {"check": {"allows": {"DISMISS": false, "SNOOZE": false}, "pending": [], "revision": 13}},
+   {"op": "applyServer", "server": {"userId": "22222222-2222-4222-8222-222222222222", "revision": 14, "allowRemoteDismiss": true, "dismissScope": "CONSENTED_GROUP", "dismissConsentEpoch": 7, "snoozeConsentEpoch": 4}, "expect": "APPLIED"},
+   {"check": {"allows": {"DISMISS": true, "SNOOZE": false}, "pending": []}}
   ]}
  ],
  "fanOut": [

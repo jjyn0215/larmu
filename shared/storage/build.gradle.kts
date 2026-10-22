@@ -14,5 +14,6 @@ kotlin {
     sourceSets.jvmTest.dependencies { implementation(kotlin("test")); implementation(libs.sqldelight.sqlite.driver) }
 }
 if (enableAndroid) extensions.configure<com.android.build.gradle.LibraryExtension> { namespace = "app.larmu.storage"; compileSdk = 35; defaultConfig { minSdk = 29 } }
-// Schema version = number of .sqm migrations + 1 (v1 = M0 reservation_ledger, v2 = M1 ledger, v3 = M2 engine, v4 = P8 drafts/grants/revocations).
+// Schema version = number of .sqm migrations + 1 (v1 = M0 reservation_ledger, v2 = M1 ledger, v3 = M2 engine, v4 = P8 drafts/grants/revocations,
+// v5 = queued revokes read from the outbox only, server-confirmed device receiving/sharing).
 sqldelight { databases { create("AlarmDatabase") { packageName.set("app.larmu.storage") } } }

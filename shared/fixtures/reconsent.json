@@ -1,5 +1,5 @@
 {
- "description": "P8 re-consent CAS (docs/m4-api-gap.md 2.3-2, design/final 오프라인 재동의). Every server answer (sync, grant 200, 409 body) is applied only if strictly newer by revision and never lowers a consent epoch, so a delayed answer cannot roll a revoke back. Hand-derived: expectedRevision = R0 + number of revoked types that were ON at R0; the revoke response is the new base only if its revision equals that and every revoked type is OFF in it, otherwise the grant is rejected and the server value adopted (D6 conservative). Participation defaults as in consent.json: userId=user, optedIn=true, revision=1, membershipEpoch='7', snoozeMinutes=5, scopes SELF_DEVICES, allow false, epochs 0.",
+ "description": "P8 re-consent CAS (docs/m4-api-gap.md 2.3-2, design/final 오프라인 재동의). The grant is computed only after every revoke since R0 is answered: a revoke stays pending until its own answer (revokeSettled, taken only if newer) or a terminal refusal (revokeDropped), and base() without a response uses the confirmed value. Every server answer (sync, grant 200, 409 body) is applied only if strictly newer by revision and never lowers a consent epoch, so a delayed answer cannot roll a revoke back. Hand-derived: expectedRevision = R0 + number of revoked types that were ON at R0; the revoke response is the new base only if its revision equals that and every revoked type is OFF in it, otherwise the grant is rejected and the server value adopted (D6 conservative). Participation defaults as in consent.json: userId=user, optedIn=true, revision=1, membershipEpoch='7', snoozeMinutes=5, scopes SELF_DEVICES, allow false, epochs 0.",
  "alarm": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
  "user": "11111111-1111-4111-8111-111111111111",
  "base": [
@@ -92,16 +92,19 @@
    {"check": {"allows": {"DISMISS": false}, "pendingRevoke": ["DISMISS"], "pendingGrant": null, "source": "LOCAL_REVOKE"}},
    {"op": "grantLocally", "types": ["DISMISS"]},
    {"check": {"allows": {"DISMISS": false}, "pendingGrant": ["DISMISS"], "grantBase": "4", "baseAllowed": ["DISMISS"], "revokedSince": ["DISMISS"], "source": "EXPLICIT"}},
-   {"op": "applyServer", "server": {"revision": "5", "dismissConsentEpoch": "3"}, "expect": "APPLIED"},
-   {"check": {"pendingRevoke": [], "pendingGrant": ["DISMISS"], "allows": {"DISMISS": false}}},
+   {"op": "base", "response": {"revision": "5", "dismissConsentEpoch": "3"}, "expect": "ERROR"},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"revision": "5", "dismissConsentEpoch": "3"}},
+   {"check": {"pendingRevoke": [], "pendingGrant": ["DISMISS"], "allows": {"DISMISS": false}, "revision": "5"}},
    {"op": "base", "response": {"revision": "5", "dismissConsentEpoch": "3"}, "expect": "USE 5"},
+   {"op": "base", "response": null, "expect": "USE 5"},
    {"op": "accept", "response": {"revision": "6", "allowRemoteDismiss": true, "dismissConsentEpoch": "4", "dismissScope": "CONSENTED_GROUP"}},
    {"check": {"allows": {"DISMISS": true}, "pendingGrant": null, "source": "EXPLICIT", "unmet": [], "revision": "6", "dismissConsentEpoch": "4"}}]},
   {"name": "another-write-in-between-rejects-and-adopts", "confirmed": {"revision": "4", "allowRemoteDismiss": true, "dismissConsentEpoch": "2"}, "steps": [
    {"op": "revokeLocally", "types": ["DISMISS"]},
    {"op": "grantLocally", "types": ["DISMISS"]},
-   {"op": "applyServer", "server": {"revision": "6", "dismissConsentEpoch": "3"}, "expect": "APPLIED"},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"revision": "6", "dismissConsentEpoch": "3"}},
    {"op": "base", "response": {"revision": "6", "dismissConsentEpoch": "3"}, "expect": "REJECTED 6"},
+   {"op": "base", "response": null, "expect": "REJECTED 6"},
    {"op": "reject", "server": {"revision": "6", "dismissConsentEpoch": "3"}},
    {"check": {"allows": {"DISMISS": false}, "pendingGrant": null, "pendingRevoke": [], "source": "SNAPSHOT", "unmet": ["DISMISS"], "revision": "6", "dismissConsentEpoch": "3"}},
    {"op": "clearUnmet"},
@@ -120,9 +123,11 @@
    {"op": "grantLocally", "types": ["DISMISS", "SNOOZE"]},
    {"op": "revokeLocally", "types": ["SNOOZE"]},
    {"check": {"pendingGrant": ["DISMISS"], "revokedSince": ["SNOOZE"], "pendingRevoke": ["SNOOZE"], "baseAllowed": [], "source": "LOCAL_REVOKE"}},
-   {"op": "base", "response": {"revision": "4"}, "expect": "USE 4"},
+   {"op": "base", "response": {"revision": "4"}, "expect": "ERROR"},
+   {"op": "revokeSettled", "types": ["SNOOZE"], "answer": {"revision": "4"}},
+   {"op": "base", "response": null, "expect": "USE 4"},
    {"op": "revokeLocally", "types": ["DISMISS"]},
-   {"check": {"pendingGrant": null, "pendingRevoke": ["DISMISS", "SNOOZE"]}}]},
+   {"check": {"pendingGrant": null, "pendingRevoke": ["DISMISS"]}}]},
   {"name": "pending-revoke-must-be-answered-first", "confirmed": {"revision": "4", "allowRemoteDismiss": true}, "steps": [
    {"op": "revokeLocally", "types": ["DISMISS"]},
    {"op": "grantLocally", "types": ["DISMISS"]},
@@ -145,6 +150,33 @@
    {"op": "accept", "response": {"revision": "11", "allowRemoteDismiss": true, "dismissConsentEpoch": "4"}},
    {"check": {"allows": {"DISMISS": false}, "revision": "10", "dismissConsentEpoch": "5", "unmet": ["DISMISS"]}}]},
   {"name": "empty-grant-is-an-error", "confirmed": {"revision": "4"}, "steps": [
-   {"op": "grantLocally", "types": [], "expect": "ERROR"}]}
+   {"op": "grantLocally", "types": [], "expect": "ERROR"}]},
+  {"name": "re-consent-after-the-answer-was-synced-first", "confirmed": {"revision": "11", "allowRemoteDismiss": true, "dismissConsentEpoch": "5", "dismissScope": "CONSENTED_GROUP"}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"check": {"grantBase": "11", "baseAllowed": ["DISMISS"], "revokedSince": ["DISMISS"], "pendingRevoke": ["DISMISS"]}},
+   {"op": "applyServer", "server": {"revision": "12", "dismissConsentEpoch": "6"}, "expect": "APPLIED"},
+   {"check": {"pendingRevoke": ["DISMISS"], "pendingGrant": ["DISMISS"], "allows": {"DISMISS": false}}},
+   {"op": "base", "response": null, "expect": "ERROR"},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"revision": "12", "dismissConsentEpoch": "6"}},
+   {"check": {"pendingRevoke": [], "pendingGrant": ["DISMISS"], "allows": {"DISMISS": false}, "revision": "12"}},
+   {"op": "base", "response": null, "expect": "USE 12"},
+   {"op": "accept", "response": {"revision": "13", "allowRemoteDismiss": true, "dismissConsentEpoch": "7", "dismissScope": "CONSENTED_GROUP"}},
+   {"check": {"allows": {"DISMISS": true}, "pendingGrant": null, "pendingRevoke": [], "source": "EXPLICIT", "unmet": [], "revision": "13", "dismissConsentEpoch": "7",
+     "receiver": {"type": "DISMISS", "allow": true, "epoch": "7", "pendingRevoke": false}}}]},
+  {"name": "re-consent-rejected-when-the-answer-shows-another-write", "confirmed": {"revision": "11", "allowRemoteDismiss": true, "dismissConsentEpoch": "5"}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"revision": "13", "dismissConsentEpoch": "6"}},
+   {"op": "base", "response": null, "expect": "REJECTED 13"},
+   {"op": "reject", "server": {"revision": "13", "dismissConsentEpoch": "6"}},
+   {"check": {"allows": {"DISMISS": false}, "pendingGrant": null, "pendingRevoke": [], "source": "SNAPSHOT", "unmet": ["DISMISS"], "revision": "13"}}]},
+  {"name": "re-consent-409-adopts-a-newer-value", "confirmed": {"revision": "11", "allowRemoteDismiss": true, "dismissConsentEpoch": "5"}, "steps": [
+   {"op": "revokeLocally", "types": ["DISMISS"]},
+   {"op": "grantLocally", "types": ["DISMISS"]},
+   {"op": "revokeSettled", "types": ["DISMISS"], "answer": {"revision": "12", "dismissConsentEpoch": "6"}},
+   {"op": "base", "response": null, "expect": "USE 12"},
+   {"op": "reject", "server": {"revision": "14", "dismissConsentEpoch": "6", "snoozeMinutes": 10}},
+   {"check": {"allows": {"DISMISS": false}, "pendingGrant": null, "source": "SNAPSHOT", "unmet": ["DISMISS"], "revision": "14"}}]}
  ]
 }

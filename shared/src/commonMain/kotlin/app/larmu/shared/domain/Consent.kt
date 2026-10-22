@@ -90,8 +90,14 @@ object ConsentPolicy {
 data class PendingGrant(val types: Set<ActionType>, val baseRevision: Long, val baseAllowed: Set<ActionType>, val revokedSince: Set<ActionType>)
 
 /**
- * Device copy of the user's own participation: the confirmed server state plus local revocations not yet
- * acknowledged. A pending revoke beats an older `true` state (PRD 6.4: 로컬 pending revoke 우선). A [pendingGrant] is shown as
+ * Device copy of the user's own participation, one source per fact:
+ * - [confirmed] is the newest server value taken (sync, snapshot, event, a revoke's or a grant's answer). Only [isNewer]
+ *   values replace it; nothing local is ever written into it.
+ * - [pendingRevoke] is the set of types this device revoked that the server has not taken yet — on a device exactly the open
+ *   CONSENT_REVOKE rows of the revocation outbox (storage reads it from there and never stores a copy). A server value never
+ *   clears it, not even one showing the type OFF: that may be another device's revoke followed by a re-grant that this revoke
+ *   must still turn off. Only the revoke's own answer ([revokeSettled]) or a terminal refusal ([revokeDropped]) does.
+ * Receiving needs both: confirmed ON and no unsent revoke (PRD 6.4: 로컬 pending revoke 우선). A [pendingGrant] is shown as
  * "ON · 확인 대기" but never allows incoming commands: only the server's acceptance makes it [confirmed]. [unmet] keeps the
  * grants the server did not take ("재동의 미반영") until the next explicit save.
  */
@@ -104,6 +110,9 @@ data class LocalConsent(
 ) {
     fun allows(type: ActionType) = confirmed.allows(type) && type !in pendingRevoke
     fun receiver(type: ActionType) = ReceiverConsent(confirmed.allows(type), confirmed.consentEpoch(type), type in pendingRevoke, confirmed.membershipEpoch)
+
+    private fun requireSame(server: Participation) =
+        require(server.alarmId == confirmed.alarmId && server.userId == confirmed.userId) { "response for another participation" }
 
     /** Local revoke: blocks immediately, server write is retried with an idempotency key. It also cancels a pending grant of that type. */
     fun revokeLocally(types: Set<ActionType>) = copy(
@@ -121,20 +130,21 @@ data class LocalConsent(
     }
 
     /**
-     * The base for the grant CAS ([ReconsentCas]): [response] is the answer to the last pending revoke, or null when no revoke
-     * was made since R0 (then the confirmed value is checked against R0 directly).
+     * The base for the grant CAS ([ReconsentCas]), once every revoke made since R0 has been answered (the grant goes after the
+     * revocation outbox). [response] defaults to [confirmed], which already holds the last revoke answer or a newer server
+     * value (that one then rejects the grant, as conservatively as the server would).
      */
-    fun reconsentBase(response: Participation?): ReconsentCas.Base {
+    fun reconsentBase(response: Participation? = null): ReconsentCas.Base {
         val g = requireNotNull(pendingGrant) { "no pending grant" }
-        if (response == null) require(g.revokedSince.isEmpty()) { "pending revokes must be answered first" }
+        require(pendingRevoke.isEmpty()) { "pending revokes must be answered first" }
         val server = response ?: confirmed
-        require(server.alarmId == confirmed.alarmId && server.userId == confirmed.userId) { "response for another participation" }
+        requireSame(server)
         return ReconsentCas.base(g.baseRevision, g.baseAllowed, g.revokedSince, server)
     }
 
     /**
      * A server value is taken only if it is strictly newer by revision and lowers no consent epoch. Every answer path (sync,
-     * grant 200, 409 body) goes through this, so a delayed answer can never roll a later revoke back.
+     * revoke answer, grant 200, 409 body) goes through this, so a delayed answer can never roll a later revoke back.
      */
     fun isNewer(server: Participation): Boolean =
         RevisionGuard.decide(confirmed.revision, server.revision) == Outcome.APPLIED &&
@@ -146,29 +156,45 @@ data class LocalConsent(
 
     /** The grant PUT answered 200. */
     fun acceptGrant(response: Participation): LocalConsent {
+        requireSame(response)
         if (!isNewer(response)) return settledAgainstConfirmed()
         val a = ReconsentCas.accepted(response, pendingGrant?.types.orEmpty())
-        return LocalConsent(response, pendingRevoke.filter { response.allows(it) }.toSet(), null, a.source, a.unmet)
+        return LocalConsent(response, pendingRevoke, null, a.source, a.unmet)
     }
 
     /** Rejected before sending or by a 409 carrying the server participation: adopt it, ask again for the unmet types. */
     fun rejectGrant(server: Participation): LocalConsent {
+        requireSame(server)
         if (!isNewer(server)) return settledAgainstConfirmed()
         val a = ReconsentCas.adopt(server, pendingGrant?.types.orEmpty())
-        return LocalConsent(server, pendingRevoke.filter { server.allows(it) }.toSet(), null, a.source, unmet + a.unmet)
+        return LocalConsent(server, pendingRevoke, null, a.source, unmet + a.unmet)
     }
 
     /** A new explicit save clears the "재동의 미반영" badge. */
     fun clearUnmet() = copy(unmet = emptySet())
 
+    /** A sync, snapshot or event value: taken only if [isNewer]. Unsent revokes and a pending grant wait for their own answers. */
     fun applyServer(server: Participation): Pair<LocalConsent, Outcome> {
+        requireSame(server)
         val decision = RevisionGuard.decide(confirmed.revision, server.revision)
         if (decision != Outcome.APPLIED) return this to decision
         if (!isNewer(server)) return this to Outcome.STALE
-        // A pending revoke clears only once the server shows that type revoked; a pending grant waits for its own CAS.
-        val stillPending = pendingRevoke.filter { server.allows(it) }.toSet()
-        return copy(confirmed = server, pendingRevoke = stillPending) to Outcome.APPLIED
+        return copy(confirmed = server) to Outcome.APPLIED
     }
+
+    /**
+     * The server took this device's revoke of [types] (2xx) and answered [answer], the participation right after it: the types
+     * are no longer unsent, and [answer] is taken if newer (an older one is already covered by the newer confirmed value, which
+     * the server wrote after this revoke).
+     */
+    fun revokeSettled(types: Set<ActionType>, answer: Participation): LocalConsent {
+        requireSame(answer)
+        val settled = copy(pendingRevoke = pendingRevoke - types)
+        return if (isNewer(answer)) settled.copy(confirmed = answer) else settled
+    }
+
+    /** The server refused this device's revoke for good (terminal 4xx: the alarm or membership is gone): the server value decides. */
+    fun revokeDropped(types: Set<ActionType>): LocalConsent = copy(pendingRevoke = pendingRevoke - types)
 }
 
 /** What the receiving device knows about its own consent for one action type. */

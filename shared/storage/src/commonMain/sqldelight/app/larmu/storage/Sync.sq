@@ -1,5 +1,6 @@
 -- Offline outbox (PRD 6.4 큐·삭제): same idempotency key on every retry, terminal codes end the row. Revocations (consent revoke,
--- device receive off, response sharing off; v4) are sent first and survive an account purge (design/final 철회 outbox).
+-- device receive off, response sharing off; v4) are sent first and survive an account purge (design/final 철회 outbox). An open
+-- revocation row is the only record that the off has not reached the server (v5); it ends together with the server's answer.
 CREATE TABLE outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_ns TEXT NOT NULL,
@@ -15,8 +16,9 @@ CREATE TABLE outbox (
 );
 CREATE INDEX outbox_due ON outbox(owner_ns, status, next_attempt_at_ms);
 
--- Own participation/consent copy plus local revocations not yet acknowledged, and (v4) an offline grant waiting for its
--- CAS (LocalConsent.pendingGrant: R0, what was ON at R0, revokes since), the consent source and the "재동의 미반영" badge.
+-- Own participation/consent as the server last confirmed it (only newer server values replace it), and (v4) an offline grant
+-- waiting for its CAS (LocalConsent.pendingGrant: R0, what was ON at R0, revokes since), the consent source and the
+-- "재동의 미반영" badge. A revoke not yet taken by the server is not stored here (v5): it is the open CONSENT_REVOKE outbox row.
 CREATE TABLE consent_state (
   owner_ns TEXT NOT NULL,
   alarm_id TEXT NOT NULL,
@@ -31,8 +33,6 @@ CREATE TABLE consent_state (
   allow_remote_snooze INTEGER NOT NULL CHECK (allow_remote_snooze IN (0, 1)),
   dismiss_consent_epoch INTEGER NOT NULL,
   snooze_consent_epoch INTEGER NOT NULL,
-  pending_revoke_dismiss INTEGER NOT NULL CHECK (pending_revoke_dismiss IN (0, 1)),
-  pending_revoke_snooze INTEGER NOT NULL CHECK (pending_revoke_snooze IN (0, 1)),
   pending_grant_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_dismiss IN (0, 1)),
   pending_grant_snooze INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_snooze IN (0, 1)),
   grant_base_revision INTEGER,
@@ -45,6 +45,24 @@ CREATE TABLE consent_state (
   unmet_snooze INTEGER NOT NULL DEFAULT 0 CHECK (unmet_snooze IN (0, 1)),
   PRIMARY KEY (owner_ns, alarm_id, user_id),
   CHECK ((pending_grant_dismiss = 0 AND pending_grant_snooze = 0) = (grant_base_revision IS NULL))
+);
+
+-- (v5) This account's switches a revocation turns off, as the server last answered them: a device's receiving (DeviceDto has no
+-- version, the latest answer wins) and the response sharing per group (only a newer shareRevision replaces it). A queued off is
+-- the open DEVICE_RECEIVE_OFF / SHARE_OFF outbox row and is never copied here.
+CREATE TABLE device_receive (
+  owner_ns TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  alarm_enabled INTEGER NOT NULL CHECK (alarm_enabled IN (0, 1)),
+  PRIMARY KEY (owner_ns, device_id)
+);
+
+CREATE TABLE share_state (
+  owner_ns TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  share_response INTEGER NOT NULL CHECK (share_response IN (0, 1)),
+  share_revision INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, group_id)
 );
 
 -- Account eventSeq cursor (PRD 6.4 복구) and session identity (PRD 7.1 로컬 전용 원장, 6.4 세션).
@@ -69,6 +87,9 @@ VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, ?, NULL);
 
 selectOutboxByKey:
 SELECT * FROM outbox WHERE idempotency_key = ?;
+
+selectOutboxById:
+SELECT * FROM outbox WHERE id = ?;
 
 -- Revocations first, the session revoke last (it ends the session the others need), then by due time. While any revocation
 -- of the namespace is still open (even one waiting for its retry) the session revoke is not handed out at all.
@@ -104,6 +125,18 @@ INSERT OR REPLACE INTO consent_state VALUES ?;
 selectConsent:
 SELECT * FROM consent_state WHERE owner_ns = ? AND alarm_id = ? AND user_id = ?;
 
+upsertDeviceReceive:
+INSERT OR REPLACE INTO device_receive VALUES ?;
+
+selectDeviceReceive:
+SELECT alarm_enabled FROM device_receive WHERE owner_ns = ? AND device_id = ?;
+
+upsertShareState:
+INSERT OR REPLACE INTO share_state VALUES ?;
+
+selectShareState:
+SELECT * FROM share_state WHERE owner_ns = ? AND group_id = ?;
+
 selectCursor:
 SELECT event_seq FROM sync_cursor WHERE owner_ns = ?;
 
@@ -127,6 +160,8 @@ SELECT * FROM session ORDER BY owner_ns;
 purgeOutbox: DELETE FROM outbox WHERE owner_ns = ? AND (status <> 'PENDING' OR kind NOT IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF'));
 purgeDrafts: DELETE FROM definition_draft WHERE owner_ns = ?;
 purgeConsent: DELETE FROM consent_state WHERE owner_ns = ?;
+purgeDeviceReceive: DELETE FROM device_receive WHERE owner_ns = ?;
+purgeShareState: DELETE FROM share_state WHERE owner_ns = ?;
 purgeCursor: DELETE FROM sync_cursor WHERE owner_ns = ?;
 purgeSession: DELETE FROM session WHERE owner_ns = ?;
 purgeDefinitions: DELETE FROM alarm_definition WHERE owner_ns = ?;
