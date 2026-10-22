@@ -7,6 +7,10 @@ import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmRecord
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.CancelReason
+import app.larmu.shared.domain.ConsentSource
+import app.larmu.shared.domain.DefinitionDraft
+import app.larmu.shared.domain.DraftContent
+import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.domain.EffectRecord
 import app.larmu.shared.domain.EffectRejection
 import app.larmu.shared.domain.JournalEntry
@@ -23,6 +27,7 @@ import app.larmu.shared.domain.Outcome
 import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.OwnState
 import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.PendingGrant
 import app.larmu.shared.domain.PlannedOccurrence
 import app.larmu.shared.domain.ReconcileAction
 import app.larmu.shared.domain.ReconcileDecision
@@ -42,6 +47,17 @@ enum class SyncState { CONFIRMED, LOCAL_PENDING, CONFLICT }
 enum class AppliedState { NONE, REGISTERED, REMOVED, FAILED }
 
 enum class OutboxKind { ACTION, CONSENT_REVOKE, ALARM_WRITE, IMPORT, ACK, SESSION_REVOKE }
+
+/**
+ * The revocation outbox (design/final 철회 outbox, v4): ① remote consent revoke ② this account's device receiving off
+ * ③ response sharing off. Already applied on this device, only the server write is pending; these rows are sent before
+ * anything else and survive an account purge. Kept apart from [OutboxKind] so existing exhaustive mappings stay valid;
+ * the stored `kind` strings share the outbox table (CONSENT_REVOKE is the same string in both).
+ */
+enum class RevocationKind { CONSENT_REVOKE, DEVICE_RECEIVE_OFF, SHARE_OFF }
+
+/** What a logout would leave behind (design/final 로그아웃·재로그인): unsent drafts are lost, revocations stay queued. */
+data class LogoutWarning(val drafts: Long, val revocations: Long)
 
 /** Device ringing preference (PRD 3.1 기기별 소리/진동). */
 enum class RingingModeSetting { SOUND, VIBRATE_ONLY }
@@ -304,17 +320,38 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     fun saveConsent(ns: String, consent: LocalConsent) {
         val p = consent.confirmed
+        val g = consent.pendingGrant
+        fun flag(types: Set<ActionType>?, t: ActionType): Long = if (types != null && t in types) 1 else 0
         sync.upsertConsent(Consent_state(ns, p.alarmId, p.userId, if (p.optedIn) 1 else 0, p.revision, p.membershipEpoch, p.snoozeMinutes.toLong(),
             p.dismissScope.name, p.snoozeScope.name, if (p.allowRemoteDismiss) 1 else 0, if (p.allowRemoteSnooze) 1 else 0,
-            p.dismissConsentEpoch, p.snoozeConsentEpoch, if (ActionType.DISMISS in consent.pendingRevoke) 1 else 0, if (ActionType.SNOOZE in consent.pendingRevoke) 1 else 0))
+            p.dismissConsentEpoch, p.snoozeConsentEpoch, flag(consent.pendingRevoke, ActionType.DISMISS), flag(consent.pendingRevoke, ActionType.SNOOZE),
+            flag(g?.types, ActionType.DISMISS), flag(g?.types, ActionType.SNOOZE), g?.baseRevision,
+            flag(g?.baseAllowed, ActionType.DISMISS), flag(g?.baseAllowed, ActionType.SNOOZE), flag(g?.revokedSince, ActionType.DISMISS),
+            flag(g?.revokedSince, ActionType.SNOOZE), consent.source.name, flag(consent.unmet, ActionType.DISMISS), flag(consent.unmet, ActionType.SNOOZE)))
     }
 
     fun loadConsent(ns: String, alarmId: String, userId: String): LocalConsent? = sync.selectConsent(ns, alarmId, userId).executeAsOneOrNull()?.let { r ->
+        fun types(dismiss: Long, snooze: Long) = buildSet { if (dismiss == 1L) add(ActionType.DISMISS); if (snooze == 1L) add(ActionType.SNOOZE) }
         LocalConsent(
             Participation(r.alarm_id, r.user_id, r.opted_in == 1L, r.revision, r.membership_epoch, r.snooze_minutes.toInt(), ActionScope.valueOf(r.dismiss_scope),
                 ActionScope.valueOf(r.snooze_scope), r.allow_remote_dismiss == 1L, r.allow_remote_snooze == 1L, r.dismiss_consent_epoch, r.snooze_consent_epoch),
-            buildSet { if (r.pending_revoke_dismiss == 1L) add(ActionType.DISMISS); if (r.pending_revoke_snooze == 1L) add(ActionType.SNOOZE) },
+            types(r.pending_revoke_dismiss, r.pending_revoke_snooze),
+            r.grant_base_revision?.let { base ->
+                PendingGrant(types(r.pending_grant_dismiss, r.pending_grant_snooze), base, types(r.grant_base_allow_dismiss, r.grant_base_allow_snooze),
+                    types(r.grant_revoked_dismiss, r.grant_revoked_snooze))
+            },
+            ConsentSource.valueOf(r.source),
+            types(r.unmet_dismiss, r.unmet_snooze),
         )
+    }
+
+    /**
+     * Offline OFF→ON after the two-step consent (design/final 오프라인 재동의): stored as a pending grant on R0, never trusted for
+     * incoming commands; the app sends it as a CAS after the pending revocations ([LocalConsent.reconsentBase]).
+     */
+    fun grantConsentLocally(ns: String, alarmId: String, userId: String, types: Set<ActionType>): LocalConsent = db.transactionWithResult {
+        val current = requireNotNull(loadConsent(ns, alarmId, userId)) { "no participation for $alarmId" }
+        current.grantLocally(types).also { saveConsent(ns, it) }
     }
 
     /** Local revoke blocks immediately and queues the fail-safe server write in the same transaction. */
@@ -326,10 +363,50 @@ class LocalLedger(private val db: AlarmDatabase) {
         }
     }
 
+    // ---------------- definition drafts (P8, design/final 대기 초안) ----------------
+
+    fun saveDraft(ns: String, d: DefinitionDraft) {
+        val b = d.base
+        val r = d.draft.rule
+        defs.upsertDraft(Definition_draft(ns, d.alarmId, d.scope.name, d.groupId, d.baseRevision,
+            b?.title, b?.rule?.localTime?.let(::hhmm), b?.rule?.weekdays?.bits?.toLong(), b?.rule?.zoneId, b?.rule?.startDate?.toString(), b?.rule?.endDate?.toString(),
+            b?.rule?.enabled?.let { if (it) 1L else 0L },
+            d.draft.title, hhmm(r.localTime), r.weekdays.bits.toLong(), r.zoneId, r.startDate.toString(), r.endDate?.toString(), if (r.enabled) 1 else 0,
+            d.status.name, d.rejectCode, d.idempotencyKey, d.createdAt.toEpochMilliseconds(), d.updatedAt.toEpochMilliseconds()))
+    }
+
+    fun draft(ns: String, alarmId: String): DefinitionDraft? = defs.selectDraft(ns, alarmId).executeAsOneOrNull()?.toDomain()
+
+    fun drafts(ns: String): List<DefinitionDraft> = defs.selectDrafts(ns).executeAsList().map { it.toDomain() }
+
+    /** Confirmed, or discarded by the user ("초안 버리기"; a new draft disappears from this device). */
+    fun deleteDraft(ns: String, alarmId: String) { defs.deleteDraft(ns, alarmId) }
+
+    private fun Definition_draft.toDomain(): DefinitionDraft {
+        val base = base_title?.let {
+            DraftContent(it, ScheduleRule(LocalTime.parse(base_local_time!!), WeekdaySet(base_weekdays!!.toInt()), base_zone_id!!, LocalDate.parse(base_start_date!!),
+                base_end_date?.let(LocalDate::parse), base_enabled == 1L))
+        }
+        val draft = DraftContent(draft_title, ScheduleRule(LocalTime.parse(draft_local_time), WeekdaySet(draft_weekdays.toInt()), draft_zone_id,
+            LocalDate.parse(draft_start_date), draft_end_date?.let(LocalDate::parse), draft_enabled == 1L))
+        return DefinitionDraft(alarm_id, AlarmScope.valueOf(scope), group_id, base_revision, base, draft, DraftPolicy.Status.valueOf(status), reject_code,
+            idempotency_key, instant(created_at_ms), instant(updated_at_ms))
+    }
+
     // ---------------- outbox ----------------
 
     fun enqueue(ns: String, item: OutboxItem, now: Instant): Boolean =
         sync.insertOutbox(ns, item.idempotencyKey, item.kind.name, item.aggregateId, item.payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+
+    /**
+     * Queues a revocation already applied on this device (design/final 철회 outbox): sent before other rows, kept on purge.
+     * [aggregateId] is the alarm (consent), the device (receive off) or the group (sharing off).
+     */
+    fun enqueueRevocation(ns: String, kind: RevocationKind, aggregateId: String, payload: String, idempotencyKey: String, now: Instant): Boolean =
+        sync.insertOutbox(ns, idempotencyKey, kind.name, aggregateId, payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+
+    /** Counts for the logout warning: only what actually exists is mentioned (design/final 로그아웃). */
+    fun logoutWarning(ns: String) = LogoutWarning(defs.countDrafts(ns).executeAsOne(), sync.countPendingRevocations(ns).executeAsOne())
 
     fun due(ns: String, now: Instant, limit: Long = 50): List<Outbox> = sync.selectDueOutbox(ns, now.toEpochMilliseconds(), limit).executeAsList()
     fun complete(id: Long) { sync.markOutboxDone(id) }
@@ -353,9 +430,12 @@ class LocalLedger(private val db: AlarmDatabase) {
     fun session(ns: String): Session? = sync.selectSession(ns).executeAsOneOrNull()
     fun sessions(): List<Session> = sync.selectSessions().executeAsList()
 
-    /** Logout/account switch: removes exactly one namespace (reservations are cancelled by the adapter first). */
+    /**
+     * Logout/account switch: removes exactly one namespace (reservations are cancelled by the adapter first), drafts included
+     * (the user chose "초안 버리고 로그아웃"). Pending revocations stay for the same account's next login.
+     */
     fun purgeNamespace(ns: String) = db.transaction {
-        listOf(sync::purgeOutbox, sync::purgeConsent, sync::purgeCursor, sync::purgeSession, sync::purgeDefinitions, sync::purgeVersions,
+        listOf(sync::purgeOutbox, sync::purgeDrafts, sync::purgeConsent, sync::purgeCursor, sync::purgeSession, sync::purgeDefinitions, sync::purgeVersions,
             sync::purgeRevisionMarks, sync::purgeOccurrences, sync::purgeMembers, sync::purgeJournal, sync::purgeEffects, sync::purgeMarks,
             sync::purgeSeen, device::purgeDeviceSettings, device::purgeReservations).forEach { it(ns) }
     }
@@ -370,8 +450,10 @@ class LocalLedger(private val db: AlarmDatabase) {
     private fun Schedule_version.toDomain() = ScheduleVersion(schedule_version, instant(effective_at_ms), ScheduleRule(
         LocalTime.parse(local_time), WeekdaySet(weekdays.toInt()), zone_id, LocalDate.parse(start_date), end_date?.let(LocalDate::parse), enabled == 1L))
 
+    private fun hhmm(t: LocalTime) = t.toString().take(5)
+
     private fun ScheduleVersion.toRow(ns: String, alarmId: String) = Schedule_version(ns, alarmId, version, effectiveAt.toEpochMilliseconds(),
-        rule.localTime.toString().take(5), rule.weekdays.bits.toLong(), rule.zoneId, rule.startDate.toString(), rule.endDate?.toString(), if (rule.enabled) 1 else 0)
+        hhmm(rule.localTime), rule.weekdays.bits.toLong(), rule.zoneId, rule.startDate.toString(), rule.endDate?.toString(), if (rule.enabled) 1 else 0)
 
     private fun Occurrence.toPlanned() = PlannedOccurrence(occurrence_id, alarm_id, schedule_version, instant(planned_at_ms), LocalDate.parse(local_date))
 

@@ -44,6 +44,41 @@ CREATE TABLE revision_mark (
   PRIMARY KEY (owner_ns, aggregate_kind, aggregate_id)
 );
 
+-- P8 (v4) pending definition drafts (design/final 대기 초안, shared DraftPolicy). base_* = copy of the confirmed definition when
+-- the edit started, never moved on re-edit/retry/resend; base_revision 0 = new draft without base (never armed, alarm_id is a
+-- local placeholder until the create answers). Group drafts never change the confirmed definition; a personal offline edit
+-- keeps its LOCAL_PENDING definition and stores the base here for the 3-way comparison.
+CREATE TABLE definition_draft (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('PERSONAL', 'GROUP')),
+  group_id TEXT,
+  base_revision INTEGER NOT NULL CHECK (base_revision >= 0),
+  base_title TEXT,
+  base_local_time TEXT,
+  base_weekdays INTEGER CHECK (base_weekdays BETWEEN 0 AND 127),
+  base_zone_id TEXT,
+  base_start_date TEXT,
+  base_end_date TEXT,
+  base_enabled INTEGER CHECK (base_enabled IN (0, 1)),
+  draft_title TEXT NOT NULL,
+  draft_local_time TEXT NOT NULL,
+  draft_weekdays INTEGER NOT NULL CHECK (draft_weekdays BETWEEN 0 AND 127),
+  draft_zone_id TEXT NOT NULL,
+  draft_start_date TEXT NOT NULL,
+  draft_end_date TEXT,
+  draft_enabled INTEGER NOT NULL CHECK (draft_enabled IN (0, 1)),
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'REJECTED')),
+  reject_code TEXT,
+  idempotency_key TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, alarm_id),
+  CHECK ((scope = 'GROUP') = (group_id IS NOT NULL)),
+  CHECK ((base_revision = 0) = (base_title IS NULL)),
+  CHECK ((status = 'REJECTED') = (reject_code IS NOT NULL))
+);
+
 upsertDefinition:
 INSERT OR REPLACE INTO alarm_definition VALUES ?;
 
@@ -67,3 +102,18 @@ INSERT OR REPLACE INTO revision_mark VALUES ?;
 
 selectRevisionMark:
 SELECT * FROM revision_mark WHERE owner_ns = ? AND aggregate_kind = ? AND aggregate_id = ?;
+
+upsertDraft:
+INSERT OR REPLACE INTO definition_draft VALUES ?;
+
+selectDraft:
+SELECT * FROM definition_draft WHERE owner_ns = ? AND alarm_id = ?;
+
+selectDrafts:
+SELECT * FROM definition_draft WHERE owner_ns = ? ORDER BY created_at_ms, alarm_id;
+
+deleteDraft:
+DELETE FROM definition_draft WHERE owner_ns = ? AND alarm_id = ?;
+
+countDrafts:
+SELECT count(*) FROM definition_draft WHERE owner_ns = ?;

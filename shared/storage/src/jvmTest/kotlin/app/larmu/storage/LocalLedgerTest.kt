@@ -6,6 +6,8 @@ import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmEditor
 import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.DraftContent
+import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.LocalConsent
 import app.larmu.shared.domain.MemberEvent
@@ -254,6 +256,73 @@ class LocalLedgerTest {
         assertEquals(1, ledger.loadMember(ns, member(day3).occurrenceId, user)!!.totalSnoozeCount)
         val after = ledger.reconcileAlarm(ns, alarm, user, t("2026-10-15T07:06:00Z"))
         assertEquals(ReconcileAction.NONE, after.single { it.occurrence.id == member(day3).occurrenceId }.action)
+    }
+
+    // ---------------- P8 (v4) ----------------
+
+    @Test fun draftsRoundTripAndKeepTheirBase() {
+        val group = "99999999-9999-4999-8999-999999999999"
+        val confirmed = AlarmDefinition(alarm, AlarmScope.GROUP, null, group, "Wake", 3, ScheduleVersion(1, t("2026-10-01T00:00:00Z"), rule))
+        val t0 = t("2026-10-13T06:00:00Z")
+        val edit = DraftPolicy.start(alarm, confirmed, DraftContent("Wake up", rule.copy(localTime = LocalTime(7, 30), endDate = LocalDate(2026, 12, 31))), "k1", t0)
+        val created = DraftPolicy.start("3f2504e0-4f89-41d3-9a0c-0305e82c3301", null, DraftContent("New", rule.copy(weekdays = WeekdaySet.NONE)), "n1", t0,
+            AlarmScope.GROUP, group)
+        ledger.saveDraft(ns, edit); ledger.saveDraft(ns, created)
+        assertEquals(edit, ledger.draft(ns, alarm))
+        assertEquals(listOf(edit, created).map { it.alarmId }.sorted(), ledger.drafts(ns).map { it.alarmId }.sorted())
+        assertEquals(created, ledger.draft(ns, created.alarmId))
+        // A rejection keeps draft and base; re-editing keeps the original base.
+        val rejected = DraftPolicy.apply(edit, DraftPolicy.outcome(403, "ROLE_REQUIRED"), t("2026-10-13T06:05:00Z"))!!
+        ledger.saveDraft(ns, rejected)
+        assertEquals("ROLE_REQUIRED", ledger.draft(ns, alarm)!!.rejectCode)
+        val again = DraftPolicy.reedit(rejected, DraftContent("Wake 2", rule), "k2", t("2026-10-13T06:06:00Z"))
+        ledger.saveDraft(ns, again)
+        assertEquals(DraftContent.of(confirmed), ledger.draft(ns, alarm)!!.base)
+        assertEquals(3, ledger.draft(ns, alarm)!!.baseRevision)
+        assertNull(ledger.draft(other, alarm))
+        // Logout warning counts both drafts; discarding one removes it.
+        assertEquals(LogoutWarning(2, 0), ledger.logoutWarning(ns))
+        ledger.deleteDraft(ns, created.alarmId)
+        assertEquals(1, ledger.logoutWarning(ns).drafts)
+        // The table's CHECKs back the domain invariants (a new draft has no base).
+        assertFails { driver.execute(null, "UPDATE definition_draft SET base_title = NULL WHERE alarm_id = '$alarm'", 0) }
+    }
+
+    @Test fun revocationsGoFirstAndSurviveThePurge() {
+        val t0 = t("2026-10-13T06:00:00Z")
+        ledger.enqueue(ns, OutboxItem("s1", OutboxKind.SESSION_REVOKE, "device", "{}"), t0)
+        ledger.enqueue(ns, upload("a1"), t0)
+        ledger.enqueueRevocation(ns, RevocationKind.SHARE_OFF, "g1", "{}", "r1", t("2026-10-13T06:00:05Z"))
+        ledger.enqueueRevocation(ns, RevocationKind.DEVICE_RECEIVE_OFF, "d1", "{\"alarmEnabled\":false}", "r2", t("2026-10-13T06:00:06Z"))
+        ledger.enqueue(ns, OutboxItem("c1", OutboxKind.CONSENT_REVOKE, alarm, "{}"), t("2026-10-13T06:00:07Z"))
+        ledger.enqueueRevocation(other, RevocationKind.SHARE_OFF, "g1", "{}", "o1", t0)
+        val order = ledger.due(ns, t("2026-10-13T06:01:00Z")).map { it.idempotency_key }
+        assertEquals(listOf("r1", "r2", "c1", "a1", "s1"), order, "revocations first, the session revoke last")
+        assertEquals(LogoutWarning(0, 3), ledger.logoutWarning(ns))
+        ledger.complete(ledger.due(ns, t("2026-10-13T06:01:00Z")).first { it.idempotency_key == "r1" }.id)
+        ledger.purgeNamespace(ns)
+        assertEquals(listOf("r2", "c1"), ledger.due(ns, t("2026-10-13T06:01:00Z")).map { it.idempotency_key }, "pending revocations stay for the same account")
+        assertEquals(listOf("o1"), ledger.due(other, t("2026-10-13T06:01:00Z")).map { it.idempotency_key }, "other namespaces untouched")
+    }
+
+    @Test fun pendingGrantPersistsAndAdoptsTheServerValueOnRejection() {
+        val on = Participation(alarm, user, true, 4, 3, allowRemoteDismiss = true, dismissScope = ActionScope.CONSENTED_GROUP, dismissConsentEpoch = 2)
+        ledger.saveConsent(ns, LocalConsent(on))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), OutboxItem("rv1", OutboxKind.CONSENT_REVOKE, alarm, "{}"), t("2026-10-13T06:00:00Z"))
+        val granted = ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS))
+        assertEquals(granted, ledger.loadConsent(ns, alarm, user))
+        assertEquals(4, granted.pendingGrant!!.baseRevision)
+        assertEquals(false, granted.allows(ActionType.DISMISS), "a pending grant never allows incoming commands")
+        // The revoke answer shows another write in between (revision 6, not 5): the grant is rejected and the server value adopted.
+        val server = Participation(alarm, user, true, 6, 3, dismissConsentEpoch = 3)
+        val (synced, _) = ledger.loadConsent(ns, alarm, user)!!.applyServer(server)
+        assertTrue(synced.reconsentBase(server) is app.larmu.shared.domain.ReconsentCas.Base.Rejected)
+        ledger.saveConsent(ns, synced.rejectGrant(server))
+        val stored = ledger.loadConsent(ns, alarm, user)!!
+        assertEquals(setOf(ActionType.DISMISS), stored.unmet)
+        assertEquals(app.larmu.shared.domain.ConsentSource.SNAPSHOT, stored.source)
+        assertNull(stored.pendingGrant)
+        assertEquals(server, stored.confirmed)
     }
 
     private fun db() = AlarmDatabase(driver)

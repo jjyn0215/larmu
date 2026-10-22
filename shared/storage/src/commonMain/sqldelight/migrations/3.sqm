@@ -1,0 +1,96 @@
+-- v3 (M2 engine) -> v4 (P8, M4): definition drafts, pending-grant/source columns on consent_state, revocation outbox kinds.
+-- SQLite cannot change a CHECK or add constrained columns in place, so outbox and consent_state are rebuilt: the old table is
+-- renamed, the new one created with the current DDL, every row copied (new columns take their defaults), the old one dropped.
+-- LedgerMigrationTest proves migrate(3->4) keeps the rows and yields exactly the fresh v4 schema.
+CREATE TABLE definition_draft (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('PERSONAL', 'GROUP')),
+  group_id TEXT,
+  base_revision INTEGER NOT NULL CHECK (base_revision >= 0),
+  base_title TEXT,
+  base_local_time TEXT,
+  base_weekdays INTEGER CHECK (base_weekdays BETWEEN 0 AND 127),
+  base_zone_id TEXT,
+  base_start_date TEXT,
+  base_end_date TEXT,
+  base_enabled INTEGER CHECK (base_enabled IN (0, 1)),
+  draft_title TEXT NOT NULL,
+  draft_local_time TEXT NOT NULL,
+  draft_weekdays INTEGER NOT NULL CHECK (draft_weekdays BETWEEN 0 AND 127),
+  draft_zone_id TEXT NOT NULL,
+  draft_start_date TEXT NOT NULL,
+  draft_end_date TEXT,
+  draft_enabled INTEGER NOT NULL CHECK (draft_enabled IN (0, 1)),
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'REJECTED')),
+  reject_code TEXT,
+  idempotency_key TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, alarm_id),
+  CHECK ((scope = 'GROUP') = (group_id IS NOT NULL)),
+  CHECK ((base_revision = 0) = (base_title IS NULL)),
+  CHECK ((status = 'REJECTED') = (reject_code IS NOT NULL))
+);
+
+ALTER TABLE outbox RENAME TO outbox_v3;
+
+CREATE TABLE outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_ns TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('ACTION', 'CONSENT_REVOKE', 'ALARM_WRITE', 'IMPORT', 'ACK', 'SESSION_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF')),
+  aggregate_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'DONE', 'DEAD')),
+  attempt INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at_ms INTEGER NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  last_error TEXT
+);
+
+INSERT INTO outbox(id, owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error)
+SELECT id, owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox_v3;
+
+DROP TABLE outbox_v3;
+
+CREATE INDEX outbox_due ON outbox(owner_ns, status, next_attempt_at_ms);
+
+ALTER TABLE consent_state RENAME TO consent_state_v3;
+
+CREATE TABLE consent_state (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  opted_in INTEGER NOT NULL CHECK (opted_in IN (0, 1)),
+  revision INTEGER NOT NULL,
+  membership_epoch INTEGER,
+  snooze_minutes INTEGER NOT NULL,
+  dismiss_scope TEXT NOT NULL,
+  snooze_scope TEXT NOT NULL,
+  allow_remote_dismiss INTEGER NOT NULL CHECK (allow_remote_dismiss IN (0, 1)),
+  allow_remote_snooze INTEGER NOT NULL CHECK (allow_remote_snooze IN (0, 1)),
+  dismiss_consent_epoch INTEGER NOT NULL,
+  snooze_consent_epoch INTEGER NOT NULL,
+  pending_revoke_dismiss INTEGER NOT NULL CHECK (pending_revoke_dismiss IN (0, 1)),
+  pending_revoke_snooze INTEGER NOT NULL CHECK (pending_revoke_snooze IN (0, 1)),
+  pending_grant_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_dismiss IN (0, 1)),
+  pending_grant_snooze INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_snooze IN (0, 1)),
+  grant_base_revision INTEGER,
+  grant_base_allow_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (grant_base_allow_dismiss IN (0, 1)),
+  grant_base_allow_snooze INTEGER NOT NULL DEFAULT 0 CHECK (grant_base_allow_snooze IN (0, 1)),
+  grant_revoked_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (grant_revoked_dismiss IN (0, 1)),
+  grant_revoked_snooze INTEGER NOT NULL DEFAULT 0 CHECK (grant_revoked_snooze IN (0, 1)),
+  source TEXT NOT NULL DEFAULT 'SNAPSHOT' CHECK (source IN ('SNAPSHOT', 'LOCAL_REVOKE', 'EXPLICIT')),
+  unmet_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (unmet_dismiss IN (0, 1)),
+  unmet_snooze INTEGER NOT NULL DEFAULT 0 CHECK (unmet_snooze IN (0, 1)),
+  PRIMARY KEY (owner_ns, alarm_id, user_id),
+  CHECK ((pending_grant_dismiss = 0 AND pending_grant_snooze = 0) = (grant_base_revision IS NULL))
+);
+
+INSERT INTO consent_state(owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope,
+  allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_revoke_dismiss, pending_revoke_snooze)
+SELECT owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope,
+  allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_revoke_dismiss, pending_revoke_snooze FROM consent_state_v3;
+
+DROP TABLE consent_state_v3;

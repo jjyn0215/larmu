@@ -49,7 +49,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(3, AlarmDatabase.Schema.version)
+        assertEquals(4, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -65,7 +65,7 @@ class LedgerMigrationTest {
             d.execute(null, "INSERT INTO action_journal VALUES ('ns', 'act1', 'o1', 'u1', 'DISMISS', 'SELF_DEVICES', 1200, NULL, 0, 'PENDING', 1)", 0)
             val before = d.strings("SELECT occurrence_id, desired_state, applied_state FROM occurrence", 3) +
                 d.strings("SELECT action_id, status FROM action_journal", 2)
-            AlarmDatabase.Schema.migrate(d, 2, 3)
+            AlarmDatabase.Schema.migrate(d, 2, AlarmDatabase.Schema.version)
             assertEquals(fresh, d.schema())
             assertEquals(before, d.strings("SELECT occurrence_id, desired_state, applied_state FROM occurrence", 3) +
                 d.strings("SELECT action_id, status FROM action_journal", 2))
@@ -75,4 +75,40 @@ class LedgerMigrationTest {
             assertEquals("VIBRATE_ONLY", db.deviceQueries.selectDeviceSetting("ns", "a1").executeAsOne().ringing_mode)
         }
     }
+
+    /**
+     * P8 (v3→v4) rebuilds outbox and consent_state (CHECK and constrained columns cannot change in place) and adds
+     * definition_draft: every v3 row survives with the new columns at their defaults, AUTOINCREMENT continues, the new
+     * revocation kinds are accepted, and the result equals the fresh v4 schema.
+     */
+    @Test fun migrationFromM2RebuildsTablesWithoutLosingRows() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 3)
+            d.execute(null, "INSERT INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error) " +
+                "VALUES ('ns', 'k1', 'ACTION', 'o1', '{}', 'PENDING', 2, 1000, 900, '503')", 0)
+            d.execute(null, "INSERT INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error) " +
+                "VALUES ('ns', 'k2', 'CONSENT_REVOKE', 'a1', '{\"type\":\"BOTH\"}', 'DONE', 0, 1000, 950, NULL)", 0)
+            d.execute(null, "INSERT INTO consent_state VALUES ('ns', '7c9e6679-7425-40de-944b-e07fc1f90ae7', '11111111-1111-4111-8111-111111111111', 1, 4, 3, 10, " +
+                "'CONSENTED_GROUP', 'SELF_DEVICES', 1, 0, 2, 0, 0, 1)", 0)
+            // v3 rejects the new kinds (that is why the table is rebuilt).
+            assertTrue(runCatching { d.execute(null, "INSERT INTO outbox(owner_ns, idempotency_key, kind, aggregate_id, payload, status, next_attempt_at_ms, created_at_ms) " +
+                "VALUES ('ns', 'x', 'SHARE_OFF', 'g', '{}', 'PENDING', 0, 0)", 0) }.isFailure)
+            val before = d.strings("SELECT id, idempotency_key, kind, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox ORDER BY id", 8)
+            AlarmDatabase.Schema.migrate(d, 3, 4)
+            assertEquals(fresh, d.schema())
+            assertEquals(before, d.strings("SELECT id, idempotency_key, kind, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox ORDER BY id", 8))
+            val ledger = LocalLedger(AlarmDatabase(d))
+            val consent = ledger.loadConsent("ns", "7c9e6679-7425-40de-944b-e07fc1f90ae7", "11111111-1111-4111-8111-111111111111")!!
+            assertEquals(4, consent.confirmed.revision); assertEquals(10, consent.confirmed.snoozeMinutes); assertEquals(2, consent.confirmed.dismissConsentEpoch)
+            assertEquals(setOf(app.larmu.shared.domain.ActionType.SNOOZE), consent.pendingRevoke)
+            assertEquals(null, consent.pendingGrant); assertEquals(app.larmu.shared.domain.ConsentSource.SNAPSHOT, consent.source); assertTrue(consent.unmet.isEmpty())
+            // New kinds work and ids continue after the copied rows.
+            assertTrue(ledger.enqueueRevocation("ns", RevocationKind.SHARE_OFF, "g1", "{}", "k3", kotlinx.datetime.Instant.fromEpochMilliseconds(2000)))
+            assertEquals("3|SHARE_OFF", d.strings("SELECT id, kind FROM outbox WHERE idempotency_key = 'k3'", 2).single())
+            assertEquals(LogoutWarning(0, 1), ledger.logoutWarning("ns"))
+        }
+    }
 }
+
