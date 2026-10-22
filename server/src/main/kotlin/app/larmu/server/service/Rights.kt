@@ -77,16 +77,21 @@ class Rights(private val app: App, private val groups: Groups) {
         return AccountData(export.profile, export.devices, export.groups, export.personalAlarms, export.participations, export.history.size, export.generatedAt)
     }
 
-    /** The user's own records only: no other members' data, push tokens, invite codes or server secrets. */
+    /**
+     * The user's own records only: no other members' data, push tokens, invite codes or server secrets. Other people's names
+     * that the live views show (previous Owner G9b, group command sender G13) stay out.
+     */
     fun Transaction.buildExport(userId: UUID): AccountExport {
         val principal = Principal(userId, UUID(0, 0), UUID(0, 0), SessionKind.NATIVE, Platform.ANDROID, 0, 0, false, null)
         val user = Users.selectAll().where { Users.id eq userId }.single()
         val devices = liveDevices(app, userId).map { it.toDeviceDto(null) }
         val memberships = Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }.map { MembershipRow(it) }
         val groupDtos = memberships.map { m -> with(groups) { groupDto(m.groupId, m) } }
+            .map { it.copy(ownerChange = it.ownerChange?.copy(fromDisplayName = null)) }
         val personal = loadAlarms { AlarmsTable.ownerUserId eq userId }.map { it.definitionDto }
         val parts = Participations.selectAll().where { Participations.userId eq userId }.map { ParticipationDto.from(it.toParticipation()) }
         val history = with(Alarms(app)) { history(principal, 0, 10_000).items }
+            .map { h -> h.copy(effects = h.effects?.map { it.copy(actorDisplayName = null) }) }
         val effects = Effects.selectAll().where { Effects.targetUserId eq userId }.map { it.toEffectDto() }
         return AccountExport(1, clock.now(), user.toProfile(), devices, groupDtos, personal, parts, history, effects)
     }
@@ -167,7 +172,7 @@ class Rights(private val app: App, private val groups: Groups) {
         }
         for (alarm in loadAlarms { (AlarmsTable.ownerUserId eq p.userId) and AlarmsTable.deletedAt.isNull() }) {
             val deleted = (AlarmEditor.delete(alarm.definition, alarm.revision, now) as EditResult.Accepted).definition
-            AlarmsTable.update({ AlarmsTable.id eq alarm.id }) { it[revision] = deleted.revision; it[deletedAt] = now; it[updatedAt] = now }
+            AlarmsTable.update({ AlarmsTable.id eq alarm.id }) { it[revision] = deleted.revision; it[deletedAt] = now; it[updatedAt] = now; it[updatedBy] = p.userId }
         }
         Users.update({ Users.id eq p.userId }) {
             it[deletionStatus] = "PENDING"; it[deletionRequestedAt] = now; it[accountEpoch] = user[Users.accountEpoch] + 1; it[updatedAt] = now
@@ -208,6 +213,8 @@ class Rights(private val app: App, private val groups: Groups) {
         sqlUpdate("DELETE FROM participations WHERE user_id = ?", userId)
         sqlUpdate("DELETE FROM alarms WHERE owner_user_id = ?", userId)
         sqlUpdate("UPDATE alarms SET created_by = NULL WHERE created_by = ?", userId)
+        sqlUpdate("UPDATE alarms SET updated_by = NULL WHERE updated_by = ?", userId)
+        sqlUpdate("UPDATE groups SET previous_owner_id = NULL WHERE previous_owner_id = ?", userId)
         sqlUpdate("UPDATE invites SET creator_id = NULL WHERE creator_id = ?", userId)
         sqlUpdate("DELETE FROM memberships WHERE user_id = ?", userId)
         sqlUpdate(
@@ -323,7 +330,7 @@ class Rights(private val app: App, private val groups: Groups) {
                     // An Owner again in the restored state hands over first: the journaled explicit choice if still valid, else the
                     // automatic rule (D1), so the restore never leaves the group without an Owner.
                     if (loadMembership(group, user)?.let { it.active && it.epoch < epoch && it.role == GroupRole.OWNER } == true)
-                        with(groups) { handOverOnRestore(group, user, OwnerChoice.decode(e.detail)) }
+                        with(groups) { handOverOnRestore(group, user, OwnerChoice.decode(e.detail), deleting = "ACCOUNT_DELETED" in e.detail?.split(' ').orEmpty()) }
                     val m = loadMembership(group, user, forUpdate = true)
                     if (m == null) {
                         // First join and leave both after T: recreate the ended period so a rejoin starts above the journal epoch.

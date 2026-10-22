@@ -1,0 +1,59 @@
+package app.larmu.server.service
+
+import app.larmu.server.db.Alarms as AlarmsTable
+import app.larmu.server.db.Memberships
+import app.larmu.server.db.Participations
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.OccurrencePlanner
+import app.larmu.shared.domain.PlannedOccurrence
+import kotlinx.datetime.Instant
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
+import org.jetbrains.exposed.sql.Transaction
+import org.jetbrains.exposed.sql.and
+import org.jetbrains.exposed.sql.or
+import org.jetbrains.exposed.sql.selectAll
+import java.util.UUID
+
+/**
+ * One alarm a user can read right now, with that user's own participation: a personal alarm always takes part, a group
+ * alarm only if the user opted in during the current membership period ([membershipEpoch]).
+ */
+class ViewerAlarm(val alarm: AlarmRecord, val optedIn: Boolean, val membershipEpoch: Long?)
+
+/** A planned occurrence of [source]. */
+class ViewerOccurrence(val source: ViewerAlarm, val occurrence: PlannedOccurrence)
+
+/**
+ * Input of the server-computed schedules (G11 `GET /plan`, S1-c `GET /ring-plan`): the user's personal alarms and the alarms
+ * of the groups the user is a current member of. Deleted alarms are left out unless [deletedAfter] is given; then alarms
+ * deleted after that instant stay, and the planner stops their occurrences at the deletion (an occurrence that started before
+ * it keeps its plan, PRD 6.3).
+ */
+fun Transaction.viewerAlarms(userId: UUID, deletedAfter: Instant? = null): List<ViewerAlarm> {
+    val epochs = Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }
+        .associate { it[Memberships.groupId] to it[Memberships.membershipEpoch] }
+    val alarms = loadAlarms {
+        val readable = (AlarmsTable.ownerUserId eq userId) or (AlarmsTable.groupId inList epochs.keys.toList())
+        readable and (if (deletedAfter == null) AlarmsTable.deletedAt.isNull() else AlarmsTable.deletedAt.isNull() or (AlarmsTable.deletedAt greater deletedAfter))
+    }
+    if (alarms.isEmpty()) return emptyList()
+    val optedIn = Participations.selectAll().where {
+        (Participations.userId eq userId) and (Participations.alarmId inList alarms.map { it.id }) and (Participations.optedIn eq true)
+    }.associate { it[Participations.alarmId] to it[Participations.membershipEpoch] }
+    return alarms.map { a ->
+        when (a.scope) {
+            AlarmScope.PERSONAL -> ViewerAlarm(a, optedIn = true, membershipEpoch = null)
+            AlarmScope.GROUP -> {
+                val epoch = epochs.getValue(a.groupId!!)
+                ViewerAlarm(a, optedIn = a.id in optedIn && optedIn[a.id] == epoch, membershipEpoch = epoch)
+            }
+        }
+    }
+}
+
+/** Occurrences of [alarms] with `from <= plannedAt < until` from the shared planner, ordered by plannedAt then alarm ID. */
+fun viewerOccurrences(alarms: List<ViewerAlarm>, from: Instant, until: Instant): List<ViewerOccurrence> =
+    alarms.flatMap { a -> OccurrencePlanner.plan(a.alarm.timeline, from, until).map { ViewerOccurrence(a, it) } }
+        .sortedWith(compareBy({ it.occurrence.plannedAt }, { it.occurrence.alarmId }))

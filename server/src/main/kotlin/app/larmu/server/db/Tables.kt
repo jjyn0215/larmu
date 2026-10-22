@@ -2,7 +2,7 @@ package app.larmu.server.db
 
 import org.jetbrains.exposed.sql.Table
 
-/** Exposed mirrors of V2__core.sql (Flyway owns the DDL; these objects never create tables). */
+/** Exposed mirrors of the Flyway schema (V2 core, V3 apply evidence, V4 S1-b columns); these objects never create tables. */
 object Users : Table("users") {
     val id = uuid("id")
     val authSubject = text("auth_subject").nullable()
@@ -46,6 +46,7 @@ object Devices : Table("devices") {
     val pushEnvironment = text("push_environment").nullable()
     val lastSeenAt = instant("last_seen_at").nullable()
     val revokedAt = instant("revoked_at").nullable()
+    val displayName = text("display_name").nullable()
     val createdAt = instant("created_at")
     val updatedAt = instant("updated_at")
     override val primaryKey = PrimaryKey(id)
@@ -72,6 +73,10 @@ object Groups : Table("groups") {
     val name = text("name")
     val revision = long("revision")
     val archivedAt = instant("archived_at").nullable()
+    val color = integer("color").nullable()
+    val ownerChangedAt = instant("owner_changed_at").nullable()
+    val ownerChangeReason = text("owner_change_reason").nullable()
+    val previousOwnerId = uuid("previous_owner_id").nullable()
     val createdAt = instant("created_at")
     val updatedAt = instant("updated_at")
     override val primaryKey = PrimaryKey(id)
@@ -114,6 +119,7 @@ object Alarms : Table("alarms") {
     val effectiveAt = instant("effective_at")
     val deletedAt = instant("deleted_at").nullable()
     val createdBy = uuid("created_by").nullable()
+    val updatedBy = uuid("updated_by").nullable()
     val createdAt = instant("created_at")
     val updatedAt = instant("updated_at")
     override val primaryKey = PrimaryKey(id)

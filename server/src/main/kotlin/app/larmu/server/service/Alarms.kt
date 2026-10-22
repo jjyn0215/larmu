@@ -53,6 +53,7 @@ import app.larmu.shared.protocol.ConsentChanged
 import app.larmu.shared.protocol.GroupOccurrenceDto
 import app.larmu.shared.protocol.GroupOccurrencesPage
 import app.larmu.shared.protocol.GroupRole
+import app.larmu.shared.protocol.HistoryEffectDto
 import app.larmu.shared.protocol.HistoryItem
 import app.larmu.shared.protocol.HistoryPage
 import app.larmu.shared.protocol.HourCycle
@@ -69,6 +70,7 @@ import app.larmu.shared.protocol.PlanOccurrenceDto
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.RemoteEffectRevoked
 import app.larmu.shared.protocol.RevokeType
+import app.larmu.shared.protocol.SchedulePlanResponse
 import app.larmu.shared.protocol.TodayResponse
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
@@ -135,8 +137,9 @@ class Alarms(private val app: App) {
         return alarm to m
     }
 
-    fun Transaction.dto(alarm: AlarmRecord, p: Principal, m: MembershipRow?): AlarmDto = AlarmDto(
-        alarm.definitionDto,
+    /** Live view of one alarm for [p]; [editors] (D5 names) is computed for this alarm unless a page passes it in. */
+    fun Transaction.dto(alarm: AlarmRecord, p: Principal, m: MembershipRow?, editors: Map<UUID, String> = editorNames(listOf(alarm))): AlarmDto = AlarmDto(
+        alarm.liveDefinitionDto(editors),
         loadParticipation(alarm.id, p.userId)?.let { ParticipationDto.from(it) },
         canEdit = alarm.deletedAt == null && (alarm.scope == AlarmScope.PERSONAL || m?.role != GroupRole.MEMBER),
         membershipEpoch = m?.epoch,
@@ -147,7 +150,7 @@ class Alarms(private val app: App) {
             it[AlarmsTable.id] = id; it[scope] = def.scope.name; it[ownerUserId] = def.ownerUserId?.let(UUID::fromString)
             it[groupId] = def.groupId?.let(UUID::fromString); it[title] = def.title; it[revision] = def.revision
             it[scheduleVersion] = def.scheduleVersion; it[effectiveAt] = def.effectiveAt; it[AlarmsTable.createdBy] = createdBy
-            it[createdAt] = now; it[updatedAt] = now
+            it[updatedBy] = createdBy; it[createdAt] = now; it[updatedAt] = now
         }
         insertVersion(id, def.schedule)
     }
@@ -211,7 +214,7 @@ class Alarms(private val app: App) {
             is EditResult.Accepted -> {
                 AlarmsTable.update({ AlarmsTable.id eq alarmId }) {
                     it[title] = r.definition.title; it[revision] = r.definition.revision; it[scheduleVersion] = r.definition.scheduleVersion
-                    it[effectiveAt] = r.definition.effectiveAt; it[updatedAt] = now
+                    it[effectiveAt] = r.definition.effectiveAt; it[updatedAt] = now; it[updatedBy] = p.userId
                 }
                 if (r.newScheduleVersion) insertVersion(alarmId, r.definition.schedule)
             }
@@ -229,7 +232,7 @@ class Alarms(private val app: App) {
             is EditResult.Conflict -> conflict("REVISION_CONFLICT", r.currentRevision, latestAlarm = dto(alarm, p, m))
             EditResult.Gone -> gone("ALARM_DELETED")
             is EditResult.Accepted -> AlarmsTable.update({ AlarmsTable.id eq alarmId }) {
-                it[revision] = r.definition.revision; it[deletedAt] = now; it[updatedAt] = now
+                it[revision] = r.definition.revision; it[deletedAt] = now; it[updatedAt] = now; it[updatedBy] = p.userId
             }
         }
         val deleted = loadAlarm(alarmId)!!
@@ -253,7 +256,8 @@ class Alarms(private val app: App) {
             if (cursor != null) alive and (AlarmsTable.id greater cursor) else alive
         }.sortedBy { it.id.toString() } // PostgreSQL orders UUIDs bytewise = lowercase hex order (java.util.UUID.compareTo is signed)
         val page = alarms.take(limit)
-        return AlarmList(page.map { dto(it, p, it.groupId?.let(memberships::get)) }, if (alarms.size > limit) page.last().id.toString() else null)
+        val editors = editorNames(page)
+        return AlarmList(page.map { dto(it, p, it.groupId?.let(memberships::get), editors) }, if (alarms.size > limit) page.last().id.toString() else null)
     }
 
     /** POST /imports: (user, importId, localAlarmId) idempotent; the local UUID is kept when free so occurrence IDs don't change. */
@@ -436,6 +440,22 @@ class Alarms(private val app: App) {
             prefs.hourCycle, occurrences.map { occurrenceDto(it, prefs, null, null) }, now)
     }
 
+    /**
+     * G11 GET /plan: every occurrence of the alarms the caller can read (own personal + current groups, opted in or not) in
+     * [from, until) (default now → 7 days, at most [Limits.PLAN_MAX_DAYS]), each with the caller's own [PlanOccurrenceDto.optedIn].
+     * Computed by the shared planner through [viewerOccurrences], the same function S1-c's ring-plan uses.
+     */
+    fun Transaction.schedulePlan(p: Principal, from: Instant?, until: Instant?, prefs: ViewPrefs): SchedulePlanResponse {
+        val now = clock.now()
+        val start = from ?: now
+        val end = until ?: (start + 7.days)
+        if (end < start || end - start > Limits.PLAN_MAX_DAYS.days) badRequest("PLAN_WINDOW_TOO_LARGE")
+        val items = viewerOccurrences(viewerAlarms(p.userId), start, end).map { v ->
+            occurrenceDto(v.occurrence, prefs, v.source.alarm.definition.title, v.source.alarm.scope).copy(optedIn = v.source.optedIn)
+        }
+        return SchedulePlanResponse(prefs.zoneId, prefs.formatLocale, prefs.hourCycle, start, end, items, now)
+    }
+
     /** Alarms the user takes part in right now: own personal alarms and opted-in group alarms of the current period. */
     fun Transaction.participatingAlarms(userId: UUID): List<AlarmRecord> {
         val memberships = Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }.associate { it[Memberships.groupId] to it[Memberships.membershipEpoch] }
@@ -458,23 +478,46 @@ class Alarms(private val app: App) {
         return TodayResponse(prefs.zoneId, prefs.formatLocale, prefs.hourCycle, items, now)
     }
 
-    /** Shared server-side view of one member's occurrence: own state + applied group effects, through the shared reducer state. */
-    private fun Transaction.memberView(o: PlannedOccurrence, userId: UUID, now: Instant): Triple<OwnState, MemberOccurrence, List<ActionType>> {
+    /** One applied group command on a member's occurrence and its visible sender (set only if the sender shared responses). */
+    private class AppliedEffect(val type: ActionType, val visibleActor: UUID?)
+
+    /**
+     * Shared server-side view of one member's occurrence: own state + applied group effects (in the order they were applied),
+     * through the shared reducer state.
+     */
+    private fun Transaction.memberView(o: PlannedOccurrence, userId: UUID, now: Instant): Triple<OwnState, MemberOccurrence, List<AppliedEffect>> {
         val occurrenceId = UUID.fromString(o.id)
         val own = loadOwnState(occurrenceId, userId)
-        val applied = sqlQuery(
-            """SELECT e.id, e.type, e.snooze_until, e.snooze_count, e.remote_snooze_count, min(a.applied_at) AS applied_at
+        val rows = sqlQuery(
+            """SELECT e.id, e.type, e.snooze_until, e.snooze_count, e.remote_snooze_count, e.visible_actor_id, min(a.applied_at) AS applied_at
                FROM remote_effects e JOIN effect_applications a ON a.effect_id = e.id AND a.result = 'APPLIED'
-               WHERE e.occurrence_id = ? AND e.target_user_id = ? GROUP BY e.id""",
+               WHERE e.occurrence_id = ? AND e.target_user_id = ? GROUP BY e.id ORDER BY applied_at, e.id""",
             occurrenceId, userId,
         ) { rs ->
             EffectRecord(rs.getString("id"), ActionType.valueOf(rs.getString("type")), applied = true, rejection = null, revoked = false,
                 snoozeUntil = rs.instant("snooze_until"), snoozeCount = rs.intOrNull("snooze_count"), remoteSnoozeCount = rs.intOrNull("remote_snooze_count"),
-                seq = 0, learnedAt = rs.instant("applied_at")!!)
-        }.mapIndexed { i, r -> r.copy(seq = (i + 1).toLong()) }
+                seq = 0, learnedAt = rs.instant("applied_at")!!) to rs.uuid("visible_actor_id")
+        }
+        val applied = rows.mapIndexed { i, (r, _) -> r.copy(seq = (i + 1).toLong()) }
         val member = MemberOccurrence(o.id, userId.toString(), o.plannedAt, null, confirmed = own, confirmedSeq = applied.size + 1L,
             confirmedLearnedAt = own.actionAt, effects = applied, seq = applied.size + 1L)
-        return Triple(own, member, applied.mapNotNull { it.type })
+        return Triple(own, member, rows.mapNotNull { (r, actor) -> r.type?.let { AppliedEffect(it, actor) } })
+    }
+
+    /**
+     * G13: names of group command senders that [viewer]'s history may show, keyed by (group, sender). Only while the viewer and
+     * the sender are both current members of that group, the sender still shares responses (공개) and the account is active;
+     * otherwise the command is shown without a sender.
+     */
+    private fun Transaction.senderNames(viewer: UUID, senders: Set<Pair<UUID, UUID>>): Map<Pair<UUID, UUID>, String> {
+        if (senders.isEmpty()) return emptyMap()
+        return sqlQuery(
+            """SELECT m.group_id, m.user_id, u.display_name FROM memberships m JOIN users u ON u.id = m.user_id
+               WHERE m.group_id = ANY(?) AND m.user_id = ANY(?) AND m.removed_at IS NULL AND m.share_response
+                 AND u.deletion_status = 'ACTIVE' AND u.display_name IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM memberships v WHERE v.group_id = m.group_id AND v.user_id = ? AND v.removed_at IS NULL)""",
+            uuidArray(senders.map { it.first }.toSet()), uuidArray(senders.map { it.second }.toSet()), viewer,
+        ) { (it.uuid("group_id")!! to it.uuid("user_id")!!) to it.getString("display_name") }.toMap().filterKeys { it in senders }
     }
 
     /**
@@ -521,13 +564,22 @@ class Alarms(private val app: App) {
         val occurrences = Occurrences.selectAll().where { Occurrences.id inList occurrenceIds.toList() }.toList().sortedByDescending { it[Occurrences.plannedAt] }
         // A former member keeps their own records but not the group's current alarm title (review m-3).
         val activeGroups = Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }.toSet()
-        val titles = AlarmsTable.selectAll().where { AlarmsTable.id inList occurrences.map { it[Occurrences.alarmId] }.distinct() }
-            .associate { it[AlarmsTable.id] to it[AlarmsTable.title].takeIf { _ -> it[AlarmsTable.groupId]?.let { g -> g in activeGroups } ?: true } }
-        val page = occurrences.drop(cursor).take(limit)
-        val items = page.map { row ->
+        val alarmRows = AlarmsTable.selectAll().where { AlarmsTable.id inList occurrences.map { it[Occurrences.alarmId] }.distinct() }.toList()
+        val titles = alarmRows.associate { it[AlarmsTable.id] to it[AlarmsTable.title].takeIf { _ -> it[AlarmsTable.groupId]?.let { g -> g in activeGroups } ?: true } }
+        val groupOf = alarmRows.associate { it[AlarmsTable.id] to it[AlarmsTable.groupId] }
+        val page = occurrences.drop(cursor).take(limit).map { row ->
             val o = PlannedOccurrence(row[Occurrences.id].toString(), row[Occurrences.alarmId].toString(), row[Occurrences.scheduleVersion], row[Occurrences.plannedAt], row[Occurrences.localDate])
-            val (own, member, applied) = memberView(o, p.userId, now)
-            HistoryItem(o.id, o.alarmId, titles[row[Occurrences.alarmId]], o.plannedAt, member.status(now), member.dismissSource, OwnStateDto.from(o.id, own), applied)
+            Triple(o, groupOf[row[Occurrences.alarmId]], memberView(o, p.userId, now))
+        }
+        val senders = senderNames(p.userId, page.flatMap { (_, group, view) ->
+            if (group == null) emptyList() else view.third.mapNotNull { e -> e.visibleActor?.let { group to it } }
+        }.toSet())
+        val items = page.map { (o, group, view) ->
+            val (own, member, applied) = view
+            // G13: the sender's name only under senderNames' rule; appliedEffects stays as before for older clients.
+            val effects = applied.map { e -> HistoryEffectDto(e.type, e.visibleActor?.let { a -> group?.let { g -> senders[g to a] } }) }
+            HistoryItem(o.id, o.alarmId, titles[UUID.fromString(o.alarmId)], o.plannedAt, member.status(now), member.dismissSource, OwnStateDto.from(o.id, own),
+                applied.map { it.type }, effects.takeIf { it.isNotEmpty() })
         }
         return HistoryPage(items, if (occurrences.size > cursor + limit) (cursor + limit).toString() else null)
     }

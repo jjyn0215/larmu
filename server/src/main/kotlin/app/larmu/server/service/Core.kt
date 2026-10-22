@@ -14,6 +14,9 @@ import app.larmu.server.db.MemberStates
 import app.larmu.server.db.Memberships
 import app.larmu.server.db.Participations
 import app.larmu.server.db.Receipts
+import app.larmu.server.db.jdbc
+import app.larmu.server.db.sqlQuery
+import app.larmu.server.db.uuid
 import app.larmu.server.http.ApiException
 import app.larmu.server.http.badRequest
 import app.larmu.server.http.conflict
@@ -170,9 +173,34 @@ class AlarmRecord(val row: ResultRow, val versions: List<ScheduleVersion>) {
     val current: ScheduleVersion get() = versions.first { it.version == row[Alarms.scheduleVersion] }
     val definition: AlarmDefinition get() = AlarmDefinition(id.toString(), scope, ownerUserId?.toString(), groupId?.toString(),
         row[Alarms.title], revision, current, deletedAt)
-    /** Wire form with the server time of the latest accepted write (G2 "언제"); updatedBy waits for S1-b (D5). */
+    /**
+     * Wire form with the server time of the latest accepted write (G2 "언제"). Without the writer's name: this form also goes
+     * into the durable log (ALARM_UPSERT); live responses add the name with [liveDefinitionDto] (D5).
+     */
     val definitionDto: AlarmDefinitionDto get() = AlarmDefinitionDto.from(definition).copy(updatedAt = row[Alarms.updatedAt])
+    /** D5: [definitionDto] plus the latest writer's name from [editorNames]. */
+    fun liveDefinitionDto(names: Map<UUID, String>): AlarmDefinitionDto = definitionDto.copy(updatedByDisplayName = names[id])
     val timeline: ScheduleTimeline get() = ScheduleTimeline(id.toString(), versions, deletedAt)
+}
+
+fun Transaction.uuidArray(ids: Collection<UUID>): java.sql.Array = jdbc().createArrayOf("uuid", ids.toTypedArray())
+
+/**
+ * D5 "누가": the current name of each alarm's latest writer (alarms.updated_by), keyed by alarm ID. Only for live responses
+ * (REST, 409 body, snapshot), never stored in the durable log, so no copy outlives a rename or an account deletion. A name is
+ * given only while that account is active and, for a group alarm, while the writer is still a member of the group;
+ * otherwise the client shows "언제" only.
+ */
+fun Transaction.editorNames(alarms: List<AlarmRecord>): Map<UUID, String> {
+    val ids = alarms.filter { it.row[Alarms.updatedBy] != null }.map { it.id }
+    if (ids.isEmpty()) return emptyMap()
+    return sqlQuery(
+        """SELECT a.id, u.display_name FROM alarms a JOIN users u ON u.id = a.updated_by
+           WHERE a.id = ANY(?) AND u.deletion_status = 'ACTIVE' AND u.display_name IS NOT NULL
+             AND (a.group_id IS NULL OR EXISTS (SELECT 1 FROM memberships m
+                  WHERE m.group_id = a.group_id AND m.user_id = a.updated_by AND m.removed_at IS NULL))""",
+        uuidArray(ids),
+    ) { it.uuid("id")!! to it.getString("display_name") }.toMap()
 }
 
 fun Transaction.loadAlarm(id: UUID, forUpdate: Boolean = false): AlarmRecord? {

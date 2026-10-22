@@ -28,8 +28,6 @@ private class LatestDefinitionEvent(val eventId: UUID, val revision: Long)
 private class Evidence(val status: String, val at: Instant?)
 private class SessionAck(val sessionEpoch: Long, val status: String, val revision: Long, val appliedRevision: Long?, val at: Instant)
 
-private fun Transaction.uuidArray(ids: Collection<UUID>): java.sql.Array = jdbc().createArrayOf("uuid", ids.toTypedArray())
-
 /**
  * G1 evidence: a definition ACK or apply report of [deviceId]'s current session [sessionEpoch] (device_alarm_acks, V3). A newer
  * session replaces older rows; within a session the highest event revision decides the status and the highest applied
@@ -124,7 +122,7 @@ fun Transaction.applyStates(userId: UUID, alarms: List<AlarmRecord>, devices: Li
             }
             out[deviceId to alarm.id] = AlarmDeviceStatusDto(
                 deviceId = deviceId.toString(), platform = Platform.valueOf(device[Devices.platform]), alarmEnabled = device[Devices.alarmEnabled],
-                binding = binding, applyState = state, appliedRevision = ack?.appliedRevision, updatedAt = at, lastSeenAt = device[Devices.lastSeenAt],
+                displayName = device[Devices.displayName], binding = binding, applyState = state, appliedRevision = ack?.appliedRevision, updatedAt = at, lastSeenAt = device[Devices.lastSeenAt],
             )
         }
     }

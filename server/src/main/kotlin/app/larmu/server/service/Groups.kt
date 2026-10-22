@@ -36,6 +36,8 @@ import app.larmu.shared.protocol.InviteList
 import app.larmu.shared.protocol.InvitePreview
 import app.larmu.shared.protocol.MemberRoleUpdate
 import app.larmu.shared.protocol.MessageType
+import app.larmu.shared.protocol.OwnerChangeDto
+import app.larmu.shared.protocol.OwnerChangeReason
 import app.larmu.shared.protocol.ParticipationChanged
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.SharingChanged
@@ -109,10 +111,25 @@ class Groups(private val app: App) {
     fun Transaction.groupDto(groupId: UUID, m: MembershipRow): GroupDto {
         val g = groupRow(groupId)!!
         return GroupDto(groupId.toString(), g[GroupsTable.name], g[GroupsTable.revision], m.role, activeMembers(groupId).size,
-            g[GroupsTable.archivedAt] != null, m.epoch, m.shareResponse, m.shareRevision, m.successorConsent)
+            g[GroupsTable.archivedAt] != null, m.epoch, m.shareResponse, m.shareRevision, m.successorConsent,
+            color = g[GroupsTable.color], ownerChange = if (m.role == GroupRole.OWNER) ownerChange(g) else null)
     }
 
-    /** D2 (S1-b): orb color index, validated now and stored once groups.color exists. */
+    /**
+     * G9b: why the viewing Owner has the group (only the current Owner sees it, design/final owner-new). The previous Owner's
+     * name is their current one and only while that account is active: a deleted account (AUTO_DELETED, or a successor
+     * chosen in the deletion flow) never shows a name.
+     */
+    private fun Transaction.ownerChange(g: ResultRow): OwnerChangeDto? {
+        val at = g[GroupsTable.ownerChangedAt] ?: return null
+        val reason = g[GroupsTable.ownerChangeReason]?.let { runCatching { OwnerChangeReason.valueOf(it) }.getOrNull() } ?: return null
+        val from = g[GroupsTable.previousOwnerId]?.let { id ->
+            Users.selectAll().where { Users.id eq id }.singleOrNull()?.takeIf { it[Users.deletionStatus] == "ACTIVE" }?.get(Users.displayName)
+        }
+        return OwnerChangeDto(at, reason, from)
+    }
+
+    /** D2: orb color index 0..5 (null = the client's groupId-hashed fallback). */
     private fun validColor(color: Int?) {
         if (color != null && color !in 0..5) badRequest("INVALID_COLOR")
     }
@@ -133,7 +150,9 @@ class Groups(private val app: App) {
         if (activeGroupCount(p.userId) >= Limits.GROUPS_PER_USER) policy("GROUP_LIMIT_EXCEEDED")
         val now = clock.now()
         val id = UUID.randomUUID()
-        GroupsTable.insert { it[GroupsTable.id] = id; it[GroupsTable.name] = name; it[revision] = 1; it[createdAt] = now; it[updatedAt] = now }
+        GroupsTable.insert {
+            it[GroupsTable.id] = id; it[GroupsTable.name] = name; it[GroupsTable.color] = req.color; it[revision] = 1; it[createdAt] = now; it[updatedAt] = now
+        }
         Memberships.insert {
             it[groupId] = id; it[userId] = p.userId; it[role] = GroupRole.OWNER.name; it[membershipEpoch] = 1; it[shareResponse] = false
             it[shareRevision] = 0; it[successorConsent] = false; it[joinedAt] = now
@@ -162,6 +181,8 @@ class Groups(private val app: App) {
         if (group[GroupsTable.revision] != req.baseRevision) conflict("REVISION_CONFLICT", group[GroupsTable.revision])
         GroupsTable.update({ GroupsTable.id eq groupId }) {
             it[name] = validGroupName(req.name); it[revision] = group[GroupsTable.revision] + 1; it[updatedAt] = clock.now()
+            // An absent color keeps the stored one (older clients send only the name).
+            req.color?.let { c -> it[color] = c }
         }
         notifyGroup(groupId)
         audit(app, requestId, "GROUP_UPDATE", p.userId, "group", groupId.toString(), "OK")
@@ -293,7 +314,7 @@ class Groups(private val app: App) {
         when {
             req.role == GroupRole.OWNER -> {
                 // D1: a direct transfer moves ownership to the chosen member at once (no prior consent); the old Owner stays as Admin.
-                transferOwnership(groupId, p.userId, t, GroupRole.ADMIN, tellFrom = true, excludeDevice = p.deviceId)
+                transferOwnership(groupId, p.userId, t, GroupRole.ADMIN, OwnerChangeReason.TRANSFER, tellFrom = true, excludeDevice = p.deviceId)
                 audit(app, requestId, "OWNER_TRANSFER", p.userId, "group", groupId.toString(), "OK")
             }
             req.role != t.role -> {
@@ -324,7 +345,7 @@ class Groups(private val app: App) {
         val m = requireMember(p, groupId, forUpdate = true)
         if (m.role != GroupRole.OWNER && (successor != null || archive)) forbidden("OWNER_REQUIRED")
         val choice = if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null)
-            handOver(groupId, p.userId, successor, archive, strictChoice = true, requestId) else null
+            handOver(groupId, p.userId, successor, archive, strictChoice = true, deleting = false, requestId) else null
         endMembership(groupId, p.userId, "LEFT", choice = choice)
         audit(app, requestId, "MEMBER_LEAVE", p.userId, "group", groupId.toString(), "OK")
     }
@@ -337,19 +358,20 @@ class Groups(private val app: App) {
         val group = groupRow(groupId, forUpdate = true) ?: return
         val m = activeMembership(groupId, userId, forUpdate = true) ?: return
         val choice = if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null)
-            handOver(groupId, userId, chosen, archive = false, strictChoice = false, requestId = null) else null
+            handOver(groupId, userId, chosen, archive = false, strictChoice = false, deleting = true, requestId = null) else null
         endMembership(groupId, userId, "ACCOUNT_DELETED", journaled, choice)
     }
 
     /**
      * Restore re-application of a journaled MEMBERSHIP_ENDED (PRD 6.7) for a member who is Owner again in the restored state:
-     * hand over first, with the journaled explicit choice if it is still valid, else by the automatic rule.
+     * hand over first, with the journaled explicit choice if it is still valid, else by the automatic rule. [deleting] says
+     * whether that period ended with the account deletion (G9b reason).
      */
-    fun Transaction.handOverOnRestore(groupId: UUID, owner: UUID, choice: OwnerChoice?) {
+    fun Transaction.handOverOnRestore(groupId: UUID, owner: UUID, choice: OwnerChoice?, deleting: Boolean) {
         val group = groupRow(groupId, forUpdate = true) ?: return
         val m = activeMembership(groupId, owner, forUpdate = true) ?: return
         if (m.role == GroupRole.OWNER && group[GroupsTable.archivedAt] == null)
-            handOver(groupId, owner, choice?.successor, choice?.archive == true, strictChoice = false, requestId = null)
+            handOver(groupId, owner, choice?.successor, choice?.archive == true, strictChoice = false, deleting = deleting, requestId = null)
     }
 
     /**
@@ -392,10 +414,12 @@ class Groups(private val app: App) {
     }
 
     /**
-     * The Owner is going: archive on request, else the chosen member, else the automatic successor, else archive. Group row
-     * held. Returns the explicit choice that was honoured (journaled, so a restore re-applies it) or null for the automatic rule.
+     * The Owner is going (leaving, or deleting the account when [deleting]): archive on request, else the chosen member, else
+     * the automatic successor, else archive. Group row held. Returns the explicit choice that was honoured (journaled, so a
+     * restore re-applies it) or null for the automatic rule. G9b: a chosen member gets TRANSFER, the automatic rule AUTO_*.
      */
-    private fun Transaction.handOver(groupId: UUID, owner: UUID, chosen: UUID?, archive: Boolean, strictChoice: Boolean, requestId: String?): OwnerChoice? {
+    private fun Transaction.handOver(groupId: UUID, owner: UUID, chosen: UUID?, archive: Boolean, strictChoice: Boolean, deleting: Boolean,
+                                     requestId: String?): OwnerChoice? {
         if (archive) {
             archive(groupId)
             audit(app, requestId, "GROUP_ARCHIVE", owner, "group", groupId.toString(), "OWNER_LEFT")
@@ -411,7 +435,12 @@ class Groups(private val app: App) {
             audit(app, requestId, "OWNER_SUCCESSION", owner, "group", groupId.toString(), "ARCHIVED")
             return null
         }
-        transferOwnership(groupId, owner, target, GroupRole.MEMBER, tellFrom = false, excludeDevice = null)
+        val reason = when {
+            explicit != null -> OwnerChangeReason.TRANSFER
+            deleting -> OwnerChangeReason.AUTO_DELETED
+            else -> OwnerChangeReason.AUTO_LEFT
+        }
+        transferOwnership(groupId, owner, target, GroupRole.MEMBER, reason, tellFrom = false, excludeDevice = null)
         audit(app, requestId, "OWNER_SUCCESSION", owner, "group", groupId.toString(), if (explicit != null) "CHOSEN" else "AUTO")
         return explicit?.let { OwnerChoice(it.userId, archive = false) }
     }
@@ -422,11 +451,16 @@ class Groups(private val app: App) {
     /**
      * One active Owner at any time (unique index): [from] is demoted to [fromRole] before [to] becomes Owner. The group revision
      * moves and the members whose role changed get SYNC_FETCH_HINT(ROLE_CHANGED) (G10/D1); a leaving Owner is not told.
+     * The change and its [reason] are kept on the group row for the new Owner's banner (G9b).
      */
-    private fun Transaction.transferOwnership(groupId: UUID, from: UUID, to: MembershipRow, fromRole: GroupRole, tellFrom: Boolean, excludeDevice: UUID?) {
+    private fun Transaction.transferOwnership(groupId: UUID, from: UUID, to: MembershipRow, fromRole: GroupRole, reason: OwnerChangeReason,
+                                              tellFrom: Boolean, excludeDevice: UUID?) {
         Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq from) }) { it[role] = fromRole.name }
         Memberships.update({ (Memberships.groupId eq groupId) and (Memberships.userId eq to.userId) }) { it[role] = GroupRole.OWNER.name }
         val revision = bumpRevision(groupId)
+        GroupsTable.update({ GroupsTable.id eq groupId }) {
+            it[ownerChangedAt] = clock.now(); it[ownerChangeReason] = reason.name; it[previousOwnerId] = from
+        }
         emitFetchHint(app, to.userId, SyncFetchReason.ROLE_CHANGED, groupId, revision, groupId, to.epoch)
         if (tellFrom) activeMembership(groupId, from)?.let {
             emitFetchHint(app, from, SyncFetchReason.ROLE_CHANGED, groupId, revision, groupId, it.epoch, excludeDevice = excludeDevice)
@@ -447,7 +481,8 @@ class Groups(private val app: App) {
         Invites.update({ (Invites.groupId eq groupId) and Invites.revokedAt.isNull() }) { it[revokedAt] = now }
         for (alarm in loadAlarms { (Alarms.groupId eq groupId) and Alarms.deletedAt.isNull() }) {
             val deleted = (AlarmEditor.delete(alarm.definition, alarm.revision, now) as EditResult.Accepted).definition
-            Alarms.update({ Alarms.id eq alarm.id }) { it[revision] = deleted.revision; it[deletedAt] = now; it[updatedAt] = now }
+            // A system change has no writer (D5 updatedBy).
+            Alarms.update({ Alarms.id eq alarm.id }) { it[revision] = deleted.revision; it[deletedAt] = now; it[updatedAt] = now; it[updatedBy] = null }
             emitAlarmChanged(app, loadAlarm(alarm.id)!!)
         }
     }

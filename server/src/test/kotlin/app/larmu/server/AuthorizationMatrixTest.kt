@@ -56,7 +56,7 @@ class AuthorizationMatrixTest {
                 Post to "/groups", Post to "/alarms", Post to "/occurrences/$occ/actions", Post to "/sync/acks", Post to "/invites/accept",
                 Patch to "/account/preferences", Post to "/account/deletion", Put to "/alarms/$ga/participation", Post to "/sessions/revoke",
                 Get to "/alarms/$ga/devices", Get to "/groups/$g/invites", Get to "/account/export/${UUID.randomUUID()}/status",
-                Get to "/groups/$g/succession-preview")
+                Get to "/groups/$g/succession-preview", Get to "/plan", Post to "/devices/${owner.deviceId}/resync")
             for ((m, path) in sessionRoutes) { cases += Case("anon", m, path, "{}", Unauthorized); cases += Case("revoked", m, path, "{}", Unauthorized) }
             // Outsider: existence hidden (404) for group/alarm/device resources of others.
             listOf(Get to "/groups/$g", Patch to "/groups/$g", Post to "/groups/$g/invites", Get to "/alarms/$ga", Patch to "/alarms/$ga", Delete to "/alarms/$ga?baseRevision=1",
@@ -64,7 +64,7 @@ class AuthorizationMatrixTest {
                 Put to "/groups/$g/members/me/sharing", Delete to "/groups/$g/members/me", Patch to "/groups/$g/members/${member.userId}", Patch to "/groups/$g/members/me",
                 Get to "/alarms/$pa", Patch to "/devices/${owner.deviceId}", Delete to "/devices/${owner.deviceId}", Put to "/devices/${owner.deviceId}/alarm-bindings/$ga",
                 Post to "/occurrences/$occ/actions", Delete to "/invites/$inviteId", Get to "/alarms/$ga/devices", Get to "/groups/$g/invites",
-                Delete to "/groups/$g/members/me?archive=true", Get to "/groups/$g/succession-preview",
+                Delete to "/groups/$g/members/me?archive=true", Get to "/groups/$g/succession-preview", Post to "/devices/${owner.deviceId}/resync",
             ).forEach { (m, path) ->
                 val body = when {
                     path.endsWith("/participation") -> participation
@@ -102,6 +102,9 @@ class AuthorizationMatrixTest {
                 Case("member", Get, "/groups/$g/succession-preview", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Delete, "/groups/$g/members/me?archive=true", null, Forbidden, "OWNER_REQUIRED"),
                 Case("member", Delete, "/groups/$g/members/me?successorUserId=${admin.userId}", null, Forbidden, "OWNER_REQUIRED"),
+                Case("member", Get, "/plan", null, OK),
+                Case("member", Post, "/devices/${owner.deviceId}/resync", "{}", NotFound),
+                Case("member", Post, "/devices/${member.deviceId}/resync", "{}", NoContent),
             )
             // Admin: manages the group and its alarms but never roles/ownership.
             cases += listOf(
@@ -129,6 +132,9 @@ class AuthorizationMatrixTest {
                 Case("web", Put, "/devices/${web.deviceId}/alarm-bindings/$ga", """{"enabled":true,"baseRevision":"0"}""", UnprocessableEntity, "WEB_CANNOT_RECEIVE_ALARMS"),
                 Case("web", Put, "/groups/$g/members/me/sharing", """{"shareResponse":true,"baseShareRevision":"0"}""", OK),
                 Case("web", Get, "/alarms/$ga/devices", null, OK),
+                Case("web", Get, "/plan", null, OK),
+                Case("web", Post, "/devices/${web.deviceId}/resync", "{}", UnprocessableEntity, "WEB_CANNOT_RECEIVE_ALARMS"),
+                Case("web", Post, "/devices/${member.deviceId}/resync", "{}", NoContent),
             )
 
             val actors = mapOf("revoked" to revoked, "outsider" to outsider, "member" to member, "admin" to admin, "owner" to owner, "web" to web)

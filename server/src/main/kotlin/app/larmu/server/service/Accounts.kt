@@ -54,6 +54,9 @@ import kotlin.time.Duration.Companion.minutes
 
 enum class SessionKind { NATIVE, WEB }
 
+/** G12: resync requests per device per 10 minutes. */
+const val RESYNC_PER_10_MINUTES = 3
+
 /** The authenticated caller. userId/role are always resolved by the server (PRD 7.2), never taken from requests. */
 data class Principal(
     val userId: UUID,
@@ -92,7 +95,7 @@ fun ResultRow.toDeviceDto(currentDevice: UUID?) = DeviceDto(
     engineVersion = this[Devices.engineVersion], planAlgorithmVersion = this[Devices.planAlgorithmVersion], tzdbVersion = this[Devices.tzdbVersion],
     schemaVersion = this[Devices.schemaVersion], appVersion = this[Devices.appVersion], osVersion = this[Devices.osVersion],
     hasPushToken = this[Devices.pushTokenHash] != null, lastSeenAt = this[Devices.lastSeenAt], createdAt = this[Devices.createdAt],
-    current = this[Devices.id] == currentDevice,
+    current = this[Devices.id] == currentDevice, displayName = this[Devices.displayName],
 )
 
 private fun capabilitiesJson(list: List<String>): String {
@@ -231,7 +234,7 @@ class Accounts(private val app: App) {
         if (!INSTALLATION.matches(req.installationId)) badRequest("INVALID_INSTALLATION_ID")
         if (req.planAlgorithmVersion != OccurrenceId.PLAN_ALGORITHM_VERSION) policy("PLAN_ALGORITHM_UNSUPPORTED")
         if (req.schemaVersion < 1) policy("SCHEMA_UNSUPPORTED")
-        req.displayName?.let { validDeviceName(it) }
+        val name = req.displayName?.let { validDeviceName(it) }
         val caps = capabilitiesJson(req.capabilities)
         val now = clock.now()
         return app.db.tx {
@@ -249,7 +252,7 @@ class Accounts(private val app: App) {
                     it[alarmEnabled] = req.alarmEnabled; it[capabilities] = caps; it[engineVersion] = req.engineVersion?.take(64)
                     it[planAlgorithmVersion] = req.planAlgorithmVersion; it[tzdbVersion] = req.tzdbVersion?.take(32); it[schemaVersion] = req.schemaVersion
                     it[appVersion] = req.appVersion?.take(64); it[osVersion] = req.osVersion?.take(64); it[sessionEpoch] = epoch
-                    it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
+                    it[displayName] = name; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
                 }
             } else {
                 Sessions.update({ (Sessions.deviceId eq deviceId) and Sessions.revokedAt.isNull() }) { it[revokedAt] = now }
@@ -257,6 +260,8 @@ class Accounts(private val app: App) {
                     it[alarmEnabled] = req.alarmEnabled; it[capabilities] = caps; it[engineVersion] = req.engineVersion?.take(64)
                     it[planAlgorithmVersion] = req.planAlgorithmVersion; it[tzdbVersion] = req.tzdbVersion?.take(32); it[schemaVersion] = req.schemaVersion
                     it[appVersion] = req.appVersion?.take(64); it[osVersion] = req.osVersion?.take(64); it[sessionEpoch] = epoch
+                    // A re-login without a name keeps the stored one (G3).
+                    if (name != null) it[displayName] = name
                     it[revokedAt] = null; it[lastSeenAt] = now; it[updatedAt] = now
                 }
             }
@@ -406,7 +411,7 @@ class Accounts(private val app: App) {
             if (countAlarmDevices(p.userId, deviceId) >= Limits.ALARM_DEVICES) policy("DEVICE_LIMIT_EXCEEDED")
         }
         if (req.planAlgorithmVersion != null && req.planAlgorithmVersion != OccurrenceId.PLAN_ALGORITHM_VERSION) policy("PLAN_ALGORITHM_UNSUPPORTED")
-        req.displayName?.let { validDeviceName(it) }
+        val name = req.displayName?.let { validDeviceName(it) }
         if (req.alarmEnabled == false && device[Devices.alarmEnabled] && deviceId != p.deviceId) {
             // G4: tell the device being switched off before it leaves the push set (emit only pushes alarm-enabled devices).
             emitFetchHint(app, p.userId, SyncFetchReason.DEVICE_DISABLED, deviceId, device[Devices.sessionEpoch], push = PushRoute.ONLY_DEVICE, onlyDevice = deviceId)
@@ -420,6 +425,7 @@ class Accounts(private val app: App) {
             req.schemaVersion?.let { v -> it[schemaVersion] = v }
             req.appVersion?.let { v -> it[appVersion] = v.take(64) }
             req.osVersion?.let { v -> it[osVersion] = v.take(64) }
+            name?.let { v -> it[displayName] = v }
             it[updatedAt] = now
         }
         if (req.clearPushToken) assignPushToken(deviceId, null, null)
@@ -431,10 +437,27 @@ class Accounts(private val app: App) {
         return Devices.selectAll().where { Devices.id eq deviceId }.single().toDeviceDto(p.deviceId)
     }
 
-    /** G3 (S1-b): validated now so clients learn the contract early; stored once the devices.display_name column exists. */
-    private fun validDeviceName(name: String) {
+    /**
+     * G12 POST /devices/{id}/resync ("다시 보내기"): a fresh SYNC_FETCH_HINT(RESYNC) pushed to that own alarm device only, so it
+     * re-reads its state over REST and reports what it applied (AckBatch.alarms). The hint's revision is the user's log position,
+     * so every resync is a new aggregate revision. Rate limited per device; nothing else changes.
+     */
+    fun Transaction.resync(p: Principal, deviceId: UUID, requestId: String) {
+        val device = Devices.selectAll().where { (Devices.id eq deviceId) and (Devices.userId eq p.userId) and Devices.revokedAt.isNull() }
+            .forUpdate().singleOrNull() ?: notFound()
+        if (device[Devices.platform] == Platform.WEB.name) policy("WEB_CANNOT_RECEIVE_ALARMS")
+        if (!device[Devices.alarmEnabled]) policy("DEVICE_NOT_ALARM_ENABLED")
+        if (!app.limiter.tryHit("resync:$deviceId", RESYNC_PER_10_MINUTES, 10.minutes)) tooMany()
+        val position = Users.selectAll().where { Users.id eq p.userId }.single()[Users.eventSeq] + 1
+        emitFetchHint(app, p.userId, SyncFetchReason.RESYNC, deviceId, position, push = PushRoute.ONLY_DEVICE, onlyDevice = deviceId)
+        audit(app, requestId, "DEVICE_RESYNC", p.userId, "device", deviceId.toString(), "OK")
+    }
+
+    /** G3: the device's model name as the user reads it (1..40 code points after trimming), stored in devices.display_name. */
+    private fun validDeviceName(name: String): String {
         val trimmed = name.trim()
         if (trimmed.codePointCount(0, trimmed.length) !in 1..40 || trimmed.any { it.isISOControl() }) badRequest("INVALID_DEVICE_NAME")
+        return trimmed
     }
 
     private fun validName(name: String): String {

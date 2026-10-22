@@ -74,11 +74,12 @@ class Sync(private val app: App) {
         val groups = memberships.map { m -> with(groupsService) { groupDto(m.groupId, m) } }
         val alarms = loadAlarms { ((AlarmsTable.ownerUserId eq p.userId) or (AlarmsTable.groupId inList groupIds)) and AlarmsTable.deletedAt.isNull() }
         val bindings = Bindings.selectAll().where { Bindings.deviceId eq p.deviceId }.associate { it[Bindings.alarmId] to it }
+        val editors = editorNames(alarms)
         val snapshotAlarms = alarms.map { a ->
             val shared = SharedAlarmRecord(a.id.toString(), a.definition, a.versions, a.revision, a.deletedAt)
             val kept = AlarmAggregateReducer.prune(shared, now - OCCURRENCE_WINDOW).versions
             SnapshotAlarm(
-                definition = a.definitionDto,
+                definition = a.liveDefinitionDto(editors),
                 versions = kept.map { ScheduleDto.from(it) },
                 participation = loadParticipation(a.id, p.userId)?.let { ParticipationDto.from(it) },
                 binding = bindings[a.id]?.let { BindingDto(p.deviceId.toString(), a.id.toString(), it[Bindings.enabled], it[Bindings.revision]) },

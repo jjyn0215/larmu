@@ -253,6 +253,10 @@ private fun Route.deviceRoutes(api: Api) {
             HttpStatusCode.NoContent to ""
         }
     }
+    post("/devices/{id}/resync") {
+        val p = call.principal(api); val deviceId = id()
+        call.idempotentWrite(api, p, "") { with(api.accounts) { resync(p, deviceId, call.requestId) }; HttpStatusCode.NoContent to "" }
+    }
     put("/devices/{id}/alarm-bindings/{alarmId}") {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<BindingUpdate>(body)
         val deviceId = id(); val alarmId = id("alarmId")
@@ -378,6 +382,11 @@ private fun Route.alarmRoutes(api: Api) {
         val p = call.principal(api); val a = id(); val q = call.request.queryParameters
         val from = call.instantParam("from"); val until = call.instantParam("to")
         call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { plan(p, a, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) } })
+    }
+    get("/plan") {
+        val p = call.principal(api); val q = call.request.queryParameters
+        val from = call.instantParam("from"); val until = call.instantParam("to")
+        call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { schedulePlan(p, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) } })
     }
     get("/today") {
         val p = call.principal(api); val q = call.request.queryParameters
