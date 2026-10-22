@@ -4,7 +4,7 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 
 | 파일 | 원본 | 생성물 |
 |---|---|---|
-| `tokens.json` | `design/final/css/tokens.css`(값), `js/motion.js` SPRINGS, `css/app.css` 블러 반경 | `:shared:ui` `LarmuTokens.kt`(Gradle `generateUiContract`), 웹 `src/generated/tokens.css`(`pnpm -C web gen:tokens`, `build`·`dev` 때 자동) |
+| `tokens.json` | `design/final/css/tokens.css`(값), `js/motion.js` SPRINGS, `css/app.css` 블러 반경 | `:shared:ui` `LarmuTokens.kt`(Gradle `:shared:ui:generateUiContract`, 컴파일 때 자동), 웹 `src/generated/tokens.css`(`pnpm -C web gen:tokens`, `build`·`dev` 때 자동) |
 | `i18n/{en,ko}.json` | `design/final/js/i18n.js`(추출 스크립트) | Compose MP `values/strings.xml`(en, 기본)·`values-ko/strings.xml`, `LarmuStringArgs.kt`. 웹은 JSON을 직접 import |
 
 규칙

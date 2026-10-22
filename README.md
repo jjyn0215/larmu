@@ -158,6 +158,9 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   Android 리소스 이름은 `.`·`-` → `_`(`region.ko-KR` → `region_ko_KR`), 기본 `values/`는 en·`values-ko/`는 ko(androidApp과 같음), `{name}` → `%N$s` 번호는 en 문장 첫 등장 순(`LarmuStringArgs`).
   엔진 strings.xml과 이름이 6개 겹쳐 **엔진 쪽 `ready_*`(6)·`scope_*`(2) 이름을 `diag_ready_*`·`ring_scope_*`로 바꿨다**(문구·위치 그대로). 블러 반경은 tokens.css에 없어 `css/app.css` 값을 넣었다.
   웹 CSS는 `.skyhost` 클래스 없이 `[data-sky]`·`[data-theme]`·`[data-noblur='1']` 속성 선택자이고, 스프링은 빌드 때 `--ease-<이름>: linear()`·`--dur-<이름>`으로 만든다(motion.js와 같은 값).
+- **공유 UI 모듈(P10, 2026-10-23)**: `shared/ui`(android + desktop JVM, iOS 없음). 플래그 `-PenableDesktop`은 기본값이 enableAndroid를 따르고, 서버 전용 플래그(`-PenableAndroid=false -PenableIos=false`)에서는 모듈이 빠진다(Docker 빌드 영향 없음).
+  검증 명령 추가: `./gradlew :shared:ui:desktopTest`(Android SDK 없이: `-PenableAndroid=false -PenableDesktop=true`). 문서와 다르거나 문서가 정하지 않아 정한 것: 의존은 아직 `:shared`만(`:shared:storage`는 쓰는 화면이 생길 때, 그때 settings의 storage include 조건에 desktop 추가 필요),
+  androidApp이 지금부터 `:shared:ui`에 의존(APK 경계 검사 대상), 포트는 §1.6 이름만 둔 골격(메서드는 P5·A 작업에서 늘림), 데스크톱 가짜 포트는 desktopMain `PreviewPorts`. 문자열 왕복 테스트는 headless JVM에서 `getSystemResourceEnvironment()`가 AWT DPI를 읽어 실패하므로 컴포지션의 `rememberResourceEnvironment()`를 쓴다.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
