@@ -48,11 +48,25 @@
     if (!on) { a[scope] = 'self'; if (a.consentPending) delete a.consentPending[type]; }
     if (on && a.revoke) delete a.revoke[type];
   };
+  // 철회 한 건: OFF·SELF·epoch 증가, 나를 대상으로 대기 중인 원격 명령 무효, 오프라인이면 철회 outbox. 화면 갱신은 호출한 쪽에서
+  D.revoke = (a, type) => {
+    const st = LA.store.s;
+    D.consent(a, type, false, 'local-revoke');
+    let n = 0;
+    (st.remoteEffects || []).forEach((e) => { if (e.alarmId === a.id && e.type === type && e.status === 'pending') { e.status = 'revoked'; n++; } });
+    a.revoke = a.revoke || {};
+    a.revoke[type] = { at: LA.nowMs(), voided: n, server: st.online ? 'saved' : 'queued' };
+    if (!st.online) D.queueRevoke(a, type);
+    return n;
+  };
   D.applyMember = (target, draft) => {
     const rejected = [];
     ['participating', 'sound', 'snoozeMin'].forEach((k) => { if (k in draft) target[k] = D.copy(draft[k]); });
+    // 그룹 알람 참여를 끄면 그 알람의 원격 해제·스누즈 수신 동의도 철회한다(서버 S1 결정). 다시 참여해도 되살아나지 않는다
+    const optedOut = target.kind === 'group' && target.participating === false;
     Object.keys(D.consentKeys).forEach((type) => {
       const [key, scope] = D.consentKeys[type];
+      if (optedOut) { if (target[key]) D.revoke(target, type); target[scope] = 'self'; return; }
       // 더 최근 철회가 있으면 오래된 편집본의 ON은 허용하지 않는다.
       const fresh = !target.consentEpoch || (draft.consentEpoch && draft.consentEpoch[type] === target.consentEpoch[type]);
       const grant = !!draft[key] && !target[key];

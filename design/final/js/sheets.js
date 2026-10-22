@@ -214,10 +214,12 @@
   };
 
   /* ---------- 역할·소유권·나가기·초대 링크 ---------- */
+  /* 소유권(2026-10-22 결정 D1): 넘기기는 고른 멤버에게 즉시(요청·수락·대기 없음), 나가면 자동 승계, 받은 사람도 바로 다시 넘길 수 있다 */
   SH.role = function (args) {
     const g = LA.group(args.gid), m = g && g.members.find((x) => x.id === args.mid);
     if (!m) return null;
     const pick = args.pick || m.role;
+    const giving = pick === 'owner' && m.role !== 'owner';
     const list = h('div', { class: 'list glass', role: 'radiogroup', 'aria-label': t('role.title', { name: LA.loc(m.name) }) });
     ['owner', 'admin', 'member'].forEach((r) => {
       const on = pick === r;
@@ -226,39 +228,64 @@
       h('span', { class: 'radio-dot', 'aria-hidden': 'true' }), h('span', { class: 'grow' }, h('span', { class: 't1' }, t('role.' + r)), h('span', { class: 't2' }, t('role.desc.' + r)))));
     });
     return UI.sheetWrap(t('role.title', { name: LA.loc(m.name) }), [list,
-      pick === 'owner' && m.role !== 'owner' ? h('div', { class: 'note glass', style: { 'margin-top': '12px' } }, icon('crown', 20), h('span', null, h('b', null, t('own.needAcceptB')), t('own.needAccept'))) : null,
+      giving ? h('div', { class: 'note glass', style: { 'margin-top': '12px' } }, icon('crown', 20), h('span', null, h('b', null, t('own.giveNowB')), t('own.giveNow', { name: LA.loc(m.name) }))) : null,
       h('p', { class: 'small', style: { 'margin-top': '12px' } }, t('mem.calloutShort'))],
-    [btn('btn-primary btn-lg', 'rl-apply', pick === 'owner' && m.role !== 'owner' ? t('own.send') : t('common.apply'), () => {
+    [btn('btn-primary btn-lg', 'rl-apply', giving ? t('own.give') : t('common.apply'), () => {
       if (pick === m.role) { M.closeSheet(); return; }
       if (!M.requireOnline()) return; // 시트와 고른 역할은 그대로 둔다
-      if (pick === 'owner') { M.requestTransfer(g.id, m.id, false); rerender(); return; }
+      if (pick === 'owner') { M.transferOwnership(g.id, m.id); return; }
       m.role = pick; save(); M.closeSheet(); M.toast(t('role.changed', { name: LA.loc(m.name), role: t('role.' + pick) }));
     }), btn('btn-text', 'rl-cancel', t('common.cancel'), () => M.closeSheet())], { name: 'role' });
   };
+  /* 소유자 나가기: 자동 승계 대상에게 넘기고 나가기(기본) · 다른 멤버에게 넘기고 나가기 · 보관하고 나가기 */
   SH.leaveOwner = function (args) {
     const g = LA.group(args.id);
-    return UI.sheetWrap(t('own.leaveTitle'), [h('p', null, t('own.leaveBody')),
+    if (!g) return null;
+    const auto = LA.autoSuccessor(g);
+    const cands = LA.ownerCandidates(g);
+    const body = auto ? t('own.leaveAuto', { name: LA.loc(auto.name) }) : cands.length ? t('own.leaveNoAuto') : t('own.leaveNone');
+    return UI.sheetWrap(t('own.leaveTitle'), [h('p', null, body),
       h('div', { class: 'list glass' },
-        UI.rowBtn('crown', t('own.transferLeave'), t('own.transferLeaveSub'), () => M.sheet('transfer', { id: g.id, thenLeave: true }), 'lo-transfer'),
-        UI.rowBtn('archive', t('own.archiveLeave'), t('own.archiveLeaveSub'), () => M.dialog('archive', { id: g.id }), 'lo-archive'))],
+        auto ? UI.rowBtn('logout', t('own.leaveAutoRow', { name: LA.loc(auto.name) }), t('own.leaveAutoSub', { name: LA.loc(auto.name) }), () => M.dialog('leave', { id: g.id, auto: true }), 'lo-auto') : null,
+        cands.length ? UI.rowBtn('crown', t('own.transferLeave'), t('own.transferLeaveSub'), () => M.sheet('transfer', { id: g.id, purpose: 'leave' }), 'lo-transfer') : null,
+        UI.rowBtn('archive', t('own.archiveLeave'), t('own.archiveLeaveSub'), () => M.dialog('archive', { id: g.id }), 'lo-archive')),
+      h('p', { class: 'small', style: { 'margin-top': '12px' } }, t('own.autoRule'))],
     [btn('btn-text', 'lo-cancel', t('common.cancel'), () => M.closeSheet())], { name: 'leaveOwner' });
   };
+  /* 새 소유자 고르기. purpose: give(바로 넘기기) · leave(넘기고 나가기 → 확인 대화상자) · delete(계정 삭제 때 넘길 사람, 고르지 않으면 자동) */
   SH.transfer = function (args) {
     const g = LA.group(args.id);
-    const cands = g.members.filter((m) => m.id !== 'me').sort((x, y) => ({ admin: 0, member: 1, owner: 2 }[x.role] - { admin: 0, member: 1, owner: 2 }[y.role]));
-    const pick = args.pick || (cands[0] && cands[0].id);
+    if (!g) return null;
+    const purpose = args.purpose || 'give';
+    const cands = LA.ownerCandidates(g);
+    const showAuto = purpose !== 'give'; // 승계 미리보기(서버 succession-preview, Owner·시간당 20회)는 나가기·삭제 흐름에서만 부른다
+    const auto = showAuto ? LA.autoSuccessor(g) : null;
+    const chosen = purpose === 'delete' && U().delSucc ? U().delSucc[g.id] : null;
+    const pick = args.pick || (cands.some((m) => m.id === chosen) ? chosen : null) || (auto && auto.id) || (cands[0] && cands[0].id);
     const list = h('div', { class: 'list glass', role: 'radiogroup', 'aria-label': t('own.pickLabel') });
     cands.forEach((m) => {
       const on = pick === m.id;
       list.append(h('button', { class: 'row row-btn radio-row', role: 'radio', 'aria-checked': on ? 'true' : 'false', 'data-k': 'tr-' + m.id, tabindex: on ? '0' : '-1',
         onclick: () => { args.pick = m.id; rerender(); }, onkeydown: (e) => UI.radioKeys(e, list) },
       h('span', { class: 'radio-dot', 'aria-hidden': 'true' }), UI.orb(g.orb, 32, LA.loc(m.ini)),
-      h('span', { class: 'grow' }, h('span', { class: 't1' }, LA.loc(m.name)), h('span', { class: 't2' }, t('role.' + m.role) + (m.successorOk ? ' · ' + t('own.preAgreed') : '')))));
+      h('span', { class: 'grow' }, h('span', { class: 't1' }, LA.loc(m.name)), h('span', { class: 't2' }, t('role.' + m.role) + (showAuto && auto && auto.id === m.id ? ' · ' + t('own.autoTag') : '')))));
     });
     if (!cands.length) list.append(UI.listRow('info', t('own.noOne'), t('own.noOneSub')));
-    return UI.sheetWrap(t('own.transferTitle'), [h('p', null, t('own.transferBody')), list],
-      [btn('btn-primary btn-lg', 'tr-send', t('own.send'), () => { if (pick) M.requestTransfer(g.id, pick, args.thenLeave); rerender(); }, { disabled: !cands.length }),
-        btn('btn-text', 'tr-cancel', t('common.cancel'), () => M.closeSheet())], { name: 'transfer' });
+    const body = { give: 'own.transferBody', leave: 'own.transferBodyLeave', delete: 'own.transferBodyDelete' }[purpose];
+    const go = () => {
+      if (!pick) return;
+      if (purpose === 'leave') { M.dialog('leave', { id: g.id, to: pick }); return; }
+      if (purpose === 'delete') {
+        U().delSucc = Object.assign({}, U().delSucc, { [g.id]: pick }); U().sheet = null; rerender();
+        const m = g.members.find((x) => x.id === pick);
+        M.toast(t('del.picked', { group: LA.loc(g.name), name: LA.loc(m.name) })); return;
+      }
+      M.transferOwnership(g.id, pick);
+    };
+    const acts = [btn('btn-primary btn-lg', 'tr-send', t(purpose === 'leave' ? 'own.next' : purpose === 'delete' ? 'own.pickThis' : 'own.give'), go, { disabled: !cands.length })];
+    if (purpose === 'delete' && chosen) acts.push(btn('btn-glass btn-lg', 'tr-auto', t('own.keepAuto'), () => { const d = Object.assign({}, U().delSucc); delete d[g.id]; U().delSucc = d; M.closeSheet(); }));
+    acts.push(btn('btn-text', 'tr-cancel', t('common.cancel'), () => M.closeSheet()));
+    return UI.sheetWrap(t('own.transferTitle'), [h('p', null, t(body)), list, h('p', { class: 'small', style: { 'margin-top': '12px' } }, t('own.autoRule'))], acts, { name: 'transfer' });
   };
   SH.inviteLink = function (args) {
     const g = LA.group(args.id);
@@ -266,7 +293,7 @@
     const code = (g.id.replace(/[^a-z0-9]/gi, '').slice(-6) || 'abc123').toLowerCase();
     return UI.sheetWrap(args.fresh ? t('il.freshTitle', { name: LA.loc(g.name) }) : t('il.title'), [
       h('p', null, t('il.body')),
-      h('div', { class: 'link-box glass' }, icon('link', 20), h('span', { class: 'num' }, 'alarm.example/i/' + code)),
+      h('div', { class: 'link-box glass' }, icon('link', 20), h('span', { class: 'num' }, 'larmu.app/invite#' + code + '…')),
       h('ul', { class: 'rules' }, h('li', null, t('il.r1')), h('li', null, t('il.r2')), h('li', null, t('il.r3')))],
     [btn('btn-primary btn-lg', 'il-share', t('il.share'), () => M.toast(t('il.shareToast'))),
       btn('btn-glass btn-lg', 'il-copy', t('il.copy'), () => M.toast(t('il.copied'))),
@@ -303,8 +330,10 @@
   DL.leave = function (args) {
     const g = LA.group(args.id);
     if (!g) return null;
-    return UI.dialogWrap(t('lg.title', { name: LA.loc(g.name) }), h('p', null, t('lg.body')),
-      [btn('btn-text', 'lg-no', t('common.cancel'), () => M.closeDialog()), btn('btn-text danger-ink', 'lg-yes', t('lg.confirm'), () => M.leaveGroup(g.id, false))], { icon: 'logout' });
+    // to = 직접 고른 사람(무효면 서버 422 → 다시 고르기), auto = 지정 없이 나가기(서버가 그때의 자동 규칙으로 확정)
+    const to = args.to ? g.members.find((m) => m.id === args.to) : args.auto ? LA.autoSuccessor(g) : null;
+    return UI.dialogWrap(t('lg.title', { name: LA.loc(g.name) }), [h('p', null, t('lg.body')), to ? h('p', { 'data-k': 'lg-to' }, t('lg.toOwner', { name: LA.loc(to.name) })) : null],
+      [btn('btn-text', 'lg-no', t('common.cancel'), () => M.closeDialog()), btn('btn-text danger-ink', 'lg-yes', t('lg.confirm'), () => M.leaveGroup(g.id, false, args.to || null))], { icon: 'logout' });
   };
   DL.archive = function (args) {
     const g = LA.group(args.id);

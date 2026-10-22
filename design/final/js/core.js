@@ -202,7 +202,7 @@
   LA.loc = (v) => (v && typeof v === 'object' ? (v[LA.lang] || v.ko) : v || '');
 
   /* ---------- 상태 ---------- */
-  const KEY = 'letsalarm-final-v3'; // v3: 불변 초안 기준·설치/계정 기기 분리. 이전 데모 상태 재사용 금지
+  const KEY = 'letsalarm-final-v3'; // v3: 불변 초안 기준·설치/계정 기기 분리. 상태 스키마 5(2026-10-22): 소유권 자동 승계용 가입 시각, 승계 요청·대기 상태 제거. 이전 데모 상태 재사용 금지
   let seq = 0;
   LA.uid = (p) => (p || 'x') + '-' + Date.now().toString(36) + (seq++).toString(36);
 
@@ -224,7 +224,7 @@
   function settings() { return { lang: 'ko', region: 'auto', weekStart: 'auto', h12: false, tz: 'Asia/Seoul', theme: 'sky' }; }
   function seedFirst(prev) {
     return {
-      v: 4, onboarded: false, hasSavedAlarm: false, loggedIn: false, user: null, online: true, settings: Object.assign(settings(), prev || {}),
+      v: 5, onboarded: false, hasSavedAlarm: false, loggedIn: false, user: null, online: true, settings: Object.assign(settings(), prev || {}),
       revokeOutbox: [],
       alarms: [], groups: [], invites: [], remoteEffects: [],
       installation: { id: 'd-phone', kind: 'phone', name: 'Pixel 8', os: 'Android 15', receive: true, current: true },
@@ -250,30 +250,32 @@
     s.onboarded = true; s.hasSavedAlarm = true; s.loggedIn = true;
     s.user = { id: 'demo-account', name: ME, email: 'ji•••@gmail.com', initial: N('지', 'J') };
     s.readiness = { exact: 'ok', notif: 'ok', fullscreen: 'ok', volume: 'ok', battery: 'check', dnd: 'ok' };
+    /* joinedAt = 가입 시각(자동 승계 순서). 그룹 구슬 색은 서버에 0~5 번호로 저장된다(2026-10-22 결정 D2) — 시안은 팔레트 값을 그대로 둔다 */
+    const dayAgo = (d) => LA.nowMs() - d * 86400000;
     s.groups = [
       { id: 'g-family', name: N('우리 가족', 'Our family'), orb: ['#FFE3CF', '#F09A8C', '#5A3F8C'], role: 'owner', shareResponse: true,
         members: [
-          { id: 'me', name: ME, ini: N('지', 'J'), role: 'owner', share: true },
-          { id: 'm1', name: N('엄마', 'Mom'), ini: N('엄', 'M'), role: 'admin', share: true, successorOk: true },
-          { id: 'm2', name: N('아빠', 'Dad'), ini: N('아', 'D'), role: 'member', share: false },
-          { id: 'm3', name: N('민호', 'Minho'), ini: N('민', 'M'), role: 'member', share: true }
+          { id: 'me', name: ME, ini: N('지', 'J'), role: 'owner', share: true, joinedAt: dayAgo(400) },
+          { id: 'm1', name: N('엄마', 'Mom'), ini: N('엄', 'M'), role: 'admin', share: true, joinedAt: dayAgo(398) },
+          { id: 'm2', name: N('아빠', 'Dad'), ini: N('아', 'D'), role: 'member', share: false, joinedAt: dayAgo(397) },
+          { id: 'm3', name: N('민호', 'Minho'), ini: N('민', 'M'), role: 'member', share: true, joinedAt: dayAgo(380) }
         ] },
       { id: 'g-study', name: N('새벽 스터디', 'Dawn study'), orb: ['#E2E8FF', '#8FA2F5', '#3A2F86'], role: 'member', shareResponse: false,
         members: [
-          { id: 'me', name: ME, ini: N('지', 'J'), role: 'member', share: false },
-          { id: 's1', name: N('하린', 'Harin'), ini: N('하', 'H'), role: 'owner', share: true },
-          { id: 's2', name: N('도윤', 'Doyun'), ini: N('도', 'D'), role: 'member', share: true },
-          { id: 's3', name: 'Priya', ini: 'P', role: 'member', share: false },
-          { id: 's4', name: 'Alex', ini: 'A', role: 'member', share: false },
-          { id: 's5', name: N('서준', 'Seojun'), ini: N('서', 'S'), role: 'admin', share: true }
+          { id: 'me', name: ME, ini: N('지', 'J'), role: 'member', share: false, joinedAt: dayAgo(120) },
+          { id: 's1', name: N('하린', 'Harin'), ini: N('하', 'H'), role: 'owner', share: true, joinedAt: dayAgo(200) },
+          { id: 's2', name: N('도윤', 'Doyun'), ini: N('도', 'D'), role: 'member', share: true, joinedAt: dayAgo(150) },
+          { id: 's3', name: 'Priya', ini: 'P', role: 'member', share: false, joinedAt: dayAgo(100) },
+          { id: 's4', name: 'Alex', ini: 'A', role: 'member', share: false, joinedAt: dayAgo(60) },
+          { id: 's5', name: N('서준', 'Seojun'), ini: N('서', 'S'), role: 'admin', share: true, joinedAt: dayAgo(180) }
         ] },
       { id: 'g-run', name: N('토요 러닝 크루', 'Saturday run crew'), orb: ['#DDF7EA', '#7CC9B0', '#2C5C7A'], role: 'admin', shareResponse: false,
         members: [
-          { id: 'me', name: ME, ini: N('지', 'J'), role: 'admin', share: false },
-          { id: 'r1', name: N('태오', 'Taeo'), ini: N('태', 'T'), role: 'owner', share: true },
-          { id: 'r2', name: N('수아', 'Sua'), ini: N('수', 'S'), role: 'member', share: false },
-          { id: 'r3', name: N('건우', 'Gunwoo'), ini: N('건', 'G'), role: 'member', share: true },
-          { id: 'r4', name: N('나래', 'Narae'), ini: N('나', 'N'), role: 'member', share: false }
+          { id: 'me', name: ME, ini: N('지', 'J'), role: 'admin', share: false, joinedAt: dayAgo(80) },
+          { id: 'r1', name: N('태오', 'Taeo'), ini: N('태', 'T'), role: 'owner', share: true, joinedAt: dayAgo(90) },
+          { id: 'r2', name: N('수아', 'Sua'), ini: N('수', 'S'), role: 'member', share: false, joinedAt: dayAgo(70) },
+          { id: 'r3', name: N('건우', 'Gunwoo'), ini: N('건', 'G'), role: 'member', share: true, joinedAt: dayAgo(60) },
+          { id: 'r4', name: N('나래', 'Narae'), ini: N('나', 'N'), role: 'member', share: false, joinedAt: dayAgo(30) }
         ] }
     ];
     s.invites = [JSON.parse(JSON.stringify(CAMP_INVITE))];
@@ -325,7 +327,7 @@
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) { const s = JSON.parse(raw); if (s && s.v === 4) { if (s.hasSavedAlarm == null) s.hasSavedAlarm = !!s.alarms.length; return s; } }
+      if (raw) { const s = JSON.parse(raw); if (s && s.v === 5) { if (s.hasSavedAlarm == null) s.hasSavedAlarm = !!s.alarms.length; return s; } }
     } catch (e) { /* 저장소를 못 쓰면 메모리만 사용 */ }
     return seedDemo();
   }
@@ -363,6 +365,19 @@
     LA.alarmDevices(a).forEach((d) => { const v = LA.applyOf(a, d); if ((RANK[v] || 0) > (RANK[worst] || 0)) worst = v; });
     return worst;
   };
+  /* 그룹 소유권 자동 승계(2026-10-22 사용자 결정 D1): 소유자가 나가거나 계정을 삭제하면 관리자 중 가입 순 → 없으면 멤버 중 가입 순.
+     계정 삭제 진행 중(deleting)·장기 미접속(seenDays ≥ LA.INACTIVE_DAYS, 제안값 30일)인 멤버는 자동 대상에서 빠지고, 대상이 없으면 보관.
+     실제 판정은 서버(shared OwnershipSuccession)가 하고 화면은 결과(autoSuccessorUserId)만 받는다 — 다른 멤버의 접속 시각은 어디에도 보이지 않는다.
+     직접 넘기기·삭제 시 지정은 삭제 진행 중이 아닌 모든 멤버 중에서 고른다(요청·수락 단계 없음, 받은 사람도 바로 다시 넘길 수 있음). */
+  LA.INACTIVE_DAYS = 30;
+  const ROLE_RANK = { admin: 0, member: 1, owner: 2 };
+  LA.ownerCandidates = function (g, leavingId) {
+    const out = (leavingId || 'me');
+    return g.members.map((m, i) => ({ m, i })).filter((x) => x.m.id !== out && !x.m.deleting)
+      .sort((x, y) => (ROLE_RANK[x.m.role] - ROLE_RANK[y.m.role]) || ((x.m.joinedAt != null ? x.m.joinedAt : Infinity) - (y.m.joinedAt != null ? y.m.joinedAt : Infinity)) || (x.i - y.i))
+      .map((x) => x.m);
+  };
+  LA.autoSuccessor = (g, leavingId) => LA.ownerCandidates(g, leavingId).find((m) => (m.seenDays || 0) < LA.INACTIVE_DAYS) || null;
   /* 그룹 회차 ‘업데이트’ 시각: 응답을 공개한 멤버의 변화에서만(비공개 멤버의 활동 시점은 어디에도 쓰지 않는다) */
   LA.publicUpdated = function (g, occ) {
     let t = 0;

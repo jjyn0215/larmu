@@ -44,7 +44,7 @@
     ['', '앱 · 시작'], ['welcome', '첫 시작'], ['today', '오늘'], ['migrate', '로그인 전 알람 이전'], ['age', '16+ 확인 → Google'],
     ['', '앱 · 알람'], ['edit', '알람 편집 · 그룹'], ['edit-new', '새 알람'], ['edit-kb', '시간 직접 입력'], ['consent', '수신 동의 2단계'], ['result', '저장 결과 · 첫 저장'], ['conflict', '일정 충돌 409'], ['draft', '오프라인 그룹 초안'],
     ['', '앱 · 울림'], ['ring', '울림'], ['ring-multi', '동시 울림'], ['history', '기록'],
-    ['', '앱 · 함께'], ['together', '함께'], ['group', '그룹 상세'], ['members', '멤버와 역할'], ['group-new', '그룹 만들기'], ['leave-owner', '나가기 · Owner 승계'], ['invite', '초대 미리보기'],
+    ['', '앱 · 함께'], ['together', '함께'], ['group', '그룹 상세'], ['members', '멤버와 역할'], ['group-new', '그룹 만들기'], ['leave-owner', '나가기 · 소유권 자동 승계'], ['owner-new', '소유권 넘겨받음'], ['invite', '초대 미리보기'],
     ['', '앱 · 설정'], ['settings', '계정·설정'], ['readiness', '준비 상태'], ['devices', '기기 · 적용 상태'], ['device-limit', '기기 5대 초과'], ['data', '내 데이터'], ['delete', '계정 삭제'],
     ['', '웹 관리'], ['web', '일정 · 표'], ['web-cal', '일정 · 캘린더'], ['web-peek', '사이드 피크'], ['web-groups', '그룹 현황'], ['web-members', '멤버와 권한'], ['web-devices', '기기']
   ];
@@ -56,14 +56,14 @@
     result: { p: ['Toss 결과 화면(체크 + 3줄 + 칩 + 각주) → 시안 A 링 위의 체크'], r: ['평소 저장은 결과 화면 없이 스낵바 “예약했어요 · 내일 07:30” + 실행 취소', '결과 화면은 첫 저장 1회 · 제때 울리지 않을 위험 · 그룹 일정 일부 기기 미적용/실패(재동의 거절 포함)만', '“예약했어요” = 예약 성공, 울림 성공 아님 · 1분 시험 울림 권유', '적용 상태는 궤도 링으로 따로'], a: ['결과 화면에서 뒤로 = 오늘', '스낵바 = M3 Snackbar(동작 1개: 실행 취소)'] },
     conflict: { p: ['비교 카드(기준 rev → 최신 rev / 내 변경) — 앱·오프라인 초안·웹이 같은 규칙'], r: ['409: 자동 병합·마지막 쓰기 우선 없음', '겹친 필드만 고르게, 나머지는 자동 유지', '고른 값만 최신 위에 다시 적용(rev+1)', '오프라인 그룹 수정 = 보내기 대기 초안(확정 일정 그대로 울림), 재연결 때 전송·충돌이면 비교'], a: ['뒤로 = 다시 편집(초안 유지)'] },
     together: { p: ['TIDE 구슬 → 그룹 식별'], r: ['받은 초대, 내 참여 n/m, 응답 공개 여부', '랭킹·비난 문구 없음'], a: ['그룹 만들기·초대 링크는 Android 공유 시트'] },
-    group: { p: ['유리 카드 묶음 + 응답 행'], r: ['공개 멤버만 + “N명 비공개”', '업데이트 시각 = 공개 멤버 변화만(비공개 멤버 활동 시점 비노출)', '그룹 명령 보낸 사람도 공개일 때만 이름', '내 응답이 비공개면 “나만 보여요”'], a: ['예측형 뒤로: 화면이 줄며 함께 탭이 뒤에 보임'] },
-    members: { p: ['Notion 공유 UI → 사람별 역할 + 설명'], r: ['역할 = 일정 관리 권한, 원격 제어 동의와 별개', 'Owner 이전은 상대 수락 필요'], a: ['역할 선택은 하단 시트 라디오 목록'] },
+    group: { p: ['유리 카드 묶음 + 응답 행'], r: ['공개 멤버만 + “N명 비공개”(서버도 비공개 행을 보내지 않음)', '업데이트 시각 = 공개 멤버 변화만(비공개 멤버 활동 시점 비노출)', '그룹 명령 보낸 사람도 공개일 때만 이름', '내 응답이 비공개면 “나만 보여요”', '소유자 나가기 = 자동 승계(관리자 → 멤버 가입 순) · 다른 멤버에게 넘기고 나가기 · 보관', '넘겨받은 사람: “이 그룹의 소유자가 되었어요” 배너 + 다른 멤버에게 넘기기'], a: ['예측형 뒤로: 화면이 줄며 함께 탭이 뒤에 보임', '새 소유자 알림은 시스템 알림 + 그룹 화면 배너'] },
+    members: { p: ['Notion 공유 UI → 사람별 역할 + 설명'], r: ['역할 = 일정 관리 권한, 원격 제어 동의와 별개', '소유권 넘기기는 고른 멤버에게 즉시(요청·수락·대기 없음), 받은 사람도 다시 넘길 수 있음', '자동 승계 대상(서버 succession-preview, Owner 전용·시간당 20회)은 나가기·삭제 흐름에서만 · 다른 멤버의 접속 시각은 보이지 않음'], a: ['역할 선택은 하단 시트 라디오 목록'] },
     invite: { p: ['큰 구슬 + 가운데 정렬 제목'], r: ['그룹·초대자·멤버 수·공유 정보 설명', '가입 후 모든 알람 꺼짐 → 원하는 것만'], a: ['초대 링크는 앱 링크(App Links)로 열림'] },
     history: { p: ['가는 숫자 시각 + 유리 목록'], r: ['해제/스누즈/자동 종료/미확인/그룹 명령/시험', '그룹 명령은 내 응답 아님'], a: ['필터 칩 = M3 Filter chip(선택 시 채움)'] },
     settings: { p: ['유리 목록 묶음'], r: ['언어·12/24·기본 시간대 분리(언어가 시각·ID를 바꾸지 않음)', '그룹별 응답 공개 기본 꺼짐', '원격 허용 목록·철회 설명', '운영자·문의는 출시 전 입력'], a: ['언어: Android 13+ 앱별 언어(per-app language)와 연동'] },
-    data: { p: ['로컬/계정 카드 분리'], r: ['JSON = 본인 데이터만(타인 응답·토큰 제외)', '계정 삭제: 재인증 → 진행 상태 4단계', '승계자 없어도 삭제를 막지 않음'], a: ['파일 저장은 Storage Access Framework(CreateDocument)'] },
+    data: { p: ['로컬/계정 카드 분리'], r: ['JSON = 본인 데이터만(타인 응답·토큰 제외)', '계정 삭제: 소유 그룹마다 “소유권이 △△님에게 넘어가요. 다른 사람을 고를까요?” → 재인증 → 진행 상태 4단계', '고르지 않으면 자동 승계, 받을 사람 없으면 보관 · 삭제를 막지 않음'], a: ['파일 저장은 Storage Access Framework(CreateDocument)'] },
     devices: { p: ['Linear 상태 아이콘 → 궤도 링(저장 대기 → 서버 저장 → 전달됨 → 적용됨, 실패)'], r: ['알람 받을 기기 5대, 6번째는 422 → 직접 끄기(자동 축출 없음)', '적용됨 ≠ 울림 성공', '웹은 알람 기기 아님'], a: ['90일 미접속 기기는 받기 꺼짐'] },
-    web: { p: ['Notion: 표 ⇄ 캘린더 보기, 사이드 피크, 사람별 역할 메뉴', 'Linear: 기기별 적용 상태'], r: ['고정 배너 “이 브라우저에서는 알람이 울리지 않아요”', '해제·스누즈 UI 없음', '서버 계산 다음 울림·적용 상태', '범위·수신 동의는 읽기 전용(Android 앱에서만)'], a: ['768px 이하는 단일 열 · 피크 → 전체 화면 시트(M5)'] }
+    web: { p: ['Notion: 표 ⇄ 캘린더 보기, 사이드 피크, 사람별 역할 메뉴', 'Linear: 기기별 적용 상태'], r: ['고정 배너 “이 브라우저에서는 알람이 울리지 않아요”', '해제·스누즈 UI 없음', '서버 계산 다음 울림·적용 상태', '범위는 읽기 전용, 원격 받기는 끄기(철회)만 · 켜기는 Android 앱에서', '소유권 넘기기 확인 대화상자(즉시)'], a: ['768px 이하는 단일 열 · 피크 → 전체 화면 시트(M5)'] }
   };
   const MOTION_NOTES = {
     welcome: ['링 호가 지금 → 07:00으로 그려지고 목표점이 떠오름'],
@@ -74,7 +74,7 @@
     group: ['구슬 공유 전환', '예측형 뒤로 미리보기'],
     web: ['피크: 표 옆에서 열림(표는 계속 조작)', '역할 메뉴 · 적용 상태 아이콘']
   };
-  const NOTE_ALIAS = { draft: 'conflict', 'edit-new': 'edit', 'edit-kb': 'edit', consent: 'edit', 'ring-multi': 'ring', 'group-new': 'together', 'leave-owner': 'group', 'device-limit': 'devices', readiness: 'devices', delete: 'data', migrate: 'welcome', age: 'welcome' };
+  const NOTE_ALIAS = { draft: 'conflict', 'edit-new': 'edit', 'edit-kb': 'edit', consent: 'edit', 'ring-multi': 'ring', 'group-new': 'together', 'leave-owner': 'group', 'owner-new': 'group', 'device-limit': 'devices', readiness: 'devices', delete: 'data', migrate: 'welcome', age: 'welcome' };
   function noteKey() {
     const ui = U();
     if (ui.view === 'web') return 'web';
@@ -165,7 +165,7 @@
     ui.view = 'app';
     ui.stack = [];
     ui.timeInput = 'dial';
-    const needDemo = ['edit', 'consent', 'conflict', 'draft', 'ring-multi', 'group', 'members', 'leave-owner', 'devices', 'device-limit', 'data', 'delete', 'result', 'group-new'];
+    const needDemo = ['edit', 'consent', 'conflict', 'draft', 'ring-multi', 'group', 'members', 'leave-owner', 'owner-new', 'devices', 'device-limit', 'data', 'delete', 'result', 'group-new'];
     if (needDemo.indexOf(k) >= 0 && !S().loggedIn) LA.store.reset('demo');
     const hasFam = !!LA.alarm('a-fam');
     if (k === 'welcome') { ui.route = { name: 'welcome' }; app.render(); return; }
@@ -189,6 +189,10 @@
     if (k === 'members') { M.go('together'); M.go('group', { id: 'g-family' }); M.go('members', { id: 'g-family' }); return; }
     if (k === 'group-new') { ui.newGroup = null; M.go('together'); M.go('group-new'); return; }
     if (k === 'leave-owner') { M.go('together'); M.go('group', { id: 'g-family' }); M.sheet('leaveOwner', { id: 'g-family' }); return; }
+    if (k === 'owner-new') { // 시연: 토요 러닝 크루의 소유자(태오)가 나감 → 가입 순 첫 관리자인 내가 자동 승계
+      if (LA.group('g-run') && LA.group('g-run').role !== 'owner') M.simOwnerLeft('g-run');
+      M.go('together'); M.go('group', { id: LA.group('g-run') ? 'g-run' : (S().groups[0] || {}).id }); return;
+    }
     if (k === 'invite') { M.go('together'); M.go('invite', { id: 'inv-camp' }); return; }
     if (k === 'readiness') { M.go('today'); M.sheet('readiness'); return; }
     if (k === 'age') { M.go('today'); M.sheet('age', { then: 'together' }); return; }
@@ -247,7 +251,8 @@
     document.title = t('appName') + ' — 최종 시안';
     const r = ui.route.name, sh = ui.sheet && ui.sheet.name;
     const cur = ui.view === 'web' ? (ui.webPeek ? 'web-peek' : ui.webPage === 'groups' ? (ui.webTab === 'members' ? 'web-members' : 'web-groups') : ui.webPage === 'devices' ? 'web-devices' : ui.webView === 'calendar' ? 'web-cal' : 'web')
-      : sh === 'readiness' ? 'readiness' : (sh === 'age' || sh === 'google') ? 'age' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || sh === 'transfer') ? 'leave-owner'
+      : sh === 'readiness' ? 'readiness' : (sh === 'age' || sh === 'google') ? 'age' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || (sh === 'transfer' && ui.sheet.args && ui.sheet.args.purpose === 'leave')) ? 'leave-owner'
+        : r === 'group' && (LA.group(ui.route.id) || {}).ownerNotice ? 'owner-new'
         : r === 'edit' ? (ui.draft && ui.draft._isNew ? (ui.timeInput === 'keyboard' ? 'edit-kb' : 'edit-new') : 'edit') : r === 'ring' && ui.ring && ui.ring.others.length ? 'ring-multi' : r;
     listEl.querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', b.dataset.s === cur ? 'true' : 'false'));
     mainEl.classList.toggle('is-web', ui.view === 'web');

@@ -118,3 +118,6 @@
 .wdialog .acct { margin: 8px 0; }
 .web-del-steps { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .web-del-steps .lg-row { min-height: 44px; }
+/* 2026-10-22 결정 반영: 피크의 ‘허용함 + 끄기’ 한 줄(D9), 새 소유자 안내의 동작 줄(D1) */
+.pv-row { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.note-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

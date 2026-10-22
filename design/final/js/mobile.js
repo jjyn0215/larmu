@@ -226,9 +226,10 @@
     const undo = { label: t('snack.undo'), fn: () => M.toggleAlarm(id, prev) };
     if (a.kind === 'group') {
       a.participating = v;
+      const revoked = v ? 0 : M.optOutRevoke(a);
       M.markSync(a);
       save();
-      M.toast(v ? t('toast.joined') : t('toast.unjoined'), undo);
+      M.toast(v ? t('toast.joined') : t(revoked ? 'toast.unjoinedRevoked' : 'toast.unjoined'), undo);
     } else {
       a.enabled = v;
       if (!v) a.occ = { state: 'idle', count: 0, until: 0 };
@@ -546,6 +547,8 @@
     card.append(h('div', { class: 'opt' },
       h('div', { class: 'grow' }, h('div', { class: 't1' }, t('edit.join')), h('div', { class: 't2' }, t('edit.joinSub'))),
       UI.sw(d.participating, t('edit.join'), (v) => { d.participating = v; rerender(); }, { k: 'ed-part' })));
+    const cur = !d._isNew && LA.alarm(d.id);
+    if (!d.participating && cur && (cur.allowRemoteDismiss || cur.allowRemoteSnooze)) card.append(h('p', { class: 'small muted', style: { margin: '8px 0 0' }, 'data-k': 'ed-part-note' }, t('edit.optOutRevokes')));
     sec.append(card);
     const sc = h('div', { class: 'card glass', style: { 'margin-top': '12px' } });
     sc.append(h('h3', null, t('scope.title')), h('p', { class: 'desc' }, t('scope.desc')));
@@ -602,16 +605,17 @@
   }
   M.revokeConsent = function (a, type) {
     const st = S();
-    D.consent(a, type, false, 'local-revoke');
-    let n = 0;
-    (st.remoteEffects || []).forEach((e) => { if (e.alarmId === a.id && e.type === type && e.status === 'pending') { e.status = 'revoked'; n++; } });
-    a.revoke = a.revoke || {};
-    a.revoke[type] = { at: LA.nowMs(), voided: n, server: st.online ? 'saved' : 'queued' };
-    if (!st.online) D.queueRevoke(a, type);
+    const n = D.revoke(a, type);
     syncConsentEditor(a, type);
     M.markSync(a);
     if (st.online) setTimeout(() => { if (a.revoke && a.revoke[type] && a.revoke[type].server === 'saved') { a.revoke[type].server = 'applied'; save(); rerender(); } }, 1400);
     save(); rerender();
+    return n;
+  };
+  /* 참여 끄기 = 그 알람의 원격 해제·스누즈 수신 동의 철회(서버 S1 결정, 웹 포함). 철회한 종류 수를 돌려준다 */
+  M.optOutRevoke = function (a) {
+    let n = 0;
+    Object.keys(CKEY).forEach((type) => { if (a.kind === 'group' && a[CKEY[type][0]]) { M.revokeConsent(a, type); n++; } });
     return n;
   };
   function consentChange(d, type, v) {

@@ -44,7 +44,7 @@
     return wrapWin(host, ui.webPage);
   };
   function wrapWin(host, page) {
-    return h('div', { class: 'webwin' }, h('div', { class: 'chrome', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('span', { class: 'url' }, 'alarm.example/app/' + page)), host);
+    return h('div', { class: 'webwin' }, h('div', { class: 'chrome', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('span', { class: 'url' }, 'larmu.app/' + page)), host);
   }
   function loginView() {
     const ui = U();
@@ -95,7 +95,7 @@
         h('td', null, UI.statusLine(sum, sum === 'applied' ? 'rev ' + a.revision : null, 'wt-' + a.id)),
         h('td', null, UI.sw(g ? a.participating : a.enabled, LA.mobile.alarmName(a) + ' ' + t(g ? 'sw.join' : 'sw.on'), (v) => {
           if (!W.requireOnline()) return;
-          if (g) a.participating = v; else a.enabled = v;
+          if (g) { a.participating = v; if (!v) LA.mobile.optOutRevoke(a); } else a.enabled = v;
           pend(a); toast(t(v ? (g ? 'web.joinOn' : 'web.on') : (g ? 'web.joinOff' : 'web.off')));
         }, { k: 'wsw-' + a.id, disabled: g && !a.enabled })),
         h('td', { class: 'end' }, h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'wopen-' + a.id, 'aria-label': t('web.openA11y', { name: LA.mobile.alarmName(a) }), onclick: () => openPeek(a.id) }, icon('peek', 18), t('web.open')))));
@@ -192,11 +192,16 @@
       ['Asia/Seoul', 'America/Los_Angeles', 'Europe/London', 'Asia/Kolkata', 'Australia/Adelaide'].map((z) => h('option', { value: z, selected: z === d.tz }, fmt.zone(z) + ' · ' + fmt.utcOffset(z)))) : fmt.zoneLong(d.tz)));
     if (!canDef) panel.append(h('p', { class: 'muted small lock-line' }, icon('lock', 16), t('web.onlyAdmin')));
     if (a) {
-      panel.append(prop('users', t(g ? 'sw.join' : 'sw.on'), UI.sw(g ? a.participating : a.enabled, LA.mobile.alarmName(a) + ' ' + t(g ? 'sw.join' : 'sw.on'), (v) => { if (!W.requireOnline()) return; if (g) a.participating = v; else a.enabled = v; pend(a); }, { k: 'pk-on' })));
-      if (g) {
-        panel.append(prop('shield', t('scope.dismiss'), h('span', null, LA.mobile.scopeLabel(a.dismissScope))), prop('shield', t('scope.snooze'), h('span', null, LA.mobile.scopeLabel(a.snoozeScope))),
-          prop('users', t('web.p.remote'), h('span', null, [a.allowRemoteDismiss ? t('act.dismiss') : null, a.allowRemoteSnooze ? t('act.snooze') : null].filter(Boolean).join(' · ') || t('web.p.remoteNone'))),
-          h('p', { class: 'muted small lock-line' }, icon('phone', 16), t('web.appOnly')));
+      panel.append(prop('users', t(g ? 'sw.join' : 'sw.on'), UI.sw(g ? a.participating : a.enabled, LA.mobile.alarmName(a) + ' ' + t(g ? 'sw.join' : 'sw.on'), (v) => { if (!W.requireOnline()) return; if (g) { a.participating = v; if (!v) LA.mobile.optOutRevoke(a); } else a.enabled = v; pend(a); }, { k: 'pk-on' })));
+      if (g) { // 범위·원격 받기: 읽기 전용, 끄기(철회)만 웹에서 — 켜기는 Android 앱의 위험 설명 2단계(2026-10-22 결정 D9)
+        panel.append(prop('shield', t('scope.dismiss'), h('span', null, LA.mobile.scopeLabel(a.dismissScope))), prop('shield', t('scope.snooze'), h('span', null, LA.mobile.scopeLabel(a.snoozeScope))));
+        [['dismiss', 'allowRemoteDismiss'], ['snooze', 'allowRemoteSnooze']].forEach(([type, key]) => {
+          const what = t('act.' + type);
+          panel.append(prop('users', t('web.p.remoteOf', { what }), a[key]
+            ? h('span', { class: 'pv-row' }, h('span', null, t('web.p.allowed')), h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'pk-revoke-' + type, 'aria-label': t('web.revokeA11y', { what }), onclick: () => revokeWeb(a, type) }, t('web.revoke')))
+            : h('span', null, t('web.p.remoteNone') + ' · ' + t('web.onInApp'))));
+        });
+        panel.append(h('p', { class: 'muted small lock-line' }, icon('phone', 16), t('web.appOnly')));
       }
     }
     const occs = LA.nextOccs(Object.assign({ occ: null }, a || {}, d, { occ: null }), 3);
@@ -236,6 +241,12 @@
     toast(t('web.savedToast'));
   }
   function pend(a) { LA.mobile.markSync(a); save(); rerender(); }
+  /* 웹 철회: 온라인 전용(웹은 오프라인 원장이 없음). 서버가 수락하면 내 기기에 CONSENT_CHANGED로 알린다 */
+  function revokeWeb(a, type) {
+    if (!W.requireOnline()) return;
+    const n = LA.mobile.revokeConsent(a, type);
+    toast(t('web.revokedToast', { what: t('act.' + type), n }));
+  }
 
   /* ---------- 그룹: 현황(조회 전용) · 멤버와 권한 · 알람 ---------- */
   function groupsPage() {
@@ -268,7 +279,11 @@
     if (ui.webTab === 'members') panel.append(membersTab(g));
     else if (ui.webTab === 'alarms') panel.append(alarmsTab(g));
     else panel.append(statusTab(g));
-    frag.append(h('div', { class: 'web-gcols' }, pick, h('div', null, h('div', { class: 'wg-head' }, UI.orb(g.orb, 48), h('div', null, h('h2', null, LA.loc(g.name)), h('p', { class: 'muted small' }, t('tg.membersRole', { n: g.members.length, role: t('role.' + g.role) })))), tabs, panel)));
+    const notice = g.ownerNotice && g.role === 'owner' ? h('div', { class: 'note callout', role: 'status', 'data-k': 'wg-owner-new' }, icon('crown', 20),
+      h('div', null, h('b', null, t('own.newB') + ' '), g.ownerNotice.from ? t('own.newBody', { name: LA.loc(g.ownerNotice.from) }) : t('own.newBodyAnon'),
+        h('div', { class: 'note-acts' }, h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'wg-owner-give', onclick: () => { ui.webTab = 'members'; rerender(); } }, t('own.handOn')),
+          h('button', { class: 'btn btn-text btn-sm', 'data-k': 'wg-owner-ok', onclick: () => { g.ownerNotice = null; save(); rerender(); } }, t('common.ok'))))) : null;
+    frag.append(h('div', { class: 'web-gcols' }, pick, h('div', null, h('div', { class: 'wg-head' }, UI.orb(g.orb, 48), h('div', null, h('h2', null, LA.loc(g.name)), h('p', { class: 'muted small' }, t('tg.membersRole', { n: g.members.length, role: t('role.' + g.role) })))), notice, tabs, panel)));
     return frag;
   }
   function statusTab(g) {
@@ -307,8 +322,7 @@
           'aria-label': t('mem.changeRole', { name: LA.loc(m.name), role: t('role.' + m.role) }), onclick: () => { ui.webMenu = menuOpen ? null : { gid: g.id, mid: m.id }; rerender(); } }, t('role.' + m.role), icon('chevDown', 16)),
         menuOpen ? roleMenu(g, m) : null);
       } else roleCell = h('span', null, t('role.' + m.role));
-      const pending = g.pendingTransfer && g.pendingTransfer.to === m.id;
-      tb.append(h('tr', null, h('td', null, h('div', { class: 'mcell' }, UI.orb(g.orb, 30, LA.loc(m.ini)), h('span', null, LA.loc(m.name) + (m.id === 'me' ? ' ' + t('common.meTag') : '')), pending ? UI.badge(t('own.waiting'), 'warn') : null)),
+      tb.append(h('tr', null, h('td', null, h('div', { class: 'mcell' }, UI.orb(g.orb, 30, LA.loc(m.ini)), h('span', null, LA.loc(m.name) + (m.id === 'me' ? ' ' + t('common.meTag') : '')))),
         h('td', null, roleCell), h('td', { class: 'num' }, m.id === 'me' ? String(al.filter((a) => a.participating).length) + '/' + al.length : '—')));
     });
     tbl.append(tb);
@@ -342,7 +356,7 @@
       UI.bigTime(a.hour, a.minute, { class: 'tm thin tm-row' }),
       h('div', { class: 'grow' }, h('div', { class: 't1' }, LA.mobile.alarmName(a)), h('div', { class: 't2' }, fmt.days(a.days))),
       UI.statusLine(LA.applySummary(a), null, 'wga-' + a.id),
-      UI.sw(a.participating, LA.mobile.alarmName(a) + ' ' + t('sw.join'), (v) => { if (!W.requireOnline()) return; a.participating = v; pend(a); toast(t(v ? 'web.joinOn' : 'web.joinOff')); }, { k: 'wgs-' + a.id }))));
+      UI.sw(a.participating, LA.mobile.alarmName(a) + ' ' + t('sw.join'), (v) => { if (!W.requireOnline()) return; a.participating = v; const r = v ? 0 : LA.mobile.optOutRevoke(a); pend(a); toast(t(v ? 'web.joinOn' : r ? 'web.joinOffRevoked' : 'web.joinOff')); }, { k: 'wgs-' + a.id }))));
     out.append(h('div', { class: 'opt mt' }, h('div', { class: 'grow' }, h('div', { class: 't1' }, t('share.toggle')), h('div', { class: 't2' }, t('share.toggleSub'))),
       UI.sw(g.shareResponse, t('share.toggle'), (v) => {
         if (!W.requireOnline()) return;
@@ -357,9 +371,9 @@
     if (d.kind === 'transfer') {
       const g = LA.group(d.gid), m = g.members.find((x) => x.id === d.mid);
       return h('div', { class: 'wdialog glass', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'wd-t' },
-        h('h2', { id: 'wd-t' }, t('own.transferTo', { name: LA.loc(m.name) })), h('p', null, t('own.needAccept')),
+        h('h2', { id: 'wd-t' }, t('own.transferTo', { name: LA.loc(m.name) })), h('p', null, t('own.transferToBody', { name: LA.loc(m.name) })),
         h('div', { class: 'dl-acts' }, h('button', { class: 'btn btn-glass', 'data-k': 'wd-no', onclick: close }, t('common.cancel')),
-          h('button', { class: 'btn btn-primary', 'data-k': 'wd-yes', onclick: () => { if (!W.requireOnline()) return; ui.webDialog = null; LA.mobile.requestTransfer(g.id, m.id, false); } }, t('own.send'))));
+          h('button', { class: 'btn btn-primary', 'data-k': 'wd-yes', onclick: () => LA.mobile.transferOwnership(g.id, m.id, () => W.requireOnline()) }, t('own.give'))));
     }
     if (d.kind === 'share') {
       const g = LA.group(d.gid);
@@ -459,8 +473,29 @@
         LA.mobile.exportStatus(U().webExport, 'wa-export', () => { U().webDialog = { kind: 'reauth', purpose: 'export' }; rerender(); }),
         h('button', { class: 'btn btn-primary mt', 'data-k': 'wa-export', disabled: !!(U().webExport && U().webExport.state === 'preparing'), onclick: () => { U().webDialog = { kind: 'reauth', purpose: 'export' }; rerender(); } }, icon('download', 20), t('data.exportBtn'))),
       U().webDel ? delStatus() : h('section', { class: 'panel glass' }, h('h2', null, t('data.deleteAccount')), h('p', { class: 'muted small' }, t('web.delPath')),
+        ownedHandover(),
         h('button', { class: 'btn btn-danger mt', 'data-k': 'wa-delete', onclick: () => { U().webDialog = { kind: 'reauth', purpose: 'delete' }; rerender(); } }, icon('trash', 20), t('data.deleteAccount')))));
     return frag;
+  }
+  /* 계정 삭제 전 소유 그룹: 그룹마다 넘길 사람(기본 = 자동 승계 대상, 고르지 않으면 서버가 자동 규칙). 앱의 승계 단계와 같은 상태(ui.delSucc) */
+  function ownedHandover() {
+    const owned = S().groups.filter((g) => g.role === 'owner');
+    if (!owned.length) return null;
+    const box = h('div', { class: 'mt', 'data-k': 'wa-owned' }, h('h3', { class: 'small' }, t('del.ownedGroups')));
+    owned.forEach((g) => {
+      const ho = LA.mobile.ownedHandover(g);
+      const auto = LA.autoSuccessor(g);
+      const cands = LA.ownerCandidates(g);
+      const id = 'wa-succ-' + g.id;
+      box.append(h('div', { class: 'prop' }, h('label', { class: 'pk', for: id }, UI.orb(g.orb, 22), LA.loc(g.name)),
+        h('div', { class: 'pv' }, cands.length
+          ? h('select', { class: 'field sm', id, 'data-k': id, onchange: (e) => { const d = Object.assign({}, U().delSucc); if (e.target.value) d[g.id] = e.target.value; else delete d[g.id]; U().delSucc = d; rerender(); } },
+            h('option', { value: '', selected: !ho.picked }, auto ? t('web.delAuto', { name: LA.loc(auto.name) }) : t('web.delAutoNone')),
+            cands.map((m) => h('option', { value: m.id, selected: ho.picked && ho.to && ho.to.id === m.id }, LA.loc(m.name) + ' · ' + t('role.' + m.role))))
+          : h('span', null, t('del.archive')))));
+    });
+    box.append(h('p', { class: 'muted small' }, t('del.noBlock')));
+    return box;
   }
   /* 웹 계정 삭제 진행(PRD 7.2 POST /account/deletion 202 jobId → GET 상태). 서버 삭제와 기기 정리를 나눠 보인다 */
   function delStatus() {

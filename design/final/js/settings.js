@@ -83,7 +83,7 @@
     st.groups = []; st.invites = []; st.groupOcc = {}; st.remoteEffects = [];
     st.devices = []; st.lagShown = {};
     const ui = U();
-    ['exportJob', 'webExport', 'draft', 'webPeek', 'webDialog', 'webMenu', 'webDel', 'delStep', 'sheet', 'dialog', 'newGroup', 'toast'].forEach((k) => { ui[k] = null; });
+    ['exportJob', 'webExport', 'draft', 'webPeek', 'webDialog', 'webMenu', 'webDel', 'delStep', 'delSucc', 'sheet', 'dialog', 'newGroup', 'toast'].forEach((k) => { ui[k] = null; });
     ui.stack = []; ui.webGroup = null;
     if (ui.ring && !st.alarms.some((a) => a.id === ui.ring.alarmId)) ui.ring = null;
   };
@@ -190,7 +190,12 @@
     save(); rerender(); return true;
   };
 
-  /* 계정 삭제: 재인증 → 접수 → 접근 철회 → 서버 삭제(7일 이내) / 오프라인 기기 정리(연결되면). 승계자 없어도 막지 않음 */
+  /* 계정 삭제: 소유 그룹 승계자 확인(고르지 않으면 자동 승계, D1) → 재인증 → 접수 → 접근 철회 → 서버 삭제(7일 이내) / 오프라인 기기 정리(연결되면). 승계자 없어도 막지 않음 */
+  M.ownedHandover = function (g) {
+    const pick = U().delSucc && U().delSucc[g.id];
+    const picked = pick && g.members.find((m) => m.id === pick && !m.deleting);
+    return { to: picked || LA.autoSuccessor(g), picked: !!picked, cands: LA.ownerCandidates(g).length };
+  };
   LA.SCREENS.delete = function () {
     const st = S(), ui = U();
     const root = h('div', { class: 'scr' });
@@ -214,8 +219,11 @@
     if (owned.length) {
       const gl = h('div', { class: 'list glass' });
       owned.forEach((g) => {
-        const succ = g.members.find((m) => m.successorOk && m.id !== 'me');
-        gl.append(UI.listRow(UI.orb(g.orb, 32), LA.loc(g.name), succ ? t('del.toSuccessor', { name: LA.loc(succ.name) }) : t('del.archive')));
+        const ho = M.ownedHandover(g);
+        const sub = ho.to ? t(ho.picked ? 'del.toPicked' : 'del.toSuccessor', { name: LA.loc(ho.to.name) }) : t(ho.cands ? 'del.archiveCanPick' : 'del.archive');
+        gl.append(UI.listRow(UI.orb(g.orb, 32), LA.loc(g.name), sub,
+          ho.cands ? h('button', { class: 'btn btn-glass btn-sm', style: { flex: 'none' }, 'data-k': 'del-pick-' + g.id, 'aria-label': t('del.pickA11y', { name: LA.loc(g.name) }), onclick: () => M.sheet('transfer', { id: g.id, purpose: 'delete' }) }, t(ho.picked ? 'del.change' : 'del.pick')) : null,
+          { 'data-k': 'del-own-' + g.id }));
       });
       root.append(h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, t('del.ownedGroups'))), gl,
         h('p', { class: 'muted small hint' }, t('del.noBlock'))));
