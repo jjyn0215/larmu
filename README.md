@@ -183,10 +183,10 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - **하늘**: 단계는 브라우저 시계(시안 `phaseOf`: 밤 21–4·새벽 4–8·아침 8–17·황혼 17–21, 계정 표시 시간대는 `timeZone`으로 넘길 수 있음), 단계 목록·단계 테마·항상 어둡게 단계는 tokens.json. 전환은 등록 속성 CSS transition(1단계 1100ms, +450/단계 최대 2000, 같은 단계에서 테마만 바뀌면 420, 모션 줄이기 200)이고 시안 `MO.sky`처럼 중간 단계를 거치지는 않는다(시계로는 한 단계씩만 바뀜).
   - **블러 없음**(`data-noblur="1"`): 설정 끄기·`backdrop-filter` 미지원·`prefers-reduced-transparency: reduce` 중 하나. 언어·테마·블러 선택은 이 브라우저 `localStorage`(`larmu.lang`·`larmu.theme`·`larmu.blur`)이고 서버로 보내지 않는다. 언어는 저장값 > `navigator.languages`의 첫 ko/en > en(Android 기본 리소스와 같음).
   - **배너**: 우선순위 모바일 브라우저 > 로그아웃 > (울리기 켜짐 + 알림 차단) > 켜짐 > 꺼짐(시안 `W.banner`), 꺼짐·차단의 버튼은 기기 페이지로 간다. 입력은 `ShellStatusContext`(세션 W1·울리기 설정 W7이 채움, 지금은 로그아웃·꺼짐). 모바일 = UA Client Hints `mobile` 또는 `(pointer: coarse)`(태블릿 포함, W-D9).
-  - **좁은 화면**: 768px 이하(1280px 화면의 200% 확대 포함)에서 내비는 배너 아래 줄, 표는 행마다 카드(명시적 table role로 의미 유지), 피크는 전체 화면 모달 시트(inert·Tab 가두기). 769–1099px에서 피크는 오른쪽 겹침 패널(비모달), 1100px 이상은 표 옆 열. 높이 560px 이하면 배너·내비 고정을 푼다.
-  - **대화상자**: `<body>` 끝 자기 층, 나머지 페이지 `inert`, Tab 순환, Esc·바깥 누름은 `dismissible`일 때만(울림 대화상자는 끔), 닫히면 연 요소로 포커스. 역할 메뉴는 고르면 메뉴를 닫고 버튼에 포커스를 돌린 뒤 콜백(소유자 선택 → 확인 대화상자가 그 버튼으로 돌아옴).
+  - **좁은 화면**: 768px 이하(1280px 화면의 200% 확대 포함)에서 내비는 배너 아래 줄, 표는 행마다 카드(명시적 table role로 의미 유지), 피크는 전체 화면 모달 시트(inert·Tab 가두기). 769–1099px에서 피크는 오른쪽 **모달 서랍**(리뷰 조건: 비모달로 겹치면 가려진 행·버튼에 포커스가 가서 WCAG 2.2 2.4.11 위반이고, 본문 패딩으로 비키면 769px에서 본문이 약 113px만 남는다), 1100px 이상만 시안대로 표 옆 비모달 열. 높이 560px 이하면 배너·내비 고정을 푼다.
+  - **대화상자**: `<body>` 끝 자기 층, 나머지 페이지 `inert`, Tab 순환, Esc·바깥 누름은 `dismissible`일 때만(울림 대화상자는 끔), 닫히면 연 요소로 포커스. 역할 메뉴는 고르면 메뉴를 닫고 버튼에 포커스를 돌린 뒤 콜백(소유자 선택 → 확인 대화상자가 그 버튼으로 돌아옴). 피크 안에서 연 대화상자·메뉴의 Esc는 그 층만 닫는다(포털의 React 이벤트는 컴포넌트 트리로 거슬러 오르므로 피크는 자기 DOM 안의 키만 받는다). 배너 안 유리 버튼은 라이트 테마에서도 보이게 `--line-strong` 테두리(오케스트레이터 결정, 시안 반영 여부는 나중에 확인).
   - **글꼴·리플**: Pretendard Variable을 수정 없이 `web/public/fonts/`에 OFL 전문과 함께 둔다(디자인 사본과 같은 git blob이라 저장소 크기 그대로, 약 2 MB — 부분 집합은 W6). 리플은 시안처럼 누른 점에서 번짐(문서 하나에 위임 리스너, 모션 줄이기면 번짐 없음).
-  - **문구 2개**(`web.skipToMain`·`web.placeholder`)는 오케스트레이터 지시로 웹 작업자가 strings.json에 직접 넣었다(ui-contract/README 1항 “Android 단독 쓰기”의 예외). 개발 전용 `/_catalog`(컴포넌트 카탈로그, `?sky=`·`?peek=`·`?dialog`)는 `import.meta.env.DEV`에서만 있고 운영 번들에 없다.
+  - **문구 2개**(`web.skipToMain`·`web.placeholder`)는 오케스트레이터 지시로 웹 작업자가 strings.json에 직접 넣었다(ui-contract/README 1항 “Android 단독 쓰기”의 예외). 개발 전용 `/_catalog`(컴포넌트 카탈로그, `?sky=`·`?peek=`·`?dialog`)는 `import.meta.env.DEV`에서만 있고 운영 번들에 없다. 지금 보이는 URL로 다시 이동하면 history에 쌓지 않고 바꾼다. 계약에 없는 키(서버가 새 역할 값을 보낸 동적 키 등)는 예외 대신 키 문자열을 보여 주고 개발 모드에서 한 번 경고한다.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 

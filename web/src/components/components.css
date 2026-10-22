@@ -26,7 +26,9 @@
   .tbl-stack [data-label]::before { content: attr(data-label); content: attr(data-label) / ''; color: var(--ink-2); font-size: var(--fs-caption); font-weight: 600; overflow-wrap: anywhere; }
 }
 
-/* ───────── Side peek (non-modal region; overlay at mid widths, full sheet ≤768px) ───────── */
+/* ───────── Side peek: column beside the table (side), modal drawer (drawer, 769–1099px), modal full sheet (sheet, ≤768px).
+   data-mode comes from SidePeek (same breakpoints); the layer only exists as a box when the peek is modal. ───────── */
+.peek-layer { display: contents; }
 .peek { position: sticky; top: var(--banner-h); align-self: start; z-index: 15; height: calc(100vh - var(--banner-h)); height: calc(100dvh - var(--banner-h));
   overflow-y: auto; margin: 0; padding: 18px 22px 0; display: flex; flex-direction: column; border-radius: 0; border-width: 0; border-inline-start-width: 1px;
   animation: peekIn 240ms cubic-bezier(.2, .8, .2, 1); }
@@ -43,15 +45,12 @@
 .prop .pv { min-width: 0; font-size: var(--fs-body-s); }
 @keyframes peekIn { from { opacity: 0; transform: translateX(calc(32px * var(--dx, 1))); } }
 
-@media (min-width: 769px) and (max-width: 1099px) {
-  /* align-self: stretch, or the fixed panel sizes to its content (abspos alignment keeps the column's align-self: start). */
-  .peek[data-mode='side'] { position: fixed; top: var(--banner-h); bottom: 0; inset-inline-end: 0; width: min(420px, 100%); height: auto; align-self: stretch;
-    background: var(--sheet); box-shadow: var(--shadow-sheet); }
-}
-@media (max-width: 768px) {
-  .peek[data-mode='sheet'] { position: fixed; inset: 0; z-index: 40; width: auto; height: auto; align-self: stretch; justify-self: stretch; border: 0; background: var(--sheet-solid);
-    animation: sheetIn var(--dur-sheet) var(--ease-sheet); }
-}
+.peek-layer:is([data-mode='drawer'], [data-mode='sheet']) { display: block; position: fixed; inset: 0; z-index: 40; }
+.peek-layer > .scrim { position: absolute; inset: 0; background: var(--scrim); animation: fadeIn 240ms linear; }
+/* align-self/justify-self: stretch, or the absolutely placed panel sizes to its content (abspos alignment). */
+.peek:is([data-mode='drawer'], [data-mode='sheet']) { position: absolute; top: 0; bottom: 0; height: auto; align-self: stretch; justify-self: stretch; }
+.peek[data-mode='drawer'] { inset-inline-end: 0; width: min(420px, 100%); background: var(--sheet); box-shadow: var(--shadow-sheet); }
+.peek[data-mode='sheet'] { inset-inline: 0; width: auto; border: 0; background: var(--sheet-solid); animation: sheetIn var(--dur-sheet) var(--ease-sheet); }
 @keyframes sheetIn { from { transform: translateY(32px); opacity: 0; } }
 
 /* ───────── Dialog ───────── */
@@ -86,7 +85,7 @@
 
 /* Reduced motion (README): sheets and dialogs 140–160ms fades, no movement. */
 @media (prefers-reduced-motion: reduce) {
-  .peek, .peek[data-mode='sheet'] { animation: fadeIn 160ms linear; }
+  .peek, .peek[data-mode='sheet'], .peek-layer > .scrim { animation: fadeIn 160ms linear; }
   .wdialog { animation: fadeIn 140ms linear; }
   .dlg-layer[data-state='closing'] > .wdialog { animation: fadeOut 150ms linear forwards; }
   .role-menu { animation: none; }

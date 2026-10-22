@@ -22,8 +22,22 @@ export function format(template: string, params?: Params): string {
   return template.replace(PLACEHOLDER, (whole, name: string) => (Object.hasOwn(params, name) ? String(params[name]) : whole));
 }
 
+const warned = new Set<string>();
+
+/**
+ * The string for `key` in `lang`. A key that is not in the contract (a dynamic key built from a server value the web
+ * does not know yet, e.g. a new role) shows the key itself instead of breaking the render; development builds warn once.
+ */
 export function translate(lang: Lang, key: StringKey, params?: Params): string {
-  return format(strings[key][lang], params);
+  const entry = Object.hasOwn(strings, key) ? strings[key] : undefined;
+  if (!entry) {
+    if (import.meta.env.DEV && !warned.has(key)) {
+      warned.add(key);
+      console.warn(`i18n: no string "${key}" in ui-contract/i18n/strings.json`);
+    }
+    return key;
+  }
+  return format(entry[lang], params);
 }
 
 export const hasKey = (key: string): key is StringKey => Object.hasOwn(strings, key);

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderUi } from '../test/dom';
 import { I18nProvider, initialLang, useI18n } from './I18nProvider';
-import { format, hasKey, pickLang, translate } from './strings';
+import { format, hasKey, pickLang, translate, type StringKey } from './strings';
 
 describe('i18n loader (ui-contract/i18n/strings.json)', () => {
   it('picks .ko or .en of the same key', () => {
@@ -24,6 +24,16 @@ describe('i18n loader (ui-contract/i18n/strings.json)', () => {
     expect(format('{name}', { name: '$& $1 {x}' })).toBe('$& $1 {x}');
     expect(translate('en', 'role.title')).toBe('{name}’s role');
     expect(translate('en', 'role.title', { other: 'x' })).toBe('{name}’s role');
+  });
+
+  it('a key missing from the contract shows the key itself and warns once (development)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const key = 'role.superuser' as StringKey;
+    expect(translate('ko', key)).toBe('role.superuser');
+    expect(translate('en', key, { name: 'x' })).toBe('role.superuser');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('role.superuser');
+    warn.mockRestore();
   });
 
   it('chooses the first supported browser language by primary subtag, English otherwise', () => {

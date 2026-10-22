@@ -54,11 +54,19 @@ export interface NavigateOptions {
   replace?: boolean;
 }
 
-/** Same-origin path (with optional ?query#hash). */
+/** True when `to` resolves to the URL already shown (path, query and hash). */
+export function isCurrentUrl(to: string): boolean {
+  const target = new URL(to, window.location.href);
+  const { pathname, search, hash } = window.location;
+  return target.pathname === pathname && target.search === search && target.hash === hash;
+}
+
+/** Same-origin path (with optional ?query#hash). Going to the URL already shown replaces it instead of adding a history entry. */
 export function navigate(to: string, { replace = false }: NavigateOptions = {}): void {
-  if (replace) window.history.replaceState(window.history.state, '', to);
+  const asReplace = replace || isCurrentUrl(to);
+  if (asReplace) window.history.replaceState(window.history.state, '', to);
   else window.history.pushState(null, '', to);
-  current = read(replace ? 'REPLACE' : 'PUSH');
+  current = read(asReplace ? 'REPLACE' : 'PUSH');
   listeners.forEach((l) => l());
 }
 

@@ -18,6 +18,8 @@
 .web-banner b { font-weight: 650; }
 .web-banner span { color: var(--ink-2); }
 .web-banner .btn { flex: none; }
+/* The banner is glass-strong (white .78 in the light theme), where the glass button's --line border disappears. */
+.web-banner .btn-glass { border-color: var(--line-strong); }
 
 .web-nav { position: sticky; top: var(--banner-h); align-self: start; height: calc(100vh - var(--banner-h)); height: calc(100dvh - var(--banner-h));
   overflow-y: auto; padding: 20px 14px; display: flex; flex-direction: column; gap: 4px; border-inline-end: 1px solid var(--line); }
@@ -41,10 +43,8 @@
 .panel p { margin: 0; }
 .web-cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
 
-/* Side peek as a column next to the content on wide screens. */
-@media (min-width: 1100px) {
-  .web-body:has(> .peek-slot > .peek) { grid-template-columns: minmax(0, 1fr) 420px; }
-}
+/* Side peek as a column next to the content on wide screens (narrower, it is a modal drawer or sheet: SidePeek). */
+.web-body:has(.peek[data-mode='side']) { grid-template-columns: minmax(0, 1fr) 420px; }
 
 @media (max-width: 768px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; }

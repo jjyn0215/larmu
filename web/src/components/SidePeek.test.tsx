@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
+import { tabbables } from '../a11y/focus';
 import { media, renderUi } from '../test/dom';
 import { Button } from './Button';
-import { PeekProp, SidePeek } from './SidePeek';
+import { Dialog } from './Dialog';
+import { RoleMenu, type GroupRole } from './RadioMenu';
+import { PEEK_MODAL, PeekProp, SidePeek } from './SidePeek';
 import { Switch } from './Switch';
+import { NARROW } from '../platform/media';
 
 function Harness() {
   const [open, setOpen] = useState(false);
   const [on, setOn] = useState(true);
+  const [confirm, setConfirm] = useState(false);
+  const [role, setRole] = useState<GroupRole>('member');
   return (
     <div id="page">
       <Button onClick={() => setOpen(true)}>open row</Button>
@@ -19,11 +25,17 @@ function Harness() {
           <PeekProp icon="users" label="my participation">
             <Switch checked={on} onChange={setOn} label="Family breakfast my participation" />
           </PeekProp>
+          <Button onClick={() => setConfirm(true)}>save</Button>
+          <RoleMenu memberName="Mina" role={role} onSelect={setRole} />
+          <Dialog open={confirm} onClose={() => setConfirm(false)} role="alertdialog" title="Keep the latest?"
+            actions={<Button onClick={() => setConfirm(false)}>keep</Button>} />
         </SidePeek>
       ) : null}
     </div>
   );
 }
+
+const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
 const openPeek = () => {
   const opener = screen.getByRole('button', { name: 'open row' });
@@ -81,6 +93,87 @@ describe('SidePeek (non-modal region beside the table)', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(opener.closest('[inert]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+});
+
+describe('SidePeek between 769 and 1099px (modal drawer: nothing focusable hides under it)', () => {
+  it('is a modal dialog; everything Tab can reach is inside the drawer', () => {
+    media.set(PEEK_MODAL, true);
+    renderUi(<Harness />, { lang: 'en' });
+    const opener = openPeek();
+    const drawer = screen.getByRole('dialog', { name: 'Family breakfast' });
+    expect(drawer.getAttribute('aria-modal')).toBe('true');
+    expect(drawer.dataset.mode).toBe('drawer');
+    expect(opener.closest('[inert]')).not.toBeNull();
+    const reachable = tabbables(document.body).filter((el) => !el.closest('[inert]'));
+    expect(reachable.length).toBeGreaterThan(0);
+    expect(reachable.every((el) => drawer.contains(el))).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2 }));
+  });
+
+  it('Tab wraps inside; Esc closes and focus returns to the opener', () => {
+    media.set(PEEK_MODAL, true);
+    renderUi(<Harness />, { lang: 'en' });
+    const opener = openPeek();
+    const close = screen.getByRole('button', { name: 'Close side peek' });
+    const menuButton = screen.getByRole('button', { name: 'Mina’s role: Member — change' });
+    menuButton.focus();
+    fireEvent.keyDown(menuButton, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(menuButton);
+    escape();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(opener.closest('[inert]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('a click on the scrim closes it', () => {
+    media.set(PEEK_MODAL, true);
+    renderUi(<Harness />, { lang: 'en' });
+    const opener = openPeek();
+    fireEvent.click(document.querySelector('.peek-layer > .scrim')!);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+});
+
+describe('SidePeek with layers inside it', () => {
+  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', NARROW]] as const)('%s: Esc in a dialog opened from the peek closes only the dialog', async (_mode, query) => {
+    if (query) media.set(query, true);
+    renderUi(<Harness />, { lang: 'en' });
+    const opener = openPeek();
+    const save = screen.getByRole('button', { name: 'save' });
+    save.focus();
+    act(() => save.click());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'keep' }));
+    expect(save.closest('[inert]')).not.toBeNull();
+    escape();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(document.activeElement).toBe(save);
+    expect(save.closest('[inert]')).toBeNull();
+    expect(document.querySelector('.peek')).not.toBeNull();
+    if (query) expect(opener.closest('[inert]')).not.toBeNull();
+    escape();
+    expect(document.querySelector('.peek')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(opener.closest('[inert]')).toBeNull();
+  });
+
+  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', NARROW]] as const)('%s: Esc in the role menu closes only the menu', (_mode, query) => {
+    if (query) media.set(query, true);
+    renderUi(<Harness />, { lang: 'en' });
+    const opener = openPeek();
+    const menuButton = screen.getByRole('button', { name: 'Mina’s role: Member — change' });
+    fireEvent.click(menuButton);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(menuButton);
+    expect(document.querySelector('.peek')).not.toBeNull();
+    escape();
+    expect(document.querySelector('.peek')).toBeNull();
     expect(document.activeElement).toBe(opener);
   });
 });

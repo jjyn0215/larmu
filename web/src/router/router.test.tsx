@@ -66,3 +66,26 @@ describe('router (History API store)', () => {
     spy.mockRestore();
   });
 });
+
+describe('same URL again', () => {
+  it('navigate to the URL already shown replaces instead of adding an entry', () => {
+    render(<Where />);
+    act(() => navigate('/devices'));
+    const length = window.history.length;
+    act(() => navigate('/devices'));
+    expect(window.history.length).toBe(length);
+    expect(where()).toBe('/devices REPLACE');
+    act(() => navigate('/devices?peek=a1'));
+    expect(window.history.length).toBe(length + 1);
+  });
+
+  it('clicking the link of the current page does not push', () => {
+    render(<Where />);
+    act(() => navigate('/groups'));
+    const push = vi.spyOn(window.history, 'pushState');
+    fireEvent.click(screen.getByRole('link', { name: 'groups' }));
+    expect(push).not.toHaveBeenCalled();
+    expect(where()).toBe('/groups REPLACE');
+    push.mockRestore();
+  });
+});
