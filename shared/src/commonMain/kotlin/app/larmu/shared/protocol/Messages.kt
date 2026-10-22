@@ -244,7 +244,14 @@ data class SyncFetchHint(
     val reason: String,
 ) : MessagePayload
 
-/** [SyncFetchHint.reason] values (P8). [SyncFetchHint.aggregateId] names what to re-read. */
+/**
+ * [SyncFetchHint.reason] values (P8). [SyncFetchHint.aggregateId] names what to re-read.
+ *
+ * A hint's revision (`SyncFetchHint.revision` and the envelope's aggregateRevision) is NOT an ordering key: hints for the
+ * same aggregate come from different counters (DEVICE_DISABLED uses the device's session epoch, RESYNC the user's log
+ * position, ROLE_CHANGED the group revision), so a later hint may carry a lower number. Never drop or reorder a hint by
+ * comparing revisions — order comes from eventSeq, and every hint only asks for a REST re-read.
+ */
 object SyncFetchReason {
     /** The full message did not fit the push budget; aggregate = the original aggregate. */
     const val PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
@@ -254,7 +261,7 @@ object SyncFetchReason {
     /** G10/D1: the recipient's role in the group in aggregateId changed (edit rights, pending draft judgement), including
      *  becoming Owner by a direct transfer or automatic succession. */
     const val ROLE_CHANGED = "ROLE_CHANGED"
-    /** G12 (S1-b): the user asked the server to re-send state to the device in aggregateId. */
+    /** G12 (S1-b): the user asked the server to re-send state to the device in aggregateId (POST /devices/{id}/resync). */
     const val RESYNC = "RESYNC"
 }
 
