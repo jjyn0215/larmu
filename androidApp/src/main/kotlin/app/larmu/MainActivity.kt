@@ -102,18 +102,18 @@ class MainActivity : ComponentActivity() {
     private fun Readiness(c: RingingCapabilities) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(stringResource(R.string.readiness), style = MaterialTheme.typography.titleMedium)
-            Line(R.string.ready_exact, c.exactAlarm, fix = {
+            Line(R.string.diag_ready_exact, c.exactAlarm, fix = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
             })
-            Line(R.string.ready_notifications, c.notifications && c.ringingChannelEnabled, fix = {
+            Line(R.string.diag_ready_notifications, c.notifications && c.ringingChannelEnabled, fix = {
                 startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
             })
-            Line(R.string.ready_fsi, c.fullScreenIntent, fix = {
+            Line(R.string.diag_ready_fsi, c.fullScreenIntent, fix = {
                 if (Build.VERSION.SDK_INT >= 34) startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
             })
-            Line(R.string.ready_volume, c.alarmVolume > 0, null)
-            Line(R.string.ready_dnd, !c.dndActive, null)
-            Line(R.string.ready_battery, c.ignoringBatteryOptimizations, null, okText = R.string.state_unrestricted, failText = R.string.state_optimized)
+            Line(R.string.diag_ready_volume, c.alarmVolume > 0, null)
+            Line(R.string.diag_ready_dnd, !c.dndActive, null)
+            Line(R.string.diag_ready_battery, c.ignoringBatteryOptimizations, null, okText = R.string.state_unrestricted, failText = R.string.state_optimized)
         }
     }
 

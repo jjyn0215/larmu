@@ -90,12 +90,12 @@ private fun RingingScreen(rings: List<RingingRegistry.ActiveRing>, locked: Boole
                 if ((r.startedAt - r.plannedAt).inWholeSeconds >= 60) Text(stringResource(R.string.late_ring))
                 if (ring.limited) Text(stringResource(R.string.limited_mode))
                 Button(onClick = { act(r.occurrenceId, ActionType.DISMISS) { message = it } }, Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
-                    Text(stringResource(R.string.dismiss) + " · " + stringResource(if (r.dismissScopeGroup) R.string.scope_group else R.string.scope_self))
+                    Text(stringResource(R.string.dismiss) + " · " + stringResource(if (r.dismissScopeGroup) R.string.ring_scope_group else R.string.ring_scope_self))
                 }
                 OutlinedButton(onClick = { act(r.occurrenceId, ActionType.SNOOZE) { message = it } }, enabled = r.snoozeAllowed,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                     Text(stringResource(R.string.snooze_minutes, r.snoozeMinutes) + " · " +
-                        stringResource(if (r.snoozeScopeGroup) R.string.scope_group else R.string.scope_self))
+                        stringResource(if (r.snoozeScopeGroup) R.string.ring_scope_group else R.string.ring_scope_self))
                 }
             }
             message?.let { Text(stringResource(R.string.action_rejected, it)) }

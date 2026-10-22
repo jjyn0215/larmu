@@ -37,6 +37,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm -C web install --frozen-lockfile
+      # P4 UI contract: i18n JSON = design i18n.js extraction, tokens.json = tokens.css/motion.js, web CSS generator.
+      - run: node ui-contract/scripts/extract-i18n.mjs --check && node ui-contract/scripts/check-tokens.mjs
+      - run: pnpm -C web test:gen
       - run: pnpm -C web build
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
   image:

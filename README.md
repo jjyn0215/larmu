@@ -153,6 +153,11 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   androidApp은 AGP built-in Kotlin. KGP는 AGP 9.1.1·Gradle 9.3.1을 공식 범위에 넣는 최소 버전 **2.4.20**(서버 포함), Compose MP Gradle 플러그인 1.9.1 → **1.9.3**(AGP 9 지원 명시, 앱 Compose 라이브러리는 같음),
   SQLDelight 2.1.0 → **2.3.2**(AGP 9 new DSL·built-in Kotlin 호환, androidx.sqlite 2.5.1 → 2.6.2). Ktor·Exposed 등은 그대로, 서버 `kotlin-reflect`는 Kotlin 버전(2.4.20)에 맞춤. 근거 링크·검증은 [m4-sdk-changes](docs/m4-sdk-changes.md) 6절.
   **태스크 이름이 바뀌었다**: `:shared:testDebugUnitTest` → `:shared:testAndroidHostTest`, `:shared:assembleDebugAndroidTest` → `:shared:assembleAndroidDeviceTest`(AGENTS.md·CI 반영). 리뷰(alt2) 조건부 승인: **완료 조건에 P2 에뮬레이터 회귀의 `instrumented`·`direct_boot` 통과를 포함**(로컬 SQLDelight 시험은 JDBC라 ART 경로 미검증) — 기기 검증 대기.
+- **UI 계약(P4, 2026-10-23)**: 토큰·문자열 단일 출처는 [`ui-contract/`](ui-contract/README.md). 문서와 다르거나 문서가 정하지 않아 정한 것:
+  i18n은 `design/final/js/i18n.js`가 원본이고(968키, 계획서의 836키는 작성 시점 수) JSON은 추출물이다(문구 추가는 i18n.js 먼저). `{app}`은 추출 때 Larmu로 바꾼다(플랫폼 치환 없음).
+  Android 리소스 이름은 `.`·`-` → `_`(`region.ko-KR` → `region_ko_KR`), 기본 `values/`는 en·`values-ko/`는 ko(androidApp과 같음), `{name}` → `%N$s` 번호는 en 문장 첫 등장 순(`LarmuStringArgs`).
+  엔진 strings.xml과 이름이 6개 겹쳐 **엔진 쪽 `ready_*`(6)·`scope_*`(2) 이름을 `diag_ready_*`·`ring_scope_*`로 바꿨다**(문구·위치 그대로). 블러 반경은 tokens.css에 없어 `css/app.css` 값을 넣었다.
+  웹 CSS는 `.skyhost` 클래스 없이 `[data-sky]`·`[data-theme]`·`[data-noblur='1']` 속성 선택자이고, 스프링은 빌드 때 `--ease-<이름>: linear()`·`--dur-<이름>`으로 만든다(motion.js와 같은 값).
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 

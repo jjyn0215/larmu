@@ -8,3 +8,4 @@ plugins {
     alias(libs.plugins.compose.compiler) apply false
     alias(libs.plugins.sqldelight) apply false
 }
+apply(from = "gradle/ui-contract.gradle.kts") // P4 generator; :shared:ui wires its output (P10)
