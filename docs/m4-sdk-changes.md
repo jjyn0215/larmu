@@ -70,8 +70,8 @@ AGP 9의 다른 기본값 변경(`targetSdk` 기본=compileSdk, 고유 namespace
 | 명령 | 결과 |
 |---|---|
 | `:androidApp:testDebugUnitTest :androidApp:assembleDebug` | 단위 49 통과, `checkDebugApkBoundary` 통과. `aapt`: `app.larmu.debug`, compileSdk 37, targetSdkVersion 37, minSdk 29 |
-| `:androidApp:assembleDebugAndroidTest :shared:assembleDebugAndroidTest` | 성공(계측 APK 둘 다 targetSdk 37) |
-| `:shared:jvmTest :shared:testDebugUnitTest :shared:storage:jvmTest :server:test` | 26 · 25 · 37 · 135 |
+| `:androidApp:assembleDebugAndroidTest :shared:assembleDebugAndroidTest`(P2 당시 기록 — P11 뒤 `:shared:assembleAndroidDeviceTest`, 6절) | 성공(계측 APK 둘 다 targetSdk 37) |
+| `:shared:jvmTest :shared:testDebugUnitTest :shared:storage:jvmTest :server:test`(P2 당시 기록 — P11 뒤 `:shared:testAndroidHostTest`, 6절) | 26 · 25 · 37 · 135 |
 | `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false`(`--rerun`) | 26 · 135 |
 | `docker build -f deploy/server.Dockerfile`(임시 태그, 확인 후 삭제) | 162초, 컨테이너 안 Gradle 9.3.1 BUILD SUCCESSFUL, `/app/lib` 85 jar(기존 `:local`과 같은 수, `kotlin-stdlib-2.2.20`), 메인 클래스 `app.larmu.server.ApplicationKt` |
 | `pnpm -C web build`, `docker compose … config --quiet` | 생략(이번 변경과 무관: web·compose 파일 미변경) |
@@ -103,9 +103,9 @@ python3 -I docs/spikes/scripts/p2_probe.py <out> /tmp/p2-apk 10.0.11.3:5557 \
 | androidApp | `org.jetbrains.kotlin.android` | **AGP built-in Kotlin**(플러그인 삭제) | kapt·`android.kotlinOptions`·`kotlin.sourceSets` 미사용이라 플러그인 줄 삭제만 필요. `kotlin { jvmToolchain(17) }`, Compose 컴파일러·serialization 플러그인은 그대로 |
 | `gradle.properties` | `android.builtInKotlin=false`, `android.newDsl=false` | **삭제** | AGP 9 기본값(둘 다 true)으로 돌아감 |
 | 루트·카탈로그 플러그인 | `kotlin-android`, `android-library` | 삭제, `android-kotlin-multiplatform-library` 추가 | 더 쓰는 곳 없음 |
-| Compose MP(Gradle 플러그인) | 1.9.1 | **1.9.3** | Compose MP는 Kotlin 최소 2.1.0만 요구하고 Compose 컴파일러는 KGP와 같은 버전([Compose MP 호환](https://kotlinlang.org/docs/multiplatform/compose-compatibility-and-versioning.html)). Gradle 플러그인의 **AGP 9.0 지원은 1.9.3에 명시**([CHANGELOG 1.9.3](https://github.com/JetBrains/compose-multiplatform/blob/master/CHANGELOG.md), PR #5391) → 1.9 계열 최소. 앱이 쓰는 `compose.material3`는 1.9.1·1.9.3 모두 `org.jetbrains.compose.material3:material3:1.9.0`이라 APK의 Compose 라이브러리는 같다(runtime·ui·foundation 1.9.3, material3 1.4.0) |
-| SQLDelight | 2.1.0 | **2.3.2** | **AGP 9 new DSL 완전 호환(#6140)·built-in Kotlin 호환 수정(#6139)이 2.3.2**([CHANGELOG](https://github.com/sqldelight/sqldelight/blob/master/CHANGELOG.md); 2.2.0·2.3.0·2.3.1은 실패 릴리스). android-driver minSdk 23(앱 29). 생성 코드 차이 1건: `IS NOT NULL` 조건 열을 non-null로 추론 → `LocalLedger.kt` `selectRevocationErrors`의 `last_error!!`가 "불필요한 `!!`" 경고(동작 같음, 코드 미변경) |
-| Ktor 3.3.0 / Exposed 0.61.0 / serialization 1.9.0 / coroutines 1.10.2 / datetime 0.6.2 / activity / WorkManager / Robolectric | — | **변경 없음** | Kotlin 2.4 컴파일러가 이전 라이브러리를 그대로 읽고 테스트 통과. 서버 runtime은 `kotlin-stdlib-2.4.20`, `kotlin-reflect`는 전처럼 Ktor가 2.2.10을 가져온다 → 2.2.10 리플렉션이 2.4로 컴파일된 `shared`·서버 클래스(`OccurrenceActionRequest`, `PlannedOccurrence`, `ApplicationKt`)의 members·constructors를 읽는 것을 installDist classpath에서 따로 확인 |
+| Compose MP(Gradle 플러그인) | 1.9.1 | **1.9.3** | Compose MP는 Kotlin 최소 2.1.0만 요구하고 Compose 컴파일러는 KGP와 같은 버전([Compose MP 호환](https://kotlinlang.org/docs/multiplatform/compose-compatibility-and-versioning.html)). Gradle 플러그인의 **AGP 9.0 지원은 1.9.3에 명시**([CHANGELOG 1.9.3](https://github.com/JetBrains/compose-multiplatform/blob/master/CHANGELOG.md), PR #5391) → 1.9 계열 최소. 앱이 쓰는 `compose.material3`는 1.9.1·1.9.3 모두 `org.jetbrains.compose.material3:material3:1.9.0`이라 APK의 Compose 라이브러리는 같다(runtime·ui·foundation 1.9.3, material3 1.4.0). **확인 필요(낮음)**: 1.9.3 × AGP 9.1.1 × KGP 2.4.20 조합을 명시한 공식 문서는 없다(1.9.3은 "AGP 9.0.0 지원", 호환 페이지는 최소 Kotlin과 "최신 Compose MP는 최신 Kotlin과 호환"만). 이 저장소가 쓰는 범위(앱의 `compose.material3` 접근자, Compose 컴파일러는 KGP 2.4.20 플러그인)에서 빌드·단위 테스트 통과만 확인했다 → P5에서 Compose MP를 올릴 때 다시 판정 |
+| SQLDelight | 2.1.0 | **2.3.2** | **AGP 9 new DSL 완전 호환(#6140)·built-in Kotlin 호환 수정(#6139)이 2.3.2**([CHANGELOG](https://github.com/sqldelight/sqldelight/blob/master/CHANGELOG.md); 2.2.0·2.3.0·2.3.1은 실패 릴리스). android-driver minSdk 23(앱 29). 생성 코드 차이 1건: `IS NOT NULL` 조건 열을 non-null로 추론 → `LocalLedger.kt` `selectRevocationErrors`의 `last_error!!`가 "불필요한 `!!`" 경고(동작 같음, 코드 미변경). **런타임 변경(리뷰 지적, 2026-10-23 확인)**: android-driver가 끌어오는 `androidx.sqlite`·`sqlite-framework`가 **2.5.1 → 2.6.2**(APK `META-INF` 버전 파일로 확인). 2.6.2의 `androidx.sqlite.driver` 패키지는 `AndroidSQLiteStatement`가 빠지고 `SupportSQLite{Driver,Connection,Statement}`가 들어왔다. SQLDelight `AndroidSqliteDriver` 자체는 2.1.0·2.3.2 모두 `SupportSQLiteOpenHelper` + `FrameworkSQLiteOpenHelperFactory`(→ `FrameworkSQLite*`) 구조로 같다(클래스 javap 비교). WorkManager의 Room 2.6.1도 같은 androidx.sqlite 2.6.2 위에서 돈다. **로컬 테스트의 SQLDelight는 JDBC(`sqlite-driver`)라 ART의 android-driver·androidx.sqlite 2.6.2 경로는 미검증**(Robolectric의 WorkManager 시험은 JVM이라 ART 증거가 아님) → 아래 완료 조건 |
+| Ktor 3.3.0 / Exposed 0.61.0 / serialization 1.9.0 / coroutines 1.10.2 / datetime 0.6.2 / activity / WorkManager / Robolectric | — | **변경 없음** | Kotlin 2.4 컴파일러가 이전 라이브러리를 그대로 읽고 테스트 통과. 서버 runtime은 `kotlin-stdlib-2.4.20`. `kotlin-reflect`는 Ktor 3.3.0이 2.2.10을 가져오는데(2.2.10도 2.4 메타데이터를 읽는 것은 따로 확인), **리뷰 반영으로 서버에 `constraints { implementation(libs.kotlin.reflect) }`(카탈로그 `kotlin-reflect`, version.ref `kotlin`)를 두어 2.4.20으로 맞췄다** |
 
 **태스크 이름 변경**(AGENTS.md·README 빌드 명령·CI 갱신)
 
@@ -131,8 +131,16 @@ python3 -I docs/spikes/scripts/p2_probe.py <out> /tmp/p2-apk 10.0.11.3:5557 \
 | `:androidApp:assembleDebugAndroidTest :shared:assembleAndroidDeviceTest` | 성공. 둘 다 targetSdk 37·minSdk 29·`AndroidJUnitRunner`, shared 계측 APK에 commonTest 6클래스(`ConformanceTest` 포함)와 fixture 포함. **기기 실행은 안 함**(P2 회귀와 함께 대기) |
 | 경계 검사 변조 시험 | androidApp에 `implementation(project(":shared:conformance"))` → `checkDebugApkBoundary` **실패**(`test-only conformance runner packaged`), 서버에 같은 줄 → `BoundaryTest.runtimeClasspathHasNoTestOrClientModules` **실패**(`[conformance-jvm.jar]`). 둘 다 되돌린 뒤 위 통과 결과를 얻음 |
 | `docker build -f deploy/server.Dockerfile -t lets-alarm-server:p11tmp .` | 167초, 컨테이너 안 Gradle BUILD SUCCESSFUL, `/app/lib` 85 jar — 기존 `:local`과 차이는 `kotlin-stdlib-2.2.20` → `2.4.20` 한 줄, 메인 클래스 `app.larmu.server.ApplicationKt`. 임시 태그 삭제 |
+| 리뷰 반영 후(`kotlin-reflect` constraint): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false`(`--rerun`) | 26 · 135, conformance 17·453·1,612. `dependencyInsight`: `kotlin-reflect:2.4.20`(By constraint; Ktor 2.2.10·Exposed 2.0.0 요청을 올림), installDist lib 85 jar |
+| 리뷰 반영 후 `docker build`(임시 태그 `p11tmp`) | 164초 성공, `/app/lib` 85 jar — `:local`과 차이는 `kotlin-reflect-2.2.10`·`kotlin-stdlib-2.2.20` → 둘 다 `2.4.20`, 메인 클래스 같음. 임시 태그 삭제 |
 | `pnpm -C web build`, `docker compose … config --quiet` | 통과(이번 변경과 무관, AGENTS.md 검증 전체로 실행) |
 
 iOS(`-PenableIos=true`)는 Mac 전용이라 실행하지 않았다(KMP iOS 타깃 선언은 바꾸지 않음).
 
-**바뀐 파일**: `build.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, `shared`·`shared/storage`·`shared/conformance`·`androidApp`의 `build.gradle.kts`, `.github/workflows/ci.yaml`, `AGENTS.md`, README(빌드 명령·결정 기록), 이 문서, m4-m5-plan P11 상태.
+**CI**: `ci.yaml`의 SDK 설치 줄을 `platforms;android-37.0`·`build-tools;36.0.0`(AGP 9.1.1 기본 build-tools)으로 바꿨다(P2 이후 35로 남아 있었음, 리뷰 지적).
+원격 저장소·push가 없어 **원격 CI는 실행하지 않았다**. 로컬 빌드는 같은 SDK 패키지(`platforms/android-37.0`, `build-tools/36.0.0`)를 쓴다.
+
+**P11 완료 조건(Review alt2 조건부 승인, 2026-10-23)**: 위 로컬 검증 + P2 에뮬레이터 회귀(5절, API 35·36·37)의 **`instrumented`(`EngineDeviceTest`와 shared 계측 APK)·`direct_boot` 통과**.
+P11 뒤에 빌드한 APK(새 플러그인의 shared 계측 APK, SQLDelight android-driver 2.3.2·androidx.sqlite 2.6.2)로 실행해 ART의 저장소·DE 경로를 확인한다. 그 전까지 P11은 **로컬 완료·기기 검증 대기**다.
+
+**바뀐 파일**: `build.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, `shared`·`shared/storage`·`shared/conformance`·`androidApp`·`server`(리뷰 반영, reflect constraint)의 `build.gradle.kts`, `.github/workflows/ci.yaml`, `AGENTS.md`, README(빌드 명령·결정 기록), 이 문서, m4-m5-plan P11 상태.

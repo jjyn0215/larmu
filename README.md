@@ -137,8 +137,8 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
 - **Android 빌드 플러그인 정리(P11, 2026-10-23)**: P2 임시 플래그 두 개를 지웠다. KMP 모듈(`:shared`·`:shared:storage`·`:shared:conformance`)은 `com.android.kotlin.multiplatform.library`,
   androidApp은 AGP built-in Kotlin. KGP는 AGP 9.1.1·Gradle 9.3.1을 공식 범위에 넣는 최소 버전 **2.4.20**(서버 포함), Compose MP Gradle 플러그인 1.9.1 → **1.9.3**(AGP 9 지원 명시, 앱 Compose 라이브러리는 같음),
-  SQLDelight 2.1.0 → **2.3.2**(AGP 9 new DSL·built-in Kotlin 호환). Ktor·Exposed 등은 그대로. 근거 링크·검증은 [m4-sdk-changes](docs/m4-sdk-changes.md) 6절.
-  **태스크 이름이 바뀌었다**: `:shared:testDebugUnitTest` → `:shared:testAndroidHostTest`, `:shared:assembleDebugAndroidTest` → `:shared:assembleAndroidDeviceTest`(AGENTS.md·CI 반영). 계측 APK 기기 실행은 P2 에뮬레이터 회귀와 함께 대기.
+  SQLDelight 2.1.0 → **2.3.2**(AGP 9 new DSL·built-in Kotlin 호환, androidx.sqlite 2.5.1 → 2.6.2). Ktor·Exposed 등은 그대로, 서버 `kotlin-reflect`는 Kotlin 버전(2.4.20)에 맞춤. 근거 링크·검증은 [m4-sdk-changes](docs/m4-sdk-changes.md) 6절.
+  **태스크 이름이 바뀌었다**: `:shared:testDebugUnitTest` → `:shared:testAndroidHostTest`, `:shared:assembleDebugAndroidTest` → `:shared:assembleAndroidDeviceTest`(AGENTS.md·CI 반영). 리뷰(alt2) 조건부 승인: **완료 조건에 P2 에뮬레이터 회귀의 `instrumented`·`direct_boot` 통과를 포함**(로컬 SQLDelight 시험은 JDBC라 ART 경로 미검증) — 기기 검증 대기.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
@@ -256,7 +256,7 @@ M1에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 - shared 추가: `CompactOccurrence`(DE 사본↔`MemberOccurrence` 시드, 판정 아님), `Reconciler.reconcilePinned`, reconcile fixture `pinned` 2개 시나리오.
 - storage v3(`2.sqm`): `device_alarm_setting`(기기별 소리/진동·수신 스위치), `os_reservation`(EXACT/INEXACT 기록). reconcile 입력 축소 쿼리, 수신 OFF 시 release.
 - debug 전용 `EngineProbeReceiver`(exported, release 미포함)로 스크립트 시험: `docs/spikes/scripts/m2_probe.py`, 에뮬레이터 1회 실행 `m2_emulator_run.sh`.
-- 고정 버전: SQLDelight android-driver 2.1.0, WorkManager 2.10.5, Robolectric 4.16.1, androidx.test core/runner 1.7.0·ext.junit 1.3.0, JUnit 4.13.2.
+- 고정 버전: SQLDelight android-driver 2.1.0(P11에서 2.3.2), WorkManager 2.10.5, Robolectric 4.16.1, androidx.test core/runner 1.7.0·ext.junit 1.3.0, JUnit 4.13.2.
 
 M2에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 
