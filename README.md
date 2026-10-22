@@ -19,7 +19,7 @@ oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM이며 우리 앱(`~
   권한 회수 실험용 flavor 오버레이(`src/scheduleExact`)
 - server: M3 단일 Ktor JVM — `/api/v1` 제품 API·인가/동의·원자 스누즈 카운트·SSE, outbox 전달 워커(NOTIFY+SKIP LOCKED/lease→FCM),
   housekeeping(보존·권리 작업·철회 원장), Exposed/Flyway(V2), Firebase Admin(인증/FCM, 키 있을 때만), Testcontainers 통합 테스트
-- web: React/TypeScript/Vite 관리 페이지(지금은 골격, API base `/api/v1`). PRD 개정 7로 M5에서 탭이 열려 있을 때만 울리는 보조 알람과 본인 SELF 해제·스누즈를 더한다(그룹 제어 없음)
+- web: React/TypeScript/Vite 관리 페이지 — 테마·i18n·라우터·레이아웃·공용 컴포넌트(P6), API 클라이언트 `src/api`(P9), 화면은 W 작업에서(API base `/api/v1`). PRD 개정 7로 M5에서 탭이 열려 있을 때만 울리는 보조 알람과 본인 SELF 해제·스누즈를 더한다(그룹 제어 없음)
 - deploy: 로컬 Compose, oracle-test3 런타임 Compose, Caddy, Dockerfile, 백업/런북
 - docs/spikes: redroid 스파이크 체크리스트·증거·프로브 스크립트
 
@@ -178,6 +178,15 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - **웹 계약**: `WebContractTest`가 실제 라우트 응답 골든과 `manifest.json`을 `server/build/web-contract/`(생성물)에 쓰고 `pnpm -C web test:contract`가 zod로 읽는다. 필드 누락·타입 불일치·웹이 모르는 서버 필드, 골든이 shared commonMain·server main·테스트(TestEnv 포함)보다 오래된 경우 실패한다. CI는 같은 job에서 `:server:test` 바로 뒤에 돌린다.
     웹은 재로그인 뒤 옛 CSRF를 버리고 같은 키로 재전송한다.
   - androidApp의 M3 seam(`ServerRoutes`·`ApiTransport`·`ApiOutboxUploader`, 엔진 `OutboxUploader` 포트)은 지웠다(호출처 없음, 철회 400을 TERMINAL로 보던 판정도 함께 사라짐). debug APK는 ktor-client만큼 약 2.7 MB 늘었다(R8 미적용).
+- **웹 테마·공용 기반(P6, 2026-10-23)**: `web/src`의 `theme`·`i18n`·`router`·`layout`·`components`·`a11y`(구성은 [m4-m5-plan](docs/m4-m5-plan.md) P6 상태). 화면(W1~W13)은 자리표시뿐이다. 문서와 다르거나 문서가 정하지 않아 정한 것:
+  - **의존성**: 라우터는 직접 만들었다(페이지 4개 + `?peek=` URL 상태라 History API 저장소로 충분). 추가한 것은 테스트용 `jsdom`·`@testing-library/react`·`@testing-library/dom`(devDependencies, 정확 버전)뿐이다 — 컴포넌트를 role/aria로 찾아 검사하려고. 컴포넌트 테스트 파일은 `// @vitest-environment jsdom`, API 테스트는 node 그대로.
+  - **하늘**: 단계는 브라우저 시계(시안 `phaseOf`: 밤 21–4·새벽 4–8·아침 8–17·황혼 17–21, 계정 표시 시간대는 `timeZone`으로 넘길 수 있음), 단계 목록·단계 테마·항상 어둡게 단계는 tokens.json. 전환은 등록 속성 CSS transition(1단계 1100ms, +450/단계 최대 2000, 같은 단계에서 테마만 바뀌면 420, 모션 줄이기 200)이고 시안 `MO.sky`처럼 중간 단계를 거치지는 않는다(시계로는 한 단계씩만 바뀜).
+  - **블러 없음**(`data-noblur="1"`): 설정 끄기·`backdrop-filter` 미지원·`prefers-reduced-transparency: reduce` 중 하나. 언어·테마·블러 선택은 이 브라우저 `localStorage`(`larmu.lang`·`larmu.theme`·`larmu.blur`)이고 서버로 보내지 않는다. 언어는 저장값 > `navigator.languages`의 첫 ko/en > en(Android 기본 리소스와 같음).
+  - **배너**: 우선순위 모바일 브라우저 > 로그아웃 > (울리기 켜짐 + 알림 차단) > 켜짐 > 꺼짐(시안 `W.banner`), 꺼짐·차단의 버튼은 기기 페이지로 간다. 입력은 `ShellStatusContext`(세션 W1·울리기 설정 W7이 채움, 지금은 로그아웃·꺼짐). 모바일 = UA Client Hints `mobile` 또는 `(pointer: coarse)`(태블릿 포함, W-D9).
+  - **좁은 화면**: 768px 이하(1280px 화면의 200% 확대 포함)에서 내비는 배너 아래 줄, 표는 행마다 카드(명시적 table role로 의미 유지), 피크는 전체 화면 모달 시트(inert·Tab 가두기). 769–1099px에서 피크는 오른쪽 겹침 패널(비모달), 1100px 이상은 표 옆 열. 높이 560px 이하면 배너·내비 고정을 푼다.
+  - **대화상자**: `<body>` 끝 자기 층, 나머지 페이지 `inert`, Tab 순환, Esc·바깥 누름은 `dismissible`일 때만(울림 대화상자는 끔), 닫히면 연 요소로 포커스. 역할 메뉴는 고르면 메뉴를 닫고 버튼에 포커스를 돌린 뒤 콜백(소유자 선택 → 확인 대화상자가 그 버튼으로 돌아옴).
+  - **글꼴·리플**: Pretendard Variable을 수정 없이 `web/public/fonts/`에 OFL 전문과 함께 둔다(디자인 사본과 같은 git blob이라 저장소 크기 그대로, 약 2 MB — 부분 집합은 W6). 리플은 시안처럼 누른 점에서 번짐(문서 하나에 위임 리스너, 모션 줄이기면 번짐 없음).
+  - **문구 2개**(`web.skipToMain`·`web.placeholder`)는 오케스트레이터 지시로 웹 작업자가 strings.json에 직접 넣었다(ui-contract/README 1항 “Android 단독 쓰기”의 예외). 개발 전용 `/_catalog`(컴포넌트 카탈로그, `?sky=`·`?peek=`·`?dialog`)는 `import.meta.env.DEV`에서만 있고 운영 번들에 없다.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
