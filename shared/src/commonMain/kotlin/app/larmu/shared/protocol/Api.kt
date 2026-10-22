@@ -15,9 +15,17 @@ import kotlinx.serialization.json.JsonObject
  * PRD 7.2 REST contract (M3). Data shapes only: the server decodes requests with ProtocolJson.strict (unknown keys
  * such as ownerId/role/targetUserIds are rejected) and clients decode responses with ProtocolJson.tolerant.
  * userId/role/targets are always server-decided. revision/epoch/eventSeq travel as decimal strings.
+ *
+ * P8 (2026-10-22, docs/m4-api-gap.md 2.4): every addition below is an optional field or a new DTO, so older clients keep
+ * decoding (tolerant). Fields marked "S1-b" are contract only: the server accepts/validates them but does not store or
+ * fill them until the S1-b Flyway batch (docs/s1-verification.md).
  */
 
-/** Error body for every non-2xx response. [memberState] only on an action 409 so the client can reconcile (M1). */
+/**
+ * Error body for every non-2xx response. [memberState] only on an action 409 so the client can reconcile (M1).
+ * G2: an alarm PATCH/DELETE 409 also carries [latestAlarm] and a participation PUT 409 carries [participation], so the
+ * client can compare/adopt without a second read.
+ */
 @Serializable
 data class ApiError(
     val code: String,
@@ -25,6 +33,8 @@ data class ApiError(
     val requestId: String,
     @Serializable(DecimalLongSerializer::class) val currentRevision: Long? = null,
     val memberState: OwnStateDto? = null,
+    val latestAlarm: AlarmDto? = null,
+    val participation: ParticipationDto? = null,
 )
 
 @Serializable enum class HourCycle { H12, H23 }
@@ -96,6 +106,8 @@ data class DeviceRegistration(
     val osVersion: String? = null,
     val pushToken: String? = null,
     val pushEnvironment: String? = null,
+    /** G3 (S1-b): human-readable device name (model), 1..40 characters. */
+    val displayName: String? = null,
 )
 
 /** PATCH /devices/{id}. Absent fields stay unchanged; [clearPushToken] removes the delivery address. */
@@ -112,6 +124,8 @@ data class DeviceUpdate(
     val schemaVersion: Int? = null,
     val appVersion: String? = null,
     val osVersion: String? = null,
+    /** G3 (S1-b). */
+    val displayName: String? = null,
 )
 
 /** Own device view; the push token itself is never returned. */
@@ -131,6 +145,11 @@ data class DeviceDto(
     @Serializable(UtcInstantSerializer::class) val lastSeenAt: Instant? = null,
     @Serializable(UtcInstantSerializer::class) val createdAt: Instant,
     val current: Boolean = false,
+    /** G3 (S1-b). */
+    val displayName: String? = null,
+    /** G1 summary in GET /devices: alarms this device should hold that are not applied yet (PENDING/SENT) or FAILED. */
+    val pendingAlarms: Int? = null,
+    val failedAlarms: Int? = null,
 )
 
 @Serializable
@@ -175,9 +194,10 @@ data class WebSessionResponse(
 
 @Serializable enum class GroupRole { OWNER, ADMIN, MEMBER }
 
-@Serializable data class GroupCreate(val name: String)
+/** [color] (D2, S1-b): group orb color index 0..5; validated now, stored from S1-b. */
+@Serializable data class GroupCreate(val name: String, val color: Int? = null)
 
-@Serializable data class GroupUpdate(val name: String, @Serializable(DecimalLongSerializer::class) val baseRevision: Long)
+@Serializable data class GroupUpdate(val name: String, @Serializable(DecimalLongSerializer::class) val baseRevision: Long, val color: Int? = null)
 
 /** Group as seen by one current member: [role]/[shareResponse]/[membershipEpoch] are the viewer's own. */
 @Serializable
@@ -191,7 +211,27 @@ data class GroupDto(
     @Serializable(DecimalLongSerializer::class) val membershipEpoch: Long,
     val shareResponse: Boolean,
     @Serializable(DecimalLongSerializer::class) val shareRevision: Long,
+    /** Deprecated by D1 (automatic succession): stored for old clients, never used to pick an Owner. */
     val successorConsent: Boolean = false,
+    /** D2 (S1-b). */
+    val color: Int? = null,
+    /**
+     * D1 (G9, Owner only): who would become Owner if the Owner left or deleted the account now without choosing; null for
+     * an Owner means the group would be archived. Other members' access times are never exposed, only this result.
+     */
+    val autoSuccessorUserId: String? = null,
+    /** G9b (S1-b): why the current Owner got the group, for the "you are the Owner now" banner. */
+    val ownerChange: OwnerChangeDto? = null,
+)
+
+@Serializable enum class OwnerChangeReason { AUTO_LEFT, AUTO_DELETED, TRANSFER }
+
+/** [fromDisplayName] is absent when the previous Owner deleted the account. */
+@Serializable
+data class OwnerChangeDto(
+    @Serializable(UtcInstantSerializer::class) val at: Instant,
+    val reason: OwnerChangeReason,
+    val fromDisplayName: String? = null,
 )
 
 @Serializable
@@ -230,10 +270,28 @@ data class InvitePreview(
     val alreadyMember: Boolean,
 )
 
-/** PATCH /groups/{id}/members/{uid} (Owner only). OWNER transfers ownership to a member who consented. */
+/** G8: GET /groups/{id}/invites (Owner/Admin). Never carries the token; only its metadata. */
+@Serializable
+data class InviteDto(
+    val inviteId: String,
+    @Serializable(UtcInstantSerializer::class) val createdAt: Instant,
+    @Serializable(UtcInstantSerializer::class) val expiresAt: Instant,
+    val maxUses: Int,
+    val usedCount: Int,
+    val revoked: Boolean,
+    val creatorDisplayName: String? = null,
+)
+
+@Serializable data class InviteList(val invites: List<InviteDto>)
+
+/**
+ * PATCH /groups/{id}/members/{uid} (Owner only). OWNER moves ownership to the chosen member at once (D1, no prior consent);
+ * the previous Owner becomes ADMIN. Every member whose role changed gets SYNC_FETCH_HINT(ROLE_CHANGED).
+ * Leaving as Owner: DELETE /groups/{id}/members/me[?successorUserId=…|?archive=true], otherwise automatic succession.
+ */
 @Serializable data class MemberRoleUpdate(val role: GroupRole)
 
-/** PATCH /groups/{id}/members/me: consent to receive ownership (transfer and account-deletion succession). */
+/** PATCH /groups/{id}/members/me. Deprecated by D1: the flag is stored but never decides succession. */
 @Serializable data class SelfMembershipUpdate(val successorConsent: Boolean)
 
 @Serializable data class SharingUpdate(val shareResponse: Boolean, @Serializable(DecimalLongSerializer::class) val baseShareRevision: Long)
@@ -321,6 +379,20 @@ data class PlanOccurrenceDto(
     val localLabel: String,
     val title: String? = null,
     val scope: AlarmScope? = null,
+    /** G11 (S1-b): the viewer's own participation in that alarm. */
+    val optedIn: Boolean? = null,
+)
+
+/** G11 (S1-b): GET /plan?from&to&displayZoneId&formatLocale&hourCycle (≤31 days, own personal + joined group alarms). */
+@Serializable
+data class SchedulePlanResponse(
+    val displayZoneId: String,
+    val formatLocale: String,
+    val hourCycle: HourCycle,
+    @Serializable(UtcInstantSerializer::class) val from: Instant,
+    @Serializable(UtcInstantSerializer::class) val to: Instant,
+    val items: List<PlanOccurrenceDto>,
+    @Serializable(UtcInstantSerializer::class) val generatedAt: Instant,
 )
 
 /** PRD 7.1 AlarmPlanProjection. */
@@ -345,7 +417,11 @@ data class TodayResponse(
     @Serializable(UtcInstantSerializer::class) val generatedAt: Instant,
 )
 
-/** A member's visible status; private members are `visible=false` with no status (FR-012). */
+/**
+ * A member's status as the viewer may see it (FR-012). D4: the server sends only the viewer's own row and the rows of
+ * members who share responses, so [visible] is always true now (kept for older clients). [respondedAt] (G5) is the time
+ * of that member's latest response (own action or applied group command).
+ */
 @Serializable
 data class MemberStatusView(
     val userId: String,
@@ -353,8 +429,14 @@ data class MemberStatusView(
     val visible: Boolean,
     val status: MemberStatus? = null,
     val source: ResponseVisibility.Source? = null,
+    @Serializable(UtcInstantSerializer::class) val respondedAt: Instant? = null,
 )
 
+/**
+ * [hiddenCount] (D4): participants who do not share responses ("N명 비공개"), never their IDs or names.
+ * [publicUpdatedAt] (G5): the latest [MemberStatusView.respondedAt] among sharing members, the viewer counted only while
+ * the viewer shares (design/final publicUpdated); private activity never moves it.
+ */
 @Serializable
 data class GroupOccurrenceDto(
     val occurrenceId: String,
@@ -364,6 +446,8 @@ data class GroupOccurrenceDto(
     val displayLocalDate: LocalDate,
     val localLabel: String,
     val members: List<MemberStatusView>,
+    val hiddenCount: Int = 0,
+    @Serializable(UtcInstantSerializer::class) val publicUpdatedAt: Instant? = null,
 )
 
 @Serializable data class GroupOccurrencesPage(val items: List<GroupOccurrenceDto>, val nextCursor: String? = null)
@@ -378,7 +462,11 @@ data class HistoryItem(
     val source: ResponseVisibility.Source? = null,
     val ownState: OwnStateDto,
     val appliedEffects: List<ActionType> = emptyList(),
+    /** G13 (S1-b): applied group commands with the sender's name only while the sender shares responses. */
+    val effects: List<HistoryEffectDto>? = null,
 )
+
+@Serializable data class HistoryEffectDto(val type: ActionType, val actorDisplayName: String? = null)
 
 @Serializable data class HistoryPage(val items: List<HistoryItem>, val nextCursor: String? = null)
 
@@ -483,7 +571,13 @@ data class AccountExport(
     val receivedEffects: List<EffectDto>,
 )
 
-@Serializable data class DeletionRequest(val confirm: Boolean)
+/**
+ * POST /account/deletion. [successors] (D1): optional Owner choice per owned group; a choice that is no longer valid
+ * (member left, account being deleted) falls back to automatic succession so the deletion itself never fails on it.
+ */
+@Serializable data class DeletionRequest(val confirm: Boolean, val successors: List<SuccessorChoice> = emptyList())
+
+@Serializable data class SuccessorChoice(val groupId: String, val userId: String)
 
 /** 202 for export/deletion jobs. [statusToken] (deletion only) authorizes GET /account/deletion/{jobId} after revocation. */
 @Serializable
@@ -494,6 +588,7 @@ data class JobAccepted(
     @Serializable(UtcInstantSerializer::class) val acceptedAt: Instant,
 )
 
+/** [expiresAt] (G6): end of the export download window (ready + 15 minutes); null while pending/for deletion jobs. */
 @Serializable
 data class JobStatus(
     val jobId: String,
@@ -501,4 +596,47 @@ data class JobStatus(
     @Serializable(UtcInstantSerializer::class) val requestedAt: Instant,
     @Serializable(UtcInstantSerializer::class) val completedAt: Instant? = null,
     val steps: List<String> = emptyList(),
+    @Serializable(UtcInstantSerializer::class) val expiresAt: Instant? = null,
 )
+
+// ------------------------------------------------------------------ device apply state (G1)
+
+/**
+ * Apply state of one alarm definition on one own device (design/final 저장 대기 → 서버 저장 → 전달됨 → 적용됨/실패/꺼짐).
+ * PENDING: saved on the server, not delivered yet. SENT: delivered or received, not confirmed applied. APPLIED: the device
+ * ACKed APPLIED for this revision (or later). FAILED: the device refused it or delivery died. OFF: the device will not ring
+ * this alarm (receiving off, binding off or not participating). UNKNOWN: no delivery evidence in the retained log
+ * (e.g. the device only got it through a snapshot). Delivery is never reported as applied (PRD 7.3).
+ */
+@Serializable enum class ApplyState { PENDING, SENT, APPLIED, FAILED, OFF, UNKNOWN }
+
+@Serializable
+data class AlarmDeviceStatusDto(
+    val deviceId: String,
+    val platform: Platform,
+    val alarmEnabled: Boolean,
+    val current: Boolean = false,
+    val displayName: String? = null,
+    val binding: BindingDto? = null,
+    val applyState: ApplyState,
+    @Serializable(DecimalLongSerializer::class) val appliedRevision: Long? = null,
+    /** Time of the evidence behind [applyState] (ACK or delivery), if any. */
+    @Serializable(UtcInstantSerializer::class) val updatedAt: Instant? = null,
+    @Serializable(UtcInstantSerializer::class) val lastSeenAt: Instant? = null,
+)
+
+/** G1: GET /alarms/{id}/devices — the caller's own alarm-capable devices only (no Web rows, no other members). */
+@Serializable
+data class AlarmDeviceList(val alarmId: String, @Serializable(DecimalLongSerializer::class) val revision: Long, val devices: List<AlarmDeviceStatusDto>)
+
+// ------------------------------------------------------------------ SSE (GET /events)
+
+/** SSE event names and the `kind` of the non-durable hints (`event: group`/`event: user`, G10). */
+object SseEvents {
+    const val ENVELOPE = "envelope"
+    const val GROUP = "group"
+    const val USER = "user"
+    const val SESSION_REVOKED = "session-revoked"
+    const val KIND_GROUP_STATUS = "GROUP_STATUS"
+    const val KIND_DEVICES = "DEVICES"
+}

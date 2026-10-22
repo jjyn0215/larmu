@@ -1,0 +1,49 @@
+{
+ "description": "D1 automatic ownership succession (user decision 2026-10-22). Hand-derived: drop leaving (deletion pending) and long-inactive (no activity for 30 days or more, or never seen) candidates; Admins before Members; earlier joinedAt first; equal joinedAt → smaller userId; nobody left → null (archive).",
+ "now": "2026-10-22T00:00:00Z",
+ "inactiveAfterDays": 30,
+ "cases": [
+  {"name": "admin-before-earlier-member", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-01-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"},
+   {"userId": "00000000-0000-4000-8000-0000000000a1", "role": "ADMIN", "joinedAt": "2026-05-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000a1"},
+  {"name": "admins-by-join-time", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000a1", "role": "ADMIN", "joinedAt": "2026-05-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"},
+   {"userId": "00000000-0000-4000-8000-0000000000a2", "role": "ADMIN", "joinedAt": "2026-03-01T00:00:00Z", "lastActiveAt": "2026-10-20T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000a2"},
+  {"name": "members-by-join-time-without-admin", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-04-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"},
+   {"userId": "00000000-0000-4000-8000-0000000000b2", "role": "MEMBER", "joinedAt": "2026-02-01T00:00:00Z", "lastActiveAt": "2026-10-01T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000b2"},
+  {"name": "deleting-admin-skipped", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000a1", "role": "ADMIN", "joinedAt": "2026-01-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z", "leaving": true},
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-06-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000b1"},
+  {"name": "inactive-admin-skipped", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000a1", "role": "ADMIN", "joinedAt": "2026-01-01T00:00:00Z", "lastActiveAt": "2026-09-01T00:00:00Z"},
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-06-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000b1"},
+  {"name": "exactly-30-days-is-inactive", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000a1", "role": "ADMIN", "joinedAt": "2026-01-01T00:00:00Z", "lastActiveAt": "2026-09-22T00:00:00Z"},
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-06-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000b1"},
+  {"name": "one-second-inside-is-active", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000a1", "role": "ADMIN", "joinedAt": "2026-01-01T00:00:00Z", "lastActiveAt": "2026-09-22T00:00:01Z"},
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-06-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000a1"},
+  {"name": "never-seen-skipped", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000a1", "role": "ADMIN", "joinedAt": "2026-01-01T00:00:00Z", "lastActiveAt": null},
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-06-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000b1"},
+  {"name": "equal-join-time-smaller-user-id", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000b2", "role": "MEMBER", "joinedAt": "2026-06-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"},
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-06-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z"}],
+   "expected": "00000000-0000-4000-8000-0000000000b1"},
+  {"name": "nobody-eligible-archives", "candidates": [
+   {"userId": "00000000-0000-4000-8000-0000000000a1", "role": "ADMIN", "joinedAt": "2026-01-01T00:00:00Z", "lastActiveAt": "2026-10-21T00:00:00Z", "leaving": true},
+   {"userId": "00000000-0000-4000-8000-0000000000b1", "role": "MEMBER", "joinedAt": "2026-06-01T00:00:00Z", "lastActiveAt": "2026-08-01T00:00:00Z"},
+   {"userId": "00000000-0000-4000-8000-0000000000b2", "role": "MEMBER", "joinedAt": "2026-06-02T00:00:00Z", "lastActiveAt": null}],
+   "expected": null},
+  {"name": "no-other-member-archives", "candidates": [], "expected": null}
+ ]
+}

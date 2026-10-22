@@ -103,7 +103,7 @@ object PayloadBudget {
     const val RECIPIENT_LIMIT_BYTES = 3_500
     const val COMPACT_COMMAND_TARGET_BYTES = 1_500
     const val FCM_DATA_LIMIT_BYTES = 4_096
-    const val HINT_REASON = "PAYLOAD_TOO_LARGE"
+    const val HINT_REASON = SyncFetchReason.PAYLOAD_TOO_LARGE
 
     fun measure(data: Map<String, String>): Int =
         ProtocolJson.strict.encodeToString(JsonObject.serializer(), JsonObject(data.mapValues { JsonPrimitive(it.value) })).encodeToByteArray().size

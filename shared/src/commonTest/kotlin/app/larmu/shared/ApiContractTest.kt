@@ -1,8 +1,18 @@
 package app.larmu.shared
 
 import app.larmu.shared.protocol.AckBatch
+import app.larmu.shared.protocol.AlarmDefinitionDto
+import app.larmu.shared.protocol.AlarmDeviceList
 import app.larmu.shared.protocol.ApiError
+import app.larmu.shared.protocol.ApplyState
+import app.larmu.shared.protocol.DeletionRequest
 import app.larmu.shared.protocol.EnrollRequest
+import app.larmu.shared.protocol.GroupCreate
+import app.larmu.shared.protocol.GroupDto
+import app.larmu.shared.protocol.GroupOccurrenceDto
+import app.larmu.shared.protocol.JobStatus
+import app.larmu.shared.protocol.SyncFetchReason
+import app.larmu.shared.protocol.PayloadBudget
 import app.larmu.shared.protocol.ExecutionReport
 import app.larmu.shared.protocol.ExecutionStatus
 import app.larmu.shared.protocol.ParticipationUpdate
@@ -48,5 +58,36 @@ class ApiContractTest {
         val text = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(executions = listOf(report)))
         assertTrue("\"scheduleVersion\":\"2\"" in text && "\"executionSeq\":\"7\"" in text && "\"plannedAt\":\"2026-10-19T22:00:00Z\"" in text, text)
         assertEquals(report, ProtocolJson.strict.decodeFromString(AckBatch.serializer(), text).executions.single())
+    }
+
+    /** P8: additions are optional, so an M3-era body still decodes and new bodies decode with unknown extras ignored. */
+    @Test fun p8AdditionsAreOptionalAndTolerant() {
+        val m3Group = """{"groupId":"g","name":"F","revision":"1","role":"OWNER","memberCount":1,"archived":false,"membershipEpoch":"1","shareResponse":false,"shareRevision":"0"}"""
+        val g = ProtocolJson.tolerant.decodeFromString(GroupDto.serializer(), m3Group)
+        assertEquals(null, g.autoSuccessorUserId); assertEquals(null, g.color); assertEquals(null, g.ownerChange)
+        val m3Occurrence = """{"occurrenceId":"o","alarmId":"a","title":"t","plannedAt":"2026-10-19T22:00:00Z","displayLocalDate":"2026-10-20","localLabel":"x","members":[]}"""
+        val o = ProtocolJson.tolerant.decodeFromString(GroupOccurrenceDto.serializer(), m3Occurrence)
+        assertEquals(0, o.hiddenCount); assertEquals(null, o.publicUpdatedAt)
+        val future = """{"code":"REVISION_CONFLICT","messageKey":"k","requestId":"r","currentRevision":"4","someFutureField":{"x":1}}"""
+        assertEquals(4L, ProtocolJson.tolerant.decodeFromString(ApiError.serializer(), future).currentRevision)
+        val status = ProtocolJson.tolerant.decodeFromString(JobStatus.serializer(), """{"jobId":"j","status":"READY","requestedAt":"2026-10-19T22:00:00Z","expiresAt":"2026-10-19T22:15:00Z"}""")
+        assertEquals(Instant.parse("2026-10-19T22:15:00Z"), status.expiresAt)
+        // Absent optional fields never reach the wire (explicitNulls = false): M3 envelope bytes stay the same.
+        val definition = """{"alarmId":"a","scope":"GROUP","groupId":"g","title":"t","revision":"2","schedule":{"scheduleVersion":"1","effectiveAt":"2026-10-19T22:00:00Z","localTime":"07:00","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-10-20","enabled":true}}"""
+        val decoded = ProtocolJson.strict.decodeFromString(AlarmDefinitionDto.serializer(), definition)
+        assertEquals(definition, ProtocolJson.strict.encodeToString(AlarmDefinitionDto.serializer(), decoded))
+        val list = ProtocolJson.tolerant.decodeFromString(AlarmDeviceList.serializer(),
+            """{"alarmId":"a","revision":"3","devices":[{"deviceId":"d","platform":"ANDROID","alarmEnabled":true,"applyState":"APPLIED","appliedRevision":"3"}]}""")
+        assertEquals(ApplyState.APPLIED, list.devices.single().applyState)
+        assertEquals(SyncFetchReason.PAYLOAD_TOO_LARGE, PayloadBudget.HINT_REASON)
+    }
+
+    @Test fun p8RequestAdditionsStayStrict() {
+        assertEquals(emptyList(), ProtocolJson.strict.decodeFromString(DeletionRequest.serializer(), """{"confirm":true}""").successors)
+        val chosen = ProtocolJson.strict.decodeFromString(DeletionRequest.serializer(), """{"confirm":true,"successors":[{"groupId":"g","userId":"u"}]}""")
+        assertEquals("u", chosen.successors.single().userId)
+        assertFailsWith<SerializationException> { ProtocolJson.strict.decodeFromString(DeletionRequest.serializer(), """{"confirm":true,"successors":[{"groupId":"g","userId":"u","role":"OWNER"}]}""") }
+        assertEquals(3, ProtocolJson.strict.decodeFromString(GroupCreate.serializer(), """{"name":"F","color":3}""").color)
+        assertFailsWith<SerializationException> { ProtocolJson.strict.decodeFromString(GroupCreate.serializer(), """{"name":"F","ownerId":"x"}""") }
     }
 }

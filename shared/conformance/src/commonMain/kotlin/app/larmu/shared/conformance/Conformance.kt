@@ -24,11 +24,13 @@ import app.larmu.shared.domain.MemberStatus
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.domain.OccurrencePlanner
 import app.larmu.shared.domain.OwnActionRequest
+import app.larmu.shared.domain.OwnershipSuccession
 import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.OwnState
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.domain.PlannedOccurrence
 import app.larmu.shared.domain.Receipts
+import app.larmu.shared.domain.ReconsentCas
 import app.larmu.shared.domain.ReceiverConsent
 import app.larmu.shared.domain.Reconciler
 import app.larmu.shared.domain.RecoveryAction
@@ -76,6 +78,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.time.Duration.Companion.days
 
 /**
  * Executes the shared JSON fixtures (shared/fixtures) against the domain (PRD 9.1 KMP 동일성, NFR-012).
@@ -85,8 +88,8 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 object Conformance {
     val SUITES: List<String> = listOf(
-        "consent", "consentMatrix", "memberReducer", "occurrenceId", "plan", "protocol", "reconcile", "recovery", "revision",
-        "sha1", "snoozeGate", "stringEscaping", "wallTimeToUtc",
+        "consent", "consentMatrix", "memberReducer", "occurrenceId", "plan", "protocol", "reconcile", "reconsent", "recovery", "revision",
+        "sha1", "snoozeGate", "stringEscaping", "succession", "wallTimeToUtc",
     )
 
     data class Report(val suite: String, val cases: Int, val checks: Int, val failures: List<String>) {
@@ -110,6 +113,8 @@ object Conformance {
             "snoozeGate" -> snoozeGate(ctx, root)
             "revision" -> revision(ctx, root)
             "protocol" -> protocol(ctx, root)
+            "reconsent" -> reconsent(ctx, root)
+            "succession" -> succession(ctx, root)
             else -> throw IllegalArgumentException("no conformance runner for fixture '$suite'")
         }
         return Report(suite, ctx.cases, ctx.checks, ctx.failures)
@@ -486,6 +491,96 @@ private fun consent(ctx: Ctx, root: JsonObject) {
                 c.optStr("source")?.let(ResponseVisibility.Source::valueOf)), c.bool("shareResponse"))
             val x = c.obj("expected")
             ctx.eq("view", "${x.bool("visible")} ${x.optStr("status")} ${x.optStr("source")}", "${view.visible} ${view.status?.name} ${view.source?.name}")
+        }
+    }
+    root.objs("groupView").forEach { c ->
+        ctx.case("groupView ${c.str("name")}") {
+            val rows = c.objs("rows").map { r ->
+                ResponseVisibility.GroupRow(r.str("userId"), r.bool("shareResponse"), MemberStatus.valueOf(r.str("status")),
+                    r.optStr("source")?.let(ResponseVisibility.Source::valueOf), r.optInstant("respondedAt"))
+            }
+            val view = ResponseVisibility.groupView(c.str("viewer"), rows)
+            val x = c.obj("expected")
+            ctx.eq("rows", x.arr("rows").map { it.jsonPrimitive.content }, view.rows.map { "${it.userId} ${it.status.name} ${it.source?.name} ${fmt(it.respondedAt)}" })
+            ctx.eq("hiddenCount", x.int("hiddenCount"), view.hiddenCount)
+            ctx.eq("publicUpdatedAt", x.optStr("publicUpdatedAt"), fmt(view.publicUpdatedAt))
+        }
+    }
+}
+
+private fun actionTypes(a: JsonArray) = a.map { ActionType.valueOf(it.jsonPrimitive.content) }.toSet()
+private fun typeNames(types: Set<ActionType>) = types.map { it.name }.sorted()
+
+private fun reconsent(ctx: Ctx, root: JsonObject) {
+    val alarm = root.str("alarm")
+    val user = root.str("user")
+    fun part(o: JsonObject) = participation(JsonObject(mapOf("userId" to JsonPrimitive(user)) + o), alarm)
+    fun render(b: ReconsentCas.Base) = when (b) {
+        is ReconsentCas.Base.Use -> "USE" to b.participation
+        is ReconsentCas.Base.Rejected -> "REJECTED" to b.server
+    }
+    root.objs("base").forEach { c ->
+        ctx.case("base ${c.str("name")}") {
+            val confirmed = part(c.obj("confirmed"))
+            val revoked = actionTypes(c.arr("revoked"))
+            val response = c.optObj("response")?.let(::part)
+            val x = c.obj("expected")
+            if (x.optBool("error") == true) {
+                ctx.fails("base") { ReconsentCas.base(confirmed, revoked, response) }
+                return@case
+            }
+            ctx.eq("turnedOff", x.arr("turnedOff").map { it.jsonPrimitive.content }.sorted(), typeNames(ReconsentCas.turnedOff(confirmed, revoked)))
+            ctx.eq("expectedRevision", x.long("expectedRevision"), ReconsentCas.expectedRevision(confirmed, revoked))
+            val (kind, p) = render(ReconsentCas.base(confirmed, revoked, response))
+            ctx.eq("decision", "${x.str("decision")} ${x.long("revision")}", "$kind ${p.revision}")
+        }
+    }
+    // The server side is simulated with the same ConsentPolicy the server uses, so the revision arithmetic is tied to it.
+    root.objs("simulated").forEach { c ->
+        ctx.case("simulated ${c.str("name")}") {
+            val confirmed = part(c.obj("confirmed"))
+            var server = confirmed
+            c.objs("otherWrites").forEach { op ->
+                server = when (op.str("op")) {
+                    "setAllow" -> ConsentPolicy.setAllow(server, ActionType.valueOf(op.str("type")), op.bool("allow"))
+                    "bump" -> server.copy(revision = server.revision + 1)
+                    else -> error("unknown write ${op.str("op")}")
+                }
+            }
+            val revoked = actionTypes(c.arr("revoked"))
+            val (kind, p) = render(ReconsentCas.base(confirmed, revoked, ConsentPolicy.revoke(server, revoked)))
+            val x = c.obj("expected")
+            ctx.eq("result", "${x.str("decision")} rev=${x.long("revision")} d=${x.long("dismissConsentEpoch")} s=${x.long("snoozeConsentEpoch")}",
+                "$kind rev=${p.revision} d=${p.dismissConsentEpoch} s=${p.snoozeConsentEpoch}")
+        }
+    }
+    root.objs("adopt").forEach { c ->
+        ctx.case("adopt ${c.str("name")}") {
+            val server = part(c.obj("server"))
+            val pending = actionTypes(c.arr("pendingGrant"))
+            val a = when (c.str("result")) {
+                "ACCEPTED" -> ReconsentCas.accepted(server, pending)
+                "REJECTED" -> ReconsentCas.adopt(server, pending)
+                else -> error("unknown result ${c.str("result")}")
+            }
+            val x = c.obj("expected")
+            ctx.eq("source", x.str("source"), a.source.name)
+            ctx.eq("unmet", x.arr("unmet").map { it.jsonPrimitive.content }.sorted(), typeNames(a.unmet))
+            ctx.eq("dismiss", "${x.bool("allowRemoteDismiss")} ${x.long("dismissConsentEpoch")} ${x.str("dismissScope")} rev=${x.long("revision")}",
+                "${a.participation.allowRemoteDismiss} ${a.participation.dismissConsentEpoch} ${a.participation.dismissScope.name} rev=${a.participation.revision}")
+        }
+    }
+}
+
+private fun succession(ctx: Ctx, root: JsonObject) {
+    val now = root.instant("now")
+    ctx.case("inactiveAfter") { ctx.eq("inactiveAfter", root.long("inactiveAfterDays").days, OwnershipSuccession.INACTIVE_AFTER) }
+    root.objs("cases").forEach { c ->
+        ctx.case(c.str("name")) {
+            val candidates = c.objs("candidates").map { k ->
+                OwnershipSuccession.Candidate(k.str("userId"), k.str("role") == "ADMIN", k.instant("joinedAt"), k.optInstant("lastActiveAt"), k.optBool("leaving") ?: false)
+            }
+            ctx.eq("successor", c.optStr("expected"), OwnershipSuccession.pick(candidates, now))
         }
     }
 }

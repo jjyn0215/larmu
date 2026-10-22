@@ -13,10 +13,12 @@ Gradle `generateFixtures`가 JSON 원문 UTF-8 바이트를 hex 청크로 common
 | plan.json | Seoul/LA/London/Kolkata/Kathmandu, DST 시작/종료, 자정·요일·윤일, 일회성/종료일/비활성, 당일 수정, 버전 경계, 삭제 tombstone, Apia 하루 건너뜀, LA/Kolkata/Seoul 표시 (6.3, FR-017) | reference.py(zoneinfo, 별도 계획 구현) |
 | reconcile.json | 대체/삭제 취소·시작 회차 버전 고정·같은 instant 중복 방지·지연 울림/누락/만료·스누즈/울림 복구 (6.3.6/6.3.9, FR-014), 규칙 없는 Direct Boot 사본 `pinned` (6.3.7, M2), 같은 부팅 monotonic 스누즈 (6.3.9, M2 리뷰) | 손계산 |
 | memberReducer.json | terminal 우선·역순/중복·journal/ack·effect 분리·동의 guard·철회·스누즈 상한·만료·epoch 격리 (6.4, 7.1) | 손계산 |
-| consent.json | 동의/범위 정책·pending revoke·서버 fan-out(대상 선정·RINGING 30초·원격2/총3·60초)·공개 독립 (3.1, 6.4) | 손계산 |
+| consent.json | 동의/범위 정책·pending revoke·서버 fan-out(대상 선정·RINGING 30초·원격2/총3·60초)·공개 독립 (3.1, 6.4), 그룹 현황 보기(비공개 행 제외·hiddenCount·publicUpdatedAt, D4·G5) | 손계산 |
 | consentMatrix.json | DISMISS/SNOOZE × actor 동의/범위 × 요청 범위 × 수신자 해제/스누즈 동의 × share 96조합 (9.1) | reference.py(독립 공식) |
 | snoozeGate.json | MemberActionGate 행렬·cooldown·본인 행동 서버 수락(409/422/30일/시계) (7.1, FR-011) | 손계산 |
+| reconsent.json | 오프라인 재동의 CAS: 철회 응답 revision = R0 + 실제로 꺼진 종류 수일 때만 새 base, 아니면 거절·서버 값 채택(OFF·SELF·서버 epoch, 출처 SNAPSHOT), 서버 ConsentPolicy 모사(m4-api-gap 2.3-2, D6) | 손계산 |
 | revision.json | revision/epoch guard·삭제 high-watermark·CAS 편집·멱등 receipt·버전 보존 (6.4) | 손계산 |
+| succession.json | 소유권 자동 승계: Admin → Member, 가입 순, 삭제 진행 중·30일 이상 미접속 제외(경계 포함), 없으면 보관 (D1) | 손계산 |
 | protocol.json | 봉투/본문 wire 바이트·FCM data·3,500B 경계·hint 강등·decimal-string·수신 검증·우선순위·targetUserIds 거부·미지 필드 전방 호환 (7.3, FR-028) | reference.py(명시 필드 순서로 직렬화) |
 
 `python3 -I shared/fixtures/tools/reference.py`는 생성 대상 파일을 다시 쓰고 wallTimeToUtc를 검사한다. 결과 diff가 없어야 한다.

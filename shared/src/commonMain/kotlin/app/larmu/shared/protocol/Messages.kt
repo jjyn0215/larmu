@@ -86,6 +86,10 @@ data class ScheduleDto(
     }
 }
 
+/**
+ * [updatedAt] (G2): server time of the latest accepted write ("누가·언제" of the 409 comparison). [updatedByDisplayName]
+ * (D5, S1-b): who made it; contract only until the alarms.updated_by column exists.
+ */
 @Serializable
 data class AlarmDefinitionDto(
     val alarmId: String,
@@ -96,6 +100,8 @@ data class AlarmDefinitionDto(
     @Serializable(DecimalLongSerializer::class) val revision: Long,
     val schedule: ScheduleDto,
     @Serializable(UtcInstantSerializer::class) val deletedAt: Instant? = null,
+    @Serializable(UtcInstantSerializer::class) val updatedAt: Instant? = null,
+    val updatedByDisplayName: String? = null,
 ) {
     fun toDomain() = AlarmDefinition(alarmId, scope, ownerUserId, groupId, title, revision, schedule.toDomain(), deletedAt)
     companion object {
@@ -229,6 +235,7 @@ data class SessionRevoked(@Serializable(DecimalLongSerializer::class) val revoke
 @Serializable @SerialName("PARTICIPATION_CHANGED")
 data class ParticipationChanged(val participation: ParticipationDto, val binding: BindingDto? = null) : MessagePayload
 
+/** "Fetch over REST": [reason] is one of [SyncFetchReason]; an unknown reason is still a plain fetch hint. */
 @Serializable @SerialName("SYNC_FETCH_HINT")
 data class SyncFetchHint(
     val aggregateId: String,
@@ -236,6 +243,20 @@ data class SyncFetchHint(
     @Serializable(DecimalLongSerializer::class) val cursor: Long,
     val reason: String,
 ) : MessagePayload
+
+/** [SyncFetchHint.reason] values (P8). [SyncFetchHint.aggregateId] names what to re-read. */
+object SyncFetchReason {
+    /** The full message did not fit the push budget; aggregate = the original aggregate. */
+    const val PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
+    /** G4: alarm receiving of the device in aggregateId was turned off (from another device or the web). Sent to that device
+     *  before it leaves the push set; it re-reads GET /devices and clears its reservations. */
+    const val DEVICE_DISABLED = "DEVICE_DISABLED"
+    /** G10/D1: the recipient's role in the group in aggregateId changed (edit rights, pending draft judgement), including
+     *  becoming Owner by a direct transfer or automatic succession. */
+    const val ROLE_CHANGED = "ROLE_CHANGED"
+    /** G12 (S1-b): the user asked the server to re-send state to the device in aggregateId. */
+    const val RESYNC = "RESYNC"
+}
 
 /** POST /occurrences/{id}/actions body. There is no target list: targets are server-decided (FR-010). */
 @Serializable

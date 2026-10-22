@@ -1,5 +1,7 @@
 package app.larmu.shared.domain
 
+import kotlinx.datetime.Instant
+
 /** PRD 3.1 행동별 전파 범위: dismiss and snooze are consented and scoped separately. */
 enum class ActionType { DISMISS, SNOOZE }
 
@@ -116,4 +118,20 @@ object ResponseVisibility {
     fun project(viewerId: String, response: MemberResponse, shareResponse: Boolean): View =
         if (viewerId == response.userId || shareResponse) View(response.userId, true, response.status, response.source)
         else View(response.userId, false, null, null)
+
+    /** One participant of a group occurrence; [respondedAt] = time of the latest own action or applied group command. */
+    data class GroupRow(val userId: String, val shareResponse: Boolean, val status: MemberStatus, val source: Source?, val respondedAt: Instant?)
+
+    data class GroupView(val rows: List<GroupRow>, val hiddenCount: Int, val publicUpdatedAt: Instant?)
+
+    /**
+     * D4 + G5 (design/final 개인정보 점검): the viewer gets their own row and the rows of sharing members, in input order;
+     * other participants only count in [GroupView.hiddenCount]. [GroupView.publicUpdatedAt] is the latest respondedAt of
+     * sharing rows, so the viewer's own row counts only while the viewer shares and private activity never moves it.
+     */
+    fun groupView(viewerId: String, rows: List<GroupRow>): GroupView {
+        val shown = rows.filter { it.userId == viewerId || it.shareResponse }
+        val updated = rows.filter { it.shareResponse }.mapNotNull { it.respondedAt }.maxOrNull()
+        return GroupView(shown, rows.size - shown.size, updated)
+    }
 }
