@@ -148,6 +148,14 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
     - 웹 action은 CSRF·Origin 검사가 플랫폼 거부보다 먼저다: CSRF 없으면 403 `CSRF_REQUIRED`, Origin 없으면 403 `ORIGIN_REQUIRED`, 그다음 GROUP이면 403 `WEB_ACTION_NOT_SUPPORTED`. `/sync/acks`는 CSRF와 무관하게 `WEB_ACTION_NOT_SUPPORTED`.
     - `RingPlanResponse`는 문서 필드 그대로(표시 시간대·로케일 echo 없음), `generatedAt == serverNow`. `/ring-plan`은 웹 전용으로 막지 않았다(Android 세션도 200, 읽기 전용·본인 데이터).
     - 웹 계약 골든(`WebContractTest`)은 이때 없어 shared 계약 테스트로 대신했다 → P9에서 추가(아래 API 클라이언트 항목).
+- **2026-10-23 사용자 결정: 유료 플랜·무료 한도·웹 가입 → [PRD 개정 8](docs/PRD-SRS.md)**(서버 S1-d, [s1-verification](docs/s1-verification.md) 14절, Flyway V5는 운영 미적용·승인 대상). 사용량 한도를 플랜에 넣었다.
+  무료는 알람 받는 Android 기기 3대(이전 5대)·웹 울림 브라우저 1개·웹 로그인 1개이고, 유료 값·결제 수단은 미정(OQ-14). 이미 3대를 넘는 계정은 자동 축출 없이 유지하고 새 활성화만 422다.
+  ‘이 브라우저에서 울리기’ 켜기·끄기는 서버 등록(`PUT /devices/{id}/ringer`, 한도면 422 `RINGER_LIMIT_EXCEEDED` → 그 브라우저 끄고 바꾸기, 등록이 없으면 `/ring-plan` 403 `RINGER_NOT_ENABLED`)이고
+  알람별 끄기만 브라우저 로컬이다(W-D6 변경). 웹은 알람 기기 한도·G1 밖이지만 울림 브라우저 한도를 따른다(W-D7 변경). 다른 브라우저에서 웹 로그인하면 로그인 시각이 가장 오래된 웹 세션이 철회되고,
+  그 탭은 401 `SESSION_REVOKED`+`REPLACED_BY_NEW_WEB_SESSION`에 사유를 안내한다(FR-031). 웹에서 16+ → Google → 가입하고 초대도 웹에서 수락한다(FR-005·FR-026).
+  - S1-d에서 정한 것(14.4): `SESSION_REVOKED`는 사유가 기록된 철회에만 쓰고 그 밖의 철회는 `UNAUTHENTICATED` 그대로. 그룹 단위 한도는 그룹 현재 Owner의 플랜을 따른다.
+    네이티브 `/ring-plan`에는 등록 게이트가 없다. PITR 복구 뒤에는 철회 사유가 사라질 수 있다. 어떤 플랜도 알람 기기 5대를 넘기려면 6.4 FCM 예산을 다시 잰다.
+  - 공용 문구 키 `dev.limitBody`·`dev.notAlarm`·`dev.webNotCounted`·`lim.devTitle`은 숫자 대신 `{n}`(플랜 값)을 쓴다(오케스트레이터 결정, 시안 스냅숏과 계약을 같은 커밋으로).
 - **멱등 영수증 비밀 봉인(s1-verification 13, master `571cb2d`, 2026-10-23)**: 응답에 `token`/`…Token` 문자열 필드가 있는 영수증(초대 생성, 탈퇴 요청)은 `APP_MASTER_KEY` 파생 키로 AES-GCM 봉인해 저장한다(AAD=버전·사용자·멱등 키). 같은 키 재전송은 같은 토큰을 돌려주고, 열 수 없으면 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`이다. PRD 8 “초대 토큰 HMAC 저장”과 달리 영수증에는 토큰이 암호문으로 최대 30일 남는다. 기존 평문 행은 Housekeeping이 기동 60초 뒤 봉인한다(Flyway 없음). 봉인 전 이미지로 롤백하려면 서버를 멈춘 뒤 `server unseal-receipts`를 먼저 실행해야 하고, 배포 직전 DB 백업은 필수다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
