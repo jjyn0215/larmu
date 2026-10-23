@@ -1,7 +1,6 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { IconName } from '../components/Icon';
 import type { StringKey } from '../i18n/strings';
-import InvitePage from '../groups/InvitePage';
 import SchedulesPage from '../schedules/SchedulesPage';
 
 export type RouteId = 'schedules' | 'groups' | 'devices' | 'account' | 'invite' | 'catalog';
@@ -20,6 +19,7 @@ export interface RouteDef {
 
 /** Pages other than the home page (schedules) load in their own chunks, keeping the first load small. */
 const GroupsPage = lazy(() => import('../groups/GroupsPage'));
+const InvitePage = lazy(() => import('../groups/InvitePage'));
 const DevicesPage = lazy(() => import('../devices/DevicesPage'));
 const AccountPage = lazy(() => import('../account/AccountPage'));
 

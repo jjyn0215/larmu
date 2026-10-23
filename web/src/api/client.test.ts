@@ -188,4 +188,25 @@ describe('ApiClient', () => {
     expect(await api.reauth('id-token')).toMatchObject({ ok: false, code: 'REAUTH_STALE' });
     expect(relogins).toBe(1);
   });
+
+  it('web sign-up: enroll without CSRF (no session yet); its 401 is the answer, never a re-login (Kotlin LarmuApi.enroll)', async () => {
+    let relogins = 0;
+    const { fetcher, seen } = fakeFetch((r) => (r.path === '/account/enroll' ? { status: 401, body: error('INVALID_ID_TOKEN') } : { body: { csrfToken: 'c' } }));
+    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
+    const body = { idToken: 't', age16Confirmed: true, agePolicyVersion: '2026-10', termsVersion: 'draft-2026-10', privacyVersion: 'draft-2026-10',
+      displayName: '지민', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23' as const };
+    expect(await api.enroll(body)).toMatchObject({ ok: false, status: 401, code: 'INVALID_ID_TOKEN' });
+    expect(seen.map((r) => `${r.method} ${r.path}`)).toEqual(['POST /account/enroll']);
+    expect(seen[0].body).toEqual(body);
+    expect(seen[0].headers['X-CSRF-Token']).toBeUndefined();
+    expect(relogins).toBe(0);
+  });
+
+  it('a 401 hands its body to the re-login hook (S1-d: SESSION_REVOKED with a reason is not signed in again by the session)', async () => {
+    const bodies: unknown[] = [];
+    const { fetcher } = fakeFetch(() => ({ status: 401, body: { ...error('SESSION_REVOKED'), reason: 'REPLACED_BY_NEW_WEB_SESSION' } }));
+    const api = new ApiClient({ fetch: fetcher, reauthenticate: async (e) => { bodies.push(e); return false; } });
+    await api.profile();
+    expect(bodies).toEqual([expect.objectContaining({ code: 'SESSION_REVOKED', reason: 'REPLACED_BY_NEW_WEB_SESSION' })]);
+  });
 });

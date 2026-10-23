@@ -13,12 +13,18 @@ export class SignInError extends Error {
   }
 }
 
+export interface GoogleAccount {
+  idToken: string;
+  /** The Google account's name (offered as the display name on web sign-up); null when Google has none. */
+  displayName: string | null;
+}
+
 /** Where ID tokens come from; tests and the development mock pass their own. */
 export interface IdTokenSource {
   /** Loads what the popup needs ahead of the click, so the popup opens inside the user's gesture. */
   prepare(): void;
-  /** Opens Google's account chooser; resolves with a fresh ID token or throws [SignInError]. */
-  googleIdToken(): Promise<string>;
+  /** Opens Google's account chooser; resolves with a fresh ID token (and the name) or throws [SignInError]. */
+  googleAccount(): Promise<GoogleAccount>;
 }
 
 /** Only the four values sign-in needs, read one by one so the build inlines just these (not every `VITE_*`). */
@@ -66,13 +72,13 @@ export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseC
     prepare() {
       load().catch(() => {});
     },
-    async googleIdToken() {
+    async googleAccount() {
       const { auth, mod } = await load();
       const provider = new mod.GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       try {
         const credential = await mod.signInWithPopup(auth, provider);
-        return await credential.user.getIdToken();
+        return { idToken: await credential.user.getIdToken(), displayName: credential.user.displayName };
       } catch (error) {
         throw error instanceof SignInError ? error : new SignInError(signInFailureOf(error), error);
       } finally {

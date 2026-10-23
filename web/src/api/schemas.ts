@@ -250,5 +250,9 @@ export type GroupUpdate = { name: string; baseRevision: string; color?: number }
 export type InviteCreate = { ttlHours?: number; maxUses?: number };
 export type PreferencesUpdate = { uiLanguage?: string; formatLocale?: string; displayZoneId?: string; hourCycle?: z.infer<typeof HourCycle>; baseRevision: string };
 export type ProfileUpdate = { displayName: string; baseRevision: string };
+export type EnrollRequest = {
+  idToken: string; age16Confirmed: boolean; agePolicyVersion: string; termsVersion: string; privacyVersion: string; displayName: string;
+  uiLanguage: string; formatLocale: string; displayZoneId: string; hourCycle: z.infer<typeof HourCycle>;
+};
 export type DeletionRequest = { confirm: boolean; successors?: { groupId: string; userId: string }[] };
 export type ViewQuery = { displayZoneId?: string; formatLocale?: string; hourCycle?: z.infer<typeof HourCycle> };

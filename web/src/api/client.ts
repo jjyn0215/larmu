@@ -25,7 +25,9 @@ const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
  * A 401 here is the answer itself, never a reason to sign in again: signing in (`/sessions/web`, a bad ID token is 401
  * INVALID_ID_TOKEN) would wait on its own re-login, and signing out of a session that already ended is done anyway.
  */
-const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke']);
+const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke', '/account/enroll']);
+/** Unauthenticated writes: no session yet, so no CSRF token (the server checks the ID token). */
+const NO_CSRF = new Set(['/sessions/web', '/account/enroll']);
 /**
  * 401s of a live session that a new session would not fix: the rights API wants a recent Google sign-in (D8,
  * `POST /sessions/reauth`), which `/sessions/web` does not give. The caller asks for it (W5).
@@ -62,9 +64,9 @@ export interface ApiClientOptions {
   fetch?: typeof fetch;
   /**
    * 401: sign in again (Firebase JS → `signIn`) and resolve true to repeat the request once with the same key. Without it a
-   * 401 is returned as REAUTH.
+   * 401 is returned as REAUTH. [error] is the 401's body (a session replaced in another browser is not signed in again, S1-d).
    */
-  reauthenticate?: () => Promise<boolean>;
+  reauthenticate?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
 }
 
 export const newIdempotencyKey = (): string => crypto.randomUUID();
@@ -72,7 +74,7 @@ export const newIdempotencyKey = (): string => crypto.randomUUID();
 export class ApiClient {
   readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
-  private readonly relogin?: () => Promise<boolean>;
+  private readonly relogin?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
   private csrfToken: string | null = null;
 
   constructor(options: ApiClientOptions = {}) {
@@ -101,7 +103,7 @@ export class ApiClient {
     for (;;) {
       if (!refreshed && answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
         refreshed = true;
-      } else if (!reloggedIn && answer.status === 401 && this.relogin && mayRelogin(path, answer.error?.code) && (await this.relogin())) {
+      } else if (!reloggedIn && answer.status === 401 && this.relogin && mayRelogin(path, answer.error?.code) && (await this.relogin(answer.error))) {
         reloggedIn = true;
         this.clearSession();
       } else {
@@ -116,7 +118,7 @@ export class ApiClient {
     const headers: Record<string, string> = { ...options.headers, Accept: 'application/json' };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
-    if (UNSAFE.has(method) && path !== '/sessions/web') {
+    if (UNSAFE.has(method) && !NO_CSRF.has(path)) {
       if (this.csrfToken === null) await this.refreshCsrf();
       if (this.csrfToken !== null) headers['X-CSRF-Token'] = this.csrfToken;
     }
@@ -175,6 +177,12 @@ export class ApiClient {
     this.clearSession();
     return result;
   }
+  /**
+   * Web sign-up (user decision 2026-10-23, Kotlin `LarmuApi.enroll`): a fresh Google ID token, the 16+ self-confirmation and
+   * the policy versions → the account (ProfileDto). For an existing account it only records the versions again. No session:
+   * `signIn` with the same token follows.
+   */
+  enroll(body: S.EnrollRequest) { return this.request('POST', '/account/enroll', { body, schema: S.ProfileDto }); }
   /** Recent Google sign-in for the rights API (D8). */
   reauth(idToken: string) { return this.request('POST', '/sessions/reauth', { body: { idToken }, schema: S.ReauthResponse }); }
   profile() { return this.request('GET', '/account/profile', { schema: S.ProfileDto }); }

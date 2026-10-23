@@ -1,7 +1,7 @@
 /**
  * Development-only stand-in for `/api/v1` and Google sign-in (`?mock` in a dev build; never in production). Sample data in
  * the shape of the server DTOs so the web can be run, tried and screenshotted without a server or a Google account.
- * `?mock=out` starts signed out, `?mock=conflict` answers the first save of “가족 아침 식사” with 409, `?mock=nodel` refuses the
+ * `?mock=out` starts signed out, `?mock=new` signs in as a Google account without a Larmu account (web sign-up), `?mock=conflict` answers the first save of “가족 아침 식사” with 409, `?mock=nodel` refuses the
  * account deletion (503) so its failure state can be seen. The occurrence
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
  */
@@ -114,9 +114,10 @@ function occurrences(a: MockAlarm, from: number, to: number, zone: string) {
 }
 
 export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTokenSource; ringingEnv: RingingEnv } {
-  let signedIn = mode !== 'out';
+  let signedIn = mode !== 'out' && mode !== 'new';
   let conflictOnce = mode === 'conflict';
   let reauthUntil = 0;
+  let enrolled = mode !== 'new';
   let exportReadyAt = 0;
   const profile = { userId: USER, displayName: '지민', email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23',
     age16ConfirmedAt: '2026-10-01T00:00:00Z', agePolicyVersion: '1', termsVersion: '1', privacyVersion: '1', profileRevision: '1' };
@@ -129,12 +130,22 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     const path = url.pathname.replace(/^\/api\/v1/, '');
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(String(init.body)) as Json : {};
-    if (path === '/sessions/web' && method === 'POST') { signedIn = true; return json(201, { userId: USER, deviceId: 'web-1', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' }); }
+    // `?mock=new`: this Google account has no Larmu account until the web sign-up (POST /account/enroll).
+    if (path === '/account/enroll' && method === 'POST') { enrolled = true; Object.assign(profile, { displayName: String(body.displayName) }); return json(200, profile); }
+    if (path === '/sessions/web' && method === 'POST') {
+      if (!enrolled) return error(403, 'ENROLLMENT_REQUIRED');
+      signedIn = true; return json(201, { userId: USER, deviceId: 'web-1', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' });
+    }
     if (path === '/account/deletion/del-1') return json(200, { jobId: 'del-1', status: 'PENDING', requestedAt: new Date().toISOString(), steps: ['REVOKED'] });
     if (!signedIn) return error(401, 'UNAUTHENTICATED');
     if (path === '/sessions/csrf') return json(200, { csrfToken: 'mock-csrf' });
     if (path === '/sessions/revoke') { signedIn = false; return json(204); }
     if (path === '/account/profile') return json(200, profile);
+    if (path === '/invites/preview') {
+      return json(200, { groupName: '토요 러닝 크루', inviterDisplayName: '민아', memberCount: 9, expiresAt: new Date(Date.now() + 6 * 86_400_000).toISOString(), alreadyMember: false });
+    }
+    if (path === '/invites/accept') { const g = groups.find((x) => x.groupId === G3)!; return json(200, { ...g, revision: '1', archived: false, membershipEpoch: '1',
+      shareRevision: String(g.shareRevision), successorConsent: false }); }
     // W5: own devices, recent sign-in, export and deletion (the export file is a tiny sample; `?mock=nodel` keeps deletion off).
     if (path === '/devices') return json(200, { devices: ownDevices, activeAlarmDevices: ownDevices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 5 });
     const dv = /^\/devices\/([^/]+)(\/resync)?$/.exec(path);
@@ -269,7 +280,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
 
   return {
     fetch: fetcher,
-    tokenSource: { prepare() {}, googleIdToken: async () => { await new Promise((r) => setTimeout(r, 200)); return 'mock-id-token'; } },
+    tokenSource: { prepare() {}, googleAccount: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; } },
     // No server here: no SSE stream (the plan is read at start, on visibility/online and every 15 minutes).
     ringingEnv: { registration: alwaysAllow, audio: webAudio(), startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
       supported: () => typeof Notification !== 'undefined' && typeof Worker !== 'undefined' },

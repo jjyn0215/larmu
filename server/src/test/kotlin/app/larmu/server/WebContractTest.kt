@@ -60,6 +60,15 @@ class WebContractTest {
             val token = web.post("/groups/$g/invites", """{"ttlHours":24,"maxUses":3}""").expect(Created).golden("InviteCreated").str("token")
             bob.post("/invites/preview", """{"token":"$token"}""", idem = null).expect(OK).golden("InvitePreview")
             bob.join(token).expect(OK)
+            // Web sign-up and invite acceptance (user decision 2026-10-23): no account yet → 403, enroll (16+ and policy versions,
+            // no session, no CSRF), sign in, then the invite: preview with the token in the body, join.
+            call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:cat"}""", origin = WEB_ORIGIN).expect(Forbidden, "ENROLLMENT_REQUIRED").golden("ApiError.enrollmentRequired")
+            val enroll = """{"idToken":"dev:cat","age16Confirmed":true,"agePolicyVersion":"2026-10","termsVersion":"draft-2026-10",""" +
+                """"privacyVersion":"draft-2026-10","displayName":"Cat","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"Asia/Seoul","hourCycle":"H23"}"""
+            call(HttpMethod.Post, "/account/enroll", enroll, origin = WEB_ORIGIN, idem = null).expect(OK).golden("ProfileDto.enroll")
+            val cat = web("cat")
+            cat.post("/invites/preview", """{"token":"$token"}""", idem = null).expect(OK).golden("InvitePreview.web")
+            cat.post("/invites/accept", """{"token":"$token"}""").expect(OK).golden("GroupDto.accepted")
             web.get("/groups").expect(OK).golden("GroupList")
             val detail = web.get("/groups/$g").expect(OK).golden("GroupDetail")
             web.get("/groups/$g/invites").expect(OK).golden("InviteList")

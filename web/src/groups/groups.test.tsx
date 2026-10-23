@@ -162,16 +162,7 @@ describe('W3 alarms tab & sharing', () => {
   });
 });
 
-describe('W3 invite landing (decision pending: nothing is sent)', () => {
-  it('signed out, /invite#token explains to open it in the app and sends no request with the token', async () => {
-    window.history.replaceState(null, '', '/invite#tok_ABCDEFGHIJKLMNOPQRSTUV');
-    const b = backend({ signedIn: false });
-    renderApp({ fetcher: b.fetcher });
-    expect(await screen.findByRole('heading', { level: 1, name: '초대' })).toBeTruthy();
-    expect(screen.getByText('초대 링크는 Larmu 앱에서 열어 가입해요. 이 링크를 휴대폰에서 열어 주세요.')).toBeTruthy();
-    expect(b.seen.some((r) => JSON.stringify(r).includes('tok_ABC'))).toBe(false);
-  });
-
+describe('W3 group details', () => {
   it('orb colour: stored index, or a stable one from the ID', () => {
     expect(orbIndex(3, GROUP_ID)).toBe(3);
     expect(orbIndex(null, GROUP_ID)).toBe(orbIndex(undefined, GROUP_ID));

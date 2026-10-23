@@ -4,11 +4,13 @@ import type { Profile } from '../api';
 import { apiBaseUrl } from '../app/config';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
-import { useT } from '../i18n/I18nProvider';
+import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
 import { isOnline } from '../platform/online';
+import { suggestedDisplayName, validDisplayName } from './displayName';
 import { firebaseIdTokenSource, SignInError, type IdTokenSource } from './googleSignIn';
+import { AGE_POLICY_VERSION, PRIVACY_VERSION, TERMS_VERSION } from './policy';
 
 export type SessionState =
   | { status: 'checking' }
@@ -35,6 +37,14 @@ export interface SessionValue {
    */
   confirmIdentity(): Promise<{ validUntil: number } | { notice: StringKey | null }>;
   /**
+   * Web sign-up (user decision 2026-10-23): the Google account had no Larmu account, so the sign-in page asks to make one.
+   * `suggestedName` is the Google name fitted to the server rule ('' when none). The ID token waits in memory for this step only.
+   */
+  signup: { suggestedName: string } | null;
+  /** Make the account with [displayName] (16+ was confirmed before Google), then the session. False: see [notice]. */
+  completeSignup(displayName: string): Promise<boolean>;
+  cancelSignup(): void;
+  /**
    * The account deletion was accepted (W5): its sessions are gone, so no re-login prompts from here on; the job (and its
    * one-time status token) stays in memory for the status view until [signOutAfterDeletion].
    */
@@ -55,9 +65,25 @@ const SessionContext = createContext<SessionValue | null>(null);
 
 /** Server answers to `POST /sessions/web` that the login page explains (others: generic failure). */
 const SIGN_IN_CODES: Record<string, StringKey> = {
-  ENROLLMENT_REQUIRED: 'web.enrollRequired',
   ACCOUNT_DELETION_PENDING: 'web.deletionPending',
 };
+
+/**
+ * 401s that end the session for a reason the person should read instead of a “sign in again” prompt (S1-d 14.2): a newer web
+ * sign-in elsewhere replaced this browser (free plan: one web session).
+ */
+export const SESSION_REPLACED = { code: 'SESSION_REVOKED', reason: 'REPLACED_BY_NEW_WEB_SESSION' } as const;
+export const isReplaced = (e: { code?: string; reason?: string | null } | undefined) => e?.code === SESSION_REPLACED.code && e.reason === SESSION_REPLACED.reason;
+
+type Exchanged = { profile: Profile } | { notice: StringKey | null } | { signup: { idToken: string; suggestedName: string } };
+
+/** What the browser says about the person's formats, for a new account (changed later in the app's settings). */
+function browserPreferences(lang: string) {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const tag = typeof navigator !== 'undefined' && /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(navigator.language) ? navigator.language : lang === 'en' ? 'en-US' : 'ko-KR';
+  const cycle = new Intl.DateTimeFormat(tag, { hour: 'numeric' }).resolvedOptions().hourCycle;
+  return { uiLanguage: lang, formatLocale: tag, displayZoneId: zone, hourCycle: cycle === 'h11' || cycle === 'h12' ? 'H12' as const : 'H23' as const };
+}
 
 const FAILURE_NOTICE: Record<SignInError['reason'], StringKey | null> = {
   cancelled: null,
@@ -81,7 +107,7 @@ export interface SessionProviderProps {
  * click); the request is repeated once with the same Idempotency-Key only if the same account comes back.
  */
 export function SessionProvider({ children, fetch: givenFetch, tokenSource: givenSource }: SessionProviderProps) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const toast = useToast();
   const [state, setState] = useState<SessionState>({ status: 'checking' });
   const [busy, setBusy] = useState(false);
@@ -104,7 +130,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const source = useMemo(() => givenSource ?? firebaseIdTokenSource(), [givenSource]);
   // 401 while signed in: one dialog for every request waiting on it; while checking or signed out a 401 is just the answer.
-  const relogin = useCallback((): Promise<boolean> => {
+  const relogin = useCallback((error: { code?: string; reason?: string | null } | undefined): Promise<boolean> => {
+    if (stateRef.current.status === 'signedIn' && isReplaced(error) && !deleted.current) {
+      // Replaced by a sign-in in another browser: say so; signing in here again would sign that browser out (S1-d 14.7).
+      endSession.current('web.sessionReplaced');
+      return Promise.resolve(false);
+    }
     if (stateRef.current.status === 'signedIn' && deletionOpen.current && !deleted.current) setMaybeDeleted(true);
     if (stateRef.current.status !== 'signedIn' || exchanging.current || deleted.current || deletionOpen.current) return Promise.resolve(false);
     pendingReauth.current ??= new Promise<boolean>((resolve) => {
@@ -113,7 +144,17 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     });
     return pendingReauth.current;
   }, []);
-  const [api] = useState(() => new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, reauthenticate: () => relogin() }));
+  const [api] = useState(() => new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, reauthenticate: (error) => relogin(error) }));
+  /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
+  const endSession = useRef((why: StringKey) => {
+    api.clearSession();
+    setAccountKey('none');
+    setNotice(why);
+    setState({ status: 'signedOut' });
+  });
+  const [signup, setSignup] = useState<{ suggestedName: string } | null>(null);
+  /** The Google ID token waiting for the sign-up step (memory only, dropped when it is used or cancelled). */
+  const pendingSignup = useRef<string | null>(null);
 
   const loadProfile = useCallback(async (): Promise<ApiResult<Profile>> => api.profile(), [api]);
 
@@ -136,26 +177,33 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     return () => { live = false; };
   }, [api, loadProfile]);
 
-  /** Google → session → profile once. Returns the profile, or the notice to show. */
-  const exchangeOnce = useCallback(async (): Promise<{ profile: Profile } | { notice: StringKey | null }> => {
+  /** After the session answer: the profile must be the same account. */
+  const finishSignIn = useCallback(async (userId: string): Promise<Exchanged> => {
+    const profile = await loadProfile();
+    if (!profile.ok || profile.value.userId !== userId) return { notice: 'web.signInFailed' };
+    return { profile: profile.value };
+  }, [loadProfile]);
+
+  /** Google → session → profile once. Returns the profile, the sign-up step (no Larmu account yet), or the notice to show. */
+  const exchangeOnce = useCallback(async (): Promise<Exchanged> => {
     let idToken: string;
+    let googleName: string | null;
     try {
-      idToken = await source.googleIdToken();
+      ({ idToken, displayName: googleName } = await source.googleAccount());
     } catch (error) {
       return { notice: error instanceof SignInError ? FAILURE_NOTICE[error.reason] : 'web.signInFailed' };
     }
     const session = await api.signIn(idToken);
     if (!session.ok) {
       const code = session.code;
+      if (code === 'ENROLLMENT_REQUIRED') return { signup: { idToken, suggestedName: suggestedDisplayName(googleName) } };
       return { notice: SIGN_IN_CODES[code] ?? (code === NO_ANSWER && !isOnline() ? 'offline.login' : 'web.signInFailed') };
     }
-    const profile = await loadProfile();
-    if (!profile.ok || profile.value.userId !== session.value.userId) return { notice: 'web.signInFailed' };
-    return { profile: profile.value };
-  }, [api, loadProfile, source]);
+    return finishSignIn(session.value.userId);
+  }, [api, finishSignIn, source]);
 
   /** The exchange with re-login switched off for its own requests (a 401 there is the answer, not a new prompt). */
-  const exchange = useCallback(async (): Promise<{ profile: Profile } | { notice: StringKey | null }> => {
+  const exchange = useCallback(async (): Promise<Exchanged> => {
     if (!isOnline()) return { notice: 'offline.login' };
     exchanging.current = true;
     try {
@@ -175,12 +223,55 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
         setState({ status: 'signedIn', profile: result.profile });
         return true;
       }
+      if ('signup' in result) {
+        pendingSignup.current = result.signup.idToken;
+        setSignup({ suggestedName: result.signup.suggestedName });
+        return false;
+      }
       setNotice(result.notice);
       return false;
     } finally {
       setBusy(false);
     }
   }, [exchange]);
+
+  const cancelSignup = useCallback(() => {
+    pendingSignup.current = null;
+    setSignup(null);
+  }, []);
+
+  /** 16+ was confirmed before Google (the sign-in page asks first); enroll, then the session with the same token. */
+  const completeSignup = useCallback(async (displayName: string): Promise<boolean> => {
+    const idToken = pendingSignup.current;
+    const name = validDisplayName(displayName);
+    if (!idToken || !name) return false;
+    if (!isOnline()) { setNotice('offline.login'); return false; }
+    setBusy(true);
+    setNotice(null);
+    exchanging.current = true;
+    try {
+      const enrolled = await api.enroll({ idToken, age16Confirmed: true, agePolicyVersion: AGE_POLICY_VERSION, termsVersion: TERMS_VERSION,
+        privacyVersion: PRIVACY_VERSION, displayName: name, ...browserPreferences(lang) });
+      if (!enrolled.ok) {
+        if (enrolled.code === 'INVALID_DISPLAY_NAME') { setNotice('web.signup.nameRule'); return false; }
+        cancelSignup();
+        setNotice(enrolled.status === 401 ? 'web.signup.expired' : enrolled.code === 'ACCOUNT_DELETION_PENDING' ? 'web.deletionPending'
+          : enrolled.code === NO_ANSWER && !isOnline() ? 'offline.login' : 'web.signInFailed');
+        return false;
+      }
+      const session = await api.signIn(idToken);
+      const result: Exchanged = session.ok ? await finishSignIn(session.value.userId) : { notice: SIGN_IN_CODES[session.code] ?? 'web.signInFailed' };
+      cancelSignup();
+      if (!('profile' in result)) { setNotice('notice' in result ? result.notice : 'web.signInFailed'); return false; }
+      setAccountKey(result.profile.userId);
+      setState({ status: 'signedIn', profile: result.profile });
+      toast.show(t('web.signup.done'));
+      return true;
+    } finally {
+      exchanging.current = false;
+      setBusy(false);
+    }
+  }, [api, cancelSignup, finishSignIn, lang, t, toast]);
 
   const reauthenticate = useCallback(async () => {
     const current = stateRef.current;
@@ -189,6 +280,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setReauthNotice(null);
     try {
       const result = await exchange();
+      if ('signup' in result) { setReauthNotice('web.reauthOtherAccount'); return; } // a Google account without Larmu: not this one
       if (!('profile' in result)) { setReauthNotice(result.notice); return; }
       if (result.profile.userId === current.profile.userId) {
         setState({ status: 'signedIn', profile: result.profile });
@@ -235,7 +327,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (!isOnline()) return { notice: 'web.offlineWrite' };
     let idToken: string;
     try {
-      idToken = await source.googleIdToken();
+      ({ idToken } = await source.googleAccount());
     } catch (error) {
       return { notice: error instanceof SignInError ? FAILURE_NOTICE[error.reason] : 'web.signInFailed' };
     }
@@ -264,9 +356,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [api]);
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion }),
-  [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, deletion, accountDeletionAccepted, deletionUnanswered,
-    signOutAfterDeletion]);
+    signup, completeSignup, cancelSignup, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion }),
+  [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, deletion,
+    accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion]);
 
   return (
     <SessionContext.Provider value={value}>

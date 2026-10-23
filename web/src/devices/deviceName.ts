@@ -14,9 +14,5 @@ export function deviceName(d: Named, t: Translate): string {
   }
 }
 
-/** Server rule for `displayName` (S1-b G3): trimmed, 1–40 code points, no control characters (else 400 INVALID_DEVICE_NAME). */
-export function validDeviceName(name: string): string | null {
-  const trimmed = name.trim();
-  const length = Array.from(trimmed).length;
-  return length >= 1 && length <= 40 && !/[\u0000-\u001f\u007f-\u009f]/.test(trimmed) ? trimmed : null;
-}
+/** Server rule for `displayName` (S1-b G3, 400 INVALID_DEVICE_NAME otherwise). */
+export { validName as validDeviceName } from '../platform/names';

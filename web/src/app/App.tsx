@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { focusElement } from '../a11y/focus';
 import { I18nProvider, useT } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
@@ -8,7 +8,6 @@ import type { NavItem } from '../layout/SideNav';
 import { ToastProvider } from '../layout/Toaster';
 import { RingingEnvContext, type RingingEnv } from '../ringing/env';
 import { useNotificationPermission } from '../ringing/permission';
-import { RingRuntime } from '../ringing/RingRuntime';
 import { useRingOn } from '../ringing/settings';
 import { navigate, useLocation } from '../router/router';
 import { AccountFooter } from '../session/AccountFooter';
@@ -22,6 +21,9 @@ import { ThemeProvider } from '../theme/ThemeProvider';
 import { HOME, matchRoute, ROUTES } from './routes';
 
 /** Development only: `?sky=day` pins the stage for screenshots and contrast checks. */
+/** The W8 scheduler loads only for a browser with ringing on (most never turn it on): its own chunk. */
+const RingRuntime = lazy(() => import('../ringing/RingRuntime').then((m) => ({ default: m.RingRuntime })));
+
 function devPhase(): Sky | undefined {
   if (!import.meta.env.DEV) return undefined;
   const sky = new URLSearchParams(window.location.search).get('sky');
@@ -140,7 +142,9 @@ export function AppRoutes() {
   return (
     <ShellStatusContext.Provider value={status}>
       <AppShell nav={NAV} current={route.path} navFooter={<AccountFooter />}>
-        {userId ? <RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /> : null}
+        {userId && ringEnabled ? (
+          <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
+        ) : null}
         <Suspense fallback={null}>
           <Arrived key={route.path} path={route.path} onArrive={arrived}>
             {/* Keyed on the account: nothing loaded for another account survives a switch. */}

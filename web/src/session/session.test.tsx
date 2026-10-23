@@ -53,7 +53,6 @@ describe('W1 sign-in', () => {
 
   type Case = [string, () => string | SignInError, { status: number; body: unknown } | undefined, string];
   const failures: Case[] = [
-    ['no account for this Google account', () => 'id-token', { status: 403, body: errorBody('ENROLLMENT_REQUIRED') }, '이 Google 계정으로 만든 Larmu 계정이 없어요'],
     ['account being deleted', () => 'id-token', { status: 403, body: errorBody('ACCOUNT_DELETION_PENDING') }, '삭제 중이라'],
     ['popup blocked', () => new SignInError('popupBlocked'), undefined, '팝업을 허용한 뒤'],
     ['Firebase not configured', () => new SignInError('unavailable'), undefined, '로그인 설정이 없어'],

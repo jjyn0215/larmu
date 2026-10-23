@@ -72,6 +72,10 @@ export interface BackendOptions {
   preview?: (groupId: string) => unknown;
   /** The export file `GET /account/export/{jobId}` sends once ready (raw text). */
   exportFile?: string;
+  /** false: this Google account has no Larmu account until `POST /account/enroll` (web sign-up). */
+  enrolled?: boolean;
+  /** `POST /invites/preview` answer. */
+  invitePreview?: Record<string, unknown>;
 }
 
 export const PHONE = 'd0000000-0000-4000-8000-0000000000a1';
@@ -86,7 +90,8 @@ export const defaultDevices = () => [
 ];
 
 export function backend(o: BackendOptions = {}) {
-  const state = { signedIn: o.signedIn ?? true, userId: USER_ID, reauthed: false, devices: o.deviceList ?? defaultDevices() };
+  const state = { signedIn: o.signedIn ?? true, userId: USER_ID, reauthed: false, devices: o.deviceList ?? defaultDevices(), enrolled: o.enrolled ?? true,
+    name: '지민' };
   const { fetcher, seen } = fakeFetch((s) => {
     const custom = o.handle?.(s);
     if (custom) return custom;
@@ -94,7 +99,15 @@ export function backend(o: BackendOptions = {}) {
     const dm = /^\/account\/deletion\/([^/]+)$/.exec(s.path);
     if (dm) return s.headers['X-Deletion-Token'] === 'st-1'
       ? { body: { jobId: dm[1], status: 'PENDING', requestedAt: '2026-10-20T00:00:00Z', steps: ['REVOKED'] } } : { status: 404, body: errorBody('NOT_FOUND') };
+    if (s.path === '/account/enroll' && s.method === 'POST') {
+      const b = s.body as { age16Confirmed?: boolean; displayName: string };
+      if (b.age16Confirmed !== true) return { status: 403, body: errorBody('AGE_REQUIRED') };
+      state.enrolled = true;
+      state.name = b.displayName;
+      return { body: { ...profile(state.userId, b.displayName) } };
+    }
     if (s.path === '/sessions/web' && s.method === 'POST') {
+      if (!state.enrolled) return { status: 403, body: errorBody('ENROLLMENT_REQUIRED') };
       state.signedIn = true;
       state.userId = o.signInAs?.() ?? state.userId;
       return { status: 201, body: { userId: state.userId, deviceId: 'web-1', csrfToken: 'csrf-signin', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' } };
@@ -102,7 +115,11 @@ export function backend(o: BackendOptions = {}) {
     if (!state.signedIn) return { status: 401, body: errorBody('UNAUTHENTICATED') };
     if (s.path === '/sessions/csrf') return { body: { csrfToken: 'csrf-1' } };
     if (s.path === '/sessions/revoke') { state.signedIn = false; return { status: 204 }; }
-    if (s.path === '/account/profile') return { body: profile(state.userId, state.userId === USER_ID ? '지민' : '태오') };
+    if (s.path === '/account/profile') return { body: profile(state.userId, state.userId === USER_ID ? state.name : '태오') };
+    if (s.path === '/invites/preview') {
+      return { body: o.invitePreview ?? { groupName: '우리 가족', inviterDisplayName: '민아', memberCount: 3, expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), alreadyMember: false } };
+    }
+    if (s.path === '/invites/accept') return { body: group('MEMBER') };
     if (s.path === '/groups') return { body: { groups: o.groups ?? [], groupLimit: 10 } };
     if (s.path === '/alarms' && s.method === 'GET') return { body: { alarms: o.alarms ?? [] } };
     if (s.path === '/plan') return { body: { displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23', from: '2026-10-20T00:00:00Z', to: '2026-10-27T00:00:00Z',
@@ -190,16 +207,16 @@ export function backend(o: BackendOptions = {}) {
   return { fetcher, seen, state };
 }
 
-/** Google sign-in double: resolves a token, or throws the given failure. */
-export function tokens(result: () => string | SignInError = () => 'id-token'): IdTokenSource & { calls: number } {
+/** Google sign-in double: resolves a token (and the Google account's name), or throws the given failure. */
+export function tokens(result: () => string | SignInError = () => 'id-token', displayName: string | null = '김지민'): IdTokenSource & { calls: number } {
   const source = {
     calls: 0,
     prepare() {},
-    async googleIdToken() {
+    async googleAccount() {
       source.calls++;
       const r = result();
       if (r instanceof SignInError) throw r;
-      return r;
+      return { idToken: r, displayName };
     },
   };
   return source;
