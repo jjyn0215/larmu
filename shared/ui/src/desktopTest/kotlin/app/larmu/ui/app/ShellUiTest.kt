@@ -120,10 +120,10 @@ class ShellUiTest {
 
     @Test fun theSkyAndKickerFollowTheClock() = withLocale("ko") {
         val cases = listOf(
-            Triple("2026-10-23T07:30:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAWN to "새벽"),
-            Triple("2026-10-23T12:00:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAY to "아침"),
-            Triple("2026-10-23T12:00:00Z", ThemeMode.ALWAYS_DARK, SkyStage.NIGHT to "아침"), // dark sky, the hour keeps its name
-            Triple("2026-10-23T22:15:00Z", ThemeMode.FOLLOW_SKY, SkyStage.NIGHT to "밤"),
+            Triple("2026-10-23T07:30:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAWN to "10월 23일 금요일 · 새벽"),
+            Triple("2026-10-23T12:00:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAY to "10월 23일 금요일 · 아침"),
+            Triple("2026-10-23T12:00:00Z", ThemeMode.ALWAYS_DARK, SkyStage.NIGHT to "10월 23일 금요일 · 아침"), // dark sky, the hour keeps its name
+            Triple("2026-10-23T22:15:00Z", ThemeMode.FOLLOW_SKY, SkyStage.NIGHT to "10월 23일 금요일 · 밤"),
         )
         for ((at, mode, expected) in cases) {
             var sky: SkyStage? = null

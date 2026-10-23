@@ -23,7 +23,11 @@ class FakeOs(private val env: FakeEnv) : OsAlarmPort {
     val armed = linkedMapOf<String, Pair<OsTrigger, ReservationApi>>()
     val history = mutableListOf<String>()
 
-    override fun arm(trigger: OsTrigger): ReservationApi {
+    /** The OS refuses every registration (e.g. a full alarm table): the engine records FAILED. */
+    var refuse = false
+
+    override fun arm(trigger: OsTrigger): ReservationApi? {
+        if (refuse) return null
         val api = if (env.exact) ReservationApi.ALARM_CLOCK else ReservationApi.ALLOW_WHILE_IDLE
         armed[trigger.occurrenceId] = trigger to api
         history += "arm ${trigger.kind} ${trigger.occurrenceId} ${trigger.at}"

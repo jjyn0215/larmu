@@ -1,0 +1,64 @@
+package app.larmu.ui
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import app.larmu.engine.EngineCore
+import app.larmu.engine.EngineHost
+import app.larmu.engine.RingingMode
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.domain.WeekdaySet
+import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.Clock
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import org.junit.After
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** A2 오늘 on Android: the ledger's alarms reach the screens through the engine thread; the 1-minute test ring is not one of them. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AndroidAlarmsPortTest {
+    private val context: Application = ApplicationProvider.getApplicationContext()
+
+    @After fun reset() { EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest() }
+
+    /** Waits for everything queued on the engine thread before this call. */
+    private fun drain() = EngineHost.get(context).call { }
+
+    @Test fun theListComesFromTheLedgerWithoutTestRingsAndTheSwitchWorks() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val zone = TimeZone.currentSystemDefault()
+        val today = Clock.System.now().toLocalDateTime(zone).date
+        val id = assertNotNull(EngineHost.get(context).call {
+            it.createLocalAlarm(EngineCore.NewAlarm("Wake", ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, zone.id, today), RingingMode.SOUND))
+        })
+        AndroidEnginePort(context).startTestRing(withSound = true)
+        val port = AndroidAlarmsPort.get(context)
+        assertNull(port.alarms.value, "nothing read yet")
+        port.refresh()
+        drain()
+        val item = port.alarms.value!!.single()
+        assertEquals(id, item.id, "the test ring is left out")
+        assertEquals("Wake", item.title)
+        assertEquals(LocalTime(7, 0), item.time)
+        assertTrue(item.enabled && item.next != null && item.group == null && item.devices == 1)
+
+        val off = runBlocking { port.setEnabled(id, false) }
+        assertFalse(assertNotNull(off).enabled)
+        assertNull(off.next)
+        assertEquals(off, port.alarms.value!!.single(), "the change is published too")
+        val on = assertNotNull(runBlocking { port.setEnabled(id, true) })
+        assertTrue(on.enabled && on.next != null)
+        assertNull(runBlocking { port.setEnabled("00000000-0000-4000-8000-000000000000", true) }, "an unknown alarm is refused")
+    }
+}

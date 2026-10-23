@@ -4,6 +4,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +23,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -49,6 +52,7 @@ import app.larmu.ui.components.OverlayLayer
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.components.TabItem
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.format.longDateText
 import app.larmu.ui.glass.glass
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.nav.LarmuNavHost
@@ -87,6 +91,7 @@ import app.larmu.ui.resources.today_title
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
+import app.larmu.ui.today.TodayScreen
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LarmuTheme
 import app.larmu.ui.theme.LocalAppTypography
@@ -99,6 +104,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
@@ -122,10 +129,11 @@ fun LarmuApp(
 ) {
     ProvidePlatformPorts(ports) {
         ProvideViewModelOwner {
-            val minute = rememberMinuteOfDay(clock, zone)
+            val wall = rememberWallClock(clock, zone)
+            val minute = remember(wall) { derivedStateOf { wall.value.minuteOfDay } }
             LarmuTheme(SkyStage.ofMinute(minute.value), mode, reduceMotion, fontFamily = fontFamily) {
                 inTheme()
-                CompositionLocalProvider(LocalMinuteOfDay provides minute) {
+                CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock) {
                     // One shared transition scope over screens and overlays: the FAB (overlay) can morph into a screen's dial.
                     SharedTransitionLayout(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalSharedTransitionScope provides this) {
@@ -138,22 +146,31 @@ fun LarmuApp(
     }
 }
 
-/** Local wall-clock minute of the day, ticking on the minute (the sky stage and the 오늘 kicker follow it). */
+/** Local wall-clock minute of the day, ticking on the minute (the sky stage follows it). */
 val LocalMinuteOfDay = staticCompositionLocalOf<State<Int>> { error("LocalMinuteOfDay not provided") }
 
+/** Now and the device zone, ticking on the minute: dates, remaining times and the dial's now dot follow it. */
+val LocalWallClock = staticCompositionLocalOf<State<WallClock>> { mutableStateOf(WallClock(Clock.System.now(), TimeZone.currentSystemDefault())) } // previews: not ticking
+
+/** The app's clock for state holders that stamp an event (a snackbar's remaining time). */
+val LocalAppClock = staticCompositionLocalOf<Clock> { Clock.System }
+
+@Immutable
+data class WallClock(val now: Instant, val zone: TimeZone) {
+    private val local = now.toLocalDateTime(zone)
+    val date: LocalDate get() = local.date
+    val minuteOfDay: Int get() = local.hour * 60 + local.minute
+}
+
 @Composable
-private fun rememberMinuteOfDay(clock: Clock, zone: () -> TimeZone): State<Int> {
-    fun now(): Pair<Int, Long> {
-        val instant = clock.now()
-        val t = instant.toLocalDateTime(zone()).time
-        return (t.hour * 60 + t.minute) to (60_000L - (t.second * 1000L + t.nanosecond / 1_000_000))
-    }
-    val state = remember { mutableIntStateOf(now().first) }
+private fun rememberWallClock(clock: Clock, zone: () -> TimeZone): State<WallClock> {
+    val state = remember { mutableStateOf(WallClock(clock.now(), zone())) }
     LaunchedEffect(clock) {
         while (true) {
-            val (minute, untilNext) = now()
-            state.intValue = minute
-            delay(untilNext.coerceAtLeast(1L))
+            val now = clock.now()
+            state.value = WallClock(now, zone())
+            val t = now.toLocalDateTime(state.value.zone).time
+            delay((60_000L - (t.second * 1000L + t.nanosecond / 1_000_000)).coerceAtLeast(1L))
         }
     }
     return state
@@ -232,7 +249,15 @@ private fun Shell(navigator: Navigator) {
 @Composable
 private fun Screen(entry: NavEntry, navigator: Navigator, shell: ShellViewModel) {
     when (val route = entry.route) {
-        Route.Today -> TabRoot(phaseName(SkyStage.ofMinute(LocalMinuteOfDay.current.value)), stringResource(Res.string.today_title), navigator, shell)
+        Route.Today -> {
+            val wall = LocalWallClock.current.value
+            // design `todayKicker`: 10월 24일 토요일 · 새벽
+            val kicker = longDateText(wall.date) + " · " + phaseName(SkyStage.ofMinute(wall.minuteOfDay))
+            TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell) { openReadiness ->
+                val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
+                TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onEdit = { navigator.push(Route.Edit(it)) }, onReadiness = openReadiness)
+            }
+        }
         Route.Together -> TabRoot(stringResource(Res.string.tg_kickerOut), stringResource(Res.string.tg_title), navigator, shell)
         Route.History -> {
             val signedIn = LocalPlatformPorts.current.account.account.collectAsStateWithLifecycle().value != null
@@ -253,27 +278,36 @@ private fun phaseName(stage: SkyStage): String = stringResource(
     },
 )
 
-/** css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom. */
+/**
+ * css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom. [content] gets the action that
+ * opens the readiness sheet (the header shield and the 오늘 strip open the same one).
+ */
 @Composable
-private fun TabRoot(kicker: String, title: String, navigator: Navigator, shell: ShellViewModel) {
+private fun TabRoot(
+    kicker: String,
+    title: String,
+    navigator: Navigator,
+    shell: ShellViewModel,
+    content: @Composable ColumnScope.(openReadiness: () -> Unit) -> Unit = { PlaceholderNote(Modifier.padding(top = Dimens.section)) },
+) {
     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
     val account = LocalPlatformPorts.current.account.account.collectAsStateWithLifecycle().value
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val pending = stringResource(Res.string.app_placeholder)
+    val openReadiness: () -> Unit = { scope.launch { snackbar.show(pending) } } // the readiness sheet: next A2 step
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.statusBars)
             .padding(start = Dimens.gutter, end = Dimens.gutter, top = 12.dp, bottom = bottom + 118.dp),
     ) {
         AppHead(kicker, title) {
             val readiness = if (issues.isEmpty()) stringResource(Res.string.ready_a11yOk) else LarmuText.ready_a11yIssues(n = issues.size).resolve()
-            // A2 opens the readiness sheet from here.
-            GlassIconButton(LarmuIcons.shield, readiness, { scope.launch { snackbar.show(pending) } }, pip = issues.isNotEmpty())
+            GlassIconButton(LarmuIcons.shield, readiness, openReadiness, pip = issues.isNotEmpty())
             val me = if (account == null) stringResource(Res.string.head_meOut) else LarmuText.head_meIn(name = UiText.Raw(account.displayName)).resolve()
             Avatar(account, me, { navigator.push(Route.Settings) })
         }
-        PlaceholderNote(Modifier.padding(top = Dimens.section))
+        content(openReadiness)
     }
 }
 

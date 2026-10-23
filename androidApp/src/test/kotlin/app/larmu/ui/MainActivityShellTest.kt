@@ -12,6 +12,8 @@ import app.larmu.MainActivity
 import app.larmu.engine.RingingCapabilities
 import app.larmu.ui.nav.topNavEntryLifecycleState
 import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.engine.EngineHost
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -29,6 +31,9 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class MainActivityShellTest {
+    // Robolectric makes a new Application per test: drop the process-wide engine and alarm list of the previous one.
+    @After fun reset() { EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest() }
+
     private fun View.composeViews(): List<ComposeView> = when (this) {
         is ComposeView -> listOf(this)
         is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).composeViews() }

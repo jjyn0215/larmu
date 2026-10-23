@@ -3,6 +3,7 @@ package app.larmu.ui.text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import org.jetbrains.compose.resources.PluralStringResource
+import org.jetbrains.compose.resources.ResourceEnvironment
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -43,7 +44,19 @@ suspend fun UiText.load(): String = when (this) {
     is UiText.Raw -> text
 }
 
+/**
+ * In the composition's resource environment ([rememberResourceEnvironment]), e.g. a screen turning a state holder's
+ * message into a snackbar from a coroutine: the same language and density as the screen, no system lookup.
+ */
+suspend fun UiText.load(environment: ResourceEnvironment): String = when (this) {
+    is UiText.Resource -> getString(environment, res, *args.map { it.loadArg(environment) }.toTypedArray())
+    is UiText.Plural -> getPluralString(environment, res, quantity, *args.map { it.loadArg(environment) }.toTypedArray())
+    is UiText.Raw -> text
+}
+
 @Composable
 private fun Any.resolveArg(): Any = if (this is UiText) resolve() else this
 
 private suspend fun Any.loadArg(): Any = if (this is UiText) load() else this
+
+private suspend fun Any.loadArg(environment: ResourceEnvironment): Any = if (this is UiText) load(environment) else this

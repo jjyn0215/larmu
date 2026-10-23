@@ -14,6 +14,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.icu.text.TimeZoneNames
+import android.icu.util.ULocale
 import android.text.format.DateFormat
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -25,7 +27,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.toJavaLocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Calendar
+import java.util.Locale
 
 /**
  * Online = the default network can reach the internet (validated). Only gates server-only writes (`requireOnline`);
@@ -70,7 +78,11 @@ fun rememberAndroidConnectivity(): AndroidConnectivity {
     return connectivity
 }
 
-/** System 12/24-hour setting and the locale's first weekday (the app's own setting arrives with A8). */
+/**
+ * System 12/24-hour setting and the locale's first weekday (the app's own setting arrives with A8); dates through CLDR
+ * skeletons (`DateFormat.getBestDateTimePattern`), so 10월 25일 (일) and Sun, Oct 25 follow the region; zone names from
+ * ICU's exemplar cities (로스앤젤레스 · Los Angeles). Locale = the JVM default, which Compose MP strings follow too.
+ */
 class AndroidLocaleFormat(private val context: Context) : LocaleFormat {
     override fun is24Hour(): Boolean = DateFormat.is24HourFormat(context)
 
@@ -79,6 +91,20 @@ class AndroidLocaleFormat(private val context: Context) : LocaleFormat {
         Calendar.SATURDAY -> DayOfWeek.SATURDAY
         else -> DayOfWeek.SUNDAY
     }
+
+    override fun formatDate(date: LocalDate, style: DateStyle): String {
+        val locale = Locale.getDefault()
+        val skeleton = when (style) {
+            DateStyle.WEEKDAY_LONG -> "MMMEEEEd"
+            DateStyle.WEEKDAY_SHORT -> "MMMEd"
+        }
+        return DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(date.toJavaLocalDate())
+    }
+
+    override fun weekdayShort(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.SHORT, Locale.getDefault())
+
+    override fun zoneName(zoneId: String): String =
+        runCatching { TimeZoneNames.getInstance(ULocale.getDefault()).getExemplarLocationName(zoneId) }.getOrNull() ?: zoneId.substringAfterLast('/').replace('_', ' ')
 }
 
 /** Haptics through the window's view (ANDROID-CONVENTIONS 하지 않은 것: confirm on ring buttons, tick on the dial). */

@@ -6,6 +6,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.RenderEffect
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
 
 /**
  * Platform capabilities the shared screens reach through (m4-m5-plan §1.6). commonMain sees only these interfaces:
@@ -14,6 +15,7 @@ import kotlinx.datetime.DayOfWeek
  */
 interface PlatformPorts {
     val engine: EnginePort
+    val alarms: AlarmsPort
     val permissions: PermissionPort
     val auth: AuthPort
     val share: SharePort
@@ -134,8 +136,29 @@ data class AccountSummary(val accountId: String, val displayName: String) {
     override fun toString() = "AccountSummary(accountId=$accountId, displayName=<redacted>)"
 }
 
-/** Regional format the screens follow: 12/24-hour clock and first day of the week. */
+/**
+ * Regional format the screens follow: 12/24-hour clock, first day of the week, and the platform's localized date and
+ * zone names (CLDR patterns on Android). Words the design writes out (오늘·내일, 남은 시간) come from the string contract.
+ */
 interface LocaleFormat {
     fun is24Hour(): Boolean
     fun firstDayOfWeek(): DayOfWeek
+
+    /** [date] in the user's language and region, as [style] says. */
+    fun formatDate(date: LocalDate, style: DateStyle): String
+
+    /** Abbreviated weekday name (월 · Mon) for repeat days. */
+    fun weekdayShort(day: DayOfWeek): String
+
+    /** A place name for an IANA zone (서울 · Los Angeles) in badges; the ID itself when the platform has none. */
+    fun zoneName(zoneId: String): String
+}
+
+/** Date patterns the screens use (skeletons resolved per locale, so order and punctuation follow the region). */
+enum class DateStyle {
+    /** 10월 24일 토요일 · Saturday, Oct 24 (the 오늘 kicker). */
+    WEEKDAY_LONG,
+
+    /** 10월 25일 (일) · Sun, Oct 25 (a day further than tomorrow, badge dates). */
+    WEEKDAY_SHORT,
 }

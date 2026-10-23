@@ -40,8 +40,14 @@ import app.larmu.sync.RemoteApplier
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import app.larmu.shared.domain.WallTime
 import kotlinx.datetime.Clock
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.atTime
+import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
 
 /**
  * Android alarm engine core (PRD 6.3). Plain Kotlin over ports so it runs in JVM tests; all calls come from one
@@ -163,6 +169,77 @@ class EngineCore(
         project(ledger, s, now)
         log.event("RECEIVE_SWITCH", "alarmId" to alarmId, "enabled" to enabled, "closedStarted" to closed.size)
         return true
+    }
+
+    /**
+     * The personal on/off switch (FR-001 비활성화): a new schedule version with the rule switched (PRD 7.1, cancelled IDs are
+     * never regenerated). Switching on a one-time alarm whose time has passed moves it to that time today or tomorrow, so
+     * on means it rings. Off also closes this alarm's current ring or snooze here, like the receive switch (design
+     * `toggleAlarm` clears it; tombstone, no fake dismissal). Group alarms are not switched here (participation, A4).
+     */
+    fun setAlarmEnabled(alarmId: String, enabled: Boolean): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = session(ledger)
+        val now = clock.now()
+        val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
+        if (current.scope != AlarmScope.PERSONAL || current.isDeleted) return false
+        val before = current.schedule.rule
+        val rule = if (enabled && before.isOneTime) before.copy(enabled = true, startDate = nextOneTimeDate(before, now)) else before.copy(enabled = enabled)
+        if (rule != before) {
+            val result = AlarmEditor.edit(current, current.revision, current.title, rule, now) as? EditResult.Accepted ?: return false
+            markCancelled(ledger, s, alarmId, now, includeStarted = !enabled)
+            val closed = ledger.inTransaction {
+                ledger.saveDefinition(s.ns, result.definition)
+                if (enabled) emptyList() else ledger.cancelStartedForOptOut(s.ns, alarmId, s.userId, now)
+            }
+            closed.forEach { release(ledger, s, it, now) }
+        }
+        reconcileAndApply(ledger, s, alarmId, now)
+        project(ledger, s, now)
+        log.event("ALARM_SWITCH", "alarmId" to alarmId, "enabled" to enabled)
+        return true
+    }
+
+    /** The one-time rule's own date while its time is still ahead, else that wall time today or, if passed, tomorrow. */
+    private fun nextOneTimeDate(rule: ScheduleRule, now: Instant): LocalDate {
+        val zone = rule.zone
+        fun at(date: LocalDate) = WallTime.toInstant(date.atTime(rule.localTime), zone)
+        if (at(rule.startDate) > now) return rule.startDate
+        val today = now.toLocalDateTime(zone).date
+        return if (at(today) > now) today else today.plus(1, DateTimeUnit.DAY)
+    }
+
+    // ------------------------------------------------------------------ what the screens show (A2 오늘)
+
+    /** One alarm as the 오늘 screen shows it; every field is read from the ledger, nothing is planned here. */
+    data class AlarmSummary(
+        val definition: AlarmDefinition,
+        /** This device's receive switch. */
+        val receiving: Boolean,
+        /** Group alarms: this member opted in (always true for personal ones). */
+        val optedIn: Boolean,
+        /** The earliest open occurrence on this device (armed or snooze-armed); null = it will not ring here. */
+        val next: NextOccurrence?,
+    )
+
+    /** [failed]: the OS refused this reservation (적용 실패); [snoozeCount]: own + remote so far. */
+    data class NextOccurrence(val at: Instant, val snoozed: Boolean, val snoozeCount: Int, val failed: Boolean)
+
+    /** Live (not deleted) alarms except [hidden] ones (test rings), in ledger order; null while CE is still locked. */
+    fun alarmSummaries(hidden: Set<String> = emptySet()): List<AlarmSummary>? {
+        val ledger = ledgerAccess() ?: return null
+        val s = session(ledger)
+        val open = ledger.openOccurrences(s.ns).filter { it.desired_at_ms != null }.groupBy { it.alarm_id }
+        return ledger.alarmIds(s.ns).filter { it !in hidden }.mapNotNull { id ->
+            val definition = ledger.loadRecord(s.ns, id)?.definition?.takeIf { !it.isDeleted } ?: return@mapNotNull null
+            val row = open[id]?.minByOrNull { it.desired_at_ms!! }
+            val next = row?.let {
+                NextOccurrence(Instant.fromEpochMilliseconds(it.desired_at_ms!!), it.desired_state == "SNOOZE_ARMED",
+                    ledger.loadMember(s.ns, it.occurrence_id, s.userId)?.totalSnoozeCount ?: 0, it.applied_state == AppliedState.FAILED.name)
+            }
+            val optedIn = definition.scope != AlarmScope.GROUP || ledger.loadConsent(s.ns, id, s.userId)?.confirmed?.optedIn == true
+            AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false, optedIn, next)
+        }
     }
 
     // ------------------------------------------------------------------ reconcile (PRD 6.3.6 self-healing)

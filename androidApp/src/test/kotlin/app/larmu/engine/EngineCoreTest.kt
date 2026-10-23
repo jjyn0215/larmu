@@ -452,6 +452,61 @@ class EngineCoreTest {
         assertEquals(outbox, rig.ledger.outboxCount(rig.session().ns, "PENDING"), "toggling records no user action")
     }
 
+    /** A2 오늘: the list shows each live alarm with its next ring here, snooze and OS refusal included; nothing is planned for it. */
+    @Test fun summariesShowTheNextRingSnoozeAndFailedReservations() {
+        val wake = create()
+        val once = create(ScheduleRule(LocalTime(9, 30), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20)))
+        val test = create()
+        var list = assertNotNull(rig.core.alarmSummaries(hidden = setOf(test)))
+        assertEquals(listOf(wake, once).sorted(), list.map { it.definition.id }.sorted(), "test rings are left out")
+        assertEquals(kst("2026-10-20T07:00"), list.single { it.definition.id == wake }.next!!.at)
+        assertEquals(kst("2026-10-20T09:30"), list.single { it.definition.id == once }.next!!.at)
+        val today = occ(wake, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE))
+        list = rig.core.alarmSummaries()!!
+        val snoozed = list.single { it.definition.id == wake }.next!!
+        assertEquals(EngineCore.NextOccurrence(kst("2026-10-20T07:06"), snoozed = true, snoozeCount = 1, failed = false), snoozed)
+        rig.core.deleteLocalAlarm(once)
+        assertTrue(rig.core.alarmSummaries()!!.none { it.definition.id == once }, "deleted alarms leave the list")
+        rig.os.refuse = true
+        rig.core.reconcileAll("TEST")
+        assertTrue(rig.core.alarmSummaries()!!.single { it.definition.id == wake }.next!!.failed, "the OS refused: 적용 실패")
+    }
+
+    /** FR-001 비활성화 from the 오늘 switch: off releases and closes the current snooze, on re-arms; a passed one-time alarm moves ahead. */
+    @Test fun theSwitchTurnsAPersonalAlarmOffAndOnAndMovesAPassedOneTimeAlarm() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE))
+        val outbox = rig.ledger.outboxCount(rig.session().ns, "PENDING")
+        assertTrue(rig.core.setAlarmEnabled(alarm, false))
+        assertTrue(rig.os.armed.isEmpty(), "off: nothing armed, the snooze re-ring is closed too")
+        assertNull(rig.core.alarmSummaries()!!.single().next)
+        assertTrue(member(today)!!.journal.none { it.type == ActionType.DISMISS }, "no fake dismissal")
+        assertEquals(outbox, rig.ledger.outboxCount(rig.session().ns, "PENDING"), "a local alarm's switch sends nothing")
+        assertTrue(rig.core.setAlarmEnabled(alarm, true))
+        val next = rig.core.alarmSummaries()!!.single()
+        assertTrue(next.definition.schedule.rule.enabled)
+        assertEquals(kst("2026-10-21T07:00"), next.next!!.at, "on: the next day, the closed snooze does not come back")
+        at("2026-10-20T07:06")
+        fire(today, TriggerKind.SNOOZE)
+        assertEquals(1, rig.ringing.started.size)
+
+        val once = create(ScheduleRule(LocalTime(6, 30), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20)))
+        assertTrue(rig.core.setAlarmEnabled(once, false))
+        at("2026-10-20T08:00")
+        assertTrue(rig.core.setAlarmEnabled(once, true))
+        val moved = rig.core.alarmSummaries()!!.single { it.definition.id == once }
+        assertEquals(LocalDate(2026, 10, 21), moved.definition.schedule.rule.startDate, "06:30 has passed today: tomorrow")
+        assertEquals(kst("2026-10-21T06:30"), moved.next!!.at)
+    }
+
     @Test fun reviewReceiveOffKeepsAnOccurrenceThatHasMemberStateAsATombstone() {
         val alarm = create()
         val today = occ(alarm, "2026-10-20T07:00")

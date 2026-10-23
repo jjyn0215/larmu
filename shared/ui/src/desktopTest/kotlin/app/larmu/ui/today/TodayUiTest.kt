@@ -1,0 +1,202 @@
+package app.larmu.ui.today
+
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.larmu.shared.domain.WeekdaySet
+import app.larmu.ui.ProvideResumedLifecycle
+import app.larmu.ui.TestPretendard
+import app.larmu.ui.accessibleName
+import app.larmu.ui.app.LarmuApp
+import app.larmu.ui.nav.Navigator
+import app.larmu.ui.nav.Route
+import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.AlarmSync
+import app.larmu.ui.platform.NextRing
+import app.larmu.ui.platform.PreviewAlarms
+import app.larmu.ui.platform.PreviewLocaleFormat
+import app.larmu.ui.platform.PreviewPorts
+import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.platform.EnginePort
+import app.larmu.ui.theme.ThemeMode
+import app.larmu.ui.withLocale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.Clock
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** A2 오늘: hero, readiness strip, filter, cards and their switch, badges, empty state — as the engine's list says. */
+@OptIn(ExperimentalTestApi::class)
+class TodayUiTest {
+    @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
+    @AfterTest fun noMain() = Dispatchers.resetMain()
+
+    /** Friday 2026-10-23 22:00 UTC; the device zone is the region ID `UTC` (kotlinx `TimeZone.UTC` is `Z`). */
+    private val now = Instant.parse("2026-10-23T22:00:00Z")
+    private val clock = object : Clock { override fun now() = now }
+
+    private val work = AlarmItem(
+        "a-work", "출근 준비", LocalTime(7, 30), WeekdaySet.of(DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY),
+        "UTC", enabled = true, next = NextRing(Instant.parse("2026-10-26T07:30:00Z")),
+    )
+    private val gym = AlarmItem("a-gym", "Gym", LocalTime(6, 0), WeekdaySet.NONE, "UTC", enabled = true, next = NextRing(Instant.parse("2026-10-24T06:00:00Z")))
+    private val nap = AlarmItem("a-nap", "낮잠", LocalTime(14, 0), WeekdaySet.EVERY_DAY, "UTC", enabled = false)
+    private val la = AlarmItem("a-la", "LA call", LocalTime(9, 0), WeekdaySet.EVERY_DAY, "America/Los_Angeles", enabled = true,
+        next = NextRing(Instant.parse("2026-10-24T16:00:00Z")), sync = AlarmSync.FAILED)
+
+    private fun today(
+        alarms: PreviewAlarms,
+        issues: Set<ReadinessIssue> = emptySet(),
+        nav: Navigator = Navigator.start(),
+        h24: Boolean = true,
+        fontScale: Float = 1f,
+        height: Float = 2400f,
+        rtl: Boolean = false,
+        block: SkikoComposeUiTest.() -> Unit,
+    ) = runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
+        setContent {
+            val ports = remember {
+                PreviewPorts(
+                    alarms = alarms,
+                    localeFormat = PreviewLocaleFormat(h24 = h24),
+                    engine = object : EnginePort {
+                        override fun requestReschedule() = Unit
+                        override fun startTestRing(withSound: Boolean) = Unit
+                        override fun readinessIssues() = issues
+                    },
+                )
+            }
+            val direction = if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
+                ProvideResumedLifecycle {
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                }
+            }
+        }
+        waitForIdle()
+        block()
+    }
+
+    private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun SkikoComposeUiTest.switches() = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).fetchSemanticsNodes()
+
+    @Test fun theHeroShowsTheSoonestRingWithItsTimeLeftAndTheListFollows() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(work, nap, gym))
+        today(alarms) {
+            assertTrue(has("10월 23일 금요일 · 밤"), "kicker: date · sky phase")
+            assertTrue(has("다음 울림 · 내일") && has("8시간 후") && has("Gym"), "hero = Gym tomorrow 06:00")
+            onNodeWithContentDescription("오전 6시").fetchSemanticsNode() // the big time is read as spoken time
+            assertTrue(has("개인") && has("이 기기"))
+            assertTrue(has("울림 준비 완료") && has("1분 시험 울림으로 실제 소리를 확인해 보세요"))
+            val cards = onAllNodes(hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .fetchSemanticsNodes().map { it.accessibleName }.filter { it.endsWith("편집") }
+            assertEquals(listOf("오전 6시, Gym, 한 번. 편집", "오전 7시 30분, 출근 준비, 평일. 편집", "오후 2시, 낮잠, 매일, 울리지 않음. 편집"), cards, "armed first, soonest first")
+            assertTrue(has("꺼짐"), "off badge")
+            assertEquals(listOf("Gym 켜기", "출근 준비 켜기", "낮잠 켜기"), switches().map { it.accessibleName })
+            assertEquals(listOf(true, true, false), switches().map { it.config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On })
+        }
+    }
+
+    @Test fun theSwitchTurnsOffWithUndoAndOnSaysWhenItRings() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(work)) { NextRing(Instant.parse("2026-10-26T07:30:00Z")) }
+        today(alarms) {
+            onNodeWithContentDescription("출근 준비 켜기").performClick()
+            waitForIdle()
+            assertFalse(alarms.state.value!!.single().enabled)
+            assertTrue(has("껐어요"))
+            assertTrue(has("다음 울림") && has("없음") && has("켜진 알람이 없어요"), "no ring left: the empty hero")
+            onNodeWithText("실행 취소").performClick()
+            waitForIdle()
+            assertTrue(alarms.state.value!!.single().enabled, "undo switches it back on")
+            assertTrue(has("켰어요 · 2일 9시간 후 울려요"), "a day or more drops the minutes (design fmt.remain)")
+        }
+    }
+
+    @Test fun filterBadgesAndAnotherZone() = withLocale("ko") {
+        val snoozed = gym.copy(next = NextRing(Instant.parse("2026-10-23T22:09:00Z"), snoozed = true, snoozeCount = 1))
+        today(PreviewAlarms(listOf(snoozed, la)), issues = setOf(ReadinessIssue.NOTIFICATIONS, ReadinessIssue.EXACT_ALARM)) {
+            assertTrue(has("스누즈 후 다시") && has("9분 후") && has("스누즈 1/3회 사용 · 22:09에 다시 울려요"))
+            assertTrue(has("스누즈 중 · 22:09"))
+            assertTrue(has("울림 준비 · 확인 필요 2개") && has("정확한 알람, 알림 — 눌러서 해결"), "design order: exact, notif")
+            assertTrue(has("적용 실패"))
+            assertTrue(has("Los Angeles 기준 · UTC 16:00"), "the other zone's alarm in device time")
+            assertTrue(has("서머타임 종료 11월 1일 (일)"), "LA falls back on 1 Nov")
+            onAllNodes(hasText("그룹") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))[0].performClick()
+            waitForIdle()
+            assertTrue(has("이 종류의 알람이 없어요."))
+            assertTrue(has("스누즈 후 다시"), "the hero stays the soonest ring whatever the filter")
+        }
+    }
+
+    @Test fun emptyStateCreatesTheFirstAlarm() = withLocale("en") {
+        val nav = Navigator.start()
+        today(PreviewAlarms(emptyList()), nav = nav, h24 = false) {
+            assertTrue(has("Make your first alarm") && has("It rings on this device right away—no account needed."))
+            onNodeWithContentDescription("10 PM").fetchSemanticsNode() // the dial at now, read as spoken time
+            onNodeWithText("Create alarm").performClick()
+            waitForIdle()
+            assertEquals(Route.Edit(), nav.top.route)
+        }
+    }
+
+    @Test fun tappingACardEditsIt() = withLocale("en") {
+        val nav = Navigator.start()
+        today(PreviewAlarms(listOf(work)), nav = nav) {
+            onNodeWithContentDescription("7:30 AM, 출근 준비, Weekdays. Edit").performClick()
+            waitForIdle()
+            assertEquals(Route.Edit("a-work"), nav.top.route)
+        }
+    }
+
+    @Test fun nothingIsCutAndEveryControlIsNamedAtFontScale2() {
+        for (lang in listOf("ko", "en")) withLocale(lang) {
+            today(PreviewAlarms(listOf(work, nap, la)), issues = setOf(ReadinessIssue.BATTERY_OPTIMIZATION), h24 = false, fontScale = 2f, height = 6000f) {
+                val min = with(density) { 48.dp.toPx() } - 0.5f
+                onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach {
+                    assertTrue(it.accessibleName.isNotBlank(), "$lang unnamed control ${it.config}")
+                    assertTrue(it.size.width >= min && it.size.height >= min, "$lang ${it.accessibleName} ${it.size}")
+                }
+                onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().forEach { n ->
+                    val clipped = n.boundsInRoot
+                    assertTrue(clipped.width >= n.size.width - 1f && clipped.height >= n.size.height - 1f, "$lang cut: ${n.accessibleName} ${n.size} → ${clipped.size}")
+                }
+                assertTrue(onAllNodes(hasContentDescription(if (lang == "ko") "오전 7시 30분" else "7:30 AM"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+            }
+        }
+    }
+
+    /** RTL pseudo-locale: the card's switch sits at the end (right in LTR, left in RTL). */
+    @Test fun rightToLeftPutsTheSwitchAtTheStart() = withLocale("en") {
+        for (rtl in listOf(false, true)) {
+            today(PreviewAlarms(listOf(work)), rtl = rtl) {
+                val card = onNodeWithContentDescription("7:30 AM, 출근 준비, Weekdays. Edit").fetchSemanticsNode().boundsInRoot
+                val switch = onNodeWithContentDescription("출근 준비 on").fetchSemanticsNode().boundsInRoot
+                if (rtl) assertTrue(switch.right < card.left, "RTL: switch left of the card text") else assertTrue(switch.left > card.right, "LTR: switch right of the card text")
+            }
+        }
+    }
+}
