@@ -44,6 +44,8 @@
 .invites h3 { margin: 0 0 6px; font-size: var(--fs-body); font-weight: 650; }
 .link-box { margin-top: 12px; padding: 12px 14px; border-radius: 18px; }
 .link-box p { margin: 0 0 8px; }
+.inv-uses { display: inline-flex; gap: 8px; align-items: center; }
+.inv-uses select { min-width: 88px; min-height: 44px; }
 .link-field { flex: 1 1 260px; min-width: 0; font-family: inherit; }
 .inv-list { list-style: none; margin: 12px 0 0; padding: 0; }
 .inv-row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; min-height: 48px; padding: 6px 0; }

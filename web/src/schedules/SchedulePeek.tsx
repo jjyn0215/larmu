@@ -141,7 +141,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
         <PeekProp icon="users" label={t(isPersonal(alarm) ? 'sw.on' : 'sw.join')}>
           {isPersonal(alarm)
             ? <Switch checked={alarm.definition.schedule.enabled} disabled={!canEdit || !online} label={`${alarm.definition.title} ${t('sw.on')}`} onChange={onToggleEnabled} />
-            : <Switch checked={participationOf(alarm).optedIn} disabled={!online || partBusy || !alarm.definition.schedule.enabled} aria-busy={partBusy || undefined}
+            : <Switch checked={participationOf(alarm).optedIn} disabled={!online || partBusy} aria-busy={partBusy || undefined}
                 label={`${alarm.definition.title} ${t('sw.join')}`} onChange={onJoin} />}
         </PeekProp>
       ) : null}

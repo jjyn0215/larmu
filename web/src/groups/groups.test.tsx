@@ -3,7 +3,6 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest';
 import { alarm, backend, group, GROUP_ID, member, renderApp, USER_ID, type BackendOptions } from '../test/backend';
 import '../test/dom';
-import { inviteTokenFromHash } from './InvitePage';
 import { orbIndex } from './Orb';
 
 const MINA = '44444444-4444-4444-8444-444444444444';
@@ -122,7 +121,7 @@ describe('W3 members & roles', () => {
     expect(screen.queryByRole('button', { name: '초대 링크 만들기' })).toBeNull();
   });
 
-  it('invites: a new link (7 days, seats left) is shown once with the token in the fragment; open ones can be revoked', async () => {
+  it('invites: a new link (7 days, one use by default) is shown once with the token in the fragment; open ones can be revoked', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const { seen } = setup({ invites: [
@@ -131,7 +130,7 @@ describe('W3 members & roles', () => {
     ] }, '/groups?tab=members');
     await screen.findByRole('button', { name: '초대 링크 만들기' });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '초대 링크 만들기' })); });
-    expect(seen.find((r) => r.method === 'POST' && r.path.endsWith('/invites'))!.body).toEqual({ ttlHours: 168, maxUses: 17 });
+    expect(seen.find((r) => r.method === 'POST' && r.path.endsWith('/invites'))!.body).toEqual({ ttlHours: 168, maxUses: 1 });
     const link = await screen.findByRole('textbox', { name: '초대 링크 주소' });
     expect((link as HTMLInputElement).value).toBe('https://larmu.app/invite#tok_ABCDEFGHIJKLMNOPQRSTUV');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '링크 복사' })); });
@@ -171,13 +170,86 @@ describe('W3 invite landing (decision pending: nothing is sent)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: '초대' })).toBeTruthy();
     expect(screen.getByText('초대 링크는 Larmu 앱에서 열어 가입해요. 이 링크를 휴대폰에서 열어 주세요.')).toBeTruthy();
     expect(b.seen.some((r) => JSON.stringify(r).includes('tok_ABC'))).toBe(false);
-    expect(inviteTokenFromHash('#tok_ABCDEFGHIJKLMNOPQRSTUV')).toBe('tok_ABCDEFGHIJKLMNOPQRSTUV');
-    expect(inviteTokenFromHash('#x')).toBeNull();
   });
 
   it('orb colour: stored index, or a stable one from the ID', () => {
     expect(orbIndex(3, GROUP_ID)).toBe(3);
     expect(orbIndex(null, GROUP_ID)).toBe(orbIndex(undefined, GROUP_ID));
     expect(orbIndex(null, GROUP_ID)).toBeLessThan(6);
+  });
+});
+
+describe('review alt2 (W3·W4 조건부) — reproduced first', () => {
+  const gets = (seen: { method: string; path: string }[], path: string) => seen.filter((r) => r.method === 'GET' && r.path === path).length;
+
+  it.each([
+    [403, 'OWNER_REQUIRED', '소유자만 역할을 바꿀 수 있어요. 지금 역할을 다시 불러왔어요.'],
+    [404, 'NOT_FOUND', '그 멤버는 이미 그룹에 없어요. 멤버 목록을 다시 불러왔어요.'],
+    [422, 'GROUP_ARCHIVED', '보관된 그룹이라 역할을 바꿀 수 없어요.'],
+  ] as const)('[M1] role change answered %i %s → says why and reloads the group and the list', async (status, code, text) => {
+    const { seen } = setup({ handle: (s) => (s.method === 'PATCH' ? { status, body: { code, messageKey: `error.${code}`, requestId: 'r' } } : undefined) }, '/groups?tab=members');
+    await screen.findByRole('table');
+    const before = { detail: gets(seen, `/groups/${GROUP_ID}`), list: gets(seen, '/groups') };
+    fireEvent.click(screen.getByRole('button', { name: '태오 역할: 멤버 — 바꾸기' }));
+    await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: /관리자/ })); });
+    expect(await screen.findByText(text)).toBeTruthy();
+    await waitFor(() => expect(gets(seen, `/groups/${GROUP_ID}`)).toBeGreaterThan(before.detail));
+    expect(gets(seen, '/groups')).toBeGreaterThan(before.list);
+  });
+
+  it('[M1] a failed hand-over (404) reloads too', async () => {
+    const { seen } = setup({ handle: (s) => (s.method === 'PATCH' ? { status: 404, body: { code: 'NOT_FOUND', messageKey: 'e', requestId: 'r' } } : undefined) }, '/groups?tab=members');
+    await screen.findByRole('table');
+    const before = gets(seen, `/groups/${GROUP_ID}`);
+    fireEvent.click(screen.getByRole('button', { name: '민아 역할: 관리자 — 바꾸기' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /소유자/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '넘기기' })); });
+    expect(await screen.findByText('그 멤버는 이미 그룹에 없어요. 멤버 목록을 다시 불러왔어요.')).toBeTruthy();
+    await waitFor(() => expect(gets(seen, `/groups/${GROUP_ID}`)).toBeGreaterThan(before));
+  });
+
+  it('[M2] a paused group alarm can still be joined or left (alarms tab)', async () => {
+    setup({ alarms: [alarm(A2, { title: '가족 아침 식사', groupId: GROUP_ID, enabled: false, optedIn: true })] }, '/groups?tab=alarms');
+    const sw = await screen.findByRole('switch', { name: '가족 아침 식사 내 참여' });
+    expect((sw as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('[L2] a sharing 409 reloads the groups (fresh shareRevision) and says so', async () => {
+    const { seen } = setup({ handle: (s) => (s.path.endsWith('/sharing') ? { status: 409, body: { code: 'REVISION_CONFLICT', messageKey: 'e', requestId: 'r' } } : undefined) }, '/groups?tab=alarms');
+    const share = await screen.findByRole('switch', { name: '내 해제·스누즈를 그룹에 공개' });
+    const before = gets(seen, '/groups');
+    fireEvent.click(share);
+    await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '공개하기' })); });
+    expect(await screen.findByText('다른 곳에서 먼저 바뀌었어요. 지금 상태를 다시 불러왔어요.')).toBeTruthy();
+    await waitFor(() => expect(gets(seen, '/groups')).toBeGreaterThan(before));
+  });
+
+  it('[L3] invite: 7 days and 1 use by default, uses can be chosen up to the seats left; a retry after no answer reuses the key', async () => {
+    let answer = false;
+    const { seen } = setup({ handle: (s) => (s.method === 'POST' && s.path.endsWith('/invites') && !answer ? 'offline' : undefined) }, '/groups?tab=members');
+    const uses = await screen.findByRole('combobox', { name: '사용 횟수' });
+    expect((uses as HTMLSelectElement).value).toBe('1');
+    expect(within(uses).getAllByRole('option').map((o) => o.textContent)).toEqual(Array.from({ length: 17 }, (_, i) => `${i + 1}회`));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '초대 링크 만들기' })); });
+    answer = true;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '초대 링크 만들기' })); });
+    const posts = seen.filter((r) => r.method === 'POST' && r.path.endsWith('/invites'));
+    expect(posts.map((p) => p.body)).toEqual([{ ttlHours: 168, maxUses: 1 }, { ttlHours: 168, maxUses: 1 }]);
+    expect(posts[0].headers['Idempotency-Key']).toBe(posts[1].headers['Idempotency-Key']);
+    expect(await screen.findByRole('textbox', { name: '초대 링크 주소' })).toBeTruthy();
+    // After a link was made, the next one is a new write (new key).
+    fireEvent.change(screen.getByRole('combobox', { name: '사용 횟수' }), { target: { value: '3' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '초대 링크 만들기' })); });
+    const third = seen.filter((r) => r.method === 'POST' && r.path.endsWith('/invites'))[2];
+    expect(third.body).toEqual({ ttlHours: 168, maxUses: 3 });
+    expect(third.headers['Idempotency-Key']).not.toBe(posts[0].headers['Idempotency-Key']);
+  });
+
+  it('[L3] a full group shows “no seats” instead of the create button', async () => {
+    const full = Array.from({ length: 20 }, (_, i) => member(i === 0 ? USER_ID : `${i}0000000-0000-4000-8000-000000000000`, `멤버${i}`, i === 0 ? 'OWNER' : 'MEMBER'));
+    setup({ members: full }, '/groups?tab=members');
+    expect(await screen.findByText('그룹이 가득 찼어요(최대 20명). 초대 링크를 만들 자리가 없어요.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '초대 링크 만들기' })).toBeNull();
   });
 });

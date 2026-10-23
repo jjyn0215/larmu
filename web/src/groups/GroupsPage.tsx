@@ -66,6 +66,13 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
     setLocalGroups((m) => new Map(m).set(d.group.groupId, d.group));
   }, []);
   const onGroup = useCallback((g: Group) => setLocalGroups((m) => new Map(m).set(g.groupId, g)), []);
+  /** The server said no (gone, not allowed, archived, changed elsewhere): show what it has now. */
+  const reloadGroup = useCallback(() => {
+    setLocalDetail(null);
+    setLocalGroups(new Map());
+    detail.reload();
+    groups.reload();
+  }, [detail, groups]);
   const onAlarm = useCallback((a: Alarm) => setLocalAlarms((m) => new Map(m).set(a.definition.alarmId, a)), []);
 
   return (
@@ -108,10 +115,10 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
                 {tab === 'status' ? (
                   <GroupStatus page={occ} members={shownDetail?.members ?? []} color={group.color} groupId={gid} me={profile.userId} f={f} onRetry={occ.reload} />
                 ) : tab === 'members' ? (
-                  shownDetail ? <GroupMembers api={api} group={group} detail={shownDetail} alarms={groupAlarms} me={profile.userId} f={f} onDetail={onDetail} />
+                  shownDetail ? <GroupMembers api={api} group={group} detail={shownDetail} alarms={groupAlarms} me={profile.userId} f={f} onDetail={onDetail} onReload={reloadGroup} />
                     : <p className="muted" role="status">{t(detail.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>
                 ) : (
-                  <GroupAlarms api={api} group={group} alarms={groupAlarms} f={f} part={part} onAlarm={onAlarm} onGroup={onGroup} />
+                  <GroupAlarms api={api} group={group} alarms={groupAlarms} f={f} part={part} onAlarm={onAlarm} onGroup={onGroup} onReload={reloadGroup} />
                 )}
               </section>
             </div>

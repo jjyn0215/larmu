@@ -13,11 +13,13 @@ import { StatusLine } from '../schedules/StatusLine';
 
 /**
  * Group alarms and my part in them (design web.js alarmsTab): join/leave each alarm (W4; leaving ends my remote consents),
+ * also while the alarm is paused (orchestrator decision 2026-10-23: leaving is the safe direction, joining needs no gate),
  * and whether my responses are shared with the group. Sharing on goes through the same explanation as the app; off is
  * immediate and hides past records from the group too.
  */
-export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup }: {
+export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onReload }: {
   api: ApiClient; group: Group; alarms: readonly Alarm[]; f: Formats; part: ParticipationActions; onAlarm(a: Alarm): void; onGroup(g: Group): void;
+  onReload(): void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -34,6 +36,10 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup }: {
       if (r.ok) {
         onGroup({ ...group, shareResponse: r.value.shareResponse, shareRevision: r.value.shareRevision });
         toast.show(t(on ? 'share.onToast' : 'share.offToast'));
+      } else if (r.status === 409) {
+        // Changed on another device first: take the server's sharing and revision instead of failing again on every press.
+        toast.show(t('web.shareConflict'));
+        onReload();
       } else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
     } finally {
       setSharing(false);
@@ -56,7 +62,7 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup }: {
                   <div className="t2">{f.days(a.definition.schedule.weekdays)}{a.definition.schedule.enabled ? '' : ` · ${t('badge.off')}`}</div>
                 </div>
                 {kind ? <StatusLine kind={kind} /> : <span className="muted small">{t(list ? 'web.noAlarmDevices' : 'web.loading')}</span>}
-                <Switch checked={participationOf(a).optedIn} disabled={!a.definition.schedule.enabled || part.busy.has(id)} aria-busy={part.busy.has(id) || undefined}
+                <Switch checked={participationOf(a).optedIn} disabled={part.busy.has(id)} aria-busy={part.busy.has(id) || undefined}
                   label={`${a.definition.title} ${t('sw.join')}`}
                   onChange={async (v) => { const u = await part.setJoined(a, v); if (u) { onAlarm(u); devices.refresh(id); } }} />
               </li>

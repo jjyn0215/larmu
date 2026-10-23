@@ -87,7 +87,7 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
       key: 'on', header: t('web.col.onJoin'),
       cell: (a) => isPersonal(a)
         ? <Switch checked={a.definition.schedule.enabled} disabled={!a.canEdit} label={`${a.definition.title} ${t('sw.on')}`} onChange={(v) => onToggle(a, v)} />
-        : <Switch checked={a.participation?.optedIn === true} disabled={!a.definition.schedule.enabled || busy.has(a.definition.alarmId)}
+        : <Switch checked={a.participation?.optedIn === true} disabled={busy.has(a.definition.alarmId)}
             aria-busy={busy.has(a.definition.alarmId) || undefined} label={`${a.definition.title} ${t('sw.join')}`} onChange={(v) => onJoin(a, v)} />,
     },
     {

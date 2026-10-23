@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { z } from 'zod';
 import { newIdempotencyKey, type Alarm, type ApiClient, type Group, type schemas } from '../api';
 import { Button } from '../components/Button';
@@ -21,8 +21,12 @@ type Invite = z.infer<typeof schemas.InviteDto>;
 /** Invite links open the app (App Links on `/invite`, the token stays in the fragment: never sent or logged, m4-api-gap 2.3). */
 export const INVITE_ORIGIN = 'https://larmu.app';
 export const inviteLink = (token: string) => `${INVITE_ORIGIN}/invite#${token}`;
-/** “7일 뒤 만료” (design il.r2) is the server's longest; one link for the seats left (20 members per group). */
+/**
+ * “7일 뒤 만료” (design il.r2, the server's longest) and **one use by default** (orchestrator decision 2026-10-23: a leaked
+ * many-use link is the bigger risk); the inviter may pick more uses, up to the seats left (20 members per group).
+ */
 export const INVITE_TTL_HOURS = 168;
+export const INVITE_DEFAULT_USES = 1;
 export const MEMBERS_PER_GROUP = 20;
 
 const lower = (r: string) => r.toLowerCase() as GroupRole;
@@ -33,8 +37,8 @@ const upper = (r: GroupRole) => r.toUpperCase() as 'OWNER' | 'ADMIN' | 'MEMBER';
  * others' roles from a menu; choosing “owner” asks in an alertdialog and then hands it over at once (D1, no request/accept).
  * Other members' participation is not shown (D6). Owners and admins make and revoke invite links.
  */
-export function GroupMembers({ api, group, detail, alarms, me, f, onDetail }: {
-  api: ApiClient; group: Group; detail: Detail; alarms: readonly Alarm[]; me: string; f: Formats; onDetail(d: Detail): void;
+export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onReload }: {
+  api: ApiClient; group: Group; detail: Detail; alarms: readonly Alarm[]; me: string; f: Formats; onDetail(d: Detail): void; onReload(): void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -52,6 +56,12 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail }: {
       if (result.ok) {
         onDetail(result.value);
         toast.show(role === 'owner' ? t('own.transferred', { name: m.displayName }) : t('role.changed', { name: m.displayName, role: t(`role.${role}`) }));
+      } else if (result.status === 403 || result.status === 404 || result.status === 422) {
+        // The member left, I am no longer the owner (handed over elsewhere) or the group was archived: say which, then show
+        // what the server has now instead of keeping a menu that cannot work.
+        toast.show(result.status === 404 ? t('web.mem.gone') : result.status === 403 ? t('web.mem.notOwner')
+          : result.code === 'GROUP_ARCHIVED' ? t('web.grp.archivedNoChange') : t('web.saveFailed', { code: result.code }));
+        onReload();
       } else if (result.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: result.code }));
     } finally {
       setBusy(false);
@@ -98,15 +108,24 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
   }, [api, group.groupId]);
   const [fresh, setFresh] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const seats = Math.max(0, MEMBERS_PER_GROUP - memberCount);
+  const [uses, setUses] = useState(INVITE_DEFAULT_USES);
   const linkRef = useRef<HTMLInputElement>(null);
+  const usesId = useId();
+  /** The key of a create that got no answer: pressing again repeats the same write, so no second link appears. */
+  const attempt = useRef<{ sig: string; key: string } | null>(null);
 
   const create = async () => {
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
+    const body = { ttlHours: INVITE_TTL_HOURS, maxUses: Math.min(uses, seats) };
+    const sig = JSON.stringify([group.groupId, body]);
+    if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
     setBusy(true);
     try {
-      const r = await api.createInvite(group.groupId, { ttlHours: INVITE_TTL_HOURS, maxUses: Math.max(1, MEMBERS_PER_GROUP - memberCount) }, newIdempotencyKey());
-      if (r.ok) { setFresh(inviteLink(r.value.token)); list.reload(); }
-      else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
+      const r = await api.createInvite(group.groupId, body, attempt.current.key);
+      if (r.ok) { attempt.current = null; setFresh(inviteLink(r.value.token)); list.reload(); return; }
+      if (r.kind !== 'BACKOFF') attempt.current = null; // a definite answer: a new press is a new write
+      if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
     } finally {
       setBusy(false);
     }
@@ -135,9 +154,17 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
       <h3 id="inv-h">{t('il.title')}</h3>
       <p className="muted small">{t('il.body')}</p>
       <ul className="rules">{(['il.r1', 'il.r2', 'il.r3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
-      <div className="head-acts mt">
-        <Button variant="primary" icon="link" onClick={() => { void create(); }} disabled={busy} aria-busy={busy || undefined}>{t('web.inv.create')}</Button>
-      </div>
+      {seats === 0 ? <p className="notice-line" role="status">{t('web.inv.noSeats')}</p> : (
+        <div className="head-acts mt">
+          <label className="inv-uses" htmlFor={usesId}>
+            <span className="small">{t('web.inv.uses')}</span>
+            <select id={usesId} className="field sm" value={Math.min(uses, seats)} onChange={(e) => setUses(Number(e.target.value))}>
+              {Array.from({ length: seats }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{t('web.inv.usesN', { n })}</option>)}
+            </select>
+          </label>
+          <Button variant="primary" icon="link" onClick={() => { void create(); }} disabled={busy} aria-busy={busy || undefined}>{t('web.inv.create')}</Button>
+        </div>
+      )}
       {fresh ? (
         <div className="link-box glass" role="status">
           <p className="small">{t('web.inv.fresh')}</p>

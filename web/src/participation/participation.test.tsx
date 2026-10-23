@@ -83,3 +83,18 @@ describe('W4 consent in the peek: read-only, turn off only (D9)', () => {
     expect(seen.some((r) => r.method === 'PUT')).toBe(false);
   });
 });
+
+describe('[M2] paused group alarm in the peek', () => {
+  it('the participation switch stays usable while the alarm is paused', async () => {
+    setup(alarm(A2, { title: '가족 아침 식사', groupId: GROUP_ID, optedIn: true, enabled: false }), {}, `/schedules?peek=${A2}`);
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    expect((within(peek).getByRole('switch', { name: '가족 아침 식사 내 참여' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('the table follows the same rule: leaving a paused alarm sends the PUT', async () => {
+    const { seen } = setup(alarm(A2, { title: '가족 아침 식사', groupId: GROUP_ID, optedIn: true, enabled: false }));
+    await screen.findByRole('table');
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '가족 아침 식사 내 참여' })); });
+    expect(seen.find((r) => r.method === 'PUT')!.body).toMatchObject({ optedIn: false });
+  });
+});
