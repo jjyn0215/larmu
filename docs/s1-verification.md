@@ -538,3 +538,43 @@ README 결정 기록 반영 필요(오케스트레이터): 11.3 표 전체, G12 
 | 테스트 누락 | Origin 없음, 다른 사용자 같은 `actionId`, 나간 그룹 | `webActionNeedsOriginAndNeverLeaksAcrossUsers`: Origin 없으면 403 `ORIGIN_REQUIRED`; 다른 사용자가 같은 `actionId`·본문·Idempotency-Key를 보내도 재생 없이 그 사람의 새 행동(각자 gate 1, `last_action_id`는 각자 행), 같은 ID로 해제해도 그 사람만 바뀜; 나간 그룹 회차는 이미 만들어진 회차·아직 없는 회차 모두 404 |
 
 S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27**(최종 검증은 12.4).
+
+## 13. 멱등 영수증의 비밀 봉인 (2026-10-23, 브랜치 `invrcpt`)
+
+리뷰 지적: 초대 생성 요청의 `action_receipts.response_body`에 초대 토큰이 평문으로 30일(Housekeeping 보존) 남는다. PRD 8은 “초대 토큰 서버 HMAC 저장”이므로 DB·백업 유출 때 아직 유효한 링크가 드러난다.
+
+### 13.1 전수 확인 (영수증을 쓰는 `idempotentWrite` 25개 경로와 비밀을 돌려주는 경로)
+
+| 응답 비밀 | 경로 | 영수증 | 처리 |
+|---|---|---|---|
+| 초대 토큰 `token` (128비트, 최대 7일 유효) | `POST /groups/{id}/invites` | 씀 | **봉인** |
+| 탈퇴 상태 토큰 `statusToken` (세션 폐기 뒤 `GET /account/deletion/{jobId}` 권한) | `POST /account/deletion` | 씀 | **봉인**(purge 때 행 삭제는 그대로) |
+| 기기 세션 토큰 `sessionToken` | `POST /devices` | 안 씀 | 해당 없음 |
+| 웹 세션 쿠키·`csrfToken` | `POST /sessions/web`, `GET /sessions/csrf`, `/sessions/reauth` | 안 씀 | 해당 없음 |
+| 내보내기 | `POST /account/export` | 씀 | 비밀 없음: `JobAccepted`에 링크·토큰이 없고 파일은 10분 재인증 세션으로만 받는다 |
+| 나머지 22개(알람·참여·그룹·기기 수정 등) | — | 씀 | 비밀 필드 없음(`hasPushToken`은 boolean) |
+
+요청 본문은 영수증에 남지 않고 `request_hash`(SHA-256)만 남는다. `/invites/accept` 본문에는 토큰이 있지만 128비트 무작위 값이라 해시에서 되찾을 수 없다.
+
+### 13.2 결정: (a) AEAD 봉인
+
+- `ReceiptSeal`(`service/Core.kt`): 응답 본문에 이름이 `token`/`…Token`인 JSON 문자열 멤버가 있으면 영수증에 `sealed:v1:` + base64(AES-256-GCM) 로 저장한다. 키는 `APP_MASTER_KEY`에서 파생한 `Keys.receipt`(`receipt-aes-v1`, FCM 토큰 암호화와 같은 방식), AAD는 영수증의 사용자 ID·멱등 키라 다른 행으로 옮긴 암호문은 열리지 않는다. 비밀 없는 영수증은 지금처럼 평문이다.
+- 재생: 같은 키 재전송은 복호화한 같은 응답(같은 토큰)을 돌려준다. 초대가 하나 더 생기지 않는다. 열 수 없는 영수증(마스터 키 교체, 행 이동)은 **410 `IDEMPOTENCY_RECEIPT_UNREADABLE`**로 끝내고 요청을 다시 실행하지 않는다(키 교체 뒤에는 옛 초대 HMAC도 맞지 않아 옛 링크는 이미 무효).
+- 판정을 경로 표시 대신 응답 내용으로 한 이유: 새 경로가 `…Token` 필드를 돌려줘도 표시를 빠뜨릴 수 없다. JSON 문자열 값 안의 따옴표는 이스케이프되므로 제목 같은 사용자 값으로는 오탐이 생기지 않는다.
+- (b) 비밀 빼고 저장 + 재전송 때 회수·재발급은 재생 응답이 처음과 달라지고 재생 경로에서 쓰기가 생겨 동시 중복 처리가 복잡해져 고르지 않았다. (c) 초대 영수증만 만료까지 보존은 만료 전 노출이 남아 봉인과 함께 둘 실익이 작아 넣지 않았다(영수증 보존은 PRD 7.2대로 30일).
+
+### 13.3 기존 행 정리 (Flyway 없음)
+
+배포 뒤 Housekeeping이 프로세스 시작마다 한 번, `response_body ~ '"[A-Za-z0-9_]*[tT]oken":"'`인 평문 행을 500개씩 `FOR UPDATE SKIP LOCKED`로 잡아 같은 방식으로 봉인한다(한 차례가 500개 미만이면 그 프로세스에서는 다시 훑지 않는다). 스키마 변경이 없고, 봉인한 행도 재생된다. **운영 DB 행을 바꾸는 단계이므로 이 브랜치의 운영 배포는 사용자 승인 대상**이다.
+
+### 13.4 문서와 다른 점
+
+- PRD 8 “초대 토큰 서버 HMAC 저장”: `invites`는 그대로 HMAC만 갖지만, 재생을 위해 영수증에는 토큰이 **암호화되어** 최대 30일 남는다. DB·백업만으로는 못 열고, DB와 마스터 키가 함께 새면 아직 만료되지 않은(최대 7일) 링크가 드러난다. 같은 한계가 FCM 토큰 암호문에도 있다.
+- 새 오류 코드 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`(클라이언트 큐 규칙상 410은 종결).
+
+### 13.5 검증 (순차, `larmu-heavy`: load 4 미만·여유 메모리 3GiB, `nice`, `flock`, `--max-workers=2`)
+
+- 실패 먼저: `ReceiptSecretsTest`의 초대·탈퇴 영수증 평문 검사 2개가 수정 전 실패(“the receipt row holds the … token in clear”).
+- `ReceiptSecretsTest` 5개: 초대 영수증에 토큰 없음·같은 키 재전송은 같은 본문(`Idempotency-Replayed`)·초대 1개·그 토큰으로 가입; 비밀 없는 영수증(그룹 생성)은 평문 유지; 탈퇴 영수증에 상태 토큰 없음·봉인을 열면 같은 토큰; 평문으로 되돌린 영수증을 Housekeeping이 봉인하고 재생 유지; 다른 키의 암호문을 옮긴 영수증은 410·초대 수 그대로; 내보내기 응답에 토큰 없음.
+- `./gradlew :shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 153 tests, 실패 0). 웹 골든 변화 없음이라 `test:contract`는 돌리지 않았다.
+- 운영 검증 없음.

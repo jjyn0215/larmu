@@ -3,6 +3,7 @@ package app.larmu.server.worker
 import app.larmu.server.db.sqlUpdate
 import app.larmu.server.service.App
 import app.larmu.server.service.Rights
+import app.larmu.server.service.sealLegacyReceipts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,6 +26,8 @@ class Housekeeping(
     private val interval: Duration = 60.seconds,
 ) {
     private val log = LoggerFactory.getLogger(Housekeeping::class.java)
+    /** Receipts kept in clear before [app.larmu.server.service.ReceiptSeal]: sealed once per process start, then not scanned again. */
+    @Volatile private var legacyReceiptsSealed = false
 
     fun start(scope: CoroutineScope): Job = scope.launch {
         while (isActive) {
@@ -40,6 +43,9 @@ class Housekeeping(
         app.db.tx { with(rights) { completeExports() } }
         rights.processDeletions()
         app.config.revocationJournalDir?.let { dir -> app.db.tx { with(rights) { exportJournal(File(dir)) } } }
+        val sealed = if (legacyReceiptsSealed) 0 else app.db.tx { sealLegacyReceipts(app.keys.receipt, LEGACY_SEAL_BATCH) }
+        if (sealed < LEGACY_SEAL_BATCH) legacyReceiptsSealed = true
+        if (sealed > 0) log.info("housekeeping sealed {} legacy receipts", sealed)
         val now = app.clock.now()
         val counts = app.db.tx {
             mapOf(
@@ -70,5 +76,9 @@ class Housekeeping(
         }
         val changed = counts.filterValues { it > 0 }
         if (changed.isNotEmpty() || metrics != null) log.info("housekeeping {} worker[{}] sse={}", changed, metrics, app.hub.connections.get())
+    }
+
+    private companion object {
+        const val LEGACY_SEAL_BATCH = 500
     }
 }

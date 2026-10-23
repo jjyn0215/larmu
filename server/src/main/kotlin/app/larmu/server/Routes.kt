@@ -151,7 +151,7 @@ suspend fun ApplicationCall.principal(api: Api, csrf: Boolean = true): Principal
 suspend fun ApplicationCall.idempotentWrite(api: Api, p: Principal, body: String, block: Transaction.() -> Pair<HttpStatusCode, String>) {
     val key = request.headers["Idempotency-Key"]
     val hash = requestHash(request.httpMethod.value, request.uri, body)
-    val stored = api.app.db.tx { idempotent(p.userId, key, hash, api.app.clock.now()) { val (s, b) = block(); Stored(s, b) } }
+    val stored = api.app.db.tx { idempotent(p.userId, key, hash, api.app.clock.now(), api.app.keys.receipt) { val (s, b) = block(); Stored(s, b) } }
     if (stored.replayed) response.header("Idempotency-Replayed", "true")
     if (stored.status == HttpStatusCode.NoContent) respondText("", status = stored.status) else respondRaw(stored.body, stored.status)
 }

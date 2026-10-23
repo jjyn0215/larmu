@@ -8,7 +8,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** Server-side secrets handling: random tokens, one-way hashes and AES-GCM for FCM tokens (PRD 5.3 토큰 암호화). */
+/** Server-side secrets handling: random tokens, one-way hashes and AES-GCM for FCM tokens and receipt secrets (PRD 5.3 토큰 암호화). */
 object Crypto {
     private val random = SecureRandom()
     private val urlEncoder = Base64.getUrlEncoder().withoutPadding()
@@ -30,17 +30,20 @@ object Crypto {
 
     fun constantTimeEquals(a: String, b: String): Boolean = MessageDigest.isEqual(a.encodeToByteArray(), b.encodeToByteArray())
 
-    fun encrypt(key: ByteArray, plain: String): ByteArray {
+    /** AES-GCM with a random nonce; [aad] binds the ciphertext to its row so it cannot be moved to another one. */
+    fun encrypt(key: ByteArray, plain: String, aad: ByteArray? = null): ByteArray {
         val nonce = randomBytes(12)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce)) }
+        aad?.let { cipher.updateAAD(it) }
         return nonce + cipher.doFinal(plain.encodeToByteArray())
     }
 
-    fun decrypt(key: ByteArray, data: ByteArray): String {
+    fun decrypt(key: ByteArray, data: ByteArray, aad: ByteArray? = null): String {
         require(data.size > 12) { "ciphertext too short" }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
             init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, data.copyOfRange(0, 12)))
         }
+        aad?.let { cipher.updateAAD(it) }
         return cipher.doFinal(data.copyOfRange(12, data.size)).decodeToString()
     }
 
