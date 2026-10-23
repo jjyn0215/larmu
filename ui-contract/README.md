@@ -49,6 +49,8 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 - 블러 역할(`backdrop`, P5 L2): 역할마다 `blur` 토큰 이름·`saturate`(%, 없으면 100)·그 값을 쓰는 디자인 CSS 선택자. `check-tokens.mjs`가 app.css·web.css의
   `backdrop-filter` 규칙과 대조한다(역할 없는 블러 규칙, 없는 선택자, 반경·saturate 차이, 쓰이지 않는 blur 토큰은 실패). Compose는 `LarmuTokens.Backdrop.<역할>`
   (반경 dp = CSS 가우스 σ, saturation 배수). `blur` 평면 맵은 웹 생성기가 그대로 읽으므로 형식을 바꾸지 않는다.
+- 대비(P5 L7): `check-tokens.mjs`가 단계마다 그 테마의 글자 토큰(ink·ink-2·ink-3·accent-ink·warn·danger·ok·group)을 하늘 정지점 4개, s4 위 글로(최대 세기),
+  그 위 유리(glass·glass-solid·glass-strong·glass-strong-solid)와 대비해 4.5:1 미만이면 실패한다. 색 토큰을 바꾸면 이 검사가 함께 돈다.
 
 ## 명령
 

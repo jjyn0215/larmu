@@ -207,12 +207,19 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
     API 29–30·lowRam·절전은 solid 토큰(절전은 실행 중 전환도 따름). 데스크톱은 블러 없음(PreviewPorts, M10에서 결정).
   - **의존성**: `material-ripple` 1.9.3(commonMain, 리플 노드만)과 androidMain `activity-compose`(예측형 뒤로·edge-to-edge) — 둘 다 이미 APK에 있던 라이브러리다. material3는 `:shared:ui`에 넣지 않고 컴포넌트를 직접 만들었다(시안 모양·모션). Compose MP는 1.9.3 그대로.
   - **글꼴**: 시안의 WOFF2는 Android 글꼴 로더가 읽지 못하고, 변환·부분 집합은 OFL Reserved Font Name 문제가 있어 같은 버전(1.309, cmap·글리프 수 동일)의 공식 `PretendardVariable.ttf`(pretendard 1.3.9, npm·GitHub 태그 sha256 `3090ccde…6e22` 일치)를 수정 없이 `composeResources/font/`에 넣었다.
-    OFL 원문은 `composeResources/files/licenses/Pretendard-OFL.txt`(APK assets에도 들어감, 오픈소스 고지 화면은 A 작업). 릴리스 APK가 약 3.2 MB 늘었다. 데스크톱 테스트는 글꼴을 비동기로 읽는 `Font(resource)` 대신 바이트로 만든 글꼴을 주입한다(빈 글꼴로 재면 잘림 검사가 거짓 통과).
+    OFL 원문은 `composeResources/files/licenses/Pretendard-OFL.txt`(APK assets에도 들어감, 오픈소스 고지 화면은 A 작업 — 다른 라이브러리 고지와 함께 릴리스 전 필수).
+    **압축하지 않는다**(리뷰 M1, `androidResources.noCompress += "ttf"`): 압축된 asset은 mmap이 안 돼 굵기마다 처음 쓸 때 6.7 MB를 메모리에 풀 수 있어서다. APK·설치 크기 +3.56 MB(release 34,202,587 B), 콜드 스타트·PSS는 기기 확인. 데스크톱 테스트는 글꼴을 비동기로 읽는 `Font(resource)` 대신 바이트로 만든 글꼴을 주입한다(빈 글꼴로 재면 잘림 검사가 거짓 통과).
   - **Java 리소스 사본 제거**: Compose MP 1.9.3 Android는 문자열·바이트를 assets에서 먼저 읽고(없을 때만 클래스로더), 글꼴은 assets에서만 읽는다(`components-resources-android` 바이트코드 확인) → androidApp `packaging.resources.excludes += "composeResources/**"`. `:shared:ui`에는 androidHostTest가 없어 영향이 없다(생기면 클래스로더 사본에 기대지 않게).
   - **하늘·색**: 보간은 CSS와 같은 premultiplied sRGB(Compose `lerp`는 Oklab), 시안 motion.js처럼 방향 없으면 짧은 길(동률은 앞으로), 테마 변경은 바로 420ms, 블러 on/off는 즉시 바뀐다. 스위치 light 꺼짐 손잡이 `#5A6185`는 app.css 리터럴이라 토큰이 아닌 `AppColors.switchKnobOff`에 뒀다.
   - **적용 상태 ‘확인 전’**(UNKNOWN): 시안 규칙대로 호·해·체크 없는 1dp 회색 트랙, 문구 `st.unknown`(ko “확인 전”, en “Not confirmed yet” — 시안 README 규칙 문구)·`st.d.unknown`(en은 새로 씀)을 계약에 추가했다. 스낵바 시간(동작 있음 5.2s·없음 3.4s)은 접근성 서비스가 켜져 있으면 권장 시간으로 늘린다.
   - **카탈로그**: debug 소스셋의 `ComponentCatalogActivity`(런처 “Larmu Catalog”)이고 release APK에는 없다(경계 검사). 라벨은 개발용 영문이다 — `Res`는 `:shared:ui` 내부로 두고(화면은 모두 그 모듈) 카탈로그는 공개 API(`LarmuText`·`UiText`)로만 계약 문구를 쓴다.
-  - **이관**: R10(앱별 언어, 위 P5 상태), A5 울림 화면의 Direct Boot 문자열(Compose MP 리소스 컨텍스트 provider가 directBootAware가 아님), `(s)`·수량 두 개 시안 문구의 복수형, 세그먼트 화살표 키, 기기·A40 확인.
+  - **Direct Boot 문자열**(리뷰 M5): Compose MP는 문자열을 자기 ContentProvider가 저장한 컨텍스트로 읽는데 그 provider가 directBootAware가 아니라 잠금 해제 전에는 공유 UI 문자열이 모두 실패한다.
+    androidApp manifest에서 provider를 `directBootAware="true"`로 병합했다(`tools:node="merge"`). provider는 컨텍스트를 저장만 하고 라이브러리는 그 컨텍스트로 APK assets만 연다(1.9.3 바이트코드) — CE 저장소를 건드리지 않는다.
+    `LarmuApp`에서 `AndroidContextProvider.ANDROID_CONTEXT`에 기기 보호 컨텍스트를 넣는 방식이 CE 위험은 더 작지만, 그 클래스가 Kotlin `internal`(바이트코드만 public)이라 리플렉션·가시성 억제가 필요하고 업그레이드·R8에서 조용히 깨질 수 있어 고르지 않았다. Compose MP를 올릴 때마다 다시 확인한다(A5 착수 조건).
+  - **리뷰 반영(alt2)**: 겹친 모달은 가장 위 모달 아래 오버레이까지 inert(M2), 시트 여백은 키보드∪내비게이션 바이고 스크롤 영역 밖(M3), 닫으면 `returnFocusTo`로 포커스 복귀(L1).
+    하늘 전환은 재합성 없이 다시 그리기만 한다(M4): 움직이는 잉크·유리·선은 `LiveColors`(ColorProducer)로 그릴 때 읽고 `LocalAppColors`는 목표 테마다 — 컴포넌트는 움직여야 할 색을 `LiveColors`로 넘긴다. 포트는 remember한 인스턴스 하나를 넘긴다(새 객체는 정적 local을 바꿔 전체를 재합성).
+  - **A1 결정(리뷰 L5)**: 내용 층 유리는 하늘만 흐린다(유리는 자기가 든 배경을 기록할 수 없음). 스크롤 내용 위에 뜨는 떠 있는 탭 바·FAB 유리는 `Overlay` 비모달 층(하늘+화면 배경)에 둔다. 시트 유리 배경에는 스크림이 빠지지만 시트 채움 알파가 .90~.94라 차이는 작다.
+  - **이관**: R10(앱별 언어, 위 P5 상태), `(s)`·수량 두 개 시안 문구의 복수형, 세그먼트 화살표 키, 기기 확인(m4-m5-plan P5 “기기 확인 항목”, 블러는 API 31+ 저사양 기기 — R7).
 - **웹 그룹·참여(W3·W4, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) W3·W4 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **참여 쓰기**: 웹 `client.ts`에 `setParticipation`을 더했다(Kotlin `LarmuApi.setParticipation`과 같은 PUT·본문 전체·`baseRevision`). 나가기는 지금 값을 그대로 보내고(서버가 두 원격 동의를 철회), 다시 참여할 때는 동의 없음·범위 SELF로 보낸다 — 서버는 나간 행을 동의 꺼짐으로 보므로 옛 허용을 되풀이하면 웹 허용으로 거절된다(403 `WEB_GRANT_NOT_SUPPORTED`). 409는 서버의 `participation`을 그대로 보여 주고 “다른 곳에서 먼저 바뀌었어요” 안내만 한다(D6, 대신 다시 보내지 않음). 스위치는 서버 응답 뒤에만 바뀐다.
   - **동의 끄기 문구**: 서버 철회 응답에는 무효가 된 대기 명령 수가 없어서, 앱 문구(`web.revokedToast`의 `{n}건`) 대신 수 없는 웹 문구 `web.revokeDone`을 쓴다.
