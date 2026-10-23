@@ -251,9 +251,11 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - **상대 시각**: 1분 미만은 Intl의 “현재 분”/“this minute” 대신 “지금”/“now”.
 - **앱 골격(A1, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) A1 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **내비게이션은 직접 구현**(계획 §1.6의 JetBrains navigation-compose 대신): 시안의 예측형 뒤로는 손가락 쪽 가장자리(X ±20)·모서리 36·이전 화면 미리보기·가장자리 화살표를 진행률로 그리는데, NavHost는 뒤로 콜백을 스스로 소유해 화면에 가장자리·진행률을 주지 않는다.
-    대신 `SeekableTransitionState` 하나로 push/pop/tab 전환과 제스처를 같이 처리해, 공유 요소도 손가락을 따라간다. 스택은 작다(탭 루트 3개 + 몇 화면, 탭 전환은 스택 비움). 항목별 SaveableState·ViewModelStore는 호스트가 두고(ViewModelStore는 Activity 범위 ViewModel 안이라 설정 변경에도 유지), 스택은 `rememberSaveable`로 프로세스 종료 뒤 복원한다. 딥링크(A6 초대)는 앱이 `Route`로 넣는다.
+    대신 `SeekableTransitionState` 하나로 push/pop/tab 전환과 제스처를 같이 처리해, 공유 요소도 손가락을 따라간다. 스택은 작다(탭 루트 3개 + 몇 화면, 탭 전환은 스택 비움). 항목별 SaveableState·owner는 호스트가 두고(owner는 Activity 범위 ViewModel 안이라 설정 변경에도 유지), 스택은 `rememberSaveable`로 프로세스 종료 뒤 복원한다. 외부 진입(알림·초대 링크)은 A5·A6 착수 조건(m4-m5-plan 5.5 O9: singleTop·`onNewIntent`·`LarmuApp(pendingRoute)`, 복원 스택 위에 적용).
   - **ViewModel**: JetBrains `lifecycle-viewmodel-compose`·`lifecycle-runtime-compose` 2.9.6 — Compose MP 1.9.3이 이미 쓰는 lifecycle 계열이라 새 계열이 아니고, Android에서는 이미 APK에 있는 androidx.lifecycle이다. desktopTest에는 `kotlinx-coroutines-test`(Main 디스패처)만 더했다.
     **ViewModel에는 앱 수명 객체만 넣는다**(엔진 포트, 이후 원장·API 클라이언트). Activity에 묶인 포트(권한·공유·햅틱·연결 콜백)는 화면이 `LocalPlatformPorts`에서 읽는다 — 아니면 설정 변경 뒤 옛 Activity를 붙잡는다. 포트 묶음은 remember한 인스턴스 하나로 넘긴다.
+  - **항목별 owner(리뷰 M-a)**: 스택 항목마다 ViewModelStore·SavedStateRegistry·Lifecycle을 가진 `NavEntryOwner`를 둔다(Navigation의 NavBackStackEntry와 같은 역할). 화면 ViewModel은 `createSavedStateHandle()`을 쓸 수 있고, 그 값은 항목의 SaveableState로 저장돼 프로세스 종료 뒤 돌아온다. Lifecycle은 맨 위만 부모(Activity) 상태를 따르고 스택 아래·전환 중·보이지 않는 탭 루트는 CREATED라, `collectAsStateWithLifecycle`·`LifecycleResumeEffect`는 보이는 화면에서만 돈다. 의존 추가: JetBrains `lifecycle-viewmodel-savedstate` 2.9.6·`savedstate-compose` 1.3.6(Compose MP 1.9.3이 이미 해석하는 계열, Android에서는 APK에 있는 androidx 것).
+  - **뒤로 연타(리뷰 L5)**: 제스처 확정은 바로 pop하고 남은 확정 애니메이션은 뒤에서 마저 그린다. 그 사이 온 뒤로도 각각 pop한다(두 번 = 두 화면). 오프라인 사유 스낵바는 같은 문구가 표시·대기 중이면 다시 넣지 않는다(L2).
   - **탭 바·FAB은 비모달 오버레이 층**(BAR 20): 스크롤 내용까지 흐리고(P5 리뷰 L5), 시트(40) 아래라 모달이 열리면 함께 막힌다. 공유 요소 범위는 앱 수준이라 오버레이의 FAB도 화면 요소(A3 다이얼)로 이어질 수 있다.
   - **뒤로**: 화면 pop → 함께/기록 탭 루트는 오늘로 → 오늘 루트는 앱이 받지 않아 시스템의 홈 애니메이션(시안의 “루트는 홈으로”). 키·버튼 뒤로는 진행률 없이 pop 전환.
   - **포트 추가**: `ConnectivityPort`(검증된 기본 네트워크, `requireOnline`만 막고 엔진은 기다리지 않음)·`AccountPort`(로그인 I1 전에는 로그아웃 고정). 로그인·파일 저장 포트는 I1·A8 전까지 ‘없음’으로 답한다.
