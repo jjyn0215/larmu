@@ -2,7 +2,7 @@
 
 범위: [m4-api-gap](m4-api-gap.md) 2.4의 **P8 창(shared 계약)** 과 **S1-a**(G1·G2·G4·G5·G6·G7/G9→D1·G8·G10, D4·D9), 사용자 결정 D1~D9(2026-10-22).
 기준: PRD 개정 6, [m4-m5-plan](m4-m5-plan.md) P8·S1·2.2, design/final 상태 모델·전이표.
-커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절), 재검증 2차 반영 `042ccf3`(10절), 리뷰 alt2 반영 `980c983`(10.6절), 재확인 반영 `8c08d79`(10.7절), S1-b는 11절, S1-c 웹 보조 울림 서버 `d1a5ae2`·`060f558`(12절, Flyway 없음). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
+커밋: P8 계약 `15e4077`, S1-a 서버 `45c6342`, 이중 리뷰 반영 `d2adbef`·`d75d794`·`1a7a349`(6절), P8 나머지 `b6c9fee`·`3049f34`(8절), 재검증 반영 `7cc7943`·`c5fe7f3`·`37e1f8e`·`8132bff`(9절), 재검증 2차 반영 `042ccf3`(10절), 리뷰 alt2 반영 `980c983`(10.6절), 재확인 반영 `8c08d79`(10.7절), S1-b는 11절, S1-c 웹 보조 울림 서버 `d1a5ae2`·`060f558`(12절, Flyway 없음), 멱등 영수증 봉인(13절), S1-d 플랜별 한도·웹 울림 등록·웹 세션 상한(14절, **Flyway V5**). 모든 결과는 **로컬 LXC**(amd64, JDK17, Testcontainers PostgreSQL 17.5)이며 운영(oracle-test3) 배포·검증은 하지 않았다.
 **Flyway V3(`device_alarm_acks`)가 추가됐다**(리뷰 1번). 서버가 시작할 때 자동 적용되므로 이 커밋 이후 서버를 oracle-test3에 배포하면 운영 DB가 바뀐다 — **배포 전 사용자 승인 필요**, 로컬·테스트 DB에만 적용했다.
 m4-m5-plan P8의 storage v4·`DefinitionMerge.threeWay`·초안 전이는 8절(`app_preference`·기록 조회 쿼리는 아직, 5절), 동의·철회 단일 진실 모델과 storage v5는 10절.
 
@@ -612,3 +612,116 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 | 낮음 | 복호화 실패 로그·예외 범위 | `requestId`·코드만 담은 warn 로그, `GeneralSecurityException`·`IllegalArgumentException`만 실패로 처리 |
 | 낮음 | 문서 | 13.3에 Housekeeping 조건(`WORKER_ENABLED=true`, 기동 60초 뒤), 13.4에 평문 잔존(백업·WAL·vacuum 전 행)과 범위 |
 | 6 | AAD 버전 | 넣음(13.2): `action_receipt:v1`, 모르는 버전은 열 수 없음 |
+
+## 14. S1-d 플랜별 사용 한도 · 웹 울림 브라우저 등록 · 웹 세션 상한 (2026-10-23, 브랜치 `s1d`)
+
+근거: 사용자 결정(2026-10-23) “사용량 한도를 유료 플랜에 넣는다”, 같은 날 변경 결정 “웹 세션 상한 = 울림 브라우저 수, 무료 1개”. 결제·구독 연동은 하지 않는다. **Flyway V5가 추가됐다**: 운영 적용은 사용자 승인 대상이며, 로컬 Testcontainers DB에만 적용했다(14.6).
+
+### 14.1 값 (`server` `service/Entitlements.kt`의 `PlanTable`이 유일한 위치)
+
+| 한도 | FREE | PAID(자리표시) | 이전 |
+|---|---|---|---|
+| 알람 받는 기기 `alarmDevices` | **3** | 5 | 5 (`Limits.ALARM_DEVICES`) |
+| 웹 세션 `webSessions` | **1** | 3 | 없음(제한 없음) |
+| 웹 울림 브라우저 `webRingers` | **1** | 3 | 없음(브라우저 로컬 설정) |
+| 가입 그룹·그룹당 멤버·그룹당 활성 알람·개인 알람 | 10·20·50·100 | 같음 | 같음 |
+
+- 웹 세션과 울림 브라우저는 플랜마다 상수 하나(`FREE_WEB_BROWSERS`)에서 나온다. 처음 지시의 “관리용 웹 로그인 2개”는 변경 결정으로 없앴다. 두 값은 `Entitlements`에서 따로 두고 검사도 둘 다 한다(플랜 값이 달라질 수 있게).
+- 모든 계정은 FREE다(`users.plan` 기본값). PAID 값은 결제 전 구조 확인용 자리표시이고 운영에 PAID 계정은 없다. 알람 기기는 어떤 플랜도 5를 넘기지 않는다: PRD 6.4의 FCM 예산(20명×5기기)이 그 값으로 검증됐다. 넘기려면 그 예산을 다시 잰다.
+- 그룹 단위 한도(멤버 수·활성 알람 수·초대 `maxUses` 상한)는 **그룹의 현재 Owner 플랜**을 따른다(가입하는 사람·만드는 Admin의 플랜이 아님). Owner가 바뀌어 한도가 낮아져도 기존 멤버·알람은 그대로다.
+- `Limits`에는 플랜과 무관한 요청·응답 한계(페이지, 계획 창·항목 수)만 남겼다. 테스트는 `TestEnv(plans = PlanTable(...))`로 표를 바꾼다(앱 기본값은 위 표).
+
+### 14.2 구현
+
+- **기기 3대(FR-004)**: `POST /devices`·`PATCH /devices/{id}`의 기존 검사가 플랜 값을 쓴다. `GET /devices`의 `alarmDeviceLimit`도 플랜 값이다.
+- **이미 3대를 넘는 계정(결정)**: 자동 축출 없이 그대로 받는다. 받는 중인 설치의 재로그인도 받기를 유지한다(멱등). 새 활성화(새 기기, 꺼 둔 기기 다시 켜기)는 받는 기기가 한도보다 적어질 때까지 422 `DEVICE_LIMIT_EXCEEDED`다. 그래서 `activeAlarmDevices`가 `alarmDeviceLimit`보다 클 수 있다(예: 5/3). 기존 기기를 끄지 않게 하는 쪽이 FR-004(자동 축출 없음)와 맞고, 마이그레이션에서 행을 바꾸지 않아도 된다.
+- **웹 울림 등록 `PUT /devices/{id}/ringer` `{"enabled":bool}`** → `DeviceDto`(멱등 키 필수, 웹은 CSRF·Origin):
+  - 켜기는 그 브라우저 자신의 세션만 한다(다른 세션·앱은 403 `RINGER_SELF_ONLY`). 웹 행이 아니면 422 `RINGER_WEB_ONLY`, 남의 행·살아 있는 세션이 없는 행은 404다.
+  - 사용자 행 잠금 아래에서 지금 울리는 다른 브라우저 수를 세어 플랜 값 이상이면 422 `RINGER_LIMIT_EXCEEDED` + `activeRingers`(그 브라우저들의 `DeviceDto`: `displayName`·`lastSeenAt`·`createdAt`·`ringerEnabled`)를 돌려준다. 사용자는 그 브라우저를 끄고 다시 켤 수 있다. **FREE에서는 웹 세션이 하나뿐이라 이 422는 사실상 나지 않는다**(14.1, 검사는 유지).
+  - 끄기는 본인의 어느 세션이든 된다(다른 브라우저·Android 앱). 다른 곳에 켜 두고 온 브라우저를 풀 수 있게 하려는 것이다(권장안대로 웹·Android 모두).
+  - 바뀌면 기기 화면 갱신 힌트(G10 `event: user {"kind":"DEVICES"}`)와 감사 `WEB_RINGER`(`ON`/`OFF`)를 남긴다.
+- **`GET /ring-plan`**: 웹 세션은 등록된 동안만 200이고, 아니면 **403 `RINGER_NOT_ENABLED`**다. 빈 목록 대신 403을 고른 이유: 빈 목록은 “울릴 알람 없음”과 구별되지 않아 탭이 꺼진 줄 모르고 “알람 없음”을 보이거나 조용히 안 울린다(FR-030 출시 게이트의 오표시). 403은 `ApiStatus` TERMINAL이라 재시도하지 않는다. 다른 브라우저·앱이 끄면 그 탭의 다음 `/ring-plan`이 403이 되고, `/devices`에서도 `ringerEnabled=false`로 보인다. 네이티브 세션은 바뀌지 않았다(알람 기기 한도가 그 제한이다).
+- **풀림**: 세션 철회·기기 삭제·로그아웃(현재·전체)·계정 삭제·복구 재적용은 같은 UPDATE에서 등록을 지운다(`revokeDevice`, 웹 로그인 정리, `reapply`). 만료된 세션의 행은 바로 세지 않고(살아 있는 세션이 있는 행만 셈), Housekeeping `webRingers`가 지운다.
+- **웹 세션 상한**: `POST /sessions/web`이 새 세션을 만든 뒤 같은 트랜잭션(사용자 행 잠금)에서 살아 있는 웹 세션이 플랜 값을 넘으면 **로그인 시각이 가장 오래된 것부터** 철회한다. 철회는 그 브라우저의 로그아웃과 같다(행 퇴역, 울림 등록 해제, 열린 SSE에 알림). 세션 행에 `revoked_reason='REPLACED_BY_NEW_WEB_SESSION'`을 남기고 감사 `WEB_SESSION_REPLACED`(`SESSION_LIMIT`)를 쓴다. 응답 `replacedWebSessions`에 철회한 수가 있다(0이면 없음). 울리던 브라우저도 예외가 아니다(변경 결정: 그 세션의 등록도 같이 풀림).
+- **철회된 탭이 아는 방법**: 그 세션의 다음 요청은 **401 `SESSION_REVOKED` + `reason: "REPLACED_BY_NEW_WEB_SESSION"`**이다(`/ring-plan` 포함). 열려 있던 SSE는 `event: session-revoked`, `data: {"reason":"REPLACED_BY_NEW_WEB_SESSION"}`로 끝난다. 웹은 이 사유로 “다른 브라우저에서 로그인해서 로그아웃됐어요”를 띄운다.
+
+### 14.3 shared protocol (추가만, 기존 필드 변경 없음)
+
+| 대상 | 추가 |
+|---|---|
+| `ApiError` | `reason?`(401 `SESSION_REVOKED`), `activeRingers?: List<DeviceDto>`(422 `RINGER_LIMIT_EXCEEDED`) |
+| `DeviceDto` | `ringerEnabled?`(WEB 행에만 true/false, 다른 플랫폼은 생략) |
+| `DeviceList` | `activeWebRingers?`·`webRingerLimit?`·`webSessionLimit?` |
+| `WebSessionResponse` | `replacedWebSessions?` |
+| 새 DTO·상수 | `RingerUpdate(enabled)`, `SessionRevokeReason.REPLACED_BY_NEW_WEB_SESSION` |
+| 새 오류 코드 | 422 `RINGER_LIMIT_EXCEEDED`·`RINGER_WEB_ONLY`, 403 `RINGER_SELF_ONLY`·`RINGER_NOT_ENABLED`, 401 `SESSION_REVOKED` |
+
+`ApiStatus` 분류는 바꾸지 않았다: 422는 REJECTED, 403은 TERMINAL, 401은 REAUTH(`ApiContractTest.s1dAdditionsAreOptional`, 골든 `ApiStatus.json`). 웹 zod 스키마(`web/src/api/schemas.ts`)에 같은 필드를 넣었다(계약 골든이 모르는 필드를 실패로 보므로). 웹 클라이언트 동작(등록 호출, 사유 표시)은 넣지 않았다(14.7).
+
+### 14.4 결정·문서와 다른 점
+
+1. **PRD 3.1 기기 참여·W-D6**: “이 브라우저에서 울리기”의 켜기·끄기가 브라우저 로컬 설정에서 **서버 등록**(플랜당 1개)으로 바뀐다. 알람별 끄기는 그대로 브라우저 로컬이다. 7.1 Device의 “웹 보조 울림은 alarmEnabled와 별개인 브라우저 로컬 설정”도 바뀐다(`alarmEnabled=false`는 유지).
+2. **W-D7**: 웹 울림은 여전히 알람 기기 한도(3대)·적용 상태(G1)에 넣지 않는다. 대신 별도 한도(울림 브라우저 1개)가 생겼다.
+3. **FR-004·3.2·7.1·7.2**: “5대” → 플랜 값(무료 3대). 기존 초과 계정은 유지·새 활성화만 거절(14.2).
+4. **`SESSION_REVOKED`는 사유가 기록된 철회에만 쓴다.** 로그아웃·전체 로그아웃·기기 삭제·같은 설치 재로그인 등 다른 철회는 지금처럼 401 `UNAUTHENTICATED`다. 기존 클라이언트 동작을 바꾸지 않으려는 것이다(웹 `client.ts`는 `/sessions/reauth`의 401 중 `UNAUTHENTICATED`만 세션 종료로 본다).
+5. **“가장 오래된” = 로그인 시각(세션 `created_at`) 순.** FREE(1개)에서는 순서가 의미 없고 다른 웹 세션이 모두 철회된다. 마지막 사용 시각 순(LRU)은 고르지 않았다(지시 문구 그대로).
+6. **`/ring-plan` 403의 감사**: 403은 기존 규칙대로 `AUTHZ_DENIED` 감사 행을 남긴다. 웹은 등록되지 않은 상태에서 `/ring-plan`을 주기적으로 부르지 않아야 한다(403을 받으면 멈춤).
+7. **복구(PITR) 뒤 재적용**: 철회 사유는 저널에 없다. 복구 뒤 재적용된 웹 세션 철회는 사유 없이 `UNAUTHENTICATED`로 보일 수 있다(세션은 그대로 철회됨).
+8. **네이티브 `/ring-plan`**: 게이트를 두지 않았다(shared/client에 메서드가 있으나 앱이 쓰지 않음, Desktop은 알람 기기로 셀 예정).
+
+### 14.5 테스트
+
+`S1dTest` 9개(전부 새로 작성):
+- FREE 기기 3대째까지 201, 4번째 422(받지 않는 4번째는 로그인되고 켜기는 422).
+- PAID에서 5대 → FREE로 낮추면 5대 유지(5/3), 받는 설치의 재로그인 유지, 새 기기 422, 3대 미만이 될 때까지 다시 켜기 422.
+- FREE 새 웹 로그인 → 이전 세션의 다음 요청·`/ring-plan`·`PUT ringer`가 401 `SESSION_REVOKED`+사유, 등록 해제·행 퇴역·감사 1행, `replacedWebSessions=1`. 로그아웃은 사유 없는 `UNAUTHENTICATED` 그대로.
+- 웹 세션 2개 표에서 3번째 로그인이 가장 오래된 세션만 철회.
+- 세션 3·울림 1 표: 2번째 브라우저 `/ring-plan` 403, 켜기 422 + `activeRingers`(이름·마지막 접속), 다른 브라우저에서 끄고 바꾸기, 앱은 끄기만(켜기 403), 다른 브라우저 켜기 403, 휴대폰 행 422, 남의 행 404, 네이티브 `/ring-plan` 200.
+- 전체 로그아웃·만료로 등록 해제(만료 행은 바로 안 셈, Housekeeping이 지움).
+- PAID → 웹 3개·울림 3개, FREE로 낮춘 뒤 새 로그인이 3개를 철회.
+- 그룹·멤버·알람 한도가 플랜에서 나오고 그룹 단위는 Owner 플랜을 따른다.
+- 철회된 브라우저의 SSE가 사유와 함께 끝난다.
+
+그 밖에: `AuthorizationMatrixTest`에 새 경로(익명·철회·외부인·앱·웹, 128 → 136 케이스), `DatabaseTest.v5UpgradesV4DataWithoutChangingRows`(V4 데이터 → V5, 빈 DB V1~V5), `AccountDeviceTest`의 동시 등록을 8개 중 3개 성공으로, `WebContractTest` 골든 7개 추가(`ApiError.ringerNotEnabled`·`ringerLimit`·`sessionRevoked`, `DeviceDto.ringer`, `DeviceList.ringer`, `WebSessionResponse.replaced`), `ApiContractTest.s1dAdditionsAreOptional`.
+기존 테스트 조정: FREE 한도에 걸리는 시나리오는 의도를 유지하도록 표를 바꿨다(`DeliveryWorkerTest` 20명×5기기 예산 = 기기 5, `ReviewFixesTest.m3` 웹 3개 동시 = 웹 4). `/ring-plan`을 읽는 `S1cTest` 7개는 `ringingWeb()`(등록한 브라우저)로 바꿨다.
+
+검증(순차, `larmu-heavy`, `--max-workers=2`, worktree `alarm-s1d`):
+- `./gradlew :shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과: server 167 tests(157 → 167), shared JVM 30, 실패 0.
+- `./gradlew :shared:client:jvmTest -PenableAndroid=false -PenableIos=false` 통과.
+- `pnpm -C web test:contract` 53 통과(위 `:server:test` 바로 뒤), `pnpm -C web test` 178 통과, `pnpm -C web build` 통과.
+- Android·Desktop·운영 검증 없음.
+
+### 14.6 Flyway V5 `V5__plans_web_ringers.sql`와 운영 적용 승인 요약
+
+| 변경 | 기존 행 |
+|---|---|
+| `users.plan TEXT NOT NULL DEFAULT 'FREE' CHECK (plan IN ('FREE','PAID'))` | 모두 `FREE`(상수 기본값, 테이블 재작성 없음) |
+| `devices.ringer_enabled_at TIMESTAMPTZ` + CHECK `devices_ringer_live_web`(NULL이거나 퇴역하지 않은 WEB 행) | 모두 NULL |
+| `sessions.revoked_reason TEXT CHECK (IN ('REPLACED_BY_NEW_WEB_SESSION'))` + CHECK `sessions_reason_revoked`(사유는 철회된 행만) | 모두 NULL |
+
+- 기존 행의 의미는 바뀌지 않는다. 3대를 넘는 계정의 기기도 그대로 받는다. 새 상한은 배포 뒤 새 활성화·새 웹 로그인부터 적용된다. 배포 직후 웹 세션이 여러 개인 계정은 다음 웹 로그인 때 가장 최근 것 하나만 남는다.
+- 잠금: 세 테이블에 짧은 ACCESS EXCLUSIVE(열 추가 + CHECK 검증 스캔, 재작성 없음). 테이블이 작고 서버는 단일 컨테이너라 `lock_timeout`은 두지 않았다(11.5와 같은 이유).
+- **동작 영향(배포 즉시)**: 웹이 등록 호출(`PUT /devices/{id}/ringer`)을 하기 전까지 웹의 `/ring-plan`은 403이다. 즉 **M5 웹이 등록을 붙이기 전에 이 서버를 배포하면 웹 보조 울림이 멈춘다**. 무료 사용자의 두 번째 웹 로그인은 첫 브라우저를 로그아웃시킨다. 배포 순서는 웹 반영과 함께 정해야 한다.
+- 되돌리기 (로컬에서 실행해 보지 않았다, 코드 확인만):
+  1. **코드만**: 이전 이미지는 새 열을 읽거나 쓰지 않는다. `users`·`sessions` INSERT는 기본값·NULL로 통과한다. 다만 이전 코드는 로그아웃·웹 로그인 정리에서 `devices.revoked_at`만 바꾸므로, 울림 등록이 남은 웹 행이 있으면 CHECK `devices_ringer_live_web`에 걸려 실패한다. **서버를 멈춘 뒤, 이전 이미지를 띄우기 전에** 등록을 지운다:
+     ```sql
+     UPDATE devices SET ringer_enabled_at = NULL WHERE ringer_enabled_at IS NOT NULL;
+     ```
+     이전 코드가 도는 동안에는 한도가 예전처럼 동작한다(기기 5, 웹 세션 무제한). 다시 V5 코드로 올리면 그사이 늘어난 기기는 유지되고(새 활성화만 막힘), 웹 세션은 다음 로그인 때 줄어든다.
+  2. **스키마까지**(서버를 멈춘 뒤 또는 이전 이미지로 바꾼 뒤):
+     ```sql
+     BEGIN;
+     ALTER TABLE sessions DROP CONSTRAINT sessions_reason_revoked, DROP COLUMN revoked_reason;
+     ALTER TABLE devices DROP CONSTRAINT devices_ringer_live_web, DROP COLUMN ringer_enabled_at;
+     ALTER TABLE users DROP COLUMN plan;
+     DELETE FROM flyway_schema_history WHERE version = '5';
+     COMMIT;
+     ```
+  3. 권장 순서: 운영 DB 백업(끝난 뒤) → 웹 등록 반영과 함께 이미지 배포(자동 마이그레이션) → `/api/health/ready`, `flyway_schema_history` 5 확인.
+
+### 14.7 남은 일
+
+- **웹(M5)**: “이 브라우저에서 울리기” 켜기·끄기를 `PUT /devices/{id}/ringer`로 바꾸고(브라우저 로컬은 알람별 끄기만), 403 `RINGER_NOT_ENABLED`면 울림을 멈춘다. 422 `RINGER_LIMIT_EXCEEDED`는 `activeRingers`로 “지금 울리는 브라우저 끄고 여기서 울리기” 대화상자를 띄운다. 401 `SESSION_REVOKED`를 세션 종료로 처리하고(`client.ts`의 `/sessions/reauth` 판정 포함) `reason`이 `REPLACED_BY_NEW_WEB_SESSION`이면 안내 문구를 띄운다. 기기 화면 “n/5” → `alarmDeviceLimit`(n이 한도보다 클 수 있음), 웹 행 울림 표시·끄기. 문구 키는 `ui-contract`.
+- **Android(M4)**: 기기 화면 한도 표시를 `alarmDeviceLimit`로, 웹 행 “울림 끄기”(`PUT ringer {"enabled":false}`, shared/client에 메서드 추가 필요).
+- **문서(다른 에이전트)**: PRD FR-004, 3.1 기기 참여, 3.2 끝 문단(초기 상한), FR-030, 6.4(최대 플랜 5기기 예산), 6.5 Web 행, 7.1 User(`plan`)·Device/DeviceSession(울림 등록·철회 사유), 7.2 `POST /devices`·`POST /sessions/web`·`GET /ring-plan`·새 `PUT /devices/{id}/ringer`·오류(401 `SESSION_REVOKED`), 9.1 “동시6번째 등록”, 10·11(유료 값·결제 수단 미정), web-ringing-plan W-D6·W-D7, README 결정 기록, design/final “기기 5대” 화면.
+- 유료 플랜 값·결제 수단은 미정이다. 정해지면 `PlanTable.PAID`만 바꾼다(기기 5 초과는 6.4 재검증).
