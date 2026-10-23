@@ -6,6 +6,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.RenderEffect
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 
 /**
@@ -26,6 +27,7 @@ interface PlatformPorts {
     val localeFormat: LocaleFormat
     val connectivity: ConnectivityPort
     val account: AccountPort
+    val settings: AppSettingsPort
 }
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }
@@ -41,23 +43,51 @@ interface EnginePort {
     /** Re-plans OS alarms from the local ledger after a change (Android: reconcile; desktop: no engine until M10). */
     fun requestReschedule()
 
-    /** Starts a test ring now; [withSound] false = vibrate only. */
-    fun startTestRing(withSound: Boolean)
+    /**
+     * Schedules the 1-minute test ring (FR-002) through the real alarm path, at the next whole minute at least 60 s
+     * away; [withSound] false = vibrate only. Returns when it will ring.
+     */
+    fun startTestRing(withSound: Boolean): Instant
 
-    /** What can keep an alarm from ringing on time (PRD 5.2); empty = ready. */
-    fun readinessIssues(): Set<ReadinessIssue>
+    /** Every readiness check (PRD 5.2) and its state on this device, read now from the system. */
+    fun readiness(): Map<ReadinessIssue, ReadinessState>
+
+    /** What can keep an alarm from ringing on time; empty = ready. */
+    fun readinessIssues(): Set<ReadinessIssue> = readiness().filterValues { it != ReadinessState.OK }.keys
+
+    /**
+     * The latest test ring that has ended and whose 들렸나요 is not answered (null: none). Older unanswered ones are
+     * dropped, a test that never got to ring is dropped silently.
+     */
+    suspend fun endedTestRing(): EndedTestRing?
+
+    /** Records the answer so it is asked once (history: A7); [heard] null = no answer (it rang out, or 들렸나요 was closed). */
+    fun answerTestRing(id: String, heard: Boolean?)
 }
 
-enum class ReadinessIssue { EXACT_ALARM, NOTIFICATIONS, FULL_SCREEN_INTENT, ALARM_VOLUME, DO_NOT_DISTURB, BATTERY_OPTIMIZATION }
+/** The readiness checks, in the design's order (READY_KEYS: exact, notif, fullscreen, volume, battery, dnd). */
+enum class ReadinessIssue { EXACT_ALARM, NOTIFICATIONS, FULL_SCREEN_INTENT, ALARM_VOLUME, BATTERY_OPTIMIZATION, DO_NOT_DISTURB }
 
+/**
+ * design `rstate`: [OK] 정상; [ASK] 허용 필요 (Android can still show its prompt); [OFF] 꺼짐 (denied or switched off);
+ * [CHECK] 확인 필요 (a recommendation: battery optimization); [LIMITED] 제한됨 (Do Not Disturb silences alarms).
+ */
+enum class ReadinessState { OK, ASK, OFF, CHECK, LIMITED }
+
+/** A finished test ring: [timedOut] = it rang 10 minutes unanswered (no question, only a notice). */
+data class EndedTestRing(val id: String, val timedOut: Boolean)
+
+/**
+ * Fixing a readiness check. There is no result callback (A1 review L3): while the user is in the system screen the
+ * activity may be recreated or the process killed, so the screens read the state again when they resume.
+ */
 interface PermissionPort {
-    fun isGranted(permission: AppPermission): Boolean
-
-    /** Shows the system request or settings screen; [onResult] receives the state afterwards. */
-    fun request(permission: AppPermission, onResult: (granted: Boolean) -> Unit)
+    /**
+     * Opens what fixes [check]: Android's notification prompt while it still asks, otherwise the system screen for that
+     * check, falling back to the app's details screen (some makers lack a screen). False when nothing could be opened.
+     */
+    fun openFix(check: ReadinessIssue): Boolean
 }
-
-enum class AppPermission { NOTIFICATIONS, EXACT_ALARM, FULL_SCREEN_INTENT, IGNORE_BATTERY_OPTIMIZATIONS }
 
 /** Google sign-in (Android Credential Manager, desktop browser OAuth); the ID token goes to the server session API. */
 interface AuthPort {
@@ -122,6 +152,17 @@ enum class HapticKind { TICK, CONFIRM, REJECT }
 /** Network reachability for the online-only writes (design/final `requireOnline`: groups, invites, roles, sign-in). */
 interface ConnectivityPort {
     val online: StateFlow<Boolean>
+}
+
+/** What this device remembers about the app itself (A2: the first start; A8 adds language, 12/24, theme, …). */
+interface AppSettingsPort {
+    /**
+     * Past the first start (design `onboarded`): an alarm was saved here once, or the account path was taken. Until
+     * then an empty 오늘 is the 첫 시작 screen; afterwards it is 오늘's own empty state.
+     */
+    val onboarded: StateFlow<Boolean>
+
+    fun setOnboarded()
 }
 
 /** Who is signed in, as the header shows it (avatar initial, settings label). Null = local only, before sign-in. */

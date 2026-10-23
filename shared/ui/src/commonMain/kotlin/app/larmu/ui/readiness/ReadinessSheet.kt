@@ -1,0 +1,166 @@
+package app.larmu.ui.readiness
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.larmu.ui.components.ButtonKind
+import app.larmu.ui.components.ButtonSize
+import app.larmu.ui.components.LarmuBottomSheet
+import app.larmu.ui.components.LarmuButton
+import app.larmu.ui.components.SheetActions
+import app.larmu.ui.components.SheetText
+import app.larmu.ui.components.SheetTitle
+import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.glass.rememberColor
+import app.larmu.ui.icons.Icon
+import app.larmu.ui.icons.LarmuIcon
+import app.larmu.ui.icons.LarmuIcons
+import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.platform.ReadinessState
+import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.common_close
+import app.larmu.ui.resources.heard_body
+import app.larmu.ui.resources.heard_no
+import app.larmu.ui.resources.heard_title
+import app.larmu.ui.resources.heard_yes
+import app.larmu.ui.resources.ready_body
+import app.larmu.ui.resources.ready_firstTitle
+import app.larmu.ui.resources.ready_fix
+import app.larmu.ui.resources.ready_testNote
+import app.larmu.ui.resources.ready_title
+import app.larmu.ui.resources.ready_why_battery
+import app.larmu.ui.resources.ready_why_dnd
+import app.larmu.ui.resources.ready_why_exact
+import app.larmu.ui.resources.ready_why_fullscreen
+import app.larmu.ui.resources.ready_why_notif
+import app.larmu.ui.resources.ready_why_volume
+import app.larmu.ui.resources.rstate_ask
+import app.larmu.ui.resources.rstate_check
+import app.larmu.ui.resources.rstate_limited
+import app.larmu.ui.resources.rstate_off
+import app.larmu.ui.resources.rstate_ok
+import app.larmu.ui.resources.test_name
+import app.larmu.ui.text.resolve
+import app.larmu.ui.theme.AppText
+import app.larmu.ui.theme.LocalAppColors
+import app.larmu.ui.theme.LocalAppTypography
+import app.larmu.ui.theme.LocalLiveColors
+import app.larmu.ui.today.label
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * 준비 상태 sheet (design/final `SH.readiness`): the six checks with their state, why each matters and a 해결 button
+ * where one is not fine (system prompt or screen, read again on return), then the 1-minute test ring. Denying never
+ * blocks editing (ready.body, FR-002). [first] after the first save (ready.firstTitle). The signed-in per-device apply
+ * list joins with sign-in (I1).
+ */
+@Composable
+fun ReadinessSheet(
+    visible: Boolean,
+    first: Boolean,
+    states: Map<ReadinessIssue, ReadinessState>,
+    onFix: (ReadinessIssue) -> Unit,
+    onTest: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val title = stringResource(if (first) Res.string.ready_firstTitle else Res.string.ready_title)
+    LarmuBottomSheet(visible, onClose, title) {
+        SheetTitle(title)
+        SheetText(stringResource(Res.string.ready_body))
+        val line = LocalLiveColors.current.line
+        Column(Modifier.fillMaxWidth()) {
+            ReadinessIssue.entries.forEachIndexed { i, check ->
+                val divider = if (i == 0) Modifier else Modifier.drawBehind { drawLine(line(), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
+                ReadyItem(check, states[check] ?: ReadinessState.OK, divider) { onFix(check) }
+            }
+        }
+        AppText(stringResource(Res.string.ready_testNote), Modifier.padding(top = 12.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400)))
+        SheetActions {
+            LarmuButton(stringResource(Res.string.test_name), onTest, Modifier.fillMaxWidth(), size = ButtonSize.LARGE, icon = LarmuIcons.bell)
+            LarmuButton(stringResource(Res.string.common_close), onClose, Modifier.align(Alignment.CenterHorizontally), kind = ButtonKind.TEXT)
+        }
+    }
+}
+
+/** css `.ready-item`: icon in ok or warning colour, “name · state” and why, then ✓ or 해결. */
+@Composable
+private fun ReadyItem(check: ReadinessIssue, state: ReadinessState, modifier: Modifier, onFix: () -> Unit) {
+    val c = LocalAppColors.current
+    val type = LocalAppTypography.current
+    val ok = state == ReadinessState.OK
+    val name = stringResource(check.label)
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(check.icon, contentDescription = null, size = 22.dp, tint = rememberColor(if (ok) c.ok else c.warn))
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+            AppText("$name · ${stringResource(state.label)}", style = type.bodyS.copy(fontWeight = FontWeight(600)))
+            AppText(stringResource(check.why), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+        }
+        if (ok) {
+            val okLabel = stringResource(Res.string.rstate_ok)
+            Icon(LarmuIcons.check, contentDescription = null, size = 22.dp, tint = rememberColor(c.ok),
+                modifier = Modifier.semantics { contentDescription = okLabel; role = Role.Image })
+        } else {
+            LarmuButton(stringResource(Res.string.ready_fix), onFix, kind = ButtonKind.GLASS, size = ButtonSize.SMALL, label = LarmuText.ready_fixA11y(name = name).resolve())
+        }
+    }
+}
+
+/** 들렸나요 (design `SH.heard`): only a 'yes' is recorded as a successful test. */
+@Composable
+fun HeardSheet(visible: Boolean, onAnswer: (Boolean) -> Unit, onDismiss: () -> Unit) {
+    val title = stringResource(Res.string.heard_title)
+    LarmuBottomSheet(visible, onDismiss, title) {
+        SheetTitle(title)
+        SheetText(stringResource(Res.string.heard_body))
+        SheetActions {
+            LarmuButton(stringResource(Res.string.heard_yes), { onAnswer(true) }, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
+            LarmuButton(stringResource(Res.string.heard_no), { onAnswer(false) }, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS, size = ButtonSize.LARGE)
+        }
+    }
+}
+
+private val ReadinessIssue.icon: LarmuIcon get() = when (this) {
+    ReadinessIssue.EXACT_ALARM -> LarmuIcons.clock
+    ReadinessIssue.NOTIFICATIONS -> LarmuIcons.bell
+    ReadinessIssue.FULL_SCREEN_INTENT -> LarmuIcons.full
+    ReadinessIssue.ALARM_VOLUME -> LarmuIcons.volume
+    ReadinessIssue.BATTERY_OPTIMIZATION -> LarmuIcons.battery
+    ReadinessIssue.DO_NOT_DISTURB -> LarmuIcons.moon
+}
+
+private val ReadinessIssue.why: StringResource get() = when (this) {
+    ReadinessIssue.EXACT_ALARM -> Res.string.ready_why_exact
+    ReadinessIssue.NOTIFICATIONS -> Res.string.ready_why_notif
+    ReadinessIssue.FULL_SCREEN_INTENT -> Res.string.ready_why_fullscreen
+    ReadinessIssue.ALARM_VOLUME -> Res.string.ready_why_volume
+    ReadinessIssue.BATTERY_OPTIMIZATION -> Res.string.ready_why_battery
+    ReadinessIssue.DO_NOT_DISTURB -> Res.string.ready_why_dnd
+}
+
+private val ReadinessState.label: StringResource get() = when (this) {
+    ReadinessState.OK -> Res.string.rstate_ok
+    ReadinessState.ASK -> Res.string.rstate_ask
+    ReadinessState.OFF -> Res.string.rstate_off
+    ReadinessState.CHECK -> Res.string.rstate_check
+    ReadinessState.LIMITED -> Res.string.rstate_limited
+}

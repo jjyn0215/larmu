@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.larmu.ui.app.LocalAppClock
@@ -132,11 +131,7 @@ import kotlin.time.Duration.Companion.days
 fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEdit: (String) -> Unit, onReadiness: () -> Unit) {
     val ports = LocalPlatformPorts.current
     val clock = LocalAppClock.current
-    val model = viewModel { TodayViewModel(ports.alarms, clock) }
-    LifecycleResumeEffect(model) {
-        model.onForeground()
-        onPauseOrDispose { }
-    }
+    val model = viewModel { TodayViewModel(ports.alarms, clock) } // the shell re-reads the list on resume
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()

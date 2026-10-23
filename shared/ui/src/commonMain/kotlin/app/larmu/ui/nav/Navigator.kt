@@ -29,6 +29,14 @@ sealed interface Route {
         override val key = if (alarmId == null) "edit" else "edit/$alarmId"
     }
 
+    /**
+     * 저장 결과 (design `result`): after saving [alarmId], [updated] = an edit rather than a new alarm, [first] = the first
+     * alarm saved on this device (then readiness is offered). Opened over 오늘 ([Navigator.resetTo]).
+     */
+    data class Result(val alarmId: String, val updated: Boolean = false, val first: Boolean = false) : Route {
+        override val key = "result/${if (updated) "u" else "c"}${if (first) "f" else ""}/$alarmId"
+    }
+
     companion object {
         /** Tab bar order: 오늘 · 함께 · 기록. */
         val tabs: List<Route> = listOf(Today, Together, History)
@@ -40,6 +48,9 @@ sealed interface Route {
             key == Settings.key -> Settings
             key == "edit" -> Edit()
             key.startsWith("edit/") -> Edit(key.removePrefix("edit/").ifEmpty { null })
+            key.startsWith("result/") -> key.removePrefix("result/").split('/', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() }?.let { (flags, id) ->
+                Result(id, updated = flags.startsWith("u"), first = flags.endsWith("f"))
+            }
             else -> null
         }
     }
@@ -104,6 +115,21 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
     fun push(route: Route) {
         require(!route.isTab) { "tabs are selected, not pushed: $route" }
         Snapshot.withMutableSnapshot {
+            entries += NavEntry("e${nextId++}", route)
+            lastChange = NavChange.PUSH
+        }
+    }
+
+    /**
+     * 오늘 with [route] on top, whatever was open (design: a save ends the editor with `stack = [today]` and shows the
+     * result). One atomic change; the host shows it as a push.
+     */
+    fun resetTo(route: Route) {
+        require(!route.isTab) { "tabs are selected: $route" }
+        Snapshot.withMutableSnapshot {
+            previousTabIndex = currentTab.tabIndex
+            entries.clear()
+            entries += tabRoot(Route.Today)
             entries += NavEntry("e${nextId++}", route)
             lastChange = NavChange.PUSH
         }

@@ -9,12 +9,14 @@ import app.larmu.engine.RingingCapabilities
 import app.larmu.engine.RingingMode
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
+import app.larmu.engine.RingingNotifications
 import app.larmu.engine.TestRings
 import app.larmu.ui.platform.AccountPort
 import app.larmu.ui.platform.AlarmGroupRef
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.AlarmsPort
+import app.larmu.ui.platform.AppSettingsPort
 import app.larmu.ui.platform.NextRing
 import app.larmu.ui.platform.AccountSummary
 import app.larmu.ui.platform.AndroidBackPort
@@ -25,11 +27,13 @@ import app.larmu.ui.platform.AndroidSharePort
 import app.larmu.ui.platform.AuthPort
 import app.larmu.ui.platform.AuthResult
 import app.larmu.ui.platform.ConnectivityPort
+import app.larmu.ui.platform.EndedTestRing
 import app.larmu.ui.platform.EnginePort
 import app.larmu.ui.platform.FileSavePort
 import app.larmu.ui.platform.GlassCapability
 import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.platform.ReadinessState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,8 +58,7 @@ class AndroidPlatformPorts(
 ) : PlatformPorts {
     override val engine = AndroidEnginePort(activity.applicationContext)
     override val alarms: AlarmsPort = AndroidAlarmsPort.get(activity)
-    val androidPermissions = AndroidPermissions(activity, askNotifications)
-    override val permissions = androidPermissions
+    override val permissions = AndroidPermissions(activity, askNotifications, RingingNotifications.CHANNEL_RINGING)
     override val auth = object : AuthPort {
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled // Credential Manager: I1
     }
@@ -67,6 +70,32 @@ class AndroidPlatformPorts(
     override val haptics = AndroidHaptics(activity.window.decorView)
     override val localeFormat = AndroidLocaleFormat(activity)
     override val account: AccountPort = SignedOutAccount
+    override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
+}
+
+/** App settings in the app's credential-encrypted preferences, one instance per process (A2: past the first start). */
+class AndroidAppSettings private constructor(context: Context) : AppSettingsPort {
+    private val prefs = context.applicationContext.getSharedPreferences("larmu.app_settings", Context.MODE_PRIVATE)
+    private val state = MutableStateFlow(prefs.getBoolean(ONBOARDED, false))
+    override val onboarded: StateFlow<Boolean> = state.asStateFlow()
+
+    override fun setOnboarded() {
+        prefs.edit().putBoolean(ONBOARDED, true).apply()
+        state.value = true
+    }
+
+    companion object {
+        private const val ONBOARDED = "onboarded"
+        @Volatile private var instance: AndroidAppSettings? = null
+
+        fun get(context: Context): AndroidAppSettings = instance ?: synchronized(this) {
+            instance ?: AndroidAppSettings(context).also { instance = it }
+        }
+
+        /** Tests only: a new Application per Robolectric test. */
+        @androidx.annotation.VisibleForTesting
+        fun resetForTest() = synchronized(this) { instance = null }
+    }
 }
 
 /** Until sign-in (I1) there is no account: local-only ledger, the header shows the signed-out profile. */
@@ -80,31 +109,69 @@ class AndroidEnginePort(context: Context) : EnginePort {
     override fun requestReschedule() = EngineHost.get(context).submit { it.reconcileAll("UI") }
 
     /** One-time alarm at the next whole minute at least 60 s ahead, in the device zone (FR-002 test ring). */
-    override fun startTestRing(withSound: Boolean) {
+    override fun startTestRing(withSound: Boolean): Instant {
         val zone = TimeZone.currentSystemDefault()
-        val at = nextWholeMinute(Clock.System.now() + 60.seconds).toLocalDateTime(zone)
+        val instant = nextWholeMinute(Clock.System.now() + 60.seconds)
+        val at = instant.toLocalDateTime(zone)
         val title = context.getString(R.string.test_alarm_title)
         val rule = ScheduleRule(LocalTime(at.hour, at.minute), WeekdaySet.NONE, zone.id, at.date)
         EngineHost.get(context).submit { core ->
             core.createLocalAlarm(EngineCore.NewAlarm(title, rule, if (withSound) RingingMode.SOUND else RingingMode.VIBRATE_ONLY))?.let { TestRings.add(context, it) }
         }
+        return instant
     }
 
-    override fun readinessIssues(): Set<ReadinessIssue> = RingingCapabilities.read(context).issues()
+    override fun readiness(): Map<ReadinessIssue, ReadinessState> =
+        RingingCapabilities.read(context).states(notificationsNeverAsked = AndroidPermissions.notificationsNeverAsked(context))
+
+    /** On the engine thread: how each unanswered test ended, then [chooseEndedTest]. */
+    override suspend fun endedTestRing(): EndedTestRing? = suspendCancellableCoroutine { cont ->
+        EngineHost.get(context).submit(onError = { cont.resume(null) }) { core ->
+            val ends = TestRings.unanswered(context).mapNotNull { id -> core.lastRingEnd(id)?.let { id to it } }.toMap()
+            val (ask, closed) = chooseEndedTest(ends)
+            closed.forEach { (id, result) -> TestRings.record(context, id, result) }
+            cont.resume(ask)
+        }
+    }
+
+    override fun answerTestRing(id: String, heard: Boolean?) = TestRings.record(context, id, when (heard) {
+        true -> TestRings.Result.HEARD
+        false -> TestRings.Result.NOT_HEARD
+        null -> TestRings.Result.NO_ANSWER
+    })
 
     companion object {
         fun nextWholeMinute(at: Instant): Instant = Instant.fromEpochSeconds((at.epochSeconds + if (at.nanosecondsOfSecond > 0) 1 else 0).let { (it + 59) / 60 * 60 })
     }
 }
 
-/** Every check that is not fine counts, like the design's readiness list (battery optimization included). */
-fun RingingCapabilities.issues(): Set<ReadinessIssue> = buildSet {
-    if (!exactAlarm) add(ReadinessIssue.EXACT_ALARM)
-    if (!(notifications && ringingChannelEnabled)) add(ReadinessIssue.NOTIFICATIONS)
-    if (!fullScreenIntent) add(ReadinessIssue.FULL_SCREEN_INTENT)
-    if (alarmVolume <= 0) add(ReadinessIssue.ALARM_VOLUME)
-    if (dndActive) add(ReadinessIssue.DO_NOT_DISTURB)
-    if (!ignoringBatteryOptimizations) add(ReadinessIssue.BATTERY_OPTIMIZATION)
+/**
+ * Each check as the design's readiness list shows it (`rstate`): notifications not yet asked on Android 13+ are 허용 필요,
+ * otherwise off; battery optimization is a recommendation (확인 필요); Do Not Disturb that silences alarms is 제한됨.
+ */
+fun RingingCapabilities.states(notificationsNeverAsked: Boolean): Map<ReadinessIssue, ReadinessState> = mapOf(
+    ReadinessIssue.EXACT_ALARM to if (exactAlarm) ReadinessState.OK else ReadinessState.OFF,
+    ReadinessIssue.NOTIFICATIONS to when {
+        notifications && ringingChannelEnabled -> ReadinessState.OK
+        notificationsNeverAsked -> ReadinessState.ASK
+        else -> ReadinessState.OFF
+    },
+    ReadinessIssue.FULL_SCREEN_INTENT to if (fullScreenIntent) ReadinessState.OK else ReadinessState.OFF,
+    ReadinessIssue.ALARM_VOLUME to if (alarmVolume > 0) ReadinessState.OK else ReadinessState.OFF,
+    ReadinessIssue.BATTERY_OPTIMIZATION to if (ignoringBatteryOptimizations) ReadinessState.OK else ReadinessState.CHECK,
+    ReadinessIssue.DO_NOT_DISTURB to if (dndBlocksAlarms) ReadinessState.LIMITED else ReadinessState.OK,
+)
+
+/**
+ * Which ended test ring to ask 들렸나요 about: the latest one that rang (a timed-out one only gets the notice); tests that
+ * never rang and earlier finished ones are closed without asking (returned results).
+ */
+fun chooseEndedTest(ends: Map<String, EngineCore.RingEnd>): Pair<EndedTestRing?, Map<String, TestRings.Result>> {
+    val rang = ends.filterValues { it.kind != EngineCore.RingEndKind.NOT_RUNG }.toList().sortedBy { it.second.at }
+    val closed = ends.filterValues { it.kind == EngineCore.RingEndKind.NOT_RUNG }.mapValues { TestRings.Result.NOT_RUNG } +
+        rang.dropLast(1).associate { it.first to TestRings.Result.SUPERSEDED }
+    val ask = rang.lastOrNull()?.let { (id, end) -> EndedTestRing(id, timedOut = end.kind == EngineCore.RingEndKind.TIMED_OUT) }
+    return ask to closed
 }
 
 /**

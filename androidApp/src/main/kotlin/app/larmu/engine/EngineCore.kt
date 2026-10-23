@@ -10,6 +10,7 @@ import app.larmu.shared.domain.CompactPhase
 import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.LedgerEntry
 import app.larmu.shared.domain.LocalConsent
+import app.larmu.shared.domain.Mark
 import app.larmu.shared.domain.MemberActionGate
 import app.larmu.shared.domain.MemberEvent
 import app.larmu.shared.domain.MemberOccurrence
@@ -240,6 +241,38 @@ class EngineCore(
             val optedIn = definition.scope != AlarmScope.GROUP || ledger.loadConsent(s.ns, id, s.userId)?.confirmed?.optedIn == true
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false, optedIn, next)
         }
+    }
+
+    /** How an alarm's ring ended on this device: dismissed, rang out unanswered, or never got to ring (closed or expired). */
+    enum class RingEndKind { DISMISSED, TIMED_OUT, NOT_RUNG }
+
+    data class RingEnd(val kind: RingEndKind, val at: Instant)
+
+    /**
+     * The latest ended occurrence of [alarmId] (the 1-minute test, FR-002 들렸나요); null while it is still to come,
+     * ringing or snoozed, and while CE is locked. Read from the member state the reducer wrote, nothing is decided here.
+     */
+    fun lastRingEnd(alarmId: String): RingEnd? {
+        val ledger = ledgerAccess() ?: return null
+        val s = session(ledger)
+        val now = clock.now()
+        return ledger.occurrences(s.ns, alarmId).mapNotNull { row ->
+            val planned = ledger.planned(row)
+            val member = ledger.loadMember(s.ns, row.occurrence_id, s.userId)
+            if (member == null) {
+                val closed = row.desired_state == "CANCELLED" || row.desired_state == "FINALIZED" || now >= planned.expiresAt
+                return@mapNotNull if (closed) RingEnd(RingEndKind.NOT_RUNG, planned.plannedAt) else null
+            }
+            when (member.status(now)) {
+                MemberStatus.DISMISSED -> RingEnd(RingEndKind.DISMISSED, member.journal.filter { it.type == ActionType.DISMISS }.maxOfOrNull { it.at } ?: member.confirmed.actionAt ?: now)
+                MemberStatus.MISSED, MemberStatus.EXPIRED -> {
+                    val rang = member.marks.any { it is Mark.Ring }
+                    val missedAt = member.marks.filterIsInstance<Mark.Miss>().maxOfOrNull { it.at } ?: planned.expiresAt
+                    RingEnd(if (rang) RingEndKind.TIMED_OUT else RingEndKind.NOT_RUNG, missedAt)
+                }
+                else -> null
+            }
+        }.maxByOrNull { it.at }
     }
 
     // ------------------------------------------------------------------ reconcile (PRD 6.3.6 self-healing)

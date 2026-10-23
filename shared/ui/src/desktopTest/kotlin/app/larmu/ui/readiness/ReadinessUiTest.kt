@@ -1,0 +1,175 @@
+package app.larmu.ui.readiness
+
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.larmu.shared.domain.WeekdaySet
+import app.larmu.ui.ProvideResumedLifecycle
+import app.larmu.ui.TestPretendard
+import app.larmu.ui.accessibleName
+import app.larmu.ui.app.LarmuApp
+import app.larmu.ui.app.ShellViewModel
+import app.larmu.ui.nav.Navigator
+import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.EndedTestRing
+import app.larmu.ui.platform.NextRing
+import app.larmu.ui.platform.PreviewAlarms
+import app.larmu.ui.platform.PreviewEngine
+import app.larmu.ui.platform.PreviewPermissions
+import app.larmu.ui.platform.PreviewPorts
+import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.platform.ReadinessState
+import app.larmu.ui.theme.ThemeMode
+import app.larmu.ui.withLocale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** A2 준비 상태 and the 1-minute test (FR-002): the six checks with their state and fixes, the test, 들렸나요. */
+@OptIn(ExperimentalTestApi::class)
+class ReadinessUiTest {
+    @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
+    @AfterTest fun noMain() = Dispatchers.resetMain()
+
+    private val clock = object : Clock { override fun now() = Instant.parse("2026-10-23T22:00:10Z") }
+    private val alarm = AlarmItem("a", "출근 준비", LocalTime(7, 0), WeekdaySet.EVERY_DAY, "UTC", true, next = NextRing(Instant.parse("2026-10-24T07:00:00Z")))
+    private val mixed = mapOf(
+        ReadinessIssue.EXACT_ALARM to ReadinessState.OFF, ReadinessIssue.NOTIFICATIONS to ReadinessState.ASK,
+        ReadinessIssue.FULL_SCREEN_INTENT to ReadinessState.OK, ReadinessIssue.ALARM_VOLUME to ReadinessState.OK,
+        ReadinessIssue.BATTERY_OPTIMIZATION to ReadinessState.CHECK, ReadinessIssue.DO_NOT_DISTURB to ReadinessState.LIMITED,
+    )
+
+    private fun app(engine: PreviewEngine, permissions: PreviewPermissions = PreviewPermissions(), fontScale: Float = 1f, height: Float = 3600f, block: SkikoComposeUiTest.() -> Unit) =
+        runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
+            setContent {
+                val ports = remember { PreviewPorts(engine = engine, permissions = permissions, alarms = PreviewAlarms(listOf(alarm))) }
+                ProvideResumedLifecycle {
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = Navigator.start(), clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                }
+            }
+            waitForIdle()
+            block()
+        }
+
+    private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun theSheetShowsEveryCheckAndOpensItsFix() = withLocale("ko") {
+        val permissions = PreviewPermissions()
+        app(PreviewEngine(mixed, clock), permissions) {
+            assertTrue(has("울림 준비 · 확인 필요 4개"))
+            onNodeWithText("울림 준비 · 확인 필요 4개").performClick()
+            waitForIdle()
+            assertTrue(has("울림 준비 상태") && has("거부해도 알람은 편집할 수 있어요. 다만 아래 항목이 막히면 늦게 울리거나 소리가 안 날 수 있어요."))
+            listOf("정확한 알람 · 꺼짐", "알림 · 허용 필요", "전체 화면 알림 · 정상", "알람 음량 · 정상", "배터리 최적화 · 확인 필요", "방해 금지 · 제한됨").forEach { assertTrue(has(it), it) }
+            val fixes = onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.accessibleName }.filter { it.endsWith("해결") }
+            assertEquals(listOf("정확한 알람 해결", "알림 해결", "배터리 최적화 해결", "방해 금지 해결"), fixes, "design order, only where not fine")
+            assertEquals(2, onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("정상"))).fetchSemanticsNodes().size, "✓ for the fine ones")
+            onNodeWithContentDescription("알림 해결").performClick()
+            onNodeWithContentDescription("방해 금지 해결").performClick()
+            assertEquals(listOf(ReadinessIssue.NOTIFICATIONS, ReadinessIssue.DO_NOT_DISTURB), permissions.opened)
+            assertTrue(has("울림 준비 상태"), "the sheet stays open: the state is read again on return")
+        }
+    }
+
+    @Test fun aFixThatCannotOpenSaysSo() = withLocale("ko") {
+        app(PreviewEngine(mixed, clock), PreviewPermissions(available = false)) {
+            onNodeWithContentDescription("울림 준비 상태 · 확인 필요 4개").performClick() // the header shield opens the same sheet
+            waitForIdle()
+            onNodeWithContentDescription("정확한 알람 해결").performClick()
+            waitForIdle()
+            assertTrue(has("이 기기에서는 그 설정 화면을 열 수 없어요. 설정 앱에서 직접 확인해 주세요."))
+        }
+    }
+
+    @Test fun theTestIsScheduledAndTheSheetSaysWhen() = withLocale("ko") {
+        val engine = PreviewEngine.withIssues(emptySet(), clock)
+        app(engine) {
+            onNodeWithText("울림 준비 완료").performClick()
+            waitForIdle()
+            onNodeWithText("1분 시험 울림").performClick()
+            waitForIdle()
+            assertEquals(listOf(true), engine.testRings, "with sound")
+            assertFalse(has("울림 준비 상태"), "the sheet closes")
+            assertTrue(has("1분 시험 울림 · 22:02에 울려요"), "the next whole minute at least 60 s away")
+        }
+    }
+
+    @Test fun afterATestRingHeardIsAskedOnceAndRecorded() = withLocale("ko") {
+        val engine = PreviewEngine.withIssues(emptySet(), clock).apply { ended = EndedTestRing("t1", timedOut = false) }
+        app(engine) {
+            assertTrue(has("실제로 소리가 들렸나요?") && has("들렸다고 답한 경우에만 ‘시험 성공’으로 기록해요."))
+            onNodeWithText("네, 들렸어요").performClick()
+            waitForIdle()
+            assertEquals(listOf<Pair<String, Boolean?>>("t1" to true), engine.answers)
+            assertTrue(has("좋아요 · 실제로 들린 것을 기록했어요"))
+            assertFalse(has("실제로 소리가 들렸나요?"))
+        }
+        val no = PreviewEngine.withIssues(emptySet(), clock).apply { ended = EndedTestRing("t2", timedOut = false) }
+        app(no) {
+            onNodeWithText("아니요, 안 들렸어요").performClick()
+            waitForIdle()
+            assertEquals(listOf<Pair<String, Boolean?>>("t2" to false), no.answers)
+            assertTrue(has("음량·방해 금지·배터리 설정을 확인해 보세요"))
+        }
+    }
+
+    @Test fun aTestThatRangOutOnlyGetsTheNotice() = withLocale("ko") {
+        val engine = PreviewEngine.withIssues(emptySet(), clock).apply { ended = EndedTestRing("t3", timedOut = true) }
+        app(engine) {
+            assertTrue(has("10분 동안 응답이 없어 자동으로 멈췄어요"))
+            assertFalse(has("실제로 소리가 들렸나요?"))
+            assertEquals(listOf<Pair<String, Boolean?>>("t3" to null), engine.answers)
+        }
+    }
+
+    @Test fun returningFromTheSystemScreenReadsTheStateAgain() {
+        val engine = PreviewEngine(mixed, clock)
+        val shell = ShellViewModel(engine)
+        shell.onForeground()
+        assertEquals(setOf(ReadinessIssue.EXACT_ALARM, ReadinessIssue.NOTIFICATIONS, ReadinessIssue.BATTERY_OPTIMIZATION, ReadinessIssue.DO_NOT_DISTURB), shell.readinessIssues.value)
+        engine.states = mixed + (ReadinessIssue.EXACT_ALARM to ReadinessState.OK)
+        shell.onForeground() // the activity resumed: no callback is needed
+        assertEquals(ReadinessState.OK, shell.readiness.value[ReadinessIssue.EXACT_ALARM])
+        assertFalse(ReadinessIssue.EXACT_ALARM in shell.readinessIssues.value)
+    }
+
+    @Test fun nothingIsCutAndEveryControlIsNamedAtFontScale2() {
+        for (lang in listOf("ko", "en")) withLocale(lang) {
+            // Tall enough that the sheet does not scroll: a scrolled-away line would look cut to this check.
+            app(PreviewEngine(mixed, clock), fontScale = 2f, height = 9000f) {
+                onNodeWithText(if (lang == "ko") "울림 준비 · 확인 필요 4개" else "Readiness · 4 to check").performClick()
+                waitForIdle()
+                val min = with(density) { 48.dp.toPx() } - 0.5f
+                onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach {
+                    assertTrue(it.accessibleName.isNotBlank(), "$lang unnamed control ${it.config}")
+                    assertTrue(it.size.width >= min && it.size.height >= min, "$lang ${it.accessibleName} ${it.size}")
+                }
+                onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().forEach { n ->
+                    val clipped = n.boundsInRoot
+                    assertTrue(clipped.width >= n.size.width - 1f && clipped.height >= n.size.height - 1f, "$lang cut: ${n.accessibleName} ${n.size} → ${clipped.size}")
+                }
+            }
+        }
+    }
+}

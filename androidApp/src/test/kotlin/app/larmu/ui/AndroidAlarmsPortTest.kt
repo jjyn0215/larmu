@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
 class AndroidAlarmsPortTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
 
-    @After fun reset() { EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest() }
+    @After fun reset() { EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest(); AndroidAppSettings.resetForTest() }
 
     /** Waits for everything queued on the engine thread before this call. */
     private fun drain() = EngineHost.get(context).call { }

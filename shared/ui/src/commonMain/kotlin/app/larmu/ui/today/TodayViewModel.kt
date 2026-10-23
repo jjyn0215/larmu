@@ -32,8 +32,6 @@ class TodayViewModel(private val alarms: AlarmsPort, private val clock: Clock) :
     private val toasts = MutableSharedFlow<Toast>(extraBufferCapacity = 4)
     val messages: SharedFlow<Toast> = toasts.asSharedFlow()
 
-    fun onForeground() = alarms.refresh()
-
     fun setEnabled(alarmId: String, enabled: Boolean) {
         viewModelScope.launch {
             val after = alarms.setEnabled(alarmId, enabled)

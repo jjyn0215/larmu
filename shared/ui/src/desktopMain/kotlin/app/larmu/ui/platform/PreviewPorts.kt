@@ -3,7 +3,9 @@ package app.larmu.ui.platform
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.datetime.Clock
 import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.toJavaLocalDate
@@ -16,16 +18,9 @@ import java.util.Locale
  * engine, tray and packaging come in M10 (m4-m5-plan §1.6). Nothing here schedules or rings.
  */
 class PreviewPorts(
-    override val engine: EnginePort = object : EnginePort {
-        override fun requestReschedule() = Unit
-        override fun startTestRing(withSound: Boolean) = Unit
-        override fun readinessIssues(): Set<ReadinessIssue> = emptySet()
-    },
+    override val engine: EnginePort = PreviewEngine(),
     override val alarms: AlarmsPort = PreviewAlarms(),
-    override val permissions: PermissionPort = object : PermissionPort {
-        override fun isGranted(permission: AppPermission) = true
-        override fun request(permission: AppPermission, onResult: (granted: Boolean) -> Unit) = onResult(true)
-    },
+    override val permissions: PermissionPort = PreviewPermissions(),
     override val auth: AuthPort = object : AuthPort {
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled
     },
@@ -51,6 +46,7 @@ class PreviewPorts(
     override val account: AccountPort = object : AccountPort {
         override val account = MutableStateFlow<AccountSummary?>(null)
     },
+    override val settings: AppSettingsPort = PreviewSettings(),
 ) : PlatformPorts
 
 /**
@@ -95,4 +91,61 @@ class PreviewLocaleFormat(private val h24: Boolean = true, private val firstDay:
     override fun weekdayShort(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.SHORT, Locale.getDefault())
 
     override fun zoneName(zoneId: String): String = zoneId.substringAfterLast('/').replace('_', ' ')
+}
+
+/**
+ * No engine on desktop until M10: readiness is whatever [states] says (all fine by default), a test ring is only
+ * recorded ([testRings]) and [ended] plays back a finished one; [answers] keeps what was answered.
+ */
+class PreviewEngine(
+    var states: Map<ReadinessIssue, ReadinessState> = ReadinessIssue.entries.associateWith { ReadinessState.OK },
+    private val clock: Clock = Clock.System,
+) : EnginePort {
+    val testRings = mutableListOf<Boolean>()
+    var ended: EndedTestRing? = null
+    val answers = mutableListOf<Pair<String, Boolean?>>()
+
+    override fun requestReschedule() = Unit
+
+    override fun startTestRing(withSound: Boolean): Instant {
+        testRings += withSound
+        val now = clock.now()
+        return Instant.fromEpochSeconds((now.epochSeconds + 60 + 59) / 60 * 60)
+    }
+
+    override fun readiness(): Map<ReadinessIssue, ReadinessState> = states
+
+    override suspend fun endedTestRing(): EndedTestRing? = ended
+
+    companion object {
+        /** [issues] OFF (battery: CHECK), the rest OK. */
+        fun withIssues(issues: Set<ReadinessIssue>, clock: Clock = Clock.System) = PreviewEngine(ReadinessIssue.entries.associateWith {
+            when {
+                it !in issues -> ReadinessState.OK
+                it == ReadinessIssue.BATTERY_OPTIMIZATION -> ReadinessState.CHECK
+                else -> ReadinessState.OFF
+            }
+        }, clock)
+    }
+
+    override fun answerTestRing(id: String, heard: Boolean?) {
+        answers += id to heard
+        if (ended?.id == id) ended = null
+    }
+}
+
+/** Records which fixes were opened; with [available] false nothing can be opened (an OEM without the screen). */
+class PreviewPermissions(var available: Boolean = true) : PermissionPort {
+    val opened = mutableListOf<ReadinessIssue>()
+
+    override fun openFix(check: ReadinessIssue): Boolean {
+        if (available) opened += check
+        return available
+    }
+}
+
+/** In memory; [onboarded] true by default (previews show 오늘 itself), false to see 첫 시작. */
+class PreviewSettings(onboarded: Boolean = true) : AppSettingsPort {
+    override val onboarded = MutableStateFlow(onboarded)
+    override fun setOnboarded() { onboarded.value = true }
 }

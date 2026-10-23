@@ -115,7 +115,7 @@ class EngineDiagnosticsActivity : ComponentActivity() {
                 if (Build.VERSION.SDK_INT >= 34) startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
             })
             Line(R.string.diag_ready_volume, c.alarmVolume > 0, null)
-            Line(R.string.diag_ready_dnd, !c.dndActive, null)
+            Line(R.string.diag_ready_dnd, !c.dndBlocksAlarms, null)
             Line(R.string.diag_ready_battery, c.ignoringBatteryOptimizations, null, okText = R.string.state_unrestricted, failText = R.string.state_optimized)
         }
     }

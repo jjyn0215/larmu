@@ -2,8 +2,8 @@ package app.larmu.ui.platform
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlarmManager
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,7 +12,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import android.icu.text.TimeZoneNames
 import android.icu.util.ULocale
@@ -120,39 +119,73 @@ class AndroidHaptics(private val view: View) : Haptics {
 }
 
 /**
- * Permission and special-access state, and the way to ask: the notification runtime prompt where it exists, otherwise
- * the system screen for that access (exact alarms, full-screen intent, battery). [onResume] answers the waiting
- * requests with the state found when the user comes back. A2 adds the explanation screens around it.
+ * Fixing a readiness check (A2, A1 review L3): Android's notification prompt while it still asks, otherwise the system
+ * screen for that check (exact alarms, notification or channel settings, full-screen intent, sound, battery
+ * optimization list — no direct exemption request, PRD 5.2 — and Do Not Disturb). A missing screen (some makers) falls
+ * back to the app's details, then to Settings. Nothing waits for a result: the shell reads the state again on resume.
  */
-class AndroidPermissions(private val activity: Activity, private val askNotifications: (() -> Unit)? = null) : PermissionPort {
-    private val waiting = mutableListOf<Pair<AppPermission, (Boolean) -> Unit>>()
-
-    override fun isGranted(permission: AppPermission): Boolean = when (permission) {
-        AppPermission.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= 33) activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            else activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        AppPermission.EXACT_ALARM -> Build.VERSION.SDK_INT < 31 || activity.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-        AppPermission.FULL_SCREEN_INTENT -> Build.VERSION.SDK_INT < 34 || activity.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
-        AppPermission.IGNORE_BATTERY_OPTIMIZATIONS -> activity.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(activity.packageName)
+class AndroidPermissions(
+    private val activity: Activity,
+    private val askNotifications: (() -> Unit)? = null,
+    private val ringingChannel: String? = null,
+) : PermissionPort {
+    override fun openFix(check: ReadinessIssue): Boolean {
+        val pkg = Uri.parse("package:${activity.packageName}")
+        val screen: Intent? = when (check) {
+            ReadinessIssue.NOTIFICATIONS -> {
+                if (askNotifications != null && canPrompt()) {
+                    markNotificationsAsked(activity)
+                    askNotifications.invoke()
+                    return true
+                }
+                val manager = activity.getSystemService(NotificationManager::class.java)
+                val channel = ringingChannel?.let { manager.getNotificationChannel(it) }
+                if (manager.areNotificationsEnabled() && channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel.id)
+                } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+            }
+            ReadinessIssue.EXACT_ALARM -> if (Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg) else null
+            ReadinessIssue.FULL_SCREEN_INTENT -> if (Build.VERSION.SDK_INT >= 34) Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg) else null
+            ReadinessIssue.ALARM_VOLUME -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            ReadinessIssue.BATTERY_OPTIMIZATION -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            ReadinessIssue.DO_NOT_DISTURB -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+        }
+        return start(screen) || start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)) || start(Intent(Settings.ACTION_SETTINGS))
     }
 
-    override fun request(permission: AppPermission, onResult: (granted: Boolean) -> Unit) {
-        if (isGranted(permission)) return onResult(true)
-        waiting += permission to onResult
-        val pkg = Uri.parse("package:${activity.packageName}")
-        when (permission) {
-            AppPermission.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= 33 && askNotifications != null) askNotifications.invoke()
-                else activity.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName))
-            AppPermission.EXACT_ALARM -> activity.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg))
-            AppPermission.FULL_SCREEN_INTENT -> activity.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg))
-            // No direct exemption request (PRD 5.2): the battery optimization list, where the user picks the app.
-            AppPermission.IGNORE_BATTERY_OPTIMIZATIONS -> activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    /** The runtime prompt still shows: API 33+, not granted, and never asked or Android wants a second ask (rationale). */
+    private fun canPrompt(): Boolean = Build.VERSION.SDK_INT >= 33 &&
+        activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+        (!notificationsAsked(activity) || activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+
+    private fun start(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return try {
+            activity.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 
-    /** Call from the activity's onResume (and the notification prompt's result). */
-    fun onResume() {
-        val answered = waiting.toList()
-        waiting.clear()
-        answered.forEach { (permission, onResult) -> onResult(isGranted(permission)) }
+    companion object {
+        private const val PREFS = "larmu.permissions"
+        private const val NOTIFICATIONS_ASKED = "notifications_asked"
+
+        fun notificationsAsked(context: Context): Boolean =
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(NOTIFICATIONS_ASKED, false)
+
+        private fun markNotificationsAsked(context: Context) {
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(NOTIFICATIONS_ASKED, true).apply()
+        }
+
+        /**
+         * 허용 필요 rather than 꺼짐: API 33+, not granted and this app never showed the prompt (readiness labels; app
+         * context, no activity needed).
+         */
+        fun notificationsNeverAsked(context: Context): Boolean = Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !notificationsAsked(context)
     }
 }

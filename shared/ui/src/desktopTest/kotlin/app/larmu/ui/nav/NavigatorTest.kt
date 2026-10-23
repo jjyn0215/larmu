@@ -67,6 +67,18 @@ class NavigatorTest {
         assertEquals(stack, nav.backStack.toList())
     }
 
+    /** A save ends the editor: whatever was open, 오늘 with the result on top (design `completeSave`: stack = [today]). */
+    @Test fun resetToPutsTheResultOverToday() {
+        val nav = Navigator.start(Route.History)
+        nav.push(Route.Settings)
+        nav.push(Route.Edit())
+        nav.resetTo(Route.Result("a-1", first = true))
+        assertEquals(listOf(Route.Today, Route.Result("a-1", first = true)), nav.backStack.map { it.route })
+        assertEquals(NavChange.PUSH, nav.lastChange)
+        assertTrue(nav.back())
+        assertEquals(listOf(Route.Today), nav.backStack.map { it.route }, "back from the result: 오늘")
+    }
+
     @Test fun theStackSurvivesSaveAndRestore() {
         val nav = Navigator.start(Route.Together)
         nav.push(Route.Settings)
@@ -81,7 +93,11 @@ class NavigatorTest {
     }
 
     @Test fun routesParseBackFromTheirKeys() {
-        for (r in listOf(Route.Today, Route.Together, Route.History, Route.Settings, Route.Edit(), Route.Edit("id-1"))) assertEquals(r, Route.parse(r.key))
+        val routes = listOf(Route.Today, Route.Together, Route.History, Route.Settings, Route.Edit(), Route.Edit("id-1"),
+            Route.Result("a-1"), Route.Result("a-1", updated = true), Route.Result("a-1", first = true), Route.Result("a/1", updated = true, first = true))
+        for (r in routes) assertEquals(r, Route.parse(r.key))
+        assertNull(Route.parse("result/c/"))
+        assertNull(Route.parse("result/x"))
         assertEquals(listOf(0, 1, 2, -1), listOf(Route.Today, Route.Together, Route.History, Route.Settings).map { it.tabIndex })
     }
 }

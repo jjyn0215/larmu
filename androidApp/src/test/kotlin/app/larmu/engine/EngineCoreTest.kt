@@ -507,6 +507,31 @@ class EngineCoreTest {
         assertEquals(kst("2026-10-21T06:30"), moved.next!!.at)
     }
 
+    /** FR-002 들렸나요: how the test ring ended comes from the member state (dismissed, rang out, never rang). */
+    @Test fun lastRingEndTellsDismissedTimedOutAndNeverRung() {
+        val once = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))
+        val dismissed = create(once)
+        val timedOut = create(once.copy(localTime = LocalTime(7, 30)))
+        val cancelled = create(once.copy(localTime = LocalTime(8, 0)))
+        assertNull(rig.core.lastRingEnd(dismissed), "still to come")
+        at("2026-10-20T07:00")
+        fire(occ(dismissed, "2026-10-20T07:00"))
+        assertNull(rig.core.lastRingEnd(dismissed), "ringing")
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(occ(dismissed, "2026-10-20T07:00"), ActionType.DISMISS))
+        assertEquals(EngineCore.RingEnd(EngineCore.RingEndKind.DISMISSED, kst("2026-10-20T07:01")), rig.core.lastRingEnd(dismissed))
+
+        at("2026-10-20T07:30")
+        val ring = occ(timedOut, "2026-10-20T07:30")
+        fire(ring)
+        at("2026-10-20T07:40")
+        rig.core.onRingDeadline(ring, rig.ringing.started.last().cycleId)
+        assertEquals(EngineCore.RingEndKind.TIMED_OUT, rig.core.lastRingEnd(timedOut)?.kind)
+
+        rig.core.setAlarmEnabled(cancelled, false)
+        assertEquals(EngineCore.RingEndKind.NOT_RUNG, rig.core.lastRingEnd(cancelled)?.kind, "switched off before it rang")
+    }
+
     @Test fun reviewReceiveOffKeepsAnOccurrenceThatHasMemberStateAsATombstone() {
         val alarm = create()
         val today = occ(alarm, "2026-10-20T07:00")

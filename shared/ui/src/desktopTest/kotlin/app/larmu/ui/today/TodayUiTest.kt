@@ -31,7 +31,7 @@ import app.larmu.ui.platform.PreviewAlarms
 import app.larmu.ui.platform.PreviewLocaleFormat
 import app.larmu.ui.platform.PreviewPorts
 import app.larmu.ui.platform.ReadinessIssue
-import app.larmu.ui.platform.EnginePort
+import app.larmu.ui.platform.PreviewEngine
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
 import kotlinx.coroutines.Dispatchers
@@ -83,11 +83,7 @@ class TodayUiTest {
                 PreviewPorts(
                     alarms = alarms,
                     localeFormat = PreviewLocaleFormat(h24 = h24),
-                    engine = object : EnginePort {
-                        override fun requestReschedule() = Unit
-                        override fun startTestRing(withSound: Boolean) = Unit
-                        override fun readinessIssues() = issues
-                    },
+                    engine = PreviewEngine.withIssues(issues),
                 )
             }
             val direction = if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr

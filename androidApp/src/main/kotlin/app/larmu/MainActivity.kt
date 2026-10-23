@@ -25,8 +25,8 @@ import app.larmu.ui.theme.isLight
  * system's (back to home); everything else is the shared navigation's predictive back.
  */
 class MainActivity : ComponentActivity() {
-    private var ports: AndroidPlatformPorts? = null
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ports?.androidPermissions?.onResume() }
+    // The answer needs no handling: the activity resumes after the prompt and the shell reads readiness again (A1 review L3).
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,7 +36,6 @@ class MainActivity : ComponentActivity() {
             val connectivity = rememberAndroidConnectivity()
             val ports = remember(glass, connectivity) {
                 AndroidPlatformPorts(this, glass, connectivity, askNotifications = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) })
-                    .also { this.ports = it }
             }
             // ANDROID-CONVENTIONS 16: a dark system theme starts as 항상 어둡게 (the setting itself is A8).
             val mode = if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
@@ -49,6 +48,5 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         EngineHost.get(this).submit { it.reconcileAll("FOREGROUND"); ReconcileScheduler.ensure(this) }
-        ports?.androidPermissions?.onResume()
     }
 }

@@ -12,6 +12,7 @@ import app.larmu.MainActivity
 import app.larmu.engine.RingingCapabilities
 import app.larmu.ui.nav.topNavEntryLifecycleState
 import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.platform.ReadinessState
 import app.larmu.engine.EngineHost
 import org.junit.After
 import org.junit.Test
@@ -32,7 +33,7 @@ import kotlin.test.assertTrue
 @Config(sdk = [35])
 class MainActivityShellTest {
     // Robolectric makes a new Application per test: drop the process-wide engine and alarm list of the previous one.
-    @After fun reset() { EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest() }
+    @After fun reset() { EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest(); AndroidAppSettings.resetForTest() }
 
     private fun View.composeViews(): List<ComposeView> = when (this) {
         is ComposeView -> listOf(this)
@@ -77,9 +78,18 @@ class MainActivityShellTest {
 
     @Test fun readinessCountsEveryCheckThatIsNotFine() {
         val fine = RingingCapabilities(sdkInt = 35, exactAlarm = true, fullScreenIntent = true, notifications = true, alarmVolume = 5,
-            ringingChannelEnabled = true, dndActive = false, ignoringBatteryOptimizations = true)
-        assertTrue(fine.issues().isEmpty())
-        val bad = fine.copy(exactAlarm = false, ringingChannelEnabled = false, fullScreenIntent = false, alarmVolume = 0, dndActive = true, ignoringBatteryOptimizations = false)
-        assertEquals(ReadinessIssue.entries.toSet(), bad.issues())
+            ringingChannelEnabled = true, dndBlocksAlarms = false, ignoringBatteryOptimizations = true)
+        assertTrue(fine.states(notificationsNeverAsked = false).values.all { it == ReadinessState.OK })
+        val bad = fine.copy(exactAlarm = false, ringingChannelEnabled = false, fullScreenIntent = false, alarmVolume = 0, dndBlocksAlarms = true, ignoringBatteryOptimizations = false)
+        assertEquals(
+            mapOf(
+                ReadinessIssue.EXACT_ALARM to ReadinessState.OFF, ReadinessIssue.NOTIFICATIONS to ReadinessState.OFF,
+                ReadinessIssue.FULL_SCREEN_INTENT to ReadinessState.OFF, ReadinessIssue.ALARM_VOLUME to ReadinessState.OFF,
+                ReadinessIssue.BATTERY_OPTIMIZATION to ReadinessState.CHECK, ReadinessIssue.DO_NOT_DISTURB to ReadinessState.LIMITED,
+            ),
+            bad.states(notificationsNeverAsked = false),
+        )
+        val notAsked = fine.copy(notifications = false).states(notificationsNeverAsked = true)
+        assertEquals(ReadinessState.ASK, notAsked[ReadinessIssue.NOTIFICATIONS], "Android 13+ before the prompt: 허용 필요")
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -55,6 +56,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.glass.glass
@@ -63,7 +65,9 @@ import app.larmu.ui.glass.toShadow
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.a11y_closeSheet
+import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
+import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.LocalReduceMotion
@@ -193,4 +197,22 @@ fun LarmuBottomSheet(
             }
         }
     }
+}
+
+/** css `.sheet h2`: the sheet's visible title (the pane title is [LarmuBottomSheet]'s `title`). */
+@Composable
+fun SheetTitle(text: String, modifier: Modifier = Modifier) {
+    AppText(text, modifier.padding(top = 6.dp, bottom = 8.dp).semantics { heading() }, style = LocalAppTypography.current.titleM)
+}
+
+/** css `.sheet p`: body text in ink-2. */
+@Composable
+fun SheetText(text: String, modifier: Modifier = Modifier) {
+    AppText(text, modifier.padding(bottom = 12.dp), style = LocalAppTypography.current.bodyS, color = LocalLiveColors.current.ink2)
+}
+
+/** css `.sheet .acts`: the sheet's actions stacked full width, 10dp apart, 18dp below the body. */
+@Composable
+fun SheetActions(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }

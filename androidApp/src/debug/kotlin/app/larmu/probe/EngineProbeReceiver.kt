@@ -120,7 +120,7 @@ class EngineProbeReceiver : BroadcastReceiver() {
             }))
             put("caps", buildJsonObject {
                 put("sdk", caps.sdkInt); put("exact", caps.exactAlarm); put("fsi", caps.fullScreenIntent); put("notifications", caps.notifications)
-                put("alarmVolume", caps.alarmVolume); put("channel", caps.ringingChannelEnabled); put("dnd", caps.dndActive)
+                put("alarmVolume", caps.alarmVolume); put("channel", caps.ringingChannelEnabled); put("dnd", caps.dndBlocksAlarms)
             })
             put("locked", context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
             put("interactive", context.getSystemService(PowerManager::class.java).isInteractive)

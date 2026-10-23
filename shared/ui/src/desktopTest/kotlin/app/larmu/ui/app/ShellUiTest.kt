@@ -21,7 +21,7 @@ import app.larmu.ui.components.LarmuSnackbarState
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
 import app.larmu.ui.platform.ConnectivityPort
-import app.larmu.ui.platform.EnginePort
+import app.larmu.ui.platform.PreviewEngine
 import app.larmu.ui.platform.PreviewPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.theme.LocalSky
@@ -52,11 +52,7 @@ class ShellUiTest {
 
     private fun clockAt(iso: String) = object : Clock { override fun now() = Instant.parse(iso) }
 
-    private fun engine(issues: Set<ReadinessIssue>) = object : EnginePort {
-        override fun requestReschedule() = Unit
-        override fun startTestRing(withSound: Boolean) = Unit
-        override fun readinessIssues() = issues
-    }
+    private fun engine(issues: Set<ReadinessIssue>) = PreviewEngine.withIssues(issues)
 
     private fun shell(
         nav: Navigator = Navigator.start(),

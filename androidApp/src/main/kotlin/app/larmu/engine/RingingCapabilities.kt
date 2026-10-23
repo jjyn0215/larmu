@@ -18,7 +18,8 @@ data class RingingCapabilities(
     val notifications: Boolean,
     val alarmVolume: Int,
     val ringingChannelEnabled: Boolean = true,
-    val dndActive: Boolean = false,
+    /** Do Not Disturb is on and lets no alarms through (total silence, or priority mode without alarms). */
+    val dndBlocksAlarms: Boolean = false,
     val ignoringBatteryOptimizations: Boolean = false,
 ) {
     companion object {
@@ -34,7 +35,13 @@ data class RingingCapabilities(
                 notifications = notifications.areNotificationsEnabled(),
                 alarmVolume = context.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_ALARM),
                 ringingChannelEnabled = channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE,
-                dndActive = notifications.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL,
+                dndBlocksAlarms = when (notifications.currentInterruptionFilter) {
+                    NotificationManager.INTERRUPTION_FILTER_NONE -> true
+                    NotificationManager.INTERRUPTION_FILTER_PRIORITY -> runCatching {
+                        notifications.notificationPolicy.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS == 0
+                    }.getOrDefault(false)
+                    else -> false // all, alarms only, unknown
+                },
                 ignoringBatteryOptimizations = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName),
             )
         }
