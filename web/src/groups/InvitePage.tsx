@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { newIdempotencyKey, type ApiClient } from '../api';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
@@ -6,7 +6,7 @@ import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
 import { isOnline } from '../platform/online';
-import { navigate, useLocation } from '../router/router';
+import { navigate } from '../router/router';
 import { useLoad } from '../schedules/data';
 import { SignInForm, SignupPanel } from '../session/LoginPage';
 import { useSession } from '../session/SessionProvider';
@@ -17,7 +17,27 @@ const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFound', 410: 'web.inv.gone', 429: 'web.inv.tooMany' };
 
 /**
- * `/invite#<token>` (user decision 2026-10-23: invites are accepted on the web too). Open to signed-out visitors, who sign in —
+ * The invite token, in this page's memory only (review H1): Firebase's sign-in popup sends `location.href` to its auth domain
+ * as `redirectUrl`, so a token left in the fragment would leave the browser when someone signs in here. The first render moves
+ * it out of the address bar (`/invite`, replace); a reload therefore loses it — the page asks to open the link again.
+ */
+let heldToken: string | null = null;
+export function forgetInviteToken(): void { heldToken = null; }
+
+/** 'none': no token (reload, plain /invite); 'bad': not an invite token; else the token. */
+function takeInviteToken(): string | 'none' | 'bad' {
+  const fromHash = window.location.hash.replace(/^#/, '');
+  if (fromHash) {
+    window.history.replaceState(window.history.state, '', '/invite'); // before anything (the Google popup) can read the address
+    heldToken = TOKEN.test(fromHash) ? fromHash : null;
+    return heldToken ?? 'bad';
+  }
+  return heldToken ?? 'none';
+}
+
+/**
+ * `/invite#<token>` (user decision 2026-10-23: invites are accepted on the web too). The token goes to memory and the address
+ * becomes `/invite` on the first render (review H1). Open to signed-out visitors, who sign in —
  * or sign up — here first: the server's preview needs a session (its failure budget is per account). Then the preview
  * (`POST /invites/preview`, the token in the body only), what joining shares, and “가입하기” (`POST /invites/accept`) or
  * “거절” (nothing sent). Joining starts with every alarm off (FR-005); the group opens and the token leaves the address bar.
@@ -25,14 +45,16 @@ const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFound', 410
 export default function InvitePage({ route }: { route: RouteDef }) {
   const t = useT();
   const { state, signup, api } = useSession();
-  const { hash } = useLocation();
-  const token = hash.replace(/^#/, '');
+  const [token] = useState(takeInviteToken);
+  useEffect(() => { navigate('/invite', { replace: true }); }, []); // tell the router the address changed (no fragment any more)
   return (
     <>
       <div className="web-head">
         <h1 tabIndex={-1}>{t(route.title)}</h1>
       </div>
-      {!TOKEN.test(token) ? <section className="panel glass invite-panel"><p className="notice-line problem" role="alert">{t('web.inv.badLink')}</p></section>
+      {token === 'bad' || token === 'none' ? (
+        <section className="panel glass invite-panel"><p className="notice-line problem" role="alert">{t(token === 'bad' ? 'web.inv.badLink' : 'web.inv.reopen')}</p></section>
+      )
         : state.status !== 'signedIn' ? (
           signup ? <SignupPanel level={2} /> : (
             <section className="panel glass invite-panel login-panel">
@@ -72,6 +94,7 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
       const r = await api.acceptInvite(token, attempt.current);
       if (r.ok || r.kind !== 'BACKOFF') attempt.current = null;
       if (r.ok) {
+        forgetInviteToken();
         if (!member) toast.show(t('inv.joined', { name: r.value.name }));
         navigate(`/groups?g=${encodeURIComponent(r.value.groupId)}`, { replace: true });
         return;
@@ -100,7 +123,7 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
           <ul className="rules">{(['inv.shared1', 'inv.shared2', 'inv.shared3', 'inv.shared4'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
           <p className="small mt"><b>{t('inv.noRingYet')}</b> · {t('inv.joinedSub')}</p>
           <div className="head-acts mt">
-            <Button onClick={() => { toast.show(t('inv.declined')); navigate('/schedules', { replace: true }); }} disabled={busy}>{t('inv.decline')}</Button>
+            <Button onClick={() => { forgetInviteToken(); toast.show(t('inv.declined')); navigate('/schedules', { replace: true }); }} disabled={busy}>{t('inv.decline')}</Button>
             <Button variant="primary" onClick={() => { void accept(false); }} disabled={busy} aria-busy={busy || undefined}>{t('inv.join')}</Button>
           </div>
         </>

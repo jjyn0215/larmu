@@ -154,7 +154,9 @@ export function backend(o: BackendOptions = {}) {
     if (/^\/invites\/[^/]+$/.test(s.path) && s.method === 'DELETE') return { status: 204 };
     if (s.path === '/ring-plan') return { body: { userId: state.userId, serverNow: new Date().toISOString(), generatedAt: new Date().toISOString(), cursor: '1',
       from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date(Date.now() + 172_800_000).toISOString(), truncated: false, items: [] } };
-    if (s.path === '/devices') return { body: { devices: state.devices, activeAlarmDevices: state.devices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 5 } };
+    // The free plan (S1-d): 3 alarm devices, 1 ringing browser, 1 web sign-in.
+    if (s.path === '/devices') return { body: { devices: state.devices, activeAlarmDevices: state.devices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length,
+      alarmDeviceLimit: 3, activeWebRingers: state.devices.filter((d) => d.platform === 'WEB' && d.ringerEnabled).length, webRingerLimit: 1, webSessionLimit: 1 } };
     const rm = /^\/devices\/([^/]+)\/ringer$/.exec(s.path);
     if (rm) {
       const d = state.devices.find((x) => x.deviceId === rm[1]);

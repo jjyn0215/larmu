@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchPlan, newIdempotencyKey, type Alarm, type SchedulePlan } from '../api';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
@@ -11,7 +11,7 @@ import { isOnline, useOnline } from '../platform/online';
 import { navigate, useSearchParam } from '../router/router';
 import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
-import { ConflictDialog, type Conflict } from './ConflictDialog';
+import type { Conflict } from './ConflictDialog';
 import { contentOf, ruleOf, sameContent, type Content } from './content';
 import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData, type ApplyKind } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
@@ -20,6 +20,9 @@ import { ScheduleTable } from './ScheduleTable';
 import { StatusIcon } from './StatusLine';
 import { usePeek } from './usePeek';
 import { WeekCalendar } from './WeekCalendar';
+
+/** Loaded the first time a save conflicts (rare), keeping the first load small; then kept for its closing motion. */
+const ConflictDialog = lazy(() => import('./ConflictDialog').then((m) => ({ default: m.ConflictDialog })));
 
 const LEGEND: readonly ApplyKind[] = ['saved', 'delivered', 'applied', 'unknown', 'failed', 'off'];
 
@@ -114,6 +117,9 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   // ------------------------------------------------------------------ writes (online only, CAS)
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<Conflict | null>(null);
+  /** Whether a conflict was ever shown (the dialog stays mounted after its first load). */
+  const conflicted = useRef(false);
+  if (conflict) conflicted.current = true;
   const keys = useRef(new Map<string, string>());
   /** One Idempotency-Key per logical write: the same content repeated after no answer reuses it. */
   const keyFor = (signature: string) => {
@@ -281,7 +287,11 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
           partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} />
       ) : null}
 
-      <ConflictDialog conflict={conflict} f={f} online={online} saving={saving} onApply={(c) => { void applyConflict(c); }} onKeepLatest={keepLatest} onReedit={reedit} />
+      {conflicted.current ? (
+        <Suspense fallback={null}>
+          <ConflictDialog conflict={conflict} f={f} online={online} saving={saving} onApply={(c) => { void applyConflict(c); }} onKeepLatest={keepLatest} onReedit={reedit} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

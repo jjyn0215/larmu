@@ -2,19 +2,28 @@ import { useCallback, useSyncExternalStore } from 'react';
 import { readPref, writePref } from '../platform/prefs';
 
 /*
- * “이 브라우저에서 울리기” (W7, W-D6): browser-local and per account, off by default, never sent to the server. Turning it on goes
- * through the onboarding (limits → notification permission → sound) and the ringer registration port. The per-alarm “off”
- * list stays in schedules/ringPrefs.ts.
+ * “이 브라우저에서 울리기” (W7, W-D6, S1-d): the browser's own intent, per account, off by default. The value is the browser
+ * device row it was registered for on the server (`ring.on.<userId>` = deviceId, review M1): the server makes a new WEB row at
+ * every web sign-in, so a different `current` row means a new session to register again — not “turned off elsewhere”.
+ * The per-alarm “off” list stays in schedules/ringPrefs.ts.
  */
 const key = (userId: string) => `ring.on.${userId}`;
 const listeners = new Set<() => void>();
 
-export function ringOn(userId: string): boolean {
-  return readPref(key(userId)) === '1';
+/** The browser row ringing was registered for; '' for an intent saved before rows were kept (register again); null: off. */
+export function ringDevice(userId: string): string | null {
+  const value = readPref(key(userId));
+  if (value === null) return null;
+  return value === '1' ? '' : value;
 }
 
-export function setRingOn(userId: string, on: boolean): void {
-  writePref(key(userId), on ? '1' : null);
+export function ringOn(userId: string): boolean {
+  return ringDevice(userId) !== null;
+}
+
+/** [deviceId]: the row now registered; null: off. */
+export function setRingOn(userId: string, deviceId: string | null): void {
+  writePref(key(userId), deviceId);
   listeners.forEach((l) => l());
 }
 
@@ -23,7 +32,7 @@ export function subscribeRingOn(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-export function useRingOn(userId: string | null): [boolean, (on: boolean) => void] {
+export function useRingOn(userId: string | null): [boolean, (deviceId: string | null) => void] {
   const on = useSyncExternalStore(subscribeRingOn, () => (userId ? ringOn(userId) : false), () => false);
-  return [on, useCallback((v: boolean) => { if (userId) setRingOn(userId, v); }, [userId])];
+  return [on, useCallback((deviceId: string | null) => { if (userId) setRingOn(userId, deviceId); }, [userId])];
 }

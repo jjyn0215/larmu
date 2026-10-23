@@ -147,7 +147,10 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (path === '/invites/accept') { const g = groups.find((x) => x.groupId === G3)!; return json(200, { ...g, revision: '1', archived: false, membershipEpoch: '1',
       shareRevision: String(g.shareRevision), successorConsent: false }); }
     // W5: own devices, recent sign-in, export and deletion (the export file is a tiny sample; `?mock=nodel` keeps deletion off).
-    if (path === '/devices') return json(200, { devices: ownDevices, activeAlarmDevices: ownDevices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 5 });
+    if (path === '/devices') {
+      return json(200, { devices: ownDevices, activeAlarmDevices: ownDevices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 3,
+        activeWebRingers: ownDevices.filter((d) => d.platform === 'WEB' && d.ringerEnabled).length, webRingerLimit: 1, webSessionLimit: 1 }); // the free plan (S1-d)
+    }
     const rg = /^\/devices\/([^/]+)\/ringer$/.exec(path);
     const ringer = rg && ownDevices.find((d) => d.deviceId === rg[1]);
     if (ringer) { ringer.ringerEnabled = Boolean(body.enabled); return json(200, ringer); }

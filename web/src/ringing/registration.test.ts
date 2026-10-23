@@ -18,13 +18,13 @@ describe('S1-d ringer registration (PUT /devices/{id}/ringer)', () => {
       : r.path === '/devices' ? list([web(ME, true, on)])
       : r.method === 'PUT' ? (on = (r.body as { enabled: boolean }).enabled, { body: web(ME, true, on) }) : { status: 404, body: error('NOT_FOUND') }));
     const reg = serverRingerRegistration(new ApiClient({ fetch: fetcher }));
-    expect(await reg.enabled()).toBe(false);
-    expect(await reg.register()).toEqual({ ok: true });
+    expect(await reg.status()).toEqual({ deviceId: ME, enabled: false });
+    expect(await reg.register()).toEqual({ ok: true, deviceId: ME });
     const put = seen.find((r) => r.method === 'PUT')!;
     expect(put).toMatchObject({ path: `/devices/${ME}/ringer`, body: { enabled: true } });
     expect(put.headers).toMatchObject({ 'X-CSRF-Token': 'c' });
     expect(put.headers['Idempotency-Key']).toBeDefined();
-    expect(await reg.enabled()).toBe(true);
+    expect(await reg.status()).toEqual({ deviceId: ME, enabled: true });
     expect(await reg.unregister()).toEqual({ ok: true });
     expect(on).toBe(false);
   });
@@ -36,7 +36,7 @@ describe('S1-d ringer registration (PUT /devices/{id}/ringer)', () => {
       : { body: web(OTHER, false, false) }));
     const reg = serverRingerRegistration(new ApiClient({ fetch: fetcher }));
     const r = await reg.register();
-    expect(r).toMatchObject({ ok: false, reason: 'limit', code: 'RINGER_LIMIT_EXCEEDED' });
+    expect(r).toMatchObject({ ok: false, reason: 'limit', code: 'RINGER_LIMIT_EXCEEDED', limit: 1 });
     expect(r.ok === false && r.reason === 'limit' ? r.activeRingers.map((d) => d.displayName) : []).toEqual(['회사 PC']);
     expect(await reg.turnOff(OTHER)).toEqual({ ok: true });
     expect(seen.at(-1)).toMatchObject({ method: 'PUT', path: `/devices/${OTHER}/ringer`, body: { enabled: false } });

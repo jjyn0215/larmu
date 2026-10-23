@@ -4,6 +4,6 @@ export * from './actions';
 export * from './status';
 export * as schemas from './schemas';
 export type {
-  Action, Alarm, ApiErrorBody, Device, EnvelopeEvent, Group, Participation, Profile, RingPlan, RingPlanEntry, SchedulePlan, Sharing,
+  Action, Alarm, ApiErrorBody, Device, DeviceListAnswer, EnvelopeEvent, Group, Participation, Profile, RingPlan, RingPlanEntry, SchedulePlan, Sharing,
   OccurrenceActionRequest, ConsentRevokeRequest, ParticipationUpdate, SharingUpdate, DeviceUpdate, ViewQuery,
 } from './schemas';

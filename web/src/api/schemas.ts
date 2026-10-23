@@ -219,6 +219,7 @@ export const answerSchemas = {
 export type ApiErrorBody = z.infer<typeof ApiError>;
 export type Profile = z.infer<typeof ProfileDto>;
 export type Device = z.infer<typeof DeviceDto>;
+export type DeviceListAnswer = z.infer<typeof DeviceList>;
 export type Group = z.infer<typeof GroupDto>;
 export type Alarm = z.infer<typeof AlarmDto>;
 export type Participation = z.infer<typeof ParticipationDto>;

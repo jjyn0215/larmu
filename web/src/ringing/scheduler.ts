@@ -30,7 +30,8 @@ export interface SchedulerDeps {
   onMissed?(missed: Occ[]): void;
   /** W13 entry point: the plan was about another account (session switched in another tab). The scheduler has stopped. */
   onAccountMismatch(): void;
-  /** S1-d: `/ring-plan` 403 RINGER_NOT_ENABLED — this browser's ringing was turned off (elsewhere). The scheduler has stopped. */
+  /** S1-d: `/ring-plan` 403 RINGER_NOT_ENABLED — this browser's row does not ring: turned off elsewhere, or a new row after signing
+   * in again (review M1; the caller tells them apart). The scheduler has stopped. */
   onRingerDisabled?(): void;
   /** The SSE stream says the session ended, with the server's reason (S1-d `REPLACED_BY_NEW_WEB_SESSION`). */
   onSessionRevoked?(reason: string | undefined): void;

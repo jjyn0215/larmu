@@ -3,11 +3,13 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { backend, errorBody, GROUP_ID, renderApp, tokens, type BackendOptions } from '../test/backend';
 import '../test/dom';
+import { forgetInviteToken } from './InvitePage';
 
 const TOKEN = 'tok_ABCDEFGHIJKLMNOPQRSTUV';
 const withToken = (r: { body: unknown; path: string }) => JSON.stringify(r).includes(TOKEN);
 
 function open(o: Partial<BackendOptions> = {}, hash = `#${TOKEN}`) {
+  forgetInviteToken();
   const b = backend(o);
   window.history.replaceState(null, '', `/invite${hash}`);
   renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
@@ -43,6 +45,31 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     { const b = await join(); await act(async () => { fireEvent.click(b); }); }
     expect(b.seen.map((r) => r.path).filter((p) => p.startsWith('/invites') || p === '/sessions/web')).toEqual(['/sessions/web', '/invites/preview', '/invites/accept']);
+  });
+
+  it('[H1] the token leaves the address bar before anything can open the Google popup (Firebase sends location.href as redirectUrl)', async () => {
+    const b = backend({ signedIn: false });
+    forgetInviteToken();
+    window.history.replaceState(null, '', `/invite#${TOKEN}`);
+    const hrefs: string[] = [];
+    const source = { prepare() {}, async googleAccount() { hrefs.push(window.location.href); return { idToken: 'id-token', displayName: '지민' }; } };
+    renderApp({ fetcher: b.fetcher, tokenSource: source });
+    await screen.findByRole('heading', { level: 1, name: '초대' });
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe('/invite');
+    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    expect(hrefs).toHaveLength(1);
+    expect(hrefs[0]).not.toContain('#');
+    expect(hrefs[0]).not.toContain(TOKEN);
+    // The token is still known (memory): the preview gets it in the body.
+    await join();
+    expect(b.seen.find((r) => r.path === '/invites/preview')!.body).toEqual({ token: TOKEN });
+  });
+
+  it('[H1] a reload (the token was only in memory): asks to open the link again, sends nothing', async () => {
+    const b = open({}, '');
+    expect((await screen.findByRole('alert')).textContent).toBe('초대 링크를 다시 열어 주세요. 이 페이지를 새로 고치면 링크 정보가 지워져요.');
+    expect(b.seen.some((r) => r.path.startsWith('/invites'))).toBe(false);
   });
 
   it('signed out and new: sign in → create the account → preview → join', async () => {

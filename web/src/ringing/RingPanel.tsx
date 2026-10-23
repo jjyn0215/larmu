@@ -22,7 +22,13 @@ import { useSoundState } from './sound';
  * how many alarms ring here (participating, not turned off per alarm). Blocked notifications: how to allow them. Phone and
  * tablet browsers get no setting (W-D9); a browser without the needed APIs says so.
  */
-export function RingPanel({ api, userId }: { api: ApiClient; userId: string }) {
+export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
+  api: ApiClient; userId: string;
+  /** Browsers ringing for this account now and the plan's number (GET /devices `activeWebRingers`/`webRingerLimit`), when known. */
+  ringers?: { n: number; max: number };
+  /** The server registration changed (on, off, switched): the page reloads what it shows from the server. */
+  onRegistrationChanged?(): void;
+}) {
   const t = useT();
   const toast = useToast();
   const env = useRingingEnv();
@@ -52,10 +58,10 @@ export function RingPanel({ api, userId }: { api: ApiClient; userId: string }) {
   const denied = on && permission === 'denied';
   /** Stops ringing here at once; then tells the server and waits — without an answer it says so and offers a retry. */
   const turnOff = async () => {
-    setOn(false);
+    setOn(null);
     const r = await registration.unregister();
     setUnsent(!r.ok);
-    if (r.ok) toast.show(t('wrp.offToast'));
+    if (r.ok) { toast.show(t('wrp.offToast')); onRegistrationChanged?.(); }
   };
   return (
     <section className="panel glass wring-panel" aria-labelledby="wrp-h">
@@ -87,6 +93,7 @@ export function RingPanel({ api, userId }: { api: ApiClient; userId: string }) {
             <div className="lg-row"><StatusIcon kind={sound === 'ok' ? 'applied' : 'saved'} /><b>{t(sound === 'ok' ? 'wrp.soundOk' : 'wrp.soundLocked')}</b></div>
             <div className="lg-row"><Icon name="alarm" size={18} /><b>{count === null ? t('web.loading') : t('wrp.count', { n: count })}</b>
               <span className="muted small">{t('wrp.perAlarm')}</span></div>
+            {ringers ? <div className="lg-row"><Icon name="globe" size={18} /><span>{t('wrl.count', { n: ringers.n, max: ringers.max })}</span></div> : null}
           </div>
           <p className="muted small mt">{t('wrs.sleepTip')}</p>
         </>
@@ -95,7 +102,12 @@ export function RingPanel({ api, userId }: { api: ApiClient; userId: string }) {
       )}
       {setup ? (
         <RingSetupDialog env={env} registration={registration} start={setup} onClose={() => setSetup(null)}
-          onDone={(from) => { setSetup(null); setOn(true); toast.show(from ? t('web.ring.switched', { name: from }) : t('wrs.onToast', { n: count ?? 0 })); }} />
+          onDone={(deviceId, from) => {
+            setSetup(null);
+            setOn(deviceId);
+            toast.show(from ? t('wrl.switched', { name: from }) : t('wrs.onToast', { n: count ?? 0 }));
+            onRegistrationChanged?.();
+          }} />
       ) : null}
     </section>
   );

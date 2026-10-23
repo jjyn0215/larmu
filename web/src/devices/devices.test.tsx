@@ -15,18 +15,19 @@ function setup(o: Partial<BackendOptions> = {}) {
 const writes = (seen: Seen[]) => seen.filter((r) => r.method !== 'GET');
 
 describe('W5 devices', () => {
-  it('browser rows are helpers outside the five; only this session’s row says “this browser” (W-D7, O1)', async () => {
+  it('browser rows are helpers outside the plan’s alarm devices; only this session’s row says “this browser” (W-D7, O1)', async () => {
     const [mine, phone] = defaultDevices();
     setup({ deviceList: [{ ...mine, lastSeenAt: new Date().toISOString() }, phone,
       device('d0000000-0000-4000-8000-0000000000b2', { platform: 'WEB', alarmEnabled: false, current: false })] });
     const table = await screen.findByRole('table', { name: '내 기기' });
-    expect(screen.getByText('알람 받을 기기 1/5대 · 웹 브라우저는 보조 알람이라 5대에 세지 않아요')).toBeTruthy();
+    expect(screen.getByText('알람 받을 기기 1/3대 · 웹 브라우저는 보조 알람이라 3대에 세지 않아요')).toBeTruthy();
+    expect(screen.getByText('무료 플랜 · 알람 받을 기기 3대 · 울리는 브라우저 1개 · 웹 로그인 1개')).toBeTruthy();
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((r) => within(r).getByRole('rowheader').querySelector('.nm')!.textContent)).toEqual(['웹 브라우저 · 이 브라우저', 'Galaxy S24', '웹 브라우저']);
     // Only this browser knows whether it rings (design W.webRowSub); another browser's row says what a browser can do.
     expect(within(rows[0]).getByText('보조 알람 · 탭이 열려 있을 때만 · 이 브라우저에서 꺼짐')).toBeTruthy();
     expect(within(rows[2]).getByText('보조 알람 · 탭이 열려 있을 때만')).toBeTruthy();
-    expect(within(rows[0]).getByText('5대에 안 셈')).toBeTruthy();
+    expect(within(rows[0]).getByText('3대에 안 셈')).toBeTruthy();
     expect(within(rows[0]).queryByRole('switch')).toBeNull();
     expect(within(rows[0]).getByText('지금')).toBeTruthy(); // last seen under a minute ago (not Intl's “현재 분”)
     expect(within(rows[1]).getByText('Android 16 · Larmu 1.0.0')).toBeTruthy();
@@ -50,28 +51,28 @@ describe('W5 devices', () => {
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Galaxy A40 알람 받기' }).getAttribute('aria-checked')).toBe('true'));
   });
 
-  it('a sixth device: the limit dialog (422 DEVICE_LIMIT_EXCEEDED), before sending when the list is full and when the server says so', async () => {
-    const five = [1, 2, 3, 4, 5].map((i) => device(`d0000000-0000-4000-8000-00000000000${i}`, { displayName: `폰 ${i}` }));
-    const sixth = device('d0000000-0000-4000-8000-000000000006', { displayName: '폰 6', alarmEnabled: false });
+  it('one past the limit: the limit dialog (422 DEVICE_LIMIT_EXCEEDED), before sending when the list is full and when the server says so', async () => {
+    const three = [1, 2, 3].map((i) => device(`d0000000-0000-4000-8000-00000000000${i}`, { displayName: `폰 ${i}` }));
+    const fourth = device('d0000000-0000-4000-8000-000000000004', { displayName: '폰 4', alarmEnabled: false });
     let full = false;
-    const { seen } = setup({ deviceList: [...five, sixth],
+    const { seen } = setup({ deviceList: [...three, fourth],
       handle: (s) => (full && s.method === 'PATCH' ? { status: 422, body: errorBody('DEVICE_LIMIT_EXCEEDED') } : undefined) });
-    expect(await screen.findByText('알람 받을 기기 5/5대 · 웹 브라우저는 보조 알람이라 5대에 세지 않아요')).toBeTruthy();
+    expect(await screen.findByText('알람 받을 기기 3/3대 · 웹 브라우저는 보조 알람이라 3대에 세지 않아요')).toBeTruthy();
     const lists = () => seen.filter((r) => r.path === '/devices').length;
     const before = lists();
-    fireEvent.click(screen.getByRole('switch', { name: '폰 6 알람 받기' }));
-    const dialog = await screen.findByRole('alertdialog', { name: '알람 받을 기기는 5대까지예요' });
+    fireEvent.click(screen.getByRole('switch', { name: '폰 4 알람 받기' }));
+    const dialog = await screen.findByRole('alertdialog', { name: '알람 받을 기기는 3대까지예요' });
     expect(dialog.textContent).toContain('422 DEVICE_LIMIT_EXCEEDED');
     expect(writes(seen)).toEqual([]);
     // Decided from the list alone: the list is read again, it may be out of date (review R2).
     await waitFor(() => expect(lists()).toBeGreaterThan(before));
     fireEvent.click(within(dialog).getByRole('button', { name: '확인' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    // Another device turned one off meanwhile (the list says four), but the server still counts five.
+    // Another device turned one off meanwhile (the list says two), but the server still counts three.
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '폰 1 알람 받기' })); });
     full = true;
-    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '폰 6 알람 받기' })); });
-    expect(await screen.findByRole('alertdialog', { name: '알람 받을 기기는 5대까지예요' })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '폰 4 알람 받기' })); });
+    expect(await screen.findByRole('alertdialog', { name: '알람 받을 기기는 3대까지예요' })).toBeTruthy();
     expect(writes(seen).map((r) => (r.body as { alarmEnabled: boolean }).alarmEnabled)).toEqual([false, true]);
   });
 
@@ -151,6 +152,38 @@ describe('S1-d ringing browsers on the devices page', () => {
     await act(async () => { fireEvent.click(within(row).getByRole('button', { name: '회사 PC에서 보조 울림 끄기' })); });
     expect(seen.find((r) => r.method === 'PUT')).toMatchObject({ path: `/devices/${other.deviceId}/ringer`, body: { enabled: false } });
     expect(await screen.findByText('회사 PC에서 더 울리지 않아요')).toBeTruthy();
+  });
+
+  it('no number before the server says it: no empty {n} without a list, no “0대” when the list failed before a 422', async () => {
+    const three = [1, 2, 3].map((i) => device(`d0000000-0000-4000-8000-00000000000${i}`, { displayName: `폰 ${i}`, alarmEnabled: i !== 3 }));
+    let listFails = true;
+    const b = backend({ deviceList: three, handle: (s) => {
+      if (s.path === '/devices' && listFails) return { status: 503, body: errorBody('UNAVAILABLE') };
+      if (s.method === 'PATCH' && s.path.endsWith('3')) return { status: 422, body: errorBody('DEVICE_LIMIT_EXCEEDED') };
+      return undefined;
+    } });
+    // 폰 3's answer waits until the list has failed again.
+    let answer3 = () => {};
+    const held = new Promise<void>((r) => { answer3 = r; });
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH' && String(input).endsWith('3')) await held;
+      return b.fetcher(input, init);
+    }) as typeof fetch;
+    window.history.replaceState(null, '', '/devices');
+    renderApp({ fetcher });
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    expect(document.body.textContent).not.toMatch(/대에 세지 않아요|대에 안 셈|무료 플랜/); // no list yet: no line with an empty number
+    listFails = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText('알람 받을 기기 2/3대 · 웹 브라우저는 보조 알람이라 3대에 세지 않아요')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: '폰 3 알람 받기' }));
+    listFails = true;
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '폰 1 알람 받기' })); }); // saved; reading the list again fails
+    await screen.findByRole('button', { name: '다시 시도' });
+    await act(async () => { answer3(); });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('알람 받을 기기는 3대까지예요'); // the last list's number
+    expect(dialog.textContent).not.toContain('0대');
   });
 
   it('the device limit comes from the server (plan): n of the limit, and a dialog decided from it', async () => {

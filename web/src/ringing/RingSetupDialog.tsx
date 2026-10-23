@@ -13,23 +13,28 @@ import type { RingingEnv } from './env';
 import type { RingerRegistration } from './registration';
 
 export type SetupStep = 'limits' | 'perm' | 'denied' | 'sound' | 'limit';
+/** A refusal by the plan limit (422 `activeRingers`, and the plan's number when the device list said it). */
+export type RingerRefusal = { others: Device[]; limit?: number };
 
 /**
  * Turning on “이 브라우저에서 울리기” (design webring.js setupDialog, web-ring-setup 1~3 · web-ring-denied, W7):
  * ① what a helper alarm cannot do ② notification permission — asked inside the button's click, as browsers require; blocked →
  * how to allow it per browser and “다시 확인” ③ a 2-second test sound (this click also unlocks the page's audio) → “들렸나요?”.
- * “들렸어요 · 켜기” asks the ringer registration (S1-d plan limit; always allowed for now) and only then turns ringing on; a
- * refusal shows the “limit reached” step (no number in it: the limit depends on the plan).
+ * “들렸어요 · 켜기” asks the ringer registration (S1-d) and only then turns ringing on with the registered row; a refusal shows
+ * the limit step (design webring.js `wrl`, the plan's number from the server) with “그 브라우저 끄고 여기서 울리기” per browser
+ * ringing now. [refused] opens that step directly (signed in again and the new row was refused, review M1).
  */
-export function RingSetupDialog({ env, registration, start, onDone, onClose }: {
-  env: RingingEnv; registration: RingerRegistration; start: SetupStep; onDone(switchedFrom?: string): void; onClose(): void;
+export function RingSetupDialog({ env, registration, start, refused, onDone, onClose }: {
+  env: RingingEnv; registration: RingerRegistration; start: SetupStep; refused?: RingerRefusal;
+  onDone(deviceId: string, switchedFrom?: string): void; onClose(): void;
 }) {
   const { t, lang } = useI18n();
   const profile = useProfile();
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
   const [step, setStep] = useState<SetupStep>(start);
   /** The browsers ringing now when the plan limit refused this one (422 `activeRingers`). */
-  const [others, setOthers] = useState<Device[]>([]);
+  const [others, setOthers] = useState<Device[]>(refused?.others ?? []);
+  const [limit, setLimit] = useState(refused?.limit);
   const [notice, setNotice] = useState<StringKey | null>(null);
   const [played, setPlayed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,8 +69,8 @@ export function RingSetupDialog({ env, registration, start, onDone, onClose }: {
     setBusy(true);
     try {
       const r = await registration.register();
-      if (r.ok) onDone();
-      else if (r.reason === 'limit') { setOthers(r.activeRingers); go('limit'); }
+      if (r.ok) onDone(r.deviceId);
+      else if (r.reason === 'limit') { setOthers(r.activeRingers); setLimit(r.limit); go('limit'); }
       else setNotice('web.ring.registerFailed');
     } finally {
       setBusy(false);
@@ -78,8 +83,8 @@ export function RingSetupDialog({ env, registration, start, onDone, onClose }: {
       const off = await registration.turnOff(other.deviceId);
       if (!off.ok) { setNotice('web.ring.registerFailed'); return; }
       const r = await registration.register();
-      if (r.ok) onDone(deviceName(other, t));
-      else if (r.reason === 'limit') setOthers(r.activeRingers);
+      if (r.ok) onDone(r.deviceId, deviceName(other, t));
+      else if (r.reason === 'limit') { setOthers(r.activeRingers); setLimit(r.limit); }
       else setNotice('web.ring.registerFailed');
     } finally {
       setBusy(false);
@@ -88,43 +93,46 @@ export function RingSetupDialog({ env, registration, start, onDone, onClose }: {
 
   const cancel = <Button onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>;
   let label: string | null = null;
-  let title: StringKey;
+  let title: string;
   let body: ReactNode;
   let actions: ReactNode;
   if (step === 'limits') {
     label = '1/3';
-    title = 'wrs.limitsT';
+    title = t('wrs.limitsT');
     body = <><ul className="rules">{(['wrs.limit1', 'wrs.limit2', 'wrs.limit3', 'wrs.limit4'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
       <p className="muted small mt">{t('wrs.sleepTip')}</p></>;
     actions = <>{cancel}<Button variant="primary" onClick={() => go('perm')}>{t('cs.next')}</Button></>;
   } else if (step === 'perm') {
     label = '2/3';
-    title = 'wrs.permT';
+    title = t('wrs.permT');
     body = <><p>{t('wrs.perm')}</p><p className="muted small">{t('wrs.permNote')}</p></>;
     actions = <>{cancel}<Button variant="primary" onClick={ask} disabled={busy} aria-busy={busy || undefined}>{t('wrs.ask')}</Button></>;
   } else if (step === 'denied') {
-    title = 'wrs.deniedT';
+    title = t('wrs.deniedT');
     body = <><p>{t('wrs.denied')}</p><ul className="rules">{(['wrs.fix1', 'wrs.fix2', 'wrs.fix3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul></>;
     actions = <><Button onClick={onClose}>{t('common.close')}</Button><Button variant="primary" onClick={recheck}>{t('wrs.recheck')}</Button></>;
   } else if (step === 'sound') {
     label = '3/3';
-    title = 'wrs.soundT';
+    title = t('wrs.soundT');
     body = <><p>{t('wrs.sound')}</p>{played ? <p className="wr-heard">{t('wrs.heardQ')}</p> : null}</>;
     actions = played
       ? <><Button onClick={() => { setPlayed(false); setNotice('wrs.notHeard'); }} disabled={busy}>{t('wrs.no')}</Button>
         <Button variant="primary" onClick={() => { void turnOn(); }} disabled={busy} aria-busy={busy || undefined}>{t('wrs.yes')}</Button></>
       : <>{cancel}<Button variant="primary" icon="volume" onClick={() => { void play(); }} disabled={busy} aria-busy={busy || undefined}>{t('wrs.play')}</Button></>;
   } else {
-    title = 'web.ring.limitT';
+    // The plan's number: the device list's `webRingerLimit`, else the browsers ringing now (they fill it); a server that says
+    // neither gets the wording without a number.
+    const n = limit ?? (others.length || undefined);
+    title = n ? t('wrl.title', { n }) : t('web.ring.limitT');
     body = <>
-      <p>{t(others.length ? 'web.ring.limitSwitch' : 'web.ring.limitBody')}</p>
+      <p>{t(others.length ? 'wrl.body' : 'web.ring.limitBody')}</p>
       {others.length ? (
         <ul className="ring-others">
           {others.map((o) => (
             <li key={o.deviceId} className="lg-row">
-              <span className="grow">{t('web.ring.limitRow', { name: deviceName(o, t), when: o.lastSeenAt ? f.ago(o.lastSeenAt) : '—' })}</span>
+              <span className="grow">{t('wrl.row', { name: deviceName(o, t), when: o.lastSeenAt ? f.ago(o.lastSeenAt) : '—' })}</span>
               <Button size="sm" variant="primary" disabled={busy} aria-busy={busy || undefined} aria-label={t('web.ring.switchA11y', { name: deviceName(o, t) })}
-                onClick={() => { void switchHere(o); }}>{t('web.ring.switch')}</Button>
+                onClick={() => { void switchHere(o); }}>{t('wrl.switch')}</Button>
             </li>
           ))}
         </ul>
@@ -135,7 +143,7 @@ export function RingSetupDialog({ env, registration, start, onDone, onClose }: {
   }
 
   return (
-    <Dialog open role="alertdialog" onClose={busy ? undefined : onClose} title={t(title)}
+    <Dialog open role="alertdialog" onClose={busy ? undefined : onClose} title={title}
       description={<>{label ? <span className="sheet-step">{label}</span> : null}{body}</>} actions={actions}>
       {notice ? <p className="notice-line" role="status">{t(notice)}</p> : null}
     </Dialog>
