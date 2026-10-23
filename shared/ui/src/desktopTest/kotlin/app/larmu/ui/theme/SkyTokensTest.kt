@@ -18,6 +18,12 @@ class SkyTokensTest {
         assertEquals(listOf(SkyTheme.DARK, SkyTheme.DARK, SkyTheme.LIGHT, SkyTheme.DARK), SkyStage.order.map { SkyTokens.themeOf(it, ThemeMode.FOLLOW_SKY) })
     }
 
+    @Test fun stageStartsComeFromTheTokens() {
+        assertEquals(listOf(21 * 60, 4 * 60, 8 * 60, 17 * 60), SkyStage.order.map { it.token.fromMinute })
+        val cases = mapOf(0 to NIGHT, 239 to NIGHT, 240 to DAWN, 479 to DAWN, 480 to DAY, 1019 to DAY, 1020 to DUSK, 1259 to DUSK, 1260 to NIGHT, 1439 to NIGHT, 1440 to NIGHT, -1 to NIGHT)
+        for ((minute, stage) in cases) assertEquals(stage, SkyStage.ofMinute(minute), "minute $minute")
+    }
+
     @Test fun alwaysDarkIsTheNightSkyWithDarkInkAtEveryStage() {
         for (stage in SkyStage.entries) {
             assertEquals(NIGHT, SkyTokens.skyOf(stage, ThemeMode.ALWAYS_DARK))

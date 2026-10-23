@@ -1,5 +1,6 @@
 package app.larmu.ui.platform
 
+import android.content.ContentResolver
 import android.graphics.Color
 import android.provider.Settings
 import androidx.activity.BackEventCompat
@@ -11,9 +12,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -57,9 +61,20 @@ class AndroidBackPort : BackPort {
     }
 }
 
-/** System “remove animations” (animator duration scale 0): the theme's reduced motion on Android. */
+/**
+ * System “remove animations” (animator duration scale 0): the theme's reduced motion on Android. Read again whenever
+ * the screen resumes, so changing it in Settings and coming back applies it (P5 review L8).
+ */
 @Composable
 fun rememberSystemReduceMotion(): Boolean {
     val resolver = LocalContext.current.contentResolver
-    return remember(resolver) { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    var reduce by remember(resolver) { mutableStateOf(animationsRemoved(resolver)) }
+    LifecycleResumeEffect(resolver) {
+        reduce = animationsRemoved(resolver)
+        onPauseOrDispose { }
+    }
+    return reduce
 }
+
+internal fun animationsRemoved(resolver: ContentResolver): Boolean =
+    Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f

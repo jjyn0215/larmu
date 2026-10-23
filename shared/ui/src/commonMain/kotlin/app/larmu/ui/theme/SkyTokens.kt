@@ -16,13 +16,17 @@ enum class SkyStage(val token: LarmuTokens.SkyStage) {
         /** Clockwise path order (tokens.json sky.order). */
         val order: List<SkyStage> = LarmuTokens.Sky.order.map { t -> entries.first { it.token == t } }
 
-        /** 밤 21–4, 새벽 4–8, 아침 8–17, 황혼 17–21 (design/final core.js `LA.phaseOf`). */
-        fun ofHour(hour: Int): SkyStage = when (hour) {
-            in 4..7 -> DAWN
-            in 8..16 -> DAY
-            in 17..20 -> DUSK
-            else -> NIGHT
+        /**
+         * Stage at a local wall-clock minute of the day: the last stage whose start (tokens.json `sky.stages.*.from`,
+         * 밤 21:00 · 새벽 04:00 · 아침 08:00 · 황혼 17:00) is not after it, wrapping past midnight.
+         */
+        fun ofMinute(minuteOfDay: Int): SkyStage {
+            val m = ((minuteOfDay % 1440) + 1440) % 1440
+            val byStart = entries.sortedBy { it.token.fromMinute }
+            return byStart.lastOrNull { it.token.fromMinute <= m } ?: byStart.last()
         }
+
+        fun ofHour(hour: Int): SkyStage = ofMinute(hour * 60)
     }
 }
 

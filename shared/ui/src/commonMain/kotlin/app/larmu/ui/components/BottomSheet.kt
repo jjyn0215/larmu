@@ -25,10 +25,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,8 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -54,12 +58,14 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.glass.glass
+import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.glass.toShadow
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.a11y_closeSheet
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
+import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.LocalReduceMotion
 import app.larmu.ui.theme.Motion
 import kotlinx.coroutines.launch
@@ -70,7 +76,9 @@ import org.jetbrains.compose.resources.stringResource
  * saturate 150%), content scrolls above the navigation bar. The drag handle is a 48dp button “시트 닫기 · 아래로 끌어도
  * 닫혀요”: tap closes, dragging 96dp or flinging (0.6 px/ms) closes, otherwise it springs back. Enters with
  * spring(0.52, 0.82), leaves in 280 ms; predictive back shrinks it (Y +28dp, scale .94) before closing. Reduced motion
- * fades. [title] names the pane for TalkBack; the screen behind is inert and focus starts on the handle.
+ * fades. [title] names the pane for TalkBack; the screen behind is inert, focus starts on the handle and goes back to
+ * [returnFocusTo] when it closes. [insets] lift the content above the keyboard and the navigation bar (edge-to-edge:
+ * the window does not shrink for the IME), outside the scrolling area so a focused field scrolls into the visible part.
  */
 @Composable
 fun LarmuBottomSheet(
@@ -78,8 +86,11 @@ fun LarmuBottomSheet(
     onDismissRequest: () -> Unit,
     title: String,
     modifier: Modifier = Modifier,
+    returnFocusTo: FocusRequester? = null,
+    insets: WindowInsets = WindowInsets.ime.union(WindowInsets.navigationBars),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    ReturnFocusOnClose(visible, returnFocusTo)
     val state = remember { MutableTransitionState(false) }
     state.targetState = visible
     if (!state.currentState && !state.targetState) return
@@ -119,7 +130,7 @@ fun LarmuBottomSheet(
                 )
                 BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                     val top = WindowInsets.statusBars.asPaddingValues(density).calculateTopPadding()
-                    val bottom = WindowInsets.navigationBars.asPaddingValues(density).calculateBottomPadding()
+                    val bottom = insets.asPaddingValues(density).calculateBottomPadding()
                     val shape = RoundedCornerShape(topStart = Dimens.radiusSheet, topEnd = Dimens.radiusSheet)
                     val motion = if (reduce) {
                         Modifier.animateEnterExit(enter = fadeIn(tween(Motion.REDUCED_FADE_MILLIS)), exit = fadeOut(tween(Motion.REDUCED_FADE_MILLIS)))
@@ -140,7 +151,7 @@ fun LarmuBottomSheet(
                             }
                             .fillMaxWidth()
                             .heightIn(max = maxHeight - top - 24.dp)
-                            .glass(Dimens.backdrop.sheet, shape, fill = c.sheet, shadow = c.shadowSheet.toShadow(density.density))
+                            .glass(Dimens.backdrop.sheet, shape, fill = rememberColor(c.sheet), shadow = c.shadowSheet.toShadow(density.density))
                             .semantics { paneTitle = title },
                     ) {
                         val closeDistance = with(density) { Dimens.sheetCloseDistance.toPx() }
@@ -162,14 +173,17 @@ fun LarmuBottomSheet(
                                 .semantics { contentDescription = closeLabel },
                             contentAlignment = Alignment.TopCenter,
                         ) {
+                            val live = LocalLiveColors.current
                             Box(
-                                Modifier.padding(top = 14.dp).size(Dimens.handleWidth, Dimens.handleHeight)
-                                    .background(c.ink2.copy(alpha = c.ink2.alpha * 0.55f), RoundedCornerShape(2.dp)),
+                                Modifier.padding(top = 14.dp).size(Dimens.handleWidth, Dimens.handleHeight).drawBehind {
+                                    val ink2 = live.sky.ink2
+                                    drawRoundRect(ink2.copy(alpha = ink2.alpha * 0.55f), cornerRadius = CornerRadius(2.dp.toPx()))
+                                },
                             )
                         }
                         Column(
-                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                                .padding(start = 22.dp, end = 22.dp, bottom = bottom + 18.dp),
+                            Modifier.weight(1f, fill = false).padding(bottom = bottom).verticalScroll(rememberScrollState())
+                                .padding(start = 22.dp, end = 22.dp, bottom = 18.dp),
                             content = content,
                         )
                     }

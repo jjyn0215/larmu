@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +76,7 @@ import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LarmuTheme
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
+import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.SkyStage
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.theme.isLight
@@ -136,6 +138,7 @@ private fun Catalog(activity: ComponentActivity) {
     var mode by remember { mutableStateOf(ThemeMode.FOLLOW_SKY) }
     val systemReduce = rememberSystemReduceMotion()
     var reduce by remember { mutableStateOf(systemReduce) }
+    LaunchedEffect(systemReduce) { reduce = systemReduce }
     var solid by remember { mutableStateOf(false) }
     val real = rememberAndroidGlassCapability()
     val ports = remember(real, solid) { CatalogPorts(activity, SwitchableGlass(real, solid)) }
@@ -186,7 +189,7 @@ private fun CatalogContent(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         AppText("Component catalog (debug)", Modifier.semantics { heading() }, style = type.titleL)
-        AppText("API ${Build.VERSION.SDK_INT} · device blur ${if (blurOnDevice) "on" else "off (solid)"}", style = type.caption, color = LocalAppColors.current.ink2)
+        AppText("API ${Build.VERSION.SDK_INT} · device blur ${if (blurOnDevice) "on" else "off (solid)"}", style = type.caption, color = LocalLiveColors.current.ink2)
         Section("Sky")
         LarmuSegmented(SkyStage.order.map { it.name.lowercase() }, SkyStage.order.indexOf(stage), { onStage(SkyStage.order[it]) })
         LarmuSegmented(listOf("follow sky", "always dark"), mode.ordinal, { onMode(ThemeMode.entries[it]) })

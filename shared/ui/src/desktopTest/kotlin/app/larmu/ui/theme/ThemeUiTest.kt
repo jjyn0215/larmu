@@ -52,7 +52,7 @@ class ThemeUiTest {
                 assertEquals(tokens.accent, colors!!.accent, label)
                 // PreviewPorts has no blur: glass is the solid fallback.
                 assertEquals(tokens.glassSolid, colors!!.glass, label)
-                assertEquals(drawn.token.s1, sky!!.colors.s1, label)
+                assertEquals(drawn.token.s1, sky!!.colors.value.s1, label)
                 // The real pixels: the top of the sky is s1, and 34% down it is s2 (no glow or star there).
                 val pixels = onRoot().captureToImage().toPixelMap()
                 assertTrue(close(drawn.token.s1, pixels[100, 0]), "$label top ${pixels[100, 0]} ≠ ${drawn.token.s1}")
@@ -73,11 +73,11 @@ class ThemeUiTest {
             val total = SkyTokens.stageChangeMillis(3)
             val half = (0..total).first { SkyTokens.easing.transform(it / total.toFloat()) >= 0.5f }
             mainClock.advanceTimeBy(half.toLong() + 16)
-            assertTrue(close(LarmuTokens.Sky.dawn.s1, sky!!.colors.s1, 6f / 255f), "mid-way ${sky!!.colors.s1} ≠ dawn ${LarmuTokens.Sky.dawn.s1}")
+            assertTrue(close(LarmuTokens.Sky.dawn.s1, sky!!.colors.value.s1, 6f / 255f), "mid-way ${sky!!.colors.value.s1} ≠ dawn ${LarmuTokens.Sky.dawn.s1}")
             assertEquals(SkyStage.DAY, sky!!.stage)
             mainClock.advanceTimeBy(total.toLong())
-            assertEquals(LarmuTokens.Sky.day.s1, sky!!.colors.s1)
-            assertEquals(LarmuTokens.Theme.light.ink, sky!!.colors.ink)
+            assertEquals(LarmuTokens.Sky.day.s1, sky!!.colors.value.s1)
+            assertEquals(LarmuTokens.Theme.light.ink, sky!!.colors.value.ink)
         }
     }
 
@@ -90,7 +90,7 @@ class ThemeUiTest {
             mainClock.autoAdvance = false
             stage = SkyStage.DAY
             mainClock.advanceTimeBy(SkyTokens.REDUCED_MILLIS.toLong() + 32)
-            assertEquals(LarmuTokens.Sky.day.s1, sky!!.colors.s1)
+            assertEquals(LarmuTokens.Sky.day.s1, sky!!.colors.value.s1)
         }
     }
 
@@ -104,4 +104,60 @@ class ThemeUiTest {
             assertEquals(if (blur) dark.sheet else dark.sheetSolid, colors!!.sheet, "blur=$blur")
         }
     }
+
+    /**
+     * P5 review M4: a sky transition must redraw, not recompose. A reader of every theme local recomposes at most once
+     * (the new stage at the start) and a component drawing AppText only when the target theme flips (night → day), never
+     * per frame, while the sky colours keep moving.
+     */
+    @Test fun skyTransitionRedrawsWithoutRecomposing() {
+        for ((to, flips) in listOf(SkyStage.DAWN to 0, SkyStage.DAY to 1)) runSkikoComposeUiTest(size = Size(200f, 200f), density = Density(1f)) {
+            var stage by mutableStateOf(SkyStage.NIGHT)
+            val counts = IntArray(2)
+            var sky: SkyState? = null
+            setContent {
+                TestScreen(stage = stage) {
+                    SkyProbe { sky = it }
+                    ThemeReader(counts)
+                    Labelled(counts)
+                }
+            }
+            waitForIdle()
+            val before = counts.copyOf()
+            mainClock.autoAdvance = false
+            stage = to
+            val seen = mutableSetOf<Color>()
+            repeat(130) { // 16 ms frames, past the 1100 ms one-step transition
+                mainClock.advanceTimeBy(16)
+                seen += sky!!.colors.value.s1
+            }
+            assertTrue(seen.size > 20, "sky did not move: ${seen.size} colours")
+            assertEquals(to.token.s1, sky!!.colors.value.s1)
+            // LocalSky names the new stage once at the start; nothing recomposes per frame.
+            assertTrue(counts[0] - before[0] <= 1, "theme reader recomposed ${counts[0] - before[0]} times going to $to")
+            assertTrue(counts[1] - before[1] <= flips, "AppText user recomposed ${counts[1] - before[1]} times going to $to")
+        }
+    }
+}
+
+/** Hands the sky state out from its own scope, so the screen content itself does not read LocalSky. */
+@androidx.compose.runtime.Composable
+private fun SkyProbe(onSky: (SkyState) -> Unit) {
+    onSky(LocalSky.current)
+}
+
+/** Reads every theme local that text and components read in composition. */
+@androidx.compose.runtime.Composable
+private fun ThemeReader(counts: IntArray) {
+    LocalAppColors.current; LocalLiveColors.current; LocalAppTypography.current; LocalSky.current; LocalReduceMotion.current
+    androidx.compose.foundation.LocalIndication.current; app.larmu.ui.glass.LocalGlass.current
+    androidx.compose.runtime.SideEffect { counts[0]++ }
+}
+
+/** Like a component: reads the theme colours, draws text in the moving ink. */
+@androidx.compose.runtime.Composable
+private fun Labelled(counts: IntArray) {
+    val c = LocalAppColors.current
+    androidx.compose.runtime.SideEffect { counts[1]++ }
+    AppText("label · ${c.name}")
 }

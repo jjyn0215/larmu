@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -17,7 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -76,8 +79,8 @@ fun Overlay(z: Int, modal: Boolean, content: @Composable () -> Unit) {
 
 /**
  * Screen root: the sky edge-to-edge under the system bars, [content] above it, and the overlay layer (sheets, dialogs,
- * snackbars). Glass in [content] blurs the sky; glass in overlays blurs sky and content. Insets are the screens' job
- * (controls only), the sky takes none.
+ * snackbars). Glass in [content] blurs the sky only (it cannot record itself); glass in overlays blurs sky and content.
+ * Insets are the screens' job (controls only), the sky takes none.
  */
 @Composable
 fun LarmuRoot(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -91,7 +94,11 @@ fun LarmuRoot(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
                 CompositionLocalProvider(LocalBackdrop provides sky, content = content)
             }
             CompositionLocalProvider(LocalBackdrop provides screen) {
-                host.entries.sortedBy { it.z }.forEach { entry -> key(entry) { entry.content() } }
+                // Same z keeps the opening order (stable sort). Everything under the topmost modal is inert too, so a
+                // dialog opened from a sheet leaves the sheet unreachable until it closes (P5 review M2).
+                val ordered = host.entries.sortedBy { it.z }
+                val top = ordered.indexOfLast { it.modal }
+                ordered.forEachIndexed { i, entry -> key(entry) { Box(Modifier.inert(i < top)) { entry.content() } } }
             }
         }
     }
@@ -106,3 +113,24 @@ fun Modifier.inert(enabled: Boolean): Modifier =
  * Pointer only: TalkBack closes through the sheet handle or the dialog's buttons, not an unnamed full-screen control.
  */
 fun Modifier.scrimTaps(onTap: (() -> Unit)?): Modifier = pointerInput(onTap) { detectTapGestures { onTap?.invoke() } }
+
+/**
+ * After a modal closes, focus goes back to what opened it (web P6 does the same; P5 review L1). Waits two frames so
+ * the screen is no longer inert. Must stay composed while the modal is closed: call it before any early return.
+ */
+@Composable
+internal fun ReturnFocusOnClose(visible: Boolean, returnFocusTo: FocusRequester?) {
+    if (returnFocusTo == null) return
+    val opened = remember { booleanArrayOf(false) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            opened[0] = true
+            return@LaunchedEffect
+        }
+        if (!opened[0]) return@LaunchedEffect
+        opened[0] = false
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { returnFocusTo.requestFocus() }
+    }
+}

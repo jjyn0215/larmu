@@ -1,10 +1,13 @@
 package app.larmu.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -12,7 +15,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -25,10 +31,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -41,8 +50,8 @@ import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.a11y_closeSheet
 import app.larmu.ui.resources.badge_groupOf
 import app.larmu.ui.resources.badge_off
-import app.larmu.ui.resources.badge_syncWait
 import app.larmu.ui.resources.badge_remoteUnconfirmed
+import app.larmu.ui.resources.badge_syncWait
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_ok
 import app.larmu.ui.resources.common_save
@@ -249,6 +258,65 @@ class ComponentsUiTest {
             mainClock.advanceTimeBy(1_000)
             assertEquals(SnackbarResult.DISMISSED, result, "plain snackbar gone after 3.4 s")
             scope.cancel()
+        }
+    }
+
+    /** P5 review M2 + L1: a dialog opened from a sheet makes the sheet inert; closing gives focus back to the opener. */
+    @Test fun dialogOverASheetLeavesTheSheetInertAndFocusReturns() = withLocale("en") {
+        phone(fontScale = 1f, height = 2400f) {
+            var sheet by mutableStateOf(false)
+            var dialog by mutableStateOf(false)
+            val openSheet = FocusRequester()
+            val openDialog = FocusRequester()
+            setContent {
+                TestScreen {
+                    LarmuButton("Open sheet", { sheet = true }, Modifier.focusRequester(openSheet))
+                    LarmuBottomSheet(sheet, { sheet = false }, title = "Sheet", returnFocusTo = openSheet) {
+                        LarmuButton("Delete…", { dialog = true }, Modifier.focusRequester(openDialog))
+                    }
+                    LarmuDialog(
+                        dialog, { dialog = false }, title = "Delete?", returnFocusTo = openDialog,
+                        confirm = DialogAction("Delete", { dialog = false }, destructive = true), dismiss = DialogAction("Keep", { dialog = false }),
+                    )
+                }
+            }
+            waitForIdle()
+            onNodeWithText("Open sheet").performClick()
+            waitForIdle()
+            onNodeWithText("Delete…").performClick()
+            waitForIdle()
+            val handle = "Close sheet · or drag down"
+            assertTrue(onAllNodes(hasText("Delete…")).fetchSemanticsNodes().isEmpty(), "sheet under the dialog must be inert")
+            assertTrue(onAllNodes(hasContentDescription(handle)).fetchSemanticsNodes().isEmpty(), "sheet handle under the dialog must be inert")
+            assertEquals(listOf("Delete?"), onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes().map { it.config[SemanticsProperties.PaneTitle] })
+            onNodeWithText("Keep").assertIsFocused()
+            onNodeWithText("Keep").performClick()
+            waitForIdle()
+            onNodeWithText("Delete…").assertIsFocused()
+            onNodeWithContentDescription(handle).performClick()
+            waitForIdle()
+            onNodeWithText("Open sheet").assertIsFocused()
+        }
+    }
+
+    /** P5 review M3: sheet content stays above the keyboard; a field at the end scrolls into the part it leaves. */
+    @Test fun sheetContentStaysAboveTheKeyboard() = withLocale("en") {
+        for (rows in listOf(0, 30)) phone(fontScale = 1f, height = 1600f) {
+            val keyboard = WindowInsets(bottom = 300.dp)
+            setContent {
+                TestScreen {
+                    LarmuBottomSheet(true, {}, title = "Name", insets = keyboard) {
+                        repeat(rows) { Box(Modifier.fillMaxWidth().height(40.dp)) }
+                        Box(Modifier.fillMaxWidth().height(56.dp).testTag("field"))
+                    }
+                }
+            }
+            waitForIdle()
+            onNodeWithTag("field").performScrollTo()
+            waitForIdle()
+            val keyboardTop = 1600f - with(density) { 300.dp.toPx() }
+            val field = onNodeWithTag("field").fetchSemanticsNode().boundsInRoot
+            assertTrue(field.height > 0f && field.bottom <= keyboardTop + 0.5f, "rows=$rows: field ${field.top}..${field.bottom} under the keyboard top $keyboardTop")
         }
     }
 }

@@ -8,11 +8,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import app.larmu.ui.contract.LarmuTokens
 import app.larmu.ui.platform.GlassCapability
 import app.larmu.ui.theme.LocalAppColors
+import app.larmu.ui.theme.LocalLiveColors
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -105,24 +107,28 @@ fun LarmuTokens.Shadow.toShadow(density: Float): Shadow =
 
 /**
  * A glass surface (css `.glass` family): blurred backdrop (when the theme allows) under the translucent [fill], the 1px
- * `inset 0 1px 0 glass-hi` highlight and a 1px [border]. With blur off [fill] should be the solid token, which
- * [LocalAppColors] already is.
+ * `inset 0 1px 0 glass-hi` highlight and a 1px [border]. Colours are read while drawing ([LiveColors] by default), so the
+ * sky transition redraws the glass without recomposing it. With blur off the glass token is already the solid one.
  */
 @Composable
 fun Modifier.glass(
     style: LarmuTokens.BackdropStyle,
     shape: Shape,
-    fill: Color = LocalAppColors.current.glass,
-    border: Color? = LocalAppColors.current.line,
-    highlight: Color? = LocalAppColors.current.glassHi,
+    fill: ColorProducer = LocalLiveColors.current.glass,
+    border: ColorProducer? = LocalLiveColors.current.line,
+    highlight: ColorProducer? = LocalAppColors.current.glassHi.let { hi -> remember(hi) { ColorProducer { hi } } },
     shadow: Shadow? = null,
 ): Modifier {
     val withShadow = if (shadow != null) dropShadow(shape, shadow) else this
     return withShadow.then(GlassElement(style, shape, fill, border, highlight, LocalBackdrop.current, LocalGlass.current))
 }
 
+/** A fixed token as a draw-time colour (remembered, so the glass element stays equal across recompositions). */
+@Composable
+fun rememberColor(color: Color): ColorProducer = remember(color) { ColorProducer { color } }
+
 private data class GlassElement(
-    val style: LarmuTokens.BackdropStyle, val shape: Shape, val fill: Color, val border: Color?, val highlight: Color?,
+    val style: LarmuTokens.BackdropStyle, val shape: Shape, val fill: ColorProducer, val border: ColorProducer?, val highlight: ColorProducer?,
     val backdrop: Backdrop?, val glass: GlassState,
 ) : ModifierNodeElement<GlassNode>() {
     override fun create() = GlassNode(this)
@@ -134,14 +140,21 @@ private class GlassNode(element: GlassElement) : Modifier.Node(), DrawModifierNo
     private var blurLayer: GraphicsLayer? = null
     private var position = Offset.Zero
     private var highlightCache: Triple<Size, LayoutDirection, Path>? = null
+    /** What the blur layer was last recorded for: re-record only when one of these changes (P5 review M4). */
+    private var recorded: List<Any?>? = null
     var element: GlassElement = element
-        set(value) { if (value.shape != field.shape) highlightCache = null; field = value }
+        set(value) {
+            if (value.shape != field.shape) highlightCache = null
+            if (value.backdrop != field.backdrop || value.style != field.style) recorded = null
+            field = value
+        }
 
     override fun onAttach() { blurLayer = requireGraphicsContext().createGraphicsLayer() }
 
     override fun onDetach() {
         blurLayer?.let { requireGraphicsContext().releaseGraphicsLayer(it) }
         blurLayer = null
+        recorded = null
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
@@ -157,18 +170,23 @@ private class GlassNode(element: GlassElement) : Modifier.Node(), DrawModifierNo
         val effect = if (source != null && sigma > 0f) e.glass.effect(GlassPolicy.renderEffectRadius(sigma), e.style.saturation) else null
         val layer = blurLayer
         if (effect != null && layer != null && source != null) {
-            // Record the backdrop under this surface plus 3σ around it, so the blur near the edges has real pixels.
+            // Record the backdrop under this surface plus 3σ around it, so the blur near the edges has real pixels. The
+            // recording references the source layer (a RenderNode on Android), so a changing sky needs no re-record.
             val pad = ceil(sigma * 3f)
             val offset = position - source.origin
-            layer.renderEffect = effect
-            layer.record(IntSize((size.width + 2 * pad).roundToInt(), (size.height + 2 * pad).roundToInt())) {
-                translate(pad - offset.x, pad - offset.y) { drawLayer(source.layer) }
+            val key = listOf(size, offset, effect, pad, source.layer.size)
+            if (key != recorded) {
+                layer.renderEffect = effect
+                layer.record(IntSize((size.width + 2 * pad).roundToInt(), (size.height + 2 * pad).roundToInt())) {
+                    translate(pad - offset.x, pad - offset.y) { drawLayer(source.layer) }
+                }
+                recorded = key
             }
             clipPath(outline.asPath()) { translate(-pad, -pad) { drawLayer(layer) } }
         }
-        drawOutline(outline, e.fill)
-        e.highlight?.let { color -> drawPath(highlightPath(outline), color) }
-        e.border?.let { color -> drawOutline(outline, color, style = Stroke(1.dp.toPx())) }
+        drawOutline(outline, e.fill())
+        e.highlight?.let { color -> drawPath(highlightPath(outline), color()) }
+        e.border?.let { color -> drawOutline(outline, color(), style = Stroke(1.dp.toPx())) }
         drawContent()
     }
 

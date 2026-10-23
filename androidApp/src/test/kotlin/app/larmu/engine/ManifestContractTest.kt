@@ -44,6 +44,13 @@ class ManifestContractTest {
         assertEquals("systemExempted|mediaPlayback", component("service", ".engine.AlarmRingingService").attr("foregroundServiceType"))
     }
 
+    @Test fun sharedUiStringsWorkBeforeFirstUnlock() {
+        // Compose MP resources (shared UI strings) need their provider in Direct Boot (P5 review M5); merged over the library's.
+        val provider = component("provider", "org.jetbrains.compose.resources.AndroidContextProvider")
+        assertEquals("true", provider.attr("directBootAware"))
+        assertEquals("merge", provider.getAttributeNS("http://schemas.android.com/tools", "node"))
+    }
+
     @Test fun permissionsFollowThePlayDecision() {
         val permissions = doc.getElementsByTagName("uses-permission").let { list -> (0 until list.length).map { list.item(it) as Element } }
         val byName = permissions.associateBy { it.attr("name") }

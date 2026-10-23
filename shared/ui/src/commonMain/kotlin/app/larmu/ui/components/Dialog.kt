@@ -49,6 +49,7 @@ import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
+import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.LocalReduceMotion
 import app.larmu.ui.theme.Motion
 
@@ -58,8 +59,8 @@ data class DialogAction(val label: String, val onClick: () -> Unit, val destruct
 /**
  * M3 dialog for risky confirmations (ANDROID-CONVENTIONS 9, css `.dialog`): optional [icon], start-aligned [title], body,
  * end-aligned text actions ([dismiss] then [confirm]). Opens 260 ms scale .92 → 1, closes 150 ms (reduced motion: fades).
- * System back and the scrim call [onDismissRequest] (scrim only when [dismissOnScrim]); the screen behind is inert and
- * focus starts on the first action.
+ * System back and the scrim call [onDismissRequest] (scrim only when [dismissOnScrim]); the screen behind is inert,
+ * focus starts on the first action and goes back to [returnFocusTo] (the control that opened it) when it closes.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -72,7 +73,9 @@ fun LarmuDialog(
     dismissOnScrim: Boolean = true,
     icon: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
+    returnFocusTo: FocusRequester? = null,
 ) {
+    ReturnFocusOnClose(visible, returnFocusTo)
     val state = remember { MutableTransitionState(false) }
     state.targetState = visible
     if (!state.currentState && !state.targetState) return
@@ -131,5 +134,5 @@ fun LarmuDialog(
 /** Dialog body text (css `.dialog p`). */
 @Composable
 fun DialogText(text: String) {
-    AppText(text, Modifier.padding(bottom = 8.dp), style = LocalAppTypography.current.bodyS, color = LocalAppColors.current.ink2)
+    AppText(text, Modifier.padding(bottom = 8.dp), style = LocalAppTypography.current.bodyS, color = LocalLiveColors.current.ink2)
 }

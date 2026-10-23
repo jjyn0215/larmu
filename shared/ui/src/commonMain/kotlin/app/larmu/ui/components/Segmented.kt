@@ -28,6 +28,7 @@ import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
+import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.LocalReduceMotion
 import app.larmu.ui.theme.Motion
 import kotlin.math.roundToInt
@@ -45,6 +46,7 @@ fun LarmuSegmented(
     enabled: (Int) -> Boolean = { true },
 ) {
     val c = LocalAppColors.current
+    val live = LocalLiveColors.current
     val type = LocalAppTypography.current
     val reduce = LocalReduceMotion.current
     val thumbAt by animateFloatAsState(selected.toFloat(), if (reduce) snap() else Motion.spring(Motion.springs.seg), label = "seg thumb")
@@ -66,7 +68,7 @@ fun LarmuSegmented(
                     AppText(
                         label,
                         style = type.bodyS.copy(fontWeight = FontWeight(if (on) 650 else 500), lineHeight = type.button.lineHeight),
-                        color = if (on) c.ink else c.ink2,
+                        color = if (on) live.ink else live.ink2,
                         textAlign = TextAlign.Center,
                     )
                 }

@@ -19,10 +19,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.glass.glass
+import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
+import app.larmu.ui.theme.LocalLiveColors
 
 /** css `.btn-*`: primary (accent), glass, text (underlined), danger (outlined), danger solid (account deletion). */
 enum class ButtonKind { PRIMARY, GLASS, TEXT, DANGER, DANGER_SOLID }
@@ -40,11 +42,12 @@ fun LarmuButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
         ButtonKind.DANGER -> Modifier.border(1.dp, c.danger.copy(alpha = 0.55f), PillShape)
         ButtonKind.DANGER_SOLID -> Modifier.background(c.dangerSolid, PillShape)
     }
+    val live = LocalLiveColors.current
     val ink = when (kind) {
-        ButtonKind.PRIMARY -> c.onAccent
-        ButtonKind.GLASS, ButtonKind.TEXT -> c.ink
-        ButtonKind.DANGER -> c.danger
-        ButtonKind.DANGER_SOLID -> c.onDanger
+        ButtonKind.PRIMARY -> rememberColor(c.onAccent)
+        ButtonKind.GLASS, ButtonKind.TEXT -> live.ink
+        ButtonKind.DANGER -> rememberColor(c.danger)
+        ButtonKind.DANGER_SOLID -> rememberColor(c.onDanger)
     }
     val style = LocalAppTypography.current.button.let { if (kind == ButtonKind.TEXT) it.copy(textDecoration = TextDecoration.Underline) else it }
     Box(
@@ -73,6 +76,6 @@ internal fun ActionButton(text: String, onClick: () -> Unit, color: Color, weigh
             .padding(horizontal = 14.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        AppText(text, style = LocalAppTypography.current.button.copy(fontWeight = weight), color = color, textAlign = TextAlign.Center)
+        AppText(text, style = LocalAppTypography.current.button.copy(fontWeight = weight), color = rememberColor(color), textAlign = TextAlign.Center)
     }
 }

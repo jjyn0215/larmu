@@ -25,6 +25,7 @@ interface PlatformPorts {
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }
 
+/** Pass one remembered instance: a new [PlatformPorts] object changes a static local and recomposes the whole UI. */
 @Composable
 fun ProvidePlatformPorts(ports: PlatformPorts, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalPlatformPorts provides ports, content = content)

@@ -24,6 +24,10 @@
             <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
         </intent-filter></receiver>
         <service android:name=".engine.AlarmRingingService" android:exported="false" android:directBootAware="true" android:foregroundServiceType="systemExempted|mediaPlayback" />
+        <!-- Shared UI strings (Compose MP resources) are read through this provider's context, so it must run before the first
+             unlock too (P5 review M5): components-resources 1.9.3 only stores the context and opens APK assets with it, never
+             CE storage. Re-check that on every Compose MP upgrade. -->
+        <provider android:name="org.jetbrains.compose.resources.AndroidContextProvider" android:directBootAware="true" tools:node="merge" />
         <!-- WorkManager keeps its database in CE storage: on-demand init (LarmuApp) only after unlock, no startup provider. -->
         <provider android:name="androidx.startup.InitializationProvider" android:authorities="${applicationId}.androidx-startup" android:exported="false" tools:node="merge">
             <meta-data android:name="androidx.work.WorkManagerInitializer" android:value="androidx.startup" tools:node="remove" />

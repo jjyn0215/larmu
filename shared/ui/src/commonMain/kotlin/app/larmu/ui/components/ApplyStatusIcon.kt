@@ -39,6 +39,7 @@ import app.larmu.ui.resources.st_unknown
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
+import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.LocalReduceMotion
 import app.larmu.ui.theme.Motion
 import org.jetbrains.compose.resources.StringResource
@@ -78,6 +79,7 @@ fun ApplyState.toApplyStatus(): ApplyStatus = when (this) {
 @Composable
 fun ApplyStatusIcon(status: ApplyStatus, modifier: Modifier = Modifier, size: Dp = 20.dp, label: String? = stringResource(status.label)) {
     val c = LocalAppColors.current
+    val live = LocalLiveColors.current
     val reduce = LocalReduceMotion.current
     val arc = remember { Animatable(status.progress) }
     val check = remember { Animatable(if (status == ApplyStatus.APPLIED) 1f else 0f) }
@@ -99,12 +101,13 @@ fun ApplyStatusIcon(status: ApplyStatus, modifier: Modifier = Modifier, size: Dp
         scale(k * pulse.value, pivot = center) {
             val origin = Offset(center.x - 10f, center.y - 10f)
             fun p(x: Float, y: Float) = Offset(origin.x + x, origin.y + y)
+            val ink3 = live.sky.ink3
             val track = when (status) {
                 ApplyStatus.APPLIED -> c.ok.copy(alpha = 0.5f)
                 ApplyStatus.FAILED -> c.danger
-                ApplyStatus.QUEUED -> c.ink3
-                ApplyStatus.OFF -> c.ink3.copy(alpha = c.ink3.alpha * 0.7f)
-                else -> c.ink3.copy(alpha = c.ink3.alpha * 0.55f)
+                ApplyStatus.QUEUED -> ink3
+                ApplyStatus.OFF -> ink3.copy(alpha = ink3.alpha * 0.7f)
+                else -> ink3.copy(alpha = ink3.alpha * 0.55f)
             }
             val trackWidth = when (status) { ApplyStatus.FAILED -> 1.6f; ApplyStatus.UNKNOWN -> 1f; else -> 1.3f }
             val dash = if (status == ApplyStatus.QUEUED) PathEffect.dashPathEffect(floatArrayOf(1.8f, 2.2f)) else null

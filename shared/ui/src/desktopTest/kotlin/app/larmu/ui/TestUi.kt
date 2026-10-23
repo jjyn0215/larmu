@@ -1,6 +1,7 @@
 package app.larmu.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -41,7 +42,7 @@ fun TestScreen(
     stage: SkyStage = SkyStage.DAWN,
     mode: ThemeMode = ThemeMode.FOLLOW_SKY,
     reduceMotion: Boolean = false,
-    ports: PlatformPorts = PreviewPorts(),
+    ports: PlatformPorts = remember { PreviewPorts() }, // remembered like the app's: a new instance would recompose everything
     content: @Composable () -> Unit,
 ) {
     ProvidePlatformPorts(ports) {

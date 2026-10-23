@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.contract.LarmuTokens
 import app.larmu.ui.glass.glass
+import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.glass.toShadow
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
@@ -128,7 +129,7 @@ private fun SnackbarCard(message: SnackbarMessage) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = Dimens.touch)
-            .glass(Dimens.backdrop.snackbar, shape, fill = c.glassStrong, highlight = null,
+            .glass(Dimens.backdrop.snackbar, shape, fill = rememberColor(c.glassStrong), highlight = null,
                 shadow = LarmuTokens.Shadow(10.dp, 30.dp, Color.Black.copy(alpha = 0.25f)).toShadow(density))
             .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),

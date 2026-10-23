@@ -23,7 +23,7 @@ import kotlin.math.sqrt
 @Composable
 fun SkyBackground(modifier: Modifier = Modifier) {
     val colors = LocalSky.current.colors
-    Spacer(modifier.fillMaxSize().drawBehind { drawSky(colors) })
+    Spacer(modifier.fillMaxSize().drawBehind { drawSky(colors.value) }) // read while drawing: a transition only redraws
 }
 
 /** `linear-gradient(180deg, s1 0%, s2 34%, s3 70%, s4 100%)` + bottom glow + stars. */

@@ -10,15 +10,17 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -27,16 +29,39 @@ import app.larmu.ui.glass.GlassState
 import app.larmu.ui.glass.LocalGlass
 import app.larmu.ui.platform.LocalPlatformPorts
 
-/** The sky being drawn: its stage after [SkyTokens.skyOf], the theme and the animated colours. */
-@Immutable
-data class SkyState(val stage: SkyStage, val theme: SkyTheme, val colors: SkyColors)
+/**
+ * The sky being drawn: its stage after [SkyTokens.skyOf], the theme and the animated colours. [colors] is state that
+ * changes every frame of a transition: read it while drawing (SkyBackground, [LiveColors]), not in composition.
+ */
+@Stable
+class SkyState(val stage: SkyStage, val theme: SkyTheme, val colors: State<SkyColors>)
 
-val LocalSky = compositionLocalOf { SkyState(SkyStage.NIGHT, SkyTheme.DARK, SkyColors.of(SkyStage.NIGHT, appColors(SkyTheme.DARK, blur = false))) }
+val LocalSky = compositionLocalOf { SkyState(SkyStage.NIGHT, SkyTheme.DARK, mutableStateOf(SkyColors.of(SkyStage.NIGHT, appColors(SkyTheme.DARK, blur = false)))) }
+
+/**
+ * The ink and glass colours that move with the sky, as [ColorProducer]s read at draw time (BasicText, glass, canvases):
+ * a 1.1–2 s sky transition then redraws without recomposing every text and component (P5 review M4). The instance is
+ * the same for the whole theme, so passing it never invalidates anything.
+ */
+@Stable
+class LiveColors internal constructor(private val state: State<SkyColors>) {
+    /** Current animated values; call from a draw block. */
+    val sky: SkyColors get() = state.value
+    val ink = ColorProducer { state.value.ink }
+    val ink2 = ColorProducer { state.value.ink2 }
+    val ink3 = ColorProducer { state.value.ink3 }
+    val glass = ColorProducer { state.value.glass }
+    val line = ColorProducer { state.value.line }
+}
+
+val LocalLiveColors = staticCompositionLocalOf { LiveColors(mutableStateOf(SkyColors.of(SkyStage.NIGHT, appColors(SkyTheme.DARK, blur = false)))) }
 
 /**
  * Larmu theme (design/final 시안 A): sky stage → sky and ink, glass blur from the platform port ([LocalPlatformPorts]
  * `glass`; solid tokens when it says no), Pretendard type, ripple and reduced motion. A stage change moves the sky and ink
  * along the clockwise path ([direction] for the dial), a theme change in 420 ms, reduced motion in 200 ms.
+ * [LocalAppColors] holds the target theme (it changes once, when the theme flips); the moving ink/glass/line values are
+ * [LocalLiveColors] and [LocalSky] state, read while drawing.
  */
 @Composable
 fun LarmuTheme(
@@ -52,13 +77,15 @@ fun LarmuTheme(
     val sky = SkyTokens.skyOf(stage, mode)
     val theme = SkyTokens.themeOf(stage, mode)
     val skyColors = animateSky(sky, theme, mode, blur, reduceMotion, direction)
-    val colors = appColors(theme, blur).copy(ink = skyColors.ink, ink2 = skyColors.ink2, ink3 = skyColors.ink3, glass = skyColors.glass, line = skyColors.line)
+    val live = remember(skyColors) { LiveColors(skyColors) }
+    val colors = remember(theme, blur) { appColors(theme, blur) }
     val glass = remember(blur, capability) { GlassState(blur, capability) }
     val typography = remember(fontFamily) { AppTypography(fontFamily) }
     val selection = remember(colors.accent) { TextSelectionColors(handleColor = colors.accent, backgroundColor = colors.accent.copy(alpha = 0.4f)) }
     CompositionLocalProvider(
         LocalAppColors provides colors,
-        LocalSky provides SkyState(sky, theme, skyColors),
+        LocalSky provides remember(sky, theme, skyColors) { SkyState(sky, theme, skyColors) },
+        LocalLiveColors provides live,
         LocalAppTypography provides typography,
         LocalReduceMotion provides reduceMotion,
         LocalGlass provides glass,
@@ -68,10 +95,12 @@ fun LarmuTheme(
     )
 }
 
+/** The animated sky as state (not read here, so the theme itself does not recompose per frame). */
 @Composable
-private fun animateSky(sky: SkyStage, theme: SkyTheme, mode: ThemeMode, blur: Boolean, reduceMotion: Boolean, direction: Int): SkyColors {
+private fun animateSky(sky: SkyStage, theme: SkyTheme, mode: ThemeMode, blur: Boolean, reduceMotion: Boolean, direction: Int): State<SkyColors> {
     val target = SkyColors.of(sky, appColors(theme, blur))
-    var shown by remember { mutableStateOf(target) }
+    val state = remember { mutableStateOf(target) }
+    var shown by state
     val last = remember { arrayOf<Any>(sky, mode, blur) }
     LaunchedEffect(sky, mode, blur) {
         val (lastSky, lastMode, lastBlur) = Triple(last[0] as SkyStage, last[1] as ThemeMode, last[2] as Boolean)
@@ -93,18 +122,21 @@ private fun animateSky(sky: SkyStage, theme: SkyTheme, mode: ThemeMode, blur: Bo
         Animatable(0f).animateTo(1f, tween(millis, easing = easing)) { shown = SkyTokens.along(frames, value) }
         shown = target
     }
-    return shown
+    return state
 }
 
-/** Text in the theme ink (foundation has no content colour); user input goes through here as plain text too. */
+/**
+ * Text in the theme ink (foundation has no content colour); user input goes through here as plain text too. [color] is
+ * read at draw time: pass a [LiveColors] role to follow the sky, or `{ colors.accentInk }` for a fixed token.
+ */
 @Composable
 fun AppText(
     text: String,
     modifier: Modifier = Modifier,
     style: TextStyle = LocalAppTypography.current.body,
-    color: Color = LocalAppColors.current.ink,
+    color: ColorProducer = LocalLiveColors.current.ink,
     textAlign: TextAlign? = null,
     maxLines: Int = Int.MAX_VALUE,
 ) {
-    BasicText(text, modifier, style.copy(color = color, textAlign = textAlign ?: style.textAlign), maxLines = maxLines)
+    BasicText(text, modifier, if (textAlign == null) style else style.copy(textAlign = textAlign), maxLines = maxLines, color = color)
 }

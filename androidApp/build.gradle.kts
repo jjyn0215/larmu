@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 plugins {
@@ -21,6 +22,9 @@ android {
     // components-resources-android 1.9.3 DefaultAndroidResourceReader/FontResources) and as Java resources (only the
     // class-loader fallback when an asset is missing, e.g. host tests). Keep the assets, drop the Java copy (P5).
     packaging { resources { excludes += "composeResources/**" } }
+    // Pretendard (6.7 MB) stays uncompressed so the asset can be mapped instead of inflated into memory for each weight
+    // the first time it is used (P5 review M1): APK/installed size +3.6 MB, download size about the same (store compresses).
+    androidResources { noCompress += "ttf" }
     // Robolectric needs merged resources/manifest; one test JVM at a time (AGENTS.md: sequential, memory-bound).
     testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxHeapSize = "1536m"; it.maxParallelForks = 1 } } }
     // M0 spike only: overlay src/scheduleExact to swap USE_EXACT_ALARM for a revocable SCHEDULE_EXACT_ALARM.
@@ -76,10 +80,12 @@ androidComponents {
                     val strings = entries.filter { it.startsWith(res) && "strings" in it }
                     check(strings.any { "/values/" in it } && strings.any { "/values-ko/" in it }) { "${apk.name}: ui-contract strings (values, values-ko) not packaged: $strings" }
                     check("${res}font/PretendardVariable.ttf" in entries && "${res}files/licenses/Pretendard-OFL.txt" in entries) { "${apk.name}: Pretendard font or its OFL notice missing" }
+                    val font = ZipFile(apk).use { zip -> zip.getEntry("${res}font/PretendardVariable.ttf").method }
+                    check(font == ZipEntry.STORED) { "${apk.name}: Pretendard is compressed (method $font), it must be stored so it can be mapped" }
                     val javaCopies = entries.filter { it.startsWith("composeResources/") }
                     check(javaCopies.isEmpty()) { "${apk.name}: Compose resources also packaged as Java resources: ${javaCopies.take(5)}" }
                     logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain, API client and UI present, conformance and desktop code absent, " +
-                        "${strings.size} contract string tables, font + OFL as assets only, debug tools ${if (debug) "present" else "absent"}")
+                        "${strings.size} contract string tables, font (stored) + OFL as assets only, debug tools ${if (debug) "present" else "absent"}")
                 }
             }
         }
