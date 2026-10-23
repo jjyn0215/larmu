@@ -155,6 +155,34 @@ class NavHostUiTest {
         }
     }
 
+    /** A1 review L5: every back counts, even while the previous commit still animates (gesture or key). */
+    @Test fun quickSuccessiveBacksPopEachTime() {
+        for (gestureFirst in listOf(true, false)) {
+            val back = FakeBack()
+            val nav = Navigator.start()
+            val cleared = mutableListOf<String>()
+            host(back, nav, cleared) {
+                nav.push(Route.Settings)
+                waitForIdle()
+                nav.push(Route.Edit())
+                waitForIdle()
+                mainClock.autoAdvance = false
+                if (gestureFirst) {
+                    back.progress!!(BackProgress(0.6f, fromLeftEdge = true))
+                    mainClock.advanceTimeBy(32)
+                }
+                back.commit!!()
+                mainClock.advanceTimeBy(48) // the first commit is still animating
+                back.commit!!()
+                mainClock.autoAdvance = true
+                waitForIdle()
+                assertEquals(listOf(Route.Today), nav.backStack.map { it.route }, "gestureFirst=$gestureFirst")
+                assertTrue(shown("today taps=0") && !shown("settings taps=0") && !shown("edit taps=0"), "gestureFirst=$gestureFirst: lands on 오늘")
+                assertEquals(setOf("edit", "settings"), cleared.toSet())
+            }
+        }
+    }
+
     @Test fun backWithoutAGesturePops() {
         val back = FakeBack()
         val nav = Navigator.start()

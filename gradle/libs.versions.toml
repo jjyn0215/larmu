@@ -53,6 +53,9 @@ compose-material-ripple = { module = "org.jetbrains.compose.material:material-ri
 # ViewModel + viewModel() in common code (A1 state holders); on Android it is androidx.lifecycle, already in the APK
 jb-lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "jb-lifecycle" }
 jb-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "jb-lifecycle" }
+# Per-screen-entry SavedStateHandle (A1 review M-a); same lines Compose MP 1.9.3 resolves (savedstate 1.3.6)
+jb-lifecycle-viewmodel-savedstate = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-savedstate", version.ref = "jb-lifecycle" }
+jb-savedstate-compose = { module = "org.jetbrains.androidx.savedstate:savedstate-compose", version = "1.3.6" }
 testcontainers-postgres = { module = "org.testcontainers:postgresql", version.ref = "testcontainers" }
 sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "sqldelight" }
 sqldelight-android-driver = { module = "app.cash.sqldelight:android-driver", version.ref = "sqldelight" }

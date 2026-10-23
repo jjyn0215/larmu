@@ -178,9 +178,15 @@ val LocalSnackbar = staticCompositionLocalOf<LarmuSnackbarState> { error("LocalS
  */
 @Stable
 class OnlineGuard internal constructor(private val online: StateFlow<Boolean>, private val snackbar: LarmuSnackbarState, private val scope: CoroutineScope, private val offline: String) {
+    /** Reasons queued or on screen: repeated taps do not stack the same snackbar (A1 review L2). Main thread only. */
+    private val pending = mutableSetOf<String>()
+
     fun requireOnline(message: String = offline): Boolean {
         if (online.value) return true
-        scope.launch { snackbar.show(message) }
+        if (snackbar.current?.text == message || !pending.add(message)) return false
+        scope.launch {
+            try { snackbar.show(message) } finally { pending -= message }
+        }
         return false
     }
 }

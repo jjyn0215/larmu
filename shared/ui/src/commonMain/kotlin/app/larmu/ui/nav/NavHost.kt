@@ -50,9 +50,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.larmu.ui.platform.LocalPlatformPorts
@@ -94,6 +93,17 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
             if (target != null && gesture.active && !gesture.releasing) seekable.seekTo(p * BACK_SHARE, target)
         }
     }
+    // Entry lifecycles: the top follows the activity, everything else stays CREATED (A1 review M-a).
+    val parentLifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(parentLifecycle, stores, navigator) {
+        val sync = { stores.update(navigator.backStack.map { it.id }.toSet(), navigator.top.id, parentLifecycle.currentState) }
+        val observer = LifecycleEventObserver { _, _ -> sync() }
+        parentLifecycle.addObserver(observer)
+        onDispose { parentLifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(navigator, stores, parentLifecycle) {
+        snapshotFlow { navigator.backStack.map { it.id } to navigator.top.id }.collect { (stack, top) -> stores.update(stack.toSet(), top, parentLifecycle.currentState) }
+    }
     // Forget entries that left the stack, once nothing animates them any more.
     LaunchedEffect(navigator, stores) {
         snapshotFlow { Triple(navigator.backStack.toList(), seekable.currentState, seekable.targetState) }.collect { (stack, current, target) ->
@@ -105,6 +115,7 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
     LocalPlatformPorts.current.back.PredictiveHandler(
         enabled = navigator.canGoBack,
         onProgress = { p ->
+            if (gesture.releasing) return@PredictiveHandler // a back while the last one settles: it pops on commit
             if (!gesture.active) {
                 val target = navigator.backTarget() ?: return@PredictiveHandler
                 gesture.start(navigator.top, target, p.fromLeftEdge)
@@ -112,19 +123,25 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
             gesture.progress = p.fraction
         },
         onCancel = {
-            if (gesture.active) scope.launch {
+            if (gesture.active && !gesture.releasing) scope.launch {
                 gesture.releasing = true
                 seekable.animateTo(navigator.top, Motion.spring(Motion.springs.back))
                 gesture.clear()
+                if (seekable.currentState != navigator.top) seekable.animateTo(navigator.top)
             }
         },
         onBack = {
             val target = gesture.target
-            if (gesture.active && target != null) scope.launch {
+            if (gesture.active && !gesture.releasing && target != null) {
+                // Pop now, so every back counts (A1 review L5); the seek then finishes on screen.
                 gesture.releasing = true
-                seekable.animateTo(target, tween(BACK_COMMIT_MILLIS, easing = Motion.emphasizedAccelerate))
                 navigator.back()
-                gesture.clear()
+                scope.launch {
+                    seekable.animateTo(target, tween(BACK_COMMIT_MILLIS, easing = Motion.emphasizedAccelerate))
+                    gesture.clear()
+                    // Another back while this one settled: go on to the screen it reached.
+                    if (seekable.currentState != navigator.top) seekable.animateTo(navigator.top)
+                }
             } else navigator.back()
         },
     )
@@ -145,8 +162,8 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
                     },
                 ) {
                     saveable.SaveableStateProvider(entry.id) {
-                        CompositionLocalProvider(LocalViewModelStoreOwner provides stores.owner(entry.id), LocalNavAnimatedScope provides this@AnimatedContent) {
-                            content(entry)
+                        ProvideEntryOwner(entry, stores) {
+                            CompositionLocalProvider(LocalNavAnimatedScope provides this@AnimatedContent) { content(entry) }
                         }
                     }
                 }
@@ -247,26 +264,6 @@ private fun backSpec(leftEdge: Boolean, reduce: Boolean, shiftPx: Int): ContentT
         fadeOut(keyframes { durationMillis = BACK_TOTAL_MILLIS; 1f at 0; 1f at BACK_HOLD_MILLIS }) +
         slideOutHorizontally(keyframes { durationMillis = BACK_TOTAL_MILLIS; IntOffset.Zero at 0; IntOffset(shiftPx, 0) at BACK_HOLD_MILLIS }) { shiftPx }
     return ContentTransform(enter, exit, targetContentZIndex = -1f)
-}
-
-/** One ViewModelStore per entry, kept in an activity-scoped ViewModel so configuration changes keep them. */
-internal class EntryStores : ViewModel() {
-    private val owners = mutableMapOf<String, ViewModelStoreOwner>()
-
-    fun owner(id: String): ViewModelStoreOwner = owners.getOrPut(id) {
-        val store = ViewModelStore()
-        object : ViewModelStoreOwner { override val viewModelStore = store }
-    }
-
-    /** Clears entries not in [alive] (tab roots stay), forgetting their saved UI state too. */
-    fun retainOnly(alive: Set<String>, forget: (String) -> Unit) {
-        val gone = owners.keys.filter { it !in alive && !it.startsWith("tab:") }
-        for (id in gone) { owners.remove(id)?.viewModelStore?.clear(); forget(id) }
-    }
-
-    fun clearAll() { owners.values.forEach { it.viewModelStore.clear() }; owners.clear() }
-
-    override fun onCleared() = clearAll()
 }
 
 @Composable

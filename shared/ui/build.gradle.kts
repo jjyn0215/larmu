@@ -48,6 +48,7 @@ kotlin {
                 implementation(libs.compose.material.ripple)
                 // A1 state holders: ViewModel per screen entry, lifecycle effects (same 2.9.6 line Compose MP 1.9.3 uses)
                 implementation(libs.jb.lifecycle.viewmodel.compose); implementation(libs.jb.lifecycle.runtime.compose)
+                implementation(libs.jb.lifecycle.viewmodel.savedstate); implementation(libs.jb.savedstate.compose)
             }
         }
         // Predictive back (PredictiveBackHandler) and edge-to-edge (enableEdgeToEdge): androidx.activity, Android only.

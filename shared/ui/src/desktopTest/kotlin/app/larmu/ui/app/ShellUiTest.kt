@@ -189,6 +189,25 @@ class ShellUiTest {
         snackbar.current?.dismiss()
         assertFalse(guard.requireOnline("그룹은 연결된 뒤 만들 수 있어요"))
         assertEquals("그룹은 연결된 뒤 만들 수 있어요", snackbar.current?.text)
+        snackbar.current?.dismiss()
+    }
+
+    /** A1 review L2: tapping a blocked write again does not queue the same reason behind the one on screen. */
+    @Test fun onlineGuardDoesNotStackTheSameReason() {
+        val snackbar = LarmuSnackbarState()
+        val guard = OnlineGuard(MutableStateFlow(false), snackbar, CoroutineScope(Dispatchers.Unconfined), "offline")
+        assertFalse(guard.requireOnline())
+        assertFalse(guard.requireOnline())
+        assertFalse(guard.requireOnline("other"))
+        assertFalse(guard.requireOnline("other"))
+        assertEquals("offline", snackbar.current?.text)
+        snackbar.current?.dismiss()
+        assertEquals("other", snackbar.current?.text, "a different reason still follows")
+        snackbar.current?.dismiss()
+        assertEquals(null, snackbar.current, "each reason showed once")
+        assertFalse(guard.requireOnline())
+        assertEquals("offline", snackbar.current?.text, "after it went away the same reason can show again")
+        snackbar.current?.dismiss()
     }
 }
 
