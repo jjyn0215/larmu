@@ -73,11 +73,13 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const stateRef = useRef(state);
   stateRef.current = state;
   const pendingReauth = useRef<Promise<boolean> | null>(null);
+  /** A Google → session → profile exchange is running: its own 401s are answers, not a reason to ask again. */
+  const exchanging = useRef(false);
 
   const source = useMemo(() => givenSource ?? firebaseIdTokenSource(), [givenSource]);
   // 401 while signed in: one dialog for every request waiting on it; while checking or signed out a 401 is just the answer.
   const relogin = useCallback((): Promise<boolean> => {
-    if (stateRef.current.status !== 'signedIn') return Promise.resolve(false);
+    if (stateRef.current.status !== 'signedIn' || exchanging.current) return Promise.resolve(false);
     pendingReauth.current ??= new Promise<boolean>((resolve) => {
       setReauthNotice(null);
       setReauth({ resolve: (ok) => { pendingReauth.current = null; setReauth(null); resolve(ok); } });
@@ -107,9 +109,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     return () => { live = false; };
   }, [api, loadProfile]);
 
-  /** Google → session → profile. Returns the profile, or the notice to show. */
-  const exchange = useCallback(async (): Promise<{ profile: Profile } | { notice: StringKey | null }> => {
-    if (!isOnline()) return { notice: 'offline.login' };
+  /** Google → session → profile once. Returns the profile, or the notice to show. */
+  const exchangeOnce = useCallback(async (): Promise<{ profile: Profile } | { notice: StringKey | null }> => {
     let idToken: string;
     try {
       idToken = await source.googleIdToken();
@@ -125,6 +126,17 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (!profile.ok || profile.value.userId !== session.value.userId) return { notice: 'web.signInFailed' };
     return { profile: profile.value };
   }, [api, loadProfile, source]);
+
+  /** The exchange with re-login switched off for its own requests (a 401 there is the answer, not a new prompt). */
+  const exchange = useCallback(async (): Promise<{ profile: Profile } | { notice: StringKey | null }> => {
+    if (!isOnline()) return { notice: 'offline.login' };
+    exchanging.current = true;
+    try {
+      return await exchangeOnce();
+    } finally {
+      exchanging.current = false;
+    }
+  }, [exchangeOnce]);
 
   const signIn = useCallback(async () => {
     setBusy(true);

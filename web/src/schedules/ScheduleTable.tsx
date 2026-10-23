@@ -12,7 +12,8 @@ export interface ScheduleRowsProps {
   alarms: readonly Alarm[];
   groups: ReadonlyMap<string, Group>;
   next: ReadonlyMap<string, PlanItem>;
-  planReady: boolean;
+  /** The `/plan` answer: an error is said as such, never as “nothing in 7 days”. */
+  planStatus: 'loading' | 'ok' | 'error';
   devices: ReadonlyMap<string, AlarmDeviceList>;
   f: Formats;
   selected: string | null;
@@ -37,7 +38,7 @@ export function alarmSub(t: ReturnType<typeof useT>, f: Formats, a: Alarm, group
  * state, on/joined, open in the peek. Personal alarms switch on/off here (a CAS write); group participation is shown and
  * changed in W4.
  */
-export function ScheduleTable({ alarms, groups, next, planReady, devices, f, selected, onOpen, onToggle }: ScheduleRowsProps) {
+export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, selected, onOpen, onToggle }: ScheduleRowsProps) {
   const t = useT();
   const columns: Column<Alarm>[] = [
     {
@@ -65,7 +66,7 @@ export function ScheduleTable({ alarms, groups, next, planReady, devices, f, sel
         if (!isPersonal(a) && !a.participation?.optedIn) return <Badge tone="off">{t('badge.notJoined')}</Badge>;
         const item = next.get(a.definition.alarmId);
         if (item) return <span className="num">{f.whenLabel(item.plannedAt, item.displayLocalDate)}</span>;
-        return <span className="muted">{planReady ? t('web.noNextWeek') : t('web.loading')}</span>;
+        return <span className="muted">{t(planStatus === 'ok' ? 'web.noNextWeek' : planStatus === 'error' ? 'web.loadFailed' : 'web.loading')}</span>;
       },
     },
     {

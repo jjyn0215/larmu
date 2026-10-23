@@ -21,6 +21,11 @@ export const PAGING_STALLED = 'PAGING_STALLED';
 export const NO_ANSWER = 'NO_ANSWER';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/**
+ * A 401 here is the answer itself, never a reason to sign in again: signing in (`/sessions/web`, a bad ID token is 401
+ * INVALID_ID_TOKEN) would wait on its own re-login, and signing out of a session that already ended is done anyway.
+ */
+const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke']);
 const KEY_SHAPE = /^[A-Za-z0-9._:-]{8,128}$/;
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
@@ -75,7 +80,7 @@ export class ApiClient {
     for (;;) {
       if (!refreshed && answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
         refreshed = true;
-      } else if (!reloggedIn && answer.status === 401 && this.relogin && (await this.relogin())) {
+      } else if (!reloggedIn && answer.status === 401 && this.relogin && !NO_RELOGIN.has(path) && (await this.relogin())) {
         reloggedIn = true;
         this.clearSession();
       } else {

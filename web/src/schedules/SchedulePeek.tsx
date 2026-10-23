@@ -1,6 +1,6 @@
 import { useId, useMemo } from 'react';
 import type { z } from 'zod';
-import type { Alarm, ApiClient, Group, schemas } from '../api';
+import type { Alarm, ApiClient, Group, schemas, ViewQuery } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { PeekProp, SidePeek } from '../components/SidePeek';
@@ -30,6 +30,8 @@ export interface SchedulePeekProps {
   group: Group | undefined;
   edit: PeekEdit;
   f: Formats;
+  /** Same display zone, format locale and hour cycle as the table and calendar. */
+  view: ViewQuery;
   online: boolean;
   saving: boolean;
   /** Ringing in this browser is on (W7) and this is not a phone browser. */
@@ -52,7 +54,7 @@ function zones(): string[] {
 
 /** Side peek of one schedule (design web.js peek): edit, on/off, ring here, next rings and devices — all from the server. */
 export function SchedulePeek(props: SchedulePeekProps) {
-  const { api, userId, alarm, group, edit, f, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onRingSetup, onClose } = props;
+  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onRingSetup, onClose } = props;
   const t = useT();
   const toast = useToast();
   const d = edit.draft;
@@ -68,8 +70,8 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const zoneOptions = useMemo(() => (zones().includes(d.zoneId) ? zones() : [d.zoneId, ...zones()]), [d.zoneId]);
   const set = (patch: Partial<Content>) => onDraft({ ...d, ...patch });
 
-  const plan = useLoad<z.infer<typeof schemas.AlarmPlanProjection> | null>(async () => (alarm ? api.alarmPlan(alarm.definition.alarmId, { displayZoneId: f.zone }) : { ok: true as const, status: 200, replayed: false, value: null }),
-    [alarm?.definition.alarmId, alarm?.definition.revision, f.zone]);
+  const plan = useLoad<z.infer<typeof schemas.AlarmPlanProjection> | null>(async () => (alarm ? api.alarmPlan(alarm.definition.alarmId, view) : { ok: true as const, status: 200, replayed: false, value: null }),
+    [alarm?.definition.alarmId, alarm?.definition.revision, view.displayZoneId, view.formatLocale, view.hourCycle]);
   const devices = useLoad<AlarmDeviceList | null>(async () => (alarm ? api.alarmDevices(alarm.definition.alarmId) : { ok: true as const, status: 200, replayed: false, value: null }),
     [alarm?.definition.alarmId, alarm?.definition.revision]);
 

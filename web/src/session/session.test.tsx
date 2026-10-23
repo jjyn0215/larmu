@@ -174,3 +174,58 @@ describe('W1 401 → sign in again', () => {
     await signInPage();
   });
 });
+
+describe('review alt2 [M1] — no re-login loop on the session endpoints', () => {
+  it('during “sign in again” a 401 INVALID_ID_TOKEN from /sessions/web is reported, the dialog stays usable', async () => {
+    const done: { ok?: boolean } = {};
+    const b = backend({
+      handle: (s) => {
+        if (s.path.endsWith('/consents/revoke')) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+        if (s.path === '/sessions/web') return { status: 401, body: errorBody('INVALID_ID_TOKEN') };
+        return undefined;
+      },
+    });
+    renderApp({ fetcher: b.fetcher, children: <Writer onDone={(ok) => { done.ok = ok; }} /> });
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('로그인하지 못했어요. 잠시 뒤 다시 시도하세요.');
+    expect(b.seen.filter((r) => r.path === '/sessions/web')).toHaveLength(1);
+    const later = within(dialog).getByRole('button', { name: '나중에 할게요' }) as HTMLButtonElement;
+    expect(later.disabled).toBe(false);
+    expect((within(dialog).getByRole('button', { name: 'Google로 다시 로그인' }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { fireEvent.click(later); });
+    await waitFor(() => expect(done.ok).toBe(false));
+    await signInPage();
+  });
+
+  it('during “sign in again” a 401 on the profile after the session answer does not wait on itself', async () => {
+    let signedInAgain = false;
+    const b = backend({
+      handle: (s) => {
+        if (s.path.endsWith('/consents/revoke')) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+        if (s.path === '/sessions/web') { signedInAgain = true; return undefined; }
+        if (s.path === '/account/profile' && signedInAgain) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+        return undefined;
+      },
+    });
+    renderApp({ fetcher: b.fetcher, children: <Writer onDone={() => {}} /> });
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('로그인하지 못했어요. 잠시 뒤 다시 시도하세요.');
+    expect((within(dialog).getByRole('button', { name: '나중에 할게요' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('signing out after the session already ended goes to sign-in without asking to sign in again', async () => {
+    const b = backend({ handle: (s) => (s.path === '/sessions/revoke' ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
+    renderApp({ fetcher: b.fetcher });
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await signInPage();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('로그아웃했어요')).toBeTruthy();
+  });
+});

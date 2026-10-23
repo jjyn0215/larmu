@@ -173,13 +173,6 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     void write(edit.alarmId ? alarmsById.get(edit.alarmId) ?? null : null, edit.base, edit.baseRevision, edit.draft);
   };
 
-  const applyConflict = async (content: Content) => {
-    if (!conflict) return;
-    const latest = conflict.latest;
-    // Saved on the latest revision with the latest as the new base (shared DraftPolicy.resolved); another 409 compares again.
-    const ok = await write(latest, contentOf(latest), latest.definition.revision, content);
-    if (ok) setConflict((c) => (c && c.alarmId === latest.definition.alarmId && c.latest === latest ? null : c));
-  };
   const keepLatest = () => {
     if (!conflict) return;
     const latest = conflict.latest;
@@ -187,13 +180,26 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     setEdit((e) => (e && e.alarmId === conflict.alarmId ? fresh(latest) : e));
     toast.show(t('cf.keptToast', { rev: latest.definition.revision }));
   };
-  const reedit = (content: Content) => {
+  /**
+   * “Edit again” / Esc: my draft and its ORIGINAL base and revision stay as they were (design README H3, shared
+   * DraftPolicy.reedit — the base never moves to the latest here). Saving again sends the old revision, the server answers
+   * 409 again and the comparison comes back; nothing is ever saved that the user did not pick.
+   */
+  const applyConflict = async (content: Content) => {
     if (!conflict) return;
     const latest = conflict.latest;
-    const rebased: PeekEdit = { alarmId: conflict.alarmId, base: contentOf(latest), baseRevision: latest.definition.revision, draft: content };
+    // Picks that make the latest again: nothing to save (no PATCH, no new revision).
+    if (sameContent(content, contentOf(latest))) { keepLatest(); return; }
+    // Saved on the latest revision with the latest as the new base (shared DraftPolicy.resolved); another 409 compares again.
+    const ok = await write(latest, contentOf(latest), latest.definition.revision, content);
+    if (ok) setConflict((c) => (c && c.alarmId === latest.definition.alarmId && c.latest === latest ? null : c));
+  };
+  const reedit = () => {
+    if (!conflict) return;
+    const kept: PeekEdit = { alarmId: conflict.alarmId, base: conflict.base, baseRevision: conflict.baseRevision, draft: conflict.mine };
     setConflict(null);
-    if (peek === conflict.alarmId) setEdit(rebased);
-    else { pendingEdit.current = rebased; openPeek(conflict.alarmId); }
+    if (peek === conflict.alarmId) setEdit(kept);
+    else { pendingEdit.current = kept; openPeek(conflict.alarmId); }
   };
 
   // ------------------------------------------------------------------ render
@@ -226,7 +232,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
           <WeekCalendar week={week} today={today} plan={weekPlan} alarms={alarmsById} groups={groups} f={f} showOff={showOff} onShowOff={setShowOff}
             onOpen={openPeek} onRetry={weekPlan.reload} now={now} />
         ) : (
-          <ScheduleTable alarms={alarms ?? []} groups={groups} next={next} planReady={data.plan.status !== 'loading'} devices={deviceState.devices} f={f}
+          <ScheduleTable alarms={alarms ?? []} groups={groups} next={next} planStatus={data.plan.status} devices={deviceState.devices} f={f}
             selected={peek} onOpen={openPeek} onToggle={toggle} />
         )}
       </section>
@@ -251,7 +257,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
 
       {peek !== null && edit ? (
         <SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}
-          edit={edit} f={f} online={online} saving={saving} ringHere={ringHere}
+          edit={edit} f={f} view={view} online={online} saving={saving} ringHere={ringHere}
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
           onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={closePeek} />
       ) : null}

@@ -31,8 +31,11 @@ export interface ConflictDialogProps {
   onApply(content: Content): void;
   /** Keep the latest, drop my edit. */
   onKeepLatest(): void;
-  /** Back to the peek with the edit rebased on the latest (one-sided changes of theirs adopted). */
-  onReedit(content: Content): void;
+  /**
+   * Back to the peek with my edit and its ORIGINAL base untouched (design README H3, shared DraftPolicy.reedit): saving
+   * again goes to the server with the old revision and so comes back here, to compare again — never saved unpicked.
+   */
+  onReedit(): void;
 }
 
 /**
@@ -44,21 +47,12 @@ export function ConflictDialog({ conflict, f, online, saving, onApply, onKeepLat
   const t = useT();
   // Esc = “edit again” (design: 다시 편집 = 뒤로, the edit is kept).
   return (
-    <Dialog open={conflict !== null} onClose={conflict ? () => onReedit(rebaseOnLatest(conflict)) : undefined} role="alertdialog" size="lg"
+    <Dialog open={conflict !== null} onClose={conflict ? () => onReedit() : undefined} role="alertdialog" size="lg"
       title={t('cf.title')} className="cfdlg">
       {conflict ? <ConflictBody key={`${conflict.alarmId}:${conflict.latest.definition.revision}`} conflict={conflict} f={f} online={online} saving={saving}
         onApply={onApply} onKeepLatest={onKeepLatest} onReedit={onReedit} /> : null}
     </Dialog>
   );
-}
-
-/**
- * “Edit again”: the edit continues on top of the latest — their one-sided changes are taken in, overlapping fields keep my
- * value (I saw both), so a later save never silently undoes what they changed. Unchanged edit if that is not a valid rule.
- */
-export function rebaseOnLatest(conflict: Conflict): Content {
-  const merge = threeWay(conflict.base, conflict.mine, contentOf(conflict.latest));
-  return merge.resolve(Object.fromEntries(merge.conflicts.map((c) => [c, 'MINE' as const]))) ?? conflict.mine;
 }
 
 function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onReedit }: ConflictDialogProps & { conflict: Conflict }) {
@@ -118,7 +112,7 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
       <p className="note"><Icon name="merge" size={20} /><span><b>{t('cf.ruleB')}</b>{t('cf.rule', { rev: String(latestRev), next: String(nextRev) })}</span></p>
       {!online ? <p className="notice-line" role="status">{t('save.needConnection')}</p> : null}
       <div className="dl-acts">
-        <Button variant="text" onClick={() => onReedit(rebaseOnLatest(conflict))}>{t('cf.reedit')}</Button>
+        <Button variant="text" onClick={() => onReedit()}>{t('cf.reedit')}</Button>
         <Button onClick={onKeepLatest}>{t('cf.discardMine')}</Button>
         <Button variant="primary" disabled={!resolved || !online || saving} aria-busy={saving || undefined} onClick={() => resolved && onApply(resolved)}>
           {t('cf.apply', { rev: String(nextRev) })}

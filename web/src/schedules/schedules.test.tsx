@@ -228,3 +228,63 @@ describe('W2 week calendar', () => {
     expect(window.location.search).toBe('');
   });
 });
+
+describe('review alt2 (W2 반려) — reproduced first', () => {
+  const latest43 = alarm(A2, { title: '가족 아침 식사', time: '07:40', days: 127, groupId: GROUP_ID, rev: '43', by: '민아' });
+
+  async function editFamilyAndSave(seen: { method: string }[]) {
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.change(within(peek).getByRole('combobox', { name: '분' }), { target: { value: '15' } });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    expect(seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
+    return peek;
+  }
+
+  it.each(['button', 'escape'] as const)('[H1] “edit again” (%s) keeps the original base and my draft: saving again compares again (409)', async (how) => {
+    const { seen } = setup((s) => (s.method === 'PATCH' ? { status: 409, body: errorBody('REVISION_CONFLICT', { currentRevision: '43', latestAlarm: latest43 }) } : undefined));
+    await editFamilyAndSave(seen);
+    const dialog = await screen.findByRole('alertdialog', { name: '일정이 먼저 바뀌었어요' });
+    if (how === 'button') await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '다시 편집' })); });
+    else await act(async () => { fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    const peek = screen.getByRole('region', { name: '일정 사이드 피크' });
+    // My input is still there (07:15), not the latest 07:40, and nothing was picked for me.
+    expect((within(peek).getByRole('combobox', { name: '분' }) as HTMLSelectElement).value).toBe('15');
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    const second = seen.filter((r) => r.method === 'PATCH')[1] as { body: { baseRevision: string; schedule: { localTime: string } } };
+    expect(second.body.baseRevision).toBe('42');
+    expect(second.body.schedule.localTime).toBe('07:15');
+    expect(await screen.findByRole('alertdialog', { name: '일정이 먼저 바뀌었어요' })).toBeTruthy();
+  });
+
+  it('[L3] picks that equal the latest send no PATCH and keep the latest', async () => {
+    const { seen } = setup((s) => (s.method === 'PATCH' ? { status: 409, body: errorBody('REVISION_CONFLICT', { currentRevision: '43', latestAlarm: latest43 }) } : undefined));
+    await editFamilyAndSave(seen);
+    const dialog = await screen.findByRole('alertdialog');
+    // Time conflicts and keeps the latest by default: the result is the latest as it is.
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '고른 대로 저장 (rev 43)' })); });
+    expect(seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
+    expect(await screen.findByText('최신 rev 43을 그대로 두었어요')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect((within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('combobox', { name: '분' }) as HTMLSelectElement).value).toBe('40');
+  });
+
+  it('[M2] a /plan that failed says “couldn’t load”, never “none in 7 days”', async () => {
+    setup((s) => (s.path === '/plan' ? { status: 500, body: errorBody('INTERNAL') } : undefined));
+    await screen.findByRole('table');
+    const la = row('LA 팀 회의');
+    await waitFor(() => expect(within(la).getAllByRole('cell')[1].textContent).toBe('불러오지 못했어요.'));
+    expect(la.textContent).not.toContain('7일 안에 없음');
+  });
+
+  it('[L2] the peek asks /alarms/{id}/plan with the same view as the table', async () => {
+    const { seen } = setup();
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    await screen.findByRole('region', { name: '일정 사이드 피크' });
+    await waitFor(() => expect(seen.some((r) => r.path === `/alarms/${A1}/plan`)).toBe(true));
+    expect(seen.find((r) => r.path === `/alarms/${A1}/plan`)!.query).toMatchObject({ displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23' });
+  });
+});
