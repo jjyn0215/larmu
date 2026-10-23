@@ -4,6 +4,7 @@
 //                       block (one only tokens.css has fails) and the @property initial values
 //   js/motion.js        SPRINGS [response, damping]
 //   css/app.css·web.css the set of backdrop-filter blur radii, and per backdrop role the selectors with its radius and saturate(%)
+//   contrast            text tokens on each stage's sky, glow and glass at WCAG AA 4.5:1 (no design source: a token rule)
 //   js/core.js          sky stage start times (phaseOf): each stage's `from`, in clockwise order, covering the whole day
 // Values are compared after normalising whitespace, quotes and number spelling (.20 = 0.2), so formatting never hides a change.
 import { readFileSync } from 'node:fs';
@@ -111,7 +112,64 @@ export function check(tokens, sources) {
   }
   for (const p of checkBackdrop(tokens, sources.appCss)) { compared++; if (p) problems.push(p); }
   for (const p of checkSkyStarts(tokens, sources.coreJs)) { compared++; if (p) problems.push(p); }
+  for (const p of checkContrast(tokens).results) { compared++; if (p) problems.push(p); }
   return { problems, compared };
+}
+
+/** Text tokens that sit on the sky and on glass (design/final 대비 표: ink 3종, accent-ink, 상태 색). */
+export const CONTRAST_TEXT = ['ink', 'ink-2', 'ink-3', 'accent-ink', 'warn', 'danger', 'ok', 'group'];
+export const CONTRAST_MIN = 4.5;
+
+export function parseColor(css) {
+  const s = String(css).trim();
+  let m = /^#([0-9a-f]{6})$/i.exec(s);
+  if (m) return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)).concat(1);
+  m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(s);
+  if (m) return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] == null ? 1 : Number(m[4])];
+  throw new Error(`unsupported colour ${css}`);
+}
+
+/** Source-over in sRGB (what the browser and Android draw): `top` with its alpha over an opaque `bottom`. */
+export function over(top, bottom) {
+  const a = top[3];
+  return [0, 1, 2].map((i) => top[i] * a + bottom[i] * (1 - a)).concat(1);
+}
+
+export function contrast(a, b) {
+  const lum = (c) => {
+    const [r, g, bl] = c.slice(0, 3).map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * L7 (P5 review): every text token of a stage's theme against that stage's sky — the four stops and the bottom glow at
+ * full strength over s4 (worst case) — and against glass (blurred and solid, normal and strong) laid over each of them.
+ * Always-dark is the night stage with the dark theme, so it is covered by night.
+ */
+export function checkContrast(tokens) {
+  const results = [];
+  let worst = { ratio: Infinity, label: '' };
+  for (const [name, stage] of Object.entries(tokens.sky.stages)) {
+    const colors = tokens.theme.themes[stage.theme].colors;
+    const stops = ['s1', 's2', 's3', 's4'].map((k) => [k, parseColor(stage[k])]);
+    const skies = [...stops, ['s4+glow', over(parseColor(stage.glow), parseColor(stage.s4))]];
+    const backgrounds = [...skies];
+    for (const glass of ['glass', 'glass-solid', 'glass-strong', 'glass-strong-solid']) {
+      for (const [k, sky] of skies) backgrounds.push([`${glass} over ${k}`, over(parseColor(colors[glass]), sky)]);
+    }
+    for (const text of CONTRAST_TEXT) {
+      for (const [where, bg] of backgrounds) {
+        const ratio = contrast(over(parseColor(colors[text]), bg), bg);
+        const label = `${name} (${stage.theme}) ${text} on ${where}`;
+        if (ratio < worst.ratio) worst = { ratio, label };
+        results.push(ratio < CONTRAST_MIN ? `contrast ${label}: ${ratio.toFixed(2)} < ${CONTRAST_MIN}` : null);
+      }
+    }
+  }
+  return { results, worst };
 }
 
 const HHMM = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
@@ -207,7 +265,8 @@ function main() {
     console.error(`${problems.length} difference(s) between ui-contract/tokens.json and design/final`);
     process.exit(1);
   }
-  console.log(`ui-contract/tokens.json matches design/final (${compared} values: tokens.css, motion.js springs, blur radii, sky starts)`);
+  const { worst } = checkContrast(tokens);
+  console.log(`ui-contract/tokens.json matches design/final (${compared} values: tokens.css, motion.js springs, blur radii, sky starts, contrast ≥ ${CONTRAST_MIN} — lowest ${worst.ratio.toFixed(2)}: ${worst.label})`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
