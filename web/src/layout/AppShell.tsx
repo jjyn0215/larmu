@@ -10,9 +10,10 @@ import { bannerState, useShellStatus } from './shellStatus';
 import { SideNav, type NavItem } from './SideNav';
 
 export interface AppShellProps {
-  nav: readonly NavItem[];
+  /** Side nav entries; none while signed out (login page). */
+  nav?: readonly NavItem[];
   /** Current path for aria-current. */
-  current: string;
+  current?: string;
   children: ReactNode;
   /** Bottom of the side nav (signed-in account, W1). */
   navFooter?: ReactNode;
@@ -43,11 +44,11 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
   }, []);
 
   return (
-    <div ref={shell} className="shell">
+    <div ref={shell} className={nav ? 'shell' : 'shell shell-bare'}>
       <SkyBackground />
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); focusElement(main.current); }}>{t('web.skipToMain')}</a>
       <RingBanner ref={banner} state={bannerState(status, mobile)} onAction={() => navigate(ringSettingsPath)} />
-      <SideNav items={nav} current={current} footer={navFooter} />
+      {nav ? <SideNav items={nav} current={current ?? ''} footer={navFooter} /> : null}
       <div className="web-body">
         <main ref={main} id="main" className="web-main" tabIndex={-1}>
           <PeekSlotContext.Provider value={slot}>{children}</PeekSlotContext.Provider>

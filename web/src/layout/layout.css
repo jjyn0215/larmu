@@ -63,3 +63,12 @@
   .web-banner { position: static; }
   .web-nav { position: static; height: auto; }
 }
+
+/* Signed-out: no side nav, the sign-in panel centred under the banner. */
+.shell-bare { grid-template-columns: minmax(0, 1fr); }
+/* Account at the bottom of the side nav. */
+.web-nav .me-text { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.web-nav .me-n { font-weight: 600; overflow-wrap: anywhere; }
+.web-nav .me-e { font-size: var(--fs-micro); overflow-wrap: anywhere; }
+.web-nav .me { flex-wrap: wrap; }
+.web-nav .me-out { flex: none; }

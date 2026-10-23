@@ -1,0 +1,28 @@
+import { Button } from '../components/Button';
+import { useT } from '../i18n/I18nProvider';
+import { useSession } from './SessionProvider';
+
+/** `ji•••@gmail.com`: enough to recognise the account on a shared screen (design web nav). */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf('@');
+  if (at <= 0) return email;
+  return Array.from(email.slice(0, at)).slice(0, 2).join('') + '•••' + email.slice(at);
+}
+
+/** Bottom of the side nav: who is signed in, and sign out (design `.web-nav .me`). */
+export function AccountFooter() {
+  const t = useT();
+  const { state, signOut } = useSession();
+  if (state.status !== 'signedIn') return null;
+  const { displayName, email } = state.profile;
+  return (
+    <>
+      <span className="avatar sm" aria-hidden="true">{Array.from(displayName.trim())[0] ?? '·'}</span>
+      <span className="me-text">
+        <span className="me-n">{displayName}</span>
+        {email ? <span className="muted me-e">{maskEmail(email)}</span> : null}
+      </span>
+      <Button size="sm" className="me-out" onClick={() => { void signOut(); }}>{t('set.logout')}</Button>
+    </>
+  );
+}

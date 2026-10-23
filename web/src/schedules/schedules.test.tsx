@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { alarm, backend, errorBody, group, GROUP_ID, planItem, renderApp, type BackendOptions } from '../test/backend';
+import '../test/dom';
+
+const A1 = 'a1111111-1111-4111-8111-111111111111';
+const A2 = 'a2222222-2222-4222-8222-222222222222';
+const A3 = 'a3333333-3333-4333-8333-333333333333';
+const A4 = 'a4444444-4444-4444-8444-444444444444';
+
+/** Far enough ahead to never be “today/tomorrow”: 2030-01-02T22:00Z is 07:00 on Thursday 3 January in Seoul. */
+const FAR = '2030-01-02T22:00:00Z';
+
+const ALARMS = [
+  alarm(A1, { title: '출근 준비', time: '07:00', days: 31 }),
+  alarm(A2, { title: '가족 아침 식사', time: '07:30', days: 127, groupId: GROUP_ID, rev: '42', by: '민아' }),
+  alarm(A3, { title: '주말 늦잠', time: '09:30', days: 96, enabled: false }),
+  alarm(A4, { title: 'LA 팀 회의', time: '08:00', days: 15, zone: 'America/Los_Angeles' }),
+];
+
+function setup(handle?: BackendOptions['handle']) {
+  const b = backend({
+    alarms: ALARMS,
+    groups: [group('OWNER')],
+    // The server's projection: only A1 has an occurrence in the window (A4 has none — the web must not invent one).
+    plan: () => [planItem(A1, FAR, '2030-01-03', { title: '출근 준비' })],
+    devices: (id) => [{ deviceId: 'd1', platform: 'ANDROID', alarmEnabled: true, current: false, displayName: 'Galaxy S24',
+      applyState: id === A1 ? 'APPLIED' : id === A2 ? 'PENDING' : 'UNKNOWN', appliedRevision: id === A1 ? '12' : undefined }],
+    handle,
+  });
+  window.history.replaceState(null, '', '/schedules');
+  renderApp({ fetcher: b.fetcher });
+  return b;
+}
+
+const row = (name: string) => screen.getByRole('rowheader', { name: new RegExp(name) }).closest('tr')!;
+
+describe('W2 schedules table (server projection only)', () => {
+  it('shows each alarm with the server’s next ring, group and repeat words, and device apply state', async () => {
+    const { seen } = setup();
+    await screen.findByRole('table', { name: '일정' });
+    const plan = seen.find((r) => r.path === '/plan')!;
+    expect(plan.query).toMatchObject({ displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23' });
+
+    const first = row('출근 준비');
+    expect(first.textContent).toContain('개인 · 평일');
+    await waitFor(() => expect(within(first).getAllByRole('cell')[1].textContent).toContain('07:00'));
+    expect(within(first).getAllByRole('cell')[1].textContent).toContain('1월 3일');
+    await waitFor(() => expect(first.textContent).toContain('적용됨 · rev 12'));
+
+    const family = row('가족 아침 식사');
+    expect(family.textContent).toContain('그룹 · 우리 가족 · 소유자 · 매일');
+    await waitFor(() => expect(family.textContent).toContain('서버 저장'));
+    expect(family.textContent).toContain('참여 중');
+
+    expect(row('주말 늦잠').textContent).toContain('꺼짐');
+    expect(row('주말 늦잠').className).toContain('dim');
+    // Enabled, but the server planned nothing in the window: no occurrence is made up on the web.
+    const la = row('LA 팀 회의');
+    expect(la.textContent).toContain('7일 안에 없음');
+    expect(la.textContent).toContain('Los Angeles');
+    await waitFor(() => expect(la.textContent).toContain('확인 전'));
+  });
+
+  it('switching a personal alarm off is a CAS write with CSRF and an Idempotency-Key', async () => {
+    const { seen } = setup((s) => (s.method === 'PATCH' ? { body: alarm(A1, { title: '출근 준비', enabled: false, rev: '13' }) } : undefined));
+    await screen.findByRole('table');
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '출근 준비 켜기' })); });
+    const patch = await waitFor(() => { const p = seen.find((r) => r.method === 'PATCH'); expect(p).toBeDefined(); return p!; });
+    expect(patch.path).toBe(`/alarms/${A1}`);
+    expect(patch.body).toEqual({ title: '출근 준비', schedule: { localTime: '07:00', weekdays: 31, zoneId: 'Asia/Seoul', startDate: '2026-10-01', enabled: false }, baseRevision: '12' });
+    expect(patch.headers['X-CSRF-Token']).toBe('csrf-1');
+    expect(patch.headers['Idempotency-Key']).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
+    expect(await screen.findByText('껐어요 · Android 기기에 보내는 중')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('offline: no write is sent, the user is told', async () => {
+    const { seen } = setup();
+    await screen.findByRole('table');
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '출근 준비 켜기' })); });
+      expect(await screen.findByText('오프라인에서는 변경할 수 없어요. 연결 후 다시 시도하세요.')).toBeTruthy();
+      expect(seen.some((r) => r.method === 'PATCH')).toBe(false);
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    }
+  });
+});
+
+describe('W2 side peek (?peek=id)', () => {
+  it('opens from the row, closing goes back over its history entry (Back does not reopen it)', async () => {
+    setup();
+    await screen.findByRole('table');
+    const before = window.history.length;
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    expect(window.location.search).toBe(`?peek=${A1}`);
+    expect(window.history.length).toBe(before + 1);
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    expect(within(peek).getByRole('heading', { level: 2, name: '출근 준비' })).toBeTruthy();
+    expect(row('출근 준비').getAttribute('aria-current')).toBe('true');
+    // Another row while open replaces the entry.
+    fireEvent.click(screen.getByRole('button', { name: 'LA 팀 회의 사이드 피크로 열기' }));
+    expect(window.history.length).toBe(before + 1);
+    await act(async () => { fireEvent.click(within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('button', { name: '사이드 피크 닫기' })); });
+    await waitFor(() => expect(window.location.search).toBe(''));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '일정 사이드 피크' })).toBeNull());
+  });
+
+  it('a peek that came with the URL closes by replacing the address', async () => {
+    window.history.replaceState(null, '', `/schedules?peek=${A1}`);
+    const b = backend({ alarms: ALARMS, groups: [group()], plan: () => [] });
+    renderApp({ fetcher: b.fetcher });
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    const length = window.history.length;
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '사이드 피크 닫기' })); });
+    expect(window.location.search).toBe('');
+    expect(window.history.length).toBe(length);
+  });
+
+  it('edits and saves with the revision it opened from; the server’s next rings are listed', async () => {
+    const { seen } = setup((s) => (s.method === 'PATCH' ? { body: alarm(A1, { title: '일찍 출근', time: '06:30', rev: '13' }) } : undefined));
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    await waitFor(() => expect(within(peek).getByText('서버가 계산한 값이에요. 웹은 회차를 계산하지 않아요.')).toBeTruthy());
+    expect(within(peek).getByText(/1월 3일/)).toBeTruthy();
+    expect(within(peek).queryByRole('button', { name: '저장' })).toBeNull();
+    fireEvent.change(within(peek).getByRole('combobox', { name: '시' }), { target: { value: '6' } });
+    fireEvent.change(within(peek).getByRole('combobox', { name: '분' }), { target: { value: '30' } });
+    fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '일찍 출근' } });
+    fireEvent.click(within(peek).getByRole('button', { name: '토요일' }));
+    expect(within(peek).getByText('저장하면 rev 13로 내 기기에 보내요')).toBeTruthy();
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    const patch = seen.find((r) => r.method === 'PATCH')!;
+    expect(patch.body).toEqual({ title: '일찍 출근', schedule: { localTime: '06:30', weekdays: 31 | 32, zoneId: 'Asia/Seoul', startDate: '2026-10-01', enabled: true }, baseRevision: '12' });
+    expect(await screen.findByText('저장했어요 · Android 기기에 보내는 중')).toBeTruthy();
+  });
+
+  it('read-only for members of a group alarm', async () => {
+    const b = backend({ alarms: [alarm(A2, { title: '가족 아침 식사', groupId: GROUP_ID, canEdit: false })], groups: [group('MEMBER')], plan: () => [] });
+    window.history.replaceState(null, '', `/schedules?peek=${A2}`);
+    renderApp({ fetcher: b.fetcher });
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    expect(within(peek).getByText('일정은 그룹 관리자만 바꿀 수 있어요')).toBeTruthy();
+    expect(within(peek).queryByRole('combobox')).toBeNull();
+    expect(within(peek).getAllByRole('button', { pressed: true }).every((d) => (d as HTMLButtonElement).disabled)).toBe(true);
+  });
+});
+
+describe('W2 409 comparison (same rules as the app)', () => {
+  it('shows who/when, lets me pick overlapping fields, and saves on top of the latest revision', async () => {
+    const latest = alarm(A2, { title: '가족 아침', time: '07:40', days: 127, groupId: GROUP_ID, rev: '43', by: '민아' });
+    let patches = 0;
+    const { seen } = setup((s) => {
+      if (s.method !== 'PATCH') return undefined;
+      patches++;
+      if (patches === 1) return { status: 409, body: errorBody('REVISION_CONFLICT', { currentRevision: '43', latestAlarm: latest }) };
+      return { body: alarm(A2, { title: '가족 아침', time: '07:15', groupId: GROUP_ID, rev: '44' }) };
+    });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.change(within(peek).getByRole('combobox', { name: '분' }), { target: { value: '15' } });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+
+    const dialog = await screen.findByRole('alertdialog', { name: '일정이 먼저 바뀌었어요' });
+    expect(dialog.textContent).toContain('민아님이');
+    expect(dialog.textContent).toContain('rev 43로 저장했어요');
+    expect(dialog.textContent).toContain('내 편집은 rev 42에서 시작했어요');
+    // Time: both changed → a choice (latest by default); name: only they changed → kept.
+    const time = within(dialog).getByRole('radiogroup', { name: '시각' });
+    expect(within(time).getByRole('radio', { checked: true }).textContent).toContain('07:40');
+    expect(dialog.textContent).toContain('민아님만 바꿈 · 최신 유지');
+    expect(within(dialog).getByRole('button', { name: '고른 대로 저장 (rev 43)' })).toBeTruthy();
+    fireEvent.click(within(time).getByRole('radio', { name: /내 변경/ }));
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '고른 대로 저장 (rev 44)' })); });
+
+    const second = seen.filter((r) => r.method === 'PATCH')[1];
+    expect(second.body).toMatchObject({ title: '가족 아침', schedule: { localTime: '07:15' }, baseRevision: '43' });
+    expect(second.headers['Idempotency-Key']).not.toBe(seen.filter((r) => r.method === 'PATCH')[0].headers['Idempotency-Key']);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('without the editor’s name it says only when (D5); “keep latest” drops my edit', async () => {
+    const latest = alarm(A1, { title: '출근', time: '07:00', rev: '13' });
+    const { seen } = setup((s) => (s.method === 'PATCH' ? { status: 409, body: errorBody('REVISION_CONFLICT', { currentRevision: '13', latestAlarm: latest }) } : undefined));
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '출근 준비!' } });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('rev 13로 저장됐어요');
+    expect(dialog.textContent).not.toContain('님이');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '최신 그대로 두기 (내 변경 버리기)' })); });
+    expect(await screen.findByText('최신 rev 13을 그대로 두었어요')).toBeTruthy();
+    expect((within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('textbox', { name: '이름' }) as HTMLInputElement).value).toBe('출근');
+    expect(seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
+  });
+});
+
+describe('W2 week calendar', () => {
+  it('places the server’s occurrences on the server’s display date; not-joined ones only on request', async () => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(Date.now());
+    const later = new Date(Date.now() + 60 * 60_000).toISOString();
+    const b = backend({
+      alarms: ALARMS, groups: [group()],
+      plan: (s) => (s.query.from ? [
+        planItem(A1, later, today, { title: '출근 준비' }),
+        planItem(A2, later, today, { title: '가족 아침 식사', scope: 'GROUP', optedIn: false }),
+      ] : []),
+    });
+    window.history.replaceState(null, '', '/schedules?view=calendar');
+    renderApp({ fetcher: b.fetcher });
+    const week = await screen.findByRole('list', { name: '이번 주 일정' });
+    const day = within(week).getAllByRole('listitem').find((li) => li.getAttribute('aria-current') === 'date')!;
+    await waitFor(() => expect(within(day).getByRole('button', { name: /출근 준비/ })).toBeTruthy());
+    expect(within(day).queryByRole('button', { name: /가족 아침 식사/ })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '꺼진 일정도 보기' }));
+    expect(within(day).getByRole('button', { name: /가족 아침 식사.*참여 안 함/ })).toBeTruthy();
+    const calendarPlan = b.seen.find((r) => r.path === '/plan' && r.query.from)!;
+    expect(Date.parse(calendarPlan.query.to) - Date.parse(calendarPlan.query.from)).toBe(9 * 86_400_000);
+    // The view is in the URL; switching back to the table replaces it.
+    fireEvent.click(screen.getByRole('radio', { name: '표' }));
+    expect(window.location.search).toBe('');
+  });
+});

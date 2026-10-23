@@ -1,0 +1,192 @@
+import { useId, useMemo } from 'react';
+import type { z } from 'zod';
+import type { Alarm, ApiClient, Group, schemas } from '../api';
+import { Button } from '../components/Button';
+import { Icon } from '../components/Icon';
+import { PeekProp, SidePeek } from '../components/SidePeek';
+import { Switch } from '../components/Switch';
+import { Table } from '../components/Table';
+import { useT } from '../i18n/I18nProvider';
+import { useToast } from '../layout/Toaster';
+import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
+import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
+import type { Formats } from './format';
+import { useRingHere } from './ringPrefs';
+import { armed, isPersonal } from './ScheduleTable';
+import { StatusLine } from './StatusLine';
+
+/** The peek's working copy: [base] is what it was opened (or last saved/rebased) from, compared on 409. */
+export interface PeekEdit {
+  alarmId: string | null;
+  base: Content;
+  baseRevision: string | null;
+  draft: Content;
+}
+
+export interface SchedulePeekProps {
+  api: ApiClient;
+  userId: string;
+  alarm: Alarm | null;
+  group: Group | undefined;
+  edit: PeekEdit;
+  f: Formats;
+  online: boolean;
+  saving: boolean;
+  /** Ringing in this browser is on (W7) and this is not a phone browser. */
+  ringHere: 'on' | 'off' | 'hidden';
+  onDraft(draft: Content): void;
+  onReset(): void;
+  onSave(): void;
+  onToggleEnabled(on: boolean): void;
+  onRingSetup(): void;
+  onClose(): void;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+let zoneList: string[] | null = null;
+function zones(): string[] {
+  zoneList ??= (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return []; } })();
+  return zoneList;
+}
+
+/** Side peek of one schedule (design web.js peek): edit, on/off, ring here, next rings and devices — all from the server. */
+export function SchedulePeek(props: SchedulePeekProps) {
+  const { api, userId, alarm, group, edit, f, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onRingSetup, onClose } = props;
+  const t = useT();
+  const toast = useToast();
+  const d = edit.draft;
+  const canEdit = alarm ? alarm.canEdit : true;
+  const dirty = !sameContent(d, edit.base);
+  const valid = validContent({ ...d, title: d.title.trim() || t('alarm.default') });
+  const nameId = useId();
+  const [hour, minute] = d.localTime.split(':').map(Number);
+  const minutes = useMemo(() => {
+    const list = Array.from({ length: 12 }, (_, i) => i * 5);
+    return list.includes(minute) ? list : [...list, minute].sort((a, b) => a - b);
+  }, [minute]);
+  const zoneOptions = useMemo(() => (zones().includes(d.zoneId) ? zones() : [d.zoneId, ...zones()]), [d.zoneId]);
+  const set = (patch: Partial<Content>) => onDraft({ ...d, ...patch });
+
+  const plan = useLoad<z.infer<typeof schemas.AlarmPlanProjection> | null>(async () => (alarm ? api.alarmPlan(alarm.definition.alarmId, { displayZoneId: f.zone }) : { ok: true as const, status: 200, replayed: false, value: null }),
+    [alarm?.definition.alarmId, alarm?.definition.revision, f.zone]);
+  const devices = useLoad<AlarmDeviceList | null>(async () => (alarm ? api.alarmDevices(alarm.definition.alarmId) : { ok: true as const, status: 200, replayed: false, value: null }),
+    [alarm?.definition.alarmId, alarm?.definition.revision]);
+
+  const meta = alarm
+    ? `${isPersonal(alarm) ? t('badge.personal') : group?.name ?? t('badge.groupOf', { name: '—' })} · rev ${alarm.definition.revision}`
+    : t('web.newPersonal');
+  const hint = !online ? t('web.offlineSave') : alarm ? t('web.saveHint', { rev: String(BigInt(alarm.definition.revision) + 1n) }) : t('web.saveHintNew');
+
+  return (
+    <SidePeek label={t('web.peekA11y')} title={d.title.trim() || t('alarm.default')} meta={meta} onClose={onClose} focusKey={edit.alarmId ?? 'new'}
+      footer={dirty ? (
+        <>
+          <span className="small" role={online ? undefined : 'status'}>{hint}</span>
+          <Button size="sm" onClick={onReset} disabled={saving}>{t('common.cancel')}</Button>
+          <Button size="sm" variant="primary" onClick={onSave} disabled={!online || !valid || saving} aria-busy={saving || undefined}>{t('common.save')}</Button>
+        </>
+      ) : undefined}>
+      <PeekProp icon="clock" label={t('web.p.time')}>
+        {canEdit ? (
+          <div className="peek-time">
+            <select className="field sm" aria-label={t('edit.unit.h')} value={hour} onChange={(e) => set({ localTime: `${pad(Number(e.target.value))}:${pad(minute)}` })}>
+              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{pad(h)}</option>)}
+            </select>
+            <span className="colon" aria-hidden="true">:</span>
+            <select className="field sm" aria-label={t('edit.unit.m')} value={minute} onChange={(e) => set({ localTime: `${pad(hour)}:${pad(Number(e.target.value))}` })}>
+              {minutes.map((m) => <option key={m} value={m}>{pad(m)}</option>)}
+            </select>
+            <span className="muted small">{f.wallTime(d.localTime)}</span>
+          </div>
+        ) : <span className="tm thin">{f.wallTime(d.localTime)}</span>}
+      </PeekProp>
+      <PeekProp icon="calendar" label={t('web.p.repeat')}>
+        <div className="days sm" role="group" aria-label={t('edit.repeatDays')}>
+          {f.week.map((day) => {
+            const on = hasDay(d.weekdays, day);
+            return (
+              <button key={day} type="button" className="day" aria-pressed={on} aria-label={f.weekdayLong(day)} disabled={!canEdit}
+                onClick={() => set({ weekdays: d.weekdays ^ dayBit(day), endDate: (d.weekdays ^ dayBit(day)) === 0 ? null : d.endDate })}>
+                {f.weekdayShort(day)}
+              </button>
+            );
+          })}
+        </div>
+        <span className="sub">{f.days(d.weekdays)}</span>
+      </PeekProp>
+      <PeekProp icon="edit" label={<label htmlFor={nameId}>{t('edit.name')}</label>}>
+        {canEdit
+          ? <input id={nameId} className="field sm" maxLength={80} value={d.title} placeholder={t('edit.namePh')} autoComplete="off" onChange={(e) => set({ title: e.target.value })} />
+          : <span>{d.title}</span>}
+      </PeekProp>
+      <PeekProp icon="tz" label={t('edit.tz')}>
+        {canEdit ? (
+          <select className="field sm" aria-label={t('edit.tz')} value={d.zoneId} onChange={(e) => set({ zoneId: e.target.value })}>
+            {zoneOptions.map((z) => <option key={z} value={z}>{`${f.zoneCity(z)} · ${f.utcOffset(z)}`}</option>)}
+          </select>
+        ) : <span>{f.zoneLong(d.zoneId)}</span>}
+      </PeekProp>
+      {!canEdit ? <p className="muted small lock-line"><Icon name="lock" size={16} />{t('web.onlyAdmin')}</p> : null}
+
+      {alarm ? (
+        <PeekProp icon="users" label={t(isPersonal(alarm) ? 'sw.on' : 'sw.join')}>
+          {isPersonal(alarm)
+            ? <Switch checked={alarm.definition.schedule.enabled} disabled={!canEdit || !online} label={`${alarm.definition.title} ${t('sw.on')}`} onChange={onToggleEnabled} />
+            : <span>{t(alarm.participation?.optedIn ? 'web.joined' : 'badge.notJoined')}</span>}
+        </PeekProp>
+      ) : null}
+      {alarm && ringHere !== 'hidden' ? <RingHereRow userId={userId} alarm={alarm} on={ringHere === 'on'} onSetup={onRingSetup}
+        onChanged={(v) => toast.show(t(v ? 'wrp.alarmOn' : 'wrp.alarmOff'))} /> : null}
+
+      {alarm ? (
+        <>
+          <h3>{t('web.p.next')}</h3>
+          {plan.status === 'ok' && plan.value ? (
+            plan.value.occurrences.length ? (
+              <ul className="occ-mini">
+                {plan.value.occurrences.slice(0, 3).map((o) => (
+                  <li key={o.occurrenceId} className="occ-row"><span className="num">{f.whenLabel(o.plannedAt, o.displayLocalDate)}</span><span className="r muted">{f.remain(o.plannedAt)}</span></li>
+                ))}
+              </ul>
+            ) : <p className="muted small">{t('web.noNextWeek')}</p>
+          ) : <p className="muted small">{t(plan.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}
+          <p className="muted small">{t('web.serverCalc')}</p>
+
+          <h3>{t('web.p.devices')}</h3>
+          {devices.status === 'ok' && devices.value ? (
+            devices.value.devices.length ? (
+              <Table caption={t('web.p.devices')} className="mini" noStack rowKey={(x) => x.deviceId} rows={devices.value.devices} columns={[
+                { key: 'device', header: t('web.col.device'), rowHeader: true, cell: (x) => x.displayName ?? (x.platform === 'ANDROID' ? 'Android' : x.platform) },
+                { key: 'apply', header: t('web.col.apply'), cell: (x) => {
+                  const kind = APPLY_KIND[x.applyState];
+                  return <StatusLine kind={kind} extra={kind === 'applied' && x.appliedRevision ? `rev ${x.appliedRevision}` : undefined} />;
+                } },
+              ]} />
+            ) : <p className="muted small">{t('web.noAlarmDevices')}</p>
+          ) : <p className="muted small">{t(devices.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}
+          <p className="muted small">{t('st.notRingLong')}</p>
+        </>
+      ) : null}
+    </SidePeek>
+  );
+}
+
+/** Browser-local “ring in this browser” for one alarm (design webring.js peekRingRow). */
+function RingHereRow({ userId, alarm, on, onSetup, onChanged }: { userId: string; alarm: Alarm; on: boolean; onSetup(): void; onChanged(v: boolean): void }) {
+  const t = useT();
+  const [here, setHere] = useRingHere(userId, alarm.definition.alarmId);
+  let value;
+  if (!on) {
+    value = <span className="pv-row"><span>{t('wrp.peekOff')}</span><Button size="sm" onClick={onSetup}>{t('web.ringTurnOn')}</Button></span>;
+  } else if (!armed(alarm)) {
+    value = <span>{t('wrp.peekNotArmed')}</span>;
+  } else {
+    value = <Switch checked={here} label={`${alarm.definition.title} ${t('wrp.peekLabel')}`} onChange={(v) => { setHere(v); onChanged(v); }} />;
+  }
+  return <PeekProp icon="bell" label={t('wrp.peekLabel')}>{value}</PeekProp>;
+}
+
+export const blankContent = (zoneId: string, today: string): Content =>
+  ({ title: '', localTime: '07:00', weekdays: 31, zoneId, startDate: today, endDate: null, enabled: true });
+

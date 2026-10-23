@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { AppRoutes } from '../app/App';
 import { translate } from '../i18n/strings';
 import { navigate } from '../router/router';
-import { media, Providers, renderUi } from '../test/dom';
+import { backend, renderApp } from '../test/backend';
+import { media, renderUi } from '../test/dom';
 import { BANNER_COPY, RingBanner } from './RingBanner';
-import { bannerState, ShellStatusContext, type ShellStatus } from './shellStatus';
+import { bannerState, type ShellStatus } from './shellStatus';
 
 const status = (s: Partial<ShellStatus>): ShellStatus => ({ signedIn: true, ringEnabled: false, notificationPermission: 'default', ...s });
 
@@ -58,20 +58,17 @@ describe('ringing banner (PRD 개정 7: “탭이 열려 있을 때만 보조로
   });
 });
 
-function renderApp(s: Partial<ShellStatus> = {}, lang: 'ko' | 'en' = 'ko') {
-  return render(
-    <Providers lang={lang}>
-      <ShellStatusContext.Provider value={status(s)}>
-        <AppRoutes />
-      </ShellStatusContext.Provider>
-    </Providers>,
-  );
+async function renderShell(shell: Partial<ShellStatus> = {}, lang: 'ko' | 'en' = 'ko') {
+  const { fetcher } = backend();
+  const view = renderApp({ fetcher, lang, shell: { ringEnabled: false, notificationPermission: 'default', ...shell } });
+  await screen.findByRole('navigation');
+  return view;
 }
 
 describe('app shell: side nav, skip link, routes', () => {
-  it('unknown paths go to schedules; landmarks and the current page are marked', () => {
+  it('unknown paths go to schedules; landmarks and the current page are marked', async () => {
     window.history.replaceState(null, '', '/nowhere');
-    renderApp();
+    await renderShell();
     expect(window.location.pathname).toBe('/schedules');
     const nav = screen.getByRole('navigation', { name: '관리 메뉴' });
     const links = within(nav).getAllByRole('link');
@@ -83,18 +80,18 @@ describe('app shell: side nav, skip link, routes', () => {
     expect(document.title).toBe('일정 · Larmu');
   });
 
-  it('the skip link is the first focusable element and moves focus to <main>', () => {
+  it('the skip link is the first focusable element and moves focus to <main>', async () => {
     window.history.replaceState(null, '', '/schedules');
-    const { container } = renderApp();
+    const { container } = await renderShell();
     const first = container.querySelector<HTMLElement>('a[href], button');
     expect(first?.textContent).toBe('본문으로 건너뛰기');
     fireEvent.click(first!);
     expect(document.activeElement).toBe(screen.getByRole('main'));
   });
 
-  it('a nav click changes page, title and moves focus to the new heading; Back does too', () => {
+  it('a nav click changes page, title and moves focus to the new heading; Back does too', async () => {
     window.history.replaceState(null, '', '/schedules');
-    renderApp({}, 'en');
+    await renderShell({}, 'en');
     fireEvent.click(screen.getByRole('link', { name: 'Devices' }));
     expect(window.location.pathname).toBe('/devices');
     const heading = screen.getByRole('heading', { level: 1, name: 'Devices' });
@@ -109,26 +106,27 @@ describe('app shell: side nav, skip link, routes', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Groups' }));
   });
 
-  it('query changes keep focus where it is', () => {
-    window.history.replaceState(null, '', '/schedules');
-    renderApp();
+  it('query changes keep focus where it is', async () => {
+    window.history.replaceState(null, '', '/devices');
+    await renderShell();
     const link = screen.getByRole('link', { name: '그룹' });
     link.focus();
-    act(() => navigate('/schedules?peek=a1'));
+    act(() => navigate('/devices?x=1'));
     expect(document.activeElement).toBe(link);
   });
 
-  it('the banner reflects the shell status and its button opens the devices page', () => {
-    window.history.replaceState(null, '', '/schedules');
-    renderApp({ signedIn: true, ringEnabled: false });
+  it('signed in, the banner reflects the ringing setting and its button opens the devices page', async () => {
+    window.history.replaceState(null, '', '/groups');
+    await renderShell({ ringEnabled: false });
+    expect(screen.getByRole('note').dataset.state).toBe('off');
     fireEvent.click(within(screen.getByRole('note')).getByRole('button', { name: '켜기' }));
     expect(window.location.pathname).toBe('/devices');
   });
 
-  it('a phone browser gets the phone banner (pointer: coarse)', () => {
+  it('a phone browser gets the phone banner (pointer: coarse)', async () => {
     media.set('(pointer: coarse)', true);
-    window.history.replaceState(null, '', '/schedules');
-    renderApp({ signedIn: true, ringEnabled: true });
+    window.history.replaceState(null, '', '/groups');
+    await renderShell({ ringEnabled: true });
     expect(screen.getByRole('note').dataset.state).toBe('mobile');
   });
 });

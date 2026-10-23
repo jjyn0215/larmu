@@ -1,0 +1,119 @@
+/**
+ * A fake `/api/v1` for app-level tests (W1/W2): cookie session on/off, profile, groups, alarms, `/plan`, per-alarm plan and
+ * devices, plus a per-test hook for anything else. Requests are recorded (api/testing fakeFetch).
+ */
+import { render } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { fakeFetch, type Answer, type Seen } from '../api/testing';
+import { AppRoutes } from '../app/App';
+import type { Lang } from '../i18n/strings';
+import { ShellStatusContext, type ShellStatus } from '../layout/shellStatus';
+import { ToastProvider } from '../layout/Toaster';
+import type { IdTokenSource } from '../session/googleSignIn';
+import { SignInError } from '../session/googleSignIn';
+import { SessionProvider } from '../session/SessionProvider';
+import { Providers } from './dom';
+
+export const USER_ID = '11111111-1111-4111-8111-111111111111';
+export const OTHER_USER = '22222222-2222-4222-8222-222222222222';
+export const GROUP_ID = '33333333-3333-4333-8333-333333333333';
+
+export const profile = (userId = USER_ID, name = '지민') => ({
+  userId, displayName: name, email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23',
+  age16ConfirmedAt: '2026-10-01T00:00:00Z', agePolicyVersion: '1', termsVersion: '1', privacyVersion: '1', profileRevision: '1',
+});
+
+export const errorBody = (code: string, extra: Record<string, unknown> = {}) => ({ code, messageKey: `error.${code}`, requestId: 'r-1', ...extra });
+
+export function alarm(id: string, o: { title?: string; time?: string; days?: number; zone?: string; enabled?: boolean; groupId?: string; optedIn?: boolean; rev?: string; canEdit?: boolean; by?: string } = {}) {
+  return {
+    definition: {
+      alarmId: id, scope: o.groupId ? 'GROUP' : 'PERSONAL', ownerUserId: o.groupId ? undefined : USER_ID, groupId: o.groupId, title: o.title ?? 'Wake', revision: o.rev ?? '12',
+      schedule: { scheduleVersion: '1', effectiveAt: '2026-10-01T00:00:00Z', localTime: o.time ?? '07:00', weekdays: o.days ?? 31, zoneId: o.zone ?? 'Asia/Seoul',
+        startDate: '2026-10-01', enabled: o.enabled ?? true },
+      updatedAt: '2026-10-20T00:00:00Z', ...(o.by ? { updatedByDisplayName: o.by } : {}),
+    },
+    participation: { alarmId: id, userId: USER_ID, optedIn: o.optedIn ?? true, revision: '1', snoozeMinutes: 9, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES',
+      allowRemoteDismiss: false, allowRemoteSnooze: false, dismissConsentEpoch: '1', snoozeConsentEpoch: '1' },
+    canEdit: o.canEdit ?? true,
+  };
+}
+
+export const group = (role = 'OWNER', name = '우리 가족') => ({
+  groupId: GROUP_ID, name, revision: '1', role, memberCount: 3, archived: false, membershipEpoch: '1', shareResponse: false, shareRevision: '1', successorConsent: false, color: 0,
+});
+
+export function planItem(alarmId: string, plannedAt: string, displayLocalDate: string, o: { title?: string; optedIn?: boolean; scope?: 'PERSONAL' | 'GROUP' } = {}) {
+  return { occurrenceId: `${alarmId}-${plannedAt}`, alarmId, scheduleVersion: '1', plannedAt, alarmLocalDate: displayLocalDate, displayLocalDate, localLabel: plannedAt,
+    title: o.title ?? 'Wake', scope: o.scope ?? 'PERSONAL', optedIn: o.optedIn ?? true };
+}
+
+export interface BackendOptions {
+  signedIn?: boolean;
+  alarms?: unknown[];
+  groups?: unknown[];
+  plan?: (seen: Seen) => unknown[];
+  devices?: (alarmId: string) => unknown[];
+  /** Answer first; return undefined to fall back to the defaults. */
+  handle?: (seen: Seen) => Answer | undefined;
+  /** userId of `POST /sessions/web` answers and the profile after it. */
+  signInAs?: () => string;
+}
+
+export function backend(o: BackendOptions = {}) {
+  const state = { signedIn: o.signedIn ?? true, userId: USER_ID };
+  const { fetcher, seen } = fakeFetch((s) => {
+    const custom = o.handle?.(s);
+    if (custom) return custom;
+    if (s.path === '/sessions/web' && s.method === 'POST') {
+      state.signedIn = true;
+      state.userId = o.signInAs?.() ?? state.userId;
+      return { status: 201, body: { userId: state.userId, deviceId: 'web-1', csrfToken: 'csrf-signin', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' } };
+    }
+    if (!state.signedIn) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+    if (s.path === '/sessions/csrf') return { body: { csrfToken: 'csrf-1' } };
+    if (s.path === '/sessions/revoke') { state.signedIn = false; return { status: 204 }; }
+    if (s.path === '/account/profile') return { body: profile(state.userId, state.userId === USER_ID ? '지민' : '태오') };
+    if (s.path === '/groups') return { body: { groups: o.groups ?? [], groupLimit: 10 } };
+    if (s.path === '/alarms' && s.method === 'GET') return { body: { alarms: o.alarms ?? [] } };
+    if (s.path === '/plan') return { body: { displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23', from: '2026-10-20T00:00:00Z', to: '2026-10-27T00:00:00Z',
+      items: o.plan?.(s) ?? [], generatedAt: '2026-10-20T00:00:00Z', truncated: false } };
+    const m = /^\/alarms\/([^/]+)\/(plan|devices)$/.exec(s.path);
+    if (m?.[2] === 'plan') return { body: { alarmId: m[1], scheduleVersion: '1', planAlgorithmVersion: 1, displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23',
+      occurrences: (o.plan?.(s) ?? []).filter((i) => (i as { alarmId: string }).alarmId === m[1]), generatedAt: '2026-10-20T00:00:00Z' } };
+    if (m?.[2] === 'devices') return { body: { alarmId: m[1], revision: '12', devices: o.devices?.(m[1]) ?? [] } };
+    return { status: 404, body: errorBody('NOT_FOUND') };
+  });
+  return { fetcher, seen, state };
+}
+
+/** Google sign-in double: resolves a token, or throws the given failure. */
+export function tokens(result: () => string | SignInError = () => 'id-token'): IdTokenSource & { calls: number } {
+  const source = {
+    calls: 0,
+    prepare() {},
+    async googleIdToken() {
+      source.calls++;
+      const r = result();
+      if (r instanceof SignInError) throw r;
+      return r;
+    },
+  };
+  return source;
+}
+
+export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, children }: {
+  fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang; shell?: Partial<ShellStatus>; children?: ReactNode;
+}) {
+  const app = (
+    <Providers lang={lang}>
+      <ToastProvider>
+        <SessionProvider fetch={fetcher} tokenSource={tokenSource}>
+          <AppRoutes />
+          {children}
+        </SessionProvider>
+      </ToastProvider>
+    </Providers>
+  );
+  return render(shell ? <ShellStatusContext.Provider value={{ signedIn: false, ringEnabled: false, notificationPermission: 'default', ...shell }}>{app}</ShellStatusContext.Provider> : app);
+}

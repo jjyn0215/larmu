@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { newIdempotencyKey } from '../api';
+import { backend, errorBody, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
+import '../test/dom';
+import { SignInError } from './googleSignIn';
+import { useSession } from './SessionProvider';
+
+const signInButton = () => screen.getByRole('button', { name: 'Google로 로그인' });
+
+async function signInPage() {
+  return screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+}
+
+describe('W1 sign-in', () => {
+  it('without a cookie session shows sign-in; 16+ first, then Google → POST /sessions/web → the app', async () => {
+    window.history.replaceState(null, '', '/schedules?view=calendar');
+    const { fetcher, seen } = backend({ signedIn: false });
+    const source = tokens();
+    renderApp({ fetcher, tokenSource: source });
+    await signInPage();
+    expect(document.title).toBe('Larmu 웹 관리');
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(signInButton()).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
+    await act(async () => { fireEvent.click(signInButton()); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(source.calls).toBe(1);
+    const post = seen.find((r) => r.path === '/sessions/web')!;
+    expect(post.body).toEqual({ idToken: 'id-token' });
+    expect(post.headers['X-CSRF-Token']).toBeUndefined();
+    // The page and its query survive signing in; focus goes to the page heading.
+    expect(window.location.pathname + window.location.search).toBe('/schedules?view=calendar');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: '일정' })));
+    // The web keeps no token: nothing in web storage, no readable cookie set by the web.
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+    expect(document.cookie).toBe('');
+  });
+
+  it('an existing cookie session goes straight in (csrf + profile)', async () => {
+    window.history.replaceState(null, '', '/devices');
+    const { fetcher, seen } = backend({ signedIn: true });
+    const source = tokens();
+    renderApp({ fetcher, tokenSource: source });
+    await screen.findByRole('navigation');
+    expect(seen.slice(0, 2).map((r) => r.path)).toEqual(['/sessions/csrf', '/account/profile']);
+    expect(source.calls).toBe(0);
+    expect(screen.getByText('지민')).toBeTruthy();
+    expect(screen.getByText('ji•••@example.com')).toBeTruthy();
+  });
+
+  type Case = [string, () => string | SignInError, { status: number; body: unknown } | undefined, string];
+  const failures: Case[] = [
+    ['no account for this Google account', () => 'id-token', { status: 403, body: errorBody('ENROLLMENT_REQUIRED') }, '이 Google 계정으로 만든 Larmu 계정이 없어요'],
+    ['account being deleted', () => 'id-token', { status: 403, body: errorBody('ACCOUNT_DELETION_PENDING') }, '삭제 중이라'],
+    ['popup blocked', () => new SignInError('popupBlocked'), undefined, '팝업을 허용한 뒤'],
+    ['Firebase not configured', () => new SignInError('unavailable'), undefined, '로그인 설정이 없어'],
+    ['server error', () => 'id-token', { status: 500, body: errorBody('INTERNAL') }, '로그인하지 못했어요'],
+  ];
+  it.each(failures)('%s → explained on the page, still signed out', async (_name, token, answer, text) => {
+    const { fetcher } = backend({ signedIn: false, handle: (s) => (answer && s.path === '/sessions/web' ? answer : undefined) });
+    renderApp({ fetcher, tokenSource: tokens(token) });
+    await signInPage();
+    fireEvent.click(screen.getByRole('checkbox'));
+    await act(async () => { fireEvent.click(signInButton()); });
+    expect((await screen.findByRole('alert')).textContent).toContain(text);
+    expect(screen.queryByRole('navigation')).toBeNull();
+  });
+
+  it('closing the Google window is not an error; offline never opens it', async () => {
+    const { fetcher, seen } = backend({ signedIn: false });
+    const source = tokens(() => new SignInError('cancelled'));
+    renderApp({ fetcher, tokenSource: source });
+    await signInPage();
+    fireEvent.click(screen.getByRole('checkbox'));
+    await act(async () => { fireEvent.click(signInButton()); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(seen.some((r) => r.path === '/sessions/web')).toBe(false);
+
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      await act(async () => { fireEvent.click(signInButton()); });
+      expect((await screen.findByRole('alert')).textContent).toBe('로그인하려면 연결이 필요해요');
+      expect(source.calls).toBe(1);
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    }
+  });
+
+  it('sign out → POST /sessions/revoke, back to sign-in with a note', async () => {
+    const { fetcher, seen } = backend();
+    renderApp({ fetcher });
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await signInPage();
+    expect(seen.find((r) => r.path === '/sessions/revoke')?.method).toBe('POST');
+    expect(screen.getByText('로그아웃했어요').getAttribute('role')).toBe('status');
+  });
+});
+
+/** Fires one write through the session's client (as a page would) and exposes its answer. */
+function Writer({ onDone }: { onDone(ok: boolean, code?: string): void }) {
+  const { api, state } = useSession();
+  if (state.status !== 'signedIn') return null;
+  return (
+    <button type="button" onClick={async () => {
+      const r = await api.revokeConsent('7c9e6679-7425-40de-944b-e07fc1f90ae7', { type: 'DISMISS' }, writeKey);
+      onDone(r.ok, r.ok ? undefined : r.code);
+    }}>write</button>
+  );
+}
+const writeKey = newIdempotencyKey();
+const participationAnswer = {
+  alarmId: '7c9e6679-7425-40de-944b-e07fc1f90ae7', userId: USER_ID, optedIn: true, revision: '2', snoozeMinutes: 9, dismissScope: 'SELF_DEVICES',
+  snoozeScope: 'SELF_DEVICES', allowRemoteDismiss: false, allowRemoteSnooze: false, dismissConsentEpoch: '2', snoozeConsentEpoch: '1',
+};
+
+describe('W1 401 → sign in again', () => {
+  function setup(signInAs = () => USER_ID) {
+    let expired = true;
+    const done: { ok?: boolean; code?: string } = {};
+    const b = backend({
+      signInAs,
+      handle: (s) => {
+        if (s.path.endsWith('/consents/revoke')) {
+          if (expired) return { status: 401, body: errorBody('UNAUTHENTICATED') };
+          return { body: participationAnswer };
+        }
+        if (s.path === '/sessions/web') { expired = false; return undefined; }
+        return undefined;
+      },
+    });
+    renderApp({ fetcher: b.fetcher, children: <Writer onDone={(ok, code) => { done.ok = ok; done.code = code; }} /> });
+    return { ...b, done };
+  }
+
+  it('asks in a dialog; the same account repeats the write once with the same key', async () => {
+    const { seen, done } = setup();
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
+    await waitFor(() => expect(done.ok).toBe(true));
+    const writes = seen.filter((r) => r.path.endsWith('/consents/revoke'));
+    expect(writes).toHaveLength(2);
+    expect(writes.map((w) => w.headers['Idempotency-Key'])).toEqual([writeKey, writeKey]);
+    // The repeat carries the new session's CSRF token, not the old one.
+    expect(writes[1].headers['X-CSRF-Token']).toBe('csrf-1');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('another account: the write is not repeated and the page starts over for that account', async () => {
+    const { seen, done } = setup(() => OTHER_USER);
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
+    await waitFor(() => expect(done.ok).toBe(false));
+    expect(done.code).toBe('UNAUTHENTICATED');
+    expect(seen.filter((r) => r.path.endsWith('/consents/revoke'))).toHaveLength(1);
+    expect(await screen.findByText('태오')).toBeTruthy();
+    expect(screen.getByText('다른 계정으로 로그인했어요. 그 계정으로 처음부터 불러와요.')).toBeTruthy();
+  });
+
+  it('“later” ends the session: back to sign-in', async () => {
+    const { done } = setup();
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '나중에 할게요' })); });
+    await waitFor(() => expect(done.ok).toBe(false));
+    await signInPage();
+  });
+});

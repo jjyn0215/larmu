@@ -136,3 +136,33 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 @media (prefers-reduced-motion: reduce) {
   .sw::after, .sw::before, .btn, .btn::after, .icon-btn::after { transition-duration: 0s; }
 }
+
+/* ───────── Segmented (radio) — pill thumb under the checked option ───────── */
+.seg { position: relative; display: flex; gap: 4px; padding: 4px; border-radius: var(--r-pill); background: var(--glass); border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(var(--blur-button)); backdrop-filter: blur(var(--blur-button)); min-width: 200px; }
+.seg-thumb { position: absolute; top: 4px; bottom: 4px; inset-inline-start: 4px; width: calc((100% - 8px - (var(--n, 2) - 1) * 4px) / var(--n, 2));
+  border-radius: var(--r-pill); background: var(--seg-on); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); pointer-events: none;
+  transform: translateX(calc(var(--i, 0) * (100% + 4px) * var(--dx, 1))); transition: transform var(--dur-seg) var(--ease-seg); }
+.seg > button { position: relative; overflow: hidden; z-index: 1; flex: 1 1 0; min-width: 0; min-height: var(--touch); padding: 4px 14px; border: 0; border-radius: var(--r-pill);
+  background: transparent; color: var(--ink-2); font-weight: 500; font-size: var(--fs-body-s); line-height: 1.2; overflow-wrap: anywhere; }
+.seg > button[aria-checked='true'] { color: var(--ink); font-weight: 650; }
+[data-noblur='1'] .seg { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* ───────── Checkbox row, avatar ───────── */
+.checkrow { display: flex; gap: 12px; align-items: center; min-height: var(--touch); padding: 6px 4px; font-size: var(--fs-body-s); cursor: pointer; }
+.checkrow.small { font-size: var(--fs-label); }
+.checkrow input { width: 24px; height: 24px; accent-color: var(--accent); flex: none; margin: 0; }
+.avatar { width: var(--touch); height: var(--touch); border-radius: 50%; border: 1px solid var(--line); flex: none; display: inline-grid; place-items: center; overflow: hidden;
+  font-weight: 700; font-size: 1rem; color: #1A1C3B; background: radial-gradient(circle at 32% 28%, #FFE9D6, #F4B7A0 55%, #B99BEB); }
+.avatar.sm { width: 36px; height: 36px; font-size: .875rem; }
+.tm .ap { font-size: .34em; font-weight: 500; margin: 0 .22em; vertical-align: .9em; color: var(--ink-2); }
+
+/* ───────── Toast (snackbar): end corner, above everything, polite live region ───────── */
+.toast-region { position: fixed; z-index: 70; inset-inline-end: 24px; bottom: 24px; max-width: min(420px, calc(100vw - 32px)); pointer-events: none; }
+.toast { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px 18px; border-radius: 16px; background: var(--glass-strong); color: var(--ink);
+  border: 1px solid var(--line); font-size: var(--fs-body-s); font-weight: 550; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); pointer-events: auto;
+  -webkit-backdrop-filter: blur(var(--blur-snackbar)); backdrop-filter: blur(var(--blur-snackbar)); animation: toastIn .3s var(--ease-out); }
+[data-noblur='1'] .toast { -webkit-backdrop-filter: none; backdrop-filter: none; }
+@keyframes toastIn { from { opacity: 0; transform: translateY(10px); } }
+@media (max-width: 768px) { .toast-region { inset-inline: 16px; bottom: 16px; max-width: none; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation-duration: .01s; } .seg-thumb { transition: none; } }
