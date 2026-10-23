@@ -287,7 +287,7 @@ class Accounts(private val app: App) {
      * POST /sessions/web: a browser is a WEB device row with alarmEnabled=false and a cookie session (FR-029). The account keeps
      * at most its plan's web sessions (S1-d): older ones are revoked by [replaceOldWebSessions].
      */
-    suspend fun webSession(idToken: String, ip: String, requestId: String): Pair<WebSessionResponse, String> {
+    suspend fun webSession(idToken: String, deviceName: String?, ip: String, requestId: String): Pair<WebSessionResponse, String> {
         limitIp(ip, "login")
         val identity = app.verifier.verify(idToken)
         requireGoogle(identity)
@@ -303,6 +303,9 @@ class Accounts(private val app: App) {
             Devices.insert {
                 it[id] = deviceId; it[Devices.userId] = userId; it[installationId] = "web-" + Crypto.token(12); it[platform] = Platform.WEB.name
                 it[alarmEnabled] = false; it[capabilities] = "[]"; it[sessionEpoch] = 1; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
+                // S1-d3: the browser's own name for this row only. A previous browser row's name is not carried over: a web row is
+                // one sign-in, and the server cannot tell whether this is the same browser (docs/s1-verification.md 14.9).
+                it[displayName] = deviceName?.let { n -> deviceNameOrNull(n) }
             }
             val (sessionId, token) = newSession(userId, deviceId, SessionKind.WEB, 1, user[Users.accountEpoch], now)
             val replaced = replaceOldWebSessions(userId, deviceId, now, requestId)
@@ -547,10 +550,12 @@ class Accounts(private val app: App) {
     }
 
     /** G3: the device's model name as the user reads it (1..40 code points after trimming), stored in devices.display_name. */
-    private fun validDeviceName(name: String): String {
+    private fun validDeviceName(name: String): String = deviceNameOrNull(name) ?: badRequest("INVALID_DEVICE_NAME")
+
+    /** The G3 rule without the 400: a sign-in ignores a name it cannot store (S1-d3). */
+    private fun deviceNameOrNull(name: String): String? {
         val trimmed = name.trim()
-        if (trimmed.codePointCount(0, trimmed.length) !in 1..40 || trimmed.any { it.isISOControl() }) badRequest("INVALID_DEVICE_NAME")
-        return trimmed
+        return trimmed.takeIf { it.codePointCount(0, it.length) in 1..40 && it.none { c -> c.isISOControl() } }
     }
 
     private fun validName(name: String): String {

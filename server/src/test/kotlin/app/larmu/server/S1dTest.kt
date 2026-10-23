@@ -130,6 +130,35 @@ class S1dTest {
         }
     }
 
+    /**
+     * S1-d3: a browser names its row at sign-in (G3 rule; a name that breaks it is dropped, never a 400). The name reaches the
+     * device list, `activeRingers` and `replaced`; a later G3 rename stays on that row and is not carried to the next sign-in.
+     */
+    @Test fun webSignInNamesTheBrowserRow() = TestEnv(plans = PlanTable(free = PlanTable.FREE.copy(webSessions = 2, webRingers = 1))).use { env ->
+        env.http {
+            val phone = user("ann")
+            suspend fun nameOf(tab: Actor) = phone.get("/devices").decode<DeviceList>().devices.single { it.deviceId == tab.deviceId }.displayName
+            val home = web("ann", deviceName = "  Chrome · Windows  "); env.clock.advance(1.seconds)
+            assertEquals("Chrome · Windows", nameOf(home))
+            home.ringer(home.deviceId, true).expect(OK)
+            val office = web("ann", deviceName = "Safari · macOS"); env.clock.advance(1.seconds)
+            val refused = office.ringer(office.deviceId, true).expect(UnprocessableEntity, "RINGER_LIMIT_EXCEEDED").decode<ApiError>()
+            assertEquals("Chrome · Windows", refused.activeRingers!!.single().displayName)
+            home.patch("/devices/${home.deviceId}", """{"displayName":"집 PC"}""").expect(OK)
+            // The next sign-in replaces the oldest (home): it is told the renamed name, and does not inherit it.
+            val third = web("ann"); env.clock.advance(1.seconds)
+            assertEquals(listOf(ReplacedWebSessionDto("집 PC", env.clock.now() - 3.seconds, wasRinging = true)), third.webSession!!.replaced)
+            assertNull(nameOf(third))
+            assertEquals("Safari · macOS", nameOf(office))
+            // Names the G3 rule refuses are dropped; the sign-in still succeeds.
+            for (bad in listOf("", "   ", "x".repeat(41), "Chrome\u0007")) {
+                val tab = web("ann", deviceName = bad); env.clock.advance(1.seconds)
+                assertNull(nameOf(tab), "'$bad'")
+            }
+            assertEquals("가".repeat(40), nameOf(web("ann", deviceName = "가".repeat(40))))
+        }
+    }
+
     /** Concurrent sign-ins serialize on the user row: on FREE exactly one web session stays live, every other learns why. */
     @Test fun concurrentWebSignInsLeaveExactlyOneLiveSession() = TestEnv().use { env ->
         env.http {

@@ -47,9 +47,11 @@ class WebContractTest {
         dir.deleteRecursively()
         env.http {
             val ann = user("ann"); val bob = user("bob")
-            val first = webActor("ann", call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann"}""", origin = WEB_ORIGIN).expect(Created).golden("WebSessionResponse"))
+            // S1-d3: the browser names itself at sign-in; that name shows in the device list and in `replaced`/`activeRingers`.
+            val first = webActor("ann", call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann","deviceName":"Firefox · 회사"}""", origin = WEB_ORIGIN)
+                .expect(Created).golden("WebSessionResponse"))
             env.clock.advance(1.seconds)
-            val web = web("ann")
+            val web = web("ann", deviceName = "Chrome · Windows")
             web.get("/sessions/csrf").expect(OK).golden("CsrfResponse")
             val profile = web.get("/account/profile").expect(OK).golden("ProfileDto")
             web.patch("/account/preferences", """{"hourCycle":"H12","baseRevision":"${profile.str("profileRevision")}"}""").expect(OK).golden("ProfileDto.preferences")
@@ -101,7 +103,6 @@ class WebContractTest {
             assertTrue("remoteStopped" in plan.body && "snoozeUntil" in plan.body, plan.body)
             // A third sign-in replaces the oldest browser, which learns why; a second ringer is refused with the one ringing now.
             // The new browser is told what it signed out (S1-d2: name, last access, whether it rang).
-            first.patch("/devices/${first.deviceId}", """{"displayName":"Firefox · 회사"}""").expect(OK)
             val other = webActor("ann", call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann"}""", origin = WEB_ORIGIN).expect(Created)
                 .golden("WebSessionResponse.replaced").also { assertTrue("\"replaced\":[{\"deviceName\":\"Firefox · 회사\"" in it.body, it.body) })
             first.get("/devices").expect(Unauthorized, "SESSION_REVOKED").golden("ApiError.sessionRevoked")

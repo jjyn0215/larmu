@@ -740,3 +740,12 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - 웹 zod 스키마(`ReplacedWebSessionDto`, `WebSessionResponse.replaced`)와 골든 `WebSessionResponse.replaced`(이름 있는 교체 세션)를 갱신했다. 웹 화면 문구는 M5 몫이다(예: “Firefox · 회사(울리던 브라우저)가 로그아웃됐어요”, 이름이 없으면 “다른 브라우저”).
 - 테스트: `S1dTest`에서 울리던 이름 있는 세션이 교체되면 `wasRinging=true`, 이름과 마지막 접속도 맞다. 울리지 않던 세션은 `wasRinging=false`·이름 생략, PAID에서 FREE로 바꾼 뒤 교체된 3개는 모두 `wasRinging=true`, 동시 로그인 6개에서 `replaced` 합계는 5다. `ApiContractTest`에서 이전 본문을 그대로 읽고 생략값은 직렬화하지 않는다.
 - 검증(`larmu-heavy`, `--max-workers=2`): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 169, shared JVM 30, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과, `pnpm -C web build` 통과. Flyway 변경 없음.
+
+### 14.9 S1-d3 후속: 웹 로그인 때 브라우저 이름 받기 (2026-10-24, 브랜치 `s1d3`)
+
+- `WebSessionRequest`에 선택 필드 `deviceName`(예: “Chrome · Windows”)을 추가만 했다. 서버는 앞뒤 공백을 지운 값이 G3 기기 이름 규칙(1~40자, 제어문자 없음)에 맞으면 새 웹 기기 행의 `display_name`으로 저장한다. 맞지 않으면 **400 없이 버리고** 이름 없이 저장한다(로그인을 막지 않음). `PATCH /devices/{id}`의 G3 검사(400 `INVALID_DEVICE_NAME`)는 그대로이며 같은 규칙 함수를 쓴다.
+- 그래서 기기 목록, 422의 `activeRingers`, 로그인 응답의 `replaced[].deviceName`이 이름을 갖는다. 이름을 보내지 않은 웹(지금 웹 `signIn`)은 전과 같다.
+- **이전 행의 사용자 이름을 이어받지 않는다(결정).** 웹 행은 로그인 한 번이고, 서버는 새 로그인이 같은 브라우저인지 알 수 없다(설치 ID 같은 브라우저 식별자가 없고 쿠키를 지우면 새 행이다). 무료는 웹 세션이 1개라 다른 PC에서 로그인하면 이전 브라우저가 교체되는데, 이름을 이어받으면 새 PC가 “집 PC”로 보인다. 그러면 `replaced`·`activeRingers`로 “어느 브라우저가 꺼졌나”를 알리려던 목적과 반대가 된다. 사용자가 G3로 바꾼 이름은 그 행에 남고, 교체될 때 `replaced[].deviceName`으로 새 브라우저에 알려진다. 같은 브라우저에서 이름을 이어 쓰려면 웹이 바꾼 이름을 브라우저 로컬에 두었다가 다음 로그인의 `deviceName`으로 보내면 된다(M5 선택, 서버가 행끼리 연결하지 않음).
+- 웹 zod 스키마는 응답만 다루므로 바뀐 것이 없다. 골든은 첫 웹 로그인이 이름을 보내도록 바꿨다(`WebSessionResponse.replaced`의 `deviceName`이 로그인 이름, `ApiError.ringerLimit`의 `activeRingers` 이름 `Chrome · Windows`). 웹 `client.ts` `signIn`이 이름을 보내는 것은 M5 몫이다.
+- 테스트: `S1dTest.webSignInNamesTheBrowserRow`. 공백을 지운 이름이 저장되고, 422 `activeRingers`에 그 이름이 나온다. G3로 바꾼 이름이 교체 때 `replaced`로 전달되고 새 행은 이름을 이어받지 않는다. 빈 문자열·공백만·41자·제어문자는 201에 이름 없음이고, 40자는 저장된다. `ApiContractTest`에서 토큰만 있는 이전 요청 본문도 strict로 그대로 읽힌다.
+- 검증(`larmu-heavy`, `--max-workers=2`): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 170, shared JVM 30, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과. Flyway 변경 없음.

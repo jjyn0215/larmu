@@ -37,6 +37,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.serializer
@@ -160,8 +161,10 @@ class Http(val client: HttpClient, val env: TestEnv) {
         return Actor(this, subject, login.session.userId, login.device.deviceId, token = login.session.sessionToken)
     }
 
-    suspend fun web(subject: String): Actor =
-        webActor(subject, call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:$subject"}""", origin = WEB_ORIGIN).expect(HttpStatusCode.Created))
+    /** [deviceName] is sent as given (S1-d3: the server keeps it only when it meets the G3 rule). */
+    suspend fun web(subject: String, deviceName: String? = null): Actor = webActor(subject, call(HttpMethod.Post, "/sessions/web",
+        """{"idToken":"dev:$subject"${deviceName?.let { ",\"deviceName\":${JsonPrimitive(it)}" } ?: ""}}""", origin = WEB_ORIGIN)
+        .expect(HttpStatusCode.Created))
 
     /** A browser session registered for “이 브라우저에서 울리기” (S1-d), as `/ring-plan` requires. */
     suspend fun ringingWeb(subject: String): Actor =

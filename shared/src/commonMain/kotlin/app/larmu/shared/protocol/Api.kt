@@ -192,8 +192,12 @@ data class SessionGrant(
 
 @Serializable data class DeviceLoginResponse(val device: DeviceDto, val session: SessionGrant)
 
-/** POST /sessions/web: token exchange to an HttpOnly cookie session; [csrfToken] goes in X-CSRF-Token on writes. */
-@Serializable data class WebSessionRequest(val idToken: String)
+/**
+ * POST /sessions/web: token exchange to an HttpOnly cookie session; [csrfToken] goes in X-CSRF-Token on writes.
+ * [deviceName] (S1-d3): the browser as the user reads it (e.g. “Chrome · Windows”), stored as the new browser row's name when it
+ * meets the G3 rule (1..40 characters, no control characters); otherwise ignored — it never blocks the sign-in.
+ */
+@Serializable data class WebSessionRequest(val idToken: String, val deviceName: String? = null)
 
 @Serializable
 data class WebSessionResponse(

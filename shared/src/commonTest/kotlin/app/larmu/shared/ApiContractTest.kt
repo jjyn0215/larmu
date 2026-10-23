@@ -11,6 +11,7 @@ import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ReplacedWebSessionDto
 import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SessionRevokeReason
+import app.larmu.shared.protocol.WebSessionRequest
 import app.larmu.shared.protocol.WebSessionResponse
 import app.larmu.shared.protocol.ApplyState
 import app.larmu.shared.protocol.DeletionRequest
@@ -155,6 +156,10 @@ class ApiContractTest {
             """{"userId":"u","deviceId":"d","csrfToken":"c","sessionEpoch":"1","expiresAt":"2026-10-26T22:00:00Z"}""")
         assertEquals(null, session.replacedWebSessions)
         assertEquals(null, session.replaced)
+        // S1-d3: the sign-in body may name the browser; the S1-d body (token only) still decodes strictly.
+        assertEquals(WebSessionRequest("t"), ProtocolJson.strict.decodeFromString(WebSessionRequest.serializer(), """{"idToken":"t"}"""))
+        assertEquals("Chrome · Windows", ProtocolJson.strict.decodeFromString(WebSessionRequest.serializer(),
+            """{"idToken":"t","deviceName":"Chrome · Windows"}""").deviceName)
         // S1-d2: what was replaced — absent name/last access stay off the wire.
         val replaced = ProtocolJson.strict.encodeToString(WebSessionResponse.serializer(),
             session.copy(replacedWebSessions = 1, replaced = listOf(ReplacedWebSessionDto(wasRinging = true))))

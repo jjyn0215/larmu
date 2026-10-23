@@ -272,7 +272,7 @@ private fun Route.deviceRoutes(api: Api) {
     post("/sessions/web") {
         call.requireWebOrigin(app)
         val req = decodeStrict<WebSessionRequest>(call.receiveBody())
-        val (response, token) = api.accounts.webSession(req.idToken, call.clientRef(app), call.requestId)
+        val (response, token) = api.accounts.webSession(req.idToken, req.deviceName, call.clientRef(app), call.requestId)
         call.response.cookies.append(Cookie(api.cookieName, token, CookieEncoding.RAW, maxAge = 7 * 24 * 3600, path = "/",
             secure = app.config.webCookieSecure, httpOnly = true, extensions = mapOf("SameSite" to "Strict")))
         call.respondJson(response, HttpStatusCode.Created)
