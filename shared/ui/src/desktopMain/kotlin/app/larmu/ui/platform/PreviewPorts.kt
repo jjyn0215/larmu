@@ -107,10 +107,13 @@ class PreviewEngine(
 
     override fun requestReschedule() = Unit
 
-    override fun startTestRing(withSound: Boolean): Instant {
+    /** What a test ring comes to for the time it would ring at (scheduled by default). */
+    var testResult: (Instant) -> TestRingStart = { TestRingStart.Scheduled(it) }
+
+    override suspend fun startTestRing(withSound: Boolean): TestRingStart {
         testRings += withSound
         val now = clock.now()
-        return Instant.fromEpochSeconds((now.epochSeconds + 60 + 59) / 60 * 60)
+        return testResult(Instant.fromEpochSeconds((now.epochSeconds + 60 + 59) / 60 * 60))
     }
 
     override fun readiness(): Map<ReadinessIssue, ReadinessState> = states

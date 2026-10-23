@@ -56,9 +56,11 @@ import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_res_failed
 import app.larmu.ui.resources.common_later
 import app.larmu.ui.resources.common_ok
 import app.larmu.ui.resources.res_checkReady
@@ -111,7 +113,9 @@ fun ResultScreen(
     val format = rememberTimeFormat()
     // design `completeSave` risk: exact, notifications, full screen, volume, DND (battery optimization is a recommendation).
     val risk = readiness.any { (check, state) -> check != ReadinessIssue.BATTERY_OPTIMIZATION && state != ReadinessState.OK }
-    val next = item.next
+    // A2 review M1: the OS refused the reservation — saved, but not scheduled; never “예약했어요”.
+    val failed = item.next?.failed == true || item.sync == AlarmSync.FAILED
+    val next = item.next?.takeUnless { failed }
     val local = next?.at?.toLocalDateTime(wall.zone)
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -124,13 +128,24 @@ fun ResultScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val target = local?.let { it.hour * 60 + it.minute } ?: (item.time.hour * 60 + item.time.minute)
                 Dial24(wall.minuteOfDay, target, showArc = next != null && next.at - wall.now < 1.days, h24 = format.h24, size = 196.dp, modifier = Modifier.padding(top = 8.dp)) {
-                    Box(Modifier.size(52.dp).background(c.accent, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(LarmuIcons.check, contentDescription = null, size = 26.dp, tint = rememberColor(c.onAccent))
+                    if (failed) {
+                        Box(Modifier.size(52.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(LarmuIcons.alert, contentDescription = null, size = 26.dp, tint = rememberColor(c.warn))
+                        }
+                    } else {
+                        Box(Modifier.size(52.dp).background(c.accent, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(LarmuIcons.check, contentDescription = null, size = 26.dp, tint = rememberColor(c.onAccent))
+                        }
                     }
                 }
-                if (risk) Note(stringResource(Res.string.res_risk), Modifier.padding(top = 16.dp))
+                if (failed) Note(stringResource(Res.string.app_res_failed), Modifier.padding(top = 16.dp))
+                else if (risk) Note(stringResource(Res.string.res_risk), Modifier.padding(top = 16.dp))
                 val time = format.text(item.time)
-                val title = if (updated) LarmuText.res_updated(time = MARK).resolve() else LarmuText.res_created(days = daysText(item.weekdays), time = MARK).resolve()
+                val title = when {
+                    updated -> LarmuText.res_updated(time = MARK).resolve()
+                    failed -> LarmuText.app_res_saved(days = daysText(item.weekdays), time = MARK).resolve()
+                    else -> LarmuText.res_created(days = daysText(item.weekdays), time = MARK).resolve()
+                }
                 val (pre, post) = title.split(MARK).let { it.first() to it.drop(1).joinToString(MARK) }
                 BasicText(
                     buildAnnotatedString {
@@ -142,17 +157,19 @@ fun ResultScreen(
                     style = type.titleXl.copy(fontSize = resTitleSize(), lineHeight = 1.3.em, letterSpacing = (-0.02).em, textAlign = TextAlign.Center),
                     color = live.ink,
                 )
-                val nextLine = if (next != null && local != null) {
-                    LarmuText.res_nextRing(day = dayText(local.date, wall.date), time = format.text(local.time), `when` = remainText(next.at, wall.now)).resolve()
-                } else stringResource(Res.string.res_noNext)
-                Sub(nextLine)
-                Sub(
-                    when {
-                        item.group != null && !item.participating -> stringResource(Res.string.res_groupJoinOff)
-                        !signedIn || item.devices <= 1 -> stringResource(Res.string.res_thisDevice)
-                        else -> LarmuText.res_myDevices(n = item.devices).resolve()
-                    },
-                )
+                if (!failed) {
+                    val nextLine = if (next != null && local != null) {
+                        LarmuText.res_nextRing(day = dayText(local.date, wall.date), time = format.text(local.time), `when` = remainText(next.at, wall.now)).resolve()
+                    } else stringResource(Res.string.res_noNext)
+                    Sub(nextLine)
+                    Sub(
+                        when {
+                            item.group != null && !item.participating -> stringResource(Res.string.res_groupJoinOff)
+                            !signedIn || item.devices <= 1 -> stringResource(Res.string.res_thisDevice)
+                            else -> LarmuText.res_myDevices(n = item.devices).resolve()
+                        },
+                    )
+                }
                 if (item.group == null) {
                     // Personal alarms rename through the editor's save path (A3 이관 1: CAS, drafts); group alarms are A6's.
                     FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.Center) {
@@ -161,7 +178,7 @@ fun ResultScreen(
                 }
             }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (first || risk) {
+                if (first || risk || failed) {
                     LarmuButton(stringResource(Res.string.res_checkReady), onCheckReadiness, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
                     LarmuButton(stringResource(Res.string.common_later), onDone, kind = ButtonKind.TEXT)
                 } else {

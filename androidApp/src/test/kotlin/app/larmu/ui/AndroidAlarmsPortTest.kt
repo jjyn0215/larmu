@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.engine.RingingMode
+import app.larmu.engine.TestRings
+import app.larmu.ui.platform.TestRingStart
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import kotlinx.coroutines.runBlocking
@@ -35,6 +37,22 @@ class AndroidAlarmsPortTest {
     /** Waits for everything queued on the engine thread before this call. */
     private fun drain() = EngineHost.get(context).call { }
 
+    /** A2 review L1/M2: the test ring is marked before it is made (a crash cannot leave an unmarked one), reports the
+     *  schedule, and is tombstoned once answered (its result stays for history). */
+    @Test fun aTestRingIsMarkedFirstReportedAndTombstonedOnceAnswered() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val engine = AndroidEnginePort(context)
+        val started = runBlocking { engine.startTestRing(withSound = true) }
+        assertTrue(started is TestRingStart.Scheduled && started.at > Clock.System.now(), "$started")
+        val id = TestRings.ids(context).single()
+        fun exists() = EngineHost.get(context).call { core -> core.alarmSummaries()!!.any { it.definition.id == id } }
+        assertTrue(exists())
+        engine.answerTestRing(id, heard = true)
+        drain()
+        assertEquals(TestRings.Result.HEARD, TestRings.result(context, id))
+        assertFalse(exists(), "tombstoned after the answer")
+    }
+
     @Test fun theListComesFromTheLedgerWithoutTestRingsAndTheSwitchWorks() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         val zone = TimeZone.currentSystemDefault()
@@ -42,7 +60,7 @@ class AndroidAlarmsPortTest {
         val id = assertNotNull(EngineHost.get(context).call {
             it.createLocalAlarm(EngineCore.NewAlarm("Wake", ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, zone.id, today), RingingMode.SOUND))
         })
-        AndroidEnginePort(context).startTestRing(withSound = true)
+        runBlocking { AndroidEnginePort(context).startTestRing(withSound = true) }
         val port = AndroidAlarmsPort.get(context)
         assertNull(port.alarms.value, "nothing read yet")
         port.refresh()

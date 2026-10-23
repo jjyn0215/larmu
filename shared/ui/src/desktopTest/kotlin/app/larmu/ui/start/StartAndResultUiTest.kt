@@ -150,6 +150,19 @@ class StartAndResultUiTest {
         }
     }
 
+    /** A2 review M1: when the OS refused the reservation the result does not say 예약했어요 and points to readiness. */
+    @Test fun aRefusedReservationIsNotReportedAsScheduled() = withLocale("ko") {
+        val nav = Navigator.start().apply { resetTo(Route.Result("a-1")) }
+        val refused = wake.copy(next = NextRing(Instant.parse("2026-10-24T07:00:00Z"), failed = true))
+        app(listOf(refused), onboarded = true, nav = nav) {
+            assertFalse(has("매일 07:00 알람을\n예약했어요"))
+            assertTrue(has("매일 07:00 알람을\n저장했어요"))
+            assertTrue(has("이 기기에 예약하지 못했어요. 준비 상태를 확인하고 다시 저장해 주세요."))
+            assertFalse(has("다음 울림 · 내일 07:00 (9시간 후)"))
+            assertTrue(has("울림 준비 확인하기"), "readiness is offered even after a non-first save")
+        }
+    }
+
     @Test fun theTestLinkAndAGoneAlarm() = withLocale("ko") {
         val engine = PreviewEngine.withIssues(emptySet(), clock)
         val nav = Navigator.start().apply { resetTo(Route.Result("a-1")) }

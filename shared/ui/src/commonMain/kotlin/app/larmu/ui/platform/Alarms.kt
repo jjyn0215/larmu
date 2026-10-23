@@ -48,8 +48,12 @@ data class AlarmItem(
 
 data class AlarmGroupRef(val id: String, val name: String)
 
-/** [at] is the instant it rings; [snoozed] when that is the end of a snooze, after [snoozeCount] snoozes. */
-data class NextRing(val at: Instant, val snoozed: Boolean = false, val snoozeCount: Int = 0)
+/**
+ * The next occurrence on this device: [at] when it is due; [snoozed] when that is the end of a snooze, after
+ * [snoozeCount] snoozes; [failed] when the OS refused the reservation (적용 실패) — then it may not ring at all, and no
+ * screen may say it will (A2 review M1).
+ */
+data class NextRing(val at: Instant, val snoozed: Boolean = false, val snoozeCount: Int = 0, val failed: Boolean = false)
 
 enum class AlarmSync {
     NONE,

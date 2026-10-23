@@ -8,6 +8,7 @@ import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmsPort
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_onNoRingHere
+import app.larmu.ui.resources.app_toast_onFailed
 import app.larmu.ui.resources.app_toggleFailed
 import app.larmu.ui.resources.toast_off
 import app.larmu.ui.text.UiText
@@ -41,6 +42,7 @@ class TodayViewModel(private val alarms: AlarmsPort, private val clock: Clock) :
                     after == null -> Toast(UiText.of(Res.string.app_toggleFailed), null)
                     !enabled -> Toast(UiText.of(Res.string.toast_off), undo)
                     after.next == null -> Toast(UiText.of(Res.string.app_onNoRingHere), undo)
+                    after.next.failed -> Toast(UiText.of(Res.string.app_toast_onFailed), undo) // A2 review M1: not “… 울려요”
                     else -> Toast(LarmuText.toast_onIn(`when` = remainText(after.next.at, clock.now())), undo)
                 },
             )

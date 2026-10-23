@@ -507,6 +507,32 @@ class EngineCoreTest {
         assertEquals(kst("2026-10-21T06:30"), moved.next!!.at)
     }
 
+    /** A2 review L5: the 오늘 switch is for personal alarms; a group alarm's is participation (A4), the engine refuses it. */
+    @Test fun theSwitchRefusesAGroupAlarm() {
+        val s = rig.session()
+        val alarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val group = AlarmDefinition(alarm, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "Study", 1, ScheduleVersion(1, kst("2026-10-01T00:00"), daily))
+        assertEquals(Outcome.APPLIED, rig.ledger.applyAlarmUpsert(s.ns, "e1", group))
+        rig.ledger.saveConsent(s.ns, LocalConsent(Participation(alarm, s.userId, true, 1, 3)))
+        rig.core.reconcileAll("SYNC")
+        val armed = rig.os.armed.keys.toSet()
+        assertEquals(false, rig.core.setAlarmEnabled(alarm, false))
+        assertEquals(armed, rig.os.armed.keys, "nothing changed")
+        assertTrue(rig.ledger.loadRecord(s.ns, alarm)!!.definition!!.schedule.rule.enabled)
+    }
+
+    /** A2 review M2: a test ring reports what the engine did — scheduled at, refused by the OS, or no ledger yet. */
+    @Test fun aTestRingReportsWhetherItWasScheduled() {
+        val once = ScheduleRule(LocalTime(6, 1), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))
+        val id = "11111111-1111-4111-8111-111111111111"
+        assertEquals(EngineCore.TestRingResult.Scheduled(kst("2026-10-20T06:01")), rig.core.createTestAlarm(id, EngineCore.NewAlarm("Test", once)))
+        assertTrue(rig.core.alarmSummaries()!!.any { it.definition.id == id }, "made with the ID it was marked with beforehand")
+        rig.os.refuse = true
+        assertEquals(EngineCore.TestRingResult.Refused, rig.core.createTestAlarm("22222222-2222-4222-8222-222222222222", EngineCore.NewAlarm("Test", once)))
+        rig.env.unlocked = false
+        assertEquals(EngineCore.TestRingResult.Locked, rig.core.createTestAlarm("33333333-3333-4333-8333-333333333333", EngineCore.NewAlarm("Test", once)))
+    }
+
     /** FR-002 들렸나요: how the test ring ended comes from the member state (dismissed, rang out, never rang). */
     @Test fun lastRingEndTellsDismissedTimedOutAndNeverRung() {
         val once = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))

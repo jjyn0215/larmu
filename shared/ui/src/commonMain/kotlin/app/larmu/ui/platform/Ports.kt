@@ -45,9 +45,9 @@ interface EnginePort {
 
     /**
      * Schedules the 1-minute test ring (FR-002) through the real alarm path, at the next whole minute at least 60 s
-     * away; [withSound] false = vibrate only. Returns when it will ring.
+     * away; [withSound] false = vibrate only. Answers once the engine made and scheduled it (A2 review M2).
      */
-    fun startTestRing(withSound: Boolean): Instant
+    suspend fun startTestRing(withSound: Boolean): TestRingStart
 
     /** Every readiness check (PRD 5.2) and its state on this device, read now from the system. */
     fun readiness(): Map<ReadinessIssue, ReadinessState>
@@ -73,6 +73,13 @@ enum class ReadinessIssue { EXACT_ALARM, NOTIFICATIONS, FULL_SCREEN_INTENT, ALAR
  * [CHECK] 확인 필요 (a recommendation: battery optimization); [LIMITED] 제한됨 (Do Not Disturb silences alarms).
  */
 enum class ReadinessState { OK, ASK, OFF, CHECK, LIMITED }
+
+/** What scheduling the 1-minute test came to: [Scheduled] at [Scheduled.at]; the OS refused it; storage not unlocked yet. */
+sealed interface TestRingStart {
+    data class Scheduled(val at: Instant) : TestRingStart
+    data object Refused : TestRingStart
+    data object Locked : TestRingStart
+}
 
 /** A finished test ring: [timedOut] = it rang 10 minutes unanswered (no question, only a notice). */
 data class EndedTestRing(val id: String, val timedOut: Boolean)

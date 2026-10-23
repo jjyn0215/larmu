@@ -30,6 +30,7 @@ import app.larmu.ui.platform.PreviewPermissions
 import app.larmu.ui.platform.PreviewPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
+import app.larmu.ui.platform.TestRingStart
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +123,27 @@ class ReadinessUiTest {
             assertEquals(listOf(true), engine.testRings, "with sound")
             assertFalse(has("울림 준비 상태"), "the sheet closes")
             assertTrue(has("1분 시험 울림 · 22:02에 울려요"), "the next whole minute at least 60 s away")
+        }
+    }
+
+    /** A2 review M2: the sheet says when the test rings only once the engine scheduled it. */
+    @Test fun aTestThatCouldNotBeScheduledSaysSo() = withLocale("ko") {
+        val engine = PreviewEngine.withIssues(emptySet(), clock).apply { testResult = { TestRingStart.Refused } }
+        app(engine) {
+            onNodeWithText("울림 준비 완료").performClick()
+            waitForIdle()
+            onNodeWithText("1분 시험 울림").performClick()
+            waitForIdle()
+            assertTrue(has("시험 울림을 예약하지 못했어요. 준비 상태를 확인해 주세요."))
+            assertFalse(has("1분 시험 울림 · 22:02에 울려요"))
+        }
+        val locked = PreviewEngine.withIssues(emptySet(), clock).apply { testResult = { TestRingStart.Locked } }
+        app(locked) {
+            onNodeWithText("울림 준비 완료").performClick()
+            waitForIdle()
+            onNodeWithText("1분 시험 울림").performClick()
+            waitForIdle()
+            assertTrue(has("기기 잠금을 한 번 푼 뒤 다시 시도해 주세요."))
         }
     }
 

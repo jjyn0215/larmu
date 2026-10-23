@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.datetime.Instant
+import app.larmu.ui.platform.TestRingStart
 
 /**
  * App-wide state of the shell (activity scope, survives configuration changes): the readiness checks the header,
@@ -44,8 +44,8 @@ class ShellViewModel(private val engine: EnginePort) : ViewModel() {
         viewModelScope.launch { ended.value = engine.endedTestRing() }
     }
 
-    /** Schedules the 1-minute test ring with sound; returns when it rings. */
-    fun startTestRing(): Instant = engine.startTestRing(withSound = true)
+    /** Schedules the 1-minute test ring with sound; answers once the engine did (or could not). */
+    suspend fun startTestRing(): TestRingStart = engine.startTestRing(withSound = true)
 
     /** The answer to 들렸나요 ([heard] null: it timed out and the notice was shown). */
     fun answerTestRing(heard: Boolean?) {

@@ -72,6 +72,7 @@ import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_hero_mayNotRing
 import app.larmu.ui.resources.badge_applyFail
 import app.larmu.ui.resources.badge_notJoined
 import app.larmu.ui.resources.badge_off
@@ -209,14 +210,17 @@ private fun Hero(item: AlarmItem?) {
         }
         val local = next.at.toLocalDateTime(wall.zone)
         val kicker = if (next.snoozed) stringResource(Res.string.hero_snoozed) else LarmuText.hero_nextOn(day = dayText(local.date, wall.date)).resolve()
-        val remain = remainText(next.at, wall.now).resolve()
+        // A2 review M1: the OS refused this reservation, so it is not counted down as a ring (design applySummary 'failed'
+        // keeps it in view with 적용 실패; hiding it would hide the problem). The readiness strip below leads to the fix.
+        val remain = if (next.failed) stringResource(Res.string.app_hero_mayNotRing) else remainText(next.at, wall.now).resolve()
+        val remainColor = if (next.failed) rememberColor(LocalAppColors.current.warn) else live.ink2
         if (big) Caption(kicker, Modifier.padding(top = 6.dp, bottom = 10.dp))
-        Dial24(wall.minuteOfDay, local.hour * 60 + local.minute, showArc = next.at - wall.now < 1.days, h24 = format.h24, size = if (big) 212.dp else 244.dp) {
+        Dial24(wall.minuteOfDay, local.hour * 60 + local.minute, showArc = !next.failed && next.at - wall.now < 1.days, h24 = format.h24, size = if (big) 212.dp else 244.dp) {
             if (!big) Caption(kicker)
             BigTime(local.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
-            if (!big) AppText(remain, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
+            if (!big) AppText(remain, style = type.bodyS, color = remainColor, textAlign = TextAlign.Center)
         }
-        if (big) AppText(remain, Modifier.padding(top = 10.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
+        if (big) AppText(remain, Modifier.padding(top = 10.dp), style = type.bodyS, color = remainColor, textAlign = TextAlign.Center)
         AppText(item.title, Modifier.padding(top = 14.dp, bottom = 8.dp), style = type.titleS, textAlign = TextAlign.Center)
         Badges(Modifier.fillMaxWidth(), center = true) { HeroBadges(item, wall, format) }
         if (next.snoozed) {

@@ -92,12 +92,15 @@ class EngineCore(
         return EngineSession(session.owner_ns, owner)
     }
 
-    /** Creates a personal alarm owned by this install. Returns null while CE is locked (no definition edits before unlock). */
-    fun createLocalAlarm(spec: NewAlarm): String? {
+    /**
+     * Creates a personal alarm owned by this install, with [id] when the caller marked it beforehand (the 1-minute test).
+     * Returns null while CE is locked (no definition edits before unlock).
+     */
+    fun createLocalAlarm(spec: NewAlarm, id: String? = null): String? {
         val ledger = ledgerAccess() ?: return null
         val s = session(ledger)
         val now = clock.now()
-        val alarmId = newId()
+        val alarmId = id ?: newId()
         val definition = AlarmDefinition(alarmId, AlarmScope.PERSONAL, s.userId, null, spec.title, 1, ScheduleVersion(1, now, spec.rule))
         ledger.inTransaction {
             ledger.saveDefinition(s.ns, definition)
@@ -241,6 +244,23 @@ class EngineCore(
             val optedIn = definition.scope != AlarmScope.GROUP || ledger.loadConsent(s.ns, id, s.userId)?.confirmed?.optedIn == true
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false, optedIn, next)
         }
+    }
+
+    /** What making the 1-minute test came to (A2 review M2): scheduled at, refused by the OS, or no ledger yet. */
+    sealed interface TestRingResult {
+        data class Scheduled(val at: Instant) : TestRingResult
+        data object Refused : TestRingResult
+        data object Locked : TestRingResult
+    }
+
+    /**
+     * The 1-minute test (FR-002): an ordinary personal alarm on the real path, made with the [alarmId] the app marked as a
+     * test before (so a crash in between cannot leave an unmarked one). Reports whether its occurrence got an OS reservation.
+     */
+    fun createTestAlarm(alarmId: String, spec: NewAlarm): TestRingResult {
+        createLocalAlarm(spec, alarmId) ?: return TestRingResult.Locked
+        val next = alarmSummaries()?.firstOrNull { it.definition.id == alarmId }?.next
+        return if (next == null || next.failed) TestRingResult.Refused else TestRingResult.Scheduled(next.at)
     }
 
     /** How an alarm's ring ended on this device: dismissed, rang out unanswered, or never got to ring (closed or expired). */

@@ -34,8 +34,10 @@ import app.larmu.ui.platform.GlassCapability
 import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
+import app.larmu.ui.platform.TestRingStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.util.UUID
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -108,37 +110,51 @@ class AndroidEnginePort(context: Context) : EnginePort {
     private val context = context.applicationContext // app lifetime: ViewModels may keep this port
     override fun requestReschedule() = EngineHost.get(context).submit { it.reconcileAll("UI") }
 
-    /** One-time alarm at the next whole minute at least 60 s ahead, in the device zone (FR-002 test ring). */
-    override fun startTestRing(withSound: Boolean): Instant {
+    /**
+     * One-time alarm at the next whole minute at least 60 s ahead, in the device zone (FR-002 test ring), marked as a test
+     * before it is made; answers what the engine and the OS did (A2 review M2).
+     */
+    override suspend fun startTestRing(withSound: Boolean): TestRingStart {
         val zone = TimeZone.currentSystemDefault()
-        val instant = nextWholeMinute(Clock.System.now() + 60.seconds)
-        val at = instant.toLocalDateTime(zone)
+        val at = nextWholeMinute(Clock.System.now() + 60.seconds).toLocalDateTime(zone)
         val title = context.getString(R.string.test_alarm_title)
         val rule = ScheduleRule(LocalTime(at.hour, at.minute), WeekdaySet.NONE, zone.id, at.date)
-        EngineHost.get(context).submit { core ->
-            core.createLocalAlarm(EngineCore.NewAlarm(title, rule, if (withSound) RingingMode.SOUND else RingingMode.VIBRATE_ONLY))?.let { TestRings.add(context, it) }
+        val spec = EngineCore.NewAlarm(title, rule, if (withSound) RingingMode.SOUND else RingingMode.VIBRATE_ONLY)
+        return suspendCancellableCoroutine { cont ->
+            EngineHost.get(context).submit(onError = { cont.resume(TestRingStart.Refused) }) { core ->
+                val id = UUID.randomUUID().toString()
+                TestRings.add(context, id)
+                cont.resume(when (val result = core.createTestAlarm(id, spec)) {
+                    is EngineCore.TestRingResult.Scheduled -> TestRingStart.Scheduled(result.at)
+                    EngineCore.TestRingResult.Refused -> TestRingStart.Refused
+                    EngineCore.TestRingResult.Locked -> TestRingStart.Locked
+                })
+            }
         }
-        return instant
     }
 
     override fun readiness(): Map<ReadinessIssue, ReadinessState> =
         RingingCapabilities.read(context).states(notificationsNeverAsked = AndroidPermissions.notificationsNeverAsked(context))
 
-    /** On the engine thread: how each unanswered test ended, then [chooseEndedTest]. */
+    /** On the engine thread: how each unanswered test ended, then [chooseEndedTest]; closed ones are tombstoned. */
     override suspend fun endedTestRing(): EndedTestRing? = suspendCancellableCoroutine { cont ->
         EngineHost.get(context).submit(onError = { cont.resume(null) }) { core ->
             val ends = TestRings.unanswered(context).mapNotNull { id -> core.lastRingEnd(id)?.let { id to it } }.toMap()
             val (ask, closed) = chooseEndedTest(ends)
-            closed.forEach { (id, result) -> TestRings.record(context, id, result) }
+            closed.forEach { (id, result) -> TestRings.record(context, id, result); core.deleteLocalAlarm(id) }
             cont.resume(ask)
         }
     }
 
-    override fun answerTestRing(id: String, heard: Boolean?) = TestRings.record(context, id, when (heard) {
-        true -> TestRings.Result.HEARD
-        false -> TestRings.Result.NOT_HEARD
-        null -> TestRings.Result.NO_ANSWER
-    })
+    /** The result first (history keeps it), then the test alarm is tombstoned (A2 review L1). */
+    override fun answerTestRing(id: String, heard: Boolean?) {
+        TestRings.record(context, id, when (heard) {
+            true -> TestRings.Result.HEARD
+            false -> TestRings.Result.NOT_HEARD
+            null -> TestRings.Result.NO_ANSWER
+        })
+        EngineHost.get(context).submit { it.deleteLocalAlarm(id) }
+    }
 
     companion object {
         fun nextWholeMinute(at: Instant): Instant = Instant.fromEpochSeconds((at.epochSeconds + if (at.nanosecondsOfSecond > 0) 1 else 0).let { (it + 59) / 60 * 60 })
@@ -221,7 +237,7 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         enabled = rule.enabled,
         group = definition.groupId?.let { AlarmGroupRef(it, "") },
         participating = optedIn,
-        next = next?.let { NextRing(it.at, it.snoozed, it.snoozeCount) },
+        next = next?.let { NextRing(it.at, it.snoozed, it.snoozeCount, it.failed) },
         sync = if (next?.failed == true) AlarmSync.FAILED else AlarmSync.NONE,
     )
 }

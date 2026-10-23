@@ -71,9 +71,12 @@ import app.larmu.ui.nav.tabIndex
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.ProvidePlatformPorts
+import app.larmu.ui.platform.TestRingStart
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_placeholder
 import app.larmu.ui.resources.app_ready_noScreen
+import app.larmu.ui.resources.app_test_failed
+import app.larmu.ui.resources.app_test_locked
 import app.larmu.ui.resources.edit_title
 import app.larmu.ui.resources.edit_titleNew
 import app.larmu.ui.resources.fab_add
@@ -242,10 +245,18 @@ private fun Shell(navigator: Navigator) {
     val wall = LocalWallClock.current
     val format = rememberTimeFormat()
     val say: (UiText) -> Unit = { text -> scope.launch { snackbar.show(text.load(resources)) } }
-    val startTest = {
-        val at = shell.startTestRing()
+    val startTest: () -> Unit = {
         readiness = ReadinessSheetMode.CLOSED
-        say(LarmuText.app_test_scheduled(time = format.text(at.toLocalDateTime(wall.value.zone).time)))
+        scope.launch {
+            // A2 review M2: only a scheduled test says when it rings.
+            say(
+                when (val result = shell.startTestRing()) {
+                    is TestRingStart.Scheduled -> LarmuText.app_test_scheduled(time = format.text(result.at.toLocalDateTime(wall.value.zone).time))
+                    TestRingStart.Refused -> UiText.of(Res.string.app_test_failed)
+                    TestRingStart.Locked -> UiText.of(Res.string.app_test_locked)
+                },
+            )
+        }
     }
     val start = startMode(ports)
     val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say)

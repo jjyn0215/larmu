@@ -148,6 +148,40 @@ class TodayUiTest {
         }
     }
 
+    /** A2 review L5: a group card's switch is participation (A4): it shows the state but cannot be switched here. */
+    @Test fun aGroupCardSwitchOnlyShowsTheState() = withLocale("ko") {
+        val group = gym.copy(id = "a-group", title = "캠프", group = app.larmu.ui.platform.AlarmGroupRef("g", "캠프 친구들"))
+        val alarms = PreviewAlarms(listOf(group))
+        today(alarms) {
+            val switch = onNodeWithContentDescription("캠프 내 참여").fetchSemanticsNode()
+            assertTrue(SemanticsProperties.Disabled in switch.config, "disabled")
+            onNodeWithContentDescription("캠프 내 참여").performClick()
+            waitForIdle()
+            assertTrue(alarms.state.value!!.single().enabled, "nothing was switched")
+        }
+    }
+
+    /** A2 review M1: an occurrence the OS refused is not shown as a ring: the hero says it may not ring, no time left. */
+    @Test fun aRefusedReservationIsNotShownAsARing() = withLocale("ko") {
+        val refused = gym.copy(next = NextRing(Instant.parse("2026-10-24T06:00:00Z"), failed = true), sync = AlarmSync.FAILED)
+        today(PreviewAlarms(listOf(refused))) {
+            assertTrue(has("이 기기에 예약하지 못했어요 · 울리지 않을 수 있어요"), "the hero names the failure")
+            assertFalse(has("8시간 후"), "no time left for a ring that may not happen")
+            assertTrue(has("적용 실패"))
+        }
+    }
+
+    /** A2 review M1: switching on an alarm the OS then refuses says so instead of “켰어요 · … 울려요”. */
+    @Test fun switchingOnARefusedAlarmSaysItCouldNotSchedule() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(nap)) { NextRing(Instant.parse("2026-10-24T14:00:00Z"), failed = true) }
+        today(alarms) {
+            onNodeWithContentDescription("낮잠 켜기").performClick()
+            waitForIdle()
+            assertTrue(has("켰어요 · 이 기기에 예약하지 못했어요. 준비 상태를 확인해 주세요."))
+            assertFalse(has("켰어요 · 16시간 후 울려요"))
+        }
+    }
+
     @Test fun emptyStateCreatesTheFirstAlarm() = withLocale("en") {
         val nav = Navigator.start()
         today(PreviewAlarms(emptyList()), nav = nav, h24 = false) {
