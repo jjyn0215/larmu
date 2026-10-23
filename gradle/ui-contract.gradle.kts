@@ -15,9 +15,13 @@ abstract class GenerateUiContract : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val engineStrings: ConfigurableFileCollection
     @get:OutputDirectory abstract val kotlinDir: DirectoryProperty
     @get:OutputDirectory abstract val resourcesDir: DirectoryProperty
+    /** The exact strings.json bytes this run generated from: tests compare with it, not with a file others may edit meanwhile. */
+    @get:OutputFile abstract val stringsSnapshot: RegularFileProperty
 
     @TaskAction fun generate() {
-        val strings = Strings.load(this.strings.get().asFile, engineStrings.files)
+        val source = this.strings.get().asFile.readText()
+        val strings = Strings.load(source, engineStrings.files)
+        stringsSnapshot.get().asFile.apply { parentFile.mkdirs() }.writeText(source)
         val kotlin = kotlinDir.get().asFile.apply { deleteRecursively() }.resolve("app/larmu/ui/contract").apply { mkdirs() }
         kotlin.resolve("LarmuTokens.kt").writeText(Tokens.kotlin(JsonSlurper().parse(tokens.get().asFile) as Map<*, *>))
         kotlin.resolve("LarmuStringArgs.kt").writeText(strings.argsKotlin())
@@ -114,9 +118,9 @@ abstract class GenerateUiContract : DefaultTask() {
                 .replace("\n", "\\n").replace("\t", "\\t")
 
             @Suppress("UNCHECKED_CAST")
-            fun load(file: File, engine: Set<File>): Strings {
+            fun load(source: String, engine: Set<File>): Strings {
                 val problems = mutableListOf<String>()
-                val entries = JsonSlurper().parse(file) as Map<String, Any?>
+                val entries = JsonSlurper().parseText(source) as Map<String, Any?>
                 val values = listOf("en", "ko").associateWith { lang ->
                     entries.mapNotNull { (k, v) ->
                         val text = (v as? Map<String, Any?>)?.get(lang) as? String
@@ -300,4 +304,5 @@ tasks.register<GenerateUiContract>("generateUiContract") {
     engineStrings.from(rootProject.fileTree("androidApp/src/main/res") { include("values*/strings.xml") })
     kotlinDir.set(layout.buildDirectory.dir("generated/ui-contract/kotlin"))
     resourcesDir.set(layout.buildDirectory.dir("generated/ui-contract/composeResources"))
+    stringsSnapshot.set(layout.buildDirectory.file("generated/ui-contract/source/strings.json"))
 }

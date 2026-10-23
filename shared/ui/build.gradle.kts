@@ -20,6 +20,7 @@ apply(from = rootProject.file("gradle/ui-contract.gradle.kts"))
 val uiContract = tasks.named("generateUiContract")
 val uiContractKotlin = uiContract.map { layout.buildDirectory.dir("generated/ui-contract/kotlin").get() }
 val uiContractResources = uiContract.map { layout.buildDirectory.dir("generated/ui-contract/composeResources").get() }
+val uiContractStrings = uiContract.map { layout.buildDirectory.file("generated/ui-contract/source/strings.json").get() }
 // Compose MP reads one resources directory per source set: the generated strings plus the checked-in files under
 // src/commonMain/composeResources (font/PretendardVariable.ttf, files/licenses/Pretendard-OFL.txt).
 val commonResources = layout.buildDirectory.dir("generated/composeResources/commonMain")
@@ -60,9 +61,10 @@ compose.resources {
     customDirectory("commonMain", syncComposeResources.map { commonResources.get() })
 }
 if (enableDesktop) tasks.named<Test>("desktopTest") {
-    val contract = rootProject.layout.projectDirectory.dir("ui-contract")
-    inputs.dir(contract).withPropertyName("uiContract")
-    systemProperty("larmu.uiContract", contract.asFile.absolutePath)
+    // The strings.json snapshot the generator used, not the live file: another agent editing ui-contract between
+    // generation and test must not fail the round trip (P5 review).
+    inputs.file(uiContractStrings).withPropertyName("uiContractStrings")
+    systemProperty("larmu.uiContractStrings", layout.buildDirectory.file("generated/ui-contract/source/strings.json").get().asFile.absolutePath)
     systemProperty("java.awt.headless", "true")
     maxHeapSize = "1g"
 }

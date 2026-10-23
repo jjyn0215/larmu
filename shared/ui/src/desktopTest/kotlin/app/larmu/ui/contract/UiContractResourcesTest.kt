@@ -23,8 +23,9 @@ import kotlin.test.assertNotNull
 
 /** P4 → P10 pipeline: every ui-contract string comes back verbatim from the generated Compose MP resources, per locale. */
 class UiContractResourcesTest {
-    private val contract = File(requireNotNull(System.getProperty("larmu.uiContract")) { "larmu.uiContract not set" })
-    private fun strings(lang: String) = Json.parseToJsonElement(contract.resolve("i18n/strings.json").readText()).jsonObject
+    /** generateUiContract's copy of the strings.json it generated from (the live file may be edited meanwhile). */
+    private val source = File(requireNotNull(System.getProperty("larmu.uiContractStrings")) { "larmu.uiContractStrings not set" })
+    private fun strings(lang: String) = Json.parseToJsonElement(source.readText()).jsonObject
         .mapValues { it.value.jsonObject.getValue(lang).jsonPrimitive.content }
 
     // The environment a composition sees for [lang]. getSystemResourceEnvironment() reads the screen DPI through AWT,

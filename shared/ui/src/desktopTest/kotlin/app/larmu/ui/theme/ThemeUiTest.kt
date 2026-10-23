@@ -1,21 +1,31 @@
 package app.larmu.ui.theme
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import app.larmu.ui.TestScreen
 import app.larmu.ui.contract.LarmuTokens
+import app.larmu.ui.glass.glass
 import app.larmu.ui.glassCapability
 import app.larmu.ui.platform.PreviewPorts
 import kotlin.math.abs
@@ -81,6 +91,44 @@ class ThemeUiTest {
         }
     }
 
+    /**
+     * P5 review L-a: the draw-time colours really repaint mid-transition. Text and glass sit on an opaque black box, so
+     * the sky behind cannot change their pixels: only the nodes redrawing with the moving ink/glass can.
+     */
+    @Test fun textAndGlassRepaintDuringTheTransition() {
+        runSkikoComposeUiTest(size = Size(300f, 200f), density = Density(1f)) {
+            var stage by mutableStateOf(SkyStage.NIGHT)
+            setContent {
+                TestScreen(stage = stage) {
+                    Column(Modifier.background(Color.Black).padding(8.dp)) {
+                        AppText("Larmu 07:30", Modifier.testTag("text"), style = LocalAppTypography.current.titleL)
+                        Box(Modifier.size(80.dp, 40.dp).testTag("glass").glass(LarmuTokens.Backdrop.glass, RectangleShape))
+                    }
+                }
+            }
+            waitForIdle()
+            fun mean(tag: String): Color {
+                val px = onNodeWithTag(tag).captureToImage().toPixelMap()
+                var r = 0f; var g = 0f; var b = 0f
+                for (x in 0 until px.width) for (y in 0 until px.height) px[x, y].let { r += it.red; g += it.green; b += it.blue }
+                val n = (px.width * px.height).toFloat()
+                return Color(r / n, g / n, b / n)
+            }
+            fun far(a: Color, b: Color) = abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue) > 6f / 255f
+            val start = listOf(mean("text"), mean("glass"))
+            mainClock.autoAdvance = false
+            stage = SkyStage.DAY
+            mainClock.advanceTimeBy(SkyTokens.stageChangeMillis(3) / 2L)
+            val mid = listOf(mean("text"), mean("glass"))
+            mainClock.advanceTimeBy(SkyTokens.stageChangeMillis(3).toLong())
+            val end = listOf(mean("text"), mean("glass"))
+            for ((i, name) in listOf("text", "glass").withIndex()) {
+                assertTrue(far(start[i], end[i]), "$name: night and day look the same ${start[i]} ${end[i]}")
+                assertTrue(far(mid[i], start[i]) && far(mid[i], end[i]), "$name did not repaint mid-way: start ${start[i]} mid ${mid[i]} end ${end[i]}")
+            }
+        }
+    }
+
     @Test fun reducedMotionJumpsInTwoHundredMillis() {
         runSkikoComposeUiTest(size = Size(100f, 100f), density = Density(1f)) {
             var stage by mutableStateOf(SkyStage.NIGHT)
@@ -124,13 +172,18 @@ class ThemeUiTest {
             }
             waitForIdle()
             val before = counts.copyOf()
+            // Every composition that applied changes, anywhere on the screen (AppText's own scope included).
+            fun changes() = Recomposer.runningRecomposers.value.sumOf { it.changeCount }
             mainClock.autoAdvance = false
             stage = to
             val seen = mutableSetOf<Color>()
-            repeat(130) { // 16 ms frames, past the 1100 ms one-step transition
+            repeat(4) { mainClock.advanceTimeBy(16); seen += sky!!.colors.value.s1 } // the start: new stage, theme flip
+            val settled = changes()
+            repeat(126) { // 16 ms frames, past the 1100 ms one-step transition
                 mainClock.advanceTimeBy(16)
                 seen += sky!!.colors.value.s1
             }
+            assertEquals(settled, changes(), "the screen recomposed while the sky moved (going to $to)")
             assertTrue(seen.size > 20, "sky did not move: ${seen.size} colours")
             assertEquals(to.token.s1, sky!!.colors.value.s1)
             // LocalSky names the new stage once at the start; nothing recomposes per frame.
