@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ApiClient, NO_ANSWER, newIdempotencyKey, type ApiResult } from '../api';
+import { ApiClient, NO_ANSWER, newIdempotencyKey, type ApiResult, type WebSession } from '../api';
 import type { Profile } from '../api';
 import { apiBaseUrl } from '../app/config';
 import { Button } from '../components/Button';
@@ -62,6 +62,25 @@ export interface SessionValue {
   deletionUnanswered(open: boolean): void;
   /** Local sign-out after the deletion was accepted (or may have been): the server already ended the sessions. */
   signOutAfterDeletion(notice?: StringKey): void;
+  /** The browsers this sign-in signed out (FR-031, revision 8), told once on the signed-in pages until dismissed. */
+  replaced: ReplacedBrowsers | null;
+  dismissReplaced(): void;
+}
+
+/**
+ * What `POST /sessions/web` signed out to stay within the plan's web sign-ins (`replaced[]`, s1-verification 14.8): the
+ * browsers' names (one without a name makes the wording “다른 브라우저”) and whether one of them was ringing (its ringing is off).
+ */
+export type ReplacedBrowsers = { names: string[]; anonymous: boolean; ringing: boolean };
+
+export function replacedOf(session: WebSession): ReplacedBrowsers | null {
+  const list = session.replaced ?? [];
+  if (!list.length) {
+    // A server before `replaced[]` gives the number only: no names, nothing known about ringing.
+    return (session.replacedWebSessions ?? 0) > 0 ? { names: [], anonymous: true, ringing: false } : null;
+  }
+  const names = list.map((r) => r.deviceName?.trim() ?? '').filter((n) => n !== '');
+  return { names, anonymous: names.length < list.length, ringing: list.some((r) => r.wasRinging) };
 }
 
 export type DeletionJob = { jobId: string; statusToken: string | null };
@@ -80,7 +99,7 @@ const SIGN_IN_CODES: Record<string, StringKey> = {
 export const SESSION_REPLACED = { code: 'SESSION_REVOKED', reason: 'REPLACED_BY_NEW_WEB_SESSION' } as const;
 export const isReplaced = (e: { code?: string; reason?: string | null } | undefined) => e?.code === SESSION_REPLACED.code && e.reason === SESSION_REPLACED.reason;
 
-type Exchanged = { profile: Profile } | { notice: StringKey | null } | { signup: { idToken: string; suggestedName: string } };
+type Exchanged = { profile: Profile; replaced?: ReplacedBrowsers | null } | { notice: StringKey | null } | { signup: { idToken: string; suggestedName: string } };
 
 /** What the browser says about the person's formats, for a new account (changed later in the app's settings). */
 function browserPreferences(lang: string) {
@@ -122,6 +141,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthNotice, setReauthNotice] = useState<StringKey | null>(null);
   const [deletion, setDeletion] = useState<DeletionJob | null>(null);
+  const [replaced, setReplaced] = useState<ReplacedBrowsers | null>(null);
   /** A 401 while a deletion request is unanswered: the account is probably being deleted (shown on any page, review R1). */
   const [maybeDeleted, setMaybeDeleted] = useState(false);
   const stateRef = useRef(state);
@@ -153,6 +173,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
   const endSession = useRef((why: StringKey) => {
     api.clearSession();
+    setReplaced(null);
     setAccountKey('none');
     setNotice(why);
     setState({ status: 'signedOut' });
@@ -183,10 +204,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [api, loadProfile]);
 
   /** After the session answer: the profile must be the same account. */
-  const finishSignIn = useCallback(async (userId: string): Promise<Exchanged> => {
+  const finishSignIn = useCallback(async (session: WebSession): Promise<Exchanged> => {
     const profile = await loadProfile();
-    if (!profile.ok || profile.value.userId !== userId) return { notice: 'web.signInFailed' };
-    return { profile: profile.value };
+    if (!profile.ok || profile.value.userId !== session.userId) return { notice: 'web.signInFailed' };
+    return { profile: profile.value, replaced: replacedOf(session) };
   }, [loadProfile]);
 
   /** Google → session → profile once. Returns the profile, the sign-up step (no Larmu account yet), or the notice to show. */
@@ -204,7 +225,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       if (code === 'ENROLLMENT_REQUIRED') return { signup: { idToken, suggestedName: suggestedDisplayName(googleName) } };
       return { notice: SIGN_IN_CODES[code] ?? (code === NO_ANSWER && !isOnline() ? 'offline.login' : 'web.signInFailed') };
     }
-    return finishSignIn(session.value.userId);
+    return finishSignIn(session.value);
   }, [api, finishSignIn, source]);
 
   /** The exchange with re-login switched off for its own requests (a 401 there is the answer, not a new prompt). */
@@ -225,6 +246,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       const result = await exchange();
       if ('profile' in result) {
         setAccountKey(result.profile.userId);
+        setReplaced(result.replaced ?? null);
         setState({ status: 'signedIn', profile: result.profile });
         return true;
       }
@@ -271,10 +293,11 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
         return false;
       }
       const session = await api.signIn(idToken);
-      const result: Exchanged = session.ok ? await finishSignIn(session.value.userId) : { notice: SIGN_IN_CODES[session.code] ?? 'web.signInFailed' };
+      const result: Exchanged = session.ok ? await finishSignIn(session.value) : { notice: SIGN_IN_CODES[session.code] ?? 'web.signInFailed' };
       cancelSignup();
       if (!('profile' in result)) { setNotice('notice' in result ? result.notice : 'web.signInFailed'); return false; }
       setAccountKey(result.profile.userId);
+      setReplaced(result.replaced ?? null);
       setState({ status: 'signedIn', profile: result.profile });
       toast.show(t('web.signup.done'));
       return true;
@@ -293,6 +316,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       const result = await exchange();
       if ('signup' in result) { setReauthNotice('web.reauthOtherAccount'); return; } // a Google account without Larmu: not this one
       if (!('profile' in result)) { setReauthNotice(result.notice); return; }
+      // Signing in again is a web sign-in too: it may have signed another browser out.
+      setReplaced(result.replaced ?? null);
       if (result.profile.userId === current.profile.userId) {
         setState({ status: 'signedIn', profile: result.profile });
         reauth.resolve(true);
@@ -312,6 +337,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (!reauth) return;
     reauth.resolve(false);
     api.clearSession();
+    setReplaced(null);
     setAccountKey('none');
     setState({ status: 'signedOut' });
   }, [api, reauth]);
@@ -320,6 +346,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     // The server forgets the session and clears the cookie; whatever the answer, this tab is signed out (W13 tells other tabs).
     await api.signOut(newIdempotencyKey());
     api.clearSession();
+    setReplaced(null);
     setAccountKey('none');
     setNotice('web.signedOut');
     setState({ status: 'signedOut' });
@@ -357,6 +384,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const signOutAfterDeletion = useCallback((after: StringKey = 'web.delDone') => {
     // The server already ended every session of the account (and cleared nothing in this browser it needs): sign out here.
     api.clearSession();
+    setReplaced(null);
     setAccountKey('none');
     setNotice(after);
     setState({ status: 'signedOut' });
@@ -366,10 +394,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     deletionOpen.current = false;
   }, [api]);
 
+  const dismissReplaced = useCallback(() => setReplaced(null), []);
+
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion }),
+    signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, replaced, dismissReplaced }),
   [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
-    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion]);
+    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, replaced, dismissReplaced]);
 
   return (
     <SessionContext.Provider value={value}>

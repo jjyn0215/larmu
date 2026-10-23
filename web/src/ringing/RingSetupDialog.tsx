@@ -120,10 +120,9 @@ export function RingSetupDialog({ env, registration, start, refused, onDone, onC
         <Button variant="primary" onClick={() => { void turnOn(); }} disabled={busy} aria-busy={busy || undefined}>{t('wrs.yes')}</Button></>
       : <>{cancel}<Button variant="primary" icon="volume" onClick={() => { void play(); }} disabled={busy} aria-busy={busy || undefined}>{t('wrs.play')}</Button></>;
   } else {
-    // The plan's number: the device list's `webRingerLimit`, else the browsers ringing now (they fill it); a server that says
-    // neither gets the wording without a number.
-    const n = limit ?? (others.length || undefined);
-    title = n ? t('wrl.title', { n }) : t('web.ring.limitT');
+    // The plan's number: the device list's `webRingerLimit` (always there with S1-d's `PUT ringer`), else the browsers ringing
+    // now (they fill it).
+    title = t('wrl.title', { n: limit ?? Math.max(others.length, 1) });
     body = <>
       <p>{t(others.length ? 'wrl.body' : 'web.ring.limitBody')}</p>
       {others.length ? (

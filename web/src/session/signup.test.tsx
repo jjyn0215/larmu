@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { backend, errorBody, renderApp, tokens } from '../test/backend';
 import '../test/dom';
+import { translate } from '../i18n/strings';
 import { AGE_POLICY_VERSION, PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { suggestedDisplayName } from './displayName';
 
@@ -20,6 +21,7 @@ describe('web sign-up (user decision 2026-10-23): 16+ → Google → enroll → 
     renderApp({ fetcher: b.fetcher, tokenSource: source });
     await signIn();
     const panel = (await screen.findByRole('heading', { name: '이 Google 계정으로 Larmu 계정을 만들까요?' })).closest('section')!;
+    expect(within(panel).getByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeTruthy(); // a new account starts free
     const name = within(panel).getByRole('textbox', { name: '내 표시 이름 (계정)' }) as HTMLInputElement;
     expect(name.value).toBe('김지민'); // Google's name, made to fit the server rule
     expect(b.seen.some((r) => r.path === '/account/enroll')).toBe(false); // nothing created before the person says so
@@ -101,5 +103,53 @@ describe('session ended in another browser (S1-d connection point, code name con
     expect(await screen.findByText('다른 브라우저에서 로그인해서 이 브라우저는 로그아웃됐어요. 여기서 다시 로그인하면 그 브라우저가 로그아웃돼요.')).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
     await waitFor(() => expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull());
+    // The plan's rule under the reason; the note said before signing in is not repeated.
+    expect(screen.getByText(translate('ko', 'wso.body', { n: 1 }))).toBeTruthy();
+    expect(screen.queryByText(translate('ko', 'wso.loginNote', { n: 1 }))).toBeNull();
+  });
+});
+
+describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `replaced[]` band)', () => {
+  // Matched by key (the wording may change): the free plan's one web sign-in before signing in.
+  const NOTE = translate('ko', 'wso.loginNote', { n: 1 });
+  const NAMED = translate('ko', 'wso.replaced', { name: '회사 PC' });
+  function signInWith(replaced: unknown) {
+    const b = backend({ signedIn: false, webSession: { replaced } });
+    window.history.replaceState(null, '', '/groups');
+    renderApp({ fetcher: b.fetcher });
+  }
+  async function signInHere() {
+    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+    expect(screen.getByText(NOTE)).toBeTruthy(); // before signing in
+    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+  }
+
+  it('the previous browser by name, and that its backup ringing is off; “확인” closes it, it stays across pages until then', async () => {
+    signInWith([{ deviceName: '회사 PC', lastSeenAt: '2026-10-23T09:00:00Z', wasRinging: true }]);
+    await signInHere();
+    const band = await screen.findByText(NAMED);
+    expect(band.closest('[role="status"]')!.textContent).toContain(translate('ko', 'wso.replacedRinger'));
+    fireEvent.click(screen.getByRole('link', { name: '기기' }));
+    await screen.findByRole('heading', { level: 1, name: '기기' });
+    expect(screen.getByText(NAMED)).toBeTruthy();
+    fireEvent.click(within(band.closest('[role="status"]') as HTMLElement).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(screen.queryByText(NAMED)).toBeNull());
+  });
+
+  it('without a name: “다른 브라우저”; not ringing: nothing about ringing', async () => {
+    signInWith([{ deviceName: '회사 PC', wasRinging: false }, { wasRinging: false }]);
+    await signInHere();
+    const band = await screen.findByText(translate('ko', 'wso.replacedAnon'));
+    expect(band.closest('[role="status"]')!.textContent).not.toContain(translate('ko', 'wso.replacedRinger'));
+  });
+
+  it('nothing replaced: no band', async () => {
+    signInWith([]);
+    await signInHere();
+    await screen.findByRole('heading', { level: 1, name: '그룹' });
+    expect(screen.queryByText(translate('ko', 'wso.replacedAnon'))).toBeNull();
+    expect(document.querySelector('.wband')).toBeNull();
   });
 });

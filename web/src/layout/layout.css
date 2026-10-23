@@ -72,3 +72,8 @@
 .web-nav .me-e { font-size: var(--fs-micro); overflow-wrap: anywhere; }
 .web-nav .me { flex-wrap: wrap; }
 .web-nav .me-out { flex: none; }
+
+/* A one-time band above the page (design web.css .wband): after a sign-in that signed other browsers out. */
+.wband { margin-bottom: 14px; align-items: center; }
+.wband .grow { flex: 1 1 auto; min-width: 0; }
+.wband .btn { flex: none; }

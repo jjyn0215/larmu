@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { alarm, backend, BROWSER, defaultDevices, device, errorBody, PHONE, renderApp, type BackendOptions } from '../test/backend';
 import '../test/dom';
 import type { Seen } from '../api/testing';
+import { translate } from '../i18n/strings';
 import { validDeviceName } from './deviceName';
 
 function setup(o: Partial<BackendOptions> = {}) {
@@ -21,7 +22,7 @@ describe('W5 devices', () => {
       device('d0000000-0000-4000-8000-0000000000b2', { platform: 'WEB', alarmEnabled: false, current: false })] });
     const table = await screen.findByRole('table', { name: '내 기기' });
     expect(screen.getByText('알람 받을 기기 1/3대 · 웹 브라우저는 보조 알람이라 3대에 세지 않아요')).toBeTruthy();
-    expect(screen.getByText('무료 플랜 · 알람 받을 기기 3대 · 울리는 브라우저 1개 · 웹 로그인 1개')).toBeTruthy();
+    expect(screen.getByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeTruthy();
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((r) => within(r).getByRole('rowheader').querySelector('.nm')!.textContent)).toEqual(['웹 브라우저 · 이 브라우저', 'Galaxy S24', '웹 브라우저']);
     // Only this browser knows whether it rings (design W.webRowSub); another browser's row says what a browser can do.
@@ -151,7 +152,7 @@ describe('S1-d ringing browsers on the devices page', () => {
     expect(within(row).getByText('보조 울림 켜짐')).toBeTruthy();
     await act(async () => { fireEvent.click(within(row).getByRole('button', { name: '회사 PC에서 보조 울림 끄기' })); });
     expect(seen.find((r) => r.method === 'PUT')).toMatchObject({ path: `/devices/${other.deviceId}/ringer`, body: { enabled: false } });
-    expect(await screen.findByText('회사 PC에서 더 울리지 않아요')).toBeTruthy();
+    expect(await screen.findByText(translate('ko', 'dev.ringerOffToast', { name: '회사 PC' }))).toBeTruthy(); // the key, not its wording
   });
 
   it('no number before the server says it: no empty {n} without a list, no “0대” when the list failed before a 422', async () => {
@@ -194,6 +195,13 @@ describe('S1-d ringing browsers on the devices page', () => {
     expect(await screen.findByText(/알람 받을 기기 3\/3대/)).toBeTruthy();
     fireEvent.click(screen.getByRole('switch', { name: '폰 4 알람 받기' }));
     expect(await screen.findByRole('alertdialog')).toBeTruthy();
+  });
+
+  it('the “무료 플랜” line only for the free plan’s limits (the API names no plan)', async () => {
+    setup({ handle: (s) => (s.path === '/devices' ? { body: { devices: defaultDevices(), activeAlarmDevices: 1, alarmDeviceLimit: 10, activeWebRingers: 0,
+      webRingerLimit: 3, webSessionLimit: 3 } } : undefined) });
+    expect(await screen.findByText(/알람 받을 기기 1\/10대/)).toBeTruthy();
+    expect(screen.queryByText(/무료 플랜/)).toBeNull();
   });
 });
 

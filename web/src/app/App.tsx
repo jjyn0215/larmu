@@ -14,6 +14,7 @@ import { navigate, useLocation } from '../router/router';
 import { AccountFooter } from '../session/AccountFooter';
 import type { IdTokenSource } from '../session/googleSignIn';
 import { LoginPage } from '../session/LoginPage';
+import { ReplacedBand } from '../session/ReplacedBand';
 import { SessionProvider, useSession } from '../session/SessionProvider';
 import { installRipple } from '../theme/ripple';
 import type { Sky } from '../theme/sky';
@@ -146,6 +147,7 @@ export function AppRoutes() {
         {userId && ringEnabled ? (
           <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
         ) : null}
+        <ReplacedBand />
         <Suspense fallback={null}>
           <Arrived key={route.path} path={route.path} onArrive={arrived}>
             {/* Keyed on the account: nothing loaded for another account survives a switch. */}

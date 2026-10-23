@@ -16,6 +16,7 @@ import { useRingingEnv } from '../ringing/env';
 import { RingPanel } from '../ringing/RingPanel';
 import { useNotificationPermission } from '../ringing/permission';
 import { useRingOn } from '../ringing/settings';
+import { isFreePlan } from '../session/plan';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { deviceName, validDeviceName } from './deviceName';
 import { useResync } from './useResync';
@@ -177,8 +178,9 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
             ]} />
           )}
         <p className="muted small hint">{t('dev.inactive90')}</p>
-        {/* The plan's limits (design web.js `wdev-plan`); the API has no plan name yet — free is the only plan (S1-d). */}
-        {counted?.webRingerLimit != null && counted.webSessionLimit != null ? (
+        {/* The free plan's line (design web.js `wdev-plan`, free only): the API names no plan, so its limits tell. */}
+        {counted?.webRingerLimit != null && counted.webSessionLimit != null
+          && isFreePlan({ alarmDevices: counted.alarmDeviceLimit, webRingers: counted.webRingerLimit, webSessions: counted.webSessionLimit }) ? (
           <p className="muted small hint">{t('plan.freeLine', { devices: counted.alarmDeviceLimit, ringers: counted.webRingerLimit, sessions: counted.webSessionLimit })}</p>
         ) : null}
       </section>

@@ -76,6 +76,8 @@ export interface BackendOptions {
   enrolled?: boolean;
   /** `POST /invites/preview` answer. */
   invitePreview?: Record<string, unknown>;
+  /** More fields of the `POST /sessions/web` answer (`replaced[]`, FR-031). */
+  webSession?: Record<string, unknown>;
 }
 
 export const PHONE = 'd0000000-0000-4000-8000-0000000000a1';
@@ -110,7 +112,7 @@ export function backend(o: BackendOptions = {}) {
       if (!state.enrolled) return { status: 403, body: errorBody('ENROLLMENT_REQUIRED') };
       state.signedIn = true;
       state.userId = o.signInAs?.() ?? state.userId;
-      return { status: 201, body: { userId: state.userId, deviceId: 'web-1', csrfToken: 'csrf-signin', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' } };
+      return { status: 201, body: { userId: state.userId, deviceId: 'web-1', csrfToken: 'csrf-signin', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z', ...o.webSession } };
     }
     if (!state.signedIn) return { status: 401, body: errorBody('UNAUTHENTICATED') };
     if (s.path === '/sessions/csrf') return { body: { csrfToken: 'csrf-1' } };

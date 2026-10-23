@@ -978,7 +978,6 @@
   "web.revokeDone": { "ko": "원격 {what} 받기를 껐어요 · 대기 중이던 원격 {what}도 무효예요 · 내 기기에 알려요", "en": "Remote {what} is off · anything waiting is void · your devices are told" },
   "web.revokedToast": { "ko": "원격 {what} 받기를 껐어요 · 대기 중 원격 {what} {n}건 무효 · 내 기기에 알려요", "en": "Remote {what} turned off · {n} waiting voided · your devices are notified" },
   "web.ring.limitBody": { "ko": "다른 브라우저에서 ‘이 브라우저에서 울리기’를 끈 뒤 다시 켜 주세요. 켤 수 있는 브라우저 수는 이용 플랜에 따라 달라요.", "en": "Turn off “Ring in this browser” in another browser, then turn it on here. How many browsers can ring depends on your plan." },
-  "web.ring.limitT": { "ko": "울리기를 켤 수 있는 브라우저가 모두 찼어요", "en": "No more browsers can ring for this account" },
   "web.ring.offElsewhere": { "ko": "다른 곳에서 이 브라우저의 보조 울림을 껐어요. 다시 켜려면 기기 화면에서 켜 주세요.", "en": "Backup ringing for this browser was turned off elsewhere. Turn it on again on the Devices page." },
   "web.ring.offFailed": { "ko": "이 브라우저는 이제 울리지 않지만 서버에 알리지 못했어요. 다른 브라우저에서 켜려면 다시 시도해 주세요.", "en": "This browser no longer rings, but the server wasn’t told. Try again before turning it on in another browser." },
   "web.ring.promptClosed": { "ko": "알림 허용 창이 닫혔어요. 다시 눌러 ‘허용’을 골라 주세요.", "en": "The permission prompt closed. Select the button again and choose Allow." },

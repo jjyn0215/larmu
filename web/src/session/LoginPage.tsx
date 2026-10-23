@@ -4,6 +4,7 @@ import { Logo } from '../components/Logo';
 import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { validDisplayName } from './displayName';
+import { FREE_PLAN } from './plan';
 import { useSession } from './SessionProvider';
 
 /** Messages that report a problem (alert); others are notes (status). */
@@ -38,8 +39,12 @@ export function SignInForm() {
   const [age, setAge] = useState(false);
   const ageId = useId();
   useEffect(() => prepareSignIn(), [prepareSignIn]);
+  const replacedHere = notice === 'web.sessionReplaced';
   return (
     <>
+      {/* Signing in here may sign another browser out (FR-031): said before it happens, not again under the “signed out” reason.
+          A signed-out visitor's plan is not known: the free plan's number (the only plan now). */}
+      {replacedHere ? null : <p className="muted small">{t('wso.loginNote', { n: FREE_PLAN.webSessions })}</p>}
       <label className="checkrow" htmlFor={ageId}>
         <input id={ageId} type="checkbox" checked={age} onChange={(e) => setAge(e.target.checked)} />
         <span>{t('web.age')}</span>
@@ -48,6 +53,7 @@ export function SignInForm() {
         {t(busy ? 'web.signingIn' : 'web.googleSignIn')}
       </Button>
       {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
+      {replacedHere ? <p className="muted small">{t('wso.body', { n: FREE_PLAN.webSessions })}</p> : null}
     </>
   );
 }
@@ -84,6 +90,8 @@ export function SignupPanel({ level }: { level: 1 | 2 }) {
         onChange={(e) => { setName(e.target.value); setError(null); }} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
       {shown ? <p className="notice-line problem" role="alert">{t(shown)}</p> : null}
       <p className="muted small" id={`${fieldId}-hint`}>{t('gn.displayHint')}</p>
+      {/* A new account starts on the free plan (design web.js signupView `wsg-plan`). */}
+      <p className="muted small">{t('plan.freeLine', { devices: FREE_PLAN.alarmDevices, ringers: FREE_PLAN.webRingers, sessions: FREE_PLAN.webSessions })}</p>
       <p className="muted small">{t('web.signup.policy')}</p>
       <div className="head-acts mt">
         <Button onClick={cancelSignup} disabled={busy}>{t('common.cancel')}</Button>
