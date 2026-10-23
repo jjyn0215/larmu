@@ -29,8 +29,8 @@ import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import androidx.savedstate.savedState
 
 /**
- * What one stack entry is to the screen inside it (A1 review M-a): its ViewModelStore, its Lifecycle (RESUMED only on
- * the top, CREATED below it, DESTROYED once it left the stack) and its SavedStateRegistry, so a screen ViewModel can use
+ * What one stack entry is to the screen inside it (A1 review M-a): its ViewModelStore, its Lifecycle (the top follows
+ * the activity, CREATED below it and while the activity is recreated, DESTROYED once it left the stack) and its SavedStateRegistry, so a screen ViewModel can use
  * `createSavedStateHandle()` and get the values back after process death. Created by [EntryStores] (activity scope,
  * so a configuration change keeps it) and restored once from the entry's saved UI state.
  */
@@ -64,9 +64,10 @@ internal class NavEntryOwner(val id: String) :
 
     fun save(): SavedState = savedState().also { controller.performSave(it) }
 
+    /** Between CREATED and RESUMED: only [destroy] ends an owner. */
     fun moveTo(state: Lifecycle.State) {
         if (!restored || registry.currentState == Lifecycle.State.DESTROYED) return
-        registry.currentState = if (state == Lifecycle.State.INITIALIZED) Lifecycle.State.CREATED else state
+        registry.currentState = state.coerceAtLeast(Lifecycle.State.CREATED)
     }
 
     fun destroy() {
@@ -80,19 +81,25 @@ internal class EntryStores : ViewModel() {
     private val owners = mutableMapOf<String, NavEntryOwner>()
     private var stack: Set<String> = emptySet()
     private var top: String? = null
-    private var parent: Lifecycle.State = Lifecycle.State.RESUMED
+    private var parent: Lifecycle.State = Lifecycle.State.CREATED // until the host reports the activity
 
     fun owner(id: String, restore: (NavEntryOwner) -> Unit): NavEntryOwner = owners.getOrPut(id) { NavEntryOwner(id).also(restore) }
 
     /** The top follows the activity; every other entry, in the stack or still animating out, stays CREATED. */
-    fun target(id: String): Lifecycle.State = if (id == top && id in stack) parent else minOf(parent, Lifecycle.State.CREATED)
+    fun target(id: String): Lifecycle.State = if (id == top && id in stack) parent else Lifecycle.State.CREATED
 
+    /**
+     * A destroyed activity counts as CREATED (A1 re-check R1): on a configuration change the activity goes but this
+     * store and its owners stay for the new one. Only [retainOnly] and [clearAll] (store cleared) destroy owners.
+     */
     fun update(stack: Set<String>, top: String, parent: Lifecycle.State) {
-        this.stack = stack; this.top = top; this.parent = parent
+        this.stack = stack; this.top = top; this.parent = parent.coerceAtLeast(Lifecycle.State.CREATED)
         owners.values.forEach { it.moveTo(target(it.id)) }
     }
 
     fun apply(owner: NavEntryOwner) = owner.moveTo(target(owner.id))
+
+    fun topState(): Lifecycle.State? = top?.let { owners[it]?.lifecycle?.currentState }
 
     /** Destroys entries not in [alive] (tab roots stay), forgetting their saved UI state too. */
     fun retainOnly(alive: Set<String>, forget: (String) -> Unit) {

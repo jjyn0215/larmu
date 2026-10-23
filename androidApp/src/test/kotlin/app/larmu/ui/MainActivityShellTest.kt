@@ -6,9 +6,11 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.larmu.MainActivity
 import app.larmu.engine.RingingCapabilities
+import app.larmu.ui.nav.topNavEntryLifecycleState
 import app.larmu.ui.platform.ReadinessIssue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +53,21 @@ class MainActivityShellTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(controller.get().isFinishing)
         controller.pause().stop().destroy()
+    }
+
+    /** A1 re-check R1: rotation destroys the activity, not the entries it keeps — the top screen is resumed again. */
+    @Test fun theTopScreenIsResumedAgainAfterRecreation() {
+        startComposeResourcesProvider()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Lifecycle.State.RESUMED, controller.get().topNavEntryLifecycleState())
+        controller.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Lifecycle.State.RESUMED, controller.get().topNavEntryLifecycleState(), "after recreate()")
+        controller.pause()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Lifecycle.State.STARTED, controller.get().topNavEntryLifecycleState(), "it follows the new activity")
+        controller.stop().destroy()
     }
 
     @Test fun readinessCountsEveryCheckThatIsNotFine() {

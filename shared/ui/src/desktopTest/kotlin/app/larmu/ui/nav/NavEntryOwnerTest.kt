@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
@@ -15,6 +16,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
@@ -28,6 +31,7 @@ import app.larmu.ui.theme.AppText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -113,6 +117,55 @@ class NavEntryOwnerTest {
 
             die(process) // the removed entry's state is not saved either
             assertNull(drafts.getValue(nav.top.id).handle.get<String>("time"))
+        }
+    }
+
+    private class FakeActivity : LifecycleOwner {
+        val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+        override val lifecycle: Lifecycle get() = registry
+    }
+
+    /**
+     * A1 re-check R1: a configuration change destroys the activity but keeps its ViewModelStore, so the same entry
+     * owners serve the new activity — they must follow it back to RESUMED instead of staying DESTROYED.
+     */
+    @Test fun keptEntriesFollowTheRecreatedActivity() {
+        var activity by mutableStateOf(FakeActivity())
+        val store = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
+        val nav = Navigator.start()
+        val lifecycles = mutableMapOf<String, Lifecycle>()
+        runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
+            setContent {
+                CompositionLocalProvider(LocalViewModelStoreOwner provides store) {
+                    val current = activity
+                    key(current) { // the new activity composes its content afresh
+                        TestScreen {
+                            CompositionLocalProvider(LocalLifecycleOwner provides current) {
+                                LarmuNavHost(nav) { entry ->
+                                    lifecycles[entry.id] = LocalLifecycleOwner.current.lifecycle
+                                    AppText(entry.route.key)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+            nav.push(Route.Settings)
+            waitForIdle()
+            val top = lifecycles.getValue(nav.top.id)
+            assertEquals(Lifecycle.State.RESUMED, top.currentState)
+
+            activity.registry.currentState = Lifecycle.State.DESTROYED // rotation: the old activity goes
+            assertEquals(Lifecycle.State.CREATED, top.currentState, "a kept entry is not destroyed with the activity")
+            activity = FakeActivity()
+            waitForIdle()
+            assertSame(top, lifecycles.getValue(nav.top.id), "the same owner serves the new activity")
+            assertEquals(Lifecycle.State.RESUMED, top.currentState)
+            assertEquals(Lifecycle.State.CREATED, lifecycles.getValue("tab:today").currentState)
+
+            activity.registry.currentState = Lifecycle.State.STARTED // paused: the top follows, still collecting
+            assertEquals(Lifecycle.State.STARTED, top.currentState)
         }
     }
 }
