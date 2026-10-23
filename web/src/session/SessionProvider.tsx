@@ -89,12 +89,12 @@ export type DeletionJob = { jobId: string; statusToken: string | null };
 const SessionContext = createContext<SessionValue | null>(null);
 
 /**
- * This browser's name for its web device row (“Chrome · Windows”, orchestrator decision 2026-10-24), so that the other
- * browser's notice and the ringer limit can say which browser. Off until the server's `WebSessionRequest` reads the optional
- * field (server follow-up); then this becomes true and the contract golden gets the field.
+ * This browser's name for its web device row (“Chrome · Windows”, orchestrator decision 2026-10-24; `WebSessionRequest`
+ * `deviceName`, S1-d3), so that the other browser's notice and the ringer limit can say which browser. Made again from the
+ * browser at every sign-in, never stored: it follows a browser or system update, and nothing about the browser is kept
+ * here. The server keeps it only when it meets the G3 rule.
  */
-const SEND_BROWSER_NAME = false;
-const sentBrowserName = () => (SEND_BROWSER_NAME ? browserDeviceName() : null);
+const sentBrowserName = () => browserDeviceName();
 
 /** Server answers to `POST /sessions/web` that the login page explains (others: generic failure). */
 const SIGN_IN_CODES: Record<string, StringKey> = {

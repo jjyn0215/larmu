@@ -14,5 +14,5 @@ export function deviceName(d: Named, t: Translate): string {
   }
 }
 
-/** Server rule for `displayName` (S1-b G3, 400 INVALID_DEVICE_NAME otherwise). */
-export { validName as validDeviceName } from '../platform/names';
+/** Server rule for `displayName` (G3, S1-d3: no Cc/Cf/Zl/Zp or unpaired surrogates; 400 INVALID_DEVICE_NAME otherwise). */
+export { validDeviceNameText as validDeviceName } from '../platform/names';

@@ -28,7 +28,7 @@ describe('W1 sign-in', () => {
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(source.calls).toBe(1);
     const post = seen.find((r) => r.path === '/sessions/web')!;
-    expect(post.body).toEqual({ idToken: 'id-token' });
+    expect(post.body).toEqual({ idToken: 'id-token' }); // jsdom's user agent names no browser: no deviceName
     expect(post.headers['X-CSRF-Token']).toBeUndefined();
     // The page and its query survive signing in; focus goes to the page heading.
     expect(window.location.pathname + window.location.search).toBe('/schedules?view=calendar');
@@ -37,6 +37,26 @@ describe('W1 sign-in', () => {
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe('');
+  });
+
+  it('names this browser’s device row at sign-in (S1-d3 deviceName, made from the user agent each time)', async () => {
+    const real = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(navigator), 'userAgent')!;
+    Object.defineProperty(navigator, 'userAgent', { configurable: true,
+      get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36' });
+    try {
+      window.history.replaceState(null, '', '/schedules');
+      const { fetcher, seen } = backend({ signedIn: false });
+      renderApp({ fetcher, tokenSource: tokens() });
+      await signInPage();
+      fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
+      await act(async () => { fireEvent.click(signInButton()); });
+      await screen.findByRole('navigation', { name: '관리 메뉴' });
+      expect(seen.find((r) => r.path === '/sessions/web')!.body).toEqual({ idToken: 'id-token', deviceName: 'Chrome · Windows' });
+      expect(localStorage.length).toBe(0); // not stored
+    } finally {
+      delete (navigator as { userAgent?: string }).userAgent;
+      Object.defineProperty(Object.getPrototypeOf(navigator), 'userAgent', real);
+    }
   });
 
   it('an existing cookie session goes straight in (csrf + profile)', async () => {

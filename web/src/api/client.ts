@@ -169,8 +169,8 @@ export class ApiClient {
 
   /**
    * `POST /sessions/web` with a fresh Firebase ID token: the server sets the cookie; the CSRF token is kept in memory.
-   * [deviceName]: this browser's name for its device row (“Chrome · Windows”), sent only when given — the caller passes it once
-   * the server's `WebSessionRequest` has the optional field (server follow-up, orchestrator decision 2026-10-24).
+   * [deviceName]: this browser's name for its device row (“Chrome · Windows”, `WebSessionRequest.deviceName` since S1-d3), sent
+   * only when known.
    */
   async signIn(idToken: string, deviceName?: string | null): Promise<ApiResult<z.infer<typeof S.WebSessionResponse>>> {
     const body = deviceName ? { idToken, deviceName } : { idToken };

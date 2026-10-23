@@ -141,6 +141,9 @@ describe('W5 devices', () => {
     expect(validDeviceName('😀'.repeat(40))).toBe('😀'.repeat(40));
     expect(validDeviceName('😀'.repeat(41))).toBeNull();
     expect(validDeviceName('a\nb')).toBeNull();
+    // S1-d3: no bidi controls, zero-width characters, line/paragraph separators or unpaired surrogates either.
+    for (const bad of ['PC\u202Egnp', 'P\u200BC', '👨\u200D💻', 'a\u2028b', 'a\u2029b', 'a\uD800b', 'a\uDC00']) expect(validDeviceName(bad)).toBeNull();
+    expect(validDeviceName('Chrome · Windows')).toBe('Chrome · Windows');
   });
 });
 
