@@ -53,3 +53,7 @@ export function validContent(c: Content): boolean {
   }
   return c.zoneId.length > 0 && !/^(UTC|GMT|UT)[+-]/.test(c.zoneId);
 }
+
+/** A new alarm's content in the peek (07:00 on weekdays from today, on). */
+export const blankContent = (zoneId: string, today: string): Content =>
+  ({ title: '', localTime: '07:00', weekdays: 31, zoneId, startDate: today, endDate: null, enabled: true });

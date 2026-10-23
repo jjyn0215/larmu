@@ -12,10 +12,10 @@ import { navigate, useSearchParam } from '../router/router';
 import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
 import type { Conflict } from './ConflictDialog';
-import { contentOf, ruleOf, sameContent, type Content } from './content';
+import { blankContent, contentOf, ruleOf, sameContent, type Content } from './content';
 import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData, type ApplyKind } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
-import { blankContent, SchedulePeek, type PeekEdit } from './SchedulePeek';
+import type { PeekEdit } from './SchedulePeek';
 import { ScheduleTable } from './ScheduleTable';
 import { StatusIcon } from './StatusLine';
 import { usePeek } from './usePeek';
@@ -23,6 +23,8 @@ import { WeekCalendar } from './WeekCalendar';
 
 /** Loaded the first time a save conflicts (rare), keeping the first load small; then kept for its closing motion. */
 const ConflictDialog = lazy(() => import('./ConflictDialog').then((m) => ({ default: m.ConflictDialog })));
+/** Loaded when a peek first opens (a link with `?peek=` waits for it too). */
+const SchedulePeek = lazy(() => import('./SchedulePeek').then((m) => ({ default: m.SchedulePeek })));
 
 const LEGEND: readonly ApplyKind[] = ['saved', 'delivered', 'applied', 'unknown', 'failed', 'off'];
 
@@ -279,12 +281,12 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       </div>
 
       {peek !== null && edit ? (
-        <SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}
+        <Suspense fallback={null}><SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}
           edit={edit} f={f} view={view} online={online} saving={saving} ringHere={ringHere}
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
           onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={closePeek}
           onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
-          partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} />
+          partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} /></Suspense>
       ) : null}
 
       {conflicted.current ? (

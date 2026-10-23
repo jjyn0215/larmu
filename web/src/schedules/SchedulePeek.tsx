@@ -237,6 +237,4 @@ function RingHereRow({ userId, alarm, on, onSetup, onChanged }: { userId: string
   return <PeekProp icon="bell" label={t('wrp.peekLabel')}>{value}</PeekProp>;
 }
 
-export const blankContent = (zoneId: string, today: string): Content =>
-  ({ title: '', localTime: '07:00', weekdays: 31, zoneId, startDate: today, endDate: null, enabled: true });
 
