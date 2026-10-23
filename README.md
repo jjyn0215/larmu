@@ -199,6 +199,19 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - **피크 history**(W2 비고): 표에서 열면 push, 열린 채 다른 행은 replace, 닫기는 `history.back()`(그 항목을 지움 → 닫은 뒤 Back이 다시 열지 않음). 주소로 들어온 피크는 replace로 닫는다. 빈 이름은 서버 규칙(1~80자) 때문에 “알람”으로 저장한다.
   - **W2에 없는 것**: 그룹 알람 참여 스위치(W4, P9 클라이언트에 참여 메서드 없음 — 표·피크는 “참여 중/참여 안 함” 글자만), 기기 “다시 보내기”(resync 메서드 없음), 범위·원격 받기 행(W4). “이 브라우저에서 울리기”는 계정별 브라우저 로컬(`larmu.ring.off.<userId>`)이고 울리기가 꺼져 있으면 “꺼짐(이 브라우저) · 켜기”(기기 페이지, W7).
   - 개발 전용 mock(`?mock`, `?mock=out`, `?mock=conflict`, `src/dev/mockApi.ts`)으로 서버 없이 띄우고 스크린숏을 찍었다. 운영 번들에는 없다.
+- **Compose 테마·공용 컴포넌트(P5, 2026-10-23)**: 구성·검증·APK 크기는 [m4-m5-plan](docs/m4-m5-plan.md) P5 상태, 계약 규칙은 [ui-contract/README](ui-contract/README.md) 7·8항. 문서와 다르거나 문서가 정하지 않아 정한 것:
+  - **오버레이는 같은 창**: 시트·대화상자·스낵바를 M3 `ModalBottomSheet`·`Dialog`(별도 창)가 아니라 `LarmuRoot`의 오버레이 층에 그린다. 유리가 화면 내용을 흐려야 하고(별도 창은 그 배경을 받지 못함), 시안 모션(시트 spring(0.52, 0.82)·손잡이 96dp/0.6px/ms·예측형 뒤로 Y+28·.94)과 데스크톱 테스트를 한 경로로 두기 위해서다.
+    모달이 열리면 뒤 화면은 inert(의미 트리 제거·포커스 진입 차단·스크림이 터치를 받음), 포커스는 시트 손잡이·대화상자 첫 버튼으로 간다. 오버레이 내용은 `LarmuRoot` 위치의 CompositionLocal을 보므로 `LarmuTheme`·포트는 `LarmuRoot` 위에 둔다.
+  - **배경 블러는 직접 구현**(Haze 등 라이브러리 없음): `GraphicsLayer`에 하늘(내용의 유리용)과 하늘+화면(오버레이 유리용)을 기록하고 유리마다 그 부분을 RenderEffect로 흐린다. CSS `blur(L)`의 L은 가우스 σ라 RenderEffect 반경 r = (σ − 0.5) / 0.57735, `saturate()`는 ColorMatrix 체인(API 31+).
+    API 29–30·lowRam·절전은 solid 토큰(절전은 실행 중 전환도 따름). 데스크톱은 블러 없음(PreviewPorts, M10에서 결정).
+  - **의존성**: `material-ripple` 1.9.3(commonMain, 리플 노드만)과 androidMain `activity-compose`(예측형 뒤로·edge-to-edge) — 둘 다 이미 APK에 있던 라이브러리다. material3는 `:shared:ui`에 넣지 않고 컴포넌트를 직접 만들었다(시안 모양·모션). Compose MP는 1.9.3 그대로.
+  - **글꼴**: 시안의 WOFF2는 Android 글꼴 로더가 읽지 못하고, 변환·부분 집합은 OFL Reserved Font Name 문제가 있어 같은 버전(1.309, cmap·글리프 수 동일)의 공식 `PretendardVariable.ttf`(pretendard 1.3.9, npm·GitHub 태그 sha256 `3090ccde…6e22` 일치)를 수정 없이 `composeResources/font/`에 넣었다.
+    OFL 원문은 `composeResources/files/licenses/Pretendard-OFL.txt`(APK assets에도 들어감, 오픈소스 고지 화면은 A 작업). 릴리스 APK가 약 3.2 MB 늘었다. 데스크톱 테스트는 글꼴을 비동기로 읽는 `Font(resource)` 대신 바이트로 만든 글꼴을 주입한다(빈 글꼴로 재면 잘림 검사가 거짓 통과).
+  - **Java 리소스 사본 제거**: Compose MP 1.9.3 Android는 문자열·바이트를 assets에서 먼저 읽고(없을 때만 클래스로더), 글꼴은 assets에서만 읽는다(`components-resources-android` 바이트코드 확인) → androidApp `packaging.resources.excludes += "composeResources/**"`. `:shared:ui`에는 androidHostTest가 없어 영향이 없다(생기면 클래스로더 사본에 기대지 않게).
+  - **하늘·색**: 보간은 CSS와 같은 premultiplied sRGB(Compose `lerp`는 Oklab), 시안 motion.js처럼 방향 없으면 짧은 길(동률은 앞으로), 테마 변경은 바로 420ms, 블러 on/off는 즉시 바뀐다. 스위치 light 꺼짐 손잡이 `#5A6185`는 app.css 리터럴이라 토큰이 아닌 `AppColors.switchKnobOff`에 뒀다.
+  - **적용 상태 ‘확인 전’**(UNKNOWN): 시안 규칙대로 호·해·체크 없는 1dp 회색 트랙, 문구 `st.unknown`(ko “확인 전”, en “Not confirmed yet” — 시안 README 규칙 문구)·`st.d.unknown`(en은 새로 씀)을 계약에 추가했다. 스낵바 시간(동작 있음 5.2s·없음 3.4s)은 접근성 서비스가 켜져 있으면 권장 시간으로 늘린다.
+  - **카탈로그**: debug 소스셋의 `ComponentCatalogActivity`(런처 “Larmu Catalog”)이고 release APK에는 없다(경계 검사). 라벨은 개발용 영문이다 — `Res`는 `:shared:ui` 내부로 두고(화면은 모두 그 모듈) 카탈로그는 공개 API(`LarmuText`·`UiText`)로만 계약 문구를 쓴다.
+  - **이관**: R10(앱별 언어, 위 P5 상태), A5 울림 화면의 Direct Boot 문자열(Compose MP 리소스 컨텍스트 provider가 directBootAware가 아님), `(s)`·수량 두 개 시안 문구의 복수형, 세그먼트 화살표 키, 기기·A40 확인.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
