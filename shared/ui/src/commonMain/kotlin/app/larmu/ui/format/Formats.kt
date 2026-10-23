@@ -9,6 +9,8 @@ import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.platform.DateStyle
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_ago_now
+import app.larmu.ui.resources.app_ago_yesterday
 import app.larmu.ui.resources.app_date_today
 import app.larmu.ui.resources.app_date_tomorrow
 import app.larmu.ui.resources.app_date_yesterday
@@ -49,6 +51,15 @@ fun remainText(at: Instant, now: Instant): UiText {
         rest > 0 -> LarmuText.app_remain_hourMin(h = hours, m = rest)
         else -> LarmuText.app_remain_hour(h = hours)
     }
+}
+
+/** design `fmt.ago`: 지금 under 2 minutes, then minutes, hours, 어제, days. */
+fun agoText(minutes: Long): UiText = when {
+    minutes < 2 -> UiText.of(Res.string.app_ago_now)
+    minutes < 60 -> LarmuText.app_ago_min(n = minutes)
+    minutes < 1440 -> LarmuText.app_ago_hour(n = (minutes / 60.0).roundToLong())
+    (minutes / 1440.0).roundToLong() == 1L -> UiText.of(Res.string.app_ago_yesterday)
+    else -> LarmuText.app_ago_days(n = (minutes / 1440.0).roundToLong())
 }
 
 /** A wall time split for the big thin numerals: 24-hour `07:00`, or 12-hour `7:00` with a small 오전/AM ([apFirst] in ko). */
