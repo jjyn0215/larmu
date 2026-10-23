@@ -300,6 +300,7 @@
     s.devices = [
       { id: 'd-phone', kind: 'phone', name: 'Pixel 8', os: 'Android 15', receive: true, rev: 42, current: true, seenMin: 0 },
       { id: 'd-tab', kind: 'tablet', name: 'Galaxy Tab S9', os: 'Android 14', receive: true, rev: 41, seenMin: 180 },
+      // 웹 행 이름 “Chrome · Windows”는 웹이 로그인 때 `POST /sessions/web`의 `deviceName`(브라우저·OS 이름, s1-verification 14.9)을 보내 기기 행 이름으로 쓴 뒤의 모습. 그 전 서버 행에는 이름이 없다(플랫폼 이름으로 표시)
       { id: 'd-web', kind: 'web', name: 'Chrome · Windows', os: '', receive: false, rev: null, web: true, seenMin: 1500 }
     ];
     const day = 86400000, now = LA.nowMs();

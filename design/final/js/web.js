@@ -77,7 +77,7 @@
         h('h1', null, t('web.loginTitle')),
         out,
         h('p', { class: 'muted' }, t('web.loginBody')),
-        out ? null : h('p', { class: 'muted small', 'data-k': 'wso-note' }, t('wso.loginNote', { n: LA.plan().webSessions })),
+        out ? null : h('p', { class: 'muted small', 'data-k': 'wso-note' }, t('wso.loginNote', { n: LA.PLAN.webSessions })), // 로그인 전이라 계정 플랜을 모름 → 무료 값
         h('label', { class: 'checkrow' }, h('input', { type: 'checkbox', checked: ok, 'data-k': 'wl-age', onchange: (e) => { ui.webAge = e.target.checked; rerender(); } }), h('span', null, t('web.age'))),
       h('button', { class: 'btn btn-primary btn-lg btn-block', disabled: !ok, 'data-k': 'wl-google',
           onclick: () => {
