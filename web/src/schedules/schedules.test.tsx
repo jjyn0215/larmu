@@ -52,7 +52,7 @@ describe('W2 schedules table (server projection only)', () => {
     const family = row('가족 아침 식사');
     expect(family.textContent).toContain('그룹 · 우리 가족 · 소유자 · 매일');
     await waitFor(() => expect(family.textContent).toContain('서버 저장'));
-    expect(family.textContent).toContain('참여 중');
+    expect(within(family).getByRole('switch', { name: '가족 아침 식사 내 참여' }).getAttribute('aria-checked')).toBe('true');
 
     expect(row('주말 늦잠').textContent).toContain('꺼짐');
     expect(row('주말 늦잠').className).toContain('dim');
@@ -286,5 +286,22 @@ describe('review alt2 (W2 반려) — reproduced first', () => {
     await screen.findByRole('region', { name: '일정 사이드 피크' });
     await waitFor(() => expect(seen.some((r) => r.path === `/alarms/${A1}/plan`)).toBe(true));
     expect(seen.find((r) => r.path === `/alarms/${A1}/plan`)!.query).toMatchObject({ displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23' });
+  });
+});
+
+describe('review alt2 approval follow-ups', () => {
+  it('“edit again” gives back the input as typed (a blank name stays blank, not “알람”)', async () => {
+    const latest = alarm(A1, { title: '출근', time: '07:40', rev: '13' });
+    const { seen } = setup((s) => (s.method === 'PATCH' ? { status: 409, body: errorBody('REVISION_CONFLICT', { currentRevision: '13', latestAlarm: latest }) } : undefined));
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '  ' } });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    expect((seen.find((r) => r.method === 'PATCH')!.body as { title: string }).title).toBe('알람');
+    const dialog = await screen.findByRole('alertdialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '다시 편집' })); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect((within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('textbox', { name: '이름' }) as HTMLInputElement).value).toBe('  ');
   });
 });

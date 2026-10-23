@@ -19,6 +19,10 @@ export interface ScheduleRowsProps {
   selected: string | null;
   onOpen(alarmId: string): void;
   onToggle(alarm: Alarm, on: boolean): void;
+  /** W4: join or leave a group alarm. */
+  onJoin(alarm: Alarm, on: boolean): void;
+  /** Alarms with a participation write in flight. */
+  busy: ReadonlySet<string>;
 }
 
 export const isPersonal = (a: Alarm) => a.definition.scope === 'PERSONAL';
@@ -35,10 +39,10 @@ export function alarmSub(t: ReturnType<typeof useT>, f: Formats, a: Alarm, group
 
 /**
  * Schedules table (design web.js table): time in the alarm's own zone, name, next ring from the server plan, device apply
- * state, on/joined, open in the peek. Personal alarms switch on/off here (a CAS write); group participation is shown and
- * changed in W4.
+ * state, on/joined, open in the peek. Personal alarms switch on/off here (a CAS write); group alarms switch my participation
+ * (W4, participation CAS; leaving also ends my remote consents).
  */
-export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, selected, onOpen, onToggle }: ScheduleRowsProps) {
+export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, selected, onOpen, onToggle, onJoin, busy }: ScheduleRowsProps) {
   const t = useT();
   const columns: Column<Alarm>[] = [
     {
@@ -83,7 +87,8 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
       key: 'on', header: t('web.col.onJoin'),
       cell: (a) => isPersonal(a)
         ? <Switch checked={a.definition.schedule.enabled} disabled={!a.canEdit} label={`${a.definition.title} ${t('sw.on')}`} onChange={(v) => onToggle(a, v)} />
-        : <span className="muted small">{t(a.participation?.optedIn ? 'web.joined' : 'badge.notJoined')}</span>,
+        : <Switch checked={a.participation?.optedIn === true} disabled={!a.definition.schedule.enabled || busy.has(a.definition.alarmId)}
+            aria-busy={busy.has(a.definition.alarmId) || undefined} label={`${a.definition.title} ${t('sw.join')}`} onChange={(v) => onJoin(a, v)} />,
     },
     {
       key: 'open', header: t('web.col.open'), hideHeader: true, align: 'end',

@@ -11,6 +11,7 @@ import { useToast } from '../layout/Toaster';
 import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
 import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
 import type { Formats } from './format';
+import { participationOf } from '../participation/participation';
 import { useRingHere } from './ringPrefs';
 import { armed, isPersonal } from './ScheduleTable';
 import { StatusLine } from './StatusLine';
@@ -40,6 +41,11 @@ export interface SchedulePeekProps {
   onReset(): void;
   onSave(): void;
   onToggleEnabled(on: boolean): void;
+  /** W4: join or leave a group alarm; turn a remote consent off. */
+  onJoin(on: boolean): void;
+  onRevoke(type: 'DISMISS' | 'SNOOZE'): void;
+  /** A participation write for this alarm is in flight. */
+  partBusy: boolean;
   onRingSetup(): void;
   onClose(): void;
 }
@@ -54,7 +60,7 @@ function zones(): string[] {
 
 /** Side peek of one schedule (design web.js peek): edit, on/off, ring here, next rings and devices — all from the server. */
 export function SchedulePeek(props: SchedulePeekProps) {
-  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onRingSetup, onClose } = props;
+  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, partBusy, onRingSetup, onClose } = props;
   const t = useT();
   const toast = useToast();
   const d = edit.draft;
@@ -135,9 +141,11 @@ export function SchedulePeek(props: SchedulePeekProps) {
         <PeekProp icon="users" label={t(isPersonal(alarm) ? 'sw.on' : 'sw.join')}>
           {isPersonal(alarm)
             ? <Switch checked={alarm.definition.schedule.enabled} disabled={!canEdit || !online} label={`${alarm.definition.title} ${t('sw.on')}`} onChange={onToggleEnabled} />
-            : <span>{t(alarm.participation?.optedIn ? 'web.joined' : 'badge.notJoined')}</span>}
+            : <Switch checked={participationOf(alarm).optedIn} disabled={!online || partBusy || !alarm.definition.schedule.enabled} aria-busy={partBusy || undefined}
+                label={`${alarm.definition.title} ${t('sw.join')}`} onChange={onJoin} />}
         </PeekProp>
       ) : null}
+      {alarm && !isPersonal(alarm) ? <ConsentRows alarm={alarm} online={online} busy={partBusy} onRevoke={onRevoke} /> : null}
       {alarm && ringHere !== 'hidden' ? <RingHereRow userId={userId} alarm={alarm} on={ringHere === 'on'} onSetup={onRingSetup}
         onChanged={(v) => toast.show(t(v ? 'wrp.alarmOn' : 'wrp.alarmOff'))} /> : null}
 
@@ -171,6 +179,37 @@ export function SchedulePeek(props: SchedulePeekProps) {
         </>
       ) : null}
     </SidePeek>
+  );
+}
+
+/**
+ * Scopes and remote consent, read-only with “turn off” only (D9, design web.js peek): turning on is the app's two-step risk
+ * explanation, so the web says where to do it. Revocation is fail-safe and online-only.
+ */
+function ConsentRows({ alarm, online, busy, onRevoke }: { alarm: Alarm; online: boolean; busy: boolean; onRevoke(type: 'DISMISS' | 'SNOOZE'): void }) {
+  const t = useT();
+  const p = participationOf(alarm);
+  const scope = (s: string) => t(s === 'CONSENTED_GROUP' ? 'scope.group' : 'scope.self');
+  return (
+    <>
+      <PeekProp icon="shield" label={t('scope.dismiss')}><span>{scope(p.dismissScope)}</span></PeekProp>
+      <PeekProp icon="shield" label={t('scope.snooze')}><span>{scope(p.snoozeScope)}</span></PeekProp>
+      {(['DISMISS', 'SNOOZE'] as const).map((type) => {
+        const what = t(type === 'DISMISS' ? 'act.dismiss' : 'act.snooze');
+        const allowed = type === 'DISMISS' ? p.allowRemoteDismiss : p.allowRemoteSnooze;
+        return (
+          <PeekProp key={type} icon="users" label={t('web.p.remoteOf', { what })}>
+            {allowed ? (
+              <span className="pv-row">
+                <span>{t('web.p.allowed')}</span>
+                <Button size="sm" disabled={!online || busy} aria-label={t('web.revokeA11y', { what })} onClick={() => onRevoke(type)}>{t('web.revoke')}</Button>
+              </span>
+            ) : <span>{`${t('web.p.remoteNone')} · ${t('web.onInApp')}`}</span>}
+          </PeekProp>
+        );
+      })}
+      <p className="muted small lock-line"><Icon name="phone" size={16} />{t('web.appOnly')}</p>
+    </>
   );
 }
 

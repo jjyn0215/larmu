@@ -1,0 +1,84 @@
+import { useId, useState } from 'react';
+import { newIdempotencyKey, type Alarm, type ApiClient, type Group } from '../api';
+import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
+import { Switch } from '../components/Switch';
+import { useT } from '../i18n/I18nProvider';
+import { useToast } from '../layout/Toaster';
+import { participationOf, type ParticipationActions } from '../participation/participation';
+import { isOnline } from '../platform/online';
+import { applySummary, useAlarmDevices } from '../schedules/data';
+import type { Formats } from '../schedules/format';
+import { StatusLine } from '../schedules/StatusLine';
+
+/**
+ * Group alarms and my part in them (design web.js alarmsTab): join/leave each alarm (W4; leaving ends my remote consents),
+ * and whether my responses are shared with the group. Sharing on goes through the same explanation as the app; off is
+ * immediate and hides past records from the group too.
+ */
+export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup }: {
+  api: ApiClient; group: Group; alarms: readonly Alarm[]; f: Formats; part: ParticipationActions; onAlarm(a: Alarm): void; onGroup(g: Group): void;
+}) {
+  const t = useT();
+  const toast = useToast();
+  const devices = useAlarmDevices(api, alarms.map((a) => a.definition.alarmId));
+  const [asking, setAsking] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const shareId = useId();
+
+  const setShare = async (on: boolean) => {
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
+    setSharing(true);
+    try {
+      const r = await api.setSharing(group.groupId, { shareResponse: on, baseShareRevision: group.shareRevision }, newIdempotencyKey());
+      if (r.ok) {
+        onGroup({ ...group, shareResponse: r.value.shareResponse, shareRevision: r.value.shareRevision });
+        toast.show(t(on ? 'share.onToast' : 'share.offToast'));
+      } else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  return (
+    <div>
+      {alarms.length === 0 ? <p className="muted">{t('grp.noAlarms')}</p> : (
+        <ul className="resp-list">
+          {alarms.map((a) => {
+            const id = a.definition.alarmId;
+            const list = devices.devices.get(id);
+            const kind = applySummary(list);
+            return (
+              <li key={id} className="resp">
+                <span className="tm thin tm-row">{f.wallTime(a.definition.schedule.localTime)}</span>
+                <div className="grow">
+                  <div className="t1">{a.definition.title}</div>
+                  <div className="t2">{f.days(a.definition.schedule.weekdays)}{a.definition.schedule.enabled ? '' : ` · ${t('badge.off')}`}</div>
+                </div>
+                {kind ? <StatusLine kind={kind} /> : <span className="muted small">{t(list ? 'web.noAlarmDevices' : 'web.loading')}</span>}
+                <Switch checked={participationOf(a).optedIn} disabled={!a.definition.schedule.enabled || part.busy.has(id)} aria-busy={part.busy.has(id) || undefined}
+                  label={`${a.definition.title} ${t('sw.join')}`}
+                  onChange={async (v) => { const u = await part.setJoined(a, v); if (u) { onAlarm(u); devices.refresh(id); } }} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="opt mt">
+        <div className="grow">
+          <div className="t1" id={shareId}>{t('share.toggle')}</div>
+          <div className="t2">{t('share.toggleSub')}</div>
+        </div>
+        <Switch checked={group.shareResponse} labelledBy={shareId} disabled={sharing}
+          onChange={(v) => { if (v) setAsking(true); else void setShare(false); }} />
+      </div>
+
+      <Dialog open={asking} role="alertdialog" onClose={() => setAsking(false)} title={t('share.title', { name: group.name })}
+        description={<><p>{t('share.body1')}</p><p>{t('share.body2')}</p><p className="muted small">{t('privacy.smallGroup')}</p></>}
+        actions={<>
+          <Button onClick={() => setAsking(false)}>{t('share.no')}</Button>
+          <Button variant="primary" onClick={() => { setAsking(false); void setShare(true); }}>{t('share.yes')}</Button>
+        </>} />
+    </div>
+  );
+}

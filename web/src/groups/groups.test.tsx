@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { alarm, backend, group, GROUP_ID, member, renderApp, USER_ID, type BackendOptions } from '../test/backend';
+import '../test/dom';
+import { inviteTokenFromHash } from './InvitePage';
+import { orbIndex } from './Orb';
+
+const MINA = '44444444-4444-4444-8444-444444444444';
+const TAEO = '55555555-5555-4555-8555-555555555555';
+const A2 = 'a2222222-2222-4222-8222-222222222222';
+const MEMBERS = [member(USER_ID, '지민', 'OWNER'), member(MINA, '민아', 'ADMIN'), member(TAEO, '태오', 'MEMBER')];
+
+function setup(o: Partial<BackendOptions> = {}, path = '/groups') {
+  const b = backend({ groups: [group('OWNER')], members: MEMBERS, alarms: [alarm(A2, { title: '가족 아침 식사', time: '07:30', days: 127, groupId: GROUP_ID, rev: '42' })], ...o });
+  window.history.replaceState(null, '', path);
+  renderApp({ fetcher: b.fetcher });
+  return b;
+}
+
+const occurrence = (members: unknown[], extra: Record<string, unknown> = {}) => ({
+  occurrenceId: 'o1', alarmId: A2, title: '가족 아침 식사', plannedAt: '2030-01-02T22:30:00Z', displayLocalDate: '2030-01-03', localLabel: '07:30',
+  members, hiddenCount: 0, publicUpdatedAt: null, ...extra,
+});
+
+describe('W3 status tab (read-only, public responses only)', () => {
+  it('shows only the rows the server sends, the hidden count, and “updated” from the public responses', async () => {
+    setup({ occurrences: [occurrence([
+      { userId: USER_ID, displayName: '지민', visible: false, status: 'SNOOZED', source: 'SELF', respondedAt: '2030-01-02T22:31:00Z' },
+      { userId: MINA, displayName: '민아', visible: true, status: 'DISMISSED', source: 'SELF', respondedAt: '2030-01-02T22:33:00Z' },
+    ], { hiddenCount: 1, publicUpdatedAt: '2030-01-02T22:33:00Z' })] });
+    const panel = await screen.findByRole('tabpanel');
+    await waitFor(() => expect(within(panel).getByText(/가족 아침 식사 · /)).toBeTruthy());
+    expect(panel.textContent).toContain('07:33 업데이트 · 조회 전용');
+    expect(panel.textContent).toContain('지민 (나)');
+    expect(panel.textContent).toContain('나만 보여요 · 그룹에는 비공개');
+    expect(panel.textContent).toContain('민아');
+    expect(panel.textContent).toContain('해제');
+    expect(panel.textContent).not.toContain('태오');
+    expect(panel.textContent).toContain('1명은 현황을 공개하지 않아요');
+    expect(panel.textContent).toContain('웹에서는 그룹 해제·스누즈를 보낼 수 없어요.');
+  });
+
+  it('no public response yet → “no public updates” (private activity never moves the time)', async () => {
+    setup({ occurrences: [occurrence([{ userId: USER_ID, displayName: '지민', visible: false, status: 'DISMISSED', source: 'SELF', respondedAt: '2030-01-02T22:31:00Z' }], { hiddenCount: 2 })] });
+    const panel = await screen.findByRole('tabpanel');
+    await waitFor(() => expect(panel.textContent).toContain('공개된 변화 없음'));
+    expect(panel.textContent).not.toContain('업데이트');
+  });
+});
+
+describe('W3 tabs and owner notice', () => {
+  it('tabs: tablist with roving focus, ←/→/Home/End, Enter chooses; the choice goes in the URL', async () => {
+    setup();
+    const tabs = await screen.findByRole('tablist', { name: '그룹 보기' });
+    const [status, members, alarms] = within(tabs).getAllByRole('tab');
+    expect(status.getAttribute('aria-selected')).toBe('true');
+    expect(members.tabIndex).toBe(-1);
+    status.focus();
+    fireEvent.keyDown(status, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(members);
+    fireEvent.keyDown(members, { key: 'End' });
+    expect(document.activeElement).toBe(alarms);
+    fireEvent.keyDown(alarms, { key: 'Enter' });
+    expect(window.location.search).toContain('tab=alarms');
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('wgt-tab-alarms');
+  });
+
+  it('G9b: the new owner sees why (handed over by name) and “OK” hides it for that change', async () => {
+    setup({ groups: [group('OWNER', '우리 가족', { ownerChange: { at: '2026-10-22T00:00:00Z', reason: 'TRANSFER', fromDisplayName: '태오' } })] });
+    const note = await screen.findByText(/태오님이 소유권을 넘겨줬어요/);
+    expect(note.closest('[role="status"]')).not.toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '확인' })); });
+    expect(screen.queryByText(/태오님이 소유권을 넘겨줬어요/)).toBeNull();
+    expect(localStorage.getItem(`larmu.ownerSeen.${USER_ID}.${GROUP_ID}`)).toBe('2026-10-22T00:00:00Z');
+  });
+
+  it('G9b wording by reason, and not for non-owners', async () => {
+    setup({ groups: [group('OWNER', '우리 가족', { ownerChange: { at: '2026-10-22T00:00:00Z', reason: 'AUTO_DELETED' } })] });
+    expect(await screen.findByText(/이전 소유자가 계정을 삭제해서/)).toBeTruthy();
+  });
+
+  it('a member never sees the owner notice even if a change is present', async () => {
+    setup({ groups: [group('MEMBER', '우리 가족', { ownerChange: { at: '2026-10-22T00:00:00Z', reason: 'AUTO_LEFT', fromDisplayName: '태오' } })] });
+    await screen.findByRole('tablist');
+    expect(screen.queryByText('이 그룹의 소유자가 되었어요')).toBeNull();
+  });
+});
+
+describe('W3 members & roles', () => {
+  it('owner: role menu changes a role; choosing owner asks first and then hands over at once', async () => {
+    const { seen } = setup({}, '/groups?tab=members');
+    await screen.findByRole('table', { name: '멤버와 권한' });
+    // My own row has no menu; others' do. Others' participation is not shown (D6).
+    expect(screen.queryByRole('button', { name: /지민 역할/ })).toBeNull();
+    const rows = within(screen.getByRole('table')).getAllByRole('row');
+    expect(rows[1].textContent).toContain('1/1');
+    expect(rows[2].textContent).toContain('—');
+    fireEvent.click(screen.getByRole('button', { name: '태오 역할: 멤버 — 바꾸기' }));
+    await act(async () => { fireEvent.click(screen.getByRole('menuitemradio', { name: /관리자/ })); });
+    const patch = seen.find((r) => r.method === 'PATCH')!;
+    expect(patch.path).toBe(`/groups/${GROUP_ID}/members/${TAEO}`);
+    expect(patch.body).toEqual({ role: 'ADMIN' });
+    expect(await screen.findByText('태오님을 관리자(으)로 바꿨어요')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '민아 역할: 관리자 — 바꾸기' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /소유자/ }));
+    const dialog = await screen.findByRole('alertdialog', { name: '민아님에게 소유권을 넘길까요?' });
+    expect(seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '넘기기' })); });
+    expect(seen.filter((r) => r.method === 'PATCH')[1].body).toEqual({ role: 'OWNER' });
+    expect(await screen.findByText('민아님이 이제 소유자예요 · 나는 관리자예요')).toBeTruthy();
+    // I am an admin now: no more role menus.
+    await waitFor(() => expect(screen.queryByRole('button', { name: /역할: .* — 바꾸기/ })).toBeNull());
+  });
+
+  it('a member sees roles as text and no invite section', async () => {
+    setup({ groups: [group('MEMBER')], members: [member(USER_ID, '지민', 'MEMBER'), member(MINA, '민아', 'OWNER')] }, '/groups?tab=members');
+    await screen.findByRole('table');
+    expect(screen.queryByRole('button', { name: /바꾸기/ })).toBeNull();
+    expect(screen.getByText('역할은 소유자만 바꿀 수 있어요.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '초대 링크 만들기' })).toBeNull();
+  });
+
+  it('invites: a new link (7 days, seats left) is shown once with the token in the fragment; open ones can be revoked', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { seen } = setup({ invites: [
+      { inviteId: 'inv-1', createdAt: '2030-01-01T00:00:00Z', expiresAt: '2030-01-08T00:00:00Z', maxUses: 17, usedCount: 2, revoked: false },
+      { inviteId: 'inv-0', createdAt: '2026-01-01T00:00:00Z', expiresAt: '2026-01-08T00:00:00Z', maxUses: 5, usedCount: 0, revoked: true },
+    ] }, '/groups?tab=members');
+    await screen.findByRole('button', { name: '초대 링크 만들기' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '초대 링크 만들기' })); });
+    expect(seen.find((r) => r.method === 'POST' && r.path.endsWith('/invites'))!.body).toEqual({ ttlHours: 168, maxUses: 17 });
+    const link = await screen.findByRole('textbox', { name: '초대 링크 주소' });
+    expect((link as HTMLInputElement).value).toBe('https://larmu.app/invite#tok_ABCDEFGHIJKLMNOPQRSTUV');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '링크 복사' })); });
+    expect(writeText).toHaveBeenCalledWith('https://larmu.app/invite#tok_ABCDEFGHIJKLMNOPQRSTUV');
+    expect(await screen.findByText('링크를 복사했어요')).toBeTruthy();
+    // The revoked one has no button; the open one does.
+    const revokeButtons = screen.getAllByRole('button', { name: /에 만든 초대 링크 회수/ });
+    expect(revokeButtons).toHaveLength(1);
+    expect(screen.getByText('회수됨')).toBeTruthy();
+    await act(async () => { fireEvent.click(revokeButtons[0]); });
+    expect(seen.some((r) => r.method === 'DELETE' && r.path === '/invites/inv-1')).toBe(true);
+    expect(await screen.findByText('링크를 회수했어요 · 이전 링크는 열리지 않아요')).toBeTruthy();
+  });
+});
+
+describe('W3 alarms tab & sharing', () => {
+  it('sharing on goes through the explanation; off is immediate', async () => {
+    const { seen } = setup({}, '/groups?tab=alarms');
+    const share = await screen.findByRole('switch', { name: '내 해제·스누즈를 그룹에 공개' });
+    fireEvent.click(share);
+    const dialog = await screen.findByRole('alertdialog', { name: '내 응답을 우리 가족에 공개할까요?' });
+    expect(seen.some((r) => r.path.endsWith('/sharing'))).toBe(false);
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '공개하기' })); });
+    expect(seen.find((r) => r.path.endsWith('/sharing'))!.body).toEqual({ shareResponse: true, baseShareRevision: '1' });
+    await waitFor(() => expect(screen.getByRole('switch', { name: '내 해제·스누즈를 그룹에 공개' }).getAttribute('aria-checked')).toBe('true'));
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '내 해제·스누즈를 그룹에 공개' })); });
+    expect(seen.filter((r) => r.path.endsWith('/sharing'))[1].body).toEqual({ shareResponse: false, baseShareRevision: '2' });
+    expect(await screen.findByText('공개를 껐어요 · 지난 기록도 그룹에서 숨겼어요')).toBeTruthy();
+  });
+});
+
+describe('W3 invite landing (decision pending: nothing is sent)', () => {
+  it('signed out, /invite#token explains to open it in the app and sends no request with the token', async () => {
+    window.history.replaceState(null, '', '/invite#tok_ABCDEFGHIJKLMNOPQRSTUV');
+    const b = backend({ signedIn: false });
+    renderApp({ fetcher: b.fetcher });
+    expect(await screen.findByRole('heading', { level: 1, name: '초대' })).toBeTruthy();
+    expect(screen.getByText('초대 링크는 Larmu 앱에서 열어 가입해요. 이 링크를 휴대폰에서 열어 주세요.')).toBeTruthy();
+    expect(b.seen.some((r) => JSON.stringify(r).includes('tok_ABC'))).toBe(false);
+    expect(inviteTokenFromHash('#tok_ABCDEFGHIJKLMNOPQRSTUV')).toBe('tok_ABCDEFGHIJKLMNOPQRSTUV');
+    expect(inviteTokenFromHash('#x')).toBeNull();
+  });
+
+  it('orb colour: stored index, or a stable one from the ID', () => {
+    expect(orbIndex(3, GROUP_ID)).toBe(3);
+    expect(orbIndex(null, GROUP_ID)).toBe(orbIndex(undefined, GROUP_ID));
+    expect(orbIndex(null, GROUP_ID)).toBeLessThan(6);
+  });
+});

@@ -36,6 +36,13 @@ describe('i18n loader (ui-contract/i18n/strings.json)', () => {
     warn.mockRestore();
   });
 
+  it('plural keys: `.one` by the language’s rule when {n} is a number (README rule 8)', () => {
+    expect(translate('en', 'grp.hidden', { n: 1 })).toBe('1 member doesn’t share their status');
+    expect(translate('en', 'grp.hidden', { n: 2 })).toBe('2 members don’t share their status');
+    expect(translate('ko', 'grp.hidden', { n: 1 })).toBe('1명은 현황을 공개하지 않아요');
+    expect(translate('en', 'grp.hidden', { n: '1' })).toBe('1 members don’t share their status');
+  });
+
   it('chooses the first supported browser language by primary subtag, English otherwise', () => {
     expect(pickLang(['ko-KR', 'en-US'])).toBe('ko');
     expect(pickLang(['en-GB', 'ko'])).toBe('en');

@@ -85,7 +85,14 @@ class WebContractTest {
             // What the web may turn off: sharing, a remote consent, a phone's receiving.
             val shareRevision = detail.json["group"]!!.jsonObject["shareRevision"]!!.jsonPrimitive.content
             web.put("/groups/$g/members/me/sharing", """{"shareResponse":false,"baseShareRevision":"$shareRevision"}""").expect(OK).golden("SharingDto")
-            web.post("/alarms/$a/consents/revoke", """{"type":"SNOOZE"}""").expect(OK).golden("ParticipationDto")
+            val revoked = web.post("/alarms/$a/consents/revoke", """{"type":"SNOOZE"}""").expect(OK).golden("ParticipationDto")
+            // W4: leaving a group alarm from the web (both remote consents end with it); granting stays in the app (D9).
+            fun participation(optedIn: Boolean, dismiss: Boolean, base: String) =
+                """{"optedIn":$optedIn,"snoozeMinutes":${revoked.json["snoozeMinutes"]},"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES",""" +
+                    """"allowRemoteDismiss":$dismiss,"allowRemoteSnooze":false,"baseRevision":"$base"}"""
+            val left = web.put("/alarms/$a/participation", participation(false, false, revoked.str("revision"))).expect(OK).golden("ParticipationDto.optOut")
+            assertTrue("\"optedIn\":false" in left.body && "\"allowRemoteDismiss\":false" in left.body, left.body)
+            web.put("/alarms/$a/participation", participation(true, true, left.str("revision"))).expect(Forbidden, "WEB_GRANT_NOT_SUPPORTED").golden("ApiError.webGrant")
             web.patch("/devices/${ann.deviceId}", """{"alarmEnabled":false}""").expect(OK).golden("DeviceDto")
 
             // Rights (D8: recent sign-in first).

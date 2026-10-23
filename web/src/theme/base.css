@@ -70,7 +70,7 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 /* Press: ripple from the pressed point (theme/ripple.ts), drawn under the content. */
 .rip { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1;
   background: radial-gradient(circle closest-side, var(--ripple) 0, var(--ripple) 70%, transparent 100%); }
-:is(.btn, .icon-btn, .rm-item, .web-nav a, [data-ripple]) { isolation: isolate; }
+:is(.btn, .icon-btn, .rm-item, .web-nav a, .gcard, .wtabs button, .cf-opt, .ev, .day, .seg > button, [data-ripple]) { isolation: isolate; }
 .btn[disabled], .btn[aria-disabled='true'] { opacity: .45; cursor: not-allowed; }
 .btn-primary { background: var(--accent); color: var(--on-accent); }
 .btn-glass { background: var(--glass); color: var(--ink); border-color: var(--line); box-shadow: inset 0 1px 0 var(--glass-hi);

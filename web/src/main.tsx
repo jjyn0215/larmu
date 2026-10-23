@@ -6,6 +6,7 @@ import './theme/base.css';
 import './layout/layout.css';
 import './components/components.css';
 import './schedules/schedules.css';
+import './groups/groups.css';
 
 async function start() {
   let props: AppProps = {};

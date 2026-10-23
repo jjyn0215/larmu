@@ -221,6 +221,13 @@ export class ApiClient {
   /** One page of `/ring-plan`; `fetchRingPlan` (plans.ts) follows a truncated answer and checks the account. */
   ringPlanPage(query: { from?: string; to?: string } & S.ViewQuery = {}) { return this.request('GET', '/ring-plan', { query, schema: S.RingPlanResponse }); }
   today(query: S.ViewQuery = {}) { return this.request('GET', '/today', { query, schema: S.TodayResponse }); }
+  /**
+   * Join or leave a group alarm (W4, Kotlin `LarmuApi.setParticipation`): the whole participation with `baseRevision` (D6 CAS;
+   * 409 REVISION_CONFLICT carries the server's `participation`). Leaving ends both remote consents on the server.
+   */
+  setParticipation(alarmId: string, body: S.ParticipationUpdate, key: string) {
+    return this.request('PUT', `/alarms/${seg(alarmId)}/participation`, { body, idempotencyKey: key, schema: S.ParticipationDto });
+  }
   /** D9: the web only turns remote permissions off. */
   revokeConsent(alarmId: string, body: S.ConsentRevokeRequest, key: string) {
     return this.request('POST', `/alarms/${seg(alarmId)}/consents/revoke`, { body, idempotencyKey: key, schema: S.ParticipationDto });

@@ -14,11 +14,25 @@ const G3 = '00000000-0000-4000-8000-000000000003';
 
 interface MockAlarm { id: string; title: string; time: string; days: number; zone: string; enabled: boolean; groupId?: string; optedIn: boolean; rev: number; by?: string }
 
-const groups = [
-  { groupId: G1, name: '우리 가족', role: 'OWNER', memberCount: 4 },
-  { groupId: G2, name: '새벽 스터디', role: 'MEMBER', memberCount: 6 },
-  { groupId: G3, name: '토요 러닝 크루', role: 'ADMIN', memberCount: 9 },
+const groups: { groupId: string; name: string; role: string; memberCount: number; color: number; shareResponse: boolean; shareRevision: number; ownerChange?: Json }[] = [
+  { groupId: G1, name: '우리 가족', role: 'OWNER', memberCount: 4, color: 0, shareResponse: true, shareRevision: 1,
+    ownerChange: { at: '2026-10-22T09:00:00Z', reason: 'AUTO_LEFT', fromDisplayName: '태오' } },
+  { groupId: G2, name: '새벽 스터디', role: 'MEMBER', memberCount: 6, color: 2, shareResponse: false, shareRevision: 1 },
+  { groupId: G3, name: '토요 러닝 크루', role: 'ADMIN', memberCount: 9, color: 3, shareResponse: false, shareRevision: 1 },
 ];
+const members: Record<string, { userId: string; displayName: string; role: string; joinedAt: string }[]> = {
+  [G1]: [
+    { userId: USER, displayName: '지민', role: 'OWNER', joinedAt: '2026-09-01T00:00:00Z' },
+    { userId: 'm1', displayName: '엄마', role: 'ADMIN', joinedAt: '2026-09-02T00:00:00Z' },
+    { userId: 'm2', displayName: '민아', role: 'MEMBER', joinedAt: '2026-09-03T00:00:00Z' },
+    { userId: 'm3', displayName: '아빠', role: 'MEMBER', joinedAt: '2026-09-04T00:00:00Z' },
+  ],
+};
+const invites: Json[] = [
+  { inviteId: 'i1', createdAt: '2026-10-21T01:00:00Z', expiresAt: '2026-10-28T01:00:00Z', maxUses: 16, usedCount: 1, revoked: false },
+  { inviteId: 'i0', createdAt: '2026-10-10T01:00:00Z', expiresAt: '2026-10-17T01:00:00Z', maxUses: 5, usedCount: 0, revoked: true },
+];
+const consent: Record<string, { d: boolean; s: boolean; scope: string; rev: number }> = { 'a0000000-0000-4000-8000-000000000002': { d: true, s: false, scope: 'CONSENTED_GROUP', rev: 3 } };
 
 const alarms: MockAlarm[] = [
   { id: 'a0000000-0000-4000-8000-000000000001', title: '출근 준비', time: '07:00', days: 31, zone: 'Asia/Seoul', enabled: true, optedIn: true, rev: 12 },
@@ -52,10 +66,15 @@ function dto(a: MockAlarm): Json {
       schedule: { scheduleVersion: '1', effectiveAt: '2026-10-01T00:00:00Z', localTime: a.time, weekdays: a.days, zoneId: a.zone, startDate: '2026-10-01', enabled: a.enabled },
       updatedAt: new Date(Date.now() - 3 * 60_000).toISOString(), updatedByDisplayName: a.by ?? '지민',
     },
-    participation: { alarmId: a.id, userId: USER, optedIn: a.optedIn, revision: '1', snoozeMinutes: 9, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES',
-      allowRemoteDismiss: false, allowRemoteSnooze: false, dismissConsentEpoch: '1', snoozeConsentEpoch: '1' },
+    participation: participation(a),
     canEdit: !a.groupId || group?.role !== 'MEMBER',
   };
+}
+
+function participation(a: MockAlarm): Json {
+  const c = consent[a.id] ?? { d: false, s: false, scope: 'SELF_DEVICES', rev: 1 };
+  return { alarmId: a.id, userId: USER, optedIn: a.optedIn, revision: String(c.rev), snoozeMinutes: 5, dismissScope: c.scope, snoozeScope: 'SELF_DEVICES',
+    allowRemoteDismiss: c.d, allowRemoteSnooze: c.s, dismissConsentEpoch: '1', snoozeConsentEpoch: '1' };
 }
 
 function occurrences(a: MockAlarm, from: number, to: number, zone: string) {
@@ -95,7 +114,46 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (path === '/sessions/csrf') return json(200, { csrfToken: 'mock-csrf' });
     if (path === '/sessions/revoke') { signedIn = false; return json(204); }
     if (path === '/account/profile') return json(200, profile);
-    if (path === '/groups') return json(200, { groups: groups.map((g) => ({ ...g, revision: '1', archived: false, membershipEpoch: '1', shareResponse: false, shareRevision: '1', successorConsent: false, color: 0 })), groupLimit: 10 });
+    const groupDto = (g: (typeof groups)[number]) => ({ ...g, revision: '1', archived: false, membershipEpoch: '1', shareRevision: String(g.shareRevision), successorConsent: false,
+      ownerChange: g.role === 'OWNER' ? g.ownerChange : undefined });
+    if (path === '/groups') return json(200, { groups: groups.map(groupDto), groupLimit: 10 });
+    const gm = /^\/groups\/([^/]+)(\/occurrences|\/invites|\/members\/me\/sharing|\/members\/([^/]+))?$/.exec(path);
+    const g = gm && groups.find((x) => x.groupId === gm[1]);
+    if (gm && g) {
+      const list = members[g.groupId] ?? [{ userId: USER, displayName: '지민', role: g.role, joinedAt: '2026-09-01T00:00:00Z' }];
+      if (!gm[2]) return json(200, { group: groupDto(g), members: list });
+      if (gm[2] === '/occurrences') {
+        const now = Date.now();
+        const at = new Date(now - 25 * 60_000).toISOString();
+        return json(200, { items: alarms.filter((a) => a.groupId === g.groupId && a.enabled).slice(0, 1).map((a) => ({
+          occurrenceId: `${a.id}-today`, alarmId: a.id, title: a.title, plannedAt: at, displayLocalDate: dateIn(profile.displayZoneId, now), localLabel: a.time,
+          members: [
+            { userId: USER, displayName: '지민', visible: g.shareResponse, status: 'SNOOZED', source: 'SELF', respondedAt: new Date(now - 20 * 60_000).toISOString() },
+            { userId: 'm1', displayName: '엄마', visible: true, status: 'DISMISSED', source: 'SELF', respondedAt: new Date(now - 18 * 60_000).toISOString() },
+            { userId: 'm2', displayName: '민아', visible: true, status: 'DISMISSED', source: 'GROUP_APPLIED', respondedAt: new Date(now - 16 * 60_000).toISOString() },
+          ],
+          hiddenCount: 1, publicUpdatedAt: new Date(now - 16 * 60_000).toISOString() })) });
+      }
+      if (gm[2] === '/invites' && method === 'GET') return json(200, { invites });
+      if (gm[2] === '/invites') {
+        const inv = { inviteId: `i${invites.length + 1}`, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+          maxUses: Number(body.maxUses ?? 1), usedCount: 0, revoked: false };
+        invites.unshift(inv);
+        return json(201, { inviteId: inv.inviteId, token: 'Qm9vWm9vX3NhbXBsZV90b2tlbl8xMjM0', expiresAt: inv.expiresAt, maxUses: inv.maxUses });
+      }
+      if (gm[2] === '/members/me/sharing') { g.shareResponse = Boolean(body.shareResponse); g.shareRevision++; return json(200, { groupId: g.groupId, shareResponse: g.shareResponse, shareRevision: String(g.shareRevision) }); }
+      if (gm[3] && method === 'PATCH') {
+        const role = String(body.role);
+        for (const m of list) { if (m.userId === gm[3]) m.role = role; else if (role === 'OWNER' && m.role === 'OWNER') m.role = 'ADMIN'; }
+        if (role === 'OWNER') g.role = 'ADMIN';
+        return json(200, { group: groupDto(g), members: list });
+      }
+    }
+    if (/^\/invites\/[^/]+$/.test(path) && method === 'DELETE') {
+      const inv = invites.find((x) => x.inviteId === path.split('/').pop());
+      if (inv) inv.revoked = true;
+      return json(204);
+    }
     if (path === '/alarms' && method === 'GET') return json(200, { alarms: alarms.map(dto) });
     if (path === '/alarms' && method === 'POST') {
       const s = body.schedule as Json;
@@ -108,6 +166,18 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       const to = url.searchParams.get('to') ? Date.parse(url.searchParams.get('to')!) : from + 7 * 86_400_000;
       const items = alarms.flatMap((a) => occurrences(a, from, to, profile.displayZoneId)).sort((x, y) => Date.parse(String(x.plannedAt)) - Date.parse(String(y.plannedAt)));
       return json(200, { displayZoneId: profile.displayZoneId, formatLocale: 'ko-KR', hourCycle: 'H23', from: new Date(from).toISOString(), to: new Date(to).toISOString(), items, generatedAt: new Date().toISOString(), truncated: false });
+    }
+    const pm = /^\/alarms\/([^/]+)\/(participation|consents\/revoke)$/.exec(path);
+    const pa = pm && alarms.find((x) => x.id === decodeURIComponent(pm[1]));
+    if (pm && pa) {
+      const c = consent[pa.id] ?? (consent[pa.id] = { d: false, s: false, scope: 'SELF_DEVICES', rev: 1 });
+      if (pm[2] === 'participation') {
+        pa.optedIn = Boolean(body.optedIn);
+        if (!pa.optedIn) { c.d = false; c.s = false; c.scope = 'SELF_DEVICES'; }
+      } else if (body.type === 'DISMISS' || body.type === 'BOTH') { c.d = false; c.scope = 'SELF_DEVICES'; }
+      if (pm[2] !== 'participation' && (body.type === 'SNOOZE' || body.type === 'BOTH')) c.s = false;
+      c.rev++;
+      return json(200, participation(pa));
     }
     const m = /^\/alarms\/([^/]+)(\/plan|\/devices)?$/.exec(path);
     const a = m && alarms.find((x) => x.id === decodeURIComponent(m[1]));

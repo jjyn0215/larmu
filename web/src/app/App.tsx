@@ -71,7 +71,7 @@ export function AppRoutes() {
   }, [route, signedIn]);
 
   useEffect(() => {
-    document.title = signedIn && route ? `${t(route.title)} · ${t('appName')}` : t('web.loginTitle');
+    document.title = (signedIn || route?.public) && route ? `${t(route.title)} · ${t('appName')}` : t('web.loginTitle');
   }, [route, signedIn, t]);
 
   useEffect(() => {
@@ -93,7 +93,9 @@ export function AppRoutes() {
     return (
       <ShellStatusContext.Provider value={status}>
         <AppShell>
-          {session.state.status === 'checking'
+          {route?.public ? (
+            <Suspense fallback={null}><route.Page route={route} /></Suspense>
+          ) : session.state.status === 'checking'
             ? <p className="muted center-note" role="status">{t('web.checkingSession')}</p>
             : <LoginPage />}
         </AppShell>

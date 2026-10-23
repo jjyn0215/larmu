@@ -9,6 +9,7 @@ import { useToast } from '../layout/Toaster';
 import { useIsMobileBrowser } from '../platform/media';
 import { isOnline, useOnline } from '../platform/online';
 import { navigate, useSearchParam } from '../router/router';
+import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { ConflictDialog, type Conflict } from './ConflictDialog';
 import { contentOf, ruleOf, sameContent, type Content } from './content';
@@ -148,7 +149,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       if (alarm && result.status === 409 && result.code === 'REVISION_CONFLICT' && result.error?.latestAlarm) {
         const latest = result.error.latestAlarm;
         upsert(latest);
-        setConflict({ alarmId: alarm.definition.alarmId, base, baseRevision: baseRevision ?? alarm.definition.revision, mine: c, latest });
+        setConflict({ alarmId: alarm.definition.alarmId, base, baseRevision: baseRevision ?? alarm.definition.revision, mine: c, draft: content, latest });
         return false;
       }
       if (result.status === 404 || result.status === 410) {
@@ -161,6 +162,21 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     } finally {
       setSaving(false);
     }
+  };
+
+  // W4: participation and remote consent (server answers replace the alarm's participation).
+  const part = useParticipationActions(api);
+  const join = async (alarm: Alarm, on: boolean) => {
+    const updated = await part.setJoined(alarm, on);
+    if (!updated) return;
+    upsert(updated);
+    data.plan.reload();
+    if (mode === 'calendar') weekPlan.reload();
+    deviceState.refresh(alarm.definition.alarmId);
+  };
+  const revokeConsent = async (alarm: Alarm, type: 'DISMISS' | 'SNOOZE') => {
+    const updated = await part.revoke(alarm, type);
+    if (updated) upsert(updated);
   };
 
   const toggle = (alarm: Alarm, on: boolean) => {
@@ -180,11 +196,6 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     setEdit((e) => (e && e.alarmId === conflict.alarmId ? fresh(latest) : e));
     toast.show(t('cf.keptToast', { rev: latest.definition.revision }));
   };
-  /**
-   * “Edit again” / Esc: my draft and its ORIGINAL base and revision stay as they were (design README H3, shared
-   * DraftPolicy.reedit — the base never moves to the latest here). Saving again sends the old revision, the server answers
-   * 409 again and the comparison comes back; nothing is ever saved that the user did not pick.
-   */
   const applyConflict = async (content: Content) => {
     if (!conflict) return;
     const latest = conflict.latest;
@@ -194,9 +205,15 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     const ok = await write(latest, contentOf(latest), latest.definition.revision, content);
     if (ok) setConflict((c) => (c && c.alarmId === latest.definition.alarmId && c.latest === latest ? null : c));
   };
+  /**
+   * “Edit again” / Esc: my draft and its ORIGINAL base and revision stay as they were (design README H3, shared
+   * DraftPolicy.reedit — the base never moves to the latest here). Saving again sends the old revision, the server answers
+   * 409 again and the comparison comes back; nothing is ever saved that the user did not pick.
+   */
   const reedit = () => {
     if (!conflict) return;
-    const kept: PeekEdit = { alarmId: conflict.alarmId, base: conflict.base, baseRevision: conflict.baseRevision, draft: conflict.mine };
+    // The editor gets back exactly what the user had typed (not the trimmed / defaulted title that was sent).
+    const kept: PeekEdit = { alarmId: conflict.alarmId, base: conflict.base, baseRevision: conflict.baseRevision, draft: conflict.draft ?? conflict.mine };
     setConflict(null);
     if (peek === conflict.alarmId) setEdit(kept);
     else { pendingEdit.current = kept; openPeek(conflict.alarmId); }
@@ -233,7 +250,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
             onOpen={openPeek} onRetry={weekPlan.reload} now={now} />
         ) : (
           <ScheduleTable alarms={alarms ?? []} groups={groups} next={next} planStatus={data.plan.status} devices={deviceState.devices} f={f}
-            selected={peek} onOpen={openPeek} onToggle={toggle} />
+            selected={peek} onOpen={openPeek} onToggle={toggle} onJoin={(a, on) => { void join(a, on); }} busy={part.busy} />
         )}
       </section>
 
@@ -259,7 +276,9 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         <SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}
           edit={edit} f={f} view={view} online={online} saving={saving} ringHere={ringHere}
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
-          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={closePeek} />
+          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={closePeek}
+          onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
+          partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} />
       ) : null}
 
       <ConflictDialog conflict={conflict} f={f} online={online} saving={saving} onApply={(c) => { void applyConflict(c); }} onKeepLatest={keepLatest} onReedit={reedit} />

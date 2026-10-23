@@ -1,0 +1,182 @@
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { z } from 'zod';
+import type { Alarm, Group, schemas } from '../api';
+import type { RouteDef } from '../app/routes';
+import { Button } from '../components/Button';
+import { Icon } from '../components/Icon';
+import { useI18n } from '../i18n/I18nProvider';
+import type { StringKey } from '../i18n/strings';
+import { useParticipationActions } from '../participation/participation';
+import { readPref, writePref } from '../platform/prefs';
+import { useSearchParam } from '../router/router';
+import { loadAlarms, useLoad } from '../schedules/data';
+import { makeFormats } from '../schedules/format';
+import { useProfile, useSession } from '../session/SessionProvider';
+import { GroupAlarms } from './GroupAlarms';
+import { GroupMembers } from './GroupMembers';
+import { GroupStatus } from './GroupStatus';
+import { Orb } from './Orb';
+
+type Detail = z.infer<typeof schemas.GroupDetail>;
+const TABS = ['status', 'members', 'alarms'] as const;
+type Tab = (typeof TABS)[number];
+const roleKey = (r: string) => `role.${r.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
+
+/**
+ * W3 groups (design web.js groupsPage): my groups on the side, the chosen one with its owner notice and three tabs —
+ * status (read-only, public responses only), members & roles, alarms & my participation. `?g=` and `?tab=` keep the choice
+ * in the address (replace, so Back leaves the page). Group create/leave and invite acceptance are not on the web here
+ * (design; invite acceptance and web sign-up wait for the user's decision, see InvitePage).
+ */
+export default function GroupsPage({ route }: { route: RouteDef }) {
+  const { t, lang } = useI18n();
+  const { api } = useSession();
+  const profile = useProfile();
+  const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
+  const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle }),
+    [profile.displayZoneId, profile.formatLocale, profile.hourCycle]);
+  const part = useParticipationActions(api);
+
+  const groups = useLoad(async () => {
+    const r = await api.groups();
+    return r.ok ? { ...r, value: r.value.groups } : r;
+  }, [api]);
+  const [localGroups, setLocalGroups] = useState<Map<string, Group>>(new Map());
+  const list = useMemo(() => (groups.status === 'ok' ? groups.value.map((g) => localGroups.get(g.groupId) ?? g) : []), [groups, localGroups]);
+  const [gParam, setG] = useSearchParam('g');
+  const [tabParam, setTab] = useSearchParam('tab');
+  const tab: Tab = (TABS as readonly string[]).includes(tabParam ?? '') ? (tabParam as Tab) : 'status';
+  const group = list.find((g) => g.groupId === gParam) ?? list[0];
+  const gid = group?.groupId ?? '';
+
+  const detail = useLoad(async () => (gid ? api.group(gid) : { ok: false as const, status: null, kind: 'BACKOFF' as const, code: 'NO_GROUP' }), [api, gid]);
+  const [localDetail, setLocalDetail] = useState<Detail | null>(null);
+  const shownDetail = localDetail && localDetail.group.groupId === gid ? localDetail : detail.status === 'ok' ? detail.value : null;
+  const occ = useLoad(async () => (gid && tab === 'status' ? api.groupOccurrences(gid, view)
+    : { ok: false as const, status: null, kind: 'BACKOFF' as const, code: 'NOT_SHOWN' }), [api, gid, tab, view]);
+  const alarmsLoad = useLoad(() => loadAlarms(api), [api]);
+  const [localAlarms, setLocalAlarms] = useState<Map<string, Alarm>>(new Map());
+  const groupAlarms = useMemo(() => (alarmsLoad.status === 'ok' ? alarmsLoad.value : [])
+    .filter((a) => a.definition.groupId === gid).map((a) => localAlarms.get(a.definition.alarmId) ?? a)
+    .sort((a, b) => a.definition.schedule.localTime.localeCompare(b.definition.schedule.localTime)), [alarmsLoad, gid, localAlarms]);
+
+  const onDetail = useCallback((d: Detail) => {
+    setLocalDetail(d);
+    // A role change or transfer also changes my role and the member list on the group card.
+    setLocalGroups((m) => new Map(m).set(d.group.groupId, d.group));
+  }, []);
+  const onGroup = useCallback((g: Group) => setLocalGroups((m) => new Map(m).set(g.groupId, g)), []);
+  const onAlarm = useCallback((a: Alarm) => setLocalAlarms((m) => new Map(m).set(a.definition.alarmId, a)), []);
+
+  return (
+    <>
+      <div className="web-head">
+        <div>
+          <h1 id="groups-title" tabIndex={-1}>{t(route.title)}</h1>
+          <p>{t('web.groupsSub')}</p>
+        </div>
+      </div>
+      {groups.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
+        : groups.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={groups.reload}>{t('exp.retry')}</Button></p>
+        : !group ? <p className="muted">{t('web.noGroups')}</p> : (
+          <div className="web-gcols">
+            <nav className="gpick" aria-label={t('web.groups')}>
+              {list.map((g) => (
+                <button key={g.groupId} type="button" className="gcard glass" aria-current={g.groupId === gid ? 'true' : undefined}
+                  onClick={() => { setG(g.groupId, { replace: true }); setLocalDetail(null); }}>
+                  <span className="top">
+                    <Orb color={g.color} groupId={g.groupId} size={44} />
+                    <span className="gtxt">
+                      <span className="nm">{g.name}</span>
+                      <span className="sub">{t('tg.membersRole', { n: g.memberCount, role: t(roleKey(g.role)) })}{g.archived ? ` · ${t('grp.archived')}` : ''}</span>
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </nav>
+            <div>
+              <div className="wg-head">
+                <Orb color={group.color} groupId={group.groupId} size={48} />
+                <div>
+                  <h2>{group.name}</h2>
+                  <p className="muted small">{t('tg.membersRole', { n: group.memberCount, role: t(roleKey(group.role)) })}</p>
+                </div>
+              </div>
+              <OwnerNotice group={group} userId={profile.userId} onHandOn={() => setTab('members', { replace: true })} />
+              <Tabs tab={tab} onTab={(k) => setTab(k === 'status' ? null : k, { replace: true })} />
+              <section className="panel glass" role="tabpanel" id="wgt-panel" aria-labelledby={`wgt-tab-${tab}`} tabIndex={0}>
+                {tab === 'status' ? (
+                  <GroupStatus page={occ} members={shownDetail?.members ?? []} color={group.color} groupId={gid} me={profile.userId} f={f} onRetry={occ.reload} />
+                ) : tab === 'members' ? (
+                  shownDetail ? <GroupMembers api={api} group={group} detail={shownDetail} alarms={groupAlarms} me={profile.userId} f={f} onDetail={onDetail} />
+                    : <p className="muted" role="status">{t(detail.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>
+                ) : (
+                  <GroupAlarms api={api} group={group} alarms={groupAlarms} f={f} part={part} onAlarm={onAlarm} onGroup={onGroup} />
+                )}
+              </section>
+            </div>
+          </div>
+        )}
+    </>
+  );
+}
+
+/** Group view tabs (design: tablist, ←/→/Home/End move, Enter/Space choose; README 웹 그룹 탭 키보드). */
+function Tabs({ tab, onTab }: { tab: Tab; onTab(t: Tab): void }) {
+  const { t } = useI18n();
+  const list = useRef<HTMLDivElement>(null);
+  const onKeyDown = (e: KeyboardEvent) => {
+    const items = Array.from(list.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (i < 0) return;
+    const rtl = list.current ? getComputedStyle(list.current).direction === 'rtl' : false;
+    let j: number | null = null;
+    if (e.key === 'ArrowRight') j = i + (rtl ? -1 : 1);
+    else if (e.key === 'ArrowLeft') j = i - (rtl ? -1 : 1);
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = items.length - 1;
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onTab(TABS[i]); return; }
+    if (j === null) return;
+    e.preventDefault();
+    items[(j + items.length) % items.length].focus();
+  };
+  const label: Record<Tab, StringKey> = { status: 'web.gt.status', members: 'web.gt.members', alarms: 'web.gt.alarms' };
+  return (
+    <div ref={list} className="wtabs" role="tablist" aria-label={t('web.groupTabs')} onKeyDown={onKeyDown}>
+      {TABS.map((k) => (
+        <button key={k} type="button" role="tab" id={`wgt-tab-${k}`} aria-controls="wgt-panel" aria-selected={tab === k} tabIndex={tab === k ? 0 : -1}
+          onClick={() => onTab(k)}>{t(label[k])}</button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * G9b: “you're now the owner” — the server sends `ownerChange` to the current owner only; the web also checks the role.
+ * “OK” hides it on this browser for that change. Wording by reason: left (join order), account deleted, handed over.
+ * TODO(design Q2): the previous owner's name is shown as the server gives it (their current name, G9b exception to D5)
+ * until the wording decision; an anonymous text is used when the server sends none.
+ */
+function OwnerNotice({ group, userId, onHandOn }: { group: Group; userId: string; onHandOn(): void }) {
+  const { t } = useI18n();
+  const change = group.ownerChange;
+  const pref = `ownerSeen.${userId}.${group.groupId}`;
+  const [seen, setSeen] = useState(() => readPref(pref));
+  if (!change || group.role !== 'OWNER' || seen === change.at) return null;
+  const name = change.fromDisplayName ?? null;
+  const body = change.reason === 'AUTO_DELETED' ? t('own.newBodyAnon')
+    : change.reason === 'AUTO_LEFT' ? (name ? t('own.newBody', { name }) : t('web.own.leftAnon'))
+    : name ? t('web.own.transferBy', { name }) : t('web.own.transferAnon');
+  return (
+    <div className="note callout owner-note" role="status">
+      <Icon name="crown" size={20} />
+      <div>
+        <b>{t('own.newB')} </b>{body}
+        <div className="note-acts">
+          <Button size="sm" onClick={onHandOn}>{t('own.handOn')}</Button>
+          <Button size="sm" variant="text" onClick={() => { writePref(pref, change.at); setSeen(change.at); }}>{t('common.ok')}</Button>
+        </div>
+      </div>
+    </div>
+  );
+}

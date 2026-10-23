@@ -28,7 +28,21 @@ const warned = new Set<string>();
  * The string for `key` in `lang`. A key that is not in the contract (a dynamic key built from a server value the web
  * does not know yet, e.g. a new role) shows the key itself instead of breaking the render; development builds warn once.
  */
+const plurals = new Map<Lang, Intl.PluralRules>();
+const pluralRules = (lang: Lang) => plurals.get(lang) ?? plurals.set(lang, new Intl.PluralRules(lang)).get(lang)!;
+
+/**
+ * Plural keys (ui-contract/README rule 8): when `{n}` is a number and the key has a `.one` form, the language's plural rule
+ * picks it (en 1 → `.one`; ko has no `one`, so its base text is always used).
+ */
+function pluralKey(lang: Lang, key: StringKey, params?: Params): StringKey {
+  const n = params?.n;
+  const one = `${key}.one`;
+  return typeof n === 'number' && Object.hasOwn(strings, one) && pluralRules(lang).select(n) === 'one' ? (one as StringKey) : key;
+}
+
 export function translate(lang: Lang, key: StringKey, params?: Params): string {
+  key = pluralKey(lang, key, params);
   const entry = Object.hasOwn(strings, key) ? strings[key] : undefined;
   if (!entry) {
     if (import.meta.env.DEV && !warned.has(key)) {

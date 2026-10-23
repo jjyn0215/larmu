@@ -220,6 +220,15 @@ export type OccurrenceActionRequest = {
   actionId: string; type: z.infer<typeof ActionType>; requestedScope: 'SELF_DEVICES'; baseMemberRevision: string; clientActionAt: string; snoozeUntil?: string;
 };
 export type ConsentRevokeRequest = { type: 'DISMISS' | 'SNOOZE' | 'BOTH' };
+/**
+ * PUT /alarms/{id}/participation (shared `ParticipationUpdate`): the whole participation with the revision it was read at
+ * (D6 CAS, 409 carries the server's). Opting out also ends both remote consents on the server; a web session may opt in/out
+ * and narrow, never grant a remote consent or widen a scope (D9 → 403 WEB_GRANT_NOT_SUPPORTED).
+ */
+export type ParticipationUpdate = {
+  optedIn: boolean; snoozeMinutes: number; dismissScope: z.infer<typeof ActionScope>; snoozeScope: z.infer<typeof ActionScope>;
+  allowRemoteDismiss: boolean; allowRemoteSnooze: boolean; baseRevision: string; consentConfirmed?: boolean;
+};
 export type SharingUpdate = { shareResponse: boolean; baseShareRevision: string };
 export type DeviceUpdate = { alarmEnabled?: boolean; displayName?: string };
 export type ScheduleRule = { localTime: string; weekdays: number; zoneId: string; startDate: string; endDate?: string; enabled?: boolean };

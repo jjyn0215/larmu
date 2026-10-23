@@ -1,0 +1,54 @@
+/* W3 groups (design/final css/web.css “그룹: 왼쪽 목록 + 탭 + 패널” and the app.css pieces it uses). */
+.web-gcols { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
+.gpick { display: flex; flex-direction: column; gap: 10px; }
+.gcard { position: relative; overflow: hidden; display: block; width: 100%; text-align: start; border-radius: var(--r-group); padding: 14px; color: inherit; margin: 0; }
+.gcard[aria-current='true'] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gcard .top { display: flex; gap: 14px; align-items: center; }
+.gcard .gtxt { display: flex; flex-direction: column; min-width: 0; flex: 1 1 120px; }
+.gcard .nm { font-size: var(--fs-body); font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.gcard .sub { font-size: var(--fs-caption); color: var(--ink-2); margin-top: 2px; }
+.orb { flex: none; border-radius: 50%; display: inline-grid; place-items: center; color: #1A1C3B; font-weight: 700;
+  background: radial-gradient(circle at 30% 26%, var(--o1, #FFE3CF) 0%, var(--o2, #E58A9E) 58%, var(--o3, #4B3F8F) 100%);
+  box-shadow: inset -6px -8px 18px rgba(0, 0, 0, .18), 0 6px 20px rgba(0, 0, 0, .18); }
+.wg-head { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; }
+.wg-head h2 { margin: 0; font-size: 1.25rem; font-weight: 650; overflow-wrap: anywhere; }
+.wg-head p { margin: 2px 0 0; }
+.wtabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.wtabs button { position: relative; overflow: hidden; min-height: var(--touch); padding: 4px 16px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--glass); color: var(--ink-2); font-weight: 600; }
+.wtabs button[aria-selected='true'] { background: var(--seg-on); color: var(--ink); }
+.callout { background: var(--chip); margin-bottom: 12px; }
+.callout .ic { margin-top: 1px; color: var(--ink); }
+.note-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.owner-note .ic { color: var(--accent-ink); }
+.occ-block + .occ-block { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.occ-block h2 { margin: 0; font-size: var(--fs-body); font-weight: 650; }
+.occ-block > p { margin: 4px 0 6px; }
+.resp-list { list-style: none; margin: 0; padding: 0; }
+.resp { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; flex-wrap: wrap; }
+.resp + .resp { border-top: 1px solid var(--line); }
+.resp .grow { flex: 1 1 120px; min-width: 0; }
+.resp .t1 { font-size: var(--fs-body-s); font-weight: 600; overflow-wrap: anywhere; }
+.resp .t2 { font-size: var(--fs-caption); color: var(--ink-2); }
+.resp .resp-st { min-width: 120px; font-size: var(--fs-label); font-weight: 550; text-align: end; }
+.resp .resp-st small { display: block; font-size: var(--fs-micro); font-weight: 400; color: var(--ink-2); }
+.resp.private .t1 { font-weight: 500; color: var(--ink-2); }
+.lockcircle { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--chip); color: var(--ink-2); flex: none; }
+.tm-row { font-size: var(--fs-row); line-height: 1; min-width: 5.2ch; }
+.mcell { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.opt { display: flex; align-items: center; gap: 12px; min-height: 64px; flex-wrap: wrap; }
+.opt .grow { flex: 1 1 180px; min-width: 0; padding: 8px 0; }
+.opt .t1 { font-size: var(--fs-body-s); font-weight: 600; }
+.opt .t2 { font-size: var(--fs-caption); color: var(--ink-2); line-height: 1.45; margin-top: 2px; }
+.invites { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.invites h3 { margin: 0 0 6px; font-size: var(--fs-body); font-weight: 650; }
+.link-box { margin-top: 12px; padding: 12px 14px; border-radius: 18px; }
+.link-box p { margin: 0 0 8px; }
+.link-field { flex: 1 1 260px; min-width: 0; font-family: inherit; }
+.inv-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.inv-row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; min-height: 48px; padding: 6px 0; }
+.inv-row + .inv-row { border-top: 1px solid var(--line); }
+.inv-row .badge { margin-inline-start: 8px; }
+.invite-panel { display: flex; flex-direction: column; gap: 8px; max-width: 560px; }
+.invite-panel p { margin: 0; }
+@media (max-width: 1099px) { .web-gcols { grid-template-columns: minmax(0, 1fr); } .gpick { flex-direction: row; flex-wrap: wrap; } .gcard { flex: 1 1 220px; width: auto; } }

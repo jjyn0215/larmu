@@ -213,6 +213,16 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - **적용 상태 ‘확인 전’**(UNKNOWN): 시안 규칙대로 호·해·체크 없는 1dp 회색 트랙, 문구 `st.unknown`(ko “확인 전”, en “Not confirmed yet” — 시안 README 규칙 문구)·`st.d.unknown`(en은 새로 씀)을 계약에 추가했다. 스낵바 시간(동작 있음 5.2s·없음 3.4s)은 접근성 서비스가 켜져 있으면 권장 시간으로 늘린다.
   - **카탈로그**: debug 소스셋의 `ComponentCatalogActivity`(런처 “Larmu Catalog”)이고 release APK에는 없다(경계 검사). 라벨은 개발용 영문이다 — `Res`는 `:shared:ui` 내부로 두고(화면은 모두 그 모듈) 카탈로그는 공개 API(`LarmuText`·`UiText`)로만 계약 문구를 쓴다.
   - **이관**: R10(앱별 언어, 위 P5 상태), A5 울림 화면의 Direct Boot 문자열(Compose MP 리소스 컨텍스트 provider가 directBootAware가 아님), `(s)`·수량 두 개 시안 문구의 복수형, 세그먼트 화살표 키, 기기·A40 확인.
+- **웹 그룹·참여(W3·W4, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) W3·W4 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
+  - **참여 쓰기**: 웹 `client.ts`에 `setParticipation`을 더했다(Kotlin `LarmuApi.setParticipation`과 같은 PUT·본문 전체·`baseRevision`). 나가기는 지금 값을 그대로 보내고(서버가 두 원격 동의를 철회), 다시 참여할 때는 동의 없음·범위 SELF로 보낸다 — 서버는 나간 행을 동의 꺼짐으로 보므로 옛 허용을 되풀이하면 웹 허용으로 거절된다(403 `WEB_GRANT_NOT_SUPPORTED`). 409는 서버의 `participation`을 그대로 보여 주고 “다른 곳에서 먼저 바뀌었어요” 안내만 한다(D6, 대신 다시 보내지 않음). 스위치는 서버 응답 뒤에만 바뀐다.
+  - **동의 끄기 문구**: 서버 철회 응답에는 무효가 된 대기 명령 수가 없어서, 앱 문구(`web.revokedToast`의 `{n}건`) 대신 수 없는 웹 문구 `web.revokeDone`을 쓴다.
+  - **현황**: 오늘(표시 시간대) 회차를 모두 보이고, 행은 서버가 준 것(내 행 + 공개 멤버)만, 내 행이 비공개면 “나만 보여요”. 스누즈 횟수·명령 보낸 사람은 이 화면 응답에 없어 “스누즈 · 시각 · 본인/그룹 명령 적용”까지만 쓴다.
+  - **G9b 안내 문구**: 사유가 `TRANSFER`(직접 넘김·나가며 고름)와 이름 없는 `AUTO_LEFT`에 맞는 시안 문구가 없어 웹 키(`web.own.transferBy`·`transferAnon`·`leftAnon`)를 새로 썼다(Android도 쓰려면 공용 키로 옮긴다). 이미 떠난 이전 소유자의 이름은 서버가 주는 대로 보인다(design Q2 미결, 코드에 TODO). “확인”은 서버 상태가 없어 브라우저 로컬(`larmu.ownerSeen.<userId>.<groupId>` = 그 변경 시각).
+  - **초대**: 서버 기본(24시간·1회) 대신 시안 문구 “7일 뒤 만료”에 맞춰 `ttlHours: 168`(서버 최대), `maxUses` = 남은 자리(20 − 멤버 수). 토큰은 만든 응답에만 있어 그때 한 번 보이고 목록에는 메타데이터만. 링크는 결정대로 `https://larmu.app/invite#<token>`(개발 서버에서도 같은 주소). 복사 실패면 주소 칸을 선택해 둔다.
+  - **초대 수락·웹 가입(사용자 결정 대기)**: `/invite`는 로그인 없이 열리는 경계 페이지다. 지금은 토큰을 어떤 요청에도 보내지 않고 “Larmu 앱에서 여세요”만 보인다. 허용되면 이 페이지에 미리보기(`/invites/preview`, 본문)·수락·`enroll`을 붙인다.
+  - **승계 미리보기**: W3에는 웹 나가기 흐름이 없어(시안에 웹 화면 없음) `/succession-preview`를 부르지 않는다. W5 계정 삭제에서 소유자만·흐름당 한 번 부른다(사용자당 시간 20회).
+  - **구슬 색**: 시안의 6색을 웹 코드에 두었다. 색 없는 옛 그룹은 그룹 ID 끝 16진수 4자리 mod 6(모든 클라이언트가 같은 규칙을 써야 같은 색 — Android와 맞출 때 ui-contract로 옮길 후보).
+  - **복수형**: i18n 로더가 `{n}`이 숫자이고 `.one` 키가 있으면 `Intl.PluralRules`로 고른다(ui-contract/README 8항).
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 

@@ -14,7 +14,10 @@ export interface Conflict {
   alarmId: string;
   base: Content;
   baseRevision: string;
+  /** What was sent (title trimmed, a blank title defaulted): compared with base and latest. */
   mine: Content;
+  /** The editor's own input, given back by “edit again” (absent: same as [mine]). */
+  draft?: Content;
   latest: Alarm;
 }
 

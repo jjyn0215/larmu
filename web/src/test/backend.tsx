@@ -25,7 +25,8 @@ export const profile = (userId = USER_ID, name = '지민') => ({
 
 export const errorBody = (code: string, extra: Record<string, unknown> = {}) => ({ code, messageKey: `error.${code}`, requestId: 'r-1', ...extra });
 
-export function alarm(id: string, o: { title?: string; time?: string; days?: number; zone?: string; enabled?: boolean; groupId?: string; optedIn?: boolean; rev?: string; canEdit?: boolean; by?: string } = {}) {
+export function alarm(id: string, o: { title?: string; time?: string; days?: number; zone?: string; enabled?: boolean; groupId?: string; optedIn?: boolean; rev?: string; canEdit?: boolean; by?: string;
+  allowRemoteDismiss?: boolean; allowRemoteSnooze?: boolean; dismissScope?: string } = {}) {
   return {
     definition: {
       alarmId: id, scope: o.groupId ? 'GROUP' : 'PERSONAL', ownerUserId: o.groupId ? undefined : USER_ID, groupId: o.groupId, title: o.title ?? 'Wake', revision: o.rev ?? '12',
@@ -33,15 +34,18 @@ export function alarm(id: string, o: { title?: string; time?: string; days?: num
         startDate: '2026-10-01', enabled: o.enabled ?? true },
       updatedAt: '2026-10-20T00:00:00Z', ...(o.by ? { updatedByDisplayName: o.by } : {}),
     },
-    participation: { alarmId: id, userId: USER_ID, optedIn: o.optedIn ?? true, revision: '1', snoozeMinutes: 9, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES',
-      allowRemoteDismiss: false, allowRemoteSnooze: false, dismissConsentEpoch: '1', snoozeConsentEpoch: '1' },
+    participation: { alarmId: id, userId: USER_ID, optedIn: o.optedIn ?? true, revision: '1', snoozeMinutes: 5, dismissScope: o.dismissScope ?? 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES',
+      allowRemoteDismiss: o.allowRemoteDismiss ?? false, allowRemoteSnooze: o.allowRemoteSnooze ?? false, dismissConsentEpoch: '1', snoozeConsentEpoch: '1' },
     canEdit: o.canEdit ?? true,
   };
 }
 
-export const group = (role = 'OWNER', name = '우리 가족') => ({
+export const group = (role = 'OWNER', name = '우리 가족', extra: Record<string, unknown> = {}) => ({
   groupId: GROUP_ID, name, revision: '1', role, memberCount: 3, archived: false, membershipEpoch: '1', shareResponse: false, shareRevision: '1', successorConsent: false, color: 0,
+  ...extra,
 });
+
+export const member = (userId: string, displayName: string, role: string, joinedAt = '2026-10-01T00:00:00Z') => ({ userId, displayName, role, joinedAt });
 
 export function planItem(alarmId: string, plannedAt: string, displayLocalDate: string, o: { title?: string; optedIn?: boolean; scope?: 'PERSONAL' | 'GROUP' } = {}) {
   return { occurrenceId: `${alarmId}-${plannedAt}`, alarmId, scheduleVersion: '1', plannedAt, alarmLocalDate: displayLocalDate, displayLocalDate, localLabel: plannedAt,
@@ -58,6 +62,9 @@ export interface BackendOptions {
   handle?: (seen: Seen) => Answer | undefined;
   /** userId of `POST /sessions/web` answers and the profile after it. */
   signInAs?: () => string;
+  members?: unknown[];
+  occurrences?: unknown[];
+  invites?: unknown[];
 }
 
 export function backend(o: BackendOptions = {}) {
@@ -78,6 +85,43 @@ export function backend(o: BackendOptions = {}) {
     if (s.path === '/alarms' && s.method === 'GET') return { body: { alarms: o.alarms ?? [] } };
     if (s.path === '/plan') return { body: { displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23', from: '2026-10-20T00:00:00Z', to: '2026-10-27T00:00:00Z',
       items: o.plan?.(s) ?? [], generatedAt: '2026-10-20T00:00:00Z', truncated: false } };
+    const gm = /^\/groups\/([^/]+)(\/occurrences|\/invites|\/members\/([^/]+)|\/members\/me\/sharing)?$/.exec(s.path);
+    if (gm) {
+      const g = (o.groups ?? []).find((x) => (x as { groupId: string }).groupId === gm[1]) as Record<string, unknown> | undefined;
+      if (!g) return { status: 404, body: errorBody('NOT_FOUND') };
+      const members = (o.members ?? []) as { userId: string; role: string }[];
+      if (!gm[2]) return { body: { group: g, members } };
+      if (gm[2] === '/occurrences') return { body: { items: o.occurrences ?? [] } };
+      if (gm[2] === '/invites' && s.method === 'GET') return { body: { invites: o.invites ?? [] } };
+      if (gm[2] === '/invites' && s.method === 'POST') {
+        return { status: 201, body: { inviteId: 'inv-new', token: 'tok_ABCDEFGHIJKLMNOPQRSTUV', expiresAt: '2030-01-08T00:00:00Z', maxUses: (s.body as { maxUses: number }).maxUses } };
+      }
+      if (gm[2] === '/members/me/sharing') {
+        const b = s.body as { shareResponse: boolean };
+        return { body: { groupId: gm[1], shareResponse: b.shareResponse, shareRevision: '2' } };
+      }
+      if (gm[3] && s.method === 'PATCH') {
+        const role = (s.body as { role: string }).role;
+        const next = members.map((x) => (x.userId === gm[3] ? { ...x, role } : role === 'OWNER' && x.role === 'OWNER' ? { ...x, role: 'ADMIN' } : x));
+        const mine = next.find((x) => x.userId === USER_ID)?.role ?? g.role;
+        return { body: { group: { ...g, role: mine, revision: '2' }, members: next } };
+      }
+    }
+    if (/^\/invites\/[^/]+$/.test(s.path) && s.method === 'DELETE') return { status: 204 };
+    const pm = /^\/alarms\/([^/]+)\/(participation|consents\/revoke)$/.exec(s.path);
+    if (pm) {
+      const a = (o.alarms ?? []).find((x) => (x as { definition: { alarmId: string } }).definition.alarmId === pm[1]) as { participation: Record<string, unknown> } | undefined;
+      const p = a?.participation ?? {};
+      if (pm[2] === 'participation') {
+        const b = s.body as Record<string, unknown>;
+        const off = b.optedIn === false;
+        return { body: { ...p, ...b, baseRevision: undefined, consentConfirmed: undefined, revision: String(Number(b.baseRevision) + 1),
+          allowRemoteDismiss: off ? false : b.allowRemoteDismiss, allowRemoteSnooze: off ? false : b.allowRemoteSnooze } };
+      }
+      const type = (s.body as { type: string }).type;
+      return { body: { ...p, revision: String(Number(p.revision ?? 1) + 1),
+        allowRemoteDismiss: type === 'SNOOZE' ? p.allowRemoteDismiss : false, allowRemoteSnooze: type === 'DISMISS' ? p.allowRemoteSnooze : false } };
+    }
     const m = /^\/alarms\/([^/]+)\/(plan|devices)$/.exec(s.path);
     if (m?.[2] === 'plan') return { body: { alarmId: m[1], scheduleVersion: '1', planAlgorithmVersion: 1, displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23',
       occurrences: (o.plan?.(s) ?? []).filter((i) => (i as { alarmId: string }).alarmId === m[1]), generatedAt: '2026-10-20T00:00:00Z' } };

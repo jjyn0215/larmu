@@ -76,6 +76,31 @@ describe('ApiClient', () => {
     expect(posts.at(-1)?.headers['X-CSRF-Token']).toBe('csrf-new');
   });
 
+  it('sets participation with PUT, the whole body, CSRF and the key; a 409 brings the server’s participation (W4, D6)', async () => {
+    const body = { optedIn: false, snoozeMinutes: 5, dismissScope: 'SELF_DEVICES' as const, snoozeScope: 'SELF_DEVICES' as const,
+      allowRemoteDismiss: false, allowRemoteSnooze: false, baseRevision: '9007199254740993' };
+    let conflict = false;
+    const { fetcher, seen } = fakeFetch((r) => {
+      if (r.path === '/sessions/csrf') return { body: { csrfToken: 'csrf-1' } };
+      if (conflict) return { status: 409, body: { ...error('REVISION_CONFLICT'), currentRevision: '14', participation: { ...participation, revision: '14' } } };
+      return { body: { ...participation, optedIn: false, allowRemoteSnooze: false } };
+    });
+    const api = new ApiClient({ fetch: fetcher });
+    const ok = await api.setParticipation(ALARM, body, 'part-key-1');
+    expect(ok.ok && ok.value.optedIn).toBe(false);
+    const put = seen[1];
+    expect(`${put.method} ${put.path}`).toBe(`PUT /alarms/${ALARM}/participation`);
+    expect(put.body).toEqual(body);
+    expect(put.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-1', 'Idempotency-Key': 'part-key-1' });
+    conflict = true;
+    const stale = await api.setParticipation(ALARM, body, 'part-key-2');
+    expect(stale.ok).toBe(false);
+    if (!stale.ok) {
+      expect(stale.kind).toBe('REJECTED');
+      expect(stale.error?.participation?.revision).toBe('14');
+    }
+  });
+
   it('reads every failure with the shared rule', async () => {
     const cases: [number, string][] = [[400, 'REJECTED'], [401, 'REAUTH'], [403, 'TERMINAL'], [404, 'TERMINAL'], [408, 'BACKOFF'], [409, 'REJECTED'],
       [410, 'TERMINAL'], [422, 'REJECTED'], [429, 'BACKOFF'], [500, 'BACKOFF'], [503, 'BACKOFF']];

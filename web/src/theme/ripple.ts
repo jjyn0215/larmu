@@ -1,7 +1,7 @@
 import { mediaMatches, REDUCED_MOTION } from '../platform/media';
 
 /** Controls that answer a press with the M3 state layer spreading from the pressed point (README 모션 스펙: 리플). */
-export const RIPPLE_TARGETS = '.btn, .icon-btn, .rm-item, .web-nav a, [data-ripple]';
+export const RIPPLE_TARGETS = '.btn, .icon-btn, .rm-item, .web-nav a, .gcard, .wtabs button, .cf-opt, .ev, .day, .seg > button, [data-ripple]';
 
 /**
  * Spread 420ms `(.2,0,0,1)` from scale .08 to the farthest corner, then fade 260ms (shown at least 140ms). Reduced motion:
