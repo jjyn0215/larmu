@@ -192,8 +192,13 @@ data class SessionGrant(
 
 @Serializable data class DeviceLoginResponse(val device: DeviceDto, val session: SessionGrant)
 
-/** POST /sessions/web: token exchange to an HttpOnly cookie session; [csrfToken] goes in X-CSRF-Token on writes. */
-@Serializable data class WebSessionRequest(val idToken: String)
+/**
+ * POST /sessions/web: token exchange to an HttpOnly cookie session; [csrfToken] goes in X-CSRF-Token on writes.
+ * [deviceName] (S1-d3): the browser as the user reads it (e.g. “Chrome · Windows”). A string is stored as the new browser row's
+ * name when it meets the G3 rule (1..40 code points; no Cc/Cf/Zl/Zp or unpaired surrogates) and is ignored otherwise — it never
+ * blocks the sign-in. Absent or `null` = no name. A non-string value is 400 like any malformed body (strict decoding).
+ */
+@Serializable data class WebSessionRequest(val idToken: String, val deviceName: String? = null)
 
 @Serializable
 data class WebSessionResponse(

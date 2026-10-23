@@ -740,3 +740,17 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - 웹 zod 스키마(`ReplacedWebSessionDto`, `WebSessionResponse.replaced`)와 골든 `WebSessionResponse.replaced`(이름 있는 교체 세션)를 갱신했다. 웹 화면 문구는 M5 몫이다(예: “Firefox · 회사(울리던 브라우저)가 로그아웃됐어요”, 이름이 없으면 “다른 브라우저”).
 - 테스트: `S1dTest`에서 울리던 이름 있는 세션이 교체되면 `wasRinging=true`, 이름과 마지막 접속도 맞다. 울리지 않던 세션은 `wasRinging=false`·이름 생략, PAID에서 FREE로 바꾼 뒤 교체된 3개는 모두 `wasRinging=true`, 동시 로그인 6개에서 `replaced` 합계는 5다. `ApiContractTest`에서 이전 본문을 그대로 읽고 생략값은 직렬화하지 않는다.
 - 검증(`larmu-heavy`, `--max-workers=2`): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 169, shared JVM 30, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과, `pnpm -C web build` 통과. Flyway 변경 없음.
+
+### 14.9 S1-d3 후속: 웹 로그인 때 브라우저 이름 받기 (2026-10-24, 브랜치 `s1d3`)
+
+- `WebSessionRequest`에 선택 필드 `deviceName`(예: “Chrome · Windows”)을 추가만 했다. 서버는 앞뒤 공백을 지운 **문자열**이 G3 기기 이름 규칙에 맞으면 새 웹 기기 행의 `display_name`으로 저장한다. 맞지 않는 문자열은 **400 없이 버리고** 이름 없이 저장한다(로그인을 막지 않음). 필드가 없거나 `null`이면 이름이 없다. **문자열이 아닌 `deviceName`(숫자·불리언·객체·배열)은 400 `INVALID_REQUEST`**다(다른 잘못된 본문과 같은 strict 디코딩). `PATCH /devices/{id}`·`POST /devices`의 이름 검사(400 `INVALID_DEVICE_NAME`)도 같은 규칙 함수를 쓴다.
+- **G3 이름 규칙(리뷰 alt2 반영으로 강화)**: 공백을 지운 뒤 1~40 코드 포인트(이모지 하나 = 1, PostgreSQL `char_length`와 같음). 다음 Unicode 일반 범주가 하나라도 있으면 거부한다: Cc(제어문자), **Cf**(U+202E·U+2066 같은 bidi 제어, U+200B·U+200D·U+FEFF 같은 폭 없는 문자), **Zl·Zp**(U+2028·U+2029), 짝 없는 서로게이트(Cs). 이름이 다른 화면에서 순서를 뒤집거나 숨거나 줄을 끊지 못하게 하려는 것이다. 그 결과 ZWJ(U+200D)로 이은 이모지(👩‍💻 등)와 태그 문자를 쓰는 지역 깃발은 이름으로 쓸 수 없다. 이 규칙은 앱·웹의 기기 이름 바꾸기(G3 `PATCH`)와 앱 로그인 이름에도 함께 적용된다. 그전에 저장된 이름은 그대로 둔다(다시 검사하지 않음).
+- 그래서 기기 목록, 422의 `activeRingers`, 로그인 응답의 `replaced[].deviceName`이 이름을 갖는다. 이름을 보내지 않은 웹(지금 웹 `signIn`)은 전과 같다.
+- **이전 행의 사용자 이름을 이어받지 않는다(결정).** 웹 행은 로그인 한 번이고, 서버는 새 로그인이 같은 브라우저인지 알 수 없다(설치 ID 같은 브라우저 식별자가 없고 쿠키를 지우면 새 행이다). 무료는 웹 세션이 1개라 다른 PC에서 로그인하면 이전 브라우저가 교체되는데, 이름을 이어받으면 새 PC가 “집 PC”로 보인다. 그러면 `replaced`·`activeRingers`로 “어느 브라우저가 꺼졌나”를 알리려던 목적과 반대가 된다. 사용자가 G3로 바꾼 이름은 그 행에 남고, 교체될 때 `replaced[].deviceName`으로 새 브라우저에 알려진다. 같은 브라우저에서 이름을 이어 쓰려면 웹이 바꾼 이름을 브라우저 로컬에 두었다가 다음 로그인의 `deviceName`으로 보내면 된다(M5 선택, 서버가 행끼리 연결하지 않음).
+- **배포 순서**: 웹이 `deviceName`을 보내는 변경은 **이 서버를 배포한 뒤에** 출시한다. 이전 서버는 요청을 strict로 읽어 모르는 키 `deviceName`에 400을 주므로 웹 로그인이 막힌다. 같은 이유로 서버를 이 커밋 이전으로 되돌릴 때는 **웹도 함께 되돌린다**(또는 웹이 이름을 보내지 않게 먼저 내린다).
+- 웹 zod 스키마는 응답만 다루므로 바뀐 것이 없다. 골든은 첫 웹 로그인이 이름을 보내도록 바꿨다(`WebSessionResponse.replaced`의 `deviceName`이 로그인 이름, `ApiError.ringerLimit`의 `activeRingers` 이름 `Chrome · Windows`). 웹 `client.ts` `signIn`이 이름을 보내는 것은 M5 몫이다.
+- 테스트:
+  - `S1dTest.webSignInNamesTheBrowserRow`: 공백을 지운 이름이 저장되고, 422 `activeRingers`에 그 이름이 나온다. G3로 바꾼 이름이 교체 때 `replaced`로 전달되고 새 행은 이름을 이어받지 않는다. 빈 문자열·공백만·41자·제어문자는 201에 이름 없음이고, 40자는 저장된다.
+  - `S1dTest.deviceNamesRefuseInvisibleAndBidiCharacters`(리뷰 반영): U+202E·U+2066·U+200B·U+200D·U+2028·U+2029·U+FEFF·짝 없는 서로게이트(앞·뒤)·BEL은 `PATCH` 400 `INVALID_DEVICE_NAME`이고 로그인에서는 버려진다. 이모지 40개는 저장되고 41개는 버려진다(`PATCH`는 400). `"deviceName": null`은 이름 없음, 숫자·불리언·객체·배열은 400 `INVALID_REQUEST`다.
+  - `ApiContractTest`: 토큰만 있는 이전 요청 본문도 strict로 그대로 읽힌다.
+- 검증(`larmu-heavy`, `--max-workers=2`): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 171, shared JVM 30, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과. Flyway 변경 없음.
