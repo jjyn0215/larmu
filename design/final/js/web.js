@@ -52,18 +52,67 @@
   function wrapWin(host, page) {
     return h('div', { class: 'webwin' }, h('div', { class: 'chrome', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('span', { class: 'url' }, 'larmu.app/' + page)), host);
   }
+  /* 웹 로그인 = 웹 가입(개정 8): 만 16세 이상 확인 → Google → 계정이 없으면 여기서 만든다(POST /account/enroll → POST /sessions/web).
+     웹 로그인은 플랜당 1개(무료) — 새 브라우저에서 로그인하면 이전 브라우저가 로그아웃되고(401 SESSION_REVOKED, reason REPLACED_BY_NEW_WEB_SESSION) 그 브라우저의 울림 등록도 풀린다 */
+  function signIn(user, opts) {
+    const st = S(), ui = U();
+    st.loggedIn = true; st.onboarded = true; st.user = user;
+    if (opts && opts.fresh) { st.groups = []; st.alarms = st.alarms.filter((a) => a.owner === 'local'); st.devices = st.devices.filter((d) => d.web); st.history = []; }
+    ui.webOut = null; ui.webSignup = null; ui.webNewAccount = false;
+    LA.model.flushRevokes(); save(); toast(t(opts && opts.fresh ? 'web.signup.done' : 'login.done'));
+  }
   function loginView() {
     const ui = U();
     const ok = !!ui.webAge;
+    if (ui.webSignup) return signupView();
+    const out = ui.webOut === 'replaced' ? h('div', { class: 'note callout warn', role: 'status', 'data-k': 'wso' }, icon('alert', 20),
+      h('div', null, h('b', null, t('web.sessionReplaced')), h('p', { class: 'muted small' }, t('wso.body', { n: LA.PLAN.webSessions })))) : null;
     return h('main', { class: 'web-main web-login' },
       h('div', { class: 'panel glass login-panel' }, LA.logo(40),
         h('h1', null, t('web.loginTitle')),
+        out,
         h('p', { class: 'muted' }, t('web.loginBody')),
         h('label', { class: 'checkrow' }, h('input', { type: 'checkbox', checked: ok, 'data-k': 'wl-age', onchange: (e) => { ui.webAge = e.target.checked; rerender(); } }), h('span', null, t('web.age'))),
       h('button', { class: 'btn btn-primary btn-lg btn-block', disabled: !ok, 'data-k': 'wl-google',
-          onclick: () => { if (!W.requireOnline()) return; const st = S(); st.loggedIn = true; st.onboarded = true; st.user = { id: 'demo-account', name: LA.ME, email: 'ji•••@gmail.com', initial: { ko: '지', en: 'J' } }; LA.model.flushRevokes(); save(); toast(t('login.done')); } }, t('web.google')),
+          onclick: () => {
+            if (!W.requireOnline()) return;
+            if (ui.webNewAccount) { ui.webSignup = { name: '' }; rerender(); return; } // 이 Google 계정으로 만든 계정이 없음 → 가입 단계(아직 아무것도 만들지 않음)
+            signIn({ id: 'demo-account', name: LA.ME, email: 'ji•••@gmail.com', initial: { ko: '지', en: 'J' } });
+          } }, t('web.google')),
         h('p', { class: 'muted small' }, t('web.googleNote'))));
   }
+  /* 웹 가입: 이름은 Google 이름을 기본값으로(서버 규칙 1~40자), 만들기 전에는 서버에 아무것도 보내지 않는다. 시작 플랜은 무료 */
+  function signupView() {
+    const ui = U(), d = ui.webSignup;
+    const fid = 'wsg-name';
+    return h('main', { class: 'web-main web-login' },
+      h('section', { class: 'panel glass login-panel', 'aria-labelledby': 'wsg-t', 'data-k': 'wsg' }, LA.logo(40),
+        h('h1', { id: 'wsg-t' }, t('web.signup.title')),
+        h('p', { class: 'muted' }, t('web.signup.body')),
+        h('label', { class: 'lbl', for: fid }, t('inv.display')),
+        h('input', { class: 'field', id: fid, autocomplete: 'name', value: d.name, placeholder: t('inv.displayPh'), maxlength: 40, 'aria-describedby': 'wsg-hint' + (d.err ? ' wsg-err' : ''), 'aria-invalid': d.err ? 'true' : null, 'data-k': 'wsg-name',
+          oninput: (e) => { d.name = e.target.value; d.err = false; } }),
+        d.err ? h('p', { class: 'small warn-ink', id: 'wsg-err', role: 'alert' }, t('inv.needName')) : null,
+        h('p', { class: 'muted small', id: 'wsg-hint' }, t('gn.displayHint')),
+        h('p', { class: 'muted small', 'data-k': 'wsg-plan' }, t('plan.freeLine', { devices: LA.PLAN.alarmDevices, ringers: LA.PLAN.webRingers, sessions: LA.PLAN.webSessions })),
+        h('p', { class: 'muted small' }, t('web.signup.policy')),
+        h('div', { class: 'dl-acts' },
+          h('button', { class: 'btn btn-glass', 'data-k': 'wsg-cancel', onclick: () => { ui.webSignup = null; rerender(); } }, t('common.cancel')),
+          h('button', { class: 'btn btn-primary', 'data-k': 'wsg-create', onclick: () => {
+            const name = (d.name || '').trim();
+            if (!name) { d.err = true; rerender(); const f = document.getElementById(fid); if (f) f.focus(); return; }
+            if (!W.requireOnline()) return;
+            signIn({ id: 'new-account', name: { ko: name, en: name }, email: 'mi•••@gmail.com', initial: { ko: name.slice(0, 1), en: name.slice(0, 1).toUpperCase() } }, { fresh: true });
+          } }, t('web.signup.create')))));
+  }
+  /* 시연: 다른 브라우저에서 같은 계정으로 로그인함 → 이 브라우저는 로그아웃(울림 등록도 풀림) */
+  W.demoReplaced = function () {
+    const st = S(), ui = U();
+    W.clearRing();
+    if (st.webRing) st.webRing.on = false;
+    st.loggedIn = false; ui.webOut = 'replaced'; ui.webAge = false; ui.webDialog = null; ui.webPeek = null;
+    save(); rerender();
+  };
 
   /* ---------- 일정: 표 ⇄ 캘린더 + 사이드 피크 ---------- */
   function schedulesPage() {
@@ -410,7 +459,7 @@
     }
     if (d.kind === 'limit') {
       return h('div', { class: 'wdialog glass', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'wd-t' },
-        h('h2', { id: 'wd-t' }, t('lim.devTitle')), h('p', null, t('lim.devBody')), h('p', { class: 'code-chip' }, '422 DEVICE_LIMIT_EXCEEDED'),
+        h('h2', { id: 'wd-t' }, t('lim.devTitle', { n: LA.PLAN.alarmDevices })), h('p', null, t('lim.devBody')), h('p', { class: 'code-chip' }, '422 DEVICE_LIMIT_EXCEEDED'),
         h('div', { class: 'dl-acts' }, h('button', { class: 'btn btn-primary', 'data-k': 'wd-ok', onclick: close }, t('common.ok'))));
     }
     return null;
@@ -450,7 +499,7 @@
     const st = S();
     const frag = h('div');
     const n = st.devices.filter((d) => !d.web && d.receive).length;
-    frag.append(h('div', { class: 'web-head' }, h('div', null, h('h1', { id: 'web-title', tabindex: '-1' }, t('set.devices')), h('p', null, t('dev.count', { n, max: 5 }) + ' · ' + t('dev.webNotCounted')))));
+    frag.append(h('div', { class: 'web-head' }, h('div', null, h('h1', { id: 'web-title', tabindex: '-1' }, t('set.devices')), h('p', null, t('dev.count', { n, max: LA.PLAN.alarmDevices }) + ' · ' + t('dev.webNotCounted', { n: LA.PLAN.alarmDevices })))));
     frag.append(W.ringPanel());
     const tbl = h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['device', 'receive', 'apply', 'seen'].map((k) => h('th', { scope: 'col' }, t('web.col.' + k))))));
     const tb = h('tbody');
@@ -458,16 +507,17 @@
       const w = LA.mobile.deviceWorst(d);
       tb.append(h('tr', null,
         h('td', null, h('div', { class: 'mcell' }, icon(d.kind === 'web' ? 'globe' : d.kind, 22), h('div', null, h('div', { class: 'nm' }, d.name + (d.web ? ' · ' + t('web.thisBrowser') : '')), h('div', { class: 'sub' }, d.web ? W.webRowSub(d) : d.os)))),
-        h('td', null, d.web ? h('span', { class: 'muted' }, t('dev.notAlarm')) : UI.sw(d.receive, t('dev.receiveA11y', { name: d.name }), (v) => {
+        h('td', null, d.web ? h('span', { class: 'muted' }, t('dev.notAlarm', { n: LA.PLAN.alarmDevices })) : UI.sw(d.receive, t('dev.receiveA11y', { name: d.name }), (v) => {
           if (!W.requireOnline()) return;
-          if (v && st.devices.filter((x) => !x.web && x.receive).length >= 5) { U().webDialog = { kind: 'limit' }; rerender(); return; }
+          if (v && st.devices.filter((x) => !x.web && x.receive).length >= LA.PLAN.alarmDevices) { U().webDialog = { kind: 'limit' }; rerender(); return; }
           d.receive = v; save(); rerender(); toast(t(v ? 'dev.onToast' : 'dev.offToast', { name: d.name }));
         }, { k: 'wdv-' + d.id })),
         h('td', null, d.web ? '—' : UI.statusLine(w.state, w.failed ? t('dev.failedN', { n: w.failed }) : d.rev ? 'rev ' + d.rev : null, 'wd-' + d.id)),
         h('td', null, fmt.ago(d.seenMin))));
     });
     tbl.append(tb);
-    frag.append(h('section', { class: 'panel glass' }, h('div', { class: 'tbl-wrap' }, tbl), h('p', { class: 'muted small hint' }, t('dev.inactive90'))));
+    frag.append(h('section', { class: 'panel glass' }, h('div', { class: 'tbl-wrap' }, tbl), h('p', { class: 'muted small hint' }, t('dev.inactive90')),
+      h('p', { class: 'muted small hint', 'data-k': 'wdev-plan' }, t('plan.freeLine', { devices: LA.PLAN.alarmDevices, ringers: LA.PLAN.webRingers, sessions: LA.PLAN.webSessions }))));
     return frag;
   }
   function accountPage() {

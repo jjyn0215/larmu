@@ -45,9 +45,9 @@
     ['', '앱 · 알람'], ['edit', '알람 편집 · 그룹'], ['edit-new', '새 알람'], ['edit-kb', '시간 직접 입력'], ['consent', '수신 동의 2단계'], ['result', '저장 결과 · 첫 저장'], ['conflict', '일정 충돌 409'], ['draft', '오프라인 그룹 초안'],
     ['', '앱 · 울림'], ['ring', '울림'], ['ring-multi', '동시 울림'], ['history', '기록'],
     ['', '앱 · 함께'], ['together', '함께'], ['group', '그룹 상세'], ['members', '멤버와 역할'], ['group-new', '그룹 만들기'], ['leave-owner', '나가기 · 소유권 자동 승계'], ['owner-new', '소유권 넘겨받음'], ['invite', '초대 미리보기'],
-    ['', '앱 · 설정'], ['settings', '계정·설정'], ['readiness', '준비 상태'], ['devices', '기기 · 적용 상태'], ['device-limit', '기기 5대 초과'], ['data', '내 데이터'], ['delete', '계정 삭제'],
-    ['', '웹 관리'], ['web', '일정 · 표'], ['web-cal', '일정 · 캘린더'], ['web-peek', '사이드 피크'], ['web-groups', '그룹 현황'], ['web-members', '멤버와 권한'], ['web-devices', '기기'],
-    ['', '웹 보조 울림'], ['web-ring-setup', '켜기 ①~③ 온보딩'], ['web-ring-denied', '알림 권한 거부'], ['web-ring', '웹 울림'], ['web-ring-late', '지연 울림'], ['web-ring-multi', '동시 울림'],
+    ['', '앱 · 설정'], ['settings', '계정·설정'], ['readiness', '준비 상태'], ['devices', '기기 · 적용 상태'], ['device-limit', '기기 한도(무료 3대) · 기존 초과 유지'], ['data', '내 데이터'], ['delete', '계정 삭제'],
+    ['', '웹 관리'], ['web-signup', '웹 가입(16+ → Google → 계정 만들기)'], ['web-replaced', '다른 브라우저 로그인으로 로그아웃'], ['web', '일정 · 표'], ['web-cal', '일정 · 캘린더'], ['web-peek', '사이드 피크'], ['web-groups', '그룹 현황'], ['web-members', '멤버와 권한'], ['web-devices', '기기'],
+    ['', '웹 보조 울림'], ['web-ring-setup', '켜기 ①~③ 온보딩'], ['web-ring-limit', '울리는 브라우저 한도 → 바꾸기'], ['web-ring-denied', '알림 권한 거부'], ['web-ring', '웹 울림'], ['web-ring-late', '지연 울림'], ['web-ring-multi', '동시 울림'],
     ['web-ring-snoozed', '스누즈 카운트다운'], ['web-ring-again', '스누즈 뒤 다시 울림'], ['web-ring-takeover', '리더 탭 교대 · 이어 울림'], ['web-ring-stopped', '휴대폰에서 멈춤'], ['web-ring-group', '그룹 명령으로 멈춤(스누즈)'], ['web-ring-phone-first', '휴대폰 스누즈 먼저 받음(안 울림)'], ['web-sound-locked', '소리 잠김'], ['web-missed', '놓친 알람'], ['web-mobile', '모바일 브라우저(숨김)']
   ];
   const NOTES = {
@@ -64,7 +64,7 @@
     history: { p: ['가는 숫자 시각 + 유리 목록'], r: ['해제/스누즈/자동 종료/미확인/그룹 명령/시험', '그룹 명령은 내 응답 아님'], a: ['필터 칩 = M3 Filter chip(선택 시 채움)'] },
     settings: { p: ['유리 목록 묶음'], r: ['언어·12/24·기본 시간대 분리(언어가 시각·ID를 바꾸지 않음)', '그룹별 응답 공개 기본 꺼짐', '원격 허용 목록·철회 설명', '운영자·문의는 출시 전 입력'], a: ['언어: Android 13+ 앱별 언어(per-app language)와 연동'] },
     data: { p: ['로컬/계정 카드 분리'], r: ['JSON = 본인 데이터만(타인 응답·토큰 제외)', '계정 삭제: 소유 그룹마다 “소유권이 △△님에게 넘어가요. 다른 사람을 고를까요?” → 재인증 → 진행 상태 4단계', '고르지 않으면 자동 승계, 받을 사람 없으면 보관 · 삭제를 막지 않음'], a: ['파일 저장은 Storage Access Framework(CreateDocument)'] },
-    devices: { p: ['Linear 상태 아이콘 → 궤도 링(저장 대기 → 서버 저장 → 전달됨 → 적용됨, 실패)'], r: ['알람 받을 기기 5대, 6번째는 422 → 직접 끄기(자동 축출 없음)', '적용됨 ≠ 울림 성공', '웹은 알람 기기 아님'], a: ['90일 미접속 기기는 받기 꺼짐'] },
+    devices: { p: ['Linear 상태 아이콘 → 궤도 링(저장 대기 → 서버 저장 → 전달됨 → 적용됨, 실패)'], r: ['알람 받을 기기는 플랜별(무료 3대), 한도에서 새로 켜면 422 → 직접 끄기(자동 축출 없음), 이미 넘는 기존 계정은 유지', '웹 행의 보조 울림 등록은 앱에서도 끌 수 있음', '적용됨 ≠ 울림 성공', '웹은 알람 기기 아님'], a: ['90일 미접속 기기는 받기 꺼짐'] },
     web: { p: ['Notion: 표 ⇄ 캘린더 보기, 사이드 피크, 사람별 역할 메뉴', 'Linear: 기기별 적용 상태', '앱 울림 화면 재질(크림 해제·유리 스누즈) → 웹 울림 대화상자'], r: ['고정 배너 “탭이 열려 있을 때만 보조로 울려요”(꺼짐·알림 차단·모바일은 다른 문구)', '보조 울림: 기본 꺼짐·브라우저 로컬, 해제·스누즈 기본 ‘이 브라우저만’, 보조 ‘내 기기 모두’(온라인), 그룹 전체 없음', '휴대폰과 동시에 울림, 휴대폰·그룹에서 멈추면 탭도 멈춤 · 5대·적용 상태 대상 아님 · 모바일 브라우저는 울림 설정 숨김', '놓친 알람: 10분 안 지연 울림, 60분 안 소리 없는 알림 + 띠', '서버 계산 다음 울림·적용 상태', '범위는 읽기 전용, 원격 받기는 끄기(철회)만 · 켜기는 Android 앱에서', '소유권 넘기기 확인 대화상자(즉시)'], a: ['768px 이하는 단일 열 · 피크 → 전체 화면 시트(M5)'] }
   };
   const MOTION_NOTES = {
@@ -160,6 +160,12 @@
     ['webRinging', 'webSnoozed', 'webMissed', 'webNotif', 'webPermPrompt', 'webPermFixed', 'tabLeader'].forEach((x) => { ui[x] = null; });
     ui.webMobile = k === 'web-mobile';
     if (/^web-(ring|sound|missed|mobile)/.test(k)) { openWebRing(k); return; }
+    if (k === 'web-signup' || k === 'web-replaced') { // 로그아웃 상태의 웹 화면(개정 8)
+      LA.store.reset('demo'); ui.view = 'web'; ui.webPage = 'schedules'; ui.webAge = false; ui.webSignup = null;
+      ui.webNewAccount = k === 'web-signup'; ui.webOut = null;
+      if (k === 'web-replaced') { const r = LA.web.ringState(); r.on = true; r.perm = 'granted'; LA.web.demoReplaced(); return; }
+      S().loggedIn = false; LA.store.save(); app.render(); return;
+    }
     const web = { web: ['schedules', 'table'], 'web-cal': ['schedules', 'calendar'], 'web-peek': ['schedules', 'table'], 'web-groups': ['groups', null, 'status'], 'web-members': ['groups', null, 'members'], 'web-devices': ['devices'] }[k];
     if (web) {
       if (!S().loggedIn) LA.store.reset('demo');
@@ -222,8 +228,10 @@
     if (!S().loggedIn) LA.store.reset('demo');
     const W = LA.web, r = W.ringState();
     ui.view = 'web'; ui.webView = 'table'; ui.webPeek = null; ui.webDialog = null; ui.webMenu = null;
-    ui.webPage = /setup|denied|mobile/.test(k) ? 'devices' : 'schedules';
+    ui.webPage = /setup|denied|mobile|limit/.test(k) ? 'devices' : 'schedules';
+    S().otherRinger = null;
     if (k === 'web-ring-setup') ui.webDialog = { kind: 'ringSetup', step: 'limits' };
+    else if (k === 'web-ring-limit') { r.on = false; r.perm = 'granted'; r.sound = 'ok'; S().otherRinger = { name: 'Edge · Windows', seenMin: 12 }; ui.webDialog = { kind: 'ringSetup', step: 'limit' }; }
     else if (k === 'web-ring-denied') { r.on = true; r.perm = 'denied'; ui.webDialog = { kind: 'ringSetup', step: 'denied' }; }
     else if (k !== 'web-mobile') { r.on = true; r.perm = 'granted'; r.sound = k === 'web-sound-locked' ? 'locked' : 'ok'; }
     r.ledger = {}; r.srvSeen = {}; r.leaderEpoch = 0; S().ringPlan = {}; // 시연 상태마다 새 회차·새 서버 상태
@@ -280,8 +288,8 @@
     document.title = t('appName') + ' — 최종 시안';
     const r = ui.route.name, sh = ui.sheet && ui.sheet.name;
     const RW = ui.webRinging;
-    const cur = ui.view === 'web' ? (RW ? (RW.late ? 'web-ring-late' : RW.resumed ? 'web-ring-takeover' : RW.cycle > 0 ? 'web-ring-again' : RW.others.length ? 'web-ring-multi' : LA.web.ringState().sound !== 'ok' ? 'web-sound-locked' : 'web-ring')
-      : ui.webDialog && ui.webDialog.kind === 'ringSetup' ? (ui.webDialog.step === 'denied' ? 'web-ring-denied' : 'web-ring-setup')
+    const cur = ui.view === 'web' ? (!S().loggedIn ? (ui.webOut === 'replaced' ? 'web-replaced' : ui.webNewAccount || ui.webSignup ? 'web-signup' : 'web') : RW ? (RW.late ? 'web-ring-late' : RW.resumed ? 'web-ring-takeover' : RW.cycle > 0 ? 'web-ring-again' : RW.others.length ? 'web-ring-multi' : LA.web.ringState().sound !== 'ok' ? 'web-sound-locked' : 'web-ring')
+      : ui.webDialog && ui.webDialog.kind === 'ringSetup' ? (ui.webDialog.step === 'denied' ? 'web-ring-denied' : ui.webDialog.step === 'limit' ? 'web-ring-limit' : 'web-ring-setup')
       : ui.webMobile ? 'web-mobile' : ui.webMissed && ui.webMissed.length ? 'web-missed' : ui.webSnoozed ? (ui.webSnoozed.by === 'group' ? 'web-ring-group' : ui.webSnoozed.by === 'phone' ? 'web-ring-phone-first' : 'web-ring-snoozed') : ui.webPeek ? 'web-peek' : ui.webPage === 'groups' ? (ui.webTab === 'members' ? 'web-members' : 'web-groups') : ui.webPage === 'devices' ? 'web-devices' : ui.webView === 'calendar' ? 'web-cal' : 'web')
       : sh === 'readiness' ? 'readiness' : (sh === 'age' || sh === 'google') ? 'age' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || (sh === 'transfer' && ui.sheet.args && ui.sheet.args.purpose === 'leave')) ? 'leave-owner'
         : r === 'group' && (LA.group(ui.route.id) || {}).ownerNotice ? 'owner-new'

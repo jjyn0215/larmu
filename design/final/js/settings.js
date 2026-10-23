@@ -1,4 +1,4 @@
-/* 알람 앱 최종 시안 — 계정·설정, 내 데이터(열람·JSON 내보내기·삭제), 계정 삭제 진행 상태, 기기(5대 제한·적용 상태). */
+/* 알람 앱 최종 시안 — 계정·설정, 내 데이터(열람·JSON 내보내기·삭제), 계정 삭제 진행 상태, 기기(플랜별 한도 — 무료 3대, 개정 8·적용 상태). */
 (function () {
   'use strict';
   const { h, icon, t, fmt, ui: UI } = LA;
@@ -7,7 +7,7 @@
   const U = () => LA.store.ui;
   const rerender = () => LA.app.render();
   const save = () => LA.store.save();
-  const MAX_DEV = 5;
+  const MAX_DEV = LA.PLAN.alarmDevices; // 플랜 값(무료 3), 제품은 GET /devices의 alarmDeviceLimit
 
   LA.SCREENS.settings = function () {
     const st = S(), set = st.settings;
@@ -235,7 +235,8 @@
     return root;
   };
 
-  /* 기기: 알람 받을 기기 n/5, 6번째는 422 → 다른 기기를 직접 끄게(자동 축출 없음). 기기별 적용 상태 */
+  /* 기기: 알람 받을 기기 n/한도(무료 3), 한도에 닿은 뒤 새로 켜면 422 → 다른 기기를 직접 끄게(자동 축출 없음).
+     이미 한도를 넘는 기존 계정(예: 5/3)은 그대로 받고 새 활성화만 막는다. 웹 행은 알람 기기가 아니지만 보조 울림 등록을 여기서 끌 수 있다. 기기별 적용 상태 */
   M.deviceWorst = function (d) {
     const st = S();
     let worst = null, failed = 0;
@@ -260,10 +261,13 @@
     }
     const on = st.devices.filter((d) => !d.web && d.receive);
     const cur = st.devices.find((d) => d.current);
-    root.append(h('div', { class: 'dev-count' }, h('span', { class: 'thin big-n' }, String(on.length)), h('span', { class: 'muted' }, '/ ' + MAX_DEV), h('span', { class: 'dc-l' }, t('dev.countLabel'))));
+    root.append(h('div', { class: 'dev-count' }, h('span', { class: 'thin big-n' }, String(on.length)), h('span', { class: 'muted' }, '/ ' + MAX_DEV), h('span', { class: 'dc-l' }, t('dev.countLabel'))),
+      h('p', { class: 'muted small hint', 'data-k': 'dev-plan' }, t('plan.freeLine', { devices: MAX_DEV, ringers: LA.PLAN.webRingers, sessions: LA.PLAN.webSessions })));
     if (cur && !cur.receive && on.length >= MAX_DEV) {
       root.append(h('section', { class: 'card glass limit-card' }, h('div', { class: 'dc-h' }, icon('alert', 22), h('h3', null, t('dev.limitTitle'))),
-        h('p', { class: 'desc' }, t('dev.limitBody')), h('p', { class: 'code-chip' }, '422 DEVICE_LIMIT_EXCEEDED'),
+        on.length > MAX_DEV ? h('p', { class: 'desc', 'data-k': 'dev-over' }, t('dev.overBody', { n: on.length, max: MAX_DEV })) // 이미 넘는 기존 계정: 그대로 두고 새 활성화만 막음
+          : h('p', { class: 'desc' }, t('dev.limitBody', { n: MAX_DEV })),
+        h('p', { class: 'code-chip' }, '422 DEVICE_LIMIT_EXCEEDED'),
         h('button', { class: 'btn btn-primary btn-block', disabled: true, 'aria-disabled': 'true', 'data-k': 'dev-this-on' }, t('dev.useThis'))));
     } else if (cur && !cur.receive) {
       root.append(h('section', { class: 'card glass' }, h('p', { class: 'desc' }, t('dev.readyThis')),
@@ -272,11 +276,14 @@
     const list = h('div', { class: 'list glass section' });
     st.devices.slice().sort((a, b) => (b.current - a.current) || (a.web - b.web)).forEach((d) => {
       const w = M.deviceWorst(d);
-      const sub = d.web ? t('dev.webNever') + ' · ' + fmt.ago(d.seenMin)
+      const ringer = d.web && LA.web.ringOn(); // 보조 울림 등록(서버, PUT /devices/{id}/ringer) — 끄기는 본인의 어느 기기에서든
+      const sub = d.web ? t('dev.webNever') + ' · ' + fmt.ago(d.seenMin) + (ringer ? ' · ' + t('dev.ringerOn') : '')
         : d.os + ' · ' + fmt.ago(d.seenMin) + (d.rev ? ' · rev ' + d.rev : '');
-      const end = d.web ? h('span', { class: 'role-tag' }, t('dev.notAlarm'))
+      const end = d.web ? (ringer ? h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'dv-ringer-' + d.id, 'aria-label': t('dev.ringerOffA11y', { name: d.name }),
+        onclick: () => { if (!M.requireOnline()) return; LA.web.ringState().on = false; save(); M.toast(t('dev.ringerOffToast', { name: d.name })); } }, t('dev.ringerOff'))
+        : h('span', { class: 'role-tag' }, t('dev.notAlarm', { n: MAX_DEV })))
         : UI.sw(d.receive, t('dev.receiveA11y', { name: d.name }), (v) => {
-          // 켜기는 서버가 5대 한도를 확인해야 해서 온라인 전용. 끄기는 철회처럼 바로 반영하고, 오프라인이면 철회 outbox로 연결 후 먼저 보낸다
+          // 켜기는 서버가 플랜 한도를 확인해야 해서 온라인 전용. 끄기는 철회처럼 바로 반영하고, 오프라인이면 철회 outbox로 연결 후 먼저 보낸다
           if (v && !M.requireOnline()) return;
           if (v && st.devices.filter((x) => !x.web && x.receive).length >= MAX_DEV) { M.dialog('limit', { kind: 'devices' }); return; }
           d.receive = v;

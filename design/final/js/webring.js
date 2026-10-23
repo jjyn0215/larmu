@@ -1,9 +1,10 @@
 /* 알람 앱 최종 시안 — 웹 보조 울림(PRD 개정 7 FR-030, docs/web-ringing-plan.md, 사용자 결정 W-D1~W-D10 2026-10-22).
    웹은 **탭이 열려 있을 때만(백그라운드 탭 포함) 울리는 보조 알람**이다. 브라우저 알림 + 소리 + 웹 울림 대화상자, 서비스워커 푸시·서버 정시 푸시 없음.
-   - 설정은 브라우저 로컬(제품: IndexedDB, 사용자별)·기본 꺼짐, 켜면 참여 중인 모든 알람, 알람별로 끈다(W-D6). 서버·다른 기기는 켰는지 모른다.
+   - 기본 꺼짐, 켜면 참여 중인 모든 알람, 알람별로 끈다(W-D6). **켜기·끄기는 서버 등록**(PUT /devices/{id}/ringer, 개정 8 — 플랜당 울리는 브라우저 수, 무료 1개)이고
+     알람별 끄기만 브라우저 로컬(IndexedDB, 사용자별)이다. 등록이 없으면 /ring-plan은 403 RINGER_NOT_ENABLED → 울림·목록 요청을 멈춘다. 끄기는 본인의 어느 기기에서든 된다.
    - 해제·스누즈 기본 범위는 ‘이 브라우저만’(W-D4, 서버 기록 없음·같은 브라우저 탭 모두 멈춤), 보조 ‘내 기기 모두’(SELF, 온라인 전용, W-D2), 그룹 전체 없음(W-D3).
    - 휴대폰과 동시에 울린다(W-D5). 휴대폰 SELF 행동·서버가 유효하다고 본 그룹 명령이면 탭도 멈춘다(W-D1, 웹은 적용 ACK 없음).
-   - 5대 제한·적용 상태(G1) 대상이 아니고 기기 목록에는 “보조 알람 · 탭이 열려 있을 때만”(W-D7). 모바일 브라우저는 울림 설정을 숨긴다(W-D9).
+   - 알람 기기 한도(무료 3대)·적용 상태(G1) 대상이 아니고 별도 한도(울리는 브라우저, 무료 1개)를 따른다. 기기 목록에는 “보조 알람 · 탭이 열려 있을 때만”(W-D7). 모바일 브라우저는 울림 설정을 숨긴다(W-D9).
    회차 시각·지연(lateRingUntil = +10분)·만료(expiresAt = +60분)는 제품에서 서버 `GET /ring-plan`이 준다. 시안의 시각 계산은 시연용이다. */
 (function () {
   'use strict';
@@ -17,7 +18,8 @@
   const toast = (m) => M.toast(m);
   const MAX_SNZ = 3;
 
-  /* 이 브라우저·이 계정의 설정과 회차 원장. 다른 계정으로 로그인하면 새로 시작(제품: /ring-plan 응답의 userId가 다르면 버리고 모든 탭에 알림) */
+  /* 이 브라우저·이 계정의 설정과 회차 원장. on은 서버 울림 등록(DeviceDto.ringerEnabled)을 비춘 값, off{}·ledger는 브라우저 로컬.
+     다른 계정으로 로그인하면 새로 시작(제품: /ring-plan 응답의 userId가 다르면 버리고 모든 탭에 알림) */
   W.ringState = function () {
     const st = S();
     const id = st.user ? st.user.id : null;
@@ -366,12 +368,13 @@
       panel.append(h('div', { class: 'wrp-state' },
         line(true, t('wrp.permOk'), 'wrp-perm'),
         line(r.sound === 'ok', t(r.sound === 'ok' ? 'wrp.soundOk' : 'wrp.soundLocked'), 'wrp-sound'),
-        h('div', { class: 'lg-row' }, icon('alarm', 18), h('b', null, t('wrp.count', { n })), h('span', { class: 'muted small' }, t('wrp.perAlarm')))),
+        h('div', { class: 'lg-row' }, icon('alarm', 18), h('b', null, t('wrp.count', { n })), h('span', { class: 'muted small' }, t('wrp.perAlarm'))),
+        h('div', { class: 'lg-row', 'data-k': 'wrl-count' }, icon('globe', 18), h('span', null, t('wrl.count', { n: 1, max: LA.PLAN.webRingers })))),
       h('p', { class: 'muted small' }, t('wrs.sleepTip')));
     } else panel.append(h('ul', { class: 'rules' }, ['1', '2', '3'].map((k) => h('li', null, t('wrs.limit' + k)))));
     return panel;
   };
-  /* 기기 목록의 웹 행: 보조 알람 · 탭이 열려 있을 때만(5대·적용 상태 없음). 다른 브라우저가 켰는지는 그 브라우저만 안다 */
+  /* 기기 목록의 웹 행: 보조 알람 · 탭이 열려 있을 때만(알람 기기 한도·적용 상태 없음). 울림 등록은 서버에 있어 다른 기기도 보고 끌 수 있다 */
   W.webRowSub = (d) => t('dev.webAssist') + (d.web ? ' · ' + t(W.ringOn() ? 'wrp.hereOn' : 'wrp.hereOff') : '');
 
   /* ---------- 사이드 피크: 알람별 이 브라우저에서 울리기(브라우저 로컬) ---------- */
@@ -410,12 +413,29 @@
         [btn('btn-glass', 'wrs-cancel', t('common.close'), close),
           btn('btn-primary', 'wrs-recheck', t('wrs.recheck'), () => { if (ui.webPermFixed) { r.perm = 'granted'; d.step = 'sound'; } else toast(t('wrs.stillDenied')); save(); rerender(); })]);
     }
+    /* 울리는 브라우저 한도(개정 8): 서버가 422 RINGER_LIMIT_EXCEEDED와 지금 울리는 브라우저(activeRingers: 이름·마지막 접속)를 준다.
+       그 브라우저를 끄고(PUT ringer false) 다시 켠다. 무료는 웹 로그인도 1개라 보통은 다른 브라우저가 먼저 로그아웃돼 이 단계가 나오지 않는다 */
+    if (d.step === 'limit') {
+      const o = S().otherRinger;
+      return wrap(null, t('wrl.title', { n: LA.PLAN.webRingers }), [h('p', null, t('wrl.body')),
+        o ? h('div', { class: 'lg-row', 'data-k': 'wrl-row' }, icon('globe', 18), h('span', null, t('wrl.row', { name: o.name, when: fmt.ago(o.seenMin) }))) : null,
+        h('p', { class: 'code-chip' }, '422 RINGER_LIMIT_EXCEEDED')],
+      [btn('btn-glass', 'wrs-cancel', t('common.cancel'), close),
+        btn('btn-primary', 'wrl-switch', t('wrl.switch'), () => {
+          if (!W.requireOnline()) return;
+          const name = o ? o.name : '';
+          S().otherRinger = null; r.on = true; save(); ui.webDialog = null; rerender(); toast(t('wrl.switched', { name }));
+        })]);
+    }
     // 소리 시험: 클릭으로 오디오 허용(AudioContext.resume) + 2초 재생 → 들렸나요
     return wrap('3/3', t('wrs.soundT'), [h('p', null, t('wrs.sound')), d.played ? h('p', { class: 'wr-heard', role: 'status', 'data-k': 'wrs-heard-q' }, icon('volume', 18), t('wrs.heardQ')) : null,
       d.notHeard ? h('p', { class: 'muted small', role: 'status' }, t('wrs.notHeard')) : null],
     d.played ? [btn('btn-glass', 'wrs-no', t('wrs.no'), () => { d.notHeard = true; rerender(); }),
       btn('btn-primary', 'wrs-yes', t('wrs.yes'), () => {
-        r.on = true; r.sound = 'ok'; save(); ui.webDialog = null;
+        if (!W.requireOnline()) return;
+        r.sound = 'ok';
+        if (S().otherRinger) { d.step = 'limit'; save(); rerender(); return; } // PUT ringer → 422 RINGER_LIMIT_EXCEEDED + activeRingers
+        r.on = true; save(); ui.webDialog = null;
         rerender(); toast(t('wrs.onToast', { n: S().alarms.filter((a) => W.ringable(a)).length }));
       })]
       : [btn('btn-glass', 'wrs-cancel', t('common.cancel'), close), btn('btn-primary', 'wrs-play', t('wrs.play'), () => { d.played = true; r.sound = 'ok'; save(); rerender(); })]);
