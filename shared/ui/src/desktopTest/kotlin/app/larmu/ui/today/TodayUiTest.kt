@@ -166,6 +166,7 @@ class TodayUiTest {
         val refused = gym.copy(next = NextRing(Instant.parse("2026-10-24T06:00:00Z"), failed = true), sync = AlarmSync.FAILED)
         today(PreviewAlarms(listOf(refused))) {
             assertTrue(has("이 기기에 예약하지 못했어요 · 울리지 않을 수 있어요"), "the hero names the failure")
+            assertTrue(has("가장 가까운 알람") && !has("다음 울림 · 내일"), "A2 re-check L-c: a neutral kicker, not “next ring”")
             assertFalse(has("8시간 후"), "no time left for a ring that may not happen")
             assertTrue(has("적용 실패"))
         }

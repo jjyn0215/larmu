@@ -73,6 +73,7 @@ import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_hero_mayNotRing
+import app.larmu.ui.resources.app_hero_nearest
 import app.larmu.ui.resources.badge_applyFail
 import app.larmu.ui.resources.badge_notJoined
 import app.larmu.ui.resources.badge_off
@@ -209,7 +210,12 @@ private fun Hero(item: AlarmItem?) {
             return@Column
         }
         val local = next.at.toLocalDateTime(wall.zone)
-        val kicker = if (next.snoozed) stringResource(Res.string.hero_snoozed) else LarmuText.hero_nextOn(day = dayText(local.date, wall.date)).resolve()
+        // A2 re-check L-c: a refused one stays in the hero, but not as the “next ring”.
+        val kicker = when {
+            next.failed -> stringResource(Res.string.app_hero_nearest)
+            next.snoozed -> stringResource(Res.string.hero_snoozed)
+            else -> LarmuText.hero_nextOn(day = dayText(local.date, wall.date)).resolve()
+        }
         // A2 review M1: the OS refused this reservation, so it is not counted down as a ring (design applySummary 'failed'
         // keeps it in view with 적용 실패; hiding it would hide the problem). The readiness strip below leads to the fix.
         val remain = if (next.failed) stringResource(Res.string.app_hero_mayNotRing) else remainText(next.at, wall.now).resolve()

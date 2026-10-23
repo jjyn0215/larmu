@@ -260,7 +260,10 @@ class EngineCore(
     fun createTestAlarm(alarmId: String, spec: NewAlarm): TestRingResult {
         createLocalAlarm(spec, alarmId) ?: return TestRingResult.Locked
         val next = alarmSummaries()?.firstOrNull { it.definition.id == alarmId }?.next
-        return if (next == null || next.failed) TestRingResult.Refused else TestRingResult.Scheduled(next.at)
+        if (next != null && !next.failed) return TestRingResult.Scheduled(next.at)
+        // A2 re-check L-a: not left armed for later — once the permission is fixed it would ring out of the blue.
+        deleteLocalAlarm(alarmId)
+        return TestRingResult.Refused
     }
 
     /** How an alarm's ring ended on this device: dismissed, rang out unanswered, or never got to ring (closed or expired). */

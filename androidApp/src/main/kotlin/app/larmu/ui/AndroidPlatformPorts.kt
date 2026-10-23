@@ -126,7 +126,7 @@ class AndroidEnginePort(context: Context) : EnginePort {
                 TestRings.add(context, id)
                 cont.resume(when (val result = core.createTestAlarm(id, spec)) {
                     is EngineCore.TestRingResult.Scheduled -> TestRingStart.Scheduled(result.at)
-                    EngineCore.TestRingResult.Refused -> TestRingStart.Refused
+                    EngineCore.TestRingResult.Refused -> TestRingStart.Refused.also { TestRings.record(context, id, TestRings.Result.NOT_RUNG) }
                     EngineCore.TestRingResult.Locked -> TestRingStart.Locked
                 })
             }

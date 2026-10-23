@@ -528,7 +528,13 @@ class EngineCoreTest {
         assertEquals(EngineCore.TestRingResult.Scheduled(kst("2026-10-20T06:01")), rig.core.createTestAlarm(id, EngineCore.NewAlarm("Test", once)))
         assertTrue(rig.core.alarmSummaries()!!.any { it.definition.id == id }, "made with the ID it was marked with beforehand")
         rig.os.refuse = true
-        assertEquals(EngineCore.TestRingResult.Refused, rig.core.createTestAlarm("22222222-2222-4222-8222-222222222222", EngineCore.NewAlarm("Test", once)))
+        val refused = "22222222-2222-4222-8222-222222222222"
+        assertEquals(EngineCore.TestRingResult.Refused, rig.core.createTestAlarm(refused, EngineCore.NewAlarm("Test", once)))
+        // A2 re-check L-a: a refused test is deleted at once, so fixing the permission later cannot make it ring late.
+        assertTrue(rig.core.alarmSummaries()!!.none { it.definition.id == refused })
+        rig.os.refuse = false
+        rig.core.reconcileAll("EXACT_PERMISSION_CHANGED")
+        assertTrue(rig.os.armed.keys.none { it.startsWith(refused) || OccurrenceId.of(refused, 1, kst("2026-10-20T06:01")) == it })
         rig.env.unlocked = false
         assertEquals(EngineCore.TestRingResult.Locked, rig.core.createTestAlarm("33333333-3333-4333-8333-333333333333", EngineCore.NewAlarm("Test", once)))
     }
