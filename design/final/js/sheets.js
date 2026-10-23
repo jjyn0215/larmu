@@ -349,7 +349,7 @@
   };
   DL.limit = function (args) {
     const dev = args.kind === 'devices';
-    return UI.dialogWrap(dev ? t('lim.devTitle', { n: LA.PLAN.alarmDevices }) : t('lim.grpTitle'), [h('p', null, t(dev ? 'lim.devBody' : 'lim.grpBody')), h('p', { class: 'code-chip' }, '422 ' + (dev ? 'DEVICE_LIMIT_EXCEEDED' : 'GROUP_LIMIT_EXCEEDED'))],
+    return UI.dialogWrap(dev ? t('lim.devTitle', { n: LA.plan().alarmDevices }) : t('lim.grpTitle'), [h('p', null, t(dev ? 'lim.devBody' : 'lim.grpBody')), h('p', { class: 'code-chip' }, '422 ' + (dev ? 'DEVICE_LIMIT_EXCEEDED' : 'GROUP_LIMIT_EXCEEDED'))],
       [btn('btn-text', 'lim-ok', t('common.ok'), () => M.closeDialog())], { icon: 'alert' });
   };
   /* Android 13+ 알림 권한 시스템 대화상자 모사(시스템 UI라 유리 대신 단색) */

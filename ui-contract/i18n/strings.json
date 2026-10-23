@@ -237,7 +237,7 @@
   "dev.receiveA11y": { "ko": "{name} 알람 받기", "en": "Receive alarms on {name}" },
   "dev.ringerOff": { "ko": "울림 끄기", "en": "Stop ringing" },
   "dev.ringerOffA11y": { "ko": "{name}에서 보조 울림 끄기", "en": "Stop backup ringing in {name}" },
-  "dev.ringerOffToast": { "ko": "{name}에서 더 울리지 않아요", "en": "{name} won’t ring anymore" },
+  "dev.ringerOffToast": { "ko": "{name}에서는 다음에 연결될 때부터 울리지 않아요", "en": "{name} stops ringing once it next connects" },
   "dev.ringerOn": { "ko": "보조 울림 켜짐", "en": "Backup ringing on" },
   "dev.this": { "ko": "이 기기", "en": "this device" },
   "dev.thisOn": { "ko": "{name}에서 알람을 받아요", "en": "{name} now receives alarms" },
@@ -1125,5 +1125,9 @@
   "wrs.soundT": { "ko": "소리 시험", "en": "Sound test" },
   "wrs.stillDenied": { "ko": "아직 차단돼 있어요 · 브라우저 설정을 바꾼 뒤 다시 확인해 주세요", "en": "Still blocked · change the browser setting, then check again" },
   "wrs.yes": { "ko": "들렸어요 · 켜기", "en": "Yes · turn on" },
-  "wso.body": { "ko": "지금 플랜은 웹 로그인이 {n}개예요. 새 브라우저에서 로그인하면 이전 브라우저는 로그아웃되고, 그 브라우저의 보조 울림도 꺼져요.", "en": "Your plan limits web sign-ins to {n}. Signing in on a new browser signs out the previous one and turns off its backup ringing." }
+  "wso.body": { "ko": "지금 플랜은 웹 로그인이 {n}개예요. 새 브라우저에서 로그인하면 이전 브라우저는 로그아웃되고, 그 브라우저의 보조 울림도 꺼져요.", "en": "Your plan limits web sign-ins to {n}. Signing in on a new browser signs out the previous one and turns off its backup ringing." },
+  "wso.loginNote": { "ko": "웹 로그인은 {n}곳까지예요. 넘으면 먼저 로그인한 다른 브라우저가 로그아웃돼요.", "en": "Web sign-in: up to {n} at a time. Beyond that, the browser that signed in first is signed out." },
+  "wso.replaced": { "ko": "이전 브라우저({name})에서 로그아웃됐어요.", "en": "Your previous browser ({name}) was signed out." },
+  "wso.replacedAnon": { "ko": "다른 브라우저에서 로그아웃됐어요.", "en": "Another browser was signed out." },
+  "wso.replacedRinger": { "ko": "그 브라우저의 보조 울림도 꺼졌어요.", "en": "Its backup ringing is off too." }
 }

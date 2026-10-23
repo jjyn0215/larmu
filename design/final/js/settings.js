@@ -262,7 +262,7 @@
     const on = st.devices.filter((d) => !d.web && d.receive);
     const cur = st.devices.find((d) => d.current);
     root.append(h('div', { class: 'dev-count' }, h('span', { class: 'thin big-n' }, String(on.length)), h('span', { class: 'muted' }, '/ ' + MAX_DEV), h('span', { class: 'dc-l' }, t('dev.countLabel'))),
-      h('p', { class: 'muted small hint', 'data-k': 'dev-plan' }, t('plan.freeLine', { devices: MAX_DEV, ringers: LA.PLAN.webRingers, sessions: LA.PLAN.webSessions })));
+      LA.plan().name === 'free' ? h('p', { class: 'muted small hint', 'data-k': 'dev-plan' }, t('plan.freeLine', { devices: MAX_DEV, ringers: LA.plan().webRingers, sessions: LA.plan().webSessions })) : null);
     if (cur && !cur.receive && on.length >= MAX_DEV) {
       root.append(h('section', { class: 'card glass limit-card' }, h('div', { class: 'dc-h' }, icon('alert', 22), h('h3', null, t('dev.limitTitle'))),
         on.length > MAX_DEV ? h('p', { class: 'desc', 'data-k': 'dev-over' }, t('dev.overBody', { n: on.length, max: MAX_DEV })) // 이미 넘는 기존 계정: 그대로 두고 새 활성화만 막음
@@ -276,11 +276,11 @@
     const list = h('div', { class: 'list glass section' });
     st.devices.slice().sort((a, b) => (b.current - a.current) || (a.web - b.web)).forEach((d) => {
       const w = M.deviceWorst(d);
-      const ringer = d.web && LA.web.ringOn(); // 보조 울림 등록(서버, PUT /devices/{id}/ringer) — 끄기는 본인의 어느 기기에서든
+      const ringer = d.web && (d.other ? !!d.ringer : LA.web.ringOn()); // 보조 울림 등록(서버, PUT /devices/{id}/ringer) — 끄기는 본인의 어느 기기에서든
       const sub = d.web ? t('dev.webNever') + ' · ' + fmt.ago(d.seenMin) + (ringer ? ' · ' + t('dev.ringerOn') : '')
         : d.os + ' · ' + fmt.ago(d.seenMin) + (d.rev ? ' · rev ' + d.rev : '');
       const end = d.web ? (ringer ? h('button', { class: 'btn btn-glass btn-sm', 'data-k': 'dv-ringer-' + d.id, 'aria-label': t('dev.ringerOffA11y', { name: d.name }),
-        onclick: () => { if (!M.requireOnline()) return; LA.web.ringState().on = false; save(); M.toast(t('dev.ringerOffToast', { name: d.name })); } }, t('dev.ringerOff'))
+        onclick: () => { if (!M.requireOnline()) return; if (d.other) { d.ringer = false; S().otherRinger = null; } else LA.web.ringState().on = false; save(); M.toast(t('dev.ringerOffToast', { name: d.name })); } }, t('dev.ringerOff'))
         : h('span', { class: 'role-tag' }, t('dev.notAlarm', { n: MAX_DEV })))
         : UI.sw(d.receive, t('dev.receiveA11y', { name: d.name }), (v) => {
           // 켜기는 서버가 플랜 한도를 확인해야 해서 온라인 전용. 끄기는 철회처럼 바로 반영하고, 오프라인이면 철회 outbox로 연결 후 먼저 보낸다

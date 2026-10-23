@@ -369,13 +369,13 @@
         line(true, t('wrp.permOk'), 'wrp-perm'),
         line(r.sound === 'ok', t(r.sound === 'ok' ? 'wrp.soundOk' : 'wrp.soundLocked'), 'wrp-sound'),
         h('div', { class: 'lg-row' }, icon('alarm', 18), h('b', null, t('wrp.count', { n })), h('span', { class: 'muted small' }, t('wrp.perAlarm'))),
-        h('div', { class: 'lg-row', 'data-k': 'wrl-count' }, icon('globe', 18), h('span', null, t('wrl.count', { n: 1, max: LA.PLAN.webRingers })))),
+        h('div', { class: 'lg-row', 'data-k': 'wrl-count' }, icon('globe', 18), h('span', null, t('wrl.count', { n: 1, max: LA.plan().webRingers })))),
       h('p', { class: 'muted small' }, t('wrs.sleepTip')));
     } else panel.append(h('ul', { class: 'rules' }, ['1', '2', '3'].map((k) => h('li', null, t('wrs.limit' + k)))));
     return panel;
   };
   /* 기기 목록의 웹 행: 보조 알람 · 탭이 열려 있을 때만(알람 기기 한도·적용 상태 없음). 울림 등록은 서버에 있어 다른 기기도 보고 끌 수 있다 */
-  W.webRowSub = (d) => t('dev.webAssist') + (d.web ? ' · ' + t(W.ringOn() ? 'wrp.hereOn' : 'wrp.hereOff') : '');
+  W.webRowSub = (d) => t('dev.webAssist') + (!d.web ? '' : d.other ? (d.ringer ? ' · ' + t('dev.ringerOn') : '') : ' · ' + t(W.ringOn() ? 'wrp.hereOn' : 'wrp.hereOff'));
 
   /* ---------- 사이드 피크: 알람별 이 브라우저에서 울리기(브라우저 로컬) ---------- */
   W.peekRingRow = function (a, prop) {
@@ -414,17 +414,18 @@
           btn('btn-primary', 'wrs-recheck', t('wrs.recheck'), () => { if (ui.webPermFixed) { r.perm = 'granted'; d.step = 'sound'; } else toast(t('wrs.stillDenied')); save(); rerender(); })]);
     }
     /* 울리는 브라우저 한도(개정 8): 서버가 422 RINGER_LIMIT_EXCEEDED와 지금 울리는 브라우저(activeRingers: 이름·마지막 접속)를 준다.
-       그 브라우저를 끄고(PUT ringer false) 다시 켠다. 무료는 웹 로그인도 1개라 보통은 다른 브라우저가 먼저 로그아웃돼 이 단계가 나오지 않는다 */
+       그 브라우저를 끄고(PUT ringer false) 다시 켠다. **웹 로그인 한도가 울림 한도보다 큰 플랜에서만 나온다(현재 플랜 표에는 없음 — 무료 1/1, 유료 자리표시 3/3)**.
+       같은 한도면 다른 브라우저는 이 브라우저가 로그인할 때 이미 로그아웃되고 울림 등록도 풀린다 */
     if (d.step === 'limit') {
       const o = S().otherRinger;
-      return wrap(null, t('wrl.title', { n: LA.PLAN.webRingers }), [h('p', null, t('wrl.body')),
+      return wrap(null, t('wrl.title', { n: LA.plan().webRingers }), [h('p', null, t('wrl.body')),
         o ? h('div', { class: 'lg-row', 'data-k': 'wrl-row' }, icon('globe', 18), h('span', null, t('wrl.row', { name: o.name, when: fmt.ago(o.seenMin) }))) : null,
         h('p', { class: 'code-chip' }, '422 RINGER_LIMIT_EXCEEDED')],
       [btn('btn-glass', 'wrs-cancel', t('common.cancel'), close),
         btn('btn-primary', 'wrl-switch', t('wrl.switch'), () => {
           if (!W.requireOnline()) return;
           const name = o ? o.name : '';
-          S().otherRinger = null; r.on = true; save(); ui.webDialog = null; rerender(); toast(t('wrl.switched', { name }));
+          S().otherRinger = null; S().devices.forEach((x) => { if (x.other && x.ringer) x.ringer = false; }); r.on = true; save(); ui.webDialog = null; rerender(); toast(t('wrl.switched', { name }));
         })]);
     }
     // 소리 시험: 클릭으로 오디오 허용(AudioContext.resume) + 2초 재생 → 들렸나요

@@ -122,6 +122,8 @@
   /* 플랜별 한도(PRD 개정 8, 2026-10-23): 무료 값만 확정이고 유료 값·결제 수단은 미정. 제품은 서버가 준 값을 쓴다
      (GET /devices의 alarmDeviceLimit·webRingerLimit·webSessionLimit, 서버 PlanTable이 유일한 위치). 이미 한도를 넘는 계정은 그대로 두고 새 활성화만 막는다 */
   LA.PLAN = { name: 'free', alarmDevices: 3, webRingers: 1, webSessions: 1 };
+  /* 지금 계정의 플랜 값. 시연에서만 s.planOverride로 바꾼다(예: 웹 로그인 한도가 울림 한도보다 큰 가상 플랜 — 현재 플랜 표에는 없음) */
+  LA.plan = () => (LA.store && LA.store.s && LA.store.s.planOverride) || LA.PLAN;
   LA.clockOffset = 0;   // #at=HH:MM / #date=YYYY-MM-DD 로 시연 시각 고정
   LA.nowMs = () => Date.now() + LA.clockOffset;
   const fmtCache = {};
