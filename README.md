@@ -148,6 +148,7 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
     - 웹 action은 CSRF·Origin 검사가 플랫폼 거부보다 먼저다: CSRF 없으면 403 `CSRF_REQUIRED`, Origin 없으면 403 `ORIGIN_REQUIRED`, 그다음 GROUP이면 403 `WEB_ACTION_NOT_SUPPORTED`. `/sync/acks`는 CSRF와 무관하게 `WEB_ACTION_NOT_SUPPORTED`.
     - `RingPlanResponse`는 문서 필드 그대로(표시 시간대·로케일 echo 없음), `generatedAt == serverNow`. `/ring-plan`은 웹 전용으로 막지 않았다(Android 세션도 200, 읽기 전용·본인 데이터).
     - 웹 계약 골든(`WebContractTest`)은 이때 없어 shared 계약 테스트로 대신했다 → P9에서 추가(아래 API 클라이언트 항목).
+- **멱등 영수증 비밀 봉인(s1-verification 13, master `571cb2d`, 2026-10-23)**: 응답에 `token`/`…Token` 문자열 필드가 있는 영수증(초대 생성, 탈퇴 요청)은 `APP_MASTER_KEY` 파생 키로 AES-GCM 봉인해 저장한다(AAD=버전·사용자·멱등 키). 같은 키 재전송은 같은 토큰을 돌려주고, 열 수 없으면 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`이다. PRD 8 “초대 토큰 HMAC 저장”과 달리 영수증에는 토큰이 암호문으로 최대 30일 남는다. 기존 평문 행은 Housekeeping이 기동 60초 뒤 봉인한다(Flyway 없음). 봉인 전 이미지로 롤백하려면 서버를 멈춘 뒤 `server unseal-receipts`를 먼저 실행해야 하고, 배포 직전 DB 백업은 필수다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
