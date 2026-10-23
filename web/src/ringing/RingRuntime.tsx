@@ -7,10 +7,12 @@ import { useIsMobileBrowser } from '../platform/media';
 import { ringOffSet, subscribeRingPrefs } from '../schedules/ringPrefs';
 import { useSession } from '../session/SessionProvider';
 import { useRingingEnv } from './env';
+import { Leadership, ringerLockName, type ChannelLike } from './leader';
 import { useNotificationPermission } from './permission';
 import { emitMissed, emitRing } from './ringBus';
-import { RingScheduler } from './scheduler';
 import { RingSetupDialog, type RingerRefusal } from './RingSetupDialog';
+import type { RoundStore } from './roundStore';
+import { RingScheduler, type TimerHandle } from './scheduler';
 import { ringDevice, setRingOn, useRingOn } from './settings';
 
 /** Asking the registration again after it could not be read or written: 1 min, doubling, at most 15 min (and when back online). */
@@ -19,8 +21,10 @@ const RETRY_MAX_MS = 15 * 60_000;
 
 /**
  * Runs the W8 scheduler while this browser rings: signed in, “이 브라우저에서 울리기” on, notifications allowed, not a phone or
- * tablet browser, the APIs there. The server registration is the truth (S1-d), checked at start and on a `/ring-plan` 403
- * RINGER_NOT_ENABLED (review M1): the server makes a new browser row at every web sign-in, so
+ * tablet browser, the APIs there — and, W11, only in the leader tab of this browser (Web Lock, epoch-fenced round store; the
+ * other tabs follow and take over when it goes or freezes). The leader checks the server registration (S1-d), at the start of
+ * its leadership and on a `/ring-plan` 403 RINGER_NOT_ENABLED (review M1): the server makes a new browser row at every web
+ * sign-in, so
  * - this browser's row is registered → ring (and keep that row as the one registered);
  * - the row registered here is now off → turned off elsewhere: off here too, said once;
  * - a different row (signed in again) → register it without a word; the plan limit refusing it (422) → the limit step, where
@@ -42,7 +46,9 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   const permission = useNotificationPermission();
   const registration = useMemo(() => env.registration(api), [env, api]);
   const [refused, setRefused] = useState<RingerRefusal | null>(null);
-  const active = on && permission === 'granted' && !mobile && env.supported() && !refused;
+  /** Asks the registration again (after the limit step registered this browser). */
+  const recheck = useRef<(() => void) | null>(null);
+  const active = on && permission === 'granted' && !mobile && env.supported();
 
   useEffect(() => {
     if (!active) return;
@@ -52,13 +58,23 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     let retry: ReturnType<typeof setTimeout> | undefined;
     let wait = RETRY_FIRST_MS;
     let checking = false;
+    let leadership: Leadership | null = null;
+    /** The epoch this tab leads with; null while it follows. */
+    let leading: number | null = null;
+    let ticker: TimerHandle | null = null;
+    let store: RoundStore | null = null;
+    let channel: ChannelLike | null = null;
 
+    const verify = () => { void leadership?.verify(); };
     const run = () => {
-      if (scheduler) return;
+      if (scheduler || leading === null || !store) return;
       const s = new RingScheduler({
         api, userId, startTimer: env.startTimer, openEvents: env.openEvents(apiBaseUrl), isOff: (id) => ringOffSet(userId).has(id),
-        onRing: emitRing, onMissed: emitMissed, onAccountMismatch, onRingerDisabled: () => { halt(); void check(); },
-        onSessionRevoked: sessionEnded, doc: document, win: window,
+        // Decided here, shown in every tab of this browser (W9's ring screen follows them; sound and notification stay here).
+        onRing: (decisions) => { emitRing(decisions); leadership?.share({ type: 'ring', epoch: leading ?? 0, decisions }); },
+        onMissed: (missed) => { emitMissed(missed); leadership?.share({ type: 'missed', epoch: leading ?? 0, missed }); },
+        onAccountMismatch, onRingerDisabled: () => { halt(); void check(); },
+        onSessionRevoked: sessionEnded, store, epoch: leading, onFenced: verify, doc: document, win: window,
       });
       scheduler = s;
       unsubscribe = subscribeRingPrefs(() => s.reevaluate());
@@ -71,13 +87,14 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
       retry = setTimeout(() => { void check(); }, wait);
       wait = Math.min(wait * 2, RETRY_MAX_MS);
     };
-    /** The rule above; without an answer (offline, server down) it asks again later and when back online. */
+    /** The rule above, by the leader only; without an answer (offline, server down) it asks again later and when back online. */
     const check = async () => {
-      if (checking || !live) return;
+      if (checking || !live || leading === null) return;
       checking = true;
       try {
+        if (ringDevice(userId) === null) return; // turned off in another tab meanwhile
         const status = await registration.status();
-        if (!live) return;
+        if (!live || leading === null) return;
         if (!status) { later(); return; }
         if (status.enabled) {
           if (ringDevice(userId) !== status.deviceId) setRingOn(userId, status.deviceId);
@@ -90,7 +107,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
           return;
         }
         const r = await registration.register();
-        if (!live) return;
+        if (!live || leading === null) return;
         if (r.ok) { setRingOn(userId, r.deviceId); run(); }
         else if (r.reason === 'limit') setRefused({ others: r.activeRingers, limit: r.limit });
         else later();
@@ -98,10 +115,43 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
         checking = false;
       }
     };
+    recheck.current = () => { void check(); };
     const online = () => { if (!scheduler) void check(); };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) leadership?.restored(); };
+
+    (async () => {
+      const opened = await env.openStore(userId);
+      if (!live) { opened.close(); return; }
+      store = opened;
+      channel = env.channel(`larmu:${userId}`);
+      leadership = new Leadership({
+        locks: env.locks(), name: ringerLockName(userId), store: opened, channel, now: () => Date.now(),
+        onLead: (epoch) => { halt(); leading = epoch; wait = RETRY_FIRST_MS; void check(); },
+        onFollow: () => { leading = null; clearTimeout(retry); halt(); },
+        onShare: (message) => { if (message.type === 'ring') emitRing(message.decisions); else emitMissed(message.missed); },
+      });
+      leadership.start();
+      // Beats and stale checks run on a Worker timer: a hidden tab keeps beating, a frozen one stops (and is taken over).
+      ticker = env.startTimer((message) => { if (message.type === 'tick') void leadership?.tick(); });
+    })();
     window.addEventListener('online', online);
-    void check();
-    return () => { live = false; clearTimeout(retry); window.removeEventListener('online', online); halt(); };
+    document.addEventListener('visibilitychange', verify);
+    document.addEventListener('resume', verify); // Page Lifecycle: woken from frozen
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      live = false;
+      recheck.current = null;
+      clearTimeout(retry);
+      window.removeEventListener('online', online);
+      document.removeEventListener('visibilitychange', verify);
+      document.removeEventListener('resume', verify);
+      window.removeEventListener('pageshow', onShow);
+      halt();
+      leadership?.stop();
+      ticker?.terminate();
+      channel?.close();
+      store?.close();
+    };
   }, [active, api, userId, env, registration, onAccountMismatch, sessionEnded]);
 
   useEffect(() => {
@@ -115,13 +165,14 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     };
   }, [active, env]);
 
-  if (!refused) return null;
+  if (!refused || !active) return null;
   return (
     <RingSetupDialog env={env} registration={registration} start="limit" refused={refused}
       onClose={() => { setRefused(null); setOn(null); }}
       onDone={(deviceId, from) => {
         setRefused(null);
         setOn(deviceId);
+        recheck.current?.();
         if (from) toast.show(t('wrl.switched', { name: from }));
       }} />
   );

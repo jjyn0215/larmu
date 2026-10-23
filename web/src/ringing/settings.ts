@@ -27,9 +27,12 @@ export function setRingOn(userId: string, deviceId: string | null): void {
   listeners.forEach((l) => l());
 }
 
+/** Also hears another tab of this browser change it (W11: one setting for the browser, whichever tab leads). */
 export function subscribeRingOn(listener: () => void): () => void {
+  const fromOtherTab = (event: StorageEvent) => { if (event.key === null || event.key.startsWith('larmu.ring.on.')) listener(); };
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  globalThis.addEventListener?.('storage', fromOtherTab);
+  return () => { listeners.delete(listener); globalThis.removeEventListener?.('storage', fromOtherTab); };
 }
 
 export function useRingOn(userId: string | null): [boolean, (deviceId: string | null) => void] {

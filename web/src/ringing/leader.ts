@@ -1,0 +1,157 @@
+import type { Occ, RingDecision } from './ledger';
+import type { RoundStore } from './roundStore';
+
+/*
+ * W11 ringer leadership (web-ringing-plan 2.4): one tab per browser and account schedules, rings and notifies — the holder of
+ * the Web Lock `larmu:ringer:<userId>`. Every acquisition takes epoch + 1 in the round store (fencing). The leader beats every
+ * 15 s (driven by its Worker timer, so a hidden tab still beats; a frozen one does not) to the store and the BroadcastChannel.
+ * Another tab that hears no beat for 90 s steals the lock (a frozen or sleeping holder keeps it otherwise). A leader that
+ * loses — its lock request rejects with AbortError, a larger epoch arrives on the channel, or on waking it reads a larger epoch
+ * from the store — stops at once (`onFollow`) and queues for the lock again. 15 s / 90 s are proposals to measure in M5 (T12b).
+ */
+export const BEAT_MS = 15_000;
+export const STALE_MS = 90_000;
+
+export interface LockManagerLike {
+  request(name: string, options: { steal?: boolean; signal?: AbortSignal }, callback: (lock: unknown) => Promise<void>): Promise<void>;
+}
+export interface ChannelLike {
+  postMessage(message: unknown): void;
+  onmessage: ((event: MessageEvent) => void) | null;
+  close(): void;
+}
+export type LeaderMessage = { type: 'epoch'; epoch: number } | { type: 'beat'; epoch: number; at: number };
+/** What the leader tells the other tabs besides leadership (decided rounds; W9 adds the answers to them). */
+export type ShareMessage = { type: 'ring'; epoch: number; decisions: RingDecision[] } | { type: 'missed'; epoch: number; missed: Occ[] };
+
+export interface LeadershipDeps {
+  locks: LockManagerLike;
+  name: string;
+  store: RoundStore;
+  channel: ChannelLike;
+  now(): number;
+  onLead(epoch: number): void;
+  onFollow(): void;
+  /** A tab's other messages on the channel (the leader's decided rounds), for the tabs that follow. */
+  onShare?(message: ShareMessage): void;
+}
+
+export const ringerLockName = (userId: string) => `larmu:ringer:${userId}`;
+
+export class Leadership {
+  private epochHeld = 0;
+  private leading = false;
+  private release: (() => void) | null = null;
+  private abort = new AbortController();
+  private lastBeatSeen = 0;
+  private stopped = false;
+  private stealing = false;
+  /** The largest epoch heard on the channel. */
+  private seenEpoch = 0;
+
+  constructor(private readonly deps: LeadershipDeps) {}
+
+  get isLeader(): boolean { return this.leading; }
+  get epoch(): number { return this.epochHeld; }
+
+  start(): void {
+    this.lastBeatSeen = this.deps.now();
+    this.deps.channel.onmessage = (event) => this.onMessage(event.data as LeaderMessage);
+    this.request(false);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.abort.abort();
+    this.leading = false;
+    this.release?.();
+    this.release = null;
+    this.deps.channel.onmessage = null;
+  }
+
+  /** Every Worker tick (15 s): the leader beats and re-checks its epoch; a follower steals from a silent leader. */
+  async tick(): Promise<void> {
+    if (this.stopped) return;
+    const now = this.deps.now();
+    if (this.leading) {
+      if ((await this.deps.store.epoch()) > this.epochHeld) { this.lose(); return; }
+      const beat = { epoch: this.epochHeld, at: now };
+      await this.deps.store.beat(beat);
+      this.deps.channel.postMessage({ type: 'beat', ...beat } satisfies LeaderMessage);
+      return;
+    }
+    const stored = await this.deps.store.lastBeat();
+    const last = Math.max(this.lastBeatSeen, stored?.at ?? 0);
+    if (now - last > STALE_MS && !this.stealing) this.steal();
+  }
+
+  /** Page shown again or woken (visibilitychange, Page Lifecycle `resume`): a larger epoch in the store means it was taken. */
+  async verify(): Promise<void> {
+    if (this.leading && (await this.deps.store.epoch()) > this.epochHeld) this.lose();
+  }
+
+  /** Back from the back/forward cache: start as a follower and ask for the lock again (taking it means a new epoch). */
+  restored(): void {
+    if (this.leading) this.lose();
+  }
+
+  /** Tells the tabs that follow (the leader only; a stale one is ignored by them). */
+  share(message: ShareMessage): void {
+    if (this.leading && !this.stopped) this.deps.channel.postMessage(message);
+  }
+
+  private onMessage(message: LeaderMessage | ShareMessage): void {
+    if (!message || this.stopped) return;
+    if (message.type === 'ring' || message.type === 'missed') {
+      // From the current leader only: a woken old leader's last words carry an older epoch.
+      if (!this.leading && message.epoch >= this.seenEpoch) this.deps.onShare?.(message);
+      return;
+    }
+    this.seenEpoch = Math.max(this.seenEpoch, message.epoch);
+    this.lastBeatSeen = Math.max(this.lastBeatSeen, this.deps.now());
+    if (this.leading && message.epoch > this.epochHeld) this.lose();
+  }
+
+  private steal(): void {
+    this.stealing = true;
+    this.lastBeatSeen = this.deps.now(); // one steal per silence
+    this.abort.abort(); // drop the queued request; the steal replaces it
+    this.abort = new AbortController();
+    this.request(true);
+  }
+
+  private request(steal: boolean): void {
+    const options = steal ? { steal: true } : { signal: this.abort.signal };
+    const held = this.deps.locks.request(this.deps.name, options, async () => {
+      this.stealing = false;
+      if (this.stopped) return;
+      const epoch = await this.deps.store.acquireEpoch();
+      if (this.stopped) return;
+      this.epochHeld = epoch;
+      this.leading = true;
+      this.deps.channel.postMessage({ type: 'epoch', epoch } satisfies LeaderMessage);
+      this.deps.onLead(epoch);
+      await new Promise<void>((resolve) => { this.release = resolve; });
+    });
+    held.then(
+      () => { if (this.leading && !this.stopped) this.lose(); },
+      () => {
+        // AbortError: the lock was stolen from us, or our queued request was dropped (steal, stop).
+        this.stealing = false;
+        if (this.leading) this.lose();
+      },
+    );
+  }
+
+  private lose(): void {
+    if (!this.leading) return;
+    this.leading = false;
+    this.release?.();
+    this.release = null;
+    this.deps.onFollow();
+    if (!this.stopped) {
+      this.abort = new AbortController();
+      this.request(false); // queue for the lock again
+    }
+  }
+}

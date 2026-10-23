@@ -3,6 +3,7 @@ import { ApiClient } from '../api';
 import { error, fakeFetch, USER, type Answer, type Seen } from '../api/testing';
 import type { RingDecision } from './ledger';
 import { EVENTS_DEBOUNCE_MS, EVENTS_RETRY_MS, REFRESH_EVERY_MS, RingScheduler, type EventsHandlers } from './scheduler';
+import { memoryRoundStore, type RoundStore } from './roundStore';
 import { createTimerCore, TICK_MS } from './timerCore';
 
 const MIN = 60_000;
@@ -18,7 +19,8 @@ function item(id: string, plannedAt: number, extra: Record<string, unknown> = {}
   };
 }
 
-function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen) => Answer | undefined; userId?: string } = {}) {
+function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen) => Answer | undefined; userId?: string;
+  store?: RoundStore; epoch?: number; onFenced?(): void } = {}) {
   const rings: RingDecision[][] = [];
   const opened: { cursor: string; handlers: EventsHandlers; closed: boolean }[] = [];
   let mismatch = 0;
@@ -47,6 +49,7 @@ function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen)
     onRing: (d) => rings.push(d),
     onAccountMismatch: () => { mismatch++; },
     doc: doc as unknown as Document, win: win as unknown as Window,
+    store: o.store, epoch: o.epoch, onFenced: o.onFenced,
   });
   const plans = () => seen.filter((r) => r.path === '/ring-plan').length;
   return { scheduler, rings, opened, seen, plans, off, doc, win, mismatch: () => mismatch };
@@ -246,5 +249,89 @@ describe('W8 scheduler (fake timers and Worker core; real background timing is t
     await vi.advanceTimersByTimeAsync(40 * MIN);
     expect(t.plans()).toBe(reads);
     expect(t.rings).toEqual([]);
+  });
+
+  it('[W11] the leader tab closes while ringing: the next leader continues that ring for the time left, not a new one', async () => {
+    const T0 = LOCAL_START + 2 * MIN;
+    const store = memoryRoundStore();
+    const a = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch() });
+    a.scheduler.start();
+    await vi.advanceTimersByTimeAsync(3 * MIN);
+    expect(a.rings.flat().map((d) => [d.occurrenceId, d.resumedFrom])).toEqual([['o1', undefined]]);
+    a.scheduler.stop(); // the tab closed 1 minute into the ring
+    const b = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch() });
+    b.scheduler.start();
+    await flush();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(b.rings.flat().map((d) => [d.occurrenceId, d.resumedFrom])).toEqual([['o1', T0]]);
+    b.scheduler.stop();
+  });
+
+  it('[W11] a reload after the ring ended (missed) does not ring that round again; the stored server until is not a new round', async () => {
+    const T0 = LOCAL_START + 2 * MIN;
+    const until = T0 + 20 * MIN;
+    const store = memoryRoundStore();
+    const a = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch() });
+    a.scheduler.start();
+    await vi.advanceTimersByTimeAsync(13 * MIN); // rang at T0, ended unanswered at T0 + 10
+    expect(a.rings.flat()).toHaveLength(1);
+    a.scheduler.stop();
+    const items = () => [item('o1', T0, { ownState: 'SNOOZED', snoozeUntil: iso(until) })];
+    const b = setup({ items, store, epoch: await store.acquireEpoch() });
+    b.scheduler.start();
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(b.rings).toEqual([]);
+    b.scheduler.stop();
+    // Another reload before the until: the snooze round is already in the store, so the reload changes nothing; at until it rings once.
+    const c = setup({ items, store, epoch: await store.acquireEpoch() });
+    c.scheduler.start();
+    await vi.advanceTimersByTimeAsync(until - Date.now() + 1_000);
+    expect(c.rings.flat().map((d) => d.cycle)).toEqual([1]);
+    c.scheduler.stop();
+  });
+
+  it('[W11] a reload without the network uses the cached plan (same database): the server clock, and per-alarm off still works', async () => {
+    const SKEW = 3 * MIN; // the PC is 3 minutes slow
+    const T0 = LOCAL_START + SKEW + 10 * MIN; // server time
+    const store = memoryRoundStore();
+    const a = setup({ skewMs: SKEW, items: () => [item('o1', T0), item('o2', T0 + 20 * MIN)], store, epoch: await store.acquireEpoch() });
+    a.scheduler.start();
+    await vi.advanceTimersByTimeAsync(MIN);
+    a.scheduler.stop();
+    expect(a.rings).toEqual([]);
+    // Reloaded offline: no answer from the server; the cached plan's offset rings at the server's T0, not 3 minutes late.
+    const b = setup({ answer: () => 'offline', store, epoch: await store.acquireEpoch() });
+    b.scheduler.start();
+    await flush();
+    b.off.add('a-o2');
+    b.scheduler.reevaluate(); // turned off here while offline: decided again from the cached plan
+    await vi.advanceTimersByTimeAsync(T0 - SKEW - Date.now() + 1_000);
+    expect(b.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
+    await vi.advanceTimersByTimeAsync(25 * MIN);
+    expect(b.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
+    b.scheduler.stop();
+    // A cache whose range ended is not used.
+    const old = memoryRoundStore();
+    const e = await old.acquireEpoch();
+    await old.savePlan({ plan: { userId: USER, serverNow: iso(T0 - 50 * 60 * MIN), generatedAt: iso(T0 - 50 * 60 * MIN), cursor: '1', from: iso(T0 - 51 * 60 * MIN),
+      to: iso(Date.now() - MIN), truncated: false, items: [] }, offset: 0 }, e);
+    const c = setup({ answer: () => 'offline', store: old, epoch: e });
+    c.scheduler.start();
+    await flush();
+    expect(c.scheduler.snapshot().size).toBe(0);
+    c.scheduler.stop();
+  });
+
+  it('[W11] fenced: another tab took the epoch; this scheduler rings nothing and stops', async () => {
+    const T0 = LOCAL_START + 2 * MIN;
+    const store = memoryRoundStore();
+    let fenced = 0;
+    const a = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch(), onFenced: () => { fenced++; } });
+    a.scheduler.start();
+    await flush();
+    await store.acquireEpoch(); // stolen while this tab was frozen
+    await vi.advanceTimersByTimeAsync(3 * MIN);
+    expect(a.rings).toEqual([]);
+    expect(fenced).toBe(1);
   });
 });

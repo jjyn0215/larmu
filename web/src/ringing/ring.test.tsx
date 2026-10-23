@@ -2,12 +2,15 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useI18n } from '../i18n/I18nProvider';
+import { translate } from '../i18n/strings';
 import { alarm, backend, defaultDevices, device, errorBody, GROUP_ID, renderApp, USER_ID, type BackendOptions } from '../test/backend';
 import { media } from '../test/dom';
 import type { RingingEnv } from './env';
 import type { RingerRegistrationResult } from './registration';
+import { memoryRoundStore } from './roundStore';
 import type { EventsHandlers } from './scheduler';
 import type { AudioPort, SoundState } from './sound';
+import { onRingEvents } from './ringBus';
 import { ringOn } from './settings';
 import { createTimerCore } from './timerCore';
 
@@ -33,16 +36,21 @@ function fakeAudio(): AudioPort & { plays: number } {
 
 const ME = 'browser-now';
 function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boolean; status?: () => { deviceId: string; enabled: boolean } | null;
-  unregister?: () => { ok: true } | { ok: false; code: string } } = {}) {
+  unregister?: () => { ok: true } | { ok: false; code: string };
+  /** Another tab of this browser holds the ringer lock until `calls.grant()`. */
+  lockElsewhere?: boolean } = {}) {
   const audio = fakeAudio();
-  const calls = { register: 0, unregister: 0, turnOff: [] as string[], timers: 0, events: [] as string[], handlers: [] as EventsHandlers[] };
+  let waiting: (() => void) | null = null;
+  const channels: { onmessage: ((event: MessageEvent) => void) | null }[] = [];
+  const calls = { register: 0, unregister: 0, turnOff: [] as string[], timers: 0, events: [] as string[], handlers: [] as EventsHandlers[], status: 0,
+    grant: () => { const go = waiting; waiting = null; go?.(); } };
   const env: RingingEnv = {
     audio,
     registration: () => ({
       register: async () => { calls.register++; return o.register?.() ?? { ok: true, deviceId: ME }; },
       unregister: async () => { calls.unregister++; return o.unregister?.() ?? { ok: true }; },
       turnOff: async (id) => { calls.turnOff.push(id); return { ok: true }; },
-      status: async () => (o.status ? o.status() : { deviceId: ME, enabled: true }),
+      status: async () => { calls.status++; return o.status ? o.status() : { deviceId: ME, enabled: true }; },
     }),
     startTimer: (onMessage) => {
       calls.timers++;
@@ -52,8 +60,15 @@ function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boo
     },
     openEvents: () => (cursor, handlers) => { calls.events.push(cursor); calls.handlers.push(handlers); return { close: () => {} }; },
     supported: () => o.supported ?? true,
+    // One tab: the lock is granted at once (the W11 leadership itself is tested in leader.test.ts).
+    locks: () => ({ request: (_name, _options, callback) => {
+      if (!o.lockElsewhere) return callback({});
+      return new Promise<void>((resolve) => { waiting = () => { void callback({}).then(resolve); }; });
+    } }),
+    channel: () => { const ch = { postMessage() {}, onmessage: null, close() {} }; channels.push(ch); return ch; },
+    openStore: async () => memoryRoundStore(),
   };
-  return { env, audio, calls };
+  return { env, audio, calls, channels };
 }
 
 function setup(o: { env?: ReturnType<typeof testEnv>; path?: string; handle?: BackendOptions['handle']; deviceList?: BackendOptions['deviceList'] } = {}) {
@@ -286,6 +301,53 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     expect(screen.queryByText(/다른 곳에서 이 브라우저의 보조 울림을 껐어요/)).toBeNull();
   });
 
+  it('[W11] another tab leads: this one neither asks the server nor schedules until it gets the lock', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    const env = testEnv({ lockElsewhere: true });
+    const t = setup({ env, path: '/groups' });
+    await screen.findByRole('heading', { level: 1, name: '그룹' });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(env.calls.status).toBe(0);
+    expect(env.calls.handlers).toHaveLength(0);
+    expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(false);
+    act(() => { env.calls.grant(); }); // the leader tab closed
+    await waitFor(() => expect(env.calls.handlers).toHaveLength(1));
+    expect(env.calls.status).toBe(1);
+    expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(true);
+  });
+
+  it('[W11] a tab that follows hands the leader’s decided rounds to its own ring screen (BroadcastChannel)', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    const env = testEnv({ lockElsewhere: true });
+    setup({ env, path: '/groups' });
+    await waitFor(() => expect(env.channels).toHaveLength(1));
+    const got: unknown[] = [];
+    const off = onRingEvents({ ring: (d) => got.push(d) });
+    const decisions = [{ occurrenceId: 'o1', cycle: 0 }];
+    act(() => { env.channels[0].onmessage?.({ data: { type: 'epoch', epoch: 3 } } as MessageEvent); });
+    act(() => { env.channels[0].onmessage?.({ data: { type: 'ring', epoch: 3, decisions } } as MessageEvent); });
+    off();
+    expect(got).toEqual([decisions]);
+    expect(env.calls.handlers).toHaveLength(0); // still not scheduling here
+  });
+
+  it('[W11] turned off in another tab of this browser: this tab follows (storage event)', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    setup();
+    const p = await panel();
+    // Everything the panel loads has arrived (nothing else re-renders it later).
+    await within(p).findByText('울릴 알람 1개');
+    await within(p).findByText(translate('ko', 'wrl.count', { n: 0, max: 1 }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(within(p).getByRole('switch').getAttribute('aria-checked')).toBe('true');
+    localStorage.removeItem('larmu.ring.on.' + USER_ID);
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'larmu.ring.on.' + USER_ID })); });
+    await waitFor(() => expect(within(screen.getByRole('heading', { name: '이 브라우저에서 울리기' }).closest('section')!).getByRole('switch').getAttribute('aria-checked')).toBe('false'));
+  });
+
   it('[L1] changing the language does not restart the scheduler', async () => {
     installNotification('granted', () => 'granted');
     localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
@@ -295,9 +357,11 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     const b = backend({ alarms: [] });
     window.history.replaceState(null, '', '/groups');
     renderApp({ fetcher: b.fetcher, ringingEnv: t.env, children: <Grab /> });
-    await waitFor(() => expect(t.calls.timers).toBe(1));
+    await waitFor(() => expect(t.calls.handlers).toHaveLength(1)); // the scheduler runs (its SSE stream is open)
+    const timers = t.calls.timers; // the leadership's and the scheduler's
     act(() => { setLang!('en'); });
     await screen.findByRole('link', { name: 'Devices' });
-    expect(t.calls.timers).toBe(1);
+    expect(t.calls.timers).toBe(timers);
+    expect(t.calls.handlers).toHaveLength(1);
   });
 });

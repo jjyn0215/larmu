@@ -26,6 +26,8 @@ export interface Occ {
   status: 'waiting' | 'ringing' | 'missed' | 'snoozedHere' | 'passed' | 'ended';
   end?: 'dismissed' | 'stopped';
   startedAt?: number;
+  /** The leader epoch that started or continued this ring (W11): a ring of another epoch is resumed, not started again. */
+  epoch?: number;
   /** The server snooze `until` this occurrence follows: receiving the same value again starts no new round (2.4 ③). */
   serverUntil?: number;
   why: RingWhy;
@@ -44,7 +46,12 @@ export interface RingDecision {
   /** Minutes after the due time (rounded down); 0 when on time. */
   lateMinutes: number;
   item: RingPlanEntry;
+  /** W11: continuing a ring another leader started at this time (its tab closed or froze); it ends at startedAt + RING_MS. */
+  resumedFrom?: number;
 }
+
+/** A ring stops by itself 10 minutes after it started (W9 auto end, counted from the first start, also after a takeover). */
+export const RING_MS = 10 * 60_000;
 
 const ms = (iso: string) => Date.parse(iso);
 
@@ -108,24 +115,46 @@ function planned(item: RingPlanEntry): Occ {
  * Rounds due now (waiting, due time reached, still inside the late window) become `ringing`; waiting rounds past their late
  * window become `missed` (W10 shows them). [nextAt] is the next due time to arm the timer for, or null.
  */
-export function decide(ledger: Ledger, now: number): { ledger: Map<string, Occ>; ring: RingDecision[]; missed: Occ[]; nextAt: number | null } {
+export function decide(ledger: Ledger, now: number, epoch?: number): {
+  ledger: Map<string, Occ>; ring: RingDecision[]; resume: RingDecision[]; missed: Occ[]; nextAt: number | null;
+} {
   const next = new Map(ledger);
   const ring: RingDecision[] = [];
+  const resume: RingDecision[] = [];
   const missed: Occ[] = [];
   let nextAt: number | null = null;
+  const wake = (at: number) => { nextAt = nextAt === null ? at : Math.min(nextAt, at); };
+  const decision = (occ: Occ): RingDecision => ({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle, dueAt: occ.dueAt, why: occ.why,
+    lateMinutes: Math.max(0, Math.floor((now - occ.dueAt) / 60_000)), item: occ.item });
   for (const occ of ledger.values()) {
+    if (occ.status === 'ringing' && occ.startedAt !== undefined) {
+      const end = occ.startedAt + RING_MS;
+      if (now >= end) { // no answer here in 10 minutes: missed (not an end, 2.4 ⑤)
+        const m: Occ = { ...occ, status: 'missed' };
+        next.set(occ.occurrenceId, m);
+        missed.push(m);
+        continue;
+      }
+      wake(end);
+      // Started by another leader (closed, frozen): continue it for the time left (W11).
+      if (epoch !== undefined && occ.epoch !== undefined && occ.epoch !== epoch) {
+        next.set(occ.occurrenceId, { ...occ, epoch });
+        resume.push({ ...decision(occ), resumedFrom: occ.startedAt });
+      }
+      continue;
+    }
     if (occ.status !== 'waiting' && occ.status !== 'snoozedHere') continue;
-    if (occ.dueAt > now) { nextAt = nextAt === null ? occ.dueAt : Math.min(nextAt, occ.dueAt); continue; }
+    if (occ.dueAt > now) { wake(occ.dueAt); continue; }
     if (now > occ.lateUntil) {
       const m: Occ = { ...occ, status: 'missed' };
       next.set(occ.occurrenceId, m);
       missed.push(m);
       continue;
     }
-    next.set(occ.occurrenceId, { ...occ, status: 'ringing', startedAt: now });
-    ring.push({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle, dueAt: occ.dueAt, why: occ.why,
-      lateMinutes: Math.max(0, Math.floor((now - occ.dueAt) / 60_000)), item: occ.item });
+    next.set(occ.occurrenceId, { ...occ, status: 'ringing', startedAt: now, ...(epoch !== undefined ? { epoch } : {}) });
+    ring.push(decision(occ));
+    wake(now + RING_MS);
   }
   ring.sort((a, b) => a.dueAt - b.dueAt);
-  return { ledger: next, ring, missed, nextAt };
+  return { ledger: next, ring, resume, missed, nextAt };
 }

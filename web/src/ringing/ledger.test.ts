@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RingPlan, RingPlanEntry } from '../api';
-import { decide, reconcile, type Ledger } from './ledger';
+import { decide, reconcile, RING_MS, type Ledger } from './ledger';
 
 const T0 = Date.parse('2026-10-20T22:00:00Z'); // 07:00 Seoul
 const MIN = 60_000;
@@ -28,7 +28,7 @@ describe('W8 ledger: which round rings (server fields only, web-ringing-plan 2.4
     expect(before.nextAt).toBe(T0);
     const at = decide(before.ledger, T0);
     expect(at.ring.map((d) => [d.occurrenceId, d.cycle, d.lateMinutes, d.why])).toEqual([['o1', 0, 0, 'planned']]);
-    expect(at.nextAt).toBe(T0 + 30 * MIN);
+    expect(at.nextAt).toBe(T0 + 10 * MIN); // the ring's own end (10 minutes) comes before o2
     expect(decide(at.ledger, T0 + 5_000).ring).toEqual([]); // once per round
     // A new plan keeps the round rung (no second ring after a refresh).
     expect(decide(reconcile(at.ledger, plan(item('o1'), item('o2', { at: T0 + 30 * MIN })), none, T0 + MIN), T0 + MIN).ring).toEqual([]);
@@ -124,5 +124,17 @@ describe('W8 ledger: which round rings (server fields only, web-ringing-plan 2.4
     l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(passed) })), none, passed + 30_000);
     expect(decide(l, passed + 30_000).ring).toEqual([]);
     expect(l.get('o1')!.status).not.toBe('waiting');
+  });
+
+  it('[W11] a ring ends by itself after 10 minutes (missed, not an end); another epoch’s ring is resumed once for the time left', () => {
+    let l = reconcile(empty, plan(item('o1')), none, T0);
+    l = decide(l, T0, 1).ledger;
+    expect(l.get('o1')).toMatchObject({ status: 'ringing', startedAt: T0, epoch: 1 });
+    const takeover = decide(l, T0 + 3 * MIN, 2); // the leader tab closed; this tab leads with epoch 2
+    expect(takeover.resume.map((d) => [d.occurrenceId, d.resumedFrom])).toEqual([['o1', T0]]);
+    expect(takeover.ring).toEqual([]);
+    expect(decide(takeover.ledger, T0 + 4 * MIN, 2).resume).toEqual([]); // once
+    const end = decide(takeover.ledger, T0 + RING_MS, 2);
+    expect(end.missed.map((m) => m.occurrenceId)).toEqual(['o1']);
   });
 });

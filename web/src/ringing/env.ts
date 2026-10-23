@@ -1,6 +1,8 @@
 import { useContext } from 'react';
 import type { ApiClient } from '../api';
+import type { ChannelLike, LockManagerLike } from './leader';
 import { serverRingerRegistration, type RingerRegistration } from './registration';
+import { memoryRoundStore, openRoundStore, type RoundStore } from './roundStore';
 import { webAudio, type AudioPort } from './sound';
 import type { TimerHandle, EventsHandle, EventsHandlers } from './scheduler';
 import type { TimerOut } from './timerCore';
@@ -18,7 +20,11 @@ export interface RingingEnv {
   audio: AudioPort;
   startTimer(onMessage: (message: TimerOut) => void): TimerHandle;
   openEvents(baseUrl: string): (cursor: string, handlers: EventsHandlers) => EventsHandle;
-  /** Notifications, a background-capable Worker and Web Locks (W11) are all needed; without one ringing cannot be turned on. */
+  /** W11: the browser's Web Locks, its BroadcastChannel and the account's round store (IndexedDB). */
+  locks(): LockManagerLike;
+  channel(name: string): ChannelLike;
+  openStore(userId: string): Promise<RoundStore>;
+  /** Notifications, a background-capable Worker, SSE, Web Locks, BroadcastChannel and IndexedDB are all needed (2.4: no fallback). */
   supported(): boolean;
 }
 
@@ -49,12 +55,22 @@ export const eventSource = (baseUrl: string) => (cursor: string, handlers: Event
 
 export function browserSupportsRinging(): boolean {
   return typeof Notification !== 'undefined' && typeof Worker !== 'undefined' && typeof EventSource !== 'undefined'
-    && typeof navigator !== 'undefined' && 'locks' in navigator;
+    && typeof navigator !== 'undefined' && 'locks' in navigator && typeof BroadcastChannel !== 'undefined' && typeof indexedDB !== 'undefined';
 }
+
+/** IndexedDB, or (private modes that refuse it) the same rules in memory: this page alone, still once per round. */
+export async function browserStore(userId: string): Promise<RoundStore> {
+  try { return await openRoundStore(userId); } catch { return memoryRoundStore(); }
+}
+export const browserLocks = () => navigator.locks as unknown as LockManagerLike;
+export const browserChannel = (name: string): ChannelLike => new BroadcastChannel(name);
 
 let defaultEnv: RingingEnv | null = null;
 export function browserRingingEnv(): RingingEnv {
-  defaultEnv ??= { registration: serverRingerRegistration, audio: webAudio(), startTimer: workerTimer, openEvents: eventSource, supported: browserSupportsRinging };
+  defaultEnv ??= {
+    registration: serverRingerRegistration, audio: webAudio(), startTimer: workerTimer, openEvents: eventSource, supported: browserSupportsRinging,
+    locks: browserLocks, channel: browserChannel, openStore: browserStore,
+  };
   return defaultEnv;
 }
 

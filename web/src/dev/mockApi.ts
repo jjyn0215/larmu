@@ -7,7 +7,7 @@
  */
 import { serverRingerRegistration } from '../ringing/registration';
 import { webAudio } from '../ringing/sound';
-import { workerTimer, type RingingEnv } from '../ringing/env';
+import { browserChannel, browserLocks, browserStore, browserSupportsRinging, workerTimer, type RingingEnv } from '../ringing/env';
 import type { IdTokenSource } from '../session/googleSignIn';
 
 type Json = Record<string, unknown>;
@@ -289,6 +289,6 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     tokenSource: { prepare() {}, googleAccount: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; } },
     // No server here: no SSE stream (the plan is read at start, on visibility/online and every 15 minutes).
     ringingEnv: { registration: serverRingerRegistration, audio: webAudio(), startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
-      supported: () => typeof Notification !== 'undefined' && typeof Worker !== 'undefined' },
+      locks: browserLocks, channel: browserChannel, openStore: browserStore, supported: browserSupportsRinging },
   };
 }

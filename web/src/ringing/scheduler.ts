@@ -1,5 +1,6 @@
 import { fetchRingPlan, serverClockOffsetMs, USER_MISMATCH, type ApiClient, type RingPlan } from '../api';
 import { decide, reconcile, type Occ, type RingDecision } from './ledger';
+import type { RoundStore } from './roundStore';
 import type { TimerIn, TimerOut } from './timerCore';
 
 /*
@@ -36,6 +37,14 @@ export interface SchedulerDeps {
   /** The SSE stream says the session ended, with the server's reason (S1-d `REPLACED_BY_NEW_WEB_SESSION`). */
   onSessionRevoked?(reason: string | undefined): void;
   now?(): number;
+  /**
+   * W11: the browser's round store and this tab's leader epoch. With them the ledger starts from the stored rounds (a reload, a
+   * takeover), a round is announced only after the store let this epoch start it (once per occurrence and cycle across tabs and
+   * reloads), and every write is fenced: once another tab took over, this one stops (`onFenced`).
+   */
+  store?: RoundStore;
+  epoch?: number;
+  onFenced?(): void;
   /** Where `visibilitychange` and `online` come from (tests pass their own). */
   doc?: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'>;
   win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
@@ -66,6 +75,8 @@ export class RingScheduler {
   /** Woken from a sleep: the next read decides; a failed one holds the due rounds (until [holdUntil]) instead of ringing them. */
   private waking = false;
   private holdUntil: number | null = null;
+  /** Ledger work (reconcile, decide, the store) one step at a time. */
+  private queue: Promise<void> = Promise.resolve();
   private readonly now: () => number;
   private readonly onVisible = () => { if (this.deps.doc?.visibilityState !== 'hidden') void this.refresh(); };
   private readonly onOnline = () => { void this.refresh(); };
@@ -78,7 +89,31 @@ export class RingScheduler {
     this.timer = this.deps.startTimer((message) => this.onTimer(message));
     this.deps.doc?.addEventListener('visibilitychange', this.onVisible);
     this.deps.win?.addEventListener('online', this.onOnline);
+    const store = this.deps.store;
+    if (store) {
+      void this.run(async () => {
+        this.ledger = new Map(await store.all());
+        // A reload or a takeover without the network still rings from the last plan while its range lasts (W8 cache).
+        const cached = await store.cachedPlan();
+        if (!cached || this.plan || Date.parse(cached.plan.to) <= this.now() + cached.offset) return;
+        this.plan = cached.plan;
+        this.offset = cached.offset;
+        this.ledger = reconcile(this.ledger, cached.plan, this.deps.isOff, this.serverNow());
+        await this.decideNow();
+      });
+    }
     void this.refresh();
+  }
+
+  /** Runs ledger work after the work before it (the store answers asynchronously). */
+  private run(task: () => Promise<void> | void): Promise<void> {
+    this.queue = this.queue.then(() => (this.stopped ? undefined : task())).catch(() => {});
+    return this.queue;
+  }
+
+  private fenced(): void {
+    this.stop();
+    this.deps.onFenced?.();
   }
 
   stop(): void {
@@ -105,9 +140,12 @@ export class RingScheduler {
 
   /** The per-alarm setting changed: decide again from the plan we have. */
   reevaluate(): void {
-    if (!this.plan || this.stopped) return;
-    this.ledger = reconcile(this.ledger, this.plan, this.deps.isOff, this.serverNow());
-    this.evaluate();
+    const plan = this.plan;
+    if (!plan || this.stopped) return;
+    void this.run(async () => {
+      this.ledger = reconcile(this.ledger, plan, this.deps.isOff, this.serverNow());
+      await this.decideNow();
+    });
   }
 
   /** Read the plan again (one at a time; a request during one runs once more after it). */
@@ -143,9 +181,15 @@ export class RingScheduler {
     this.offset = serverClockOffsetMs(result.value.serverNow, sent, received);
     this.plan = result.value;
     this.lastRefresh = received;
-    this.ledger = reconcile(this.ledger, result.value, this.deps.isOff, this.serverNow());
     if (!this.events) this.listen(result.value.cursor);
-    this.evaluate();
+    const plan = result.value;
+    const offset = this.offset;
+    await this.run(async () => {
+      this.ledger = reconcile(this.ledger, plan, this.deps.isOff, this.serverNow());
+      await this.decideNow(true);
+      const { store, epoch } = this.deps;
+      if (store && epoch !== undefined && !this.stopped && !(await store.savePlan({ plan, offset }, epoch))) this.fenced();
+    });
   }
 
   private listen(cursor: string): void {
@@ -182,16 +226,46 @@ export class RingScheduler {
   }
 
   private evaluate(): void {
+    void this.run(() => this.decideNow());
+  }
+
+  /**
+   * Decides from the ledger now: rounds to ring, rings to continue (another leader's), missed rounds. With a store, a round is
+   * announced only if the store let this epoch start (or continue) it; [persist] also writes a ledger changed by a new plan.
+   */
+  private async decideNow(persist = false): Promise<void> {
     if (this.stopped) return;
     if (this.holdUntil !== null) {
       if (this.serverNow() < this.holdUntil) return;
       this.holdUntil = null; // the wait is over: ring from what we have
       this.waking = false;
     }
-    const decided = decide(this.ledger, this.serverNow());
+    const { store, epoch } = this.deps;
+    const decided = decide(this.ledger, this.serverNow(), store ? epoch : undefined);
     this.ledger = decided.ledger;
+    let ring = decided.ring;
+    let resume = decided.resume;
+    if (store && epoch !== undefined) {
+      ring = [];
+      resume = [];
+      for (const d of decided.ring) if (await store.startRing(this.ledger.get(d.occurrenceId)!, epoch)) ring.push(d);
+      for (const d of decided.resume) if (await store.resumeRing(d.occurrenceId, d.cycle, d.resumedFrom!, epoch)) resume.push(d);
+      if (ring.length !== decided.ring.length || resume.length !== decided.resume.length) {
+        if ((await store.epoch()) !== epoch) { this.fenced(); return; }
+        // Rung already (another tab, this page before a reload): the stored round is the truth.
+        const stored = await store.all();
+        for (const d of [...decided.ring, ...decided.resume]) {
+          if (ring.includes(d) || resume.includes(d)) continue;
+          const row = stored.get(d.occurrenceId);
+          if (row) this.ledger.set(d.occurrenceId, row);
+        }
+      }
+      const changed = persist || decided.missed.length > 0 || decided.ring.length > 0 || decided.resume.length > 0;
+      if (changed && !(await store.replace([...this.ledger.values()], epoch))) { this.fenced(); return; }
+    }
+    if (this.stopped) return;
     if (decided.missed.length) this.deps.onMissed?.(decided.missed);
-    if (decided.ring.length) this.deps.onRing(decided.ring);
+    if (resume.length || ring.length) this.deps.onRing([...resume, ...ring]);
     this.timer?.post(decided.nextAt === null ? { type: 'disarm' } : { type: 'arm', at: decided.nextAt - this.offset });
   }
 
