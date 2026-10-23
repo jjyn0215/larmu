@@ -407,6 +407,7 @@ rename 제외(바꾸지 않음): 회차 ID namespace 문자열·planAlgorithmVer
 | O11 | 온라인 판정(L1) | `AndroidConnectivity`는 `VALIDATED`가 없으면 오프라인 — 캡티브 포털, 검증 프로브가 막힌 망, 사설 DNS 문제가 있는 망에서는 서버에 닿아도 서버 쓰기가 막힐 수 있다 | I1: 실제 접속(Tailscale 포함)에서 확인하고, “INTERNET만 있음”은 시도를 허용해 실패를 outbox·오류로 처리할지 결정 |
 | O12 | IME와 탭 바(L6) | 탭 바는 `navigationBars` 인셋만 쓴다. 지금 탭 루트에는 입력란이 없다 | A3·A4: 탭 루트에 입력란이 생기면 IME가 보일 때 탭 바·FAB를 숨긴다 |
 | O13 | Navigation 3 | 자체 내비게이션(README A1): Compose MP 1.9.3 범위에서 타당 | M10: Navigation 3(`predictivePopTransitionSpec`이 swipeEdge를 받음)을 Compose MP에서 쓸 수 있으면(MP 판 버전 확인) 교체를 다시 본다 |
+| O14 | 웹 기기 행 이름(오케스트레이터 결정 2026-10-24, PRD 개정 8 재확인) | 웹 세션 행에 이름이 없어 기기 목록에는 플랫폼 이름만 보이고, FR-031 띠는 대개 “다른 브라우저에서 로그아웃됐어요”가 된다 | **서버 S1-d3**: `POST /sessions/web` 요청 선택 필드 `deviceName`(웹 기기 행 이름, 기기 이름 규칙 G3에 맞지 않으면 무시 — s1-verification 14.9, 리뷰 중). **M5**: 웹이 로그인할 때 브라우저·OS 이름(예: “Chrome · Windows”)을 만들어 보낸다. 시안의 웹 행 이름은 이 작업 뒤의 모습 |
 
 ## 6. 첫 주 착수 추천
 
