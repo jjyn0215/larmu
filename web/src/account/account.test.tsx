@@ -91,6 +91,9 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     expect(seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(1);
     const status = await screen.findByRole('heading', { name: '계정 삭제 진행 상태' });
     const panel = status.closest('section')!;
+    // Accounts being deleted cannot sign in: the progress is on this screen only (not the app's “웹에서 로그인해 …” line).
+    expect(panel.textContent).toContain('진행 상태는 이 화면에서만 볼 수 있어요. 화면을 닫거나 로그아웃해도 삭제는 계속 진행돼요.');
+    expect(panel.textContent).not.toContain('웹에서 로그인해');
     expect(within(panel).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       '삭제 요청 접수지금', '로그인 세션·기기·그룹 접근 철회완료', '서버 데이터 삭제진행 중 · 7일 이내', '꺼져 있던 기기의 예약 정리연결되면 진행']);
     await waitFor(() => expect(seen.some((r) => r.path === '/account/deletion/del-1' && r.headers['X-Deletion-Token'] === 'st-1')).toBe(true));

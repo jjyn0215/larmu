@@ -19,9 +19,10 @@ import { useResync } from './useResync';
 /**
  * W5 devices (design web.js devicesPage): my devices with receiving, apply state (G1 summary) and last seen. Browser rows are
  * helpers that never count toward the five alarm devices (W-D7); only this session's row says “이 브라우저” (O1 — another
- * browser's ringing setting is unknown here). Receiving is turned **off** only, after a confirmation; turning it on is done in
- * the app on that device (orchestrator decision 2026-10-23, the same direction as D9). Names (G3) can be changed; a phone
- * with alarms not applied gets “다시 보내기” (G12). Writes are online-only.
+ * browser's ringing setting is unknown here). A phone's receiving is turned on or off here as in the design (decision
+ * 2026-10-23: D9 is about per-alarm consent, not device receiving); a sixth device gets the limit dialog (422
+ * DEVICE_LIMIT_EXCEEDED, nothing is taken out automatically). Names (G3) can be changed; a phone with alarms not applied
+ * gets “다시 보내기” (G12). Writes are online-only.
  */
 export default function DevicesPage({ route }: { route: RouteDef }) {
   const { t, lang } = useI18n();
@@ -32,7 +33,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   const list = useLoad(() => api.devices(), [api]);
   const [local, setLocal] = useState<Map<string, Device>>(new Map());
   const rows = useMemo(() => (list.status === 'ok' ? list.value.devices.map((d) => local.get(d.deviceId) ?? d) : []), [list, local]);
-  const [turningOff, setTurningOff] = useState<Device | null>(null);
+  const [limit, setLimit] = useState(false);
   const [renaming, setRenaming] = useState<Device | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const { resync, busy: resyncing } = useResync(api);
@@ -40,7 +41,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   const keys = useRef(new Map<string, string>());
 
   const reload = () => { setLocal(new Map()); list.reload(); };
-  const write = async (d: Device, body: { alarmEnabled?: false; displayName?: string }): Promise<Device | 'invalid' | null> => {
+  const write = async (d: Device, body: { alarmEnabled?: boolean; displayName?: string }): Promise<Device | 'invalid' | 'limit' | null> => {
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return null; }
     const sig = JSON.stringify([d.deviceId, body]);
     const key = keys.current.get(sig) ?? newIdempotencyKey();
@@ -56,6 +57,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
         return next;
       }
       if (r.code === 'INVALID_DEVICE_NAME') return 'invalid';
+      if (r.code === 'DEVICE_LIMIT_EXCEEDED') return 'limit';
       if (r.status === 404) { toast.show(t('web.dev.gone')); reload(); }
       else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
       return null;
@@ -64,18 +66,24 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
     }
   };
 
-  const turnOff = async (d: Device) => {
-    const done = await write(d, { alarmEnabled: false });
-    if (done && done !== 'invalid') { toast.show(t('dev.offToast', { name: deviceName(done, t) })); list.reload(); }
-  };
-
   const counted = list.status === 'ok' ? list.value : null;
+  const receiving = rows.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length;
+  const setReceive = async (d: Device, on: boolean) => {
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
+    // The list already holds the limit: say so without asking (the server would answer 422 the same way).
+    if (on && counted && receiving >= counted.alarmDeviceLimit) { setLimit(true); return; }
+    const done = await write(d, { alarmEnabled: on });
+    if (done === 'limit') { setLimit(true); list.reload(); return; }
+    if (!done || done === 'invalid') return;
+    toast.show(t(on ? 'dev.onToast' : 'dev.offToast', { name: deviceName(done, t) }));
+    list.reload();
+  };
   return (
     <>
       <div className="web-head">
         <div>
           <h1 tabIndex={-1}>{t(route.title)}</h1>
-          <p>{counted ? `${t('dev.count', { n: counted.activeAlarmDevices, max: counted.alarmDeviceLimit })} · ` : ''}{t('dev.webNotCounted')}</p>
+          <p>{counted ? `${t('dev.count', { n: receiving, max: counted.alarmDeviceLimit })} · ` : ''}{t('dev.webNotCounted')}</p>
         </div>
       </div>
       <section className="panel glass">
@@ -98,10 +106,8 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
                 );
               } },
               { key: 'receive', header: t('web.col.receive'), cell: (d) => (d.platform === 'WEB' ? <span className="muted small">{t('dev.notAlarm')}</span>
-                : d.alarmEnabled
-                  ? <Switch checked label={t('dev.receiveA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)} aria-busy={busy.has(d.deviceId) || undefined}
-                      onChange={(v) => { if (!v) setTurningOff(d); }} />
-                  : <span className="muted small">{t('web.dev.offInApp')}</span>) },
+                : <Switch checked={d.alarmEnabled} label={t('dev.receiveA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)}
+                    aria-busy={busy.has(d.deviceId) || undefined} onChange={(v) => { void setReceive(d, v); }} />) },
               { key: 'apply', header: t('web.col.apply'), cell: (d) => {
                 if (d.platform === 'WEB') return <span aria-hidden="true">—</span>;
                 const { kind, extra } = applyOf(d, t);
@@ -123,13 +129,9 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
         <p className="muted small hint">{t('dev.inactive90')}</p>
       </section>
 
-      <Dialog open={turningOff !== null} role="alertdialog" onClose={() => setTurningOff(null)}
-        title={turningOff ? t('web.dev.offTitle', { name: deviceName(turningOff, t) }) : ''}
-        description={turningOff ? <><p>{t('dev.offQueuedOther', { name: deviceName(turningOff, t) })}</p><p>{t('web.dev.onInApp')}</p></> : null}
-        actions={<>
-          <Button onClick={() => setTurningOff(null)}>{t('common.cancel')}</Button>
-          <Button variant="danger" onClick={() => { const d = turningOff; setTurningOff(null); if (d) void turnOff(d); }}>{t('web.dev.turnOff')}</Button>
-        </>} />
+      <Dialog open={limit} role="alertdialog" onClose={() => setLimit(false)} title={t('lim.devTitle')}
+        description={<><p>{t('lim.devBody')}</p><p className="code-chip">422 DEVICE_LIMIT_EXCEEDED</p></>}
+        actions={<Button variant="primary" onClick={() => setLimit(false)}>{t('common.ok')}</Button>} />
       {renaming ? <RenameDialog device={renaming} onClose={() => setRenaming(null)} save={(name) => write(renaming, { displayName: name })} /> : null}
     </>
   );
@@ -144,7 +146,7 @@ function applyOf(d: Device, t: (k: 'dev.failedN' | 'web.dev.pendingN', p: { n: n
   return { kind: 'applied' };
 }
 
-function RenameDialog({ device, onClose, save }: { device: Device; onClose(): void; save(name: string): Promise<Device | 'invalid' | null> }) {
+function RenameDialog({ device, onClose, save }: { device: Device; onClose(): void; save(name: string): Promise<Device | 'invalid' | 'limit' | null> }) {
   const { t } = useI18n();
   const toast = useToast();
   const [value, setValue] = useState(device.displayName ?? '');
@@ -160,7 +162,7 @@ function RenameDialog({ device, onClose, save }: { device: Device; onClose(): vo
     try {
       const done = await save(name);
       if (done === 'invalid') { setInvalid(true); input.current?.focus(); return; }
-      if (done) { toast.show(t('web.dev.renamed', { name })); onClose(); }
+      if (done && done !== 'limit') { toast.show(t('web.dev.renamed', { name })); onClose(); }
     } finally {
       setSaving(false);
     }

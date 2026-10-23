@@ -4,3 +4,5 @@
 .dev-cell .btn { flex: none; }
 .dev-name { display: grid; gap: 8px; }
 .dev-name p { margin: 0; }
+.code-chip { display: inline-block; margin: 10px 0 2px; padding: 4px 10px; border-radius: 10px; background: var(--chip); font-size: var(--fs-caption);
+  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace; }

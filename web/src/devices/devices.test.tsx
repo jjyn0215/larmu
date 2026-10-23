@@ -31,30 +31,49 @@ describe('W5 devices', () => {
     expect(within(rows[1]).getByText('적용됨')).toBeTruthy();
   });
 
-  it('receiving off after a confirmation (PATCH alarmEnabled:false, CSRF, key); an off phone has no switch — turning on is in its app', async () => {
-    const { seen } = setup();
+  it('receiving on and off from the web (decision 2026-10-23, design web-devices): PATCH alarmEnabled with CSRF and key', async () => {
+    const off = device('d0000000-0000-4000-8000-0000000000a2', { displayName: 'Galaxy A40', alarmEnabled: false });
+    const { seen } = setup({ deviceList: [...defaultDevices(), off] });
     fireEvent.click(await screen.findByRole('switch', { name: 'Galaxy S24 알람 받기' }));
-    const dialog = await screen.findByRole('alertdialog', { name: 'Galaxy S24에서 알람 받기를 끌까요?' });
-    expect(dialog.textContent).toContain('다시 켜기는 그 기기의 Larmu 앱에서 해요.');
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '끄기' })); });
-    const patch = writes(seen)[0];
-    expect(patch).toMatchObject({ method: 'PATCH', path: `/devices/${PHONE}`, body: { alarmEnabled: false } });
-    expect(patch.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-1' });
-    expect(patch.headers['Idempotency-Key']).toBeDefined();
     expect(await screen.findByText('Galaxy S24에서는 알람을 받지 않아요')).toBeTruthy();
-    expect(await screen.findByText('꺼짐 · 켜기는 그 기기의 앱에서')).toBeTruthy();
-    expect(screen.queryByRole('switch', { name: 'Galaxy S24 알람 받기' })).toBeNull();
-    expect(seen.some((r) => r.method === 'PATCH' && (r.body as { alarmEnabled?: boolean }).alarmEnabled === true)).toBe(false);
+    const first = writes(seen)[0];
+    expect(first).toMatchObject({ method: 'PATCH', path: `/devices/${PHONE}`, body: { alarmEnabled: false } });
+    expect(first.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-1' });
+    expect(first.headers['Idempotency-Key']).toBeDefined();
+    const a40 = screen.getByRole('switch', { name: 'Galaxy A40 알람 받기' });
+    expect(a40.getAttribute('aria-checked')).toBe('false');
+    await act(async () => { fireEvent.click(a40); });
+    expect(writes(seen)[1]).toMatchObject({ method: 'PATCH', path: `/devices/${off.deviceId}`, body: { alarmEnabled: true } });
+    expect(await screen.findByText('Galaxy A40에서 알람을 받아요 · 예약을 보내는 중')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Galaxy A40 알람 받기' }).getAttribute('aria-checked')).toBe('true'));
   });
 
-  it('cancelling the confirmation sends nothing; offline sends nothing', async () => {
+  it('a sixth device: the limit dialog (422 DEVICE_LIMIT_EXCEEDED), before sending when the list is full and when the server says so', async () => {
+    const five = [1, 2, 3, 4, 5].map((i) => device(`d0000000-0000-4000-8000-00000000000${i}`, { displayName: `폰 ${i}` }));
+    const sixth = device('d0000000-0000-4000-8000-000000000006', { displayName: '폰 6', alarmEnabled: false });
+    let full = false;
+    const { seen } = setup({ deviceList: [...five, sixth],
+      handle: (s) => (full && s.method === 'PATCH' ? { status: 422, body: errorBody('DEVICE_LIMIT_EXCEEDED') } : undefined) });
+    expect(await screen.findByText('알람 받을 기기 5/5대 · 웹 브라우저는 보조 알람이라 5대에 세지 않아요')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: '폰 6 알람 받기' }));
+    const dialog = await screen.findByRole('alertdialog', { name: '알람 받을 기기는 5대까지예요' });
+    expect(dialog.textContent).toContain('422 DEVICE_LIMIT_EXCEEDED');
+    expect(writes(seen)).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    // Another device turned one off meanwhile (the list says four), but the server still counts five.
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '폰 1 알람 받기' })); });
+    full = true;
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '폰 6 알람 받기' })); });
+    expect(await screen.findByRole('alertdialog', { name: '알람 받을 기기는 5대까지예요' })).toBeTruthy();
+    expect(writes(seen).map((r) => (r.body as { alarmEnabled: boolean }).alarmEnabled)).toEqual([false, true]);
+  });
+
+  it('offline: no request', async () => {
     const { seen } = setup();
-    fireEvent.click(await screen.findByRole('switch', { name: 'Galaxy S24 알람 받기' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '취소' }));
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
     try {
-      fireEvent.click(screen.getByRole('switch', { name: 'Galaxy S24 알람 받기' }));
-      await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '끄기' })); });
+      fireEvent.click(await screen.findByRole('switch', { name: 'Galaxy S24 알람 받기' }));
       expect(await screen.findByText('오프라인에서는 변경할 수 없어요. 연결 후 다시 시도하세요.')).toBeTruthy();
     } finally {
       Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });

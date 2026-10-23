@@ -192,6 +192,8 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
       </ol>
       <p className="muted small mt"><b>{t('del.splitB')}</b>{t('del.split')}</p>
       <p className="muted small">{t('web.delSession')}</p>
+      {/* An account being deleted cannot sign in (ACCOUNT_DELETION_PENDING): not the app's `del.webToo`. */}
+      <p className="small">{t('web.delStatusHere')}</p>
       <Button variant="primary" className="mt" onClick={signOutAfterDeletion}>{t('web.delSignOut')}</Button>
     </section>
   );

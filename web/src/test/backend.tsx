@@ -141,6 +141,9 @@ export function backend(o: BackendOptions = {}) {
       if (!d) return { status: 404, body: errorBody('NOT_FOUND') };
       if (vm[2]) return d.platform === 'WEB' ? { status: 422, body: errorBody('WEB_CANNOT_RECEIVE_ALARMS') } : { status: 204 };
       const b = s.body as { alarmEnabled?: boolean; displayName?: string };
+      if (b.alarmEnabled === true && !d.alarmEnabled && state.devices.filter((x) => x.platform !== 'WEB' && x.alarmEnabled).length >= 5) {
+        return { status: 422, body: errorBody('DEVICE_LIMIT_EXCEEDED') };
+      }
       if (b.displayName !== undefined && !/^\S.{0,39}$/u.test(b.displayName.trim())) return { status: 400, body: errorBody('INVALID_DEVICE_NAME') };
       const next = { ...d, ...(b.alarmEnabled !== undefined ? { alarmEnabled: b.alarmEnabled } : {}), ...(b.displayName !== undefined ? { displayName: b.displayName.trim() } : {}) };
       state.devices = state.devices.map((x) => (x.deviceId === d.deviceId ? next : x));

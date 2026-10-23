@@ -825,6 +825,7 @@
   "web.delPickAgain": { "ko": "{group}: 고른 사람이 이제 넘겨받을 수 없어요. 다시 골라 주세요.", "en": "{group}: the person you chose can’t take it over anymore. Choose again." },
   "web.delSession": { "ko": "이 브라우저의 계정 접근을 종료하고 캐시를 지웠어요. 서버 데이터 삭제와 오프라인 기기 정리는 아직 진행 중이에요.", "en": "Account access in this browser has ended and its cache is cleared. Server deletion and offline device cleanup are still in progress." },
   "web.delSignOut": { "ko": "확인 · 로그아웃", "en": "OK · sign out" },
+  "web.delStatusHere": { "ko": "진행 상태는 이 화면에서만 볼 수 있어요. 화면을 닫거나 로그아웃해도 삭제는 계속 진행돼요.", "en": "You can see the progress only on this screen. Deletion continues even if you close it or sign out." },
   "web.delStepDone": { "ko": "완료", "en": "Done" },
   "web.delToast": { "ko": "시연: 재인증 단계로 이동해요", "en": "Demo: moving to re-authentication" },
   "web.deletionPending": { "ko": "이 계정은 삭제 중이라 로그인할 수 없어요.", "en": "This account is being deleted, so you can’t sign in." },
