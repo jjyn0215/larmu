@@ -3,7 +3,7 @@
 //   css/tokens.css      every custom property per block (:root, data-sky, data-theme, no-blur), every data-sky/data-theme
 //                       block (one only tokens.css has fails) and the @property initial values
 //   js/motion.js        SPRINGS [response, damping]
-//   css/app.css·web.css the set of backdrop-filter blur radii
+//   css/app.css·web.css the set of backdrop-filter blur radii, and per backdrop role the selectors with its radius and saturate(%)
 // Values are compared after normalising whitespace, quotes and number spelling (.20 = 0.2), so formatting never hides a change.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -108,7 +108,45 @@ export function check(tokens, sources) {
   if ([...radii].some((r) => !blur.has(r)) || [...blur].some((r) => !radii.has(r))) {
     problems.push(`blur radii: design css ${[...radii].sort((a, b) => a - b)} ≠ tokens.json ${[...blur].sort((a, b) => a - b)}`);
   }
+  for (const p of checkBackdrop(tokens, sources.appCss)) { compared++; if (p) problems.push(p); }
   return { problems, compared };
+}
+
+/** CSS rules that blur their backdrop: selector → { blur px, saturate % (100 when absent) }. `none` is not a filter. */
+export function backdropRules(css) {
+  const out = {};
+  for (const [selector, decls] of Object.entries(parseCss(css))) {
+    const v = decls['backdrop-filter'];
+    if (!v || v.trim() === 'none') continue;
+    const blur = /blur\((\d+(?:\.\d+)?)px\)/.exec(v);
+    const sat = /saturate\((\d+(?:\.\d+)?)%\)/.exec(v);
+    out[selector] = { blur: blur ? Number(blur[1]) : null, saturate: sat ? Number(sat[1]) : 100, value: v };
+  }
+  return out;
+}
+
+/** L2: each backdrop role names the selectors that use it, and those rules use the role's radius and saturate(%). */
+export function checkBackdrop(tokens, css) {
+  const results = [];
+  const rules = backdropRules(css);
+  const roles = tokens.backdrop || {};
+  const owner = {};
+  for (const [role, r] of Object.entries(roles)) {
+    if (!(r.blur in tokens.blur)) { results.push(`backdrop ${role}: blur ${r.blur} is not a blur token`); continue; }
+    const want = { blur: tokens.blur[r.blur], saturate: r.saturate ?? 100 };
+    for (const selector of r.selectors) {
+      if (owner[selector]) results.push(`backdrop ${selector}: in both ${owner[selector]} and ${role}`);
+      owner[selector] = role;
+      const have = rules[selector];
+      if (!have) results.push(`backdrop ${role} ${selector}: no backdrop-filter rule in design css`);
+      else if (have.blur !== want.blur || have.saturate !== want.saturate) {
+        results.push(`backdrop ${role} ${selector}: design css ${have.value} ≠ blur(${want.blur}px) saturate(${want.saturate}%)`);
+      } else results.push(null);
+    }
+  }
+  for (const selector of Object.keys(rules)) if (!owner[selector]) results.push(`backdrop ${selector}: design css blurs it, no role in tokens.json`);
+  for (const k of Object.keys(tokens.blur)) if (!Object.values(roles).some((r) => r.blur === k)) results.push(`blur ${k}: no backdrop role uses it`);
+  return results;
 }
 
 function main() {

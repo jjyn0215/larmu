@@ -4,8 +4,8 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 
 | 파일 | 원본 | 생성물 |
 |---|---|---|
-| `tokens.json` | `design/final/css/tokens.css`(값), `js/motion.js` SPRINGS, `css/app.css` 블러 반경 | `:shared:ui` `LarmuTokens.kt`(Gradle `:shared:ui:generateUiContract`, 컴파일 때 자동), 웹 `src/generated/tokens.css`(`pnpm -C web gen:tokens`, `build`·`dev` 때 자동) |
-| `i18n/strings.json` | **이 파일이 원본**(2026-10-23부터). 키 → `{ "ko": …, "en": … }` | Compose MP `values/strings.xml`(en, 기본)·`values-ko/strings.xml`, `LarmuStringArgs.kt`. 웹은 JSON을 직접 import |
+| `tokens.json` | `design/final/css/tokens.css`(값), `js/motion.js` SPRINGS, `css/app.css`·`web.css` 블러 반경과 역할(`backdrop`) | `:shared:ui` `LarmuTokens.kt`(Gradle `:shared:ui:generateUiContract`, 컴파일 때 자동), 웹 `src/generated/tokens.css`(`pnpm -C web gen:tokens`, `build`·`dev` 때 자동) |
+| `i18n/strings.json` | **이 파일이 원본**(2026-10-23부터). 키 → `{ "ko": …, "en": … }` | Compose MP `values/strings.xml`(en, 기본)·`values-ko/strings.xml`(복수형은 `<plurals>`), `LarmuStringArgs.kt`, `LarmuText.kt`. 웹은 JSON을 직접 import |
 
 `strings.json`을 ko/en 짝 한 파일로 한 이유: 한 언어만 추가·수정하면 같은 줄에서 바로 보이고(두 파일이 따로 어긋나지 않음), 키당 한 줄·키 정렬이라 Android·웹 작업이 동시에 키를 더해도 diff와 병합이 한 줄 단위다. 정렬·한 줄 형식이 아니면 `--check`가 실패한다.
 
@@ -25,13 +25,23 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
    ./gradlew :shared:ui:desktopTest                # 생성기 검사 + 모든 문자열 ko/en 왕복
    pnpm -C web test:gen
    ```
-7. Compose에서 `{이름}`은 `%N$s`가 되고, N은 en 문장에 처음 나오는 순서다(`LarmuStringArgs.order`). 호출할 때 이 순서로 넘긴다.
+7. Compose에서 `{이름}`은 `%N$s`가 되고, N은 en 문장에 처음 나오는 순서다(`LarmuStringArgs.order`). 화면 코드는 순서를 외우지 않고 생성 함수
+   `LarmuText.<리소스 이름>(이름 = 값, …)`을 이름 붙은 인자로 부른다(P5 L4). 반환값은 `UiText`(컴포지션에서 `resolve()`, 밖에서 `load()`),
+   값에는 다른 `UiText`나 사용자 입력(`UiText.Raw`)을 넣을 수 있다. Kotlin 예약어 이름(`{when}`)은 `` `when` = … ``로 쓴다. 자리표시자 없는 키는 `Res.string.<이름>`.
+8. **복수형**(P5): en 문장이 수에 따라 달라지면 `<키>.one`을 더한다. 기본 키 문장이 `other`이고 `{n}`이 수량이다. `.one`의 ko는 기본 키와 같은 문장으로 쓰고
+   (ko에는 `one`이 없음), 자리표시자 집합도 같아야 한다. Compose는 `<plurals>`(en one/other, ko other)와 `LarmuText.<이름>(n = …)`(`n: Int`), 웹은
+   `Intl.PluralRules(lang).select(n) === 'one'`이면 `.one`을 쓴다. 지금은 `one`만 허용한다(다른 CLDR 범주는 그 언어가 생길 때). 시안 문구에 `(s)`가 있거나
+   수량이 둘인 문장(`badge.lagging`, `draft.sent`, `inv.meta`, `tg.inviteMeta`)은 시안 변경 없이는 고치지 않는다(규칙 4).
 
 ## 규칙
 
 - Android 리소스 이름은 `.`·`-`를 `_`로 바꾼다(`res.snack` → `res_snack`, `region.ko-KR` → `region_ko_KR`). 대소문자만 다른 충돌도 실패.
-- 생성기(Gradle)와 `strings.mjs`는 같은 규칙을 검사한다: ko/en 누락, 자리표시자 이름 집합 차이, `{app}`, 짝 없는 중괄호, 리터럴 `%N$s`, 리소스 이름 충돌, 엔진 strings.xml 이름 충돌.
+- 생성기(Gradle)와 `strings.mjs`는 같은 규칙을 검사한다: ko/en 누락, 자리표시자 이름 집합 차이, `{app}`, 짝 없는 중괄호, 리터럴 `%N$s`, 리소스 이름 충돌, 엔진 strings.xml 이름 충돌,
+  복수형(기본 키 없음·`{n}` 없음·ko가 기본 키와 다름·자리표시자 차이·`one` 외 범주).
 - 토큰: `tokens.json` 값은 디자인 원본과 같아야 한다. 디자인을 바꾸면 tokens.css와 tokens.json을 함께 고친다.
+- 블러 역할(`backdrop`, P5 L2): 역할마다 `blur` 토큰 이름·`saturate`(%, 없으면 100)·그 값을 쓰는 디자인 CSS 선택자. `check-tokens.mjs`가 app.css·web.css의
+  `backdrop-filter` 규칙과 대조한다(역할 없는 블러 규칙, 없는 선택자, 반경·saturate 차이, 쓰이지 않는 blur 토큰은 실패). Compose는 `LarmuTokens.Backdrop.<역할>`
+  (반경 dp = CSS 가우스 σ, saturation 배수). `blur` 평면 맵은 웹 생성기가 그대로 읽으므로 형식을 바꾸지 않는다.
 
 ## 명령
 

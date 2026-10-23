@@ -47,6 +47,33 @@ export function validate(strings) {
     }
     if (sets.ko !== undefined && sets.en !== undefined && sets.ko !== sets.en) problems.push(`${key}: placeholders differ (ko {${sets.ko}}, en {${sets.en}})`);
   }
+  problems.push(...validatePlurals(strings));
+  return problems;
+}
+
+/** CLDR plural categories a contract key may add besides `other` (the base key). en needs `one`; ko has only `other`. */
+export const PLURAL_FORMS = ['one'];
+const PLURAL_SUFFIX = /^(.+)\.(zero|one|two|few|many|other)$/;
+const placeholderSet = (v) => [...new Set([...String(v).matchAll(PLACEHOLDER)].map((m) => m[1]))].sort().join(',');
+
+/**
+ * Plurals: `<key>.one` is the en singular of `<key>`, whose text is the `other` form and whose {n} is the quantity.
+ * ko has no `one` form, so its ko text repeats the base. Android makes `<plurals>`; web picks `.one` when
+ * Intl.PluralRules(lang).select(n) is 'one'.
+ */
+export function validatePlurals(strings) {
+  const problems = [];
+  for (const [key, entry] of Object.entries(strings)) {
+    const m = PLURAL_SUFFIX.exec(key);
+    if (!m) continue;
+    const [, base, form] = m;
+    if (!PLURAL_FORMS.includes(form)) { problems.push(`${key}: plural form ${form} not supported (only ${PLURAL_FORMS.join(', ')})`); continue; }
+    const other = strings[base];
+    if (!other || typeof other !== 'object') { problems.push(`${key}: plural form without its base key ${base}`); continue; }
+    if (!/\{n\}/.test(other.en ?? '')) problems.push(`${key}: base ${base} has no {n} quantity`);
+    if (entry?.ko !== other.ko) problems.push(`${key}: ko has no ${form} form, repeat the text of ${base}`);
+    if (placeholderSet(entry?.en) !== placeholderSet(other.en)) problems.push(`${key}: placeholders differ from ${base}`);
+  }
   return problems;
 }
 

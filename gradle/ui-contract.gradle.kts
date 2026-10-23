@@ -1,5 +1,6 @@
 // P4 UI contract generator (m4-m5-plan P4, 2.3): ui-contract/tokens.json and ui-contract/i18n/strings.json (key → ko/en),
-// the single source shared with web, become LarmuTokens.kt, LarmuStringArgs.kt and Compose MP values{,-ko}/strings.xml.
+// the single source shared with web, become LarmuTokens.kt, LarmuStringArgs.kt, LarmuText.kt (named-argument builders) and
+// Compose MP values{,-ko}/strings.xml (with <plurals> for keys that have a `.one` form).
 // Output is deterministic (sorted keys, fixed formatting, no timestamps). The task fails instead of generating when a
 // key lacks ko or en, placeholders differ, a key cannot become a resource name, {app} is left in, or a name collides
 // with the engine strings that stay in androidApp res/values*. ui-contract/scripts/strings.mjs checks the same rules.
@@ -20,24 +21,71 @@ abstract class GenerateUiContract : DefaultTask() {
         val kotlin = kotlinDir.get().asFile.apply { deleteRecursively() }.resolve("app/larmu/ui/contract").apply { mkdirs() }
         kotlin.resolve("LarmuTokens.kt").writeText(Tokens.kotlin(JsonSlurper().parse(tokens.get().asFile) as Map<*, *>))
         kotlin.resolve("LarmuStringArgs.kt").writeText(strings.argsKotlin())
+        kotlin.resolve("LarmuText.kt").writeText(strings.textKotlin())
         val res = resourcesDir.get().asFile.apply { deleteRecursively() }
         // en is the default (values/), like androidApp res/values; ko is values-ko/.
         for ((dir, lang) in listOf("values" to "en", "values-ko" to "ko")) {
             res.resolve(dir).apply { mkdirs() }.resolve("strings.xml").writeText(strings.xml(lang))
         }
-        logger.lifecycle("generateUiContract: ${strings.names.size} strings × ko/en, ${strings.args.size} formatted, tokens → LarmuTokens.kt")
+        logger.lifecycle("generateUiContract: ${strings.names.size} keys × ko/en (${strings.plurals.size} plurals), ${strings.args.size} formatted, tokens → LarmuTokens.kt")
     }
 
-    class Strings(val names: Map<String, String>, val values: Map<String, Map<String, String>>, val args: Map<String, List<String>>) {
+    /**
+     * [plurals]: base key → its extra CLDR forms (`one` → key `<base>.one`); the base text is `other` and `{n}` the quantity.
+     * Form keys become items of the base `<plurals>`, never strings of their own. ko has only `other` (CLDR).
+     */
+    class Strings(
+        val names: Map<String, String>, val values: Map<String, Map<String, String>>, val args: Map<String, List<String>>,
+        val plurals: Map<String, Map<String, String>>,
+    ) {
+        private val formKeys = plurals.values.flatMap { it.values }.toSet()
+
+        private fun format(name: String, text: String): String {
+            var t = text
+            args[name]?.forEachIndexed { i, arg -> t = t.replace("{$arg}", "%${i + 1}\$s") }
+            return escape(t)
+        }
+
         fun xml(lang: String): String = buildString {
             append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
             append("<!-- Generated from ui-contract/i18n/strings.json ($lang) by generateUiContract. Do not edit. -->\n<resources>\n")
             for ((key, name) in names) {
-                var text = values.getValue(lang).getValue(key)
-                args[name]?.forEachIndexed { i, arg -> text = text.replace("{$arg}", "%${i + 1}\$s") }
-                append("    <string name=\"").append(name).append("\">").append(escape(text)).append("</string>\n")
+                if (key in formKeys) continue
+                val text = values.getValue(lang).getValue(key)
+                val forms = plurals[key]
+                if (forms == null) {
+                    append("    <string name=\"").append(name).append("\">").append(format(name, text)).append("</string>\n")
+                    continue
+                }
+                append("    <plurals name=\"").append(name).append("\">\n")
+                if (lang != "ko") forms.forEach { (form, formKey) ->
+                    append("        <item quantity=\"").append(form).append("\">").append(format(name, values.getValue(lang).getValue(formKey))).append("</item>\n")
+                }
+                append("        <item quantity=\"other\">").append(format(name, text)).append("</item>\n")
+                append("    </plurals>\n")
             }
             append("</resources>\n")
+        }
+
+        /** L4 (P4·P10 review): one builder per formatted key whose parameters are the {name}s, so call sites name them. */
+        fun textKotlin(): String = buildString {
+            append("// Generated from ui-contract/i18n/strings.json by generateUiContract (gradle/ui-contract.gradle.kts). Do not edit.\n")
+            append("package app.larmu.ui.contract\n\n")
+            append("import app.larmu.ui.resources.*\nimport app.larmu.ui.text.UiText\n\n")
+            append("/**\n * Formatted contract strings built from named arguments: `LarmuText.badge_otherTz(zone = z, here = h, time = t)`.\n")
+            append(" * Each parameter is one {name} of the contract text, so nobody has to remember the %N\$s order ([LarmuStringArgs]).\n")
+            append(" * Plurals (keys with a `.one` form) take the quantity as `n: Int`. Keys without placeholders are plain `Res.string.<name>`.\n */\n")
+            append("object LarmuText {\n")
+            val pluralNames = plurals.keys.map { names.getValue(it) }.toSet()
+            for ((name, order) in args) {
+                val plural = name in pluralNames
+                val params = order.joinToString(", ") { "${ident(it)}: ${if (plural && it == "n") "Int" else "Any"}" }
+                val list = order.joinToString(", ") { ident(it) }
+                append("    fun ").append(name).append("(").append(params).append("): UiText = ")
+                if (plural) append("UiText.Plural(Res.plurals.").append(name).append(", n, listOf(").append(list).append("))\n")
+                else append("UiText.Resource(Res.string.").append(name).append(", listOf(").append(list).append("))\n")
+            }
+            append("}\n")
         }
 
         fun argsKotlin(): String = buildString {
@@ -54,6 +102,12 @@ abstract class GenerateUiContract : DefaultTask() {
             private val placeholder = Regex("""\{(\w+)}""")
             private val composeFormat = Regex("""%\d+\$[ds]""")
             private val resourceName = Regex("[A-Za-z][A-Za-z0-9_]*")
+            private val pluralSuffix = Regex("""^(.+)\.(zero|one|two|few|many|other)$""")
+            /** CLDR forms a key may add besides `other` (ui-contract/scripts/strings.mjs PLURAL_FORMS). */
+            private val pluralForms = listOf("one")
+            private val keywords = setOf("as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in", "interface", "is",
+                "null", "object", "package", "return", "super", "this", "throw", "true", "try", "typealias", "typeof", "val", "var", "when", "while")
+            fun ident(name: String) = if (name in keywords) "`$name`" else name
 
             /** Compose MP keeps text verbatim apart from \uXXXX, \n, \t and \\ (XmlValuesConverterTask, 1.9.x). */
             fun escape(s: String): String = s.replace("\\", "\\\\").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -94,8 +148,24 @@ abstract class GenerateUiContract : DefaultTask() {
                     if (koSet != order.toSet()) problems += "$k: placeholders differ (en $order, ko $koSet)"
                     if (order.isNotEmpty()) args[names.getValue(k)] = order
                 }
+
+                // Plurals: `<base>.one` is the en singular; ko repeats the base text (no `one` in ko); same placeholders, {n} = quantity.
+                val plurals = sortedMapOf<String, MutableMap<String, String>>()
+                for (k in keys) {
+                    val m = pluralSuffix.matchEntire(k) ?: continue
+                    val (base, form) = m.destructured
+                    if (form !in pluralForms) { problems += "$k: plural form $form not supported (only $pluralForms)"; continue }
+                    if (base !in keys) { problems += "$k: plural form without its base key $base"; continue }
+                    val enBase = values.getValue("en").getValue(base)
+                    if ("{n}" !in enBase) problems += "$k: base $base has no {n} quantity"
+                    if (values.getValue("ko").getValue(k) != values.getValue("ko").getValue(base)) problems += "$k: ko has no $form form, repeat the text of $base"
+                    val set = { s: String -> placeholder.findAll(s).map { it.groupValues[1] }.toSet() }
+                    if (set(values.getValue("en").getValue(k)) != set(enBase)) problems += "$k: placeholders differ from $base"
+                    plurals.getOrPut(base) { sortedMapOf() }[form] = k
+                }
+                plurals.values.flatMap { it.values }.forEach { args.remove(names.getValue(it)) }
                 if (problems.isNotEmpty()) throw GradleException("ui-contract/i18n/strings.json: ${problems.size} problem(s)\n" + problems.joinToString("\n"))
-                return Strings(names, values, args)
+                return Strings(names, values, args, plurals)
             }
         }
     }
@@ -188,6 +258,19 @@ abstract class GenerateUiContract : DefaultTask() {
                 append("    }\n\n")
             }
 
+            // Backdrop roles (L2): which blur radius and saturate(%) each glass surface uses; selectors are checked by check-tokens.mjs.
+            val blur = map(t, "blur")
+            append("    /** Backdrop of a glass surface: CSS `blur(<blur>px) saturate(<saturation × 100>%)`; blur is a Gaussian standard deviation. */\n")
+            append("    data class BackdropStyle(val blur: Dp, val saturation: Float)\n\n")
+            append("    object Backdrop {\n")
+            map(t, "backdrop").forEach { (role, v) ->
+                val r = v as Map<String, Any?>
+                val radius = blur[r["blur"].toString()] ?: throw GradleException("tokens.json: backdrop $role uses unknown blur ${r["blur"]}")
+                val saturation = BigDecimal((r["saturate"] ?: 100).toString()).divide(BigDecimal(100))
+                append("        val ${camel(role)} = BackdropStyle(${dp(radius)}, ${float(saturation)})\n")
+            }
+            append("    }\n\n")
+
             // Motion: named springs are (response s, damping ratio); Compose spring(dampingRatio, stiffness = (2π / response)²).
             val motion = map(t, "motion")
             append("    data class Spring(val response: Float, val dampingRatio: Float) {\n")
@@ -206,7 +289,7 @@ abstract class GenerateUiContract : DefaultTask() {
 // Registered here and wired by the consumer: kotlinDir is a Kotlin source dir, resourcesDir the Compose MP resources dir.
 tasks.register<GenerateUiContract>("generateUiContract") {
     group = "build"
-    description = "Generates LarmuTokens.kt, LarmuStringArgs.kt and Compose MP strings from ui-contract/."
+    description = "Generates LarmuTokens.kt, LarmuStringArgs.kt, LarmuText.kt and Compose MP strings from ui-contract/."
     val contract = rootProject.layout.projectDirectory.dir("ui-contract")
     tokens.set(contract.file("tokens.json"))
     strings.set(contract.file("i18n/strings.json"))
