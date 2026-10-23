@@ -15,6 +15,7 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 
 1. 쓰기 권한(2026-10-23 오케스트레이터 결정, P6 리뷰 권고 — m4-m5-plan 2.2의 “Android 단독 쓰기”를 고침):
    - 웹 에이전트는 웹 접두사(`web.*`·`wr.*`·`wrp.*`·`wrs.*`처럼 웹에서만 쓰는 영역) **새 키 추가만** `strings.json`에 직접 한다.
+   - 웹 접두사 키의 삭제는 웹이 할 수 있다(쓰는 곳이 없음을 grep으로 확인, 2026-10-23 오케스트레이터 결정). 단 시안 스냅숏(`design/final/js/i18n.js`)에 있는 키는 규칙 4대로 시안 변경으로만 지운다.
    - 기존 키의 문구 수정·삭제와 공용 키(두 플랫폼이 쓰는 키)는 Android 쪽에서 한다. 웹은 필요한 키·ko/en 문구·자리표시자를 보고에 적어 넘긴다.
      그 밖의 `ui-contract/**`(tokens.json·스크립트)도 지금처럼 Android 쪽 또는 오케스트레이터가 정한 작업에서 고친다.
    - 커밋 전에 `node ui-contract/scripts/strings.mjs --check`와 `./gradlew :shared:ui:desktopTest`를 돌린다.
