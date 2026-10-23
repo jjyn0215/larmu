@@ -50,6 +50,9 @@ import org.jetbrains.exposed.sql.insert
 import org.jetbrains.exposed.sql.insertIgnore
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
+import org.slf4j.LoggerFactory
+import java.security.GeneralSecurityException
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
@@ -99,34 +102,43 @@ class App(
 class Stored(val status: HttpStatusCode, val body: String, val replayed: Boolean = false)
 
 private val KEY_PATTERN = Regex("[A-Za-z0-9._:-]{8,128}")
+private val receiptLog = LoggerFactory.getLogger("app.larmu.server.receipts")
 
 /**
  * Receipt bodies that carry a bearer secret are kept sealed, never in clear: PRD 8 stores invite tokens only as an HMAC, yet a
  * retry under the same key must get the same token back (else it mints a second link). So such a body is AES-GCM encrypted
- * under [app.larmu.server.Keys.receipt] with the receipt's user and key as associated data; a database or backup copy alone
- * does not yield a usable token. A secret is any JSON string member named `token` or `…Token`: today the invite token
- * (POST /groups/{id}/invites) and the deletion status token (POST /account/deletion). Session and CSRF tokens are not receipted,
- * and an export is fetched with the re-authenticated session, not a link.
+ * under [app.larmu.server.Keys.receipt] with the format version, the receipt's user and its key as associated data; a database or
+ * backup copy alone does not yield a usable token. A secret is any JSON string member named `token` or `…Token`: today the invite
+ * token (POST /groups/{id}/invites) and the deletion status token (POST /account/deletion). Session and CSRF tokens are not
+ * receipted, and an export is fetched with the re-authenticated session, not a link (docs/s1-verification.md 13).
  */
 object ReceiptSeal {
-    private const val PREFIX = "sealed:v1:"
+    /** In the stored prefix and in the associated data, so a later format can never open or be read as this one. */
+    private const val VERSION = "v1"
+    private const val SEALED = "sealed:"
+    private const val PREFIX = "$SEALED$VERSION:"
     private const val SECRET_MEMBER = "\"[A-Za-z0-9_]*[tT]oken\":\""
     /** The same rule for the legacy pass in SQL (PostgreSQL `~`). A sealed body is base64 and never matches. */
     const val SECRET_MEMBER_SQL = SECRET_MEMBER
+    /** Every sealed body, of any version (SQL `LIKE`). A clear body is JSON or empty, so it never starts like this. */
+    const val SEALED_SQL_LIKE = "$SEALED%"
     private val secretMember = Regex(SECRET_MEMBER)
-    private val base64 = java.util.Base64.getEncoder()
 
     fun needsSeal(body: String): Boolean = secretMember.containsMatchIn(body)
 
     fun seal(key: ByteArray, userId: UUID, idemKey: String, body: String): String =
-        PREFIX + base64.encodeToString(Crypto.encrypt(key, body, aad(userId, idemKey)))
+        PREFIX + Base64.getEncoder().encodeToString(Crypto.encrypt(key, body, aad(userId, idemKey)))
 
-    /** The stored body in clear; null when a sealed body cannot be opened (master key rotated, or moved to another row). */
-    fun open(key: ByteArray, userId: UUID, idemKey: String, stored: String): String? =
-        if (!stored.startsWith(PREFIX)) stored
-        else runCatching { Crypto.decrypt(key, java.util.Base64.getDecoder().decode(stored.substring(PREFIX.length)), aad(userId, idemKey)) }.getOrNull()
+    /** The stored body in clear; null when a sealed body cannot be opened (master key rotated, moved to another row, other version). */
+    fun open(key: ByteArray, userId: UUID, idemKey: String, stored: String): String? {
+        if (!stored.startsWith(SEALED)) return stored
+        if (!stored.startsWith(PREFIX)) return null
+        return try {
+            Crypto.decrypt(key, Base64.getDecoder().decode(stored.substring(PREFIX.length)), aad(userId, idemKey))
+        } catch (_: GeneralSecurityException) { null } catch (_: IllegalArgumentException) { null }
+    }
 
-    private fun aad(userId: UUID, idemKey: String) = "action_receipt\n$userId\n$idemKey".encodeToByteArray()
+    private fun aad(userId: UUID, idemKey: String) = "action_receipt:$VERSION\n$userId\n$idemKey".encodeToByteArray()
 }
 
 /**
@@ -146,12 +158,32 @@ fun Transaction.sealLegacyReceipts(key: ByteArray, limit: Int = 500): Int {
 }
 
 /**
+ * Rollback aid (`server unseal-receipts`, run with this image while the service is stopped): opens every sealed receipt back
+ * into clear so an image without [ReceiptSeal] replays it. Returns (opened, left sealed because unreadable). Sealed receipts are
+ * only the secret-bearing ones of the last 30 days, so one transaction is enough.
+ */
+fun Transaction.unsealReceipts(key: ByteArray): Pair<Int, Int> {
+    val rows = sqlQuery("SELECT user_id, idem_key, response_body FROM action_receipts WHERE response_body LIKE ? FOR UPDATE", ReceiptSeal.SEALED_SQL_LIKE) {
+        Triple(it.getObject(1, UUID::class.java), it.getString(2), it.getString(3))
+    }
+    var opened = 0
+    for ((userId, idemKey, body) in rows) {
+        val clear = ReceiptSeal.open(key, userId, idemKey, body) ?: continue
+        sqlUpdate("UPDATE action_receipts SET response_body = ? WHERE user_id = ? AND idem_key = ?", clear, userId, idemKey)
+        opened++
+    }
+    return opened to rows.size - opened
+}
+
+/**
  * Idempotency receipts (PRD 7.1 ActionReceipt, 7.2): the receipt row is inserted first in the same transaction as the
  * write. A concurrent duplicate blocks on the unique key and then replays; a different body under the same key is 409.
  * Failed requests roll back (nothing to replay), so only committed successes are stored, kept 30 days. A body with a secret is
  * stored sealed ([ReceiptSeal]); one that can no longer be opened answers 410 IDEMPOTENCY_RECEIPT_UNREADABLE, never a re-run.
  */
-fun Transaction.idempotent(userId: UUID, key: String?, requestHash: String, now: Instant, receiptKey: ByteArray, op: Transaction.() -> Stored): Stored {
+fun Transaction.idempotent(
+    userId: UUID, key: String?, requestHash: String, now: Instant, receiptKey: ByteArray, requestId: String?, op: Transaction.() -> Stored,
+): Stored {
     if (key == null || !KEY_PATTERN.matches(key)) badRequest("IDEMPOTENCY_KEY_REQUIRED")
     val inserted = Receipts.insertIgnore {
         it[Receipts.userId] = userId; it[idemKey] = key; it[Receipts.requestHash] = requestHash; it[createdAt] = now
@@ -160,7 +192,10 @@ fun Transaction.idempotent(userId: UUID, key: String?, requestHash: String, now:
         val row = Receipts.selectAll().where { (Receipts.userId eq userId) and (Receipts.idemKey eq key) }.single()
         if (row[Receipts.requestHash] != requestHash) conflict("IDEMPOTENCY_CONFLICT")
         val status = row[Receipts.responseStatus] ?: conflict("IDEMPOTENCY_IN_PROGRESS")
-        val body = ReceiptSeal.open(receiptKey, userId, key, row[Receipts.responseBody] ?: "") ?: gone("IDEMPOTENCY_RECEIPT_UNREADABLE")
+        val body = ReceiptSeal.open(receiptKey, userId, key, row[Receipts.responseBody] ?: "") ?: run {
+            receiptLog.warn("idempotency receipt unreadable requestId={} code={}", requestId, "IDEMPOTENCY_RECEIPT_UNREADABLE")
+            gone("IDEMPOTENCY_RECEIPT_UNREADABLE")
+        }
         return Stored(HttpStatusCode.fromValue(status), body, replayed = true)
     }
     val result = op()

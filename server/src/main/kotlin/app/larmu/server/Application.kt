@@ -18,6 +18,7 @@ import app.larmu.server.push.FcmPushSender
 import app.larmu.server.push.LogPushSender
 import app.larmu.server.push.PushSender
 import app.larmu.server.service.App
+import app.larmu.server.service.unsealReceipts
 import app.larmu.server.worker.DeliveryWorker
 import app.larmu.server.worker.Housekeeping
 import app.larmu.server.worker.Listener
@@ -99,6 +100,13 @@ fun main(args: Array<String>) {
         val entries = api.rights.readJournal(dir)
         val applied = runBlocking { app.db.tx { with(api.rights) { reapply(entries, api.accounts) } } }
         log.info("reapplied revocations entries={} applied={}", entries.size, applied)
+        db.close()
+        return
+    }
+    if (args.firstOrNull() == "unseal-receipts") {
+        // Rollback runbook step (docs/s1-verification.md 13.3): with the service stopped, before starting an image without sealing.
+        val (opened, unreadable) = runBlocking { app.db.tx { unsealReceipts(app.keys.receipt) } }
+        log.info("unsealed receipts opened={} unreadable={}", opened, unreadable)
         db.close()
         return
     }

@@ -558,23 +558,56 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 
 ### 13.2 결정: (a) AEAD 봉인
 
-- `ReceiptSeal`(`service/Core.kt`): 응답 본문에 이름이 `token`/`…Token`인 JSON 문자열 멤버가 있으면 영수증에 `sealed:v1:` + base64(AES-256-GCM) 로 저장한다. 키는 `APP_MASTER_KEY`에서 파생한 `Keys.receipt`(`receipt-aes-v1`, FCM 토큰 암호화와 같은 방식), AAD는 영수증의 사용자 ID·멱등 키라 다른 행으로 옮긴 암호문은 열리지 않는다. 비밀 없는 영수증은 지금처럼 평문이다.
-- 재생: 같은 키 재전송은 복호화한 같은 응답(같은 토큰)을 돌려준다. 초대가 하나 더 생기지 않는다. 열 수 없는 영수증(마스터 키 교체, 행 이동)은 **410 `IDEMPOTENCY_RECEIPT_UNREADABLE`**로 끝내고 요청을 다시 실행하지 않는다(키 교체 뒤에는 옛 초대 HMAC도 맞지 않아 옛 링크는 이미 무효).
-- 판정을 경로 표시 대신 응답 내용으로 한 이유: 새 경로가 `…Token` 필드를 돌려줘도 표시를 빠뜨릴 수 없다. JSON 문자열 값 안의 따옴표는 이스케이프되므로 제목 같은 사용자 값으로는 오탐이 생기지 않는다.
+- `ReceiptSeal`(`service/Core.kt`): 응답 본문에 이름이 `token`/`…Token`인 JSON 문자열 멤버가 있으면 영수증에 `sealed:v1:` + base64(AES-256-GCM)로 저장한다. 키는 `APP_MASTER_KEY`에서 파생한 `Keys.receipt`(`receipt-aes-v1`, FCM 토큰 암호화와 같은 방식)다. AAD는 `action_receipt:v1` + 사용자 ID + 멱등 키라 다른 행(다른 키·다른 사용자)으로 옮긴 암호문은 열리지 않는다. 비밀 없는 영수증은 지금처럼 평문이다.
+- AAD에 형식 버전을 넣었다(리뷰 6): 접두사 `sealed:v1:`과 같은 버전이 AAD에도 들어가서, 뒤에 v2가 같은 키를 써도 v1 암호문을 v2로(또는 그 반대로) 붙여 열 수 없다. 모르는 버전의 `sealed:` 본문은 평문으로 내보내지 않고 “열 수 없음”으로 처리한다. 이 브랜치는 아직 배포 전이라 버전을 넣어도 깨지는 행이 없다.
+- 재생: 같은 키 재전송은 복호화한 같은 응답(같은 토큰)을 돌려준다. 초대가 하나 더 생기지 않는다. 열 수 없는 영수증(마스터 키 교체, 행 이동, 다른 버전)은 **410 `IDEMPOTENCY_RECEIPT_UNREADABLE`**로 끝내고 요청을 다시 실행하지 않는다(키 교체 뒤에는 옛 초대 HMAC도 맞지 않아 옛 링크는 이미 무효). 이때 `requestId`와 코드만 담은 warn 로그(`app.larmu.server.receipts`)를 남긴다. 복호화 실패로 보는 예외는 `GeneralSecurityException`·`IllegalArgumentException`(base64·길이)뿐이다.
+- 판정을 경로 표시 대신 응답 내용으로 한 이유: 새 경로가 `…Token` 필드를 돌려줘도 표시를 빠뜨릴 수 없다. JSON 문자열 값 안의 따옴표는 이스케이프되므로 제목 같은 사용자 값으로는 오탐이 생기지 않는다. 이름 규칙 밖의 비밀(`link`·`url`·`secret`·`code`, 문자열 배열)은 가드 테스트 `secretLikeProtocolFieldsAreSealedOrAllowed`가 막는다: shared protocol 패키지의 모든 직렬화 DTO(중첩 타입 포함)에서 그런 이름의 String·String 배열 필드는 봉인 규칙에 걸리거나 사유가 적힌 허용 목록에 있어야 한다. 현재 허용 목록은 `ApiError.code`(오류 코드, 실패한 쓰기는 롤백되어 영수증이 없다) 하나다.
 - (b) 비밀 빼고 저장 + 재전송 때 회수·재발급은 재생 응답이 처음과 달라지고 재생 경로에서 쓰기가 생겨 동시 중복 처리가 복잡해져 고르지 않았다. (c) 초대 영수증만 만료까지 보존은 만료 전 노출이 남아 봉인과 함께 둘 실익이 작아 넣지 않았다(영수증 보존은 PRD 7.2대로 30일).
 
-### 13.3 기존 행 정리 (Flyway 없음)
+### 13.3 기존 행 정리·배포·롤백 (Flyway 없음)
 
-배포 뒤 Housekeeping이 프로세스 시작마다 한 번, `response_body ~ '"[A-Za-z0-9_]*[tT]oken":"'`인 평문 행을 500개씩 `FOR UPDATE SKIP LOCKED`로 잡아 같은 방식으로 봉인한다(한 차례가 500개 미만이면 그 프로세스에서는 다시 훑지 않는다). 스키마 변경이 없고, 봉인한 행도 재생된다. **운영 DB 행을 바꾸는 단계이므로 이 브랜치의 운영 배포는 사용자 승인 대상**이다.
+**기존 행 봉인.** Housekeeping은 `WORKER_ENABLED=true`(기본값)인 서버 프로세스에서만, 기동 **60초 뒤**부터 60초마다 돈다. 그 첫 차례부터 `response_body ~ '"[A-Za-z0-9_]*[tT]oken":"'`인 평문 행을 500개씩 `FOR UPDATE SKIP LOCKED`로 잡아 같은 방식으로 봉인한다. 한 차례가 500개 미만이면 그 프로세스에서는 다시 훑지 않는다. 이미 봉인한 행은 base64라 규칙에 걸리지 않아 다시 봉인하지 않는다. 스키마 변경이 없고, 봉인한 행도 재생된다. 배포 뒤 첫 60초 동안은 기존 평문 행이 그대로이고, 그 사이 재생은 평문 행을 그대로 돌려준다(정상 동작). **운영 DB 행을 바꾸는 단계이므로 이 브랜치의 운영 배포는 사용자 승인 대상**이다.
 
-### 13.4 문서와 다른 점
+**배포 전.** 배포 직전 DB 백업이 필수다(`dc exec -T backup /bin/sh /scripts/backup-once.sh`, deploy/README “일일 백업·복원”). 봉인 전 평문 상태로 되돌릴 기준이자, 13.4의 평문 잔존 범위를 정하는 기준점이다.
+
+**롤백 비호환.** 봉인 전 이미지는 `sealed:v1:…` 본문을 모르므로, 그 이미지로 롤백하면 봉인된 영수증의 재생 요청에 이 문자열을 응답 본문으로 그대로 돌려준다(상태 201/202, JSON 아님). 클라이언트는 응답 해석에 실패하고, 그 초대 링크는 다시 받을 수 없다(새로 만들면 된다). 그러므로 롤백할 때는 다음 순서로 봉인을 풀어야 한다. 풀지 않으려면 봉인된 영수증의 재전송 실패를 감수해야 한다.
+
+1. 새 이미지 서버 중지: `dc stop server`. Housekeeping이 돌고 있으면 푼 행을 다시 봉인하므로 반드시 먼저 멈춘다.
+2. 새 이미지로 일회성 명령 실행: `dc run --rm --no-deps server unseal-receipts`(`reapply-revocations`와 같은 방식; 같은 서비스 정의라 운영과 같은 `APP_MASTER_KEY`를 쓴다). 로그는 `unsealed receipts opened=<n> unreadable=<m>` 개수만 남기고 본문은 남기지 않는다. 열 수 없는 행(키가 바뀐 경우)은 그대로 두며, 그 행은 옛 이미지에서도 재생할 수 없다.
+3. `SERVER_IMAGE`를 이전 이미지로 돌리고 `dc up -d server`.
+
+봉인을 풀면 그 영수증들은 다시 평문이 된다(롤백 이전 상태와 같음). 다시 이 이미지로 올리면 Housekeeping이 다시 봉인한다.
+
+### 13.4 문서와 다른 점·남는 평문
 
 - PRD 8 “초대 토큰 서버 HMAC 저장”: `invites`는 그대로 HMAC만 갖지만, 재생을 위해 영수증에는 토큰이 **암호화되어** 최대 30일 남는다. DB·백업만으로는 못 열고, DB와 마스터 키가 함께 새면 아직 만료되지 않은(최대 7일) 링크가 드러난다. 같은 한계가 FCM 토큰 암호문에도 있다.
+- 봉인 전 평문 잔존: 배포 전에 만들어진 영수증의 토큰은 (1) 배포 전·첫 봉인 전 백업(현재 oracle은 같은 VM의 일일 `pg_dump`, 7일 보관; 이후 PITR을 붙이면 그 백업·WAL 보존 21~30일), (2) 그 기간의 WAL 세그먼트, (3) 봉인 UPDATE 뒤 vacuum 전까지 테이블에 남는 옛 행 버전에 평문으로 남는다. 봉인은 이것들을 지우지 못한다. 실제 피해 범위는 그 안의 **아직 유효한 초대 링크**로, 초대 유효기간이 최대 168시간이므로 배포 뒤 7일이 지나면 쓸 수 있는 링크는 남지 않는다. 탈퇴 상태 토큰은 탈퇴 작업 상태만 읽는 권한이다. 즉시 줄이려면 배포 뒤 해당 초대를 회수(`DELETE /invites/{id}`)하면 된다. 배포 뒤 새로 만든 영수증은 처음부터 봉인되어 이런 잔존이 없다.
 - 새 오류 코드 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`(클라이언트 큐 규칙상 410은 종결).
+- 새 일회성 명령 `server unseal-receipts`(롤백 전용).
 
 ### 13.5 검증 (순차, `larmu-heavy`: load 4 미만·여유 메모리 3GiB, `nice`, `flock`, `--max-workers=2`)
 
 - 실패 먼저: `ReceiptSecretsTest`의 초대·탈퇴 영수증 평문 검사 2개가 수정 전 실패(“the receipt row holds the … token in clear”).
-- `ReceiptSecretsTest` 5개: 초대 영수증에 토큰 없음·같은 키 재전송은 같은 본문(`Idempotency-Replayed`)·초대 1개·그 토큰으로 가입; 비밀 없는 영수증(그룹 생성)은 평문 유지; 탈퇴 영수증에 상태 토큰 없음·봉인을 열면 같은 토큰; 평문으로 되돌린 영수증을 Housekeeping이 봉인하고 재생 유지; 다른 키의 암호문을 옮긴 영수증은 410·초대 수 그대로; 내보내기 응답에 토큰 없음.
-- `./gradlew :shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 153 tests, 실패 0). 웹 골든 변화 없음이라 `test:contract`는 돌리지 않았다.
-- 운영 검증 없음.
+- `ReceiptSecretsTest` 9개:
+  - 초대 영수증에 토큰이 없다. 같은 키 재전송은 같은 본문을 돌려주고(`Idempotency-Replayed`) 초대는 1개이며, 그 토큰으로 가입할 수 있다. 비밀 없는 영수증(그룹 생성)은 평문으로 남는다.
+  - 탈퇴 영수증에 상태 토큰이 없고, 봉인을 열면 같은 토큰이 나온다.
+  - 평문으로 되돌린 영수증을 Housekeeping이 봉인하고 재생은 그대로 된다. Housekeeping을 두 번 돌려도 본문이 그대로다(재봉인 없음).
+  - 같은 사용자의 다른 키 행이나 같은 키의 다른 사용자 행으로 옮긴 암호문은 410이고, 초대 수는 그대로다.
+  - 다른 마스터 키로 열면 410이고 쓰기를 다시 실행하지 않는다.
+  - `unsealReceipts`는 열 수 있는 행만 평문으로 되돌리고(1/1), 열 수 없는 행은 그대로 둔다.
+  - 내보내기 응답에 토큰이 없다.
+  - `needsSeal`: 중첩 객체는 봉인한다. 서버 인코딩의 `statusToken: null`, 리터럴 `null`, 필드 생략, `hasPushToken` boolean, 제목 속 `","token":"`은 봉인하지 않는다. 같은 입력도 nonce가 달라 암호문이 다르다.
+  - 가드: protocol DTO의 비밀형 이름 String·배열 필드가 봉인 규칙에 걸리거나 허용 목록에 있고, 오래된 허용 항목이 없다.
+- `./gradlew :shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과: server 157 tests(153 → 157), shared JVM 29, 실패 0. 웹 골든 변화 없음이라 `test:contract`는 돌리지 않았다.
+- 운영 검증 없음. `unseal-receipts`는 테스트에서 함수(`unsealReceipts`)로만 확인했고 컨테이너 명령으로는 돌려 보지 않았다.
+
+### 13.6 리뷰 alt2 조건부 승인 반영 (2026-10-23)
+
+| # | 지적 | 반영 |
+|---|---|---|
+| 중간 | 롤백 비호환 | 13.3: 봉인 전 이미지는 `sealed:` 본문을 그대로 돌려줌, 롤백 절차(서버 중지 → `unseal-receipts` → 이전 이미지), 배포 직전 백업 필수. 봉인 해제 명령 `server unseal-receipts` 추가(기본 동작 없음, 명시 실행만) |
+| 낮음 | 가드 테스트 | `secretLikeProtocolFieldsAreSealedOrAllowed`(13.2) |
+| 낮음 | 테스트 보강 | 다른 사용자 행 410, 다른 마스터 키 410, Housekeeping 2회 재봉인 없음, `needsSeal` 단위(13.5) |
+| 낮음 | 복호화 실패 로그·예외 범위 | `requestId`·코드만 담은 warn 로그, `GeneralSecurityException`·`IllegalArgumentException`만 실패로 처리 |
+| 낮음 | 문서 | 13.3에 Housekeeping 조건(`WORKER_ENABLED=true`, 기동 60초 뒤), 13.4에 평문 잔존(백업·WAL·vacuum 전 행)과 범위 |
+| 6 | AAD 버전 | 넣음(13.2): `action_receipt:v1`, 모르는 버전은 열 수 없음 |
