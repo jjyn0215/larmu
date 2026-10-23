@@ -53,7 +53,7 @@ const unanswered = (r: { ok: false; status: number | null }) => r.status === nul
 export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; recent: ReturnType<typeof useRecentSignIn> }) {
   const t = useT();
   const toast = useToast();
-  const { deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion } = useSession();
+  const { deletion, accountDeletionAccepted, deletionUnanswered } = useSession();
   const [phase, setPhase] = useState<Phase>({ at: 'idle' });
   const [owned, setOwned] = useState<Owned[]>([]);
   const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
@@ -194,9 +194,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
       <div className="head-acts mt">
         {phase.at === 'unanswered' ? (
           <Button variant="danger-solid" onClick={() => { void resend(); }}>{t('exp.retry')}</Button>
-        ) : phase.at === 'maybe' ? (
-          <Button variant="primary" icon="logout" onClick={() => signOutAfterDeletion('web.delMaybeCheck')}>{t('set.logout')}</Button>
-        ) : choosing ? (
+        ) : phase.at === 'maybe' ? null /* the session's dialog offers the sign-out (any page, review R1) */ : choosing ? (
           <>
             <Button onClick={() => { setPhase({ at: 'idle' }); setProblems([]); }} disabled={phase.at === 'sending'}>{t('common.cancel')}</Button>
             <Button variant="danger-solid" icon="trash" disabled={phase.at === 'sending'} aria-busy={phase.at === 'sending' || undefined}

@@ -170,7 +170,8 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     expect(await screen.findByText('응답을 받지 못해 삭제가 접수됐는지 알 수 없어요. 같은 요청을 다시 보내 확인해요.')).toBeTruthy();
     expect(screen.queryByText('삭제 요청 접수 실패')).toBeNull();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 시도' })); });
-    expect(await screen.findByText('삭제가 접수됐을 수 있어요. 접수됐다면 이 계정의 로그인은 이미 끊겼어요.')).toBeTruthy();
+    const maybe = await screen.findByRole('alertdialog', { name: '계정 삭제가 접수됐을 수 있어요' });
+    expect(maybe.textContent).toContain('삭제가 접수됐을 수 있어요. 접수됐다면 이 계정의 로그인은 이미 끊겼어요.');
     expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
     const posts = b.seen.filter((r) => r.path === '/account/deletion');
     expect(posts).toHaveLength(2);
@@ -179,9 +180,25 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     expect(posts[0].body).toEqual({ confirm: true, successors: [{ groupId: GROUP_ID, userId: TAEO }] });
     expect(b.seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(1);
     expect(b.source.calls).toBe(1);
-    const panel = screen.getByRole('heading', { name: '계정 삭제' }).closest('section')!;
-    fireEvent.click(within(panel).getByRole('button', { name: '로그아웃' }));
+    fireEvent.click(within(maybe).getByRole('button', { name: '로그아웃' }));
     expect(await screen.findByText('다시 로그인해 보세요. ‘삭제 중이라 로그인할 수 없어요’가 나오면 삭제가 접수된 것이고, 로그인되면 계정 삭제를 다시 요청해 주세요.')).toBeTruthy();
+  });
+
+  it('[R1] leaving the page while a deletion is unanswered: another page’s 401 says it may have been accepted (not a silent failure)', async () => {
+    let lost = true;
+    const b = setup({ groups: [], handle: (s) => {
+      if (lost && s.path === '/account/deletion') { lost = false; b.state.signedIn = false; return 'offline'; }
+      return undefined;
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    await confirmIdentity();
+    await screen.findByText('응답을 받지 못해 삭제가 접수됐는지 알 수 없어요. 같은 요청을 다시 보내 확인해요.');
+    fireEvent.click(screen.getByRole('link', { name: '기기' }));
+    const maybe = await screen.findByRole('alertdialog', { name: '계정 삭제가 접수됐을 수 있어요' });
+    expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
+    fireEvent.click(within(maybe).getByRole('button', { name: '로그아웃' }));
+    expect(await screen.findByText('다시 로그인해 보세요. ‘삭제 중이라 로그인할 수 없어요’가 나오면 삭제가 접수된 것이고, 로그인되면 계정 삭제를 다시 요청해 주세요.')).toBeTruthy();
+    expect(b.source.calls).toBe(1);
   });
 
   it('[M1] no answer and the server did not take it: the retry repeats the same write and is accepted', async () => {

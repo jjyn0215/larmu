@@ -55,10 +55,14 @@ describe('W5 devices', () => {
     const { seen } = setup({ deviceList: [...five, sixth],
       handle: (s) => (full && s.method === 'PATCH' ? { status: 422, body: errorBody('DEVICE_LIMIT_EXCEEDED') } : undefined) });
     expect(await screen.findByText('알람 받을 기기 5/5대 · 웹 브라우저는 보조 알람이라 5대에 세지 않아요')).toBeTruthy();
+    const lists = () => seen.filter((r) => r.path === '/devices').length;
+    const before = lists();
     fireEvent.click(screen.getByRole('switch', { name: '폰 6 알람 받기' }));
     const dialog = await screen.findByRole('alertdialog', { name: '알람 받을 기기는 5대까지예요' });
     expect(dialog.textContent).toContain('422 DEVICE_LIMIT_EXCEEDED');
     expect(writes(seen)).toEqual([]);
+    // Decided from the list alone: the list is read again, it may be out of date (review R2).
+    await waitFor(() => expect(lists()).toBeGreaterThan(before));
     fireEvent.click(within(dialog).getByRole('button', { name: '확인' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     // Another device turned one off meanwhile (the list says four), but the server still counts five.

@@ -71,7 +71,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   const setReceive = async (d: Device, on: boolean) => {
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
     // The list already holds the limit: say so without asking (the server would answer 422 the same way).
-    if (on && counted && receiving >= counted.alarmDeviceLimit) { setLimit(true); return; }
+    if (on && counted && receiving >= counted.alarmDeviceLimit) { setLimit(true); list.reload(); return; } // the list may be out of date
     const done = await write(d, { alarmEnabled: on });
     if (done === 'limit') { setLimit(true); list.reload(); return; }
     if (!done || done === 'invalid') return;

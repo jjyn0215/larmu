@@ -91,6 +91,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthNotice, setReauthNotice] = useState<StringKey | null>(null);
   const [deletion, setDeletion] = useState<DeletionJob | null>(null);
+  /** A 401 while a deletion request is unanswered: the account is probably being deleted (shown on any page, review R1). */
+  const [maybeDeleted, setMaybeDeleted] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
   const pendingReauth = useRef<Promise<boolean> | null>(null);
@@ -103,6 +105,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const source = useMemo(() => givenSource ?? firebaseIdTokenSource(), [givenSource]);
   // 401 while signed in: one dialog for every request waiting on it; while checking or signed out a 401 is just the answer.
   const relogin = useCallback((): Promise<boolean> => {
+    if (stateRef.current.status === 'signedIn' && deletionOpen.current && !deleted.current) setMaybeDeleted(true);
     if (stateRef.current.status !== 'signedIn' || exchanging.current || deleted.current || deletionOpen.current) return Promise.resolve(false);
     pendingReauth.current ??= new Promise<boolean>((resolve) => {
       setReauthNotice(null);
@@ -255,6 +258,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setNotice(after);
     setState({ status: 'signedOut' });
     setDeletion(null);
+    setMaybeDeleted(false);
     deleted.current = false;
     deletionOpen.current = false;
   }, [api]);
@@ -276,6 +280,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
         </>}>
         {reauthNotice ? <p className="notice-line" role="alert">{t(reauthNotice)}</p> : null}
       </Dialog>
+      <Dialog open={maybeDeleted} role="alertdialog" onClose={() => setMaybeDeleted(false)} title={t('web.delMaybeTitle')} description={t('web.delMaybe')}
+        actions={<Button variant="primary" onClick={() => signOutAfterDeletion('web.delMaybeCheck')}>{t('set.logout')}</Button>} />
     </SessionContext.Provider>
   );
 }

@@ -822,6 +822,7 @@
   "web.delInProgress": { "ko": "이 계정은 이미 삭제가 진행 중이에요.", "en": "This account is already being deleted." },
   "web.delMaybe": { "ko": "삭제가 접수됐을 수 있어요. 접수됐다면 이 계정의 로그인은 이미 끊겼어요.", "en": "The deletion may have been accepted. If so, this account is already signed out everywhere." },
   "web.delMaybeCheck": { "ko": "다시 로그인해 보세요. ‘삭제 중이라 로그인할 수 없어요’가 나오면 삭제가 접수된 것이고, 로그인되면 계정 삭제를 다시 요청해 주세요.", "en": "Try signing in again. If it says the account is being deleted, the deletion was accepted; if you can sign in, request the deletion again." },
+  "web.delMaybeTitle": { "ko": "계정 삭제가 접수됐을 수 있어요", "en": "Your account deletion may have been accepted" },
   "web.delNoAnswer": { "ko": "응답을 받지 못해 삭제가 접수됐는지 알 수 없어요. 같은 요청을 다시 보내 확인해요.", "en": "No answer came back, so it isn’t known whether the deletion was accepted. Send the same request again to find out." },
   "web.delOwnedChanged": { "ko": "내가 소유한 그룹이 바뀌었어요. 넘겨받을 사람을 다시 확인해 주세요.", "en": "The groups you own have changed. Check who takes them over again." },
   "web.delPath": { "ko": "다시 로그인해 확인한 뒤 삭제를 시작하고, 진행 상태를 이 페이지에서 볼 수 있어요.", "en": "Sign in again to start deletion, then follow its progress here." },
