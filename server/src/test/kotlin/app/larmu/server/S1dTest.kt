@@ -13,6 +13,7 @@ import app.larmu.shared.protocol.SessionRevokeReason
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode.Companion.Created
 import io.ktor.http.HttpStatusCode.Companion.Forbidden
 import io.ktor.http.HttpStatusCode.Companion.NoContent
@@ -33,8 +34,11 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -119,6 +123,42 @@ class S1dTest {
             second.post("/sessions/revoke", """{"scope":"CURRENT"}""").expect(NoContent)
             second.get("/devices").expect(Unauthorized, "UNAUTHENTICATED")
             assertNull(web("ann").webSession!!.replacedWebSessions, "an ended session is not replaced again")
+        }
+    }
+
+    /** Concurrent sign-ins serialize on the user row: on FREE exactly one web session stays live, every other learns why. */
+    @Test fun concurrentWebSignInsLeaveExactlyOneLiveSession() = TestEnv().use { env ->
+        env.http {
+            user("ann")
+            val results = coroutineScope {
+                (1..6).map { async(Dispatchers.IO) { call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann"}""", origin = WEB_ORIGIN) } }.awaitAll()
+            }
+            assertTrue(results.all { it.status == Created }, "$results")
+            val tabs = results.map { webActor("ann", it) }
+            assertEquals(5, tabs.sumOf { it.webSession!!.replacedWebSessions ?: 0 })
+            val alive = tabs.filter { it.get("/devices").status == OK }
+            assertEquals(1, alive.size)
+            (tabs - alive.toSet()).forEach { it.get("/devices").revoked() }
+            assertEquals(1, env.count("""SELECT count(*) FROM sessions s JOIN devices d ON d.id = s.device_id WHERE d.platform = 'WEB' AND d.revoked_at IS NULL
+                AND s.revoked_at IS NULL AND s.expires_at > ?""", env.clock.now()))
+            assertEquals(5, env.count("SELECT count(*) FROM audit_events WHERE action = 'WEB_SESSION_REPLACED'"))
+        }
+    }
+
+    /** Concurrent “이 브라우저에서 울리기” on a PAID table with more sessions than ringers: the ringer cap holds. */
+    @Test fun concurrentRingerRequestsKeepThePlanCap() = TestEnv(plans = PlanTable(paid = PlanTable.PAID.copy(webSessions = 6, webRingers = 2))).use { env ->
+        env.http {
+            val phone = user("ann")
+            env.setPlan(phone.userId, "PAID")
+            val tabs = (1..6).map { web("ann") }
+            val results = coroutineScope {
+                tabs.map { tab -> async(Dispatchers.IO) { tab.ringer(tab.deviceId, true) } }.awaitAll()
+            }
+            assertEquals(2, results.count { it.status == OK }, "$results")
+            assertTrue(results.filter { it.status != OK }.all { it.status == UnprocessableEntity && it.code == "RINGER_LIMIT_EXCEEDED" }, "$results")
+            assertTrue(results.filter { it.status != OK }.all { it.decode<ApiError>().activeRingers!!.size == 2 }, "$results")
+            assertEquals(2 to 2, phone.get("/devices").decode<DeviceList>().let { it.activeWebRingers to it.webRingerLimit })
+            assertEquals(2, env.count("SELECT count(*) FROM devices WHERE ringer_enabled_at IS NOT NULL"))
         }
     }
 
