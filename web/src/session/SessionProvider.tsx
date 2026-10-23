@@ -7,6 +7,7 @@ import { Dialog } from '../components/Dialog';
 import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
+import { browserDeviceName } from '../platform/browserName';
 import { isOnline } from '../platform/online';
 import { suggestedDisplayName, validDisplayName } from './displayName';
 import { firebaseIdTokenSource, SignInError, type IdTokenSource } from './googleSignIn';
@@ -86,6 +87,14 @@ export function replacedOf(session: WebSession): ReplacedBrowsers | null {
 export type DeletionJob = { jobId: string; statusToken: string | null };
 
 const SessionContext = createContext<SessionValue | null>(null);
+
+/**
+ * This browser's name for its web device row (“Chrome · Windows”, orchestrator decision 2026-10-24), so that the other
+ * browser's notice and the ringer limit can say which browser. Off until the server's `WebSessionRequest` reads the optional
+ * field (server follow-up); then this becomes true and the contract golden gets the field.
+ */
+const SEND_BROWSER_NAME = false;
+const sentBrowserName = () => (SEND_BROWSER_NAME ? browserDeviceName() : null);
 
 /** Server answers to `POST /sessions/web` that the login page explains (others: generic failure). */
 const SIGN_IN_CODES: Record<string, StringKey> = {
@@ -219,7 +228,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     } catch (error) {
       return { notice: error instanceof SignInError ? FAILURE_NOTICE[error.reason] : 'web.signInFailed' };
     }
-    const session = await api.signIn(idToken);
+    const session = await api.signIn(idToken, sentBrowserName());
     if (!session.ok) {
       const code = session.code;
       if (code === 'ENROLLMENT_REQUIRED') return { signup: { idToken, suggestedName: suggestedDisplayName(googleName) } };
@@ -292,7 +301,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
           : enrolled.code === NO_ANSWER && !isOnline() ? 'offline.login' : 'web.signInFailed');
         return false;
       }
-      const session = await api.signIn(idToken);
+      const session = await api.signIn(idToken, sentBrowserName());
       const result: Exchanged = session.ok ? await finishSignIn(session.value) : { notice: SIGN_IN_CODES[session.code] ?? 'web.signInFailed' };
       cancelSignup();
       if (!('profile' in result)) { setNotice('notice' in result ? result.notice : 'web.signInFailed'); return false; }
