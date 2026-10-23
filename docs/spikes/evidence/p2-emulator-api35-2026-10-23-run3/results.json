@@ -1,0 +1,120 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "persist.sys.timezone": "Etc/UTC"
+      },
+      "tzdata": "008.001|2024a|001",
+      "caps": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": "reconciled"
+    },
+    "note": ""
+  },
+  {
+    "case": "direct-boot-ring-dismiss-before-unlock",
+    "verdict": "FAIL",
+    "checks": [
+      {
+        "check": "rebooted",
+        "ok": true
+      },
+      {
+        "check": "user RUNNING_LOCKED after boot",
+        "ok": true
+      },
+      {
+        "check": "LOCKED_BOOT reconcile from DE only",
+        "ok": true
+      },
+      {
+        "check": "re-armed from DE at the same UTC",
+        "ok": true
+      },
+      {
+        "check": "fired before first unlock (DE trigger)",
+        "ok": false
+      },
+      {
+        "check": "ring has no title before unlock (generic name)",
+        "ok": false
+      },
+      {
+        "check": "FGS type 0x400",
+        "ok": false
+      },
+      {
+        "check": "ringing UI over keyguard",
+        "ok": false
+      },
+      {
+        "check": "dismiss recorded in DE journal while locked",
+        "ok": false
+      },
+      {
+        "check": "cleanup",
+        "ok": false
+      },
+      {
+        "check": "unlocked with PIN",
+        "ok": false
+      },
+      {
+        "check": "DE journal merged into CE after unlock",
+        "ok": false
+      },
+      {
+        "check": "action queued in outbox once",
+        "ok": false
+      },
+      {
+        "check": "no duplicate ring after unlock",
+        "ok": true
+      },
+      {
+        "check": "ledger state matches the action",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "rebootSeconds": 43.5,
+      "lateMs": null,
+      "keyguardBefore": true,
+      "tapped": null,
+      "deJournalBeforeUnlock": null,
+      "mergeApplied": null
+    },
+    "note": ""
+  }
+]

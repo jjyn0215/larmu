@@ -1,0 +1,12 @@
+{"event": "ARMED", "wallMs": 1792736793254, "elapsedMs": 168279, "occurrenceId": "bb045e5d-6dea-505a-a593-7abac03040f3", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792737000000}
+{"event": "ARMED", "wallMs": 1792736793511, "elapsedMs": 168536, "occurrenceId": "c15dbfcd-555a-5463-be3b-c5d3322fad06", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792823400000}
+{"event": "ALARM_CREATED", "wallMs": 1792736793556, "elapsedMs": 168581, "alarmId": "4e54b11e-bbf5-4b37-8098-35d6eeeabab0", "mode": "VIBRATE_ONLY", "oneTime": false}
+{"event": "ARMED", "wallMs": 1792736871427, "elapsedMs": 63381, "occurrenceId": "bb045e5d-6dea-505a-a593-7abac03040f3", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792737000000, "storage": "DE"}
+{"event": "ARMED", "wallMs": 1792736871594, "elapsedMs": 63548, "occurrenceId": "c15dbfcd-555a-5463-be3b-c5d3322fad06", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792823400000, "storage": "DE"}
+{"event": "RECONCILE", "wallMs": 1792736871598, "elapsedMs": 63552, "reason": "LOCKED_BOOT_COMPLETED", "storage": "DE", "decisions": 2, "events": 0, "exact": true}
+{"event": "ARMED", "wallMs": 1792737000089, "elapsedMs": 192043, "occurrenceId": "c15dbfcd-555a-5463-be3b-c5d3322fad06", "kind": "PLANNED", "api": "ALARM_CLOCK", "atMs": 1792823400000, "storage": "DE"}
+{"event": "RING_STARTED", "wallMs": 1792737000156, "elapsedMs": 192110, "occurrenceId": "bb045e5d-6dea-505a-a593-7abac03040f3", "cycleId": "6d1c04c8-0be9-4872-97c9-688fd3fe2437", "mode": "VIBRATE_ONLY", "result": "FOREGROUND_SERVICE", "plannedMs": 1792737000000, "untilMs": 1792737600075, "lateMs": 75}
+{"event": "RECONCILE", "wallMs": 1792737000158, "elapsedMs": 192112, "reason": "TRIGGER", "storage": "DE", "decisions": 2, "events": 1, "exact": true}
+{"event": "FGS_STARTED", "wallMs": 1792737000178, "elapsedMs": 192132, "occurrenceId": "bb045e5d-6dea-505a-a593-7abac03040f3", "requestedType": 1024, "actualType": 1024, "sdk": 36, "policyType": 1024}
+{"event": "RING_OUTPUTS", "wallMs": 1792737000195, "elapsedMs": 192149, "occurrenceId": "bb045e5d-6dea-505a-a593-7abac03040f3", "mode": "VIBRATE_ONLY", "remainingMs": 599897, "hasVibrator": true, "active": 1}
+{"event": "ALARM_UI", "wallMs": 1792737000934, "elapsedMs": 192888, "rings": 1, "locked": true}

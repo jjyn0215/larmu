@@ -1,0 +1,4 @@
+# players
+AudioPlaybackConfiguration piid:319 deviceIds:[2] type:android.media.MediaPlayer u/pid:10219/5714 state:started attr:AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null sessionId:345 mutedState:none  FormatInfo{isSpatialized=false, channelMask=0x3, sampleRate=44100}
+# focus stack
+source:android.os.BinderProxy@712e68e -- pack: app.larmu.debug -- client: android.media.AudioManager@98733bbapp.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@df630d8 -- gain: GAIN_TRANSIENT -- flags:  -- loss: none -- notified: true -- limbofalse -- uid: 10219 -- attr: AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null -- sdk:35

@@ -1,0 +1,144 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "persist.sys.timezone": "Etc/UTC"
+      },
+      "tzdata": "008.001|2024a|001",
+      "caps": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": "reconciled"
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-background-hardening",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x402",
+        "ok": true
+      },
+      {
+        "check": "app stayed in background (no activity of ours focused)",
+        "ok": true
+      },
+      {
+        "check": "focus result recorded",
+        "ok": true
+      },
+      {
+        "check": "player started",
+        "ok": true
+      },
+      {
+        "check": "dumpsys: our USAGE_ALARM player started",
+        "ok": true
+      },
+      {
+        "check": "dismiss applied",
+        "ok": true
+      },
+      {
+        "check": "cleanup released audio+wake lock",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "focus": {
+        "event": "AUDIO_FOCUS_DENIED",
+        "attempts": 30
+      },
+      "focusInStack": false,
+      "uid": "10209",
+      "hardeningOurs": [
+        "10-23 00:03:02:669 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@afa0d9b req:2 procState:4",
+        "10-23 00:03:02:793 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d7f3538 req:2 procState:4",
+        "10-23 00:03:02:932 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@2b0e911 req:2 procState:4",
+        "10-23 00:03:03:045 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@7c9a76 req:2 procState:4"
+      ],
+      "audioSource": "bundled",
+      "lateMs": 241
+    },
+    "note": ""
+  },
+  {
+    "case": "screen-off-fsi-pin",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "screen asleep before",
+        "ok": true
+      },
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FSI launched ringing UI",
+        "ok": true
+      },
+      {
+        "check": "screen turned on",
+        "ok": true
+      },
+      {
+        "check": "ringing UI focused (showWhenLocked if locked)",
+        "ok": true
+      },
+      {
+        "check": "dismiss from the ringing UI",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      },
+      {
+        "check": "keyguard still locked after dismiss (no unlock bypass)",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 63,
+      "keyguardBefore": true,
+      "uiLocked": true
+    },
+    "note": ""
+  }
+]

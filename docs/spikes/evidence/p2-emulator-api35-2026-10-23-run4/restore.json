@@ -1,0 +1,52 @@
+{
+  "baseline": {
+    "timezone": "Etc/UTC",
+    "autoTimeZone": "1",
+    "autoTime": "1",
+    "deepEnabled": "true",
+    "lightEnabled": "true",
+    "deepState": "ACTIVE",
+    "wakefulness": "Awake",
+    "ourPackages": []
+  },
+  "after": {
+    "timezone": "",
+    "autoTimeZone": "",
+    "autoTime": "",
+    "deepEnabled": "?",
+    "lightEnabled": "?",
+    "deepState": "",
+    "wakefulness": "unknown",
+    "ourPackages": []
+  },
+  "diff": {
+    "timezone": [
+      "Etc/UTC",
+      ""
+    ],
+    "autoTimeZone": [
+      "1",
+      ""
+    ],
+    "autoTime": [
+      "1",
+      ""
+    ],
+    "deepEnabled": [
+      "true",
+      "?"
+    ],
+    "lightEnabled": [
+      "true",
+      "?"
+    ],
+    "deepState": [
+      "ACTIVE",
+      ""
+    ],
+    "wakefulness": [
+      "Awake",
+      "unknown"
+    ]
+  }
+}

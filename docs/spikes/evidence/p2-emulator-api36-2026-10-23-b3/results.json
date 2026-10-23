@@ -1,0 +1,220 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "36",
+        "ro.build.version.release": "16",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:16/BE2A.250530.026.F3/13894323:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "persist.sys.timezone": "Etc/UTC"
+      },
+      "tzdata": "009.001|2025a|001",
+      "caps": {
+        "sdk": 36,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": []
+    },
+    "note": ""
+  },
+  {
+    "case": "screen-off-fsi-pin",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "screen asleep before",
+        "ok": true
+      },
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FSI launched ringing UI",
+        "ok": true
+      },
+      {
+        "check": "screen turned on",
+        "ok": true
+      },
+      {
+        "check": "ringing UI focused (showWhenLocked if locked)",
+        "ok": true
+      },
+      {
+        "check": "dismiss from the ringing UI",
+        "ok": true
+      },
+      {
+        "check": "cleanup",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "lateMs": 62,
+      "keyguardBefore": true,
+      "keyguardAfter": false,
+      "securePin": false,
+      "uiLocked": false
+    },
+    "note": ""
+  },
+  {
+    "case": "landscape-two-rings",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "both rang",
+        "ok": true
+      },
+      {
+        "check": "ringing UI shown",
+        "ok": true
+      },
+      {
+        "check": "landscape applied",
+        "ok": true
+      },
+      {
+        "check": "first ring Dismiss visible without scrolling",
+        "ok": true
+      },
+      {
+        "check": "content fits or scrolls",
+        "ok": true
+      },
+      {
+        "check": "last ring Snooze reachable after scrolling",
+        "ok": true
+      },
+      {
+        "check": "both ring titles seen",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "screen": [
+        1280,
+        720
+      ],
+      "fitsWithoutScroll": false,
+      "scrollable": true,
+      "rotation": 1,
+      "smallestWidthDp": 360,
+      "density": null,
+      "densityCommand": null
+    },
+    "note": ""
+  },
+  {
+    "case": "landscape-two-rings-sw600",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "large-screen configuration (sw >= 600dp)",
+        "ok": true
+      },
+      {
+        "check": "both rang",
+        "ok": true
+      },
+      {
+        "check": "ringing UI shown",
+        "ok": true
+      },
+      {
+        "check": "landscape applied",
+        "ok": true
+      },
+      {
+        "check": "first ring Dismiss visible without scrolling",
+        "ok": true
+      },
+      {
+        "check": "content fits or scrolls",
+        "ok": true
+      },
+      {
+        "check": "last ring Snooze reachable after scrolling",
+        "ok": true
+      },
+      {
+        "check": "both ring titles seen",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "screen": [
+        1280,
+        720
+      ],
+      "fitsWithoutScroll": true,
+      "scrollable": true,
+      "rotation": 1,
+      "smallestWidthDp": 600,
+      "density": 192,
+      "densityCommand": ""
+    },
+    "note": ""
+  },
+  {
+    "case": "gesture-back-ringing",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "gesture navigation active",
+        "ok": true
+      },
+      {
+        "check": "ring + ringing UI",
+        "ok": true
+      },
+      {
+        "check": "edge-swipe Back keeps the ringing screen",
+        "ok": true
+      },
+      {
+        "check": "ring not stopped by Back",
+        "ok": true
+      },
+      {
+        "check": "occurrence still RINGING",
+        "ok": true
+      },
+      {
+        "check": "navigation overlay restored",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "originalNav": "com.android.internal.systemui.navbar.gestural",
+      "switch": ""
+    },
+    "note": ""
+  }
+]

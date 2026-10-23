@@ -1,0 +1,5 @@
+mKeyguardOccluded=true mKeyguardOccludedChanged=false mPendingKeyguardOccluded=true
+occluded=true
+mCurrentFocus=Window{c20973e u0 app.larmu.debug/app.larmu.engine.AlarmActivity}
+mFocusedApp=ActivityRecord{248413456 u0 app.larmu.debug/app.larmu.engine.AlarmActivity t10}
+isKeyguardShowing=false

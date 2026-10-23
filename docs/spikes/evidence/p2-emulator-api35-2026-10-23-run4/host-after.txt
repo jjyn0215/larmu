@@ -1,0 +1,2 @@
+/dev/sda2        62G   36G   23G   61% /
+MemAvailable:    4903332 kB

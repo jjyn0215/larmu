@@ -1,0 +1,66 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "persist.sys.timezone": "Etc/UTC"
+      },
+      "tzdata": "008.001|2024a|001",
+      "caps": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": "reconciled"
+    },
+    "note": ""
+  },
+  {
+    "case": "instrumented",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "app.larmu.shared.test all passed",
+        "ok": true
+      },
+      {
+        "check": "app.larmu.debug.test all passed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "tests": {
+        "app.larmu.shared.test": 28,
+        "app.larmu.debug.test": 3
+      }
+    },
+    "note": ""
+  }
+]

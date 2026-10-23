@@ -1,0 +1,100 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "36",
+        "ro.build.version.release": "16",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:16/BE2A.250530.026.F3/13894323:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "persist.sys.timezone": "Etc/UTC"
+      },
+      "tzdata": "009.001|2025a|001",
+      "caps": {
+        "sdk": 36,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": []
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-background-hardening",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x402",
+        "ok": true
+      },
+      {
+        "check": "app stayed in background (no activity of ours focused)",
+        "ok": true
+      },
+      {
+        "check": "focus result recorded",
+        "ok": true
+      },
+      {
+        "check": "player started",
+        "ok": true
+      },
+      {
+        "check": "dumpsys: our USAGE_ALARM player started",
+        "ok": true
+      },
+      {
+        "check": "dismiss applied",
+        "ok": true
+      },
+      {
+        "check": "cleanup released audio+wake lock",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "focus": {
+        "event": "AUDIO_FOCUS_GRANTED",
+        "attempts": 1
+      },
+      "focusInStack": true,
+      "uid": "10219",
+      "hardeningOurs": [
+        "10-23 06:09:00:843 AudioHardening focus request for req 2 would be ignored for app.larmu.debug (10216), android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677, level: full",
+        "10-23 06:09:02:974 AudioHardening background playback would be muted for app.larmu.debug (10216), level: full",
+        "10-23 06:12:00:553 AudioHardening focus request for req 2 would be ignored for app.larmu.debug (10219), android.media.AudioManager@98733bbapp.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@df630d8, level: full",
+        "10-23 06:12:03:261 AudioHardening background playback would be muted for app.larmu.debug (10219), level: full"
+      ],
+      "audioSource": "system",
+      "lateMs": 249
+    },
+    "note": ""
+  }
+]

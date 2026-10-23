@@ -195,7 +195,8 @@ class M2Probe:
                     keep += lines[i:i + 30] + ['--']
             self.save(f'{name}-notification.txt', '\n'.join(keep) or '(no notification record for package)')
         if 'audio' in kinds:
-            uid = re.search(r'uid:(\d+)', self.sh(f'pm list packages -U {pkg}'))
+            # Exact package: the filter also lists <pkg>.test (instrumentation APK, another uid).
+            uid = re.search(rf'^package:{re.escape(pkg)} uid:(\d+)', self.sh(f'pm list packages -U {pkg}'), re.M)
             lines = self.sh('dumpsys audio').splitlines()
             players = self.section(lines, lambda l: l.strip() == 'players:', lambda l: 'ducked players' in l)
             focus = self.section(lines, lambda l: l.startswith('Audio Focus stack entries'))
@@ -479,8 +480,11 @@ class M2Probe:
             ('FSI launched ringing UI', bool(ui)), ('screen turned on', wake == 'Awake'),
             ('ringing UI focused (showWhenLocked if locked)', 'AlarmActivity' in focus),
             ('dismiss from the ringing UI', bool(tapped) and bool(action)), ('cleanup', bool(cleanup))] +
-            ([('keyguard still locked after dismiss (no unlock bypass)', locked_after)] if locked_before else []),
-            {'lateMs': trigger and trigger.get('lateMs'), 'keyguardBefore': locked_before, 'uiLocked': ui and ui.get('locked')})
+            # Unlock bypass only exists with a secure (PIN) keyguard; an insecure swipe keyguard (API36 image shows one
+            # while asleep) may legitimately not come back after the occluding ringing UI finishes.
+            ([('keyguard still locked after dismiss (no unlock bypass)', locked_after)] if locked_before and getattr(self, 'pin_set', False) else []),
+            {'lateMs': trigger and trigger.get('lateMs'), 'keyguardBefore': locked_before, 'keyguardAfter': locked_after,
+             'securePin': getattr(self, 'pin_set', False), 'uiLocked': ui and ui.get('locked')})
 
     def snooze_rering(self):
         name = 'snooze-rering'
@@ -713,10 +717,12 @@ class M2Probe:
 
     # ---- emulator-only ---------------------------------------------------------------------------------------
     def set_pin(self):
+        self.pin_set = True
         out = self.sh('locksettings set-disabled false') + '\n' + self.sh(f'locksettings set-pin {PIN}')
         self.save('pin-set.txt', out)
 
     def clear_pin(self):
+        self.pin_set = False
         out = self.sh(f'locksettings clear --old {PIN}') + '\n' + self.sh('locksettings get-disabled')
         self.save('pin-clear.txt', out)
         self.key('KEYCODE_WAKEUP')

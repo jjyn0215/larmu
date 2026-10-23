@@ -1,0 +1,36 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{1982f86 u0 app.larmu.debug/app.larmu.engine.AlarmRingingService c:app.larmu.debug}
+    intent={cmp=app.larmu.debug/app.larmu.engine.AlarmRingingService}
+    packageName=app.larmu.debug
+    processName=app.larmu.debug
+    targetSdkVersion=35
+    baseDir=/data/app/~~xGcQoWIKNfjx98xjbH8dIQ==/app.larmu.debug-oldGPO5qMKj-QfLmhGLxDw==/base.apk
+    dataDir=/data/user/0/app.larmu.debug
+    app=ProcessRecord{45c3b88 5714:app.larmu.debug/u0a219}
+    useNewWiuLogic_forCapabilities()=true
+    useNewWiuLogic_forStart()=true
+    useNewBfslLogic()=true
+    mAllowWiu_noBinding=DENIED
+    mAllowWiu_inBindService=DENIED
+    mAllowWiu_byBindings=DENIED
+    getFgsAllowWiu_legacy=DENIED
+    getFgsAllowWiu_new=DENIED
+    getFgsAllowWiu_forStart=DENIED
+    getFgsAllowWiu_forCapabilities=DENIED
+    allowUiJobScheduling=false
+    recentCallingPackage=app.larmu.debug
+    recentCallingUid=10219
+    mAllowStart_noBinding=ALARM_MANAGER_ALARM_CLOCK
+    mAllowStart_inBindService=DENIED
+    mAllowStart_byBindings=DENIED
+    getFgsAllowStart_legacy=ALARM_MANAGER_ALARM_CLOCK
+    getFgsAllowStart_new=ALARM_MANAGER_ALARM_CLOCK
+    getFgsAllowStart=ALARM_MANAGER_ALARM_CLOCK
+    startForegroundCount=1
+    infoAllowStartForeground=[callingPackage: app.larmu.debug; callingUid: 10219; uidState: RCVR; uidBFSL: n/a; intent: Intent { xflg=0x4 cmp=app.larmu.debug/app.larmu.engine.AlarmRingingService (has extras) }; code:ALARM_MANAGER_ALARM_CLOCK; tempAllowListReason:<6afb20a app.larmu.action.ALARM_TRIGGER/u0,reasonCode:ALARM_MANAGER_ALARM_CLOCK,duration:10000,callingUid:10219>; allowWiu:-1; targetSdkVersion:35; callerTargetSdkVersion:35; startForegroundCount:0; bindFromPackage:null: isBindService:false]
+    isForeground=true foregroundId=1001 types=0x00000402 foregroundNoti=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=ONGOING_EVENT|NO_CLEAR|FOREGROUND_SERVICE|HIGH_PRIORITY color=0x00000000 category=alarm actions=2 vis=PRIVATE publicVersion=Notification(channel=alarm_ringing_v1 shortcut=null contentView=null vibrate=null sound=null defaults=0 flags=0 color=0x00000000 category=alarm vis=PRIVATE))
+    createTime=-5s555ms startingBgTimeout=--
+    lastActivity=-5s553ms restartTime=-5s553ms createdFromFg=false
+    startRequested=true delayedStop=false stopIfKilled=false callStart=true lastStartId=1
+ startCommandResult=1

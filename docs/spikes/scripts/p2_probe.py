@@ -32,15 +32,22 @@ TITLES = ('ring-a', 'ring-b')
 
 
 def _uid(self):
-    m = re.search(r'uid:(\d+)', self.sh(f'pm list packages -U {self.pkg}'))
+    # Exact package: `pm list packages -U <pkg>` also lists <pkg>.test (the instrumentation APK, another uid).
+    m = re.search(rf'^package:{re.escape(self.pkg)} uid:(\d+)', self.sh(f'pm list packages -U {self.pkg}'), re.M)
     return m.group(1) if m else None
 
 
-def _hardening_rows(self, uid):
-    """AudioHardening rows of dumpsys audio and logcat that name our package or uid."""
-    dump = [l.strip() for l in self.sh('dumpsys audio').splitlines() if 'hardening' in l.lower()]
-    log = [l for l in self.adb('logcat', '-d', '-v', 'time', timeout=60, log=False).stdout.splitlines() if 'AudioHardening' in l]
-    mine = [l for l in dump + log if self.pkg in l or (uid and re.search(rf'\b{uid}\b', l))]
+def _hardening_rows(self, uid, audio_dump):
+    """Audio hardening rows that name our package or uid: the dumpsys "Hardening enforcement" event log (API35 logs
+    'Focus request DENIED for uid:N', API36+ 'AudioHardening ... level: partial|full') and the logcat lines."""
+    lines = audio_dump.splitlines()
+    start = next((i for i, l in enumerate(lines) if 'hardening' in l.lower() and 'events log' in l.lower()), None)
+    dump = [l.strip() for l in lines if 'hardening' in l.lower()]
+    if start is not None:
+        dump += [l.strip() for l in lines[start + 1:start + 200] if l.strip() and not l.lower().startswith('events log')]
+    log = [l for l in self.adb('logcat', '-d', '-v', 'time', timeout=60, log=False).stdout.splitlines()
+           if re.search(r'AudioHardening|HardeningEnforcer|blocked by hardening', l)]
+    mine = [l for l in dict.fromkeys(dump + log) if self.pkg in l or (uid and re.search(rf'uid:{uid}\b|\({uid}\)', l))]
     return dump, log, mine
 
 
@@ -54,8 +61,10 @@ def _background_sound(self, name):
     audio = self.wait(t0, ('AUDIO_STARTED', 'AUDIO_FAILED'), 10)
     time.sleep(3)
     self.capture(name, 'audio', 'services', 'focus', 'screen')
+    audio_dump = self.sh('dumpsys audio')
+    self.save(f'{name}-dumpsys-audio.txt', audio_dump)
     uid = _uid(self)
-    dump, log, mine = _hardening_rows(self, uid)
+    dump, log, mine = _hardening_rows(self, uid, audio_dump)
     self.save(f'{name}-hardening.txt', '\n'.join(['# dumpsys audio (hardening rows)'] + (dump or ['(none)']) +
                                                   ['# logcat AudioHardening'] + (log or ['(none)']) + ['# ours'] + (mine or ['(none)'])))
     audio_txt = (self.out / f'{name}-audio.txt').read_text()
@@ -66,24 +75,33 @@ def _background_sound(self, name):
     cleanup = self.cleanup_after(occ, t0=t0)
     self.probe('delete', alarm=alarm)
     return dict(ring=ring, trigger=trigger, fgs=fgs, focus=focus, audio=audio, player=player, in_stack=in_stack, mine=mine,
-                background=background, ack=ack, cleanup=cleanup)
+                background=background, ack=ack, cleanup=cleanup, uid=uid)
 
 
 def sound_background_hardening(self):
+    """All APIs: the background-started ringing FGS plays its USAGE_ALARM sound. API37+ (bg-audio hardening, targetSdk 37):
+    focus must be granted and nothing of ours hardened (exact-alarm + USAGE_ALARM exemption). API35/36: AOSP
+    HardeningEnforcer already denies focus to targetSdk >= 35 callers without the TAKE_AUDIO_FOCUS app-op (a background
+    FGS has none); the engine then plays without focus after its retry window. That focus result is recorded, not judged
+    (it is the same for the pre-P2 targetSdk 35 build, see the targetsdk35 control run)."""
     name = 'sound-background-hardening'
     r = _background_sound(self, name)
-    return self.record(name, [
+    granted = bool(r['focus']) and r['focus']['event'] == 'AUDIO_FOCUS_GRANTED'
+    checks = [
         ('ring via FGS', bool(r['ring']) and r['ring'].get('result') == 'FOREGROUND_SERVICE'),
         (f'FGS type {hex(self.expected_type(True))}', bool(r['fgs']) and r['fgs'].get('actualType') == self.expected_type(True)),
         ('app stayed in background (no activity of ours focused)', r['background']),
-        ('audio focus granted', bool(r['focus']) and r['focus']['event'] == 'AUDIO_FOCUS_GRANTED'),
+        ('focus result recorded', bool(r['focus'])),
         ('player started', bool(r['audio']) and r['audio']['event'] == 'AUDIO_STARTED'),
-        ('dumpsys: our USAGE_ALARM player started', r['player']), ('dumpsys: our focus in the stack', r['in_stack']),
-        ('no AudioHardening entry for our package/uid', not r['mine']),
+        ('dumpsys: our USAGE_ALARM player started', r['player']),
         ('dismiss applied', r['ack'].get('applied') == 'DISMISS'),
-        ('cleanup released audio+focus+wake lock', bool(r['cleanup']) and r['cleanup'].get('released_audio') and r['cleanup'].get('released_wakeLock'))],
-        {'focus': r['focus'] and {k: r['focus'].get(k) for k in ('event', 'attempts')}, 'audioSource': r['audio'] and r['audio'].get('source'),
-         'lateMs': r['trigger'] and r['trigger'].get('lateMs')})
+        ('cleanup released audio+wake lock', bool(r['cleanup']) and r['cleanup'].get('released_audio') and r['cleanup'].get('released_wakeLock'))]
+    if self.sdk >= 37:
+        checks += [('API37: audio focus granted (exact-alarm + USAGE_ALARM exemption)', granted), ('API37: our focus in the stack', r['in_stack']),
+                   ('API37: no audio hardening entry for our package/uid', not r['mine'])]
+    return self.record(name, checks,
+        {'focus': r['focus'] and {k: r['focus'].get(k) for k in ('event', 'attempts')}, 'focusInStack': r['in_stack'], 'uid': r['uid'],
+         'hardeningOurs': r['mine'][:4], 'audioSource': r['audio'] and r['audio'].get('source'), 'lateMs': r['trigger'] and r['trigger'].get('lateMs')})
 
 
 def hardening_enforced_control(self):

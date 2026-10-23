@@ -1,0 +1,7 @@
+# API37 (x86_64-37.0_r08, google_apis) on 10.0.11.3, container letsalarm-emu-api37 (4g limit), 2026-10-23 06:35 UTC.
+# `docker logs letsalarm-emu-api37` (memory lines) before the guard stopped it during the first boot:
+INFO         | Increasing RAM size to 4096MB
+INFO         |      Warning: Suggested minimum system RAM to run avd 'api37' is 16384 MiB (available: 7356 MiB)
+USER_WARNING | Suggested minimum system RAM to run avd 'api37' is 16384 MiB (available: 7356 MiB).
+# guard (MemAvailable on the VM, 5 s): 06:35:33 5190840kB -> 06:36:29 2011968kB -> 06:36:39 ABORT 1435752kB
+# Passed -memory 2048 (EMU_RAM_MB) is overridden by the emulator minimum for this image (the API35 image is raised to 2560MB, M0).

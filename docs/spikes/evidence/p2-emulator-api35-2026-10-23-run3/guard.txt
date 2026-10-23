@@ -1,0 +1,5 @@
+00:05:29 mem=5114752kB disk=24042720kB
+00:06:30 mem=2044172kB disk=23241616kB
+00:07:30 mem=1806324kB disk=23045740kB
+00:08:31 ABORT mem=1531376kB disk=23041356kB
+exit=0 oom=false running=false

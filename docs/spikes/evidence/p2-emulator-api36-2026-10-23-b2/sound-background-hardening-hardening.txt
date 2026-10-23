@@ -1,0 +1,187 @@
+# dumpsys audio (hardening rows)
+android.media.audio.autoPublicVolumeApiHardening:true
+Events log: Hardening enforcement
+10-23 06:09:00:843 AudioHardening focus request for req 2 would be ignored for app.larmu.debug (10216), android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677, level: full
+10-23 06:09:02:974 AudioHardening background playback would be muted for app.larmu.debug (10216), level: full
+10-23 06:09:00:843 AudioHardening focus request for req 2 would be ignored for app.larmu.debug (10216), android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677, level: full
+10-23 06:09:02:974 AudioHardening background playback would be muted for app.larmu.debug (10216), level: full
+MediaFocusControl dump time: 6:09:12 AM
+Audio Focus stack entries (last is top of stack):
+source:android.os.BinderProxy@9428813 -- pack: app.larmu.debug -- client: android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677 -- gain: GAIN_TRANSIENT -- flags:  -- loss: none -- notified: true -- limbofalse -- uid: 10216 -- attr: AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null -- sdk:37
+No external focus policy
+Notify on duck:  true
+In ring or call: false
+10-23 06:09:00:853 requestAudioFocus() from uid/pid 10216/2400 AA=USAGE_ALARM/CONTENT_TYPE_SONIFICATION clientId=android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677 callingPack=app.larmu.debug req=2 flags=0x0 sdk=37
+Multi Audio Focus enabled :false
+Stream volumes (device: index)
+- STREAM_VOICE_CALL:
+Muted: false
+Muted Internally: false
+Min: 1
+Max: 15
+streamVolume:3
+Current: 2 (speaker): 3, 40000000 (default): 3
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_VOICE_CALL
+- STREAM_SYSTEM (aliased to: STREAM_RING):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 7
+streamVolume:5
+Current: 2 (speaker): 5, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_SYSTEM
+- STREAM_RING:
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 7
+streamVolume:5
+Current: 2 (speaker): 5, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_RING
+- STREAM_MUSIC:
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:5
+Current: 2 (speaker): 5, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_MUSIC
+- STREAM_ALARM:
+Muted: false
+Muted Internally: false
+Min: 1
+Max: 7
+streamVolume:6
+Current: 2 (speaker): 6, 40000000 (default): 6
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_ALARM
+- STREAM_NOTIFICATION:
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 7
+streamVolume:5
+Current: 2 (speaker): 5, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_NOTIFICATION
+- STREAM_SYSTEM_ENFORCED (aliased to: STREAM_RING):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 7
+streamVolume:5
+Current: 2 (speaker): 5, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_ENFORCED_AUDIBLE
+- STREAM_DTMF (aliased to: STREAM_RING):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:11
+Current: 2 (speaker): 11, 40000000 (default): 11
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_DTMF
+- STREAM_TTS (aliased to: STREAM_MUSIC):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:5
+Current: 2 (speaker): 5, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_TTS
+- STREAM_ACCESSIBILITY (aliased to: STREAM_MUSIC):
+Muted: false
+Muted Internally: false
+Min: 1
+Max: 15
+streamVolume:6
+Current: 2 (speaker): 6, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 4, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 6
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_ACCESSIBILITY
+- STREAM_ASSISTANT (aliased to: STREAM_MUSIC):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:5
+Current: 2 (speaker): 5, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_ASSISTANT
+- mute affected streams = 0x6f
+- user mutable streams = 0x2e
+Volume Groups (device: index)
+- VOLUME GROUP AUDIO_STREAM_ACCESSIBILITY:
+Muted: false
+Min: 1
+Max: 15
+Current: 2 (speaker): 6, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 4, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 6
+Devices: speaker
+Streams: STREAM_ACCESSIBILITY
+- VOLUME GROUP AUDIO_STREAM_ALARM:
+Muted: false
+Min: 1
+Max: 7
+Current: 40000000 (default): 6
+Devices: speaker
+Streams: STREAM_ALARM
+- VOLUME GROUP AUDIO_STREAM_ASSISTANT:
+Muted: false
+Min: 0
+Max: 15
+Current: 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker
+Streams: STREAM_ASSISTANT
+- VOLUME GROUP AUDIO_STREAM_VOICE_CALL:
+Muted: false
+Min: 1
+Max: 15
+Current: 40000000 (default): 3
+Devices: speaker
+Streams: STREAM_VOICE_CALL
+- VOLUME GROUP AUDIO_STREAM_DTMF:
+Muted: false
+Min: 0
+Max: 15
+Current: 2 (speaker): 11, 40000000 (default): 11
+Devices: speaker
+Streams: STREAM_DTMF
+- VOLUME GROUP AUDIO_STREAM_ENFORCED_AUDIBLE:
+Muted: false
+Min: 0
+Max: 7
+Current: 40000000 (default): 5
+Devices: speaker
+Streams: STREAM_SYSTEM_ENFORCED
+- VOLUME GROUP AUDIO_STREAM_MUSIC:
+Muted: false
+Min: 0
+Max: 15
+Current: 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker
+Streams: STREAM_MUSIC
+- VOLUME GROUP AUDIO_STREAM_NOTIFICATION:
+Muted: false
+Min: 0
+Max: 7
+Current: 40000000 (default): 5
+Devices: speaker
+Streams: STREAM_NOTIFICATION
+- VOLUME GROUP AUDIO_STREAM_PATCH:
+Muted: false
+Min: 0
+# logcat AudioHardening
+10-23 06:09:00.847 W/AS.HardeningEnforcer(  629): AudioHardening focus request for req 2 would be ignored for app.larmu.debug (10216), android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677, level: full
+10-23 06:09:02.974 I/AS.AudioService(  629): AudioHardening background playback would be muted for app.larmu.debug (10216), level: full
+# ours
+10-23 06:09:00:843 AudioHardening focus request for req 2 would be ignored for app.larmu.debug (10216), android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677, level: full
+10-23 06:09:02:974 AudioHardening background playback would be muted for app.larmu.debug (10216), level: full
+source:android.os.BinderProxy@9428813 -- pack: app.larmu.debug -- client: android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677 -- gain: GAIN_TRANSIENT -- flags:  -- loss: none -- notified: true -- limbofalse -- uid: 10216 -- attr: AudioAttributes: usage=USAGE_ALARM content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null -- sdk:37
+10-23 06:09:00:853 requestAudioFocus() from uid/pid 10216/2400 AA=USAGE_ALARM/CONTENT_TYPE_SONIFICATION clientId=android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677 callingPack=app.larmu.debug req=2 flags=0x0 sdk=37
+10-23 06:09:00.847 W/AS.HardeningEnforcer(  629): AudioHardening focus request for req 2 would be ignored for app.larmu.debug (10216), android.media.AudioManager@13cd076app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@face677, level: full
+10-23 06:09:02.974 I/AS.AudioService(  629): AudioHardening background playback would be muted for app.larmu.debug (10216), level: full

@@ -12,6 +12,7 @@ sed -e "s/^AvdId=.*/AvdId=api$api/" -e "s/^avd.ini.displayname=.*/avd.ini.displa
 mv /tmp/config.ini "$avd/api$api.avd/config.ini"
 grep -q '^abi.type=x86_64' "$avd/api$api.avd/config.ini"
 socat TCP-LISTEN:5557,fork,reuseaddr TCP:127.0.0.1:5555 &
-# The emulator raises API35 google_apis to 2560MB anyway; use it for every API.
-exec emulator -avd "api$api" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+# The emulator raises API35 google_apis to 2560MB anyway; use it for every API. EMU_GPU=guest moves rendering into
+# the guest (less host memory than swiftshader_indirect; P2 2026-10-23, the VM memory guard tripped on reboot).
+exec emulator -avd "api$api" -no-window -no-audio -no-boot-anim -no-snapshot -gpu "${EMU_GPU:-swiftshader_indirect}" \
     -accel on -memory "${EMU_RAM_MB:-2560}" -cores 2 -partition-size 2048

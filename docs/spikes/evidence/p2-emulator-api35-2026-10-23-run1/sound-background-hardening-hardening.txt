@@ -1,0 +1,7 @@
+# dumpsys audio (hardening rows)
+android.media.audio.autoPublicVolumeApiHardening:false
+Events log: Hardening enforcement
+# logcat AudioHardening
+(none)
+# ours
+(none)

@@ -1,0 +1,286 @@
+# dumpsys audio (hardening rows)
+android.media.audio.autoPublicVolumeApiHardening:false
+Events log: Hardening enforcement
+10-23 00:03:02:669 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@afa0d9b req:2 procState:4
+10-23 00:03:02:793 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d7f3538 req:2 procState:4
+10-23 00:03:02:932 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@2b0e911 req:2 procState:4
+10-23 00:03:03:045 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@7c9a76 req:2 procState:4
+10-23 00:03:03:148 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@961e877 req:2 procState:4
+10-23 00:03:03:340 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@68e6ce4 req:2 procState:4
+10-23 00:03:03:511 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@c2a054d req:2 procState:4
+10-23 00:03:03:629 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@20fe802 req:2 procState:4
+10-23 00:03:03:765 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d029513 req:2 procState:4
+10-23 00:03:04:111 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3377350 req:2 procState:4
+10-23 00:03:04:225 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@39ea949 req:2 procState:4
+10-23 00:03:04:337 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@998824e req:2 procState:4
+10-23 00:03:04:456 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3f76f6f req:2 procState:4
+10-23 00:03:04:646 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@328747c req:2 procState:4
+10-23 00:03:04:829 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@f9f9105 req:2 procState:4
+10-23 00:03:05:008 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3fe755a req:2 procState:4
+10-23 00:03:05:111 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@8b5938b req:2 procState:4
+10-23 00:03:05:221 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@c65c68 req:2 procState:4
+10-23 00:03:05:325 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@50d3881 req:2 procState:4
+10-23 00:03:05:428 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@29e8d26 req:2 procState:4
+MediaFocusControl dump time: 12:03:12 AM
+Audio Focus stack entries (last is top of stack):
+No external focus policy
+Notify on duck:  true
+In ring or call: false
+Multi Audio Focus enabled :false
+Stream volumes (device: index)
+- STREAM_VOICE_CALL:
+Muted: false
+Muted Internally: false
+Min: 1
+Max: 5
+streamVolume:3
+Current: 2 (speaker): 3, 40000000 (default): 3
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_VOICE_CALL
+- STREAM_SYSTEM (aliased to: STREAM_RING):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 7
+streamVolume:5
+Current: 2 (speaker): 5, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_SYSTEM
+- STREAM_RING:
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 7
+streamVolume:5
+Current: 2 (speaker): 5, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_RING
+- STREAM_MUSIC:
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:5
+Current: 2 (speaker): 5, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_MUSIC
+- STREAM_ALARM:
+Muted: false
+Muted Internally: false
+Min: 1
+Max: 7
+streamVolume:6
+Current: 2 (speaker): 6, 40000000 (default): 6
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_ALARM
+- STREAM_NOTIFICATION:
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 7
+streamVolume:5
+Current: 2 (speaker): 5, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_NOTIFICATION
+- STREAM_BLUETOOTH_SCO:
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:7
+Current: 2 (speaker): 7, 40000000 (default): 7
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_BLUETOOTH_SCO
+- STREAM_SYSTEM_ENFORCED (aliased to: STREAM_RING):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 7
+streamVolume:5
+Current: 2 (speaker): 5, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_ENFORCED_AUDIBLE
+- STREAM_DTMF (aliased to: STREAM_RING):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:11
+Current: 2 (speaker): 11, 40000000 (default): 11
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_DTMF
+- STREAM_TTS (aliased to: STREAM_MUSIC):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:5
+Current: 2 (speaker): 5, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_TTS
+- STREAM_ACCESSIBILITY (aliased to: STREAM_MUSIC):
+Muted: false
+Muted Internally: false
+Min: 1
+Max: 15
+streamVolume:6
+Current: 2 (speaker): 6, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 4, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 6
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_ACCESSIBILITY
+- STREAM_ASSISTANT (aliased to: STREAM_MUSIC):
+Muted: false
+Muted Internally: false
+Min: 0
+Max: 15
+streamVolume:5
+Current: 2 (speaker): 5, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker(2)
+Volume Group: AUDIO_STREAM_ASSISTANT
+- mute affected streams = 0x6f
+- user mutable streams = 0x2e
+Volume Groups (device: index)
+- VOLUME GROUP AUDIO_STREAM_ACCESSIBILITY:
+Muted: false
+Min: 1
+Max: 15
+Current: 2 (speaker): 6, 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 4, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 6
+Devices: speaker
+Streams: STREAM_ACCESSIBILITY
+- VOLUME GROUP AUDIO_STREAM_ALARM:
+Muted: false
+Min: 1
+Max: 7
+Current: 40000000 (default): 6
+Devices: speaker
+Streams: STREAM_ALARM
+- VOLUME GROUP AUDIO_STREAM_ASSISTANT:
+Muted: false
+Min: 0
+Max: 15
+Current: 80 (bt_a2dp): 2, 100 (bt_a2dp_hp): 2, 4000000 (usb_headset): 3, 20000000 (ble_headset): 2, 20000002 (ble_broadcast): 2, 40000000 (default): 5
+Devices: speaker
+Streams: STREAM_ASSISTANT
+- VOLUME GROUP AUDIO_STREAM_BLUETOOTH_SCO:
+Muted: false
+Min: 0
+Max: 15
+Current: 40000000 (default): 7
+Devices: speaker
+Streams: STREAM_BLUETOOTH_SCO
+- VOLUME GROUP AUDIO_STREAM_DTMF:
+Muted: false
+Min: 0
+Max: 15
+Current: 2 (speaker): 11, 40000000 (default): 11
+# logcat AudioHardening
+10-23 00:03:01.435 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@a43aadd req:2 procState:4
+10-23 00:03:01.435 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:01.552 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@cd4652 req:2 procState:4
+10-23 00:03:01.552 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:01.673 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@8401d23 req:2 procState:4
+10-23 00:03:01.674 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:01.789 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@83f4220 req:2 procState:4
+10-23 00:03:01.790 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:01.929 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@dd517d9 req:2 procState:4
+10-23 00:03:01.930 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:02.079 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@bd5759e req:2 procState:4
+10-23 00:03:02.079 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:02.233 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@9ed687f req:2 procState:4
+10-23 00:03:02.233 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:02.346 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@126604c req:2 procState:4
+10-23 00:03:02.346 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:02.451 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@5765895 req:2 procState:4
+10-23 00:03:02.451 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:02.563 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@a9f4daa req:2 procState:4
+10-23 00:03:02.563 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:02.669 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@afa0d9b req:2 procState:4
+10-23 00:03:02.669 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:02.793 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d7f3538 req:2 procState:4
+10-23 00:03:02.794 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:02.932 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@2b0e911 req:2 procState:4
+10-23 00:03:02.932 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:03.045 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@7c9a76 req:2 procState:4
+10-23 00:03:03.045 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:03.148 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@961e877 req:2 procState:4
+10-23 00:03:03.148 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:03.340 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@68e6ce4 req:2 procState:4
+10-23 00:03:03.340 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:03.511 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@c2a054d req:2 procState:4
+10-23 00:03:03.514 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:03.629 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@20fe802 req:2 procState:4
+10-23 00:03:03.630 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:03.765 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d029513 req:2 procState:4
+10-23 00:03:03.765 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:04.111 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3377350 req:2 procState:4
+10-23 00:03:04.111 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:04.225 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@39ea949 req:2 procState:4
+10-23 00:03:04.226 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:04.337 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@998824e req:2 procState:4
+10-23 00:03:04.337 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:04.462 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3f76f6f req:2 procState:4
+10-23 00:03:04.462 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:04.646 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@328747c req:2 procState:4
+10-23 00:03:04.646 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:04.829 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@f9f9105 req:2 procState:4
+10-23 00:03:04.829 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:05.008 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3fe755a req:2 procState:4
+10-23 00:03:05.008 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:05.111 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@8b5938b req:2 procState:4
+10-23 00:03:05.111 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:05.221 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@c65c68 req:2 procState:4
+10-23 00:03:05.221 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:05.325 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@50d3881 req:2 procState:4
+10-23 00:03:05.325 W/AS.AudioService(  580): Audio focus request blocked by hardening
+10-23 00:03:05.428 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@29e8d26 req:2 procState:4
+10-23 00:03:05.429 W/AS.AudioService(  580): Audio focus request blocked by hardening
+# ours
+10-23 00:03:02:669 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@afa0d9b req:2 procState:4
+10-23 00:03:02:793 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d7f3538 req:2 procState:4
+10-23 00:03:02:932 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@2b0e911 req:2 procState:4
+10-23 00:03:03:045 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@7c9a76 req:2 procState:4
+10-23 00:03:03:148 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@961e877 req:2 procState:4
+10-23 00:03:03:340 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@68e6ce4 req:2 procState:4
+10-23 00:03:03:511 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@c2a054d req:2 procState:4
+10-23 00:03:03:629 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@20fe802 req:2 procState:4
+10-23 00:03:03:765 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d029513 req:2 procState:4
+10-23 00:03:04:111 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3377350 req:2 procState:4
+10-23 00:03:04:225 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@39ea949 req:2 procState:4
+10-23 00:03:04:337 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@998824e req:2 procState:4
+10-23 00:03:04:456 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3f76f6f req:2 procState:4
+10-23 00:03:04:646 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@328747c req:2 procState:4
+10-23 00:03:04:829 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@f9f9105 req:2 procState:4
+10-23 00:03:05:008 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3fe755a req:2 procState:4
+10-23 00:03:05:111 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@8b5938b req:2 procState:4
+10-23 00:03:05:221 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@c65c68 req:2 procState:4
+10-23 00:03:05:325 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@50d3881 req:2 procState:4
+10-23 00:03:05:428 Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@29e8d26 req:2 procState:4
+10-23 00:03:01.435 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@a43aadd req:2 procState:4
+10-23 00:03:01.552 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@cd4652 req:2 procState:4
+10-23 00:03:01.673 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@8401d23 req:2 procState:4
+10-23 00:03:01.789 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@83f4220 req:2 procState:4
+10-23 00:03:01.929 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@dd517d9 req:2 procState:4
+10-23 00:03:02.079 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@bd5759e req:2 procState:4
+10-23 00:03:02.233 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@9ed687f req:2 procState:4
+10-23 00:03:02.346 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@126604c req:2 procState:4
+10-23 00:03:02.451 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@5765895 req:2 procState:4
+10-23 00:03:02.563 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@a9f4daa req:2 procState:4
+10-23 00:03:02.669 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@afa0d9b req:2 procState:4
+10-23 00:03:02.793 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d7f3538 req:2 procState:4
+10-23 00:03:02.932 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@2b0e911 req:2 procState:4
+10-23 00:03:03.045 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@7c9a76 req:2 procState:4
+10-23 00:03:03.148 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@961e877 req:2 procState:4
+10-23 00:03:03.340 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@68e6ce4 req:2 procState:4
+10-23 00:03:03.511 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@c2a054d req:2 procState:4
+10-23 00:03:03.629 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@20fe802 req:2 procState:4
+10-23 00:03:03.765 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d029513 req:2 procState:4
+10-23 00:03:04.111 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3377350 req:2 procState:4
+10-23 00:03:04.225 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@39ea949 req:2 procState:4
+10-23 00:03:04.337 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@998824e req:2 procState:4
+10-23 00:03:04.462 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3f76f6f req:2 procState:4
+10-23 00:03:04.646 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@328747c req:2 procState:4
+10-23 00:03:04.829 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@f9f9105 req:2 procState:4
+10-23 00:03:05.008 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@3fe755a req:2 procState:4
+10-23 00:03:05.111 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@8b5938b req:2 procState:4
+10-23 00:03:05.221 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@c65c68 req:2 procState:4
+10-23 00:03:05.325 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@50d3881 req:2 procState:4
+10-23 00:03:05.428 I/AS.HardeningEnforcer(  580): Focus request DENIED for uid:10209 clientId:android.media.AudioManager@6b7eeb4app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@29e8d26 req:2 procState:4

@@ -1,0 +1,100 @@
+[
+  {
+    "case": "setup",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "install app (-g)",
+        "ok": true
+      },
+      {
+        "check": "install test APKs",
+        "ok": true
+      },
+      {
+        "check": "probe status answers",
+        "ok": true
+      },
+      {
+        "check": "exact alarm allowed",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "props": {
+        "ro.build.version.sdk": "35",
+        "ro.build.version.release": "15",
+        "ro.build.fingerprint": "google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys",
+        "ro.crypto.type": "file",
+        "persist.sys.timezone": "Etc/UTC"
+      },
+      "tzdata": "008.001|2024a|001",
+      "caps": {
+        "sdk": 35,
+        "exact": true,
+        "fsi": true,
+        "notifications": true,
+        "alarmVolume": 6,
+        "channel": true,
+        "dnd": false
+      },
+      "boot": "reconciled"
+    },
+    "note": ""
+  },
+  {
+    "case": "sound-background-hardening",
+    "verdict": "PASS",
+    "checks": [
+      {
+        "check": "ring via FGS",
+        "ok": true
+      },
+      {
+        "check": "FGS type 0x402",
+        "ok": true
+      },
+      {
+        "check": "app stayed in background (no activity of ours focused)",
+        "ok": true
+      },
+      {
+        "check": "focus result recorded",
+        "ok": true
+      },
+      {
+        "check": "player started",
+        "ok": true
+      },
+      {
+        "check": "dumpsys: our USAGE_ALARM player started",
+        "ok": true
+      },
+      {
+        "check": "dismiss applied",
+        "ok": true
+      },
+      {
+        "check": "cleanup released audio+wake lock",
+        "ok": true
+      }
+    ],
+    "metrics": {
+      "focus": {
+        "event": "AUDIO_FOCUS_DENIED",
+        "attempts": 30
+      },
+      "focusInStack": false,
+      "uid": "10212",
+      "hardeningOurs": [
+        "10-23 00:05:01:423 Focus request DENIED for uid:10212 clientId:android.media.AudioManager@ff9b3c6app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@5765895 req:2 procState:4",
+        "10-23 00:05:01:526 Focus request DENIED for uid:10212 clientId:android.media.AudioManager@ff9b3c6app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@a9f4daa req:2 procState:4",
+        "10-23 00:05:01:628 Focus request DENIED for uid:10212 clientId:android.media.AudioManager@ff9b3c6app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@afa0d9b req:2 procState:4",
+        "10-23 00:05:01:730 Focus request DENIED for uid:10212 clientId:android.media.AudioManager@ff9b3c6app.larmu.engine.AlarmRingingService$$ExternalSyntheticLambda1@d7f3538 req:2 procState:4"
+      ],
+      "audioSource": "system",
+      "lateMs": 22
+    },
+    "note": ""
+  }
+]

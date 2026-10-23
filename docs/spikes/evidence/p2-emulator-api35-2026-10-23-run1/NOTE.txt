@@ -1,0 +1,6 @@
+run1 (APK master 5350e19, swiftshader_indirect): the VM memory guard stopped the emulator at 23:46:32 UTC (MemAvailable
+1572096kB < 1.5GiB) when lock_screen_fsi started. The probe was then stopped with SIGTERM, so events.jsonl/results.json
+were not written; the verdicts of the completed cases are in run.log. Cases from lock_screen_fsi on are invalid here.
+sound_background_hardening FAIL in this run is superseded by run2: the probe looked up the uid of app.larmu.debug.test
+(fixed) and expected focus on API35, where AOSP HardeningEnforcer denies it to targetSdk >= 35 (targetSdk 35 control in run2).
+The runner script was edited while it ran (sh reads it incrementally) and stopped with a syntax error after teardown.

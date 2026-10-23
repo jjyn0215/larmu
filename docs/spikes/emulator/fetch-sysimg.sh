@@ -5,7 +5,10 @@
 set -eu
 api=$1; zip=$2; sha1=$3; out=$HOME/letsalarm-emu/sysimg
 mkdir -p "$out"
-docker run --rm --user "$(id -u):$(id -g)" --memory 3g --tmpfs /dl:rw,size=2g,mode=1777 -v "$out:/out" \
+# DL_TMPFS: tmpfs size for the zip (default 2g; API37 x86_64-37.0_r08.zip is 2.0GiB, use 2300m). The tmpfs counts
+# against the container memory, so the limit is above it.
+tmp=${DL_TMPFS:-2g}
+docker run --rm --user "$(id -u):$(id -g)" --memory 3500m --tmpfs /dl:rw,size=$tmp,mode=1777 -v "$out:/out" \
   --entrypoint sh letsalarm-emu:api35-google_apis-r09 -c "set -eu; cd /dl; \
   curl -fsSLo s.zip https://dl.google.com/android/repository/sys-img/google_apis/$zip; \
   echo '$sha1  s.zip' | sha1sum -c -; mkdir -p /out/android-$api/google_apis; \
