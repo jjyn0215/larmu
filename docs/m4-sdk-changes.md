@@ -101,7 +101,10 @@ redroid는 시험 중 멈췄다가 다시 띄웠고 기준 상태(Asia/Seoul·au
   실행 스크립트에는 `PROBE`·`EXTRA_*`(대조군)·`KEEP_SYSIMG`·`DL_TMPFS`·`EMU_GPU` 매개변수를 더했다. API37 압축 파일(2.0GiB)이 tmpfs 2g를 넘지 않게 하려는 것도 포함된다.
 - **P5 추가 항목(잠금 해제 전 Compose MP 공유 문자열 읽기)**: 확인 불가 — `AlarmActivity`는 Android `R.string`만 쓴다. shared/ui 코드 `enableLarmuEdgeToEdge`는 API36 b4에서 첫 해제 전에 실행됐다(`ALARM_UI locked:true` 로그 앞).
 
-**남은 것**: 세 API의 `direct_boot`과 API37의 모든 항목. 둘 중 하나가 필요하다(사용자 결정).
+**사용자 결정(2026-10-23)**: P2·P11은 로컬·에뮬레이터 API35/36으로 완료하고, `direct_boot`(전 API)·API37 전 항목은 실기기 V단계(S24+ Android 17·IMUZ K11 Android 15, m4-m5-plan 4.2 D11)로 옮긴다.
+**사용자 결정(2026-10-23)**: Android 15+ 백그라운드 FGS 오디오 포커스 거부(targetSdk ≥ 35, 소리는 약 3초 뒤 포커스 없이 재생)는 A5에서 울림 화면이 보일 때 포커스를 다시 요청해 고친다(`AudioPolicy` 주석 정정, 코드는 A5).
+
+**남은 것**(위 결정 전 기록): 세 API의 `direct_boot`과 API37의 모든 항목. 둘 중 하나가 필요하다.
 ① VM 메모리 확보(데스크톱 앱 종료 등)나 가드 조정. 단 API37은 게스트 4GB라 7.2GB VM으로는 어렵다.
 ② V단계 실기기(S24+ Android 17·IMUZ K11 Android 15). 재현:
 ```bash

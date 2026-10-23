@@ -5,8 +5,10 @@ import android.media.AudioManager
 /**
  * Audio start policy of the ringing service (PRD 6.3.4 포커스 재시도, review item 6). Vibration is independent and always
  * runs. During a phone/VoIP call the alarm never plays without focus into the call: it waits (vibration only) and starts
- * once the call ended. Otherwise focus is retried briefly (API35 grants it ~0.3s after a background FGS start) and after
- * the retry window the alarm plays without focus rather than going silent (recorded as AUDIO_FOCUS_DENIED).
+ * once the call ended. Otherwise focus is retried briefly and after the retry window (~3 s) the alarm plays without focus
+ * rather than going silent (recorded as AUDIO_FOCUS_DENIED). Android 15+ denies focus to a background FGS of an app with
+ * targetSdk >= 35 (AOSP HardeningEnforcer; P2 emulator run f50cab0, the targetSdk 35 control too), so the retries do not
+ * help there: A5 asks for focus again once the ringing screen is visible (user decision 2026-10-23).
  */
 object AudioPolicy {
     enum class Step { WAIT_FOR_CALL_END, PLAY, RETRY_FOCUS, PLAY_WITHOUT_FOCUS }
