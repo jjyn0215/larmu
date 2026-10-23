@@ -15,6 +15,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode.Companion.BadRequest
 import io.ktor.http.HttpStatusCode.Companion.Created
 import io.ktor.http.HttpStatusCode.Companion.Forbidden
 import io.ktor.http.HttpStatusCode.Companion.NoContent
@@ -156,6 +157,38 @@ class S1dTest {
                 assertNull(nameOf(tab), "'$bad'")
             }
             assertEquals("가".repeat(40), nameOf(web("ann", deviceName = "가".repeat(40))))
+        }
+    }
+
+    /**
+     * S1-d3 review: names that could reorder, hide or break where they are shown (bidi controls, zero-width and other Cf, line
+     * and paragraph separators, unpaired surrogates) are refused by the one G3 rule — 400 on PATCH, dropped at sign-in. Emoji
+     * count as one code point each. A non-string `deviceName` is a malformed body (400); `null` means no name.
+     */
+    @Test fun deviceNamesRefuseInvisibleAndBidiCharacters() = TestEnv().use { env ->
+        env.http {
+            val phone = user("ann")
+            suspend fun signIn(body: String) = webActor("ann", call(HttpMethod.Post, "/sessions/web", body, origin = WEB_ORIGIN).expect(Created))
+            suspend fun nameOf(tab: Actor) = phone.get("/devices").decode<DeviceList>().devices.single { it.deviceId == tab.deviceId }.displayName
+            // JSON escapes, decoded by the server (a lone surrogate cannot travel as UTF-8 otherwise).
+            val refused = listOf("""evil‮exe.txt""", """a⁦b""", """a​b""", """a‍b""", """a b""", """a b""",
+                """a\ud800b""", """a\udc00""", """﻿name""", """a\u0007b""")
+            for (name in refused) {
+                phone.patch("/devices/${phone.deviceId}", """{"displayName":"$name"}""").expect(BadRequest, "INVALID_DEVICE_NAME")
+                assertNull(nameOf(signIn("""{"idToken":"dev:ann","deviceName":"$name"}""")), name)
+            }
+            // Paired surrogates are fine: 40 emoji are 40 code points (stored), 41 are too long (dropped / 400).
+            val emoji = """😀"""
+            assertEquals("😀".repeat(40), nameOf(signIn("""{"idToken":"dev:ann","deviceName":"${emoji.repeat(40)}"}""")))
+            assertNull(nameOf(signIn("""{"idToken":"dev:ann","deviceName":"${emoji.repeat(41)}"}""")))
+            phone.patch("/devices/${phone.deviceId}", """{"displayName":"${emoji.repeat(41)}"}""").expect(BadRequest, "INVALID_DEVICE_NAME")
+            phone.patch("/devices/${phone.deviceId}", """{"displayName":"${emoji.repeat(40)}"}""").expect(OK)
+            assertEquals("😀".repeat(40), nameOf(phone))
+            // Explicit null = no name; a non-string value is a malformed body.
+            assertNull(nameOf(signIn("""{"idToken":"dev:ann","deviceName":null}""")))
+            for (bad in listOf("5", "true", "{}", "[\"Chrome\"]")) {
+                call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann","deviceName":$bad}""", origin = WEB_ORIGIN).expect(BadRequest, "INVALID_REQUEST")
+            }
         }
     }
 

@@ -109,6 +109,9 @@ private fun capabilitiesJson(list: List<String>): String {
     return ProtocolJson.strict.encodeToString(ListSerializer(String.serializer()), list)
 }
 
+/** Unicode general categories a device name may not contain (G3, S1-d3 review): Cc, Cf, Zl, Zp and unpaired surrogates (Cs). */
+private val REFUSED_IN_NAMES = setOf(Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR, Character.SURROGATE)
+
 class Accounts(private val app: App) {
     private val clock get() = app.clock
 
@@ -549,13 +552,18 @@ class Accounts(private val app: App) {
         if (Devices.selectAll().where { Devices.id eq p.deviceId }.single()[Devices.ringerEnabledAt] == null) forbidden("RINGER_NOT_ENABLED")
     }
 
-    /** G3: the device's model name as the user reads it (1..40 code points after trimming), stored in devices.display_name. */
+    /**
+     * G3: the device's model name as the user reads it, stored in devices.display_name: 1..40 code points after trimming, without
+     * control characters (Cc), format characters (Cf: bidi controls such as U+202E, zero-width U+200B/U+200D), line or paragraph
+     * separators (Zl/Zp) or unpaired surrogates — none of them may reorder, hide or break the name where others read it.
+     */
     private fun validDeviceName(name: String): String = deviceNameOrNull(name) ?: badRequest("INVALID_DEVICE_NAME")
 
     /** The G3 rule without the 400: a sign-in ignores a name it cannot store (S1-d3). */
     private fun deviceNameOrNull(name: String): String? {
         val trimmed = name.trim()
-        return trimmed.takeIf { it.codePointCount(0, it.length) in 1..40 && it.none { c -> c.isISOControl() } }
+        if (trimmed.codePointCount(0, trimmed.length) !in 1..40) return null
+        return trimmed.takeIf { it.codePoints().allMatch { c -> Character.getType(c).toByte() !in REFUSED_IN_NAMES } }
     }
 
     private fun validName(name: String): String {
