@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import tokens from '../../../ui-contract/tokens.json';
 import { msUntilNextPhase, phaseOf, skyOf, skySteps, skyTransitionMs, themeOf, wallClock } from './sky';
 
 describe('sky stage and theme (design core.js phaseOf/skyOf/themeOf, tokens.json sky)', () => {
-  it('stage boundaries: night 21–4, dawn 4–8, day 8–17, dusk 17–21', () => {
+  it('stage boundaries from tokens.json: night 21–4, dawn 4–8, day 8–17, dusk 17–21', () => {
     const at = (h: number) => phaseOf(h);
     expect([0, 3, 4, 7, 8, 16, 17, 20, 21, 23].map(at)).toEqual(['night', 'night', 'dawn', 'dawn', 'day', 'day', 'dusk', 'dusk', 'night', 'night']);
+    expect(phaseOf(3, 59)).toBe('night');
+    expect(phaseOf(16, 59)).toBe('day');
+    expect(Object.fromEntries(Object.entries(tokens.sky.stages).map(([k, v]) => [k, v.from]))).toEqual({ night: '21:00', dawn: '04:00', day: '08:00', dusk: '17:00' });
   });
 
   it('follow the sky: only day is light; always dark: night palette at every hour', () => {

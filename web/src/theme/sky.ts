@@ -1,6 +1,6 @@
 /**
  * Which sky and ink the page wears (design/final README “테마”, js/core.js phaseOf/skyOf/themeOf). The stage list, its
- * theme and the always-dark stage come from ui-contract/tokens.json; the colours themselves are the generated CSS
+ * theme, start time and the always-dark stage come from ui-contract/tokens.json; the colours themselves are the generated CSS
  * variables under [data-sky] / [data-theme]. This is presentation only: alarm times always come from the server.
  */
 import tokens from '../../../ui-contract/tokens.json';
@@ -16,14 +16,23 @@ const STAGE_THEME: Record<Sky, Theme> = Object.fromEntries(
   SKY_ORDER.map((sky) => [sky, tokens.sky.stages[sky].theme as Theme]),
 ) as Record<Sky, Theme>;
 
-/** Stage boundaries in local hours: night 21–4, dawn 4–8, day 8–17, dusk 17–21. */
-const STARTS: readonly (readonly [number, Sky])[] = [[4, 'dawn'], [8, 'day'], [17, 'dusk'], [21, 'night']];
+/**
+ * Stage starts from tokens.json (`sky.stages.*.from`, checked against design core.js phaseOf by check-tokens.mjs): minute of
+ * the local day each stage begins, in time order; a stage lasts until the next one starts (the last wraps past midnight).
+ */
+const STARTS: readonly (readonly [number, Sky])[] = SKY_ORDER
+  .map((sky): [number, Sky] => {
+    const [h, m] = tokens.sky.stages[sky].from.split(':').map(Number);
+    return [h * 60 + m, sky];
+  })
+  .sort((a, b) => a[0] - b[0]);
 
-export function phaseOf(hour: number): Sky {
-  if (hour >= 4 && hour < 8) return 'dawn';
-  if (hour >= 8 && hour < 17) return 'day';
-  if (hour >= 17 && hour < 21) return 'dusk';
-  return 'night';
+/** Stage at a local wall-clock time (night 21–4, dawn 4–8, day 8–17, dusk 17–21 in today's tokens). */
+export function phaseOf(hour: number, minute = 0): Sky {
+  const at = hour * 60 + minute;
+  let stage = STARTS[STARTS.length - 1][1];
+  for (const [start, sky] of STARTS) if (start <= at) stage = sky;
+  return stage;
 }
 
 export const skyOf = (phase: Sky, mode: ThemeMode): Sky => (mode === 'dark' ? ALWAYS_DARK : phase);
@@ -42,7 +51,7 @@ export function wallClock(date: Date, timeZone?: string): { hour: number; minute
 export function msUntilNextPhase(date: Date, timeZone?: string): number {
   const { hour, minute, second } = wallClock(date, timeZone);
   const nowSec = hour * 3600 + minute * 60 + second;
-  const next = STARTS.map(([h]) => h * 3600).find((s) => s > nowSec) ?? 24 * 3600 + STARTS[0][0] * 3600;
+  const next = STARTS.map(([start]) => start * 60).find((s) => s > nowSec) ?? 24 * 3600 + STARTS[0][0] * 60;
   return (next - nowSec) * 1000 - date.getMilliseconds();
 }
 

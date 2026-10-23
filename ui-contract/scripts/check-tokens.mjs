@@ -4,6 +4,7 @@
 //                       block (one only tokens.css has fails) and the @property initial values
 //   js/motion.js        SPRINGS [response, damping]
 //   css/app.css·web.css the set of backdrop-filter blur radii, and per backdrop role the selectors with its radius and saturate(%)
+//   js/core.js          sky stage start times (phaseOf): each stage's `from`, in clockwise order, covering the whole day
 // Values are compared after normalising whitespace, quotes and number spelling (.20 = 0.2), so formatting never hides a change.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -109,7 +110,51 @@ export function check(tokens, sources) {
     problems.push(`blur radii: design css ${[...radii].sort((a, b) => a - b)} ≠ tokens.json ${[...blur].sort((a, b) => a - b)}`);
   }
   for (const p of checkBackdrop(tokens, sources.appCss)) { compared++; if (p) problems.push(p); }
+  for (const p of checkSkyStarts(tokens, sources.coreJs)) { compared++; if (p) problems.push(p); }
   return { problems, compared };
+}
+
+const HHMM = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
+const minutes = (hhmm) => { const m = HHMM.exec(hhmm); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+
+/**
+ * The design's stage boundaries (js/core.js `LA.phaseOf(h)`): `if (h >= A && h < B) return 'stage'` lines and a final
+ * `return 'stage'` for the rest of the day, which then starts where the last range ends.
+ */
+export function designSkyStarts(coreJs) {
+  const at = coreJs.indexOf('LA.phaseOf = function');
+  if (at < 0) throw new Error('design/final/js/core.js: LA.phaseOf not found');
+  const body = coreJs.slice(at, coreJs.indexOf('};', at));
+  const starts = {};
+  let lastEnd = null;
+  for (const m of body.matchAll(/if\s*\(h\s*>=\s*(\d+)\s*&&\s*h\s*<\s*(\d+)\)\s*return\s*'(\w+)'/g)) {
+    starts[m[3]] = Number(m[1]) * 60;
+    lastEnd = Math.max(lastEnd ?? 0, Number(m[2]) * 60);
+  }
+  const rest = [...body.matchAll(/^\s*return\s*'(\w+)'/gm)].pop();
+  if (rest && lastEnd !== null) starts[rest[1]] = lastEnd;
+  return starts;
+}
+
+/** Each sky stage's `from` (HH:mm): the design's start, unique, and the stages in time order are `order` (clockwise path). */
+export function checkSkyStarts(tokens, coreJs) {
+  const results = [];
+  const stages = tokens.sky.stages;
+  const design = designSkyStarts(coreJs);
+  for (const name of new Set([...Object.keys(stages), ...Object.keys(design)])) {
+    const from = stages[name]?.from;
+    if (!(name in stages)) { results.push(`sky ${name}: a stage in core.js phaseOf, missing from tokens.json`); continue; }
+    if (minutes(from) === null) { results.push(`sky ${name}: from ${JSON.stringify(from)} is not HH:mm`); continue; }
+    if (!(name in design)) results.push(`sky ${name}: no start in core.js phaseOf`);
+    else if (minutes(from) !== design[name]) results.push(`sky ${name}: core.js starts it at ${design[name] / 60}:00 ≠ tokens.json from ${from}`);
+    else results.push(null);
+  }
+  const byTime = Object.keys(stages).filter((n) => minutes(stages[n].from) !== null).sort((a, b) => minutes(stages[a].from) - minutes(stages[b].from));
+  if (new Set(byTime.map((n) => stages[n].from)).size !== byTime.length) results.push('sky: two stages start at the same time');
+  const order = tokens.sky.order;
+  const rotated = order.slice(order.indexOf(byTime[0])).concat(order.slice(0, order.indexOf(byTime[0])));
+  results.push(byTime.length === order.length && rotated.join() === byTime.join() ? null : `sky: order ${order} is not the stages in time order ${byTime}`);
+  return results;
 }
 
 /** CSS rules that blur their backdrop: selector → { blur px, saturate % (100 when absent) }. `none` is not a filter. */
@@ -155,13 +200,14 @@ function main() {
     tokensCss: read('design/final/css/tokens.css'),
     motionJs: read('design/final/js/motion.js'),
     appCss: read('design/final/css/app.css') + read('design/final/css/web.css'),
+    coreJs: read('design/final/js/core.js'),
   });
   if (problems.length) {
     problems.forEach((p) => console.error(p));
     console.error(`${problems.length} difference(s) between ui-contract/tokens.json and design/final`);
     process.exit(1);
   }
-  console.log(`ui-contract/tokens.json matches design/final (${compared} values: tokens.css, motion.js springs, blur radii)`);
+  console.log(`ui-contract/tokens.json matches design/final (${compared} values: tokens.css, motion.js springs, blur radii, sky starts)`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();

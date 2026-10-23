@@ -4,7 +4,7 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 
 | 파일 | 원본 | 생성물 |
 |---|---|---|
-| `tokens.json` | `design/final/css/tokens.css`(값), `js/motion.js` SPRINGS, `css/app.css`·`web.css` 블러 반경과 역할(`backdrop`) | `:shared:ui` `LarmuTokens.kt`(Gradle `:shared:ui:generateUiContract`, 컴파일 때 자동), 웹 `src/generated/tokens.css`(`pnpm -C web gen:tokens`, `build`·`dev` 때 자동) |
+| `tokens.json` | `design/final/css/tokens.css`(값), `js/motion.js` SPRINGS, `css/app.css`·`web.css` 블러 반경과 역할(`backdrop`), `js/core.js` `phaseOf` 하늘 단계 시작 시각(`sky.stages.*.from`) | `:shared:ui` `LarmuTokens.kt`(Gradle `:shared:ui:generateUiContract`, 컴파일 때 자동), 웹 `src/generated/tokens.css`(`pnpm -C web gen:tokens`, `build`·`dev` 때 자동) |
 | `i18n/strings.json` | **이 파일이 원본**(2026-10-23부터). 키 → `{ "ko": …, "en": … }` | Compose MP `values/strings.xml`(en, 기본)·`values-ko/strings.xml`(복수형은 `<plurals>`), `LarmuStringArgs.kt`, `LarmuText.kt`. 웹은 JSON을 직접 import |
 
 `strings.json`을 ko/en 짝 한 파일로 한 이유: 한 언어만 추가·수정하면 같은 줄에서 바로 보이고(두 파일이 따로 어긋나지 않음), 키당 한 줄·키 정렬이라 Android·웹 작업이 동시에 키를 더해도 diff와 병합이 한 줄 단위다. 정렬·한 줄 형식이 아니면 `--check`가 실패한다.
@@ -13,7 +13,12 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 
 ## 문구 추가·변경 절차(M4·M5 에이전트)
 
-1. 쓰기 권한: `ui-contract/**`는 Android 에이전트만 고친다(m4-m5-plan 2.2). 웹 에이전트는 필요한 키·ko/en 문구·자리표시자를 보고에 적어 오케스트레이터에 넘기고, Android 쪽이 다음 커밋 지점에 한꺼번에 넣는다.
+1. 쓰기 권한(2026-10-23 오케스트레이터 결정, P6 리뷰 권고 — m4-m5-plan 2.2의 “Android 단독 쓰기”를 고침):
+   - 웹 에이전트는 웹 접두사(`web.*`·`wr.*`·`wrp.*`·`wrs.*`처럼 웹에서만 쓰는 영역) **새 키 추가만** `strings.json`에 직접 한다.
+   - 기존 키의 문구 수정·삭제와 공용 키(두 플랫폼이 쓰는 키)는 Android 쪽에서 한다. 웹은 필요한 키·ko/en 문구·자리표시자를 보고에 적어 넘긴다.
+     그 밖의 `ui-contract/**`(tokens.json·스크립트)도 지금처럼 Android 쪽 또는 오케스트레이터가 정한 작업에서 고친다.
+   - 커밋 전에 `node ui-contract/scripts/strings.mjs --check`와 `./gradlew :shared:ui:desktopTest`를 돌린다.
+   - 다른 에이전트가 같은 파일을 고치는 중(미커밋)이면 줄을 골라 커밋하지 말고 오케스트레이터와 순서를 맞춘다.
 2. 키 이름: `영역.이름`(글자·숫자, 구분은 `.`·`-`만, `_` 금지). 플랫폼 하나만 쓰는 새 키는 `web.*`·`app.*`, 둘 다 쓰면 `common.*` 또는 화면 영역 접두. 서버 오류 문구는 서버 `messageKey`와 같은 키.
 3. 값: ko·en 둘 다 쓴다. 문장은 통째로 키 하나, 바뀌는 값은 `{이름}`(두 언어의 이름 집합이 같아야 함, 순서·반복은 달라도 됨). 앱 이름은 `Larmu`로 직접 쓴다(`{app}` 금지). `%1$s` 같은 문자열을 그대로 쓰지 않는다.
 4. 시안 키(i18n.js에 있는 키)의 문구는 바꾸지 않는다. 바꾸거나 지워야 하면 디자인 변경으로 보고, 오케스트레이터 결정 뒤 i18n.js 스냅샷과 같은 커밋에서 고친다.
@@ -39,6 +44,8 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 - 생성기(Gradle)와 `strings.mjs`는 같은 규칙을 검사한다: ko/en 누락, 자리표시자 이름 집합 차이, `{app}`, 짝 없는 중괄호, 리터럴 `%N$s`, 리소스 이름 충돌, 엔진 strings.xml 이름 충돌,
   복수형(기본 키 없음·`{n}` 없음·ko가 기본 키와 다름·자리표시자 차이·`one` 외 범주).
 - 토큰: `tokens.json` 값은 디자인 원본과 같아야 한다. 디자인을 바꾸면 tokens.css와 tokens.json을 함께 고친다.
+- 하늘 단계 시작(`sky.stages.*.from`, 지역 벽시계 `HH:mm`, 다음 단계 시작 전까지): `check-tokens.mjs`가 core.js `phaseOf`의 경계와 대조하고, 같은 시각 없음·시간 순서가 `sky.order`(시계 방향)와 같음을 검사한다.
+  Compose는 `LarmuTokens.Sky.<단계>.fromMinute`(하루 중 분), 웹은 `theme/sky.ts`가 직접 읽는다.
 - 블러 역할(`backdrop`, P5 L2): 역할마다 `blur` 토큰 이름·`saturate`(%, 없으면 100)·그 값을 쓰는 디자인 CSS 선택자. `check-tokens.mjs`가 app.css·web.css의
   `backdrop-filter` 규칙과 대조한다(역할 없는 블러 규칙, 없는 선택자, 반경·saturate 차이, 쓰이지 않는 blur 토큰은 실패). Compose는 `LarmuTokens.Backdrop.<역할>`
   (반경 dp = CSS 가우스 σ, saturation 배수). `blur` 평면 맵은 웹 생성기가 그대로 읽으므로 형식을 바꾸지 않는다.
@@ -47,7 +54,7 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 
 ```sh
 node ui-contract/scripts/strings.mjs --check     # 문구 계약
-node ui-contract/scripts/check-tokens.mjs        # tokens.json ↔ tokens.css(블록·값·@property)·motion.js·블러 반경
+node ui-contract/scripts/check-tokens.mjs        # tokens.json ↔ tokens.css(블록·값·@property)·motion.js·블러 반경·core.js 하늘 시작
 ./gradlew generateUiContract                     # Kotlin·Compose 리소스 생성, 두 번 실행해도 같은 바이트
 pnpm -C web test:gen                             # 웹 CSS 생성 결정성·디자인 값·스프링 일치, strings.json 규칙
 ```

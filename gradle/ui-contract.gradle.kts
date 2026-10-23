@@ -200,13 +200,17 @@ abstract class GenerateUiContract : DefaultTask() {
 
             // Sky: 4 stops + glow + stars per stage, each stage tied to its theme; order is the clockwise interpolation path.
             val sky = map(t, "sky"); val stages = map(sky, "stages"); val skyKeys = listOf("s1", "s2", "s3", "s4", "glow")
+            append("    /** [fromMinute]: local wall-clock minute of the day the stage starts (core.js phaseOf); it lasts until the next stage's. */\n")
             append("    data class SkyStage(val name: String, val theme: String, ")
-            append(skyKeys.joinToString(", ") { "val $it: Color" }).append(", val stars: Float)\n\n")
+            append(skyKeys.joinToString(", ") { "val $it: Color" }).append(", val stars: Float, val fromMinute: Int)\n\n")
             append("    object Sky {\n")
             for ((name, v) in stages) {
                 val s = v as Map<String, Any?>
+                val from = Regex("""([01][0-9]|2[0-3]):([0-5][0-9])""").matchEntire(s["from"]?.toString() ?: "")
+                    ?: throw GradleException("tokens.json: sky.stages.$name.from must be HH:mm, got ${s["from"]}")
+                val fromMinute = from.groupValues[1].toInt() * 60 + from.groupValues[2].toInt()
                 append("        val $name = SkyStage(\"$name\", \"${s["theme"]}\", ").append(skyKeys.joinToString(", ") { color(s[it]) })
-                append(", ${float(s["stars"])})\n")
+                append(", ${float(s["stars"])}, $fromMinute)\n")
             }
             append("        /** Clockwise path used when the stage changes. */\n")
             append("        val order: List<SkyStage> = listOf(${(sky["order"] as List<*>).joinToString(", ")})\n")

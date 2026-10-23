@@ -50,7 +50,7 @@ export function ThemeProvider({ children, now = () => new Date(), timeZone, targ
   const [blur, setBlurState] = useState<BlurPref>(() => (readPref(BLUR_PREF) === 'off' ? 'off' : 'auto'));
   const nowRef = useRef(now);
   nowRef.current = now;
-  const readPhase = useCallback(() => phaseOf(wallClock(nowRef.current(), timeZone).hour), [timeZone]);
+  const readPhase = useCallback(() => { const w = wallClock(nowRef.current(), timeZone); return phaseOf(w.hour, w.minute); }, [timeZone]);
   const [clockPhase, setPhase] = useState<Sky>(readPhase);
   const phase = fixedPhase ?? clockPhase;
 
