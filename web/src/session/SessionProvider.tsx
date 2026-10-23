@@ -45,6 +45,11 @@ export interface SessionValue {
   completeSignup(displayName: string): Promise<boolean>;
   cancelSignup(): void;
   /**
+   * The session ended as an event told (SSE `session-revoked`, S1-d): with the replaced reason the sign-in page says why and that
+   * signing in here signs the other browser out; otherwise the next request's 401 asks to sign in again as usual.
+   */
+  sessionEnded(reason: string | undefined): void;
+  /**
    * The account deletion was accepted (W5): its sessions are gone, so no re-login prompts from here on; the job (and its
    * one-time status token) stays in memory for the status view until [signOutAfterDeletion].
    */
@@ -235,6 +240,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     }
   }, [exchange]);
 
+  const sessionEnded = useCallback((reason: string | undefined) => {
+    if (stateRef.current.status !== 'signedIn' || deleted.current) return;
+    if (isReplaced({ code: SESSION_REPLACED.code, reason })) endSession.current('web.sessionReplaced');
+    else void loadProfile(); // its 401 opens the usual “sign in again”
+  }, [loadProfile]);
+
   const cancelSignup = useCallback(() => {
     pendingSignup.current = null;
     setSignup(null);
@@ -356,9 +367,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [api]);
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    signup, completeSignup, cancelSignup, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion }),
-  [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, deletion,
-    accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion]);
+    signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion }),
+  [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
+    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion]);
 
   return (
     <SessionContext.Provider value={value}>

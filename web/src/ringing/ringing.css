@@ -7,3 +7,6 @@
 .wrp-state .lg-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 36px; font-size: var(--fs-label); }
 .wdialog-desc .sheet-step { display: block; margin: 0 0 4px; font-size: var(--fs-caption); color: var(--accent-ink); font-weight: 650; letter-spacing: .03em; }
 .wr-heard { display: flex; gap: 8px; align-items: center; color: var(--ink); font-weight: 600; margin-top: 10px; }
+.ring-others { list-style: none; margin: 10px 0 0; padding: 0; }
+.ring-others .lg-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-height: 48px; }
+.ring-others .grow { flex: 1 1 180px; min-width: 0; }

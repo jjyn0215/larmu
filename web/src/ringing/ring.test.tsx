@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { alarm, backend, GROUP_ID, renderApp, USER_ID } from '../test/backend';
+import { alarm, backend, device, GROUP_ID, renderApp, USER_ID } from '../test/backend';
 import { media } from '../test/dom';
 import type { RingingEnv } from './env';
 import type { RingerRegistrationResult } from './registration';
+import type { EventsHandlers } from './scheduler';
 import type { AudioPort, SoundState } from './sound';
 import { ringOn } from './settings';
 import { createTimerCore } from './timerCore';
@@ -29,19 +30,25 @@ function fakeAudio(): AudioPort & { plays: number } {
   return port;
 }
 
-function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boolean } = {}) {
+function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boolean; enabled?: () => boolean | null;
+  unregister?: () => { ok: true } | { ok: false; code: string } } = {}) {
   const audio = fakeAudio();
-  const calls = { register: 0, unregister: 0, timers: 0, events: [] as string[] };
+  const calls = { register: 0, unregister: 0, turnOff: [] as string[], timers: 0, events: [] as string[], handlers: [] as EventsHandlers[] };
   const env: RingingEnv = {
     audio,
-    registration: { register: async () => { calls.register++; return o.register?.() ?? { ok: true }; }, unregister: async () => { calls.unregister++; } },
+    registration: () => ({
+      register: async () => { calls.register++; return o.register?.() ?? { ok: true }; },
+      unregister: async () => { calls.unregister++; return o.unregister?.() ?? { ok: true }; },
+      turnOff: async (id) => { calls.turnOff.push(id); return { ok: true }; },
+      enabled: async () => (o.enabled ? o.enabled() : true),
+    }),
     startTimer: (onMessage) => {
       calls.timers++;
       const core = createTimerCore({ now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
         setInterval: () => 0, post: onMessage });
       return { post: (m) => core.receive(m), terminate: () => {} };
     },
-    openEvents: () => (cursor) => { calls.events.push(cursor); return { close: () => {} }; },
+    openEvents: () => (cursor, handlers) => { calls.events.push(cursor); calls.handlers.push(handlers); return { close: () => {} }; },
     supported: () => o.supported ?? true,
   };
   return { env, audio, calls };
@@ -115,7 +122,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
 
   it('the ringer registration refuses (plan limit): the limit screen, ringing stays off', async () => {
     installNotification('granted', () => 'granted');
-    setup({ env: testEnv({ register: () => ({ ok: false, reason: 'limit', code: 'RINGER_LIMIT_EXCEEDED' }) }) });
+    setup({ env: testEnv({ register: () => ({ ok: false, reason: 'limit', code: 'RINGER_LIMIT_EXCEEDED', activeRingers: [] }) }) });
     fireEvent.click(within(await panel()).getByRole('switch'));
     fireEvent.click(within(dialog()).getByRole('button', { name: '다음' }));
     fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' }));
@@ -123,7 +130,8 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '소리 들어보기' })); });
     await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요 · 켜기' })); });
     const limit = await screen.findByRole('alertdialog', { name: '울리기를 켤 수 있는 브라우저가 모두 찼어요' });
-    expect(limit.textContent).not.toMatch(/\d/); // no number: the limit depends on the plan
+    const wording = [...limit.querySelectorAll('h2, p:not(.code-chip)')].map((e) => e.textContent).join(' ');
+    expect(wording).not.toMatch(/\d/); // no number: the limit depends on the plan (the code chip is the server's code)
     expect(ringOn(USER_ID)).toBe(false);
   });
 
@@ -171,5 +179,62 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     await screen.findByRole('heading', { name: '그룹', level: 1 });
     expect(t.calls.timers).toBe(0);
     expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(false);
+  });
+
+  it('[M2] another browser rings (422 + activeRingers): turn that one off and ring here', async () => {
+    installNotification('granted', () => 'granted');
+    let full = true;
+    const other = device('d0000000-0000-4000-8000-0000000000b2', { platform: 'WEB', alarmEnabled: false, current: false, displayName: '회사 PC',
+      lastSeenAt: new Date(Date.now() - 3 * 60_000).toISOString(), ringerEnabled: true });
+    const t = setup({ env: testEnv({ register: () => (full ? { ok: false, reason: 'limit', code: 'RINGER_LIMIT_EXCEEDED', activeRingers: [other] as never } : { ok: true }) }) });
+    fireEvent.click(within(await panel()).getByRole('switch'));
+    fireEvent.click(within(dialog()).getByRole('button', { name: '다음' }));
+    fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' }));
+    const sound = await screen.findByRole('alertdialog', { name: '소리 시험' });
+    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '소리 들어보기' })); });
+    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요 · 켜기' })); });
+    const limit = await screen.findByRole('alertdialog', { name: '울리기를 켤 수 있는 브라우저가 모두 찼어요' });
+    expect(limit.textContent).toContain('회사 PC · 마지막 접속 3분 전');
+    full = false;
+    const switchHere = within(limit).getByRole('button', { name: '회사 PC의 울림을 끄고 이 브라우저에서 울리기' });
+    expect(switchHere.textContent).toBe('그 브라우저 끄고 여기서 울리기');
+    await act(async () => { fireEvent.click(switchHere); });
+    expect(t.calls.turnOff).toEqual([other.deviceId]);
+    expect(t.calls.register).toBe(2);
+    expect(ringOn(USER_ID)).toBe(true);
+    expect(await screen.findByText('회사 PC의 울림을 끄고 이 브라우저에서 울려요')).toBeTruthy();
+  });
+
+  it('[M2] on here but the server says it was turned off elsewhere: this browser turns off too and says so', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, '1');
+    setup({ env: testEnv({ enabled: () => false }), path: '/groups' });
+    expect(await screen.findByText('다른 곳에서 이 브라우저의 보조 울림을 껐어요. 다시 켜려면 기기 화면에서 켜 주세요.')).toBeTruthy();
+    expect(ringOn(USER_ID)).toBe(false);
+  });
+
+  it('[M2] turning off waits for the server; without an answer it says so and offers a retry (this browser stops ringing at once)', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, '1');
+    let down = true;
+    const t = setup({ env: testEnv({ unregister: () => (down ? { ok: false, code: 'NO_ANSWER' } : { ok: true }) }) });
+    const p = await panel();
+    await act(async () => { fireEvent.click(within(p).getByRole('switch')); });
+    expect(ringOn(USER_ID)).toBe(false);
+    expect(await within(p).findByText('이 브라우저는 이제 울리지 않지만 서버에 알리지 못했어요. 다른 브라우저에서 켜려면 다시 시도해 주세요.')).toBeTruthy();
+    down = false;
+    await act(async () => { fireEvent.click(within(p).getByRole('button', { name: '다시 시도' })); });
+    expect(t.calls.unregister).toBe(2);
+    await waitFor(() => expect(within(p).queryByText(/서버에 알리지 못했어요/)).toBeNull());
+  });
+
+  it('[M2] SSE session-revoked with the replaced reason: signed out with the reason, no re-login dialog', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, '1');
+    const t = setup({ path: '/groups' });
+    await waitFor(() => expect(t.calls.handlers).toHaveLength(1));
+    act(() => { t.calls.handlers[0].onRevoked('REPLACED_BY_NEW_WEB_SESSION'); });
+    expect(await screen.findByText('다른 브라우저에서 로그인해서 이 브라우저는 로그아웃됐어요. 여기서 다시 로그인하면 그 브라우저가 로그아웃돼요.')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
   });
 });

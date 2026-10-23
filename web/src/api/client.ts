@@ -42,7 +42,8 @@ const KEY_SHAPE = /^[A-Za-z0-9._:-]{8,128}$/;
  */
 function mayRelogin(path: string, code: string | undefined): boolean {
   if (NO_RELOGIN.has(path) || RECENT_SIGN_IN_CODES.has(code ?? '') || /^\/account\/deletion\/[^/]+$/.test(path)) return false;
-  return path !== '/sessions/reauth' || code === 'UNAUTHENTICATED';
+  // S1-d 14.4: SESSION_REVOKED (replaced by a newer web sign-in) ends the session as well; the session hook shows its reason.
+  return path !== '/sessions/reauth' || code === 'UNAUTHENTICATED' || code === 'SESSION_REVOKED';
 }
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
@@ -220,6 +221,13 @@ export class ApiClient {
    * applied; nothing else changes. 204; 422 for a web row or a device not receiving; 429 past 3 per device in 10 minutes.
    */
   resyncDevice(deviceId: string, key: string) { return this.request('POST', `/devices/${seg(deviceId)}/resync`, { idempotencyKey: key, schema: null }); }
+  /**
+   * S1-d “이 브라우저에서 울리기” registration (`PUT /devices/{id}/ringer`): on only from that browser's own session; off from any
+   * of my sessions. 422 RINGER_LIMIT_EXCEEDED carries `activeRingers`; 403 RINGER_SELF_ONLY; 422 RINGER_WEB_ONLY.
+   */
+  setRinger(deviceId: string, enabled: boolean, key: string) {
+    return this.request('PUT', `/devices/${seg(deviceId)}/ringer`, { body: { enabled }, idempotencyKey: key, schema: S.DeviceDto });
+  }
 
   // ------------------------------------------------------------------ groups / invites
 

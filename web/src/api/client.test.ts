@@ -209,4 +209,13 @@ describe('ApiClient', () => {
     await api.profile();
     expect(bodies).toEqual([expect.objectContaining({ code: 'SESSION_REVOKED', reason: 'REPLACED_BY_NEW_WEB_SESSION' })]);
   });
+
+  it('S1-d: /sessions/reauth answered 401 SESSION_REVOKED (the session was replaced) goes to the session hook too', async () => {
+    const bodies: unknown[] = [];
+    const { fetcher } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } }
+      : { status: 401, body: { ...error('SESSION_REVOKED'), reason: 'REPLACED_BY_NEW_WEB_SESSION' } }));
+    const api = new ApiClient({ fetch: fetcher, reauthenticate: async (e) => { bodies.push(e); return false; } });
+    await api.reauth('id-token');
+    expect(bodies).toHaveLength(1);
+  });
 });

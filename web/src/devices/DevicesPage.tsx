@@ -12,6 +12,7 @@ import { isOnline } from '../platform/online';
 import { useLoad, type ApplyKind } from '../schedules/data';
 import { makeFormats } from '../schedules/format';
 import { StatusLine } from '../schedules/StatusLine';
+import { useRingingEnv } from '../ringing/env';
 import { RingPanel } from '../ringing/RingPanel';
 import { useNotificationPermission } from '../ringing/permission';
 import { useRingOn } from '../ringing/settings';
@@ -42,6 +43,21 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const { resync, busy: resyncing } = useResync(api);
   const [ringOn] = useRingOn(profile.userId);
+  const env = useRingingEnv();
+  const registration = useMemo(() => env.registration(api), [env, api]);
+  /** S1-d: stop another browser's ringing from here (its row says “보조 울림 켜짐”). */
+  const stopRinger = async (d: Device) => {
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
+    setBusy((b) => new Set(b).add(d.deviceId));
+    try {
+      const r = await registration.turnOff(d.deviceId);
+      if (r.ok) toast.show(t('web.dev.ringerOffToast', { name: deviceName(d, t) }));
+      else toast.show(t('web.saveFailed', { code: r.code }));
+      list.reload();
+    } finally {
+      setBusy((b) => { const next = new Set(b); next.delete(d.deviceId); return next; });
+    }
+  };
   const permission = useNotificationPermission();
   const ringingHere = ringOn && permission === 'granted';
   /** One key per write until it gets an answer (a press after no answer repeats the same write). */
@@ -90,7 +106,8 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
       <div className="web-head">
         <div>
           <h1 tabIndex={-1}>{t(route.title)}</h1>
-          <p>{counted ? `${t('dev.count', { n: receiving, max: counted.alarmDeviceLimit })} · ` : ''}{t('dev.webNotCounted')}</p>
+          {/* The limit is the plan's (S1-d, free: 3); the shared wording takes it as {n} once the contract has it. */}
+          <p>{counted ? `${t('dev.count', { n: receiving, max: counted.alarmDeviceLimit })} · ` : ''}{t('dev.webNotCounted', { n: counted?.alarmDeviceLimit ?? '' })}</p>
         </div>
       </div>
       <RingPanel api={api} userId={profile.userId} />
@@ -116,11 +133,22 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
                   </div>
                 );
               } },
-              { key: 'receive', header: t('web.col.receive'), cell: (d) => (d.platform === 'WEB' ? <span className="muted small">{t('dev.notAlarm')}</span>
+              { key: 'receive', header: t('web.col.receive'), cell: (d) => (d.platform === 'WEB' ? <span className="muted small">{t('dev.notAlarm', { n: counted?.alarmDeviceLimit ?? '' })}</span>
                 : <Switch checked={d.alarmEnabled} label={t('dev.receiveA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)}
                     aria-busy={busy.has(d.deviceId) || undefined} onChange={(v) => { void setReceive(d, v); }} />) },
               { key: 'apply', header: t('web.col.apply'), cell: (d) => {
-                if (d.platform === 'WEB') return <span aria-hidden="true">—</span>;
+                if (d.platform === 'WEB') {
+                  if (!d.ringerEnabled) return <span aria-hidden="true">—</span>;
+                  return (
+                    <span className="pv-row">
+                      <span className="small">{t('web.dev.ringerOn')}</span>
+                      {!d.current ? (
+                        <Button size="sm" aria-label={t('web.dev.ringerOffA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)}
+                          onClick={() => { void stopRinger(d); }}>{t('web.dev.ringerOff')}</Button>
+                      ) : null}
+                    </span>
+                  );
+                }
                 const { kind, extra } = applyOf(d, t);
                 const behind = d.alarmEnabled && ((d.failedAlarms ?? 0) > 0 || (d.pendingAlarms ?? 0) > 0);
                 return (
@@ -140,8 +168,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
         <p className="muted small hint">{t('dev.inactive90')}</p>
       </section>
 
-      {/* TODO(S1-d): the design's `lim.devTitle`/`dev.webNotCounted`/`dev.notAlarm` say “5대”; switch to a {max} wording from [limit]. */}
-      <Dialog open={limit !== null} role="alertdialog" onClose={() => setLimit(null)} title={t('lim.devTitle')}
+      <Dialog open={limit !== null} role="alertdialog" onClose={() => setLimit(null)} title={t('lim.devTitle', { n: limit ?? '' })}
         description={<><p>{t('lim.devBody')}</p><p className="code-chip">422 DEVICE_LIMIT_EXCEEDED</p></>}
         actions={<Button variant="primary" onClick={() => setLimit(null)}>{t('common.ok')}</Button>} />
       {renaming ? <RenameDialog device={renaming} onClose={() => setRenaming(null)} save={(name) => write(renaming, { displayName: name })} /> : null}

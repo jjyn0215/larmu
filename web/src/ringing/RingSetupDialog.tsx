@@ -1,11 +1,16 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import type { Device } from '../api';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
-import { useT } from '../i18n/I18nProvider';
+import { deviceName } from '../devices/deviceName';
+import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { currentNotificationPermission } from '../layout/shellStatus';
+import { makeFormats } from '../schedules/format';
+import { useProfile } from '../session/SessionProvider';
 import { requestNotificationPermission } from './permission';
 import type { RingingEnv } from './env';
+import type { RingerRegistration } from './registration';
 
 export type SetupStep = 'limits' | 'perm' | 'denied' | 'sound' | 'limit';
 
@@ -16,11 +21,15 @@ export type SetupStep = 'limits' | 'perm' | 'denied' | 'sound' | 'limit';
  * “들렸어요 · 켜기” asks the ringer registration (S1-d plan limit; always allowed for now) and only then turns ringing on; a
  * refusal shows the “limit reached” step (no number in it: the limit depends on the plan).
  */
-export function RingSetupDialog({ env, start, onDone, onClose }: {
-  env: RingingEnv; start: SetupStep; onDone(): void; onClose(): void;
+export function RingSetupDialog({ env, registration, start, onDone, onClose }: {
+  env: RingingEnv; registration: RingerRegistration; start: SetupStep; onDone(switchedFrom?: string): void; onClose(): void;
 }) {
-  const t = useT();
+  const { t, lang } = useI18n();
+  const profile = useProfile();
+  const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
   const [step, setStep] = useState<SetupStep>(start);
+  /** The browsers ringing now when the plan limit refused this one (422 `activeRingers`). */
+  const [others, setOthers] = useState<Device[]>([]);
   const [notice, setNotice] = useState<StringKey | null>(null);
   const [played, setPlayed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,9 +63,23 @@ export function RingSetupDialog({ env, start, onDone, onClose }: {
   const turnOn = async () => {
     setBusy(true);
     try {
-      const r = await env.registration.register();
+      const r = await registration.register();
       if (r.ok) onDone();
-      else if (r.reason === 'limit') go('limit');
+      else if (r.reason === 'limit') { setOthers(r.activeRingers); go('limit'); }
+      else setNotice('web.ring.registerFailed');
+    } finally {
+      setBusy(false);
+    }
+  };
+  /** S1-d: turn the other browser off (PUT ringer false), then register this one again. */
+  const switchHere = async (other: Device) => {
+    setBusy(true);
+    try {
+      const off = await registration.turnOff(other.deviceId);
+      if (!off.ok) { setNotice('web.ring.registerFailed'); return; }
+      const r = await registration.register();
+      if (r.ok) onDone(deviceName(other, t));
+      else if (r.reason === 'limit') setOthers(r.activeRingers);
       else setNotice('web.ring.registerFailed');
     } finally {
       setBusy(false);
@@ -93,8 +116,22 @@ export function RingSetupDialog({ env, start, onDone, onClose }: {
       : <>{cancel}<Button variant="primary" icon="volume" onClick={() => { void play(); }} disabled={busy} aria-busy={busy || undefined}>{t('wrs.play')}</Button></>;
   } else {
     title = 'web.ring.limitT';
-    body = <p>{t('web.ring.limitBody')}</p>;
-    actions = <Button variant="primary" onClick={onClose}>{t('common.close')}</Button>;
+    body = <>
+      <p>{t(others.length ? 'web.ring.limitSwitch' : 'web.ring.limitBody')}</p>
+      {others.length ? (
+        <ul className="ring-others">
+          {others.map((o) => (
+            <li key={o.deviceId} className="lg-row">
+              <span className="grow">{t('web.ring.limitRow', { name: deviceName(o, t), when: o.lastSeenAt ? f.ago(o.lastSeenAt) : '—' })}</span>
+              <Button size="sm" variant="primary" disabled={busy} aria-busy={busy || undefined} aria-label={t('web.ring.switchA11y', { name: deviceName(o, t) })}
+                onClick={() => { void switchHere(o); }}>{t('web.ring.switch')}</Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="code-chip">422 RINGER_LIMIT_EXCEEDED</p>
+    </>;
+    actions = <Button onClick={onClose} disabled={busy}>{t(others.length ? 'common.cancel' : 'common.close')}</Button>;
   }
 
   return (

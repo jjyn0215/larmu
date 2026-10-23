@@ -142,6 +142,28 @@ describe('W5 devices', () => {
   });
 });
 
+describe('S1-d ringing browsers on the devices page', () => {
+  it('another browser that rings shows “보조 울림 켜짐” and can be turned off from here (PUT ringer false)', async () => {
+    const other = device('d0000000-0000-4000-8000-0000000000b2', { platform: 'WEB', alarmEnabled: false, current: false, displayName: '회사 PC', ringerEnabled: true });
+    const { seen } = setup({ deviceList: [...defaultDevices(), other] });
+    const row = (await screen.findByRole('button', { name: '회사 PC에서 보조 울림 끄기' })).closest('tr')!;
+    expect(within(row).getByText('보조 울림 켜짐')).toBeTruthy();
+    await act(async () => { fireEvent.click(within(row).getByRole('button', { name: '회사 PC에서 보조 울림 끄기' })); });
+    expect(seen.find((r) => r.method === 'PUT')).toMatchObject({ path: `/devices/${other.deviceId}/ringer`, body: { enabled: false } });
+    expect(await screen.findByText('회사 PC에서 더 울리지 않아요')).toBeTruthy();
+  });
+
+  it('the device limit comes from the server (plan): n of the limit, and a dialog decided from it', async () => {
+    const four = [1, 2, 3].map((i) => device(`d0000000-0000-4000-8000-00000000000${i}`, { displayName: `폰 ${i}` }));
+    setup({ deviceList: [...four, device('d0000000-0000-4000-8000-000000000004', { displayName: '폰 4', alarmEnabled: false })],
+      handle: (s) => (s.path === '/devices' ? { body: { devices: [...four, device('d0000000-0000-4000-8000-000000000004', { displayName: '폰 4', alarmEnabled: false })],
+        activeAlarmDevices: 3, alarmDeviceLimit: 3 } } : undefined) });
+    expect(await screen.findByText(/알람 받을 기기 3\/3대/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: '폰 4 알람 받기' }));
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+  });
+});
+
 describe('W5 resend from the schedule peek (design web.js peek devices)', () => {
   it('only a device that could not schedule it gets “다시 보내기”; after it the device states are read again', async () => {
     const A = 'a5555555-5555-4555-8555-555555555555';

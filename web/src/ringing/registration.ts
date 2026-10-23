@@ -1,20 +1,58 @@
+import { newIdempotencyKey, type ApiClient, type Device } from '../api';
+
 /*
- * Ringer registration port (user direction 2026-10-23): how many browsers of an account may ring will be a plan limit kept by
- * the server (S1-d: `PUT /devices/{webDeviceId}/ringer`, 422 `RINGER_LIMIT_EXCEEDED`). The onboarding asks this port as its
- * last step before turning ringing on, and tells it when ringing is turned off. Until S1-d is merged the port always allows;
- * the “limit reached” screen already exists (no number in its wording — the limit comes from the plan).
+ * “이 브라우저에서 울리기” is a server registration since S1-d (14.2, plan limit: one ringing browser on the free plan):
+ * `PUT /devices/{thisBrowser}/ringer`. The browser keeps its own setting as the intent (`ring.on`) and follows the server:
+ * turned off elsewhere (another browser, the app) → off here too. The per-alarm “off” list stays browser-local.
  */
 export type RingerRegistrationResult =
   | { ok: true }
-  | { ok: false; reason: 'limit'; code: string }
+  | { ok: false; reason: 'limit'; code: string; activeRingers: Device[] }
   | { ok: false; reason: 'failed'; code: string };
+export type RingerWrite = { ok: true } | { ok: false; code: string };
 
 export interface RingerRegistration {
+  /** Ring in this browser; refused at the plan limit with the browsers ringing now. */
   register(): Promise<RingerRegistrationResult>;
-  unregister(): Promise<void>;
+  /** Stop ringing in this browser (the caller already stopped locally; a failure is reported for a retry). */
+  unregister(): Promise<RingerWrite>;
+  /** Stop another browser of mine (the limit step, the devices page). */
+  turnOff(deviceId: string): Promise<RingerWrite>;
+  /** This browser's registration on the server; null when it cannot be read now. */
+  enabled(): Promise<boolean | null>;
 }
 
-export const alwaysAllow: RingerRegistration = {
-  register: async () => ({ ok: true }),
-  unregister: async () => {},
-};
+export function serverRingerRegistration(api: ApiClient): RingerRegistration {
+  let mine: string | null = null;
+  /** This browser's device row: the `current` WEB row of GET /devices (the session's device). */
+  const thisBrowser = async (): Promise<Device | null> => {
+    const r = await api.devices();
+    if (!r.ok) return null;
+    const row = r.value.devices.find((d) => d.platform === 'WEB' && d.current) ?? null;
+    if (row) mine = row.deviceId;
+    return row;
+  };
+  const put = async (deviceId: string, on: boolean): Promise<RingerWrite> => {
+    const r = await api.setRinger(deviceId, on, newIdempotencyKey());
+    return r.ok ? { ok: true } : { ok: false, code: r.code };
+  };
+  return {
+    async register() {
+      const id = mine ?? (await thisBrowser())?.deviceId;
+      if (!id) return { ok: false, reason: 'failed', code: 'NO_DEVICE' };
+      const r = await api.setRinger(id, true, newIdempotencyKey());
+      if (r.ok) return { ok: true };
+      if (r.code === 'RINGER_LIMIT_EXCEEDED') return { ok: false, reason: 'limit', code: r.code, activeRingers: r.error?.activeRingers ?? [] };
+      return { ok: false, reason: 'failed', code: r.code };
+    },
+    async unregister() {
+      const id = mine ?? (await thisBrowser())?.deviceId;
+      return id ? put(id, false) : { ok: false, code: 'NO_DEVICE' };
+    },
+    turnOff: (deviceId) => put(deviceId, false),
+    async enabled() {
+      const row = await thisBrowser();
+      return row ? row.ringerEnabled === true : null;
+    },
+  };
+}

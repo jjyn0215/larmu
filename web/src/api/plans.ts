@@ -13,12 +13,17 @@ type Window = { from?: string; to?: string } & ViewQuery;
  * and the pages are merged. The merged plan keeps the FIRST page's `cursor` (SSE resumes after it), `serverNow` and
  * `generatedAt`. A page about another account drops everything (USER_MISMATCH: the session changed in another tab).
  */
-export async function fetchRingPlan(api: ApiClient, expectedUserId: string, window: Window = {}): Promise<ApiResult<RingPlan>> {
+export async function fetchRingPlan(api: ApiClient, expectedUserId: string, window: Window = {},
+  timing: { now?: () => number; onFirstPage?(sentAtMs: number, receivedAtMs: number): void } = {}): Promise<ApiResult<RingPlan>> {
   let head: RingPlan | undefined;
   const items: RingPlan['items'] = [];
   let from = window.from;
+  const now = timing.now ?? (() => Date.now());
   for (let page = 0; page < MAX_PAGES; page++) {
+    const sent = page === 0 ? now() : 0;
     const result = await api.ringPlanPage({ ...window, from });
+    // The merged plan keeps the first page's serverNow: the clock offset is measured around that page only (review L1).
+    if (page === 0) timing.onFirstPage?.(sent, now());
     if (!result.ok) return result;
     const plan = result.value;
     if (plan.userId !== expectedUserId) return { ok: false, status: null, kind: 'REAUTH', code: USER_MISMATCH };

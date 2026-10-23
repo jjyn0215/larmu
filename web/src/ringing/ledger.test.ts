@@ -101,4 +101,28 @@ describe('W8 ledger: which round rings (server fields only, web-ringing-plan 2.4
     expect([...l.keys()]).toEqual(['o1']);
     expect(reconcile(l, plan(), none, T0 + 61 * MIN).size).toBe(0);
   });
+
+  it('[H1] a server snooze whose until already passed: recorded, starts no round, and the planned round does not ring either', () => {
+    let l = reconcile(empty, plan(item('o1')), none, T0 - MIN);
+    const passed = T0 + 5 * MIN;
+    l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(passed) })), none, passed + 1_000);
+    expect(l.get('o1')).toMatchObject({ cycle: 0, serverUntil: passed });
+    expect(decide(l, passed + 1_000).ring).toEqual([]);
+    // The same value again: still nothing.
+    l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(passed) })), none, passed + 2 * MIN);
+    expect(decide(l, passed + 2 * MIN).ring).toEqual([]);
+    // A later snooze still in the future starts the next round.
+    const next = passed + 10 * MIN;
+    l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(next) })), none, passed + 3 * MIN);
+    expect(decide(l, next).ring.map((r) => r.cycle)).toEqual([1]);
+  });
+
+  it('[H1] missed, then a server snooze that already passed: no round', () => {
+    let l = reconcile(empty, plan(item('o1')), none, T0 + 11 * MIN);
+    l = decide(l, T0 + 11 * MIN).ledger;
+    const passed = T0 + 12 * MIN;
+    l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(passed) })), none, passed + 30_000);
+    expect(decide(l, passed + 30_000).ring).toEqual([]);
+    expect(l.get('o1')!.status).not.toBe('waiting');
+  });
 });

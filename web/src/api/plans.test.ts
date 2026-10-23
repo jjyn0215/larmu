@@ -6,6 +6,17 @@ import { USER, fakeFetch, ringItem, ringPage } from './testing';
 const OTHER = '99999999-9999-4999-8999-999999999999';
 
 describe('fetchRingPlan', () => {
+  it('[L1] reports the first page’s round trip (the one whose serverNow is kept), not the whole paging', async () => {
+    const { fetcher } = fakeFetch((r) => (r.query.from === undefined
+      ? { body: ringPage(USER, '5', '2026-10-20T05:50:00Z', '2026-10-20T07:00:00Z', true, []) }
+      : { body: ringPage(USER, '6', '2026-10-20T07:00:00Z', '2026-10-22T06:50:00Z', false, []) }));
+    let clock = 1_000;
+    const now = () => (clock += 100); // every reading is 100 ms later
+    const timings: [number, number][] = [];
+    await fetchRingPlan(new ApiClient({ fetch: fetcher }), USER, {}, { now, onFirstPage: (sent, received) => timings.push([sent, received]) });
+    expect(timings).toEqual([[1_100, 1_200]]);
+  });
+
   it('follows a truncated page at once with from = to and merges (s1-verification 12.6 M1)', async () => {
     // 06:50: 150 past 06:00 occurrences fill the cap; 07:00 must not wait until 07:00.
     const { fetcher, seen } = fakeFetch((r) => {

@@ -5,7 +5,7 @@
  * account deletion (503) so its failure state can be seen. The occurrence
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
  */
-import { alwaysAllow } from '../ringing/registration';
+import { serverRingerRegistration } from '../ringing/registration';
 import { webAudio } from '../ringing/sound';
 import { workerTimer, type RingingEnv } from '../ringing/env';
 import type { IdTokenSource } from '../session/googleSignIn';
@@ -148,6 +148,9 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       shareRevision: String(g.shareRevision), successorConsent: false }); }
     // W5: own devices, recent sign-in, export and deletion (the export file is a tiny sample; `?mock=nodel` keeps deletion off).
     if (path === '/devices') return json(200, { devices: ownDevices, activeAlarmDevices: ownDevices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 5 });
+    const rg = /^\/devices\/([^/]+)\/ringer$/.exec(path);
+    const ringer = rg && ownDevices.find((d) => d.deviceId === rg[1]);
+    if (ringer) { ringer.ringerEnabled = Boolean(body.enabled); return json(200, ringer); }
     const dv = /^\/devices\/([^/]+)(\/resync)?$/.exec(path);
     const own = dv && ownDevices.find((d) => d.deviceId === dv[1]);
     if (dv && !own) return error(404, 'NOT_FOUND');
@@ -282,7 +285,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     fetch: fetcher,
     tokenSource: { prepare() {}, googleAccount: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; } },
     // No server here: no SSE stream (the plan is read at start, on visibility/online and every 15 minutes).
-    ringingEnv: { registration: alwaysAllow, audio: webAudio(), startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
+    ringingEnv: { registration: serverRingerRegistration, audio: webAudio(), startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
       supported: () => typeof Notification !== 'undefined' && typeof Worker !== 'undefined' },
   };
 }

@@ -20,9 +20,10 @@ export interface Occ {
   expiresAt: number;
   /**
    * waiting → ringing (decided here) → W9: ended / snoozedHere / missed (10 minutes without an answer). `missed` is not an end:
-   * a later server snooze rings the next round (2.4 ⑤).
+   * a later server snooze rings the next round (2.4 ⑤). `passed`: the server snoozed it and that snooze is already over —
+   * nothing to ring now (not the planned round either), but a later future snooze still rings (review H1).
    */
-  status: 'waiting' | 'ringing' | 'missed' | 'snoozedHere' | 'ended';
+  status: 'waiting' | 'ringing' | 'missed' | 'snoozedHere' | 'passed' | 'ended';
   end?: 'dismissed' | 'stopped';
   startedAt?: number;
   /** The server snooze `until` this occurrence follows: receiving the same value again starts no new round (2.4 ③). */
@@ -60,7 +61,8 @@ function serverSnooze(item: RingPlanEntry): { until: number; why: RingWhy } | nu
  * The ledger after a new plan (2.4 reconcile, before any round is decided): dismissed on the server (my phone, “all my devices”,
  * a group dismiss in force) ends the occurrence; a server snooze `until` not followed yet stops the current round and moves
  * the next one there (also after a missed round); otherwise what this browser had stays. Alarms turned off here, and
- * occurrences gone from the plan (expired, deleted, left), are dropped — except one ringing now, which W9 ends.
+ * occurrences gone from the plan (expired, deleted, left), are dropped — except one ringing now, which W9 ends. A server snooze
+ * starts a round only while its `until` is still ahead; one already over is only recorded (review H1).
  */
 export function reconcile(prev: Ledger, plan: RingPlan, isOff: (alarmId: string) => boolean, now: number): Map<string, Occ> {
   const next = new Map<string, Occ>();
@@ -76,6 +78,11 @@ export function reconcile(prev: Ledger, plan: RingPlan, isOff: (alarmId: string)
       continue;
     }
     const snooze = serverSnooze(item);
+    if (snooze && snooze.until !== before?.serverUntil && snooze.until <= now) {
+      // Already over (the phone snoozed and that round has passed): remember the value, ring nothing for it.
+      next.set(item.occurrenceId, { ...(before ?? planned(item)), item, expiresAt, serverUntil: snooze.until, status: 'passed' });
+      continue;
+    }
     if (snooze && snooze.until !== before?.serverUntil) {
       const width = ms(item.lateRingUntil) - ms(item.plannedAt);
       next.set(item.occurrenceId, {

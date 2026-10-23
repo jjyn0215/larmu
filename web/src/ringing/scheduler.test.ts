@@ -178,4 +178,73 @@ describe('W8 scheduler (fake timers and Worker core; real background timing is t
     expect(t.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
     t.scheduler.stop();
   });
+
+  it('[M1] woken by a sleep and the read fails: waits (retries each tick) instead of ringing from the old plan; a phone dismiss then wins', async () => {
+    const T0 = LOCAL_START + 5 * MIN;
+    let down = false;
+    let phoneDismissed = false;
+    const t = setup({ items: () => [item('o1', T0, phoneDismissed ? { ownState: 'DISMISSED' } : {})], answer: () => (down ? 'offline' : undefined) });
+    t.scheduler.start();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    down = true; // the network is not back yet after the sleep
+    vi.setSystemTime(T0 + 4 * MIN);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(t.rings).toEqual([]); // not from the old plan right away
+    phoneDismissed = true;
+    down = false;
+    await vi.advanceTimersByTimeAsync(TICK_MS); // the next retry reads it
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    expect(t.rings).toEqual([]);
+    t.scheduler.stop();
+  });
+
+  it('[M1] the read keeps failing: rings from the old plan before its late window closes (a minute before lateRingUntil)', async () => {
+    const T0 = LOCAL_START + 5 * MIN;
+    let down = false;
+    const t = setup({ items: () => [item('o1', T0)], answer: () => (down ? 'offline' : undefined) });
+    t.scheduler.start();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    down = true;
+    vi.setSystemTime(T0 + 4 * MIN);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(t.rings).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4 * MIN + 30_000); // T0 + 8.75 min: still waiting
+    expect(t.rings).toEqual([]);
+    await vi.advanceTimersByTimeAsync(30_000); // past T0 + 9 min
+    expect(t.rings.flat().map((d) => [d.occurrenceId, d.lateMinutes])).toEqual([['o1', 9]]);
+    t.scheduler.stop();
+  });
+
+  it('[M1] the network coming back (online) during the wait reads at once', async () => {
+    const T0 = LOCAL_START + 5 * MIN;
+    let down = false;
+    const t = setup({ items: () => [item('o1', T0)], answer: () => (down ? 'offline' : undefined) });
+    t.scheduler.start();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    down = true;
+    vi.setSystemTime(T0 + 4 * MIN);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    down = false;
+    t.win.dispatchEvent(new Event('online'));
+    await flush();
+    expect(t.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
+    t.scheduler.stop();
+  });
+
+  it('[M2] /ring-plan 403 RINGER_NOT_ENABLED (turned off elsewhere): stops, says so once, and reads no more', async () => {
+    let off = false;
+    let disabled = 0;
+    const t = setup({ items: () => [item('o1', LOCAL_START + 30 * MIN)], answer: () => (off ? { status: 403, body: error('RINGER_NOT_ENABLED') } : undefined) });
+    (t.scheduler as unknown as { deps: { onRingerDisabled(): void } }).deps.onRingerDisabled = () => { disabled++; };
+    t.scheduler.start();
+    await flush();
+    off = true;
+    t.doc.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(disabled).toBe(1);
+    const reads = t.plans();
+    await vi.advanceTimersByTimeAsync(40 * MIN);
+    expect(t.plans()).toBe(reads);
+    expect(t.rings).toEqual([]);
+  });
 });

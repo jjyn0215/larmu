@@ -1,15 +1,20 @@
-import { createContext, useContext } from 'react';
-import { alwaysAllow, type RingerRegistration } from './registration';
+import { useContext } from 'react';
+import type { ApiClient } from '../api';
+import { serverRingerRegistration, type RingerRegistration } from './registration';
 import { webAudio, type AudioPort } from './sound';
 import type { TimerHandle, EventsHandle, EventsHandlers } from './scheduler';
 import type { TimerOut } from './timerCore';
+import { RingingEnvContext } from './envContext';
+
+export { RingingEnvContext };
 
 /*
  * What browser ringing needs from the platform, in one place so tests (and the development mock) can pass their own:
- * the ringer registration (S1-d later), page audio, the Worker timer and the SSE stream.
+ * the ringer registration (S1-d `PUT /devices/{id}/ringer`), page audio, the Worker timer and the SSE stream.
  */
 export interface RingingEnv {
-  registration: RingerRegistration;
+  /** The ringer registration for this session's API (S1-d `PUT /devices/{id}/ringer`). */
+  registration(api: ApiClient): RingerRegistration;
   audio: AudioPort;
   startTimer(onMessage: (message: TimerOut) => void): TimerHandle;
   openEvents(baseUrl: string): (cursor: string, handlers: EventsHandlers) => EventsHandle;
@@ -30,7 +35,14 @@ export function workerTimer(onMessage: (message: TimerOut) => void): TimerHandle
 export const eventSource = (baseUrl: string) => (cursor: string, handlers: EventsHandlers): EventsHandle => {
   const source = new EventSource(`${baseUrl}/events?cursor=${encodeURIComponent(cursor)}`);
   source.addEventListener('envelope', () => handlers.onEnvelope());
-  source.addEventListener('session-revoked', () => { source.close(); handlers.onRevoked(); });
+  // G10 `event: user {"kind":"DEVICES"}`: the device list changed (e.g. this browser's ringing turned off elsewhere) — read again.
+  source.addEventListener('user', () => handlers.onEnvelope());
+  source.addEventListener('session-revoked', (event) => {
+    source.close();
+    let reason: string | undefined;
+    try { reason = (JSON.parse((event as MessageEvent<string>).data) as { reason?: string }).reason; } catch { reason = undefined; }
+    handlers.onRevoked(reason);
+  });
   source.onerror = () => { if (source.readyState === EventSource.CLOSED) handlers.onClosed(); };
   return { close: () => source.close() };
 };
@@ -42,11 +54,9 @@ export function browserSupportsRinging(): boolean {
 
 let defaultEnv: RingingEnv | null = null;
 export function browserRingingEnv(): RingingEnv {
-  defaultEnv ??= { registration: alwaysAllow, audio: webAudio(), startTimer: workerTimer, openEvents: eventSource, supported: browserSupportsRinging };
+  defaultEnv ??= { registration: serverRingerRegistration, audio: webAudio(), startTimer: workerTimer, openEvents: eventSource, supported: browserSupportsRinging };
   return defaultEnv;
 }
-
-export const RingingEnvContext = createContext<RingingEnv | null>(null);
 
 export function useRingingEnv(): RingingEnv {
   return useContext(RingingEnvContext) ?? browserRingingEnv();

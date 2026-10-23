@@ -155,6 +155,14 @@ export function backend(o: BackendOptions = {}) {
     if (s.path === '/ring-plan') return { body: { userId: state.userId, serverNow: new Date().toISOString(), generatedAt: new Date().toISOString(), cursor: '1',
       from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date(Date.now() + 172_800_000).toISOString(), truncated: false, items: [] } };
     if (s.path === '/devices') return { body: { devices: state.devices, activeAlarmDevices: state.devices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 5 } };
+    const rm = /^\/devices\/([^/]+)\/ringer$/.exec(s.path);
+    if (rm) {
+      const d = state.devices.find((x) => x.deviceId === rm[1]);
+      if (!d) return { status: 404, body: errorBody('NOT_FOUND') };
+      const next = { ...d, ringerEnabled: (s.body as { enabled: boolean }).enabled };
+      state.devices = state.devices.map((x) => (x.deviceId === d.deviceId ? next : x));
+      return { body: next };
+    }
     const vm = /^\/devices\/([^/]+)(\/resync)?$/.exec(s.path);
     if (vm) {
       const d = state.devices.find((x) => x.deviceId === vm[1]);

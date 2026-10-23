@@ -26,6 +26,9 @@ export function RingPanel({ api, userId }: { api: ApiClient; userId: string }) {
   const t = useT();
   const toast = useToast();
   const env = useRingingEnv();
+  const registration = useMemo(() => env.registration(api), [env, api]);
+  /** Turning off reached this browser but not the server (it still counts toward the plan limit): offer a retry. */
+  const [unsent, setUnsent] = useState(false);
   const mobile = useIsMobileBrowser();
   const [on, setOn] = useRingOn(userId);
   const permission = useNotificationPermission();
@@ -47,10 +50,12 @@ export function RingPanel({ api, userId }: { api: ApiClient; userId: string }) {
     );
   }
   const denied = on && permission === 'denied';
-  const turnOff = () => {
+  /** Stops ringing here at once; then tells the server and waits — without an answer it says so and offers a retry. */
+  const turnOff = async () => {
     setOn(false);
-    void env.registration.unregister();
-    toast.show(t('wrp.offToast'));
+    const r = await registration.unregister();
+    setUnsent(!r.ok);
+    if (r.ok) toast.show(t('wrp.offToast'));
   };
   return (
     <section className="panel glass wring-panel" aria-labelledby="wrp-h">
@@ -60,8 +65,15 @@ export function RingPanel({ api, userId }: { api: ApiClient; userId: string }) {
           <p className="muted small">{t('wrp.sub')}</p>
         </div>
         <Switch checked={on && !denied} labelledBy="wrp-h"
-          onChange={(v) => { if (v) setSetup(permission === 'denied' ? 'denied' : 'limits'); else turnOff(); }} />
+          onChange={(v) => { if (v) { setUnsent(false); setSetup(permission === 'denied' ? 'denied' : 'limits'); } else void turnOff(); }} />
       </div>
+      {unsent ? (
+        <div className="note callout" role="alert">
+          <Icon name="wifiOff" size={20} />
+          <span>{t('web.ring.offFailed')}</span>
+          <Button size="sm" onClick={() => { void turnOff(); }}>{t('exp.retry')}</Button>
+        </div>
+      ) : null}
       {denied ? (
         <div className="note callout" role="status">
           <Icon name="alert" size={20} />
@@ -82,8 +94,8 @@ export function RingPanel({ api, userId }: { api: ApiClient; userId: string }) {
         <ul className="rules mt">{(['wrs.limit1', 'wrs.limit2', 'wrs.limit3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
       )}
       {setup ? (
-        <RingSetupDialog env={env} start={setup} onClose={() => setSetup(null)}
-          onDone={() => { setSetup(null); setOn(true); toast.show(t('wrs.onToast', { n: count ?? 0 })); }} />
+        <RingSetupDialog env={env} registration={registration} start={setup} onClose={() => setSetup(null)}
+          onDone={(from) => { setSetup(null); setOn(true); toast.show(from ? t('web.ring.switched', { name: from }) : t('wrs.onToast', { n: count ?? 0 })); }} />
       ) : null}
     </section>
   );
