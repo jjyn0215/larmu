@@ -1,0 +1,182 @@
+package app.larmu.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.larmu.ui.glass.glass
+import app.larmu.ui.glass.toShadow
+import app.larmu.ui.platform.LocalPlatformPorts
+import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.a11y_closeSheet
+import app.larmu.ui.theme.Dimens
+import app.larmu.ui.theme.LocalAppColors
+import app.larmu.ui.theme.LocalReduceMotion
+import app.larmu.ui.theme.Motion
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * M3 bottom sheet (ANDROID-CONVENTIONS 6, css `.sheet`): attached to the bottom, top corners 32, sheet glass (blur 30,
+ * saturate 150%), content scrolls above the navigation bar. The drag handle is a 48dp button “시트 닫기 · 아래로 끌어도
+ * 닫혀요”: tap closes, dragging 96dp or flinging (0.6 px/ms) closes, otherwise it springs back. Enters with
+ * spring(0.52, 0.82), leaves in 280 ms; predictive back shrinks it (Y +28dp, scale .94) before closing. Reduced motion
+ * fades. [title] names the pane for TalkBack; the screen behind is inert and focus starts on the handle.
+ */
+@Composable
+fun LarmuBottomSheet(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val state = remember { MutableTransitionState(false) }
+    state.targetState = visible
+    if (!state.currentState && !state.targetState) return
+    var drag by remember { mutableFloatStateOf(0f) }
+    var back by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val stillVisible by rememberUpdatedState(visible)
+    val reduce = LocalReduceMotion.current
+    val dismiss = {
+        onDismissRequest()
+        // If the caller keeps the sheet open, return it to rest instead of leaving it half-dragged.
+        scope.launch {
+            withFrameNanos { }; withFrameNanos { }
+            if (stillVisible) { Animatable(drag).animateTo(0f, Motion.spring(Motion.springs.back)) { drag = value }; back = 0f }
+        }
+        Unit
+    }
+    LaunchedEffect(visible) { if (visible) { drag = 0f; back = 0f } }
+    LocalPlatformPorts.current.back.PredictiveHandler(
+        enabled = visible,
+        onProgress = { if (!reduce) back = it.fraction },
+        onCancel = { scope.launch { Animatable(back).animateTo(0f, Motion.spring(Motion.springs.back)) { back = value } } },
+        onBack = dismiss,
+    )
+    Overlay(OverlayLayer.SHEET, modal = visible) {
+        val c = LocalAppColors.current
+        val density = LocalDensity.current
+        val closeLabel = stringResource(Res.string.a11y_closeSheet)
+        val handleFocus = remember { FocusRequester() }
+        AnimatedVisibility(state, enter = EnterTransition.None, exit = ExitTransition.None) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .animateEnterExit(enter = fadeIn(tween(if (reduce) Motion.REDUCED_FADE_MILLIS else 300)), exit = fadeOut(tween(if (reduce) Motion.REDUCED_FADE_MILLIS else Motion.SHEET_OUT_MILLIS)))
+                        .background(c.scrim)
+                        .scrimTaps(dismiss),
+                )
+                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    val top = WindowInsets.statusBars.asPaddingValues(density).calculateTopPadding()
+                    val bottom = WindowInsets.navigationBars.asPaddingValues(density).calculateBottomPadding()
+                    val shape = RoundedCornerShape(topStart = Dimens.radiusSheet, topEnd = Dimens.radiusSheet)
+                    val motion = if (reduce) {
+                        Modifier.animateEnterExit(enter = fadeIn(tween(Motion.REDUCED_FADE_MILLIS)), exit = fadeOut(tween(Motion.REDUCED_FADE_MILLIS)))
+                    } else {
+                        Modifier.animateEnterExit(
+                            enter = slideInVertically(Motion.spring(Motion.springs.sheet)) { it },
+                            exit = slideOutVertically(tween(Motion.SHEET_OUT_MILLIS, easing = Motion.accelerate)) { it },
+                        )
+                    }
+                    Column(
+                        modifier
+                            .then(motion)
+                            .graphicsLayer {
+                                translationY = drag + back * 28.dp.toPx()
+                                val s = 1f - 0.06f * back
+                                scaleX = s; scaleY = s
+                                transformOrigin = TransformOrigin(0.5f, 1f)
+                            }
+                            .fillMaxWidth()
+                            .heightIn(max = maxHeight - top - 24.dp)
+                            .glass(Dimens.backdrop.sheet, shape, fill = c.sheet, shadow = c.shadowSheet.toShadow(density.density))
+                            .semantics { paneTitle = title },
+                    ) {
+                        val closeDistance = with(density) { Dimens.sheetCloseDistance.toPx() }
+                        val flingVelocity = with(density) { 600.dp.toPx() } // 0.6 px/ms in CSS px
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(Dimens.touch)
+                                .focusRequester(handleFocus)
+                                .draggable(
+                                    rememberDraggableState { delta -> drag = (drag + delta).coerceAtLeast(0f) },
+                                    Orientation.Vertical,
+                                    onDragStopped = { velocity ->
+                                        if (drag > closeDistance || velocity > flingVelocity) dismiss()
+                                        else Animatable(drag).animateTo(0f, Motion.spring(Motion.springs.back)) { drag = value }
+                                    },
+                                )
+                                .clickable(role = Role.Button, onClickLabel = closeLabel, onClick = dismiss)
+                                .semantics { contentDescription = closeLabel },
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Box(
+                                Modifier.padding(top = 14.dp).size(Dimens.handleWidth, Dimens.handleHeight)
+                                    .background(c.ink2.copy(alpha = c.ink2.alpha * 0.55f), RoundedCornerShape(2.dp)),
+                            )
+                        }
+                        Column(
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                                .padding(start = 22.dp, end = 22.dp, bottom = bottom + 18.dp),
+                            content = content,
+                        )
+                    }
+                    // Here, not above: BoxWithConstraints composes during layout, after effects outside it have run.
+                    LaunchedEffect(Unit) { runCatching { handleFocus.requestFocus() } }
+                }
+            }
+        }
+    }
+}

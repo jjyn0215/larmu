@@ -17,6 +17,10 @@ android {
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildTypes { debug { applicationIdSuffix = ".debug" } }
+    // Compose MP resources reach the APK twice: as assets (read by the app: strings/bytes assets first, fonts assets only,
+    // components-resources-android 1.9.3 DefaultAndroidResourceReader/FontResources) and as Java resources (only the
+    // class-loader fallback when an asset is missing, e.g. host tests). Keep the assets, drop the Java copy (P5).
+    packaging { resources { excludes += "composeResources/**" } }
     // Robolectric needs merged resources/manifest; one test JVM at a time (AGENTS.md: sequential, memory-bound).
     testOptions { unitTests { isIncludeAndroidResources = true; all { it.maxHeapSize = "1536m"; it.maxParallelForks = 1 } } }
     // M0 spike only: overlay src/scheduleExact to swap USE_EXACT_ALARM for a revocable SCHEDULE_EXACT_ALARM.
@@ -39,11 +43,12 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner); androidTestImplementation(libs.androidx.test.ext.junit)
 }
 
-// Boundary check on each debug variant's own APK: the test-only conformance runner must never be packaged, while the
-// shared domain must be (proves the scan reads real dex type descriptors) and so must the P9 API client the app sends with.
-// Runs after every assemble<Variant>.
+// Boundary check on each variant's own APK: the test-only conformance runner must never be packaged, while the shared
+// domain must be (proves the scan reads real dex type descriptors) and so must the P9 API client the app sends with.
+// Debug-only tools (spike, probe, P5 catalog) never reach release. Runs after every assemble<Variant>.
 androidComponents {
-    onVariants(selector().withBuildType("debug")) { variant ->
+    onVariants { variant ->
+        val debug = variant.buildType == "debug"
         val apkDir = variant.artifacts.get(SingleArtifact.APK)
         val loader = variant.artifacts.getBuiltArtifactsLoader()
         val suffix = variant.name.replaceFirstChar { it.uppercase() }
@@ -64,9 +69,17 @@ androidComponents {
                     check("Lapp/larmu/ui/platform/PlatformPorts;" in dex && "Lapp/larmu/ui/contract/LarmuTokens;" in dex) { "${apk.name}: shared UI missing" }
                     check("Lapp/larmu/ui/platform/PreviewPorts;" !in dex) { "${apk.name}: desktop-only preview ports packaged" }
                     check("Lorg/jetbrains/skiko/" !in dex) { "${apk.name}: desktop Skia runtime packaged" }
-                    val strings = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.filter { it.startsWith("assets/composeResources/") && "strings" in it }.toList() }
+                    val catalog = "Lapp/larmu/catalog/ComponentCatalogActivity;" in dex
+                    check(catalog == debug && ("Lapp/larmu/spike/" in dex) == debug) { "${apk.name}: debug tools (catalog, spike) must be in debug only, found catalog=$catalog" }
+                    val entries = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+                    val res = "assets/composeResources/app.larmu.ui.resources/"
+                    val strings = entries.filter { it.startsWith(res) && "strings" in it }
                     check(strings.any { "/values/" in it } && strings.any { "/values-ko/" in it }) { "${apk.name}: ui-contract strings (values, values-ko) not packaged: $strings" }
-                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain, API client and UI present, conformance and desktop code absent, ${strings.size} contract string tables")
+                    check("${res}font/PretendardVariable.ttf" in entries && "${res}files/licenses/Pretendard-OFL.txt" in entries) { "${apk.name}: Pretendard font or its OFL notice missing" }
+                    val javaCopies = entries.filter { it.startsWith("composeResources/") }
+                    check(javaCopies.isEmpty()) { "${apk.name}: Compose resources also packaged as Java resources: ${javaCopies.take(5)}" }
+                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain, API client and UI present, conformance and desktop code absent, " +
+                        "${strings.size} contract string tables, font + OFL as assets only, debug tools ${if (debug) "present" else "absent"}")
                 }
             }
         }

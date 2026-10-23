@@ -37,6 +37,7 @@ import app.larmu.engine.RingingCapabilities
 import app.larmu.engine.RingingMode
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
+import app.larmu.ui.platform.enableLarmuEdgeToEdge
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalTime
@@ -57,6 +58,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableLarmuEdgeToEdge(lightSky = true) // M2 screen is light Material; the M4 shell follows the sky (SystemBarsFollowSky)
         setContent { MaterialTheme { Surface { Screen() } } }
     }
 

@@ -15,11 +15,19 @@ plugins {
 val enableAndroid = providers.gradleProperty("enableAndroid").getOrElse("true").toBoolean()
 val enableDesktop = providers.gradleProperty("enableDesktop").getOrElse(enableAndroid.toString()).toBoolean()
 if (enableAndroid) apply(plugin = "com.android.kotlin.multiplatform.library")
-// P4 generator: ui-contract/ → LarmuTokens.kt, LarmuStringArgs.kt and Compose MP values{,-ko}/strings.xml.
+// P4 generator: ui-contract/ → LarmuTokens.kt, LarmuStringArgs.kt, LarmuText.kt and Compose MP values{,-ko}/strings.xml.
 apply(from = rootProject.file("gradle/ui-contract.gradle.kts"))
 val uiContract = tasks.named("generateUiContract")
 val uiContractKotlin = uiContract.map { layout.buildDirectory.dir("generated/ui-contract/kotlin").get() }
 val uiContractResources = uiContract.map { layout.buildDirectory.dir("generated/ui-contract/composeResources").get() }
+// Compose MP reads one resources directory per source set: the generated strings plus the checked-in files under
+// src/commonMain/composeResources (font/PretendardVariable.ttf, files/licenses/Pretendard-OFL.txt).
+val commonResources = layout.buildDirectory.dir("generated/composeResources/commonMain")
+val syncComposeResources by tasks.registering(Sync::class) {
+    from(uiContractResources)
+    from("src/commonMain/composeResources")
+    into(commonResources)
+}
 
 kotlin {
     jvmToolchain(17)
@@ -36,8 +44,11 @@ kotlin {
             dependencies {
                 api(project(":shared"))
                 implementation(compose.runtime); implementation(compose.foundation); implementation(compose.components.resources)
+                implementation(libs.compose.material.ripple)
             }
         }
+        // Predictive back (PredictiveBackHandler) and edge-to-edge (enableEdgeToEdge): androidx.activity, Android only.
+        if (enableAndroid) getByName("androidMain").dependencies { implementation(libs.activity.compose) }
         if (enableDesktop) getByName("desktopTest").dependencies {
             implementation(kotlin("test")); implementation(compose.uiTest); implementation(compose.desktop.currentOs)
         }
@@ -46,7 +57,7 @@ kotlin {
 compose.resources {
     packageOfResClass = "app.larmu.ui.resources"
     generateResClass = always
-    customDirectory("commonMain", uiContractResources)
+    customDirectory("commonMain", syncComposeResources.map { commonResources.get() })
 }
 if (enableDesktop) tasks.named<Test>("desktopTest") {
     val contract = rootProject.layout.projectDirectory.dir("ui-contract")
@@ -64,6 +75,7 @@ val checkUiBoundary by tasks.registering {
     inputs.files(sources).withPropertyName("nonAndroidSources")
     val projectDependencies = provider { configurations.flatMap { c -> c.dependencies.withType<ProjectDependency>().map { it.path } }.toSortedSet().toList() }
     inputs.property("projectDependencies", projectDependencies)
+    val moduleDir = projectDir // captured at configuration time: doLast must not reach Task.project (configuration cache)
     doLast {
         val allowed = setOf(":shared", ":shared:storage", ":shared:client")
         val extra = projectDependencies.get().filter { it !in allowed }
@@ -74,7 +86,7 @@ val checkUiBoundary by tasks.registering {
             file.readLines().withIndex().filter { (_, line) ->
                 val code = line.trimStart()
                 androidImport.containsMatchIn(line) || (!code.startsWith("//") && !code.startsWith("*") && androidQualified.containsMatchIn(line))
-            }.map { (i, _) -> "${file.relativeTo(projectDir)}:${i + 1}" }
+            }.map { (i, _) -> "${file.relativeTo(moduleDir)}:${i + 1}" }
         }
         check(offenders.isEmpty()) { "android.*/androidx.activity outside Android source sets of :shared:ui: $offenders" }
         logger.lifecycle("checkUiBoundary: project deps ${projectDependencies.get()}, ${sources.files.size} non-Android sources clean")

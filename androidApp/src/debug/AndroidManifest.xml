@@ -1,4 +1,4 @@
-<!-- Debug-only M0 alarm spike and M2 engine probe. Release builds never contain these components. -->
+<!-- Debug-only M0 alarm spike, M2 engine probe and P5 component catalog. Release builds never contain these components. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <activity android:name=".AlarmSpikeActivity" android:label="Larmu Spike" android:exported="true" android:launchMode="singleTop">
@@ -17,6 +17,10 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- P5 component catalog: shared components on the real sky (blur, predictive back, edge-to-edge). Debug builds only. -->
+        <activity android:name=".catalog.ComponentCatalogActivity" android:label="Larmu Catalog" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
         <!-- M2 scripted probe: drives the real engine (create/status/actions). Debug builds only. -->
         <receiver android:name=".probe.EngineProbeReceiver" android:exported="true" android:directBootAware="true" />
         <service android:name=".spike.SpikeRingingService" android:exported="false" android:directBootAware="true" android:foregroundServiceType="systemExempted|mediaPlayback" />

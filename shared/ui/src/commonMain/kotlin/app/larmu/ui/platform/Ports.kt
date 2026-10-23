@@ -3,6 +3,7 @@ package app.larmu.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.RenderEffect
 import kotlinx.datetime.DayOfWeek
 
 /**
@@ -79,11 +80,31 @@ interface FileSavePort {
 interface BackPort {
     @Composable
     fun Handler(enabled: Boolean, onBack: () -> Unit)
+
+    /**
+     * Back with gesture progress (Android 13+ predictive back): [onProgress] follows the finger, then either [onBack]
+     * (committed) or [onCancel]. Platforms without a back gesture call [onBack] only.
+     */
+    @Composable
+    fun PredictiveHandler(enabled: Boolean, onProgress: (BackProgress) -> Unit, onCancel: () -> Unit, onBack: () -> Unit) =
+        Handler(enabled, onBack)
 }
 
-/** Real background blur available (Android API 31+, not low-RAM, not battery saver); otherwise solid glass tokens. */
+/** [fraction] 0..1 of the back gesture; [fromLeftEdge] false when it started at the right edge. */
+data class BackProgress(val fraction: Float, val fromLeftEdge: Boolean)
+
+/**
+ * Real background blur available (Android API 31+, not low-RAM, not battery saver); otherwise solid glass tokens.
+ * Implementations may back [blurAvailable] with snapshot state so readers recompose when battery saver toggles.
+ */
 interface GlassCapability {
     fun blurAvailable(): Boolean
+
+    /**
+     * Backdrop filter for one glass role: Gaussian blur [blurRadiusPx] (render-effect radius) then [saturation]
+     * (CSS `saturate()`, 1 = none). Null draws the tinted glass without blur.
+     */
+    fun backdropEffect(blurRadiusPx: Float, saturation: Float): RenderEffect? = null
 }
 
 interface Haptics {

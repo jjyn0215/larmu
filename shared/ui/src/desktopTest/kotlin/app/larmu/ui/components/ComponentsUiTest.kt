@@ -1,0 +1,257 @@
+package app.larmu.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.larmu.ui.TestScreen
+import app.larmu.ui.accessibleName
+import app.larmu.ui.platform.BackPort
+import app.larmu.ui.platform.BackProgress
+import app.larmu.ui.platform.PreviewPorts
+import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.a11y_closeSheet
+import app.larmu.ui.resources.badge_groupOf
+import app.larmu.ui.resources.badge_off
+import app.larmu.ui.resources.badge_syncWait
+import app.larmu.ui.resources.badge_remoteUnconfirmed
+import app.larmu.ui.resources.common_cancel
+import app.larmu.ui.resources.common_ok
+import app.larmu.ui.resources.common_save
+import app.larmu.ui.resources.snack_undo
+import app.larmu.ui.resources.st_d_unknown
+import app.larmu.ui.textLayout
+import app.larmu.ui.withLocale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * P5 shared components on the desktop JVM: accessible names and roles, 48dp targets, nothing cut at 200% font scale
+ * (ko and en, a 360dp phone width), sheet/dialog/snackbar behaviour.
+ */
+@OptIn(ExperimentalTestApi::class)
+class ComponentsUiTest {
+    private fun phone(fontScale: Float, height: Float = 5200f, block: SkikoComposeUiTest.() -> Unit) =
+        runSkikoComposeUiTest(size = Size(360f * 2f, height), density = Density(2f, fontScale), block = block)
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun Gallery() {
+        var on by remember { mutableStateOf(true) }
+        var seg by remember { mutableStateOf(0) }
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LarmuButton(stringResource(Res.string.common_save), {})
+            LarmuButton(stringResource(Res.string.common_cancel), {}, kind = ButtonKind.GLASS)
+            LarmuButton(stringResource(Res.string.snack_undo), {}, kind = ButtonKind.TEXT)
+            LarmuSwitch(on, { on = it }, contentDescription = "Switch")
+            LarmuSegmented(listOf("24-hour", "12-hour (AM/PM)", "System default"), seg, { seg = it })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LarmuBadge(stringResource(Res.string.badge_groupOf, "Morning run club"), tone = BadgeTone.GROUP)
+                LarmuBadge(stringResource(Res.string.badge_off), tone = BadgeTone.OFF)
+                LarmuBadge(stringResource(Res.string.badge_syncWait), tone = BadgeTone.WARN)
+                LarmuBadge(stringResource(Res.string.badge_remoteUnconfirmed), tone = BadgeTone.DANGER)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ApplyStatus.entries.forEach { ApplyStatusIcon(it) } }
+            ApplyStatus.entries.forEach { ApplyStatusLine(it, detail = if (it == ApplyStatus.UNKNOWN) stringResource(Res.string.st_d_unknown) else null) }
+        }
+    }
+
+    private fun SkikoComposeUiTest.clickables(): List<SemanticsNode> = onAllNodes(hasClickAction()).fetchSemanticsNodes()
+
+    private fun SkikoComposeUiTest.assertTargetsAndNames(expected: Int) {
+        val min = with(density) { 48.dp.toPx() } - 0.5f
+        val nodes = clickables()
+        assertTrue(nodes.size >= expected, "clickables ${nodes.size} < $expected")
+        for (n in nodes) {
+            assertTrue(n.accessibleName.isNotBlank(), "control without an accessible name: ${n.config}")
+            assertTrue(n.size.width >= min && n.size.height >= min, "${n.accessibleName}: ${n.size} < 48dp")
+        }
+    }
+
+    /**
+     * No text is cut: no height overflow, every line fits the node's width (TextLayoutResult.didOverflowWidth is not used:
+     * for centred text the semantics layout reports the paragraph at the full constraint width), no ellipsis, and the
+     * node is not clipped by an ancestor's bounds.
+     */
+    private fun SkikoComposeUiTest.assertNothingCut(minTexts: Int) {
+        val texts = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.config.contains(SemanticsActions.GetTextLayoutResult) }
+        assertTrue(texts.size >= minTexts, "text nodes ${texts.size} < $minTexts")
+        for (n in texts) {
+            val layout = n.textLayout() ?: error("no layout for ${n.accessibleName}")
+            val name = n.config[SemanticsProperties.Text].joinToString { it.text }
+            assertTrue(!layout.didOverflowHeight, "height overflow: $name")
+            for (i in 0 until layout.lineCount) {
+                assertTrue(!layout.isLineEllipsized(i), "ellipsized: $name")
+                val width = layout.getLineRight(i) - layout.getLineLeft(i)
+                assertTrue(width <= n.size.width + 1f, "line $i wider than its node: $name $width > ${n.size.width}")
+            }
+            val clipped = n.boundsInRoot
+            assertTrue(clipped.width >= n.size.width - 1f && clipped.height >= n.size.height - 1f, "clipped by a parent: $name ${n.size} → ${clipped.size}")
+        }
+    }
+
+    @Test fun controlsAreNamedRoledAndAtLeast48dp() = withLocale("ko") {
+        phone(fontScale = 1f) {
+            setContent { TestScreen { Gallery() } }
+            waitForIdle()
+            assertTargetsAndNames(7)
+            val switch = onNodeWithContentDescription("Switch").fetchSemanticsNode()
+            assertEquals(Role.Switch, switch.config[SemanticsProperties.Role])
+            assertEquals(ToggleableState.On, switch.config[SemanticsProperties.ToggleableState])
+            val radios = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).fetchSemanticsNodes()
+            assertEquals(3, radios.size)
+            assertEquals(listOf(true, false, false), radios.map { it.config[SemanticsProperties.Selected] })
+            onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)).fetchSemanticsNodes().single()
+            onNodeWithText("12-hour (AM/PM)").performClick()
+            waitForIdle()
+            assertEquals(listOf(false, true, false), onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).fetchSemanticsNodes().map { it.config[SemanticsProperties.Selected] })
+            // Apply status icons are images named by their state, the unconfirmed one included (design/final UNKNOWN rule).
+            for (label in listOf("저장 대기", "서버 저장", "전달됨", "적용됨", "실패", "꺼짐", "확인 전")) {
+                val icon = onNodeWithContentDescription(label).fetchSemanticsNode()
+                assertEquals(Role.Image, icon.config[SemanticsProperties.Role])
+            }
+            onNodeWithText("확인 전 · 이 기기가 아직 적용 여부를 알려 주지 않았어요 · 앱을 열거나 연결되면 확인돼요").fetchSemanticsNode()
+        }
+    }
+
+    @Test fun nothingIsCutAtFontScale2() {
+        for (lang in listOf("en", "ko")) withLocale(lang) {
+            phone(fontScale = 2f, height = 9000f) {
+                setContent { TestScreen { Gallery() } }
+                waitForIdle()
+                assertNothingCut(minTexts = 17)
+                assertTargetsAndNames(7)
+            }
+        }
+    }
+
+    @Test fun sheetHasANamedHandleAndMakesTheScreenInert() = withLocale("ko") {
+        var dismissed = 0
+        var progress: ((BackProgress) -> Unit)? = null
+        var commit: (() -> Unit)? = null
+        val back = object : BackPort {
+            @Composable override fun Handler(enabled: Boolean, onBack: () -> Unit) = Unit
+            @Composable override fun PredictiveHandler(enabled: Boolean, onProgress: (BackProgress) -> Unit, onCancel: () -> Unit, onBack: () -> Unit) {
+                if (enabled) { progress = onProgress; commit = onBack }
+            }
+        }
+        phone(fontScale = 2f, height = 2400f) {
+            var open by mutableStateOf(true)
+            setContent {
+                TestScreen(ports = PreviewPorts(back = back)) {
+                    LarmuButton("behind", {})
+                    LarmuBottomSheet(open, { dismissed++; open = false }, title = "준비 상태") {
+                        AppTextBlock("울림 준비 상태 · 확인 필요 2개 — 정확한 알람과 알림을 확인해요. 글자를 200%로 키워도 잘리지 않아야 해요.")
+                        LarmuButton(stringResource(Res.string.common_ok), {})
+                    }
+                }
+            }
+            waitForIdle()
+            val label = "시트 닫기 · 아래로 끌어도 닫혀요"
+            onNodeWithContentDescription(label).assertIsFocused()
+            onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes().single().let { assertEquals("준비 상태", it.config[SemanticsProperties.PaneTitle]) }
+            assertTrue(onAllNodes(hasText("behind")).fetchSemanticsNodes().isEmpty(), "screen behind the sheet must be inert")
+            assertTargetsAndNames(2)
+            assertNothingCut(minTexts = 2)
+            progress!!(BackProgress(0.5f, fromLeftEdge = true))
+            commit!!()
+            waitForIdle()
+            assertEquals(1, dismissed)
+            assertTrue(onAllNodes(hasText("behind")).fetchSemanticsNodes().isNotEmpty(), "screen is reachable again")
+            open = true
+            waitForIdle()
+            onNodeWithContentDescription(label).performClick()
+            waitForIdle()
+            assertEquals(2, dismissed)
+        }
+    }
+
+    @Test fun dialogFocusesItsFirstActionAndConfirms() = withLocale("en") {
+        var confirmed = 0
+        var dismissed = 0
+        phone(fontScale = 2f, height = 2400f) {
+            var open by mutableStateOf(true)
+            setContent {
+                TestScreen {
+                    LarmuDialog(
+                        open, { dismissed++; open = false }, title = "Delete this alarm?",
+                        confirm = DialogAction("Delete", { confirmed++; open = false }, destructive = true),
+                        dismiss = DialogAction(stringResource(Res.string.common_cancel), { dismissed++; open = false }),
+                        text = { DialogText("It stops ringing on this device. Group members are not told.") },
+                    )
+                }
+            }
+            waitForIdle()
+            onNodeWithText("Cancel").assertIsFocused()
+            onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes().single()
+            assertTargetsAndNames(2)
+            assertNothingCut(minTexts = 4)
+            onNodeWithText("Delete").performClick()
+            waitForIdle()
+            assertEquals(1, confirmed)
+            assertTrue(onAllNodes(hasText("Delete")).fetchSemanticsNodes().isEmpty(), "dialog closed")
+        }
+    }
+
+    @Test fun snackbarIsAPoliteLiveRegionAndTimesOut() = withLocale("en") {
+        phone(fontScale = 1f, height = 1600f) {
+            val state = LarmuSnackbarState()
+            var result: SnackbarResult? = null
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            setContent { TestScreen { LarmuSnackbarHost(state) } }
+            mainClock.autoAdvance = false
+            scope.launch { result = state.show("Alarm on · rings tomorrow 07:30", "Undo") }
+            mainClock.advanceTimeBy(400)
+            val bar = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).fetchSemanticsNodes().single()
+            assertEquals(LiveRegionMode.Polite, bar.config[SemanticsProperties.LiveRegion])
+            assertTargetsAndNames(1)
+            onNodeWithText("Undo").performClick()
+            mainClock.advanceTimeBy(400)
+            assertEquals(SnackbarResult.ACTION, result)
+            scope.launch { result = state.show("Saved", null) }
+            mainClock.advanceTimeBy(3_000)
+            assertTrue(onAllNodes(hasText("Saved")).fetchSemanticsNodes().isNotEmpty(), "plain snackbar still up at 3.0 s")
+            mainClock.advanceTimeBy(1_000)
+            assertEquals(SnackbarResult.DISMISSED, result, "plain snackbar gone after 3.4 s")
+            scope.cancel()
+        }
+    }
+}
+
+@Composable
+private fun AppTextBlock(text: String) = app.larmu.ui.theme.AppText(text, style = app.larmu.ui.theme.LocalAppTypography.current.bodyS)

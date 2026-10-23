@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.larmu.R
 import app.larmu.shared.domain.ActionType
+import app.larmu.ui.platform.enableLarmuEdgeToEdge
 import java.text.DateFormat
 import java.util.Date
 
@@ -48,6 +49,7 @@ import java.util.Date
 class AlarmActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableLarmuEdgeToEdge(lightSky = true) // transparent bars on API 29–34 too; content keeps safeDrawingPadding
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
