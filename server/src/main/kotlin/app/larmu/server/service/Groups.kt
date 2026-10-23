@@ -147,7 +147,7 @@ class Groups(private val app: App) {
         val name = validGroupName(req.name)
         validColor(req.color)
         Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
-        if (activeGroupCount(p.userId) >= Limits.GROUPS_PER_USER) policy("GROUP_LIMIT_EXCEEDED")
+        if (activeGroupCount(p.userId) >= entitlements(app, p.userId).groupsPerUser) policy("GROUP_LIMIT_EXCEEDED")
         val now = clock.now()
         val id = UUID.randomUUID()
         GroupsTable.insert {
@@ -163,7 +163,7 @@ class Groups(private val app: App) {
 
     fun Transaction.list(p: Principal): GroupList {
         val ms = Memberships.selectAll().where { (Memberships.userId eq p.userId) and Memberships.removedAt.isNull() }.map { MembershipRow(it) }
-        return GroupList(ms.map { groupDto(it.groupId, it) }.sortedBy { it.name }, Limits.GROUPS_PER_USER)
+        return GroupList(ms.map { groupDto(it.groupId, it) }.sortedBy { it.name }, entitlements(app, p.userId).groupsPerUser)
     }
 
     fun Transaction.detail(p: Principal, groupId: UUID): GroupDetail {
@@ -193,7 +193,7 @@ class Groups(private val app: App) {
 
     fun Transaction.createInvite(p: Principal, groupId: UUID, req: InviteCreate, requestId: String): InviteCreated {
         requireManager(p, groupId)
-        if (req.ttlHours !in 1..168 || req.maxUses !in 1..Limits.MEMBERS_PER_GROUP) badRequest("INVALID_INVITE")
+        if (req.ttlHours !in 1..168 || req.maxUses !in 1..groupEntitlements(app, groupId).membersPerGroup) badRequest("INVALID_INVITE")
         val now = clock.now()
         val token = Crypto.token(16)
         val id = UUID.randomUUID()
@@ -274,8 +274,8 @@ class Groups(private val app: App) {
         Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
         if (group[GroupsTable.archivedAt] != null) gone("INVITE_EXPIRED")
         activeMembership(groupId, p.userId)?.let { return groupDto(groupId, it) }
-        if (activeMembers(groupId).size >= Limits.MEMBERS_PER_GROUP) policy("GROUP_FULL")
-        if (activeGroupCount(p.userId) >= Limits.GROUPS_PER_USER) policy("GROUP_LIMIT_EXCEEDED")
+        if (activeMembers(groupId).size >= groupEntitlements(app, groupId).membersPerGroup) policy("GROUP_FULL")
+        if (activeGroupCount(p.userId) >= entitlements(app, p.userId).groupsPerUser) policy("GROUP_LIMIT_EXCEEDED")
         val consumed = sqlUpdate("UPDATE invites SET used_count = used_count + 1 WHERE id = ? AND used_count < max_uses AND revoked_at IS NULL AND expires_at > ?",
             probe[Invites.id], now)
         if (consumed == 0) gone("INVITE_EXHAUSTED")

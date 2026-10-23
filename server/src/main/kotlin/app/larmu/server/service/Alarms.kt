@@ -184,7 +184,7 @@ class Alarms(private val app: App) {
             AlarmScope.PERSONAL -> {
                 if (req.groupId != null) badRequest("PERSONAL_ALARM_HAS_NO_GROUP")
                 Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
-                if (personalCount(p.userId) >= Limits.PERSONAL_ALARMS) policy("ALARM_LIMIT_EXCEEDED")
+                if (personalCount(p.userId) >= entitlements(app, p.userId).personalAlarms) policy("ALARM_LIMIT_EXCEEDED")
                 m = null
                 AlarmDefinition(id.toString(), AlarmScope.PERSONAL, p.userId.toString(), null, req.title, 1, schedule)
             }
@@ -195,7 +195,7 @@ class Alarms(private val app: App) {
                 val group = GroupsTable.selectAll().where { GroupsTable.id eq groupId }.forUpdate().single()
                 if (group[GroupsTable.archivedAt] != null) policy("GROUP_ARCHIVED")
                 val active = AlarmsTable.selectAll().where { (AlarmsTable.groupId eq groupId) and AlarmsTable.deletedAt.isNull() }.count()
-                if (active >= Limits.ACTIVE_ALARMS_PER_GROUP) policy("GROUP_ALARM_LIMIT_EXCEEDED")
+                if (active >= groupEntitlements(app, groupId).activeAlarmsPerGroup) policy("GROUP_ALARM_LIMIT_EXCEEDED")
                 m = membership
                 AlarmDefinition(id.toString(), AlarmScope.GROUP, null, groupId.toString(), req.title, 1, schedule)
             }
@@ -268,8 +268,9 @@ class Alarms(private val app: App) {
     /** POST /imports: (user, importId, localAlarmId) idempotent; the local UUID is kept when free so occurrence IDs don't change. */
     fun Transaction.import(p: Principal, req: ImportRequest, requestId: String): ImportResult {
         val importId = runCatching { UUID.fromString(Uuids.requireCanonical(req.importId, "importId")) }.getOrNull() ?: badRequest("INVALID_IMPORT_ID")
-        if (req.alarms.size !in 1..Limits.PERSONAL_ALARMS) badRequest("INVALID_IMPORT")
         Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
+        val personalLimit = entitlements(app, p.userId).personalAlarms
+        if (req.alarms.size !in 1..personalLimit) badRequest("INVALID_IMPORT")
         val now = clock.now()
         val mappings = req.alarms.map { item ->
             if (item.localAlarmId.length !in 1..64) badRequest("INVALID_LOCAL_ALARM_ID")
@@ -278,7 +279,7 @@ class Alarms(private val app: App) {
                 val a = loadAlarm(existing[Imports.alarmId])!!
                 return@map ImportMapping(item.localAlarmId, a.id.toString(), a.revision)
             }
-            if (personalCount(p.userId) >= Limits.PERSONAL_ALARMS) policy("ALARM_LIMIT_EXCEEDED")
+            if (personalCount(p.userId) >= personalLimit) policy("ALARM_LIMIT_EXCEEDED")
             val local = runCatching { UUID.fromString(Uuids.requireCanonical(item.localAlarmId)) }.getOrNull()
             val id = local?.takeIf { loadAlarm(it) == null } ?: UUID.randomUUID()
             if (item.scheduleVersion < 1) badRequest("INVALID_SCHEDULE_VERSION")

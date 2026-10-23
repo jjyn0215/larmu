@@ -52,6 +52,7 @@ import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.PreferencesUpdate
 import app.larmu.shared.protocol.ProfileUpdate
 import app.larmu.shared.protocol.ReauthRequest
+import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SelfMembershipUpdate
 import app.larmu.shared.protocol.SessionRevokeRequest
 import app.larmu.shared.protocol.SharingUpdate
@@ -259,6 +260,10 @@ private fun Route.deviceRoutes(api: Api) {
         val p = call.principal(api); val deviceId = id()
         call.idempotentWrite(api, p, "") { with(api.accounts) { resync(p, deviceId, call.requestId) }; HttpStatusCode.NoContent to "" }
     }
+    put("/devices/{id}/ringer") {
+        val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<RingerUpdate>(body); val deviceId = id()
+        call.idempotentWrite(api, p, body) { HttpStatusCode.OK to encode(with(api.accounts) { setRinger(p, deviceId, req, call.requestId) }) }
+    }
     put("/devices/{id}/alarm-bindings/{alarmId}") {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<BindingUpdate>(body)
         val deviceId = id(); val alarmId = id("alarmId")
@@ -392,9 +397,11 @@ private fun Route.alarmRoutes(api: Api) {
     }
     get("/ring-plan") {
         // One snapshot for cursor and states, so SSE resumed after `cursor` replays every change the plan does not show yet.
+        // A browser gets it only while registered to ring (S1-d, 403 RINGER_NOT_ENABLED).
         val p = call.principal(api); val q = call.request.queryParameters
         val from = call.instantParam("from"); val until = call.instantParam("to")
         call.respondJson(app.db.tx(readOnly = true, isolation = java.sql.Connection.TRANSACTION_REPEATABLE_READ) {
+            with(api.accounts) { requireRinger(p) }
             with(api.alarms) { ringPlan(p, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) }
         })
     }
@@ -485,7 +492,10 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
                     var reasons = listOf("user")
                     while (true) {
                         val (valid, groups) = app.db.tx(readOnly = true) { with(api.sync) { sessionStillValid(p) to groupsOf(p.userId) } }
-                        if (!valid) { write("event: session-revoked\ndata: {}\n\n"); flush(); break }
+                        if (!valid) {
+                            val reason = app.db.tx(readOnly = true) { with(api.sync) { revokedReason(p) } }
+                            write("event: ${SseEvents.SESSION_REVOKED}\ndata: ${reason?.let { "{\"reason\":\"$it\"}" } ?: "{}"}\n\n"); flush(); break
+                        }
                         val shards = follow(groups)
                         while (true) {
                             val page = app.db.tx(readOnly = true) { with(api.sync) { page(p, cursor, Limits.PAGE_MAX) } }

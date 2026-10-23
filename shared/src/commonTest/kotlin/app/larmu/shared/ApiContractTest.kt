@@ -4,6 +4,13 @@ import app.larmu.shared.protocol.AckBatch
 import app.larmu.shared.protocol.AlarmDefinitionDto
 import app.larmu.shared.protocol.AlarmDeviceList
 import app.larmu.shared.protocol.ApiError
+import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.DeviceDto
+import app.larmu.shared.protocol.DeviceList
+import app.larmu.shared.protocol.Platform
+import app.larmu.shared.protocol.RingerUpdate
+import app.larmu.shared.protocol.SessionRevokeReason
+import app.larmu.shared.protocol.WebSessionResponse
 import app.larmu.shared.protocol.ApplyState
 import app.larmu.shared.protocol.DeletionRequest
 import app.larmu.shared.protocol.EnrollRequest
@@ -128,5 +135,27 @@ class ApiContractTest {
         val text = ProtocolJson.strict.encodeToString(SchedulePlanResponse.serializer(), old.copy(truncated = true))
         assertTrue(text.endsWith(",\"truncated\":true}"), text)
         assertEquals(true, ProtocolJson.tolerant.decodeFromString(SchedulePlanResponse.serializer(), text).truncated)
+    }
+
+    /**
+     * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
+     * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
+     */
+    @Test fun s1dAdditionsAreOptional() {
+        val list = ProtocolJson.tolerant.decodeFromString(DeviceList.serializer(), """{"devices":[],"activeAlarmDevices":5,"alarmDeviceLimit":5}""")
+        assertEquals(null, list.webRingerLimit)
+        val now = Instant.parse("2026-10-19T22:00:00Z")
+        val device = DeviceDto("d", Platform.ANDROID, true, hasPushToken = true, createdAt = now)
+        assertTrue("ringerEnabled" !in ProtocolJson.strict.encodeToString(DeviceDto.serializer(), device))
+        val error = ProtocolJson.strict.encodeToString(ApiError.serializer(), ApiError("SESSION_REVOKED", "error.session_revoked", "r",
+            reason = SessionRevokeReason.REPLACED_BY_NEW_WEB_SESSION))
+        assertTrue("\"reason\":\"REPLACED_BY_NEW_WEB_SESSION\"" in error && "activeRingers" !in error, error)
+        val session = ProtocolJson.tolerant.decodeFromString(WebSessionResponse.serializer(),
+            """{"userId":"u","deviceId":"d","csrfToken":"c","sessionEpoch":"1","expiresAt":"2026-10-26T22:00:00Z"}""")
+        assertEquals(null, session.replacedWebSessions)
+        assertEquals(RingerUpdate(true), ProtocolJson.strict.decodeFromString(RingerUpdate.serializer(), """{"enabled":true}"""))
+        assertEquals(ApiStatus.Kind.REJECTED, ApiStatus.of(422))
+        assertEquals(ApiStatus.Kind.REAUTH, ApiStatus.of(401))
+        assertEquals(ApiStatus.Kind.TERMINAL, ApiStatus.of(403))
     }
 }

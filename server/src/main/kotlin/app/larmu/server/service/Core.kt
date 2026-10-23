@@ -57,13 +57,11 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 
-/** PRD 3.2 initial limits, applied by the server and explained with 422. */
+/**
+ * Request and response bounds that do not depend on the plan. Usage limits (devices, web sessions and ringers, groups, members,
+ * alarms) are per plan: [Entitlements]/[PlanTable] (S1-d).
+ */
 object Limits {
-    const val ALARM_DEVICES = 5
-    const val GROUPS_PER_USER = 10
-    const val MEMBERS_PER_GROUP = 20
-    const val ACTIVE_ALARMS_PER_GROUP = 50
-    const val PERSONAL_ALARMS = 100
     const val PAGE_DEFAULT = 50
     const val PAGE_MAX = 100
     const val PLAN_MAX_DAYS = 31
@@ -91,6 +89,8 @@ class App(
     val verifier: IdTokenVerifier,
     val authAdmin: AuthAdmin,
     val push: PushSender,
+    /** S1-d usage limits per plan; tests pass their own table. */
+    val plans: PlanTable = PlanTable(),
 ) {
     val clock = ServerClock(clock)
     val keys = config.keys

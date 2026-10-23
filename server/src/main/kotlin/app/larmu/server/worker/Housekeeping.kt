@@ -67,6 +67,10 @@ class Housekeeping(
                 "inactiveDevices" to sqlUpdate(
                     "UPDATE devices SET alarm_enabled = false, push_token_cipher = NULL, push_token_hash = NULL, updated_at = ? " +
                         "WHERE revoked_at IS NULL AND alarm_enabled AND last_seen_at < ?", now, now - 90.days),
+                // S1-d: a browser whose session expired (or ended without a revocation path) is no longer registered to ring.
+                "webRingers" to sqlUpdate(
+                    "UPDATE devices SET ringer_enabled_at = NULL, updated_at = ? WHERE ringer_enabled_at IS NOT NULL AND NOT EXISTS " +
+                        "(SELECT 1 FROM sessions s WHERE s.device_id = devices.id AND s.revoked_at IS NULL AND s.expires_at > ?)", now, now),
                 // A revoked device keeps its token only until SESSION_REVOKED could be delivered (PRD 5.3 철회 즉시 라우팅 제외).
                 "revokedTokens" to sqlUpdate("UPDATE devices SET push_token_cipher = NULL, push_token_hash = NULL WHERE revoked_at < ? AND push_token_hash IS NOT NULL", now - 1.days),
                 "webDevices" to sqlUpdate(

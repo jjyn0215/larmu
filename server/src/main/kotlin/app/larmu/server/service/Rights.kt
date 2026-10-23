@@ -292,7 +292,7 @@ class Rights(private val app: App, private val groups: Groups) {
             when (e.kind) {
                 "ACCOUNT_DELETED" -> if (userRow[Users.deletionStatus] == "ACTIVE") {
                     sqlUpdate("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", now, user)
-                    sqlUpdate("UPDATE devices SET revoked_at = ?, alarm_enabled = false, push_token_cipher = NULL, push_token_hash = NULL, session_epoch = session_epoch + 1 WHERE user_id = ? AND revoked_at IS NULL", now, user)
+                    sqlUpdate("UPDATE devices SET revoked_at = ?, alarm_enabled = false, ringer_enabled_at = NULL, push_token_cipher = NULL, push_token_hash = NULL, session_epoch = session_epoch + 1 WHERE user_id = ? AND revoked_at IS NULL", now, user)
                     for (groupId in Memberships.selectAll().where { (Memberships.userId eq user) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }) {
                         with(groups) { departAccount(groupId, user, chosen = null, journaled = false) }
                     }
@@ -316,10 +316,10 @@ class Rights(private val app: App, private val groups: Groups) {
                     val device = e.subjectId?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: continue
                     val current = sqlQuery("SELECT session_epoch FROM devices WHERE id = ? AND user_id = ? FOR UPDATE", device, user) { it.getLong(1) }.singleOrNull() ?: continue
                     if (current >= epoch) continue
-                    sqlUpdate("UPDATE devices SET session_epoch = ? WHERE id = ?", epoch, device)
+                    sqlUpdate("UPDATE devices SET session_epoch = ?, ringer_enabled_at = NULL WHERE id = ?", epoch, device)
                     sqlUpdate("UPDATE sessions SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL AND session_epoch < ?", now, device, epoch)
                     if (e.kind == "DEVICE_REVOKED") sqlUpdate(
-                        "UPDATE devices SET revoked_at = COALESCE(revoked_at, ?), alarm_enabled = false, push_token_cipher = NULL, push_token_hash = NULL WHERE id = ?",
+                        "UPDATE devices SET revoked_at = COALESCE(revoked_at, ?), alarm_enabled = false, ringer_enabled_at = NULL, push_token_cipher = NULL, push_token_hash = NULL WHERE id = ?",
                         now, device)
                     applied++
                 }

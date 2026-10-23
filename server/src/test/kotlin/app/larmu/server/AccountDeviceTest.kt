@@ -57,20 +57,21 @@ class AccountDeviceTest {
         }
     }
 
-    @Test fun fiveAlarmDevicesThen422EvenUnderConcurrency() = TestEnv().use { env ->
+    /** S1-d: the free plan's 3 (was 5 before plans). */
+    @Test fun threeAlarmDevicesThen422EvenUnderConcurrency() = TestEnv().use { env ->
         env.http {
             enroll("ann")
             val results = coroutineScope {
                 (1..8).map { i -> async(Dispatchers.IO) { device("ann", installation = "install-ann-$i").status } }.awaitAll()
             }
-            assertEquals(5, results.count { it == HttpStatusCode.Created }, "$results")
-            assertEquals(3, results.count { it == HttpStatusCode.UnprocessableEntity })
+            assertEquals(3, results.count { it == HttpStatusCode.Created }, "$results")
+            assertEquals(5, results.count { it == HttpStatusCode.UnprocessableEntity })
             device("ann", installation = "install-ann-9").expect(HttpStatusCode.UnprocessableEntity, "DEVICE_LIMIT_EXCEEDED")
             // Not alarm-enabled devices do not count; nothing was auto-evicted.
             device("ann", installation = "install-ann-10", alarmEnabled = false).expect(HttpStatusCode.Created)
             val ann = login("ann", installation = "install-ann-10", alarmEnabled = false)
             val list = ann.get("/devices").decode<DeviceList>()
-            assertEquals(5, list.activeAlarmDevices)
+            assertEquals(3, list.activeAlarmDevices)
             // Explicit revocation frees a slot (명시 철회 후 새 기기 활성화).
             val victim = list.devices.first { it.alarmEnabled }.deviceId
             ann.delete("/devices/$victim").expect(HttpStatusCode.NoContent)

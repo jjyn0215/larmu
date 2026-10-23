@@ -5,6 +5,7 @@ import app.larmu.server.db.sqlQuery
 import app.larmu.server.db.sqlUpdate
 import app.larmu.server.http.ApiException
 import app.larmu.server.push.PushResult
+import app.larmu.server.service.PlanTable
 import app.larmu.server.worker.Housekeeping
 import app.larmu.server.worker.Listener
 import app.larmu.shared.domain.Outcome
@@ -207,7 +208,8 @@ class ReviewFixesTest {
 
     // ------------------------------------------------------------------ M-3
 
-    @Test fun m3DeadWebSessionsAreNotListed() = TestEnv().use { env ->
+    /** Three browsers at once: a plan above FREE's one web session (S1-d). */
+    @Test fun m3DeadWebSessionsAreNotListed() = TestEnv(plans = PlanTable(free = PlanTable.FREE.copy(webSessions = 4, webRingers = 4))).use { env ->
         env.http {
             val phone = user("ann")
             val w1 = web("ann"); web("ann"); val w3 = web("ann")

@@ -8,6 +8,7 @@ import app.larmu.server.push.PushMessage
 import app.larmu.server.push.PushResult
 import app.larmu.server.push.PushSender
 import app.larmu.server.service.App
+import app.larmu.server.service.PlanTable
 import app.larmu.server.worker.DeliveryWorker
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.protocol.DeviceLoginResponse
@@ -78,8 +79,11 @@ class FakeAuthAdmin : AuthAdmin {
     override suspend fun deleteUser(subject: String): Boolean { if (ok) deleted += subject; return ok }
 }
 
-/** Isolated server environment: fresh DB, controllable clock, fake Firebase verifier/admin and FCM sender ([verifier] overrides dev-insecure). */
-class TestEnv(start: Instant = Instant.parse("2026-10-19T21:50:00Z"), verifier: IdTokenVerifier? = null) : AutoCloseable {
+/**
+ * Isolated server environment: fresh DB, controllable clock, fake Firebase verifier/admin and FCM sender ([verifier] overrides
+ * dev-insecure). [plans] are the production limits unless a test needs others (S1-d).
+ */
+class TestEnv(start: Instant = Instant.parse("2026-10-19T21:50:00Z"), verifier: IdTokenVerifier? = null, plans: PlanTable = PlanTable()) : AutoCloseable {
     val dbName = Pg.freshDatabase()
     val db = Db.open(Pg.url(dbName), Pg.user, Pg.password, poolSize = 8)
     val clock = TestClock(start)
@@ -89,7 +93,7 @@ class TestEnv(start: Instant = Instant.parse("2026-10-19T21:50:00Z"), verifier: 
     val config = ServerConfig("127.0.0.1", 0, Pg.url(dbName), Pg.user, Pg.password, masterKey = ByteArray(32) { 7 },
         authVerifier = AuthVerifierMode.DEV_INSECURE, pushMode = PushMode.LOG, webOrigins = setOf("https://app.example"), webCookieSecure = false,
         revocationJournalDir = journalDir.absolutePath, pollInterval = 1.seconds)
-    val app = App(config, db, clock, verifier ?: DevInsecureIdTokenVerifier(clock), admin, push)
+    val app = App(config, db, clock, verifier ?: DevInsecureIdTokenVerifier(clock), admin, push, plans)
     val api = Api(app)
 
     fun worker(id: String = "w-test", lease: Duration = 30.seconds) = DeliveryWorker(app, id, pollInterval = 1.seconds, leaseDuration = lease)
@@ -156,11 +160,18 @@ class Http(val client: HttpClient, val env: TestEnv) {
         return Actor(this, subject, login.session.userId, login.device.deviceId, token = login.session.sessionToken)
     }
 
-    suspend fun web(subject: String): Actor {
-        val r = call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:$subject"}""", origin = WEB_ORIGIN).expect(HttpStatusCode.Created)
+    suspend fun web(subject: String): Actor =
+        webActor(subject, call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:$subject"}""", origin = WEB_ORIGIN).expect(HttpStatusCode.Created))
+
+    /** A browser session registered for “이 브라우저에서 울리기” (S1-d), as `/ring-plan` requires. */
+    suspend fun ringingWeb(subject: String): Actor =
+        web(subject).also { it.put("/devices/${it.deviceId}/ringer", """{"enabled":true}""").expect(HttpStatusCode.OK) }
+
+    /** The browser behind a `POST /sessions/web` answer [r] (its cookie, CSRF token and session answer). */
+    fun webActor(subject: String, r: Res): Actor {
         val cookie = r.headers.getAll("Set-Cookie")!!.first { it.startsWith("la_session=") }.substringAfter("la_session=").substringBefore(';')
         val session = r.decode<WebSessionResponse>()
-        return Actor(this, subject, session.userId, session.deviceId, cookie = cookie, csrf = session.csrfToken, origin = WEB_ORIGIN)
+        return Actor(this, subject, session.userId, session.deviceId, cookie = cookie, csrf = session.csrfToken, origin = WEB_ORIGIN, webSession = session)
     }
 }
 
@@ -168,7 +179,7 @@ const val WEB_ORIGIN = "https://app.example"
 
 /** A signed-in client: native (bearer token) or browser (cookie + CSRF + Origin, as a real browser sends them). */
 class Actor(val http: Http, val subject: String, val userId: String, val deviceId: String, val token: String? = null, val cookie: String? = null,
-            val csrf: String? = null, val origin: String? = null) {
+            val csrf: String? = null, val origin: String? = null, val webSession: WebSessionResponse? = null) {
     suspend fun call(method: HttpMethod, path: String, body: String? = null, idem: String? = if (method == HttpMethod.Get) null else newKey(),
                      csrf: String? = this.csrf, extra: Map<String, String> = emptyMap(), origin: String? = this.origin) =
         http.call(method, path, body, token, cookie, csrf, idem, extra, origin)
