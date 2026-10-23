@@ -131,4 +131,47 @@ describe('ApiClient', () => {
     expect(await api.leaveGroup('g-1', 'leave-key-1', { archive: true })).toMatchObject({ ok: true, status: 204 });
     expect(seen.at(-1)).toMatchObject({ method: 'DELETE', path: '/groups/g-1/members/me', query: { archive: 'true' } });
   });
+
+  it('W5: a rights 401 (REAUTH_REQUIRED, REAUTH_STALE) is answered by a recent sign-in, never by signing in again', async () => {
+    let relogins = 0;
+    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } }
+      : r.path === '/sessions/reauth' ? { status: 401, body: error('REAUTH_STALE') } : { status: 401, body: error('REAUTH_REQUIRED') }));
+    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
+    expect(await api.requestExport('export-key-1')).toMatchObject({ ok: false, status: 401, kind: 'REAUTH', code: 'REAUTH_REQUIRED' });
+    expect(await api.reauth('id-token')).toMatchObject({ ok: false, status: 401, code: 'REAUTH_STALE' });
+    expect(await api.requestDeletion({ confirm: true }, 'delete-key-1')).toMatchObject({ ok: false, code: 'REAUTH_REQUIRED' });
+    expect(relogins).toBe(0);
+    expect(seen.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual(['/account/export', '/sessions/reauth', '/account/deletion']);
+  });
+
+  it('W5: resync (G12) is a POST with CSRF and the key, no body, 204', async () => {
+    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } } : { status: 204 }));
+    const api = new ApiClient({ fetch: fetcher });
+    expect(await api.resyncDevice('d-1', 'resync-key-1')).toMatchObject({ ok: true, status: 204 });
+    expect(seen.at(-1)).toMatchObject({ method: 'POST', path: '/devices/d-1/resync', body: undefined });
+    expect(seen.at(-1)!.headers).toMatchObject({ 'X-CSRF-Token': 'c', 'Idempotency-Key': 'resync-key-1' });
+  });
+
+  it('W5: the export file is saved as the server sent it (200); 202 is the job status', async () => {
+    const file = '{\n  "exportVersion": 1,\n  "profile": {"displayName": "지민"}\n}';
+    let ready = false;
+    const { fetcher, seen } = fakeFetch(() => (ready ? { body: file }
+      : { status: 202, body: { jobId: 'j-1', status: 'PENDING', requestedAt: '2026-10-20T00:00:00Z', steps: [] } }));
+    const api = new ApiClient({ fetch: fetcher });
+    expect(await api.exportFile('j-1')).toMatchObject({ ok: true, status: 202, value: { ready: false, job: { status: 'PENDING' } } });
+    ready = true;
+    expect(await api.exportFile('j-1')).toEqual({ ok: true, status: 200, replayed: false, value: { ready: true, json: file } });
+    expect(seen.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /account/export/j-1', 'GET /account/export/j-1']);
+  });
+
+  it('W5: deletion status carries the one-time status token, and a 401/404 there is the answer', async () => {
+    let relogins = 0;
+    const { fetcher, seen } = fakeFetch((r) => (r.headers['X-Deletion-Token'] === 'st-1'
+      ? { body: { jobId: 'j-9', status: 'PENDING', requestedAt: '2026-10-20T00:00:00Z', steps: ['REVOKED'] } } : { status: 404, body: error('NOT_FOUND') }));
+    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
+    expect(await api.deletionStatus('j-9', 'st-1')).toMatchObject({ ok: true, value: { steps: ['REVOKED'] } });
+    expect(await api.deletionStatus('j-9', 'wrong')).toMatchObject({ ok: false, status: 404 });
+    expect(seen.map((r) => r.path)).toEqual(['/account/deletion/j-9', '/account/deletion/j-9']);
+    expect(relogins).toBe(0);
+  });
 });

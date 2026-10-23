@@ -11,6 +11,8 @@ import { useToast } from '../layout/Toaster';
 import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
 import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
 import type { Formats } from './format';
+import { deviceName } from '../devices/deviceName';
+import { useResync } from '../devices/useResync';
 import { participationOf } from '../participation/participation';
 import { useRingHere } from './ringPrefs';
 import { armed, isPersonal } from './ScheduleTable';
@@ -80,6 +82,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
     [alarm?.definition.alarmId, alarm?.definition.revision, view.displayZoneId, view.formatLocale, view.hourCycle]);
   const devices = useLoad<AlarmDeviceList | null>(async () => (alarm ? api.alarmDevices(alarm.definition.alarmId) : { ok: true as const, status: 200, replayed: false, value: null }),
     [alarm?.definition.alarmId, alarm?.definition.revision]);
+  const { resync, busy: resyncing } = useResync(api);
 
   const meta = alarm
     ? `${isPersonal(alarm) ? t('badge.personal') : group?.name ?? t('badge.groupOf', { name: '—' })} · rev ${alarm.definition.revision}`
@@ -167,11 +170,17 @@ export function SchedulePeek(props: SchedulePeekProps) {
           {devices.status === 'ok' && devices.value ? (
             devices.value.devices.length ? (
               <Table caption={t('web.p.devices')} className="mini" noStack rowKey={(x) => x.deviceId} rows={devices.value.devices} columns={[
-                { key: 'device', header: t('web.col.device'), rowHeader: true, cell: (x) => x.displayName ?? (x.platform === 'ANDROID' ? 'Android' : x.platform) },
+                { key: 'device', header: t('web.col.device'), rowHeader: true, cell: (x) => deviceName(x, t) },
                 { key: 'apply', header: t('web.col.apply'), cell: (x) => {
                   const kind = APPLY_KIND[x.applyState];
                   return <StatusLine kind={kind} extra={kind === 'applied' && x.appliedRevision ? `rev ${x.appliedRevision}` : undefined} />;
                 } },
+                // Design web.js peek: a device that could not schedule it gets “다시 보내기” (G12 resync).
+                { key: 'resend', header: t('st.resend'), hideHeader: true, align: 'end', cell: (x) => (x.applyState === 'FAILED' && x.alarmEnabled ? (
+                  <Button size="sm" aria-label={t('web.dev.resyncA11y', { name: deviceName(x, t) })} disabled={!online || resyncing.has(x.deviceId)}
+                    aria-busy={resyncing.has(x.deviceId) || undefined}
+                    onClick={async () => { if (await resync(x.deviceId, deviceName(x, t))) devices.reload(); }}>{t('st.resend')}</Button>
+                ) : null) },
               ]} />
             ) : <p className="muted small">{t('web.noAlarmDevices')}</p>
           ) : <p className="muted small">{t(devices.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}

@@ -7,6 +7,8 @@ import './layout/layout.css';
 import './components/components.css';
 import './schedules/schedules.css';
 import './groups/groups.css';
+import './devices/devices.css';
+import './account/account.css';
 
 async function start() {
   let props: AppProps = {};

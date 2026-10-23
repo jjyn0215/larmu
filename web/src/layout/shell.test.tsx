@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { translate } from '../i18n/strings';
 import { navigate } from '../router/router';
@@ -94,8 +94,9 @@ describe('app shell: side nav, skip link, routes', () => {
     await renderShell({}, 'en');
     fireEvent.click(screen.getByRole('link', { name: 'Devices' }));
     expect(window.location.pathname).toBe('/devices');
-    const heading = screen.getByRole('heading', { level: 1, name: 'Devices' });
-    expect(document.activeElement).toBe(heading);
+    // The page loads in its own chunk: its heading takes focus when it arrives.
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Devices' });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(document.title).toBe('Devices · Larmu');
     expect(screen.getByRole('link', { name: 'Devices' }).getAttribute('aria-current')).toBe('page');
 
@@ -103,7 +104,8 @@ describe('app shell: side nav, skip link, routes', () => {
       window.history.replaceState(null, '', '/groups');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Groups' }));
+    const groups = await screen.findByRole('heading', { level: 1, name: 'Groups' });
+    await waitFor(() => expect(document.activeElement).toBe(groups));
   });
 
   it('query changes keep focus where it is', async () => {

@@ -1,0 +1,138 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { newIdempotencyKey, type ApiClient } from '../api';
+import { Button } from '../components/Button';
+import { Icon } from '../components/Icon';
+import { useT } from '../i18n/I18nProvider';
+import type { StringKey } from '../i18n/strings';
+import { useToast } from '../layout/Toaster';
+import { isOnline } from '../platform/online';
+import type { ApplyKind } from '../schedules/data';
+import { StatusIcon } from '../schedules/StatusLine';
+import type { useRecentSignIn } from './recentSignIn';
+
+type Job =
+  | { state: 'preparing'; jobId: string }
+  | { state: 'ready'; jobId: string; expiresAt: number | null }
+  | { state: 'failed'; why: StringKey }
+  | { state: 'expired' };
+
+/** The server prepares exports once a minute (Housekeeping): ask often at first, then less. */
+const pollDelay = (attempt: number) => (attempt < 20 ? 3_000 : 10_000);
+const POLL_LIMIT = 100;
+export const EXPORT_FILE_NAME = 'larmu-export.json';
+
+/**
+ * “내 정보 내보내기” (design web.js accountPage + exportStatus, PRD FR-019): recent sign-in → `POST /account/export` →
+ * job status until ready → the file (exactly as sent) saved as JSON. “다시 받기” works while the link lasts (15 minutes, G6);
+ * after the 10-minute sign-in window it asks again (D8); after 15 minutes it says so and starts over with a new sign-in.
+ */
+export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: ReturnType<typeof useRecentSignIn>; locked: boolean }) {
+  const t = useT();
+  const toast = useToast();
+  const { withRecentSignIn } = recent;
+  const [job, setJob] = useState<Job | null>(null);
+  const attempt = useRef<string | null>(null);
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+
+  const download = useCallback(async (jobId: string, expiresAt: number | null) => {
+    const r = await withRecentSignIn('export', () => api.exportFile(jobId));
+    if (!live.current || r === null) return;
+    if (r.ok && r.value.ready) {
+      setJob({ state: 'ready', jobId, expiresAt });
+      if (!saveFile(r.value.json)) setJob({ state: 'failed', why: 'web.exp.saveFailed' });
+      return;
+    }
+    if (r.ok) { setJob({ state: 'preparing', jobId }); return; }
+    if (r.status === 410) setJob({ state: 'expired' });
+    else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'exp.failed' });
+  }, [api, withRecentSignIn]);
+
+  // Preparing: read the job status (no sign-in needed) until it is ready, failed or gone.
+  const jobId = job?.state === 'preparing' ? job.jobId : null;
+  useEffect(() => {
+    if (!jobId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async (n: number) => {
+      const r = await api.exportStatus(jobId);
+      if (cancelled) return;
+      if (r.ok && r.value.status === 'READY') { void download(jobId, r.value.expiresAt ? Date.parse(r.value.expiresAt) : null); return; }
+      if (r.ok && r.value.status === 'EXPIRED') { setJob({ state: 'expired' }); return; }
+      if ((r.ok && r.value.status === 'FAILED') || (!r.ok && r.kind !== 'BACKOFF') || n >= POLL_LIMIT) { setJob({ state: 'failed', why: 'exp.failed' }); return; }
+      timer = setTimeout(() => { void poll(n + 1); }, pollDelay(n));
+    };
+    timer = setTimeout(() => { void poll(0); }, pollDelay(0));
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [api, jobId, download]);
+
+  // Ready: the link ends 15 minutes after it was ready.
+  const readyUntil = job?.state === 'ready' ? job.expiresAt : null;
+  useEffect(() => {
+    if (readyUntil === null) return;
+    const timer = setTimeout(() => setJob({ state: 'expired' }), Math.max(0, readyUntil - Date.now()));
+    return () => clearTimeout(timer);
+  }, [readyUntil]);
+
+  const start = async () => {
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
+    attempt.current ??= newIdempotencyKey();
+    const key = attempt.current;
+    const r = await withRecentSignIn('export', () => api.requestExport(key));
+    if (!live.current || r === null) return;
+    if (r.ok || r.kind !== 'BACKOFF') attempt.current = null; // an answered request: the next press is a new export
+    if (r.ok) setJob({ state: 'preparing', jobId: r.value.jobId });
+    else if (r.code === 'EXPORT_IN_PROGRESS') setJob({ state: 'failed', why: 'web.exp.inProgress' });
+    else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'exp.failed' });
+  };
+
+  const again = () => {
+    if (job?.state !== 'ready') return;
+    if (job.expiresAt !== null && Date.now() >= job.expiresAt) { setJob({ state: 'expired' }); return; }
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
+    void download(job.jobId, job.expiresAt);
+  };
+
+  return (
+    <section className="panel glass" aria-labelledby="exp-h">
+      <h2 id="exp-h">{t('data.export')}</h2>
+      <ul className="rules">{(['data.inc1', 'data.inc2', 'data.exc1'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
+      {job ? <ExportState job={job} onAgain={again} onRetry={() => { void start(); }} /> : null}
+      <Button variant="primary" className="mt" icon="download" disabled={locked || job?.state === 'preparing'} onClick={() => { void start(); }}>{t('data.exportBtn')}</Button>
+    </section>
+  );
+}
+
+function ExportState({ job, onAgain, onRetry }: { job: Job; onAgain(): void; onRetry(): void }) {
+  const t = useT();
+  const [kind, text]: [ApplyKind, StringKey] = job.state === 'preparing' ? ['saved', 'exp.preparing'] : job.state === 'ready' ? ['applied', 'exp.ready']
+    : job.state === 'expired' ? ['off', 'exp.expired'] : ['failed', job.why];
+  return (
+    <div className="export-state" role="status">
+      <StatusIcon kind={kind} />
+      <span>{t(text)}</span>
+      {job.state === 'ready' ? <Button size="sm" variant="text" onClick={onAgain}><Icon name="download" size={18} />{t('exp.again')}</Button> : null}
+      {job.state === 'failed' || job.state === 'expired'
+        ? <Button size="sm" variant="text" onClick={onRetry}>{t(job.state === 'expired' ? 'exp.reauth' : 'exp.retry')}</Button> : null}
+    </div>
+  );
+}
+
+/** Saves the export as the server sent it (no re-encoding). */
+export function saveFile(json: string): boolean {
+  try {
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = EXPORT_FILE_NAME;
+    a.rel = 'noopener';
+    a.hidden = true;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -23,9 +23,15 @@ export const NO_ANSWER = 'NO_ANSWER';
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /**
  * A 401 here is the answer itself, never a reason to sign in again: signing in (`/sessions/web`, a bad ID token is 401
- * INVALID_ID_TOKEN) would wait on its own re-login, and signing out of a session that already ended is done anyway.
+ * INVALID_ID_TOKEN) would wait on its own re-login, signing out of a session that already ended is done anyway, a recent
+ * sign-in (`/sessions/reauth`) answers for itself, and the deletion status works without a session (its status token).
  */
-const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke']);
+const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke', '/sessions/reauth']);
+/**
+ * 401s of a live session that a new session would not fix: the rights API wants a recent Google sign-in (D8,
+ * `POST /sessions/reauth`), which `/sessions/web` does not give. The caller asks for it (W5).
+ */
+const RECENT_SIGN_IN = new Set(['REAUTH_REQUIRED', 'REAUTH_STALE']);
 const KEY_SHAPE = /^[A-Za-z0-9._:-]{8,128}$/;
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
@@ -37,6 +43,8 @@ export interface RequestOptions<T> {
   query?: Query;
   /** null: an answer without body (204). */
   schema: z.ZodType<T> | null;
+  /** Extra request headers (the deletion status token). */
+  headers?: Record<string, string>;
 }
 
 export interface ApiClientOptions {
@@ -70,6 +78,10 @@ export class ApiClient {
   }
 
   async request<T>(method: string, path: string, options: RequestOptions<T>): Promise<ApiResult<T>> {
+    return this.read(await this.exchange(method, path, options), options.schema);
+  }
+
+  private async exchange(method: string, path: string, options: Omit<RequestOptions<unknown>, 'schema'>): Promise<Raw> {
     const key = options.idempotencyKey;
     if (key !== undefined && !KEY_SHAPE.test(key)) throw new Error('Idempotency-Key must match ' + KEY_SHAPE.source);
     let answer = await this.send(method, path, options);
@@ -80,7 +92,8 @@ export class ApiClient {
     for (;;) {
       if (!refreshed && answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
         refreshed = true;
-      } else if (!reloggedIn && answer.status === 401 && this.relogin && !NO_RELOGIN.has(path) && (await this.relogin())) {
+      } else if (!reloggedIn && answer.status === 401 && this.relogin && !NO_RELOGIN.has(path) && !RECENT_SIGN_IN.has(answer.error?.code ?? '')
+        && !/^\/account\/deletion\/[^/]+$/.test(path) && (await this.relogin())) {
         reloggedIn = true;
         this.clearSession();
       } else {
@@ -88,11 +101,11 @@ export class ApiClient {
       }
       answer = await this.send(method, path, options);
     }
-    return this.read(answer, options.schema);
+    return answer;
   }
 
-  private async send(method: string, path: string, options: { body?: unknown; idempotencyKey?: string; query?: Query }): Promise<Raw> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+  private async send(method: string, path: string, options: Omit<RequestOptions<unknown>, 'schema'>): Promise<Raw> {
+    const headers: Record<string, string> = { ...options.headers, Accept: 'application/json' };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey;
     if (UNSAFE.has(method) && path !== '/sessions/web') {
@@ -162,16 +175,35 @@ export class ApiClient {
   accountData() { return this.request('GET', '/account/data', { schema: S.AccountData }); }
   requestExport(key: string) { return this.request('POST', '/account/export', { body: {}, idempotencyKey: key, schema: S.JobAccepted }); }
   exportStatus(jobId: string) { return this.request('GET', `/account/export/${seg(jobId)}/status`, { schema: S.JobStatus }); }
+  /**
+   * `GET /account/export/{jobId}` (Kotlin `LarmuApi.exportFile`): 200 is the file, kept exactly as sent (save it unchanged);
+   * 202 is the job status while it is prepared. Needs the recent sign-in (D8); 410 EXPORT_EXPIRED after the 15 minutes.
+   */
+  async exportFile(jobId: string): Promise<ApiResult<{ ready: true; json: string } | { ready: false; job: z.infer<typeof S.JobStatus> }>> {
+    const raw = await this.exchange('GET', `/account/export/${seg(jobId)}`, {});
+    if (raw.status === 200) return { ok: true, value: { ready: true, json: raw.text }, status: 200, replayed: false };
+    const job = this.read(raw, S.JobStatus);
+    return job.ok ? { ...job, value: { ready: false, job: job.value } } : job;
+  }
   requestDeletion(body: S.DeletionRequest, key: string) { return this.request('POST', '/account/deletion', { body, idempotencyKey: key, schema: S.JobAccepted }); }
+  /** Works after the account's sessions are gone: the one-time status token from the deletion answer is the capability. */
+  deletionStatus(jobId: string, statusToken: string) {
+    return this.request('GET', `/account/deletion/${seg(jobId)}`, { headers: { 'X-Deletion-Token': statusToken }, schema: S.JobStatus });
+  }
 
   // ------------------------------------------------------------------ devices
 
   devices() { return this.request('GET', '/devices', { schema: S.DeviceList }); }
-  /** The web can turn a phone's receiving on or off (G4); the phone learns it through DEVICE_DISABLED. */
+  /** Receiving off (G4: the phone learns it through DEVICE_DISABLED; the web does not turn it on, W5) and the device name (G3). */
   updateDevice(deviceId: string, body: S.DeviceUpdate, key: string) {
     return this.request('PATCH', `/devices/${seg(deviceId)}`, { body, idempotencyKey: key, schema: S.DeviceDto });
   }
   deleteDevice(deviceId: string, key: string) { return this.request('DELETE', `/devices/${seg(deviceId)}`, { idempotencyKey: key, schema: null }); }
+  /**
+   * G12 “다시 보내기” (Kotlin `LarmuApi.resyncDevice`): asks that own alarm device to re-read its alarms and report what it
+   * applied; nothing else changes. 204; 422 for a web row or a device not receiving; 429 past 3 per device in 10 minutes.
+   */
+  resyncDevice(deviceId: string, key: string) { return this.request('POST', `/devices/${seg(deviceId)}/resync`, { idempotencyKey: key, schema: null }); }
 
   // ------------------------------------------------------------------ groups / invites
 

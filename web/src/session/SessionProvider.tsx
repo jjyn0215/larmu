@@ -29,7 +29,21 @@ export interface SessionValue {
   signOut(): Promise<void>;
   /** After a preferences change (zone, format) or to pick up a new display name. */
   reloadProfile(): Promise<void>;
+  /**
+   * Recent Google sign-in for the rights API (D8, W5): the same popup as signing in, then `POST /sessions/reauth` (the
+   * session stays; `/sessions/web` would not count). Resolves with the end of the window, or the notice to show.
+   */
+  confirmIdentity(): Promise<{ validUntil: number } | { notice: StringKey | null }>;
+  /**
+   * The account deletion was accepted (W5): its sessions are gone, so no re-login prompts from here on; the job (and its
+   * one-time status token) stays in memory for the status view until [signOutAfterDeletion].
+   */
+  deletion: DeletionJob | null;
+  accountDeletionAccepted(job: DeletionJob): void;
+  signOutAfterDeletion(): void;
 }
+
+export type DeletionJob = { jobId: string; statusToken: string | null };
 
 const SessionContext = createContext<SessionValue | null>(null);
 
@@ -70,16 +84,19 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [reauth, setReauth] = useState<{ resolve(ok: boolean): void } | null>(null);
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthNotice, setReauthNotice] = useState<StringKey | null>(null);
+  const [deletion, setDeletion] = useState<DeletionJob | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const pendingReauth = useRef<Promise<boolean> | null>(null);
   /** A Google → session → profile exchange is running: its own 401s are answers, not a reason to ask again. */
   const exchanging = useRef(false);
+  /** The account is being deleted: its sessions are revoked, so a 401 is expected and never asks to sign in again. */
+  const deleted = useRef(false);
 
   const source = useMemo(() => givenSource ?? firebaseIdTokenSource(), [givenSource]);
   // 401 while signed in: one dialog for every request waiting on it; while checking or signed out a 401 is just the answer.
   const relogin = useCallback((): Promise<boolean> => {
-    if (stateRef.current.status !== 'signedIn' || exchanging.current) return Promise.resolve(false);
+    if (stateRef.current.status !== 'signedIn' || exchanging.current || deleted.current) return Promise.resolve(false);
     pendingReauth.current ??= new Promise<boolean>((resolve) => {
       setReauthNotice(null);
       setReauth({ resolve: (ok) => { pendingReauth.current = null; setReauth(null); resolve(ok); } });
@@ -204,8 +221,38 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const prepareSignIn = useCallback(() => source.prepare(), [source]);
 
-  const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile }),
-    [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile]);
+  const confirmIdentity = useCallback(async (): Promise<{ validUntil: number } | { notice: StringKey | null }> => {
+    if (!isOnline()) return { notice: 'web.offlineWrite' };
+    let idToken: string;
+    try {
+      idToken = await source.googleIdToken();
+    } catch (error) {
+      return { notice: error instanceof SignInError ? FAILURE_NOTICE[error.reason] : 'web.signInFailed' };
+    }
+    const result = await api.reauth(idToken);
+    if (result.ok) return { validUntil: Date.parse(result.value.validUntil) };
+    if (result.kind === 'REAUTH' && result.code !== 'REAUTH_STALE') return { notice: 'web.reauthFailed' };
+    return { notice: result.code === 'REAUTH_SUBJECT_MISMATCH' ? 'web.reauthOtherAccount' : result.code === NO_ANSWER ? 'web.offlineWrite' : 'web.reauthFailed' };
+  }, [api, source]);
+
+  const accountDeletionAccepted = useCallback((job: DeletionJob) => {
+    deleted.current = true;
+    api.clearSession();
+    setDeletion(job);
+  }, [api]);
+  const signOutAfterDeletion = useCallback(() => {
+    // The server already ended every session of the account (and cleared nothing in this browser it needs): sign out here.
+    api.clearSession();
+    setAccountKey('none');
+    setNotice('web.delDone');
+    setState({ status: 'signedOut' });
+    setDeletion(null);
+    deleted.current = false;
+  }, [api]);
+
+  const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
+    deletion, accountDeletionAccepted, signOutAfterDeletion }),
+  [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, deletion, accountDeletionAccepted, signOutAfterDeletion]);
 
   return (
     <SessionContext.Provider value={value}>

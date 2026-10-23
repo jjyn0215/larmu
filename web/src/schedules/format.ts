@@ -109,6 +109,7 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
 
   const relative = (minutes: number) => {
     const abs = Math.abs(minutes);
+    if (abs < 0.5) return rtf.format(0, 'second'); // “지금”/“now”, not Intl's “현재 분”/“this minute”
     if (abs < 60) return rtf.format(Math.round(minutes), 'minute');
     if (abs < 48 * 60) return rtf.format(Math.trunc(minutes / 60), 'hour');
     return rtf.format(Math.trunc(minutes / 1440), 'day');

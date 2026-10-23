@@ -1,12 +1,16 @@
 package app.larmu.server
 
+import app.larmu.server.worker.Housekeeping
 import app.larmu.shared.protocol.ApiStatus
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode.Companion.Accepted
 import io.ktor.http.HttpStatusCode.Companion.Conflict
 import io.ktor.http.HttpStatusCode.Companion.Created
 import io.ktor.http.HttpStatusCode.Companion.Forbidden
+import io.ktor.http.HttpStatusCode.Companion.NoContent
 import io.ktor.http.HttpStatusCode.Companion.OK
+import io.ktor.http.HttpStatusCode.Companion.Unauthorized
+import io.ktor.http.HttpStatusCode.Companion.UnprocessableEntity
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -93,13 +97,28 @@ class WebContractTest {
             val left = web.put("/alarms/$a/participation", participation(false, false, revoked.str("revision"))).expect(OK).golden("ParticipationDto.optOut")
             assertTrue("\"optedIn\":false" in left.body && "\"allowRemoteDismiss\":false" in left.body, left.body)
             web.put("/alarms/$a/participation", participation(true, true, left.str("revision"))).expect(Forbidden, "WEB_GRANT_NOT_SUPPORTED").golden("ApiError.webGrant")
+            // W5 devices: a name (G3), “다시 보내기” to a phone (G12, 204; never to a browser row), receiving off; on stays in the app.
+            web.patch("/devices/${ann.deviceId}", """{"displayName":"Galaxy S24"}""").expect(OK).golden("DeviceDto.renamed")
+            web.post("/devices/${ann.deviceId}/resync").expect(NoContent)
+            web.post("/devices/${web.deviceId}/resync").expect(UnprocessableEntity, "WEB_CANNOT_RECEIVE_ALARMS").golden("ApiError.resyncWeb")
             web.patch("/devices/${ann.deviceId}", """{"alarmEnabled":false}""").expect(OK).golden("DeviceDto")
+            web.post("/devices/${ann.deviceId}/resync").expect(UnprocessableEntity, "DEVICE_NOT_ALARM_ENABLED").golden("ApiError.resyncOff")
 
-            // Rights (D8: recent sign-in first).
+            // Rights (D8: recent sign-in first — a 401 the web answers with Google + /sessions/reauth, not a new session).
+            web.get("/account/data").expect(Unauthorized, "REAUTH_REQUIRED").golden("ApiError.reauthRequired")
             web.post("/sessions/reauth", """{"idToken":"dev:ann"}""", idem = null).expect(OK).golden("ReauthResponse")
             web.get("/account/data").expect(OK).golden("AccountData")
             val job = web.post("/account/export").expect(Accepted).golden("JobAccepted").str("jobId")
             web.get("/account/export/$job/status").expect(OK).golden("JobStatus")
+            web.get("/account/export/$job").expect(Accepted).golden("JobStatus.pending")
+            Housekeeping(env.app, env.api.rights, null).runOnce()
+            web.get("/account/export/$job/status").expect(OK).golden("JobStatus.ready")
+            assertTrue(web.get("/account/export/$job").expect(OK).body.startsWith("{"))
+            // W5 deletion, last (it ends the sessions): the shown successor named; the status works with its token only.
+            val deletion = web.post("/account/deletion", """{"confirm":true,"successors":[{"groupId":"$g","userId":"${bob.userId}"}]}""")
+                .expect(Accepted).golden("JobAccepted.deletion")
+            call(HttpMethod.Get, "/account/deletion/${deletion.str("jobId")}", extra = mapOf("X-Deletion-Token" to deletion.str("statusToken")))
+                .expect(OK).golden("JobStatus.deletion")
         }
         // The shared answer reading, for the web client's mirror of it.
         val statuses = listOf(null, 200, 201, 204, 304, 400, 401, 403, 404, 408, 409, 410, 422, 429, 500, 502, 503)

@@ -1,6 +1,6 @@
 /**
- * A fake `/api/v1` for app-level tests (W1/W2): cookie session on/off, profile, groups, alarms, `/plan`, per-alarm plan and
- * devices, plus a per-test hook for anything else. Requests are recorded (api/testing fakeFetch).
+ * A fake `/api/v1` for app-level tests (W1~W5): cookie session on/off, profile, groups, alarms, `/plan`, per-alarm plan and
+ * devices, own devices, recent sign-in, export and deletion, plus a per-test hook for anything else. Requests are recorded (api/testing fakeFetch).
  */
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -65,13 +65,34 @@ export interface BackendOptions {
   members?: unknown[];
   occurrences?: unknown[];
   invites?: unknown[];
+  /** `GET /devices` rows (W5); default: this browser and one phone. */
+  deviceList?: Record<string, unknown>[];
+  /** `GET /groups/{id}/succession-preview`; default: the first other member takes over. */
+  preview?: (groupId: string) => unknown;
+  /** The export file `GET /account/export/{jobId}` sends once ready (raw text). */
+  exportFile?: string;
 }
 
+export const PHONE = 'd0000000-0000-4000-8000-0000000000a1';
+export const BROWSER = 'd0000000-0000-4000-8000-0000000000b1';
+export const device = (deviceId: string, o: Record<string, unknown> = {}) => ({
+  deviceId, platform: 'ANDROID', alarmEnabled: true, capabilities: [], hasPushToken: true, createdAt: '2026-10-01T00:00:00Z', current: false,
+  lastSeenAt: '2026-10-20T00:00:00Z', pendingAlarms: 0, failedAlarms: 0, ...o,
+});
+export const defaultDevices = () => [
+  device(BROWSER, { platform: 'WEB', alarmEnabled: false, hasPushToken: false, current: true, pendingAlarms: undefined, failedAlarms: undefined }),
+  device(PHONE, { displayName: 'Galaxy S24', osVersion: 'Android 16', appVersion: '1.0.0' }),
+];
+
 export function backend(o: BackendOptions = {}) {
-  const state = { signedIn: o.signedIn ?? true, userId: USER_ID };
+  const state = { signedIn: o.signedIn ?? true, userId: USER_ID, reauthed: false, devices: o.deviceList ?? defaultDevices() };
   const { fetcher, seen } = fakeFetch((s) => {
     const custom = o.handle?.(s);
     if (custom) return custom;
+    // Works without a session: the one-time status token is the capability.
+    const dm = /^\/account\/deletion\/([^/]+)$/.exec(s.path);
+    if (dm) return s.headers['X-Deletion-Token'] === 'st-1'
+      ? { body: { jobId: dm[1], status: 'PENDING', requestedAt: '2026-10-20T00:00:00Z', steps: ['REVOKED'] } } : { status: 404, body: errorBody('NOT_FOUND') };
     if (s.path === '/sessions/web' && s.method === 'POST') {
       state.signedIn = true;
       state.userId = o.signInAs?.() ?? state.userId;
@@ -85,6 +106,11 @@ export function backend(o: BackendOptions = {}) {
     if (s.path === '/alarms' && s.method === 'GET') return { body: { alarms: o.alarms ?? [] } };
     if (s.path === '/plan') return { body: { displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23', from: '2026-10-20T00:00:00Z', to: '2026-10-27T00:00:00Z',
       items: o.plan?.(s) ?? [], generatedAt: '2026-10-20T00:00:00Z', truncated: false } };
+    const sp = /^\/groups\/([^/]+)\/succession-preview$/.exec(s.path);
+    if (sp) {
+      const other = ((o.members ?? []) as { userId: string }[]).find((m) => m.userId !== USER_ID);
+      return { body: o.preview?.(sp[1]) ?? (other ? { groupId: sp[1], outcome: 'TRANSFER', successorUserId: other.userId } : { groupId: sp[1], outcome: 'ARCHIVE' }) };
+    }
     const gm = /^\/groups\/([^/]+)(\/occurrences|\/invites|\/members\/([^/]+)|\/members\/me\/sharing)?$/.exec(s.path);
     if (gm) {
       const g = (o.groups ?? []).find((x) => (x as { groupId: string }).groupId === gm[1]) as Record<string, unknown> | undefined;
@@ -108,6 +134,33 @@ export function backend(o: BackendOptions = {}) {
       }
     }
     if (/^\/invites\/[^/]+$/.test(s.path) && s.method === 'DELETE') return { status: 204 };
+    if (s.path === '/devices') return { body: { devices: state.devices, activeAlarmDevices: state.devices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 5 } };
+    const vm = /^\/devices\/([^/]+)(\/resync)?$/.exec(s.path);
+    if (vm) {
+      const d = state.devices.find((x) => x.deviceId === vm[1]);
+      if (!d) return { status: 404, body: errorBody('NOT_FOUND') };
+      if (vm[2]) return d.platform === 'WEB' ? { status: 422, body: errorBody('WEB_CANNOT_RECEIVE_ALARMS') } : { status: 204 };
+      const b = s.body as { alarmEnabled?: boolean; displayName?: string };
+      if (b.displayName !== undefined && !/^\S.{0,39}$/u.test(b.displayName.trim())) return { status: 400, body: errorBody('INVALID_DEVICE_NAME') };
+      const next = { ...d, ...(b.alarmEnabled !== undefined ? { alarmEnabled: b.alarmEnabled } : {}), ...(b.displayName !== undefined ? { displayName: b.displayName.trim() } : {}) };
+      state.devices = state.devices.map((x) => (x.deviceId === d.deviceId ? next : x));
+      // Like the server: the G1 counts are only in GET /devices.
+      return { body: { ...next, pendingAlarms: undefined, failedAlarms: undefined } };
+    }
+    if (s.path === '/sessions/reauth') {
+      state.reauthed = true;
+      return { body: { validUntil: new Date(Date.now() + 600_000).toISOString() } };
+    }
+    if (s.path.startsWith('/account/') && !state.reauthed && !s.path.endsWith('/status')) return { status: 401, body: errorBody('REAUTH_REQUIRED') };
+    if (s.path === '/account/export') return { status: 202, body: { jobId: 'job-1', status: 'PENDING', acceptedAt: '2026-10-20T00:00:00Z' } };
+    if (s.path === '/account/export/job-1/status') {
+      return { body: { jobId: 'job-1', status: 'READY', requestedAt: '2026-10-20T00:00:00Z', expiresAt: new Date(Date.now() + 900_000).toISOString(), steps: [] } };
+    }
+    if (s.path === '/account/export/job-1') return { body: o.exportFile ?? '{"exportVersion":1}' };
+    if (s.path === '/account/deletion') {
+      state.signedIn = false;
+      return { status: 202, body: { jobId: 'del-1', status: 'PENDING', statusToken: 'st-1', acceptedAt: '2026-10-20T00:00:00Z' } };
+    }
     const pm = /^\/alarms\/([^/]+)\/(participation|consents\/revoke)$/.exec(s.path);
     if (pm) {
       const a = (o.alarms ?? []).find((x) => (x as { definition: { alarmId: string } }).definition.alarmId === pm[1]) as { participation: Record<string, unknown> } | undefined;

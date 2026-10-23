@@ -1,0 +1,185 @@
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { newIdempotencyKey, type Device } from '../api';
+import type { RouteDef } from '../app/routes';
+import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
+import { Icon } from '../components/Icon';
+import { Switch } from '../components/Switch';
+import { Table } from '../components/Table';
+import { useI18n } from '../i18n/I18nProvider';
+import { useToast } from '../layout/Toaster';
+import { isOnline } from '../platform/online';
+import { useLoad, type ApplyKind } from '../schedules/data';
+import { makeFormats } from '../schedules/format';
+import { StatusLine } from '../schedules/StatusLine';
+import { useProfile, useSession } from '../session/SessionProvider';
+import { deviceName, validDeviceName } from './deviceName';
+import { useResync } from './useResync';
+
+/**
+ * W5 devices (design web.js devicesPage): my devices with receiving, apply state (G1 summary) and last seen. Browser rows are
+ * helpers that never count toward the five alarm devices (W-D7); only this session's row says “이 브라우저” (O1 — another
+ * browser's ringing setting is unknown here). Receiving is turned **off** only, after a confirmation; turning it on is done in
+ * the app on that device (orchestrator decision 2026-10-23, the same direction as D9). Names (G3) can be changed; a phone
+ * with alarms not applied gets “다시 보내기” (G12). Writes are online-only.
+ */
+export default function DevicesPage({ route }: { route: RouteDef }) {
+  const { t, lang } = useI18n();
+  const { api } = useSession();
+  const profile = useProfile();
+  const toast = useToast();
+  const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
+  const list = useLoad(() => api.devices(), [api]);
+  const [local, setLocal] = useState<Map<string, Device>>(new Map());
+  const rows = useMemo(() => (list.status === 'ok' ? list.value.devices.map((d) => local.get(d.deviceId) ?? d) : []), [list, local]);
+  const [turningOff, setTurningOff] = useState<Device | null>(null);
+  const [renaming, setRenaming] = useState<Device | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const { resync, busy: resyncing } = useResync(api);
+  /** One key per write until it gets an answer (a press after no answer repeats the same write). */
+  const keys = useRef(new Map<string, string>());
+
+  const reload = () => { setLocal(new Map()); list.reload(); };
+  const write = async (d: Device, body: { alarmEnabled?: false; displayName?: string }): Promise<Device | 'invalid' | null> => {
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return null; }
+    const sig = JSON.stringify([d.deviceId, body]);
+    const key = keys.current.get(sig) ?? newIdempotencyKey();
+    keys.current.set(sig, key);
+    setBusy((s) => new Set(s).add(d.deviceId));
+    try {
+      const r = await api.updateDevice(d.deviceId, body, key);
+      if (r.ok || r.kind !== 'BACKOFF') keys.current.delete(sig);
+      if (r.ok) {
+        // The PATCH answer has no G1 counts (only GET /devices does): keep the ones the list showed.
+        const next = { ...r.value, pendingAlarms: r.value.pendingAlarms ?? d.pendingAlarms, failedAlarms: r.value.failedAlarms ?? d.failedAlarms };
+        setLocal((m) => new Map(m).set(d.deviceId, next));
+        return next;
+      }
+      if (r.code === 'INVALID_DEVICE_NAME') return 'invalid';
+      if (r.status === 404) { toast.show(t('web.dev.gone')); reload(); }
+      else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
+      return null;
+    } finally {
+      setBusy((s) => { const next = new Set(s); next.delete(d.deviceId); return next; });
+    }
+  };
+
+  const turnOff = async (d: Device) => {
+    const done = await write(d, { alarmEnabled: false });
+    if (done && done !== 'invalid') { toast.show(t('dev.offToast', { name: deviceName(done, t) })); list.reload(); }
+  };
+
+  const counted = list.status === 'ok' ? list.value : null;
+  return (
+    <>
+      <div className="web-head">
+        <div>
+          <h1 tabIndex={-1}>{t(route.title)}</h1>
+          <p>{counted ? `${t('dev.count', { n: counted.activeAlarmDevices, max: counted.alarmDeviceLimit })} · ` : ''}{t('dev.webNotCounted')}</p>
+        </div>
+      </div>
+      <section className="panel glass">
+        {list.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
+          : list.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={list.reload}>{t('exp.retry')}</Button></p>
+          : (
+            <Table caption={t('web.dev.caption')} rows={rows} rowKey={(d) => d.deviceId} columns={[
+              { key: 'device', header: t('web.col.device'), rowHeader: true, cell: (d) => {
+                const name = deviceName(d, t);
+                return (
+                  <div className="mcell dev-cell">
+                    <Icon name={d.platform === 'WEB' ? 'globe' : 'phone'} size={22} />
+                    <div className="grow">
+                      <div className="nm">{name}{d.platform === 'WEB' && d.current ? ` · ${t('web.thisBrowser')}` : ''}</div>
+                      <div className="sub">{d.platform === 'WEB' ? t('dev.webAssist') : [d.osVersion, d.appVersion ? `Larmu ${d.appVersion}` : null].filter(Boolean).join(' · ') || name}</div>
+                    </div>
+                    <Button size="sm" variant="text" icon="edit" aria-label={t('web.dev.renameA11y', { name })} disabled={busy.has(d.deviceId)}
+                      onClick={() => setRenaming(d)}>{t('web.dev.rename')}</Button>
+                  </div>
+                );
+              } },
+              { key: 'receive', header: t('web.col.receive'), cell: (d) => (d.platform === 'WEB' ? <span className="muted small">{t('dev.notAlarm')}</span>
+                : d.alarmEnabled
+                  ? <Switch checked label={t('dev.receiveA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)} aria-busy={busy.has(d.deviceId) || undefined}
+                      onChange={(v) => { if (!v) setTurningOff(d); }} />
+                  : <span className="muted small">{t('web.dev.offInApp')}</span>) },
+              { key: 'apply', header: t('web.col.apply'), cell: (d) => {
+                if (d.platform === 'WEB') return <span aria-hidden="true">—</span>;
+                const { kind, extra } = applyOf(d, t);
+                const behind = d.alarmEnabled && ((d.failedAlarms ?? 0) > 0 || (d.pendingAlarms ?? 0) > 0);
+                return (
+                  <span className="pv-row">
+                    <StatusLine kind={kind} extra={extra} />
+                    {behind ? (
+                      <Button size="sm" aria-label={t('web.dev.resyncA11y', { name: deviceName(d, t) })} disabled={resyncing.has(d.deviceId)}
+                        aria-busy={resyncing.has(d.deviceId) || undefined}
+                        onClick={async () => { if (await resync(d.deviceId, deviceName(d, t))) list.reload(); }}>{t('st.resend')}</Button>
+                    ) : null}
+                  </span>
+                );
+              } },
+              { key: 'seen', header: t('web.col.seen'), cell: (d) => (d.lastSeenAt ? f.ago(d.lastSeenAt) : <span aria-hidden="true">—</span>) },
+            ]} />
+          )}
+        <p className="muted small hint">{t('dev.inactive90')}</p>
+      </section>
+
+      <Dialog open={turningOff !== null} role="alertdialog" onClose={() => setTurningOff(null)}
+        title={turningOff ? t('web.dev.offTitle', { name: deviceName(turningOff, t) }) : ''}
+        description={turningOff ? <><p>{t('dev.offQueuedOther', { name: deviceName(turningOff, t) })}</p><p>{t('web.dev.onInApp')}</p></> : null}
+        actions={<>
+          <Button onClick={() => setTurningOff(null)}>{t('common.cancel')}</Button>
+          <Button variant="danger" onClick={() => { const d = turningOff; setTurningOff(null); if (d) void turnOff(d); }}>{t('web.dev.turnOff')}</Button>
+        </>} />
+      {renaming ? <RenameDialog device={renaming} onClose={() => setRenaming(null)} save={(name) => write(renaming, { displayName: name })} /> : null}
+    </>
+  );
+}
+
+/** G1 summary of one device (`pendingAlarms`/`failedAlarms`); never more than the server knows. */
+function applyOf(d: Device, t: (k: 'dev.failedN' | 'web.dev.pendingN', p: { n: number }) => string): { kind: ApplyKind; extra?: string } {
+  if (!d.alarmEnabled) return { kind: 'off' };
+  if (d.failedAlarms == null || d.pendingAlarms == null) return { kind: 'unknown' };
+  if (d.failedAlarms > 0) return { kind: 'failed', extra: t('dev.failedN', { n: d.failedAlarms }) };
+  if (d.pendingAlarms > 0) return { kind: 'saved', extra: t('web.dev.pendingN', { n: d.pendingAlarms }) };
+  return { kind: 'applied' };
+}
+
+function RenameDialog({ device, onClose, save }: { device: Device; onClose(): void; save(name: string): Promise<Device | 'invalid' | null> }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [value, setValue] = useState(device.displayName ?? '');
+  const [invalid, setInvalid] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const name = validDeviceName(value);
+    if (!name) { setInvalid(true); input.current?.focus(); return; }
+    if (name === device.displayName) { onClose(); return; }
+    setSaving(true);
+    try {
+      const done = await save(name);
+      if (done === 'invalid') { setInvalid(true); input.current?.focus(); return; }
+      if (done) { toast.show(t('web.dev.renamed', { name })); onClose(); }
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} title={t('web.dev.nameTitle')} initialFocus={input}
+      actions={<>
+        <Button onClick={onClose}>{t('common.cancel')}</Button>
+        <Button variant="primary" onClick={() => { void submit(); }} disabled={saving} aria-busy={saving || undefined}>{t('common.save')}</Button>
+      </>}>
+      <form className="dev-name" onSubmit={(e) => { void submit(e); }} noValidate>
+        <label className="small" htmlFor="dev-name-input">{t('web.dev.nameLabel')}</label>
+        <input ref={input} id="dev-name-input" className="field" value={value} maxLength={80} autoComplete="off" placeholder={deviceName(device, t)}
+          aria-invalid={invalid || undefined} aria-describedby="dev-name-help"
+          onChange={(e) => { setValue(e.target.value); setInvalid(false); }} />
+        <p id="dev-name-help" className={invalid ? 'notice-line problem' : 'muted small'} role={invalid ? 'alert' : undefined}>
+          {t(invalid ? 'web.dev.nameInvalid' : 'web.dev.nameHelp')}
+        </p>
+      </form>
+    </Dialog>
+  );
+}

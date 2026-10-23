@@ -1,0 +1,6 @@
+/* W5 devices page. Table name/sub and .hint come from components.css / schedules.css. */
+.dev-cell { flex-wrap: nowrap; }
+.dev-cell .grow { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.dev-cell .btn { flex: none; }
+.dev-name { display: grid; gap: 8px; }
+.dev-name p { margin: 0; }

@@ -1,4 +1,4 @@
-import { Suspense, useContext, useEffect, useMemo, useRef } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { focusElement } from '../a11y/focus';
 import { I18nProvider, useT } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
@@ -74,18 +74,37 @@ export function AppRoutes() {
     document.title = (signedIn || route?.public) && route ? `${t(route.title)} · ${t('appName')}` : t('web.loginTitle');
   }, [route, signedIn, t]);
 
+  /**
+   * A page whose chunk is still loading has no heading yet (the old page may still be in the DOM, hidden by Suspense): its
+   * heading takes focus when the page has mounted ([Arrived] reports the path).
+   */
+  const shownPath = useRef<string | null>(null);
+  const focusPending = useRef<string | null>(null);
   useEffect(() => {
     if (location.action !== 'PUSH' && location.action !== 'POP') return;
-    focusHeading();
+    const path = route?.path ?? location.pathname;
+    if (!signedIn || shownPath.current === path) focusHeading(); // signed out: the sign-in or invite page, never lazy
+    else focusPending.current = path;
     if (location.action === 'PUSH') window.scrollTo(0, 0);
     // Only the path: `?peek=` and other query state keep focus where it is.
   }, [location.pathname]);
+  const arrived = useCallback((path: string) => {
+    shownPath.current = path;
+    if (focusPending.current !== path) return;
+    focusPending.current = null;
+    focusHeading();
+  }, []);
 
   // Signing in (not the first check) or a session that ended: the heading of what is shown now takes focus.
   const wasSignedIn = useRef<boolean | null>(null);
   useEffect(() => {
     if (session.state.status === 'checking') return;
-    if (wasSignedIn.current !== null && wasSignedIn.current !== signedIn) focusHeading();
+    if (!signedIn) shownPath.current = null;
+    if (wasSignedIn.current !== null && wasSignedIn.current !== signedIn) {
+      const path = route?.path ?? null;
+      if (!signedIn || !path || shownPath.current === path) focusHeading();
+      else focusPending.current = path;
+    }
     wasSignedIn.current = signedIn;
   }, [session.state.status, signedIn]);
 
@@ -107,10 +126,18 @@ export function AppRoutes() {
     <ShellStatusContext.Provider value={status}>
       <AppShell nav={NAV} current={route.path} navFooter={<AccountFooter />}>
         <Suspense fallback={null}>
-          {/* Keyed on the account: nothing loaded for another account survives a switch. */}
-          <route.Page key={session.accountKey} route={route} />
+          <Arrived key={route.path} path={route.path} onArrive={arrived}>
+            {/* Keyed on the account: nothing loaded for another account survives a switch. */}
+            <route.Page key={session.accountKey} route={route} />
+          </Arrived>
         </Suspense>
       </AppShell>
     </ShellStatusContext.Provider>
   );
+}
+
+/** Reports its page's path once the page has mounted (after a lazy page's chunk loaded), so focus can move to its heading. */
+function Arrived({ path, onArrive, children }: { path: string; onArrive(path: string): void; children: ReactNode }) {
+  useEffect(() => { onArrive(path); }, [onArrive, path]);
+  return <>{children}</>;
 }

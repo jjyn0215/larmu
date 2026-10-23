@@ -1,7 +1,8 @@
 /**
  * Development-only stand-in for `/api/v1` and Google sign-in (`?mock` in a dev build; never in production). Sample data in
  * the shape of the server DTOs so the web can be run, tried and screenshotted without a server or a Google account.
- * `?mock=out` starts signed out, `?mock=conflict` answers the first save of “가족 아침 식사” with 409. The occurrence
+ * `?mock=out` starts signed out, `?mock=conflict` answers the first save of “가족 아침 식사” with 409, `?mock=nodel` refuses the
+ * account deletion (503) so its failure state can be seen. The occurrence
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
  */
 import type { IdTokenSource } from '../session/googleSignIn';
@@ -42,6 +43,20 @@ const alarms: MockAlarm[] = [
   { id: 'a0000000-0000-4000-8000-000000000005', title: '주말 장보기', time: '10:00', days: 32, zone: 'Asia/Seoul', enabled: true, groupId: G1, optedIn: false, rev: 3 },
   { id: 'a0000000-0000-4000-8000-000000000006', title: 'LA 팀 회의', time: '08:00', days: 15, zone: 'America/Los_Angeles', enabled: true, optedIn: true, rev: 4 },
   { id: 'a0000000-0000-4000-8000-000000000007', title: '주말 늦잠', time: '09:30', days: 96, zone: 'Asia/Seoul', enabled: false, optedIn: true, rev: 6 },
+];
+
+const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+const phone = { capabilities: [], hasPushToken: true, current: false, platform: 'ANDROID' };
+const ownDevices: Json[] = [
+  { deviceId: 'w1', platform: 'WEB', alarmEnabled: false, capabilities: [], hasPushToken: false, createdAt: '2026-10-20T00:00:00Z', current: true, lastSeenAt: minutesAgo(0) },
+  { ...phone, deviceId: 'd0', alarmEnabled: true, createdAt: '2026-09-01T00:00:00Z', displayName: 'Galaxy S24',
+    osVersion: 'Android 16', appVersion: '1.0.0', lastSeenAt: minutesAgo(3), pendingAlarms: 0, failedAlarms: 0 },
+  { ...phone, deviceId: 'd1', alarmEnabled: true, createdAt: '2026-09-05T00:00:00Z', displayName: 'Galaxy A40',
+    osVersion: 'Android 11', appVersion: '1.0.0', lastSeenAt: minutesAgo(180), pendingAlarms: 1, failedAlarms: 1 },
+  { ...phone, deviceId: 'd2', alarmEnabled: false, createdAt: '2026-08-01T00:00:00Z', osVersion: 'Android 15',
+    lastSeenAt: minutesAgo(60 * 24 * 12), pendingAlarms: 0, failedAlarms: 0 },
+  { deviceId: 'w2', platform: 'WEB', alarmEnabled: false, capabilities: [], hasPushToken: false, current: false, createdAt: '2026-10-11T00:00:00Z', displayName: '회사 PC',
+    lastSeenAt: minutesAgo(60 * 26) },
 ];
 
 const APPLY: Record<string, string[]> = { '1': ['APPLIED', 'APPLIED'], '2': ['PENDING', 'APPLIED'], '3': ['SENT', 'UNKNOWN'], '4': ['FAILED', 'APPLIED'], '5': ['OFF', 'OFF'], '6': ['APPLIED', 'APPLIED'], '7': ['APPLIED', 'APPLIED'] };
@@ -98,6 +113,8 @@ function occurrences(a: MockAlarm, from: number, to: number, zone: string) {
 export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTokenSource } {
   let signedIn = mode !== 'out';
   let conflictOnce = mode === 'conflict';
+  let reauthUntil = 0;
+  let exportReadyAt = 0;
   const profile = { userId: USER, displayName: '지민', email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23',
     age16ConfirmedAt: '2026-10-01T00:00:00Z', agePolicyVersion: '1', termsVersion: '1', privacyVersion: '1', profileRevision: '1' };
   const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -110,15 +127,45 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(String(init.body)) as Json : {};
     if (path === '/sessions/web' && method === 'POST') { signedIn = true; return json(201, { userId: USER, deviceId: 'web-1', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' }); }
+    if (path === '/account/deletion/del-1') return json(200, { jobId: 'del-1', status: 'PENDING', requestedAt: new Date().toISOString(), steps: ['REVOKED'] });
     if (!signedIn) return error(401, 'UNAUTHENTICATED');
     if (path === '/sessions/csrf') return json(200, { csrfToken: 'mock-csrf' });
     if (path === '/sessions/revoke') { signedIn = false; return json(204); }
     if (path === '/account/profile') return json(200, profile);
+    // W5: own devices, recent sign-in, export and deletion (the export file is a tiny sample; `?mock=nodel` keeps deletion off).
+    if (path === '/devices') return json(200, { devices: ownDevices, activeAlarmDevices: ownDevices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 5 });
+    const dv = /^\/devices\/([^/]+)(\/resync)?$/.exec(path);
+    const own = dv && ownDevices.find((d) => d.deviceId === dv[1]);
+    if (dv && !own) return error(404, 'NOT_FOUND');
+    if (own && dv?.[2]) return own.platform === 'WEB' ? error(422, 'WEB_CANNOT_RECEIVE_ALARMS') : json(204);
+    if (own && method === 'PATCH') {
+      if (body.alarmEnabled === false) own.alarmEnabled = false;
+      if (typeof body.displayName === 'string') own.displayName = body.displayName.trim();
+      return json(200, { ...own, pendingAlarms: undefined, failedAlarms: undefined });
+    }
+    if (path === '/sessions/reauth') { reauthUntil = Date.now() + 600_000; return json(200, { validUntil: new Date(reauthUntil).toISOString() }); }
+    const needsReauth = (path.startsWith('/account/') && !path.endsWith('/status')) && Date.now() > reauthUntil;
+    if (needsReauth) return error(401, 'REAUTH_REQUIRED');
+    if (path === '/account/export') { exportReadyAt = Date.now() + 4_000; return json(202, { jobId: 'job-1', status: 'PENDING', acceptedAt: new Date().toISOString() }); }
+    if (path === '/account/export/job-1/status' || path === '/account/export/job-1') {
+      const ready = Date.now() >= exportReadyAt;
+      const status = { jobId: 'job-1', status: ready ? 'READY' : 'PENDING', requestedAt: new Date(exportReadyAt - 4_000).toISOString(), steps: [],
+        expiresAt: ready ? new Date(exportReadyAt + 900_000).toISOString() : undefined };
+      if (path.endsWith('/status') || !ready) return json(path.endsWith('/status') ? 200 : 202, status);
+      return new Response(JSON.stringify({ exportVersion: 1, profile, devices: ownDevices }, null, 2), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (path === '/account/deletion') {
+      if (mode === 'nodel') return error(503, 'UNAVAILABLE');
+      signedIn = false; // like the server: every session of the account ends at once
+      return json(202, { jobId: 'del-1', status: 'PENDING', statusToken: 'mock-status', acceptedAt: new Date().toISOString() });
+    }
     const groupDto = (g: (typeof groups)[number]) => ({ ...g, revision: '1', archived: false, membershipEpoch: '1', shareRevision: String(g.shareRevision), successorConsent: false,
       ownerChange: g.role === 'OWNER' ? g.ownerChange : undefined });
     if (path === '/groups') return json(200, { groups: groups.map(groupDto), groupLimit: 10 });
     const gm = /^\/groups\/([^/]+)(\/occurrences|\/invites|\/members\/me\/sharing|\/members\/([^/]+))?$/.exec(path);
     const g = gm && groups.find((x) => x.groupId === gm[1]);
+    const sp = /^\/groups\/([^/]+)\/succession-preview$/.exec(path);
+    if (sp) return json(200, { groupId: sp[1], outcome: 'TRANSFER', successorUserId: 'm1' });
     if (gm && g) {
       const list = members[g.groupId] ?? [{ userId: USER, displayName: '지민', role: g.role, joinedAt: '2026-09-01T00:00:00Z' }];
       if (!gm[2]) return json(200, { group: groupDto(g), members: list });

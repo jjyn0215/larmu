@@ -1,0 +1,164 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Seen } from '../api/testing';
+import { backend, errorBody, group, GROUP_ID, member, renderApp, tokens, USER_ID, type BackendOptions } from '../test/backend';
+import '../test/dom';
+import { maskEmail } from './recentSignIn';
+
+const MINA = '44444444-4444-4444-8444-444444444444';
+const TAEO = '55555555-5555-4555-8555-555555555555';
+const owners = { groups: [group('OWNER')], members: [member(USER_ID, '지민', 'OWNER'), member(MINA, '민아', 'ADMIN'), member(TAEO, '태오', 'MEMBER')] };
+
+let saved: Blob[] = [];
+beforeEach(() => {
+  saved = [];
+  Object.assign(URL, { createObjectURL: vi.fn((b: Blob) => { saved.push(b); return 'blob:x'; }), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+function setup(o: Partial<BackendOptions> = {}, source = tokens()) {
+  const b = backend(o);
+  window.history.replaceState(null, '', '/account');
+  renderApp({ fetcher: b.fetcher, tokenSource: source });
+  return { ...b, source };
+}
+const posts = (seen: Seen[]) => seen.filter((r) => r.method === 'POST').map((r) => r.path);
+const confirmIdentity = async () => {
+  const dialog = await screen.findByRole('alertdialog', { name: '본인 확인' });
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: /이 계정으로 확인/ })); });
+};
+
+describe('W5 account: recent sign-in (D8)', () => {
+  it('the dialog shows the signed-in account (masked e-mail) and goes through Google → /sessions/reauth, never /sessions/web', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { seen, source } = setup({ exportFile: '{\n  "exportVersion": 1\n}' });
+    fireEvent.click(await screen.findByRole('button', { name: 'JSON으로 내보내기' }));
+    const dialog = await screen.findByRole('alertdialog', { name: '본인 확인' });
+    expect(dialog.textContent).toContain('jimin@example.com'.replace('jimin', 'ji•••'));
+    expect(dialog.textContent).not.toContain('jimin@');
+    await confirmIdentity();
+    expect(source.calls).toBe(1);
+    expect(seen.find((r) => r.path === '/sessions/reauth')!.body).toEqual({ idToken: 'id-token' });
+    expect(await screen.findByText('처리 중 · 내 정보만 모으는 중이에요')).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+    expect(await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)')).toBeTruthy();
+    expect(await saved[0].text()).toBe('{\n  "exportVersion": 1\n}'); // the file exactly as the server sent it
+    expect(posts(seen)).toEqual(['/sessions/reauth', '/account/export']);
+    expect(seen.some((r) => r.path === '/sessions/web')).toBe(false);
+  });
+
+  it('another Google account or a cancelled popup: nothing is requested', async () => {
+    const { seen } = setup({ handle: (s) => (s.path === '/sessions/reauth' ? { status: 403, body: errorBody('REAUTH_SUBJECT_MISMATCH') } : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'JSON으로 내보내기' }));
+    await confirmIdentity();
+    expect(await screen.findByText('로그인한 계정과 다른 Google 계정이에요. 같은 계정으로 확인해 주세요.')).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(posts(seen)).toEqual(['/sessions/reauth']);
+  });
+
+  it('“다시 받기” after the sign-in window (401 REAUTH_REQUIRED) asks again, then downloads the same job', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let stale = false;
+    const { seen, source } = setup({ handle: (s) => (stale && s.path === '/account/export/job-1' ? (stale = false, { status: 401, body: errorBody('REAUTH_REQUIRED') }) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'JSON으로 내보내기' }));
+    await confirmIdentity();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+    await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)');
+    stale = true;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 받기' })); });
+    await confirmIdentity();
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(source.calls).toBe(2);
+    expect(seen.filter((r) => r.path === '/account/export')).toHaveLength(1);
+  });
+});
+
+describe('W5 account deletion (D1 successors, FR-019)', () => {
+  it('owner: preview once per flow, the shown successor is sent by name; then the four steps and sign-out', async () => {
+    const { seen } = setup(owners);
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    const select = await screen.findByRole('combobox', { name: '우리 가족' });
+    expect((select as HTMLSelectElement).selectedOptions[0].textContent).toBe('자동 · 민아');
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['자동 · 민아', '민아 · 관리자', '태오 · 멤버']);
+    fireEvent.click(screen.getByRole('button', { name: 'Google로 다시 확인하고 삭제' }));
+    await confirmIdentity();
+    const post = await waitFor(() => { const p = seen.find((r) => r.path === '/account/deletion'); expect(p).toBeDefined(); return p!; });
+    expect(post.body).toEqual({ confirm: true, successors: [{ groupId: GROUP_ID, userId: MINA }] });
+    expect(post.headers['Idempotency-Key']).toBeDefined();
+    expect(seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(1);
+    const status = await screen.findByRole('heading', { name: '계정 삭제 진행 상태' });
+    const panel = status.closest('section')!;
+    expect(within(panel).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '삭제 요청 접수지금', '로그인 세션·기기·그룹 접근 철회완료', '서버 데이터 삭제진행 중 · 7일 이내', '꺼져 있던 기기의 예약 정리연결되면 진행']);
+    await waitFor(() => expect(seen.some((r) => r.path === '/account/deletion/del-1' && r.headers['X-Deletion-Token'] === 'st-1')).toBe(true));
+    // The sessions are gone: another page's 401 asks nobody to sign in again, and the status is still there on return.
+    fireEvent.click(screen.getByRole('link', { name: '기기' }));
+    expect(await screen.findByText('불러오지 못했어요.')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: '계정·데이터' }));
+    const again = (await screen.findByRole('heading', { name: '계정 삭제 진행 상태' })).closest('section')!;
+    fireEvent.click(within(again).getByRole('button', { name: '확인 · 로그아웃' }));
+    expect(await screen.findByText('계정 삭제를 시작했어요 · 이 브라우저는 로그아웃했어요')).toBeTruthy();
+    expect(seen.some((r) => r.path === '/sessions/web')).toBe(false);
+  });
+
+  it('a chosen successor who left in the meantime: choose again (no request); the second press sends without a new sign-in', async () => {
+    let left = false;
+    const { seen, source } = setup({
+      ...owners,
+      handle: (s) => (left && s.path === `/groups/${GROUP_ID}` ? { body: { group: group('OWNER'), members: [member(USER_ID, '지민', 'OWNER'), member(MINA, '민아', 'ADMIN')] } } : undefined),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: '우리 가족' }), { target: { value: TAEO } });
+    left = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Google로 다시 확인하고 삭제' }));
+    await confirmIdentity();
+    expect(await screen.findByText('우리 가족: 고른 사람이 이제 넘겨받을 수 없어요. 다시 골라 주세요.')).toBeTruthy();
+    expect(seen.some((r) => r.path === '/account/deletion')).toBe(false);
+    const select = screen.getByRole('combobox', { name: '우리 가족' }) as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['자동 · 민아', '민아 · 관리자']);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 다시 확인하고 삭제' })); });
+    await waitFor(() => expect(seen.find((r) => r.path === '/account/deletion')?.body).toEqual({ confirm: true, successors: [{ groupId: GROUP_ID, userId: MINA }] }));
+    expect(source.calls).toBe(1);
+    expect(seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(1);
+  });
+
+  it('no owned group: straight to the sign-in, no preview (Owner only), no successors', async () => {
+    const { seen } = setup({ groups: [group('MEMBER')], members: [member(USER_ID, '지민', 'MEMBER'), member(MINA, '민아', 'OWNER')] });
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    await confirmIdentity();
+    await waitFor(() => expect(seen.find((r) => r.path === '/account/deletion')?.body).toEqual({ confirm: true, successors: [] }));
+    expect(seen.some((r) => r.path.endsWith('/succession-preview'))).toBe(false);
+  });
+
+  it('no answer: “not accepted” with retry; the retry repeats the same write (same key)', async () => {
+    let down = true;
+    const { seen } = setup({ groups: [], handle: (s) => (down && s.path === '/account/deletion' ? 'offline' : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    await confirmIdentity();
+    expect(await screen.findByText('삭제 요청 접수 실패')).toBeTruthy();
+    down = false;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 시도' })); });
+    await screen.findByRole('heading', { name: '계정 삭제 진행 상태' });
+    const keys = seen.filter((r) => r.path === '/account/deletion').map((r) => r.headers['Idempotency-Key']);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+});
+
+describe('W5 account page', () => {
+  it('operator and contact are placeholders until launch (D7); profile is read-only', async () => {
+    setup();
+    const support = (await screen.findByRole('heading', { name: '운영자·문의' })).closest('section')!;
+    expect(support.textContent).toContain('개인 개발자 운영 · 이름은 출시 전 입력');
+    expect(within(support).getAllByText('출시 전 입력')).toHaveLength(2);
+    expect(support.textContent).not.toMatch(/@/);
+    expect(screen.getByText('jimin@example.com')).toBeTruthy();
+    expect(maskEmail('jimin@example.com')).toBe('ji•••@example.com');
+    expect(maskEmail('김@example.com')).toBe('김•••@example.com');
+  });
+});
