@@ -134,11 +134,19 @@ fun AppHead(kicker: String, title: String, modifier: Modifier = Modifier, action
 }
 
 /**
- * M3 small top app bar (ANDROID-CONVENTIONS 2, css `.subbar`): ← (auto-mirrored), start-aligned title, actions; it sits
- * under the status bar on a fade of the sky's top colour so content can scroll beneath it.
+ * M3 small top app bar (ANDROID-CONVENTIONS 2, css `.subbar`): ← (auto-mirrored) or another start icon ([navIcon], e.g.
+ * the editor's ✕), start-aligned title, actions; it sits under the status bar on a fade of the sky's top colour so content
+ * can scroll beneath it.
  */
 @Composable
-fun SubBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
+fun SubBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    navIcon: LarmuIcon = LarmuIcons.back,
+    navLabel: String = stringResource(Res.string.a11y_back),
+    actions: @Composable RowScope.() -> Unit = {},
+) {
     val sky = LocalSky.current.colors
     Row(
         modifier
@@ -152,7 +160,7 @@ fun SubBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, act
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlassIconButton(LarmuIcons.back, stringResource(Res.string.a11y_back), onBack, glass = false)
+        GlassIconButton(navIcon, navLabel, onBack, glass = false)
         AppText(
             title,
             Modifier.weight(1f).padding(start = 4.dp).semantics { heading() },

@@ -6,6 +6,7 @@ import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.engine.RingingMode
 import app.larmu.engine.TestRings
+import app.larmu.ui.platform.RingStyle
 import app.larmu.ui.platform.TestRingStart
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
@@ -78,5 +79,17 @@ class AndroidAlarmsPortTest {
         val on = assertNotNull(runBlocking { port.setEnabled(id, true) })
         assertTrue(on.enabled && on.next != null)
         assertNull(runBlocking { port.setEnabled("00000000-0000-4000-8000-000000000000", true) }, "an unknown alarm is refused")
+
+        // A3 editor: read the editable fields, save them back changed, delete.
+        val edit = assertNotNull(runBlocking { port.editable(id) })
+        assertEquals(RingStyle.SOUND_AND_VIBRATION, edit.style)
+        val changed = edit.copy(title = "Run", style = RingStyle.VIBRATION, snoozeMinutes = 15, rule = edit.rule.copy(localTime = LocalTime(6, 15)))
+        val saved = assertNotNull(runBlocking { port.savePersonal(changed) })
+        assertEquals("Run", saved.title)
+        assertEquals(LocalTime(6, 15), saved.time)
+        assertEquals(changed, runBlocking { port.editable(id) })
+        assertTrue(runBlocking { port.delete(id) })
+        assertTrue(port.alarms.value!!.isEmpty())
+        assertNull(runBlocking { port.editable(id) })
     }
 }

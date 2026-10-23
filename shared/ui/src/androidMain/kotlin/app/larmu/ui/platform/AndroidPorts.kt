@@ -102,6 +102,8 @@ class AndroidLocaleFormat(private val context: Context) : LocaleFormat {
 
     override fun weekdayShort(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.SHORT, Locale.getDefault())
 
+    override fun weekdayLong(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.FULL, Locale.getDefault())
+
     override fun zoneName(zoneId: String): String =
         runCatching { TimeZoneNames.getInstance(ULocale.getDefault()).getExemplarLocationName(zoneId) }.getOrNull() ?: zoneId.substringAfterLast('/').replace('_', ' ')
 }

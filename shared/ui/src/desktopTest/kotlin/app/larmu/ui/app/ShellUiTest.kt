@@ -88,7 +88,7 @@ class ShellUiTest {
             assertEquals(Route.Edit(), nav.top.route)
             assertTrue(has("새 알람"))
             assertTrue(tabs().isEmpty(), "no tab bar on a pushed screen")
-            onNodeWithContentDescription("뒤로").performClick()
+            onNodeWithContentDescription("닫기").performClick() // the editor closes with ✕ (nothing changed: no question)
             waitForIdle()
             assertEquals(Route.Today, nav.top.route)
             onAllNodes(hasText("함께") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))[0].performClick()
@@ -171,6 +171,17 @@ class ShellUiTest {
             val back = onNodeWithContentDescription("Back").fetchSemanticsNode()
             assertTrue(back.boundsInRoot.left > 360f, "the back button sits at the start (right) in RTL: ${back.boundsInRoot}")
         }
+    }
+
+    /** A1 review L6: the tab bar and the FAB step aside while the keyboard shows (a field on a tab root, A3/A4). */
+    @Test fun barsHideWhileTheKeyboardShows() {
+        assertTrue(showTabBar(Route.Together, todayIsToday = true, imeVisible = false))
+        assertFalse(showTabBar(Route.Together, todayIsToday = true, imeVisible = true), "keyboard up")
+        assertFalse(showTabBar(Route.Today, todayIsToday = false, imeVisible = false), "첫 시작")
+        assertFalse(showTabBar(Route.Settings, todayIsToday = true, imeVisible = false), "a pushed screen")
+        assertTrue(showFab(Route.Today, todayIsToday = true, imeVisible = false))
+        assertFalse(showFab(Route.Today, todayIsToday = true, imeVisible = true))
+        assertFalse(showFab(Route.History, todayIsToday = true, imeVisible = false))
     }
 
     @Test fun onlineGuardBlocksServerWritesOfflineWithAReason() {

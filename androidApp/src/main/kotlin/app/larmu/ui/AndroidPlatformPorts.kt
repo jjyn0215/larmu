@@ -12,6 +12,7 @@ import app.larmu.shared.domain.WeekdaySet
 import app.larmu.engine.RingingNotifications
 import app.larmu.engine.TestRings
 import app.larmu.ui.platform.AccountPort
+import app.larmu.ui.platform.AlarmEdit
 import app.larmu.ui.platform.AlarmGroupRef
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmSync
@@ -34,6 +35,7 @@ import app.larmu.ui.platform.GlassCapability
 import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
+import app.larmu.ui.platform.RingStyle
 import app.larmu.ui.platform.TestRingStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -209,6 +211,29 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
         }
     }
 
+    override suspend fun editable(alarmId: String): AlarmEdit? = onEngine { core ->
+        core.localAlarm(alarmId)?.let { a ->
+            AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule,
+                if (a.mode == RingingMode.VIBRATE_ONLY) RingStyle.VIBRATION else RingStyle.SOUND_AND_VIBRATION, a.snoozeMinutes)
+        }
+    }
+
+    override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? = onEngine { core ->
+        val mode = if (edit.style == RingStyle.VIBRATION) RingingMode.VIBRATE_ONLY else RingingMode.SOUND
+        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, mode, edit.snoozeMinutes))
+        val list = publish(core)
+        id?.let { saved -> list?.firstOrNull { it.id == saved } }
+    }
+
+    override suspend fun delete(alarmId: String): Boolean = onEngine { core ->
+        core.deleteLocalAlarm(alarmId).also { publish(core) }
+    } ?: false
+
+    /** Runs [block] on the engine thread; null when it failed (logged by the host). */
+    private suspend fun <T> onEngine(block: (EngineCore) -> T): T? = suspendCancellableCoroutine { cont ->
+        EngineHost.get(context).submit(onError = { cont.resume(null) }) { core -> cont.resume(block(core)) }
+    }
+
     private fun publish(core: EngineCore): List<AlarmItem>? =
         core.alarmSummaries(TestRings.ids(context))?.map { it.toItem() }?.also { state.value = it }
 
@@ -239,5 +264,6 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         participating = optedIn,
         next = next?.let { NextRing(it.at, it.snoozed, it.snoozeCount, it.failed) },
         sync = if (next?.failed == true) AlarmSync.FAILED else AlarmSync.NONE,
+        receiving = receiving,
     )
 }

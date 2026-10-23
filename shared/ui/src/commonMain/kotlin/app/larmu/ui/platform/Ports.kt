@@ -198,6 +198,9 @@ interface LocaleFormat {
     /** Abbreviated weekday name (월 · Mon) for repeat days. */
     fun weekdayShort(day: DayOfWeek): String
 
+    /** Full weekday name (월요일 · Monday): what TalkBack reads on a day button. */
+    fun weekdayLong(day: DayOfWeek): String
+
     /** A place name for an IANA zone (서울 · Los Angeles) in badges; the ID itself when the platform has none. */
     fun zoneName(zoneId: String): String
 }

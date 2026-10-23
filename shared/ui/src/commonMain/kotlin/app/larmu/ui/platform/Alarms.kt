@@ -1,5 +1,6 @@
 package app.larmu.ui.platform
 
+import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.Instant
@@ -21,7 +22,31 @@ interface AlarmsPort {
      * next time today or tomorrow. Returns the alarm after the change, null if it is gone or the change was refused.
      */
     suspend fun setEnabled(alarmId: String, enabled: Boolean): AlarmItem?
+
+    /** The editable fields of a saved personal alarm (A3 editor); null if it is gone or not personal. */
+    suspend fun editable(alarmId: String): AlarmEdit?
+
+    /**
+     * Saves a personal alarm on this device, new when [AlarmEdit.alarmId] is null. Local first (FR-015): it never waits
+     * for the network or asks to be online; the engine schedules it. Returns the saved alarm, null if refused.
+     */
+    suspend fun savePersonal(edit: AlarmEdit): AlarmItem?
+
+    /** Deletes an alarm: its future rings go, a ring or snooze in progress is finished by the user, history stays. */
+    suspend fun delete(alarmId: String): Boolean
 }
+
+/** How this device rings an alarm (design `sound`): the engine has sound with vibration, and vibration only. */
+enum class RingStyle { SOUND_AND_VIBRATION, VIBRATION }
+
+/** What the editor saves for a personal alarm; [rule] is complete (a one-time alarm's date is already chosen). */
+data class AlarmEdit(
+    val alarmId: String?,
+    val title: String,
+    val rule: ScheduleRule,
+    val style: RingStyle = RingStyle.SOUND_AND_VIBRATION,
+    val snoozeMinutes: Int = 5,
+)
 
 data class AlarmItem(
     val id: String,
@@ -44,6 +69,8 @@ data class AlarmItem(
     val remoteUnconfirmed: Boolean = false,
     /** How many of my alarm devices it rings on (1 = this device only, always before sign-in). */
     val devices: Int = 1,
+    /** This device's receive switch (A2 review L4): off = the alarm may be on, but it does not ring here (A8 switches it). */
+    val receiving: Boolean = true,
 )
 
 data class AlarmGroupRef(val id: String, val name: String)

@@ -213,6 +213,52 @@ class EngineCore(
         return if (at(today) > now) today else today.plus(1, DateTimeUnit.DAY)
     }
 
+    // ------------------------------------------------------------------ the editor (A3)
+
+    /** A personal alarm as the editor edits it: definition, how this device rings it, snooze length. */
+    data class LocalAlarm(val definition: AlarmDefinition, val mode: RingingMode, val snoozeMinutes: Int)
+
+    fun localAlarm(alarmId: String): LocalAlarm? {
+        val ledger = ledgerAccess() ?: return null
+        val s = session(ledger)
+        val definition = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { !it.isDeleted && it.scope == AlarmScope.PERSONAL } ?: return null
+        val minutes = ledger.loadConsent(s.ns, alarmId, s.userId)?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
+        return LocalAlarm(definition, mode(ledger, s, alarmId), minutes)
+    }
+
+    /**
+     * Saves the editor's personal alarm on this device: the definition through the shared editor (a new schedule version
+     * only when the rule changed), then this device's ringing mode and the snooze length; one reconcile at the end.
+     * Local first (FR-015): no server write is waited for. Returns the alarm ID, null when refused (locked, gone, invalid).
+     */
+    fun saveLocalAlarm(alarmId: String?, spec: NewAlarm): String? {
+        if (alarmId == null) return createLocalAlarm(spec)
+        val ledger = ledgerAccess() ?: return null
+        val s = session(ledger)
+        val now = clock.now()
+        val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return null
+        if (current.scope != AlarmScope.PERSONAL || current.isDeleted) return null
+        if (spec.snoozeMinutes !in Participation.SNOOZE_MINUTES) return null
+        if (current.title != spec.title || current.schedule.rule != spec.rule) {
+            val result = AlarmEditor.edit(current, current.revision, spec.title, spec.rule, now) as? EditResult.Accepted ?: return null
+            if (result.newScheduleVersion) markCancelled(ledger, s, alarmId, now, includeStarted = false)
+            ledger.saveDefinition(s.ns, result.definition)
+        }
+        ledger.inTransaction {
+            val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, spec.mode.setting(), true)
+            ledger.saveDeviceSetting(s.ns, setting.copy(mode = spec.mode.setting()), now)
+            ledger.loadConsent(s.ns, alarmId, s.userId)?.let { consent ->
+                if (consent.confirmed.snoozeMinutes != spec.snoozeMinutes) {
+                    ledger.saveConsent(s.ns, consent.copy(confirmed = consent.confirmed.copy(snoozeMinutes = spec.snoozeMinutes)))
+                }
+            }
+        }
+        reconcileAndApply(ledger, s, alarmId, now)
+        project(ledger, s, now)
+        log.event("ALARM_SAVED", "alarmId" to alarmId, "mode" to spec.mode.name, "snooze" to spec.snoozeMinutes)
+        return alarmId
+    }
+
     // ------------------------------------------------------------------ what the screens show (A2 오늘)
 
     /** One alarm as the 오늘 screen shows it; every field is read from the ledger, nothing is planned here. */

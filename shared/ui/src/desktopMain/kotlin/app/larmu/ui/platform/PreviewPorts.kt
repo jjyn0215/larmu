@@ -3,6 +3,7 @@ package app.larmu.ui.platform
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import app.larmu.shared.domain.ScheduleRule
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
@@ -59,6 +60,37 @@ class PreviewAlarms(initial: List<AlarmItem>? = emptyList(), private val nextWhe
     var refreshes = 0
         private set
 
+    /** What the editor saved, by alarm ID (the editable side the list does not carry). */
+    val edits = mutableMapOf<String, AlarmEdit>()
+    val saved = mutableListOf<AlarmEdit>()
+    private var nextId = 1
+
+    override suspend fun editable(alarmId: String): AlarmEdit? = edits[alarmId] ?: state.value?.firstOrNull { it.id == alarmId && it.group == null }?.let {
+        AlarmEdit(it.id, it.title, ScheduleRule(it.time, it.weekdays, it.zoneId, LocalDate(2026, 10, 1), enabled = it.enabled))
+    }
+
+    /** Saved as is; the next ring is [nextOf] (a device engine plans it). */
+    var nextOf: (AlarmEdit) -> NextRing? = { null }
+
+    override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? {
+        saved += edit
+        val id = edit.alarmId ?: "00000000-0000-4000-8000-${(nextId++).toString().padStart(12, '0')}"
+        edits[id] = edit.copy(alarmId = id)
+        val item = AlarmItem(id, edit.title, edit.rule.localTime, edit.rule.weekdays, edit.rule.zoneId, edit.rule.enabled,
+            next = if (edit.rule.enabled) nextOf(edit) else null)
+        val list = state.value.orEmpty()
+        state.value = if (list.any { it.id == id }) list.map { if (it.id == id) item else it } else list + item
+        return item
+    }
+
+    override suspend fun delete(alarmId: String): Boolean {
+        val list = state.value ?: return false
+        if (list.none { it.id == alarmId }) return false
+        state.value = list.filterNot { it.id == alarmId }
+        edits -= alarmId
+        return true
+    }
+
     override fun refresh() { refreshes++ }
 
     override suspend fun setEnabled(alarmId: String, enabled: Boolean): AlarmItem? {
@@ -89,6 +121,8 @@ class PreviewLocaleFormat(private val h24: Boolean = true, private val firstDay:
     }
 
     override fun weekdayShort(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.SHORT, Locale.getDefault())
+
+    override fun weekdayLong(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.FULL, Locale.getDefault())
 
     override fun zoneName(zoneId: String): String = zoneId.substringAfterLast('/').replace('_', ' ')
 }

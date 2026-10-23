@@ -2,6 +2,21 @@ package app.larmu.ui.app
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.foundation.layout.ime
+import app.larmu.ui.components.SnackbarResult
+import app.larmu.ui.editor.EditorScreen
+import app.larmu.ui.editor.EditorViewModel
+import app.larmu.ui.format.TimeFormat
+import app.larmu.ui.format.dayUiText
+import app.larmu.ui.platform.AlarmSync
+import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.platform.ReadinessState
+import app.larmu.ui.resources.app_editor_saveFailed
+import app.larmu.ui.resources.da_toast
+import app.larmu.ui.resources.res_snackOff
+import app.larmu.ui.resources.res_undoStale
+import app.larmu.ui.resources.res_undone
+import app.larmu.ui.resources.snack_undo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -147,9 +162,10 @@ fun LarmuApp(
         ProvideViewModelOwner {
             val wall = rememberWallClock(clock, zone)
             val minute = remember(wall) { derivedStateOf { wall.value.minuteOfDay } }
-            LarmuTheme(SkyStage.ofMinute(minute.value), mode, reduceMotion, fontFamily = fontFamily) {
+            val preview = remember { SkyPreview() }
+            LarmuTheme(preview.stage ?: SkyStage.ofMinute(minute.value), mode, reduceMotion, direction = preview.direction, fontFamily = fontFamily) {
                 inTheme()
-                CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock) {
+                CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock, LocalSkyPreview provides preview) {
                     // One shared transition scope over screens and overlays: the FAB (overlay) can morph into a screen's dial.
                     SharedTransitionLayout(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalSharedTransitionScope provides this) {
@@ -167,6 +183,18 @@ val LocalMinuteOfDay = staticCompositionLocalOf<State<Int>> { error("LocalMinute
 
 /** Now and the device zone, ticking on the minute: dates, remaining times and the dial's now dot follow it. */
 val LocalWallClock = staticCompositionLocalOf<State<WallClock>> { mutableStateOf(WallClock(Clock.System.now(), TimeZone.currentSystemDefault())) } // previews: not ticking
+
+/**
+ * A screen showing another hour's sky (the editor follows the edited time, design `setSky`): [stage] replaces the
+ * clock's while set, [direction] is the way the dial turned (the sky moves along it). Cleared when the screen leaves.
+ */
+@Stable
+class SkyPreview {
+    var stage by mutableStateOf<SkyStage?>(null)
+    var direction by mutableStateOf(0)
+}
+
+val LocalSkyPreview = staticCompositionLocalOf { SkyPreview() }
 
 /** The app's clock for state holders that stamp an event (a snackbar's remaining time). */
 val LocalAppClock = staticCompositionLocalOf<Clock> { Clock.System }
@@ -245,6 +273,11 @@ private fun Shell(navigator: Navigator) {
     val wall = LocalWallClock.current
     val format = rememberTimeFormat()
     val say: (UiText) -> Unit = { text -> scope.launch { snackbar.show(text.load(resources)) } }
+    val snack: (UiText, UiText, suspend () -> Unit) -> Unit = { text, action, onAction ->
+        scope.launch {
+            if (snackbar.show(text.load(resources), action.load(resources)) == SnackbarResult.ACTION) onAction()
+        }
+    }
     val startTest: () -> Unit = {
         readiness = ReadinessSheetMode.CLOSED
         scope.launch {
@@ -259,7 +292,7 @@ private fun Shell(navigator: Navigator) {
         }
     }
     val start = startMode(ports)
-    val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say)
+    val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say, snack, scope)
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalOnlineGuard provides guard) {
         LarmuNavHost(navigator) { entry -> Screen(entry, actions) }
         val top = navigator.top
@@ -271,12 +304,14 @@ private fun Shell(navigator: Navigator) {
         val fabLabel = stringResource(Res.string.fab_add)
         Overlay(OverlayLayer.BAR, modal = false) {
             Box(Modifier.fillMaxSize()) {
+                // A1 review L6: the keyboard covers the bottom, so the bar and the FAB step aside while it shows.
+                val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
                 FloatingTabBar(
-                    visible = top.route.isTab && !(top.route == Route.Today && start != StartMode.TODAY),
+                    visible = showTabBar(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime),
                     tabs = tabs,
                     selected = navigator.currentTab.tabIndex,
                     onSelect = { navigator.selectTab(Route.tabs[it]) },
-                    fab = { Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = top.route == Route.Today && start == StartMode.TODAY) },
+                    fab = { Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime)) },
                 )
             }
         }
@@ -330,7 +365,22 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             TabRoot(stringResource(if (signedIn) Res.string.hist_kicker else Res.string.hist_kickerLocal), stringResource(Res.string.hist_title), navigator, shell, openReadiness)
         }
         Route.Settings -> SubScreen(stringResource(Res.string.set_title), navigator)
-        is Route.Edit -> SubScreen(stringResource(if (route.alarmId == null) Res.string.edit_titleNew else Res.string.edit_title), navigator)
+        is Route.Edit -> {
+            val ports = LocalPlatformPorts.current
+            val items = ports.alarms.alarms.collectAsStateWithLifecycle().value
+            val signedIn = ports.account.account.collectAsStateWithLifecycle().value != null
+            val readiness = shell.readiness.collectAsStateWithLifecycle().value
+            val wall = LocalWallClock.current
+            val format = rememberTimeFormat()
+            EditorScreen(
+                alarmId = route.alarmId,
+                item = route.alarmId?.let { id -> items?.firstOrNull { it.id == id } },
+                signedIn = signedIn,
+                onClose = { navigator.back() },
+                onOutcome = { outcome -> afterEdit(outcome, actions, ports, readiness, wall.value, format) },
+                onStartAccount = { actions.say(UiText.of(Res.string.app_placeholder)) }, // the account path: A6
+            )
+        }
     }
 }
 
@@ -395,6 +445,62 @@ private fun PlaceholderNote(modifier: Modifier) {
 /** The readiness sheet's mode: closed, open, or open after the first save (ready.firstTitle). */
 enum class ReadinessSheetMode { CLOSED, OPEN, FIRST }
 
+/**
+ * After the editor (design `completeSave`): the first save on this device, one that may not ring on time, or one the
+ * OS refused to schedule (A2 review M1: never “예약했어요”) shows the result over 오늘 (readiness offered there); any
+ * other save returns to 오늘 with “예약했어요 · {when}” and 실행 취소. Undo restores the saved fields as they were (a new
+ * alarm is deleted again).
+ */
+private fun afterEdit(
+    outcome: EditorViewModel.Outcome,
+    actions: ShellActions,
+    ports: PlatformPorts,
+    readiness: Map<ReadinessIssue, ReadinessState>,
+    wall: WallClock,
+    format: TimeFormat,
+) {
+    val navigator = actions.navigator
+    when (outcome) {
+        is EditorViewModel.Outcome.Saved -> {
+            val first = !ports.settings.onboarded.value
+            ports.settings.setOnboarded()
+            val risk = readiness.any { (check, state) -> check != ReadinessIssue.BATTERY_OPTIMIZATION && state != ReadinessState.OK }
+            val refused = outcome.item.next?.failed == true || outcome.item.sync == AlarmSync.FAILED
+            if (first || risk || refused) {
+                navigator.resetTo(Route.Result(outcome.item.id, updated = outcome.updated, first = first))
+                return
+            }
+            navigator.selectTab(Route.Today)
+            val next = outcome.item.next
+            val text = if (next == null) UiText.of(Res.string.res_snackOff) else {
+                val local = next.at.toLocalDateTime(wall.zone)
+                LarmuText.res_snack(`when` = LarmuText.app_when(day = dayUiText(local.date, wall.date, ports.localeFormat), time = format.text(local.time)))
+            }
+            actions.snack(text, UiText.of(Res.string.snack_undo)) {
+                val id = outcome.item.id
+                val undone = outcome.before?.let { ports.alarms.savePersonal(it) != null } ?: ports.alarms.delete(id)
+                actions.say(UiText.of(if (undone) Res.string.res_undone else Res.string.res_undoStale))
+            }
+        }
+        EditorViewModel.Outcome.Deleted -> {
+            navigator.selectTab(Route.Today)
+            actions.say(UiText.of(Res.string.da_toast))
+        }
+        EditorViewModel.Outcome.Gone -> navigator.back()
+        EditorViewModel.Outcome.Failed -> actions.say(UiText.of(Res.string.app_editor_saveFailed))
+    }
+}
+
+/**
+ * The floating tab bar: on tab roots, not on 첫 시작 (오늘 not yet itself), and not while the keyboard shows (A1 review
+ * L6: it would sit on the keyboard and hide the field).
+ */
+internal fun showTabBar(top: Route, todayIsToday: Boolean, imeVisible: Boolean): Boolean =
+    top.isTab && !(top == Route.Today && !todayIsToday) && !imeVisible
+
+/** The FAB: on 오늘 itself only, and not while the keyboard shows. */
+internal fun showFab(top: Route, todayIsToday: Boolean, imeVisible: Boolean): Boolean = top == Route.Today && todayIsToday && !imeVisible
+
 /** What the screens of the shell call back into: navigation, the readiness sheet, the test ring and snackbars. */
 private class ShellActions(
     val navigator: Navigator,
@@ -403,6 +509,9 @@ private class ShellActions(
     val openReadiness: (ReadinessSheetMode) -> Unit,
     val startTest: () -> Unit,
     val say: (UiText) -> Unit,
+    /** A snackbar with one action (실행 취소); the action runs in the shell's scope, after the screen may be gone. */
+    val snack: (UiText, UiText, suspend () -> Unit) -> Unit,
+    val scope: CoroutineScope,
 )
 
 /** 오늘 as the first start (design `welcome`), as itself, or not known yet (the ledger is being read). */

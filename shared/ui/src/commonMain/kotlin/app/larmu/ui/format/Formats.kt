@@ -95,11 +95,14 @@ fun spokenTime(time: LocalTime): String {
 
 /** design `fmt.date`: 오늘 · 내일 · 어제, otherwise the weekday and date. */
 @Composable
-fun dayText(date: LocalDate, today: LocalDate): String = when (today.daysUntil(date)) {
-    0 -> stringResource(Res.string.app_date_today)
-    1 -> stringResource(Res.string.app_date_tomorrow)
-    -1 -> stringResource(Res.string.app_date_yesterday)
-    else -> LocalPlatformPorts.current.localeFormat.formatDate(date, DateStyle.WEEKDAY_SHORT)
+fun dayText(date: LocalDate, today: LocalDate): String = dayUiText(date, today, LocalPlatformPorts.current.localeFormat).resolve()
+
+/** [dayText] for a message built outside composition (a snackbar's “내일 07:00”). */
+fun dayUiText(date: LocalDate, today: LocalDate, format: app.larmu.ui.platform.LocaleFormat): UiText = when (today.daysUntil(date)) {
+    0 -> UiText.of(Res.string.app_date_today)
+    1 -> UiText.of(Res.string.app_date_tomorrow)
+    -1 -> UiText.of(Res.string.app_date_yesterday)
+    else -> UiText.Raw(format.formatDate(date, DateStyle.WEEKDAY_SHORT))
 }
 
 /** design `fmt.dateLong` (the 오늘 kicker): 10월 24일 토요일 · Saturday, Oct 24. */

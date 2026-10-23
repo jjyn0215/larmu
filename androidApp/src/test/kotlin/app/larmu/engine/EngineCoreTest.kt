@@ -507,6 +507,29 @@ class EngineCoreTest {
         assertEquals(kst("2026-10-21T06:30"), moved.next!!.at)
     }
 
+    /** A3 editor: one save updates the definition (a new version only for a rule change), the ringing mode and the snooze. */
+    @Test fun theEditorSavesTitleRuleModeAndSnoozeLocally() {
+        val alarm = create()
+        val s = rig.session()
+        val later = daily.copy(localTime = LocalTime(7, 30))
+        assertEquals(alarm, rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Gym", later, RingingMode.VIBRATE_ONLY, 10)))
+        val saved = rig.core.localAlarm(alarm)!!
+        assertEquals("Gym", saved.definition.title)
+        assertEquals(later, saved.definition.schedule.rule)
+        assertEquals(2, saved.definition.scheduleVersion)
+        assertEquals(RingingMode.VIBRATE_ONLY, saved.mode)
+        assertEquals(10, saved.snoozeMinutes)
+        assertEquals(setOf(occ(alarm, "2026-10-20T07:30", 2), occ(alarm, "2026-10-21T07:30", 2)), rig.os.armed.keys)
+        assertTrue(rig.de.snapshot.entries.all { it.mode == RingingMode.VIBRATE_ONLY && it.snoozeMinutes == 10 }, "the DE copy follows")
+        assertEquals(0, rig.ledger.outboxCount(s.ns, "PENDING"), "local first: nothing waits for the server")
+        // Only the title: same schedule version, same occurrences.
+        assertEquals(alarm, rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Gym 2", later, RingingMode.VIBRATE_ONLY, 10)))
+        assertEquals(2, rig.core.localAlarm(alarm)!!.definition.scheduleVersion)
+        assertEquals(null, rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Gym", later, RingingMode.SOUND, 7)), "snooze is 5, 10 or 15")
+        val made = assertNotNull(rig.core.saveLocalAlarm(null, EngineCore.NewAlarm("New", daily)))
+        assertEquals("New", rig.core.localAlarm(made)!!.definition.title)
+    }
+
     /** A2 review L5: the 오늘 switch is for personal alarms; a group alarm's is participation (A4), the engine refuses it. */
     @Test fun theSwitchRefusesAGroupAlarm() {
         val s = rig.session()
@@ -517,6 +540,8 @@ class EngineCoreTest {
         rig.core.reconcileAll("SYNC")
         val armed = rig.os.armed.keys.toSet()
         assertEquals(false, rig.core.setAlarmEnabled(alarm, false))
+        assertEquals(null, rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Mine", daily)), "the editor's local save refuses it too")
+        assertEquals(null, rig.core.localAlarm(alarm), "not a personal alarm to edit here")
         assertEquals(armed, rig.os.armed.keys, "nothing changed")
         assertTrue(rig.ledger.loadRecord(s.ns, alarm)!!.definition!!.schedule.rule.enabled)
     }

@@ -51,6 +51,22 @@ fun Dial24(
     size: Dp,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit = {},
+) = Dial24(nowMinute, { targetMinute.toFloat() }, showArc, h24, size, modifier, handle = false, content = content)
+
+/**
+ * [target] is read while drawing (fractional minutes while the editing dial spins); [handle] draws the editor's grab
+ * handle (css `.dial .handle`) instead of the glowing target dot.
+ */
+@Composable
+fun Dial24(
+    nowMinute: Int,
+    target: () -> Float,
+    showArc: Boolean,
+    h24: Boolean,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    handle: Boolean,
+    content: @Composable ColumnScope.() -> Unit = {},
 ) {
     val c = LocalAppColors.current
     val live = LocalLiveColors.current
@@ -67,21 +83,28 @@ fun Dial24(
                 for (i in 0 until 48) {
                     val major = i % 12 == 0
                     val inner = R - if (major) 18f else if (i % 2 == 0) 13f else 11f
-                    drawLine(if (major) live.sky.ink2 else c.dialTick, point(i * 30, R - 8f), point(i * 30, inner), if (major) 1.4f else 1f, StrokeCap.Round)
+                    drawLine(if (major) live.sky.ink2 else c.dialTick, point(i * 30f, R - 8f), point(i * 30f, inner), if (major) 1.4f else 1f, StrokeCap.Round)
                 }
                 // 11 view-box units like the SVG text: measured in unscaled px, so neither density nor font scale applies twice.
                 labels.forEachIndexed { i, text ->
                     val layout = measurer.measure(text, labelStyle.copy(color = live.sky.ink2, fontSize = (11f / density / fontScale).sp))
-                    val at = point(if (i == 0) 360 else 1080, R - 32f)
+                    val at = point(if (i == 0) 360f else 1080f, R - 32f)
                     drawText(layout, topLeft = Offset(at.x - layout.size.width / 2f, at.y + 4f - layout.size.height * 0.78f))
                 }
                 icon(sun, Offset(C - 9f, C + R - 41f), c.arcB)
                 icon(listOf(moon), Offset(C - 9f, C - R + 23f), c.arcA)
-                if (showArc) arc(nowMinute, targetMinute, Brush.linearGradient(listOf(c.arcA, c.arcB), Offset.Zero, Offset(VIEW, VIEW)))
-                drawCircle(live.sky.ink, 4f, point(nowMinute, R))
-                val target = point(targetMinute, R)
-                drawCircle(Brush.radialGradient(listOf(c.arcB.copy(alpha = 0.55f), Color.Transparent), target, 15f), 15f, target)
-                drawCircle(c.arcB, 7f, target)
+                val minute = target()
+                if (showArc) arc(nowMinute.toFloat(), minute, Brush.linearGradient(listOf(c.arcA, c.arcB), Offset.Zero, Offset(VIEW, VIEW)))
+                drawCircle(live.sky.ink, 4f, point(nowMinute.toFloat(), R))
+                val at = point(minute, R)
+                if (handle) {
+                    drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent), at + Offset(0f, 2f), 25f), 25f, at + Offset(0f, 2f))
+                    drawCircle(c.dismiss, 15f, at)
+                    drawCircle(c.arcB, 15f, at, style = Stroke(3f))
+                } else {
+                    drawCircle(Brush.radialGradient(listOf(c.arcB.copy(alpha = 0.55f), Color.Transparent), at, 15f), 15f, at)
+                    drawCircle(c.arcB, 7f, at)
+                }
             }
         }
         Column(Modifier.padding(horizontal = 30.dp), horizontalAlignment = Alignment.CenterHorizontally, content = content)
@@ -97,7 +120,7 @@ private val SUN = listOf("M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z", "M12 3v2M12 19v2M
 private const val MOON = "M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"
 
 /** Minute of the day on the ring: 0 at the top, clockwise. */
-private fun point(minute: Int, radius: Float): Offset {
+private fun point(minute: Float, radius: Float): Offset {
     val a = minute / 1440.0 * 2 * PI - PI / 2
     return Offset((C + radius * cos(a)).toFloat(), (C + radius * sin(a)).toFloat())
 }
@@ -111,7 +134,7 @@ private fun DrawScope.icon(paths: List<androidx.compose.ui.graphics.Path>, at: O
 }
 
 /** Clockwise from [from] to [to] (design `arcPath`); nothing when they are within a minute. */
-private fun DrawScope.arc(from: Int, to: Int, brush: Brush) {
+private fun DrawScope.arc(from: Float, to: Float, brush: Brush) {
     val sweep = ((to - from) % 1440 + 1440) % 1440
     if (sweep < 1) return
     drawArc(brush, startAngle = from / 1440f * 360f - 90f, sweepAngle = sweep / 1440f * 360f, useCenter = false,
