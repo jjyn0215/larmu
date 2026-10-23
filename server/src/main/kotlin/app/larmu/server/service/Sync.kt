@@ -102,6 +102,10 @@ class Sync(private val app: App) {
         Memberships.selectAll().where { (Memberships.userId eq userId) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }
 
     /** Still a valid session for the stream (epochs, revocation, deletion) — re-checked on every wake (PRD 6.4 세션). */
+    /** S1-d: the reason kept on this revoked session ([app.larmu.shared.protocol.SessionRevokeReason]), if any. */
+    fun Transaction.revokedReason(p: Principal): String? =
+        sqlQuery("SELECT revoked_reason FROM sessions WHERE id = ? AND revoked_reason IS NOT NULL", p.sessionId) { it.getString(1) }.singleOrNull()
+
     fun Transaction.sessionStillValid(p: Principal): Boolean = sqlQuery(
         """SELECT 1 FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
            WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND d.revoked_at IS NULL AND d.session_epoch = s.session_epoch

@@ -26,6 +26,8 @@ import kotlinx.serialization.json.JsonObject
  * Error body for every non-2xx response. [memberState] only on an action 409 so the client can reconcile (M1).
  * G2: an alarm PATCH/DELETE 409 also carries [latestAlarm] and a participation PUT 409 carries [participation], so the
  * client can compare/adopt without a second read.
+ * S1-d: a 401 `SESSION_REVOKED` carries [reason] ([SessionRevokeReason]); a 422 `RINGER_LIMIT_EXCEEDED` carries
+ * [activeRingers], the caller's other browsers ringing now (name, last access), so the user can turn one off and retry.
  */
 @Serializable
 data class ApiError(
@@ -36,6 +38,8 @@ data class ApiError(
     val memberState: OwnStateDto? = null,
     val latestAlarm: AlarmDto? = null,
     val participation: ParticipationDto? = null,
+    val reason: String? = null,
+    val activeRingers: List<DeviceDto>? = null,
 )
 
 @Serializable enum class HourCycle { H12, H23 }
@@ -151,10 +155,30 @@ data class DeviceDto(
     /** G1 summary in GET /devices: alarms this device should hold that are not applied yet (PENDING/SENT) or FAILED. */
     val pendingAlarms: Int? = null,
     val failedAlarms: Int? = null,
+    /** S1-d: on WEB rows only — this browser is registered for “이 브라우저에서 울리기” (`PUT /devices/{id}/ringer`). */
+    val ringerEnabled: Boolean? = null,
 )
 
+/**
+ * GET /devices. [alarmDeviceLimit] and the S1-d web limits come from the account's plan. [activeAlarmDevices] may exceed
+ * [alarmDeviceLimit] for devices active before a lower limit (kept, FR-004 자동 축출 없음; new activations are refused).
+ */
 @Serializable
-data class DeviceList(val devices: List<DeviceDto>, val activeAlarmDevices: Int, val alarmDeviceLimit: Int)
+data class DeviceList(
+    val devices: List<DeviceDto>,
+    val activeAlarmDevices: Int,
+    val alarmDeviceLimit: Int,
+    /** S1-d: browsers registered to ring, and the plan's limits for them and for signed-in web sessions. */
+    val activeWebRingers: Int? = null,
+    val webRingerLimit: Int? = null,
+    val webSessionLimit: Int? = null,
+)
+
+/**
+ * S1-d PUT /devices/{id}/ringer on a WEB row of the caller. On: only that browser's own session (403 RINGER_SELF_ONLY),
+ * within the plan (422 RINGER_LIMIT_EXCEEDED + [ApiError.activeRingers]). Off: any own session, web or app. Answer: [DeviceDto].
+ */
+@Serializable data class RingerUpdate(val enabled: Boolean)
 
 /** Native session secret: shown once, sent as `Authorization: Bearer <sessionToken>`. */
 @Serializable
@@ -178,7 +202,15 @@ data class WebSessionResponse(
     val csrfToken: String,
     @Serializable(DecimalLongSerializer::class) val sessionEpoch: Long,
     @Serializable(UtcInstantSerializer::class) val expiresAt: Instant,
+    /** S1-d: older web sessions this sign-in revoked to stay within the plan (they get [SessionRevokeReason.REPLACED_BY_NEW_WEB_SESSION]). */
+    val replacedWebSessions: Int? = null,
 )
+
+/** S1-d [ApiError.reason] of a 401 `SESSION_REVOKED` (also the `reason` of SSE `event: session-revoked`). */
+object SessionRevokeReason {
+    /** A newer web sign-in of the account took the plan's last web session slot: “다른 브라우저에서 로그인해서 로그아웃됐어요”. */
+    const val REPLACED_BY_NEW_WEB_SESSION = "REPLACED_BY_NEW_WEB_SESSION"
+}
 
 @Serializable data class CsrfResponse(val csrfToken: String)
 
@@ -714,6 +746,7 @@ object SseEvents {
     const val ENVELOPE = "envelope"
     const val GROUP = "group"
     const val USER = "user"
+    /** Data `{}`, or `{"reason":…}` with a [SessionRevokeReason] (S1-d). */
     const val SESSION_REVOKED = "session-revoked"
     const val KIND_GROUP_STATUS = "GROUP_STATUS"
     const val KIND_DEVICES = "DEVICES"

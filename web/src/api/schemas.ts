@@ -52,9 +52,21 @@ export const BindingDto = z.object({ deviceId: z.string(), alarmId: z.string(), 
 
 export const AlarmDto = z.object({ definition: AlarmDefinitionDto, participation: opt(ParticipationDto), canEdit: z.boolean(), membershipEpoch: opt(decimal) });
 
+/** [ringerEnabled] (S1-d): WEB rows only — the browser is registered for “이 브라우저에서 울리기”. */
+export const DeviceDto = z.object({
+  deviceId: z.string(), platform: Platform, alarmEnabled: z.boolean(), capabilities: z.array(z.string()), engineVersion: opt(z.string()),
+  planAlgorithmVersion: opt(int), tzdbVersion: opt(z.string()), schemaVersion: opt(int), appVersion: opt(z.string()), osVersion: opt(z.string()),
+  hasPushToken: z.boolean(), lastSeenAt: opt(instant), createdAt: instant, current: z.boolean(), displayName: opt(z.string()),
+  pendingAlarms: opt(int), failedAlarms: opt(int), ringerEnabled: opt(z.boolean()),
+});
+
+/**
+ * S1-d: a 401 `SESSION_REVOKED` carries [reason] (`REPLACED_BY_NEW_WEB_SESSION`: a newer web sign-in replaced this browser);
+ * a 422 `RINGER_LIMIT_EXCEEDED` carries [activeRingers], the other browsers ringing now.
+ */
 export const ApiError = z.object({
   code: z.string(), messageKey: z.string(), requestId: z.string(), currentRevision: opt(decimal), memberState: opt(OwnStateDto),
-  latestAlarm: opt(AlarmDto), participation: opt(ParticipationDto),
+  latestAlarm: opt(AlarmDto), participation: opt(ParticipationDto), reason: opt(z.string()), activeRingers: opt(z.array(DeviceDto)),
 });
 
 // ------------------------------------------------------------------ account / devices / sessions
@@ -65,16 +77,15 @@ export const ProfileDto = z.object({
   profileRevision: decimal,
 });
 
-export const DeviceDto = z.object({
-  deviceId: z.string(), platform: Platform, alarmEnabled: z.boolean(), capabilities: z.array(z.string()), engineVersion: opt(z.string()),
-  planAlgorithmVersion: opt(int), tzdbVersion: opt(z.string()), schemaVersion: opt(int), appVersion: opt(z.string()), osVersion: opt(z.string()),
-  hasPushToken: z.boolean(), lastSeenAt: opt(instant), createdAt: instant, current: z.boolean(), displayName: opt(z.string()),
-  pendingAlarms: opt(int), failedAlarms: opt(int),
+/** Limits come from the account's plan (S1-d); [activeAlarmDevices] may exceed [alarmDeviceLimit] for devices active before a lower limit. */
+export const DeviceList = z.object({
+  devices: z.array(DeviceDto), activeAlarmDevices: int, alarmDeviceLimit: int, activeWebRingers: opt(int), webRingerLimit: opt(int),
+  webSessionLimit: opt(int),
 });
 
-export const DeviceList = z.object({ devices: z.array(DeviceDto), activeAlarmDevices: int, alarmDeviceLimit: int });
-
-export const WebSessionResponse = z.object({ userId: z.string(), deviceId: z.string(), csrfToken: z.string(), sessionEpoch: decimal, expiresAt: instant });
+export const WebSessionResponse = z.object({
+  userId: z.string(), deviceId: z.string(), csrfToken: z.string(), sessionEpoch: decimal, expiresAt: instant, replacedWebSessions: opt(int),
+});
 export const CsrfResponse = z.object({ csrfToken: z.string() });
 export const ReauthResponse = z.object({ validUntil: instant });
 

@@ -2,7 +2,7 @@ package app.larmu.server.db
 
 import org.jetbrains.exposed.sql.Table
 
-/** Exposed mirrors of the Flyway schema (V2 core, V3 apply evidence, V4 S1-b columns); these objects never create tables. */
+/** Exposed mirrors of the Flyway schema (V2 core, V3 apply evidence, V4 S1-b columns, V5 S1-d plans); these objects never create tables. */
 object Users : Table("users") {
     val id = uuid("id")
     val authSubject = text("auth_subject").nullable()
@@ -22,6 +22,8 @@ object Users : Table("users") {
     val profileRevision = long("profile_revision")
     val deletionStatus = text("deletion_status")
     val deletionRequestedAt = instant("deletion_requested_at").nullable()
+    /** V5: [app.larmu.server.service.Plan] name. */
+    val plan = text("plan")
     val createdAt = instant("created_at")
     val updatedAt = instant("updated_at")
     override val primaryKey = PrimaryKey(id)
@@ -47,6 +49,8 @@ object Devices : Table("devices") {
     val lastSeenAt = instant("last_seen_at").nullable()
     val revokedAt = instant("revoked_at").nullable()
     val displayName = text("display_name").nullable()
+    /** V5: since when this browser row rings (“이 브라우저에서 울리기”); null = not registered. WEB rows that are not revoked only. */
+    val ringerEnabledAt = instant("ringer_enabled_at").nullable()
     val createdAt = instant("created_at")
     val updatedAt = instant("updated_at")
     override val primaryKey = PrimaryKey(id)
@@ -65,6 +69,8 @@ object Sessions : Table("sessions") {
     val lastUsedAt = instant("last_used_at")
     val expiresAt = instant("expires_at")
     val revokedAt = instant("revoked_at").nullable()
+    /** V5: why the session ended when the client must be told (401 SESSION_REVOKED + reason); null for other revocations. */
+    val revokedReason = text("revoked_reason").nullable()
     override val primaryKey = PrimaryKey(id)
 }
 

@@ -9,6 +9,7 @@ import app.larmu.server.db.sqlQuery
 import app.larmu.server.db.sqlUpdate
 import app.larmu.server.db.uuid
 import app.larmu.server.db.instant
+import app.larmu.server.http.ApiException
 import app.larmu.server.http.badRequest
 import app.larmu.server.http.conflict
 import app.larmu.server.http.forbidden
@@ -32,10 +33,13 @@ import app.larmu.shared.protocol.ProfileUpdate
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.ReauthResponse
 import app.larmu.shared.protocol.RevokeScope
+import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SessionGrant
+import app.larmu.shared.protocol.SessionRevokeReason
 import app.larmu.shared.protocol.ApplyState
 import app.larmu.shared.protocol.SyncFetchReason
 import app.larmu.shared.protocol.WebSessionResponse
+import io.ktor.http.HttpStatusCode
 import kotlinx.datetime.Instant
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -96,6 +100,7 @@ fun ResultRow.toDeviceDto(currentDevice: UUID?) = DeviceDto(
     schemaVersion = this[Devices.schemaVersion], appVersion = this[Devices.appVersion], osVersion = this[Devices.osVersion],
     hasPushToken = this[Devices.pushTokenHash] != null, lastSeenAt = this[Devices.lastSeenAt], createdAt = this[Devices.createdAt],
     current = this[Devices.id] == currentDevice, displayName = this[Devices.displayName],
+    ringerEnabled = if (this[Devices.platform] == Platform.WEB.name) this[Devices.ringerEnabledAt] != null else null,
 )
 
 private fun capabilitiesJson(list: List<String>): String {
@@ -224,7 +229,8 @@ class Accounts(private val app: App) {
     /**
      * POST /devices: installation login. The same (user, installationId) is the same device (idempotent), every login is a
      * new sessionEpoch and the previous session of that device is revoked. Active alarm devices are counted under the user
-     * row lock, so concurrent registrations cannot exceed 5 (FR-004 422 DEVICE_LIMIT_EXCEEDED, 자동 축출 없음).
+     * row lock, so concurrent registrations cannot exceed the plan's limit (FR-004 422 DEVICE_LIMIT_EXCEEDED, 자동 축출 없음).
+     * A device already receiving keeps receiving on re-login even when the account is above a lowered limit (S1-d).
      */
     suspend fun registerDevice(req: DeviceRegistration, ip: String, requestId: String): DeviceLoginResponse {
         limitIp(ip, "login")
@@ -243,7 +249,9 @@ class Accounts(private val app: App) {
             val existing = Devices.selectAll().where { (Devices.userId eq userId) and (Devices.installationId eq req.installationId) }.forUpdate().singleOrNull()
             if (existing != null && existing[Devices.platform] != req.platform.name) conflict("PLATFORM_MISMATCH")
             val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
-            if (req.alarmEnabled && !wasAlarm && countAlarmDevices(userId, existing?.get(Devices.id)) >= Limits.ALARM_DEVICES) policy("DEVICE_LIMIT_EXCEEDED")
+            if (req.alarmEnabled && !wasAlarm && countAlarmDevices(userId, existing?.get(Devices.id)) >= entitlements(app, userId).alarmDevices) {
+                policy("DEVICE_LIMIT_EXCEEDED")
+            }
             val deviceId = existing?.get(Devices.id) ?: UUID.randomUUID()
             val epoch = (existing?.get(Devices.sessionEpoch) ?: 0) + 1
             if (existing == null) {
@@ -274,7 +282,10 @@ class Accounts(private val app: App) {
         }
     }
 
-    /** POST /sessions/web: a browser is a WEB device row with alarmEnabled=false and a cookie session (FR-029). */
+    /**
+     * POST /sessions/web: a browser is a WEB device row with alarmEnabled=false and a cookie session (FR-029). The account keeps
+     * at most its plan's web sessions (S1-d): older ones are revoked by [replaceOldWebSessions].
+     */
     suspend fun webSession(idToken: String, ip: String, requestId: String): Pair<WebSessionResponse, String> {
         limitIp(ip, "login")
         val identity = app.verifier.verify(idToken)
@@ -285,7 +296,7 @@ class Accounts(private val app: App) {
             val userId = user[Users.id]
             // Browsers whose sessions expired or ended are retired so WEB rows do not pile up (review M-3).
             sqlUpdate(
-                "UPDATE devices SET revoked_at = ?, updated_at = ? WHERE user_id = ? AND platform = 'WEB' AND revoked_at IS NULL AND NOT EXISTS " +
+                "UPDATE devices SET revoked_at = ?, ringer_enabled_at = NULL, updated_at = ? WHERE user_id = ? AND platform = 'WEB' AND revoked_at IS NULL AND NOT EXISTS " +
                     "(SELECT 1 FROM sessions s WHERE s.device_id = devices.id AND s.revoked_at IS NULL AND s.expires_at > ?)", now, now, userId, now)
             val deviceId = UUID.randomUUID()
             Devices.insert {
@@ -293,15 +304,40 @@ class Accounts(private val app: App) {
                 it[alarmEnabled] = false; it[capabilities] = "[]"; it[sessionEpoch] = 1; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
             }
             val (sessionId, token) = newSession(userId, deviceId, SessionKind.WEB, 1, user[Users.accountEpoch], now)
+            val replaced = replaceOldWebSessions(userId, deviceId, now, requestId)
             notifyUserDevices(userId)
             audit(app, requestId, "WEB_LOGIN", userId, null, null, "OK")
-            WebSessionResponse(userId.toString(), deviceId.toString(), csrfToken(sessionId), 1, now + SessionPolicy.WEB_TTL) to token
+            WebSessionResponse(userId.toString(), deviceId.toString(), csrfToken(sessionId), 1, now + SessionPolicy.WEB_TTL,
+                replacedWebSessions = replaced.takeIf { it > 0 }) to token
         }
+    }
+
+    /**
+     * S1-d: after a web sign-in, keeps the account within its plan's web sessions, [keep] (the new browser) included. The others
+     * go oldest sign-in first; each ends like a logout of that browser (row retired, ringing released, its open streams told)
+     * with the reason REPLACED_BY_NEW_WEB_SESSION, so that tab's next request gets 401 SESSION_REVOKED with it. Runs under the
+     * user row lock, so concurrent sign-ins cannot both stay above the limit.
+     */
+    private fun Transaction.replaceOldWebSessions(userId: UUID, keep: UUID, now: Instant, requestId: String): Int {
+        val limit = entitlements(app, userId).webSessions
+        val others = sqlQuery(
+            """SELECT d.id, max(s.created_at) AS signed_in FROM devices d JOIN sessions s ON s.device_id = d.id
+               WHERE d.user_id = ? AND d.platform = 'WEB' AND d.revoked_at IS NULL AND d.id <> ? AND s.revoked_at IS NULL AND s.expires_at > ?
+               GROUP BY d.id ORDER BY signed_in DESC, d.id""", userId, keep, now) { it.uuid("id")!! }
+        val replaced = others.drop(maxOf(limit - 1, 0))
+        for (device in replaced) {
+            revokeDevice(userId, device, now, removeDevice = true, notifyDevice = false, reason = SessionRevokeReason.REPLACED_BY_NEW_WEB_SESSION)
+            audit(app, requestId, "WEB_SESSION_REPLACED", userId, "device", device.toString(), "SESSION_LIMIT")
+        }
+        return replaced.size
     }
 
     fun csrfToken(sessionId: UUID) = Crypto.hmacHex(app.keys.csrf, sessionId.toString())
 
-    /** Resolves `Authorization: Bearer` (native) or the session cookie (web). Any epoch mismatch is 401 (PRD 6.4 세션). */
+    /**
+     * Resolves `Authorization: Bearer` (native) or the session cookie (web). Any epoch mismatch is 401 (PRD 6.4 세션): a session
+     * revoked with a reason the client must show is 401 SESSION_REVOKED + reason (S1-d), everything else 401 UNAUTHENTICATED.
+     */
     suspend fun authenticate(bearer: String?, cookie: String?): Principal {
         val (token, kind) = when {
             bearer != null -> bearer to SessionKind.NATIVE
@@ -310,6 +346,7 @@ class Accounts(private val app: App) {
         }
         if (token.length !in 20..200) unauthorized()
         val now = clock.now()
+        val hash = Crypto.sha256Hex(token)
         return app.db.tx {
             val row = sqlQuery(
                 """SELECT s.id AS session_id, s.user_id, s.device_id, s.kind, s.session_epoch, s.account_epoch, s.reauth_at, s.last_used_at,
@@ -317,12 +354,16 @@ class Accounts(private val app: App) {
                    FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
                    WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND d.revoked_at IS NULL
                      AND d.session_epoch = s.session_epoch AND u.account_epoch = s.account_epoch AND u.deletion_status = 'ACTIVE'""",
-                Crypto.sha256Hex(token), now,
+                hash, now,
             ) { rs ->
                 Principal(rs.uuid("user_id")!!, rs.uuid("device_id")!!, rs.uuid("session_id")!!, SessionKind.valueOf(rs.getString("kind")),
                     Platform.valueOf(rs.getString("platform")), rs.getLong("session_epoch"), rs.getLong("account_epoch"),
                     rs.getBoolean("alarm_enabled"), rs.instant("reauth_at")) to rs.instant("last_used_at")!!
-            }.singleOrNull() ?: unauthorized()
+            }.singleOrNull() ?: run {
+                val reason = sqlQuery("SELECT revoked_reason FROM sessions WHERE token_hash = ? AND revoked_reason IS NOT NULL", hash) { it.getString(1) }.singleOrNull()
+                if (reason != null) throw ApiException(HttpStatusCode.Unauthorized, "SESSION_REVOKED", reason = reason)
+                unauthorized()
+            }
             val (principal, lastUsed) = row
             if (principal.kind != kind) unauthorized()
             if (now - lastUsed > SessionPolicy.TOUCH_INTERVAL) {
@@ -356,13 +397,19 @@ class Accounts(private val app: App) {
         if (clock.now() - at > SessionPolicy.REAUTH_WINDOW) unauthorized("REAUTH_REQUIRED")
     }
 
-    /** Revokes one device's session and routing (logout / DELETE /devices/{id}); the journal survives restores. */
-    fun Transaction.revokeDevice(userId: UUID, deviceId: UUID, now: Instant, removeDevice: Boolean, notifyDevice: Boolean) {
+    /**
+     * Revokes one device's session and routing (logout / DELETE /devices/{id}); the journal survives restores. A browser's ringing
+     * registration ends with its session (S1-d). [reason] is kept on the revoked sessions when their next request must say why.
+     */
+    fun Transaction.revokeDevice(userId: UUID, deviceId: UUID, now: Instant, removeDevice: Boolean, notifyDevice: Boolean, reason: String? = null) {
         val device = Devices.selectAll().where { (Devices.id eq deviceId) and (Devices.userId eq userId) }.forUpdate().singleOrNull() ?: notFound()
         val oldEpoch = device[Devices.sessionEpoch]
-        Sessions.update({ (Sessions.deviceId eq deviceId) and Sessions.revokedAt.isNull() }) { it[revokedAt] = now }
+        Sessions.update({ (Sessions.deviceId eq deviceId) and Sessions.revokedAt.isNull() }) {
+            it[revokedAt] = now
+            if (reason != null) it[revokedReason] = reason
+        }
         Devices.update({ Devices.id eq deviceId }) {
-            it[sessionEpoch] = oldEpoch + 1; it[updatedAt] = now
+            it[sessionEpoch] = oldEpoch + 1; it[updatedAt] = now; it[ringerEnabledAt] = null
             if (removeDevice) { it[revokedAt] = now; it[alarmEnabled] = false }
         }
         if (notifyDevice && device[Devices.platform] == Platform.ANDROID.name) emitSessionRevoked(app, userId, deviceId, oldEpoch)
@@ -387,9 +434,13 @@ class Accounts(private val app: App) {
         audit(app, requestId, "SESSION_REVOKE", p.userId, null, null, scope.name)
     }
 
-    /** GET /devices with the G1 summary: alarms the device should hold that are not applied yet (PENDING/SENT) or FAILED. */
+    /**
+     * GET /devices with the G1 summary: alarms the device should hold that are not applied yet (PENDING/SENT) or FAILED, and the
+     * plan's limits (S1-d).
+     */
     fun Transaction.listDevices(p: Principal): DeviceList {
         val rows = liveDevices(app, p.userId)
+        val limits = entitlements(app, p.userId)
         val alarmRows = rows.filter { it[Devices.platform] != Platform.WEB.name }
         val states = applyStates(p.userId, with(Alarms(app)) { participatingAlarms(p.userId) }, alarmRows).entries.groupBy({ it.key.first }, { it.value.applyState })
         return DeviceList(rows.map { r ->
@@ -398,7 +449,9 @@ class Accounts(private val app: App) {
                 val mine = states[r[Devices.id]].orEmpty()
                 dto.copy(pendingAlarms = mine.count { it == ApplyState.PENDING || it == ApplyState.SENT }, failedAlarms = mine.count { it == ApplyState.FAILED })
             }
-        }, rows.count { it[Devices.alarmEnabled] }, Limits.ALARM_DEVICES)
+        }, rows.count { it[Devices.alarmEnabled] }, limits.alarmDevices,
+            activeWebRingers = rows.count { it[Devices.platform] == Platform.WEB.name && it[Devices.ringerEnabledAt] != null },
+            webRingerLimit = limits.webRingers, webSessionLimit = limits.webSessions)
     }
 
     fun Transaction.updateDevice(p: Principal, deviceId: UUID, req: DeviceUpdate, requestId: String): DeviceDto {
@@ -408,7 +461,7 @@ class Accounts(private val app: App) {
         val now = clock.now()
         if (req.alarmEnabled == true && !device[Devices.alarmEnabled]) {
             if (device[Devices.platform] == Platform.WEB.name) policy("WEB_CANNOT_RECEIVE_ALARMS")
-            if (countAlarmDevices(p.userId, deviceId) >= Limits.ALARM_DEVICES) policy("DEVICE_LIMIT_EXCEEDED")
+            if (countAlarmDevices(p.userId, deviceId) >= entitlements(app, p.userId).alarmDevices) policy("DEVICE_LIMIT_EXCEEDED")
         }
         if (req.planAlgorithmVersion != null && req.planAlgorithmVersion != OccurrenceId.PLAN_ALGORITHM_VERSION) policy("PLAN_ALGORITHM_UNSUPPORTED")
         val name = req.displayName?.let { validDeviceName(it) }
@@ -451,6 +504,42 @@ class Accounts(private val app: App) {
         val position = Users.selectAll().where { Users.id eq p.userId }.single()[Users.eventSeq] + 1
         emitFetchHint(app, p.userId, SyncFetchReason.RESYNC, deviceId, position, push = PushRoute.ONLY_DEVICE, onlyDevice = deviceId)
         audit(app, requestId, "DEVICE_RESYNC", p.userId, "device", deviceId.toString(), "OK")
+    }
+
+    /**
+     * S1-d PUT /devices/{id}/ringer (FR-030 “이 브라우저에서 울리기”): registers or releases one of the caller's live browser rows.
+     * On is that browser's own session only (403 RINGER_SELF_ONLY) and is counted against the plan under the user row lock
+     * (422 RINGER_LIMIT_EXCEEDED with the browsers ringing now). Off works from any own session — another browser or the app —
+     * so a browser left ringing elsewhere can be released. Idempotent; device screens refresh (G10) and a released browser's
+     * `/ring-plan` answers 403 RINGER_NOT_ENABLED.
+     */
+    fun Transaction.setRinger(p: Principal, deviceId: UUID, req: RingerUpdate, requestId: String): DeviceDto {
+        Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
+        val live = liveDevices(app, p.userId)
+        if (live.none { it[Devices.id] == deviceId }) notFound()
+        val device = Devices.selectAll().where { (Devices.id eq deviceId) and Devices.revokedAt.isNull() }.forUpdate().singleOrNull() ?: notFound()
+        if (device[Devices.platform] != Platform.WEB.name) policy("RINGER_WEB_ONLY")
+        if (req.enabled && (p.kind != SessionKind.WEB || p.deviceId != deviceId)) forbidden("RINGER_SELF_ONLY")
+        val on = device[Devices.ringerEnabledAt] != null
+        if (req.enabled != on) {
+            if (req.enabled) {
+                val ringing = live.filter { it[Devices.platform] == Platform.WEB.name && it[Devices.ringerEnabledAt] != null && it[Devices.id] != deviceId }
+                if (ringing.size >= entitlements(app, p.userId).webRingers) {
+                    throw ApiException(HttpStatusCode.UnprocessableEntity, "RINGER_LIMIT_EXCEEDED", activeRingers = ringing.map { it.toDeviceDto(p.deviceId) })
+                }
+            }
+            val now = clock.now()
+            Devices.update({ Devices.id eq deviceId }) { it[ringerEnabledAt] = if (req.enabled) now else null; it[updatedAt] = now }
+            notifyUserDevices(p.userId)
+            audit(app, requestId, "WEB_RINGER", p.userId, "device", deviceId.toString(), if (req.enabled) "ON" else "OFF")
+        }
+        return Devices.selectAll().where { Devices.id eq deviceId }.single().toDeviceDto(p.deviceId)
+    }
+
+    /** S1-d: `/ring-plan` answers a web session only while its browser is registered to ring; native sessions as before. */
+    fun Transaction.requireRinger(p: Principal) {
+        if (p.kind != SessionKind.WEB) return
+        if (Devices.selectAll().where { Devices.id eq p.deviceId }.single()[Devices.ringerEnabledAt] == null) forbidden("RINGER_NOT_ENABLED")
     }
 
     /** G3: the device's model name as the user reads it (1..40 code points after trimming), stored in devices.display_name. */

@@ -11,13 +11,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Flyway V1→V4 on PostgreSQL 17.5, the V3→V4 upgrade with data, and commit-time NOTIFY of the delivery queue (PRD 6.2). */
+/** Flyway V1→V5 on PostgreSQL 17.5, the V3→V4 and V4→V5 upgrades with data, and commit-time NOTIFY of the delivery queue (PRD 6.2). */
 class DatabaseTest {
     @Test fun migrationsApplyAndNotifyFiresOnlyAfterCommit() {
         val name = Pg.freshDatabase()
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5"), versions)
             val legacy = db.blockingTx { sqlQuery("SELECT to_regclass('public.outbox') IS NULL") { it.getBoolean(1) } }.single()
             assertTrue(legacy, "M0 skeleton queue is replaced")
             DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { listener ->
@@ -87,7 +87,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5"), versions)
             val updatedBy = db.blockingTx { sqlQuery("SELECT id::text, updated_by::text FROM alarms") { it.getString(1) to it.getString(2) } }.toMap()
             assertEquals(mapOf(personal to u1, fresh to u2, edited to null, orphan to null), updatedBy)
             val groupRow = db.blockingTx {
@@ -109,6 +109,58 @@ class DatabaseTest {
                 sqlUpdate("UPDATE groups SET color = 5, owner_changed_at = now(), owner_change_reason = 'AUTO_LEFT', previous_owner_id = '$u2'")
                 sqlUpdate("UPDATE devices SET display_name = repeat('가', 40)")
             }
+        }
+    }
+
+    /**
+     * S1-d: a V4 database upgrades to V5 with its rows intact: every account FREE, no browser registered to ring, no revocation
+     * reason; devices above the new free limit keep receiving (no row changes). The new CHECKs hold from then on.
+     */
+    @Test fun v5UpgradesV4DataWithoutChangingRows() {
+        val name = Pg.freshDatabase()
+        Flyway.configure().dataSource(Pg.url(name), Pg.user, Pg.password).target("4").load().migrate()
+        val u = "00000000-0000-4000-8000-000000000001"
+        val web = "00000000-0000-4000-8000-000000000030"; val oldWeb = "00000000-0000-4000-8000-000000000031"
+        val phones = (1..5).map { "00000000-0000-4000-8000-00000000004$it" }
+        DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
+            c.createStatement().use { s ->
+                s.execute("""INSERT INTO users(id, auth_subject, display_name, ui_language, format_locale, display_zone_id, hour_cycle,
+                    age16_confirmed_at, age_policy_version, terms_version, privacy_version, created_at, updated_at)
+                    VALUES ('$u', 's-1', 'N', 'en', 'en', 'UTC', 'H23', now(), '1', '1', '1', now(), now())""")
+                // Five receiving phones: above the new free limit of 3.
+                for ((i, d) in phones.withIndex()) s.execute("""INSERT INTO devices(id, user_id, installation_id, platform, alarm_enabled, created_at, updated_at)
+                    VALUES ('$d', '$u', 'install-$i', 'ANDROID', true, now(), now())""")
+                s.execute("""INSERT INTO devices(id, user_id, installation_id, platform, alarm_enabled, session_epoch, created_at, updated_at)
+                    VALUES ('$web', '$u', 'web-1', 'WEB', false, 1, now(), now())""")
+                s.execute("""INSERT INTO devices(id, user_id, installation_id, platform, alarm_enabled, session_epoch, revoked_at, created_at, updated_at)
+                    VALUES ('$oldWeb', '$u', 'web-0', 'WEB', false, 2, now(), now(), now())""")
+                s.execute("""INSERT INTO sessions(id, user_id, device_id, kind, token_hash, session_epoch, account_epoch, created_at, last_used_at, expires_at)
+                    VALUES (gen_random_uuid(), '$u', '$web', 'WEB', 'h1', 1, 1, now(), now(), now() + interval '7 days')""")
+                s.execute("""INSERT INTO sessions(id, user_id, device_id, kind, token_hash, session_epoch, account_epoch, created_at, last_used_at, expires_at, revoked_at)
+                    VALUES (gen_random_uuid(), '$u', '$oldWeb', 'WEB', 'h0', 1, 1, now(), now(), now() + interval '7 days', now())""")
+            }
+        }
+        Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
+            val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
+            assertEquals(listOf("1", "2", "3", "4", "5"), versions)
+            assertEquals(listOf("FREE"), db.blockingTx { sqlQuery("SELECT plan FROM users") { it.getString(1) } })
+            assertEquals(5, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE alarm_enabled AND revoked_at IS NULL") { it.getInt(1) } }.single())
+            assertEquals(0, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE ringer_enabled_at IS NOT NULL") { it.getInt(1) } }.single())
+            assertEquals(0, db.blockingTx { sqlQuery("SELECT count(*) FROM sessions WHERE revoked_reason IS NOT NULL") { it.getInt(1) } }.single())
+            for (bad in listOf(
+                "UPDATE users SET plan = 'GOLD'",
+                "UPDATE devices SET ringer_enabled_at = now() WHERE platform = 'ANDROID'",
+                "UPDATE devices SET ringer_enabled_at = now() WHERE id = '$oldWeb'",
+                "UPDATE sessions SET revoked_reason = 'REPLACED_BY_NEW_WEB_SESSION' WHERE revoked_at IS NULL",
+                "UPDATE sessions SET revoked_reason = 'STOLEN' WHERE revoked_at IS NOT NULL",
+            )) assertTrue(runCatching { db.blockingTx { sqlUpdate(bad) } }.isFailure, bad)
+            db.blockingTx {
+                sqlUpdate("UPDATE users SET plan = 'PAID'")
+                sqlUpdate("UPDATE devices SET ringer_enabled_at = now() WHERE id = '$web'")
+                sqlUpdate("UPDATE sessions SET revoked_reason = 'REPLACED_BY_NEW_WEB_SESSION' WHERE revoked_at IS NOT NULL")
+            }
+            // Revoking a ringing browser row without clearing the registration violates the CHECK.
+            assertTrue(runCatching { db.blockingTx { sqlUpdate("UPDATE devices SET revoked_at = now() WHERE id = '$web'") } }.isFailure)
         }
     }
 }

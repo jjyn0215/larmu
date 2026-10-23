@@ -2,6 +2,7 @@ package app.larmu.server.http
 
 import app.larmu.shared.protocol.AlarmDto
 import app.larmu.shared.protocol.ApiError
+import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.OwnStateDto
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolJson
@@ -26,6 +27,7 @@ import java.util.UUID
 /**
  * Typed API failure → `{code,messageKey,requestId,currentRevision?}` (PRD 7.2 오류). Never carries stack/secret text.
  * A 409 may carry the caller's own latest view ([latestAlarm]/[participation], G2) so the client compares without a refetch.
+ * S1-d: [reason] of a 401 SESSION_REVOKED, [activeRingers] of a 422 RINGER_LIMIT_EXCEEDED.
  */
 class ApiException(
     val status: HttpStatusCode,
@@ -34,6 +36,8 @@ class ApiException(
     val memberState: OwnStateDto? = null,
     val latestAlarm: AlarmDto? = null,
     val participation: ParticipationDto? = null,
+    val reason: String? = null,
+    val activeRingers: List<DeviceDto>? = null,
 ) : RuntimeException(code, null, false, false)
 
 fun badRequest(code: String = "BAD_REQUEST"): Nothing = throw ApiException(HttpStatusCode.BadRequest, code)
@@ -65,9 +69,9 @@ val RequestIdPlugin = createApplicationPlugin("RequestId") {
 }
 
 fun errorBody(call: ApplicationCall, code: String, currentRevision: Long? = null, state: OwnStateDto? = null, latestAlarm: AlarmDto? = null,
-              participation: ParticipationDto? = null): String =
+              participation: ParticipationDto? = null, reason: String? = null, activeRingers: List<DeviceDto>? = null): String =
     ProtocolJson.strict.encodeToString(ApiError.serializer(),
-        ApiError(code, "error.${code.lowercase()}", call.requestId, currentRevision, state, latestAlarm, participation))
+        ApiError(code, "error.${code.lowercase()}", call.requestId, currentRevision, state, latestAlarm, participation, reason, activeRingers))
 
 /** [onDenied] records security-relevant refusals (403/429) in their own transaction: the request's own one rolls back. */
 fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) -> Unit = { _, _ -> }) {
@@ -75,7 +79,8 @@ fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) 
     install(StatusPages) {
         exception<ApiException> { call, e ->
             if (e.status == HttpStatusCode.Forbidden || e.status == HttpStatusCode.TooManyRequests) runCatching { onDenied(call, e) }
-            call.respondText(errorBody(call, e.code, e.currentRevision, e.memberState, e.latestAlarm, e.participation), ContentType.Application.Json, e.status)
+            call.respondText(errorBody(call, e.code, e.currentRevision, e.memberState, e.latestAlarm, e.participation, e.reason, e.activeRingers),
+                ContentType.Application.Json, e.status)
         }
         // Strict decoding (unknown keys such as targetUserIds/ownerId/role), malformed JSON and domain `require` failures.
         exception<SerializationException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }

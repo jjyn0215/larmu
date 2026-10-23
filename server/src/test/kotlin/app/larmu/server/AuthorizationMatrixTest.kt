@@ -57,7 +57,8 @@ class AuthorizationMatrixTest {
                 Post to "/groups", Post to "/alarms", Post to "/occurrences/$occ/actions", Post to "/sync/acks", Post to "/invites/accept",
                 Patch to "/account/preferences", Post to "/account/deletion", Put to "/alarms/$ga/participation", Post to "/sessions/revoke",
                 Get to "/alarms/$ga/devices", Get to "/groups/$g/invites", Get to "/account/export/${UUID.randomUUID()}/status",
-                Get to "/groups/$g/succession-preview", Get to "/plan", Get to "/ring-plan", Post to "/devices/${owner.deviceId}/resync")
+                Get to "/groups/$g/succession-preview", Get to "/plan", Get to "/ring-plan", Post to "/devices/${owner.deviceId}/resync",
+                Put to "/devices/${owner.deviceId}/ringer")
             for ((m, path) in sessionRoutes) { cases += Case("anon", m, path, "{}", Unauthorized); cases += Case("revoked", m, path, "{}", Unauthorized) }
             // Outsider: existence hidden (404) for group/alarm/device resources of others.
             listOf(Get to "/groups/$g", Patch to "/groups/$g", Post to "/groups/$g/invites", Get to "/alarms/$ga", Patch to "/alarms/$ga", Delete to "/alarms/$ga?baseRevision=1",
@@ -66,6 +67,7 @@ class AuthorizationMatrixTest {
                 Get to "/alarms/$pa", Patch to "/devices/${owner.deviceId}", Delete to "/devices/${owner.deviceId}", Put to "/devices/${owner.deviceId}/alarm-bindings/$ga",
                 Post to "/occurrences/$occ/actions", Delete to "/invites/$inviteId", Get to "/alarms/$ga/devices", Get to "/groups/$g/invites",
                 Delete to "/groups/$g/members/me?archive=true", Get to "/groups/$g/succession-preview", Post to "/devices/${owner.deviceId}/resync",
+                Put to "/devices/${web.deviceId}/ringer",
             ).forEach { (m, path) ->
                 val body = when {
                     path.endsWith("/participation") -> participation
@@ -79,6 +81,7 @@ class AuthorizationMatrixTest {
                     m == Patch && path.startsWith("/alarms/") -> alarmPatch
                     path.contains("alarm-bindings") -> """{"enabled":true,"baseRevision":"0"}"""
                     m == Patch && path.startsWith("/devices/") -> """{"pushToken":"stolen-token-0123456789"}"""
+                    path.endsWith("/ringer") -> """{"enabled":false}"""
                     else -> null
                 }
                 cases += Case("outsider", m, path, body, NotFound)
@@ -107,6 +110,10 @@ class AuthorizationMatrixTest {
                 Case("member", Get, "/ring-plan", null, OK),
                 Case("member", Post, "/devices/${owner.deviceId}/resync", "{}", NotFound),
                 Case("member", Post, "/devices/${member.deviceId}/resync", "{}", NoContent),
+                // S1-d: the app may release the member's own browser, never arm it; a phone row has no ringer.
+                Case("member", Put, "/devices/${web.deviceId}/ringer", """{"enabled":false}""", OK),
+                Case("member", Put, "/devices/${web.deviceId}/ringer", """{"enabled":true}""", Forbidden, "RINGER_SELF_ONLY"),
+                Case("member", Put, "/devices/${member.deviceId}/ringer", """{"enabled":false}""", UnprocessableEntity, "RINGER_WEB_ONLY"),
             )
             // Admin: manages the group and its alarms but never roles/ownership.
             cases += listOf(
@@ -131,6 +138,9 @@ class AuthorizationMatrixTest {
                 Case("web", Get, "/groups/$g", null, OK),
                 Case("web", Post, "/occurrences/$occ/actions", action(), OK),
                 Case("web", Post, "/occurrences/$occ/actions", groupAction(), Forbidden, "WEB_ACTION_NOT_SUPPORTED"),
+                // S1-d: a browser gets the ring plan only while registered to ring, and registers itself.
+                Case("web", Get, "/ring-plan", null, Forbidden, "RINGER_NOT_ENABLED"),
+                Case("web", Put, "/devices/${web.deviceId}/ringer", """{"enabled":true}""", OK),
                 Case("web", Get, "/ring-plan", null, OK),
                 Case("web", Post, "/sync/acks", acks, Forbidden, "WEB_ACTION_NOT_SUPPORTED"),
                 Case("web", Patch, "/devices/${web.deviceId}", """{"alarmEnabled":true}""", UnprocessableEntity, "WEB_CANNOT_RECEIVE_ALARMS"),

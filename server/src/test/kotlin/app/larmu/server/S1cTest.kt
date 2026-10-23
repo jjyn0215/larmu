@@ -80,7 +80,7 @@ class S1cTest {
             val mine = ann.personalAlarm("Mine"); val gone = ann.personalAlarm("Gone")
             val off = ann.post("/alarms", """{"scope":"PERSONAL","title":"Off","schedule":{"localTime":"07:00","weekdays":127,"zoneId":"Asia/Seoul",
                 "startDate":"2026-10-20","enabled":false}}""").expect(Created).json["definition"]!!.jsonObject["alarmId"]!!.jsonPrimitive.content
-            val web = web("ann")
+            val web = ringingWeb("ann")
             env.clock.current = FIRST_PLANNED + 30.seconds
             val now = env.clock.now()
             // Phone SELF snooze, then a personal alarm deleted after its occurrence started.
@@ -134,7 +134,7 @@ class S1cTest {
             val ann = user("ann")
             val ny = ann.post("/alarms", """{"scope":"PERSONAL","title":"NY","schedule":{"localTime":"07:00","weekdays":127,"zoneId":"America/New_York",
                 "startDate":"2026-10-30"}}""").expect(Created).json["definition"]!!.jsonObject["alarmId"]!!.jsonPrimitive.content
-            val web = web("ann")
+            val web = ringingWeb("ann")
             // America/New_York leaves DST on 2026-11-01: 07:00 is 11:00Z before and 12:00Z after (hand-computed).
             val plan = web.ringPlan("?from=2026-10-31T00:00:00Z&to=2026-11-03T00:00:00Z&displayZoneId=America/New_York&formatLocale=en-US&hourCycle=H12")
             assertEquals(listOf("2026-10-31T11:00:00Z", "2026-11-01T12:00:00Z", "2026-11-02T12:00:00Z").map(Instant::parse), plan.items.map { it.plannedAt })
@@ -155,7 +155,7 @@ class S1cTest {
             val g = owner.createGroup(); val t = owner.invite(g); bob.join(t).expect(OK); cat.join(t).expect(OK)
             val a = owner.groupAlarm(g)
             listOf(owner, bob, cat).forEach { it.participate(a).expect(OK) }
-            val bobWeb = web("bob")
+            val bobWeb = ringingWeb("bob")
             val occ = occurrenceId(a)
             suspend fun stop(): RingPlanRemoteStop? = bobWeb.ringPlan().items.first { it.occurrenceId == occ }.remoteStopped
             env.clock.current = FIRST_PLANNED + 30.seconds
@@ -212,7 +212,7 @@ class S1cTest {
      */
     @Test fun ringPlanPagesOnAtOnceWhenPastOccurrencesFillTheCap() = TestEnv().use { env ->
         env.http {
-            val ann = user("ann"); val web = web("ann")
+            val ann = user("ann"); val web = ringingWeb("ann")
             val owner = UUID.fromString(ann.userId); val now = env.clock.now() // 06:50 Asia/Seoul
             env.db.blockingTx {
                 sqlUpdate("""INSERT INTO alarms(id, scope, owner_user_id, title, revision, schedule_version, effective_at, created_by, updated_by, created_at, updated_at)
@@ -248,7 +248,7 @@ class S1cTest {
             val g = owner.createGroup(); bob.join(owner.invite(g)).expect(OK)
             val a = owner.groupAlarm(g)
             owner.participate(a).expect(OK); bob.participate(a).expect(OK)
-            val bobWeb = web("bob")
+            val bobWeb = ringingWeb("bob")
             env.clock.current = FIRST_PLANNED + 30.seconds
             bob.ringing(a, seq = 1).expect(OK)
             val at = env.clock.now()
@@ -407,7 +407,7 @@ class S1cTest {
             val g = owner.createGroup(); bob.join(owner.invite(g)).expect(OK)
             val a = owner.groupAlarm(g)
             owner.participate(a).expect(OK); bob.participate(a).expect(OK)
-            val bobWeb = web("bob")
+            val bobWeb = ringingWeb("bob")
             env.clock.current = FIRST_PLANNED + 30.seconds
             val cursor = bobWeb.ringPlan().cursor
             bob.act(a, "SNOOZE", at = env.clock.now()).expect(OK)                        // Bob's phone, SELF
@@ -484,7 +484,7 @@ class S1cTest {
     @Test fun planAndRingPlanWorstCaseAreCappedAndMeasured() = TestEnv().use { env ->
         env.http {
             val ann = worstCase()
-            val web = web("ann")
+            val web = ringingWeb("ann")
             // G11 /plan, 31 days: pages of whole instants (3 × 600 ≤ 2,000), together exactly the 18,600 occurrences.
             val start = Instant.parse("2026-10-19T21:50:00Z"); val end = start + 31.days
             var from = start

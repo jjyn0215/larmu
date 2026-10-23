@@ -4,6 +4,7 @@ import app.larmu.server.db.instant
 import app.larmu.server.db.sqlQuery
 import app.larmu.server.push.PushResult
 import app.larmu.server.service.EventSpec
+import app.larmu.server.service.PlanTable
 import app.larmu.server.service.PushRoute
 import app.larmu.server.service.emit
 import app.larmu.server.worker.DeliveryWorker
@@ -207,7 +208,8 @@ class DeliveryWorkerTest {
         }
     }
 
-    @Test fun twentyMembersFiveDevicesEachGetOwnBoundedMessage() = TestEnv().use { env ->
+    /** The PRD 6.4 budget is for the largest plan's 5 alarm devices (FREE has 3, S1-d). */
+    @Test fun twentyMembersFiveDevicesEachGetOwnBoundedMessage() = TestEnv(plans = PlanTable(free = PlanTable.FREE.copy(alarmDevices = 5))).use { env ->
         env.http {
             val owner = user("own")
             val g = owner.createGroup()

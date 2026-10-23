@@ -1,5 +1,6 @@
 package app.larmu.server
 
+import app.larmu.server.service.PlanTable
 import app.larmu.server.worker.Housekeeping
 import app.larmu.shared.protocol.ApiStatus
 import io.ktor.http.HttpMethod
@@ -38,11 +39,16 @@ class WebContractTest {
 
     private fun Res.golden(name: String): Res = also { write(name, body) }
 
-    @Test fun routeAnswersForTheWeb() = TestEnv().use { env ->
+    /**
+     * Two web sessions and one ringing browser: FREE has one of each, so a refused second ringer (RINGER_LIMIT_EXCEEDED) needs a
+     * plan where they differ. The third sign-in then replaces the first browser (SESSION_REVOKED + reason).
+     */
+    @Test fun routeAnswersForTheWeb() = TestEnv(plans = PlanTable(free = PlanTable.FREE.copy(webSessions = 2, webRingers = 1))).use { env ->
         dir.deleteRecursively()
         env.http {
             val ann = user("ann"); val bob = user("bob")
-            call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann"}""", origin = WEB_ORIGIN).expect(Created).golden("WebSessionResponse")
+            val first = webActor("ann", call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann"}""", origin = WEB_ORIGIN).expect(Created).golden("WebSessionResponse"))
+            env.clock.advance(1.seconds)
             val web = web("ann")
             web.get("/sessions/csrf").expect(OK).golden("CsrfResponse")
             val profile = web.get("/account/profile").expect(OK).golden("ProfileDto")
@@ -79,8 +85,18 @@ class WebContractTest {
             ann.ringing(a).expect(OK)
             bob.act(a, "DISMISS", "CONSENTED_GROUP", at = env.clock.now()).expect(OK)
             web.act(mine, "SNOOZE", at = env.clock.now()).expect(OK).golden("ActionResponse")
+            // S1-d: the ring plan is for a browser registered to ring (“이 브라우저에서 울리기”).
+            web.get("/ring-plan").expect(Forbidden, "RINGER_NOT_ENABLED").golden("ApiError.ringerNotEnabled")
+            web.put("/devices/${web.deviceId}/ringer", """{"enabled":true}""").expect(OK).golden("DeviceDto.ringer")
             val plan = web.get("/ring-plan").expect(OK).golden("RingPlanResponse")
             assertTrue("remoteStopped" in plan.body && "snoozeUntil" in plan.body, plan.body)
+            // A third sign-in replaces the oldest browser, which learns why; a second ringer is refused with the one ringing now.
+            val other = webActor("ann", call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann"}""", origin = WEB_ORIGIN).expect(Created)
+                .golden("WebSessionResponse.replaced"))
+            first.get("/devices").expect(Unauthorized, "SESSION_REVOKED").golden("ApiError.sessionRevoked")
+            other.put("/devices/${other.deviceId}/ringer", """{"enabled":true}""").expect(UnprocessableEntity, "RINGER_LIMIT_EXCEEDED")
+                .golden("ApiError.ringerLimit")
+            other.get("/devices").expect(OK).golden("DeviceList.ringer")
             web.get("/groups/$g/occurrences").expect(OK).golden("GroupOccurrencesPage")
             web.get("/history/me").expect(OK).golden("HistoryPage")
             web.get("/sync?cursor=0&limit=100").expect(OK).golden("SyncPage")
