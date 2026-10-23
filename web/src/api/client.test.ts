@@ -174,4 +174,18 @@ describe('ApiClient', () => {
     expect(seen.map((r) => r.path)).toEqual(['/account/deletion/j-9', '/account/deletion/j-9']);
     expect(relogins).toBe(0);
   });
+
+  it('W5 review L2: /sessions/reauth answered 401 UNAUTHENTICATED (the session ended) goes to the session re-login; REAUTH_STALE does not', async () => {
+    let relogins = 0;
+    let code = 'UNAUTHENTICATED';
+    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } }
+      : relogins > 0 && code === 'UNAUTHENTICATED' ? { body: { validUntil: '2026-10-20T00:10:00Z' } } : { status: 401, body: error(code) }));
+    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
+    expect(await api.reauth('id-token')).toMatchObject({ ok: true });
+    expect(relogins).toBe(1);
+    expect(seen.filter((r) => r.path === '/sessions/reauth')).toHaveLength(2);
+    code = 'REAUTH_STALE';
+    expect(await api.reauth('id-token')).toMatchObject({ ok: false, code: 'REAUTH_STALE' });
+    expect(relogins).toBe(1);
+  });
 });

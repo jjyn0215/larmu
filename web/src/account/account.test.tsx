@@ -76,6 +76,23 @@ describe('W5 account: recent sign-in (D8)', () => {
   });
 });
 
+describe('W5 account: export edge (review L3)', () => {
+  it('“다시 받기” still answered REAUTH_REQUIRED after confirming: says to confirm again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let stale = 0;
+    setup({ handle: (s) => (stale > 0 && s.path === '/account/export/job-1' ? (stale--, { status: 401, body: errorBody('REAUTH_REQUIRED') }) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'JSON으로 내보내기' }));
+    await confirmIdentity();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+    await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)');
+    stale = 2;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 받기' })); });
+    await confirmIdentity();
+    expect(await screen.findByText('본인 확인이 끝나지 않았어요. 다시 확인해 주세요.')).toBeTruthy();
+    expect(saved).toHaveLength(1);
+  });
+});
+
 describe('W5 account deletion (D1 successors, FR-019)', () => {
   it('owner: preview once per flow, the shown successor is sent by name; then the four steps and sign-out', async () => {
     const { seen } = setup(owners);
@@ -127,7 +144,8 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 다시 확인하고 삭제' })); });
     await waitFor(() => expect(seen.find((r) => r.path === '/account/deletion')?.body).toEqual({ confirm: true, successors: [{ groupId: GROUP_ID, userId: MINA }] }));
     expect(source.calls).toBe(1);
-    expect(seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(1);
+    // The members changed (태오 left), so the preview was asked once more (L1); it still names 민아, as shown.
+    expect(seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(2);
   });
 
   it('no owned group: straight to the sign-in, no preview (Owner only), no successors', async () => {
@@ -138,18 +156,63 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     expect(seen.some((r) => r.path.endsWith('/succession-preview'))).toBe(false);
   });
 
-  it('no answer: “not accepted” with retry; the retry repeats the same write (same key)', async () => {
+  it('[M1] no answer, but the server took it: the retry (same body and key, no new preview) gets 401 — “may have been accepted”, no re-login', async () => {
+    let lost = true;
+    const b = setup({ ...owners, handle: (s) => {
+      if (lost && s.path === '/account/deletion') { lost = false; b.state.signedIn = false; return 'offline'; } // accepted, answer lost
+      return undefined;
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: '우리 가족' }), { target: { value: TAEO } });
+    fireEvent.click(screen.getByRole('button', { name: 'Google로 다시 확인하고 삭제' }));
+    await confirmIdentity();
+    // No answer is not “not accepted”.
+    expect(await screen.findByText('응답을 받지 못해 삭제가 접수됐는지 알 수 없어요. 같은 요청을 다시 보내 확인해요.')).toBeTruthy();
+    expect(screen.queryByText('삭제 요청 접수 실패')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 시도' })); });
+    expect(await screen.findByText('삭제가 접수됐을 수 있어요. 접수됐다면 이 계정의 로그인은 이미 끊겼어요.')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
+    const posts = b.seen.filter((r) => r.path === '/account/deletion');
+    expect(posts).toHaveLength(2);
+    expect(posts[1].headers['Idempotency-Key']).toBe(posts[0].headers['Idempotency-Key']);
+    expect(posts[1].body).toEqual(posts[0].body);
+    expect(posts[0].body).toEqual({ confirm: true, successors: [{ groupId: GROUP_ID, userId: TAEO }] });
+    expect(b.seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(1);
+    expect(b.source.calls).toBe(1);
+    const panel = screen.getByRole('heading', { name: '계정 삭제' }).closest('section')!;
+    fireEvent.click(within(panel).getByRole('button', { name: '로그아웃' }));
+    expect(await screen.findByText('다시 로그인해 보세요. ‘삭제 중이라 로그인할 수 없어요’가 나오면 삭제가 접수된 것이고, 로그인되면 계정 삭제를 다시 요청해 주세요.')).toBeTruthy();
+  });
+
+  it('[M1] no answer and the server did not take it: the retry repeats the same write and is accepted', async () => {
     let down = true;
     const { seen } = setup({ groups: [], handle: (s) => (down && s.path === '/account/deletion' ? 'offline' : undefined) });
     fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
     await confirmIdentity();
-    expect(await screen.findByText('삭제 요청 접수 실패')).toBeTruthy();
+    expect(await screen.findByText('응답을 받지 못해 삭제가 접수됐는지 알 수 없어요. 같은 요청을 다시 보내 확인해요.')).toBeTruthy();
     down = false;
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 시도' })); });
     await screen.findByRole('heading', { name: '계정 삭제 진행 상태' });
     const keys = seen.filter((r) => r.path === '/account/deletion').map((r) => r.headers['Idempotency-Key']);
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('[L1] the preview is kept on this page: cancel and start again does not ask again; a membership change does', async () => {
+    let joined = false;
+    const { seen } = setup({ ...owners, handle: (s) => (joined && s.path === `/groups/${GROUP_ID}`
+      ? { body: { group: group('OWNER'), members: [...owners.members, member('66666666-6666-4666-8666-666666666666', '하늘', 'MEMBER')] } } : undefined) });
+    const previews = () => seen.filter((r) => r.path.endsWith('/succession-preview')).length;
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    await screen.findByRole('combobox', { name: '우리 가족' });
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    await screen.findByRole('combobox', { name: '우리 가족' });
+    expect(previews()).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    joined = true;
+    fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    await waitFor(() => expect(previews()).toBe(2));
   });
 });
 

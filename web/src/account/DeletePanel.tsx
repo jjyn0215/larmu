@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { z } from 'zod';
-import { newIdempotencyKey, type ApiClient, type Group, type schemas } from '../api';
+import { newIdempotencyKey, RECENT_SIGN_IN_CODES, type ApiClient, type ApiResult, type Group, type schemas } from '../api';
 import { Button } from '../components/Button';
 import { Orb } from '../groups/Orb';
 import { useT } from '../i18n/I18nProvider';
@@ -23,42 +23,61 @@ type Phase =
   | { at: 'loading' }
   | { at: 'choosing' }
   | { at: 'sending' }
-  | { at: 'failed'; why: StringKey };
+  /** The request got an answer that refused it; the choices stay, pressing the button again sends again. */
+  | { at: 'refused'; why: StringKey }
+  /** Starting the flow failed (groups or members could not be read). */
+  | { at: 'unloaded' }
+  /** No answer: it may have been accepted. “다시 시도” repeats the same body with the same key. */
+  | { at: 'unanswered' }
+  /** The repeat got 401: the sessions are gone, so it was most likely accepted (W5 review M1). */
+  | { at: 'maybe' };
+type Sent = { body: { confirm: true; successors: { groupId: string; userId: string }[] }; key: string };
 
 const STATUS_POLL_MS = 15_000;
 const STATUS_POLL_LIMIT = 40;
 const roleKey = (r: string) => `role.${r.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
+/** What a preview depends on: who is in the group with which role (the server recomputes only when that changes). */
+const membersKey = (members: readonly Member[]) => members.map((m) => `${m.userId}:${m.role}`).sort().join(',');
+/** No answer, or an answer that does not say whether the write happened (timeout, a proxy's 5xx). */
+const unanswered = (r: { ok: false; status: number | null }) => r.status === null || r.status === 408 || r.status >= 500;
 
 /**
  * “계정 삭제” on the web (design web.js accountPage/ownedHandover/delStatus, PRD FR-006·FR-019, D1): pressing it starts the
- * flow — for each group I own, who takes it over: the server's automatic choice (shown once per flow from the Owner-only,
- * rate-limited `succession-preview`) or a member I pick. Then a recent Google sign-in, a fresh check that the shown/chosen
- * people are still members (if not, choose again), and `POST /account/deletion` with the shown successors named, so what
- * happens is what was shown. Accepted: the four steps (status token only, the sessions are gone) and “확인 · 로그아웃”.
+ * flow — for each group I own, who takes it over: the server's automatic choice (`succession-preview`, Owner-only and rate
+ * limited: kept on this page and asked again only when the group's members change) or a member I pick. Then a recent
+ * Google sign-in, a fresh check that the shown/chosen people are still members (if not, choose again), and
+ * `POST /account/deletion` with the shown successors named, so what happens is what was shown. A request without an answer
+ * may have been accepted (the server ends every session at once): its repeat uses the same body and key, and a 401 then
+ * means “probably accepted”, never a new sign-in. Accepted: the four steps (status token only) and “확인 · 로그아웃”.
  */
 export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; recent: ReturnType<typeof useRecentSignIn> }) {
   const t = useT();
   const toast = useToast();
-  const { deletion, accountDeletionAccepted } = useSession();
+  const { deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion } = useSession();
   const [phase, setPhase] = useState<Phase>({ at: 'idle' });
   const [owned, setOwned] = useState<Owned[]>([]);
   const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
   const [problems, setProblems] = useState<string[]>([]);
   const attempt = useRef<{ sig: string; key: string } | null>(null);
+  const previews = useRef(new Map<string, { members: string; preview: Preview }>());
+  const pending = useRef<Sent | null>(null);
 
-  /** Groups I own now, with members; the preview only for groups not previewed in this flow yet. */
-  const loadOwned = async (known: readonly Owned[]): Promise<Owned[] | null> => {
+  /** Groups I own now, with members; a preview only for a group not previewed on this page or whose members changed. */
+  const loadOwned = async (): Promise<Owned[] | null> => {
     const groups = await api.groups();
     if (!groups.ok) return null;
     const result: Owned[] = [];
     for (const group of groups.value.groups.filter((g) => g.role === 'OWNER' && !g.archived)) {
       const detail = await api.group(group.groupId);
       if (!detail.ok) return null;
-      let preview = known.find((o) => o.group.groupId === group.groupId)?.preview;
+      const members = membersKey(detail.value.members);
+      let preview = previews.current.get(group.groupId)?.members === members ? previews.current.get(group.groupId)!.preview : undefined;
       if (!preview) {
         const p = await api.successionPreview(group.groupId);
         preview = !p.ok ? { outcome: 'unknown' } : p.value.outcome === 'TRANSFER' && p.value.successorUserId
           ? { outcome: 'TRANSFER', userId: p.value.successorUserId } : p.value.outcome === 'ARCHIVE' ? { outcome: 'ARCHIVE' } : { outcome: 'unknown' };
+        // An unanswered or limited preview is not kept: the next flow may ask again.
+        if (p.ok) previews.current.set(group.groupId, { members, preview });
       }
       result.push({ group: detail.value.group, members: detail.value.members.filter((m) => m.userId !== me), preview });
     }
@@ -70,8 +89,8 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     setPhase({ at: 'loading' });
     setProblems([]);
     setPicked(new Map());
-    const list = await loadOwned([]);
-    if (!list) { setPhase({ at: 'failed', why: 'web.loadFailed' }); return; }
+    const list = await loadOwned();
+    if (!list) { setPhase({ at: 'unloaded' }); return; }
     setOwned(list);
     if (list.length === 0) { await send([], new Map()); return; }
     setPhase({ at: 'choosing' });
@@ -79,11 +98,14 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
 
   const shownSuccessor = (o: Owned, picks: ReadonlyMap<string, string>) => picks.get(o.group.groupId) ?? (o.preview.outcome === 'TRANSFER' ? o.preview.userId : null);
 
-  /** After the sign-in, right before sending: the shown or chosen people must still be members; groups I own must be the same. */
+  /** After the sign-in, right before sending: the shown or chosen people must still be members; the owned groups and their previews the same. */
   const recheck = async (known: Owned[], chosen: ReadonlyMap<string, string>): Promise<{ groupId: string; userId: string }[] | null> => {
-    const fresh = await loadOwned(known);
-    if (!fresh) { setPhase({ at: 'failed', why: 'del.failed' }); return null; }
-    const changed = fresh.length !== known.length || fresh.some((o) => !known.some((x) => x.group.groupId === o.group.groupId));
+    const fresh = await loadOwned();
+    if (!fresh) { setPhase({ at: 'refused', why: 'web.loadFailed' }); return null; }
+    const changed = fresh.length !== known.length || fresh.some((o) => {
+      const before = known.find((x) => x.group.groupId === o.group.groupId);
+      return !before || JSON.stringify(before.preview) !== JSON.stringify(o.preview);
+    });
     const picks = new Map(chosen);
     const again: string[] = [];
     const checked = fresh.map((o) => {
@@ -100,34 +122,66 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     return checked.flatMap((o) => { const who = shownSuccessor(o, picks); return who ? [{ groupId: o.group.groupId, userId: who }] : []; });
   };
 
+  /** What an answer means for the flow; [sent] is the request it answered. */
+  const settle = (r: ApiResult<z.infer<typeof schemas.JobAccepted>> | null, sent: Sent, back: Phase) => {
+    if (r === null) { setPhase(back); return; } // the sign-in was cancelled
+    if (r.ok) {
+      pending.current = null;
+      deletionUnanswered(false);
+      accountDeletionAccepted({ jobId: r.value.jobId, statusToken: r.value.statusToken ?? null });
+      return;
+    }
+    if (unanswered(r)) { pending.current = sent; deletionUnanswered(true); setPhase({ at: 'unanswered' }); return; }
+    if (pending.current && r.status === 401 && !RECENT_SIGN_IN_CODES.has(r.code)) { setPhase({ at: 'maybe' }); return; }
+    // An answer from a live session: nothing was deleted. The choices stay; pressing the button again sends again.
+    pending.current = null;
+    deletionUnanswered(false);
+    if (r.kind === 'REAUTH' && !RECENT_SIGN_IN_CODES.has(r.code)) { setPhase(back); return; } // the session ended and re-login was declined
+    setPhase({ at: 'refused', why: r.code === 'DELETION_IN_PROGRESS' ? 'web.delInProgress' : RECENT_SIGN_IN_CODES.has(r.code) ? 'web.exp.reauthAgain' : 'del.failed' });
+  };
+
   const send = async (current: Owned[], chosen: ReadonlyMap<string, string>) => {
-    if (!isOnline()) { toast.show(t('web.offlineWrite')); setPhase(current.length ? { at: 'choosing' } : { at: 'idle' }); return; }
+    const back: Phase = current.length ? { at: 'choosing' } : { at: 'idle' };
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); setPhase(back); return; }
     setProblems([]);
-    if (!(await recent.ensure('delete'))) { setPhase(current.length ? { at: 'choosing' } : { at: 'idle' }); return; }
+    if (!(await recent.ensure('delete'))) { setPhase(back); return; }
     setPhase({ at: 'sending' });
     const successors = await recheck(current, chosen);
     if (successors === null) return;
-    const body = { confirm: true, successors };
+    const body = { confirm: true as const, successors };
     const sig = JSON.stringify(body);
     if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
-    const key = attempt.current.key;
-    const r = await recent.withRecentSignIn('delete', () => api.requestDeletion(body, key));
-    if (r === null) { setPhase(current.length ? { at: 'choosing' } : { at: 'idle' }); return; }
-    if (r.ok || r.kind !== 'BACKOFF') attempt.current = null;
-    if (r.ok) { accountDeletionAccepted({ jobId: r.value.jobId, statusToken: r.value.statusToken ?? null }); return; }
-    setPhase({ at: 'failed', why: r.code === 'DELETION_IN_PROGRESS' ? 'web.delInProgress' : 'del.failed' });
+    const sent = { body, key: attempt.current.key };
+    const r = await recent.withRecentSignIn('delete', () => api.requestDeletion(sent.body, sent.key));
+    if (r && (r.ok || !unanswered(r))) attempt.current = null;
+    settle(r, sent, back);
+  };
+
+  /** “다시 시도” after no answer: the same body and key (no new preview, the choices kept). */
+  const resend = async () => {
+    const sent = pending.current;
+    if (!sent) return;
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
+    setPhase({ at: 'sending' });
+    const first = await api.requestDeletion(sent.body, sent.key);
+    // Asked for a recent sign-in: the session is alive, so the first one was not accepted; sign in and repeat.
+    const r = !first.ok && first.status === 401 && RECENT_SIGN_IN_CODES.has(first.code)
+      ? await recent.withRecentSignIn('delete', () => api.requestDeletion(sent.body, sent.key)) : first;
+    settle(r, sent, { at: 'unanswered' });
   };
 
   if (deletion) return <DeletionStatus api={api} job={deletion} />;
 
-  const choosing = phase.at === 'choosing' || phase.at === 'sending';
+  const choosing = phase.at === 'choosing' || phase.at === 'sending' || phase.at === 'refused';
+  const notice = phase.at === 'refused' ? <><b>{t(phase.why)}</b>{phase.why === 'del.failed' ? <> · {t('del.failedBody')}</> : null}</>
+    : phase.at === 'unloaded' ? t('web.loadFailed')
+    : phase.at === 'unanswered' ? t('web.delNoAnswer')
+    : phase.at === 'maybe' ? t('web.delMaybe') : null;
   return (
     <section className="panel glass" aria-labelledby="del-h">
       <h2 id="del-h">{t('data.deleteAccount')}</h2>
       <p className="muted small">{t('web.delPath')}</p>
-      {phase.at === 'failed' ? (
-        <div className="notice-line problem" role="alert"><b>{t(phase.why)}</b>{phase.why === 'del.failed' ? <> · {t('del.failedBody')}</> : null}</div>
-      ) : null}
+      {notice ? <div className="notice-line problem" role="alert">{notice}</div> : null}
       {problems.length ? <div className="notice-line problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div> : null}
       {choosing && owned.length ? (
         <div className="mt">
@@ -138,7 +192,11 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
         </div>
       ) : null}
       <div className="head-acts mt">
-        {choosing ? (
+        {phase.at === 'unanswered' ? (
+          <Button variant="danger-solid" onClick={() => { void resend(); }}>{t('exp.retry')}</Button>
+        ) : phase.at === 'maybe' ? (
+          <Button variant="primary" icon="logout" onClick={() => signOutAfterDeletion('web.delMaybeCheck')}>{t('set.logout')}</Button>
+        ) : choosing ? (
           <>
             <Button onClick={() => { setPhase({ at: 'idle' }); setProblems([]); }} disabled={phase.at === 'sending'}>{t('common.cancel')}</Button>
             <Button variant="danger-solid" icon="trash" disabled={phase.at === 'sending'} aria-busy={phase.at === 'sending' || undefined}
@@ -146,7 +204,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
           </>
         ) : (
           <Button variant="danger" icon="trash" disabled={phase.at === 'loading'} aria-busy={phase.at === 'loading' || undefined}
-            onClick={() => { void begin(); }}>{t(phase.at === 'failed' ? 'exp.retry' : 'data.deleteAccount')}</Button>
+            onClick={() => { void begin(); }}>{t(phase.at === 'unloaded' ? 'exp.retry' : 'data.deleteAccount')}</Button>
         )}
       </div>
     </section>
@@ -194,7 +252,7 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
       <p className="muted small">{t('web.delSession')}</p>
       {/* An account being deleted cannot sign in (ACCOUNT_DELETION_PENDING): not the app's `del.webToo`. */}
       <p className="small">{t('web.delStatusHere')}</p>
-      <Button variant="primary" className="mt" onClick={signOutAfterDeletion}>{t('web.delSignOut')}</Button>
+      <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.delSignOut')}</Button>
     </section>
   );
 }

@@ -23,16 +23,25 @@ export const NO_ANSWER = 'NO_ANSWER';
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /**
  * A 401 here is the answer itself, never a reason to sign in again: signing in (`/sessions/web`, a bad ID token is 401
- * INVALID_ID_TOKEN) would wait on its own re-login, signing out of a session that already ended is done anyway, a recent
- * sign-in (`/sessions/reauth`) answers for itself, and the deletion status works without a session (its status token).
+ * INVALID_ID_TOKEN) would wait on its own re-login, and signing out of a session that already ended is done anyway.
  */
-const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke', '/sessions/reauth']);
+const NO_RELOGIN = new Set(['/sessions/web', '/sessions/revoke']);
 /**
  * 401s of a live session that a new session would not fix: the rights API wants a recent Google sign-in (D8,
  * `POST /sessions/reauth`), which `/sessions/web` does not give. The caller asks for it (W5).
  */
-const RECENT_SIGN_IN = new Set(['REAUTH_REQUIRED', 'REAUTH_STALE']);
+export const RECENT_SIGN_IN_CODES: ReadonlySet<string> = new Set(['REAUTH_REQUIRED', 'REAUTH_STALE']);
 const KEY_SHAPE = /^[A-Za-z0-9._:-]{8,128}$/;
+
+/**
+ * Whether a 401 means “this session ended, sign in again”. Not for the paths above, the rights API's recent-sign-in answers,
+ * the deletion status (no session, its status token) or `/sessions/reauth` unless the session itself is gone (UNAUTHENTICATED;
+ * its REAUTH_STALE or a bad ID token is the answer, W5 review L2).
+ */
+function mayRelogin(path: string, code: string | undefined): boolean {
+  if (NO_RELOGIN.has(path) || RECENT_SIGN_IN_CODES.has(code ?? '') || /^\/account\/deletion\/[^/]+$/.test(path)) return false;
+  return path !== '/sessions/reauth' || code === 'UNAUTHENTICATED';
+}
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
 
@@ -92,8 +101,7 @@ export class ApiClient {
     for (;;) {
       if (!refreshed && answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
         refreshed = true;
-      } else if (!reloggedIn && answer.status === 401 && this.relogin && !NO_RELOGIN.has(path) && !RECENT_SIGN_IN.has(answer.error?.code ?? '')
-        && !/^\/account\/deletion\/[^/]+$/.test(path) && (await this.relogin())) {
+      } else if (!reloggedIn && answer.status === 401 && this.relogin && mayRelogin(path, answer.error?.code) && (await this.relogin())) {
         reloggedIn = true;
         this.clearSession();
       } else {

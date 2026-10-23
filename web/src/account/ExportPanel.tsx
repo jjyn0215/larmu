@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { newIdempotencyKey, type ApiClient } from '../api';
+import { newIdempotencyKey, RECENT_SIGN_IN_CODES, type ApiClient } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { useT } from '../i18n/I18nProvider';
@@ -13,7 +13,8 @@ import type { useRecentSignIn } from './recentSignIn';
 type Job =
   | { state: 'preparing'; jobId: string }
   | { state: 'ready'; jobId: string; expiresAt: number | null }
-  | { state: 'failed'; why: StringKey }
+  /** [again]: the file of a ready job to fetch again (else “다시 시도” starts a new export). */
+  | { state: 'failed'; why: StringKey; again?: { jobId: string; expiresAt: number | null } }
   | { state: 'expired' };
 
 /** The server prepares exports once a minute (Housekeeping): ask often at first, then less. */
@@ -45,7 +46,9 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
     }
     if (r.ok) { setJob({ state: 'preparing', jobId }); return; }
     if (r.status === 410) setJob({ state: 'expired' });
-    else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'exp.failed' });
+    // Still asked for a recent sign-in after confirming (review L3): say so; “다시 시도” asks again for this file.
+    else if (RECENT_SIGN_IN_CODES.has(r.code)) setJob({ state: 'failed', why: 'web.exp.reauthAgain', again: { jobId, expiresAt } });
+    else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'exp.failed', again: { jobId, expiresAt } });
   }, [api, withRecentSignIn]);
 
   // Preparing: read the job status (no sign-in needed) until it is ready, failed or gone.
@@ -83,21 +86,23 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
     if (r.ok || r.kind !== 'BACKOFF') attempt.current = null; // an answered request: the next press is a new export
     if (r.ok) setJob({ state: 'preparing', jobId: r.value.jobId });
     else if (r.code === 'EXPORT_IN_PROGRESS') setJob({ state: 'failed', why: 'web.exp.inProgress' });
+    else if (RECENT_SIGN_IN_CODES.has(r.code)) setJob({ state: 'failed', why: 'web.exp.reauthAgain' });
     else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'exp.failed' });
   };
 
-  const again = () => {
-    if (job?.state !== 'ready') return;
-    if (job.expiresAt !== null && Date.now() >= job.expiresAt) { setJob({ state: 'expired' }); return; }
+  const fetchAgain = (target: { jobId: string; expiresAt: number | null }) => {
+    if (target.expiresAt !== null && Date.now() >= target.expiresAt) { setJob({ state: 'expired' }); return; }
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
-    void download(job.jobId, job.expiresAt);
+    void download(target.jobId, target.expiresAt);
   };
+  const again = () => { if (job?.state === 'ready') fetchAgain(job); };
+  const retry = () => { if (job?.state === 'failed' && job.again) fetchAgain(job.again); else void start(); };
 
   return (
     <section className="panel glass" aria-labelledby="exp-h">
       <h2 id="exp-h">{t('data.export')}</h2>
       <ul className="rules">{(['data.inc1', 'data.inc2', 'data.exc1'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
-      {job ? <ExportState job={job} onAgain={again} onRetry={() => { void start(); }} /> : null}
+      {job ? <ExportState job={job} onAgain={again} onRetry={retry} /> : null}
       <Button variant="primary" className="mt" icon="download" disabled={locked || job?.state === 'preparing'} onClick={() => { void start(); }}>{t('data.exportBtn')}</Button>
     </section>
   );

@@ -40,7 +40,13 @@ export interface SessionValue {
    */
   deletion: DeletionJob | null;
   accountDeletionAccepted(job: DeletionJob): void;
-  signOutAfterDeletion(): void;
+  /**
+   * A deletion request got no answer (W5 review M1): it may have been accepted, which ends every session, so until it is
+   * settled a 401 is not a reason to sign in again (it says the deletion was probably accepted). False when it is settled.
+   */
+  deletionUnanswered(open: boolean): void;
+  /** Local sign-out after the deletion was accepted (or may have been): the server already ended the sessions. */
+  signOutAfterDeletion(notice?: StringKey): void;
 }
 
 export type DeletionJob = { jobId: string; statusToken: string | null };
@@ -90,13 +96,14 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const pendingReauth = useRef<Promise<boolean> | null>(null);
   /** A Google → session → profile exchange is running: its own 401s are answers, not a reason to ask again. */
   const exchanging = useRef(false);
-  /** The account is being deleted: its sessions are revoked, so a 401 is expected and never asks to sign in again. */
+  /** The account is (or may be) being deleted: its sessions are revoked, so a 401 is expected and never asks to sign in again. */
   const deleted = useRef(false);
+  const deletionOpen = useRef(false);
 
   const source = useMemo(() => givenSource ?? firebaseIdTokenSource(), [givenSource]);
   // 401 while signed in: one dialog for every request waiting on it; while checking or signed out a 401 is just the answer.
   const relogin = useCallback((): Promise<boolean> => {
-    if (stateRef.current.status !== 'signedIn' || exchanging.current || deleted.current) return Promise.resolve(false);
+    if (stateRef.current.status !== 'signedIn' || exchanging.current || deleted.current || deletionOpen.current) return Promise.resolve(false);
     pendingReauth.current ??= new Promise<boolean>((resolve) => {
       setReauthNotice(null);
       setReauth({ resolve: (ok) => { pendingReauth.current = null; setReauth(null); resolve(ok); } });
@@ -240,19 +247,22 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     api.clearSession();
     setDeletion(job);
   }, [api]);
-  const signOutAfterDeletion = useCallback(() => {
+  const deletionUnanswered = useCallback((open: boolean) => { deletionOpen.current = open; }, []);
+  const signOutAfterDeletion = useCallback((after: StringKey = 'web.delDone') => {
     // The server already ended every session of the account (and cleared nothing in this browser it needs): sign out here.
     api.clearSession();
     setAccountKey('none');
-    setNotice('web.delDone');
+    setNotice(after);
     setState({ status: 'signedOut' });
     setDeletion(null);
     deleted.current = false;
+    deletionOpen.current = false;
   }, [api]);
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    deletion, accountDeletionAccepted, signOutAfterDeletion }),
-  [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, deletion, accountDeletionAccepted, signOutAfterDeletion]);
+    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion }),
+  [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, deletion, accountDeletionAccepted, deletionUnanswered,
+    signOutAfterDeletion]);
 
   return (
     <SessionContext.Provider value={value}>
