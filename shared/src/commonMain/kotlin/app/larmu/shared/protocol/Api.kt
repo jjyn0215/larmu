@@ -204,6 +204,19 @@ data class WebSessionResponse(
     @Serializable(UtcInstantSerializer::class) val expiresAt: Instant,
     /** S1-d: older web sessions this sign-in revoked to stay within the plan (they get [SessionRevokeReason.REPLACED_BY_NEW_WEB_SESSION]). */
     val replacedWebSessions: Int? = null,
+    /** S1-d2: what those were (same count, latest sign-in first), so this browser can say what was signed out. */
+    val replaced: List<ReplacedWebSessionDto>? = null,
+)
+
+/**
+ * S1-d2: one of the caller's own browser sessions a web sign-in revoked. Only that browser's name (G3, null = unnamed),
+ * its last access and whether it was registered to ring — no identifiers, addresses or other people's data.
+ */
+@Serializable
+data class ReplacedWebSessionDto(
+    val deviceName: String? = null,
+    @Serializable(UtcInstantSerializer::class) val lastSeenAt: Instant? = null,
+    val wasRinging: Boolean,
 )
 
 /** S1-d [ApiError.reason] of a 401 `SESSION_REVOKED` (also the `reason` of SSE `event: session-revoked`). */

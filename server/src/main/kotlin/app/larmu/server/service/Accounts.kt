@@ -32,6 +32,7 @@ import app.larmu.shared.protocol.ProfileDto
 import app.larmu.shared.protocol.ProfileUpdate
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.ReauthResponse
+import app.larmu.shared.protocol.ReplacedWebSessionDto
 import app.larmu.shared.protocol.RevokeScope
 import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SessionGrant
@@ -308,7 +309,7 @@ class Accounts(private val app: App) {
             notifyUserDevices(userId)
             audit(app, requestId, "WEB_LOGIN", userId, null, null, "OK")
             WebSessionResponse(userId.toString(), deviceId.toString(), csrfToken(sessionId), 1, now + SessionPolicy.WEB_TTL,
-                replacedWebSessions = replaced.takeIf { it > 0 }) to token
+                replacedWebSessions = replaced.size.takeIf { it > 0 }, replaced = replaced.takeIf { it.isNotEmpty() }) to token
         }
     }
 
@@ -316,20 +317,23 @@ class Accounts(private val app: App) {
      * S1-d: after a web sign-in, keeps the account within its plan's web sessions, [keep] (the new browser) included. The others
      * go oldest sign-in first; each ends like a logout of that browser (row retired, ringing released, its open streams told)
      * with the reason REPLACED_BY_NEW_WEB_SESSION, so that tab's next request gets 401 SESSION_REVOKED with it. Runs under the
-     * user row lock, so concurrent sign-ins cannot both stay above the limit.
+     * user row lock, so concurrent sign-ins cannot both stay above the limit. Returns what each was, read before the revocation
+     * clears its ringing (S1-d2), latest sign-in first.
      */
-    private fun Transaction.replaceOldWebSessions(userId: UUID, keep: UUID, now: Instant, requestId: String): Int {
+    private fun Transaction.replaceOldWebSessions(userId: UUID, keep: UUID, now: Instant, requestId: String): List<ReplacedWebSessionDto> {
         val limit = entitlements(app, userId).webSessions
         val others = sqlQuery(
-            """SELECT d.id, max(s.created_at) AS signed_in FROM devices d JOIN sessions s ON s.device_id = d.id
+            """SELECT d.id, d.display_name, d.last_seen_at, d.ringer_enabled_at IS NOT NULL AS ringing, max(s.created_at) AS signed_in
+               FROM devices d JOIN sessions s ON s.device_id = d.id
                WHERE d.user_id = ? AND d.platform = 'WEB' AND d.revoked_at IS NULL AND d.id <> ? AND s.revoked_at IS NULL AND s.expires_at > ?
-               GROUP BY d.id ORDER BY signed_in DESC, d.id""", userId, keep, now) { it.uuid("id")!! }
+               GROUP BY d.id ORDER BY signed_in DESC, d.id""", userId, keep, now,
+        ) { it.uuid("id")!! to ReplacedWebSessionDto(it.getString("display_name"), it.instant("last_seen_at"), it.getBoolean("ringing")) }
         val replaced = others.drop(maxOf(limit - 1, 0))
-        for (device in replaced) {
+        for ((device, _) in replaced) {
             revokeDevice(userId, device, now, removeDevice = true, notifyDevice = false, reason = SessionRevokeReason.REPLACED_BY_NEW_WEB_SESSION)
             audit(app, requestId, "WEB_SESSION_REPLACED", userId, "device", device.toString(), "SESSION_LIMIT")
         }
-        return replaced.size
+        return replaced.map { it.second }
     }
 
     fun csrfToken(sessionId: UUID) = Crypto.hmacHex(app.keys.csrf, sessionId.toString())

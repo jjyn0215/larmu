@@ -732,3 +732,11 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - **Android(M4)**: 기기 화면 한도 표시를 `alarmDeviceLimit`로, 웹 행 “울림 끄기”(`PUT ringer {"enabled":false}`, shared/client에 메서드 추가 필요).
 - **문서(다른 에이전트)**: PRD FR-004, 3.1 기기 참여, 3.2 끝 문단(초기 상한), FR-030, 6.4(최대 플랜 5기기 예산), 6.5 Web 행, 7.1 User(`plan`)·Device/DeviceSession(울림 등록·철회 사유), 7.2 `POST /devices`·`POST /sessions/web`·`GET /ring-plan`·새 `PUT /devices/{id}/ringer`·오류(401 `SESSION_REVOKED`), 9.1 “동시6번째 등록”, 10·11(유료 값·결제 수단 미정), web-ringing-plan W-D6·W-D7, README 결정 기록, design/final “기기 5대” 화면.
 - 유료 플랜 값·결제 수단은 미정이다. 정해지면 `PlanTable.PAID`만 바꾼다(기기 5 초과는 6.4 재검증).
+
+### 14.8 S1-d2 후속: 교체된 웹 세션 알려 주기 (2026-10-24, 브랜치 `s1d2`, PRD 개정 8 리뷰 주요 2)
+
+- 새 웹 로그인(B)이 이전 웹 세션을 철회하면 B가 **무엇이 꺼졌는지** 알 수 있게, `POST /sessions/web` 응답에 선택 필드 `replaced: List<ReplacedWebSessionDto>`를 추가했다. 기존 개수 필드 `replacedWebSessions`는 그대로 두고, 이름이 겹치지 않는 새 필드로 추가만 했다. 둘의 수는 같고, 철회한 세션이 없으면 둘 다 생략한다.
+- `ReplacedWebSessionDto{deviceName?, lastSeenAt?, wasRinging}`: 철회된 **본인** 브라우저의 이름(G3 `devices.display_name`, 이름을 정하지 않았으면 생략), 마지막 접속(`devices.last_seen_at`, 5분 단위로 갱신), 울림 등록 여부만 담는다. 기기 ID·IP·User-Agent·다른 사용자 정보는 넣지 않는다. 값은 철회 전에(울림 등록이 지워지기 전에) 같은 트랜잭션에서 읽는다. 순서는 최근 로그인 먼저다.
+- 웹 zod 스키마(`ReplacedWebSessionDto`, `WebSessionResponse.replaced`)와 골든 `WebSessionResponse.replaced`(이름 있는 교체 세션)를 갱신했다. 웹 화면 문구는 M5 몫이다(예: “Firefox · 회사(울리던 브라우저)가 로그아웃됐어요”, 이름이 없으면 “다른 브라우저”).
+- 테스트: `S1dTest`에서 울리던 이름 있는 세션이 교체되면 `wasRinging=true`, 이름과 마지막 접속도 맞다. 울리지 않던 세션은 `wasRinging=false`·이름 생략, PAID에서 FREE로 바꾼 뒤 교체된 3개는 모두 `wasRinging=true`, 동시 로그인 6개에서 `replaced` 합계는 5다. `ApiContractTest`에서 이전 본문을 그대로 읽고 생략값은 직렬화하지 않는다.
+- 검증(`larmu-heavy`, `--max-workers=2`): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 169, shared JVM 30, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과, `pnpm -C web build` 통과. Flyway 변경 없음.

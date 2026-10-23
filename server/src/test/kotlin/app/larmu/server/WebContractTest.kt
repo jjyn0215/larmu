@@ -100,8 +100,10 @@ class WebContractTest {
             val plan = web.get("/ring-plan").expect(OK).golden("RingPlanResponse")
             assertTrue("remoteStopped" in plan.body && "snoozeUntil" in plan.body, plan.body)
             // A third sign-in replaces the oldest browser, which learns why; a second ringer is refused with the one ringing now.
+            // The new browser is told what it signed out (S1-d2: name, last access, whether it rang).
+            first.patch("/devices/${first.deviceId}", """{"displayName":"Firefox · 회사"}""").expect(OK)
             val other = webActor("ann", call(HttpMethod.Post, "/sessions/web", """{"idToken":"dev:ann"}""", origin = WEB_ORIGIN).expect(Created)
-                .golden("WebSessionResponse.replaced"))
+                .golden("WebSessionResponse.replaced").also { assertTrue("\"replaced\":[{\"deviceName\":\"Firefox · 회사\"" in it.body, it.body) })
             first.get("/devices").expect(Unauthorized, "SESSION_REVOKED").golden("ApiError.sessionRevoked")
             other.put("/devices/${other.deviceId}/ringer", """{"enabled":true}""").expect(UnprocessableEntity, "RINGER_LIMIT_EXCEEDED")
                 .golden("ApiError.ringerLimit")

@@ -9,6 +9,7 @@ import app.larmu.shared.protocol.ApiError
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.GroupList
+import app.larmu.shared.protocol.ReplacedWebSessionDto
 import app.larmu.shared.protocol.SessionRevokeReason
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
@@ -101,11 +102,14 @@ class S1dTest {
         env.http {
             val phone = user("ann")
             val first = web("ann")
+            first.patch("/devices/${first.deviceId}", """{"displayName":"Chrome · 집"}""").expect(OK)
             first.ringer(first.deviceId, true).expect(OK).decode<DeviceDto>().let { assertEquals(true, it.ringerEnabled) }
             first.get("/ring-plan").expect(OK)
             assertEquals(1, phone.get("/devices").decode<DeviceList>().activeWebRingers)
             val second = web("ann")
             assertEquals(1, second.webSession!!.replacedWebSessions)
+            // S1-d2: the new browser is told what it signed out — own name, last access, that it was ringing; nothing else.
+            assertEquals(listOf(ReplacedWebSessionDto("Chrome · 집", env.clock.now(), wasRinging = true)), second.webSession!!.replaced)
             // The replaced tab learns why on its next request, /ring-plan included; its ringing is released with it.
             first.get("/devices").revoked()
             first.get("/ring-plan").revoked()
@@ -136,6 +140,7 @@ class S1dTest {
             assertTrue(results.all { it.status == Created }, "$results")
             val tabs = results.map { webActor("ann", it) }
             assertEquals(5, tabs.sumOf { it.webSession!!.replacedWebSessions ?: 0 })
+            assertEquals(5, tabs.sumOf { it.webSession!!.replaced?.size ?: 0 })
             val alive = tabs.filter { it.get("/devices").status == OK }
             assertEquals(1, alive.size)
             (tabs - alive.toSet()).forEach { it.get("/devices").revoked() }
@@ -171,6 +176,7 @@ class S1dTest {
             assertNull(middle.webSession!!.replacedWebSessions)
             val newest = web("ann")
             assertEquals(1, newest.webSession!!.replacedWebSessions)
+            assertEquals(listOf(ReplacedWebSessionDto(null, oldest.webSession!!.expiresAt - 7.days, wasRinging = false)), newest.webSession!!.replaced)
             oldest.get("/devices").revoked()
             middle.get("/devices").expect(OK)
             assertEquals(setOf(middle.deviceId, newest.deviceId),
@@ -243,6 +249,7 @@ class S1dTest {
             // Back on FREE: the next sign-in keeps only itself; every older browser learns why.
             val only = web("ann")
             assertEquals(3, only.webSession!!.replacedWebSessions)
+            assertTrue(only.webSession!!.replaced!!.let { r -> r.size == 3 && r.all { it.wasRinging } }, "${only.webSession}")
             tabs.forEach { it.get("/ring-plan").revoked() }
             assertEquals(1 to 0, phone.get("/devices").decode<DeviceList>().let { l -> l.devices.count { it.platform.name == "WEB" } to l.activeWebRingers })
         }

@@ -8,6 +8,7 @@ import app.larmu.shared.protocol.ApiStatus
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.Platform
+import app.larmu.shared.protocol.ReplacedWebSessionDto
 import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SessionRevokeReason
 import app.larmu.shared.protocol.WebSessionResponse
@@ -153,6 +154,11 @@ class ApiContractTest {
         val session = ProtocolJson.tolerant.decodeFromString(WebSessionResponse.serializer(),
             """{"userId":"u","deviceId":"d","csrfToken":"c","sessionEpoch":"1","expiresAt":"2026-10-26T22:00:00Z"}""")
         assertEquals(null, session.replacedWebSessions)
+        assertEquals(null, session.replaced)
+        // S1-d2: what was replaced — absent name/last access stay off the wire.
+        val replaced = ProtocolJson.strict.encodeToString(WebSessionResponse.serializer(),
+            session.copy(replacedWebSessions = 1, replaced = listOf(ReplacedWebSessionDto(wasRinging = true))))
+        assertTrue(replaced.endsWith("\"replacedWebSessions\":1,\"replaced\":[{\"wasRinging\":true}]}"), replaced)
         assertEquals(RingerUpdate(true), ProtocolJson.strict.decodeFromString(RingerUpdate.serializer(), """{"enabled":true}"""))
         assertEquals(ApiStatus.Kind.REJECTED, ApiStatus.of(422))
         assertEquals(ApiStatus.Kind.REAUTH, ApiStatus.of(401))

@@ -83,8 +83,12 @@ export const DeviceList = z.object({
   webSessionLimit: opt(int),
 });
 
+/** S1-d2: a browser session of the caller that a web sign-in revoked (its name, last access, whether it rang). */
+export const ReplacedWebSessionDto = z.object({ deviceName: opt(z.string()), lastSeenAt: opt(instant), wasRinging: z.boolean() });
+
 export const WebSessionResponse = z.object({
   userId: z.string(), deviceId: z.string(), csrfToken: z.string(), sessionEpoch: decimal, expiresAt: instant, replacedWebSessions: opt(int),
+  replaced: opt(z.array(ReplacedWebSessionDto)),
 });
 export const CsrfResponse = z.object({ csrfToken: z.string() });
 export const ReauthResponse = z.object({ validUntil: instant });
