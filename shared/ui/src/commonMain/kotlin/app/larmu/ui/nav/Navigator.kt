@@ -1,0 +1,162 @@
+package app.larmu.ui.nav
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+
+/**
+ * A destination of the app (design/final screen keys). [key] is stable text, saved across process death; screens that
+ * later A tasks add (result, conflict, group, invite, devices, …) become new cases with their own key.
+ */
+sealed interface Route {
+    val key: String
+
+    data object Today : Route { override val key = "today" }
+    data object Together : Route { override val key = "together" }
+    data object History : Route { override val key = "history" }
+    data object Settings : Route { override val key = "settings" }
+
+    /** Alarm editor; [alarmId] null = new alarm (FAB). */
+    data class Edit(val alarmId: String? = null) : Route {
+        override val key = if (alarmId == null) "edit" else "edit/$alarmId"
+    }
+
+    companion object {
+        /** Tab bar order: 오늘 · 함께 · 기록. */
+        val tabs: List<Route> = listOf(Today, Together, History)
+
+        fun parse(key: String): Route? = when {
+            key == Today.key -> Today
+            key == Together.key -> Together
+            key == History.key -> History
+            key == Settings.key -> Settings
+            key == "edit" -> Edit()
+            key.startsWith("edit/") -> Edit(key.removePrefix("edit/").ifEmpty { null })
+            else -> null
+        }
+    }
+}
+
+val Route.tabIndex: Int get() = Route.tabs.indexOf(this)
+val Route.isTab: Boolean get() = tabIndex >= 0
+
+/** One screen on the stack. Tab roots have fixed ids (`tab:<key>`), so their saved state outlives tab switches. */
+@Immutable
+class NavEntry internal constructor(val id: String, val route: Route) {
+    val isTabRoot: Boolean get() = id == tabId(route)
+
+    override fun equals(other: Any?) = other is NavEntry && other.id == id
+    override fun hashCode() = id.hashCode()
+    override fun toString() = "NavEntry($id, ${route.key})"
+
+    internal companion object {
+        fun tabId(route: Route) = "tab:${route.key}"
+    }
+}
+
+/** How the stack last changed; the host picks the screen transition from it (design/final 모션: push · pop · tab). */
+enum class NavChange { NONE, PUSH, POP, TAB }
+
+/**
+ * The back stack (design/final js/mobile.js `M.go`/`M.back`): a tab root at the bottom, pushed screens above it.
+ * Switching tabs clears the pushed screens. Back pops a screen, then returns from 함께/기록 to 오늘; at the 오늘 root it
+ * is not handled, so the system takes the app home (its own predictive back-to-home animation).
+ */
+@Stable
+class Navigator internal constructor(initial: List<NavEntry>, private var nextId: Long) {
+    private val entries = mutableStateListOf<NavEntry>().apply { addAll(initial) }
+    private val tabRoots = Route.tabs.associateWith { NavEntry(NavEntry.tabId(it), it) }
+
+    /** Bottom (tab root) to top. */
+    val backStack: List<NavEntry> get() = entries
+    val top: NavEntry get() = entries.last()
+    val currentTab: Route get() = entries.first().route
+
+    var lastChange by mutableStateOf(NavChange.NONE)
+        private set
+
+    /** Tab index the last tab switch came from, for the slide direction. */
+    var previousTabIndex by mutableStateOf(currentTab.tabIndex)
+        private set
+
+    /** Something to go back to inside the app (else the system handles back: home). */
+    val canGoBack: Boolean get() = entries.size > 1 || currentTab != Route.Today
+
+    /** Where back leads: the screen below, or the 오늘 root from another tab root. */
+    fun backTarget(): NavEntry? = when {
+        entries.size > 1 -> entries[entries.size - 2]
+        currentTab != Route.Today -> tabRoot(Route.Today)
+        else -> null
+    }
+
+    fun navigate(route: Route) {
+        if (route.isTab) selectTab(route) else push(route)
+    }
+
+    fun push(route: Route) {
+        require(!route.isTab) { "tabs are selected, not pushed: $route" }
+        Snapshot.withMutableSnapshot {
+            entries += NavEntry("e${nextId++}", route)
+            lastChange = NavChange.PUSH
+        }
+    }
+
+    /** One atomic change: readers never see the stack empty between clearing and adding the root. */
+    fun selectTab(tab: Route) {
+        require(tab.isTab) { "not a tab: $tab" }
+        if (entries.size == 1 && currentTab == tab) return
+        Snapshot.withMutableSnapshot {
+            previousTabIndex = currentTab.tabIndex
+            val changesTab = currentTab != tab
+            entries.clear()
+            entries += tabRoot(tab)
+            lastChange = if (changesTab) NavChange.TAB else NavChange.POP
+        }
+    }
+
+    /** Back inside the app; false when there is nothing to go back to (오늘 root). */
+    fun back(): Boolean = when {
+        entries.size > 1 -> {
+            Snapshot.withMutableSnapshot { entries.removeAt(entries.lastIndex); lastChange = NavChange.POP }
+            true
+        }
+        currentTab != Route.Today -> { selectTab(Route.Today); true }
+        else -> false
+    }
+
+    internal fun tabRoot(tab: Route): NavEntry = tabRoots.getValue(tab)
+
+    internal fun save(): List<String> = listOf(nextId.toString()) + entries.map { "${it.id}|${it.route.key}" }
+
+    companion object {
+        fun start(tab: Route = Route.Today): Navigator {
+            require(tab.isTab)
+            return Navigator(listOf(NavEntry(NavEntry.tabId(tab), tab)), 1)
+        }
+
+        internal fun restore(saved: List<String>): Navigator? {
+            val next = saved.firstOrNull()?.toLongOrNull() ?: return null
+            val restored = saved.drop(1).map { line ->
+                val id = line.substringBefore('|')
+                val route = Route.parse(line.substringAfter('|')) ?: return null
+                NavEntry(id, route)
+            }
+            if (restored.isEmpty() || !restored.first().isTabRoot || restored.drop(1).any { it.route.isTab }) return null
+            return Navigator(restored, next)
+        }
+
+        val Saver: Saver<Navigator, Any> = listSaver(save = { it.save() }, restore = { restore(it) ?: start() })
+    }
+}
+
+/** The app's back stack, kept across configuration changes and process death. */
+@Composable
+fun rememberNavigator(start: Route = Route.Today): Navigator = rememberSaveable(saver = Navigator.Saver) { Navigator.start(start) }

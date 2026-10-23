@@ -1,6 +1,7 @@
 package app.larmu.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -11,6 +12,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.larmu.ui.components.LarmuRoot
 import app.larmu.ui.platform.GlassCapability
 import app.larmu.ui.platform.PlatformPorts
@@ -45,11 +50,24 @@ fun TestScreen(
     ports: PlatformPorts = remember { PreviewPorts() }, // remembered like the app's: a new instance would recompose everything
     content: @Composable () -> Unit,
 ) {
-    ProvidePlatformPorts(ports) {
-        LarmuTheme(stage, mode, reduceMotion, fontFamily = TestPretendard) {
-            LarmuRoot(content = content)
+    ProvideResumedLifecycle {
+        ProvidePlatformPorts(ports) {
+            LarmuTheme(stage, mode, reduceMotion, fontFamily = TestPretendard) {
+                LarmuRoot(content = content)
+            }
         }
     }
+}
+
+/** The skiko test host has no lifecycle owner (a desktop window and an Android activity do): a resumed one. */
+@Composable
+fun ProvideResumedLifecycle(content: @Composable () -> Unit) {
+    val owner = remember {
+        object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+        }
+    }
+    CompositionLocalProvider(LocalLifecycleOwner provides owner, content = content)
 }
 
 fun <T> withLocale(tag: String, block: () -> T): T {

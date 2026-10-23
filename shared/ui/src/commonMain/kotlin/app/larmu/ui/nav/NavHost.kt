@@ -1,0 +1,280 @@
+package app.larmu.ui.nav
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.larmu.ui.platform.LocalPlatformPorts
+import app.larmu.ui.theme.LocalReduceMotion
+import app.larmu.ui.theme.Motion
+import kotlinx.coroutines.launch
+
+/** For screens that want shared elements (구슬·카드 시각·FAB→다이얼): the host's layout and the screen's own scope. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+val LocalSharedTransitionScope = staticCompositionLocalOf<SharedTransitionScope?> { null }
+val LocalNavAnimatedScope = staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
+
+/**
+ * Screen host (design/final 모션 스펙 · ANDROID-CONVENTIONS 1). Push/pop/tab play the design's transitions; the
+ * predictive back gesture seeks the same transition by its progress, so the previous screen shows underneath and shared
+ * elements follow the finger, then it commits (160 ms) or springs back. Each entry has its own saved UI state and
+ * ViewModel store, both dropped when the entry leaves the stack (tab roots keep theirs).
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @Composable (NavEntry) -> Unit) {
+    val reduce = LocalReduceMotion.current
+    val density = LocalDensity.current
+    val seekable = remember { SeekableTransitionState(navigator.top) }
+    val transition = rememberTransition(seekable, label = "nav")
+    val gesture = remember { BackGestureState() }
+    val scope = rememberCoroutineScope()
+    val saveable = rememberSaveableStateHolder()
+    val stores = entryStores()
+
+    // Plain navigation: animate to the new top (a committed gesture already stands there).
+    LaunchedEffect(navigator) {
+        snapshotFlow { navigator.top }.collect { top ->
+            if (!gesture.active && (seekable.currentState != top || seekable.targetState != top)) seekable.animateTo(top)
+        }
+    }
+    LaunchedEffect(seekable, gesture) {
+        snapshotFlow { gesture.target to gesture.progress }.collect { (target, p) ->
+            if (target != null && gesture.active && !gesture.releasing) seekable.seekTo(p * BACK_SHARE, target)
+        }
+    }
+    // Forget entries that left the stack, once nothing animates them any more.
+    LaunchedEffect(navigator, stores) {
+        snapshotFlow { Triple(navigator.backStack.toList(), seekable.currentState, seekable.targetState) }.collect { (stack, current, target) ->
+            if (current != target) return@collect
+            stores.retainOnly(stack.map { it.id }.toSet()) { id -> saveable.removeState(id) }
+        }
+    }
+
+    LocalPlatformPorts.current.back.PredictiveHandler(
+        enabled = navigator.canGoBack,
+        onProgress = { p ->
+            if (!gesture.active) {
+                val target = navigator.backTarget() ?: return@PredictiveHandler
+                gesture.start(navigator.top, target, p.fromLeftEdge)
+            }
+            gesture.progress = p.fraction
+        },
+        onCancel = {
+            if (gesture.active) scope.launch {
+                gesture.releasing = true
+                seekable.animateTo(navigator.top, Motion.spring(Motion.springs.back))
+                gesture.clear()
+            }
+        },
+        onBack = {
+            val target = gesture.target
+            if (gesture.active && target != null) scope.launch {
+                gesture.releasing = true
+                seekable.animateTo(target, tween(BACK_COMMIT_MILLIS, easing = Motion.emphasizedAccelerate))
+                navigator.back()
+                gesture.clear()
+            } else navigator.back()
+        },
+    )
+
+    Box(modifier.fillMaxSize()) {
+      SharedLayout {
+            transition.AnimatedContent(
+                modifier = Modifier.fillMaxSize(),
+                contentKey = { it.id },
+                transitionSpec = { spec(navigator, gesture, reduce, density) },
+            ) { entry ->
+                val exitingByBack = gesture.active && entry == gesture.from
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        // Predictive back rounds the leaving screen's corners up to 36 dp as it shrinks.
+                        val f = if (exitingByBack && !reduce) (seekable.fraction / BACK_SHARE).coerceIn(0f, 1f) else 0f
+                        if (f > 0f) { shape = RoundedCornerShape((36 * f).dp); clip = true } else { shape = RectangleShape; clip = false }
+                    },
+                ) {
+                    saveable.SaveableStateProvider(entry.id) {
+                        CompositionLocalProvider(LocalViewModelStoreOwner provides stores.owner(entry.id), LocalNavAnimatedScope provides this@AnimatedContent) {
+                            content(entry)
+                        }
+                    }
+                }
+            }
+      }
+      if (gesture.active && !reduce) BackArrow(gesture.progress, gesture.fromLeftEdge, Modifier.align(if (gesture.fromLeftEdge) Alignment.CenterStart else Alignment.CenterEnd))
+    }
+}
+
+/** The app's shared transition layout when there is one (LarmuApp: overlays included), else a local one. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SharedLayout(content: @Composable () -> Unit) {
+    if (LocalSharedTransitionScope.current != null) return content()
+    SharedTransitionLayout(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalSharedTransitionScope provides this, content = content) }
+}
+
+/**
+ * The same object across screens (design/final 공유 요소: 구슬·카드 시각, spring(0.42, 0.9) 392 ms). Following the
+ * host's transition, it also follows the predictive back gesture. Outside a host it does nothing.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.sharedNavElement(key: Any): Modifier {
+    val shared = LocalSharedTransitionScope.current ?: return this
+    val scope = LocalNavAnimatedScope.current ?: return this
+    return with(shared) { this@sharedNavElement.sharedElement(rememberSharedContentState(key), scope, boundsTransform = { _, _ -> Motion.spring(Motion.springs.shared) }) }
+}
+
+/** Bounds that morph into another element (FAB → 다이얼), each side drawing its own content. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.sharedNavBounds(key: Any, scope: AnimatedVisibilityScope? = LocalNavAnimatedScope.current): Modifier {
+    val shared = LocalSharedTransitionScope.current ?: return this
+    val visibility = scope ?: return this
+    return with(shared) { this@sharedNavBounds.sharedBounds(rememberSharedContentState(key), visibility, boundsTransform = { _, _ -> Motion.spring(Motion.springs.morph) }) }
+}
+
+/** Share of the seek used by the finger (0..1 progress → 0..0.8); the commit plays the rest (scale .9 → .86, fade). */
+private const val BACK_SHARE = 0.8f
+private const val BACK_TOTAL_MILLIS = 1000
+private const val BACK_HOLD_MILLIS = 800
+private const val BACK_COMMIT_MILLIS = 160
+
+@Stable
+internal class BackGestureState {
+    /** The screen being left and the one it goes back to. */
+    var from by mutableStateOf<NavEntry?>(null)
+    var target by mutableStateOf<NavEntry?>(null)
+    var progress by mutableFloatStateOf(0f)
+    var fromLeftEdge by mutableStateOf(true)
+    var releasing by mutableStateOf(false)
+    val active: Boolean get() = target != null
+
+    fun start(leaving: NavEntry, to: NavEntry, leftEdge: Boolean) { from = leaving; target = to; fromLeftEdge = leftEdge; progress = 0f; releasing = false }
+    fun clear() { from = null; target = null; progress = 0f; releasing = false }
+}
+
+private fun AnimatedContentTransitionScope<NavEntry>.spec(navigator: Navigator, gesture: BackGestureState, reduce: Boolean, density: Density): ContentTransform {
+    fun Int.dpPx(): Int = with(density) { this@dpPx.dp.roundToPx() }
+    if (gesture.active) return backSpec(gesture.fromLeftEdge, reduce, (if (gesture.fromLeftEdge) 20 else -20).dpPx())
+    if (reduce) return (fadeIn(tween(Motion.REDUCED_FADE_MILLIS)) togetherWith fadeOut(tween(Motion.REDUCED_FADE_MILLIS)))
+    val nav = Motion.springEasing(Motion.springs.nav)
+    val navMillis = Motion.springMillis(Motion.springs.nav)
+    val change = navigator.lastChange
+    return when {
+        change == NavChange.TAB && initialState.route.isTab && targetState.route.isTab -> {
+            val dir = if (targetState.route.tabIndex >= initialState.route.tabIndex) 1 else -1
+            (fadeIn(tween(navMillis, delayMillis = 60, easing = nav)) + slideInHorizontally(tween(navMillis, delayMillis = 60, easing = nav)) { (dir * 24).dpPx() }) togetherWith
+                (fadeOut(tween(150, easing = Motion.accelerate)) + slideOutHorizontally(tween(150, easing = Motion.accelerate)) { (-dir * 18).dpPx() })
+        }
+        change == NavChange.PUSH -> (fadeIn(tween(navMillis, delayMillis = 70, easing = nav)) + slideInVertically(tween(navMillis, delayMillis = 70, easing = nav)) { 28.dpPx() }) togetherWith
+            (fadeOut(tween(170, easing = Motion.accelerate)) + slideOutVertically(tween(170, easing = Motion.accelerate)) { (-14).dpPx() })
+        else -> ContentTransform(
+            fadeIn(tween(navMillis, delayMillis = 60, easing = nav)) + slideInVertically(tween(navMillis, delayMillis = 60, easing = nav)) { (-12).dpPx() },
+            fadeOut(tween(190, easing = Motion.accelerate)) + slideOutVertically(tween(190, easing = Motion.accelerate)) { 22.dpPx() },
+            targetContentZIndex = -1f, // the leaving screen stays on top while it drops away
+        )
+    }
+}
+
+/**
+ * Predictive back as one transition seeked by the gesture (progress p → fraction 0.8p) and finished by the commit:
+ * leaving screen scale 1 → .9 and X ±20 dp while dragging, then .86 and fading out; the previous screen opacity .35 → 1
+ * and scale .96 → 1, drawn underneath. Reduced motion: no movement, the current screen only fades to half.
+ */
+private fun backSpec(leftEdge: Boolean, reduce: Boolean, shiftPx: Int): ContentTransform {
+    if (reduce) {
+        return ContentTransform(
+            EnterTransition.None,
+            fadeOut(keyframes { durationMillis = BACK_TOTAL_MILLIS; 0.5f at BACK_HOLD_MILLIS }),
+            targetContentZIndex = -1f,
+        )
+    }
+    val enter = fadeIn(keyframes { durationMillis = BACK_TOTAL_MILLIS; 0.35f at 0; 1f at BACK_HOLD_MILLIS }, initialAlpha = 0.35f) +
+        scaleIn(keyframes { durationMillis = BACK_TOTAL_MILLIS; 0.96f at 0; 1f at BACK_HOLD_MILLIS }, initialScale = 0.96f)
+    val exit = scaleOut(keyframes { durationMillis = BACK_TOTAL_MILLIS; 1f at 0; 0.9f at BACK_HOLD_MILLIS }, targetScale = 0.86f) +
+        fadeOut(keyframes { durationMillis = BACK_TOTAL_MILLIS; 1f at 0; 1f at BACK_HOLD_MILLIS }) +
+        slideOutHorizontally(keyframes { durationMillis = BACK_TOTAL_MILLIS; IntOffset.Zero at 0; IntOffset(shiftPx, 0) at BACK_HOLD_MILLIS }) { shiftPx }
+    return ContentTransform(enter, exit, targetContentZIndex = -1f)
+}
+
+/** One ViewModelStore per entry, kept in an activity-scoped ViewModel so configuration changes keep them. */
+internal class EntryStores : ViewModel() {
+    private val owners = mutableMapOf<String, ViewModelStoreOwner>()
+
+    fun owner(id: String): ViewModelStoreOwner = owners.getOrPut(id) {
+        val store = ViewModelStore()
+        object : ViewModelStoreOwner { override val viewModelStore = store }
+    }
+
+    /** Clears entries not in [alive] (tab roots stay), forgetting their saved UI state too. */
+    fun retainOnly(alive: Set<String>, forget: (String) -> Unit) {
+        val gone = owners.keys.filter { it !in alive && !it.startsWith("tab:") }
+        for (id in gone) { owners.remove(id)?.viewModelStore?.clear(); forget(id) }
+    }
+
+    fun clearAll() { owners.values.forEach { it.viewModelStore.clear() }; owners.clear() }
+
+    override fun onCleared() = clearAll()
+}
+
+@Composable
+private fun entryStores(): EntryStores {
+    val parent = LocalViewModelStoreOwner.current
+    if (parent != null) return viewModel(viewModelStoreOwner = parent) { EntryStores() }
+    // Desktop previews/tests without an owner: keep them for this composition.
+    val own = remember { EntryStores() }
+    DisposableEffect(own) { onDispose { own.clearAll() } }
+    return own
+}

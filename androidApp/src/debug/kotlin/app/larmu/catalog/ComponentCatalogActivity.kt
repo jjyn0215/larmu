@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.larmu.ui.AndroidPlatformPorts
 import app.larmu.ui.components.ApplyStatus
 import app.larmu.ui.components.ApplyStatusIcon
 import app.larmu.ui.components.ApplyStatusLine
@@ -50,24 +51,12 @@ import app.larmu.ui.components.LarmuSwitch
 import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.contract.LarmuTokens
 import app.larmu.ui.glass.glass
-import app.larmu.ui.platform.AndroidBackPort
 import app.larmu.ui.platform.AndroidGlassCapability
-import app.larmu.ui.platform.AndroidSharePort
-import app.larmu.ui.platform.AppPermission
-import app.larmu.ui.platform.AuthPort
-import app.larmu.ui.platform.AuthResult
-import app.larmu.ui.platform.EnginePort
-import app.larmu.ui.platform.FileSavePort
 import app.larmu.ui.platform.GlassCapability
-import app.larmu.ui.platform.HapticKind
-import app.larmu.ui.platform.Haptics
-import app.larmu.ui.platform.LocaleFormat
-import app.larmu.ui.platform.PermissionPort
-import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.ProvidePlatformPorts
-import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.SystemBarsFollowSky
 import app.larmu.ui.platform.enableLarmuEdgeToEdge
+import app.larmu.ui.platform.rememberAndroidConnectivity
 import app.larmu.ui.platform.rememberAndroidGlassCapability
 import app.larmu.ui.platform.rememberSystemReduceMotion
 import app.larmu.ui.text.resolve
@@ -81,10 +70,9 @@ import app.larmu.ui.theme.SkyStage
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.theme.isLight
 import kotlinx.coroutines.launch
-import kotlinx.datetime.DayOfWeek
 
 /**
- * Debug-only component catalog (m4-m5-plan P5): every shared component on the real sky, with the stage, theme, reduced
+ * Debug-only component catalog (m4-m5-plan P5), on the app's own Android ports: every shared component on the real sky, with the stage, theme, reduced
  * motion and the solid-glass fallback switchable, so blur (API 31+) and predictive back can be checked on a device.
  * Labels are developer text (English, not contract strings: `Res` stays internal to :shared:ui, whose screens own the
  * contract strings); the formatted samples and every component's own text (status, sheet handle) come from the contract.
@@ -94,35 +82,6 @@ class ComponentCatalogActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableLarmuEdgeToEdge()
         setContent { Catalog(this) }
-    }
-}
-
-/** Real glass and back; the rest does nothing (the catalog schedules and rings nothing). */
-private class CatalogPorts(activity: ComponentActivity, glass: GlassCapability) : PlatformPorts {
-    override val engine = object : EnginePort {
-        override fun requestReschedule() = Unit
-        override fun startTestRing(withSound: Boolean) = Unit
-        override fun readinessIssues(): Set<ReadinessIssue> = emptySet()
-    }
-    override val permissions = object : PermissionPort {
-        override fun isGranted(permission: AppPermission) = true
-        override fun request(permission: AppPermission, onResult: (granted: Boolean) -> Unit) = onResult(true)
-    }
-    override val auth = object : AuthPort {
-        override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled
-    }
-    override val share = AndroidSharePort(activity)
-    override val files = object : FileSavePort {
-        override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = false
-    }
-    override val back = AndroidBackPort()
-    override val glass = glass
-    override val haptics = object : Haptics {
-        override fun perform(kind: HapticKind) = Unit
-    }
-    override val localeFormat = object : LocaleFormat {
-        override fun is24Hour() = true
-        override fun firstDayOfWeek() = DayOfWeek.SUNDAY
     }
 }
 
@@ -141,7 +100,8 @@ private fun Catalog(activity: ComponentActivity) {
     LaunchedEffect(systemReduce) { reduce = systemReduce }
     var solid by remember { mutableStateOf(false) }
     val real = rememberAndroidGlassCapability()
-    val ports = remember(real, solid) { CatalogPorts(activity, SwitchableGlass(real, solid)) }
+    val connectivity = rememberAndroidConnectivity()
+    val ports = remember(real, solid, connectivity) { AndroidPlatformPorts(activity, SwitchableGlass(real, solid), connectivity) }
     ProvidePlatformPorts(ports) {
         LarmuTheme(stage, mode, reduce) {
             SystemBarsFollowSky(activity, LocalAppColors.current.isLight)

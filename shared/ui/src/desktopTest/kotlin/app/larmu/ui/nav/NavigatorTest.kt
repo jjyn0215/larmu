@@ -1,0 +1,87 @@
+package app.larmu.ui.nav
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** design/final js/mobile.js navigation: tabs reset the stack, back pops, 함께/기록 go back to 오늘, 오늘 root is the system's. */
+class NavigatorTest {
+    @Test fun pushAndPopAboveATabRoot() {
+        val nav = Navigator.start()
+        assertEquals(Route.Today, nav.top.route)
+        assertFalse(nav.canGoBack, "오늘 root: back belongs to the system (home)")
+        assertNull(nav.backTarget())
+        nav.push(Route.Settings)
+        nav.push(Route.Edit("a1"))
+        assertEquals(listOf(Route.Today, Route.Settings, Route.Edit("a1")), nav.backStack.map { it.route })
+        assertEquals(NavChange.PUSH, nav.lastChange)
+        assertEquals(Route.Settings, nav.backTarget()?.route)
+        assertTrue(nav.back())
+        assertEquals(NavChange.POP, nav.lastChange)
+        assertTrue(nav.back())
+        assertEquals(Route.Today, nav.top.route)
+        assertFalse(nav.back())
+    }
+
+    @Test fun tabsResetTheStackAndGoBackToToday() {
+        val nav = Navigator.start()
+        nav.push(Route.Settings)
+        nav.selectTab(Route.Together)
+        assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
+        assertEquals(NavChange.TAB, nav.lastChange)
+        assertEquals(0, nav.previousTabIndex)
+        assertTrue(nav.canGoBack)
+        assertEquals(nav.tabRoot(Route.Today), nav.backTarget())
+        assertTrue(nav.back())
+        assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+        assertEquals(NavChange.TAB, nav.lastChange)
+        nav.navigate(Route.History)
+        assertEquals(Route.History, nav.currentTab)
+    }
+
+    @Test fun tabRootsKeepTheirIdsPushedScreensGetNewOnes() {
+        val nav = Navigator.start()
+        val today = nav.top
+        nav.push(Route.Edit())
+        val first = nav.top
+        nav.back()
+        nav.push(Route.Edit())
+        assertNotEquals(first.id, nav.top.id, "a pushed screen is a new entry (its state starts fresh)")
+        nav.selectTab(Route.History)
+        nav.selectTab(Route.Today)
+        assertEquals(today, nav.top)
+        assertTrue(today.isTabRoot)
+        assertFalse(first.isTabRoot)
+    }
+
+    @Test fun selectingTheShownTabRootChangesNothing() {
+        val nav = Navigator.start()
+        nav.push(Route.Settings)
+        nav.selectTab(Route.Today) // from a pushed screen: back to the root
+        assertEquals(NavChange.POP, nav.lastChange)
+        val stack = nav.backStack.toList()
+        nav.selectTab(Route.Today)
+        assertEquals(stack, nav.backStack.toList())
+    }
+
+    @Test fun theStackSurvivesSaveAndRestore() {
+        val nav = Navigator.start(Route.Together)
+        nav.push(Route.Settings)
+        nav.push(Route.Edit("alarm-7"))
+        val restored = Navigator.restore(nav.save())!!
+        assertEquals(nav.backStack.map { it.id to it.route }, restored.backStack.map { it.id to it.route })
+        restored.push(Route.Edit())
+        assertTrue(restored.top.id !in nav.backStack.map { it.id }, "ids keep counting after restore")
+        assertNull(Navigator.restore(listOf("1", "e9|nowhere")))
+        assertNull(Navigator.restore(listOf("1", "e1|settings")), "the bottom must be a tab root")
+        assertNull(Navigator.restore(listOf("x")))
+    }
+
+    @Test fun routesParseBackFromTheirKeys() {
+        for (r in listOf(Route.Today, Route.Together, Route.History, Route.Settings, Route.Edit(), Route.Edit("id-1"))) assertEquals(r, Route.parse(r.key))
+        assertEquals(listOf(0, 1, 2, -1), listOf(Route.Today, Route.Together, Route.History, Route.Settings).map { it.tabIndex })
+    }
+}

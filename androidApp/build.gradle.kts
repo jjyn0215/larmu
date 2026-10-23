@@ -74,7 +74,11 @@ androidComponents {
                     check("Lapp/larmu/ui/platform/PreviewPorts;" !in dex) { "${apk.name}: desktop-only preview ports packaged" }
                     check("Lorg/jetbrains/skiko/" !in dex) { "${apk.name}: desktop Skia runtime packaged" }
                     val catalog = "Lapp/larmu/catalog/ComponentCatalogActivity;" in dex
-                    check(catalog == debug && ("Lapp/larmu/spike/" in dex) == debug) { "${apk.name}: debug tools (catalog, spike) must be in debug only, found catalog=$catalog" }
+                    val diagnostics = "Lapp/larmu/diagnostics/EngineDiagnosticsActivity;" in dex
+                    check(catalog == debug && diagnostics == debug && ("Lapp/larmu/spike/" in dex) == debug) {
+                        "${apk.name}: debug tools (catalog, M2 diagnostics, spike) must be in debug only, found catalog=$catalog diagnostics=$diagnostics"
+                    }
+                    check("Lapp/larmu/ui/app/LarmuApp" in dex) { "${apk.name}: the shared app shell (A1) is missing" }
                     val entries = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
                     val res = "assets/composeResources/app.larmu.ui.resources/"
                     val strings = entries.filter { it.startsWith(res) && "strings" in it }

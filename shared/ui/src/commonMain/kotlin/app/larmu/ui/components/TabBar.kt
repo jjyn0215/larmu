@@ -1,0 +1,216 @@
+package app.larmu.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import app.larmu.ui.glass.glass
+import app.larmu.ui.glass.rememberColor
+import app.larmu.ui.glass.toShadow
+import app.larmu.ui.icons.Icon
+import app.larmu.ui.icons.LarmuIcon
+import app.larmu.ui.theme.AppText
+import app.larmu.ui.theme.Dimens
+import app.larmu.ui.theme.LocalAppColors
+import app.larmu.ui.theme.LocalAppTypography
+import app.larmu.ui.theme.LocalLiveColors
+import app.larmu.ui.theme.LocalReduceMotion
+import app.larmu.ui.theme.LocalSky
+import app.larmu.ui.theme.Motion
+import kotlin.math.roundToInt
+
+data class TabItem(val icon: LarmuIcon, val label: String)
+
+/**
+ * Floating glass pill tab bar (ANDROID-CONVENTIONS 5, css `.tabbar`): above the gesture/3-button navigation bar plus
+ * 10dp, a sliding indicator (tab spring + squash), 56dp tabs with icon and label (`Role.Tab`, selected state). [fab] sits
+ * at the end on the 오늘 tab. Shown on tab roots only; it slides in from 28dp below and leaves the same way.
+ */
+@Composable
+fun BoxScope.FloatingTabBar(
+    visible: Boolean,
+    tabs: List<TabItem>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    fab: (@Composable () -> Unit)?,
+) {
+    val reduce = LocalReduceMotion.current
+    val density = LocalDensity.current
+    val navMillis = Motion.springMillis(Motion.springs.nav)
+    AnimatedVisibility(
+        visible,
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+        enter = if (reduce) fadeIn(tween(Motion.REDUCED_FADE_MILLIS)) else fadeIn(tween(navMillis, 120, Motion.springEasing(Motion.springs.nav))) +
+            slideInVertically(tween(navMillis, 120, Motion.springEasing(Motion.springs.nav))) { with(density) { 28.dp.roundToPx() } },
+        exit = if (reduce) fadeOut(tween(Motion.REDUCED_FADE_MILLIS)) else fadeOut(tween(200, easing = Motion.accelerate)) +
+            slideOutVertically(tween(200, easing = Motion.accelerate)) { with(density) { 28.dp.roundToPx() } },
+    ) {
+        Box(Modifier.fillMaxWidth()) {
+            BottomFade(Modifier.align(Alignment.BottomCenter))
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = navigationBottom() + 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TabPill(tabs, selected, onSelect, Modifier.weight(1f))
+                fab?.invoke()
+            }
+        }
+    }
+}
+
+@Composable
+private fun navigationBottom() = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
+
+/** css `.tabbar::before`: the sky's bottom colour rising behind the bar so content scrolling under it stays readable. */
+@Composable
+private fun BottomFade(modifier: Modifier) {
+    val sky = LocalSky.current.colors
+    Box(
+        modifier.fillMaxWidth().height(150.dp + navigationBottom()).drawBehind {
+            val s4 = sky.value.s4
+            drawRect(Brush.verticalGradient(0f to s4.copy(alpha = 0f), 0.62f to s4.copy(alpha = 0.88f), 1f to s4.copy(alpha = 0.88f)))
+        },
+    )
+}
+
+@Composable
+private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier) {
+    val c = LocalAppColors.current
+    val live = LocalLiveColors.current
+    val reduce = LocalReduceMotion.current
+    val type = LocalAppTypography.current
+    val density = LocalDensity.current
+    val at by animateFloatAsState(selected.toFloat(), if (reduce) snap() else Motion.spring(Motion.springs.tab), label = "tab indicator")
+    // The indicator squashes as it lands (motion.js: scale 1.14 × .9 at 35 %, 440 ms).
+    val squash = remember { Animatable(0f) }
+    LaunchedEffect(selected) { if (!reduce) { squash.snapTo(0f); squash.animateTo(1f, tween(440)) } }
+    val labelSize = with(density) { if (12.sp.toDp() > 17.dp) 17.dp.toSp() else 12.sp } // min(.75rem, 17px)
+    Layout(
+        content = {
+            Box(
+                Modifier.graphicsLayer {
+                    val t = squash.value
+                    val k = if (t < 0.35f) t / 0.35f else (1f - t) / 0.65f
+                    scaleX = 1f + 0.14f * k; scaleY = 1f - 0.1f * k
+                }.background(c.segOn, PillShape),
+            )
+            tabs.forEachIndexed { i, tab ->
+                val on = i == selected
+                Column(
+                    Modifier.clip(PillShape).selectable(selected = on, role = Role.Tab) { onSelect(i) }.padding(horizontal = 2.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    val ink = if (on) live.ink else live.ink2
+                    Icon(tab.icon, contentDescription = null, size = 22.dp, tint = ink)
+                    AppText(tab.label, style = type.label.copy(fontSize = labelSize, fontWeight = FontWeight(600), lineHeight = 1.15.em), color = ink, textAlign = TextAlign.Center)
+                }
+            }
+        },
+        modifier = modifier
+            .glass(Dimens.backdrop.tabbar, PillShape, fill = rememberColor(c.bar), shadow = c.shadowFloat.toShadow(density.density))
+            .selectableGroup()
+            .semantics { isTraversalGroup = true }
+            .padding(6.dp),
+    ) { measurables, constraints ->
+        val n = tabs.size.coerceAtLeast(1)
+        val width = constraints.maxWidth
+        val item = width / n
+        val minH = 56.dp.roundToPx()
+        val height = maxOf(minH, measurables.drop(1).maxOfOrNull { it.maxIntrinsicHeight(item) } ?: minH)
+        val items = measurables.drop(1).map { it.measure(Constraints.fixed(item, height)) }
+        val indicator = measurables.first().measure(Constraints.fixed(item, height))
+        layout(width, height) {
+            indicator.placeRelative((item * at).roundToInt(), 0)
+            items.forEachIndexed { i, p -> p.placeRelative(i * item, 0) }
+        }
+    }
+}
+
+/**
+ * Add button (css `.fab`): 68dp accent circle, + icon, named by [label]. It pops in (scale .4, -90° → upright, pop
+ * spring, 140 ms late) when 오늘 shows and spins out when it leaves.
+ */
+@Composable
+fun Fab(label: String, onClick: () -> Unit, icon: LarmuIcon, visible: Boolean = true) {
+    val c = LocalAppColors.current
+    val reduce = LocalReduceMotion.current
+    val popMillis = Motion.springMillis(Motion.springs.pop)
+    AnimatedVisibility(
+        visible,
+        enter = if (reduce) fadeIn(tween(Motion.REDUCED_FADE_MILLIS)) else scaleIn(tween(popMillis, 140, Motion.springEasing(Motion.springs.pop)), initialScale = 0.4f) +
+            fadeIn(tween(popMillis, 140, Motion.springEasing(Motion.springs.pop))),
+        exit = if (reduce) fadeOut(tween(Motion.REDUCED_FADE_MILLIS)) else scaleOut(tween(160, easing = Motion.accelerate), targetScale = 0.4f) + fadeOut(tween(160, easing = Motion.accelerate)),
+    ) {
+        val spin = transition.animateFloat(label = "fab spin", transitionSpec = { if (reduce) snap() else tween(popMillis, 140, Motion.springEasing(Motion.springs.pop)) }) { state ->
+            when (state) { EnterExitState.PreEnter -> -90f; EnterExitState.Visible -> 0f; EnterExitState.PostExit -> 90f }
+        }
+        Box(
+            Modifier
+                .size(68.dp)
+                .graphicsLayer { rotationZ = spin.value }
+                .dropShadow(CircleShape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.22f), offset = DpOffset(0.dp, 10.dp)))
+                .background(c.accent, CircleShape)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, size = 28.dp, tint = rememberColor(c.onAccent))
+        }
+    }
+}

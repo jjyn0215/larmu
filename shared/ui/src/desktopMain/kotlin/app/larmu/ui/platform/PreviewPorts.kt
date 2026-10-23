@@ -1,6 +1,7 @@
 package app.larmu.ui.platform
 
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.datetime.DayOfWeek
 
 /**
@@ -38,5 +39,11 @@ class PreviewPorts(
     override val localeFormat: LocaleFormat = object : LocaleFormat {
         override fun is24Hour() = true
         override fun firstDayOfWeek() = DayOfWeek.SUNDAY
+    },
+    override val connectivity: ConnectivityPort = object : ConnectivityPort {
+        override val online = MutableStateFlow(true)
+    },
+    override val account: AccountPort = object : AccountPort {
+        override val account = MutableStateFlow<AccountSummary?>(null)
     },
 ) : PlatformPorts

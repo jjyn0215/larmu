@@ -29,8 +29,10 @@ import app.larmu.ui.glass.backdropSource
 import app.larmu.ui.glass.rememberBackdrop
 import app.larmu.ui.sky.SkyBackground
 
-/** Layer order (design/final css: sheet layer 40, dialog layer 45, snackbar 60). */
+/** Layer order (design/final css: tab bar 20, sheet layer 40, dialog layer 45, snackbar 60). */
 object OverlayLayer {
+    /** Floating tab bar and FAB: non-modal, under sheets, blurring the content (P5 review L5). */
+    const val BAR = 20
     const val SHEET = 40
     const val DIALOG = 45
     const val SNACKBAR = 60

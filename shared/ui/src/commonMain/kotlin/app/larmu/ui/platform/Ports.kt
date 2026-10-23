@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.RenderEffect
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.DayOfWeek
 
 /**
@@ -21,6 +22,8 @@ interface PlatformPorts {
     val glass: GlassCapability
     val haptics: Haptics
     val localeFormat: LocaleFormat
+    val connectivity: ConnectivityPort
+    val account: AccountPort
 }
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }
@@ -113,6 +116,23 @@ interface Haptics {
 }
 
 enum class HapticKind { TICK, CONFIRM, REJECT }
+
+/** Network reachability for the online-only writes (design/final `requireOnline`: groups, invites, roles, sign-in). */
+interface ConnectivityPort {
+    val online: StateFlow<Boolean>
+}
+
+/** Who is signed in, as the header shows it (avatar initial, settings label). Null = local only, before sign-in. */
+interface AccountPort {
+    val account: StateFlow<AccountSummary?>
+}
+
+data class AccountSummary(val accountId: String, val displayName: String) {
+    /** First character of the display name for the avatar (user input: shown as text, never formatted). */
+    val initial: String get() = displayName.trim().take(1).ifEmpty { "?" }
+
+    override fun toString() = "AccountSummary(accountId=$accountId, displayName=<redacted>)"
+}
 
 /** Regional format the screens follow: 12/24-hour clock and first day of the week. */
 interface LocaleFormat {

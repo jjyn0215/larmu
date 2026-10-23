@@ -46,12 +46,15 @@ kotlin {
                 api(project(":shared"))
                 implementation(compose.runtime); implementation(compose.foundation); implementation(compose.components.resources)
                 implementation(libs.compose.material.ripple)
+                // A1 state holders: ViewModel per screen entry, lifecycle effects (same 2.9.6 line Compose MP 1.9.3 uses)
+                implementation(libs.jb.lifecycle.viewmodel.compose); implementation(libs.jb.lifecycle.runtime.compose)
             }
         }
         // Predictive back (PredictiveBackHandler) and edge-to-edge (enableEdgeToEdge): androidx.activity, Android only.
         if (enableAndroid) getByName("androidMain").dependencies { implementation(libs.activity.compose) }
         if (enableDesktop) getByName("desktopTest").dependencies {
             implementation(kotlin("test")); implementation(compose.uiTest); implementation(compose.desktop.currentOs)
+            implementation(libs.coroutines.test) // Dispatchers.setMain: lifecycle-aware collection runs on Main
         }
     }
 }
