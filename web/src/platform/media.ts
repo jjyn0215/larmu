@@ -26,17 +26,27 @@ interface UserAgentData {
   mobile?: boolean;
 }
 
+/** A touch screen as the only way to point (phones, tablets without a mouse or trackpad). */
+export const TOUCH_ONLY = '(pointer: coarse) and (hover: none)';
+
 /**
- * Phone or tablet browser (web-ringing-plan W-D9: ringing settings are hidden there, management stays). UA Client Hints
- * `mobile` where the browser has them, or a coarse primary pointer (iOS Safari has no Client Hints; Android tablets
- * report mobile=false but still freeze background tabs).
+ * Phone or tablet browser (web-ringing-plan W-D9: ringing settings are hidden there, management stays). Decided for W7
+ * (2026-10-23), any of:
+ * - UA Client Hints `mobile` (Chromium on phones);
+ * - the primary pointer is coarse **and** cannot hover — phones and tablets, including Android tablets (which report
+ *   mobile=false but still freeze background tabs) and iOS/iPadOS Safari (no Client Hints). A 2-in-1 PC whose primary pointer
+ *   is a mouse or trackpad keeps the setting (P6 had “coarse” alone, which hid it on touch PCs);
+ * - iPadOS in desktop mode (reports a Mac: `MacIntel` with touch points) — its Safari freezes background tabs too.
+ * Re-checked on real devices in W6 (m4-m5-plan O2).
  */
 export function isMobileBrowser(): boolean {
-  const ua = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { userAgentData?: UserAgentData }).userAgentData;
-  return ua?.mobile === true || mediaMatches('(pointer: coarse)');
+  if (typeof navigator === 'undefined') return false;
+  const ua = (navigator as Navigator & { userAgentData?: UserAgentData }).userAgentData;
+  const iPadDesktop = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  return ua?.mobile === true || mediaMatches(TOUCH_ONLY) || iPadDesktop;
 }
 
 export function useIsMobileBrowser(): boolean {
-  const coarse = useMediaQuery('(pointer: coarse)');
-  return coarse || isMobileBrowser();
+  const touchOnly = useMediaQuery(TOUCH_ONLY);
+  return touchOnly || isMobileBrowser();
 }

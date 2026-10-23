@@ -3,9 +3,13 @@ import { focusElement } from '../a11y/focus';
 import { I18nProvider, useT } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
 import { AppShell } from '../layout/AppShell';
-import { defaultShellStatus, ShellStatusContext } from '../layout/shellStatus';
+import { ShellStatusContext } from '../layout/shellStatus';
 import type { NavItem } from '../layout/SideNav';
 import { ToastProvider } from '../layout/Toaster';
+import { RingingEnvContext, type RingingEnv } from '../ringing/env';
+import { useNotificationPermission } from '../ringing/permission';
+import { RingRuntime } from '../ringing/RingRuntime';
+import { useRingOn } from '../ringing/settings';
 import { navigate, useLocation } from '../router/router';
 import { AccountFooter } from '../session/AccountFooter';
 import type { IdTokenSource } from '../session/googleSignIn';
@@ -30,16 +34,20 @@ export interface AppProps {
   /** Network and Google sign-in doubles (tests, the development mock). */
   fetch?: typeof fetch;
   tokenSource?: IdTokenSource;
+  /** Browser ringing platform double (the development mock: no real SSE). */
+  ringingEnv?: RingingEnv;
 }
 
-export function App({ lang, now, fetch, tokenSource }: AppProps) {
+export function App({ lang, now, fetch, tokenSource, ringingEnv }: AppProps) {
   useEffect(() => installRipple(), []);
   return (
     <I18nProvider lang={lang}>
       <ThemeProvider now={now} phase={devPhase()}>
         <ToastProvider>
           <SessionProvider fetch={fetch} tokenSource={tokenSource}>
-            <AppRoutes />
+            <RingingEnvContext.Provider value={ringingEnv ?? null}>
+              <AppRoutes />
+            </RingingEnvContext.Provider>
           </SessionProvider>
         </ToastProvider>
       </ThemeProvider>
@@ -60,11 +68,18 @@ const focusHeading = () => focusElement(document.querySelector<HTMLElement>('#ma
 export function AppRoutes() {
   const t = useT();
   const session = useSession();
-  const outer = useContext(ShellStatusContext) ?? defaultShellStatus();
+  const outer = useContext(ShellStatusContext);
   const location = useLocation();
   const route = useMemo(() => matchRoute(location.pathname), [location.pathname]);
   const signedIn = session.state.status === 'signedIn';
-  const status = useMemo(() => ({ ...outer, signedIn }), [outer, signedIn]);
+  const userId = session.state.status === 'signedIn' ? session.state.profile.userId : null;
+  // This browser's ringing setting and notification permission, live (W7); a test may pass a fixed status instead.
+  const [ringEnabled] = useRingOn(userId);
+  const notificationPermission = useNotificationPermission();
+  const status = useMemo(() => ({ ...(outer ?? { ringEnabled, notificationPermission }), signedIn }),
+    [outer, ringEnabled, notificationPermission, signedIn]);
+  const { reloadProfile } = session;
+  const accountMismatch = useCallback(() => { void reloadProfile(); }, [reloadProfile]); // W13 completes this (all tabs, caches)
 
   useEffect(() => {
     if (signedIn && !route) navigate(HOME, { replace: true });
@@ -125,6 +140,7 @@ export function AppRoutes() {
   return (
     <ShellStatusContext.Provider value={status}>
       <AppShell nav={NAV} current={route.path} navFooter={<AccountFooter />}>
+        {userId ? <RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /> : null}
         <Suspense fallback={null}>
           <Arrived key={route.path} path={route.path} onArrive={arrived}>
             {/* Keyed on the account: nothing loaded for another account survives a switch. */}

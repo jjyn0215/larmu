@@ -5,6 +5,9 @@
  * account deletion (503) so its failure state can be seen. The occurrence
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
  */
+import { alwaysAllow } from '../ringing/registration';
+import { webAudio } from '../ringing/sound';
+import { workerTimer, type RingingEnv } from '../ringing/env';
 import type { IdTokenSource } from '../session/googleSignIn';
 
 type Json = Record<string, unknown>;
@@ -110,7 +113,7 @@ function occurrences(a: MockAlarm, from: number, to: number, zone: string) {
   return out;
 }
 
-export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTokenSource } {
+export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTokenSource; ringingEnv: RingingEnv } {
   let signedIn = mode !== 'out';
   let conflictOnce = mode === 'conflict';
   let reauthUntil = 0;
@@ -208,6 +211,17 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       alarms.push(a);
       return json(201, dto(a));
     }
+    if (path === '/ring-plan') {
+      // Crude stand-in for the server's ring plan (participating, enabled; 10/60-minute windows) — the product web never plans.
+      const now = Date.now();
+      const items = alarms.filter((a) => a.optedIn).flatMap((a) => occurrences(a, now - 3_600_000, now + 172_800_000, profile.displayZoneId)).map((o) => ({
+        occurrenceId: o.occurrenceId, alarmId: o.alarmId, scheduleVersion: '1', plannedAt: o.plannedAt, lateRingUntil: new Date(Date.parse(String(o.plannedAt)) + 600_000).toISOString(),
+        expiresAt: new Date(Date.parse(String(o.plannedAt)) + 3_600_000).toISOString(), title: o.title, scope: o.scope, localLabel: o.localLabel, ownState: 'NONE',
+        snoozeCount: 0, remoteSnoozeCount: 0, memberRevision: '1', snoozeMinutes: 5, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES',
+      })).sort((x, y) => Date.parse(String(x.plannedAt)) - Date.parse(String(y.plannedAt)));
+      return json(200, { userId: USER, serverNow: new Date(now).toISOString(), generatedAt: new Date(now).toISOString(), cursor: '1',
+        from: new Date(now - 3_600_000).toISOString(), to: new Date(now + 172_800_000).toISOString(), truncated: false, items });
+    }
     if (path === '/plan') {
       const from = url.searchParams.get('from') ? Date.parse(url.searchParams.get('from')!) : Date.now();
       const to = url.searchParams.get('to') ? Date.parse(url.searchParams.get('to')!) : from + 7 * 86_400_000;
@@ -256,5 +270,8 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
   return {
     fetch: fetcher,
     tokenSource: { prepare() {}, googleIdToken: async () => { await new Promise((r) => setTimeout(r, 200)); return 'mock-id-token'; } },
+    // No server here: no SSE stream (the plan is read at start, on visibility/online and every 15 minutes).
+    ringingEnv: { registration: alwaysAllow, audio: webAudio(), startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
+      supported: () => typeof Notification !== 'undefined' && typeof Worker !== 'undefined' },
   };
 }

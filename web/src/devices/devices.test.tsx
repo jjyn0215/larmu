@@ -23,7 +23,9 @@ describe('W5 devices', () => {
     expect(screen.getByText('알람 받을 기기 1/5대 · 웹 브라우저는 보조 알람이라 5대에 세지 않아요')).toBeTruthy();
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((r) => within(r).getByRole('rowheader').querySelector('.nm')!.textContent)).toEqual(['웹 브라우저 · 이 브라우저', 'Galaxy S24', '웹 브라우저']);
-    expect(within(rows[0]).getByText('보조 알람 · 탭이 열려 있을 때만')).toBeTruthy();
+    // Only this browser knows whether it rings (design W.webRowSub); another browser's row says what a browser can do.
+    expect(within(rows[0]).getByText('보조 알람 · 탭이 열려 있을 때만 · 이 브라우저에서 꺼짐')).toBeTruthy();
+    expect(within(rows[2]).getByText('보조 알람 · 탭이 열려 있을 때만')).toBeTruthy();
     expect(within(rows[0]).getByText('5대에 안 셈')).toBeTruthy();
     expect(within(rows[0]).queryByRole('switch')).toBeNull();
     expect(within(rows[0]).getByText('지금')).toBeTruthy(); // last seen under a minute ago (not Intl's “현재 분”)

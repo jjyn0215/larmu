@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import type { RingPlan, RingPlanEntry } from '../api';
+import { decide, reconcile, type Ledger } from './ledger';
+
+const T0 = Date.parse('2026-10-20T22:00:00Z'); // 07:00 Seoul
+const MIN = 60_000;
+const iso = (t: number) => new Date(t).toISOString();
+
+function item(id: string, o: Partial<RingPlanEntry> & { at?: number } = {}): RingPlanEntry {
+  const at = o.at ?? T0;
+  return {
+    occurrenceId: id, alarmId: `a-${id}`, scheduleVersion: '1', plannedAt: iso(at), expiresAt: iso(at + 60 * MIN), lateRingUntil: iso(at + 10 * MIN),
+    title: 'Wake', scope: 'PERSONAL', localLabel: '07:00', ownState: 'NONE', snoozeCount: 0, remoteSnoozeCount: 0, memberRevision: '1',
+    snoozeMinutes: 5, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES', ...o,
+  } as RingPlanEntry;
+}
+const plan = (...items: RingPlanEntry[]): RingPlan => ({
+  userId: 'u', serverNow: iso(T0), generatedAt: iso(T0), cursor: '1', from: iso(T0 - 60 * MIN), to: iso(T0 + 48 * 60 * MIN), truncated: false, items,
+});
+const none = () => false;
+const empty: Ledger = new Map();
+
+describe('W8 ledger: which round rings (server fields only, web-ringing-plan 2.4)', () => {
+  it('the planned time rings once, on time; the next due time is armed', () => {
+    const l = reconcile(empty, plan(item('o1'), item('o2', { at: T0 + 30 * MIN })), none, T0 - MIN);
+    const before = decide(l, T0 - MIN);
+    expect(before.ring).toEqual([]);
+    expect(before.nextAt).toBe(T0);
+    const at = decide(before.ledger, T0);
+    expect(at.ring.map((d) => [d.occurrenceId, d.cycle, d.lateMinutes, d.why])).toEqual([['o1', 0, 0, 'planned']]);
+    expect(at.nextAt).toBe(T0 + 30 * MIN);
+    expect(decide(at.ledger, T0 + 5_000).ring).toEqual([]); // once per round
+    // A new plan keeps the round rung (no second ring after a refresh).
+    expect(decide(reconcile(at.ledger, plan(item('o1'), item('o2', { at: T0 + 30 * MIN })), none, T0 + MIN), T0 + MIN).ring).toEqual([]);
+  });
+
+  it('late inside the late window rings with the delay; past it is missed (W10), not rung', () => {
+    const l = reconcile(empty, plan(item('o1'), item('o2', { at: T0 - 20 * MIN })), none, T0 + 7 * MIN);
+    const d = decide(l, T0 + 7 * MIN);
+    expect(d.ring.map((r) => [r.occurrenceId, r.lateMinutes])).toEqual([['o1', 7]]);
+    expect(d.missed.map((m) => m.occurrenceId)).toEqual(['o2']);
+  });
+
+  it('alarms turned off in this browser, expired and dismissed occurrences do not ring', () => {
+    const l = reconcile(empty, plan(item('off'), item('gone', { at: T0 - 61 * MIN }), item('phone', { ownState: 'DISMISSED' }),
+      item('group', { remoteStopped: { type: 'DISMISS' } })), (a) => a === 'a-off', T0);
+    expect([...l.keys()].sort()).toEqual(['group', 'phone']);
+    expect(decide(l, T0).ring).toEqual([]);
+  });
+
+  it('a server snooze moves the next round to its until; the same until again starts nothing; a later one does', () => {
+    let l = reconcile(empty, plan(item('o1')), none, T0);
+    l = decide(l, T0).ledger; // ringing round 0
+    const until = T0 + 5 * MIN;
+    l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(until) })), none, T0 + MIN);
+    expect(l.get('o1')).toMatchObject({ cycle: 1, dueAt: until, status: 'waiting', why: 'serverSnooze' });
+    expect(decide(l, T0 + 2 * MIN).nextAt).toBe(until);
+    l = decide(l, until).ledger;
+    expect(l.get('o1')).toMatchObject({ cycle: 1, status: 'ringing' });
+    // Received again (another refresh): same until → no new round.
+    l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(until) })), none, until + MIN);
+    expect(l.get('o1')).toMatchObject({ cycle: 1, status: 'ringing' });
+    const later = until + 10 * MIN;
+    l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(later) })), none, until + 2 * MIN);
+    expect(l.get('o1')).toMatchObject({ cycle: 2, dueAt: later });
+  });
+
+  it('a phone snooze received before the timer: the planned round does not ring, the snooze round does', () => {
+    const until = T0 + 9 * MIN;
+    const l = reconcile(empty, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(until) })), none, T0 - MIN);
+    expect(decide(l, T0).ring).toEqual([]);
+    expect(decide(l, until).ring.map((r) => [r.cycle, r.why])).toEqual([[1, 'serverSnooze']]);
+  });
+
+  it('a group snooze in force rings at its until; the later of own and group wins', () => {
+    const own = T0 + 5 * MIN; const group = T0 + 8 * MIN;
+    const l = reconcile(empty, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(own), remoteStopped: { type: 'SNOOZE', until: iso(group) } })), none, T0);
+    expect(l.get('o1')).toMatchObject({ dueAt: group, why: 'groupSnooze' });
+  });
+
+  it('missed is not an end: a server snooze received afterwards rings the next round (2.4 ⑤)', () => {
+    let l = reconcile(empty, plan(item('o1')), none, T0 + 11 * MIN);
+    l = decide(l, T0 + 11 * MIN).ledger;
+    expect(l.get('o1')!.status).toBe('missed');
+    const until = T0 + 20 * MIN;
+    l = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(until) })), none, T0 + 12 * MIN);
+    expect(decide(l, until).ring.map((r) => r.cycle)).toEqual([1]);
+  });
+
+  it('a dismiss is final: a snooze received after it starts no round', () => {
+    let l = reconcile(empty, plan(item('o1', { ownState: 'DISMISSED' })), none, T0);
+    l = reconcile(l, plan(item('o1', { remoteStopped: { type: 'SNOOZE', until: iso(T0 + 5 * MIN) } })), none, T0 + MIN);
+    expect(l.get('o1')).toMatchObject({ status: 'ended', end: 'dismissed' });
+    expect(decide(l, T0 + 5 * MIN).ring).toEqual([]);
+  });
+
+  it('a ringing occurrence that left the plan stays until it expires (W9 ends it); others leave', () => {
+    let l = reconcile(empty, plan(item('o1'), item('o2', { at: T0 + 30 * MIN })), none, T0);
+    l = decide(l, T0).ledger;
+    l = reconcile(l, plan(), none, T0 + MIN);
+    expect([...l.keys()]).toEqual(['o1']);
+    expect(reconcile(l, plan(), none, T0 + 61 * MIN).size).toBe(0);
+  });
+});

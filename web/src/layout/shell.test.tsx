@@ -125,10 +125,17 @@ describe('app shell: side nav, skip link, routes', () => {
     expect(window.location.pathname).toBe('/devices');
   });
 
-  it('a phone browser gets the phone banner (pointer: coarse)', async () => {
-    media.set('(pointer: coarse)', true);
+  it('a phone or tablet browser (touch only: coarse pointer, no hover) gets the phone banner', async () => {
+    media.set('(pointer: coarse) and (hover: none)', true);
     window.history.replaceState(null, '', '/groups');
     await renderShell({ ringEnabled: true });
     expect(screen.getByRole('note').dataset.state).toBe('mobile');
+  });
+
+  it('a touch PC whose primary pointer is a mouse or trackpad keeps the setting (W7 rule)', async () => {
+    media.set('(pointer: coarse)', true); // a touch screen is there, but not the only way to point
+    window.history.replaceState(null, '', '/groups');
+    await renderShell({ ringEnabled: true });
+    expect(screen.getByRole('note').dataset.state).toBe('on');
   });
 });

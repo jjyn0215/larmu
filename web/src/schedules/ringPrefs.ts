@@ -29,6 +29,11 @@ export function setRingHere(userId: string, alarmId: string, on: boolean): void 
   listeners.forEach((l) => l());
 }
 
+export function subscribeRingPrefs(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 /** Forget this account's choices (sign-out cleanup, W13). */
 export function clearRingPrefs(userId: string): void {
   cache.delete(userId);

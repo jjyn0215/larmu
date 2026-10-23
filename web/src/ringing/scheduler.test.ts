@@ -1,0 +1,181 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiClient } from '../api';
+import { error, fakeFetch, USER, type Answer, type Seen } from '../api/testing';
+import type { RingDecision } from './ledger';
+import { EVENTS_DEBOUNCE_MS, EVENTS_RETRY_MS, REFRESH_EVERY_MS, RingScheduler, type EventsHandlers } from './scheduler';
+import { createTimerCore, TICK_MS } from './timerCore';
+
+const MIN = 60_000;
+const LOCAL_START = Date.parse('2026-10-20T21:50:00Z');
+const iso = (t: number) => new Date(t).toISOString();
+
+/** A ring-plan item in the server's shape (fields only — the web plans nothing). */
+function item(id: string, plannedAt: number, extra: Record<string, unknown> = {}) {
+  return {
+    occurrenceId: id, alarmId: `a-${id}`, scheduleVersion: '1', plannedAt: iso(plannedAt), expiresAt: iso(plannedAt + 60 * MIN),
+    lateRingUntil: iso(plannedAt + 10 * MIN), title: 'Wake', scope: 'PERSONAL', localLabel: '07:00', ownState: 'NONE', snoozeCount: 0,
+    remoteSnoozeCount: 0, memberRevision: '1', snoozeMinutes: 5, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES', ...extra,
+  };
+}
+
+function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen) => Answer | undefined; userId?: string } = {}) {
+  const rings: RingDecision[][] = [];
+  const opened: { cursor: string; handlers: EventsHandlers; closed: boolean }[] = [];
+  let mismatch = 0;
+  const off = new Set<string>();
+  let cursor = 10;
+  const { fetcher, seen } = fakeFetch((s) => {
+    const custom = o.answer?.(s);
+    if (custom) return custom;
+    const serverNow = Date.now() + (o.skewMs ?? 0);
+    return { body: { userId: o.userId ?? USER, serverNow: iso(serverNow), generatedAt: iso(serverNow), cursor: String(cursor++), from: iso(serverNow - 60 * MIN),
+      to: iso(serverNow + 48 * 60 * MIN), truncated: false, items: o.items?.() ?? [] } };
+  });
+  const doc = new EventTarget() as EventTarget & { visibilityState: DocumentVisibilityState };
+  doc.visibilityState = 'visible';
+  const win = new EventTarget();
+  const scheduler = new RingScheduler({
+    api: new ApiClient({ fetch: fetcher }), userId: USER,
+    // The real Worker core, in process: the message contract is the same.
+    startTimer: (onMessage) => {
+      const core = createTimerCore({ now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+        setInterval: (fn, ms) => setInterval(fn, ms), post: onMessage });
+      return { post: (m) => core.receive(m), terminate: () => {} };
+    },
+    openEvents: (c, handlers) => { const e = { cursor: c, handlers, closed: false }; opened.push(e); return { close: () => { e.closed = true; } }; },
+    isOff: (alarmId) => off.has(alarmId),
+    onRing: (d) => rings.push(d),
+    onAccountMismatch: () => { mismatch++; },
+    doc: doc as unknown as Document, win: win as unknown as Window,
+  });
+  const plans = () => seen.filter((r) => r.path === '/ring-plan').length;
+  return { scheduler, rings, opened, seen, plans, off, doc, win, mismatch: () => mismatch };
+}
+const flush = async () => { await vi.advanceTimersByTimeAsync(0); };
+
+describe('W8 scheduler (fake timers and Worker core; real background timing is the manual 6.1 table)', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(LOCAL_START); });
+  afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
+
+  it('rings on the server clock: a PC 3 minutes slow still rings at the server’s 07:00', async () => {
+    const T0 = Date.parse('2026-10-20T22:00:00Z');
+    const t = setup({ skewMs: 3 * MIN, items: () => [item('o1', T0)] }); // server is 3 minutes ahead
+    t.scheduler.start();
+    await flush();
+    expect(t.plans()).toBe(1);
+    expect(t.opened.map((e) => e.cursor)).toEqual(['10']); // SSE from the plan's cursor
+    await vi.advanceTimersByTimeAsync(T0 - 3 * MIN - LOCAL_START - 1_000);
+    expect(t.rings).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(t.rings.flat().map((d) => [d.occurrenceId, d.cycle, d.lateMinutes])).toEqual([['o1', 0, 0]]);
+    t.scheduler.stop();
+  });
+
+  it('an answer about another account stops everything (W13 takes over)', async () => {
+    const t = setup({ userId: '22222222-2222-4222-8222-222222222222', items: () => [item('o1', LOCAL_START + MIN)] });
+    t.scheduler.start();
+    await flush();
+    expect(t.mismatch()).toBe(1);
+    await vi.advanceTimersByTimeAsync(5 * MIN);
+    expect(t.rings).toEqual([]);
+    expect(t.plans()).toBe(1);
+  });
+
+  it('reads the plan again on SSE events (debounced), visibility, online and every 15 minutes', async () => {
+    const t = setup();
+    t.scheduler.start();
+    await flush();
+    const ev = t.opened[0].handlers;
+    ev.onEnvelope(); ev.onEnvelope(); ev.onEnvelope();
+    await vi.advanceTimersByTimeAsync(EVENTS_DEBOUNCE_MS);
+    expect(t.plans()).toBe(2);
+    t.doc.dispatchEvent(new Event('visibilitychange'));
+    await flush();
+    expect(t.plans()).toBe(3);
+    t.win.dispatchEvent(new Event('online'));
+    await flush();
+    expect(t.plans()).toBe(4);
+    await vi.advanceTimersByTimeAsync(REFRESH_EVERY_MS + TICK_MS);
+    expect(t.plans()).toBe(5);
+    t.scheduler.stop();
+  });
+
+  it('an SSE stream that closed (401/410/429) is opened again from a fresh plan after 30 seconds', async () => {
+    const t = setup();
+    t.scheduler.start();
+    await flush();
+    t.opened[0].handlers.onClosed();
+    await vi.advanceTimersByTimeAsync(EVENTS_RETRY_MS);
+    expect(t.plans()).toBe(2);
+    expect(t.opened.map((e) => e.cursor)).toEqual(['10', '11']);
+    t.scheduler.stop();
+  });
+
+  it('after a sleep past the time it asks the server first: a phone dismiss meanwhile means no ring; otherwise it rings late', async () => {
+    const T0 = LOCAL_START + 5 * MIN;
+    let phoneDismissed = false;
+    const t = setup({ items: () => [item('o1', T0, phoneDismissed ? { ownState: 'DISMISSED' } : {}), item('o2', T0)] });
+    t.off.add('a-o2');
+    t.scheduler.start();
+    await vi.advanceTimersByTimeAsync(TICK_MS); // running: the Worker has ticked
+    // The PC sleeps: no timers run, the clock jumps 4 minutes past the time; the phone was answered meanwhile.
+    phoneDismissed = true;
+    vi.setSystemTime(T0 + 4 * MIN);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(t.plans()).toBe(2);
+    expect(t.rings).toEqual([]);
+  });
+
+  it('woken late inside the late window (no phone answer): rings once with the delay', async () => {
+    const T0 = LOCAL_START + 5 * MIN;
+    const t = setup({ items: () => [item('o1', T0)] });
+    t.scheduler.start();
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    vi.setSystemTime(T0 + 4 * MIN);
+    await vi.advanceTimersByTimeAsync(TICK_MS);
+    expect(t.rings.flat().map((d) => [d.occurrenceId, d.lateMinutes])).toEqual([['o1', 4]]);
+    await vi.advanceTimersByTimeAsync(2 * TICK_MS);
+    expect(t.rings).toHaveLength(1);
+    t.scheduler.stop();
+  });
+
+  it('offline: the last plan keeps ringing; the failed read is retried in a minute, not every tick', async () => {
+    const T0 = LOCAL_START + 3 * MIN;
+    let down = false;
+    const t = setup({ items: () => [item('o1', T0)], answer: () => (down ? 'offline' : undefined) });
+    t.scheduler.start();
+    await flush();
+    down = true;
+    t.win.dispatchEvent(new Event('online')); // a read that fails
+    await flush();
+    const after = t.plans();
+    await vi.advanceTimersByTimeAsync(3 * MIN);
+    expect(t.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
+    expect(t.plans() - after).toBeLessThanOrEqual(4); // about once a minute, not every 15-second tick
+    t.scheduler.stop();
+  });
+
+  it('an alarm turned off here before its time does not ring', async () => {
+    const T0 = LOCAL_START + 2 * MIN;
+    const t = setup({ items: () => [item('o1', T0)] });
+    t.scheduler.start();
+    await flush();
+    t.off.add('a-o1');
+    t.scheduler.reevaluate();
+    await vi.advanceTimersByTimeAsync(3 * MIN);
+    expect(t.rings).toEqual([]);
+    t.scheduler.stop();
+  });
+
+  it('a read answered 401 keeps the old plan (the session asks to sign in again)', async () => {
+    let expired = false;
+    const t = setup({ items: () => [item('o1', LOCAL_START + MIN)], answer: () => (expired ? { status: 401, body: error('UNAUTHENTICATED') } : undefined) });
+    t.scheduler.start();
+    await flush();
+    expired = true;
+    t.doc.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    expect(t.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
+    t.scheduler.stop();
+  });
+});

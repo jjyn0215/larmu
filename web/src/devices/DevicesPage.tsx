@@ -12,6 +12,9 @@ import { isOnline } from '../platform/online';
 import { useLoad, type ApplyKind } from '../schedules/data';
 import { makeFormats } from '../schedules/format';
 import { StatusLine } from '../schedules/StatusLine';
+import { RingPanel } from '../ringing/RingPanel';
+import { useNotificationPermission } from '../ringing/permission';
+import { useRingOn } from '../ringing/settings';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { deviceName, validDeviceName } from './deviceName';
 import { useResync } from './useResync';
@@ -33,10 +36,14 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   const list = useLoad(() => api.devices(), [api]);
   const [local, setLocal] = useState<Map<string, Device>>(new Map());
   const rows = useMemo(() => (list.status === 'ok' ? list.value.devices.map((d) => local.get(d.deviceId) ?? d) : []), [list, local]);
-  const [limit, setLimit] = useState(false);
+  /** The alarm-device limit the dialog is about: from GET /devices (S1-d: a plan limit, 3 for free — the wording follows then). */
+  const [limit, setLimit] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<Device | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const { resync, busy: resyncing } = useResync(api);
+  const [ringOn] = useRingOn(profile.userId);
+  const permission = useNotificationPermission();
+  const ringingHere = ringOn && permission === 'granted';
   /** One key per write until it gets an answer (a press after no answer repeats the same write). */
   const keys = useRef(new Map<string, string>());
 
@@ -71,9 +78,9 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   const setReceive = async (d: Device, on: boolean) => {
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
     // The list already holds the limit: say so without asking (the server would answer 422 the same way).
-    if (on && counted && receiving >= counted.alarmDeviceLimit) { setLimit(true); list.reload(); return; } // the list may be out of date
+    if (on && counted && receiving >= counted.alarmDeviceLimit) { setLimit(counted.alarmDeviceLimit); list.reload(); return; } // the list may be out of date
     const done = await write(d, { alarmEnabled: on });
-    if (done === 'limit') { setLimit(true); list.reload(); return; }
+    if (done === 'limit') { setLimit(counted?.alarmDeviceLimit ?? 0); list.reload(); return; }
     if (!done || done === 'invalid') return;
     toast.show(t(on ? 'dev.onToast' : 'dev.offToast', { name: deviceName(done, t) }));
     list.reload();
@@ -86,7 +93,8 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
           <p>{counted ? `${t('dev.count', { n: receiving, max: counted.alarmDeviceLimit })} · ` : ''}{t('dev.webNotCounted')}</p>
         </div>
       </div>
-      <section className="panel glass">
+      <RingPanel api={api} userId={profile.userId} />
+      <section className="panel glass mt">
         {list.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
           : list.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={list.reload}>{t('exp.retry')}</Button></p>
           : (
@@ -98,7 +106,10 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
                     <Icon name={d.platform === 'WEB' ? 'globe' : 'phone'} size={22} />
                     <div className="grow">
                       <div className="nm">{name}{d.platform === 'WEB' && d.current ? ` · ${t('web.thisBrowser')}` : ''}</div>
-                      <div className="sub">{d.platform === 'WEB' ? t('dev.webAssist') : [d.osVersion, d.appVersion ? `Larmu ${d.appVersion}` : null].filter(Boolean).join(' · ') || name}</div>
+                      <div className="sub">{d.platform === 'WEB'
+                        // Only this browser knows whether it rings (O1): other browser rows say what a browser can do.
+                        ? `${t('dev.webAssist')}${d.current ? ` · ${t(ringingHere ? 'wrp.hereOn' : 'wrp.hereOff')}` : ''}`
+                        : [d.osVersion, d.appVersion ? `Larmu ${d.appVersion}` : null].filter(Boolean).join(' · ') || name}</div>
                     </div>
                     <Button size="sm" variant="text" icon="edit" aria-label={t('web.dev.renameA11y', { name })} disabled={busy.has(d.deviceId)}
                       onClick={() => setRenaming(d)}>{t('web.dev.rename')}</Button>
@@ -129,9 +140,10 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
         <p className="muted small hint">{t('dev.inactive90')}</p>
       </section>
 
-      <Dialog open={limit} role="alertdialog" onClose={() => setLimit(false)} title={t('lim.devTitle')}
+      {/* TODO(S1-d): the design's `lim.devTitle`/`dev.webNotCounted`/`dev.notAlarm` say “5대”; switch to a {max} wording from [limit]. */}
+      <Dialog open={limit !== null} role="alertdialog" onClose={() => setLimit(null)} title={t('lim.devTitle')}
         description={<><p>{t('lim.devBody')}</p><p className="code-chip">422 DEVICE_LIMIT_EXCEEDED</p></>}
-        actions={<Button variant="primary" onClick={() => setLimit(false)}>{t('common.ok')}</Button>} />
+        actions={<Button variant="primary" onClick={() => setLimit(null)}>{t('common.ok')}</Button>} />
       {renaming ? <RenameDialog device={renaming} onClose={() => setRenaming(null)} save={(name) => write(renaming, { displayName: name })} /> : null}
     </>
   );

@@ -1,0 +1,53 @@
+import { createContext, useContext } from 'react';
+import { alwaysAllow, type RingerRegistration } from './registration';
+import { webAudio, type AudioPort } from './sound';
+import type { TimerHandle, EventsHandle, EventsHandlers } from './scheduler';
+import type { TimerOut } from './timerCore';
+
+/*
+ * What browser ringing needs from the platform, in one place so tests (and the development mock) can pass their own:
+ * the ringer registration (S1-d later), page audio, the Worker timer and the SSE stream.
+ */
+export interface RingingEnv {
+  registration: RingerRegistration;
+  audio: AudioPort;
+  startTimer(onMessage: (message: TimerOut) => void): TimerHandle;
+  openEvents(baseUrl: string): (cursor: string, handlers: EventsHandlers) => EventsHandle;
+  /** Notifications, a background-capable Worker and Web Locks (W11) are all needed; without one ringing cannot be turned on. */
+  supported(): boolean;
+}
+
+export function workerTimer(onMessage: (message: TimerOut) => void): TimerHandle {
+  const worker = new Worker(new URL('./ringTimer.worker.ts', import.meta.url), { type: 'module' });
+  worker.onmessage = (event: MessageEvent<TimerOut>) => onMessage(event.data);
+  return { post: (message) => worker.postMessage(message), terminate: () => worker.terminate() };
+}
+
+/**
+ * `GET /events` as an EventSource (same-origin cookie session). The browser reconnects by itself with `Last-Event-ID` after a
+ * dropped connection; an answer that is not a stream (401, 410 FULL_SYNC_REQUIRED, 429) closes it for good → `onClosed`.
+ */
+export const eventSource = (baseUrl: string) => (cursor: string, handlers: EventsHandlers): EventsHandle => {
+  const source = new EventSource(`${baseUrl}/events?cursor=${encodeURIComponent(cursor)}`);
+  source.addEventListener('envelope', () => handlers.onEnvelope());
+  source.addEventListener('session-revoked', () => { source.close(); handlers.onRevoked(); });
+  source.onerror = () => { if (source.readyState === EventSource.CLOSED) handlers.onClosed(); };
+  return { close: () => source.close() };
+};
+
+export function browserSupportsRinging(): boolean {
+  return typeof Notification !== 'undefined' && typeof Worker !== 'undefined' && typeof EventSource !== 'undefined'
+    && typeof navigator !== 'undefined' && 'locks' in navigator;
+}
+
+let defaultEnv: RingingEnv | null = null;
+export function browserRingingEnv(): RingingEnv {
+  defaultEnv ??= { registration: alwaysAllow, audio: webAudio(), startTimer: workerTimer, openEvents: eventSource, supported: browserSupportsRinging };
+  return defaultEnv;
+}
+
+export const RingingEnvContext = createContext<RingingEnv | null>(null);
+
+export function useRingingEnv(): RingingEnv {
+  return useContext(RingingEnvContext) ?? browserRingingEnv();
+}

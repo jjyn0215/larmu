@@ -11,6 +11,7 @@ import { ShellStatusContext, type ShellStatus } from '../layout/shellStatus';
 import { ToastProvider } from '../layout/Toaster';
 import type { IdTokenSource } from '../session/googleSignIn';
 import { SignInError } from '../session/googleSignIn';
+import { RingingEnvContext, type RingingEnv } from '../ringing/env';
 import { SessionProvider } from '../session/SessionProvider';
 import { Providers } from './dom';
 
@@ -134,6 +135,8 @@ export function backend(o: BackendOptions = {}) {
       }
     }
     if (/^\/invites\/[^/]+$/.test(s.path) && s.method === 'DELETE') return { status: 204 };
+    if (s.path === '/ring-plan') return { body: { userId: state.userId, serverNow: new Date().toISOString(), generatedAt: new Date().toISOString(), cursor: '1',
+      from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date(Date.now() + 172_800_000).toISOString(), truncated: false, items: [] } };
     if (s.path === '/devices') return { body: { devices: state.devices, activeAlarmDevices: state.devices.filter((d) => d.platform !== 'WEB' && d.alarmEnabled).length, alarmDeviceLimit: 5 } };
     const vm = /^\/devices\/([^/]+)(\/resync)?$/.exec(s.path);
     if (vm) {
@@ -202,15 +205,17 @@ export function tokens(result: () => string | SignInError = () => 'id-token'): I
   return source;
 }
 
-export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, children }: {
-  fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang; shell?: Partial<ShellStatus>; children?: ReactNode;
+export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children }: {
+  fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang; shell?: Partial<ShellStatus>; ringingEnv?: RingingEnv; children?: ReactNode;
 }) {
   const app = (
     <Providers lang={lang}>
       <ToastProvider>
         <SessionProvider fetch={fetcher} tokenSource={tokenSource}>
-          <AppRoutes />
-          {children}
+          <RingingEnvContext.Provider value={ringingEnv ?? null}>
+            <AppRoutes />
+            {children}
+          </RingingEnvContext.Provider>
         </SessionProvider>
       </ToastProvider>
     </Providers>

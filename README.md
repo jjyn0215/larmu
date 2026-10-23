@@ -260,6 +260,18 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - **준비 상태 점**: 시안처럼 ‘정상’이 아닌 항목을 모두 센다(배터리 최적화 포함, 추천과 문제의 구분은 A2). 테마 기본값은 시스템이 어두우면 ‘항상 어둡게’(ANDROID-CONVENTIONS 16, 설정은 A8).
   - **자리 화면**: 오늘·함께·기록·설정·편집은 머리·앱 바만 실제이고 본문은 `app.placeholder`(“이 화면은 준비 중이에요”) — A2~A8이 바꾼다. M2 진단 화면(준비 상태·1분 시험 알람)은 debug 전용 “Larmu M2”로 옮겼다(P2 프로브는 MainActivity를 띄우기만 해서 영향 없음).
 
+- **웹 보조 울림 온보딩·스케줄러(W7·W8, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) W7·W8 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
+  - **설정 저장**: “이 브라우저에서 울리기”는 브라우저 로컬·계정별(`larmu.ring.on.<userId>`, 기본 꺼짐), 알람별 끄기는 W2의 `larmu.ring.off.<userId>` 그대로(W-D6). 둘 다 서버에 보내지 않는다.
+  - **켜기 흐름**: ① 보조 알람 한계(`wrs.limit1~4`·탭 잠재우기 예외) ② 알림 권한 — 버튼 클릭 안에서 바로 `Notification.requestPermission()`(사용자 제스처 밖에서는 브라우저가 묻지 않음), 창을 닫으면 “다시 눌러 허용”, 차단이면 브라우저별 되돌리는 법 + “다시 확인” ③ 2초 소리 시험(이 클릭이 페이지 소리 잠금도 푼다) → “들렸어요 · 켜기”. **켜기 직전에 울림 등록 포트**(`ringing/registration.ts`, 사용자 방향 2026-10-23: 울릴 수 있는 브라우저 수는 유료 플랜 한도, 서버 S1-d `PUT /devices/{webDeviceId}/ringer`·422 `RINGER_LIMIT_EXCEEDED`)를 부르고, 지금은 항상 허용하는 구현이다. 거절이면 “울리기를 켤 수 있는 브라우저가 모두 찼어요”(수치 없는 문구, 다른 브라우저 끄기·플랜 안내) 화면. 끄기는 바로, 등록 해제를 알린다.
+  - **권한 변경 감지**: Permissions API `change`(있는 브라우저) + `visibilitychange` + `focus`에서 `Notification.permission`을 다시 읽어 배너·패널에 반영(P6 이관 항목). 켜져 있는데 차단되면 배너 “알림이 차단돼 있어요 · 고치는 법”, 패널에 같은 안내.
+  - **소리 잠금 해제**: 새로고침마다 페이지 첫 클릭·키 입력에서 `AudioContext.resume()`. `resume`이 끝나지 않는 환경(제스처 없음·일부 헤드리스)은 2초 뒤 잠긴 것으로 보고 “소리를 내지 못했어요”. 시험음은 합성음(오실레이터)이고 실제 울림 소리(자체 호스팅 파일)는 W9.
+  - **모바일 판정(W-D9, 지금 결정)**: UA Client Hints `mobile` **또는** 주 포인터가 coarse **이면서** hover 불가(`(pointer: coarse) and (hover: none)` — 휴대폰·태블릿, Client Hints 없는 iOS Safari, `mobile=false`인 Android 태블릿 포함) **또는** 데스크톱 모드 iPadOS(`MacIntel` + 터치 포인트). P6의 “coarse 하나만”은 터치 화면이 달린 노트북·2-in-1(주 포인터가 마우스·트랙패드)에서 울림 설정을 숨겼다. W6에서 실기기로 다시 본다(O2).
+  - **지원 조건**: 알림·Worker·EventSource·Web Locks(W11 리더)가 모두 있어야 켤 수 있다(없으면 이유만 보이고 스위치 없음, 2.4 “대체 구현 안 함”).
+  - **스케줄러(W8)**: 전용 Worker(`ringTimer.worker.ts`)는 기다리기만 한다 — 메시지 계약 `arm{at}`·`disarm` → `due{at, now}`·`tick{now}`(15초), 30초씩 끊어 다시 건다. 결정은 메인 스레드의 순수 함수(`ringing/ledger.ts`)가 서버 필드만으로 한다(회차 계산 0): 계획 시각 차수 0, 서버 스누즈(내 SELF·유효 그룹 effect 중 늦은 `until`)는 새 차수, **같은 `until`은 새 차수 없음**, 해제(내 SELF·그룹)는 끝, 놓침은 끝이 아님(뒤에 온 서버 스누즈면 다음 차수), 늦어도 `lateRingUntil` 폭 안이면 몇 분 늦었는지와 함께 울림, 지나면 missed(W10). 시계는 `serverNow`와 왕복 절반으로 보정한다.
+  - **다시 읽기**: 시작·SSE 이벤트(1초 디바운스, `GET /events?cursor=`를 EventSource로, 401·410·429로 닫히면 30초 뒤 새 계획의 cursor로 다시 엶)·`visibilitychange`(보일 때)·`online`·15분(Worker tick 기준)·**절전 복귀**(tick이 45초 넘게 끊기거나 `due`가 45초 넘게 늦게 오면 먼저 서버 상태를 읽고 정한다 — 그 사이 휴대폰 해제면 울리지 않음). 실패하면 마지막 계획으로 계속 울리고 1분 뒤 다시 읽는다. 응답 `userId`가 다르면 멈추고 W13 연결점(지금은 프로필 다시 읽기)을 부른다.
+  - **W9·W10 연결점**: 정한 차수는 `ringing/ringBus.ts`의 `emitRing`(W9 울림 화면·알림), 놓친 차수는 `emitMissed`(W10)로 넘긴다. **W9 전에는 아무것도 듣지 않으므로 켜도 소리·알림이 나지 않는다.**
+  - **W11 전 한계**: 원장은 메모리에만 있다. 울리기를 켠 탭마다 스케줄러가 하나씩 돌고(같은 브라우저 탭 여러 개면 각자 정함), 새로고침하면 늦은 창 안의 차수를 다시 정할 수 있다. 계획 IndexedDB 캐시(48시간, W8 행)는 W11 원장과 같은 DB에서 함께 만든다. 탭이 많으면 SSE 사용자당 3연결 한도(429)에 걸린 탭은 15분·보일 때 다시 읽기로만 갱신된다.
+  - **W5 기기 한도(S1-d 대비)**: 6번째 기기 대화상자는 한도 값을 `GET /devices`의 `alarmDeviceLimit`에서 받아 들고 간다. 시안 문구(`lim.devTitle`·`dev.webNotCounted`·`dev.notAlarm`)의 “5대”는 S1-d 병합 뒤 지시대로 바꾼다.
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
 사용자 결정 D1(전체 rename): Android뿐 아니라 shared(모든 하위 모듈)·server의 Kotlin 패키지까지 `dev.letsalarm.*` → `app.larmu.*`.
