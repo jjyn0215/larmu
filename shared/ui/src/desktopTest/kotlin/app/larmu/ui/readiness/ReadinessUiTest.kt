@@ -60,12 +60,22 @@ class ReadinessUiTest {
         ReadinessIssue.BATTERY_OPTIMIZATION to ReadinessState.CHECK, ReadinessIssue.DO_NOT_DISTURB to ReadinessState.LIMITED,
     )
 
-    private fun app(engine: PreviewEngine, permissions: PreviewPermissions = PreviewPermissions(), fontScale: Float = 1f, height: Float = 3600f, block: SkikoComposeUiTest.() -> Unit) =
+    private fun app(
+        engine: PreviewEngine,
+        permissions: PreviewPermissions = PreviewPermissions(),
+        fontScale: Float = 1f,
+        height: Float = 3600f,
+        rtl: Boolean = false,
+        block: SkikoComposeUiTest.() -> Unit,
+    ) =
         runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
             setContent {
                 val ports = remember { PreviewPorts(engine = engine, permissions = permissions, alarms = PreviewAlarms(listOf(alarm))) }
-                ProvideResumedLifecycle {
-                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = Navigator.start(), clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                val direction = if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
+                    ProvideResumedLifecycle {
+                        LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = Navigator.start(), clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                    }
                 }
             }
             waitForIdle()
@@ -140,6 +150,19 @@ class ReadinessUiTest {
             assertTrue(has("10분 동안 응답이 없어 자동으로 멈췄어요"))
             assertFalse(has("실제로 소리가 들렸나요?"))
             assertEquals(listOf<Pair<String, Boolean?>>("t3" to null), engine.answers)
+        }
+    }
+
+    /** RTL pseudo-locale: each check's 해결 sits at the end of its row (left in RTL). */
+    @Test fun rightToLeftPutsTheFixAtTheEnd() = withLocale("en") {
+        for (rtl in listOf(false, true)) {
+            app(PreviewEngine(mixed, clock), rtl = rtl) {
+                onNodeWithText("Readiness · 4 to check").performClick()
+                waitForIdle()
+                val fix = onNodeWithContentDescription("Fix Exact alarms").fetchSemanticsNode().boundsInRoot
+                val name = onAllNodes(hasText("Exact alarms · Off"), useUnmergedTree = true).fetchSemanticsNodes().single().boundsInRoot
+                if (rtl) assertTrue(fix.right < name.left, "RTL: 해결 left of the text") else assertTrue(fix.left > name.right, "LTR: 해결 right of the text")
+            }
         }
     }
 
