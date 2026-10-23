@@ -249,6 +249,16 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   - **문의·운영자(D7)**: 운영자 “개인 개발자 운영 · 이름은 출시 전 입력”, 문의 이메일·개인정보 처리방침 “출시 전 입력”(시안 `set.*` 문구). 실제 이름·이메일은 출시 전 사용자 입력.
   - **페이지 청크**: 일정(첫 화면) 밖의 그룹·기기·계정 페이지는 지연 로딩(첫 청크 496 → 484 kB, W5를 넣으면 500 kB 경고를 넘었음). 청크가 늦게 와도 페이지가 붙은 뒤 그 `<h1>`로 초점이 간다(`App.tsx` `Arrived`).
   - **상대 시각**: 1분 미만은 Intl의 “현재 분”/“this minute” 대신 “지금”/“now”.
+- **앱 골격(A1, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) A1 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
+  - **내비게이션은 직접 구현**(계획 §1.6의 JetBrains navigation-compose 대신): 시안의 예측형 뒤로는 손가락 쪽 가장자리(X ±20)·모서리 36·이전 화면 미리보기·가장자리 화살표를 진행률로 그리는데, NavHost는 뒤로 콜백을 스스로 소유해 화면에 가장자리·진행률을 주지 않는다.
+    대신 `SeekableTransitionState` 하나로 push/pop/tab 전환과 제스처를 같이 처리해, 공유 요소도 손가락을 따라간다. 스택은 작다(탭 루트 3개 + 몇 화면, 탭 전환은 스택 비움). 항목별 SaveableState·ViewModelStore는 호스트가 두고(ViewModelStore는 Activity 범위 ViewModel 안이라 설정 변경에도 유지), 스택은 `rememberSaveable`로 프로세스 종료 뒤 복원한다. 딥링크(A6 초대)는 앱이 `Route`로 넣는다.
+  - **ViewModel**: JetBrains `lifecycle-viewmodel-compose`·`lifecycle-runtime-compose` 2.9.6 — Compose MP 1.9.3이 이미 쓰는 lifecycle 계열이라 새 계열이 아니고, Android에서는 이미 APK에 있는 androidx.lifecycle이다. desktopTest에는 `kotlinx-coroutines-test`(Main 디스패처)만 더했다.
+    **ViewModel에는 앱 수명 객체만 넣는다**(엔진 포트, 이후 원장·API 클라이언트). Activity에 묶인 포트(권한·공유·햅틱·연결 콜백)는 화면이 `LocalPlatformPorts`에서 읽는다 — 아니면 설정 변경 뒤 옛 Activity를 붙잡는다. 포트 묶음은 remember한 인스턴스 하나로 넘긴다.
+  - **탭 바·FAB은 비모달 오버레이 층**(BAR 20): 스크롤 내용까지 흐리고(P5 리뷰 L5), 시트(40) 아래라 모달이 열리면 함께 막힌다. 공유 요소 범위는 앱 수준이라 오버레이의 FAB도 화면 요소(A3 다이얼)로 이어질 수 있다.
+  - **뒤로**: 화면 pop → 함께/기록 탭 루트는 오늘로 → 오늘 루트는 앱이 받지 않아 시스템의 홈 애니메이션(시안의 “루트는 홈으로”). 키·버튼 뒤로는 진행률 없이 pop 전환.
+  - **포트 추가**: `ConnectivityPort`(검증된 기본 네트워크, `requireOnline`만 막고 엔진은 기다리지 않음)·`AccountPort`(로그인 I1 전에는 로그아웃 고정). 로그인·파일 저장 포트는 I1·A8 전까지 ‘없음’으로 답한다.
+  - **준비 상태 점**: 시안처럼 ‘정상’이 아닌 항목을 모두 센다(배터리 최적화 포함, 추천과 문제의 구분은 A2). 테마 기본값은 시스템이 어두우면 ‘항상 어둡게’(ANDROID-CONVENTIONS 16, 설정은 A8).
+  - **자리 화면**: 오늘·함께·기록·설정·편집은 머리·앱 바만 실제이고 본문은 `app.placeholder`(“이 화면은 준비 중이에요”) — A2~A8이 바꾼다. M2 진단 화면(준비 상태·1분 시험 알람)은 debug 전용 “Larmu M2”로 옮겼다(P2 프로브는 MainActivity를 띄우기만 해서 영향 없음).
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 

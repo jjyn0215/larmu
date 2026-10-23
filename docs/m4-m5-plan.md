@@ -120,7 +120,7 @@ W 작업에 넘기는 것: 배너 입력(`ShellStatusContext`: 세션 W1·울리
 
 | ID | 묶음 | 화면 | 핵심 | 규모 | 의존 |
 |---|---|---|---|---|---|
-| A1 | 앱 골격 | 탭(오늘/함께/기록)·떠 있는 알약 탭 바·FAB·설정 진입, 내비게이션(공유 요소·예측형 뒤로), 상태 홀더(ViewModel↔`LocalLedger`/엔진 `EngineHost`), 온라인 가드(`requireOnline`) | 엔진과는 기존 포트만 사용, UI가 판정하지 않음 · **P5 리뷰 L5**: 내용 층 유리는 하늘만 흐린다 — 스크롤 내용 위에 뜨는 탭 바·FAB 유리는 `Overlay`(비모달) 층에 둬야 그 아래 내용을 흐린다(README P5) | M | P5 |
+| A1 | 앱 골격 — **로컬 완료·리뷰 대기 2026-10-23**(아래 A1 상태) | 탭(오늘/함께/기록)·떠 있는 알약 탭 바·FAB·설정 진입, 내비게이션(공유 요소·예측형 뒤로), 상태 홀더(ViewModel↔`LocalLedger`/엔진 `EngineHost`), 온라인 가드(`requireOnline`) | 엔진과는 기존 포트만 사용, UI가 판정하지 않음 · **P5 리뷰 L5**: 내용 층 유리는 하늘만 흐린다 — 스크롤 내용 위에 뜨는 탭 바·FAB 유리는 `Overlay`(비모달) 층에 둬야 그 아래 내용을 흐린다(README P5) | M | P5 |
 | A2 | 첫 시작·오늘·준비 상태 | welcome·today·readiness·result | 무연령 "바로 만들기", 다음 울림·남은 시간·배지(OFF/저장 대기/원격 미확인/DST/다른 시간대), 준비 상태 진단+해결 버튼+1분 시험 울림 "들렸나요", 첫 저장 결과 화면 | M | A1 |
 | A3 | 알람 편집 | edit·edit-new·edit-kb·conflict·draft | 24시간 커스텀 다이얼(semantics slider·5분 스냅·관성)+`TimeInput`, 요일·시간대 시트(IANA 검색)·DST 미리보기, 개인/그룹, 소리·스누즈, 저장=스낵바+실행 취소, 409 3-way 비교, 오프라인 그룹 초안, **개인 알람 이름 칩도 편집기 저장 경로(CAS·초안)로 통일**(이관 1) | L | A1, P8 |
 | A4 | 동의·범위 | consent(2단계)·편집기 수신 허용/범위 | 철회 즉시 반영(epoch++·로컬 차단·outbox), 켜기는 2단계 후 저장(임시 epoch), CAS 거절 → snapshot 채택·"재동의 미반영" 배지·스낵바, **결과 화면과 스낵바 중 한쪽만**(이관 2) | M | A3, P8 |
@@ -128,6 +128,10 @@ W 작업에 넘기는 것: 배너 입력(`ShellStatusContext`: 세션 W1·울리
 | A6 | 계정·그룹 | age·migrate·together·group·members·group-new·leave-owner·owner-new·invite | 16+ 자기 확인 → Credential Manager → 이전 선택, 그룹 만들기(구슬 색 서버 저장)·초대 링크(공유 시트/복사, `https://larmu.app/invite#<token>`, **기본 7일 + 1회, 사용 횟수는 남은 자리까지 선택** — 웹 W3와 같게, 2026-10-23)·딥링크 초대 미리보기(링크만으로 가입 금지)·역할·**소유권 직접 넘기기(즉시)·소유자 나가기(자동 승계 대상 표시)/보관·새 소유자 배너**(D1), 그룹 만들기·초대 수락의 이름 칸 = 계정 표시 이름(D3), 공개 OFF 멤버 비노출 규칙 | L | A1, P9 (로그인 실연동은 I1) |
 | A7 | 기록 | history | 날짜별 본인 응답·스누즈·자동 종료·미확인, 로컬 기록/계정 기록 캐시 분리, 그룹 상세에는 허용 응답만, 중복 1회 표시 | S~M | A1, P8 |
 | A8 | 설정·기기·권리 | settings·devices·device-limit·data·delete | 언어(per-app locale)·12/24·지역 형식·주 시작·테마, 응답 공개, 기기 n/5·422 흐름(자동 축출 없음), 내 데이터(재인증→export→SAF 저장, 10~15분 다시 받기는 재인증 D8), 이 기기 데이터 삭제, 계정 삭제(소유 그룹 승계자 선택 단계 D1 → 재인증 → 4단계), 로그아웃(철회 우선 전송·초안 경고), 개인정보/약관 원고 화면 · **W5 비고(2026-10-23)**: 재인증은 `POST /sessions/reauth`(새 기기 로그인·`/sessions/web`은 `reauth_at`을 세우지 않음). Kotlin `LarmuApi`는 지금 모든 401에서 `SessionAuth.reauthenticate`를 부르므로 401 `REAUTH_REQUIRED`·`REAUTH_STALE`은 세션 재인증 대상에서 빼야 한다(웹은 W5에서 뺐다). 삭제 승계자는 보인 사람(자동 포함)을 `successors`에 명시하고, 요청 직전에 멤버인지 다시 확인(웹 W5와 같게). 시안 `reauth.body*`의 “(시연)” 문구 정리 · **`del.webToo` 사실과 다름, 문구 수정 필요**(삭제 중 계정은 로그인 불가 `ACCOUNT_DELETION_PENDING`; 웹은 `web.delStatusHere` “진행 상태는 이 화면에서만…”을 씀, 오케스트레이터 결정 2026-10-23) | L | A1, P9 |
+
+**A1 상태(2026-10-23)** — **로컬 완료·리뷰 대기**. `:shared:ui` commonMain: `nav`(`Route`·`Navigator` 백 스택 — 탭 전환은 스택 비움, 뒤로 = 화면 pop → 함께/기록은 오늘로 → 오늘 루트는 시스템(홈), 프로세스 종료 뒤 복원 · `LarmuNavHost` — push/pop/tab 전환(시안 수치·motion.js 스프링 곡선), 예측형 뒤로는 같은 전환을 `SeekableTransitionState`로 진행률에 묶음(이전 화면 미리보기·X ±20·scale .9 → 확정 160ms .86·모서리 36·가장자리 화살표, 모션 줄이기는 반투명만), 항목별 SaveableState·ViewModelStore(나가면 정리, 탭 루트 유지), 공유 요소 `sharedNavElement`·`sharedNavBounds`), `icons`(시안 아이콘 54개 경로), 골격 컴포넌트(`AppHead`·`SubBar`·`GlassIconButton`·`Avatar`·`FloatingTabBar`·`Fab`), `app`(`LarmuApp` — 시계 분 단위 하늘 단계 → 테마 → 앱 수준 SharedTransitionLayout → `LarmuRoot`, 탭 바·FAB는 비모달 `Overlay`(BAR 20, 내용까지 흐림 — P5 L5), 스낵바(탭 바 위), `OnlineGuard`(`requireOnline`), `ShellViewModel`(준비 상태 수, 엔진 포트만 보관), A2~A8 자리 화면).
+포트 추가: `ConnectivityPort`·`AccountPort`. androidMain: `AndroidConnectivity`(검증된 기본 네트워크)·`AndroidLocaleFormat`·`AndroidHaptics`·`AndroidPermissions`(알림 런타임 요청, 나머지는 시스템 화면 → 돌아오면 응답). androidApp: `AndroidPlatformPorts`(엔진 = `EngineHost`·`RingingCapabilities`, 로그인 I1·파일 A8 전에는 '없음'), MainActivity가 `LarmuApp`을 띄움(앞으로 올 때 재조정 유지), M2 진단 화면은 debug `EngineDiagnosticsActivity`(“Larmu M2”)로.
+검증: desktop 49개(+ 내비게이션 단위 6·호스트 5(저장 상태·ViewModel 정리·예측형 뒤로 미리보기/취소/확정·탭 루트 뒤로·공유 요소)·골격 6(탭 바/FAB·머리 동작 이름·시계별 하늘·fontScale 2.0 ko/en·RTL·온라인 가드)), androidApp 61개(+ MainActivity 골격 실행·재생성 생존, 준비 상태 대응), 나머지 AGENTS.md 목록. 기기 확인(남음): 예측형 뒤로 실제 제스처·3버튼 내비, 공유 요소 프레임, 시안 대비 스크린샷(에뮬레이터 API35·API30급), TalkBack 순서.
 
 ### 1.3 M5 웹 묶음(W) — Web Agent
 
@@ -186,7 +190,7 @@ W4 참여·동의: 웹 `client.ts`에 `setParticipation`(Kotlin `LarmuApi`와 �
 
 | 층 | 위치 | 내용 |
 |---|---|---|
-| 공통 UI | `:shared:ui` commonMain | 화면 Composable, 화면 상태·프레젠터(StateFlow, 판정은 shared 호출), 토큰·테마·공용 컴포넌트, 문자열(Compose MP 리소스), 내비게이션(JetBrains navigation-compose MP) |
+| 공통 UI | `:shared:ui` commonMain | 화면 Composable, 화면 상태·프레젠터(StateFlow, 판정은 shared 호출), 토큰·테마·공용 컴포넌트, 문자열(Compose MP 리소스), 내비게이션(**A1에서 자체 구현으로 결정** — README A1, ViewModel은 JetBrains lifecycle-viewmodel-compose) |
 | 플랫폼 포트 | `:shared:ui` commonMain 인터페이스 | `EnginePort`(예약·시험 울림·준비 상태 조회), `PermissionPort`, `AuthPort`(Android Credential Manager / Desktop 브라우저 OAuth), `SharePort`, `FileSavePort`(SAF / 파일 선택기), `BackPort`, `GlassCapability`(블러 가능 여부), `Haptics`, `LocaleFormat`(12/24·지역 형식·주 시작) |
 | Android 구현 | `:shared:ui` androidMain + `androidApp` | 블러(RenderEffect), `PredictiveBackHandler`, 권한 런처, per-app locale, edge-to-edge. 엔진·FGS·DE·`AlarmActivity`·FCM·Receiver는 `androidApp`에 그대로(울림 화면 Composable만 공통에서 가져다 씀) |
 | Desktop 구현 | `:shared:ui` desktopMain(M4는 컴파일·테스트만) | M10에서 엔진·트레이·패키징 추가. M4에서는 포트를 가짜로 채운 미리보기 실행까지만 |
