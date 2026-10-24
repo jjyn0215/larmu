@@ -680,6 +680,33 @@ class EngineCore(
         return ActionResult.Applied(type, until)
     }
 
+    /**
+     * 이 기기만 해제 (A5, PRD 4 울림 화면 원칙): ends this occurrence on this device only — nothing is queued for the server, no
+     * one else learns of it, and a later own-device or group snooze does not ring it here again ([MemberEvent.DismissedHere]).
+     * Before the first unlock it is journaled in DE and merged after unlock, like an own action.
+     */
+    fun dismissHere(occurrenceId: String): ActionResult {
+        val ledger = ledgerAccess() ?: return directBootDismissHere(occurrenceId)
+        val s = session(ledger)
+        val now = clock.now()
+        mergeDirectBoot(ledger, s, now)
+        val row = ledger.occurrence(s.ns, occurrenceId) ?: run {
+            ringing.stop(occurrenceId, StopReason.CLOSED)
+            return ActionResult.Rejected("UNKNOWN_OCCURRENCE")
+        }
+        val o = ledger.planned(row)
+        val event = MemberEvent.DismissedHere(now)
+        val dryRun = MemberReducer.reduce(initialMember(ledger, s, o), event)
+        if (dryRun.outcome != Outcome.APPLIED) return rejected(occurrenceId, ActionType.DISMISS, dryRun)
+        val reduced = recordEvent(ledger, s, o, event)
+        if (reduced.outcome != Outcome.APPLIED) return rejected(occurrenceId, ActionType.DISMISS, reduced)
+        ringing.stop(occurrenceId, StopReason.DISMISS)
+        reconcileAndApply(ledger, s, o.alarmId, now)
+        project(ledger, s, now)
+        log.event("DISMISSED_HERE", "occurrenceId" to occurrenceId, "storage" to "CE")
+        return ActionResult.Applied(ActionType.DISMISS, null)
+    }
+
     private fun rejected(occurrenceId: String, type: ActionType, reduced: MemberReducer.Reduced): ActionResult {
         val reason = reduced.reason ?: reduced.outcome.name
         log.event("ACTION_REJECTED", "occurrenceId" to occurrenceId, "type" to type.name, "reason" to reason)
@@ -934,6 +961,21 @@ class EngineCore(
         log.event("ACTION", "occurrenceId" to occurrenceId, "type" to type.name, "scope" to action.scope.name, "storage" to "DE",
             "snoozeUntilMs" to until?.toEpochMilliseconds())
         return ActionResult.Applied(type, until)
+    }
+
+    private fun directBootDismissHere(occurrenceId: String): ActionResult {
+        val now = clock.now()
+        val snapshot = de.load()
+        val entry = snapshot.entry(occurrenceId)?.takeUnless { snapshot.isCancelled(occurrenceId) }
+            ?: return ActionResult.Rejected("UNKNOWN_OCCURRENCE")
+        val event = MemberEvent.DismissedHere(now)
+        val reduced = MemberReducer.reduce(replay(entry, snapshot), event)
+        if (reduced.outcome != Outcome.APPLIED) return rejected(occurrenceId, ActionType.DISMISS, reduced)
+        de.save(snapshot.copy(journal = snapshot.journal + DeEvent.of(occurrenceId, event)))
+        ringing.stop(occurrenceId, StopReason.DISMISS)
+        directBootReconcile("ACTION", triggered = null)
+        log.event("DISMISSED_HERE", "occurrenceId" to occurrenceId, "storage" to "DE")
+        return ActionResult.Applied(ActionType.DISMISS, null)
     }
 
     /** Appends one DE event only when the shared reducer would apply it to the DE replay. */

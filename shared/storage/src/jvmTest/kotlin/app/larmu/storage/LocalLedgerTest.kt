@@ -91,6 +91,17 @@ class LocalLedgerTest {
         assertNull(ledger.loadMember(other, state.occurrenceId, user))
     }
 
+    /** A5 이 기기만 해제: the device-only end is kept as its own mark and nothing is queued for the server. */
+    @Test fun aDeviceOnlyDismissalRoundTripsAndQueuesNothing() {
+        ledger.reduceMember(ns, member(), MemberEvent.RingStarted("c1", t("2026-10-13T07:00:00Z")))
+        val ended = ledger.reduceMember(ns, member(), MemberEvent.DismissedHere(t("2026-10-13T07:01:00Z"))).state
+        val stored = ledger.loadMember(ns, ended.occurrenceId, user)!!
+        assertEquals(ended, stored)
+        assertTrue(stored.dismissedHere)
+        assertEquals(MemberStatus.DISMISSED, stored.status(t("2026-10-13T07:10:00Z")))
+        assertEquals(0, ledger.outboxCount(ns, "PENDING"))
+    }
+
     @Test fun localActionCommitsJournalAndOutboxTogether() {
         ledger.reduceMember(ns, member(), MemberEvent.RingStarted("c1", t("2026-10-13T07:00:00Z")))
         val now = t("2026-10-13T07:01:00Z")

@@ -53,7 +53,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(7, AlarmDatabase.Schema.version)
+        assertEquals(8, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -222,6 +222,29 @@ class LedgerMigrationTest {
             assertEquals(DeviceAlarmSetting("a3", RingingModeSetting.SOUND_ONLY, true), ledger.deviceSetting("ns", "a3"))
             assertTrue(runCatching { d.execute(null, "INSERT INTO device_alarm_setting VALUES ('ns', 'a4', 'LOUD', 1, 0)", 0) }.isFailure,
                 "the CHECK still refuses unknown values")
+        }
+    }
+
+    /**
+     * 이 기기만 해제 (v7→v8, A5): execution_mark is rebuilt so kind also takes DISMISSED_HERE. Every mark survives as is, v7 refuses
+     * the new kind, v8 takes it and reads it back as the shared mark, and the result equals the fresh v8 schema.
+     */
+    @Test fun migrationFromV7AddsTheDismissedHereMark() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 7)
+            d.execute(null, "INSERT INTO execution_mark VALUES ('ns', 'o1', 'u1', 1, 'RING', 'c1', 1000), ('ns', 'o1', 'u1', 2, 'MISS', NULL, 2000)", 0)
+            assertTrue(runCatching { d.execute(null, "INSERT INTO execution_mark VALUES ('ns', 'o2', 'u1', 1, 'DISMISSED_HERE', NULL, 0)", 0) }.isFailure,
+                "v7 refuses the new kind (that is why the table is rebuilt)")
+            val rows = "SELECT owner_ns, occurrence_id, user_id, seq, kind, cycle_id, at_ms FROM execution_mark ORDER BY owner_ns, occurrence_id, seq"
+            val before = d.strings(rows, 7)
+            AlarmDatabase.Schema.migrate(d, 7, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
+            assertEquals(before, d.strings(rows, 7))
+            d.execute(null, "INSERT INTO execution_mark VALUES ('ns', 'o2', 'u1', 1, 'DISMISSED_HERE', NULL, 3000)", 0)
+            assertTrue(runCatching { d.execute(null, "INSERT INTO execution_mark VALUES ('ns', 'o3', 'u1', 1, 'GONE', NULL, 0)", 0) }.isFailure,
+                "the CHECK still refuses unknown kinds")
         }
     }
 }

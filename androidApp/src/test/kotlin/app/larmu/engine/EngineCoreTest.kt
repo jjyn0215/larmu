@@ -280,6 +280,50 @@ class EngineCoreTest {
         assertEquals(setOf(occ(alarm, "2026-10-21T07:00"), occ(alarm, "2026-10-22T07:00")), rig.os.armed.keys)
     }
 
+    /**
+     * A5 이 기기만 해제: the ring stops here, nothing is queued for the server, and a snooze from another own device (SELF
+     * server state) arriving afterwards does not ring this device again.
+     */
+    @Test fun dismissingHereEndsItOnThisDeviceAndALaterSnoozeDoesNotRingIt() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertEquals(ActionResult.Applied(ActionType.DISMISS, null), rig.core.dismissHere(today))
+        assertTrue(rig.ringing.active.isEmpty())
+        assertEquals(0, rig.ledger.outboxCount(rig.session().ns, "PENDING"), "sent nowhere")
+        assertTrue(member(today)!!.dismissedHere)
+        val snoozed = OwnState(OwnKind.SNOOZED, kst("2026-10-20T07:07"), ownSnoozeCount = 1, revision = 1, lastActionId = "other-device")
+        rig.core.applyServerEvent(today, MemberEvent.ServerState("e1", null, snoozed, kst("2026-10-20T07:02")))
+        rig.core.reconcileAll("SYNC")
+        assertTrue(today !in rig.os.armed.keys, "the other device's snooze rings nothing here")
+        assertEquals(occ(alarm, "2026-10-21T07:00"), rig.os.armed.keys.first(), "tomorrow is untouched")
+        assertIs<ActionResult.Rejected>(rig.core.dismissHere(today), "once")
+    }
+
+    @Test fun dismissingHereBeforeTheFirstUnlockMergesWithoutAnUpload() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        rig.os.reboot()
+        rig.env.unlocked = false
+        at("2026-10-20T06:30")
+        rig.core.reconcileAll("LOCKED_BOOT_COMPLETED")
+        at("2026-10-20T07:00")
+        fire(today)
+        at("2026-10-20T07:01")
+        assertEquals(ActionResult.Applied(ActionType.DISMISS, null), rig.core.dismissHere(today))
+        assertEquals(listOf(DeEventKind.RING_STARTED, DeEventKind.DISMISSED_HERE), rig.de.snapshot.journal.map { it.kind })
+        rig.os.reboot()
+        rig.core.reconcileAll("LOCKED_BOOT_COMPLETED")
+        assertTrue(today !in rig.os.armed.keys, "not re-armed from DE")
+        rig.env.unlocked = true
+        rig.core.reconcileAll("USER_UNLOCKED")
+        assertTrue(member(today)!!.dismissedHere)
+        assertEquals(0, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertTrue(rig.de.snapshot.journal.isEmpty())
+    }
+
     @Test fun directBootSnoozeAndTimeoutMergeIntoTheLedger() {
         val alarm = create()
         val today = occ(alarm, "2026-10-20T07:00")

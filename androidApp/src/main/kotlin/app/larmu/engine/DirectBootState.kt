@@ -78,7 +78,7 @@ data class DeSnoozeClock(val occurrenceId: String, val untilMs: Long, val boot: 
 @Serializable
 data class DeCancel(val occurrenceId: String, val untilMs: Long)
 
-enum class DeEventKind { RING_STARTED, RING_TIMED_OUT, RECOVERY_MISSED, LOCAL_ACTION }
+enum class DeEventKind { RING_STARTED, RING_TIMED_OUT, RECOVERY_MISSED, LOCAL_ACTION, DISMISSED_HERE }
 
 /** Journal row = one shared [MemberEvent]; [key] makes merging into CE idempotent. */
 @Serializable
@@ -98,6 +98,7 @@ data class DeEvent(
         DeEventKind.RING_TIMED_OUT -> MemberEvent.RingTimedOut(cycleId!!, ms(atMs))
         DeEventKind.RECOVERY_MISSED -> MemberEvent.RecoveryMissed(ms(atMs))
         DeEventKind.LOCAL_ACTION -> MemberEvent.LocalAction(actionId!!, actionType!!, scope ?: ActionScope.SELF_DEVICES, ms(atMs), snoozeMinutes)
+        DeEventKind.DISMISSED_HERE -> MemberEvent.DismissedHere(ms(atMs))
     }
 
     companion object {
@@ -107,6 +108,7 @@ data class DeEvent(
             is MemberEvent.RecoveryMissed -> DeEvent("missed:$occurrenceId", occurrenceId, DeEventKind.RECOVERY_MISSED, event.at.toEpochMilliseconds())
             is MemberEvent.LocalAction -> DeEvent("action:${event.actionId}", occurrenceId, DeEventKind.LOCAL_ACTION, event.at.toEpochMilliseconds(),
                 actionId = event.actionId, actionType = event.type, scope = event.scope, snoozeMinutes = event.snoozeMinutes)
+            is MemberEvent.DismissedHere -> DeEvent("here:$occurrenceId", occurrenceId, DeEventKind.DISMISSED_HERE, event.at.toEpochMilliseconds())
             else -> throw IllegalArgumentException("only this device's own execution events are journaled in DE")
         }
     }

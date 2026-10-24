@@ -167,6 +167,32 @@
    {"check": {"at": "2026-10-13T07:15:01Z", "status": "MISSED", "nextRingAt": null}},
    {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:16:00Z", "expect": "REJECTED", "reason": "MISSED"},
    {"check": {"at": "2026-10-13T08:30:00Z", "status": "MISSED"}}
+  ]},
+  {"name": "dismiss-here-is-this-devices-end", "note": "A5 이 기기만 해제: terminal on this device, sent nowhere (no own state, dismissSource stays null); a later own-device SELF snooze is taken as state but rings nothing here, a group snooze is refused as TERMINAL, no own action after it; once is enough", "membershipEpoch": 3, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "dismissedHere", "at": "2026-10-13T07:01:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:01:01Z", "status": "DISMISSED", "nextRingAt": null, "dismissSource": null, "dismissedHere": true, "canSnooze": null}},
+   {"event": "serverState", "eventId": "e1", "at": "2026-10-13T07:02:00Z", "state": {"kind": "SNOOZED", "snoozeUntil": "2026-10-13T07:07:00Z", "ownSnoozeCount": 1, "revision": 1, "lastActionId": "b1"}, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:03:00Z", "status": "DISMISSED", "nextRingAt": null, "ownKind": "SNOOZED"}},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:07:00Z", "expect": "REJECTED", "reason": "DISMISSED"},
+   {"event": "effect", "eventId": "x1", "at": "2026-10-13T07:08:00Z", "effect": {"effectId": "f1", "type": "SNOOZE", "targetConsentEpoch": 2, "expiresAt": "2026-10-13T07:10:00Z", "snoozeUntil": "2026-10-13T07:13:00Z", "ringingCycleId": "c2"}, "expect": "REJECTED", "reason": "TERMINAL"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:08:00Z", "snoozeMinutes": 5, "expect": "REJECTED", "reason": "TERMINAL"},
+   {"event": "dismissedHere", "at": "2026-10-13T07:09:00Z", "expect": "DUPLICATE"},
+   {"check": {"at": "2026-10-13T07:13:00Z", "status": "DISMISSED", "nextRingAt": null}}
+  ]},
+  {"name": "dismiss-here-while-ringing-or-snoozed", "note": "only a ringing or snoozed occurrence ends here; ending a snooze here keeps the own snooze already sent (journal) but it never rings here", "membershipEpoch": null, "steps": [
+   {"event": "dismissedHere", "at": "2026-10-13T06:59:00Z", "expect": "REJECTED", "reason": "SCHEDULED"},
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:01:00Z", "snoozeMinutes": 5, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:02:00Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:06:00Z", "dismissedHere": false}},
+   {"event": "dismissedHere", "at": "2026-10-13T07:02:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:06:30Z", "status": "DISMISSED", "nextRingAt": null, "journal": {"a1": "PENDING"}, "dismissSource": null}},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:06:00Z", "expect": "REJECTED", "reason": "DISMISSED"}
+  ]},
+  {"name": "dismiss-here-not-after-a-miss", "note": "a ring cycle that ran out is MISSED (terminal): nothing to end here any more", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"event": "ringTimedOut", "cycleId": "c1", "at": "2026-10-13T07:10:00Z", "expect": "APPLIED"},
+   {"event": "dismissedHere", "at": "2026-10-13T07:11:00Z", "expect": "REJECTED", "reason": "MISSED"}
   ]}
  ]
 }

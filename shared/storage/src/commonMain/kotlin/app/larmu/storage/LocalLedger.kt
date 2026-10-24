@@ -217,7 +217,11 @@ class LocalLedger(private val db: AlarmDatabase) {
                     it.revoked == 1L, it.snooze_until_ms?.let(::instant), it.snooze_count?.toInt(), it.remote_snooze_count?.toInt(), it.seq, instant(it.learned_at_ms))
             },
             marks = mem.selectMarks(ns, occurrenceId, userId).executeAsList().map {
-                if (it.kind == "RING") Mark.Ring(it.cycle_id!!, instant(it.at_ms), it.seq) else Mark.Miss(instant(it.at_ms), it.seq)
+                when (it.kind) {
+                    "RING" -> Mark.Ring(it.cycle_id!!, instant(it.at_ms), it.seq)
+                    "DISMISSED_HERE" -> Mark.DismissedHere(instant(it.at_ms), it.seq)
+                    else -> Mark.Miss(instant(it.at_ms), it.seq)
+                }
             },
             seq = row.seq,
             seen = SeenEvents(mem.selectSeen(ns, memberScope(occurrenceId, userId)).executeAsList()),
@@ -243,6 +247,7 @@ class LocalLedger(private val db: AlarmDatabase) {
             when (k) {
                 is Mark.Ring -> mem.insertMark(Execution_mark(ns, m.occurrenceId, m.userId, k.seq, "RING", k.cycleId, k.at.toEpochMilliseconds()))
                 is Mark.Miss -> mem.insertMark(Execution_mark(ns, m.occurrenceId, m.userId, k.seq, "MISS", null, k.at.toEpochMilliseconds()))
+                is Mark.DismissedHere -> mem.insertMark(Execution_mark(ns, m.occurrenceId, m.userId, k.seq, "DISMISSED_HERE", null, k.at.toEpochMilliseconds()))
             }
         }
         saveSeen(ns, memberScope(m.occurrenceId, m.userId), m.seen)

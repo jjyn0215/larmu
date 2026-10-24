@@ -54,13 +54,13 @@ CREATE TABLE effect_application (
 );
 CREATE INDEX effect_by_occurrence ON effect_application(owner_ns, occurrence_id, user_id, seq);
 
--- Device execution marks (ring cycles / misses), local only.
+-- Device execution marks (ring cycles / misses / 이 기기만 해제), local only.
 CREATE TABLE execution_mark (
   owner_ns TEXT NOT NULL,
   occurrence_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   seq INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('RING', 'MISS')),
+  kind TEXT NOT NULL CHECK (kind IN ('RING', 'MISS', 'DISMISSED_HERE')),
   cycle_id TEXT,
   at_ms INTEGER NOT NULL,
   PRIMARY KEY (owner_ns, occurrence_id, user_id, seq)

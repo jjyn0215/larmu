@@ -288,6 +288,7 @@ private fun memberEvent(e: JsonObject, occurrenceId: String, user: String, epoch
     "ringStarted" -> MemberEvent.RingStarted(e.str("cycleId"), e.instant("at"))
     "ringTimedOut" -> MemberEvent.RingTimedOut(e.str("cycleId"), e.instant("at"))
     "recoveryMissed" -> MemberEvent.RecoveryMissed(e.instant("at"))
+    "dismissedHere" -> MemberEvent.DismissedHere(e.instant("at"))
     "localAction" -> MemberEvent.LocalAction(e.str("actionId"), ActionType.valueOf(e.str("type")),
         e.optStr("scope")?.let(ActionScope::valueOf) ?: ActionScope.SELF_DEVICES, e.instant("at"), e.optInt("snoozeMinutes"))
     "actionResult" -> MemberEvent.ActionResult(e.str("actionId"), e.bool("accepted"), e.optObj("state")?.let(::ownState), e.instant("at"))
@@ -320,6 +321,7 @@ private fun checkMember(ctx: Ctx, s: MemberOccurrence, c: JsonObject) {
     }
     if (c.has("dismissSource")) ctx.eq("dismissSource", c.optStr("dismissSource"), s.dismissSource?.name)
     if (c.has("ownKind")) ctx.eq("ownKind", c.str("ownKind"), s.confirmed.kind.name)
+    if (c.has("dismissedHere")) ctx.eq("dismissedHere", c.bool("dismissedHere"), s.dismissedHere)
     c.optObj("journal")?.forEach { (id, status) -> ctx.eq("journal $id", status.jsonPrimitive.content, s.journal.firstOrNull { it.actionId == id }?.status?.name) }
     c.optObj("effects")?.forEach { (id, applied) -> ctx.eq("effect $id applied", applied.jsonPrimitive.booleanOrNull, s.effects.firstOrNull { it.effectId == id }?.applied) }
 }

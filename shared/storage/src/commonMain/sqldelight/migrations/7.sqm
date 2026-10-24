@@ -1,0 +1,21 @@
+-- v7 -> v8 (A5 이 기기만 해제): execution_mark also takes 'DISMISSED_HERE', this device's own end of an occurrence that is sent
+-- nowhere (shared MemberEvent.DismissedHere). Existing RING/MISS marks keep their meaning. SQLite cannot change a CHECK in
+-- place: the table is renamed, created with the current DDL, every row copied as is, and the old one dropped.
+-- LedgerMigrationTest proves migrate(7->8) keeps the rows and yields exactly the fresh v8 schema.
+ALTER TABLE execution_mark RENAME TO execution_mark_v7;
+
+CREATE TABLE execution_mark (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('RING', 'MISS', 'DISMISSED_HERE')),
+  cycle_id TEXT,
+  at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id, user_id, seq)
+);
+
+INSERT INTO execution_mark (owner_ns, occurrence_id, user_id, seq, kind, cycle_id, at_ms)
+SELECT owner_ns, occurrence_id, user_id, seq, kind, cycle_id, at_ms FROM execution_mark_v7;
+
+DROP TABLE execution_mark_v7;

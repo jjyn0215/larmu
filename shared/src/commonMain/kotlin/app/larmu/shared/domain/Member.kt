@@ -82,6 +82,8 @@ sealed interface Mark {
     val seq: Long
     data class Ring(val cycleId: String, val at: Instant, override val seq: Long) : Mark
     data class Miss(val at: Instant, override val seq: Long) : Mark
+    /** 이 기기만 해제 ([MemberEvent.DismissedHere]): this device's end of the occurrence, known to no one else. */
+    data class DismissedHere(val at: Instant, override val seq: Long) : Mark
 }
 
 sealed interface MemberEvent {
@@ -91,6 +93,12 @@ sealed interface MemberEvent {
     data class RingTimedOut(val cycleId: String, val at: Instant) : MemberEvent
     /** Reconcile found the occurrence past its late-ring window without ringing. */
     data class RecoveryMissed(val at: Instant) : MemberEvent
+    /**
+     * 이 기기만 해제 (PRD 4 울림 화면 원칙, A5): the user ended a ringing or snoozed occurrence on this device only. Sent
+     * nowhere — no server state, no history or group view elsewhere — and terminal here: a later snooze from another own
+     * device (SELF) or the group does not ring this device again (web '이 브라우저만 해제', web-ringing-plan 2.4 ④).
+     */
+    data class DismissedHere(val at: Instant) : MemberEvent
     /** The user's own dismiss/snooze on this device. */
     data class LocalAction(val actionId: String, val type: ActionType, val scope: ActionScope, val at: Instant, val snoozeMinutes: Int? = null) : MemberEvent
     /** Server response to an uploaded action: accepted, or 409/422 with the confirmed state to reconcile. */
@@ -150,8 +158,11 @@ data class MemberOccurrence(
         }
     }
 
+    /** Ended here only ([MemberEvent.DismissedHere]); [dismissSource] stays the shared view (own or group, as others know it). */
+    val dismissedHere: Boolean get() = marks.any { it is Mark.DismissedHere }
+
     fun status(now: Instant): MemberStatus {
-        if (dismissSource != null) return MemberStatus.DISMISSED
+        if (dismissSource != null || dismissedHere) return MemberStatus.DISMISSED
         val latest = latestPhase()
         if (latest is Mark.Miss) return MemberStatus.MISSED
         if (now >= expiresAt) return MemberStatus.EXPIRED
@@ -203,6 +214,7 @@ object MemberReducer {
         is MemberEvent.RingStarted -> ringStarted(s, event)
         is MemberEvent.RingTimedOut -> ringTimedOut(s, event)
         is MemberEvent.RecoveryMissed -> recoveryMissed(s, event)
+        is MemberEvent.DismissedHere -> dismissedHere(s, event)
         is MemberEvent.LocalAction -> localAction(s, event)
         is MemberEvent.ActionResult -> actionResult(s, event)
         is MemberEvent.ServerState -> serverState(s, event)
@@ -242,6 +254,15 @@ object MemberReducer {
         if (status != MemberStatus.SCHEDULED && status != MemberStatus.SNOOZED) return rejected(s, status.name)
         val seq = s.seq + 1
         return Reduced(s.copy(marks = s.marks + Mark.Miss(e.at, seq), seq = seq), Outcome.APPLIED)
+    }
+
+    /** Only a ringing or snoozed occurrence ends here; once is enough. */
+    private fun dismissedHere(s: MemberOccurrence, e: MemberEvent.DismissedHere): Reduced {
+        if (s.dismissedHere) return Reduced(s, Outcome.DUPLICATE)
+        val status = s.status(e.at)
+        if (status != MemberStatus.RINGING && status != MemberStatus.SNOOZED) return rejected(s, status.name)
+        val seq = s.seq + 1
+        return Reduced(s.copy(marks = s.marks + Mark.DismissedHere(e.at, seq), seq = seq), Outcome.APPLIED)
     }
 
     private fun localAction(s: MemberOccurrence, e: MemberEvent.LocalAction): Reduced {
