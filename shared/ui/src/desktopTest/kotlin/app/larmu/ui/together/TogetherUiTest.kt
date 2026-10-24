@@ -355,4 +355,106 @@ class TogetherUiTest {
             assertTrue(has("해제는 기상 증명이 아니에요", substring = true))
         }
     }
+
+    /** A6 review High-2: what changed on 멤버와 역할 shows on the group when back (read again on return). */
+    @Test fun aHandOverOnMembersShowsOnTheGroupWhenBack() = withLocale("ko") {
+        val nav = on(Route.Together, Route.Group(familyId))
+        app(rig(), nav) {
+            assertTrue(has("멤버 3명 · 나는 소유자"))
+            tap("멤버와 역할")
+            tapNamed("민준 역할: 관리자 — 바꾸기")
+            radio("소유자")
+            click("넘기기")
+            nav.back()
+            waitForIdle()
+            assertTrue(has("멤버 3명 · 나는 관리자"), "not the Owner any more")
+            assertFalse(has("그룹 나가기") && has("소유자로 나가기"))
+        }
+    }
+
+    /** A6 review High-2: the successor left meanwhile (422) — the group is read again, so they are not offered again. */
+    @Test fun aSuccessorWhoLeftIsNotOfferedAgain() = withLocale("ko") {
+        val rig = rig()
+        app(rig, on(Route.Together, Route.Group(familyId))) {
+            rig.groups.gone += minjun
+            rig.groups.serverRemove(familyId, minjun) // after the group was read
+            tap("그룹 나가기")
+            click("다른 멤버에게 넘기고 나가기")
+            radio("민준") // still in the list this screen read
+            click("다음")
+            click("나가기")
+            assertTrue(has("누구에게 넘길까요?"))
+            assertTrue(onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton) and hasText("민준")).fetchSemanticsNodes().isEmpty(),
+                "민준 left: read again, not a candidate")
+            assertTrue(has("멤버 2명 · 나는 소유자"))
+        }
+    }
+
+    /** A6 review High-2 (web W3): a refused role or sharing write reads the group again. */
+    @Test fun aRefusedWriteReadsTheGroupAgain() = withLocale("ko") {
+        val rig = rig()
+        app(rig, on(Route.Together, Route.Members(familyId))) {
+            rig.groups.serverSetRole(familyId, me, GroupRole.ADMIN) // someone else's change, after the group was read
+            rig.groups.serverSetRole(familyId, minjun, GroupRole.OWNER)
+            rig.groups.refuse = "FORBIDDEN"
+            tapNamed("서연 역할: 멤버 — 바꾸기")
+            radio("관리자")
+            click("적용")
+            assertTrue(has("역할은 소유자만 바꿀 수 있어요."), "read again: I am an Admin now")
+        }
+        val shared = rig()
+        app(shared, on(Route.Together, Route.Group(familyId))) {
+            shared.groups.serverShare(familyId, true)
+            shared.groups.refuse = "CONFLICT"
+            onNodeWithContentDescription("내 해제·스누즈를 그룹에 공개").performScrollTo().performClick()
+            waitForIdle()
+            click("공개하기")
+            assertTrue(switchOn("내 해제·스누즈를 그룹에 공개"), "the server's value after the conflict")
+        }
+    }
+
+    /** A6 review M4 (web OwnerNotice): every reason has its words, and 확인 hides that change for good on this device. */
+    @Test fun theNewOwnerNoticeSaysEveryReasonAndStaysDismissed() = withLocale("ko") {
+        val handed = OwnerChange(now - 1.hours, OwnerChangeReason.TRANSFER, "민준")
+        val nav = on(Route.Together, Route.Group(familyId))
+        app(rig(views = listOf(family(ownerChange = handed))), nav) {
+            assertTrue(has("민준님이 소유권을 넘겨줬어요.", substring = true))
+            tap("확인")
+            nav.back()
+            waitForIdle()
+            nav.push(Route.Group(familyId))
+            waitForIdle()
+            assertFalse(has("이 그룹의 소유자가 되었어요"), "dismissed for that change, also after coming back")
+        }
+        app(rig(views = listOf(family(ownerChange = OwnerChange(now, OwnerChangeReason.AUTO_LEFT, null)))), on(Route.Together, Route.Group(familyId))) {
+            assertTrue(has("이전 소유자가 나가서 가입 순서에 따라 소유권이 넘어왔어요.", substring = true))
+        }
+        app(rig(views = listOf(family(ownerChange = OwnerChange(now, OwnerChangeReason.TRANSFER, null)))), on(Route.Together, Route.Group(familyId))) {
+            assertTrue(has("이전 소유자가 소유권을 넘겨줬어요.", substring = true))
+        }
+    }
+
+    /** A6 review L5: an archived group takes no invites and no role changes. */
+    @Test fun anArchivedGroupHasNoInviteOrRoleChanges() = withLocale("ko") {
+        val archived = family().let { it.copy(group = it.group.copy(archived = true)) }
+        app(rig(views = listOf(archived)), on(Route.Together, Route.Members(familyId))) {
+            assertFalse(named("초대 링크"), "no invite link")
+            assertFalse(named("민준 역할: 관리자 — 바꾸기"), "roles are shown, not changed")
+        }
+    }
+
+    /** A6 review M3: an invite closed without joining or declining lets go of its token too. */
+    @Test fun anInviteClosedLetsGoOfItsToken() = withLocale("ko") {
+        val rig = rig()
+        rig.groups.previews["tok3"] = InvitePreview("합창단", null, 3, now + 7.days, alreadyMember = false) to
+            GroupView(GroupSummary("00000000-0000-4000-8000-00000000c0de", "합창단", null, GroupRole.MEMBER, 3), emptyList())
+        val ref = InviteTokens.hold("tok3")
+        val nav = on(Route.Today, Route.Invite(ref))
+        app(rig, nav) {
+            assertTrue(has("합창단"))
+            nav.back()
+            waitForIdle()
+            assertNull(InviteTokens.token(ref), "back from the invite: the token goes")
+        }
+    }
 }

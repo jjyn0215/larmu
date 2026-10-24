@@ -80,7 +80,8 @@ data class GroupSummary(
     /** Why the current Owner got the group, for the “you are the Owner now” banner (G9b). */
     val ownerChange: OwnerChange? = null,
 ) {
-    val canEditSchedule: Boolean get() = role == GroupRole.OWNER || role == GroupRole.ADMIN
+    /** Owner or Admin of a group that is not archived (an archived group is read-only: no schedules, invites or roles). */
+    val canEditSchedule: Boolean get() = (role == GroupRole.OWNER || role == GroupRole.ADMIN) && !archived
 }
 
 /** [fromName] is null when the previous Owner deleted the account. */

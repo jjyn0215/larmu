@@ -99,8 +99,15 @@ class AndroidAppSettings private constructor(context: Context) : AppSettingsPort
         state.value = true
     }
 
+    override fun ownerNoticeSeen(key: String): Instant? = prefs.getLong(OWNER_SEEN + key, -1L).takeIf { it >= 0 }?.let(Instant::fromEpochMilliseconds)
+
+    override fun setOwnerNoticeSeen(key: String, at: Instant) {
+        prefs.edit().putLong(OWNER_SEEN + key, at.toEpochMilliseconds()).apply()
+    }
+
     companion object {
         private const val ONBOARDED = "onboarded"
+        private const val OWNER_SEEN = "ownerSeen."
         @Volatile private var instance: AndroidAppSettings? = null
 
         fun get(context: Context): AndroidAppSettings = instance ?: synchronized(this) {

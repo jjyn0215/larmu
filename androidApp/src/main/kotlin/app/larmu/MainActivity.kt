@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) entry = AppEntries.read(intent)
+        if (savedInstanceState == null) entry = AppEntries.read(intent) else AppEntries.forgetLink(intent)
         enableLarmuEdgeToEdge()
         setContent {
             val glass = rememberAndroidGlassCapability()

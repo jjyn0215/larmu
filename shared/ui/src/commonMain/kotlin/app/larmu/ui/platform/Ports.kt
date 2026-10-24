@@ -173,6 +173,14 @@ interface AppSettingsPort {
     val onboarded: StateFlow<Boolean>
 
     fun setOnboarded()
+
+    /**
+     * The owner change last dismissed with 확인 for [key] (account and group, design G9b — web `ownerSeen.*`): the notice
+     * stays hidden for that change on this device, and shows again for a newer one.
+     */
+    fun ownerNoticeSeen(key: String): Instant? = null
+
+    fun setOwnerNoticeSeen(key: String, at: Instant) = Unit
 }
 
 /** Who is signed in, as the header shows it (avatar initial, settings label). Null = local only, before sign-in. */

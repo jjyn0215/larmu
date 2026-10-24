@@ -57,6 +57,8 @@ class GroupEditorViewModel(
         data class Drafted(val alarmId: String) : Outcome
         /** Not an Owner or Admin any more: the schedule change was not taken. */
         data object Forbidden : Outcome
+        /** A schedule change with a change of mine the server must make, and no server: neither was saved (A6 review High-1). */
+        data object NothingSaved : Outcome
         data object Failed : Outcome
         /** Not a group alarm here any more: the editor closes. */
         data object Gone : Outcome
@@ -168,8 +170,11 @@ class GroupEditorViewModel(
     }
 
     /**
-     * 저장: a schedule change first (design `saveDraft`), then my settings when they changed (or when nothing else did, as
-     * before A6). A schedule taken or kept is not sent again if my settings then need a connection.
+     * 저장 keeps all it was asked to or nothing (A6 review High-1). My settings go first when they changed: if they need the
+     * server and there is none (joining, scopes, the snooze length offline), nothing is saved — not the schedule draft
+     * either — and the editor stays with both ([Outcome.NothingSaved]). Then the schedule change: taken by the server, or kept
+     * as a draft the editor knows at once ([kept], its base for the next save). Doing it the other way round could keep a
+     * draft and then stop, with the editor still open on settings it could not save.
      */
     fun save(defaultTitle: String = "") {
         val d = state.value ?: return
@@ -177,31 +182,36 @@ class GroupEditorViewModel(
         busy = true
         viewModelScope.launch {
             val alarm = current.value
-            var drafted = false
             val p = plan.value
-            if (scheduleDirty && alarm != null && p != null && schedules != null) {
+            val schedule = scheduleDirty && alarm != null && p != null && schedules != null
+            val settings = d != start.value || !schedule
+            var mine: ParticipationResult.Done? = null
+            if (settings) {
+                when (val r = runCatching { participation.saveMySettings(alarmId, d) }.getOrDefault(ParticipationResult.Failed)) {
+                    is ParticipationResult.Done -> { mine = r; current.value = r.alarm; start.value = d; saved[ORIGINAL] = encodeSettings(d) }
+                    ParticipationResult.NeedsConnection -> { outcomes.emit(if (schedule) Outcome.NothingSaved else Outcome.NeedsConnection); busy = false; return@launch }
+                    ParticipationResult.Failed -> { outcomes.emit(Outcome.Failed); busy = false; return@launch }
+                }
+            }
+            var drafted = false
+            if (schedule) {
                 // A kept draft is edited again on its own base (DraftPolicy.reedit): a newer confirmed one is compared (409, I3).
-                val content = DraftContent(p.title.trim().ifEmpty { defaultTitle.ifEmpty { alarm.title } }, p.rule(clock.now(), planStart.value))
-                when (runCatching { schedules.save(alarmId, alarm.groupId, content, keptDraft.value?.baseRevision ?: alarm.revision) }.getOrDefault(ScheduleSave.Failed)) {
-                    is ScheduleSave.Saved -> Unit
-                    is ScheduleSave.Drafted -> drafted = true
+                val content = DraftContent(p!!.title.trim().ifEmpty { defaultTitle.ifEmpty { alarm!!.title } }, p.rule(clock.now(), planStart.value))
+                when (runCatching { schedules!!.save(alarmId, alarm!!.groupId, content, keptDraft.value?.baseRevision ?: alarm.revision) }.getOrDefault(ScheduleSave.Failed)) {
+                    is ScheduleSave.Saved -> keptDraft.value = null
+                    is ScheduleSave.Drafted -> { drafted = true; keptDraft.value = runCatching { schedules.draft(alarmId) }.getOrNull() }
                     ScheduleSave.Forbidden -> { outcomes.emit(Outcome.Forbidden); busy = false; return@launch }
                     ScheduleSave.SignedOut, ScheduleSave.Failed -> { outcomes.emit(Outcome.Failed); busy = false; return@launch }
                 }
                 planStart.value = p
                 saved[SCHEDULE_ORIGINAL] = p.encode()
-                if (d == start.value) {
-                    outcomes.emit(if (drafted) Outcome.Drafted(alarmId) else Outcome.Saved(participation.groupAlarm(alarmId) ?: alarm, left = false, revoked = false))
-                    busy = false
-                    return@launch
-                }
             }
             val joined = alarm?.mine?.optedIn == true
             outcomes.emit(
-                when (val result = runCatching { participation.saveMySettings(alarmId, d) }.getOrDefault(ParticipationResult.Failed)) {
-                    is ParticipationResult.Done -> if (drafted) Outcome.Drafted(alarmId) else Outcome.Saved(result.alarm, left = joined && !d.optedIn, revoked = result.revoked, onlyLeft = result.onlyLeft)
-                    ParticipationResult.NeedsConnection -> Outcome.NeedsConnection
-                    ParticipationResult.Failed -> Outcome.Failed
+                when {
+                    drafted -> Outcome.Drafted(alarmId)
+                    mine != null -> Outcome.Saved(mine.alarm, left = joined && !d.optedIn, revoked = mine.revoked, onlyLeft = mine.onlyLeft)
+                    else -> Outcome.Saved(runCatching { participation.groupAlarm(alarmId) }.getOrNull() ?: alarm!!, left = false, revoked = false)
                 },
             )
             busy = false

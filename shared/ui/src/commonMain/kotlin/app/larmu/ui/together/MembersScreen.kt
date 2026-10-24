@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.larmu.shared.protocol.GroupRole
@@ -45,6 +46,7 @@ import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.common_apply
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_meTag
+import app.larmu.ui.resources.grp_archived
 import app.larmu.ui.resources.grp_inviteLink
 import app.larmu.ui.resources.mem_callout
 import app.larmu.ui.resources.mem_calloutB
@@ -81,6 +83,10 @@ fun MembersScreen(groupId: String, onBack: () -> Unit) {
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
+    LifecycleResumeEffect(model) {
+        model.resumed()
+        onPauseOrDispose { }
+    }
     LaunchedEffect(model, resources) {
         model.messages.collect { e -> if (e is GroupViewModel.Event.Say) scope.launch { snackbar.show(e.text.load(resources)) } }
     }
@@ -94,7 +100,8 @@ fun MembersScreen(groupId: String, onBack: () -> Unit) {
             if (view?.group?.canEditSchedule == true) GlassIconButton(LarmuIcons.link, stringResource(Res.string.grp_inviteLink), { if (guard.requireOnline()) inviting = true })
         }
         if (view == null) return@Column
-        val owner = view.group.role == GroupRole.OWNER
+        // An archived group is read-only: roles are shown, not changed (A6 review L5).
+        val owner = view.group.role == GroupRole.OWNER && !view.group.archived
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
             Note(LarmuIcons.shield, stringResource(Res.string.mem_calloutB), stringResource(Res.string.mem_callout), Modifier.padding(top = 8.dp))
             GlassList(Modifier.padding(top = Dimens.section)) {
@@ -103,7 +110,7 @@ fun MembersScreen(groupId: String, onBack: () -> Unit) {
                     MemberRow(view, m, owner) { editing = m.userId }
                 }
             }
-            AppText(stringResource(if (owner) Res.string.mem_ownerNote else Res.string.mem_memberNote), Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
+            AppText(stringResource(when { view.group.archived -> Res.string.grp_archived; owner -> Res.string.mem_ownerNote; else -> Res.string.mem_memberNote }), Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
                 style = LocalAppTypography.current.label, color = LocalLiveColors.current.ink2)
         }
     }

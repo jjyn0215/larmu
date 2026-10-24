@@ -16,10 +16,12 @@ import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.resources.app_editor_groupForbidden
+import app.larmu.ui.resources.app_editor_nothingSaved
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.app_entry_underOpen
 import app.larmu.ui.resources.app_entry_unknown
 import app.larmu.ui.resources.app_entry_unknownKept
+import app.larmu.ui.resources.app_savedJoinOff
 import app.larmu.ui.resources.app_toast_unjoinedOnly
 import app.larmu.ui.resources.app_toast_unjoinedRevokedOnly
 import app.larmu.ui.resources.common_view
@@ -613,6 +615,8 @@ private fun afterGroupEdit(outcome: GroupEditorViewModel.Outcome, actions: Shell
                     // A4 review L2: leaving dropped the scope or snooze changes made with it — say so.
                     outcome.left && outcome.onlyLeft -> UiText.of(if (outcome.revoked) Res.string.app_toast_unjoinedRevokedOnly else Res.string.app_toast_unjoinedOnly)
                     outcome.left -> UiText.of(if (outcome.revoked) Res.string.toast_unjoinedRevoked else Res.string.toast_unjoined)
+                    // A6 review L6: an Admin who has not joined saved the schedule — the alarm is on, it just does not ring here.
+                    next == null && !outcome.alarm.mine.optedIn && outcome.alarm.rule.enabled -> UiText.of(Res.string.app_savedJoinOff)
                     next == null -> UiText.of(Res.string.res_snackOff)
                     else -> {
                         val local = next.at.toLocalDateTime(wall.zone)
@@ -622,6 +626,7 @@ private fun afterGroupEdit(outcome: GroupEditorViewModel.Outcome, actions: Shell
             )
         }
         GroupEditorViewModel.Outcome.NeedsConnection -> actions.say(UiText.of(Res.string.offline_write))
+        GroupEditorViewModel.Outcome.NothingSaved -> actions.say(UiText.of(Res.string.app_editor_nothingSaved))
         is GroupEditorViewModel.Outcome.Drafted -> navigator.resetTo(Route.DraftResult(outcome.alarmId, isNew = false))
         GroupEditorViewModel.Outcome.Forbidden -> actions.say(UiText.of(Res.string.app_editor_groupForbidden))
         GroupEditorViewModel.Outcome.Failed -> actions.say(UiText.of(Res.string.app_editor_saveFailed))

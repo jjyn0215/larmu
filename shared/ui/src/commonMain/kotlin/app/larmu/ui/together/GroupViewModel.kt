@@ -59,15 +59,29 @@ class GroupViewModel(private val groups: GroupsPort, private val groupId: String
     init { reload() }
 
     fun reload() {
-        viewModelScope.launch {
-            state.value = when (val r = groups.group(groupId)) {
-                is GroupResult.Ok -> Load.Ready(r.value)
-                GroupResult.SignedOut -> Load.Gone
-                is GroupResult.Failed -> if (r.code == "NOT_FOUND" || r.code == "NOT_A_MEMBER") Load.Gone else Load.Failed
-                else -> Load.Failed
-            }
-            if (state.value is Load.Ready) (groups.occurrences(groupId) as? GroupResult.Ok)?.let { occ.value = it.value }
+        viewModelScope.launch { load() }
+    }
+
+    private var resumedOnce = false
+
+    /**
+     * The screen came to the front again (A6 review High-2): another screen of the group (멤버와 역할 has its own model) or
+     * another member may have changed it — read it again. The first resume is the first read.
+     */
+    fun resumed() {
+        if (resumedOnce) reload() else resumedOnce = true
+    }
+
+    private suspend fun load() {
+        val r = groups.group(groupId)
+        // Keep what shows while a read again fails (offline): only a first read that fails is Failed.
+        state.value = when (r) {
+            is GroupResult.Ok -> Load.Ready(r.value)
+            GroupResult.SignedOut -> Load.Gone
+            is GroupResult.Failed -> if (r.code == "NOT_FOUND" || r.code == "NOT_A_MEMBER") Load.Gone else state.value.takeIf { it is Load.Ready } ?: Load.Failed
+            else -> state.value.takeIf { it is Load.Ready } ?: Load.Failed
         }
+        if (state.value is Load.Ready) (groups.occurrences(groupId) as? GroupResult.Ok)?.let { occ.value = it.value }
     }
 
     private val view: GroupView? get() = (state.value as? Load.Ready)?.view
@@ -117,13 +131,26 @@ class GroupViewModel(private val groups: GroupsPort, private val groupId: String
                     toName != null -> LarmuText.leave_toastHanded(name = v.group.name, to = toName)
                     else -> LarmuText.leave_toast(name = v.group.name)
                 }))
-                GroupResult.SuccessorGone -> { say(UiText.of(Res.string.own_notAvailable)); events.emit(Event.PickAgain); loadSuccessor() }
+                GroupResult.SuccessorGone -> {
+                    // 422 SUCCESSOR_NOT_AVAILABLE: who is still there is the server's — read it before picking again.
+                    say(UiText.of(Res.string.own_notAvailable))
+                    load()
+                    (groups.successor(groupId) as? GroupResult.Ok)?.let { successor.value = it.value }
+                    events.emit(Event.PickAgain)
+                }
                 else -> fail(r)
             }
         }
     }
 
-    private suspend fun fail(r: GroupResult<*>) = say(UiText.of(if (r == GroupResult.NeedsConnection) Res.string.offline_write else Res.string.app_editor_saveFailed))
+    /**
+     * A refused write (403, 404, 409, 422 — web W3) reads the group again, so what shows is the server's; offline it only
+     * says why.
+     */
+    private suspend fun fail(r: GroupResult<*>) {
+        say(UiText.of(if (r == GroupResult.NeedsConnection) Res.string.offline_write else Res.string.app_editor_saveFailed))
+        if (r is GroupResult.Failed) load()
+    }
 
     private suspend fun say(text: UiText) = events.emit(Event.Say(text))
 }

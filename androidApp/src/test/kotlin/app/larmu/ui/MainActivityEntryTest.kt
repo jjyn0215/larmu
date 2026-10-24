@@ -156,4 +156,20 @@ class MainActivityEntryTest {
         assertEquals(routes, controller.routes(), "not an invite link: the open screen stays")
         InviteTokens.clear()
     }
+
+    /** A6 review M3: restored after process death, the activity is handed the link it was opened with — its token goes too. */
+    @Test fun aRestoredActivityTakesTheTokenOutOfItsLaunchIntent() {
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse("https://larmu.app/invite#tok_456")).setClassName(context.packageName, MainActivity::class.java.name)
+        val first = start(Intent(link))
+        val routes = first.routes()
+        val saved = Bundle().also { first.saveInstanceState(it) }
+        first.pause().stop().destroy()
+        idle()
+        EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest(); AndroidAppSettings.resetForTest()
+        val restored = Robolectric.buildActivity(MainActivity::class.java, Intent(link)).setup(saved)
+        idle()
+        assertNull(restored.get().intent.data, "the launch intent handed in again no longer holds the token")
+        assertEquals(routes.size, restored.routes().size, "and it is not applied again")
+        InviteTokens.clear()
+    }
 }

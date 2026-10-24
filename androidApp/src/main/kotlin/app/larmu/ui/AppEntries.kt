@@ -35,14 +35,24 @@ object AppEntries {
         val data = intent?.data ?: return null
         val route = when {
             data.scheme == SCHEME && data.host == HOST -> Route.parse(data.path.orEmpty().removePrefix("/"))
-            data.scheme == "https" && data.host == INVITE_HOST -> {
-                intent.data = null
+            isInviteLink(data) -> {
+                forgetLink(intent)
                 InviteRules.token(data.toString())?.let { Route.Invite(InviteTokens.hold(it)) }
             }
             else -> null
         }
         return AppEntry(UUID.randomUUID().toString(), route)
     }
+
+    /**
+     * Takes an invite link's token out of [intent] without opening it: a restored activity is handed its launch intent again
+     * (A6 review M3), and that one was applied before (O9) — its token has nothing more to do here.
+     */
+    fun forgetLink(intent: Intent?) {
+        if (intent?.data?.let(::isInviteLink) == true) intent.data = null
+    }
+
+    private fun isInviteLink(data: Uri) = data.scheme == "https" && data.host == INVITE_HOST
 
     private val INVITE_HOST = InviteRules.ORIGIN.removePrefix("https://")
 }

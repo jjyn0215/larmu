@@ -105,11 +105,16 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
         snapshotFlow { navigator.backStack.map { it.id } to navigator.top.id }.collect { (stack, top) -> stores.update(stack.toSet(), top, parentLifecycle.currentState) }
     }
     LaunchedEffect(navigator, stores) { snapshotFlow { navigator.backStack.map { it.route.key } }.collect { stores.routeKeys = it } }
-    // Forget entries that left the stack, once nothing animates them any more.
+    // Forget entries that left the stack, once nothing animates them any more — and the invite link an 초대 screen held
+    // (A6 review M3: closed with back or ✕ as well as after joining or declining; never one that has not been shown yet).
     LaunchedEffect(navigator, stores) {
+        var invites = emptySet<String>()
         snapshotFlow { Triple(navigator.backStack.toList(), seekable.currentState, seekable.targetState) }.collect { (stack, current, target) ->
             if (current != target) return@collect
             stores.retainOnly(stack.map { it.id }.toSet()) { id -> saveable.removeState(id) }
+            val shown = stack.mapNotNullTo(HashSet()) { (it.route as? Route.Invite)?.ref }
+            (invites - shown).forEach(InviteTokens::forget)
+            invites = shown
         }
     }
 

@@ -192,6 +192,9 @@ class PreviewPermissions(var available: Boolean = true) : PermissionPort {
 class PreviewSettings(onboarded: Boolean = true) : AppSettingsPort {
     override val onboarded = MutableStateFlow(onboarded)
     override fun setOnboarded() { onboarded.value = true }
+    val ownerSeen = mutableMapOf<String, Instant>()
+    override fun ownerNoticeSeen(key: String) = ownerSeen[key]
+    override fun setOwnerNoticeSeen(key: String, at: Instant) { ownerSeen[key] = at }
 }
 
 /**
@@ -316,6 +319,26 @@ class PreviewGroups(
     /** Members who can no longer take over (left meanwhile): leaving with them answers SuccessorGone. */
     val gone = mutableSetOf<String>()
     var displayName: String? = null
+    /** The next role or sharing write is refused with this code (403, 404, 409, 422 — the client then reads again). */
+    var refuse: String? = null
+
+    /** Someone else changed the group on the server (the client has not read it yet). */
+    fun serverRemove(groupId: String, userId: String) {
+        val v = views.getValue(groupId)
+        views[groupId] = GroupView(v.group.copy(memberCount = v.members.size - 1), v.members.filter { it.userId != userId })
+    }
+
+    fun serverSetRole(groupId: String, userId: String, role: GroupRole) {
+        val v = views.getValue(groupId)
+        val members = v.members.map { if (it.userId == userId) it.copy(role = role) else it }
+        views[groupId] = GroupView(v.group.copy(role = members.first { it.me }.role), members)
+    }
+
+    fun serverShare(groupId: String, on: Boolean) {
+        val v = views.getValue(groupId)
+        views[groupId] = v.copy(group = v.group.copy(shareResponse = on))
+    }
+
     /** Today's occurrences by group, as the server would send them (D4: only rows I may see). */
     val today = mutableMapOf<String, List<GroupOccurrence>>()
     private var nextId = 1
@@ -369,6 +392,7 @@ class PreviewGroups(
     }
 
     override suspend fun setRole(groupId: String, userId: String, role: GroupRole) = gate {
+        refuse?.let { refuse = null; return@gate GroupResult.Failed(it) }
         val v = views[groupId] ?: return@gate GroupResult.Failed("NOT_FOUND")
         val members = v.members.map {
             when {
@@ -400,6 +424,7 @@ class PreviewGroups(
     override suspend fun setSharing(groupId: String, on: Boolean): GroupResult<GroupSummary> {
         if (!signedIn) return GroupResult.SignedOut
         if (on && !online) return GroupResult.NeedsConnection // off is never held up (it is queued like a revoke)
+        refuse?.let { refuse = null; return GroupResult.Failed(it) }
         val v = views[groupId] ?: return GroupResult.Failed("NOT_FOUND")
         val g = v.group.copy(shareResponse = on)
         views[groupId] = v.copy(group = g)

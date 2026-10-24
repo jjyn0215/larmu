@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.larmu.shared.protocol.GroupRole
@@ -89,11 +91,13 @@ import app.larmu.ui.resources.own_handOn
 import app.larmu.ui.resources.own_leaveNoAuto
 import app.larmu.ui.resources.own_leaveNone
 import app.larmu.ui.resources.own_leaveTitle
+import app.larmu.ui.resources.own_leftAnon
 import app.larmu.ui.resources.own_newB
 import app.larmu.ui.resources.own_newBodyAnon
 import app.larmu.ui.resources.own_next
 import app.larmu.ui.resources.own_noOne
 import app.larmu.ui.resources.own_noOneSub
+import app.larmu.ui.resources.own_transferAnon
 import app.larmu.ui.resources.own_transferBody
 import app.larmu.ui.resources.own_transferBodyLeave
 import app.larmu.ui.resources.own_transferLeave
@@ -141,6 +145,10 @@ fun GroupScreen(groupId: String, onBack: () -> Unit, onMembers: () -> Unit, onAl
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
     var transfer by rememberSaveable { mutableStateOf<TransferPurpose?>(null) }
+    LifecycleResumeEffect(model) {
+        model.resumed()
+        onPauseOrDispose { }
+    }
     LaunchedEffect(model, resources) {
         model.messages.collect { e ->
             when (e) {
@@ -184,7 +192,6 @@ private fun GroupContent(
     var leaveOwner by rememberSaveable { mutableStateOf(false) }
     var leaving by rememberSaveable { mutableStateOf<String?>(null) } // "" = no successor named
     var archiving by rememberSaveable { mutableStateOf(false) }
-    var noticeSeen by rememberSaveable { mutableStateOf(false) }
     val alarms = ports.alarms.alarms.collectAsStateWithLifecycle().value.orEmpty().filter { it.group?.id == g.id }
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
     Column(Modifier.fillMaxSize()) {
@@ -199,20 +206,27 @@ private fun GroupContent(
                 if (g.archived) AppText(stringResource(Res.string.grp_archived), Modifier.padding(top = 4.dp), style = type.caption, color = live.ink2)
             }
             val change = g.ownerChange
-            if (g.role == GroupRole.OWNER && change != null && !noticeSeen) {
+            // 확인 hides that change on this device for good (web `ownerSeen.*`); a newer change shows again (A6 review M4).
+            val account = ports.account.account.collectAsStateWithLifecycle().value
+            val seenKey = "${account?.accountId.orEmpty()}.${g.id}"
+            var seenAt by remember(seenKey) { mutableStateOf(ports.settings.ownerNoticeSeen(seenKey)) }
+            if (g.role == GroupRole.OWNER && change != null && seenAt != change.at) {
                 Card(Modifier.padding(top = Dimens.section)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(LarmuIcons.crown, contentDescription = null, size = 22.dp)
                         CardTitle(stringResource(Res.string.own_newB))
                     }
-                    when (change.reason) {
-                        OwnerChangeReason.AUTO_LEFT -> change.fromName?.let { AppText(LarmuText.own_newBody(name = it).resolve(), style = type.label, color = live.ink2) }
-                        OwnerChangeReason.AUTO_DELETED -> AppText(stringResource(Res.string.own_newBodyAnon), style = type.label, color = live.ink2)
-                        OwnerChangeReason.TRANSFER -> Unit
+                    val from = change.fromName
+                    val body = when (change.reason) {
+                        OwnerChangeReason.AUTO_LEFT -> if (from != null) LarmuText.own_newBody(name = from).resolve() else stringResource(Res.string.own_leftAnon)
+                        OwnerChangeReason.AUTO_DELETED -> stringResource(Res.string.own_newBodyAnon)
+                        OwnerChangeReason.TRANSFER -> if (from != null) LarmuText.own_transferBy(name = from).resolve() else stringResource(Res.string.own_transferAnon)
                     }
+                    AppText(body, style = type.label, color = live.ink2)
                     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         LarmuButton(stringResource(Res.string.own_handOn), { onTransfer(TransferPurpose.GIVE) }, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS)
-                        LarmuButton(stringResource(Res.string.common_ok), { noticeSeen = true }, Modifier.fillMaxWidth(), kind = ButtonKind.TEXT)
+                        LarmuButton(stringResource(Res.string.common_ok), { ports.settings.setOwnerNoticeSeen(seenKey, change.at); seenAt = change.at },
+                            Modifier.fillMaxWidth(), kind = ButtonKind.TEXT)
                     }
                 }
             }

@@ -239,4 +239,58 @@ class GroupScheduleUiTest {
         model.save("알람")
         assertEquals(listOf(2L), bases, "the draft's base (2), not the confirmed revision (3)")
     }
+
+    /**
+     * A6 review High-1: one 저장 keeps all it was asked to or nothing. Offline, a schedule change with a change of mine the
+     * server must make (the snooze length) keeps neither — the editor stays with both and says why; with only what applies
+     * here (how it rings) the draft is kept, said, and known to the editor at once (its base too).
+     */
+    @Test fun offlineASaveKeepsBothOrNeither() = withLocale("ko") {
+        val rig = rig()
+        rig.schedules.online = false
+        rig.online.value = false
+        val nav = editing("g-1")
+        app(rig, nav) {
+            name("새벽 스터디")
+            tap("10분")
+            save()
+            assertTrue(rig.schedules.drafts.isEmpty(), "no draft kept when my part cannot be saved")
+            assertTrue(rig.participation.saves.isEmpty())
+            assertEquals(Route.Edit("g-1"), nav.top.route, "the editor stays with both changes")
+            assertTrue(has("연결된 뒤 다시 저장하세요 · 참여·범위·스누즈 간격은 서버가 확정해야 해서 일정 초안도 보관하지 않았어요"))
+            tap("5분")
+            tap("진동")
+            save()
+            assertEquals(listOf("새벽 스터디"), rig.schedules.drafts.values.map { it.content.title })
+            assertEquals(listOf(Route.Today, Route.DraftResult("g-1", isNew = false)), nav.backStack.map { it.route })
+        }
+    }
+
+    @Test fun aDraftKeptFromTheEditorIsKnownToItAtOnceWithItsBase() {
+        val schedules = PreviewSchedules(online = false)
+        val model = GroupEditorViewModel(rig().participation, "g-1", SavedStateHandle(), schedules, clock)
+        model.updateSchedule { it.copy(title = "새벽 스터디") }
+        model.save("알람")
+        assertEquals(3L, model.kept.value?.baseRevision, "the editor knows the draft it kept, on the confirmed revision 3")
+        model.updateSchedule { it.copy(title = "새벽 스터디 2") }
+        model.save("알람")
+        assertEquals(listOf(3L), schedules.drafts.values.map { it.baseRevision }, "re-edited on the same base")
+        assertEquals("새벽 스터디 2", schedules.drafts.values.single().content.title)
+    }
+
+    /** A6 review L6: an Admin who has not joined saves the schedule — 저장했어요 · 참여를 켜야…, not 예약 꺼짐. */
+    @Test fun anAdminWhoHasNotJoinedIsToldItRingsOnlyOnceJoined() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(study.copy(participating = false, next = null)))
+        val off = previewGroupAlarm(study.copy(participating = false))
+        val base = rig()
+        val rig = Rig(base.groups, base.schedules, alarms, PreviewParticipation(alarms, listOf(off)), signedIn = true)
+        val nav = editing("g-1")
+        app(rig, nav) {
+            name("가족 스터디")
+            save()
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+            assertTrue(has("저장했어요 · 참여를 켜야 내 기기에서 울려요"))
+            assertFalse(has("저장했어요 · 예약 꺼짐"))
+        }
+    }
 }
