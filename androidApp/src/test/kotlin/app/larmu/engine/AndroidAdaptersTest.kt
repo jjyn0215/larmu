@@ -45,6 +45,8 @@ class AndroidAdaptersTest {
 
     @Before fun setUp() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        // Robolectric reads STREAM_ALARM as 0; a device's alarm volume is up unless a test turns it down (review M1 rule).
+        context.getSystemService(android.media.AudioManager::class.java).setStreamVolume(android.media.AudioManager.STREAM_ALARM, 7, 0)
         RingingRegistry.rings.value.forEach { RingingRegistry.remove(it.request.occurrenceId) }
     }
 
@@ -184,7 +186,7 @@ class AndroidAdaptersTest {
         assertEquals(android.media.AudioAttributes.USAGE_ALARM, (focus.audioFocusRequest as android.media.AudioFocusRequest).audioAttributes.usage)
         assertTrue(logs.any { "\"AUDIO_STARTED\"" in it && "\"playing\":true" in it }, logs.toString())
         val vibrator = shadowOf(context.getSystemService(VibratorManager::class.java).defaultVibrator)
-        assertFalse(vibrator.isVibrating)
+        assertFalse(vibrator.isVibrating, ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }.toString())
         assertNull(vibrator.pattern, "the vibrator was never asked to vibrate")
         assertNull(vibrator.vibrationAttributesFromLastVibration)
 
@@ -193,6 +195,67 @@ class AndroidAdaptersTest {
         assertTrue(ShadowLog.getLogsForTag(AndroidEngineLog.TAG).any { "\"FGS_CLEANUP\"" in it.msg && "\"released_audio\":true" in it.msg &&
             "\"released_vibration\":false" in it.msg })
         assertNotNull(shadowOf(context.getSystemService(android.media.AudioManager::class.java)).lastAbandonedAudioFocusRequest, "focus given back")
+    }
+
+    private val audioManager get() = context.getSystemService(android.media.AudioManager::class.java)
+    private val defaultVibrator get() = shadowOf(context.getSystemService(VibratorManager::class.java).defaultVibrator)
+
+    private fun startService(r: RingRequest): AlarmRingingService {
+        RingingRegistry.put(RingingRegistry.ActiveRing(r, limited = false))
+        return Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, r)).create().startCommand(0, 1).get()
+    }
+
+    private fun engineLogs() = ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }
+
+    /** Review M1: sound only during a call cannot be heard (no playback into the call), so a short pattern stands in until the sound starts. */
+    @Test fun soundOnlyInACallVibratesShortlyUntilTheSoundStarts() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo() }
+        audioManager.mode = android.media.AudioManager.MODE_IN_CALL
+        try {
+            startService(request("occ-1", RingingMode.SOUND_ONLY))
+            assertTrue(engineLogs().any { "\"AUDIO_DEFERRED_IN_CALL\"" in it })
+            assertTrue(defaultVibrator.isVibrating, "vibration stands in while the sound cannot be heard")
+            assertEquals(AlarmRingingService.CALL_VIBRATION_PATTERN.toList(), defaultVibrator.pattern.toList(), "a short pattern in a call")
+            audioManager.mode = android.media.AudioManager.MODE_NORMAL
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(AudioPolicy.CALL_CHECK_MS))
+            assertTrue(engineLogs().any { "\"AUDIO_STARTED\"" in it && "\"playing\":true" in it })
+            assertFalse(defaultVibrator.isVibrating, "the sound plays again: the stand-in stops")
+        } finally {
+            audioManager.mode = android.media.AudioManager.MODE_NORMAL
+        }
+    }
+
+    /** Review M1: at alarm volume 0 the sound plays but is not heard; vibration stands in until the volume is up again. */
+    @Test fun soundOnlyAtAlarmVolumeZeroVibratesUntilTheVolumeIsUp() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo() }
+        audioManager.setStreamVolume(android.media.AudioManager.STREAM_ALARM, 0, 0)
+        startService(request("occ-1", RingingMode.SOUND_ONLY))
+        assertTrue(engineLogs().any { "\"AUDIO_STARTED\"" in it })
+        assertTrue(defaultVibrator.isVibrating)
+        assertEquals(AlarmRingingService.VIBRATION_PATTERN.toList(), defaultVibrator.pattern.toList())
+        audioManager.setStreamVolume(android.media.AudioManager.STREAM_ALARM, 5, 0)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(AudioPolicy.CALL_CHECK_MS))
+        assertFalse(defaultVibrator.isVibrating, "heard again: the stand-in stops")
+    }
+
+    /** Review M1: when no sound source plays (AUDIO_FAILED) the sound-only ring vibrates for the rest of the ring. */
+    @Test fun soundOnlyWhosePlaybackFailedVibrates() {
+        ShadowMediaPlayer.setMediaInfoProvider { null }
+        val service = startService(request("occ-1", RingingMode.SOUND_ONLY))
+        assertTrue(engineLogs().any { "\"AUDIO_FAILED\"" in it }, engineLogs().toString())
+        assertTrue(defaultVibrator.isVibrating)
+        assertEquals(AlarmRingingService.VIBRATION_PATTERN.toList(), defaultVibrator.pattern.toList())
+        service.stopRing("occ-1", StopReason.DISMISS)
+        assertFalse(defaultVibrator.isVibrating)
+    }
+
+    /** Review L4: the ring intent carries every mode by name (sound only included). */
+    @Test fun ringIntentRoundTripsEveryMode() {
+        val at = Instant.fromEpochMilliseconds(1_790_000_000_123) // the intent carries epoch ms
+        for (mode in RingingMode.entries) {
+            val r = request("occ-1", mode).copy(plannedAt = at, startedAt = at, ringUntil = at + 10.minutes)
+            assertEquals(r, RingExtras.get(AlarmRingingService.startIntent(context, r)), mode.name)
+        }
     }
 
     /** Two rings at once: the outputs are their union, and each goes when the last ring that wanted it stops. */

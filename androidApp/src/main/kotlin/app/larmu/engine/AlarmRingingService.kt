@@ -24,8 +24,9 @@ import app.larmu.R
  * systemExempted, real audio adds mediaPlayback; API29~33 never pass unknown types). Vibration starts immediately and
  * repeats; audio waits for focus with short retries (M0: API35 grants focus ~0.3s after a background start). Each ring
  * stops at its own deadline (10 min or occurrence expiry); dismiss/snooze/timeout release sound, vibration, focus and
- * the wake lock together. Vibrate-only mode plays no audio at all (no silent loop); sound-only mode never vibrates.
- * With several rings at once the outputs are their union: audio while one wants sound, vibration while one wants it.
+ * the wake lock together. Vibrate-only mode plays no audio at all (no silent loop). Sound-only mode vibrates only while
+ * its sound cannot be heard ([AudioPolicy.haptics]: in a call, at alarm volume 0, nothing playing). With several rings at
+ * once the outputs are their union: audio while one wants sound, vibration while one wants it.
  */
 class AlarmRingingService : Service() {
     private class Active(val request: RingRequest, val timeout: Runnable)
@@ -36,6 +37,9 @@ class AlarmRingingService : Service() {
     private var player: MediaPlayer? = null
     private var focus: AudioFocusRequest? = null
     private var audioPending = false
+    /** No sound source played (AUDIO_FAILED); reset when the audio is released. */
+    private var audioFailed = false
+    private var haptics = AudioPolicy.Haptics.NONE
     private var wake: PowerManager.WakeLock? = null
     private var foregroundType = -1
     private val log: EngineLog get() = AndroidEngineLog
@@ -122,7 +126,7 @@ class AlarmRingingService : Service() {
         val remaining = (request.ringUntil.toEpochMilliseconds() - System.currentTimeMillis()).coerceAtLeast(0)
         handler.postDelayed(timeout, remaining)
         acquireWakeLock(remaining)
-        if (request.mode.vibration) startVibration()
+        updateHaptics()
         if (request.mode.sound) startAudio()
         log.event("RING_OUTPUTS", "occurrenceId" to request.occurrenceId, "mode" to request.mode.name, "remainingMs" to remaining,
             "hasVibrator" to vibrator?.hasVibrator(), "active" to active.size)
@@ -144,7 +148,7 @@ class AlarmRingingService : Service() {
     private fun refreshForeground() {
         val latest = active.values.last().request
         if (active.values.none { it.request.mode.sound }) releaseAudio()
-        if (active.values.none { it.request.mode.vibration }) releaseVibration()
+        updateHaptics()
         getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, RingingNotifications.ringing(this, latest, active.size))
     }
 
@@ -163,12 +167,32 @@ class AlarmRingingService : Service() {
         lock.acquire(remainingMs + WAKE_MARGIN_MS)
     }
 
-    private fun startVibration() {
-        if (vibrator != null) return
+    /** Starts, switches or stops the vibration to what the active rings need now ([AudioPolicy.haptics]). */
+    private fun updateHaptics() {
+        val audio = getSystemService(AudioManager::class.java)
+        val modes = active.values.map { it.request.mode }
+        val volume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
+        val sound = soundState()
+        val next = AudioPolicy.haptics(modes.any { it.vibration }, RingingMode.SOUND_ONLY in modes, audio.mode, volume, sound)
+        if (next == haptics) return
+        val standIn = modes.none { it.vibration }
+        releaseVibration()
+        if (next != AudioPolicy.Haptics.NONE) startVibration(if (next == AudioPolicy.Haptics.CALL) CALL_VIBRATION_PATTERN else VIBRATION_PATTERN)
+        if (standIn) log.event("SOUND_ONLY_VIBRATION", "haptics" to next.name,
+            "inCall" to AudioPolicy.inCall(audio.mode), "alarmVolume" to volume, "sound" to sound.name)
+        haptics = next
+    }
+
+    private fun soundState(): AudioPolicy.Sound {
+        val p = player ?: return if (audioFailed) AudioPolicy.Sound.SILENT else AudioPolicy.Sound.STARTING
+        return if (runCatching { p.isPlaying }.getOrDefault(false)) AudioPolicy.Sound.PLAYING else AudioPolicy.Sound.SILENT
+    }
+
+    private fun startVibration(pattern: LongArray) {
         val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) getSystemService(VibratorManager::class.java).defaultVibrator
             else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
         vibrator = device
-        val effect = VibrationEffect.createWaveform(VIBRATION_PATTERN, 0)
+        val effect = VibrationEffect.createWaveform(pattern, 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) device.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
         else @Suppress("DEPRECATION") device.vibrate(effect, ALARM_ATTRIBUTES)
     }
@@ -176,6 +200,7 @@ class AlarmRingingService : Service() {
     private fun releaseVibration() {
         vibrator?.cancel()
         vibrator = null
+        haptics = AudioPolicy.Haptics.NONE
     }
 
     private val soundActive get() = active.values.any { it.request.mode.sound }
@@ -188,10 +213,11 @@ class AlarmRingingService : Service() {
         audioPending = true
         val audio = getSystemService(AudioManager::class.java)
         if (AudioPolicy.inCall(audio.mode)) {
-            // In a call: no focus request and no playback into the call (a vibrating mode keeps vibrating, sound only waits
-            // silently with its notification); re-check until the call ended.
+            // In a call: no focus request and no playback into the call (a vibrating mode keeps vibrating, sound only gets
+            // the short stand-in); re-check until the call ended.
             if (!waitingForCall) log.event("AUDIO_DEFERRED_IN_CALL", "mode" to audio.mode)
             waitingForCall = true
+            updateHaptics()
             focusAttempts = 0
             handler.postDelayed({ if (audioPending && soundActive) startAudio(first = false) }, AudioPolicy.CALL_CHECK_MS)
             return
@@ -208,6 +234,7 @@ class AlarmRingingService : Service() {
             }
             AudioPolicy.Step.WAIT_FOR_CALL_END -> {
                 if (granted) audio.abandonAudioFocusRequest(request)
+                updateHaptics()
                 handler.postDelayed({ if (audioPending && soundActive) startAudio(first = false) }, AudioPolicy.CALL_CHECK_MS)
                 return
             }
@@ -218,10 +245,15 @@ class AlarmRingingService : Service() {
         log.event(if (granted) "AUDIO_FOCUS_GRANTED" else "AUDIO_FOCUS_DENIED", "attempts" to focusAttempts)
         player = createPlayer()
         audioPending = false
+        audioFailed = player == null
+        updateHaptics()
         watchCalls()
     }
 
-    /** While sound plays, a call that starts later pauses it; it continues once the call ended. */
+    /**
+     * While sound plays, a call that starts later pauses it; it continues once the call ended. Each check also re-decides the
+     * sound-only stand-in vibration (call, alarm volume).
+     */
     private fun watchCalls() {
         handler.postDelayed({
             val p = player ?: return@postDelayed
@@ -231,6 +263,7 @@ class AlarmRingingService : Service() {
                 if (inCall && p.isPlaying) { p.pause(); log.event("AUDIO_PAUSED_IN_CALL") }
                 else if (!inCall && !p.isPlaying) { p.start(); log.event("AUDIO_RESUMED_AFTER_CALL") }
             }
+            updateHaptics()
             watchCalls()
         }, AudioPolicy.CALL_CHECK_MS)
     }
@@ -258,6 +291,7 @@ class AlarmRingingService : Service() {
 
     private fun releaseAudio() {
         audioPending = false
+        audioFailed = false
         waitingForCall = false
         focusAttempts = 0
         player?.runCatching { stop(); release() }
@@ -288,6 +322,8 @@ class AlarmRingingService : Service() {
         private const val WAKE_MARGIN_MS = 5_000L
         /** Repeating alarm waveform: 0.8s on / 0.6s off, repeated from index 0. */
         val VIBRATION_PATTERN = longArrayOf(0, 800, 600)
+        /** Stand-in for a sound-only ring during a call (review M1): a short tap every 2 s, felt at the ear, not a buzz over the call. */
+        val CALL_VIBRATION_PATTERN = longArrayOf(0, 200, 1800)
         /**
          * USAGE_ALARM for both the player and the focus request is load-bearing on Android 17 (targetSdk 37): a background
          * FGS without while-in-use capability may only play/request focus for USAGE_ALARM streams while the app holds the

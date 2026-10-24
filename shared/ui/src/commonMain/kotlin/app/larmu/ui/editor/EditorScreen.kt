@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -88,6 +89,8 @@ import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.LocalPlatformPorts
+import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.RingStyle
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.a11y_close
@@ -129,6 +132,8 @@ import app.larmu.ui.resources.edit_ringAt
 import app.larmu.ui.resources.edit_snoozeGap
 import app.larmu.ui.resources.edit_snoozeRule
 import app.larmu.ui.resources.edit_sound
+import app.larmu.ui.resources.edit_soundOnlyMuted
+import app.larmu.ui.resources.edit_soundOnlyMutedB
 import app.larmu.ui.resources.edit_title
 import app.larmu.ui.resources.edit_titleNew
 import app.larmu.ui.resources.edit_toDial
@@ -456,7 +461,10 @@ internal fun NextSection(draft: Draft, rule: ScheduleRule) {
     }
 }
 
-/** 이 기기에서 울리는 방식: sound with vibration, sound only or vibration only, and the snooze length (5 · 10 · 15 min). */
+/**
+ * 이 기기에서 울리는 방식: sound with vibration, sound only or vibration only, and the snooze length (5 · 10 · 15 min). Sound only
+ * at alarm volume 0 says it vibrates instead (ringmode review M1: the engine stands in with vibration while it is not heard).
+ */
 @Composable
 internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
     Column(Modifier.padding(top = Dimens.section)) {
@@ -464,6 +472,9 @@ internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
         val sound = stringResource(Res.string.edit_sound)
         LarmuSegmented(listOf(stringResource(Res.string.sound_both), stringResource(Res.string.sound_sound), stringResource(Res.string.sound_vibrate)), draft.style.ordinal,
             { i -> update { it.copy(style = RingStyle.entries[i]) } }, Modifier.fillMaxWidth().semantics { contentDescription = sound })
+        if (draft.style == RingStyle.SOUND_ONLY && alarmVolumeOff()) {
+            Note(LarmuIcons.volume, stringResource(Res.string.edit_soundOnlyMutedB), stringResource(Res.string.edit_soundOnlyMuted), Modifier.padding(top = 10.dp))
+        }
         Spacer(Modifier.height(10.dp))
         val gap = stringResource(Res.string.edit_snoozeGap)
         val minutes = listOf(5, 10, 15)
@@ -471,6 +482,18 @@ internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
             { i -> update { it.copy(snoozeMinutes = minutes[i]) } }, Modifier.fillMaxWidth().semantics { contentDescription = gap })
         AppText(stringResource(Res.string.edit_snoozeRule), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
     }
+}
+
+/** Whether this device's alarm volume is 0 (readiness ALARM_VOLUME), read again whenever the editor comes back to the front. */
+@Composable
+private fun alarmVolumeOff(): Boolean {
+    val engine = LocalPlatformPorts.current.engine
+    var off by remember(engine) { mutableStateOf(false) }
+    LifecycleResumeEffect(engine) {
+        off = engine.readiness()[ReadinessIssue.ALARM_VOLUME] == ReadinessState.OFF
+        onPauseOrDispose { }
+    }
+    return off
 }
 
 /** 울릴 기기: this device before sign-in, scheduled on save; a saved alarm shows how it stands here (적용됨 ≠ 울림). */

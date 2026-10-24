@@ -47,4 +47,25 @@ class AudioPolicyTest {
         assertEquals(AudioPolicy.Step.PLAY_WITHOUT_FOCUS, AudioPolicy.next(normal, false, AudioPolicy.FOCUS_ATTEMPTS))
         assertEquals(AudioPolicy.Step.PLAY, AudioPolicy.next(android.media.AudioManager.MODE_RINGTONE, true, 1))
     }
+
+    /** Review M1: sound only vibrates only while its sound cannot be heard; a vibrating mode always vibrates. */
+    @Test fun soundOnlyVibratesOnlyWhileItsSoundCannotBeHeard() {
+        val normal = android.media.AudioManager.MODE_NORMAL
+        val call = android.media.AudioManager.MODE_IN_CALL
+        val voip = android.media.AudioManager.MODE_IN_COMMUNICATION
+        fun soundOnly(mode: Int = normal, volume: Int = 7, sound: AudioPolicy.Sound = AudioPolicy.Sound.PLAYING) =
+            AudioPolicy.haptics(wantsVibration = false, soundOnly = true, audioMode = mode, alarmVolume = volume, sound = sound)
+        assertEquals(AudioPolicy.Haptics.NONE, soundOnly(), "heard: no vibration")
+        assertEquals(AudioPolicy.Haptics.NONE, soundOnly(sound = AudioPolicy.Sound.STARTING), "the first focus attempts: not yet")
+        assertEquals(AudioPolicy.Haptics.CALL, soundOnly(call, sound = AudioPolicy.Sound.STARTING))
+        assertEquals(AudioPolicy.Haptics.CALL, soundOnly(voip, sound = AudioPolicy.Sound.PLAYING), "paused in a call")
+        assertEquals(AudioPolicy.Haptics.ALARM, soundOnly(volume = 0))
+        assertEquals(AudioPolicy.Haptics.ALARM, soundOnly(volume = 0, sound = AudioPolicy.Sound.STARTING), "volume 0 is known at once")
+        assertEquals(AudioPolicy.Haptics.ALARM, soundOnly(sound = AudioPolicy.Sound.SILENT), "nothing plays (AUDIO_FAILED)")
+        for (mode in listOf(normal, call)) for (volume in listOf(0, 7)) for (sound in AudioPolicy.Sound.entries) {
+            assertEquals(AudioPolicy.Haptics.ALARM, AudioPolicy.haptics(true, true, mode, volume, sound), "a vibrating ring keeps its waveform")
+            assertEquals(AudioPolicy.Haptics.ALARM, AudioPolicy.haptics(true, false, mode, volume, sound))
+            assertEquals(AudioPolicy.Haptics.NONE, AudioPolicy.haptics(false, false, mode, volume, sound), "no sound-only ring: nothing stands in")
+        }
+    }
 }

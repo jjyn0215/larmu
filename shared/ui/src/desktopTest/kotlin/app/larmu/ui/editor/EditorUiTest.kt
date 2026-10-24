@@ -44,6 +44,7 @@ import app.larmu.ui.platform.PreviewEngine
 import app.larmu.ui.platform.PreviewLocaleFormat
 import app.larmu.ui.platform.PreviewPorts
 import app.larmu.ui.platform.PreviewSettings
+import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.RingStyle
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
@@ -91,13 +92,14 @@ class EditorUiTest {
         height: Float = 1800f,
         rtl: Boolean = false,
         reduceMotion: Boolean = true,
+        issues: Set<ReadinessIssue> = emptySet(),
         block: SkikoComposeUiTest.() -> Unit,
     ) = runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
         alarms.nextOf = ::planned
         setContent {
             val ports = remember {
                 PreviewPorts(
-                    engine = PreviewEngine.withIssues(emptySet(), clock), alarms = alarms, settings = PreviewSettings(onboarded),
+                    engine = PreviewEngine.withIssues(issues, clock), alarms = alarms, settings = PreviewSettings(onboarded),
                     localeFormat = PreviewLocaleFormat(h24 = h24),
                     connectivity = object : ConnectivityPort { override val online = MutableStateFlow(online) },
                 )
@@ -304,12 +306,31 @@ class EditorUiTest {
             onNodeWithText("소리").assertIsSelected()
             onNodeWithText("저장").performClick()
             waitForIdle()
-            assertEquals(RingStyle.SOUND, alarms.saved.single().style)
+            assertEquals(RingStyle.SOUND_ONLY, alarms.saved.single().style)
         }
         editor(alarms, Navigator.start().apply { push(Route.Edit("a-1")) }) {
             onNodeWithText("소리").performScrollTo().assertIsSelected()
             onNodeWithText("소리+진동").assertIsNotSelected()
             onNodeWithText("진동").assertIsNotSelected()
+        }
+    }
+
+    /** Review M1: sound only at alarm volume 0 says it is not heard and vibrates instead; the other choices say nothing. */
+    @Test fun soundOnlyAtAlarmVolumeZeroSaysItVibratesInstead() = withLocale("ko") {
+        val note = "알람 음량이 0이에요. 소리가 들리지 않는 동안 진동으로 알려요." // bold lead + explanation, one text
+        editor(PreviewAlarms(listOf(wake)), Navigator.start().apply { push(Route.Edit("a-1")) }, issues = setOf(ReadinessIssue.ALARM_VOLUME)) {
+            assertFalse(has(note), "sound with vibration is heard as vibration anyway")
+            tap("소리")
+            waitForIdle()
+            assertTrue(has(note))
+            tap("진동")
+            waitForIdle()
+            assertFalse(has(note))
+        }
+        editor(PreviewAlarms(listOf(wake)), Navigator.start().apply { push(Route.Edit("a-1")) }) {
+            tap("소리")
+            waitForIdle()
+            assertFalse(has(note), "volume is up: no note")
         }
     }
 

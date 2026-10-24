@@ -37,7 +37,7 @@ interface AlarmsPort {
 }
 
 /** How this device rings an alarm (design `sound`, in the design's order: both · sound · vibrate — 2026-10-24 소리만). */
-enum class RingStyle { SOUND_AND_VIBRATION, SOUND, VIBRATION }
+enum class RingStyle { SOUND_AND_VIBRATION, SOUND_ONLY, VIBRATION }
 
 /** What the editor saves for a personal alarm; [rule] is complete (a one-time alarm's date is already chosen). */
 data class AlarmEdit(

@@ -274,12 +274,12 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
 /** The editor's ringing choice (design `sound`: both · sound · vibrate) ↔ the engine's mode, one to one. */
 fun RingingMode.style(): RingStyle = when (this) {
     RingingMode.SOUND -> RingStyle.SOUND_AND_VIBRATION
-    RingingMode.SOUND_ONLY -> RingStyle.SOUND
+    RingingMode.SOUND_ONLY -> RingStyle.SOUND_ONLY
     RingingMode.VIBRATE_ONLY -> RingStyle.VIBRATION
 }
 
 fun RingStyle.mode(): RingingMode = when (this) {
     RingStyle.SOUND_AND_VIBRATION -> RingingMode.SOUND
-    RingStyle.SOUND -> RingingMode.SOUND_ONLY
+    RingStyle.SOUND_ONLY -> RingingMode.SOUND_ONLY
     RingStyle.VIBRATION -> RingingMode.VIBRATE_ONLY
 }
