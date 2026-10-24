@@ -28,6 +28,7 @@ class PreviewPorts(
     override val participation: ParticipationPort = PreviewParticipation(alarms as? PreviewAlarms),
     override val groups: GroupsPort = PreviewGroups(),
     override val schedules: GroupSchedulePort = PreviewSchedules(),
+    override val history: HistoryPort = PreviewHistory(),
     override val permissions: PermissionPort = PreviewPermissions(),
     override val auth: AuthPort = object : AuthPort {
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled
@@ -459,4 +460,17 @@ class PreviewSchedules(var online: Boolean = true, var signedIn: Boolean = true)
     }
 
     override suspend fun dropDraft(alarmId: String) = drafts.remove(alarmId) != null
+}
+
+/** History in memory: [device] and [account] lines merged as the app does (one line per action). [refreshes] counts reads. */
+class PreviewHistory(var device: List<HistoryEntry> = emptyList(), var account: List<HistoryEntry> = emptyList()) : HistoryPort {
+    private val state = MutableStateFlow<List<HistoryEntry>?>(mergeHistory(device, account))
+    override val entries: StateFlow<List<HistoryEntry>?> = state
+    var refreshes = 0
+        private set
+
+    override fun refresh() {
+        refreshes++
+        state.value = mergeHistory(device, account)
+    }
 }

@@ -20,6 +20,7 @@ import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.AlarmsPort
 import app.larmu.ui.platform.AppSettingsPort
 import app.larmu.ui.platform.GroupSchedulePort
+import app.larmu.ui.platform.HistoryPort
 import app.larmu.ui.platform.NextRing
 import app.larmu.ui.platform.ParticipationPort
 import app.larmu.ui.platform.AccountSummary
@@ -85,6 +86,7 @@ class AndroidPlatformPorts(
     override val account: AccountPort = SignedOutAccount
     override val groups: GroupsPort = SignedOutGroups
     override val schedules: GroupSchedulePort = SignedOutSchedules
+    override val history: HistoryPort = AndroidHistoryPort(activity)
     override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
 }
 

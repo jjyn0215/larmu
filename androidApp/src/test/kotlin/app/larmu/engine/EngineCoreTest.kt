@@ -643,6 +643,21 @@ class EngineCoreTest {
         assertEquals(EngineCore.RingEndKind.NOT_RUNG, rig.core.lastRingEnd(cancelled)?.kind, "switched off before it rang")
     }
 
+    /** A7 기록: recent occurrences' member state with the alarm's name; a deleted alarm keeps its past, older ones are not read. */
+    @Test fun historyReadsRecentOccurrencesWithTheirAlarmsName() {
+        val once = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))
+        val alarm = create(once)
+        at("2026-10-20T07:00")
+        fire(occ(alarm, "2026-10-20T07:00"))
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(occ(alarm, "2026-10-20T07:00"), ActionType.DISMISS))
+        assertTrue(rig.core.deleteLocalAlarm(alarm))
+        val records = assertNotNull(rig.core.history(kst("2026-10-19T00:00")))
+        assertEquals(listOf(alarm to "Wake"), records.map { it.alarmId to it.title })
+        assertEquals(listOf(ActionType.DISMISS), records.single().member.journal.map { it.type })
+        assertTrue(assertNotNull(rig.core.history(kst("2026-10-21T00:00"))).isEmpty(), "planned before the window: not read")
+    }
+
     /** A5 review: ended with 이 기기만 해제, the end is when that was pressed — not when someone asks later. */
     @Test fun lastRingEndOfALocalDismissIsWhenItWasPressed() {
         val once = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))

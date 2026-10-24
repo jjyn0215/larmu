@@ -486,6 +486,23 @@ class EngineCore(
         }.maxByOrNull { it.at }
     }
 
+    /** One occurrence's member state on this device with its alarm's name, for 기록 (A7). */
+    data class HistoryRecord(val alarmId: String, val title: String, val member: MemberOccurrence)
+
+    /**
+     * 기록 (A7): the member state of this device's occurrences planned since [since], every alarm with a stored definition
+     * (a deleted one keeps its name and its past). Null while CE is locked. What each line says is the shared UI's.
+     */
+    fun history(since: Instant): List<HistoryRecord>? {
+        val ledger = ledgerAccess() ?: return null
+        val s = session(ledger)
+        return ledger.alarmIds(s.ns).flatMap { id ->
+            val title = ledger.loadRecord(s.ns, id)?.definition?.title ?: return@flatMap emptyList()
+            ledger.occurrences(s.ns, id).filter { ledger.planned(it).plannedAt >= since }
+                .mapNotNull { row -> ledger.loadMember(s.ns, row.occurrence_id, s.userId)?.let { HistoryRecord(id, title, it) } }
+        }
+    }
+
     // ------------------------------------------------------------------ reconcile (PRD 6.3.6 self-healing)
 
     /**

@@ -20,6 +20,7 @@ interface PlatformPorts {
     val participation: ParticipationPort
     val groups: GroupsPort
     val schedules: GroupSchedulePort
+    val history: HistoryPort
     val permissions: PermissionPort
     val auth: AuthPort
     val share: SharePort

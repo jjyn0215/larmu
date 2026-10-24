@@ -14,6 +14,7 @@ import app.larmu.ui.platform.FileSavePort
 import app.larmu.ui.platform.GlassCapability
 import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.GroupsPort
+import app.larmu.ui.platform.HistoryPort
 import app.larmu.ui.platform.ParticipationPort
 import app.larmu.ui.platform.PermissionPort
 import app.larmu.ui.platform.PlatformPorts
@@ -33,6 +34,7 @@ class RingingScreenPorts(activity: ComponentActivity, override val glass: GlassC
     override val participation: ParticipationPort get() = unavailable("participation")
     override val groups: GroupsPort get() = unavailable("groups")
     override val schedules: GroupSchedulePort get() = unavailable("schedules")
+    override val history: HistoryPort get() = unavailable("history")
     override val permissions: PermissionPort get() = unavailable("permissions")
     override val auth: AuthPort get() = unavailable("auth")
     override val share: SharePort get() = unavailable("share")

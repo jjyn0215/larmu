@@ -10,6 +10,7 @@ import app.larmu.ui.editor.GroupEditorScreen
 import app.larmu.ui.editor.GroupEditorViewModel
 import app.larmu.ui.format.TimeFormat
 import app.larmu.ui.format.dayUiText
+import app.larmu.ui.history.HistoryScreen
 import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.GroupAlarmEdit
 import app.larmu.ui.platform.ReadinessIssue
@@ -456,7 +457,9 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
         )
         Route.History -> {
             val signedIn = LocalPlatformPorts.current.account.account.collectAsStateWithLifecycle().value != null
-            TabRoot(stringResource(if (signedIn) Res.string.hist_kicker else Res.string.hist_kickerLocal), stringResource(Res.string.hist_title), navigator, shell, openReadiness)
+            TabRoot(stringResource(if (signedIn) Res.string.hist_kicker else Res.string.hist_kickerLocal), stringResource(Res.string.hist_title), navigator, shell, openReadiness) {
+                HistoryScreen()
+            }
         }
         Route.Settings -> SubScreen(stringResource(Res.string.set_title), navigator)
         is Route.Edit -> {

@@ -30,6 +30,10 @@ object TestRings {
     private const val FILE = "larmu.test_rings"
     private const val IDS = "ids"
     private const val RESULT = "result."
+    private const val AT = "at."
+
+    /** A test's result and when it was recorded (null for results kept before A7). */
+    data class Answer(val result: Result, val at: kotlinx.datetime.Instant?)
 
     fun ids(context: Context): Set<String> = prefs(context).getStringSet(IDS, emptySet()).orEmpty().toSet()
 
@@ -44,9 +48,14 @@ object TestRings {
     /** Tests without a result yet. */
     fun unanswered(context: Context): Set<String> = ids(context).filter { result(context, it) == null }.toSet()
 
-    fun record(context: Context, alarmId: String, result: Result) {
-        if (alarmId in ids(context)) prefs(context).edit().putString(RESULT + alarmId, result.name).commit()
+    fun record(context: Context, alarmId: String, result: Result, at: kotlinx.datetime.Instant = kotlinx.datetime.Clock.System.now()) {
+        if (alarmId in ids(context)) prefs(context).edit().putString(RESULT + alarmId, result.name).putLong(AT + alarmId, at.toEpochMilliseconds()).commit()
     }
+
+    /** Every test with a result (history, A7). */
+    fun answers(context: Context): Map<String, Answer> = ids(context).mapNotNull { id ->
+        result(context, id)?.let { r -> id to Answer(r, prefs(context).getLong(AT + id, -1L).takeIf { it >= 0 }?.let(kotlinx.datetime.Instant::fromEpochMilliseconds)) }
+    }.toMap()
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 }
