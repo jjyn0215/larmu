@@ -5,6 +5,8 @@
 > 이력: 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(아래 "되돌리기").
 >
+> **다음 운영 배포 계획(2026-10-24, 승인 대기):** [docs/deploy-plan.md](../docs/deploy-plan.md) — Flyway V3·V4·V5, S1-c/d/d2/d3, 영수증 봉인(롤백 비호환), 웹 전체, 롤백, HTTPS(I4) 선택지.
+>
 > **다음 운영 배포 메모(2026-10-22 Larmu rename, 미배포):** 서버 Kotlin 패키지가 `app.larmu.server`로 바뀌어 메인 클래스가 `app.larmu.server.ApplicationKt`다.
 > 시작 스크립트 `bin/server`가 메인 클래스를 담으므로 **다음 배포 때는 새 server 배포본·새 이미지(`letsalarm-server:<새 UTC-ID>`)가 필요하다.** 구 이미지에 새 release 파일만 섞지 않는다.
 > Compose 프로젝트 `letsalarm`·`~/letsalarm`·볼륨·`/var/lib/letsalarm/revocations`·Flyway(V1·V2)·`FIREBASE_PROJECT_ID=letsalarm-dev`는 그대로라 `.env`·`firebase.env` 변경은 없다.
