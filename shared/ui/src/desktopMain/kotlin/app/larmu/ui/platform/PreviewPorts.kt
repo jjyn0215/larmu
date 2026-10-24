@@ -3,6 +3,7 @@ package app.larmu.ui.platform
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.ScheduleRule
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DayOfWeek
@@ -21,6 +22,7 @@ import java.util.Locale
 class PreviewPorts(
     override val engine: EnginePort = PreviewEngine(),
     override val alarms: AlarmsPort = PreviewAlarms(),
+    override val participation: ParticipationPort = PreviewParticipation(alarms as? PreviewAlarms),
     override val permissions: PermissionPort = PreviewPermissions(),
     override val auth: AuthPort = object : AuthPort {
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled
@@ -186,3 +188,103 @@ class PreviewSettings(onboarded: Boolean = true) : AppSettingsPort {
     override val onboarded = MutableStateFlow(onboarded)
     override fun setOnboarded() { onboarded.value = true }
 }
+
+/**
+ * My part in group alarms, in memory, as the device port decides it (AndroidParticipationPort): revokes, leaving and a
+ * provisional consent apply here; joining, scopes and the snooze length need [canWrite] (no server before I3). Every change
+ * is mirrored into [alarms]' items (joined, 확인 대기, 재동의 미반영). [rejectGrant] plays the server refusing a re-consent (I3).
+ */
+class PreviewParticipation(private val alarms: PreviewAlarms? = null, initial: List<GroupAlarmEdit> = emptyList(), var canWrite: Boolean = false) : ParticipationPort {
+    val groups = initial.associateBy { it.alarmId }.toMutableMap()
+    private val leftHere = mutableSetOf<String>()
+    val revokes = mutableListOf<Pair<String, Set<ActionType>>>()
+    val saves = mutableListOf<Pair<String, MySettings>>()
+    private val nextWhenJoined = mutableMapOf<String, NextRing?>()
+
+    init { groups.values.forEach(::mirror) }
+
+    override suspend fun groupAlarm(alarmId: String): GroupAlarmEdit? = groups[alarmId]
+
+    override suspend fun revokeConsent(alarmId: String, types: Set<ActionType>): GroupAlarmEdit? {
+        groups[alarmId] ?: return null
+        revokes += alarmId to types
+        return revoke(alarmId, types).let { groups[alarmId] }
+    }
+
+    override suspend fun setParticipating(alarmId: String, on: Boolean): ParticipationResult {
+        val g = groups[alarmId] ?: return ParticipationResult.Failed
+        if (g.mine.optedIn == on) return ParticipationResult.Done(g)
+        if (!on) return leave(alarmId)
+        if (alarmId !in leftHere && !canWrite) return ParticipationResult.NeedsConnection
+        leftHere -= alarmId
+        return ParticipationResult.Done(put(g.copy(mine = g.mine.copy(optedIn = true))))
+    }
+
+    override suspend fun saveMySettings(alarmId: String, settings: MySettings): ParticipationResult {
+        val g = groups[alarmId] ?: return ParticipationResult.Failed
+        val mine = g.mine
+        val leaving = mine.optedIn && !settings.optedIn
+        val joining = !mine.optedIn && settings.optedIn
+        if (joining && alarmId !in leftHere && !canWrite) return ParticipationResult.NeedsConnection
+        val serverFields = settings.snoozeMinutes != mine.snoozeMinutes || settings.dismissScope != mine.dismissScope || settings.snoozeScope != mine.snoozeScope
+        if (!leaving && serverFields && !canWrite) return ParticipationResult.NeedsConnection
+        saves += alarmId to settings
+        if (leaving) {
+            val left = leave(alarmId) as ParticipationResult.Done
+            return left.copy(alarm = put(left.alarm.copy(mine = left.alarm.mine.copy(style = settings.style))))
+        }
+        leftHere -= alarmId
+        revoke(alarmId, ActionType.entries.filter { mine.allows(it) && !settings.allows(it) }.toSet())
+        val now = groups.getValue(alarmId)
+        val consent = now.consent.mapValues { (t, state) ->
+            when {
+                settings.allows(t) && !now.mine.allows(t) -> ConsentState.PROVISIONAL
+                state == ConsentState.NOT_APPLIED -> ConsentState.OFF // an explicit save clears 재동의 미반영
+                else -> state
+            }
+        }
+        val next = now.mine.copy(optedIn = true, style = settings.style, allowDismiss = settings.allowDismiss, allowSnooze = settings.allowSnooze,
+            snoozeMinutes = if (canWrite) settings.snoozeMinutes else now.mine.snoozeMinutes,
+            dismissScope = if (canWrite) settings.dismissScope else now.mine.dismissScope, snoozeScope = if (canWrite) settings.snoozeScope else now.mine.snoozeScope)
+        return ParticipationResult.Done(put(now.copy(mine = next, consent = consent)))
+    }
+
+    /** The server refused the provisional consents of [alarmId] (I3's CAS): off, 재동의 미반영. */
+    fun rejectGrant(alarmId: String) {
+        val g = groups[alarmId] ?: return
+        val refused = g.consent.filterValues { it == ConsentState.PROVISIONAL }.keys
+        put(g.copy(consent = g.consent + refused.associateWith { ConsentState.NOT_APPLIED }, mine = refused.fold(g.mine) { m, t -> m.allow(t, false) }))
+    }
+
+    private fun leave(alarmId: String): ParticipationResult {
+        leftHere += alarmId
+        val revoked = revoke(alarmId, ActionType.entries.toSet())
+        val g = groups.getValue(alarmId)
+        return ParticipationResult.Done(put(g.copy(mine = g.mine.copy(optedIn = false))), revoked = revoked.isNotEmpty())
+    }
+
+    private fun revoke(alarmId: String, types: Set<ActionType>): Set<ActionType> {
+        val g = groups.getValue(alarmId)
+        val on = types.filter { g.consent[it] == ConsentState.ON || g.consent[it] == ConsentState.PROVISIONAL }.toSet()
+        put(g.copy(consent = g.consent + on.associateWith { ConsentState.REVOKING }, mine = on.fold(g.mine) { m, t -> m.allow(t, false) }))
+        return on
+    }
+
+    private fun put(g: GroupAlarmEdit): GroupAlarmEdit = g.also { groups[it.alarmId] = it; mirror(it) }
+
+    private fun mirror(g: GroupAlarmEdit) {
+        val state = alarms?.state ?: return
+        state.value = state.value?.map { item ->
+            if (item.id != g.alarmId) return@map item
+            if (g.alarmId !in nextWhenJoined) nextWhenJoined[g.alarmId] = item.next
+            item.copy(participating = g.mine.optedIn, next = if (g.mine.optedIn) nextWhenJoined[g.alarmId] else null,
+                consentProvisional = ConsentState.PROVISIONAL in g.consent.values, consentRejected = ConsentState.NOT_APPLIED in g.consent.values)
+        }
+    }
+}
+
+/** A group alarm I joined, nothing allowed (PRD 7.1 defaults) — for previews and tests. */
+fun previewGroupAlarm(item: AlarmItem, revision: Long = 3, mine: MySettings = MySettings(optedIn = item.participating)) = GroupAlarmEdit(
+    item.id, item.group?.name.orEmpty(), item.title, ScheduleRule(item.time, item.weekdays, item.zoneId, LocalDate(2026, 10, 1), enabled = item.enabled), revision, mine,
+    ActionType.entries.associateWith { if (mine.allows(it)) ConsentState.ON else ConsentState.OFF },
+)

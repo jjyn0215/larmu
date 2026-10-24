@@ -19,6 +19,7 @@ import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.AlarmsPort
 import app.larmu.ui.platform.AppSettingsPort
 import app.larmu.ui.platform.NextRing
+import app.larmu.ui.platform.ParticipationPort
 import app.larmu.ui.platform.AccountSummary
 import app.larmu.ui.platform.AndroidBackPort
 import app.larmu.ui.platform.AndroidHaptics
@@ -62,6 +63,7 @@ class AndroidPlatformPorts(
 ) : PlatformPorts {
     override val engine = AndroidEnginePort(activity.applicationContext)
     override val alarms: AlarmsPort = AndroidAlarmsPort.get(activity)
+    override val participation: ParticipationPort = AndroidParticipationPort(activity, AndroidAlarmsPort.get(activity))
     override val permissions = AndroidPermissions(activity, askNotifications, RingingNotifications.CHANNEL_RINGING)
     override val auth = object : AuthPort {
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled // Credential Manager: I1
@@ -234,7 +236,8 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
         EngineHost.get(context).submit(onError = { cont.resume(null) }) { core -> cont.resume(block(core)) }
     }
 
-    private fun publish(core: EngineCore): List<AlarmItem>? =
+    /** On the engine thread: the list as the ledger has it now, published. */
+    internal fun publish(core: EngineCore): List<AlarmItem>? =
         core.alarmSummaries(TestRings.ids(context))?.map { it.toItem() }?.also { state.value = it }
 
     companion object {
@@ -265,5 +268,7 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         next = next?.let { NextRing(it.at, it.snoozed, it.snoozeCount, it.failed) },
         sync = if (next?.failed == true) AlarmSync.FAILED else AlarmSync.NONE,
         receiving = receiving,
+        consentRejected = consentRejected,
+        consentProvisional = consentProvisional,
     )
 }

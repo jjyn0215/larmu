@@ -686,4 +686,95 @@ class EngineCoreTest {
         assertEquals(kst("2026-10-20T06:36"), rig.os.at(today))
     }
 
+
+    // ---------------- A4: my part in a group alarm ----------------
+
+    private val groupAlarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+    /** A group alarm this member joined at revision 2, remote dismiss allowed; armed for today and tomorrow. */
+    private fun joinedGroup(allowDismiss: Boolean = true): Participation {
+        val s = rig.session()
+        val group = AlarmDefinition(groupAlarm, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "Study", 1, ScheduleVersion(1, kst("2026-10-01T00:00"), daily))
+        assertEquals(Outcome.APPLIED, rig.ledger.applyAlarmUpsert(s.ns, "e1", group))
+        val joined = Participation(groupAlarm, s.userId, true, 2, 3, allowRemoteDismiss = allowDismiss, dismissConsentEpoch = if (allowDismiss) 1 else 0)
+        rig.ledger.saveConsent(s.ns, LocalConsent(joined))
+        rig.core.reconcileAll("SYNC")
+        assertEquals(2, rig.os.armed.size)
+        return joined
+    }
+
+    private fun consent() = rig.ledger.loadConsent(rig.session().ns, groupAlarm, rig.session().userId)!!
+    private fun summary() = rig.core.alarmSummaries()!!.single { it.definition.id == groupAlarm }
+
+    /** FR-008: leaving takes effect here at once, offline too — the ring stops, nothing stays armed, both consents go. */
+    @Test fun optingOutStopsItHereAtOnceAndRevokesTheConsents() {
+        val joined = joinedGroup()
+        val today = occ(groupAlarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        assertTrue(rig.ringing.active.containsKey(today))
+
+        assertEquals(setOf(ActionType.DISMISS), rig.core.optOut(groupAlarm), "only what was on is revoked")
+        assertTrue(rig.ringing.active.isEmpty(), "the current ring is closed")
+        assertTrue(rig.os.armed.isEmpty() && rig.de.snapshot.entries.isEmpty())
+        assertEquals(setOf(ActionType.DISMISS), consent().pendingRevoke, "blocked here, the revoke queued")
+        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertEquals(false, summary().optedIn)
+        assertTrue(joined.optedIn && consent().confirmed.optedIn, "the confirmed value stays the server's")
+
+        // Neither a reconcile nor a newer server value showing it joined brings it back: only the opt-out's answer does (I3).
+        rig.core.reconcileAll("SYNC")
+        rig.ledger.applyServerConsent(rig.session().ns, joined.copy(revision = 3))
+        rig.core.reconcileAll("SYNC")
+        assertTrue(rig.os.armed.isEmpty())
+        assertNull(rig.core.optOut(groupAlarm), "already left")
+        assertNull(rig.core.revokeConsent(create(), setOf(ActionType.DISMISS)), "personal alarms have no remote consent")
+    }
+
+    /** Re-joining before the opt-out went out: it rings here again; the revoked consents do not come back. */
+    @Test fun joiningBeforeTheOptOutWasSentRingsAgainWithoutTheConsents() {
+        joinedGroup()
+        val armed = rig.os.armed.keys.toSet()
+        rig.core.optOut(groupAlarm)
+        assertTrue(rig.core.cancelOptOut(groupAlarm))
+        assertEquals(armed, rig.os.armed.keys, "the same occurrences again")
+        assertEquals(true, summary().optedIn)
+        assertEquals(false, consent().allows(ActionType.DISMISS), "re-joining never revives a consent")
+        assertEquals(false, rig.core.cancelOptOut(groupAlarm), "nothing left to cancel: joining is the server's write")
+        val s = rig.session()
+        rig.ledger.applyServerConsent(s.ns, consent().confirmed.copy(optedIn = false, revision = 5, allowRemoteDismiss = false, dismissConsentEpoch = 2))
+        assertNull(rig.core.optOut(groupAlarm), "not joined")
+        assertEquals(false, rig.core.cancelOptOut(groupAlarm))
+    }
+
+    /** A new consent waits as provisional (never lets a command in); a refused one shows 재동의 미반영 until the next save. */
+    @Test fun aGrantIsProvisionalUntilTheServerTakesIt() {
+        joinedGroup(allowDismiss = false)
+        assertTrue(rig.core.saveGroupSettings(groupAlarm, RingingMode.VIBRATE_ONLY, setOf(ActionType.SNOOZE)))
+        assertEquals(setOf(ActionType.SNOOZE), consent().pendingGrant?.types)
+        assertEquals(false, consent().allows(ActionType.SNOOZE), "provisional: not trusted for incoming commands")
+        assertTrue(summary().consentProvisional)
+        assertEquals(RingingMode.VIBRATE_ONLY, rig.core.groupAlarm(groupAlarm)!!.mode, "how it rings here applies at once")
+
+        // The CAS refused it (I3): the server value is adopted and the badge stays until an explicit save.
+        val s = rig.session()
+        rig.ledger.rejectConsentGrant(s.ns, consent().confirmed.copy(revision = 4, snoozeConsentEpoch = 1))
+        assertTrue(summary().consentRejected && !summary().consentProvisional)
+        assertTrue(rig.core.saveGroupSettings(groupAlarm, RingingMode.VIBRATE_ONLY, emptySet()))
+        assertEquals(false, summary().consentRejected)
+    }
+
+    /** Turning a provisional consent off revokes it (the grant may be in flight); one that was never on changes nothing. */
+    @Test fun revokingAProvisionalGrantQueuesTheRevoke() {
+        joinedGroup(allowDismiss = false)
+        rig.core.saveGroupSettings(groupAlarm, RingingMode.SOUND, setOf(ActionType.SNOOZE))
+        assertEquals(emptySet(), rig.core.revokeConsent(groupAlarm, setOf(ActionType.DISMISS)), "never on")
+        assertEquals(0, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertEquals(setOf(ActionType.SNOOZE), rig.core.revokeConsent(groupAlarm, setOf(ActionType.SNOOZE)))
+        assertNull(consent().pendingGrant)
+        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        rig.core.optOut(groupAlarm)
+        assertTrue(rig.core.saveGroupSettings(groupAlarm, RingingMode.SOUND, setOf(ActionType.DISMISS)))
+        assertNull(consent().pendingGrant, "no grants once left")
+    }
 }

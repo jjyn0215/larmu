@@ -148,16 +148,20 @@ class TodayUiTest {
         }
     }
 
-    /** A2 review L5: a group card's switch is participation (A4): it shows the state but cannot be switched here. */
-    @Test fun aGroupCardSwitchOnlyShowsTheState() = withLocale("ko") {
-        val group = gym.copy(id = "a-group", title = "캠프", group = app.larmu.ui.platform.AlarmGroupRef("g", "캠프 친구들"))
+    /**
+     * A2 review L5 → A4: a group card's switch is participation, never the alarm's on/off (the group's). Here the port knows
+     * nothing of the alarm, so it is refused; joining and leaving are in GroupAlarmUiTest.
+     */
+    @Test fun aGroupCardSwitchIsParticipationNotOnOff() = withLocale("ko") {
+        val group = gym.copy(id = "a-group", title = "캠프", group = app.larmu.ui.platform.AlarmGroupRef("g", "캠프 친구들"), participating = true)
         val alarms = PreviewAlarms(listOf(group))
         today(alarms) {
             val switch = onNodeWithContentDescription("캠프 내 참여").fetchSemanticsNode()
-            assertTrue(SemanticsProperties.Disabled in switch.config, "disabled")
+            assertFalse(SemanticsProperties.Disabled in switch.config)
             onNodeWithContentDescription("캠프 내 참여").performClick()
             waitForIdle()
-            assertTrue(alarms.state.value!!.single().enabled, "nothing was switched")
+            assertTrue(has("바꾸지 못했어요. 다시 시도해 주세요."))
+            assertTrue(alarms.state.value!!.single().let { it.enabled && it.participating }, "nothing was switched")
         }
     }
 

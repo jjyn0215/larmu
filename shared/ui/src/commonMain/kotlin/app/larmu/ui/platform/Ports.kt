@@ -17,6 +17,7 @@ import kotlinx.datetime.LocalDate
 interface PlatformPorts {
     val engine: EnginePort
     val alarms: AlarmsPort
+    val participation: ParticipationPort
     val permissions: PermissionPort
     val auth: AuthPort
     val share: SharePort

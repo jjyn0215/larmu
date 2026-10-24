@@ -71,6 +71,10 @@ data class AlarmItem(
     val devices: Int = 1,
     /** This device's receive switch (A2 review L4): off = the alarm may be on, but it does not ring here (A8 switches it). */
     val receiving: Boolean = true,
+    /** A re-consent the server refused (재동의 미반영, A4): a badge until the next explicit save. */
+    val consentRejected: Boolean = false,
+    /** A consent turned on here that the server has not taken yet (A4: 확인 대기). */
+    val consentProvisional: Boolean = false,
 )
 
 data class AlarmGroupRef(val id: String, val name: String)

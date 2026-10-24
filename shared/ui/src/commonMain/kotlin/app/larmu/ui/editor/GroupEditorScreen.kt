@@ -1,0 +1,309 @@
+package app.larmu.ui.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.ActionType
+import app.larmu.ui.app.LocalSnackbar
+import app.larmu.ui.components.ApplyStatus
+import app.larmu.ui.components.ApplyStatusIcon
+import app.larmu.ui.components.ButtonSize
+import app.larmu.ui.components.DialogAction
+import app.larmu.ui.components.DialogText
+import app.larmu.ui.components.LarmuButton
+import app.larmu.ui.components.LarmuDialog
+import app.larmu.ui.components.LarmuSegmented
+import app.larmu.ui.components.LarmuSwitch
+import app.larmu.ui.components.SubBar
+import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.format.daysText
+import app.larmu.ui.format.rememberTimeFormat
+import app.larmu.ui.glass.glass
+import app.larmu.ui.icons.LarmuIcons
+import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.ConsentState
+import app.larmu.ui.platform.GroupAlarmEdit
+import app.larmu.ui.platform.LocalPlatformPorts
+import app.larmu.ui.platform.MySettings
+import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.a11y_close
+import app.larmu.ui.resources.common_save
+import app.larmu.ui.resources.consent_casRejected
+import app.larmu.ui.resources.consent_desc
+import app.larmu.ui.resources.consent_dismiss
+import app.larmu.ui.resources.consent_dismissA11y
+import app.larmu.ui.resources.consent_dismissSub
+import app.larmu.ui.resources.consent_provisional
+import app.larmu.ui.resources.consent_retry
+import app.larmu.ui.resources.consent_revokeRule
+import app.larmu.ui.resources.consent_revokeSync_queued
+import app.larmu.ui.resources.consent_snooze
+import app.larmu.ui.resources.consent_snoozeA11y
+import app.larmu.ui.resources.consent_snoozeSub
+import app.larmu.ui.resources.consent_title
+import app.larmu.ui.resources.dc_body
+import app.larmu.ui.resources.dc_discard
+import app.larmu.ui.resources.dc_keep
+import app.larmu.ui.resources.dc_title
+import app.larmu.ui.resources.edit_groupMine
+import app.larmu.ui.resources.edit_join
+import app.larmu.ui.resources.edit_joinSub
+import app.larmu.ui.resources.edit_kind
+import app.larmu.ui.resources.edit_onlyMe
+import app.larmu.ui.resources.edit_optOutRevokes
+import app.larmu.ui.resources.edit_title
+import app.larmu.ui.resources.edit_who
+import app.larmu.ui.resources.filter_group
+import app.larmu.ui.resources.filter_personal
+import app.larmu.ui.resources.scope_desc
+import app.larmu.ui.resources.scope_dismiss
+import app.larmu.ui.resources.scope_groupMeans
+import app.larmu.ui.resources.scope_groupShort
+import app.larmu.ui.resources.scope_selfMeans
+import app.larmu.ui.resources.scope_selfShort
+import app.larmu.ui.resources.scope_snooze
+import app.larmu.ui.resources.scope_title
+import app.larmu.ui.text.load
+import app.larmu.ui.text.resolve
+import app.larmu.ui.theme.AppText
+import app.larmu.ui.theme.Dimens
+import app.larmu.ui.theme.LocalAppColors
+import app.larmu.ui.theme.LocalAppTypography
+import app.larmu.ui.theme.LocalLiveColors
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.rememberResourceEnvironment
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * A group alarm's editor (design/final `edit` for a member, A4): the confirmed schedule shown with who may change it, how it
+ * rings here and the snooze, then 그룹에서 나의 설정 — joining, how far my own presses reach, and whether others may stop
+ * mine. A consent is turned on through the two-step sheet and applied by 저장; turning it off revokes it at once. ✕ and
+ * back ask before an edit is thrown away (a revoke already done stays). The outcome goes to the shell.
+ */
+@Composable
+fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, onOutcome: (GroupEditorViewModel.Outcome) -> Unit) {
+    val ports = LocalPlatformPorts.current
+    val model = viewModel { GroupEditorViewModel(ports.participation, alarmId, createSavedStateHandle()) }
+    LaunchedEffect(model) { model.events.collect(onOutcome) }
+    val snackbar = LocalSnackbar.current
+    val scope = rememberCoroutineScope()
+    val resources = rememberResourceEnvironment()
+    LaunchedEffect(model, resources) {
+        model.messages.collect { text -> scope.launch { snackbar.show(text.load(resources)) } }
+    }
+    val alarm = model.alarm.collectAsStateWithLifecycle().value
+    val mine = model.mine.collectAsStateWithLifecycle().value
+    var discard by rememberSaveable { mutableStateOf(false) }
+    var consentFor by rememberSaveable { mutableStateOf<ActionType?>(null) }
+    val dirty = mine != null && model.dirty
+    val close = { if (dirty) discard = true else onClose() }
+    ports.back.Handler(enabled = dirty && !discard && consentFor == null) { discard = true }
+    val format = rememberTimeFormat()
+    Column(Modifier.fillMaxSize()) {
+        SubBar(stringResource(Res.string.edit_title), onBack = close, navIcon = LarmuIcons.close, navLabel = stringResource(Res.string.a11y_close)) {
+            LarmuButton(stringResource(Res.string.common_save), model::save, size = ButtonSize.SMALL, enabled = mine != null)
+        }
+        if (alarm != null && mine != null) {
+            val draft = remember(alarm, mine) { alarm.asDraft(mine) }
+            SkyFollows(draft.minuteOfDay)
+            val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues(LocalDensity.current).calculateBottomPadding()
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
+                TimeSection(draft, alarm.rule, {}, locked = true)
+                DaysSection(draft, {}, locked = true)
+                NameAndZone(draft, {}, locked = true) {}
+                GroupKindSection(alarm)
+                NextSection(draft, alarm.rule)
+                SoundSection(draft) { change -> val d = change(draft); model.update { it.copy(style = d.style, snoozeMinutes = d.snoozeMinutes) } }
+                MySettingsSection(alarm, mine, model::update) { type, on -> if (on) consentFor = type else model.turnOff(type) }
+                DevicesSection(isNew = false, item = item)
+            }
+        }
+    }
+    ConsentSheet(
+        type = consentFor,
+        alarmName = alarm?.title.orEmpty(),
+        alarmWhen = alarm?.let { daysText(it.rule.weekdays) + " " + format.text(it.rule.localTime) }.orEmpty(),
+        onAllow = { type -> consentFor = null; model.allow(type) },
+        onClose = { consentFor = null },
+    )
+    LarmuDialog(
+        visible = discard,
+        onDismissRequest = { discard = false },
+        title = stringResource(Res.string.dc_title),
+        text = { DialogText(stringResource(Res.string.dc_body)) },
+        confirm = DialogAction(stringResource(Res.string.dc_discard), { discard = false; onClose() }, destructive = true),
+        dismiss = DialogAction(stringResource(Res.string.dc_keep), { discard = false }),
+    )
+}
+
+/** The shared sections read a [Draft]: the confirmed schedule with my sound and snooze. */
+private fun GroupAlarmEdit.asDraft(mine: MySettings) = Draft(alarmId, title, rule.localTime.hour, rule.localTime.minute, rule.weekdays, rule.zoneId, rule.enabled,
+    rule.startDate, mine.style, mine.snoozeMinutes)
+
+/** 누구와 울릴까요: a saved alarm's kind does not change; the group and the schedule revision. */
+@Composable
+private fun GroupKindSection(alarm: GroupAlarmEdit) {
+    Column(Modifier.padding(top = Dimens.section)) {
+        SectionHeader(stringResource(Res.string.edit_who))
+        val kind = stringResource(Res.string.edit_kind)
+        LarmuSegmented(listOf(stringResource(Res.string.filter_personal), stringResource(Res.string.filter_group)), 1, {},
+            Modifier.fillMaxWidth().semantics { contentDescription = kind }, enabled = { false })
+        Hint(LarmuText.edit_groupRev(name = alarm.groupName.ifBlank { "—" }, rev = alarm.revision).resolve())
+    }
+}
+
+/** design `groupScopeSection`: joining, the scope of my presses, and the two consents with where each stands. */
+@Composable
+private fun MySettingsSection(alarm: GroupAlarmEdit, mine: MySettings, update: ((MySettings) -> MySettings) -> Unit, onConsent: (ActionType, Boolean) -> Unit) {
+    Column(Modifier.padding(top = Dimens.section)) {
+        SectionHeader(stringResource(Res.string.edit_groupMine), stringResource(Res.string.edit_onlyMe))
+        Card {
+            Opt(stringResource(Res.string.edit_join), stringResource(Res.string.edit_joinSub), mine.optedIn, stringResource(Res.string.edit_join)) { on -> update { it.copy(optedIn = on) } }
+            if (!mine.optedIn && alarm.mine.optedIn && (alarm.mine.allowDismiss || alarm.mine.allowSnooze)) {
+                AppText(stringResource(Res.string.edit_optOutRevokes), Modifier.padding(top = 8.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400)),
+                    color = LocalLiveColors.current.ink2)
+            }
+        }
+        Card(Modifier.padding(top = 12.dp)) {
+            CardTitle(stringResource(Res.string.scope_title), stringResource(Res.string.scope_desc))
+            ActionType.entries.forEachIndexed { i, type ->
+                if (i > 0) Divider()
+                ScopeBlock(type, mine, update)
+            }
+        }
+        Card(Modifier.padding(top = 12.dp)) {
+            CardTitle(stringResource(Res.string.consent_title), stringResource(Res.string.consent_desc))
+            Opt(stringResource(Res.string.consent_dismiss), stringResource(Res.string.consent_dismissSub), mine.allowDismiss, stringResource(Res.string.consent_dismissA11y)) {
+                onConsent(ActionType.DISMISS, it)
+            }
+            StateLine(alarm.consent[ActionType.DISMISS], mine.allowDismiss)
+            Divider()
+            Opt(stringResource(Res.string.consent_snooze), stringResource(Res.string.consent_snoozeSub), mine.allowSnooze, stringResource(Res.string.consent_snoozeA11y)) {
+                onConsent(ActionType.SNOOZE, it)
+            }
+            StateLine(alarm.consent[ActionType.SNOOZE], mine.allowSnooze)
+            Hint(stringResource(Res.string.consent_revokeRule))
+        }
+    }
+}
+
+/** css `.scope-blk`: 내 기기만 / 그룹 전체 (the latter only with that consent on) and what it means. */
+@Composable
+private fun ScopeBlock(type: ActionType, mine: MySettings, update: ((MySettings) -> MySettings) -> Unit) {
+    val type2 = LocalAppTypography.current
+    val title = stringResource(if (type == ActionType.DISMISS) Res.string.scope_dismiss else Res.string.scope_snooze)
+    val can = mine.allows(type)
+    val group = mine.scope(type) == ActionScope.CONSENTED_GROUP
+    Column(Modifier.padding(vertical = 12.dp)) {
+        AppText(title, Modifier.padding(start = 2.dp, end = 2.dp, bottom = 8.dp), style = type2.bodyS.copy(fontWeight = FontWeight(600)))
+        LarmuSegmented(listOf(stringResource(Res.string.scope_selfShort), stringResource(Res.string.scope_groupShort)), if (group) 1 else 0,
+            { i -> update { it.withScope(type, if (i == 1) ActionScope.CONSENTED_GROUP else ActionScope.SELF_DEVICES) } },
+            Modifier.fillMaxWidth().semantics { contentDescription = title }, enabled = { it == 0 || can })
+        val means = when {
+            !can -> LarmuText.scope_needConsent(what = actText(type)).resolve()
+            group -> stringResource(Res.string.scope_groupMeans)
+            else -> stringResource(Res.string.scope_selfMeans)
+        }
+        AppText(means, Modifier.padding(start = 2.dp, end = 2.dp, top = 8.dp), style = type2.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.45.em), color = LocalLiveColors.current.ink2)
+    }
+}
+
+/**
+ * css `.consent-state` (design `stateLine`): a refused re-consent (with what 저장 does now), one waiting for the server, a
+ * revoke the server has not heard of yet. The voided count of the design's line is the server's to know, so it is not shown.
+ */
+@Composable
+private fun StateLine(state: ConsentState?, allowed: Boolean) {
+    val text = when {
+        state == ConsentState.NOT_APPLIED -> stringResource(if (allowed) Res.string.consent_retry else Res.string.consent_casRejected)
+        state == ConsentState.PROVISIONAL && allowed -> stringResource(Res.string.consent_provisional)
+        state == ConsentState.REVOKING && !allowed -> stringResource(Res.string.consent_revokeSync_queued)
+        else -> return
+    }
+    Row(
+        Modifier.padding(bottom = 10.dp).fillMaxWidth().background(LocalAppColors.current.chip, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (state == ConsentState.REVOKING) ApplyStatusIcon(ApplyStatus.QUEUED, label = null)
+        AppText(text, Modifier.weight(1f), style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em), color = LocalLiveColors.current.ink2)
+    }
+}
+
+/** css `.card.glass`. */
+@Composable
+private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(Dimens.radiusCard)
+    Column(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(18.dp), content = content)
+}
+
+/** css `.card h3` + `.desc`. */
+@Composable
+private fun CardTitle(title: String, desc: String) {
+    val type = LocalAppTypography.current
+    AppText(title, Modifier.padding(bottom = 4.dp).semantics { heading() }, style = type.body.copy(fontWeight = FontWeight(650)))
+    AppText(desc, Modifier.padding(bottom = 4.dp), style = type.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em), color = LocalLiveColors.current.ink2)
+}
+
+/** css `.opt`: what it is and what it means, and its switch. */
+@Composable
+private fun Opt(title: String, sub: String, checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
+    val type = LocalAppTypography.current
+    FlowRow(Modifier.fillMaxWidth().heightIn(min = 64.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.Center,
+        itemVerticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            AppText(title, style = type.bodyS.copy(fontWeight = FontWeight(600)))
+            AppText(sub, Modifier.padding(top = 2.dp), style = type.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.45.em), color = LocalLiveColors.current.ink2)
+        }
+        LarmuSwitch(checked, onChange, contentDescription = label)
+    }
+}
+
+@Composable
+private fun Divider() {
+    Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalAppColors.current.line))
+}
+
+@Composable
+private fun Hint(text: String) {
+    AppText(text, Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em),
+        color = LocalLiveColors.current.ink2)
+}

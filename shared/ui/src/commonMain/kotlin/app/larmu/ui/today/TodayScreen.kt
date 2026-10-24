@@ -75,6 +75,7 @@ import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_hero_mayNotRing
 import app.larmu.ui.resources.app_hero_nearest
 import app.larmu.ui.resources.badge_applyFail
+import app.larmu.ui.resources.badge_consentRejected
 import app.larmu.ui.resources.badge_notJoined
 import app.larmu.ui.resources.badge_off
 import app.larmu.ui.resources.badge_personal
@@ -133,7 +134,7 @@ import kotlin.time.Duration.Companion.days
 fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEdit: (String) -> Unit, onReadiness: () -> Unit) {
     val ports = LocalPlatformPorts.current
     val clock = LocalAppClock.current
-    val model = viewModel { TodayViewModel(ports.alarms, clock) } // the shell re-reads the list on resume
+    val model = viewModel { TodayViewModel(ports.alarms, ports.participation, clock) } // the shell re-reads the list on resume
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
@@ -143,12 +144,14 @@ fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEd
             val action = if (undo != null) getString(resources, Res.string.snack_undo) else null
             val text = toast.text.load(resources)
             scope.launch {
-                if (snackbar.show(text, action) == SnackbarResult.ACTION && undo != null) model.setEnabled(undo.alarmId, undo.enabled)
+                if (snackbar.show(text, action) == SnackbarResult.ACTION && undo != null) {
+                    if (undo.group) model.setParticipating(undo.alarmId, undo.enabled) else model.setEnabled(undo.alarmId, undo.enabled)
+                }
             }
         }
     }
     val items = model.items.collectAsStateWithLifecycle().value
-    TodayContent(items, issues, onAdd, onEdit, model::setEnabled, onReadiness)
+    TodayContent(items, issues, onAdd, onEdit, model::setEnabled, onReadiness, model::setParticipating)
 }
 
 /** The screen's content for a given list (null: not read yet, nothing below the header). */
@@ -160,6 +163,7 @@ fun ColumnScope.TodayContent(
     onEdit: (String) -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onReadiness: () -> Unit,
+    onJoin: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     when {
         items == null -> Unit
@@ -177,7 +181,15 @@ fun ColumnScope.TodayContent(
             )
             val shown = listed(items, filter)
             Column(Modifier.padding(top = Dimens.sectionSmall).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                shown.forEach { item -> AlarmCard(item, { onEdit(item.id) }, if (item.group == null) { on -> onToggle(item.id, on) } else null) }
+                shown.forEach { item ->
+                    // A group alarm's switch is my participation; an alarm the group switched off cannot be joined (design `alarmCard`).
+                    val toggle: ((Boolean) -> Unit)? = when {
+                        item.group == null -> { on -> onToggle(item.id, on) }
+                        item.enabled -> { on -> onJoin(item.id, on) }
+                        else -> null
+                    }
+                    AlarmCard(item, { onEdit(item.id) }, toggle)
+                }
                 if (shown.isEmpty()) {
                     AppText(stringResource(Res.string.today_noneOfKind), Modifier.fillMaxWidth().padding(16.dp), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
                 }
@@ -281,6 +293,7 @@ private fun StateBadges(item: AlarmItem, wall: WallClock, format: TimeFormat) {
         AlarmSync.FAILED -> LarmuBadge(stringResource(Res.string.badge_applyFail), tone = BadgeTone.DANGER)
         AlarmSync.NONE -> Unit
     }
+    if (item.consentRejected) LarmuBadge(stringResource(Res.string.badge_consentRejected), tone = BadgeTone.WARN)
     if (item.remoteUnconfirmed) LarmuBadge(stringResource(Res.string.badge_remoteUnconfirmed), tone = BadgeTone.WARN)
     if (item.zoneId == wall.zone.id) return
     val here = item.next?.let { format.text(it.at.toLocalDateTime(wall.zone).time) } ?: "—"
@@ -365,7 +378,6 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
         val group = item.group != null
         LarmuSwitch(
             checked = if (group) item.participating && item.enabled else item.enabled,
-            // A group alarm's switch is participation (consent flow, A4); until then it only shows the state.
             onCheckedChange = onToggle ?: {},
             enabled = onToggle != null,
             contentDescription = item.title + " " + stringResource(if (group) Res.string.sw_join else Res.string.sw_on),

@@ -63,6 +63,7 @@ import app.larmu.ui.components.ApplyStatusIcon
 import app.larmu.ui.components.BigTime
 import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.ButtonSize
+import app.larmu.ui.components.Dial24
 import app.larmu.ui.components.DialogAction
 import app.larmu.ui.components.DialogText
 import app.larmu.ui.components.GlassIconButton
@@ -114,6 +115,8 @@ import app.larmu.ui.resources.edit_dialA11y
 import app.larmu.ui.resources.edit_groupNeedLogin
 import app.larmu.ui.resources.edit_how
 import app.larmu.ui.resources.edit_kind
+import app.larmu.ui.resources.edit_locked
+import app.larmu.ui.resources.edit_lockedB
 import app.larmu.ui.resources.edit_mine
 import app.larmu.ui.resources.edit_name
 import app.larmu.ui.resources.edit_namePh
@@ -238,7 +241,7 @@ fun EditorScreen(
 
 /** The sky takes the phase of the edited hour, moving the way the dial turned (design `setSky(phase, {dir})`). */
 @Composable
-private fun SkyFollows(minute: Int) {
+internal fun SkyFollows(minute: Int) {
     val preview = LocalSkyPreview.current
     val last = remember { intArrayOf(-1) }
     SideEffect {
@@ -250,9 +253,12 @@ private fun SkyFollows(minute: Int) {
     DisposableEffect(preview) { onDispose { preview.stage = null; preview.direction = 0 } }
 }
 
-/** css `.edit-time`: the dial (or the big fields), the sky phase of that hour, the mode switch and the number fields. */
+/**
+ * css `.edit-time`: the dial (or the big fields), the sky phase of that hour, the mode switch and the number fields. [locked]
+ * (a group alarm I cannot reschedule, A4): the dial only shows the time and a note says who may change it (design `edit.locked`).
+ */
 @Composable
-private fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> Draft) -> Unit) {
+internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> Draft) -> Unit, locked: Boolean = false) {
     val wall = LocalWallClock.current.value
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
@@ -262,6 +268,17 @@ private fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> Dr
     val next = remember(rule, wall.now) { previewRings(rule, wall.now, 1).firstOrNull() }
     val ringsIn = next?.let { LarmuText.edit_ringsIn(`when` = remainText(it.at, wall.now)).resolve() }
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (locked) {
+            Dial24(wall.minuteOfDay, draft.minuteOfDay, showArc = true, h24 = format.h24, size = if (big) 236.dp else 280.dp, modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                if (!big) Caption(stringResource(Res.string.edit_ringAt))
+                BigTime(draft.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
+                if (!big && ringsIn != null) AppText(ringsIn, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
+            }
+            if (big && ringsIn != null) AppText(ringsIn, Modifier.padding(top = 8.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
+            AppText(stringResource(phaseDescription(SkyStage.ofMinute(draft.minuteOfDay))), Modifier.padding(top = 6.dp), style = type.label.copy(fontWeight = FontWeight(400)), color = live.ink2, textAlign = TextAlign.Center)
+            Note(LarmuIcons.lock, stringResource(Res.string.edit_lockedB), stringResource(Res.string.edit_locked), Modifier.padding(top = 16.dp))
+            return@Column
+        }
         if (!keyboard) {
             EditDial(
                 minute = draft.minuteOfDay,
@@ -299,16 +316,16 @@ private fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> Dr
 
 /** css `.section-h`: a heading and a muted note at the end. */
 @Composable
-private fun SectionHeader(title: String, note: String? = null) {
+internal fun SectionHeader(title: String, note: String? = null) {
     FlowRow(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         AppText(title, Modifier.semantics { heading() }, style = LocalAppTypography.current.body.copy(fontWeight = FontWeight(650), fontSize = LocalAppTypography.current.body.fontSize * 1.0625f))
         if (note != null) AppText(note, style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
     }
 }
 
-/** Repeat days in the region's week order, and the four presets (design: 매일 · 평일 · 주말 · 한 번). */
+/** Repeat days in the region's week order, and the four presets (design: 매일 · 평일 · 주말 · 한 번); [locked]: the days only. */
 @Composable
-private fun DaysSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
+internal fun DaysSection(draft: Draft, update: ((Draft) -> Draft) -> Unit, locked: Boolean = false) {
     val format = LocalPlatformPorts.current.localeFormat
     Column(Modifier.padding(top = Dimens.section)) {
         SectionHeader(stringResource(Res.string.edit_repeat), daysText(draft.days))
@@ -318,12 +335,12 @@ private fun DaysSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
         FlowRow(Modifier.fillMaxWidth().semantics { contentDescription = groupLabel }, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             order.forEach { day ->
                 val on = day in draft.days
-                Pill(format.weekdayShort(day), on, format.weekdayLong(day), Modifier.weight(1f)) {
+                Pill(format.weekdayShort(day), on, format.weekdayLong(day), Modifier.weight(1f), enabled = !locked) {
                     update { d -> d.copy(days = d.days.toggle(day)) }
                 }
             }
         }
-        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!locked) FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(Res.string.days_every to WeekdaySet.EVERY_DAY, Res.string.days_weekdays to WEEKDAYS, Res.string.days_weekend to WEEKEND, Res.string.days_once to WeekdaySet.NONE)
                 .forEach { (label, set) -> Pill(stringResource(label), draft.days == set, null) { update { it.copy(days = set) } } }
         }
@@ -334,13 +351,13 @@ private fun WeekdaySet.toggle(day: DayOfWeek): WeekdaySet = WeekdaySet(bits xor 
 
 /** css `.day` / `.chip[aria-pressed]`: a pill that toggles, accent when on. */
 @Composable
-private fun Pill(text: String, on: Boolean, label: String?, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+private fun Pill(text: String, on: Boolean, label: String?, modifier: Modifier = Modifier, enabled: Boolean = true, onToggle: () -> Unit) {
     val c = LocalAppColors.current
     val type = LocalAppTypography.current
     val bg = if (on) Modifier.background(c.accent, PillShape) else Modifier.glass(Dimens.backdrop.button, PillShape)
     Row(
         modifier.heightIn(min = Dimens.touch).widthIn(min = Dimens.touch).then(bg).border(1.dp, if (on) c.accent else c.line, PillShape).clip(PillShape)
-            .toggleable(on, role = Role.Checkbox) { onToggle() }
+            .toggleable(on, enabled = enabled, role = Role.Checkbox) { onToggle() }
             .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
             .padding(horizontal = 14.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.Center,
@@ -351,17 +368,17 @@ private fun Pill(text: String, on: Boolean, label: String?, modifier: Modifier =
     }
 }
 
-/** Name (40 characters) and the time zone row (css `.tz-row`). */
+/** Name (40 characters) and the time zone row (css `.tz-row`); [locked]: shown, not changed. */
 @Composable
-private fun NameAndZone(draft: Draft, update: ((Draft) -> Draft) -> Unit, onZone: () -> Unit) {
+internal fun NameAndZone(draft: Draft, update: ((Draft) -> Draft) -> Unit, locked: Boolean = false, onZone: () -> Unit) {
     val now = LocalWallClock.current.value.now
     val type = LocalAppTypography.current
     Column(Modifier.padding(top = Dimens.section)) {
-        LarmuTextField(draft.title, { t -> update { it.copy(title = t) } }, stringResource(Res.string.edit_name), placeholder = stringResource(Res.string.edit_namePh), maxLength = 40)
+        LarmuTextField(draft.title, { t -> update { it.copy(title = t) } }, stringResource(Res.string.edit_name), placeholder = stringResource(Res.string.edit_namePh), enabled = !locked, maxLength = 40)
         val shape = RoundedCornerShape(22.dp)
         Row(
             Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 64.dp).glass(Dimens.backdrop.glass, shape).clip(shape)
-                .clickable(role = Role.Button, onClick = onZone).padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                .clickable(enabled = !locked, role = Role.Button, onClick = onZone).padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -370,7 +387,7 @@ private fun NameAndZone(draft: Draft, update: ((Draft) -> Draft) -> Unit, onZone
                 AppText(stringResource(Res.string.edit_tz), style = type.body.copy(fontWeight = FontWeight(550)))
                 AppText(zoneText(draft.zoneId) + " (" + draft.zoneId + ") · " + utcOffsetText(draft.zoneId, now), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
             }
-            Icon(LarmuIcons.chev, contentDescription = null, size = 20.dp)
+            if (!locked) Icon(LarmuIcons.chev, contentDescription = null, size = 20.dp)
         }
     }
 }
@@ -391,7 +408,7 @@ private fun KindSection(signedIn: Boolean, onStartAccount: () -> Unit) {
 
 /** 다음 울림 (design: the next three in this device's time, DST rows and notes, the zone conversion). */
 @Composable
-private fun NextSection(draft: Draft, rule: ScheduleRule) {
+internal fun NextSection(draft: Draft, rule: ScheduleRule) {
     val wall = LocalWallClock.current.value
     val format = rememberTimeFormat()
     val type = LocalAppTypography.current
@@ -440,7 +457,7 @@ private fun NextSection(draft: Draft, rule: ScheduleRule) {
 
 /** 이 기기에서 울리는 방식: sound with vibration or vibration only, and the snooze length (5 · 10 · 15 min). */
 @Composable
-private fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
+internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
     Column(Modifier.padding(top = Dimens.section)) {
         SectionHeader(stringResource(Res.string.edit_how), stringResource(Res.string.edit_mine))
         val sound = stringResource(Res.string.edit_sound)
@@ -457,7 +474,7 @@ private fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
 
 /** 울릴 기기: this device before sign-in, scheduled on save; a saved alarm shows how it stands here (적용됨 ≠ 울림). */
 @Composable
-private fun DevicesSection(isNew: Boolean, item: AlarmItem?) {
+internal fun DevicesSection(isNew: Boolean, item: AlarmItem?) {
     Column(Modifier.padding(top = Dimens.section)) {
         SectionHeader(stringResource(Res.string.edit_devices), stringResource(Res.string.st_notRing))
         val shape = RoundedCornerShape(Dimens.radiusCard)
@@ -493,7 +510,7 @@ private fun DevicesSection(isNew: Boolean, item: AlarmItem?) {
 
 /** css `.note.glass`: an icon, a bold lead and the explanation. */
 @Composable
-private fun Note(icon: app.larmu.ui.icons.LarmuIcon, bold: String, text: String, modifier: Modifier = Modifier) {
+internal fun Note(icon: app.larmu.ui.icons.LarmuIcon, bold: String, text: String, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(20.dp)
     val type = LocalAppTypography.current
     Row(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

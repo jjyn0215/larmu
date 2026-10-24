@@ -69,3 +69,24 @@ sealed interface ActionResult {
     data class Rejected(val reason: String) : ActionResult
 }
 
+
+/**
+ * Opt-outs of group alarms made on this device that the server has not taken yet (FR-008: an offline opt-out takes effect
+ * here at once). The confirmed participation stays the server's; an alarm in this set does not ring here whatever it says,
+ * as an unsent consent revoke blocks whatever the confirmed consent says (s1-verification 10). Only the opt-out's own answer,
+ * or cancelling it before it was sent, takes an alarm out (I3). Outside the ledger while shared/storage is frozen (A4).
+ */
+interface LocalOptOuts {
+    fun contains(ns: String, alarmId: String): Boolean
+    /** Synchronous: the mark is on disk before the alarm is cancelled here. */
+    fun add(ns: String, alarmId: String)
+    fun remove(ns: String, alarmId: String)
+}
+
+/** In memory (JVM tests). */
+class MemoryOptOuts : LocalOptOuts {
+    private val marks = mutableSetOf<Pair<String, String>>()
+    override fun contains(ns: String, alarmId: String) = (ns to alarmId) in marks
+    override fun add(ns: String, alarmId: String) { marks += ns to alarmId }
+    override fun remove(ns: String, alarmId: String) { marks -= ns to alarmId }
+}

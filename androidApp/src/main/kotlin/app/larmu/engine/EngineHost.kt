@@ -27,7 +27,7 @@ class EngineHost private constructor(private val context: Context) {
     }
 
     val core = EngineCore(::ledger, AtomicFileDirectBootStore(context, log), AndroidAlarmPort(context, env), ringing, env, Clock.System,
-        { UUID.randomUUID().toString() }, log)
+        { UUID.randomUUID().toString() }, log, PrefsOptOuts(context))
 
     fun submit(onError: ((Throwable) -> Unit)? = null, done: (() -> Unit)? = null, block: (EngineCore) -> Unit) {
         executor.execute {

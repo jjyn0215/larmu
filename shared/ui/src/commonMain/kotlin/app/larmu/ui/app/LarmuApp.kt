@@ -6,17 +6,22 @@ import androidx.compose.foundation.layout.ime
 import app.larmu.ui.components.SnackbarResult
 import app.larmu.ui.editor.EditorScreen
 import app.larmu.ui.editor.EditorViewModel
+import app.larmu.ui.editor.GroupEditorScreen
+import app.larmu.ui.editor.GroupEditorViewModel
 import app.larmu.ui.format.TimeFormat
 import app.larmu.ui.format.dayUiText
 import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.resources.app_editor_saveFailed
+import app.larmu.ui.resources.common_view
 import app.larmu.ui.resources.da_toast
 import app.larmu.ui.resources.res_snackOff
 import app.larmu.ui.resources.res_undoStale
 import app.larmu.ui.resources.res_undone
 import app.larmu.ui.resources.snack_undo
+import app.larmu.ui.resources.toast_unjoined
+import app.larmu.ui.resources.toast_unjoinedRevoked
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -295,6 +300,7 @@ private fun Shell(navigator: Navigator) {
     val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say, snack, scope)
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalOnlineGuard provides guard) {
         LarmuNavHost(navigator) { entry -> Screen(entry, actions) }
+        ConsentRejections(ports, actions)
         val top = navigator.top
         val tabs = listOf(
             TabItem(LarmuIcons.sunrise, stringResource(Res.string.tabs_today)),
@@ -372,9 +378,15 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             val readiness = shell.readiness.collectAsStateWithLifecycle().value
             val wall = LocalWallClock.current
             val format = rememberTimeFormat()
+            val item = route.alarmId?.let { id -> items?.firstOrNull { it.id == id } }
+            if (route.alarmId != null && items == null) return // which editor depends on the alarm: wait for the list
+            if (route.alarmId != null && item?.group != null) {
+                GroupEditorScreen(route.alarmId, item, onClose = { navigator.back() }, onOutcome = { outcome -> afterGroupEdit(outcome, actions, ports, wall.value, format) })
+                return
+            }
             EditorScreen(
                 alarmId = route.alarmId,
-                item = route.alarmId?.let { id -> items?.firstOrNull { it.id == id } },
+                item = item,
                 signedIn = signedIn,
                 onClose = { navigator.back() },
                 onOutcome = { outcome -> afterEdit(outcome, actions, ports, readiness, wall.value, format) },
@@ -488,6 +500,58 @@ private fun afterEdit(
         }
         EditorViewModel.Outcome.Gone -> navigator.back()
         EditorViewModel.Outcome.Failed -> actions.say(UiText.of(Res.string.app_editor_saveFailed))
+    }
+}
+
+/**
+ * After a group alarm's editor (A4): back to 오늘 with what happened — left (and whether the consents went with it), or the
+ * next ring as after any save. No undo: a member's settings go back only through the server (design `save.needConnection`).
+ * A change the server must make first keeps the editor open with why (`offline.write`).
+ */
+private fun afterGroupEdit(outcome: GroupEditorViewModel.Outcome, actions: ShellActions, ports: PlatformPorts, wall: WallClock, format: TimeFormat) {
+    val navigator = actions.navigator
+    when (outcome) {
+        is GroupEditorViewModel.Outcome.Saved -> {
+            navigator.selectTab(Route.Today)
+            val item = ports.alarms.alarms.value?.firstOrNull { it.id == outcome.alarm.alarmId }
+            val next = item?.next?.takeUnless { it.failed }
+            actions.say(
+                when {
+                    outcome.left -> UiText.of(if (outcome.revoked) Res.string.toast_unjoinedRevoked else Res.string.toast_unjoined)
+                    next == null -> UiText.of(Res.string.res_snackOff)
+                    else -> {
+                        val local = next.at.toLocalDateTime(wall.zone)
+                        LarmuText.res_snack(`when` = LarmuText.app_when(day = dayUiText(local.date, wall.date, ports.localeFormat), time = format.text(local.time)))
+                    }
+                },
+            )
+        }
+        GroupEditorViewModel.Outcome.NeedsConnection -> actions.say(UiText.of(Res.string.offline_write))
+        GroupEditorViewModel.Outcome.Failed -> actions.say(UiText.of(Res.string.app_editor_saveFailed))
+        GroupEditorViewModel.Outcome.Gone -> navigator.back()
+    }
+}
+
+/**
+ * 재동의 미반영 as it happens (A4, design `onReconnect`): one sentence and 보기 (opens the editor); the card badge, the editor's
+ * state line and the result screen say the rest. A refusal the result screen on top already shows is not said again (이관 2:
+ * one or the other). Only changes seen while the app runs: what was refused before is on the badge.
+ */
+@Composable
+private fun ConsentRejections(ports: PlatformPorts, actions: ShellActions) {
+    val items = ports.alarms.alarms.collectAsStateWithLifecycle().value
+    val known = remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(items) {
+        val list = items ?: return@LaunchedEffect
+        val rejected = list.filter { it.consentRejected }.map { it.id }.toSet()
+        val before = known.value
+        known.value = rejected
+        if (before == null) return@LaunchedEffect
+        val onResult = (actions.navigator.top.route as? Route.Result)?.alarmId
+        val fresh = list.filter { it.id in rejected && it.id !in before && it.id != onResult }
+        if (fresh.isEmpty()) return@LaunchedEffect
+        val text = if (fresh.size > 1) LarmuText.consent_casRejectedN(n = fresh.size) else LarmuText.consent_casRejectedOne(name = fresh.single().title)
+        actions.snack(text, UiText.of(Res.string.common_view)) { actions.navigator.push(Route.Edit(fresh.first().id)) }
     }
 }
 

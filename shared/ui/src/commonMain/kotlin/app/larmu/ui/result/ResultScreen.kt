@@ -63,6 +63,8 @@ import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_res_failed
 import app.larmu.ui.resources.common_later
 import app.larmu.ui.resources.common_ok
+import app.larmu.ui.resources.consent_casRejected
+import app.larmu.ui.resources.consent_provisional
 import app.larmu.ui.resources.res_checkReady
 import app.larmu.ui.resources.res_foot
 import app.larmu.ui.resources.res_groupJoinOff
@@ -138,6 +140,10 @@ fun ResultScreen(
                         }
                     }
                 }
+                // A4 (design `result`): a re-consent the server refused, or one still waiting for it. When this screen shows the
+                // refusal the shell does not also say it in a snackbar (이관 2).
+                if (item.consentRejected) Note(stringResource(Res.string.consent_casRejected), Modifier.padding(top = 16.dp))
+                if (item.consentProvisional) Note(stringResource(Res.string.consent_provisional), Modifier.padding(top = 16.dp))
                 if (failed) Note(stringResource(Res.string.app_res_failed), Modifier.padding(top = 16.dp))
                 else if (risk) Note(stringResource(Res.string.res_risk), Modifier.padding(top = 16.dp))
                 val time = format.text(item.time)
