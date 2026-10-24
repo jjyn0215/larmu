@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.protocol.GroupRole
+import kotlin.time.Duration.Companion.hours
 import app.larmu.shared.domain.ScheduleRule
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DayOfWeek
@@ -23,6 +25,7 @@ class PreviewPorts(
     override val engine: EnginePort = PreviewEngine(),
     override val alarms: AlarmsPort = PreviewAlarms(),
     override val participation: ParticipationPort = PreviewParticipation(alarms as? PreviewAlarms),
+    override val groups: GroupsPort = PreviewGroups(),
     override val permissions: PermissionPort = PreviewPermissions(),
     override val auth: AuthPort = object : AuthPort {
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled
@@ -288,3 +291,113 @@ fun previewGroupAlarm(item: AlarmItem, revision: Long = 3, mine: MySettings = My
     item.id, item.group?.name.orEmpty(), item.title, ScheduleRule(item.time, item.weekdays, item.zoneId, LocalDate(2026, 10, 1), enabled = item.enabled), revision, mine,
     ActionType.entries.associateWith { if (mine.allows(it)) ConsentState.ON else ConsentState.OFF },
 )
+
+/**
+ * Groups in memory, as the server decides them (`/groups`, D1–D3), for previews and tests: [signedIn] false answers SignedOut,
+ * [online] false NeedsConnection for every write. [me] is this account; [names] the members' display names.
+ */
+class PreviewGroups(
+    initial: List<GroupView> = emptyList(),
+    var signedIn: Boolean = true,
+    var online: Boolean = true,
+    val me: String = "00000000-0000-4000-8000-0000000000aa",
+    private val clock: Clock = Clock.System,
+) : GroupsPort {
+    private val views = initial.associateBy { it.group.id }.toMutableMap()
+    private val state = MutableStateFlow<List<GroupSummary>?>(views.values.map { it.group })
+    override val groups: StateFlow<List<GroupSummary>?> = state
+    val inviteLog = mutableListOf<Pair<String, Int>>()
+    val invitesByGroup = mutableMapOf<String, MutableList<InviteSummary>>()
+    val previews = mutableMapOf<String, Pair<InvitePreview, GroupView>>()
+    val left = mutableListOf<Triple<String, String?, Boolean>>()
+    var successors = mutableMapOf<String, String?>()
+    /** Members who can no longer take over (left meanwhile): leaving with them answers SuccessorGone. */
+    val gone = mutableSetOf<String>()
+    var displayName: String? = null
+    private var nextId = 1
+    private fun id() = "00000000-0000-4000-8000-%012d".format(900 + nextId++)
+
+    override fun refresh() { state.value = if (signedIn) views.values.map { it.group } else emptyList() }
+
+    private fun <T> gate(write: Boolean = true, block: () -> GroupResult<T>): GroupResult<T> = when {
+        !signedIn -> GroupResult.SignedOut
+        write && !online -> GroupResult.NeedsConnection
+        else -> block().also { refresh() }
+    }
+
+    override suspend fun group(groupId: String) = gate(write = false) { views[groupId]?.let { GroupResult.Ok(it) } ?: GroupResult.Failed("NOT_FOUND") }
+
+    override suspend fun create(name: String, color: Int, displayName: String) = gate {
+        if (views.size >= InviteRules.GROUPS_PER_ACCOUNT) return@gate GroupResult.GroupLimit
+        this.displayName = displayName
+        val g = GroupSummary(id(), name, color, GroupRole.OWNER, 1)
+        views[g.id] = GroupView(g, listOf(GroupMember(me, displayName, GroupRole.OWNER, clock.now(), me = true)))
+        GroupResult.Ok(g)
+    }
+
+    override suspend fun createInvite(groupId: String, maxUses: Int) = gate {
+        inviteLog += groupId to maxUses
+        val now = clock.now()
+        val invite = InviteSummary(id(), now, now + InviteRules.TTL_HOURS.hours, maxUses, 0, false)
+        invitesByGroup.getOrPut(groupId) { mutableListOf() } += invite
+        GroupResult.Ok(InviteLink(invite.inviteId, InviteRules.url("tok" + invite.inviteId.takeLast(4)), invite.expiresAt, maxUses))
+    }
+
+    override suspend fun invites(groupId: String) = gate(write = false) { GroupResult.Ok(invitesByGroup[groupId].orEmpty().toList()) }
+
+    override suspend fun revokeInvite(inviteId: String) = gate {
+        invitesByGroup.values.forEach { list -> list.replaceAll { if (it.inviteId == inviteId) it.copy(revoked = true) else it } }
+        GroupResult.Ok(Unit)
+    }
+
+    override suspend fun previewInvite(token: String) = gate(write = false) {
+        previews[token]?.let { GroupResult.Ok(it.first.copy(alreadyMember = it.second.group.id in views)) } ?: GroupResult.InviteRefused(InviteRefusal.NOT_FOUND)
+    }
+
+    override suspend fun acceptInvite(token: String, displayName: String) = gate {
+        val (preview, view) = previews[token] ?: return@gate GroupResult.InviteRefused(InviteRefusal.NOT_FOUND)
+        if (preview.memberCount >= InviteRules.MEMBERS_PER_GROUP) return@gate GroupResult.InviteRefused(InviteRefusal.FULL)
+        if (views.size >= InviteRules.GROUPS_PER_ACCOUNT) return@gate GroupResult.GroupLimit
+        this.displayName = displayName
+        val joined = view.group.copy(role = GroupRole.MEMBER, memberCount = view.members.size + 1)
+        views[joined.id] = GroupView(joined, view.members + GroupMember(me, displayName, GroupRole.MEMBER, clock.now(), me = true))
+        GroupResult.Ok(joined)
+    }
+
+    override suspend fun setRole(groupId: String, userId: String, role: GroupRole) = gate {
+        val v = views[groupId] ?: return@gate GroupResult.Failed("NOT_FOUND")
+        val members = v.members.map {
+            when {
+                it.userId == userId -> it.copy(role = role)
+                role == GroupRole.OWNER && it.role == GroupRole.OWNER -> it.copy(role = GroupRole.ADMIN)
+                else -> it
+            }
+        }
+        val mine = members.first { it.me }.role
+        val next = GroupView(v.group.copy(role = mine, ownerChange = if (role == GroupRole.OWNER) null else v.group.ownerChange), members)
+        views[groupId] = next
+        GroupResult.Ok(next)
+    }
+
+    override suspend fun successor(groupId: String) = gate(write = false) {
+        GroupResult.Ok(if (groupId in successors) successors[groupId] else views[groupId]?.members?.firstOrNull { !it.me && it.role == GroupRole.ADMIN }?.userId
+            ?: views[groupId]?.members?.firstOrNull { !it.me }?.userId)
+    }
+
+    override suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean) = gate {
+        if (successorUserId != null && successorUserId in gone) return@gate GroupResult.SuccessorGone
+        left += Triple(groupId, successorUserId, archive)
+        views.remove(groupId)
+        GroupResult.Ok(Unit)
+    }
+
+    override suspend fun setSharing(groupId: String, on: Boolean): GroupResult<GroupSummary> {
+        if (!signedIn) return GroupResult.SignedOut
+        if (on && !online) return GroupResult.NeedsConnection // off is never held up (it is queued like a revoke)
+        val v = views[groupId] ?: return GroupResult.Failed("NOT_FOUND")
+        val g = v.group.copy(shareResponse = on)
+        views[groupId] = v.copy(group = g)
+        refresh()
+        return GroupResult.Ok(g)
+    }
+}

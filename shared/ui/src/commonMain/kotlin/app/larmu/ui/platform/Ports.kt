@@ -18,6 +18,7 @@ interface PlatformPorts {
     val engine: EnginePort
     val alarms: AlarmsPort
     val participation: ParticipationPort
+    val groups: GroupsPort
     val permissions: PermissionPort
     val auth: AuthPort
     val share: SharePort

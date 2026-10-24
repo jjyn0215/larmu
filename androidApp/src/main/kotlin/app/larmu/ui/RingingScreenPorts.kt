@@ -12,6 +12,7 @@ import app.larmu.ui.platform.ConnectivityPort
 import app.larmu.ui.platform.EnginePort
 import app.larmu.ui.platform.FileSavePort
 import app.larmu.ui.platform.GlassCapability
+import app.larmu.ui.platform.GroupsPort
 import app.larmu.ui.platform.ParticipationPort
 import app.larmu.ui.platform.PermissionPort
 import app.larmu.ui.platform.PlatformPorts
@@ -29,6 +30,7 @@ class RingingScreenPorts(activity: ComponentActivity, override val glass: GlassC
     override val engine: EnginePort get() = unavailable("engine")
     override val alarms: AlarmsPort get() = unavailable("alarms")
     override val participation: ParticipationPort get() = unavailable("participation")
+    override val groups: GroupsPort get() = unavailable("groups")
     override val permissions: PermissionPort get() = unavailable("permissions")
     override val auth: AuthPort get() = unavailable("auth")
     override val share: SharePort get() = unavailable("share")

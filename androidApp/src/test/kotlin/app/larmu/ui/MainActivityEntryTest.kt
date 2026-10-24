@@ -10,6 +10,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.larmu.MainActivity
 import app.larmu.engine.EngineHost
+import app.larmu.ui.nav.InviteTokens
 import app.larmu.ui.nav.Route
 import app.larmu.ui.nav.navRouteKeys
 import app.larmu.ui.nav.topNavEntryLifecycleState
@@ -23,6 +24,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
@@ -132,5 +134,26 @@ class MainActivityEntryTest {
         controller.get().onBackPressedDispatcher.onBackPressed()
         idle()
         assertEquals(listOf("history"), controller.routes(), "closing the editor shows where the entry led")
+    }
+
+    /**
+     * A6 (O9 App Links): `https://larmu.app/invite#<token>` reaches MainActivity from a browser and opens 초대 over the
+     * stack. The token stays in memory: not in the route key, not in the activity's intent. Anything else on that host
+     * cannot be read (the open screen stays).
+     */
+    @Test fun anInviteLinkOpensTheInviteWithItsTokenInMemoryOnly() {
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse("https://larmu.app/invite#tok_123")).addCategory(Intent.CATEGORY_BROWSABLE)
+        val handlers = context.packageManager.queryIntentActivities(Intent(link).setPackage(context.packageName), 0)
+        assertEquals(listOf(MainActivity::class.java.name), handlers.map { it.activityInfo.name }, "the manifest's App Links filter")
+        val controller = start(Intent(link).setClassName(context.packageName, MainActivity::class.java.name))
+        val routes = controller.routes()
+        assertEquals("today", routes.first())
+        assertTrue(routes.last().startsWith("invite/") && routes.none { "tok_123" in it }, "$routes")
+        assertEquals("tok_123", InviteTokens.token(routes.last().removePrefix("invite/")))
+        assertNull(controller.get().intent.data, "the activity's intent no longer holds the token")
+        controller.newIntent(Intent(Intent.ACTION_VIEW, Uri.parse("https://larmu.app/invite?t=tok_123")).setClassName(context.packageName, MainActivity::class.java.name))
+        idle()
+        assertEquals(routes, controller.routes(), "not an invite link: the open screen stays")
+        InviteTokens.clear()
     }
 }

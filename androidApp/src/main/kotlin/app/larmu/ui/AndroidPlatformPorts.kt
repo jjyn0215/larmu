@@ -33,6 +33,9 @@ import app.larmu.ui.platform.EndedTestRing
 import app.larmu.ui.platform.EnginePort
 import app.larmu.ui.platform.FileSavePort
 import app.larmu.ui.platform.GlassCapability
+import app.larmu.ui.platform.GroupResult
+import app.larmu.ui.platform.GroupSummary
+import app.larmu.ui.platform.GroupsPort
 import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
@@ -76,6 +79,7 @@ class AndroidPlatformPorts(
     override val haptics = AndroidHaptics(activity.window.decorView)
     override val localeFormat = AndroidLocaleFormat(activity)
     override val account: AccountPort = SignedOutAccount
+    override val groups: GroupsPort = SignedOutGroups
     override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
 }
 
@@ -105,6 +109,26 @@ class AndroidAppSettings private constructor(context: Context) : AppSettingsPort
 }
 
 /** Until sign-in (I1) there is no account: local-only ledger, the header shows the signed-out profile. */
+/**
+ * Groups before sign-in (I1 wires `:shared:client`): no account, so no groups and every call says so. A link opened before
+ * sign-in is previewed only after it (the design asks to start an account first).
+ */
+object SignedOutGroups : GroupsPort {
+    override val groups: StateFlow<List<GroupSummary>?> = MutableStateFlow(emptyList())
+    override fun refresh() = Unit
+    override suspend fun group(groupId: String) = GroupResult.SignedOut
+    override suspend fun create(name: String, color: Int, displayName: String) = GroupResult.SignedOut
+    override suspend fun createInvite(groupId: String, maxUses: Int) = GroupResult.SignedOut
+    override suspend fun invites(groupId: String) = GroupResult.SignedOut
+    override suspend fun revokeInvite(inviteId: String) = GroupResult.SignedOut
+    override suspend fun previewInvite(token: String) = GroupResult.SignedOut
+    override suspend fun acceptInvite(token: String, displayName: String) = GroupResult.SignedOut
+    override suspend fun setRole(groupId: String, userId: String, role: app.larmu.shared.protocol.GroupRole) = GroupResult.SignedOut
+    override suspend fun successor(groupId: String) = GroupResult.SignedOut
+    override suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean) = GroupResult.SignedOut
+    override suspend fun setSharing(groupId: String, on: Boolean) = GroupResult.SignedOut
+}
+
 object SignedOutAccount : AccountPort {
     override val account: StateFlow<AccountSummary?> = MutableStateFlow(null)
 }

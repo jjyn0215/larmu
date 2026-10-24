@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -58,14 +59,23 @@ import kotlin.math.hypot
  * shield (the label then says how many things to check, colour is not the only signal).
  */
 @Composable
-fun GlassIconButton(icon: LarmuIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, pip: Boolean = false, glass: Boolean = true) {
+fun GlassIconButton(
+    icon: LarmuIcon,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    pip: Boolean = false,
+    glass: Boolean = true,
+    enabled: Boolean = true,
+) {
     val c = LocalAppColors.current
     Box(
         modifier
             .size(Dimens.touch)
             .then(if (glass) Modifier.glass(Dimens.backdrop.button, CircleShape, shadow = null) else Modifier)
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClickLabel = null, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = null, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.4f)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

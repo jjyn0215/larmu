@@ -113,6 +113,7 @@ import app.larmu.ui.resources.heard_okToast
 import app.larmu.ui.resources.hist_kicker
 import app.larmu.ui.resources.hist_kickerLocal
 import app.larmu.ui.resources.hist_title
+import app.larmu.ui.resources.inv_declined
 import app.larmu.ui.resources.offline_write
 import app.larmu.ui.resources.phase_dawn
 import app.larmu.ui.resources.phase_day
@@ -141,6 +142,12 @@ import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.SkyStage
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.theme.pretendardFamily
+import app.larmu.ui.together.GroupNewScreen
+import app.larmu.ui.together.GroupScreen
+import app.larmu.ui.together.InviteScreen
+import app.larmu.ui.together.MembersScreen
+import app.larmu.ui.together.OpenInviteSheet
+import app.larmu.ui.together.TogetherScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -346,8 +353,10 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
         Route.Today -> when (actions.start) {
             StartMode.UNKNOWN -> Unit // the first read of the ledger: neither 첫 시작 nor 오늘 yet
             StartMode.WELCOME -> {
-                val pending = UiText.of(Res.string.app_placeholder) // the account path and invite links: A6
-                WelcomeScreen(onStart = { navigator.push(Route.Edit()) }, onAccount = { actions.say(pending) }, onInvite = { actions.say(pending) })
+                var opening by rememberSaveable { mutableStateOf(false) }
+                // The account path (16+ check, Google): A6 sheets with I1's sign-in.
+                WelcomeScreen(onStart = { navigator.push(Route.Edit()) }, onAccount = { actions.say(UiText.of(Res.string.app_placeholder)) }, onInvite = { opening = true })
+                OpenInviteSheet(opening, { opening = false }) { ref -> opening = false; navigator.push(Route.Invite(ref)) }
             }
             StartMode.TODAY -> {
                 val wall = LocalWallClock.current.value
@@ -376,7 +385,43 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 onGone = { navigator.selectTab(Route.Today) },
             )
         }
-        Route.Together -> TabRoot(stringResource(Res.string.tg_kickerOut), stringResource(Res.string.tg_title), navigator, shell, openReadiness)
+        Route.Together -> {
+            val ports = LocalPlatformPorts.current
+            val signedIn = ports.account.account.collectAsStateWithLifecycle().value != null
+            val groups = ports.groups.groups.collectAsStateWithLifecycle().value
+            LifecycleResumeEffect(ports.groups, signedIn) {
+                if (signedIn) ports.groups.refresh() // another member may have changed a group meanwhile
+                onPauseOrDispose { }
+            }
+            var opening by rememberSaveable { mutableStateOf(false) }
+            val kicker = if (signedIn) LarmuText.tg_kicker(n = groups?.size ?: 0).resolve() else stringResource(Res.string.tg_kickerOut)
+            TabRoot(kicker, stringResource(Res.string.tg_title), navigator, shell, openReadiness) {
+                TogetherScreen(
+                    onStartAccount = { actions.say(UiText.of(Res.string.app_placeholder)) }, // the 16+ check and Google: A6 sheets with I1
+                    onGroup = { navigator.push(Route.Group(it)) },
+                    onNewGroup = { navigator.push(Route.GroupNew) },
+                    onOpenLink = { opening = true },
+                )
+            }
+            OpenInviteSheet(opening, { opening = false }) { ref -> opening = false; navigator.push(Route.Invite(ref)) }
+        }
+        is Route.Group -> GroupScreen(
+            route.groupId,
+            onBack = { navigator.back() },
+            onMembers = { navigator.push(Route.Members(route.groupId)) },
+            onAlarm = { navigator.push(Route.Edit(it)) },
+            onLeft = { text -> navigator.back(); actions.say(text) },
+            freshInvite = route.fresh,
+        )
+        is Route.Members -> MembersScreen(route.groupId, onBack = { navigator.back() })
+        Route.GroupNew -> GroupNewScreen(onClose = { navigator.back() }, onCreated = { g -> navigator.replace(Route.Group(g.id, fresh = true)) })
+        is Route.Invite -> InviteScreen(
+            route.ref,
+            onClose = { navigator.back() },
+            onDeclined = { navigator.back(); actions.say(UiText.of(Res.string.inv_declined)) },
+            onStartAccount = { actions.say(UiText.of(Res.string.app_placeholder)) }, // sign-in: I1
+            onJoined = { id -> navigator.replace(Route.Group(id)) },
+        )
         Route.History -> {
             val signedIn = LocalPlatformPorts.current.account.account.collectAsStateWithLifecycle().value != null
             TabRoot(stringResource(if (signedIn) Res.string.hist_kicker else Res.string.hist_kickerLocal), stringResource(Res.string.hist_title), navigator, shell, openReadiness)

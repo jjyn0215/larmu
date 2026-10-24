@@ -1,0 +1,333 @@
+package app.larmu.ui.together
+
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import app.larmu.shared.protocol.GroupRole
+import app.larmu.shared.protocol.OwnerChangeReason
+import app.larmu.ui.ProvideResumedLifecycle
+import app.larmu.ui.TestPretendard
+import app.larmu.ui.app.LarmuApp
+import app.larmu.ui.editor.WEEKDAYS
+import app.larmu.ui.nav.InviteTokens
+import app.larmu.ui.nav.Navigator
+import app.larmu.ui.nav.Route
+import app.larmu.ui.platform.AccountPort
+import app.larmu.ui.platform.AccountSummary
+import app.larmu.ui.platform.AlarmGroupRef
+import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.GroupMember
+import app.larmu.ui.platform.GroupSummary
+import app.larmu.ui.platform.GroupView
+import app.larmu.ui.platform.InvitePreview
+import app.larmu.ui.platform.NextRing
+import app.larmu.ui.platform.OwnerChange
+import app.larmu.ui.platform.PreviewAlarms
+import app.larmu.ui.platform.PreviewEngine
+import app.larmu.ui.platform.PreviewGroups
+import app.larmu.ui.platform.PreviewPorts
+import app.larmu.ui.platform.SharePort
+import app.larmu.ui.theme.ThemeMode
+import app.larmu.ui.withLocale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
+
+/**
+ * A6 함께 (design/final `together`·`group`·`members`·`group-new`·`invite`·`SH.inviteLink`·`SH.leaveOwner`·`SH.transfer`):
+ * the group list, making a group and its first link (7 days, one use unless more are picked, up to the seats left), an
+ * invite link previewed then joined with the account's name, roles and the Owner handing over at once (D1), leaving as
+ * Owner to the named successor, the new Owner's notice, sharing my responses.
+ */
+@OptIn(ExperimentalTestApi::class)
+class TogetherUiTest {
+    @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
+    @AfterTest fun noMain() { Dispatchers.resetMain(); InviteTokens.clear() }
+
+    private val now = Instant.parse("2026-10-23T22:00:00Z")
+    private val clock = object : Clock { override fun now() = now }
+    private val me = "00000000-0000-4000-8000-0000000000aa"
+    private val minjun = "00000000-0000-4000-8000-0000000000b1"
+    private val seoyeon = "00000000-0000-4000-8000-0000000000b2"
+    private val familyId = "00000000-0000-4000-8000-00000000f00d"
+
+    private fun family(role: GroupRole = GroupRole.OWNER, ownerChange: OwnerChange? = null, extra: Int = 0) = GroupView(
+        GroupSummary(familyId, "우리 가족", 2, role, 3 + extra, ownerChange = ownerChange),
+        listOf(
+            GroupMember(me, "지윤", role, now - 30.days, me = true),
+            GroupMember(minjun, "민준", if (role == GroupRole.OWNER) GroupRole.ADMIN else GroupRole.OWNER, now - 20.days),
+            GroupMember(seoyeon, "서연", GroupRole.MEMBER, now - 10.days),
+        ) + (1..extra).map { GroupMember("00000000-0000-4000-8000-%012d".format(500 + it), "멤버$it", GroupRole.MEMBER, now - 5.days) },
+    )
+
+    private val wake = AlarmItem("g-1", "기상", LocalTime(7, 0), WEEKDAYS, "UTC", true, group = AlarmGroupRef(familyId, "우리 가족"), participating = true,
+        next = NextRing(Instant.parse("2026-10-26T07:00:00Z")))
+
+    private class Rig(val groups: PreviewGroups, val alarms: PreviewAlarms, signedIn: Boolean) {
+        val account = MutableStateFlow(if (signedIn) AccountSummary("acct-1", "지윤") else null)
+        val shared = mutableListOf<String>()
+    }
+
+    private fun rig(views: List<GroupView> = listOf(family()), alarms: List<AlarmItem> = listOf(wake), signedIn: Boolean = true) =
+        Rig(PreviewGroups(views, signedIn = signedIn, me = me, clock = clock), PreviewAlarms(alarms), signedIn)
+
+    private fun app(rig: Rig, nav: Navigator, block: SkikoComposeUiTest.() -> Unit) =
+        runSkikoComposeUiTest(size = Size(720f, 2200f), density = Density(2f)) {
+            setContent {
+                val ports = remember {
+                    PreviewPorts(
+                        engine = PreviewEngine.withIssues(emptySet(), clock), alarms = rig.alarms, groups = rig.groups,
+                        account = object : AccountPort { override val account = rig.account },
+                        share = object : SharePort { override fun shareText(text: String) { rig.shared += text } },
+                    )
+                }
+                ProvideResumedLifecycle {
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = true, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                }
+            }
+            waitForIdle()
+            block()
+        }
+
+    private fun SkikoComposeUiTest.has(text: String, substring: Boolean = false) =
+        onAllNodes(hasText(text, substring = substring), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun SkikoComposeUiTest.named(name: String, substring: Boolean = false) =
+        onAllNodes(hasContentDescription(name, substring = substring)).fetchSemanticsNodes().isNotEmpty()
+    private fun SkikoComposeUiTest.tap(text: String) { onNodeWithText(text).performScrollTo().performClick(); waitForIdle() }
+    /** In a sheet or a dialog: not in a scrolling column. */
+    private fun SkikoComposeUiTest.click(text: String) { onNodeWithText(text).performClick(); waitForIdle() }
+    private fun SkikoComposeUiTest.tapNamed(name: String) { onNodeWithContentDescription(name).performClick(); waitForIdle() }
+    private fun SkikoComposeUiTest.type(label: String, text: String) {
+        onNode(hasSetTextAction() and hasContentDescription(label)).performTextReplacement(text)
+        waitForIdle()
+    }
+    private fun SkikoComposeUiTest.disabled(name: String) =
+        onNodeWithContentDescription(name).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) != null
+    private fun SkikoComposeUiTest.switchOn(name: String) =
+        onNodeWithContentDescription(name).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On
+    private fun SkikoComposeUiTest.radio(label: String) {
+        onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton) and hasText(label)).performClick()
+        waitForIdle()
+    }
+    private fun on(vararg routes: Route) = Navigator.start(routes.first()).apply { routes.drop(1).forEach { push(it) } }
+
+    @Test fun signedOutTogetherSaysWhatAGroupNeeds() = withLocale("ko") {
+        app(rig(signedIn = false), on(Route.Together)) {
+            assertTrue(has("그룹 알람") && has("함께 깨우고, 각자 끄기") && has("계정으로 시작 (만 16세 이상)"))
+            assertFalse(has("우리 가족"), "no groups before sign-in")
+        }
+    }
+
+    @Test fun theGroupsAreListedAndACardOpensItsGroup() = withLocale("ko") {
+        val nav = on(Route.Together)
+        app(rig(), nav) {
+            assertTrue(has("그룹 1개"), "the kicker counts the groups")
+            assertTrue(named("우리 가족, 멤버 3명, 참여 1/1", substring = true), "the card reads as one sentence")
+            assertTrue(has("내 참여 1/1") && has("내 응답 비공개"))
+            onNodeWithContentDescription("우리 가족, 멤버 3명, 참여 1/1", substring = true).performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(listOf(Route.Together, Route.Group(familyId)), nav.backStack.map { it.route })
+            assertTrue(has("멤버 3명 · 나는 소유자") && has("알람과 내 참여") && has("소유자 1 · 관리자 1 · 멤버 1"))
+            assertTrue(switchOn("기상 내 참여"), "my participation switch on the group's alarm")
+        }
+    }
+
+    @Test fun makingAGroupOpensItWithItsFirstInviteLink() = withLocale("ko") {
+        val rig = rig(views = emptyList(), alarms = emptyList())
+        val nav = on(Route.Together, Route.GroupNew)
+        app(rig, nav) {
+            type("그룹 이름", "주말 등산")
+            assertTrue(has("주말 등산"), "the preview takes the name")
+            onNode(hasText("그룹 만들기") and hasClickAction()).performScrollTo().performClick()
+            waitForIdle()
+            val made = rig.groups.groups.value!!.single()
+            assertEquals("주말 등산", made.name)
+            assertEquals("지윤", rig.groups.displayName, "the account's one name (D3)")
+            assertEquals(listOf(Route.Together, Route.Group(made.id, fresh = true)), nav.backStack.map { it.route }, "그룹 만들기 gives way to the group")
+            assertTrue(has("주말 등산 그룹을 만들었어요 · 멤버를 초대해요"), "its invite link sheet opens")
+            assertTrue(has("1회"), "one use by default")
+            assertTrue(disabled("사용 횟수 −"))
+            tapNamed("사용 횟수 +")
+            assertTrue(has("2회"))
+            click("초대 링크 만들기")
+            assertEquals(listOf(made.id to 2), rig.groups.inviteLog)
+            assertTrue(has("https://larmu.app/invite#tok", substring = true) && has("새 초대 링크예요. 지금만 보여요 — 공유하거나 복사해 두세요."))
+            click("공유…")
+            assertTrue(rig.shared.single().startsWith("https://larmu.app/invite#"))
+            assertTrue(has("7일 뒤 만료 · 언제든 회수할 수 있어요"))
+        }
+    }
+
+    @Test fun usesStopAtTheSeatsLeftAndAFullGroupMakesNoLink() = withLocale("ko") {
+        val rig = rig(views = listOf(family(extra = 16))) // 19 members: one seat
+        app(rig, on(Route.Together, Route.Members(familyId))) {
+            tapNamed("초대 링크")
+            assertTrue(has("1회") && disabled("사용 횟수 +"), "no more uses than seats")
+            click("초대 링크 만들기")
+            assertEquals(listOf(familyId to 1), rig.groups.inviteLog)
+        }
+        app(rig(views = listOf(family(extra = 17))), on(Route.Together, Route.Group(familyId))) {
+            tapNamed("초대 링크")
+            assertTrue(has("그룹이 가득 찼어요(최대 20명). 초대 링크를 만들 자리가 없어요."))
+            assertFalse(has("초대 링크 만들기"))
+        }
+    }
+
+    @Test fun anInviteShowsTheGroupThenJoinsWithTheAccountNameAndEveryAlarmOff() = withLocale("ko") {
+        val hikingId = "00000000-0000-4000-8000-00000000beef"
+        val hiking = GroupView(GroupSummary(hikingId, "등산 모임", 4, GroupRole.MEMBER, 3), listOf(GroupMember(minjun, "민준", GroupRole.OWNER, now)))
+        val dawn = AlarmItem("g-9", "새벽 산행", LocalTime(5, 30), WEEKDAYS, "UTC", true, group = AlarmGroupRef(hikingId, "등산 모임"), participating = false)
+        val rig = rig(alarms = listOf(dawn))
+        rig.groups.previews["tok1"] = InvitePreview("등산 모임", "민준", 3, now + 3.days - 2.hours, alreadyMember = false) to hiking
+        val ref = InviteTokens.hold("tok1")
+        val nav = on(Route.Today, Route.Invite(ref))
+        app(rig, nav) {
+            assertTrue(has("등산 모임") && has("민준님이 초대했어요 · 멤버 3명 · 3일 후 만료"))
+            assertTrue(has("가입하면 공유되는 것") && has("다른 멤버가 내 알람을 멈추는 것은 알람마다 따로 동의 · 기본 꺼짐"))
+            assertTrue(has("지윤"), "the account's name, to change for every group")
+            assertTrue(rig.groups.groups.value!!.none { it.id == hikingId }, "the link alone joins nobody")
+            tap("가입하기")
+            assertEquals("지윤", rig.groups.displayName)
+            assertTrue(has("참여할 알람 고르기") && has("등산 모임에 가입했어요") && has("모든 알람이 꺼진 채로 시작해요. 원하는 것만 켜세요."))
+            assertTrue(has("울리지 않음", substring = true) && !switchOn("새벽 산행 내 참여"), "every alarm starts off")
+            assertNull(InviteTokens.token(ref), "the token is let go once joined")
+            tap("완료")
+            assertEquals(listOf(Route.Today, Route.Group(hikingId)), nav.backStack.map { it.route })
+        }
+    }
+
+    @Test fun aDeclinedOrUnknownInviteAndOneFromBeforeARestart() = withLocale("ko") {
+        val rig = rig()
+        val ref = InviteTokens.hold("tok-gone")
+        val nav = on(Route.Today, Route.Invite(ref))
+        app(rig, nav) {
+            assertTrue(has("초대 링크를 찾을 수 없어요. 주소를 다시 확인하거나 새 링크를 받아 주세요."))
+            nav.back()
+            waitForIdle()
+            val choir = GroupView(GroupSummary("00000000-0000-4000-8000-00000000c0de", "합창단", null, GroupRole.MEMBER, 3), emptyList())
+            rig.groups.previews["tok2"] = InvitePreview("합창단", null, 3, now + 7.days, alreadyMember = false) to choir
+            val second = InviteTokens.hold("tok2")
+            nav.push(Route.Invite(second))
+            waitForIdle()
+            assertTrue(has("멤버 3명 · 7일 후 만료"), "no inviter name: the anonymous line")
+            tap("거절")
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+            assertTrue(has("초대를 거절했어요"))
+            assertNull(InviteTokens.token(second))
+        }
+        // After process death the route comes back but the token does not: open the link again.
+        app(rig(), on(Route.Today, Route.Invite("i0-1"))) {
+            assertTrue(has("초대 링크를 다시 열어 주세요. 앱이 다시 시작되면 링크 정보가 지워져요."))
+        }
+    }
+
+    @Test fun aPastedLinkOpensTheInviteAndAnythingElseIsRefused() = withLocale("ko") {
+        val nav = on(Route.Together)
+        app(rig(), nav) {
+            tap("초대 링크로 열기")
+            type("초대 링크", "https://example.com/invite#abc")
+            click("열기")
+            assertTrue(has("초대 링크가 올바르지 않아요. 받은 주소를 그대로 붙여 넣어 주세요."))
+            type("초대 링크", " https://larmu.app/invite#abc_123 ")
+            click("열기")
+            val top = nav.top.route
+            assertTrue(top is Route.Invite && InviteTokens.token(top.ref) == "abc_123")
+            assertFalse(top.key.contains("abc_123"), "the token never goes into the route key")
+        }
+    }
+
+    @Test fun theOwnerHandsTheGroupOverAtOnce() = withLocale("ko") {
+        val rig = rig()
+        app(rig, on(Route.Together, Route.Members(familyId))) {
+            assertTrue(has("역할은 일정 관리 권한이에요. ", substring = true))
+            tapNamed("민준 역할: 관리자 — 바꾸기")
+            assertTrue(has("민준님의 역할"))
+            radio("소유자")
+            assertTrue(has("바로 넘어가요. 나는 관리자가 되고, 되돌리려면 민준님이 다시 넘겨야 해요."), "what follows (D1: at once)")
+            click("넘기기")
+            assertTrue(has("민준님이 이제 소유자예요 · 나는 관리자예요"))
+            val members = rig.groups.groups.value!!.single()
+            assertEquals(GroupRole.ADMIN, members.role)
+            assertTrue(has("역할은 소유자만 바꿀 수 있어요."), "an Admin now")
+        }
+    }
+
+    @Test fun theOwnerLeavesToTheNamedSuccessorOrPicksAgainWhenTheyAreGone() = withLocale("ko") {
+        val rig = rig()
+        rig.groups.gone += minjun
+        val nav = on(Route.Together, Route.Group(familyId))
+        app(rig, nav) {
+            tap("그룹 나가기")
+            assertTrue(has("나가면 소유권이 민준님에게 바로 넘어가요."))
+            click("나가기 · 민준님이 소유자가 돼요")
+            assertTrue(has("우리 가족에서 나갈까요?") && has("소유권은 민준님에게 넘어가요."))
+            click("나가기")
+            assertTrue(has("고른 사람에게 넘길 수 없어요(그사이 나갔거나 계정을 삭제하는 중). 다시 골라 주세요."))
+            assertTrue(has("누구에게 넘길까요?"), "pick again")
+            radio("서연")
+            click("다음")
+            assertTrue(has("소유권은 서연님에게 넘어가요."))
+            click("나가기")
+            assertEquals(listOf(Triple<String, String?, Boolean>(familyId, seoyeon, false)), rig.groups.left.toList())
+            assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
+            assertTrue(has("우리 가족에서 나왔어요 · 소유권은 서연님에게 넘어갔어요"))
+        }
+    }
+
+    @Test fun aNewOwnerIsToldWhyOnce() = withLocale("ko") {
+        val change = OwnerChange(now - 1.hours, OwnerChangeReason.AUTO_LEFT, "하린")
+        app(rig(views = listOf(family(ownerChange = change))), on(Route.Together, Route.Group(familyId))) {
+            assertTrue(has("이 그룹의 소유자가 되었어요") && has("하린님이 나가서", substring = true))
+            tap("확인")
+            assertFalse(has("이 그룹의 소유자가 되었어요"))
+        }
+    }
+
+    @Test fun sharingMyResponsesAsksFirstAndTurnsOffAtOnce() = withLocale("ko") {
+        val rig = rig()
+        app(rig, on(Route.Together, Route.Group(familyId))) {
+            onNodeWithContentDescription("내 해제·스누즈를 그룹에 공개").performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(has("내 응답을 우리 가족에 공개할까요?"))
+            assertFalse(rig.groups.groups.value!!.single().shareResponse, "not before 공개하기")
+            click("공개하기")
+            assertTrue(rig.groups.groups.value!!.single().shareResponse)
+            assertTrue(has("공개를 켰어요"))
+            rig.groups.online = false
+            onNodeWithContentDescription("내 해제·스누즈를 그룹에 공개").performScrollTo().performClick()
+            waitForIdle()
+            assertFalse(rig.groups.groups.value!!.single().shareResponse, "off never waits for a connection")
+        }
+    }
+}

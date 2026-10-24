@@ -37,6 +37,21 @@ sealed interface Route {
         override val key = "result/${if (updated) "u" else "c"}${if (first) "f" else ""}/$alarmId"
     }
 
+    /** 그룹 (design `group`): one group's members, alarms and my settings in it (A6); [fresh] right after making it. */
+    data class Group(val groupId: String, val fresh: Boolean = false) : Route { override val key = "${if (fresh) "group-fresh" else "group"}/$groupId" }
+
+    /** 멤버와 역할 (design `members`). */
+    data class Members(val groupId: String) : Route { override val key = "members/$groupId" }
+
+    /** 그룹 만들기 (design `group-new`). */
+    data object GroupNew : Route { override val key = "group-new" }
+
+    /**
+     * 초대 (design `invite`) for the link held as [ref] in [InviteTokens]: the token itself never goes into a route key, the
+     * saved state or a log. After process death the reference finds nothing and the screen asks to open the link again.
+     */
+    data class Invite(val ref: String) : Route { override val key = "invite/$ref" }
+
     companion object {
         /** Tab bar order: 오늘 · 함께 · 기록. */
         val tabs: List<Route> = listOf(Today, Together, History)
@@ -48,6 +63,11 @@ sealed interface Route {
             key == Settings.key -> Settings
             key == "edit" -> Edit()
             key.startsWith("edit/") -> Edit(key.removePrefix("edit/").ifEmpty { null })
+            key == GroupNew.key -> GroupNew
+            key.startsWith("group/") -> key.removePrefix("group/").takeIf { it.isNotEmpty() }?.let { Group(it) }
+            key.startsWith("group-fresh/") -> key.removePrefix("group-fresh/").takeIf { it.isNotEmpty() }?.let { Group(it, fresh = true) }
+            key.startsWith("members/") -> key.removePrefix("members/").takeIf { it.isNotEmpty() }?.let(::Members)
+            key.startsWith("invite/") -> key.removePrefix("invite/").takeIf { it.isNotEmpty() }?.let(::Invite)
             key.startsWith("result/") -> key.removePrefix("result/").split('/', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() }?.let { (flags, id) ->
                 Result(id, updated = flags.startsWith("u"), first = flags.endsWith("f"))
             }
@@ -125,6 +145,15 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
         require(!route.isTab) { "tabs are selected, not pushed: $route" }
         Snapshot.withMutableSnapshot {
             entries += NavEntry("e${nextId++}", route)
+            lastChange = NavChange.PUSH
+        }
+    }
+
+    /** The top screen gives way to [route] (그룹 만들기 → the group, 초대 → the group joined): back skips the one replaced. */
+    fun replace(route: Route) {
+        require(!route.isTab && entries.size > 1) { "only a pushed screen is replaced: $route" }
+        Snapshot.withMutableSnapshot {
+            entries[entries.lastIndex] = NavEntry("e${nextId++}", route)
             lastChange = NavChange.PUSH
         }
     }
