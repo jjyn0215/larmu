@@ -35,7 +35,7 @@ export function LoginPage() {
 /** The 16+ check and the Google button, with the last notice (sign-in page and the signed-out invite page). */
 export function SignInForm() {
   const t = useT();
-  const { busy, notice, signIn, prepareSignIn } = useSession();
+  const { busy, notice, signIn, prepareSignIn, ringingStopped } = useSession();
   const [age, setAge] = useState(false);
   const ageId = useId();
   useEffect(() => prepareSignIn(), [prepareSignIn]);
@@ -54,6 +54,8 @@ export function SignInForm() {
       </Button>
       {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
       {replacedHere ? <p className="muted small">{t('wso.body', { n: FREE_PLAN.webSessions })}</p> : null}
+      {/* W13: this browser was set to ring; signed out it does not (until signing in again). */}
+      {ringingStopped ? <p className="notice-line" role="status">{t('web.ring.signedOutNoRing')}</p> : null}
     </>
   );
 }

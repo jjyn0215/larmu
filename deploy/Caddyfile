@@ -1,6 +1,18 @@
 {
     auto_https off
 }
+# Response headers of the web app (W13, m4-m5-plan P6/W3·W4 notes). The bundle has no inline script or style attribute
+# string (styles set through the CSSOM are not affected), its timer Worker is a same-origin module, and the API and its SSE
+# stream are same-origin. Google sign-in (Firebase popup) needs Google's API script, the project's auth domain in a hidden
+# frame and the Identity Toolkit / Secure Token endpoints: LARMU_FIREBASE_AUTH_DOMAIN (deploy/.env) is that auth domain.
+(web_headers) {
+    header {
+        Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://{$LARMU_FIREBASE_AUTH_DOMAIN}; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        # Invite links carry their token in the fragment; no page address leaves for another site (W3·W4 review L1).
+        Referrer-Policy "no-referrer"
+        X-Content-Type-Options "nosniff"
+    }
+}
 :80 {
     handle /api/* {
         reverse_proxy server:{$SERVER_PORT:8080} {
@@ -9,8 +21,27 @@
             header_up X-Forwarded-For {remote_host}
         }
     }
-    handle {
+    # Hashed build files: cached for good. A missing one is 404, never the app's page (a stale chunk must not load HTML).
+    handle /assets/* {
+        import web_headers
         root * /srv
+        @asset file
+        header @asset Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
+    # Fonts keep their names across builds: cached for a month. Missing → 404.
+    handle /fonts/* {
+        import web_headers
+        root * /srv
+        @font file
+        header @font Cache-Control "public, max-age=2592000"
+        file_server
+    }
+    # The app's page for every other path (client-side routes); always checked again so a new build is picked up.
+    handle {
+        import web_headers
+        root * /srv
+        header Cache-Control "no-cache"
         try_files {path} /index.html
         file_server
     }

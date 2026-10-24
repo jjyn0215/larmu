@@ -8,6 +8,9 @@ import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
 import { browserDeviceName } from '../platform/browserName';
+import type { ChannelLike } from '../ringing/leader';
+import { ringOn } from '../ringing/settings';
+import { forgetAccount, welcomeAccount, type SessionEnding } from './forgetAccount';
 import { isOnline } from '../platform/online';
 import { suggestedDisplayName, validDisplayName } from './displayName';
 import { firebaseIdTokenSource, SignInError, type IdTokenSource } from './googleSignIn';
@@ -63,6 +66,8 @@ export interface SessionValue {
   deletionUnanswered(open: boolean): void;
   /** Local sign-out after the deletion was accepted (or may have been): the server already ended the sessions. */
   signOutAfterDeletion(notice?: StringKey): void;
+  /** The session ended while this browser was set to ring (W13): the sign-in page says it does not ring now. */
+  ringingStopped: boolean;
   /** The browsers this sign-in signed out (FR-031, revision 8), told once on the signed-in pages until dismissed. */
   replaced: ReplacedBrowsers | null;
   dismissReplaced(): void;
@@ -131,7 +136,17 @@ export interface SessionProviderProps {
   /** Test/development doubles for the network and Google; production uses `fetch` and Firebase Google sign-in. */
   fetch?: typeof fetch;
   tokenSource?: IdTokenSource;
+  /** The other tabs of this browser (W13); default `BroadcastChannel('larmu:session')`, null: none (tests). */
+  sessionChannel?: (() => ChannelLike | null) | null;
 }
+
+/** What one tab tells the others about the browser's (shared, cookie) session (W13). */
+export type SessionMessage =
+  | { type: 'signedIn'; userId: string }
+  | { type: 'signedOut'; userId: string; notice: StringKey | null };
+
+const browserSessionChannel = (): ChannelLike | null =>
+  (typeof BroadcastChannel === 'undefined' ? null : (new BroadcastChannel('larmu:session') as unknown as ChannelLike));
 
 /**
  * W1 web session: Google (Firebase JS) → fresh ID token → `POST /sessions/web` → HttpOnly cookie set by the server, CSRF
@@ -139,7 +154,7 @@ export interface SessionProviderProps {
  * `GET /sessions/csrf` + `GET /account/profile`. A 401 later asks the user to sign in again in a dialog (a popup needs their
  * click); the request is repeated once with the same Idempotency-Key only if the same account comes back.
  */
-export function SessionProvider({ children, fetch: givenFetch, tokenSource: givenSource }: SessionProviderProps) {
+export function SessionProvider({ children, fetch: givenFetch, tokenSource: givenSource, sessionChannel }: SessionProviderProps) {
   const { t, lang } = useI18n();
   const toast = useToast();
   const [state, setState] = useState<SessionState>({ status: 'checking' });
@@ -151,13 +166,16 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [reauthNotice, setReauthNotice] = useState<StringKey | null>(null);
   const [deletion, setDeletion] = useState<DeletionJob | null>(null);
   const [replaced, setReplaced] = useState<ReplacedBrowsers | null>(null);
+  const [ringingStopped, setRingingStopped] = useState(false);
+  const [channel] = useState(() => (sessionChannel === undefined ? browserSessionChannel() : sessionChannel?.() ?? null));
+  useEffect(() => () => channel?.close(), [channel]);
   /** A 401 while a deletion request is unanswered: the account is probably being deleted (shown on any page, review R1). */
   const [maybeDeleted, setMaybeDeleted] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
   const pendingReauth = useRef<Promise<boolean> | null>(null);
-  /** A Google → session → profile exchange is running: its own 401s are answers, not a reason to ask again. */
-  const exchanging = useRef(false);
+  /** The open “sign in again” dialog's answer (another tab's sign-in can settle it, W13). */
+  const reauthRef = useRef<{ resolve(ok: boolean): void } | null>(null);
   /** The account is (or may be) being deleted: its sessions are revoked, so a 401 is expected and never asks to sign in again. */
   const deleted = useRef(false);
   const deletionOpen = useRef(false);
@@ -171,27 +189,53 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       return Promise.resolve(false);
     }
     if (stateRef.current.status === 'signedIn' && deletionOpen.current && !deleted.current) setMaybeDeleted(true);
-    if (stateRef.current.status !== 'signedIn' || exchanging.current || deleted.current || deletionOpen.current) return Promise.resolve(false);
+    // Requests made while signing in pass `relogin: false` (R1): every other 401 meanwhile joins the dialog already open.
+    if (stateRef.current.status !== 'signedIn' || deleted.current || deletionOpen.current) return Promise.resolve(false);
     pendingReauth.current ??= new Promise<boolean>((resolve) => {
       setReauthNotice(null);
-      setReauth({ resolve: (ok) => { pendingReauth.current = null; setReauth(null); resolve(ok); } });
+      const answer = { resolve: (ok: boolean) => { pendingReauth.current = null; reauthRef.current = null; setReauth(null); resolve(ok); } };
+      reauthRef.current = answer;
+      setReauth(answer);
     });
     return pendingReauth.current;
   }, []);
   const [api] = useState(() => new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, reauthenticate: (error) => relogin(error) }));
-  /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
-  const endSession = useRef((why: StringKey) => {
+  /**
+   * This tab's session ended (W13): signed out here with [why] on the sign-in page, the other tabs told (unless they told us),
+   * and what this browser keeps of the account cleaned up as [ending] says (forgetAccount.ts).
+   */
+  const endHere = useRef((why: StringKey | null, ending: SessionEnding, tellOthers = true) => {
+    const current = stateRef.current;
+    const userId = current.status === 'signedIn' ? current.profile.userId : null;
     api.clearSession();
     setReplaced(null);
     setAccountKey('none');
     setNotice(why);
     setState({ status: 'signedOut' });
+    if (!userId) return;
+    setRingingStopped(ringOn(userId));
+    if (tellOthers) channel?.postMessage({ type: 'signedOut', userId, notice: why } satisfies SessionMessage);
+    void forgetAccount(userId, tellOthers ? ending : 'expired');
+  });
+  /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
+  const endSession = useRef((why: StringKey) => endHere.current(why, 'signedOut'));
+  /**
+   * Signed in as [userId] in this tab (W13): the other tabs follow, other accounts' local data goes, and this page forgets what
+   * it held for the account before ([previous]).
+   */
+  const welcome = useRef((userId: string, previous: string | null, tellOthers = true) => {
+    setRingingStopped(false);
+    if (tellOthers) channel?.postMessage({ type: 'signedIn', userId } satisfies SessionMessage);
+    if (previous && previous !== userId) void forgetAccount(previous, 'expired');
+    if (tellOthers) void welcomeAccount(userId);
   });
   const [signup, setSignup] = useState<{ suggestedName: string } | null>(null);
   /** The Google ID token waiting for the sign-up step (memory only, dropped when it is used or cancelled). */
   const pendingSignup = useRef<string | null>(null);
 
   const loadProfile = useCallback(async (): Promise<ApiResult<Profile>> => api.profile(), [api]);
+  /** The profile right after a session answer: a 401 there is the answer (R1), not a reason to sign in again. */
+  const loadOwnProfile = useCallback(async (): Promise<ApiResult<Profile>> => api.profile({ relogin: false }), [api]);
 
   // Start: is there a cookie session?
   useEffect(() => {
@@ -214,10 +258,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   /** After the session answer: the profile must be the same account. */
   const finishSignIn = useCallback(async (session: WebSession): Promise<Exchanged> => {
-    const profile = await loadProfile();
+    const profile = await loadOwnProfile();
     if (!profile.ok || profile.value.userId !== session.userId) return { notice: 'web.signInFailed' };
     return { profile: profile.value, replaced: replacedOf(session) };
-  }, [loadProfile]);
+  }, [loadOwnProfile]);
 
   /** Google → session → profile once. Returns the profile, the sign-up step (no Larmu account yet), or the notice to show. */
   const exchangeOnce = useCallback(async (): Promise<Exchanged> => {
@@ -237,15 +281,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     return finishSignIn(session.value);
   }, [api, finishSignIn, source]);
 
-  /** The exchange with re-login switched off for its own requests (a 401 there is the answer, not a new prompt). */
+  /** The exchange: its own requests do not ask to sign in again (`/sessions/web`, the profile with `relogin: false`). */
   const exchange = useCallback(async (): Promise<Exchanged> => {
     if (!isOnline()) return { notice: 'offline.login' };
-    exchanging.current = true;
-    try {
-      return await exchangeOnce();
-    } finally {
-      exchanging.current = false;
-    }
+    return exchangeOnce();
   }, [exchangeOnce]);
 
   const signIn = useCallback(async () => {
@@ -257,6 +296,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
         setAccountKey(result.profile.userId);
         setReplaced(result.replaced ?? null);
         setState({ status: 'signedIn', profile: result.profile });
+        welcome.current(result.profile.userId, null);
         return true;
       }
       if ('signup' in result) {
@@ -290,7 +330,6 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (!isOnline()) { setNotice('offline.login'); return false; }
     setBusy(true);
     setNotice(null);
-    exchanging.current = true;
     try {
       const enrolled = await api.enroll({ idToken, age16Confirmed: true, agePolicyVersion: AGE_POLICY_VERSION, termsVersion: TERMS_VERSION,
         privacyVersion: PRIVACY_VERSION, displayName: name, ...browserPreferences(lang) });
@@ -308,10 +347,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setAccountKey(result.profile.userId);
       setReplaced(result.replaced ?? null);
       setState({ status: 'signedIn', profile: result.profile });
+      welcome.current(result.profile.userId, null);
       toast.show(t('web.signup.done'));
       return true;
     } finally {
-      exchanging.current = false;
       setBusy(false);
     }
   }, [api, cancelSignup, finishSignIn, lang, t, toast]);
@@ -327,12 +366,13 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       if (!('profile' in result)) { setReauthNotice(result.notice); return; }
       // Signing in again is a web sign-in too: it may have signed another browser out.
       setReplaced(result.replaced ?? null);
+      welcome.current(result.profile.userId, current.profile.userId);
       if (result.profile.userId === current.profile.userId) {
         setState({ status: 'signedIn', profile: result.profile });
         reauth.resolve(true);
         return;
       }
-      // Another account: nothing loaded for the old one may be shown or written again (W13 completes this across tabs).
+      // Another account: nothing loaded for the old one may be shown or written again — here (keyed pages) and in every tab.
       reauth.resolve(false);
       setAccountKey(result.profile.userId);
       setState({ status: 'signedIn', profile: result.profile });
@@ -345,28 +385,63 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const giveUpReauth = useCallback(() => {
     if (!reauth) return;
     reauth.resolve(false);
-    api.clearSession();
-    setReplaced(null);
-    setAccountKey('none');
-    setState({ status: 'signedOut' });
-  }, [api, reauth]);
+    // The session ran out and the person chose “later”: signed out, the account's settings kept for the next sign-in.
+    endHere.current(null, 'expired');
+  }, [reauth]);
 
   const signOut = useCallback(async () => {
-    // The server forgets the session and clears the cookie; whatever the answer, this tab is signed out (W13 tells other tabs).
+    // The server forgets the session and clears the cookie; whatever the answer, this tab is signed out and the others follow.
     await api.signOut(newIdempotencyKey());
-    api.clearSession();
-    setReplaced(null);
-    setAccountKey('none');
-    setNotice('web.signedOut');
-    setState({ status: 'signedOut' });
+    endHere.current('web.signedOut', 'signedOut');
   }, [api]);
 
+  /**
+   * Read the profile again (a preferences change, a new display name) — and the account: a `/ring-plan` about another account
+   * (another tab signed in as someone else, W13) switches this tab to it.
+   */
   const reloadProfile = useCallback(async () => {
     const profile = await loadProfile();
-    if (profile.ok && stateRef.current.status === 'signedIn' && profile.value.userId === stateRef.current.profile.userId) {
-      setState({ status: 'signedIn', profile: profile.value });
+    const current = stateRef.current;
+    if (!profile.ok || current.status !== 'signedIn') return;
+    if (profile.value.userId !== current.profile.userId) {
+      welcome.current(profile.value.userId, current.profile.userId, false);
+      setAccountKey(profile.value.userId);
     }
+    setState({ status: 'signedIn', profile: profile.value });
   }, [loadProfile]);
+
+  /** Another tab of this browser signed in or out (W13): this one follows. */
+  const fromOtherTab = useCallback(async (message: SessionMessage) => {
+    const current = stateRef.current;
+    if (!message || deleted.current) return;
+    if (message.type === 'signedOut') {
+      if (current.status !== 'signedIn' || current.profile.userId !== message.userId) return;
+      reauthRef.current?.resolve(false);
+      endHere.current(message.notice, 'expired', false); // the tab that ended it cleaned up what the browser keeps
+      return;
+    }
+    if (!(await api.refreshCsrf())) return; // the cookie is the new session's: so is the CSRF token now
+    const now = stateRef.current;
+    if (now.status === 'signedIn' && now.profile.userId === message.userId) {
+      reauthRef.current?.resolve(true); // a “sign in again” dialog here closes; its requests repeat in the new session
+      return;
+    }
+    const profile = await loadOwnProfile();
+    if (!profile.ok || profile.value.userId !== message.userId) return;
+    reauthRef.current?.resolve(false);
+    pendingSignup.current = null;
+    setSignup(null);
+    setNotice(null);
+    setReplaced(null);
+    welcome.current(message.userId, now.status === 'signedIn' ? now.profile.userId : null, false);
+    setAccountKey(message.userId);
+    setState({ status: 'signedIn', profile: profile.value });
+  }, [api, loadOwnProfile]);
+  useEffect(() => {
+    if (!channel) return;
+    channel.onmessage = (event) => { void fromOtherTab(event.data as SessionMessage); };
+    return () => { channel.onmessage = null; };
+  }, [channel, fromOtherTab]);
 
   const prepareSignIn = useCallback(() => source.prepare(), [source]);
 
@@ -388,7 +463,15 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     deleted.current = true;
     api.clearSession();
     setDeletion(job);
-  }, [api]);
+    // Every session of the account ended: the other tabs sign out, and this browser forgets the account (ringing stops here too).
+    const current = stateRef.current;
+    if (current.status === 'signedIn') {
+      setRingingStopped(ringOn(current.profile.userId));
+      channel?.postMessage({ type: 'signedOut', userId: current.profile.userId, notice: 'web.delDone' } satisfies SessionMessage);
+      const userId = current.profile.userId;
+      void forgetAccount(userId, 'deleted');
+    }
+  }, [api, channel]);
   const deletionUnanswered = useCallback((open: boolean) => { deletionOpen.current = open; }, []);
   const signOutAfterDeletion = useCallback((after: StringKey = 'web.delDone') => {
     // The server already ended every session of the account (and cleared nothing in this browser it needs): sign out here.
@@ -406,9 +489,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const dismissReplaced = useCallback(() => setReplaced(null), []);
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, replaced, dismissReplaced }),
+    signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced,
+    dismissReplaced }),
   [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
-    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, replaced, dismissReplaced]);
+    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced]);
 
   return (
     <SessionContext.Provider value={value}>

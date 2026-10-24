@@ -1007,6 +1007,7 @@
   "web.ring.offFailed": { "ko": "이 브라우저는 이제 울리지 않지만 서버에 알리지 못했어요. 다른 브라우저에서 켜려면 다시 시도해 주세요.", "en": "This browser no longer rings, but the server wasn’t told. Try again before turning it on in another browser." },
   "web.ring.promptClosed": { "ko": "알림 허용 창이 닫혔어요. 다시 눌러 ‘허용’을 골라 주세요.", "en": "The permission prompt closed. Select the button again and choose Allow." },
   "web.ring.registerFailed": { "ko": "울리기를 켜지 못했어요. 연결을 확인하고 다시 시도해 주세요.", "en": "Couldn’t turn ringing on. Check the connection and try again." },
+  "web.ring.signedOutNoRing": { "ko": "로그인이 끝나 이 브라우저에서는 알람이 울리지 않아요.", "en": "You’re signed out, so this browser won’t ring alarms." },
   "web.ring.soundFailed": { "ko": "소리를 내지 못했어요. 출력 장치와 음량을 확인해 주세요.", "en": "No sound could be played. Check the output device and volume." },
   "web.ring.storageFailed": { "ko": "이 브라우저의 저장 공간을 열지 못해 이 페이지에서는 울리지 않아요. 새로 고치면 다시 시도해요.", "en": "Couldn’t open this browser’s storage, so this page won’t ring. Reload to try again." },
   "web.ring.switchA11y": { "ko": "{name}의 울림을 끄고 이 브라우저에서 울리기", "en": "Turn off {name} and ring in this browser" },

@@ -1,8 +1,9 @@
 name: Web ringing e2e
 # Browser tests of the web's ringing tabs (web/e2e, Playwright): real Web Locks, storage events between tabs, IndexedDB across a
-# reload, a leader that stops beating. Separate from CI and only when the ringing code or the tests change (2026-10-24): they need
-# Chrome and take about a minute and a half. The runner's preinstalled Google Chrome is used (playwright.config.ts
-# `channel: 'chrome'`); nothing is downloaded.
+# reload, a leader that stops beating — and the deploy Caddyfile's headers (CSP, caching, 404s) on the built app. Separate from
+# CI and only when the ringing code, the tests or the Caddyfile change (2026-10-24): they need Chrome and take about two
+# minutes. The runner's preinstalled Google Chrome is used (playwright.config.ts `channel: 'chrome'`; no browser download);
+# Caddy is the release deploy/compose.yaml pins, checked against its published checksum.
 on:
   push:
     paths:
@@ -10,6 +11,7 @@ on:
       - 'web/src/schedules/ringPrefs.ts'
       - 'web/src/dev/mockApi.ts'
       - 'web/e2e/**'
+      - 'deploy/Caddyfile'
       - 'web/playwright.config.ts'
       - 'web/package.json'
       - 'web/pnpm-lock.yaml'
@@ -20,6 +22,7 @@ on:
       - 'web/src/schedules/ringPrefs.ts'
       - 'web/src/dev/mockApi.ts'
       - 'web/e2e/**'
+      - 'deploy/Caddyfile'
       - 'web/playwright.config.ts'
       - 'web/package.json'
       - 'web/pnpm-lock.yaml'
@@ -43,7 +46,17 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm -C web install --frozen-lockfile
       - run: google-chrome --version
+      # The deploy Caddyfile's headers on the built app (e2e/caddy.spec.ts): the Caddy release deploy/compose.yaml uses, checked.
+      - run: pnpm -C web build
+      - run: |
+          curl -sSL -o /tmp/caddy.tgz https://github.com/caddyserver/caddy/releases/download/v2.10.0/caddy_2.10.0_linux_amd64.tar.gz
+          curl -sSL -o /tmp/caddy-checksums.txt https://github.com/caddyserver/caddy/releases/download/v2.10.0/caddy_2.10.0_checksums.txt
+          want=$(grep " caddy_2.10.0_linux_amd64.tar.gz$" /tmp/caddy-checksums.txt | cut -d' ' -f1)
+          echo "$want  /tmp/caddy.tgz" | sha512sum -c -
+          tar -xzf /tmp/caddy.tgz -C /tmp caddy
       - run: pnpm -C web test:e2e
+        env:
+          LARMU_CADDY: /tmp/caddy
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

@@ -28,3 +28,11 @@ export function emitMissed(missed: Occ[], here: boolean): void {
 }
 
 export const lastRingEvents = () => last;
+
+/**
+ * The session ended (W13): forget the last decisions (they name this account's alarms). Listeners are not dropped — they belong
+ * to mounted components, which unsubscribe themselves when the signed-in pages go.
+ */
+export function resetRingEvents(): void {
+  last = { ring: [], missed: [], here: false };
+}

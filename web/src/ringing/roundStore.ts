@@ -39,8 +39,12 @@ export interface RoundStore {
   /** Keeps the last plan for a reload or a takeover without the network (fenced like [replace]). */
   savePlan(cached: CachedPlan, epoch: number): Promise<boolean>;
   cachedPlan(): Promise<CachedPlan | null>;
-  /** Sign-out / account switch (W13). */
-  clear(): Promise<void>;
+  /**
+   * Signing out (W13): keep only what stops this account's rounds from ringing again if it signs in here again before they
+   * expire — per occurrence its id, cycle, times and how it ended (a ring in progress counts as ended), without its title or
+   * any other detail — and drop the cached plan and the beat. The epoch stays: a tab of the old session is still fenced out.
+   */
+  forget(now: number): Promise<void>;
   close(): void;
 }
 
@@ -51,6 +55,57 @@ const BEAT = 'beat';
 const PLAN = 'plan';
 
 export const roundDbName = (userId: string) => `larmu-ring-${userId}`;
+const DB_PREFIX = 'larmu-ring-';
+/** The names this browser opened, for browsers without `indexedDB.databases()` (W13 deletes another account's). */
+const KNOWN = 'larmu.ring.dbs';
+
+/**
+ * What a signed-out account keeps (W13): rounds not expired that rang or ended here, stripped to their keys and times — a
+ * ring in progress becomes ended (signing out stops it), a round still waiting is dropped (it may ring after signing in).
+ */
+export function forgotten(rows: Occ[], now: number): Occ[] {
+  return rows.filter((o) => now < o.expiresAt && o.status !== 'waiting').map((o) => ({
+    occurrenceId: o.occurrenceId, alarmId: o.alarmId, cycle: o.cycle, dueAt: o.dueAt, lateUntil: o.lateUntil, expiresAt: o.expiresAt,
+    status: o.status === 'ringing' ? 'ended' : o.status, ...(o.status === 'ringing' || o.end ? { end: o.end ?? 'stopped' } : {}),
+    why: o.why, localSnoozes: o.localSnoozes, serverUntil: o.serverUntil, missedSeen: true,
+    // No title, label or other detail of the alarm: the next plan read fills it in again.
+    item: undefined as unknown as Occ['item'],
+  }));
+}
+
+function remember(name: string): void {
+  try {
+    const known = new Set<string>(JSON.parse(localStorage.getItem(KNOWN) ?? '[]'));
+    if (known.has(name)) return;
+    known.add(name);
+    localStorage.setItem(KNOWN, JSON.stringify([...known]));
+  } catch { /* best effort */ }
+}
+
+/** Deletes one account's round database (W13: another account signed in here, or the account is being deleted). */
+export function deleteRoundStore(userId: string, factory: IDBFactory = indexedDB): Promise<void> {
+  return new Promise((resolve) => {
+    const r = factory.deleteDatabase(roundDbName(userId));
+    r.onsuccess = r.onerror = r.onblocked = () => resolve();
+  });
+}
+
+/** Deletes the round databases of every account but [keep] (W13: signing in as another account). */
+export async function deleteRoundStores(keep: string | null, factory: IDBFactory = indexedDB): Promise<void> {
+  let names: string[] = [];
+  try { names = JSON.parse(localStorage.getItem(KNOWN) ?? '[]'); } catch { names = []; }
+  try {
+    const listed = await factory.databases?.();
+    if (listed) names = [...new Set([...names, ...listed.map((d) => d.name ?? '')])];
+  } catch { /* not supported: the remembered names */ }
+  const doomed = names.filter((n) => n.startsWith(DB_PREFIX) && n !== (keep === null ? null : roundDbName(keep)));
+  await Promise.all(doomed.map((name) => new Promise<void>((resolve) => {
+    const r = factory.deleteDatabase(name);
+    // Other tabs close their connections when they hear the session change (onversionchange); either way it ends.
+    r.onsuccess = r.onerror = r.onblocked = () => resolve();
+  })));
+  try { localStorage.setItem(KNOWN, JSON.stringify(names.filter((n) => !doomed.includes(n) && n.startsWith(DB_PREFIX)))); } catch { /* best effort */ }
+}
 
 /**
  * A round may start ringing only if it has not: no row, an earlier cycle, or this cycle still waiting. Every snooze — here or
@@ -75,6 +130,9 @@ export async function openRoundStore(userId: string, factory: IDBFactory = index
     if (!db.objectStoreNames.contains(META)) db.createObjectStore(META);
   };
   const db = await req(open);
+  remember(roundDbName(userId));
+  // Another tab deletes this database (account switched or deleted) or a newer version opens it: let go at once.
+  db.onversionchange = () => db.close();
 
   /** Runs [body] in one readwrite transaction over both stores; resolves with its value once the transaction committed. */
   const write = async <T,>(body: (occ: IDBObjectStore, meta: IDBObjectStore) => Promise<T>): Promise<T> => {
@@ -154,9 +212,14 @@ export async function openRoundStore(userId: string, factory: IDBFactory = index
       const tx = db.transaction(META, 'readonly');
       return ((await req(tx.objectStore(META).get(PLAN))) as CachedPlan | undefined) ?? null;
     },
-    async clear() {
-      // Keep the epoch: a tab of the old session must still be fenced out after the rows are gone.
-      await write(async (occ, meta) => { occ.clear(); meta.delete(BEAT); meta.delete(PLAN); });
+    async forget(now) {
+      await write(async (occ, meta) => {
+        const rows = (await req(occ.getAll())) as Occ[];
+        occ.clear();
+        for (const o of forgotten(rows, now)) occ.put(o);
+        meta.delete(BEAT);
+        meta.delete(PLAN);
+      });
     },
     close: () => db.close(),
   };
@@ -188,7 +251,7 @@ export function memoryRoundStore(): RoundStore {
     lastBeat: async () => beat,
     async savePlan(cached, e) { if (e !== epoch) return false; plan = cached; return true; },
     cachedPlan: async () => plan,
-    async clear() { rows = new Map(); beat = null; plan = null; },
+    async forget(now) { rows = new Map(forgotten([...rows.values()], now).map((o) => [o.occurrenceId, o])); beat = null; plan = null; },
     close() {},
   };
 }

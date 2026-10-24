@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { newIdempotencyKey } from '../api';
+import { heldInviteToken, holdInviteToken } from '../groups/inviteToken';
+import { translate } from '../i18n/strings';
+import type { ChannelLike } from '../ringing/leader';
+import { emitRing, lastRingEvents } from '../ringing/ringBus';
+import { backend, errorBody, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
+import '../test/dom';
+import { useSession, type SessionMessage } from './SessionProvider';
+
+const T = (key: Parameters<typeof translate>[1]) => translate('ko', key);
+
+/** This tab's channel and a way to speak as another tab of the same browser. */
+function tabs() {
+  const sent: SessionMessage[] = [];
+  let mine: ChannelLike | null = null;
+  const factory = () => {
+    mine = { onmessage: null, postMessage: (m: unknown) => { sent.push(m as SessionMessage); }, close() {} };
+    return mine;
+  };
+  const fromOther = (m: SessionMessage) => act(async () => { mine?.onmessage?.({ data: m } as MessageEvent); await new Promise((r) => setTimeout(r, 0)); });
+  return { factory, sent, fromOther };
+}
+
+/** One write through the session's client (as a page would). */
+function Writer({ onDone }: { onDone(ok: boolean): void }) {
+  const { api, state } = useSession();
+  if (state.status !== 'signedIn') return null;
+  return <button type="button" onClick={async () => onDone((await api.revokeConsent('7c9e6679-7425-40de-944b-e07fc1f90ae7', { type: 'DISMISS' }, key)).ok)}>write</button>;
+}
+const key = newIdempotencyKey();
+const participation = {
+  alarmId: '7c9e6679-7425-40de-944b-e07fc1f90ae7', userId: USER_ID, optedIn: true, revision: '2', snoozeMinutes: 9, dismissScope: 'SELF_DEVICES',
+  snoozeScope: 'SELF_DEVICES', allowRemoteDismiss: false, allowRemoteSnooze: false, dismissConsentEpoch: '2', snoozeConsentEpoch: '1',
+};
+
+describe('W13 the browser\'s tabs share one session', () => {
+  it('signing out tells the other tabs and forgets the account here: ringing intent, per-alarm list, invite token, last ring decisions', async () => {
+    localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
+    localStorage.setItem('larmu.ring.off.' + USER_ID, JSON.stringify(['a1']));
+    holdInviteToken('tok-0123456789abcdef');
+    emitRing([{ occurrenceId: 'o1' } as never], true);
+    const t = tabs();
+    const b = backend();
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+    expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: 'web.signedOut' }]);
+    expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBeNull();
+    expect(localStorage.getItem('larmu.ring.off.' + USER_ID)).toBeNull();
+    expect(heldInviteToken()).toBeNull();
+    expect(lastRingEvents().ring).toEqual([]);
+    // It was set to ring here: the sign-in page says it does not now.
+    expect(screen.getByText(T('web.ring.signedOutNoRing'))).toBeTruthy();
+  });
+
+  it('another tab signed out: this one goes to the sign-in page with the reason (no server call, no “sign in again”)', async () => {
+    const t = tabs();
+    const b = backend();
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
+    await screen.findByRole('navigation');
+    await t.fromOther({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' });
+    expect(await screen.findByText(T('web.sessionReplaced'))).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();
+    expect(b.seen.some((r) => r.path === '/sessions/revoke')).toBe(false);
+    expect(t.sent).toEqual([]); // it does not echo
+  });
+
+  it('another tab signed in again as the same account: this tab\'s “sign in again” dialog closes and the write repeats in the new session', async () => {
+    let expired = true;
+    const done: { ok?: boolean } = {};
+    const t = tabs();
+    const b = backend({ handle: (s) => {
+      if (s.path.endsWith('/consents/revoke')) return expired ? { status: 401, body: errorBody('UNAUTHENTICATED') } : { body: participation };
+      return undefined;
+    } });
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Writer onDone={(ok) => { done.ok = ok; }} /> });
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
+    expired = false; // the other tab's sign-in made a new session (cookie)
+    await t.fromOther({ type: 'signedIn', userId: USER_ID });
+    await waitFor(() => expect(done.ok).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(b.seen.filter((r) => r.path === '/sessions/csrf').length).toBeGreaterThanOrEqual(2); // the new session's CSRF token
+  });
+
+  it('another tab signed in as another account: this tab follows it (the old account\'s pages go)', async () => {
+    const t = tabs();
+    let who = USER_ID;
+    const b = backend({ handle: (s) => (s.path === '/account/profile' && who === OTHER_USER
+      ? { body: { userId: OTHER_USER, displayName: '태오', email: 't@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul',
+        hourCycle: 'H23', age16ConfirmedAt: '2026-10-01T00:00:00Z', agePolicyVersion: '1', termsVersion: '1', privacyVersion: '1', profileRevision: '1' } }
+      : undefined) });
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
+    await screen.findByText('지민');
+    who = OTHER_USER;
+    await t.fromOther({ type: 'signedIn', userId: OTHER_USER });
+    expect(await screen.findByText('태오')).toBeTruthy();
+  });
+
+  it('signing in here tells the other tabs, and other accounts\' settings in this browser go', async () => {
+    localStorage.setItem('larmu.ring.on.' + OTHER_USER, 'row-9');
+    localStorage.setItem('larmu.ring.off.' + OTHER_USER, '["x"]');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
+    const t = tabs();
+    const b = backend({ signedIn: false });
+    renderApp({ fetcher: b.fetcher, tokenSource: tokens(), sessionChannel: t.factory });
+    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(t.sent).toEqual([{ type: 'signedIn', userId: USER_ID }]);
+    expect(localStorage.getItem('larmu.ring.on.' + OTHER_USER)).toBeNull();
+    expect(localStorage.getItem('larmu.ring.off.' + OTHER_USER)).toBeNull();
+    expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBe('row-1'); // this account's own setting stays
+  });
+
+  it('“later” after the session ran out: the other tabs follow; this account\'s settings stay for the next sign-in', async () => {
+    localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
+    const t = tabs();
+    const b = backend({ handle: (s) => (s.path.endsWith('/consents/revoke') ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Writer onDone={() => {}} /> });
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '나중에 할게요' })); });
+    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+    expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
+    expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBe('row-1');
+  });
+});
+
+describe('W13 a plan about another account', () => {
+  it('reading the profile again finds another account (signed in elsewhere in this browser): this tab switches to it', async () => {
+    let who = USER_ID;
+    const b = backend({ handle: (s) => (s.path === '/account/profile' && who === OTHER_USER
+      ? { body: { userId: OTHER_USER, displayName: '태오', email: 't@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul',
+        hourCycle: 'H23', age16ConfirmedAt: '2026-10-01T00:00:00Z', agePolicyVersion: '1', termsVersion: '1', privacyVersion: '1', profileRevision: '1' } }
+      : undefined) });
+    function Reload() {
+      const { reloadProfile } = useSession();
+      return <button type="button" onClick={() => { void reloadProfile(); }}>reload</button>;
+    }
+    renderApp({ fetcher: b.fetcher, children: <Reload /> });
+    await screen.findByText('지민');
+    who = OTHER_USER; // RingRuntime's /ring-plan answered about OTHER_USER → onAccountMismatch → reloadProfile
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'reload' })); });
+    expect(await screen.findByText('태오')).toBeTruthy();
+  });
+});
+
+describe('W1·W2 review R1 — only the sign-in\'s own requests skip “sign in again”', () => {
+  it('a read that gets 401 while the Google popup is open joins the dialog and succeeds after signing in', async () => {
+    let expired = true;
+    let googleDone: (() => void) | null = null;
+    const done: { first?: boolean; second?: boolean } = {};
+    const source = { calls: 0, prepare() {}, async googleAccount() { source.calls++; await new Promise<void>((r) => { googleDone = r; }); return { idToken: 'id-token', displayName: '지민' }; } };
+    const b = backend({ handle: (s) => {
+      if (s.path.endsWith('/consents/revoke')) return expired ? { status: 401, body: errorBody('UNAUTHENTICATED') } : { body: participation };
+      if (s.path === '/sessions/web') { expired = false; return undefined; }
+      return undefined;
+    } });
+    function TwoWriters() {
+      const { api, state } = useSession();
+      if (state.status !== 'signedIn') return null;
+      return (
+        <>
+          <button type="button" onClick={async () => { done.first = (await api.revokeConsent('7c9e6679-7425-40de-944b-e07fc1f90ae7', { type: 'DISMISS' }, key)).ok; }}>first</button>
+          <button type="button" onClick={async () => { done.second = (await api.revokeConsent('7c9e6679-7425-40de-944b-e07fc1f90ae7', { type: 'SNOOZE' }, newIdempotencyKey())).ok; }}>second</button>
+        </>
+      );
+    }
+    renderApp({ fetcher: b.fetcher, tokenSource: source, children: <TwoWriters /> });
+    await screen.findByRole('navigation');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'first' })); });
+    const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
+    // The popup is open; meanwhile another request of the old session gets 401 too.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'second' })); await new Promise((r) => setTimeout(r, 0)); });
+    expect(done.second).toBeUndefined(); // waiting for the sign-in, not failed
+    await act(async () => { googleDone?.(); await new Promise((r) => setTimeout(r, 0)); });
+    await waitFor(() => expect(done.first).toBe(true));
+    await waitFor(() => expect(done.second).toBe(true));
+  });
+});

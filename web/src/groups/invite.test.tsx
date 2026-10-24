@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { backend, errorBody, GROUP_ID, renderApp, tokens, type BackendOptions } from '../test/backend';
 import '../test/dom';
-import { forgetInviteToken } from './InvitePage';
+import { forgetInviteToken } from './inviteToken';
 
 const TOKEN = 'tok_ABCDEFGHIJKLMNOPQRSTUV';
 const withToken = (r: { body: unknown; path: string }) => JSON.stringify(r).includes(TOKEN);

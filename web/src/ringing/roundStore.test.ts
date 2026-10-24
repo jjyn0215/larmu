@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import type { Occ } from './ledger';
-import { mayStart, openRoundStore } from './roundStore';
+import { deleteRoundStores, mayStart, openRoundStore } from './roundStore';
 
 const occ = (id: string, o: Partial<Occ> = {}): Occ => ({
   occurrenceId: id, alarmId: `a-${id}`, cycle: 0, dueAt: 1_000, lateUntil: 601_000, expiresAt: 3_601_000, status: 'waiting', why: 'planned',
@@ -60,9 +60,32 @@ describe('W11 round store (IndexedDB, fake-indexeddb)', () => {
     await a.beat({ epoch: e, at: 5_000 });
     expect(await a.lastBeat()).toEqual({ epoch: e, at: 5_000 });
     expect((await b.all()).size).toBe(0);
-    await a.clear();
-    expect((await a.all()).size).toBe(0);
+    await a.forget(0);
+    expect((await a.all()).size).toBe(0); // o1 was still waiting: nothing to keep
     expect(await a.lastBeat()).toBeNull();
     expect(await a.epoch()).toBe(e);
+  });
+
+  it('[W13] signing out keeps, without titles, which rounds rang or ended here (until they expire); another account\'s database goes', async () => {
+    const factory = new IDBFactory();
+    const a = await openRoundStore('u1', factory);
+    const e = await a.acquireEpoch();
+    await a.replace([{ ...occ('rang'), status: 'ringing', startedAt: 1 }, { ...occ('done'), status: 'ended', end: 'dismissed', by: 'here' },
+      occ('waiting'), { ...occ('old'), status: 'ended', expiresAt: 10 }], e);
+    await a.savePlan({ plan: {} as never, offset: 0, savedAt: 0 }, e);
+    await a.forget(100);
+    const kept = await a.all();
+    expect([...kept.keys()].sort()).toEqual(['done', 'rang']);
+    expect(kept.get('rang')).toMatchObject({ status: 'ended', end: 'stopped', cycle: 0 });
+    expect(kept.get('done')).toMatchObject({ status: 'ended', end: 'dismissed' });
+    for (const o of kept.values()) expect(o.item).toBeUndefined(); // no title or other detail of the alarm
+    expect(await a.cachedPlan()).toBeNull();
+    expect(await a.epoch()).toBe(e);
+    a.close();
+    const b = await openRoundStore('u2', factory);
+    b.close();
+    await deleteRoundStores('u2', factory);
+    const names = (await factory.databases()).map((d) => d.name);
+    expect(names).toEqual(['larmu-ring-u2']);
   });
 });

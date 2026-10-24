@@ -57,6 +57,11 @@ export interface RequestOptions<T> {
   schema: z.ZodType<T> | null;
   /** Extra request headers (the deletion status token). */
   headers?: Record<string, string>;
+  /**
+   * false: a 401 is this request's answer, never a reason to sign in again — a request made while signing in (the profile right
+   * after the session answer) would otherwise wait on its own re-login (W1·W2 review R1: only those, not every request then).
+   */
+  relogin?: false;
 }
 
 export interface ApiClientOptions {
@@ -104,7 +109,8 @@ export class ApiClient {
     for (;;) {
       if (!refreshed && answer.status === 403 && answer.error?.code === 'CSRF_REQUIRED' && (await this.refreshCsrf())) {
         refreshed = true;
-      } else if (!reloggedIn && answer.status === 401 && this.relogin && mayRelogin(path, answer.error?.code) && (await this.relogin(answer.error))) {
+      } else if (!reloggedIn && answer.status === 401 && this.relogin && options.relogin !== false && mayRelogin(path, answer.error?.code)
+        && (await this.relogin(answer.error))) {
         reloggedIn = true;
         this.clearSession();
       } else {
@@ -191,7 +197,8 @@ export class ApiClient {
   enroll(body: S.EnrollRequest) { return this.request('POST', '/account/enroll', { body, schema: S.ProfileDto }); }
   /** Recent Google sign-in for the rights API (D8). */
   reauth(idToken: string) { return this.request('POST', '/sessions/reauth', { body: { idToken }, schema: S.ReauthResponse }); }
-  profile() { return this.request('GET', '/account/profile', { schema: S.ProfileDto }); }
+  /** [relogin] false: while signing in (its 401 is the answer, R1). */
+  profile(options: { relogin?: false } = {}) { return this.request('GET', '/account/profile', { schema: S.ProfileDto, relogin: options.relogin }); }
   updatePreferences(body: S.PreferencesUpdate, key: string) { return this.request('PATCH', '/account/preferences', { body, idempotencyKey: key, schema: S.ProfileDto }); }
   updateProfile(body: S.ProfileUpdate, key: string) { return this.request('PATCH', '/account/profile', { body, idempotencyKey: key, schema: S.ProfileDto }); }
   accountData() { return this.request('GET', '/account/data', { schema: S.AccountData }); }

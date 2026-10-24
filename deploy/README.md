@@ -25,6 +25,11 @@ Docker 접근은 2026-10-15 승인된 `sudo -n usermod -aG docker ubuntu`로 설
 - `compose.oracle.yaml`은 Tailscale IP를 고정하고 server/DB/backup 호스트 포트를 만들지 않는다.
 - 제품 API `/api/v1/...`, health `/api/health`, 웹 base `/api/v1`. Caddy `handle /api/*`로 prefix 보존.
 - 내부 HTTP만 사용한다. 공개 도메인/공인 TLS는 구성하지 않는다.
+- 웹 응답 헤더(W13, `Caddyfile` `web_headers`): CSP(`script-src 'self' https://apis.google.com`, `style-src 'self'`, `worker-src 'self'`,
+  `connect-src 'self'` + Google Identity Toolkit·Secure Token, `frame-src https://<Firebase auth domain>`, `frame-ancestors 'none'` 등),
+  `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`. 캐시는 `/assets/*` 1년 immutable, `/fonts/*` 30일, 그 밖(앱 페이지)
+  `no-cache`. `/assets/*`·`/fonts/*`에 없는 파일은 앱 페이지가 아니라 404. **배포 전 `.env`에 `LARMU_FIREBASE_AUTH_DOMAIN`**(웹 빌드의
+  `VITE_FIREBASE_AUTH_DOMAIN`과 같은 값)을 넣어야 웹 Google 로그인이 CSP에 막히지 않는다. 비우면 Caddy는 뜨지만 웹 로그인 팝업이 막힌다.
 
 로컬 개발용 `compose.yaml`은 localhost:8088을 기본으로 사용하는 별도 구성이다.
 운영에는 **runtime 전용 compose.oracle.yaml**을 사용해 원격 Gradle 빌드를 막는다.

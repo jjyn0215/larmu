@@ -12,6 +12,7 @@ import { ToastProvider } from '../layout/Toaster';
 import type { IdTokenSource } from '../session/googleSignIn';
 import { SignInError } from '../session/googleSignIn';
 import { RingingEnvContext, type RingingEnv } from '../ringing/env';
+import type { ChannelLike } from '../ringing/leader';
 import { SessionProvider } from '../session/SessionProvider';
 import { Providers } from './dom';
 
@@ -234,13 +235,15 @@ export function tokens(result: () => string | SignInError = () => 'id-token', di
   return source;
 }
 
-export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children }: {
+export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children, sessionChannel = null }: {
   fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang; shell?: Partial<ShellStatus>; ringingEnv?: RingingEnv; children?: ReactNode;
+  /** The other tabs (W13); none unless a test gives one. */
+  sessionChannel?: (() => ChannelLike | null) | null;
 }) {
   const app = (
     <Providers lang={lang}>
       <ToastProvider>
-        <SessionProvider fetch={fetcher} tokenSource={tokenSource}>
+        <SessionProvider fetch={fetcher} tokenSource={tokenSource} sessionChannel={sessionChannel}>
           <RingingEnvContext.Provider value={ringingEnv ?? null}>
             <AppRoutes />
             {children}

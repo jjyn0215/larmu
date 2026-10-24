@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+// No code generation (zod's JIT tries `new Function`): the CSP has no 'unsafe-eval' (W13, deploy/Caddyfile), and the test of
+// whether it may would itself be reported as a violation.
+z.config({ jitless: true });
+
 /*
  * PRD 7.2 answers as the web reads them. Mirror of shared `protocol/Api.kt`·`Messages.kt` (written by hand, PRD 10 "OpenAPI 생성
  * P1"); `pnpm test:contract` parses real route answers written by the server tests (WebContractTest) with these schemas, and

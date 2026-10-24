@@ -402,6 +402,31 @@ describe('W8 scheduler (fake timers and Worker core; real background timing is t
     b.scheduler.stop();
   });
 
+  it('[W13] signed out and in again (same account) inside the late window: a round dismissed here before does not ring again', async () => {
+    const T0 = LOCAL_START + MIN;
+    const store = memoryRoundStore();
+    const a = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch() });
+    a.scheduler.start();
+    await vi.advanceTimersByTimeAsync(2 * MIN); // rang at T0
+    expect(a.rings.flat()).toHaveLength(1);
+    expect(await a.scheduler.act('dismissHere', 'o1', 0)).toBe(true);
+    a.scheduler.stop();
+    await store.forget(Date.now()); // signed out: titles and the plan go, the keys stay
+    expect([...(await store.all()).values()][0].item).toBeUndefined();
+    const b = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch() });
+    b.scheduler.start();
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(b.rings).toEqual([]);
+    b.scheduler.stop();
+    // Without those keys (everything deleted, as a plain clear would), the same round rings again, late.
+    const empty = memoryRoundStore();
+    const c = setup({ items: () => [item('o1', T0)], store: empty, epoch: await empty.acquireEpoch() });
+    c.scheduler.start();
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(c.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
+    c.scheduler.stop();
+  });
+
   it('[W11] fenced: another tab took the epoch; this scheduler rings nothing and stops', async () => {
     const T0 = LOCAL_START + 2 * MIN;
     const store = memoryRoundStore();

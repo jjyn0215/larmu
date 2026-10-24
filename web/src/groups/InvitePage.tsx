@@ -10,6 +10,7 @@ import { navigate } from '../router/router';
 import { useLoad } from '../schedules/data';
 import { SignInForm, SignupPanel } from '../session/LoginPage';
 import { useSession } from '../session/SessionProvider';
+import { forgetInviteToken, heldInviteToken, holdInviteToken } from './inviteToken';
 
 /** The token of `https://larmu.app/invite#<token>`: only in the fragment (never sent in a URL or logged, m4-api-gap 2.3). */
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
@@ -17,22 +18,19 @@ const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFound', 410: 'web.inv.gone', 429: 'web.inv.tooMany' };
 
 /**
- * The invite token, in this page's memory only (review H1): Firebase's sign-in popup sends `location.href` to its auth domain
- * as `redirectUrl`, so a token left in the fragment would leave the browser when someone signs in here. The first render moves
- * it out of the address bar (`/invite`, replace); a reload therefore loses it — the page asks to open the link again.
+ * The invite token, in this page's memory only (review H1, `inviteToken.ts`): Firebase's sign-in popup sends `location.href`
+ * to its auth domain as `redirectUrl`, so a token left in the fragment would leave the browser when someone signs in here. The
+ * first render moves it out of the address bar (`/invite`, replace); a reload therefore loses it — the page asks to open the
+ * link again. 'none': no token (reload, plain /invite); 'bad': not an invite token; else the token.
  */
-let heldToken: string | null = null;
-export function forgetInviteToken(): void { heldToken = null; }
-
-/** 'none': no token (reload, plain /invite); 'bad': not an invite token; else the token. */
 function takeInviteToken(): string | 'none' | 'bad' {
   const fromHash = window.location.hash.replace(/^#/, '');
   if (fromHash) {
     window.history.replaceState(window.history.state, '', '/invite'); // before anything (the Google popup) can read the address
-    heldToken = TOKEN.test(fromHash) ? fromHash : null;
-    return heldToken ?? 'bad';
+    holdInviteToken(TOKEN.test(fromHash) ? fromHash : null);
+    return heldInviteToken() ?? 'bad';
   }
-  return heldToken ?? 'none';
+  return heldInviteToken() ?? 'none';
 }
 
 /**
