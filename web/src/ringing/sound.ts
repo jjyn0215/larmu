@@ -76,7 +76,16 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
       for (let i = 0; i < 4; i++) beep(ctx, start + i * 0.5, 0.3, i % 2 ? 660 : 880);
       return true;
     },
-    startRing() { ringing = true; play(); },
+    startRing() {
+      ringing = true;
+      // Suspended since a freeze while this tab did not lead (review S1): wake it before playing; if it will not wake, the
+      // page's sound counts as locked again (the band and the ring screen offer to turn it on).
+      if (ctx && state === 'ok' && ctx.state === 'suspended') {
+        void ctx.resume().then(play, () => set('locked'));
+        return;
+      }
+      play();
+    },
     stopRing() { ringing = false; silence(); },
     suspend() { void ctx?.suspend().catch(() => {}); },
     resume() { if (ctx && state === 'ok') void ctx.resume().then(play, () => {}); },

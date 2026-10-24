@@ -22,6 +22,7 @@ import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode.Companion.BadRequest
+import io.ktor.http.HttpStatusCode.Companion.Conflict
 import io.ktor.http.HttpStatusCode.Companion.Created
 import io.ktor.http.HttpStatusCode.Companion.Forbidden
 import io.ktor.http.HttpStatusCode.Companion.NotFound
@@ -320,6 +321,30 @@ class S1cTest {
             env.clock.current = FIRST_PLANNED + 60.minutes
             web.act(b, "DISMISS", at = env.clock.now()).expect(UnprocessableEntity, "OCCURRENCE_CLOSED")
             web.act(a, "DISMISS", at = env.clock.now()).expect(UnprocessableEntity, "OCCURRENCE_CLOSED")
+        }
+    }
+
+    /**
+     * W9 review L4: a new leader tab does not know the old leader's action IDs (they are per tab), so a press there sends a new
+     * actionId — with the member revision it last read. If the old leader's snooze was already accepted, that base is stale: the
+     * server refuses a second snooze (no second snooze spent). A dismiss is not revision-gated (shared `ActionGate`: dismiss
+     * wins, terminal) — accepted, which is what the person pressed.
+     */
+    @Test fun webSecondActionWithStaleBaseIsRefused() = TestEnv().use { env ->
+        env.http {
+            val bob = user("bob")
+            val a = bob.personalAlarm("A")
+            val web = web("bob")
+            val occ = occurrenceId(a)
+            env.clock.current = FIRST_PLANNED + 30.seconds
+            bob.ringing(a, seq = 1).expect(OK)
+            val first = web.act(a, "SNOOZE", base = 0L, at = env.clock.now(), actionId = UUID.randomUUID().toString()).expect(OK).decode<ActionResponse>()
+            assertEquals(1, first.state.revision)
+            env.clock.advance(2.seconds)
+            web.act(a, "SNOOZE", base = 0L, at = env.clock.now(), actionId = UUID.randomUUID().toString()).expect(Conflict, "MEMBER_REVISION_CONFLICT")
+            assertEquals(1 to 0, env.gate(bob.userId, occ)) // one snooze spent
+            val dismissed = web.act(a, "DISMISS", base = 0L, at = env.clock.now(), actionId = UUID.randomUUID().toString()).expect(OK).decode<ActionResponse>()
+            assertEquals(OwnKind.DISMISSED, dismissed.state.kind); assertEquals(2, dismissed.state.revision)
         }
     }
 

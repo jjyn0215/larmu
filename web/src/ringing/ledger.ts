@@ -61,6 +61,8 @@ export interface Occ {
    */
   missedDue?: number;
   missedSeen?: boolean;
+  /** Its one silent notification was shown (W10 review L5: not again after a reload or a takeover). */
+  missedNotified?: boolean;
   /** The latest server item (title, memberRevision, snoozeMinutes for W9). */
   item: RingPlanEntry;
 }
@@ -262,6 +264,8 @@ export interface MissedRound {
   alarmId: string;
   item: RingPlanEntry;
   dueAt: number;
+  /** Its notification was already shown (by this or an earlier leader). */
+  notified: boolean;
 }
 
 /** What every tab of this browser shows (the leader makes it, W11 shares it). */
@@ -280,7 +284,7 @@ export function viewOf(ledger: Ledger, now: number): RingView {
   for (const occ of ledger.values()) {
     if (occ.off) continue; // turned off here: no screen, band or missed alarm for it
     if (occ.missedDue !== undefined && !occ.missedSeen && occ.status !== 'ended' && now < occ.expiresAt) {
-      missed.push({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, item: occ.item, dueAt: occ.missedDue });
+      missed.push({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, item: occ.item, dueAt: occ.missedDue, notified: occ.missedNotified === true });
     }
     if (occ.status === 'ringing' && occ.startedAt !== undefined) {
       ringing.push({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle, item: occ.item, startedAt: occ.startedAt,
@@ -327,5 +331,36 @@ export function ackMissed(ledger: Ledger, occurrenceId: string): Map<string, Occ
   if (!occ || occ.missedDue === undefined || occ.missedSeen) return null;
   const next = new Map(ledger);
   next.set(occurrenceId, { ...occ, missedSeen: true });
+  return next;
+}
+
+/** W10 review L5: the missed alarm's silent notification was shown — kept, so a reload or a new leader does not show it again. */
+export function markMissedNotified(ledger: Ledger, occurrenceId: string): Map<string, Occ> | null {
+  const occ = ledger.get(occurrenceId);
+  if (!occ || occ.missedDue === undefined || occ.missedNotified) return null;
+  const next = new Map(ledger);
+  next.set(occurrenceId, { ...occ, missedNotified: true });
+  return next;
+}
+
+/**
+ * “내 기기 모두” was accepted by the server (W9 review L3): stop that round here at once instead of waiting for the next read —
+ * dismissed, or the next cycle at the server's snooze [until] (recorded as the server `until`, so reading it again starts nothing
+ * new). Null when that round moved on meanwhile.
+ */
+export function settledByAll(ledger: Ledger, occurrenceId: string, cycle: number, type: 'DISMISS' | 'SNOOZE', until?: number): Map<string, Occ> | null {
+  const occ = ledger.get(occurrenceId);
+  if (!occ || occ.cycle !== cycle || occ.status === 'ended') return null;
+  const next = new Map(ledger);
+  if (type === 'DISMISS' || until === undefined) {
+    next.set(occurrenceId, { ...occ, status: 'ended', end: 'dismissed', by: 'all' });
+    return next;
+  }
+  const width = occ.lateUntil - occ.dueAt;
+  next.set(occurrenceId, {
+    occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle + 1, dueAt: until, lateUntil: until + width, expiresAt: occ.expiresAt, status: 'waiting',
+    why: 'serverSnooze', serverUntil: until, item: occ.item, localSnoozes: occ.localSnoozes, by: 'all', missedDue: occ.missedDue, missedSeen: occ.missedSeen,
+    missedNotified: occ.missedNotified,
+  });
   return next;
 }

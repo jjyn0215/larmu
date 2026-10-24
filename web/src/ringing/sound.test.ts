@@ -2,14 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UNLOCK_TIMEOUT_MS, webAudio } from './sound';
 
 /** AudioContext double: `resume` settles only when [allow] says so (a real click), else never (no user gesture). */
-function fakeContext(allow: () => boolean) {
-  const made: { state: AudioContextState }[] = [];
+function fakeContext(allow: () => boolean, refuse: () => boolean = () => false) {
+  const made: { state: AudioContextState; sources: number }[] = [];
   class Ctx {
     state: AudioContextState = 'suspended';
     currentTime = 0;
+    sampleRate = 8_000;
+    sources = 0;
     destination = {};
     constructor() { made.push(this); }
-    resume() { return allow() ? (this.state = 'running', Promise.resolve()) : new Promise<void>(() => {}); }
+    resume() {
+      if (refuse()) return Promise.reject(new DOMException('no', 'NotAllowedError'));
+      return allow() ? (this.state = 'running', Promise.resolve()) : new Promise<void>(() => {});
+    }
+    suspend() { this.state = 'suspended'; return Promise.resolve(); }
+    createBuffer(_channels: number, length: number) { const data = new Float32Array(length); return { getChannelData: () => data }; }
+    createBufferSource() { this.sources++; return { buffer: null, loop: false, connect: () => {}, start: () => {}, stop: () => {}, disconnect: () => {} }; }
     createOscillator() { return { type: '', frequency: { value: 0 }, connect: (n: unknown) => n, start() {}, stop() {} }; }
     createGain() { const g = { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (n: unknown) => n }; return g; }
   }
@@ -41,5 +49,35 @@ describe('W7 page sound (unlock on a user gesture)', () => {
     const audio = webAudio(undefined);
     expect(audio.state()).toBe('unsupported');
     expect(await audio.playTest()).toBe(false);
+  });
+});
+
+describe('W9 ringing sound after a freeze (review S1)', () => {
+  it('suspended by a freeze while another tab led: leading again, the ring wakes it before playing', async () => {
+    const { Ctx, made } = fakeContext(() => true);
+    const audio = webAudio(Ctx);
+    await audio.unlock();
+    audio.suspend(); // frozen; woken as a follower, so not resumed
+    await Promise.resolve();
+    expect(made[0].state).toBe('suspended');
+    audio.startRing(); // the leader again
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(made[0].state).toBe('running');
+    expect(made[0].sources).toBe(1);
+    expect(audio.state()).toBe('ok');
+  });
+
+  it('a context that will not wake: the page\'s sound counts as locked again (the band offers to turn it on)', async () => {
+    let refuse = false;
+    const { Ctx, made } = fakeContext(() => true, () => refuse);
+    const audio = webAudio(Ctx);
+    await audio.unlock();
+    audio.suspend();
+    refuse = true;
+    audio.startRing();
+    for (let k = 0; k < 4; k++) await Promise.resolve();
+    expect(made[0].sources).toBe(0);
+    expect(audio.state()).toBe('locked');
   });
 });

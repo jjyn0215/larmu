@@ -1,5 +1,5 @@
 import { fetchRingPlan, serverClockOffsetMs, USER_MISMATCH, type ApiClient, type RingPlan } from '../api';
-import { ackMissed, decide, dismissHere, reconcile, snoozeHere, stoppedBy, viewOf, type Occ, type RingDecision, type RingView, type StoppedRound } from './ledger';
+import { ackMissed, decide, dismissHere, markMissedNotified, reconcile, settledByAll, snoozeHere, stoppedBy, viewOf, type Occ, type RingDecision, type RingView, type StoppedRound } from './ledger';
 import type { RoundStore } from './roundStore';
 import type { TimerIn, TimerOut } from './timerCore';
 
@@ -60,6 +60,12 @@ export interface SchedulerDeps {
   doc?: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'>;
   win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
 }
+
+/**
+ * Changes to the ledger from this browser (W9·W10): its own answers, a missed alarm acknowledged or notified, and “내 기기 모두”
+ * accepted by the server (applied at once, review L3).
+ */
+export type LedgerChange = 'dismissHere' | 'snoozeHere' | 'ackMissed' | 'missedNotified' | 'allDismissed' | 'allSnoozed';
 
 export const REFRESH_EVERY_MS = 15 * 60_000;
 /** Three ticks (15 s each) missing: the tab or the PC slept. */
@@ -185,11 +191,14 @@ export class RingScheduler {
    * [cycle] of the occurrence only (any round for `ackMissed`) — a
    * round that changed meanwhile (another tab, the server) is left alone and the answer is false. Fenced like every write.
    */
-  act(kind: 'dismissHere' | 'snoozeHere' | 'ackMissed', occurrenceId: string, cycle: number): Promise<boolean> {
+  act(kind: LedgerChange, occurrenceId: string, cycle: number, until?: number): Promise<boolean> {
     let done = false;
     return this.run(async () => {
       const next = kind === 'dismissHere' ? dismissHere(this.ledger, occurrenceId, cycle)
-        : kind === 'snoozeHere' ? snoozeHere(this.ledger, occurrenceId, cycle, this.serverNow()) : ackMissed(this.ledger, occurrenceId);
+        : kind === 'snoozeHere' ? snoozeHere(this.ledger, occurrenceId, cycle, this.serverNow())
+        : kind === 'ackMissed' ? ackMissed(this.ledger, occurrenceId)
+        : kind === 'missedNotified' ? markMissedNotified(this.ledger, occurrenceId)
+        : settledByAll(this.ledger, occurrenceId, cycle, kind === 'allDismissed' ? 'DISMISS' : 'SNOOZE', until);
       if (!next) return;
       const { store, epoch } = this.deps;
       if (store && epoch !== undefined && !(await store.replace([...next.values()], epoch))) { this.fenced(); return; }

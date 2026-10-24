@@ -25,8 +25,9 @@ import { ringDevice, setRingOn, useRingOn } from './settings';
 /** Asking the registration again after it could not be read or written: 1 min, doubling, at most 15 min (and when back online). */
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = 15 * 60_000;
-/** A press in a tab that follows waits this long for the leader's answer. */
+/** A press in a tab that follows waits this long for the leader to take it (ack), and then this long for the result. */
 export const ASK_TIMEOUT_MS = 10_000;
+export const ASK_WORK_TIMEOUT_MS = 60_000;
 
 /** The toast for a ring the server stopped (my own “all my devices” and this browser's presses say so themselves). */
 function stopMessage(stopped: StoppedRound[]): 'wr.stoppedPhone' | 'wr.snoozedPhone' | 'wr.stoppedGroup' | 'wr.snoozedGroup' | null {
@@ -94,11 +95,12 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     const ids = new ActionIds(newIdempotencyKey);
     /** Occurrences this browser sent “all my devices” for (their server stop is then not the phone's). */
     const sent = new Set<string>();
-    const pending = new Map<string, (outcome: CommandOutcome) => void>();
+    const pending = new Map<string, { settle(outcome: CommandOutcome): void; acked(): void }>();
     const output = ringOutput({
       enabled: env.output, audio: env.audio, notify: env.notify, focus: () => window.focus(),
       title: (r) => `${r.item.localLabel} · ${r.item.title.trim() || tRef.current('ring.generic')}`, body: () => tRef.current('wn.ringBody'),
       missedBody: () => tRef.current('wn.missedBody'),
+      onMissedNotified: (id) => { void scheduler?.act('missedNotified', id, 0); },
     });
 
     const verify = () => { void leadership?.verify(); };
@@ -132,7 +134,11 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
         void s.refresh();
         return { ok: false, reason: 'failed', code: r.code };
       }
-      await s.refresh();
+      // Accepted: that round stops here at once (review L3) — dismissed, or the next cycle at the server's until — and the answer
+      // goes back now (L2); the plan is read again in the background.
+      const until = r.value.state.snoozeUntil ?? body.snoozeUntil;
+      await s.act(command.type === 'DISMISS' ? 'allDismissed' : 'allSnoozed', command.occurrenceId, command.cycle, until ? Date.parse(until) : undefined);
+      void s.refresh();
       return { ok: true };
     };
     commandRef.current = (command) => {
@@ -141,8 +147,13 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
       if (!l) return Promise.resolve({ ok: false, reason: 'noLeader' });
       const id = newIdempotencyKey();
       return new Promise<CommandOutcome>((resolve) => {
-        const timer = setTimeout(() => { pending.delete(id); resolve({ ok: false, reason: 'noLeader' }); }, ASK_TIMEOUT_MS);
-        pending.set(id, (outcome) => { clearTimeout(timer); pending.delete(id); resolve(outcome); });
+        const giveUp = () => { pending.delete(id); resolve({ ok: false, reason: 'noLeader' }); };
+        let timer = setTimeout(giveUp, ASK_TIMEOUT_MS);
+        pending.set(id, {
+          settle: (outcome) => { clearTimeout(timer); pending.delete(id); resolve(outcome); },
+          // The leader has it (review L2): its server request may take a while — wait for that, not for a dead leader.
+          acked: () => { clearTimeout(timer); timer = setTimeout(giveUp, ASK_WORK_TIMEOUT_MS); },
+        });
         l.ask({ type: 'ask', id, command });
       });
     };
@@ -206,6 +217,8 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     recheck.current = () => { void check(); };
     const online = () => { if (!scheduler) void check(); };
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) leadership?.restored(); };
+    // The tab closes (or goes to the back/forward cache): its notifications go with it (review S2) — a new leader shows its own.
+    const onHide = () => output.stop();
     // Page Lifecycle: a frozen page goes silent at once; woken, it sounds again only if it still leads (another tab may have taken over).
     const onFreeze = () => output.freeze();
     const onResume = () => { void leadership?.verify().then(() => { if (leading !== null) output.thaw(); }); };
@@ -242,9 +255,13 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
         },
         onAsk: (message) => {
           if (message.type === 'hello') { if (leading !== null) leadership?.share({ type: 'view', epoch: leading, view: lastView }); return; }
+          leadership?.answer({ type: 'ack', id: message.id });
           void execute(message.command).then((outcome) => leadership?.answer({ type: 'answer', id: message.id, outcome }));
         },
-        onAnswer: (message) => pending.get(message.id)?.(message.outcome),
+        onAnswer: (message) => {
+          if (message.type === 'ack') pending.get(message.id)?.acked();
+          else pending.get(message.id)?.settle(message.outcome);
+        },
       });
       leadership.start();
       leadership.ask({ type: 'hello' }); // a tab opened while something rings shows it too
@@ -256,17 +273,19 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     document.addEventListener('freeze', onFreeze);
     document.addEventListener('resume', onResume);
     window.addEventListener('pageshow', onShow);
+    window.addEventListener('pagehide', onHide);
     return () => {
       live = false;
       recheck.current = null;
       commandRef.current = null;
       clearTimeout(retry);
-      for (const settle of [...pending.values()]) settle({ ok: false, reason: 'noLeader' });
+      for (const p of [...pending.values()]) p.settle({ ok: false, reason: 'noLeader' });
       window.removeEventListener('online', online);
       document.removeEventListener('visibilitychange', verify);
       document.removeEventListener('freeze', onFreeze);
       document.removeEventListener('resume', onResume);
       window.removeEventListener('pageshow', onShow);
+      window.removeEventListener('pagehide', onHide);
       halt();
       setView(EMPTY_VIEW);
       leadership?.stop();

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../i18n/strings';
 import { backend, PHONE, renderApp, USER_ID } from '../test/backend';
 import '../test/dom';
 import { clearRingPrefs, setRingHere } from '../schedules/ringPrefs';
 import { installNotification, ME, testEnv } from '../test/ringing';
+import { memoryRoundStore } from './roundStore';
 
 const T = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate('ko', key, params);
 const OCC = 'occ-1';
@@ -23,7 +24,9 @@ function due(extra: Record<string, unknown> = {}) {
 }
 
 /** Ringing on in this browser, one item due now; [item] may change (the server's state), [acted] records SELF actions. */
-function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeof testEnv>; phoneApplied?: boolean; groups?: unknown[] } = {}) {
+function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeof testEnv>; phoneApplied?: boolean; groups?: unknown[];
+  /** `/ring-plan` gets no answer after the first “내 기기 모두” was accepted. */
+  readFailsAfterAct?: boolean } = {}) {
   installNotification('granted', () => 'granted');
   localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
   const t = o.env ?? testEnv();
@@ -34,6 +37,7 @@ function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeo
     devices: () => (o.phoneApplied ? [{ deviceId: PHONE, platform: 'ANDROID', alarmEnabled: true, current: false, applyState: 'APPLIED', appliedRevision: '3' }] : []),
     handle: (s) => {
       if (s.path === '/ring-plan') {
+        if (o.readFailsAfterAct && acted.length) return 'offline';
         const now = Date.now();
         return { body: { userId: USER_ID, serverNow: iso(now), generatedAt: iso(now), cursor: '1', from: iso(now - 3_600_000), to: iso(now + 172_800_000),
           truncated: false, items: [item()] } };
@@ -189,6 +193,26 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     expect(t.notes[0].closed).toBe(true);
   });
 
+  it('[review S2] the tab closes (pagehide): its notification closes and the sound stops', async () => {
+    const t = setup({ env: testEnv({ output: true }) });
+    await ringScreen();
+    await act(async () => { await t.audio.unlock(); });
+    expect(t.notes).toHaveLength(1);
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(t.notes[0].closed).toBe(true);
+    expect(t.audio.ringing).toBe(false);
+  });
+
+  it('[review L3] “내 기기 모두 해제” accepted: the round stops at once, even if reading the plan again fails', async () => {
+    const t = setup({ env: testEnv({ output: true }), readFailsAfterAct: true });
+    const dlg = await ringScreen();
+    await act(async () => { await t.audio.unlock(); });
+    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.dismissAll') })); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(t.audio.ringing).toBe(false);
+    expect(t.notes[0].closed).toBe(true);
+  });
+
   it('a frozen page goes silent at once; woken, it sounds again only if it still leads', async () => {
     const t = setup({ env: testEnv({ output: true }) });
     await ringScreen();
@@ -232,6 +256,29 @@ describe('W9 across tabs (W11 channel)', () => {
     expect(await screen.findByText(T('wr.dismissedHereMaybe'))).toBeTruthy();
   });
 
+  it('[review L2] a following tab waits past 10 s once the leader took the press (its server request may be slow)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const env = testEnv({ lockElsewhere: true });
+      setup({ env });
+      await waitFor(() => expect(env.channels).toHaveLength(1));
+      const ch = env.channels[0];
+      const now = Date.now();
+      const round = { occurrenceId: OCC, alarmId: ALARM_ID, cycle: 0, item: due(), startedAt: now, endsAt: now + 600_000, lateMinutes: 0, resumed: false, snoozesLeft: 3 };
+      act(() => { ch.onmessage?.({ data: { type: 'view', epoch: 1, view: { ringing: [round], snoozed: [], missed: [] } } } as MessageEvent); });
+      const dlg = await ringScreen();
+      fireEvent.click(within(dlg).getByRole('button', { name: T('wr.dismissAll') }));
+      const ask = await waitFor(() => { const m = ch.sent.find((x) => (x as { type: string }).type === 'ask') as { id: string }; expect(m).toBeTruthy(); return m; });
+      act(() => { ch.onmessage?.({ data: { type: 'ack', id: ask.id } } as MessageEvent); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(screen.queryByText(T('web.ring.noLeader'))).toBeNull();
+      act(() => { ch.onmessage?.({ data: { type: 'answer', id: ask.id, outcome: { ok: true } } } as MessageEvent); });
+      expect(await screen.findByText(T('wr.dismissedAllDevices'))).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the leader carries out another tab’s press and answers it; a tab that says hello gets the view', async () => {
     const t = setup();
     await ringScreen();
@@ -244,6 +291,10 @@ describe('W9 across tabs (W11 channel)', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     await waitFor(() => expect(ch.sent).toContainEqual({ type: 'answer', id: 'q1', outcome: { ok: true } }));
+    // The press was taken first (review L2): an ack before the answer.
+    const ackAt = ch.sent.findIndex((m) => (m as { type: string; id?: string }).type === 'ack' && (m as { id: string }).id === 'q1');
+    expect(ackAt).toBeGreaterThanOrEqual(0);
+    expect(ackAt).toBeLessThan(ch.sent.findIndex((m) => (m as { type: string; id?: string }).type === 'answer' && (m as { id: string }).id === 'q1'));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     // The same press again (the round moved on): nothing happens, the answer says so.
     await act(async () => { ch.onmessage?.({ data: { type: 'ask', id: 'q2', command: { kind: 'snoozeHere', occurrenceId: OCC, cycle: 0 } } } as MessageEvent); });
@@ -277,6 +328,20 @@ describe('W10 late and missed alarms', () => {
     await waitFor(() => expect(screen.queryByText(T('wr.missed'))).toBeNull());
     await serverChanged(t); // read again: still acknowledged
     expect(screen.queryByText(T('wr.missed'))).toBeNull();
+  });
+
+  it('[review L5] the missed alarm\'s notification is shown once — not again after a reload', async () => {
+    const store = memoryRoundStore();
+    const env = testEnv({ output: true, store });
+    const t = setup({ item: () => due(at(20)), env });
+    await screen.findByText(T('wr.missed'));
+    await waitFor(() => expect(t.notes).toHaveLength(1));
+    await waitFor(async () => expect([...(await store.all()).values()][0].missedNotified).toBe(true));
+    cleanup(); // reloaded: the same browser (store), a new page
+    renderApp({ fetcher: t.fetcher, ringingEnv: env.env });
+    await screen.findByText(T('wr.missed'));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(t.notes).toHaveLength(1);
   });
 
   it('dismissed on the phone before this browser could ring: not a missed alarm here', async () => {

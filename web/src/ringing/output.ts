@@ -23,7 +23,9 @@ export interface RingOutput {
 export const browserNotify: Notify = (title, options) => new Notification(title, options);
 
 export function ringOutput(deps: { enabled: boolean; audio: AudioPort; notify: Notify | null; title(round: { item: RingingRound['item'] }): string;
-  body(): string; missedBody(): string; focus(): void }): RingOutput {
+  body(): string; missedBody(): string; focus(): void;
+  /** A missed alarm's notification was shown (W10 review L5: the ledger keeps it, so it is not shown again). */
+  onMissedNotified?(occurrenceId: string): void }): RingOutput {
   const shown = new Map<string, NotificationLike>();
   let ringing = false;
   const close = (keep: Set<string>) => {
@@ -38,19 +40,23 @@ export function ringOutput(deps: { enabled: boolean; audio: AudioPort; notify: N
       ringing = view.ringing.length > 0;
       close(tags);
       if (!deps.notify) return;
-      const notify = (tag: string, title: string, options: NotificationOptions & { requireInteraction?: boolean }) => {
-        if (shown.has(tag)) return;
+      const notify = (tag: string, title: string, options: NotificationOptions & { requireInteraction?: boolean }): boolean => {
+        if (shown.has(tag)) return false;
         try {
           const n = deps.notify!(title, { tag, silent: true, ...options });
           n.addEventListener('click', () => { deps.focus(); n.close(); });
           shown.set(tag, n);
+          return true;
         } catch {
           // Notifications refused or unavailable now: the ring screen and the sound still work.
+          return false;
         }
       };
       for (const round of view.ringing) notify(`${round.occurrenceId}#${round.cycle}`, deps.title(round), { body: deps.body(), requireInteraction: true });
-      // W10: a missed alarm gets one notification without sound (the band says the rest).
-      for (const m of view.missed) notify(`${m.occurrenceId}#missed`, deps.title(m), { body: deps.missedBody() });
+      // W10: a missed alarm gets one notification without sound (the band says the rest) — once, ever (L5).
+      for (const m of view.missed) {
+        if (!m.notified && notify(`${m.occurrenceId}#missed`, deps.title(m), { body: deps.missedBody() })) deps.onMissedNotified?.(m.occurrenceId);
+      }
     },
     stop() {
       if (ringing) deps.audio.stopRing();

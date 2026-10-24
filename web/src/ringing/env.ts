@@ -36,10 +36,10 @@ export interface RingingEnv {
 }
 
 /**
- * W9's sound and notifications stay off until W11 (one ringing tab, fencing) is approved (orchestrator 2026-10-24): until then
- * the ring screen, the bands and every command work, but the browser makes no sound and shows no notification.
+ * W9's sound and notifications (the leader tab only). On since the W9·W10 review (orchestrator 2026-10-24, after S1·S2); the
+ * real sound and notifications are checked by hand on the user's PC (web-ringing-plan 6.1, T11·T12b).
  */
-export const RING_SOUND_AND_NOTIFICATIONS = false;
+export const RING_SOUND_AND_NOTIFICATIONS = true;
 
 export function workerTimer(onMessage: (message: TimerOut) => void): TimerHandle {
   const worker = new Worker(new URL('./ringTimer.worker.ts', import.meta.url), { type: 'module' });

@@ -28,7 +28,8 @@ export type ShareMessage = { type: 'ring'; epoch: number; decisions: RingDecisio
   | { type: 'view'; epoch: number; view: RingView } | { type: 'stops'; epoch: number; stopped: StoppedRound[] };
 /** A tab asks the leader: a ring screen command, or the current view (a tab that just opened). */
 export type AskMessage = { type: 'ask'; id: string; command: RingCommand } | { type: 'hello' };
-export type AnswerMessage = { type: 'answer'; id: string; outcome: CommandOutcome };
+/** The leader's answer to a press; `ack` first — it got the press and is working on it (review L2: a slow server is not a dead leader). */
+export type AnswerMessage = { type: 'answer'; id: string; outcome: CommandOutcome } | { type: 'ack'; id: string };
 const SHARED = new Set(['ring', 'missed', 'view', 'stops']);
 
 export interface LeadershipDeps {
@@ -156,7 +157,7 @@ export class Leadership {
       if (this.leading) this.deps.onAsk?.(message);
       return;
     }
-    if (message.type === 'answer') {
+    if (message.type === 'answer' || message.type === 'ack') {
       this.deps.onAnswer?.(message);
       return;
     }
