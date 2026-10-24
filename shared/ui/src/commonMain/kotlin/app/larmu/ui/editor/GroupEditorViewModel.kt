@@ -35,8 +35,8 @@ import kotlinx.coroutines.launch
  */
 class GroupEditorViewModel(private val participation: ParticipationPort, private val alarmId: String, private val saved: SavedStateHandle) : ViewModel() {
     sealed interface Outcome {
-        /** [left]: this save left the alarm; [revoked]: consents went with it. */
-        data class Saved(val alarm: GroupAlarmEdit, val left: Boolean, val revoked: Boolean) : Outcome
+        /** [left]: this save left the alarm; [revoked]: consents went with it; [onlyLeft]: scope/snooze changes were dropped. */
+        data class Saved(val alarm: GroupAlarmEdit, val left: Boolean, val revoked: Boolean, val onlyLeft: Boolean = false) : Outcome
         /** Joining, scopes or the snooze length need the server, and there is none to write to: the draft stays. */
         data object NeedsConnection : Outcome
         data object Failed : Outcome
@@ -116,7 +116,7 @@ class GroupEditorViewModel(private val participation: ParticipationPort, private
             val joined = current.value?.mine?.optedIn == true
             outcomes.emit(
                 when (val result = runCatching { participation.saveMySettings(alarmId, d) }.getOrDefault(ParticipationResult.Failed)) {
-                    is ParticipationResult.Done -> Outcome.Saved(result.alarm, left = joined && !d.optedIn, revoked = result.revoked)
+                    is ParticipationResult.Done -> Outcome.Saved(result.alarm, left = joined && !d.optedIn, revoked = result.revoked, onlyLeft = result.onlyLeft)
                     ParticipationResult.NeedsConnection -> Outcome.NeedsConnection
                     ParticipationResult.Failed -> Outcome.Failed
                 },

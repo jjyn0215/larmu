@@ -64,12 +64,12 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         }
         val grant = if (leaving) emptySet() else ActionType.entries.filter { settings.allows(it) && !mine.allows(it) }.toSet()
         if (!core.saveGroupSettings(alarmId, settings.style.ringingMode(), grant)) return@onEngine ParticipationResult.Failed
-        done(core, alarmId, revoked)
+        done(core, alarmId, revoked, onlyLeft = leaving && serverFields)
     } ?: ParticipationResult.Failed
 
-    private fun done(core: EngineCore, alarmId: String, revoked: Boolean): ParticipationResult {
+    private fun done(core: EngineCore, alarmId: String, revoked: Boolean, onlyLeft: Boolean = false): ParticipationResult {
         alarms.publish(core)
-        return core.groupAlarm(alarmId)?.let { ParticipationResult.Done(it.toEdit(), revoked) } ?: ParticipationResult.Failed
+        return core.groupAlarm(alarmId)?.let { ParticipationResult.Done(it.toEdit(), revoked, onlyLeft) } ?: ParticipationResult.Failed
     }
 
     /** Runs [block] on the engine thread; null when it failed (logged by the host). */

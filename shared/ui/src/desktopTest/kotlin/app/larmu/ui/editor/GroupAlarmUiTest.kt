@@ -183,6 +183,22 @@ class GroupAlarmUiTest {
         }
     }
 
+    /** A4 review L2: leaving is never held up by a scope change made with it, and the snackbar says that change was dropped. */
+    @Test fun leavingWithAScopeChangeSaysOnlyTheLeaveApplied() = withLocale("ko") {
+        val rig = rig()
+        val nav = editing()
+        app(rig, nav) {
+            onAllNodes(hasText("그룹 전체") and hasClickAction())[0].performScrollTo().performClick()
+            waitForIdle()
+            tapNamed("이 알람에 참여")
+            onNodeWithText("저장").performClick()
+            waitForIdle()
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+            assertTrue(has("참여를 껐어요 · 원격 해제·스누즈 받기 허용도 철회했어요 · 끄기만 적용했어요(범위·간격 변경은 적용하지 않았어요)"))
+            assertEquals(ActionScope.SELF_DEVICES, rig.participation.groups.getValue("g-1").mine.dismissScope)
+        }
+    }
+
     @Test fun aChangeOnlyTheServerCanMakeKeepsTheEditorOpen() = withLocale("ko") {
         val rig = rig()
         val nav = editing()

@@ -47,6 +47,8 @@
   "app.time.spoken": { "ko": "{ap} {h}시 {m}분", "en": "{h}:{m} {ap}" },
   "app.time.spokenHour": { "ko": "{ap} {h}시", "en": "{h} {ap}" },
   "app.toast.onFailed": { "ko": "켰어요 · 이 기기에 예약하지 못했어요. 준비 상태를 확인해 주세요.", "en": "On · couldn’t schedule it on this device. Check readiness." },
+  "app.toast.unjoinedOnly": { "ko": "참여를 껐어요 · 끄기만 적용했어요(범위·스누즈 간격 변경은 적용하지 않았어요)", "en": "Left this alarm · only that was applied (scope and snooze changes were not)" },
+  "app.toast.unjoinedRevokedOnly": { "ko": "참여를 껐어요 · 원격 해제·스누즈 받기 허용도 철회했어요 · 끄기만 적용했어요(범위·간격 변경은 적용하지 않았어요)", "en": "Left this alarm · remote dismiss/snooze permission revoked · only that was applied (scope and snooze changes were not)" },
   "app.toggleFailed": { "ko": "바꾸지 못했어요. 다시 시도해 주세요.", "en": "Couldn’t change it. Try again." },
   "app.tz.none": { "ko": "찾는 시간대가 없어요.", "en": "No matching time zone." },
   "app.tz.search": { "ko": "도시나 시간대 검색", "en": "Search a city or time zone" },

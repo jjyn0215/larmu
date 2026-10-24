@@ -98,6 +98,32 @@ class AndroidParticipationPortTest {
         assertFalse(item().consentProvisional)
     }
 
+    /** A4 review L2: leaving with a scope change applies the leave and says the change was dropped. */
+    @Test fun leavingDropsTheServerFieldsAndSaysSo() {
+        joinedGroupAlarm()
+        val port = AndroidParticipationPort(context, AndroidAlarmsPort.get(context))
+        val mine = runBlocking { port.groupAlarm(alarm) }!!.mine
+        val left = assertIs<ParticipationResult.Done>(runBlocking {
+            port.saveMySettings(alarm, mine.copy(optedIn = false, dismissScope = app.larmu.shared.domain.ActionScope.CONSENTED_GROUP))
+        })
+        assertTrue(left.onlyLeft && left.revoked && !left.alarm.mine.optedIn)
+        assertEquals(app.larmu.shared.domain.ActionScope.SELF_DEVICES, left.alarm.mine.dismissScope)
+    }
+
+    /** A4 review L1: with the real app-storage mark, a new engine (process restart) does not arm the left alarm again. */
+    @Test fun aLeftAlarmStaysOffAfterTheProcessRestarts() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        joinedGroupAlarm()
+        runBlocking { AndroidParticipationPort(context, AndroidAlarmsPort.get(context)).setParticipating(alarm, false) }
+        EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest()
+        EngineHost.get(context).call { it.reconcileAll("PROCESS_START") }
+        val port = AndroidAlarmsPort.get(context)
+        port.refresh()
+        EngineHost.get(context).call { }
+        assertFalse(item().participating)
+        assertNull(item().next, "not armed again")
+    }
+
     @Test fun joiningIsTheServersWrite() {
         joinedGroupAlarm(optedIn = false)
         val port = AndroidParticipationPort(context, AndroidAlarmsPort.get(context))

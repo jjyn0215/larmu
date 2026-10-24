@@ -309,7 +309,9 @@ class EngineCore(
 
     fun groupAlarm(alarmId: String): GroupAlarm? {
         val ledger = ledgerAccess() ?: return null
-        return groupAlarm(ledger, session(ledger), alarmId)
+        val s = session(ledger)
+        finishOptOut(ledger, s, alarmId, clock.now())
+        return groupAlarm(ledger, s, alarmId)
     }
 
     private fun groupAlarm(ledger: LocalLedger, s: EngineSession, alarmId: String): GroupAlarm? {
@@ -350,6 +352,14 @@ class EngineCore(
         val now = clock.now()
         val group = groupAlarm(ledger, s, alarmId)?.takeIf { it.optedIn } ?: return null
         optOuts.add(s.ns, group.definition.id) // first: from here on it does not ring here, whatever happens next
+        return settleOptOut(ledger, s, alarmId, now)
+    }
+
+    /**
+     * What an opt-out does after its mark: this alarm's current ring or snooze closed here (DE first), unstarted occurrences
+     * released, both consents revoked. Idempotent — a revoke only for what is still on, a close only for what is still open.
+     */
+    private fun settleOptOut(ledger: LocalLedger, s: EngineSession, alarmId: String, now: Instant): Set<ActionType> {
         markCancelled(ledger, s, alarmId, now, includeStarted = true)
         val (revoked, closed) = ledger.inTransaction {
             revokeOn(ledger, s, alarmId, ActionType.entries.toSet()) to ledger.cancelStartedForOptOut(s.ns, alarmId, s.userId, now)
@@ -359,6 +369,23 @@ class EngineCore(
         project(ledger, s, now)
         log.event("OPTED_OUT", "alarmId" to alarmId, "revoked" to revoked.size, "closedStarted" to closed.size)
         return revoked
+    }
+
+    /**
+     * A4 review M1: the mark is written before the ledger, so a process that died in between left an opt-out whose consents
+     * are still on (or provisional) or whose ring is still open. Run on every full reconcile and before a group alarm is
+     * read: such an opt-out is finished; a finished one changes nothing.
+     */
+    private fun finishOptOut(ledger: LocalLedger, s: EngineSession, alarmId: String, now: Instant) {
+        if (!optOuts.contains(s.ns, alarmId)) return
+        val consent = ledger.loadConsent(s.ns, alarmId, s.userId)
+        val consentLeft = consent != null && (ActionType.entries.any { consent.allows(it) } || consent.pendingGrant != null)
+        val ringLeft = ledger.openOccurrences(s.ns).any { row ->
+            row.alarm_id == alarmId && ledger.loadMember(s.ns, row.occurrence_id, s.userId)?.status(now).let { it == MemberStatus.RINGING || it == MemberStatus.SNOOZED }
+        }
+        if (!consentLeft && !ringLeft) return
+        log.event("OPT_OUT_FINISHED", "alarmId" to alarmId, "consent" to consentLeft, "ring" to ringLeft)
+        settleOptOut(ledger, s, alarmId, now)
     }
 
     /**
@@ -468,6 +495,7 @@ class EngineCore(
         val s = session(ledger)
         val now = clock.now()
         mergeDirectBoot(ledger, s, now)
+        ledger.alarmIds(s.ns).forEach { finishOptOut(ledger, s, it, now) }
         var decisions = 0
         ledger.alarmIds(s.ns).forEach { decisions += reconcileAndApply(ledger, s, it, now).size }
         // Journal entries whose occurrence only now exists in the ledger merge here; re-judge those alarms before projecting.

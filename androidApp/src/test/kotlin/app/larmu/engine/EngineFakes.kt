@@ -90,8 +90,15 @@ class EngineRig(start: Instant) {
     val db = AlarmDatabase(driver)
     val ledger = LocalLedger(db)
     private var ids = 0
-    val core = EngineCore({ if (env.unlocked) ledger else null }, de, os, ringing, env, clock,
-        { "00000000-0000-4000-8000-%012d".format(++ids) }, { name, fields -> events += name to fields })
+    /** Opt-outs from this device (A4): kept across [restart] like app storage. */
+    val optOuts = MemoryOptOuts()
+    private fun newCore() = EngineCore({ if (env.unlocked) ledger else null }, de, os, ringing, env, clock,
+        { "00000000-0000-4000-8000-%012d".format(++ids) }, { name, fields -> events += name to fields }, optOuts)
+    var core = newCore()
+        private set
+
+    /** The process died and came back: a new engine over the same ledger, DE file, OS alarms and app storage. */
+    fun restart() { ringing.processDeath(); core = newCore() }
 
     fun session() = core.session(ledger)
 

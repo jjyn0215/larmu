@@ -69,8 +69,11 @@ data class MySettings(
 enum class ConsentState { OFF, ON, PROVISIONAL, REVOKING, NOT_APPLIED }
 
 sealed interface ParticipationResult {
-    /** [revoked]: consents were revoked with it (leaving). */
-    data class Done(val alarm: GroupAlarmEdit, val revoked: Boolean = false) : ParticipationResult
+    /**
+     * [revoked]: consents were revoked with it (leaving). [onlyLeft]: the save left the alarm and dropped the scope or
+     * snooze-length changes made with it (those are the server's; leaving is never held up by them).
+     */
+    data class Done(val alarm: GroupAlarmEdit, val revoked: Boolean = false, val onlyLeft: Boolean = false) : ParticipationResult
     /** A server write is needed (joining, scopes, snooze length) and there is none yet: offline, or before sign-in. */
     data object NeedsConnection : ParticipationResult
     data object Failed : ParticipationResult

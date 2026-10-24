@@ -26,6 +26,7 @@ import app.larmu.storage.ReservationApi
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -729,6 +730,50 @@ class EngineCoreTest {
         assertTrue(rig.os.armed.isEmpty())
         assertNull(rig.core.optOut(groupAlarm), "already left")
         assertNull(rig.core.revokeConsent(create(), setOf(ActionType.DISMISS)), "personal alarms have no remote consent")
+    }
+
+    /** A4 review M1: the process died between the opt-out mark and the ledger — the next reconcile finishes the opt-out. */
+    @Test fun aCrashRightAfterTheOptOutMarkIsFinishedOnTheNextReconcile() {
+        joinedGroup()
+        val today = occ(groupAlarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        rig.optOuts.add(rig.session().ns, groupAlarm) // the mark is on disk, then the process dies
+        rig.restart()
+        rig.core.reconcileAll("PROCESS_START")
+        assertEquals(setOf(ActionType.DISMISS), consent().pendingRevoke, "the consent revoke the opt-out promised")
+        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertTrue(rig.ringing.active.isEmpty() && rig.os.armed.isEmpty(), "the ring it interrupted is closed, nothing armed")
+        assertTrue(rig.events("OPT_OUT_FINISHED").isNotEmpty())
+        rig.core.reconcileAll("FOREGROUND")
+        assertEquals(1, rig.events("OPT_OUT_FINISHED").size, "a finished opt-out changes nothing")
+        assertTrue(rig.core.cancelOptOut(groupAlarm))
+        assertEquals(false, consent().allows(ActionType.DISMISS), "re-joining does not bring the consent back")
+    }
+
+    /** M1 too: reading the group alarm (the editor, the card switch) finishes it before showing it. */
+    @Test fun readingAGroupAlarmFinishesAnInterruptedOptOut() {
+        joinedGroup()
+        rig.optOuts.add(rig.session().ns, groupAlarm)
+        rig.restart()
+        val read = rig.core.groupAlarm(groupAlarm)!!
+        assertFalse(read.optedIn)
+        assertEquals(setOf(ActionType.DISMISS), read.consent.pendingRevoke)
+    }
+
+    /** A4 review L1: after a restart and after a reboot before the first unlock, a left alarm is not armed again. */
+    @Test fun aLeftAlarmStaysUnarmedAfterARestartAndInDirectBoot() {
+        joinedGroup()
+        val mine = create()
+        rig.core.optOut(groupAlarm)
+        rig.restart()
+        rig.core.reconcileAll("PROCESS_START")
+        assertTrue(rig.os.armed.values.all { it.first.alarmId == mine }, "only the personal alarm")
+        rig.reboot()
+        rig.env.unlocked = false
+        rig.restart()
+        rig.core.reconcileAll("LOCKED_BOOT_COMPLETED")
+        assertTrue(rig.os.armed.isNotEmpty() && rig.os.armed.values.all { it.first.alarmId == mine }, "the DE copy has no occurrence of the left alarm")
     }
 
     /** Re-joining before the opt-out went out: it rings here again; the revoked consents do not come back. */

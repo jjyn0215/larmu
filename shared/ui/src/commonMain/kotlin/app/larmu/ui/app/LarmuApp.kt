@@ -15,6 +15,8 @@ import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.app_entry_unknown
+import app.larmu.ui.resources.app_toast_unjoinedOnly
+import app.larmu.ui.resources.app_toast_unjoinedRevokedOnly
 import app.larmu.ui.resources.common_view
 import app.larmu.ui.resources.da_toast
 import app.larmu.ui.resources.res_snackOff
@@ -523,6 +525,8 @@ private fun afterGroupEdit(outcome: GroupEditorViewModel.Outcome, actions: Shell
             val next = item?.next?.takeUnless { it.failed }
             actions.say(
                 when {
+                    // A4 review L2: leaving dropped the scope or snooze changes made with it — say so.
+                    outcome.left && outcome.onlyLeft -> UiText.of(if (outcome.revoked) Res.string.app_toast_unjoinedRevokedOnly else Res.string.app_toast_unjoinedOnly)
                     outcome.left -> UiText.of(if (outcome.revoked) Res.string.toast_unjoinedRevoked else Res.string.toast_unjoined)
                     next == null -> UiText.of(Res.string.res_snackOff)
                     else -> {

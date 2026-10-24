@@ -231,7 +231,7 @@ class PreviewParticipation(private val alarms: PreviewAlarms? = null, initial: L
         saves += alarmId to settings
         if (leaving) {
             val left = leave(alarmId) as ParticipationResult.Done
-            return left.copy(alarm = put(left.alarm.copy(mine = left.alarm.mine.copy(style = settings.style))))
+            return left.copy(alarm = put(left.alarm.copy(mine = left.alarm.mine.copy(style = settings.style))), onlyLeft = serverFields && !canWrite)
         }
         leftHere -= alarmId
         revoke(alarmId, ActionType.entries.filter { mine.allows(it) && !settings.allows(it) }.toSet())
