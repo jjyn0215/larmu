@@ -4,50 +4,54 @@ import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.UserManager
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
-import app.larmu.R
+import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.ui.AppEntries
+import app.larmu.ui.RingingScreenPorts
+import app.larmu.ui.components.LarmuRoot
 import app.larmu.ui.nav.Route
+import app.larmu.ui.platform.ProvidePlatformPorts
+import app.larmu.ui.platform.SystemBarsFollowSky
 import app.larmu.ui.platform.enableLarmuEdgeToEdge
-import java.text.DateFormat
-import java.util.Date
+import app.larmu.ui.platform.rememberAndroidConnectivity
+import app.larmu.ui.platform.rememberAndroidGlassCapability
+import app.larmu.ui.platform.rememberSystemReduceMotion
+import app.larmu.ui.ring.RingItem
+import app.larmu.ui.ring.RingScreen
+import app.larmu.ui.ring.ringFeedback
+import app.larmu.ui.theme.LarmuTheme
+import app.larmu.ui.theme.LocalAppColors
+import app.larmu.ui.theme.SkyStage
+import app.larmu.ui.theme.ThemeMode
+import app.larmu.ui.theme.isLight
+import kotlinx.coroutines.delay
+import kotlinx.datetime.Clock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 
 /**
  * Dedicated ringing screen (PRD 6.3.5, 4 울림 화면 원칙): own task affinity, excluded from recents, shown over the lock
- * screen and turning the screen on; finishes with finishAndRemoveTask when nothing rings. Back is consumed: only an
- * explicit dismiss/snooze (recorded first by the engine) stops a ring. From targetSdk 36 Back arrives only as a predictive
- * back callback (no onBackPressed/KEYCODE_BACK), which the always-enabled OnBackPressedCallback receives through androidx
- * (manifest opt-in makes API33~35 the same). Minimal M2 UI; the full design is M4.
+ * screen and turning the screen on; finishes with finishAndRemoveTask when nothing rings. Back is consumed (it only says
+ * how the screen closes): only an explicit dismiss/snooze (recorded first by the engine) stops a ring. From targetSdk 36
+ * Back arrives only as a predictive back callback (no onBackPressed/KEYCODE_BACK), which the always-enabled
+ * OnBackPressedCallback receives through androidx (manifest opt-in makes API33~35 the same).
+ *
+ * The screen is the shared [RingScreen] (design/final `ring`, A5) under this hour's sky, with [RingingScreenPorts] only: it
+ * also runs before the first unlock, where only the DE copy is readable (no name, no days — PRD 4). Each ring's name, days
+ * and snooze count come from the engine ([EngineCore.ringDetails]); the lock state is read again every second, so details
+ * appear once the user unlocks over it. After the last ring ends here a short system toast says what was done.
  *
  * Into the app (O9): when the user ends the 1-minute test ring here and the device is unlocked, the app opens on 오늘,
  * where 들렸나요 is asked (design: dismissing the test ring returns to the app with the heard sheet). Other rings return to
@@ -56,33 +60,110 @@ import java.util.Date
 class AlarmActivity : ComponentActivity() {
     /** The alarm of the ring the user last acted on here. */
     private var actedOn: String? = null
+    /** What to say once nothing rings any more: the last action's toast. */
+    private var farewell: String? = null
+    private var notice by mutableStateOf<String?>(null)
+    private var noticeId = 0
+    private var backNotice: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableLarmuEdgeToEdge(lightSky = true) // transparent bars on API 29–34 too; content keeps safeDrawingPadding
+        enableLarmuEdgeToEdge(lightSky = true) // transparent bars on API 29–34 too; the sky sets the icon colours below
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = Unit
+            override fun handleOnBackPressed() = show(backNotice) // design `ring.backBlocked`
         })
-        AndroidEngineLog.event("ALARM_UI", mapOf("rings" to RingingRegistry.rings.value.size,
-            "locked" to getSystemService(KeyguardManager::class.java).isKeyguardLocked))
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        AndroidEngineLog.event("ALARM_UI", mapOf("rings" to RingingRegistry.rings.value.size, "locked" to keyguard.isKeyguardLocked))
         setContent {
-            MaterialTheme {
-                val rings by RingingRegistry.rings.collectAsState()
-                LaunchedEffect(rings.isEmpty()) { if (rings.isEmpty()) leave() }
-                RingingScreen(rings, getSystemService(KeyguardManager::class.java).isKeyguardLocked, ::act)
+            val glass = rememberAndroidGlassCapability()
+            val connectivity = rememberAndroidConnectivity()
+            val ports = remember(glass, connectivity) { RingingScreenPorts(this, glass, connectivity) }
+            val rings by RingingRegistry.rings.collectAsState()
+            var locked by remember { mutableStateOf(keyguard.isKeyguardLocked) }
+            var minute by remember { mutableStateOf(minuteNow()) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    locked = keyguard.isKeyguardLocked
+                    minute = minuteNow()
+                    delay(1_000)
+                }
+            }
+            LaunchedEffect(rings.isEmpty()) { if (rings.isEmpty()) leave() }
+            val details = remember { mutableStateMapOf<String, EngineCore.RingDetails>() }
+            // Read again for every new ring cycle (a snooze that rings again counts one more) and once unlocked (name, days).
+            val keys = rings.map { "${it.request.occurrenceId}/${it.request.cycleId}/$locked" }
+            LaunchedEffect(keys) {
+                rings.forEach { ring ->
+                    val id = ring.request.occurrenceId
+                    EngineHost.get(this@AlarmActivity).submit { core -> core.ringDetails(id)?.let { runOnUiThread { details[id] = it } } }
+                }
+            }
+            // TestRings lives in credential-encrypted storage: read only after the first unlock.
+            val tests = remember(locked, keys) { if (getSystemService(UserManager::class.java).isUserUnlocked) TestRings.ids(this) else emptySet() }
+            val online = connectivity.online.collectAsState().value
+            ProvidePlatformPorts(ports) {
+                // ANDROID-CONVENTIONS 16, like the app: a dark system theme rings under the dark sky.
+                val mode = if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
+                LarmuTheme(SkyStage.ofMinute(minute), mode, rememberSystemReduceMotion()) {
+                    SystemBarsFollowSky(this, LocalAppColors.current.isLight)
+                    val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked) }
+                    val feedback = items.firstOrNull()?.let { ringFeedback(it, items.size, online) }
+                    backNotice = feedback?.back
+                    // The P2 direct_boot probe checks this before the first unlock: shared strings read from APK assets (A5).
+                    LaunchedEffect(feedback?.back.isNullOrBlank()) {
+                        if (feedback != null) AndroidEngineLog.event("ALARM_UI_STRINGS", mapOf("sharedStrings" to feedback.back.isNotBlank(),
+                            "unlocked" to getSystemService(UserManager::class.java).isUserUnlocked))
+                    }
+                    LarmuRoot {
+                        RingScreen(
+                            items, locked, online,
+                            onDismiss = { act(it, feedback?.dismissed, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.DISMISS) } },
+                            onSnooze = { act(it, feedback?.snoozed, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.SNOOZE) } },
+                            onDismissHere = { act(it, feedback?.here, last = items.size == 1) { core -> core.dismissHere(it.occurrenceId) } },
+                            onDismissAllHere = { items.forEach { ring -> act(ring, feedback?.all, last = true) { core -> core.dismissHere(ring.occurrenceId) } } },
+                            notice = notice,
+                        )
+                    }
+                }
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        AlarmRingingService.current?.screenVisible() // A5: ask for audio focus again now that the app is in front
+    }
+
+    private fun minuteNow() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).let { it.hour * 60 + it.minute }
+
+    /** A line over the buttons for a few seconds. */
+    private fun show(text: String?) {
+        notice = text ?: return
+        val id = ++noticeId
+        window.decorView.postDelayed({ if (noticeId == id) notice = null }, 4_000)
+    }
+
+    /** [last]: nothing else rings here, so the screen closes after it and [said] is the toast. */
+    private fun act(ring: RingItem, said: String?, last: Boolean, action: (EngineCore) -> ActionResult) {
+        actedOn = RingingRegistry.get(ring.occurrenceId)?.request?.alarmId
+        if (last) farewell = said
+        EngineHost.get(this).submit { core ->
+            val result = action(core)
+            if (result is ActionResult.Rejected) AndroidEngineLog.event("ALARM_UI_REJECTED", mapOf("reason" to result.reason))
+        }
+    }
+
     private fun leave() {
+        AndroidEngineLog.event("ALARM_UI_CLOSED", mapOf("acted" to (actedOn != null)))
         val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
-        // TestRings lives in credential-encrypted storage: read only after the first unlock.
         val tests = if (unlocked) TestRings.ids(this) else emptySet()
         if (opensAppAfter(actedOn, tests, unlocked, getSystemService(KeyguardManager::class.java).isKeyguardLocked)) {
             startActivity(AppEntries.intent(this, Route.Today))
+        } else {
+            farewell?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_SHORT).show() }
         }
         finishAndRemoveTask()
     }
@@ -92,42 +173,28 @@ class AlarmActivity : ComponentActivity() {
         internal fun opensAppAfter(actedOn: String?, testRings: Set<String>, unlocked: Boolean, keyguardLocked: Boolean): Boolean =
             actedOn != null && unlocked && !keyguardLocked && actedOn in testRings
     }
-
-    private fun act(occurrenceId: String, type: ActionType, onRejected: (String) -> Unit) {
-        actedOn = RingingRegistry.rings.value.firstOrNull { it.request.occurrenceId == occurrenceId }?.request?.alarmId
-        EngineHost.get(this).submit { core ->
-            val result = core.localAction(occurrenceId, type)
-            if (result is ActionResult.Rejected) runOnUiThread { onRejected(result.reason) }
-        }
-    }
 }
 
-@Composable
-private fun RingingScreen(rings: List<RingingRegistry.ActiveRing>, locked: Boolean, act: (String, ActionType, (String) -> Unit) -> Unit) {
-    var message by remember { mutableStateOf<String?>(null) }
-    Surface(Modifier.fillMaxSize()) {
-        // Edge-to-edge since targetSdk 35, no opt-out from 36: keep the controls clear of system bars and centered below a heads-up.
-        // Scrolls when it does not fit (landscape, split screen; from 36 large screens ignore orientation/resize limits):
-        // every ring's buttons stay reachable. verticalScroll keeps the min height, so short content stays centered.
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).safeDrawingPadding().padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
-            rings.forEach { ring ->
-                val r = ring.request
-                val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(r.plannedAt.toEpochMilliseconds()))
-                Text(time, style = MaterialTheme.typography.displayLarge, modifier = Modifier.semantics { heading() })
-                Text(if (locked || r.title == null) stringResource(R.string.alarm_generic) else r.title, style = MaterialTheme.typography.titleLarge)
-                if ((r.startedAt - r.plannedAt).inWholeSeconds >= 60) Text(stringResource(R.string.late_ring))
-                if (ring.limited) Text(stringResource(R.string.limited_mode))
-                Button(onClick = { act(r.occurrenceId, ActionType.DISMISS) { message = it } }, Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
-                    Text(stringResource(R.string.dismiss) + " · " + stringResource(if (r.dismissScopeGroup) R.string.ring_scope_group else R.string.ring_scope_self))
-                }
-                OutlinedButton(onClick = { act(r.occurrenceId, ActionType.SNOOZE) { message = it } }, enabled = r.snoozeAllowed,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                    Text(stringResource(R.string.snooze_minutes, r.snoozeMinutes) + " · " +
-                        stringResource(if (r.snoozeScopeGroup) R.string.ring_scope_group else R.string.ring_scope_self))
-                }
-            }
-            message?.let { Text(stringResource(R.string.action_rejected, it)) }
-        }
-    }
+/** The engine's ring request with what the ledger adds when it is readable; [locked] (or before unlock): no name, no days. */
+private fun RingingRegistry.ActiveRing.item(details: EngineCore.RingDetails?, test: Boolean, locked: Boolean): RingItem {
+    val r = request
+    return RingItem(
+        occurrenceId = r.occurrenceId,
+        time = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).time,
+        title = if (locked) null else details?.title ?: r.title,
+        kind = when {
+            test -> RingItem.Kind.TEST
+            details?.group == true -> RingItem.Kind.GROUP
+            else -> RingItem.Kind.PERSONAL
+        },
+        days = if (locked) null else details?.days,
+        snoozeMinutes = r.snoozeMinutes,
+        snoozesUsed = details?.snoozesUsed ?: 0,
+        snoozeAllowed = r.snoozeAllowed,
+        dismissScope = if (r.dismissScopeGroup) ActionScope.CONSENTED_GROUP else ActionScope.SELF_DEVICES,
+        snoozeScope = if (r.snoozeScopeGroup) ActionScope.CONSENTED_GROUP else ActionScope.SELF_DEVICES,
+        startedAt = r.startedAt,
+        ringUntil = r.ringUntil,
+        limited = limited,
+    )
 }

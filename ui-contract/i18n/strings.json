@@ -40,6 +40,7 @@
   "app.remain.soon": { "ko": "곧", "en": "soon" },
   "app.res.failed": { "ko": "이 기기에 예약하지 못했어요. 준비 상태를 확인하고 다시 저장해 주세요.", "en": "Couldn’t schedule it on this device. Check readiness, then save again." },
   "app.res.saved": { "ko": "{days} {time} 알람을\n저장했어요", "en": "{days} {time}\nalarm is saved" },
+  "app.ring.limited": { "ko": "제한 모드예요 · 정확한 알람이 허용되지 않아 알림으로만 알려요. 울림 준비에서 고칠 수 있어요.", "en": "Limited mode · exact alarms aren’t allowed, so this rings as a notification only. Fix it in Readiness." },
   "app.test.failed": { "ko": "시험 울림을 예약하지 못했어요. 준비 상태를 확인해 주세요.", "en": "Couldn’t schedule the test. Check readiness." },
   "app.test.locked": { "ko": "기기 잠금을 한 번 푼 뒤 다시 시도해 주세요.", "en": "Unlock the device once, then try again." },
   "app.test.scheduled": { "ko": "1분 시험 울림 · {time}에 울려요", "en": "1-minute test · rings at {time}" },

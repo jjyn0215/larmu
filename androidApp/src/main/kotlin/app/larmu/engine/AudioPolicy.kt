@@ -39,6 +39,12 @@ object AudioPolicy {
         else -> Haptics.NONE
     }
 
+    /**
+     * The ringing screen came to the front (A5): sound that went on without focus (Android 15+ refuses it to a background
+     * FGS) asks again now that the app is visible. Not during a call, not while the first attempts still run, not twice.
+     */
+    fun askAgainWhenVisible(playing: Boolean, holdsFocus: Boolean, audioMode: Int): Boolean = playing && !holdsFocus && !inCall(audioMode)
+
     /** [focusGranted] = null when focus was not requested yet in this step (only the call state is known). */
     fun next(audioMode: Int, focusGranted: Boolean?, attempt: Int): Step = when {
         inCall(audioMode) -> Step.WAIT_FOR_CALL_END

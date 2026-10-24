@@ -251,6 +251,20 @@ class AlarmRingingService : Service() {
     }
 
     /**
+     * The ringing screen is in front (A5, user decision 2026-10-23): Android 15+ refused focus while the service was in the
+     * background, so sound that plays without it asks again now. Playback goes on either way.
+     */
+    fun screenVisible() {
+        val audio = getSystemService(AudioManager::class.java)
+        if (!AudioPolicy.askAgainWhenVisible(player != null && soundActive, focus != null, audio.mode)) return
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(ALARM_ATTRIBUTES)
+            .setOnAudioFocusChangeListener { log.event("AUDIO_FOCUS_CHANGE", "value" to it) }.build()
+        val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (granted) focus = request
+        log.event(if (granted) "AUDIO_FOCUS_REGAINED" else "AUDIO_FOCUS_DENIED_VISIBLE")
+    }
+
+    /**
      * While sound plays, a call that starts later pauses it; it continues once the call ended. Each check also re-decides the
      * sound-only stand-in vibration (call, alarm volume).
      */

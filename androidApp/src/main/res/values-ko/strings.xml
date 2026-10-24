@@ -5,13 +5,8 @@
     <string name="ringing_at">울리는 중 · %1$s</string>
     <string name="ringing_count">알람 %1$d개 울리는 중</string>
     <string name="limited_text">제한 모드 · %1$s · 정확한 알람이 허용되지 않음</string>
-    <string name="limited_mode">제한 모드: 정확한 알람이 허용되지 않아 늦게 알리거나 알림만 보낼 수 있습니다.</string>
-    <string name="late_ring">지연 울림(예정 시각을 놓쳤습니다)</string>
     <string name="dismiss">해제</string>
     <string name="snooze_minutes">%1$d분 스누즈</string>
-    <string name="ring_scope_self">내 기기만</string>
-    <string name="ring_scope_group">그룹 전체(동의한 멤버)</string>
-    <string name="action_rejected">적용 안 됨: %1$s</string>
     <string name="test_alarm_title">시험 알람</string>
     <string name="test_alarm_sound">1분 뒤 시험 알람(소리)</string>
     <string name="test_alarm_vibrate">진동 시험</string>

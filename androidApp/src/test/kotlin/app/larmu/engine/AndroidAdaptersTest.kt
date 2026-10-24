@@ -183,6 +183,27 @@ class AndroidAdaptersTest {
         assertTrue("\"requestedType\":1026" in fgs, "API35 sound = systemExempted|mediaPlayback: $fgs")
     }
 
+    /**
+     * A5 (user decision 2026-10-23): focus refused in the background (Android 15+), the alarm plays without it after the
+     * retries; once the ringing screen is in front it asks again and holds it — once.
+     */
+    @Test fun soundWithoutFocusAsksAgainWhenTheRingingScreenIsInFront() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo() }
+        val shadow = shadowOf(audioManager)
+        shadow.setNextFocusRequestResponse(android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        val service = startService(request("occ-1", RingingMode.SOUND))
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(4))
+        assertTrue(engineLogs().any { "\"AUDIO_FOCUS_DENIED\"" in it }, "played without focus after the retries")
+        shadow.setNextFocusRequestResponse(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        service.screenVisible()
+        assertTrue(engineLogs().any { "\"AUDIO_FOCUS_REGAINED\"" in it })
+        service.screenVisible()
+        assertEquals(1, engineLogs().count { "\"AUDIO_FOCUS_REGAINED\"" in it || "\"AUDIO_FOCUS_DENIED_VISIBLE\"" in it }, "held: not asked again")
+        assertFalse(AudioPolicy.askAgainWhenVisible(playing = true, holdsFocus = false, audioMode = android.media.AudioManager.MODE_IN_CALL), "never during a call")
+        assertFalse(AudioPolicy.askAgainWhenVisible(playing = false, holdsFocus = false, audioMode = android.media.AudioManager.MODE_NORMAL), "nothing plays yet")
+        service.stopRing("occ-1", StopReason.DISMISS)
+    }
+
     /** 소리만 (2026-10-24): real audio on the alarm stream with the same FGS type as sound with vibration; the vibrator is never called. */
     @Test fun soundOnlyPlaysAlarmAudioAndNeverVibrates() {
         ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo() }

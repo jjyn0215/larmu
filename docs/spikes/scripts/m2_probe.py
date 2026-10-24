@@ -241,14 +241,16 @@ class M2Probe:
         return m.group(1) if m else 'unknown'
 
     def tap_text(self, pattern, name):
-        """Taps the first visible node whose text matches pattern (uiautomator dump); returns the text tapped.
+        """Taps the first visible node whose text or content description matches pattern (uiautomator dump; the A5 ringing
+        screen names its buttons by content description); returns the label tapped.
         Before the first unlock uiautomator cannot dump; then the bounds seen for the same label earlier are reused."""
         xml = ''
         for _ in range(4):
             self.sh('uiautomator dump /sdcard/m2-ui.xml', timeout=60)
             xml = self.sh('cat /sdcard/m2-ui.xml')
-            nodes = [(m.group(1), (int(m.group(2)) + int(m.group(4))) // 2, (int(m.group(3)) + int(m.group(5))) // 2)
-                     for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml) if m.group(1)]
+            nodes = [(m.group(1) or m.group(2), (int(m.group(3)) + int(m.group(5))) // 2, (int(m.group(4)) + int(m.group(6))) // 2)
+                     for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+                     if m.group(1) or m.group(2)]
             for text, x, y in nodes:
                 self.bounds[text] = (x, y)
             for text, x, y in nodes:
@@ -776,11 +778,12 @@ class M2Probe:
         de_trigger = self.rows(t0, 'RECONCILE', where=lambda r: r.get('storage') == 'DE' and r.get('reason') == 'TRIGGER')
         fgs = self.wait(t0, 'FGS_STARTED', 15, where=lambda r: r.get('occurrenceId') == occ)
         ui = self.wait(t0, 'ALARM_UI', 45)
+        strings = self.wait(t0, 'ALARM_UI_STRINGS', 20)
         state_during = self.user_state()
         time.sleep(3)
         self.capture(name, 'keyguard', 'notification', 'screen', 'services')
         focus = self.focus()
-        label = r'^(Dismiss|해제)' if action == 'DISMISS' else r'^(Snooze|\d+분 스누즈)'
+        label = r'^(Dismiss|해제)' if action == 'DISMISS' else r'^(Snooze|스누즈 \d+분|\d+분 스누즈)'
         tapped = self.tap_text(label, name)
         act = self.wait(t0, 'ACTION', 20, where=lambda r: r.get('occurrenceId') == occ and r.get('storage') == 'DE')
         if not act:
@@ -807,6 +810,8 @@ class M2Probe:
             ('ring has no title before unlock (generic name)', bool(ui) and ui.get('locked') in (True, None)),
             (f'FGS type {hex(self.expected_type(False))}', bool(fgs) and fgs.get('actualType') == self.expected_type(False)),
             ('ringing UI over keyguard', 'AlarmActivity' in focus),
+            ('ring screen reads the shared strings before the first unlock (A5)',
+             bool(strings) and strings.get('sharedStrings') is True and strings.get('unlocked') is False),
             (f'{action.lower()} recorded in DE journal while locked', bool(act) and de_status.get('deJournal', 0) >= 2 and de_status.get('unlocked') is False),
             ('cleanup', bool(cleanup)), ('unlocked with PIN', unlocked),
             ('DE journal merged into CE after unlock', bool(merged) and bool(ce) and final.get('deJournal') == 0),

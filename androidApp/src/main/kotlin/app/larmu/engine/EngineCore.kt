@@ -42,6 +42,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import app.larmu.shared.domain.WallTime
+import app.larmu.shared.domain.WeekdaySet
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.Instant
@@ -961,6 +962,23 @@ class EngineCore(
         log.event("ACTION", "occurrenceId" to occurrenceId, "type" to type.name, "scope" to action.scope.name, "storage" to "DE",
             "snoozeUntilMs" to until?.toEpochMilliseconds())
         return ActionResult.Applied(type, until)
+    }
+
+    /** What the ringing screen shows beyond the ring request (A5): the alarm's name and days, group or not, snoozes so far. */
+    data class RingDetails(val alarmId: String, val title: String?, val days: WeekdaySet?, val group: Boolean, val snoozesUsed: Int)
+
+    /** From the ledger after the first unlock; before it only the DE copy's snooze count (no name, no days — PRD 4). */
+    fun ringDetails(occurrenceId: String): RingDetails? {
+        val ledger = ledgerAccess() ?: run {
+            val snapshot = de.load()
+            val entry = snapshot.entry(occurrenceId) ?: return null
+            return RingDetails(entry.alarmId, null, null, false, replay(entry, snapshot).totalSnoozeCount)
+        }
+        val s = session(ledger)
+        val o = ledger.occurrence(s.ns, occurrenceId)?.let { ledger.planned(it) } ?: return null
+        val definition = ledger.loadRecord(s.ns, o.alarmId)?.definition
+        return RingDetails(o.alarmId, definition?.title, definition?.schedule?.rule?.weekdays, definition?.scope == AlarmScope.GROUP,
+            initialMember(ledger, s, o).totalSnoozeCount)
     }
 
     private fun directBootDismissHere(occurrenceId: String): ActionResult {

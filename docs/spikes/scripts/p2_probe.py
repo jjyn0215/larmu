@@ -126,8 +126,9 @@ def _ui(self, tag):
     xml = self.sh('cat /sdcard/p2-ui.xml')
     self.save(f'{tag}-ui.xml', xml)
     rot = re.search(r'<hierarchy rotation="(\d)"', xml)
-    nodes = [{'text': m.group(1), 'scrollable': m.group(2) == 'true', 'b': tuple(int(m.group(i)) for i in range(3, 7))}
-             for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?scrollable="(\w+)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)]
+    # The A5 ringing screen names its buttons by content description: either attribute is the node's label.
+    nodes = [{'text': m.group(1) or m.group(2), 'scrollable': m.group(3) == 'true', 'b': tuple(int(m.group(i)) for i in range(4, 8))}
+             for m in re.finditer(r'<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?scrollable="(\w+)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)]
     screen = (max((n['b'][2] for n in nodes), default=0), max((n['b'][3] for n in nodes), default=0))
     return (int(rot.group(1)) if rot else None), nodes, screen
 
@@ -182,9 +183,10 @@ def _landscape_two_rings(self, name, density=None):
             time.sleep(1)
         _, after, _ = _ui(self, f'{name}-after-scroll')
         self.capture(f'{name}-after-scroll', 'screen')
-        snooze_end = [n for n in after if re.search(r'^(Snooze|\d+분 스누즈)', n['text']) and _inside(n, screen)]
+        # A5: the ring on top has the buttons, the other one is listed (같이 울리는 알람) — one snooze button, both titles.
+        snooze_end = [n for n in after if re.search(r'^(Snooze|스누즈 \d+분)', n['text']) and _inside(n, screen)]
         seen_titles = {n['text'] for n in before + after if n['text'] in TITLES}
-        fits = len([n for n in before if re.search(r'^(Snooze|\d+분 스누즈)', n['text']) and _inside(n, screen)]) == 2
+        fits = any(re.search(r'^(Snooze|스누즈 \d+분)', n['text']) and _inside(n, screen) for n in before)
     finally:
         self.sh(f'settings put system user_rotation {user if user.isdigit() else 0}')
         self.sh(f'settings put system accelerometer_rotation {accel if accel.isdigit() else 1}')
@@ -199,7 +201,7 @@ def _landscape_two_rings(self, name, density=None):
         ('both rang', all(rings)), ('ringing UI shown', bool(ui) and 'AlarmActivity' in focus), ('landscape applied', rot in (1, 3)),
         ('first ring Dismiss visible without scrolling', bool(dismiss0)),
         ('content fits or scrolls', fits or scrollable),
-        ('last ring Snooze reachable after scrolling', bool(snooze_end)), ('both ring titles seen', seen_titles == set(TITLES))]
+        ('Snooze reachable after scrolling', bool(snooze_end)), ('both ring titles seen', seen_titles == set(TITLES))]
     if density:
         checks.insert(0, ('large-screen configuration (sw >= 600dp)', (sw or 0) >= 600))
     return self.record(name, checks, {'screen': screen, 'fitsWithoutScroll': fits, 'scrollable': scrollable, 'rotation': rot,
