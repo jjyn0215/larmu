@@ -206,6 +206,12 @@ class LocalLedgerTest {
         ledger.saveDefinition(ns, definition)
         ledger.saveDeviceSetting(ns, DeviceAlarmSetting(alarm, RingingModeSetting.VIBRATE_ONLY, true), t("2026-10-01T00:00:00Z"))
         assertEquals(DeviceAlarmSetting(alarm, RingingModeSetting.VIBRATE_ONLY, true), ledger.deviceSetting(ns, alarm))
+        // Every ringing mode round-trips (v7 소리만); the last write wins.
+        for (mode in RingingModeSetting.entries) {
+            ledger.saveDeviceSetting(ns, DeviceAlarmSetting(alarm, mode, true), t("2026-10-01T00:00:00Z"))
+            assertEquals(mode, ledger.deviceSetting(ns, alarm)!!.mode)
+        }
+        ledger.saveDeviceSetting(ns, DeviceAlarmSetting(alarm, RingingModeSetting.VIBRATE_ONLY, true), t("2026-10-01T00:00:00Z"))
         ledger.reconcileAlarm(ns, alarm, user, t("2026-10-01T06:00:00Z"))
         // Ten days later the first occurrences are finalized history; they are no longer reconcile input but stay stored.
         val later = t("2026-10-11T06:00:00Z")

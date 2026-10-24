@@ -3,7 +3,6 @@ package app.larmu.ui
 import android.content.Context
 import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
-import app.larmu.engine.RingingMode
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.ui.platform.ConsentState
@@ -11,7 +10,6 @@ import app.larmu.ui.platform.GroupAlarmEdit
 import app.larmu.ui.platform.MySettings
 import app.larmu.ui.platform.ParticipationPort
 import app.larmu.ui.platform.ParticipationResult
-import app.larmu.ui.platform.RingStyle
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -63,7 +61,7 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
             ActionType.entries.filter { mine.allows(it) && !settings.allows(it) }.toSet().takeIf { it.isNotEmpty() }?.let { core.revokeConsent(alarmId, it) }
         }
         val grant = if (leaving) emptySet() else ActionType.entries.filter { settings.allows(it) && !mine.allows(it) }.toSet()
-        if (!core.saveGroupSettings(alarmId, settings.style.ringingMode(), grant)) return@onEngine ParticipationResult.Failed
+        if (!core.saveGroupSettings(alarmId, settings.style.mode(), grant)) return@onEngine ParticipationResult.Failed
         done(core, alarmId, revoked, onlyLeft = leaving && serverFields)
     } ?: ParticipationResult.Failed
 
@@ -103,10 +101,7 @@ fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
         rule = rule,
         revision = definition.revision,
         mine = MySettings(optedIn, scope(ActionType.DISMISS), scope(ActionType.SNOOZE), on(ActionType.DISMISS), on(ActionType.SNOOZE),
-            c.confirmed.snoozeMinutes, mode.ringStyle()),
+            c.confirmed.snoozeMinutes, mode.style()),
         consent = states,
     )
 }
-
-private fun RingStyle.ringingMode() = if (this == RingStyle.VIBRATION) RingingMode.VIBRATE_ONLY else RingingMode.SOUND
-private fun RingingMode.ringStyle() = if (this == RingingMode.VIBRATE_ONLY) RingStyle.VIBRATION else RingStyle.SOUND_AND_VIBRATION

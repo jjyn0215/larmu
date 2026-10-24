@@ -23,6 +23,7 @@ import app.larmu.shared.domain.WeekdaySet
 import app.larmu.shared.protocol.OccurrenceActionRequest
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.storage.ReservationApi
+import app.larmu.storage.RingingModeSetting
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -527,6 +528,14 @@ class EngineCoreTest {
         assertEquals(alarm, rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Gym 2", later, RingingMode.VIBRATE_ONLY, 10)))
         assertEquals(2, rig.core.localAlarm(alarm)!!.definition.scheduleVersion)
         assertEquals(null, rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Gym", later, RingingMode.SOUND, 7)), "snooze is 5, 10 or 15")
+        // 소리만 (2026-10-24): stored as its own mode, read back and copied to DE as is; the next ring asks for sound without vibration.
+        assertEquals(alarm, rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Gym 2", later, RingingMode.SOUND_ONLY, 10)))
+        assertEquals(RingingMode.SOUND_ONLY, rig.core.localAlarm(alarm)!!.mode)
+        assertEquals(RingingModeSetting.SOUND_ONLY, rig.ledger.deviceSetting(s.ns, alarm)!!.mode)
+        assertTrue(rig.de.snapshot.entries.all { it.mode == RingingMode.SOUND_ONLY }, "the DE copy follows")
+        to(kst("2026-10-20T07:30") + 2.seconds)
+        fire(occ(alarm, "2026-10-20T07:30", 2), TriggerKind.PLANNED)
+        assertEquals(RingingMode.SOUND_ONLY, rig.ringing.started.single().mode)
         val made = assertNotNull(rig.core.saveLocalAlarm(null, EngineCore.NewAlarm("New", daily)))
         assertEquals("New", rig.core.localAlarm(made)!!.definition.title)
     }

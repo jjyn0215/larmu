@@ -332,6 +332,8 @@
   "edit.snoozeGap": { "ko": "스누즈 간격", "en": "Snooze length" },
   "edit.snoozeRule": { "ko": "스누즈는 회차당 최대 3회 · 10분 동안 응답이 없으면 자동으로 멈춰요.", "en": "Up to 3 snoozes per alarm · stops by itself after 10 minutes without a response." },
   "edit.sound": { "ko": "소리와 진동", "en": "Sound & vibration" },
+  "edit.soundOnlyMuted": { "ko": "소리가 들리지 않는 동안 진동으로 알려요.", "en": "While it can't be heard, it vibrates instead." },
+  "edit.soundOnlyMutedB": { "ko": "알람 음량이 0이에요. ", "en": "Alarm volume is 0. " },
   "edit.title": { "ko": "알람 편집", "en": "Edit alarm" },
   "edit.titleNew": { "ko": "새 알람", "en": "New alarm" },
   "edit.toDial": { "ko": "다이얼로 고르기", "en": "Pick on the dial" },

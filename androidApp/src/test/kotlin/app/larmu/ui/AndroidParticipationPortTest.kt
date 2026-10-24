@@ -18,6 +18,7 @@ import app.larmu.storage.AlarmDatabase
 import app.larmu.storage.LocalLedger
 import app.larmu.ui.platform.ConsentState
 import app.larmu.ui.platform.ParticipationResult
+import app.larmu.ui.platform.RingStyle
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.Clock
 import kotlinx.datetime.LocalTime
@@ -122,6 +123,20 @@ class AndroidParticipationPortTest {
         EngineHost.get(context).call { }
         assertFalse(item().participating)
         assertNull(item().next, "not armed again")
+    }
+
+    /** ringmode × A4 (review M2): the group editor's ringing choice is this device's own; every mode saves and reads back as chosen. */
+    @Test fun theRingingChoiceRoundTripsEveryMode() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        joinedGroupAlarm()
+        val port = AndroidParticipationPort(context, AndroidAlarmsPort.get(context))
+        assertEquals(RingStyle.SOUND_AND_VIBRATION, runBlocking { port.groupAlarm(alarm) }!!.mine.style, "the default")
+        for (style in listOf(RingStyle.SOUND_ONLY, RingStyle.VIBRATION, RingStyle.SOUND_AND_VIBRATION)) {
+            val mine = runBlocking { port.groupAlarm(alarm) }!!.mine
+            val saved = assertIs<ParticipationResult.Done>(runBlocking { port.saveMySettings(alarm, mine.copy(style = style)) }, style.name)
+            assertEquals(style, saved.alarm.mine.style, style.name)
+            assertEquals(style, runBlocking { port.groupAlarm(alarm) }!!.mine.style, "${style.name} read back")
+        }
     }
 
     @Test fun joiningIsTheServersWrite() {

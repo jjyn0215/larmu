@@ -820,7 +820,8 @@ class EngineCore(
     private fun mode(ledger: LocalLedger, s: EngineSession, alarmId: String): RingingMode =
         when (ledger.deviceSetting(s.ns, alarmId)?.mode) {
             RingingModeSetting.VIBRATE_ONLY -> RingingMode.VIBRATE_ONLY
-            else -> RingingMode.SOUND
+            RingingModeSetting.SOUND_ONLY -> RingingMode.SOUND_ONLY
+            RingingModeSetting.SOUND, null -> RingingMode.SOUND
         }
 
     // ------------------------------------------------------------------ same-boot monotonic snooze (PRD 6.3.9)
@@ -983,6 +984,10 @@ class EngineCore(
         /** Below this, wall vs monotonic differences are read jitter/NTP slew, not a clock change; the UTC trigger stays. */
         val MONOTONIC_TOLERANCE = 2.seconds
 
-        private fun RingingMode.setting() = if (this == RingingMode.VIBRATE_ONLY) RingingModeSetting.VIBRATE_ONLY else RingingModeSetting.SOUND
+        private fun RingingMode.setting() = when (this) {
+            RingingMode.VIBRATE_ONLY -> RingingModeSetting.VIBRATE_ONLY
+            RingingMode.SOUND -> RingingModeSetting.SOUND
+            RingingMode.SOUND_ONLY -> RingingModeSetting.SOUND_ONLY
+        }
     }
 }

@@ -53,7 +53,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(6, AlarmDatabase.Schema.version)
+        assertEquals(7, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -174,7 +174,7 @@ class LedgerMigrationTest {
 
     /**
      * Review alt2 re-check (v5→v6): outbox gets refused_status (null for every existing row, so an open revocation still holds the
-     * session revoke until the server refuses it); rows and ids survive and the result equals the fresh v6 schema.
+     * session revoke until the server refuses it); rows and ids survive and (through v7) the result equals the fresh current schema.
      */
     @Test fun migrationFromV5AddsTheRefusalMark() {
         val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
@@ -185,7 +185,7 @@ class LedgerMigrationTest {
                 "VALUES ('ns', 'r1', 'SHARE_OFF', 'g1', '{}', 'PENDING', 2, 1000, 900, '503: unavailable'), " +
                 "('ns', 's1', 'SESSION_REVOKE', 'device', '{}', 'PENDING', 0, 1000, 950, NULL)", 0)
             val before = d.strings("SELECT id, idempotency_key, kind, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox ORDER BY id", 8)
-            AlarmDatabase.Schema.migrate(d, 5, 6)
+            AlarmDatabase.Schema.migrate(d, 5, AlarmDatabase.Schema.version)
             assertEquals(fresh, d.schema())
             assertEquals(before, d.strings("SELECT id, idempotency_key, kind, status, attempt, next_attempt_at_ms, created_at_ms, last_error FROM outbox ORDER BY id", 8))
             assertEquals(listOf("null", "null"), d.strings("SELECT refused_status FROM outbox ORDER BY id", 1))
@@ -196,5 +196,32 @@ class LedgerMigrationTest {
             assertEquals(listOf("r1", "s1"), ledger.due("ns", at).map { it.idempotency_key })
         }
     }
-}
 
+    /**
+     * 소리만 (v6→v7, 2026-10-24): device_alarm_setting is rebuilt so ringing_mode also takes SOUND_ONLY. Every row survives with its
+     * value as is (SOUND stays sound with vibration), v6 refuses the new value, v7 takes it, and the result equals the fresh v7 schema.
+     */
+    @Test fun migrationFromV6AddsSoundOnly() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 6)
+            d.execute(null, "INSERT INTO device_alarm_setting VALUES ('ns', 'a1', 'SOUND', 1, 1000), ('ns', 'a2', 'VIBRATE_ONLY', 0, 2000), " +
+                "('other', 'a1', 'VIBRATE_ONLY', 1, 3000)", 0)
+            assertTrue(runCatching { d.execute(null, "INSERT INTO device_alarm_setting VALUES ('ns', 'a3', 'SOUND_ONLY', 1, 0)", 0) }.isFailure,
+                "v6 refuses the new value (that is why the table is rebuilt)")
+            val rows = "SELECT owner_ns, alarm_id, ringing_mode, enabled, updated_at_ms FROM device_alarm_setting ORDER BY owner_ns, alarm_id"
+            val before = d.strings(rows, 5)
+            AlarmDatabase.Schema.migrate(d, 6, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
+            assertEquals(before, d.strings(rows, 5))
+            val ledger = LocalLedger(AlarmDatabase(d))
+            assertEquals(DeviceAlarmSetting("a1", RingingModeSetting.SOUND, true), ledger.deviceSetting("ns", "a1"))
+            assertEquals(DeviceAlarmSetting("a2", RingingModeSetting.VIBRATE_ONLY, false), ledger.deviceSetting("ns", "a2"))
+            ledger.saveDeviceSetting("ns", DeviceAlarmSetting("a3", RingingModeSetting.SOUND_ONLY, true), kotlinx.datetime.Instant.fromEpochMilliseconds(4000))
+            assertEquals(DeviceAlarmSetting("a3", RingingModeSetting.SOUND_ONLY, true), ledger.deviceSetting("ns", "a3"))
+            assertTrue(runCatching { d.execute(null, "INSERT INTO device_alarm_setting VALUES ('ns', 'a4', 'LOUD', 1, 0)", 0) }.isFailure,
+                "the CHECK still refuses unknown values")
+        }
+    }
+}

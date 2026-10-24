@@ -16,5 +16,6 @@ kotlin {
     sourceSets.jvmTest.dependencies { implementation(kotlin("test")); implementation(libs.sqldelight.sqlite.driver) }
 }
 // Schema version = number of .sqm migrations + 1 (v1 = M0 reservation_ledger, v2 = M1 ledger, v3 = M2 engine, v4 = P8 drafts/grants/revocations,
-// v5 = queued revokes read from the outbox only, server-confirmed device receiving/sharing, v6 = refused revocations release the session revoke).
+// v5 = queued revokes read from the outbox only, server-confirmed device receiving/sharing, v6 = refused revocations release the session revoke,
+// v7 = SOUND_ONLY ringing mode).
 sqldelight { databases { create("AlarmDatabase") { packageName.set("app.larmu.storage") } } }

@@ -215,14 +215,12 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
 
     override suspend fun editable(alarmId: String): AlarmEdit? = onEngine { core ->
         core.localAlarm(alarmId)?.let { a ->
-            AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule,
-                if (a.mode == RingingMode.VIBRATE_ONLY) RingStyle.VIBRATION else RingStyle.SOUND_AND_VIBRATION, a.snoozeMinutes)
+            AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule, a.mode.style(), a.snoozeMinutes)
         }
     }
 
     override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? = onEngine { core ->
-        val mode = if (edit.style == RingStyle.VIBRATION) RingingMode.VIBRATE_ONLY else RingingMode.SOUND
-        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, mode, edit.snoozeMinutes))
+        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes))
         val list = publish(core)
         id?.let { saved -> list?.firstOrNull { it.id == saved } }
     }
@@ -271,4 +269,17 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         consentRejected = consentRejected,
         consentProvisional = consentProvisional,
     )
+}
+
+/** The editor's ringing choice (design `sound`: both · sound · vibrate) ↔ the engine's mode, one to one. */
+fun RingingMode.style(): RingStyle = when (this) {
+    RingingMode.SOUND -> RingStyle.SOUND_AND_VIBRATION
+    RingingMode.SOUND_ONLY -> RingStyle.SOUND_ONLY
+    RingingMode.VIBRATE_ONLY -> RingStyle.VIBRATION
+}
+
+fun RingStyle.mode(): RingingMode = when (this) {
+    RingStyle.SOUND_AND_VIBRATION -> RingingMode.SOUND
+    RingStyle.SOUND_ONLY -> RingingMode.SOUND_ONLY
+    RingStyle.VIBRATION -> RingingMode.VIBRATE_ONLY
 }
