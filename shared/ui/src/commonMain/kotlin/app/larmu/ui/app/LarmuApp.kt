@@ -24,6 +24,7 @@ import app.larmu.ui.resources.app_toast_unjoinedOnly
 import app.larmu.ui.resources.app_toast_unjoinedRevokedOnly
 import app.larmu.ui.resources.common_view
 import app.larmu.ui.resources.da_toast
+import app.larmu.ui.resources.login_done
 import app.larmu.ui.resources.res_snackOff
 import app.larmu.ui.resources.res_undoStale
 import app.larmu.ui.resources.res_undone
@@ -146,6 +147,8 @@ import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.SkyStage
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.theme.pretendardFamily
+import app.larmu.ui.together.AccountSheets
+import app.larmu.ui.together.AccountStep
 import app.larmu.ui.together.GroupNewScreen
 import app.larmu.ui.together.GroupScreen
 import app.larmu.ui.together.InviteScreen
@@ -295,6 +298,9 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
     val guard = remember(ports.connectivity, snackbar, scope, offline) { OnlineGuard(ports.connectivity.online, snackbar, scope, offline) }
     // Which readiness sheet is open (the header shield and the 오늘 strip open it; FIRST after the first save).
     var readiness by rememberSaveable { mutableStateOf(ReadinessSheetMode.CLOSED) }
+    // The account path (A6): which sheet shows, and where it goes once signed in.
+    var accountStep by rememberSaveable { mutableStateOf(AccountStep.NONE) }
+    var accountThen by rememberSaveable { mutableStateOf(AccountThen.STAY) }
     val resources = rememberResourceEnvironment()
     val wall = LocalWallClock.current
     val format = rememberTimeFormat()
@@ -318,7 +324,8 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
         }
     }
     val start = startMode(ports)
-    val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say, snack, scope)
+    val startAccount: (AccountThen) -> Unit = { then -> accountThen = then; accountStep = AccountStep.AGE }
+    val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say, snack, scope, startAccount)
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalOnlineGuard provides guard) {
         LarmuNavHost(navigator) { entry -> Screen(entry, actions) }
         ConsentRejections(ports, actions)
@@ -344,6 +351,18 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
             }
         }
         ReadinessAndTest(shell, readiness, { readiness = it }, startTest, say)
+        AccountSheets(accountStep, { accountStep = it },
+            onSignedIn = { moved ->
+                ports.settings.setOnboarded() // design `finishLogin`: signed in is past the first start
+                when (accountThen) {
+                    AccountThen.TODAY -> navigator.enter(Route.Today)
+                    AccountThen.TOGETHER -> navigator.enter(Route.Together)
+                    AccountThen.STAY -> Unit
+                }
+                say(if (moved > 0) LarmuText.login_moved(n = moved) else UiText.of(Res.string.login_done))
+            },
+            onUnder16 = { if (start == StartMode.WELCOME) navigator.push(Route.Edit()) }, // design: back to making an alarm
+        )
         LarmuSnackbarHost(snackbar, bottomOffset = if (top.route.isTab) 100.dp else 16.dp)
     }
 }
@@ -358,8 +377,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             StartMode.UNKNOWN -> Unit // the first read of the ledger: neither 첫 시작 nor 오늘 yet
             StartMode.WELCOME -> {
                 var opening by rememberSaveable { mutableStateOf(false) }
-                // The account path (16+ check, Google): A6 sheets with I1's sign-in.
-                WelcomeScreen(onStart = { navigator.push(Route.Edit()) }, onAccount = { actions.say(UiText.of(Res.string.app_placeholder)) }, onInvite = { opening = true })
+                WelcomeScreen(onStart = { navigator.push(Route.Edit()) }, onAccount = { actions.startAccount(AccountThen.TODAY) }, onInvite = { opening = true })
                 OpenInviteSheet(opening, { opening = false }) { ref -> opening = false; navigator.push(Route.Invite(ref)) }
             }
             StartMode.TODAY -> {
@@ -409,7 +427,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             val kicker = if (signedIn) LarmuText.tg_kicker(n = groups?.size ?: 0).resolve() else stringResource(Res.string.tg_kickerOut)
             TabRoot(kicker, stringResource(Res.string.tg_title), navigator, shell, openReadiness) {
                 TogetherScreen(
-                    onStartAccount = { actions.say(UiText.of(Res.string.app_placeholder)) }, // the 16+ check and Google: A6 sheets with I1
+                    onStartAccount = { actions.startAccount(AccountThen.TOGETHER) },
                     onGroup = { navigator.push(Route.Group(it)) },
                     onNewGroup = { navigator.push(Route.GroupNew) },
                     onOpenLink = { opening = true },
@@ -431,7 +449,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             route.ref,
             onClose = { navigator.back() },
             onDeclined = { navigator.back(); actions.say(UiText.of(Res.string.inv_declined)) },
-            onStartAccount = { actions.say(UiText.of(Res.string.app_placeholder)) }, // sign-in: I1
+            onStartAccount = { actions.startAccount(AccountThen.STAY) }, // signed in, the invite shows its group
             onJoined = { id -> navigator.replace(Route.Group(id)) },
         )
         Route.History -> {
@@ -458,7 +476,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 signedIn = signedIn,
                 onClose = { navigator.back() },
                 onOutcome = { outcome -> afterEdit(outcome, actions, ports, readiness, wall.value, format) },
-                onStartAccount = { actions.say(UiText.of(Res.string.app_placeholder)) }, // the account path: A6
+                onStartAccount = { actions.startAccount(AccountThen.STAY) },
             )
         }
     }
@@ -679,7 +697,12 @@ private class ShellActions(
     /** A snackbar with one action (실행 취소); the action runs in the shell's scope, after the screen may be gone. */
     val snack: (UiText, UiText, suspend () -> Unit) -> Unit,
     val scope: CoroutineScope,
+    /** The account path (16+ → sign-in → which alarms move), then where to go. */
+    val startAccount: (AccountThen) -> Unit,
 )
+
+/** Where the account path goes once signed in (design `finishLogin` `then`): 오늘, 함께, or where it started. */
+enum class AccountThen { TODAY, TOGETHER, STAY }
 
 /** 오늘 as the first start (design `welcome`), as itself, or not known yet (the ledger is being read). */
 private enum class StartMode { UNKNOWN, WELCOME, TODAY }

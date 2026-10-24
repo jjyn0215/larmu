@@ -132,6 +132,7 @@ object SignedOutGroups : GroupsPort {
     override suspend fun successor(groupId: String) = GroupResult.SignedOut
     override suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean) = GroupResult.SignedOut
     override suspend fun setSharing(groupId: String, on: Boolean) = GroupResult.SignedOut
+    override suspend fun occurrences(groupId: String) = GroupResult.SignedOut
 }
 
 /** Group schedules before sign-in and the sync (I1, I3): there are no groups to change, nothing is kept. */

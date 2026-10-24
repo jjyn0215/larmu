@@ -20,6 +20,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
+import app.larmu.shared.domain.MemberStatus
+import app.larmu.shared.domain.ResponseVisibility
 import app.larmu.shared.protocol.GroupRole
 import app.larmu.shared.protocol.OwnerChangeReason
 import app.larmu.ui.ProvideResumedLifecycle
@@ -34,9 +36,11 @@ import app.larmu.ui.platform.AccountSummary
 import app.larmu.ui.platform.AlarmGroupRef
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.GroupMember
+import app.larmu.ui.platform.GroupOccurrence
 import app.larmu.ui.platform.GroupSummary
 import app.larmu.ui.platform.GroupView
 import app.larmu.ui.platform.InvitePreview
+import app.larmu.ui.platform.MemberResponse
 import app.larmu.ui.platform.NextRing
 import app.larmu.ui.platform.OwnerChange
 import app.larmu.ui.platform.PreviewAlarms
@@ -328,6 +332,27 @@ class TogetherUiTest {
             onNodeWithContentDescription("내 해제·스누즈를 그룹에 공개").performScrollTo().performClick()
             waitForIdle()
             assertFalse(rig.groups.groups.value!!.single().shareResponse, "off never waits for a connection")
+        }
+    }
+
+    /** D4 / FR-012: today's responses show mine (나만 보여요 while I do not share) and those shared; the rest only as a count. */
+    @Test fun todaysResponsesShowOnlyWhatIsSharedAndHowManyAreNot() = withLocale("ko") {
+        val rig = rig()
+        rig.groups.today[familyId] = listOf(GroupOccurrence("o-1", "g-1", "기상", Instant.parse("2026-10-23T21:00:00Z"), listOf(
+            MemberResponse(me, "지윤", visible = false, MemberStatus.DISMISSED, ResponseVisibility.Source.SELF, Instant.parse("2026-10-23T21:03:00Z")),
+            MemberResponse(minjun, "민준", visible = true, MemberStatus.SNOOZED, ResponseVisibility.Source.GROUP_APPLIED, Instant.parse("2026-10-23T21:05:00Z")),
+            // A row the server must never send (D4): not drawn even if it came.
+            MemberResponse(seoyeon, "서연", visible = false, MemberStatus.DISMISSED, ResponseVisibility.Source.SELF, Instant.parse("2026-10-23T21:01:00Z")),
+        ), hiddenCount = 1, publicUpdatedAt = Instant.parse("2026-10-23T21:05:00Z")))
+        app(rig, on(Route.Together, Route.Group(familyId))) {
+            assertTrue(has("지금 회차 응답") && has("공개한 멤버만"))
+            assertTrue(has("기상 · 오늘 21:00 회차") && has("21:05 업데이트"))
+            assertTrue(has("지윤 (나)") && has("소유자 · 나만 보여요 · 그룹에는 비공개"), "my row while I do not share")
+            assertTrue(has("21:03 · 본인"), "when and how")
+            assertTrue(has("민준") && has("스누즈") && has("21:05 · 그룹 명령 적용"))
+            assertFalse(has("서연"), "a member who does not share is never shown")
+            assertTrue(has("1명은 현황을 공개하지 않아요") && has("공개는 멤버마다 직접 켜요 · 기본 꺼짐"))
+            assertTrue(has("해제는 기상 증명이 아니에요", substring = true))
         }
     }
 }

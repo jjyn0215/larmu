@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.larmu.shared.protocol.GroupRole
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.platform.GroupOccurrence
 import app.larmu.ui.platform.GroupResult
 import app.larmu.ui.platform.GroupView
 import app.larmu.ui.platform.GroupsPort
@@ -51,6 +52,9 @@ class GroupViewModel(private val groups: GroupsPort, private val groupId: String
     /** The automatic successor the Owner's leave screens show (null: the group would be archived). */
     private val successor = MutableStateFlow<String?>(null)
     val autoSuccessor: StateFlow<String?> = successor.asStateFlow()
+    /** Today's occurrences with the responses I may see (D4); empty until read, or when it cannot be. */
+    private val occ = MutableStateFlow<List<GroupOccurrence>>(emptyList())
+    val occurrences: StateFlow<List<GroupOccurrence>> = occ.asStateFlow()
 
     init { reload() }
 
@@ -62,6 +66,7 @@ class GroupViewModel(private val groups: GroupsPort, private val groupId: String
                 is GroupResult.Failed -> if (r.code == "NOT_FOUND" || r.code == "NOT_A_MEMBER") Load.Gone else Load.Failed
                 else -> Load.Failed
             }
+            if (state.value is Load.Ready) (groups.occurrences(groupId) as? GroupResult.Ok)?.let { occ.value = it.value }
         }
     }
 
@@ -74,6 +79,7 @@ class GroupViewModel(private val groups: GroupsPort, private val groupId: String
                 is GroupResult.Ok -> {
                     view?.let { state.value = Load.Ready(it.copy(group = r.value)) }
                     say(UiText.of(if (on) Res.string.share_onToast else Res.string.share_offToast))
+                    (groups.occurrences(groupId) as? GroupResult.Ok)?.let { occ.value = it.value } // my row shows or hides
                 }
                 else -> fail(r)
             }

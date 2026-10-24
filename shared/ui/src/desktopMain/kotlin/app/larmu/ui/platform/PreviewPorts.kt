@@ -316,6 +316,8 @@ class PreviewGroups(
     /** Members who can no longer take over (left meanwhile): leaving with them answers SuccessorGone. */
     val gone = mutableSetOf<String>()
     var displayName: String? = null
+    /** Today's occurrences by group, as the server would send them (D4: only rows I may see). */
+    val today = mutableMapOf<String, List<GroupOccurrence>>()
     private var nextId = 1
     private fun id() = "00000000-0000-4000-8000-%012d".format(900 + nextId++)
 
@@ -392,6 +394,8 @@ class PreviewGroups(
         views.remove(groupId)
         GroupResult.Ok(Unit)
     }
+
+    override suspend fun occurrences(groupId: String) = gate(write = false) { GroupResult.Ok(today[groupId].orEmpty()) }
 
     override suspend fun setSharing(groupId: String, on: Boolean): GroupResult<GroupSummary> {
         if (!signedIn) return GroupResult.SignedOut

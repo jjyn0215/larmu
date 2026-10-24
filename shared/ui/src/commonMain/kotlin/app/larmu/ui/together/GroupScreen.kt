@@ -128,7 +128,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * 그룹 (design/final `group`, A6): the orb and name with my role, the “you are the Owner now” notice after a succession (D1,
- * with 다른 멤버에게 넘기기), the group's alarms with my participation switch, members and roles, sharing my responses (on
+ * with 다른 멤버에게 넘기기), today's responses as I may see them (D4, [GroupNow]), the group's alarms with my participation switch, members and roles, sharing my responses (on
  * after an explanation, online; off at once), the remote rules, and 그룹 나가기 — an Owner chooses who takes over, hands it
  * on or archives. Owners and admins open the invite link sheet from the bar. [onLeft]: back with what happened.
  * [freshInvite]: right after making the group — its invite link sheet opens (il.freshTitle), once.
@@ -216,6 +216,7 @@ private fun GroupContent(
                     }
                 }
             }
+            GroupNow(view, model.occurrences.collectAsStateWithLifecycle().value, Modifier.padding(top = Dimens.section))
             SectionTitle(stringResource(Res.string.grp_alarms), stringResource(Res.string.grp_joinDefault), Modifier.padding(top = Dimens.section))
             GroupAlarms(alarms, g.archived, onAlarm)
             GlassList(Modifier.padding(top = Dimens.section)) {

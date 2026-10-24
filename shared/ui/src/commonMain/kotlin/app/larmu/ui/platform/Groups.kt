@@ -1,5 +1,7 @@
 package app.larmu.ui.platform
 
+import app.larmu.shared.domain.MemberStatus
+import app.larmu.shared.domain.ResponseVisibility
 import app.larmu.shared.protocol.GroupRole
 import app.larmu.shared.protocol.OwnerChangeReason
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +38,34 @@ interface GroupsPort {
     suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean): GroupResult<Unit>
     /** Showing my responses to the group: on only online (after the explanation); off at once, queued when offline. */
     suspend fun setSharing(groupId: String, on: Boolean): GroupResult<GroupSummary>
+
+    /**
+     * Today's occurrences of the group's alarms (display zone) with the responses I may see — mine and those of members who
+     * share (D4: the server never sends the others, only how many — [GroupOccurrence.hiddenCount]).
+     */
+    suspend fun occurrences(groupId: String): GroupResult<List<GroupOccurrence>>
 }
+
+/** `GET /groups/{id}/occurrences`: [publicUpdatedAt] moves only with responses that are shown (FR-012, G5). */
+data class GroupOccurrence(
+    val occurrenceId: String,
+    val alarmId: String,
+    val title: String,
+    val plannedAt: Instant,
+    val responses: List<MemberResponse>,
+    val hiddenCount: Int,
+    val publicUpdatedAt: Instant?,
+)
+
+/** One member's status as I may see it; [visible] false only for my own row while I do not share (나만 보여요). */
+data class MemberResponse(
+    val userId: String,
+    val displayName: String,
+    val visible: Boolean,
+    val status: MemberStatus?,
+    val source: ResponseVisibility.Source?,
+    val respondedAt: Instant?,
+)
 
 /** A group as one member sees it (`GroupDto`): [role], [shareResponse] are the viewer's own. */
 data class GroupSummary(

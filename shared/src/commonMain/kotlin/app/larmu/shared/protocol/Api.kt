@@ -48,6 +48,17 @@ data class ApiError(
 
 // ------------------------------------------------------------------ account
 
+/**
+ * The policy versions an account is made with (`POST /account/enroll`, user decision 2026-10-23), the same on the web
+ * (`web/src/session/policy.ts`) and in the app (A6): the 16+ self-confirmation of PRD rev 4/6, and the terms and privacy
+ * documents, drafts until published before launch (D7). The server stores them as given.
+ */
+object PolicyVersions {
+    const val AGE = "2026-10"
+    const val TERMS = "draft-2026-10"
+    const val PRIVACY = "draft-2026-10"
+}
+
 /** POST /account/enroll. [age16Confirmed] must be explicitly true (FR-026); null/false is 403 AGE_REQUIRED. */
 @Serializable
 data class EnrollRequest(

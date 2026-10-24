@@ -178,6 +178,25 @@ interface AppSettingsPort {
 /** Who is signed in, as the header shows it (avatar initial, settings label). Null = local only, before sign-in. */
 interface AccountPort {
     val account: StateFlow<AccountSummary?>
+
+    /**
+     * After the 16+ self-confirmation (FR-026, design `SH.age`): Google (Credential Manager), then the server account with
+     * [app.larmu.shared.protocol.PolicyVersions] — I1. [SignInResult.Done] lists the alarms made before sign-in that could
+     * move to the account (design `SH.migrate`).
+     */
+    suspend fun signIn(): SignInResult = SignInResult.Unavailable
+
+    /** Moves [alarmIds] (made before sign-in) to the account; the others stay on this device only. Returns how many moved. */
+    suspend fun moveToAccount(alarmIds: Set<String>): Int = 0
+}
+
+sealed interface SignInResult {
+    data class Done(val local: List<AlarmItem>) : SignInResult
+    data object Cancelled : SignInResult
+    data object NeedsConnection : SignInResult
+    data object Failed : SignInResult
+    /** Not in this build yet (the sign-in itself is I1). */
+    data object Unavailable : SignInResult
 }
 
 data class AccountSummary(val accountId: String, val displayName: String) {
