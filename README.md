@@ -53,6 +53,16 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
   API29~33은 systemExempted를 전달하지 않는다(진동 NONE, 소리 mediaPlayback). **정확 알람 권한이 없으면 모든 모드에서 FGS를
   시작하지 않고 "제한" 알림으로 기록한다**(redroid: inexact 알람에서 mediaPlayback도 백그라운드 시작 거부, systemExempted는 SecurityException).
   무음 오디오 루프로 우회하지 않는다. 근거·증거는 [스파이크 문서](docs/spikes/m0-android-alarm-spike.md).
+- **울림 방식 "소리만"(2026-10-24 사용자 결정, PRD 6.3.4에 없던 모드)**: 기기별 선택이 소리+진동·소리만·진동만 셋이 됐다(시안 `sound.both`·`sound.sound`·`sound.vibrate` 그대로).
+  - 값: 엔진 `RingingMode`/원장 `RingingModeSetting`의 `SOUND`(소리+진동, v3 이름 유지)·`SOUND_ONLY`(새 값)·`VIBRATE_ONLY`. 이름은 원장 행·DE 사본(`engine-direct-boot.json`)·
+    울림 intent에 그대로 저장되므로 `SOUND`를 바꾸지 않았다. 업데이트 전 행·DE 사본은 다시 쓰지 않아도 같은 뜻으로 읽힌다. 공용 UI는 `RingStyle.SOUND`가 소리만이다.
+  - 기기 로컬 값이라 서버 DB·DTO·REST 응답·웹·fixture에는 없다(PRD 3.1 기기별 소리/진동, `device_alarm_setting`은 서버로 보내지 않음). 그래서 REST 응답 enum 호환
+    규칙과 무관하고 Flyway 변경도 없다. 로컬 저장소는 v7(`6.sqm`): SQLite가 CHECK를 그 자리에서 못 바꾸므로 `device_alarm_setting`을 이름 변경→새 DDL→행 그대로 복사→삭제.
+  - 엔진: 소리만은 소리+진동과 같은 오디오 경로(USAGE_ALARM 스트림·포커스 재시도·무음/진동 모드에서도 같음)와 같은 FGS 타입(API34+ systemExempted|mediaPlayback,
+    API29~33 mediaPlayback)이고 진동기를 부르지 않는다. 울림 채널은 원래 무음·진동 없음이라 그대로다. 동시에 여러 회차가 울리면 출력은 합집합(소리는 소리 있는 회차가,
+    진동은 진동 있는 회차가 남아 있는 동안).
+  - 통화 중에는 기존 규칙대로 소리를 미루고, 소리만 회차는 진동으로 대신하지 않는다(알림·울림 화면만, 통화가 끝나면 소리). 정확 권한이 없는 제한 모드 알림 채널은 모드와
+    관계없이 1회성 소리+진동이다(채널 설정은 알림마다 바꿀 수 없음, 기존 동작). 실제 소리·무진동 확인은 실기기 단계에서 한다.
 - API35 백그라운드 알람 직후 오디오 포커스 요청이 일시 실패하므로 진동을 먼저 시작하고 포커스를 짧게 재시도한다(M2 확정).
 - 지연 복구: 최초 시각+10분 이내 미처리 회차는 1회 지연 울림, 이후 MISSED, +60분부터 EXPIRED(회차 종료·재울림 없음, shared `RecoveryPolicy`).
   복구 Receiver는 예약만 하고 실제 FGS는 알람 트리거에서 시작한다. AlarmManager 최소 5초 futurity로 지연 울림은 약 5초 뒤 발생한다.

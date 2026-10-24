@@ -116,8 +116,11 @@ data class RevocationError(
 /** What a logout would leave behind (design/final 로그아웃·재로그인): unsent drafts are lost, revocations stay queued. */
 data class LogoutWarning(val drafts: Long, val revocations: Long)
 
-/** Device ringing preference (PRD 3.1 기기별 소리/진동). */
-enum class RingingModeSetting { SOUND, VIBRATE_ONLY }
+/**
+ * Device ringing preference (PRD 3.1 기기별 소리/진동). [SOUND] is sound with vibration (the v3 name, kept so stored rows and the
+ * Direct Boot copy keep their meaning), [SOUND_ONLY] sound without vibration (v7, 2026-10-24 소리만), [VIBRATE_ONLY] no audio.
+ */
+enum class RingingModeSetting { SOUND, SOUND_ONLY, VIBRATE_ONLY }
 
 /** OS API used for a reservation: the exact alarm clock or the inexact fallback outside the 5s KPI (PRD 6.3.3). */
 enum class ReservationApi { ALARM_CLOCK, ALLOW_WHILE_IDLE }

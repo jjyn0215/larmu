@@ -79,6 +79,7 @@ class EditorModelTest {
     @Test fun theDraftEncodesWhateverTheNameHolds() {
         val d = Draft("a-1", "두 줄\n이름 \u001F· | 끝", 6, 45, WeekdaySet.of(DayOfWeek.SUNDAY), "Asia/Seoul", false, LocalDate(2026, 1, 2), RingStyle.VIBRATION, 15)
         assertEquals(d, Draft.decode(d.encode()))
+        for (style in RingStyle.entries) assertEquals(d.copy(style = style), Draft.decode(d.copy(style = style).encode()), "every ringing choice (소리만 too)")
         assertEquals(Draft.new("UTC"), Draft.decode(Draft.new("UTC").encode()))
     }
 

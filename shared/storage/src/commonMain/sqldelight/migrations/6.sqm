@@ -1,0 +1,20 @@
+-- v6 -> v7 (2026-10-24 사용자 결정 소리만): device_alarm_setting.ringing_mode also takes 'SOUND_ONLY' (sound without vibration).
+-- Existing values keep their meaning and spelling: 'SOUND' stays sound with vibration, 'VIBRATE_ONLY' stays vibration only, so the
+-- Direct Boot copy and ring intents written before the update still read. SQLite cannot change a CHECK in place: the table is
+-- renamed, created with the current DDL, every row copied as is, and the old one dropped.
+-- LedgerMigrationTest proves migrate(6->7) keeps the rows and yields exactly the fresh v7 schema.
+ALTER TABLE device_alarm_setting RENAME TO device_alarm_setting_v6;
+
+CREATE TABLE device_alarm_setting (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  ringing_mode TEXT NOT NULL CHECK (ringing_mode IN ('SOUND', 'SOUND_ONLY', 'VIBRATE_ONLY')),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, alarm_id)
+);
+
+INSERT INTO device_alarm_setting (owner_ns, alarm_id, ringing_mode, enabled, updated_at_ms)
+SELECT owner_ns, alarm_id, ringing_mode, enabled, updated_at_ms FROM device_alarm_setting_v6;
+
+DROP TABLE device_alarm_setting_v6;

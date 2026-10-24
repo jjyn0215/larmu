@@ -9,6 +9,7 @@ class RingingPolicyTest {
         for (sdk in 29..33) {
             assertEquals(FgsPlan(RingingPolicy.TYPE_NONE, false), RingingPolicy.fgsPlan(sdk, RingingMode.VIBRATE_ONLY, true))
             assertEquals(FgsPlan(MEDIA, true), RingingPolicy.fgsPlan(sdk, RingingMode.SOUND, true))
+            assertEquals(FgsPlan(MEDIA, true), RingingPolicy.fgsPlan(sdk, RingingMode.SOUND_ONLY, true), "sound only is real audio too")
         }
     }
 
@@ -16,7 +17,14 @@ class RingingPolicyTest {
         for (sdk in 34..36) {
             assertEquals(FgsPlan(EXEMPTED, false), RingingPolicy.fgsPlan(sdk, RingingMode.VIBRATE_ONLY, true))
             assertEquals(FgsPlan(EXEMPTED or MEDIA, true), RingingPolicy.fgsPlan(sdk, RingingMode.SOUND, true))
+            assertEquals(FgsPlan(EXEMPTED or MEDIA, true), RingingPolicy.fgsPlan(sdk, RingingMode.SOUND_ONLY, true), "sound only is real audio too")
         }
+    }
+
+    /** 소리만 (2026-10-24): the stored names stay; each mode says what it outputs. */
+    @Test fun modesNameTheirOutputs() {
+        assertEquals(listOf("VIBRATE_ONLY", "SOUND", "SOUND_ONLY"), RingingMode.entries.map { it.name })
+        assertEquals(listOf(false to true, true to true, true to false), RingingMode.entries.map { it.sound to it.vibration })
     }
 
     @Test fun withoutExactAlarmNoModeGetsAnFgs() {

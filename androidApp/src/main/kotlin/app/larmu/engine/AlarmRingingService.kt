@@ -20,11 +20,12 @@ import android.os.VibratorManager
 import app.larmu.R
 
 /**
- * The one ringing FGS for sound and vibration modes (PRD 5.2 울림 FGS, 6.3.4). Type per [RingingPolicy] (API34+
+ * The one ringing FGS for every ringing mode (PRD 5.2 울림 FGS, 6.3.4). Type per [RingingPolicy] (API34+
  * systemExempted, real audio adds mediaPlayback; API29~33 never pass unknown types). Vibration starts immediately and
  * repeats; audio waits for focus with short retries (M0: API35 grants focus ~0.3s after a background start). Each ring
  * stops at its own deadline (10 min or occurrence expiry); dismiss/snooze/timeout release sound, vibration, focus and
- * the wake lock together. Vibrate-only mode plays no audio at all (no silent loop).
+ * the wake lock together. Vibrate-only mode plays no audio at all (no silent loop); sound-only mode never vibrates.
+ * With several rings at once the outputs are their union: audio while one wants sound, vibration while one wants it.
  */
 class AlarmRingingService : Service() {
     private class Active(val request: RingRequest, val timeout: Runnable)
@@ -84,8 +85,9 @@ class AlarmRingingService : Service() {
      * Without a policy type the type the alarm would normally use is attempted; the OS decides, the result is recorded.
      */
     private fun enterForeground(request: RingRequest): Boolean {
+        // The type depends on audio only: any ring with sound needs mediaPlayback (API34+ with systemExempted).
         val modes = active.values.map { it.request.mode } + request.mode
-        val mode = if (RingingMode.SOUND in modes) RingingMode.SOUND else RingingMode.VIBRATE_ONLY
+        val mode = modes.firstOrNull { it.sound } ?: RingingMode.VIBRATE_ONLY
         val caps = RingingCapabilities.read(this)
         val plan = RingingPolicy.fgsPlan(caps.sdkInt, mode, caps.exactAlarm)
         val type = plan?.type ?: RingingPolicy.fgsPlan(caps.sdkInt, mode, exactAlarmAllowed = true)!!.type
@@ -120,8 +122,8 @@ class AlarmRingingService : Service() {
         val remaining = (request.ringUntil.toEpochMilliseconds() - System.currentTimeMillis()).coerceAtLeast(0)
         handler.postDelayed(timeout, remaining)
         acquireWakeLock(remaining)
-        startVibration()
-        if (request.mode == RingingMode.SOUND) startAudio()
+        if (request.mode.vibration) startVibration()
+        if (request.mode.sound) startAudio()
         log.event("RING_OUTPUTS", "occurrenceId" to request.occurrenceId, "mode" to request.mode.name, "remainingMs" to remaining,
             "hasVibrator" to vibrator?.hasVibrator(), "active" to active.size)
         ForegroundTracker.resumedActivity()?.takeUnless { it is AlarmActivity }?.let { activity ->
@@ -141,7 +143,8 @@ class AlarmRingingService : Service() {
 
     private fun refreshForeground() {
         val latest = active.values.last().request
-        if (active.values.none { it.request.mode == RingingMode.SOUND }) releaseAudio()
+        if (active.values.none { it.request.mode.sound }) releaseAudio()
+        if (active.values.none { it.request.mode.vibration }) releaseVibration()
         getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, RingingNotifications.ringing(this, latest, active.size))
     }
 
@@ -170,7 +173,12 @@ class AlarmRingingService : Service() {
         else @Suppress("DEPRECATION") device.vibrate(effect, ALARM_ATTRIBUTES)
     }
 
-    private val soundActive get() = active.values.any { it.request.mode == RingingMode.SOUND }
+    private fun releaseVibration() {
+        vibrator?.cancel()
+        vibrator = null
+    }
+
+    private val soundActive get() = active.values.any { it.request.mode.sound }
 
     private var focusAttempts = 0
     private var waitingForCall = false
@@ -180,7 +188,8 @@ class AlarmRingingService : Service() {
         audioPending = true
         val audio = getSystemService(AudioManager::class.java)
         if (AudioPolicy.inCall(audio.mode)) {
-            // In a call: vibration only, no focus request and no playback into the call; re-check until the call ended.
+            // In a call: no focus request and no playback into the call (a vibrating mode keeps vibrating, sound only waits
+            // silently with its notification); re-check until the call ended.
             if (!waitingForCall) log.event("AUDIO_DEFERRED_IN_CALL", "mode" to audio.mode)
             waitingForCall = true
             focusAttempts = 0
@@ -260,8 +269,7 @@ class AlarmRingingService : Service() {
     private fun releaseOutputs() {
         handler.removeCallbacksAndMessages(null)
         active.clear()
-        vibrator?.cancel()
-        vibrator = null
+        releaseVibration()
         releaseAudio()
         wake?.let { if (it.isHeld) it.release() }
         wake = null

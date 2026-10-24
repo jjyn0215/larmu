@@ -142,6 +142,7 @@ import app.larmu.ui.resources.phase_desc_day
 import app.larmu.ui.resources.phase_desc_dusk
 import app.larmu.ui.resources.phase_desc_night
 import app.larmu.ui.resources.sound_both
+import app.larmu.ui.resources.sound_sound
 import app.larmu.ui.resources.sound_vibrate
 import app.larmu.ui.resources.st_applied
 import app.larmu.ui.resources.st_d_off
@@ -455,13 +456,13 @@ internal fun NextSection(draft: Draft, rule: ScheduleRule) {
     }
 }
 
-/** 이 기기에서 울리는 방식: sound with vibration or vibration only, and the snooze length (5 · 10 · 15 min). */
+/** 이 기기에서 울리는 방식: sound with vibration, sound only or vibration only, and the snooze length (5 · 10 · 15 min). */
 @Composable
 internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
     Column(Modifier.padding(top = Dimens.section)) {
         SectionHeader(stringResource(Res.string.edit_how), stringResource(Res.string.edit_mine))
         val sound = stringResource(Res.string.edit_sound)
-        LarmuSegmented(listOf(stringResource(Res.string.sound_both), stringResource(Res.string.sound_vibrate)), draft.style.ordinal,
+        LarmuSegmented(listOf(stringResource(Res.string.sound_both), stringResource(Res.string.sound_sound), stringResource(Res.string.sound_vibrate)), draft.style.ordinal,
             { i -> update { it.copy(style = RingStyle.entries[i]) } }, Modifier.fillMaxWidth().semantics { contentDescription = sound })
         Spacer(Modifier.height(10.dp))
         val gap = stringResource(Res.string.edit_snoozeGap)

@@ -235,7 +235,7 @@ class SpikeRingingService : Service() {
         val caps = RingingCapabilities.read(this)
         val plan = if (intent?.hasExtra("type") == true) {
             val type = intent.getIntExtra("type", RingingPolicy.TYPE_NONE)
-            FgsPlan(type, mode == RingingMode.SOUND, "FORCED_TYPE")
+            FgsPlan(type, mode.sound, "FORCED_TYPE")
         } else RingingPolicy.fgsPlan(caps.sdkInt, mode, caps.exactAlarm)
         if (plan == null) { Spike.event("FGS_NO_ELIGIBLE_TYPE", "case" to case); stopSelf(); return START_NOT_STICKY }
         try {
@@ -251,7 +251,7 @@ class SpikeRingingService : Service() {
             "fsi" to caps.fullScreenIntent, "notifications" to caps.notifications, "exact" to caps.exactAlarm)
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:spike").apply { acquire(duration + 5_000) }
         if (plan.playsAudio) startAudio()
-        startVibration()
+        if (mode.vibration) startVibration()
         Spike.foreground?.get()?.takeUnless { it.isFinishing }?.let { activity ->
             Spike.event("FOREGROUND_UI_DISPATCH", "case" to case)
             activity.startActivity(Intent(activity, SpikeAlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("case", case).putExtra("source", "foreground"))

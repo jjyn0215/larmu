@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -288,6 +290,26 @@ class EditorUiTest {
             assertEquals(LocalDate(2026, 10, 24), saved.rule.startDate, "07:00 in LA is still ahead: 24 Oct there")
             assertEquals(RingStyle.VIBRATION, saved.style)
             assertEquals(10, saved.snoozeMinutes)
+        }
+    }
+
+    /** 소리만 (2026-10-24): three choices in the design's order; the middle one saves sound without vibration and reopens selected. */
+    @Test fun soundOnlyIsTheMiddleChoiceAndReopensSelected() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(wake))
+        editor(alarms, Navigator.start().apply { push(Route.Edit("a-1")) }) {
+            onNodeWithText("소리+진동").performScrollTo().assertIsSelected()
+            assertTrue(has("소리") && has("진동"))
+            tap("소리")
+            waitForIdle()
+            onNodeWithText("소리").assertIsSelected()
+            onNodeWithText("저장").performClick()
+            waitForIdle()
+            assertEquals(RingStyle.SOUND, alarms.saved.single().style)
+        }
+        editor(alarms, Navigator.start().apply { push(Route.Edit("a-1")) }) {
+            onNodeWithText("소리").performScrollTo().assertIsSelected()
+            onNodeWithText("소리+진동").assertIsNotSelected()
+            onNodeWithText("진동").assertIsNotSelected()
         }
     }
 

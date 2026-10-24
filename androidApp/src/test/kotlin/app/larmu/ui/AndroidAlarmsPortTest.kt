@@ -88,6 +88,9 @@ class AndroidAlarmsPortTest {
         assertEquals("Run", saved.title)
         assertEquals(LocalTime(6, 15), saved.time)
         assertEquals(changed, runBlocking { port.editable(id) })
+        // 소리만 (2026-10-24): the middle choice is its own engine mode and reads back as chosen.
+        assertNotNull(runBlocking { port.savePersonal(changed.copy(style = RingStyle.SOUND)) })
+        assertEquals(RingStyle.SOUND, runBlocking { port.editable(id) }!!.style)
         assertTrue(runBlocking { port.delete(id) })
         assertTrue(port.alarms.value!!.isEmpty())
         assertNull(runBlocking { port.editable(id) })

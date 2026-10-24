@@ -32,6 +32,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.shadows.ShadowPowerManager
 
 /** Android adapters on Robolectric 4.16.1 (pinned). Behaviour on real devices is verified separately (emulator/redroid). */
@@ -94,6 +95,11 @@ class AndroidAdaptersTest {
         val file = File(context.createDeviceProtectedStorageContext().filesDir, AtomicFileDirectBootStore.FILE_NAME)
         assertTrue(file.exists())
         assertEquals(snapshot, AtomicFileDirectBootStore(context, log).load(), "a new process reads what was fsync'ed")
+        // 소리만 (2026-10-24): stored by name, so a copy written before the update still reads and the new mode round-trips.
+        assertTrue("\"mode\":\"SOUND\"" in file.readText())
+        val soundOnly = snapshot.copy(entries = snapshot.entries.map { it.copy(mode = RingingMode.SOUND_ONLY) })
+        store.save(soundOnly)
+        assertEquals(soundOnly, AtomicFileDirectBootStore(context, log).load())
         file.writeText("{not json")
         assertEquals(DeSnapshot(), AtomicFileDirectBootStore(context, log).load())
     }
@@ -163,6 +169,51 @@ class AndroidAdaptersTest {
         assertEquals(android.media.AudioAttributes.USAGE_ALARM, (focus.audioFocusRequest as android.media.AudioFocusRequest).audioAttributes.usage)
         val fgs = ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }.single { "\"FGS_STARTED\"" in it }
         assertTrue("\"requestedType\":1026" in fgs, "API35 sound = systemExempted|mediaPlayback: $fgs")
+    }
+
+    /** 소리만 (2026-10-24): real audio on the alarm stream with the same FGS type as sound with vibration; the vibrator is never called. */
+    @Test fun soundOnlyPlaysAlarmAudioAndNeverVibrates() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo() }
+        val r = request("occ-1", RingingMode.SOUND_ONLY)
+        RingingRegistry.put(RingingRegistry.ActiveRing(r, limited = false))
+        val service = Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, r)).create().startCommand(0, 1).get()
+        shadowOf(Looper.getMainLooper()).idle()
+        val logs = ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }
+        assertTrue("\"requestedType\":1026" in logs.single { "\"FGS_STARTED\"" in it }, "API35 sound only = systemExempted|mediaPlayback")
+        val focus = shadowOf(context.getSystemService(android.media.AudioManager::class.java)).lastAudioFocusRequest
+        assertEquals(android.media.AudioAttributes.USAGE_ALARM, (focus.audioFocusRequest as android.media.AudioFocusRequest).audioAttributes.usage)
+        assertTrue(logs.any { "\"AUDIO_STARTED\"" in it && "\"playing\":true" in it }, logs.toString())
+        val vibrator = shadowOf(context.getSystemService(VibratorManager::class.java).defaultVibrator)
+        assertFalse(vibrator.isVibrating)
+        assertNull(vibrator.pattern, "the vibrator was never asked to vibrate")
+        assertNull(vibrator.vibrationAttributesFromLastVibration)
+
+        service.stopRing("occ-1", StopReason.DISMISS)
+        assertTrue(logs.none { "\"AUDIO_FAILED\"" in it })
+        assertTrue(ShadowLog.getLogsForTag(AndroidEngineLog.TAG).any { "\"FGS_CLEANUP\"" in it.msg && "\"released_audio\":true" in it.msg &&
+            "\"released_vibration\":false" in it.msg })
+        assertNotNull(shadowOf(context.getSystemService(android.media.AudioManager::class.java)).lastAbandonedAudioFocusRequest, "focus given back")
+    }
+
+    /** Two rings at once: the outputs are their union, and each goes when the last ring that wanted it stops. */
+    @Test fun withSoundOnlyAndVibrateOnlyAtOnceEachOutputFollowsItsRings() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo() }
+        val sound = request("occ-1", RingingMode.SOUND_ONLY)
+        val vibrate = request("occ-2", RingingMode.VIBRATE_ONLY)
+        RingingRegistry.put(RingingRegistry.ActiveRing(sound, limited = false))
+        RingingRegistry.put(RingingRegistry.ActiveRing(vibrate, limited = false))
+        val service = Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, sound)).create().startCommand(0, 1).get()
+        val vibrator = shadowOf(context.getSystemService(VibratorManager::class.java).defaultVibrator)
+        assertFalse(vibrator.isVibrating)
+        service.onStartCommand(AlarmRingingService.startIntent(context, vibrate), 0, 2)
+        assertTrue(vibrator.isVibrating, "the vibrate-only ring vibrates")
+        val audio = shadowOf(context.getSystemService(android.media.AudioManager::class.java))
+        service.stopRing("occ-2", StopReason.DISMISS)
+        assertFalse(vibrator.isVibrating, "vibration stops with the last ring that wanted it")
+        assertNull(audio.lastAbandonedAudioFocusRequest, "the sound-only ring keeps its audio")
+        service.stopRing("occ-1", StopReason.DISMISS)
+        assertNotNull(audio.lastAbandonedAudioFocusRequest)
+        assertTrue(shadowOf(service).isStoppedBySelf)
     }
 
     @Test fun serviceStartedForAnAlreadyStoppedRingStillEntersAndLeavesForeground() {

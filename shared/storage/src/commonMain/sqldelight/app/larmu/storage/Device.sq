@@ -1,10 +1,11 @@
 -- Device-local engine state (M2, schema v3). Never synced to the server.
 
 -- How this device rings an alarm and its local receive switch (PRD 3.1 기기별 소리/진동, 7.1 DeviceAlarmBinding copy).
+-- ringing_mode: SOUND = sound with vibration (the v3 name, kept), SOUND_ONLY (v7, 2026-10-24 소리만), VIBRATE_ONLY.
 CREATE TABLE device_alarm_setting (
   owner_ns TEXT NOT NULL,
   alarm_id TEXT NOT NULL,
-  ringing_mode TEXT NOT NULL CHECK (ringing_mode IN ('SOUND', 'VIBRATE_ONLY')),
+  ringing_mode TEXT NOT NULL CHECK (ringing_mode IN ('SOUND', 'SOUND_ONLY', 'VIBRATE_ONLY')),
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
   updated_at_ms INTEGER NOT NULL,
   PRIMARY KEY (owner_ns, alarm_id)
