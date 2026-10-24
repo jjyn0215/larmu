@@ -40,6 +40,19 @@ class EditorModelTest {
         assertEquals(AlarmEdit(null, "알람", weekdays.rule(now)), weekdays.copy(title = "  ").edit(now, "알람"), "a blank name gets the default")
     }
 
+    /** A3 review L2: only the name, sound or snooze edited — the saved rule is not planned again. */
+    @Test fun aRenameKeepsTheSavedRule() {
+        val rang = Draft("a-1", "약", 7, 0, WeekdaySet.NONE, "UTC", startDate = LocalDate(2026, 10, 22))
+        val renamed = rang.copy(title = "약 먹기", style = RingStyle.VIBRATION, snoozeMinutes = 10)
+        assertEquals(LocalDate(2026, 10, 22), renamed.rule(now, rang).startDate, "a one-time alarm that already rang is not armed again")
+        assertEquals(LocalDate(2026, 10, 24), renamed.copy(hour = 8).rule(now, rang).startDate, "a new time is planned again")
+        val later = Draft("a-2", "", 7, 0, WEEKDAYS, "UTC", startDate = LocalDate(2026, 11, 2))
+        assertEquals(LocalDate(2026, 11, 2), later.copy(title = "출근").rule(now, later).startDate, "a repeat starting later is not pulled to today")
+        assertEquals(LocalDate(2026, 10, 23), later.copy(days = WeekdaySet.EVERY_DAY).rule(now, later).startDate, "new days are planned again")
+        assertEquals(LocalDate(2026, 10, 24), later.copy(days = WeekdaySet.NONE).rule(now, later).startDate)
+        assertEquals(LocalDate(2026, 10, 23), later.copy(zoneId = "Europe/London").rule(now, later).startDate, "a new zone is planned again")
+    }
+
     @Test fun thePreviewMarksDstGapsAndRepeatedHours() {
         // Los Angeles: 2026-11-01 01:30 happens twice (fall back); 2027-03-14 02:30 does not exist (spring forward).
         val fallBack = previewRings(ScheduleRule(LocalTime(1, 30), WeekdaySet.EVERY_DAY, "America/Los_Angeles", LocalDate(2026, 10, 1)), Instant.parse("2026-10-30T12:00:00Z"))
@@ -67,6 +80,18 @@ class EditorModelTest {
         val d = Draft("a-1", "두 줄\n이름 \u001F· | 끝", 6, 45, WeekdaySet.of(DayOfWeek.SUNDAY), "Asia/Seoul", false, LocalDate(2026, 1, 2), RingStyle.VIBRATION, 15)
         assertEquals(d, Draft.decode(d.encode()))
         assertEquals(Draft.new("UTC"), Draft.decode(Draft.new("UTC").encode()))
+    }
+
+    /** Saving a rename hands the engine the saved rule unchanged (A3 review L2). */
+    @Test fun savingARenameSendsTheSavedRule() {
+        val alarms = PreviewAlarms(emptyList())
+        val rule = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "UTC", LocalDate(2026, 10, 22))
+        alarms.edits["a-1"] = AlarmEdit("a-1", "약", rule)
+        val clock = object : Clock { override fun now() = now }
+        val model = EditorViewModel(alarms, clock, "a-1", "UTC", SavedStateHandle())
+        model.update { it.copy(title = "약 먹기") }
+        model.save("알람")
+        assertEquals(AlarmEdit("a-1", "약 먹기", rule), alarms.saved.single())
     }
 
     /** The unsaved draft lives in the entry's SavedStateHandle: after process death it comes back, still unsaved. */

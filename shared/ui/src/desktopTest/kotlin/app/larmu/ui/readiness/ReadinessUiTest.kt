@@ -61,12 +61,17 @@ class ReadinessUiTest {
         ReadinessIssue.BATTERY_OPTIMIZATION to ReadinessState.CHECK, ReadinessIssue.DO_NOT_DISTURB to ReadinessState.LIMITED,
     )
 
+    /**
+     * Motion is off unless a test is about it (A3 review L4): the time went into rendering every frame of the sheet's
+     * animation in a tall window — the virtual clock moves about 2 s per test, nothing waits on real time.
+     */
     private fun app(
         engine: PreviewEngine,
         permissions: PreviewPermissions = PreviewPermissions(),
         fontScale: Float = 1f,
         height: Float = 3600f,
         rtl: Boolean = false,
+        reduceMotion: Boolean = true,
         block: SkikoComposeUiTest.() -> Unit,
     ) =
         runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
@@ -75,7 +80,7 @@ class ReadinessUiTest {
                 val direction = if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
                     ProvideResumedLifecycle {
-                        LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = Navigator.start(), clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                        LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = Navigator.start(), clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
                     }
                 }
             }

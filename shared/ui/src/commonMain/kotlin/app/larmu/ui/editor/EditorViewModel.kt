@@ -39,13 +39,15 @@ class EditorViewModel(
     }
 
     private val state = MutableStateFlow(saved.get<String>(DRAFT)?.let(Draft::decode))
-    private var original: Draft? = saved.get<String>(ORIGINAL)?.let(Draft::decode)
+    private val start = MutableStateFlow(saved.get<String>(ORIGINAL)?.let(Draft::decode))
     private var before: AlarmEdit? = null
     private val outcomes = MutableSharedFlow<Outcome>(extraBufferCapacity = 2)
     private var busy = false
 
     /** Null while the saved alarm is read. */
     val draft: StateFlow<Draft?> = state.asStateFlow()
+    /** What was saved (or the new-alarm defaults): the rule is planned against it ([Draft.rule]). */
+    val original: StateFlow<Draft?> = start.asStateFlow()
     val events: SharedFlow<Outcome> = outcomes.asSharedFlow()
     val isNew: Boolean get() = alarmId == null
 
@@ -54,16 +56,16 @@ class EditorViewModel(
             val edit = alarmId?.let { alarms.editable(it) }
             before = edit
             if (state.value != null) return@launch
-            val start = if (alarmId == null) Draft.new(deviceZone) else edit?.let(Draft::of)
-            if (start == null) { outcomes.emit(Outcome.Gone); return@launch }
-            original = start
-            saved[ORIGINAL] = start.encode()
-            set(start)
+            val first = if (alarmId == null) Draft.new(deviceZone) else edit?.let(Draft::of)
+            if (first == null) { outcomes.emit(Outcome.Gone); return@launch }
+            start.value = first
+            saved[ORIGINAL] = first.encode()
+            set(first)
         }
     }
 
     /** Changed from what was saved (or from the new-alarm defaults): closing asks first (design `draftDirty`). */
-    val dirty: Boolean get() = state.value != null && state.value != original
+    val dirty: Boolean get() = state.value != null && state.value != start.value
 
     fun update(change: (Draft) -> Draft) {
         state.value?.let { set(change(it)) }
@@ -80,7 +82,7 @@ class EditorViewModel(
         if (busy) return
         busy = true
         viewModelScope.launch {
-            val item = runCatching { alarms.savePersonal(d.edit(clock.now(), defaultTitle)) }.getOrNull()
+            val item = runCatching { alarms.savePersonal(d.edit(clock.now(), defaultTitle, start.value)) }.getOrNull()
             outcomes.emit(if (item == null) Outcome.Failed else Outcome.Saved(item, updated = alarmId != null, before = before))
             busy = false
         }

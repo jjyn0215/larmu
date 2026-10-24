@@ -228,7 +228,7 @@ class EngineCore(
 
     /**
      * Saves the editor's personal alarm on this device: the definition through the shared editor (a new schedule version
-     * only when the rule changed), then this device's ringing mode and the snooze length; one reconcile at the end.
+     * only when the rule changed), this device's ringing mode and the snooze length in one transaction; one reconcile at the end.
      * Local first (FR-015): no server write is waited for. Returns the alarm ID, null when refused (locked, gone, invalid).
      */
     fun saveLocalAlarm(alarmId: String?, spec: NewAlarm): String? {
@@ -239,12 +239,13 @@ class EngineCore(
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return null
         if (current.scope != AlarmScope.PERSONAL || current.isDeleted) return null
         if (spec.snoozeMinutes !in Participation.SNOOZE_MINUTES) return null
-        if (current.title != spec.title || current.schedule.rule != spec.rule) {
-            val result = AlarmEditor.edit(current, current.revision, spec.title, spec.rule, now) as? EditResult.Accepted ?: return null
-            if (result.newScheduleVersion) markCancelled(ledger, s, alarmId, now, includeStarted = false)
-            ledger.saveDefinition(s.ns, result.definition)
-        }
+        val edited = if (current.title != spec.title || current.schedule.rule != spec.rule) {
+            AlarmEditor.edit(current, current.revision, spec.title, spec.rule, now) as? EditResult.Accepted ?: return null
+        } else null
+        // The DE copy hears of the cancelled occurrences first (as on every edit path), then one CE transaction (A3 review L1).
+        if (edited?.newScheduleVersion == true) markCancelled(ledger, s, alarmId, now, includeStarted = false)
         ledger.inTransaction {
+            edited?.let { ledger.saveDefinition(s.ns, it.definition) }
             val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, spec.mode.setting(), true)
             ledger.saveDeviceSetting(s.ns, setting.copy(mode = spec.mode.setting()), now)
             ledger.loadConsent(s.ns, alarmId, s.userId)?.let { consent ->

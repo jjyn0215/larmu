@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.ui.app.LocalAppClock
 import app.larmu.ui.app.LocalSkyPreview
@@ -178,6 +179,7 @@ fun EditorScreen(
     val model = viewModel { EditorViewModel(ports.alarms, clock, alarmId, wall.zone.id, createSavedStateHandle()) }
     LaunchedEffect(model) { model.events.collect(onOutcome) }
     val draft = model.draft.collectAsStateWithLifecycle().value
+    val original = model.original.collectAsStateWithLifecycle().value
     var discard by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var zones by rememberSaveable { mutableStateOf(false) }
@@ -196,13 +198,14 @@ fun EditorScreen(
         }
         if (draft != null) {
             SkyFollows(draft.minuteOfDay)
+            val rule = remember(draft, original, wall.now) { draft.rule(wall.now, original) }
             val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues(LocalDensity.current).calculateBottomPadding()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
-                TimeSection(draft, model::update)
+                TimeSection(draft, rule, model::update)
                 DaysSection(draft, model::update)
                 NameAndZone(draft, model::update) { zones = true }
                 KindSection(signedIn, onStartAccount)
-                NextSection(draft)
+                NextSection(draft, rule)
                 SoundSection(draft, model::update)
                 Note(LarmuIcons.phone, stringResource(Res.string.edit_personalScopeB), stringResource(Res.string.edit_personalScope), Modifier.padding(top = Dimens.section))
                 DevicesSection(model.isNew, item)
@@ -249,14 +252,14 @@ private fun SkyFollows(minute: Int) {
 
 /** css `.edit-time`: the dial (or the big fields), the sky phase of that hour, the mode switch and the number fields. */
 @Composable
-private fun TimeSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
+private fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> Draft) -> Unit) {
     val wall = LocalWallClock.current.value
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
     val format = rememberTimeFormat()
     val big = LocalDensity.current.fontScale >= 1.5f
     var keyboard by rememberSaveable { mutableStateOf(false) }
-    val next = remember(draft, wall.now) { previewRings(draft.rule(wall.now), wall.now, 1).firstOrNull() }
+    val next = remember(rule, wall.now) { previewRings(rule, wall.now, 1).firstOrNull() }
     val ringsIn = next?.let { LarmuText.edit_ringsIn(`when` = remainText(it.at, wall.now)).resolve() }
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (!keyboard) {
@@ -388,12 +391,11 @@ private fun KindSection(signedIn: Boolean, onStartAccount: () -> Unit) {
 
 /** 다음 울림 (design: the next three in this device's time, DST rows and notes, the zone conversion). */
 @Composable
-private fun NextSection(draft: Draft) {
+private fun NextSection(draft: Draft, rule: ScheduleRule) {
     val wall = LocalWallClock.current.value
     val format = rememberTimeFormat()
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
-    val rule = remember(draft, wall.now) { draft.rule(wall.now) }
     val rings = remember(rule, wall.now) { previewRings(rule, wall.now, 3) }
     Column(Modifier.padding(top = Dimens.section)) {
         SectionHeader(stringResource(Res.string.edit_next), zoneText(draft.zoneId))

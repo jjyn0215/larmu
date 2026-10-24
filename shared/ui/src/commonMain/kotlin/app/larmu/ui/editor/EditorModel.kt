@@ -47,17 +47,22 @@ data class Draft(
 
     /**
      * The rule to save at [now]: a one-time alarm rings at its time today, or tomorrow when that has passed (design
-     * `nextOcc`); a repeating one starts today at the latest (its own start if earlier, so a saved alarm keeps it).
+     * `nextOcc`); a repeating one starts today at the latest (its own start if earlier, so a saved alarm keeps it). With the
+     * time, days and zone as [saved] has them (only the name, sound or snooze edited) the saved rule stays as it is (A3
+     * review L2): a one-time alarm that already rang is not armed again, a repeat starting later is not pulled to today.
      */
-    fun rule(now: Instant): ScheduleRule {
+    fun rule(now: Instant, saved: Draft? = null): ScheduleRule {
+        if (startDate != null && saved != null && saved.alarmId == alarmId && saved.time == time && saved.days == days && saved.zoneId == zoneId) {
+            return ScheduleRule(time, days, zoneId, startDate, null, enabled)
+        }
         val zone = TimeZone.of(zoneId)
         val today = now.toLocalDateTime(zone).date
         val start = if (days.isEmpty) nextDate(time, zone, now) else startDate?.let { minOf(it, today) } ?: today
         return ScheduleRule(time, days, zoneId, start, null, enabled)
     }
 
-    fun edit(now: Instant, defaultTitle: String): AlarmEdit =
-        AlarmEdit(alarmId, title.trim().ifEmpty { defaultTitle }, rule(now), style, snoozeMinutes)
+    fun edit(now: Instant, defaultTitle: String, saved: Draft? = null): AlarmEdit =
+        AlarmEdit(alarmId, title.trim().ifEmpty { defaultTitle }, rule(now, saved), style, snoozeMinutes)
 
     /** One line per field (SavedStateHandle); the title goes last because it may hold anything. */
     fun encode(): String = listOf(alarmId.orEmpty(), hour, minute, days.bits, zoneId, enabled, startDate?.toString().orEmpty(), style.name, snoozeMinutes, title)
