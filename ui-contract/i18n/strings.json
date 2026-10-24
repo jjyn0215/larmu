@@ -1000,6 +1000,7 @@
   "web.revokeDone": { "ko": "원격 {what} 받기를 껐어요 · 대기 중이던 원격 {what}도 무효예요 · 내 기기에 알려요", "en": "Remote {what} is off · anything waiting is void · your devices are told" },
   "web.revokedToast": { "ko": "원격 {what} 받기를 껐어요 · 대기 중 원격 {what} {n}건 무효 · 내 기기에 알려요", "en": "Remote {what} turned off · {n} waiting voided · your devices are notified" },
   "web.ring.actFailed": { "ko": "‘내 기기 모두’를 보내지 못했어요({code}). ‘이 브라우저만’은 지금도 돼요.", "en": "Couldn’t send “All my devices” ({code}). “This browser only” still works." },
+  "web.ring.hiddenHint": { "ko": "탭이 뒤에 있어도 울려요 · 탭을 닫거나 브라우저가 탭을 잠재우거나 PC가 잠들면 울리지 않아요.", "en": "This tab rings in the background too · closing it, tab sleeping or PC sleep stops it." },
   "web.ring.limitBody": { "ko": "다른 브라우저에서 ‘이 브라우저에서 울리기’를 끈 뒤 다시 켜 주세요. 켤 수 있는 브라우저 수는 이용 플랜에 따라 달라요.", "en": "Turn off “Ring in this browser” in another browser, then turn it on here. How many browsers can ring depends on your plan." },
   "web.ring.noLeader": { "ko": "이 브라우저의 울리는 탭이 답하지 않아요. 페이지를 새로 고친 뒤 다시 눌러 주세요.", "en": "The ringing tab of this browser didn’t answer. Reload the page and try again." },
   "web.ring.noStorage": { "ko": "이 브라우저는 알람 기록을 저장할 수 없어서(비공개 창 등) 여기서는 울리기를 켤 수 없어요.", "en": "This browser can’t keep alarm records (a private window, for example), so ringing can’t be turned on here." },

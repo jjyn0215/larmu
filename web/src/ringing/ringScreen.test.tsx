@@ -7,6 +7,7 @@ import '../test/dom';
 import { clearRingPrefs, setRingHere } from '../schedules/ringPrefs';
 import { installNotification, ME, testEnv } from '../test/ringing';
 import { memoryRoundStore } from './roundStore';
+import { setRingOn } from './settings';
 
 const T = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate('ko', key, params);
 const OCC = 'occ-1';
@@ -191,6 +192,44 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(t.audio.ringing).toBe(false);
     expect(t.notes[0].closed).toBe(true);
+  });
+
+  const later = () => due({ plannedAt: iso(Date.now() + 3_600_000), lateRingUntil: iso(Date.now() + 4_200_000), expiresAt: iso(Date.now() + 7_200_000) });
+  const hide = (state: 'hidden' | 'visible') => act(() => {
+    Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
+  it('[W12] the first time a ringing tab goes to the background, on return it says once what stops it', async () => {
+    const t = setup({ item: later });
+    await waitFor(() => expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(true)); // the runtime is up and ringing here
+    try {
+      hide('hidden');
+      expect(screen.queryByText(T('web.ring.hiddenHint'))).toBeNull(); // not while nobody looks
+      hide('visible');
+      const first = await screen.findByText(T('web.ring.hiddenHint'));
+      expect(localStorage.getItem('larmu.ring.hiddenHint')).toBe('1');
+      hide('hidden');
+      hide('visible');
+      expect(screen.getByText(T('web.ring.hiddenHint'))).toBe(first); // the same toast, not shown again
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
+  });
+
+  it('[W12] a tab that does not ring here (turned off) says nothing when it goes to the background', async () => {
+    const t = setup({ item: later });
+    await waitFor(() => expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(true)); // the runtime is up and ringing here
+    act(() => { setRingOn(USER_ID, null); });
+    try {
+      hide('hidden');
+      hide('visible');
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(screen.queryByText(T('web.ring.hiddenHint'))).toBeNull();
+      expect(localStorage.getItem('larmu.ring.hiddenHint')).toBeNull();
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
   });
 
   it('[review S2] the tab closes (pagehide): its notification closes and the sound stops', async () => {

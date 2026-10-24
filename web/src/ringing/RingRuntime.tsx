@@ -5,6 +5,7 @@ import { useT } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
 import { useIsMobileBrowser } from '../platform/media';
 import { isOnline } from '../platform/online';
+import { readPref, writePref } from '../platform/prefs';
 import { ringOffSet, subscribeRingPrefs } from '../schedules/ringPrefs';
 import { useSession } from '../session/SessionProvider';
 import type { CommandOutcome, RingCommand } from './commands';
@@ -25,6 +26,9 @@ import { ringDevice, setRingOn, useRingOn } from './settings';
 /** Asking the registration again after it could not be read or written: 1 min, doubling, at most 15 min (and when back online). */
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = 15 * 60_000;
+/** The background-tab hint was shown in this browser (W12, once). */
+const HIDDEN_HINT = 'ring.hiddenHint';
+
 /** A press in a tab that follows waits this long for the leader to take it (ack), and then this long for the result. */
 export const ASK_TIMEOUT_MS = 10_000;
 export const ASK_WORK_TIMEOUT_MS = 60_000;
@@ -294,6 +298,21 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
       store?.close();
     };
   }, [active, api, userId, env, registration, onAccountMismatch, sessionEnded]);
+
+  // W12: the first time a ringing tab goes to the background, say once (per browser) what still stops it — on return, since a
+  // toast shown while hidden is never seen.
+  useEffect(() => {
+    if (!active || readPref(HIDDEN_HINT) !== null) return;
+    let wasHidden = document.visibilityState === 'hidden';
+    const onChange = () => {
+      if (document.visibilityState === 'hidden') { wasHidden = true; return; }
+      if (!wasHidden || readPref(HIDDEN_HINT) !== null) return;
+      writePref(HIDDEN_HINT, '1');
+      toastRef.current.show(tRef.current('web.ring.hiddenHint'));
+    };
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, [active]);
 
   useEffect(() => {
     if (!active) return;
