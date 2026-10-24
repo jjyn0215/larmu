@@ -76,6 +76,15 @@ class NavEntry internal constructor(val id: String, val route: Route) {
 /** How the stack last changed; the host picks the screen transition from it (design/final 모션: push · pop · tab). */
 enum class NavChange { NONE, PUSH, POP, TAB }
 
+/** What an outside entry did ([Navigator.enter]). */
+enum class EntryOutcome {
+    OPENED,
+    /** It was already showing. */
+    ALREADY_OPEN,
+    /** Screens are open over the tab root: they stay, and the entry's tab is under them (shown once they close). */
+    UNDER_OPEN_SCREENS,
+}
+
 /**
  * The back stack (design/final js/mobile.js `M.go`/`M.back`): a tab root at the bottom, pushed screens above it.
  * Switching tabs clears the pushed screens. Back pops a screen, then returns from 함께/기록 to 오늘; at the 오늘 root it
@@ -149,19 +158,25 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
     }
 
     /**
-     * An outside entry (O9) on top of whatever stack is there (restored or live): a tab route switches to that tab unless
-     * it is the current one — then the open screens stay, an editor's draft included; a screen route is pushed unless it
-     * is already on top. Returns whether anything changed.
+     * An outside entry (O9) on top of whatever stack is there (restored or live). It never closes an open screen (A5 review
+     * M1: MainActivity is exported, so any app can send one while the editor holds a draft): a tab route switches to that
+     * tab when only a tab root shows, else it goes under the open screens — they close onto it; a screen route is pushed
+     * unless it is already on top.
      */
-    fun enter(route: Route): Boolean {
-        if (route.isTab) {
-            if (route == currentTab) return false
-            selectTab(route)
-            return true
+    fun enter(route: Route): EntryOutcome {
+        if (!route.isTab) {
+            if (top.route == route) return EntryOutcome.ALREADY_OPEN
+            push(route)
+            return EntryOutcome.OPENED
         }
-        if (top.route == route) return false
-        push(route)
-        return true
+        if (entries.size == 1) {
+            if (route == currentTab) return EntryOutcome.ALREADY_OPEN
+            selectTab(route)
+            return EntryOutcome.OPENED
+        }
+        // The same entries above, so their saved state (an editor's draft) stays; what shows does not change.
+        if (route != currentTab) Snapshot.withMutableSnapshot { entries[0] = tabRoot(route) }
+        return EntryOutcome.UNDER_OPEN_SCREENS
     }
 
     /** Back inside the app; false when there is nothing to go back to (오늘 root). */

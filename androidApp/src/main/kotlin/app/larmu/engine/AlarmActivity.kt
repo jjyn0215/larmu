@@ -30,6 +30,7 @@ import app.larmu.ui.platform.rememberAndroidGlassCapability
 import app.larmu.ui.platform.rememberSystemReduceMotion
 import app.larmu.ui.ring.RingItem
 import app.larmu.ui.ring.RingScreen
+import app.larmu.ui.ring.RingFeedback
 import app.larmu.ui.ring.ringFeedback
 import app.larmu.ui.theme.LarmuTheme
 import app.larmu.ui.theme.LocalAppColors
@@ -58,10 +59,7 @@ import kotlinx.datetime.toLocalDateTime
  * whatever was there before.
  */
 class AlarmActivity : ComponentActivity() {
-    /** The alarm of the ring the user last acted on here. */
-    private var actedOn: String? = null
-    /** What to say once nothing rings any more: the last action's toast. */
-    private var farewell: String? = null
+    private val session = RingSession()
     private var notice by mutableStateOf<String?>(null)
     private var noticeId = 0
     private var backNotice: String? = null
@@ -110,7 +108,7 @@ class AlarmActivity : ComponentActivity() {
                 LarmuTheme(SkyStage.ofMinute(minute), mode, rememberSystemReduceMotion()) {
                     SystemBarsFollowSky(this, LocalAppColors.current.isLight)
                     val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked) }
-                    val feedback = items.firstOrNull()?.let { ringFeedback(it, items.size, online) }
+                    val feedback = items.firstOrNull()?.let { ringFeedback(it, items.size, online, next = items.getOrNull(1)) }
                     backNotice = feedback?.back
                     // The P2 direct_boot probe checks this before the first unlock: shared strings read from APK assets (A5).
                     LaunchedEffect(feedback?.back.isNullOrBlank()) {
@@ -120,10 +118,10 @@ class AlarmActivity : ComponentActivity() {
                     LarmuRoot {
                         RingScreen(
                             items, locked, online,
-                            onDismiss = { act(it, feedback?.dismissed, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.DISMISS) } },
-                            onSnooze = { act(it, feedback?.snoozed, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.SNOOZE) } },
-                            onDismissHere = { act(it, feedback?.here, last = items.size == 1) { core -> core.dismissHere(it.occurrenceId) } },
-                            onDismissAllHere = { items.forEach { ring -> act(ring, feedback?.all, last = true) { core -> core.dismissHere(ring.occurrenceId) } } },
+                            onDismiss = { act(it, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.DISMISS) } },
+                            onSnooze = { act(it, feedback?.snoozed, feedback, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.SNOOZE) } },
+                            onDismissHere = { act(it, feedback?.here, feedback, last = items.size == 1) { core -> core.dismissHere(it.occurrenceId) } },
+                            onDismissAllHere = { items.forEach { ring -> act(ring, feedback?.all, feedback, last = true) { core -> core.dismissHere(ring.occurrenceId) } } },
                             notice = notice,
                         )
                     }
@@ -146,10 +144,9 @@ class AlarmActivity : ComponentActivity() {
         window.decorView.postDelayed({ if (noticeId == id) notice = null }, 4_000)
     }
 
-    /** [last]: nothing else rings here, so the screen closes after it and [said] is the toast. */
-    private fun act(ring: RingItem, said: String?, last: Boolean, action: (EngineCore) -> ActionResult) {
-        actedOn = RingingRegistry.get(ring.occurrenceId)?.request?.alarmId
-        if (last) farewell = said
+    /** [last]: nothing else rings here, so the screen closes after it and [said] is the toast; else which one still rings. */
+    private fun act(ring: RingItem, said: String?, feedback: RingFeedback?, last: Boolean, action: (EngineCore) -> ActionResult) {
+        session.acted(RingingRegistry.get(ring.occurrenceId)?.request?.alarmId, said, last, feedback?.nextStill)?.let(::show)
         EngineHost.get(this).submit { core ->
             val result = action(core)
             if (result is ActionResult.Rejected) AndroidEngineLog.event("ALARM_UI_REJECTED", mapOf("reason" to result.reason))
@@ -157,13 +154,14 @@ class AlarmActivity : ComponentActivity() {
     }
 
     private fun leave() {
+        val actedOn = session.actedOn
         AndroidEngineLog.event("ALARM_UI_CLOSED", mapOf("acted" to (actedOn != null)))
         val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
         val tests = if (unlocked) TestRings.ids(this) else emptySet()
         if (opensAppAfter(actedOn, tests, unlocked, getSystemService(KeyguardManager::class.java).isKeyguardLocked)) {
             startActivity(AppEntries.intent(this, Route.Today))
         } else {
-            farewell?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_SHORT).show() }
+            session.farewell?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_SHORT).show() }
         }
         finishAndRemoveTask()
     }
@@ -172,6 +170,29 @@ class AlarmActivity : ComponentActivity() {
         /** The user ended the 1-minute test here on an unlocked device: back to the app, which asks 들렸나요. */
         internal fun opensAppAfter(actedOn: String?, testRings: Set<String>, unlocked: Boolean, keyguardLocked: Boolean): Boolean =
             actedOn != null && unlocked && !keyguardLocked && actedOn in testRings
+    }
+}
+
+/**
+ * What the ringing screen keeps of the user's actions (A5 review L2). Only the action that ends the last ring counts for
+ * closing: it gives the toast and, for the 1-minute test, the way back to the app. Acting on one of several says which
+ * still rings (`ring.nextStill`) and leaves nothing behind — a test dismissed first does not open the app when the other
+ * one later stops by itself.
+ */
+internal class RingSession {
+    /** The alarm of the ring whose action ended the last ring here. */
+    var actedOn: String? = null
+        private set
+    /** What to say once nothing rings any more: that action's toast. */
+    var farewell: String? = null
+        private set
+
+    /** Returns the line to show now (another still rings), or null when the screen closes with [said]. */
+    fun acted(alarmId: String?, said: String?, last: Boolean, nextStill: String?): String? {
+        if (!last) return nextStill
+        actedOn = alarmId
+        farewell = said
+        return null
     }
 }
 

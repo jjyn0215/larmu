@@ -6,11 +6,13 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import app.larmu.MainActivity
 import app.larmu.engine.EngineHost
 import app.larmu.ui.nav.Route
 import app.larmu.ui.nav.navRouteKeys
+import app.larmu.ui.nav.topNavEntryLifecycleState
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -80,6 +82,9 @@ class MainActivityEntryTest {
         val first = start(AppEntries.intent(context, Route.Settings))
         first.newIntent(AppEntries.intent(context, Route.History))
         idle()
+        assertEquals(listOf("history", "settings"), first.routes(), "an entry never closes an open screen (A5 review M1)")
+        first.get().onBackPressedDispatcher.onBackPressed()
+        idle()
         assertEquals(listOf("history"), first.routes())
         val saved = Bundle().also { first.saveInstanceState(it) }
         first.pause().stop().destroy()
@@ -104,5 +109,28 @@ class MainActivityEntryTest {
         controller.newIntent(Intent(context, MainActivity::class.java).setData(Uri.parse("larmu://app/result/c/00000000-0000-4000-8000-000000000001")))
         idle()
         assertEquals(listOf("today"), controller.routes(), "a result screen is not a way in from outside")
+    }
+
+    /**
+     * A5 review M1: MainActivity is exported, so any app can send it an explicit intent with a route. One that arrives while
+     * the editor is open never closes it (nor drops its draft): another tab goes under it, and a link that cannot be read
+     * leaves everything as it is.
+     */
+    @Test fun anExplicitIntentFromAnotherAppDoesNotCloseTheEditor() {
+        val controller = start(null)
+        controller.newIntent(AppEntries.intent(context, Route.Edit()))
+        idle()
+        assertEquals(listOf("today", "edit"), controller.routes())
+        val outside = Intent(Intent.ACTION_VIEW).setClassName(context.packageName, MainActivity::class.java.name)
+        controller.newIntent(Intent(outside).setData(Uri.parse("larmu://app/history")))
+        idle()
+        assertEquals(listOf("history", "edit"), controller.routes(), "the editor stays on top, the tab goes under it")
+        assertEquals(Lifecycle.State.RESUMED, controller.get().topNavEntryLifecycleState())
+        controller.newIntent(Intent(outside).setData(Uri.parse("larmu://app/no-such-screen")))
+        idle()
+        assertEquals(listOf("history", "edit"), controller.routes())
+        controller.get().onBackPressedDispatcher.onBackPressed()
+        idle()
+        assertEquals(listOf("history"), controller.routes(), "closing the editor shows where the entry led")
     }
 }

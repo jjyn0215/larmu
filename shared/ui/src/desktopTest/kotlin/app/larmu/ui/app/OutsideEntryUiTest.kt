@@ -7,7 +7,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import app.larmu.ui.ProvideResumedLifecycle
@@ -30,6 +34,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** O9 on the shared side: `LarmuApp(entry)` is applied once, over the stack that is there, and handed back. */
@@ -89,6 +94,32 @@ class OutsideEntryUiTest {
             host.entry = AppEntry("n3", Route.Result("a-1")) // not a way in from outside
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+        }
+    }
+
+    /**
+     * A5 review M1: an entry never closes an open screen. Another tab goes under the editor (its draft stays, said once);
+     * a link that cannot be read leaves the open screens as they are and says so instead of claiming 오늘 is open.
+     */
+    @Test fun anEntryKeepsTheOpenEditorAndItsDraft() = withLocale("ko") {
+        val nav = Navigator.start().apply { push(Route.Edit()) }
+        val host = Host()
+        app(nav, host) {
+            onNode(hasSetTextAction() and hasContentDescription("이름")).performScrollTo().performTextReplacement("새벽 수영")
+            waitForIdle()
+            host.entry = AppEntry("n4", Route.History)
+            waitForIdle()
+            assertEquals(listOf(Route.History, Route.Edit()), nav.backStack.map { it.route })
+            assertTrue(has("새벽 수영"), "the draft is still in the editor")
+            assertTrue(has("열려 있던 화면은 그대로 두었어요. 닫으면 링크가 연 화면이 보여요."))
+            mainClock.advanceTimeBy(6_000) // the snackbar before goes first
+            waitForIdle()
+            host.entry = AppEntry("n5", null)
+            waitForIdle()
+            assertEquals(listOf(Route.History, Route.Edit()), nav.backStack.map { it.route }, "not even the tab underneath changes")
+            assertTrue(has("이 링크는 열 수 없어요. 열려 있던 화면은 그대로 두었어요."))
+            assertFalse(has("이 링크는 열 수 없어서 오늘 화면을 열었어요."))
+            assertTrue(has("새벽 수영"))
         }
     }
 }

@@ -643,6 +643,18 @@ class EngineCoreTest {
         assertEquals(EngineCore.RingEndKind.NOT_RUNG, rig.core.lastRingEnd(cancelled)?.kind, "switched off before it rang")
     }
 
+    /** A5 review: ended with 이 기기만 해제, the end is when that was pressed — not when someone asks later. */
+    @Test fun lastRingEndOfALocalDismissIsWhenItWasPressed() {
+        val once = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))
+        val alarm = create(once)
+        at("2026-10-20T07:00")
+        fire(occ(alarm, "2026-10-20T07:00"))
+        at("2026-10-20T07:02")
+        assertEquals(ActionResult.Applied(ActionType.DISMISS, null), rig.core.dismissHere(occ(alarm, "2026-10-20T07:00")))
+        at("2026-10-20T07:20")
+        assertEquals(EngineCore.RingEnd(EngineCore.RingEndKind.DISMISSED, kst("2026-10-20T07:02")), rig.core.lastRingEnd(alarm))
+    }
+
     @Test fun reviewReceiveOffKeepsAnOccurrenceThatHasMemberStateAsATombstone() {
         val alarm = create()
         val today = occ(alarm, "2026-10-20T07:00")

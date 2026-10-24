@@ -326,7 +326,11 @@ private fun SnoozeButton(ring: RingItem, locked: Boolean, online: Boolean, onCli
     val left = (MemberActionGate.MAX_TOTAL_SNOOZES - ring.snoozesUsed).coerceAtLeast(0)
     val can = ring.snoozeAllowed && left > 0
     val scope = if (locked) "" else scopeText(ring.snoozeScope, online)
-    val label = if (left > 0) LarmuText.ring_snoozeA11y(min = ring.snoozeMinutes, scope = scope, n = left).resolve() else stringResource(Res.string.ring_snoozeSpent)
+    val label = when {
+        left == 0 -> stringResource(Res.string.ring_snoozeSpent)
+        scope.isEmpty() -> LarmuText.ring_snoozeA11yLocked(min = ring.snoozeMinutes, n = left).resolve() // A5 review L1: no ", ,"
+        else -> LarmuText.ring_snoozeA11y(min = ring.snoozeMinutes, scope = scope, n = left).resolve()
+    }
     val shape = RoundedCornerShape(40.dp)
     Column(
         Modifier.fillMaxWidth().heightIn(min = 76.dp).glass(Dimens.backdrop.snooze, shape, fill = rememberColor(c.glassStrong)).clip(shape)

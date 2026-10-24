@@ -474,7 +474,8 @@ class EngineCore(
                 return@mapNotNull if (closed) RingEnd(RingEndKind.NOT_RUNG, planned.plannedAt) else null
             }
             when (member.status(now)) {
-                MemberStatus.DISMISSED -> RingEnd(RingEndKind.DISMISSED, member.journal.filter { it.type == ActionType.DISMISS }.maxOfOrNull { it.at } ?: member.confirmed.actionAt ?: now)
+                MemberStatus.DISMISSED -> RingEnd(RingEndKind.DISMISSED, member.journal.filter { it.type == ActionType.DISMISS }.maxOfOrNull { it.at }
+                    ?: member.marks.filterIsInstance<Mark.DismissedHere>().maxOfOrNull { it.at } ?: member.confirmed.actionAt ?: now)
                 MemberStatus.MISSED, MemberStatus.EXPIRED -> {
                     val rang = member.marks.any { it is Mark.Ring }
                     val missedAt = member.marks.filterIsInstance<Mark.Miss>().maxOfOrNull { it.at } ?: planned.expiresAt

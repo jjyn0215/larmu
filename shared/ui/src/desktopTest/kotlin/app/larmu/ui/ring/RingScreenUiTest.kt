@@ -28,6 +28,7 @@ import kotlinx.datetime.LocalTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A5 울림 (design/final `ring`·`ring-multi`): what rings, its scopes as set, the way out, several at once, lock, offline. */
@@ -85,6 +86,26 @@ class RingScreenUiTest {
             assertTrue(has("알람") && has("자세한 내용은 잠금 해제 후 보여요"))
             assertFalse(has("출근 준비") || has("개인"), "nothing about the alarm before unlock")
             assertTrue(named("해제").isNotEmpty(), "no scope text either")
+            assertTrue(named("스누즈 5분, 남은 2회").isNotEmpty(), "A5 review L1: no empty scope in the label (\"5분, , 남은\")")
+        }
+    }
+
+    /** A5 review L2 (design `M.dismiss`·`M.snooze`): acting on one of several says which still rings — the generic name when locked. */
+    @Test fun oneOfSeveralSaysWhichStillRings() = withLocale("ko") {
+        val gym = wake.copy(occurrenceId = "o2", time = LocalTime(7, 5), title = "운동")
+        runSkikoComposeUiTest(size = Size(720f, 1600f), density = Density(2f)) {
+            val said = mutableListOf<RingFeedback>()
+            setContent {
+                TestScreen(reduceMotion = true, ports = remember { PreviewPorts() }) {
+                    said += ringFeedback(wake, 2, online = true, next = gym)
+                    said += ringFeedback(wake.copy(title = null), 2, online = true, next = gym.copy(title = null))
+                    said += ringFeedback(wake, 1, online = true, next = null)
+                }
+            }
+            waitForIdle()
+            assertEquals("‘운동’은 아직 울리고 있어요", said[0].nextStill)
+            assertEquals("‘알람’은 아직 울리고 있어요", said[1].nextStill)
+            assertNull(said[2].nextStill, "the last one: the screen closes with its toast")
         }
     }
 

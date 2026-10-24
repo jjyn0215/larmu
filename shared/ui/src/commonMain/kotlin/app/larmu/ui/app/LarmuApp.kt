@@ -14,7 +14,9 @@ import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.resources.app_editor_saveFailed
+import app.larmu.ui.resources.app_entry_underOpen
 import app.larmu.ui.resources.app_entry_unknown
+import app.larmu.ui.resources.app_entry_unknownKept
 import app.larmu.ui.resources.app_toast_unjoinedOnly
 import app.larmu.ui.resources.app_toast_unjoinedRevokedOnly
 import app.larmu.ui.resources.common_view
@@ -84,6 +86,7 @@ import app.larmu.ui.readiness.ReadinessSheet
 import app.larmu.ui.glass.glass
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.nav.AppEntry
+import app.larmu.ui.nav.EntryOutcome
 import app.larmu.ui.nav.LarmuNavHost
 import app.larmu.ui.nav.LocalSharedTransitionScope
 import app.larmu.ui.nav.NavEntry
@@ -544,8 +547,9 @@ private fun afterGroupEdit(outcome: GroupEditorViewModel.Outcome, actions: Shell
 
 /**
  * O9: an outside entry is applied once — after the saved stack was restored (rememberSaveable runs first), on top of it.
- * The ids already applied are saved too, so a recreated host that is handed the same entry again leaves it alone. A link
- * that could not be read opens 오늘 with a note.
+ * The ids already applied are saved too, so a recreated host that is handed the same entry again leaves it alone. It
+ * never closes an open screen (A5 review M1): a tab goes under them, with a note. A link that could not be read opens
+ * 오늘 with a note — or, with screens open, leaves them as they are and says that instead.
  */
 @Composable
 private fun OutsideEntry(entry: AppEntry?, navigator: Navigator, say: (UiText) -> Unit, onEntry: (String) -> Unit) {
@@ -554,8 +558,11 @@ private fun OutsideEntry(entry: AppEntry?, navigator: Navigator, say: (UiText) -
         val e = entry ?: return@LaunchedEffect
         if (e.id !in applied) {
             val route = e.route?.takeIf(AppEntry::allowed)
-            navigator.enter(route ?: Route.Today)
-            if (route == null) say(UiText.of(Res.string.app_entry_unknown))
+            when {
+                route == null && navigator.backStack.size > 1 -> say(UiText.of(Res.string.app_entry_unknownKept))
+                route == null -> { navigator.enter(Route.Today); say(UiText.of(Res.string.app_entry_unknown)) }
+                navigator.enter(route) == EntryOutcome.UNDER_OPEN_SCREENS -> say(UiText.of(Res.string.app_entry_underOpen))
+            }
             applied = (applied + e.id).takeLast(8)
         }
         onEntry(e.id)

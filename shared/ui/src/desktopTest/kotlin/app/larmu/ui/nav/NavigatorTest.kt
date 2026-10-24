@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** design/final js/mobile.js navigation: tabs reset the stack, back pops, 함께/기록 go back to 오늘, 오늘 root is the system's. */
@@ -26,17 +27,27 @@ class NavigatorTest {
         assertFalse(nav.back())
     }
 
-    /** O9: an outside entry lands on top of what is there; the current tab or the screen already on top is left alone. */
-    @Test fun anEntryGoesOnTopWithoutRepeatingTheTopOrDroppingTheCurrentTab() {
+    /**
+     * O9: an outside entry lands on top of what is there; the current tab or the screen already on top is left alone, and
+     * no open screen is closed (A5 review M1): another tab goes under them, so they close onto it.
+     */
+    @Test fun anEntryGoesOnTopWithoutRepeatingTheTopOrClosingAnOpenScreen() {
         val nav = Navigator.start()
         nav.push(Route.Edit("a1"))
-        assertFalse(nav.enter(Route.Today), "the current tab: the editor (and its draft) stays")
+        val editor = nav.top
+        assertEquals(EntryOutcome.UNDER_OPEN_SCREENS, nav.enter(Route.Today), "the current tab: the editor (and its draft) stays")
         assertEquals(listOf(Route.Today, Route.Edit("a1")), nav.backStack.map { it.route })
-        assertFalse(nav.enter(Route.Edit("a1")), "already on top")
-        assertTrue(nav.enter(Route.Settings))
+        assertEquals(EntryOutcome.ALREADY_OPEN, nav.enter(Route.Edit("a1")), "already on top")
+        assertEquals(EntryOutcome.OPENED, nav.enter(Route.Settings))
         assertEquals(listOf(Route.Today, Route.Edit("a1"), Route.Settings), nav.backStack.map { it.route })
-        assertTrue(nav.enter(Route.History), "another tab is a tab switch")
-        assertEquals(listOf(Route.History), nav.backStack.map { it.route })
+        assertEquals(EntryOutcome.UNDER_OPEN_SCREENS, nav.enter(Route.History), "another tab goes under the open screens")
+        assertEquals(listOf(Route.History, Route.Edit("a1"), Route.Settings), nav.backStack.map { it.route })
+        assertSame(editor, nav.backStack[1], "the same entry: its saved state (the draft) stays")
+        assertTrue(nav.back() && nav.back())
+        assertEquals(listOf(Route.History), nav.backStack.map { it.route }, "closing them shows where the entry led")
+        assertEquals(EntryOutcome.ALREADY_OPEN, nav.enter(Route.History))
+        assertEquals(EntryOutcome.OPENED, nav.enter(Route.Today))
+        assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
         assertTrue(AppEntry.allowed(Route.Edit()) && AppEntry.allowed(Route.Settings) && !AppEntry.allowed(Route.Result("a1")))
     }
 

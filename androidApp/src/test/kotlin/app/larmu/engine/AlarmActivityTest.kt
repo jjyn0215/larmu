@@ -19,6 +19,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
@@ -80,5 +81,20 @@ class AlarmActivityTest {
         controller.pause().stop().destroy()
         // Flush what the disposal scheduled: a frame left pending when the test ends stalls Compose in the next test's activity.
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /**
+     * A5 review L2: acting on one of several says which still rings and keeps nothing for closing — the test dismissed first
+     * does not take the user to the app when the other ring later stops by itself; the action that ends the last ring does.
+     */
+    @Test fun oneOfSeveralSaysWhatStillRingsAndLeavesNothingForClosing() {
+        val session = RingSession()
+        assertEquals("‘운동’은 아직 울리고 있어요", session.acted("test-alarm", "해제했어요", last = false, nextStill = "‘운동’은 아직 울리고 있어요"))
+        assertNull(session.actedOn)
+        assertNull(session.farewell)
+        assertFalse(AlarmActivity.opensAppAfter(session.actedOn, setOf("test-alarm"), unlocked = true, keyguardLocked = false), "the other one timed out")
+        assertNull(session.acted("test-alarm", "해제했어요", last = true, nextStill = null))
+        assertEquals("해제했어요", session.farewell)
+        assertTrue(AlarmActivity.opensAppAfter(session.actedOn, setOf("test-alarm"), unlocked = true, keyguardLocked = false))
     }
 }
