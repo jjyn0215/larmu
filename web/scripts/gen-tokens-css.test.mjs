@@ -14,6 +14,20 @@ import { generateCss, TOKENS_PATH, writeTokensCss } from './gen-tokens-css.mjs';
 const design = (p) => readFileSync(fileURLToPath(new URL(`../../design/final/${p}`, import.meta.url)), 'utf8');
 const tokens = JSON.parse(readFileSync(TOKENS_PATH, 'utf8'));
 const tmp = mkdtempSync(join(tmpdir(), 'larmu-tokens-'));
+/** The `@supports not (linear())` block apart (W6): the rest is what browsers with linear() use. */
+const FALLBACK = /@supports not \(transition-timing-function: linear\(0, 1\)\) \{([^{}]*\{[^{}]*\})\s*\}/;
+const main = (css) => css.replace(FALLBACK, '');
+/** design/final/js/motion.js install() in a VM: the --ease-/--dur- properties it sets, with or without CSS linear(). */
+function motionJs(hasLinear) {
+  const props = {};
+  const html = { style: { setProperty: (k, v) => { props[k] = v; } }, dataset: {} };
+  const media = { matches: false, addEventListener() {} };
+  const context = { window: { LA: {}, matchMedia: () => media, CSS: { supports: () => hasLinear } }, document: { documentElement: html, addEventListener() {} } };
+  context.CSS = context.window.CSS;
+  vm.createContext(context);
+  vm.runInContext(design('js/motion.js'), context);
+  return props;
+}
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 test('two runs write byte-identical CSS', () => {
@@ -25,7 +39,7 @@ test('two runs write byte-identical CSS', () => {
 });
 
 test('every design tokens.css custom property comes out with the same value', () => {
-  const generated = parseCss(generateCss(tokens));
+  const generated = parseCss(main(generateCss(tokens)));
   const source = parseCss(design('css/tokens.css'));
   const pairs = {
     ':root': ':root',
@@ -49,18 +63,12 @@ test('every design tokens.css custom property comes out with the same value', ()
   assert.ok(compared >= 140, `compared only ${compared}`); // 148 on 2026-10-23
 
   const registered = (css) => Object.fromEntries([...css.matchAll(/@property\s+--([\w-]+)\s*\{[^}]*initial-value:\s*([^;]+);/g)].map((m) => [m[1], norm(m[2])]));
-  assert.deepEqual(registered(generateCss(tokens)), registered(design('css/tokens.css')));
+  assert.deepEqual(registered(main(generateCss(tokens))), registered(design('css/tokens.css')));
 });
 
 test('spring easings equal the design motion engine (motion.js install())', () => {
-  const props = {};
-  const html = { style: { setProperty: (k, v) => { props[k] = v; } }, dataset: {} };
-  const media = { matches: false, addEventListener() {} };
-  const context = { window: { LA: {}, matchMedia: () => media, CSS: { supports: () => true } }, document: { documentElement: html, addEventListener() {} } };
-  context.CSS = context.window.CSS;
-  vm.createContext(context);
-  vm.runInContext(design('js/motion.js'), context);
-  const root = parseCss(generateCss(tokens))[':root'];
+  const props = motionJs(true);
+  const root = parseCss(main(generateCss(tokens)))[':root'];
   const names = Object.keys(tokens.motion.springs);
   assert.deepEqual(Object.keys(props).filter((k) => k.startsWith('--ease-')).sort(), names.map((k) => `--ease-${k}`).sort());
   for (const k of names) {
@@ -69,6 +77,17 @@ test('spring easings equal the design motion engine (motion.js install())', () =
   }
   // README 모션 스펙: nav 621ms, sheet 671ms, morph 392ms, rise 637ms.
   assert.deepEqual(['nav', 'sheet', 'morph', 'rise'].map((k) => root[`--dur-${k}`]), ['621ms', '671ms', '392ms', '637ms']);
+});
+
+test('[W6] browsers without CSS linear() (Safari < 17.2, Firefox < 112) get the motion engine\'s fallback curves', () => {
+  const props = motionJs(false);
+  const block = FALLBACK.exec(generateCss(tokens));
+  assert.ok(block, 'no @supports not (linear()) block');
+  const fallback = parseCss(block[1])[':root'];
+  const names = Object.keys(tokens.motion.springs);
+  assert.deepEqual(Object.keys(fallback).sort(), names.map((k) => `--ease-${k}`).sort()); // durations stay
+  for (const k of names) assert.equal(norm(fallback[`--ease-${k}`]), norm(props[`--ease-${k}`]), `--ease-${k}`);
+  assert.ok(names.some((k) => /1\.3/.test(fallback[`--ease-${k}`])) && names.some((k) => !/1\.3/.test(fallback[`--ease-${k}`])));
 });
 
 test('ui-contract strings import directly: every key has ko and en, {app} already written as Larmu', () => {

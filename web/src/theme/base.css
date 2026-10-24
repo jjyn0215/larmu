@@ -2,14 +2,8 @@
    from ui-contract/tokens.json); shapes follow design/final css/app.css and css/web.css. Host attributes on <html>:
    data-sky (night|dawn|day|dusk), data-theme (dark|light), data-noblur="1" (solid glass), set by ThemeProvider. */
 
-/* Pretendard Variable (SIL Open Font License 1.1, Kil Hyung-jin): unmodified, served with its licence at
-   /fonts/Pretendard-LICENSE.txt. 'PretendardV' is only this stylesheet's family alias (tokens --font lists it first). */
-@font-face {
-  font-family: 'PretendardV';
-  src: url('/fonts/PretendardVariable.woff2') format('woff2-variations'), url('/fonts/PretendardVariable.woff2') format('woff2');
-  font-weight: 45 920;
-  font-display: swap;
-}
+/* Pretendard Variable as unicode-range slices: pretendard.css (W6). */
+@import './pretendard.css';
 
 *, *::before, *::after { box-sizing: border-box; }
 html {
@@ -76,7 +70,7 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 .btn-glass { background: var(--glass); color: var(--ink); border-color: var(--line); box-shadow: inset 0 1px 0 var(--glass-hi);
   -webkit-backdrop-filter: blur(var(--blur-button)); backdrop-filter: blur(var(--blur-button)); }
 .btn-text { background: transparent; color: var(--ink); padding: 4px 14px; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
-.btn-danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.btn-danger { background: transparent; color: var(--danger); border-color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 .btn-danger-solid { background: var(--danger-solid); color: var(--on-danger); }
 .btn-block { width: 100%; }
 .btn-lg { min-height: 56px; font-size: 1.0625rem; }

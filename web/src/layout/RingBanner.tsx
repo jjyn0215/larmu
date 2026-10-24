@@ -15,7 +15,8 @@ interface BannerCopy {
 
 /**
  * Fixed banner copy (PRD 개정 7 4절 Web 행, web-ringing-plan W12, design webring.js W.banner): a browser rings only as a
- * backup while its tab is open. Off, blocked notifications, signed out and phone browsers each say what applies.
+ * backup while its tab is open. Off, blocked notifications, signed out and phone browsers each say what applies (tablets
+ * say “tablet”, W6).
  */
 export const BANNER_COPY: Record<BannerState, BannerCopy> = {
   on: { icon: 'bell', lead: 'web.bannerB', body: 'web.banner' },
@@ -23,6 +24,7 @@ export const BANNER_COPY: Record<BannerState, BannerCopy> = {
   denied: { icon: 'alert', lead: 'web.bannerDeniedB', body: 'web.bannerDenied', action: 'wr.howFix' },
   signedOut: { icon: 'bell', lead: 'web.bannerB', body: 'web.bannerOut' },
   mobile: { icon: 'bellOff', lead: 'web.bannerMobileB', body: 'web.bannerMobile' },
+  tablet: { icon: 'bellOff', lead: 'web.bannerTabletB', body: 'web.bannerMobile' },
 };
 
 /** `onAction` opens where the setting lives (devices page, W7); the button is only there for off/denied. */

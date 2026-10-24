@@ -3,7 +3,8 @@
 // Strings are not generated: the web imports ui-contract/i18n/strings.json (key → { ko, en }) directly.
 // Host attributes (P6 sets them from the same sky/theme decision as Android): data-sky = night|dawn|day|dusk,
 // data-theme = dark|light, data-noblur = 1 on an ancestor (or the host) swaps glass tokens for solid fallbacks.
-// Springs become --ease-<name>: linear(…) and --dur-<name> with the design motion engine's sampling (design/final/js/motion.js).
+// Springs become --ease-<name>: linear(…) and --dur-<name> with the design motion engine's sampling (design/final/js/motion.js);
+// browsers without CSS linear() get the engine's two fallback curves instead (W6).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,11 @@ export function generateCss(t) {
     root.push([`--ease-${k}`, easing], [`--dur-${k}`, `${duration}ms`]);
   }
   out.push(block(':root', root));
+  // Without linear() (Safari < 17.2, Firefox < 112) a var() holding it is invalid where used — transitions lose their curve and
+  // animation shorthands drop entirely. motion.js falls back to cubic-bezier: a little overshoot below damping 0.9, else none.
+  const fallback = Object.entries(t.motion.springs).map(([k, s]) => [`--ease-${k}`,
+    Math.min(s.damping, 1) < 0.9 ? 'cubic-bezier(.3, 1.3, .5, 1)' : 'cubic-bezier(.2, .9, .3, 1)']);
+  out.push(`@supports not (transition-timing-function: linear(0, 1)) {\n${block(':root', fallback).trimEnd()}\n}\n`);
 
   for (const [name, s] of Object.entries(t.sky.stages)) {
     out.push(block(`[data-sky='${name}']`, ['s1', 's2', 's3', 's4', 'glow', 'stars'].map((k) => [`--${k}`, String(s[k])])));

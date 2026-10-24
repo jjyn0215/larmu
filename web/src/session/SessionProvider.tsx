@@ -74,19 +74,20 @@ export interface SessionValue {
 }
 
 /**
- * What `POST /sessions/web` signed out to stay within the plan's web sign-ins (`replaced[]`, s1-verification 14.8): the
- * browsers' names (one without a name makes the wording “다른 브라우저”) and whether one of them was ringing (its ringing is off).
+ * What `POST /sessions/web` signed out to stay within the plan's web sign-ins (`replaced[]`, s1-verification 14.8): the named
+ * browsers, how many there were, and whether one of them was ringing (its ringing is off).
  */
-export type ReplacedBrowsers = { names: string[]; anonymous: boolean; ringing: boolean };
+export type ReplacedBrowsers = { names: string[]; count: number; ringing: boolean };
 
 export function replacedOf(session: WebSession): ReplacedBrowsers | null {
   const list = session.replaced ?? [];
   if (!list.length) {
     // A server before `replaced[]` gives the number only: no names, nothing known about ringing.
-    return (session.replacedWebSessions ?? 0) > 0 ? { names: [], anonymous: true, ringing: false } : null;
+    const n = session.replacedWebSessions ?? 0;
+    return n > 0 ? { names: [], count: n, ringing: false } : null;
   }
   const names = list.map((r) => r.deviceName?.trim() ?? '').filter((n) => n !== '');
-  return { names, anonymous: names.length < list.length, ringing: list.some((r) => r.wasRinging) };
+  return { names, count: list.length, ringing: list.some((r) => r.wasRinging) };
 }
 
 export type DeletionJob = { jobId: string; statusToken: string | null };

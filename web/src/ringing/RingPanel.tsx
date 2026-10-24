@@ -5,7 +5,7 @@ import { Icon } from '../components/Icon';
 import { Switch } from '../components/Switch';
 import { useT } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
-import { useIsMobileBrowser } from '../platform/media';
+import { useMobileKind } from '../platform/media';
 import { loadAlarms, useLoad } from '../schedules/data';
 import { ringOffSet } from '../schedules/ringPrefs';
 import { armed } from '../schedules/ScheduleTable';
@@ -36,7 +36,7 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
   const registration = useMemo(() => env.registration(api), [env, api]);
   /** Turning off reached this browser but not the server (it still counts toward the plan limit): offer a retry. */
   const [unsent, setUnsent] = useState(false);
-  const mobile = useIsMobileBrowser();
+  const mobile = useMobileKind();
   const [on, setOn] = useRingOn(userId);
   const permission = useNotificationPermission();
   const sound = useSoundState(env.audio);
@@ -52,7 +52,7 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
     return (
       <section className="panel glass wring-panel" aria-labelledby="wrp-h">
         <h2 id="wrp-h">{t('wrp.title')}</h2>
-        <p className="muted small">{t(mobile ? 'wrp.mobile' : 'web.ring.unsupported')}</p>
+        <p className="muted small">{t(mobile === 'tablet' ? 'web.ring.tablet' : mobile ? 'wrp.mobile' : 'web.ring.unsupported')}</p>
       </section>
     );
   }

@@ -121,6 +121,22 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     expect(p.textContent).toContain('휴대폰 브라우저는 뒤로 간 탭을 바로 멈춰서');
   });
 
+  it('[W6] a tablet browser: the same, called a tablet', async () => {
+    installNotification('default', () => 'granted');
+    media.set('(pointer: coarse) and (hover: none)', true);
+    Object.defineProperty(window.screen, 'width', { value: 820, configurable: true });
+    Object.defineProperty(window.screen, 'height', { value: 1180, configurable: true });
+    try {
+      setup();
+      const p = await panel();
+      expect(within(p).queryByRole('switch')).toBeNull();
+      expect(p.textContent).toContain(translate('ko', 'web.ring.tablet'));
+    } finally {
+      Object.defineProperty(window.screen, 'width', { value: 0, configurable: true });
+      Object.defineProperty(window.screen, 'height', { value: 0, configurable: true });
+    }
+  });
+
   it('a browser without notifications, Worker, SSE or Web Locks: no switch, the reason', async () => {
     setup({ env: testEnv({ supported: false }) });
     const p = await panel();

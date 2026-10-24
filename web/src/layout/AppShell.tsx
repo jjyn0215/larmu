@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { focusElement } from '../a11y/focus';
 import { PeekSlotContext } from '../components/SidePeek';
 import { useT } from '../i18n/I18nProvider';
-import { useIsMobileBrowser } from '../platform/media';
+import { useMobileKind } from '../platform/media';
 import { navigate } from '../router/router';
 import { SkyBackground } from '../theme/ThemeProvider';
 import { RingBanner } from './RingBanner';
@@ -28,7 +28,7 @@ export interface AppShellProps {
 export function AppShell({ nav, current, children, navFooter, ringSettingsPath = '/devices' }: AppShellProps) {
   const t = useT();
   const status = useShellStatus();
-  const mobile = useIsMobileBrowser();
+  const mobile = useMobileKind();
   const shell = useRef<HTMLDivElement>(null);
   const banner = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLElement>(null);

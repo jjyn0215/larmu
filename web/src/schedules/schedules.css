@@ -58,7 +58,7 @@
 .wcal { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-radius: 18px; overflow: hidden; border: 1px solid var(--line); }
 .wcal-day { min-height: 260px; display: flex; flex-direction: column; min-width: 0; }
 .wcal-day + .wcal-day { border-inline-start: 1px solid var(--line); }
-.wcal-day.today { background: color-mix(in srgb, var(--arc-b) 8%, transparent); }
+.wcal-day.today { background: var(--line); background: color-mix(in srgb, var(--arc-b) 8%, transparent); }
 .wcal-dh { display: flex; flex-direction: column; align-items: center; margin: 0; padding: 10px 4px; border-bottom: 1px solid var(--line); background: var(--chip); font-weight: inherit; }
 .wcal-dh .w { font-size: var(--fs-micro); color: var(--ink-2); font-weight: 600; letter-spacing: .04em; }
 .wcal-dh .n { font-size: var(--fs-title-s); font-weight: 300; }
@@ -86,12 +86,12 @@
 .wdialog.cfdlg { width: min(640px, 100%); }
 .cf-list { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
 .cf-row { padding: 14px; border-radius: 18px; }
-.cf-row.both { border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
+.cf-row.both { border-color: var(--warn); border-color: color-mix(in srgb, var(--warn) 60%, transparent); }
 .cf-lbl { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; font-weight: 650; font-size: var(--fs-body-s); margin: 0 2px 8px; }
 .cf-opts { display: flex; gap: 8px; flex-wrap: wrap; }
 .cf-opt { position: relative; overflow: hidden; flex: 1 1 140px; min-height: 64px; padding: 8px 12px; border-radius: 18px; border: 1.5px solid var(--line); background: var(--chip); color: var(--ink);
   display: flex; flex-direction: column; align-items: flex-start; text-align: start; gap: 2px; }
-.cf-opt[aria-checked='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.cf-opt[aria-checked='true'] { border-color: var(--accent); background: var(--line); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .cf-o-l { font-size: var(--fs-caption); color: var(--ink-2); }
 .cf-o-v { font-size: var(--fs-body); font-weight: 600; overflow-wrap: anywhere; }
 .cf-o-v.thin { font-size: min(1.75rem, 40px); font-weight: var(--fw-num); }

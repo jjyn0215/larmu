@@ -8,7 +8,7 @@
 .tbl td, .tbl th[scope='row'] { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; font-size: var(--fs-label); text-align: start; font-weight: inherit; }
 .tbl .end { text-align: end; }
 .tbl tbody tr:last-child > * { border-bottom: 0; }
-.tbl tr.sel > * { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.tbl tr.sel > * { background: var(--line); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .tbl tr.dim > * { color: var(--ink-2); }
 .tbl-empty td { color: var(--ink-2); text-align: center; padding: 24px 10px; }
 .tbl .tm { font-size: var(--fs-row); font-weight: 220; line-height: 1; white-space: nowrap; }

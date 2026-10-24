@@ -138,11 +138,17 @@ describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `repla
     await waitFor(() => expect(screen.queryByText(NAMED)).toBeNull());
   });
 
-  it('without a name: “다른 브라우저”; not ringing: nothing about ringing', async () => {
-    signInWith([{ deviceName: '회사 PC', wasRinging: false }, { wasRinging: false }]);
+  it('none named: “다른 브라우저”; not ringing: nothing about ringing', async () => {
+    signInWith([{ wasRinging: false }, { wasRinging: false }]);
     await signInHere();
     const band = await screen.findByText(translate('ko', 'wso.replacedAnon'));
     expect(band.closest('[role="status"]')!.textContent).not.toContain(translate('ko', 'wso.replacedRinger'));
+  });
+
+  it('[W6 · R2] a named and a nameless browser: the name and how many more', async () => {
+    signInWith([{ deviceName: '회사 PC', wasRinging: false }, { wasRinging: false }]);
+    await signInHere();
+    expect(await screen.findByText(translate('ko', 'wso.replaced', { name: translate('ko', 'web.nameAndMore', { name: '회사 PC', n: 1 }) }))).toBeTruthy();
   });
 
   it('nothing replaced: no band', async () => {

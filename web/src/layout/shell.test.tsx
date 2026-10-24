@@ -11,12 +11,13 @@ import { bannerState, type ShellStatus } from './shellStatus';
 const status = (s: Partial<ShellStatus>): ShellStatus => ({ signedIn: true, ringEnabled: false, notificationPermission: 'default', ...s });
 
 describe('ringing banner (PRD 개정 7: “탭이 열려 있을 때만 보조로 울려요”)', () => {
-  it('state priority: phone browser > signed out > blocked notifications > on > off', () => {
-    expect(bannerState(status({ ringEnabled: true }), true)).toBe('mobile');
-    expect(bannerState(status({ signedIn: false, ringEnabled: true }), false)).toBe('signedOut');
-    expect(bannerState(status({ ringEnabled: true, notificationPermission: 'denied' }), false)).toBe('denied');
-    expect(bannerState(status({ ringEnabled: true, notificationPermission: 'granted' }), false)).toBe('on');
-    expect(bannerState(status({ ringEnabled: false, notificationPermission: 'denied' }), false)).toBe('off');
+  it('state priority: phone or tablet browser > signed out > blocked notifications > on > off', () => {
+    expect(bannerState(status({ ringEnabled: true }), 'phone')).toBe('mobile');
+    expect(bannerState(status({ signedIn: false, ringEnabled: true }), 'tablet')).toBe('tablet');
+    expect(bannerState(status({ signedIn: false, ringEnabled: true }), null)).toBe('signedOut');
+    expect(bannerState(status({ ringEnabled: true, notificationPermission: 'denied' }), null)).toBe('denied');
+    expect(bannerState(status({ ringEnabled: true, notificationPermission: 'granted' }), null)).toBe('on');
+    expect(bannerState(status({ ringEnabled: false, notificationPermission: 'denied' }), null)).toBe('off');
   });
 
   it('on: the backup-alarm sentence and its limits, no button', () => {
@@ -41,6 +42,10 @@ describe('ringing banner (PRD 개정 7: “탭이 열려 있을 때만 보조로
 
     rerender(<RingBanner state="mobile" onAction={onAction} />);
     expect(screen.getByRole('note').textContent).toContain('휴대폰 브라우저에서는 울리지 않아요.');
+    expect(screen.queryByRole('button')).toBeNull();
+
+    rerender(<RingBanner state="tablet" onAction={onAction} />);
+    expect(screen.getByRole('note').textContent).toBe(translate('ko', 'web.bannerTabletB') + translate('ko', 'web.bannerMobile'));
     expect(screen.queryByRole('button')).toBeNull();
 
     rerender(<RingBanner state="signedOut" onAction={onAction} />);
@@ -76,7 +81,7 @@ describe('app shell: side nav, skip link, routes', () => {
     expect(within(nav).getByRole('link', { name: '일정' }).getAttribute('aria-current')).toBe('page');
     expect(within(nav).getByRole('link', { name: '그룹' }).getAttribute('aria-current')).toBeNull();
     expect(screen.getByRole('main')).toBeTruthy();
-    expect(screen.getByRole('heading', { level: 1, name: '일정' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: '일정' })).toBeTruthy(); // its own chunk (W6)
     expect(document.title).toBe('일정 · Larmu');
   });
 
@@ -130,6 +135,21 @@ describe('app shell: side nav, skip link, routes', () => {
     window.history.replaceState(null, '', '/groups');
     await renderShell({ ringEnabled: true });
     expect(screen.getByRole('note').dataset.state).toBe('mobile');
+  });
+
+  it('[W6] a tablet (touch only, the shorter screen side 600px or more) is called a tablet, not a phone', async () => {
+    media.set('(pointer: coarse) and (hover: none)', true);
+    const size = { width: window.screen.width, height: window.screen.height };
+    Object.defineProperty(window.screen, 'width', { value: 800, configurable: true });
+    Object.defineProperty(window.screen, 'height', { value: 1280, configurable: true });
+    try {
+      window.history.replaceState(null, '', '/groups');
+      await renderShell({ ringEnabled: true });
+      expect(screen.getByRole('note').dataset.state).toBe('tablet');
+    } finally {
+      Object.defineProperty(window.screen, 'width', { value: size.width, configurable: true });
+      Object.defineProperty(window.screen, 'height', { value: size.height, configurable: true });
+    }
   });
 
   it('a touch PC whose primary pointer is a mouse or trackpad keeps the setting (W7 rule)', async () => {

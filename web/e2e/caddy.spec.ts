@@ -59,7 +59,7 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(hashed.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
     expect(hashed.headers()['content-security-policy']).toBeTruthy();
     expect((await request.get(BASE + '/assets/missing-0000.js')).status()).toBe(404);
-    const font = await request.get(BASE + '/fonts/PretendardVariable.woff2');
+    const font = await request.get(BASE + '/fonts/pretendard/PretendardVariable.subset.0.woff2');
     expect(font.status()).toBe(200);
     expect(font.headers()['cache-control']).toBe('public, max-age=2592000');
     expect((await request.get(BASE + '/fonts/missing.woff2')).status()).toBe(404);

@@ -1,7 +1,6 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { IconName } from '../components/Icon';
 import type { StringKey } from '../i18n/strings';
-import SchedulesPage from '../schedules/SchedulesPage';
 
 export type RouteId = 'schedules' | 'groups' | 'devices' | 'account' | 'invite' | 'catalog';
 
@@ -17,7 +16,13 @@ export interface RouteDef {
   Page: ComponentType<{ route: RouteDef }> | LazyExoticComponent<ComponentType<{ route: RouteDef }>>;
 }
 
-/** Pages other than the home page (schedules) load in their own chunks, keeping the first load small. */
+/**
+ * Every page loads in its own chunk, keeping the first load small (the sign-in page needs none of them). The home page's chunk
+ * is fetched as soon as the app starts, beside the session check, so a signed-in first load does not wait for it afterwards
+ * (W6).
+ */
+const schedulesChunk = import('../schedules/SchedulesPage');
+const SchedulesPage = lazy(() => schedulesChunk);
 const GroupsPage = lazy(() => import('../groups/GroupsPage'));
 const InvitePage = lazy(() => import('../groups/InvitePage'));
 const DevicesPage = lazy(() => import('../devices/DevicesPage'));

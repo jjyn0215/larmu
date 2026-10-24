@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { MobileKind } from '../platform/media';
 
 export type NotificationState = NotificationPermission | 'unsupported';
 
@@ -25,11 +26,11 @@ export function useShellStatus(): ShellStatus {
   return useContext(ShellStatusContext) ?? defaultShellStatus();
 }
 
-/** The five banner states of the design (webring.js W.banner), in priority order. */
-export type BannerState = 'mobile' | 'signedOut' | 'denied' | 'on' | 'off';
+/** The five banner states of the design (webring.js W.banner), in priority order; tablets get their own wording (W6). */
+export type BannerState = 'mobile' | 'tablet' | 'signedOut' | 'denied' | 'on' | 'off';
 
-export function bannerState(status: ShellStatus, mobile: boolean): BannerState {
-  if (mobile) return 'mobile';
+export function bannerState(status: ShellStatus, mobile: MobileKind | null): BannerState {
+  if (mobile) return mobile === 'tablet' ? 'tablet' : 'mobile';
   if (!status.signedIn) return 'signedOut';
   if (status.ringEnabled && status.notificationPermission === 'denied') return 'denied';
   return status.ringEnabled ? 'on' : 'off';

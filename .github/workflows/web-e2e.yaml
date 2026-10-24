@@ -1,31 +1,22 @@
-name: Web ringing e2e
-# Browser tests of the web's ringing tabs (web/e2e, Playwright): real Web Locks, storage events between tabs, IndexedDB across a
-# reload, a leader that stops beating — and the deploy Caddyfile's headers (CSP, caching, 404s) on the built app. Separate from
-# CI and only when the ringing code, the tests or the Caddyfile change (2026-10-24): they need Chrome and take about two
-# minutes. The runner's preinstalled Google Chrome is used (playwright.config.ts `channel: 'chrome'`; no browser download);
-# Caddy is the release deploy/compose.yaml pins, checked against a hash pinned below and Caddy's signed checksums.
+name: Web e2e
+# Browser tests of the web (web/e2e, Playwright): the ringing tabs (real Web Locks, storage events between tabs, IndexedDB across
+# a reload, a leader that stops beating), every screen at 768px and below and the phone/tablet banners (W6), and the deploy
+# Caddyfile's headers (CSP, caching, 404s) on the built app. Separate from CI, when the web, the UI contract or the Caddyfile
+# change: they need Chrome and take about three minutes. The runner's preinstalled Google Chrome is used
+# (playwright.config.ts `channel: 'chrome'`; no browser download); Caddy is the release deploy/compose.yaml pins, checked
+# against a hash pinned below and Caddy's signed checksums.
 on:
   push:
     paths:
-      - 'web/src/ringing/**'
-      - 'web/src/schedules/ringPrefs.ts'
-      - 'web/src/dev/mockApi.ts'
-      - 'web/e2e/**'
+      - 'web/**'
+      - 'ui-contract/**'
       - 'deploy/Caddyfile'
-      - 'web/playwright.config.ts'
-      - 'web/package.json'
-      - 'web/pnpm-lock.yaml'
       - '.github/workflows/web-e2e.yaml'
   pull_request:
     paths:
-      - 'web/src/ringing/**'
-      - 'web/src/schedules/ringPrefs.ts'
-      - 'web/src/dev/mockApi.ts'
-      - 'web/e2e/**'
+      - 'web/**'
+      - 'ui-contract/**'
       - 'deploy/Caddyfile'
-      - 'web/playwright.config.ts'
-      - 'web/package.json'
-      - 'web/pnpm-lock.yaml'
       - '.github/workflows/web-e2e.yaml'
   workflow_dispatch:
 permissions:

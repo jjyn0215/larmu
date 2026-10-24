@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { ApiClient, NO_ANSWER, UNREADABLE_ANSWER, newIdempotencyKey } from './client';
+import { describe, expect, it, vi } from 'vitest';
+import { ApiClient, EXPORT_TIMEOUT_MS, NO_ANSWER, REQUEST_TIMEOUT_MS, UNREADABLE_ANSWER, newIdempotencyKey } from './client';
 import { classifyStatus } from './status';
 import { ALARM, USER, error, fakeFetch } from './testing';
 
@@ -7,6 +7,59 @@ const participation = {
   alarmId: ALARM, userId: USER, optedIn: true, revision: '9007199254740993', snoozeMinutes: 5, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES',
   allowRemoteDismiss: false, allowRemoteSnooze: true, dismissConsentEpoch: '3', snoozeConsentEpoch: '2',
 };
+
+describe('W6 every request has a deadline (release blocker, W9·W10 review)', () => {
+  /** A server that never answers; the request ends only when its signal aborts. */
+  const silent = (seen: string[]) => ((input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push(String(input));
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    });
+  }) as typeof fetch;
+
+  it('no answer within 30 s: NO_ANSWER (same as a dropped connection; the same key may be sent again)', async () => {
+    vi.useFakeTimers();
+    try {
+      const seen: string[] = [];
+      const api = new ApiClient({ fetch: silent(seen) });
+      const result = api.profile();
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+      let settled = false;
+      void result.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await result).toMatchObject({ ok: false, status: null, code: NO_ANSWER, kind: 'BACKOFF' });
+      // The CSRF check too: no session found rather than waiting forever.
+      const csrf = api.refreshCsrf();
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      expect(await csrf).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the export file gets longer (2 minutes); an answer in time clears the deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = new ApiClient({ fetch: silent([]) });
+      const file = api.exportFile('job-1');
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1_000);
+      let settled = false;
+      void file.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(EXPORT_TIMEOUT_MS);
+      expect(await file).toMatchObject({ ok: false, code: NO_ANSWER });
+      const { fetcher } = fakeFetch(() => ({ body: { csrfToken: 'c' } }));
+      const fast = new ApiClient({ fetch: fetcher });
+      expect(await fast.refreshCsrf()).toBe(true);
+      expect(vi.getTimerCount()).toBe(0); // no deadline left behind
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('ApiClient', () => {
   it('sends the cookie session, the CSRF token from memory and the caller’s key on writes', async () => {

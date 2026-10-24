@@ -57,6 +57,8 @@ export interface RequestOptions<T> {
   schema: z.ZodType<T> | null;
   /** Extra request headers (the deletion status token). */
   headers?: Record<string, string>;
+  /** No answer by then → NO_ANSWER (default [REQUEST_TIMEOUT_MS]). */
+  timeoutMs?: number;
   /**
    * false: a 401 is this request's answer, never a reason to sign in again — a request made while signing in (the profile right
    * after the session answer) would otherwise wait on its own re-login (W1·W2 review R1: only those, not every request then).
@@ -76,6 +78,15 @@ export interface ApiClientOptions {
 }
 
 export const newIdempotencyKey = (): string => crypto.randomUUID();
+
+/**
+ * Every request ends (W6, a release blocker from the W9·W10 review): without an answer in this long it is `NO_ANSWER` — the same
+ * as a dropped connection, so a write can be sent again with the same key. A hung request would otherwise hold whatever waits on
+ * it (the ring plan's one-at-a-time reads, a button's busy state). The SSE stream is not a request of this client.
+ */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** The export file may be large: longer. */
+export const EXPORT_TIMEOUT_MS = 120_000;
 
 export class ApiClient {
   readonly baseUrl: string;
@@ -121,6 +132,17 @@ export class ApiClient {
     return answer;
   }
 
+  /** fetch with this client's deadline: aborted when it passes, the body read included. */
+  private async within<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), ms);
+    try {
+      return await run(deadline.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async send(method: string, path: string, options: Omit<RequestOptions<unknown>, 'schema'>): Promise<Raw> {
     const headers: Record<string, string> = { ...options.headers, Accept: 'application/json' };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
@@ -130,11 +152,13 @@ export class ApiClient {
       if (this.csrfToken !== null) headers['X-CSRF-Token'] = this.csrfToken;
     }
     try {
-      const response = await this.fetcher(this.baseUrl + path + queryString(options.query), {
-        method, headers, credentials: 'same-origin', body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      return await this.within(options.timeoutMs ?? REQUEST_TIMEOUT_MS, async (signal) => {
+        const response = await this.fetcher(this.baseUrl + path + queryString(options.query), {
+          method, headers, credentials: 'same-origin', body: options.body === undefined ? undefined : JSON.stringify(options.body), signal,
+        });
+        const text = await response.text();
+        return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text) };
       });
-      const text = await response.text();
-      return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text) };
     } catch {
       return { status: null, text: '', headers: null, error: undefined };
     }
@@ -160,12 +184,14 @@ export class ApiClient {
   /** `GET /sessions/csrf` for the current cookie session; false when there is none (signed out). */
   async refreshCsrf(): Promise<boolean> {
     try {
-      const response = await this.fetcher(this.baseUrl + '/sessions/csrf', { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-      if (!response.ok) return false;
-      const parsed = S.CsrfResponse.safeParse(JSON.parse(await response.text()));
-      if (!parsed.success) return false;
-      this.csrfToken = parsed.data.csrfToken;
-      return true;
+      return await this.within(REQUEST_TIMEOUT_MS, async (signal) => {
+        const response = await this.fetcher(this.baseUrl + '/sessions/csrf', { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal });
+        if (!response.ok) return false;
+        const parsed = S.CsrfResponse.safeParse(JSON.parse(await response.text()));
+        if (!parsed.success) return false;
+        this.csrfToken = parsed.data.csrfToken;
+        return true;
+      });
     } catch {
       return false;
     }
@@ -209,7 +235,7 @@ export class ApiClient {
    * 202 is the job status while it is prepared. Needs the recent sign-in (D8); 410 EXPORT_EXPIRED after the 15 minutes.
    */
   async exportFile(jobId: string): Promise<ApiResult<{ ready: true; json: string } | { ready: false; job: z.infer<typeof S.JobStatus> }>> {
-    const raw = await this.exchange('GET', `/account/export/${seg(jobId)}`, {});
+    const raw = await this.exchange('GET', `/account/export/${seg(jobId)}`, { timeoutMs: EXPORT_TIMEOUT_MS });
     if (raw.status === 200) return { ok: true, value: { ready: true, json: raw.text }, status: 200, replayed: false };
     const job = this.read(raw, S.JobStatus);
     return job.ok ? { ...job, value: { ready: false, job: job.value } } : job;

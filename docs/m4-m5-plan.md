@@ -215,6 +215,8 @@ W4 참여·동의: 웹 `client.ts`에 `setParticipation`(Kotlin `LarmuApi`와 �
 
 **W12 상태(2026-10-24)** — **로컬 완료·리뷰 대기**(커밋은 아래 `feat(w12)`). 배너·문구: 웹이 쓰는 키가 이미 design/final 문구다 — 상단 배너 `web.bannerB`+`web.banner`(꺼짐·거부·로그아웃·휴대폰 변형 포함), 일정 화면 “웹에서 할 수 없는 것” `web.cannot1/2`, 기기 웹 행 `dev.webAssist` + 지금 브라우저면 “이 브라우저에서 켜짐/꺼짐”(시안 `webring.js` `webRowSub`; 옛 `settings.js`의 `dev.webNever`는 같은 문구), 임시 웹 키는 W5·W7에서 시안 키로 바꿈. 숨김 안내: 울리기가 켜진 탭이 처음 뒤로 갔다가 **돌아올 때** 한 번(브라우저당, `larmu.ring.hiddenHint`) 토스트 “탭이 뒤에 있어도 울려요 · 탭을 닫거나 브라우저가 탭을 잠재우거나 PC가 잠들면 울리지 않아요.”(새 웹 키 `web.ring.hiddenHint`) — 숨겨진 동안 띄운 토스트는 보이지 않으므로 계획의 “숨겨질 때”를 “돌아올 때”로 바꿈(README). 검증: `ringScreen.test` [W12](숨김 → 돌아옴에 1회, 다시 숨겨도 없음, 울리기 꺼짐이면 없음).
 
+**W6 상태(2026-10-24)** — **로컬 완료·리뷰 대기**(커밋은 아래 `feat(w6)`). API 기본 시간 제한(요청 30초·내보내기 파일 120초 → `NO_ANSWER`, W9·W10 리뷰의 출시 차단 항목). 휴대폰·태블릿 판정: W7 규칙 + 태블릿 구분(데스크톱 모드 iPadOS, 터치 전용이면서 짧은 변 600px 이상; UA-CH `mobile`이면 휴대폰), 태블릿 문구 `web.bannerTabletB`·`web.ring.tablet`. 768px 이하: e2e `responsive.spec.ts`(360·390·768px × 로그인·일정·편집 시트·그룹·기기·계정·초대 — 가로 넘침·44px 미만·이름 없는 컨트롤 0, 검사 자체의 양성 대조 포함, 휴대폰·태블릿·터치 PC 배너는 Chrome 기기 에뮬레이션 + 실기기 값). Safari/Firefox: 토큰 생성기가 `linear()` 미지원용 대체 곡선(`motion.js`와 같음, `gen-tokens-css.test`), `color-mix()` 앞 단색 대체, 지원 하한 Chrome·Edge 111·Safari 15.4·Firefox 121(README). 번들: 홈 화면 청크 분리(시작과 함께 받음)·React/zod 별도 청크 — 첫 청크 499 kB → 193 kB(+ vendor 280 kB). Pretendard: 2 MB 전체 + preload → 저자 배포 동적 부분 집합 92조각(수정 없음, 화면 한 장 약 200 kB). “이름 외 N개”(`web.nameAndMore`), 내보내기 파일 이름에 날짜. 넘기는 것: 실제 휴대폰·태블릿·2-in-1·Safari·Firefox 확인(O2·T11), 문구 계약 129 kB 줄이기(O19).
+
 **웹 가입·초대 수락 상태(2026-10-23, 사용자 결정)** — **로컬 완료·리뷰 대기**(커밋은 아래 `feat(web)`). 가입: 16+ 확인 → Google → 403 `ENROLLMENT_REQUIRED`면 가입 단계(Google 이름을 서버 규칙에 맞춘 표시 이름, 약관 안내) → `POST /account/enroll`(웹 `client.ts` `enroll`, Kotlin과 같은 의미, 정책 버전 `2026-10`·`draft-2026-10`) → 같은 토큰으로 세션. 초대: `/invite#<token>` 로그인 전에는 토큰을 보내지 않고 그 자리에서 로그인·가입 → 미리보기(본문) → 가입하기/거절, 이미 멤버면 그룹 열기, 오류별 안내(서버 미리보기가 세션을 요구해 로그인이 미리보기보다 먼저). 다른 브라우저 로그인으로 철회(401 `SESSION_REVOKED`+사유)면 재로그인 대화상자 대신 사유와 “다시 로그인하면 그 브라우저가 로그아웃돼요”. 골든 +4(`ApiError.enrollmentRequired`·`ProfileDto.enroll`·`InvitePreview.web`·`GroupDto.accepted`).
 검증: `pnpm -C web test` 28파일 228개·`build`·`test:contract` 57개(`WebContractTest` 뒤), `strings.mjs --check`·`:shared:ui:desktopTest`(깨끗한 worktree — 메인 트리는 다른 에이전트의 미커밋 시안 변경으로 검사가 실패함), mock 스크린숏 5장.
 로그인하는 쪽 안내(FR-031, 2026-10-24, 커밋은 아래 `feat(web)` 두 번째): 로그인 전 웹 로그인 한도 안내(`wso.loginNote`), 로그인 응답 `replaced[]`의 이전 브라우저 로그아웃·울림 꺼짐 띠(`wso.replaced`·`replacedAnon`·`replacedRinger`, “확인”까지 모든 화면), 로그아웃된 쪽 `wso.body`, 가입 단계 `plan.freeLine`(무료 값), 기기 화면 `plan.freeLine`은 무료 한도일 때만. 로그인 전 수치는 무료 플랜 값(README).
@@ -418,7 +420,7 @@ rename 제외(바꾸지 않음): 회차 ID namespace 문자열·planAlgorithmVer
 | # | 항목 | 지금 | 처리 |
 |---|---|---|---|
 | O1 | 기기 목록에 웹 행이 여러 개일 때 “이 브라우저에서 켜짐/꺼짐” | 시안은 모든 웹 행에 붙음(시드는 웹 행 1개) | W5에서 **현재 세션의 웹 행에만** 붙이고 다른 웹 행은 “보조 알람 · 탭이 열려 있을 때만”. 개정 8부터는 울림 등록이 서버에 있어 다른 웹 행도 `ringerEnabled`로 “보조 울림 켜짐”·끄기를 보일 수 있다(무료는 웹 세션 1개라 보통 웹 행이 하나) |
-| O2 | 모바일 브라우저 판정 | **W7에서 규칙 결정(2026-10-23)**: UA-CH `mobile` 또는 `(pointer: coarse) and (hover: none)` 또는 데스크톱 모드 iPadOS(README W7·W8) | W6에서 실제 기기(태블릿·2-in-1·iPad)로 확인하고 필요하면 조정 |
+| O2 | 모바일 브라우저 판정 | **W7에서 규칙 결정(2026-10-23)**: UA-CH `mobile` 또는 `(pointer: coarse) and (hover: none)` 또는 데스크톱 모드 iPadOS(README W7·W8). **W6(2026-10-24)**: 태블릿 구분(짧은 변 600px·데스크톱 모드 iPadOS)과 문구, Chrome 에뮬레이션 + 실기기 값 e2e | W6에서 실제 기기(태블릿·2-in-1·iPad)로 확인하고 필요하면 조정 |
 | O3 | C5: 휴대폰 SELF 행동·그룹 effect가 그 사용자 이벤트 로그에 `MEMBER_STATE_CHANGED` 등으로 남아 웹 세션 `/sync`·SSE로 읽히는지 | **확인됨(S1-c)**: SELF는 `MEMBER_STATE_CHANGED`+STOP/SNOOZE(SELF), 그룹 effect는 STOP/SNOOZE(GROUP_REMOTE)로 남고 웹 `/sync`·SSE로 읽힘 | `S1cTest.phoneSelfAndGroupEffectsReachTheWebSessionLog`([s1-verification](s1-verification.md) 12절) |
 
 ### 5.4 M4 이관 후보 — P9 API 클라이언트 리뷰(2026-10-23)
@@ -450,6 +452,7 @@ rename 제외(바꾸지 않음): 회차 ID namespace 문자열·planAlgorithmVer
 | O16 | 다른 계정의 그룹 소유 표시 키(W13 리뷰) | 로그인 때 다른 계정의 울리기 설정·원장은 지우지만 `larmu.ownerSeen.<userId>.<groupId>`(소유권 승계 안내를 본 표시)는 남는다(제목·이름 없음) | 다음 웹 정리 작업에서 `welcomeAccount`가 다른 `userId`의 `ownerSeen` 키도 지우게 하고 테스트 |
 | O17 | “내 기기 모두” 스누즈 응답에 `snoozeUntil`이 없을 때(W9 재확인 L-γ, 기록만) | `RingRuntime`이 클라이언트가 계산한 `body.snoozeUntil`로 그 차수를 멈춘다. 서버 값과 다르면 다음 계획 읽기에서 차수가 하나 더 생기지만 울리는 것은 서버 `until`에 한 번뿐(중복 없음) | 서버 응답이 늘 `state.snoozeUntil`을 주는지 계약 테스트로 확인되면 대체 경로를 지운다 |
 | O18 | 거부된 두 번째 스누즈 안내(W9 재확인 L-ε, 기록만) | 오래된 base로 보낸 두 번째 스누즈는 서버가 409 `MEMBER_REVISION_CONFLICT`로 막고 웹은 `actFailed` 안내를 띄운다. 그 뒤 계획을 다시 읽으면 스누즈 상태로 바로잡힌다 | M6 웹 매트릭스에서 문구가 혼란스러우면 “이미 다른 기기에서 처리했어요” 류로 바꿀지 디자인과 정한다 |
+| O19 | 문구 계약 크기(W6) | 웹 첫 청크에 `ui-contract/i18n/strings.json` 전체(129 kB, ko·en)가 들어간다. 웹 소스가 쓰는 키(문자열 그대로 + `role.`·`st.`·`error.` 같은 템플릿 접두 + `.one` 복수형)는 약 절반(66 kB) | 빌드 때 웹이 쓰는 키만 남기는 가지치기(타입이 `StringKey`라 키는 문자열이나 접두 템플릿으로만 쓰임 — 빠진 키를 잡는 검사와 함께) 또는 언어별 분할 중 하나를 정해 적용 |
 
 ## 6. 첫 주 착수 추천
 

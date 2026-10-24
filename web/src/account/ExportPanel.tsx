@@ -7,7 +7,9 @@ import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
 import { isOnline } from '../platform/online';
 import type { ApplyKind } from '../schedules/data';
+import { dateIn } from '../schedules/format';
 import { StatusIcon } from '../schedules/StatusLine';
+import { useProfile } from '../session/SessionProvider';
 import type { useRecentSignIn } from './recentSignIn';
 
 type Job =
@@ -20,7 +22,8 @@ type Job =
 /** The server prepares exports once a minute (Housekeeping): ask often at first, then less. */
 const pollDelay = (attempt: number) => (attempt < 20 ? 3_000 : 10_000);
 const POLL_LIMIT = 100;
-export const EXPORT_FILE_NAME = 'larmu-export.json';
+/** `larmu-export-YYYY-MM-DD.json`, the date in the account's display zone (W6: one file per day is told apart). */
+export const exportFileName = (date: string) => `larmu-export-${date}.json`;
 
 /**
  * “내 정보 내보내기” (design web.js accountPage + exportStatus, PRD FR-019): recent sign-in → `POST /account/export` →
@@ -31,6 +34,7 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
   const t = useT();
   const toast = useToast();
   const { withRecentSignIn } = recent;
+  const zone = useProfile().displayZoneId;
   const [job, setJob] = useState<Job | null>(null);
   const attempt = useRef<string | null>(null);
   const live = useRef(true);
@@ -41,7 +45,7 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
     if (!live.current || r === null) return;
     if (r.ok && r.value.ready) {
       setJob({ state: 'ready', jobId, expiresAt });
-      if (!saveFile(r.value.json)) setJob({ state: 'failed', why: 'web.exp.saveFailed' });
+      if (!saveFile(r.value.json, exportFileName(dateIn(zone, Date.now())))) setJob({ state: 'failed', why: 'web.exp.saveFailed' });
       return;
     }
     if (r.ok) { setJob({ state: 'preparing', jobId }); return; }
@@ -124,12 +128,12 @@ function ExportState({ job, onAgain, onRetry }: { job: Job; onAgain(): void; onR
 }
 
 /** Saves the export as the server sent it (no re-encoding). */
-export function saveFile(json: string): boolean {
+export function saveFile(json: string, name: string): boolean {
   try {
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = EXPORT_FILE_NAME;
+    a.download = name;
     a.rel = 'noopener';
     a.hidden = true;
     document.body.append(a);

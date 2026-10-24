@@ -2,6 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Seen } from '../api/testing';
+import { dateIn } from '../schedules/format';
 import { backend, errorBody, group, GROUP_ID, member, renderApp, tokens, USER_ID, type BackendOptions } from '../test/backend';
 import '../test/dom';
 import { maskEmail } from './recentSignIn';
@@ -11,10 +12,12 @@ const TAEO = '55555555-5555-4555-8555-555555555555';
 const owners = { groups: [group('OWNER')], members: [member(USER_ID, '지민', 'OWNER'), member(MINA, '민아', 'ADMIN'), member(TAEO, '태오', 'MEMBER')] };
 
 let saved: Blob[] = [];
+let downloads: string[] = [];
 beforeEach(() => {
   saved = [];
   Object.assign(URL, { createObjectURL: vi.fn((b: Blob) => { saved.push(b); return 'blob:x'; }), revokeObjectURL: vi.fn() });
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  downloads = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -45,6 +48,9 @@ describe('W5 account: recent sign-in (D8)', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
     expect(await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)')).toBeTruthy();
     expect(await saved[0].text()).toBe('{\n  "exportVersion": 1\n}'); // the file exactly as the server sent it
+    // Named with the date in the account's display zone (W6): one file per day is told apart.
+    expect(downloads.at(-1)).toMatch(/^larmu-export-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(downloads.at(-1)).toBe(`larmu-export-${dateIn('Asia/Seoul', Date.now())}.json`);
     expect(posts(seen)).toEqual(['/sessions/reauth', '/account/export']);
     expect(seen.some((r) => r.path === '/sessions/web')).toBe(false);
   });
