@@ -7,7 +7,6 @@ import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.engine.RingingCapabilities
 import app.larmu.engine.RingingMode
-import app.larmu.shared.domain.DraftContent
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.engine.RingingNotifications
@@ -47,8 +46,6 @@ import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.RightsPort
 import app.larmu.ui.platform.RingStyle
-import app.larmu.ui.platform.ScheduleDraft
-import app.larmu.ui.platform.ScheduleSave
 import app.larmu.ui.platform.TestRingStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -89,13 +86,15 @@ class AndroidPlatformPorts(
     override val back = AndroidBackPort()
     override val haptics = AndroidHaptics(activity.window.decorView)
     override val localeFormat = AndroidLocaleFormat(activity)
-    override val account: AccountPort = app.larmu.net.AndroidAccountPort(activity, app.larmu.net.AndroidNetwork.get(activity))
-    override val groups: GroupsPort = SignedOutGroups
-    override val schedules: GroupSchedulePort = SignedOutSchedules
+    /** I1: the process's API client and session; the server-backed ports live with it. */
+    private val network = app.larmu.net.AndroidNetwork.get(activity)
+    override val account: AccountPort = app.larmu.net.AndroidAccountPort(activity, network)
+    override val groups: GroupsPort = network.groups
+    override val schedules: GroupSchedulePort = network.schedules
     private val historyPort = AndroidHistoryPort(activity)
     override val history: HistoryPort = historyPort
-    override val devices: DevicesPort = SignedOutDevices(activity)
-    override val rights: RightsPort = AndroidRightsPort(activity, files, historyPort)
+    override val devices: DevicesPort = network.devices
+    override val rights: RightsPort = AndroidRightsPort(activity, files, historyPort, network)
     override val pending: PendingPort = AndroidPendingPort(activity)
     override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
 }
@@ -138,37 +137,7 @@ class AndroidAppSettings private constructor(context: Context) : AppSettingsPort
 }
 
 /** Until sign-in (I1) there is no account: local-only ledger, the header shows the signed-out profile. */
-/**
- * Groups before sign-in (I1 wires `:shared:client`): no account, so no groups and every call says so. A link opened before
- * sign-in is previewed only after it (the design asks to start an account first).
- */
-object SignedOutGroups : GroupsPort {
-    override val groups: StateFlow<List<GroupSummary>?> = MutableStateFlow(emptyList())
-    override fun refresh() = Unit
-    override suspend fun group(groupId: String) = GroupResult.SignedOut
-    override suspend fun create(name: String, color: Int, displayName: String) = GroupResult.SignedOut
-    override suspend fun createInvite(groupId: String, maxUses: Int) = GroupResult.SignedOut
-    override suspend fun invites(groupId: String) = GroupResult.SignedOut
-    override suspend fun revokeInvite(inviteId: String) = GroupResult.SignedOut
-    override suspend fun previewInvite(token: String) = GroupResult.SignedOut
-    override suspend fun acceptInvite(token: String, displayName: String) = GroupResult.SignedOut
-    override suspend fun setRole(groupId: String, userId: String, role: app.larmu.shared.protocol.GroupRole) = GroupResult.SignedOut
-    override suspend fun successor(groupId: String) = GroupResult.SignedOut
-    override suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean) = GroupResult.SignedOut
-    override suspend fun setSharing(groupId: String, on: Boolean) = GroupResult.SignedOut
-    override suspend fun occurrences(groupId: String) = GroupResult.SignedOut
-}
-
 /** Group schedules before sign-in and the sync (I1, I3): there are no groups to change, nothing is kept. */
-object SignedOutSchedules : GroupSchedulePort {
-    override suspend fun draft(alarmId: String): ScheduleDraft? = null
-    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long) = ScheduleSave.SignedOut
-    override suspend fun dropDraft(alarmId: String) = false
-}
-
-object SignedOutAccount : AccountPort {
-    override val account: StateFlow<AccountSummary?> = MutableStateFlow(null)
-}
 
 /** The engine as the screens see it: re-plan, 1-minute test ring, readiness (PRD 5.2). Work runs on the engine thread. */
 class AndroidEnginePort(context: Context) : EnginePort {

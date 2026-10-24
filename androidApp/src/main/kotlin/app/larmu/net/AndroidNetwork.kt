@@ -22,9 +22,14 @@ import java.util.Locale
  * Google; debug a dev server, optionally `dev:` tokens).
  */
 object AndroidNetwork {
-    class Graph(val http: HttpClient, val store: SessionStore, val account: AccountService, val api: LarmuApi) {
+    class Graph(val context: Context, val http: HttpClient, val store: SessionStore, val account: AccountService, val api: LarmuApi, val tokens: IdTokenSource) {
         /** Process-lifetime work of the ports (state derived from the session). */
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        /** The server-backed ports, one per process like the client (their state outlives an activity). */
+        val groups: AndroidGroupsPort by lazy { AndroidGroupsPort(this) }
+        val devices: AndroidDevicesPort by lazy { AndroidDevicesPort(context, this) }
+        val schedules: AndroidGroupSchedulePort by lazy { AndroidGroupSchedulePort(this) }
     }
 
     @Volatile private var graph: Graph? = null
@@ -48,7 +53,7 @@ object AndroidNetwork {
         var api: LarmuApi? = null
         val account = AccountService({ api!! }, store, tokens, { facts(context) })
         api = LarmuApi(http, baseUrl, account, allowCleartext = BuildConfig.ALLOW_CLEARTEXT)
-        return Graph(http, store, account, api)
+        return Graph(context, http, store, account, api, tokens)
     }
 
     /** What this device says about itself and the account's display preferences at enrolment (PRD 4 글로벌 형식). */
