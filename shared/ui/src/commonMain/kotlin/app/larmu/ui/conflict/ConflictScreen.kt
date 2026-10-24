@@ -72,6 +72,10 @@ import app.larmu.ui.resources.cf_f_tz
 import app.larmu.ui.resources.cf_onlyMine
 import app.larmu.ui.resources.cf_reedit
 import app.larmu.ui.resources.cf_ruleB
+import app.larmu.ui.resources.cf_on
+import app.larmu.ui.resources.badge_off
+import app.larmu.ui.resources.cf_f_start
+import app.larmu.ui.resources.cf_f_enabled
 import app.larmu.ui.resources.cf_same
 import app.larmu.ui.resources.cf_someone
 import app.larmu.ui.resources.cf_title
@@ -234,17 +238,21 @@ private fun valueText(field: ConflictRowField, content: DraftContent): String {
     val wall = LocalWallClock.current.value
     return when (field) {
         ConflictRowField.TIME -> rememberTimeFormat().text(rule.localTime)
-        ConflictRowField.REPEAT -> daysText(rule.weekdays) + if (rule.isOneTime) " · " + dayText(rule.startDate, wall.date) else ""
+        ConflictRowField.REPEAT -> daysText(rule.weekdays) + (rule.endDate?.let { " · ~" + dayText(it, wall.date) } ?: "")
+        ConflictRowField.START_DATE -> dayText(rule.startDate, wall.date)
         ConflictRowField.TITLE -> content.title.ifBlank { "—" }
         ConflictRowField.ZONE -> zoneText(rule.zoneId)
+        ConflictRowField.ENABLED -> stringResource(if (rule.enabled) Res.string.cf_on else Res.string.badge_off)
     }
 }
 
 private val ConflictRowField.label get() = when (this) {
     ConflictRowField.TIME -> Res.string.cf_f_time
     ConflictRowField.REPEAT -> Res.string.cf_f_days
+    ConflictRowField.START_DATE -> Res.string.cf_f_start
     ConflictRowField.TITLE -> Res.string.cf_f_name
     ConflictRowField.ZONE -> Res.string.cf_f_tz
+    ConflictRowField.ENABLED -> Res.string.cf_f_enabled
 }
 
 private fun encodePicks(picks: Map<ConflictRowField, Side>): String = picks.entries.joinToString(",") { "${it.key.name}=${it.value.name}" }

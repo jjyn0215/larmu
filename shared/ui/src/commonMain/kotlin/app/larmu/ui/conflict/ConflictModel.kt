@@ -33,22 +33,27 @@ data class ConflictCase(
 }
 
 /**
- * The rows the design compares (시각 · 반복 · 이름 · 시간대). 반복 carries the start date too: a one-time alarm's day is
- * part of when it repeats. The enabled flag is not a row; it keeps the shared default side.
+ * The rows the design compares (시각 · 반복 · 이름 · 시간대), plus the start date and the on/off switch: one row per shared
+ * [Field], as the web's W2 dialog shows them (I3 start condition, A3 review M-a). A row of its own for the start date keeps a
+ * collision on the days from taking my start date with it (a one-sided change wins); the switch gets a row because the user
+ * may have to choose it.
  */
-enum class ConflictRowField(internal val fields: List<Field>) {
-    TIME(listOf(Field.TIME)),
-    REPEAT(listOf(Field.REPEAT, Field.START_DATE)),
-    TITLE(listOf(Field.TITLE)),
-    ZONE(listOf(Field.ZONE)),
+enum class ConflictRowField(internal val field: Field) {
+    TIME(Field.TIME),
+    REPEAT(Field.REPEAT),
+    START_DATE(Field.START_DATE),
+    TITLE(Field.TITLE),
+    ZONE(Field.ZONE),
+    ENABLED(Field.ENABLED),
 }
 
 /**
- * One compared row: who changed it, whether the two changes collide, and the side used — a pick, the default (a collision
- * keeps the latest), or null while [mustChoose] and not picked yet (the default combination is not a valid rule).
+ * One compared row: who changed it, whether the two changes collide, and the side used — a pick, else the default (a
+ * collision keeps the latest, a one-sided change wins). [mustChoose]: the default combination is not a valid rule and the two
+ * differ here, so this row offers the choice too; nothing is saved until the picks make a rule.
  */
 @Immutable
-data class ConflictRow(val field: ConflictRowField, val mineChanged: Boolean, val latestChanged: Boolean, val conflict: Boolean, val side: Side?, val mustChoose: Boolean) {
+data class ConflictRow(val field: ConflictRowField, val mineChanged: Boolean, val latestChanged: Boolean, val conflict: Boolean, val side: Side, val mustChoose: Boolean) {
     /** Both changed it to the same value (design `cf.same`). */
     val same: Boolean get() = mineChanged && latestChanged && !conflict
 }
@@ -56,37 +61,24 @@ data class ConflictRow(val field: ConflictRowField, val mineChanged: Boolean, va
 /** Rows changed on either side, in the design's order, with [picks] (row → MINE/LATEST) applied where there is a choice. */
 fun conflictRows(case: ConflictCase, picks: Map<ConflictRowField, Side>): List<ConflictRow> {
     val merge = case.merge
-    // Collisions alone default to the latest (design); only an invalid default combination forces explicit picks.
+    // Collisions alone default to the latest (design); an invalid default combination offers every differing field (web W2).
     val needs = if (merge.defaultValid) emptySet() else merge.needsChoice.toSet()
     return ConflictRowField.entries.mapNotNull { row ->
-        val parts = merge.fields.filter { it.field in row.fields }
-        val mineChanged = parts.any { it.mineChanged }
-        val latestChanged = parts.any { it.latestChanged }
-        if (!mineChanged && !latestChanged) return@mapNotNull null
-        val conflict = parts.any { it.conflict }
-        val mustChoose = parts.any { it.field in needs }
-        // A collision keeps the latest until picked (design: default 최신 유지); a one-sided row has no choice; when the
-        // defaults make no valid rule, the rows that differ wait for an explicit pick (no automatic merge).
-        val default = if (conflict || latestChanged) Side.LATEST else Side.MINE
-        val side = when {
-            mustChoose -> picks[row]
-            conflict -> picks[row] ?: default
-            else -> default
-        }
-        ConflictRow(row, mineChanged, latestChanged, conflict, side, mustChoose)
+        val part = merge.fields.first { it.field == row.field }
+        if (!part.mineChanged && !part.latestChanged) return@mapNotNull null
+        val mustChoose = part.field in needs
+        val default = if (part.defaultSide == Side.MINE) Side.MINE else Side.LATEST
+        val side = if (part.conflict || mustChoose) picks[row] ?: default else default
+        ConflictRow(row, part.mineChanged, part.latestChanged, part.conflict, side, mustChoose)
     }
 }
 
 /**
  * The content to save for these [picks], or null when the combination is not a valid rule (the user picks again). A row
- * with a choice applies it to all of its fields; every other field keeps the shared default (one-sided changes win).
+ * with a choice applies it; every other field keeps the shared default (one-sided changes win).
  */
-fun resolveConflict(case: ConflictCase, picks: Map<ConflictRowField, Side>): DraftContent? {
-    val rows = conflictRows(case, picks)
-    if (rows.any { it.mustChoose && it.side == null }) return null
-    val choices = rows.filter { it.conflict || it.mustChoose }.flatMap { row -> row.field.fields.map { it to row.side!! } }.toMap()
-    return case.merge.resolve(choices)
-}
+fun resolveConflict(case: ConflictCase, picks: Map<ConflictRowField, Side>): DraftContent? =
+    case.merge.resolve(conflictRows(case, picks).filter { it.conflict || it.mustChoose }.associate { it.field.field to it.side })
 
 /** The revision a save makes on top of the latest (design: +1 unless the result is the latest itself). */
 fun nextRevision(case: ConflictCase, merged: DraftContent?): Long = case.latestRevision + if (merged == null || merged == case.latest) 0 else 1

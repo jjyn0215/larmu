@@ -54,7 +54,10 @@ class ConflictUiTest {
         assertEquals(43, nextRevision(onlyTheirs, resolveConflict(onlyTheirs, emptyMap())), "keeping the latest as is makes no new revision")
     }
 
-    /** A combination that is not a valid rule is never saved: the user must choose (DefinitionMerge.needsChoice). */
+    /**
+     * A combination that is not a valid rule is never saved: every field on which the two differ gets a choice
+     * (DefinitionMerge.needsChoice), starting on its default side as in the web's W2 dialog, until the picks make a rule.
+     */
     @Test fun anInvalidCombinationAsksForAnotherPick() {
         val case = design.copy(
             base = DraftContent("가족", rule(7, 0, WeekdaySet.EVERY_DAY)),
@@ -62,10 +65,44 @@ class ConflictUiTest {
             latest = DraftContent("가족", rule(7, 0, WeekdaySet.EVERY_DAY, start = LocalDate(2026, 10, 20))),
         )
         assertNull(resolveConflict(case, emptyMap()), "start 20 Oct with end 10 Oct is no rule")
-        val repeat = conflictRows(case, emptyMap()).single()
-        assertTrue(repeat.mustChoose)
-        assertEquals(rule(7, 0, end = LocalDate(2026, 10, 10)), resolveConflict(case, mapOf(ConflictRowField.REPEAT to Side.MINE))!!.rule)
+        val rows = conflictRows(case, emptyMap())
+        assertEquals(listOf(ConflictRowField.REPEAT, ConflictRowField.START_DATE), rows.map { it.field })
+        assertTrue(rows.all { it.mustChoose })
+        assertEquals(listOf(Side.MINE, Side.LATEST), rows.map { it.side }, "each on its default side, as on the web")
+        assertNull(resolveConflict(case, mapOf(ConflictRowField.REPEAT to Side.MINE)), "the start date still the latest's")
+        assertEquals(rule(7, 0, end = LocalDate(2026, 10, 10)),
+            resolveConflict(case, mapOf(ConflictRowField.REPEAT to Side.MINE, ConflictRowField.START_DATE to Side.MINE))!!.rule)
         assertEquals(rule(7, 0, start = LocalDate(2026, 10, 20)), resolveConflict(case, mapOf(ConflictRowField.REPEAT to Side.LATEST))!!.rule)
+    }
+
+    /** I3 start condition ① (A3 review M-a): the on/off switch is a field the user may have to choose — it has its own row. */
+    @Test fun theOnOffSwitchIsARowWhenItMustBeChosen() {
+        val case = design.copy(
+            base = DraftContent("가족", rule(7, 0)),
+            mine = DraftContent("가족", rule(7, 0, end = LocalDate(2026, 10, 10)).copy(enabled = false)),
+            latest = DraftContent("가족", rule(7, 0, start = LocalDate(2026, 10, 20))),
+        )
+        val enabled = conflictRows(case, emptyMap()).single { it.field == ConflictRowField.ENABLED }
+        assertTrue(enabled.mustChoose && enabled.side == Side.MINE)
+        val picks = mapOf(ConflictRowField.REPEAT to Side.LATEST)
+        assertEquals(false, resolveConflict(case, picks)!!.rule.enabled, "turned off by me, kept unless picked")
+        assertEquals(true, resolveConflict(case, picks + (ConflictRowField.ENABLED to Side.LATEST))!!.rule.enabled)
+    }
+
+    /**
+     * I3 start condition ② (A3 review M-a): the days and the start date are separate rows, as on the web — a collision on the
+     * days keeps the latest days without taking my start date with it (a one-sided change wins).
+     */
+    @Test fun aCollisionOnTheDaysLeavesMyStartDate() {
+        val case = design.copy(
+            base = DraftContent("가족", rule(7, 0, WeekdaySet.EVERY_DAY)),
+            mine = DraftContent("가족", rule(7, 0, WeekdaySet(0x1F), start = LocalDate(2026, 10, 5))),
+            latest = DraftContent("가족", rule(7, 0, WeekdaySet(0x60))),
+        )
+        val rows = conflictRows(case, emptyMap())
+        assertEquals(listOf(ConflictRowField.REPEAT, ConflictRowField.START_DATE), rows.map { it.field })
+        assertTrue(rows[0].conflict && !rows[1].conflict && rows[1].mineChanged)
+        assertEquals(rule(7, 0, WeekdaySet(0x60), start = LocalDate(2026, 10, 5)), resolveConflict(case, emptyMap())!!.rule)
     }
 
     private fun conflict(case: ConflictCase, fontScale: Float = 1f, height: Float = 2400f, block: SkikoComposeUiTest.(MutableList<Any>) -> Unit) {
@@ -110,9 +147,10 @@ class ConflictUiTest {
             assertTrue(has("내 오프라인 초안은 rev 42에서 시작했어요 · 서버 응답 409"))
             assertTrue(has("최신 유지 · 다른 관리자"), "no name: 다른 관리자")
             assertTrue(has("이 조합으로는 일정을 만들 수 없어요. 겹친 항목에서 다른 값을 골라 주세요."))
+            assertTrue(has("시작일") && onAllNodes(hasText("~10월 10일", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(), "the start date has its own row, the end date goes with the days")
             onNodeWithText("고른 대로 저장 (rev 43)").performScrollTo().performClick()
             assertTrue(calls.isEmpty(), "disabled while invalid")
-            onNodeWithText("내 변경").performScrollTo().performClick()
+            onAllNodes(hasText("내 변경"))[1].performScrollTo().performClick() // the start date: mine
             assertFalse(has("이 조합으로는 일정을 만들 수 없어요. 겹친 항목에서 다른 값을 골라 주세요."))
             onNodeWithText("고른 대로 저장 (rev 44)").performScrollTo().performClick()
             assertEquals(LocalDate(2026, 10, 10), (calls.single() as DraftContent).rule.endDate)
