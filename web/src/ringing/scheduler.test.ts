@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../api';
 import { error, fakeFetch, USER, type Answer, type Seen } from '../api/testing';
 import type { RingDecision } from './ledger';
-import { EVENTS_DEBOUNCE_MS, EVENTS_RETRY_MS, REFRESH_EVERY_MS, RingScheduler, type EventsHandlers } from './scheduler';
+import { EVENTS_DEBOUNCE_MS, EVENTS_RETRY_MS, FIRST_READ_DEADLINE_MS, REFRESH_EVERY_MS, RingScheduler, type EventsHandlers } from './scheduler';
 import { memoryRoundStore, type RoundStore } from './roundStore';
 import { createTimerCore, TICK_MS } from './timerCore';
 
@@ -20,7 +20,7 @@ function item(id: string, plannedAt: number, extra: Record<string, unknown> = {}
 }
 
 function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen) => Answer | undefined; userId?: string;
-  store?: RoundStore; epoch?: number; onFenced?(): void } = {}) {
+  store?: RoundStore; epoch?: number; onFenced?(): void; hang?: () => boolean; wakeFirst?: boolean } = {}) {
   const rings: RingDecision[][] = [];
   const opened: { cursor: string; handlers: EventsHandlers; closed: boolean }[] = [];
   let mismatch = 0;
@@ -37,7 +37,8 @@ function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen)
   doc.visibilityState = 'visible';
   const win = new EventTarget();
   const scheduler = new RingScheduler({
-    api: new ApiClient({ fetch: fetcher }), userId: USER,
+    // [hang]: the request gets no answer at all (a half-open connection).
+    api: new ApiClient({ fetch: ((input: RequestInfo | URL, init?: RequestInit) => (o.hang?.() ? new Promise(() => {}) : fetcher(input, init))) as typeof fetch }), userId: USER,
     // The real Worker core, in process: the message contract is the same.
     startTimer: (onMessage) => {
       const core = createTimerCore({ now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -49,7 +50,7 @@ function setup(o: { skewMs?: number; items?: () => unknown[]; answer?: (s: Seen)
     onRing: (d) => rings.push(d),
     onAccountMismatch: () => { mismatch++; },
     doc: doc as unknown as Document, win: win as unknown as Window,
-    store: o.store, epoch: o.epoch, onFenced: o.onFenced,
+    store: o.store, epoch: o.epoch, onFenced: o.onFenced, wakeFirst: o.wakeFirst,
   });
   const plans = () => seen.filter((r) => r.path === '/ring-plan').length;
   return { scheduler, rings, opened, seen, plans, off, doc, win, mismatch: () => mismatch };
@@ -365,6 +366,40 @@ describe('W8 scheduler (fake timers and Worker core; real background timing is t
     await vi.advanceTimersByTimeAsync(8 * MIN); // late window (10 min) minus the margin: rings from the old plan
     expect(d.rings.flat().map((x) => x.occurrenceId)).toEqual(['o2']);
     d.scheduler.stop();
+  });
+
+  it('[W11 review M-a] a first read with no answer at all: after 15 s it decides as after a failure (fresh cache: rings)', async () => {
+    const T0 = LOCAL_START + MIN;
+    const store = memoryRoundStore();
+    const a = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch() });
+    a.scheduler.start();
+    await flush();
+    a.scheduler.stop();
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    const b = setup({ hang: () => true, store, epoch: await store.acquireEpoch() });
+    b.scheduler.start();
+    await vi.advanceTimersByTimeAsync(FIRST_READ_DEADLINE_MS - 1_000);
+    expect(b.rings).toEqual([]); // still waiting for the answer
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(b.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
+    b.scheduler.stop();
+  });
+
+  it('[W11 review L-c] taken over from a silent leader (steal): starts as if woken — a failed first read holds instead of ringing the cache', async () => {
+    const T0 = LOCAL_START + MIN;
+    const store = memoryRoundStore();
+    const a = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch() });
+    a.scheduler.start();
+    await flush();
+    a.scheduler.stop();
+    await vi.advanceTimersByTimeAsync(2 * MIN); // the cache is fresh (2 minutes old)
+    const b = setup({ answer: () => 'offline', store, epoch: await store.acquireEpoch(), wakeFirst: true });
+    b.scheduler.start();
+    await flush();
+    expect(b.rings).toEqual([]); // waits for a read
+    await vi.advanceTimersByTimeAsync(8 * MIN); // a minute before its late window closes: rings from the old plan
+    expect(b.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']);
+    b.scheduler.stop();
   });
 
   it('[W11] fenced: another tab took the epoch; this scheduler rings nothing and stops', async () => {

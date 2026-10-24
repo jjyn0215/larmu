@@ -45,6 +45,11 @@ export interface SchedulerDeps {
   store?: RoundStore;
   epoch?: number;
   onFenced?(): void;
+  /**
+   * This tab took the lock from a leader that had been silent for 90 s (W11 review L-c): it starts as if woken from a sleep —
+   * if the first read fails, due rounds wait for a read (hold) instead of ringing from the cache at once.
+   */
+  wakeFirst?: boolean;
   /** Where `visibilitychange` and `online` come from (tests pass their own). */
   doc?: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'>;
   win?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
@@ -56,6 +61,11 @@ export const SLEEP_GAP_MS = 45_000;
 export const EVENTS_DEBOUNCE_MS = 1_000;
 export const EVENTS_RETRY_MS = 30_000;
 export const RETRY_AFTER_FAILURE_MS = 60_000;
+/**
+ * The first read decides (review H3), but not forever: without an answer by then the scheduler decides as after a failed read
+ * (review M-a). Later reads have no deadline here — the plan in hand keeps ringing meanwhile.
+ */
+export const FIRST_READ_DEADLINE_MS = 15_000;
 /** A cached plan older than this was not kept by a live leader (it reads at least every 15 minutes): decide it like after a sleep. */
 export const STALE_CACHE_MS = REFRESH_EVERY_MS + 60_000;
 /** After a sleep with no answer, ring from the old plan at the latest this long before the late window closes (review M1). */
@@ -87,6 +97,7 @@ export class RingScheduler {
 
   constructor(private readonly deps: SchedulerDeps) {
     this.now = deps.now ?? (() => Date.now());
+    if (deps.wakeFirst) this.waking = true;
   }
 
   start(): void {
@@ -110,6 +121,13 @@ export class RingScheduler {
       });
     }
     void this.refresh();
+  }
+
+  /** Whether [promise] settles within [ms]. */
+  private answersBy(promise: Promise<unknown>, ms: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+    return Promise.race([promise.then(() => true, () => true), late]).finally(() => clearTimeout(timer));
   }
 
   /** Runs ledger work after the work before it (the store answers asynchronously). */
@@ -172,7 +190,18 @@ export class RingScheduler {
   private async load(): Promise<void> {
     let sent = this.now();
     let received = sent;
-    const result = await fetchRingPlan(this.deps.api, this.deps.userId, {}, { now: this.now, onFirstPage: (s, r) => { sent = s; received = r; } });
+    const reading = fetchRingPlan(this.deps.api, this.deps.userId, {}, { now: this.now, onFirstPage: (s, r) => { sent = s; received = r; } });
+    if (!this.loaded && !(await this.answersBy(reading, FIRST_READ_DEADLINE_MS))) {
+      // No answer in time (half-open connection after a sleep, captive portal — review M-a): decide as after a failed read
+      // (the cache, or the hold), and take the answer when it comes.
+      if (this.stopped) return;
+      this.loaded = true;
+      await this.run(async () => {
+        if (this.waking && this.hold()) return;
+        await this.decideNow();
+      });
+    }
+    const result = await reading;
     if (this.stopped) return;
     if (!result.ok) {
       if (result.code === USER_MISMATCH) { this.stop(); this.deps.onAccountMismatch(); return; }

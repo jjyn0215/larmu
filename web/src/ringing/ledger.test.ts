@@ -49,6 +49,17 @@ describe('W8 ledger: which round rings (server fields only, web-ringing-plan 2.4
     expect(decide(l, T0).ring).toEqual([]);
   });
 
+  it('[W11 review L-e] off while its late window passed, then on again: not reported missed (it was not to ring)', () => {
+    const off = reconcile(empty, plan(item('o1')), (a) => a === 'a-o1', T0 - MIN); // off before its time
+    const on = reconcile(off, plan(item('o1')), none, T0 + 15 * MIN); // on again after the late window (+10 min)
+    expect(on.get('o1')).toMatchObject({ status: 'passed', off: false });
+    const decided = decide(on, T0 + 15 * MIN);
+    expect(decided.missed).toEqual([]);
+    expect(decided.ring).toEqual([]);
+    // Still off when the window passes, then read again: passed as well.
+    expect(reconcile(off, plan(item('o1')), (a) => a === 'a-o1', T0 + 15 * MIN).get('o1')).toMatchObject({ status: 'passed', off: true });
+  });
+
   it('[W11 review M1] off then on again inside the late window: a round already rung does not start again; one not rung yet still rings', () => {
     const rung = decide(reconcile(empty, plan(item('o1')), none, T0), T0).ledger; // o1 rings at T0
     const off = reconcile(rung, plan(item('o1')), (a) => a === 'a-o1', T0 + MIN); // turned off here, the plan read again

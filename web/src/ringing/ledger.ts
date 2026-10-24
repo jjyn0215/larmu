@@ -84,8 +84,10 @@ export function reconcile(prev: Ledger, plan: RingPlan, isOff: (alarmId: string)
     const expiresAt = ms(item.expiresAt);
     if (now >= expiresAt) continue;
     const kept = prev.get(item.occurrenceId);
-    if (isOff(item.alarmId)) { next.set(item.occurrenceId, { ...(kept ?? planned(item)), item, expiresAt, off: true }); continue; }
-    const before = kept?.off ? { ...kept, off: false } : kept; // on again: the row continues where it was
+    // A round whose late window passed while its alarm was off here was not missed — it was not to ring (review L-e).
+    const lapsed = (o: Occ): Occ => (o.status === 'waiting' && now > o.lateUntil ? { ...o, status: 'passed' } : o);
+    if (isOff(item.alarmId)) { next.set(item.occurrenceId, { ...lapsed(kept ?? planned(item)), item, expiresAt, off: true }); continue; }
+    const before = kept?.off ? { ...lapsed(kept), off: false } : kept; // on again: the row continues where it was
     if (before?.status === 'ended') { next.set(item.occurrenceId, { ...before, item }); continue; } // a dismiss (here or on the server) is final
     if (item.ownState === 'DISMISSED' || item.remoteStopped?.type === 'DISMISS') {
       const base = before ?? planned(item);

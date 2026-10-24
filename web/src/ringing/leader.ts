@@ -33,7 +33,8 @@ export interface LeadershipDeps {
   now(): number;
   /** How long without a beat before another tab takes over (STALE_MS; browser tests shorten it). */
   staleMs?: number;
-  onLead(epoch: number): void;
+  /** [stolen]: taken from a leader silent for [staleMs] (the new leader starts as if woken, review L-c). */
+  onLead(epoch: number, stolen: boolean): void;
   onFollow(): void;
   /** A tab's other messages on the channel (the leader's decided rounds), for the tabs that follow. */
   onShare?(message: ShareMessage): void;
@@ -51,6 +52,9 @@ export class Leadership {
   private stealing = false;
   /** This tab's previous tick (its own clock): a gap longer than a sleep means the whole PC slept (review H4). */
   private lastTick: number | null = null;
+  /** When a leader's message was last heard here, and the silence (its last beat) a sleep grace was already given for. */
+  private heard = 0;
+  private graced: number | null = null;
   /** The lock grant this tab leads with: an older grant's promise settling later must not end a newer leadership (review L2). */
   private grant: object | null = null;
   /** The largest epoch heard on the channel. */
@@ -88,11 +92,13 @@ export class Leadership {
       return;
     }
     // Woken from a sleep (no tick here for a while): every tab slept, the leader too — give it a full grace period to beat
-    // again instead of taking over at once with a beat from before the sleep (review H4).
+    // again instead of taking over at once with a beat from before the sleep (review H4). Once per silence (review L-a):
+    // a tab whose own ticks are always that far apart (Worker timers batched) still takes over from a leader that never beats.
     const slept = this.lastTick !== null && now - this.lastTick > SLEEP_GAP_MS;
     this.lastTick = now;
-    if (slept) { this.lastBeatSeen = now; return; }
     const stored = await this.deps.store.lastBeat();
+    const silence = Math.max(this.heard, stored?.at ?? 0);
+    if (slept && this.graced !== silence) { this.graced = silence; this.lastBeatSeen = now; return; }
     const last = Math.max(this.lastBeatSeen, stored?.at ?? 0);
     if (now - last > (this.deps.staleMs ?? STALE_MS) && !this.stealing) this.steal();
   }
@@ -127,7 +133,8 @@ export class Leadership {
       return;
     }
     this.seenEpoch = Math.max(this.seenEpoch, message.epoch);
-    this.lastBeatSeen = Math.max(this.lastBeatSeen, this.deps.now());
+    this.heard = this.deps.now();
+    this.lastBeatSeen = Math.max(this.lastBeatSeen, this.heard);
     if (this.leading && message.epoch > this.epochHeld) this.lose();
   }
 
@@ -147,11 +154,18 @@ export class Leadership {
       if (this.stopped) return;
       const epoch = await this.deps.store.acquireEpoch();
       if (this.stopped) return;
+      // Taken from us while the epoch was being written (review L-d): a larger epoch is already out there — not a leader, not
+      // even briefly (no reads, no SSE); queue for the lock again.
+      if (epoch < this.seenEpoch || (await this.deps.store.epoch()) > epoch) {
+        if (!this.stopped && !this.leading) queueMicrotask(() => { if (!this.stopped && !this.leading) { this.abort = new AbortController(); this.request(false); } });
+        return;
+      }
+      if (this.stopped) return;
       this.grant = grant;
       this.epochHeld = epoch;
       this.leading = true;
       this.deps.channel.postMessage({ type: 'epoch', epoch } satisfies LeaderMessage);
-      this.deps.onLead(epoch);
+      this.deps.onLead(epoch, steal);
       await new Promise<void>((resolve) => { this.release = resolve; });
     });
     held.then(

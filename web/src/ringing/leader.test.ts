@@ -180,6 +180,58 @@ describe('W11 leadership (Web Locks double, fake-indexeddb)', () => {
     tab.stop();
   });
 
+  it('[review L-a] a tab whose ticks are always far apart (Worker timers batched) gives one grace per silence, then takes over', async () => {
+    const t = await tabs(2);
+    t.list.forEach(({ tab }) => tab.start());
+    await t.settle();
+    const [a, b] = t.list;
+    await a.tab.tick(); // a beats once, then froze: it keeps the lock and never beats again
+    await b.tab.tick();
+    for (let k = 0; k < 4; k++) { t.advance(60_000); await b.tab.tick(); } // every b tick is 60 s after the last
+    await t.settle();
+    expect(b.tab.isLeader).toBe(true);
+  });
+
+  it('[review L-c] a leadership taken from a silent leader says so; one got by release does not', async () => {
+    const t = await tabs(2);
+    const leads: [number, boolean][] = [];
+    const [a, b] = t.list;
+    b.tab['deps'].onLead = (e: number, stolen: boolean) => { leads.push([e, stolen]); };
+    a.tab.start();
+    b.tab.start();
+    await t.settle();
+    for (let k = 0; k <= STALE_MS / BEAT_MS; k++) { t.advance(BEAT_MS); await b.tab.tick(); } // a never beats
+    await t.settle();
+    expect(leads).toEqual([[2, true]]);
+    const c = await tabs(2);
+    const got: boolean[] = [];
+    c.list[1].tab['deps'].onLead = (_e: number, stolen: boolean) => { got.push(stolen); };
+    c.list.forEach(({ tab }) => tab.start());
+    await c.settle();
+    c.list[0].tab.stop(); // released
+    await c.settle();
+    expect(got).toEqual([false]);
+  });
+
+  it('[review L-d] the lock taken while the epoch was being written: a larger epoch was already heard — not a leader, queued again', async () => {
+    let requests = 0;
+    const locks: LockManagerLike = { request: (_name, _options, callback) => { requests++; return requests === 1 ? callback({}) : new Promise<void>(() => {}); } };
+    const store = memoryRoundStore();
+    let finish: (e: number) => void = () => {};
+    const slow = { ...store, acquireEpoch: () => new Promise<number>((r) => { finish = r; }) };
+    const channel: ChannelLike = { onmessage: null, postMessage() {}, close() {} };
+    const leads: number[] = [];
+    const tab = new Leadership({ locks, name: 'larmu:ringer:u1', store: slow, channel, now: () => 0, onLead: (e) => leads.push(e), onFollow: () => {} });
+    tab.start();
+    channel.onmessage?.({ data: { type: 'epoch', epoch: 5 } } as MessageEvent); // another tab took it meanwhile
+    finish(1);
+    for (let k = 0; k < 10; k++) await new Promise((r) => setTimeout(r, 0));
+    expect(leads).toEqual([]);
+    expect(tab.isLeader).toBe(false);
+    expect(requests).toBe(2);
+    tab.stop();
+  });
+
   it('[review L3] back from the back/forward cache while following: asks for the lock again', async () => {
     let requests = 0;
     const locks: LockManagerLike = { request: () => { requests++; return new Promise<void>(() => {}); } }; // another tab leads

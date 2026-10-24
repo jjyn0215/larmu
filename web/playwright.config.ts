@@ -16,7 +16,8 @@ export default defineConfig({
   outputDir: './test-results',
   use: { channel: 'chrome', headless: true, locale: 'ko-KR', baseURL: `http://127.0.0.1:${PORT}` },
   webServer: {
-    command: `pnpm exec vite --host 127.0.0.1 --port ${PORT} --strictPort`,
+    // The tokens CSS is generated (not in git): make it first, as `pnpm dev` does.
+    command: `node scripts/gen-tokens-css.mjs && pnpm exec vite --host 127.0.0.1 --port ${PORT} --strictPort`,
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: false,
     timeout: 60_000,

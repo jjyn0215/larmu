@@ -63,19 +63,18 @@ test('IndexedDB keeps the round across a reload: the page continues the ring it 
   expect(db).toEqual([{ status: 'ringing', epoch: 2 }]); // the second page's epoch took it over
 });
 
-test('a leader that stops beating is taken over; when it runs again it follows and rings nothing (fencing)', async ({ context }) => {
+test('a leader stuck before the alarm is taken over; the new leader rings it, and the old one, back after the time, rings nothing (fencing)', async ({ context }) => {
   // Headless Chrome does not freeze a visible page (CDP Page.setWebLifecycleState has no effect there), so the leader's main
   // thread is held instead: no beats, the lock kept — what a frozen tab looks like to the others. `stale` shortens the 90 s.
   test.setTimeout(120_000);
-  const at = Date.now() - 20_000;
-  const a = await openTab(context, at, '&stale=20000');
-  await expect.poll(() => here(a)).toHaveLength(1);
+  const at = Date.now() + 25_000;
+  const a = await openTab(context, at, '&stale=20000'); // leads
   const b = await openTab(context, at, '&stale=20000');
   const held = a.evaluate(() => { const end = Date.now() + 50_000; while (Date.now() < end) { /* the tab is stuck */ } });
-  await expect.poll(() => here(b), { timeout: 55_000, intervals: [2_000] }).toEqual([expect.objectContaining({ cycle: 0, resumed: true })]);
-  await held;
-  const before = await here(a);
-  await a.waitForTimeout(5_000); // a runs again: the lock was stolen (AbortError), a larger epoch is stored → it follows
-  expect(await here(a)).toEqual(before);
+  // b takes over (no beat for 20 s) and rings the round itself — a never rang it.
+  await expect.poll(() => here(b), { timeout: 60_000, intervals: [2_000] }).toEqual([expect.objectContaining({ occurrenceId: `e2e-${at}`, cycle: 0, resumed: false })]);
+  await held; // a runs again, after the alarm time: its own timer says the round is due
+  await a.waitForTimeout(5_000);
+  expect(await here(a)).toEqual([]); // the store refused it (b's epoch, b's round): nothing rings twice
   expect(await here(b)).toHaveLength(1);
 });

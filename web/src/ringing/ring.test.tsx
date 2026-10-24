@@ -40,12 +40,14 @@ function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boo
   /** Another tab of this browser holds the ringer lock until `calls.grant()`. */
   lockElsewhere?: boolean;
   /** The account's round store (prefilled by a test); 'refused': IndexedDB cannot be opened here. */
-  store?: RoundStore | 'refused' } = {}) {
+  store?: RoundStore | 'refused';
+  /** The first N opens fail with a passing error (a lost connection). */
+  storeFails?: number } = {}) {
   const audio = fakeAudio();
   let waiting: (() => void) | null = null;
   const channels: { onmessage: ((event: MessageEvent) => void) | null }[] = [];
   const calls = { register: 0, unregister: 0, turnOff: [] as string[], timers: 0, events: [] as string[], handlers: [] as EventsHandlers[], status: 0,
-    grant: () => { const go = waiting; waiting = null; go?.(); } };
+    grant: () => { const go = waiting; waiting = null; go?.(); }, opens: 0 };
   const env: RingingEnv = {
     audio,
     registration: () => ({
@@ -69,7 +71,9 @@ function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boo
     } }),
     channel: () => { const ch = { postMessage() {}, onmessage: null, close() {} }; channels.push(ch); return ch; },
     openStore: async () => {
+      calls.opens++;
       if (o.store === 'refused') throw new DOMException('refused', 'InvalidStateError');
+      if (calls.opens <= (o.storeFails ?? 0)) throw new DOMException('Connection to Indexed Database server lost', 'UnknownError');
       return o.store ?? memoryRoundStore();
     },
   };
@@ -426,6 +430,28 @@ describe('W11 review — the runtime', () => {
     expect(await screen.findByText(translate('ko', 'web.ring.noStorage'))).toBeTruthy();
     expect(ringOn(USER_ID)).toBe(false);
     expect(env.calls.unregister).toBe(1);
+    expect(env.calls.handlers).toHaveLength(0);
+  });
+
+  it('[L-b] IndexedDB failed once (not refused): one retry, and ringing goes on', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    const env = testEnv({ storeFails: 1 });
+    setup({ env, path: '/groups' });
+    await waitFor(() => expect(env.calls.handlers).toHaveLength(1));
+    expect(env.calls.opens).toBe(2);
+    expect(ringOn(USER_ID)).toBe(true);
+  });
+
+  it('[L-b] IndexedDB keeps failing (not refused): only this page stays silent and says so — the setting and the registration stay', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    const env = testEnv({ storeFails: 5 });
+    setup({ env, path: '/groups' });
+    expect(await screen.findByText(translate('ko', 'web.ring.storageFailed'))).toBeTruthy();
+    expect(env.calls.opens).toBe(2);
+    expect(ringOn(USER_ID)).toBe(true);
+    expect(env.calls.unregister).toBe(0);
     expect(env.calls.handlers).toHaveLength(0);
   });
 

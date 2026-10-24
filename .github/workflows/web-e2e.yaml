@@ -1,0 +1,52 @@
+name: Web ringing e2e
+# Browser tests of the web's ringing tabs (web/e2e, Playwright): real Web Locks, storage events between tabs, IndexedDB across a
+# reload, a leader that stops beating. Separate from CI and only when the ringing code or the tests change (2026-10-24): they need
+# Chrome and take about a minute and a half. The runner's preinstalled Google Chrome is used (playwright.config.ts
+# `channel: 'chrome'`); nothing is downloaded.
+on:
+  push:
+    paths:
+      - 'web/src/ringing/**'
+      - 'web/src/schedules/ringPrefs.ts'
+      - 'web/src/dev/mockApi.ts'
+      - 'web/e2e/**'
+      - 'web/playwright.config.ts'
+      - 'web/package.json'
+      - 'web/pnpm-lock.yaml'
+      - '.github/workflows/web-e2e.yaml'
+  pull_request:
+    paths:
+      - 'web/src/ringing/**'
+      - 'web/src/schedules/ringPrefs.ts'
+      - 'web/src/dev/mockApi.ts'
+      - 'web/e2e/**'
+      - 'web/playwright.config.ts'
+      - 'web/package.json'
+      - 'web/pnpm-lock.yaml'
+      - '.github/workflows/web-e2e.yaml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm -C web install --frozen-lockfile
+      - run: google-chrome --version
+      - run: pnpm -C web test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-e2e-results
+          path: web/test-results/
+          retention-days: 7

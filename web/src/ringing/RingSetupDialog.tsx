@@ -13,6 +13,8 @@ import type { RingingEnv } from './env';
 import type { RingerRegistration } from './registration';
 
 export type SetupStep = 'limits' | 'perm' | 'denied' | 'sound' | 'limit';
+/** `refused`: IndexedDB not allowed here at all; `failed`: it could not be opened now (try again). */
+export type StoreCheck = 'ok' | 'refused' | 'failed';
 /** A refusal by the plan limit (422 `activeRingers`, and the plan's number when the device list said it). */
 export type RingerRefusal = { others: Device[]; limit?: number };
 
@@ -27,7 +29,7 @@ export type RingerRefusal = { others: Device[]; limit?: number };
 export function RingSetupDialog({ env, registration, start, refused, checkStorage, onDone, onClose }: {
   env: RingingEnv; registration: RingerRegistration; start: SetupStep; refused?: RingerRefusal;
   /** Whether this browser can keep the shared round ledger (IndexedDB) — without it ringing is not supported (W11 review L1). */
-  checkStorage?(): Promise<boolean>;
+  checkStorage?(): Promise<StoreCheck>;
   onDone(deviceId: string, switchedFrom?: string): void; onClose(): void;
 }) {
   const { t, lang } = useI18n();
@@ -70,7 +72,8 @@ export function RingSetupDialog({ env, registration, start, refused, checkStorag
   const turnOn = async () => {
     setBusy(true);
     try {
-      if (checkStorage && !(await checkStorage())) { setNotice('web.ring.noStorage'); return; }
+      const storage = checkStorage ? await checkStorage() : 'ok';
+      if (storage !== 'ok') { setNotice(storage === 'refused' ? 'web.ring.noStorage' : 'web.ring.storageFailed'); return; }
       const r = await registration.register();
       if (r.ok) onDone(r.deviceId);
       else if (r.reason === 'limit') { setOthers(r.activeRingers); setLimit(r.limit); go('limit'); }

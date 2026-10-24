@@ -15,6 +15,7 @@ import { useNotificationPermission } from './permission';
 import { RingSetupDialog, type SetupStep } from './RingSetupDialog';
 import { useRingOn } from './settings';
 import { useSoundState } from './sound';
+import { openRoundStoreOnce } from './storageOpen';
 
 /**
  * “이 브라우저에서 울리기” on the devices page (design webring.js ringPanel, W7): off by default and kept in this browser only.
@@ -102,7 +103,11 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
       )}
       {setup ? (
         <RingSetupDialog env={env} registration={registration} start={setup} onClose={() => setSetup(null)}
-          checkStorage={() => env.openStore(userId).then((store) => { store.close(); return true; }, () => false)}
+          checkStorage={async () => {
+            const opening = await openRoundStoreOnce(env.openStore, userId);
+            if (opening.ok) { opening.store.close(); return 'ok'; }
+            return opening.refused ? 'refused' : 'failed';
+          }}
           onDone={(deviceId, from) => {
             setSetup(null);
             setOn(deviceId);

@@ -12,6 +12,7 @@ import { useNotificationPermission } from './permission';
 import { emitMissed, emitRing } from './ringBus';
 import { RingSetupDialog, type RingerRefusal } from './RingSetupDialog';
 import type { RoundStore } from './roundStore';
+import { openRoundStoreOnce } from './storageOpen';
 import { RingScheduler, type TimerHandle } from './scheduler';
 import { ringDevice, setRingOn, useRingOn } from './settings';
 
@@ -61,6 +62,8 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     let leadership: Leadership | null = null;
     /** The epoch this tab leads with; null while it follows. */
     let leading: number | null = null;
+    /** This leadership was taken from a silent leader: the scheduler starts as if woken (review L-c). */
+    let stolen = false;
     let ticker: TimerHandle | null = null;
     let store: RoundStore | null = null;
     let channel: ChannelLike | null = null;
@@ -74,7 +77,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
         onRing: (decisions) => { emitRing(decisions, true); leadership?.share({ type: 'ring', epoch: leading ?? 0, decisions }); },
         onMissed: (missed) => { emitMissed(missed, true); leadership?.share({ type: 'missed', epoch: leading ?? 0, missed }); },
         onAccountMismatch, onRingerDisabled: () => { halt(); void check(); },
-        onSessionRevoked: sessionEnded, store, epoch: leading, onFenced: verify, doc: document, win: window,
+        onSessionRevoked: sessionEnded, store, epoch: leading, onFenced: verify, doc: document, win: window, wakeFirst: stolen,
       });
       scheduler = s;
       unsubscribe = subscribeRingPrefs(() => s.reevaluate());
@@ -126,24 +129,28 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) leadership?.restored(); };
 
     (async () => {
-      let opened: RoundStore;
-      try {
-        opened = await env.openStore(userId);
-      } catch {
-        // No IndexedDB here (some private windows): without the shared ledger one round could ring in two tabs or again after a
-        // reload, so ringing is not supported here (2.4: no fallback, review L1) — off, and the server told.
+      // Without the shared ledger one round could ring in two tabs or again after a reload: no in-memory stand-in (2.4, review
+      // L1). Refused for good (some private windows): not supported here — off, and the server told. Another failure (after
+      // one retry, review L-b): only this page stays silent and says so; the next load tries again.
+      const opening = await openRoundStoreOnce(env.openStore, userId);
+      if (!opening.ok) {
         if (!live) return;
-        setRingOn(userId, null);
-        void registration.unregister();
-        toastRef.current.show(tRef.current('web.ring.noStorage'));
+        if (opening.refused) {
+          setRingOn(userId, null);
+          void registration.unregister();
+          toastRef.current.show(tRef.current('web.ring.noStorage'));
+        } else {
+          toastRef.current.show(tRef.current('web.ring.storageFailed'));
+        }
         return;
       }
+      const opened = opening.store;
       if (!live) { opened.close(); return; }
       store = opened;
       channel = env.channel(`larmu:${userId}`);
       leadership = new Leadership({
         locks: env.locks(), name: ringerLockName(userId), store: opened, channel, now: () => Date.now(), staleMs: env.leaderStaleMs,
-        onLead: (epoch) => { halt(); leading = epoch; wait = RETRY_FIRST_MS; void check(); },
+        onLead: (epoch, fromSilent) => { halt(); leading = epoch; stolen = fromSilent; wait = RETRY_FIRST_MS; void check(); },
         onFollow: () => { leading = null; clearTimeout(retry); halt(); },
         onShare: (message) => { if (message.type === 'ring') emitRing(message.decisions, false); else emitMissed(message.missed, false); },
       });
