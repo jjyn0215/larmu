@@ -2,6 +2,7 @@ import { useContext } from 'react';
 import type { ApiClient } from '../api';
 import type { ChannelLike, LockManagerLike } from './leader';
 import { serverRingerRegistration, type RingerRegistration } from './registration';
+import { browserNotify, type Notify } from './output';
 import { openRoundStore, type RoundStore } from './roundStore';
 import { webAudio, type AudioPort } from './sound';
 import type { TimerHandle, EventsHandle, EventsHandlers } from './scheduler';
@@ -28,7 +29,17 @@ export interface RingingEnv {
   supported(): boolean;
   /** W11: no beat for this long → another tab takes over (default 90 s; the browser tests shorten it). */
   leaderStaleMs?: number;
+  /** W9: the leader plays the ringing sound and shows system notifications ([RING_SOUND_AND_NOTIFICATIONS] in the browser). */
+  output: boolean;
+  /** System notifications (null: none here). */
+  notify: Notify | null;
 }
+
+/**
+ * W9's sound and notifications stay off until W11 (one ringing tab, fencing) is approved (orchestrator 2026-10-24): until then
+ * the ring screen, the bands and every command work, but the browser makes no sound and shows no notification.
+ */
+export const RING_SOUND_AND_NOTIFICATIONS = false;
 
 export function workerTimer(onMessage: (message: TimerOut) => void): TimerHandle {
   const worker = new Worker(new URL('./ringTimer.worker.ts', import.meta.url), { type: 'module' });
@@ -74,7 +85,8 @@ let defaultEnv: RingingEnv | null = null;
 export function browserRingingEnv(): RingingEnv {
   defaultEnv ??= {
     registration: serverRingerRegistration, audio: webAudio(), startTimer: workerTimer, openEvents: eventSource, supported: browserSupportsRinging,
-    locks: browserLocks, channel: browserChannel, openStore: browserStore,
+    locks: browserLocks, channel: browserChannel, openStore: browserStore, output: RING_SOUND_AND_NOTIFICATIONS,
+    notify: typeof Notification === 'undefined' ? null : browserNotify,
   };
   return defaultEnv;
 }

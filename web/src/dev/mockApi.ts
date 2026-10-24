@@ -9,6 +9,7 @@ import { serverRingerRegistration } from '../ringing/registration';
 import { onRingEvents } from '../ringing/ringBus';
 import { webAudio } from '../ringing/sound';
 import { browserChannel, browserLocks, browserStore, browserSupportsRinging, workerTimer, type RingingEnv } from '../ringing/env';
+import { browserNotify } from '../ringing/output';
 import type { IdTokenSource } from '../session/googleSignIn';
 
 type Json = Record<string, unknown>;
@@ -311,6 +312,8 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     // No server here: no SSE stream (the plan is read at start, on visibility/online and every 15 minutes).
     ringingEnv: { registration: serverRingerRegistration, audio: webAudio(), startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
       locks: browserLocks, channel: browserChannel, openStore: browserStore, supported: browserSupportsRinging,
-      leaderStaleMs: Number(new URLSearchParams(window.location.search).get('stale')) || undefined },
+      leaderStaleMs: Number(new URLSearchParams(window.location.search).get('stale')) || undefined,
+      // `?mock=ring-output`: the W9 sound and notifications, which the real build keeps off until W11 is approved.
+      output: mode.split(',').includes('ring-output'), notify: typeof Notification === 'undefined' ? null : browserNotify },
   };
 }

@@ -1,13 +1,13 @@
 import { fetchRingPlan, serverClockOffsetMs, USER_MISMATCH, type ApiClient, type RingPlan } from '../api';
-import { decide, reconcile, type Occ, type RingDecision } from './ledger';
+import { ackMissed, decide, dismissHere, reconcile, snoozeHere, stoppedBy, viewOf, type Occ, type RingDecision, type RingView, type StoppedRound } from './ledger';
 import type { RoundStore } from './roundStore';
 import type { TimerIn, TimerOut } from './timerCore';
 
 /*
  * W8 ring scheduler (main thread, web-ringing-plan W8 · 2.4): keeps this browser's copy of `/ring-plan`, the clock offset from
- * the server's `serverNow`, and the in-memory ledger; the dedicated Worker timer wakes it. It decides which round rings and
- * hands it to W9 (`onRing`); W10 gets missed rounds, W13 an answer about another account. Multi-tab leadership is W11: until
- * then every tab with ringing on runs one of these.
+ * the server's `serverNow`, and the ledger; the dedicated Worker timer wakes it. It decides which round rings and hands it to
+ * W9 (`onRing`, the view `onView`, server stops `onStopped`, this browser's dismiss/snooze `act`); W10 gets missed rounds, W13
+ * an answer about another account. Only the W11 leader tab runs one.
  *
  * The plan is read again: at start, after an SSE event (1 s debounce), when the tab becomes visible, when the browser comes
  * online, every 15 minutes, and after a sleep (no Worker tick for 45 s, or a due time reached that late) — always before
@@ -29,6 +29,12 @@ export interface SchedulerDeps {
   onRing(decisions: RingDecision[]): void;
   /** W10 entry point: rounds whose late window passed without ringing here. */
   onMissed?(missed: Occ[]): void;
+  /** W9: what the ring screen and the bands show, after every decision (only when it changed). */
+  onView?(view: RingView): void;
+  /** W9: rounds ringing here that the server stopped (my phone, “all my devices”, a group command) — for the toast. */
+  onStopped?(stopped: StoppedRound[]): void;
+  /** W9: this browser sent “all my devices” for the occurrence (a server stop of it is then by 'all', not the phone). */
+  sentHere?(occurrenceId: string): boolean;
   /** W13 entry point: the plan was about another account (session switched in another tab). The scheduler has stopped. */
   onAccountMismatch(): void;
   /** S1-d: `/ring-plan` 403 RINGER_NOT_ENABLED — this browser's row does not ring: turned off elsewhere, or a new row after signing
@@ -91,6 +97,7 @@ export class RingScheduler {
   private queue: Promise<void> = Promise.resolve();
   /** The first read has answered (or failed): rounds may be decided. */
   private loaded = false;
+  private lastView = '';
   private readonly now: () => number;
   private readonly onVisible = () => { if (this.deps.doc?.visibilityState !== 'hidden') void this.refresh(); };
   private readonly onOnline = () => { void this.refresh(); };
@@ -116,7 +123,7 @@ export class RingScheduler {
         if (!cached || this.plan || Date.parse(cached.plan.to) <= this.now() + cached.offset) return;
         this.plan = cached.plan;
         this.offset = cached.offset;
-        this.ledger = reconcile(this.ledger, cached.plan, this.deps.isOff, this.serverNow());
+        this.ledger = reconcile(this.ledger, cached.plan, this.deps.isOff, this.serverNow(), this.deps.sentHere);
         if (!(this.now() - cached.savedAt <= STALE_CACHE_MS)) this.waking = true;
       });
     }
@@ -168,9 +175,28 @@ export class RingScheduler {
     const plan = this.plan;
     if (!plan || this.stopped || !this.loaded) return; // before the first read nothing is decided (the read reconciles it)
     void this.run(async () => {
-      this.ledger = reconcile(this.ledger, plan, this.deps.isOff, this.serverNow());
+      this.ledger = reconcile(this.ledger, plan, this.deps.isOff, this.serverNow(), this.deps.sentHere);
       await this.decideNow();
     });
+  }
+
+  /**
+   * W9 “이 브라우저만” 해제·스누즈 and W10 “확인” on a missed alarm (from any tab: the others ask the leader). Applies to round
+   * [cycle] of the occurrence only (any round for `ackMissed`) — a
+   * round that changed meanwhile (another tab, the server) is left alone and the answer is false. Fenced like every write.
+   */
+  act(kind: 'dismissHere' | 'snoozeHere' | 'ackMissed', occurrenceId: string, cycle: number): Promise<boolean> {
+    let done = false;
+    return this.run(async () => {
+      const next = kind === 'dismissHere' ? dismissHere(this.ledger, occurrenceId, cycle)
+        : kind === 'snoozeHere' ? snoozeHere(this.ledger, occurrenceId, cycle, this.serverNow()) : ackMissed(this.ledger, occurrenceId);
+      if (!next) return;
+      const { store, epoch } = this.deps;
+      if (store && epoch !== undefined && !(await store.replace([...next.values()], epoch))) { this.fenced(); return; }
+      this.ledger = next;
+      done = true;
+      await this.decideNow();
+    }).then(() => done);
   }
 
   /** Read the plan again (one at a time; a request during one runs once more after it). */
@@ -225,7 +251,10 @@ export class RingScheduler {
     const plan = result.value;
     const offset = this.offset;
     await this.run(async () => {
-      this.ledger = reconcile(this.ledger, plan, this.deps.isOff, this.serverNow());
+      const before = this.ledger;
+      this.ledger = reconcile(this.ledger, plan, this.deps.isOff, this.serverNow(), this.deps.sentHere);
+      const stopped = stoppedBy(before, this.ledger);
+      if (stopped.length) this.deps.onStopped?.(stopped);
       await this.decideNow(true);
       const { store, epoch } = this.deps;
       if (store && epoch !== undefined && !this.stopped && !(await store.savePlan({ plan, offset, savedAt: this.now() }, epoch))) this.fenced();
@@ -307,7 +336,17 @@ export class RingScheduler {
     if (this.stopped) return;
     if (decided.missed.length) this.deps.onMissed?.(decided.missed);
     if (resume.length || ring.length) this.deps.onRing([...resume, ...ring]);
+    this.showView();
     this.timer?.post(decided.nextAt === null ? { type: 'disarm' } : { type: 'arm', at: decided.nextAt - this.offset });
+  }
+
+  /** The ring screen's view, when it changed (W9; the leader shares it with the other tabs). */
+  private showView(): void {
+    const view = viewOf(this.ledger, this.serverNow());
+    const key = JSON.stringify(view);
+    if (key === this.lastView) return;
+    this.lastView = key;
+    this.deps.onView?.(view);
   }
 
   private onTimer(message: TimerOut): void {

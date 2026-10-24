@@ -3,11 +3,21 @@ import type { RingPlan, RingPlanEntry } from '../api';
 /*
  * Which ring of which occurrence is due in this browser (W8, web-ringing-plan 2.4). Pure functions over the server's
  * `/ring-plan` items — the web never plans occurrences itself — and the browser's in-memory ledger of rings. Times are on the
- * server clock (ms). W11 moves the ledger to IndexedDB with the leader epoch (CAS); W9 adds this browser's dismiss/snooze.
+ * server clock (ms). W11 keeps the ledger in IndexedDB with the leader epoch (CAS); W9 adds this browser's dismiss/snooze and the
+ * view every tab's ring screen and bands draw from.
  */
 
 /** Where a ring comes from: the planned time, or a snooze that moves the next ring. */
 export type RingWhy = 'planned' | 'serverSnooze' | 'groupSnooze' | 'localSnooze';
+
+/**
+ * Who ended or snoozed a round (W9 toasts and the snooze band): this browser only, “all my devices” sent from this browser, my
+ * phone (or another device of mine), a group command in force.
+ */
+export type StopBy = 'here' | 'all' | 'phone' | 'group';
+
+/** “이 브라우저만” snoozes of one occurrence in this browser — counted apart from the server's snooze count (W-D2, design). */
+export const LOCAL_SNOOZES = 3;
 
 export interface Occ {
   occurrenceId: string;
@@ -37,6 +47,20 @@ export interface Occ {
   /** The server snooze `until` this occurrence follows: receiving the same value again starts no new round (2.4 ③). */
   serverUntil?: number;
   why: RingWhy;
+  /** Minutes late when this round started (W10 “N분 늦게 울려요”). */
+  lateMinutes?: number;
+  /** This round continues a ring another leader tab started (W11). */
+  resumed?: boolean;
+  /** “이 브라우저만” snoozes used for this occurrence here. */
+  localSnoozes?: number;
+  /** Who ended the occurrence or snoozed into the current round (W9). */
+  by?: StopBy;
+  /**
+   * W10: the due time of a round that passed its late window without ringing here (the tab slept or the PC was off). Kept
+   * through later rounds (a server snooze afterwards still rings, the band stays) until the occurrence expires or “확인”.
+   */
+  missedDue?: number;
+  missedSeen?: boolean;
   /** The latest server item (title, memberRevision, snoozeMinutes for W9). */
   item: RingPlanEntry;
 }
@@ -78,7 +102,9 @@ function serverSnooze(item: RingPlanEntry): { until: number; why: RingWhy } | nu
  * (expired, deleted, left) are dropped — except one ringing now, which W9 ends. A server snooze starts a round only while its
  * `until` is still ahead; one already over is only recorded (review H1).
  */
-export function reconcile(prev: Ledger, plan: RingPlan, isOff: (alarmId: string) => boolean, now: number): Map<string, Occ> {
+export function reconcile(prev: Ledger, plan: RingPlan, isOff: (alarmId: string) => boolean, now: number,
+  sentHere: (occurrenceId: string) => boolean = () => false): Map<string, Occ> {
+  const own = (id: string): StopBy => (sentHere(id) ? 'all' : 'phone');
   const next = new Map<string, Occ>();
   for (const item of plan.items) {
     const expiresAt = ms(item.expiresAt);
@@ -91,7 +117,8 @@ export function reconcile(prev: Ledger, plan: RingPlan, isOff: (alarmId: string)
     if (before?.status === 'ended') { next.set(item.occurrenceId, { ...before, item }); continue; } // a dismiss (here or on the server) is final
     if (item.ownState === 'DISMISSED' || item.remoteStopped?.type === 'DISMISS') {
       const base = before ?? planned(item);
-      next.set(item.occurrenceId, { ...base, item, expiresAt, status: 'ended', end: 'dismissed' });
+      const by = item.ownState === 'DISMISSED' ? own(item.occurrenceId) : 'group';
+      next.set(item.occurrenceId, { ...base, item, expiresAt, status: 'ended', end: 'dismissed', by });
       continue;
     }
     const snooze = serverSnooze(item);
@@ -104,7 +131,8 @@ export function reconcile(prev: Ledger, plan: RingPlan, isOff: (alarmId: string)
       const width = ms(item.lateRingUntil) - ms(item.plannedAt);
       next.set(item.occurrenceId, {
         occurrenceId: item.occurrenceId, alarmId: item.alarmId, cycle: (before?.cycle ?? 0) + 1, dueAt: snooze.until, lateUntil: snooze.until + width,
-        expiresAt, status: 'waiting', serverUntil: snooze.until, why: snooze.why, item,
+        expiresAt, status: 'waiting', serverUntil: snooze.until, why: snooze.why, item, localSnoozes: before?.localSnoozes,
+        by: snooze.why === 'groupSnooze' ? 'group' : own(item.occurrenceId), missedDue: before?.missedDue, missedSeen: before?.missedSeen,
       });
       continue;
     }
@@ -149,7 +177,7 @@ export function decide(ledger: Ledger, now: number, epoch?: number): {
       wake(end);
       // Started by another leader (closed, frozen): continue it for the time left (W11).
       if (epoch !== undefined && occ.epoch !== undefined && occ.epoch !== epoch) {
-        next.set(occ.occurrenceId, { ...occ, epoch });
+        next.set(occ.occurrenceId, { ...occ, epoch, resumed: true });
         resume.push({ ...decision(occ), resumedFrom: occ.startedAt });
       }
       continue;
@@ -157,15 +185,147 @@ export function decide(ledger: Ledger, now: number, epoch?: number): {
     if (occ.status !== 'waiting') continue;
     if (occ.dueAt > now) { wake(occ.dueAt); continue; }
     if (now > occ.lateUntil) {
-      const m: Occ = { ...occ, status: 'missed' };
+      const m: Occ = { ...occ, status: 'missed', missedDue: occ.dueAt };
       next.set(occ.occurrenceId, m);
       missed.push(m);
       continue;
     }
-    next.set(occ.occurrenceId, { ...occ, status: 'ringing', startedAt: now, ...(epoch !== undefined ? { epoch } : {}) });
-    ring.push(decision(occ));
+    const started = decision(occ);
+    next.set(occ.occurrenceId, { ...occ, status: 'ringing', startedAt: now, lateMinutes: started.lateMinutes, resumed: false, ...(epoch !== undefined ? { epoch } : {}) });
+    ring.push(started);
     wake(now + RING_MS);
   }
   ring.sort((a, b) => a.dueAt - b.dueAt);
   return { ledger: next, ring, resume, missed, nextAt };
+}
+
+/**
+ * “이 브라우저만” 해제 (W9, W-D4): the ringing round — or a snoozed round waiting here (the band's “스누즈 끝내기”) — ends in
+ * this browser only; nothing goes to the server. Final like a server dismiss: receiving the same server snooze `until` again does
+ * not ring it again. Null when that round is not there any more (another tab or the server got there first).
+ */
+export function dismissHere(ledger: Ledger, occurrenceId: string, cycle: number): Map<string, Occ> | null {
+  const occ = ledger.get(occurrenceId);
+  if (!occ || occ.cycle !== cycle || !(occ.status === 'ringing' || occ.status === 'waiting')) return null;
+  const next = new Map(ledger);
+  next.set(occurrenceId, { ...occ, status: 'ended', end: 'dismissed', by: 'here' });
+  return next;
+}
+
+/**
+ * “이 브라우저만” 스누즈 (W9): the ringing round stops and the next cycle — always a new one, waiting (W11 review M2: a cycle
+ * starts once) — is due [snoozeMinutes] (the member's setting) from now; at most [LOCAL_SNOOZES] per occurrence in this browser.
+ * A later server snooze or dismiss still wins (2.4 ④).
+ */
+export function snoozeHere(ledger: Ledger, occurrenceId: string, cycle: number, now: number): Map<string, Occ> | null {
+  const occ = ledger.get(occurrenceId);
+  if (!occ || occ.cycle !== cycle || occ.status !== 'ringing' || (occ.localSnoozes ?? 0) >= LOCAL_SNOOZES) return null;
+  const width = occ.lateUntil - occ.dueAt;
+  const dueAt = now + occ.item.snoozeMinutes * 60_000;
+  const next = new Map(ledger);
+  next.set(occurrenceId, {
+    occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle + 1, dueAt, lateUntil: dueAt + width, expiresAt: occ.expiresAt, status: 'waiting',
+    why: 'localSnooze', item: occ.item, serverUntil: occ.serverUntil, localSnoozes: (occ.localSnoozes ?? 0) + 1, by: 'here',
+    missedDue: occ.missedDue, missedSeen: occ.missedSeen,
+  });
+  return next;
+}
+
+/** A round ringing now, as the ring screen shows it (W9). */
+export interface RingingRound {
+  occurrenceId: string;
+  alarmId: string;
+  cycle: number;
+  item: RingPlanEntry;
+  startedAt: number;
+  /** It stops by itself here (startedAt + 10 minutes). */
+  endsAt: number;
+  lateMinutes: number;
+  resumed: boolean;
+  /** “이 브라우저만” snoozes left for this occurrence here. */
+  snoozesLeft: number;
+}
+
+/** A round waiting after a snooze (the band “{name} · {time}에 다시 울려요”). */
+export interface SnoozedRound {
+  occurrenceId: string;
+  alarmId: string;
+  cycle: number;
+  item: RingPlanEntry;
+  until: number;
+  by: StopBy;
+}
+
+/** W10: an alarm this browser missed (never rang here inside its late window), until it expires or “확인”. */
+export interface MissedRound {
+  occurrenceId: string;
+  alarmId: string;
+  item: RingPlanEntry;
+  dueAt: number;
+}
+
+/** What every tab of this browser shows (the leader makes it, W11 shares it). */
+export interface RingView {
+  ringing: RingingRound[];
+  snoozed: SnoozedRound[];
+  missed: MissedRound[];
+}
+
+export const EMPTY_VIEW: RingView = { ringing: [], snoozed: [], missed: [] };
+
+export function viewOf(ledger: Ledger, now: number): RingView {
+  const ringing: RingingRound[] = [];
+  const snoozed: SnoozedRound[] = [];
+  const missed: MissedRound[] = [];
+  for (const occ of ledger.values()) {
+    if (occ.off) continue; // turned off here: no screen, band or missed alarm for it
+    if (occ.missedDue !== undefined && !occ.missedSeen && occ.status !== 'ended' && now < occ.expiresAt) {
+      missed.push({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, item: occ.item, dueAt: occ.missedDue });
+    }
+    if (occ.status === 'ringing' && occ.startedAt !== undefined) {
+      ringing.push({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle, item: occ.item, startedAt: occ.startedAt,
+        endsAt: occ.startedAt + RING_MS, lateMinutes: occ.lateMinutes ?? 0, resumed: occ.resumed === true,
+        snoozesLeft: Math.max(0, LOCAL_SNOOZES - (occ.localSnoozes ?? 0)) });
+    } else if (occ.status === 'waiting' && occ.cycle > 0 && occ.dueAt > now) {
+      snoozed.push({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle, item: occ.item, until: occ.dueAt,
+        by: occ.why === 'localSnooze' ? 'here' : occ.why === 'groupSnooze' ? 'group' : occ.by ?? 'phone' });
+    }
+  }
+  ringing.sort((a, b) => a.startedAt - b.startedAt || a.occurrenceId.localeCompare(b.occurrenceId));
+  snoozed.sort((a, b) => a.until - b.until);
+  missed.sort((a, b) => a.dueAt - b.dueAt);
+  return { ringing, snoozed, missed };
+}
+
+/** A ringing round the server stopped (W9 toast): dismissed, or snoozed to [until]. */
+export interface StoppedRound {
+  occurrenceId: string;
+  alarmId: string;
+  kind: 'dismiss' | 'snooze';
+  by: StopBy;
+  until?: number;
+}
+
+/** Rounds ringing in [before] that a new plan ended or snoozed in [after] (not local actions: those say so themselves). */
+export function stoppedBy(before: Ledger, after: Ledger): StoppedRound[] {
+  const out: StoppedRound[] = [];
+  for (const old of before.values()) {
+    if (old.status !== 'ringing') continue;
+    const now = after.get(old.occurrenceId);
+    if (!now || now.status === 'ringing') continue;
+    if (now.status === 'ended' && now.by && now.by !== 'here') out.push({ occurrenceId: old.occurrenceId, alarmId: old.alarmId, kind: 'dismiss', by: now.by });
+    else if (now.cycle > old.cycle && now.why !== 'localSnooze') {
+      out.push({ occurrenceId: old.occurrenceId, alarmId: old.alarmId, kind: 'snooze', by: now.why === 'groupSnooze' ? 'group' : now.by ?? 'phone', until: now.dueAt });
+    }
+  }
+  return out;
+}
+
+/** W10 “확인” on a missed alarm's band: it is not shown again (the occurrence itself is untouched). */
+export function ackMissed(ledger: Ledger, occurrenceId: string): Map<string, Occ> | null {
+  const occ = ledger.get(occurrenceId);
+  if (!occ || occ.missedDue === undefined || occ.missedSeen) return null;
+  const next = new Map(ledger);
+  next.set(occurrenceId, { ...occ, missedSeen: true });
+  return next;
 }

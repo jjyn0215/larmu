@@ -1,4 +1,5 @@
-import type { Occ, RingDecision } from './ledger';
+import type { CommandOutcome, RingCommand } from './commands';
+import type { Occ, RingDecision, RingView, StoppedRound } from './ledger';
 import type { RoundStore } from './roundStore';
 import { SLEEP_GAP_MS } from './scheduler';
 
@@ -22,8 +23,13 @@ export interface ChannelLike {
   close(): void;
 }
 export type LeaderMessage = { type: 'epoch'; epoch: number } | { type: 'beat'; epoch: number; at: number };
-/** What the leader tells the other tabs besides leadership (decided rounds; W9 adds the answers to them). */
-export type ShareMessage = { type: 'ring'; epoch: number; decisions: RingDecision[] } | { type: 'missed'; epoch: number; missed: Occ[] };
+/** What the leader tells the other tabs besides leadership: decided rounds, the ring screen's view, server stops (W9). */
+export type ShareMessage = { type: 'ring'; epoch: number; decisions: RingDecision[] } | { type: 'missed'; epoch: number; missed: Occ[] }
+  | { type: 'view'; epoch: number; view: RingView } | { type: 'stops'; epoch: number; stopped: StoppedRound[] };
+/** A tab asks the leader: a ring screen command, or the current view (a tab that just opened). */
+export type AskMessage = { type: 'ask'; id: string; command: RingCommand } | { type: 'hello' };
+export type AnswerMessage = { type: 'answer'; id: string; outcome: CommandOutcome };
+const SHARED = new Set(['ring', 'missed', 'view', 'stops']);
 
 export interface LeadershipDeps {
   locks: LockManagerLike;
@@ -38,6 +44,10 @@ export interface LeadershipDeps {
   onFollow(): void;
   /** A tab's other messages on the channel (the leader's decided rounds), for the tabs that follow. */
   onShare?(message: ShareMessage): void;
+  /** The leader hears what other tabs ask. */
+  onAsk?(message: AskMessage): void;
+  /** Answers to what a tab asked (each tab keeps its own by id). */
+  onAnswer?(message: AnswerMessage): void;
 }
 
 export const ringerLockName = (userId: string) => `larmu:ringer:${userId}`;
@@ -125,11 +135,29 @@ export class Leadership {
     if (this.leading && !this.stopped) this.deps.channel.postMessage(message);
   }
 
-  private onMessage(message: LeaderMessage | ShareMessage): void {
+  /** Asks the leader (from a tab that follows; the leader carries out its own commands itself). */
+  ask(message: AskMessage): void {
+    if (!this.stopped) this.deps.channel.postMessage(message);
+  }
+
+  answer(message: AnswerMessage): void {
+    if (!this.stopped) this.deps.channel.postMessage(message);
+  }
+
+  private onMessage(message: LeaderMessage | ShareMessage | AskMessage | AnswerMessage): void {
     if (!message || this.stopped) return;
-    if (message.type === 'ring' || message.type === 'missed') {
+    if (SHARED.has(message.type)) {
+      const shared = message as ShareMessage;
       // From the current leader only: a woken old leader's last words carry an older epoch.
-      if (!this.leading && message.epoch >= this.seenEpoch) this.deps.onShare?.(message);
+      if (!this.leading && shared.epoch >= this.seenEpoch) this.deps.onShare?.(shared);
+      return;
+    }
+    if (message.type === 'ask' || message.type === 'hello') {
+      if (this.leading) this.deps.onAsk?.(message);
+      return;
+    }
+    if (message.type === 'answer') {
+      this.deps.onAnswer?.(message);
       return;
     }
     this.seenEpoch = Math.max(this.seenEpoch, message.epoch);

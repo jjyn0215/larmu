@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RingPlan, RingPlanEntry } from '../api';
-import { decide, reconcile, RING_MS, type Ledger } from './ledger';
+import { ackMissed, decide, dismissHere, LOCAL_SNOOZES, reconcile, RING_MS, snoozeHere, stoppedBy, viewOf, type Ledger } from './ledger';
 
 const T0 = Date.parse('2026-10-20T22:00:00Z'); // 07:00 Seoul
 const MIN = 60_000;
@@ -160,5 +160,77 @@ describe('W8 ledger: which round rings (server fields only, web-ringing-plan 2.4
     expect(decide(takeover.ledger, T0 + 4 * MIN, 2).resume).toEqual([]); // once
     const end = decide(takeover.ledger, T0 + RING_MS, 2);
     expect(end.missed.map((m) => m.occurrenceId)).toEqual(['o1']);
+  });
+});
+
+describe('W9 this browser\'s answers and the view every tab draws', () => {
+  const ringing = (at = T0) => decide(reconcile(empty, plan(item('o1', { at })), none, at), at).ledger;
+
+  it('dismiss here ends the occurrence (no server call); the same server snooze again does not ring it', () => {
+    const l = dismissHere(ringing(), 'o1', 0)!;
+    expect(l.get('o1')).toMatchObject({ status: 'ended', end: 'dismissed', by: 'here' });
+    expect(viewOf(l, T0).ringing).toEqual([]);
+    const again = reconcile(l, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(T0 + 5 * MIN) })), none, T0 + MIN);
+    expect(decide(again, T0 + 6 * MIN).ring).toEqual([]);
+    expect(dismissHere(l, 'o1', 0)).toBeNull(); // already ended: another tab's press finds nothing
+  });
+
+  it('snooze here is always the next cycle, waiting (review M2), at the member\'s interval; three per occurrence here', () => {
+    let l: Ledger = ringing();
+    for (let k = 0; k < LOCAL_SNOOZES; k++) {
+      const now = T0 + k * 6 * MIN;
+      const next = snoozeHere(l, 'o1', k, now)!;
+      expect(next.get('o1')).toMatchObject({ cycle: k + 1, status: 'waiting', why: 'localSnooze', dueAt: now + 5 * MIN, localSnoozes: k + 1 });
+      expect(viewOf(next, now).snoozed).toEqual([expect.objectContaining({ cycle: k + 1, until: now + 5 * MIN, by: 'here' })]);
+      const rung = decide(next, now + 5 * MIN);
+      expect(rung.ring.map((d) => [d.occurrenceId, d.cycle])).toEqual([['o1', k + 1]]);
+      l = rung.ledger;
+    }
+    expect(viewOf(l, T0 + 18 * MIN).ringing[0].snoozesLeft).toBe(0);
+    expect(snoozeHere(l, 'o1', LOCAL_SNOOZES, T0 + 18 * MIN)).toBeNull();
+  });
+
+  it('the view: ringing rounds (late, resumed, snoozes left), rounds waiting after a snooze, nothing for alarms turned off here', () => {
+    const late = decide(reconcile(empty, plan(item('o1')), none, T0 + 3 * MIN), T0 + 3 * MIN).ledger;
+    expect(viewOf(late, T0 + 3 * MIN).ringing).toEqual([expect.objectContaining({ occurrenceId: 'o1', cycle: 0, lateMinutes: 3, resumed: false,
+      snoozesLeft: LOCAL_SNOOZES, endsAt: T0 + 3 * MIN + RING_MS })]);
+    const off = reconcile(late, plan(item('o1')), (a) => a === 'a-o1', T0 + 4 * MIN);
+    expect(viewOf(off, T0 + 4 * MIN)).toEqual({ ringing: [], snoozed: [], missed: [] });
+  });
+
+  it('a ring the server stopped says who: my phone, “all my devices” sent here, a group command', () => {
+    const r = ringing();
+    const phone = reconcile(r, plan(item('o1', { ownState: 'DISMISSED' })), none, T0 + MIN);
+    expect(stoppedBy(r, phone)).toEqual([{ occurrenceId: 'o1', alarmId: 'a-o1', kind: 'dismiss', by: 'phone' }]);
+    const all = reconcile(r, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(T0 + 9 * MIN) })), none, T0 + MIN, () => true);
+    expect(stoppedBy(r, all)).toEqual([{ occurrenceId: 'o1', alarmId: 'a-o1', kind: 'snooze', by: 'all', until: T0 + 9 * MIN }]);
+    const group = reconcile(r, plan(item('o1', { remoteStopped: { type: 'SNOOZE', until: iso(T0 + 7 * MIN) } })), none, T0 + MIN);
+    expect(stoppedBy(r, group)).toEqual([{ occurrenceId: 'o1', alarmId: 'a-o1', kind: 'snooze', by: 'group', until: T0 + 7 * MIN }]);
+    expect(stoppedBy(r, dismissHere(r, 'o1', 0)!)).toEqual([]); // this browser's own press says so itself
+  });
+});
+
+describe('W10 missed alarms', () => {
+  it('a round that passed its late window without ringing here is shown until it expires or “확인”; a phone dismiss before it never is', () => {
+    const l = decide(reconcile(empty, plan(item('o1'), item('o2', { ownState: 'DISMISSED' })), none, T0 + 20 * MIN), T0 + 20 * MIN).ledger;
+    expect(viewOf(l, T0 + 20 * MIN).missed).toEqual([expect.objectContaining({ occurrenceId: 'o1', dueAt: T0 })]);
+    expect(viewOf(l, T0 + 61 * MIN).missed).toEqual([]); // expired
+    expect(viewOf(ackMissed(l, 'o1')!, T0 + 20 * MIN).missed).toEqual([]);
+    expect(ackMissed(ackMissed(l, 'o1')!, 'o1')).toBeNull();
+  });
+
+  it('a server snooze after the miss rings the next cycle; the band stays (2.4 ⑤)', () => {
+    const missed = decide(reconcile(empty, plan(item('o1')), none, T0 + 20 * MIN), T0 + 20 * MIN).ledger;
+    const snoozed = reconcile(missed, plan(item('o1', { ownState: 'SNOOZED', snoozeUntil: iso(T0 + 25 * MIN) })), none, T0 + 21 * MIN);
+    expect(viewOf(snoozed, T0 + 21 * MIN).missed).toHaveLength(1);
+    const rung = decide(snoozed, T0 + 25 * MIN);
+    expect(rung.ring.map((d) => d.cycle)).toEqual([1]);
+    expect(viewOf(rung.ledger, T0 + 25 * MIN).missed).toHaveLength(1);
+  });
+
+  it('a ring that ended by itself after 10 minutes is not a missed alarm (it rang here)', () => {
+    const rang = decide(decide(reconcile(empty, plan(item('o1')), none, T0), T0).ledger, T0 + RING_MS);
+    expect(rang.missed.map((o) => o.occurrenceId)).toEqual(['o1']);
+    expect(viewOf(rang.ledger, T0 + RING_MS).missed).toEqual([]);
   });
 });

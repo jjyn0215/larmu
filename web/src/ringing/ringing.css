@@ -10,3 +10,26 @@
 .ring-others { list-style: none; margin: 10px 0 0; padding: 0; }
 .ring-others .lg-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-height: 48px; }
 .ring-others .grow { flex: 1 1 180px; min-width: 0; }
+
+/* W9 ring screen (design web.css .wring/.wr-*, app.css .rbtn): big snooze and dismiss, the scope on each, notes above the title. */
+.wdialog.wring { width: min(520px, calc(100% - 48px)); max-height: calc(100% - 48px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.wring .wr-top { order: -1; display: flex; flex-direction: column; gap: 10px; }
+.wring .wdialog-title { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 1.375rem; }
+.wring .wr-time { font-size: min(3.5rem, 72px); line-height: 1; font-weight: var(--fw-num); letter-spacing: -.02em; }
+.wring .wdialog-desc { margin-top: -8px; color: var(--ink-2); font-size: var(--fs-label); }
+.wring .wr-late { display: flex; gap: 8px; align-items: center; margin: 0; padding: 10px 14px; border-radius: 16px; background: var(--chip); color: var(--warn); font-weight: 600; }
+.wr-sound { display: flex; gap: 10px; align-items: center; min-height: var(--touch); padding: 10px 14px; border-radius: 16px; border: 1px dashed var(--line-strong); background: transparent; color: var(--ink); text-align: start; font: inherit; cursor: pointer; }
+.wr-sound b { font-weight: 650; }
+.wr-others { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border-radius: 16px; background: var(--chip); }
+.wr-others .ro-row { display: flex; gap: 12px; align-items: baseline; }
+.wr-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.rbtn { position: relative; overflow: hidden; width: 100%; border-radius: 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 10px 20px; border: 1px solid transparent; font: inherit; cursor: pointer; }
+.rbtn .l1 { font-size: 1.25rem; font-weight: 650; letter-spacing: -.01em; }
+.rbtn .l2 { font-size: var(--fs-caption); font-weight: 500; }
+.rbtn-snooze { min-height: 76px; background: var(--glass-strong); color: var(--ink); border-color: var(--line); box-shadow: inset 0 1px 0 var(--glass-hi); }
+.rbtn-snooze .l2 { color: var(--ink-2); }
+.rbtn[disabled] { opacity: .5; cursor: not-allowed; }
+.rbtn-dismiss { min-height: 88px; background: var(--dismiss); color: var(--on-dismiss); box-shadow: 0 14px 40px rgba(0,0,0,.28); }
+.rbtn:focus-visible { outline: 3px solid var(--focus, var(--accent-ink)); outline-offset: 3px; }
+.wring .wr-note { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--ink-2); font-size: var(--fs-label); }
+.wr-more { display: flex; flex-wrap: wrap; gap: 8px; }

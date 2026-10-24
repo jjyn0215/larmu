@@ -5,80 +5,10 @@ import { useI18n } from '../i18n/I18nProvider';
 import { translate } from '../i18n/strings';
 import { alarm, backend, defaultDevices, device, errorBody, GROUP_ID, renderApp, USER_ID, type BackendOptions } from '../test/backend';
 import { media } from '../test/dom';
-import type { RingingEnv } from './env';
-import type { RingerRegistrationResult } from './registration';
-import { memoryRoundStore, type RoundStore } from './roundStore';
-import type { EventsHandlers } from './scheduler';
-import type { AudioPort, SoundState } from './sound';
+import { installNotification, ME, testEnv } from '../test/ringing';
 import { onRingEvents } from './ringBus';
 import { ringOn } from './settings';
-import { createTimerCore } from './timerCore';
-
-/** Notification double: the permission and what the prompt answers; records whether it was asked inside the click. */
-function installNotification(initial: NotificationPermission, answer: () => NotificationPermission) {
-  const N = { permission: initial, requestPermission: vi.fn(() => { const p = answer(); N.permission = p === 'default' ? N.permission : p; return Promise.resolve(p); }) };
-  Object.defineProperty(globalThis, 'Notification', { value: N, configurable: true, writable: true });
-  return N;
-}
-
-function fakeAudio(): AudioPort & { plays: number } {
-  let state: SoundState = 'locked';
-  const listeners = new Set<() => void>();
-  const port = {
-    plays: 0,
-    state: () => state,
-    unlock: async () => { state = 'ok'; listeners.forEach((l) => l()); return state; },
-    playTest: async () => { port.plays++; await port.unlock(); return true; },
-    subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; },
-  };
-  return port;
-}
-
-const ME = 'browser-now';
-function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boolean; status?: () => { deviceId: string; enabled: boolean } | null;
-  unregister?: () => { ok: true } | { ok: false; code: string };
-  /** Another tab of this browser holds the ringer lock until `calls.grant()`. */
-  lockElsewhere?: boolean;
-  /** The account's round store (prefilled by a test); 'refused': IndexedDB cannot be opened here. */
-  store?: RoundStore | 'refused';
-  /** The first N opens fail with a passing error (a lost connection). */
-  storeFails?: number } = {}) {
-  const audio = fakeAudio();
-  let waiting: (() => void) | null = null;
-  const channels: { onmessage: ((event: MessageEvent) => void) | null }[] = [];
-  const calls = { register: 0, unregister: 0, turnOff: [] as string[], timers: 0, events: [] as string[], handlers: [] as EventsHandlers[], status: 0,
-    grant: () => { const go = waiting; waiting = null; go?.(); }, opens: 0 };
-  const env: RingingEnv = {
-    audio,
-    registration: () => ({
-      register: async () => { calls.register++; return o.register?.() ?? { ok: true, deviceId: ME }; },
-      unregister: async () => { calls.unregister++; return o.unregister?.() ?? { ok: true }; },
-      turnOff: async (id) => { calls.turnOff.push(id); return { ok: true }; },
-      status: async () => { calls.status++; return o.status ? o.status() : { deviceId: ME, enabled: true }; },
-    }),
-    startTimer: (onMessage) => {
-      calls.timers++;
-      const core = createTimerCore({ now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
-        setInterval: () => 0, post: onMessage });
-      return { post: (m) => core.receive(m), terminate: () => {} };
-    },
-    openEvents: () => (cursor, handlers) => { calls.events.push(cursor); calls.handlers.push(handlers); return { close: () => {} }; },
-    supported: () => o.supported ?? true,
-    // One tab: the lock is granted at once (the W11 leadership itself is tested in leader.test.ts).
-    locks: () => ({ request: (_name, _options, callback) => {
-      if (!o.lockElsewhere) return callback({});
-      return new Promise<void>((resolve) => { waiting = () => { void callback({}).then(resolve); }; });
-    } }),
-    channel: () => { const ch = { postMessage() {}, onmessage: null, close() {} }; channels.push(ch); return ch; },
-    openStore: async () => {
-      calls.opens++;
-      if (o.store === 'refused') throw new DOMException('refused', 'InvalidStateError');
-      if (calls.opens <= (o.storeFails ?? 0)) throw new DOMException('Connection to Indexed Database server lost', 'UnknownError');
-      return o.store ?? memoryRoundStore();
-    },
-  };
-  return { env, audio, calls, channels };
-}
+import { memoryRoundStore } from './roundStore';
 
 function setup(o: { env?: ReturnType<typeof testEnv>; path?: string; handle?: BackendOptions['handle']; deviceList?: BackendOptions['deviceList'] } = {}) {
   const t = o.env ?? testEnv();

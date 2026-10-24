@@ -1,0 +1,288 @@
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { translate } from '../i18n/strings';
+import { backend, PHONE, renderApp, USER_ID } from '../test/backend';
+import '../test/dom';
+import { clearRingPrefs, setRingHere } from '../schedules/ringPrefs';
+import { installNotification, ME, testEnv } from '../test/ringing';
+
+const T = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) => translate('ko', key, params);
+const OCC = 'occ-1';
+const ALARM_ID = 'a1111111-1111-4111-8111-111111111111';
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** A ring-plan item due now (in its late window), as the server sends it. */
+function due(extra: Record<string, unknown> = {}) {
+  const now = Date.now();
+  return {
+    occurrenceId: OCC, alarmId: ALARM_ID, scheduleVersion: '1', plannedAt: iso(now - 30_000), expiresAt: iso(now + 59 * 60_000), lateRingUntil: iso(now + 9 * 60_000),
+    title: '출근', scope: 'PERSONAL', localLabel: '07:00', ownState: 'NONE', snoozeCount: 0, remoteSnoozeCount: 0, memberRevision: '4', snoozeMinutes: 9,
+    dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES', ...extra,
+  };
+}
+
+/** Ringing on in this browser, one item due now; [item] may change (the server's state), [acted] records SELF actions. */
+function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeof testEnv>; phoneApplied?: boolean; groups?: unknown[] } = {}) {
+  installNotification('granted', () => 'granted');
+  localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+  const t = o.env ?? testEnv();
+  let item = o.item ?? (() => due());
+  const acted: { path: string; body: Record<string, unknown> }[] = [];
+  const b = backend({
+    groups: o.groups,
+    devices: () => (o.phoneApplied ? [{ deviceId: PHONE, platform: 'ANDROID', alarmEnabled: true, current: false, applyState: 'APPLIED', appliedRevision: '3' }] : []),
+    handle: (s) => {
+      if (s.path === '/ring-plan') {
+        const now = Date.now();
+        return { body: { userId: USER_ID, serverNow: iso(now), generatedAt: iso(now), cursor: '1', from: iso(now - 3_600_000), to: iso(now + 172_800_000),
+          truncated: false, items: [item()] } };
+      }
+      if (/^\/occurrences\/[^/]+\/actions$/.test(s.path) && s.method === 'POST') {
+        const body = s.body as Record<string, unknown>;
+        acted.push({ path: s.path, body });
+        const type = body.type as string;
+        const before = item;
+        item = () => ({ ...before(), ownState: type === 'DISMISS' ? 'DISMISSED' : 'SNOOZED', snoozeUntil: body.snoozeUntil, snoozeCount: type === 'SNOOZE' ? 1 : 0 });
+        return { body: { occurrenceId: OCC, alarmId: ALARM_ID, accepted: true, fanOut: { status: 'SENT', targeted: 1, skipped: 0 },
+          state: { occurrenceId: OCC, kind: type === 'DISMISS' ? 'DISMISSED' : 'SNOOZED', ownSnoozeCount: 0, remoteSnoozeCount: 0, revision: '5' } } };
+      }
+      return undefined;
+    },
+  });
+  window.history.replaceState(null, '', '/groups');
+  renderApp({ fetcher: b.fetcher, ringingEnv: t.env });
+  return { ...t, ...b, acted, setItem: (next: () => Record<string, unknown>) => { item = next; } };
+}
+const ringScreen = () => screen.findByRole('alertdialog', { name: /07:00\s*출근/ });
+/** The server changed (an SSE event): the leader reads the plan again. */
+const serverChanged = (t: ReturnType<typeof setup>) => act(async () => { t.calls.handlers.at(-1)!.onEnvelope(); await new Promise((r) => setTimeout(r, 1_100)); });
+
+describe('W9 ring screen (sound and notifications off by default)', () => {
+  beforeEach(() => { Object.defineProperty(navigator, 'locks', { value: {}, configurable: true }); });
+  afterEach(() => { delete (globalThis as { Notification?: unknown }).Notification; localStorage.clear(); clearRingPrefs(USER_ID); });
+
+  it('a due round opens an alertdialog only its buttons end: title focused, Esc ignored, scope on each button; no sound or notification', async () => {
+    const t = setup();
+    const dlg = await ringScreen();
+    await waitFor(() => expect(document.activeElement).toBe(within(dlg).getByRole('heading')));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog', { name: /07:00\s*출근/ })).toBeTruthy();
+    expect(within(dlg).getByRole('button', { name: T('wr.snoozeA11y', { min: 9, n: 3 }) })).toBeTruthy();
+    expect(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })).toBeTruthy();
+    expect(dlg.textContent).toContain(T('wr.snzLeftHere', { n: 3 }));
+    expect(dlg.textContent).toContain(T('wr.assist'));
+    expect(dlg.textContent).toContain(T('wr.phoneMaybe')); // no Android device has this alarm applied
+    expect(dlg.textContent).toContain(T('wr.autoStopIn', { n: 10 }));
+    expect(t.audio.ringing).toBe(false);
+    expect(t.notes).toEqual([]);
+  });
+
+  it('“휴대폰은 따로 울려요” only when an Android device has the alarm applied', async () => {
+    setup({ phoneApplied: true });
+    const dlg = await ringScreen();
+    expect(await within(dlg).findByText(T('wr.phoneStill'))).toBeTruthy();
+  });
+
+  it('dismiss — this browser only: nothing sent, the screen closes and the round does not ring again here', async () => {
+    const t = setup();
+    const dlg = await ringScreen();
+    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(await screen.findByText(T('wr.dismissedHereMaybe'))).toBeTruthy();
+    expect(t.acted).toEqual([]);
+    await serverChanged(t); // the same item again: still dismissed here
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('snooze — this browser only: the band counts down to the next round; “스누즈 끝내기” ends it here', async () => {
+    const t = setup();
+    const dlg = await ringScreen();
+    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.snoozeA11y', { min: 9, n: 3 }) })); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(await screen.findByText(T('wr.snoozedHere', { min: 9 }))).toBeTruthy();
+    const band = (await screen.findByText(/출근 · .*에 다시 울려요/)).closest('[role="status"]') as HTMLElement;
+    expect(band.textContent).toContain(T('wr.snzByHere').trim());
+    expect(t.acted).toEqual([]);
+    await act(async () => { fireEvent.click(within(band).getByRole('button', { name: T('wr.endSnooze') })); });
+    await waitFor(() => expect(screen.queryByText(/에 다시 울려요/)).toBeNull());
+  });
+
+  it('“내 기기 모두 해제”: SELF on the server with its action ID; the plan then says dismissed and the screen closes (not “the phone”)', async () => {
+    const t = setup();
+    const dlg = await ringScreen();
+    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.dismissAll') })); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(t.acted).toHaveLength(1);
+    expect(t.acted[0].path).toBe(`/occurrences/${OCC}/actions`);
+    expect(t.acted[0].body).toMatchObject({ type: 'DISMISS', requestedScope: 'SELF_DEVICES', baseMemberRevision: '4' });
+    expect(t.acted[0].body.actionId).toEqual(expect.any(String));
+    expect(await screen.findByText(T('wr.dismissedAllDevices'))).toBeTruthy();
+    expect(screen.queryByText(T('wr.stoppedPhone'))).toBeNull();
+  });
+
+  it('“내 기기 모두 스누즈”: the band says it was all my devices (sent from here), not the phone', async () => {
+    const t = setup();
+    const dlg = await ringScreen();
+    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.snoozeAll', { min: 9 }) })); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(t.acted[0].body).toMatchObject({ type: 'SNOOZE', requestedScope: 'SELF_DEVICES' });
+    const band = (await screen.findByText(/출근 · .*에 다시 울려요/)).closest('[role="status"]') as HTMLElement;
+    expect(band.textContent).toContain(T('wr.snzByAll').trim());
+    expect(band.textContent).not.toContain(T('wr.snzByPhone').trim());
+  });
+
+  it('offline: “내 기기 모두” is not sent; “이 브라우저만” still works', async () => {
+    const t = setup();
+    const dlg = await ringScreen();
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      expect(await within(dlg).findByText(new RegExp(T('wr.allOffline').slice(0, 12)))).toBeTruthy();
+      fireEvent.click(within(dlg).getByRole('button', { name: T('wr.snoozeAll', { min: 9 }) }));
+      expect(await screen.findByText(T('wr.needOnline'))).toBeTruthy();
+      expect(t.acted).toEqual([]);
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    }
+  });
+
+  it('the phone dismissed (server state): the screen closes and says why', async () => {
+    const t = setup();
+    await ringScreen();
+    t.setItem(() => due({ ownState: 'DISMISSED' }));
+    await serverChanged(t);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(await screen.findByText(T('wr.stoppedPhone'))).toBeTruthy();
+  });
+
+  it('a group snooze in force: the screen closes, says so, and the band says the group snoozed it', async () => {
+    const t = setup();
+    await ringScreen();
+    t.setItem(() => due({ remoteStopped: { type: 'SNOOZE', until: iso(Date.now() + 5 * 60_000) } }));
+    await serverChanged(t);
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(await screen.findByText(T('wr.snoozedGroup'))).toBeTruthy();
+    const band = (await screen.findByText(/에 다시 울려요/)).closest('[role="status"]') as HTMLElement;
+    expect(band.textContent).toContain(T('wr.snzByGroup').trim());
+  });
+
+  it('with sound and notifications on (after W11): the leader plays and notifies once per round (tag, requireInteraction); both stop on dismiss', async () => {
+    const t = setup({ env: testEnv({ output: true }) });
+    const dlg = await ringScreen();
+    await act(async () => { await t.audio.unlock(); });
+    expect(t.audio.ringing).toBe(true);
+    expect(t.notes).toEqual([expect.objectContaining({ title: '07:00 · 출근', tag: `${OCC}#0`, body: T('wn.ringBody'), requireInteraction: true, closed: false })]);
+    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })); });
+    await waitFor(() => expect(t.audio.ringing).toBe(false));
+    expect(t.notes[0].closed).toBe(true);
+  });
+
+  it('the ringing alarm turned off in this browser (peek row, another tab): the screen closes and the sound stops at once', async () => {
+    const t = setup({ env: testEnv({ output: true }) });
+    await ringScreen();
+    await act(async () => { await t.audio.unlock(); });
+    expect(t.audio.ringing).toBe(true);
+    act(() => { setRingHere(USER_ID, ALARM_ID, false); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(t.audio.ringing).toBe(false);
+    expect(t.notes[0].closed).toBe(true);
+  });
+
+  it('a frozen page goes silent at once; woken, it sounds again only if it still leads', async () => {
+    const t = setup({ env: testEnv({ output: true }) });
+    await ringScreen();
+    act(() => { document.dispatchEvent(new Event('freeze')); });
+    expect(t.audio.suspended).toBe(true);
+    await act(async () => { document.dispatchEvent(new Event('resume')); await new Promise((r) => setTimeout(r, 0)); });
+    expect(t.audio.suspended).toBe(false);
+    act(() => { document.dispatchEvent(new Event('freeze')); });
+    t.calls.lockTaken(); // another tab took over while this one was frozen: the lock and a larger epoch
+    await t.stores[0].acquireEpoch();
+    await act(async () => { document.dispatchEvent(new Event('resume')); await new Promise((r) => setTimeout(r, 0)); });
+    expect(t.audio.suspended).toBe(true);
+    expect(t.audio.ringing).toBe(false);
+  });
+});
+
+describe('W9 across tabs (W11 channel)', () => {
+  beforeEach(() => { Object.defineProperty(navigator, 'locks', { value: {}, configurable: true }); });
+  afterEach(() => { delete (globalThis as { Notification?: unknown }).Notification; localStorage.clear(); clearRingPrefs(USER_ID); });
+
+  it('a tab that follows shows the leader’s view; its press goes to the leader and the answer comes back', async () => {
+    const env = testEnv({ lockElsewhere: true, output: true });
+    setup({ env });
+    await waitFor(() => expect(env.channels).toHaveLength(1));
+    const ch = env.channels[0];
+    expect(ch.sent).toContainEqual({ type: 'hello' });
+    const now = Date.now();
+    const round = { occurrenceId: OCC, alarmId: ALARM_ID, cycle: 0, item: due(), startedAt: now, endsAt: now + 600_000, lateMinutes: 0, resumed: false, snoozesLeft: 3 };
+    act(() => { ch.onmessage?.({ data: { type: 'view', epoch: 1, view: { ringing: [round], snoozed: [], missed: [] } } } as MessageEvent); });
+    const dlg = await ringScreen();
+    expect(env.audio.ringing).toBe(false); // a tab that follows never plays
+    expect(env.notes).toEqual([]);
+    fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` }));
+    const ask = await waitFor(() => { const m = ch.sent.find((x) => (x as { type: string }).type === 'ask') as { id: string; command: unknown }; expect(m).toBeTruthy(); return m; });
+    expect(ask.command).toEqual({ kind: 'dismissHere', occurrenceId: OCC, cycle: 0 });
+    await act(async () => {
+      ch.onmessage?.({ data: { type: 'answer', id: ask.id, outcome: { ok: true } } } as MessageEvent);
+      ch.onmessage?.({ data: { type: 'view', epoch: 1, view: { ringing: [], snoozed: [], missed: [] } } } as MessageEvent);
+    });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(await screen.findByText(T('wr.dismissedHereMaybe'))).toBeTruthy();
+  });
+
+  it('the leader carries out another tab’s press and answers it; a tab that says hello gets the view', async () => {
+    const t = setup();
+    await ringScreen();
+    const ch = t.channels[0];
+    const before = ch.sent.length;
+    act(() => { ch.onmessage?.({ data: { type: 'hello' } } as MessageEvent); });
+    expect(ch.sent.slice(before)).toEqual([expect.objectContaining({ type: 'view', view: expect.objectContaining({ ringing: [expect.objectContaining({ occurrenceId: OCC })] }) })]);
+    await act(async () => {
+      ch.onmessage?.({ data: { type: 'ask', id: 'q1', command: { kind: 'snoozeHere', occurrenceId: OCC, cycle: 0 } } } as MessageEvent);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(ch.sent).toContainEqual({ type: 'answer', id: 'q1', outcome: { ok: true } }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    // The same press again (the round moved on): nothing happens, the answer says so.
+    await act(async () => { ch.onmessage?.({ data: { type: 'ask', id: 'q2', command: { kind: 'snoozeHere', occurrenceId: OCC, cycle: 0 } } } as MessageEvent); });
+    await waitFor(() => expect(ch.sent).toContainEqual({ type: 'answer', id: 'q2', outcome: { ok: false, reason: 'gone' } }));
+  });
+});
+
+describe('W10 late and missed alarms', () => {
+  beforeEach(() => { Object.defineProperty(navigator, 'locks', { value: {}, configurable: true }); });
+  afterEach(() => { delete (globalThis as { Notification?: unknown }).Notification; localStorage.clear(); clearRingPrefs(USER_ID); });
+  const at = (minutesAgo: number) => {
+    const t0 = Date.now() - minutesAgo * 60_000;
+    return { plannedAt: iso(t0), lateRingUntil: iso(t0 + 10 * 60_000), expiresAt: iso(t0 + 60 * 60_000) };
+  };
+
+  it('back inside the late window (+10 min): rings once and says how late, without naming a cause', async () => {
+    setup({ item: () => due(at(3.5)) }); // 3.5 minutes: not on a minute boundary (the clock correction moves it by ms)
+    const dlg = await ringScreen();
+    expect(dlg.textContent).toContain(T('wr.late', { n: 3 }));
+  });
+
+  it('past the late window but before it expires (+60 min): no ring — a band and one notification without sound; “확인” hides it', async () => {
+    const t = setup({ item: () => due(at(20)), env: testEnv({ output: true }) });
+    const band = (await screen.findByText(T('wr.missedB', { time: '07:00', name: '출근' }).trim())).closest('[role="status"]') as HTMLElement;
+    expect(band.textContent).toContain(T('wr.missed'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(t.audio.ringing).toBe(false);
+    expect(t.notes).toEqual([expect.objectContaining({ title: '07:00 · 출근', tag: `${OCC}#missed`, body: T('wn.missedBody') })]);
+    expect(t.notes[0].requireInteraction).toBeUndefined();
+    await act(async () => { fireEvent.click(within(band).getByRole('button', { name: T('common.ok') })); });
+    await waitFor(() => expect(screen.queryByText(T('wr.missed'))).toBeNull());
+    await serverChanged(t); // read again: still acknowledged
+    expect(screen.queryByText(T('wr.missed'))).toBeNull();
+  });
+
+  it('dismissed on the phone before this browser could ring: not a missed alarm here', async () => {
+    const t = setup({ item: () => due({ ...at(20), ownState: 'DISMISSED' }) });
+    await waitFor(() => expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.queryByText(T('wr.missed'))).toBeNull();
+  });
+});

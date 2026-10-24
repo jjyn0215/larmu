@@ -78,3 +78,17 @@ test('a leader stuck before the alarm is taken over; the new leader rings it, an
   expect(await here(a)).toEqual([]); // the store refused it (b's epoch, b's round): nothing rings twice
   expect(await here(b)).toHaveLength(1);
 });
+
+test('W9: every tab shows the ring screen; a press in a following tab is carried out by the leader and closes it everywhere', async ({ context }) => {
+  const at = Date.now() - 20_000;
+  const a = await openTab(context, at);
+  await expect.poll(() => here(a)).toHaveLength(1);
+  const b = await openTab(context, at); // says hello: the leader shares what rings
+  const screenB = b.getByRole('alertdialog', { name: /07:00\s*출근 준비/ });
+  await expect(screenB).toBeVisible();
+  await expect(a.getByRole('alertdialog', { name: /07:00\s*출근 준비/ })).toBeVisible();
+  await screenB.getByRole('button', { name: '해제, 이 브라우저만' }).click();
+  await expect(screenB).toBeHidden();
+  await expect(a.getByRole('alertdialog')).toBeHidden();
+  await expect(b.getByText(/이 브라우저에서 해제했어요/)).toBeVisible();
+});
