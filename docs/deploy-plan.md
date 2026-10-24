@@ -1,6 +1,6 @@
 # 운영 배포·HTTPS 계획 (oracle-test3, 작성 2026-10-24)
 
-상태: **승인 대기 — 계획 문서만 있고 아무것도 실행하지 않았다**(SSH·배포·DNS·Cloudflare·Firebase 콘솔 작업 없음).
+상태: **승인 대기** — 리뷰(Gemini) 조건부 승인 반영, 로컬 리허설 통과(8절). 운영에는 아무것도 실행하지 않았다(SSH·배포·DNS·Cloudflare·Firebase 콘솔 작업 없음).
 대상: `ubuntu@100.89.229.73`(oracle-test3, 기존 서비스와 공용 VM)의 `~/letsalarm`, Compose 프로젝트 **`letsalarm`만**.
 운영 기준점: [deploy/README](../deploy/README.md) 기록상 release `20261018T223644Z`, Flyway **V1·V2**, Firebase 모드(`auth=FIREBASE, push=FCM`).
 배포 전에 VM에서 이 값이 맞는지 다시 확인한다(3.2).
@@ -10,8 +10,8 @@
 | # | 결정 | 권장 | 비고 |
 |---|---|---|---|
 | 1 | 1절 묶음을 한 번에 배포 | 승인 | Flyway V3·V4·V5가 서버 기동 때 **자동 적용**된다. 초대 영수증 봉인은 **운영 DB 행을 바꾸고 롤백 비호환**이다(4.3) |
-| 2 | 사전 조건(2절)의 사용자 작업 | `APP_MASTER_KEY` VM 외부 보관 확인 | 키를 잃으면 봉인 영수증·세션·초대·푸시 토큰 암호문을 모두 못 연다 |
-| 3 | 배포 전 로컬 리허설(2.4) | 승인 | 운영 release 코드와 가장 가까운 코드로 V2 → V5 → 롤백 → 재상향을 한 번 돌려 본다 |
+| 2 | 사전 조건(2절)의 사용자 작업 | `APP_MASTER_KEY` VM 외부 보관 — **사용자 확인 완료(2026-10-24)** | 키를 잃으면 봉인 영수증·세션·초대·푸시 토큰 암호문을 모두 못 연다 |
+| 3 | 배포 전 로컬 리허설(2.4) | **완료**(8절) | `6099b94` ↔ `9e814b0`로 V2 → V5 → 코드 되돌리기 → 재상향 → 스키마 되돌리기 → 재상향 모두 통과. 리허설 중 서버 수정 1건(`unseal-receipts`, 리뷰 대상) |
 | 4 | HTTPS 방식(5절) | **(a) Cloudflare Tunnel + `larmu.app`**, 베타 전까지 Cloudflare Access로 제한 | 사용자 작업: 터널 토큰, Access 정책, Firebase 승인 도메인 |
 | 5 | HTTPS 전 임시 확인 경로 | SSH 로컬 포워드로 `http://localhost:<port>` | 브라우저가 secure context로 보므로 웹 로그인·보조 울림을 HTTPS 없이 수동 확인할 수 있다(5.4) |
 
@@ -46,16 +46,16 @@
 | # | 조건 | 담당 | 확인 방법 |
 |---|---|---|---|
 | 2.1 | **운영 DB 백업과 복원 확인**: 배포 직전 수동 백업 1개, checksum, 임시 DB 복원 리허설 | 에이전트(배포 승인 뒤) | 3.3 명령. 복원 DB에서 `flyway_schema_history` 1·2를 확인하고 행 수가 0이 아닌지 본 뒤 임시 DB 삭제 |
-| 2.2 | **`APP_MASTER_KEY` VM 외부 보관** | **사용자** | VM `.env`에만 있는 키를 오프라인 등 VM 밖에 보관했는지 사용자가 확인한다(M3 체크리스트 1). 에이전트는 값을 출력·복사하지 않는다 |
+| 2.2 | **`APP_MASTER_KEY` VM 외부 보관** — **완료(사용자 확인 2026-10-24)** | **사용자** | VM `.env`에만 있는 키를 오프라인 등 VM 밖에 보관했는지 사용자가 확인한다(M3 체크리스트 1). 에이전트는 값을 출력·복사하지 않는다 |
 | 2.3 | `.env` 새 필수값 `LARMU_FIREBASE_AUTH_DOMAIN` | 에이전트(값은 공개값) | `letsalarm-dev` 웹 앱의 auth 도메인이며, 웹 빌드의 `VITE_FIREBASE_AUTH_DOMAIN`과 같은 값이다. 없으면 `compose config`가 `LARMU_FIREBASE_AUTH_DOMAIN required`로 멈춘다. `WEB_ORIGINS`에 실제로 쓰는 웹 출처(예: `http://100.89.229.73`, 5.4를 쓰면 `http://localhost:<port>`)가 있는지도 확인한다. 이 두 줄만 보고 `.env` 전체는 출력하지 않는다 |
-| 2.4 | **로컬 리허설**(배포 전) | 에이전트 | 별도 Compose 프로젝트(로컬 LXC, `pitr-rehearsal.sh`처럼 임시 비밀). ① 첫 커밋 `6099b94`의 서버(V1·V2, 운영 release와 가장 가까운 코드)로 DB를 만들고 합성 데이터를 넣는다. ② HEAD 이미지로 올려 V3~V5를 적용하고 스모크한다. 초대를 만들어 봉인을 확인하고 웹 울림을 등록한다. ③ 4.2 롤백(unseal → ringer 정리 → 옛 이미지)과 옛 코드 스모크. ④ 4.4 재상향. 운영 데이터는 쓰지 않는다. 운영 release 바이너리 자체로 하는 확인은 VM에서만 가능하다. 공용 VM에 두 번째 프로젝트를 띄우지 않으므로 이 부분은 남는 위험으로 둔다 |
+| 2.4 | **로컬 리허설**(배포 전) — **완료 2026-10-24, 8절** | 에이전트 | 별도 Compose 프로젝트(로컬 LXC, `pitr-rehearsal.sh`처럼 임시 비밀). ① 첫 커밋 `6099b94`의 서버(V1·V2, 운영 release와 가장 가까운 코드)로 DB를 만들고 합성 데이터를 넣는다. ② HEAD 이미지로 올려 V3~V5를 적용하고 스모크한다. 초대를 만들어 봉인을 확인하고 웹 울림을 등록한다. ③ 4.2 롤백(unseal → ringer 정리 → 옛 이미지)과 옛 코드 스모크. ④ 4.4 재상향. 운영 데이터는 쓰지 않는다. 운영 release 바이너리 자체로 하는 확인은 VM에서만 가능하다. 공용 VM에 두 번째 프로젝트를 띄우지 않으므로 이 부분은 남는 위험으로 둔다 |
 | 2.5 | **배포 순서: 서버 먼저, 웹은 그 뒤** | 에이전트 | 새 웹은 로그인에 `deviceName`을 보내는데 이전 서버는 이를 400으로 거부한다(14.9). 3.5에서 서버만 먼저 바꿔 확인한 뒤 Caddy(새 `web/dist`)를 올린다. 한 번에 `up`해도 caddy가 `server: service_healthy`에 의존하므로 순서는 지켜지지만, 서버만 먼저 확인하는 쪽이 판단이 쉽다. 되돌릴 때는 **웹도 함께** 옛 release로 돌린다 |
 | 2.6 | 자원 여유 | 에이전트 | `free -h`(MemAvailable 2GB 이상), `df -h /`(80% 미만), 기존 서비스 지연·OOM 없음. 하나라도 어긋나면 보류(deploy/README) |
 | 2.7 | 로컬 검증 통과 | 에이전트 | 배포 커밋을 **깨끗한 worktree**로 빌드한다(다른 작업의 미커밋 변경 제외). `:shared:jvmTest :server:test`, `:shared:storage:jvmTest`, `pnpm -C web test`·`build`·`test:e2e`(Caddy 포함)·`test:contract`, `compose config` |
 
 ## 3. 단계별 명령
 
-L = 로컬 LXC, V = VM(`ubuntu@100.89.229.73`). 무거운 명령은 `larmu-heavy`로 하나씩 실행한다. `<ID>`는 새 release의 UTC ID이고, `<직전 ID>`는 3.2에서 확인한 현재 release다(기록상 `20261018T223644Z`).
+L = 로컬 LXC, V = VM(`ubuntu@100.89.229.73`). 무거운 명령은 `/home/devuser/bin/larmu-heavy`로 하나씩 실행한다(비로그인 셸의 `PATH`에는 없다). `<ID>`는 새 release의 UTC ID이고, `<직전 ID>`는 3.2에서 확인한 현재 release다(기록상 `20261018T223644Z`).
 `.env`, `firebase.env`, `compose config` 전체 출력은 비밀을 담으므로 출력하지 않는다. 기존 컨테이너에는 어떤 명령도 실행하지 않는다.
 
 ### 3.1 빌드·전송 (L)
@@ -65,14 +65,17 @@ c=<승인된 커밋>; ID=$(date -u +%Y%m%dT%H%M%SZ); w=$HOME/larmu-release-$ID
 git worktree add --detach "$w" "$c"
 # 웹 빌드 env: web/.env.local(600, letsalarm-dev 웹 설정)을 worktree에 복사만 한다(커밋·출력 금지). VITE_API_BASE_URL=/api/v1
 install -m 600 web/.env.local "$w/web/.env.local"
-cd "$w"
-larmu-heavy ./gradlew -PenableAndroid=false -PenableIos=false :shared:jvmTest :server:test :server:installDist --no-daemon
-larmu-heavy pnpm -C web install --frozen-lockfile && larmu-heavy pnpm -C web build && larmu-heavy pnpm -C web test
+cd "$w"; H=/home/devuser/bin/larmu-heavy
+$H ./gradlew -PenableAndroid=false -PenableIos=false :shared:jvmTest :server:test :server:installDist --no-daemon
+$H pnpm -C web install --frozen-lockfile && $H pnpm -C web test:contract   # :server:test 바로 뒤(골든이 소스보다 새것)
+$H ./gradlew :shared:storage:jvmTest --no-daemon
+$H pnpm -C web build && $H pnpm -C web test && LARMU_CADDY=<caddy 2.10.0> $H pnpm -C web test:e2e
 s=$(mktemp -d); mkdir -p "$s/deploy" "$s/web"
 cp -a server/build/install/server "$s/server"; cp -a web/dist "$s/web/dist"
 cp -a deploy/compose.oracle.yaml deploy/Caddyfile deploy/server-runtime.Dockerfile deploy/backup "$s/deploy/"
 tar -C "$s" -czf "$HOME/letsalarm-$ID.tgz" . && sha256sum "$HOME/letsalarm-$ID.tgz"
 scp "$HOME/letsalarm-$ID.tgz" ubuntu@100.89.229.73:letsalarm/releases/
+cd - && git worktree remove --force "$w" && rm -rf "$s"   # worktree 안에 복사한 web/.env.local도 함께 지운다
 ```
 
 V: `mkdir ~/letsalarm/releases/<ID> && tar -C ~/letsalarm/releases/<ID> -xzf ~/letsalarm/releases/letsalarm-<ID>.tgz`. 이어서 `sha256sum`이 L의 값과 같은지 본다.
@@ -96,6 +99,7 @@ dcold exec -T postgres psql -U alarm -d alarm -Atc "
   SELECT 'users_over_3_devices', count(*) FROM (SELECT user_id FROM devices WHERE alarm_enabled AND revoked_at IS NULL GROUP BY user_id HAVING count(*) > 3) t;"
 # 이전·새 jar의 마이그레이션 목록(VM에 unzip 없음): 새 쪽에 V3·V4·V5만 더해졌는지
 for d in "$old" "$release"; do python3 -c 'import sys,zipfile;print(sorted(n for n in zipfile.ZipFile(sys.argv[1]).namelist() if n.startswith("db/migration/V")))' "$d/server/lib/server.jar"; done
+ls "$old"/server/lib/flyway-*.jar "$release"/server/lib/flyway-*.jar   # 옛 release가 V5 DB에서 뜨는 근거는 Flyway의 future 허용(4.2): 버전을 기록한다
 ```
 
 모두 개수만 본다. 영수증·세션 내용은 출력하지 않는다.
@@ -118,8 +122,9 @@ dcold exec -T postgres dropdb -U alarm "$restore_db"
 ### 3.4 이미지·설정 (V)
 
 ```bash
-cp -p "$base/.env" "$base/.env.bak-<ID>"                          # 600 유지
-# 2.3: LARMU_FIREBASE_AUTH_DOMAIN 줄이 없으면 추가한다(값은 letsalarm-dev auth 도메인, 비밀 아님).
+# 2.3을 먼저: LARMU_FIREBASE_AUTH_DOMAIN(값은 letsalarm-dev auth 도메인, 비밀 아님)과 WEB_ORIGINS(실제로 쓰는 웹 출처).
+# 그다음 백업한다 — 롤백(4.2 ④)이 이 백업으로 돌아가도 새 필수값이 남아, 재상향(4.4)에서 빠지지 않는다.
+cp -p "$base/.env" "$base/.env.bak-<ID>"                          # 600 유지, 옛 SERVER_IMAGE
 docker build -f "$release/deploy/server-runtime.Dockerfile" -t "letsalarm-server:<ID>" "$release"
 docker image inspect --format '{{.Id}} {{.Architecture}}' "letsalarm-server:<ID>"     # arm64
 sed -i 's|^SERVER_IMAGE=.*|SERVER_IMAGE=letsalarm-server:<ID>|' "$base/.env"
@@ -177,17 +182,28 @@ ln -sfn "$release" "$base/current"
 ### 4.2 코드만 되돌리기 (스키마 V5 유지) — 기본 롤백
 
 옛 release(`<직전 ID>`)의 서버·웹·Caddyfile로 함께 돌린다. V3·V4·V5는 추가만 한 변경이라 옛 코드가 그대로 쓸 수 있다. 다만 봉인과 V5 CHECK 때문에 **다음 순서를 지킨다**.
+3절의 셸 함수·변수에 기대지 않고 **새 셸에서** 그대로 실행한다(deploy/README도 되돌리기에 `dc` 함수를 쓰지 않는다).
 
 ```bash
-dc stop server                                                     # ① 새 서버 중지(새 봉인·Housekeeping 재봉인 방지)
-dc run --rm --no-deps server unseal-receipts                       # ② 봉인 해제(새 이미지·같은 APP_MASTER_KEY). 로그: opened=<n> unreadable=<m>
-dc exec -T postgres psql -U alarm -d alarm -c \
+base="$HOME/letsalarm"; new="$base/releases/<ID>"; prev="$base/releases/<직전 ID>"; fb=(--env-file "$base/firebase.env")
+newc()  { docker compose -p letsalarm --env-file "$base/.env" "${fb[@]}" -f "$new/deploy/compose.oracle.yaml" "$@"; }
+prevc() { docker compose -p letsalarm --env-file "$base/.env" "${fb[@]}" -f "$prev/deploy/compose.oracle.yaml" "$@"; }
+newc stop server                                                        # ① 새 서버 중지(새 봉인·Housekeeping 재봉인 방지)
+date -u +%Y-%m-%dT%H:%M:%SZ > "$base/records/<ID>-rollback-at.txt"      # ① 중지 시각 = 4.4의 rollback_at
+v=$(newc exec -T postgres psql -U alarm -d alarm -Atc "SELECT max(version::int) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+echo "schema $v"                                                        # 5가 아니면 ②·③을 건너뛴다(아래)
+newc run --rm --no-deps server unseal-receipts                          # ② 봉인 해제(새 이미지·같은 APP_MASTER_KEY). 로그: opened=<n> unreadable=<m>
+newc exec -T postgres psql -U alarm -d alarm -c \
   'UPDATE devices SET ringer_enabled_at = NULL WHERE ringer_enabled_at IS NOT NULL;'   # ③ V5 울림 등록 정리
-cp -p "$base/.env.bak-<ID>" "$base/.env"                            # ④ 옛 SERVER_IMAGE
-docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" \
-  -f "$base/releases/<직전 ID>/deploy/compose.oracle.yaml" up -d --no-build --wait   # ⑤ 옛 release(옛 웹 포함)
-ln -sfn "$base/releases/<직전 ID>" "$base/current"
+cp -p "$base/.env.bak-<ID>" "$base/.env"                                 # ④ 옛 SERVER_IMAGE(새 필수값은 3.4 순서대로 남아 있음)
+prevc up -d --no-build --wait                                           # ⑤ 옛 release(옛 웹 포함)
+ln -sfn "$prev" "$base/current"
 ```
+
+**분기 — V5 전에 실패했을 때**: `schema`가 5가 아니면(3.5에서 V3~V5 적용 중 실패) ②·③을 건너뛰고 ④·⑤만 한다.
+그 경우 새 서버가 한 번도 떠 있지 않았으므로 봉인(기동 60초 뒤 Housekeeping)도 울림 등록도 생긴 적이 없고, ③의 열은 아직 없다.
+PostgreSQL DDL은 트랜잭션이라 실패한 마이그레이션은 반쯤 남지 않는다. `flyway_schema_history`에 `success = f` 행이 남았으면 그 행만 지운 뒤 다시 시도한다.
+`unseal-receipts`는 마이그레이션도 Firebase 초기화도 하지 않고 DB를 있는 그대로 연다(이 문서와 함께 고친 서버 동작, 8절). 그래서 새 서버가 설정 문제로 뜨지 못한 경우에도 ②를 실행할 수 있다.
 
 | 단계 | 왜 | 위험·데이터 손실 |
 |---|---|---|
@@ -205,14 +221,56 @@ ln -sfn "$base/releases/<직전 ID>" "$base/current"
 
 ### 4.4 다시 올릴 때(4.2 뒤 재상향)
 
-서버를 멈춘 상태에서, 새 이미지를 띄우기 **직전에** [s1-verification](s1-verification.md) 11.5의 “다시 V4 코드로 올릴 때 정리” SQL을 실행한다. `:rollback_at`은 새 이미지를 멈춘 시각이다.
+서버를 멈춘 상태에서, 새 이미지를 띄우기 **직전에** [s1-verification](s1-verification.md) 11.5의 “다시 V4 코드로 올릴 때 정리” SQL을 실행한다. `rollback_at`은 4.2 ①에서 남긴 시각이다.
 옛 코드가 바꾼 수정자·소유권 원인을 정리해 틀린 이름이 보이지 않게 한다. 봉인은 Housekeeping이 다시 하고, 웹 울림은 사용자가 다시 켠다.
+`psql -c`는 변수를 치환하지 않으므로 stdin으로 넘기고 `:'rollback_at'::timestamptz`로 쓴다(이 형태 그대로 8절 리허설에서 실행했다).
+
+```bash
+base="$HOME/letsalarm"; new="$base/releases/<ID>"; prev="$base/releases/<직전 ID>"; fb=(--env-file "$base/firebase.env")
+newc()  { docker compose -p letsalarm --env-file "$base/.env" "${fb[@]}" -f "$new/deploy/compose.oracle.yaml" "$@"; }
+prevc() { docker compose -p letsalarm --env-file "$base/.env" "${fb[@]}" -f "$prev/deploy/compose.oracle.yaml" "$@"; }
+prevc stop server
+prevc exec -T postgres psql -U alarm -d alarm -v ON_ERROR_STOP=1 -v rollback_at="$(cat "$base/records/<ID>-rollback-at.txt")" <<'SQL'
+BEGIN;
+UPDATE alarms SET updated_by = owner_user_id WHERE scope = 'PERSONAL';
+UPDATE alarms SET updated_by = NULL WHERE scope = 'GROUP' AND updated_at > :'rollback_at'::timestamptz;
+UPDATE alarms SET updated_by = created_by WHERE scope = 'GROUP' AND revision = 1 AND updated_by IS NULL;
+UPDATE groups SET owner_changed_at = NULL, owner_change_reason = NULL, previous_owner_id = NULL WHERE updated_at > :'rollback_at'::timestamptz;
+UPDATE alarms SET updated_by = NULL WHERE updated_by IN (SELECT id FROM users WHERE deletion_status = 'DELETED');
+UPDATE groups SET previous_owner_id = NULL WHERE previous_owner_id IN (SELECT id FROM users WHERE deletion_status = 'DELETED');
+COMMIT;
+SQL
+sed -i 's|^SERVER_IMAGE=.*|SERVER_IMAGE=letsalarm-server:<ID>|' "$base/.env"
+newc up -d --no-build --no-deps --wait --wait-timeout 300 server && newc up -d --no-build --wait && ln -sfn "$new" "$base/current"
+```
+
 옛 코드가 돌던 동안 늘어난 기기는 유지되고(새 활성화만 막힘), 웹 세션은 다음 로그인 때 1개로 줄어든다.
 
 ### 4.5 스키마까지 되돌리기 (V2로) — 사용자 승인 필요
 
-4.2를 마친 뒤(옛 이미지가 돌거나 서버가 멈춘 상태)에만 실행한다. 새 코드가 도는 중에 열을 지우면 그 코드의 쿼리가 실패한다.
-순서는 V5 → V4 → V3이고, SQL은 근거 문서의 것을 그대로 쓴다: 14.6의 2번(V5), 11.5의 2번(V4, V3 줄 포함).
+4.2의 ②·③을 마친 뒤, **반드시 서버를 멈춘 상태에서만** 실행한다(`prevc stop server` 또는 `newc stop server`, 4.2의 함수).
+서버·워커·Housekeeping이 도는 중에 여러 테이블에 `DROP COLUMN`(ACCESS EXCLUSIVE)을 한 트랜잭션으로 걸면, 잠금 경합과 교착이 생기고 도는 코드의 쿼리가 실패한다.
+SQL은 14.6의 2번(V5)과 11.5의 2번(V4)에 V3 줄의 주석을 푼 것이다(8절 리허설에서 이대로 실행했다).
+
+```bash
+prevc stop server
+prevc exec -T postgres psql -U alarm -d alarm -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+ALTER TABLE sessions DROP CONSTRAINT sessions_reason_revoked, DROP COLUMN revoked_reason;
+ALTER TABLE devices DROP CONSTRAINT devices_ringer_live_web, DROP COLUMN ringer_enabled_at;
+ALTER TABLE users DROP COLUMN plan;
+DELETE FROM flyway_schema_history WHERE version = '5';
+ALTER TABLE alarms DROP COLUMN updated_by;
+ALTER TABLE groups DROP CONSTRAINT groups_owner_change_complete,
+  DROP COLUMN previous_owner_id, DROP COLUMN owner_change_reason, DROP COLUMN owner_changed_at, DROP COLUMN color;
+ALTER TABLE devices DROP COLUMN display_name;
+DELETE FROM flyway_schema_history WHERE version = '4';
+DROP TABLE device_alarm_acks;
+DELETE FROM flyway_schema_history WHERE version = '3';
+COMMIT;
+SQL
+prevc up -d --no-build --wait
+```
 
 | 되돌리는 것 | 사라지는 데이터 |
 |---|---|
@@ -241,7 +299,7 @@ Play 개인정보처리방침 URL, 초대 App Links(`https://larmu.app/invite`, 
 | TLS 종료 | Cloudflare 엣지. Cloudflare가 요청 내용(쿠키·알람 제목)을 처리하므로 개인정보처리방침에 처리자로 적는다 | VM의 Caddy(제3자 없음) |
 | 사용자 작업 | Cloudflare Zero Trust에서 터널 생성 → **토큰**(VM `~/letsalarm/cloudflared.env` 600, stdin 파이프로 전송). Public Hostname `larmu.app` → `http://caddy:80`(DNS CNAME 자동). **Access** 애플리케이션과 허용 이메일 정책. **Firebase 승인 도메인에 `larmu.app` 추가** | Tailscale 관리 콘솔에서 MagicDNS·HTTPS Certificates 켜기, 호스트 명령 승인, **Firebase 승인 도메인에 ts.net 이름 추가**. 인증서 투명성 로그에 tailnet 이름이 공개된다 |
 | 장점 | 제품 목표(D3·I4)와 같음, 방화벽 무변경, 엣지 TLS·DDoS 완화, Access로 베타 전 차단 | 공개 노출 없음, 제3자 TLS 종료 없음, HTTPS 전용 기능의 내부 시험만이라면 빠름 |
-| 단점 | Cloudflare 의존, 컨테이너 1개 추가(메모리 약 64MiB 예산 필요), 클라이언트 IP 처리 변경 필요, Access가 App Links·앱 API를 막지 않게 경로 예외 필요 | 실사용자 불가, 호스트 수준 작업과 갱신 부담, `larmu.app` 작업은 결국 다시 해야 함. Funnel로 공개해도 ts.net 주소·대역폭 제한이라 비권장 |
+| 단점 | Cloudflare 의존, 컨테이너 1개 추가(메모리 약 64MiB — 기존 서비스·OS 보호 예산 4GB/0.60 CPU를 건드리지 않고 **우리 앱 예산 안에서** 떼어 낸다), 클라이언트 IP 처리 변경 필요, Android 앱이 Access를 통과하는 방법 필요(5.3) | 실사용자 불가, 호스트 수준 작업과 갱신 부담, `larmu.app` 작업은 결국 다시 해야 함. Funnel로 공개해도 ts.net 주소·대역폭 제한이라 비권장 |
 
 ### 5.3 권장: (a) Cloudflare Tunnel, 베타 전까지 Access 제한 (m4-m5-plan D3 권장안과 같음)
 
@@ -249,15 +307,27 @@ Play 개인정보처리방침 URL, 초대 App Links(`https://larmu.app/invite`, 
 
 | 항목 | 변경 | 영향 |
 |---|---|---|
-| `cloudflared` | `compose.oracle.yaml`에 서비스 추가: 이미지 digest 고정(arm64 포함), `tunnel --no-autoupdate run`, 토큰은 env 파일로만, `mem_limit`·`cpus`, 포트 없음, 네트워크 안 **고정 IP** | 자원 예산 갱신(deploy/README) |
-| 클라이언트 IP | Caddy가 **cloudflared 고정 IP에서 온 요청만** `CF-Connecting-IP`를 믿고, 그 값을 `X-Forwarded-For`로 서버에 한 번만 넘긴다. Tailscale로 들어온 요청(호스트 게이트웨이)은 믿지 않는다 | 이걸 안 하면 모든 사용자가 cloudflared IP 하나로 보여 레이트리밋을 함께 소모한다 |
+| `cloudflared` | `compose.oracle.yaml`에 서비스 추가: 이미지 digest 고정(arm64 포함), `tunnel --no-autoupdate run`, 토큰은 env 파일로만, `mem_limit`·`cpus`, 포트 없음. **새 내부 네트워크 `tunnel`**(`internal: false` — 아웃바운드 필요)에 cloudflared와 caddy만 붙인다. `letsalarm_default`는 건드리지 않으므로 postgres가 재생성되지 않는다(고정 IP 방식은 기존 네트워크의 IPAM을 바꿔야 해 네트워크를 다시 만들게 되므로 쓰지 않는다) | 자원 예산 갱신(deploy/README, 우리 앱 예산 안) |
+| 클라이언트 IP | Caddy에 **호스트에 공개하지 않는 내부 전용 리스너**(예: `:8081`)를 두고, 터널의 Public Hostname은 `http://caddy:8081`로 보낸다. 그 리스너에서만 `CF-Connecting-IP`를 `X-Forwarded-For`로 서버에 한 번 넘긴다. Tailscale로 들어오는 `:80`은 지금처럼 `{remote_host}`를 쓴다. `:8081`에 닿을 수 있는 것은 cloudflared와 우리 컨테이너뿐이다 | 이걸 안 하면 모든 사용자가 cloudflared IP 하나로 보여 레이트리밋을 함께 소모하고, `:80`에서 믿으면 tailnet에서 IP를 속일 수 있다 |
 | Secure 쿠키 | `WEB_COOKIE_SECURE=true` → 쿠키 이름 `__Host-la_session` | 기존 웹 세션은 한 번 끝나고 모두 다시 로그인한다. 이후 Tailscale HTTP로는 웹 로그인이 안 된다(health·운영 점검용으로만 남음). Android 세션(bearer)은 영향 없음 |
 | Origin | `WEB_ORIGINS=https://larmu.app`(HTTP 출처 제거) | CSRF·Origin 검사 기준 |
-| HSTS | `.app`은 이미 브라우저에 HSTS 프리로드된 TLD다. 그래도 응답에 `Strict-Transport-Security: max-age=31536000`을 넣는다. Caddy에서 cloudflared IP로 온 요청에만 붙이거나 Cloudflare 엣지 설정으로 한다(둘 중 하나) | HTTP 응답의 HSTS는 무시되므로 Tailscale HTTP 경로에는 붙이지 않는다 |
+| HSTS | `.app`은 이미 브라우저에 HSTS 프리로드된 TLD다. 그래도 `:8081`(터널, 바깥은 늘 HTTPS) 리스너의 응답에만 `Strict-Transport-Security: max-age=31536000`을 넣는다 | Tailscale HTTP `:80`에는 붙이지 않는다(HTTP 응답의 HSTS는 무시됨) |
 | Firebase | 승인 도메인에 `larmu.app` 추가(사용자). 웹 API 키를 HTTP referrer(`larmu.app/*`, `localhost`)로 제한하는 것은 권장 강화 항목 | CSP `frame-src`는 지금 auth 도메인 그대로. Safari의 제3자 저장소 차단으로 팝업 로그인이 막히면, auth 도메인을 `larmu.app`으로 두는 방식(`/__/auth` 프록시)을 그때 검토한다 |
-| Access 예외 | `/.well-known/assetlinks.json`(App Links 검증기), `/api/*`(Android 앱. 자체 인증이 있음)는 Access 우회 또는 서비스 토큰. 웹 화면은 Access 쿠키가 같은 호스트의 `/api`에도 적용된다 | 정책을 잘못 두면 앱 로그인과 App Links 검증이 실패한다 |
-| 공개 노출 | 위협 모델이 Tailscale 내부에서 인터넷으로 바뀐다. 레이트리밋 점검, 감사 로그, 업타임 감시(PRD M7 항목)를 앞당긴다 | Access 해제(베타 공개) 전에 완료 |
+| Access 범위 | 베타 전에는 **호스트 전체(`/api/*` 포함)를 Access로 막는다**(5.3.1). 예외는 `/.well-known/assetlinks.json`(App Links 검증기, 정적 파일)뿐이다. 웹 화면은 Access 로그인 뒤 같은 호스트의 `/api` 요청에도 그 쿠키가 쓰인다 | 정책을 잘못 두면 앱 로그인과 App Links 검증이 실패한다 |
+| 공개 노출 | 위협 모델이 Tailscale 내부에서 인터넷으로 바뀐다. 레이트리밋 점검(위 클라이언트 IP 포함), 감사 로그, 업타임 감시(PRD M7 항목)를 앞당긴다 | **`/api/*`가 Access 밖으로 나가기 전**(베타 공개, 또는 5.3.1의 B를 고를 때는 터널 개통 전)에 완료 |
 | 정적 문서 | `/privacy`·`/terms`·`/support`(ko/en), 운영자·문의 이메일은 D7 | Play 제출 전 필요, I4 자체에는 필수 아님 |
+
+#### 5.3.1 베타 전 `/api/*`를 어떻게 둘까
+
+| | A. `/api/*`도 Access로 막음(**권장**) | B. `/api/*`는 Access 우회 |
+|---|---|---|
+| 노출 | 터널을 열어도 Access 통과자만 API에 닿는다 | 터널을 여는 순간 API가 인터넷에 공개된다(인증은 있지만 로그인·초대 미리보기·health 같은 입구와 레이트리밋이 바로 표적) |
+| 선행 조건 | 레이트리밋·감사·감시는 Access 해제(베타 공개) 전까지 | 레이트리밋·감사·감시를 **터널 개통 전**에 끝내야 한다 |
+| 웹 | Access 로그인(허용 이메일) → 같은 호스트 쿠키로 `/api`까지 | 그대로 |
+| Android 앱 | 아래 둘 중 하나: ① 베타 전 내부 시험은 지금처럼 **Tailscale HTTP**로 서버에 붙는다(I1, tailnet 기기) ② tailnet 밖 시험자는 **Access 서비스 토큰**(`CF-Access-Client-Id`/`CF-Access-Client-Secret` 헤더)을 내부 시험 빌드에만 빌드 때 넣는다(저장소에 두지 않음, APK에서 꺼낼 수 있으므로 보안이 아니라 출입 통제일 뿐, 베타 공개 때 폐기) | Access 없이 붙는다 |
+| 공개 전환 | Access 해제 = 공개. 그 전에 레이트리밋·감사·감시 완료 | 이미 공개 |
+
+권장: **A**. 보호 공백이 없고, 선행 작업을 베타 공개 직전까지 미룰 수 있다. Android는 ①을 기본으로 하고, tailnet 밖 시험자가 생기면 ②를 쓴다.
 
 ### 5.4 HTTPS 전 임시 수동 확인 경로 (변경 없음)
 
@@ -281,7 +351,44 @@ Play 개인정보처리방침 URL, 초대 App Links(`https://larmu.app/invite`, 
 
 ## 7. 이 문서에서 정하지 않은 것·남는 위험
 
-- 운영 release 바이너리(V1·V2) 자체가 V5 DB에서 기동하는지는 VM에서만 확인할 수 있다. 2.4는 가장 가까운 코드(`6099b94`)로 확인한다.
+- 운영 release 바이너리(V1·V2) 자체가 V5 DB에서 기동하는지는 VM에서만 확인할 수 있다. 8절은 가장 가까운 코드(`6099b94`)로 확인했고, 3.2에서 두 release의 Flyway jar 버전을 기록해 근거(future 버전 허용)를 맞춰 본다.
 - HTTP 출처의 웹 Google 로그인 가능 여부(R3)는 확인하지 않았다. 5.4 경로로 우회한다.
 - PITR은 여전히 oracle 구성에 없다. 같은 VM의 일일 `pg_dump`뿐이라 VM 소실 보호와 RPO 5분은 아니다(deploy/README).
 - Actions 커밋 SHA 고정(O15), 문구 계약 크기(O19)는 배포와 무관한 이관 항목이다.
+
+## 8. 로컬 리허설 결과 (2026-10-24, 2.4)
+
+도구: [`deploy/rehearsal/upgrade-rollback.sh`](../deploy/rehearsal/upgrade-rollback.sh) `<옛 installDist> <새 installDist> [--schema]`와 합성 트래픽 [`driver.py`](../deploy/rehearsal/driver.py).
+PostgreSQL은 운영과 같은 digest 이미지를 전용 컨테이너 `larmu-rehearsal-pg`(127.0.0.1:25432, 끝나면 익명 볼륨과 함께 삭제)로 띄웠다. 서버는 installDist JVM(127.0.0.1:28080, `AUTH_VERIFIER=dev-insecure`)이다.
+키는 실행마다 새로 만들고, 데이터는 합성 데이터만 쓴다. 운영 VM·운영 비밀은 쓰지 않았다.
+옛 서버는 `6099b94`(V1·V2, 운영 release와 가장 가까운 코드)이고, 새 서버는 `9e814b0`(master + 아래 서버 수정, V1~V5)이다. 둘 다 별도 worktree에서 빌드했다.
+
+합성 데이터: 사용자 5명(A Owner, B Admin, C 탈퇴 요청, D 나중 가입, E 웹 전용), 기기 5대(Android), 그룹 2개, 개인 알람 2개와 그룹 알람, 참여와 원격 해제 동의.
+초대 3개 중 하나는 아껴 뒀다가 재전송 확인에 쓴다. C의 탈퇴 요청(상태 토큰)과 E의 웹 세션 2개도 넣었다. 봉인 대상 영수증은 초대 3개와 탈퇴 요청 1개다.
+
+| 단계 | 결과 | 시간(로컬) | 확인한 것 |
+|---|---|---|---|
+| 1 옛 서버 + 합성 데이터 | 성공 | 기동 1초 | Flyway `1,2`, 평문 토큰 영수증 4 |
+| 1b 새 이미지 `unseal-receipts`를 V2 DB에 | 성공 | 1초 미만 | `opened=0`, Flyway `1,2` 그대로, Firebase 초기화 없음(4.2 분기의 근거) |
+| 2 새 서버(V3~V5) | 성공 | 기동 1초, 마이그레이션 3개 **14ms**, API 중단 약 1초 | Flyway `1,2,3,4,5`. 봉인은 ready **60초 뒤** 평문 0·봉인 3. 아껴 둔 초대를 같은 키로 재전송하면 같은 토큰(`Idempotency-Replayed`)이 오고, D가 그 토큰으로 가입된다. 탈퇴 상태 조회 200. 기기 이름·그룹 색·소유권 넘기기·B의 수정 기록. E의 새 웹 로그인이 이전 2개를 교체(`SESSION_REVOKED`), 울림 등록 후 `/ring-plan` 200, `alarmDeviceLimit=3` |
+| 3a **대조**: 4.2 ②·③ 없이 옛 서버 | 예상대로 실패 | — | 봉인 영수증 재전송에 `sealed:v1:…` 문자열이 본문으로 나감(HTTP 201). 울리던 브라우저 로그아웃이 **HTTP 500**(`devices_ringer_live_web` CHECK). ②·③이 왜 필요한지 확인 |
+| 3 4.2 코드만 되돌리기 | 성공 | `unseal-receipts` 1초 미만(`opened=3 unreadable=0`), 옛 서버 기동 2초 | 정리 SQL `UPDATE 1`. 옛 서버는 V5 위에서 `newer than the latest available migration (2)` 경고만 내고 기동. 읽기·재전송(같은 토큰)·쓰기(알람 수정·그룹 알람 생성·그룹 이름 변경)·울리던 브라우저 로그아웃 204·웹 세션 2개(상한 없음) |
+| 4 4.4 재상향 | 성공 | 정리 SQL 즉시, 새 서버 기동 2초, 재봉인 59초 | 4.4의 **실제 명령 형태**(`psql -v rollback_at=… <<'SQL'`, `:'rollback_at'::timestamptz`)로 실행: `UPDATE 2·2·1·1·0·0`. 롤백 동안 수정된 그룹 알람의 수정자는 NULL, 롤백 중 만든 그룹 알람은 만든 사람, 개인 알람은 소유자, 롤백 중 이름이 바뀐 G2의 소유권 변경 기록은 지워짐. 기기 이름·G1 색은 유지. 첫 웹 로그인이 롤백 중 세션 2개를 교체, 울림 등록이 풀려 `/ring-plan` 403 `RINGER_NOT_ENABLED` → 다시 켜면 200 |
+| 5 4.5 스키마 되돌리기 | 성공 | SQL 1초 미만, 옛 서버 기동 1초 | 4.5의 SQL(V3 포함) 그대로, Flyway `1,2`. 옛 서버 읽기·재전송 정상, 핵심 표 행 수 그대로 |
+| 5b 새 서버를 다시 V2 위에 | 성공 | 기동 1초, 봉인 60초 | V3~V5 재적용, 봉인 3, 스모크 정상 |
+
+서버 로그의 ERROR는 대조 실험(3a)의 CHECK 위반 1건뿐이었다. 같은 스크립트를 세 번 돌렸다(1회차는 드라이버 버그로 중단, 2·3회차 통과, 각 약 3분 30초 — 대부분 봉인 대기 60초 × 3).
+
+**데이터 손실 확인**(단계마다 표 행 수, 스크립트의 `rows:` 줄):
+- 사용자·그룹·멤버십·알람·참여·초대 행은 어느 단계에서도 줄지 않았다. 늘어난 것은 각 단계의 쓰기(알람 1, 웹 로그인 기기·세션, 영수증, 감사)뿐이다.
+- 새 서버가 ready가 된 직후 행 수는 1단계 끝과 완전히 같다(마이그레이션 자체의 손실 없음). 그 뒤 영수증이 14 → 12로 준 것은 새 서버의 워커가 C의 탈퇴를 마무리하며 C의 기기·세션·영수증을 지운 것이다(설계대로): `deleted_users` 0 → 1, `receipts_of_deleted` 2 → 0(3회차 실행).
+- 4.5에서 사라지는 것은 표에 적은 열·표(V3~V5)뿐이다. 5b에서 다시 올리면 V4 backfill 규칙대로 채워지고, 나머지는 NULL로 시작한다.
+
+**리허설로 고친 것**:
+1. **서버 `9e814b0`**: `unseal-receipts`가 Flyway migrate와 Firebase 초기화 뒤에야 돌던 것을 바꿨다. 이제 마이그레이션 없이 DB를 그대로 열고, 설정된 영수증 키만 쓴다. `reapply-revocations`는 복원된 DB를 이 이미지 스키마로 올리는 migrate는 유지하고(V5 열을 쓴다) Firebase만 쓰지 않는다. 테스트는 `MaintenanceCommandTest` 3개다.
+2. 4.2: 새 셸 기준 변수·compose 호출, ① 중지 시각 기록, V5 전 실패 분기.
+3. 4.4: 실제 실행 명령.
+4. 4.5: 서버 정지 필수, V3 포함 SQL.
+
+**운영과 다른 점**: 로컬 JVM이라 기동이 1~2초다(컨테이너·healthcheck가 있는 운영은 더 길다). 데이터가 작아 마이그레이션 잠금 시간은 운영 규모를 대표하지 않는다(운영도 작은 표, 11.5). Caddy·웹·Firebase는 리허설 범위 밖이다.
+
