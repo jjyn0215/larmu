@@ -88,28 +88,42 @@ fun buildApp(config: ServerConfig, db: Db, clock: Clock = Clock.System): App {
     return App(config, db, clock, verifier, authAdmin, push)
 }
 
+/**
+ * One-off maintenance commands (`server <command> …`); false: [args] name none, start the service. Neither builds the service's
+ * app, so neither needs Firebase (sign-in and push are not used) — a runbook step must work when the service cannot start.
+ */
+internal fun runCommand(args: Array<String>, config: ServerConfig): Boolean {
+    when (args.firstOrNull()) {
+        "unseal-receipts" -> {
+            // Rollback runbook step (docs/deploy-plan.md 4.2, s1-verification 13.3), with the service stopped, before starting an
+            // image without sealing. The database as it is: a rollback tool never migrates it forward.
+            Db.open(config, migrate = false).use { db ->
+                val (opened, unreadable) = runBlocking { db.tx { unsealReceipts(config.keys.receipt) } }
+                log.info("unsealed receipts opened={} unreadable={}", opened, unreadable)
+            }
+        }
+        "reapply-revocations" -> {
+            // Restore runbook step (PRD 6.7): re-apply the external revocation journal before the service is opened again. The
+            // restored database is migrated to this image first, as the server about to serve it would (its SQL writes V5 columns).
+            val dir = File(requireNotNull(args.getOrNull(1)) { "usage: reapply-revocations <journal-dir>" })
+            Db.open(config).use { db ->
+                val api = Api(App(config, db, Clock.System, DisabledIdTokenVerifier, NoopAuthAdmin, DisabledPushSender))
+                val entries = api.rights.readJournal(dir)
+                val applied = runBlocking { db.tx { with(api.rights) { reapply(entries, api.accounts) } } }
+                log.info("reapplied revocations entries={} applied={}", entries.size, applied)
+            }
+        }
+        else -> return false
+    }
+    return true
+}
+
 fun main(args: Array<String>) {
     val config = ServerConfig.fromEnvironment()
     log.info("starting {}", config)
+    if (runCommand(args, config)) return
     val db = Db.open(config)
     val app = buildApp(config, db)
-    if (args.firstOrNull() == "reapply-revocations") {
-        // Restore runbook step (PRD 6.7): re-apply the external revocation journal before the service is opened again.
-        val dir = File(requireNotNull(args.getOrNull(1)) { "usage: reapply-revocations <journal-dir>" })
-        val api = Api(app)
-        val entries = api.rights.readJournal(dir)
-        val applied = runBlocking { app.db.tx { with(api.rights) { reapply(entries, api.accounts) } } }
-        log.info("reapplied revocations entries={} applied={}", entries.size, applied)
-        db.close()
-        return
-    }
-    if (args.firstOrNull() == "unseal-receipts") {
-        // Rollback runbook step (docs/s1-verification.md 13.3): with the service stopped, before starting an image without sealing.
-        val (opened, unreadable) = runBlocking { app.db.tx { unsealReceipts(app.keys.receipt) } }
-        log.info("unsealed receipts opened={} unreadable={}", opened, unreadable)
-        db.close()
-        return
-    }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> log.error("background failure {}", e::class.simpleName, e) })
     lateinit var runtime: ServerRuntime
     val api = Api(app) { runtime.ready }

@@ -115,16 +115,18 @@ class Db(val dataSource: HikariDataSource, val database: Database, poolSize: Int
     override fun close() = dataSource.close()
 
     companion object {
-        fun open(config: ServerConfig): Db = open(config.jdbcUrl, config.dbUser, config.dbPassword, config.dbPoolSize)
+        /** [migrate] false: the database as it is, for a rollback tool that must not move the schema forward (`unseal-receipts`). */
+        fun open(config: ServerConfig, migrate: Boolean = true): Db =
+            open(config.jdbcUrl, config.dbUser, config.dbPassword, config.dbPoolSize, migrate)
 
-        fun open(jdbcUrl: String, user: String, password: String, poolSize: Int = 16): Db {
+        fun open(jdbcUrl: String, user: String, password: String, poolSize: Int = 16, migrate: Boolean = true): Db {
             val pool = HikariDataSource(HikariConfig().apply {
                 this.jdbcUrl = jdbcUrl; username = user; this.password = password
                 maximumPoolSize = poolSize; minimumIdle = 1
                 transactionIsolation = "TRANSACTION_READ_COMMITTED"
             })
             try {
-                Flyway.configure().dataSource(pool).load().migrate()
+                if (migrate) Flyway.configure().dataSource(pool).load().migrate()
                 val database = Database.connect(pool, databaseConfig = DatabaseConfig { defaultMaxAttempts = 1 })
                 return Db(pool, database, poolSize)
             } catch (failure: Exception) {
