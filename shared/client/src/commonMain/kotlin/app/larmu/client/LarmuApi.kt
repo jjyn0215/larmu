@@ -48,6 +48,7 @@ import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.ReauthRequest
 import app.larmu.shared.protocol.ReauthResponse
 import app.larmu.shared.protocol.RingPlanResponse
+import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SchedulePlanResponse
 import app.larmu.shared.protocol.SelfMembershipUpdate
 import app.larmu.shared.protocol.SessionRevokeRequest
@@ -143,6 +144,8 @@ class LarmuApi(
             return Exchange(null, "", null, ApiResult.SESSION_OWNER_CHANGED, ownerChanged = true)
         }
         val first = send(method, path, body, idempotencyKey, query, headers, session?.token)
+        // A rights re-auth (D8: a recent Google sign-in for export/deletion) is the screen's to ask, not a session to renew.
+        if (first.status == 401 && first.error?.code in RIGHTS_REAUTH) return first
         if (first.status != 401 || session == null || !auth.reauthenticate(session)) return first
         val renewed = auth.current() ?: return first
         if (renewed.userId != session.userId) return first.withOwnerChanged()
@@ -214,6 +217,12 @@ class LarmuApi(
     suspend fun updateDevice(deviceId: String, req: DeviceUpdate, key: String, store: (DeviceDto) -> Unit = {}): ApiResult<DeviceDto> =
         receiveWrite(HttpMethod.Patch, "/devices/${seg(deviceId)}", json(req), key, authenticated = true, store)
     suspend fun deleteDevice(deviceId: String, key: String) = callNoContent(HttpMethod.Delete, "/devices/${seg(deviceId)}", key = key)
+    /**
+     * S1-d “이 브라우저에서 울리기” on a WEB row (A8, plan rev 8): the app only turns it off — on is that browser's own session
+     * (403 RINGER_SELF_ONLY). Not a receive write: a browser is never an alarm device.
+     */
+    suspend fun setRinger(deviceId: String, enabled: Boolean, key: String) =
+        call<DeviceDto>(HttpMethod.Put, "/devices/${seg(deviceId)}/ringer", json(RingerUpdate(enabled)), key)
     suspend fun resyncDevice(deviceId: String, key: String) = callNoContent(HttpMethod.Post, "/devices/${seg(deviceId)}/resync", "", key)
     suspend fun setBinding(deviceId: String, alarmId: String, req: BindingUpdate, key: String) =
         call<BindingDto>(HttpMethod.Put, "/devices/${seg(deviceId)}/alarm-bindings/${seg(alarmId)}", json(req), key)
@@ -394,3 +403,6 @@ internal fun <T> Exchange.read(answer: DeserializationStrategy<T>): ApiResult<T>
         .fold({ ApiResult.Ok(it, status!!, replayed) }, { ApiResult.Failure(null, ApiStatus.Kind.BACKOFF, ApiResult.UNREADABLE_ANSWER) })
 
 internal inline fun <reified T> Exchange.read(): ApiResult<T> = read(serializer<T>())
+
+/** 401 codes that ask for `POST /sessions/reauth` (W5 비고): the session itself is fine. */
+private val RIGHTS_REAUTH = setOf("REAUTH_REQUIRED", "REAUTH_STALE")

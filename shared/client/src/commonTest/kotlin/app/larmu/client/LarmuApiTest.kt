@@ -123,4 +123,30 @@ class LarmuApiTest {
         assertIs<ApiResult.Ok<Unit>>(del.api().leaveGroup(GROUP, "leave-key-1", archive = true))
         assertEquals(Triple("DELETE", "/groups/$GROUP/members/me", mapOf("archive" to "true")), del.seen.single().let { Triple(it.method, it.path, it.query) })
     }
+
+    /** A8 (plan rev 8): a web row's 이 브라우저에서 울리기 is turned off from the app — `PUT /devices/{id}/ringer {enabled:false}`. */
+    @Test fun aWebRingerIsTurnedOffFromTheApp() = runTest {
+        val server = MockServer { json(device("web-1")) }
+        val r = server.api().setRinger("web-1", enabled = false, key = "ringer-key-1")
+        assertEquals("web-1", assertIs<ApiResult.Ok<app.larmu.shared.protocol.DeviceDto>>(r).value.deviceId)
+        val s = server.seen.single()
+        assertEquals("PUT" to "/devices/web-1/ringer", s.method to s.path)
+        assertEquals("""{"enabled":false}""", s.body)
+        assertEquals("ringer-key-1", s.headers["Idempotency-Key"])
+    }
+
+    /**
+     * W5 비고 / A8: a 401 REAUTH_REQUIRED or REAUTH_STALE (the rights API wants a recent Google sign-in, D8) is not a session
+     * to renew — no session re-auth, the answer goes back as it is so the screen asks for the Google step.
+     */
+    @Test fun aRightsReauthIsNotASessionRenewal() = runTest {
+        for (code in listOf("REAUTH_REQUIRED", "REAUTH_STALE")) {
+            val server = MockServer { json("""{"code":"$code","messageKey":"x","requestId":"r"}""", 401) }
+            val auth = StaticAuth(token = "s1", renewed = "s2")
+            val f = assertIs<ApiResult.Failure>(server.api(auth).requestExport("export-key-1"))
+            assertEquals(code, f.code)
+            assertEquals(0, auth.reauths, code)
+            assertEquals(1, server.seen.size, "not repeated")
+        }
+    }
 }
