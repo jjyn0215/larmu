@@ -89,7 +89,7 @@ class AndroidPlatformPorts(
     override val back = AndroidBackPort()
     override val haptics = AndroidHaptics(activity.window.decorView)
     override val localeFormat = AndroidLocaleFormat(activity)
-    override val account: AccountPort = SignedOutAccount
+    override val account: AccountPort = app.larmu.net.AndroidAccountPort(activity, app.larmu.net.AndroidNetwork.get(activity))
     override val groups: GroupsPort = SignedOutGroups
     override val schedules: GroupSchedulePort = SignedOutSchedules
     private val historyPort = AndroidHistoryPort(activity)

@@ -1,6 +1,7 @@
 <!-- Debug-only M0 alarm spike, M2 engine probe and P5 component catalog. Release builds never contain these components. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <!-- I1: a dev server over Tailscale/LAN speaks plain HTTP (LarmuApi allows it only with ALLOW_CLEARTEXT, debug). -->
+    <application android:usesCleartextTraffic="true">
         <activity android:name=".AlarmSpikeActivity" android:label="Larmu Spike" android:exported="true" android:launchMode="singleTop">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>

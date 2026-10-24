@@ -17,6 +17,9 @@ activity = "1.10.1"
 jb-lifecycle = "2.9.6"
 testcontainers = "1.21.0"
 work = "2.10.5"
+# I1 Google sign-in: Credential Manager + the Google ID token credential (ANDROID-CONVENTIONS, plan I1)
+credentials = "1.6.0"
+googleid = "1.2.1"
 robolectric = "4.16.1"
 androidx-test-core = "1.7.0"
 androidx-test-runner = "1.7.0"
@@ -38,6 +41,11 @@ ktor-test = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
 ktor-status-pages = { module = "io.ktor:ktor-server-status-pages", version.ref = "ktor" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
+# I1 (O6): the Android engine for :shared:client
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
+androidx-credentials-play = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
+googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 firebase-admin = { module = "com.google.firebase:firebase-admin", version.ref = "firebase-admin" }
 google-http-client-jackson2 = { module = "com.google.http-client:google-http-client-jackson2", version.ref = "google-http-client" }
 exposed-core = { module = "org.jetbrains.exposed:exposed-core", version.ref = "exposed" }

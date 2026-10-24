@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import groovy.json.JsonSlurper
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -15,9 +16,30 @@ android {
         applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 2; versionName = "0.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    // I1: where the API is and how sign-in gets its token. Release: the production origin and real Google sign-in only.
+    // Debug: -PlarmuApiBaseUrl=http://<dev host>:8080/api/v1 (cleartext allowed only here, a Tailscale/LAN dev server), and
+    // -PlarmuDevAuth=true for a server with AUTH_VERIFIER=dev-insecure (a `dev:<id>` token instead of Google, never in release).
+    // The Google web client ID and the Firebase API key come from the gitignored google-services.json of the variant (P3).
+    defaultConfig {
+        buildConfigField("String", "API_BASE_URL", "\"https://larmu.app/api/v1\"")
+        buildConfigField("boolean", "ALLOW_CLEARTEXT", "false")
+        buildConfigField("boolean", "DEV_AUTH", "false")
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-    buildTypes { debug { applicationIdSuffix = ".debug" } }
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            buildConfigField("String", "API_BASE_URL", "\"${providers.gradleProperty("larmuApiBaseUrl").getOrElse("http://10.0.2.2:8080/api/v1")}\"")
+            buildConfigField("boolean", "ALLOW_CLEARTEXT", "true")
+            buildConfigField("boolean", "DEV_AUTH", providers.gradleProperty("larmuDevAuth").getOrElse("false"))
+        }
+    }
+    buildTypes.forEach { type ->
+        val (clientId, apiKey) = googleServices(file("src/${type.name}/google-services.json"), "app.larmu" + (type.applicationIdSuffix ?: ""))
+        type.buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"$clientId\"")
+        type.buildConfigField("String", "FIREBASE_API_KEY", "\"$apiKey\"")
+    }
     // Compose MP resources reach the APK twice: as assets (read by the app: strings/bytes assets first, fonts assets only,
     // components-resources-android 1.9.3 DefaultAndroidResourceReader/FontResources) and as Java resources (only the
     // class-loader fallback when an asset is missing, e.g. host tests). Keep the assets, drop the Java copy (P5).
@@ -40,11 +62,32 @@ dependencies {
     implementation(libs.sqldelight.android.driver)
     implementation(libs.work.runtime)
     implementation(libs.coroutines)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.androidx.credentials); implementation(libs.androidx.credentials.play); implementation(libs.googleid)
     testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
     testImplementation(libs.sqldelight.sqlite.driver); testImplementation(libs.ktor.client.mock)
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
     androidTestImplementation(kotlin("test")); androidTestImplementation(kotlin("test-junit"))
     androidTestImplementation(libs.androidx.test.runner); androidTestImplementation(libs.androidx.test.ext.junit)
+}
+
+/**
+ * The web OAuth client ID (client_type 3, Credential Manager's serverClientId) and the Firebase API key for [pkg] from a
+ * google-services.json; empty when the file or the entry is missing (a release built without it has no Google sign-in).
+ */
+fun googleServices(json: File, pkg: String): Pair<String, String> {
+    if (!json.isFile) return "" to ""
+    @Suppress("UNCHECKED_CAST")
+    val root = JsonSlurper().parse(json) as Map<String, Any?>
+    @Suppress("UNCHECKED_CAST")
+    val client = (root["client"] as List<Map<String, Any?>>).firstOrNull {
+        ((it["client_info"] as Map<String, Any?>)["android_client_info"] as Map<String, Any?>)["package_name"] == pkg
+    } ?: return "" to ""
+    @Suppress("UNCHECKED_CAST")
+    val web = (client["oauth_client"] as? List<Map<String, Any?>>).orEmpty().firstOrNull { (it["client_type"] as? Number)?.toInt() == 3 }?.get("client_id") as? String
+    @Suppress("UNCHECKED_CAST")
+    val key = (client["api_key"] as? List<Map<String, Any?>>).orEmpty().firstOrNull()?.get("current_key") as? String
+    return (web ?: "") to (key ?: "")
 }
 
 // Boundary check on each variant's own APK: the test-only conformance runner must never be packaged, while the shared

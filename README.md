@@ -327,6 +327,13 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - **동시 울림에서 하나만 처리**(A5 리뷰 L2): 시안대로 `ring.nextStill`(“‘{name}’은 아직 울리고 있어요”, 잠금 중엔 일반 이름)을 화면 위 한 줄로 보이고, 마지막 울림을 끝낸 동작만 닫을 때의 토스트·시험 울림 뒤 앱 열기에 쓴다(먼저 끈 시험 울림이 남은 알람의 자동 종료 뒤 앱을 열지 않음).
   - **볼륨 키는 A8 설정**(사용자 결정 2026-10-24): 옵션 하나 “아무 동작 안 함 / 스누즈 / 해제”, 기본은 아무 동작 안 함(주머니 속 오조작 방지). 울림 화면이 그 값대로 동작하고, 잠금 해제 전에도 읽혀야 하므로 DE 저장소에 둔다. A5에서는 넣지 않았다(시스템 동작 그대로).
 
+- **실제 로그인(I1, 2026-10-25, 진행 중 — 로컬 개발 서버 범위, 운영 배포는 사용자 결정 대기)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) I1 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
+  - **Firebase SDK 없이**: Credential Manager(`GetGoogleIdOption`, serverClientId = google-services.json의 웹 OAuth 클라이언트, P3)로 받은 Google ID 토큰을 Firebase가 직접 하는 REST 호출(`identitytoolkit … accounts:signInWithIdp`, `returnSecureToken`)로 Firebase ID 토큰과 바꾼다 — 서버가 검증하는 것은 Firebase 토큰이고, 그 뒤로는 서버 세션(90일)만 쓴다. 웹 클라이언트 ID·API 키는 빌드가 변형별 google-services.json(gitignore)에서 읽어 BuildConfig로(공개 식별자, 출력·로그 없음), 없으면 Google 로그인이 꺼진다.
+  - **로그인 순서**(웹 W1과 같은 뜻): `POST /devices` → 403 `ENROLLMENT_REQUIRED`면 `POST /account/enroll`(16+ 확인은 시트에서 먼저, 정책 버전 `PolicyVersions`, 이름은 Google 이름 또는 주소 앞부분 1–40자, 표시 형식·시간대) → 같은 토큰으로 다시 `POST /devices`. 이 기기는 알람 받기로 등록을 청하고, 플랜 한도(422 `DEVICE_LIMIT_EXCEEDED`)면 받지 않는 채 로그인한다 — 기기 화면이 이유를 말한다(자동 축출 없음).
+  - **세션**: 토큰은 앱 전용 CE 설정에만(로그·toString·백업 없음), 설치 ID는 로그아웃해도 유지. 401이면 화면 없이(이미 허용한 계정을 자동 선택) 다시 받아 한 번 갱신하고, 동시에 온 401은 하나로 합친다. 로그아웃은 서버 세션을 철회해 보고(오프라인이면 생략) 이 기기에서는 언제나 지운다, 들고 있던 초대 토큰도.
+  - **개발 서버**: 디버그 빌드만 `-PlarmuApiBaseUrl=…`(평문 HTTP 허용, Tailscale/LAN)과 `-PlarmuDevAuth=true`(서버 `AUTH_VERIFIER=dev-insecure`의 `dev:<설치>:<인증 시각>` 토큰, Google 없음). 릴리스는 `https://larmu.app/api/v1`과 Google만.
+  - **로그인 전 알람 이전은 I3로**: 서버 이전은 확인(ACK) 뒤 소유를 옮겨야 해서(FR-003) 동기화와 함께 한다. 그때까지 로그인은 옮길 알람을 묻지 않고 로그인 전 알람은 이 기기에 그대로 울린다.
+
 - **계정·설정·기기·내 데이터(A8, 2026-10-25)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) A8 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **표시 설정은 앱 전체에 바로**: 12/24·주 시작은 셸이 플랫폼 형식 위에 씌워 모든 화면이 같은 값을 읽고(알람 시각·회차는 그대로), 테마는 시스템 어두운 테마가 기본값을 정하고(ANDROID-CONVENTIONS 16) 설정이 그 위에 선다. 기본 시간대는 새 알람의 시간대(기존 알람은 그대로). **지역 형식 줄은 두지 않았다** — 시안 `set.langNote`대로 날짜·주 시작의 지역 기본값은 시스템 설정을 따르고, 주 시작만 따로 고른다(시안의 지역 형식 시트는 웹·데모 몫).
   - **언어**(ANDROID-CONVENTIONS 17): Android 13+는 시스템 앱별 언어(`LocaleManager`, `locales_config.xml` — 시스템 설정에서도 보임, 거기서 바꾸면 앱이 돌아올 때 다시 읽음 — A8 리뷰 L3), 그 아래는 앱이 각 Activity 컨텍스트와 프로세스 기본값에 씌우고 다시 만든다(AppCompat 없이). 울림 화면도 같은 언어(DE 저장소라 잠금 해제 전에도).
