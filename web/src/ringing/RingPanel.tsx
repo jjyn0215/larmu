@@ -102,6 +102,7 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
       )}
       {setup ? (
         <RingSetupDialog env={env} registration={registration} start={setup} onClose={() => setSetup(null)}
+          checkStorage={() => env.openStore(userId).then((store) => { store.close(); return true; }, () => false)}
           onDone={(deviceId, from) => {
             setSetup(null);
             setOn(deviceId);

@@ -1,0 +1,24 @@
+import { defineConfig } from '@playwright/test';
+
+/*
+ * Browser tests of what jsdom cannot show (W11 review 2026-10-24): real Web Locks (steal, abort), `storage` events between
+ * tabs, IndexedDB commits across a reload, a frozen page (CDP). The installed Google Chrome is used (`channel: 'chrome'`) —
+ * nothing is downloaded. The app runs on Vite's dev server against the mock API (`?mock=e2e&ringAt=…`). Run through
+ * `larmu-heavy pnpm -C web test:e2e`; one worker, tests one after another.
+ */
+const PORT = 5199;
+export default defineConfig({
+  testDir: './e2e',
+  workers: 1,
+  fullyParallel: false,
+  timeout: 60_000,
+  reporter: 'list',
+  outputDir: './test-results',
+  use: { channel: 'chrome', headless: true, locale: 'ko-KR', baseURL: `http://127.0.0.1:${PORT}` },
+  webServer: {
+    command: `pnpm exec vite --host 127.0.0.1 --port ${PORT} --strictPort`,
+    url: `http://127.0.0.1:${PORT}`,
+    reuseExistingServer: false,
+    timeout: 60_000,
+  },
+});

@@ -10,8 +10,11 @@ import type { Occ } from './ledger';
  * (frozen, then woken; back from bfcache) therefore cannot ring again even before it notices.
  */
 export interface Beat { epoch: number; at: number }
-/** The last `/ring-plan` answer and the clock offset measured with it (W8 cache: its range is now−60 min … now+48 h). */
-export interface CachedPlan { plan: RingPlan; offset: number }
+/**
+ * The last `/ring-plan` answer, the clock offset measured with it and when it was saved (this PC's clock) — W8 cache: its range
+ * is now−60 min … now+48 h. A live leader saves it at least every 15 minutes.
+ */
+export interface CachedPlan { plan: RingPlan; offset: number; savedAt: number }
 
 export interface RoundStore {
   /** Every stored round of this account. */
@@ -48,6 +51,14 @@ const BEAT = 'beat';
 const PLAN = 'plan';
 
 export const roundDbName = (userId: string) => `larmu-ring-${userId}`;
+
+/**
+ * A round may start ringing only if it has not: no row, an earlier cycle, or this cycle still waiting. Every snooze — here or
+ * on the server — is the next cycle (review M2), so a cycle never starts twice.
+ */
+export function mayStart(stored: Occ | undefined, o: Occ): boolean {
+  return !stored || stored.cycle < o.cycle || (stored.cycle === o.cycle && stored.status === 'waiting');
+}
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
@@ -100,9 +111,7 @@ export async function openRoundStore(userId: string, factory: IDBFactory = index
       return write(async (occ, meta) => {
         if ((await currentEpoch(meta)) !== epoch) return false;
         const stored = (await req(occ.get(o.occurrenceId))) as Occ | undefined;
-        const fresh = !stored || stored.cycle < o.cycle
-          || (stored.cycle === o.cycle && (stored.status === 'waiting' || stored.status === 'snoozedHere'));
-        if (!fresh) return false;
+        if (!mayStart(stored, o)) return false;
         occ.put({ ...o, status: 'ringing', epoch });
         return true;
       });
@@ -159,13 +168,11 @@ export function memoryRoundStore(): RoundStore {
   let beat: Beat | null = null;
   let plan: CachedPlan | null = null;
   let rows = new Map<string, Occ>();
-  const fresh = (stored: Occ | undefined, o: Occ) => !stored || stored.cycle < o.cycle
-    || (stored.cycle === o.cycle && (stored.status === 'waiting' || stored.status === 'snoozedHere'));
   return {
     all: async () => new Map(rows),
     async replace(occs, e) { if (e !== epoch) return false; rows = new Map(occs.map((o) => [o.occurrenceId, o])); return true; },
     async startRing(o, e) {
-      if (e !== epoch || !fresh(rows.get(o.occurrenceId), o)) return false;
+      if (e !== epoch || !mayStart(rows.get(o.occurrenceId), o)) return false;
       rows.set(o.occurrenceId, { ...o, status: 'ringing', epoch: e });
       return true;
     },

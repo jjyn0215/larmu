@@ -33,3 +33,7 @@ __pycache__/
 *.pyc
 # Build-time CSS from ui-contract/tokens.json (web/scripts/gen-tokens-css.mjs)
 web/src/generated/
+
+# Playwright output (web/e2e)
+web/test-results/
+web/playwright-report/

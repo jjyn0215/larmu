@@ -314,12 +314,57 @@ describe('W8 scheduler (fake timers and Worker core; real background timing is t
     const old = memoryRoundStore();
     const e = await old.acquireEpoch();
     await old.savePlan({ plan: { userId: USER, serverNow: iso(T0 - 50 * 60 * MIN), generatedAt: iso(T0 - 50 * 60 * MIN), cursor: '1', from: iso(T0 - 51 * 60 * MIN),
-      to: iso(Date.now() - MIN), truncated: false, items: [] }, offset: 0 }, e);
+      to: iso(Date.now() - MIN), truncated: false, items: [] }, offset: 0, savedAt: T0 - 50 * 60 * MIN }, e);
     const c = setup({ answer: () => 'offline', store: old, epoch: e });
     c.scheduler.start();
     await flush();
     expect(c.scheduler.snapshot().size).toBe(0);
     c.scheduler.stop();
+  });
+
+  it('[W11 review H3] at start the read decides, not the cache: cached as scheduled, dismissed on the server meanwhile → no ring', async () => {
+    const T0 = LOCAL_START + MIN;
+    const store = memoryRoundStore();
+    const a = setup({ items: () => [item('o1', T0)], store, epoch: await store.acquireEpoch() });
+    a.scheduler.start();
+    await flush();
+    a.scheduler.stop();
+    await vi.advanceTimersByTimeAsync(2 * MIN); // the tab was closed; o1 is due now; the phone dismissed it meanwhile
+    const b = setup({ items: () => [item('o1', T0, { ownState: 'DISMISSED' })], store, epoch: await store.acquireEpoch() });
+    b.scheduler.start();
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(b.rings).toEqual([]);
+    b.scheduler.stop();
+  });
+
+  it('[W11 review H3] without an answer: a fresh cache rings at once; one no live leader kept (older than 16 min) waits like after a sleep', async () => {
+    const T0 = LOCAL_START + MIN;
+    const fresh = memoryRoundStore();
+    const a = setup({ items: () => [item('o1', T0)], store: fresh, epoch: await fresh.acquireEpoch() });
+    a.scheduler.start();
+    await flush();
+    a.scheduler.stop();
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    const b = setup({ answer: () => 'offline', store: fresh, epoch: await fresh.acquireEpoch() });
+    b.scheduler.start();
+    await flush();
+    expect(b.rings.flat().map((d) => d.occurrenceId)).toEqual(['o1']); // reloaded offline a minute after its time: rings
+    b.scheduler.stop();
+    // The same cache, saved 20 minutes ago: the due round waits for a read until a minute before its late window closes.
+    const old = memoryRoundStore();
+    const T1 = Date.now() + 20 * MIN;
+    const c = setup({ items: () => [item('o2', T1)], store: old, epoch: await old.acquireEpoch() });
+    c.scheduler.start();
+    await flush();
+    c.scheduler.stop();
+    await vi.advanceTimersByTimeAsync(T1 - Date.now() + MIN); // 20 minutes later, o2 a minute late, nothing saved since
+    const d = setup({ answer: () => 'offline', store: old, epoch: await old.acquireEpoch() });
+    d.scheduler.start();
+    await flush();
+    expect(d.rings).toEqual([]);
+    await vi.advanceTimersByTimeAsync(8 * MIN); // late window (10 min) minus the margin: rings from the old plan
+    expect(d.rings.flat().map((x) => x.occurrenceId)).toEqual(['o2']);
+    d.scheduler.stop();
   });
 
   it('[W11] fenced: another tab took the epoch; this scheduler rings nothing and stops', async () => {

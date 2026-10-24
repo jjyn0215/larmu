@@ -71,8 +71,8 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
       const s = new RingScheduler({
         api, userId, startTimer: env.startTimer, openEvents: env.openEvents(apiBaseUrl), isOff: (id) => ringOffSet(userId).has(id),
         // Decided here, shown in every tab of this browser (W9's ring screen follows them; sound and notification stay here).
-        onRing: (decisions) => { emitRing(decisions); leadership?.share({ type: 'ring', epoch: leading ?? 0, decisions }); },
-        onMissed: (missed) => { emitMissed(missed); leadership?.share({ type: 'missed', epoch: leading ?? 0, missed }); },
+        onRing: (decisions) => { emitRing(decisions, true); leadership?.share({ type: 'ring', epoch: leading ?? 0, decisions }); },
+        onMissed: (missed) => { emitMissed(missed, true); leadership?.share({ type: 'missed', epoch: leading ?? 0, missed }); },
         onAccountMismatch, onRingerDisabled: () => { halt(); void check(); },
         onSessionRevoked: sessionEnded, store, epoch: leading, onFenced: verify, doc: document, win: window,
       });
@@ -95,7 +95,13 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
         if (ringDevice(userId) === null) return; // turned off in another tab meanwhile
         const status = await registration.status();
         if (!live || leading === null) return;
-        if (!status) { later(); return; }
+        if (!status) {
+          // No answer (offline, server down): ring by this browser's setting from what it has (W8 cache) — only a clear answer
+          // (turned off, 403) turns ringing off (review H2). The plan's read tells when the server is back.
+          later();
+          run();
+          return;
+        }
         if (status.enabled) {
           if (ringDevice(userId) !== status.deviceId) setRingOn(userId, status.deviceId);
           run();
@@ -120,15 +126,26 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) leadership?.restored(); };
 
     (async () => {
-      const opened = await env.openStore(userId);
+      let opened: RoundStore;
+      try {
+        opened = await env.openStore(userId);
+      } catch {
+        // No IndexedDB here (some private windows): without the shared ledger one round could ring in two tabs or again after a
+        // reload, so ringing is not supported here (2.4: no fallback, review L1) — off, and the server told.
+        if (!live) return;
+        setRingOn(userId, null);
+        void registration.unregister();
+        toastRef.current.show(tRef.current('web.ring.noStorage'));
+        return;
+      }
       if (!live) { opened.close(); return; }
       store = opened;
       channel = env.channel(`larmu:${userId}`);
       leadership = new Leadership({
-        locks: env.locks(), name: ringerLockName(userId), store: opened, channel, now: () => Date.now(),
+        locks: env.locks(), name: ringerLockName(userId), store: opened, channel, now: () => Date.now(), staleMs: env.leaderStaleMs,
         onLead: (epoch) => { halt(); leading = epoch; wait = RETRY_FIRST_MS; void check(); },
         onFollow: () => { leading = null; clearTimeout(retry); halt(); },
-        onShare: (message) => { if (message.type === 'ring') emitRing(message.decisions); else emitMissed(message.missed); },
+        onShare: (message) => { if (message.type === 'ring') emitRing(message.decisions, false); else emitMissed(message.missed, false); },
       });
       leadership.start();
       // Beats and stale checks run on a Worker timer: a hidden tab keeps beating, a frozen one stops (and is taken over).

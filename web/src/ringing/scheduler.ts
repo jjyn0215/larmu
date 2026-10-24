@@ -56,6 +56,8 @@ export const SLEEP_GAP_MS = 45_000;
 export const EVENTS_DEBOUNCE_MS = 1_000;
 export const EVENTS_RETRY_MS = 30_000;
 export const RETRY_AFTER_FAILURE_MS = 60_000;
+/** A cached plan older than this was not kept by a live leader (it reads at least every 15 minutes): decide it like after a sleep. */
+export const STALE_CACHE_MS = REFRESH_EVERY_MS + 60_000;
 /** After a sleep with no answer, ring from the old plan at the latest this long before the late window closes (review M1). */
 export const HOLD_MARGIN_MS = 60_000;
 
@@ -77,6 +79,8 @@ export class RingScheduler {
   private holdUntil: number | null = null;
   /** Ledger work (reconcile, decide, the store) one step at a time. */
   private queue: Promise<void> = Promise.resolve();
+  /** The first read has answered (or failed): rounds may be decided. */
+  private loaded = false;
   private readonly now: () => number;
   private readonly onVisible = () => { if (this.deps.doc?.visibilityState !== 'hidden') void this.refresh(); };
   private readonly onOnline = () => { void this.refresh(); };
@@ -91,15 +95,18 @@ export class RingScheduler {
     this.deps.win?.addEventListener('online', this.onOnline);
     const store = this.deps.store;
     if (store) {
+      // The stored rounds and the cached plan only fill in what this tab knows; the first read decides (review H3: every round
+      // is decided on the latest server state — a phone's dismiss while this tab was away wins). Without an answer the cache
+      // decides (a reload or a takeover offline still rings), but a cache no live leader kept fresh is treated like a wake
+      // from sleep: due rounds wait for a read until a minute before their late window closes.
       void this.run(async () => {
         this.ledger = new Map(await store.all());
-        // A reload or a takeover without the network still rings from the last plan while its range lasts (W8 cache).
         const cached = await store.cachedPlan();
         if (!cached || this.plan || Date.parse(cached.plan.to) <= this.now() + cached.offset) return;
         this.plan = cached.plan;
         this.offset = cached.offset;
         this.ledger = reconcile(this.ledger, cached.plan, this.deps.isOff, this.serverNow());
-        await this.decideNow();
+        if (!(this.now() - cached.savedAt <= STALE_CACHE_MS)) this.waking = true;
       });
     }
     void this.refresh();
@@ -141,7 +148,7 @@ export class RingScheduler {
   /** The per-alarm setting changed: decide again from the plan we have. */
   reevaluate(): void {
     const plan = this.plan;
-    if (!plan || this.stopped) return;
+    if (!plan || this.stopped || !this.loaded) return; // before the first read nothing is decided (the read reconciles it)
     void this.run(async () => {
       this.ledger = reconcile(this.ledger, plan, this.deps.isOff, this.serverNow());
       await this.decideNow();
@@ -172,10 +179,14 @@ export class RingScheduler {
       // Not registered any more: stop ringing and stop asking (S1-d 14.7: no polling until turned on again).
       if (result.code === 'RINGER_NOT_ENABLED') { this.stop(); this.deps.onRingerDisabled?.(); return; }
       this.lastRefresh = received - REFRESH_EVERY_MS + RETRY_AFTER_FAILURE_MS; // try again in a minute (ticks), not every tick
-      if (this.waking && this.hold()) return; // just woke: wait for the network (online, each tick) inside the late window
-      this.evaluate(); // no answer: keep ringing from the last plan
+      this.loaded = true;
+      await this.run(async () => {
+        if (this.waking && this.hold()) return; // just woke (or an old cache): wait for the network (online, each tick) inside the late window
+        await this.decideNow(); // no answer: keep ringing from the last plan
+      });
       return;
     }
+    this.loaded = true;
     this.waking = false;
     this.holdUntil = null;
     this.offset = serverClockOffsetMs(result.value.serverNow, sent, received);
@@ -188,7 +199,7 @@ export class RingScheduler {
       this.ledger = reconcile(this.ledger, plan, this.deps.isOff, this.serverNow());
       await this.decideNow(true);
       const { store, epoch } = this.deps;
-      if (store && epoch !== undefined && !this.stopped && !(await store.savePlan({ plan, offset }, epoch))) this.fenced();
+      if (store && epoch !== undefined && !this.stopped && !(await store.savePlan({ plan, offset, savedAt: this.now() }, epoch))) this.fenced();
     });
   }
 
@@ -217,7 +228,7 @@ export class RingScheduler {
    */
   private hold(): boolean {
     const now = this.serverNow();
-    const due = [...this.ledger.values()].filter((o) => (o.status === 'waiting' || o.status === 'snoozedHere') && o.dueAt <= now && now <= o.lateUntil);
+    const due = [...this.ledger.values()].filter((o) => o.status === 'waiting' && !o.off && o.dueAt <= now && now <= o.lateUntil);
     if (!due.length) { this.waking = false; return false; }
     const until = Math.min(...due.map((o) => o.lateUntil)) - HOLD_MARGIN_MS;
     if (now >= until) { this.waking = false; this.holdUntil = null; return false; }
@@ -226,6 +237,7 @@ export class RingScheduler {
   }
 
   private evaluate(): void {
+    if (!this.loaded) return; // the first read decides
     void this.run(() => this.decideNow());
   }
 

@@ -1,0 +1,81 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+/*
+ * W11 one ringing tab per browser, in a real Chrome (web-ringing-plan 2.4, W11 review): the mock API's ring plan holds one
+ * round of the first alarm at `ringAt`; every tab of the context is a tab of the same browser.
+ */
+const USER = '00000000-0000-4000-8000-00000000a11c';
+const ALARM = 'a0000000-0000-4000-8000-000000000001';
+type Ring = { occurrenceId: string; cycle: number; resumed: boolean; here: boolean; at: number };
+
+async function ringingBrowser(context: BrowserContext) {
+  await context.grantPermissions(['notifications']);
+  // Ringing turned on in this browser (an intent from before rows were kept: it registers this session's row quietly).
+  await context.addInitScript((user) => { if (!localStorage.getItem(`larmu.ring.on.${user}`)) localStorage.setItem(`larmu.ring.on.${user}`, '1'); }, USER);
+}
+async function openTab(context: BrowserContext, ringAt: number, extra = ''): Promise<Page> {
+  const page = await context.newPage();
+  await page.goto(`/groups?mock=e2e&ringAt=${ringAt}${extra}`);
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();
+  return page;
+}
+const rings = (page: Page) => page.evaluate(() => (window as unknown as { __larmuRings?: Ring[] }).__larmuRings ?? []);
+const here = async (page: Page) => (await rings(page)).filter((r) => r.here);
+
+test.beforeEach(async ({ context }) => { await ringingBrowser(context); });
+
+test('the leader rings once; when its tab closes, the next tab takes the lock and continues that ring (not a new one)', async ({ context }) => {
+  const at = Date.now() - 20_000; // due 20 s ago: inside the late window
+  const a = await openTab(context, at);
+  await expect.poll(() => here(a)).toEqual([expect.objectContaining({ occurrenceId: `e2e-${at}`, cycle: 0, resumed: false })]);
+  const b = await openTab(context, at);
+  await b.waitForTimeout(1_500);
+  expect(await here(b)).toEqual([]); // following: decides nothing
+  await a.close(); // the lock is released
+  await expect.poll(() => here(b), { timeout: 15_000 }).toEqual([expect.objectContaining({ occurrenceId: `e2e-${at}`, cycle: 0, resumed: true })]);
+});
+
+test('an alarm turned off in another tab is not rung by the leader (storage event)', async ({ context }) => {
+  const at = Date.now() + 8_000;
+  const a = await openTab(context, at);
+  const b = await openTab(context, at);
+  await b.evaluate(([user, alarm]) => localStorage.setItem(`larmu.ring.off.${user}`, JSON.stringify([alarm])), [USER, ALARM]);
+  await a.waitForTimeout(at - Date.now() + 4_000);
+  expect(await here(a)).toEqual([]);
+  expect(await here(b)).toEqual([]);
+});
+
+test('IndexedDB keeps the round across a reload: the page continues the ring it started, it does not start it again', async ({ context }) => {
+  const at = Date.now() - 20_000;
+  const a = await openTab(context, at);
+  await expect.poll(() => here(a)).toEqual([expect.objectContaining({ cycle: 0, resumed: false })]);
+  await a.reload();
+  await expect(a.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();
+  await expect.poll(() => here(a), { timeout: 15_000 }).toEqual([expect.objectContaining({ occurrenceId: `e2e-${at}`, cycle: 0, resumed: true })]);
+  const db = await a.evaluate((user) => new Promise<{ status: string; epoch: number }[]>((resolve, reject) => {
+    const open = indexedDB.open(`larmu-ring-${user}`);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const get = open.result.transaction('occ').objectStore('occ').getAll();
+      get.onsuccess = () => { resolve((get.result as { status: string; epoch: number }[]).map((o) => ({ status: o.status, epoch: o.epoch }))); open.result.close(); };
+    };
+  }), USER);
+  expect(db).toEqual([{ status: 'ringing', epoch: 2 }]); // the second page's epoch took it over
+});
+
+test('a leader that stops beating is taken over; when it runs again it follows and rings nothing (fencing)', async ({ context }) => {
+  // Headless Chrome does not freeze a visible page (CDP Page.setWebLifecycleState has no effect there), so the leader's main
+  // thread is held instead: no beats, the lock kept — what a frozen tab looks like to the others. `stale` shortens the 90 s.
+  test.setTimeout(120_000);
+  const at = Date.now() - 20_000;
+  const a = await openTab(context, at, '&stale=20000');
+  await expect.poll(() => here(a)).toHaveLength(1);
+  const b = await openTab(context, at, '&stale=20000');
+  const held = a.evaluate(() => { const end = Date.now() + 50_000; while (Date.now() < end) { /* the tab is stuck */ } });
+  await expect.poll(() => here(b), { timeout: 55_000, intervals: [2_000] }).toEqual([expect.objectContaining({ cycle: 0, resumed: true })]);
+  await held;
+  const before = await here(a);
+  await a.waitForTimeout(5_000); // a runs again: the lock was stolen (AbortError), a larger epoch is stored → it follows
+  expect(await here(a)).toEqual(before);
+  expect(await here(b)).toHaveLength(1);
+});

@@ -1,5 +1,6 @@
 import type { Occ, RingDecision } from './ledger';
 import type { RoundStore } from './roundStore';
+import { SLEEP_GAP_MS } from './scheduler';
 
 /*
  * W11 ringer leadership (web-ringing-plan 2.4): one tab per browser and account schedules, rings and notifies — the holder of
@@ -30,6 +31,8 @@ export interface LeadershipDeps {
   store: RoundStore;
   channel: ChannelLike;
   now(): number;
+  /** How long without a beat before another tab takes over (STALE_MS; browser tests shorten it). */
+  staleMs?: number;
   onLead(epoch: number): void;
   onFollow(): void;
   /** A tab's other messages on the channel (the leader's decided rounds), for the tabs that follow. */
@@ -46,6 +49,10 @@ export class Leadership {
   private lastBeatSeen = 0;
   private stopped = false;
   private stealing = false;
+  /** This tab's previous tick (its own clock): a gap longer than a sleep means the whole PC slept (review H4). */
+  private lastTick: number | null = null;
+  /** The lock grant this tab leads with: an older grant's promise settling later must not end a newer leadership (review L2). */
+  private grant: object | null = null;
   /** The largest epoch heard on the channel. */
   private seenEpoch = 0;
 
@@ -80,9 +87,14 @@ export class Leadership {
       this.deps.channel.postMessage({ type: 'beat', ...beat } satisfies LeaderMessage);
       return;
     }
+    // Woken from a sleep (no tick here for a while): every tab slept, the leader too — give it a full grace period to beat
+    // again instead of taking over at once with a beat from before the sleep (review H4).
+    const slept = this.lastTick !== null && now - this.lastTick > SLEEP_GAP_MS;
+    this.lastTick = now;
+    if (slept) { this.lastBeatSeen = now; return; }
     const stored = await this.deps.store.lastBeat();
     const last = Math.max(this.lastBeatSeen, stored?.at ?? 0);
-    if (now - last > STALE_MS && !this.stealing) this.steal();
+    if (now - last > (this.deps.staleMs ?? STALE_MS) && !this.stealing) this.steal();
   }
 
   /** Page shown again or woken (visibilitychange, Page Lifecycle `resume`): a larger epoch in the store means it was taken. */
@@ -90,9 +102,16 @@ export class Leadership {
     if (this.leading && (await this.deps.store.epoch()) > this.epochHeld) this.lose();
   }
 
-  /** Back from the back/forward cache: start as a follower and ask for the lock again (taking it means a new epoch). */
+  /**
+   * Back from the back/forward cache: start as a follower and ask for the lock again (taking it means a new epoch) — also a tab
+   * that was following, whose queued request may not have survived the cache (review L3).
+   */
   restored(): void {
-    if (this.leading) this.lose();
+    if (this.stopped) return;
+    if (this.leading) { this.lose(); return; }
+    this.abort.abort();
+    this.abort = new AbortController();
+    this.request(false);
   }
 
   /** Tells the tabs that follow (the leader only; a stale one is ignored by them). */
@@ -122,11 +141,13 @@ export class Leadership {
 
   private request(steal: boolean): void {
     const options = steal ? { steal: true } : { signal: this.abort.signal };
+    const grant = {};
     const held = this.deps.locks.request(this.deps.name, options, async () => {
       this.stealing = false;
       if (this.stopped) return;
       const epoch = await this.deps.store.acquireEpoch();
       if (this.stopped) return;
+      this.grant = grant;
       this.epochHeld = epoch;
       this.leading = true;
       this.deps.channel.postMessage({ type: 'epoch', epoch } satisfies LeaderMessage);
@@ -134,11 +155,12 @@ export class Leadership {
       await new Promise<void>((resolve) => { this.release = resolve; });
     });
     held.then(
-      () => { if (this.leading && !this.stopped) this.lose(); },
+      () => { if (this.grant === grant && this.leading && !this.stopped) this.lose(); },
       () => {
-        // AbortError: the lock was stolen from us, or our queued request was dropped (steal, stop).
-        this.stealing = false;
-        if (this.leading) this.lose();
+        // AbortError: the lock was stolen from us (our grant), or a queued request was dropped (steal, stop, bfcache) — the
+        // latter never led, so it ends nothing.
+        if (steal) this.stealing = false; // the steal itself failed: another may be tried
+        if (this.grant === grant && this.leading) this.lose();
       },
     );
   }

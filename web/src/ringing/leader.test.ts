@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import { BEAT_MS, Leadership, STALE_MS, type ChannelLike, type LockManagerLike } from './leader';
-import { openRoundStore } from './roundStore';
+import { memoryRoundStore, openRoundStore } from './roundStore';
 
 /** Web Locks double (exclusive, queued, `steal`, abort by signal) — the parts the ringer lock uses. */
 class FakeLocks implements LockManagerLike {
@@ -89,8 +89,7 @@ describe('W11 leadership (Web Locks double, fake-indexeddb)', () => {
     t.advance(BEAT_MS);
     await b.tab.tick(); // a beat 15 s ago: nothing
     expect(b.tab.isLeader).toBe(false);
-    t.advance(STALE_MS); // a froze: no beats
-    await b.tab.tick();
+    for (let k = 0; k < STALE_MS / BEAT_MS; k++) { t.advance(BEAT_MS); await b.tab.tick(); } // a froze: b ticks on, hears no beats
     await t.settle();
     expect(b.tab.isLeader).toBe(true);
     expect(b.tab.epoch).toBe(2);
@@ -127,6 +126,89 @@ describe('W11 leadership (Web Locks double, fake-indexeddb)', () => {
     b.tab.share({ type: 'missed', epoch: 2, missed: [] });
     await t.settle();
     expect(t.events).toEqual(['2:missed:2']);
+  });
+
+  it('[review H4] the whole PC slept: the tab that wakes first gives the leader a grace period instead of taking over at once', async () => {
+    const t = await tabs(2);
+    t.list.forEach(({ tab }) => tab.start());
+    await t.settle();
+    const [a, b] = t.list;
+    await a.tab.tick();
+    await b.tab.tick();
+    t.advance(10 * 60_000); // asleep: no ticks anywhere
+    await b.tab.tick(); // b wakes first; the stored beat is 10 minutes old
+    await t.settle();
+    expect(b.tab.isLeader).toBe(false);
+    await a.tab.tick(); // the leader wakes and beats
+    for (let k = 0; k < 8; k++) { t.advance(BEAT_MS); await a.tab.tick(); await b.tab.tick(); }
+    await t.settle();
+    expect(a.tab.isLeader).toBe(true);
+    expect(t.events.filter((e) => e.includes(':lead:'))).toEqual(['0:lead:1']);
+    // A leader that does not come back (closed during the sleep — its lock would be free; frozen — kept): taken after 90 s.
+    for (let k = 0; k <= STALE_MS / BEAT_MS; k++) { t.advance(BEAT_MS); await b.tab.tick(); }
+    await t.settle();
+    expect(b.tab.isLeader).toBe(true);
+  });
+
+  it('[review L2] a queued request dropped by a steal rejects late: the new leadership stays', async () => {
+    const pending: { reject(e: unknown): void }[] = [];
+    let requests = 0;
+    const locks: LockManagerLike = {
+      request: (_name, options, callback) => {
+        requests++;
+        if (options.steal) return Promise.resolve().then(() => callback({}));
+        return new Promise<void>((_resolve, reject) => {
+          const entry = { reject };
+          pending.push(entry);
+          // The browser rejects the dropped request a moment later (after the steal was granted).
+          options.signal?.addEventListener('abort', () => setTimeout(() => reject(new DOMException('aborted', 'AbortError')), 5));
+        });
+      },
+    };
+    const store = memoryRoundStore();
+    let clock = 0;
+    const events: string[] = [];
+    const channel: ChannelLike = { onmessage: null, postMessage() {}, close() {} };
+    const tab = new Leadership({ locks, name: 'larmu:ringer:u1', store, channel, now: () => clock,
+      onLead: (e) => events.push(`lead:${e}`), onFollow: () => events.push('follow') });
+    tab.start(); // queued behind a frozen leader that never beats
+    for (let k = 0; k <= STALE_MS / BEAT_MS; k++) { clock += BEAT_MS; await tab.tick(); }
+    for (let k = 0; k < 10; k++) await new Promise((r) => setTimeout(r, 3));
+    expect(events).toEqual(['lead:1']);
+    expect(tab.isLeader).toBe(true);
+    expect(requests).toBe(2);
+    tab.stop();
+  });
+
+  it('[review L3] back from the back/forward cache while following: asks for the lock again', async () => {
+    let requests = 0;
+    const locks: LockManagerLike = { request: () => { requests++; return new Promise<void>(() => {}); } }; // another tab leads
+    const channel: ChannelLike = { onmessage: null, postMessage() {}, close() {} };
+    const tab = new Leadership({ locks, name: 'larmu:ringer:u1', store: memoryRoundStore(), channel, now: () => 0, onLead: () => {}, onFollow: () => {} });
+    tab.start();
+    expect(requests).toBe(1);
+    tab.restored();
+    expect(requests).toBe(2);
+    tab.stop();
+  });
+
+  it('[review L2] an old grant settling after the next one was granted does not end the new leadership (no flip-flop)', async () => {
+    // A lock that grants a new request at once and a store that answers at once: the new grant lands before the released
+    // one's promise settles.
+    const locks: LockManagerLike = { request: (_name, _options, callback) => callback({}) };
+    const store = memoryRoundStore();
+    let leads = 0;
+    const channel: ChannelLike = { onmessage: null, postMessage() {}, close() {} };
+    const tab = new Leadership({ locks, name: 'larmu:ringer:u1', store, channel, now: () => 0,
+      onLead: () => { leads++; if (leads > 5) tab.stop(); }, onFollow: () => {} }); // bounded: without the fix this loops
+    tab.start();
+    for (let k = 0; k < 20; k++) await new Promise((r) => setTimeout(r, 0));
+    tab.restored();
+    for (let k = 0; k < 40; k++) await new Promise((r) => setTimeout(r, 0));
+    expect(leads).toBe(2);
+    expect(tab.isLeader).toBe(true);
+    expect(tab.epoch).toBe(2);
+    tab.stop();
   });
 
   it('back from the back/forward cache: follows first, then takes the lock again with a new epoch', async () => {

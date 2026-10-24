@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
 import type { Occ } from './ledger';
-import { openRoundStore } from './roundStore';
+import { mayStart, openRoundStore } from './roundStore';
 
 const occ = (id: string, o: Partial<Occ> = {}): Occ => ({
   occurrenceId: id, alarmId: `a-${id}`, cycle: 0, dueAt: 1_000, lateUntil: 601_000, expiresAt: 3_601_000, status: 'waiting', why: 'planned',
@@ -40,6 +40,15 @@ describe('W11 round store (IndexedDB, fake-indexeddb)', () => {
     expect(await store.resumeRing('o1', 0, 1_000, e1)).toBe(false); // fenced
     expect(await store.resumeRing('o1', 0, 1_000, e2)).toBe(true);
     expect((await store.all()).get('o1')!.epoch).toBe(e2);
+  });
+
+  it('[W11 review M2] one start rule for both stores: only a waiting cycle (or a later one) starts — a snooze is always the next cycle', () => {
+    const o = { occurrenceId: 'o1', alarmId: 'a1', cycle: 1, dueAt: 0, lateUntil: 0, expiresAt: 0, status: 'waiting' as const, why: 'localSnooze' as const, item: {} as never };
+    expect(mayStart(undefined, o)).toBe(true);
+    expect(mayStart({ ...o, cycle: 0, status: 'ringing' }, o)).toBe(true); // the next cycle
+    expect(mayStart({ ...o, status: 'waiting' }, o)).toBe(true);
+    for (const status of ['ringing', 'missed', 'passed', 'ended'] as const) expect(mayStart({ ...o, status }, o)).toBe(false);
+    expect(mayStart({ ...o, cycle: 2 }, o)).toBe(false);
   });
 
   it('beats, per-account databases, and clearing keeps the epoch (old tabs stay fenced)', async () => {

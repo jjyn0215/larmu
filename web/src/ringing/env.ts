@@ -2,7 +2,7 @@ import { useContext } from 'react';
 import type { ApiClient } from '../api';
 import type { ChannelLike, LockManagerLike } from './leader';
 import { serverRingerRegistration, type RingerRegistration } from './registration';
-import { memoryRoundStore, openRoundStore, type RoundStore } from './roundStore';
+import { openRoundStore, type RoundStore } from './roundStore';
 import { webAudio, type AudioPort } from './sound';
 import type { TimerHandle, EventsHandle, EventsHandlers } from './scheduler';
 import type { TimerOut } from './timerCore';
@@ -26,6 +26,8 @@ export interface RingingEnv {
   openStore(userId: string): Promise<RoundStore>;
   /** Notifications, a background-capable Worker, SSE, Web Locks, BroadcastChannel and IndexedDB are all needed (2.4: no fallback). */
   supported(): boolean;
+  /** W11: no beat for this long → another tab takes over (default 90 s; the browser tests shorten it). */
+  leaderStaleMs?: number;
 }
 
 export function workerTimer(onMessage: (message: TimerOut) => void): TimerHandle {
@@ -58,9 +60,12 @@ export function browserSupportsRinging(): boolean {
     && typeof navigator !== 'undefined' && 'locks' in navigator && typeof BroadcastChannel !== 'undefined' && typeof indexedDB !== 'undefined';
 }
 
-/** IndexedDB, or (private modes that refuse it) the same rules in memory: this page alone, still once per round. */
-export async function browserStore(userId: string): Promise<RoundStore> {
-  try { return await openRoundStore(userId); } catch { return memoryRoundStore(); }
+/**
+ * The account's IndexedDB round store. Where it cannot be opened (some private windows) the promise rejects and ringing is not
+ * supported here: an in-memory store would not be shared by the tabs nor survive a reload (review L1).
+ */
+export function browserStore(userId: string): Promise<RoundStore> {
+  return openRoundStore(userId);
 }
 export const browserLocks = () => navigator.locks as unknown as LockManagerLike;
 export const browserChannel = (name: string): ChannelLike => new BroadcastChannel(name);

@@ -7,7 +7,7 @@ import { alarm, backend, defaultDevices, device, errorBody, GROUP_ID, renderApp,
 import { media } from '../test/dom';
 import type { RingingEnv } from './env';
 import type { RingerRegistrationResult } from './registration';
-import { memoryRoundStore } from './roundStore';
+import { memoryRoundStore, type RoundStore } from './roundStore';
 import type { EventsHandlers } from './scheduler';
 import type { AudioPort, SoundState } from './sound';
 import { onRingEvents } from './ringBus';
@@ -38,7 +38,9 @@ const ME = 'browser-now';
 function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boolean; status?: () => { deviceId: string; enabled: boolean } | null;
   unregister?: () => { ok: true } | { ok: false; code: string };
   /** Another tab of this browser holds the ringer lock until `calls.grant()`. */
-  lockElsewhere?: boolean } = {}) {
+  lockElsewhere?: boolean;
+  /** The account's round store (prefilled by a test); 'refused': IndexedDB cannot be opened here. */
+  store?: RoundStore | 'refused' } = {}) {
   const audio = fakeAudio();
   let waiting: (() => void) | null = null;
   const channels: { onmessage: ((event: MessageEvent) => void) | null }[] = [];
@@ -66,7 +68,10 @@ function testEnv(o: { register?: () => RingerRegistrationResult; supported?: boo
       return new Promise<void>((resolve) => { waiting = () => { void callback({}).then(resolve); }; });
     } }),
     channel: () => { const ch = { postMessage() {}, onmessage: null, close() {} }; channels.push(ch); return ch; },
-    openStore: async () => memoryRoundStore(),
+    openStore: async () => {
+      if (o.store === 'refused') throw new DOMException('refused', 'InvalidStateError');
+      return o.store ?? memoryRoundStore();
+    },
   };
   return { env, audio, calls, channels };
 }
@@ -324,12 +329,12 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     setup({ env, path: '/groups' });
     await waitFor(() => expect(env.channels).toHaveLength(1));
     const got: unknown[] = [];
-    const off = onRingEvents({ ring: (d) => got.push(d) });
+    const off = onRingEvents({ ring: (d, here) => got.push({ d, here }) });
     const decisions = [{ occurrenceId: 'o1', cycle: 0 }];
     act(() => { env.channels[0].onmessage?.({ data: { type: 'epoch', epoch: 3 } } as MessageEvent); });
     act(() => { env.channels[0].onmessage?.({ data: { type: 'ring', epoch: 3, decisions } } as MessageEvent); });
     off();
-    expect(got).toEqual([decisions]);
+    expect(got).toEqual([{ d: decisions, here: false }]); // shared by the leader: no sound or notification here (review M3)
     expect(env.calls.handlers).toHaveLength(0); // still not scheduling here
   });
 
@@ -363,5 +368,79 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     await screen.findByRole('link', { name: 'Devices' });
     expect(t.calls.timers).toBe(timers);
     expect(t.calls.handlers).toHaveLength(1);
+  });
+});
+
+describe('W11 review — the runtime', () => {
+  beforeEach(() => { Object.defineProperty(navigator, 'locks', { value: {}, configurable: true }); });
+  afterEach(() => { delete (globalThis as { Notification?: unknown }).Notification; localStorage.clear(); });
+  const ALARM = 'a1111111-1111-4111-8111-111111111111';
+  const iso = (t: number) => new Date(t).toISOString();
+  const dueItem = (at: number) => ({ occurrenceId: 'occ-1', alarmId: ALARM, scheduleVersion: '1', plannedAt: iso(at), expiresAt: iso(at + 3_600_000),
+    lateRingUntil: iso(at + 600_000), title: '출근', scope: 'PERSONAL', localLabel: '07:00', ownState: 'NONE', snoozeCount: 0, remoteSnoozeCount: 0,
+    memberRevision: '4', snoozeMinutes: 9, dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES' });
+  const planOf = (items: unknown[]) => ({ userId: USER_ID, serverNow: iso(Date.now()), generatedAt: iso(Date.now()), cursor: '1', from: iso(Date.now() - 3_600_000),
+    to: iso(Date.now() + 172_800_000), truncated: false, items });
+
+  it('[H2] reloaded offline (no answer about the registration, none from /ring-plan): rings from the cache, here, and stays on', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    const store = memoryRoundStore();
+    const e = await store.acquireEpoch();
+    await store.savePlan({ plan: planOf([dueItem(Date.now() - 60_000)]) as never, offset: 0, savedAt: Date.now() - 30_000 }, e);
+    const got: { ids: string[]; here: boolean }[] = [];
+    const off = onRingEvents({ ring: (d, here) => got.push({ ids: d.map((x) => x.occurrenceId), here }) });
+    try {
+      setup({ env: testEnv({ status: () => null, store }), path: '/groups', handle: (r) => (r.path === '/ring-plan' ? 'offline' : undefined) });
+      await waitFor(() => expect(got).toEqual([{ ids: ['occ-1'], here: true }]));
+      expect(ringOn(USER_ID)).toBe(true);
+    } finally {
+      off();
+    }
+  });
+
+  it('[H1] an alarm turned off in another tab: the leader hears it (storage event) and does not ring it', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    const at = Date.now() + 1_200;
+    const got: string[][] = [];
+    const off = onRingEvents({ ring: (d) => got.push(d.map((x) => x.occurrenceId)) });
+    try {
+      const t = setup({ path: '/groups', handle: (r) => (r.path === '/ring-plan' ? { body: planOf([dueItem(at)]) } : undefined) });
+      await waitFor(() => expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(true));
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      localStorage.setItem('larmu.ring.off.' + USER_ID, JSON.stringify([ALARM])); // the other tab's write
+      act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'larmu.ring.off.' + USER_ID })); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 1_800)); });
+      expect(got).toEqual([]);
+    } finally {
+      off();
+    }
+  });
+
+  it('[L1] IndexedDB cannot be opened: ringing is off here (no in-memory stand-in), the server is told, and it says why', async () => {
+    installNotification('granted', () => 'granted');
+    localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
+    const env = testEnv({ store: 'refused' });
+    setup({ env, path: '/groups' });
+    expect(await screen.findByText(translate('ko', 'web.ring.noStorage'))).toBeTruthy();
+    expect(ringOn(USER_ID)).toBe(false);
+    expect(env.calls.unregister).toBe(1);
+    expect(env.calls.handlers).toHaveLength(0);
+  });
+
+  it('[L1] turning on where IndexedDB cannot be opened: says so before registering anything', async () => {
+    installNotification('granted', () => 'granted');
+    const env = testEnv({ store: 'refused' });
+    setup({ env });
+    fireEvent.click(within(await panel()).getByRole('switch'));
+    fireEvent.click(within(dialog()).getByRole('button', { name: '다음' }));
+    fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' }));
+    const sound = await screen.findByRole('alertdialog', { name: '소리 시험' });
+    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '소리 들어보기' })); });
+    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요 · 켜기' })); });
+    expect(await within(dialog()).findByText(translate('ko', 'web.ring.noStorage'))).toBeTruthy();
+    expect(env.calls.register).toBe(0);
+    expect(ringOn(USER_ID)).toBe(false);
   });
 });

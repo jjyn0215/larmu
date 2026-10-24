@@ -19,11 +19,17 @@ export interface Occ {
   lateUntil: number;
   expiresAt: number;
   /**
-   * waiting → ringing (decided here) → W9: ended / snoozedHere / missed (10 minutes without an answer). `missed` is not an end:
+   * waiting → ringing (decided here) → W9: ended / missed (10 minutes without an answer). A snooze — here or on the server — is
+   * always the next cycle, waiting again (review M2: a cycle starts at most once). `missed` is not an end:
    * a later server snooze rings the next round (2.4 ⑤). `passed`: the server snoozed it and that snooze is already over —
    * nothing to ring now (not the planned round either), but a later future snooze still rings (review H1).
    */
-  status: 'waiting' | 'ringing' | 'missed' | 'snoozedHere' | 'passed' | 'ended';
+  status: 'waiting' | 'ringing' | 'missed' | 'passed' | 'ended';
+  /**
+   * The alarm is turned off in this browser (W-D6): the row stays — so turning it on again inside the late window does not
+   * start the same round again (review M1) — but nothing rings, resumes or is reported missed for it.
+   */
+  off?: boolean;
   end?: 'dismissed' | 'stopped';
   startedAt?: number;
   /** The leader epoch that started or continued this ring (W11): a ring of another epoch is resumed, not started again. */
@@ -67,17 +73,19 @@ function serverSnooze(item: RingPlanEntry): { until: number; why: RingWhy } | nu
 /**
  * The ledger after a new plan (2.4 reconcile, before any round is decided): dismissed on the server (my phone, “all my devices”,
  * a group dismiss in force) ends the occurrence; a server snooze `until` not followed yet stops the current round and moves
- * the next one there (also after a missed round); otherwise what this browser had stays. Alarms turned off here, and
- * occurrences gone from the plan (expired, deleted, left), are dropped — except one ringing now, which W9 ends. A server snooze
- * starts a round only while its `until` is still ahead; one already over is only recorded (review H1).
+ * the next one there (also after a missed round); otherwise what this browser had stays. Alarms turned off here keep their row,
+ * marked `off` (review M1: turning one on again must not start a round it already started); occurrences gone from the plan
+ * (expired, deleted, left) are dropped — except one ringing now, which W9 ends. A server snooze starts a round only while its
+ * `until` is still ahead; one already over is only recorded (review H1).
  */
 export function reconcile(prev: Ledger, plan: RingPlan, isOff: (alarmId: string) => boolean, now: number): Map<string, Occ> {
   const next = new Map<string, Occ>();
   for (const item of plan.items) {
-    if (isOff(item.alarmId)) continue;
     const expiresAt = ms(item.expiresAt);
     if (now >= expiresAt) continue;
-    const before = prev.get(item.occurrenceId);
+    const kept = prev.get(item.occurrenceId);
+    if (isOff(item.alarmId)) { next.set(item.occurrenceId, { ...(kept ?? planned(item)), item, expiresAt, off: true }); continue; }
+    const before = kept?.off ? { ...kept, off: false } : kept; // on again: the row continues where it was
     if (before?.status === 'ended') { next.set(item.occurrenceId, { ...before, item }); continue; } // a dismiss (here or on the server) is final
     if (item.ownState === 'DISMISSED' || item.remoteStopped?.type === 'DISMISS') {
       const base = before ?? planned(item);
@@ -127,6 +135,7 @@ export function decide(ledger: Ledger, now: number, epoch?: number): {
   const decision = (occ: Occ): RingDecision => ({ occurrenceId: occ.occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle, dueAt: occ.dueAt, why: occ.why,
     lateMinutes: Math.max(0, Math.floor((now - occ.dueAt) / 60_000)), item: occ.item });
   for (const occ of ledger.values()) {
+    if (occ.off) continue; // turned off here: nothing rings, resumes or is missed
     if (occ.status === 'ringing' && occ.startedAt !== undefined) {
       const end = occ.startedAt + RING_MS;
       if (now >= end) { // no answer here in 10 minutes: missed (not an end, 2.4 ⑤)
@@ -143,7 +152,7 @@ export function decide(ledger: Ledger, now: number, epoch?: number): {
       }
       continue;
     }
-    if (occ.status !== 'waiting' && occ.status !== 'snoozedHere') continue;
+    if (occ.status !== 'waiting') continue;
     if (occ.dueAt > now) { wake(occ.dueAt); continue; }
     if (now > occ.lateUntil) {
       const m: Occ = { ...occ, status: 'missed' };

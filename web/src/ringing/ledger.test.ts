@@ -44,8 +44,21 @@ describe('W8 ledger: which round rings (server fields only, web-ringing-plan 2.4
   it('alarms turned off in this browser, expired and dismissed occurrences do not ring', () => {
     const l = reconcile(empty, plan(item('off'), item('gone', { at: T0 - 61 * MIN }), item('phone', { ownState: 'DISMISSED' }),
       item('group', { remoteStopped: { type: 'DISMISS' } })), (a) => a === 'a-off', T0);
-    expect([...l.keys()].sort()).toEqual(['group', 'phone']);
+    expect([...l.keys()].sort()).toEqual(['group', 'off', 'phone']); // the off alarm's row stays, marked (review M1)
+    expect(l.get('off')!.off).toBe(true);
     expect(decide(l, T0).ring).toEqual([]);
+  });
+
+  it('[W11 review M1] off then on again inside the late window: a round already rung does not start again; one not rung yet still rings', () => {
+    const rung = decide(reconcile(empty, plan(item('o1')), none, T0), T0).ledger; // o1 rings at T0
+    const off = reconcile(rung, plan(item('o1')), (a) => a === 'a-o1', T0 + MIN); // turned off here, the plan read again
+    expect(off.get('o1')).toMatchObject({ off: true, status: 'ringing', cycle: 0 });
+    expect(decide(off, T0 + 2 * MIN)).toMatchObject({ ring: [], resume: [], missed: [] }); // off: nothing rings or is missed
+    const on = reconcile(off, plan(item('o1')), none, T0 + 3 * MIN); // on again, still inside the late window
+    expect(on.get('o1')).toMatchObject({ off: false, status: 'ringing', cycle: 0 });
+    expect(decide(on, T0 + 3 * MIN).ring).toEqual([]); // not a new round 0
+    const waiting = reconcile(reconcile(empty, plan(item('o2', { at: T0 + 5 * MIN })), (a) => a === 'a-o2', T0), plan(item('o2', { at: T0 + 5 * MIN })), none, T0 + MIN);
+    expect(decide(waiting, T0 + 5 * MIN).ring.map((d) => d.occurrenceId)).toEqual(['o2']);
   });
 
   it('a server snooze moves the next round to its until; the same until again starts nothing; a later one does', () => {

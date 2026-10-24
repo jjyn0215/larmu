@@ -6,6 +6,7 @@
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
  */
 import { serverRingerRegistration } from '../ringing/registration';
+import { onRingEvents } from '../ringing/ringBus';
 import { webAudio } from '../ringing/sound';
 import { browserChannel, browserLocks, browserStore, browserSupportsRinging, workerTimer, type RingingEnv } from '../ringing/env';
 import type { IdTokenSource } from '../session/googleSignIn';
@@ -115,6 +116,16 @@ function occurrences(a: MockAlarm, from: number, to: number, zone: string) {
 
 export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTokenSource; ringingEnv: RingingEnv } {
   let signedIn = mode !== 'out' && mode !== 'new';
+  // Browser tests (web/e2e): `&ringAt=<epoch ms>` makes the ring plan one round of the first alarm at that instant (every tab
+  // passes the same value), and the ring decisions are recorded on `window.__larmuRings` (whether this tab decided it).
+  const ringAt = Number(new URLSearchParams(window.location.search).get('ringAt')) || null;
+  if (ringAt !== null) {
+    const log: { occurrenceId: string; cycle: number; resumed: boolean; here: boolean; at: number }[] = [];
+    (window as unknown as { __larmuRings: typeof log }).__larmuRings = log;
+    onRingEvents({ ring: (decisions, here) => decisions.forEach((d) => log.push({ occurrenceId: d.occurrenceId, cycle: d.cycle, resumed: d.resumedFrom !== undefined, here, at: Date.now() })) });
+    // The server knows this browser rings (a real server keeps that across pages; each page has its own mock).
+    ownDevices.filter((d) => d.platform === 'WEB' && d.current).forEach((d) => { d.ringerEnabled = true; });
+  }
   let conflictOnce = mode === 'conflict';
   let reauthUntil = 0;
   let enrolled = mode !== 'new';
@@ -228,6 +239,16 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       alarms.push(a);
       return json(201, dto(a));
     }
+    if (path === '/ring-plan' && ringAt !== null) {
+      const now = Date.now();
+      const a = alarms.find((x) => x.optedIn)!;
+      const item = { occurrenceId: `e2e-${ringAt}`, alarmId: a.id, scheduleVersion: '1', plannedAt: new Date(ringAt).toISOString(),
+        lateRingUntil: new Date(ringAt + 600_000).toISOString(), expiresAt: new Date(ringAt + 3_600_000).toISOString(), title: a.title, scope: 'PERSONAL',
+        localLabel: a.time, ownState: 'NONE', snoozeCount: 0, remoteSnoozeCount: 0, memberRevision: '1', snoozeMinutes: 5, dismissScope: 'SELF_DEVICES',
+        snoozeScope: 'SELF_DEVICES' };
+      return json(200, { userId: USER, serverNow: new Date(now).toISOString(), generatedAt: new Date(now).toISOString(), cursor: '1',
+        from: new Date(now - 3_600_000).toISOString(), to: new Date(now + 172_800_000).toISOString(), truncated: false, items: [item] });
+    }
     if (path === '/ring-plan') {
       // Crude stand-in for the server's ring plan (participating, enabled; 10/60-minute windows) — the product web never plans.
       const now = Date.now();
@@ -289,6 +310,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     tokenSource: { prepare() {}, googleAccount: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; } },
     // No server here: no SSE stream (the plan is read at start, on visibility/online and every 15 minutes).
     ringingEnv: { registration: serverRingerRegistration, audio: webAudio(), startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
-      locks: browserLocks, channel: browserChannel, openStore: browserStore, supported: browserSupportsRinging },
+      locks: browserLocks, channel: browserChannel, openStore: browserStore, supported: browserSupportsRinging,
+      leaderStaleMs: Number(new URLSearchParams(window.location.search).get('stale')) || undefined },
   };
 }

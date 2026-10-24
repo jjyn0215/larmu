@@ -24,8 +24,10 @@ export type RingerRefusal = { others: Device[]; limit?: number };
  * the limit step (design webring.js `wrl`, the plan's number from the server) with “그 브라우저 끄고 여기서 울리기” per browser
  * ringing now. [refused] opens that step directly (signed in again and the new row was refused, review M1).
  */
-export function RingSetupDialog({ env, registration, start, refused, onDone, onClose }: {
+export function RingSetupDialog({ env, registration, start, refused, checkStorage, onDone, onClose }: {
   env: RingingEnv; registration: RingerRegistration; start: SetupStep; refused?: RingerRefusal;
+  /** Whether this browser can keep the shared round ledger (IndexedDB) — without it ringing is not supported (W11 review L1). */
+  checkStorage?(): Promise<boolean>;
   onDone(deviceId: string, switchedFrom?: string): void; onClose(): void;
 }) {
   const { t, lang } = useI18n();
@@ -68,6 +70,7 @@ export function RingSetupDialog({ env, registration, start, refused, onDone, onC
   const turnOn = async () => {
     setBusy(true);
     try {
+      if (checkStorage && !(await checkStorage())) { setNotice('web.ring.noStorage'); return; }
       const r = await registration.register();
       if (r.ok) onDone(r.deviceId);
       else if (r.reason === 'limit') { setOthers(r.activeRingers); setLimit(r.limit); go('limit'); }
