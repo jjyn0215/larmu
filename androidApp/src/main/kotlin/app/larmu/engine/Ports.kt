@@ -71,18 +71,14 @@ sealed interface ActionResult {
 
 
 /**
- * Opt-outs of group alarms made on this device that the server has not taken yet (FR-008: an offline opt-out takes effect
- * here at once). The confirmed participation stays the server's; an alarm in this set does not ring here whatever it says,
- * as an unsent consent revoke blocks whatever the confirmed consent says (s1-verification 10). Only the opt-out's own answer,
- * or cancelling it before it was sent, takes an alarm out (I3). Outside the ledger while shared/storage is frozen (A4).
+ * Opt-outs of group alarms as versions before ledger v9 kept them, beside the ledger (A4). Read only to move them into the
+ * ledger (`EngineCore.adoptLegacyOptOut`, an OPT_OUT outbox row since v9) and then removed; nothing new is written here.
+ * [add] stays for tests that leave such a mark behind.
  */
 interface LocalOptOuts {
     fun contains(ns: String, alarmId: String): Boolean
-    /** Synchronous: the mark is on disk before the alarm is cancelled here. */
     fun add(ns: String, alarmId: String)
     fun remove(ns: String, alarmId: String)
-    /** The unsent opt-outs of [ns] (the logout warning, A4 review L4). */
-    fun count(ns: String): Int
 }
 
 /** In memory (JVM tests). */
@@ -91,5 +87,4 @@ class MemoryOptOuts : LocalOptOuts {
     override fun contains(ns: String, alarmId: String) = (ns to alarmId) in marks
     override fun add(ns: String, alarmId: String) { marks += ns to alarmId }
     override fun remove(ns: String, alarmId: String) { marks -= ns to alarmId }
-    override fun count(ns: String) = marks.count { it.first == ns }
 }

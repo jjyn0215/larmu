@@ -1,0 +1,30 @@
+-- v8 -> v9 (I3 start condition, A4 review M2): leaving a group alarm from this device is an OPT_OUT outbox row (PUT
+-- participation optedIn=false on the confirmed revision), queued in the same transaction as the two consent revokes it
+-- brings — no longer a mark in app preferences beside the ledger. outbox.kind also takes 'OPT_OUT'. SQLite cannot change a
+-- CHECK in place: the table is renamed, created with the current DDL, every row copied as is (ids too; no other table refers to
+-- an outbox id), the old one dropped and the index made again.
+-- LedgerMigrationTest proves migrate(8->9) keeps the rows and yields exactly the fresh v9 schema.
+DROP INDEX outbox_due;
+ALTER TABLE outbox RENAME TO outbox_v8;
+
+CREATE TABLE outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_ns TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('ACTION', 'CONSENT_REVOKE', 'ALARM_WRITE', 'IMPORT', 'ACK', 'SESSION_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT')),
+  aggregate_id TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'DONE', 'DEAD')),
+  attempt INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at_ms INTEGER NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  last_error TEXT,
+  refused_status INTEGER
+);
+
+INSERT INTO outbox (id, owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error, refused_status)
+SELECT id, owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error, refused_status FROM outbox_v8;
+
+DROP TABLE outbox_v8;
+
+CREATE INDEX outbox_due ON outbox(owner_ns, status, next_attempt_at_ms);

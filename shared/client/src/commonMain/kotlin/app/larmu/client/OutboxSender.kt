@@ -69,7 +69,7 @@ object OutboxRoutes {
      * ([OutboxEntry.revocation], i.e. a `RevocationKind` this version knows) is kept even without a route
      * (`OutboxRouting.keepWhenUnmapped`); any other unknown kind is ended ([OutboxStore.drop]) — a kind this version does not know
      * cannot be recognised as a revocation either. Unknown kinds are not reachable today: `outbox.kind` has a CHECK constraint
-     * listing this schema's eight kinds, so one could only appear after a downgrade to an older app (not possible on Android
+     * listing this schema's nine kinds, so one could only appear after a downgrade to an older app (not possible on Android
      * without uninstalling, and an older app does not open a newer schema).
      */
     fun of(kind: String, aggregateId: String): Route? {
@@ -79,6 +79,7 @@ object OutboxRoutes {
             "CONSENT_REVOKE" -> Route(HttpMethod.Post, "/alarms/$id/consents/revoke")
             "DEVICE_RECEIVE_OFF" -> Route(HttpMethod.Patch, "/devices/$id")
             "SHARE_OFF" -> Route(HttpMethod.Put, "/groups/$id/members/me/sharing")
+            "OPT_OUT" -> Route(HttpMethod.Put, "/alarms/$id/participation")
             "IMPORT" -> Route(HttpMethod.Post, "/imports")
             "ACK" -> Route(HttpMethod.Post, "/sync/acks")
             "SESSION_REVOKE" -> Route(HttpMethod.Post, "/sessions/revoke")

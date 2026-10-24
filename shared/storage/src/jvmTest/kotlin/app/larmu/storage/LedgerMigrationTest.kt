@@ -53,7 +53,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(8, AlarmDatabase.Schema.version)
+        assertEquals(9, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -244,6 +244,34 @@ class LedgerMigrationTest {
             assertEquals(before, d.strings(rows, 7))
             d.execute(null, "INSERT INTO execution_mark VALUES ('ns', 'o2', 'u1', 1, 'DISMISSED_HERE', NULL, 3000)", 0)
             assertTrue(runCatching { d.execute(null, "INSERT INTO execution_mark VALUES ('ns', 'o3', 'u1', 1, 'GONE', NULL, 0)", 0) }.isFailure,
+                "the CHECK still refuses unknown kinds")
+        }
+    }
+
+    /**
+     * 참여 끄기 in the ledger (v8→v9, I3 start condition A4 review M2): outbox is rebuilt so kind also takes OPT_OUT. Every row
+     * survives as is (ids, keys, states, errors, refusals), the due index is back, v8 refuses the new kind, v9 takes it, and the
+     * result equals the fresh v9 schema.
+     */
+    @Test fun migrationFromV8AddsTheOptOutRow() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 8)
+            d.execute(null, "INSERT INTO outbox VALUES (5, 'ns', 'k-action', 'ACTION', 'o1', '{}', 'PENDING', 2, 1000, 900, '503: x', NULL), " +
+                "(9, 'ns', 'k-revoke', 'CONSENT_REVOKE', 'a1', '{\"type\":\"BOTH\"}', 'PENDING', 1, 2000, 950, '422: y', 422), " +
+                "(11, 'ns', 'k-done', 'SHARE_OFF', 'g1', '{}', 'DONE', 1, 0, 960, NULL, NULL)", 0)
+            assertTrue(runCatching { d.execute(null, "INSERT INTO outbox VALUES (20, 'ns', 'k-new', 'OPT_OUT', 'a1', '{}', 'PENDING', 0, 0, 0, NULL, NULL)", 0) }.isFailure,
+                "v8 refuses the new kind (that is why the table is rebuilt)")
+            val rows = "SELECT id, owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms, last_error, refused_status FROM outbox ORDER BY id"
+            val before = d.strings(rows, 12)
+            AlarmDatabase.Schema.migrate(d, 8, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
+            assertEquals(before, d.strings(rows, 12))
+            d.execute(null, "INSERT INTO outbox (owner_ns, idempotency_key, kind, aggregate_id, payload, status, attempt, next_attempt_at_ms, created_at_ms) " +
+                "VALUES ('ns', 'k-new', 'OPT_OUT', 'a1', '{}', 'PENDING', 0, 0, 0)", 0)
+            assertEquals(listOf("12"), d.strings("SELECT id FROM outbox WHERE idempotency_key = 'k-new'", 1), "new rows after the copied ids")
+            assertTrue(runCatching { d.execute(null, "INSERT INTO outbox VALUES (30, 'ns', 'k-gone', 'GONE', 'a1', '{}', 'PENDING', 0, 0, 0, NULL, NULL)", 0) }.isFailure,
                 "the CHECK still refuses unknown kinds")
         }
     }

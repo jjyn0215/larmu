@@ -76,6 +76,51 @@ class ServerContractTest {
         assertEquals(setOf(RevocationKind.CONSENT_REVOKE.name, RevocationKind.DEVICE_RECEIVE_OFF.name, RevocationKind.SHARE_OFF.name), kinds.filter(OutboxRouting::isRevocation).toSet())
     }
 
+    /**
+     * I3 start condition (A4 review M2) end to end: the leave waits for its consent revoke, moves past that answer (the revision
+     * it bumped), goes in the same pass on the new base with a new key, and its answer is the confirmed value.
+     */
+    @Test fun aLeaveGoesAfterItsRevokeOnTheRevisionTheRevokeMade() = runBlocking {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AlarmDatabase.Schema.create(it) }
+        val ledger = LocalLedger(AlarmDatabase(driver))
+        val ns = "account:$user"
+        val alarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val joined = Participation(alarm, user, true, 12, null, allowRemoteDismiss = true, dismissConsentEpoch = 2)
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.inTransaction {
+            ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), "revoke-c1", now)
+            ledger.queueOptOut(ns, joined, "optout-1", now)
+        }
+        val seen = mutableListOf<String>()
+        fun participation(revision: Int, optedIn: Boolean, epoch: Int) = """{"alarmId":"$alarm","userId":"$user","optedIn":$optedIn,"revision":"$revision",""" +
+            """"snoozeMinutes":5,"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,""" +
+            """"dismissConsentEpoch":"$epoch","snoozeConsentEpoch":"0"}"""
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath.removePrefix("/api/v1")
+            val body = (request.body as? io.ktor.http.content.TextContent)?.text.orEmpty()
+            seen += "${request.method.value} $path ${request.headers["Idempotency-Key"]} $body"
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            when {
+                path.endsWith("/consents/revoke") -> respond(participation(13, true, 3), HttpStatusCode.OK, json)
+                path.endsWith("/participation") -> respond(participation(14, false, 3), HttpStatusCode.OK, json)
+                else -> respond("", HttpStatusCode.NoContent)
+            }
+        }
+        val session = object : SessionAuth {
+            override fun current() = SessionCredentials("session-token", user)
+            override suspend fun reauthenticate(rejected: SessionCredentials) = false
+        }
+        val sender = OutboxSender(LarmuApi(HttpClient(engine), "https://api.test/api/v1", session), LedgerOutboxStore(ledger, ns, user), clock, Random(3))
+        assertEquals(2, sender.flush().sent)
+        assertEquals(2, seen.size)
+        assertEquals("POST /alarms/$alarm/consents/revoke revoke-c1", seen[0].substringBefore(" {"))
+        assertEquals("PUT /alarms/$alarm/participation optout-1:r13", seen[1].substringBefore(" {"))
+        assertEquals(true, seen[1].contains("\"optedIn\":false") && seen[1].contains("\"baseRevision\":\"13\""), seen[1])
+        assertEquals(false, ledger.optOutPending(ns, alarm))
+        assertEquals(Pair(false, 14L), ledger.loadConsent(ns, alarm, user)!!.confirmed.let { it.optedIn to it.revision })
+        assertEquals(0, ledger.outboxCount(ns, "PENDING"))
+    }
+
     /** s1-verification 10.6 M4 착수 조건 2·3·5 end to end: the client sender over the real ledger (in-memory SQLite, MockEngine). */
     @OptIn(RevocationOutboxApi::class)
     @Test fun theSenderHandsAnswersAndStatusesToTheLedger() = runBlocking {

@@ -64,6 +64,7 @@ class AndroidParticipationPortTest {
     @Test fun leavingAppliesHereAtOnceAndJoiningAgainBeforeItWasSentNeedsNoServer() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         val ns = joinedGroupAlarm()
+        val ledger = LocalLedger(AlarmDatabase(AndroidSqliteDriver(AlarmDatabase.Schema, context, EngineHost.DB_NAME)))
         val port = AndroidParticipationPort(context, AndroidAlarmsPort.get(context))
         val start = assertNotNull(runBlocking { port.groupAlarm(alarm) })
         assertTrue(start.mine.optedIn && start.mine.allowDismiss)
@@ -74,12 +75,13 @@ class AndroidParticipationPortTest {
         assertEquals(ConsentState.REVOKING, left.alarm.consent[ActionType.DISMISS])
         assertFalse(item().participating)
         assertNull(item().next, "it does not ring here any more")
-        assertTrue(PrefsOptOuts(context).contains(ns, alarm), "the opt-out is on disk until the server takes it")
+        assertTrue(ledger.optOutPending(ns, alarm), "the opt-out is in the ledger until the server takes it (v9)")
+        assertFalse(PrefsOptOuts(context).contains(ns, alarm), "not in the app preferences any more")
 
         val back = assertIs<ParticipationResult.Done>(runBlocking { port.setParticipating(alarm, true) })
         assertTrue(back.alarm.mine.optedIn && !back.alarm.mine.allowDismiss, "joined again; the consent stays revoked")
         assertTrue(item().participating && item().next != null)
-        assertFalse(PrefsOptOuts(context).contains(ns, alarm))
+        assertFalse(ledger.optOutPending(ns, alarm))
     }
 
     @Test fun aSaveAppliesHereOrNotAtAll() {

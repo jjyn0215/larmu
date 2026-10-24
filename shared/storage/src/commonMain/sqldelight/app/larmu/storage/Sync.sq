@@ -3,11 +3,14 @@
 -- revocation row is the only record that the off has not reached the server (v5); it ends together with the server's answer.
 -- refused_status (v6): the latest refusal (400/409/422 …) of a revocation that stays queued; the server received it, so it no
 -- longer holds the session revoke (PRD 6.4 해석: 거절 수신 = 보냄). Null = never refused.
+-- OPT_OUT (v9): leaving a group alarm from this device, PUT participation optedIn=false on the confirmed revision (a CAS, D6 —
+-- not a fail-safe revocation). An open row is the only record that the leave is unsent: the alarm does not ring here while it
+-- waits. It is queued with the alarm's consent revokes and goes after them; kept on purge like them.
 CREATE TABLE outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_ns TEXT NOT NULL,
   idempotency_key TEXT NOT NULL UNIQUE,
-  kind TEXT NOT NULL CHECK (kind IN ('ACTION', 'CONSENT_REVOKE', 'ALARM_WRITE', 'IMPORT', 'ACK', 'SESSION_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF')),
+  kind TEXT NOT NULL CHECK (kind IN ('ACTION', 'CONSENT_REVOKE', 'ALARM_WRITE', 'IMPORT', 'ACK', 'SESSION_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT')),
   aggregate_id TEXT NOT NULL,
   payload TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('PENDING', 'DONE', 'DEAD')),
@@ -96,16 +99,31 @@ SELECT * FROM outbox WHERE id = ?;
 
 -- Revocations first, the session revoke last (it ends the session the others need), then by due time. While any revocation
 -- of the namespace is still unsent (open, even one waiting for its retry, and never refused) the session revoke is not handed out.
+-- An opt-out waits for the unsent consent revokes of its alarm: their answers move the participation revision it is based on
+-- (LocalLedger rebases it), so sent first it would only meet a 409.
 selectDueOutbox:
 SELECT * FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND next_attempt_at_ms <= ?
   AND (kind <> 'SESSION_REVOKE' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
     AND r.kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND r.refused_status IS NULL) = 0)
+  AND (kind <> 'OPT_OUT' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
+    AND r.kind = 'CONSENT_REVOKE' AND r.aggregate_id = outbox.aggregate_id AND r.refused_status IS NULL) = 0)
 ORDER BY CASE kind WHEN 'CONSENT_REVOKE' THEN 0 WHEN 'DEVICE_RECEIVE_OFF' THEN 0 WHEN 'SHARE_OFF' THEN 0 WHEN 'SESSION_REVOKE' THEN 2 ELSE 1 END,
   next_attempt_at_ms, id LIMIT ?;
 
 -- Open revocations of one aggregate: they win over a snapshot after the same account logs in again (design/final).
 selectOpenRevocationPayloads:
 SELECT payload FROM outbox WHERE owner_ns = ? AND kind = ? AND aggregate_id = ? AND status = 'PENDING';
+
+-- The open opt-out of one alarm (at most one is queued).
+selectOpenOptOut:
+SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'OPT_OUT' AND aggregate_id = ? AND status = 'PENDING' ORDER BY id DESC LIMIT 1;
+
+countPendingOptOuts:
+SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND kind = 'OPT_OUT';
+
+-- An open row moved to a newer base (the opt-out past its own consent revokes): a new body needs a new key.
+rebaseOutbox:
+UPDATE outbox SET payload = ?, idempotency_key = ? WHERE id = ? AND status = 'PENDING';
 
 countPendingRevocations:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF');
@@ -172,9 +190,9 @@ SELECT * FROM session WHERE owner_ns = ?;
 selectSessions:
 SELECT * FROM session ORDER BY owner_ns;
 
--- Logout/account switch: drop one namespace entirely, never another account's rows. Pending revocations stay (only this
--- namespace reads them, on the same account's next login, before anything else is sent).
-purgeOutbox: DELETE FROM outbox WHERE owner_ns = ? AND (status <> 'PENDING' OR kind NOT IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF'));
+-- Logout/account switch: drop one namespace entirely, never another account's rows. Pending revocations and opt-outs stay (only
+-- this namespace reads them, on the same account's next login, before anything else is sent).
+purgeOutbox: DELETE FROM outbox WHERE owner_ns = ? AND (status <> 'PENDING' OR kind NOT IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT'));
 purgeDrafts: DELETE FROM definition_draft WHERE owner_ns = ?;
 purgeConsent: DELETE FROM consent_state WHERE owner_ns = ?;
 purgeDeviceReceive: DELETE FROM device_receive WHERE owner_ns = ?;

@@ -814,7 +814,9 @@ class EngineCoreTest {
         assertTrue(rig.ringing.active.isEmpty(), "the current ring is closed")
         assertTrue(rig.os.armed.isEmpty() && rig.de.snapshot.entries.isEmpty())
         assertEquals(setOf(ActionType.DISMISS), consent().pendingRevoke, "blocked here, the revoke queued")
-        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertEquals(listOf("CONSENT_REVOKE"), rig.ledger.due(rig.session().ns, rig.clock.now()).map { it.kind }, "the leave waits for its revoke")
+        assertTrue(rig.ledger.optOutPending(rig.session().ns, groupAlarm), "queued with it, in the ledger (v9)")
+        assertEquals(2, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
         assertEquals(false, summary().optedIn)
         assertTrue(joined.optedIn && consent().confirmed.optedIn, "the confirmed value stays the server's")
 
@@ -827,33 +829,53 @@ class EngineCoreTest {
         assertNull(rig.core.revokeConsent(create(), setOf(ActionType.DISMISS)), "personal alarms have no remote consent")
     }
 
-    /** A4 review M1: the process died between the opt-out mark and the ledger — the next reconcile finishes the opt-out. */
-    @Test fun aCrashRightAfterTheOptOutMarkIsFinishedOnTheNextReconcile() {
+    /**
+     * A4 review M1 / I3 start condition M2: an opt-out an older version kept in app preferences — its process may have died
+     * between that mark and the ledger — is moved into the ledger on the next reconcile: finished, queued, the old mark gone.
+     */
+    @Test fun aMarkAnOlderVersionLeftIsMovedIntoTheLedger() {
         joinedGroup()
         val today = occ(groupAlarm, "2026-10-20T07:00")
         at("2026-10-20T07:00")
         fire(today)
-        rig.optOuts.add(rig.session().ns, groupAlarm) // the mark is on disk, then the process dies
+        rig.optOuts.add(rig.session().ns, groupAlarm) // the old mark is on disk, then the process dies (or the app is updated)
         rig.restart()
         rig.core.reconcileAll("PROCESS_START")
         assertEquals(setOf(ActionType.DISMISS), consent().pendingRevoke, "the consent revoke the opt-out promised")
-        assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+        assertTrue(rig.ledger.optOutPending(rig.session().ns, groupAlarm))
+        assertFalse(rig.optOuts.contains(rig.session().ns, groupAlarm), "the old mark is gone")
         assertTrue(rig.ringing.active.isEmpty() && rig.os.armed.isEmpty(), "the ring it interrupted is closed, nothing armed")
-        assertTrue(rig.events("OPT_OUT_FINISHED").isNotEmpty())
+        assertEquals(1, rig.events("OPT_OUT_ADOPTED").size)
         rig.core.reconcileAll("FOREGROUND")
-        assertEquals(1, rig.events("OPT_OUT_FINISHED").size, "a finished opt-out changes nothing")
+        assertEquals(1, rig.events("OPT_OUT_ADOPTED").size, "moved once")
+        assertEquals(2, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
         assertTrue(rig.core.cancelOptOut(groupAlarm))
         assertEquals(false, consent().allows(ActionType.DISMISS), "re-joining does not bring the consent back")
     }
 
-    /** M1 too: reading the group alarm (the editor, the card switch) finishes it before showing it. */
-    @Test fun readingAGroupAlarmFinishesAnInterruptedOptOut() {
+    /** The same on reading the group alarm (the editor, the card switch), before showing it. */
+    @Test fun readingAGroupAlarmMovesAnOldMarkFirst() {
         joinedGroup()
         rig.optOuts.add(rig.session().ns, groupAlarm)
         rig.restart()
         val read = rig.core.groupAlarm(groupAlarm)!!
         assertFalse(read.optedIn)
+        assertTrue(read.optedOutHere)
         assertEquals(setOf(ActionType.DISMISS), read.consent.pendingRevoke)
+    }
+
+    /** D6: the server value changed elsewhere before the leave went out (here: another interval) — it stands, and rings here again. */
+    @Test fun aLeaveTheServerOvertookGivesWayAndTheAlarmRingsHereAgain() {
+        val joined = joinedGroup()
+        val armed = rig.os.armed.keys.toSet()
+        rig.core.optOut(groupAlarm)
+        assertTrue(rig.os.armed.isEmpty())
+        rig.ledger.applyServerConsent(rig.session().ns, joined.copy(revision = 3, snoozeMinutes = 10))
+        rig.core.reconcileAll("SYNC")
+        assertFalse(rig.ledger.optOutPending(rig.session().ns, groupAlarm))
+        assertEquals(true, summary().optedIn)
+        assertEquals(armed, rig.os.armed.keys, "the same occurrences again")
+        assertEquals(false, consent().allows(ActionType.DISMISS), "the consents it revoked stay revoked (fail-safe)")
     }
 
     /** A4 review L1: after a restart and after a reboot before the first unlock, a left alarm is not armed again. */

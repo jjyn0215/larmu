@@ -178,6 +178,8 @@ I1로 넘김: `AccountPort.signIn`(Credential Manager → Firebase → `POST /ac
 ② 서버 포트: `AndroidGroupsPort`(목록·그룹·만들기·초대 만들기/목록/회수/미리보기/수락·역할·승계 미리보기·나가기/보관·공개·지금 회차 응답, D3 이름 먼저, 거절 코드 → 화면 결과), `AndroidGroupSchedulePort`(온라인 `POST`·`PATCH /alarms`, 403 → 권한 없음), `AndroidDevicesPort`(`GET /devices` 정렬·서버 한도, 수신 `PATCH`, 422 → 한도, 웹 행 `PUT ringer`), `AndroidRightsPort` 서버 부분(재인증 D8 `POST /sessions/reauth`, 내보내기 작업 확인·SAF 저장·다시 받기, 삭제 요청 승계 대상·세션 지움, `REAUTH_*` → 재인증 시트), `AndroidPlatformPorts`의 로그인 전 고정 포트 제거. ③ 로컬: 로그아웃 경고에 보내지 않은 참여 끄기(A4 L4), 답이 기록된 시험 알람을 화면 시작 때 지움(A2 재확인 L-b). 검증: androidApp 136(+ 서버 포트 9, 로그아웃 경고 1, 시험 알람 정리 1), `assembleDebug`.
 남은 I1: 운영 서버에서 200·세션 확인(배포 결정 뒤, 실기기 시험은 지시 뒤). I3로 넘김: 계정 기록(`GET /history/me`에 적용 명령의 효과 ID가 없어 기기 줄과 합칠 수 없음 — README), 오프라인 공개 끄기·수신 끄기·그룹 일정 초안(원장 outbox·계정 namespace), 계정 A→B 격리(엔진 네임스페이스), 로그인 전 알람 이전과 거기서 `TestRings` 빼기, 알람 목록의 그룹 이름(그룹 알람이 원장에 들어온 뒤).
 
+**I3 상태(2026-10-25)** — **진행 중**(리뷰 단위로 나눠 보고). ① 착수 조건 A3 M-a(`a8705b7`): 409 비교는 공유 필드마다 한 줄(시각·반복(요일+종료일)·시작일·이름·시간대·켜짐, 웹 W2와 같음), 기본 조합이 무효면 다른 줄마다 기본 쪽에 놓인 선택지 — 시작일이 요일 충돌에 끌려가지 않고, 켜짐도 고른다. ② 착수 조건 A4 M2: 참여 끄기를 원장 `OPT_OUT` outbox 행으로(storage v9 `8.sqm`, 같은 트랜잭션에서 동의 철회·시작 회차 닫기), 같은 알람의 미전송 동의 철회 뒤에 보내고(철회가 서버 참여 revision을 올림), 동의만 끈 변경 하나면 base를 옮김(새 멱등 키), 그 밖의 서버 변경은 D6대로 끄기를 버림, 로그아웃해도 남음, 이전 prefs 표시는 한 번 옮기고 지움. 검증: storage 51(+ opt-out 7, 마이그레이션 v8→v9 1), client 23, androidApp 138, desktop 182, `assembleDebug`.
+
 ### 1.3 M5 웹 묶음(W) — Web Agent
 
 공통 완료 조건: ko/en, 키보드 탐색·aria 역할(README 접근성), 모든 쓰기 온라인 전용 가드, **GROUP 해제/스누즈 UI·요청 0과 `/sync/acks` 호출 0**(정적 검사: `/occurrences/` POST는 `requestedScope=SELF_DEVICES`만, 개정 7), 1280px·**768px 이하**(내비→상/하단, 표→카드, 캘린더→일별, 피크→전체 화면 시트).
