@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.larmu.engine.EngineHost
 import app.larmu.engine.ReconcileScheduler
+import app.larmu.engine.TestRings
 import app.larmu.ui.AndroidPlatformPorts
 import app.larmu.ui.AndroidPrefs
 import app.larmu.ui.AppEntries
@@ -99,6 +100,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        EngineHost.get(this).submit { it.reconcileAll("FOREGROUND"); ReconcileScheduler.ensure(this) }
+        EngineHost.get(this).submit { TestRings.deleteAnswered(this, it); it.reconcileAll("FOREGROUND"); ReconcileScheduler.ensure(this) }
     }
 }

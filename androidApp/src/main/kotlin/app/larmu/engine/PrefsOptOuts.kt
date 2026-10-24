@@ -22,6 +22,8 @@ class PrefsOptOuts(context: Context) : LocalOptOuts {
         prefs.edit().apply { if (left.isEmpty()) remove(ns) else putStringSet(ns, left) }.commit()
     }
 
+    override fun count(ns: String) = ids(ns).size
+
     private companion object {
         const val FILE = "larmu.opt_outs"
     }

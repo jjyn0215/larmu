@@ -54,6 +54,21 @@ class AndroidAlarmsPortTest {
         assertFalse(exists(), "tombstoned after the answer")
     }
 
+    /** A2 re-check L-b: the answer was recorded and the process died before the test alarm went — the next start deletes it. */
+    @Test fun anAnsweredTestRingLeftBehindIsDeletedOnTheNextStart() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        runBlocking { AndroidEnginePort(context).startTestRing(withSound = true) }
+        val id = TestRings.ids(context).single()
+        TestRings.record(context, id, TestRings.Result.NOT_HEARD) // then the process dies
+        EngineHost.resetForTest()
+        fun exists() = EngineHost.get(context).call { core -> core.alarmSummaries()!!.any { it.definition.id == id } }
+        assertTrue(exists())
+        assertEquals(1, EngineHost.get(context).call { core -> TestRings.deleteAnswered(context, core) })
+        assertFalse(exists())
+        assertEquals(0, EngineHost.get(context).call { core -> TestRings.deleteAnswered(context, core) }, "once")
+        assertEquals(TestRings.Result.NOT_HEARD, TestRings.result(context, id), "its answer stays for 기록")
+    }
+
     @Test fun theListComesFromTheLedgerWithoutTestRingsAndTheSwitchWorks() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         val zone = TimeZone.currentSystemDefault()

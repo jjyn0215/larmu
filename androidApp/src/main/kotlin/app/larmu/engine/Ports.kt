@@ -81,6 +81,8 @@ interface LocalOptOuts {
     /** Synchronous: the mark is on disk before the alarm is cancelled here. */
     fun add(ns: String, alarmId: String)
     fun remove(ns: String, alarmId: String)
+    /** The unsent opt-outs of [ns] (the logout warning, A4 review L4). */
+    fun count(ns: String): Int
 }
 
 /** In memory (JVM tests). */
@@ -89,4 +91,5 @@ class MemoryOptOuts : LocalOptOuts {
     override fun contains(ns: String, alarmId: String) = (ns to alarmId) in marks
     override fun add(ns: String, alarmId: String) { marks += ns to alarmId }
     override fun remove(ns: String, alarmId: String) { marks -= ns to alarmId }
+    override fun count(ns: String) = marks.count { it.first == ns }
 }

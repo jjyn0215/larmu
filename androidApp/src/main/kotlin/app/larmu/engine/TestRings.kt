@@ -57,6 +57,12 @@ object TestRings {
         result(context, id)?.let { r -> id to Answer(r, prefs(context).getLong(AT + id, -1L).takeIf { it >= 0 }?.let(kotlinx.datetime.Instant::fromEpochMilliseconds)) }
     }.toMap()
 
+    /**
+     * On the engine thread, at each start of the app's screens (A2 re-check L-b): a test whose answer was recorded but whose
+     * alarm was not deleted yet (the process died in between) is deleted now. Its answer stays. Returns how many went.
+     */
+    fun deleteAnswered(context: Context, core: EngineCore): Int = answers(context).keys.count { core.deleteLocalAlarm(it) }
+
     /** 이 기기 데이터 삭제 (A8): the tests and their answers go with this device's history. */
     fun clear(context: Context) {
         prefs(context).edit().clear().commit()

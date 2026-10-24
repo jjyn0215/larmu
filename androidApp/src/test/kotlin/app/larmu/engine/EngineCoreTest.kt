@@ -887,6 +887,16 @@ class EngineCoreTest {
         assertEquals(false, rig.core.cancelOptOut(groupAlarm))
     }
 
+    /** A4 review L4: the logout warning counts an unsent opt-out too — a write the server has not had, kept for this account. */
+    @Test fun theLogoutWarningCountsAnUnsentOptOut() {
+        joinedGroup()
+        assertEquals(0L, rig.core.logoutWarning()!!.revocations)
+        rig.core.optOut(groupAlarm)
+        assertEquals(2L, rig.core.logoutWarning()!!.revocations, "the consent revoke and the opt-out itself")
+        assertTrue(rig.core.cancelOptOut(groupAlarm))
+        assertEquals(1L, rig.core.logoutWarning()!!.revocations, "cancelled before it went out: only the revoke is left")
+    }
+
     /** A new consent waits as provisional (never lets a command in); a refused one shows 재동의 미반영 until the next save. */
     @Test fun aGrantIsProvisionalUntilTheServerTakesIt() {
         joinedGroup(allowDismiss = false)

@@ -514,10 +514,14 @@ class EngineCore(
         return ledger.revocationErrors(session(ledger).ns)
     }
 
-    /** What a logout would leave behind (A8 design `logoutPending`); null while CE is locked. */
+    /**
+     * What a logout would leave behind (A8 design `logoutPending`); null while CE is locked. An unsent opt-out counts with the
+     * revocations (A4 review L4): it is kept for this account like them and goes first when it signs in again.
+     */
     fun logoutWarning(): LogoutWarning? {
         val ledger = ledgerAccess() ?: return null
-        return ledger.logoutWarning(session(ledger).ns)
+        val ns = session(ledger).ns
+        return ledger.logoutWarning(ns).let { it.copy(revocations = it.revocations + optOuts.count(ns)) }
     }
 
     /** One occurrence's member state on this device with its alarm's name, for 기록 (A7). */
