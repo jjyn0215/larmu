@@ -50,6 +50,9 @@ Android(`:shared:ui`)와 웹이 같이 쓰는 토큰·문자열. 화면 코드�
 - 블러 역할(`backdrop`, P5 L2): 역할마다 `blur` 토큰 이름·`saturate`(%, 없으면 100)·그 값을 쓰는 디자인 CSS 선택자. `check-tokens.mjs`가 app.css·web.css의
   `backdrop-filter` 규칙과 대조한다(역할 없는 블러 규칙, 없는 선택자, 반경·saturate 차이, 쓰이지 않는 blur 토큰은 실패). Compose는 `LarmuTokens.Backdrop.<역할>`
   (반경 dp = CSS 가우스 σ, saturation 배수). `blur` 평면 맵은 웹 생성기가 그대로 읽으므로 형식을 바꾸지 않는다.
+- 구슬(A6, D2): `orb.palette`는 그룹 색 번호 0~5의 밝음 → 중간 → 깊음(시안 social.js `ORBS`, `check-tokens.mjs`가 대조). 저장된 색이 없거나 범위 밖이면
+  `orb.fallback` 규칙(그룹 ID의 16진 숫자 마지막 4자리 mod 팔레트 크기)으로 정해 모든 클라이언트가 같은 구슬을 보인다. `orb.examples`는 두 플랫폼이 같이 검사하는
+  입력·기대값이다(Compose `LarmuTokens.Orb`·`OrbTest`, 웹은 tokens.json을 직접 읽는다).
 - 대비(P5 L7): `check-tokens.mjs`가 단계마다 그 테마의 글자 토큰(ink·ink-2·ink-3·accent-ink·warn·danger·ok·group)을 하늘 정지점 4개, s4 위 글로(최대 세기),
   그 위 유리(glass·glass-solid·glass-strong·glass-strong-solid)와 대비해 4.5:1 미만이면 실패한다. 색 토큰을 바꾸면 이 검사가 함께 돈다.
 

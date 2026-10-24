@@ -279,6 +279,21 @@ abstract class GenerateUiContract : DefaultTask() {
             }
             append("    }\n\n")
 
+            // Group orbs (A6, D2): palette per stored index, and the shared fallback examples both platforms test against.
+            val orb = map(t, "orb")
+            append("    /** Group orbs: light → mid → deep per stored colour index; [examples] follow tokens.json orb.fallback (tests). */\n")
+            append("    object Orb {\n")
+            append("        val palette: List<List<Color>> = listOf(\n")
+            (orb["palette"] as List<*>).forEach { o -> append("            listOf(${(o as List<*>).joinToString(", ") { color(it) }}),\n") }
+            append("        )\n")
+            append("        data class Example(val groupId: String, val color: Int?, val index: Int)\n")
+            append("        val examples: List<Example> = listOf(\n")
+            (orb["examples"] as List<*>).forEach { e ->
+                val x = e as Map<String, Any?>
+                append("            Example(\"${x["groupId"]}\", ${x["color"]?.toString() ?: "null"}, ${x["index"]}),\n")
+            }
+            append("        )\n    }\n\n")
+
             // Motion: named springs are (response s, damping ratio); Compose spring(dampingRatio, stiffness = (2π / response)²).
             val motion = map(t, "motion")
             append("    data class Spring(val response: Float, val dampingRatio: Float) {\n")

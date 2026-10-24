@@ -252,6 +252,31 @@ export function checkBackdrop(tokens, css) {
   return results;
 }
 
+/** The orb index a group shows (tokens.json orb.fallback): the stored colour when valid, else from the group ID. */
+export function orbIndex(color, groupId, size) {
+  if (Number.isInteger(color) && color >= 0 && color < size) return color;
+  const hex = groupId.replace(/[^0-9a-f]/gi, '').slice(-4) || '0';
+  return parseInt(hex, 16) % size;
+}
+
+/** Group orbs (A6): the palette equals the design's social.js ORBS, and every example follows the fallback rule. */
+export function checkOrb(tokens, socialJs) {
+  const results = [];
+  const m = socialJs.match(/const ORBS = (\[\[[^;]*\]\]);/);
+  if (!m) return ['orb: design/final/js/social.js has no ORBS'];
+  const design = JSON.parse(m[1].replace(/'/g, '"'));
+  const palette = tokens.orb?.palette ?? [];
+  if (JSON.stringify(design.map((o) => o.map((c) => c.toUpperCase()))) !== JSON.stringify(palette.map((o) => o.map((c) => c.toUpperCase())))) {
+    results.push(`orb.palette ≠ social.js ORBS: ${JSON.stringify(design)}`);
+  }
+  for (const e of tokens.orb?.examples ?? []) {
+    const got = orbIndex(e.color, e.groupId, palette.length);
+    if (got !== e.index) results.push(`orb example ${e.groupId}/${e.color}: rule gives ${got}, tokens.json says ${e.index}`);
+  }
+  if (!(tokens.orb?.examples ?? []).length) results.push('orb: no examples');
+  return results;
+}
+
 function main() {
   const tokens = JSON.parse(read('ui-contract/tokens.json'));
   const { problems, compared } = check(tokens, {
@@ -260,13 +285,14 @@ function main() {
     appCss: read('design/final/css/app.css') + read('design/final/css/web.css'),
     coreJs: read('design/final/js/core.js'),
   });
+  problems.push(...checkOrb(tokens, read('design/final/js/social.js')));
   if (problems.length) {
     problems.forEach((p) => console.error(p));
     console.error(`${problems.length} difference(s) between ui-contract/tokens.json and design/final`);
     process.exit(1);
   }
   const { worst } = checkContrast(tokens);
-  console.log(`ui-contract/tokens.json matches design/final (${compared} values: tokens.css, motion.js springs, blur radii, sky starts, contrast ≥ ${CONTRAST_MIN} — lowest ${worst.ratio.toFixed(2)}: ${worst.label})`);
+  console.log(`ui-contract/tokens.json matches design/final (${compared} values: tokens.css, motion.js springs, blur radii, sky starts, orb palette and rule, contrast ≥ ${CONTRAST_MIN} — lowest ${worst.ratio.toFixed(2)}: ${worst.label})`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
