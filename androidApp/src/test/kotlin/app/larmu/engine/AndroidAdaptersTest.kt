@@ -57,6 +57,16 @@ class AndroidAdaptersTest {
         return RingRequest(id, "alarm-1", "cycle-1", now, now, now + 10.minutes, mode, 5, true, false, false, "Wake", false)
     }
 
+    /** O9: only the user ending the 1-minute test on an unlocked device opens the app (들렸나요); other rings go back to what was there. */
+    @Test fun theRingingScreenOpensTheAppOnlyAfterTheTestRing() {
+        val tests = setOf("t1")
+        assertTrue(AlarmActivity.opensAppAfter("t1", tests, unlocked = true, keyguardLocked = false))
+        assertFalse(AlarmActivity.opensAppAfter("a1", tests, unlocked = true, keyguardLocked = false), "an ordinary alarm")
+        assertFalse(AlarmActivity.opensAppAfter("t1", tests, unlocked = true, keyguardLocked = true), "not over the lock screen")
+        assertFalse(AlarmActivity.opensAppAfter("t1", emptySet(), unlocked = false, keyguardLocked = true), "before the first unlock")
+        assertFalse(AlarmActivity.opensAppAfter(null, tests, unlocked = true, keyguardLocked = false), "it rang out: nobody pressed anything")
+    }
+
     @Test fun alarmClockPerOccurrenceWithImmutableIdempotentPendingIntent() {
         val port = AndroidAlarmPort(context, AndroidEnv(context))
         val first = trigger("occ-1")

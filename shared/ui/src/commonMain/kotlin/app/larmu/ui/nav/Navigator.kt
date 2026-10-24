@@ -148,6 +148,22 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
         }
     }
 
+    /**
+     * An outside entry (O9) on top of whatever stack is there (restored or live): a tab route switches to that tab unless
+     * it is the current one — then the open screens stay, an editor's draft included; a screen route is pushed unless it
+     * is already on top. Returns whether anything changed.
+     */
+    fun enter(route: Route): Boolean {
+        if (route.isTab) {
+            if (route == currentTab) return false
+            selectTab(route)
+            return true
+        }
+        if (top.route == route) return false
+        push(route)
+        return true
+    }
+
     /** Back inside the app; false when there is nothing to go back to (오늘 root). */
     fun back(): Boolean = when {
         entries.size > 1 -> {

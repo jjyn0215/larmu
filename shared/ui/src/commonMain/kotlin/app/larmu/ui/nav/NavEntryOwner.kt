@@ -101,6 +101,9 @@ internal class EntryStores : ViewModel() {
 
     fun topState(): Lifecycle.State? = top?.let { owners[it]?.lifecycle?.currentState }
 
+    /** The stack's route keys, bottom to top, as the host last saw them (test support only). */
+    var routeKeys: List<String> = emptyList()
+
     /** Destroys entries not in [alive] (tab roots stay), forgetting their saved UI state too. */
     fun retainOnly(alive: Set<String>, forget: (String) -> Unit) {
         val gone = owners.keys.filter { it !in alive && !it.startsWith("tab:") }

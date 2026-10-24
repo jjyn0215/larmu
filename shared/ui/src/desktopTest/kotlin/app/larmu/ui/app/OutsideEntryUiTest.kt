@@ -1,0 +1,94 @@
+package app.larmu.ui.app
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import app.larmu.ui.ProvideResumedLifecycle
+import app.larmu.ui.TestPretendard
+import app.larmu.ui.nav.AppEntry
+import app.larmu.ui.nav.Navigator
+import app.larmu.ui.nav.Route
+import app.larmu.ui.platform.PreviewAlarms
+import app.larmu.ui.platform.PreviewEngine
+import app.larmu.ui.platform.PreviewPorts
+import app.larmu.ui.theme.ThemeMode
+import app.larmu.ui.withLocale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** O9 on the shared side: `LarmuApp(entry)` is applied once, over the stack that is there, and handed back. */
+@OptIn(ExperimentalTestApi::class)
+class OutsideEntryUiTest {
+    @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
+    @AfterTest fun noMain() = Dispatchers.resetMain()
+
+    private val clock = object : Clock { override fun now() = Instant.parse("2026-10-23T22:00:00Z") }
+
+    private class Host {
+        var entry by mutableStateOf<AppEntry?>(null)
+        val consumed = mutableListOf<String>()
+    }
+
+    private fun app(nav: Navigator, host: Host, block: SkikoComposeUiTest.() -> Unit) =
+        runSkikoComposeUiTest(size = Size(720f, 1600f), density = Density(2f)) {
+            setContent {
+                val ports = remember { PreviewPorts(engine = PreviewEngine.withIssues(emptySet(), clock), alarms = PreviewAlarms(emptyList())) }
+                ProvideResumedLifecycle {
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = true, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard,
+                        entry = host.entry, onEntry = { id -> host.consumed += id; if (host.entry?.id == id) host.entry = null })
+                }
+            }
+            waitForIdle()
+            block()
+        }
+
+    private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun anEntryIsAppliedOnceOverTheStackThatIsThere() = withLocale("ko") {
+        val nav = Navigator.start(Route.History) // as restored
+        val host = Host()
+        app(nav, host) {
+            host.entry = AppEntry("n1", Route.Settings)
+            waitForIdle()
+            assertEquals(listOf(Route.History, Route.Settings), nav.backStack.map { it.route })
+            assertEquals(listOf("n1"), host.consumed)
+            nav.back()
+            waitForIdle()
+            // The same entry handed in again (a host that kept it, a recreated one): not applied twice.
+            host.entry = AppEntry("n1", Route.Settings)
+            waitForIdle()
+            assertEquals(listOf(Route.History), nav.backStack.map { it.route })
+            assertEquals(listOf("n1", "n1"), host.consumed, "handed back so the host can let go of it")
+        }
+    }
+
+    @Test fun aLinkThatCannotBeReadOpensTodayWithANote() = withLocale("ko") {
+        val nav = Navigator.start(Route.Together)
+        val host = Host()
+        app(nav, host) {
+            host.entry = AppEntry("n2", null)
+            waitForIdle()
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+            assertTrue(has("이 링크는 열 수 없어서 오늘 화면을 열었어요."))
+            host.entry = AppEntry("n3", Route.Result("a-1")) // not a way in from outside
+            waitForIdle()
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+        }
+    }
+}

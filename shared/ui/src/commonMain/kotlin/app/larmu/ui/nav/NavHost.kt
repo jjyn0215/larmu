@@ -104,6 +104,7 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
     LaunchedEffect(navigator, stores, parentLifecycle) {
         snapshotFlow { navigator.backStack.map { it.id } to navigator.top.id }.collect { (stack, top) -> stores.update(stack.toSet(), top, parentLifecycle.currentState) }
     }
+    LaunchedEffect(navigator, stores) { snapshotFlow { navigator.backStack.map { it.route.key } }.collect { stores.routeKeys = it } }
     // Forget entries that left the stack, once nothing animates them any more.
     LaunchedEffect(navigator, stores) {
         snapshotFlow { Triple(navigator.backStack.toList(), seekable.currentState, seekable.targetState) }.collect { (stack, current, target) ->

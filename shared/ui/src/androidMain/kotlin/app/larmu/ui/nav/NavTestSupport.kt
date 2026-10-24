@@ -16,3 +16,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 @VisibleForTesting
 fun ViewModelStoreOwner.topNavEntryLifecycleState(): Lifecycle.State? =
     ViewModelProvider.create(viewModelStore, viewModelFactory { initializer { EntryStores() } })[EntryStores::class].topState()
+
+/** Same support: the route keys of the stack, bottom to top (O9 entry tests); empty before the host ran. */
+@VisibleForTesting
+fun ViewModelStoreOwner.navRouteKeys(): List<String> =
+    ViewModelProvider.create(viewModelStore, viewModelFactory { initializer { EntryStores() } })[EntryStores::class].routeKeys

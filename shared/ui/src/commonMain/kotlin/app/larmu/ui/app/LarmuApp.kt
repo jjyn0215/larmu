@@ -14,6 +14,7 @@ import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.resources.app_editor_saveFailed
+import app.larmu.ui.resources.app_entry_unknown
 import app.larmu.ui.resources.common_view
 import app.larmu.ui.resources.da_toast
 import app.larmu.ui.resources.res_snackOff
@@ -80,6 +81,7 @@ import app.larmu.ui.readiness.HeardSheet
 import app.larmu.ui.readiness.ReadinessSheet
 import app.larmu.ui.glass.glass
 import app.larmu.ui.icons.LarmuIcons
+import app.larmu.ui.nav.AppEntry
 import app.larmu.ui.nav.LarmuNavHost
 import app.larmu.ui.nav.LocalSharedTransitionScope
 import app.larmu.ui.nav.NavEntry
@@ -150,6 +152,7 @@ import org.jetbrains.compose.resources.stringResource
  * The app (m4-m5-plan A1): platform ports → the sky of the current hour → theme → root, then the screen host, the
  * floating tab bar with the FAB, snackbars and the online guard. [ports] must be one remembered instance. [inTheme]
  * runs inside the theme (Android: bar icon colours follow the sky). Screens of A2–A8 replace the placeholders.
+ * [entry] is an outside way in (O9), applied once over the restored stack; [onEntry] gets its id once it is done.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -161,6 +164,8 @@ fun LarmuApp(
     clock: Clock = Clock.System,
     zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
     fontFamily: FontFamily = pretendardFamily(),
+    entry: AppEntry? = null,
+    onEntry: (String) -> Unit = {},
     inTheme: @Composable () -> Unit = {},
 ) {
     ProvidePlatformPorts(ports) {
@@ -174,7 +179,7 @@ fun LarmuApp(
                     // One shared transition scope over screens and overlays: the FAB (overlay) can morph into a screen's dial.
                     SharedTransitionLayout(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-                            LarmuRoot { Shell(navigator) }
+                            LarmuRoot { Shell(navigator, entry, onEntry) }
                         }
                     }
                 }
@@ -260,7 +265,7 @@ class OnlineGuard internal constructor(private val online: StateFlow<Boolean>, p
 val LocalOnlineGuard = staticCompositionLocalOf<OnlineGuard> { error("LocalOnlineGuard not provided") }
 
 @Composable
-private fun Shell(navigator: Navigator) {
+private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> Unit) {
     val ports = LocalPlatformPorts.current
     val shell = viewModel { ShellViewModel(ports.engine) }
     LifecycleResumeEffect(shell, ports.alarms) {
@@ -301,6 +306,7 @@ private fun Shell(navigator: Navigator) {
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalOnlineGuard provides guard) {
         LarmuNavHost(navigator) { entry -> Screen(entry, actions) }
         ConsentRejections(ports, actions)
+        OutsideEntry(entry, navigator, say, onEntry)
         val top = navigator.top
         val tabs = listOf(
             TabItem(LarmuIcons.sunrise, stringResource(Res.string.tabs_today)),
@@ -529,6 +535,26 @@ private fun afterGroupEdit(outcome: GroupEditorViewModel.Outcome, actions: Shell
         GroupEditorViewModel.Outcome.NeedsConnection -> actions.say(UiText.of(Res.string.offline_write))
         GroupEditorViewModel.Outcome.Failed -> actions.say(UiText.of(Res.string.app_editor_saveFailed))
         GroupEditorViewModel.Outcome.Gone -> navigator.back()
+    }
+}
+
+/**
+ * O9: an outside entry is applied once — after the saved stack was restored (rememberSaveable runs first), on top of it.
+ * The ids already applied are saved too, so a recreated host that is handed the same entry again leaves it alone. A link
+ * that could not be read opens 오늘 with a note.
+ */
+@Composable
+private fun OutsideEntry(entry: AppEntry?, navigator: Navigator, say: (UiText) -> Unit, onEntry: (String) -> Unit) {
+    var applied by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(entry) {
+        val e = entry ?: return@LaunchedEffect
+        if (e.id !in applied) {
+            val route = e.route?.takeIf(AppEntry::allowed)
+            navigator.enter(route ?: Route.Today)
+            if (route == null) say(UiText.of(Res.string.app_entry_unknown))
+            applied = (applied + e.id).takeLast(8)
+        }
+        onEntry(e.id)
     }
 }
 

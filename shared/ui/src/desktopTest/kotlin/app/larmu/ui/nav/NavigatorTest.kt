@@ -26,6 +26,20 @@ class NavigatorTest {
         assertFalse(nav.back())
     }
 
+    /** O9: an outside entry lands on top of what is there; the current tab or the screen already on top is left alone. */
+    @Test fun anEntryGoesOnTopWithoutRepeatingTheTopOrDroppingTheCurrentTab() {
+        val nav = Navigator.start()
+        nav.push(Route.Edit("a1"))
+        assertFalse(nav.enter(Route.Today), "the current tab: the editor (and its draft) stays")
+        assertEquals(listOf(Route.Today, Route.Edit("a1")), nav.backStack.map { it.route })
+        assertFalse(nav.enter(Route.Edit("a1")), "already on top")
+        assertTrue(nav.enter(Route.Settings))
+        assertEquals(listOf(Route.Today, Route.Edit("a1"), Route.Settings), nav.backStack.map { it.route })
+        assertTrue(nav.enter(Route.History), "another tab is a tab switch")
+        assertEquals(listOf(Route.History), nav.backStack.map { it.route })
+        assertTrue(AppEntry.allowed(Route.Edit()) && AppEntry.allowed(Route.Settings) && !AppEntry.allowed(Route.Result("a1")))
+    }
+
     @Test fun tabsResetTheStackAndGoBackToToday() {
         val nav = Navigator.start()
         nav.push(Route.Settings)

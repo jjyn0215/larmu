@@ -2,6 +2,7 @@ package app.larmu.engine
 
 import android.app.KeyguardManager
 import android.os.Bundle
+import android.os.UserManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -35,6 +36,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.larmu.R
 import app.larmu.shared.domain.ActionType
+import app.larmu.ui.AppEntries
+import app.larmu.ui.nav.Route
 import app.larmu.ui.platform.enableLarmuEdgeToEdge
 import java.text.DateFormat
 import java.util.Date
@@ -45,8 +48,15 @@ import java.util.Date
  * explicit dismiss/snooze (recorded first by the engine) stops a ring. From targetSdk 36 Back arrives only as a predictive
  * back callback (no onBackPressed/KEYCODE_BACK), which the always-enabled OnBackPressedCallback receives through androidx
  * (manifest opt-in makes API33~35 the same). Minimal M2 UI; the full design is M4.
+ *
+ * Into the app (O9): when the user ends the 1-minute test ring here and the device is unlocked, the app opens on 오늘,
+ * where 들렸나요 is asked (design: dismissing the test ring returns to the app with the heard sheet). Other rings return to
+ * whatever was there before.
  */
 class AlarmActivity : ComponentActivity() {
+    /** The alarm of the ring the user last acted on here. */
+    private var actedOn: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableLarmuEdgeToEdge(lightSky = true) // transparent bars on API 29–34 too; content keeps safeDrawingPadding
@@ -61,13 +71,30 @@ class AlarmActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 val rings by RingingRegistry.rings.collectAsState()
-                LaunchedEffect(rings.isEmpty()) { if (rings.isEmpty()) finishAndRemoveTask() }
+                LaunchedEffect(rings.isEmpty()) { if (rings.isEmpty()) leave() }
                 RingingScreen(rings, getSystemService(KeyguardManager::class.java).isKeyguardLocked, ::act)
             }
         }
     }
 
+    private fun leave() {
+        val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
+        // TestRings lives in credential-encrypted storage: read only after the first unlock.
+        val tests = if (unlocked) TestRings.ids(this) else emptySet()
+        if (opensAppAfter(actedOn, tests, unlocked, getSystemService(KeyguardManager::class.java).isKeyguardLocked)) {
+            startActivity(AppEntries.intent(this, Route.Today))
+        }
+        finishAndRemoveTask()
+    }
+
+    companion object {
+        /** The user ended the 1-minute test here on an unlocked device: back to the app, which asks 들렸나요. */
+        internal fun opensAppAfter(actedOn: String?, testRings: Set<String>, unlocked: Boolean, keyguardLocked: Boolean): Boolean =
+            actedOn != null && unlocked && !keyguardLocked && actedOn in testRings
+    }
+
     private fun act(occurrenceId: String, type: ActionType, onRejected: (String) -> Unit) {
+        actedOn = RingingRegistry.rings.value.firstOrNull { it.request.occurrenceId == occurrenceId }?.request?.alarmId
         EngineHost.get(this).submit { core ->
             val result = core.localAction(occurrenceId, type)
             if (result is ActionResult.Rejected) runOnUiThread { onRejected(result.reason) }
