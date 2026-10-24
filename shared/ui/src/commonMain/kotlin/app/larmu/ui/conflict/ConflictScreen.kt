@@ -58,6 +58,7 @@ import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.format.zoneText
 import app.larmu.ui.glass.glass
 import app.larmu.ui.glass.rememberColor
+import app.larmu.ui.groups.GroupOrb
 import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.resources.Res
@@ -127,7 +128,7 @@ fun ConflictScreen(case: ConflictCase, onApply: (DraftContent) -> Unit, onKeepLa
     }
 }
 
-/** css `.cf-head`: the latest author's initial, “{name}님이 {ago} rev {n}로 저장했어요”, where my edit started, 409. */
+/** css `.cf-head`: the latest author's initial on the group's orb, “{name}님이 {ago} rev {n}로 저장했어요”, where my edit started, 409. */
 @Composable
 private fun Head(case: ConflictCase, by: String) {
     val type = LocalAppTypography.current
@@ -135,8 +136,13 @@ private fun Head(case: ConflictCase, by: String) {
     val wall = LocalWallClock.current.value
     val shape = RoundedCornerShape(Dimens.radiusCard)
     Row(Modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(44.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
-            AppText(case.latestBy?.trim()?.take(1).orEmpty(), style = type.bodyStrong)
+        val initial = case.latestBy?.trim()?.take(1).orEmpty()
+        if (case.groupId != null) {
+            GroupOrb(case.groupColor, case.groupId, 44.dp, text = initial)
+        } else {
+            Box(Modifier.size(44.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
+                AppText(initial, style = type.bodyStrong)
+            }
         }
         Column(Modifier.weight(1f)) {
             AppText(LarmuText.cf_who(name = by, ago = agoText((wall.now - case.latestAt).inWholeMinutes), rev = case.latestRevision).resolve(),

@@ -19,6 +19,7 @@ interface PlatformPorts {
     val alarms: AlarmsPort
     val participation: ParticipationPort
     val groups: GroupsPort
+    val schedules: GroupSchedulePort
     val permissions: PermissionPort
     val auth: AuthPort
     val share: SharePort

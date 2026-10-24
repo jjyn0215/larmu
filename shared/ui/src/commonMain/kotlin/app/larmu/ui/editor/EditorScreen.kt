@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -84,10 +86,12 @@ import app.larmu.ui.format.spokenTime
 import app.larmu.ui.format.zoneText
 import app.larmu.ui.glass.glass
 import app.larmu.ui.glass.rememberColor
+import app.larmu.ui.groups.GroupOrb
 import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmSync
+import app.larmu.ui.platform.GroupSummary
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
@@ -115,7 +119,9 @@ import app.larmu.ui.resources.edit_delete
 import app.larmu.ui.resources.edit_devOnSave
 import app.larmu.ui.resources.edit_devices
 import app.larmu.ui.resources.edit_dialA11y
+import app.larmu.ui.resources.edit_groupHint
 import app.larmu.ui.resources.edit_groupNeedLogin
+import app.larmu.ui.resources.edit_groupNoAdmin
 import app.larmu.ui.resources.edit_how
 import app.larmu.ui.resources.edit_kind
 import app.larmu.ui.resources.edit_locked
@@ -126,6 +132,7 @@ import app.larmu.ui.resources.edit_namePh
 import app.larmu.ui.resources.edit_next
 import app.larmu.ui.resources.edit_personalScope
 import app.larmu.ui.resources.edit_personalScopeB
+import app.larmu.ui.resources.edit_pickGroup
 import app.larmu.ui.resources.edit_repeat
 import app.larmu.ui.resources.edit_repeatDays
 import app.larmu.ui.resources.edit_ringAt
@@ -171,7 +178,9 @@ import org.jetbrains.compose.resources.stringResource
  * 알람 편집 (design/final `edit`, `edit-new`, `edit-kb`; A3) for a personal alarm on this device: the time on the 24-hour
  * dial or typed, repeat days, name, time zone, the next rings (DST and zone conversion shown), how this device rings it,
  * and where. ✕ and back ask before an edit is thrown away; 저장 hands the outcome to the shell (result screen or
- * snackbar with undo). The sky follows the edited hour while the editor is open. Group alarms are the account's (I1, A6).
+ * snackbar with undo). The sky follows the edited hour while the editor is open. A new alarm may be a group's instead (A6:
+ * signed in, an Owner or Admin there): the group is picked, nobody — its maker neither — joins it yet (`edit.groupHint`),
+ * so how it rings here and on which devices are left to joining it.
  */
 @Composable
 fun EditorScreen(
@@ -185,10 +194,12 @@ fun EditorScreen(
     val ports = LocalPlatformPorts.current
     val clock = LocalAppClock.current
     val wall = LocalWallClock.current.value
-    val model = viewModel { EditorViewModel(ports.alarms, clock, alarmId, wall.zone.id, createSavedStateHandle()) }
+    val model = viewModel { EditorViewModel(ports.alarms, clock, alarmId, wall.zone.id, createSavedStateHandle(), ports.schedules) }
     LaunchedEffect(model) { model.events.collect(onOutcome) }
     val draft = model.draft.collectAsStateWithLifecycle().value
     val original = model.original.collectAsStateWithLifecycle().value
+    val group = model.group.collectAsStateWithLifecycle().value
+    val adminGroups = ports.groups.groups.collectAsStateWithLifecycle().value.orEmpty().filter { it.canEditSchedule && !it.archived }
     var discard by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var zones by rememberSaveable { mutableStateOf(false) }
@@ -213,11 +224,13 @@ fun EditorScreen(
                 TimeSection(draft, rule, model::update)
                 DaysSection(draft, model::update)
                 NameAndZone(draft, model::update) { zones = true }
-                KindSection(signedIn, onStartAccount)
+                KindSection(signedIn, model.isNew, group, adminGroups, model::setGroup, onStartAccount)
                 NextSection(draft, rule)
-                SoundSection(draft, model::update)
-                Note(LarmuIcons.phone, stringResource(Res.string.edit_personalScopeB), stringResource(Res.string.edit_personalScope), Modifier.padding(top = Dimens.section))
-                DevicesSection(model.isNew, item)
+                if (group == null) {
+                    SoundSection(draft, model::update)
+                    Note(LarmuIcons.phone, stringResource(Res.string.edit_personalScopeB), stringResource(Res.string.edit_personalScope), Modifier.padding(top = Dimens.section))
+                    DevicesSection(model.isNew, item)
+                }
                 if (!model.isNew) {
                     LarmuButton(stringResource(Res.string.edit_delete), { deleting = true }, Modifier.padding(top = Dimens.section).align(Alignment.CenterHorizontally),
                         kind = ButtonKind.DANGER, icon = LarmuIcons.trash)
@@ -398,17 +411,53 @@ internal fun NameAndZone(draft: Draft, update: ((Draft) -> Draft) -> Unit, locke
     }
 }
 
-/** 누구와 울릴까요: personal here; a group alarm needs an account (16+) and an admin role (A6, I1). */
+/**
+ * 누구와 울릴까요 (design `kindSec`): personal, or — for a new alarm, signed in (16+), in a group where I am Owner or Admin —
+ * a group's, picked from those groups. A saved alarm keeps its kind; why a group cannot be picked is said under it.
+ */
 @Composable
-private fun KindSection(signedIn: Boolean, onStartAccount: () -> Unit) {
+private fun KindSection(signedIn: Boolean, isNew: Boolean, group: String?, adminGroups: List<GroupSummary>, onGroup: (String?) -> Unit, onStartAccount: () -> Unit) {
+    val hint = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400))
     Column(Modifier.padding(top = Dimens.section)) {
         SectionHeader(stringResource(Res.string.edit_who))
         val kind = stringResource(Res.string.edit_kind)
-        LarmuSegmented(listOf(stringResource(Res.string.filter_personal), stringResource(Res.string.filter_group)), 0, {}, Modifier.fillMaxWidth().semantics { contentDescription = kind }, enabled = { it == 0 })
-        if (!signedIn) {
-            AppText(stringResource(Res.string.edit_groupNeedLogin), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
-            LarmuButton(stringResource(Res.string.common_startAccount), onStartAccount, kind = ButtonKind.TEXT)
+        val canGroup = isNew && signedIn && adminGroups.isNotEmpty()
+        LarmuSegmented(listOf(stringResource(Res.string.filter_personal), stringResource(Res.string.filter_group)), if (group != null) 1 else 0,
+            { i -> onGroup(if (i == 1) adminGroups.firstOrNull()?.id else null) }, Modifier.fillMaxWidth().semantics { contentDescription = kind },
+            enabled = { it == 0 || canGroup })
+        val why = when {
+            !isNew -> null
+            !signedIn -> Res.string.edit_groupNeedLogin
+            adminGroups.isEmpty() -> Res.string.edit_groupNoAdmin
+            else -> null
         }
+        if (why != null) AppText(stringResource(why), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = hint, color = LocalLiveColors.current.ink2)
+        if (isNew && !signedIn) LarmuButton(stringResource(Res.string.common_startAccount), onStartAccount, kind = ButtonKind.TEXT)
+        if (group != null) {
+            val pick = stringResource(Res.string.edit_pickGroup)
+            FlowRow(Modifier.padding(top = 10.dp).semantics { contentDescription = pick }.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                adminGroups.forEach { g -> GroupChip(g, g.id == group) { onGroup(g.id) } }
+            }
+            AppText(stringResource(Res.string.edit_groupHint), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = hint, color = LocalLiveColors.current.ink2)
+        }
+    }
+}
+
+/** css `.chip[role=radio]`: the group's orb and name, accent when picked. */
+@Composable
+private fun GroupChip(g: GroupSummary, on: Boolean, onPick: () -> Unit) {
+    val c = LocalAppColors.current
+    val bg = if (on) Modifier.background(c.accent, PillShape) else Modifier.glass(Dimens.backdrop.button, PillShape)
+    Row(
+        Modifier.heightIn(min = Dimens.touch).then(bg).border(1.dp, if (on) c.accent else c.line, PillShape).clip(PillShape)
+            .selectable(on, role = Role.RadioButton, onClick = onPick).padding(start = 6.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        GroupOrb(g.color, g.id, 28.dp)
+        AppText(g.name, style = LocalAppTypography.current.bodyS.copy(fontWeight = FontWeight(if (on) 650 else 500)),
+            color = if (on) rememberColor(c.onAccent) else LocalLiveColors.current.ink)
     }
 }
 

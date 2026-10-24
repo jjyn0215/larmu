@@ -3,9 +3,12 @@ package app.larmu.ui.editor
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.larmu.shared.domain.DraftContent
 import app.larmu.ui.platform.AlarmEdit
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmsPort
+import app.larmu.ui.platform.GroupSchedulePort
+import app.larmu.ui.platform.ScheduleSave
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -19,7 +22,8 @@ import kotlinx.datetime.Clock
  * The alarm editor's state (A3, design `startDraft`/`saveDraft`): the draft and the saved one it started from, both kept
  * in the entry's [SavedStateHandle] (A1 M-a) so an unsaved edit survives process death. A personal alarm saves on this
  * device only (FR-015, no network and no online guard); the shell decides between the result screen and the snackbar.
- * Holds the app-lifetime alarms port and clock only.
+ * A new alarm may instead be a group's ([group], A6): made by an Owner or Admin through [schedules] — on the server when
+ * online, else kept as a draft that does not ring until it is created. Holds the app-lifetime ports and clock only.
  */
 class EditorViewModel(
     private val alarms: AlarmsPort,
@@ -27,6 +31,7 @@ class EditorViewModel(
     private val alarmId: String?,
     private val deviceZone: String,
     private val saved: SavedStateHandle,
+    private val schedules: GroupSchedulePort? = null,
 ) : ViewModel() {
     sealed interface Outcome {
         /** [before] is what an undo restores (null: it was new, undo deletes it). */
@@ -36,10 +41,15 @@ class EditorViewModel(
         data object Gone : Outcome
         /** The engine refused the save or the delete; the draft stays. */
         data object Failed : Outcome
+        /** A new group alarm (A6): made on the server, or kept as a draft ([drafted]) until it can be. */
+        data class GroupCreated(val alarmId: String, val groupId: String, val drafted: Boolean) : Outcome
+        /** Not an Owner or Admin of that group (any more): the draft stays. */
+        data object Forbidden : Outcome
     }
 
     private val state = MutableStateFlow(saved.get<String>(DRAFT)?.let(Draft::decode))
     private val start = MutableStateFlow(saved.get<String>(ORIGINAL)?.let(Draft::decode))
+    private val groupState = MutableStateFlow(saved.get<String>(GROUP))
     private var before: AlarmEdit? = null
     private val outcomes = MutableSharedFlow<Outcome>(extraBufferCapacity = 2)
     private var busy = false
@@ -50,6 +60,8 @@ class EditorViewModel(
     val original: StateFlow<Draft?> = start.asStateFlow()
     val events: SharedFlow<Outcome> = outcomes.asSharedFlow()
     val isNew: Boolean get() = alarmId == null
+    /** The group a new alarm is made in; null: personal (always for a saved alarm — its kind does not change). */
+    val group: StateFlow<String?> = groupState.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -65,7 +77,13 @@ class EditorViewModel(
     }
 
     /** Changed from what was saved (or from the new-alarm defaults): closing asks first (design `draftDirty`). */
-    val dirty: Boolean get() = state.value != null && state.value != start.value
+    val dirty: Boolean get() = state.value != null && (state.value != start.value || groupState.value != null)
+
+    fun setGroup(groupId: String?) {
+        if (alarmId != null) return
+        groupState.value = groupId
+        saved[GROUP] = groupId
+    }
 
     fun update(change: (Draft) -> Draft) {
         state.value?.let { set(change(it)) }
@@ -82,6 +100,20 @@ class EditorViewModel(
         if (busy) return
         busy = true
         viewModelScope.launch {
+            val group = groupState.value
+            if (group != null && alarmId == null && schedules != null) {
+                val edit = d.edit(clock.now(), defaultTitle, start.value)
+                outcomes.emit(
+                    when (val r = runCatching { schedules.save(null, group, DraftContent(edit.title, edit.rule), 0) }.getOrDefault(ScheduleSave.Failed)) {
+                        is ScheduleSave.Saved -> Outcome.GroupCreated(r.alarmId, group, drafted = false)
+                        is ScheduleSave.Drafted -> Outcome.GroupCreated(r.alarmId, group, drafted = true)
+                        ScheduleSave.Forbidden -> Outcome.Forbidden
+                        ScheduleSave.SignedOut, ScheduleSave.Failed -> Outcome.Failed
+                    },
+                )
+                busy = false
+                return@launch
+            }
             val item = runCatching { alarms.savePersonal(d.edit(clock.now(), defaultTitle, start.value)) }.getOrNull()
             outcomes.emit(if (item == null) Outcome.Failed else Outcome.Saved(item, updated = alarmId != null, before = before))
             busy = false
@@ -96,5 +128,6 @@ class EditorViewModel(
     private companion object {
         const val DRAFT = "larmu.editor.draft"
         const val ORIGINAL = "larmu.editor.original"
+        const val GROUP = "larmu.editor.group"
     }
 }

@@ -24,7 +24,7 @@ interface ParticipationPort {
     suspend fun saveMySettings(alarmId: String, settings: MySettings): ParticipationResult
 }
 
-/** A group alarm's confirmed schedule (read-only here; admins change it from A6) and my settings. */
+/** A group alarm's confirmed schedule (Owners and Admins change it through [GroupSchedulePort], A6) and my settings. */
 data class GroupAlarmEdit(
     val alarmId: String,
     val groupName: String,
@@ -33,6 +33,8 @@ data class GroupAlarmEdit(
     val revision: Long,
     val mine: MySettings,
     val consent: Map<ActionType, ConsentState>,
+    /** The group it belongs to (my role there is the server's, [GroupsPort.groups]). */
+    val groupId: String = "",
 )
 
 /** What only I change in a group alarm. Consents here are what I want; [GroupAlarmEdit.consent] is where they stand. */

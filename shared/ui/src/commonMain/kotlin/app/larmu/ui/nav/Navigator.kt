@@ -43,6 +43,9 @@ sealed interface Route {
     /** 멤버와 역할 (design `members`). */
     data class Members(val groupId: String) : Route { override val key = "members/$groupId" }
 
+    /** 보내기 대기 (design `result` kind `draftQueued`·`draftQueuedNew`): a group schedule change kept as a draft (A6). */
+    data class DraftResult(val alarmId: String, val isNew: Boolean) : Route { override val key = "draft/${if (isNew) "n" else "c"}/$alarmId" }
+
     /** 그룹 만들기 (design `group-new`). */
     data object GroupNew : Route { override val key = "group-new" }
 
@@ -67,6 +70,7 @@ sealed interface Route {
             key.startsWith("group/") -> key.removePrefix("group/").takeIf { it.isNotEmpty() }?.let { Group(it) }
             key.startsWith("group-fresh/") -> key.removePrefix("group-fresh/").takeIf { it.isNotEmpty() }?.let { Group(it, fresh = true) }
             key.startsWith("members/") -> key.removePrefix("members/").takeIf { it.isNotEmpty() }?.let(::Members)
+            key.startsWith("draft/") -> key.removePrefix("draft/").split('/', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() }?.let { (k, id) -> DraftResult(id, k == "n") }
             key.startsWith("invite/") -> key.removePrefix("invite/").takeIf { it.isNotEmpty() }?.let(::Invite)
             key.startsWith("result/") -> key.removePrefix("result/").split('/', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() }?.let { (flags, id) ->
                 Result(id, updated = flags.startsWith("u"), first = flags.endsWith("f"))

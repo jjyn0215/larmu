@@ -11,8 +11,11 @@ import app.larmu.ui.editor.GroupEditorViewModel
 import app.larmu.ui.format.TimeFormat
 import app.larmu.ui.format.dayUiText
 import app.larmu.ui.platform.AlarmSync
+import app.larmu.ui.platform.GroupAlarmEdit
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
+import app.larmu.ui.platform.ScheduleDraft
+import app.larmu.ui.resources.app_editor_groupForbidden
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.app_entry_underOpen
 import app.larmu.ui.resources.app_entry_unknown
@@ -128,6 +131,7 @@ import app.larmu.ui.resources.tg_kickerOut
 import app.larmu.ui.resources.tg_title
 import app.larmu.ui.resources.toast_timeout
 import app.larmu.ui.resources.today_title
+import app.larmu.ui.result.DraftResultScreen
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.load
 import app.larmu.ui.text.resolve
@@ -385,6 +389,14 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 onGone = { navigator.selectTab(Route.Today) },
             )
         }
+        is Route.DraftResult -> {
+            val ports = LocalPlatformPorts.current
+            var shown by remember(route) { mutableStateOf<Pair<ScheduleDraft?, GroupAlarmEdit?>?>(null) }
+            LaunchedEffect(route) { shown = ports.schedules.draft(route.alarmId) to (if (route.isNew) null else ports.participation.groupAlarm(route.alarmId)) }
+            val (draft, alarm) = shown ?: return
+            if (draft == null) { LaunchedEffect(Unit) { navigator.selectTab(Route.Today) }; return } // sent or dropped meanwhile
+            DraftResultScreen(route.isNew, draft.rejected, draft.content.rule.localTime, alarm?.rule?.localTime, alarm?.revision, onDone = { navigator.selectTab(Route.Today) })
+        }
         Route.Together -> {
             val ports = LocalPlatformPorts.current
             val signedIn = ports.account.account.collectAsStateWithLifecycle().value != null
@@ -556,6 +568,13 @@ private fun afterEdit(
         }
         EditorViewModel.Outcome.Gone -> navigator.back()
         EditorViewModel.Outcome.Failed -> actions.say(UiText.of(Res.string.app_editor_saveFailed))
+        // A6: a new group alarm rings nowhere until members join it — its maker too (edit.groupHint).
+        is EditorViewModel.Outcome.GroupCreated -> if (outcome.drafted) navigator.resetTo(Route.DraftResult(outcome.alarmId, isNew = true)) else {
+            navigator.selectTab(Route.Today)
+            val name = ports.groups.groups.value?.firstOrNull { it.id == outcome.groupId }?.name ?: "—"
+            actions.say(LarmuText.app_groupCreated(group = name))
+        }
+        EditorViewModel.Outcome.Forbidden -> actions.say(UiText.of(Res.string.app_editor_groupForbidden))
     }
 }
 
@@ -585,6 +604,8 @@ private fun afterGroupEdit(outcome: GroupEditorViewModel.Outcome, actions: Shell
             )
         }
         GroupEditorViewModel.Outcome.NeedsConnection -> actions.say(UiText.of(Res.string.offline_write))
+        is GroupEditorViewModel.Outcome.Drafted -> navigator.resetTo(Route.DraftResult(outcome.alarmId, isNew = false))
+        GroupEditorViewModel.Outcome.Forbidden -> actions.say(UiText.of(Res.string.app_editor_groupForbidden))
         GroupEditorViewModel.Outcome.Failed -> actions.say(UiText.of(Res.string.app_editor_saveFailed))
         GroupEditorViewModel.Outcome.Gone -> navigator.back()
     }

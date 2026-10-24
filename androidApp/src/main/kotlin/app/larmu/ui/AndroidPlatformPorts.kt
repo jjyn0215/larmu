@@ -7,6 +7,7 @@ import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.engine.RingingCapabilities
 import app.larmu.engine.RingingMode
+import app.larmu.shared.domain.DraftContent
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.engine.RingingNotifications
@@ -18,6 +19,7 @@ import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.AlarmsPort
 import app.larmu.ui.platform.AppSettingsPort
+import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.NextRing
 import app.larmu.ui.platform.ParticipationPort
 import app.larmu.ui.platform.AccountSummary
@@ -40,6 +42,8 @@ import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.RingStyle
+import app.larmu.ui.platform.ScheduleDraft
+import app.larmu.ui.platform.ScheduleSave
 import app.larmu.ui.platform.TestRingStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +84,7 @@ class AndroidPlatformPorts(
     override val localeFormat = AndroidLocaleFormat(activity)
     override val account: AccountPort = SignedOutAccount
     override val groups: GroupsPort = SignedOutGroups
+    override val schedules: GroupSchedulePort = SignedOutSchedules
     override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
 }
 
@@ -127,6 +132,13 @@ object SignedOutGroups : GroupsPort {
     override suspend fun successor(groupId: String) = GroupResult.SignedOut
     override suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean) = GroupResult.SignedOut
     override suspend fun setSharing(groupId: String, on: Boolean) = GroupResult.SignedOut
+}
+
+/** Group schedules before sign-in and the sync (I1, I3): there are no groups to change, nothing is kept. */
+object SignedOutSchedules : GroupSchedulePort {
+    override suspend fun draft(alarmId: String): ScheduleDraft? = null
+    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long) = ScheduleSave.SignedOut
+    override suspend fun dropDraft(alarmId: String) = false
 }
 
 object SignedOutAccount : AccountPort {

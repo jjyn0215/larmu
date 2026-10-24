@@ -25,6 +25,9 @@ data class ConflictCase(
     val latestBy: String?,
     val latestAt: Instant,
     val fromDraft: Boolean,
+    /** The group whose orb carries the author's initial (A6: the colour stored on the server, else the rule). */
+    val groupId: String? = null,
+    val groupColor: Int? = null,
 ) {
     val merge: DefinitionMerge.Merge get() = DefinitionMerge.threeWay(base, mine, latest)
 }

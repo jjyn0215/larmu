@@ -5,19 +5,24 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.DraftContent
 import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.platform.ConsentState
 import app.larmu.ui.platform.GroupAlarmEdit
+import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.MySettings
 import app.larmu.ui.platform.ParticipationPort
 import app.larmu.ui.platform.ParticipationResult
 import app.larmu.ui.platform.RingStyle
+import app.larmu.ui.platform.ScheduleDraft
+import app.larmu.ui.platform.ScheduleSave
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.act_dismiss
 import app.larmu.ui.resources.act_snooze
 import app.larmu.ui.resources.app_toggleFailed
 import app.larmu.ui.resources.consent_draftOff
 import app.larmu.ui.resources.consent_revoked
+import app.larmu.ui.resources.draft_dropped
 import app.larmu.ui.text.UiText
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,19 +31,32 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.datetime.Clock
 
 /**
- * A group alarm's editor (A4, design `edit` without the right to change the schedule): the confirmed schedule is shown, my
- * settings are edited. A consent switched off is revoked at once and stays revoked when the edit is thrown away (FR-025,
- * `consent.revokeRule`); one switched on waits for the two-step sheet ([allow]) and then for 저장. The draft and what it
- * started from live in the entry's [SavedStateHandle] (A1 M-a). Holds the app-lifetime participation port only.
+ * A group alarm's editor (A4 my settings, A6 the schedule for Owners and Admins). My settings: a consent switched off is
+ * revoked at once and stays revoked when the edit is thrown away (FR-025, `consent.revokeRule`); one switched on waits for
+ * the two-step sheet ([allow]) and then for 저장. The schedule ([schedule], changed only by those who may — the screen
+ * decides from the role): it starts from a kept draft if there is one ([kept], design `D.begin`), and 저장 sends a change
+ * through [schedules] — taken by the server, or kept as a draft offline while the confirmed schedule keeps ringing. Both
+ * drafts and what they started from live in the entry's [SavedStateHandle] (A1 M-a). Holds app-lifetime ports only.
  */
-class GroupEditorViewModel(private val participation: ParticipationPort, private val alarmId: String, private val saved: SavedStateHandle) : ViewModel() {
+class GroupEditorViewModel(
+    private val participation: ParticipationPort,
+    private val alarmId: String,
+    private val saved: SavedStateHandle,
+    private val schedules: GroupSchedulePort? = null,
+    private val clock: Clock = Clock.System,
+) : ViewModel() {
     sealed interface Outcome {
         /** [left]: this save left the alarm; [revoked]: consents went with it; [onlyLeft]: scope/snooze changes were dropped. */
         data class Saved(val alarm: GroupAlarmEdit, val left: Boolean, val revoked: Boolean, val onlyLeft: Boolean = false) : Outcome
         /** Joining, scopes or the snooze length need the server, and there is none to write to: the draft stays. */
         data object NeedsConnection : Outcome
+        /** The schedule change is kept as a draft (offline); the confirmed schedule keeps ringing (design `draftQueued`). */
+        data class Drafted(val alarmId: String) : Outcome
+        /** Not an Owner or Admin any more: the schedule change was not taken. */
+        data object Forbidden : Outcome
         data object Failed : Outcome
         /** Not a group alarm here any more: the editor closes. */
         data object Gone : Outcome
@@ -47,6 +65,9 @@ class GroupEditorViewModel(private val participation: ParticipationPort, private
     private val current = MutableStateFlow<GroupAlarmEdit?>(null)
     private val state = MutableStateFlow(saved.get<String>(DRAFT)?.let(::decodeSettings))
     private val start = MutableStateFlow(saved.get<String>(ORIGINAL)?.let(::decodeSettings))
+    private val plan = MutableStateFlow(saved.get<String>(SCHEDULE)?.let(Draft::decode))
+    private val planStart = MutableStateFlow(saved.get<String>(SCHEDULE_ORIGINAL)?.let(Draft::decode))
+    private val keptDraft = MutableStateFlow<ScheduleDraft?>(null)
     private val outcomes = MutableSharedFlow<Outcome>(extraBufferCapacity = 2)
     private val notes = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
     private var busy = false
@@ -54,6 +75,12 @@ class GroupEditorViewModel(private val participation: ParticipationPort, private
     /** Where the alarm and my consents stand now; null while it is read. */
     val alarm: StateFlow<GroupAlarmEdit?> = current.asStateFlow()
     val mine: StateFlow<MySettings?> = state.asStateFlow()
+    /** The schedule as edited (time, days, zone, name; sound and snooze are [mine]'s). */
+    val schedule: StateFlow<Draft?> = plan.asStateFlow()
+    /** What it started from: the kept draft's content, or the confirmed schedule. */
+    val scheduleStart: StateFlow<Draft?> = planStart.asStateFlow()
+    /** The draft kept on this device for this alarm (offline change, or one the server refused), for the editor's note. */
+    val kept: StateFlow<ScheduleDraft?> = keptDraft.asStateFlow()
     val events: SharedFlow<Outcome> = outcomes.asSharedFlow()
     /** The editor's own snackbars: a revoke done, an allow waiting for 저장. */
     val messages: SharedFlow<UiText> = notes.asSharedFlow()
@@ -63,15 +90,47 @@ class GroupEditorViewModel(private val participation: ParticipationPort, private
             val alarm = participation.groupAlarm(alarmId)
             if (alarm == null) { outcomes.emit(Outcome.Gone); return@launch }
             current.value = alarm
+            val draft = schedules?.let { runCatching { it.draft(alarmId) }.getOrNull() }
+            keptDraft.value = draft
             if (state.value != null) return@launch // restored after process death
             start.value = alarm.mine
             saved[ORIGINAL] = encodeSettings(alarm.mine)
             set(alarm.mine)
+            val first = draft?.let { alarm.planOf(it.content) } ?: alarm.plan()
+            planStart.value = first
+            saved[SCHEDULE_ORIGINAL] = first.encode()
+            setPlan(first)
         }
     }
 
     /** Changed from where it started (a revoke at the switch moves both): closing asks first. */
-    val dirty: Boolean get() = state.value != null && state.value != start.value
+    val dirty: Boolean get() = (state.value != null && state.value != start.value) || scheduleDirty
+
+    private val scheduleDirty: Boolean get() = plan.value != null && plan.value != planStart.value
+
+    fun updateSchedule(change: (Draft) -> Draft) {
+        plan.value?.let { setPlan(change(it)) }
+    }
+
+    private fun setPlan(d: Draft) {
+        plan.value = d
+        saved[SCHEDULE] = d.encode()
+    }
+
+    /** 초안 버리기 (design `ed-drop-draft`): the kept draft goes, the editor shows the confirmed schedule again. */
+    fun dropDraft() {
+        val alarm = current.value ?: return
+        val port = schedules ?: return
+        viewModelScope.launch {
+            if (!runCatching { port.dropDraft(alarmId) }.getOrDefault(false)) { notes.emit(UiText.of(Res.string.app_toggleFailed)); return@launch }
+            keptDraft.value = null
+            val confirmed = alarm.plan()
+            planStart.value = confirmed
+            saved[SCHEDULE_ORIGINAL] = confirmed.encode()
+            setPlan(confirmed)
+            notes.emit(UiText.of(Res.string.draft_dropped))
+        }
+    }
 
     fun update(change: (MySettings) -> MySettings) {
         state.value?.let { set(change(it)) }
@@ -108,15 +167,39 @@ class GroupEditorViewModel(private val participation: ParticipationPort, private
         }
     }
 
-    fun save() {
+    /**
+     * 저장: a schedule change first (design `saveDraft`), then my settings when they changed (or when nothing else did, as
+     * before A6). A schedule taken or kept is not sent again if my settings then need a connection.
+     */
+    fun save(defaultTitle: String = "") {
         val d = state.value ?: return
         if (busy) return
         busy = true
         viewModelScope.launch {
-            val joined = current.value?.mine?.optedIn == true
+            val alarm = current.value
+            var drafted = false
+            val p = plan.value
+            if (scheduleDirty && alarm != null && p != null && schedules != null) {
+                // A kept draft is edited again on its own base (DraftPolicy.reedit): a newer confirmed one is compared (409, I3).
+                val content = DraftContent(p.title.trim().ifEmpty { defaultTitle.ifEmpty { alarm.title } }, p.rule(clock.now(), planStart.value))
+                when (runCatching { schedules.save(alarmId, alarm.groupId, content, keptDraft.value?.baseRevision ?: alarm.revision) }.getOrDefault(ScheduleSave.Failed)) {
+                    is ScheduleSave.Saved -> Unit
+                    is ScheduleSave.Drafted -> drafted = true
+                    ScheduleSave.Forbidden -> { outcomes.emit(Outcome.Forbidden); busy = false; return@launch }
+                    ScheduleSave.SignedOut, ScheduleSave.Failed -> { outcomes.emit(Outcome.Failed); busy = false; return@launch }
+                }
+                planStart.value = p
+                saved[SCHEDULE_ORIGINAL] = p.encode()
+                if (d == start.value) {
+                    outcomes.emit(if (drafted) Outcome.Drafted(alarmId) else Outcome.Saved(participation.groupAlarm(alarmId) ?: alarm, left = false, revoked = false))
+                    busy = false
+                    return@launch
+                }
+            }
+            val joined = alarm?.mine?.optedIn == true
             outcomes.emit(
                 when (val result = runCatching { participation.saveMySettings(alarmId, d) }.getOrDefault(ParticipationResult.Failed)) {
-                    is ParticipationResult.Done -> Outcome.Saved(result.alarm, left = joined && !d.optedIn, revoked = result.revoked, onlyLeft = result.onlyLeft)
+                    is ParticipationResult.Done -> if (drafted) Outcome.Drafted(alarmId) else Outcome.Saved(result.alarm, left = joined && !d.optedIn, revoked = result.revoked, onlyLeft = result.onlyLeft)
                     ParticipationResult.NeedsConnection -> Outcome.NeedsConnection
                     ParticipationResult.Failed -> Outcome.Failed
                 },
@@ -128,8 +211,16 @@ class GroupEditorViewModel(private val participation: ParticipationPort, private
     private companion object {
         const val DRAFT = "larmu.groupEditor.draft"
         const val ORIGINAL = "larmu.groupEditor.original"
+        const val SCHEDULE = "larmu.groupEditor.schedule"
+        const val SCHEDULE_ORIGINAL = "larmu.groupEditor.scheduleOriginal"
     }
 }
+
+/** The schedule part of the editor's [Draft] (sound and snooze stay [MySettings]'). */
+internal fun GroupAlarmEdit.plan(): Draft = planOf(DraftContent(title, rule))
+
+internal fun GroupAlarmEdit.planOf(c: DraftContent): Draft =
+    Draft(alarmId, c.title, c.rule.localTime.hour, c.rule.localTime.minute, c.rule.weekdays, c.rule.zoneId, c.rule.enabled, c.rule.startDate)
 
 /** `act.dismiss` · `act.snooze`. */
 fun actText(type: ActionType): UiText = UiText.of(if (type == ActionType.DISMISS) Res.string.act_dismiss else Res.string.act_snooze)

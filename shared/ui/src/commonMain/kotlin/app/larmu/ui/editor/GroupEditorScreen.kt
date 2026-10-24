@@ -42,9 +42,12 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.ui.app.LocalAppClock
 import app.larmu.ui.app.LocalSnackbar
+import app.larmu.ui.app.LocalWallClock
 import app.larmu.ui.components.ApplyStatus
 import app.larmu.ui.components.ApplyStatusIcon
+import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.ButtonSize
 import app.larmu.ui.components.DialogAction
 import app.larmu.ui.components.DialogText
@@ -63,8 +66,10 @@ import app.larmu.ui.platform.ConsentState
 import app.larmu.ui.platform.GroupAlarmEdit
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.MySettings
+import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.a11y_close
+import app.larmu.ui.resources.alarm_default
 import app.larmu.ui.resources.common_save
 import app.larmu.ui.resources.consent_casRejected
 import app.larmu.ui.resources.consent_desc
@@ -83,6 +88,11 @@ import app.larmu.ui.resources.dc_body
 import app.larmu.ui.resources.dc_discard
 import app.larmu.ui.resources.dc_keep
 import app.larmu.ui.resources.dc_title
+import app.larmu.ui.resources.draft_drop
+import app.larmu.ui.resources.draft_editingB
+import app.larmu.ui.resources.draft_offline
+import app.larmu.ui.resources.draft_offlineB
+import app.larmu.ui.resources.draft_rejected
 import app.larmu.ui.resources.edit_groupMine
 import app.larmu.ui.resources.edit_join
 import app.larmu.ui.resources.edit_joinSub
@@ -113,15 +123,18 @@ import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * A group alarm's editor (design/final `edit` for a member, A4): the confirmed schedule shown with who may change it, how it
- * rings here and the snooze, then 그룹에서 나의 설정 — joining, how far my own presses reach, and whether others may stop
- * mine. A consent is turned on through the two-step sheet and applied by 저장; turning it off revokes it at once. ✕ and
- * back ask before an edit is thrown away (a revoke already done stays). The outcome goes to the shell.
+ * A group alarm's editor (design/final `edit`; A4 for a member, A6 for its Owners and Admins): the schedule — shown with who
+ * may change it, or changed here by them (offline the change is kept as a draft, design `draft.offline`) — how it rings
+ * here and the snooze, then 그룹에서 나의 설정 — joining, how far my own presses reach, and whether others may stop mine. A
+ * kept draft is said at the top (편집 중 / 거절됨) with 초안 버리기. A consent is turned on through the two-step sheet and
+ * applied by 저장; turning it off revokes it at once. ✕ and back ask before an edit is thrown away (a revoke already done
+ * stays). The outcome goes to the shell.
  */
 @Composable
 fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, onOutcome: (GroupEditorViewModel.Outcome) -> Unit) {
     val ports = LocalPlatformPorts.current
-    val model = viewModel { GroupEditorViewModel(ports.participation, alarmId, createSavedStateHandle()) }
+    val clock = LocalAppClock.current
+    val model = viewModel { GroupEditorViewModel(ports.participation, alarmId, createSavedStateHandle(), ports.schedules, clock) }
     LaunchedEffect(model) { model.events.collect(onOutcome) }
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
@@ -131,30 +144,44 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
     }
     val alarm = model.alarm.collectAsStateWithLifecycle().value
     val mine = model.mine.collectAsStateWithLifecycle().value
+    val plan = model.schedule.collectAsStateWithLifecycle().value
+    val planStart = model.scheduleStart.collectAsStateWithLifecycle().value
+    val kept = model.kept.collectAsStateWithLifecycle().value
+    val groups = ports.groups.groups.collectAsStateWithLifecycle().value
+    val online = ports.connectivity.online.collectAsStateWithLifecycle().value
+    // Owners and Admins of a group that is not archived change the schedule (role from the server's group list).
+    val admin = alarm != null && groups.orEmpty().any { it.id == alarm.groupId && it.canEditSchedule && !it.archived }
     var discard by rememberSaveable { mutableStateOf(false) }
     var consentFor by rememberSaveable { mutableStateOf<ActionType?>(null) }
+    var zones by rememberSaveable { mutableStateOf(false) }
     val dirty = mine != null && model.dirty
     val close = { if (dirty) discard = true else onClose() }
-    ports.back.Handler(enabled = dirty && !discard && consentFor == null) { discard = true }
+    ports.back.Handler(enabled = dirty && !discard && consentFor == null && !zones) { discard = true }
     val format = rememberTimeFormat()
+    val wall = LocalWallClock.current.value
+    val defaultTitle = stringResource(Res.string.alarm_default)
     Column(Modifier.fillMaxSize()) {
         SubBar(stringResource(Res.string.edit_title), onBack = close, navIcon = LarmuIcons.close, navLabel = stringResource(Res.string.a11y_close)) {
-            LarmuButton(stringResource(Res.string.common_save), model::save, size = ButtonSize.SMALL, enabled = mine != null)
+            LarmuButton(stringResource(Res.string.common_save), { model.save(defaultTitle) }, size = ButtonSize.SMALL, enabled = mine != null)
         }
         if (alarm != null && mine != null) {
-            val draft = remember(alarm, mine) { alarm.asDraft(mine) }
+            val editing = admin && plan != null
+            val draft = remember(alarm, mine, plan, editing) { if (editing) plan!!.copy(style = mine.style, snoozeMinutes = mine.snoozeMinutes) else alarm.asDraft(mine) }
+            val rule = remember(draft, planStart, wall.now, editing) { if (editing) draft.rule(wall.now, planStart) else alarm.rule }
             SkyFollows(draft.minuteOfDay)
             val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues(LocalDensity.current).calculateBottomPadding()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
-                TimeSection(draft, alarm.rule, {}, locked = true)
-                DaysSection(draft, {}, locked = true)
-                NameAndZone(draft, {}, locked = true) {}
+                DraftNotes(alarm, kept, offlineAdmin = admin && !online, onDrop = model::dropDraft)
+                TimeSection(draft, rule, model::updateSchedule, locked = !editing)
+                DaysSection(draft, model::updateSchedule, locked = !editing)
+                NameAndZone(draft, model::updateSchedule, locked = !editing) { zones = true }
                 GroupKindSection(alarm)
-                NextSection(draft, alarm.rule)
+                NextSection(draft, rule)
                 SoundSection(draft) { change -> val d = change(draft); model.update { it.copy(style = d.style, snoozeMinutes = d.snoozeMinutes) } }
                 MySettingsSection(alarm, mine, model::update) { type, on -> if (on) consentFor = type else model.turnOff(type) }
                 DevicesSection(isNew = false, item = item)
             }
+            if (editing) TimeZoneSheet(zones, draft.zoneId, wall.zone.id, wall.now, { id -> model.updateSchedule { it.copy(zoneId = id) }; zones = false }, { zones = false })
         }
     }
     ConsentSheet(
@@ -172,6 +199,27 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
         confirm = DialogAction(stringResource(Res.string.dc_discard), { discard = false; onClose() }, destructive = true),
         dismiss = DialogAction(stringResource(Res.string.dc_keep), { discard = false }),
     )
+}
+
+/**
+ * design `draft-note`: a kept draft — being edited (the confirmed schedule rings until it is sent) or refused (it is kept, the
+ * confirmed one keeps ringing) — with 초안 버리기; else, offline for an Owner or Admin, that a change would only be kept.
+ */
+@Composable
+private fun DraftNotes(alarm: GroupAlarmEdit, kept: ScheduleDraft?, offlineAdmin: Boolean, onDrop: () -> Unit) {
+    val format = rememberTimeFormat()
+    val time = format.text(alarm.rule.localTime)
+    when {
+        kept != null -> Column(Modifier.padding(bottom = 12.dp)) {
+            if (kept.rejected) {
+                Note(LarmuIcons.sync, "", stringResource(Res.string.draft_rejected) + " " + LarmuText.draft_resKeepRejected(time = time, rev = alarm.revision).resolve())
+            } else {
+                Note(LarmuIcons.sync, stringResource(Res.string.draft_editingB), LarmuText.draft_editing(time = time, rev = alarm.revision).resolve())
+            }
+            LarmuButton(stringResource(Res.string.draft_drop), onDrop, Modifier.align(Alignment.End), kind = ButtonKind.TEXT)
+        }
+        offlineAdmin -> Note(LarmuIcons.wifiOff, stringResource(Res.string.draft_offlineB), stringResource(Res.string.draft_offline), Modifier.padding(bottom = 12.dp))
+    }
 }
 
 /** The shared sections read a [Draft]: the confirmed schedule with my sound and snooze. */

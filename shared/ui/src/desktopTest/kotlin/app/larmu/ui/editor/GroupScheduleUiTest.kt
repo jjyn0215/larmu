@@ -1,0 +1,242 @@
+package app.larmu.ui.editor
+
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.SavedStateHandle
+import app.larmu.shared.domain.DraftContent
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.protocol.GroupRole
+import app.larmu.ui.ProvideResumedLifecycle
+import app.larmu.ui.TestPretendard
+import app.larmu.ui.app.LarmuApp
+import app.larmu.ui.nav.Navigator
+import app.larmu.ui.nav.Route
+import app.larmu.ui.platform.AccountPort
+import app.larmu.ui.platform.AccountSummary
+import app.larmu.ui.platform.AlarmGroupRef
+import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.ConnectivityPort
+import app.larmu.ui.platform.GroupMember
+import app.larmu.ui.platform.GroupSchedulePort
+import app.larmu.ui.platform.GroupSummary
+import app.larmu.ui.platform.GroupView
+import app.larmu.ui.platform.NextRing
+import app.larmu.ui.platform.PreviewAlarms
+import app.larmu.ui.platform.PreviewEngine
+import app.larmu.ui.platform.PreviewGroups
+import app.larmu.ui.platform.PreviewParticipation
+import app.larmu.ui.platform.PreviewPorts
+import app.larmu.ui.platform.PreviewSchedules
+import app.larmu.ui.platform.ScheduleDraft
+import app.larmu.ui.platform.ScheduleSave
+import app.larmu.ui.platform.previewGroupAlarm
+import app.larmu.ui.theme.ThemeMode
+import app.larmu.ui.withLocale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * A6 a group's schedule in the editor (design/final `edit` `kindSec`, `draft-note`, `saveDraft`): a new alarm is a group's
+ * only for its Owners and Admins (the group picked, nobody joined), an Admin changes a group alarm's schedule and a member
+ * cannot, offline the change is kept as a draft (보내기 대기) that the editor then says and can throw away.
+ */
+@OptIn(ExperimentalTestApi::class)
+class GroupScheduleUiTest {
+    @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
+    @AfterTest fun noMain() = Dispatchers.resetMain()
+
+    private val now = Instant.parse("2026-10-23T22:00:00Z")
+    private val clock = object : Clock { override fun now() = now }
+    private val me = "00000000-0000-4000-8000-0000000000aa"
+    private val familyId = "00000000-0000-4000-8000-00000000f00d"
+    private val clubId = "00000000-0000-4000-8000-00000000c1b0"
+    private val oldId = "00000000-0000-4000-8000-00000000a7c4"
+
+    private fun view(id: String, name: String, role: GroupRole, archived: Boolean = false) =
+        GroupView(GroupSummary(id, name, 1, role, 2, archived = archived), listOf(GroupMember(me, "지윤", role, now, me = true)))
+
+    private val study = AlarmItem("g-1", "스터디", LocalTime(7, 0), WEEKDAYS, "UTC", true, group = AlarmGroupRef(familyId, "우리 가족"), participating = true,
+        next = NextRing(Instant.parse("2026-10-26T07:00:00Z")))
+
+    private class Rig(val groups: PreviewGroups, val schedules: PreviewSchedules, val alarms: PreviewAlarms, val participation: PreviewParticipation, signedIn: Boolean) {
+        val account = MutableStateFlow(if (signedIn) AccountSummary("acct-1", "지윤") else null)
+        val online = MutableStateFlow(true)
+    }
+
+    private fun rig(familyRole: GroupRole = GroupRole.ADMIN, signedIn: Boolean = true, views: List<GroupView>? = null): Rig {
+        val alarms = PreviewAlarms(listOf(study))
+        val all = views ?: listOf(view(familyId, "우리 가족", familyRole), view(clubId, "동아리", GroupRole.MEMBER), view(oldId, "옛 모임", GroupRole.OWNER, archived = true))
+        return Rig(PreviewGroups(all, signedIn = signedIn, me = me, clock = clock), PreviewSchedules(), alarms, PreviewParticipation(alarms, listOf(previewGroupAlarm(study))), signedIn)
+    }
+
+    private fun app(rig: Rig, nav: Navigator, block: SkikoComposeUiTest.() -> Unit) =
+        runSkikoComposeUiTest(size = Size(720f, 2400f), density = Density(2f)) {
+            setContent {
+                val ports = remember {
+                    PreviewPorts(
+                        engine = PreviewEngine.withIssues(emptySet(), clock), alarms = rig.alarms, participation = rig.participation, groups = rig.groups,
+                        schedules = rig.schedules, account = object : AccountPort { override val account = rig.account },
+                        connectivity = object : ConnectivityPort { override val online = rig.online },
+                    )
+                }
+                ProvideResumedLifecycle {
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = true, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                }
+            }
+            waitForIdle()
+            block()
+        }
+
+    private fun SkikoComposeUiTest.has(text: String, substring: Boolean = false) =
+        onAllNodes(hasText(text, substring = substring), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun SkikoComposeUiTest.tap(text: String) { onNodeWithText(text).performScrollTo().performClick(); waitForIdle() }
+    private fun SkikoComposeUiTest.save() { onNodeWithText("저장").performClick(); waitForIdle() }
+    private fun SkikoComposeUiTest.name(text: String) {
+        onNode(hasSetTextAction() and hasContentDescription("이름")).performScrollTo().performTextReplacement(text)
+        waitForIdle()
+    }
+    private fun SkikoComposeUiTest.radios() =
+        onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton), useUnmergedTree = false).fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
+    private fun SkikoComposeUiTest.editable() = onAllNodes(hasSetTextAction() and hasContentDescription("이름")).fetchSemanticsNodes().isNotEmpty()
+    private fun SkikoComposeUiTest.nameEnabled() =
+        onNode(hasSetTextAction() and hasContentDescription("이름")).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null
+    private fun editing(id: String? = null) = Navigator.start().apply { push(Route.Edit(id)) }
+
+    @Test fun aNewAlarmIsAGroupsOnlyWhereIAmOwnerOrAdmin() = withLocale("ko") {
+        val rig = rig()
+        val nav = editing()
+        app(rig, nav) {
+            tap("그룹")
+            assertEquals(listOf("우리 가족"), radios() - setOf("개인", "그룹"), "not where I am a member, not an archived group")
+            assertTrue(has("참여는 멤버마다 따로 켜요. 만든 사람도 기본은 꺼짐이에요."))
+            assertFalse(has("이 기기에서 울리는 방식") || has("울릴 기기"), "nobody joined it yet: nothing rings here")
+            name("가족 기상")
+            save()
+            assertEquals(listOf(Triple<String?, String, DraftContent>(null, familyId, DraftContent("가족 기상", ScheduleRule(LocalTime(7, 0), WEEKDAYS, "UTC", LocalDate(2026, 10, 23))))),
+                rig.schedules.saved.toList())
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+            assertTrue(has("우리 가족에 알람을 만들었어요 · 참여를 켜야 내 기기에서 울려요"))
+        }
+    }
+
+    @Test fun whyAGroupCannotBePicked() = withLocale("ko") {
+        app(rig(signedIn = false), editing()) {
+            assertTrue(has("그룹 알람은 로그인(만 16세 이상) 후 만들 수 있어요.") && has("계정으로 시작 (만 16세 이상)"))
+        }
+        app(rig(views = listOf(view(clubId, "동아리", GroupRole.MEMBER))), editing()) {
+            assertTrue(has("관리자인 그룹이 없어요."))
+            tap("그룹")
+            assertFalse("동아리" in radios(), "the segment does not switch: no group to pick")
+        }
+    }
+
+    @Test fun offlineANewGroupAlarmIsKeptAsADraftThatDoesNotRing() = withLocale("ko") {
+        val rig = rig()
+        rig.schedules.online = false
+        val nav = editing()
+        app(rig, nav) {
+            tap("그룹")
+            save()
+            val id = rig.schedules.drafts.keys.single()
+            assertEquals(listOf(Route.Today, Route.DraftResult(id, isNew = true)), nav.backStack.map { it.route })
+            assertTrue(has("연결되면 그룹에 만들어요 · 그 전에는 울리지 않아요"))
+        }
+    }
+
+    @Test fun anAdminChangesTheScheduleAndAMemberCannot() = withLocale("ko") {
+        val rig = rig()
+        val nav = editing("g-1")
+        app(rig, nav) {
+            assertFalse(has("일정은 그룹 관리자만 바꿀 수 있어요.", substring = true), "an Admin's schedule is not locked")
+            assertTrue(nameEnabled())
+            name("가족 스터디")
+            save()
+            assertEquals(listOf("g-1" to "가족 스터디"), rig.schedules.saved.map { it.first to it.third.title })
+            assertEquals(familyId, rig.schedules.saved.single().second)
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+        }
+        app(rig(familyRole = GroupRole.MEMBER), editing("g-1")) {
+            assertTrue(has("일정은 그룹 관리자만 바꿀 수 있어요.", substring = true))
+            assertTrue(!editable() || !nameEnabled(), "a member's name field is shown, not changed")
+        }
+    }
+
+    @Test fun offlineAnAdminsChangeIsKeptSaidInTheEditorAndCanBeThrownAway() = withLocale("ko") {
+        val rig = rig()
+        rig.schedules.online = false
+        rig.online.value = false
+        val nav = editing("g-1")
+        app(rig, nav) {
+            assertTrue(has("오프라인이에요. 그룹 일정을 바꿔 저장하면", substring = true))
+            name("새벽 스터디")
+            save()
+            assertEquals(listOf(Route.Today, Route.DraftResult("g-1", isNew = false)), nav.backStack.map { it.route })
+            assertTrue(has("연결될 때까지 확정 일정 07:00 (rev 3)으로 울려요"), "the confirmed schedule keeps ringing")
+            assertTrue(rig.schedules.saved.isEmpty())
+            nav.push(Route.Edit("g-1"))
+            waitForIdle()
+            assertTrue(has("보내기 대기 초안을 편집 중이에요. 확정 일정은 07:00 (rev 3)이고, 연결될 때까지 그대로 울려요."))
+            assertTrue(has("새벽 스터디"), "the editor starts from the kept draft")
+            tap("초안 버리기")
+            assertTrue(has("초안을 버렸어요 · 확정 일정 그대로예요"))
+            assertTrue(rig.schedules.drafts.isEmpty() && has("스터디"))
+            assertFalse(has("보내기 대기 초안을 편집 중이에요.", substring = true))
+        }
+    }
+
+    @Test fun aRefusedDraftSaysSoAndTheConfirmedScheduleKeepsRinging() = withLocale("ko") {
+        val rig = rig(familyRole = GroupRole.MEMBER)
+        rig.schedules.drafts["g-1"] = ScheduleDraft(DraftContent("바뀐 스터디", ScheduleRule(LocalTime(6, 30), WEEKDAYS, "UTC", LocalDate(2026, 10, 1))), 3, rejected = true)
+        app(rig, editing("g-1")) {
+            assertTrue(has("일정 관리 권한이 없어 전송이 거절됐어요. 초안은 보관했어요. 확정 일정 07:00 (rev 3)으로 계속 울려요"))
+            assertTrue(has("초안 버리기"))
+        }
+    }
+
+    /** DraftPolicy.reedit: a kept draft edited again goes out on its own base, so a newer confirmed schedule is compared (409). */
+    @Test fun aKeptDraftIsSentAgainOnItsOwnBase() {
+        val bases = mutableListOf<Long>()
+        val schedules = object : GroupSchedulePort {
+            override suspend fun draft(alarmId: String) = ScheduleDraft(DraftContent("스터디", ScheduleRule(LocalTime(6, 30), WEEKDAYS, "UTC", LocalDate(2026, 10, 1))), 2, rejected = false)
+            override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave {
+                bases += baseRevision
+                return ScheduleSave.Drafted(alarmId!!, isNew = false)
+            }
+            override suspend fun dropDraft(alarmId: String) = true
+        }
+        val model = GroupEditorViewModel(rig().participation, "g-1", SavedStateHandle(), schedules, clock)
+        assertEquals(LocalTime(6, 30), model.schedule.value?.time, "it starts from the kept draft")
+        model.updateSchedule { it.copy(title = "새벽 스터디") }
+        model.save("알람")
+        assertEquals(listOf(2L), bases, "the draft's base (2), not the confirmed revision (3)")
+    }
+}

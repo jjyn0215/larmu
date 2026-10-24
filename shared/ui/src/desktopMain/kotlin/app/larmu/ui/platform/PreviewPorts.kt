@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.DraftContent
 import app.larmu.shared.protocol.GroupRole
 import kotlin.time.Duration.Companion.hours
 import app.larmu.shared.domain.ScheduleRule
@@ -26,6 +27,7 @@ class PreviewPorts(
     override val alarms: AlarmsPort = PreviewAlarms(),
     override val participation: ParticipationPort = PreviewParticipation(alarms as? PreviewAlarms),
     override val groups: GroupsPort = PreviewGroups(),
+    override val schedules: GroupSchedulePort = PreviewSchedules(),
     override val permissions: PermissionPort = PreviewPermissions(),
     override val auth: AuthPort = object : AuthPort {
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled
@@ -289,7 +291,7 @@ class PreviewParticipation(private val alarms: PreviewAlarms? = null, initial: L
 /** A group alarm I joined, nothing allowed (PRD 7.1 defaults) — for previews and tests. */
 fun previewGroupAlarm(item: AlarmItem, revision: Long = 3, mine: MySettings = MySettings(optedIn = item.participating)) = GroupAlarmEdit(
     item.id, item.group?.name.orEmpty(), item.title, ScheduleRule(item.time, item.weekdays, item.zoneId, LocalDate(2026, 10, 1), enabled = item.enabled), revision, mine,
-    ActionType.entries.associateWith { if (mine.allows(it)) ConsentState.ON else ConsentState.OFF },
+    ActionType.entries.associateWith { if (mine.allows(it)) ConsentState.ON else ConsentState.OFF }, item.group?.id.orEmpty(),
 )
 
 /**
@@ -400,4 +402,32 @@ class PreviewGroups(
         refresh()
         return GroupResult.Ok(g)
     }
+}
+
+/**
+ * Group schedules in memory, for previews and tests: [online] saves go to “the server” ([saved], the revision moves on),
+ * offline ones are kept as drafts ([drafts]); [forbidden] groups refuse (no admin role).
+ */
+class PreviewSchedules(var online: Boolean = true, var signedIn: Boolean = true) : GroupSchedulePort {
+    val drafts = mutableMapOf<String, ScheduleDraft>()
+    val saved = mutableListOf<Triple<String?, String, DraftContent>>()
+    val forbidden = mutableSetOf<String>()
+    private var nextId = 1
+
+    override suspend fun draft(alarmId: String) = drafts[alarmId]
+
+    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave {
+        if (!signedIn) return ScheduleSave.SignedOut
+        if (groupId in forbidden) return ScheduleSave.Forbidden
+        val id = alarmId ?: "00000000-0000-4000-8000-%012d".format(700 + nextId++)
+        if (!online) {
+            drafts[id] = ScheduleDraft(content, baseRevision, rejected = false)
+            return ScheduleSave.Drafted(id, isNew = alarmId == null)
+        }
+        saved += Triple(alarmId, groupId, content)
+        drafts.remove(id)
+        return ScheduleSave.Saved(id, baseRevision + 1)
+    }
+
+    override suspend fun dropDraft(alarmId: String) = drafts.remove(alarmId) != null
 }

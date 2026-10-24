@@ -103,5 +103,6 @@ fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
         mine = MySettings(optedIn, scope(ActionType.DISMISS), scope(ActionType.SNOOZE), on(ActionType.DISMISS), on(ActionType.SNOOZE),
             c.confirmed.snoozeMinutes, mode.style()),
         consent = states,
+        groupId = definition.groupId.orEmpty(),
     )
 }
