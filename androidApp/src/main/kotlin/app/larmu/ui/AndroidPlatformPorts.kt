@@ -18,7 +18,9 @@ import app.larmu.ui.platform.AlarmGroupRef
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.AlarmsPort
+import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.AppSettingsPort
+import app.larmu.ui.platform.DevicesPort
 import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.HistoryPort
 import app.larmu.ui.platform.NextRing
@@ -39,9 +41,11 @@ import app.larmu.ui.platform.GlassCapability
 import app.larmu.ui.platform.GroupResult
 import app.larmu.ui.platform.GroupSummary
 import app.larmu.ui.platform.GroupsPort
+import app.larmu.ui.platform.PendingPort
 import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
+import app.larmu.ui.platform.RightsPort
 import app.larmu.ui.platform.RingStyle
 import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.platform.ScheduleSave
@@ -68,6 +72,8 @@ class AndroidPlatformPorts(
     override val glass: GlassCapability,
     override val connectivity: ConnectivityPort,
     askNotifications: (() -> Unit)? = null,
+    /** SAF CreateDocument (A8 내 데이터): the activity's launcher, registered before it started. */
+    saveFile: (suspend (String, String, ByteArray) -> Boolean)? = null,
 ) : PlatformPorts {
     override val engine = AndroidEnginePort(activity.applicationContext)
     override val alarms: AlarmsPort = AndroidAlarmsPort.get(activity)
@@ -78,7 +84,7 @@ class AndroidPlatformPorts(
     }
     override val share = AndroidSharePort(activity)
     override val files = object : FileSavePort {
-        override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = false // SAF CreateDocument: A8
+        override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = saveFile?.invoke(suggestedName, mimeType, bytes) ?: false
     }
     override val back = AndroidBackPort()
     override val haptics = AndroidHaptics(activity.window.decorView)
@@ -86,26 +92,35 @@ class AndroidPlatformPorts(
     override val account: AccountPort = SignedOutAccount
     override val groups: GroupsPort = SignedOutGroups
     override val schedules: GroupSchedulePort = SignedOutSchedules
-    override val history: HistoryPort = AndroidHistoryPort(activity)
+    private val historyPort = AndroidHistoryPort(activity)
+    override val history: HistoryPort = historyPort
+    override val devices: DevicesPort = SignedOutDevices(activity)
+    override val rights: RightsPort = AndroidRightsPort(activity, files, historyPort)
+    override val pending: PendingPort = AndroidPendingPort(activity)
     override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
 }
 
 /** App settings in the app's credential-encrypted preferences, one instance per process (A2: past the first start). */
 class AndroidAppSettings private constructor(context: Context) : AppSettingsPort {
-    private val prefs = context.applicationContext.getSharedPreferences("larmu.app_settings", Context.MODE_PRIVATE)
-    private val state = MutableStateFlow(prefs.getBoolean(ONBOARDED, false))
+    private val store = context.applicationContext.getSharedPreferences("larmu.app_settings", Context.MODE_PRIVATE)
+    private val state = MutableStateFlow(store.getBoolean(ONBOARDED, false))
     override val onboarded: StateFlow<Boolean> = state.asStateFlow()
 
     override fun setOnboarded() {
-        prefs.edit().putBoolean(ONBOARDED, true).apply()
+        store.edit().putBoolean(ONBOARDED, true).apply()
         state.value = true
     }
 
-    override fun ownerNoticeSeen(key: String): Instant? = prefs.getLong(OWNER_SEEN + key, -1L).takeIf { it >= 0 }?.let(Instant::fromEpochMilliseconds)
+    override fun ownerNoticeSeen(key: String): Instant? = store.getLong(OWNER_SEEN + key, -1L).takeIf { it >= 0 }?.let(Instant::fromEpochMilliseconds)
 
     override fun setOwnerNoticeSeen(key: String, at: Instant) {
-        prefs.edit().putLong(OWNER_SEEN + key, at.toEpochMilliseconds()).apply()
+        store.edit().putLong(OWNER_SEEN + key, at.toEpochMilliseconds()).apply()
     }
+
+    private val appContext = context.applicationContext
+    override val prefs: StateFlow<AppPrefs> = AndroidPrefs.flow(appContext)
+    override fun updatePrefs(change: (AppPrefs) -> AppPrefs) = AndroidPrefs.update(appContext, change)
+    override val appVersion: String = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName }.getOrNull().orEmpty()
 
     companion object {
         private const val ONBOARDED = "onboarded"
@@ -314,6 +329,7 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         receiving = receiving,
         consentRejected = consentRejected,
         consentProvisional = consentProvisional,
+        remoteAllowed = remoteAllowed,
     )
 }
 

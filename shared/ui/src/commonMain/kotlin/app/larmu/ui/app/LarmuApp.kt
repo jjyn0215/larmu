@@ -12,7 +12,9 @@ import app.larmu.ui.format.TimeFormat
 import app.larmu.ui.format.dayUiText
 import app.larmu.ui.history.HistoryScreen
 import app.larmu.ui.platform.AlarmSync
+import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.GroupAlarmEdit
+import app.larmu.ui.platform.LocaleFormat
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.ScheduleDraft
@@ -136,6 +138,10 @@ import app.larmu.ui.resources.tg_title
 import app.larmu.ui.resources.toast_timeout
 import app.larmu.ui.resources.today_title
 import app.larmu.ui.result.DraftResultScreen
+import app.larmu.ui.settings.DataScreen
+import app.larmu.ui.settings.DeleteAccountScreen
+import app.larmu.ui.settings.DevicesScreen
+import app.larmu.ui.settings.SettingsScreen
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.load
 import app.larmu.ui.text.resolve
@@ -175,6 +181,7 @@ import org.jetbrains.compose.resources.stringResource
  * floating tab bar with the FAB, snackbars and the online guard. [ports] must be one remembered instance. [inTheme]
  * runs inside the theme (Android: bar icon colours follow the sky). Screens of A2–A8 replace the placeholders.
  * [entry] is an outside way in (O9), applied once over the restored stack; [onEntry] gets its id once it is done.
+ * [mode] is the host's starting theme; 계정·설정's choices (A8: theme, 12/24, week start) are applied over it here.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -190,12 +197,14 @@ fun LarmuApp(
     onEntry: (String) -> Unit = {},
     inTheme: @Composable () -> Unit = {},
 ) {
-    ProvidePlatformPorts(ports) {
+    val prefs = ports.settings.prefs.collectAsStateWithLifecycle().value
+    val preferred = remember(ports, prefs.h24, prefs.weekStart) { ports.preferring(prefs) }
+    ProvidePlatformPorts(preferred) {
         ProvideViewModelOwner {
             val wall = rememberWallClock(clock, zone)
             val minute = remember(wall) { derivedStateOf { wall.value.minuteOfDay } }
             val preview = remember { SkyPreview() }
-            LarmuTheme(preview.stage ?: SkyStage.ofMinute(minute.value), mode, reduceMotion, direction = preview.direction, fontFamily = fontFamily) {
+            LarmuTheme(preview.stage ?: SkyStage.ofMinute(minute.value), prefs.theme ?: mode, reduceMotion, direction = preview.direction, fontFamily = fontFamily) {
                 inTheme()
                 CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock, LocalSkyPreview provides preview) {
                     // One shared transition scope over screens and overlays: the FAB (overlay) can morph into a screen's dial.
@@ -461,7 +470,23 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 HistoryScreen()
             }
         }
-        Route.Settings -> SubScreen(stringResource(Res.string.set_title), navigator)
+        Route.Settings -> SettingsScreen(
+            readinessIssues = shell.readinessIssues.collectAsStateWithLifecycle().value.size,
+            onBack = { navigator.back() },
+            onStartAccount = { actions.startAccount(AccountThen.STAY) },
+            onDevices = { navigator.push(Route.Devices) },
+            onReadiness = openReadiness,
+            onData = { navigator.push(Route.Data) },
+            onAlarm = { navigator.push(Route.Edit(it)) },
+            onSignedOut = { text -> navigator.selectTab(Route.Today); actions.say(text) },
+        )
+        Route.Devices -> DevicesScreen(onBack = { navigator.back() })
+        Route.Data -> DataScreen(onBack = { navigator.back() }, onDeleteAccount = { navigator.push(Route.DeleteAccount) })
+        Route.DeleteAccount -> DeleteAccountScreen(
+            onBack = { navigator.back() },
+            onExportFirst = { navigator.back() }, // design `del-export`: back to 내 데이터 (it opened this screen)
+            onDone = { text -> navigator.selectTab(Route.Today); actions.say(text) },
+        )
         is Route.Edit -> {
             val ports = LocalPlatformPorts.current
             val items = ports.alarms.alarms.collectAsStateWithLifecycle().value
@@ -521,16 +546,6 @@ private fun TabRoot(
             Avatar(account, me, { navigator.push(Route.Settings) })
         }
         content()
-    }
-}
-
-@Composable
-private fun SubScreen(title: String, navigator: Navigator) {
-    Column(Modifier.fillMaxSize()) {
-        SubBar(title, onBack = { navigator.back() })
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Dimens.gutter)) {
-            PlaceholderNote(Modifier.padding(top = 12.dp))
-        }
     }
 }
 
@@ -760,3 +775,21 @@ private fun ReadinessAndTest(shell: ShellViewModel, mode: ReadinessSheetMode, on
         onDismiss = { shell.answerTestRing(null) },
     )
 }
+
+/** The ports with 계정·설정's 12/24 and week start over the platform's (A8); the same instance when neither is set. */
+private fun PlatformPorts.preferring(prefs: AppPrefs): PlatformPorts {
+    if (prefs.h24 == null && prefs.weekStart == null) return this
+    val format = PreferredLocaleFormat(localeFormat, prefs)
+    return object : PlatformPorts by this {
+        override val localeFormat: LocaleFormat = format
+    }
+}
+
+/** [base] is the platform's own (the region's default week start for 계정·설정's 지역 기본값). */
+internal class PreferredLocaleFormat(val base: LocaleFormat, private val prefs: AppPrefs) : LocaleFormat by base {
+    override fun is24Hour() = prefs.h24 ?: base.is24Hour()
+    override fun firstDayOfWeek() = prefs.weekStart ?: base.firstDayOfWeek()
+}
+
+/** The platform's locale format under 계정·설정's choices. */
+internal val LocaleFormat.system: LocaleFormat get() = (this as? PreferredLocaleFormat)?.base ?: this

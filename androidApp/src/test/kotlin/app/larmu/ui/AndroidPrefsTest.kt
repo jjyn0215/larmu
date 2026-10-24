@@ -1,0 +1,91 @@
+package app.larmu.ui
+
+import android.app.Application
+import android.content.ContentProvider
+import android.os.Looper
+import android.view.KeyEvent
+import androidx.test.core.app.ApplicationProvider
+import app.larmu.engine.AlarmActivity
+import app.larmu.engine.AndroidEngineLog
+import app.larmu.engine.EngineHost
+import app.larmu.engine.RingRequest
+import app.larmu.engine.RingingMode
+import app.larmu.engine.RingingRegistry
+import app.larmu.ui.platform.VolumeKeyAction
+import app.larmu.ui.theme.ThemeMode
+import kotlinx.datetime.Clock
+import kotlinx.datetime.DayOfWeek
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/** A8 on Android: 계정·설정 values kept in device-protected storage, and the volume keys on the ringing screen. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AndroidPrefsTest {
+    private val context: Application = ApplicationProvider.getApplicationContext()
+
+    @Before fun resources() {
+        android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        @Suppress("UNCHECKED_CAST")
+        val provider = Class.forName("org.jetbrains.compose.resources.AndroidContextProvider") as Class<ContentProvider>
+        Robolectric.setupContentProvider(provider, "${context.packageName}.resources.AndroidContextProvider")
+    }
+
+    @After fun reset() {
+        RingingRegistry.remove("occ-1")
+        EngineHost.resetForTest(); AndroidPrefs.resetForTest()
+        android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    }
+
+    @Test fun theChoicesSurviveAndLiveInDeviceProtectedStorage() {
+        assertEquals(VolumeKeyAction.NONE, AndroidPrefs.read(context).volumeKeys, "nothing by default")
+        AndroidPrefs.update(context) { it.copy(h24 = false, weekStart = DayOfWeek.MONDAY, theme = ThemeMode.ALWAYS_DARK, defaultZone = "Asia/Seoul", volumeKeys = VolumeKeyAction.DISMISS) }
+        AndroidPrefs.resetForTest() // a new process
+        val read = AndroidPrefs.read(context)
+        assertEquals(listOf(false, DayOfWeek.MONDAY, ThemeMode.ALWAYS_DARK, "Asia/Seoul", VolumeKeyAction.DISMISS),
+            listOf(read.h24, read.weekStart, read.theme, read.defaultZone, read.volumeKeys))
+        val de = context.createDeviceProtectedStorageContext().getSharedPreferences("larmu.prefs", 0)
+        assertEquals("DISMISS", de.getString("volumeKeys", null), "readable before the first unlock")
+    }
+
+    private fun ring() {
+        val now = Clock.System.now()
+        RingingRegistry.put(RingingRegistry.ActiveRing(RingRequest("occ-1", "alarm-1", "cycle-1", now, now, now + 10.minutes, RingingMode.SOUND, 5, true,
+            false, false, null, false), limited = false))
+    }
+
+    private fun press(activity: AlarmActivity): Boolean {
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN)
+        return activity.onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN, down)
+    }
+
+    private fun volumeLogs() = ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }.filter { "ALARM_UI_VOLUME_KEY" in it }
+
+    @Test fun theVolumeKeysDoNothingUnlessSetThenSnoozeOrDismissOnce() {
+        ring()
+        val controller = Robolectric.buildActivity(AlarmActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+        assertFalse(press(activity), "nothing set: the system's volume")
+        assertTrue(volumeLogs().isEmpty())
+        AndroidPrefs.update(context) { it.copy(volumeKeys = VolumeKeyAction.DISMISS) }
+        assertTrue(press(activity), "taken by the ringing screen")
+        val repeat = KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN, 1)
+        assertTrue(activity.onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN, repeat), "a held key is still taken")
+        assertEquals(1, volumeLogs().size, "one press, one action")
+        assertTrue("DISMISS" in volumeLogs().single())
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+}

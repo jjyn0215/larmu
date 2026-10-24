@@ -643,6 +643,21 @@ class EngineCoreTest {
         assertEquals(EngineCore.RingEndKind.NOT_RUNG, rig.core.lastRingEnd(cancelled)?.kind, "switched off before it rang")
     }
 
+    /** A8 이 기기 데이터 삭제 (signed out): every reservation cancelled, alarms and history gone, the next alarm starts afresh. */
+    @Test fun deletingThisDevicesDataCancelsEverythingAndForgetsIt() {
+        val alarm = create()
+        at("2026-10-20T07:00")
+        fire(occ(alarm, "2026-10-20T07:00"))
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(occ(alarm, "2026-10-20T07:00"), ActionType.DISMISS))
+        assertTrue(rig.os.armed.isNotEmpty(), "the next day is armed")
+        assertTrue(rig.core.deleteLocalData())
+        assertTrue(rig.os.armed.isEmpty(), "no reservation left")
+        assertEquals(emptyList(), rig.core.alarmSummaries())
+        assertEquals(emptyList(), rig.core.history(kst("2026-10-01T00:00")))
+        assertNotNull(rig.core.createLocalAlarm(EngineCore.NewAlarm("New", daily)), "a new local alarm works again")
+    }
+
     /** A7 기록: recent occurrences' member state with the alarm's name; a deleted alarm keeps its past, older ones are not read. */
     @Test fun historyReadsRecentOccurrencesWithTheirAlarmsName() {
         val once = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))

@@ -29,6 +29,9 @@ class PreviewPorts(
     override val groups: GroupsPort = PreviewGroups(),
     override val schedules: GroupSchedulePort = PreviewSchedules(),
     override val history: HistoryPort = PreviewHistory(),
+    override val devices: DevicesPort = PreviewDevices(),
+    override val rights: RightsPort = PreviewRights(),
+    override val pending: PendingPort = PreviewPending(),
     override val permissions: PermissionPort = PreviewPermissions(),
     override val auth: AuthPort = object : AuthPort {
         override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled
@@ -196,6 +199,8 @@ class PreviewSettings(onboarded: Boolean = true) : AppSettingsPort {
     val ownerSeen = mutableMapOf<String, Instant>()
     override fun ownerNoticeSeen(key: String) = ownerSeen[key]
     override fun setOwnerNoticeSeen(key: String, at: Instant) { ownerSeen[key] = at }
+    override val prefs = MutableStateFlow(AppPrefs())
+    override fun updatePrefs(change: (AppPrefs) -> AppPrefs) { prefs.value = change(prefs.value) }
 }
 
 /**
@@ -473,4 +478,92 @@ class PreviewHistory(var device: List<HistoryEntry> = emptyList(), var account: 
         refreshes++
         state.value = mergeHistory(device, account)
     }
+}
+
+/**
+ * Devices in memory, as the server would answer (`GET /devices`): [online] false refuses turning one on and queues turning
+ * one off; turning one on past [DeviceOverview.limit] is 422. [ringersOff] records browsers turned off from the app.
+ */
+class PreviewDevices(initial: DeviceOverview? = DeviceOverview(false, listOf(DeviceRow("this", "Pixel 8", DeviceKind.PHONE, "Android 15", current = true, receiving = true)), 1, 3),
+                     var online: Boolean = true) : DevicesPort {
+    val state = MutableStateFlow(initial)
+    override val devices: StateFlow<DeviceOverview?> = state
+    val ringersOff = mutableListOf<String>()
+    var refreshes = 0
+        private set
+
+    override fun refresh() { refreshes++ }
+
+    private fun change(deviceId: String, f: (DeviceRow) -> DeviceRow) {
+        val o = state.value ?: return
+        val rows = o.devices.map { if (it.id == deviceId) f(it) else it }
+        state.value = o.copy(devices = rows, active = rows.count { it.kind != DeviceKind.WEB && it.receiving })
+    }
+
+    override suspend fun setReceiving(deviceId: String, on: Boolean): DeviceWrite {
+        val o = state.value ?: return DeviceWrite.Failed
+        if (on) {
+            if (!online) return DeviceWrite.NeedsConnection
+            if (o.active >= o.limit) return DeviceWrite.LimitReached
+            change(deviceId) { it.copy(receiving = true) }
+            return DeviceWrite.Done
+        }
+        change(deviceId) { it.copy(receiving = false, offPending = !online) }
+        return if (online) DeviceWrite.Done else DeviceWrite.Queued
+    }
+
+    override suspend fun ringerOff(deviceId: String): DeviceWrite {
+        if (!online) return DeviceWrite.NeedsConnection
+        ringersOff += deviceId
+        change(deviceId) { it.copy(ringer = false) }
+        return DeviceWrite.Done
+    }
+}
+
+/** Rights in memory: [signedIn] false answers SignedOut for the server parts; [reauthed] is the recent Google sign-in. */
+class PreviewRights(var signedIn: Boolean = false, var online: Boolean = true, private val clock: kotlinx.datetime.Clock = kotlinx.datetime.Clock.System) : RightsPort {
+    var local = LocalSummary(0, 0)
+    var account: AccountDataSummary? = null
+    var reauthed = false
+    var reauthAnswer: RightsResult = RightsResult.Done
+    var exportsLocal = 0
+    var exports = 0
+    var deletedLocal = 0
+    val deletions = mutableListOf<Map<String, String>>()
+    var expiresAt: Instant? = null
+
+    override suspend fun localSummary() = local
+    override suspend fun accountSummary() = if (signedIn) account else null
+    override suspend fun exportLocal(): Boolean { exportsLocal++; return true }
+    override suspend fun reauthenticate(): RightsResult = when {
+        !signedIn -> RightsResult.SignedOut
+        !online -> RightsResult.NeedsConnection
+        else -> reauthAnswer.also { if (it == RightsResult.Done) reauthed = true }
+    }
+    override suspend fun export(): ExportResult = when {
+        !signedIn -> ExportResult.Not(RightsResult.SignedOut)
+        !online -> ExportResult.Not(RightsResult.NeedsConnection)
+        !reauthed -> ExportResult.Not(RightsResult.NeedsReauth)
+        else -> { exports++; ExportResult.Ready((clock.now() + kotlin.time.Duration.parse("15m")).also { expiresAt = it }) }
+    }
+    override suspend fun exportAgain(): ExportResult {
+        val until = expiresAt ?: return ExportResult.Not(RightsResult.Expired)
+        if (clock.now() >= until) return ExportResult.Not(RightsResult.Expired)
+        if (!online) return ExportResult.Not(RightsResult.NeedsConnection)
+        exports++
+        return ExportResult.Ready(until)
+    }
+    override suspend fun deleteLocal(): Boolean { deletedLocal++; local = LocalSummary(0, 0); return true }
+    override suspend fun requestDeletion(successors: Map<String, String>): RightsResult = when {
+        !signedIn -> RightsResult.SignedOut
+        !online -> RightsResult.NeedsConnection
+        !reauthed -> RightsResult.NeedsReauth
+        else -> { deletions += successors; RightsResult.Done }
+    }
+}
+
+class PreviewPending(initial: List<RevocationIssue> = emptyList(), var check: LogoutCheck = LogoutCheck(0, 0)) : PendingPort {
+    override val revocations = MutableStateFlow(initial)
+    override fun refresh() = Unit
+    override suspend fun logoutCheck() = check
 }

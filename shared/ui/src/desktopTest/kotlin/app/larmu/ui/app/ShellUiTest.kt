@@ -134,7 +134,8 @@ class ShellUiTest {
         for (lang in listOf("en", "ko")) withLocale(lang) {
             for (route in listOf<Route>(Route.Today, Route.Settings)) {
                 val nav = Navigator.start().also { if (route != Route.Today) it.push(route) }
-                shell(nav, setOf(ReadinessIssue.EXACT_ALARM), fontScale = 2f, height = 3000f) {
+                // Tall enough for the whole screen: this checks text cut by its own layout, not by the window's edge (A8 settings is long).
+                shell(nav, setOf(ReadinessIssue.EXACT_ALARM), fontScale = 2f, height = if (route == Route.Settings) 14000f else 3000f) {
                     val min = with(density) { 48.dp.toPx() } - 0.5f
                     val controls = onAllNodes(hasClickAction()).fetchSemanticsNodes()
                     assertTrue(controls.isNotEmpty())

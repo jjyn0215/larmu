@@ -21,6 +21,9 @@ interface PlatformPorts {
     val groups: GroupsPort
     val schedules: GroupSchedulePort
     val history: HistoryPort
+    val devices: DevicesPort
+    val rights: RightsPort
+    val pending: PendingPort
     val permissions: PermissionPort
     val auth: AuthPort
     val share: SharePort
@@ -182,11 +185,25 @@ interface AppSettingsPort {
     fun ownerNoticeSeen(key: String): Instant? = null
 
     fun setOwnerNoticeSeen(key: String, at: Instant) = Unit
+
+    /** 계정·설정 (A8): display, time format, week start, theme, the new alarms' zone, the volume keys while ringing. */
+    val prefs: StateFlow<AppPrefs>
+
+    fun updatePrefs(change: (AppPrefs) -> AppPrefs)
+
+    /** This build's version for the settings foot (empty in previews). */
+    val appVersion: String get() = ""
 }
 
 /** Who is signed in, as the header shows it (avatar initial, settings label). Null = local only, before sign-in. */
 interface AccountPort {
     val account: StateFlow<AccountSummary?>
+
+    /**
+     * 로그아웃 (design `finishLogout`): revocations are tried first and stay queued for this account; drafts and the account's
+     * copy on this device go; local alarms stay (I1). False when it could not be done.
+     */
+    suspend fun signOut(): Boolean = false
 
     /**
      * After the 16+ self-confirmation (FR-026, design `SH.age`): Google (Credential Manager), then the server account with

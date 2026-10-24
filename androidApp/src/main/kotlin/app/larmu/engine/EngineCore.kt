@@ -33,8 +33,10 @@ import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.storage.AppliedState
 import app.larmu.storage.DeviceAlarmSetting
 import app.larmu.storage.LocalLedger
+import app.larmu.storage.LogoutWarning
 import app.larmu.storage.OutboxItem
 import app.larmu.storage.OutboxKind
+import app.larmu.storage.RevocationError
 import app.larmu.storage.RingingModeSetting
 import app.larmu.storage.Session
 import app.larmu.sync.RemoteApplier
@@ -277,6 +279,8 @@ class EngineCore(
         val consentRejected: Boolean = false,
         /** A consent turned on here that the server has not taken yet. */
         val consentProvisional: Boolean = false,
+        /** What other members may do to mine: confirmed and not being revoked, or waiting for the server (A8 계정·설정). */
+        val remoteAllowed: Set<ActionType> = emptySet(),
     )
 
     /** [failed]: the OS refused this reservation (적용 실패); [snoozeCount]: own + remote so far. */
@@ -295,8 +299,9 @@ class EngineCore(
                     ledger.loadMember(s.ns, it.occurrence_id, s.userId)?.totalSnoozeCount ?: 0, it.applied_state == AppliedState.FAILED.name)
             }
             val consent = ledger.loadConsent(s.ns, id, s.userId)
+            val allowed = consent?.let { c -> ActionType.entries.filter { t -> (c.confirmed.allows(t) && t !in c.pendingRevoke) || t in c.pendingGrant?.types.orEmpty() }.toSet() }
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false, joined(s, definition, consent), next,
-                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null)
+                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty())
         }
     }
 
@@ -484,6 +489,35 @@ class EngineCore(
                 else -> null
             }
         }.maxByOrNull { it.at }
+    }
+
+    /**
+     * 이 기기 데이터 삭제 (A8, design `deleteLocal`) before sign-in: every alarm deleted the usual way (reservations cancelled
+     * at once), then this install's local namespace removed — its alarms, occurrences and history. An account's data is the
+     * account's (I1): false there, and while CE is locked.
+     */
+    fun deleteLocalData(): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = session(ledger)
+        if (!s.ns.startsWith("local:")) return false
+        ledger.alarmIds(s.ns).forEach { id -> if (ledger.loadRecord(s.ns, id)?.definition?.isDeleted == false) deleteLocalAlarm(id) }
+        ledger.openOccurrences(s.ns).forEach { ringing.stop(it.occurrence_id, StopReason.CLOSED) } // one ringing now ends too
+        ledger.purgeNamespace(s.ns)
+        project(ledger, session(ledger), clock.now())
+        log.event("LOCAL_DATA_DELETED")
+        return true
+    }
+
+    /** Revocations that failed at least once and still wait (A8 계정·설정); null while CE is locked. */
+    fun revocationErrors(): List<RevocationError>? {
+        val ledger = ledgerAccess() ?: return null
+        return ledger.revocationErrors(session(ledger).ns)
+    }
+
+    /** What a logout would leave behind (A8 design `logoutPending`); null while CE is locked. */
+    fun logoutWarning(): LogoutWarning? {
+        val ledger = ledgerAccess() ?: return null
+        return ledger.logoutWarning(session(ledger).ns)
     }
 
     /** One occurrence's member state on this device with its alarm's name, for 기록 (A7). */

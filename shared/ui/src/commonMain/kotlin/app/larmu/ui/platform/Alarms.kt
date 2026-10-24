@@ -75,6 +75,8 @@ data class AlarmItem(
     val consentRejected: Boolean = false,
     /** A consent turned on here that the server has not taken yet (A4: 확인 대기). */
     val consentProvisional: Boolean = false,
+    /** Group alarms: what other members may do to mine (on or waiting for the server) — 계정·설정's list (A8). */
+    val remoteAllowed: Set<app.larmu.shared.domain.ActionType> = emptySet(),
 )
 
 data class AlarmGroupRef(val id: String, val name: String)

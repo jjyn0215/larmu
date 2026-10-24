@@ -3,6 +3,7 @@ package app.larmu.engine
 import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.UserManager
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -10,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -18,12 +20,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.MemberActionGate
+import app.larmu.ui.AndroidPrefs
 import app.larmu.ui.AppEntries
 import app.larmu.ui.RingingScreenPorts
 import app.larmu.ui.components.LarmuRoot
 import app.larmu.ui.nav.Route
 import app.larmu.ui.platform.ProvidePlatformPorts
 import app.larmu.ui.platform.SystemBarsFollowSky
+import app.larmu.ui.platform.VolumeKeyAction
 import app.larmu.ui.platform.enableLarmuEdgeToEdge
 import app.larmu.ui.platform.rememberAndroidConnectivity
 import app.larmu.ui.platform.rememberAndroidGlassCapability
@@ -63,6 +68,31 @@ class AlarmActivity : ComponentActivity() {
     private var notice by mutableStateOf<String?>(null)
     private var noticeId = 0
     private var backNotice: String? = null
+    /** What the volume keys do to the ring on top (A8, set in 계정·설정): its snooze (when it may) and its dismiss. */
+    private var keyActions: Pair<(() -> Unit)?, () -> Unit>? = null
+
+    /** The per-app language before Android 13 (A8), read from DE storage so it holds before the first unlock too. */
+    override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(app.larmu.ui.AppLanguage.wrap(newBase))
+
+    /**
+     * The volume keys while ringing (user decision 2026-10-24): nothing by default (the system's volume, a press in a pocket
+     * stops nothing), else snooze or dismiss the ring on top as its button does — once per press. Read from DE storage.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return super.onKeyDown(keyCode, event)
+        val action = AndroidPrefs.read(this).volumeKeys
+        val keys = keyActions
+        if (action == VolumeKeyAction.NONE || keys == null) return super.onKeyDown(keyCode, event)
+        if (event.repeatCount == 0) {
+            AndroidEngineLog.event("ALARM_UI_VOLUME_KEY", mapOf("action" to action.name))
+            when (action) {
+                VolumeKeyAction.SNOOZE -> keys.first?.invoke() // spent or not allowed: the key does nothing (as the button)
+                VolumeKeyAction.DISMISS -> keys.second()
+                VolumeKeyAction.NONE -> Unit
+            }
+        }
+        return true
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,7 +134,7 @@ class AlarmActivity : ComponentActivity() {
             val online = connectivity.online.collectAsState().value
             ProvidePlatformPorts(ports) {
                 // ANDROID-CONVENTIONS 16, like the app: a dark system theme rings under the dark sky.
-                val mode = if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
+                val mode = AndroidPrefs.read(this@AlarmActivity).theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
                 LarmuTheme(SkyStage.ofMinute(minute), mode, rememberSystemReduceMotion()) {
                     SystemBarsFollowSky(this, LocalAppColors.current.isLight)
                     val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked) }
@@ -114,6 +144,16 @@ class AlarmActivity : ComponentActivity() {
                     LaunchedEffect(feedback?.back.isNullOrBlank()) {
                         if (feedback != null) AndroidEngineLog.event("ALARM_UI_STRINGS", mapOf("sharedStrings" to feedback.back.isNotBlank(),
                             "unlocked" to getSystemService(UserManager::class.java).isUserUnlocked))
+                    }
+                    val top = items.firstOrNull()
+                    SideEffect {
+                        keyActions = top?.let { ring ->
+                            val canSnooze = ring.snoozeAllowed && ring.snoozesUsed < MemberActionGate.MAX_TOTAL_SNOOZES
+                            Pair(
+                                if (canSnooze) ({ act(ring, feedback?.snoozed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE) } }) else null,
+                                { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.DISMISS) } },
+                            )
+                        }
                     }
                     LarmuRoot {
                         RingScreen(

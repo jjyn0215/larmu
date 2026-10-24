@@ -360,12 +360,12 @@
     'del.pick': ['고르기', 'Pick'], 'del.change': ['바꾸기', 'Change'], 'del.pickA11y': ['{name} 새 소유자 고르기', 'Pick the new owner of {name}'],
     'del.picked': ['{group} 그룹은 {name}님에게 넘어가요', '{group} goes to {name}'],
     'del.noBlock': ['고르지 않으면 관리자 → 멤버 가입 순으로 자동으로 넘어가요. 소유한 그룹 때문에 계정 삭제가 막히지는 않아요.', 'If you don’t pick, it passes to admins first, then members, by join date. Owning a group never blocks deletion.'], 'del.exportFirst': ['먼저 내보내기', 'Export first'], 'del.reauthGo': ['Google로 다시 확인하고 삭제', 'Confirm with Google and delete'],
-    'reauth.title': ['본인 확인', 'Confirm it’s you'], 'reauth.body': ['계정을 삭제하려면 Google 계정으로 다시 로그인해요(시연).', 'Sign in with Google again to delete your account (demo).'],
+    'reauth.title': ['본인 확인', 'Confirm it’s you'], 'reauth.body': ['계정을 삭제하려면 Google 계정으로 다시 확인해요.', 'To delete your account, confirm with your Google account again.'],
     'del.statusTitle': ['계정 삭제 진행 상태', 'Account deletion status'],
     'del.s1': ['삭제 요청 접수', 'Request received'], 'del.s1Sub': ['지금', 'just now'], 'del.s2': ['로그인 세션·기기·그룹 접근 철회', 'Sessions, devices and group access revoked'], 'del.s2Sub': ['완료', 'done'],
     'del.s3': ['서버 데이터 삭제', 'Server data deleted'], 'del.s3Sub': ['진행 중 · 7일 이내', 'in progress · within 7 days'], 'del.s4': ['꺼져 있던 기기의 예약 정리', 'Offline devices cleaned up'], 'del.s4Sub': ['연결되면 진행', 'when they reconnect'],
     'del.splitB': ['서버 삭제와 기기 정리는 따로 진행돼요. ', 'Server deletion and device cleanup are separate. '], 'del.split': ['꺼져 있는 기기의 예약은 원격으로 즉시 지울 수 없어 연결된 뒤에 지워져요.', 'Schedules on offline devices can’t be removed remotely right away; they go when the device reconnects.'],
-    'del.webToo': ['앱이 없어도 웹에서 로그인해 진행 상태를 볼 수 있어요. 문의 이메일은 출시 전 입력.', 'You can also check progress on the web without the app. Contact email added before launch.'],
+    'del.webToo': ['진행 상태는 이 화면에서만 볼 수 있어요. 삭제 중인 계정으로는 웹에서도 로그인할 수 없고, 화면을 닫아도 삭제는 계속 진행돼요. 문의 이메일은 출시 전 입력.', 'You can see the progress only on this screen. An account being deleted can’t sign in, on the web either, and deletion continues if you close it. Contact email added before launch.'],
     'del.doneToast': ['계정 삭제를 시작했어요 · 이 기기는 로그인 전 상태예요', 'Deletion started · this device is now signed out'],
 
     /* 기기 */
@@ -480,7 +480,7 @@
     'region.help': ['날짜 표기와 지역 기본 주 시작 요일만 바뀌어요. 언어·알람 시각·시간대는 그대로예요.', 'Only date style and the region’s default first day change. Language, alarm times and time zones stay the same.'],
     'week.auto': ['지역 기본값 ({day})', 'Regional default ({day})'], 'week.help': ['반복 요일·캘린더의 첫 칸이 바뀌어요. 알람이 울리는 요일은 그대로예요.', 'Changes the first column of repeat days and calendars. Ring days don’t change.'],
     'week.startsOn': ['{day} 시작', 'starts {day}'],
-    'reauth.bodyExport': ['내 정보를 내보내려면 Google 계정으로 다시 로그인해요(시연). 파일은 내 정보만 담고, 다운로드 링크는 15분 동안만 유효해요.', 'Sign in with Google again to export (demo). The file has only your data, and the link works for 15 minutes.'],
+    'reauth.bodyExport': ['내 정보를 내보내려면 Google 계정으로 다시 확인해요. 파일은 내 정보만 담고, 다운로드 링크는 15분 동안만 유효해요.', 'To export your data, confirm with your Google account again. The file holds only your data, and the download link works for 15 minutes.'],
     'data.exportLocalBtn': ['이 기기 데이터 JSON으로 내보내기', 'Export this device’s data as JSON'], 'data.exportedLocal': ['이 기기 데이터를 내보냈어요 · 서버를 거치지 않았어요', 'Exported this device’s data · no server involved'],
     'exp.preparing': ['처리 중 · 내 정보만 모으는 중이에요', 'Processing · gathering only your data'],
     'exp.ready': ['완료 · 파일을 받았어요(링크 15분 유효)', 'Done · file downloaded (link valid 15 min)'], 'exp.readyLocal': ['완료 · 이 기기 데이터 파일을 받았어요', 'Done · this device’s data downloaded'],

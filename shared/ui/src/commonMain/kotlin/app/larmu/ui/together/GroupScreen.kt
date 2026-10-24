@@ -333,7 +333,7 @@ private fun GroupAlarms(alarms: List<AlarmItem>, archived: Boolean, onAlarm: (St
 
 /** design `SH.share`: what sharing my responses shows, then 공개하기 (online). */
 @Composable
-private fun ShareSheet(visible: Boolean, name: String, onYes: () -> Unit, onClose: () -> Unit) {
+internal fun ShareSheet(visible: Boolean, name: String, onYes: () -> Unit, onClose: () -> Unit) {
     val title = LarmuText.share_title(name = name).resolve()
     LarmuBottomSheet(visible, onClose, title) {
         SheetTitle(title)

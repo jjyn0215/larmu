@@ -46,6 +46,15 @@ sealed interface Route {
     /** 보내기 대기 (design `result` kind `draftQueued`·`draftQueuedNew`): a group schedule change kept as a draft (A6). */
     data class DraftResult(val alarmId: String, val isNew: Boolean) : Route { override val key = "draft/${if (isNew) "n" else "c"}/$alarmId" }
 
+    /** 기기 (design `devices`, A8). */
+    data object Devices : Route { override val key = "devices" }
+
+    /** 내 데이터 (design `data`, A8). */
+    data object Data : Route { override val key = "data" }
+
+    /** 계정 삭제 (design `delete`, A8). */
+    data object DeleteAccount : Route { override val key = "delete" }
+
     /** 그룹 만들기 (design `group-new`). */
     data object GroupNew : Route { override val key = "group-new" }
 
@@ -67,6 +76,9 @@ sealed interface Route {
             key == "edit" -> Edit()
             key.startsWith("edit/") -> Edit(key.removePrefix("edit/").ifEmpty { null })
             key == GroupNew.key -> GroupNew
+            key == Devices.key -> Devices
+            key == Data.key -> Data
+            key == DeleteAccount.key -> DeleteAccount
             key.startsWith("group/") -> key.removePrefix("group/").takeIf { it.isNotEmpty() }?.let { Group(it) }
             key.startsWith("group-fresh/") -> key.removePrefix("group-fresh/").takeIf { it.isNotEmpty() }?.let { Group(it, fresh = true) }
             key.startsWith("members/") -> key.removePrefix("members/").takeIf { it.isNotEmpty() }?.let(::Members)

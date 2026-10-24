@@ -1,11 +1,15 @@
 package app.larmu
 
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -14,6 +18,7 @@ import app.larmu.engine.EngineHost
 import app.larmu.engine.ReconcileScheduler
 import app.larmu.ui.AndroidPlatformPorts
 import app.larmu.ui.AppEntries
+import app.larmu.ui.AppLanguage
 import app.larmu.ui.app.LarmuApp
 import app.larmu.ui.nav.AppEntry
 import app.larmu.ui.platform.SystemBarsFollowSky
@@ -24,6 +29,9 @@ import app.larmu.ui.platform.rememberSystemReduceMotion
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.theme.isLight
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * The app's screens (M4, shared `:shared:ui` LarmuApp) on Android: edge-to-edge under a sky that sets the bar icons,
@@ -41,6 +49,23 @@ class MainActivity : ComponentActivity() {
     // The answer needs no handling: the activity resumes after the prompt and the shell reads readiness again (A1 review L3).
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    // 내 데이터 (A8): JSON saved where the user picks (SAF). One save at a time; gone with the process if it dies meanwhile.
+    private var pendingSave: Pair<ByteArray, CancellableContinuation<Boolean>>? = null
+    private val createJson = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val (bytes, cont) = pendingSave ?: return@registerForActivityResult
+        pendingSave = null
+        cont.resume(uri != null && runCatching { contentResolver.openOutputStream(uri)!!.use { it.write(bytes) } }.isSuccess)
+    }
+
+    private suspend fun saveFile(name: String, @Suppress("UNUSED_PARAMETER") mimeType: String, bytes: ByteArray): Boolean = suspendCancellableCoroutine { cont ->
+        pendingSave?.second?.resume(false)
+        pendingSave = bytes to cont
+        createJson.launch(name)
+    }
+
+    /** Before Android 13, the per-app language (A8) is applied to this activity's context (ANDROID-CONVENTIONS 17). */
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) entry = AppEntries.read(intent) else AppEntries.forgetLink(intent)
@@ -49,10 +74,15 @@ class MainActivity : ComponentActivity() {
             val glass = rememberAndroidGlassCapability()
             val connectivity = rememberAndroidConnectivity()
             val ports = remember(glass, connectivity) {
-                AndroidPlatformPorts(this, glass, connectivity, askNotifications = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) })
+                AndroidPlatformPorts(this, glass, connectivity, askNotifications = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
+                    saveFile = ::saveFile)
             }
-            // ANDROID-CONVENTIONS 16: a dark system theme starts as 항상 어둡게 (the setting itself is A8).
+            // ANDROID-CONVENTIONS 16: a dark system theme starts as 항상 어둡게; 계정·설정's theme overrides it (A8, in LarmuApp).
             val mode = if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
+            // Before Android 13 a language change is this activity's to apply: recreate with the new context (above).
+            val language = ports.settings.prefs.collectAsState().value.language
+            val started = remember { language }
+            LaunchedEffect(language) { if (Build.VERSION.SDK_INT < 33 && language != started) recreate() }
             LarmuApp(ports, mode, rememberSystemReduceMotion(), entry = entry, onEntry = { id -> if (entry?.id == id) entry = null }) {
                 SystemBarsFollowSky(this, LocalAppColors.current.isLight)
             }
