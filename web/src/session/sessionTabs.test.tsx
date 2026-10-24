@@ -12,15 +12,30 @@ import { useSession, type SessionMessage } from './SessionProvider';
 
 const T = (key: Parameters<typeof translate>[1]) => translate('ko', key);
 
-/** This tab's channel and a way to speak as another tab of the same browser. */
+/**
+ * This tab's channel and a way to speak as another tab of the same browser. Like a BroadcastChannel, a closed one throws on
+ * `postMessage` and hears nothing more.
+ */
 function tabs() {
   const sent: SessionMessage[] = [];
-  let mine: ChannelLike | null = null;
+  let mine: (ChannelLike & { closed: boolean }) | null = null;
   const factory = () => {
-    mine = { onmessage: null, postMessage: (m: unknown) => { sent.push(m as SessionMessage); }, close() {} };
-    return mine;
+    const channel: ChannelLike & { closed: boolean } = {
+      closed: false,
+      onmessage: null,
+      postMessage: (m: unknown) => {
+        if (channel.closed) throw new DOMException("Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", 'InvalidStateError');
+        sent.push(m as SessionMessage);
+      },
+      close() { channel.closed = true; },
+    };
+    mine = channel;
+    return channel;
   };
-  const fromOther = (m: SessionMessage) => act(async () => { mine?.onmessage?.({ data: m } as MessageEvent); await new Promise((r) => setTimeout(r, 0)); });
+  const fromOther = (m: SessionMessage) => act(async () => {
+    if (mine && !mine.closed) mine.onmessage?.({ data: m } as MessageEvent);
+    await new Promise((r) => setTimeout(r, 0));
+  });
   return { factory, sent, fromOther };
 }
 
@@ -55,6 +70,20 @@ describe('W13 the browser\'s tabs share one session', () => {
     expect(lastRingEvents().ring).toEqual([]);
     // It was set to ring here: the sign-in page says it does not now.
     expect(screen.getByText(T('web.ring.signedOutNoRing'))).toBeTruthy();
+  });
+
+  it('[StrictMode] the channel outlives React\'s trial unmount (development): signing out still tells the other tabs, theirs still arrive', async () => {
+    const t = tabs();
+    const b = backend();
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, strict: true });
+    await screen.findByRole('navigation');
+    const csrf = () => b.seen.filter((r) => r.path === '/sessions/csrf').length;
+    const before = csrf();
+    await t.fromOther({ type: 'signedIn', userId: USER_ID }); // heard: it takes the new session's CSRF token
+    expect(csrf()).toBe(before + 1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+    expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: 'web.signedOut' }]);
   });
 
   it('another tab signed out: this one goes to the sign-in page with the reason (no server call, no “sign in again”)', async () => {

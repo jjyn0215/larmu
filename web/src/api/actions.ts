@@ -1,4 +1,5 @@
 import type { OccurrenceActionRequest, RingPlanEntry } from './schemas';
+import { randomUuid } from './uuid';
 
 /**
  * Action IDs of web SELF actions (S1-c C2, web-ringing-plan 2.4): one per (occurrence, cycle, action) — cycle = snooze round
@@ -9,7 +10,7 @@ import type { OccurrenceActionRequest, RingPlanEntry } from './schemas';
 export class ActionIds {
   private readonly ids = new Map<string, string>();
 
-  constructor(private readonly newId: () => string = () => crypto.randomUUID()) {}
+  constructor(private readonly newId: () => string = randomUuid) {}
 
   idFor(occurrenceId: string, cycle: number, type: OccurrenceActionRequest['type']): string {
     const key = `${occurrenceId}#${cycle}#${type}`;

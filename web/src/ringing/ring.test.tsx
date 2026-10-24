@@ -137,6 +137,19 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     }
   });
 
+  it('[plain HTTP] not a secure context (the Tailscale deployment before HTTPS): no switch, and it says why — not “update your browser”', async () => {
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+    try {
+      setup({ env: testEnv({ supported: false }) }); // no Web Locks, notifications always denied
+      const p = await panel();
+      expect(within(p).queryByRole('switch')).toBeNull();
+      expect(p.textContent).toContain(translate('ko', 'web.ring.insecure'));
+      expect(p.textContent).not.toContain(translate('ko', 'web.ring.unsupported'));
+    } finally {
+      Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+    }
+  });
+
   it('a browser without notifications, Worker, SSE or Web Locks: no switch, the reason', async () => {
     setup({ env: testEnv({ supported: false }) });
     const p = await panel();

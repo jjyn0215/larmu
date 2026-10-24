@@ -388,7 +388,7 @@ Web 에이전트는 P4 직후 P6부터 띄울 수 있고, W1 이후는 P9(API �
 |---|---|---|
 | R1 | targetSdk 37용 SDK/AGP 미지원·플러그인 호환 깨짐 | P2 첫날 확인, 안 되면 36(Play 요구 충족)으로 하고 37은 실기기(S24+)에서 targetSdk 36 앱으로 동작 확인 |
 | R2 | 예측형 뒤로 기본화가 울림 화면 Back 무시를 깸 | P2 체크리스트, A5에서 계측 테스트 |
-| R3 | 웹 Google 로그인은 Tailscale IP HTTP 출처에서 쓰기 어렵다(Firebase 승인 도메인·Secure 쿠키) | W1은 `localhost`로 개발, 운영은 `https://larmu.app`(§1.7) 전환 후 I4. 터널 도입 전까지 운영 웹 로그인 시험 보류 |
+| R3 | 웹 Google 로그인은 Tailscale IP HTTP 출처에서 쓰기 어렵다(Firebase 승인 도메인·Secure 쿠키). HTTP 출처에서 되는 것·안 되는 것은 README(2026-10-24: 쓰기 키는 `getRandomValues` UUIDv4, 웹 보조 울림은 HTTPS에서만) | W1은 `localhost`로 개발, 운영은 `https://larmu.app`(§1.7) 전환 후 I4. 터널 도입 전까지 운영 웹 로그인 시험 보류 |
 | R4 | K11에 GMS가 없으면 로그인·FCM 시험 불가 | 로컬 전용 기기로 역할 변경, GMS 기기는 S24+·A40·에뮬레이터 |
 | R5 | 패키지 rename 중 UUIDv5 namespace(`urn:letsalarm:occurrence:v1`)·DB 이름·Compose 프로젝트명까지 바꾸면 회차 ID·운영이 깨짐 | rename 범위에서 명시 제외(아래), grep 예외 목록 |
 | R6 | 두 에이전트의 `ui-contract`·shared 동시 수정 충돌 | 2.2 소유 규칙, 요청은 오케스트레이터 경유 |

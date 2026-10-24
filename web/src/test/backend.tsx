@@ -3,7 +3,7 @@
  * devices, own devices, recent sign-in, export and deletion, plus a per-test hook for anything else. Requests are recorded (api/testing fakeFetch).
  */
 import { render } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { fakeFetch, type Answer, type Seen } from '../api/testing';
 import { AppRoutes } from '../app/App';
 import type { Lang } from '../i18n/strings';
@@ -235,10 +235,12 @@ export function tokens(result: () => string | SignInError = () => 'id-token', di
   return source;
 }
 
-export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children, sessionChannel = null }: {
+export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children, sessionChannel = null, strict = false }: {
   fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang; shell?: Partial<ShellStatus>; ringingEnv?: RingingEnv; children?: ReactNode;
   /** The other tabs (W13); none unless a test gives one. */
   sessionChannel?: (() => ChannelLike | null) | null;
+  /** In <StrictMode>, as main.tsx renders: development mounts, unmounts and mounts every effect once more. */
+  strict?: boolean;
 }) {
   const app = (
     <Providers lang={lang}>
@@ -252,5 +254,6 @@ export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell,
       </ToastProvider>
     </Providers>
   );
-  return render(shell ? <ShellStatusContext.Provider value={{ signedIn: false, ringEnabled: false, notificationPermission: 'default', ...shell }}>{app}</ShellStatusContext.Provider> : app);
+  const tree = shell ? <ShellStatusContext.Provider value={{ signedIn: false, ringEnabled: false, notificationPermission: 'default', ...shell }}>{app}</ShellStatusContext.Provider> : app;
+  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }

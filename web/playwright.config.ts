@@ -21,5 +21,7 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: false,
     timeout: 60_000,
+    // e2e/plain-http.spec.ts asks for it as http://larmu.test (a plain-HTTP origin, mapped to loopback in its browser).
+    env: { __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: 'larmu.test' },
   },
 });

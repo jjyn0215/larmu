@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import * as S from './schemas';
 import { classifyStatus, type ApiKind } from './status';
+import { randomUuid } from './uuid';
 
 /*
  * Web client for `/api/v1` (PRD 7.2, P9). The session is the HttpOnly cookie the server sets (same origin through Caddy, the
@@ -77,7 +78,8 @@ export interface ApiClientOptions {
   reauthenticate?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
 }
 
-export const newIdempotencyKey = (): string => crypto.randomUUID();
+/** Also on a plain-HTTP origin, where `crypto.randomUUID` is missing (uuid.ts). */
+export const newIdempotencyKey = (): string => randomUuid();
 
 /**
  * Every request ends (W6, a release blocker from the W9·W10 review): without an answer in this long it is `NO_ANSWER` — the same

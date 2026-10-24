@@ -52,7 +52,9 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
     return (
       <section className="panel glass wring-panel" aria-labelledby="wrp-h">
         <h2 id="wrp-h">{t('wrp.title')}</h2>
-        <p className="muted small">{t(mobile === 'tablet' ? 'web.ring.tablet' : mobile ? 'wrp.mobile' : 'web.ring.unsupported')}</p>
+        <p className="muted small">{t(mobile === 'tablet' ? 'web.ring.tablet' : mobile ? 'wrp.mobile'
+          // Plain HTTP (the Tailscale deployment until HTTPS, I4): no Web Locks, notifications always denied — not the browser's age.
+          : typeof window !== 'undefined' && window.isSecureContext === false ? 'web.ring.insecure' : 'web.ring.unsupported')}</p>
       </section>
     );
   }

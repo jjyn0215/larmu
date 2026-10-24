@@ -168,8 +168,23 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [deletion, setDeletion] = useState<DeletionJob | null>(null);
   const [replaced, setReplaced] = useState<ReplacedBrowsers | null>(null);
   const [ringingStopped, setRingingStopped] = useState(false);
-  const [channel] = useState(() => (sessionChannel === undefined ? browserSessionChannel() : sessionChannel?.() ?? null));
-  useEffect(() => () => channel?.close(), [channel]);
+  /**
+   * This tab's end of `larmu:session` (W13), opened by an effect: StrictMode's trial unmount in development closes it, and the
+   * effect opens a new one (one made once, as before, stayed closed — no message went out or came in). The callbacks made once
+   * post through the ref.
+   */
+  const [channel, setChannel] = useState<ChannelLike | null>(null);
+  const channelRef = useRef<ChannelLike | null>(null);
+  const openChannel = useRef(() => (sessionChannel === undefined ? browserSessionChannel() : sessionChannel?.() ?? null));
+  useEffect(() => {
+    const opened = openChannel.current();
+    channelRef.current = opened;
+    setChannel(opened);
+    return () => {
+      opened?.close();
+      if (channelRef.current === opened) channelRef.current = null;
+    };
+  }, []);
   /** A 401 while a deletion request is unanswered: the account is probably being deleted (shown on any page, review R1). */
   const [maybeDeleted, setMaybeDeleted] = useState(false);
   const stateRef = useRef(state);
@@ -215,7 +230,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setState({ status: 'signedOut' });
     if (!userId) return;
     setRingingStopped(ringOn(userId));
-    if (ending !== 'followed') channel?.postMessage({ type: 'signedOut', userId, notice: why } satisfies SessionMessage);
+    if (ending !== 'followed') channelRef.current?.postMessage({ type: 'signedOut', userId, notice: why } satisfies SessionMessage);
     void forgetAccount(userId, ending);
   });
   /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
@@ -226,7 +241,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    */
   const welcome = useRef((userId: string, previous: string | null, tellOthers = true) => {
     setRingingStopped(false);
-    if (tellOthers) channel?.postMessage({ type: 'signedIn', userId } satisfies SessionMessage);
+    if (tellOthers) channelRef.current?.postMessage({ type: 'signedIn', userId } satisfies SessionMessage);
     if (previous && previous !== userId) void forgetAccount(previous, 'followed');
     if (tellOthers) void welcomeAccount(userId);
   });
@@ -468,11 +483,11 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     const current = stateRef.current;
     if (current.status === 'signedIn') {
       setRingingStopped(ringOn(current.profile.userId));
-      channel?.postMessage({ type: 'signedOut', userId: current.profile.userId, notice: 'web.delDone' } satisfies SessionMessage);
+      channelRef.current?.postMessage({ type: 'signedOut', userId: current.profile.userId, notice: 'web.delDone' } satisfies SessionMessage);
       const userId = current.profile.userId;
       void forgetAccount(userId, 'deleted');
     }
-  }, [api, channel]);
+  }, [api]);
   const deletionUnanswered = useCallback((open: boolean) => { deletionOpen.current = open; }, []);
   const signOutAfterDeletion = useCallback((after: StringKey = 'web.delDone') => {
     // The server already ended every session of the account (and cleared nothing in this browser it needs): sign out here.
