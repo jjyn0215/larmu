@@ -34,15 +34,16 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
   let state: SoundState = Context ? 'locked' : 'unsupported';
   const listeners = new Set<() => void>();
   const set = (s: SoundState) => { if (s !== state) { state = s; listeners.forEach((l) => l()); } };
+  /** [resume] or the unlock timeout, whichever comes first. */
+  const settled = (resume: Promise<void>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([resume, new Promise<void>((resolve) => { timer = setTimeout(resolve, UNLOCK_TIMEOUT_MS); })]).finally(() => clearTimeout(timer));
+  };
   const unlock = async (): Promise<SoundState> => {
     if (!Context) return 'unsupported';
     try {
       ctx ??= new Context();
-      if (ctx.state !== 'running') {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([ctx.resume(), new Promise((resolve) => { timer = setTimeout(resolve, UNLOCK_TIMEOUT_MS); })]);
-        clearTimeout(timer);
-      }
+      if (ctx.state !== 'running') await settled(ctx.resume());
       set(ctx.state === 'running' ? 'ok' : 'locked');
     } catch {
       set('locked');
@@ -66,6 +67,13 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
     source?.disconnect();
     source = null;
   };
+  /**
+   * Wakes the context suspended by a freeze (review S1), then plays if ringing. One that will not wake, or does not answer within
+   * the unlock timeout (recheck L-α), counts as locked again: the band and the ring screen offer to turn the sound on.
+   */
+  const wake = (woken: AudioContext) => {
+    void settled(woken.resume()).then(() => (woken.state === 'running' ? play() : set('locked')), () => set('locked'));
+  };
   listeners.add(() => { if (state === 'ok') play(); }); // unlocked while ringing: the sound starts
   return {
     state: () => state,
@@ -78,17 +86,13 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
     },
     startRing() {
       ringing = true;
-      // Suspended since a freeze while this tab did not lead (review S1): wake it before playing; if it will not wake, the
-      // page's sound counts as locked again (the band and the ring screen offer to turn it on).
-      if (ctx && state === 'ok' && ctx.state === 'suspended') {
-        void ctx.resume().then(play, () => set('locked'));
-        return;
-      }
+      // Suspended since a freeze while this tab did not lead (review S1): wake it before playing.
+      if (ctx && state === 'ok' && ctx.state === 'suspended') { wake(ctx); return; }
       play();
     },
     stopRing() { ringing = false; silence(); },
     suspend() { void ctx?.suspend().catch(() => {}); },
-    resume() { if (ctx && state === 'ok') void ctx.resume().then(play, () => {}); },
+    resume() { if (ctx && state === 'ok') wake(ctx); },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };
 }

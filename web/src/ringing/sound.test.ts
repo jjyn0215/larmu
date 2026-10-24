@@ -53,6 +53,8 @@ describe('W7 page sound (unlock on a user gesture)', () => {
 });
 
 describe('W9 ringing sound after a freeze (review S1)', () => {
+  const settle = async () => { for (let k = 0; k < 10; k++) await Promise.resolve(); };
+
   it('suspended by a freeze while another tab led: leading again, the ring wakes it before playing', async () => {
     const { Ctx, made } = fakeContext(() => true);
     const audio = webAudio(Ctx);
@@ -61,8 +63,7 @@ describe('W9 ringing sound after a freeze (review S1)', () => {
     await Promise.resolve();
     expect(made[0].state).toBe('suspended');
     audio.startRing(); // the leader again
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     expect(made[0].state).toBe('running');
     expect(made[0].sources).toBe(1);
     expect(audio.state()).toBe('ok');
@@ -76,8 +77,38 @@ describe('W9 ringing sound after a freeze (review S1)', () => {
     audio.suspend();
     refuse = true;
     audio.startRing();
-    for (let k = 0; k < 4; k++) await Promise.resolve();
+    await settle();
     expect(made[0].sources).toBe(0);
     expect(audio.state()).toBe('locked');
+  });
+
+  it('[W9 recheck L-α] a wake that never settles: after the unlock timeout the sound counts as locked, not silent without a word', async () => {
+    vi.useFakeTimers();
+    try {
+      let hang = false;
+      const { Ctx, made } = fakeContext(() => !hang);
+      const audio = webAudio(Ctx);
+      await audio.unlock();
+      audio.suspend();
+      hang = true;
+      audio.startRing();
+      await vi.advanceTimersByTimeAsync(UNLOCK_TIMEOUT_MS - 1);
+      expect(audio.state()).toBe('ok'); // still waiting for it
+      await vi.advanceTimersByTimeAsync(1);
+      expect(made[0].sources).toBe(0);
+      expect(audio.state()).toBe('locked');
+      // Unfrozen while ringing: the same rule.
+      hang = false;
+      await audio.unlock();
+      expect(made[0].sources).toBe(1); // unlocked while ringing: the sound starts
+      audio.suspend();
+      audio.stopRing();
+      hang = true;
+      audio.resume();
+      await vi.advanceTimersByTimeAsync(UNLOCK_TIMEOUT_MS);
+      expect(audio.state()).toBe('locked');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

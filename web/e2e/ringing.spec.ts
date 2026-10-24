@@ -93,7 +93,7 @@ test('W9: every tab shows the ring screen; a press in a following tab is carried
   await expect(b.getByText(/이 브라우저에서 해제했어요/)).toBeVisible();
 });
 
-test('W9 with sound and notifications on: only the leader plays and notifies (once per round); a dismiss stops both', async ({ context }) => {
+test('W9 with sound and notifications on: only the leader plays and notifies (once per round); taken over, the new leader does it once; a dismiss stops both', async ({ context }) => {
   const at = Date.now() - 20_000;
   const a = await openTab(context, at);
   await expect.poll(() => here(a)).toHaveLength(1);
@@ -105,8 +105,17 @@ test('W9 with sound and notifications on: only the leader plays and notifies (on
   const tag = `e2e-${at}#0`;
   expect(await outputOf(a)).toEqual(['start', `notify:${tag}`]);
   expect(await outputOf(b)).toEqual([]); // a following tab shows the screen only
-  await screenB.getByRole('button', { name: '해제, 이 브라우저만' }).click();
+  // [W9 recheck L-δ] the leader's tab closes: the next leader continues the ring — its sound once, the same notification once.
+  await a.close();
+  await expect.poll(() => outputOf(b)).toEqual(['start', `notify:${tag}`]);
+  await b.waitForTimeout(2_000);
+  expect(await outputOf(b)).toEqual(['start', `notify:${tag}`]);
+  const c = await openTab(context, at);
+  const screenC = c.getByRole('alertdialog', { name: /07:00\s*출근 준비/ });
+  await expect(screenC).toBeVisible();
+  await screenC.getByRole('button', { name: '해제, 이 브라우저만' }).click();
+  await expect(screenC).toBeHidden();
   await expect(screenB).toBeHidden();
-  await expect.poll(() => outputOf(a)).toEqual(['start', `notify:${tag}`, 'stop', `close:${tag}`]);
-  expect(await outputOf(b)).toEqual([]);
+  await expect.poll(() => outputOf(b)).toEqual(['start', `notify:${tag}`, 'stop', `close:${tag}`]);
+  expect(await outputOf(c)).toEqual([]);
 });
