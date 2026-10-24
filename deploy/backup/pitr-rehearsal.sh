@@ -36,6 +36,7 @@ PUSH_SENDER=log
 CADDY_BIND_IP=127.0.0.1
 CADDY_PORT=$port
 WEB_ORIGINS=http://localhost:$port
+LARMU_FIREBASE_AUTH_DOMAIN=rehearsal.invalid
 WORKER_POLL_SECONDS=5
 SERVER_IMAGE=lets-alarm-server:local
 POSTGRES_IMAGE=lets-alarm-postgres:local

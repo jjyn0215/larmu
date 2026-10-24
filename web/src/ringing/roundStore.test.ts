@@ -71,13 +71,16 @@ describe('W11 round store (IndexedDB, fake-indexeddb)', () => {
     const a = await openRoundStore('u1', factory);
     const e = await a.acquireEpoch();
     await a.replace([{ ...occ('rang'), status: 'ringing', startedAt: 1 }, { ...occ('done'), status: 'ended', end: 'dismissed', by: 'here' },
-      occ('waiting'), { ...occ('old'), status: 'ended', expiresAt: 10 }], e);
+      occ('waiting'), { ...occ('old'), status: 'ended', expiresAt: 10 },
+      { ...occ('snoozed'), cycle: 1, why: 'localSnooze', localSnoozes: 1, dueAt: 301_000, lateUntil: 901_000 }], e);
     await a.savePlan({ plan: {} as never, offset: 0, savedAt: 0 }, e);
     await a.forget(100);
     const kept = await a.all();
-    expect([...kept.keys()].sort()).toEqual(['done', 'rang']);
+    expect([...kept.keys()].sort()).toEqual(['done', 'rang', 'snoozed']);
     expect(kept.get('rang')).toMatchObject({ status: 'ended', end: 'stopped', cycle: 0 });
     expect(kept.get('done')).toMatchObject({ status: 'ended', end: 'dismissed' });
+    // [W13 review L1] snoozed here: only this browser knew of the next round, and signing out stops it — not ringing again later.
+    expect(kept.get('snoozed')).toMatchObject({ status: 'ended', end: 'stopped', cycle: 1 });
     for (const o of kept.values()) expect(o.item).toBeUndefined(); // no title or other detail of the alarm
     expect(await a.cachedPlan()).toBeNull();
     expect(await a.epoch()).toBe(e);

@@ -201,10 +201,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, []);
   const [api] = useState(() => new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, reauthenticate: (error) => relogin(error) }));
   /**
-   * This tab's session ended (W13): signed out here with [why] on the sign-in page, the other tabs told (unless they told us),
-   * and what this browser keeps of the account cleaned up as [ending] says (forgetAccount.ts).
+   * This tab's session ended (W13): signed out here with [why] on the sign-in page, the other tabs told (unless they told us:
+   * `followed`), and what this browser keeps of the account cleaned up as [ending] says (forgetAccount.ts).
    */
-  const endHere = useRef((why: StringKey | null, ending: SessionEnding, tellOthers = true) => {
+  const endHere = useRef((why: StringKey | null, ending: SessionEnding) => {
     const current = stateRef.current;
     const userId = current.status === 'signedIn' ? current.profile.userId : null;
     api.clearSession();
@@ -214,8 +214,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setState({ status: 'signedOut' });
     if (!userId) return;
     setRingingStopped(ringOn(userId));
-    if (tellOthers) channel?.postMessage({ type: 'signedOut', userId, notice: why } satisfies SessionMessage);
-    void forgetAccount(userId, tellOthers ? ending : 'expired');
+    if (ending !== 'followed') channel?.postMessage({ type: 'signedOut', userId, notice: why } satisfies SessionMessage);
+    void forgetAccount(userId, ending);
   });
   /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
   const endSession = useRef((why: StringKey) => endHere.current(why, 'signedOut'));
@@ -226,7 +226,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const welcome = useRef((userId: string, previous: string | null, tellOthers = true) => {
     setRingingStopped(false);
     if (tellOthers) channel?.postMessage({ type: 'signedIn', userId } satisfies SessionMessage);
-    if (previous && previous !== userId) void forgetAccount(previous, 'expired');
+    if (previous && previous !== userId) void forgetAccount(previous, 'followed');
     if (tellOthers) void welcomeAccount(userId);
   });
   const [signup, setSignup] = useState<{ suggestedName: string } | null>(null);
@@ -385,7 +385,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const giveUpReauth = useCallback(() => {
     if (!reauth) return;
     reauth.resolve(false);
-    // The session ran out and the person chose “later”: signed out, the account's settings kept for the next sign-in.
+    // The session ran out and the person chose “later”: signed out, the ringing settings kept for the next sign-in.
     endHere.current(null, 'expired');
   }, [reauth]);
 
@@ -417,7 +417,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (message.type === 'signedOut') {
       if (current.status !== 'signedIn' || current.profile.userId !== message.userId) return;
       reauthRef.current?.resolve(false);
-      endHere.current(message.notice, 'expired', false); // the tab that ended it cleaned up what the browser keeps
+      endHere.current(message.notice, 'followed'); // the tab that ended it cleaned up what the browser keeps
       return;
     }
     if (!(await api.refreshCsrf())) return; // the cookie is the new session's: so is the CSRF token now

@@ -61,12 +61,14 @@ const KNOWN = 'larmu.ring.dbs';
 
 /**
  * What a signed-out account keeps (W13): rounds not expired that rang or ended here, stripped to their keys and times — a
- * ring in progress becomes ended (signing out stops it), a round still waiting is dropped (it may ring after signing in).
+ * ring in progress becomes ended (signing out stops it), and so does a round snoozed here (review L1: only this browser knew of
+ * its next cycle); a round still waiting otherwise is dropped (it may ring after signing in).
  */
 export function forgotten(rows: Occ[], now: number): Occ[] {
-  return rows.filter((o) => now < o.expiresAt && o.status !== 'waiting').map((o) => ({
+  const stops = (o: Occ) => o.status === 'ringing' || (o.status === 'waiting' && o.why === 'localSnooze');
+  return rows.filter((o) => now < o.expiresAt && (o.status !== 'waiting' || stops(o))).map((o) => ({
     occurrenceId: o.occurrenceId, alarmId: o.alarmId, cycle: o.cycle, dueAt: o.dueAt, lateUntil: o.lateUntil, expiresAt: o.expiresAt,
-    status: o.status === 'ringing' ? 'ended' : o.status, ...(o.status === 'ringing' || o.end ? { end: o.end ?? 'stopped' } : {}),
+    status: stops(o) ? 'ended' : o.status, ...(stops(o) || o.end ? { end: o.end ?? 'stopped' } : {}),
     why: o.why, localSnoozes: o.localSnoozes, serverUntil: o.serverUntil, missedSeen: true,
     // No title, label or other detail of the alarm: the next plan read fills it in again.
     item: undefined as unknown as Occ['item'],

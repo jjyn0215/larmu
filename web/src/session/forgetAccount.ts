@@ -6,22 +6,23 @@ import { clearRingPrefs } from '../schedules/ringPrefs';
 /*
  * What a browser keeps of an account after its session ends (W13, web-ringing-plan W13).
  *
- * - `expired`: the session ran out (401 → “later”), or another tab ended it: only this page's memory — the last ring
- *   decisions, an invite token. The account's settings stay, and signing in again continues them.
- * - `signedOut` (sign-out, or replaced by a sign-in in another browser — the server turned this browser's ringing off): also
- *   this browser's ringing intent and per-alarm list, Firebase's heartbeat record, and the account's round ledger down to the
- *   keys that stop a round ringing twice if the same account signs in again before it expires (no titles; `RoundStore.forget`).
- * - `switched` (another account signed in here) and `deleted` (the account is being deleted): the same, and the ledger goes
- *   entirely.
+ * - `followed`: another tab ended the session (and cleaned up as its ending says), or this tab switched to the account another
+ *   tab signed in as (that tab drops other accounts' data): only this page's memory — the last ring decisions, an invite token.
+ * - `expired`: the session ran out (401 → “later”): also the account's cached ring plan, and its round ledger down to the keys
+ *   that stop a round ringing twice if the same account signs in again before it expires (no titles; `RoundStore.forget`,
+ *   review L2). This browser's ringing intent and per-alarm list stay, and signing in again continues them.
+ * - `signedOut` (sign-out, or replaced by a sign-in in another browser — the server turned this browser's ringing off): the
+ *   same, and also the ringing intent and per-alarm list and Firebase's heartbeat record.
+ * - `deleted` (the account is being deleted): the same, and the ledger goes entirely.
  * Settings and memory go at once (so a sign-in right after never races them); the databases afterwards (accountCleanup.ts,
  * loaded only then).
  */
-export type SessionEnding = 'expired' | 'signedOut' | 'switched' | 'deleted';
+export type SessionEnding = 'followed' | 'expired' | 'signedOut' | 'deleted';
 
 export function forgetAccountNow(userId: string, ending: SessionEnding): void {
   resetRingEvents();
   forgetInviteToken();
-  if (ending === 'expired') return;
+  if (ending === 'followed' || ending === 'expired') return;
   clearRingPrefs(userId);
   setRingOn(userId, null);
 }
@@ -29,7 +30,7 @@ export function forgetAccountNow(userId: string, ending: SessionEnding): void {
 /** Settings and memory now, the databases next. */
 export function forgetAccount(userId: string, ending: SessionEnding): Promise<void> {
   forgetAccountNow(userId, ending);
-  if (ending === 'expired') return Promise.resolve();
+  if (ending === 'followed') return Promise.resolve();
   return import('./accountCleanup').then((m) => m.forgetAccountStorage(userId, ending));
 }
 

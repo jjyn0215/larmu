@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RingPlan, RingPlanEntry } from '../api';
-import { ackMissed, decide, dismissHere, LOCAL_SNOOZES, reconcile, RING_MS, snoozeHere, stoppedBy, viewOf, type Ledger } from './ledger';
+import { ackMissed, decide, dismissHere, LOCAL_SNOOZES, reconcile, RING_MS, snoozeHere, stoppedBy, viewOf, type Ledger, type Occ } from './ledger';
 
 const T0 = Date.parse('2026-10-20T22:00:00Z'); // 07:00 Seoul
 const MIN = 60_000;
@@ -47,6 +47,16 @@ describe('W8 ledger: which round rings (server fields only, web-ringing-plan 2.4
     expect([...l.keys()].sort()).toEqual(['group', 'off', 'phone']); // the off alarm's row stays, marked (review M1)
     expect(l.get('off')!.off).toBe(true);
     expect(decide(l, T0).ring).toEqual([]);
+  });
+
+  it('[W13 review L1] rows kept without their alarm (signed out: keys only) never ring, resume or turn missed', () => {
+    const bare = (id: string, o: Partial<Occ> = {}): Occ => ({ occurrenceId: id, alarmId: `a-${id}`, cycle: 0, dueAt: T0, lateUntil: T0 + 10 * MIN,
+      expiresAt: T0 + 60 * MIN, status: 'waiting', why: 'planned', item: undefined as unknown as Occ['item'], ...o });
+    const l: Ledger = new Map([['due', bare('due')], ['late', bare('late', { dueAt: T0 - 20 * MIN, lateUntil: T0 - 10 * MIN })],
+      ['other', bare('other', { status: 'ringing', startedAt: T0 - MIN, epoch: 1 })], ['over', bare('over', { status: 'ringing', startedAt: T0 - RING_MS })]]);
+    const d = decide(l, T0, 2);
+    expect([d.ring, d.resume, d.missed, d.nextAt]).toEqual([[], [], [], null]);
+    expect(d.ledger).toEqual(l);
   });
 
   it('[W11 review L-e] off while its late window passed, then on again: not reported missed (it was not to ring)', () => {

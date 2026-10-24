@@ -3,7 +3,7 @@ name: Web ringing e2e
 # reload, a leader that stops beating — and the deploy Caddyfile's headers (CSP, caching, 404s) on the built app. Separate from
 # CI and only when the ringing code, the tests or the Caddyfile change (2026-10-24): they need Chrome and take about two
 # minutes. The runner's preinstalled Google Chrome is used (playwright.config.ts `channel: 'chrome'`; no browser download);
-# Caddy is the release deploy/compose.yaml pins, checked against its published checksum.
+# Caddy is the release deploy/compose.yaml pins, checked against a hash pinned below and Caddy's signed checksums.
 on:
   push:
     paths:
@@ -46,14 +46,30 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm -C web install --frozen-lockfile
       - run: google-chrome --version
-      # The deploy Caddyfile's headers on the built app (e2e/caddy.spec.ts): the Caddy release deploy/compose.yaml uses, checked.
+      # The deploy Caddyfile's headers on the built app (e2e/caddy.spec.ts): the Caddy release deploy/compose.yaml uses.
       - run: pnpm -C web build
-      - run: |
-          curl -sSL -o /tmp/caddy.tgz https://github.com/caddyserver/caddy/releases/download/v2.10.0/caddy_2.10.0_linux_amd64.tar.gz
-          curl -sSL -o /tmp/caddy-checksums.txt https://github.com/caddyserver/caddy/releases/download/v2.10.0/caddy_2.10.0_checksums.txt
-          want=$(grep " caddy_2.10.0_linux_amd64.tar.gz$" /tmp/caddy-checksums.txt | cut -d' ' -f1)
-          echo "$want  /tmp/caddy.tgz" | sha512sum -c -
-          tar -xzf /tmp/caddy.tgz -C /tmp caddy
+      # The archive's hash is pinned here (W13 review M2), not read from the download next to it. The release's checksums file
+      # is checked as well: Caddy signs it keyless with Sigstore from its own release workflow, so cosign (itself pinned by hash)
+      # verifies that signature and the pinned hash must be the one it lists.
+      - env:
+          CADDY_SHA512: 626682d623ca04356ab3c9a93a82386cfde6d8243b11f2d0eea9e97ba630c7ada62373401e96b72c6690c98ae8dd004d61fafe477f5249690d5cb251ebbfd2d9
+          COSIGN_SHA256: c3b4f5410e608af03a5eb0aaac84a4313d8da131248e08ff1759ac70c79d1644
+        run: |
+          set -euo pipefail
+          caddy=https://github.com/caddyserver/caddy/releases/download/v2.10.0
+          mkdir /tmp/caddy-dl && cd /tmp/caddy-dl
+          curl -fsSL -o cosign https://github.com/sigstore/cosign/releases/download/v2.6.5/cosign-linux-amd64
+          echo "$COSIGN_SHA256  cosign" | sha256sum -c -
+          chmod +x cosign
+          for f in caddy_2.10.0_linux_amd64.tar.gz caddy_2.10.0_checksums.txt caddy_2.10.0_checksums.txt.pem caddy_2.10.0_checksums.txt.sig; do
+            curl -fsSL -o "$f" "$caddy/$f"
+          done
+          ./cosign verify-blob --certificate caddy_2.10.0_checksums.txt.pem --signature caddy_2.10.0_checksums.txt.sig \
+            --certificate-identity https://github.com/caddyserver/caddy/.github/workflows/release.yml@refs/tags/v2.10.0 \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com caddy_2.10.0_checksums.txt
+          grep -qx "$CADDY_SHA512  caddy_2.10.0_linux_amd64.tar.gz" caddy_2.10.0_checksums.txt
+          echo "$CADDY_SHA512  caddy_2.10.0_linux_amd64.tar.gz" | sha512sum -c -
+          tar -xzf caddy_2.10.0_linux_amd64.tar.gz -C /tmp caddy
       - run: pnpm -C web test:e2e
         env:
           LARMU_CADDY: /tmp/caddy

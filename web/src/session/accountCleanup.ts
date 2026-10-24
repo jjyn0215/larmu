@@ -7,10 +7,10 @@ import type { SessionEnding } from './forgetAccount';
  */
 const FIREBASE_HEARTBEAT_DB = 'firebase-heartbeat-database';
 
-export async function forgetAccountStorage(userId: string, ending: Exclude<SessionEnding, 'expired'>, now: number = Date.now()): Promise<void> {
+export async function forgetAccountStorage(userId: string, ending: Exclude<SessionEnding, 'followed'>, now: number = Date.now()): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
-  await deleteDatabase(FIREBASE_HEARTBEAT_DB);
-  if (ending === 'signedOut') {
+  if (ending !== 'expired') await deleteDatabase(FIREBASE_HEARTBEAT_DB);
+  if (ending !== 'deleted') {
     try {
       const store = await openRoundStore(userId);
       try { await store.forget(now); } finally { store.close(); }

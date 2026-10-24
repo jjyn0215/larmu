@@ -1,8 +1,11 @@
+// @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { openRoundStore } from '../ringing/roundStore';
 import type { Occ } from '../ringing/ledger';
 import { forgetAccountStorage, keepOnlyAccount } from './accountCleanup';
+import { forgetAccount } from './forgetAccount';
+import '../test/dom';
 
 const occ = (id: string, o: Partial<Occ> = {}): Occ => ({
   occurrenceId: id, alarmId: 'a1', cycle: 0, dueAt: 0, lateUntil: 600_000, expiresAt: 3_600_000, status: 'waiting', why: 'planned',
@@ -26,7 +29,31 @@ describe('W13 what this browser keeps after a session ends', () => {
     expect(rows.map((o) => [o.occurrenceId, o.status, o.item])).toEqual([['rang', 'ended', undefined]]);
   });
 
-  it('switched or deleted: that account\'s ledger goes; signing in keeps only the signed-in account\'s', async () => {
+  it('[W13 review L2] the session ran out (“later”): the cached plan goes and the ledger keeps only keys; ringing here and the per-alarm off list stay', async () => {
+    localStorage.setItem('larmu.ring.on.u5', 'row-1');
+    localStorage.setItem('larmu.ring.off.u5', '["a1"]');
+    const later = Date.now() + 3_600_000;
+    const store = await openRoundStore('u5');
+    const e = await store.acquireEpoch();
+    await store.replace([occ('rang', { status: 'ringing', startedAt: 1, expiresAt: later }), occ('waiting', { expiresAt: later })], e);
+    await store.savePlan({ plan: {} as never, offset: 0, savedAt: 0 }, e);
+    store.close();
+    await forgetAccount('u5', 'expired');
+    expect(localStorage.getItem('larmu.ring.on.u5')).toBe('row-1');
+    expect(localStorage.getItem('larmu.ring.off.u5')).toBe('["a1"]');
+    const again = await openRoundStore('u5');
+    expect(await again.cachedPlan()).toBeNull();
+    expect([...(await again.all()).values()].map((o) => [o.occurrenceId, o.status, o.item])).toEqual([['rang', 'ended', undefined]]);
+    // Another tab that only follows the ending touches none of it (the ending tab did).
+    await again.savePlan({ plan: {} as never, offset: 0, savedAt: 0 }, e);
+    again.close();
+    await forgetAccount('u5', 'followed');
+    const kept = await openRoundStore('u5');
+    expect(await kept.cachedPlan()).not.toBeNull();
+    kept.close();
+  });
+
+  it('deleted: that account\'s ledger goes; signing in keeps only the signed-in account\'s', async () => {
     for (const u of ['u2', 'u3', 'u4']) (await openRoundStore(u)).close();
     await forgetAccountStorage('u2', 'deleted');
     expect(await names()).not.toContain('larmu-ring-u2');

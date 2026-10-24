@@ -168,6 +168,7 @@ export function decide(ledger: Ledger, now: number, epoch?: number): {
     lateMinutes: Math.max(0, Math.floor((now - occ.dueAt) / 60_000)), item: occ.item });
   for (const occ of ledger.values()) {
     if (occ.off) continue; // turned off here: nothing rings, resumes or is missed
+    if (!occ.item) continue; // kept as keys only after a session ended (W13 review L1): only a plan read gives it an alarm again
     if (occ.status === 'ringing' && occ.startedAt !== undefined) {
       const end = occ.startedAt + RING_MS;
       if (now >= end) { // no answer here in 10 minutes: missed (not an end, 2.4 ⑤)
