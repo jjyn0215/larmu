@@ -33,6 +33,17 @@ object AndroidPrefs {
         if (Build.VERSION.SDK_INT >= 33 && next.language != AppLanguage.system(context)) AppLanguage.set(context, next.language)
     }
 
+    /**
+     * Android 13+: the per-app language may have been changed in the system settings while the process lived (only the
+     * activity is recreated) — read it again (A8 review L3). The system keeps it, so nothing is written.
+     */
+    fun syncLanguage(context: Context) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val holder = holder(context)
+        val system = AppLanguage.system(context)
+        synchronized(this) { if (holder.value.language != system) holder.value = holder.value.copy(language = system) }
+    }
+
     private fun holder(context: Context): MutableStateFlow<AppPrefs> = state ?: synchronized(this) {
         state ?: MutableStateFlow(load(context)).also { state = it }
     }

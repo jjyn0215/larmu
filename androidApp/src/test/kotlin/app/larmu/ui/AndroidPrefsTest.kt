@@ -44,7 +44,7 @@ class AndroidPrefsTest {
 
     @After fun reset() {
         RingingRegistry.remove("occ-1")
-        EngineHost.resetForTest(); AndroidPrefs.resetForTest()
+        EngineHost.resetForTest(); AndroidPrefs.resetForTest(); AndroidAlarmsPort.resetForTest(); AndroidAppSettings.resetForTest()
         android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
     }
 
@@ -87,5 +87,36 @@ class AndroidPrefsTest {
         assertTrue("DISMISS" in volumeLogs().single())
         controller.pause().stop().destroy()
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /**
+     * A8 review M2: quick presses before the first one is handled act once — not on the next ring right after — and the key's
+     * release is taken too (no system volume panel) while the keys are set to act.
+     */
+    @Test fun quickPressesActOnceAndTheReleaseIsTakenToo() {
+        ring()
+        AndroidPrefs.update(context) { it.copy(volumeKeys = VolumeKeyAction.SNOOZE) }
+        val controller = Robolectric.buildActivity(AlarmActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+        repeat(3) { assertTrue(press(activity)) }
+        assertEquals(1, volumeLogs().size, "three quick presses, one snooze")
+        assertTrue(activity.onKeyUp(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN)), "the release too")
+        AndroidPrefs.update(context) { it.copy(volumeKeys = VolumeKeyAction.NONE) }
+        assertFalse(activity.onKeyUp(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_VOLUME_DOWN)), "nothing set: the system's")
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** A8 review L3 (Android 13+): a language picked in the system's per-app settings is what 계정·설정 shows when the app comes back. */
+    @Test fun theSystemsPerAppLanguageIsReadAgainWhenTheAppComesBack() {
+        assertEquals(null, AndroidPrefs.read(context).language, "read once: following the system")
+        context.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.forLanguageTags("en")
+        val controller = Robolectric.buildActivity(app.larmu.MainActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("en", AndroidPrefs.read(context).language, "the system's choice, not the one read before")
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        context.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.getEmptyLocaleList()
     }
 }

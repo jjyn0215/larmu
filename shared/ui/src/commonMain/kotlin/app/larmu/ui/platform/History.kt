@@ -52,10 +52,21 @@ data class HistoryEntry(
 )
 
 /**
- * Device lines first, then account lines whose [HistoryEntry.key] the device does not have (중복 1회 표시: this device's
- * own record is the fuller one), newest first.
+ * One line per action (중복 1회 표시), newest first. Where the device and the account both have it, the device's line stays
+ * (its scope, n-th snooze and minutes) with what only the account knows filled in (A7 review M1): who sent an applied
+ * command — exactly as the server gives it (G13: named only while that sender shares) — the device lines a sender never
+ * carry, and a group send's delivery once the server has taken it.
  */
 fun mergeHistory(device: List<HistoryEntry>, account: List<HistoryEntry>): List<HistoryEntry> {
+    val byKey = account.associateBy { it.key }
+    val merged = device.map { d ->
+        val a = byKey[d.key] ?: return@map d
+        d.copy(
+            by = d.by ?: a.by,
+            delivery = if (d.delivery == HistoryDelivery.PENDING && a.delivery != null) a.delivery else d.delivery ?: a.delivery,
+            device = d.device ?: a.device,
+        )
+    }
     val keys = device.mapTo(HashSet()) { it.key }
-    return (device + account.filter { it.key !in keys }).sortedByDescending { it.at }
+    return (merged + account.filter { it.key !in keys }).sortedByDescending { it.at }
 }

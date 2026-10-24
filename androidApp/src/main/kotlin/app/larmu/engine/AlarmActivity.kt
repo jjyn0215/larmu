@@ -2,6 +2,7 @@ package app.larmu.engine
 
 import android.app.KeyguardManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.UserManager
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -69,7 +70,11 @@ class AlarmActivity : ComponentActivity() {
     private var noticeId = 0
     private var backNotice: String? = null
     /** What the volume keys do to the ring on top (A8, set in 계정·설정): its snooze (when it may) and its dismiss. */
-    private var keyActions: Pair<(() -> Unit)?, () -> Unit>? = null
+    private class KeyActions(val occurrenceId: String, val snooze: (() -> Unit)?, val dismiss: () -> Unit)
+    private var keyActions: KeyActions? = null
+    /** The ring a volume key last acted on, and when (A8 review M2: quick presses act once, not on the next ring too). */
+    private var keyActedOn: String? = null
+    private var keyActedAt = Long.MIN_VALUE / 2 // nothing yet: the first press always acts
 
     /** The per-app language before Android 13 (A8), read from DE storage so it holds before the first unlock too. */
     override fun attachBaseContext(newBase: android.content.Context) = super.attachBaseContext(app.larmu.ui.AppLanguage.wrap(newBase))
@@ -79,20 +84,32 @@ class AlarmActivity : ComponentActivity() {
      * stops nothing), else snooze or dismiss the ring on top as its button does — once per press. Read from DE storage.
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return super.onKeyDown(keyCode, event)
+        if (!isVolume(keyCode)) return super.onKeyDown(keyCode, event)
         val action = AndroidPrefs.read(this).volumeKeys
         val keys = keyActions
         if (action == VolumeKeyAction.NONE || keys == null) return super.onKeyDown(keyCode, event)
-        if (event.repeatCount == 0) {
+        val now = SystemClock.uptimeMillis()
+        // One action per press, and per ring: presses before the first is handled, or right after it, do nothing more.
+        if (event.repeatCount == 0 && keys.occurrenceId != keyActedOn && now - keyActedAt >= KEY_QUIET_MS) {
+            keyActedOn = keys.occurrenceId
+            keyActedAt = now
             AndroidEngineLog.event("ALARM_UI_VOLUME_KEY", mapOf("action" to action.name))
             when (action) {
-                VolumeKeyAction.SNOOZE -> keys.first?.invoke() // spent or not allowed: the key does nothing (as the button)
-                VolumeKeyAction.DISMISS -> keys.second()
+                VolumeKeyAction.SNOOZE -> keys.snooze?.invoke() // spent or not allowed: the key does nothing (as the button)
+                VolumeKeyAction.DISMISS -> keys.dismiss()
                 VolumeKeyAction.NONE -> Unit
             }
         }
         return true
     }
+
+    /** The release is taken too while the keys act (A8 review M2): no system volume panel or tone over the ringing screen. */
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (isVolume(keyCode) && keyActions != null && AndroidPrefs.read(this).volumeKeys != VolumeKeyAction.NONE) return true
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun isVolume(keyCode: Int) = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -149,7 +166,8 @@ class AlarmActivity : ComponentActivity() {
                     SideEffect {
                         keyActions = top?.let { ring ->
                             val canSnooze = ring.snoozeAllowed && ring.snoozesUsed < MemberActionGate.MAX_TOTAL_SNOOZES
-                            Pair(
+                            KeyActions(
+                                ring.occurrenceId,
                                 if (canSnooze) ({ act(ring, feedback?.snoozed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE) } }) else null,
                                 { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.DISMISS) } },
                             )
@@ -207,6 +225,9 @@ class AlarmActivity : ComponentActivity() {
     }
 
     companion object {
+        /** After a volume key acted, presses this soon after do nothing (a quick double press is one). */
+        private const val KEY_QUIET_MS = 1_000L
+
         /** The user ended the 1-minute test here on an unlocked device: back to the app, which asks 들렸나요. */
         internal fun opensAppAfter(actedOn: String?, testRings: Set<String>, unlocked: Boolean, keyguardLocked: Boolean): Boolean =
             actedOn != null && unlocked && !keyguardLocked && actedOn in testRings

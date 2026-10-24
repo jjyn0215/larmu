@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import app.larmu.engine.EngineHost
 import app.larmu.engine.ReconcileScheduler
 import app.larmu.ui.AndroidPlatformPorts
+import app.larmu.ui.AndroidPrefs
 import app.larmu.ui.AppEntries
 import app.larmu.ui.AppLanguage
 import app.larmu.ui.app.LarmuApp
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AndroidPrefs.syncLanguage(this) // a per-app language set in the system settings (Android 13+)
         if (savedInstanceState == null) entry = AppEntries.read(intent) else AppEntries.forgetLink(intent)
         enableLarmuEdgeToEdge()
         setContent {

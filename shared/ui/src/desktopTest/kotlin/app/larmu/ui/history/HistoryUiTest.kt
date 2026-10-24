@@ -94,6 +94,27 @@ class HistoryUiTest {
         assertEquals(listOf(other, mine), mergeHistory(listOf(mine), listOf(same, other)), "the device's own line, newest first")
     }
 
+    /**
+     * A7 review M1: one line per action keeps what only the account knows — who sent an applied command (G13: as the server
+     * gives it, a sender who shares) and a group send's delivery the server has since taken.
+     */
+    @Test fun aMergedLineKeepsWhatOnlyTheAccountKnows() {
+        val applied = HistoryEntry("e1", at(19), "al-2", "스터디", HistoryKind.APPLIED, HistorySource.DEVICE, applied = ActionType.SNOOZE)
+        val named = applied.copy(source = HistorySource.ACCOUNT, by = "민준")
+        val sent = HistoryEntry("a1", at(1), "al-1", "출근", HistoryKind.SNOOZE, HistorySource.DEVICE, scope = ActionScope.CONSENTED_GROUP, snoozeCount = 1,
+            snoozeMinutes = 5, delivery = HistoryDelivery.PENDING)
+        val taken = sent.copy(source = HistorySource.ACCOUNT, snoozeCount = null, snoozeMinutes = null, delivery = HistoryDelivery.ACCEPTED)
+        val hidden = applied.copy(key = "e2", by = null)
+        val merged = mergeHistory(listOf(applied, sent, hidden), listOf(named, taken, hidden.copy(source = HistorySource.ACCOUNT)))
+        assertEquals(3, merged.size, "still one line each")
+        val m1 = merged.single { it.key == "e1" }
+        assertEquals(HistorySource.DEVICE to "민준", m1.source to m1.by, "the device's line, with the sender the account names")
+        val m2 = merged.single { it.key == "a1" }
+        assertEquals(HistoryDelivery.ACCEPTED, m2.delivery, "the server took it since")
+        assertEquals(1 to 5, m2.snoozeCount to m2.snoozeMinutes, "the device's own details stay")
+        assertEquals(null, merged.single { it.key == "e2" }.by, "a sender who does not share stays unnamed (G13, the server's call)")
+    }
+
     private val lines = listOf(
         HistoryEntry("a1", at(1), "al-1", "출근", HistoryKind.SNOOZE, HistorySource.DEVICE, scope = ActionScope.CONSENTED_GROUP, snoozeCount = 2, snoozeMinutes = 10,
             delivery = HistoryDelivery.PENDING),
