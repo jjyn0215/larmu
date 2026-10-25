@@ -7,6 +7,7 @@ import app.larmu.shared.protocol.ApiError
 import app.larmu.shared.protocol.ApiStatus
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.DeviceList
+import app.larmu.shared.protocol.DeviceRegistration
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ReplacedWebSessionDto
 import app.larmu.shared.protocol.RingerUpdate
@@ -143,6 +144,18 @@ class ApiContractTest {
      * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
      * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
      */
+    /** S1-d4: `alarmEnabled` of POST /devices became optional; bodies with it (older clients) and without it decode strictly. */
+    @Test fun deviceRegistrationAlarmEnabledIsOptional() {
+        val base = """{"idToken":"t","installationId":"install-1","platform":"ANDROID","planAlgorithmVersion":1,"schemaVersion":1"""
+        assertEquals(null, ProtocolJson.strict.decodeFromString(DeviceRegistration.serializer(), "$base}").alarmEnabled)
+        assertEquals(true, ProtocolJson.strict.decodeFromString(DeviceRegistration.serializer(), "$base,\"alarmEnabled\":true}").alarmEnabled)
+        assertEquals(false, ProtocolJson.strict.decodeFromString(DeviceRegistration.serializer(), "$base,\"alarmEnabled\":false}").alarmEnabled)
+        // A client that leaves it null sends no key (explicitNulls = false); one that sets it sends it as before.
+        val keep = DeviceRegistration("t", "install-1", Platform.ANDROID, planAlgorithmVersion = 1, schemaVersion = 1)
+        assertTrue("alarmEnabled" !in ProtocolJson.strict.encodeToString(DeviceRegistration.serializer(), keep))
+        assertTrue("\"alarmEnabled\":true" in ProtocolJson.strict.encodeToString(DeviceRegistration.serializer(), keep.copy(alarmEnabled = true)))
+    }
+
     @Test fun s1dAdditionsAreOptional() {
         val list = ProtocolJson.tolerant.decodeFromString(DeviceList.serializer(), """{"devices":[],"activeAlarmDevices":5,"alarmDeviceLimit":5}""")
         assertEquals(null, list.webRingerLimit)

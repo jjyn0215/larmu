@@ -234,7 +234,8 @@ class Accounts(private val app: App) {
      * POST /devices: installation login. The same (user, installationId) is the same device (idempotent), every login is a
      * new sessionEpoch and the previous session of that device is revoked. Active alarm devices are counted under the user
      * row lock, so concurrent registrations cannot exceed the plan's limit (FR-004 422 DEVICE_LIMIT_EXCEEDED, 자동 축출 없음).
-     * A device already receiving keeps receiving on re-login even when the account is above a lowered limit (S1-d).
+     * A device already receiving keeps receiving on re-login even when the account is above a lowered limit (S1-d). An absent
+     * alarmEnabled keeps the stored value, off for a new or removed installation (S1-d4); only switching on counts against the plan.
      */
     suspend fun registerDevice(req: DeviceRegistration, ip: String, requestId: String): DeviceLoginResponse {
         limitIp(ip, "login")
@@ -253,7 +254,8 @@ class Accounts(private val app: App) {
             val existing = Devices.selectAll().where { (Devices.userId eq userId) and (Devices.installationId eq req.installationId) }.forUpdate().singleOrNull()
             if (existing != null && existing[Devices.platform] != req.platform.name) conflict("PLATFORM_MISMATCH")
             val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
-            if (req.alarmEnabled && !wasAlarm && countAlarmDevices(userId, existing?.get(Devices.id)) >= entitlements(app, userId).alarmDevices) {
+            val alarm = req.alarmEnabled ?: wasAlarm
+            if (alarm && !wasAlarm && countAlarmDevices(userId, existing?.get(Devices.id)) >= entitlements(app, userId).alarmDevices) {
                 policy("DEVICE_LIMIT_EXCEEDED")
             }
             val deviceId = existing?.get(Devices.id) ?: UUID.randomUUID()
@@ -261,7 +263,7 @@ class Accounts(private val app: App) {
             if (existing == null) {
                 Devices.insert {
                     it[id] = deviceId; it[Devices.userId] = userId; it[installationId] = req.installationId; it[platform] = req.platform.name
-                    it[alarmEnabled] = req.alarmEnabled; it[capabilities] = caps; it[engineVersion] = req.engineVersion?.take(64)
+                    it[alarmEnabled] = alarm; it[capabilities] = caps; it[engineVersion] = req.engineVersion?.take(64)
                     it[planAlgorithmVersion] = req.planAlgorithmVersion; it[tzdbVersion] = req.tzdbVersion?.take(32); it[schemaVersion] = req.schemaVersion
                     it[appVersion] = req.appVersion?.take(64); it[osVersion] = req.osVersion?.take(64); it[sessionEpoch] = epoch
                     it[displayName] = name; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
@@ -269,7 +271,7 @@ class Accounts(private val app: App) {
             } else {
                 Sessions.update({ (Sessions.deviceId eq deviceId) and Sessions.revokedAt.isNull() }) { it[revokedAt] = now }
                 Devices.update({ Devices.id eq deviceId }) {
-                    it[alarmEnabled] = req.alarmEnabled; it[capabilities] = caps; it[engineVersion] = req.engineVersion?.take(64)
+                    it[alarmEnabled] = alarm; it[capabilities] = caps; it[engineVersion] = req.engineVersion?.take(64)
                     it[planAlgorithmVersion] = req.planAlgorithmVersion; it[tzdbVersion] = req.tzdbVersion?.take(32); it[schemaVersion] = req.schemaVersion
                     it[appVersion] = req.appVersion?.take(64); it[osVersion] = req.osVersion?.take(64); it[sessionEpoch] = epoch
                     // A re-login without a name keeps the stored one (G3).
