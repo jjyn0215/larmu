@@ -241,10 +241,25 @@ data class ReplacedWebSessionDto(
     val wasRinging: Boolean,
 )
 
-/** S1-d [ApiError.reason] of a 401 `SESSION_REVOKED` (also the `reason` of SSE `event: session-revoked`). */
+/**
+ * [ApiError.reason] of a 401 `SESSION_REVOKED` (also the `reason` of SSE `event: session-revoked` and of the SESSION_REVOKED
+ * push, [SessionRevoked.reason]). S1-d added the web replacement, S1-d5 the explicit ends of any session, native or web.
+ * `SESSION_REVOKED` means the account ended this session on purpose: a client must not renew it silently (a renewal would
+ * register the device again) — it ends the account here and tells the person why. A 401 `UNAUTHENTICATED` (expired, unknown,
+ * or replaced by this installation's own newer login) may be renewed. Clients treat an unknown reason as a plain
+ * `SESSION_REVOKED`.
+ */
 object SessionRevokeReason {
     /** A newer web sign-in of the account took the plan's last web session slot: “다른 브라우저에서 로그인해서 로그아웃됐어요”. */
     const val REPLACED_BY_NEW_WEB_SESSION = "REPLACED_BY_NEW_WEB_SESSION"
+    /** This session signed itself out (`POST /sessions/revoke`, CURRENT, or the caller of ALL). */
+    const val SIGNED_OUT = "SIGNED_OUT"
+    /** Another session of the account signed out everywhere (`POST /sessions/revoke` ALL). */
+    const val REMOTE_SIGN_OUT = "REMOTE_SIGN_OUT"
+    /** This device was removed from the account (`DELETE /devices/{id}`, from another device or itself). */
+    const val DEVICE_REMOVED = "DEVICE_REMOVED"
+    /** The account's deletion was requested (`POST /account/deletion`); every session ends with it. */
+    const val ACCOUNT_DELETED = "ACCOUNT_DELETED"
 }
 
 @Serializable data class CsrfResponse(val csrfToken: String)

@@ -19,6 +19,8 @@ import app.larmu.server.http.tooMany
 import app.larmu.server.http.unauthorized
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.domain.Zones
+import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.ApplyState
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.DeviceLoginResponse
@@ -37,7 +39,6 @@ import app.larmu.shared.protocol.RevokeScope
 import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SessionGrant
 import app.larmu.shared.protocol.SessionRevokeReason
-import app.larmu.shared.protocol.ApplyState
 import app.larmu.shared.protocol.SyncFetchReason
 import app.larmu.shared.protocol.WebSessionResponse
 import io.ktor.http.HttpStatusCode
@@ -372,8 +373,10 @@ class Accounts(private val app: App) {
                     Platform.valueOf(rs.getString("platform")), rs.getLong("session_epoch"), rs.getLong("account_epoch"),
                     rs.getBoolean("alarm_enabled"), rs.instant("reauth_at")) to rs.instant("last_used_at")!!
             }.singleOrNull() ?: run {
-                val reason = sqlQuery("SELECT revoked_reason FROM sessions WHERE token_hash = ? AND revoked_reason IS NOT NULL", hash) { it.getString(1) }.singleOrNull()
-                if (reason != null) throw ApiException(HttpStatusCode.Unauthorized, "SESSION_REVOKED", reason = reason)
+                // Only for the very token presented, through its own channel: nothing about other sessions or accounts.
+                val reason = sqlQuery("SELECT revoked_reason FROM sessions WHERE token_hash = ? AND kind = ? AND revoked_reason IS NOT NULL",
+                    hash, kind.name) { it.getString(1) }.singleOrNull()
+                if (reason != null) throw ApiException(HttpStatusCode.Unauthorized, ApiStatus.SESSION_REVOKED, reason = reason)
                 unauthorized()
             }
             val (principal, lastUsed) = row
@@ -411,7 +414,9 @@ class Accounts(private val app: App) {
 
     /**
      * Revokes one device's session and routing (logout / DELETE /devices/{id}); the journal survives restores. A browser's ringing
-     * registration ends with its session (S1-d). [reason] is kept on the revoked sessions when their next request must say why.
+     * registration ends with its session (S1-d). [reason] ([SessionRevokeReason]) is kept on the revoked sessions so their next
+     * request is 401 SESSION_REVOKED + reason, and rides on the SESSION_REVOKED push (S1-d5). Every explicit end passes one; the
+     * same installation's newer login does not revoke through here (its old token stays a renewable 401 UNAUTHENTICATED).
      */
     fun Transaction.revokeDevice(userId: UUID, deviceId: UUID, now: Instant, removeDevice: Boolean, notifyDevice: Boolean, reason: String? = null) {
         val device = Devices.selectAll().where { (Devices.id eq deviceId) and (Devices.userId eq userId) }.forUpdate().singleOrNull() ?: notFound()
@@ -424,7 +429,7 @@ class Accounts(private val app: App) {
             it[sessionEpoch] = oldEpoch + 1; it[updatedAt] = now; it[ringerEnabledAt] = null
             if (removeDevice) { it[revokedAt] = now; it[alarmEnabled] = false }
         }
-        if (notifyDevice && device[Devices.platform] == Platform.ANDROID.name) emitSessionRevoked(app, userId, deviceId, oldEpoch)
+        if (notifyDevice && device[Devices.platform] == Platform.ANDROID.name) emitSessionRevoked(app, userId, deviceId, oldEpoch, reason)
         else assignPushToken(deviceId, null, null)
         notifyUser(userId) // open SSE streams re-check their session now (review M-5)
         notifyUserDevices(userId)
@@ -434,12 +439,14 @@ class Accounts(private val app: App) {
     fun Transaction.revokeSessions(p: Principal, scope: RevokeScope, requestId: String) {
         val now = clock.now()
         when (scope) {
-            RevokeScope.CURRENT -> revokeDevice(p.userId, p.deviceId, now, removeDevice = p.kind == SessionKind.WEB, notifyDevice = false)
+            RevokeScope.CURRENT -> revokeDevice(p.userId, p.deviceId, now, removeDevice = p.kind == SessionKind.WEB, notifyDevice = false,
+                reason = SessionRevokeReason.SIGNED_OUT)
             RevokeScope.ALL -> {
                 val user = Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
                 Users.update({ Users.id eq p.userId }) { it[accountEpoch] = user[Users.accountEpoch] + 1; it[updatedAt] = now }
                 val devices = Devices.selectAll().where { (Devices.userId eq p.userId) and Devices.revokedAt.isNull() }.map { it[Devices.id] }
-                for (d in devices) revokeDevice(p.userId, d, now, removeDevice = false, notifyDevice = d != p.deviceId)
+                for (d in devices) revokeDevice(p.userId, d, now, removeDevice = false, notifyDevice = d != p.deviceId,
+                    reason = if (d == p.deviceId) SessionRevokeReason.SIGNED_OUT else SessionRevokeReason.REMOTE_SIGN_OUT)
                 journal(app, "ACCOUNT_SESSIONS_REVOKED", p.userId, null, null, user[Users.accountEpoch] + 1)
             }
         }

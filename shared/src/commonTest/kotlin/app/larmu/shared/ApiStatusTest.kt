@@ -22,4 +22,14 @@ class ApiStatusTest {
             assertEquals(kind == Kind.REAUTH || kind == Kind.BACKOFF, ApiStatus.retried(status))
         }
     }
+
+    /** S1-d5: of the 401s, only SESSION_REVOKED says “ended on purpose, do not renew”; the kind stays REAUTH for both. */
+    @Test fun aRevokedSessionIsTheOne401NotToRenew() {
+        assertEquals(true, ApiStatus.revokedSession(401, ApiStatus.SESSION_REVOKED))
+        assertEquals(false, ApiStatus.revokedSession(401, "UNAUTHENTICATED"))
+        assertEquals(false, ApiStatus.revokedSession(401, null))
+        assertEquals(false, ApiStatus.revokedSession(403, ApiStatus.SESSION_REVOKED))
+        assertEquals(false, ApiStatus.revokedSession(null, ApiStatus.SESSION_REVOKED))
+        assertEquals(Kind.REAUTH, ApiStatus.of(401))
+    }
 }

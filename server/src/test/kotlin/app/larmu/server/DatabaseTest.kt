@@ -11,13 +11,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Flyway V1→V5 on PostgreSQL 17.5, the V3→V4 and V4→V5 upgrades with data, and commit-time NOTIFY of the delivery queue (PRD 6.2). */
+/** Flyway V1→V6 on PostgreSQL 17.5, the V3→V4, V4→V5 and V5→V6 upgrades with data, and commit-time NOTIFY of the delivery queue (PRD 6.2). */
 class DatabaseTest {
     @Test fun migrationsApplyAndNotifyFiresOnlyAfterCommit() {
         val name = Pg.freshDatabase()
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6"), versions)
             val legacy = db.blockingTx { sqlQuery("SELECT to_regclass('public.outbox') IS NULL") { it.getBoolean(1) } }.single()
             assertTrue(legacy, "M0 skeleton queue is replaced")
             DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { listener ->
@@ -87,7 +87,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6"), versions)
             val updatedBy = db.blockingTx { sqlQuery("SELECT id::text, updated_by::text FROM alarms") { it.getString(1) to it.getString(2) } }.toMap()
             assertEquals(mapOf(personal to u1, fresh to u2, edited to null, orphan to null), updatedBy)
             val groupRow = db.blockingTx {
@@ -142,7 +142,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6"), versions)
             assertEquals(listOf("FREE"), db.blockingTx { sqlQuery("SELECT plan FROM users") { it.getString(1) } })
             assertEquals(5, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE alarm_enabled AND revoked_at IS NULL") { it.getInt(1) } }.single())
             assertEquals(0, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE ringer_enabled_at IS NOT NULL") { it.getInt(1) } }.single())
@@ -161,6 +161,36 @@ class DatabaseTest {
             }
             // Revoking a ringing browser row without clearing the registration violates the CHECK.
             assertTrue(runCatching { db.blockingTx { sqlUpdate("UPDATE devices SET revoked_at = now() WHERE id = '$web'") } }.isFailure)
+        }
+    }
+
+    /** S1-d5: V5 → V6 only widens the allowed revoke reasons; the V5 rows (NULL, REPLACED_BY_NEW_WEB_SESSION) stay as they are. */
+    @Test fun v6WidensRevokeReasonsAndKeepsRows() {
+        val name = Pg.freshDatabase()
+        Flyway.configure().dataSource(Pg.url(name), Pg.user, Pg.password).target("5").load().migrate()
+        val u = "00000000-0000-4000-8000-000000000001"; val d = "00000000-0000-4000-8000-000000000002"
+        DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
+            c.createStatement().use { s ->
+                s.execute("""INSERT INTO users(id, auth_subject, display_name, ui_language, format_locale, display_zone_id, hour_cycle,
+                    age16_confirmed_at, age_policy_version, terms_version, privacy_version, created_at, updated_at)
+                    VALUES ('$u', 's-1', 'N', 'en', 'en', 'UTC', 'H23', now(), '1', '1', '1', now(), now())""")
+                s.execute("""INSERT INTO devices(id, user_id, installation_id, platform, alarm_enabled, session_epoch, created_at, updated_at)
+                    VALUES ('$d', '$u', 'install-1', 'ANDROID', true, 3, now(), now())""")
+                for ((hash, reason) in listOf("h1" to null, "h2" to "'REPLACED_BY_NEW_WEB_SESSION'")) s.execute(
+                    """INSERT INTO sessions(id, user_id, device_id, kind, token_hash, session_epoch, account_epoch, created_at, last_used_at, expires_at,
+                       revoked_at, revoked_reason) VALUES (gen_random_uuid(), '$u', '$d', 'NATIVE', '$hash', 1, 1, now(), now(), now() + interval '1 day',
+                       now(), ${reason ?: "NULL"})""")
+            }
+        }
+        Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
+            assertEquals(listOf("1", "2", "3", "4", "5", "6"),
+                db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
+            assertEquals(mapOf("h1" to null, "h2" to "REPLACED_BY_NEW_WEB_SESSION"),
+                db.blockingTx { sqlQuery("SELECT token_hash, revoked_reason FROM sessions") { it.getString(1) to it.getString(2) } }.toMap())
+            for (reason in listOf("SIGNED_OUT", "REMOTE_SIGN_OUT", "DEVICE_REMOVED", "ACCOUNT_DELETED", "REPLACED_BY_NEW_WEB_SESSION")) {
+                db.blockingTx { sqlUpdate("UPDATE sessions SET revoked_reason = ? WHERE token_hash = 'h1'", reason) }
+            }
+            assertTrue(runCatching { db.blockingTx { sqlUpdate("UPDATE sessions SET revoked_reason = 'STOLEN' WHERE token_hash = 'h1'") } }.isFailure)
         }
     }
 }

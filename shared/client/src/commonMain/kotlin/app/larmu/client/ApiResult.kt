@@ -23,7 +23,12 @@ sealed interface ApiResult<out T> {
      */
     data class Failure(
         val status: Int?, val kind: ApiStatus.Kind, val code: String, val error: ApiError? = null, val retryAfter: Duration? = null,
-    ) : ApiResult<Nothing>
+    ) : ApiResult<Nothing> {
+        /** S1-d5: 401 SESSION_REVOKED — the account ended this session on purpose; it was not renewed ([ApiStatus.revokedSession]). */
+        val revokedSession: Boolean get() = ApiStatus.revokedSession(status, code)
+        /** The server's [app.larmu.shared.protocol.SessionRevokeReason] of a [revokedSession], if it gave one. */
+        val revokeReason: String? get() = if (revokedSession) error?.reason else null
+    }
 
     companion object {
         /** A 2xx whose body this client could not read: treated as no answer (the same key repeats it, PRD 6.4 큐). */
@@ -58,6 +63,9 @@ class Exchange(val status: Int?, val body: String, val headers: Headers?, val fa
     val replayed: Boolean get() = headers?.get(IDEMPOTENCY_REPLAYED) == "true"
     val retryAfter: Duration? get() = headers?.get(HttpHeaders.RetryAfter)?.trim()?.toLongOrNull()?.takeIf { it >= 0 }?.seconds
     val error: ApiError? by lazy { if (status == null || status in 200..299) null else runCatching { ProtocolJson.tolerant.decodeFromString(ApiError.serializer(), body) }.getOrNull() }
+    /** S1-d5: 401 SESSION_REVOKED ([ApiStatus.revokedSession]): not renewed by the client, [revokeReason] says why. */
+    val revokedSession: Boolean get() = !ownerChanged && ApiStatus.revokedSession(status, error?.code)
+    val revokeReason: String? get() = if (revokedSession) error?.reason else null
     /** Short text for logs and the outbox row: the server code, the HTTP status or the transport failure. Never the body. */
     val message: String get() = if (ownerChanged) ApiResult.SESSION_OWNER_CHANGED else failure ?: error?.code ?: "HTTP $status"
 
@@ -93,6 +101,14 @@ interface SessionAuth {
      * client repeats only if [current] is still the same account ([ApiResult.SESSION_OWNER_CHANGED] otherwise).
      */
     suspend fun reauthenticate(rejected: SessionCredentials): Boolean
+
+    /**
+     * S1-d5: a request sent with [rejected] got 401 SESSION_REVOKED — the account ended that session on purpose ([reason] is a
+     * [app.larmu.shared.protocol.SessionRevokeReason] or null). The client does not renew it; the request's own result is that
+     * failure ([ApiResult.Failure.revokedSession]). Called once per such answer (concurrent requests may each call it); ignore it
+     * when [current] is already another session. Default: nothing — the app ends the account here and tells the person why.
+     */
+    suspend fun sessionRevoked(rejected: SessionCredentials, reason: String?) {}
 
     companion object {
         val NONE: SessionAuth = object : SessionAuth {

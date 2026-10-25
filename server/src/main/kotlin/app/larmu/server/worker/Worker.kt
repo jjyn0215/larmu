@@ -63,7 +63,13 @@ class Claimed(
 )
 
 sealed interface Prepared {
-    class Send(val message: PushMessage, val bytes: Int, val downgraded: Boolean, val clearTokenAfter: Boolean) : Prepared
+    /**
+     * [tokenHash]/[deviceEpoch]: the device row's address and session epoch read with it. A clean-up after the send clears that
+     * address only while the row still holds it under the same epoch (S1-d5 review M2): a re-login or a new upload in between
+     * keeps its new address.
+     */
+    class Send(val message: PushMessage, val bytes: Int, val downgraded: Boolean, val clearTokenAfter: Boolean, val tokenHash: String,
+               val deviceEpoch: Long) : Prepared
     class Drop(val code: String) : Prepared
 }
 
@@ -156,16 +162,22 @@ class DeliveryWorker(
                     PushResult.Sent -> {
                         if (prepared.downgraded) metrics.downgraded.incrementAndGet()
                         finish(item, "sent", if (prepared.downgraded) "HINT" else null, prepared.bytes, prepared.downgraded)
-                        if (prepared.clearTokenAfter) app.db.tx { clearToken(item.deviceId) }
+                        if (prepared.clearTokenAfter) app.db.tx { clearToken(item.deviceId, prepared.tokenHash, prepared.deviceEpoch) }
                     }
                     is PushResult.Retry -> {
                         val next = app.clock.now() + backoff(item.attempt)
                         val expired = item.expiresAt != null && next >= item.expiresAt
-                        if (item.attempt >= maxAttempts || expired) finish(item, "dead", result.code) else retry(item, next, result.code)
+                        if (item.attempt >= maxAttempts || expired) {
+                            finish(item, "dead", result.code)
+                            // S1-d5: the address was kept only to deliver this SESSION_REVOKED; given up, it goes like a delivered one.
+                            if (prepared.clearTokenAfter) app.db.tx { clearToken(item.deviceId, prepared.tokenHash, prepared.deviceEpoch) }
+                        } else retry(item, next, result.code)
                     }
                     is PushResult.Terminal -> {
                         finish(item, "dead", result.code)
-                        if (result.tokenInvalid) app.db.tx { clearToken(item.deviceId) }
+                        // A dead address goes whatever the session; a revocation clean-up only under the epoch it was read with.
+                        if (result.tokenInvalid) app.db.tx { clearToken(item.deviceId, prepared.tokenHash) }
+                        else if (prepared.clearTokenAfter) app.db.tx { clearToken(item.deviceId, prepared.tokenHash, prepared.deviceEpoch) }
                     }
                 }
             }
@@ -194,7 +206,13 @@ class DeliveryWorker(
         var clearAfter = false
         if (event.type == MessageType.SESSION_REVOKED) {
             epoch = item.sessionEpoch
-            clearAfter = device[Devices.revokedAt] != null || device[Devices.sessionEpoch] != item.sessionEpoch
+            // The address was kept only to deliver this revocation: it goes afterwards unless the installation signed in again
+            // since (a live session on the row — then it is that session's address, S1-d5 review M2).
+            val signedInAgain = device[Devices.revokedAt] == null && sqlQuery(
+                "SELECT 1 FROM sessions WHERE device_id = ? AND session_epoch = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1",
+                item.deviceId, device[Devices.sessionEpoch], now,
+            ) { true }.isNotEmpty()
+            clearAfter = device[Devices.revokedAt] != null || (device[Devices.sessionEpoch] != item.sessionEpoch && !signedInAgain)
         } else {
             // G4: "your receiving was switched off" is the one message a now alarm-disabled device still gets (queued while enabled).
             val offNotice = !device[Devices.alarmEnabled] && event.type == MessageType.SYNC_FETCH_HINT && eventRow[SyncEvents.aggregateId] == item.deviceId &&
@@ -228,7 +246,8 @@ class DeliveryWorker(
         val priority = if (downgraded || envelope.channel != MessageChannel.COMMAND) Priority.NORMAL else item.priority
         val ttl = ((item.expiresAt ?: (now + 24.hours)) - now).coerceAtLeast(0.seconds)
         val token = runCatching { Crypto.decrypt(app.keys.pushToken, cipher) }.getOrNull() ?: return Prepared.Drop("TOKEN_UNREADABLE")
-        return Prepared.Send(PushMessage(token, delivery.data, priority, ttl, event.type.name), delivery.bytes, downgraded, clearAfter)
+        return Prepared.Send(PushMessage(token, delivery.data, priority, ttl, event.type.name), delivery.bytes, downgraded, clearAfter,
+            device[Devices.pushTokenHash]!!, device[Devices.sessionEpoch])
     }
 
     /** Completion only by the current lease owner; a lost lease means another worker took over (duplicates are idempotent on device). */
@@ -252,8 +271,11 @@ class DeliveryWorker(
         metrics.retried.incrementAndGet()
     }
 
-    private fun Transaction.clearToken(deviceId: UUID) {
-        sqlUpdate("UPDATE devices SET push_token_cipher = NULL, push_token_hash = NULL WHERE id = ?", deviceId)
+    /** Clears [hash] from the row only if it still holds it (and, with [epoch], under that session epoch): never a newer address. */
+    private fun Transaction.clearToken(deviceId: UUID, hash: String, epoch: Long? = null) {
+        if (epoch == null) sqlUpdate("UPDATE devices SET push_token_cipher = NULL, push_token_hash = NULL WHERE id = ? AND push_token_hash = ?", deviceId, hash)
+        else sqlUpdate("UPDATE devices SET push_token_cipher = NULL, push_token_hash = NULL WHERE id = ? AND push_token_hash = ? AND session_epoch = ?",
+            deviceId, hash, epoch)
     }
 }
 

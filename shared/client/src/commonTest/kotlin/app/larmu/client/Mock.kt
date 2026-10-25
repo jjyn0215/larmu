@@ -44,7 +44,10 @@ fun MockRequestHandleScope.json(body: String, status: Int = 200, vararg headers:
 /** Session double; [renewed]/[renewedUser]: what a 401 re-auth signs in to (null: re-auth fails). */
 class StaticAuth(var token: String? = "s1", var user: String = USER, private val renewed: String? = null, private val renewedUser: String = user) : SessionAuth {
     var reauths = 0
+    /** S1-d5: what [sessionRevoked] heard (rejected session, reason). */
+    val revocations = mutableListOf<Pair<SessionCredentials, String?>>()
     override fun current() = token?.let { SessionCredentials(it, user) }
+    override suspend fun sessionRevoked(rejected: SessionCredentials, reason: String?) { revocations += rejected to reason }
     override suspend fun reauthenticate(rejected: SessionCredentials): Boolean {
         reauths++
         if (renewed == null) return false

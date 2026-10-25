@@ -229,8 +229,9 @@ data class RemoteEffectRevoked(val occurrenceId: String, val effectIds: List<Str
 @Serializable @SerialName("SHARING_CHANGED")
 data class SharingChanged(val groupId: String, val shareResponse: Boolean, @Serializable(DecimalLongSerializer::class) val shareRevision: Long) : MessagePayload
 
+/** [reason] (S1-d5, optional): a [SessionRevokeReason]; absent from older servers and for revocations without one. */
 @Serializable @SerialName("SESSION_REVOKED")
-data class SessionRevoked(@Serializable(DecimalLongSerializer::class) val revokedSessionEpoch: Long) : MessagePayload
+data class SessionRevoked(@Serializable(DecimalLongSerializer::class) val revokedSessionEpoch: Long, val reason: String? = null) : MessagePayload
 
 @Serializable @SerialName("PARTICIPATION_CHANGED")
 data class ParticipationChanged(val participation: ParticipationDto, val binding: BindingDto? = null) : MessagePayload

@@ -8,6 +8,8 @@ import app.larmu.shared.protocol.ApiStatus
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.DeviceRegistration
+import app.larmu.shared.protocol.MessagePayload
+import app.larmu.shared.protocol.SessionRevoked
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ReplacedWebSessionDto
 import app.larmu.shared.protocol.RingerUpdate
@@ -144,6 +146,16 @@ class ApiContractTest {
      * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
      * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
      */
+    /** S1-d5: the SESSION_REVOKED push gained an optional reason; an older body still decodes and an absent reason stays off the wire. */
+    @Test fun sessionRevokedPushReasonIsOptional() {
+        val old = ProtocolJson.tolerant.decodeFromString(MessagePayload.serializer(), """{"type":"SESSION_REVOKED","revokedSessionEpoch":"3"}""")
+        assertEquals(SessionRevoked(3), old)
+        assertTrue("reason" !in ProtocolJson.strict.encodeToString(MessagePayload.serializer(), SessionRevoked(3)))
+        val text = ProtocolJson.strict.encodeToString(MessagePayload.serializer(), SessionRevoked(3, SessionRevokeReason.DEVICE_REMOVED))
+        assertTrue("\"reason\":\"DEVICE_REMOVED\"" in text, text)
+        assertEquals(SessionRevoked(3, SessionRevokeReason.DEVICE_REMOVED), ProtocolJson.tolerant.decodeFromString(MessagePayload.serializer(), text))
+    }
+
     /** S1-d4: `alarmEnabled` of POST /devices became optional; bodies with it (older clients) and without it decode strictly. */
     @Test fun deviceRegistrationAlarmEnabledIsOptional() {
         val base = """{"idToken":"t","installationId":"install-1","platform":"ANDROID","planAlgorithmVersion":1,"schemaVersion":1"""

@@ -123,14 +123,15 @@ class RightsTest {
             env.db.blockingTx {
                 sqlUpdate("UPDATE participations SET allow_remote_dismiss = true, allow_remote_snooze = true, dismiss_scope = 'CONSENTED_GROUP', " +
                     "snooze_scope = 'CONSENTED_GROUP', dismiss_consent_epoch = 1, snooze_consent_epoch = 1 WHERE alarm_id = ? AND user_id = ?", alarmId, bobId)
-                sqlUpdate("UPDATE sessions SET revoked_at = NULL WHERE device_id = ?", UUID.fromString(tablet.deviceId))
+                sqlUpdate("UPDATE sessions SET revoked_at = NULL, revoked_reason = NULL WHERE device_id = ?", UUID.fromString(tablet.deviceId))
                 sqlUpdate("UPDATE devices SET session_epoch = session_epoch - 1 WHERE id = ?", UUID.fromString(tablet.deviceId))
             }
             tablet.get("/devices").expect(HttpStatusCode.OK)
             val entries = env.api.rights.readJournal(env.journalDir)
             val applied = env.db.blockingTx { with(env.api.rights) { reapply(entries, env.api.accounts) } }
             assertTrue(applied >= 2)
-            tablet.get("/devices").expect(HttpStatusCode.Unauthorized)
+            // S1-d5: a re-applied revocation is not a renewable 401 either (closest reason; the journal keeps none).
+            tablet.get("/devices").expect(HttpStatusCode.Unauthorized, "SESSION_REVOKED")
             val p = bob.get("/alarms/$a").json["participation"].toString().let { ProtocolJson.tolerant.decodeFromString(ParticipationDto.serializer(), it) }
             assertEquals(false, p.allowRemoteDismiss); assertEquals(false, p.allowRemoteSnooze)
             assertTrue(p.dismissConsentEpoch >= 2 && p.snoozeConsentEpoch >= 2, "$p")

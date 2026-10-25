@@ -124,9 +124,9 @@ class S1dTest {
             assertEquals(false, list.devices.single { it.deviceId == second.deviceId }.ringerEnabled)
             assertNull(list.devices.single { it.current }.ringerEnabled, "phones carry no ringer flag")
             second.get("/ring-plan").expect(Forbidden, "RINGER_NOT_ENABLED")
-            // Other revocations keep their reason-less 401.
+            // Signing out says so too (S1-d5); only expiry and a renewal of the same installation stay a reason-less 401.
             second.post("/sessions/revoke", """{"scope":"CURRENT"}""").expect(NoContent)
-            second.get("/devices").expect(Unauthorized, "UNAUTHENTICATED")
+            second.get("/devices").expect(Unauthorized, "SESSION_REVOKED").also { assertEquals(SessionRevokeReason.SIGNED_OUT, it.decode<ApiError>().reason) }
             assertNull(web("ann").webSession!!.replacedWebSessions, "an ended session is not replaced again")
         }
     }
