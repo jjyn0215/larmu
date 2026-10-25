@@ -1,5 +1,14 @@
 {
     auto_https off
+    # :8081 is the Cloudflare Tunnel's listener (I4, deploy-plan 5.3): never published on the host, reached only by cloudflared
+    # (network `tunnel`) and our own containers. There, and only there, Cloudflare's CF-Connecting-IP is the client address
+    # ({client_ip}); Caddy takes it only from such a private peer and only if it is a valid IP, else the peer address.
+    # private_ranges is enough because every peer that can reach this unpublished port is on a Docker network (private
+    # addresses); narrowing it to the tunnel subnet would need a fixed IPAM subnet (deploy-plan 3.8).
+    servers :8081 {
+        trusted_proxies static private_ranges
+        client_ip_headers CF-Connecting-IP
+    }
 }
 # Response headers of the web app (W13, m4-m5-plan P6/W3·W4 notes). The bundle has no inline script or style attribute
 # string (styles set through the CSSOM are not affected), its timer Worker is a same-origin module, and the API and its SSE
@@ -13,13 +22,22 @@
         X-Content-Type-Options "nosniff"
     }
 }
-:80 {
+# The site, served on both listeners. {args[0]} is the client address the API sees as its single X-Forwarded-For entry: the API
+# trusts only the last entry (rate limits, review M-1), and this replaces whatever the client sent.
+(site) {
     handle /api/* {
         reverse_proxy server:{$SERVER_PORT:8080} {
             flush_interval -1
-            # Single trusted hop: the API trusts only the last X-Forwarded-For entry (rate limits, review M-1).
-            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-For {args[0]}
+            # Translated above on the tunnel listener; never handed on as a header the API could be tempted to read.
+            header_up -CF-Connecting-IP
         }
+    }
+    # App Links' assetlinks.json and other well-known files are static and never the app's page (missing → 404). It is the one
+    # path Cloudflare Access lets through without a sign-in (deploy-plan 3.8), so it reaches nothing but these files.
+    handle /.well-known/* {
+        root * /srv
+        file_server
     }
     # Hashed build files: cached for good. A missing one is 404, never the app's page (a stale chunk must not load HTML).
     handle /assets/* {
@@ -46,7 +64,16 @@
         file_server
     }
 }
-# HTTP is inside Tailscale; bind the published port only to the Tailscale IP.
-# Optional HTTPS: obtain tailscale cert for the actual full MagicDNS *.ts.net name
-# outside this repo, mount key/cert read-only, and configure explicit tls paths.
-# No public domain / ACME / public TLS is assumed. Never commit certificate keys.
+# Tailscale HTTP (published on 100.89.229.73 only): the peer is the client. A client-sent X-Forwarded-For or CF-Connecting-IP is
+# not believed here.
+:80 {
+    import site {remote_host}
+}
+# Cloudflare Tunnel (larmu.app → http://caddy:8081): outside is always HTTPS, so HSTS goes here and only here (an HTTP answer's
+# HSTS is ignored, and .app is HSTS-preloaded anyway).
+:8081 {
+    header Strict-Transport-Security "max-age=31536000"
+    import site {client_ip}
+}
+# :80 is HTTP inside Tailscale (bind the published port only to the Tailscale IP). Public HTTPS is Cloudflare's edge in front of
+# the tunnel (:8081); Caddy itself holds no certificate and runs no ACME. Never commit certificate keys.

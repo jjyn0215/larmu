@@ -55,7 +55,10 @@ Docker 접근은 2026-10-15 승인된 `sudo -n usermod -aG docker ubuntu`로 설
 - Caddy **100.89.229.73:80만 publish**. 80 충돌 시 비어 있는 8088/8089를 선택해 `.env`의 CADDY_PORT만 변경한다.
 - `compose.oracle.yaml`은 Tailscale IP를 고정하고 server/DB/backup 호스트 포트를 만들지 않는다.
 - 제품 API `/api/v1/...`, health `/api/health`, 웹 base `/api/v1`. Caddy `handle /api/*`로 prefix 보존.
-- 내부 HTTP만 사용한다. 공개 도메인/공인 TLS는 구성하지 않는다.
+- Tailscale 안은 HTTP(`:80`)다. 공개 HTTPS는 **Cloudflare Tunnel**(I4, [deploy-plan](../docs/deploy-plan.md) 3.8)만 쓴다: `cloudflared` 컨테이너가 바깥으로만 연결하고
+  `larmu.app` → `http://caddy:8081`(호스트에 공개하지 않는 내부 리스너)로 보낸다. 호스트 포트·인증서는 바꾸지 않고, Caddy는 ACME·TLS를 하지 않는다. Docker가 관리하는 브리지 `letsalarm_tunnel`이 하나 늘어난다(Docker가 서브넷·iptables 규칙을 더함, 배포 뒤 서브넷 겹침 확인 — deploy-plan 3.8 ①).
+  프로필 `tunnel`(`.env`의 `COMPOSE_PROFILES=tunnel`)이 켜져야 뜨고, 토큰은 `~/letsalarm/cloudflared.token`(600, 토큰 문자열만)에만 두고 읽기 전용 마운트 + `TUNNEL_TOKEN_FILE`로 읽는다(Env·`docker inspect`에 없음). release·`.env`·저장소에는 두지 않는다.
+  클라이언트 주소: `:80`은 피어 주소, `:8081`은 Cloudflare `CF-Connecting-IP`(사설 피어에서 온 올바른 IP만). Caddy가 `X-Forwarded-For` 한 줄로 덮어써 넘기고, 서버는 마지막 항목만 믿는다.
 - 웹 응답 헤더(W13, `Caddyfile` `web_headers`): CSP(`script-src 'self' https://apis.google.com`, `style-src 'self'`, `worker-src 'self'`,
   `connect-src 'self'` + Google Identity Toolkit·Secure Token, `frame-src https://<Firebase auth domain>`, `frame-ancestors 'none'` 등),
   `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`. 캐시는 `/assets/*` 1년 immutable, `/fonts/*` 30일, 그 밖(앱 페이지)
@@ -63,8 +66,8 @@ Docker 접근은 2026-10-15 승인된 `sudo -n usermod -aG docker ubuntu`로 설
   `VITE_FIREBASE_AUTH_DOMAIN`과 같은 값)을 넣어야 웹 Google 로그인이 CSP에 막히지 않는다. **필수값**(W13 리뷰 M1): 없거나 비면
   `compose config`·`up`이 `LARMU_FIREBASE_AUTH_DOMAIN required`로 멈춘다(로그인이 막힌 채 뜨지 않게). 이 값이 없던 이전 릴리스의
   compose로 되돌릴 때는 영향이 없다. `backup/pitr-rehearsal.sh`는 자기 임시 env에 자리값을 넣는다.
-- HSTS는 넣지 않았다: 지금은 Tailscale 안 HTTP뿐이다. HTTPS(`larmu.app`, I4)를 붙일 때 그 응답에만 `Strict-Transport-Security`를 더한다
-  (HTTP 응답의 HSTS는 브라우저가 무시하고, `.app`은 이미 HSTS 프리로드 TLD).
+- HSTS(`Strict-Transport-Security: max-age=31536000`)는 터널 리스너 `:8081`의 응답에만 붙는다(I4). Tailscale HTTP `:80`에는 없다
+  (HTTP 응답의 HSTS는 브라우저가 무시하고, `.app`은 이미 HSTS 프리로드 TLD). `/.well-known/*`는 정적 파일만 내주고 없으면 404다(Access 우회 경로, 앱 화면 아님).
 
 로컬 개발용 `compose.yaml`은 localhost:8088을 기본으로 사용하는 별도 구성이다.
 운영에는 **runtime 전용 compose.oracle.yaml**을 사용해 원격 Gradle 빌드를 막는다.
@@ -120,6 +123,7 @@ base="$HOME/letsalarm"
 release="$(readlink -f "$base/current")"
 # firebase.env(600)가 있으면 Firebase 모드로 겹친다. 없으면 disabled(fail-closed). 운영은 2026-10-18부터 이 파일이 있다.
 fb=(); [ -f "$base/firebase.env" ] && fb=(--env-file "$base/firebase.env")
+# .env의 COMPOSE_PROFILES=tunnel(I4)도 이 --env-file에서 읽힌다. 빼면 cloudflared는 다음 up에서 뜨지 않는다.
 dc() { docker compose -p letsalarm --env-file "$base/.env" "${fb[@]}" -f "$release/deploy/compose.oracle.yaml" "$@"; }
 dc ps
 docker stats --no-stream
@@ -131,7 +135,7 @@ dc exec -T postgres psql -U alarm -d alarm -c 'SELECT version, description, succ
 ```
 
 PostgreSQL 3GiB/0.60 CPU, API+워커 2GiB/0.55 CPU(힙1280MiB), Caddy150MiB/0.10 CPU,
-backup500MiB/0.10 CPU. 모든 컨테이너 `unless-stopped`, json-file 로그10MB×3 제한.
+backup400MiB/0.05 CPU, cloudflared100MiB/0.05 CPU(I4, 프로필 `tunnel`; backup의 100MiB/0.05를 옮겨 우리 앱 합계는 그대로). 모든 컨테이너 `unless-stopped`, json-file 로그10MB×3 제한.
 Docker inspect의 Memory/NanoCpus/RestartPolicy/PortBindings를 확인한다(Env 전체 출력 금지).
 기존 서비스+OS 보호4GB/0.60 CPU, 관측100MB/0.05 및 캐시 여유는 다른 서비스에 재할당하지 않는다.
 현재 측정은 단일 시점 smoke이며 공용 동시부하/장기 자원 SLI를 대신하지 않는다.

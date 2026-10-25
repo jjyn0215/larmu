@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,12 +10,17 @@ import { expect, test } from '@playwright/test';
 /*
  * W13: the deploy Caddyfile's headers on the built app, served by a real Caddy (`LARMU_CADDY` = path to a caddy binary, the
  * same version as deploy/compose.yaml; skipped without it). Run `pnpm build` first. Caddy runs as this test's own process on
- * 127.0.0.1:5197 with the Caddyfile's site address and root swapped for it; the API upstream is unreachable on purpose (the
- * app then shows its sign-in page).
+ * 127.0.0.1:5197 (the Tailscale `:80` site) and 127.0.0.1:5198 (the Cloudflare Tunnel `:8081` site, I4) with the Caddyfile's
+ * site addresses and root swapped for it. The API upstream is this test's own stub on a free 127.0.0.1 port: `/api/__echo` reflects the
+ * client-address headers it received (I4), every other API path is 502 as if the server were down (the app then shows its
+ * sign-in page).
  */
 const CADDY = process.env.LARMU_CADDY;
 const PORT = 5197;
+const TUNNEL_PORT = 5198;
 const BASE = `http://127.0.0.1:${PORT}`;
+const TUNNEL = `http://127.0.0.1:${TUNNEL_PORT}`;
+
 const AUTH_DOMAIN = 'example-project.firebaseapp.com';
 const web = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(web, 'dist');
@@ -21,14 +28,24 @@ const dist = join(web, 'dist');
 test.describe('deploy Caddyfile on the built app', () => {
   test.skip(!CADDY || !existsSync(join(dist, 'index.html')), 'needs LARMU_CADDY and a build (pnpm build)');
   let caddy: ChildProcess | null = null;
+  let upstream: Server | null = null;
   let dir = '';
 
   test.beforeAll(async () => {
+    upstream = createServer((req, res) => {
+      if (req.url !== '/api/__echo') { res.writeHead(502).end(); return; }
+      res.writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ xff: req.headers['x-forwarded-for'] ?? null, cf: req.headers['cf-connecting-ip'] ?? null }));
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, '127.0.0.1', resolve));
+    const upstreamPort = (upstream.address() as AddressInfo).port;
     dir = mkdtempSync(join(tmpdir(), 'larmu-caddy-'));
-    const config = readFileSync(join(web, '../deploy/Caddyfile'), 'utf8').replace(':80 {', `http://127.0.0.1:${PORT} {`).replaceAll('root * /srv', `root * ${dist}`);
+    const config = readFileSync(join(web, '../deploy/Caddyfile'), 'utf8').replace('\n:80 {', `\nhttp://127.0.0.1:${PORT} {`)
+      .replace('reverse_proxy server:{$SERVER_PORT:8080}', 'reverse_proxy 127.0.0.1:{$SERVER_PORT:8080}')
+      .replace('\n:8081 {', `\nhttp://127.0.0.1:${TUNNEL_PORT} {`).replace('servers :8081 {', `servers :${TUNNEL_PORT} {`).replaceAll('root * /srv', `root * ${dist}`);
     writeFileSync(join(dir, 'Caddyfile'), config);
     caddy = spawn(CADDY!, ['run', '--config', join(dir, 'Caddyfile'), '--adapter', 'caddyfile'],
-      { env: { ...process.env, LARMU_FIREBASE_AUTH_DOMAIN: AUTH_DOMAIN, SERVER_PORT: '1', XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir }, stdio: 'ignore' });
+      { env: { ...process.env, LARMU_FIREBASE_AUTH_DOMAIN: AUTH_DOMAIN, SERVER_PORT: String(upstreamPort), XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir }, stdio: 'ignore' });
     for (let k = 0; k < 50; k++) {
       try { if ((await fetch(BASE + '/')).ok) return; } catch { /* starting */ }
       await new Promise((r) => setTimeout(r, 200));
@@ -37,6 +54,7 @@ test.describe('deploy Caddyfile on the built app', () => {
   });
   test.afterAll(() => {
     caddy?.kill(); // this test's own process only
+    upstream?.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -63,6 +81,26 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(font.status()).toBe(200);
     expect(font.headers()['cache-control']).toBe('public, max-age=2592000');
     expect((await request.get(BASE + '/fonts/missing.woff2')).status()).toBe(404);
+  });
+
+  test('I4: the tunnel site is the same app with HSTS; the Tailscale HTTP site has none; well-known files are never the app page', async ({ request }) => {
+    const tunnel = await request.get(TUNNEL + '/schedules');
+    expect(tunnel.status()).toBe(200);
+    expect(await tunnel.text()).toContain('<div id="root">');
+    expect(tunnel.headers()['strict-transport-security']).toBe('max-age=31536000');
+    expect(tunnel.headers()['content-security-policy']).toContain("default-src 'self'");
+    expect((await request.get(BASE + '/schedules')).headers()['strict-transport-security']).toBeUndefined();
+    for (const base of [BASE, TUNNEL]) expect((await request.get(base + '/.well-known/assetlinks.json')).status()).toBe(404);
+  });
+
+  test('I4: the API gets one client address — CF-Connecting-IP on the tunnel site, the peer on :80 — and never the CF header itself', async ({ request }) => {
+    const spoofed = { 'CF-Connecting-IP': '203.0.113.5', 'X-Forwarded-For': '198.51.100.1' };
+    const echo = async (base: string, headers: Record<string, string> = {}) => (await request.get(base + '/api/__echo', { headers })).json();
+    expect(await echo(TUNNEL, spoofed)).toEqual({ xff: '203.0.113.5', cf: null });
+    expect(await echo(TUNNEL, { 'CF-Connecting-IP': '2001:db8::1' })).toEqual({ xff: '2001:db8::1', cf: null });
+    expect(await echo(TUNNEL)).toEqual({ xff: '127.0.0.1', cf: null }); // no header: the peer
+    expect(await echo(TUNNEL, { 'CF-Connecting-IP': 'not-an-ip' })).toEqual({ xff: '127.0.0.1', cf: null });
+    expect(await echo(BASE, spoofed)).toEqual({ xff: '127.0.0.1', cf: null }); // :80 believes neither header
   });
 
   test('the app runs under the CSP: no violation loading it or starting the ring timer Worker; an inline script is refused', async ({ page }) => {
