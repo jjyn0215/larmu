@@ -24,13 +24,13 @@ import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.protocol.AccountData
 import app.larmu.shared.protocol.AccountExport
-import app.larmu.shared.protocol.JobAccepted
-import app.larmu.shared.protocol.SessionRevokeReason
-import app.larmu.shared.protocol.JobStatus
 import app.larmu.shared.protocol.GroupRole
+import app.larmu.shared.protocol.JobAccepted
+import app.larmu.shared.protocol.JobStatus
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.SessionRevokeReason
 import app.larmu.shared.protocol.SuccessorChoice
 import app.larmu.shared.domain.Uuids
 import java.io.File
@@ -294,7 +294,9 @@ class Rights(private val app: App, private val groups: Groups) {
             val epoch = e.epoch ?: 0
             when (e.kind) {
                 "ACCOUNT_DELETED" -> if (userRow[Users.deletionStatus] == "ACTIVE") {
-                    sqlUpdate("UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL",
+                    // Every session of the account says ACCOUNT_DELETED, also those this pass already ended through the deletion's
+                    // earlier DEVICE_REVOKED entries (journaled first, closest reason DEVICE_REMOVED) — S1-d5 review L1.
+                    sqlUpdate("UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?), revoked_reason = ? WHERE user_id = ?",
                         now, SessionRevokeReason.ACCOUNT_DELETED, user)
                     sqlUpdate("UPDATE devices SET revoked_at = ?, alarm_enabled = false, ringer_enabled_at = NULL, push_token_cipher = NULL, push_token_hash = NULL, session_epoch = session_epoch + 1 WHERE user_id = ? AND revoked_at IS NULL", now, user)
                     for (groupId in Memberships.selectAll().where { (Memberships.userId eq user) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }) {

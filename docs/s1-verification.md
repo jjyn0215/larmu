@@ -663,10 +663,10 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 1. **PRD 3.1 기기 참여·W-D6**: “이 브라우저에서 울리기”의 켜기·끄기가 브라우저 로컬 설정에서 **서버 등록**(플랜당 1개)으로 바뀐다. 알람별 끄기는 그대로 브라우저 로컬이다. 7.1 Device의 “웹 보조 울림은 alarmEnabled와 별개인 브라우저 로컬 설정”도 바뀐다(`alarmEnabled=false`는 유지).
 2. **W-D7**: 웹 울림은 여전히 알람 기기 한도(3대)·적용 상태(G1)에 넣지 않는다. 대신 별도 한도(울림 브라우저 1개)가 생겼다.
 3. **FR-004·3.2·7.1·7.2**: “5대” → 플랜 값(무료 3대). 기존 초과 계정은 유지·새 활성화만 거절(14.2).
-4. **`SESSION_REVOKED`는 사유가 기록된 철회에만 쓴다.** 로그아웃·전체 로그아웃·기기 삭제·같은 설치 재로그인 등 다른 철회는 지금처럼 401 `UNAUTHENTICATED`다. 기존 클라이언트 동작을 바꾸지 않으려는 것이다(웹 `client.ts`는 `/sessions/reauth`의 401 중 `UNAUTHENTICATED`만 세션 종료로 본다).
+4. ~~**`SESSION_REVOKED`는 사유가 기록된 철회에만 쓴다.**~~ **→ 14.11(S1-d5)로 대체**: 의도적인 철회는 모두 사유를 갖고 `SESSION_REVOKED`이며, 같은 설치의 새 로그인·만료만 `UNAUTHENTICATED`다. 아래는 당시 기록이다. **`SESSION_REVOKED`는 사유가 기록된 철회에만 쓴다.** 로그아웃·전체 로그아웃·기기 삭제·같은 설치 재로그인 등 다른 철회는 지금처럼 401 `UNAUTHENTICATED`다. 기존 클라이언트 동작을 바꾸지 않으려는 것이다(웹 `client.ts`는 `/sessions/reauth`의 401 중 `UNAUTHENTICATED`만 세션 종료로 본다).
 5. **“가장 오래된” = 로그인 시각(세션 `created_at`) 순.** FREE(1개)에서는 순서가 의미 없고 다른 웹 세션이 모두 철회된다. 마지막 사용 시각 순(LRU)은 고르지 않았다(지시 문구 그대로).
 6. **`/ring-plan` 403의 감사**: 403은 기존 규칙대로 `AUTHZ_DENIED` 감사 행을 남긴다. 웹은 등록되지 않은 상태에서 `/ring-plan`을 주기적으로 부르지 않아야 한다(403을 받으면 멈춤).
-7. **복구(PITR) 뒤 재적용**: 철회 사유는 저널에 없다. 복구 뒤 재적용된 웹 세션 철회는 사유 없이 `UNAUTHENTICATED`로 보일 수 있다(세션은 그대로 철회됨).
+7. **→ 14.11(S1-d5)로 대체**(재적용에 가장 가까운 사유를 붙임). 당시 기록: **복구(PITR) 뒤 재적용**: 철회 사유는 저널에 없다. 복구 뒤 재적용된 웹 세션 철회는 사유 없이 `UNAUTHENTICATED`로 보일 수 있다(세션은 그대로 철회됨).
 8. **네이티브 `/ring-plan`**: 게이트를 두지 않았다(shared/client에 메서드가 있으나 앱이 쓰지 않음, Desktop은 알람 기기로 셀 예정).
 
 ### 14.5 테스트
@@ -810,7 +810,7 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
   - `ApiStatus.SESSION_REVOKED`와 `ApiStatus.revokedSession(status, code)`를 추가했다: 401이면서 `SESSION_REVOKED`이면 조용히 갱신하지 않는다.
   - `ApiStatus.of(401)`은 그대로 `REAUTH`라 outbox 판정·웹 골든 `ApiStatus.json`은 바뀌지 않는다. `ApiError` 모양도 같아서 웹 `schemas.ts`와 골든은 그대로이고 `test:contract` 57이 통과한다.
 - 웹 영향: 로그아웃·모두 로그아웃·기기 삭제·계정 삭제 뒤 웹 세션도 `UNAUTHENTICATED` 대신 `SESSION_REVOKED`+사유를 받는다. 웹 `client.ts`는 이미 `SESSION_REVOKED`를 세션 종료로 보고, `isReplaced`는 `REPLACED_BY_NEW_WEB_SESSION`만 특별히 다룬다. 그래서 동작은 전과 같다(일반 세션 종료). 웹도 이 사유들에서 조용히 다시 로그인하지 않게 할지는 M5가 판단한다.
-- 복구(PITR) 재적용: 저널에는 사유가 없다. 재적용한 철회에는 가장 가까운 사유를 붙여 복원된 세션도 조용히 갱신되지 않게 했다: `DEVICE_REVOKED` → `DEVICE_REMOVED`, `SESSION_REVOKED` → `SIGNED_OUT`, `ACCOUNT_SESSIONS_REVOKED` → `REMOTE_SIGN_OUT`, `ACCOUNT_DELETED` → `ACCOUNT_DELETED`. “모두 로그아웃”의 기기별 항목이 먼저 적용되므로 그 기기들은 `SIGNED_OUT`이 된다(근사). 14.4의 7번(복구 뒤 사유 없음)은 이것으로 바뀐다.
+- 복구(PITR) 재적용: 저널에는 사유가 없다. 재적용한 철회에는 가장 가까운 사유를 붙여 복원된 세션도 조용히 갱신되지 않게 했다: `DEVICE_REVOKED` → `DEVICE_REMOVED`, `SESSION_REVOKED` → `SIGNED_OUT`, `ACCOUNT_SESSIONS_REVOKED` → `REMOTE_SIGN_OUT`, `ACCOUNT_DELETED` → `ACCOUNT_DELETED`. “모두 로그아웃”의 기기별 항목이 먼저 적용되므로 그 기기들은 `SIGNED_OUT`이 된다(근사). 계정 삭제는 그 앞의 `DEVICE_REVOKED` 항목이 먼저 적용되므로, `ACCOUNT_DELETED` 분기가 그 계정의 모든 세션 사유를 `ACCOUNT_DELETED`로 덮어쓴다(리뷰 L1). 14.4의 4·7번은 이것으로 바뀐다.
 - **Flyway V6 `V6__session_revoke_reasons.sql`**: `sessions.revoked_reason` CHECK를 다시 만들어 허용 값만 늘린다. 기존 행(NULL, `REPLACED_BY_NEW_WEB_SESSION`)은 그대로 통과한다. `sessions`에 짧은 ACCESS EXCLUSIVE(검증 스캔)가 걸린다. 운영 적용은 사용자 승인 대상이고 로컬 Testcontainers DB에만 적용했다.
   - 되돌리기(코드만): V5 이미지는 새 값을 쓰지 않고, 이미 저장된 새 사유는 그 코드에서도 `SESSION_REVOKED`+사유로 읽힌다. 스키마 변경 없이 내려도 된다.
   - 되돌리기(스키마까지, 서버를 멈춘 뒤):
@@ -834,7 +834,30 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - 기존 `S1dTest`의 로그아웃 기대값을 `SIGNED_OUT`으로, 마이그레이션 버전 목록을 V6로 바꿨다.
 - 검증(`larmu-heavy`, `--max-workers=2`): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 181, shared JVM 34, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과, `:shared:client:jvmTest`(플래그 없음) 23 통과.
 
+**리뷰 alt2 후속 (같은 브랜치)**
+- **M1 shared/client**: `LarmuApi`가 `RIGHTS_REAUTH`만 빼고 모든 401을 갱신하던 것을 고쳤다. 401 `SESSION_REVOKED`면(사유 유무와 상관없이, `ApiStatus.revokedSession`) **갱신하지 않고 다시 보내지 않는다**. 앱에는 두 경로로 알린다:
+  - 새 `SessionAuth.sessionRevoked(rejected, reason)`: 기본 구현은 아무것도 하지 않으므로 기존 구현(Android `AccountService`)은 그대로 컴파일된다.
+  - 그 요청의 결과 `ApiResult.Failure`: `kind` REAUTH, `code` `SESSION_REVOKED`, 새 `revokedSession`·`revokeReason`. 원시 `Exchange`에도 같은 두 속성이 있다.
+  - 그 밖의 401(`UNAUTHENTICATED` 등)은 지금처럼 한 번 갱신하고 같은 키로 다시 보낸다.
+- **L1**: 위 “복구(PITR) 재적용”의 계정 삭제 덮어쓰기.
+- **N1**: 서버 코드 문자열 대신 `ApiStatus.SESSION_REVOKED`, `Rights.kt` import 정렬.
+- **로그아웃 뒤 FCM 주소(I2 리뷰 추가 확인)**: 결론은 “다음 계정에게 A의 내용이 가지 않는다”이다.
+  - 전송 시점 재검사(`DeliveryWorker.prepare`)가 SESSION_REVOKED가 아닌 메시지를 모두 막는다. 세션이 끝난 기기 행에 대해서는 epoch가 다르면 `SESSION_STALE`, 살아 있는 세션이 없으면 `NO_ACTIVE_SESSION`, 삭제된 행이면 `NOT_ROUTABLE`, 탈퇴 중이면 `ACCOUNT_INACTIVE`로 버린다.
+  - 주소를 비우는 시점:
+    - 스스로 로그아웃했거나 “모두 로그아웃”을 요청한 기기: 그 자리에서 비운다.
+    - 다른 기기에서 끊긴 경우(모두 로그아웃·기기 삭제·계정 삭제): 그 SESSION_REVOKED를 보낸 뒤 비운다.
+    - 삭제된 행: Housekeeping이 1일 뒤에 비운다.
+    - 같은 설치의 다음 계정(B)이 같은 FID를 올릴 때: 같은 주소는 한 행만 가지므로 이전 행에서 빠진다(`assignPushToken`).
+  - 남은 틈 하나를 고쳤다: SESSION_REVOKED 전달이 재시도 소진·만료·`tokenInvalid`가 아닌 종결로 끝나면 주소가 “모두 로그아웃”된 행(삭제되지 않은 행)에 남아 있었다. 그 주소로 갈 메시지는 위 재검사로 막혀 있었지만, 이제는 포기해도 보낸 것과 똑같이 비운다(`Worker.process`). A의 SESSION_REVOKED가 B 로그인 뒤에 도착하면 앱이 `TARGET_MISMATCH`로 버리는 것은 그대로다(의도된 동작).
+- 테스트(추가):
+  - `S1d5Test.aReappliedAccountDeletionSaysAccountDeleted`: 복구 시뮬레이션 뒤 재적용하면 두 기기 모두 `ACCOUNT_DELETED`다.
+  - `anEndedSessionsAddressCarriesOnlyItsSessionRevoked`: 모두 로그아웃 뒤 그 기기 주소로 시도된 것은 SESSION_REVOKED뿐이다. 그 밖의 메시지는 `SESSION_STALE`/`NO_ACTIVE_SESSION`으로 버려지고, 요청한 기기 주소는 바로 비워지며, 전달 포기 뒤에는 주소가 비워진다.
+  - `theNextAccountOnTheInstallationTakesTheAddress`: 기기 삭제 뒤 같은 설치의 B가 같은 주소를 올리면 A의 행에서 빠지고, A의 SESSION_REVOKED는 그 주소로 시도되지 않는다.
+  - shared/client `LarmuApiTest.aRevokedSessionIsNeverRenewed`: 사유 2종과 사유 없음 모두 갱신 0회·요청 1회·훅 1회다. `UNAUTHENTICATED`는 지금처럼 갱신된다.
+- 검증(`larmu-heavy`, `--max-workers=2`, 순차): 서버 플래그 `:shared:jvmTest :server:test` 통과(server 184, shared JVM 34, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과, `:shared:client:jvmTest` 24 통과, `:androidApp:compileDebugKotlin` 통과(`SessionAuth` 기본 메서드 추가의 호출부 영향 확인).
+
 **Android(M4) 몫**
+- `SessionAuth.sessionRevoked(rejected, reason)`를 구현한다. `rejected`가 지금 세션일 때만 이 기기의 계정을 끝내고 `reason`별로 안내한다. 지금 세션이 이미 다른 세션이면 무시한다.
 - 401을 받으면 `ApiStatus.revokedSession(status, code)`로 가른다. `SESSION_REVOKED`면 화면 없는 갱신을 하지 않고, 이 기기의 계정을 끝낸 뒤 `reason`별로 안내한다(`DEVICE_REMOVED`·`REMOTE_SIGN_OUT`·`ACCOUNT_DELETED`·`SIGNED_OUT`, 모르는 사유는 일반 안내). `UNAUTHENTICATED`만 지금처럼 갱신한다.
 - SESSION_REVOKED 푸시 payload의 `reason`을 같은 안내에 쓸 수 있다(없으면 일반 안내).
 - FID 쪽은 바꿀 것이 없다(지금처럼 FID를 `pushToken`으로 올린다).

@@ -161,11 +161,15 @@ class DeliveryWorker(
                     is PushResult.Retry -> {
                         val next = app.clock.now() + backoff(item.attempt)
                         val expired = item.expiresAt != null && next >= item.expiresAt
-                        if (item.attempt >= maxAttempts || expired) finish(item, "dead", result.code) else retry(item, next, result.code)
+                        if (item.attempt >= maxAttempts || expired) {
+                            finish(item, "dead", result.code)
+                            // S1-d5: the address was kept only to deliver this SESSION_REVOKED; given up, it goes like a delivered one.
+                            if (prepared.clearTokenAfter) app.db.tx { clearToken(item.deviceId) }
+                        } else retry(item, next, result.code)
                     }
                     is PushResult.Terminal -> {
                         finish(item, "dead", result.code)
-                        if (result.tokenInvalid) app.db.tx { clearToken(item.deviceId) }
+                        if (result.tokenInvalid || prepared.clearTokenAfter) app.db.tx { clearToken(item.deviceId) }
                     }
                 }
             }

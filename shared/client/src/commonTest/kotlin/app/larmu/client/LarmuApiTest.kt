@@ -136,6 +136,39 @@ class LarmuApiTest {
     }
 
     /**
+     * S1-d5 (review M1): a 401 SESSION_REVOKED, with or without a reason, is never renewed — a renewal would register this device
+     * again. One request, the app hears it once through [SessionAuth.sessionRevoked], the failure says why. Other 401s still renew.
+     */
+    @Test fun aRevokedSessionIsNeverRenewed() = runTest {
+        for (reason in listOf("REMOTE_SIGN_OUT", "DEVICE_REMOVED", null)) {
+            val body = """{"code":"SESSION_REVOKED","messageKey":"x","requestId":"r"${reason?.let { ",\"reason\":\"$it\"" } ?: ""}}"""
+            val server = MockServer { json(body, 401) }
+            val auth = StaticAuth(token = "s1", renewed = "s2")
+            val f = assertIs<ApiResult.Failure>(server.api(auth).revokeConsent(ALARM, ConsentRevokeRequest(RevokeType.BOTH), "revoke-key-9"))
+            assertEquals(ApiStatus.Kind.REAUTH to ApiStatus.SESSION_REVOKED, f.kind to f.code)
+            assertTrue(f.revokedSession, "$reason")
+            assertEquals(reason, f.revokeReason)
+            assertEquals(0, auth.reauths, "$reason")
+            assertEquals(1, server.seen.size, "not repeated")
+            assertEquals(listOf(SessionCredentials("s1", USER) to reason), auth.revocations)
+            // The raw exchange says the same.
+            val ex = server.api(auth).exchange(HttpMethod.Get, "/devices")
+            assertTrue(ex.revokedSession); assertEquals(reason, ex.revokeReason)
+        }
+        // A plain 401 (expired, or replaced by this installation's own newer login) is still renewed and is no revoked session.
+        val plain = MockServer { s -> if (s.headers["Authorization"] == "Bearer s2") json(participation()) else json("""{"code":"UNAUTHENTICATED","messageKey":"x","requestId":"r"}""", 401) }
+        val auth = StaticAuth(token = "s1", renewed = "s2")
+        assertIs<ApiResult.Ok<*>>(plain.api(auth).revokeConsent(ALARM, ConsentRevokeRequest(RevokeType.BOTH), "revoke-key-10"))
+        assertEquals(1, auth.reauths); assertTrue(auth.revocations.isEmpty())
+        val other = assertIs<ApiResult.Failure>(MockServer { json("""{"code":"UNAUTHENTICATED","messageKey":"x","requestId":"r"}""", 401) }.api(StaticAuth()).profile())
+        assertEquals(false, other.revokedSession); assertNull(other.revokeReason)
+        // Signed out (no session): nothing to hear, still not renewed.
+        val anonymous = StaticAuth(token = null)
+        MockServer { json("""{"code":"SESSION_REVOKED","messageKey":"x","requestId":"r"}""", 401) }.api(anonymous).profile()
+        assertEquals(0, anonymous.reauths); assertTrue(anonymous.revocations.isEmpty())
+    }
+
+    /**
      * W5 비고 / A8: a 401 REAUTH_REQUIRED or REAUTH_STALE (the rights API wants a recent Google sign-in, D8) is not a session
      * to renew — no session re-auth, the answer goes back as it is so the screen asks for the Google step.
      */

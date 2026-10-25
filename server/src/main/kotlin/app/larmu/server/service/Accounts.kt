@@ -19,6 +19,8 @@ import app.larmu.server.http.tooMany
 import app.larmu.server.http.unauthorized
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.domain.Zones
+import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.ApplyState
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.DeviceLoginResponse
@@ -37,7 +39,6 @@ import app.larmu.shared.protocol.RevokeScope
 import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SessionGrant
 import app.larmu.shared.protocol.SessionRevokeReason
-import app.larmu.shared.protocol.ApplyState
 import app.larmu.shared.protocol.SyncFetchReason
 import app.larmu.shared.protocol.WebSessionResponse
 import io.ktor.http.HttpStatusCode
@@ -375,7 +376,7 @@ class Accounts(private val app: App) {
                 // Only for the very token presented, through its own channel: nothing about other sessions or accounts.
                 val reason = sqlQuery("SELECT revoked_reason FROM sessions WHERE token_hash = ? AND kind = ? AND revoked_reason IS NOT NULL",
                     hash, kind.name) { it.getString(1) }.singleOrNull()
-                if (reason != null) throw ApiException(HttpStatusCode.Unauthorized, "SESSION_REVOKED", reason = reason)
+                if (reason != null) throw ApiException(HttpStatusCode.Unauthorized, ApiStatus.SESSION_REVOKED, reason = reason)
                 unauthorized()
             }
             val (principal, lastUsed) = row

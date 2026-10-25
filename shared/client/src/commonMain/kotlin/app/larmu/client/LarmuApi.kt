@@ -81,7 +81,8 @@ import kotlinx.serialization.serializer
  * PRD 7.2 REST client over `/api/v1` for Android and Desktop (P9; the web has its own in `web/src/api`). Wire shapes are the
  * shared DTOs (`app.larmu.shared.protocol`): requests are encoded like the strict server reads them, answers are read
  * tolerantly. Every answer is judged by [ApiStatus]; writes take the caller's Idempotency-Key ([newIdempotencyKey]) and a 401
- * is repeated once with the same key after [SessionAuth.reauthenticate].
+ * is repeated once with the same key after [SessionAuth.reauthenticate] — except a 401 SESSION_REVOKED
+ * ([ApiStatus.revokedSession]), which goes to [SessionAuth.sessionRevoked] and is never renewed.
  *
  * One instance per app process (with its one [receiveFence] and one [OutboxSender]): the fence only orders device reads and
  * receive writes that go through the same instance, so a second client would bypass it.
@@ -146,6 +147,12 @@ class LarmuApi(
         val first = send(method, path, body, idempotencyKey, query, headers, session?.token)
         // A rights re-auth (D8: a recent Google sign-in for export/deletion) is the screen's to ask, not a session to renew.
         if (first.status == 401 && first.error?.code in RIGHTS_REAUTH) return first
+        // S1-d5: a session the account ended on purpose (sign-out, device removal, account deletion) is never renewed — a renewal
+        // would register this device again. The answer goes back as it is ([Exchange.revokedSession]) and the app hears it once.
+        if (first.revokedSession) {
+            if (session != null) auth.sessionRevoked(session, first.revokeReason)
+            return first
+        }
         if (first.status != 401 || session == null || !auth.reauthenticate(session)) return first
         val renewed = auth.current() ?: return first
         if (renewed.userId != session.userId) return first.withOwnerChanged()

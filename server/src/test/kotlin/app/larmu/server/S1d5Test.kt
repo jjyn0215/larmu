@@ -1,8 +1,10 @@
 package app.larmu.server
 
 import app.larmu.server.db.sqlQuery
+import app.larmu.server.db.sqlUpdate
 import app.larmu.server.push.FcmAddress
 import app.larmu.server.push.PushMessage
+import app.larmu.server.push.PushResult
 import app.larmu.server.push.fcmMessage
 import app.larmu.shared.protocol.ApiError
 import app.larmu.shared.protocol.ApiStatus
@@ -102,6 +104,77 @@ class S1d5Test {
             tablet.get("/devices").revoked(SessionRevokeReason.ACCOUNT_DELETED)
             phone.get("/devices").revoked(SessionRevokeReason.ACCOUNT_DELETED)
             assertTrue(env.revokedPushes(tablet.deviceId).single().contains("\"reason\":\"ACCOUNT_DELETED\""))
+        }
+    }
+
+    /** S1-d5 review L1: a restored account deletion re-applies as ACCOUNT_DELETED, also where its DEVICE_REVOKED entries came first. */
+    @Test fun aReappliedAccountDeletionSaysAccountDeleted() = TestEnv().use { env ->
+        env.http {
+            val phone = user("ann", installation = "phone-ann-1")
+            val tablet = login("ann", installation = "tablet-ann-1")
+            phone.post("/sessions/reauth", """{"idToken":"dev:ann"}""", idem = null).expect(OK)
+            phone.post("/account/deletion", """{"confirm":true}""").expect(Accepted)
+            env.db.blockingTx { with(env.api.rights) { exportJournal(env.journalDir) } }
+            val entries = env.api.rights.readJournal(env.journalDir)
+            assertTrue(entries.map { it.kind }.let { k -> k.indexOf("DEVICE_REVOKED") in 0 until k.indexOf("ACCOUNT_DELETED") }, "$entries")
+            // Restore to before the deletion: the account active, both sessions alive.
+            val ann = java.util.UUID.fromString(phone.userId)
+            env.db.blockingTx {
+                sqlUpdate("UPDATE users SET deletion_status = 'ACTIVE', deletion_requested_at = NULL, account_epoch = account_epoch - 1 WHERE id = ?", ann)
+                sqlUpdate("UPDATE sessions SET revoked_at = NULL, revoked_reason = NULL WHERE user_id = ?", ann)
+                sqlUpdate("UPDATE devices SET revoked_at = NULL, session_epoch = session_epoch - 1 WHERE user_id = ?", ann)
+            }
+            tablet.get("/devices").expect(OK)
+            env.db.blockingTx { with(env.api.rights) { reapply(entries, env.api.accounts) } }
+            tablet.get("/devices").revoked(SessionRevokeReason.ACCOUNT_DELETED)
+            phone.get("/devices").revoked(SessionRevokeReason.ACCOUNT_DELETED)
+        }
+    }
+
+    private fun TestEnv.hasAddress(deviceId: String) =
+        db.blockingTx { sqlQuery("SELECT push_token_hash IS NOT NULL FROM devices WHERE id = ?::uuid", deviceId) { it.getBoolean(1) } }.single()
+
+    /**
+     * I2 review: after a session ends, the device's FCM address carries nothing for that account but its SESSION_REVOKED — other
+     * messages are dropped at send time (no live session / stale epoch) — and the address goes once that push is delivered or
+     * given up (S1-d5: given up too). Signing this device out drops it at once.
+     */
+    @Test fun anEndedSessionsAddressCarriesOnlyItsSessionRevoked() = TestEnv().use { env ->
+        env.http {
+            val owner = user("own")
+            val phone = user("ann", installation = "phone-ann-1"); val tablet = login("ann", installation = "tablet-ann-1")
+            val phoneAddress = "fcm-token-ann-phone-ann-1-0123456789"
+            val g = owner.createGroup(); phone.join(owner.invite(g)).expect(OK)
+            env.worker().drain()
+            owner.groupAlarm(g, "Before") // queued for Ann's devices under the sessions about to end
+            tablet.post("/sessions/revoke", """{"scope":"ALL"}""").expect(NoContent)
+            assertFalse(env.hasAddress(tablet.deviceId), "the device that signed out drops its address at once")
+            assertTrue(env.hasAddress(phone.deviceId), "kept for its SESSION_REVOKED")
+            owner.groupAlarm(g, "After")
+            env.push.behaviour = { m -> if (m.eventType == "SESSION_REVOKED") PushResult.Terminal("INVALID_ARGUMENT", tokenInvalid = false) else PushResult.Sent }
+            env.worker().drain()
+            assertEquals(listOf("SESSION_REVOKED"), env.push.attempts.filter { it.token == phoneAddress }.map { it.eventType }.distinct())
+            val dropped = env.db.blockingTx {
+                sqlQuery("""SELECT o.error_code FROM delivery_outbox o JOIN sync_events e ON e.event_id = o.event_id
+                            WHERE o.device_id = ?::uuid AND e.type <> 'SESSION_REVOKED'""", phone.deviceId) { it.getString(1) }
+            }
+            assertTrue(dropped.isNotEmpty() && dropped.all { it in setOf("SESSION_STALE", "NO_ACTIVE_SESSION") }, "$dropped")
+            assertFalse(env.hasAddress(phone.deviceId), "given up, the address goes as after a delivery")
+        }
+    }
+
+    /** I2 review: the next account on the same installation takes the address over; the old row can no longer route to it. */
+    @Test fun theNextAccountOnTheInstallationTakesTheAddress() = TestEnv().use { env ->
+        env.http {
+            val phone = user("ann", installation = "phone-ann-1"); val tablet = login("ann", installation = "tablet-ann-1")
+            val address = "fcm-token-ann-phone-ann-1-0123456789"
+            tablet.delete("/devices/${phone.deviceId}").expect(NoContent)
+            assertTrue(env.hasAddress(phone.deviceId), "kept for its SESSION_REVOKED")
+            enroll("bob").expect(OK)
+            device("bob", installation = "phone-ann-1", pushToken = address).expect(io.ktor.http.HttpStatusCode.Created)
+            assertFalse(env.hasAddress(phone.deviceId), "one address routes to one row only")
+            env.worker().drain()
+            assertTrue(env.push.attempts.none { it.token == address && it.eventType == "SESSION_REVOKED" }, "${env.push.attempts}")
         }
     }
 }
