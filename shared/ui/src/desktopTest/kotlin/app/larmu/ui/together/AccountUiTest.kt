@@ -42,6 +42,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -61,6 +62,8 @@ class AccountUiTest {
     /** Signs in as 지윤; [result] null answers [SignInResult.Unavailable] (the interface's default, as before I1). */
     private class Account(val result: SignInResult?) : AccountPort {
         override val account = MutableStateFlow<AccountSummary?>(null)
+        override val ended = MutableStateFlow<app.larmu.ui.platform.AccountEnd?>(null)
+        override fun acknowledgeEnd() { ended.value = null }
         var signIns = 0
         val moved = mutableListOf<Set<String>>()
         override suspend fun signIn(): SignInResult {
@@ -150,5 +153,27 @@ class AccountUiTest {
             click("네, 만 16세 이상이에요")
             assertTrue(has("로그인했어요") && !has("이 기기의 알람을 계정으로 옮길까요?"))
         }
+    }
+
+    /** S1-d5: the account ended here without this device asking — why, once, until acknowledged; an unknown reason says it plainly. */
+    @Test fun anAccountEndedElsewhereSaysWhyOnce() = withLocale("ko") {
+        val account = Account(null)
+        app(account, Navigator.start(Route.Today)) {
+            assertFalse(has("로그아웃됐어요"))
+            account.ended.value = app.larmu.ui.platform.AccountEnd.of("DEVICE_REMOVED")
+            waitForIdle()
+            assertTrue(has("로그아웃됐어요") && has("다른 기기나 웹에서 이 기기를 계정에서 뺐어요.", substring = true))
+            assertTrue(has("로그인 전에 만든 알람은 그대로 울려요.", substring = true))
+            click("확인")
+            assertEquals(null, account.ended.value, "told once")
+            assertFalse(has("다른 기기나 웹에서 이 기기를 계정에서 뺐어요.", substring = true))
+            account.ended.value = app.larmu.ui.platform.AccountEnd.of("SOMETHING_NEW")
+            waitForIdle()
+            assertTrue(has("이 기기의 로그인이 끝났어요. 다시 로그인할 수 있어요.", substring = true), "a reason this version does not know")
+        }
+        assertEquals(app.larmu.ui.platform.AccountEnd.Reason.REMOTE_SIGN_OUT, app.larmu.ui.platform.AccountEnd.of("REMOTE_SIGN_OUT").reason)
+        assertEquals(app.larmu.ui.platform.AccountEnd.Reason.ACCOUNT_DELETED, app.larmu.ui.platform.AccountEnd.of("ACCOUNT_DELETED").reason)
+        assertEquals(app.larmu.ui.platform.AccountEnd.Reason.REPLACED, app.larmu.ui.platform.AccountEnd.of("REPLACED_BY_NEW_WEB_SESSION").reason)
+        assertEquals(app.larmu.ui.platform.AccountEnd.Reason.OTHER, app.larmu.ui.platform.AccountEnd.of(null).reason)
     }
 }

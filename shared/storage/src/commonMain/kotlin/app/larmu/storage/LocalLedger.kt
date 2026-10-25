@@ -784,10 +784,11 @@ class LocalLedger(private val db: AlarmDatabase) {
      * Logout/account switch: removes exactly one namespace (reservations are cancelled by the adapter first), drafts included
      * (the user chose "초안 버리고 로그아웃"). Pending revocations and opt-outs stay for the same account's next login, and with a
      * leave the confirmed copy of that alarm's participation it was based on (I3 review 2): the answers after the next login (its
-     * revokes', the sync's) are judged against it, before any snapshot.
+     * revokes', the sync's) are judged against it, before any snapshot. [keepQueued] false (a deleted account, S1-d5): those go
+     * too — there is no next login to send them with.
      */
-    fun purgeNamespace(ns: String) = db.transaction {
-        listOf(sync::purgeOutbox, sync::purgeDrafts, sync::purgeConsent, sync::purgeDeviceReceive, sync::purgeShareState, sync::purgeCursor,
+    fun purgeNamespace(ns: String, keepQueued: Boolean = true) = db.transaction {
+        listOf(if (keepQueued) sync::purgeOutbox else sync::purgeOutboxAll, sync::purgeDrafts, if (keepQueued) sync::purgeConsent else sync::purgeConsentAll, sync::purgeDeviceReceive, sync::purgeShareState, sync::purgeCursor,
             sync::purgeSession, sync::purgeDefinitions, sync::purgeVersions,
             sync::purgeRevisionMarks, sync::purgeOccurrences, sync::purgeMembers, sync::purgeJournal, sync::purgeEffects, sync::purgeMarks,
             sync::purgeSeen, device::purgeDeviceSettings, device::purgeReservations).forEach { it(ns) }

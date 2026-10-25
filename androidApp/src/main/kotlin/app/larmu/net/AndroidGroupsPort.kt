@@ -219,6 +219,7 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
 
 /** The server's refusals as the screens tell them (codes in server `Groups.kt`). */
 internal fun ApiResult.Failure.result(): GroupResult<Nothing> = when {
+    revokedSession -> GroupResult.SignedOut // S1-d5: the session was ended elsewhere (the account ends here, the reason is told)
     status == null -> GroupResult.NeedsConnection
     code == "GROUP_LIMIT_EXCEEDED" -> GroupResult.GroupLimit
     code == "SUCCESSOR_NOT_AVAILABLE" -> GroupResult.SuccessorGone

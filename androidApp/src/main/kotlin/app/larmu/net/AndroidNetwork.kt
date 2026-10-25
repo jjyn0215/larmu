@@ -7,6 +7,8 @@ import app.larmu.client.LarmuApi
 import app.larmu.client.OutboxSender
 import app.larmu.storage.AlarmDatabase
 import app.larmu.ui.AndroidPrefs
+import app.larmu.ui.platform.AccountEnd
+import kotlinx.coroutines.flow.MutableStateFlow
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -61,8 +63,11 @@ object AndroidNetwork {
             return true
         }
 
-        /** The account [userId] is over here (signed out, deleted, revoked elsewhere): its data, its session, its FCM registration. */
-        fun endAccount(userId: String) = account.endHere(userId)
+        /** S1-d5: why the account ended here without this device asking, until the person was told (AccountPort.ended). */
+        val ended = MutableStateFlow<AccountEnd?>(null)
+
+        /** This device's session of [userId] was ended elsewhere: the account ends here and the reason is kept to tell. */
+        fun revokedHere(userId: String, reason: String?) = account.revokedHere(userId, reason)
 
         /** What follows the end of an account here, whoever ended it ([AccountService.endHere]). */
         internal fun ended(userId: String) {
@@ -101,7 +106,8 @@ object AndroidNetwork {
         var graph: Graph? = null
         val senders = ConcurrentHashMap<String, OutboxSender>()
         val outbox: (String) -> OutboxSender = { userId -> senders.getOrPut(userId) { OutboxSender(api!!, ledger.outbox(userId)) } }
-        val account = AccountService({ api!! }, store, tokens, { facts(context) }, ledger, outbox, onEnded = { userId -> graph?.ended(userId) })
+        val account = AccountService({ api!! }, store, tokens, { facts(context) }, ledger, outbox, onEnded = { userId -> graph?.ended(userId) },
+            onRevoked = { reason -> graph?.ended?.value = AccountEnd.of(reason) })
         api = LarmuApi(http, baseUrl, account, allowCleartext = BuildConfig.ALLOW_CLEARTEXT)
         return Graph(context, http, store, account, api, tokens, ledger, outbox, channel).also { graph = it }
     }

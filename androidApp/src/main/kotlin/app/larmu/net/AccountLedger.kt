@@ -81,10 +81,10 @@ class AccountLedger(private val context: Context) {
     fun logoutWarning(userId: String): LogoutWarning? = onLedger { it.logoutWarning(ns(userId)) }
 
     /**
-     * Sign-out or a deleted account: the namespace goes (PRD 6.4 세션); pending revocations and opt-outs stay for the same
-     * account's next login ([LocalLedger.purgeNamespace]).
+     * Sign-out or a session ended elsewhere: the namespace goes (PRD 6.4 세션); pending revocations and opt-outs stay for the same
+     * account's next login ([LocalLedger.purgeNamespace]). A deleted account ([keepQueued] false): everything goes.
      */
-    fun end(userId: String) { onLedger { it.purgeNamespace(ns(userId)) } }
+    fun end(userId: String, keepQueued: Boolean = true) { onLedger { it.purgeNamespace(ns(userId), keepQueued) } }
 
     /** The outbox of [userId]'s namespace as the client's sender sees it, every call on the engine thread. */
     fun outbox(userId: String): OutboxStore = object : OutboxStore {

@@ -205,4 +205,15 @@ class OptOutLedgerTest {
         assertFails { ledger.complete(optOutRow().id) }
         assertTrue(ledger.optOutPending(ns, alarm))
     }
+
+    /** S1-d5: a deleted account sends nothing ever again — its queued rows and their copies go with the rest. */
+    @Test fun aDeletedAccountLeavesNothingQueued() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        leave()
+        ledger.purgeNamespace(ns, keepQueued = false)
+        assertFalse(ledger.optOutPending(ns, alarm))
+        assertTrue(due().isEmpty())
+        assertEquals(LogoutWarning(0, 0, 0), ledger.logoutWarning(ns))
+        assertEquals(null, ledger.loadConsent(ns, alarm, user))
+    }
 }

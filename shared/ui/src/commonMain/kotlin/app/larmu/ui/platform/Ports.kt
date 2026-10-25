@@ -200,6 +200,15 @@ interface AccountPort {
     val account: StateFlow<AccountSummary?>
 
     /**
+     * S1-d5: the account ended on this device without this device asking (signed out elsewhere, this device removed, the
+     * account deleted — a 401 SESSION_REVOKED or the SESSION_REVOKED push): why, until the person has been told
+     * ([acknowledgeEnd]). Null otherwise; this device's own sign-out and deletion say nothing here (their screens do).
+     */
+    val ended: StateFlow<AccountEnd?> get() = AccountEnd.NONE
+
+    fun acknowledgeEnd() {}
+
+    /**
      * 로그아웃 (design `finishLogout`): revocations are tried first and stay queued for this account; drafts and the account's
      * copy on this device go; local alarms stay (I1). False when it could not be done.
      */
@@ -214,6 +223,25 @@ interface AccountPort {
 
     /** Moves [alarmIds] (made before sign-in) to the account; the others stay on this device only. Returns how many moved. */
     suspend fun moveToAccount(alarmIds: Set<String>): Int = 0
+}
+
+/** Why the account ended here (S1-d5 `SessionRevokeReason`); [Reason.OTHER] for a reason this version does not know, or none. */
+data class AccountEnd(val reason: Reason) {
+    enum class Reason { SIGNED_OUT, REMOTE_SIGN_OUT, DEVICE_REMOVED, ACCOUNT_DELETED, REPLACED, OTHER }
+
+    companion object {
+        val NONE: StateFlow<AccountEnd?> = kotlinx.coroutines.flow.MutableStateFlow<AccountEnd?>(null)
+
+        /** The server's reason code (`SessionRevokeReason`), unknown or absent → [Reason.OTHER]. */
+        fun of(code: String?) = AccountEnd(when (code) {
+            "SIGNED_OUT" -> Reason.SIGNED_OUT
+            "REMOTE_SIGN_OUT" -> Reason.REMOTE_SIGN_OUT
+            "DEVICE_REMOVED" -> Reason.DEVICE_REMOVED
+            "ACCOUNT_DELETED" -> Reason.ACCOUNT_DELETED
+            "REPLACED_BY_NEW_WEB_SESSION" -> Reason.REPLACED
+            else -> Reason.OTHER
+        })
+    }
 }
 
 sealed interface SignInResult {

@@ -1,0 +1,183 @@
+package app.larmu.net
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.ListenableWorker
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
+import app.larmu.client.ApiResult
+import app.larmu.engine.EngineHost
+import app.larmu.shared.domain.OccurrenceId
+import app.larmu.shared.protocol.Envelope
+import app.larmu.shared.protocol.MemberStateChanged
+import app.larmu.shared.protocol.MessageType
+import app.larmu.shared.protocol.OwnStateDto
+import app.larmu.shared.protocol.ProtocolCodec
+import app.larmu.shared.protocol.SessionRevoked
+import app.larmu.storage.RevocationKind
+import app.larmu.storage.RevocationOutboxApi
+import app.larmu.ui.platform.AccountEnd
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.HttpResponseData
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * S1-d5 on Android: a session the account ended on purpose is never renewed — a 401 SESSION_REVOKED or the SESSION_REVOKED
+ * push ends the account here (once, only for the session still here) and keeps the reason for the person to be told; a deleted
+ * account leaves nothing queued. And the WorkManager side of FCM (I2 review Low c/d): what it does, when it retries, a fetch
+ * asked for kept across replaced requests; an incremental fetch that has to wait keeps its cursor.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@OptIn(RevocationOutboxApi::class)
+class SessionEndTest {
+    private val context: Application = ApplicationProvider.getApplicationContext()
+    private val user = "00000000-0000-4000-8000-0000000000aa"
+    private val device = "00000000-0000-4000-8000-0000000000d1"
+    private val group = "00000000-0000-4000-8000-00000000f00d"
+    private val alarm = "00000000-0000-4000-8000-0000000a1a41"
+
+    @Before fun testWorkManager() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
+    }
+
+    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest() }
+
+    private class Seen(val method: String, val path: String, val auth: String?)
+
+    private class Server(var online: Boolean = true, val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
+        val seen = mutableListOf<Seen>()
+        val http = HttpClient(MockEngine { req ->
+            if (!online) throw java.io.IOException("offline")
+            val s = req.seen(); synchronized(seen) { seen += s }; answer(s)
+        })
+        private fun HttpRequestData.seen() = Seen(method.value, url.encodedPath.removePrefix("/api/v1"), headers[HttpHeaders.Authorization])
+    }
+
+    private fun MockRequestHandleScope.json(body: String, status: Int = 200) = respond(body, HttpStatusCode.fromValue(status), headersOf(HttpHeaders.ContentType, "application/json"))
+    private fun revoked(reason: String?) = """{"code":"SESSION_REVOKED","messageKey":"x","requestId":"r"${reason?.let { ",\"reason\":\"$it\"" } ?: ""}}"""
+
+    private val asked = mutableListOf<Boolean>()
+    private fun signedIn(server: Server): AndroidNetwork.Graph {
+        val net = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
+            override suspend fun token(activity: android.app.Activity?, interactive: Boolean): IdToken { asked += interactive; return IdToken.Fresh("id", "지윤", null, "sub-1") }
+        })
+        net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤", "sub-1"))
+        return net
+    }
+
+    /** A 401 SESSION_REVOKED is not renewed: the account ends here, the off stays for its next login, the reason is kept to tell. */
+    @Test fun aRevokedSessionEndsTheAccountHereWithItsReason() = runBlocking {
+        val server = Server { s -> if (s.path == "/account/profile") json(revoked("DEVICE_REMOVED"), 401) else json("{}", 404) }
+        val net = signedIn(server)
+        net.ledger.queueOff(user, RevocationKind.SHARE_OFF, group, """{"shareResponse":false,"baseShareRevision":"1"}""", "off-key-1")
+        val r = assertIs<ApiResult.Failure>(net.api.profile())
+        assertTrue(r.revokedSession)
+        assertEquals("DEVICE_REMOVED", r.revokeReason)
+        assertTrue(asked.isEmpty() && server.seen.none { it.path == "/devices" }, "never renewed: a renewal would register this device again")
+        assertNull(net.store.session.value, "the account ended here")
+        assertEquals(AccountEnd(AccountEnd.Reason.DEVICE_REMOVED), net.ended.value, "the reason, to tell the person")
+        assertTrue(net.ledger.offPending(user, RevocationKind.SHARE_OFF, group), "the off waits for the same account's next login")
+        // Told: gone. Another answer for the ended session changes nothing.
+        AndroidAccountPort(org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get(), net).acknowledgeEnd()
+        assertNull(net.ended.value)
+        net.account.sessionRevoked(app.larmu.client.SessionCredentials("s-1", user), "SIGNED_OUT")
+        assertNull(net.ended.value, "once")
+    }
+
+    /** A revocation answer for a session that is no longer this device's (another account signed in since) is ignored. */
+    @Test fun anOldSessionsRevocationIsIgnored() = runBlocking {
+        val net = signedIn(Server { json("{}", 404) })
+        net.store.save(SessionStore.Session("s-2", "00000000-0000-4000-8000-0000000000bb", "d-2", 1, Instant.parse("2027-01-01T00:00:00Z"), "민준"))
+        net.account.sessionRevoked(app.larmu.client.SessionCredentials("s-1", user), "REMOTE_SIGN_OUT")
+        assertEquals("s-2", net.store.session.value?.token)
+        assertNull(net.ended.value)
+    }
+
+    /** A deleted account sends nothing ever again: its queued rows go too. The push's reason is told the same way. */
+    @Test fun aDeletedAccountLeavesNothingQueuedAndThePushSaysWhy() = runBlocking {
+        val net = signedIn(Server { json("{}", 404) })
+        net.ledger.queueOff(user, RevocationKind.SHARE_OFF, group, """{"shareResponse":false,"baseShareRevision":"1"}""", "off-key-1")
+        val push = Envelope(ProtocolCodec.SCHEMA_VERSION, "11111111-1111-4111-8111-000000000201", MessageType.SESSION_REVOKED.channel, MessageType.SESSION_REVOKED,
+            OccurrenceId.PLAN_ALGORITHM_VERSION, emptyList(), user, device, 3, null, null, device, 4, 9, issuedAt = Clock.System.now(),
+            payload = ProtocolCodec.encodePayload(SessionRevoked(3, "ACCOUNT_DELETED")))
+        net.receiver.onMessage(ProtocolCodec.toFcmData(push))
+        assertNull(net.store.session.value)
+        assertEquals(AccountEnd(AccountEnd.Reason.ACCOUNT_DELETED), net.ended.value)
+        assertFalse(net.ledger.offPending(user, RevocationKind.SHARE_OFF, group), "nothing left to send for a deleted account")
+    }
+
+    // ---------------- WorkManager (I2 review Low c/d) ----------------
+
+    private fun worker() = TestListenableWorkerBuilder<AccountSyncWorker>(context).build()
+
+    @Test fun theWorkerSucceedsRetriesAndKeepsAFetchAskedFor() = runBlocking {
+        val server = Server { s ->
+            when (s.path) {
+                "/sync" -> json("""{"events":[],"nextCursor":"40","hasMore":false}""")
+                "/sync/acks" -> json("""{"acks":1,"executions":0,"ignored":0}""")
+                else -> json("{}", 404)
+            }
+        }
+        val net = signedIn(server)
+        net.ledger.advanceCursor(user, 40)
+        net.ledger.queueAcks(user, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000202", app.larmu.shared.protocol.AckStatus.APPLIED)))
+        AccountSyncWorker.enqueue(context, fetch = true)
+        AccountSyncWorker.enqueue(context, fetch = false) // replaces the request, never the fetch asked for
+        server.online = false
+        assertEquals(ListenableWorker.Result.retry(), worker().doWork(), "offline: again later")
+        assertTrue(AccountSyncWorker.fetchPending(context), "the fetch still asked for")
+        server.online = true
+        Thread.sleep(2_100) // the ACK row's own first backoff (≤ 2 s) runs out, as WorkManager's retry delay (≥ 30 s) would let it
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        assertEquals(listOf("/sync/acks", "/sync"), server.seen.map { it.path }, "the queued ACK, then the fetch")
+        assertFalse(AccountSyncWorker.fetchPending(context), "done")
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        assertEquals(1, server.seen.count { it.path == "/sync" }, "a fetch only when asked for")
+        net.store.clear()
+        assertEquals(ListenableWorker.Result.success(), worker().doWork(), "signed out: nothing to do")
+    }
+
+    /** An incremental fetch that has to wait (a group not readable) keeps its cursor before the event and fails, to be tried again. */
+    @Test fun aFetchThatHasToWaitKeepsItsCursor() = runBlocking {
+        val occurrence = OccurrenceId.of(alarm, 1, Instant.parse("2026-10-26T22:00:00Z"))
+        val event = ProtocolCodec.encodeEnvelope(Envelope(ProtocolCodec.SCHEMA_VERSION, "11111111-1111-4111-8111-000000000203", MessageType.MEMBER_STATE_CHANGED.channel,
+            MessageType.MEMBER_STATE_CHANGED, OccurrenceId.PLAN_ALGORITHM_VERSION, emptyList(), user, device, 3, group, 5, alarm, 2, 41,
+            issuedAt = Clock.System.now(),
+            payload = ProtocolCodec.encodePayload(MemberStateChanged(alarm, OwnStateDto(occurrence, app.larmu.shared.domain.OwnKind.DISMISSED, null, 0, 0, 1, Clock.System.now(), "a")))))
+        val server = Server { s ->
+            when (s.path) {
+                "/sync" -> json("""{"events":[$event],"nextCursor":"41","hasMore":false}""")
+                "/groups" -> json("""{"code":"UNAVAILABLE","messageKey":"x","requestId":"r"}""", 503)
+                else -> json("{}", 404)
+            }
+        }
+        val net = signedIn(server)
+        net.ledger.advanceCursor(user, 40)
+        assertEquals(SyncFetcher.Result.Failed, net.fetcher.fetch())
+        assertEquals(40L, net.ledger.cursor(user), "not past the event that waits")
+    }
+}

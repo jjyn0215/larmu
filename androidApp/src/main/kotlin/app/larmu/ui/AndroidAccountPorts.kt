@@ -145,7 +145,7 @@ class AndroidRightsPort(
             // Accepted: the server revoked this account's sessions; the account ends on this device too (design `requestDeletion`):
             // its namespace, its session, an invite held for it.
             is ApiResult.Ok -> {
-                network.store.session.value?.let { network.account.endHere(it.userId) }
+                network.store.session.value?.let { network.account.endHere(it.userId, deleted = true) } // nothing will be sent for it again
                 exportJob = null; exportFor = null; exportUntil = null
                 android.os.Handler(android.os.Looper.getMainLooper()).post { InviteTokens.clear() } // the UI's, on its thread
                 RightsResult.Done
@@ -155,6 +155,7 @@ class AndroidRightsPort(
     }
 
     private fun ApiResult.Failure.rights(): RightsResult = when {
+        revokedSession -> RightsResult.SignedOut // S1-d5: ended elsewhere (the account ends here, the reason is told)
         code == "REAUTH_REQUIRED" || code == "REAUTH_STALE" -> RightsResult.NeedsReauth
         status == null -> RightsResult.NeedsConnection
         else -> RightsResult.Failed

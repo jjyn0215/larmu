@@ -2,6 +2,7 @@ package app.larmu.net
 
 import android.app.Activity
 import app.larmu.ui.nav.InviteTokens
+import app.larmu.ui.platform.AccountEnd
 import app.larmu.ui.platform.AccountPort
 import app.larmu.ui.platform.AccountSummary
 import app.larmu.ui.platform.SignInResult
@@ -21,6 +22,11 @@ class AndroidAccountPort(private val activity: Activity, private val network: An
     override val account: StateFlow<AccountSummary?> = network.store.session
         .map { s -> s?.let { AccountSummary(it.userId, it.displayName) } }
         .stateIn(network.scope, SharingStarted.Eagerly, network.store.session.value?.let { AccountSummary(it.userId, it.displayName) })
+
+    /** S1-d5: why the account ended here without this device asking (the push or a 401 SESSION_REVOKED), until told. */
+    override val ended: StateFlow<AccountEnd?> = network.ended
+
+    override fun acknowledgeEnd() { network.ended.value = null }
 
     override suspend fun signIn(): SignInResult = when (val r = network.account.signIn(activity)) {
         // What this account left queued at its last logout goes first (design/final 재로그인: offs before anything else).

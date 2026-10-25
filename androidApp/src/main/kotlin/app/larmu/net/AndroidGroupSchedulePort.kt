@@ -32,6 +32,7 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
             // from a non-member, for a new alarm and a change alike), or the group archived (422 GROUP_ARCHIVED). A deleted alarm
             // (410) or anything else: not saved.
             is ApiResult.Failure -> when {
+                answer.revokedSession -> ScheduleSave.SignedOut // S1-d5: ended elsewhere
                 answer.status == 403 || answer.status == 404 || answer.code == "GROUP_ARCHIVED" -> ScheduleSave.Forbidden
                 else -> ScheduleSave.Failed
             }

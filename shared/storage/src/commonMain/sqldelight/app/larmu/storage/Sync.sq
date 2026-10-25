@@ -196,6 +196,9 @@ SELECT * FROM session ORDER BY owner_ns;
 -- Logout/account switch: drop one namespace entirely, never another account's rows. Pending revocations and opt-outs stay (only
 -- this namespace reads them, on the same account's next login, before anything else is sent).
 purgeOutbox: DELETE FROM outbox WHERE owner_ns = ? AND (status <> 'PENDING' OR kind NOT IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT'));
+-- A deleted account (S1-d5 ACCOUNT_DELETED): nothing of it will ever be sent again — every row goes, queued ones too.
+purgeOutboxAll: DELETE FROM outbox WHERE owner_ns = ?;
+purgeConsentAll: DELETE FROM consent_state WHERE owner_ns = ?;
 purgeDrafts: DELETE FROM definition_draft WHERE owner_ns = ?;
 -- The confirmed copy stays for an alarm whose leave is still queued: the answers after the next login (its revokes', the
 -- sync's) are judged against it (I3 review 2). Revokes alone keep the P8 rule: their answer becomes the copy.

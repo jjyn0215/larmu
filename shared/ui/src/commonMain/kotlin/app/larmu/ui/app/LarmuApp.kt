@@ -81,6 +81,19 @@ import app.larmu.ui.components.Fab
 import app.larmu.ui.components.FloatingTabBar
 import app.larmu.ui.components.GlassIconButton
 import app.larmu.ui.components.LarmuRoot
+import app.larmu.ui.resources.common_ok
+import app.larmu.ui.resources.app_ended_tail
+import app.larmu.ui.resources.app_ended_title
+import app.larmu.ui.resources.app_ended_unknown
+import app.larmu.ui.resources.app_ended_replaced
+import app.larmu.ui.resources.app_ended_accountDeleted
+import app.larmu.ui.resources.app_ended_deviceRemoved
+import app.larmu.ui.resources.app_ended_remote
+import app.larmu.ui.resources.app_ended_signedOut
+import app.larmu.ui.platform.AccountEnd
+import app.larmu.ui.components.DialogText
+import app.larmu.ui.components.DialogAction
+import app.larmu.ui.components.LarmuDialog
 import app.larmu.ui.components.LarmuSnackbarHost
 import app.larmu.ui.components.LarmuSnackbarState
 import app.larmu.ui.components.Overlay
@@ -363,6 +376,7 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
             }
         }
         ReadinessAndTest(shell, readiness, { readiness = it }, startTest, say)
+        AccountEndedDialog()
         AccountSheets(accountStep, { accountStep = it },
             onSignedIn = { moved ->
                 ports.settings.setOnboarded() // design `finishLogin`: signed in is past the first start
@@ -793,3 +807,29 @@ internal class PreferredLocaleFormat(val base: LocaleFormat, private val prefs: 
 
 /** The platform's locale format under 계정·설정's choices. */
 internal val LocaleFormat.system: LocaleFormat get() = (this as? PreferredLocaleFormat)?.base ?: this
+
+/**
+ * S1-d5: the account ended on this device without this device asking — signed out from another device, this device removed,
+ * the account deleted: why, once, then gone ([AccountPort.acknowledgeEnd]). The alarms made before sign-in keep ringing.
+ */
+@Composable
+private fun AccountEndedDialog() {
+    val ports = LocalPlatformPorts.current
+    val ended = ports.account.ended.collectAsStateWithLifecycle().value
+    val why = when (ended?.reason) {
+        AccountEnd.Reason.SIGNED_OUT -> Res.string.app_ended_signedOut
+        AccountEnd.Reason.REMOTE_SIGN_OUT -> Res.string.app_ended_remote
+        AccountEnd.Reason.DEVICE_REMOVED -> Res.string.app_ended_deviceRemoved
+        AccountEnd.Reason.ACCOUNT_DELETED -> Res.string.app_ended_accountDeleted
+        AccountEnd.Reason.REPLACED -> Res.string.app_ended_replaced
+        AccountEnd.Reason.OTHER, null -> Res.string.app_ended_unknown
+    }
+    LarmuDialog(
+        visible = ended != null,
+        onDismissRequest = { ports.account.acknowledgeEnd() },
+        title = stringResource(Res.string.app_ended_title),
+        text = { DialogText(stringResource(why) + " " + stringResource(Res.string.app_ended_tail)) },
+        confirm = DialogAction(stringResource(Res.string.common_ok), { ports.account.acknowledgeEnd() }),
+    )
+}
+

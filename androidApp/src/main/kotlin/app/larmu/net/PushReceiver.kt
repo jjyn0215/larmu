@@ -15,7 +15,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * A message for this installation (I2, PRD 6.4/7.3), from FCM or a `GET /sync` page: the shared decoder and envelope validator
@@ -35,14 +37,18 @@ import kotlin.time.Duration.Companion.seconds
 class PushReceiver(private val context: Context, private val network: AndroidNetwork.Graph) {
     /** From FCM's worker thread. Returns the ACK queued, null when nothing may be said. */
     fun onMessage(data: Map<String, String>): AckRequest? = runBlocking {
-        val handled = handle(ProtocolCodec.decodeFcmForClient(data)) as? Handled.Done
-        handled?.let { network.store.session.value?.let { s -> network.ledger.queueAcks(s.userId, listOf(it.ack)) } }
-        finish(fetch = handled?.fetch == true)
-        handled?.ack
+        val started = TimeSource.Monotonic.markNow()
+        // The groups read again for a message (M2) count against the same budget; past it the message waits (I2 review Low a).
+        val handled = withTimeoutOrNull(BUDGET) { handle(ProtocolCodec.decodeFcmForClient(data)) } ?: Handled.Held
+        val done = handled as? Handled.Done
+        done?.let { network.store.session.value?.let { s -> network.ledger.queueAcks(s.userId, listOf(it.ack)) } }
+        // A message that waits is read again over REST (I2 review Low b): the fetch is asked for.
+        finish(fetch = done?.fetch == true || handled == Handled.Held, budget = BUDGET - started.elapsedNow())
+        done?.ack
     }
 
     /** FCM dropped messages for this install (too many waiting, or too long): what they said is read over REST. */
-    fun onDeleted() = runBlocking { finish(fetch = true) }
+    fun onDeleted() = runBlocking { finish(fetch = true, budget = BUDGET) }
 
     sealed interface Handled {
         /** Applied (or judged) here; [ack] is to be sent ([fetch]: the REST fetch is asked for). */
@@ -62,9 +68,10 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
         if (ack.reason == TARGET_MISMATCH) return Handled.NotOurs
         val payload = (decoded as? ProtocolCodec.ClientDecode.Ok)?.payload
         if (payload is SessionRevoked && ack.status == AckStatus.RECEIVED && payload.revokedSessionEpoch == s.epoch) {
-            // Signed out elsewhere (another device, the web): the server already ended this session — its ACK is never sent (the
-            // session is gone when the caller would queue it).
-            network.endAccount(s.userId)
+            // Ended elsewhere (S1-d5: signed out elsewhere, this device removed, the account deleted): the server already ended this
+            // session — the account ends here with the reason told, as by a 401 SESSION_REVOKED. Its ACK is never sent (the session is
+            // gone when the caller would queue it).
+            network.revokedHere(s.userId, payload.reason)
             return Handled.Done(ack, fetch = false)
         }
         return Handled.Done(ack, fetch = payload is SyncFetchHint || ack.reason == SYNC_PENDING)
@@ -84,10 +91,10 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
         return if (network.refreshMemberships(userId)) network.memberships.epochs(userId) else null
     }
 
-    /** The account's queued rows and, when asked, the REST fetch — within [BUDGET]; whatever is left goes to WorkManager. */
-    private suspend fun finish(fetch: Boolean) {
+    /** The account's queued rows and, when asked, the REST fetch — within [budget]; whatever is left goes to WorkManager. */
+    private suspend fun finish(fetch: Boolean, budget: Duration) {
         if (network.store.session.value == null) return
-        val done = withTimeoutOrNull(BUDGET) {
+        val done = if (!budget.isPositive()) false else withTimeoutOrNull(budget) {
             val sent = network.flush()
             val fetched = if (fetch) network.fetcher.fetch() else null
             sent != null && sent.stopped == null && fetched !is SyncFetcher.Result.Failed

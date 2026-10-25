@@ -15,6 +15,7 @@ import app.larmu.shared.protocol.HourCycle
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.PolicyVersions
 import app.larmu.shared.protocol.RevokeScope
+import app.larmu.shared.protocol.SessionRevokeReason
 import app.larmu.shared.protocol.SessionRevokeRequest
 import app.larmu.client.OutboxSender
 import app.larmu.shared.protocol.ProtocolJson
@@ -73,6 +74,7 @@ class AccountService(
     private val ledger: AccountLedger,
     private val outbox: (String) -> OutboxSender,
     private val onEnded: (String) -> Unit = {},
+    private val onRevoked: (String?) -> Unit = {},
 ) : SessionAuth {
     private val renewal = Mutex()
 
@@ -155,12 +157,34 @@ class AccountService(
 
     /**
      * The account [userId] is over on this device (signed out, deleted, its session revoked): its namespace goes — pending
-     * revocations and opt-outs stay for its next login — and its session is forgotten.
+     * revocations and opt-outs stay for its next login, unless the account is being deleted ([deleted]: nothing will be sent
+     * again) — and its session is forgotten.
      */
-    fun endHere(userId: String) {
-        ledger.end(userId)
+    fun endHere(userId: String, deleted: Boolean = false) {
+        ledger.end(userId, keepQueued = !deleted)
         if (store.session.value?.userId == userId) store.clear()
         onEnded(userId)
+    }
+
+    /**
+     * S1-d5: a request sent with [rejected] got 401 SESSION_REVOKED — the account ended that session on purpose (signed out
+     * elsewhere, this device removed, the account deleted). Never renewed (the client does not ask): when it is still this
+     * device's session, the account ends here as by the SESSION_REVOKED push ([revokedHere]); another session meanwhile — nothing.
+     */
+    override suspend fun sessionRevoked(rejected: SessionCredentials, reason: String?) {
+        val now = store.session.value ?: return
+        if (now.token != rejected.token || now.userId != rejected.userId) return
+        withContext(Dispatchers.IO) { revokedHere(now.userId, reason) }
+    }
+
+    /**
+     * This device's session of [userId] was ended elsewhere ([reason]: a `SessionRevokeReason`, or none): the account ends here —
+     * everything if it is being deleted — and the person is told why ([onRevoked]). Once: a second report finds no session.
+     */
+    fun revokedHere(userId: String, reason: String?) {
+        if (store.session.value?.userId != userId) return
+        endHere(userId, deleted = reason == SessionRevokeReason.ACCOUNT_DELETED)
+        onRevoked(reason)
     }
 
     /**
