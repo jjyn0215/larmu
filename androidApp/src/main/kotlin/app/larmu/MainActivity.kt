@@ -104,6 +104,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         EngineHost.get(this).submit { TestRings.deleteAnswered(this, it); it.reconcileAll("FOREGROUND"); ReconcileScheduler.ensure(this) }
         // Back in the app: what the account still has queued (offs first) goes now, those waiting out a backoff too.
-        app.larmu.net.AndroidNetwork.get(this).send(resume = true)
+        app.larmu.net.AndroidNetwork.get(this).let { it.send(resume = true); it.push.start() } // and the FCM address, if the server lacks it
     }
 }

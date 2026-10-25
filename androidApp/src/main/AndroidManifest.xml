@@ -28,6 +28,15 @@
             <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
         </intent-filter></receiver>
         <service android:name=".engine.AlarmRingingService" android:exported="false" android:directBootAware="true" android:foregroundServiceType="systemExempted|mediaPlayback" />
+        <!-- I2: FCM data messages → the shared validator/reducer through the engine (net.PushReceiver). Not direct-boot aware: before
+             the first unlock group control waits for the CE ledger (PRD 6.3.7). -->
+        <service android:name=".net.LarmuMessagingService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
+        <!-- FCM registers this installation by its Firebase installation ID (firebase-messaging 25.1+; the token API is deprecated),
+             and only once signed in: no automatic registration before (a local-only install sends nothing, PRD 8). -->
+        <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
         <!-- Shared UI strings (Compose MP resources) are read through this provider's context, so it must run before the first
              unlock too (P5 review M5): components-resources 1.9.3 only stores the context and opens APK assets with it, never
              CE storage. Re-check that on every Compose MP upgrade. -->

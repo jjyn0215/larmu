@@ -16,7 +16,7 @@ android {
         applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 2; versionName = "0.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures { compose = true; buildConfig = true; resValues = true }
     // I1: where the API is and how sign-in gets its token. Release: the production origin and real Google sign-in only.
     // Debug: -PlarmuApiBaseUrl=http://<dev host>:8080/api/v1 (cleartext allowed only here, a Tailscale/LAN dev server), and
     // -PlarmuDevAuth=true for a server with AUTH_VERIFIER=dev-insecure (a `dev:<id>` token instead of Google, never in release).
@@ -36,9 +36,17 @@ android {
         }
     }
     buildTypes.forEach { type ->
-        val (clientId, apiKey) = googleServices(file("src/${type.name}/google-services.json"), "app.larmu" + (type.applicationIdSuffix ?: ""))
-        type.buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"$clientId\"")
-        type.buildConfigField("String", "FIREBASE_API_KEY", "\"$apiKey\"")
+        val firebase = googleServices(file("src/${type.name}/google-services.json"), "app.larmu" + (type.applicationIdSuffix ?: ""))
+        type.buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"${firebase.webClientId}\"")
+        type.buildConfigField("String", "FIREBASE_API_KEY", "\"${firebase.apiKey}\"")
+        // I2: the resources the google-services plugin would make, so FirebaseInitProvider sets up FCM (no plugin, no Analytics).
+        // Without a google-services.json there are none and FCM stays off.
+        if (firebase.appId.isNotEmpty()) {
+            type.resValue("string", "google_app_id", firebase.appId)
+            type.resValue("string", "google_api_key", firebase.apiKey)
+            type.resValue("string", "gcm_defaultSenderId", firebase.projectNumber)
+            type.resValue("string", "project_id", firebase.projectId)
+        }
     }
     // Compose MP resources reach the APK twice: as assets (read by the app: strings/bytes assets first, fonts assets only,
     // components-resources-android 1.9.3 DefaultAndroidResourceReader/FontResources) and as Java resources (only the
@@ -65,6 +73,7 @@ dependencies {
     implementation(libs.ktor.client.okhttp)
     implementation(libs.androidx.credentials); implementation(libs.androidx.credentials.play); implementation(libs.googleid)
     implementation(libs.androidx.fragment) // over the 1.2.5 play-services-auth brings (ActivityResult API, lintVitalRelease)
+    implementation(libs.firebase.messaging) // I2: FCM only (FID registration); no Analytics, no google-services plugin
     testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
     testImplementation(libs.sqldelight.sqlite.driver); testImplementation(libs.ktor.client.mock)
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
@@ -76,19 +85,26 @@ dependencies {
  * The web OAuth client ID (client_type 3, Credential Manager's serverClientId) and the Firebase API key for [pkg] from a
  * google-services.json; empty when the file or the entry is missing (a release built without it has no Google sign-in).
  */
-fun googleServices(json: File, pkg: String): Pair<String, String> {
-    if (!json.isFile) return "" to ""
+/** What sign-in (I1) and FCM (I2) take from a variant's google-services.json; empty strings when it is not there. */
+data class FirebaseConfig(val webClientId: String = "", val apiKey: String = "", val appId: String = "", val projectNumber: String = "", val projectId: String = "")
+
+fun googleServices(json: File, pkg: String): FirebaseConfig {
+    if (!json.isFile) return FirebaseConfig()
     @Suppress("UNCHECKED_CAST")
     val root = JsonSlurper().parse(json) as Map<String, Any?>
     @Suppress("UNCHECKED_CAST")
+    val project = root["project_info"] as? Map<String, Any?> ?: emptyMap()
+    @Suppress("UNCHECKED_CAST")
     val client = (root["client"] as List<Map<String, Any?>>).firstOrNull {
         ((it["client_info"] as Map<String, Any?>)["android_client_info"] as Map<String, Any?>)["package_name"] == pkg
-    } ?: return "" to ""
+    } ?: return FirebaseConfig()
     @Suppress("UNCHECKED_CAST")
     val web = (client["oauth_client"] as? List<Map<String, Any?>>).orEmpty().firstOrNull { (it["client_type"] as? Number)?.toInt() == 3 }?.get("client_id") as? String
     @Suppress("UNCHECKED_CAST")
     val key = (client["api_key"] as? List<Map<String, Any?>>).orEmpty().firstOrNull()?.get("current_key") as? String
-    return (web ?: "") to (key ?: "")
+    @Suppress("UNCHECKED_CAST")
+    val appId = (client["client_info"] as Map<String, Any?>)["mobilesdk_app_id"] as? String
+    return FirebaseConfig(web ?: "", key ?: "", appId ?: "", project["project_number"]?.toString() ?: "", project["project_id"]?.toString() ?: "")
 }
 
 // Boundary check on each variant's own APK: the test-only conformance runner must never be packaged, while the shared

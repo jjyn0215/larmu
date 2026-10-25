@@ -28,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap
 object AndroidNetwork {
     class Graph(
         val context: Context, val http: HttpClient, val store: SessionStore, val account: AccountService, val api: LarmuApi, val tokens: IdTokenSource,
-        val ledger: AccountLedger, private val senders: (String) -> OutboxSender,
+        val ledger: AccountLedger, private val senders: (String) -> OutboxSender, channel: PushChannel,
     ) {
         /** Process-lifetime work of the ports (state derived from the session); IO: ledger reads wait for the engine thread. */
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -46,6 +46,21 @@ object AndroidNetwork {
         /** [flush] without waiting (after an off was queued, the app came back). */
         fun send(resume: Boolean = false) { scope.launch { flush(resume) } }
 
+        /** I2: membership epochs for message validation, the FCM address, incoming messages and the REST fetch. */
+        val memberships = MembershipEpochs(context)
+        val push = PushRegistration(context, this, channel)
+        val receiver: PushReceiver by lazy { PushReceiver(context, this) }
+        val fetcher: SyncFetcher by lazy { SyncFetcher(this) }
+
+        /** The account [userId] is over here (signed out, deleted, revoked elsewhere): its data, its session, its FCM registration. */
+        fun endAccount(userId: String) = account.endHere(userId)
+
+        /** What follows the end of an account here, whoever ended it ([AccountService.endHere]). */
+        internal fun ended(userId: String) {
+            push.stop()
+            memberships.clear(userId)
+        }
+
         /** The server-backed ports, one per process like the client (their state outlives an activity). */
         val groups: AndroidGroupsPort by lazy { AndroidGroupsPort(this) }
         val devices: AndroidDevicesPort by lazy { AndroidDevicesPort(context, this) }
@@ -60,7 +75,7 @@ object AndroidNetwork {
             val http = HttpClient(OkHttp) {
                 install(HttpTimeout) { connectTimeoutMillis = 10_000; requestTimeoutMillis = 30_000; socketTimeoutMillis = 30_000 }
             }
-            build(app, http, defaultTokens(app, http))
+            build(app, http, defaultTokens(app, http), FirebasePushChannel(app))
         }.also { graph = it }
     }
 
@@ -68,15 +83,16 @@ object AndroidNetwork {
     private fun defaultTokens(context: Context, http: HttpClient): IdTokenSource =
         devTokens(context) ?: GoogleIdTokens(context, BuildConfig.GOOGLE_SERVER_CLIENT_ID, BuildConfig.FIREBASE_API_KEY, http)
 
-    private fun build(context: Context, http: HttpClient, tokens: IdTokenSource, baseUrl: String = BuildConfig.API_BASE_URL): Graph {
+    private fun build(context: Context, http: HttpClient, tokens: IdTokenSource, channel: PushChannel, baseUrl: String = BuildConfig.API_BASE_URL): Graph {
         val store = SessionStore.get(context)
         val ledger = AccountLedger(context)
         var api: LarmuApi? = null
+        var graph: Graph? = null
         val senders = ConcurrentHashMap<String, OutboxSender>()
         val outbox: (String) -> OutboxSender = { userId -> senders.getOrPut(userId) { OutboxSender(api!!, ledger.outbox(userId)) } }
-        val account = AccountService({ api!! }, store, tokens, { facts(context) }, ledger, outbox)
+        val account = AccountService({ api!! }, store, tokens, { facts(context) }, ledger, outbox, onEnded = { userId -> graph?.ended(userId) })
         api = LarmuApi(http, baseUrl, account, allowCleartext = BuildConfig.ALLOW_CLEARTEXT)
-        return Graph(context, http, store, account, api, tokens, ledger, outbox)
+        return Graph(context, http, store, account, api, tokens, ledger, outbox, channel).also { graph = it }
     }
 
     /** What this device says about itself and the account's display preferences at enrolment (PRD 4 글로벌 형식). */
@@ -95,8 +111,15 @@ object AndroidNetwork {
 
     /** Tests: the client over [http] (a MockEngine) with [tokens] instead of Google. */
     @androidx.annotation.VisibleForTesting
-    fun installForTest(context: Context, http: HttpClient, tokens: IdTokenSource, baseUrl: String = "https://api.test/api/v1"): Graph = synchronized(this) {
-        build(context.applicationContext, http, tokens, baseUrl).also { graph = it }
+    fun installForTest(context: Context, http: HttpClient, tokens: IdTokenSource, baseUrl: String = "https://api.test/api/v1",
+                       channel: PushChannel = NoPush): Graph = synchronized(this) {
+        build(context.applicationContext, http, tokens, channel, baseUrl).also { graph = it }
+    }
+
+    /** Tests: no FCM. */
+    object NoPush : PushChannel {
+        override fun start() = Unit
+        override fun stop() = Unit
     }
 
     @androidx.annotation.VisibleForTesting

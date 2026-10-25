@@ -18,9 +18,9 @@ import app.larmu.shared.protocol.StopOccurrence
 import kotlinx.datetime.Clock
 
 /*
- * FCM side of the M3 → M4 seam (no Firebase SDK yet): how a data message reaches the engine through the shared
- * codec/validator/reducer. The REST side — routes, answers, outbox sending — is the P9 client (`:shared:client`,
- * `OutboxSender` over [LedgerOutboxStore]).
+ * How a message reaches the engine through the shared codec/validator/reducer, whether FCM delivered it (I2,
+ * `net.LarmuMessagingService`) or the REST sync fetched it (`GET /sync`). Routes, answers and outbox sending are the P9 client
+ * (`:shared:client`, `OutboxSender` over [LedgerOutboxStore]).
  */
 
 /** Server state/effect application entry points of the engine (implemented by EngineCore). */
@@ -38,8 +38,13 @@ class PushMessageAdapter(
     private val context: () -> ReceiverContext?,
     private val clock: Clock = Clock.System,
 ) {
-    fun onMessage(data: Map<String, String>): AckRequest? {
-        val decoded = ProtocolCodec.decodeFcmForClient(data)
+    fun onMessage(data: Map<String, String>): AckRequest? = handle(ProtocolCodec.decodeFcmForClient(data))
+
+    /** One event of a `GET /sync` page (the same envelope as FCM carries, as a JSON object). */
+    fun onEvent(json: String): AckRequest? = handle(ProtocolCodec.decodeForClient(json))
+
+    /** A decoded message, from FCM or the REST sync. */
+    fun handle(decoded: ProtocolCodec.ClientDecode): AckRequest? {
         val ctx = context()
         when (decoded) {
             is ProtocolCodec.ClientDecode.Unsupported -> return decoded.eventId?.let { AckRequest(it, AckStatus.UNSUPPORTED, reason = decoded.reason) }

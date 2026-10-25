@@ -77,8 +77,10 @@ class AndroidGroupsPortTest {
         override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
     }
 
+    private var signedInNet: AndroidNetwork.Graph? = null
+
     private fun signedIn(server: Server): AndroidNetwork.Graph {
-        val net = AndroidNetwork.installForTest(context, server.http, NoTokens)
+        val net = AndroidNetwork.installForTest(context, server.http, NoTokens).also { signedInNet = it }
         net.store.save(SessionStore.Session("s-1", me, "d-1", 1, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
         return net
     }
@@ -97,6 +99,7 @@ class AndroidGroupsPortTest {
         val g = list.single()
         assertEquals(listOf(gid, "우리 가족", 3, GroupRole.OWNER, 2), listOf(g.id, g.name, g.color, g.role, g.memberCount))
         assertEquals("민준", g.ownerChange?.fromName)
+        assertEquals(mapOf(gid to 1L), signedInNet!!.memberships.epochs(me), "I2: what a message for the group is checked against")
         val view = assertIs<GroupResult.Ok<app.larmu.ui.platform.GroupView>>(port.group(gid)).value
         assertEquals(listOf(true, false), view.members.map { it.me })
         assertEquals(GroupResult.Failed("NOT_FOUND"), port.group("00000000-0000-4000-8000-000000000999"), "not a member any more: the screen goes back")

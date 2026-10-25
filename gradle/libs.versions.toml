@@ -22,6 +22,8 @@ credentials = "1.6.0"
 googleid = "1.2.1"
 # play-services-auth (credentials-play-services) brings fragment 1.2.5; registerForActivityResult needs 1.3+ (lintVitalRelease).
 fragment = "1.5.7"
+# I2: FCM with Firebase installation ID registration (25.1+, Jun 2026); 26.x needs minSdk 24 (app: 29).
+firebase-messaging = "26.0.1"
 robolectric = "4.16.1"
 androidx-test-core = "1.7.0"
 androidx-test-runner = "1.7.0"
@@ -48,6 +50,7 @@ ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "kto
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
 androidx-credentials-play = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 firebase-admin = { module = "com.google.firebase:firebase-admin", version.ref = "firebase-admin" }
 google-http-client-jackson2 = { module = "com.google.http-client:google-http-client-jackson2", version.ref = "google-http-client" }

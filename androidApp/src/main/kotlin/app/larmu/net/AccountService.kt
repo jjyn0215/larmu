@@ -71,6 +71,7 @@ class AccountService(
     private val facts: () -> DeviceFacts,
     private val ledger: AccountLedger,
     private val outbox: (String) -> OutboxSender,
+    private val onEnded: (String) -> Unit = {},
 ) : SessionAuth {
     private val renewal = Mutex()
 
@@ -156,6 +157,7 @@ class AccountService(
     fun endHere(userId: String) {
         ledger.end(userId)
         if (store.session.value?.userId == userId) store.clear()
+        onEnded(userId)
     }
 
     /**

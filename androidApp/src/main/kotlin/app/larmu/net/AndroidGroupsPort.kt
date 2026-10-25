@@ -66,7 +66,10 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
         network.scope.launch {
             (api.groups() as? ApiResult.Ok)?.let { ok ->
                 val list = ok.value.groups.map { it.summary() }
-                if (network.store.session.value?.userId == userId) state.value = list // an answer for the account that asked
+                if (network.store.session.value?.userId == userId && userId != null) {
+                    network.memberships.replace(userId, ok.value.groups.associate { it.groupId to it.membershipEpoch }) // messages are checked against these
+                    state.value = list // an answer for the account that asked
+                }
             }
         }
     }
@@ -206,6 +209,7 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
     private suspend fun GroupDto.summary(): GroupSummary {
         shareRevisions[groupId] = shareRevision
         val userId = network.store.session.value?.userId
+        userId?.let { network.memberships.put(it, groupId, membershipEpoch) }
         val share = withContext(Dispatchers.IO) {
             userId?.let { network.ledger.serverSharing(it, groupId, shareResponse, shareRevision); network.ledger.sharing(it, groupId) }
         } ?: shareResponse

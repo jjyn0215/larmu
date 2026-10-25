@@ -4,11 +4,16 @@ import android.content.Context
 import app.larmu.client.OutboxEntry
 import app.larmu.client.OutboxStore
 import app.larmu.engine.EngineHost
+import app.larmu.shared.protocol.AckBatch
+import app.larmu.shared.protocol.AckRequest
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.ParticipationDto
+import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.SharingDto
 import app.larmu.storage.LocalLedger
 import app.larmu.storage.LogoutWarning
+import app.larmu.storage.OutboxItem
+import app.larmu.storage.OutboxKind
 import app.larmu.storage.RevocationError
 import app.larmu.storage.RevocationKind
 import app.larmu.storage.RevocationOutboxApi
@@ -45,6 +50,26 @@ class AccountLedger(private val context: Context) {
 
     /** Whether an off of [aggregateId] (the device or the group) still waits for the server. */
     fun offPending(userId: String, kind: RevocationKind, aggregateId: String): Boolean = onLedger { it.hasOpenRevocation(ns(userId), kind, aggregateId) } == true
+
+    /**
+     * Queues the ACKs of messages handled here (I2, `POST /sync/acks`; delivery ≠ applied, PRD 7.3) — sent with the account's
+     * other rows, kept across a restart. The key is the first event's, so FCM delivering the same message twice queues it once.
+     */
+    fun queueAcks(userId: String, acks: List<AckRequest>): Boolean {
+        if (acks.isEmpty()) return false
+        val first = acks.first()
+        val key = "ack:${first.eventId}:${first.status.name}" + if (acks.size > 1) ":${acks.size}" else ""
+        val body = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(acks = acks))
+        return onLedger { it.enqueue(ns(userId), OutboxItem(key, OutboxKind.ACK, first.eventId, body), Clock.System.now()) } == true
+    }
+
+    /** The account's event cursor (`GET /sync`); null before its first snapshot (I3). */
+    fun cursor(userId: String): Long? = onLedger { it.cursor(ns(userId)) }
+
+    fun advanceCursor(userId: String, eventSeq: Long) { onLedger { it.advanceCursor(ns(userId), eventSeq, Clock.System.now()) } }
+
+    /** 410 FULL_SYNC_REQUIRED: the next sync is a snapshot. */
+    fun resetCursor(userId: String) { onLedger { it.resetCursor(ns(userId)) } }
 
     /** Revocations of the account still queued after a failed attempt (the settings screen shows them). */
     fun revocationErrors(userId: String): List<RevocationError> = onLedger { it.revocationErrors(ns(userId)) }.orEmpty()
