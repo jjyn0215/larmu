@@ -41,6 +41,7 @@ class OutboxSenderTest {
         override fun completeConsentRevoke(entry: OutboxEntry, answer: ParticipationDto) = end(entry, answer)
         override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) { receiveOffUnderFence = fence?.locked; end(entry, answer) }
         override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) = end(entry, answer)
+        override fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto) = end(entry, answer)
         override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean {
             val row = rows.single { it.entry.id == entry.id }
             val ends = ApiStatus.endsRow(entry.revocation, status)
@@ -150,6 +151,30 @@ class OutboxSenderTest {
         assertEquals(OutboxSender.Report(0, 1, 0, 0, ApiStatus.Kind.BACKOFF), OutboxSender(server.api(), store, FixedClock(t0)).flush())
         assertEquals("PENDING" to null, store.row("CONSENT_REVOKE").let { it.status to it.lastStatus })
         assertTrue(store.answers.isEmpty())
+    }
+
+    /**
+     * I3 review 3: a leave (OPT_OUT) ends only with its answer read — the participation of that alarm and account, handed to the
+     * store's own completion; an unreadable answer, or one about another alarm, keeps it (same key next time), like a revocation's.
+     */
+    @Test fun aLeaveEndsOnlyWithItsAnswer() = runTest {
+        val store = FakeStore()
+        store.add("OPT_OUT", ALARM, """{"optedIn":false}""")
+        var body = "not json"
+        val server = MockServer { s -> assertEquals("/alarms/$ALARM/participation", s.path); json(body) }
+        val sender = OutboxSender(server.api(), store, FixedClock(t0))
+        assertEquals(OutboxSender.Report(0, 1, 0, 0, ApiStatus.Kind.BACKOFF), sender.flush())
+        assertEquals("PENDING" to null, store.row("OPT_OUT").let { it.status to it.lastStatus })
+        body = participation(alarmId = "3f2504e0-4f89-41d3-9a0c-0305e82c3301")
+        store.row("OPT_OUT").next = t0
+        sender.flush()
+        assertEquals("PENDING", store.row("OPT_OUT").status, "about another alarm: no answer")
+        assertTrue(store.answers.isEmpty())
+        body = participation()
+        store.row("OPT_OUT").next = t0
+        assertEquals(1, sender.flush().sent)
+        assertEquals("OPT_OUT", store.answers.single().first)
+        assertTrue(store.answers.single().second is ParticipationDto, "the store took the answer, not a bare 2xx")
     }
 
     /** 401: the client renews the session once and repeats with the same key; when it cannot, the pass stops as REAUTH. */

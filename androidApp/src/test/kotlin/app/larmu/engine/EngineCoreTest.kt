@@ -820,11 +820,13 @@ class EngineCoreTest {
         assertEquals(false, summary().optedIn)
         assertTrue(joined.optedIn && consent().confirmed.optedIn, "the confirmed value stays the server's")
 
-        // Neither a reconcile nor a newer server value showing it joined brings it back: only the opt-out's answer does (I3).
+        // Neither a reconcile nor the server value our own revoke made brings it back (the leave moves past it); a value changed
+        // elsewhere would (D6, aLeaveTheServerOvertookGivesWayAndTheAlarmRingsHereAgain).
         rig.core.reconcileAll("SYNC")
-        rig.ledger.applyServerConsent(rig.session().ns, joined.copy(revision = 3))
+        rig.ledger.applyServerConsent(rig.session().ns, app.larmu.shared.domain.ConsentPolicy.revoke(joined, setOf(ActionType.DISMISS)))
         rig.core.reconcileAll("SYNC")
         assertTrue(rig.os.armed.isEmpty())
+        assertTrue(rig.ledger.optOutPending(rig.session().ns, groupAlarm), "still waiting to go, on the revision the revoke made")
         assertNull(rig.core.optOut(groupAlarm), "already left")
         assertNull(rig.core.revokeConsent(create(), setOf(ActionType.DISMISS)), "personal alarms have no remote consent")
     }

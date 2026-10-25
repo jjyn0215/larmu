@@ -3,6 +3,7 @@ package app.larmu.storage
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.ConsentPolicy
 import app.larmu.shared.domain.LocalConsent
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.protocol.ParticipationUpdate
@@ -11,6 +12,7 @@ import kotlinx.datetime.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
@@ -142,4 +144,65 @@ class OptOutLedgerTest {
         assertEquals(LogoutWarning(0, 1, 1), ledger.logoutWarning(ns))
     }
 
+
+    // ---------------- I3 review (1st): the rules of following the server ----------------
+
+    /** Both consents on: leaving revokes BOTH, whose answer is two changes (+2, ConsentPolicy.revoke) — still only ours, so it moves. */
+    @Test fun leavingWithBothConsentsMovesPastTheBothRevoke() {
+        val both = joined.copy(allowRemoteSnooze = true, snoozeConsentEpoch = 4, snoozeScope = ActionScope.CONSENTED_GROUP)
+        ledger.saveConsent(ns, LocalConsent(both))
+        ledger.inTransaction {
+            ledger.revokeConsentLocally(ns, alarm, user, ActionType.entries.toSet(), "revoke-key-1", t0)
+            ledger.queueOptOut(ns, both, "optout-key-1", t0)
+        }
+        val answer = ConsentPolicy.revoke(both, ActionType.entries.toSet())
+        assertEquals(5, answer.revision, "one change per consent")
+        ledger.completeConsentRevoke(ns, revokeRow().id, answer)
+        assertTrue(ledger.optOutPending(ns, alarm), "not given up")
+        assertEquals(5, base(optOutRow()).baseRevision)
+        assertEquals(listOf("OPT_OUT"), due(), "and it goes now")
+    }
+
+    /** D6: a scope changed elsewhere with the consents kept is not a revoke — the leave gives way (the scope is not "ours"). */
+    @Test fun aScopeChangedElsewhereIsNotOurRevoke() {
+        val both = joined.copy(allowRemoteSnooze = true, snoozeConsentEpoch = 4)
+        ledger.saveConsent(ns, LocalConsent(both))
+        ledger.queueOptOut(ns, both, "optout-key-1", t0)
+        ledger.applyServerConsent(ns, both.copy(revision = 4, snoozeScope = ActionScope.CONSENTED_GROUP))
+        assertFalse(ledger.optOutPending(ns, alarm))
+        assertTrue(status("optout-key-1").startsWith("DEAD|SUPERSEDED"), status("optout-key-1"))
+    }
+
+    /** Logged out with the leave and its revoke queued, then the same account back: the revoke's answer still moves the leave. */
+    @Test fun aLeaveSurvivesALogoutAndGoesAfterItsRevokeOnTheNextLogin() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        leave()
+        ledger.purgeNamespace(ns)
+        assertEquals(joined, ledger.loadConsent(ns, alarm, user)?.confirmed, "the confirmed copy the queued rows were based on stays with them")
+        ledger.completeConsentRevoke(ns, revokeRow().id, revoked) // resume() after the login, before any snapshot
+        assertEquals(4, base(optOutRow()).baseRevision)
+        assertEquals(listOf("OPT_OUT"), due())
+    }
+
+    /** A moved leave is a new request: tried afresh, due now; a reconnect brings it forward like the revocations. */
+    @Test fun aMovedLeaveStartsAfreshAndAReconnectBringsItForward() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.queueOptOut(ns, joined, "optout-key-1", t0)
+        ledger.fail(optOutRow().id, null, "offline", t0 + 6.hours)
+        assertTrue(due().isEmpty(), "waiting out its backoff")
+        assertEquals(1L, ledger.expediteRevocations(ns, t0), "a reconnect brings it forward")
+        assertEquals(listOf("OPT_OUT"), due())
+        ledger.fail(optOutRow().id, 503, "UNAVAILABLE", t0 + 6.hours)
+        ledger.applyServerConsent(ns, revoked) // a revoke from the web: the leave moves
+        val moved = optOutRow()
+        assertEquals(Triple(0L, null as String?, true), Triple(moved.attempt, moved.last_error, moved.next_attempt_at_ms <= t0.toEpochMilliseconds()))
+    }
+
+    /** I3 review 3: an opt-out ends only with its answer read — never as a bare 2xx. */
+    @Test fun anOptOutNeverEndsWithoutItsAnswer() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.queueOptOut(ns, joined, "optout-key-1", t0)
+        assertFails { ledger.complete(optOutRow().id) }
+        assertTrue(ledger.optOutPending(ns, alarm))
+    }
 }

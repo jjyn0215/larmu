@@ -95,6 +95,7 @@ class AccountLedger(private val context: Context) {
         override fun completeConsentRevoke(entry: OutboxEntry, answer: ParticipationDto) { store { it.completeConsentRevoke(entry, answer) } }
         override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) { store { it.completeReceiveOff(entry, answer) } }
         override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) { store { it.completeShareOff(entry, answer) } }
+        override fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto) { store { it.completeOptOut(entry, answer) } }
         override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean =
             store { it.fail(entry, status, error, nextAttemptAt) } == true
         override fun expediteRevocations(now: Instant) { store { it.expediteRevocations(now) } }

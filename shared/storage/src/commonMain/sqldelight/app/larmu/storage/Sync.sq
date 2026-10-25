@@ -121,9 +121,11 @@ SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'OPT_OUT' AND aggregate_id = 
 countPendingOptOuts:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND kind = 'OPT_OUT';
 
--- An open row moved to a newer base (the opt-out past its own consent revokes): a new body needs a new key.
+-- An open row moved to a newer base (the opt-out past its own consent revokes): a new body under a new key is a new request —
+-- tried afresh and due at once (I3 review 4).
 rebaseOutbox:
-UPDATE outbox SET payload = ?, idempotency_key = ? WHERE id = ? AND status = 'PENDING';
+UPDATE outbox SET payload = ?, idempotency_key = ?, attempt = 0, last_error = NULL, refused_status = NULL, next_attempt_at_ms = 0
+WHERE id = ? AND status = 'PENDING';
 
 countPendingRevocations:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF');
@@ -146,10 +148,11 @@ UPDATE outbox SET attempt = attempt + 1, next_attempt_at_ms = ?, last_error = ?,
 markOutboxDead:
 UPDATE outbox SET status = 'DEAD', last_error = ? WHERE id = ? AND status = 'PENDING';
 
--- Re-login / reconnect (M4 착수 조건 5): open revocations waiting out a backoff (up to 6 hours after a refusal) go first now.
+-- Re-login / reconnect (M4 착수 조건 5): open revocations waiting out a backoff (up to 6 hours after a refusal) go first now,
+-- and so does a leave (I3 review 4; it still waits for its alarm's unsent revokes, selectDueOutbox).
 expediteRevocations:
 UPDATE outbox SET next_attempt_at_ms = :now WHERE owner_ns = :ns AND status = 'PENDING'
-  AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND next_attempt_at_ms > :now;
+  AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT') AND next_attempt_at_ms > :now;
 
 countOutbox:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = ?;
@@ -194,7 +197,10 @@ SELECT * FROM session ORDER BY owner_ns;
 -- this namespace reads them, on the same account's next login, before anything else is sent).
 purgeOutbox: DELETE FROM outbox WHERE owner_ns = ? AND (status <> 'PENDING' OR kind NOT IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT'));
 purgeDrafts: DELETE FROM definition_draft WHERE owner_ns = ?;
-purgeConsent: DELETE FROM consent_state WHERE owner_ns = ?;
+-- The confirmed copy stays for an alarm whose leave is still queued: the answers after the next login (its revokes', the
+-- sync's) are judged against it (I3 review 2). Revokes alone keep the P8 rule: their answer becomes the copy.
+purgeConsent: DELETE FROM consent_state WHERE owner_ns = :ns AND alarm_id NOT IN (
+  SELECT aggregate_id FROM outbox WHERE owner_ns = :ns AND status = 'PENDING' AND kind = 'OPT_OUT');
 purgeDeviceReceive: DELETE FROM device_receive WHERE owner_ns = ?;
 purgeShareState: DELETE FROM share_state WHERE owner_ns = ?;
 purgeCursor: DELETE FROM sync_cursor WHERE owner_ns = ?;

@@ -121,6 +121,51 @@ class ServerContractTest {
         assertEquals(0, ledger.outboxCount(ns, "PENDING"))
     }
 
+    /**
+     * I3 review ①②: both consents on, then a logout before anything went out and the same account back — the BOTH revoke's
+     * answer (two changes, +2) moves the leave, which goes in the same pass on that revision; the confirmed copy it is judged
+     * against stayed through the logout.
+     */
+    @Test fun aLeaveWithBothConsentsGoesAfterALogoutAndLoginOnTheRevisionTheRevokeMade() = runBlocking {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AlarmDatabase.Schema.create(it) }
+        val ledger = LocalLedger(AlarmDatabase(driver))
+        val ns = "account:$user"
+        val alarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val joined = Participation(alarm, user, true, 12, null, allowRemoteDismiss = true, allowRemoteSnooze = true, dismissConsentEpoch = 2, snoozeConsentEpoch = 1)
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.inTransaction {
+            ledger.revokeConsentLocally(ns, alarm, user, ActionType.entries.toSet(), "revoke-both", now)
+            ledger.queueOptOut(ns, joined, "optout-2", now)
+        }
+        ledger.purgeNamespace(ns) // logged out, offline
+        val seen = mutableListOf<String>()
+        val revoked = app.larmu.shared.domain.ConsentPolicy.revoke(joined, ActionType.entries.toSet())
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath.removePrefix("/api/v1")
+            val body = (request.body as? io.ktor.http.content.TextContent)?.text.orEmpty()
+            seen += "${request.method.value} $path ${request.headers["Idempotency-Key"]} $body"
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            fun dto(p: Participation) = app.larmu.shared.protocol.ProtocolJson.strict.encodeToString(
+                app.larmu.shared.protocol.ParticipationDto.serializer(), app.larmu.shared.protocol.ParticipationDto.from(p))
+            when {
+                path.endsWith("/consents/revoke") -> respond(dto(revoked), HttpStatusCode.OK, json)
+                path.endsWith("/participation") -> respond(dto(revoked.copy(optedIn = false, revision = revoked.revision + 1)), HttpStatusCode.OK, json)
+                else -> respond("", HttpStatusCode.NoContent)
+            }
+        }
+        val session = object : SessionAuth {
+            override fun current() = SessionCredentials("session-token", user)
+            override suspend fun reauthenticate(rejected: SessionCredentials) = false
+        }
+        val sender = OutboxSender(LarmuApi(HttpClient(engine), "https://api.test/api/v1", session), LedgerOutboxStore(ledger, ns, user), clock, Random(3))
+        assertEquals(2, sender.resume().sent, "after the login: the revoke, then the leave") // before any snapshot
+        assertEquals(14, revoked.revision)
+        assertEquals("PUT /alarms/$alarm/participation optout-2:r14", seen[1].substringBefore(" {"))
+        assertEquals(true, seen[1].contains("\"baseRevision\":\"14\""), seen[1])
+        assertEquals(false, ledger.optOutPending(ns, alarm))
+        assertEquals(false, ledger.loadConsent(ns, alarm, user)!!.confirmed.optedIn)
+    }
+
     /** s1-verification 10.6 M4 착수 조건 2·3·5 end to end: the client sender over the real ledger (in-memory SQLite, MockEngine). */
     @OptIn(RevocationOutboxApi::class)
     @Test fun theSenderHandsAnswersAndStatusesToTheLedger() = runBlocking {

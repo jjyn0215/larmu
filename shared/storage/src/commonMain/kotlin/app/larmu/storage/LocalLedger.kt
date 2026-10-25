@@ -7,6 +7,7 @@ import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmRecord
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.CancelReason
+import app.larmu.shared.domain.ConsentPolicy
 import app.larmu.shared.domain.ConsentSource
 import app.larmu.shared.domain.DefinitionDraft
 import app.larmu.shared.domain.DraftContent
@@ -536,10 +537,11 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     /**
      * A newer server participation [server] reached the copy (it was [before]): what it means for an open leave of that alarm.
-     * Not newer than the leave's base: nothing. Not participating: the server has it already, the row ends. Exactly one change
-     * that only turned consents off (our queued revoke, or a revoke elsewhere): the leave moves to that revision, with a new key.
-     * Anything else (joined again elsewhere, another interval, two changes at once): D6, the leave is dropped and the server value
-     * stands — the alarm rings here again as it says.
+     * Not newer than the leave's base: nothing. Not participating: the server has it already, the row ends. Exactly the revoke of
+     * the consents that went off and nothing else (our queued revoke — one or both consents — or a revoke elsewhere; judged by the
+     * shared [ConsentPolicy.revoke], so revisions, epochs and scopes all match): the leave moves to that revision, with a new key.
+     * Anything else (joined again elsewhere, another interval, a scope changed with the consents kept, more changes at once): D6,
+     * the leave is dropped and the server value stands — the alarm rings here again as it says.
      */
     private fun followServer(ns: String, before: Participation?, server: Participation) {
         val row = sync.selectOpenOptOut(ns, server.alarmId).executeAsOneOrNull() ?: return
@@ -547,17 +549,17 @@ class LocalLedger(private val db: AlarmDatabase) {
         when {
             base != null && server.revision <= base -> Unit
             !server.optedIn -> sync.markOutboxDone(row.id)
-            base != null && before != null && before.revision == base && server.revision == base + 1 && revokedOnly(before, server) ->
+            base != null && before != null && before.revision == base && revokedOnly(before, server) ->
                 sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
             else -> sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id)
         }
     }
 
-    /** [after] is [before] with consents turned off and nothing else (participation, interval, membership) changed. */
-    private fun revokedOnly(before: Participation, after: Participation): Boolean =
-        after.copy(revision = before.revision, allowRemoteDismiss = before.allowRemoteDismiss, allowRemoteSnooze = before.allowRemoteSnooze,
-            dismissConsentEpoch = before.dismissConsentEpoch, snoozeConsentEpoch = before.snoozeConsentEpoch, dismissScope = before.dismissScope,
-            snoozeScope = before.snoozeScope) == before && (!after.allowRemoteDismiss || before.allowRemoteDismiss) && (!after.allowRemoteSnooze || before.allowRemoteSnooze)
+    /** [after] is exactly [before] with the consents that went off revoked (the shared rule: one change each), nothing else. */
+    private fun revokedOnly(before: Participation, after: Participation): Boolean {
+        val turnedOff = ActionType.entries.filter { before.allows(it) && !after.allows(it) }.toSet()
+        return turnedOff.isNotEmpty() && after == ConsentPolicy.revoke(before, turnedOff)
+    }
 
     private fun optOutBody(p: Participation, baseRevision: Long): String = ProtocolJson.strict.encodeToString(ParticipationUpdate.serializer(),
         ParticipationUpdate(false, p.snoozeMinutes, ActionScope.SELF_DEVICES, ActionScope.SELF_DEVICES, allowRemoteDismiss = false, allowRemoteSnooze = false,
@@ -700,10 +702,14 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     fun due(ns: String, now: Instant, limit: Long = 50): List<Outbox> = sync.selectDueOutbox(ns, now.toEpochMilliseconds(), limit).executeAsList()
 
-    /** A 2xx for any other row. A revocation ends only together with its answer ([completeConsentRevoke], [completeReceiveOff], [completeShareOff]). */
+    /**
+     * A 2xx for any other row. A revocation ends only together with its answer ([completeConsentRevoke], [completeReceiveOff],
+     * [completeShareOff]), and so does a leave ([completeOptOut]): ended bare, the alarm would ring here again before the
+     * participation it answered is known.
+     */
     fun complete(id: Long) {
         val kind = sync.selectOutboxById(id).executeAsOneOrNull()?.kind ?: return
-        require(!OutboxRouting.isRevocation(kind)) { "a $kind row ends only together with the server answer" }
+        require(!OutboxRouting.isRevocation(kind) && kind != OutboxKind.OPT_OUT.name) { "a $kind row ends only together with the server answer" }
         sync.markOutboxDone(id)
     }
 
@@ -733,8 +739,8 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     /**
      * Re-login or reconnect (design/final 로그아웃·재로그인: revocations go before anything else): every open revocation of [ns]
-     * waiting for a later attempt is due at [now] again, a refused one too (its backoff runs up to 6 hours). Other rows keep their
-     * backoff. Returns the number of rows moved.
+     * waiting for a later attempt is due at [now] again, a refused one too (its backoff runs up to 6 hours), and an open leave
+     * (OPT_OUT, still after its alarm's revokes). Other rows keep their backoff. Returns the number of rows moved.
      */
     fun expediteRevocations(ns: String, now: Instant): Long = sync.expediteRevocations(now.toEpochMilliseconds(), ns).value
 
@@ -776,7 +782,9 @@ class LocalLedger(private val db: AlarmDatabase) {
 
     /**
      * Logout/account switch: removes exactly one namespace (reservations are cancelled by the adapter first), drafts included
-     * (the user chose "초안 버리고 로그아웃"). Pending revocations and opt-outs stay for the same account's next login.
+     * (the user chose "초안 버리고 로그아웃"). Pending revocations and opt-outs stay for the same account's next login, and with a
+     * leave the confirmed copy of that alarm's participation it was based on (I3 review 2): the answers after the next login (its
+     * revokes', the sync's) are judged against it, before any snapshot.
      */
     fun purgeNamespace(ns: String) = db.transaction {
         listOf(sync::purgeOutbox, sync::purgeDrafts, sync::purgeConsent, sync::purgeDeviceReceive, sync::purgeShareState, sync::purgeCursor,

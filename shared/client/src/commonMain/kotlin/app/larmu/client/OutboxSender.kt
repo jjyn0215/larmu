@@ -42,6 +42,12 @@ interface OutboxStore {
     fun completeShareOff(entry: OutboxEntry, answer: SharingDto)
 
     /**
+     * A leave's (OPT_OUT, `PUT participation`) 2xx: [answer] is the participation after it — taken with the row's end, never a
+     * bare one (I3 review 3: the alarm must not ring here again before its participation is known).
+     */
+    fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto)
+
+    /**
      * Any other outcome, status as it came ([status] null: no usable answer). The store ends the row only when
      * [ApiStatus.endsRow] says so — the sender never ends a row itself. Returns true if the row ended.
      */
@@ -181,7 +187,7 @@ class OutboxSender(
         return Step(ended = ended, stop = kind.takeIf { it == ApiStatus.Kind.BACKOFF || it == ApiStatus.Kind.REAUTH })
     }
 
-    /** Hands a 2xx to the store; false if the answer of a revocation cannot be read or is about another target or account. */
+    /** Hands a 2xx to the store; false if the answer of a revocation or a leave cannot be read or is about another target or account. */
     private fun settle(row: OutboxEntry, body: String): Boolean {
         val read = ProtocolJson.tolerant
         when (row.kind) {
@@ -197,6 +203,11 @@ class OutboxSender(
             "SHARE_OFF" -> {
                 val answer = runCatching { read.decodeFromString(SharingDto.serializer(), body) }.getOrNull()?.takeIf { it.groupId == row.aggregateId } ?: return false
                 store.completeShareOff(row, answer)
+            }
+            "OPT_OUT" -> {
+                val answer = runCatching { read.decodeFromString(ParticipationDto.serializer(), body) }.getOrNull()
+                    ?.takeIf { it.alarmId == row.aggregateId && it.userId == store.ownerUserId } ?: return false
+                store.completeOptOut(row, answer)
             }
             else -> store.complete(row, body)
         }
