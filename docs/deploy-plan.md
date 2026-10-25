@@ -12,7 +12,7 @@
 | 1 | 1절 묶음을 한 번에 배포 | 승인 | Flyway V3·V4·V5가 서버 기동 때 **자동 적용**된다. 초대 영수증 봉인은 **운영 DB 행을 바꾸고 롤백 비호환**이다(4.3) |
 | 2 | 사전 조건(2절)의 사용자 작업 | `APP_MASTER_KEY` VM 외부 보관 — **사용자 확인 완료(2026-10-24)** | 키를 잃으면 봉인 영수증·세션·초대·푸시 토큰 암호문을 모두 못 연다 |
 | 3 | 배포 전 로컬 리허설(2.4) | **완료**(8절) | `6099b94` ↔ `9e814b0`로 V2 → V5 → 코드 되돌리기 → 재상향 → 스키마 되돌리기 → 재상향 모두 통과. 리허설 중 서버 수정 1건(`unseal-receipts`, 리뷰 대상) |
-| 4 | HTTPS 방식(5절) | **(a) Cloudflare Tunnel + `larmu.app`**, 베타 전까지 Cloudflare Access로 제한 | 사용자 작업: 터널 토큰, Access 정책, Firebase 승인 도메인 |
+| 4 | HTTPS 방식(5절) | **(a) Cloudflare Tunnel + `larmu.app`**, 베타 전까지 Cloudflare Access로 제한 — **사용자 승인 2026-10-25**(5.3.1 A). 구현은 브랜치 `i4`, 절차는 3.8·4.6 | 사용자 작업: 3.8.1(터널·토큰·경로·Access·Firebase 승인 도메인). 배포는 별도 승인 |
 | 5 | HTTPS 전 임시 확인 경로 | SSH 로컬 포워드로 `http://localhost:<port>` | 브라우저가 secure context로 보므로 웹 로그인·보조 울림을 HTTPS 없이 수동 확인할 수 있다(5.4) |
 
 예상 중단: 서버 컨테이너 교체와 V3~V5 적용 동안 API가 약 1~2분 응답하지 않는다(대상 테이블이 작아 마이그레이션은 수 초).
@@ -72,7 +72,7 @@ $H ./gradlew :shared:storage:jvmTest --no-daemon
 $H pnpm -C web build && $H pnpm -C web test && LARMU_CADDY=<caddy 2.10.0> $H pnpm -C web test:e2e
 s=$(mktemp -d); mkdir -p "$s/deploy" "$s/web"
 cp -a server/build/install/server "$s/server"; cp -a web/dist "$s/web/dist"
-cp -a deploy/compose.oracle.yaml deploy/Caddyfile deploy/server-runtime.Dockerfile deploy/backup "$s/deploy/"
+cp -a deploy/compose.oracle.yaml deploy/Caddyfile deploy/server-runtime.Dockerfile deploy/backup "$s/deploy/"   # cloudflared.env는 release에 넣지 않는다(3.8.1 B)
 tar -C "$s" -czf "$HOME/letsalarm-$ID.tgz" . && sha256sum "$HOME/letsalarm-$ID.tgz"
 scp "$HOME/letsalarm-$ID.tgz" ubuntu@100.89.229.73:letsalarm/releases/
 cd - && git worktree remove --force "$w" && rm -rf "$s"   # worktree 안에 복사한 web/.env.local도 함께 지운다
@@ -168,6 +168,111 @@ ln -sfn "$release" "$base/current"
 | 로그 | server·caddy 로그에 토큰·키·`.env` 값 흔적 없음 | 없음 |
 
 결과는 `~/letsalarm/records/<ID>-*.txt`에 개수·상태만 남긴다. 이전 release·이미지와 3.3 백업은 검증이 끝날 때까지 지우지 않는다.
+
+### 3.8 HTTPS 전환 — Cloudflare Tunnel + `larmu.app` (I4, 5.3 (a)·5.3.1 A, 사용자 승인 2026-10-25)
+
+구현은 브랜치 `i4`다. 이 절은 **배포 승인 뒤** 순서이고, 3.8.1은 사용자가 하는 일이다. 바뀌는 것은 다음과 같다.
+- `compose.oracle.yaml`:
+  - 서비스 `cloudflared`를 더한다. `cloudflare/cloudflared:2026.10.3@sha256:faa8e0a1…`(amd64·arm64 multi-arch index)에 `tunnel --no-autoupdate run`을 쓰고, 100MiB/0.05 CPU다. 포트는 없고, 프로필 `tunnel`이 켜져 있을 때만 뜬다.
+  - 네트워크 `tunnel`을 더한다(cloudflared와 caddy만). caddy 리소스는 그대로이고 backup은 400MiB/0.05 CPU가 된다. 줄인 몫이 cloudflared로 간다.
+- `Caddyfile`: 내부 리스너 `:8081`을 더한다(호스트에 공개하지 않음, HSTS는 이 리스너에만). `/.well-known/*`는 정적 파일만 내주고, 없는 파일은 404다.
+
+**전후 영향**
+- postgres·server 설정 해시는 그대로다(`config --hash '*'`로 확인). 그래서 터널을 붙여도 postgres는 재생성되지 않는다. caddy·backup만 재생성된다.
+- 쿠키 전환(②)은 `.env`를 바꾸므로 server가 재생성된다.
+
+| 대상 | 클라이언트 주소(레이트리밋 키) | 쿠키·Origin |
+|---|---|---|
+| `https://larmu.app` → Cloudflare 엣지 → cloudflared → `caddy:8081` | `CF-Connecting-IP`. 사설 피어(cloudflared)에서 왔고 올바른 IP일 때만 Caddy `{client_ip}`가 된다. 그 값을 `X-Forwarded-For` 한 줄로 **덮어써** 서버에 넘긴다. 서버는 마지막 항목만 믿는다(review M-1). `CF-Connecting-IP` 헤더는 서버로 넘기지 않는다 | 전환 뒤 `__Host-la_session`(Secure), `WEB_ORIGINS=https://larmu.app` |
+| `http://100.89.229.73` / `http://oracle-test3`(Tailscale `:80`) | 피어 주소 `{remote_host}`. 클라이언트가 보낸 `X-Forwarded-For`·`CF-Connecting-IP`는 무시한다 | 전환 뒤 이 출처의 웹 로그인은 안 된다(Origin 불일치, Secure 쿠키). health·운영 점검과 Android(bearer)는 그대로 |
+
+로컬 검증(2026-10-25):
+- `caddy validate`: compose와 같은 이미지·같은 2.10.0 바이너리 모두 통과.
+- 2.10.0 바이너리로 `:80`·`:8081` 헤더 시험: `:8081`은 CF 값을 넘기고 `Strict-Transport-Security: max-age=31536000`이 붙는다. `:80`은 피어 주소이고 HSTS가 없다. CF 헤더가 없거나 IP가 아니면 피어 주소로 간다. IPv6 그대로, assetlinks 200 JSON, 없는 well-known 404.
+- e2e `caddy.spec.ts` 3개 통과.
+- 서버 `ClientAddressTest`: 서버에 닿은 `CF-Connecting-IP`는 읽지 않고, Caddy가 준 주소마다 따로 센다.
+- 터널 자체(Cloudflare 연결)는 토큰이 없어 시험하지 않았다.
+
+**① 터널 켜기 (V, 쿠키는 아직 그대로)**: 3.8.1의 A·B(터널·토큰)를 마친 뒤 한다.
+```bash
+base="$HOME/letsalarm"; release="$(readlink -f "$base/current")"   # i4가 든 release
+test "$(stat -c %a "$base/cloudflared.env")" = 600 && grep -c '^TUNNEL_TOKEN=' "$base/cloudflared.env"   # 1(값은 출력하지 않는다)
+cp -p "$base/.env" "$base/.env.bak-i4-$(date -u +%Y%m%dT%H%M%SZ)"
+# .env에 두 줄을 더한다(값은 비밀이 아니다): COMPOSE_PROFILES=tunnel, CLOUDFLARED_ENV_FILE=/home/ubuntu/letsalarm/cloudflared.env
+dc config --quiet && dc config --hash '*'          # postgres·server 해시가 전과 같은지(3.2 기록과 비교)
+dc up -d --no-build --dry-run                        # 재생성 대상: caddy·backup, 새로 cloudflared
+dc up -d --no-build --wait --wait-timeout 180
+dc ps cloudflared                                    # healthy(`cloudflared tunnel ready`)
+dc logs --tail 50 cloudflared | grep -c 'Registered tunnel connection'   # 1 이상(토큰 흔적이 없는지도 본다)
+```
+확인(사용자 PC, tailnet 밖이어도 됨):
+- `https://larmu.app/`: Access 로그인 화면이 나오고, 허용 이메일로 통과한 뒤 앱 화면이 보인다. 응답에 `Strict-Transport-Security: max-age=31536000`이 있다.
+- `curl -s -o /dev/null -w '%{http_code}' https://larmu.app/api/health`: Access 쿠키가 없으면 Access가 막는다(보통 **302**, Access 로그인으로 보냄). 서버의 200/401이 나오면 Access 설정이 잘못된 것이니 터널을 내린다(4.6).
+- `curl -s -o /dev/null -w '%{http_code}' https://larmu.app/.well-known/assetlinks.json`: Access 우회. 파일이 아직 없으면 404, 넣은 뒤에는 200이다(Access 302가 아니어야 한다).
+- `http://100.89.229.73/api/health`: 200(Tailscale 경로 그대로).
+
+이 단계만으로는 웹 로그인이 `https://larmu.app`에서 아직 안 된다(`WEB_ORIGINS`에 없음). 기존 HTTP 경로는 그대로 쓴다.
+
+**② 웹을 HTTPS로 전환 (V)**: 3.8.1의 C(Firebase 승인 도메인)를 마친 뒤 한다.
+```bash
+cp -p "$base/.env" "$base/.env.bak-i4c-$(date -u +%Y%m%dT%H%M%SZ)"
+# .env에서 두 줄만 바꾼다(다른 줄·값은 출력하지 않는다):
+#   WEB_ORIGINS=https://larmu.app        ← 임시 Origin http://localhost:18080(5.4)과 http://100.89.229.73,http://oracle-test3을 뺀다
+#   WEB_COOKIE_SECURE=true                ← 쿠키 이름이 __Host-la_session이 된다
+grep -E '^(WEB_ORIGINS|WEB_COOKIE_SECURE)=' "$base/.env"   # 이 두 줄만 확인
+dc up -d --no-build --no-deps --wait --wait-timeout 180 server
+```
+- 영향: 기존 웹 세션은 모두 한 번 끝난다(쿠키 이름이 바뀌어 옛 `la_session`을 서버가 보지 않음). 사용자는 `https://larmu.app`에서 다시 로그인한다. 무료는 웹 세션이 1개라, 남아 있던 HTTP 탭의 세션은 새 로그인에 밀려 `SESSION_REVOKED`를 받는다.
+- Android 세션(bearer)은 영향이 없다. 베타 전 앱은 Tailscale HTTP로 붙는다(5.3.1 ①).
+- **5.4의 임시 경로(`ssh -L 18080` + `http://localhost:18080`)는 이 단계에서 끝난다.** `WEB_ORIGINS`에서 빠졌고, Secure 쿠키는 HTTP로 오가지 않는다. 사용자 PC의 포워드 명령도 더 쓰지 않는다.
+- 스모크(사용자 PC):
+  - `https://larmu.app`에서 Access를 거쳐 Google 로그인하면 기기 화면에 웹 행 이름이 “Chrome · Windows” 형식으로 보인다. 개발자 도구에서 쿠키 `__Host-la_session`이 Secure·HttpOnly·SameSite=Strict다. 알람 하나를 만들고 고친다.
+  - 웹 보조 울림은 6절 M3다. SSE `/api/v1/events`가 끊기지 않고 15초 heartbeat가 오는지 본다(Cloudflare를 거친 스트림).
+  - `http://100.89.229.73`에서 웹 로그인을 시도하면 거절된다(403 `ORIGIN_DENIED`, 의도된 동작).
+- 결과는 `~/letsalarm/records/<ID>-i4.txt`에 상태만 남긴다.
+
+#### 3.8.1 사용자 작업 체크리스트 (Cloudflare·Firebase, 에이전트는 하지 않음)
+
+메뉴 이름은 2026-10-25 Cloudflare 문서 기준이다([터널 만들기](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/), [Access 앱](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/), [정책](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/), [경로 우선순위](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/), [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)). 화면이 다르면 같은 이름의 항목을 찾는다. `larmu.app`이 Cloudflare 계정에 **활성 영역(zone)**으로 있어야 한다(경로 추가의 전제).
+
+**A. 터널 만들기**
+1. Cloudflare 대시보드 → **Zero Trust**(Cloudflare One) → **Networking** → **Tunnels** → **Create a tunnel**.
+2. 이름에 `letsalarm-oracle`을 입력하고 **Create Tunnel**을 누른다. 설치 화면에서 OS로 **Docker**를 고른다. 보이는 명령 `docker run … tunnel --no-autoupdate run --token <TOKEN>`에서 **`<TOKEN>`만** 쓴다. 명령 자체는 실행하지 않는다. 컨테이너는 우리 compose가 띄운다.
+3. 토큰은 채팅·메모·스크린샷에 남기지 않는다. 노출됐으면 그 터널의 토큰을 새로 만들고(rotate) 옛 토큰은 버린다.
+
+**B. 토큰을 VM으로 보내기 (사용자 PC → VM, stdin 파이프, 600)**
+```bash
+# 사용자 PC(tailnet). 토큰은 프롬프트로만 입력하고(화면·history에 남지 않음) 파이프로만 보낸다.
+read -rs -p 'tunnel token: ' T; printf 'TUNNEL_TOKEN=%s\n' "$T" |
+  ssh ubuntu@100.89.229.73 'umask 077; t=$(mktemp ~/letsalarm/.cloudflared.env.XXXXXX); cat > "$t"; chmod 600 "$t"; mv "$t" ~/letsalarm/cloudflared.env'; unset T
+ssh ubuntu@100.89.229.73 'stat -c "%a %s" ~/letsalarm/cloudflared.env'   # 600, 0보다 큰 크기(내용은 보지 않는다)
+```
+
+**C. 경로(Published application route) — `larmu.app` → `http://caddy:8081`**
+1. **Networking** → **Tunnels** → `letsalarm-oracle` → **Routes** 탭 → **Add route** → **Published application**.
+2. **Subdomain**은 비우고(apex `larmu.app`), **Domain**은 `larmu.app`, **Path**는 비운다. **Service URL**은 `http://caddy:8081`이다(`:80`이 아니다 — 클라이언트 주소와 HSTS가 이 리스너에만 있다). 그다음 **Add route**를 누른다.
+3. DNS 레코드(`larmu.app` → 터널)는 경로를 추가할 때 생긴다. 같은 이름의 기존 레코드가 있으면 충돌하므로 미리 지우거나 확인한다.
+4. 터널 상태가 **Healthy**인지는 3.8 ① 뒤에 본다.
+
+**D. 로그인 방법 (Access용)**
+- **Zero Trust** → **Integrations** → **Identity providers** → 추가 → **One-time PIN**(이메일로 받는 코드). 이미 쓰는 IdP(Google 등)가 있으면 그것을 써도 된다.
+
+**E. Access — 호스트 전체(`/api/*` 포함)를 허용 이메일만 (5.3.1 A)**
+1. **Zero Trust** → **Access controls** → **Policies** → **Add a policy**. 이름은 `larmu-beta-allow`, **Action**은 **Allow**, **Rules**는 Include → **Emails**에 베타 허용 이메일(사용자 본인 + 시험자)을 넣는다. **Session duration**은 24시간을 권장한다(웹은 만료되면 Access 로그인을 다시 거친다). 그다음 **Save**.
+2. **Add a policy**를 한 번 더 한다. 이름은 `larmu-assetlinks-bypass`, **Action**은 **Bypass**, Include → **Everyone**. 그다음 **Save**.
+3. **Access controls** → **Applications** → **Create new application** → **Self-hosted and private**. 이름은 `larmu.app`이다. **Add public hostname**에서 Domain `larmu.app`, Path는 비운다(apex와 그 아래 전부). 정책은 `larmu-beta-allow`, 로그인 방법은 D의 것. **Create**.
+4. 같은 방법으로 앱을 하나 더 만든다. 이름은 `larmu.app assetlinks`, public hostname Domain `larmu.app`, **Path** `.well-known/assetlinks.json`(정확히 이 파일 하나), 정책은 `larmu-assetlinks-bypass`.
+   - 더 구체적인 경로가 우선한다.
+   - Bypass 요청은 Access 로그에 남지 않는다. 그래서 이 경로는 정적 파일만 내주게 해 두었다(Caddyfile `/.well-known/*`, 없으면 404, API·앱 화면에 닿지 않음).
+5. 확인은 3.8 ①의 세 `curl`이다: 앱 화면은 Access 로그인, `/api/health`는 302, `assetlinks.json`은 404 또는 200.
+- Android 앱은 베타 전에 Access를 통과하지 않는다. tailnet 기기는 Tailscale HTTP를 쓴다(5.3.1 ①). tailnet 밖 시험자가 생기면 Access 서비스 토큰을 만들어 정책에 Service Auth를 더한다. 이것은 별도 작업이고 메뉴는 그때 문서로 확인한다(5.3.1 ②).
+
+**F. Firebase 승인 도메인**
+- Firebase 콘솔 → 프로젝트 `letsalarm-dev` → **Authentication** → **Settings** → **Authorized domains** → **Add domain** → `larmu.app`. 콘솔 문구가 다르면 같은 이름의 항목을 찾는다.
+- `authDomain`(`LARMU_FIREBASE_AUTH_DOMAIN`, CSP `frame-src`)은 그대로 프로젝트의 auth 도메인이다.
+- (권장) Google Cloud 콘솔에서 웹 API 키를 HTTP referrer `https://larmu.app/*`·`http://localhost:*`로 제한한다(5.3 표).
+
+**G. 끝난 뒤 알려 줄 것(값 말고 사실만)**: 터널 이름, 토큰 파일 전송 완료(600), 경로 `larmu.app → http://caddy:8081`, Access 앱 2개와 허용 이메일 수, Firebase 승인 도메인 추가 완료. 그다음 에이전트가 배포 승인을 받아 3.8 ①·②를 한다.
 
 ## 4. 롤백
 
@@ -282,6 +387,30 @@ prevc up -d --no-build --wait
 이 경우 배포 뒤의 모든 쓰기(알람·그룹·초대·가입)를 잃는다. 그 사이의 철회는 외부 철회 원장으로 `reapply-revocations`를 다시 적용해야 한다(M3 복구 런북 5).
 **파괴적이므로 사용자 승인 후에만** 한다. 대부분은 4.2로 충분하고, 4.5는 스키마 자체가 원인일 때만 쓴다.
 
+### 4.6 HTTPS 되돌리기 (I4)
+
+**터널만 내리기** — `larmu.app`만 닫고 Tailscale HTTP와 데이터는 그대로 둔다. 서버·DB는 건드리지 않는다.
+```bash
+dc stop cloudflared          # 곧바로 larmu.app이 Cloudflare 오류 페이지(1033 등)가 된다
+# 계속 내려 둘 때: .env의 COMPOSE_PROFILES에서 tunnel을 빼고(다음 up에 다시 뜨지 않게)
+dc rm -sf cloudflared
+```
+- 대시보드에서 경로를 지우거나 터널을 지우는 것은 선택이고 사용자 몫이다. 토큰이 의심되면 터널 토큰을 새로 만든다.
+- 쿠키를 이미 전환(②)했다면 터널을 내리는 동안 **웹 로그인은 어디서도 안 된다**(`WEB_ORIGINS`에 HTTP 출처가 없음). 웹을 계속 쓰려면 아래 쿠키 되돌리기도 함께 한다. Android(bearer)는 영향이 없다.
+
+**쿠키·Origin 되돌리기** — ②를 거꾸로 한다.
+```bash
+cp -p "$base/.env.bak-i4c-<시각>" "$base/.env"    # ② 직전 백업(WEB_ORIGINS·WEB_COOKIE_SECURE 두 줄만 다름)
+grep -E '^(WEB_ORIGINS|WEB_COOKIE_SECURE)=' "$base/.env"
+dc up -d --no-build --no-deps --wait --wait-timeout 180 server
+```
+- 영향: `__Host-la_session` 세션이 모두 한 번 끝나고, 사용자는 HTTP 출처에서 다시 로그인한다. 다시 HTTPS로 갈 때도 한 번 더 끝난다(전환할 때마다 웹 로그인 1회).
+- 서버 DB에는 세션 행이 남아도 해가 없다(만료·철회 규칙 그대로).
+
+**release까지 되돌리기**:
+- i4 전 release로 4.2처럼 내린다. 옛 `compose.oracle.yaml`에는 `cloudflared`와 `tunnel` 네트워크가 없다. 그래서 먼저 위 “터널만 내리기”로 cloudflared를 지운다. 옛 compose로 `up` 하면 cloudflared가 orphan으로 남으므로 `--remove-orphans`는 쓰지 않는다(다른 서비스 영향을 피함). 그 뒤 `docker network rm letsalarm_tunnel`은 cloudflared·caddy가 그 네트워크에서 빠진 뒤에만 한다(우리 프로젝트의 네트워크만, 전역 prune 금지).
+- backup은 옛 compose의 500MiB/0.10으로 돌아간다(재생성). postgres는 재생성되지 않는다.
+
 ## 5. HTTPS(I4) 선택지
 
 ### 5.1 왜 필요한가
@@ -297,7 +426,7 @@ Play 개인정보처리방침 URL, 초대 App Links(`https://larmu.app/invite`, 
 | 주소 | `https://larmu.app` (제품 주소 그대로) | `https://<호스트>.<tailnet>.ts.net` (나중에 다시 바꿔야 함) |
 | VM 변경 | Compose 프로젝트 `letsalarm` 안에 `cloudflared` 컨테이너 1개(아웃바운드 연결만, 호스트 포트·방화벽 무변경) | 호스트에서 `tailscale cert` 실행(호스트 명령, sudo/operator 필요할 수 있음), 인증서·키 파일 마운트, **새 포트 443 publish**(100.89.229.73, 비어 있는지 확인), 90일마다 갱신(수동 또는 호스트 타이머 = 호스트 변경) |
 | TLS 종료 | Cloudflare 엣지. Cloudflare가 요청 내용(쿠키·알람 제목)을 처리하므로 개인정보처리방침에 처리자로 적는다 | VM의 Caddy(제3자 없음) |
-| 사용자 작업 | Cloudflare Zero Trust에서 터널 생성 → **토큰**(VM `~/letsalarm/cloudflared.env` 600, stdin 파이프로 전송). Public Hostname `larmu.app` → `http://caddy:80`(DNS CNAME 자동). **Access** 애플리케이션과 허용 이메일 정책. **Firebase 승인 도메인에 `larmu.app` 추가** | Tailscale 관리 콘솔에서 MagicDNS·HTTPS Certificates 켜기, 호스트 명령 승인, **Firebase 승인 도메인에 ts.net 이름 추가**. 인증서 투명성 로그에 tailnet 이름이 공개된다 |
+| 사용자 작업 | Cloudflare Zero Trust에서 터널 생성 → **토큰**(VM `~/letsalarm/cloudflared.env` 600, stdin 파이프로 전송). Published application route `larmu.app` → `http://caddy:8081`(내부 리스너, 5.3. DNS 레코드 자동). **Access** 애플리케이션과 허용 이메일 정책. **Firebase 승인 도메인에 `larmu.app` 추가** | Tailscale 관리 콘솔에서 MagicDNS·HTTPS Certificates 켜기, 호스트 명령 승인, **Firebase 승인 도메인에 ts.net 이름 추가**. 인증서 투명성 로그에 tailnet 이름이 공개된다 |
 | 장점 | 제품 목표(D3·I4)와 같음, 방화벽 무변경, 엣지 TLS·DDoS 완화, Access로 베타 전 차단 | 공개 노출 없음, 제3자 TLS 종료 없음, HTTPS 전용 기능의 내부 시험만이라면 빠름 |
 | 단점 | Cloudflare 의존, 컨테이너 1개 추가(메모리 약 64MiB — 기존 서비스·OS 보호 예산 4GB/0.60 CPU를 건드리지 않고 **우리 앱 예산 안에서** 떼어 낸다), 클라이언트 IP 처리 변경 필요, Android 앱이 Access를 통과하는 방법 필요(5.3) | 실사용자 불가, 호스트 수준 작업과 갱신 부담, `larmu.app` 작업은 결국 다시 해야 함. Funnel로 공개해도 ts.net 주소·대역폭 제한이라 비권장 |
 
@@ -333,7 +462,7 @@ Play 개인정보처리방침 URL, 초대 App Links(`https://larmu.app/invite`, 
 
 사용자 PC에서 `ssh -N -L 18080:100.89.229.73:80 ubuntu@100.89.229.73`로 포워드한 뒤 `http://localhost:18080`을 연다.
 `localhost`는 secure context이고 Firebase 기본 승인 도메인이라, 웹 Google 로그인·보조 울림(T 표)을 HTTPS 없이 확인할 수 있다.
-필요한 것은 `WEB_ORIGINS`에 `http://localhost:18080`을 더하는 것뿐이다(Secure 쿠키는 끈 채). 제품 경로가 아니라 확인용이며, (a) 적용 뒤 이 Origin은 뺀다.
+필요한 것은 `WEB_ORIGINS`에 `http://localhost:18080`을 더하는 것뿐이다(Secure 쿠키는 끈 채). 제품 경로가 아니라 확인용이며, (a) 적용 뒤 이 Origin은 뺀다 — 절차는 3.8 ②(`WEB_ORIGINS=https://larmu.app`로 바꾸며 함께 빠진다).
 
 ## 6. 배포 뒤 수동 확인표
 

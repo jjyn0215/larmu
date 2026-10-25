@@ -8,12 +8,14 @@ import { expect, test } from '@playwright/test';
 /*
  * W13: the deploy Caddyfile's headers on the built app, served by a real Caddy (`LARMU_CADDY` = path to a caddy binary, the
  * same version as deploy/compose.yaml; skipped without it). Run `pnpm build` first. Caddy runs as this test's own process on
- * 127.0.0.1:5197 with the Caddyfile's site address and root swapped for it; the API upstream is unreachable on purpose (the
- * app then shows its sign-in page).
+ * 127.0.0.1:5197 (the Tailscale `:80` site) and 127.0.0.1:5198 (the Cloudflare Tunnel `:8081` site, I4) with the Caddyfile's
+ * site addresses and root swapped for it; the API upstream is unreachable on purpose (the app then shows its sign-in page).
  */
 const CADDY = process.env.LARMU_CADDY;
 const PORT = 5197;
+const TUNNEL_PORT = 5198;
 const BASE = `http://127.0.0.1:${PORT}`;
+const TUNNEL = `http://127.0.0.1:${TUNNEL_PORT}`;
 const AUTH_DOMAIN = 'example-project.firebaseapp.com';
 const web = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(web, 'dist');
@@ -25,7 +27,8 @@ test.describe('deploy Caddyfile on the built app', () => {
 
   test.beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'larmu-caddy-'));
-    const config = readFileSync(join(web, '../deploy/Caddyfile'), 'utf8').replace(':80 {', `http://127.0.0.1:${PORT} {`).replaceAll('root * /srv', `root * ${dist}`);
+    const config = readFileSync(join(web, '../deploy/Caddyfile'), 'utf8').replace('\n:80 {', `\nhttp://127.0.0.1:${PORT} {`)
+      .replace('\n:8081 {', `\nhttp://127.0.0.1:${TUNNEL_PORT} {`).replace('servers :8081 {', `servers :${TUNNEL_PORT} {`).replaceAll('root * /srv', `root * ${dist}`);
     writeFileSync(join(dir, 'Caddyfile'), config);
     caddy = spawn(CADDY!, ['run', '--config', join(dir, 'Caddyfile'), '--adapter', 'caddyfile'],
       { env: { ...process.env, LARMU_FIREBASE_AUTH_DOMAIN: AUTH_DOMAIN, SERVER_PORT: '1', XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir }, stdio: 'ignore' });
@@ -63,6 +66,16 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(font.status()).toBe(200);
     expect(font.headers()['cache-control']).toBe('public, max-age=2592000');
     expect((await request.get(BASE + '/fonts/missing.woff2')).status()).toBe(404);
+  });
+
+  test('I4: the tunnel site is the same app with HSTS; the Tailscale HTTP site has none; well-known files are never the app page', async ({ request }) => {
+    const tunnel = await request.get(TUNNEL + '/schedules');
+    expect(tunnel.status()).toBe(200);
+    expect(await tunnel.text()).toContain('<div id="root">');
+    expect(tunnel.headers()['strict-transport-security']).toBe('max-age=31536000');
+    expect(tunnel.headers()['content-security-policy']).toContain("default-src 'self'");
+    expect((await request.get(BASE + '/schedules')).headers()['strict-transport-security']).toBeUndefined();
+    for (const base of [BASE, TUNNEL]) expect((await request.get(base + '/.well-known/assetlinks.json')).status()).toBe(404);
   });
 
   test('the app runs under the CSP: no violation loading it or starting the ring timer Worker; an inline script is refused', async ({ page }) => {

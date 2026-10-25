@@ -11,6 +11,10 @@
 #      PGBACKREST_REPO1_CIPHER_PASS — all in ~/letsalarm/.env (600) and kept off the VM as well.
 #   4. checklist before switching: bucket private + delete permission separated, `pgbackrest check` ok, one full backup, a restore
 #      rehearsal into a new volume (deploy/backup/pitr-rehearsal.sh flow), archive-lag alert (2 min warn / 5 min RPO breach).
+#
+# HTTPS (I4, docs/deploy-plan.md 5.3 (a), 3.8): Cloudflare Tunnel → caddy:8081, opt-in with COMPOSE_PROFILES=tunnel in .env.
+# The `tunnel` network carries cloudflared ↔ caddy only; letsalarm_default (postgres, server, backup) is not touched, so adding the
+# tunnel never recreates postgres. :8081 is never published on the host: only cloudflared and our own containers reach it.
 name: letsalarm
 services:
   caddy:
@@ -25,6 +29,10 @@ services:
       LARMU_FIREBASE_AUTH_DOMAIN: ${LARMU_FIREBASE_AUTH_DOMAIN:?LARMU_FIREBASE_AUTH_DOMAIN required (the web build's Firebase auth domain)}
     ports:
     - 100.89.229.73:${CADDY_PORT:-80}:80
+    # :8081 (the tunnel's listener) is deliberately not published.
+    networks:
+    - default
+    - tunnel
     volumes:
     - ./Caddyfile:/etc/caddy/Caddyfile:ro
     - ../web/dist:/srv:ro
@@ -112,8 +120,9 @@ services:
   backup:
     image: postgres:17.5-bookworm@sha256:fbcea1bd13b6a882cd6caa6b58db3ae5c102efe50ec625b3e2a5cbc50db5bfe4
     user: ${BACKUP_UID:?BACKUP_UID required}:${BACKUP_GID:?BACKUP_GID required}
-    mem_limit: 500m
-    cpus: 0.1
+    # I4: 100m / 0.05 CPU moved to cloudflared, inside our app's budget (deploy/README 자원 예산). A daily pg_dump of a small DB.
+    mem_limit: 400m
+    cpus: 0.05
     restart: unless-stopped
     entrypoint:
     - /bin/sh
@@ -146,6 +155,54 @@ services:
       options:
         max-size: 10m
         max-file: '3'
+  # I4: the Cloudflare Tunnel connector — outbound connections only, no port. Started only with COMPOSE_PROFILES=tunnel. Its token
+  # (TUNNEL_TOKEN=…) lives only in ~/letsalarm/cloudflared.env (600, CLOUDFLARED_ENV_FILE), never in .env, the repo or a release.
+  # The tunnel's route (dashboard): larmu.app → http://caddy:8081. Taking the tunnel down: deploy-plan 4.6.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.3@sha256:faa8e0a1475f137c910be6025f43c8e4092fdd35461b31e19fd1390657a1ff39
+    profiles:
+    - tunnel
+    command:
+    - tunnel
+    - --no-autoupdate
+    - run
+    env_file:
+    - path: ${CLOUDFLARED_ENV_FILE:-/home/ubuntu/letsalarm/cloudflared.env}
+      # Not required so the file validates without it (repo, CI); with the profile on and no token cloudflared exits and restarts.
+      required: false
+    environment:
+      # Readiness for the healthcheck, inside the container only (not published).
+      TUNNEL_METRICS: 127.0.0.1:20241
+      # Keeps the Go heap under the container limit.
+      GOMEMLIMIT: 80MiB
+    mem_limit: 100m
+    cpus: 0.05
+    restart: unless-stopped
+    networks:
+    - tunnel
+    depends_on:
+      caddy:
+        condition: service_started
+    healthcheck:
+      test:
+      - CMD
+      - cloudflared
+      - tunnel
+      - --metrics
+      - 127.0.0.1:20241
+      - ready
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+networks:
+  # cloudflared ↔ caddy only. Not internal: the tunnel dials out to Cloudflare.
+  tunnel: {}
 volumes:
   postgres_data: null
   caddy_data: null
