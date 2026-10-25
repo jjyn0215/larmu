@@ -53,6 +53,14 @@ object AndroidNetwork {
         val receiver: PushReceiver by lazy { PushReceiver(context, this) }
         val fetcher: SyncFetcher by lazy { SyncFetcher(this) }
 
+        /** The account's groups read again for their membership epochs (I2 review M2: a message of a group joined elsewhere). */
+        suspend fun refreshMemberships(userId: String): Boolean {
+            val list = (api.groups() as? app.larmu.client.ApiResult.Ok)?.value ?: return false
+            if (store.session.value?.userId != userId) return false
+            memberships.replace(userId, list.groups.associate { it.groupId to it.membershipEpoch })
+            return true
+        }
+
         /** The account [userId] is over here (signed out, deleted, revoked elsewhere): its data, its session, its FCM registration. */
         fun endAccount(userId: String) = account.endHere(userId)
 

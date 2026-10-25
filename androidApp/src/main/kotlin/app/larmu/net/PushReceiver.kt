@@ -9,54 +9,109 @@ import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.ReceiverContext
 import app.larmu.shared.protocol.SessionRevoked
 import app.larmu.shared.protocol.SyncFetchHint
+import app.larmu.net.PushReceiver.Handled
 import app.larmu.sync.PushMessageAdapter
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A message for this installation (I2, PRD 6.4/7.3), from FCM or a `GET /sync` page: the shared decoder and envelope validator
  * (target install, session and membership epochs, TTL) then the shared reducer through the engine — a HIGH STOP/SNOOZE of the
  * current ring is applied here at once, without waiting for any network. Its ACK (RECEIVED/APPLIED/UNSUPPORTED/STALE/FAILED,
- * delivery ≠ applied) is queued in the account's outbox and sent with its other rows. Signed out, or before the first unlock,
- * nothing is applied and nothing is acknowledged: no device identity is guessed (PRD 6.4 세션).
+ * delivery ≠ applied) is queued in the account's outbox. Signed out, or before the first unlock, nothing is applied and nothing
+ * is acknowledged: no device identity is guessed (PRD 6.4 세션); a message for another install is not acknowledged either.
  *
- * What the engine cannot apply from a message alone — a fetch hint, or state the sync owns (definitions, participation, sharing:
- * I3) — asks for the REST fetch ([SyncFetcher]). A validated SESSION_REVOKED of this session ends the account here.
+ * A group message newer than the membership epoch this device knows (or of a group it does not know: joined elsewhere) is
+ * checked after the groups are read again; while they cannot be, it waits — no STALE ACK for a group just joined (I2 review M2).
+ * What the engine cannot apply from a message alone — a fetch hint, or state the sync owns (I3) — asks for the REST fetch. A
+ * validated SESSION_REVOKED of this session ends the account here.
+ *
+ * FCM gives a callback seconds of protected time: the ACK and the fetch are done before it returns, within [BUDGET]; what is
+ * left goes to WorkManager ([AccountSyncWorker], network-constrained), never to a scope the process may lose (I2 review M1).
  */
 class PushReceiver(private val context: Context, private val network: AndroidNetwork.Graph) {
-    /** From FCM's worker thread. */
-    fun onMessage(data: Map<String, String>) = handle(ProtocolCodec.decodeFcmForClient(data))
+    /** From FCM's worker thread. Returns the ACK queued, null when nothing may be said. */
+    fun onMessage(data: Map<String, String>): AckRequest? = runBlocking {
+        val handled = handle(ProtocolCodec.decodeFcmForClient(data)) as? Handled.Done
+        handled?.let { network.store.session.value?.let { s -> network.ledger.queueAcks(s.userId, listOf(it.ack)) } }
+        finish(fetch = handled?.fetch == true)
+        handled?.ack
+    }
 
-    /** Applies one decoded message; its ACK is returned (and queued), null when nothing may be said. */
-    fun handle(decoded: ProtocolCodec.ClientDecode): AckRequest? {
-        val s = network.store.session.value ?: return null
-        val ctx = ReceiverContext(s.userId, s.deviceId, s.epoch, network.memberships.epochs(s.userId))
-        val ack = EngineHost.get(context).call { core -> PushMessageAdapter(core, { ctx }).handle(decoded) } ?: return null
+    /** FCM dropped messages for this install (too many waiting, or too long): what they said is read over REST. */
+    fun onDeleted() = runBlocking { finish(fetch = true) }
+
+    sealed interface Handled {
+        /** Applied (or judged) here; [ack] is to be sent ([fetch]: the REST fetch is asked for). */
+        class Done(val ack: AckRequest, val fetch: Boolean) : Handled
+        /** Nothing may be said yet: signed out, or a group whose epoch could not be read — the message waits. */
+        data object Held : Handled
+        /** Not this install's (another install, or the session that just ended): no ACK. */
+        data object NotOurs : Handled
+    }
+
+    /** Applies one decoded message; the caller queues the ACK of [Handled.Done]. */
+    suspend fun handle(decoded: ProtocolCodec.ClientDecode): Handled {
+        val s = network.store.session.value ?: return Handled.Held
+        val epochs = epochsFor(decoded, s.userId) ?: return Handled.Held
+        val ctx = ReceiverContext(s.userId, s.deviceId, s.epoch, epochs)
+        val ack = EngineHost.get(context).call { core -> PushMessageAdapter(core, { ctx }).handle(decoded) } ?: return Handled.Held
+        if (ack.reason == TARGET_MISMATCH) return Handled.NotOurs
         val payload = (decoded as? ProtocolCodec.ClientDecode.Ok)?.payload
         if (payload is SessionRevoked && ack.status == AckStatus.RECEIVED && payload.revokedSessionEpoch == s.epoch) {
-            // Signed out elsewhere (another device, the web): the server already ended this session — nothing to send.
+            // Signed out elsewhere (another device, the web): the server already ended this session — its ACK is never sent (the
+            // session is gone when the caller would queue it).
             network.endAccount(s.userId)
-            return ack
+            return Handled.Done(ack, fetch = false)
         }
-        network.ledger.queueAcks(s.userId, listOf(ack))
-        network.send()
-        if (payload is SyncFetchHint || ack.reason == SYNC_PENDING) network.scope.launch { network.fetcher.fetch() }
-        return ack
+        return Handled.Done(ack, fetch = payload is SyncFetchHint || ack.reason == SYNC_PENDING)
+    }
+
+    /**
+     * The membership epochs a message is checked against. A group message newer than the one known, or of a group not known,
+     * reads the account's groups again first; null when that read fails (the message waits).
+     */
+    internal suspend fun epochsFor(decoded: ProtocolCodec.ClientDecode, userId: String): Map<String, Long>? {
+        val known = network.memberships.epochs(userId)
+        val envelope = (decoded as? ProtocolCodec.ClientDecode.Ok)?.envelope ?: return known
+        val group = envelope.groupId ?: return known
+        val mine = known[group]
+        val theirs = envelope.membershipEpoch
+        if (mine != null && (theirs == null || theirs <= mine)) return known
+        return if (network.refreshMemberships(userId)) network.memberships.epochs(userId) else null
+    }
+
+    /** The account's queued rows and, when asked, the REST fetch — within [BUDGET]; whatever is left goes to WorkManager. */
+    private suspend fun finish(fetch: Boolean) {
+        if (network.store.session.value == null) return
+        val done = withTimeoutOrNull(BUDGET) {
+            val sent = network.flush()
+            val fetched = if (fetch) network.fetcher.fetch() else null
+            sent != null && sent.stopped == null && fetched !is SyncFetcher.Result.Failed
+        } ?: false
+        if (!done && network.store.session.value != null) AccountSyncWorker.enqueue(context, fetch)
     }
 
     companion object {
         /** The adapter's ACK reason for a state message the sync applies (I3). */
         const val SYNC_PENDING = "SYNC_PENDING"
+        /** The validator's: the message is for another install or account — not ours to acknowledge. */
+        const val TARGET_MISMATCH = "TARGET_MISMATCH"
+        /** What an FCM callback spends on the network before handing the rest to WorkManager (FCM allows about 20 s). */
+        val BUDGET = 8.seconds
     }
 }
 
 /**
- * The REST incremental sync (I2: `GET /sync?cursor=…`, PRD 6.4 복구) for a fetch hint or a state message FCM could not carry
- * whole: page by page from the account's cursor, every event through [PushReceiver] (the same validation and reducer as FCM),
- * their ACKs queued once per page, the cursor moved past what was applied. The first sync of an account and a cursor older than
- * the retained log (410 FULL_SYNC_REQUIRED, the cursor dropped) need a snapshot — I3's. State only the sync can apply (I3) stops
- * the page there, the cursor stays before it: nothing is skipped. One fetch at a time.
+ * The REST incremental sync (I2: `GET /sync?cursor=…`, PRD 6.4 복구) for a fetch hint, a state message FCM could not carry whole
+ * or messages FCM dropped: page by page from the account's cursor, every event through [PushReceiver.handle] (the same checks
+ * and reducer as FCM), their ACKs queued in one row per page, the cursor moved past what was applied. State only the sync can apply
+ * (I3) stops the page there, the cursor before it: nothing is skipped. The account's cursor is made by its first snapshot (I3):
+ * until then — and after a 410 FULL_SYNC_REQUIRED, which drops it — a fetch answers [Result.NeedsSnapshot] and reads nothing.
+ * One fetch at a time; a session that changes meanwhile stops it.
  */
 class SyncFetcher(private val network: AndroidNetwork.Graph) {
     private val running = Mutex()
@@ -67,7 +122,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
         /** No cursor (never synced, or the log moved past it): a snapshot is needed (I3). */
         data object NeedsSnapshot : Result
         data object SignedOut : Result
-        /** Offline or a server error: tried again with the next hint, reconnect or return to the app. */
+        /** Offline, a server error, or a group that could not be read: tried again (WorkManager, the next hint, the app). */
         data object Failed : Result
     }
 
@@ -84,38 +139,34 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                 }
             }
             if (network.store.session.value?.userId != s.userId) return Result.SignedOut
-            val acks = mutableListOf<AckRequest>()
             var reached = cursor
             var stopped = false
+            var held = false
+            val acks = mutableListOf<AckRequest>()
             for (event in page.events) {
                 val decoded = ProtocolCodec.decodeForClient(event.toString())
                 val ok = decoded as? ProtocolCodec.ClientDecode.Ok
-                val ack = handleQuietly(decoded)
-                val payload = ok?.payload
-                if (payload is SessionRevoked && ack?.status == AckStatus.RECEIVED && payload.revokedSessionEpoch == s.epoch) {
-                    network.endAccount(s.userId)
-                    return Result.SignedOut
+                val handled = network.receiver.handle(decoded)
+                if (network.store.session.value?.userId != s.userId) return Result.SignedOut // signed out by it, or meanwhile
+                when (handled) {
+                    Handled.Held -> { held = true; break } // a group not readable: the page stops here, tried again
+                    Handled.NotOurs -> Unit
+                    is Handled.Done -> {
+                        if (handled.ack.reason == PushReceiver.SYNC_PENDING && ok?.payload !is SyncFetchHint) { stopped = true; break } // the sync's (I3)
+                        acks += handled.ack
+                        if (handled.ack.status == AckStatus.APPLIED) applied++
+                    }
                 }
-                // State only the sync applies (I3) stops here, the cursor before it; a fetch hint is this fetch itself.
-                if (ack?.reason == PushReceiver.SYNC_PENDING && payload !is SyncFetchHint) { stopped = true; break }
-                ack?.let { acks += it; if (it.status == AckStatus.APPLIED) applied++ }
                 ok?.envelope?.eventSeq?.let { reached = maxOf(reached, it) }
             }
             network.ledger.queueAcks(s.userId, acks)
-            if (!stopped) reached = maxOf(reached, page.nextCursor)
+            if (!stopped && !held) reached = maxOf(reached, page.nextCursor)
             if (reached > cursor) network.ledger.advanceCursor(s.userId, reached)
             cursor = reached
+            if (held) return Result.Failed
             if (stopped || !page.hasMore) break
         }
-        network.send()
         Result.Done(applied, cursor)
-    }
-
-    /** One event through the engine without queuing its ACK on its own (the page's ACKs go in one row). */
-    private fun handleQuietly(decoded: ProtocolCodec.ClientDecode): AckRequest? {
-        val s = network.store.session.value ?: return null
-        val ctx = ReceiverContext(s.userId, s.deviceId, s.epoch, network.memberships.epochs(s.userId))
-        return EngineHost.get(network.context).call { core -> PushMessageAdapter(core, { ctx }).handle(decoded) }
     }
 
     private companion object {

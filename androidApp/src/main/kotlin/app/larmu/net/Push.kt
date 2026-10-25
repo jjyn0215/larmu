@@ -9,6 +9,8 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -50,19 +52,25 @@ class FirebasePushChannel(context: Context) : PushChannel {
  * This installation's FCM address (its FID) and whether the signed-in account's device row has it (I2). The address goes to the
  * server as the device's `pushToken` (`PATCH /devices/{id}`; the server's FCM send takes an FID in that field during Firebase's
  * migration — switching the send to `fid` is the server's change). Uploaded once per (account, device, FID); a rotation or a
- * new sign-in uploads again; offline it is tried again when the app comes back or the connection does.
+ * new sign-in uploads again; not uploaded, it is tried again when the app comes back or its connection does (MainActivity), and
+ * by WorkManager once there is a network after FCM's callback ([AccountSyncWorker]).
  */
 class PushRegistration(context: Context, private val network: AndroidNetwork.Graph, private val channel: PushChannel) {
-    private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private val context = context.applicationContext
+    private val prefs = this.context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     private val uploading = Mutex()
 
     /** The FID FCM last gave this installation, if any. */
     val address: String? get() = prefs.getString(FID, null)
 
-    /** `onRegistered`: the first registration, a refresh or a rotation. */
+    /**
+     * `onRegistered` (FCM's worker thread): the first registration, a refresh or a rotation. Uploaded before it returns, within
+     * [PushReceiver.BUDGET]; otherwise WorkManager does it once there is a network (I2 review M1).
+     */
     fun registered(fid: String) {
         prefs.edit().putString(FID, fid).commit()
-        network.scope.launch { upload() }
+        val done = runBlocking { withTimeoutOrNull(PushReceiver.BUDGET) { upload() } } ?: false
+        if (!done && network.store.session.value != null) AccountSyncWorker.enqueue(context, fetch = false)
     }
 
     /** Signed in (or back in the app signed in): registered with FCM, and the address uploaded if the server lacks it. */
@@ -134,5 +142,10 @@ class LarmuMessagingService : FirebaseMessagingService() {
 
     override fun onRegistered(installationId: String) {
         AndroidNetwork.get(this).push.registered(installationId)
+    }
+
+    /** FCM dropped messages waiting for this install (I2 review Low 5): what they said is read over REST. */
+    override fun onDeletedMessages() {
+        AndroidNetwork.get(this).receiver.onDeleted()
     }
 }

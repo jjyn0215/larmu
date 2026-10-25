@@ -40,9 +40,6 @@ class PushMessageAdapter(
 ) {
     fun onMessage(data: Map<String, String>): AckRequest? = handle(ProtocolCodec.decodeFcmForClient(data))
 
-    /** One event of a `GET /sync` page (the same envelope as FCM carries, as a JSON object). */
-    fun onEvent(json: String): AckRequest? = handle(ProtocolCodec.decodeForClient(json))
-
     /** A decoded message, from FCM or the REST sync. */
     fun handle(decoded: ProtocolCodec.ClientDecode): AckRequest? {
         val ctx = context()
