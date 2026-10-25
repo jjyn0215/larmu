@@ -218,7 +218,7 @@ class PushReceiverTest {
         net.push.registered("fid-2") // rotated
         assertTrue(net.push.upload())
         assertEquals("fid-2", Json.parseToJsonElement(server.seen.last { it.path == "/devices/$device" }.body).jsonObject["pushToken"]!!.jsonPrimitive.content)
-        net.account.endHere(user)
+        net.account.endHere(net.store.session.value!!)
         assertEquals(listOf("start", "stop"), channel.calls, "the account ended: unregistered")
         assertFalse(net.push.upload(), "signed out: nothing sent")
         assertEquals("fid-2", net.push.address)

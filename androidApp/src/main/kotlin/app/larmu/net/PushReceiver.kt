@@ -70,9 +70,8 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
         if (payload is SessionRevoked && ack.status == AckStatus.RECEIVED && payload.revokedSessionEpoch == s.epoch) {
             // Ended elsewhere (S1-d5: signed out elsewhere, this device removed, the account deleted): the server already ended this
             // session — the account ends here with the reason told, as by a 401 SESSION_REVOKED. Its ACK is never sent (the session is
-            // gone when the caller would queue it).
-            network.revokedHere(s.userId, payload.reason)
-            return Handled.Done(ack, fetch = false)
+            // gone when the caller would queue it). Ended already, or another session here since (I3-3 review L1): not ours any more.
+            return if (network.revokedHere(s.token, payload.reason)) Handled.Done(ack, fetch = false) else Handled.NotOurs
         }
         return Handled.Done(ack, fetch = payload is SyncFetchHint || ack.reason == SYNC_PENDING)
     }

@@ -65,6 +65,10 @@ data class DeviceFacts(
  * is (FR-025: never turned back on by a renewal — `alarmEnabled` left out so the server keeps it, s1d4; an off this device
  * holds is said). Sign-out sends what is still queued first,
  * revokes this session on the server when it can, and ends the account here either way ([endHere]).
+ *
+ * This device's session changes one at a time (I3-3 review L1): stored and started (sign-in, renewal), ended (sign-out, revoked
+ * elsewhere, deleted) and the start's [align]; each acts on the session it was about, compared by its token, never on whatever
+ * session of that account is here by then.
  */
 class AccountService(
     private val api: () -> LarmuApi,
@@ -77,6 +81,8 @@ class AccountService(
     private val onRevoked: (String?) -> Unit = {},
 ) : SessionAuth {
     private val renewal = Mutex()
+    /** One session change at a time. Never held over the network: a request may get 401 SESSION_REVOKED and end the session. */
+    private val sessionChange = Mutex()
 
     override fun current(): SessionCredentials? = store.session.value?.let { SessionCredentials(it.token, it.userId) }
 
@@ -95,13 +101,20 @@ class AccountService(
             is ApiResult.Ok -> {
                 val issued = r.value.session
                 if (issued.userId != now.userId) {
-                    revokeIssued(issued.sessionToken, issued.deviceId)
-                    false
-                } else {
-                    store.save(r.value.toSession(now.displayName, now.subject ?: token.subject))
-                    ledger.start(issued.userId, store.installationId, issued.sessionEpoch, issued.deviceId)
-                    true
+                    revokeIssued(issued.sessionToken, issued.deviceId, removeDevice = true)
+                    return false
                 }
+                val kept = sessionChange.withLock {
+                    // The renewed session ended meanwhile (revoked elsewhere, signed out): the new one is not this device's to keep.
+                    (store.session.value?.token == now.token).also { still ->
+                        if (still) {
+                            store.save(r.value.toSession(now.displayName, now.subject ?: token.subject))
+                            ledger.start(issued.userId, store.installationId, issued.sessionEpoch, issued.deviceId)
+                        }
+                    }
+                }
+                if (!kept) revokeIssued(issued.sessionToken, issued.deviceId, removeDevice = false)
+                kept
             }
             is ApiResult.Failure -> false
         }
@@ -133,9 +146,11 @@ class AccountService(
         return when (first) {
             is ApiResult.Ok -> {
                 val login = first.value
-                store.session.value?.takeIf { it.userId != login.session.userId }?.let { ledger.end(it.userId) } // never two accounts here
-                store.save(login.toSession(displayNameOf(token), token.subject))
-                ledger.start(login.session.userId, store.installationId, login.session.sessionEpoch, login.session.deviceId) // its alarms ring here from now on (I3)
+                sessionChange.withLock {
+                    store.session.value?.takeIf { it.userId != login.session.userId }?.let { ledger.end(it.userId) } // never two accounts here
+                    store.save(login.toSession(displayNameOf(token), token.subject))
+                    ledger.start(login.session.userId, store.installationId, login.session.sessionEpoch, login.session.deviceId) // its alarms ring here from now on (I3)
+                }
                 // With the session stored: the account's one name as the server has it (D3).
                 (api().profile() as? ApiResult.Ok)?.value?.displayName?.takeIf { it != store.session.value?.displayName }?.let(store::rename)
                 SignIn.Done(store.session.value!!, enrolled)
@@ -154,39 +169,60 @@ class AccountService(
         // resume: offs waiting out a backoff go too, now (I1 re-review Low 2).
         withTimeoutOrNull(LOGOUT_FLUSH) { runCatching { outbox(s.userId).resume() } }
         runCatching { api().revokeSessions(SessionRevokeRequest(RevokeScope.CURRENT), newIdempotencyKey()) }
-        endHere(s.userId)
+        endHere(s)
     }
 
     /**
-     * The account [userId] is over on this device (signed out, deleted, its session revoked): its namespace goes — pending
-     * revocations and opt-outs stay for its next login, unless the account is being deleted ([deleted]: nothing will be sent
-     * again) — and its session is forgotten.
+     * This device's session [ended] is over (signed out, the account deleted): the account ends here ([end]). Only while it is
+     * still this device's session — false when it already ended, or another one is here since.
      */
-    fun endHere(userId: String, deleted: Boolean = false) {
-        ledger.end(userId, keepQueued = !deleted)
-        if (store.session.value?.userId == userId) store.clear()
-        onEnded(userId)
-    }
+    suspend fun endHere(ended: SessionStore.Session, deleted: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) { sessionChange.withLock { end(ended, deleted) } }
 
     /**
      * S1-d5: a request sent with [rejected] got 401 SESSION_REVOKED — the account ended that session on purpose (signed out
-     * elsewhere, this device removed, the account deleted). Never renewed (the client does not ask): when it is still this
-     * device's session, the account ends here as by the SESSION_REVOKED push ([revokedHere]); another session meanwhile — nothing.
+     * elsewhere, this device removed, the account deleted). Never renewed (the client does not ask): the account ends here as by
+     * the SESSION_REVOKED push ([revokedHere]).
      */
     override suspend fun sessionRevoked(rejected: SessionCredentials, reason: String?) {
-        val now = store.session.value ?: return
-        if (now.token != rejected.token || now.userId != rejected.userId) return
-        withContext(Dispatchers.IO) { revokedHere(now.userId, reason) }
+        revokedHere(rejected.token, reason)
     }
 
     /**
-     * This device's session of [userId] was ended elsewhere ([reason]: a `SessionRevokeReason`, or none): the account ends here —
-     * everything if it is being deleted — and the person is told why ([onRevoked]). Once: a second report finds no session.
+     * This device's session with [token] was ended elsewhere ([reason]: a `SessionRevokeReason`, or none): the account ends here
+     * — everything if it is being deleted — and the person is told why ([onRevoked]). Only while it is still this device's
+     * session: a second report of it (a 401 and the push together) or one of an older session (the same account signed in again
+     * since) ends nothing (I3-3 review L1). True when it ended here.
      */
-    fun revokedHere(userId: String, reason: String?) {
-        if (store.session.value?.userId != userId) return
-        endHere(userId, deleted = reason == SessionRevokeReason.ACCOUNT_DELETED)
-        onRevoked(reason)
+    suspend fun revokedHere(token: String, reason: String?): Boolean = withContext(Dispatchers.IO) {
+        sessionChange.withLock {
+            val now = store.session.value?.takeIf { it.token == token } ?: return@withLock false
+            end(now, deleted = reason == SessionRevokeReason.ACCOUNT_DELETED)
+            onRevoked(reason)
+            true
+        }
+    }
+
+    /**
+     * At start (I3): the engine rings the account the session store has now — read when this runs, in turn with every other
+     * session change (I3-3 review L2: a process woken by the revocation push must not bring that account back). The engine's
+     * account without a session here ends, with nothing kept when it was deleted ([SessionStore.deletedAccount]).
+     */
+    suspend fun align() = withContext(Dispatchers.IO) {
+        sessionChange.withLock { ledger.align(store.session.value, store.installationId, store.deletedAccount) }
+    }
+
+    /**
+     * Under [sessionChange]: the session [ended] goes, then its account's namespace — pending revocations and opt-outs stay for
+     * its next login unless the account is being deleted ([deleted]: nothing will be sent again). The session first: a crash in
+     * between leaves the start's [align] to end the namespace, never a session the engine no longer rings.
+     */
+    private fun end(ended: SessionStore.Session, deleted: Boolean): Boolean {
+        if (store.session.value?.token != ended.token) return false
+        store.clear(deleted)
+        ledger.end(ended.userId, keepQueued = !deleted)
+        onEnded(ended.userId)
+        return true
     }
 
     /**
@@ -204,13 +240,14 @@ class AccountService(
     }
 
     /**
-     * A session the server issued to another account than the renewed one: never stored. With its own token this installation's
-     * device row in that account goes (`DELETE /devices/{id}` — it ends the row's sessions too, and the row does not count against
-     * that account's devices); if that fails, at least the session is revoked.
+     * A session issued by a renewal that is not kept: never stored. Issued to another account than the renewed one
+     * ([removeDevice]), this installation's device row in that account goes with its own token (`DELETE /devices/{id}` — it ends
+     * the row's sessions too, and the row does not count against that account's devices); otherwise (the renewed session ended
+     * meanwhile), or if that fails, the session is revoked.
      */
-    private suspend fun revokeIssued(token: String, deviceId: String) {
+    private suspend fun revokeIssued(token: String, deviceId: String, removeDevice: Boolean) {
         val auth = mapOf(HttpHeaders.Authorization to "Bearer $token")
-        val removed = runCatching {
+        val removed = removeDevice && runCatching {
             api().exchange(HttpMethod.Delete, "/devices/${deviceId.encodeURLPathPart()}", null, newIdempotencyKey(), headers = auth, authenticated = false).status in 200..299
         }.getOrDefault(false)
         if (removed) return

@@ -66,8 +66,8 @@ object AndroidNetwork {
         /** S1-d5: why the account ended here without this device asking, until the person was told (AccountPort.ended). */
         val ended = MutableStateFlow<AccountEnd?>(null)
 
-        /** This device's session of [userId] was ended elsewhere: the account ends here and the reason is kept to tell. */
-        fun revokedHere(userId: String, reason: String?) = account.revokedHere(userId, reason)
+        /** This device's session with [token] was ended elsewhere: the account ends here and the reason is kept to tell. */
+        suspend fun revokedHere(token: String, reason: String?): Boolean = account.revokedHere(token, reason)
 
         /** What follows the end of an account here, whoever ended it ([AccountService.endHere]). */
         internal fun ended(userId: String) {
@@ -92,7 +92,7 @@ object AndroidNetwork {
                 install(HttpTimeout) { connectTimeoutMillis = 10_000; requestTimeoutMillis = 30_000; socketTimeoutMillis = 30_000 }
             }
             build(app, http, defaultTokens(app, http), FirebasePushChannel(app))
-                .also { g -> g.scope.launch { runCatching { g.ledger.align(g.store.session.value, g.store.installationId) } } } // I3: engine ↔ session
+                .also { g -> g.scope.launch { runCatching { g.account.align() } } } // I3: engine ↔ the session as it is then (I3-3 review L2)
         }.also { graph = it }
     }
 

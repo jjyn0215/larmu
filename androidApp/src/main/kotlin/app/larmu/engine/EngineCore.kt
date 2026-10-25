@@ -567,13 +567,12 @@ class EngineCore(
     }
 
     /**
-     * 이 기기 데이터 삭제 (A8, design `deleteLocal`) before sign-in: every alarm deleted the usual way (reservations cancelled
-     * at once), then this install's local namespace removed — its alarms, occurrences and history. An account's data is the
-     * account's (I1): false there, and while CE is locked.
+     * 이 기기 데이터 삭제 (A8, design `deleteLocal`): every alarm of this install's local namespace deleted the usual way
+     * (reservations cancelled at once), then that namespace removed — its alarms, occurrences and history. Signed in too: the
+     * account's namespace is the account's and stays, ringing (I3-3 review M1). False while CE is locked.
      */
     fun deleteLocalData(): Boolean {
         val ledger = ledgerAccess() ?: return false
-        if (accountSession(ledger) != null) return false
         val s = session(ledger)
         ledger.alarmIds(s.ns).forEach { id -> if (ledger.loadRecord(s.ns, id)?.definition?.isDeleted == false) deleteLocalAlarm(id) }
         ledger.openOccurrences(s.ns).forEach { ringing.stop(it.occurrence_id, StopReason.CLOSED) } // one ringing now ends too

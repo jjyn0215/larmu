@@ -5,6 +5,7 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.domain.RingingContract
 import app.larmu.storage.AlarmDatabase
+import app.larmu.net.SessionStore
 import app.larmu.storage.LocalLedger
 import kotlinx.datetime.Clock
 import java.util.UUID
@@ -20,10 +21,15 @@ class EngineHost private constructor(private val context: Context) {
     private var opened: LocalLedger? = null
     private val ringing = AndroidRingingPort(context, log)
 
-    /** CE ledger, opened lazily and only after the user unlocked (credential-encrypted storage). */
+    /**
+     * CE ledger, opened lazily and only after the user unlocked (credential-encrypted storage). Whether an account namespace is
+     * signed in is the session store's to say (I3-3 review L4), not the ledger's session row.
+     */
     private fun ledger(): LocalLedger? {
         if (!env.isUserUnlocked()) return null
-        return opened ?: LocalLedger(AlarmDatabase(AndroidSqliteDriver(AlarmDatabase.Schema, context, DB_NAME))).also { opened = it }
+        return opened ?: LocalLedger(AlarmDatabase(AndroidSqliteDriver(AlarmDatabase.Schema, context, DB_NAME))) { ns ->
+            SessionStore.get(context).session.value?.let { EngineCore.accountNs(it.userId) } == ns
+        }.also { opened = it }
     }
 
     val core = EngineCore(::ledger, AtomicFileDirectBootStore(context, log), AndroidAlarmPort(context, env), ringing, env, Clock.System,

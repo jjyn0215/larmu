@@ -3,6 +3,7 @@ package app.larmu.storage
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.ConsentPolicy
 import app.larmu.shared.domain.LocalConsent
 import app.larmu.shared.domain.Participation
@@ -258,5 +259,39 @@ class OptOutLedgerTest {
         ledger.completeOptOut(ns, optOutRow().id, joined.copy(optedIn = false, revision = 5))
         assertFalse(ledger.optOutPending(ns, alarm))
         assertEquals(7, ledger.loadConsent(ns, alarm, user)!!.confirmed.revision)
+    }
+
+    /** I3-3 review L3: our grant's result reaching here through the sync first (before its 200) is ours too — the leave moves. */
+    @Test fun ourGrantsResultFromTheSyncMovesTheLeave() {
+        val off = joined.copy(allowRemoteDismiss = false, dismissScope = ActionScope.SELF_DEVICES)
+        ledger.saveConsent(ns, LocalConsent(off))
+        ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS))
+        ledger.queueOptOut(ns, off, "optout-key-1", t0)
+        ledger.applyServerConsent(ns, off.copy(revision = 4, allowRemoteDismiss = true, dismissConsentEpoch = 3)) // the CONSENT_CHANGED event
+        assertTrue(ledger.optOutPending(ns, alarm), "not given up for our own grant")
+        assertEquals(4, base(optOutRow()).baseRevision)
+    }
+
+    /**
+     * I3-3 review L4: whether the copy kept for a leave goes is the app's answer (its session store), not the session row. An
+     * account signed in before the ledger kept that row has none until the start's align, and its leave's answer keeps the copy.
+     */
+    @Test fun signedInWithoutASessionRowTheCopyStays() {
+        val app = LocalLedger(db) { true } // the session store has the account
+        db.syncQueries.purgeSession(ns) // signed in before I3-3: no row yet
+        app.saveConsent(ns, LocalConsent(joined))
+        app.queueOptOut(ns, joined, "optout-key-1", t0)
+        app.completeOptOut(ns, optOutRow().id, joined.copy(optedIn = false, revision = 4))
+        assertEquals(false, app.loadConsent(ns, alarm, user)?.confirmed?.optedIn, "its copy: the alarm's live one")
+    }
+
+    /** L3's limit: one write on the base that also turns something off is not our grant — the leave gives way (D6). */
+    @Test fun aGrantWithMoreThanItIsNotOurs() {
+        val off = joined.copy(allowRemoteDismiss = false, dismissScope = ActionScope.SELF_DEVICES, allowRemoteSnooze = true, snoozeConsentEpoch = 1)
+        ledger.saveConsent(ns, LocalConsent(off))
+        ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS))
+        ledger.queueOptOut(ns, off, "optout-key-1", t0)
+        ledger.applyServerConsent(ns, off.copy(revision = 4, allowRemoteDismiss = true, dismissConsentEpoch = 3, allowRemoteSnooze = false, snoozeConsentEpoch = 2))
+        assertFalse(ledger.optOutPending(ns, alarm), "the server value stands")
     }
 }

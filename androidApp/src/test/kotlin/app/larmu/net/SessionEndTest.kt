@@ -9,11 +9,15 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import app.larmu.client.ApiResult
 import app.larmu.engine.EngineHost
+import app.larmu.shared.domain.ActionScope
+import app.larmu.shared.domain.LocalConsent
 import app.larmu.shared.domain.OccurrenceId
+import app.larmu.shared.domain.Participation
 import app.larmu.shared.protocol.Envelope
 import app.larmu.shared.protocol.MemberStateChanged
 import app.larmu.shared.protocol.MessageType
 import app.larmu.shared.protocol.OwnStateDto
+import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.SessionRevoked
 import app.larmu.storage.RevocationKind
@@ -43,6 +47,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.hours
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * S1-d5 on Android: a session the account ended on purpose is never renewed — a 401 SESSION_REVOKED or the SESSION_REVOKED
@@ -81,10 +89,10 @@ class SessionEndTest {
     private fun revoked(reason: String?) = """{"code":"SESSION_REVOKED","messageKey":"x","requestId":"r"${reason?.let { ",\"reason\":\"$it\"" } ?: ""}}"""
 
     private val asked = mutableListOf<Boolean>()
-    private fun signedIn(server: Server): AndroidNetwork.Graph {
+    private fun signedIn(server: Server, channel: PushChannel = AndroidNetwork.NoPush): AndroidNetwork.Graph {
         val net = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
             override suspend fun token(activity: android.app.Activity?, interactive: Boolean): IdToken { asked += interactive; return IdToken.Fresh("id", "지윤", null, "sub-1") }
-        })
+        }, channel = channel)
         net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤", "sub-1"))
         return net
     }
@@ -128,6 +136,124 @@ class SessionEndTest {
         assertNull(net.store.session.value)
         assertEquals(AccountEnd(AccountEnd.Reason.ACCOUNT_DELETED), net.ended.value)
         assertFalse(net.ledger.offPending(user, RevocationKind.SHARE_OFF, group), "nothing left to send for a deleted account")
+    }
+
+    private fun revokedPush(reason: String) = ProtocolCodec.toFcmData(Envelope(ProtocolCodec.SCHEMA_VERSION, "11111111-1111-4111-8111-000000000204",
+        MessageType.SESSION_REVOKED.channel, MessageType.SESSION_REVOKED, OccurrenceId.PLAN_ALGORITHM_VERSION, emptyList(), user, device, 3, null, null, device, 4, 9,
+        issuedAt = Clock.System.now(), payload = ProtocolCodec.encodePayload(SessionRevoked(3, reason))))
+
+    /** Counts the account's ends here (each one unregisters FCM). */
+    private class Ends : PushChannel {
+        val stops = AtomicInteger()
+        override fun start() = Unit
+        override fun stop() { stops.incrementAndGet() }
+    }
+
+    /** The engine thread held until [release]: what reaches it waits there, in order. */
+    private fun holdEngine(): CountDownLatch = CountDownLatch(1).also { held -> EngineHost.get(context).submit { held.await() } }
+
+    /**
+     * I3-3 review L1: the push and a 401 SESSION_REVOKED for the same session, together — each past its own check before the other
+     * ended anything — end the account here once.
+     */
+    @Test fun a401AndThePushTogetherEndTheAccountOnce() = runBlocking {
+        val ends = Ends()
+        val net = signedIn(Server { json("{}", 404) }, ends)
+        net.ledger.start(user, net.store.installationId, 3, device)
+        val held = holdEngine()
+        val push = thread { net.receiver.onMessage(revokedPush("DEVICE_REMOVED")) } // waits in the engine with its validation
+        Thread.sleep(300)
+        val answer = thread { runBlocking { net.account.sessionRevoked(app.larmu.client.SessionCredentials("s-1", user), "DEVICE_REMOVED") } }
+        Thread.sleep(300)
+        held.countDown()
+        push.join(10_000); answer.join(10_000)
+        assertEquals(1, ends.stops.get(), "ended once")
+        assertNull(net.store.session.value)
+        assertNull(EngineHost.get(context).call { it.accountNamespace() })
+        assertEquals(AccountEnd(AccountEnd.Reason.DEVICE_REMOVED), net.ended.value)
+    }
+
+    /** L1: the push validated against the old session, the same account signed in again before it ends anything: the new session stays. */
+    @Test fun aLateRevocationOfTheOldSessionLeavesTheNewOne() = runBlocking {
+        val ends = Ends()
+        val net = signedIn(Server { json("{}", 404) }, ends)
+        net.ledger.start(user, net.store.installationId, 3, device)
+        val held = holdEngine()
+        val push = thread { net.receiver.onMessage(revokedPush("REMOTE_SIGN_OUT")) } // checked against s-1 (epoch 3)
+        Thread.sleep(300)
+        net.store.save(SessionStore.Session("s-2", user, device, 4, Instant.parse("2027-01-01T00:00:00Z"), "지윤", "sub-1")) // signed in again meanwhile
+        held.countDown()
+        push.join(10_000)
+        assertEquals("s-2", net.store.session.value?.token, "the new session stays")
+        assertEquals(0, ends.stops.get())
+        assertNull(net.ended.value)
+        assertEquals(0L, EngineHost.get(context).withLedger { it!!.outboxCount(AccountLedger.ns(user), "PENDING") }, "and no ACK for the old session's message")
+    }
+
+    /**
+     * I3-3 review L4: an account signed in before I3-3 has no session row in the engine until the start's align. A leave's answer
+     * before it keeps the alarm's copy: whether the account is signed in is the session store's to say.
+     */
+    @Test fun aLeavesAnswerBeforeTheAlignKeepsItsCopy() = runBlocking {
+        val net = signedIn(Server { json("{}", 404) })
+        val ns = AccountLedger.ns(user)
+        val joined = Participation(alarm, user, true, 3, 1, 10, ActionScope.CONSENTED_GROUP, ActionScope.SELF_DEVICES, allowRemoteDismiss = true, dismissConsentEpoch = 2)
+        val engine = EngineHost.get(context)
+        engine.withLedger { l -> l!!.saveConsent(ns, LocalConsent(joined)); l.queueOptOut(ns, joined, "optout-key-1", Clock.System.now()) }
+        val outbox = net.ledger.outbox(user)
+        outbox.completeOptOut(outbox.due(Clock.System.now() + 1.hours, 10).single(), ParticipationDto.from(joined.copy(optedIn = false, revision = 4)))
+        assertEquals(false, engine.withLedger { it!!.loadConsent(ns, alarm, user)?.confirmed?.optedIn }, "the answer is the alarm's copy now")
+    }
+
+    /**
+     * I3-3 review L2: the start's align takes the session as it is when it runs. Installed before I3-3 (a session, no account in
+     * the engine), it starts the account with this device's ID. In a process woken by the revocation push, which ends the account
+     * before the align launched at start gets to run, the account stays ended.
+     */
+    @Test fun theAlignTakesTheSessionAsItIsWhenItRuns() = runBlocking {
+        val net = signedIn(Server { json("{}", 404) })
+        val engine = EngineHost.get(context)
+        assertNull(engine.call { it.accountNamespace() }, "upgraded: the engine does not know the account yet")
+        net.account.align()
+        assertEquals(AccountLedger.ns(user), engine.call { it.accountNamespace() })
+        assertEquals(device, engine.withLedger { it!!.session(AccountLedger.ns(user))?.device_id })
+        net.receiver.onMessage(revokedPush("REMOTE_SIGN_OUT"))
+        net.account.align()
+        assertNull(engine.call { it.accountNamespace() }, "not brought back")
+        assertNull(net.store.session.value)
+    }
+
+    /** L2: the engine still rings an account whose session went because it was deleted (the process died in between): nothing kept. */
+    @Test fun theAlignEndsADeletedAccountWithNothingQueued() = runBlocking {
+        val net = signedIn(Server { json("{}", 404) })
+        net.ledger.start(user, net.store.installationId, 3, device)
+        net.ledger.queueOff(user, RevocationKind.SHARE_OFF, group, """{"shareResponse":false,"baseShareRevision":"1"}""", "off-key-1")
+        net.store.clear(deleted = true)
+        net.account.align()
+        assertNull(EngineHost.get(context).call { it.accountNamespace() })
+        assertFalse(net.ledger.offPending(user, RevocationKind.SHARE_OFF, group), "nothing left to send for a deleted account")
+    }
+
+    /** L1: a renewal whose session was revoked while it waited for the server keeps nothing — the issued session is revoked. */
+    @Test fun aRenewalOfASessionRevokedMeanwhileIsNotKept() = runBlocking {
+        lateinit var net: AndroidNetwork.Graph
+        val server = Server { s ->
+            when (s.method to s.path) {
+                "POST" to "/devices" -> {
+                    net.account.revokedHere("s-1", "REMOTE_SIGN_OUT") // the push, while the renewal waits for its answer
+                    json("""{"device":{"deviceId":"$device","platform":"ANDROID","alarmEnabled":true,"hasPushToken":false,"createdAt":"2026-10-01T00:00:00Z"},""" +
+                        """"session":{"userId":"$user","deviceId":"$device","sessionToken":"s-2","sessionEpoch":"4","expiresAt":"2027-01-01T00:00:00Z"}}""")
+                }
+                else -> json("{}")
+            }
+        }
+        net = signedIn(server)
+        net.ledger.start(user, net.store.installationId, 3, device)
+        assertFalse(net.account.reauthenticate(app.larmu.client.SessionCredentials("s-1", user)))
+        assertNull(net.store.session.value, "not signed in again by the renewal")
+        assertNull(EngineHost.get(context).call { it.accountNamespace() })
+        assertEquals(listOf("POST /sessions/revoke" to "Bearer s-2"), server.seen.filter { it.auth == "Bearer s-2" }.map { "${it.method} ${it.path}" to it.auth },
+            "the issued session revoked; the device row stays")
     }
 
     // ---------------- WorkManager (I2 review Low c/d) ----------------

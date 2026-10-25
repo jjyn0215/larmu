@@ -31,9 +31,17 @@ class SessionStore private constructor(context: Context) {
         prefs.edit().putString(INSTALLATION, it).commit()
     }
 
+    /**
+     * The account whose session here last ended because it was deleted (S1-d5), until it signs in here again: the start's align
+     * ends its namespace without keeping anything queued if the engine still has it (I3-3 review L2).
+     */
+    val deletedAccount: String? get() = prefs.getString(DELETED, null)
+
     @Synchronized fun save(s: Session) {
-        prefs.edit().putString(TOKEN, s.token).putString(USER, s.userId).putString(DEVICE, s.deviceId).putLong(EPOCH, s.epoch)
-            .putLong(EXPIRES, s.expiresAt.toEpochMilliseconds()).putString(NAME, s.displayName).putString(SUBJECT, s.subject).commit()
+        val edit = prefs.edit().putString(TOKEN, s.token).putString(USER, s.userId).putString(DEVICE, s.deviceId).putLong(EPOCH, s.epoch)
+            .putLong(EXPIRES, s.expiresAt.toEpochMilliseconds()).putString(NAME, s.displayName).putString(SUBJECT, s.subject)
+        if (deletedAccount == s.userId) edit.remove(DELETED)
+        edit.commit()
         state.value = s
     }
 
@@ -42,8 +50,11 @@ class SessionStore private constructor(context: Context) {
         save(Session(s.token, s.userId, s.deviceId, s.epoch, s.expiresAt, displayName, s.subject))
     }
 
-    @Synchronized fun clear() {
-        prefs.edit().remove(TOKEN).remove(USER).remove(DEVICE).remove(EPOCH).remove(EXPIRES).remove(NAME).remove(SUBJECT).commit()
+    /** The session goes; [deleted]: because its account was deleted ([deletedAccount]). */
+    @Synchronized fun clear(deleted: Boolean = false) {
+        val edit = prefs.edit().remove(TOKEN).remove(USER).remove(DEVICE).remove(EPOCH).remove(EXPIRES).remove(NAME).remove(SUBJECT)
+        state.value?.takeIf { deleted }?.let { edit.putString(DELETED, it.userId) }
+        edit.commit()
         state.value = null
     }
 
@@ -63,6 +74,7 @@ class SessionStore private constructor(context: Context) {
         private const val EXPIRES = "expiresAt"
         private const val NAME = "displayName"
         private const val SUBJECT = "subject"
+        private const val DELETED = "deletedAccount"
         @Volatile private var instance: SessionStore? = null
 
         fun get(context: Context): SessionStore = instance ?: synchronized(this) { instance ?: SessionStore(context).also { instance = it } }

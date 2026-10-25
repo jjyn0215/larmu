@@ -136,8 +136,15 @@ data class OutboxItem(val idempotencyKey: String, val kind: OutboxKind, val aggr
  * Typed façade over the SQLDelight ledger (PRD 6.2/7.1). Every write that the domain requires to be atomic runs
  * in one SQLite transaction; the OS reservation happens only after commit (callers use [unapplied] and
  * [markApplied]). All rows are scoped by [ownerNs] (local owner or account), never mixed.
+ *
+ * [signedIn] says whether the account of a namespace is signed in on this device now. The app answers from its session store
+ * (I3-3 review L4): an account signed in before the ledger kept a session row for it has none until the start's align. The
+ * default is the ledger's own session row.
  */
-class LocalLedger(private val db: AlarmDatabase) {
+class LocalLedger(
+    private val db: AlarmDatabase,
+    private val signedIn: (ns: String) -> Boolean = { ns -> db.syncQueries.selectSession(ns).executeAsOneOrNull() != null },
+) {
     private val defs get() = db.definitionQueries
     private val occ get() = db.occurrenceQueries
     private val mem get() = db.memberQueries
@@ -518,7 +525,7 @@ class LocalLedger(private val db: AlarmDatabase) {
             ?: (LocalConsent(server, queuedConsentRevokes(ns, server.alarmId)) to Outcome.APPLIED)
         if (outcome == Outcome.APPLIED) {
             saveConsent(ns, next)
-            followServer(ns, before?.confirmed, next.confirmed)
+            followServer(ns, before?.confirmed, next.confirmed, before?.pendingGrant)
         }
         next to outcome
     }
@@ -592,16 +599,18 @@ class LocalLedger(private val db: AlarmDatabase) {
      * Not newer than the leave's base: nothing. Not participating: the server has it already, the row ends. Exactly the revoke of
      * the consents that went off and nothing else (our queued revoke — one or both consents — or a revoke elsewhere; judged by the
      * shared [ConsentPolicy.revoke], so revisions, epochs and scopes all match): the leave moves to that revision, with a new key.
+     * So does our own grant ([grant], still waiting for its 200) when it reaches here first through the sync (I3-3 review L3): one
+     * write on the base that turns its types on and nothing off ([grantedOnly]).
      * Anything else (joined again elsewhere, another interval, a scope changed with the consents kept, more changes at once): D6,
      * the leave is dropped and the server value stands — the alarm rings here again as it says.
      */
-    private fun followServer(ns: String, before: Participation?, server: Participation) {
+    private fun followServer(ns: String, before: Participation?, server: Participation, grant: PendingGrant? = null) {
         val row = sync.selectOpenOptOut(ns, server.alarmId).executeAsOneOrNull() ?: return
         val base = runCatching { ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), row.payload).baseRevision }.getOrNull()
         when {
             base != null && server.revision <= base -> Unit
             !server.optedIn -> { sync.markOutboxDone(row.id); dropKeptCopy(ns, server.alarmId) }
-            base != null && before != null && before.revision == base && revokedOnly(before, server) ->
+            base != null && before != null && before.revision == base && (revokedOnly(before, server) || grantedOnly(grant, before, server)) ->
                 sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
             else -> { sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id); dropKeptCopy(ns, server.alarmId) }
         }
@@ -620,14 +629,20 @@ class LocalLedger(private val db: AlarmDatabase) {
     }
 
     /**
-     * A leave of [alarmId] ended: when its namespace is gone (logged out — the copy was kept only for this leave, I3 review 2)
-     * and nothing else is queued for it, the kept copy goes too (I3 re-review L2).
+     * A leave of [alarmId] ended: when its account is not signed in here ([signedIn]: logged out — the copy was kept only for this
+     * leave, I3 review 2) and nothing else is queued for it, the kept copy goes too (I3 re-review L2).
      */
     private fun dropKeptCopy(ns: String, alarmId: String) {
-        if (sync.selectSession(ns).executeAsOneOrNull() != null) return
+        if (signedIn(ns)) return
         if (sync.selectOpenOptOut(ns, alarmId).executeAsOneOrNull() != null) return
         if (sync.selectOpenRevocationPayloads(ns, RevocationKind.CONSENT_REVOKE.name, alarmId).executeAsList().isNotEmpty()) return
         sync.deleteConsent(ns, alarmId)
+    }
+
+    /** [after] is one write on [before] that turns [grant]'s types on and none off: our grant CAS, read before its 200. */
+    private fun grantedOnly(grant: PendingGrant?, before: Participation, after: Participation): Boolean {
+        if (grant == null || after.revision != before.revision + 1 || !after.optedIn) return false
+        return grant.types.all { after.allows(it) } && ActionType.entries.none { before.allows(it) && !after.allows(it) }
     }
 
     /** [after] is exactly [before] with the consents that went off revoked (the shared rule: one change each), nothing else. */

@@ -95,14 +95,15 @@ class AccountLedger(private val context: Context) {
     }
 
     /**
-     * At start: the engine rings the account the session store has, no other — a session ended while the engine did not hear of it
-     * (an older version, a crash in between) is ended there now, and a session the engine does not know is started.
+     * At start ([AccountService.align]): the engine rings the account the session store has, no other — a session ended while the
+     * engine did not hear of it (an older version, a crash in between) is ended there now, keeping nothing queued for the account
+     * [deletedAccount]; and a session the engine does not know is started.
      */
-    fun align(session: SessionStore.Session?, installationId: String) {
+    fun align(session: SessionStore.Session?, installationId: String, deletedAccount: String? = null) {
         val engine = EngineHost.get(context)
         val ringing = engine.call { it.accountNamespace() }
         when {
-            session == null -> ringing?.let { ns -> engine.call { it.endAccount(ns) } }
+            session == null -> ringing?.let { ns -> engine.call { it.endAccount(ns, keepQueued = ns != deletedAccount?.let(::ns)) } }
             // Started, or brought up to date (a pre-v10 row learns this device's ID); nothing when it is the same session.
             else -> engine.call { it.signIn(session.userId, installationId, session.epoch, session.deviceId) }
         }

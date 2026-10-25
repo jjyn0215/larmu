@@ -192,7 +192,7 @@ class PushDeliveryTest {
         val net = signedIn(server)
         net.push.registered("fid-1")
         assertTrue(net.push.upload())
-        net.account.endHere(user)
+        net.account.endHere(net.store.session.value!!)
         net.store.save(SessionStore.Session("s-2", "00000000-0000-4000-8000-0000000000bb", "00000000-0000-4000-8000-0000000000d2", 1,
             Instant.parse("2027-01-01T00:00:00Z"), "민준"))
         net.push.start()

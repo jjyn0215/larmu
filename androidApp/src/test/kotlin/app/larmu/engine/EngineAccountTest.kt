@@ -149,4 +149,16 @@ class EngineAccountTest {
         assertEquals(2L, rig.ledger.session(nsA)!!.session_epoch)
         assertEquals(2, rig.os.armed.size)
     }
+
+    /** I3-3 review M1: 이 기기 데이터 삭제 signed in removes this install's local alarms only; the account's stay and ring. */
+    @Test fun deletingThisDevicesDataSignedInLeavesTheAccount() {
+        val local = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        rig.core.signIn(userA, "android-1", 1)
+        val group = accountAlarm()
+        assertTrue(rig.core.deleteLocalData())
+        assertEquals(listOf(group), rig.core.alarmSummaries()!!.map { it.definition.id }, "the account's alarm stays")
+        assertTrue(rig.os.armed.isNotEmpty() && rig.os.armed.values.all { it.first.alarmId == group }, "and rings; the local one is gone")
+        assertEquals(nsA, rig.core.accountNamespace(), "still signed in")
+        assertNull(rig.ledger.loadRecord(rig.session().ns, local))
+    }
 }
