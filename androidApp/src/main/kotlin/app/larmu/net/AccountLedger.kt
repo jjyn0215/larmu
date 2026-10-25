@@ -90,7 +90,9 @@ class AccountLedger(private val context: Context) {
      * I3: the account rings here from now on — its namespace in the engine, with this session's epoch (another account still
      * there is ended first, A→B). Its alarms come with the sync.
      */
-    fun start(userId: String, installationId: String, sessionEpoch: Long) { EngineHost.get(context).call { it.signIn(userId, installationId, sessionEpoch) } }
+    fun start(userId: String, installationId: String, sessionEpoch: Long, deviceId: String) {
+        EngineHost.get(context).call { it.signIn(userId, installationId, sessionEpoch, deviceId) }
+    }
 
     /**
      * At start: the engine rings the account the session store has, no other — a session ended while the engine did not hear of it
@@ -101,7 +103,8 @@ class AccountLedger(private val context: Context) {
         val ringing = engine.call { it.accountNamespace() }
         when {
             session == null -> ringing?.let { ns -> engine.call { it.endAccount(ns) } }
-            ringing != ns(session.userId) -> engine.call { it.signIn(session.userId, installationId, session.epoch) }
+            // Started, or brought up to date (a pre-v10 row learns this device's ID); nothing when it is the same session.
+            else -> engine.call { it.signIn(session.userId, installationId, session.epoch, session.deviceId) }
         }
     }
 

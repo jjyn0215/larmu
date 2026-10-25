@@ -207,7 +207,7 @@ class LocalLedgerTest {
     }
 
     @Test fun sessionRoundTrip() {
-        val session = Session(ns, "0b7e7a64-1d1c-4a9b-9a0f-3c2d1e0f9a8b", null, "inst-1", 1, null)
+        val session = Session(ns, "0b7e7a64-1d1c-4a9b-9a0f-3c2d1e0f9a8b", null, "inst-1", 1, null, null)
         ledger.saveSession(session)
         assertEquals(session, ledger.session(ns))
         assertNull(ledger.session(other))

@@ -95,7 +95,7 @@ class EngineCore(
     fun session(ledger: LocalLedger): EngineSession {
         ledger.sessions().firstOrNull { it.account_id == null }?.let { return EngineSession(it.owner_ns, it.local_owner_id!!) }
         val owner = newId()
-        val session = Session("local:$owner", owner, null, newId(), 0, null)
+        val session = Session("local:$owner", owner, null, newId(), 0, null, null)
         ledger.saveSession(session)
         return EngineSession(session.owner_ns, owner)
     }
@@ -116,17 +116,19 @@ class EngineCore(
         sessions(ledger).firstNotNullOfOrNull { s -> ledger.occurrence(s.ns, occurrenceId)?.let { s to it } }
 
     /**
-     * Signed in as [accountId] (I1 → I3): its namespace exists from now on, with this session's epoch (PRD 6.4 세션: background
-     * receiving reads the same store). Another account still here is ended first (A→B, never mixed). Its alarms arrive with the
+     * Signed in as [accountId] (I1 → I3): its namespace exists from now on, with this session's epoch and this installation's
+     * device ID on the server ([deviceId]: whether this device receives is read with it) (PRD 6.4 세션: background receiving reads
+     * the same store). Another account still here is ended first (A→B, never mixed). Its alarms arrive with the
      * sync; pending revocations and opt-outs the same account left at its last logout are still there and go first.
      */
-    fun signIn(accountId: String, installationId: String, sessionEpoch: Long): Boolean {
+    fun signIn(accountId: String, installationId: String, sessionEpoch: Long, deviceId: String? = null): Boolean {
         val ledger = ledgerAccess() ?: return false
         val ns = accountNs(accountId)
         accountSession(ledger)?.takeIf { it.ns != ns }?.let { endAccount(ledger, it, keepQueued = true, reason = "ACCOUNT_SWITCH") }
         val known = ledger.session(ns)
-        if (known?.account_id == accountId && known.session_epoch == sessionEpoch) return true
-        ledger.saveSession(Session(ns, null, accountId, installationId, sessionEpoch, known?.import_id))
+        val device = deviceId ?: known?.device_id
+        if (known?.account_id == accountId && known.session_epoch == sessionEpoch && known.device_id == device) return true
+        ledger.saveSession(Session(ns, null, accountId, installationId, sessionEpoch, known?.import_id, device))
         reconcileAll("SIGN_IN")
         log.event("SIGNED_IN", "epoch" to sessionEpoch)
         return true

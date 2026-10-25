@@ -39,7 +39,7 @@ class OptOutLedgerTest {
     /** What the server has after our dismiss revoke: consent off, scope SELF, a new epoch, revision + 1. */
     private val revoked = joined.copy(revision = 4, dismissScope = ActionScope.SELF_DEVICES, allowRemoteDismiss = false, dismissConsentEpoch = 3)
 
-    init { ledger.saveSession(Session(ns, null, user, "android-1", 1, null)) } // signed in (a purge removes it, like a logout)
+    init { ledger.saveSession(Session(ns, null, user, "android-1", 1, null, null)) } // signed in (a purge removes it, like a logout)
 
     @AfterTest fun close() = driver.close()
 
@@ -181,7 +181,7 @@ class OptOutLedgerTest {
         leave()
         ledger.purgeNamespace(ns)
         assertEquals(joined, ledger.loadConsent(ns, alarm, user)?.confirmed, "the confirmed copy the queued rows were based on stays with them")
-        ledger.saveSession(Session(ns, null, user, "android-1", 2, null)) // the same account signs in again
+        ledger.saveSession(Session(ns, null, user, "android-1", 2, null, null)) // the same account signs in again
         ledger.completeConsentRevoke(ns, revokeRow().id, revoked) // resume() after the login, before any snapshot
         assertEquals(4, base(optOutRow()).baseRevision)
         assertEquals(listOf("OPT_OUT"), due())

@@ -86,7 +86,7 @@ class ServerContractTest {
         val ns = "account:$user"
         val alarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
         val joined = Participation(alarm, user, true, 12, null, allowRemoteDismiss = true, dismissConsentEpoch = 2)
-        ledger.saveSession(app.larmu.storage.Session(ns, null, user, "android-1", 1, null)) // signed in
+        ledger.saveSession(app.larmu.storage.Session(ns, null, user, "android-1", 1, null, null)) // signed in
         ledger.saveConsent(ns, LocalConsent(joined))
         ledger.inTransaction {
             ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), "revoke-c1", now)
@@ -139,7 +139,7 @@ class ServerContractTest {
             ledger.queueOptOut(ns, joined, "optout-2", now)
         }
         ledger.purgeNamespace(ns) // logged out, offline
-        ledger.saveSession(app.larmu.storage.Session(ns, null, user, "android-1", 2, null)) // the same account back
+        ledger.saveSession(app.larmu.storage.Session(ns, null, user, "android-1", 2, null, null)) // the same account back
         val seen = mutableListOf<String>()
         val revoked = app.larmu.shared.domain.ConsentPolicy.revoke(joined, ActionType.entries.toSet())
         val engine = MockEngine { request ->

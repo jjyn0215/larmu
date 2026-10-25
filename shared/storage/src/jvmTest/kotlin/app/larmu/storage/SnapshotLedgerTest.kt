@@ -1,0 +1,95 @@
+package app.larmu.storage
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.LocalConsent
+import app.larmu.shared.domain.OccurrenceId
+import app.larmu.shared.domain.Outcome
+import app.larmu.shared.domain.Participation
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.domain.WeekdaySet
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * I3-4: what a snapshot does to the ledger — an alarm taken only when newer (a tombstone here wins), its versions kept with the
+ * local ones; an alarm the account no longer sees forgotten (not tombstoned: it may come back) with its started occurrences kept;
+ * after a server restore (its log went back) the server's alarm and participation replace what is here whatever the revision.
+ */
+@OptIn(RevocationOutboxApi::class)
+class SnapshotLedgerTest {
+    private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AlarmDatabase.Schema.create(it) }
+    private val ledger = LocalLedger(AlarmDatabase(driver))
+    private val ns = "account:22222222-2222-4222-8222-222222222222"
+    private val user = "22222222-2222-4222-8222-222222222222"
+    private val alarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+    private val t0 = Instant.parse("2026-10-25T06:00:00Z")
+    private val rule = ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 1))
+    private fun def(revision: Long, version: Long = 1, effective: String = "2026-10-01T00:00:00Z", title: String = "Study") =
+        AlarmDefinition(alarm, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", title, revision, ScheduleVersion(version, Instant.parse(effective), rule))
+
+    @AfterTest fun close() = driver.close()
+
+    @Test fun anAlarmIsTakenOnlyWhenNewerAndKeepsItsVersions() {
+        assertEquals(Outcome.APPLIED, ledger.applySnapshotAlarm(ns, def(3), emptyList()))
+        assertEquals(Outcome.DUPLICATE, ledger.applySnapshotAlarm(ns, def(3), emptyList()))
+        assertEquals(Outcome.STALE, ledger.applySnapshotAlarm(ns, def(2, title = "Old"), emptyList()))
+        val v2 = def(5, version = 2, effective = "2026-10-20T00:00:00Z")
+        assertEquals(Outcome.APPLIED, ledger.applySnapshotAlarm(ns, v2, listOf(ScheduleVersion(2, Instant.parse("2026-10-20T00:00:00Z"), rule))))
+        assertEquals(listOf(1L, 2L), ledger.loadRecord(ns, alarm)!!.versions.map { it.version }, "the local version 1 stays (an open occurrence may own it)")
+        assertEquals(5, ledger.loadRecord(ns, alarm)!!.revision)
+        ledger.applyAlarmDelete(ns, "d1", alarm, 6, t0)
+        assertEquals(Outcome.REJECTED, ledger.applySnapshotAlarm(ns, def(7), emptyList()), "a tombstone here wins")
+    }
+
+    /** After a server restore the server's alarm is taken whatever the revision, and a tombstone gives way. */
+    @Test fun aRestoredServerIsTheAuthority() {
+        ledger.applySnapshotAlarm(ns, def(9, title = "Before"), emptyList())
+        assertEquals(Outcome.APPLIED, ledger.applySnapshotAlarm(ns, def(4, title = "Restored"), emptyList(), restored = true))
+        assertEquals("Restored" to 4L, ledger.loadRecord(ns, alarm)!!.let { it.definition!!.title to it.revision })
+        ledger.applyAlarmDelete(ns, "d1", alarm, 5, t0)
+        assertEquals(Outcome.APPLIED, ledger.applySnapshotAlarm(ns, def(4, title = "Alive"), emptyList(), restored = true))
+        assertTrue(ledger.loadRecord(ns, alarm)!!.let { !it.isTombstoned && it.definition!!.title == "Alive" })
+        // The participation too: a lower revision replaces the copy; a queued revoke is still read and still wins.
+        val p = Participation(alarm, user, true, 9, 1, allowRemoteDismiss = true, dismissConsentEpoch = 4)
+        ledger.saveConsent(ns, LocalConsent(p))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS), "revoke-1", t0)
+        val restored = ledger.replaceServerConsent(ns, p.copy(revision = 3, dismissConsentEpoch = 2))
+        assertEquals(3, restored.confirmed.revision)
+        assertEquals(setOf(ActionType.DISMISS), restored.pendingRevoke)
+        assertEquals(false, restored.allows(ActionType.DISMISS))
+    }
+
+    /** A snapshot's participation older than the copy here (kept through a logout, or newer from an event) is STALE: ignored. */
+    @Test fun anOlderSnapshotParticipationIsIgnored() {
+        val kept = Participation(alarm, user, true, 8, 1)
+        ledger.saveConsent(ns, LocalConsent(kept))
+        assertEquals(Outcome.STALE, ledger.applyServerConsent(ns, kept.copy(revision = 6, optedIn = false)).second)
+        assertEquals(kept, ledger.loadConsent(ns, alarm, user)!!.confirmed)
+    }
+
+    /** An alarm gone from the account's view is forgotten, not tombstoned (it may come back); its started occurrence stays. */
+    @Test fun aLostAlarmIsForgottenNotTombstoned() {
+        ledger.applySnapshotAlarm(ns, def(3), emptyList())
+        ledger.saveConsent(ns, LocalConsent(Participation(alarm, user, true, 2, 1)))
+        ledger.saveDeviceSetting(ns, DeviceAlarmSetting(alarm, RingingModeSetting.SOUND, true), t0)
+        val started = OccurrenceId.of(alarm, 1, Instant.parse("2026-10-24T22:00:00Z"))
+        ledger.reconcileAlarm(ns, alarm, user, Instant.parse("2026-10-24T22:00:00Z"))
+        assertTrue(ledger.occurrence(ns, started) != null)
+        ledger.forgetAlarm(ns, alarm)
+        assertNull(ledger.loadRecord(ns, alarm))
+        assertNull(ledger.loadConsent(ns, alarm, user))
+        assertNull(ledger.deviceSetting(ns, alarm))
+        assertTrue(ledger.occurrence(ns, started) != null, "its occurrences stay for a started ring")
+        assertEquals(Outcome.APPLIED, ledger.applySnapshotAlarm(ns, def(4), emptyList()), "it can come back (joined again)")
+    }
+}

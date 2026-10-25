@@ -53,7 +53,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(9, AlarmDatabase.Schema.version)
+        assertEquals(10, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -273,6 +273,19 @@ class LedgerMigrationTest {
             assertEquals(listOf("12"), d.strings("SELECT id FROM outbox WHERE idempotency_key = 'k-new'", 1), "new rows after the copied ids")
             assertTrue(runCatching { d.execute(null, "INSERT INTO outbox VALUES (30, 'ns', 'k-gone', 'GONE', 'a1', '{}', 'PENDING', 0, 0, 0, NULL, NULL)", 0) }.isFailure,
                 "the CHECK still refuses unknown kinds")
+        }
+    }
+
+    /** v9→v10 (I3-4): the session also knows this installation's device ID on the server; existing sessions keep theirs (null). */
+    @Test fun migrationFromV9AddsTheSessionsDeviceId() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 9)
+            d.execute(null, "INSERT INTO session VALUES ('account:u1', NULL, 'u1', 'android-1', 3, NULL)", 0)
+            AlarmDatabase.Schema.migrate(d, 9, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
+            assertEquals(listOf("account:u1|u1|3|null"), d.strings("SELECT owner_ns, account_id, session_epoch, device_id FROM session", 4))
         }
     }
 }

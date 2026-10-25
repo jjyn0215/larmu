@@ -198,6 +198,57 @@ class LocalLedger(private val db: AlarmDatabase) {
         saveSeen(ns, alarmScope(record.alarmId), record.seen)
     }
 
+    // ---------------- account sync (I3-4) ----------------
+
+    /**
+     * A snapshot's alarm (`GET /sync/snapshot`, one consistent read): its definition and every schedule version that can still own
+     * an open occurrence. Taken when newer than what is here — not higher changes nothing (DUPLICATE when equal, STALE when lower);
+     * local versions not in the snapshot stay (an open occurrence may still own one). A tombstone here wins (REJECTED, no partial
+     * resurrection) — except when [restored]: the server's log went back (restored from a backup) and it is the authority, so its
+     * alarm is taken whatever the revision and a tombstone here gives way. A schedule that would not keep its versions in order is
+     * REJECTED.
+     */
+    fun applySnapshotAlarm(ns: String, definition: AlarmDefinition, versions: List<ScheduleVersion>, restored: Boolean = false): Outcome =
+        db.transactionWithResult {
+            val record = loadRecord(ns, definition.id)
+            if (record != null && !restored) {
+                if (record.isTombstoned) return@transactionWithResult Outcome.REJECTED
+                val decision = RevisionGuard.decide(record.revision.takeIf { it > 0 }, definition.revision)
+                if (decision != Outcome.APPLIED) return@transactionWithResult decision
+            }
+            val incoming = (versions + definition.schedule).distinctBy { it.version }
+            val kept = record?.versions.orEmpty().filter { v -> incoming.none { it.version == v.version } }
+            val merged = (kept + incoming).sortedBy { it.version }
+            if (!merged.zipWithNext().all { (a, b) -> b.effectiveAt > a.effectiveAt }) return@transactionWithResult Outcome.REJECTED
+            if (restored && record != null) defs.deleteVersions(ns, definition.id) // the server's versions replace what differs
+            saveRecord(ns, AlarmRecord(definition.id, definition, merged, definition.revision, null, record?.seen ?: SeenEvents()), SyncState.CONFIRMED, null)
+            Outcome.APPLIED
+        }
+
+    /**
+     * An alarm the account no longer sees (gone from its snapshot: its group left, or deleted before the tombstone window) is
+     * forgotten here — its definition, versions, revision mark, participation copy and device setting — not tombstoned: it may come
+     * back (joined again). Its occurrences and member states stay for a started ring to end (the caller released the others).
+     */
+    fun forgetAlarm(ns: String, alarmId: String) = db.transaction {
+        defs.deleteDefinition(ns, alarmId)
+        defs.deleteVersions(ns, alarmId)
+        defs.deleteRevisionMark(ns, KIND_ALARM, alarmId)
+        defs.deleteDraft(ns, alarmId)
+        mem.deleteSeen(ns, alarmScope(alarmId))
+        sync.deleteConsent(ns, alarmId)
+        device.deleteDeviceSetting(ns, alarmId)
+    }
+
+    /**
+     * The server was restored from a backup (its log went back): its participation replaces the copy here whatever the revision
+     * (the queued revokes and leave are still read from the outbox and still win). A pending grant does not survive it.
+     */
+    fun replaceServerConsent(ns: String, server: Participation): LocalConsent = db.transactionWithResult {
+        sync.deleteConsent(ns, server.alarmId)
+        LocalConsent(server, queuedConsentRevokes(ns, server.alarmId)).also { saveConsent(ns, it) }
+    }
+
     // ---------------- member state ----------------
 
     fun loadMember(ns: String, occurrenceId: String, userId: String): MemberOccurrence? {
