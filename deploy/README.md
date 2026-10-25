@@ -1,14 +1,31 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-10-25 03:34 UTC~):** oracle-test3는 release **`20261025T032454Z`**(master `8b55630`, 이미지 `letsalarm-server:20261025T032454Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V5**이고, 서버·웹·Caddyfile(CSP·캐시)은 [docs/deploy-plan.md](../docs/deploy-plan.md) 1절 묶음 전체다.
-> 직전 release는 `20261018T223644Z`(V1·V2)이고, 되돌리기는 deploy-plan 4.2를 따른다(`.env.bak-20261025T032454Z`, 배포 직전 dump `alarm-20261025T032607-72623.dump`).
+> **현재 상태(2026-10-25 05:01 UTC~):** oracle-test3는 release **`20261025T045345Z`**(master `98dacef`, 이미지 `letsalarm-server:20261025T045345Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V6**이다. 서버·웹·Caddyfile(CSP·캐시)은 [docs/deploy-plan.md](../docs/deploy-plan.md) 1절 묶음에 s1d4·s1d5·V6을 더한 것이다.
+> 직전 release는 `20261025T032454Z`(V1~V5)다. 이번 되돌리기는 그 release로 코드만 돌리면 된다(s1-verification 14.11: V6은 허용 사유만 넓혀 V5 코드가 그대로 읽는다. 봉인·울림 등록 정리는 필요 없다).
+> 함께 쓰는 것: `.env.bak-20261025T045345Z`, 배포 직전 dump `alarm-20261025T045358-683.dump`. 그 전 release `20261018T223644Z`(V1·V2)로 갈 때는 deploy-plan 4.2 전체를 따른다.
 > PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용). HTTPS(I4)는 아직 없다(Tailscale HTTP).
 > 이력: 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절)
-> → 22:38 `20261018T223644Z`(12절) → **2026-10-25 03:32 `20261025T032454Z`(아래 “운영 기록 2026-10-25”)**.
+> → 22:38 `20261018T223644Z`(12절) → 2026-10-25 03:32 `20261025T032454Z` → **04:59 `20261025T045345Z`**(아래 운영 기록 두 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
 
-## 운영 기록 2026-10-25 — release `20261025T032454Z` (deploy-plan 1~3절, 사용자 승인 2026-10-25)
+## 운영 기록 2026-10-25 (2) — release `20261025T045345Z` (서버 재배포, 사용자 승인 2026-10-25)
+
+대상은 master `98dacef7760a4498486d68b98a178dde2fc49d34`의 서버·웹이고, 새로 들어간 것은 s1d4(`POST /devices` `alarmEnabled` 선택), s1d5(FCM FID 전송, 의도적으로 끝낸 세션의 `SESSION_REVOKED` 사유, 주소 정리), Flyway V6(`sessions.revoked_reason` CHECK 확장만)이다.
+같은 커밋의 Android 변경은 배포 대상이 아니다. deploy 파일(compose·Caddyfile·Dockerfile·backup)은 실행 중이던 release와 해시가 같았고, HTTPS 관련 변경은 없었다. 절차는 deploy-plan 1~3절과 같고, VM 기록은 `~/letsalarm/records/20261025T045345Z-*`에 있다. 비밀값은 출력하지 않았다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | 기존 서비스 esphome·arcane, 우리 컨테이너 4개, 포트 22/111/3552/6052/6055·100.89.229.73:80, 리스닝 소켓, 자원. 운영 DB: Flyway `1,2,3,4,5`, 사용자 0행, 감사 2행, 평문 토큰 영수증 0. `.env` 필수 키(`SERVER_IMAGE`·`LARMU_FIREBASE_AUTH_DOMAIN`·`WEB_ORIGINS`) 있음 |
+| 2 백업·복원 | `alarm-20261025T045358-683.dump`(71,399 B), checksum OK. 임시 DB 복원 → Flyway·영수증·행 수가 운영과 같음 → 임시 DB 삭제 |
+| 3 빌드·전송 | 깨끗한 worktree(`98dacef`): `:shared:jvmTest :server:test`(185) · `test:contract`(57) · `:shared:storage:jvmTest` · 웹 `build`·`test`(361)·`test:e2e`(37, Caddy 포함) 통과. tarball sha256 `668e026d…` 일치. 새 jar에 V6만 추가, 두 release 모두 Flyway 11.8.2. `.env.bak-20261025T045345Z` 뒤 런타임 이미지(arm64) 빌드·`SERVER_IMAGE` 교체, `config --quiet` 통과. `--dry-run`: postgres Running(해시 동일), server·caddy·backup만 재생성 |
+| 4 서버만 | 13초에 healthy. Flyway V6 10ms → `1,2,3,4,5,6`, 새 CHECK(사유 5종) 확인. `auth=FIREBASE, push=FCM`, Firebase 초기화, `/api/health` 200·`/ready` ready. 77초 뒤 로그 ERROR·WARN 0, 행 수 변화 없음 |
+| 5 나머지 | caddy·backup 18초, 모두 healthy, `current` → 새 release. 스모크: 웹 200(CSP `frame-src` auth 도메인, `no-cache`, `no-referrer`, `nosniff`), asset 1년 immutable, 글꼴 30일, 없는 asset·font 404, SPA 200, `/ring-plan` 401, 가짜 토큰 `POST /sessions/web` 401 `INVALID_ID_TOKEN`, `alarmEnabled` 없는 `POST /devices`도 본문 거부(400) 없이 401 `INVALID_ID_TOKEN`(s1d4), 다른 Origin 403. 로그 비밀 패턴 0 |
+| 6 사후 비교 | 기존 서비스·TCP 응답·리스닝 소켓 **같음**, postgres StartedAt 그대로(재생성 없음), 컨테이너 한도·포트 그대로, 자원 이상 없음 |
+
+남은 수동 확인은 위 기록과 같다(deploy-plan 6절). 추가로 실기기에서 확인할 것: FCM이 FID로 실제 전달되는지(I2), 로그아웃·원격 로그아웃·기기 삭제·계정 삭제 뒤 401 `SESSION_REVOKED` 사유 표시.
+
+## 운영 기록 2026-10-25 (1) — release `20261025T032454Z` (deploy-plan 1~3절, 사용자 승인 2026-10-25)
 
 대상은 master `8b55630`(서버·웹)이다. s1d4(`POST /devices` `alarmEnabled` 선택화)는 넣지 않았다. 계획서 커밋 `def36a1` 이후 서버·웹·deploy 변경은 없고, 문구 계약에 앱 키만 더해졌다.
 VM 기록은 `~/letsalarm/records/20261025T032454Z-*`(before/after 스냅숏, DB 상태, runtime build log, 직전 dump 이름)에 있다. 비밀값은 출력하지 않았고, 확인은 키 이름·개수·해시로만 했다.
