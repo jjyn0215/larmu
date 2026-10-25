@@ -3,6 +3,8 @@
     # :8081 is the Cloudflare Tunnel's listener (I4, deploy-plan 5.3): never published on the host, reached only by cloudflared
     # (network `tunnel`) and our own containers. There, and only there, Cloudflare's CF-Connecting-IP is the client address
     # ({client_ip}); Caddy takes it only from such a private peer and only if it is a valid IP, else the peer address.
+    # private_ranges is enough because every peer that can reach this unpublished port is on a Docker network (private
+    # addresses); narrowing it to the tunnel subnet would need a fixed IPAM subnet (deploy-plan 3.8).
     servers :8081 {
         trusted_proxies static private_ranges
         client_ip_headers CF-Connecting-IP

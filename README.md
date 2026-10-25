@@ -471,11 +471,12 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - **확인 안 함**: Google 로그인(Firebase 팝업)이 HTTP·IP 출처에서 되는지 — Firebase 승인 도메인 문제(위험 R3), 실제 로그인 시험은 하지 않았다.
   - HTTPS를 붙이면(I4) `WEB_COOKIE_SECURE=true`(`__Host-` 쿠키)와 HSTS를 함께 바꾼다 — 절차는 [deploy-plan](docs/deploy-plan.md) 3.8(전환)·4.6(되돌리기).
 - **I4 HTTPS 구현에서 정한 것(브랜치 `i4`, 2026-10-25, 사용자 승인: Cloudflare Tunnel + `larmu.app`, 베타 전 호스트 전체 Access, 예외 `/.well-known/assetlinks.json`)** — 배포는 별도 승인, 근거·검증은 deploy-plan 3.8:
-  - `cloudflared`는 compose **프로필 `tunnel`**로만 뜬다(`.env` `COMPOSE_PROFILES=tunnel`). 토큰을 넣기 전에 이 compose를 배포해도 실패하며 재시작하는 컨테이너가 생기지 않게 하려는 것이다. 토큰은 `~/letsalarm/cloudflared.env`(env 파일, 600)에만 둔다.
+  - `cloudflared`는 compose **프로필 `tunnel`**로만 뜬다(`.env` `COMPOSE_PROFILES=tunnel`). 토큰을 넣기 전에 이 compose를 배포해도 실패하며 재시작하는 컨테이너가 생기지 않게 하려는 것이다. 토큰은 `~/letsalarm/cloudflared.token`(600, 토큰만)에만 두고, 읽기 전용 마운트 + `TUNNEL_TOKEN_FILE`로 읽는다. env 파일이 아니라서 `docker inspect`에 나오지 않는다(리뷰 L4). 컨테이너는 파일 주인인 VM 사용자로 돈다.
   - 자원: backup에서 100MiB/0.05 CPU를 떼어 cloudflared(100MiB/0.05, `GOMEMLIMIT=80MiB`)에 줬다. 우리 앱 합계는 그대로이고 기존 서비스·OS 보호 몫은 건드리지 않는다.
   - 클라이언트 주소: Caddy `:8081`에서 `trusted_proxies static private_ranges` + `client_ip_headers CF-Connecting-IP`로 `{client_ip}`를 정한다. 그 값을 `X-Forwarded-For` 한 줄로 덮어쓰고, `CF-Connecting-IP`는 서버로 넘기지 않는다. 서버 코드는 바꾸지 않았다(마지막 항목만 믿는 기존 규칙, `ClientAddressTest`로 고정).
   - `/.well-known/*`는 정적 파일만 내주고 없으면 404다. Access 우회 경로가 앱 화면이나 API에 닿지 않게 하려는 것이다. `assetlinks.json` 내용(서명 SHA-256)은 별도 작업이다.
   - deploy-plan 5.2 표의 경로 대상 `http://caddy:80`은 5.3대로 `http://caddy:8081`로 고쳤다.
+  - Access 세션은 1주(웹 세션 7일과 같게)를 권장한다. 만료 뒤 열린 탭의 API·SSE는 Access 로그인 302가 CSP·CORS에 막혀 `NO_ANSWER`로만 보이고, 새로 고침하면 돌아온다(알려진 제약, deploy-plan 3.8 ②).
   - 개발 모드에서 보인 것: 세션 탭 채널을 처음 한 번만 만들어 두었더니 StrictMode의 시험 해제가 그것을 닫아, 개발 서버에서는 탭 사이 로그인·로그아웃 알림이 오가지 않았다(운영 빌드는 해당 없음). 채널을 effect에서 열도록 고쳤다(StrictMode 단위 테스트).
 - **반응형·마감(W6), 2026-10-24**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) W6 상태. 정한 것:
   - **API 기본 시간 제한**: 모든 요청은 30초(내보내기 파일은 120초) 안에 답이 없으면 끊고 `NO_ANSWER`(끊긴 연결과 같음 — 쓰기는 같은 키로 다시 보낼 수 있음). 매달린 요청이 계획 읽기·버튼의 진행 상태를 붙잡지 않게. SSE는 이 클라이언트의 요청이 아니다.

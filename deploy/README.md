@@ -39,8 +39,8 @@ Docker 접근은 2026-10-15 승인된 `sudo -n usermod -aG docker ubuntu`로 설
 - `compose.oracle.yaml`은 Tailscale IP를 고정하고 server/DB/backup 호스트 포트를 만들지 않는다.
 - 제품 API `/api/v1/...`, health `/api/health`, 웹 base `/api/v1`. Caddy `handle /api/*`로 prefix 보존.
 - Tailscale 안은 HTTP(`:80`)다. 공개 HTTPS는 **Cloudflare Tunnel**(I4, [deploy-plan](../docs/deploy-plan.md) 3.8)만 쓴다: `cloudflared` 컨테이너가 바깥으로만 연결하고
-  `larmu.app` → `http://caddy:8081`(호스트에 공개하지 않는 내부 리스너)로 보낸다. 호스트 포트·방화벽·인증서는 바꾸지 않고, Caddy는 ACME·TLS를 하지 않는다.
-  프로필 `tunnel`(`.env`의 `COMPOSE_PROFILES=tunnel`)이 켜져야 뜨고, 토큰은 `~/letsalarm/cloudflared.env`(600, `TUNNEL_TOKEN=…`)에만 둔다. release·`.env`·저장소에는 두지 않는다.
+  `larmu.app` → `http://caddy:8081`(호스트에 공개하지 않는 내부 리스너)로 보낸다. 호스트 포트·인증서는 바꾸지 않고, Caddy는 ACME·TLS를 하지 않는다. Docker가 관리하는 브리지 `letsalarm_tunnel`이 하나 늘어난다(Docker가 서브넷·iptables 규칙을 더함, 배포 뒤 서브넷 겹침 확인 — deploy-plan 3.8 ①).
+  프로필 `tunnel`(`.env`의 `COMPOSE_PROFILES=tunnel`)이 켜져야 뜨고, 토큰은 `~/letsalarm/cloudflared.token`(600, 토큰 문자열만)에만 두고 읽기 전용 마운트 + `TUNNEL_TOKEN_FILE`로 읽는다(Env·`docker inspect`에 없음). release·`.env`·저장소에는 두지 않는다.
   클라이언트 주소: `:80`은 피어 주소, `:8081`은 Cloudflare `CF-Connecting-IP`(사설 피어에서 온 올바른 IP만). Caddy가 `X-Forwarded-For` 한 줄로 덮어써 넘기고, 서버는 마지막 항목만 믿는다.
 - 웹 응답 헤더(W13, `Caddyfile` `web_headers`): CSP(`script-src 'self' https://apis.google.com`, `style-src 'self'`, `worker-src 'self'`,
   `connect-src 'self'` + Google Identity Toolkit·Secure Token, `frame-src https://<Firebase auth domain>`, `frame-ancestors 'none'` 등),

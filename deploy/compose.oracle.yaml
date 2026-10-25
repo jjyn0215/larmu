@@ -156,7 +156,8 @@ services:
         max-size: 10m
         max-file: '3'
   # I4: the Cloudflare Tunnel connector — outbound connections only, no port. Started only with COMPOSE_PROFILES=tunnel. Its token
-  # (TUNNEL_TOKEN=…) lives only in ~/letsalarm/cloudflared.env (600, CLOUDFLARED_ENV_FILE), never in .env, the repo or a release.
+  # lives only in ~/letsalarm/cloudflared.token (600, the bare token; CLOUDFLARED_TOKEN_FILE), mounted read-only and read through
+  # TUNNEL_TOKEN_FILE — never in .env, an environment variable (docker inspect), the repo or a release.
   # The tunnel's route (dashboard): larmu.app → http://caddy:8081. Taking the tunnel down: deploy-plan 4.6.
   cloudflared:
     image: cloudflare/cloudflared:2026.10.3@sha256:faa8e0a1475f137c910be6025f43c8e4092fdd35461b31e19fd1390657a1ff39
@@ -166,11 +167,18 @@ services:
     - tunnel
     - --no-autoupdate
     - run
-    env_file:
-    - path: ${CLOUDFLARED_ENV_FILE:-/home/ubuntu/letsalarm/cloudflared.env}
-      # Not required so the file validates without it (repo, CI); with the profile on and no token cloudflared exits and restarts.
-      required: false
+    # The VM user that owns the 600 token file (the image's own nonroot user could not read it).
+    user: ${BACKUP_UID:?BACKUP_UID required}:${BACKUP_GID:?BACKUP_GID required}
+    volumes:
+    - type: bind
+      source: ${CLOUDFLARED_TOKEN_FILE:-/home/ubuntu/letsalarm/cloudflared.token}
+      target: /run/cloudflared/token
+      read_only: true
+      # A missing file stops the container instead of Docker creating a directory there.
+      bind:
+        create_host_path: false
     environment:
+      TUNNEL_TOKEN_FILE: /run/cloudflared/token
       # Readiness for the healthcheck, inside the container only (not published).
       TUNNEL_METRICS: 127.0.0.1:20241
       # Keeps the Go heap under the container limit.
