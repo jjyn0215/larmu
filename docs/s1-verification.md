@@ -849,6 +849,12 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
     - 삭제된 행: Housekeeping이 1일 뒤에 비운다.
     - 같은 설치의 다음 계정(B)이 같은 FID를 올릴 때: 같은 주소는 한 행만 가지므로 이전 행에서 빠진다(`assignPushToken`).
   - 남은 틈 하나를 고쳤다: SESSION_REVOKED 전달이 재시도 소진·만료·`tokenInvalid`가 아닌 종결로 끝나면 주소가 “모두 로그아웃”된 행(삭제되지 않은 행)에 남아 있었다. 그 주소로 갈 메시지는 위 재검사로 막혀 있었지만, 이제는 포기해도 보낸 것과 똑같이 비운다(`Worker.process`). A의 SESSION_REVOKED가 B 로그인 뒤에 도착하면 앱이 `TARGET_MISMATCH`로 버리는 것은 그대로다(의도된 동작).
+- **M2(재확인)**: 철회 푸시 뒤 주소를 지우는 세 경로(보냄·포기·Terminal)가 기기 ID만 보고 지워서, 같은 설치가 다시 로그인해 올린 새 주소까지 지울 수 있었다. 앱은 계정·기기·주소마다 한 번만 올리므로 그러면 다음 로그인까지 푸시가 끊긴다. 고친 내용:
+  - prepare 때 읽은 `push_token_hash`와 세션 epoch를 `Prepared.Send`에 담고, `WHERE id = ? AND push_token_hash = ? AND session_epoch = ?`로 그때와 같을 때만 지운다.
+  - `tokenInvalid` 경로는 주소만 같으면 지운다(죽은 주소는 세션과 무관).
+  - 철회 뒤 그 설치가 이미 다시 로그인했으면(행에 살아 있는 세션이 있으면) 처음부터 지울 대상으로 보지 않는다. 같은 주소를 다시 올린 경우도 지켜진다.
+  - 테스트 `aReloginKeepsItsAddressWhatTheOldRevocationPushComesTo`: Terminal·재시도 소진·보냄 × 새 주소·같은 주소 모두 주소가 유지된다. 대조군(다시 로그인하지 않음)은 주소가 비워진다. 수정 전 코드에서는 실패하는 것을 확인했다.
+  - 검증: 서버 플래그 `:shared:jvmTest :server:test` 통과(server 185, shared JVM 34, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과.
 - 테스트(추가):
   - `S1d5Test.aReappliedAccountDeletionSaysAccountDeleted`: 복구 시뮬레이션 뒤 재적용하면 두 기기 모두 `ACCOUNT_DELETED`다.
   - `anEndedSessionsAddressCarriesOnlyItsSessionRevoked`: 모두 로그아웃 뒤 그 기기 주소로 시도된 것은 SESSION_REVOKED뿐이다. 그 밖의 메시지는 `SESSION_STALE`/`NO_ACTIVE_SESSION`으로 버려지고, 요청한 기기 주소는 바로 비워지며, 전달 포기 뒤에는 주소가 비워진다.

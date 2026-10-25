@@ -22,6 +22,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** S1-d5 (docs/s1-verification.md 14.11): FCM by Firebase installation ID, and every explicit session end says why. */
@@ -175,6 +176,36 @@ class S1d5Test {
             assertFalse(env.hasAddress(phone.deviceId), "one address routes to one row only")
             env.worker().drain()
             assertTrue(env.push.attempts.none { it.token == address && it.eventType == "SESSION_REVOKED" }, "${env.push.attempts}")
+        }
+    }
+
+    /**
+     * S1-d5 review M2: a revocation push delivered or given up after the installation signed in again leaves the row's address
+     * alone — a new one or the same one (the app uploads once per account, device and address). Without a re-login it still goes.
+     */
+    @Test fun aReloginKeepsItsAddressWhatTheOldRevocationPushComesTo() = TestEnv().use { env ->
+        env.http {
+            val phone = user("ann", installation = "phone-ann-1")
+            val fresh = "fcm-token-ann-new-address-0123456789"
+            suspend fun signOutEverywhereFromTheTablet() =
+                login("ann", installation = "tablet-ann-1").post("/sessions/revoke", """{"scope":"ALL"}""").expect(NoContent)
+            fun revokedAttempts() = env.push.attempts.count { it.eventType == "SESSION_REVOKED" }
+            for (outcome in listOf<PushResult>(PushResult.Terminal("INVALID_ARGUMENT", tokenInvalid = false), PushResult.Retry("UNAVAILABLE"), PushResult.Sent)) {
+                env.push.behaviour = { m -> if (m.eventType == "SESSION_REVOKED") outcome else PushResult.Sent }
+                for (address in listOf(fresh, fresh)) { // a new address, then the same one again
+                    signOutEverywhereFromTheTablet()
+                    device("ann", installation = "phone-ann-1", pushToken = address).expect(io.ktor.http.HttpStatusCode.Created)
+                    val before = revokedAttempts()
+                    env.worker().drain()
+                    if (outcome is PushResult.Retry) repeat(10) { env.clock.advance(11.minutes); env.worker().drain() } // retries run out (backoff ≤ 10 min)
+                    assertTrue(revokedAttempts() > before, "the old revocation push was tried ($outcome)")
+                    assertTrue(env.hasAddress(phone.deviceId), "kept after a re-login ($outcome)")
+                }
+            }
+            // Control: no re-login, the address goes once its revocation push is through.
+            signOutEverywhereFromTheTablet()
+            env.worker().drain()
+            assertFalse(env.hasAddress(phone.deviceId))
         }
     }
 }
