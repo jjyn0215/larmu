@@ -118,10 +118,10 @@ fun Transaction.emit(app: App, userId: UUID, spec: EventSpec): Long? {
 }
 
 /** SESSION_REVOKED to one device, carrying the epoch being revoked so the device accepts it (PRD 6.4 세션). */
-fun Transaction.emitSessionRevoked(app: App, userId: UUID, deviceId: UUID, revokedEpoch: Long) {
+fun Transaction.emitSessionRevoked(app: App, userId: UUID, deviceId: UUID, revokedEpoch: Long, reason: String? = null) {
     val now = app.clock.now()
     val spec = EventSpec(MessageType.SESSION_REVOKED, deviceId, revokedEpoch,
-        SessionRevoked(revokedEpoch), push = PushRoute.NONE)
+        SessionRevoked(revokedEpoch, reason), push = PushRoute.NONE)
     val seq = emit(app, userId, spec) ?: return
     val eventId = SyncEvents.selectAll().where { (SyncEvents.userId eq userId) and (SyncEvents.eventSeq eq seq) }.single()[SyncEvents.eventId]
     val hasToken = Devices.selectAll().where { Devices.id eq deviceId }.singleOrNull()?.get(Devices.pushTokenHash) != null

@@ -25,6 +25,7 @@ import app.larmu.shared.domain.Participation
 import app.larmu.shared.protocol.AccountData
 import app.larmu.shared.protocol.AccountExport
 import app.larmu.shared.protocol.JobAccepted
+import app.larmu.shared.protocol.SessionRevokeReason
 import app.larmu.shared.protocol.JobStatus
 import app.larmu.shared.protocol.GroupRole
 import app.larmu.shared.protocol.ParticipationDto
@@ -165,7 +166,9 @@ class Rights(private val app: App, private val groups: Groups) {
         val user = Users.selectAll().where { Users.id eq p.userId }.forUpdate().single()
         if (user[Users.deletionStatus] != "ACTIVE") conflict("DELETION_IN_PROGRESS")
         for (device in Devices.selectAll().where { (Devices.userId eq p.userId) and Devices.revokedAt.isNull() }.map { it[Devices.id] }) {
-            with(accounts) { revokeDevice(p.userId, device, now, removeDevice = true, notifyDevice = device != p.deviceId) }
+            with(accounts) {
+                revokeDevice(p.userId, device, now, removeDevice = true, notifyDevice = device != p.deviceId, reason = SessionRevokeReason.ACCOUNT_DELETED)
+            }
         }
         for (groupId in memberOf()) {
             with(groups) { departAccount(groupId, p.userId, chosen[groupId]) }
@@ -291,7 +294,8 @@ class Rights(private val app: App, private val groups: Groups) {
             val epoch = e.epoch ?: 0
             when (e.kind) {
                 "ACCOUNT_DELETED" -> if (userRow[Users.deletionStatus] == "ACTIVE") {
-                    sqlUpdate("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", now, user)
+                    sqlUpdate("UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL",
+                        now, SessionRevokeReason.ACCOUNT_DELETED, user)
                     sqlUpdate("UPDATE devices SET revoked_at = ?, alarm_enabled = false, ringer_enabled_at = NULL, push_token_cipher = NULL, push_token_hash = NULL, session_epoch = session_epoch + 1 WHERE user_id = ? AND revoked_at IS NULL", now, user)
                     for (groupId in Memberships.selectAll().where { (Memberships.userId eq user) and Memberships.removedAt.isNull() }.map { it[Memberships.groupId] }) {
                         with(groups) { departAccount(groupId, user, chosen = null, journaled = false) }
@@ -307,7 +311,8 @@ class Rights(private val app: App, private val groups: Groups) {
                 }
                 "ACCOUNT_SESSIONS_REVOKED" -> {
                     val changed = sqlUpdate("UPDATE users SET account_epoch = ? WHERE id = ? AND account_epoch < ?", epoch, user, epoch) +
-                        sqlUpdate("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND account_epoch < ?", now, user, epoch)
+                        sqlUpdate("UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL AND account_epoch < ?",
+                            now, SessionRevokeReason.REMOTE_SIGN_OUT, user, epoch)
                     if (changed > 0) applied++
                 }
                 "SESSION_REVOKED", "DEVICE_REVOKED" -> {
@@ -317,7 +322,10 @@ class Rights(private val app: App, private val groups: Groups) {
                     val current = sqlQuery("SELECT session_epoch FROM devices WHERE id = ? AND user_id = ? FOR UPDATE", device, user) { it.getLong(1) }.singleOrNull() ?: continue
                     if (current >= epoch) continue
                     sqlUpdate("UPDATE devices SET session_epoch = ?, ringer_enabled_at = NULL WHERE id = ?", epoch, device)
-                    sqlUpdate("UPDATE sessions SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL AND session_epoch < ?", now, device, epoch)
+                    // S1-d5: the journal keeps no reason; the closest one keeps a restored session from being renewed silently.
+                    val reason = if (e.kind == "DEVICE_REVOKED") SessionRevokeReason.DEVICE_REMOVED else SessionRevokeReason.SIGNED_OUT
+                    sqlUpdate("UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE device_id = ? AND revoked_at IS NULL AND session_epoch < ?",
+                        now, reason, device, epoch)
                     if (e.kind == "DEVICE_REVOKED") sqlUpdate(
                         "UPDATE devices SET revoked_at = COALESCE(revoked_at, ?), alarm_enabled = false, ringer_enabled_at = NULL, push_token_cipher = NULL, push_token_hash = NULL WHERE id = ?",
                         now, device)

@@ -48,4 +48,14 @@ object ApiStatus {
 
     /** A revocation the server received and refused: kept queued and blocking, but counted as sent (PRD 6.4 해석: 거절 수신 = 보냄). */
     fun refused(revocation: Boolean, status: Int?): Boolean = revocation && of(status) == Kind.REJECTED
+
+    /** The 401 code of a session the account ended on purpose ([SessionRevokeReason]); `UNAUTHENTICATED` is the other 401. */
+    const val SESSION_REVOKED = "SESSION_REVOKED"
+
+    /**
+     * S1-d5: a [Kind.REAUTH] answer that must NOT be renewed silently — the session was revoked on purpose (sign-out, device
+     * removal, account deletion, a newer web sign-in). The client ends the account here and shows [ApiError.reason]; any other
+     * 401 may be renewed.
+     */
+    fun revokedSession(status: Int?, code: String?): Boolean = status == 401 && code == SESSION_REVOKED
 }

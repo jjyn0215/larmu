@@ -2,7 +2,7 @@ package app.larmu.server.db
 
 import org.jetbrains.exposed.sql.Table
 
-/** Exposed mirrors of the Flyway schema (V2 core, V3 apply evidence, V4 S1-b columns, V5 S1-d plans); these objects never create tables. */
+/** Exposed mirrors of the Flyway schema (V2 core, V3 apply evidence, V4 S1-b columns, V5 S1-d plans, V6 revoke reasons); these objects never create tables. */
 object Users : Table("users") {
     val id = uuid("id")
     val authSubject = text("auth_subject").nullable()
@@ -69,7 +69,7 @@ object Sessions : Table("sessions") {
     val lastUsedAt = instant("last_used_at")
     val expiresAt = instant("expires_at")
     val revokedAt = instant("revoked_at").nullable()
-    /** V5: why the session ended when the client must be told (401 SESSION_REVOKED + reason); null for other revocations. */
+    /** V5/V6: why the session was ended on purpose (401 SESSION_REVOKED + reason); null for expiry and the same installation's newer login. */
     val revokedReason = text("revoked_reason").nullable()
     override val primaryKey = PrimaryKey(id)
 }

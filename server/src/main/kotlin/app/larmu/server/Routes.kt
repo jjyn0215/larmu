@@ -54,6 +54,7 @@ import app.larmu.shared.protocol.ProfileUpdate
 import app.larmu.shared.protocol.ReauthRequest
 import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SelfMembershipUpdate
+import app.larmu.shared.protocol.SessionRevokeReason
 import app.larmu.shared.protocol.SessionRevokeRequest
 import app.larmu.shared.protocol.SharingUpdate
 import app.larmu.shared.protocol.SseEvents
@@ -251,7 +252,9 @@ private fun Route.deviceRoutes(api: Api) {
     delete("/devices/{id}") {
         val p = call.principal(api); val deviceId = id()
         call.idempotentWrite(api, p, "") {
-            with(api.accounts) { revokeDevice(p.userId, deviceId, app.clock.now(), removeDevice = true, notifyDevice = deviceId != p.deviceId) }
+            with(api.accounts) {
+                revokeDevice(p.userId, deviceId, app.clock.now(), removeDevice = true, notifyDevice = deviceId != p.deviceId, reason = SessionRevokeReason.DEVICE_REMOVED)
+            }
             audit(app, call.requestId, "DEVICE_REVOKE", p.userId, "device", deviceId.toString(), "OK")
             HttpStatusCode.NoContent to ""
         }
