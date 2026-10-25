@@ -167,7 +167,9 @@ services:
     - tunnel
     - --no-autoupdate
     - run
-    # The VM user that owns the 600 token file (the image's own nonroot user could not read it).
+    # The VM user that owns the 600 token file (the image's own nonroot user could not read it). BACKUP_UID/GID are reused on
+    # purpose: they already name that user (ubuntu, the owner of ~/letsalarm and its 600 files), so no second pair of IDs can
+    # drift from it; deploy-plan 3.8 ① checks the file's owner against BACKUP_UID.
     user: ${BACKUP_UID:?BACKUP_UID required}:${BACKUP_GID:?BACKUP_GID required}
     volumes:
     - type: bind

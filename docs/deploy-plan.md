@@ -200,6 +200,8 @@ ln -sfn "$release" "$base/current"
 docker compose version            # v2 이상(로컬 검증 v5.1.3). 아니면 멈추고 알린다(리뷰 L3)
 base="$HOME/letsalarm"; release="$(readlink -f "$base/current")"   # i4가 든 release
 test "$(stat -c %a "$base/cloudflared.token")" = 600 && test -s "$base/cloudflared.token" && echo token-ok   # 내용은 출력하지 않는다
+# cloudflared는 BACKUP_UID:BACKUP_GID로 돈다. 토큰 파일의 주인이 그 UID여야 600 파일을 읽는다(아니면 permission denied로 뜨지 않음).
+test "$(stat -c %u "$base/cloudflared.token")" = "$(grep '^BACKUP_UID=' "$base/.env" | cut -d= -f2)" && echo owner-ok
 cp -p "$base/.env" "$base/.env.bak-i4-$(date -u +%Y%m%dT%H%M%SZ)"
 # .env에 두 줄을 더한다(값은 비밀이 아니다): COMPOSE_PROFILES=tunnel, CLOUDFLARED_TOKEN_FILE=/home/ubuntu/letsalarm/cloudflared.token
 dc config --quiet && dc config --hash '*'          # postgres·server 해시가 전과 같은지(3.2 기록과 비교)
@@ -248,6 +250,12 @@ dc up -d --no-build --no-deps --wait --wait-timeout 180 server
 1. Cloudflare 대시보드 → **Zero Trust**(Cloudflare One) → **Networking** → **Tunnels** → **Create a tunnel**.
 2. 이름에 `letsalarm-oracle`을 입력하고 **Create Tunnel**을 누른다. 설치 화면에서 OS로 **Docker**를 고른다. 보이는 명령 `docker run … tunnel --no-autoupdate run --token <TOKEN>`에서 **`<TOKEN>`만** 쓴다. 명령 자체는 실행하지 않는다. 컨테이너는 우리 compose가 띄운다.
 3. 토큰은 채팅·메모·스크린샷에 남기지 않는다. 노출됐으면 그 터널의 토큰을 새로 만들고(rotate) 옛 토큰은 버린다.
+4. **토큰을 바꾼 뒤**(rotate 또는 새 터널): B로 새 토큰 파일을 보낸다. cloudflared는 시작할 때만 파일을 읽으므로 VM에서 다시 만든다.
+   ```bash
+   dc up -d --no-build --no-deps --force-recreate cloudflared
+   dc logs --since 2m cloudflared | grep -c 'Registered tunnel connection'   # 1 이상. 0이면 토큰·파일 권한(3.8 ①의 owner-ok)을 다시 본다
+   dc ps cloudflared                                                         # healthy
+   ```
 
 **B. 토큰을 VM으로 보내기 (사용자 PC → VM, stdin 파이프, 600)**
 아래는 **bash** 기준이다(리눅스, macOS의 bash, Windows의 Git Bash·WSL). zsh에서는 첫 줄을 `read -rs "T?tunnel token: "`로 바꾼다(zsh의 `-p`는 다른 뜻). PowerShell·cmd는 쓰지 않는다.
