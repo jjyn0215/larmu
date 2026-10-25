@@ -84,7 +84,26 @@ class AccountLedger(private val context: Context) {
      * Sign-out or a session ended elsewhere: the namespace goes (PRD 6.4 세션); pending revocations and opt-outs stay for the same
      * account's next login ([LocalLedger.purgeNamespace]). A deleted account ([keepQueued] false): everything goes.
      */
-    fun end(userId: String, keepQueued: Boolean = true) { onLedger { it.purgeNamespace(ns(userId), keepQueued) } }
+    fun end(userId: String, keepQueued: Boolean = true) { EngineHost.get(context).call { it.endAccount(ns(userId), keepQueued) } }
+
+    /**
+     * I3: the account rings here from now on — its namespace in the engine, with this session's epoch (another account still
+     * there is ended first, A→B). Its alarms come with the sync.
+     */
+    fun start(userId: String, installationId: String, sessionEpoch: Long) { EngineHost.get(context).call { it.signIn(userId, installationId, sessionEpoch) } }
+
+    /**
+     * At start: the engine rings the account the session store has, no other — a session ended while the engine did not hear of it
+     * (an older version, a crash in between) is ended there now, and a session the engine does not know is started.
+     */
+    fun align(session: SessionStore.Session?, installationId: String) {
+        val engine = EngineHost.get(context)
+        val ringing = engine.call { it.accountNamespace() }
+        when {
+            session == null -> ringing?.let { ns -> engine.call { it.endAccount(ns) } }
+            ringing != ns(session.userId) -> engine.call { it.signIn(session.userId, installationId, session.epoch) }
+        }
+    }
 
     /** The outbox of [userId]'s namespace as the client's sender sees it, every call on the engine thread. */
     fun outbox(userId: String): OutboxStore = object : OutboxStore {

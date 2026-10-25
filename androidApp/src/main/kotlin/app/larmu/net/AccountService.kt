@@ -99,6 +99,7 @@ class AccountService(
                     false
                 } else {
                     store.save(r.value.toSession(now.displayName, now.subject ?: token.subject))
+                    ledger.start(issued.userId, store.installationId, issued.sessionEpoch)
                     true
                 }
             }
@@ -134,6 +135,7 @@ class AccountService(
                 val login = first.value
                 store.session.value?.takeIf { it.userId != login.session.userId }?.let { ledger.end(it.userId) } // never two accounts here
                 store.save(login.toSession(displayNameOf(token), token.subject))
+                ledger.start(login.session.userId, store.installationId, login.session.sessionEpoch) // its alarms ring here from now on (I3)
                 // With the session stored: the account's one name as the server has it (D3).
                 (api().profile() as? ApiResult.Ok)?.value?.displayName?.takeIf { it != store.session.value?.displayName }?.let(store::rename)
                 SignIn.Done(store.session.value!!, enrolled)

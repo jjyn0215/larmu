@@ -198,6 +198,8 @@ SELECT * FROM session ORDER BY owner_ns;
 purgeOutbox: DELETE FROM outbox WHERE owner_ns = ? AND (status <> 'PENDING' OR kind NOT IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT'));
 -- A deleted account (S1-d5 ACCOUNT_DELETED): nothing of it will ever be sent again — every row goes, queued ones too.
 purgeOutboxAll: DELETE FROM outbox WHERE owner_ns = ?;
+-- The copy kept through a logout for a leave, once that leave has ended (I3 re-review L2).
+deleteConsent: DELETE FROM consent_state WHERE owner_ns = ? AND alarm_id = ?;
 purgeConsentAll: DELETE FROM consent_state WHERE owner_ns = ?;
 purgeDrafts: DELETE FROM definition_draft WHERE owner_ns = ?;
 -- The confirmed copy stays for an alarm whose leave is still queued: the answers after the next login (its revokes', the

@@ -533,6 +533,7 @@ class LocalLedger(private val db: AlarmDatabase) {
         if (row.status != PENDING) return@transaction
         sync.markOutboxDone(outboxId)
         applyServerConsent(ns, answer)
+        dropKeptCopy(ns, answer.alarmId)
     }
 
     /**
@@ -548,11 +549,34 @@ class LocalLedger(private val db: AlarmDatabase) {
         val base = runCatching { ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), row.payload).baseRevision }.getOrNull()
         when {
             base != null && server.revision <= base -> Unit
-            !server.optedIn -> sync.markOutboxDone(row.id)
+            !server.optedIn -> { sync.markOutboxDone(row.id); dropKeptCopy(ns, server.alarmId) }
             base != null && before != null && before.revision == base && revokedOnly(before, server) ->
                 sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
-            else -> sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id)
+            else -> { sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id); dropKeptCopy(ns, server.alarmId) }
         }
+    }
+
+    /**
+     * The answer [server] to this device's own write on [before] (a grant CAS sent before the leave: one change, I3 re-review L1):
+     * ours like our revoke, so the leave moves past it — unless more than that one change happened, then the usual rule ([followServer]).
+     */
+    private fun followOwnWrite(ns: String, before: Participation, server: Participation) {
+        val row = sync.selectOpenOptOut(ns, server.alarmId).executeAsOneOrNull() ?: return
+        val base = runCatching { ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), row.payload).baseRevision }.getOrNull()
+        if (base != null && before.revision == base && server.revision == base + 1 && server.optedIn) {
+            sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
+        } else followServer(ns, before, server)
+    }
+
+    /**
+     * A leave of [alarmId] ended: when its namespace is gone (logged out — the copy was kept only for this leave, I3 review 2)
+     * and nothing else is queued for it, the kept copy goes too (I3 re-review L2).
+     */
+    private fun dropKeptCopy(ns: String, alarmId: String) {
+        if (sync.selectSession(ns).executeAsOneOrNull() != null) return
+        if (sync.selectOpenOptOut(ns, alarmId).executeAsOneOrNull() != null) return
+        if (sync.selectOpenRevocationPayloads(ns, RevocationKind.CONSENT_REVOKE.name, alarmId).executeAsList().isNotEmpty()) return
+        sync.deleteConsent(ns, alarmId)
     }
 
     /** [after] is exactly [before] with the consents that went off revoked (the shared rule: one change each), nothing else. */
@@ -566,10 +590,20 @@ class LocalLedger(private val db: AlarmDatabase) {
             baseRevision = baseRevision))
 
     /** The grant CAS answered 200 ([LocalConsent.acceptGrant]). */
-    fun acceptConsentGrant(ns: String, response: Participation): LocalConsent = updateConsent(ns, response) { it.acceptGrant(response) }
+    fun acceptConsentGrant(ns: String, response: Participation): LocalConsent = db.transactionWithResult {
+        val before = loadConsent(ns, response.alarmId, response.userId)?.confirmed
+        updateConsent(ns, response) { it.acceptGrant(response) }.also { next ->
+            if (before != null && next.confirmed.revision > before.revision) followOwnWrite(ns, before, next.confirmed)
+        }
+    }
 
     /** The grant was rejected before sending ([app.larmu.shared.domain.ReconsentCas.Base.Rejected]) or by a 409 body ([LocalConsent.rejectGrant]). */
-    fun rejectConsentGrant(ns: String, server: Participation): LocalConsent = updateConsent(ns, server) { it.rejectGrant(server) }
+    fun rejectConsentGrant(ns: String, server: Participation): LocalConsent = db.transactionWithResult {
+        val before = loadConsent(ns, server.alarmId, server.userId)?.confirmed
+        updateConsent(ns, server) { it.rejectGrant(server) }.also { next ->
+            if (next.confirmed.revision > (before?.revision ?: -1)) followServer(ns, before, next.confirmed)
+        }
+    }
 
     private fun updateConsent(ns: String, p: Participation, transition: (LocalConsent) -> LocalConsent): LocalConsent = db.transactionWithResult {
         transition(requireNotNull(loadConsent(ns, p.alarmId, p.userId)) { "no participation for ${p.alarmId}" }).also { saveConsent(ns, it) }
