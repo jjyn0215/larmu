@@ -94,6 +94,17 @@ INSERT OR IGNORE INTO schedule_version VALUES ?;
 selectVersions:
 SELECT * FROM schedule_version WHERE owner_ns = ? AND alarm_id = ? ORDER BY schedule_version;
 
+-- I3-4: an alarm the account no longer sees (left its group, or gone past the tombstone window) is forgotten, not tombstoned —
+-- it may come back (joined again). Its occurrences and member states stay for a started ring to end.
+deleteDefinition:
+DELETE FROM alarm_definition WHERE owner_ns = ? AND alarm_id = ?;
+
+deleteVersions:
+DELETE FROM schedule_version WHERE owner_ns = ? AND alarm_id = ?;
+
+deleteRevisionMark:
+DELETE FROM revision_mark WHERE owner_ns = ? AND aggregate_kind = ? AND aggregate_id = ?;
+
 deleteVersionsBelow:
 DELETE FROM schedule_version WHERE owner_ns = ? AND alarm_id = ? AND schedule_version < ?;
 

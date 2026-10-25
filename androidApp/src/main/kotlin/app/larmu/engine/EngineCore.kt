@@ -35,6 +35,7 @@ import app.larmu.storage.DeviceAlarmSetting
 import app.larmu.storage.LocalLedger
 import app.larmu.storage.LogoutWarning
 import app.larmu.storage.OutboxItem
+import app.larmu.storage.Occurrence
 import app.larmu.storage.OutboxKind
 import app.larmu.storage.RevocationError
 import app.larmu.storage.RingingModeSetting
@@ -87,13 +88,83 @@ class EngineCore(
 
     // ------------------------------------------------------------------ session / alarm definitions
 
-    /** The active namespace; a pre-login install gets a local owner (PRD 7.1 로컬 전용 원장). */
+    /**
+     * This install's local namespace (PRD 7.1 로컬 전용 원장), made with a local owner on first use. Its alarms ring here signed in
+     * or not: alarms made before sign-in that were not moved to the account stay this device's (FR-003, design `migrate`).
+     */
     fun session(ledger: LocalLedger): EngineSession {
-        ledger.sessions().firstOrNull()?.let { return EngineSession(it.owner_ns, it.account_id ?: it.local_owner_id!!) }
+        ledger.sessions().firstOrNull { it.account_id == null }?.let { return EngineSession(it.owner_ns, it.local_owner_id!!) }
         val owner = newId()
-        val session = Session("local:$owner", owner, null, newId(), 0, null)
+        val session = Session("local:$owner", owner, null, newId(), 0, null, null)
         ledger.saveSession(session)
         return EngineSession(session.owner_ns, owner)
+    }
+
+    /** The signed-in account's namespace (I3, `account:<userId>`), null while signed out. One account at a time. */
+    fun accountSession(ledger: LocalLedger): EngineSession? =
+        ledger.sessions().firstOrNull { it.account_id != null }?.let { EngineSession(it.owner_ns, it.account_id!!) }
+
+    /** Every namespace that rings here, never mixed: the local one, then the account's. */
+    private fun sessions(ledger: LocalLedger): List<EngineSession> = listOfNotNull(session(ledger), accountSession(ledger))
+
+    /** The namespace holding [alarmId] (its definition or tombstone), null when none does. */
+    private fun sessionOf(ledger: LocalLedger, alarmId: String): EngineSession? =
+        sessions(ledger).firstOrNull { ledger.loadRecord(it.ns, alarmId) != null }
+
+    /** The namespace holding [occurrenceId], with its row. */
+    private fun occurrenceOf(ledger: LocalLedger, occurrenceId: String): Pair<EngineSession, Occurrence>? =
+        sessions(ledger).firstNotNullOfOrNull { s -> ledger.occurrence(s.ns, occurrenceId)?.let { s to it } }
+
+    /**
+     * Signed in as [accountId] (I1 → I3): its namespace exists from now on, with this session's epoch and this installation's
+     * device ID on the server ([deviceId]: whether this device receives is read with it) (PRD 6.4 세션: background receiving reads
+     * the same store). Another account still here is ended first (A→B, never mixed). Its alarms arrive with the
+     * sync; pending revocations and opt-outs the same account left at its last logout are still there and go first.
+     */
+    fun signIn(accountId: String, installationId: String, sessionEpoch: Long, deviceId: String? = null): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val ns = accountNs(accountId)
+        accountSession(ledger)?.takeIf { it.ns != ns }?.let { endAccount(ledger, it, keepQueued = true, reason = "ACCOUNT_SWITCH") }
+        val known = ledger.session(ns)
+        val device = deviceId ?: known?.device_id
+        if (known?.account_id == accountId && known.session_epoch == sessionEpoch && known.device_id == device) return true
+        ledger.saveSession(Session(ns, null, accountId, installationId, sessionEpoch, known?.import_id, device))
+        reconcileAll("SIGN_IN")
+        log.event("SIGNED_IN", "epoch" to sessionEpoch)
+        return true
+    }
+
+    /**
+     * The account of namespace [ns] is over here (PRD 6.4 세션, 8 로그아웃 누수 — signed out, ended elsewhere, deleted): its rings
+     * here end at once (not a dismissal), its reservations and Direct Boot copy go, then its namespace — drafts too; revocations and
+     * opt-outs stay for the same account's next login unless [keepQueued] is false (a deleted account). The local namespace keeps
+     * ringing. False while CE is locked.
+     */
+    fun endAccount(ns: String, keepQueued: Boolean = true): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val account = accountSession(ledger)?.takeIf { it.ns == ns }
+        if (account != null) endAccount(ledger, account, keepQueued, "ENDED")
+        else ledger.purgeNamespace(ns, keepQueued) // nothing of it rang here: its server rows only
+        return true
+    }
+
+    /** The account's namespace this engine rings (null signed out) — what the session store is aligned with at start. */
+    fun accountNamespace(): String? = ledgerAccess()?.let { accountSession(it)?.ns }
+
+    private fun endAccount(ledger: LocalLedger, s: EngineSession, keepQueued: Boolean, reason: String) {
+        val now = clock.now()
+        val open = ledger.openOccurrences(s.ns)
+        // DE first: before the first unlock after a reboot nothing of this account may come back.
+        if (open.isNotEmpty()) {
+            val snapshot = de.load()
+            val marks = open.map { DeCancel(it.occurrence_id, ledger.planned(it).expiresAt.toEpochMilliseconds()) }
+            de.save(snapshot.copy(cancelled = snapshot.cancelled.filterNot { c -> marks.any { it.occurrenceId == c.occurrenceId } } + marks))
+        }
+        open.forEach { os.disarm(it.occurrence_id); ringing.stop(it.occurrence_id, StopReason.CLOSED) }
+        ledger.reservations(s.ns).forEach { os.disarm(it.occurrence_id) }
+        ledger.purgeNamespace(s.ns, keepQueued)
+        project(ledger, now)
+        log.event("ACCOUNT_ENDED", "reason" to reason, "open" to open.size)
     }
 
     /**
@@ -112,7 +183,7 @@ class EngineCore(
             ledger.saveDeviceSetting(s.ns, DeviceAlarmSetting(alarmId, spec.mode.setting(), true), now)
         }
         reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("ALARM_CREATED", "alarmId" to alarmId, "mode" to spec.mode.name, "oneTime" to spec.rule.isOneTime)
         return alarmId
     }
@@ -120,14 +191,14 @@ class EngineCore(
     /** Rule/title edit through the shared editor (new scheduleVersion only when the rule changes). */
     fun editLocalAlarm(alarmId: String, title: String, rule: ScheduleRule): Boolean {
         val ledger = ledgerAccess() ?: return false
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
         val result = AlarmEditor.edit(current, current.revision, title, rule, now) as? EditResult.Accepted ?: return false
         if (result.newScheduleVersion) markCancelled(ledger, s, alarmId, now, includeStarted = false)
         ledger.saveDefinition(s.ns, result.definition)
         reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("ALARM_EDITED", "alarmId" to alarmId, "scheduleVersion" to result.definition.scheduleVersion)
         return true
     }
@@ -135,25 +206,25 @@ class EngineCore(
     /** Deletion closes future occurrences only; a ringing/snoozed one is finished by the user (PRD 6.3). */
     fun deleteLocalAlarm(alarmId: String): Boolean {
         val ledger = ledgerAccess() ?: return false
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
         val result = AlarmEditor.delete(current, current.revision, now) as? EditResult.Accepted ?: return false
         markCancelled(ledger, s, alarmId, now, includeStarted = false)
         ledger.saveDefinition(s.ns, result.definition)
         reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("ALARM_DELETED", "alarmId" to alarmId)
         return true
     }
 
     fun setRingingMode(alarmId: String, mode: RingingMode): Boolean {
         val ledger = ledgerAccess() ?: return false
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
         val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, mode.setting(), true)
         ledger.saveDeviceSetting(s.ns, setting.copy(mode = mode.setting()), now)
-        project(ledger, s, now)
+        project(ledger, now)
         return true
     }
 
@@ -164,7 +235,7 @@ class EngineCore(
      */
     fun setReceiving(alarmId: String, enabled: Boolean): Boolean {
         val ledger = ledgerAccess() ?: return false
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
         val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, RingingModeSetting.SOUND, enabled)
         if (!enabled) markCancelled(ledger, s, alarmId, now, includeStarted = true)
@@ -174,7 +245,7 @@ class EngineCore(
         }
         closed.forEach { release(ledger, s, it, now) }
         reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("RECEIVE_SWITCH", "alarmId" to alarmId, "enabled" to enabled, "closedStarted" to closed.size)
         return true
     }
@@ -187,7 +258,7 @@ class EngineCore(
      */
     fun setAlarmEnabled(alarmId: String, enabled: Boolean): Boolean {
         val ledger = ledgerAccess() ?: return false
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
         if (current.scope != AlarmScope.PERSONAL || current.isDeleted) return false
@@ -203,7 +274,7 @@ class EngineCore(
             closed.forEach { release(ledger, s, it, now) }
         }
         reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("ALARM_SWITCH", "alarmId" to alarmId, "enabled" to enabled)
         return true
     }
@@ -224,7 +295,7 @@ class EngineCore(
 
     fun localAlarm(alarmId: String): LocalAlarm? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return null
         val definition = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { !it.isDeleted && it.scope == AlarmScope.PERSONAL } ?: return null
         val minutes = ledger.loadConsent(s.ns, alarmId, s.userId)?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
         return LocalAlarm(definition, mode(ledger, s, alarmId), minutes)
@@ -238,7 +309,7 @@ class EngineCore(
     fun saveLocalAlarm(alarmId: String?, spec: NewAlarm): String? {
         if (alarmId == null) return createLocalAlarm(spec)
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return null
         val now = clock.now()
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return null
         if (current.scope != AlarmScope.PERSONAL || current.isDeleted) return null
@@ -259,7 +330,7 @@ class EngineCore(
             }
         }
         reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("ALARM_SAVED", "alarmId" to alarmId, "mode" to spec.mode.name, "snooze" to spec.snoozeMinutes)
         return alarmId
     }
@@ -289,7 +360,10 @@ class EngineCore(
     /** Live (not deleted) alarms except [hidden] ones (test rings), in ledger order; null while CE is still locked. */
     fun alarmSummaries(hidden: Set<String> = emptySet()): List<AlarmSummary>? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
+        return sessions(ledger).flatMap { s -> summaries(ledger, s, hidden) }
+    }
+
+    private fun summaries(ledger: LocalLedger, s: EngineSession, hidden: Set<String>): List<AlarmSummary> {
         val open = ledger.openOccurrences(s.ns).filter { it.desired_at_ms != null }.groupBy { it.alarm_id }
         return ledger.alarmIds(s.ns).filter { it !in hidden }.mapNotNull { id ->
             val definition = ledger.loadRecord(s.ns, id)?.definition?.takeIf { !it.isDeleted } ?: return@mapNotNull null
@@ -315,7 +389,7 @@ class EngineCore(
 
     fun groupAlarm(alarmId: String): GroupAlarm? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return null
         adoptLegacyOptOut(ledger, s, alarmId, clock.now())
         return groupAlarm(ledger, s, alarmId)
     }
@@ -334,7 +408,7 @@ class EngineCore(
      */
     fun revokeConsent(alarmId: String, types: Set<ActionType>): Set<ActionType>? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return null
         groupAlarm(ledger, s, alarmId) ?: return null
         return revokeOn(ledger, s, alarmId, types).also { log.event("CONSENT_REVOKED", "alarmId" to alarmId, "types" to it.joinToString { t -> t.name }) }
     }
@@ -355,7 +429,7 @@ class EngineCore(
      */
     fun optOut(alarmId: String): Set<ActionType>? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return null
         val now = clock.now()
         val group = groupAlarm(ledger, s, alarmId)?.takeIf { it.optedIn } ?: return null
         return settleOptOut(ledger, s, alarmId, group.consent.confirmed, now)
@@ -375,7 +449,7 @@ class EngineCore(
         }
         closed.forEach { release(ledger, s, it, now) }
         reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("OPTED_OUT", "alarmId" to alarmId, "revoked" to revoked.size, "closedStarted" to closed.size)
         return revoked
     }
@@ -402,13 +476,13 @@ class EngineCore(
      */
     fun cancelOptOut(alarmId: String): Boolean {
         val ledger = ledgerAccess() ?: return false
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
         val group = groupAlarm(ledger, s, alarmId) ?: return false
         if (!group.optedOutHere || !group.consent.confirmed.optedIn) return false
         if (!ledger.cancelOptOut(s.ns, alarmId)) return false
         reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("OPT_OUT_CANCELLED", "alarmId" to alarmId)
         return true
     }
@@ -421,7 +495,7 @@ class EngineCore(
      */
     fun saveGroupSettings(alarmId: String, mode: RingingMode, grant: Set<ActionType>): Boolean {
         val ledger = ledgerAccess() ?: return false
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
         val group = groupAlarm(ledger, s, alarmId) ?: return false
         ledger.inTransaction {
@@ -434,7 +508,7 @@ class EngineCore(
                 if (fresh.isNotEmpty()) ledger.grantConsentLocally(s.ns, alarmId, s.userId, fresh)
             }
         }
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("GROUP_SETTINGS_SAVED", "alarmId" to alarmId, "mode" to mode.name, "granted" to grant.joinToString { it.name })
         return true
     }
@@ -470,7 +544,7 @@ class EngineCore(
      */
     fun lastRingEnd(alarmId: String): RingEnd? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
+        val s = sessionOf(ledger, alarmId) ?: return null
         val now = clock.now()
         return ledger.occurrences(s.ns, alarmId).mapNotNull { row ->
             val planned = ledger.planned(row)
@@ -499,12 +573,12 @@ class EngineCore(
      */
     fun deleteLocalData(): Boolean {
         val ledger = ledgerAccess() ?: return false
+        if (accountSession(ledger) != null) return false
         val s = session(ledger)
-        if (!s.ns.startsWith("local:")) return false
         ledger.alarmIds(s.ns).forEach { id -> if (ledger.loadRecord(s.ns, id)?.definition?.isDeleted == false) deleteLocalAlarm(id) }
         ledger.openOccurrences(s.ns).forEach { ringing.stop(it.occurrence_id, StopReason.CLOSED) } // one ringing now ends too
         ledger.purgeNamespace(s.ns)
-        project(ledger, session(ledger), clock.now())
+        project(ledger, clock.now())
         log.event("LOCAL_DATA_DELETED")
         return true
     }
@@ -512,7 +586,7 @@ class EngineCore(
     /** Revocations that failed at least once and still wait (A8 계정·설정); null while CE is locked. */
     fun revocationErrors(): List<RevocationError>? {
         val ledger = ledgerAccess() ?: return null
-        return ledger.revocationErrors(session(ledger).ns)
+        return sessions(ledger).flatMap { ledger.revocationErrors(it.ns) }
     }
 
     /**
@@ -521,7 +595,7 @@ class EngineCore(
      */
     fun logoutWarning(): LogoutWarning? {
         val ledger = ledgerAccess() ?: return null
-        return ledger.logoutWarning(session(ledger).ns).let { it.copy(revocations = it.revocations + it.optOuts) }
+        return sessions(ledger).map { ledger.logoutWarning(it.ns) }.fold(LogoutWarning(0, 0)) { a, w -> LogoutWarning(a.drafts + w.drafts, a.revocations + w.revocations + w.optOuts) }
     }
 
     /** One occurrence's member state on this device with its alarm's name, for 기록 (A7). */
@@ -533,8 +607,7 @@ class EngineCore(
      */
     fun history(since: Instant): List<HistoryRecord>? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
-        return ledger.alarmIds(s.ns).flatMap { id ->
+        return sessions(ledger).flatMap { s -> ledger.alarmIds(s.ns).map { s to it } }.flatMap { (s, id) ->
             val title = ledger.loadRecord(s.ns, id)?.definition?.title ?: return@flatMap emptyList()
             ledger.occurrences(s.ns, id).filter { ledger.planned(it).plannedAt >= since }
                 .mapNotNull { row -> ledger.loadMember(s.ns, row.occurrence_id, s.userId)?.let { HistoryRecord(id, title, it) } }
@@ -549,17 +622,18 @@ class EngineCore(
      */
     fun reconcileAll(reason: String) {
         val ledger = ledgerAccess() ?: return directBootReconcile(reason, triggered = null)
-        val s = session(ledger)
         val now = clock.now()
-        mergeDirectBoot(ledger, s, now)
-        ledger.alarmIds(s.ns).forEach { adoptLegacyOptOut(ledger, s, it, now) }
+        mergeDirectBoot(ledger, now)
         var decisions = 0
-        ledger.alarmIds(s.ns).forEach { decisions += reconcileAndApply(ledger, s, it, now).size }
+        for (s in sessions(ledger)) {
+            ledger.alarmIds(s.ns).forEach { adoptLegacyOptOut(ledger, s, it, now) }
+            ledger.alarmIds(s.ns).forEach { decisions += reconcileAndApply(ledger, s, it, now).size }
+        }
         // Journal entries whose occurrence only now exists in the ledger merge here; re-judge those alarms before projecting.
-        mergeDirectBoot(ledger, s, now).values.filter { it.reduced.outcome == Outcome.APPLIED }
-            .mapNotNull { ledger.occurrence(s.ns, it.occurrenceId)?.alarm_id }.toSet()
-            .forEach { reconcileAndApply(ledger, s, it, now) }
-        project(ledger, s, now)
+        mergeDirectBoot(ledger, now).values.filter { it.reduced.outcome == Outcome.APPLIED }
+            .mapNotNull { occurrenceOf(ledger, it.occurrenceId)?.let { (s, row) -> s to row.alarm_id } }.toSet()
+            .forEach { (s, alarmId) -> reconcileAndApply(ledger, s, alarmId, now) }
+        project(ledger, now)
         log.event("RECONCILE", "reason" to reason, "storage" to "CE", "decisions" to decisions, "exact" to env.exactAlarmAllowed())
     }
 
@@ -621,11 +695,9 @@ class EngineCore(
     /** AlarmReceiver entry: the ledger is re-checked and the next occurrences replenished before anything rings. */
     fun onTrigger(occurrenceId: String, kind: TriggerKind) {
         val ledger = ledgerAccess() ?: return directBootReconcile("TRIGGER", triggered = occurrenceId)
-        val s = session(ledger)
         val now = clock.now()
-        mergeDirectBoot(ledger, s, now)
-        val row = ledger.occurrence(s.ns, occurrenceId)
-        if (row == null) {
+        mergeDirectBoot(ledger, now)
+        val (s, row) = occurrenceOf(ledger, occurrenceId) ?: run {
             os.disarm(occurrenceId)
             log.event("TRIGGER_STALE", "occurrenceId" to occurrenceId, "kind" to kind.name, "reason" to "UNKNOWN")
             return
@@ -640,7 +712,7 @@ class EngineCore(
             null -> os.disarm(occurrenceId)
             else -> apply(ledger, s, d, now)
         }
-        project(ledger, s, now)
+        project(ledger, now)
     }
 
     private fun startRing(ledger: LocalLedger, s: EngineSession, d: ReconcileDecision, now: Instant) {
@@ -697,12 +769,11 @@ class EngineCore(
             directBootReconcile("TIMEOUT", triggered = null)
             return
         }
-        val s = session(ledger)
         ringing.stop(occurrenceId, StopReason.TIMEOUT)
-        val row = ledger.occurrence(s.ns, occurrenceId) ?: return
+        val (s, row) = occurrenceOf(ledger, occurrenceId) ?: return
         val reduced = recordEvent(ledger, s, ledger.planned(row), MemberEvent.RingTimedOut(cycleId, now))
         reconcileAndApply(ledger, s, row.alarm_id, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("RING_TIMEOUT", "occurrenceId" to occurrenceId, "cycleId" to cycleId, "outcome" to reduced.outcome.name)
     }
 
@@ -712,10 +783,9 @@ class EngineCore(
     fun localAction(occurrenceId: String, type: ActionType): ActionResult {
         val elapsed = env.elapsedRealtimeMs()
         val ledger = ledgerAccess() ?: return directBootAction(occurrenceId, type, elapsed)
-        val s = session(ledger)
         val now = clock.now()
-        mergeDirectBoot(ledger, s, now)
-        val row = ledger.occurrence(s.ns, occurrenceId) ?: run {
+        mergeDirectBoot(ledger, now)
+        val (s, row) = occurrenceOf(ledger, occurrenceId) ?: run {
             // Not in the ledger (e.g. a fail-open ring): nothing to record, but the user must be able to stop it.
             ringing.stop(occurrenceId, StopReason.CLOSED)
             return ActionResult.Rejected("UNKNOWN_OCCURRENCE")
@@ -730,7 +800,7 @@ class EngineCore(
         if (reduced.outcome != Outcome.APPLIED) return rejected(occurrenceId, type, reduced)
         ringing.stop(occurrenceId, if (type == ActionType.DISMISS) StopReason.DISMISS else StopReason.SNOOZE)
         reconcileAndApply(ledger, s, o.alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         val until = reduced.state.journal.last { it.actionId == action.actionId }.snoozeUntil
         log.event("ACTION", "occurrenceId" to occurrenceId, "type" to type.name, "scope" to action.scope.name, "storage" to "CE",
             "snoozeUntilMs" to until?.toEpochMilliseconds())
@@ -744,10 +814,9 @@ class EngineCore(
      */
     fun dismissHere(occurrenceId: String): ActionResult {
         val ledger = ledgerAccess() ?: return directBootDismissHere(occurrenceId)
-        val s = session(ledger)
         val now = clock.now()
-        mergeDirectBoot(ledger, s, now)
-        val row = ledger.occurrence(s.ns, occurrenceId) ?: run {
+        mergeDirectBoot(ledger, now)
+        val (s, row) = occurrenceOf(ledger, occurrenceId) ?: run {
             ringing.stop(occurrenceId, StopReason.CLOSED)
             return ActionResult.Rejected("UNKNOWN_OCCURRENCE")
         }
@@ -759,7 +828,7 @@ class EngineCore(
         if (reduced.outcome != Outcome.APPLIED) return rejected(occurrenceId, ActionType.DISMISS, reduced)
         ringing.stop(occurrenceId, StopReason.DISMISS)
         reconcileAndApply(ledger, s, o.alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("DISMISSED_HERE", "occurrenceId" to occurrenceId, "storage" to "CE")
         return ActionResult.Applied(ActionType.DISMISS, null)
     }
@@ -782,9 +851,8 @@ class EngineCore(
      */
     override fun applyRemoteEffect(eventId: String, effect: RemoteEffect): MemberReducer.Reduced? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
         val now = clock.now()
-        val row = ledger.occurrence(s.ns, effect.occurrenceId) ?: return null
+        val (s, row) = occurrenceOf(ledger, effect.occurrenceId) ?: return null
         val o = ledger.planned(row)
         val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)?.receiver(effect.type) ?: ReceiverConsent(false, 0, false, null)
         return applyMemberEvent(ledger, s, o, MemberEvent.EffectDelivered(eventId, effect, consent, now), now)
@@ -793,8 +861,7 @@ class EngineCore(
     /** MEMBER_STATE_CHANGED / own-device commands / ACK results / revocations, through the shared reducer. */
     override fun applyServerEvent(occurrenceId: String, event: MemberEvent): MemberReducer.Reduced? {
         val ledger = ledgerAccess() ?: return null
-        val s = session(ledger)
-        val row = ledger.occurrence(s.ns, occurrenceId) ?: return null
+        val (s, row) = occurrenceOf(ledger, occurrenceId) ?: return null
         return applyMemberEvent(ledger, s, ledger.planned(row), event, clock.now())
     }
 
@@ -802,7 +869,7 @@ class EngineCore(
         val reduced = ledger.reduceMember(s.ns, initialMember(ledger, s, o), event)
         if (reduced.state.status(now) != MemberStatus.RINGING) ringing.stop(o.id, StopReason.CLOSED)
         reconcileAndApply(ledger, s, o.alarmId, now)
-        project(ledger, s, now)
+        project(ledger, now)
         log.event("SERVER_EVENT", "occurrenceId" to o.id, "event" to event::class.simpleName, "outcome" to reduced.outcome.name, "reason" to reduced.reason)
         return reduced
     }
@@ -820,7 +887,7 @@ class EngineCore(
         val entry = DeEvent.of(o.id, event)
         val snapshot = extra(de.load())
         de.save(snapshot.copy(journal = snapshot.journal.filterNot { it.key == entry.key } + entry))
-        return mergeDirectBoot(ledger, s, clock.now())[entry.key]?.reduced
+        return mergeDirectBoot(ledger, clock.now())[entry.key]?.reduced
             ?: error("journal entry ${entry.key} was not merged")
     }
 
@@ -831,13 +898,13 @@ class EngineCore(
      */
     private data class Merged(val occurrenceId: String, val reduced: MemberReducer.Reduced)
 
-    private fun mergeDirectBoot(ledger: LocalLedger, s: EngineSession, now: Instant): Map<String, Merged> {
+    private fun mergeDirectBoot(ledger: LocalLedger, now: Instant): Map<String, Merged> {
         val journal = de.load().journal
         if (journal.isEmpty()) return emptyMap()
         val results = linkedMapOf<String, Merged>()
         journal.forEach { e ->
-            val row = ledger.occurrence(s.ns, e.occurrenceId)
-            if (row == null) {
+            // The DE journal knows occurrences only: each event goes to the namespace that holds its occurrence.
+            val (s, row) = occurrenceOf(ledger, e.occurrenceId) ?: run {
                 // Not (yet) in the ledger: kept in DE and retried after the next ledger update (see project()).
                 log.event("DE_MERGE_PENDING", "occurrenceId" to e.occurrenceId, "kind" to e.kind.name, "key" to e.key)
                 return@forEach
@@ -862,10 +929,11 @@ class EngineCore(
     }
 
     /** Rewrites the DE copy from CE: open occurrences only, merged journal cleared, expired cancel marks dropped. */
-    private fun project(ledger: LocalLedger, s: EngineSession, now: Instant) {
-        val merged = mergeDirectBoot(ledger, s, now).keys
+    /** Rewrites the DE copy from CE, every namespace that rings here (the copy knows occurrences, not namespaces). */
+    private fun project(ledger: LocalLedger, now: Instant) {
+        val merged = mergeDirectBoot(ledger, now).keys
         val snapshot = de.load()
-        val entries = ledger.openOccurrences(s.ns).mapNotNull { row ->
+        val entries = sessions(ledger).flatMap { s -> ledger.openOccurrences(s.ns).map { s to it } }.mapNotNull { (s, row) ->
             val o = ledger.planned(row)
             val compact = CompactOccurrence.of(o, ledger.loadMember(s.ns, o.id, s.userId), now) ?: return@mapNotNull null
             val minutes = ledger.loadConsent(s.ns, o.alarmId, s.userId)?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
@@ -1030,8 +1098,8 @@ class EngineCore(
             val entry = snapshot.entry(occurrenceId) ?: return null
             return RingDetails(entry.alarmId, null, null, false, replay(entry, snapshot).totalSnoozeCount)
         }
-        val s = session(ledger)
-        val o = ledger.occurrence(s.ns, occurrenceId)?.let { ledger.planned(it) } ?: return null
+        val (s, row) = occurrenceOf(ledger, occurrenceId) ?: return null
+        val o = ledger.planned(row)
         val definition = ledger.loadRecord(s.ns, o.alarmId)?.definition
         return RingDetails(o.alarmId, definition?.title, definition?.schedule?.rule?.weekdays, definition?.scope == AlarmScope.GROUP,
             initialMember(ledger, s, o).totalSnoozeCount)
@@ -1076,9 +1144,9 @@ class EngineCore(
         val snapshot = de.load()
         val ledger = ledgerAccess()
             ?: return Status(false, null, emptyList(), emptyList(), 0, snapshot.entries.size, snapshot.journal.size, snapshot.cancelled.size, env.exactAlarmAllowed())
-        val s = session(ledger)
+        val all = sessions(ledger)
         val now = clock.now()
-        val open = ledger.openOccurrences(s.ns).map { row ->
+        val open = all.flatMap { s -> ledger.openOccurrences(s.ns).map { s to it } }.map { (s, row) ->
             val member = ledger.loadMember(s.ns, row.occurrence_id, s.userId)
             val reservation = ledger.reservation(s.ns, row.occurrence_id)
             OccurrenceStatus(row.occurrence_id, row.alarm_id, Instant.fromEpochMilliseconds(row.planned_at_ms), row.desired_state,
@@ -1087,11 +1155,15 @@ class EngineCore(
                 member?.status(now) ?: if (now >= Instant.fromEpochMilliseconds(row.planned_at_ms) + 60.minutes) MemberStatus.EXPIRED else MemberStatus.SCHEDULED,
                 member?.currentRing?.cycleId, member?.totalSnoozeCount ?: 0)
         }
-        return Status(true, s.ns, ledger.alarmIds(s.ns), open, ledger.outboxCount(s.ns, "PENDING"), snapshot.entries.size, snapshot.journal.size,
-            snapshot.cancelled.size, env.exactAlarmAllowed())
+        return Status(true, all.joinToString(",") { it.ns }, all.flatMap { ledger.alarmIds(it.ns) }, open, all.sumOf { ledger.outboxCount(it.ns, "PENDING") },
+            snapshot.entries.size, snapshot.journal.size, snapshot.cancelled.size, env.exactAlarmAllowed())
     }
 
     companion object {
+        /** An account's namespace: `account:<userId>` (the network side's `AccountLedger.ns` is the same). */
+        const val ACCOUNT_NS = "account:"
+        fun accountNs(accountId: String) = "$ACCOUNT_NS$accountId"
+
         /** Placeholder user for DE replays; merges into CE always use the session user. */
         const val DE_USER = "direct-boot"
         private val RINGING_ACTIONS = setOf(ReconcileAction.LATE_RING, ReconcileAction.RESUME_RING)

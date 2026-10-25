@@ -40,4 +40,5 @@ selectReservations:
 SELECT * FROM os_reservation WHERE owner_ns = ? ORDER BY trigger_at_ms, occurrence_id;
 
 purgeDeviceSettings: DELETE FROM device_alarm_setting WHERE owner_ns = ?;
+deleteDeviceSetting: DELETE FROM device_alarm_setting WHERE owner_ns = ? AND alarm_id = ?;
 purgeReservations: DELETE FROM os_reservation WHERE owner_ns = ?;

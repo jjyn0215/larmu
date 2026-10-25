@@ -39,6 +39,8 @@ class OptOutLedgerTest {
     /** What the server has after our dismiss revoke: consent off, scope SELF, a new epoch, revision + 1. */
     private val revoked = joined.copy(revision = 4, dismissScope = ActionScope.SELF_DEVICES, allowRemoteDismiss = false, dismissConsentEpoch = 3)
 
+    init { ledger.saveSession(Session(ns, null, user, "android-1", 1, null, null)) } // signed in (a purge removes it, like a logout)
+
     @AfterTest fun close() = driver.close()
 
     /** The engine's opt-out: the revoke and the leave in one transaction. */
@@ -179,6 +181,7 @@ class OptOutLedgerTest {
         leave()
         ledger.purgeNamespace(ns)
         assertEquals(joined, ledger.loadConsent(ns, alarm, user)?.confirmed, "the confirmed copy the queued rows were based on stays with them")
+        ledger.saveSession(Session(ns, null, user, "android-1", 2, null, null)) // the same account signs in again
         ledger.completeConsentRevoke(ns, revokeRow().id, revoked) // resume() after the login, before any snapshot
         assertEquals(4, base(optOutRow()).baseRevision)
         assertEquals(listOf("OPT_OUT"), due())
@@ -215,5 +218,45 @@ class OptOutLedgerTest {
         assertTrue(due().isEmpty())
         assertEquals(LogoutWarning(0, 0, 0), ledger.logoutWarning(ns))
         assertEquals(null, ledger.loadConsent(ns, alarm, user))
+    }
+
+    // ---------------- I3 re-review Lows ----------------
+
+    /** L1: our own grant's late answer (base+1, written before the leave) is ours: the leave moves past it, it is not given up. */
+    @Test fun ourGrantsLateAnswerMovesTheLeave() {
+        val off = joined.copy(allowRemoteDismiss = false, dismissScope = ActionScope.SELF_DEVICES)
+        ledger.saveConsent(ns, LocalConsent(off))
+        ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS)) // sent as a CAS on revision 3 …
+        ledger.queueOptOut(ns, off, "optout-key-1", t0)                          // … then the leave
+        ledger.acceptConsentGrant(ns, off.copy(revision = 4, allowRemoteDismiss = true, dismissConsentEpoch = 3)) // the grant's 200
+        assertTrue(ledger.optOutPending(ns, alarm), "our own write: not given up")
+        assertEquals(4, base(optOutRow()).baseRevision)
+    }
+
+    /** L2: the confirmed copy kept through a logout for a leave goes when that leave ends, if the namespace is gone. */
+    @Test fun theCopyKeptForALeaveGoesWithIt() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.queueOptOut(ns, joined, "optout-key-1", t0)
+        ledger.purgeNamespace(ns)
+        assertTrue(ledger.loadConsent(ns, alarm, user) != null)
+        ledger.completeOptOut(ns, optOutRow().id, joined.copy(optedIn = false, revision = 4))
+        assertEquals(null, ledger.loadConsent(ns, alarm, user), "nothing of the signed-out account stays for it")
+    }
+
+    /** An opt-out's answer older than the confirmed copy (the sync came first): the leave still ends; the newer value stays. */
+    @Test fun aStaleOptOutAnswerStillEndsTheLeave() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.queueOptOut(ns, joined, "optout-key-1", t0)
+        val id = optOutRow().id
+        ledger.applyServerConsent(ns, joined.copy(optedIn = false, revision = 6)) // left elsewhere meanwhile: the row ends (DONE)
+        ledger.completeOptOut(ns, id, joined.copy(optedIn = false, revision = 4)) // then our own late answer
+        assertFalse(ledger.optOutPending(ns, alarm))
+        assertEquals(6, ledger.loadConsent(ns, alarm, user)!!.confirmed.revision, "the newer value stays")
+        // And with the row still open: the stale answer ends it all the same.
+        ledger.saveConsent(ns, LocalConsent(joined.copy(revision = 7)))
+        ledger.queueOptOut(ns, joined.copy(revision = 7), "optout-key-2", t0)
+        ledger.completeOptOut(ns, optOutRow().id, joined.copy(optedIn = false, revision = 5))
+        assertFalse(ledger.optOutPending(ns, alarm))
+        assertEquals(7, ledger.loadConsent(ns, alarm, user)!!.confirmed.revision)
     }
 }

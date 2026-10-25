@@ -8,6 +8,7 @@ import app.larmu.client.newIdempotencyKey
 import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.engine.TestRings
+import app.larmu.net.AccountLedger
 import app.larmu.net.AndroidNetwork
 import app.larmu.net.IdToken
 import app.larmu.shared.protocol.DeletionRequest
@@ -182,8 +183,9 @@ class AndroidPendingPort(context: Context, private val network: AndroidNetwork.G
     override fun refresh() {
         network.scope.launch {
             val userId = network.store.session.value?.userId
-            val local = EngineHost.get(context).call { it.revocationErrors() }.orEmpty()
-            val account = userId?.let { network.ledger.revocationErrors(it) }.orEmpty()
+            val engine = EngineHost.get(context)
+            val local = engine.call { it.revocationErrors() }.orEmpty() // every namespace the engine rings (I3: the account's too)
+            val account = userId?.takeIf { engine.call { e -> e.accountNamespace() } != AccountLedger.ns(it) }?.let { network.ledger.revocationErrors(it) }.orEmpty()
             state.value = (local + account).map { e ->
                 RevocationIssue(when (e.kind) {
                     RevocationKind.CONSENT_REVOKE -> RevocationIssue.Kind.CONSENT
@@ -196,8 +198,10 @@ class AndroidPendingPort(context: Context, private val network: AndroidNetwork.G
 
     /** Drafts, and revocations with unsent opt-outs, of both namespaces (A4 review L4). */
     override suspend fun logoutCheck(): LogoutCheck = withContext(Dispatchers.IO) {
-        val local = runCatching { EngineHost.get(context).call { it.logoutWarning() } }.getOrNull()
-        val account = network.store.session.value?.userId?.let { network.ledger.logoutWarning(it) }
+        val engine = EngineHost.get(context)
+        val local = runCatching { engine.call { it.logoutWarning() } }.getOrNull() // every namespace the engine rings (I3: the account's too)
+        val account = network.store.session.value?.userId?.takeIf { engine.call { e -> e.accountNamespace() } != AccountLedger.ns(it) }
+            ?.let { network.ledger.logoutWarning(it) }
         LogoutCheck((local?.drafts ?: 0) + (account?.drafts ?: 0),
             (local?.revocations ?: 0) + (account?.let { it.revocations + it.optOuts } ?: 0))
     }

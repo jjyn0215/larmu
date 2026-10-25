@@ -92,6 +92,7 @@ object AndroidNetwork {
                 install(HttpTimeout) { connectTimeoutMillis = 10_000; requestTimeoutMillis = 30_000; socketTimeoutMillis = 30_000 }
             }
             build(app, http, defaultTokens(app, http), FirebasePushChannel(app))
+                .also { g -> g.scope.launch { runCatching { g.ledger.align(g.store.session.value, g.store.installationId) } } } // I3: engine ↔ session
         }.also { graph = it }
     }
 

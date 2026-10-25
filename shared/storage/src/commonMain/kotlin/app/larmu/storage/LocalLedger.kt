@@ -198,6 +198,57 @@ class LocalLedger(private val db: AlarmDatabase) {
         saveSeen(ns, alarmScope(record.alarmId), record.seen)
     }
 
+    // ---------------- account sync (I3-4) ----------------
+
+    /**
+     * A snapshot's alarm (`GET /sync/snapshot`, one consistent read): its definition and every schedule version that can still own
+     * an open occurrence. Taken when newer than what is here — not higher changes nothing (DUPLICATE when equal, STALE when lower);
+     * local versions not in the snapshot stay (an open occurrence may still own one). A tombstone here wins (REJECTED, no partial
+     * resurrection) — except when [restored]: the server's log went back (restored from a backup) and it is the authority, so its
+     * alarm is taken whatever the revision and a tombstone here gives way. A schedule that would not keep its versions in order is
+     * REJECTED.
+     */
+    fun applySnapshotAlarm(ns: String, definition: AlarmDefinition, versions: List<ScheduleVersion>, restored: Boolean = false): Outcome =
+        db.transactionWithResult {
+            val record = loadRecord(ns, definition.id)
+            if (record != null && !restored) {
+                if (record.isTombstoned) return@transactionWithResult Outcome.REJECTED
+                val decision = RevisionGuard.decide(record.revision.takeIf { it > 0 }, definition.revision)
+                if (decision != Outcome.APPLIED) return@transactionWithResult decision
+            }
+            val incoming = (versions + definition.schedule).distinctBy { it.version }
+            val kept = record?.versions.orEmpty().filter { v -> incoming.none { it.version == v.version } }
+            val merged = (kept + incoming).sortedBy { it.version }
+            if (!merged.zipWithNext().all { (a, b) -> b.effectiveAt > a.effectiveAt }) return@transactionWithResult Outcome.REJECTED
+            if (restored && record != null) defs.deleteVersions(ns, definition.id) // the server's versions replace what differs
+            saveRecord(ns, AlarmRecord(definition.id, definition, merged, definition.revision, null, record?.seen ?: SeenEvents()), SyncState.CONFIRMED, null)
+            Outcome.APPLIED
+        }
+
+    /**
+     * An alarm the account no longer sees (gone from its snapshot: its group left, or deleted before the tombstone window) is
+     * forgotten here — its definition, versions, revision mark, participation copy and device setting — not tombstoned: it may come
+     * back (joined again). Its occurrences and member states stay for a started ring to end (the caller released the others).
+     */
+    fun forgetAlarm(ns: String, alarmId: String) = db.transaction {
+        defs.deleteDefinition(ns, alarmId)
+        defs.deleteVersions(ns, alarmId)
+        defs.deleteRevisionMark(ns, KIND_ALARM, alarmId)
+        defs.deleteDraft(ns, alarmId)
+        mem.deleteSeen(ns, alarmScope(alarmId))
+        sync.deleteConsent(ns, alarmId)
+        device.deleteDeviceSetting(ns, alarmId)
+    }
+
+    /**
+     * The server was restored from a backup (its log went back): its participation replaces the copy here whatever the revision
+     * (the queued revokes and leave are still read from the outbox and still win). A pending grant does not survive it.
+     */
+    fun replaceServerConsent(ns: String, server: Participation): LocalConsent = db.transactionWithResult {
+        sync.deleteConsent(ns, server.alarmId)
+        LocalConsent(server, queuedConsentRevokes(ns, server.alarmId)).also { saveConsent(ns, it) }
+    }
+
     // ---------------- member state ----------------
 
     fun loadMember(ns: String, occurrenceId: String, userId: String): MemberOccurrence? {
@@ -533,6 +584,7 @@ class LocalLedger(private val db: AlarmDatabase) {
         if (row.status != PENDING) return@transaction
         sync.markOutboxDone(outboxId)
         applyServerConsent(ns, answer)
+        dropKeptCopy(ns, answer.alarmId)
     }
 
     /**
@@ -548,11 +600,34 @@ class LocalLedger(private val db: AlarmDatabase) {
         val base = runCatching { ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), row.payload).baseRevision }.getOrNull()
         when {
             base != null && server.revision <= base -> Unit
-            !server.optedIn -> sync.markOutboxDone(row.id)
+            !server.optedIn -> { sync.markOutboxDone(row.id); dropKeptCopy(ns, server.alarmId) }
             base != null && before != null && before.revision == base && revokedOnly(before, server) ->
                 sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
-            else -> sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id)
+            else -> { sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id); dropKeptCopy(ns, server.alarmId) }
         }
+    }
+
+    /**
+     * The answer [server] to this device's own write on [before] (a grant CAS sent before the leave: one change, I3 re-review L1):
+     * ours like our revoke, so the leave moves past it — unless more than that one change happened, then the usual rule ([followServer]).
+     */
+    private fun followOwnWrite(ns: String, before: Participation, server: Participation) {
+        val row = sync.selectOpenOptOut(ns, server.alarmId).executeAsOneOrNull() ?: return
+        val base = runCatching { ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), row.payload).baseRevision }.getOrNull()
+        if (base != null && before.revision == base && server.revision == base + 1 && server.optedIn) {
+            sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
+        } else followServer(ns, before, server)
+    }
+
+    /**
+     * A leave of [alarmId] ended: when its namespace is gone (logged out — the copy was kept only for this leave, I3 review 2)
+     * and nothing else is queued for it, the kept copy goes too (I3 re-review L2).
+     */
+    private fun dropKeptCopy(ns: String, alarmId: String) {
+        if (sync.selectSession(ns).executeAsOneOrNull() != null) return
+        if (sync.selectOpenOptOut(ns, alarmId).executeAsOneOrNull() != null) return
+        if (sync.selectOpenRevocationPayloads(ns, RevocationKind.CONSENT_REVOKE.name, alarmId).executeAsList().isNotEmpty()) return
+        sync.deleteConsent(ns, alarmId)
     }
 
     /** [after] is exactly [before] with the consents that went off revoked (the shared rule: one change each), nothing else. */
@@ -566,10 +641,20 @@ class LocalLedger(private val db: AlarmDatabase) {
             baseRevision = baseRevision))
 
     /** The grant CAS answered 200 ([LocalConsent.acceptGrant]). */
-    fun acceptConsentGrant(ns: String, response: Participation): LocalConsent = updateConsent(ns, response) { it.acceptGrant(response) }
+    fun acceptConsentGrant(ns: String, response: Participation): LocalConsent = db.transactionWithResult {
+        val before = loadConsent(ns, response.alarmId, response.userId)?.confirmed
+        updateConsent(ns, response) { it.acceptGrant(response) }.also { next ->
+            if (before != null && next.confirmed.revision > before.revision) followOwnWrite(ns, before, next.confirmed)
+        }
+    }
 
     /** The grant was rejected before sending ([app.larmu.shared.domain.ReconsentCas.Base.Rejected]) or by a 409 body ([LocalConsent.rejectGrant]). */
-    fun rejectConsentGrant(ns: String, server: Participation): LocalConsent = updateConsent(ns, server) { it.rejectGrant(server) }
+    fun rejectConsentGrant(ns: String, server: Participation): LocalConsent = db.transactionWithResult {
+        val before = loadConsent(ns, server.alarmId, server.userId)?.confirmed
+        updateConsent(ns, server) { it.rejectGrant(server) }.also { next ->
+            if (next.confirmed.revision > (before?.revision ?: -1)) followServer(ns, before, next.confirmed)
+        }
+    }
 
     private fun updateConsent(ns: String, p: Participation, transition: (LocalConsent) -> LocalConsent): LocalConsent = db.transactionWithResult {
         transition(requireNotNull(loadConsent(ns, p.alarmId, p.userId)) { "no participation for ${p.alarmId}" }).also { saveConsent(ns, it) }

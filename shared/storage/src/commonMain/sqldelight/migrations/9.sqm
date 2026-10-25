@@ -1,0 +1,5 @@
+-- v9 -> v10 (I3-4 account sync): an account session also knows this installation's device ID on the server (POST /devices),
+-- so the engine can tell whether this device receives the account's alarms (device_receive, the queued receive-off). Null
+-- for the local session and for account sessions stored before v10 (the next sign-in or renewal fills it).
+-- LedgerMigrationTest proves migrate(9->10) keeps the rows and yields exactly the fresh v10 schema.
+ALTER TABLE session ADD COLUMN device_id TEXT;
