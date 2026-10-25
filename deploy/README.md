@@ -1,16 +1,28 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-10-18 22:38 UTC~):** oracle-test3는 M3 서버를 **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. release는 `20261018T223644Z`(ID token 401/503 재분류, [m3-verification 11·12절](../docs/m3-verification.md))이고,
-> 직전 Firebase 지원 release는 `20261018T220405Z`다. Flyway는 V1·V2이며, PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용).
-> 이력: 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
-> `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(아래 "되돌리기").
->
-> **다음 운영 배포 계획(2026-10-24, 승인 대기):** [docs/deploy-plan.md](../docs/deploy-plan.md) — Flyway V3·V4·V5, S1-c/d/d2/d3, 영수증 봉인(롤백 비호환), 웹 전체, 롤백, HTTPS(I4) 선택지.
->
-> **다음 운영 배포 메모(2026-10-22 Larmu rename, 미배포):** 서버 Kotlin 패키지가 `app.larmu.server`로 바뀌어 메인 클래스가 `app.larmu.server.ApplicationKt`다.
-> 시작 스크립트 `bin/server`가 메인 클래스를 담으므로 **다음 배포 때는 새 server 배포본·새 이미지(`letsalarm-server:<새 UTC-ID>`)가 필요하다.** 구 이미지에 새 release 파일만 섞지 않는다.
-> Compose 프로젝트 `letsalarm`·`~/letsalarm`·볼륨·`/var/lib/letsalarm/revocations`·Flyway(V1·V2)·`FIREBASE_PROJECT_ID=letsalarm-dev`는 그대로라 `.env`·`firebase.env` 변경은 없다.
-> 롤백은 기존 release·이미지로 그대로 가능하다(스키마 변경 없음). 근거와 유지 목록은 [README "Larmu rename"](../README.md#larmu-rename-2026-10-22-m4-m5-plan-p1p3).
+> **현재 상태(2026-10-25 03:34 UTC~):** oracle-test3는 release **`20261025T032454Z`**(master `8b55630`, 이미지 `letsalarm-server:20261025T032454Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V5**이고, 서버·웹·Caddyfile(CSP·캐시)은 [docs/deploy-plan.md](../docs/deploy-plan.md) 1절 묶음 전체다.
+> 직전 release는 `20261018T223644Z`(V1·V2)이고, 되돌리기는 deploy-plan 4.2를 따른다(`.env.bak-20261025T032454Z`, 배포 직전 dump `alarm-20261025T032607-72623.dump`).
+> PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용). HTTPS(I4)는 아직 없다(Tailscale HTTP).
+> 이력: 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절)
+> → 22:38 `20261018T223644Z`(12절) → **2026-10-25 03:32 `20261025T032454Z`(아래 “운영 기록 2026-10-25”)**.
+> `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-10-25 — release `20261025T032454Z` (deploy-plan 1~3절, 사용자 승인 2026-10-25)
+
+대상은 master `8b55630`(서버·웹)이다. s1d4(`POST /devices` `alarmEnabled` 선택화)는 넣지 않았다. 계획서 커밋 `def36a1` 이후 서버·웹·deploy 변경은 없고, 문구 계약에 앱 키만 더해졌다.
+VM 기록은 `~/letsalarm/records/20261025T032454Z-*`(before/after 스냅숏, DB 상태, runtime build log, 직전 dump 이름)에 있다. 비밀값은 출력하지 않았고, 확인은 키 이름·개수·해시로만 했다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | 기존 서비스 esphome·arcane(ID·StartedAt·RestartCount·health), 우리 컨테이너 4개, compose 해시, 포트 22/111/3552/6052/6055·100.89.229.73:80, 리스닝 소켓, 자원(MemAvailable 약 10.7GB, 디스크 29%). 운영 DB: Flyway `1,2`, 사용자·기기·그룹·알람 0행, 감사 1행(사실상 빈 DB), 평문 토큰 영수증 0 |
+| 2 백업·복원 | `backup-once.sh` → `alarm-20261025T032607-72623.dump`(67,233 B), checksum OK. 임시 DB 복원 → Flyway·행 수가 운영과 같음 → 임시 DB 삭제 |
+| 3 빌드·전송 | 깨끗한 worktree(`8b55630`)에서 `:shared:jvmTest :server:test`(175) · `test:contract`(57) · `:shared:storage:jvmTest` · `pnpm -C web build`·`test`(361)·`test:e2e`(37, Caddy 포함) 통과. tarball sha256 `7b274539…` 전송 후 일치. 두 release 모두 Flyway 11.8.2, 새 jar에 V3·V4·V5만 추가. `.env`: `LARMU_FIREBASE_AUTH_DOMAIN`(로컬 `VITE_FIREBASE_AUTH_DOMAIN`과 해시 일치)·`WEB_ORIGINS=http://100.89.229.73,http://oracle-test3,http://localhost:18080`(deploy-plan 2.3·5.4)을 넣은 뒤 `.env.bak-20261025T032454Z`, 원래 `.env`는 `.env.pre-env-20261025T032454Z`. VM에서 런타임 이미지 빌드(arm64). `config --quiet` 통과, `--dry-run`은 server·caddy·backup만 재생성(postgres 그대로) |
+| 4 서버만 | `up --no-deps server` 13초에 healthy. Flyway V3·V4·V5 31ms → `1,2,3,4,5`. `auth=FIREBASE, push=FCM`, Firebase 초기화. `/api/health` 200, `/ready` ready. 기동 76초 뒤 평문 토큰 영수증 0(봉인할 행이 없었음), 로그 ERROR·WARN 0, 행 수 변화 없음 |
+| 5 나머지 | caddy·backup 재생성 18초, 모두 healthy, `current` → 새 release. 스모크: 웹 200(CSP에 `frame-src https://<auth 도메인>`, `no-cache`, `no-referrer`, `nosniff`), `/assets/*` 1년 immutable, `/fonts/pretendard/*` 30일, 없는 asset·font·옛 전체 글꼴 404, SPA 경로 200, `/api/v1/ring-plan` 401, 가짜 토큰 `POST /sessions/web` 401 `INVALID_ID_TOKEN`, 다른 Origin 403. 로그에 비밀 패턴 0 |
+| 6 사후 비교 | 기존 서비스·TCP 응답·리스닝 소켓이 사전 기록과 **같음**. postgres StartedAt 그대로(재생성 안 됨), 우리 컨테이너 메모리·CPU 한도와 포트 그대로. 자원 이상 없음 |
+
+남은 수동 확인(deploy-plan 6절): 웹 Google 로그인(5.4 SSH 포워드 `http://localhost:18080` 또는 HTTPS 뒤), 웹 쓰기·세션 교체 안내, 보조 울림 T1·T11·T12·T12b·T17(secure context 필요), Safari·Firefox, 휴대폰·태블릿 브라우저, Android 실기기(I1 이후), 다음 날 03:15 KST 일일 백업.
 
 `ubuntu@100.89.229.73`(oracle-test3)는 기존 서비스와 공용 VM이다. 우리 앱 `~/letsalarm`과
 Compose 프로젝트 **letsalarm**만 배포/변경한다. 기존 컨테이너·포트·방화벽·호스트 패키지 변경과 전역 prune은 금지,

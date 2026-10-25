@@ -1,6 +1,6 @@
 # 운영 배포·HTTPS 계획 (oracle-test3, 작성 2026-10-24)
 
-상태: **승인 대기** — 리뷰(Gemini) 조건부 승인 반영, 로컬 리허설 통과(8절). 운영에는 아무것도 실행하지 않았다(SSH·배포·DNS·Cloudflare·Firebase 콘솔 작업 없음).
+상태: **1~3절 운영 배포 완료(2026-10-25 03:32 UTC, release `20261025T032454Z`, master `8b55630`)** — 결과는 [deploy/README](../deploy/README.md) “운영 기록 2026-10-25”. HTTPS(5절)와 6절 수동 확인은 남았다. 리뷰(Gemini) 조건부 승인 반영, 로컬 리허설 통과(8절).
 대상: `ubuntu@100.89.229.73`(oracle-test3, 기존 서비스와 공용 VM)의 `~/letsalarm`, Compose 프로젝트 **`letsalarm`만**.
 운영 기준점: [deploy/README](../deploy/README.md) 기록상 release `20261018T223644Z`, Flyway **V1·V2**, Firebase 모드(`auth=FIREBASE, push=FCM`).
 배포 전에 VM에서 이 값이 맞는지 다시 확인한다(3.2).
