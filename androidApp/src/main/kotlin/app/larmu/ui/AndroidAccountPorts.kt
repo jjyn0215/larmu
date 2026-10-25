@@ -29,7 +29,11 @@ import app.larmu.ui.settings.localExportJson
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import app.larmu.ui.nav.InviteTokens
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,8 +57,10 @@ class AndroidRightsPort(
     private val pollEvery: Duration = 1.seconds,
 ) : RightsPort {
     private val context = activity.applicationContext
+    /** The last export job, for the account that asked for it only (I1 review 5: never another account's file). */
     private var exportJob: String? = null
     private var exportUntil: Instant? = null
+    private var exportFor: String? = null
 
     override suspend fun localSummary(): LocalSummary = onEngine { core ->
         val alarms = core.alarmSummaries(TestRings.ids(context)).orEmpty().count { it.definition.groupId == null }
@@ -96,11 +102,13 @@ class AndroidRightsPort(
             is ApiResult.Failure -> return ExportResult.Not(r.rights())
         }
         exportJob = job
+        exportFor = network.store.session.value?.userId
+        exportUntil = null
         return download(job)
     }
 
     override suspend fun exportAgain(): ExportResult {
-        val job = exportJob ?: return ExportResult.Not(RightsResult.Expired)
+        val job = exportJob?.takeIf { exportFor != null && exportFor == network.store.session.value?.userId } ?: return ExportResult.Not(RightsResult.Expired)
         if (exportUntil?.let { Clock.System.now() >= it } != false) return ExportResult.Not(RightsResult.Expired)
         return download(job)
     }
@@ -114,7 +122,8 @@ class AndroidRightsPort(
                         val until = d.expiresAt ?: (Clock.System.now() + 15.minutes)
                         exportUntil = until
                         val saved = files.save("larmu-my-data.json", "application/json", d.json.encodeToByteArray())
-                        return if (saved) ExportResult.Ready(until) else ExportResult.Not(RightsResult.Failed)
+                        // A closed save is not a failure: the same file again while its link lasts (I1 review 6).
+                        return if (saved) ExportResult.Ready(until) else ExportResult.Unsaved(until)
                     }
                     is ExportDownload.Pending -> if (d.status.status == "FAILED") return ExportResult.Not(RightsResult.Failed)
                 }
@@ -133,8 +142,14 @@ class AndroidRightsPort(
         if (network.store.session.value == null) return RightsResult.SignedOut
         val req = DeletionRequest(confirm = true, successors = successors.map { (g, u) -> SuccessorChoice(g, u) })
         return when (val r = network.api.requestDeletion(req, newIdempotencyKey())) {
-            // Accepted: the server revoked this account's sessions; this device is signed out (design `requestDeletion`).
-            is ApiResult.Ok -> { network.store.clear(); RightsResult.Done }
+            // Accepted: the server revoked this account's sessions; the account ends on this device too (design `requestDeletion`):
+            // its namespace, its session, an invite held for it.
+            is ApiResult.Ok -> {
+                network.store.session.value?.let { network.account.endHere(it.userId) }
+                exportJob = null; exportFor = null; exportUntil = null
+                android.os.Handler(android.os.Looper.getMainLooper()).post { InviteTokens.clear() } // the UI's, on its thread
+                RightsResult.Done
+            }
             is ApiResult.Failure -> r.rights()
         }
     }
@@ -154,15 +169,21 @@ class AndroidRightsPort(
     }
 }
 
-/** The outbox's failed revocations and what a logout would leave, read on the engine thread (A8). */
-class AndroidPendingPort(context: Context) : PendingPort {
+/**
+ * The outbox's failed revocations and what a logout would leave (A8), read on the engine thread: this device's namespace and,
+ * signed in, the account's — where the receive and sharing offs wait (I1 review 4).
+ */
+class AndroidPendingPort(context: Context, private val network: AndroidNetwork.Graph) : PendingPort {
     private val context = context.applicationContext
     private val state = MutableStateFlow<List<RevocationIssue>>(emptyList())
     override val revocations: StateFlow<List<RevocationIssue>> = state.asStateFlow()
 
-    override fun refresh() = EngineHost.get(context).submit { core ->
-        core.revocationErrors()?.let { list ->
-            state.value = list.map { e ->
+    override fun refresh() {
+        network.scope.launch {
+            val userId = network.store.session.value?.userId
+            val local = EngineHost.get(context).call { it.revocationErrors() }.orEmpty()
+            val account = userId?.let { network.ledger.revocationErrors(it) }.orEmpty()
+            state.value = (local + account).map { e ->
                 RevocationIssue(when (e.kind) {
                     RevocationKind.CONSENT_REVOKE -> RevocationIssue.Kind.CONSENT
                     RevocationKind.DEVICE_RECEIVE_OFF -> RevocationIssue.Kind.RECEIVE
@@ -172,9 +193,11 @@ class AndroidPendingPort(context: Context) : PendingPort {
         }
     }
 
-    override suspend fun logoutCheck(): LogoutCheck = suspendCancellableCoroutine { cont ->
-        EngineHost.get(context).submit(onError = { cont.resume(LogoutCheck(0, 0)) }) { core ->
-            cont.resume(core.logoutWarning()?.let { LogoutCheck(it.drafts, it.revocations) } ?: LogoutCheck(0, 0))
-        }
+    /** Drafts, and revocations with unsent opt-outs, of both namespaces (A4 review L4). */
+    override suspend fun logoutCheck(): LogoutCheck = withContext(Dispatchers.IO) {
+        val local = runCatching { EngineHost.get(context).call { it.logoutWarning() } }.getOrNull()
+        val account = network.store.session.value?.userId?.let { network.ledger.logoutWarning(it) }
+        LogoutCheck((local?.drafts ?: 0) + (account?.drafts ?: 0),
+            (local?.revocations ?: 0) + (account?.let { it.revocations + it.optOuts } ?: 0))
     }
 }

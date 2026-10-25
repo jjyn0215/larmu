@@ -64,6 +64,7 @@ dependencies {
     implementation(libs.coroutines)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.androidx.credentials); implementation(libs.androidx.credentials.play); implementation(libs.googleid)
+    implementation(libs.androidx.fragment) // over the 1.2.5 play-services-auth brings (ActivityResult API, lintVitalRelease)
     testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
     testImplementation(libs.sqldelight.sqlite.driver); testImplementation(libs.ktor.client.mock)
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
@@ -122,6 +123,8 @@ androidComponents {
                         "${apk.name}: debug tools (catalog, M2 diagnostics, spike) must be in debug only, found catalog=$catalog diagnostics=$diagnostics"
                     }
                     check("Lapp/larmu/ui/app/LarmuApp" in dex) { "${apk.name}: the shared app shell (A1) is missing" }
+                    // I1 review L7: the dev server's `dev:` tokens are a debug-only way in.
+                    check(("Lapp/larmu/net/DevIdTokens;" in dex) == debug) { "${apk.name}: dev sign-in tokens must be in debug only" }
                     val entries = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
                     val res = "assets/composeResources/app.larmu.ui.resources/"
                     val strings = entries.filter { it.startsWith(res) && "strings" in it }

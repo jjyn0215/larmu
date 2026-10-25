@@ -16,8 +16,17 @@ import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.PolicyVersions
 import app.larmu.shared.protocol.RevokeScope
 import app.larmu.shared.protocol.SessionRevokeRequest
+import app.larmu.client.OutboxSender
+import app.larmu.shared.protocol.ProtocolJson
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 
 /** How a sign-in ended (I1). */
 sealed interface SignIn {
@@ -46,27 +55,48 @@ data class DeviceFacts(
  * answered first, FR-026) → `POST /devices`; a Google account without Larmu (403 ENROLLMENT_REQUIRED) is enrolled with the
  * web's policy versions and its Google name (D3, 1–40) and signed in again with the same token. This device asks to receive
  * alarms; at the plan's limit (422 DEVICE_LIMIT_EXCEEDED) it signs in without receiving — the devices screen says why
- * (FR-004: nothing is removed for the user). The session goes to [SessionStore]; nothing of it is logged.
+ * (FR-004: nothing is removed for the user). The session goes to [SessionStore] first, then the account's name is read with
+ * it; nothing of it is logged.
  *
  * As [SessionAuth] it renews a rejected session without UI (an authorized account, picked automatically); concurrent 401s
- * share one renewal. Sign-out revokes this session on the server when it can and forgets it here either way.
+ * share one renewal. A renewal is for the account whose session was rejected only (P9): a token for another identity is not
+ * used, and a session the server issued to another account is revoked, never stored. It keeps this device's receiving as it
+ * is (FR-025: never turned back on by a renewal; unknown — no silent renewal). Sign-out sends what is still queued first,
+ * revokes this session on the server when it can, and ends the account here either way ([endHere]).
  */
 class AccountService(
     private val api: () -> LarmuApi,
     private val store: SessionStore,
     private val tokens: IdTokenSource,
     private val facts: () -> DeviceFacts,
+    private val ledger: AccountLedger,
+    private val outbox: (String) -> OutboxSender,
 ) : SessionAuth {
     private val renewal = Mutex()
 
     override fun current(): SessionCredentials? = store.session.value?.let { SessionCredentials(it.token, it.userId) }
 
-    override suspend fun reauthenticate(rejected: SessionCredentials): Boolean = renewal.withLock {
-        val now = store.session.value ?: return@withLock false
-        if (now.token != rejected.token) return@withLock true // renewed by another request meanwhile
-        val token = tokens.token(null, interactive = false) as? IdToken.Fresh ?: return@withLock false
-        when (val r = register(token.token)) {
-            is ApiResult.Ok -> { store.save(r.value.toSession(now.displayName)); true }
+    /** Off the main thread: this device's receiving is read from the ledger (the engine thread's). */
+    override suspend fun reauthenticate(rejected: SessionCredentials): Boolean = renewal.withLock { withContext(Dispatchers.IO) { renew(rejected) } }
+
+    private suspend fun renew(rejected: SessionCredentials): Boolean {
+        val now = store.session.value ?: return false
+        if (now.userId != rejected.userId) return false // another account signed in meanwhile: not this renewal's
+        if (now.token != rejected.token) return true // renewed by another request meanwhile
+        val receiving = ledger.receiving(now.userId, now.deviceId) ?: return false
+        val token = tokens.token(null, interactive = false) as? IdToken.Fresh ?: return false
+        if (now.subject != null && token.subject != null && token.subject != now.subject) return false
+        return when (val r = register(token.token, receiving, expectedUser = now.userId)) {
+            is ApiResult.Ok -> {
+                val issued = r.value.session
+                if (issued.userId != now.userId) {
+                    revokeIssued(issued.sessionToken, issued.deviceId)
+                    false
+                } else {
+                    store.save(r.value.toSession(now.displayName, now.subject ?: token.subject))
+                    true
+                }
+            }
             is ApiResult.Failure -> false
         }
     }
@@ -79,8 +109,12 @@ class AccountService(
             IdToken.NeedsUser -> return SignIn.Cancelled
             is IdToken.Failed -> return SignIn.Failed(t.reason)
         }
+        return withContext(Dispatchers.IO) { signInWith(token) }
+    }
+
+    private suspend fun signInWith(token: IdToken.Fresh): SignIn {
         var enrolled = false
-        var first = register(token.token)
+        var first = register(token.token, alarmEnabled = true)
         if (first is ApiResult.Failure && first.code == "ENROLLMENT_REQUIRED") {
             val f = facts()
             val enroll = api().enroll(EnrollRequest(token.token, age16Confirmed = true, agePolicyVersion = PolicyVersions.AGE, termsVersion = PolicyVersions.TERMS,
@@ -88,30 +122,70 @@ class AccountService(
                 displayZoneId = f.zoneId, hourCycle = if (f.h24) HourCycle.H23 else HourCycle.H12))
             if (enroll is ApiResult.Failure) return failure(enroll)
             enrolled = true
-            first = register(token.token)
+            first = register(token.token, alarmEnabled = true)
         }
         return when (first) {
             is ApiResult.Ok -> {
-                val name = (api().profile() as? ApiResult.Ok)?.value?.displayName ?: displayNameOf(token)
-                val session = first.value.toSession(name)
-                store.save(session)
-                SignIn.Done(session, enrolled)
+                val login = first.value
+                store.session.value?.takeIf { it.userId != login.session.userId }?.let { ledger.end(it.userId) } // never two accounts here
+                store.save(login.toSession(displayNameOf(token), token.subject))
+                // With the session stored: the account's one name as the server has it (D3).
+                (api().profile() as? ApiResult.Ok)?.value?.displayName?.takeIf { it != store.session.value?.displayName }?.let(store::rename)
+                SignIn.Done(store.session.value!!, enrolled)
             }
             is ApiResult.Failure -> failure(first)
         }
     }
 
-    /** Revokes this session on the server (best effort — offline it simply ends here) and forgets it. */
-    suspend fun signOut() {
-        if (store.session.value != null) runCatching { api().revokeSessions(SessionRevokeRequest(RevokeScope.CURRENT), newIdempotencyKey()) }
-        store.clear()
+    /**
+     * Sign-out (design/final 로그아웃·재로그인, PRD 6.4 세션): the offs still queued go first while this session can send them
+     * (a short try — offline they stay for the same account's next login), then this session is revoked on the server (best
+     * effort), then the account ends here.
+     */
+    suspend fun signOut() = withContext(Dispatchers.IO) {
+        val s = store.session.value ?: return@withContext
+        withTimeoutOrNull(LOGOUT_FLUSH) { runCatching { outbox(s.userId).flush() } }
+        runCatching { api().revokeSessions(SessionRevokeRequest(RevokeScope.CURRENT), newIdempotencyKey()) }
+        endHere(s.userId)
     }
 
-    /** `POST /devices` asking to receive alarms; at the plan's limit, signed in without receiving (FR-004). */
-    private suspend fun register(idToken: String): ApiResult<DeviceLoginResponse> {
-        val first = api().registerDevice(registration(idToken, alarmEnabled = true))
-        if (first is ApiResult.Failure && first.code == "DEVICE_LIMIT_EXCEEDED") return api().registerDevice(registration(idToken, alarmEnabled = false))
+    /**
+     * The account [userId] is over on this device (signed out, deleted, its session revoked): its namespace goes — pending
+     * revocations and opt-outs stay for its next login — and its session is forgotten.
+     */
+    fun endHere(userId: String) {
+        ledger.end(userId)
+        if (store.session.value?.userId == userId) store.clear()
+    }
+
+    /**
+     * `POST /devices` with this device's receiving [alarmEnabled]; asked to receive at the plan's limit, signed in without
+     * receiving (FR-004). The answer's receiving is stored under the client's receive fence — for [expectedUser] only, when given.
+     */
+    private suspend fun register(idToken: String, alarmEnabled: Boolean, expectedUser: String? = null): ApiResult<DeviceLoginResponse> {
+        val keep: (DeviceLoginResponse) -> Unit = { answer ->
+            if (expectedUser == null || answer.session.userId == expectedUser) ledger.serverReceive(answer.session.userId, answer.device.deviceId, answer.device.alarmEnabled)
+        }
+        val first = api().registerDevice(registration(idToken, alarmEnabled), keep)
+        if (alarmEnabled && first is ApiResult.Failure && first.code == "DEVICE_LIMIT_EXCEEDED") return api().registerDevice(registration(idToken, alarmEnabled = false), keep)
         return first
+    }
+
+    /**
+     * A session the server issued to another account than the renewed one: never stored. With its own token this installation's
+     * device row in that account goes (`DELETE /devices/{id}` — it ends the row's sessions too, and the row does not count against
+     * that account's devices); if that fails, at least the session is revoked.
+     */
+    private suspend fun revokeIssued(token: String, deviceId: String) {
+        val auth = mapOf(HttpHeaders.Authorization to "Bearer $token")
+        val removed = runCatching {
+            api().exchange(HttpMethod.Delete, "/devices/${deviceId.encodeURLPathPart()}", null, newIdempotencyKey(), headers = auth, authenticated = false).status in 200..299
+        }.getOrDefault(false)
+        if (removed) return
+        runCatching {
+            api().exchange(HttpMethod.Post, "/sessions/revoke", ProtocolJson.strict.encodeToString(SessionRevokeRequest.serializer(), SessionRevokeRequest(RevokeScope.CURRENT)),
+                newIdempotencyKey(), headers = auth, authenticated = false)
+        }
     }
 
     private fun registration(idToken: String, alarmEnabled: Boolean): DeviceRegistration {
@@ -127,10 +201,13 @@ class AccountService(
         else -> SignIn.Failed(f.code)
     }
 
-    private fun DeviceLoginResponse.toSession(name: String) =
-        SessionStore.Session(session.sessionToken, session.userId, session.deviceId, session.sessionEpoch, session.expiresAt, name)
+    private fun DeviceLoginResponse.toSession(name: String, subject: String?) =
+        SessionStore.Session(session.sessionToken, session.userId, session.deviceId, session.sessionEpoch, session.expiresAt, name, subject)
 
     companion object {
+        /** How long a sign-out waits for the queued offs before it revokes the session anyway (they stay queued). */
+        val LOGOUT_FLUSH = 10.seconds
+
         /** D3: the account's one name — Google's, else the address's local part, 1–40 characters. */
         fun displayNameOf(token: IdToken.Fresh): String =
             (token.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: token.email?.substringBefore('@')?.takeIf { it.isNotEmpty() } ?: "Larmu")

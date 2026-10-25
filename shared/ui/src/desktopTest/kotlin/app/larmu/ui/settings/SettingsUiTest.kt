@@ -267,6 +267,35 @@ class SettingsUiTest {
         }
     }
 
+    /** I1 review 6: the account's counts need the same recent sign-in (D8): they appear once it is there. */
+    @Test fun theAccountsCountsAppearAfterTheSignIn() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        rig.rights.account = AccountDataSummary(alarms = 3, groups = 1, devices = 2, history = 7)
+        rig.rights.accountNeedsReauth = true
+        app(rig, Navigator.start().apply { push(Route.Data) }) {
+            assertFalse(has("알람 3개 · 그룹 1개 · 기기 2대", substring = true), "not before the re-auth")
+            tap("JSON으로 내보내기")
+            click("이 계정으로 확인")
+            assertTrue(has("알람 3개 · 그룹 1개 · 기기 2대", substring = true), "read again after it")
+        }
+    }
+
+    /** I1 review 6: a closed save is not a failure — the file is still there while its link lasts, no new job. */
+    @Test fun aClosedSaveKeepsTheFileToDownloadAgain() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        rig.rights.saveAnswer = false
+        app(rig, Navigator.start().apply { push(Route.Data) }) {
+            tap("JSON으로 내보내기")
+            click("이 계정으로 확인")
+            assertTrue(has("저장하지 않았어요 · 링크가 유효한 동안 다시 받을 수 있어요"))
+            assertFalse(has("실패 · 연결을 확인하고 다시 시도해 주세요"))
+            rig.rights.saveAnswer = true
+            tap("다시 받기")
+            assertEquals(2, rig.rights.exports, "the same file, no new re-auth")
+            assertTrue(has("완료 · 파일을 받았어요(링크 15분 유효)"))
+        }
+    }
+
     @Test fun deletingTheAccountNamesEachSuccessorAndShowsItsSteps() = withLocale("ko") {
         val rig = Rig(signedIn = true)
         val minjun = "00000000-0000-4000-8000-0000000000b1"

@@ -26,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -39,14 +40,22 @@ import kotlin.test.assertTrue
 class AndroidGroupsPortTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); app.larmu.engine.EngineHost.resetForTest() }
 
-    private class Seen(val method: String, val path: String, val query: String, val body: String)
+    private class Seen(val method: String, val path: String, val query: String, val body: String, val auth: String? = null)
 
-    private class Server(val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
+    /** Every route here is authenticated: without the session's token the server answers 401 (I1 review 2). */
+    private class Server(var online: Boolean = true, val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
         val seen = mutableListOf<Seen>()
-        val http = HttpClient(MockEngine { req -> val s = req.seen(); synchronized(seen) { seen += s }; answer(s) })
-        private fun HttpRequestData.seen() = Seen(method.value, url.encodedPath.removePrefix("/api/v1"), url.encodedQuery, (body as? TextContent)?.text.orEmpty())
+        val http = HttpClient(MockEngine { req ->
+            if (!online) throw java.io.IOException("offline")
+            val s = req.seen()
+            synchronized(seen) { seen += s }
+            if (s.auth != "Bearer s-1") respond("""{"code":"UNAUTHENTICATED","messageKey":"x","requestId":"r"}""", HttpStatusCode.Unauthorized,
+                headersOf(HttpHeaders.ContentType, "application/json")) else answer(s)
+        })
+        private fun HttpRequestData.seen() = Seen(method.value, url.encodedPath.removePrefix("/api/v1"), url.encodedQuery, (body as? TextContent)?.text.orEmpty(),
+            headers[HttpHeaders.Authorization])
     }
 
     private fun MockRequestHandleScope.json(body: String, status: Int = 200) =
@@ -150,6 +159,49 @@ class AndroidGroupsPortTest {
         assertEquals("""{"shareResponse":true,"baseShareRevision":"4"}""", server.seen.first { it.path.endsWith("/sharing") }.body)
     }
 
+    /**
+     * I1 review 4 (FR-025): turning sharing off is a revocation — off here at once though offline, queued, the group shows it off
+     * (a read still saying on does not undo it), sent first when the connection is back; turning it on waits for the off.
+     */
+    @Test fun sharingOffIsAtOnceHereAndSentWhenOnline() = runBlocking {
+        val server = Server { s ->
+            when (s.path) {
+                "/groups" -> json("""{"groups":[${group(share = true, shareRev = 4)}],"groupLimit":10}""")
+                "/groups/$gid/members/me/sharing" -> json("""{"groupId":"$gid","shareResponse":false,"shareRevision":"5"}""")
+                "/groups/$gid" -> json("""{"group":${group(share = true, shareRev = 4)},"members":$members}""")
+                else -> json(error("NOT_FOUND"), 404)
+            }
+        }
+        val net = signedIn(server)
+        val port = net.groups
+        port.refresh()
+        waitFor { port.groups.value?.takeIf { it.isNotEmpty() && it.single().shareResponse } }
+        server.online = false
+        val off = assertIs<GroupResult.Ok<app.larmu.ui.platform.GroupSummary>>(port.setSharing(gid, false)).value
+        assertEquals(false, off.shareResponse, "off at once, offline")
+        assertTrue(net.ledger.offPending(me, app.larmu.storage.RevocationKind.SHARE_OFF, gid), "queued")
+        assertEquals(GroupResult.NeedsConnection, port.setSharing(gid, true), "on waits: the off goes first")
+        server.online = true
+        assertEquals(false, assertIs<GroupResult.Ok<app.larmu.ui.platform.GroupView>>(port.group(gid)).value.group.shareResponse,
+            "a read from before the off reaches the server does not turn it back on")
+        net.flush(resume = true) // back online
+        assertEquals("PUT", server.seen.single { it.path.endsWith("/sharing") }.method)
+        assertEquals(false, Json.parseToJsonElement(server.seen.single { it.path.endsWith("/sharing") }.body).jsonObject["shareResponse"]!!.jsonPrimitive.content.toBoolean())
+        assertFalse(net.ledger.offPending(me, app.larmu.storage.RevocationKind.SHARE_OFF, gid), "ended with its answer")
+    }
+
+    /** I1 review 5: another account signed in has nothing of the last one's groups, until its own are read. */
+    @Test fun anotherAccountStartsWithNothingOfTheLastOne() = runBlocking {
+        val server = Server { s -> if (s.path == "/groups") json("""{"groups":[${group()}],"groupLimit":10}""") else json(error("NOT_FOUND"), 404) }
+        val net = signedIn(server)
+        net.groups.refresh()
+        waitFor { net.groups.groups.value?.takeIf { it.isNotEmpty() } }
+        server.online = false
+        net.store.save(SessionStore.Session("s-1", "00000000-0000-4000-8000-0000000000bb", "d-2", 1, Instant.parse("2027-01-01T00:00:00Z"), "민준"))
+        waitFor { net.groups.groups.value.let { if (it == null || it.isEmpty()) true else null } }
+        assertTrue(net.groups.groups.value.isNullOrEmpty(), "not the other account's groups")
+    }
+
     @Test fun signedOutAndOfflineSaySo() = runBlocking {
         val net = AndroidNetwork.installForTest(context, Server { throw java.io.IOException("offline") }.http, NoTokens)
         assertEquals(GroupResult.SignedOut, net.groups.group(gid))
@@ -167,6 +219,9 @@ class AndroidGroupsPortTest {
         val server = Server { s ->
             when {
                 role == "member" -> json(error("ROLE_REQUIRED"), 403)
+                role == "gone" -> json(error("NOT_FOUND"), 404)
+                role == "archived" -> json(error("GROUP_ARCHIVED"), 422)
+                role == "deleted" -> json(error("ALARM_DELETED"), 410)
                 s.path == "/alarms" -> json(alarm("a-1", 1), 201)
                 s.path == "/alarms/a-1" -> json(alarm("a-1", 3))
                 else -> json(error("NOT_FOUND"), 404)
@@ -184,6 +239,13 @@ class AndroidGroupsPortTest {
         assertEquals("2", Json.parseToJsonElement(server.seen.last().body).jsonObject["baseRevision"]!!.jsonPrimitive.content, "on the confirmed revision")
         role = "member"
         assertEquals(app.larmu.ui.platform.ScheduleSave.Forbidden, net.schedules.save("a-1", gid, content, 3))
+        // I1 review 6: left the group (the server hides it: 404) or the group archived (422) — not an admin of it any more.
+        role = "gone"
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Forbidden, net.schedules.save("a-1", gid, content, 3))
+        role = "archived"
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Forbidden, net.schedules.save("a-1", gid, content, 3))
+        role = "deleted"
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Failed, net.schedules.save("a-1", gid, content, 3))
         net.store.clear()
         assertEquals(app.larmu.ui.platform.ScheduleSave.SignedOut, net.schedules.save(null, gid, content, 0))
     }

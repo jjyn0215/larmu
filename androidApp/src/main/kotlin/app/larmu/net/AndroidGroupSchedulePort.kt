@@ -28,8 +28,13 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
             else network.api.updateAlarm(alarmId, AlarmUpdate(content.title, rule, baseRevision), newIdempotencyKey())
         return when (answer) {
             is ApiResult.Ok -> ScheduleSave.Saved(answer.value.definition.alarmId, answer.value.definition.revision)
-            // ROLE_REQUIRED, or no longer in the group (404 from the membership check): not an Owner or Admin any more.
-            is ApiResult.Failure -> if (answer.status == 403 || (alarmId == null && answer.status == 404)) ScheduleSave.Forbidden else ScheduleSave.Failed
+            // Not an Owner or Admin any more: ROLE_REQUIRED (403), no longer in the group (404 — the server hides the group or alarm
+            // from a non-member, for a new alarm and a change alike), or the group archived (422 GROUP_ARCHIVED). A deleted alarm
+            // (410) or anything else: not saved.
+            is ApiResult.Failure -> when {
+                answer.status == 403 || answer.status == 404 || answer.code == "GROUP_ARCHIVED" -> ScheduleSave.Forbidden
+                else -> ScheduleSave.Failed
+            }
         }
     }
 

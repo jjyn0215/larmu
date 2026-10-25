@@ -643,6 +643,9 @@ class LocalLedger(private val db: AlarmDatabase) {
         else sync.selectDeviceReceive(ns, deviceId).executeAsOneOrNull()?.let { it == 1L }
     }
 
+    /** Whether a [kind] off of [aggregateId] is still queued (the app shows it as waiting for the server). */
+    fun hasOpenRevocation(ns: String, kind: RevocationKind, aggregateId: String): Boolean = openRevocations(ns, kind, aggregateId).isNotEmpty()
+
     /** Same rule for response sharing in [groupId]. */
     fun shareResponse(ns: String, groupId: String): Boolean? = db.transactionWithResult {
         if (openRevocations(ns, RevocationKind.SHARE_OFF, groupId).isNotEmpty()) false

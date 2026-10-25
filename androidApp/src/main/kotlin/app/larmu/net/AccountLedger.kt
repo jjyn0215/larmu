@@ -1,0 +1,80 @@
+package app.larmu.net
+
+import android.content.Context
+import app.larmu.client.OutboxEntry
+import app.larmu.client.OutboxStore
+import app.larmu.engine.EngineHost
+import app.larmu.shared.protocol.DeviceDto
+import app.larmu.shared.protocol.ParticipationDto
+import app.larmu.shared.protocol.SharingDto
+import app.larmu.storage.LocalLedger
+import app.larmu.storage.LogoutWarning
+import app.larmu.storage.RevocationError
+import app.larmu.storage.RevocationKind
+import app.larmu.storage.RevocationOutboxApi
+import app.larmu.sync.LedgerOutboxStore
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+
+/**
+ * The signed-in account's namespace (`account:<userId>`) in this device's ledger, as the network side uses it (I1): this
+ * device's receiving and the response sharing as the server last answered them, an off queued at once (design/final 철회
+ * outbox: kept on this device, sent first, ended only with its answer) and what sign-out removes. The engine's own use of the
+ * namespace (the account's alarms) comes with the sync (I3). Every call runs on the engine thread ([EngineHost.withLedger]).
+ */
+class AccountLedger(private val context: Context) {
+    private fun <T> onLedger(block: (LocalLedger) -> T): T? = EngineHost.get(context).withLedger { it?.let(block) }
+
+    /** This device's receiving as the app must treat it: off while an off is queued, else the server's value; null if never known. */
+    fun receiving(userId: String, deviceId: String): Boolean? = onLedger { it.receiveEnabled(ns(userId), deviceId) }
+
+    /** A server answer about a device's receiving (sign-in, `GET /devices`, a write's answer). Call it under the client's receive fence. */
+    fun serverReceive(userId: String, deviceId: String, enabled: Boolean) { onLedger { it.applyServerReceive(ns(userId), deviceId, enabled) } }
+
+    /** Response sharing in [groupId] as the app must treat it (off while queued), null if never known. */
+    fun sharing(userId: String, groupId: String): Boolean? = onLedger { it.shareResponse(ns(userId), groupId) }
+
+    fun serverSharing(userId: String, groupId: String, shareResponse: Boolean, shareRevision: Long) {
+        onLedger { it.applyServerSharing(ns(userId), groupId, shareResponse, shareRevision) }
+    }
+
+    /** Queues an off already applied here ([kind] receive or sharing); false when CE is locked. */
+    @OptIn(RevocationOutboxApi::class)
+    fun queueOff(userId: String, kind: RevocationKind, aggregateId: String, payload: String, key: String): Boolean =
+        onLedger { it.enqueueRevocation(ns(userId), kind, aggregateId, payload, key, Clock.System.now()) } == true
+
+    /** Whether an off of [aggregateId] (the device or the group) still waits for the server. */
+    fun offPending(userId: String, kind: RevocationKind, aggregateId: String): Boolean = onLedger { it.hasOpenRevocation(ns(userId), kind, aggregateId) } == true
+
+    /** Revocations of the account still queued after a failed attempt (the settings screen shows them). */
+    fun revocationErrors(userId: String): List<RevocationError> = onLedger { it.revocationErrors(ns(userId)) }.orEmpty()
+
+    /** What a logout would leave of the account's namespace. */
+    fun logoutWarning(userId: String): LogoutWarning? = onLedger { it.logoutWarning(ns(userId)) }
+
+    /**
+     * Sign-out or a deleted account: the namespace goes (PRD 6.4 세션); pending revocations and opt-outs stay for the same
+     * account's next login ([LocalLedger.purgeNamespace]).
+     */
+    fun end(userId: String) { onLedger { it.purgeNamespace(ns(userId)) } }
+
+    /** The outbox of [userId]'s namespace as the client's sender sees it, every call on the engine thread. */
+    fun outbox(userId: String): OutboxStore = object : OutboxStore {
+        override val ownerUserId: String = userId
+        private fun <T> store(block: (LedgerOutboxStore) -> T): T? = onLedger { block(LedgerOutboxStore(it, ns(userId), userId)) }
+        override fun due(now: Instant, limit: Int): List<OutboxEntry> = store { it.due(now, limit) }.orEmpty()
+        override fun complete(entry: OutboxEntry, answer: String) { store { it.complete(entry, answer) } }
+        override fun completeConsentRevoke(entry: OutboxEntry, answer: ParticipationDto) { store { it.completeConsentRevoke(entry, answer) } }
+        override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) { store { it.completeReceiveOff(entry, answer) } }
+        override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) { store { it.completeShareOff(entry, answer) } }
+        override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean =
+            store { it.fail(entry, status, error, nextAttemptAt) } == true
+        override fun expediteRevocations(now: Instant) { store { it.expediteRevocations(now) } }
+        override fun drop(entry: OutboxEntry, reason: String) { store { it.drop(entry, reason) } }
+    }
+
+    companion object {
+        const val PREFIX = "account:"
+        fun ns(userId: String) = "$PREFIX$userId"
+    }
+}

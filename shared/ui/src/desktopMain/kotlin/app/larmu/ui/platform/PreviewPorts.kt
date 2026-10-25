@@ -526,6 +526,10 @@ class PreviewRights(var signedIn: Boolean = false, var online: Boolean = true, p
     var account: AccountDataSummary? = null
     var reauthed = false
     var reauthAnswer: RightsResult = RightsResult.Done
+    /** The account's counts need a recent sign-in, as on the server (D8). */
+    var accountNeedsReauth = false
+    /** What the platform's save does (false: the user closed it). */
+    var saveAnswer = true
     var exportsLocal = 0
     var exports = 0
     var deletedLocal = 0
@@ -533,7 +537,7 @@ class PreviewRights(var signedIn: Boolean = false, var online: Boolean = true, p
     var expiresAt: Instant? = null
 
     override suspend fun localSummary() = local
-    override suspend fun accountSummary() = if (signedIn) account else null
+    override suspend fun accountSummary() = if (signedIn && (reauthed || !accountNeedsReauth)) account else null
     override suspend fun exportLocal(): Boolean { exportsLocal++; return true }
     override suspend fun reauthenticate(): RightsResult = when {
         !signedIn -> RightsResult.SignedOut
@@ -544,14 +548,14 @@ class PreviewRights(var signedIn: Boolean = false, var online: Boolean = true, p
         !signedIn -> ExportResult.Not(RightsResult.SignedOut)
         !online -> ExportResult.Not(RightsResult.NeedsConnection)
         !reauthed -> ExportResult.Not(RightsResult.NeedsReauth)
-        else -> { exports++; ExportResult.Ready((clock.now() + kotlin.time.Duration.parse("15m")).also { expiresAt = it }) }
+        else -> { exports++; (clock.now() + kotlin.time.Duration.parse("15m")).also { expiresAt = it }.let { if (saveAnswer) ExportResult.Ready(it) else ExportResult.Unsaved(it) } }
     }
     override suspend fun exportAgain(): ExportResult {
         val until = expiresAt ?: return ExportResult.Not(RightsResult.Expired)
         if (clock.now() >= until) return ExportResult.Not(RightsResult.Expired)
         if (!online) return ExportResult.Not(RightsResult.NeedsConnection)
         exports++
-        return ExportResult.Ready(until)
+        return if (saveAnswer) ExportResult.Ready(until) else ExportResult.Unsaved(until)
     }
     override suspend fun deleteLocal(): Boolean { deletedLocal++; local = LocalSummary(0, 0); return true }
     override suspend fun requestDeletion(successors: Map<String, String>): RightsResult = when {

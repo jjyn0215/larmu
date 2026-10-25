@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity() {
                 AndroidPlatformPorts(this, glass, connectivity, askNotifications = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
                     saveFile = ::saveFile)
             }
+            // Back online: what the account has queued (offs first) goes now, those waiting out a backoff too (I1 review 4).
+            LaunchedEffect(connectivity) { connectivity.online.collect { online -> if (online) app.larmu.net.AndroidNetwork.get(this@MainActivity).send(resume = true) } }
             // ANDROID-CONVENTIONS 16: a dark system theme starts as 항상 어둡게; 계정·설정's theme overrides it (A8, in LarmuApp).
             val mode = if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
             // Before Android 13 a language change is this activity's to apply: recreate with the new context (above).
@@ -101,5 +103,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         EngineHost.get(this).submit { TestRings.deleteAnswered(this, it); it.reconcileAll("FOREGROUND"); ReconcileScheduler.ensure(this) }
+        // Back in the app: what the account still has queued (offs first) goes now, those waiting out a backoff too.
+        app.larmu.net.AndroidNetwork.get(this).send(resume = true)
     }
 }

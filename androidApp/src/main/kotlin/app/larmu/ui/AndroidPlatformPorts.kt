@@ -95,7 +95,7 @@ class AndroidPlatformPorts(
     override val history: HistoryPort = historyPort
     override val devices: DevicesPort = network.devices
     override val rights: RightsPort = AndroidRightsPort(activity, files, historyPort, network)
-    override val pending: PendingPort = AndroidPendingPort(activity)
+    override val pending: PendingPort = AndroidPendingPort(activity, network)
     override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
 }
 

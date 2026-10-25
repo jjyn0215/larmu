@@ -24,9 +24,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-/** What the server's sign-in calls take: a fresh Firebase ID token (or, on a dev server, a `dev:` one) and the name it carries. */
+/**
+ * What the server's sign-in calls take: a fresh Firebase ID token (or, on a dev server, a `dev:` one), the name it carries and
+ * [subject], the identity it is for (Firebase `localId`) — a renewal compares it with the signed-in one before using it.
+ */
 sealed interface IdToken {
-    class Fresh(val token: String, val displayName: String?, val email: String?) : IdToken {
+    class Fresh(val token: String, val displayName: String?, val email: String?, val subject: String? = null) : IdToken {
         override fun toString() = "Fresh(token=<redacted>)"
     }
     /** The user closed the picker. */
@@ -98,7 +101,8 @@ class GoogleIdTokens(context: Context, private val serverClientId: String, priva
                 val json = Json.parseToJsonElement(text).jsonObject
                 val token = json["idToken"]?.jsonPrimitive?.content
                 if (token.isNullOrEmpty()) IdToken.Failed("FIREBASE_NO_TOKEN")
-                else IdToken.Fresh(token, json["displayName"]?.jsonPrimitive?.content ?: displayName, json["email"]?.jsonPrimitive?.content ?: email)
+                else IdToken.Fresh(token, json["displayName"]?.jsonPrimitive?.content ?: displayName, json["email"]?.jsonPrimitive?.content ?: email,
+                    json["localId"]?.jsonPrimitive?.content)
             }
         } catch (e: CancellationException) {
             throw e
@@ -106,14 +110,4 @@ class GoogleIdTokens(context: Context, private val serverClientId: String, priva
             IdToken.NoConnection
         }
     }
-}
-
-/**
- * A server run with `AUTH_VERIFIER=dev-insecure` (local development only) takes `dev:<subject>:<authTime>` as a verified
- * Google identity. Debug builds with `-PlarmuDevAuth=true` sign in this way — one dev identity per installation, with a
- * fresh auth time so the rights re-auth (10 minutes, D8) passes. Never in a release build (BuildConfig.DEV_AUTH false).
- */
-class DevIdTokens(private val subject: () -> String, private val now: () -> Long = { System.currentTimeMillis() / 1000 }) : IdTokenSource {
-    override suspend fun token(activity: Activity?, interactive: Boolean): IdToken =
-        IdToken.Fresh("dev:${subject()}:${now()}", "Larmu dev", null)
 }

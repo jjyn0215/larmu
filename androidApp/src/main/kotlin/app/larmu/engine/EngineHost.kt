@@ -45,6 +45,12 @@ class EngineHost private constructor(private val context: Context) {
     fun <T> call(block: (EngineCore) -> T): T = executor.submit(Callable { block(core) }).get()
 
     /**
+     * The CE ledger on the engine thread, for the account's server state that is not the engine's (I1: queued offs, this
+     * device's receiving as the server said it); null while CE is locked. Never call it from the engine thread itself.
+     */
+    fun <T> withLedger(block: (LocalLedger?) -> T): T = executor.submit(Callable { block(ledger()) }).get()
+
+    /**
      * Last resort when the engine itself failed during an alarm trigger: an armed alarm must not go silent because of a
      * storage error (PRD 9.1 장애). Rings once with defaults; the next reconcile records the real outcome.
      */

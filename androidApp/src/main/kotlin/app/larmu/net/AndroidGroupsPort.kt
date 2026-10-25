@@ -10,6 +10,8 @@ import app.larmu.shared.protocol.MemberRoleUpdate
 import app.larmu.shared.protocol.ProfileUpdate
 import app.larmu.shared.protocol.SharingUpdate
 import app.larmu.shared.protocol.SuccessionOutcome
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.storage.RevocationKind
 import app.larmu.ui.platform.GroupMember
 import app.larmu.ui.platform.GroupOccurrence
 import app.larmu.ui.platform.GroupResult
@@ -26,29 +28,47 @@ import app.larmu.ui.platform.OwnerChange
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The account's groups on Android (I1) over [app.larmu.client.LarmuApi] — every read and write is the server's (D1–D3).
  * Signed out every call answers [GroupResult.SignedOut]; no answer is [GroupResult.NeedsConnection]. The display name a
  * group or an invite shows is the account's one name (D3): changed with `PATCH /account/profile` first when it differs.
- * Turning sharing off while offline waits for I3's outbox (a revoke queued here); for now it says so.
+ * Turning response sharing off is a revocation (FR-025, design/final 철회 outbox): off here at once, queued in the account's
+ * ledger (`SHARE_OFF`), sent first and ended only with its answer; the sharing a group shows is that queued off, else the
+ * server's value as last read (kept in the ledger, only a newer share revision replaces it). Turning it on is online.
  */
 class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort {
     private val api get() = network.api
     private val state = MutableStateFlow<List<GroupSummary>?>(if (network.store.session.value == null) emptyList() else null)
     override val groups: StateFlow<List<GroupSummary>?> = state.asStateFlow()
-    /** The viewer's share revision per group: the CAS base of the next sharing write. */
-    private val shareRevisions = mutableMapOf<String, Long>()
+    /** The viewer's share revision per group: the CAS base of the next sharing write (read on IO threads). */
+    private val shareRevisions = ConcurrentHashMap<String, Long>()
 
     init {
-        // Sign-in and sign-out change whose groups these are: read again, or nothing at all.
-        network.scope.launch { network.store.session.collect { s -> if (s == null) state.value = emptyList() else refresh() } }
+        // Another account (or none) has other groups: nothing of the last one is kept (I1 review 5), then read again.
+        network.scope.launch {
+            network.store.session.distinctUntilChangedBy { it?.userId }.collect { s ->
+                shareRevisions.clear()
+                state.value = if (s == null) emptyList() else null
+                if (s != null) refresh()
+            }
+        }
     }
 
     override fun refresh() {
         if (network.store.session.value == null) { state.value = emptyList(); return }
-        network.scope.launch { (api.groups() as? ApiResult.Ok)?.let { ok -> state.value = ok.value.groups.map { it.summary() } } }
+        val userId = network.store.session.value?.userId
+        network.scope.launch {
+            (api.groups() as? ApiResult.Ok)?.let { ok ->
+                val list = ok.value.groups.map { it.summary() }
+                if (network.store.session.value?.userId == userId) state.value = list // an answer for the account that asked
+            }
+        }
     }
 
     private inline fun <R> signedIn(block: () -> GroupResult<R>): GroupResult<R> =
@@ -126,12 +146,29 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
         }
     }
 
-    override suspend fun setSharing(groupId: String, on: Boolean): GroupResult<GroupSummary> = signedIn {
+    override suspend fun setSharing(groupId: String, on: Boolean): GroupResult<GroupSummary> = withContext(Dispatchers.IO) { sharing(groupId, on) }
+
+    private suspend fun sharing(groupId: String, on: Boolean): GroupResult<GroupSummary> = signedIn {
+        val userId = network.store.session.value!!.userId
+        if (!on) {
+            // Off: at once here, whatever the connection; the server is told first thing (fail-safe there: no revision check).
+            val body = ProtocolJson.strict.encodeToString(SharingUpdate.serializer(), SharingUpdate(false, shareRevisions[groupId] ?: 0))
+            if (!network.ledger.queueOff(userId, RevocationKind.SHARE_OFF, groupId, body, newIdempotencyKey())) return GroupResult.Failed("LOCKED")
+            val off = state.value?.firstOrNull { it.id == groupId }?.copy(shareResponse = false)
+            state.value = state.value?.map { if (it.id == groupId) it.copy(shareResponse = false) else it }
+            network.flush()
+            refresh()
+            return off?.let { GroupResult.Ok(it) } ?: group(groupId).let { g -> if (g is GroupResult.Ok) GroupResult.Ok(g.value.group) else GroupResult.Failed("NOT_FOUND") }
+        }
+        // On: a queued off of this group goes first; while it cannot, turning on waits for the connection too.
+        network.flush()
+        if (network.ledger.offPending(userId, RevocationKind.SHARE_OFF, groupId)) return GroupResult.NeedsConnection
         val base = shareRevisions[groupId] ?: (api.group(groupId) as? ApiResult.Ok)?.value?.group?.also { it.summary() }?.shareRevision
             ?: return GroupResult.NeedsConnection
         when (val r = api.setSharing(groupId, SharingUpdate(on, base), newIdempotencyKey())) {
             is ApiResult.Ok -> {
                 shareRevisions[groupId] = r.value.shareRevision
+                network.ledger.serverSharing(userId, groupId, r.value.shareResponse, r.value.shareRevision)
                 val now = state.value?.firstOrNull { it.id == groupId }?.copy(shareResponse = r.value.shareResponse)
                 refresh()
                 now?.let { GroupResult.Ok(it) } ?: group(groupId).let { g -> if (g is GroupResult.Ok) GroupResult.Ok(g.value.group) else GroupResult.Failed("NOT_FOUND") }
@@ -165,9 +202,14 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
         }
     }
 
-    private fun GroupDto.summary(): GroupSummary {
+    /** What a group shows; its sharing is a queued off, else the server's (stored in the ledger, newer revisions only). */
+    private suspend fun GroupDto.summary(): GroupSummary {
         shareRevisions[groupId] = shareRevision
-        return GroupSummary(groupId, name, color, role, memberCount, archived, shareResponse,
+        val userId = network.store.session.value?.userId
+        val share = withContext(Dispatchers.IO) {
+            userId?.let { network.ledger.serverSharing(it, groupId, shareResponse, shareRevision); network.ledger.sharing(it, groupId) }
+        } ?: shareResponse
+        return GroupSummary(groupId, name, color, role, memberCount, archived, share,
             ownerChange?.let { OwnerChange(it.at, it.reason, it.fromDisplayName) })
     }
 

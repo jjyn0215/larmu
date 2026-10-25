@@ -35,6 +35,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -56,9 +57,16 @@ class AndroidDevicesRightsTest {
 
     private class Seen(val method: String, val path: String, val body: String, val auth: String?)
 
-    private class Server(val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
+    /** Every route here is authenticated: without the session's token the server answers 401 (I1 review 2). */
+    private class Server(var online: Boolean = true, val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
         val seen = mutableListOf<Seen>()
-        val http = HttpClient(MockEngine { req -> val s = req.seen(); synchronized(seen) { seen += s }; answer(s) })
+        val http = HttpClient(MockEngine { req ->
+            if (!online) throw java.io.IOException("offline")
+            val s = req.seen()
+            synchronized(seen) { seen += s }
+            if (s.auth != "Bearer s-1") respond("""{"code":"UNAUTHENTICATED","messageKey":"x","requestId":"r"}""", HttpStatusCode.Unauthorized,
+                headersOf(HttpHeaders.ContentType, "application/json")) else answer(s)
+        })
         private fun HttpRequestData.seen() = Seen(method.value, url.encodedPath.removePrefix("/api/v1"), (body as? TextContent)?.text.orEmpty(), headers[HttpHeaders.Authorization])
     }
 
@@ -110,6 +118,58 @@ class AndroidDevicesRightsTest {
         assertEquals("PUT" to """{"enabled":false}""", server.seen.last { it.path == "/devices/web-1/ringer" }.let { it.method to it.body })
     }
 
+    /**
+     * I1 review 4 (FR-025): turning a device's receiving off is a revocation — off here at once though offline, the row says it
+     * waits, a read still saying on does not undo it; turning it on waits for the off; back online the off goes first.
+     */
+    @Test fun aReceiveOffIsAtOnceHereAndSentWhenOnline() = runBlocking {
+        var enabled = true
+        val server = Server { s ->
+            when {
+                s.path == "/devices" -> json("""{"devices":[${device("d-1", "ANDROID", true, current = true, name = "Galaxy A40")},""" +
+                    """${device("p-2", "ANDROID", enabled, name = "Pixel 8")}],"activeAlarmDevices":2,"alarmDeviceLimit":3,"webRingerLimit":1,"webSessionLimit":1}""")
+                s.path == "/devices/p-2" -> { enabled = false; json(device("p-2", "ANDROID", false, name = "Pixel 8")) }
+                else -> json(error("NOT_FOUND"), 404)
+            }
+        }
+        val net = signedIn(server)
+        val port = net.devices
+        port.refresh()
+        waitFor { port.devices.value?.takeIf { it.signedIn } }
+        server.online = false
+        assertEquals(DeviceWrite.Queued, port.setReceiving("p-2", false))
+        val queued = waitFor { port.devices.value?.devices?.firstOrNull { it.id == "p-2" }?.takeIf { it.offPending } }
+        assertFalse(queued.receiving, "off at once")
+        assertEquals(1, port.devices.value!!.active, "not counted as receiving")
+        assertEquals(DeviceWrite.NeedsConnection, port.setReceiving("p-2", true), "on waits: the off goes first")
+        server.online = true
+        port.refresh()
+        Thread.sleep(200)
+        assertTrue(port.devices.value!!.devices.single { it.id == "p-2" }.offPending, "a read from before the off does not undo it")
+        assertEquals(0, server.seen.count { it.path == "/devices/p-2" }, "waiting out its backoff")
+        net.flush(resume = true) // back online (MainActivity: the connection, or the app coming back)
+        val off = server.seen.single { it.path == "/devices/p-2" }
+        assertEquals("PATCH" to false, off.method to Json.parseToJsonElement(off.body).jsonObject["alarmEnabled"]!!.jsonPrimitive.boolean)
+        assertEquals(false, net.ledger.offPending("u-1", app.larmu.storage.RevocationKind.DEVICE_RECEIVE_OFF, "p-2"))
+        assertEquals(false, net.ledger.receiving("u-1", "p-2"), "the answer is the value now")
+    }
+
+    /** I1 review 6: the plan is read from the server's limits, as the web does (free: 3 devices, 1 ringer, 1 web session). */
+    @Test fun thePlanComesFromTheServersLimits() = runBlocking {
+        var limits = "3,1,1"
+        val server = Server { s ->
+            val (d, r, w) = limits.split(",")
+            json("""{"devices":[${device("d-1", "ANDROID", true, current = true, name = "A40")}],"activeAlarmDevices":1,"alarmDeviceLimit":$d,"webRingerLimit":$r,"webSessionLimit":$w}""")
+        }
+        val port = signedIn(server).devices
+        port.refresh()
+        assertTrue(waitFor { port.devices.value?.takeIf { it.signedIn } }.freePlan)
+        limits = "5,2,2"
+        port.refresh()
+        waitFor { port.devices.value?.takeIf { it.limit == 5 } }
+        assertFalse(port.devices.value!!.freePlan)
+    }
+
     private class Files : FileSavePort {
         val saved = mutableListOf<Pair<String, String>>()
         override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray): Boolean { saved += suggestedName to bytes.decodeToString(); return true }
@@ -148,6 +208,29 @@ class AndroidDevicesRightsTest {
         assertEquals(2, files.saved.size)
     }
 
+    /** I1 review 6: a closed save is not a failure — the same file again while the link lasts, no new job; another account never gets it. */
+    @Test fun aClosedSaveKeepsTheFileAndOnlyForItsAccount() = runBlocking {
+        val server = Server { s ->
+            when (s.path) {
+                "/account/export" -> json("""{"jobId":"j-1","status":"PENDING","acceptedAt":"2026-10-25T10:00:00Z"}""", 202)
+                "/account/export/j-1" -> json("""{"exportVersion":1}""", 200, "X-Export-Expires-At" to "2099-01-01T00:15:00Z")
+                else -> json(error("NOT_FOUND"), 404)
+            }
+        }
+        val net = signedIn(server)
+        val files = object : FileSavePort {
+            var answer = false
+            override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = answer
+        }
+        val port = rights(net, files)
+        assertEquals(ExportResult.Unsaved(Instant.parse("2099-01-01T00:15:00Z")), port.export())
+        files.answer = true
+        assertIs<ExportResult.Ready>(port.exportAgain())
+        assertEquals(1, server.seen.count { it.path == "/account/export" }, "no new job")
+        net.store.save(SessionStore.Session("s-1", "u-2", "d-1", 1, Instant.parse("2027-01-01T00:00:00Z"), "민준"))
+        assertEquals(ExportResult.Not(RightsResult.Expired), port.exportAgain(), "not the other account's file")
+    }
+
     @Test fun theDeletionNamesEachSuccessorAndSignsThisDeviceOut() = runBlocking {
         val server = Server { s ->
             when (s.path) {
@@ -156,10 +239,12 @@ class AndroidDevicesRightsTest {
             }
         }
         val net = signedIn(server)
+        net.ledger.serverReceive("u-1", "d-1", true)
         val port = rights(net, Files())
         assertEquals(RightsResult.Done, port.requestDeletion(mapOf("g-1" to "u-2")))
         assertEquals("""{"confirm":true,"successors":[{"groupId":"g-1","userId":"u-2"}]}""", server.seen.single().body)
         assertNull(net.store.session.value, "accepted: this device is signed out")
+        assertNull(net.ledger.receiving("u-1", "d-1"), "the account's namespace is gone here too (I1 review 5)")
     }
 
     private fun <T : Any> waitFor(read: () -> T?): T {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.text.format.DateFormat
 import app.larmu.BuildConfig
 import app.larmu.client.LarmuApi
+import app.larmu.client.OutboxSender
 import app.larmu.storage.AlarmDatabase
 import app.larmu.ui.AndroidPrefs
 import io.ktor.client.HttpClient
@@ -12,8 +13,11 @@ import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The process's one API client (P9: one [LarmuApi] with its receive fence and one outbox sender per process) on OkHttp (O6),
@@ -22,9 +26,25 @@ import java.util.Locale
  * Google; debug a dev server, optionally `dev:` tokens).
  */
 object AndroidNetwork {
-    class Graph(val context: Context, val http: HttpClient, val store: SessionStore, val account: AccountService, val api: LarmuApi, val tokens: IdTokenSource) {
-        /** Process-lifetime work of the ports (state derived from the session). */
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    class Graph(
+        val context: Context, val http: HttpClient, val store: SessionStore, val account: AccountService, val api: LarmuApi, val tokens: IdTokenSource,
+        val ledger: AccountLedger, private val senders: (String) -> OutboxSender,
+    ) {
+        /** Process-lifetime work of the ports (state derived from the session); IO: ledger reads wait for the engine thread. */
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /**
+         * Sends the signed-in account's queued rows now (offs first, design/final 철회 outbox); [resume] also brings offs waiting
+         * out a backoff forward (sign-in, back online, back to the app). Null signed out. One sender per account (P9).
+         */
+        suspend fun flush(resume: Boolean = false): OutboxSender.Report? = withContext(Dispatchers.IO) {
+            val userId = store.session.value?.userId ?: return@withContext null
+            val sender = senders(userId)
+            runCatching { if (resume) sender.resume() else sender.flush() }.getOrNull()
+        }
+
+        /** [flush] without waiting (after an off was queued, the app came back). */
+        fun send(resume: Boolean = false) { scope.launch { flush(resume) } }
 
         /** The server-backed ports, one per process like the client (their state outlives an activity). */
         val groups: AndroidGroupsPort by lazy { AndroidGroupsPort(this) }
@@ -44,16 +64,19 @@ object AndroidNetwork {
         }.also { graph = it }
     }
 
+    /** Release: Google only — the dev tokens are not even in its code (`src/debug`, I1 review L7). */
     private fun defaultTokens(context: Context, http: HttpClient): IdTokenSource =
-        if (BuildConfig.DEV_AUTH) DevIdTokens({ SessionStore.get(context).installationId })
-        else GoogleIdTokens(context, BuildConfig.GOOGLE_SERVER_CLIENT_ID, BuildConfig.FIREBASE_API_KEY, http)
+        devTokens(context) ?: GoogleIdTokens(context, BuildConfig.GOOGLE_SERVER_CLIENT_ID, BuildConfig.FIREBASE_API_KEY, http)
 
     private fun build(context: Context, http: HttpClient, tokens: IdTokenSource, baseUrl: String = BuildConfig.API_BASE_URL): Graph {
         val store = SessionStore.get(context)
+        val ledger = AccountLedger(context)
         var api: LarmuApi? = null
-        val account = AccountService({ api!! }, store, tokens, { facts(context) })
+        val senders = ConcurrentHashMap<String, OutboxSender>()
+        val outbox: (String) -> OutboxSender = { userId -> senders.getOrPut(userId) { OutboxSender(api!!, ledger.outbox(userId)) } }
+        val account = AccountService({ api!! }, store, tokens, { facts(context) }, ledger, outbox)
         api = LarmuApi(http, baseUrl, account, allowCleartext = BuildConfig.ALLOW_CLEARTEXT)
-        return Graph(context, http, store, account, api, tokens)
+        return Graph(context, http, store, account, api, tokens, ledger, outbox)
     }
 
     /** What this device says about itself and the account's display preferences at enrolment (PRD 4 글로벌 형식). */

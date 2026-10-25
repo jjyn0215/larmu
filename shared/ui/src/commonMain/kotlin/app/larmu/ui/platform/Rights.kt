@@ -52,6 +52,8 @@ sealed interface RightsResult {
 /** [Ready]: the file is saved; [expiresAt] is when its link stops working (15 minutes). */
 sealed interface ExportResult {
     data class Ready(val expiresAt: Instant) : ExportResult
+    /** The file was ready but the save was closed: 다시 받기 while its link lasts (no new job, I1 review 6). */
+    data class Unsaved(val expiresAt: Instant) : ExportResult
     data class Not(val why: RightsResult) : ExportResult
 }
 

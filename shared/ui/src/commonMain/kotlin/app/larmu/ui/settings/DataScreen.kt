@@ -53,6 +53,7 @@ import app.larmu.ui.platform.ExportResult
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.LocalSummary
 import app.larmu.ui.platform.RightsResult
+import app.larmu.ui.resources.app_exp_notSaved
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.app_editor_saveFailed
@@ -111,7 +112,7 @@ import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
 
 /** Where an export stands (design `exportStatus`). */
-enum class ExportPhase { PREPARING, READY, READY_LOCAL, FAILED, EXPIRED }
+enum class ExportPhase { PREPARING, READY, NOT_SAVED, READY_LOCAL, FAILED, EXPIRED }
 
 /**
  * 내 데이터 (design/final `data`, A8, PRD 7.2): what is on this device (never sent) and, signed in, what the account holds;
@@ -145,6 +146,7 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
     suspend fun took(r: ExportResult) {
         when (r) {
             is ExportResult.Ready -> { phase = ExportPhase.READY; expiresAt = r.expiresAt.toEpochMilliseconds(); say(UiText.of(Res.string.data_exported)) }
+            is ExportResult.Unsaved -> { phase = ExportPhase.NOT_SAVED; expiresAt = r.expiresAt.toEpochMilliseconds() }
             is ExportResult.Not -> when (r.why) {
                 RightsResult.NeedsReauth -> { phase = null; reauthFor = true }
                 RightsResult.Expired -> phase = ExportPhase.EXPIRED
@@ -173,7 +175,7 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
             SectionTitle(stringResource(Res.string.data_export), modifier = Modifier.padding(top = Dimens.section))
             Card {
                 Rules(listOf(Res.string.data_inc1, Res.string.data_inc2, Res.string.data_exc1).map { stringResource(it) })
-                val expired = phase == ExportPhase.READY && (expiresAt ?: 0) <= clock.now().toEpochMilliseconds()
+                val expired = (phase == ExportPhase.READY || phase == ExportPhase.NOT_SAVED) && (expiresAt ?: 0) <= clock.now().toEpochMilliseconds()
                 ExportLine(if (expired) ExportPhase.EXPIRED else phase,
                     onAgain = {
                         if (expiresAt?.let { it <= clock.now().toEpochMilliseconds() } != false) { phase = ExportPhase.EXPIRED; reauthFor = true }
@@ -202,7 +204,8 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
             }
         }
     }
-    ReauthSheet(reauthFor, export = true, onClose = { reauthFor = false }) { reauthFor = false; exportNow() }
+    // The account's counts need the same recent sign-in (D8, `GET /account/data`): read again once it is there (I1 review 6).
+    ReauthSheet(reauthFor, export = true, onClose = { reauthFor = false }) { reauthFor = false; reads++; exportNow() }
     LarmuDialog(
         visible = deleting,
         onDismissRequest = { deleting = false },
@@ -236,6 +239,7 @@ private fun ExportLine(phase: ExportPhase?, onAgain: () -> Unit, onRetry: () -> 
     val (status, text) = when (phase) {
         ExportPhase.PREPARING -> ApplyStatus.SAVED to Res.string.exp_preparing
         ExportPhase.READY -> ApplyStatus.APPLIED to Res.string.exp_ready
+        ExportPhase.NOT_SAVED -> ApplyStatus.QUEUED to Res.string.app_exp_notSaved
         ExportPhase.READY_LOCAL -> ApplyStatus.APPLIED to Res.string.exp_readyLocal
         ExportPhase.FAILED -> ApplyStatus.FAILED to Res.string.exp_failed
         ExportPhase.EXPIRED -> ApplyStatus.QUEUED to Res.string.exp_expired
@@ -245,7 +249,7 @@ private fun ExportLine(phase: ExportPhase?, onAgain: () -> Unit, onRetry: () -> 
         ApplyStatusIcon(status, label = null)
         AppText(stringResource(text), Modifier.weight(1f), style = LocalAppTypography.current.label)
         when (phase) {
-            ExportPhase.READY -> LarmuButton(stringResource(Res.string.exp_again), onAgain, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
+            ExportPhase.READY, ExportPhase.NOT_SAVED -> LarmuButton(stringResource(Res.string.exp_again), onAgain, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
             ExportPhase.FAILED -> LarmuButton(stringResource(Res.string.exp_retry), onRetry, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
             ExportPhase.EXPIRED -> LarmuButton(stringResource(Res.string.exp_reauth), onRetry, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
             else -> Unit

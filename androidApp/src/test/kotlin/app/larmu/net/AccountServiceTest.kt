@@ -42,31 +42,47 @@ import kotlin.test.assertTrue
 class AccountServiceTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); app.larmu.engine.EngineHost.resetForTest() }
 
     private class Seen(val method: String, val path: String, val body: String, val auth: String?)
 
-    private class Server(val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
+    /**
+     * The server: every authenticated route answers 401 unless it carries a session token it issued (I1 review 2) — only
+     * `POST /devices` and `/account/enroll` take the ID token in their body instead.
+     */
+    private inner class Server(val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
         val seen = mutableListOf<Seen>()
-        val http = HttpClient(MockEngine { req -> val s = req.seen(); synchronized(seen) { seen += s }; answer(s) })
+        val http = HttpClient(MockEngine { req ->
+            val s = req.seen()
+            synchronized(seen) { seen += s }
+            val open = s.path == "/devices" && s.method == "POST" || s.path == "/account/enroll" || "identitytoolkit" in req.url.host
+            if (!open && s.auth?.removePrefix("Bearer ") !in issued) json(error("UNAUTHENTICATED"), 401) else answer(s)
+        })
         private fun HttpRequestData.seen() = Seen(method.value, url.encodedPath.removePrefix("/api/v1"), (body as? TextContent)?.text.orEmpty(), headers[HttpHeaders.Authorization])
     }
+
+    /** Session tokens the test server issued. */
+    private val issued = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    /** From here on the server rejects s-1 (expired): set after the sign-in, which reads the profile with it. */
+    @Volatile private var expired = false
 
     private fun MockRequestHandleScope.json(body: String, status: Int = 200) =
         respond(body, HttpStatusCode.fromValue(status), headersOf(HttpHeaders.ContentType, "application/json"))
 
     private fun error(code: String) = """{"code":"$code","messageKey":"x","requestId":"r"}"""
 
-    private fun login(token: String, alarmEnabled: Boolean = true) =
-        """{"device":{"deviceId":"d-1","platform":"ANDROID","alarmEnabled":$alarmEnabled,"hasPushToken":false,"createdAt":"2026-10-01T00:00:00Z"},""" +
-            """"session":{"userId":"u-1","deviceId":"d-1","sessionToken":"$token","sessionEpoch":"1","expiresAt":"2027-01-01T00:00:00Z"}}"""
+    private fun login(token: String, alarmEnabled: Boolean = true, user: String = "u-1"): String {
+        issued += token
+        return """{"device":{"deviceId":"d-1","platform":"ANDROID","alarmEnabled":$alarmEnabled,"hasPushToken":false,"createdAt":"2026-10-01T00:00:00Z"},""" +
+            """"session":{"userId":"$user","deviceId":"d-1","sessionToken":"$token","sessionEpoch":"1","expiresAt":"2027-01-01T00:00:00Z"}}"""
+    }
 
     private val profile = """{"userId":"u-1","displayName":"지윤","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"Asia/Seoul","hourCycle":"H23",""" +
         """"age16ConfirmedAt":"2026-10-01T00:00:00Z","agePolicyVersion":"2026-10","termsVersion":"draft-2026-10","privacyVersion":"draft-2026-10","profileRevision":"1"}"""
 
     private class Tokens : IdTokenSource {
         val asked = mutableListOf<Boolean>()
-        var answer: IdToken = IdToken.Fresh("id-token-1", "지윤", "jiyun@example.com")
+        var answer: IdToken = IdToken.Fresh("id-token-1", "지윤", "jiyun@example.com", "sub-1")
         override suspend fun token(activity: android.app.Activity?, interactive: Boolean): IdToken { synchronized(asked) { asked += interactive }; return answer }
     }
 
@@ -76,7 +92,7 @@ class AccountServiceTest {
             when (s.path) {
                 "/devices" -> if (registered++ == 0) json(error("ENROLLMENT_REQUIRED"), 403) else json(login("s-1"))
                 "/account/enroll" -> json(profile)
-                "/account/profile" -> json(profile)
+                "/account/profile" -> json(profile.replace("\"지윤\"", "\"윤지\""))
                 else -> json("{}", 404)
             }
         }
@@ -92,7 +108,8 @@ class AccountServiceTest {
         val device = Json.parseToJsonElement(server.seen[2].body).jsonObject
         assertEquals(net.store.installationId, device["installationId"]!!.jsonPrimitive.content)
         assertTrue(device["alarmEnabled"]!!.jsonPrimitive.boolean, "this device asks to receive")
-        assertEquals("u-1" to "지윤", net.store.session.value!!.let { it.userId to it.displayName })
+        assertEquals("Bearer s-1", server.seen.single { it.path == "/account/profile" }.auth, "I1 review 2: the profile is read with the new session")
+        assertEquals("u-1" to "윤지", net.store.session.value!!.let { it.userId to it.displayName }, "the account's name as the server has it (D3)")
         assertEquals(listOf(true), tokens.asked, "the picker once")
         assertFalse("s-1" in net.store.session.value.toString(), "the token never in a toString")
     }
@@ -127,13 +144,14 @@ class AccountServiceTest {
         val server = Server { s ->
             when (s.path) {
                 "/devices" -> json(login("s-${++logins}"))
-                "/account/profile" -> if (s.auth == "Bearer s-1") json(error("SESSION_EXPIRED"), 401) else json(profile)
+                "/account/profile" -> if (expired && s.auth == "Bearer s-1") json(error("SESSION_EXPIRED"), 401) else json(profile)
                 else -> json("{}", 404)
             }
         }
         val tokens = Tokens()
         val net = AndroidNetwork.installForTest(context, server.http, tokens)
         assertIs<SignIn.Done>(net.account.signIn(null))
+        expired = true
         assertEquals("s-1", net.store.session.value!!.token)
         val answers = List(3) { async { net.api.profile() } }.awaitAll()
         assertTrue(answers.all { it is app.larmu.client.ApiResult.Ok }, "repeated with the renewed session")
@@ -145,13 +163,104 @@ class AccountServiceTest {
         assertFalse(net.account.reauthenticate(SessionCredentials("s-2", "u-1")))
     }
 
-    @Test fun signOutRevokesHereAndForgetsEvenOffline() = runBlocking {
-        val server = Server { s -> when (s.path) { "/devices" -> json(login("s-9")); "/account/profile" -> json(profile); else -> respond("", HttpStatusCode.NoContent) } }
+    /** I1 review 1 (P9): a silent renewal for another Google identity is not used — nothing is registered, nothing stored. */
+    @Test fun aRenewalForAnotherIdentityIsRefusedBeforeTheServer() = runBlocking {
+        var logins = 0
+        val server = Server { s ->
+            when (s.path) {
+                "/devices" -> json(login("s-${++logins}"))
+                "/account/profile" -> if (expired && s.auth == "Bearer s-1") json(error("SESSION_EXPIRED"), 401) else json(profile)
+                else -> json("{}", 404)
+            }
+        }
+        val tokens = Tokens()
+        val net = AndroidNetwork.installForTest(context, server.http, tokens)
+        assertIs<SignIn.Done>(net.account.signIn(null))
+        expired = true
+        tokens.answer = IdToken.Fresh("id-token-b", "민준", "minjun@example.com", "sub-2")
+        assertIs<app.larmu.client.ApiResult.Failure>(net.api.profile())
+        assertEquals(1, server.seen.count { it.path == "/devices" }, "not registered as the other identity")
+        assertEquals("s-1" to "u-1", net.store.session.value!!.let { it.token to it.userId }, "the session kept as it was")
+    }
+
+    /** I1 review 1 (P9): the server issued the renewal to another account — that session is revoked with its own token, not stored. */
+    @Test fun aSessionIssuedToAnotherAccountIsRevokedNeverStored() = runBlocking {
+        var logins = 0
+        var removable = true
+        val server = Server { s ->
+            when (s.path) {
+                "/devices" -> if (logins++ == 0) json(login("s-1")) else json(login("s-b", user = "u-2"))
+                "/account/profile" -> if (expired && s.auth == "Bearer s-1") json(error("SESSION_EXPIRED"), 401) else json(profile)
+                "/devices/d-1" -> if (removable) respond("", HttpStatusCode.NoContent) else json(error("INTERNAL"), 500)
+                "/sessions/revoke" -> respond("", HttpStatusCode.NoContent)
+                else -> json("{}", 404)
+            }
+        }
+        val tokens = Tokens()
+        val net = AndroidNetwork.installForTest(context, server.http, tokens)
+        assertIs<SignIn.Done>(net.account.signIn(null))
+        expired = true
+        tokens.answer = IdToken.Fresh("id-token-b", "민준", null, null) // no identity to compare before asking
+        assertIs<app.larmu.client.ApiResult.Failure>(net.api.profile())
+        val removal = server.seen.single { it.path == "/devices/d-1" }
+        assertEquals("DELETE" to "Bearer s-b", removal.method to removal.auth, "the stray device row and its session go, with its own token")
+        assertFalse(server.seen.any { it.path == "/sessions/revoke" }, "removed already")
+        assertEquals("s-1" to "u-1", net.store.session.value!!.let { it.token to it.userId }, "never the other account's session")
+        assertFalse(server.seen.any { it.path == "/account/profile" && it.auth == "Bearer s-b" }, "not repeated as the other account")
+        // The row cannot be removed: the session is revoked at least.
+        removable = false
+        assertIs<app.larmu.client.ApiResult.Failure>(net.api.profile())
+        assertEquals("Bearer s-b", server.seen.single { it.path == "/sessions/revoke" }.auth)
+        assertEquals("s-1", net.store.session.value!!.token)
+    }
+
+    /** I1 review 3 (FR-025): a renewal never turns this device's receiving back on; unknown receiving — no silent renewal. */
+    @Test fun aRenewalKeepsThisDevicesReceivingAsItIs() = runBlocking {
+        var logins = 0
+        val server = Server { s ->
+            when (s.path) {
+                "/devices" -> {
+                    val on = Json.parseToJsonElement(s.body).jsonObject["alarmEnabled"]!!.jsonPrimitive.boolean
+                    json(login("s-${++logins}", alarmEnabled = on))
+                }
+                "/account/profile" -> if (expired && (s.auth == "Bearer s-1" || s.auth == "Bearer s-2")) json(error("SESSION_EXPIRED"), 401) else json(profile)
+                else -> json("{}", 404)
+            }
+        }
         val net = AndroidNetwork.installForTest(context, server.http, Tokens())
         assertIs<SignIn.Done>(net.account.signIn(null))
+        expired = true
+        assertEquals(true, net.ledger.receiving("u-1", "d-1"), "sign-in asks to receive, and the answer is kept")
+        net.ledger.serverReceive("u-1", "d-1", false) // turned off since (the devices screen)
+        net.api.profile()
+        val renewal = Json.parseToJsonElement(server.seen.filter { it.path == "/devices" }[1].body).jsonObject
+        assertEquals(false, renewal["alarmEnabled"]!!.jsonPrimitive.boolean, "renewed as it was: still not receiving")
+        assertEquals("s-2", net.store.session.value!!.token)
+        assertEquals(false, net.ledger.receiving("u-1", "d-1"))
+        net.ledger.end("u-1") // nothing known of this device's receiving any more
+        assertIs<app.larmu.client.ApiResult.Failure>(net.api.profile())
+        assertEquals(2, server.seen.count { it.path == "/devices" }, "unknown receiving: no silent renewal (the user signs in)")
+    }
+
+    /** I1 review (남은 이슈): sign-out sends the queued offs first, then revokes the session, then ends the account here. */
+    @OptIn(app.larmu.storage.RevocationOutboxApi::class)
+    @Test fun signOutRevokesHereAndForgetsEvenOffline() = runBlocking {
+        val server = Server { s ->
+            when (s.path) {
+                "/devices" -> json(login("s-9"))
+                "/account/profile" -> json(profile)
+                "/devices/d-2" -> json("""{"deviceId":"d-2","platform":"ANDROID","alarmEnabled":false,"hasPushToken":false,"createdAt":"2026-10-01T00:00:00Z"}""")
+                else -> respond("", HttpStatusCode.NoContent)
+            }
+        }
+        val net = AndroidNetwork.installForTest(context, server.http, Tokens())
+        assertIs<SignIn.Done>(net.account.signIn(null))
+        net.ledger.queueOff("u-1", app.larmu.storage.RevocationKind.DEVICE_RECEIVE_OFF, "d-2", """{"alarmEnabled":false}""", "off-key-1")
         net.account.signOut()
+        assertEquals(listOf("PATCH /devices/d-2", "POST /sessions/revoke"), server.seen.drop(2).map { "${it.method} ${it.path}" }, "the off first, then the session")
         assertEquals("Bearer s-9", server.seen.last { it.path == "/sessions/revoke" }.auth)
         assertNull(net.store.session.value)
+        assertNull(net.ledger.receiving("u-1", "d-1"), "the account's namespace is gone here")
         val offline = AndroidNetwork.installForTest(context, Server { throw java.io.IOException("offline") }.http, Tokens())
         offline.store.save(SessionStore.Session("s-10", "u-1", "d-1", 1, kotlinx.datetime.Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
         offline.account.signOut()

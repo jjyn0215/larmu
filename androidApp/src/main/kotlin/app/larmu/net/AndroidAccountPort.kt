@@ -23,7 +23,8 @@ class AndroidAccountPort(private val activity: Activity, private val network: An
         .stateIn(network.scope, SharingStarted.Eagerly, network.store.session.value?.let { AccountSummary(it.userId, it.displayName) })
 
     override suspend fun signIn(): SignInResult = when (val r = network.account.signIn(activity)) {
-        is SignIn.Done -> SignInResult.Done(emptyList())
+        // What this account left queued at its last logout goes first (design/final 재로그인: offs before anything else).
+        is SignIn.Done -> SignInResult.Done(emptyList()).also { network.send(resume = true) }
         SignIn.Cancelled -> SignInResult.Cancelled
         SignIn.NoConnection -> SignInResult.NeedsConnection
         SignIn.DeletionPending, is SignIn.Failed -> SignInResult.Failed
