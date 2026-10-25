@@ -106,13 +106,19 @@ data class ProfileUpdate(val displayName: String, @Serializable(DecimalLongSeria
 
 // ------------------------------------------------------------------ devices / sessions
 
-/** POST /devices: installation login with a fresh Firebase ID token. Same (user, installationId) is the same device. */
+/**
+ * POST /devices: installation login with a fresh Firebase ID token. Same (user, installationId) is the same device.
+ * [alarmEnabled] (S1-d4: optional, was required): true/false sets receiving; absent (or null) keeps the device's stored value —
+ * a session renewal never switches back on what another device or the web switched off. A new installation, or one removed
+ * before, starts not receiving when absent (PRD 3.1: activated only after the user confirms). Only switching on is checked
+ * against the plan (422 DEVICE_LIMIT_EXCEEDED).
+ */
 @Serializable
 data class DeviceRegistration(
     val idToken: String,
     val installationId: String,
     val platform: Platform,
-    val alarmEnabled: Boolean,
+    val alarmEnabled: Boolean? = null,
     val capabilities: List<String> = emptyList(),
     val engineVersion: String? = null,
     val planAlgorithmVersion: Int,

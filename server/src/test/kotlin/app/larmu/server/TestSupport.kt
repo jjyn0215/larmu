@@ -143,9 +143,10 @@ class Http(val client: HttpClient, val env: TestEnv) {
         """{"idToken":"dev:$subject","age16Confirmed":${age},"agePolicyVersion":"2026-10","termsVersion":"1","privacyVersion":"1",
            "displayName":"${subject.replaceFirstChar { it.uppercase() }}","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"$zone"}""".replace("\"age16Confirmed\":null,", ""))
 
-    suspend fun device(subject: String, installation: String = "install-$subject-1", platform: String = "ANDROID", alarmEnabled: Boolean = true,
+    /** [alarmEnabled] null leaves the field out (S1-d4: keep the stored value). */
+    suspend fun device(subject: String, installation: String = "install-$subject-1", platform: String = "ANDROID", alarmEnabled: Boolean? = true,
                        pushToken: String? = "fcm-token-$subject-$installation-0123456789"): Res = call(HttpMethod.Post, "/devices",
-        """{"idToken":"dev:$subject","installationId":"$installation","platform":"$platform","alarmEnabled":$alarmEnabled,"planAlgorithmVersion":1,
+        """{"idToken":"dev:$subject","installationId":"$installation","platform":"$platform",${alarmEnabled?.let { "\"alarmEnabled\":$it," } ?: ""}"planAlgorithmVersion":1,
            "schemaVersion":1${pushToken?.let { ",\"pushToken\":\"$it\"" } ?: ""}}""")
 
     /** Enrolled user + Android device session. */

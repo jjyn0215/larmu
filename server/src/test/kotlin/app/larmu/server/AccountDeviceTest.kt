@@ -5,6 +5,7 @@ import app.larmu.shared.protocol.DeviceLoginResponse
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import app.larmu.server.db.sqlQuery
+import app.larmu.server.db.sqlUpdate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -76,6 +77,54 @@ class AccountDeviceTest {
             val victim = list.devices.first { it.alarmEnabled }.deviceId
             ann.delete("/devices/$victim").expect(HttpStatusCode.NoContent)
             device("ann", installation = "install-ann-9").expect(HttpStatusCode.Created)
+        }
+    }
+
+    /** S1-d4: a re-login without alarmEnabled keeps the stored receiving (an off from elsewhere stays off); new installations start off. */
+    @Test fun reloginWithoutAlarmEnabledKeepsTheStoredReceiving() = TestEnv().use { env ->
+        env.http {
+            enroll("ann")
+            fun Res.signedIn() = expect(HttpStatusCode.Created).decode<DeviceLoginResponse>()
+            // A new installation without the value is not receiving: activated only after the user confirms (PRD 3.1).
+            val fresh = device("ann", installation = "install-ann-1", alarmEnabled = null).signedIn()
+            assertEquals(false, fresh.device.alarmEnabled)
+            assertEquals(true, device("ann", installation = "install-ann-1", alarmEnabled = true).signedIn().device.alarmEnabled)
+            assertEquals(true, device("ann", installation = "install-ann-1", alarmEnabled = null).signedIn().device.alarmEnabled)
+            // Another device switches it off; the app then renews its session without the value: it stays off (I1).
+            val tablet = login("ann", installation = "install-ann-2")
+            tablet.patch("/devices/${fresh.device.deviceId}", """{"alarmEnabled":false}""").expect(HttpStatusCode.OK)
+            assertEquals(false, device("ann", installation = "install-ann-1", alarmEnabled = null).signedIn().device.alarmEnabled)
+            // Explicit values still apply both ways.
+            assertEquals(true, device("ann", installation = "install-ann-1", alarmEnabled = true).signedIn().device.alarmEnabled)
+            assertEquals(false, device("ann", installation = "install-ann-1", alarmEnabled = false).signedIn().device.alarmEnabled)
+            // A removed installation that signs in again without the value starts off.
+            device("ann", installation = "install-ann-1", alarmEnabled = true).signedIn()
+            tablet.delete("/devices/${fresh.device.deviceId}").expect(HttpStatusCode.NoContent)
+            assertEquals(false, device("ann", installation = "install-ann-1", alarmEnabled = null).signedIn().device.alarmEnabled)
+        }
+    }
+
+    /** S1-d4: only switching on is checked against the plan; keeping (absent value) never is, even above a lowered limit. */
+    @Test fun onlySwitchingOnCountsAgainstTheDeviceLimit() = TestEnv().use { env ->
+        env.http {
+            val ann = user("ann", installation = "install-ann-1")
+            login("ann", installation = "install-ann-2"); login("ann", installation = "install-ann-3")
+            fun Res.signedIn() = expect(HttpStatusCode.Created).decode<DeviceLoginResponse>()
+            // Three receive (FREE): a fourth without the value signs in and renews, not receiving; switching on is the 422.
+            assertEquals(false, device("ann", installation = "install-ann-4", alarmEnabled = null).signedIn().device.alarmEnabled)
+            assertEquals(false, device("ann", installation = "install-ann-4", alarmEnabled = null).signedIn().device.alarmEnabled)
+            device("ann", installation = "install-ann-4", alarmEnabled = true).expect(HttpStatusCode.UnprocessableEntity, "DEVICE_LIMIT_EXCEEDED")
+            // Above a lowered limit (PAID 5 → FREE 3): receiving devices renew without the value and keep receiving, no 422.
+            env.db.blockingTx { sqlUpdate("UPDATE users SET plan = 'PAID' WHERE id = ?", java.util.UUID.fromString(ann.userId)) }
+            assertEquals(true, device("ann", installation = "install-ann-4", alarmEnabled = true).signedIn().device.alarmEnabled)
+            env.db.blockingTx { sqlUpdate("UPDATE users SET plan = 'FREE' WHERE id = ?", java.util.UUID.fromString(ann.userId)) }
+            val kept = device("ann", installation = "install-ann-4", alarmEnabled = null).signedIn()
+            assertEquals(true, kept.device.alarmEnabled)
+            assertEquals(true, device("ann", installation = "install-ann-1", alarmEnabled = true).signedIn().device.alarmEnabled)
+            val list = call(HttpMethod.Get, "/devices", token = kept.session.sessionToken).expect(HttpStatusCode.OK).decode<DeviceList>()
+            assertEquals(4 to 3, list.activeAlarmDevices to list.alarmDeviceLimit)
+            // A fifth installation without the value is still welcome, not receiving.
+            assertEquals(false, device("ann", installation = "install-ann-5", alarmEnabled = null).signedIn().device.alarmEnabled)
         }
     }
 

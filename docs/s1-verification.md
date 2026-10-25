@@ -754,3 +754,24 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
   - `S1dTest.deviceNamesRefuseInvisibleAndBidiCharacters`(리뷰 반영): U+202E·U+2066·U+200B·U+200D·U+2028·U+2029·U+FEFF·짝 없는 서로게이트(앞·뒤)·BEL은 `PATCH` 400 `INVALID_DEVICE_NAME`이고 로그인에서는 버려진다. 이모지 40개는 저장되고 41개는 버려진다(`PATCH`는 400). `"deviceName": null`은 이름 없음, 숫자·불리언·객체·배열은 400 `INVALID_REQUEST`다.
   - `ApiContractTest`: 토큰만 있는 이전 요청 본문도 strict로 그대로 읽힌다.
 - 검증(`larmu-heavy`, `--max-workers=2`): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 171, shared JVM 30, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과. Flyway 변경 없음.
+
+### 14.10 S1-d4 후속: 재로그인의 `alarmEnabled` 선택 필드 (2026-10-25, 브랜치 `s1d4`, I1 리뷰)
+
+- 문제: `POST /devices`(설치 로그인)는 `alarmEnabled`가 필수였다. 다른 기기나 웹이 이 기기의 받기를 꺼도 앱이 그 사실을 모르는 채 세션을 갱신하면서 `true`를 보내면 받기가 다시 켜졌다.
+- 변경: `DeviceRegistration.alarmEnabled`를 `Boolean` 필수에서 `Boolean? = null` 선택으로 바꿨다(필드 추가가 아니라 필수 → 선택. 타입·이름·의미는 같다).
+  - `true`/`false`: 지금처럼 그 값으로 정한다.
+  - **생략(또는 `null`)**: 기존 행의 값을 그대로 둔다. 다른 곳에서 끈 받기는 꺼진 채 남는다.
+  - **새 설치, 또는 삭제(철회)된 설치가 생략으로 다시 로그인**: 받지 않음(`false`)으로 시작한다. PRD 3.1 “새 알람 지원 기기는 ‘알람 받을 기기’ 확인 후 활성화”를 따르는 기본값이다. 삭제된 행은 CHECK상 이미 `alarm_enabled=false`라 “기존 값 유지”와 결과가 같다.
+  - **한도(422 `DEVICE_LIMIT_EXCEEDED`)는 켜는 경우에만 본다**: 결과가 받기이고 직전에 받지 않던 경우만이다. 생략은 켜지 않으므로 한도에 걸리지 않는다. 한도보다 많은 기기를 이미 받고 있는 계정(14.2)에서도 받는 기기는 생략으로 갱신해 그대로 받는다.
+- 계약 호환:
+  - 이전 클라이언트는 이 값을 늘 보내므로 동작이 같다. 서버 strict 디코딩은 필드가 없는 본문도 받는다.
+  - 생략하는 클라이언트는 `null`을 그대로 두면 키가 빠진다(`explicitNulls = false`).
+  - Kotlin 소스 호환: 위치 인자 `true`와 이름 인자 `alarmEnabled = …`(Android `AccountService`, shared/client 테스트)는 그대로 컴파일된다. `req.alarmEnabled`를 `Boolean`으로 읽는 곳은 서버뿐이며 고쳤다.
+  - 웹은 `POST /devices`를 쓰지 않는다. 응답 스키마(`DeviceDto.alarmEnabled` 필수)도 그대로라 `schemas.ts`와 골든은 바뀌지 않는다.
+- **배포 순서**: 값을 생략하는 앱은 **이 서버를 배포한 뒤에** 출시한다. 이전 서버는 필수 필드가 빠진 본문에 400을 준다. 서버를 되돌릴 때는 앱도 함께 되돌리거나, 앱이 값을 보내게 한 뒤 되돌린다.
+- 테스트:
+  - `AccountDeviceTest.reloginWithoutAlarmEnabledKeepsTheStoredReceiving`: 새 설치가 생략하면 꺼짐, 켠 뒤 생략하면 유지, 다른 기기가 끈 뒤 생략하면 꺼진 채 유지, 명시값은 양쪽 모두 적용, 삭제된 설치가 생략으로 돌아오면 꺼짐.
+  - `AccountDeviceTest.onlySwitchingOnCountsAgainstTheDeviceLimit`: 3대가 받는 상태에서 4번째는 생략으로 로그인·갱신되고 받지 않으며 켜기만 422다. PAID → FREE로 한도가 낮아져도 받는 기기는 생략 갱신으로 유지된다(4/3). 5번째 생략은 201이다.
+  - `ApiContractTest.deviceRegistrationAlarmEnabledIsOptional`: 값이 있는 본문과 없는 본문 모두 strict로 읽히고, `null`은 키 없이 직렬화된다.
+- 검증(`larmu-heavy`, `--max-workers=2`): `:shared:jvmTest :server:test -PenableAndroid=false -PenableIos=false` 통과(server 177, shared JVM 32, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과, `:shared:client:jvmTest` 통과. Flyway 변경 없음.
+- Android(M4) 몫: 세션 갱신(I1 renewal)에서 받기를 바꾸려는 뜻이 없으면 `alarmEnabled`를 생략한다. 응답의 `device.alarmEnabled`가 서버의 현재 값이다.
