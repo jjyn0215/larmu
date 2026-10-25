@@ -13,6 +13,7 @@ import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
@@ -69,8 +70,10 @@ object AndroidNetwork {
 
     @Volatile private var graph: Graph? = null
 
-    fun get(context: Context): Graph = graph ?: synchronized(this) {
-        graph ?: run {
+    /** The process's graph, bound to its application like [app.larmu.engine.EngineHost.get] (one per process; one per Robolectric test). */
+    fun get(context: Context): Graph = graph?.takeIf { it.context === context.applicationContext } ?: synchronized(this) {
+        graph?.takeIf { it.context === context.applicationContext } ?: run {
+            graph?.scope?.cancel() // an earlier test's work stops with its application
             val app = context.applicationContext
             val http = HttpClient(OkHttp) {
                 install(HttpTimeout) { connectTimeoutMillis = 10_000; requestTimeoutMillis = 30_000; socketTimeoutMillis = 30_000 }
@@ -113,6 +116,7 @@ object AndroidNetwork {
     @androidx.annotation.VisibleForTesting
     fun installForTest(context: Context, http: HttpClient, tokens: IdTokenSource, baseUrl: String = "https://api.test/api/v1",
                        channel: PushChannel = NoPush): Graph = synchronized(this) {
+        graph?.scope?.cancel()
         build(context.applicationContext, http, tokens, channel, baseUrl).also { graph = it }
     }
 
@@ -123,5 +127,5 @@ object AndroidNetwork {
     }
 
     @androidx.annotation.VisibleForTesting
-    fun resetForTest() = synchronized(this) { graph = null }
+    fun resetForTest() = synchronized(this) { graph?.scope?.cancel(); graph = null }
 }

@@ -19,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -65,6 +66,8 @@ class AccountServiceTest {
     private val issued = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     /** From here on the server rejects s-1 (expired): set after the sign-in, which reads the profile with it. */
     @Volatile private var expired = false
+    /** The next profile read with the current session is rejected once (a renewal is due). */
+    @Volatile private var renewNext = false
 
     private fun MockRequestHandleScope.json(body: String, status: Int = 200) =
         respond(body, HttpStatusCode.fromValue(status), headersOf(HttpHeaders.ContentType, "application/json"))
@@ -214,50 +217,72 @@ class AccountServiceTest {
         assertEquals("s-1", net.store.session.value!!.token)
     }
 
-    /** I1 review 3 (FR-025): a renewal never turns this device's receiving back on; unknown receiving — no silent renewal. */
+    /**
+     * I1 review 3 (FR-025) with s1d4: a renewal does not change this device's receiving — it leaves `alarmEnabled` out and the
+     * server keeps its value; only an off this device holds (queued, or the server's last answer) is said, as false.
+     */
     @Test fun aRenewalKeepsThisDevicesReceivingAsItIs() = runBlocking {
         var logins = 0
+        var stored: Boolean? = null // the server's value for this installation
+        val sent = mutableListOf<kotlinx.serialization.json.JsonElement?>()
         val server = Server { s ->
             when (s.path) {
                 "/devices" -> {
-                    val on = Json.parseToJsonElement(s.body).jsonObject["alarmEnabled"]!!.jsonPrimitive.boolean
+                    val asked = Json.parseToJsonElement(s.body).jsonObject["alarmEnabled"]
+                    sent += asked
+                    val on = (asked as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull ?: stored ?: false
+                    stored = on
                     json(login("s-${++logins}", alarmEnabled = on))
                 }
-                "/account/profile" -> if (expired && (s.auth == "Bearer s-1" || s.auth == "Bearer s-2")) json(error("SESSION_EXPIRED"), 401) else json(profile)
+                "/account/profile" -> if (renewNext && s.auth == "Bearer s-$logins") { renewNext = false; json(error("SESSION_EXPIRED"), 401) } else json(profile)
                 else -> json("{}", 404)
             }
         }
         val net = AndroidNetwork.installForTest(context, server.http, Tokens())
         assertIs<SignIn.Done>(net.account.signIn(null))
         expired = true
-        assertEquals(true, net.ledger.receiving("u-1", "d-1"), "sign-in asks to receive, and the answer is kept")
-        net.ledger.serverReceive("u-1", "d-1", false) // turned off since (the devices screen)
+        assertEquals(true, (sent.single() as kotlinx.serialization.json.JsonPrimitive).boolean, "an explicit sign-in asks to receive")
+        // Receiving: the renewal says nothing about it.
+        renewNext = true
         net.api.profile()
-        val renewal = Json.parseToJsonElement(server.seen.filter { it.path == "/devices" }[1].body).jsonObject
-        assertEquals(false, renewal["alarmEnabled"]!!.jsonPrimitive.boolean, "renewed as it was: still not receiving")
-        assertEquals("s-2", net.store.session.value!!.token)
-        assertEquals(false, net.ledger.receiving("u-1", "d-1"))
-        net.ledger.end("u-1") // nothing known of this device's receiving any more
-        assertIs<app.larmu.client.ApiResult.Failure>(net.api.profile())
-        assertEquals(2, server.seen.count { it.path == "/devices" }, "unknown receiving: no silent renewal (the user signs in)")
+        assertTrue(sent[1] == null || sent[1] is kotlinx.serialization.json.JsonNull, "left out: the server keeps it")
+        assertEquals(true, net.ledger.receiving("u-1", "d-1"), "the answer's value is the value here")
+        // Turned off since (the devices screen, or the server's answer): the renewal says off.
+        net.ledger.serverReceive("u-1", "d-1", false)
+        stored = false
+        renewNext = true
+        net.api.profile()
+        assertEquals(false, (sent[2] as kotlinx.serialization.json.JsonPrimitive).boolean, "an off this device holds is said")
+        // Nothing known here any more: left out again, the server's value stands.
+        net.ledger.end("u-1")
+        renewNext = true
+        net.api.profile()
+        assertTrue(sent[3] == null || sent[3] is kotlinx.serialization.json.JsonNull)
+        assertEquals(false, net.ledger.receiving("u-1", "d-1"), "still off, as the server had it")
     }
 
     /** I1 review (남은 이슈): sign-out sends the queued offs first, then revokes the session, then ends the account here. */
     @OptIn(app.larmu.storage.RevocationOutboxApi::class)
     @Test fun signOutRevokesHereAndForgetsEvenOffline() = runBlocking {
+        var offAnswer = 200
         val server = Server { s ->
             when (s.path) {
                 "/devices" -> json(login("s-9"))
                 "/account/profile" -> json(profile)
-                "/devices/d-2" -> json("""{"deviceId":"d-2","platform":"ANDROID","alarmEnabled":false,"hasPushToken":false,"createdAt":"2026-10-01T00:00:00Z"}""")
+                "/devices/d-2" -> if (offAnswer != 200) json(error("UNAVAILABLE"), offAnswer)
+                    else json("""{"deviceId":"d-2","platform":"ANDROID","alarmEnabled":false,"hasPushToken":false,"createdAt":"2026-10-01T00:00:00Z"}""")
                 else -> respond("", HttpStatusCode.NoContent)
             }
         }
         val net = AndroidNetwork.installForTest(context, server.http, Tokens())
         assertIs<SignIn.Done>(net.account.signIn(null))
         net.ledger.queueOff("u-1", app.larmu.storage.RevocationKind.DEVICE_RECEIVE_OFF, "d-2", """{"alarmEnabled":false}""", "off-key-1")
+        offAnswer = 503
+        net.flush() // tried once: now it waits out a backoff (I1 re-review Low 2)
+        offAnswer = 200
         net.account.signOut()
-        assertEquals(listOf("PATCH /devices/d-2", "POST /sessions/revoke"), server.seen.drop(2).map { "${it.method} ${it.path}" }, "the off first, then the session")
+        assertEquals(listOf("PATCH /devices/d-2", "PATCH /devices/d-2", "POST /sessions/revoke"), server.seen.drop(2).map { "${it.method} ${it.path}" },
+            "the off first — again though its backoff had not run out — then the session")
         assertEquals("Bearer s-9", server.seen.last { it.path == "/sessions/revoke" }.auth)
         assertNull(net.store.session.value)
         assertNull(net.ledger.receiving("u-1", "d-1"), "the account's namespace is gone here")

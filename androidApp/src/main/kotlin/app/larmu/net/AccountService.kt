@@ -61,7 +61,8 @@ data class DeviceFacts(
  * As [SessionAuth] it renews a rejected session without UI (an authorized account, picked automatically); concurrent 401s
  * share one renewal. A renewal is for the account whose session was rejected only (P9): a token for another identity is not
  * used, and a session the server issued to another account is revoked, never stored. It keeps this device's receiving as it
- * is (FR-025: never turned back on by a renewal; unknown — no silent renewal). Sign-out sends what is still queued first,
+ * is (FR-025: never turned back on by a renewal — `alarmEnabled` left out so the server keeps it, s1d4; an off this device
+ * holds is said). Sign-out sends what is still queued first,
  * revokes this session on the server when it can, and ends the account here either way ([endHere]).
  */
 class AccountService(
@@ -84,10 +85,11 @@ class AccountService(
         val now = store.session.value ?: return false
         if (now.userId != rejected.userId) return false // another account signed in meanwhile: not this renewal's
         if (now.token != rejected.token) return true // renewed by another request meanwhile
-        val receiving = ledger.receiving(now.userId, now.deviceId) ?: return false
+        // s1d4: a renewal does not change receiving — left out, the server keeps its value; only an off this device holds is said.
+        val alarmEnabled = if (ledger.receiving(now.userId, now.deviceId) == false) false else null
         val token = tokens.token(null, interactive = false) as? IdToken.Fresh ?: return false
         if (now.subject != null && token.subject != null && token.subject != now.subject) return false
-        return when (val r = register(token.token, receiving, expectedUser = now.userId)) {
+        return when (val r = register(token.token, alarmEnabled, expectedUser = now.userId)) {
             is ApiResult.Ok -> {
                 val issued = r.value.session
                 if (issued.userId != now.userId) {
@@ -145,7 +147,8 @@ class AccountService(
      */
     suspend fun signOut() = withContext(Dispatchers.IO) {
         val s = store.session.value ?: return@withContext
-        withTimeoutOrNull(LOGOUT_FLUSH) { runCatching { outbox(s.userId).flush() } }
+        // resume: offs waiting out a backoff go too, now (I1 re-review Low 2).
+        withTimeoutOrNull(LOGOUT_FLUSH) { runCatching { outbox(s.userId).resume() } }
         runCatching { api().revokeSessions(SessionRevokeRequest(RevokeScope.CURRENT), newIdempotencyKey()) }
         endHere(s.userId)
     }
@@ -161,15 +164,16 @@ class AccountService(
     }
 
     /**
-     * `POST /devices` with this device's receiving [alarmEnabled]; asked to receive at the plan's limit, signed in without
-     * receiving (FR-004). The answer's receiving is stored under the client's receive fence — for [expectedUser] only, when given.
+     * `POST /devices` with this device's receiving [alarmEnabled] — null leaves it as the server has it (s1d4); asked to receive
+     * at the plan's limit, signed in without receiving (FR-004). The answer's receiving is this device's value now, stored under the
+     * client's receive fence — for [expectedUser] only, when given.
      */
-    private suspend fun register(idToken: String, alarmEnabled: Boolean, expectedUser: String? = null): ApiResult<DeviceLoginResponse> {
+    private suspend fun register(idToken: String, alarmEnabled: Boolean?, expectedUser: String? = null): ApiResult<DeviceLoginResponse> {
         val keep: (DeviceLoginResponse) -> Unit = { answer ->
             if (expectedUser == null || answer.session.userId == expectedUser) ledger.serverReceive(answer.session.userId, answer.device.deviceId, answer.device.alarmEnabled)
         }
         val first = api().registerDevice(registration(idToken, alarmEnabled), keep)
-        if (alarmEnabled && first is ApiResult.Failure && first.code == "DEVICE_LIMIT_EXCEEDED") return api().registerDevice(registration(idToken, alarmEnabled = false), keep)
+        if (alarmEnabled == true && first is ApiResult.Failure && first.code == "DEVICE_LIMIT_EXCEEDED") return api().registerDevice(registration(idToken, alarmEnabled = false), keep)
         return first
     }
 
@@ -190,7 +194,7 @@ class AccountService(
         }
     }
 
-    private fun registration(idToken: String, alarmEnabled: Boolean): DeviceRegistration {
+    private fun registration(idToken: String, alarmEnabled: Boolean?): DeviceRegistration {
         val f = facts()
         return DeviceRegistration(idToken = idToken, installationId = store.installationId, platform = Platform.ANDROID, alarmEnabled = alarmEnabled,
             planAlgorithmVersion = OccurrenceId.PLAN_ALGORITHM_VERSION, schemaVersion = f.schemaVersion, appVersion = f.appVersion?.take(64),

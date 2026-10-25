@@ -43,6 +43,9 @@ class AccountLedger(private val context: Context) {
         onLedger { it.applyServerSharing(ns(userId), groupId, shareResponse, shareRevision) }
     }
 
+    /** The group's share revision as the server last answered it (sharing writes and reads, the off's answer too). */
+    fun shareRevision(userId: String, groupId: String): Long? = onLedger { it.shareRevision(ns(userId), groupId) }
+
     /** Queues an off already applied here ([kind] receive or sharing); false when CE is locked. */
     @OptIn(RevocationOutboxApi::class)
     fun queueOff(userId: String, kind: RevocationKind, aggregateId: String, payload: String, key: String): Boolean =

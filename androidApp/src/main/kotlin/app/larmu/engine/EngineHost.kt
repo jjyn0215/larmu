@@ -66,8 +66,15 @@ class EngineHost private constructor(private val context: Context) {
         const val DB_NAME = "ledger.db"
         @Volatile private var instance: EngineHost? = null
 
-        fun get(context: Context): EngineHost = instance ?: synchronized(this) {
-            instance ?: EngineHost(context.applicationContext).also { instance = it }
+        /**
+         * The process's host. Bound to the application it was made for: an app process has one, so this is always the same host;
+         * Robolectric makes a new application per test, and work left from an earlier test must not bind this test's host to the
+         * earlier application's files.
+         */
+        fun get(context: Context): EngineHost {
+            val app = context.applicationContext
+            instance?.takeIf { it.context === app }?.let { return it }
+            return synchronized(this) { instance?.takeIf { it.context === app } ?: EngineHost(app).also { instance = it } }
         }
 
         /** Tests only: Robolectric creates a new Application per test, so the process-wide host must be dropped. */

@@ -191,6 +191,9 @@ class AndroidGroupsPortTest {
         assertEquals("PUT", server.seen.single { it.path.endsWith("/sharing") }.method)
         assertEquals(false, Json.parseToJsonElement(server.seen.single { it.path.endsWith("/sharing") }.body).jsonObject["shareResponse"]!!.jsonPrimitive.content.toBoolean())
         assertFalse(net.ledger.offPending(me, app.larmu.storage.RevocationKind.SHARE_OFF, gid), "ended with its answer")
+        // I1 re-review Low 1: turning it on again is a CAS on the revision the off's answer made (5), not the one read before (4).
+        port.setSharing(gid, true)
+        assertEquals("5", Json.parseToJsonElement(server.seen.last { it.path.endsWith("/sharing") }.body).jsonObject["baseShareRevision"]!!.jsonPrimitive.content)
     }
 
     /** I1 review 5: another account signed in has nothing of the last one's groups, until its own are read. */

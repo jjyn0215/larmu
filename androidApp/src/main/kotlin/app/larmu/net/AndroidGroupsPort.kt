@@ -32,7 +32,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The account's groups on Android (I1) over [app.larmu.client.LarmuApi] — every read and write is the server's (D1–D3).
@@ -46,14 +45,11 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
     private val api get() = network.api
     private val state = MutableStateFlow<List<GroupSummary>?>(if (network.store.session.value == null) emptyList() else null)
     override val groups: StateFlow<List<GroupSummary>?> = state.asStateFlow()
-    /** The viewer's share revision per group: the CAS base of the next sharing write (read on IO threads). */
-    private val shareRevisions = ConcurrentHashMap<String, Long>()
 
     init {
         // Another account (or none) has other groups: nothing of the last one is kept (I1 review 5), then read again.
         network.scope.launch {
             network.store.session.distinctUntilChangedBy { it?.userId }.collect { s ->
-                shareRevisions.clear()
                 state.value = if (s == null) emptyList() else null
                 if (s != null) refresh()
             }
@@ -155,7 +151,7 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
         val userId = network.store.session.value!!.userId
         if (!on) {
             // Off: at once here, whatever the connection; the server is told first thing (fail-safe there: no revision check).
-            val body = ProtocolJson.strict.encodeToString(SharingUpdate.serializer(), SharingUpdate(false, shareRevisions[groupId] ?: 0))
+            val body = ProtocolJson.strict.encodeToString(SharingUpdate.serializer(), SharingUpdate(false, network.ledger.shareRevision(userId, groupId) ?: 0))
             if (!network.ledger.queueOff(userId, RevocationKind.SHARE_OFF, groupId, body, newIdempotencyKey())) return GroupResult.Failed("LOCKED")
             val off = state.value?.firstOrNull { it.id == groupId }?.copy(shareResponse = false)
             state.value = state.value?.map { if (it.id == groupId) it.copy(shareResponse = false) else it }
@@ -166,11 +162,12 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
         // On: a queued off of this group goes first; while it cannot, turning on waits for the connection too.
         network.flush()
         if (network.ledger.offPending(userId, RevocationKind.SHARE_OFF, groupId)) return GroupResult.NeedsConnection
-        val base = shareRevisions[groupId] ?: (api.group(groupId) as? ApiResult.Ok)?.value?.group?.also { it.summary() }?.shareRevision
+        // The CAS base is the ledger's share revision — one source, moved by every answer, the queued off's sent in the background
+        // too (I1 re-review Low 1); never known yet: read the group (which stores it).
+        val base = network.ledger.shareRevision(userId, groupId) ?: (api.group(groupId) as? ApiResult.Ok)?.value?.group?.let { it.summary(); network.ledger.shareRevision(userId, groupId) }
             ?: return GroupResult.NeedsConnection
         when (val r = api.setSharing(groupId, SharingUpdate(on, base), newIdempotencyKey())) {
             is ApiResult.Ok -> {
-                shareRevisions[groupId] = r.value.shareRevision
                 network.ledger.serverSharing(userId, groupId, r.value.shareResponse, r.value.shareRevision)
                 val now = state.value?.firstOrNull { it.id == groupId }?.copy(shareResponse = r.value.shareResponse)
                 refresh()
@@ -207,7 +204,6 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
 
     /** What a group shows; its sharing is a queued off, else the server's (stored in the ledger, newer revisions only). */
     private suspend fun GroupDto.summary(): GroupSummary {
-        shareRevisions[groupId] = shareRevision
         val userId = network.store.session.value?.userId
         userId?.let { network.memberships.put(it, groupId, membershipEpoch) }
         val share = withContext(Dispatchers.IO) {

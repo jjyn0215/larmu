@@ -643,6 +643,9 @@ class LocalLedger(private val db: AlarmDatabase) {
         else sync.selectDeviceReceive(ns, deviceId).executeAsOneOrNull()?.let { it == 1L }
     }
 
+    /** The share revision of [groupId] as the server last answered it (the base of turning sharing on), null if never known. */
+    fun shareRevision(ns: String, groupId: String): Long? = sync.selectShareState(ns, groupId).executeAsOneOrNull()?.share_revision
+
     /** Whether a [kind] off of [aggregateId] is still queued (the app shows it as waiting for the server). */
     fun hasOpenRevocation(ns: String, kind: RevocationKind, aggregateId: String): Boolean = openRevocations(ns, kind, aggregateId).isNotEmpty()
 
