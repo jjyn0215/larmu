@@ -667,6 +667,41 @@ data class SyncSnapshot(
     val tombstones: List<AlarmDelete> = emptyList(),
 )
 
+/**
+ * S1-d6: what a sync cursor (`/sync` `nextCursor`, `/sync/snapshot` `cursor`, `/ring-plan` `cursor`, SSE ids) says beyond its
+ * position. A cursor is still one decimal 64-bit number; its high bits are the server's **sync generation**. A server restored
+ * from a backup (PITR or dump) starts a new generation before it opens again (`reapply-revocations`): every user's log continues
+ * from [base] of that generation, above any cursor handed out before the restore, and the log floor moves there too. So:
+ * - every cursor from before the restore gets 410 `FULL_SYNC_REQUIRED` with [ApiError.reason] [SERVER_RESTORED] (an ordinary
+ *   410 — a log older than the retained 30 days — has no reason) and the client takes a snapshot instead of silently missing
+ *   the events written after the restore;
+ * - a client knows the snapshot is a restored server's by [serverRestored] — its state then replaces what is held here whatever
+ *   the revisions (the restored log went back in time).
+ * Generations only grow; within one, cursors only grow. Generation 0 is every server before its first restore.
+ */
+object SyncCursor {
+    const val GENERATION_SHIFT = 40
+    /** [ApiError.reason] of a 410 `FULL_SYNC_REQUIRED` for a cursor from an earlier sync generation. */
+    const val SERVER_RESTORED = "SERVER_RESTORED"
+
+    fun generation(cursor: Long): Long = cursor ushr GENERATION_SHIFT
+
+    /** The first cursor of [generation]: where every user's log continues after the restore that started it. */
+    fun base(generation: Long): Long {
+        require(generation in 0..MAX_GENERATION) { "sync generation out of range" }
+        return generation shl GENERATION_SHIFT
+    }
+
+    const val MAX_GENERATION: Long = (Long.MAX_VALUE ushr GENERATION_SHIFT) - 1
+
+    /**
+     * Whether a snapshot at [snapshotCursor] comes from a server restored since this client's cursor last reached [reached]:
+     * a later generation, or (a server restored without starting one) a cursor that went back.
+     */
+    fun serverRestored(reached: Long, snapshotCursor: Long): Boolean =
+        generation(snapshotCursor) > generation(reached) || snapshotCursor < reached
+}
+
 @Serializable enum class ExecutionStatus { SCHEDULED, RINGING, SNOOZED, STOPPED, TIMED_OUT, MISSED, LIMITED }
 
 /**

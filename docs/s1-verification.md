@@ -867,3 +867,60 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - 401을 받으면 `ApiStatus.revokedSession(status, code)`로 가른다. `SESSION_REVOKED`면 화면 없는 갱신을 하지 않고, 이 기기의 계정을 끝낸 뒤 `reason`별로 안내한다(`DEVICE_REMOVED`·`REMOTE_SIGN_OUT`·`ACCOUNT_DELETED`·`SIGNED_OUT`, 모르는 사유는 일반 안내). `UNAUTHENTICATED`만 지금처럼 갱신한다.
 - SESSION_REVOKED 푸시 payload의 `reason`을 같은 안내에 쓸 수 있다(없으면 일반 안내).
 - FID 쪽은 바꿀 것이 없다(지금처럼 FID를 `pushToken`으로 올린다).
+
+### 14.12 S1-d6: 서버 복원 뒤의 sync cursor — 새 sync 세대 (2026-10-28, 브랜치 `s1d6`)
+
+**문제**: Android I3-4는 storage `sync_reached`(cursor가 닿은 최댓값)보다 작은 스냅숏 cursor를 보고 서버 복원을 안다(`0bb46d5`). 그런데 서버는 복원 뒤 사용자 `event_seq`를 복원 시점 값부터 이어 쓴다. 그래서 그 위치를 이미 지난 cursor를 가진 기기는 410 없이 빈 페이지만 받는다. 스냅숏을 다시 받지 않으니 복원도 모르고, 복원 뒤 cursor 사이 구간의 새 이벤트를 놓친다(`S1d6Test`가 이 상태를 먼저 재현한다). 반대로 `event_seq`를 크게 올리기만 하면 410은 받지만 cursor 크기 비교로는 복원을 알 수 없다.
+
+**확인한 현재 동작**:
+- `reapply-revocations`(PRD 6.7 복구 런북 5번)는 철회 원장만 재적용하고 cursor·로그 바닥은 그대로 둔다.
+- deploy-plan 4.5(스키마 되돌리기)는 데이터를 되돌리지 않아 cursor에 영향이 없다.
+- 일일 dump를 운영 DB로 복원하는 절차는 런북에 따로 없었다.
+- 410은 지금까지 “로그 바닥(30일 보존) 아래”일 때만 났다.
+
+**비교**
+
+| 방법 | 기존 cursor 410 | 복원을 아는 방법 | 비용 |
+|---|---|---|---|
+| A. **sync 세대를 cursor 상위 비트에**(권장, 구현) | 복원 단계가 모든 사용자의 `event_seq`·`event_floor`를 새 세대 시작값(`세대 << 40`)으로 올린다. 그 전의 모든 cursor는 바닥 아래가 되어 410이다 | `generation(스냅숏 cursor) > generation(닿은 cursor)`(shared `SyncCursor.serverRestored`). 410에도 사유 `SERVER_RESTORED`가 붙는다 | 계약은 추가만(상수·도우미, 오류 사유). cursor는 그대로 10진 64비트, Flyway 없음, 런북 단계는 기존 `reapply-revocations` 안 |
+| B. cursor에 세대 문자열(`<세대>:<seq>`) | 410 | 세대 비교 | cursor 형식 변경(웹·Android·SSE `Last-Event-ID` 파서 모두), 기존 계약 변경이라 기각 |
+| C. 클라이언트가 `?generation=`을 보내고 응답에 세대 필드 | 보내는 클라이언트만 410 | 필드 비교 | 옛 클라이언트·웹은 보호되지 않는다. A가 이것을 포함한다 |
+| D. 런북이 모든 세션 철회 | 401 → 재로그인 | 알 수 없음 | 앱은 cursor를 계정에 두므로 재로그인 뒤에도 같은 cursor로 빈 페이지를 받는다(문제 그대로). s1d5 이후로는 `SESSION_REVOKED`면 계정이 끝나서 모든 사용자가 다시 로그인해야 한다. 기각(필요하면 A와 함께 쓰는 선택 단계로 런북에 남김) |
+| E. `event_seq`만 크게 올림 | 410 | 알 수 없음(cursor가 커짐) | 문제의 반대편 — 기각 |
+
+**구현(A)**:
+- shared `SyncCursor`(protocol, 추가만):
+  - cursor의 상위 비트(`GENERATION_SHIFT = 40`)가 세대이고, 아래 40비트가 세대 안 위치다. `generation(cursor)`, `base(generation)`, `MAX_GENERATION`.
+  - `serverRestored(reached, snapshotCursor)`는 세대가 높아졌거나 cursor가 뒤로 갔으면 참이다(세대를 시작하지 않은 복원도 잡는다).
+  - 410 사유 상수 `SERVER_RESTORED`.
+  - 복원 전 서버는 모두 세대 0이고 지금 운영 값도 그대로라 데이터 이전은 없다. 사용자당 2^40개 이벤트, 세대는 약 838만 개까지다.
+- 서버:
+  - `requireReplayable(cursor, floor)`: `/sync`와 SSE `/events`가 쓴다. 바닥 아래면 410 `FULL_SYNC_REQUIRED`이고, cursor 세대가 바닥 세대보다 낮을 때만 `reason: SERVER_RESTORED`를 붙인다(30일 보존 바닥의 410은 사유 없음).
+  - `startSyncGeneration`: 새 세대 = max(DB의 최대 세대, 원장 디렉터리 `sync-generation` 파일의 값) + 1. `UPDATE users SET event_seq = GREATEST(event_seq, base), event_floor = GREATEST(event_floor, base)`.
+  - 파일은 같은 트랜잭션이 커밋되기 전에 임시 파일·fsync·원자 rename으로 쓴다. 커밋이 실패해도 다음 실행이 한 세대 더 올리므로 같은 세대를 다시 쓰지 않는다.
+  - `reapply-revocations`가 철회 재적용 뒤 이것을 호출하고 `sync generation started generation=<n>`을 로그에 남긴다. 그래서 런북 단계는 늘지 않는다.
+- 스냅숏 `cursor`, `/ring-plan` `cursor`, 페이지 `nextCursor`는 그대로 사용자 `event_seq`라서 새 세대 값이 나간다. 새로 만든 사용자는 세대 0에서 시작하는데, 그 사용자에게는 이전 cursor가 없어 문제가 없다.
+- 런북: deploy/README “M3 복구 런북” 5번에 새 세대를 적었다. **일일 dump를 운영 DB로 되돌리는 복원도 같은 단계가 필요하다**는 것도 “일일 백업·복원”에 적었다.
+
+**웹 영향**: 바꿀 것이 없다.
+- 웹은 `/ring-plan` cursor로 SSE를 연다. 복원 뒤 옛 cursor의 SSE는 410이라 `EventSource`가 닫히고(`onClosed`), 스케줄러가 `/ring-plan`을 다시 읽어 새 cursor로 다시 연다(`ringing/scheduler.ts`).
+- cursor는 10진 문자열 그대로(최대 19자리, `schemas.ts` `decimal`)이고 `ApiError.reason`도 이미 있다. 그래서 `schemas.ts`와 골든은 바뀌지 않는다(`test:contract` 57 통과).
+- 웹의 보조 울림 원장(이 브라우저만의 해제·스누즈)은 회차 기준이라 복원과 무관하다.
+
+**테스트·검증**:
+- `S1d6Test` 3개:
+  - 복원 시점을 지난 cursor가 세대 시작 전에는 빈 페이지를 받는 것을 먼저 재현한다. 세대 시작 뒤에는 그 cursor, 복원 시점 cursor, 0, SSE가 모두 410 `SERVER_RESTORED`를 받는다. 스냅숏 cursor는 `base(1)`이고 `serverRestored`가 참이다. 복원 뒤 이벤트는 새 cursor로 받고 `/ring-plan` cursor도 새 세대다.
+  - 이전 복원보다 앞 시점으로 다시 복원해도 파일 덕분에 세대 2가 되고, 세대 1 cursor는 410이다. 두 번 돌리면 세대 3이다.
+  - 30일 보존 바닥의 410은 사유가 없다.
+- `MaintenanceCommandTest`: 명령 `reapply-revocations`가 파일에 1, 다시 돌리면 2를 쓴다.
+- `ApiContractTest.syncCursorGenerations`: 세대 계산, 범위, `serverRestored` 진리표, 와이어는 10진 19자리 이내.
+- 검증(`larmu-heavy`, `--max-workers=2`, 순차): 서버 플래그 `:shared:jvmTest :server:test` 통과(server 190, shared JVM 35, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과, `:shared:client:jvmTest` 25 통과. Flyway 변경 없음(V7 불필요). 운영 조작 없음.
+
+**Android(I3-4) 몫**:
+- 복원 판정을 `snapshot.cursor < sync_reached`에서 `SyncCursor.serverRestored(sync_reached, snapshot.cursor)`로 바꾼다. **이 서버가 배포된 뒤에는 기존 비교만으로는 복원을 알 수 없다**(새 세대 cursor는 더 크다). 도우미는 세대를 시작하지 않은 복원(cursor가 뒤로 감)도 함께 잡는다.
+- `/sync` 410의 `reason == SERVER_RESTORED`는 “다음 스냅숏을 복원으로 받아라”는 신호로 쓸 수 있다. 판정은 스냅숏 cursor로 하면 되므로 보조 신호다. 사유 없는 410은 지금처럼 일반 스냅숏이다.
+- `sync_reached`는 지금처럼 cursor가 닿은 최댓값을 저장한다(세대가 상위 비트라 최댓값 비교가 그대로 맞다).
+
+**남은 위험**:
+- 런북 5번을 빼먹은 복원은 이 보호를 받지 못한다(옛 동작). `serverRestored`의 “cursor가 뒤로 감” 조건으로 스냅숏을 받은 기기만 안다.
+- `sync-generation` 파일이 원장 디렉터리와 함께 사라지면(VM 소실) DB의 최대 세대 + 1만 남는다. 그 DB보다 뒤에 시작된 세대가 있었다면 같은 세대를 다시 쓸 수 있다. 원장을 VM 밖에 보관하는 PRD 6.7 항목(외부 Object Storage)이 그때 이 파일도 함께 옮긴다.

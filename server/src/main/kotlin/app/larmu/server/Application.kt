@@ -18,6 +18,8 @@ import app.larmu.server.push.FcmPushSender
 import app.larmu.server.push.LogPushSender
 import app.larmu.server.push.PushSender
 import app.larmu.server.service.App
+import app.larmu.server.service.SyncGenerationFile
+import app.larmu.server.service.startSyncGeneration
 import app.larmu.server.service.unsealReceipts
 import app.larmu.server.worker.DeliveryWorker
 import app.larmu.server.worker.Housekeeping
@@ -111,6 +113,9 @@ internal fun runCommand(args: Array<String>, config: ServerConfig): Boolean {
                 val entries = api.rights.readJournal(dir)
                 val applied = runBlocking { db.tx { with(api.rights) { reapply(entries, api.accounts) } } }
                 log.info("reapplied revocations entries={} applied={}", entries.size, applied)
+                // S1-d6: every cursor from before the restore must now be told to take a snapshot (410 SERVER_RESTORED).
+                val generation = runBlocking { db.tx { startSyncGeneration(SyncGenerationFile.read(dir)) { SyncGenerationFile.write(dir, it) } } }
+                log.info("sync generation started generation={}", generation)
             }
         }
         else -> return false
