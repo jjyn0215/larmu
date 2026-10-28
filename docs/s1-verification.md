@@ -898,9 +898,9 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
   - `requireReplayable(cursor, floor)`: `/sync`와 SSE `/events`가 쓴다. 바닥 아래면 410 `FULL_SYNC_REQUIRED`이고, cursor 세대가 바닥 세대보다 낮을 때만 `reason: SERVER_RESTORED`를 붙인다(30일 보존 바닥의 410은 사유 없음).
   - `startSyncGeneration`: 새 세대 = max(DB의 최대 세대, 원장 디렉터리 `sync-generation` 파일의 값) + 1. `UPDATE users SET event_seq = GREATEST(event_seq, base), event_floor = GREATEST(event_floor, base)`.
   - 파일은 같은 트랜잭션이 커밋되기 전에 임시 파일·fsync·원자 rename으로 쓴다. 커밋이 실패해도 다음 실행이 한 세대 더 올리므로 같은 세대를 다시 쓰지 않는다.
-  - `reapply-revocations`가 철회 재적용 뒤 이것을 호출하고 `sync generation started generation=<n>`을 로그에 남긴다. 그래서 런북 단계는 늘지 않는다.
+  - ~~`reapply-revocations`가 철회 재적용 뒤 이것을 호출한다~~ → **S1-d7에서 별도 명령 `start-sync-generation <journal-dir> --after-restore`로 분리**(아래 S1-d7). 런북은 5번 `reapply-revocations` → 6번 `start-sync-generation --after-restore`(복원 직후 1회)다.
 - 스냅숏 `cursor`, `/ring-plan` `cursor`, 페이지 `nextCursor`는 그대로 사용자 `event_seq`라서 새 세대 값이 나간다. 새로 만든 사용자는 세대 0에서 시작하는데, 그 사용자에게는 이전 cursor가 없어 문제가 없다.
-- 런북: deploy/README “M3 복구 런북” 5번에 새 세대를 적었다. **일일 dump를 운영 DB로 되돌리는 복원도 같은 단계가 필요하다**는 것도 “일일 백업·복원”에 적었다.
+- 런북: deploy/README “M3 복구 런북” 5·6번(S1-d7 순서). **일일 dump를 운영 DB로 되돌리는 복원도 같은 단계가 필요하다**는 것도 “일일 백업·복원”에 적었다.
 
 **웹 영향**: 바꿀 것이 없다.
 - 웹은 `/ring-plan` cursor로 SSE를 연다. 복원 뒤 옛 cursor의 SSE는 410이라 `EventSource`가 닫히고(`onClosed`), 스케줄러가 `/ring-plan`을 다시 읽어 새 cursor로 다시 연다(`ringing/scheduler.ts`).
@@ -912,7 +912,7 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
   - 복원 시점을 지난 cursor가 세대 시작 전에는 빈 페이지를 받는 것을 먼저 재현한다. 세대 시작 뒤에는 그 cursor, 복원 시점 cursor, 0, SSE가 모두 410 `SERVER_RESTORED`를 받는다. 스냅숏 cursor는 `base(1)`이고 `serverRestored`가 참이다. 복원 뒤 이벤트는 새 cursor로 받고 `/ring-plan` cursor도 새 세대다.
   - 이전 복원보다 앞 시점으로 다시 복원해도 파일 덕분에 세대 2가 되고, 세대 1 cursor는 410이다. 두 번 돌리면 세대 3이다.
   - 30일 보존 바닥의 410은 사유가 없다.
-- `MaintenanceCommandTest`: 명령 `reapply-revocations`가 파일에 1, 다시 돌리면 2를 쓴다.
+- `MaintenanceCommandTest`(S1-d7 기준): `reapply-revocations`는 두 번 돌려도 세대를 올리지 않는다. `start-sync-generation`은 플래그 없이는 거부한다(설명 출력, 파일·DB 그대로). 플래그가 있으면 1, 다시 2이고, 플래그 위치는 상관없다.
 - `ApiContractTest.syncCursorGenerations`: 세대 계산, 범위, `serverRestored` 진리표, 와이어는 10진 19자리 이내.
 - 검증(`larmu-heavy`, `--max-workers=2`, 순차): 서버 플래그 `:shared:jvmTest :server:test` 통과(server 190, shared JVM 35, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과, `:shared:client:jvmTest` 25 통과. Flyway 변경 없음(V7 불필요). 운영 조작 없음.
 
@@ -921,6 +921,16 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - `/sync` 410의 `reason == SERVER_RESTORED`는 “다음 스냅숏을 복원으로 받아라”는 신호로 쓸 수 있다. 판정은 스냅숏 cursor로 하면 되므로 보조 신호다. 사유 없는 410은 지금처럼 일반 스냅숏이다.
 - `sync_reached`는 지금처럼 cursor가 닿은 최댓값을 저장한다(세대가 상위 비트라 최댓값 비교가 그대로 맞다).
 
+**S1-d7: 명령 분리와 확인 플래그 (2026-10-28, 브랜치 `s1d7`, s1d6 리뷰 남은 이슈)**
+- `reapply-revocations`는 원래대로 **멱등 철회 재적용만** 한다. 다시 돌려도 바뀌는 것이 없고 sync 세대도 건드리지 않는다.
+- 세대 올리기는 별도 명령 `start-sync-generation <journal-dir> --after-restore`다(런북 6번, 5번 다음, 복원 직후 1회, 서비스 정지 상태).
+  - `--after-restore`가 없으면 `IllegalArgumentException`으로 거부한다(종료 코드 1). 메시지에 하는 일·위험(모든 기기 410 `SERVER_RESTORED`, 다음 스냅숏을 복원으로 처리, 대기 중 동의 켜기 등이 사라질 수 있음)·실행 시점을 적는다. 실행할 때도 같은 설명을 로그에 남긴다.
+  - 스키마는 옮기지 않는다(`migrate = false`, 5번이 이미 옮김). 원장 디렉터리는 파일을 쓰므로 쓰기 가능해야 한다. 로컬 리허설 스크립트 `pitr-rehearsal.sh`가 원장을 읽기 전용으로 마운트하던 것은 5번에만 남기고, 6번은 쓰기 가능으로 더했다.
+  - 이 스크립트는 고친 뒤 실행하지 않았다(`bash -n`만). s1d6이 합쳐 놓은 동작이었다면 읽기 전용 마운트 때문에 리허설이 실패했을 것이다.
+- 하지 않은 것(남은 이슈): DB 지문(시스템 식별자·타임라인·DB OID)을 세대 파일에 저장해, 복원이 없었으면 플래그가 있어도 거부하는 자동 확인.
+- 검증: 서버 플래그 `:shared:jvmTest :server:test` 통과(server 191, shared JVM 35, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과. 운영 조작 없음. s1d6과 함께 배포할 예정이다.
+
 **남은 위험**:
-- 런북 5번을 빼먹은 복원은 이 보호를 받지 못한다(옛 동작). `serverRestored`의 “cursor가 뒤로 감” 조건으로 스냅숏을 받은 기기만 안다.
+- 런북 6번을 빼먹은 복원은 이 보호를 받지 못한다(옛 동작). `serverRestored`의 “cursor가 뒤로 감” 조건으로 스냅숏을 받은 기기만 안다.
+- 복원 없이 `start-sync-generation --after-restore`를 실행하는 실수는 플래그로만 막는다(위 자동 확인은 하지 않음).
 - `sync-generation` 파일이 원장 디렉터리와 함께 사라지면(VM 소실) DB의 최대 세대 + 1만 남는다. 그 DB보다 뒤에 시작된 세대가 있었다면 같은 세대를 다시 쓸 수 있다. 원장을 VM 밖에 보관하는 PRD 6.7 항목(외부 Object Storage)이 그때 이 파일도 함께 옮긴다.

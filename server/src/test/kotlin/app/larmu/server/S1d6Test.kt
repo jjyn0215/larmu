@@ -35,7 +35,7 @@ class S1d6Test {
         sqlUpdate("UPDATE users SET event_seq = ? WHERE id = ?", cursor, user)
     }
 
-    /** The runbook step (`reapply-revocations`): a new generation, recorded in [dir] like the command does. */
+    /** The runbook step (`start-sync-generation --after-restore`, S1-d7): a new generation, recorded in [dir] like the command does. */
     private fun TestEnv.startGeneration(dir: File): Long =
         db.blockingTx { startSyncGeneration(SyncGenerationFile.read(dir)) { SyncGenerationFile.write(dir, it) } }
 

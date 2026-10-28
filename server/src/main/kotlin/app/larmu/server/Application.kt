@@ -90,6 +90,16 @@ fun buildApp(config: ServerConfig, db: Db, clock: Clock = Clock.System): App {
     return App(config, db, clock, verifier, authAdmin, push)
 }
 
+internal const val AFTER_RESTORE = "--after-restore"
+
+/** What `start-sync-generation` does, printed before it runs and as the refusal without [AFTER_RESTORE]. */
+internal const val START_SYNC_GENERATION_EFFECT =
+    "start-sync-generation starts a new sync generation (S1-d6): every user's sync log jumps to it, so every device and browser " +
+        "gets 410 FULL_SYNC_REQUIRED (SERVER_RESTORED) on its next sync and takes its next snapshot as a restored server's — the " +
+        "server's values replace what a device holds, whatever the revisions, and changes still queued on a device (for example a " +
+        "consent grant) can be lost. Run it exactly once, right after restoring the database (PITR or a dump), after " +
+        "reapply-revocations, with the service stopped (deploy/README restore runbook). Never without a restore."
+
 /**
  * One-off maintenance commands (`server <command> …`); false: [args] name none, start the service. Neither builds the service's
  * app, so neither needs Firebase (sign-in and push are not used) — a runbook step must work when the service cannot start.
@@ -105,17 +115,27 @@ internal fun runCommand(args: Array<String>, config: ServerConfig): Boolean {
             }
         }
         "reapply-revocations" -> {
-            // Restore runbook step (PRD 6.7): re-apply the external revocation journal before the service is opened again. The
-            // restored database is migrated to this image first, as the server about to serve it would (its SQL writes V5 columns).
+            // Restore runbook step 5 (PRD 6.7): re-apply the external revocation journal before the service is opened again.
+            // Idempotent — running it again changes nothing. The restored database is migrated to this image first, as the server
+            // about to serve it would (its SQL writes V5 columns). The sync generation is a separate step (start-sync-generation).
             val dir = File(requireNotNull(args.getOrNull(1)) { "usage: reapply-revocations <journal-dir>" })
             Db.open(config).use { db ->
                 val api = Api(App(config, db, Clock.System, DisabledIdTokenVerifier, NoopAuthAdmin, DisabledPushSender))
                 val entries = api.rights.readJournal(dir)
                 val applied = runBlocking { db.tx { with(api.rights) { reapply(entries, api.accounts) } } }
                 log.info("reapplied revocations entries={} applied={}", entries.size, applied)
-                // S1-d6: every cursor from before the restore must now be told to take a snapshot (410 SERVER_RESTORED).
-                val generation = runBlocking { db.tx { startSyncGeneration(SyncGenerationFile.read(dir)) { SyncGenerationFile.write(dir, it) } } }
-                log.info("sync generation started generation={}", generation)
+            }
+        }
+        "start-sync-generation" -> {
+            // Restore runbook step 6 (S1-d7): once, right after a restore, after reapply-revocations, with the service stopped. Not
+            // idempotent on purpose — every run moves every cursor to a new generation — so it needs --after-restore.
+            val dir = File(requireNotNull(args.drop(1).firstOrNull { !it.startsWith("--") }) { "usage: start-sync-generation <journal-dir> --after-restore" })
+            require(AFTER_RESTORE in args) { START_SYNC_GENERATION_EFFECT + "\nRe-run with $AFTER_RESTORE to confirm." }
+            log.info("start-sync-generation: {}", START_SYNC_GENERATION_EFFECT)
+            Db.open(config, migrate = false).use { db ->
+                val before = SyncGenerationFile.read(dir)
+                val generation = runBlocking { db.tx { startSyncGeneration(before) { SyncGenerationFile.write(dir, it) } } }
+                log.info("sync generation started generation={} recorded-before={}", generation, before)
             }
         }
         else -> return false

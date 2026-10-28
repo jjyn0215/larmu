@@ -402,7 +402,7 @@ prevc up -d --no-build --wait
 | V3 | 기기별 적용 증거(G1 화면은 다음 ACK 전까지 `UNKNOWN`) |
 
 대안: **3.3 dump 전체 복원**(새 DB/볼륨에 복원 → 검증 → 전환, deploy/README “일일 백업·복원”).
-이 경우 배포 뒤의 모든 쓰기(알람·그룹·초대·가입)를 잃는다. 그 사이의 철회는 외부 철회 원장으로 `reapply-revocations`를 다시 적용해야 한다(M3 복구 런북 5).
+이 경우 배포 뒤의 모든 쓰기(알람·그룹·초대·가입)를 잃는다. 그 사이의 철회는 외부 철회 원장으로 `reapply-revocations`를 다시 적용하고, 이어서 `start-sync-generation --after-restore`를 한 번 실행해야 한다(M3 복구 런북 5·6, S1-d7: 복원 전 cursor가 410 `SERVER_RESTORED`를 받게).
 **파괴적이므로 사용자 승인 후에만** 한다. 대부분은 4.2로 충분하고, 4.5는 스키마 자체가 원인일 때만 쓴다.
 
 ### 4.6 HTTPS 되돌리기 (I4)
