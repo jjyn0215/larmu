@@ -132,5 +132,12 @@ docker run --rm --network "${project}_default" --env-file "$work/env" \
     -v "${project}_revocations:/var/lib/letsalarm/revocations:ro" \
     lets-alarm-server:local reapply-revocations /var/lib/letsalarm/revocations 2>&1 | { grep -E 'reapplied|ERROR' || true; } | sed 's/^/    /'
 log "after re-apply: allow_remote_dismiss=$(rq "SELECT allow_remote_dismiss FROM participations WHERE alarm_id='$galarm'") dismiss_consent_epoch=$(rq "SELECT dismiss_consent_epoch FROM participations WHERE alarm_id='$galarm'")"
+
+log 'starting a new sync generation (server start-sync-generation --after-restore, once right after the restore; S1-d7)'
+docker run --rm --network "${project}_default" --env-file "$work/env" \
+    -e JDBC_URL="jdbc:postgresql://$restored:5432/alarm" -e AUTH_VERIFIER=disabled -e PUSH_SENDER=disabled \
+    -v "${project}_revocations:/var/lib/letsalarm/revocations" \
+    lets-alarm-server:local start-sync-generation /var/lib/letsalarm/revocations --after-restore 2>&1 | { grep -E 'sync generation started|ERROR' || true; } | sed 's/^/    /'
+log "after the new generation: min(event_seq >> 40)=$(rq 'SELECT COALESCE(min(event_seq >> 40), 0) FROM users')"
 log "timings: up→incident $((t_incident - t0))s, incident→restored+promoted $((t_restored - t_incident))s"
-log 'PASS criteria: before-target=1, after-target=0, allow_remote_dismiss f after re-apply'
+log 'PASS criteria: before-target=1, after-target=0, allow_remote_dismiss f after re-apply, min(event_seq >> 40) >= 1 after the new generation'

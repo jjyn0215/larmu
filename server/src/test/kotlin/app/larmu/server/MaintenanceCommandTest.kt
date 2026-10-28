@@ -8,6 +8,7 @@ import java.util.Base64
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -66,15 +67,49 @@ class MaintenanceCommandTest {
         val journal = Files.createTempDirectory("larmu-journal").toFile()
         try {
             assertTrue(runCommand(arrayOf("reapply-revocations", journal.path), config(name)))
-            // S1-d6: the restore step also starts a new sync generation and records it next to the journal.
-            assertEquals("1", java.io.File(journal, "sync-generation").readText().trim())
+            // S1-d7: re-applying is idempotent and starts no sync generation (that is start-sync-generation's, once per restore).
             assertTrue(runCommand(arrayOf("reapply-revocations", journal.path), config(name)))
-            assertEquals("2", java.io.File(journal, "sync-generation").readText().trim())
+            assertFalse(java.io.File(journal, "sync-generation").exists())
+            assertEquals(0L, maxGeneration(name))
         } finally {
             journal.deleteRecursively()
         }
         // Its SQL writes this image's columns (V5 ringer registration, V6 revoke reasons), as the server about to serve the restore would migrate.
         assertEquals(listOf("1", "2", "3", "4", "5", "6"), flywayVersions(name))
+    }
+
+    /**
+     * S1-d7: start-sync-generation refuses without --after-restore and says what it would do; with it, it starts the next
+     * generation (database and the file next to the journal) and does not migrate the schema.
+     */
+    @Test fun startSyncGenerationNeedsAfterRestore() {
+        val name = Pg.freshDatabase()
+        Flyway.configure().dataSource(Pg.url(name), Pg.user, Pg.password).load().migrate()
+        DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
+            c.createStatement().use { s -> s.execute("""INSERT INTO users(id, auth_subject, ui_language, format_locale, display_zone_id, hour_cycle,
+                age16_confirmed_at, age_policy_version, terms_version, privacy_version, event_seq, created_at, updated_at)
+                VALUES ('00000000-0000-4000-8000-000000000001', 's', 'en', 'en', 'UTC', 'H23', now(), '1', '1', '1', 42, now(), now())""") }
+        }
+        val journal = Files.createTempDirectory("larmu-journal").toFile()
+        try {
+            val refused = assertFailsWith<IllegalArgumentException> { runCommand(arrayOf("start-sync-generation", journal.path), config(name)) }
+            assertTrue("--after-restore" in refused.message!! && "410 FULL_SYNC_REQUIRED" in refused.message!! && "Never without a restore" in refused.message!!,
+                refused.message)
+            assertFalse(java.io.File(journal, "sync-generation").exists(), "nothing written when refused")
+            assertEquals(0L, maxGeneration(name))
+            assertTrue(runCommand(arrayOf("start-sync-generation", journal.path, "--after-restore"), config(name)))
+            assertEquals("1", java.io.File(journal, "sync-generation").readText().trim())
+            assertEquals(1L, maxGeneration(name))
+            assertTrue(runCommand(arrayOf("start-sync-generation", "--after-restore", journal.path), config(name)), "flag in any position")
+            assertEquals("2", java.io.File(journal, "sync-generation").readText().trim())
+            assertFailsWith<IllegalArgumentException> { runCommand(arrayOf("start-sync-generation", "--after-restore"), config(name)) } // no directory
+        } finally {
+            journal.deleteRecursively()
+        }
+    }
+
+    private fun maxGeneration(name: String): Long = DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
+        c.createStatement().use { s -> s.executeQuery("SELECT COALESCE(max(GREATEST(event_seq, event_floor) >> 40), 0) FROM users").use { r -> r.next(); r.getLong(1) } }
     }
 
     @Test fun anythingElseStartsTheService() {

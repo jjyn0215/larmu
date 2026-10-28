@@ -149,8 +149,9 @@ Docker inspect의 Memory/NanoCpus/RestartPolicy/PortBindings를 확인한다(Env
 `pg_restore --list` 검사, 원자 rename, SHA256 기록 후 **7일 이상 된 앱 dump/checksum만** 삭제한다.
 실패하면 완성본으로 표시하지 않으며 기존 백업을 먼저 지우지 않는다. 26시간 이내 완성 dump가 없으면 backup unhealthy다.
 
-**일일 dump를 운영 DB로 되돌리는 복원**도 복원이다: 서버를 멈춘 채 dump를 복원한 뒤, 위 “M3 복구 런북” 5번의 `reapply-revocations`를 서비스
-개방 전에 반드시 실행한다(철회 재적용 + 새 sync 세대, S1-d6). 아래 임시 DB 복원 확인은 운영 DB를 바꾸지 않으므로 해당하지 않는다.
+**일일 dump를 운영 DB로 되돌리는 복원**도 복원이다: 서버를 멈춘 채 dump를 복원한 뒤, 아래 “M3 복구 런북” 5번 `reapply-revocations`와
+6번 `start-sync-generation --after-restore`를 서비스 개방 전에 그 순서로 반드시 실행한다(S1-d6·S1-d7). 아래 임시 DB 복원 확인은 운영 DB를 바꾸지
+않으므로 해당하지 않는다.
 
 ```bash
 # 위 dc 함수가 정의된 원격 셸에서 수동 백업:
@@ -295,7 +296,7 @@ dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
   bucket은 비공개·버전/삭제 권한 분리, 암호 passphrase와 S3 키는 VM 밖에도 보관.
 - 리허설: `deploy/backup/pitr-rehearsal.sh`(로컬 전용, 별도 프로젝트 `letsalarm-pitr`, 비밀은 임시 600 디렉터리에서 생성·미출력).
   스모크 → full 백업 → T 이전/이후 쓰기·동의 철회 → WAL switch·check → 정지 → **새 볼륨**에 `restore --type=time --target=T` →
-  검증 → `server reapply-revocations <journal-dir>` → 검증 → 정리. 결과는 docs/m3-verification.md.
+  검증 → `server reapply-revocations <journal-dir>` → `server start-sync-generation <journal-dir> --after-restore` → 검증 → 정리. 결과는 docs/m3-verification.md.
 
 ## M3 복구 런북 (PRD 6.7)
 
@@ -307,15 +308,18 @@ dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
 5. **서비스 개방 전** 외부 철회 원장 재적용: `docker run --rm … <server image> reapply-revocations /var/lib/letsalarm/revocations`
    (계정 삭제·세션/기기 철회·멤버십 종료·행동 동의 철회·공유 OFF를 원장 epoch 기준 값 멱등으로 재적용 — 복원 상태가 더 새면 유지,
    낡았으면 원장 epoch까지 올림, 행이 없으면 OFF로 생성; 원장 재기록 없음; 만료 큐/effect 폐기). 필요 시 `POST /sessions/revoke ALL` 대체로
-   모든 사용자 재인증(account_epoch 증가)을 운영 SQL로 수행.
-   같은 명령이 **새 sync 세대**를 시작한다(S1-d6, s1-verification 14.12). 모든 사용자의 로그가 새 세대의 시작값부터 이어지고 바닥도 그리로 올라간다.
-   그래서 복원 전에 받은 모든 cursor는 410 `FULL_SYNC_REQUIRED` + 사유 `SERVER_RESTORED`를 받아 스냅숏으로 다시 맞춘다. 이 단계를 빼면 복원 시점을
-   지난 cursor를 가진 기기는 빈 페이지만 받고 복원 뒤 이벤트를 놓친다. 세대 번호는 원장 디렉터리의 `sync-generation` 파일에도 남는다(DB 밖이라
-   복원을 견딤, 그보다 이전 시점으로 다시 복원해도 같은 세대를 다시 쓰지 않음). 로그 `sync generation started generation=<n>`을 기록한다.
-   서비스가 멈춘 상태에서만 실행한다.
-   **복원 직후 한 번만 실행한다.** 철회 재적용 부분은 여러 번 돌려도 같지만, 실행할 때마다 sync 세대가 하나 오른다. 복원 없이 다시 돌리면
-   그 뒤 모든 기기가 410 `SERVER_RESTORED`를 받고, 다음 스냅숏을 “복원된 서버”로 처리한다(서버 값이 revision과 상관없이 기기 값을 덮어씀).
-   그러면 아직 서버로 가지 않은 기기의 대기 중 변경(예: 동의 켜기)이 사라질 수 있다. 같은 복원 직후에 실수로 한 번 더 돌린 것은
-   그 사이 개방·동기화가 없었으므로 해가 없다. 실행 전 `records/`에 이번 복원의 명령 기록이 이미 있는지 확인하고, 실행 결과 로그의
-   `sync generation started generation=<n>`을 기록한다.
-6. compose의 postgres 볼륨을 복원 볼륨으로 바꿔 기동 → health/ready → API/SSE/FCM smoke → 개방. RPO/RTO 실측을 records/에 남긴다.
+   모든 사용자 재인증(account_epoch 증가)을 운영 SQL로 수행. **멱등**이라 다시 돌려도 바뀌는 것이 없다. 이 명령은 sync 세대를 건드리지 않는다(S1-d7).
+6. **서비스 개방 전, 5번 다음, 복원 직후 한 번만** 새 sync 세대 시작:
+   `docker run --rm … <server image> start-sync-generation /var/lib/letsalarm/revocations --after-restore`(S1-d6·S1-d7, s1-verification 14.12).
+   - 하는 일: 모든 사용자의 로그가 새 세대의 시작값부터 이어지고 바닥도 그리로 올라간다. 그래서 복원 전에 받은 모든 cursor는 410
+     `FULL_SYNC_REQUIRED` + 사유 `SERVER_RESTORED`를 받아 스냅숏으로 다시 맞춘다. 이 단계를 빼면 복원 시점을 지난 cursor를 가진 기기는 빈 페이지만
+     받고 복원 뒤 이벤트를 놓친다.
+   - 세대 번호는 원장 디렉터리의 `sync-generation` 파일에도 남는다(DB 밖이라 복원을 견딤, 그보다 이전 시점으로 다시 복원해도 같은 세대를 다시
+     쓰지 않음). 그래서 원장 디렉터리는 **쓰기 가능**하게 마운트한다(5번은 읽기 전용이어도 된다). 스키마는 옮기지 않는다(5번이 이미 옮김).
+   - `--after-restore` 없이 실행하면 거부하고 하는 일만 출력한다. 실행하면 같은 설명과 `sync generation started generation=<n> recorded-before=<m>`을
+     남기며, 이를 `records/`에 기록한다.
+   - **복원 없이 실행하지 않는다.** 실행할 때마다 세대가 하나 오른다. 복원 없이 돌리면 그 뒤 모든 기기가 410 `SERVER_RESTORED`를 받고, 다음
+     스냅숏을 “복원된 서버”로 처리한다(서버 값이 revision과 상관없이 기기 값을 덮어씀). 그러면 아직 서버로 가지 않은 기기의 대기 중 변경
+     (예: 동의 켜기)이 사라질 수 있다. 같은 복원 직후, 개방 전에 실수로 한 번 더 돌린 것은 그 사이 동기화가 없었으므로 해가 없다. 실행 전
+     `records/`에 이번 복원의 실행 기록이 이미 있는지 확인한다.
+7. compose의 postgres 볼륨을 복원 볼륨으로 바꿔 기동 → health/ready → API/SSE/FCM smoke → 개방. RPO/RTO 실측을 records/에 남긴다.
