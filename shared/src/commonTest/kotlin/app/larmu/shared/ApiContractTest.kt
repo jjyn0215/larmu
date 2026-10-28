@@ -145,10 +145,6 @@ class ApiContractTest {
     }
 
     /**
-     * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
-     * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
-     */
-    /**
      * S1-d6: a cursor's high bits are the sync generation. Before any restore everything is generation 0; a restore starts a higher
      * one, and a snapshot is a restored server's when its generation is higher or its cursor went back. Wire form unchanged.
      */
@@ -191,6 +187,10 @@ class ApiContractTest {
         assertTrue("\"alarmEnabled\":true" in ProtocolJson.strict.encodeToString(DeviceRegistration.serializer(), keep.copy(alarmEnabled = true)))
     }
 
+    /**
+     * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
+     * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
+     */
     @Test fun s1dAdditionsAreOptional() {
         val list = ProtocolJson.tolerant.decodeFromString(DeviceList.serializer(), """{"devices":[],"activeAlarmDevices":5,"alarmDeviceLimit":5}""")
         assertEquals(null, list.webRingerLimit)

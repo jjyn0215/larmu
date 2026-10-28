@@ -670,8 +670,10 @@ data class SyncSnapshot(
 /**
  * S1-d6: what a sync cursor (`/sync` `nextCursor`, `/sync/snapshot` `cursor`, `/ring-plan` `cursor`, SSE ids) says beyond its
  * position. A cursor is still one decimal 64-bit number; its high bits are the server's **sync generation**. A server restored
- * from a backup (PITR or dump) starts a new generation before it opens again (`reapply-revocations`): every user's log continues
- * from [base] of that generation, above any cursor handed out before the restore, and the log floor moves there too. So:
+ * from a backup (PITR or dump) starts a new generation before it opens again (`reapply-revocations`): the log of every user the
+ * restored database holds continues from [base] of that generation, above any cursor handed out before the restore, and the log
+ * floor moves there too. A user who signs up later starts in generation 0, which is harmless: that account never had a cursor
+ * from before the restore, and the next restore starts above every generation used so far. So:
  * - every cursor from before the restore gets 410 `FULL_SYNC_REQUIRED` with [ApiError.reason] [SERVER_RESTORED] (an ordinary
  *   410 — a log older than the retained 30 days — has no reason) and the client takes a snapshot instead of silently missing
  *   the events written after the restore;
