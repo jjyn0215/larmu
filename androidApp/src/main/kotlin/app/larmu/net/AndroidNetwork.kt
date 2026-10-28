@@ -49,6 +49,21 @@ object AndroidNetwork {
         /** [flush] without waiting (after an off was queued, the app came back). */
         fun send(resume: Boolean = false) { scope.launch { flush(resume) } }
 
+        /**
+         * I3-4: the signed-in account brought up to date without waiting (signed in, back in the app, back online) — its queued
+         * rows first (offs first, those waiting out a backoff too), then the sync (the snapshot first if there is no cursor yet),
+         * then what the sync queued (its ACKs, the revisions held). A sync that fails is left to WorkManager, once there is a network.
+         */
+        fun sync() {
+            scope.launch {
+                if (store.session.value == null) return@launch
+                flush(resume = true)
+                val fetched = fetcher.fetch()
+                if (store.session.value == null) return@launch
+                if (fetched is SyncFetcher.Result.Failed) AccountSyncWorker.enqueue(context, fetch = true) else flush()
+            }
+        }
+
         /** I2: membership epochs for message validation, the FCM address, incoming messages and the REST fetch. */
         val memberships = MembershipEpochs(context)
         val push = PushRegistration(context, this, channel)

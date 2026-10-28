@@ -176,4 +176,32 @@ class AccountSyncTest {
         assertEquals(listOf("/sync", "/sync/snapshot", "/sync"), server.seen.filter { it.path != "/sync/acks" }.map { it.path })
         assertEquals(3L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, alarm)!!.revision })
     }
+
+    /** Signed in, back in the app, back online: what is queued goes, then the sync, then what it queued; failing, WorkManager takes it. */
+    @Test fun syncSendsWhatIsQueuedThenFetchesThenWhatItQueued() = runBlocking {
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context,
+            androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())
+        var online = true
+        val server = Server { s ->
+            if (!online) throw java.io.IOException("offline")
+            when (s.path) {
+                "/sync/snapshot" -> json(snapshot(40, listOf(gym(2))))
+                "/sync" -> json(page(40))
+                else -> json("""{"acks":1,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.ledger.queueAcks(user, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000499", app.larmu.shared.protocol.AckStatus.APPLIED)))
+        net.sync()
+        val until = System.currentTimeMillis() + 10_000
+        while (synchronized(server.seen) { server.seen.count { it.path == "/sync/acks" } } < 2 && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertEquals(listOf("/sync/acks", "/sync/snapshot", "/sync", "/sync/acks"), synchronized(server.seen) { server.seen.map { it.path } })
+        assertTrue(server.seen.last().body.contains(""""appliedRevision":"2""""), "the revisions held, sent at once")
+        online = false
+        net.ledger.resetCursor(user)
+        net.sync()
+        val later = System.currentTimeMillis() + 10_000
+        while (!AccountSyncWorker.fetchPending(context) && System.currentTimeMillis() < later) Thread.sleep(20)
+        assertTrue(AccountSyncWorker.fetchPending(context), "offline: WorkManager fetches once there is a network")
+    }
 }
