@@ -904,10 +904,10 @@ class LocalLedger(
     fun reached(ns: String): Long? = sync.selectReached(ns).executeAsOneOrNull()
 
     /**
-     * Whether a snapshot at [snapshotCursor] is below where this namespace's cursor already was: the server's log went back
-     * (restored from a backup — a user's eventSeq never goes down otherwise). Its values then replace the ones here.
+     * Whether a snapshot at [snapshotCursor] comes from a server restored since this namespace's cursor last reached its mark: a
+     * later sync generation, or a cursor that went back (shared `SyncCursor.serverRestored`, S1-d6). Its values then replace the ones here.
      */
-    fun logWentBack(ns: String, snapshotCursor: Long): Boolean = (reached(ns) ?: return false) > snapshotCursor
+    fun logWentBack(ns: String, snapshotCursor: Long): Boolean = app.larmu.shared.protocol.SyncCursor.serverRestored(reached(ns) ?: return false, snapshotCursor)
 
     /** A snapshot was applied: the cursor is its cursor, and so is the high-water mark (after a restore, the server's again). */
     fun takeSnapshotCursor(ns: String, snapshotCursor: Long, now: Instant) = db.transaction {

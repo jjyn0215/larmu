@@ -66,6 +66,10 @@ class MaintenanceCommandTest {
         val journal = Files.createTempDirectory("larmu-journal").toFile()
         try {
             assertTrue(runCommand(arrayOf("reapply-revocations", journal.path), config(name)))
+            // S1-d6: the restore step also starts a new sync generation and records it next to the journal.
+            assertEquals("1", java.io.File(journal, "sync-generation").readText().trim())
+            assertTrue(runCommand(arrayOf("reapply-revocations", journal.path), config(name)))
+            assertEquals("2", java.io.File(journal, "sync-generation").readText().trim())
         } finally {
             journal.deleteRecursively()
         }

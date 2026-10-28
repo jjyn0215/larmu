@@ -33,6 +33,7 @@ import app.larmu.shared.protocol.RingPlanItem
 import app.larmu.shared.protocol.RingPlanRemoteStop
 import app.larmu.shared.protocol.RingPlanResponse
 import app.larmu.shared.protocol.SchedulePlanResponse
+import app.larmu.shared.protocol.SyncCursor
 import app.larmu.shared.protocol.SyncPage
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
@@ -45,6 +46,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** M3 REST contract DTOs (PRD 7.2): decimal-string 64-bit fields, strict server decoding, tolerant client decoding. */
@@ -143,9 +145,26 @@ class ApiContractTest {
     }
 
     /**
-     * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
-     * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
+     * S1-d6: a cursor's high bits are the sync generation. Before any restore everything is generation 0; a restore starts a higher
+     * one, and a snapshot is a restored server's when its generation is higher or its cursor went back. Wire form unchanged.
      */
+    @Test fun syncCursorGenerations() {
+        assertEquals(0L, SyncCursor.generation(0)); assertEquals(0L, SyncCursor.generation((1L shl 40) - 1))
+        assertEquals(1L shl 40, SyncCursor.base(1)); assertEquals(1L, SyncCursor.generation(SyncCursor.base(1) + 12345))
+        assertTrue(SyncCursor.base(SyncCursor.MAX_GENERATION) > 0)
+        assertFailsWith<IllegalArgumentException> { SyncCursor.base(SyncCursor.MAX_GENERATION + 1) }
+        assertFailsWith<IllegalArgumentException> { SyncCursor.base(-1) }
+        assertTrue(SyncCursor.serverRestored(reached = 900, snapshotCursor = SyncCursor.base(1)), "a later generation")
+        assertTrue(SyncCursor.serverRestored(reached = 900, snapshotCursor = 400), "went back without a new generation")
+        assertTrue(SyncCursor.serverRestored(reached = SyncCursor.base(2) + 5, snapshotCursor = 400), "back to before an earlier restore")
+        assertFalse(SyncCursor.serverRestored(reached = 900, snapshotCursor = 900))
+        assertFalse(SyncCursor.serverRestored(reached = 900, snapshotCursor = 1200))
+        assertFalse(SyncCursor.serverRestored(reached = SyncCursor.base(1) + 3, snapshotCursor = SyncCursor.base(1) + 9))
+        // Still one decimal string on the wire, 19 digits at most (the web reads it as a decimal, compares with BigInt).
+        val page = ProtocolJson.strict.encodeToString(SyncPage.serializer(), SyncPage(emptyList(), SyncCursor.base(SyncCursor.MAX_GENERATION) + 7, false))
+        assertTrue(Regex("\"nextCursor\":\"[1-9][0-9]{0,18}\"").containsMatchIn(page), page)
+    }
+
     /** S1-d5: the SESSION_REVOKED push gained an optional reason; an older body still decodes and an absent reason stays off the wire. */
     @Test fun sessionRevokedPushReasonIsOptional() {
         val old = ProtocolJson.tolerant.decodeFromString(MessagePayload.serializer(), """{"type":"SESSION_REVOKED","revokedSessionEpoch":"3"}""")
@@ -168,6 +187,10 @@ class ApiContractTest {
         assertTrue("\"alarmEnabled\":true" in ProtocolJson.strict.encodeToString(DeviceRegistration.serializer(), keep.copy(alarmEnabled = true)))
     }
 
+    /**
+     * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
+     * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
+     */
     @Test fun s1dAdditionsAreOptional() {
         val list = ProtocolJson.tolerant.decodeFromString(DeviceList.serializer(), """{"devices":[],"activeAlarmDevices":5,"alarmDeviceLimit":5}""")
         assertEquals(null, list.webRingerLimit)

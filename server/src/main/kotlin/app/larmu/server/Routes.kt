@@ -4,7 +4,6 @@ import app.larmu.server.http.badRequest
 import app.larmu.server.http.decodeStrict
 import app.larmu.server.http.encode
 import app.larmu.server.http.forbidden
-import app.larmu.server.http.gone
 import app.larmu.server.http.parseDecimal
 import app.larmu.server.http.parseUuid
 import app.larmu.server.http.receiveBody
@@ -29,6 +28,7 @@ import app.larmu.server.service.requestHash
 import app.larmu.server.service.requireActionActor
 import app.larmu.server.service.requireActionScope
 import app.larmu.server.service.requireAndroidActor
+import app.larmu.server.service.requireReplayable
 import app.larmu.server.service.audit
 import app.larmu.server.db.Users
 import app.larmu.shared.protocol.AckBatch
@@ -468,7 +468,7 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
     val p = call.principal(api)
     val start = (call.request.headers["Last-Event-ID"] ?: call.request.queryParameters["cursor"])?.let { parseDecimal(it) } ?: 0
     val floor = app.db.tx(readOnly = true) { Users.selectAll().where { Users.id eq p.userId }.single()[Users.eventFloor] }
-    if (start < floor) gone("FULL_SYNC_REQUIRED")
+    requireReplayable(start, floor)
     val perUser = SSE_PER_USER.computeIfAbsent(p.userId) { java.util.concurrent.atomic.AtomicInteger() }
     if (app.hub.connections.incrementAndGet() > app.config.maxSseConnections || perUser.incrementAndGet() > 3) {
         app.hub.connections.decrementAndGet(); perUser.decrementAndGet(); tooMany("SSE_LIMIT")

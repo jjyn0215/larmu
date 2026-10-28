@@ -8,7 +8,8 @@ import app.larmu.server.db.Memberships
 import app.larmu.server.db.SyncEvents
 import app.larmu.server.db.Users
 import app.larmu.server.db.sqlQuery
-import app.larmu.server.http.gone
+import app.larmu.server.db.sqlUpdate
+import app.larmu.server.http.ApiException
 import app.larmu.shared.domain.AlarmAggregateReducer
 import app.larmu.shared.domain.AlarmRecord as SharedAlarmRecord
 import app.larmu.shared.protocol.AlarmDelete
@@ -18,8 +19,13 @@ import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.ScheduleDto
 import app.larmu.shared.protocol.SnapshotAlarm
+import app.larmu.shared.protocol.SyncCursor
 import app.larmu.shared.protocol.SyncPage
 import app.larmu.shared.protocol.SyncSnapshot
+import io.ktor.http.HttpStatusCode
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlin.time.Duration.Companion.days
 import kotlinx.serialization.json.JsonObject
@@ -33,14 +39,56 @@ import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
 
+/**
+ * A [cursor] below the user's log [floor] cannot be replayed: 410 FULL_SYNC_REQUIRED, and the client takes a snapshot. When the
+ * cursor is from an earlier sync generation the server was restored since (S1-d6, [SyncCursor]) and the answer says so.
+ */
+fun requireReplayable(cursor: Long, floor: Long) {
+    if (cursor >= floor) return
+    val restored = SyncCursor.generation(cursor) < SyncCursor.generation(floor)
+    throw ApiException(HttpStatusCode.Gone, "FULL_SYNC_REQUIRED", reason = if (restored) SyncCursor.SERVER_RESTORED else null)
+}
+
+/**
+ * S1-d6 restore step (`reapply-revocations`, PRD 6.7 복구 런북, with the service stopped): starts a new sync generation so every
+ * cursor handed out before the restore is below every user's log floor ([requireReplayable] → 410 SERVER_RESTORED) — otherwise a
+ * device whose cursor had passed the restored position would get empty pages and miss what is written after the restore.
+ * The new generation is above the restored database's and above [atLeast], the highest one ever started (kept outside the
+ * database in [SyncGenerationFile], so restoring to a point before an earlier restore cannot reuse a generation). [record] runs
+ * before the transaction commits, with the new generation. Returns it.
+ */
+fun Transaction.startSyncGeneration(atLeast: Long, record: (Long) -> Unit): Long {
+    val current = sqlQuery("SELECT COALESCE(max(GREATEST(event_seq, event_floor) >> ${SyncCursor.GENERATION_SHIFT}), 0) FROM users") { it.getLong(1) }.single()
+    val generation = maxOf(current, atLeast) + 1
+    val base = SyncCursor.base(generation)
+    sqlUpdate("UPDATE users SET event_seq = GREATEST(event_seq, ?), event_floor = GREATEST(event_floor, ?)", base, base)
+    record(generation)
+    return generation
+}
+
+/** The highest sync generation ever started, next to the revocation journal (outside the database, survives a restore). */
+object SyncGenerationFile {
+    const val NAME = "sync-generation"
+
+    fun read(dir: File): Long = File(dir, NAME).takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0
+
+    /** Written whole (temporary file, fsync, atomic rename) before the database change commits. */
+    fun write(dir: File, generation: Long) {
+        dir.mkdirs()
+        val tmp = File(dir, "$NAME.tmp")
+        java.io.FileOutputStream(tmp).use { out -> out.write("$generation\n".encodeToByteArray()); out.fd.sync() }
+        Files.move(tmp.toPath(), File(dir, NAME).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
 class Sync(private val app: App) {
     private val clock get() = app.clock
 
     /** Events after [cursor] the caller may still see, plus the cursor to continue from (PRD 6.4 복구). */
     fun Transaction.page(p: Principal, cursor: Long, limit: Int): SyncPage {
         val floor = Users.selectAll().where { Users.id eq p.userId }.single()[Users.eventFloor]
-        // Events older than the retained log cannot be replayed: the client takes a snapshot instead.
-        if (cursor < floor) gone("FULL_SYNC_REQUIRED")
+        // Events older than the retained log, or from before a restore, cannot be replayed: the client takes a snapshot instead.
+        requireReplayable(cursor, floor)
         val rows = SyncEvents.selectAll().where { (SyncEvents.userId eq p.userId) and (SyncEvents.eventSeq greater cursor) }
             .orderBy(SyncEvents.eventSeq to SortOrder.ASC).limit(limit + 1).map { SyncEventRow(it) }
         val scanned = rows.take(limit)

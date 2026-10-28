@@ -149,6 +149,9 @@ Docker inspect의 Memory/NanoCpus/RestartPolicy/PortBindings를 확인한다(Env
 `pg_restore --list` 검사, 원자 rename, SHA256 기록 후 **7일 이상 된 앱 dump/checksum만** 삭제한다.
 실패하면 완성본으로 표시하지 않으며 기존 백업을 먼저 지우지 않는다. 26시간 이내 완성 dump가 없으면 backup unhealthy다.
 
+**일일 dump를 운영 DB로 되돌리는 복원**도 복원이다: 서버를 멈춘 채 dump를 복원한 뒤, 위 “M3 복구 런북” 5번의 `reapply-revocations`를 서비스
+개방 전에 반드시 실행한다(철회 재적용 + 새 sync 세대, S1-d6). 아래 임시 DB 복원 확인은 운영 DB를 바꾸지 않으므로 해당하지 않는다.
+
 ```bash
 # 위 dc 함수가 정의된 원격 셸에서 수동 백업:
 dc exec -T backup /bin/sh /scripts/backup-once.sh
@@ -305,4 +308,9 @@ dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
    (계정 삭제·세션/기기 철회·멤버십 종료·행동 동의 철회·공유 OFF를 원장 epoch 기준 값 멱등으로 재적용 — 복원 상태가 더 새면 유지,
    낡았으면 원장 epoch까지 올림, 행이 없으면 OFF로 생성; 원장 재기록 없음; 만료 큐/effect 폐기). 필요 시 `POST /sessions/revoke ALL` 대체로
    모든 사용자 재인증(account_epoch 증가)을 운영 SQL로 수행.
+   같은 명령이 **새 sync 세대**를 시작한다(S1-d6, s1-verification 14.12). 모든 사용자의 로그가 새 세대의 시작값부터 이어지고 바닥도 그리로 올라간다.
+   그래서 복원 전에 받은 모든 cursor는 410 `FULL_SYNC_REQUIRED` + 사유 `SERVER_RESTORED`를 받아 스냅숏으로 다시 맞춘다. 이 단계를 빼면 복원 시점을
+   지난 cursor를 가진 기기는 빈 페이지만 받고 복원 뒤 이벤트를 놓친다. 세대 번호는 원장 디렉터리의 `sync-generation` 파일에도 남는다(DB 밖이라
+   복원을 견딤, 그보다 이전 시점으로 다시 복원해도 같은 세대를 다시 쓰지 않음). 로그 `sync generation started generation=<n>`을 기록한다.
+   서비스가 멈춘 상태에서만 실행한다(실수로 두 번 돌리면 세대가 하나 더 오를 뿐 해는 없다).
 6. compose의 postgres 볼륨을 복원 볼륨으로 바꿔 기동 → health/ready → API/SSE/FCM smoke → 개방. RPO/RTO 실측을 records/에 남긴다.

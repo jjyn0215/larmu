@@ -111,6 +111,18 @@ class SnapshotLedgerTest {
         assertNull(ledger.reached(ns))
     }
 
+    /** S1-d6: a restore starts a higher sync generation, so its snapshot cursor is larger, not smaller — the generation tells. */
+    @Test fun aSnapshotInALaterSyncGenerationIsARestoredServer() {
+        val base1 = app.larmu.shared.protocol.SyncCursor.base(1)
+        ledger.takeSnapshotCursor(ns, 900_000, t0) // generation 0, far along
+        assertTrue(ledger.logWentBack(ns, base1), "generation 0 → 1: restored although the cursor is larger")
+        ledger.takeSnapshotCursor(ns, base1, t0)
+        assertTrue(!ledger.logWentBack(ns, base1 + 7), "the same generation moving on: not a restore")
+        ledger.advanceCursor(ns, base1 + 20, t0)
+        assertTrue(ledger.logWentBack(ns, base1 + 5), "the same generation going back: a restore without a new generation")
+        assertTrue(ledger.logWentBack(ns, 300), "back to generation 0: restored to before the earlier restore")
+    }
+
     /** After a restore a leave still queued here goes on the restored participation; a server without this user's participation ends it. */
     @Test fun aRestoreMovesAQueuedLeaveOntoTheRestoredParticipation() {
         val p = Participation(alarm, user, true, 7, 1, 5, allowRemoteDismiss = true, dismissConsentEpoch = 3)
