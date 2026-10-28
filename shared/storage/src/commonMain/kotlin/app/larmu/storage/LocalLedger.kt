@@ -39,7 +39,9 @@ import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.SeenEvents
 import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.AlarmWrite
 import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.ScheduleRuleDto
 import app.larmu.shared.protocol.ConsentRevokeRequest
 import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.ProtocolJson
@@ -181,11 +183,26 @@ class LocalLedger(
         saveRecord(ns, AlarmRecord(definition.id, definition, versions, definition.revision, definition.deletedAt, record?.seen ?: SeenEvents()), syncState, baseRevision)
     }
 
-    /** ALARM_UPSERT through the shared reducer; persisted only when applied. */
+    /**
+     * ALARM_UPSERT through the shared reducer; persisted only when applied. Taken over a change of this device not on the server
+     * yet (a personal alarm's LOCAL_PENDING edit, I3-5), the server's versions are the alarm's ([adoptServerVersions]); that
+     * change still goes, and meets this one as a 409.
+     */
     fun applyAlarmUpsert(ns: String, eventId: String, definition: AlarmDefinition): Outcome = db.transactionWithResult {
+        val pendingHere = defs.selectDefinition(ns, definition.id).executeAsOneOrNull()?.sync_state?.let { it != SyncState.CONFIRMED.name } == true
         val result = AlarmAggregateReducer.upsert(loadRecord(ns, definition.id), eventId, definition)
         saveRecord(ns, result.record, SyncState.CONFIRMED, null)
+        if (pendingHere && result.outcome == Outcome.APPLIED) adoptServerVersions(ns, definition, listOf(definition.schedule))
         result.outcome
+    }
+
+    /**
+     * A server definition taken over a local pending change: a version of the same number is the server's (the local one was
+     * made by the pending change), versions above the server's current one were the pending change's alone and go.
+     */
+    private fun adoptServerVersions(ns: String, server: AlarmDefinition, versions: List<ScheduleVersion>) {
+        defs.deleteVersionsAbove(ns, server.id, server.scheduleVersion)
+        (versions + server.schedule).distinctBy { it.version }.forEach { defs.replaceVersion(it.toRow(ns, server.id)) }
     }
 
     /** ALARM_DELETE: tombstone high-watermark even if the definition never arrived. */
@@ -230,7 +247,9 @@ class LocalLedger(
             val merged = (kept + incoming).sortedBy { it.version }
             if (!merged.zipWithNext().all { (a, b) -> b.effectiveAt > a.effectiveAt }) return@transactionWithResult Outcome.REJECTED
             if (restored && record != null) defs.deleteVersions(ns, definition.id) // the server's versions replace what differs
+            val pendingHere = defs.selectDefinition(ns, definition.id).executeAsOneOrNull()?.sync_state?.let { it != SyncState.CONFIRMED.name } == true
             saveRecord(ns, AlarmRecord(definition.id, definition, merged, definition.revision, null, record?.seen ?: SeenEvents()), SyncState.CONFIRMED, null)
+            if (pendingHere) adoptServerVersions(ns, definition, incoming)
             Outcome.APPLIED
         }
 
@@ -240,6 +259,9 @@ class LocalLedger(
      * back (joined again). Its occurrences and member states stay for a started ring to end (the caller released the others).
      */
     fun forgetAlarm(ns: String, alarmId: String) = db.transaction {
+        // Its unsent writes cannot reach it any more (I3-5): ended with the reason; its draft goes with it.
+        sync.endOpenWrites(ALARM_GONE, ns, alarmId)
+        sync.endOpenWrites(ALARM_GONE, ns, participationAggregate(alarmId))
         defs.deleteDefinition(ns, alarmId)
         defs.deleteVersions(ns, alarmId)
         defs.deleteRevisionMark(ns, KIND_ALARM, alarmId)
@@ -268,6 +290,167 @@ class LocalLedger(
     fun replaceServerSharing(ns: String, groupId: String, shareResponse: Boolean, shareRevision: Long) {
         sync.upsertShareState(Share_state(ns, groupId, if (shareResponse) 1 else 0, shareRevision))
     }
+
+    // ---------------- account alarm writes (I3-5, FR-015) ----------------
+    //
+    // A personal alarm of the account changed here applies here at once (로컬 반영·대기 표시): LOCAL_PENDING on the server revision
+    // it was made on — the revision mark stays there, so a change made elsewhere is still taken, and this one then meets it as a
+    // 409. One ALARM_WRITE row per alarm carries it ([AlarmWrite], with the content it started from for the comparison). A 409
+    // makes it a draft to compare (REVISION_CONFLICT) and the latest rings meanwhile; a deletion wins over a change elsewhere.
+
+    /**
+     * [definition] — this device's change of the account's personal alarm (edited, switched, deleted) — applied here and queued.
+     * A row never tried yet takes the latest content (and [idempotencyKey]); one that may have reached the server stays as it is,
+     * and its answer queues what changed since ([completeAlarmWrite]). False for an alarm that is not the account's personal one.
+     */
+    fun writePersonal(ns: String, definition: AlarmDefinition, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
+        val row = defs.selectDefinition(ns, definition.id).executeAsOneOrNull() ?: return@transactionWithResult false
+        if (row.scope != AlarmScope.PERSONAL.name || definition.scope != AlarmScope.PERSONAL) return@transactionWithResult false
+        val open = sync.selectOpenWrite(ns, definition.id).executeAsOneOrNull()
+        val confirmed = row.sync_state == SyncState.CONFIRMED.name
+        val baseRevision = if (confirmed) row.revision else row.base_revision ?: row.revision
+        // The comparison's base: the confirmed content the first pending change started from, kept by every later one.
+        val base = open?.let { decodeWrite(it.payload).base } ?: if (confirmed) loadRecord(ns, definition.id)?.definition?.let(::writeContent) else null
+        saveDefinition(ns, definition.copy(revision = baseRevision), SyncState.LOCAL_PENDING, baseRevision)
+        val payload = encodeWrite(writeOf(definition, baseRevision, base))
+        when {
+            open == null -> check(sync.insertOutbox(ns, idempotencyKey, OutboxKind.ALARM_WRITE.name, definition.id, payload, now.toEpochMilliseconds(),
+                now.toEpochMilliseconds()).value == 1L) { "duplicate idempotency key $idempotencyKey" }
+            open.attempt == 0L && open.last_error == null -> sync.rebaseOutbox(payload, idempotencyKey, open.id)
+            else -> Unit
+        }
+        true
+    }
+
+    /**
+     * The snooze length of the account's personal alarm [alarmId] changed here: a participation write on the confirmed one (D6:
+     * a change elsewhere wins, [refuseAlarmWrite]); it applies once the server took it. One open per alarm, the latest kept.
+     */
+    fun writeSnoozeMinutes(ns: String, alarmId: String, userId: String, minutes: Int, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
+        val confirmed = loadConsent(ns, alarmId, userId)?.confirmed ?: return@transactionWithResult false
+        val update = ParticipationUpdate(confirmed.optedIn, minutes, confirmed.dismissScope, confirmed.snoozeScope, confirmed.allowRemoteDismiss,
+            confirmed.allowRemoteSnooze, confirmed.revision)
+        val payload = encodeWrite(AlarmWrite(AlarmWrite.Op.PARTICIPATION, alarmId, confirmed.revision, participation = update))
+        val open = sync.selectOpenWrite(ns, participationAggregate(alarmId)).executeAsOneOrNull()
+        when {
+            open == null -> check(sync.insertOutbox(ns, idempotencyKey, OutboxKind.ALARM_WRITE.name, participationAggregate(alarmId), payload,
+                now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L) { "duplicate idempotency key $idempotencyKey" }
+            open.attempt == 0L && open.last_error == null -> sync.rebaseOutbox(payload, idempotencyKey, open.id)
+            else -> sync.insertOutbox(ns, idempotencyKey, OutboxKind.ALARM_WRITE.name, participationAggregate(alarmId), payload,
+                now.toEpochMilliseconds(), now.toEpochMilliseconds())
+        }
+        true
+    }
+
+    /** Whether a write of [alarmId] from here still waits for the server (저장 대기). */
+    fun writePending(ns: String, alarmId: String): Boolean =
+        sync.selectOpenWrite(ns, alarmId).executeAsOneOrNull() != null || sync.selectOpenWrite(ns, participationAggregate(alarmId)).executeAsOneOrNull() != null
+
+    /**
+     * The ALARM_WRITE row [outboxId] got its 2xx: [answer] (the alarm after it) is the confirmed definition now and the row ends,
+     * in one transaction. Changed here again while it was on its way: that goes next, on the revision just taken. False when the
+     * row is not open any more (a repeat).
+     */
+    fun completeAlarmWrite(ns: String, outboxId: Long, answer: AlarmDefinition): Boolean = db.transactionWithResult {
+        val (row, sent) = openWrite(ns, outboxId) ?: return@transactionWithResult false
+        require(sent.op != AlarmWrite.Op.PARTICIPATION && (sent.op == AlarmWrite.Op.CREATE || answer.id == sent.alarmId)) { "answer for another write" }
+        sync.markOutboxDone(row.id)
+        val state = defs.selectDefinition(ns, answer.id).executeAsOneOrNull()?.sync_state
+        val local = loadRecord(ns, answer.id)?.definition
+        takeServer(ns, "write:${row.idempotency_key}", answer)
+        if (state == SyncState.LOCAL_PENDING.name && local != null && !wrote(local, sent)) {
+            val next = writeOf(local, answer.revision, writeContent(answer))
+            saveDefinition(ns, local.copy(revision = answer.revision), SyncState.LOCAL_PENDING, answer.revision)
+            sync.insertOutbox(ns, "${row.idempotency_key.substringBefore(":r")}:r${answer.revision}", OutboxKind.ALARM_WRITE.name, answer.id,
+                encodeWrite(next), row.created_at_ms, row.created_at_ms)
+        }
+        true
+    }
+
+    /** A participation write's 2xx: [answer] is taken like any server participation and the row ends. */
+    fun completeParticipationWrite(ns: String, outboxId: Long, answer: Participation): Boolean = db.transactionWithResult {
+        val (row, sent) = openWrite(ns, outboxId) ?: return@transactionWithResult false
+        require(sent.op == AlarmWrite.Op.PARTICIPATION && answer.alarmId == sent.alarmId) { "answer for another write" }
+        sync.markOutboxDone(row.id)
+        applyServerConsent(ns, answer)
+        true
+    }
+
+    /**
+     * The ALARM_WRITE row [outboxId] was refused for good ([outcome] of the shared draft rules: [DraftPolicy.Outcome.Conflict] or
+     * [DraftPolicy.Outcome.Rejected]; [latest]: the alarm as the server has it, from a 409's body). A changed definition in
+     * conflict becomes a draft to compare (base, mine, latest — REVISION_CONFLICT) and the latest rings here meanwhile; refused
+     * otherwise it is a draft with the reason (보내지 못했어요). A deletion in conflict wins: sent again on the latest revision. A
+     * participation write gives way to the server's (D6). False when the row is not open, or for an outcome that is not final.
+     */
+    fun refuseAlarmWrite(ns: String, outboxId: Long, outcome: DraftPolicy.Outcome, latest: AlarmDefinition?, latestParticipation: Participation?, now: Instant): Boolean =
+        db.transactionWithResult {
+            if (outcome !is DraftPolicy.Outcome.Rejected && outcome != DraftPolicy.Outcome.Conflict) return@transactionWithResult false
+            val (row, sent) = openWrite(ns, outboxId) ?: return@transactionWithResult false
+            val code = (outcome as? DraftPolicy.Outcome.Rejected)?.code ?: REVISION_CONFLICT
+            when {
+                sent.op == AlarmWrite.Op.PARTICIPATION -> {
+                    sync.markOutboxDead(code, row.id)
+                    latestParticipation?.takeIf { it.alarmId == sent.alarmId }?.let { applyServerConsent(ns, it) }
+                }
+                sent.op == AlarmWrite.Op.DELETE && outcome == DraftPolicy.Outcome.Conflict && latest != null && !latest.isDeleted ->
+                    sync.rebaseOutbox(encodeWrite(sent.copy(baseRevision = latest.revision)), "${row.idempotency_key.substringBefore(":r")}:r${latest.revision}", row.id)
+                else -> {
+                    sync.markOutboxDead(code, row.id)
+                    val definition = defs.selectDefinition(ns, sent.alarmId).executeAsOneOrNull()
+                    val mine = loadRecord(ns, sent.alarmId)?.definition?.takeIf { definition?.sync_state == SyncState.LOCAL_PENDING.name && !it.isDeleted }
+                        ?.let(::writeContent) ?: sent.content
+                    if (mine != null && sent.op != AlarmWrite.Op.DELETE) {
+                        val base = sent.base ?: latest?.let(::writeContent) ?: mine
+                        saveDraft(ns, DefinitionDraft(sent.alarmId, if (sent.groupId != null || definition?.scope == AlarmScope.GROUP.name) AlarmScope.GROUP else AlarmScope.PERSONAL,
+                            sent.groupId ?: definition?.group_id, sent.baseRevision, base.takeIf { sent.baseRevision > 0 }?.toDraft(), mine.toDraft(),
+                            DraftPolicy.Status.REJECTED, code, row.idempotency_key, Instant.fromEpochMilliseconds(row.created_at_ms), now))
+                    }
+                    latest?.let { takeServer(ns, "refused:${row.idempotency_key}", it) }
+                }
+            }
+            true
+        }
+
+    private fun openWrite(ns: String, outboxId: Long): Pair<Outbox, AlarmWrite>? {
+        val row = sync.selectOutboxById(outboxId).executeAsOneOrNull() ?: return null
+        require(row.owner_ns == ns && row.kind == OutboxKind.ALARM_WRITE.name) { "outbox row $outboxId is not an ALARM_WRITE of $ns" }
+        if (row.status != PENDING) return null
+        return row to decodeWrite(row.payload)
+    }
+
+    /** The server's definition of an alarm becomes the confirmed one here (newer only; a deletion's answer confirms the tombstone). */
+    private fun takeServer(ns: String, eventId: String, server: AlarmDefinition) {
+        if (server.isDeleted) {
+            applyAlarmDelete(ns, eventId, server.id, server.revision, server.deletedAt!!)
+            defs.confirmDefinition(server.revision, ns, server.id)
+            return
+        }
+        val record = loadRecord(ns, server.id)
+        if (record != null && server.revision <= record.revision && defs.selectDefinition(ns, server.id).executeAsOneOrNull()?.sync_state == SyncState.CONFIRMED.name) return
+        val pendingHere = defs.selectDefinition(ns, server.id).executeAsOneOrNull()?.sync_state?.let { it != SyncState.CONFIRMED.name } == true
+        val versions = (record?.versions.orEmpty().filter { it.version < server.scheduleVersion } + server.schedule)
+        saveRecord(ns, AlarmRecord(server.id, server, versions, server.revision, null, record?.seen ?: SeenEvents()), SyncState.CONFIRMED, null)
+        if (pendingHere) adoptServerVersions(ns, server, emptyList())
+    }
+
+    /** Whether [sent] already carries [local] (the change made here is the one the server answered). */
+    private fun wrote(local: AlarmDefinition, sent: AlarmWrite): Boolean =
+        if (local.isDeleted) sent.op == AlarmWrite.Op.DELETE else sent.op != AlarmWrite.Op.DELETE && sent.content == writeContent(local)
+
+    private fun writeOf(definition: AlarmDefinition, baseRevision: Long, base: AlarmWrite.Content?): AlarmWrite =
+        if (definition.isDeleted) AlarmWrite(AlarmWrite.Op.DELETE, definition.id, baseRevision, base = base)
+        else AlarmWrite(AlarmWrite.Op.UPDATE, definition.id, baseRevision, writeContent(definition), base)
+
+    private fun writeContent(d: AlarmDefinition) = d.schedule.rule.let { r ->
+        AlarmWrite.Content(d.title, ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled))
+    }
+
+    private fun AlarmWrite.Content.toDraft() = DraftContent(title, ScheduleRule(schedule.localTime, WeekdaySet(schedule.weekdays), schedule.zoneId,
+        schedule.startDate, schedule.endDate, schedule.enabled))
+
+    private fun encodeWrite(w: AlarmWrite) = ProtocolJson.strict.encodeToString(AlarmWrite.serializer(), w)
+    private fun decodeWrite(payload: String) = ProtocolJson.tolerant.decodeFromString(AlarmWrite.serializer(), payload)
 
     // ---------------- member state ----------------
 
@@ -814,8 +997,10 @@ class LocalLedger(
         }
 
     /** Counts for the logout warning: only what actually exists is mentioned (design/final 로그아웃). */
+    /** Drafts include the changes of the account's alarms not on the server yet (I3-5): a logout drops them too. */
     fun logoutWarning(ns: String) =
-        LogoutWarning(defs.countDrafts(ns).executeAsOne(), sync.countPendingRevocations(ns).executeAsOne(), sync.countPendingOptOuts(ns).executeAsOne())
+        LogoutWarning(defs.countDrafts(ns).executeAsOne() + sync.countOpenWrites(ns).executeAsOne(), sync.countPendingRevocations(ns).executeAsOne(),
+            sync.countPendingOptOuts(ns).executeAsOne())
 
     fun due(ns: String, now: Instant, limit: Long = 50): List<Outbox> = sync.selectDueOutbox(ns, now.toEpochMilliseconds(), limit).executeAsList()
 
@@ -954,6 +1139,12 @@ class LocalLedger(
 
     private companion object {
         const val KIND_ALARM = "ALARM"
+        /** A 409 on an account alarm write: its change is a draft to compare (DraftPolicy.Outcome.Conflict). */
+        const val REVISION_CONFLICT = "REVISION_CONFLICT"
+        /** An alarm the account no longer sees: its unsent writes end with this. */
+        const val ALARM_GONE = "ALARM_GONE"
+        /** The outbox aggregate of an alarm's participation write (one open per alarm, apart from its definition's). */
+        fun participationAggregate(alarmId: String) = "p:$alarmId"
         const val PENDING = "PENDING"
         /** last_error of an opt-out ended unsent by joining again, and of one a newer server value replaced (D6). */
         const val OPT_OUT_CANCELLED = "CANCELLED: joined again before it was sent"

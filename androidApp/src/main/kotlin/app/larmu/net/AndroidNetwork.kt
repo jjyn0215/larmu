@@ -46,8 +46,8 @@ object AndroidNetwork {
             runCatching { if (resume) sender.resume() else sender.flush() }.getOrNull()
         }
 
-        /** [flush] without waiting (after an off was queued, the app came back). */
-        fun send(resume: Boolean = false) { scope.launch { flush(resume) } }
+        /** [flush] without waiting (after an off was queued, the app came back); what the answers changed is shown. */
+        fun send(resume: Boolean = false) { scope.launch { flush(resume)?.let { if (it.sent > 0 || it.ended > 0) shown() } } }
 
         /**
          * I3-4: the signed-in account brought up to date without waiting (signed in, back in the app, back online) — its queued
@@ -61,8 +61,12 @@ object AndroidNetwork {
                 val fetched = fetcher.fetch()
                 if (store.session.value == null) return@launch
                 if (fetched is SyncFetcher.Result.Failed) AccountSyncWorker.enqueue(context, fetch = true) else flush()
+                shown()
             }
         }
+
+        /** What the sync, a message or a write's answer changed reaches the screens that are open (the alarms list). */
+        fun shown() = app.larmu.ui.AndroidAlarmsPort.get(context).refresh()
 
         /** I2: membership epochs for message validation, the FCM address, incoming messages and the REST fetch. */
         val memberships = MembershipEpochs(context)

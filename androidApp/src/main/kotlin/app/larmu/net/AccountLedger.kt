@@ -152,11 +152,18 @@ class AccountLedger(private val context: Context) {
         override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) { store { it.completeReceiveOff(entry, answer) } }
         override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) { store { it.completeShareOff(entry, answer) } }
         override fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto) { store { it.completeOptOut(entry, answer) } }
+        /** I3-5: settled in the ledger and the alarm re-judged in the engine at once (its definition may have changed). */
+        override fun answerAlarmWrite(entry: OutboxEntry, status: Int, body: String): Boolean = EngineHost.get(context).call { core ->
+            core.withAccountAlarm(alarmOf(entry)) { LedgerOutboxStore(it, ns(userId), userId).answerAlarmWrite(entry, status, body) }
+        } == true
         override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean =
             store { it.fail(entry, status, error, nextAttemptAt) } == true
         override fun expediteRevocations(now: Instant) { store { it.expediteRevocations(now) } }
         override fun drop(entry: OutboxEntry, reason: String) { store { it.drop(entry, reason) } }
     }
+
+    /** The alarm an ALARM_WRITE row is about (a participation write's aggregate is `p:<alarmId>`). */
+    private fun alarmOf(entry: OutboxEntry) = entry.aggregateId.removePrefix("p:")
 
     companion object {
         /** `POST /sync/acks` takes at most 100 of each kind. */

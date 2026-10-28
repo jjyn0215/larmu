@@ -1,6 +1,12 @@
 package app.larmu.client
 
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.DraftPolicy
+import app.larmu.shared.protocol.AlarmCreate
+import app.larmu.shared.protocol.AlarmUpdate
+import app.larmu.shared.protocol.AlarmWrite
 import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolJson
@@ -48,6 +54,13 @@ interface OutboxStore {
     fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto)
 
     /**
+     * I3-5: an ALARM_WRITE's answer — its 2xx, or a refusal the shared draft rules end it with ([DraftPolicy.outcome]: a 409
+     * REVISION_CONFLICT, a terminal 4xx). [body] as it came: the alarm or participation after it, or a 409's latest. True when the
+     * row was settled; false (a 2xx that cannot be read, or is about another alarm) leaves it, and the same key fetches the same answer.
+     */
+    fun answerAlarmWrite(entry: OutboxEntry, status: Int, body: String): Boolean = false
+
+    /**
      * Any other outcome, status as it came ([status] null: no usable answer). The store ends the row only when
      * [ApiStatus.endsRow] says so — the sender never ends a row itself. Returns true if the row ended.
      */
@@ -65,10 +78,35 @@ interface OutboxStore {
 
 /** Outbox kinds (the stored `kind` strings of shared/storage) mapped onto the server routes. */
 object OutboxRoutes {
-    data class Route(val method: HttpMethod, val path: String)
+    /** A request: [body] null sends none, [query] goes on the URL. */
+    data class Route(val method: HttpMethod, val path: String, val query: List<Pair<String, String?>> = emptyList(), val body: String? = null)
 
-    /** Known kinds this version does not send yet: ALARM_WRITE (the edit flow picks PATCH/DELETE and baseRevision, M4 A2). Kept. */
-    val NOT_YET: Set<String> = setOf("ALARM_WRITE")
+    /** Known kinds this version does not send yet (kept). None since I3-5 sends ALARM_WRITE. */
+    val NOT_YET: Set<String> = emptySet()
+
+    /**
+     * What [entry] sends: its kind's route with its payload as the body — an ALARM_WRITE's request is built from its payload
+     * ([AlarmWrite]: create, change, delete on `baseRevision`, participation). Null when this version does not send it (an
+     * unknown kind, an unreadable ALARM_WRITE).
+     */
+    fun request(entry: OutboxEntry): Route? =
+        if (entry.kind == "ALARM_WRITE") alarmWrite(entry.payload) else of(entry.kind, entry.aggregateId)?.copy(body = entry.payload)
+
+    private fun alarmWrite(payload: String): Route? {
+        val w = runCatching { ProtocolJson.tolerant.decodeFromString(AlarmWrite.serializer(), payload) }.getOrNull() ?: return null
+        val id = LarmuApi.seg(w.alarmId)
+        val json = ProtocolJson.strict
+        val content = w.content
+        return when (w.op) {
+            AlarmWrite.Op.CREATE -> Route(HttpMethod.Post, "/alarms",
+                body = json.encodeToString(AlarmCreate.serializer(), AlarmCreate(AlarmScope.GROUP, w.groupId, content!!.title, content.schedule)))
+            AlarmWrite.Op.UPDATE -> Route(HttpMethod.Patch, "/alarms/$id",
+                body = json.encodeToString(AlarmUpdate.serializer(), AlarmUpdate(content!!.title, content.schedule, w.baseRevision)))
+            AlarmWrite.Op.DELETE -> Route(HttpMethod.Delete, "/alarms/$id", query = listOf("baseRevision" to w.baseRevision.toString()))
+            AlarmWrite.Op.PARTICIPATION -> Route(HttpMethod.Put, "/alarms/$id/participation",
+                body = json.encodeToString(ParticipationUpdate.serializer(), w.participation!!))
+        }
+    }
 
     /**
      * null: not sent by this version — [NOT_YET] kinds (kept) and kinds it does not know. A row the store marks as a revocation
@@ -158,14 +196,14 @@ class OutboxSender(
             val rows = store.due(clock.now(), batch + skipped.size).filter { it.id !in skipped }
             if (rows.isEmpty()) return Report(sent, failed, ended, skipped.size, null)
             for (row in rows) {
-                val route = OutboxRoutes.of(row.kind, row.aggregateId)
+                val route = OutboxRoutes.request(row)
                 if (route == null) {
                     if (row.revocation || row.kind in OutboxRoutes.NOT_YET) skipped += row.id
-                    else { store.drop(row, "UNKNOWN_KIND ${row.kind}"); ended++ }
+                    else { store.drop(row, if (row.kind == "ALARM_WRITE") "UNREADABLE_ALARM_WRITE" else "UNKNOWN_KIND ${row.kind}"); ended++ }
                     continue
                 }
                 var step = Step(attempted = false, stop = ApiStatus.Kind.BACKOFF)
-                api.exchange(route.method, route.path, row.payload, row.idempotencyKey, expectedUserId = store.ownerUserId) { ex -> step = record(row, ex) }
+                api.exchange(route.method, route.path, route.body, row.idempotencyKey, route.query, expectedUserId = store.ownerUserId) { ex -> step = record(row, ex) }
                 if (step.sent) sent++ else if (step.attempted) failed++
                 if (step.ended) ended++
                 step.stop?.let { return Report(sent, failed, ended, skipped.size, it) }
@@ -178,6 +216,14 @@ class OutboxSender(
         // Another account's session (or none): nothing was sent; the row waits for its own account.
         if (ex.ownerChanged && ex.status == null) return Step(attempted = false, stop = ApiStatus.Kind.REAUTH)
         if (ex.kind == ApiStatus.Kind.OK && settle(row, ex.body)) return Step(sent = true)
+        // I3-5: an account alarm write refused for good (409 REVISION_CONFLICT, a terminal 4xx) is settled with what the answer
+        // says — a draft to compare, or one with its reason; anything to try again goes the usual way.
+        if (row.kind == "ALARM_WRITE" && !ex.ownerChanged && ex.status != null && ex.kind != ApiStatus.Kind.OK) {
+            val outcome = DraftPolicy.outcome(ex.status, ex.error?.code)
+            if ((outcome == DraftPolicy.Outcome.Conflict || outcome is DraftPolicy.Outcome.Rejected) && store.answerAlarmWrite(row, ex.status, ex.body)) {
+                return Step(ended = true)
+            }
+        }
         // A 2xx whose body could not be read (or is about another target or account) is no answer: the row stays and the same
         // key fetches the same answer.
         val status = if (ex.kind == ApiStatus.Kind.OK) null else ex.status
@@ -209,6 +255,7 @@ class OutboxSender(
                     ?.takeIf { it.alarmId == row.aggregateId && it.userId == store.ownerUserId } ?: return false
                 store.completeOptOut(row, answer)
             }
+            "ALARM_WRITE" -> return store.answerAlarmWrite(row, 200, body)
             else -> store.complete(row, body)
         }
         return true

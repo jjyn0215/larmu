@@ -124,6 +124,17 @@ selectOpenRevocationPayloads:
 SELECT payload FROM outbox WHERE owner_ns = ? AND kind = ? AND aggregate_id = ? AND status = 'PENDING';
 
 -- The open opt-out of one alarm (at most one is queued).
+-- I3-5: the account alarm write still open for an alarm (at most one is queued at a time per alarm).
+selectOpenWrite:
+SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_id = ? AND status = 'PENDING' ORDER BY id LIMIT 1;
+
+countOpenWrites:
+SELECT count(*) FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND status = 'PENDING';
+
+-- An alarm the account no longer sees: its writes cannot reach it (I3-5, forgetAlarm).
+endOpenWrites:
+UPDATE outbox SET status = 'DEAD', last_error = ? WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_id = ? AND status = 'PENDING';
+
 selectOpenOptOut:
 SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'OPT_OUT' AND aggregate_id = ? AND status = 'PENDING' ORDER BY id DESC LIMIT 1;
 

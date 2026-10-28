@@ -239,6 +239,7 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
         EngineHost.get(context).submit(onError = { cont.resume(null) }) { core ->
             val changed = core.setAlarmEnabled(alarmId, enabled)
             val list = publish(core)
+            if (changed) sendWrites()
             cont.resume(if (changed) list?.firstOrNull { it.id == alarmId } else null)
         }
     }
@@ -252,12 +253,18 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? = onEngine { core ->
         val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes))
         val list = publish(core)
+        id?.let { sendWrites() }
         id?.let { saved -> list?.firstOrNull { it.id == saved } }
     }
 
     override suspend fun delete(alarmId: String): Boolean = onEngine { core ->
-        core.deleteLocalAlarm(alarmId).also { publish(core) }
+        core.deleteLocalAlarm(alarmId).also { publish(core); if (it) sendWrites() }
     } ?: false
+
+    /** A change of the account's alarm goes to the server now when it can (I3-5); offline it waits in the outbox. */
+    private fun sendWrites() {
+        if (app.larmu.net.SessionStore.get(context).session.value != null) app.larmu.net.AndroidNetwork.get(context).send()
+    }
 
     /** Runs [block] on the engine thread; null when it failed (logged by the host). */
     private suspend fun <T> onEngine(block: (EngineCore) -> T): T? = suspendCancellableCoroutine { cont ->
@@ -271,8 +278,9 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     companion object {
         @Volatile private var instance: AndroidAlarmsPort? = null
 
-        fun get(context: Context): AndroidAlarmsPort = instance ?: synchronized(this) {
-            instance ?: AndroidAlarmsPort(context).also { instance = it }
+        /** The process's one, bound to its application like the engine and the network (one per Robolectric test). */
+        fun get(context: Context): AndroidAlarmsPort = instance?.takeIf { it.context === context.applicationContext } ?: synchronized(this) {
+            instance?.takeIf { it.context === context.applicationContext } ?: AndroidAlarmsPort(context).also { instance = it }
         }
 
         /** Tests only: a new Application per Robolectric test. */
@@ -294,7 +302,11 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         group = definition.groupId?.let { AlarmGroupRef(it, "") },
         participating = optedIn,
         next = next?.let { NextRing(it.at, it.snoozed, it.snoozeCount, it.failed) },
-        sync = if (next?.failed == true) AlarmSync.FAILED else AlarmSync.NONE,
+        sync = when {
+            next?.failed == true -> AlarmSync.FAILED
+            waiting -> AlarmSync.WAITING // a change of the account's alarm not on the server yet (I3-5)
+            else -> AlarmSync.NONE
+        },
         receiving = receiving,
         consentRejected = consentRejected,
         consentProvisional = consentProvisional,

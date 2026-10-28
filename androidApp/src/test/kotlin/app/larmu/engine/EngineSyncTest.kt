@@ -26,6 +26,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -318,5 +319,42 @@ class EngineSyncTest {
         val cards = rig.core.alarmSummaries()!!.associateBy { it.definition.id }
         assertFalse(cards.getValue(alarm).receiving, "the account's: not here")
         assertTrue(cards.getValue(mine).receiving, "the local one: still here")
+    }
+
+    // ---------------- I3-5: this device's changes of the account's personal alarms ----------------
+
+    private val gym = "8c9e6679-7425-40de-944b-e07fc1f90ae8"
+    private fun personal(revision: Long = 3) = ServerAlarm(AlarmDefinition(gym, AlarmScope.PERSONAL, user, null, "Gym", revision,
+        ScheduleVersion(1, kst("2026-10-01T00:00"), local)), participation = Participation(gym, user, true, 2, null, 5))
+    private fun gymArmed() = rig.os.armed.values.filter { it.first.alarmId == gym }.map { it.first.at }.toSet()
+
+    /** FR-015: changed here, it rings so at once and waits for the server (저장 대기); the revision stays the server's. */
+    @Test fun aChangeOfTheAccountsPersonalAlarmAppliesHereAndIsQueued() {
+        signedIn()
+        apply(AccountChange.AlarmUpserted(personal()))
+        assertNotNull(rig.core.saveLocalAlarm(gym, EngineCore.NewAlarm("Gym", local.copy(localTime = LocalTime(6, 30)), snoozeMinutes = 10)))
+        assertTrue(gymArmed().all { it.toString().endsWith("T21:30:00Z") }, "06:30 KST from now on")
+        val summary = rig.core.alarmSummaries()!!.single { it.definition.id == gym }
+        assertTrue(summary.waiting, "저장 대기")
+        assertEquals(3, rig.ledger.loadRecord(ns, gym)!!.revision)
+        val queued = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).filter { it.kind == "ALARM_WRITE" }
+        assertEquals(2, queued.size, "the change and the snooze length (the participation's)")
+        assertEquals(5, rig.ledger.loadConsent(ns, gym, user)!!.confirmed.snoozeMinutes, "the snooze length applies with the server's answer")
+        assertTrue(rig.core.deleteLocalAlarm(gym))
+        assertTrue(gymArmed().isEmpty(), "deleted here at once")
+        assertTrue(rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).any { it.kind == "ALARM_WRITE" && it.payload.contains("\"op\":\"DELETE\"") })
+    }
+
+    /** The write's answer is settled with the alarm re-judged: a 409 leaves a draft to compare and the latest rings meanwhile. */
+    @Test fun aConflictedChangeRingsTheLatestUntilCompared() {
+        signedIn()
+        apply(AccountChange.AlarmUpserted(personal()))
+        rig.core.saveLocalAlarm(gym, EngineCore.NewAlarm("Gym", local.copy(localTime = LocalTime(6, 30))))
+        val row = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+        val latest = AlarmDefinition(gym, AlarmScope.PERSONAL, user, null, "Gym (web)", 4, ScheduleVersion(2, kst("2026-10-19T00:00"), local.copy(localTime = LocalTime(9, 0))))
+        assertEquals(true, rig.core.withAccountAlarm(gym) { it.refuseAlarmWrite(ns, row.id, app.larmu.shared.domain.DraftPolicy.Outcome.Conflict, latest, null, rig.clock.now) })
+        assertTrue(gymArmed().isNotEmpty() && gymArmed().all { it.toString().endsWith("T00:00:00Z") }, "09:00 KST, the latest, until compared")
+        assertEquals("REVISION_CONFLICT", rig.ledger.draft(ns, gym)!!.rejectCode)
+        assertFalse(rig.core.alarmSummaries()!!.single { it.definition.id == gym }.waiting)
     }
 }

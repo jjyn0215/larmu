@@ -85,11 +85,23 @@ INSERT OR REPLACE INTO alarm_definition VALUES ?;
 selectDefinition:
 SELECT * FROM alarm_definition WHERE owner_ns = ? AND alarm_id = ?;
 
+-- I3-5: this device's pending change (a deletion) was taken by the server at [revision].
+confirmDefinition:
+UPDATE alarm_definition SET revision = ?, sync_state = 'CONFIRMED', base_revision = NULL WHERE owner_ns = ? AND alarm_id = ?;
+
 selectDefinitions:
 SELECT * FROM alarm_definition WHERE owner_ns = ? ORDER BY alarm_id;
 
 insertVersion:
 INSERT OR IGNORE INTO schedule_version VALUES ?;
+
+-- I3-5: a server definition taken over a local pending edit — its version replaces a local one of the same number.
+replaceVersion:
+INSERT OR REPLACE INTO schedule_version VALUES ?;
+
+-- I3-5: versions above the server's current one were made by a local pending edit the server does not have.
+deleteVersionsAbove:
+DELETE FROM schedule_version WHERE owner_ns = ? AND alarm_id = ? AND schedule_version > ?;
 
 selectVersions:
 SELECT * FROM schedule_version WHERE owner_ns = ? AND alarm_id = ? ORDER BY schedule_version;

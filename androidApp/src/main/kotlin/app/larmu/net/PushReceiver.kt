@@ -48,6 +48,7 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
         done?.let { d -> session?.let { s -> network.ledger.queueAcks(s.userId, s.epoch, listOf(d.ack)) } }
         // A message that waits is read again over REST (I2 review Low b): the fetch is asked for.
         finish(fetch = done?.fetch == true || handled == Handled.Held, budget = BUDGET - started.elapsedNow())
+        if (done != null) network.shown()
         done?.ack
     }
 

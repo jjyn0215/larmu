@@ -2,11 +2,17 @@ package app.larmu.sync
 
 import app.larmu.client.OutboxEntry
 import app.larmu.client.OutboxStore
+import app.larmu.shared.domain.DraftPolicy
+import app.larmu.shared.protocol.AlarmDto
+import app.larmu.shared.protocol.AlarmWrite
+import app.larmu.shared.protocol.ApiError
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.ParticipationDto
+import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.SharingDto
 import app.larmu.storage.LocalLedger
 import app.larmu.storage.OutboxRouting
+import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 
 /**
@@ -26,6 +32,26 @@ class LedgerOutboxStore(private val ledger: LocalLedger, private val ns: String,
 
     /** A leave's answer (v9), read and checked by the sender: the participation after it, taken with the row's end. */
     override fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto) = ledger.completeOptOut(ns, entry.id, answer.toDomain())
+
+    /**
+     * I3-5: an account alarm write's answer, read here: a 2xx's alarm (or participation) confirms it — only when it is about this
+     * write's alarm and this account; a 409 REVISION_CONFLICT or a terminal refusal settles it with the 409's latest
+     * ([LocalLedger.refuseAlarmWrite]). False for an answer that cannot be read.
+     */
+    override fun answerAlarmWrite(entry: OutboxEntry, status: Int, body: String): Boolean {
+        val read = ProtocolJson.tolerant
+        val write = runCatching { read.decodeFromString(AlarmWrite.serializer(), entry.payload) }.getOrNull() ?: return false
+        if (status in 200..299) return when (write.op) {
+            AlarmWrite.Op.PARTICIPATION -> runCatching { read.decodeFromString(ParticipationDto.serializer(), body) }.getOrNull()
+                ?.takeIf { it.alarmId == write.alarmId && it.userId == ownerUserId }?.let { ledger.completeParticipationWrite(ns, entry.id, it.toDomain()) } ?: false
+            else -> runCatching { read.decodeFromString(AlarmDto.serializer(), body) }.getOrNull()
+                ?.takeIf { write.op == AlarmWrite.Op.CREATE || it.definition.alarmId == write.alarmId }?.let { ledger.completeAlarmWrite(ns, entry.id, it.definition.toDomain()) } ?: false
+        }
+        val error = runCatching { read.decodeFromString(ApiError.serializer(), body) }.getOrNull()
+        val latest = error?.latestAlarm?.definition?.takeIf { it.alarmId == write.alarmId }?.toDomain()
+        val participation = error?.participation?.takeIf { it.alarmId == write.alarmId && it.userId == ownerUserId }?.toDomain()
+        return ledger.refuseAlarmWrite(ns, entry.id, DraftPolicy.outcome(status, error?.code), latest, participation, Clock.System.now())
+    }
 
     override fun completeConsentRevoke(entry: OutboxEntry, answer: ParticipationDto) {
         ledger.completeConsentRevoke(ns, entry.id, answer.toDomain())

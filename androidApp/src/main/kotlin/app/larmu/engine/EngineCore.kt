@@ -199,7 +199,7 @@ class EngineCore(
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
         val result = AlarmEditor.edit(current, current.revision, title, rule, now) as? EditResult.Accepted ?: return false
         if (result.newScheduleVersion) markCancelled(ledger, s, alarmId, now, includeStarted = false)
-        ledger.saveDefinition(s.ns, result.definition)
+        saveEdit(ledger, s, result.definition, now)
         reconcileAndApply(ledger, s, alarmId, now)
         project(ledger, now)
         log.event("ALARM_EDITED", "alarmId" to alarmId, "scheduleVersion" to result.definition.scheduleVersion)
@@ -214,7 +214,7 @@ class EngineCore(
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
         val result = AlarmEditor.delete(current, current.revision, now) as? EditResult.Accepted ?: return false
         markCancelled(ledger, s, alarmId, now, includeStarted = false)
-        ledger.saveDefinition(s.ns, result.definition)
+        saveEdit(ledger, s, result.definition, now)
         reconcileAndApply(ledger, s, alarmId, now)
         project(ledger, now)
         log.event("ALARM_DELETED", "alarmId" to alarmId)
@@ -259,6 +259,17 @@ class EngineCore(
         return closed.size
     }
 
+    private fun isAccount(s: EngineSession) = s.ns.startsWith(ACCOUNT_NS)
+
+    /**
+     * A personal alarm's change made here: this install's applies here only; the account's applies here at once and goes to the
+     * server ([LocalLedger.writePersonal], I3-5 FR-015 — 로컬 반영·대기 표시, a 409 becomes a draft to compare).
+     */
+    private fun saveEdit(ledger: LocalLedger, s: EngineSession, definition: AlarmDefinition, now: Instant) {
+        if (isAccount(s)) check(ledger.writePersonal(s.ns, definition, newId(), now)) { "not the account's personal alarm" }
+        else ledger.saveDefinition(s.ns, definition)
+    }
+
     /** The current ring or snooze of [alarmId] here ends — not a dismissal (a LOCAL_OPT_OUT tombstone, the member state kept). */
     private fun closeStarted(ledger: LocalLedger, s: EngineSession, alarmId: String, now: Instant): Int {
         markCancelled(ledger, s, alarmId, now, includeStarted = true)
@@ -285,7 +296,7 @@ class EngineCore(
             val result = AlarmEditor.edit(current, current.revision, current.title, rule, now) as? EditResult.Accepted ?: return false
             markCancelled(ledger, s, alarmId, now, includeStarted = !enabled)
             val closed = ledger.inTransaction {
-                ledger.saveDefinition(s.ns, result.definition)
+                saveEdit(ledger, s, result.definition, now)
                 if (enabled) emptyList() else ledger.cancelStartedForOptOut(s.ns, alarmId, s.userId, now)
             }
             closed.forEach { release(ledger, s, it, now) }
@@ -337,12 +348,15 @@ class EngineCore(
         // The DE copy hears of the cancelled occurrences first (as on every edit path), then one CE transaction (A3 review L1).
         if (edited?.newScheduleVersion == true) markCancelled(ledger, s, alarmId, now, includeStarted = false)
         ledger.inTransaction {
-            edited?.let { ledger.saveDefinition(s.ns, it.definition) }
+            edited?.let { saveEdit(ledger, s, it.definition, now) }
             val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, spec.mode.setting(), true)
             ledger.saveDeviceSetting(s.ns, setting.copy(mode = spec.mode.setting()), now)
             ledger.loadConsent(s.ns, alarmId, s.userId)?.let { consent ->
-                if (consent.confirmed.snoozeMinutes != spec.snoozeMinutes) {
-                    ledger.saveConsent(s.ns, consent.copy(confirmed = consent.confirmed.copy(snoozeMinutes = spec.snoozeMinutes)))
+                when {
+                    consent.confirmed.snoozeMinutes == spec.snoozeMinutes -> Unit
+                    // The account's: the participation's, a write the server takes (D6); it applies with its answer (I3-5).
+                    isAccount(s) -> ledger.writeSnoozeMinutes(s.ns, alarmId, s.userId, spec.snoozeMinutes, newId(), now)
+                    else -> ledger.saveConsent(s.ns, consent.copy(confirmed = consent.confirmed.copy(snoozeMinutes = spec.snoozeMinutes)))
                 }
             }
         }
@@ -369,6 +383,8 @@ class EngineCore(
         val consentProvisional: Boolean = false,
         /** What other members may do to mine: confirmed and not being revoked, or waiting for the server (A8 계정·설정). */
         val remoteAllowed: Set<ActionType> = emptySet(),
+        /** A change made here not on the server yet (I3-5: 저장 대기). */
+        val waiting: Boolean = false,
     )
 
     /** [failed]: the OS refused this reservation (적용 실패); [snoozeCount]: own + remote so far. */
@@ -392,7 +408,7 @@ class EngineCore(
             val consent = ledger.loadConsent(s.ns, id, s.userId)
             val allowed = consent?.let { c -> ActionType.entries.filter { t -> (c.confirmed.allows(t) && t !in c.pendingRevoke) || t in c.pendingGrant?.types.orEmpty() }.toSet() }
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent), next,
-                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty())
+                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), isAccount(s) && ledger.writePending(s.ns, id))
         }
     }
 
@@ -1035,6 +1051,21 @@ class EngineCore(
      * receives the account's alarms ([receives]: an off queued, the server's answer, an off that ended), they are re-judged at
      * once: off, their current rings here end (not a dismissal) and their reservations go; on, they are armed again.
      */
+    /**
+     * I3-5: [block] settles something of the account's alarm [alarmId] in the ledger (a write's answer) — then the alarm is
+     * re-judged here at once, its definition may have changed. Null while CE is locked.
+     */
+    fun <T> withAccountAlarm(alarmId: String, block: (LocalLedger) -> T): T? {
+        val ledger = ledgerAccess() ?: return null
+        val result = block(ledger)
+        accountSession(ledger)?.let { s ->
+            val now = clock.now()
+            reconcileAndApply(ledger, s, alarmId, now)
+            project(ledger, now)
+        }
+        return result
+    }
+
     fun <T> withAccountLedger(block: (LocalLedger) -> T): T? {
         val ledger = ledgerAccess() ?: return null
         val s = accountSession(ledger)

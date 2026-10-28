@@ -42,6 +42,13 @@ class OutboxSenderTest {
         override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) { receiveOffUnderFence = fence?.locked; end(entry, answer) }
         override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) = end(entry, answer)
         override fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto) = end(entry, answer)
+        /** I3-5: what a write's answer was (status, body); a 2xx ends it DONE, a final refusal DEAD. */
+        val writeAnswers = mutableListOf<Pair<Int, String>>()
+        override fun answerAlarmWrite(entry: OutboxEntry, status: Int, body: String): Boolean {
+            writeAnswers += status to body
+            rows.single { it.entry.id == entry.id }.status = if (status in 200..299) "DONE" else "DEAD"
+            return true
+        }
         override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean {
             val row = rows.single { it.entry.id == entry.id }
             val ends = ApiStatus.endsRow(entry.revocation, status)
@@ -191,19 +198,55 @@ class OutboxSenderTest {
         assertEquals(listOf("revoke-key-9", "revoke-key-9"), renewed.seen.filter { it.path.endsWith("revoke") }.map { it.headers["Idempotency-Key"] })
     }
 
-    /** ALARM_WRITE (not sent yet) and an unknown revocation are kept and do not hide the rows behind them; an unknown ordinary kind ends. */
+    /** An unknown revocation is kept and does not hide the rows behind it; an unknown ordinary kind and an unreadable write end. */
     @Test fun unroutableRowsAreKeptOrEnded() = runTest {
         val store = FakeStore()
-        repeat(3) { store.add("ALARM_WRITE", ALARM, key = "write-key-$it") }
+        (0 until 3).forEach { store.rows += Row(OutboxEntry(90L + it, "new-off-key-$it", "NEW_OFF", ALARM, "{}", 0, revocation = true), next = t0) }
         store.add("SOMETHING_NEW", ALARM)
-        store.rows += Row(OutboxEntry(99, "new-off-key", "NEW_OFF", ALARM, "{}", 0, revocation = true), next = t0)
+        store.add("ALARM_WRITE", ALARM, "{}", key = "write-key-1")
         store.add("ACTION", OCCURRENCE)
         val server = MockServer { json("{}") }
-        assertEquals(OutboxSender.Report(1, 0, 1, 4, null), OutboxSender(server.api(), store, FixedClock(t0), batch = 2).flush())
+        assertEquals(OutboxSender.Report(1, 0, 2, 3, null), OutboxSender(server.api(), store, FixedClock(t0), batch = 2).flush())
         assertEquals(listOf("/occurrences/$OCCURRENCE/actions"), server.seen.map { it.path })
-        assertEquals("DEAD", store.row("SOMETHING_NEW").status)
         assertEquals("UNKNOWN_KIND SOMETHING_NEW", store.answers.toMap()["SOMETHING_NEW"])
-        assertEquals(4, store.rows.count { it.status == "PENDING" && it.lastStatus == null })
+        assertEquals("UNREADABLE_ALARM_WRITE", store.answers.toMap()["ALARM_WRITE"])
+        assertEquals(3, store.rows.count { it.status == "PENDING" && it.lastStatus == null })
+    }
+
+    /**
+     * I3-5: an account alarm write goes by its payload — a change (PATCH on its base), a deletion (DELETE ?baseRevision=), the
+     * participation (PUT), a new group alarm (POST) — and its answer, 2xx or a final refusal (409 REVISION_CONFLICT, 4xx), is the
+     * store's to settle; a transient one is tried again.
+     */
+    @Test fun alarmWritesGoByTheirPayloadAndTheStoreSettlesTheirAnswers() = runTest {
+        val store = FakeStore()
+        val rule = """{"localTime":"08:00","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-10-01","enabled":true}"""
+        store.add("ALARM_WRITE", ALARM, """{"op":"UPDATE","alarmId":"$ALARM","baseRevision":"3","content":{"title":"Gym","schedule":$rule}}""", key = "write-key-1")
+        store.add("ALARM_WRITE", ALARM, """{"op":"DELETE","alarmId":"$ALARM","baseRevision":"4"}""", key = "write-key-2")
+        store.add("ALARM_WRITE", "p:$ALARM", """{"op":"PARTICIPATION","alarmId":"$ALARM","baseRevision":"2","participation":{"optedIn":true,""" +
+            """"snoozeMinutes":10,"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,"baseRevision":"2"}}""", key = "write-key-3")
+        store.add("ALARM_WRITE", "draft", """{"op":"CREATE","alarmId":"draft","baseRevision":"0","groupId":"$GROUP","content":{"title":"Study","schedule":$rule}}""", key = "write-key-4")
+        store.add("ALARM_WRITE", ALARM, """{"op":"UPDATE","alarmId":"$ALARM","baseRevision":"5","content":{"title":"Gym","schedule":$rule}}""", key = "write-key-5")
+        var calls = 0
+        val server = MockServer { s ->
+            calls++
+            when (calls) {
+                2 -> json("""{"code":"REVISION_CONFLICT","messageKey":"x","requestId":"r","currentRevision":"6"}""", 409)
+                5 -> json("""{"code":"UNAVAILABLE","messageKey":"x","requestId":"r"}""", 503)
+                else -> json("""{"ok":true}""")
+            }
+        }
+        val report = OutboxSender(server.api(), store, FixedClock(t0)).flush()
+        assertEquals(listOf("PATCH /alarms/$ALARM", "DELETE /alarms/$ALARM", "PUT /alarms/$ALARM/participation", "POST /alarms", "PATCH /alarms/$ALARM"),
+            server.seen.map { "${it.method} ${it.path}" })
+        assertEquals("""{"title":"Gym","schedule":$rule,"baseRevision":"3"}""", server.seen[0].body)
+        assertEquals(mapOf("baseRevision" to "4"), server.seen[1].query)
+        assertEquals(null, server.seen[1].body)
+        assertTrue(server.seen[3].body!!.contains(""""scope":"GROUP","groupId":"$GROUP""""))
+        assertEquals(listOf(200, 409, 200, 200), store.writeAnswers.map { it.first }, "2xx and the conflict are the store's; the 503 is not")
+        assertEquals(listOf("DONE", "DEAD", "DONE", "DONE", "PENDING"), store.rows.map { it.status })
+        assertEquals(503, store.rows.last().lastStatus, "tried again")
+        assertEquals(ApiStatus.Kind.BACKOFF, report.stopped)
     }
 
     /** Review alt2 1: rows go out only with their account's session; another account's answer never settles them. */

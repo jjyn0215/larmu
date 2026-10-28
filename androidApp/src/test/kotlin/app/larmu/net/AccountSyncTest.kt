@@ -58,7 +58,11 @@ class AccountSyncTest {
     private val ns = AccountLedger.ns(user)
 
     @Before fun exact() = ShadowAlarmManager.setCanScheduleExactAlarms(true)
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest() }
+    @After fun reset() {
+        // Work a test left queued must not run into the next one's (it would bind the network to that test's application).
+        runCatching { androidx.work.WorkManager.getInstance(context).cancelAllWork().result.get() }
+        AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest()
+    }
 
     private class Seen(val method: String, val path: String, val query: String, val body: String)
     private class Server(val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
@@ -224,5 +228,60 @@ class AccountSyncTest {
         assertIs<SyncFetcher.Result.Failed>(net.fetcher.fetch(), "another session now: tried again with it")
         assertNull(net.ledger.cursor(user), "the new namespace starts with a snapshot")
         assertEquals(0L, EngineHost.get(context).withLedger { it!!.outboxCount(ns, "PENDING") }, "no ACK of the old session's page")
+    }
+
+    // ---------------- I3-5: this device's changes of the account's alarms ----------------
+
+    private fun gymAt(revision: Long, time: LocalTime, version: Long = 1, title: String = "Gym") = AlarmDefinitionDto(alarm, AlarmScope.PERSONAL, user, null, title, revision,
+        ScheduleDto(version, Instant.parse("2026-10-01T00:00:00Z").plus(kotlin.time.Duration.parse("${version}d")), time, 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true))
+    private fun alarmDto(d: AlarmDefinitionDto) = ProtocolJson.strict.encodeToString(app.larmu.shared.protocol.AlarmDto.serializer(), app.larmu.shared.protocol.AlarmDto(d, canEdit = true))
+    private fun state() = EngineHost.get(context).withLedger { l -> l!!.loadRecord(ns, alarm)!!.let { it.revision to it.definition!!.schedule.rule.localTime } }
+    private suspend fun <T> until(what: String = "", read: () -> T?): T {
+        val end = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < end) { read()?.let { return it }; kotlinx.coroutines.delay(100) }
+        throw AssertionError("timed out waiting for $what")
+    }
+
+    /** FR-015: changed in the editor, the account's alarm rings so here at once and goes to the server; its answer confirms it. */
+    @Test fun aChangeOfTheAccountsAlarmGoesToTheServerAndIsConfirmed() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(gym(2))))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PATCH" && s.path == "/alarms/$alarm" -> json(alarmDto(gymAt(3, LocalTime(6, 30), version = 2)))
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        val port = app.larmu.ui.AndroidAlarmsPort.get(context)
+        val rule = app.larmu.shared.domain.ScheduleRule(LocalTime(6, 30), app.larmu.shared.domain.WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date)
+        val saved = port.savePersonal(app.larmu.ui.platform.AlarmEdit(alarm, "Gym", rule))!!
+        assertEquals(LocalTime(6, 30), saved.time, "applied here at once")
+        val patch = until("the PATCH") { synchronized(server.seen) { server.seen.firstOrNull { it.method == "PATCH" } } }
+        assertTrue(patch.body.contains(""""baseRevision":"2""""), patch.body)
+        assertEquals(3L to LocalTime(6, 30), until("revision 3: ${state()}") { state().takeIf { it.first == 3L } }, "confirmed on the server's revision")
+        assertEquals(false, EngineHost.get(context).withLedger { it!!.writePending(ns, alarm) })
+    }
+
+    /** A change made elsewhere meanwhile: the 409 leaves this one as a draft to compare, and the latest rings here until then. */
+    @Test fun aConflictLeavesADraftToCompare() = runBlocking {
+        val latest = gymAt(4, LocalTime(9, 0), version = 2, title = "Gym (web)")
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(gym(2))))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PATCH" -> json("""{"code":"REVISION_CONFLICT","messageKey":"x","requestId":"r","currentRevision":"4","latestAlarm":${alarmDto(latest)}}""", 409)
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        val rule = app.larmu.shared.domain.ScheduleRule(LocalTime(6, 30), app.larmu.shared.domain.WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date)
+        app.larmu.ui.AndroidAlarmsPort.get(context).savePersonal(app.larmu.ui.platform.AlarmEdit(alarm, "Gym", rule))
+        assertEquals(4L to LocalTime(9, 0), until { state().takeIf { it.first == 4L } }, "the latest rings here meanwhile")
+        val draft = EngineHost.get(context).withLedger { it!!.draft(ns, alarm) }!!
+        assertEquals("REVISION_CONFLICT" to LocalTime(6, 30), draft.rejectCode to draft.draft.rule.localTime)
+        assertEquals(2L, draft.baseRevision)
     }
 }
