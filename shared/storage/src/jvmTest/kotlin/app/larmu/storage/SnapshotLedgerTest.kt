@@ -96,7 +96,7 @@ class SnapshotLedgerTest {
     /** v11: how far the cursor reached outlives a 410 and a logout that keeps queued rows; a snapshot below it is a restored server. */
     @Test fun aSnapshotBelowTheReachedCursorIsARestoredServer() {
         assertTrue(!ledger.logWentBack(ns, 0), "never synced: nothing to compare with")
-        ledger.advanceCursor(ns, 40, t0)
+        ledger.takeSnapshotCursor(ns, 40, t0)
         ledger.resetCursor(ns) // 410
         assertNull(ledger.cursor(ns))
         assertEquals(40, ledger.reached(ns))
@@ -123,5 +123,31 @@ class SnapshotLedgerTest {
         assertTrue(ledger.optOutPending(ns, alarm), "still leaving")
         ledger.replaceServerConsent(ns, p.copy(revision = 4, optedIn = false, dismissConsentEpoch = 2))
         assertTrue(!ledger.optOutPending(ns, alarm), "the restored server has this user out already")
+    }
+
+    /**
+     * I3-4 review M3: restored, the server's schedule versions are the alarm's — a local version above the server's (written
+     * before the restore) goes, a local version under the same number takes the server's content; older local versions stay.
+     */
+    @Test fun aRestoredAlarmTakesTheServersVersions() {
+        val nine = rule.copy(localTime = LocalTime(9, 0))
+        val ten = rule.copy(localTime = LocalTime(10, 0))
+        assertEquals(Outcome.APPLIED, ledger.applySnapshotAlarm(ns, def(5, version = 3, effective = "2026-10-22T00:00:00Z").copy(schedule = ScheduleVersion(3, Instant.parse("2026-10-22T00:00:00Z"), nine)),
+            listOf(ScheduleVersion(1, Instant.parse("2026-10-01T00:00:00Z"), rule), ScheduleVersion(2, Instant.parse("2026-10-20T00:00:00Z"), nine))))
+        val restoredV2 = ScheduleVersion(2, Instant.parse("2026-10-21T00:00:00Z"), ten)
+        assertEquals(Outcome.APPLIED, ledger.applySnapshotAlarm(ns, def(3).copy(schedule = restoredV2), listOf(restoredV2), restored = true))
+        val versions = ledger.loadRecord(ns, alarm)!!.versions
+        assertEquals(listOf(1L, 2L), versions.map { it.version }, "the version written before the restore is gone")
+        assertEquals(LocalTime(10, 0), versions.single { it.version == 2L }.rule.localTime, "the server's version 2, not the old one")
+        assertEquals(Instant.parse("2026-10-21T00:00:00Z"), versions.single { it.version == 2L }.effectiveAt)
+    }
+
+    /** I3-4 review M2: the cursor is made by a snapshot only; the incremental sync only moves one that exists. */
+    @Test fun onlyASnapshotMakesTheCursor() {
+        ledger.advanceCursor(ns, 41, t0)
+        assertNull(ledger.cursor(ns), "a page's position does not make a cursor (a namespace that ended meanwhile, say)")
+        ledger.takeSnapshotCursor(ns, 40, t0)
+        ledger.advanceCursor(ns, 41, t0)
+        assertEquals(41L, ledger.cursor(ns))
     }
 }

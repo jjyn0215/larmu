@@ -185,7 +185,7 @@ class PushReceiverTest {
         net.ledger.start(user, net.store.installationId, 3, device) // the engine rings the account (its state goes there)
         assertEquals(SyncFetcher.Result.Failed, net.fetcher.fetch(), "never synced: a snapshot first (I3-4), not readable here")
         assertTrue(server.seen.none { it.path == "/sync" } && server.seen.any { it.path == "/sync/snapshot" })
-        net.ledger.advanceCursor(user, 40)
+        app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
         val hint = envelope(MessageType.SYNC_FETCH_HINT, SyncFetchHint(alarm, 3, 42, SyncFetchReason.PAYLOAD_TOO_LARGE), alarm, "11111111-1111-4111-8111-000000000012")
         assertEquals(AckStatus.RECEIVED, net.receiver.onMessage(ProtocolCodec.toFcmData(hint))?.status)
         val r = assertIs<SyncFetcher.Result.Done>(net.fetcher.fetch())

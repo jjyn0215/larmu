@@ -61,29 +61,47 @@ class AccountLedger(private val context: Context) {
      * other rows, kept across a restart. The key is the first event's, so FCM delivering the same message twice queues it once.
      */
     fun queueAcks(userId: String, acks: List<AckRequest>): Boolean {
-        if (acks.isEmpty()) return false
-        val first = acks.first()
-        val key = "ack:${first.eventId}:${first.status.name}" + if (acks.size > 1) ":${acks.size}" else ""
-        val body = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(acks = acks))
-        return onLedger { it.enqueue(ns(userId), OutboxItem(key, OutboxKind.ACK, first.eventId, body), Clock.System.now()) } == true
+        val item = ackItem(acks) ?: return false
+        return onLedger { it.enqueue(ns(userId), item, Clock.System.now()) } == true
     }
+
+    private fun ackItem(acks: List<AckRequest>): OutboxItem? {
+        val first = acks.firstOrNull() ?: return null
+        val key = "ack:${first.eventId}:${first.status.name}" + if (acks.size > 1) ":${acks.size}" else ""
+        return OutboxItem(key, OutboxKind.ACK, first.eventId, ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(acks = acks)))
+    }
+
+    /** Whether the account's namespace here is still the session of [sessionEpoch]'s (not ended and begun again since). */
+    private fun LocalLedger.heldBy(userId: String, sessionEpoch: Long) = session(ns(userId))?.session_epoch == sessionEpoch
+
+    /**
+     * A page of `GET /sync` read with the session of [sessionEpoch]: its ACKs queued and the cursor moved to [reached], in one
+     * step on the engine thread — only while that session is still the account's here (I3-4 review M2: a namespace ended and
+     * begun again meanwhile gets nothing of the page; its first sync stays a snapshot). False when it is not.
+     */
+    fun pageRead(userId: String, sessionEpoch: Long, acks: List<AckRequest>, reached: Long): Boolean = onLedger { l ->
+        if (!l.heldBy(userId, sessionEpoch)) return@onLedger false
+        val now = Clock.System.now()
+        ackItem(acks)?.let { l.enqueue(ns(userId), it, now) }
+        l.advanceCursor(ns(userId), reached, now)
+        true
+    } == true
 
     /**
      * After a snapshot (I3-4, G1): the definition revision this device holds of each of its alarms ([held]), said with
      * `POST /sync/acks` `alarms` in rows of 100 — there is no event to acknowledge for them. Keyed by the snapshot's cursor.
      */
-    fun queueApplied(userId: String, snapshotCursor: Long, held: Map<String, Long>): Boolean {
+    fun queueApplied(userId: String, sessionEpoch: Long, snapshotCursor: Long, held: Map<String, Long>): Boolean = onLedger { l ->
+        if (!l.heldBy(userId, sessionEpoch)) return@onLedger false
         val now = Clock.System.now()
-        return held.entries.chunked(ACK_BATCH).withIndex().map { (i, chunk) ->
+        held.entries.chunked(ACK_BATCH).withIndex().map { (i, chunk) ->
             val body = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(alarms = chunk.map { AlarmApplyReport(it.key, it.value) }))
-            onLedger { it.enqueue(ns(userId), OutboxItem("applied:$snapshotCursor:$i", OutboxKind.ACK, "snapshot:$snapshotCursor", body), now) } == true
+            l.enqueue(ns(userId), OutboxItem("applied:$snapshotCursor:$i", OutboxKind.ACK, "snapshot:$snapshotCursor", body), now)
         }.all { it }
-    }
+    } == true
 
     /** The account's event cursor (`GET /sync`); null before its first snapshot (I3). */
     fun cursor(userId: String): Long? = onLedger { it.cursor(ns(userId)) }
-
-    fun advanceCursor(userId: String, eventSeq: Long) { onLedger { it.advanceCursor(ns(userId), eventSeq, Clock.System.now()) } }
 
     /** 410 FULL_SYNC_REQUIRED: the next sync is a snapshot. */
     fun resetCursor(userId: String) { onLedger { it.resetCursor(ns(userId)) } }

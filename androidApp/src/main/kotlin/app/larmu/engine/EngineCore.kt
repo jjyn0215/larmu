@@ -357,7 +357,7 @@ class EngineCore(
     /** One alarm as the 오늘 screen shows it; every field is read from the ledger, nothing is planned here. */
     data class AlarmSummary(
         val definition: AlarmDefinition,
-        /** This device's receive switch. */
+        /** Whether it may ring here: its receive switch here and, for the account's alarms, this device's receiving (I3-4 review L1). */
         val receiving: Boolean,
         /** Group alarms: this member opted in and did not opt out here since (always true for personal ones). */
         val optedIn: Boolean,
@@ -391,7 +391,7 @@ class EngineCore(
             }
             val consent = ledger.loadConsent(s.ns, id, s.userId)
             val allowed = consent?.let { c -> ActionType.entries.filter { t -> (c.confirmed.allows(t) && t !in c.pendingRevoke) || t in c.pendingGrant?.types.orEmpty() }.toSet() }
-            AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false, joined(ledger, s, definition, consent), next,
+            AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent), next,
                 consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty())
         }
     }
@@ -926,8 +926,8 @@ class EngineCore(
             is AccountChange.AlarmUpserted -> takeAlarm(ledger, s, change.alarm, eventId, now) { ledger.applyAlarmUpsert(s.ns, eventId, it.definition) }
             is AccountChange.AlarmDeleted -> ledger.applyAlarmDelete(s.ns, eventId, change.alarmId, change.revision, change.deletedAt)
                 .also { reconcileAndApply(ledger, s, change.alarmId, now) }
-            is AccountChange.ParticipationChanged -> takeParticipation(ledger, s, change.participation, now).also {
-                change.ringsHere?.let { on -> bindHere(ledger, s, change.participation.alarmId, on, now) }
+            is AccountChange.ParticipationChanged -> takeParticipation(ledger, s, change.participation, now).also { taken ->
+                if (taken in TAKEN) change.ringsHere?.let { on -> bindHere(ledger, s, change.participation.alarmId, on, now) }
                 reconcileAndApply(ledger, s, change.participation.alarmId, now)
             }
             is AccountChange.ConsentChanged -> takeParticipation(ledger, s, change.participation, now)
@@ -955,6 +955,8 @@ class EngineCore(
     fun applySnapshot(userId: String, snapshot: AccountSnapshot): SnapshotApplied? {
         val ledger = ledgerAccess() ?: return null
         val s = accountSession(ledger)?.takeIf { it.userId == userId } ?: return null
+        // Read with the session the account has here now (I3-4 review M2): not one ended (and begun again) meanwhile.
+        if (ledger.session(s.ns)?.session_epoch != snapshot.sessionEpoch) return null
         val now = clock.now()
         val restored = ledger.logWentBack(s.ns, snapshot.cursor)
         val eventId = "snapshot:${snapshot.cursor}"
@@ -991,19 +993,25 @@ class EngineCore(
      * An alarm as the server has it: its definition ([define]), this user's participation and this device's binding, then its
      * occurrences (re-judged), then this user's member states and the remote effects still valid for them — each against the
      * occurrence it names here, if there is one. [restored]: the server went back — its participation replaces the copy here.
+     * The binding is as new as the participation it came with (the server bumps the participation for it): it is taken only with
+     * that participation (I3-4 review M1). Every state and effect is its own item for the reducer's duplicate check (review H1).
      */
     private fun takeAlarm(
         ledger: LocalLedger, s: EngineSession, alarm: ServerAlarm, eventId: String, now: Instant, restored: Boolean = false, define: (ServerAlarm) -> Outcome,
     ): Outcome {
         val id = alarm.definition.id
         val outcome = define(alarm)
-        alarm.participation?.let { takeParticipation(ledger, s, it, now, restored) }
-        alarm.ringsHere?.let { bindHere(ledger, s, id, it, now) }
+        val joined = alarm.participation?.let { takeParticipation(ledger, s, it, now, restored) }
+        if (joined in TAKEN) alarm.ringsHere?.let { bindHere(ledger, s, id, it, now) }
         reconcileAndApply(ledger, s, id, now)
         alarm.ownStates.forEach { (occurrenceId, state) ->
-            ledger.occurrence(s.ns, occurrenceId)?.let { memberEvent(ledger, s, ledger.planned(it), MemberEvent.ServerState(eventId, alarm.membershipEpoch, state, now), now) }
+            ledger.occurrence(s.ns, occurrenceId)?.let {
+                memberEvent(ledger, s, ledger.planned(it), MemberEvent.ServerState("$eventId:state:$occurrenceId", alarm.membershipEpoch, state, now), now)
+            }
         }
-        alarm.effects.forEach { effect -> ledger.occurrence(s.ns, effect.occurrenceId)?.let { remoteEffect(ledger, s, ledger.planned(it), eventId, effect, now) } }
+        alarm.effects.forEach { effect ->
+            ledger.occurrence(s.ns, effect.occurrenceId)?.let { remoteEffect(ledger, s, ledger.planned(it), "$eventId:effect:${effect.effectId}", effect, now) }
+        }
         return outcome
     }
 
@@ -1333,6 +1341,8 @@ class EngineCore(
     companion object {
         /** An account's namespace: `account:<userId>` (the network side's `AccountLedger.ns` is the same). */
         const val ACCOUNT_NS = "account:"
+        /** An account change's part that was taken or already held: what came with it (a binding) may follow. */
+        private val TAKEN = setOf(Outcome.APPLIED, Outcome.DUPLICATE)
         fun accountNs(accountId: String) = "$ACCOUNT_NS$accountId"
 
         /** Placeholder user for DE replays; merges into CE always use the session user. */

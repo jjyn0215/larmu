@@ -178,7 +178,7 @@ class EngineSyncTest {
     // ---------------- the snapshot ----------------
 
     private fun snapshot(cursor: Long, vararg alarms: ServerAlarm, receiving: Boolean = true, tombstones: List<AccountChange.AlarmDeleted> = emptyList()) =
-        rig.core.applySnapshot(user, app.larmu.sync.AccountSnapshot(cursor, device, receiving, emptyList(), alarms.toList(), tombstones))
+        rig.core.applySnapshot(user, app.larmu.sync.AccountSnapshot(cursor, rig.ledger.session(ns)!!.session_epoch, device, receiving, emptyList(), alarms.toList(), tombstones))
     private fun groupAlarm(revision: Long, participation: Participation? = joined()) = ServerAlarm(def(revision), participation = participation, membershipEpoch = 2)
 
     /** The first snapshot makes the cursor and arms what the account sees; the revision held is said back (G1). */
@@ -189,7 +189,10 @@ class EngineSyncTest {
         assertFalse(applied.restored)
         assertEquals(40L, rig.ledger.cursor(ns))
         assertEquals(2, groupArmed().size)
-        assertNull(rig.core.applySnapshot(other, app.larmu.sync.AccountSnapshot(41, device, true, emptyList(), emptyList(), emptyList())), "never another account's")
+        assertNull(rig.core.applySnapshot(other, app.larmu.sync.AccountSnapshot(41, 1, device, true, emptyList(), emptyList(), emptyList())), "never another account's")
+        assertNull(rig.core.applySnapshot(user, app.larmu.sync.AccountSnapshot(41, 7, device, true, emptyList(), emptyList(), emptyList())),
+            "read with another session (ended and begun again meanwhile): not applied")
+        assertEquals(40L, rig.ledger.cursor(ns))
     }
 
     /** An alarm here the account no longer sees (its group left): forgotten, its unstarted occurrences released, a started ring left to end. */
@@ -256,5 +259,64 @@ class EngineSyncTest {
         assertTrue(groupArmed().isEmpty())
         snapshot(42, groupAlarm(2), receiving = true)
         assertTrue(occ("2026-10-21T08:00") in groupArmed())
+    }
+
+    // ---------------- I3-4 review (alt2) ----------------
+
+    private fun consenting(revision: Long = 3) = joined(revision).copy(allowRemoteDismiss = true, dismissConsentEpoch = 4)
+    private fun dismissal(id: String, epoch: Long, occurrenceId: String) =
+        app.larmu.shared.domain.RemoteEffect(id, "origin-$id", occurrenceId, user, app.larmu.shared.domain.ActionType.DISMISS, epoch, 2, kst("2026-10-20T08:02"))
+
+    /**
+     * H1: the member state and the effects that travel with an alarm each count as their own item: a state and an effect of the
+     * same occurrence (the snapshot after a 410), or two effects, all reach the reducer — the remote dismissal is not lost.
+     */
+    @Test fun aStateAndAnEffectOfOneOccurrenceBothApply() {
+        signedIn()
+        snapshot(40, ServerAlarm(def(2), participation = consenting(), membershipEpoch = 2))
+        rig.advance(kst("2026-10-20T08:00") - rig.clock.now)
+        val today = occ("2026-10-20T08:00")
+        fire(today)
+        val state = OwnState(OwnKind.NONE, null, 0, 0, 1)
+        snapshot(41, ServerAlarm(def(2), participation = consenting(), ownStates = listOf(today to state),
+            effects = listOf(dismissal("f1", 4, today)), membershipEpoch = 2))
+        assertFalse(rig.ringing.active.containsKey(today), "the remote dismissal applied")
+        assertEquals(app.larmu.shared.domain.ResponseVisibility.Source.GROUP_APPLIED, rig.ledger.loadMember(ns, today, user)!!.dismissSource)
+    }
+
+    @Test fun twoEffectsOfOneOccurrenceBothReachTheReducer() {
+        signedIn()
+        upsert(2, participation = consenting())
+        rig.advance(kst("2026-10-20T08:00") - rig.clock.now)
+        val today = occ("2026-10-20T08:00")
+        fire(today)
+        apply(AccountChange.AlarmUpserted(ServerAlarm(def(2), participation = consenting(),
+            effects = listOf(dismissal("f1", 3, today), dismissal("f2", 4, today)), membershipEpoch = 2))) // the first is stale
+        assertFalse(rig.ringing.active.containsKey(today), "the second, valid one is not taken for a duplicate")
+    }
+
+    /** M1: a binding is as old as the participation it came with (the server bumps it): one that came with an older one changes nothing. */
+    @Test fun aBindingWithAnOlderParticipationChangesNothing() {
+        signedIn()
+        upsert(2)
+        assertEquals(Outcome.APPLIED, apply(AccountChange.ParticipationChanged(joined(5), ringsHere = false)))
+        assertTrue(groupArmed().isEmpty())
+        assertEquals(Outcome.STALE, apply(AccountChange.ParticipationChanged(joined(4), ringsHere = true)), "delivered out of order")
+        assertTrue(groupArmed().isEmpty(), "the newer binding (off) stands")
+        snapshot(40, ServerAlarm(def(2), participation = joined(4), ringsHere = true, membershipEpoch = 2))
+        assertTrue(groupArmed().isEmpty(), "an older snapshot does not turn it back on either")
+        assertEquals(Outcome.APPLIED, apply(AccountChange.ParticipationChanged(joined(6), ringsHere = true)))
+        assertEquals(2, groupArmed().size)
+    }
+
+    /** L1: the card says the account's alarm does not ring here while this device does not receive the account's alarms. */
+    @Test fun theCardSaysNotHereWhileThisDeviceDoesNotReceive() {
+        val mine = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", local))!!
+        signedIn()
+        upsert(2)
+        rig.core.withAccountLedger { it.applyServerReceive(ns, device, false) }
+        val cards = rig.core.alarmSummaries()!!.associateBy { it.definition.id }
+        assertFalse(cards.getValue(alarm).receiving, "the account's: not here")
+        assertTrue(cards.getValue(mine).receiving, "the local one: still here")
     }
 }

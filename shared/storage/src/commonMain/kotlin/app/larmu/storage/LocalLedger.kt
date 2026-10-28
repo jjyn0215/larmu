@@ -224,7 +224,9 @@ class LocalLedger(
                 if (decision != Outcome.APPLIED) return@transactionWithResult decision
             }
             val incoming = (versions + definition.schedule).distinctBy { it.version }
-            val kept = record?.versions.orEmpty().filter { v -> incoming.none { it.version == v.version } }
+            // Restored (I3-4 review M3): a local version above the server's was written before the restore and goes; under the
+            // same number the server's content stands. Older local versions stay for the occurrences they may still own.
+            val kept = record?.versions.orEmpty().filter { v -> incoming.none { it.version == v.version } && (!restored || v.version < definition.scheduleVersion) }
             val merged = (kept + incoming).sortedBy { it.version }
             if (!merged.zipWithNext().all { (a, b) -> b.effectiveAt > a.effectiveAt }) return@transactionWithResult Outcome.REJECTED
             if (restored && record != null) defs.deleteVersions(ns, definition.id) // the server's versions replace what differs
@@ -884,9 +886,14 @@ class LocalLedger(
 
     fun cursor(ns: String): Long? = sync.selectCursor(ns).executeAsOneOrNull()
 
-    /** Cursors only move forward; a FULL_SYNC_REQUIRED (410) calls [resetCursor] explicitly. The high-water mark moves with them. */
+    /**
+     * The incremental sync read up to [eventSeq]: an existing cursor moves forward, the high-water mark with it. Only a snapshot
+     * makes a cursor ([takeSnapshotCursor]) — a page read for a namespace that ended (and began again) meanwhile makes none
+     * (I3-4 review M2). A FULL_SYNC_REQUIRED (410) calls [resetCursor] explicitly.
+     */
     fun advanceCursor(ns: String, eventSeq: Long, now: Instant) = db.transaction {
-        if (eventSeq > (cursor(ns) ?: -1)) sync.setCursor(Sync_cursor(ns, eventSeq, now.toEpochMilliseconds()))
+        val current = cursor(ns) ?: return@transaction
+        if (eventSeq > current) sync.setCursor(Sync_cursor(ns, eventSeq, now.toEpochMilliseconds()))
         if (eventSeq > (reached(ns) ?: -1)) sync.setReached(ns, eventSeq)
     }
 

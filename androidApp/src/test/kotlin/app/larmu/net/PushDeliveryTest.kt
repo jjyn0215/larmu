@@ -86,6 +86,7 @@ class PushDeliveryTest {
             override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
         })
         net.store.save(SessionStore.Session("s-1", userId, deviceId, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
+        net.ledger.start(userId, net.store.installationId, 3, deviceId) // the engine rings the account, as after sign-in or the start's align
         return net
     }
 
@@ -165,14 +166,14 @@ class PushDeliveryTest {
             }
         }
         val net = signedIn(server)
-        net.ledger.advanceCursor(user, 40)
+        app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
         val hint = envelope(MessageType.SYNC_FETCH_HINT, SyncFetchHint(alarm, 3, 42, SyncFetchReason.PAYLOAD_TOO_LARGE), "11111111-1111-4111-8111-000000000112")
         assertEquals(AckStatus.RECEIVED, net.receiver.onMessage(ProtocolCodec.toFcmData(hint))?.status)
         assertEquals(listOf("cursor=40&limit=100", "cursor=41&limit=100"), server.seen.filter { it.path == "/sync" }.map { it.query }, "both pages")
         assertEquals(42L, net.ledger.cursor(user))
     }
 
-    /** A session that changes during a fetch stops it: nothing is applied or moved for the account that left. */
+    /** A session that changes during a fetch stops it: nothing is applied or moved for the account that left; it is tried again with the new one. */
     @Test fun aSessionChangeDuringAFetchStopsIt() = runBlocking {
         lateinit var net: AndroidNetwork.Graph
         val server = Server { s ->
@@ -182,8 +183,8 @@ class PushDeliveryTest {
             } else json("{}")
         }
         net = signedIn(server)
-        net.ledger.advanceCursor(user, 40)
-        assertEquals(SyncFetcher.Result.SignedOut, net.fetcher.fetch())
+        app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
+        assertEquals(SyncFetcher.Result.Failed, net.fetcher.fetch())
         assertEquals(40L, net.ledger.cursor(user), "the account that left keeps its cursor")
     }
 
@@ -205,7 +206,7 @@ class PushDeliveryTest {
     @Test fun droppedMessagesAreFetched() = runBlocking {
         val server = Server { s -> if (s.path == "/sync") json("""{"events":[],"nextCursor":"40","hasMore":false}""") else json("{}") }
         val net = signedIn(server)
-        net.ledger.advanceCursor(user, 40)
+        app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
         net.receiver.onDeleted()
         assertEquals(1, server.seen.count { it.path == "/sync" })
         assertFalse(syncWork().any { it.state == WorkInfo.State.ENQUEUED })

@@ -81,6 +81,8 @@ sealed interface AccountChange {
  */
 data class AccountSnapshot(
     val cursor: Long,
+    /** The session it was read with: applied only while that session is the account's here. */
+    val sessionEpoch: Long,
     val deviceId: String,
     val receiving: Boolean,
     val sharing: List<Sharing>,
@@ -93,7 +95,7 @@ data class AccountSnapshot(
         /** [snapshot] for [userId]: this device's own binding and member states only. */
         fun of(snapshot: app.larmu.shared.protocol.SyncSnapshot, userId: String): AccountSnapshot {
             val device = snapshot.device.deviceId
-            return AccountSnapshot(snapshot.cursor, device, snapshot.device.alarmEnabled,
+            return AccountSnapshot(snapshot.cursor, snapshot.sessionEpoch, device, snapshot.device.alarmEnabled,
                 snapshot.groups.map { Sharing(it.groupId, it.shareResponse, it.shareRevision) },
                 snapshot.alarms.map { a -> serverAlarm(a.definition, a.versions, a.participation, a.binding, a.ownStates, a.effects, userId, device, a.membershipEpoch) },
                 snapshot.tombstones.map { AccountChange.AlarmDeleted(it.alarmId, it.revision, it.deletedAt) })

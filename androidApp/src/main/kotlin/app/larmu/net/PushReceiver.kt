@@ -150,7 +150,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                     return Result.Failed
                 }
             }
-            if (network.store.session.value?.userId != s.userId) return Result.SignedOut
+            changed(s)?.let { return it }
             var reached = cursor
             var held = false
             var resync = false
@@ -160,7 +160,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                 val decoded = ProtocolCodec.decodeForClient(event.toString())
                 val ok = decoded as? ProtocolCodec.ClientDecode.Ok
                 val handled = network.receiver.handle(decoded)
-                if (network.store.session.value?.userId != s.userId) return Result.SignedOut // signed out by it, or meanwhile
+                changed(s)?.let { return it } // signed out by it, or another session meanwhile
                 when (handled) {
                     Handled.Held -> { held = true; break } // a group not readable: the page stops here, tried again
                     Handled.NotOurs -> Unit
@@ -176,11 +176,11 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                 ok?.envelope?.eventSeq?.let { reached = maxOf(reached, it) }
                 if (resync) break
             }
-            network.ledger.queueAcks(s.userId, acks)
+            if (!held && !resync) reached = maxOf(reached, page.nextCursor)
+            // The page's ACKs and position, in one step and only while this fetch's session is still the account's here.
+            if (!network.ledger.pageRead(s.userId, s.epoch, acks, reached)) return changed(s) ?: Result.Failed
             if (readDevices) readDevices(s)
             if (resync) { network.ledger.resetCursor(s.userId); continue } // a snapshot, as asked
-            if (!held) reached = maxOf(reached, page.nextCursor)
-            if (reached > cursor) network.ledger.advanceCursor(s.userId, reached)
             if (held) return Result.Failed
             if (!page.hasMore) return Result.Done(applied, reached)
         }
@@ -194,21 +194,30 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
     private suspend fun snapshot(s: SessionStore.Session): Result? {
         var taken: app.larmu.engine.EngineCore.SnapshotApplied? = null
         val r = network.api.snapshot { snap ->
-            if (network.store.session.value?.userId != s.userId) return@snapshot
+            if (changed(s) != null) return@snapshot
             network.memberships.replace(s.userId, snap.groups.associate { it.groupId to it.membershipEpoch })
             taken = EngineHost.get(network.context).call { it.applySnapshot(s.userId, AccountSnapshot.of(snap, s.userId)) }
         }
-        if (network.store.session.value?.userId != s.userId) return Result.SignedOut
+        changed(s)?.let { return it }
         val snap = (r as? ApiResult.Ok)?.value ?: return Result.Failed
-        val applied = taken ?: return Result.Failed // CE locked, or the engine does not ring this account yet
+        val applied = taken ?: return Result.Failed // CE locked, the engine does not ring this account, or another session read it
         snap.profile.displayName.takeIf { it != network.store.session.value?.displayName }?.let(network.store::rename)
-        network.ledger.queueApplied(s.userId, snap.cursor, applied.held)
+        network.ledger.queueApplied(s.userId, s.epoch, snap.cursor, applied.held)
         return null
+    }
+
+    /**
+     * Null while the session this fetch began with is still this device's; else what the fetch ends with. Compared by token, not
+     * by account (I3-4 review M2): signed out and in again, or renewed, is another session — tried again with it.
+     */
+    private fun changed(s: SessionStore.Session): Result? {
+        val now = network.store.session.value ?: return Result.SignedOut
+        return if (now.token == s.token) null else Result.Failed
     }
 
     /** DEVICE_DISABLED (G4): this device's receiving was turned off elsewhere — read again, the account's alarms stop here. */
     private suspend fun readDevices(s: SessionStore.Session) {
-        network.api.devices { list -> if (network.store.session.value?.userId == s.userId) list.devices.forEach { network.ledger.serverReceive(s.userId, it.deviceId, it.alarmEnabled) } }
+        network.api.devices { list -> if (changed(s) == null) list.devices.forEach { network.ledger.serverReceive(s.userId, it.deviceId, it.alarmEnabled) } }
     }
 
     private companion object {

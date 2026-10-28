@@ -325,7 +325,8 @@ class SessionEndTest {
             }
         }
         val net = signedIn(server)
-        net.ledger.advanceCursor(user, 40)
+        net.ledger.start(user, net.store.installationId, 3, device)
+        app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
         net.ledger.queueAcks(user, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000202", app.larmu.shared.protocol.AckStatus.APPLIED)))
         AccountSyncWorker.enqueue(context, fetch = true)
         AccountSyncWorker.enqueue(context, fetch = false) // replaces the request, never the fetch asked for
@@ -358,7 +359,7 @@ class SessionEndTest {
             }
         }
         val net = signedIn(server)
-        net.ledger.advanceCursor(user, 40)
+        app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
         assertEquals(SyncFetcher.Result.Failed, net.fetcher.fetch())
         assertEquals(40L, net.ledger.cursor(user), "not past the event that waits")
     }

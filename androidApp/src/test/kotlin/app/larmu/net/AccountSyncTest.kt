@@ -171,7 +171,7 @@ class AccountSyncTest {
             }
         }
         val net = signedIn(server)
-        net.ledger.advanceCursor(user, 40)
+        app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
         assertEquals(SyncFetcher.Result.Done(0, 60), net.fetcher.fetch())
         assertEquals(listOf("/sync", "/sync/snapshot", "/sync"), server.seen.filter { it.path != "/sync/acks" }.map { it.path })
         assertEquals(3L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, alarm)!!.revision })
@@ -203,5 +203,26 @@ class AccountSyncTest {
         val later = System.currentTimeMillis() + 10_000
         while (!AccountSyncWorker.fetchPending(context) && System.currentTimeMillis() < later) Thread.sleep(20)
         assertTrue(AccountSyncWorker.fetchPending(context), "offline: WorkManager fetches once there is a network")
+    }
+
+    /**
+     * I3-4 review M2: signed out and in again (the same account) while a page was being read — nothing of that page lands in the
+     * new namespace (no cursor, no ACK): its first sync is still a snapshot. Sessions are compared by token, not by account.
+     */
+    @Test fun aPageReadAcrossASignOutAndInLeavesTheNewNamespaceAlone() = runBlocking {
+        lateinit var net: AndroidNetwork.Graph
+        val server = Server { s ->
+            if (s.path == "/sync") {
+                net.account.endHere(user) // signed out…
+                net.store.save(SessionStore.Session("s-2", user, device, 4, Instant.parse("2027-01-01T00:00:00Z"), "지윤")) // …and in again
+                net.ledger.start(user, net.store.installationId, 4, device)
+                json(page(41, hint(SyncFetchReason.PAYLOAD_TOO_LARGE, 41)))
+            } else json("""{"acks":1,"executions":0,"ignored":0}""")
+        }
+        net = signedIn(server)
+        EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(ns, 40, Clock.System.now()) }
+        assertIs<SyncFetcher.Result.Failed>(net.fetcher.fetch(), "another session now: tried again with it")
+        assertNull(net.ledger.cursor(user), "the new namespace starts with a snapshot")
+        assertEquals(0L, EngineHost.get(context).withLedger { it!!.outboxCount(ns, "PENDING") }, "no ACK of the old session's page")
     }
 }
