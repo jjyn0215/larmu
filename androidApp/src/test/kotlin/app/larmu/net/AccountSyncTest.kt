@@ -284,4 +284,26 @@ class AccountSyncTest {
         assertEquals("REVISION_CONFLICT" to LocalTime(6, 30), draft.rejectCode to draft.draft.rule.localTime)
         assertEquals(2L, draft.baseRevision)
     }
+
+    /** FR-003: an alarm made before sign-in, moved at the sign-in's question — the server keeps its ID, it moves here as it is. */
+    @Test fun anAlarmMadeBeforeSignInMovesToTheAccount() = runBlocking {
+        val zone = TimeZone.currentSystemDefault()
+        val rule = app.larmu.shared.domain.ScheduleRule(LocalTime(7, 0), app.larmu.shared.domain.WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date)
+        val wake = EngineHost.get(context).call { it.createLocalAlarm(app.larmu.engine.EngineCore.NewAlarm("Wake", rule))!! }
+        lateinit var importId: String
+        val server = Server { s ->
+            if (s.path == "/imports") {
+                importId = ProtocolJson.tolerant.decodeFromString(app.larmu.shared.protocol.ImportRequest.serializer(), s.body).importId
+                json("""{"importId":"$importId","items":[{"localAlarmId":"$wake","alarmId":"$wake","revision":"1"}]}""")
+            } else json("""{"acks":0,"executions":0,"ignored":0}""")
+        }
+        val net = signedIn(server)
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val port = AndroidAccountPort(activity, net)
+        assertEquals(1, port.moveToAccount(setOf(wake)))
+        assertTrue(server.seen.any { it.path == "/imports" && it.body.contains(wake) })
+        val local = EngineHost.get(context).withLedger { l -> l!!.sessions().first { it.account_id == null }.owner_ns }
+        assertNull(EngineHost.get(context).withLedger { it!!.loadRecord(local, wake) }, "not this install's any more")
+        assertEquals(user, EngineHost.get(context).withLedger { it!!.loadRecord(ns, wake)!!.definition!!.ownerUserId }, "the account's, the same ID")
+    }
 }

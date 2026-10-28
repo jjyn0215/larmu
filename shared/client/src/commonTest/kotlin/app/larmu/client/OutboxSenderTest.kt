@@ -82,6 +82,7 @@ class OutboxSenderTest {
                 s.path == "/devices/$DEVICE" -> json(device(enabled = false))
                 s.path.endsWith("/sharing") -> json(sharing())
                 s.path == "/sessions/revoke" -> respondNoContent()
+                s.path == "/imports" -> json("""{"importId":"i","items":[]}""")
                 else -> json("""{"ok":true}""")
             }
         }

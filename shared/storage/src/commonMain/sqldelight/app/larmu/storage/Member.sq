@@ -110,3 +110,28 @@ SELECT event_id FROM seen_event WHERE owner_ns = ? AND scope_id = ? ORDER BY ord
 
 deleteSeen:
 DELETE FROM seen_event WHERE owner_ns = ? AND scope_id = ?;
+
+-- I3-5: the member states of a moved alarm's occurrences become the account user's (before the occurrences move).
+moveMembers:
+UPDATE member_state SET owner_ns = :to, user_id = :toUser
+WHERE owner_ns = :from AND user_id = :fromUser AND occurrence_id IN (SELECT occurrence_id FROM occurrence WHERE owner_ns = :from AND alarm_id = :alarmId);
+
+moveJournal:
+UPDATE action_journal SET owner_ns = :to, user_id = :toUser
+WHERE owner_ns = :from AND user_id = :fromUser AND occurrence_id IN (SELECT occurrence_id FROM occurrence WHERE owner_ns = :from AND alarm_id = :alarmId);
+
+moveEffects:
+UPDATE effect_application SET owner_ns = :to, user_id = :toUser
+WHERE owner_ns = :from AND user_id = :fromUser AND occurrence_id IN (SELECT occurrence_id FROM occurrence WHERE owner_ns = :from AND alarm_id = :alarmId);
+
+moveMarks:
+UPDATE execution_mark SET owner_ns = :to, user_id = :toUser
+WHERE owner_ns = :from AND user_id = :fromUser AND occurrence_id IN (SELECT occurrence_id FROM occurrence WHERE owner_ns = :from AND alarm_id = :alarmId);
+
+-- Member scopes are "member:<occurrence>:<user>": the user part changes; the alarm's own scope only changes namespace.
+moveMemberSeen:
+UPDATE seen_event SET owner_ns = :to, scope_id = 'member:' || substr(scope_id, 8, 36) || ':' || :toUser
+WHERE owner_ns = :from AND scope_id IN (SELECT 'member:' || occurrence_id || ':' || :fromUser FROM occurrence WHERE owner_ns = :from AND alarm_id = :alarmId);
+
+moveAlarmSeen:
+UPDATE seen_event SET owner_ns = :to WHERE owner_ns = :from AND scope_id = 'alarm:' || :alarmId;

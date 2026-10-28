@@ -1,0 +1,135 @@
+package app.larmu.engine
+
+import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.OccurrenceId
+import app.larmu.shared.domain.Outcome
+import app.larmu.shared.domain.ScheduleRule
+import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.AlarmWrite
+import app.larmu.shared.protocol.ImportRequest
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.sync.AccountChange
+import app.larmu.sync.ServerAlarm
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * I3-5 (FR-003): this install's alarms moved to the account. `POST /imports` keeps the local ID when it is free, so the alarm
+ * moves as it is — its occurrence IDs, reservations, a ring in progress and its history — and one namespace holds it, never
+ * both. Until the server answered it rings here as before; what changed here meanwhile goes as a write. Under another ID the
+ * local copy goes the usual way; the sync arriving first moves it the same.
+ */
+class EngineImportTest {
+    private val seoul = TimeZone.of("Asia/Seoul")
+    private fun kst(text: String): Instant = LocalDateTime.parse(text).toInstant(seoul)
+    private val rig = EngineRig(kst("2026-10-20T06:00"))
+    private val user = "00000000-0000-4000-8000-0000000000aa"
+    private val device = "00000000-0000-4000-8000-0000000000d1"
+    private val ns = EngineCore.accountNs(user)
+    private val daily = ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, "Asia/Seoul", LocalDate(2026, 10, 20))
+
+    @AfterTest fun close() = rig.close()
+
+    private fun signedIn() = assertTrue(rig.core.signIn(user, "android-1", 1, device))
+    private fun local() = rig.session().ns
+    private fun importRow() = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "IMPORT" }
+    private fun imported(row: app.larmu.storage.Outbox) = ProtocolJson.tolerant.decodeFromString(ImportRequest.serializer(), row.payload)
+    private fun occ(alarm: String, local: String) = OccurrenceId.of(alarm, 1, kst(local))
+    private fun writes() = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).filter { it.kind == "ALARM_WRITE" }
+        .map { ProtocolJson.tolerant.decodeFromString(AlarmWrite.serializer(), it.payload) }
+
+    @Test fun theImportKeepsTheAlarmAsItIsInTheAccountsNamespace() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        signedIn()
+        val armed = rig.os.armed.keys.toSet()
+        assertEquals(1, rig.core.moveToAccount(setOf(wake)))
+        assertEquals(0, rig.core.moveToAccount(setOf(wake)), "already on its way")
+        assertTrue(rig.core.alarmSummaries()!!.single().waiting, "저장 대기 until the server took it")
+        assertEquals(local(), rig.ledger.sessions().first { it.account_id == null }.owner_ns)
+        assertTrue(rig.ledger.loadRecord(local(), wake) != null, "still this install's: it rings here as before")
+        // The ring of today goes on while it moves.
+        rig.advance(kst("2026-10-20T07:00") - rig.clock.now)
+        val today = occ(wake, "2026-10-20T07:00")
+        rig.os.armed.remove(today); rig.core.onTrigger(today, TriggerKind.PLANNED)
+        assertTrue(rig.ringing.active.containsKey(today))
+        val rowId = importRow().id
+        assertTrue(rig.core.importAnswered(user, rowId, listOf(wake to (wake to 1L))))
+        assertNull(rig.ledger.loadRecord(local(), wake), "nothing of it left in this install's namespace")
+        assertTrue(rig.ledger.occurrences(local(), wake).isEmpty())
+        assertEquals(user to 1L, rig.ledger.loadRecord(ns, wake)!!.let { it.definition!!.ownerUserId to it.revision })
+        assertTrue(rig.ringing.active.containsKey(today), "the ring in progress is not interrupted")
+        assertTrue(armed.minus(today).all { it in rig.os.armed.keys }, "the same reservations (the same IDs)")
+        assertEquals(1, rig.core.alarmSummaries()!!.size, "one alarm, not two")
+        assertFalse(rig.core.alarmSummaries()!!.single().waiting)
+        // From now on it is the account's: what is done to its ring goes with the account's session.
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.DISMISS))
+        assertEquals(1, rig.ledger.outboxCount(ns, "PENDING"))
+        assertFalse(rig.core.importAnswered(user, rowId, listOf(wake to (wake to 1L))), "once")
+    }
+
+    @Test fun whatChangedHereMeanwhileGoesAsAWrite() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        val gym = rig.core.createLocalAlarm(EngineCore.NewAlarm("Gym", daily.copy(localTime = LocalTime(8, 0))))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake, gym))
+        val row = importRow()
+        assertEquals(setOf(wake, gym), imported(row).alarms.map { it.localAlarmId }.toSet())
+        assertTrue(rig.core.editLocalAlarm(wake, "Wake", daily.copy(localTime = LocalTime(6, 30))))
+        assertTrue(rig.core.deleteLocalAlarm(gym))
+        assertTrue(rig.core.importAnswered(user, row.id, listOf(wake to (wake to 1L), gym to (gym to 1L))))
+        val sent = writes().associateBy { it.alarmId }
+        assertEquals(AlarmWrite.Op.UPDATE, sent.getValue(wake).op)
+        assertEquals(1L to LocalTime(7, 0), sent.getValue(wake).baseRevision to sent.getValue(wake).base!!.schedule.localTime, "on the import as the server took it")
+        assertEquals(LocalTime(6, 30), sent.getValue(wake).content!!.schedule.localTime)
+        assertEquals(AlarmWrite.Op.DELETE, sent.getValue(gym).op, "deleted here meanwhile: deleted there too")
+    }
+
+    @Test fun underAnotherIdTheLocalCopyGoesAndTheAccountsComesWithTheSync() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake))
+        val other = "8c9e6679-7425-40de-944b-e07fc1f90ae8"
+        assertTrue(rig.core.importAnswered(user, importRow().id, listOf(wake to (other to 1L))))
+        assertTrue(rig.ledger.loadRecord(local(), wake)!!.isTombstoned, "this install's copy deleted")
+        assertTrue(rig.os.armed.values.none { it.first.alarmId == wake })
+    }
+
+    /** The sync brings the account's alarm before the import's answer (that answer was lost): it is the same one, moved — not two. */
+    @Test fun theSyncArrivingFirstMovesItTheSame() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake))
+        rig.core.editLocalAlarm(wake, "Wake", daily.copy(localTime = LocalTime(6, 30))) // changed here meanwhile
+        val server = AlarmDefinition(wake, AlarmScope.PERSONAL, user, null, "Wake", 1, ScheduleVersion(1, kst("2026-10-20T06:00"), daily))
+        assertEquals(Outcome.DUPLICATE, rig.core.applyAccountChange(user, "11111111-1111-4111-8111-000000000501", AccountChange.AlarmUpserted(ServerAlarm(server))),
+            "moved at the revision the import made: held (its ACK says APPLIED)")
+        assertNull(rig.ledger.loadRecord(local(), wake))
+        assertEquals(1, rig.core.alarmSummaries()!!.size)
+        assertEquals(LocalTime(6, 30), writes().single().content!!.schedule.localTime, "the change made here still goes")
+        assertTrue(rig.core.importAnswered(user, importRow().id, listOf(wake to (wake to 1L))), "the late answer changes nothing")
+        assertEquals(1, rig.core.alarmSummaries()!!.size)
+    }
+
+    /** Signed in, a new personal alarm rings here at once and moves to the account by the same import (its ID kept). */
+    @Test fun aNewAlarmSignedInGoesToTheAccountByTheImport() {
+        signedIn()
+        val id = rig.core.saveLocalAlarm(null, EngineCore.NewAlarm("Run", daily))!!
+        assertTrue(rig.os.armed.values.any { it.first.alarmId == id })
+        assertEquals(listOf(id), imported(importRow()).alarms.map { it.localAlarmId })
+        assertTrue(rig.core.alarmSummaries()!!.single().waiting)
+    }
+}

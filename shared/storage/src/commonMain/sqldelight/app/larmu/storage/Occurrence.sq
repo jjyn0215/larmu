@@ -74,3 +74,7 @@ ORDER BY planned_at_ms;
 selectArmed:
 SELECT occurrence_id, alarm_id, desired_state, desired_at_ms FROM occurrence
 WHERE owner_ns = ? AND desired_state IN ('ARMED', 'SNOOZE_ARMED') ORDER BY desired_at_ms;
+
+-- I3-5: a moved alarm's occurrences keep their IDs (the import kept the alarm's): one namespace holds them, never both.
+moveOccurrences:
+UPDATE occurrence SET owner_ns = :to WHERE owner_ns = :from AND alarm_id = :alarmId;

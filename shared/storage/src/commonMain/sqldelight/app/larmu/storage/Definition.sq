@@ -140,3 +140,18 @@ DELETE FROM definition_draft WHERE owner_ns = ? AND alarm_id = ?;
 
 countDrafts:
 SELECT count(*) FROM definition_draft WHERE owner_ns = ?;
+
+-- I3-5: an alarm made before sign-in moved to the account (POST /imports kept its ID): its rows change namespace, it is the
+-- account's now (owner, the server's revision, confirmed).
+moveDefinition:
+UPDATE alarm_definition SET owner_ns = :to, owner_user_id = :toUser, revision = :revision, sync_state = 'CONFIRMED', base_revision = NULL
+WHERE owner_ns = :from AND alarm_id = :alarmId;
+
+moveVersions:
+UPDATE schedule_version SET owner_ns = :to WHERE owner_ns = :from AND alarm_id = :alarmId;
+
+moveRevisionMark:
+UPDATE revision_mark SET owner_ns = :to, revision = :revision WHERE owner_ns = :from AND aggregate_kind = 'ALARM' AND aggregate_id = :alarmId;
+
+moveDraft:
+UPDATE definition_draft SET owner_ns = :to WHERE owner_ns = :from AND alarm_id = :alarmId;

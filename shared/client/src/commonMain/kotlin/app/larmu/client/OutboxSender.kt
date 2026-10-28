@@ -6,6 +6,8 @@ import app.larmu.shared.protocol.AlarmCreate
 import app.larmu.shared.protocol.AlarmUpdate
 import app.larmu.shared.protocol.AlarmWrite
 import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.ImportRequest
+import app.larmu.shared.protocol.ImportResult
 import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.ParticipationDto
@@ -59,6 +61,12 @@ interface OutboxStore {
      * row was settled; false (a 2xx that cannot be read, or is about another alarm) leaves it, and the same key fetches the same answer.
      */
     fun answerAlarmWrite(entry: OutboxEntry, status: Int, body: String): Boolean = false
+
+    /**
+     * I3-5: `POST /imports` answered — [answer] maps each local alarm to the account's (the same ID when the server kept it);
+     * the store moves them with the row's end.
+     */
+    fun completeImport(entry: OutboxEntry, answer: ImportResult) = complete(entry, "")
 
     /**
      * Any other outcome, status as it came ([status] null: no usable answer). The store ends the row only when
@@ -256,6 +264,11 @@ class OutboxSender(
                 store.completeOptOut(row, answer)
             }
             "ALARM_WRITE" -> return store.answerAlarmWrite(row, 200, body)
+            "IMPORT" -> {
+                val sent = runCatching { read.decodeFromString(ImportRequest.serializer(), row.payload) }.getOrNull()
+                val answer = runCatching { read.decodeFromString(ImportResult.serializer(), body) }.getOrNull()?.takeIf { it.importId == sent?.importId } ?: return false
+                store.completeImport(row, answer)
+            }
             else -> store.complete(row, body)
         }
         return true

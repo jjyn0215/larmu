@@ -246,3 +246,11 @@ purgeJournal: DELETE FROM action_journal WHERE owner_ns = ?;
 purgeEffects: DELETE FROM effect_application WHERE owner_ns = ?;
 purgeMarks: DELETE FROM execution_mark WHERE owner_ns = ?;
 purgeSeen: DELETE FROM seen_event WHERE owner_ns = ?;
+
+-- I3-5: the moved personal alarm's own participation copy (its snooze length) becomes the account user's.
+moveConsent:
+UPDATE consent_state SET owner_ns = :to, user_id = :toUser WHERE owner_ns = :from AND alarm_id = :alarmId AND user_id = :fromUser;
+
+-- Open imports: a local alarm in one of them is moving to the account.
+selectOpenImports:
+SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'IMPORT' AND status = 'PENDING' ORDER BY id;

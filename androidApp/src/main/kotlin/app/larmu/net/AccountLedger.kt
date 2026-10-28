@@ -152,6 +152,10 @@ class AccountLedger(private val context: Context) {
         override fun completeReceiveOff(entry: OutboxEntry, answer: DeviceDto) { store { it.completeReceiveOff(entry, answer) } }
         override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) { store { it.completeShareOff(entry, answer) } }
         override fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto) { store { it.completeOptOut(entry, answer) } }
+        /** I3-5: the alarms the import kept are moved to the account here at once (the engine's, it re-judges them). */
+        override fun completeImport(entry: OutboxEntry, answer: app.larmu.shared.protocol.ImportResult) {
+            EngineHost.get(context).call { core -> core.importAnswered(userId, entry.id, answer.items.map { it.localAlarmId to (it.alarmId to it.revision) }) }
+        }
         /** I3-5: settled in the ledger and the alarm re-judged in the engine at once (its definition may have changed). */
         override fun answerAlarmWrite(entry: OutboxEntry, status: Int, body: String): Boolean = EngineHost.get(context).call { core ->
             core.withAccountAlarm(alarmOf(entry)) { LedgerOutboxStore(it, ns(userId), userId).answerAlarmWrite(entry, status, body) }

@@ -28,7 +28,10 @@ import app.larmu.shared.domain.RemoteEffect
 import app.larmu.shared.domain.RingingContract
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.protocol.AlarmWrite
+import app.larmu.shared.protocol.ImportAlarm
 import app.larmu.shared.protocol.OccurrenceActionRequest
+import app.larmu.shared.protocol.ScheduleRuleDto
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.storage.AppliedState
 import app.larmu.storage.DeviceAlarmSetting
@@ -261,6 +264,89 @@ class EngineCore(
 
     private fun isAccount(s: EngineSession) = s.ns.startsWith(ACCOUNT_NS)
 
+    // ------------------------------------------------------------------ I3-5: alarms made before sign-in, moved to the account (FR-003)
+
+    /**
+     * Moving [alarmIds] — this install's personal alarms — to the signed-in account: one `POST /imports` queued. They ring here as
+     * before until the server answered ([importAnswered]: ownership moves after it). Returns how many are on their way (an alarm
+     * already in an open import is not queued twice); 0 signed out or while CE is locked.
+     */
+    fun moveToAccount(alarmIds: Set<String>): Int {
+        val ledger = ledgerAccess() ?: return 0
+        val account = accountSession(ledger) ?: return 0
+        val local = session(ledger)
+        val moving = ledger.importing(account.ns).keys
+        val alarms = alarmIds.filter { it !in moving }.mapNotNull { id ->
+            ledger.loadRecord(local.ns, id)?.definition?.takeIf { it.scope == AlarmScope.PERSONAL && !it.isDeleted }?.let { d ->
+                val r = d.schedule.rule
+                ImportAlarm(id, d.title, d.scheduleVersion, d.schedule.effectiveAt, ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled))
+            }
+        }
+        if (alarms.isEmpty()) return 0
+        ledger.queueImport(account.ns, newId(), alarms, clock.now())
+        log.event("IMPORT_QUEUED", "alarms" to alarms.size)
+        return alarms.size
+    }
+
+    /** This install's alarms on the 오늘 list's terms (the sign-in's question which to move, design `SH.migrate`); null while CE is locked. */
+    fun localAlarmSummaries(hidden: Set<String> = emptySet()): List<AlarmSummary>? {
+        val ledger = ledgerAccess() ?: return null
+        return summaries(ledger, session(ledger), hidden).filter { it.definition.scope == AlarmScope.PERSONAL }
+    }
+
+    /**
+     * `POST /imports` answered for the account [userId] ([mappings]: each local ID with the account's ID and revision). Under the
+     * same ID (the server kept the local UUID, as it does when it is free) the alarm moves here as it is — its rings, reservations
+     * and history with it ([LocalLedger.moveAlarm]); what changed here since the import was sent then goes as a write. Under
+     * another ID the server made a new alarm: this install's copy is deleted the usual way, the account's comes with the sync.
+     * False when it cannot be applied now (CE locked, another account here, the import not open any more).
+     */
+    fun importAnswered(userId: String, outboxId: Long, mappings: List<Pair<String, Pair<String, Long>>>): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val account = accountSession(ledger)?.takeIf { it.userId == userId } ?: return false
+        val sent = ledger.openImport(account.ns, outboxId) ?: return false
+        val local = session(ledger)
+        val now = clock.now()
+        mappings.forEach { (localId, target) ->
+            val (alarmId, revision) = target
+            val imported = sent.alarms.firstOrNull { it.localAlarmId == localId } ?: return@forEach
+            if (alarmId == localId) adopt(ledger, local, account, localId, revision, AlarmWrite.Content(imported.title, imported.schedule), now)
+            else ledger.loadRecord(local.ns, localId)?.definition?.takeIf { !it.isDeleted }?.let { deleteLocalAlarm(localId) }
+        }
+        ledger.completeImport(account.ns, outboxId)
+        project(ledger, now)
+        log.event("IMPORTED", "alarms" to mappings.size, "kept" to mappings.count { it.first == it.second.first })
+        return true
+    }
+
+    /**
+     * This install's alarm [alarmId] is the account's now: moved as it is (its open occurrence rows keep their IDs: one namespace
+     * holds them), at the server's [revision]. Changed here (or deleted) since it was sent as [imported]: that goes as a write on
+     * the server's revision, the imported content its base.
+     */
+    private fun adopt(ledger: LocalLedger, local: EngineSession, account: EngineSession, alarmId: String, revision: Long, imported: AlarmWrite.Content?, now: Instant) {
+        if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, revision)) return
+        val moved = ledger.loadRecord(account.ns, alarmId)?.definition ?: return
+        if (imported != null && (moved.isDeleted || ledger.contentOf(moved) != imported)) ledger.writePersonal(account.ns, moved, newId(), now, baseContent = imported)
+        reconcileAndApply(ledger, account, alarmId, now)
+        log.event("ALARM_MOVED", "alarmId" to alarmId)
+    }
+
+    /**
+     * An account alarm whose ID is one of this install's alarms reached the sync before the import's answer (the answer lost, or
+     * a later login of the same account): it is that alarm, imported — moved here before the server's definition is taken, so the
+     * two never ring side by side. What changed here since the import was sent goes on as a write.
+     */
+    private fun adoptFromLocal(ledger: LocalLedger, account: EngineSession, alarmId: String, now: Instant): AlarmDefinition? {
+        val local = session(ledger)
+        val here = ledger.loadRecord(local.ns, alarmId)?.definition ?: return null
+        val imported = ledger.importing(account.ns)[alarmId]?.let { AlarmWrite.Content(it.title, it.schedule) }
+        // At the revision the import made it (1): the server's definition is then taken when newer, as any.
+        if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION)) return null
+        log.event("ALARM_MOVED", "alarmId" to alarmId, "by" to "SYNC")
+        return here.copy(ownerUserId = account.userId).takeIf { imported != null && (it.isDeleted || ledger.contentOf(it) != imported) }
+    }
+
     /**
      * A personal alarm's change made here: this install's applies here only; the account's applies here at once and goes to the
      * server ([LocalLedger.writePersonal], I3-5 FR-015 — 로컬 반영·대기 표시, a 409 becomes a draft to compare).
@@ -335,7 +421,9 @@ class EngineCore(
      * Local first (FR-015): no server write is waited for. Returns the alarm ID, null when refused (locked, gone, invalid).
      */
     fun saveLocalAlarm(alarmId: String?, spec: NewAlarm): String? {
-        if (alarmId == null) return createLocalAlarm(spec)
+        // Signed in, a new personal alarm is born here (it rings at once, FR-015) and moves to the account by the import, which
+        // keeps its ID (I3-5).
+        if (alarmId == null) return createLocalAlarm(spec)?.also { moveToAccount(setOf(it)) }
         val ledger = ledgerAccess() ?: return null
         val s = sessionOf(ledger, alarmId) ?: return null
         val now = clock.now()
@@ -398,6 +486,8 @@ class EngineCore(
 
     private fun summaries(ledger: LocalLedger, s: EngineSession, hidden: Set<String>): List<AlarmSummary> {
         val open = ledger.openOccurrences(s.ns).filter { it.desired_at_ms != null }.groupBy { it.alarm_id }
+        // This install's alarms on their way to the account wait for the server too (I3-5).
+        val moving = if (isAccount(s)) emptySet() else accountSession(ledger)?.let { ledger.importing(it.ns).keys }.orEmpty()
         return ledger.alarmIds(s.ns).filter { it !in hidden }.mapNotNull { id ->
             val definition = ledger.loadRecord(s.ns, id)?.definition?.takeIf { !it.isDeleted } ?: return@mapNotNull null
             val row = open[id]?.minByOrNull { it.desired_at_ms!! }
@@ -408,7 +498,7 @@ class EngineCore(
             val consent = ledger.loadConsent(s.ns, id, s.userId)
             val allowed = consent?.let { c -> ActionType.entries.filter { t -> (c.confirmed.allows(t) && t !in c.pendingRevoke) || t in c.pendingGrant?.types.orEmpty() }.toSet() }
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent), next,
-                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), isAccount(s) && ledger.writePending(s.ns, id))
+                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving)
         }
     }
 
@@ -1016,7 +1106,12 @@ class EngineCore(
         ledger: LocalLedger, s: EngineSession, alarm: ServerAlarm, eventId: String, now: Instant, restored: Boolean = false, define: (ServerAlarm) -> Outcome,
     ): Outcome {
         val id = alarm.definition.id
+        val changedHere = adoptFromLocal(ledger, s, id, now)
         val outcome = define(alarm)
+        changedHere?.let { here ->
+            val imported = ledger.importing(s.ns)[id]?.let { AlarmWrite.Content(it.title, it.schedule) }
+            ledger.writePersonal(s.ns, here, newId(), now, baseContent = imported)
+        }
         val joined = alarm.participation?.let { takeParticipation(ledger, s, it, now, restored) }
         if (joined in TAKEN) alarm.ringsHere?.let { bindHere(ledger, s, id, it, now) }
         reconcileAndApply(ledger, s, id, now)
@@ -1372,6 +1467,8 @@ class EngineCore(
     companion object {
         /** An account's namespace: `account:<userId>` (the network side's `AccountLedger.ns` is the same). */
         const val ACCOUNT_NS = "account:"
+        /** The revision `POST /imports` gives the alarm it makes (I3-5). */
+        private const val IMPORTED_REVISION = 1L
         /** An account change's part that was taken or already held: what came with it (a binding) may follow. */
         private val TAKEN = setOf(Outcome.APPLIED, Outcome.DUPLICATE)
         fun accountNs(accountId: String) = "$ACCOUNT_NS$accountId"

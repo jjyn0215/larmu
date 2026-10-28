@@ -41,6 +41,8 @@ import app.larmu.shared.domain.SeenEvents
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.shared.protocol.AlarmWrite
 import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.ImportAlarm
+import app.larmu.shared.protocol.ImportRequest
 import app.larmu.shared.protocol.ScheduleRuleDto
 import app.larmu.shared.protocol.ConsentRevokeRequest
 import app.larmu.shared.protocol.ParticipationUpdate
@@ -303,14 +305,14 @@ class LocalLedger(
      * A row never tried yet takes the latest content (and [idempotencyKey]); one that may have reached the server stays as it is,
      * and its answer queues what changed since ([completeAlarmWrite]). False for an alarm that is not the account's personal one.
      */
-    fun writePersonal(ns: String, definition: AlarmDefinition, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
+    fun writePersonal(ns: String, definition: AlarmDefinition, idempotencyKey: String, now: Instant, baseContent: AlarmWrite.Content? = null): Boolean = db.transactionWithResult {
         val row = defs.selectDefinition(ns, definition.id).executeAsOneOrNull() ?: return@transactionWithResult false
         if (row.scope != AlarmScope.PERSONAL.name || definition.scope != AlarmScope.PERSONAL) return@transactionWithResult false
         val open = sync.selectOpenWrite(ns, definition.id).executeAsOneOrNull()
         val confirmed = row.sync_state == SyncState.CONFIRMED.name
         val baseRevision = if (confirmed) row.revision else row.base_revision ?: row.revision
         // The comparison's base: the confirmed content the first pending change started from, kept by every later one.
-        val base = open?.let { decodeWrite(it.payload).base } ?: if (confirmed) loadRecord(ns, definition.id)?.definition?.let(::writeContent) else null
+        val base = open?.let { decodeWrite(it.payload).base } ?: baseContent ?: if (confirmed) loadRecord(ns, definition.id)?.definition?.let(::writeContent) else null
         saveDefinition(ns, definition.copy(revision = baseRevision), SyncState.LOCAL_PENDING, baseRevision)
         val payload = encodeWrite(writeOf(definition, baseRevision, base))
         when {
@@ -451,6 +453,72 @@ class LocalLedger(
 
     private fun encodeWrite(w: AlarmWrite) = ProtocolJson.strict.encodeToString(AlarmWrite.serializer(), w)
     private fun decodeWrite(payload: String) = ProtocolJson.tolerant.decodeFromString(AlarmWrite.serializer(), payload)
+
+    // ---------------- alarms made before sign-in, moved to the account (I3-5, FR-003) ----------------
+
+    /**
+     * Moving [alarms] (this install's, made before sign-in) to the account's namespace [accountNs]: one IMPORT row, `POST /imports`
+     * with [importId] as its key. The alarms ring here as before until the server answered (FR-003: ownership moves after it).
+     */
+    fun queueImport(accountNs: String, importId: String, alarms: List<ImportAlarm>, now: Instant): Boolean {
+        if (alarms.isEmpty()) return false
+        val body = ProtocolJson.strict.encodeToString(ImportRequest.serializer(), ImportRequest(importId, alarms))
+        return sync.insertOutbox(accountNs, importId, OutboxKind.IMPORT.name, importId, body, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+    }
+
+    /** What the open imports of [accountNs] are moving: each local alarm's content as it was sent. */
+    fun importing(accountNs: String): Map<String, ImportAlarm> = sync.selectOpenImports(accountNs).executeAsList()
+        .flatMap { row -> runCatching { ProtocolJson.tolerant.decodeFromString(ImportRequest.serializer(), row.payload).alarms }.getOrDefault(emptyList()) }
+        .associateBy { it.localAlarmId }
+
+    /** The open import [outboxId] of [accountNs] as it was sent, null when it is not open any more (a repeat). */
+    fun openImport(accountNs: String, outboxId: Long): ImportRequest? {
+        val row = sync.selectOutboxById(outboxId).executeAsOneOrNull() ?: return null
+        require(row.owner_ns == accountNs && row.kind == OutboxKind.IMPORT.name) { "outbox row $outboxId is not an IMPORT of $accountNs" }
+        if (row.status != PENDING) return null
+        return ProtocolJson.tolerant.decodeFromString(ImportRequest.serializer(), row.payload)
+    }
+
+    /**
+     * The import kept the local alarm's ID ([alarmId]): its rows move from this install's namespace [from] (its local owner
+     * [fromUser]) to the account's [to] ([toUser]) in one transaction — its definition (the account's now, at the server's
+     * [revision], confirmed), versions, occurrences with their member states, journal, effects, marks and seen events,
+     * reservations, device setting and its participation copy. Its occurrence IDs stay and one namespace holds them, never
+     * both (the same IDs in two namespaces would be found in the wrong one). False when the account already holds the alarm or
+     * the local one is not here.
+     */
+    fun moveAlarm(from: String, fromUser: String, to: String, toUser: String, alarmId: String, revision: Long): Boolean = db.transactionWithResult {
+        if (defs.selectDefinition(from, alarmId).executeAsOneOrNull() == null) return@transactionWithResult false
+        if (defs.selectDefinition(to, alarmId).executeAsOneOrNull() != null || occ.selectOccurrencesForAlarm(to, alarmId).executeAsList().isNotEmpty()) {
+            return@transactionWithResult false
+        }
+        // What hangs on the occurrences first: they are found in [from] until they move.
+        device.moveReservations(to = to, from = from, alarmId = alarmId)
+        mem.moveMembers(to = to, toUser = toUser, from = from, fromUser = fromUser, alarmId = alarmId)
+        mem.moveJournal(to = to, toUser = toUser, from = from, fromUser = fromUser, alarmId = alarmId)
+        mem.moveEffects(to = to, toUser = toUser, from = from, fromUser = fromUser, alarmId = alarmId)
+        mem.moveMarks(to = to, toUser = toUser, from = from, fromUser = fromUser, alarmId = alarmId)
+        mem.moveMemberSeen(to = to, toUser = toUser, from = from, fromUser = fromUser, alarmId = alarmId)
+        mem.moveAlarmSeen(to = to, from = from, alarmId = alarmId)
+        occ.moveOccurrences(to = to, from = from, alarmId = alarmId)
+        defs.moveDefinition(to = to, toUser = toUser, revision = revision, from = from, alarmId = alarmId)
+        defs.moveVersions(to = to, from = from, alarmId = alarmId)
+        defs.moveRevisionMark(to = to, revision = revision, from = from, alarmId = alarmId)
+        defs.moveDraft(to = to, from = from, alarmId = alarmId)
+        device.moveDeviceSetting(to = to, from = from, alarmId = alarmId)
+        sync.moveConsent(to = to, toUser = toUser, from = from, alarmId = alarmId, fromUser = fromUser)
+        true
+    }
+
+    /** The import [outboxId]'s answer was applied: the row ends. */
+    fun completeImport(accountNs: String, outboxId: Long): Boolean = db.transactionWithResult {
+        openImport(accountNs, outboxId) ?: return@transactionWithResult false
+        sync.markOutboxDone(outboxId)
+        true
+    }
+
+    /** [definition]'s content as a write carries it. */
+    fun contentOf(definition: AlarmDefinition): AlarmWrite.Content = writeContent(definition)
 
     // ---------------- member state ----------------
 

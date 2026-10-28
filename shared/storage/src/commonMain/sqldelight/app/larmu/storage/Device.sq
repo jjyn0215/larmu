@@ -42,3 +42,11 @@ SELECT * FROM os_reservation WHERE owner_ns = ? ORDER BY trigger_at_ms, occurren
 purgeDeviceSettings: DELETE FROM device_alarm_setting WHERE owner_ns = ?;
 deleteDeviceSetting: DELETE FROM device_alarm_setting WHERE owner_ns = ? AND alarm_id = ?;
 purgeReservations: DELETE FROM os_reservation WHERE owner_ns = ?;
+
+-- I3-5: moved with its alarm to the account (before its occurrences move: the alarm's occurrences are read in [from]).
+moveDeviceSetting:
+UPDATE device_alarm_setting SET owner_ns = :to WHERE owner_ns = :from AND alarm_id = :alarmId;
+
+moveReservations:
+UPDATE os_reservation SET owner_ns = :to
+WHERE owner_ns = :from AND occurrence_id IN (SELECT occurrence_id FROM occurrence WHERE owner_ns = :from AND alarm_id = :alarmId);
