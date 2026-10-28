@@ -1,0 +1,179 @@
+package app.larmu.net
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import app.larmu.engine.EngineHost
+import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.OccurrenceId
+import app.larmu.shared.protocol.AlarmDefinitionDto
+import app.larmu.shared.protocol.Envelope
+import app.larmu.shared.protocol.MessageType
+import app.larmu.shared.protocol.ProtocolCodec
+import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.ScheduleDto
+import app.larmu.shared.protocol.SnapshotAlarm
+import app.larmu.shared.protocol.SyncFetchHint
+import app.larmu.shared.protocol.SyncFetchReason
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpResponseData
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * I3-4 on Android: the account's sync as the fetcher runs it — the first snapshot makes the cursor and arms what the account
+ * sees, the membership epochs and the account's name come with it, the revision held of each alarm is said back (G1); then the
+ * pages from its cursor. A RESYNC hint or a 410 takes a snapshot again (what is gone is forgotten); a DEVICE_DISABLED hint reads
+ * this device's receiving again and the account's alarms stop here.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class AccountSyncTest {
+    private val context: Application = ApplicationProvider.getApplicationContext()
+    private val user = "00000000-0000-4000-8000-0000000000aa"
+    private val device = "00000000-0000-4000-8000-0000000000d1"
+    private val group = "00000000-0000-4000-8000-00000000f00d"
+    private val alarm = "00000000-0000-4000-8000-0000000a1a43"
+    private val ns = AccountLedger.ns(user)
+
+    @Before fun exact() = ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest() }
+
+    private class Seen(val method: String, val path: String, val query: String, val body: String)
+    private class Server(val answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) {
+        val seen = mutableListOf<Seen>()
+        val http = HttpClient(MockEngine { req ->
+            val s = Seen(req.method.value, req.url.encodedPath.removePrefix("/api/v1"), req.url.encodedQuery, (req.body as? TextContent)?.text.orEmpty())
+            synchronized(seen) { seen += s }
+            answer(s)
+        })
+    }
+
+    private fun MockRequestHandleScope.json(body: String, status: Int = 200) = respond(body, HttpStatusCode.fromValue(status), headersOf(HttpHeaders.ContentType, "application/json"))
+
+    private fun signedIn(server: Server): AndroidNetwork.Graph {
+        val net = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
+            override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+        })
+        net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
+        net.ledger.start(user, net.store.installationId, 3, device)
+        return net
+    }
+
+    private val zone = TimeZone.currentSystemDefault()
+    private fun gym(revision: Long) = SnapshotAlarm(AlarmDefinitionDto(alarm, AlarmScope.PERSONAL, user, null, "Gym", revision,
+        ScheduleDto(1, Instant.parse("2026-10-01T00:00:00Z"), LocalTime(7, 0), 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true)), versions = emptyList())
+
+    private fun snapshot(cursor: Long, alarms: List<SnapshotAlarm>, receiving: Boolean = true, name: String = "지윤") = """{"cursor":"$cursor",""" +
+        """"generatedAt":"${Clock.System.now()}","profile":{"userId":"$user","displayName":"$name","uiLanguage":"ko","formatLocale":"ko-KR",""" +
+        """"displayZoneId":"Asia/Seoul","hourCycle":"H23","age16ConfirmedAt":"2026-10-01T00:00:00Z","agePolicyVersion":"2026-10","termsVersion":"draft-2026-10",""" +
+        """"privacyVersion":"draft-2026-10","profileRevision":"1"},"device":${device(receiving)},"sessionEpoch":"3",""" +
+        """"groups":[{"groupId":"$group","name":"Study","revision":"1","role":"MEMBER","memberCount":2,"archived":false,"membershipEpoch":"5",""" +
+        """"shareResponse":true,"shareRevision":"1"}],"alarms":[${alarms.joinToString(",") { ProtocolJson.strict.encodeToString(SnapshotAlarm.serializer(), it) }}],"tombstones":[]}"""
+
+    private fun device(receiving: Boolean) = """{"deviceId":"$device","platform":"ANDROID","alarmEnabled":$receiving,"hasPushToken":true,"createdAt":"2026-10-01T00:00:00Z"}"""
+
+    private fun page(nextCursor: Long, vararg events: String) = """{"events":[${events.joinToString(",")}],"nextCursor":"$nextCursor","hasMore":false}"""
+
+    private fun hint(reason: String, seq: Long) = ProtocolCodec.encodeEnvelope(Envelope(ProtocolCodec.SCHEMA_VERSION, "11111111-1111-4111-8111-0000000004%02d".format(seq),
+        MessageType.SYNC_FETCH_HINT.channel, MessageType.SYNC_FETCH_HINT, OccurrenceId.PLAN_ALGORITHM_VERSION, emptyList(), user, device, 3, null, null, device, 1, seq,
+        issuedAt = Clock.System.now(), payload = ProtocolCodec.encodePayload(SyncFetchHint(device, 1, seq, reason))))
+
+    private fun reserved() = EngineHost.get(context).withLedger { it!!.reservations(ns).size }
+
+    @Test fun theFirstFetchTakesTheSnapshotThenReadsOnFromItsCursor() = runBlocking {
+        val server = Server { s ->
+            when (s.path) {
+                "/sync/snapshot" -> json(snapshot(40, listOf(gym(2)), name = "지윤 김"))
+                "/sync" -> json(page(40))
+                "/sync/acks" -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+                else -> json("{}", 404)
+            }
+        }
+        val net = signedIn(server)
+        assertEquals(SyncFetcher.Result.Done(0, 40), net.fetcher.fetch())
+        assertEquals(listOf("/sync/snapshot", "/sync"), server.seen.map { it.path })
+        assertEquals("cursor=40&limit=100", server.seen.last().query, "on from the snapshot's cursor")
+        assertEquals(40L, net.ledger.cursor(user))
+        assertTrue(reserved() > 0, "the account's alarm is armed here")
+        assertEquals(mapOf(group to 5L), net.memberships.epochs(user))
+        assertEquals("지윤 김", net.store.session.value?.displayName, "the account's one name")
+        net.flush()
+        val report = server.seen.single { it.path == "/sync/acks" }.body
+        assertTrue(report.contains(""""alarms":[{"alarmId":"$alarm","appliedRevision":"2"}]"""), report)
+    }
+
+    @Test fun aResyncHintTakesASnapshotAgainAndForgetsWhatIsGone() = runBlocking {
+        var snapshots = 0
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(if (++snapshots == 1) snapshot(40, listOf(gym(2))) else snapshot(41, emptyList()))
+                s.path == "/sync" && s.query.startsWith("cursor=40") -> json(page(41, hint(SyncFetchReason.RESYNC, 41)))
+                s.path == "/sync" -> json(page(41))
+                else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+            }
+        }
+        val net = signedIn(server)
+        assertIs<SyncFetcher.Result.Failed>(net.fetcher.fetch(), "one snapshot per fetch: the second one is the next fetch's")
+        assertTrue(reserved() > 0)
+        assertNull(net.ledger.cursor(user), "the resync asked for a snapshot")
+        assertEquals(SyncFetcher.Result.Done(0, 41), net.fetcher.fetch())
+        assertEquals(2, snapshots)
+        assertEquals(0, reserved(), "the alarm the account no longer sees: forgotten, nothing armed")
+        assertNull(EngineHost.get(context).withLedger { it!!.loadRecord(ns, alarm) })
+    }
+
+    @Test fun aDeviceDisabledHintReadsThisDevicesReceivingAgain() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(gym(2))))
+                s.path == "/sync" && s.query.startsWith("cursor=40") -> json(page(42, hint(SyncFetchReason.DEVICE_DISABLED, 42)))
+                s.path == "/sync" -> json(page(42))
+                s.path == "/devices" -> json("""{"devices":[${device(false)}],"activeAlarmDevices":0,"alarmDeviceLimit":3}""")
+                else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+            }
+        }
+        val net = signedIn(server)
+        assertIs<SyncFetcher.Result.Done>(net.fetcher.fetch())
+        assertTrue(server.seen.any { it.path == "/devices" && it.method == "GET" })
+        assertEquals(false, net.ledger.receiving(user, device))
+        assertEquals(0, reserved(), "turned off elsewhere: nothing of the account is armed here")
+    }
+
+    @Test fun aGoneLogTakesASnapshotInTheSameFetch() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(60, listOf(gym(3))))
+                s.path == "/sync" && s.query.startsWith("cursor=40") -> json("""{"code":"FULL_SYNC_REQUIRED","messageKey":"x","requestId":"r"}""", 410)
+                s.path == "/sync" -> json(page(60))
+                else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+            }
+        }
+        val net = signedIn(server)
+        net.ledger.advanceCursor(user, 40)
+        assertEquals(SyncFetcher.Result.Done(0, 60), net.fetcher.fetch())
+        assertEquals(listOf("/sync", "/sync/snapshot", "/sync"), server.seen.filter { it.path != "/sync/acks" }.map { it.path })
+        assertEquals(3L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, alarm)!!.revision })
+    }
+}

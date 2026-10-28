@@ -41,6 +41,7 @@ import app.larmu.storage.RevocationError
 import app.larmu.storage.RingingModeSetting
 import app.larmu.storage.Session
 import app.larmu.sync.AccountChange
+import app.larmu.sync.AccountSnapshot
 import app.larmu.sync.RemoteApplier
 import app.larmu.sync.ServerAlarm
 import kotlin.time.Duration.Companion.milliseconds
@@ -938,15 +939,65 @@ class EngineCore(
         return outcome
     }
 
+    /** What a snapshot left here: whether the server was found restored, the definition revision held per snapshot alarm (G1), what was forgotten. */
+    data class SnapshotApplied(val restored: Boolean, val held: Map<String, Long>, val forgotten: Int)
+
+    /**
+     * `GET /sync/snapshot` (I3-4, PRD 6.4 복구) for the signed-in account [userId]: this device's receiving first (the alarms are
+     * judged with it: off ends the account's current rings here), sharing, every alarm the account sees ([takeAlarm] with the
+     * snapshot's guard: newer only — so a snapshot older than a copy here, a confirmed participation kept for a leave included,
+     * changes nothing), the tombstones; an alarm here the account no longer sees (its group left, deleted before the tombstone
+     * window) is forgotten, its unstarted occurrences released and its started ring left to end. Then the cursor is the
+     * snapshot's. A snapshot below where the cursor already was means the server was restored from a backup ([LocalLedger.logWentBack]):
+     * its values replace the ones here whatever the revision (a leave still queued moves onto the restored participation).
+     * Null while CE is locked or when [userId] is not the account here.
+     */
+    fun applySnapshot(userId: String, snapshot: AccountSnapshot): SnapshotApplied? {
+        val ledger = ledgerAccess() ?: return null
+        val s = accountSession(ledger)?.takeIf { it.userId == userId } ?: return null
+        val now = clock.now()
+        val restored = ledger.logWentBack(s.ns, snapshot.cursor)
+        val eventId = "snapshot:${snapshot.cursor}"
+        val receivedBefore = receives(ledger, s)
+        ledger.applyServerReceive(s.ns, snapshot.deviceId, snapshot.receiving)
+        if (receivedBefore && !receives(ledger, s)) ledger.alarmIds(s.ns).forEach { closeStarted(ledger, s, it, now) }
+        snapshot.sharing.forEach {
+            if (restored) ledger.replaceServerSharing(s.ns, it.groupId, it.shareResponse, it.shareRevision)
+            else ledger.applyServerSharing(s.ns, it.groupId, it.shareResponse, it.shareRevision)
+        }
+        snapshot.alarms.forEach { alarm ->
+            takeAlarm(ledger, s, alarm, eventId, now, restored) { ledger.applySnapshotAlarm(s.ns, it.definition, it.versions, restored) }
+        }
+        snapshot.tombstones.forEach { ledger.applyAlarmDelete(s.ns, eventId, it.alarmId, it.revision, it.deletedAt) }
+        val inSnapshot = snapshot.alarms.map { it.definition.id }.toSet()
+        val seen = inSnapshot + snapshot.tombstones.map { it.alarmId }
+        val lost = ledger.alarmIds(s.ns).filter { it !in seen && ledger.loadRecord(s.ns, it)?.isTombstoned == false }
+        lost.forEach { id ->
+            markCancelled(ledger, s, id, now, includeStarted = false)
+            ledger.forgetAlarm(s.ns, id)
+            reconcileAndApply(ledger, s, id, now)
+        }
+        ledger.alarmIds(s.ns).filter { it !in inSnapshot }.forEach { reconcileAndApply(ledger, s, it, now) } // the tombstones, the rest by receiving
+        ledger.takeSnapshotCursor(s.ns, snapshot.cursor, now)
+        project(ledger, now)
+        val held = snapshot.alarms.mapNotNull { a ->
+            ledger.loadRecord(s.ns, a.definition.id)?.takeIf { it.definition != null && !it.isTombstoned }?.let { a.definition.id to it.revision }
+        }.toMap()
+        log.event("SNAPSHOT", "alarms" to snapshot.alarms.size, "tombstones" to snapshot.tombstones.size, "forgotten" to lost.size, "restored" to restored)
+        return SnapshotApplied(restored, held, lost.size)
+    }
+
     /**
      * An alarm as the server has it: its definition ([define]), this user's participation and this device's binding, then its
      * occurrences (re-judged), then this user's member states and the remote effects still valid for them — each against the
-     * occurrence it names here, if there is one.
+     * occurrence it names here, if there is one. [restored]: the server went back — its participation replaces the copy here.
      */
-    private fun takeAlarm(ledger: LocalLedger, s: EngineSession, alarm: ServerAlarm, eventId: String, now: Instant, define: (ServerAlarm) -> Outcome): Outcome {
+    private fun takeAlarm(
+        ledger: LocalLedger, s: EngineSession, alarm: ServerAlarm, eventId: String, now: Instant, restored: Boolean = false, define: (ServerAlarm) -> Outcome,
+    ): Outcome {
         val id = alarm.definition.id
         val outcome = define(alarm)
-        alarm.participation?.let { takeParticipation(ledger, s, it, now) }
+        alarm.participation?.let { takeParticipation(ledger, s, it, now, restored) }
         alarm.ringsHere?.let { bindHere(ledger, s, id, it, now) }
         reconcileAndApply(ledger, s, id, now)
         alarm.ownStates.forEach { (occurrenceId, state) ->
@@ -956,9 +1007,12 @@ class EngineCore(
         return outcome
     }
 
-    /** This user's own participation (another member's is never stored here: REJECTED). */
-    private fun takeParticipation(ledger: LocalLedger, s: EngineSession, p: Participation, now: Instant): Outcome =
-        if (p.userId != s.userId) Outcome.REJECTED else ledger.applyServerConsent(s.ns, p).second
+    /** This user's own participation (another member's is never stored here: REJECTED); after a server restore it replaces the copy. */
+    private fun takeParticipation(ledger: LocalLedger, s: EngineSession, p: Participation, now: Instant, restored: Boolean = false): Outcome = when {
+        p.userId != s.userId -> Outcome.REJECTED
+        restored -> { ledger.replaceServerConsent(s.ns, p); Outcome.APPLIED }
+        else -> ledger.applyServerConsent(s.ns, p).second
+    }
 
     /** This device's binding of [alarmId] as the server has it (another device or the web chose where it rings): the receive switch here follows. */
     private fun bindHere(ledger: LocalLedger, s: EngineSession, alarmId: String, ringsHere: Boolean, now: Instant) {

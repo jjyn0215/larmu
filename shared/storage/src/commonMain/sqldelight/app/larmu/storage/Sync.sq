@@ -78,6 +78,13 @@ CREATE TABLE sync_cursor (
   updated_at_ms INTEGER NOT NULL
 );
 
+-- v11 (I3-4): the highest eventSeq this namespace's cursor ever reached. It outlives a 410 (which drops the cursor) and a logout
+-- that keeps queued rows: a snapshot whose cursor is below it means the server's log went back (restored from a backup).
+CREATE TABLE sync_reached (
+  owner_ns TEXT NOT NULL PRIMARY KEY,
+  event_seq INTEGER NOT NULL
+);
+
 CREATE TABLE session (
   owner_ns TEXT NOT NULL PRIMARY KEY,
   local_owner_id TEXT,
@@ -186,6 +193,12 @@ INSERT OR REPLACE INTO sync_cursor VALUES ?;
 resetCursor:
 DELETE FROM sync_cursor WHERE owner_ns = ?;
 
+selectReached:
+SELECT event_seq FROM sync_reached WHERE owner_ns = ?;
+
+setReached:
+INSERT OR REPLACE INTO sync_reached VALUES (?, ?);
+
 upsertSession:
 INSERT OR REPLACE INTO session VALUES ?;
 
@@ -211,6 +224,7 @@ purgeConsent: DELETE FROM consent_state WHERE owner_ns = :ns AND alarm_id NOT IN
 purgeDeviceReceive: DELETE FROM device_receive WHERE owner_ns = ?;
 purgeShareState: DELETE FROM share_state WHERE owner_ns = ?;
 purgeCursor: DELETE FROM sync_cursor WHERE owner_ns = ?;
+purgeReached: DELETE FROM sync_reached WHERE owner_ns = ?;
 purgeSession: DELETE FROM session WHERE owner_ns = ?;
 purgeDefinitions: DELETE FROM alarm_definition WHERE owner_ns = ?;
 purgeVersions: DELETE FROM schedule_version WHERE owner_ns = ?;

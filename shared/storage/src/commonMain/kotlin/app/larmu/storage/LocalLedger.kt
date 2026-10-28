@@ -249,11 +249,22 @@ class LocalLedger(
 
     /**
      * The server was restored from a backup (its log went back): its participation replaces the copy here whatever the revision
-     * (the queued revokes and leave are still read from the outbox and still win). A pending grant does not survive it.
+     * (the queued revokes and leave are still read from the outbox and still win). A pending grant does not survive it. A leave
+     * still queued here was not taken: it now goes on the restored participation (a new key) — unless the server has this user
+     * not participating any more, then it is done.
      */
     fun replaceServerConsent(ns: String, server: Participation): LocalConsent = db.transactionWithResult {
         sync.deleteConsent(ns, server.alarmId)
+        sync.selectOpenOptOut(ns, server.alarmId).executeAsOneOrNull()?.let { row ->
+            if (!server.optedIn) sync.markOutboxDone(row.id)
+            else sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
+        }
         LocalConsent(server, queuedConsentRevokes(ns, server.alarmId)).also { saveConsent(ns, it) }
+    }
+
+    /** The server was restored: its response sharing in [groupId] replaces the value here whatever the share revision. */
+    fun replaceServerSharing(ns: String, groupId: String, shareResponse: Boolean, shareRevision: Long) {
+        sync.upsertShareState(Share_state(ns, groupId, if (shareResponse) 1 else 0, shareRevision))
     }
 
     // ---------------- member state ----------------
@@ -869,12 +880,29 @@ class LocalLedger(
 
     fun cursor(ns: String): Long? = sync.selectCursor(ns).executeAsOneOrNull()
 
-    /** Cursors only move forward; a FULL_SYNC_REQUIRED (410) calls [resetCursor] explicitly. */
+    /** Cursors only move forward; a FULL_SYNC_REQUIRED (410) calls [resetCursor] explicitly. The high-water mark moves with them. */
     fun advanceCursor(ns: String, eventSeq: Long, now: Instant) = db.transaction {
         if (eventSeq > (cursor(ns) ?: -1)) sync.setCursor(Sync_cursor(ns, eventSeq, now.toEpochMilliseconds()))
+        if (eventSeq > (reached(ns) ?: -1)) sync.setReached(ns, eventSeq)
     }
 
+    /** The cursor goes (410: the next sync is a snapshot); how far it reached stays ([logWentBack]). */
     fun resetCursor(ns: String) { sync.resetCursor(ns) }
+
+    /** v11: the highest eventSeq the cursor of [ns] ever reached, null if it never had one. */
+    fun reached(ns: String): Long? = sync.selectReached(ns).executeAsOneOrNull()
+
+    /**
+     * Whether a snapshot at [snapshotCursor] is below where this namespace's cursor already was: the server's log went back
+     * (restored from a backup — a user's eventSeq never goes down otherwise). Its values then replace the ones here.
+     */
+    fun logWentBack(ns: String, snapshotCursor: Long): Boolean = (reached(ns) ?: return false) > snapshotCursor
+
+    /** A snapshot was applied: the cursor is its cursor, and so is the high-water mark (after a restore, the server's again). */
+    fun takeSnapshotCursor(ns: String, snapshotCursor: Long, now: Instant) = db.transaction {
+        sync.setCursor(Sync_cursor(ns, snapshotCursor, now.toEpochMilliseconds()))
+        sync.setReached(ns, snapshotCursor)
+    }
 
     fun saveSession(session: Session) { sync.upsertSession(session) }
     fun session(ns: String): Session? = sync.selectSession(ns).executeAsOneOrNull()
@@ -884,14 +912,16 @@ class LocalLedger(
      * Logout/account switch: removes exactly one namespace (reservations are cancelled by the adapter first), drafts included
      * (the user chose "초안 버리고 로그아웃"). Pending revocations and opt-outs stay for the same account's next login, and with a
      * leave the confirmed copy of that alarm's participation it was based on (I3 review 2): the answers after the next login (its
-     * revokes', the sync's) are judged against it, before any snapshot. [keepQueued] false (a deleted account, S1-d5): those go
-     * too — there is no next login to send them with.
+     * revokes', the sync's) are judged against it, before any snapshot — and how far its cursor reached, so that login's snapshot
+     * knows a server restored meanwhile ([logWentBack]). [keepQueued] false (a deleted account, S1-d5): those go too — there is
+     * no next login to send them with.
      */
     fun purgeNamespace(ns: String, keepQueued: Boolean = true) = db.transaction {
         listOf(if (keepQueued) sync::purgeOutbox else sync::purgeOutboxAll, sync::purgeDrafts, if (keepQueued) sync::purgeConsent else sync::purgeConsentAll, sync::purgeDeviceReceive, sync::purgeShareState, sync::purgeCursor,
             sync::purgeSession, sync::purgeDefinitions, sync::purgeVersions,
             sync::purgeRevisionMarks, sync::purgeOccurrences, sync::purgeMembers, sync::purgeJournal, sync::purgeEffects, sync::purgeMarks,
             sync::purgeSeen, device::purgeDeviceSettings, device::purgeReservations).forEach { it(ns) }
+        if (!keepQueued) sync.purgeReached(ns)
     }
 
     // ---------------- helpers ----------------

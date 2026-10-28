@@ -53,7 +53,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(10, AlarmDatabase.Schema.version)
+        assertEquals(11, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -286,6 +286,20 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 9, AlarmDatabase.Schema.version)
             assertEquals(fresh, d.schema())
             assertEquals(listOf("account:u1|u1|3|null"), d.strings("SELECT owner_ns, account_id, session_epoch, device_id FROM session", 4))
+        }
+    }
+
+    /** v10→v11 (I3-4): the cursor's high-water mark starts where each cursor is. */
+    @Test fun migrationFromV10KeepsHowFarTheCursorReached() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 10)
+            d.execute(null, "INSERT INTO sync_cursor VALUES ('account:u1', 42, 1000)", 0)
+            AlarmDatabase.Schema.migrate(d, 10, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
+            val ledger = LocalLedger(AlarmDatabase(d))
+            assertEquals(42L to 42L, ledger.cursor("account:u1") to ledger.reached("account:u1"))
         }
     }
 }

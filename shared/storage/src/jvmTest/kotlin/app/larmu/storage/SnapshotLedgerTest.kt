@@ -92,4 +92,36 @@ class SnapshotLedgerTest {
         assertTrue(ledger.occurrence(ns, started) != null, "its occurrences stay for a started ring")
         assertEquals(Outcome.APPLIED, ledger.applySnapshotAlarm(ns, def(4), emptyList()), "it can come back (joined again)")
     }
+
+    /** v11: how far the cursor reached outlives a 410 and a logout that keeps queued rows; a snapshot below it is a restored server. */
+    @Test fun aSnapshotBelowTheReachedCursorIsARestoredServer() {
+        assertTrue(!ledger.logWentBack(ns, 0), "never synced: nothing to compare with")
+        ledger.advanceCursor(ns, 40, t0)
+        ledger.resetCursor(ns) // 410
+        assertNull(ledger.cursor(ns))
+        assertEquals(40, ledger.reached(ns))
+        assertTrue(ledger.logWentBack(ns, 30))
+        assertTrue(!ledger.logWentBack(ns, 40) && !ledger.logWentBack(ns, 55), "the same or further: the log only moved on")
+        ledger.takeSnapshotCursor(ns, 30, t0)
+        assertEquals(30L to 30L, ledger.cursor(ns) to ledger.reached(ns), "after a restore the server's position is the mark again")
+        ledger.advanceCursor(ns, 45, t0)
+        ledger.purgeNamespace(ns) // logged out, queued rows kept
+        assertEquals(45, ledger.reached(ns), "the same account's next snapshot still knows")
+        ledger.purgeNamespace(ns, keepQueued = false) // deleted
+        assertNull(ledger.reached(ns))
+    }
+
+    /** After a restore a leave still queued here goes on the restored participation; a server without this user's participation ends it. */
+    @Test fun aRestoreMovesAQueuedLeaveOntoTheRestoredParticipation() {
+        val p = Participation(alarm, user, true, 7, 1, 5, allowRemoteDismiss = true, dismissConsentEpoch = 3)
+        ledger.saveConsent(ns, LocalConsent(p))
+        ledger.queueOptOut(ns, p, "optout-key-1", t0)
+        ledger.replaceServerConsent(ns, p.copy(revision = 5, dismissConsentEpoch = 2))
+        val row = AlarmDatabase(driver).syncQueries.selectOpenOptOut(ns, alarm).executeAsOne()
+        assertEquals("optout-key-1:r5", row.idempotency_key)
+        assertEquals(5, app.larmu.shared.protocol.ProtocolJson.tolerant.decodeFromString(app.larmu.shared.protocol.ParticipationUpdate.serializer(), row.payload).baseRevision)
+        assertTrue(ledger.optOutPending(ns, alarm), "still leaving")
+        ledger.replaceServerConsent(ns, p.copy(revision = 4, optedIn = false, dismissConsentEpoch = 2))
+        assertTrue(!ledger.optOutPending(ns, alarm), "the restored server has this user out already")
+    }
 }

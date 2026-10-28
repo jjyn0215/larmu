@@ -9,6 +9,8 @@ import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.ReceiverContext
 import app.larmu.shared.protocol.SessionRevoked
 import app.larmu.shared.protocol.SyncFetchHint
+import app.larmu.shared.protocol.SyncFetchReason
+import app.larmu.sync.AccountSnapshot
 import app.larmu.net.PushReceiver.Handled
 import app.larmu.sync.PushMessageAdapter
 import kotlinx.coroutines.runBlocking
@@ -110,11 +112,12 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
 }
 
 /**
- * The REST incremental sync (I2: `GET /sync?cursor=…`, PRD 6.4 복구) for a fetch hint, a state message FCM could not carry whole
- * or messages FCM dropped: page by page from the account's cursor, every event through [PushReceiver.handle] (the same checks
- * and reducer as FCM), their ACKs queued in one row per page, the cursor moved past what was applied. The account's cursor is made by its first snapshot (I3):
- * until then — and after a 410 FULL_SYNC_REQUIRED, which drops it — a fetch answers [Result.NeedsSnapshot] and reads nothing.
- * One fetch at a time; a session that changes meanwhile stops it.
+ * The account's sync (PRD 6.4 복구): its first snapshot (`GET /sync/snapshot`, I3-4) makes the cursor, then `GET /sync?cursor=…`
+ * page by page for a fetch hint, a message FCM could not carry whole or messages FCM dropped — every event through
+ * [PushReceiver.handle] (the same checks and reducer as FCM), their ACKs queued in one row per page, the cursor moved past what
+ * was applied. A 410 FULL_SYNC_REQUIRED (the log moved past the cursor) or a RESYNC hint (asked for from the devices screen)
+ * drops the cursor and a snapshot is taken again; a DEVICE_DISABLED hint reads this device's receiving again. One fetch at a
+ * time, at most one snapshot in it; a session that changes meanwhile stops it.
  */
 class SyncFetcher(private val network: AndroidNetwork.Graph) {
     private val running = Mutex()
@@ -122,28 +125,36 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
     sealed interface Result {
         /** Read up to the server's latest (or as far as this version applies). */
         data class Done(val applied: Int, val cursor: Long) : Result
-        /** No cursor (never synced, or the log moved past it): a snapshot is needed (I3). */
-        data object NeedsSnapshot : Result
         data object SignedOut : Result
-        /** Offline, a server error, or a group that could not be read: tried again (WorkManager, the next hint, the app). */
+        /** Offline, a server error, a group that could not be read, CE locked: tried again (WorkManager, the next hint, the app). */
         data object Failed : Result
     }
 
-    suspend fun fetch(): Result = running.withLock {
+    suspend fun fetch(): Result = running.withLock { pull() }
+
+    private suspend fun pull(): Result {
         val s = network.store.session.value ?: return Result.SignedOut
-        var cursor = network.ledger.cursor(s.userId) ?: return Result.NeedsSnapshot
         var applied = 0
+        var snapshotTaken = false
         while (true) {
+            val cursor = network.ledger.cursor(s.userId) ?: run {
+                if (snapshotTaken) return Result.Failed // the log moved past the snapshot just taken: later
+                snapshotTaken = true
+                snapshot(s)?.let { return it }
+                network.ledger.cursor(s.userId) ?: return Result.Failed
+            }
             val page = when (val r = network.api.syncPage(cursor, PAGE)) {
                 is ApiResult.Ok -> r.value
                 is ApiResult.Failure -> {
-                    if (r.status == 410) { network.ledger.resetCursor(s.userId); return Result.NeedsSnapshot }
+                    if (r.status == 410) { network.ledger.resetCursor(s.userId); continue }
                     return Result.Failed
                 }
             }
             if (network.store.session.value?.userId != s.userId) return Result.SignedOut
             var reached = cursor
             var held = false
+            var resync = false
+            var readDevices = false
             val acks = mutableListOf<AckRequest>()
             for (event in page.events) {
                 val decoded = ProtocolCodec.decodeForClient(event.toString())
@@ -156,18 +167,48 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                     is Handled.Done -> {
                         acks += handled.ack
                         if (handled.ack.status == AckStatus.APPLIED) applied++
+                        when ((ok?.payload as? SyncFetchHint)?.reason) {
+                            SyncFetchReason.RESYNC -> resync = true
+                            SyncFetchReason.DEVICE_DISABLED -> readDevices = true
+                        }
                     }
                 }
                 ok?.envelope?.eventSeq?.let { reached = maxOf(reached, it) }
+                if (resync) break
             }
             network.ledger.queueAcks(s.userId, acks)
+            if (readDevices) readDevices(s)
+            if (resync) { network.ledger.resetCursor(s.userId); continue } // a snapshot, as asked
             if (!held) reached = maxOf(reached, page.nextCursor)
             if (reached > cursor) network.ledger.advanceCursor(s.userId, reached)
-            cursor = reached
             if (held) return Result.Failed
-            if (!page.hasMore) break
+            if (!page.hasMore) return Result.Done(applied, reached)
         }
-        Result.Done(applied, cursor)
+    }
+
+    /**
+     * The account's snapshot, applied under the client's receive fence (it carries this device's receiving): the membership
+     * epochs, the account's one name, then everything else through the engine ([app.larmu.engine.EngineCore.applySnapshot]),
+     * which makes the cursor; the revision held of each alarm is said after (G1). Null when it was taken.
+     */
+    private suspend fun snapshot(s: SessionStore.Session): Result? {
+        var taken: app.larmu.engine.EngineCore.SnapshotApplied? = null
+        val r = network.api.snapshot { snap ->
+            if (network.store.session.value?.userId != s.userId) return@snapshot
+            network.memberships.replace(s.userId, snap.groups.associate { it.groupId to it.membershipEpoch })
+            taken = EngineHost.get(network.context).call { it.applySnapshot(s.userId, AccountSnapshot.of(snap, s.userId)) }
+        }
+        if (network.store.session.value?.userId != s.userId) return Result.SignedOut
+        val snap = (r as? ApiResult.Ok)?.value ?: return Result.Failed
+        val applied = taken ?: return Result.Failed // CE locked, or the engine does not ring this account yet
+        snap.profile.displayName.takeIf { it != network.store.session.value?.displayName }?.let(network.store::rename)
+        network.ledger.queueApplied(s.userId, snap.cursor, applied.held)
+        return null
+    }
+
+    /** DEVICE_DISABLED (G4): this device's receiving was turned off elsewhere — read again, the account's alarms stop here. */
+    private suspend fun readDevices(s: SessionStore.Session) {
+        network.api.devices { list -> if (network.store.session.value?.userId == s.userId) list.devices.forEach { network.ledger.serverReceive(s.userId, it.deviceId, it.alarmEnabled) } }
     }
 
     private companion object {

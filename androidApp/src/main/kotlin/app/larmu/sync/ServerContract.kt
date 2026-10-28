@@ -74,6 +74,33 @@ sealed interface AccountChange {
     data class SharingChanged(val groupId: String, val shareResponse: Boolean, val shareRevision: Long) : AccountChange
 }
 
+/**
+ * `GET /sync/snapshot` in domain terms (I3-4): one consistent read of everything the account may hold now — this device's
+ * receiving, response sharing per group, the alarms it sees (and the tombstones of the last 30 days) — and the cursor the
+ * incremental sync continues from.
+ */
+data class AccountSnapshot(
+    val cursor: Long,
+    val deviceId: String,
+    val receiving: Boolean,
+    val sharing: List<Sharing>,
+    val alarms: List<ServerAlarm>,
+    val tombstones: List<AccountChange.AlarmDeleted>,
+) {
+    data class Sharing(val groupId: String, val shareResponse: Boolean, val shareRevision: Long)
+
+    companion object {
+        /** [snapshot] for [userId]: this device's own binding and member states only. */
+        fun of(snapshot: app.larmu.shared.protocol.SyncSnapshot, userId: String): AccountSnapshot {
+            val device = snapshot.device.deviceId
+            return AccountSnapshot(snapshot.cursor, device, snapshot.device.alarmEnabled,
+                snapshot.groups.map { Sharing(it.groupId, it.shareResponse, it.shareRevision) },
+                snapshot.alarms.map { a -> serverAlarm(a.definition, a.versions, a.participation, a.binding, a.ownStates, a.effects, userId, device, a.membershipEpoch) },
+                snapshot.tombstones.map { AccountChange.AlarmDeleted(it.alarmId, it.revision, it.deletedAt) })
+        }
+    }
+}
+
 /** The protocol's alarm in domain terms, [deviceId]'s binding only. */
 fun serverAlarm(definition: app.larmu.shared.protocol.AlarmDefinitionDto, versions: List<app.larmu.shared.protocol.ScheduleDto>, participation: ParticipationDto?,
                 binding: BindingDto?, ownStates: List<OwnStateDto>, effects: List<EffectDto>, userId: String, deviceId: String, membershipEpoch: Long?) =

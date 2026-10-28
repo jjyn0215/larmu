@@ -174,4 +174,87 @@ class EngineSyncTest {
         rig.core.withAccountLedger { it.applyServerReceive(ns, "00000000-0000-4000-8000-0000000000d2", false) }
         assertEquals(2, rig.events("ACCOUNT_RECEIVING").count { it["on"] == false }, "the server's off and the queued one, not the other device's")
     }
+
+    // ---------------- the snapshot ----------------
+
+    private fun snapshot(cursor: Long, vararg alarms: ServerAlarm, receiving: Boolean = true, tombstones: List<AccountChange.AlarmDeleted> = emptyList()) =
+        rig.core.applySnapshot(user, app.larmu.sync.AccountSnapshot(cursor, device, receiving, emptyList(), alarms.toList(), tombstones))
+    private fun groupAlarm(revision: Long, participation: Participation? = joined()) = ServerAlarm(def(revision), participation = participation, membershipEpoch = 2)
+
+    /** The first snapshot makes the cursor and arms what the account sees; the revision held is said back (G1). */
+    @Test fun aSnapshotArmsTheAccountAndMakesTheCursor() {
+        signedIn()
+        val applied = snapshot(40, groupAlarm(2))!!
+        assertEquals(mapOf(alarm to 2L), applied.held)
+        assertFalse(applied.restored)
+        assertEquals(40L, rig.ledger.cursor(ns))
+        assertEquals(2, groupArmed().size)
+        assertNull(rig.core.applySnapshot(other, app.larmu.sync.AccountSnapshot(41, device, true, emptyList(), emptyList(), emptyList())), "never another account's")
+    }
+
+    /** An alarm here the account no longer sees (its group left): forgotten, its unstarted occurrences released, a started ring left to end. */
+    @Test fun anAlarmTheAccountNoLongerSeesIsForgotten() {
+        signedIn()
+        snapshot(40, groupAlarm(2))
+        rig.advance(kst("2026-10-20T08:00") - rig.clock.now)
+        val today = occ("2026-10-20T08:00")
+        fire(today)
+        assertEquals(1, snapshot(45)!!.forgotten)
+        assertNull(rig.ledger.loadRecord(ns, alarm), "forgotten, not tombstoned: it may come back")
+        assertTrue(groupArmed().isEmpty(), "nothing of it is armed any more")
+        assertTrue(rig.ringing.active.containsKey(today), "the ring that started ends as it would")
+        assertEquals(Outcome.APPLIED, upsert(2), "joined again: it comes back")
+    }
+
+    /** A tombstone in the snapshot wins; an alarm deleted here stays deleted when the snapshot still has it (older). */
+    @Test fun theSnapshotsTombstonesWin() {
+        signedIn()
+        snapshot(40, groupAlarm(2))
+        snapshot(41, tombstones = listOf(AccountChange.AlarmDeleted(alarm, 3, kst("2026-10-20T06:00"))))
+        assertTrue(rig.ledger.loadRecord(ns, alarm)!!.isTombstoned)
+        assertTrue(groupArmed().isEmpty())
+        val again = snapshot(42, groupAlarm(2))!!
+        assertTrue(groupArmed().isEmpty(), "no resurrection from an older copy")
+        assertTrue(again.held.isEmpty(), "a deleted alarm is not reported as held")
+    }
+
+    /**
+     * A snapshot older than what is here changes nothing — the confirmed participation kept through a logout for a leave included
+     * (it stays the leave's base) — unless the server was restored: below where the cursor already was, its values replace these.
+     */
+    @Test fun anOlderSnapshotIsStaleUnlessTheServerWasRestored() {
+        signedIn()
+        snapshot(40, groupAlarm(2, joined(5)))
+        rig.ledger.advanceCursor(ns, 50, rig.clock.now)
+        assertTrue(rig.core.optOut(alarm) != null)
+        rig.core.endAccount(ns) // logged out, the leave still queued: its copy kept
+        assertTrue(rig.core.signIn(user, "android-1", 2, device))
+        val stale = snapshot(55, groupAlarm(2, joined(4)))!!
+        assertFalse(stale.restored)
+        assertEquals(5, rig.ledger.loadConsent(ns, alarm, user)!!.confirmed.revision, "older than the kept copy: STALE")
+        assertTrue(rig.ledger.optOutPending(ns, alarm))
+        // Restored from a backup: the log is at 30 again, the server's participation is revision 3.
+        rig.ledger.resetCursor(ns)
+        val restored = snapshot(30, groupAlarm(1, joined(3)).copy(definition = def(1).copy(title = "Restored")))!!
+        assertTrue(restored.restored)
+        assertEquals("Restored", rig.ledger.loadRecord(ns, alarm)!!.definition!!.title, "the server's alarm whatever the revision")
+        assertEquals(3, rig.ledger.loadConsent(ns, alarm, user)!!.confirmed.revision)
+        assertTrue(rig.ledger.optOutPending(ns, alarm), "the leave still goes, on the restored participation")
+        assertEquals(30L, rig.ledger.cursor(ns))
+        assertFalse(snapshot(31, groupAlarm(1, joined(3)))!!.restored, "from there the log moves on")
+    }
+
+    /** The snapshot's receiving off ends the account's current ring here and arms nothing of it. */
+    @Test fun aSnapshotWithReceivingOffSilencesTheAccount() {
+        signedIn()
+        snapshot(40, groupAlarm(2))
+        rig.advance(kst("2026-10-20T08:00") - rig.clock.now)
+        val today = occ("2026-10-20T08:00")
+        fire(today)
+        snapshot(41, groupAlarm(2), receiving = false)
+        assertTrue(rig.ringing.active.isEmpty())
+        assertTrue(groupArmed().isEmpty())
+        snapshot(42, groupAlarm(2), receiving = true)
+        assertTrue(occ("2026-10-21T08:00") in groupArmed())
+    }
 }

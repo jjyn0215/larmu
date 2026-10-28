@@ -6,6 +6,7 @@ import app.larmu.client.OutboxStore
 import app.larmu.engine.EngineHost
 import app.larmu.shared.protocol.AckBatch
 import app.larmu.shared.protocol.AckRequest
+import app.larmu.shared.protocol.AlarmApplyReport
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolJson
@@ -65,6 +66,18 @@ class AccountLedger(private val context: Context) {
         val key = "ack:${first.eventId}:${first.status.name}" + if (acks.size > 1) ":${acks.size}" else ""
         val body = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(acks = acks))
         return onLedger { it.enqueue(ns(userId), OutboxItem(key, OutboxKind.ACK, first.eventId, body), Clock.System.now()) } == true
+    }
+
+    /**
+     * After a snapshot (I3-4, G1): the definition revision this device holds of each of its alarms ([held]), said with
+     * `POST /sync/acks` `alarms` in rows of 100 — there is no event to acknowledge for them. Keyed by the snapshot's cursor.
+     */
+    fun queueApplied(userId: String, snapshotCursor: Long, held: Map<String, Long>): Boolean {
+        val now = Clock.System.now()
+        return held.entries.chunked(ACK_BATCH).withIndex().map { (i, chunk) ->
+            val body = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(alarms = chunk.map { AlarmApplyReport(it.key, it.value) }))
+            onLedger { it.enqueue(ns(userId), OutboxItem("applied:$snapshotCursor:$i", OutboxKind.ACK, "snapshot:$snapshotCursor", body), now) } == true
+        }.all { it }
     }
 
     /** The account's event cursor (`GET /sync`); null before its first snapshot (I3). */
@@ -127,6 +140,8 @@ class AccountLedger(private val context: Context) {
     }
 
     companion object {
+        /** `POST /sync/acks` takes at most 100 of each kind. */
+        private const val ACK_BATCH = 100
         const val PREFIX = "account:"
         fun ns(userId: String) = "$PREFIX$userId"
     }

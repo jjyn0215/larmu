@@ -183,8 +183,8 @@ class PushReceiverTest {
         }
         val net = signedIn(server)
         net.ledger.start(user, net.store.installationId, 3, device) // the engine rings the account (its state goes there)
-        assertEquals(SyncFetcher.Result.NeedsSnapshot, net.fetcher.fetch(), "never synced: a snapshot first (I3)")
-        assertTrue(server.seen.none { it.path == "/sync" })
+        assertEquals(SyncFetcher.Result.Failed, net.fetcher.fetch(), "never synced: a snapshot first (I3-4), not readable here")
+        assertTrue(server.seen.none { it.path == "/sync" } && server.seen.any { it.path == "/sync/snapshot" })
         net.ledger.advanceCursor(user, 40)
         val hint = envelope(MessageType.SYNC_FETCH_HINT, SyncFetchHint(alarm, 3, 42, SyncFetchReason.PAYLOAD_TOO_LARGE), alarm, "11111111-1111-4111-8111-000000000012")
         assertEquals(AckStatus.RECEIVED, net.receiver.onMessage(ProtocolCodec.toFcmData(hint))?.status)
@@ -196,8 +196,9 @@ class PushReceiverTest {
         assertTrue(ackBodies(server).contains("11111111-1111-4111-8111-000000000010" to "APPLIED"))
         assertTrue(ackBodies(server).contains("11111111-1111-4111-8111-000000000011" to "APPLIED"))
         gone = true
-        assertEquals(SyncFetcher.Result.NeedsSnapshot, net.fetcher.fetch(), "the log moved past the cursor: snapshot")
+        assertEquals(SyncFetcher.Result.Failed, net.fetcher.fetch(), "the log moved past the cursor: a snapshot again")
         assertNull(net.ledger.cursor(user))
+        assertEquals(2, server.seen.count { it.path == "/sync/snapshot" })
     }
 
     /** I2: the FID goes to this device's row once per account and FID; a rotation goes again; signed out it waits. */

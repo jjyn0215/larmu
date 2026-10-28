@@ -1,0 +1,9 @@
+-- v10 -> v11 (I3-4 account sync): the highest eventSeq a namespace's cursor ever reached, kept when the cursor is dropped (410,
+-- a logout that keeps queued rows), so a snapshot below it is known as the server's log going back (restored from a backup).
+-- Existing cursors are where they reached. LedgerMigrationTest proves migrate(10->11) yields exactly the fresh v11 schema.
+CREATE TABLE sync_reached (
+  owner_ns TEXT NOT NULL PRIMARY KEY,
+  event_seq INTEGER NOT NULL
+);
+
+INSERT INTO sync_reached SELECT owner_ns, event_seq FROM sync_cursor;
