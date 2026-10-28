@@ -28,8 +28,8 @@ import kotlin.time.TimeSource
  *
  * A group message newer than the membership epoch this device knows (or of a group it does not know: joined elsewhere) is
  * checked after the groups are read again; while they cannot be, it waits — no STALE ACK for a group just joined (I2 review M2).
- * What the engine cannot apply from a message alone — a fetch hint, or state the sync owns (I3) — asks for the REST fetch. A
- * validated SESSION_REVOKED of this session ends the account here.
+ * The account's state (I3-4: an alarm, a participation, a consent, sharing) goes to the account's namespace; a fetch hint asks
+ * for the REST fetch. A validated SESSION_REVOKED of this session ends the account here.
  *
  * FCM gives a callback seconds of protected time: the ACK and the fetch are done before it returns, within [BUDGET]; what is
  * left goes to WorkManager ([AccountSyncWorker], network-constrained), never to a scope the process may lose (I2 review M1).
@@ -73,7 +73,7 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
             // gone when the caller would queue it). Ended already, or another session here since (I3-3 review L1): not ours any more.
             return if (network.revokedHere(s.token, payload.reason)) Handled.Done(ack, fetch = false) else Handled.NotOurs
         }
-        return Handled.Done(ack, fetch = payload is SyncFetchHint || ack.reason == SYNC_PENDING)
+        return Handled.Done(ack, fetch = payload is SyncFetchHint)
     }
 
     /**
@@ -102,8 +102,6 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
     }
 
     companion object {
-        /** The adapter's ACK reason for a state message the sync applies (I3). */
-        const val SYNC_PENDING = "SYNC_PENDING"
         /** The validator's: the message is for another install or account — not ours to acknowledge. */
         const val TARGET_MISMATCH = "TARGET_MISMATCH"
         /** What an FCM callback spends on the network before handing the rest to WorkManager (FCM allows about 20 s). */
@@ -114,8 +112,7 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
 /**
  * The REST incremental sync (I2: `GET /sync?cursor=…`, PRD 6.4 복구) for a fetch hint, a state message FCM could not carry whole
  * or messages FCM dropped: page by page from the account's cursor, every event through [PushReceiver.handle] (the same checks
- * and reducer as FCM), their ACKs queued in one row per page, the cursor moved past what was applied. State only the sync can apply
- * (I3) stops the page there, the cursor before it: nothing is skipped. The account's cursor is made by its first snapshot (I3):
+ * and reducer as FCM), their ACKs queued in one row per page, the cursor moved past what was applied. The account's cursor is made by its first snapshot (I3):
  * until then — and after a 410 FULL_SYNC_REQUIRED, which drops it — a fetch answers [Result.NeedsSnapshot] and reads nothing.
  * One fetch at a time; a session that changes meanwhile stops it.
  */
@@ -146,7 +143,6 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
             }
             if (network.store.session.value?.userId != s.userId) return Result.SignedOut
             var reached = cursor
-            var stopped = false
             var held = false
             val acks = mutableListOf<AckRequest>()
             for (event in page.events) {
@@ -158,7 +154,6 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                     Handled.Held -> { held = true; break } // a group not readable: the page stops here, tried again
                     Handled.NotOurs -> Unit
                     is Handled.Done -> {
-                        if (handled.ack.reason == PushReceiver.SYNC_PENDING && ok?.payload !is SyncFetchHint) { stopped = true; break } // the sync's (I3)
                         acks += handled.ack
                         if (handled.ack.status == AckStatus.APPLIED) applied++
                     }
@@ -166,11 +161,11 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                 ok?.envelope?.eventSeq?.let { reached = maxOf(reached, it) }
             }
             network.ledger.queueAcks(s.userId, acks)
-            if (!stopped && !held) reached = maxOf(reached, page.nextCursor)
+            if (!held) reached = maxOf(reached, page.nextCursor)
             if (reached > cursor) network.ledger.advanceCursor(s.userId, reached)
             cursor = reached
             if (held) return Result.Failed
-            if (stopped || !page.hasMore) break
+            if (!page.hasMore) break
         }
         Result.Done(applied, cursor)
     }

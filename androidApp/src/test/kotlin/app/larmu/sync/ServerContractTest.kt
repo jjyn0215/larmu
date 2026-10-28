@@ -240,6 +240,7 @@ class ServerContractTest {
                 return MemberReducer.Reduced(MemberOccurrence(occurrence, user, now, 2), Outcome.APPLIED)
             }
             override fun applyServerEvent(occurrenceId: String, event: MemberEvent): MemberReducer.Reduced? = null
+            override fun applyAccountChange(userId: String, eventId: String, change: AccountChange): Outcome? = null
         }
         var ctx: ReceiverContext? = ReceiverContext(user, device, 3, mapOf(group to 2))
         val adapter = PushMessageAdapter(applier, { ctx }, clock)
@@ -257,5 +258,35 @@ class ServerContractTest {
         assertEquals(AckStatus.UNSUPPORTED, adapter.onMessage(newer)!!.status)
         ctx = null
         assertNull(adapter.onMessage(stop("88888888-8888-4888-8888-888888888886")))
+    }
+
+    /** I3-4: the account's state goes to the engine for the session's account; its ACK says the revision held, or STALE; locked: it waits. */
+    @Test fun accountStateGoesToTheEngineWithItsAck() {
+        val changes = mutableListOf<Pair<String, AccountChange>>()
+        var outcome: Outcome? = Outcome.APPLIED
+        val applier = object : RemoteApplier {
+            override fun applyRemoteEffect(eventId: String, effect: RemoteEffect): MemberReducer.Reduced? = null
+            override fun applyServerEvent(occurrenceId: String, event: MemberEvent): MemberReducer.Reduced? = null
+            override fun applyAccountChange(userId: String, eventId: String, change: AccountChange): Outcome? { changes += userId to change; return outcome }
+        }
+        val adapter = PushMessageAdapter(applier, { ReceiverContext(user, device, 3, mapOf(group to 2)) }, clock)
+        val alarm = "55555555-5555-4555-8555-555555555551"
+        val definition = app.larmu.shared.protocol.AlarmDefinitionDto(alarm, app.larmu.shared.domain.AlarmScope.GROUP, null, group, "Study", 4,
+            app.larmu.shared.protocol.ScheduleDto(1, now, kotlinx.datetime.LocalTime(8, 0), 127, "Asia/Seoul", kotlinx.datetime.LocalDate(2026, 10, 20), enabled = true))
+        fun upsert(eventId: String, bindingDevice: String) = ProtocolCodec.toFcmData(Envelope(1, eventId, Channel.STATE, MessageType.ALARM_UPSERT, 1, emptyList(), user, device, 3,
+            group, 2, alarm, 4, 10, issuedAt = now, payload = ProtocolCodec.encodePayload(app.larmu.shared.protocol.AlarmUpsert(definition,
+                binding = app.larmu.shared.protocol.BindingDto(bindingDevice, alarm, false, 1)))))
+        val ack = adapter.onMessage(upsert("88888888-8888-4888-8888-888888888891", device))!!
+        assertEquals(AckStatus.APPLIED to 4L, ack.status to ack.appliedRevision)
+        val (to, change) = changes.single()
+        assertEquals(user, to)
+        assertEquals(false, (change as AccountChange.AlarmUpserted).alarm.ringsHere, "this device's binding")
+        assertEquals(2L, change.alarm.membershipEpoch)
+        adapter.onMessage(upsert("88888888-8888-4888-8888-888888888892", "22222222-2222-4222-8222-000000000009"))
+        assertNull((changes.last().second as AccountChange.AlarmUpserted).alarm.ringsHere, "another device's binding is not this one's")
+        outcome = Outcome.STALE
+        assertEquals(AckStatus.STALE to "STALE", adapter.onMessage(upsert("88888888-8888-4888-8888-888888888893", device))!!.let { it.status to it.reason })
+        outcome = null
+        assertNull(adapter.onMessage(upsert("88888888-8888-4888-8888-888888888894", device)), "CE locked: no ACK, it waits")
     }
 }

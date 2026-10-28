@@ -11,7 +11,8 @@ import app.larmu.engine.EngineHost
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.protocol.AckStatus
-import app.larmu.shared.protocol.AlarmDelete
+import app.larmu.shared.protocol.SyncFetchHint
+import app.larmu.shared.protocol.SyncFetchReason
 import app.larmu.shared.protocol.Channel
 import app.larmu.shared.protocol.Envelope
 import app.larmu.shared.protocol.MemberStateChanged
@@ -151,7 +152,7 @@ class PushDeliveryTest {
         assertEquals(WorkInfo.State.ENQUEUED, syncWork().single().state)
     }
 
-    /** State the sync owns (via FCM) fetches GET /sync — page after page while hasMore. */
+    /** A fetch hint (via FCM) fetches GET /sync — page after page while hasMore. */
     @Test fun stateTheSyncOwnsFetchesEveryPage() = runBlocking {
         val now = Clock.System.now()
         fun event(id: String, seq: Long) = ProtocolCodec.encodeEnvelope(envelope(MessageType.MEMBER_STATE_CHANGED,
@@ -165,8 +166,8 @@ class PushDeliveryTest {
         }
         val net = signedIn(server)
         net.ledger.advanceCursor(user, 40)
-        val deleted = envelope(MessageType.ALARM_DELETE, AlarmDelete(alarm, 3, now, now), "11111111-1111-4111-8111-000000000112")
-        assertEquals(PushReceiver.SYNC_PENDING, net.receiver.onMessage(ProtocolCodec.toFcmData(deleted))?.reason)
+        val hint = envelope(MessageType.SYNC_FETCH_HINT, SyncFetchHint(alarm, 3, 42, SyncFetchReason.PAYLOAD_TOO_LARGE), "11111111-1111-4111-8111-000000000112")
+        assertEquals(AckStatus.RECEIVED, net.receiver.onMessage(ProtocolCodec.toFcmData(hint))?.status)
         assertEquals(listOf("cursor=40&limit=100", "cursor=41&limit=100"), server.seen.filter { it.path == "/sync" }.map { it.query }, "both pages")
         assertEquals(42L, net.ledger.cursor(user))
     }

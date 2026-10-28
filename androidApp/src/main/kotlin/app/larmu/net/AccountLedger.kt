@@ -24,11 +24,12 @@ import kotlinx.datetime.Instant
 /**
  * The signed-in account's namespace (`account:<userId>`) in this device's ledger, as the network side uses it (I1): this
  * device's receiving and the response sharing as the server last answered them, an off queued at once (design/final 철회
- * outbox: kept on this device, sent first, ended only with its answer) and what sign-out removes. The engine's own use of the
- * namespace (the account's alarms) comes with the sync (I3). Every call runs on the engine thread ([EngineHost.withLedger]).
+ * outbox: kept on this device, sent first, ended only with its answer) and what sign-out removes. Every call runs on the engine
+ * thread; whatever turns this device's receiving off or on re-judges the account's alarms there (I3-4).
  */
 class AccountLedger(private val context: Context) {
-    private fun <T> onLedger(block: (LocalLedger) -> T): T? = EngineHost.get(context).withLedger { it?.let(block) }
+    /** On the engine thread; a change of this device's receiving is re-judged there at once (I3-4, [app.larmu.engine.EngineCore.withAccountLedger]). */
+    private fun <T> onLedger(block: (LocalLedger) -> T): T? = EngineHost.get(context).call { it.withAccountLedger(block) }
 
     /** This device's receiving as the app must treat it: off while an off is queued, else the server's value; null if never known. */
     fun receiving(userId: String, deviceId: String): Boolean? = onLedger { it.receiveEnabled(ns(userId), deviceId) }

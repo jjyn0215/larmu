@@ -40,7 +40,9 @@ import app.larmu.storage.OutboxKind
 import app.larmu.storage.RevocationError
 import app.larmu.storage.RingingModeSetting
 import app.larmu.storage.Session
+import app.larmu.sync.AccountChange
 import app.larmu.sync.RemoteApplier
+import app.larmu.sync.ServerAlarm
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -237,6 +239,15 @@ class EngineCore(
         val ledger = ledgerAccess() ?: return false
         val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
+        val closed = switchHere(ledger, s, alarmId, enabled, now)
+        reconcileAndApply(ledger, s, alarmId, now)
+        project(ledger, now)
+        log.event("RECEIVE_SWITCH", "alarmId" to alarmId, "enabled" to enabled, "closedStarted" to closed)
+        return true
+    }
+
+    /** The receive switch of [alarmId] here set to [enabled] ([setReceiving], or this device's binding from the server). Returns how many started rings it closed. */
+    private fun switchHere(ledger: LocalLedger, s: EngineSession, alarmId: String, enabled: Boolean, now: Instant): Int {
         val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, RingingModeSetting.SOUND, enabled)
         if (!enabled) markCancelled(ledger, s, alarmId, now, includeStarted = true)
         val closed = ledger.inTransaction {
@@ -244,10 +255,15 @@ class EngineCore(
             if (enabled) emptyList() else ledger.cancelStartedForOptOut(s.ns, alarmId, s.userId, now)
         }
         closed.forEach { release(ledger, s, it, now) }
-        reconcileAndApply(ledger, s, alarmId, now)
-        project(ledger, now)
-        log.event("RECEIVE_SWITCH", "alarmId" to alarmId, "enabled" to enabled, "closedStarted" to closed.size)
-        return true
+        return closed.size
+    }
+
+    /** The current ring or snooze of [alarmId] here ends — not a dismissal (a LOCAL_OPT_OUT tombstone, the member state kept). */
+    private fun closeStarted(ledger: LocalLedger, s: EngineSession, alarmId: String, now: Instant): Int {
+        markCancelled(ledger, s, alarmId, now, includeStarted = true)
+        val closed = ledger.cancelStartedForOptOut(s.ns, alarmId, s.userId, now)
+        closed.forEach { release(ledger, s, it, now) }
+        return closed.size
     }
 
     /**
@@ -642,11 +658,25 @@ class EngineCore(
         return decisions
     }
 
-    /** Group alarms ring only when opted in (and not opted out here since); any alarm only while this device's receive switch is on. */
+    /**
+     * Group alarms ring only when opted in (and not opted out here since); any alarm only while its receive switch here is on,
+     * and the account's only while this device receives them ([receives]).
+     */
     private fun eligible(ledger: LocalLedger, s: EngineSession, alarmId: String): Boolean {
         if (ledger.deviceSetting(s.ns, alarmId)?.enabled == false) return false
+        if (!receives(ledger, s)) return false
         val definition = ledger.loadRecord(s.ns, alarmId)?.definition ?: return true
         return joined(ledger, s, definition, ledger.loadConsent(s.ns, alarmId, s.userId))
+    }
+
+    /**
+     * I3-4: whether this device receives the account's alarms — its receive switch as the server last said it, off while an off
+     * from here waits (FR-025); not known yet counts as on. This install's local alarms are not the switch's: always.
+     */
+    private fun receives(ledger: LocalLedger, s: EngineSession): Boolean {
+        if (!s.ns.startsWith(ACCOUNT_NS)) return true
+        val device = ledger.session(s.ns)?.device_id ?: return true
+        return ledger.receiveEnabled(s.ns, device) != false
     }
 
     /** Personal alarms always; a group alarm when the confirmed participation is opted in and no opt-out from here waits (FR-008). */
@@ -852,9 +882,12 @@ class EngineCore(
         val ledger = ledgerAccess() ?: return null
         val now = clock.now()
         val (s, row) = occurrenceOf(ledger, effect.occurrenceId) ?: return null
-        val o = ledger.planned(row)
+        return remoteEffect(ledger, s, ledger.planned(row), eventId, effect, now).also { project(ledger, now) }
+    }
+
+    private fun remoteEffect(ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence, eventId: String, effect: RemoteEffect, now: Instant): MemberReducer.Reduced {
         val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)?.receiver(effect.type) ?: ReceiverConsent(false, 0, false, null)
-        return applyMemberEvent(ledger, s, o, MemberEvent.EffectDelivered(eventId, effect, consent, now), now)
+        return memberEvent(ledger, s, o, MemberEvent.EffectDelivered(eventId, effect, consent, now), now)
     }
 
     /** MEMBER_STATE_CHANGED / own-device commands / ACK results / revocations, through the shared reducer. */
@@ -864,13 +897,98 @@ class EngineCore(
         return applyMemberEvent(ledger, s, ledger.planned(row), event, clock.now())
     }
 
-    private fun applyMemberEvent(ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence, event: MemberEvent, now: Instant): MemberReducer.Reduced {
+    private fun applyMemberEvent(ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence, event: MemberEvent, now: Instant): MemberReducer.Reduced =
+        memberEvent(ledger, s, o, event, now).also { project(ledger, now) }
+
+    /** [event] through the shared reducer, the alarm re-judged; the Direct Boot copy is the caller's to project. */
+    private fun memberEvent(ledger: LocalLedger, s: EngineSession, o: PlannedOccurrence, event: MemberEvent, now: Instant): MemberReducer.Reduced {
         val reduced = ledger.reduceMember(s.ns, initialMember(ledger, s, o), event)
         if (reduced.state.status(now) != MemberStatus.RINGING) ringing.stop(o.id, StopReason.CLOSED)
         reconcileAndApply(ledger, s, o.alarmId, now)
-        project(ledger, now)
         log.event("SERVER_EVENT", "occurrenceId" to o.id, "event" to event::class.simpleName, "outcome" to reduced.outcome.name, "reason" to reduced.reason)
         return reduced
+    }
+
+    // ------------------------------------------------------------------ I3-4: the account's state from the sync
+
+    /**
+     * An account change from the sync (an ALARM_UPSERT/DELETE, a participation, a consent, sharing — FCM or `GET /sync`), in the
+     * signed-in account's namespace only. Each part through its own guard: the definition through the shared aggregate reducer
+     * (newer only, a tombstone wins), the participation and consent through [LocalConsent.applyServer] (newer only; queued
+     * revokes and a leave from here still win), sharing by its share revision. Then the alarm is re-judged here.
+     */
+    override fun applyAccountChange(userId: String, eventId: String, change: AccountChange): Outcome? {
+        val ledger = ledgerAccess() ?: return null
+        val s = accountSession(ledger)?.takeIf { it.userId == userId } ?: return null
+        val now = clock.now()
+        val outcome = when (change) {
+            is AccountChange.AlarmUpserted -> takeAlarm(ledger, s, change.alarm, eventId, now) { ledger.applyAlarmUpsert(s.ns, eventId, it.definition) }
+            is AccountChange.AlarmDeleted -> ledger.applyAlarmDelete(s.ns, eventId, change.alarmId, change.revision, change.deletedAt)
+                .also { reconcileAndApply(ledger, s, change.alarmId, now) }
+            is AccountChange.ParticipationChanged -> takeParticipation(ledger, s, change.participation, now).also {
+                change.ringsHere?.let { on -> bindHere(ledger, s, change.participation.alarmId, on, now) }
+                reconcileAndApply(ledger, s, change.participation.alarmId, now)
+            }
+            is AccountChange.ConsentChanged -> takeParticipation(ledger, s, change.participation, now)
+                .also { reconcileAndApply(ledger, s, change.participation.alarmId, now) }
+            is AccountChange.SharingChanged -> ledger.applyServerSharing(s.ns, change.groupId, change.shareResponse, change.shareRevision)
+        }
+        project(ledger, now)
+        log.event("ACCOUNT_CHANGE", "change" to change::class.simpleName, "outcome" to outcome.name)
+        return outcome
+    }
+
+    /**
+     * An alarm as the server has it: its definition ([define]), this user's participation and this device's binding, then its
+     * occurrences (re-judged), then this user's member states and the remote effects still valid for them — each against the
+     * occurrence it names here, if there is one.
+     */
+    private fun takeAlarm(ledger: LocalLedger, s: EngineSession, alarm: ServerAlarm, eventId: String, now: Instant, define: (ServerAlarm) -> Outcome): Outcome {
+        val id = alarm.definition.id
+        val outcome = define(alarm)
+        alarm.participation?.let { takeParticipation(ledger, s, it, now) }
+        alarm.ringsHere?.let { bindHere(ledger, s, id, it, now) }
+        reconcileAndApply(ledger, s, id, now)
+        alarm.ownStates.forEach { (occurrenceId, state) ->
+            ledger.occurrence(s.ns, occurrenceId)?.let { memberEvent(ledger, s, ledger.planned(it), MemberEvent.ServerState(eventId, alarm.membershipEpoch, state, now), now) }
+        }
+        alarm.effects.forEach { effect -> ledger.occurrence(s.ns, effect.occurrenceId)?.let { remoteEffect(ledger, s, ledger.planned(it), eventId, effect, now) } }
+        return outcome
+    }
+
+    /** This user's own participation (another member's is never stored here: REJECTED). */
+    private fun takeParticipation(ledger: LocalLedger, s: EngineSession, p: Participation, now: Instant): Outcome =
+        if (p.userId != s.userId) Outcome.REJECTED else ledger.applyServerConsent(s.ns, p).second
+
+    /** This device's binding of [alarmId] as the server has it (another device or the web chose where it rings): the receive switch here follows. */
+    private fun bindHere(ledger: LocalLedger, s: EngineSession, alarmId: String, ringsHere: Boolean, now: Instant) {
+        if ((ledger.deviceSetting(s.ns, alarmId)?.enabled ?: true) == ringsHere) return
+        val closed = switchHere(ledger, s, alarmId, ringsHere, now)
+        log.event("BINDING", "alarmId" to alarmId, "enabled" to ringsHere, "closedStarted" to closed)
+    }
+
+    /**
+     * The ledger for the network side (I1–I3: this device's receiving and sharing as the server answered, queued offs, the
+     * account's outbox and cursor), on the engine thread; null while CE is locked. When [block] changes whether this device
+     * receives the account's alarms ([receives]: an off queued, the server's answer, an off that ended), they are re-judged at
+     * once: off, their current rings here end (not a dismissal) and their reservations go; on, they are armed again.
+     */
+    fun <T> withAccountLedger(block: (LocalLedger) -> T): T? {
+        val ledger = ledgerAccess() ?: return null
+        val s = accountSession(ledger)
+        val before = s?.let { receives(ledger, it) }
+        val result = block(ledger)
+        val account = accountSession(ledger)?.takeIf { it == s }
+        if (account != null && receives(ledger, account) != before) receivingChanged(ledger, account, clock.now())
+        return result
+    }
+
+    private fun receivingChanged(ledger: LocalLedger, s: EngineSession, now: Instant) {
+        val on = receives(ledger, s)
+        val closed = if (on) 0 else ledger.alarmIds(s.ns).sumOf { closeStarted(ledger, s, it, now) }
+        ledger.alarmIds(s.ns).forEach { reconcileAndApply(ledger, s, it, now) }
+        project(ledger, now)
+        log.event("ACCOUNT_RECEIVING", "on" to on, "closedStarted" to closed)
     }
 
     // ------------------------------------------------------------------ CE write-ahead + Direct Boot projection

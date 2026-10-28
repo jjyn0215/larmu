@@ -166,7 +166,7 @@ class PushReceiverTest {
         assertTrue(server.seen.none { it.path == "/sync/acks" }, "nothing sent with a revoked session")
     }
 
-    /** A fetch hint reads `GET /sync` from the cursor: events applied, ACKs in one row, the cursor moved; state the sync owns waits (I3). */
+    /** A fetch hint reads `GET /sync` from the cursor: events applied (a command, the account's state — I3-4), ACKs in one row, the cursor moved. */
     @Test fun aFetchHintReadsTheRestIncrementallyFromTheCursor() = runBlocking {
         val (alarm, occurrence) = anOccurrence()
         val stopEvent = ProtocolCodec.encodeEnvelope(stop(alarm, occurrence, "11111111-1111-4111-8111-000000000010", epoch = 3).copy(eventSeq = 41))
@@ -182,18 +182,19 @@ class PushReceiverTest {
             }
         }
         val net = signedIn(server)
+        net.ledger.start(user, net.store.installationId, 3, device) // the engine rings the account (its state goes there)
         assertEquals(SyncFetcher.Result.NeedsSnapshot, net.fetcher.fetch(), "never synced: a snapshot first (I3)")
         assertTrue(server.seen.none { it.path == "/sync" })
         net.ledger.advanceCursor(user, 40)
         val hint = envelope(MessageType.SYNC_FETCH_HINT, SyncFetchHint(alarm, 3, 42, SyncFetchReason.PAYLOAD_TOO_LARGE), alarm, "11111111-1111-4111-8111-000000000012")
         assertEquals(AckStatus.RECEIVED, net.receiver.onMessage(ProtocolCodec.toFcmData(hint))?.status)
         val r = assertIs<SyncFetcher.Result.Done>(net.fetcher.fetch())
-        assertEquals(1, r.applied)
+        assertEquals(2, r.applied, "the stop and the deletion")
         assertEquals("cursor=40&limit=100", server.seen.first { it.path == "/sync" }.query)
-        assertEquals(41L, net.ledger.cursor(user), "past the stop, not past the deletion the sync applies (I3)")
+        assertEquals(42L, net.ledger.cursor(user))
         net.flush()
         assertTrue(ackBodies(server).contains("11111111-1111-4111-8111-000000000010" to "APPLIED"))
-        assertFalse(ackBodies(server).any { it.first == "11111111-1111-4111-8111-000000000011" }, "not acknowledged as applied before it is")
+        assertTrue(ackBodies(server).contains("11111111-1111-4111-8111-000000000011" to "APPLIED"))
         gone = true
         assertEquals(SyncFetcher.Result.NeedsSnapshot, net.fetcher.fetch(), "the log moved past the cursor: snapshot")
         assertNull(net.ledger.cursor(user))
@@ -222,5 +223,32 @@ class PushReceiverTest {
         assertEquals(listOf("start", "stop"), channel.calls, "the account ended: unregistered")
         assertFalse(net.push.upload(), "signed out: nothing sent")
         assertEquals("fid-2", net.push.address)
+    }
+
+    /**
+     * I3-4: an account alarm from the sync is armed here; this device's receiving turned off through the network's ledger (the
+     * devices screen queued an off) disarms it at once, the server's answer turning it back on arms it again.
+     */
+    @Test fun theAccountsAlarmFollowsThisDevicesReceiving() = runBlocking {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val net = signedIn(Server { json("{}", 404) })
+        net.ledger.start(user, net.store.installationId, 3, device)
+        val zone = TimeZone.currentSystemDefault()
+        val alarm = "00000000-0000-4000-8000-0000000a1a42"
+        val definition = app.larmu.shared.protocol.AlarmDefinitionDto(alarm, app.larmu.shared.domain.AlarmScope.PERSONAL, user, null, "Gym", 2,
+            app.larmu.shared.protocol.ScheduleDto(1, Clock.System.now(), LocalTime(7, 0), 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true))
+        val upsert = envelope(MessageType.ALARM_UPSERT, app.larmu.shared.protocol.AlarmUpsert(definition), alarm, "11111111-1111-4111-8111-000000000030")
+        assertEquals(AckStatus.APPLIED, net.receiver.onMessage(ProtocolCodec.toFcmData(upsert))?.status)
+        val ns = AccountLedger.ns(user)
+        val engine = EngineHost.get(context)
+        fun reserved() = engine.withLedger { it!!.reservations(ns).size }
+        assertTrue(reserved() > 0, "the account's alarm is armed here")
+        assertTrue(net.ledger.queueOff(user, app.larmu.storage.RevocationKind.DEVICE_RECEIVE_OFF, device, """{"alarmEnabled":false}""", "off-key-1"))
+        assertEquals(0, reserved(), "off: nothing of the account is armed here")
+        net.ledger.serverReceive(user, device, true)
+        assertEquals(0, reserved(), "the queued off still wins over the server's value")
+        val outbox = net.ledger.outbox(user)
+        outbox.fail(outbox.due(Clock.System.now() + 60.seconds, 10).single(), 404, "NOT_FOUND", Clock.System.now()) // refused for good
+        assertTrue(reserved() > 0, "on again: the server's value stands")
     }
 }
