@@ -85,6 +85,19 @@ class AccountService(
     /** One session change at a time. Never held over the network: a request may get 401 SESSION_REVOKED and end the session. */
     private val sessionChange = Mutex()
 
+    /** The account this device is itself ending now (sign-out, deletion): a revocation report for it meanwhile tells nothing. */
+    @Volatile private var endingHere: String? = null
+
+    /**
+     * Runs [block] — this device ending the account [userId] itself — so that a revocation report for that account meanwhile (another
+     * request's 401 SESSION_REVOKED once the server took the sign-out or the deletion) ends it without the notice: the screen that
+     * signed out or deleted says it (PRD 72, b49b659 re-review L-a).
+     */
+    suspend fun <T> endingOwn(userId: String, block: suspend () -> T): T {
+        endingHere = userId
+        try { return block() } finally { if (endingHere == userId) endingHere = null }
+    }
+
     override fun current(): SessionCredentials? = store.session.value?.let { SessionCredentials(it.token, it.userId) }
 
     /** Off the main thread: this device's receiving is read from the ledger (the engine thread's). */
@@ -167,10 +180,12 @@ class AccountService(
      */
     suspend fun signOut() = withContext(Dispatchers.IO) {
         val s = store.session.value ?: return@withContext
-        // resume: offs waiting out a backoff go too, now (I1 re-review Low 2).
-        withTimeoutOrNull(LOGOUT_FLUSH) { runCatching { outbox(s.userId).resume() } }
-        runCatching { api().revokeSessions(SessionRevokeRequest(RevokeScope.CURRENT), newIdempotencyKey()) }
-        endHere(s.userId)
+        endingOwn(s.userId) {
+            // resume: offs waiting out a backoff go too, now (I1 re-review Low 2).
+            withTimeoutOrNull(LOGOUT_FLUSH) { runCatching { outbox(s.userId).resume() } }
+            runCatching { api().revokeSessions(SessionRevokeRequest(RevokeScope.CURRENT), newIdempotencyKey()) }
+            endHere(s.userId)
+        }
     }
 
     /**
@@ -202,7 +217,7 @@ class AccountService(
         sessionChange.withLock {
             val now = store.session.value?.takeIf { it.token == token } ?: return@withLock false
             end(now, deleted = reason == SessionRevokeReason.ACCOUNT_DELETED)
-            onRevoked(reason)
+            if (endingHere != now.userId) onRevoked(reason) // this device's own sign-out or deletion: its screen says it
             true
         }
     }

@@ -93,6 +93,7 @@ class PushReceiverTest {
             override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
         }, channel = channel)
         net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
+        net.ledger.start(user, net.store.installationId, 3, device) // the engine rings the account, as after sign-in or the start's align
         return net
     }
 
@@ -182,7 +183,6 @@ class PushReceiverTest {
             }
         }
         val net = signedIn(server)
-        net.ledger.start(user, net.store.installationId, 3, device) // the engine rings the account (its state goes there)
         assertEquals(SyncFetcher.Result.Failed, net.fetcher.fetch(), "never synced: a snapshot first (I3-4), not readable here")
         assertTrue(server.seen.none { it.path == "/sync" } && server.seen.any { it.path == "/sync/snapshot" })
         app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
@@ -233,7 +233,6 @@ class PushReceiverTest {
     @Test fun theAccountsAlarmFollowsThisDevicesReceiving() = runBlocking {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         val net = signedIn(Server { json("{}", 404) })
-        net.ledger.start(user, net.store.installationId, 3, device)
         val zone = TimeZone.currentSystemDefault()
         val alarm = "00000000-0000-4000-8000-0000000a1a42"
         val definition = app.larmu.shared.protocol.AlarmDefinitionDto(alarm, app.larmu.shared.domain.AlarmScope.PERSONAL, user, null, "Gym", 2,

@@ -59,10 +59,11 @@ class AccountLedger(private val context: Context) {
     /**
      * Queues the ACKs of messages handled here (I2, `POST /sync/acks`; delivery ≠ applied, PRD 7.3) — sent with the account's
      * other rows, kept across a restart. The key is the first event's, so FCM delivering the same message twice queues it once.
+     * Only while the session of [sessionEpoch] that checked them is still the account's here (I3-4 re-review Low, as [pageRead]).
      */
-    fun queueAcks(userId: String, acks: List<AckRequest>): Boolean {
+    fun queueAcks(userId: String, sessionEpoch: Long, acks: List<AckRequest>): Boolean {
         val item = ackItem(acks) ?: return false
-        return onLedger { it.enqueue(ns(userId), item, Clock.System.now()) } == true
+        return onLedger { it.heldBy(userId, sessionEpoch) && it.enqueue(ns(userId), item, Clock.System.now()) } == true
     }
 
     private fun ackItem(acks: List<AckRequest>): OutboxItem? {

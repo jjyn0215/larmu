@@ -142,6 +142,10 @@ class AndroidRightsPort(
     override suspend fun requestDeletion(successors: Map<String, String>): RightsResult {
         val userId = network.store.session.value?.userId ?: return RightsResult.SignedOut
         val req = DeletionRequest(confirm = true, successors = successors.map { (g, u) -> SuccessorChoice(g, u) })
+        return network.account.endingOwn(userId) { deletion(userId, req) }
+    }
+
+    private suspend fun deletion(userId: String, req: DeletionRequest): RightsResult {
         return when (val r = network.api.requestDeletion(req, newIdempotencyKey())) {
             // Accepted: the server revoked this account's sessions; the account ends on this device too (design `requestDeletion`):
             // its namespace, its session, an invite held for it.

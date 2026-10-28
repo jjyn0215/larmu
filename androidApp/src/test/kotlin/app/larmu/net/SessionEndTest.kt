@@ -284,7 +284,7 @@ class SessionEndTest {
         }
         val net = signedIn(server)
         net.ledger.start(user, net.store.installationId, 3, device)
-        net.ledger.queueAcks(user, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000205", app.larmu.shared.protocol.AckStatus.APPLIED)))
+        net.ledger.queueAcks(user, 3, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000205", app.larmu.shared.protocol.AckStatus.APPLIED)))
         net.account.signOut()
         assertEquals(listOf("/sync/acks" to "Bearer s-1", "/devices" to null, "/sync/acks" to "Bearer s-2", "/sessions/revoke" to "Bearer s-2"),
             server.seen.map { it.path to it.auth }, "renewed while the queued row went; the renewed session is revoked")
@@ -312,6 +312,65 @@ class SessionEndTest {
         assertNull(net.ended.value)
     }
 
+    /**
+     * b49b659 re-review L-a: while this device signs out, another request's 401 SESSION_REVOKED (its own revocation, just taken)
+     * ends the account without the "signed out" notice — the screen that signed out says it (PRD 72). The same during its deletion.
+     */
+    @Test fun aRevocationReportDuringThisDevicesOwnSignOutTellsNothing() = runBlocking {
+        lateinit var net: AndroidNetwork.Graph
+        val server = Server { s ->
+            if (s.path == "/sessions/revoke") {
+                net.account.sessionRevoked(app.larmu.client.SessionCredentials("s-1", user), "SIGNED_OUT") // another request's 401, meanwhile
+                respond("", HttpStatusCode.NoContent)
+            } else json("{}", 404)
+        }
+        net = signedIn(server)
+        net.ledger.start(user, net.store.installationId, 3, device)
+        net.account.signOut()
+        assertNull(net.store.session.value)
+        assertNull(EngineHost.get(context).call { it.accountNamespace() })
+        assertNull(net.ended.value, "no notice for this device's own sign-out")
+    }
+
+    @Test fun aRevocationReportDuringThisDevicesOwnDeletionTellsNothing() = runBlocking {
+        lateinit var net: AndroidNetwork.Graph
+        val server = Server { s ->
+            if (s.path == "/account/deletion") {
+                net.account.sessionRevoked(app.larmu.client.SessionCredentials("s-1", user), "ACCOUNT_DELETED")
+                json("""{"jobId":"del-1","status":"ACCEPTED","statusToken":"st","acceptedAt":"2026-10-25T10:00:00Z"}""", 202)
+            } else json("{}", 404)
+        }
+        net = signedIn(server)
+        net.ledger.start(user, net.store.installationId, 3, device)
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val files = object : app.larmu.ui.platform.FileSavePort { override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = true }
+        val port = app.larmu.ui.AndroidRightsPort(activity, files, app.larmu.ui.AndroidHistoryPort(context), net, pollEvery = kotlin.time.Duration.ZERO)
+        assertEquals(app.larmu.ui.platform.RightsResult.Done, port.requestDeletion(emptyMap()))
+        assertNull(net.store.session.value)
+        assertNull(net.ended.value, "the deletion screen says it")
+    }
+
+    /** I3-4 re-review Low: an FCM message's ACK goes to the namespace of the session it was checked with only. */
+    @Test fun aMessagesAckIsKeptOnlyForTheSessionThatCheckedIt() = runBlocking {
+        val net = signedIn(Server(online = false) { json("{}", 404) }) // offline: a queued ACK stays queued
+        net.ledger.start(user, net.store.installationId, 3, device)
+        val held = holdEngine()
+        val push = thread { net.receiver.onMessage(revokedPush("REMOTE_SIGN_OUT").let { data ->
+            // Not a revocation of this session (another epoch): an ordinary RECEIVED message of epoch 3.
+            ProtocolCodec.toFcmData(Envelope(ProtocolCodec.SCHEMA_VERSION, "11111111-1111-4111-8111-000000000206", MessageType.SYNC_FETCH_HINT.channel,
+                MessageType.SYNC_FETCH_HINT, OccurrenceId.PLAN_ALGORITHM_VERSION, emptyList(), user, device, 3, null, null, device, 1, 9,
+                issuedAt = Clock.System.now(), payload = ProtocolCodec.encodePayload(app.larmu.shared.protocol.SyncFetchHint(device, 1, 9, "PAYLOAD_TOO_LARGE"))))
+        }) }
+        Thread.sleep(300)
+        // Signed out and in again (the same account, a new session) while the message was being checked.
+        net.store.save(SessionStore.Session("s-2", user, device, 4, Instant.parse("2027-01-01T00:00:00Z"), "지윤", "sub-1"))
+        val installation = net.store.installationId
+        EngineHost.get(context).submit { it.signIn(user, installation, 4, device) } // queued behind the message's check, before its ACK
+        held.countDown()
+        push.join(10_000)
+        assertEquals(0L, EngineHost.get(context).withLedger { it!!.outboxCount(AccountLedger.ns(user), "PENDING") }, "its ACK is not the new session's")
+    }
+
     // ---------------- WorkManager (I2 review Low c/d) ----------------
 
     private fun worker() = TestListenableWorkerBuilder<AccountSyncWorker>(context).build()
@@ -327,7 +386,7 @@ class SessionEndTest {
         val net = signedIn(server)
         net.ledger.start(user, net.store.installationId, 3, device)
         app.larmu.engine.EngineHost.get(context).withLedger { it!!.takeSnapshotCursor(AccountLedger.ns(user), 40, kotlinx.datetime.Clock.System.now()) }
-        net.ledger.queueAcks(user, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000202", app.larmu.shared.protocol.AckStatus.APPLIED)))
+        net.ledger.queueAcks(user, 3, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000202", app.larmu.shared.protocol.AckStatus.APPLIED)))
         AccountSyncWorker.enqueue(context, fetch = true)
         AccountSyncWorker.enqueue(context, fetch = false) // replaces the request, never the fetch asked for
         server.online = false

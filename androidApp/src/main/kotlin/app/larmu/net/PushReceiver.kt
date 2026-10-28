@@ -40,10 +40,12 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
     /** From FCM's worker thread. Returns the ACK queued, null when nothing may be said. */
     fun onMessage(data: Map<String, String>): AckRequest? = runBlocking {
         val started = TimeSource.Monotonic.markNow()
+        val session = network.store.session.value
         // The groups read again for a message (M2) count against the same budget; past it the message waits (I2 review Low a).
         val handled = withTimeoutOrNull(BUDGET) { handle(ProtocolCodec.decodeFcmForClient(data)) } ?: Handled.Held
         val done = handled as? Handled.Done
-        done?.let { network.store.session.value?.let { s -> network.ledger.queueAcks(s.userId, listOf(it.ack)) } }
+        // Its ACK only for the session it was checked with (signed out and in again meanwhile: not the new one's).
+        done?.let { d -> session?.let { s -> network.ledger.queueAcks(s.userId, s.epoch, listOf(d.ack)) } }
         // A message that waits is read again over REST (I2 review Low b): the fetch is asked for.
         finish(fetch = done?.fetch == true || handled == Handled.Held, budget = BUDGET - started.elapsedNow())
         done?.ack

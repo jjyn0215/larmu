@@ -191,7 +191,7 @@ class AccountSyncTest {
             }
         }
         val net = signedIn(server)
-        net.ledger.queueAcks(user, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000499", app.larmu.shared.protocol.AckStatus.APPLIED)))
+        net.ledger.queueAcks(user, 3, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000499", app.larmu.shared.protocol.AckStatus.APPLIED)))
         net.sync()
         val until = System.currentTimeMillis() + 10_000
         while (synchronized(server.seen) { server.seen.count { it.path == "/sync/acks" } } < 2 && System.currentTimeMillis() < until) Thread.sleep(20)
