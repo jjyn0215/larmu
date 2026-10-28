@@ -312,5 +312,10 @@ dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
    그래서 복원 전에 받은 모든 cursor는 410 `FULL_SYNC_REQUIRED` + 사유 `SERVER_RESTORED`를 받아 스냅숏으로 다시 맞춘다. 이 단계를 빼면 복원 시점을
    지난 cursor를 가진 기기는 빈 페이지만 받고 복원 뒤 이벤트를 놓친다. 세대 번호는 원장 디렉터리의 `sync-generation` 파일에도 남는다(DB 밖이라
    복원을 견딤, 그보다 이전 시점으로 다시 복원해도 같은 세대를 다시 쓰지 않음). 로그 `sync generation started generation=<n>`을 기록한다.
-   서비스가 멈춘 상태에서만 실행한다(실수로 두 번 돌리면 세대가 하나 더 오를 뿐 해는 없다).
+   서비스가 멈춘 상태에서만 실행한다.
+   **복원 직후 한 번만 실행한다.** 철회 재적용 부분은 여러 번 돌려도 같지만, 실행할 때마다 sync 세대가 하나 오른다. 복원 없이 다시 돌리면
+   그 뒤 모든 기기가 410 `SERVER_RESTORED`를 받고, 다음 스냅숏을 “복원된 서버”로 처리한다(서버 값이 revision과 상관없이 기기 값을 덮어씀).
+   그러면 아직 서버로 가지 않은 기기의 대기 중 변경(예: 동의 켜기)이 사라질 수 있다. 같은 복원 직후에 실수로 한 번 더 돌린 것은
+   그 사이 개방·동기화가 없었으므로 해가 없다. 실행 전 `records/`에 이번 복원의 명령 기록이 이미 있는지 확인하고, 실행 결과 로그의
+   `sync generation started generation=<n>`을 기록한다.
 6. compose의 postgres 볼륨을 복원 볼륨으로 바꿔 기동 → health/ready → API/SSE/FCM smoke → 개방. RPO/RTO 실측을 records/에 남긴다.
