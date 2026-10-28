@@ -1,13 +1,35 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-10-25 05:01 UTC~):** oracle-test3는 release **`20261025T045345Z`**(master `98dacef`, 이미지 `letsalarm-server:20261025T045345Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V6**이다. 서버·웹·Caddyfile(CSP·캐시)은 [docs/deploy-plan.md](../docs/deploy-plan.md) 1절 묶음에 s1d4·s1d5·V6을 더한 것이다.
-> 직전 release는 `20261025T032454Z`(V1~V5)다. 이번 되돌리기는 그 release로 코드만 돌리면 된다(s1-verification 14.11: V6은 허용 사유만 넓혀 V5 코드가 그대로 읽는다. 봉인·울림 등록 정리는 필요 없다).
-> 함께 쓰는 것: `.env.bak-20261025T045345Z`, 배포 직전 dump `alarm-20261025T045358-683.dump`. 그 전 release `20261018T223644Z`(V1·V2)로 갈 때는 deploy-plan 4.2 전체를 따른다.
-> PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용). HTTPS(I4)는 아직 없다(Tailscale HTTP).
+> **현재 상태(2026-10-28 11:39 UTC~):** oracle-test3는 release **`20261028T112947Z`**(master `74560ea`, 이미지 `letsalarm-server:20261028T112947Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V6**(이번 배포에서 변경 없음)이다. s1d6·s1d7과 i4 deploy 파일이 들어갔지만 **터널은 꺼져 있다**
+> (`COMPOSE_PROFILES` 없음, cloudflared 없음, 쿠키·Origin 전환 안 함). Caddy는 `:80`(Tailscale) 외에 호스트에 공개하지 않는 `:8081`을 갖고, `letsalarm_tunnel`(172.20.0.0/16)에는 caddy만 붙어 있다.
+> 직전 release는 `20261025T045345Z`(V1~V6)이고, 되돌리기는 그 release로 코드만 돌리면 된다(스키마 변경 없음). 함께 쓰는 것: `.env.bak-20261028T112947Z`, 배포 직전 dump `alarm-20261028T113018-13197.dump`.
+> 되돌릴 때도 **서비스를 지정한 `up`**만 쓴다(아래 “알려진 제약”). 옛 release로 caddy를 다시 만들면 `letsalarm_tunnel` 네트워크는 빈 채 남는다(무해, 지우려면 deploy-plan 4.6).
+> PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용). HTTPS(I4)는 deploy-plan 3.8 승인·사용자 작업 전까지 꺼 둔다.
 > 이력: 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절)
-> → 22:38 `20261018T223644Z`(12절) → 2026-10-25 03:32 `20261025T032454Z` → **04:59 `20261025T045345Z`**(아래 운영 기록 두 개).
+> → 22:38 `20261018T223644Z`(12절) → 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → **2026-10-28 11:37 `20261028T112947Z`**(아래 운영 기록 세 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-10-28 (3) — release `20261028T112947Z` (서버 재배포, 사용자 승인 2026-10-28)
+
+대상은 master `74560ea`(s1d7 병합)의 서버·웹이고, 메인 트리의 다른 에이전트 미커밋 작업과 분리하려고 깨끗한 worktree에서 빌드했다. 새로 들어간 것:
+- **s1d6**: 복원 뒤 sync 세대 cursor, 410 `SERVER_RESTORED`.
+- **s1d7**: `reapply-revocations` 멱등, `start-sync-generation --after-restore` 별도 명령. 둘 다 이번에는 **실행하지 않았다**(복원이 아님).
+- 그 사이 master의 서버 변경과 **i4 deploy 파일**: compose의 `cloudflared`(프로필 `tunnel`)·`tunnel` 네트워크, Caddy `:8081`, backup 400MiB/0.05 CPU.
+- 웹 소스는 바뀌지 않았다. Flyway 마이그레이션은 V1~V6 그대로다.
+VM 기록은 `~/letsalarm/records/20261028T112947Z-*`에 있다. 비밀값은 출력하지 않았고 키 이름·개수·해시로만 확인했다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | 기존 서비스 esphome·arcane(10-27 08:03 VM 재시작 뒤라 esphome ID·StartedAt이 지난 기록과 다름), 우리 컨테이너 4개, 포트, 자원, Docker 네트워크(172.17·18·19/16)·IPv4 경로(10.0.0.0/24, 169.254/16). 운영 DB: Flyway `1~6`, 사용자 0행, 감사 3행. `.env`: compose 필수 변수 7개 모두 있음. `.env.example`에만 있는 키(로컬 compose 전용·기본값 있음·터널 전환용)는 운영에 필요 없음. `COMPOSE_PROFILES`·`CLOUDFLARED_TOKEN_FILE`·`WEB_COOKIE_SECURE` 없음, 토큰 파일 없음 |
+| 2 백업·복원 | `alarm-20261028T113018-13197.dump`(71,589 B), checksum OK. 임시 DB 복원 → 운영과 같음 → 삭제 |
+| 3 빌드·전송 | worktree(`74560ea`): `:shared:jvmTest :server:test`(191) · `test:contract`(57) · `:shared:storage:jvmTest` · 웹 `build`·`test`(361)·`test:e2e`(39, Caddy `:80`·`:8081` 포함 — 로컬 `/tmp`의 Caddy가 지워져 있어 워크플로 고정 sha512로 확인해 다시 받음) 통과. tarball sha256 `5b21fe4f…` 일치. 마이그레이션 V1~V6 그대로, Flyway 11.8.2. deploy 파일은 Caddyfile·compose·pitr-rehearsal.sh 변경 |
+| 3.4 dry-run에서 멈춤 | 서비스를 지정하지 않은 `up` dry-run이 **postgres Recreate**를 보였다(설정 해시 `a29c1f55…`는 컨테이너 라벨과 같음). 배포 전 상태의 옛 compose로도 같아서, 원인은 VM Compose v5.3.1 → **v5.6.1** 변경으로 판단했다(“알려진 제약”). `.env`를 배포 전 상태로 되돌리고 보고했다. 승인(A안) 뒤 서비스를 지정한 `up`으로 이어서 했다 |
+| 4 서버만 | dry-run(`--no-deps server`)에서 server만 재생성 → 14초에 healthy. 마이그레이션 없음(`Schema "public" is up to date`), Flyway `1~6`. `auth=FIREBASE, push=FCM`, Firebase 초기화, `/api/health` 200·`/ready` ready. postgres는 같은 ID·같은 시작 시각. 75초 뒤 로그 ERROR·WARN 0, 행 수 변화 없음 |
+| 5 나머지 | dry-run(`--no-deps caddy backup`): caddy·backup만 재생성, 네트워크 `letsalarm_tunnel` 생성, postgres·server·cloudflared 없음 → 17초에 healthy. `letsalarm_tunnel` = **172.20.0.0/16**(겹침 없음), internal=false, 붙은 컨테이너는 caddy만. backup 400MiB/0.05 CPU. `current` → 새 release. 스모크: 웹 200(CSP `frame-src` auth 도메인, `no-cache`, `no-referrer`, `nosniff`, `:80`에 HSTS 없음), asset 1년·글꼴 30일, 없는 asset·font·well-known 404, SPA 200, `/ring-plan` 401, 가짜 토큰 `POST /sessions/web`·`POST /devices` 401 `INVALID_ID_TOKEN`, 다른 Origin 403. **`:8081`**: 호스트 리스닝 소켓 0, caddy 포트 바인딩은 `100.89.229.73:80`뿐, tailnet에서 연결 안 됨. 컨테이너 안에서는 200이고 `Strict-Transport-Security: max-age=31536000`. 로그 비밀 패턴 0 |
+| 6 사후 비교 | 기존 서비스·TCP 응답·리스닝 소켓 **같음**. 바뀐 것은 우리 네트워크 `letsalarm_tunnel`과 그 경로(172.20.0.0/16)뿐. postgres StartedAt 그대로, server·caddy·backup 새로 시작, backup 한도만 400MiB/0.05로 바뀜 |
+
+남은 수동 확인은 (1)과 같다(deploy-plan 6절). 터널(3.8)은 사용자 작업과 별도 승인 뒤에 한다.
 
 ## 운영 기록 2026-10-25 (2) — release `20261025T045345Z` (서버 재배포, 사용자 승인 2026-10-25)
 
@@ -109,11 +131,15 @@ docker image inspect --format '{{.Id}} {{.Architecture}}' 'letsalarm-server:<UTC
 # SERVER_HOST=0.0.0.0은 컨테이너 내부 listen이며 호스트 publish는 Caddy Tailscale IP만이다.
 # Firebase 모드(2026-10-18~)에서는 두 번째 env 파일을 반드시 겹친다. 빠뜨리면 server가 disabled 모드로 재생성된다.
 docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" config --quiet
-docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" up -d --no-build --wait --wait-timeout 180
+# 서비스를 지정해 올린다(아래 “알려진 제약”): 서버 먼저, 그다음 웹·백업. postgres는 건드리지 않는다.
+docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" up -d --no-build --no-deps --wait --wait-timeout 300 server
+docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$release/deploy/compose.oracle.yaml" up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup
 # 성공 후 current 링크를 해당 release로 교체한다. 실제 검증 전 기존 release/image를 삭제하지 않는다.
 ```
 
 `.env` 전체나 `compose config`의 전체 출력은 비밀을 포함하므로 출력/공유하지 않는다.
+
+**알려진 제약 — 서비스를 지정하지 않은 `up` 금지(2026-10-28)**: VM의 Docker Compose가 **v5.6.1**로 바뀐 뒤(컨테이너는 v5.3.1로 만들어졌다. 10-27 VM 재시작 무렵 호스트 갱신으로 보이며 우리 작업이 아니다)부터, 서비스를 지정하지 않은 `up`은 설정 해시가 같아도 **postgres를 재생성**한다. 배포 전 상태의 옛 compose로 dry-run해도 같았다. 그래서 이 런북과 deploy-plan의 `up`은 모두 `--no-deps`와 서비스 이름을 쓴다: 서버는 `… --no-deps … server`, 웹·백업은 `… --no-deps … caddy backup`, 터널은 `… --no-deps … cloudflared`. dry-run도 같은 서비스 지정으로 하고, 출력에 postgres가 없어야 한다. postgres를 다시 만들 일이 생기면(이미지 변경 등) 따로 승인받아 `--no-deps postgres`로만 한다.
 기존 DB 볼륨이 있으면 POSTGRES_PASSWORD만 바꿔도 실제 DB 암호는 바뀌지 않는다. 이번 배포는 신규 볼륨/신규 비밀번호다.
 
 ## 검증·자원 예산
@@ -182,15 +208,15 @@ OCI Object Storage 자격증명 확보 후 암호화 pgBackRest/S3·지속 WAL·
 
 ## 업데이트·롤백
 
-- 업데이트: 로컬 빌드/테스트→새 release 전송→VM 런타임 이미지 빌드→수동 백업→새 이미지 태그와 새 실제 release 경로로 `up -d --no-build --wait`→검증→current 교체.
+- 업데이트: 로컬 빌드/테스트→새 release 전송→VM 런타임 이미지 빌드→수동 백업→새 이미지 태그와 새 실제 release 경로로 `up -d --no-build --no-deps --wait server`, 이어서 `… caddy backup`(알려진 제약)→검증→current 교체.
   - 스키마 변경 확인: VM에 unzip이 없으므로 python3 zipfile로 이전/새 `lib/server.jar`의 `db/migration/*.sql` 목록·해시를 비교한다.
   - **Firebase SDK 업그레이드 체크리스트**: firebase-admin·google-api-client·google-http-client(jackson2 포함)·google-oauth-client 중 하나라도 버전이 바뀌면
     [m3-verification 11.1](../docs/m3-verification.md) 소스 대조(호출 순서·예외 래핑·HTTP 오류 변환)를 새 버전 태그로 다시 한다.
     이어서 11.2 분류표와 `FirebaseRuntimeTest`의 기대값을 갱신하고, jdeps 누락 참조와 installDist lib(`BoundaryTest`)를 다시 확인한 뒤 배포한다.
   - SERVER_IMAGE 교체 전 `cp -p .env .env.bak-<UTC-ID>`(600 유지), 이후 `sed -i 's|^SERVER_IMAGE=.*|SERVER_IMAGE=letsalarm-server:<UTC-ID>|'`.
-  - postgres 정의가 같으면 Compose가 재생성하지 않는다. 기존 서비스(esphome/arcane) ID·StartedAt·RestartCount와 22/111/3552/6052/6055를 전후 비교한다.
+  - postgres 정의가 같아도 Compose v5.6.1부터는 서비스를 지정하지 않은 `up`이 postgres를 재생성한다(알려진 제약). 그래서 서비스를 지정해 올리고, dry-run에 postgres가 없는지 본다. 기존 서비스(esphome/arcane) ID·StartedAt·RestartCount와 22/111/3552/6052/6055를 전후 비교한다.
 - server/backup/Caddy 설정과 bind source가 바뀌면 해당 앱 컨테이너만 재생성한다. 기존 서비스에는 명령을 실행하지 않는다.
-- 롤백: 이전 이미지 태그를 `.env`의 SERVER_IMAGE에 복원(`.env.bak-<배포 ID>`)하고 이전 release의 compose로 `up -d --no-build --wait`, current 교체, health/웹/DB 확인.
+- 롤백: 이전 이미지 태그를 `.env`의 SERVER_IMAGE에 복원(`.env.bak-<배포 ID>`)하고 이전 release의 compose로 `up -d --no-build --no-deps --wait server`, 이어서 `… caddy backup`, current 교체, health/웹/DB 확인.
   `dc` 함수는 쓰지 않고 env 파일을 명시한다. `firebase.env`는 되돌릴 release가 Firebase 모드를 지원할 때만 붙인다(`20261018T160217Z` 이후).
   정확한 명령은 "운영 Firebase 모드 전환 → 되돌리기"에 있다.
 - Flyway는 자동 down-migration을 하지 않는다. 비호환 DB 변경이 있으면 이미지 롤백만 하지 말고 사전 백업을 별도 DB로 복원해 호환성을 확인한다.
@@ -274,10 +300,10 @@ dcf up -d --no-build --no-deps --wait --wait-timeout 180 server
     `docker compose -p letsalarm --env-file "$base/.env" -f "$base/releases/<현재 ID>/deploy/compose.oracle.yaml" up -d --no-build --no-deps --wait server`.
   - Firebase 모드를 유지한 채 직전 release로(직전 release도 jackson2 포함, 현재는 `20261018T220405Z`):
     `cp -p "$base/.env.bak-<현재 배포 ID>" "$base/.env"` →
-    `docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$base/releases/<직전 ID>/deploy/compose.oracle.yaml" up -d --no-build --wait`
-    → `ln -sfn "$base/releases/<직전 ID>" "$base/current"`.
+    `docker compose -p letsalarm --env-file "$base/.env" --env-file "$base/firebase.env" -f "$base/releases/<직전 ID>/deploy/compose.oracle.yaml" up -d --no-build --no-deps --wait server`,
+    같은 명령으로 `caddy backup`(알려진 제약) → `ln -sfn "$base/releases/<직전 ID>" "$base/current"`.
   - **정확히 `20261018T084254Z`로**(jackson2 없음, Firebase 모드 불가): `cp -p "$base/.env.bak-20261018T160217Z" "$base/.env"` →
-    `docker compose -p letsalarm --env-file "$base/.env" -f "$base/releases/20261018T084254Z/deploy/compose.oracle.yaml" up -d --no-build --wait`(**firebase.env 없이**)
+    `docker compose -p letsalarm --env-file "$base/.env" -f "$base/releases/20261018T084254Z/deploy/compose.oracle.yaml" up -d --no-build --no-deps --wait server`, 같은 명령으로 `caddy backup`(**firebase.env 없이**, 알려진 제약)
     → current 교체. 이 release와 Firebase 전환 release들의 스키마는 같다(V1·V2). 이 경우에만 DB 복원 없이 되돌린다.
   - **더 이전 M0 release**(예: `20261015T090459Z`, V1·`outbox` 테이블 필요)는 위 명령의 적용 대상이 아니다.
     [M3 재배포 체크리스트](#m3-재배포-체크리스트-사용자-승인-후--2026-10-18-14-수행)와 [일일 백업·복원](#일일-백업복원)에 따라

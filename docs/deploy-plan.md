@@ -130,8 +130,11 @@ docker image inspect --format '{{.Id}} {{.Architecture}}' "letsalarm-server:<ID>
 sed -i 's|^SERVER_IMAGE=.*|SERVER_IMAGE=letsalarm-server:<ID>|' "$base/.env"
 dc() { docker compose -p letsalarm --env-file "$base/.env" "${fb[@]}" -f "$release/deploy/compose.oracle.yaml" "$@"; }
 dc config --quiet
-dc up -d --no-build --dry-run 2>&1 | grep -iE 'recreate|create|start'   # server·caddy·backup만 재생성, postgres는 그대로여야 한다
+dc up -d --no-build --no-deps --dry-run server 2>&1 | grep -iE 'recreate|create|start'        # server만
+dc up -d --no-build --no-deps --dry-run caddy backup 2>&1 | grep -iE 'recreate|create|start'  # caddy·backup만(+ 처음이면 network letsalarm_tunnel). postgres가 나오면 멈춘다
 ```
+
+**알려진 제약 — 서비스를 지정하지 않은 `up` 금지(2026-10-28)**: VM의 Docker Compose가 **v5.6.1**로 바뀐 뒤(컨테이너는 v5.3.1로 만들어졌다. 10-27 VM 재시작 무렵 호스트 갱신으로 보이며 우리 작업이 아니다)부터, 서비스를 지정하지 않은 `up`은 설정 해시가 같아도 **postgres를 재생성**한다. 배포 전 상태의 옛 compose로 dry-run해도 같았다. 그래서 이 문서의 `up`은 모두 `--no-deps`와 서비스 이름을 쓴다: 서버는 `… --no-deps … server`, 웹·백업은 `… --no-deps … caddy backup`, 터널은 `… --no-deps … cloudflared`. dry-run도 같은 서비스 지정으로 하고, 출력에 postgres가 없어야 한다. postgres를 다시 만들 일이 생기면(이미지 변경 등) 따로 승인받아 `--no-deps postgres`로만 한다.
 
 ### 3.5 서버 먼저 (V)
 
@@ -147,7 +150,7 @@ health가 5분 안에 ready가 아니거나 마이그레이션이 실패하면 4
 ### 3.6 웹·Caddy·backup (V)
 
 ```bash
-dc up -d --no-build --wait --wait-timeout 180     # caddy(새 web/dist·Caddyfile), backup 재생성
+dc up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup     # caddy(새 web/dist·Caddyfile), backup 재생성. postgres는 건드리지 않는다(3.4 제약)
 ln -sfn "$release" "$base/current"
 ```
 
@@ -180,7 +183,8 @@ ln -sfn "$release" "$base/current"
 - `Caddyfile`: 내부 리스너 `:8081`을 더한다(호스트에 공개하지 않음, HSTS는 이 리스너에만). `/.well-known/*`는 정적 파일만 내주고, 없는 파일은 404다.
 
 **전후 영향**
-- postgres·server 설정 해시는 그대로다(`config --hash '*'`로 확인). 그래서 터널을 붙여도 postgres는 재생성되지 않는다. caddy·backup만 재생성된다.
+- postgres·server 설정 해시는 그대로다(`config --hash '*'`로 확인). 서비스를 지정한 `up`(3.4 제약)이면 터널을 붙여도 postgres는 재생성되지 않는다. caddy·backup만 재생성된다.
+- `letsalarm_tunnel` 네트워크는 caddy가 붙으므로 프로필 없이도 생긴다. 2026-10-28 배포(i4가 든 release, 터널은 끔)에서 **172.20.0.0/16**으로 생겼다. 다른 Docker 네트워크(172.17~19/16)·VCN 경로(10.0.0.0/24)·169.254/16과 겹치지 않는다(deploy/README 운영 기록 (3)).
 - 쿠키 전환(②)은 `.env`를 바꾸므로 server가 재생성된다.
 
 | 대상 | 클라이언트 주소(레이트리밋 키) | 쿠키·Origin |
@@ -205,8 +209,8 @@ test "$(stat -c %u "$base/cloudflared.token")" = "$(grep '^BACKUP_UID=' "$base/.
 cp -p "$base/.env" "$base/.env.bak-i4-$(date -u +%Y%m%dT%H%M%SZ)"
 # .env에 두 줄을 더한다(값은 비밀이 아니다): COMPOSE_PROFILES=tunnel, CLOUDFLARED_TOKEN_FILE=/home/ubuntu/letsalarm/cloudflared.token
 dc config --quiet && dc config --hash '*'          # postgres·server 해시가 전과 같은지(3.2 기록과 비교)
-dc up -d --no-build --dry-run                        # 재생성 대상: caddy·backup, 새로 cloudflared
-dc up -d --no-build --wait --wait-timeout 180
+dc up -d --no-build --no-deps --dry-run caddy backup cloudflared                 # 재생성 대상: caddy·backup, 새로 cloudflared. postgres가 나오면 멈춘다(3.4 제약)
+dc up -d --no-build --no-deps --wait --wait-timeout 180 caddy backup cloudflared
 dc ps cloudflared                                    # healthy(`cloudflared tunnel ready`)
 dc logs --tail 50 cloudflared | grep -c 'Registered tunnel connection'   # 1 이상(토큰 흔적이 없는지도 본다)
 # 새 브리지의 서브넷이 다른 네트워크·경로와 겹치지 않는지(리뷰 L2). 겹치면 터널을 내리고(4.6) 알린다.
@@ -319,7 +323,7 @@ newc run --rm --no-deps server unseal-receipts                          # ② �
 newc exec -T postgres psql -U alarm -d alarm -c \
   'UPDATE devices SET ringer_enabled_at = NULL WHERE ringer_enabled_at IS NOT NULL;'   # ③ V5 울림 등록 정리
 cp -p "$base/.env.bak-<ID>" "$base/.env"                                 # ④ 옛 SERVER_IMAGE(새 필수값은 3.4 순서대로 남아 있음)
-prevc up -d --no-build --wait                                           # ⑤ 옛 release(옛 웹 포함)
+prevc up -d --no-build --no-deps --wait server && prevc up -d --no-build --no-deps --wait caddy backup   # ⑤ 옛 release(옛 웹 포함). postgres는 건드리지 않는다(3.4 제약)
 ln -sfn "$prev" "$base/current"
 ```
 
@@ -364,7 +368,7 @@ UPDATE groups SET previous_owner_id = NULL WHERE previous_owner_id IN (SELECT id
 COMMIT;
 SQL
 sed -i 's|^SERVER_IMAGE=.*|SERVER_IMAGE=letsalarm-server:<ID>|' "$base/.env"
-newc up -d --no-build --no-deps --wait --wait-timeout 300 server && newc up -d --no-build --wait && ln -sfn "$new" "$base/current"
+newc up -d --no-build --no-deps --wait --wait-timeout 300 server && newc up -d --no-build --no-deps --wait caddy backup && ln -sfn "$new" "$base/current"
 ```
 
 옛 코드가 돌던 동안 늘어난 기기는 유지되고(새 활성화만 막힘), 웹 세션은 다음 로그인 때 1개로 줄어든다.
@@ -392,7 +396,7 @@ DROP TABLE device_alarm_acks;
 DELETE FROM flyway_schema_history WHERE version = '3';
 COMMIT;
 SQL
-prevc up -d --no-build --wait
+prevc up -d --no-build --no-deps --wait server && prevc up -d --no-build --no-deps --wait caddy backup
 ```
 
 | 되돌리는 것 | 사라지는 데이터 |
@@ -430,8 +434,8 @@ dc up -d --no-build --no-deps --wait --wait-timeout 180 server
 - 서버 DB에는 세션 행이 남아도 해가 없다(만료·철회 규칙 그대로).
 
 **release까지 되돌리기**:
-- i4 전 release로 4.2처럼 내린다. 옛 `compose.oracle.yaml`에는 `cloudflared`와 `tunnel` 네트워크가 없다. 그래서 먼저 위 “터널만 내리기”로 cloudflared를 지운다. 옛 compose로 `up` 하면 cloudflared가 orphan으로 남으므로 `--remove-orphans`는 쓰지 않는다(다른 서비스 영향을 피함). 그 뒤 `docker network rm letsalarm_tunnel`은 cloudflared·caddy가 그 네트워크에서 빠진 뒤에만 한다(우리 프로젝트의 네트워크만, 전역 prune 금지).
-- backup은 옛 compose의 500MiB/0.10으로 돌아간다(재생성). postgres는 재생성되지 않는다.
+- i4 전 release로 4.2처럼 내린다(서비스 지정 `up`, 3.4 제약). 옛 `compose.oracle.yaml`에는 `cloudflared`와 `tunnel` 네트워크가 없다. 그래서 먼저 위 “터널만 내리기”로 cloudflared를 지운다. 옛 compose로 `up` 하면 cloudflared가 orphan으로 남으므로 `--remove-orphans`는 쓰지 않는다(다른 서비스 영향을 피함). 그 뒤 `docker network rm letsalarm_tunnel`은 cloudflared·caddy가 그 네트워크에서 빠진 뒤에만 한다(우리 프로젝트의 네트워크만, 전역 prune 금지).
+- backup은 옛 compose의 500MiB/0.10으로 돌아간다(재생성). postgres는 서비스 지정 `up`이면 재생성되지 않는다(3.4 제약).
 
 ## 5. HTTPS(I4) 선택지
 
