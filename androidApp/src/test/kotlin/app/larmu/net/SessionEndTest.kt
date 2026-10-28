@@ -256,6 +256,62 @@ class SessionEndTest {
             "the issued session revoked; the device row stays")
     }
 
+    private fun MockRequestHandleScope.login(token: String, epoch: Long) = json(
+        """{"device":{"deviceId":"$device","platform":"ANDROID","alarmEnabled":true,"hasPushToken":false,"createdAt":"2026-10-01T00:00:00Z"},""" +
+            """"session":{"userId":"$user","deviceId":"$device","sessionToken":"$token","sessionEpoch":"$epoch","expiresAt":"2027-01-01T00:00:00Z"}}""")
+
+    /** Every request with s-1 is expired (401 UNAUTHENTICATED, not revoked): the client renews to s-2 without a screen. */
+    private fun renewingServer(answer: suspend MockRequestHandleScope.(Seen) -> HttpResponseData) = Server { s ->
+        when {
+            s.method == "POST" && s.path == "/devices" -> login("s-2", 4)
+            s.auth != "Bearer s-2" -> json("""{"code":"UNAUTHENTICATED","messageKey":"x","requestId":"r"}""", 401)
+            else -> answer(s)
+        }
+    }
+
+    /**
+     * 2c54555 re-review N1: this device's own sign-out ends the account here even when a renewal replaced its session meanwhile
+     * (an expired 401 while the queued rows went): the session it revoked on the server is the renewed one, and no "signed out"
+     * notice follows (PRD 72: the screen that signed out says it).
+     */
+    @Test fun aSignOutWhoseSessionWasRenewedMeanwhileStillEndsHere() = runBlocking {
+        val server = renewingServer { s ->
+            when (s.path) {
+                "/sync/acks" -> json("""{"acks":1,"executions":0,"ignored":0}""")
+                "/sessions/revoke" -> respond("", HttpStatusCode.NoContent)
+                else -> json("{}", 404)
+            }
+        }
+        val net = signedIn(server)
+        net.ledger.start(user, net.store.installationId, 3, device)
+        net.ledger.queueAcks(user, listOf(app.larmu.shared.protocol.AckRequest("11111111-1111-4111-8111-000000000205", app.larmu.shared.protocol.AckStatus.APPLIED)))
+        net.account.signOut()
+        assertEquals(listOf("/sync/acks" to "Bearer s-1", "/devices" to null, "/sync/acks" to "Bearer s-2", "/sessions/revoke" to "Bearer s-2"),
+            server.seen.map { it.path to it.auth }, "renewed while the queued row went; the renewed session is revoked")
+        assertNull(net.store.session.value, "signed out here")
+        assertNull(EngineHost.get(context).call { it.accountNamespace() })
+        assertNull(net.ended.value, "no notice for this device's own sign-out")
+    }
+
+    /** N1: the same for this device's own account deletion — accepted with a renewed session, the account still ends here, nothing kept. */
+    @Test fun aDeletionWhoseSessionWasRenewedMeanwhileStillEndsHere() = runBlocking {
+        val server = renewingServer { s ->
+            if (s.path == "/account/deletion") json("""{"jobId":"del-1","status":"ACCEPTED","statusToken":"st","acceptedAt":"2026-10-25T10:00:00Z"}""", 202)
+            else json("{}", 404)
+        }
+        val net = signedIn(server)
+        net.ledger.start(user, net.store.installationId, 3, device)
+        net.ledger.queueOff(user, RevocationKind.SHARE_OFF, group, """{"shareResponse":false,"baseShareRevision":"1"}""", "off-key-1")
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val files = object : app.larmu.ui.platform.FileSavePort { override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = true }
+        val port = app.larmu.ui.AndroidRightsPort(activity, files, app.larmu.ui.AndroidHistoryPort(context), net, pollEvery = kotlin.time.Duration.ZERO)
+        assertEquals(app.larmu.ui.platform.RightsResult.Done, port.requestDeletion(emptyMap()))
+        assertEquals("Bearer s-2", server.seen.last { it.path == "/account/deletion" }.auth)
+        assertNull(net.store.session.value, "signed out here")
+        assertFalse(net.ledger.offPending(user, RevocationKind.SHARE_OFF, group), "a deleted account keeps nothing queued")
+        assertNull(net.ended.value)
+    }
+
     // ---------------- WorkManager (I2 review Low c/d) ----------------
 
     private fun worker() = TestListenableWorkerBuilder<AccountSyncWorker>(context).build()

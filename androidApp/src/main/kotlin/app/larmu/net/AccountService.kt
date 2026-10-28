@@ -67,8 +67,9 @@ data class DeviceFacts(
  * revokes this session on the server when it can, and ends the account here either way ([endHere]).
  *
  * This device's session changes one at a time (I3-3 review L1): stored and started (sign-in, renewal), ended (sign-out, revoked
- * elsewhere, deleted) and the start's [align]; each acts on the session it was about, compared by its token, never on whatever
- * session of that account is here by then.
+ * elsewhere, deleted) and the start's [align]. A report from elsewhere acts on the session it was about, compared by its token,
+ * never on whatever session of that account is here by then; this device's own sign-out or deletion ends the account's session
+ * here whichever it is by then (a renewal may have replaced it, [endHere]).
  */
 class AccountService(
     private val api: () -> LarmuApi,
@@ -169,15 +170,18 @@ class AccountService(
         // resume: offs waiting out a backoff go too, now (I1 re-review Low 2).
         withTimeoutOrNull(LOGOUT_FLUSH) { runCatching { outbox(s.userId).resume() } }
         runCatching { api().revokeSessions(SessionRevokeRequest(RevokeScope.CURRENT), newIdempotencyKey()) }
-        endHere(s)
+        endHere(s.userId)
     }
 
     /**
-     * This device's session [ended] is over (signed out, the account deleted): the account ends here ([end]). Only while it is
-     * still this device's session — false when it already ended, or another one is here since.
+     * This device itself ended the account [userId] (signed out, deleted it): it ends here ([end]) — whichever of its sessions is
+     * here by now. A renewal in between (an expired 401 while the queued rows went) replaced the session it started with, and
+     * that renewed one is the one revoked on the server (2c54555 re-review N1). False when the account is not signed in here any
+     * more. Reports from elsewhere end only the session they are about ([revokedHere]).
      */
-    suspend fun endHere(ended: SessionStore.Session, deleted: Boolean = false): Boolean =
-        withContext(Dispatchers.IO) { sessionChange.withLock { end(ended, deleted) } }
+    suspend fun endHere(userId: String, deleted: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        sessionChange.withLock { store.session.value?.takeIf { it.userId == userId }?.let { end(it, deleted) } ?: false }
+    }
 
     /**
      * S1-d5: a request sent with [rejected] got 401 SESSION_REVOKED — the account ended that session on purpose (signed out

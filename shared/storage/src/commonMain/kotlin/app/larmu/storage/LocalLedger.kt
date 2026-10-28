@@ -650,10 +650,14 @@ class LocalLedger(
         sync.deleteConsent(ns, alarmId)
     }
 
-    /** [after] is one write on [before] that turns [grant]'s types on and none off: our grant CAS, read before its 200. */
+    /**
+     * [after] is exactly our grant CAS on [before], read before its 200: [grant]'s types turned on by the shared rule (each its
+     * consent epoch + 1, its scope kept — [ConsentPolicy.setAllow]) in one write (revision + 1), nothing else (2c54555 re-review N2).
+     */
     private fun grantedOnly(grant: PendingGrant?, before: Participation, after: Participation): Boolean {
-        if (grant == null || after.revision != before.revision + 1 || !after.optedIn) return false
-        return grant.types.all { after.allows(it) } && ActionType.entries.none { before.allows(it) && !after.allows(it) }
+        val turnedOn = grant?.types.orEmpty().filter { !before.allows(it) }
+        if (turnedOn.isEmpty()) return false
+        return after == turnedOn.fold(before) { p, type -> ConsentPolicy.setAllow(p, type, true) }.copy(revision = before.revision + 1)
     }
 
     /** [after] is exactly [before] with the consents that went off revoked (the shared rule: one change each), nothing else. */

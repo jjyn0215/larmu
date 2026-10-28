@@ -294,4 +294,21 @@ class OptOutLedgerTest {
         ledger.applyServerConsent(ns, off.copy(revision = 4, allowRemoteDismiss = true, dismissConsentEpoch = 3, allowRemoteSnooze = false, snoozeConsentEpoch = 2))
         assertFalse(ledger.optOutPending(ns, alarm), "the server value stands")
     }
+
+    /**
+     * 2c54555 re-review N2: our grant is exactly the shared rule's result on the base (its types on, their epochs + 1, scopes
+     * kept, one write): a write that also changed the snooze interval or a scope is not ours — the leave gives way (D6).
+     */
+    @Test fun aGrantWrittenWithOtherChangesIsNotOurs() {
+        val off = joined.copy(allowRemoteDismiss = false, dismissScope = ActionScope.SELF_DEVICES)
+        val ours = off.copy(revision = 4, allowRemoteDismiss = true, dismissConsentEpoch = 3)
+        for ((label, server) in listOf("the interval too" to ours.copy(snoozeMinutes = 15), "a scope too" to ours.copy(dismissScope = ActionScope.CONSENTED_GROUP))) {
+            val ns = "$ns:$label"
+            ledger.saveConsent(ns, LocalConsent(off))
+            ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.DISMISS))
+            ledger.queueOptOut(ns, off, "optout-key-$label", t0)
+            ledger.applyServerConsent(ns, server)
+            assertFalse(ledger.optOutPending(ns, alarm), label)
+        }
+    }
 }
