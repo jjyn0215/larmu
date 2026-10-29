@@ -190,13 +190,14 @@ fun EditorScreen(
     onClose: () -> Unit,
     onOutcome: (EditorViewModel.Outcome) -> Unit,
     onStartAccount: () -> Unit,
+    reedit: Boolean = false,
 ) {
     val ports = LocalPlatformPorts.current
     val clock = LocalAppClock.current
     val wall = LocalWallClock.current.value
     // A new alarm starts in 계정·설정's default zone (A8), else this device's.
     val zone = ports.settings.prefs.collectAsStateWithLifecycle().value.defaultZone ?: wall.zone.id
-    val model = viewModel { EditorViewModel(ports.alarms, clock, alarmId, zone, createSavedStateHandle(), ports.schedules) }
+    val model = viewModel { EditorViewModel(ports.alarms, clock, alarmId, zone, createSavedStateHandle(), ports.schedules, ports.conflicts.takeIf { reedit }) }
     LaunchedEffect(model) { model.events.collect(onOutcome) }
     val draft = model.draft.collectAsStateWithLifecycle().value
     val original = model.original.collectAsStateWithLifecycle().value

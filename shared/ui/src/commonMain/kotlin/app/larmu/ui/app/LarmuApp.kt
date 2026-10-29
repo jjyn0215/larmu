@@ -461,7 +461,8 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                         else actions.say(UiText.of(Res.string.app_editor_saveFailed))
                     }
                 },
-                onReedit = { navigator.back(); navigator.push(Route.Edit(route.alarmId)) },
+                // Back to the editor with my edit and its original base (DraftPolicy.reedit, web W2): saved again, the server compares again.
+                onReedit = { navigator.back(); navigator.push(Route.Edit(route.alarmId, reedit = true)) },
             )
         }
         is Route.DraftResult -> {
@@ -547,6 +548,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             }
             EditorScreen(
                 alarmId = route.alarmId,
+                reedit = route.reedit,
                 item = item,
                 signedIn = signedIn,
                 onClose = { navigator.back() },

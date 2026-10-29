@@ -24,9 +24,9 @@ sealed interface Route {
     data object History : Route { override val key = "history" }
     data object Settings : Route { override val key = "settings" }
 
-    /** Alarm editor; [alarmId] null = new alarm (FAB). */
-    data class Edit(val alarmId: String? = null) : Route {
-        override val key = if (alarmId == null) "edit" else "edit/$alarmId"
+    /** Alarm editor; [alarmId] null = new alarm (FAB). [reedit]: 다시 편집 from its 409 comparison (my edit, on its original base). */
+    data class Edit(val alarmId: String? = null, val reedit: Boolean = false) : Route {
+        override val key = if (alarmId == null) "edit" else if (reedit) "reedit/$alarmId" else "edit/$alarmId"
     }
 
     /**

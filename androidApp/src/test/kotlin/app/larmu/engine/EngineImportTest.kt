@@ -124,6 +124,36 @@ class EngineImportTest {
         assertEquals(1, rig.core.alarmSummaries()!!.size)
     }
 
+    /**
+     * A2: the import's answer came on a retry of its key and says the revision the alarm has now (the web changed it meanwhile):
+     * it moves at the import's own revision (1) — the newer one still comes with the sync, and the change made here goes on 1
+     * and meets the web's as a 409 instead of overwriting it.
+     */
+    @Test fun anImportAnsweredWithALaterRevisionMovesAtTheImportsOwn() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake))
+        rig.core.editLocalAlarm(wake, "Wake", daily.copy(localTime = LocalTime(6, 30)))
+        assertTrue(rig.core.importAnswered(user, importRow().id, listOf(wake to (wake to 2L))))
+        assertEquals(1L, rig.ledger.loadRecord(ns, wake)!!.revision)
+        assertEquals(1L, writes().single().baseRevision, "on the import's revision")
+        val web = AlarmDefinition(wake, AlarmScope.PERSONAL, user, null, "Wake (web)", 2, ScheduleVersion(2, kst("2026-10-20T06:30"), daily.copy(localTime = LocalTime(9, 0))))
+        assertEquals(Outcome.APPLIED, rig.core.applyAccountChange(user, "11111111-1111-4111-8111-000000000502", AccountChange.AlarmUpserted(ServerAlarm(web))),
+            "the web's change is taken, not held for one already here")
+    }
+
+    /** A2: the sync brings the account's alarm first, already changed on the web (2): the change made here goes on the import's (1). */
+    @Test fun theSyncArrivingFirstWithALaterRevisionLeavesTheChangeOnTheImports() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake))
+        rig.core.editLocalAlarm(wake, "Wake", daily.copy(localTime = LocalTime(6, 30)))
+        val web = AlarmDefinition(wake, AlarmScope.PERSONAL, user, null, "Wake (web)", 2, ScheduleVersion(2, kst("2026-10-20T06:30"), daily.copy(localTime = LocalTime(9, 0))))
+        assertEquals(Outcome.APPLIED, rig.core.applyAccountChange(user, "11111111-1111-4111-8111-000000000503", AccountChange.AlarmUpserted(ServerAlarm(web))))
+        assertEquals(1L to LocalTime(6, 30), writes().single().let { it.baseRevision to it.content!!.schedule.localTime }, "it meets the web's as a 409, not over it")
+        assertEquals(LocalTime(7, 0), writes().single().base!!.schedule.localTime, "the import's content its base")
+    }
+
     /** Signed in, a new personal alarm rings here at once and moves to the account by the same import (its ID kept). */
     @Test fun aNewAlarmSignedInGoesToTheAccountByTheImport() {
         signedIn()

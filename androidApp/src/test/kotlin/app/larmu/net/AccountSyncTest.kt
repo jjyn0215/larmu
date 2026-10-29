@@ -368,6 +368,38 @@ class AccountSyncTest {
         assertEquals(7L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId)!!.revision })
     }
 
+    /**
+     * I3-5 review Medium 3 / Low 5: a group change that met a newer one is compared from the base it was sent on — not from the
+     * confirmed one this device took since — and 다시 편집 opens the editor on mine, its original base kept: saved again it goes
+     * on that base and the server compares again.
+     */
+    @Test fun aComparedGroupChangeEditedAgainGoesOnItsOriginalBase() = runBlocking {
+        val latest = study(6, LocalTime(8, 0), title = "Study (Admin)")
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PATCH" && s.body.contains(""""baseRevision":"4"""") ->
+                    json("""{"code":"REVISION_CONFLICT","messageKey":"x","requestId":"r","currentRevision":"6","latestAlarm":${alarmDto(latest)}}""", 409)
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        val engine = EngineHost.get(context)
+        // The editor opened on rev 4; the newer one reached this device before 저장.
+        engine.call { it.applyAccountChange(user, "11111111-1111-4111-8111-000000000601", app.larmu.sync.AccountChange.AlarmUpserted(app.larmu.sync.ServerAlarm(latest.toDomain()))) }
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Conflict(studyId), net.schedules.save(studyId, group, content(LocalTime(6, 0)), 4, base = content(LocalTime(7, 0))))
+        val compared = engine.call { it.comparison(studyId) }!!
+        assertEquals(4L to LocalTime(7, 0), compared.draft.baseRevision to compared.draft.base!!.rule.localTime, "the base it was sent on")
+        val kept = net.schedules.draft(studyId)!!
+        assertEquals(Triple(4L, LocalTime(6, 0), false), Triple(kept.baseRevision, kept.content.rule.localTime, kept.rejected), "the editor starts from mine")
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Conflict(studyId), net.schedules.save(studyId, group, content(LocalTime(6, 15)), kept.baseRevision))
+        val again = engine.call { it.comparison(studyId) }!!
+        assertEquals(Triple(4L, LocalTime(7, 0), LocalTime(6, 15)), Triple(again.draft.baseRevision, again.draft.base!!.rule.localTime, again.draft.draft.rule.localTime))
+        assertEquals(2, server.seen.count { it.method == "PATCH" && it.body.contains(""""baseRevision":"4"""") })
+    }
+
     /** ROLE_CHANGED: an Admin again, a draft refused for the role goes again as it was. */
     @Test fun aDraftRefusedForTheRoleGoesAgainWhenTheRoleIsBack() = runBlocking {
         var role = "MEMBER"

@@ -12,8 +12,12 @@ interface GroupSchedulePort {
     /** The draft kept for [alarmId] (an offline change, or one the server refused), null when there is none. */
     suspend fun draft(alarmId: String): ScheduleDraft?
 
-    /** [alarmId] null: a new alarm in [groupId] (its creator does not join it, design `edit.groupHint`). */
-    suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave
+    /**
+     * [alarmId] null: a new alarm in [groupId] (its creator does not join it, design `edit.groupHint`). [base]: the schedule at
+     * [baseRevision] the edit started from (the confirmed one the editor opened; null when it edits a kept draft, which keeps
+     * its own) — a 409's comparison starts from it, not from what this device has confirmed since.
+     */
+    suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long, base: DraftContent? = null): ScheduleSave
 
     /** Throws the kept draft away; the confirmed schedule stays as it is. */
     suspend fun dropDraft(alarmId: String): Boolean

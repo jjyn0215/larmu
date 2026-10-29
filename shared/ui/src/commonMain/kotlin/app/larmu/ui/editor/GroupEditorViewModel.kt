@@ -197,9 +197,14 @@ class GroupEditorViewModel(
             }
             var drafted = false
             if (schedule) {
-                // A kept draft is edited again on its own base (DraftPolicy.reedit): a newer confirmed one is compared (409, I3).
+                // A kept draft is edited again on its own base (DraftPolicy.reedit): a newer confirmed one is compared (409, I3);
+                // else the confirmed schedule the editor opened is the base, the one a 409 compares from.
                 val content = DraftContent(p!!.title.trim().ifEmpty { defaultTitle.ifEmpty { alarm!!.title } }, p.rule(clock.now(), planStart.value))
-                when (runCatching { schedules!!.save(alarmId, alarm!!.groupId, content, keptDraft.value?.baseRevision ?: alarm.revision) }.getOrDefault(ScheduleSave.Failed)) {
+                val kept = keptDraft.value
+                val answer = runCatching {
+                    schedules!!.save(alarmId, alarm!!.groupId, content, kept?.baseRevision ?: alarm.revision, if (kept == null) DraftContent(alarm.title, alarm.rule) else null)
+                }.getOrDefault(ScheduleSave.Failed)
+                when (answer) {
                     is ScheduleSave.Saved -> keptDraft.value = null
                     is ScheduleSave.Drafted -> { drafted = true; keptDraft.value = runCatching { schedules.draft(alarmId) }.getOrNull() }
                     is ScheduleSave.Conflict -> { keptDraft.value = null; outcomes.emit(Outcome.Conflict(alarmId)); busy = false; return@launch }

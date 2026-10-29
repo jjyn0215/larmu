@@ -150,8 +150,9 @@ private fun Head(case: ConflictCase, by: String) {
             }
         }
         Column(Modifier.weight(1f)) {
-            AppText(LarmuText.cf_who(name = by, ago = agoText((wall.now - case.latestAt).inWholeMinutes), rev = case.latestRevision).resolve(),
-                style = type.bodyS.copy(fontWeight = FontWeight(650)))
+            val who = case.latestAt?.let { LarmuText.cf_who(name = by, ago = agoText((wall.now - it).inWholeMinutes), rev = case.latestRevision) }
+                ?: LarmuText.app_cf_savedRev(name = by, rev = case.latestRevision)
+            AppText(who.resolve(), style = type.bodyS.copy(fontWeight = FontWeight(650)))
             AppText((if (case.fromDraft) LarmuText.cf_mineDraft(rev = case.baseRevision) else LarmuText.cf_mineBase(rev = case.baseRevision)).resolve(),
                 Modifier.padding(top = 2.dp), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
         }

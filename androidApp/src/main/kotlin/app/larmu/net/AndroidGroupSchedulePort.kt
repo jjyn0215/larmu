@@ -22,16 +22,17 @@ import java.util.UUID
  * change is kept as a draft in the account's ledger (FR-015: 그룹 정의는 초안으로만 — never applied here, the confirmed schedule
  * keeps ringing) and sent once there is one; a re-edit keeps the draft's base (DraftPolicy). A 409 keeps the change to compare
  * with the latest (design/final 충돌, [app.larmu.ui.platform.ConflictPort]); refused for the role, it is not saved (and a draft
- * refused so is sent again when the role comes back, ROLE_CHANGED).
+ * refused so is sent again when the role comes back, ROLE_CHANGED). A kept comparison is a kept draft too: 다시 편집 opens the
+ * editor on it and its save goes on its original base (DraftPolicy.reedit) — a 409 again compares again.
  */
 class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : GroupSchedulePort {
     override suspend fun draft(alarmId: String): ScheduleDraft? = withContext(Dispatchers.IO) {
         val s = network.store.session.value ?: return@withContext null
-        network.ledger.draft(s.userId, alarmId)?.takeIf { it.scope == AlarmScope.GROUP && it.rejectCode != REVISION_CONFLICT }
-            ?.let { ScheduleDraft(it.draft, it.baseRevision, rejected = it.status == DraftPolicy.Status.REJECTED) }
+        network.ledger.draft(s.userId, alarmId)?.takeIf { it.scope == AlarmScope.GROUP }
+            ?.let { ScheduleDraft(it.draft, it.baseRevision, rejected = it.status == DraftPolicy.Status.REJECTED && it.rejectCode != REVISION_CONFLICT) }
     }
 
-    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave = withContext(Dispatchers.IO) {
+    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long, base: DraftContent?): ScheduleSave = withContext(Dispatchers.IO) {
         val s = network.store.session.value ?: return@withContext ScheduleSave.SignedOut
         val r = content.rule
         val rule = ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled)
@@ -48,11 +49,11 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
             // (410) or anything else: not saved.
             is ApiResult.Failure -> when {
                 answer.revokedSession -> ScheduleSave.SignedOut // S1-d5: ended elsewhere
-                answer.status == null -> keepDraft(s.userId, alarmId, groupId, content, key)
+                answer.status == null -> keepDraft(s.userId, alarmId, groupId, content, key, baseRevision, base)
                 answer.status == 409 && answer.code == REVISION_CONFLICT && alarmId != null -> {
                     val now = Clock.System.now()
                     val started = network.ledger.draft(s.userId, alarmId)?.takeIf { it.scope == AlarmScope.GROUP }
-                        ?: DraftPolicy.start(alarmId, network.ledger.confirmed(s.userId, alarmId) ?: return@withContext ScheduleSave.Failed, content, key, now)
+                        ?: started(s.userId, alarmId, content, key, now, baseRevision, base) ?: return@withContext ScheduleSave.Failed
                     val conflict = started.copy(draft = content, status = DraftPolicy.Status.REJECTED, rejectCode = REVISION_CONFLICT, updatedAt = now)
                     network.ledger.keepConflict(s.userId, conflict, answer.error?.latestAlarm?.definition?.takeIf { it.alarmId == alarmId }?.toDomain())
                     network.shown()
@@ -64,18 +65,30 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
         }
     }
 
-    /** No connection: the change is kept (a re-edit on the kept draft's base) and goes once there is one. */
-    private fun keepDraft(userId: String, alarmId: String?, groupId: String, content: DraftContent, key: String): ScheduleSave {
+    /**
+     * No connection: the change is kept (a re-edit on the kept draft's base — a kept comparison's too) and goes once there is
+     * one.
+     */
+    private fun keepDraft(userId: String, alarmId: String?, groupId: String, content: DraftContent, key: String, baseRevision: Long, base: DraftContent?): ScheduleSave {
         val now = Clock.System.now()
-        val kept = alarmId?.let { network.ledger.draft(userId, it) }?.takeIf { it.scope == AlarmScope.GROUP && it.rejectCode != REVISION_CONFLICT }
+        val kept = alarmId?.let { network.ledger.draft(userId, it) }?.takeIf { it.scope == AlarmScope.GROUP }
         val draft = kept?.let { DraftPolicy.reedit(it, content, key, now) } ?: if (alarmId == null) {
             DraftPolicy.start(UUID.randomUUID().toString(), null, content, key, now, scope = AlarmScope.GROUP, groupId = groupId)
         } else {
-            DraftPolicy.start(alarmId, network.ledger.confirmed(userId, alarmId) ?: return ScheduleSave.Failed, content, key, now)
+            started(userId, alarmId, content, key, now, baseRevision, base) ?: return ScheduleSave.Failed
         }
         if (!network.ledger.queueGroupDraft(userId, draft)) return ScheduleSave.Failed
         return ScheduleSave.Drafted(draft.alarmId, isNew = alarmId == null)
     }
+
+    /**
+     * A new draft of the confirmed [alarmId] on what the edit was sent on ([baseRevision], its content [base]) — not on what this
+     * device has confirmed since (the sync may have taken the newer one already).
+     */
+    private fun started(userId: String, alarmId: String, content: DraftContent, key: String, now: kotlinx.datetime.Instant, baseRevision: Long, base: DraftContent?) =
+        network.ledger.confirmed(userId, alarmId)?.let { confirmed ->
+            DraftPolicy.start(alarmId, confirmed, content, key, now).let { if (base != null && baseRevision > 0) it.copy(baseRevision = baseRevision, base = base) else it }
+        }
 
     override suspend fun dropDraft(alarmId: String): Boolean = withContext(Dispatchers.IO) {
         val s = network.store.session.value ?: return@withContext false

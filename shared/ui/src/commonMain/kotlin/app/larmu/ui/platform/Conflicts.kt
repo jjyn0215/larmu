@@ -17,6 +17,13 @@ interface ConflictPort {
     /** 최신 그대로 두기: my change is dropped and the latest stays. */
     suspend fun keepLatest(alarmId: String): Boolean
 
+    /**
+     * 다시 편집, then 저장 (a personal alarm's): [edit] — mine edited again — goes on the base mine started from, so the server
+     * compares it again (DraftPolicy.reedit: nothing is saved over the latest unseen); the comparison ends meanwhile. The saved
+     * alarm, null when it could not be saved.
+     */
+    suspend fun reedit(edit: AlarmEdit): AlarmItem? = null
+
     /** No account, no comparisons (before sign-in, the desktop preview). */
     object None : ConflictPort {
         override suspend fun conflict(alarmId: String): ConflictCase? = null

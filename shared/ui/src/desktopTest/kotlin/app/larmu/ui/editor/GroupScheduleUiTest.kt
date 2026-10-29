@@ -228,7 +228,7 @@ class GroupScheduleUiTest {
         val bases = mutableListOf<Long>()
         val schedules = object : GroupSchedulePort {
             override suspend fun draft(alarmId: String) = ScheduleDraft(DraftContent("스터디", ScheduleRule(LocalTime(6, 30), WEEKDAYS, "UTC", LocalDate(2026, 10, 1))), 2, rejected = false)
-            override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave {
+            override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long, base: DraftContent?): ScheduleSave {
                 bases += baseRevision
                 return ScheduleSave.Drafted(alarmId!!, isNew = false)
             }

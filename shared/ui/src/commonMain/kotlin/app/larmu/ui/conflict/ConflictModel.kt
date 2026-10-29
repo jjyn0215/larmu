@@ -10,7 +10,7 @@ import kotlinx.datetime.Instant
 /**
  * A 409 on a group schedule (design/final `conflict`, A3): the confirmed definition the edit started from ([base] at
  * [baseRevision]), my edit ([mine]) and what the server has now ([latest] at [latestRevision], saved by [latestBy] at
- * [latestAt]; null name = 다른 관리자). [fromDraft]: an offline draft sent after reconnecting, not an editor save. The
+ * [latestAt]; null name = 다른 관리자, null time = not known here, the line says no time). [fromDraft]: an offline draft sent after reconnecting, not an editor save. The
  * comparison itself is the shared [DefinitionMerge] (no automatic merge, no last-writer-wins). The server write and the
  * draft outbox that lead here are I3's.
  */
@@ -23,7 +23,7 @@ data class ConflictCase(
     val latest: DraftContent,
     val latestRevision: Long,
     val latestBy: String?,
-    val latestAt: Instant,
+    val latestAt: Instant?,
     val fromDraft: Boolean,
     /** The group whose orb carries the author's initial (A6: the colour stored on the server, else the rule). */
     val groupId: String? = null,

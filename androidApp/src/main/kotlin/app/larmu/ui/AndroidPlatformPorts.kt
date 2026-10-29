@@ -251,8 +251,11 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
         }
     }
 
-    override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? = onEngine { core ->
-        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes))
+    override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? = savePersonal(edit, reedit = false)
+
+    /** [reedit]: 다시 편집 from the alarm's 409 comparison ([EngineCore.saveLocalAlarm]; [AndroidConflictPort.reedit]). */
+    suspend fun savePersonal(edit: AlarmEdit, reedit: Boolean): AlarmItem? = onEngine { core ->
+        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes), reedit)
         val list = publish(core)
         id?.let { sendWrites() }
         id?.let { saved -> list?.firstOrNull { it.id == saved } }

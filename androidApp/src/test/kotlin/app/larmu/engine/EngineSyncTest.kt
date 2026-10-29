@@ -373,6 +373,57 @@ class EngineSyncTest {
         assertEquals(2, groupArmed().size)
     }
 
+    /** I3-5 review Medium 2: the server went back to a backup — its binding is taken as it has it, the revision lower now. */
+    @Test fun aRestoredSnapshotsBindingIsTaken() {
+        signedIn()
+        snapshot(40, ServerAlarm(def(2), participation = joined(4), ringsHere = false, bindingRevision = 5, membershipEpoch = 2))
+        assertTrue(groupArmed().isEmpty())
+        assertTrue(snapshot(30, ServerAlarm(def(2), participation = joined(3), ringsHere = true, bindingRevision = 2, membershipEpoch = 2))!!.restored)
+        assertEquals(2, groupArmed().size, "on, as the restored server has it")
+        assertEquals(2L, rig.ledger.bindingRevision(ns, alarm))
+        apply(AccountChange.ParticipationChanged(joined(4), ringsHere = false, bindingRevision = 3))
+        assertTrue(groupArmed().isEmpty(), "from there a newer one is taken again")
+    }
+
+    /**
+     * I3-5 review Major 1: switched off and on again while the first binding is on its way — the sync's binding meanwhile (the
+     * first's echo, or a change elsewhere that this one meets as a 409) does not flip the switch: the last one here stands.
+     */
+    @Test fun aBindingFromTheSyncDoesNotFlipASwitchOnItsWay() {
+        signedIn()
+        upsert(2)
+        apply(AccountChange.ParticipationChanged(joined(4), ringsHere = true, bindingRevision = 3))
+        assertTrue(rig.core.setReceiving(alarm, false))
+        assertTrue(rig.core.setReceiving(alarm, true))
+        apply(AccountChange.ParticipationChanged(joined(5), ringsHere = false, bindingRevision = 4))
+        assertEquals(2, groupArmed().size, "on, as switched last")
+        assertEquals(4L, rig.ledger.bindingRevision(ns, alarm), "its revision is known all the same")
+    }
+
+    /**
+     * I3-5 review Medium 3: 다시 편집 — mine, edited again, goes on the base it started from (DraftPolicy.reedit: the server answers
+     * 409 again and the comparison comes back); 비교 필요 is gone meanwhile and it rings so here.
+     */
+    @Test fun aComparisonEditedAgainGoesOnItsOriginalBase() {
+        signedIn()
+        apply(AccountChange.AlarmUpserted(personal()))
+        rig.core.saveLocalAlarm(gym, EngineCore.NewAlarm("Gym", local.copy(localTime = LocalTime(6, 30))))
+        val row = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+        val latest = AlarmDefinition(gym, AlarmScope.PERSONAL, user, null, "Gym (web)", 4, ScheduleVersion(2, kst("2026-10-19T00:00"), local.copy(localTime = LocalTime(9, 0))))
+        rig.core.withAccountAlarm(gym) { it.refuseAlarmWrite(ns, row.id, app.larmu.shared.domain.DraftPolicy.Outcome.Conflict, latest, null, rig.clock.now) }
+        assertTrue(rig.core.alarmSummaries()!!.single { it.definition.id == gym }.conflict)
+        assertNotNull(rig.core.saveLocalAlarm(gym, EngineCore.NewAlarm("Gym", local.copy(localTime = LocalTime(6, 45))), reedit = true))
+        val card = rig.core.alarmSummaries()!!.single { it.definition.id == gym }
+        assertFalse(card.conflict, "비교 필요 is gone")
+        assertTrue(card.waiting)
+        val sent = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+            .let { app.larmu.shared.protocol.ProtocolJson.tolerant.decodeFromString(app.larmu.shared.protocol.AlarmWrite.serializer(), it.payload) }
+        assertEquals(3L to LocalTime(7, 0), sent.baseRevision to sent.base!!.schedule.localTime, "on the base it started from")
+        assertEquals(LocalTime(6, 45), sent.content!!.schedule.localTime)
+        assertEquals(4L, rig.ledger.loadRecord(ns, gym)!!.revision, "the latest stays known")
+        assertTrue(gymArmed().isNotEmpty() && gymArmed().all { it.toString().endsWith("T21:45:00Z") }, "06:45 here meanwhile")
+    }
+
     /** I3-5: this device's switch of the account's alarm goes to the server as its binding, on the revision known. */
     @Test fun thisDevicesSwitchOfAnAccountAlarmGoesAsItsBinding() {
         signedIn()

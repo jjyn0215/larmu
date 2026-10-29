@@ -454,7 +454,7 @@ class PreviewSchedules(var online: Boolean = true, var signedIn: Boolean = true)
 
     override suspend fun draft(alarmId: String) = drafts[alarmId]
 
-    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave {
+    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long, base: DraftContent?): ScheduleSave {
         if (!signedIn) return ScheduleSave.SignedOut
         if (groupId in forbidden) return ScheduleSave.Forbidden
         if (alarmId != null && alarmId in conflicted) return ScheduleSave.Conflict(alarmId)

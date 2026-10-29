@@ -20,6 +20,7 @@ import app.larmu.ui.TestPretendard
 import app.larmu.ui.conflict.ConflictCase
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
+import app.larmu.ui.platform.AlarmEdit
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.ConflictPort
@@ -56,13 +57,15 @@ class ConflictFlowUiTest {
     private val case = ConflictCase("a-1", DraftContent("Gym", rule), 3, DraftContent("Gym", rule.copy(localTime = LocalTime(6, 30))),
         DraftContent("Gym", rule.copy(localTime = LocalTime(9, 0))), 4, null, Instant.parse("2026-10-23T07:00:00Z"), fromDraft = false, personal = true)
 
-    private class Conflicts(private val case: ConflictCase) : ConflictPort {
+    private inner class Conflicts(private val case: ConflictCase) : ConflictPort {
         var applied: DraftContent? = null
         var kept = 0
+        var reedited: AlarmEdit? = null
         private var open = true
         override suspend fun conflict(alarmId: String) = case.takeIf { open && alarmId == it.alarmId }
         override suspend fun apply(alarmId: String, merged: DraftContent) = true.also { applied = merged; open = false }
         override suspend fun keepLatest(alarmId: String) = true.also { kept++; open = false }
+        override suspend fun reedit(edit: AlarmEdit): AlarmItem = item.copy(time = edit.rule.localTime, sync = AlarmSync.WAITING).also { reedited = edit; open = false }
     }
 
     private fun app(conflicts: Conflicts, nav: Navigator, block: SkikoComposeUiTest.() -> Unit) = runSkikoComposeUiTest(size = Size(720f, 1800f), density = Density(2f)) {
@@ -105,6 +108,31 @@ class ConflictFlowUiTest {
             assertEquals(1, conflicts.kept)
             assertEquals(Route.Today, nav.top.route)
             assertTrue(has("최신 rev 4을 그대로 두었어요"))
+        }
+    }
+
+    /**
+     * 다시 편집 (review Medium 3): back to the editor with my edit, not the latest; 저장 hands it back to go on its original base
+     * (the server compares again) — not as an edit of the latest.
+     */
+    @Test fun editingAgainStartsFromMineAndSavesItOnItsBase() = withLocale("ko") {
+        val conflicts = Conflicts(case)
+        val nav = Navigator.start().also { it.push(Route.Conflict("a-1")) }
+        app(conflicts, nav) {
+            onNodeWithText("다시 편집").performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(Route.Edit("a-1", reedit = true), nav.top.route)
+            onNodeWithText("저장").performClick()
+            waitForIdle()
+            assertEquals(LocalTime(6, 30) to "Gym", conflicts.reedited?.let { it.rule.localTime to it.title }, "mine (06:30), not the latest (09:00)")
+        }
+    }
+
+    /** Who saved the latest and when is not known here: the line says the revision without a time. */
+    @Test fun aLatestWithoutItsTimeSaysNoTime() = withLocale("ko") {
+        val nav = Navigator.start().also { it.push(Route.Conflict("a-1")) }
+        app(Conflicts(case.copy(latestAt = null)), nav) {
+            assertTrue(has("다른 기기나 웹 · rev 4로 저장했어요"))
         }
     }
 

@@ -7,6 +7,7 @@ import app.larmu.shared.domain.DraftContent
 import app.larmu.ui.platform.AlarmEdit
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmsPort
+import app.larmu.ui.platform.ConflictPort
 import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.ScheduleSave
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -23,7 +24,9 @@ import kotlinx.datetime.Clock
  * in the entry's [SavedStateHandle] (A1 M-a) so an unsaved edit survives process death. A personal alarm saves on this
  * device only (FR-015, no network and no online guard); the shell decides between the result screen and the snackbar.
  * A new alarm may instead be a group's ([group], A6): made by an Owner or Admin through [schedules] — on the server when
- * online, else kept as a draft that does not ring until it is created. Holds the app-lifetime ports and clock only.
+ * online, else kept as a draft that does not ring until it is created. [reedit] set: 다시 편집 from the alarm's 409 comparison —
+ * it starts from my edit kept there and 저장 hands it back on its original base ([ConflictPort.reedit], DraftPolicy.reedit).
+ * Holds the app-lifetime ports and clock only.
  */
 class EditorViewModel(
     private val alarms: AlarmsPort,
@@ -32,6 +35,7 @@ class EditorViewModel(
     private val deviceZone: String,
     private val saved: SavedStateHandle,
     private val schedules: GroupSchedulePort? = null,
+    private val reedit: ConflictPort? = null,
 ) : ViewModel() {
     sealed interface Outcome {
         /** [before] is what an undo restores (null: it was new, undo deletes it). */
@@ -68,7 +72,8 @@ class EditorViewModel(
             val edit = alarmId?.let { alarms.editable(it) }
             before = edit
             if (state.value != null) return@launch
-            val first = if (alarmId == null) Draft.new(deviceZone) else edit?.let(Draft::of)
+            val mine = alarmId?.let { id -> reedit?.let { runCatching { it.conflict(id) }.getOrNull()?.mine } }
+            val first = if (alarmId == null) Draft.new(deviceZone) else edit?.let { e -> Draft.of(mine?.let { e.copy(title = it.title, rule = it.rule) } ?: e) }
             if (first == null) { outcomes.emit(Outcome.Gone); return@launch }
             start.value = first
             saved[ORIGINAL] = first.encode()
@@ -114,7 +119,8 @@ class EditorViewModel(
                 busy = false
                 return@launch
             }
-            val item = runCatching { alarms.savePersonal(d.edit(clock.now(), defaultTitle, start.value)) }.getOrNull()
+            val edit = d.edit(clock.now(), defaultTitle, start.value)
+            val item = runCatching { if (reedit != null && alarmId != null) reedit.reedit(edit) else alarms.savePersonal(edit) }.getOrNull()
             outcomes.emit(if (item == null) Outcome.Failed else Outcome.Saved(item, updated = alarmId != null, before = before))
             busy = false
         }

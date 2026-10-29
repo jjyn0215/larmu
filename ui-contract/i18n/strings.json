@@ -22,6 +22,7 @@
   "app.cf.applied": { "ko": "고른 대로 저장했어요 · 보내는 중", "en": "Saved your picks · sending" },
   "app.cf.elsewhere": { "ko": "다른 기기나 웹", "en": "Another device or the web" },
   "app.cf.invalid": { "ko": "이 조합으로는 일정을 만들 수 없어요. 겹친 항목에서 다른 값을 골라 주세요.", "en": "These picks don’t make a valid schedule. Choose differently where the changes overlap." },
+  "app.cf.savedRev": { "ko": "{name} · rev {rev}로 저장했어요", "en": "{name} · saved rev {rev}" },
   "app.date.today": { "ko": "오늘", "en": "Today" },
   "app.date.tomorrow": { "ko": "내일", "en": "Tomorrow" },
   "app.date.yesterday": { "ko": "어제", "en": "Yesterday" },
