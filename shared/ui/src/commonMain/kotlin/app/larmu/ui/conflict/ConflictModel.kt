@@ -28,6 +28,8 @@ data class ConflictCase(
     /** The group whose orb carries the author's initial (A6: the colour stored on the server, else the rule). */
     val groupId: String? = null,
     val groupColor: Int? = null,
+    /** A personal alarm of the account (I3-5): the latest came from another device or the web, not another admin. */
+    val personal: Boolean = false,
 ) {
     val merge: DefinitionMerge.Merge get() = DefinitionMerge.threeWay(base, mine, latest)
 }

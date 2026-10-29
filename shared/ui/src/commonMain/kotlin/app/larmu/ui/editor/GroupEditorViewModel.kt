@@ -55,6 +55,8 @@ class GroupEditorViewModel(
         data object NeedsConnection : Outcome
         /** The schedule change is kept as a draft (offline); the confirmed schedule keeps ringing (design `draftQueued`). */
         data class Drafted(val alarmId: String) : Outcome
+        /** The schedule changed first (409, I3-5): the comparison opens. */
+        data class Conflict(val alarmId: String) : Outcome
         /** Not an Owner or Admin any more: the schedule change was not taken. */
         data object Forbidden : Outcome
         /** A schedule change with a change of mine the server must make, and no server: neither was saved (A6 review High-1). */
@@ -200,6 +202,7 @@ class GroupEditorViewModel(
                 when (runCatching { schedules!!.save(alarmId, alarm!!.groupId, content, keptDraft.value?.baseRevision ?: alarm.revision) }.getOrDefault(ScheduleSave.Failed)) {
                     is ScheduleSave.Saved -> keptDraft.value = null
                     is ScheduleSave.Drafted -> { drafted = true; keptDraft.value = runCatching { schedules.draft(alarmId) }.getOrNull() }
+                    is ScheduleSave.Conflict -> { keptDraft.value = null; outcomes.emit(Outcome.Conflict(alarmId)); busy = false; return@launch }
                     ScheduleSave.Forbidden -> { outcomes.emit(Outcome.Forbidden); busy = false; return@launch }
                     ScheduleSave.SignedOut, ScheduleSave.Failed -> { outcomes.emit(Outcome.Failed); busy = false; return@launch }
                 }

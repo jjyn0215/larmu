@@ -131,6 +131,11 @@ SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_i
 countOpenWrites:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND status = 'PENDING';
 
+-- A group draft refused for the role, the role back (ROLE_CHANGED): its write is sent again as it was, on its key (DraftPolicy.retry).
+reviveOutbox:
+UPDATE outbox SET status = 'PENDING', attempt = 0, last_error = NULL, refused_status = NULL, next_attempt_at_ms = 0
+WHERE idempotency_key = ? AND status = 'DEAD' AND kind = 'ALARM_WRITE';
+
 -- An alarm the account no longer sees: its writes cannot reach it (I3-5, forgetAlarm).
 endOpenWrites:
 UPDATE outbox SET status = 'DEAD', last_error = ? WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_id = ? AND status = 'PENDING';

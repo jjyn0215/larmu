@@ -360,6 +360,15 @@ class LocalLedger(
         val state = defs.selectDefinition(ns, answer.id).executeAsOneOrNull()?.sync_state
         val local = loadRecord(ns, answer.id)?.definition
         takeServer(ns, "write:${row.idempotency_key}", answer)
+        // A group's draft (FR-015: never applied here): taken, it goes — unless it was edited again on its way, then that goes next
+        // on the revision just taken (a new alarm's draft now under the server's ID).
+        draft(ns, sent.alarmId)?.takeIf { it.scope == AlarmScope.GROUP }?.let { d ->
+            defs.deleteDraft(ns, sent.alarmId)
+            if (writeContent(d.draft) != sent.content) {
+                queueGroupDraft(ns, DraftPolicy.resolved(d.copy(alarmId = answer.id), answer, d.draft, "${row.idempotency_key.substringBefore(":r")}:r${answer.revision}",
+                    Instant.fromEpochMilliseconds(row.created_at_ms)), Instant.fromEpochMilliseconds(row.created_at_ms))
+            }
+        }
         if (state == SyncState.LOCAL_PENDING.name && local != null && !wrote(local, sent)) {
             val next = writeOf(local, answer.revision, writeContent(answer))
             saveDefinition(ns, local.copy(revision = answer.revision), SyncState.LOCAL_PENDING, answer.revision)
@@ -401,7 +410,7 @@ class LocalLedger(
                     sync.markOutboxDead(code, row.id)
                     val definition = defs.selectDefinition(ns, sent.alarmId).executeAsOneOrNull()
                     val mine = loadRecord(ns, sent.alarmId)?.definition?.takeIf { definition?.sync_state == SyncState.LOCAL_PENDING.name && !it.isDeleted }
-                        ?.let(::writeContent) ?: sent.content
+                        ?.let(::writeContent) ?: draft(ns, sent.alarmId)?.draft?.let(::draftContent) ?: sent.content
                     if (mine != null && sent.op != AlarmWrite.Op.DELETE) {
                         val base = sent.base ?: latest?.let(::writeContent) ?: mine
                         saveDraft(ns, DefinitionDraft(sent.alarmId, if (sent.groupId != null || definition?.scope == AlarmScope.GROUP.name) AlarmScope.GROUP else AlarmScope.PERSONAL,
@@ -430,10 +439,9 @@ class LocalLedger(
         }
         val record = loadRecord(ns, server.id)
         if (record != null && server.revision <= record.revision && defs.selectDefinition(ns, server.id).executeAsOneOrNull()?.sync_state == SyncState.CONFIRMED.name) return
-        val pendingHere = defs.selectDefinition(ns, server.id).executeAsOneOrNull()?.sync_state?.let { it != SyncState.CONFIRMED.name } == true
         val versions = (record?.versions.orEmpty().filter { it.version < server.scheduleVersion } + server.schedule)
         saveRecord(ns, AlarmRecord(server.id, server, versions, server.revision, null, record?.seen ?: SeenEvents()), SyncState.CONFIRMED, null)
-        if (pendingHere) adoptServerVersions(ns, server, emptyList())
+        adoptServerVersions(ns, server, emptyList()) // its current version is the server's as it says it
     }
 
     /** Whether [sent] already carries [local] (the change made here is the one the server answered). */
@@ -448,11 +456,71 @@ class LocalLedger(
         AlarmWrite.Content(d.title, ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled))
     }
 
+    private fun draftContent(d: DraftContent) = AlarmWrite.Content(d.title,
+        d.rule.let { r -> ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled) })
+    private fun writeContent(d: DraftContent) = draftContent(d)
+
     private fun AlarmWrite.Content.toDraft() = DraftContent(title, ScheduleRule(schedule.localTime, WeekdaySet(schedule.weekdays), schedule.zoneId,
         schedule.startDate, schedule.endDate, schedule.enabled))
 
     private fun encodeWrite(w: AlarmWrite) = ProtocolJson.strict.encodeToString(AlarmWrite.serializer(), w)
     private fun decodeWrite(payload: String) = ProtocolJson.tolerant.decodeFromString(AlarmWrite.serializer(), payload)
+
+    // ---------------- group schedule drafts (I3-5, FR-015: 그룹 정의는 초안으로만) ----------------
+
+    /**
+     * A group schedule change kept on this device ([draft], the shared DraftPolicy: base and key kept on re-edit): never applied
+     * here — the confirmed schedule keeps ringing — and one ALARM_WRITE row carries it (CREATE for a new alarm under its
+     * placeholder ID, UPDATE on the draft's base). A row never tried yet takes the latest content; one on its way is followed
+     * after its answer ([completeAlarmWrite]).
+     */
+    fun queueGroupDraft(ns: String, draft: DefinitionDraft, now: Instant): Boolean = db.transactionWithResult {
+        require(draft.scope == AlarmScope.GROUP) { "a group's draft" }
+        saveDraft(ns, draft)
+        val payload = encodeWrite(if (draft.isNew) AlarmWrite(AlarmWrite.Op.CREATE, draft.alarmId, 0, draftContent(draft.draft), groupId = draft.groupId)
+            else AlarmWrite(AlarmWrite.Op.UPDATE, draft.alarmId, draft.baseRevision, draftContent(draft.draft), draftContent(draft.base!!)))
+        val open = sync.selectOpenWrite(ns, draft.alarmId).executeAsOneOrNull()
+        when {
+            open == null -> sync.insertOutbox(ns, draft.idempotencyKey, OutboxKind.ALARM_WRITE.name, draft.alarmId, payload, now.toEpochMilliseconds(), now.toEpochMilliseconds())
+            open.attempt == 0L && open.last_error == null -> sync.rebaseOutbox(payload, draft.idempotencyKey, open.id)
+            else -> Unit
+        }
+        true
+    }
+
+    /** 초안 버리기: the kept draft of [alarmId] goes with its unsent write; the confirmed schedule stays. False when there was none. */
+    fun dropDraft(ns: String, alarmId: String): Boolean = db.transactionWithResult {
+        val had = draft(ns, alarmId) != null
+        defs.deleteDraft(ns, alarmId)
+        sync.endOpenWrites(DRAFT_DROPPED, ns, alarmId)
+        had
+    }
+
+    /**
+     * A change that met a newer one on the server (a 409 answered at once, not through the outbox): kept as the comparison's draft
+     * ([draft], REVISION_CONFLICT) and the latest ([latest], from the 409's body) taken, so it rings meanwhile.
+     */
+    fun keepConflict(ns: String, draft: DefinitionDraft, latest: AlarmDefinition?) = db.transaction {
+        require(draft.rejectCode == REVISION_CONFLICT) { "a comparison's draft" }
+        sync.endOpenWrites(REVISION_CONFLICT, ns, draft.alarmId)
+        saveDraft(ns, draft)
+        latest?.let { takeServer(ns, "conflict:${draft.idempotencyKey}", it) }
+    }
+
+    /** The alarms whose change met a newer one on the server: their comparison waits (비교 필요). */
+    fun conflicted(ns: String): Set<String> = drafts(ns).filter { it.rejectCode == REVISION_CONFLICT }.map { it.alarmId }.toSet()
+
+    /**
+     * ROLE_CHANGED (G10): this user may edit [groupId]'s schedule again — its drafts refused for the role are sent again
+     * unchanged, on their base and with their key (DraftPolicy.retry). Returns how many.
+     */
+    fun retryRefusedDrafts(ns: String, groupId: String, now: Instant): Int = db.transactionWithResult {
+        drafts(ns).filter { it.groupId == groupId && it.status == DraftPolicy.Status.REJECTED && it.rejectCode in ROLE_REFUSALS }.count { d ->
+            saveDraft(ns, DraftPolicy.retry(d, now))
+            sync.reviveOutbox(d.idempotencyKey)
+            true
+        }
+    }
 
     // ---------------- alarms made before sign-in, moved to the account (I3-5, FR-003) ----------------
 
@@ -1211,6 +1279,10 @@ class LocalLedger(
         const val REVISION_CONFLICT = "REVISION_CONFLICT"
         /** An alarm the account no longer sees: its unsent writes end with this. */
         const val ALARM_GONE = "ALARM_GONE"
+        /** 초안 버리기: its unsent write ends with this. */
+        const val DRAFT_DROPPED = "DRAFT_DROPPED"
+        /** Refusals of a group schedule write for the role (403 ROLE_REQUIRED, the group hidden or archived): sent again when the role is back. */
+        val ROLE_REFUSALS = setOf("ROLE_REQUIRED", "FORBIDDEN", "NOT_FOUND", "HTTP_403")
         /** The outbox aggregate of an alarm's participation write (one open per alarm, apart from its definition's). */
         fun participationAggregate(alarmId: String) = "p:$alarmId"
         const val PENDING = "PENDING"

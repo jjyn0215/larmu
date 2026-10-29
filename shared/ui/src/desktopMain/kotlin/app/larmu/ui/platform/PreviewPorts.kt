@@ -59,6 +59,7 @@ class PreviewPorts(
         override val account = MutableStateFlow<AccountSummary?>(null)
     },
     override val settings: AppSettingsPort = PreviewSettings(),
+    override val conflicts: ConflictPort = ConflictPort.None,
 ) : PlatformPorts
 
 /**
@@ -447,6 +448,8 @@ class PreviewSchedules(var online: Boolean = true, var signedIn: Boolean = true)
     val drafts = mutableMapOf<String, ScheduleDraft>()
     val saved = mutableListOf<Triple<String?, String, DraftContent>>()
     val forbidden = mutableSetOf<String>()
+    /** Alarms whose schedule changed on the server first: their save answers a 409 comparison (I3-5). */
+    val conflicted = mutableSetOf<String>()
     private var nextId = 1
 
     override suspend fun draft(alarmId: String) = drafts[alarmId]
@@ -454,6 +457,7 @@ class PreviewSchedules(var online: Boolean = true, var signedIn: Boolean = true)
     override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave {
         if (!signedIn) return ScheduleSave.SignedOut
         if (groupId in forbidden) return ScheduleSave.Forbidden
+        if (alarmId != null && alarmId in conflicted) return ScheduleSave.Conflict(alarmId)
         val id = alarmId ?: "00000000-0000-4000-8000-%012d".format(700 + nextId++)
         if (!online) {
             drafts[id] = ScheduleDraft(content, baseRevision, rejected = false)

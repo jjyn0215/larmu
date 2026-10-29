@@ -4,40 +4,85 @@ import app.larmu.client.ApiResult
 import app.larmu.client.newIdempotencyKey
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.DraftContent
+import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.protocol.AlarmCreate
 import app.larmu.shared.protocol.AlarmUpdate
 import app.larmu.shared.protocol.ScheduleRuleDto
 import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.platform.ScheduleSave
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.datetime.Clock
+import java.util.UUID
 
 /**
- * A group alarm's schedule on Android (I1): online the server takes it — `POST /alarms` for a new one in the group,
- * `PATCH /alarms/{id}` on the confirmed revision — and its revision is the confirmed one. A group alarm's local copy, its
- * pending draft offline and the 409 comparison live in the account's ledger namespace, which comes with I3's sync: until
- * then no draft is kept here (an offline save fails and the confirmed schedule stays as it is) and a 409 fails the same way.
+ * A group alarm's schedule on Android (I1, I3-5): online the server takes it — `POST /alarms` for a new one in the group,
+ * `PATCH /alarms/{id}` on the revision the edit started from — and its revision is the confirmed one. With no connection the
+ * change is kept as a draft in the account's ledger (FR-015: 그룹 정의는 초안으로만 — never applied here, the confirmed schedule
+ * keeps ringing) and sent once there is one; a re-edit keeps the draft's base (DraftPolicy). A 409 keeps the change to compare
+ * with the latest (design/final 충돌, [app.larmu.ui.platform.ConflictPort]); refused for the role, it is not saved (and a draft
+ * refused so is sent again when the role comes back, ROLE_CHANGED).
  */
 class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : GroupSchedulePort {
-    override suspend fun draft(alarmId: String): ScheduleDraft? = null
+    override suspend fun draft(alarmId: String): ScheduleDraft? = withContext(Dispatchers.IO) {
+        val s = network.store.session.value ?: return@withContext null
+        network.ledger.draft(s.userId, alarmId)?.takeIf { it.scope == AlarmScope.GROUP && it.rejectCode != REVISION_CONFLICT }
+            ?.let { ScheduleDraft(it.draft, it.baseRevision, rejected = it.status == DraftPolicy.Status.REJECTED) }
+    }
 
-    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave {
-        if (network.store.session.value == null) return ScheduleSave.SignedOut
+    override suspend fun save(alarmId: String?, groupId: String, content: DraftContent, baseRevision: Long): ScheduleSave = withContext(Dispatchers.IO) {
+        val s = network.store.session.value ?: return@withContext ScheduleSave.SignedOut
         val r = content.rule
         val rule = ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled)
-        val answer = if (alarmId == null) network.api.createAlarm(AlarmCreate(AlarmScope.GROUP, groupId, content.title, rule), newIdempotencyKey())
-            else network.api.updateAlarm(alarmId, AlarmUpdate(content.title, rule, baseRevision), newIdempotencyKey())
-        return when (answer) {
-            is ApiResult.Ok -> ScheduleSave.Saved(answer.value.definition.alarmId, answer.value.definition.revision)
+        val key = newIdempotencyKey()
+        val answer = if (alarmId == null) network.api.createAlarm(AlarmCreate(AlarmScope.GROUP, groupId, content.title, rule), key)
+            else network.api.updateAlarm(alarmId, AlarmUpdate(content.title, rule, baseRevision), key)
+        when (answer) {
+            is ApiResult.Ok -> {
+                alarmId?.let { network.ledger.dropDraft(s.userId, it) } // a draft kept for it is what was just saved
+                ScheduleSave.Saved(answer.value.definition.alarmId, answer.value.definition.revision)
+            }
             // Not an Owner or Admin any more: ROLE_REQUIRED (403), no longer in the group (404 — the server hides the group or alarm
             // from a non-member, for a new alarm and a change alike), or the group archived (422 GROUP_ARCHIVED). A deleted alarm
             // (410) or anything else: not saved.
             is ApiResult.Failure -> when {
                 answer.revokedSession -> ScheduleSave.SignedOut // S1-d5: ended elsewhere
+                answer.status == null -> keepDraft(s.userId, alarmId, groupId, content, key)
+                answer.status == 409 && answer.code == REVISION_CONFLICT && alarmId != null -> {
+                    val now = Clock.System.now()
+                    val started = network.ledger.draft(s.userId, alarmId)?.takeIf { it.scope == AlarmScope.GROUP }
+                        ?: DraftPolicy.start(alarmId, network.ledger.confirmed(s.userId, alarmId) ?: return@withContext ScheduleSave.Failed, content, key, now)
+                    val conflict = started.copy(draft = content, status = DraftPolicy.Status.REJECTED, rejectCode = REVISION_CONFLICT, updatedAt = now)
+                    network.ledger.keepConflict(s.userId, conflict, answer.error?.latestAlarm?.definition?.takeIf { it.alarmId == alarmId }?.toDomain())
+                    network.shown()
+                    ScheduleSave.Conflict(alarmId)
+                }
                 answer.status == 403 || answer.status == 404 || answer.code == "GROUP_ARCHIVED" -> ScheduleSave.Forbidden
                 else -> ScheduleSave.Failed
             }
         }
     }
 
-    override suspend fun dropDraft(alarmId: String): Boolean = false
+    /** No connection: the change is kept (a re-edit on the kept draft's base) and goes once there is one. */
+    private fun keepDraft(userId: String, alarmId: String?, groupId: String, content: DraftContent, key: String): ScheduleSave {
+        val now = Clock.System.now()
+        val kept = alarmId?.let { network.ledger.draft(userId, it) }?.takeIf { it.scope == AlarmScope.GROUP && it.rejectCode != REVISION_CONFLICT }
+        val draft = kept?.let { DraftPolicy.reedit(it, content, key, now) } ?: if (alarmId == null) {
+            DraftPolicy.start(UUID.randomUUID().toString(), null, content, key, now, scope = AlarmScope.GROUP, groupId = groupId)
+        } else {
+            DraftPolicy.start(alarmId, network.ledger.confirmed(userId, alarmId) ?: return ScheduleSave.Failed, content, key, now)
+        }
+        if (!network.ledger.queueGroupDraft(userId, draft)) return ScheduleSave.Failed
+        return ScheduleSave.Drafted(draft.alarmId, isNew = alarmId == null)
+    }
+
+    override suspend fun dropDraft(alarmId: String): Boolean = withContext(Dispatchers.IO) {
+        val s = network.store.session.value ?: return@withContext false
+        network.ledger.dropDraft(s.userId, alarmId)
+    }
+
+    private companion object {
+        const val REVISION_CONFLICT = "REVISION_CONFLICT"
+    }
 }

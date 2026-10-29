@@ -46,6 +46,9 @@ sealed interface Route {
     /** 보내기 대기 (design `result` kind `draftQueued`·`draftQueuedNew`): a group schedule change kept as a draft (A6). */
     data class DraftResult(val alarmId: String, val isNew: Boolean) : Route { override val key = "draft/${if (isNew) "n" else "c"}/$alarmId" }
 
+    /** 충돌 (design `conflict`, I3-5): the 409 comparison kept for [alarmId]. */
+    data class Conflict(val alarmId: String) : Route { override val key = "conflict/$alarmId" }
+
     /** 기기 (design `devices`, A8). */
     data object Devices : Route { override val key = "devices" }
 

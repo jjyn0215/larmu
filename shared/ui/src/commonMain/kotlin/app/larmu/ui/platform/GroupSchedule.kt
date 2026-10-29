@@ -27,6 +27,8 @@ sealed interface ScheduleSave {
     data class Saved(val alarmId: String, val revision: Long) : ScheduleSave
     /** Kept as a pending draft (offline): sent when online. [isNew]: the alarm is not in the group yet. */
     data class Drafted(val alarmId: String, val isNew: Boolean) : ScheduleSave
+    /** The schedule changed on the server first (409, I3-5): kept as a comparison ([ConflictPort]); the latest rings meanwhile. */
+    data class Conflict(val alarmId: String) : ScheduleSave
     /** Not an Owner or Admin of the group (any more). */
     data object Forbidden : ScheduleSave
     data object SignedOut : ScheduleSave

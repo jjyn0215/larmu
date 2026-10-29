@@ -12,12 +12,15 @@ import app.larmu.ui.format.TimeFormat
 import app.larmu.ui.format.dayUiText
 import app.larmu.ui.history.HistoryScreen
 import app.larmu.ui.platform.AlarmSync
+import app.larmu.ui.conflict.ConflictCase
+import app.larmu.ui.conflict.ConflictScreen
 import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.GroupAlarmEdit
 import app.larmu.ui.platform.LocaleFormat
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.ScheduleDraft
+import app.larmu.ui.resources.app_cf_applied
 import app.larmu.ui.resources.app_editor_groupForbidden
 import app.larmu.ui.resources.app_editor_nothingSaved
 import app.larmu.ui.resources.app_editor_saveFailed
@@ -412,7 +415,11 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 val kicker = longDateText(wall.date) + " · " + phaseName(SkyStage.ofMinute(wall.minuteOfDay))
                 TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness) {
                     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
-                    TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onEdit = { navigator.push(Route.Edit(it)) }, onReadiness = openReadiness)
+                    val items = LocalPlatformPorts.current.alarms.alarms.collectAsStateWithLifecycle().value
+                    // A change that met a newer one on the server opens its comparison first (I3-5).
+                    TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onReadiness = openReadiness, onEdit = { id ->
+                        navigator.push(if (items?.firstOrNull { it.id == id }?.sync == AlarmSync.CONFLICT) Route.Conflict(id) else Route.Edit(id))
+                    })
                 }
             }
         }
@@ -431,6 +438,30 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 onEditName = { navigator.push(Route.Edit(route.alarmId)) },
                 onTest = actions.startTest,
                 onGone = { navigator.selectTab(Route.Today) },
+            )
+        }
+        is Route.Conflict -> {
+            val ports = LocalPlatformPorts.current
+            var case by remember(route) { mutableStateOf<ConflictCase?>(null) }
+            var loaded by remember(route) { mutableStateOf(false) }
+            LaunchedEffect(route) { case = runCatching { ports.conflicts.conflict(route.alarmId) }.getOrNull(); loaded = true }
+            if (!loaded) return
+            val shown = case
+            if (shown == null) { LaunchedEffect(Unit) { navigator.back() }; return } // sent or dropped meanwhile
+            ConflictScreen(shown,
+                onApply = { merged ->
+                    actions.scope.launch {
+                        if (ports.conflicts.apply(route.alarmId, merged)) { navigator.back(); actions.say(UiText.of(Res.string.app_cf_applied)) }
+                        else actions.say(UiText.of(Res.string.app_editor_saveFailed))
+                    }
+                },
+                onKeepLatest = {
+                    actions.scope.launch {
+                        if (ports.conflicts.keepLatest(route.alarmId)) { navigator.back(); actions.say(LarmuText.cf_keptToast(rev = shown.latestRevision.toString())) }
+                        else actions.say(UiText.of(Res.string.app_editor_saveFailed))
+                    }
+                },
+                onReedit = { navigator.back(); navigator.push(Route.Edit(route.alarmId)) },
             )
         }
         is Route.DraftResult -> {
@@ -660,6 +691,7 @@ private fun afterGroupEdit(outcome: GroupEditorViewModel.Outcome, actions: Shell
         GroupEditorViewModel.Outcome.NeedsConnection -> actions.say(UiText.of(Res.string.offline_write))
         GroupEditorViewModel.Outcome.NothingSaved -> actions.say(UiText.of(Res.string.app_editor_nothingSaved))
         is GroupEditorViewModel.Outcome.Drafted -> navigator.resetTo(Route.DraftResult(outcome.alarmId, isNew = false))
+        is GroupEditorViewModel.Outcome.Conflict -> navigator.resetTo(Route.Conflict(outcome.alarmId))
         GroupEditorViewModel.Outcome.Forbidden -> actions.say(UiText.of(Res.string.app_editor_groupForbidden))
         GroupEditorViewModel.Outcome.Failed -> actions.say(UiText.of(Res.string.app_editor_saveFailed))
         GroupEditorViewModel.Outcome.Gone -> navigator.back()

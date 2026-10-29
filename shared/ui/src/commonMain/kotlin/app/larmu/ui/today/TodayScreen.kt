@@ -71,6 +71,7 @@ import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.resources.app_badge_conflict
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_hero_mayNotRing
 import app.larmu.ui.resources.app_hero_nearest
@@ -291,6 +292,7 @@ private fun StateBadges(item: AlarmItem, wall: WallClock, format: TimeFormat) {
     when (item.sync) {
         AlarmSync.WAITING -> LarmuBadge(stringResource(Res.string.badge_syncWait), tone = BadgeTone.WARN)
         AlarmSync.FAILED -> LarmuBadge(stringResource(Res.string.badge_applyFail), tone = BadgeTone.DANGER)
+        AlarmSync.CONFLICT -> LarmuBadge(stringResource(Res.string.app_badge_conflict), tone = BadgeTone.WARN)
         AlarmSync.NONE -> Unit
     }
     if (item.consentRejected) LarmuBadge(stringResource(Res.string.badge_consentRejected), tone = BadgeTone.WARN)

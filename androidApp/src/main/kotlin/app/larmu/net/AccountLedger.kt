@@ -4,6 +4,8 @@ import android.content.Context
 import app.larmu.client.OutboxEntry
 import app.larmu.client.OutboxStore
 import app.larmu.engine.EngineHost
+import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.DefinitionDraft
 import app.larmu.shared.protocol.AckBatch
 import app.larmu.shared.protocol.AckRequest
 import app.larmu.shared.protocol.AlarmApplyReport
@@ -100,6 +102,26 @@ class AccountLedger(private val context: Context) {
             l.enqueue(ns(userId), OutboxItem("applied:$snapshotCursor:$i", OutboxKind.ACK, "snapshot:$snapshotCursor", body), now)
         }.all { it }
     } == true
+
+    // ---------------- I3-5: group schedule drafts ----------------
+
+    /** The draft kept for [alarmId] in the account's namespace (a group's offline change, a comparison), null when none. */
+    fun draft(userId: String, alarmId: String): DefinitionDraft? = onLedger { it.draft(ns(userId), alarmId) }
+
+    /** The account's alarm [alarmId] as confirmed here. */
+    fun confirmed(userId: String, alarmId: String): AlarmDefinition? = onLedger { it.loadRecord(ns(userId), alarmId)?.definition }
+
+    fun queueGroupDraft(userId: String, draft: DefinitionDraft): Boolean = onLedger { it.queueGroupDraft(ns(userId), draft, Clock.System.now()) } == true
+
+    fun dropDraft(userId: String, alarmId: String): Boolean = onLedger { it.dropDraft(ns(userId), alarmId) } == true
+
+    /** A save answered 409 at once: kept to compare, the latest taken — and re-judged in the engine (it may ring differently now). */
+    fun keepConflict(userId: String, draft: DefinitionDraft, latest: AlarmDefinition?) {
+        EngineHost.get(context).call { core -> core.withAccountAlarm(draft.alarmId) { it.keepConflict(ns(userId), draft, latest) } }
+    }
+
+    /** ROLE_CHANGED: [groupId]'s drafts refused for the role go again (the role is back). How many. */
+    fun retryRefusedDrafts(userId: String, groupId: String): Int = onLedger { it.retryRefusedDrafts(ns(userId), groupId, Clock.System.now()) } ?: 0
 
     /** The account's event cursor (`GET /sync`); null before its first snapshot (I3). */
     fun cursor(userId: String): Long? = onLedger { it.cursor(ns(userId)) }

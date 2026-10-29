@@ -7,6 +7,9 @@ import app.larmu.shared.domain.AlarmEditor
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.CompactOccurrence
 import app.larmu.shared.domain.CompactPhase
+import app.larmu.shared.domain.DefinitionDraft
+import app.larmu.shared.domain.DraftContent
+import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.LedgerEntry
 import app.larmu.shared.domain.LocalConsent
@@ -288,6 +291,58 @@ class EngineCore(
         return alarms.size
     }
 
+    // ------------------------------------------------------------------ I3-5: the 409 comparison (design/final 충돌)
+
+    /** A change of the account's alarm kept to compare ([draft]: its base and mine) with the alarm as the server has it now ([latest]). */
+    data class Comparison(val draft: DefinitionDraft, val latest: AlarmDefinition)
+
+    /** The comparison kept for [alarmId]; null when there is none, or while CE is locked. */
+    fun comparison(alarmId: String): Comparison? {
+        val ledger = ledgerAccess() ?: return null
+        val s = accountSession(ledger) ?: return null
+        if (alarmId !in ledger.conflicted(s.ns)) return null
+        val draft = ledger.draft(s.ns, alarmId) ?: return null
+        val latest = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { !it.isDeleted } ?: return null
+        return Comparison(draft, latest)
+    }
+
+    /**
+     * 고른 대로 저장: [merged] on the latest revision (DraftPolicy.resolved) — a personal alarm's applies here at once and goes as a
+     * write, a group's goes as a draft (never applied here). The comparison ends. False when there is none any more.
+     */
+    fun resolveComparison(alarmId: String, merged: DraftContent): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = accountSession(ledger) ?: return false
+        val c = comparison(alarmId) ?: return false
+        val now = clock.now()
+        when (c.latest.scope) {
+            AlarmScope.PERSONAL -> {
+                val edited = if (DraftContent.of(c.latest) == merged) null
+                    else AlarmEditor.edit(c.latest, c.latest.revision, merged.title, merged.rule, now) as? EditResult.Accepted ?: return false
+                if (edited?.newScheduleVersion == true) markCancelled(ledger, s, alarmId, now, includeStarted = false)
+                ledger.inTransaction {
+                    ledger.dropDraft(s.ns, alarmId)
+                    edited?.let { saveEdit(ledger, s, it.definition, now) }
+                }
+            }
+            AlarmScope.GROUP -> ledger.queueGroupDraft(s.ns, DraftPolicy.resolved(c.draft, c.latest, merged, newId(), now), now)
+        }
+        reconcileAndApply(ledger, s, alarmId, now)
+        project(ledger, now)
+        log.event("COMPARISON_RESOLVED", "alarmId" to alarmId)
+        return true
+    }
+
+    /** 최신 그대로 두기: my change goes, the latest stays. */
+    fun keepLatest(alarmId: String): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = accountSession(ledger) ?: return false
+        if (alarmId !in ledger.conflicted(s.ns)) return false
+        ledger.dropDraft(s.ns, alarmId)
+        log.event("COMPARISON_KEPT_LATEST", "alarmId" to alarmId)
+        return true
+    }
+
     /** This install's alarms on the 오늘 list's terms (the sign-in's question which to move, design `SH.migrate`); null while CE is locked. */
     fun localAlarmSummaries(hidden: Set<String> = emptySet()): List<AlarmSummary>? {
         val ledger = ledgerAccess() ?: return null
@@ -473,6 +528,8 @@ class EngineCore(
         val remoteAllowed: Set<ActionType> = emptySet(),
         /** A change made here not on the server yet (I3-5: 저장 대기). */
         val waiting: Boolean = false,
+        /** A change made here met a newer one on the server: the latest rings, the comparison waits (I3-5: 비교 필요). */
+        val conflict: Boolean = false,
     )
 
     /** [failed]: the OS refused this reservation (적용 실패); [snoozeCount]: own + remote so far. */
@@ -488,6 +545,7 @@ class EngineCore(
         val open = ledger.openOccurrences(s.ns).filter { it.desired_at_ms != null }.groupBy { it.alarm_id }
         // This install's alarms on their way to the account wait for the server too (I3-5).
         val moving = if (isAccount(s)) emptySet() else accountSession(ledger)?.let { ledger.importing(it.ns).keys }.orEmpty()
+        val conflicted = if (isAccount(s)) ledger.conflicted(s.ns) else emptySet()
         return ledger.alarmIds(s.ns).filter { it !in hidden }.mapNotNull { id ->
             val definition = ledger.loadRecord(s.ns, id)?.definition?.takeIf { !it.isDeleted } ?: return@mapNotNull null
             val row = open[id]?.minByOrNull { it.desired_at_ms!! }
@@ -498,7 +556,7 @@ class EngineCore(
             val consent = ledger.loadConsent(s.ns, id, s.userId)
             val allowed = consent?.let { c -> ActionType.entries.filter { t -> (c.confirmed.allows(t) && t !in c.pendingRevoke) || t in c.pendingGrant?.types.orEmpty() }.toSet() }
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent), next,
-                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving)
+                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving, id in conflicted)
         }
     }
 

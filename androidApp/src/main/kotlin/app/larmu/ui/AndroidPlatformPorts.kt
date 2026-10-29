@@ -91,6 +91,7 @@ class AndroidPlatformPorts(
     override val account: AccountPort = app.larmu.net.AndroidAccountPort(activity, network)
     override val groups: GroupsPort = network.groups
     override val schedules: GroupSchedulePort = network.schedules
+    override val conflicts: app.larmu.ui.platform.ConflictPort = AndroidConflictPort(activity, AndroidAlarmsPort.get(activity), network)
     private val historyPort = AndroidHistoryPort(activity)
     override val history: HistoryPort = historyPort
     override val devices: DevicesPort = network.devices
@@ -304,6 +305,7 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         next = next?.let { NextRing(it.at, it.snoozed, it.snoozeCount, it.failed) },
         sync = when {
             next?.failed == true -> AlarmSync.FAILED
+            conflict -> AlarmSync.CONFLICT // a change that met a newer one on the server: the comparison waits (I3-5)
             waiting -> AlarmSync.WAITING // a change of the account's alarm not on the server yet (I3-5)
             else -> AlarmSync.NONE
         },

@@ -108,7 +108,7 @@ class EditorViewModel(
                         is ScheduleSave.Saved -> Outcome.GroupCreated(r.alarmId, group, drafted = false)
                         is ScheduleSave.Drafted -> Outcome.GroupCreated(r.alarmId, group, drafted = true)
                         ScheduleSave.Forbidden -> Outcome.Forbidden
-                        ScheduleSave.SignedOut, ScheduleSave.Failed -> Outcome.Failed
+                        ScheduleSave.SignedOut, ScheduleSave.Failed, is ScheduleSave.Conflict -> Outcome.Failed
                     },
                 )
                 busy = false

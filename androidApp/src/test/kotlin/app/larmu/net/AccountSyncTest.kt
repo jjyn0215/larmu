@@ -100,9 +100,9 @@ class AccountSyncTest {
 
     private fun page(nextCursor: Long, vararg events: String) = """{"events":[${events.joinToString(",")}],"nextCursor":"$nextCursor","hasMore":false}"""
 
-    private fun hint(reason: String, seq: Long) = ProtocolCodec.encodeEnvelope(Envelope(ProtocolCodec.SCHEMA_VERSION, "11111111-1111-4111-8111-0000000004%02d".format(seq),
-        MessageType.SYNC_FETCH_HINT.channel, MessageType.SYNC_FETCH_HINT, OccurrenceId.PLAN_ALGORITHM_VERSION, emptyList(), user, device, 3, null, null, device, 1, seq,
-        issuedAt = Clock.System.now(), payload = ProtocolCodec.encodePayload(SyncFetchHint(device, 1, seq, reason))))
+    private fun hint(reason: String, seq: Long, aggregate: String = device) = ProtocolCodec.encodeEnvelope(Envelope(ProtocolCodec.SCHEMA_VERSION,
+        "11111111-1111-4111-8111-0000000004%02d".format(seq), MessageType.SYNC_FETCH_HINT.channel, MessageType.SYNC_FETCH_HINT, OccurrenceId.PLAN_ALGORITHM_VERSION,
+        emptyList(), user, device, 3, null, null, aggregate, 1, seq, issuedAt = Clock.System.now(), payload = ProtocolCodec.encodePayload(SyncFetchHint(aggregate, 1, seq, reason))))
 
     private fun reserved() = EngineHost.get(context).withLedger { it!!.reservations(ns).size }
 
@@ -305,5 +305,98 @@ class AccountSyncTest {
         val local = EngineHost.get(context).withLedger { l -> l!!.sessions().first { it.account_id == null }.owner_ns }
         assertNull(EngineHost.get(context).withLedger { it!!.loadRecord(local, wake) }, "not this install's any more")
         assertEquals(user, EngineHost.get(context).withLedger { it!!.loadRecord(ns, wake)!!.definition!!.ownerUserId }, "the account's, the same ID")
+    }
+
+    // ---------------- I3-5: group schedule drafts and the comparison ----------------
+
+    private val studyId = "00000000-0000-4000-8000-0000000a1a44"
+    private fun study(revision: Long, time: LocalTime = LocalTime(7, 0), title: String = "Study") = AlarmDefinitionDto(studyId, AlarmScope.GROUP, null, group, title, revision,
+        ScheduleDto(1, Instant.parse("2026-10-01T00:00:00Z"), time, 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true))
+    private fun content(time: LocalTime, title: String = "Study") = app.larmu.shared.domain.DraftContent(title,
+        app.larmu.shared.domain.ScheduleRule(time, app.larmu.shared.domain.WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date))
+    private fun ledgerDraft() = EngineHost.get(context).withLedger { it!!.draft(ns, studyId) }
+
+    /** FR-015: offline, a group's change is kept as a draft only (the confirmed schedule rings) and goes once there is a connection. */
+    @Test fun anOfflineGroupChangeIsADraftSentLater() = runBlocking {
+        var online = true
+        val server = Server { s ->
+            if (!online && s.path.startsWith("/alarms")) throw java.io.IOException("offline")
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PATCH" && s.path == "/alarms/$studyId" -> json(alarmDto(study(5, LocalTime(6, 0))))
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        online = false
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Drafted(studyId, isNew = false), net.schedules.save(studyId, group, content(LocalTime(6, 0)), 4))
+        assertEquals(4L to LocalTime(6, 0), net.schedules.draft(studyId)!!.let { it.baseRevision to it.content.rule.localTime })
+        assertEquals(LocalTime(7, 0), EngineHost.get(context).withLedger { l -> l!!.loadRecord(ns, studyId)!!.definition!!.schedule.rule.localTime },
+            "the confirmed schedule keeps ringing")
+        online = true
+        net.flush()
+        assertTrue(server.seen.any { it.method == "PATCH" && it.body.contains(""""baseRevision":"4"""") }, "sent on its base")
+        assertNull(ledgerDraft(), "taken: the draft goes")
+    }
+
+    /** A 409 keeps the change to compare; resolved, it goes as a draft on the latest revision. */
+    @Test fun aGroupChangeThatMetANewerOneIsComparedAndSentOnTheLatest() = runBlocking {
+        val latest = study(6, LocalTime(8, 0), title = "Study (Admin)")
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PATCH" && s.body.contains(""""baseRevision":"4"""") ->
+                    json("""{"code":"REVISION_CONFLICT","messageKey":"x","requestId":"r","currentRevision":"6","latestAlarm":${alarmDto(latest)}}""", 409)
+                s.method == "PATCH" -> json(alarmDto(study(7, LocalTime(6, 0), title = "Study (Admin)")))
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Conflict(studyId), net.schedules.save(studyId, group, content(LocalTime(6, 0)), 4))
+        val engine = EngineHost.get(context)
+        val c = engine.call { it.comparison(studyId) }!!
+        assertEquals(6L to LocalTime(6, 0), c.latest.revision to c.draft.draft.rule.localTime)
+        assertEquals(LocalTime(8, 0), c.latest.schedule.rule.localTime, "the latest is here meanwhile")
+        assertTrue(engine.call { it.resolveComparison(studyId, content(LocalTime(6, 0), title = "Study (Admin)")) })
+        net.flush()
+        assertTrue(server.seen.any { it.method == "PATCH" && it.body.contains(""""baseRevision":"6"""") }, "on the latest revision")
+        assertNull(ledgerDraft())
+        assertEquals(7L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId)!!.revision })
+    }
+
+    /** ROLE_CHANGED: an Admin again, a draft refused for the role goes again as it was. */
+    @Test fun aDraftRefusedForTheRoleGoesAgainWhenTheRoleIsBack() = runBlocking {
+        var role = "MEMBER"
+        var hinted = false
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                s.path == "/sync" && s.query.startsWith("cursor=40") -> json(if (hinted) page(41, hint(SyncFetchReason.ROLE_CHANGED, 41, aggregate = group)) else page(40))
+                s.path == "/sync" -> json(page(41))
+                s.path == "/groups" -> json("""{"groups":[{"groupId":"$group","name":"Study","revision":"1","role":"$role","memberCount":2,"archived":false,""" +
+                    """"membershipEpoch":"5","shareResponse":true,"shareRevision":"1"}],"groupLimit":5}""")
+                s.method == "PATCH" && role == "MEMBER" -> json("""{"code":"ROLE_REQUIRED","messageKey":"x","requestId":"r"}""", 403)
+                s.method == "PATCH" -> json(alarmDto(study(5, LocalTime(6, 0))))
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch() // the snapshot
+        EngineHost.get(context).withLedger { l ->
+            l!!.queueGroupDraft(ns, app.larmu.shared.domain.DraftPolicy.start(studyId, l.loadRecord(ns, studyId)!!.definition, content(LocalTime(6, 0)), "draft-key-9",
+                Clock.System.now()), Clock.System.now())
+        }
+        net.flush()
+        assertEquals("ROLE_REQUIRED", ledgerDraft()!!.rejectCode, "refused for the role: kept with the reason")
+        role = "ADMIN"
+        hinted = true
+        net.fetcher.fetch() // the ROLE_CHANGED hint in the log
+        net.flush()
+        assertNull(ledgerDraft(), "sent again and taken")
+        assertEquals(2, server.seen.count { it.method == "PATCH" })
     }
 }

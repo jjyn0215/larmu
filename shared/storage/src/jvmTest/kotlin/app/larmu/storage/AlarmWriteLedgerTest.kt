@@ -161,4 +161,67 @@ class AlarmWriteLedgerTest {
         ledger.forgetAlarm(ns, alarm)
         assertEquals("DEAD" to "ALARM_GONE", db.syncQueries.selectOutboxById(id).executeAsOne().let { it.status to it.last_error })
     }
+
+    // ---------------- group schedule drafts ----------------
+
+    private val group = "99999999-9999-4999-8999-999999999999"
+    private val study = AlarmDefinition("5c9e6679-7425-40de-944b-e07fc1f90ae5", AlarmScope.GROUP, null, group, "Study", 7, ScheduleVersion(1, Instant.parse("2026-10-01T00:00:00Z"), seven))
+    private fun groupDraft(content: DraftContent, key: String, confirmed: AlarmDefinition? = study, id: String = study.id) =
+        DraftPolicy.start(id, confirmed, content, key, t0, scope = AlarmScope.GROUP, groupId = group)
+    private fun groupRow(id: String = study.id) = db.syncQueries.selectOpenWrite(ns, id).executeAsOneOrNull()
+
+    /** FR-015: a group's change is a draft only — never applied here — and goes as a write on its base; its answer ends it. */
+    @Test fun aGroupDraftGoesOnItsBaseAndIsNeverAppliedHere() {
+        ledger.applyAlarmUpsert(ns, "e-study", study)
+        assertTrue(ledger.queueGroupDraft(ns, groupDraft(DraftContent("Study", seven.copy(localTime = LocalTime(6, 0))), "draft-key-1"), t0))
+        assertEquals(LocalTime(7, 0), ledger.loadRecord(ns, study.id)!!.definition!!.schedule.rule.localTime, "the confirmed schedule keeps ringing")
+        val sent = write(groupRow()!!)
+        assertEquals(AlarmWrite.Op.UPDATE to 7L, sent.op to sent.baseRevision)
+        assertTrue(ledger.completeAlarmWrite(ns, groupRow()!!.id, study.copy(revision = 8, schedule = ScheduleVersion(2, t0, seven.copy(localTime = LocalTime(6, 0))))))
+        assertNull(ledger.draft(ns, study.id), "taken: the draft goes")
+        assertEquals(LocalTime(6, 0), ledger.loadRecord(ns, study.id)!!.definition!!.schedule.rule.localTime)
+    }
+
+    /** A new group alarm's draft is under a placeholder; edited again on its way, that goes next under the server's ID. */
+    @Test fun aNewGroupAlarmsDraftEditedOnItsWayGoesNextUnderItsId() {
+        val placeholder = "6c9e6679-7425-40de-944b-e07fc1f90ae6"
+        val first = groupDraft(DraftContent("Run", seven), "draft-key-1", confirmed = null, id = placeholder)
+        ledger.queueGroupDraft(ns, first, t0)
+        val row = groupRow(placeholder)!!
+        assertEquals(AlarmWrite.Op.CREATE to group, write(row).op to write(row).groupId)
+        ledger.fail(row.id, null, "offline", t0)
+        ledger.queueGroupDraft(ns, DraftPolicy.reedit(first, DraftContent("Run early", seven), "draft-key-2", t0), t0)
+        val created = AlarmDefinition("7c9e6679-7425-40de-944b-e07fc1f90aa7", AlarmScope.GROUP, null, group, "Run", 1, ScheduleVersion(1, t0, seven))
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, created))
+        assertNull(ledger.draft(ns, placeholder))
+        val next = ledger.draft(ns, created.id)!!
+        assertEquals(1L to "Run early", next.baseRevision to next.draft.title)
+        assertEquals(AlarmWrite.Op.UPDATE, write(groupRow(created.id)!!).op)
+    }
+
+    @Test fun aRefusedGroupDraftIsKeptWithItsReasonAndSentAgainWhenTheRoleIsBack() {
+        ledger.applyAlarmUpsert(ns, "e-study", study)
+        ledger.queueGroupDraft(ns, groupDraft(DraftContent("Study 2", seven), "draft-key-1"), t0)
+        assertTrue(ledger.refuseAlarmWrite(ns, groupRow()!!.id, DraftPolicy.Outcome.Rejected("ROLE_REQUIRED"), null, null, t0))
+        assertEquals(DraftPolicy.Status.REJECTED to "ROLE_REQUIRED", ledger.draft(ns, study.id)!!.let { it.status to it.rejectCode })
+        assertEquals("Study 2", ledger.draft(ns, study.id)!!.draft.title)
+        assertNull(groupRow())
+        assertEquals(1, ledger.retryRefusedDrafts(ns, group, t0))
+        assertEquals(DraftPolicy.Status.PENDING, ledger.draft(ns, study.id)!!.status)
+        assertEquals("draft-key-1", groupRow()!!.idempotency_key, "sent again unchanged, on its key")
+        assertEquals(0, ledger.retryRefusedDrafts(ns, "another-group", t0))
+    }
+
+    @Test fun aDraftThrownAwayEndsItsWriteAndAConflictIsKeptToCompare() {
+        ledger.applyAlarmUpsert(ns, "e-study", study)
+        ledger.queueGroupDraft(ns, groupDraft(DraftContent("Study 2", seven), "draft-key-1"), t0)
+        assertTrue(ledger.dropDraft(ns, study.id))
+        assertNull(groupRow())
+        assertFalse(ledger.dropDraft(ns, study.id))
+        val latest = study.copy(revision = 9, title = "Study (Admin)")
+        val conflict = groupDraft(DraftContent("Study 3", seven), "draft-key-2").copy(status = DraftPolicy.Status.REJECTED, rejectCode = "REVISION_CONFLICT")
+        ledger.keepConflict(ns, conflict, latest)
+        assertEquals(setOf(study.id), ledger.conflicted(ns))
+        assertEquals("Study (Admin)", ledger.loadRecord(ns, study.id)!!.definition!!.title, "the latest, meanwhile")
+    }
 }

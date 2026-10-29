@@ -158,6 +158,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
             var held = false
             var resync = false
             var readDevices = false
+            val roleChanged = mutableSetOf<String>()
             val acks = mutableListOf<AckRequest>()
             for (event in page.events) {
                 val decoded = ProtocolCodec.decodeForClient(event.toString())
@@ -170,9 +171,11 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                     is Handled.Done -> {
                         acks += handled.ack
                         if (handled.ack.status == AckStatus.APPLIED) applied++
-                        when ((ok?.payload as? SyncFetchHint)?.reason) {
+                        val hint = ok?.payload as? SyncFetchHint
+                        when (hint?.reason) {
                             SyncFetchReason.RESYNC -> resync = true
                             SyncFetchReason.DEVICE_DISABLED -> readDevices = true
+                            SyncFetchReason.ROLE_CHANGED -> roleChanged += hint.aggregateId
                         }
                     }
                 }
@@ -183,6 +186,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
             // The page's ACKs and position, in one step and only while this fetch's session is still the account's here.
             if (!network.ledger.pageRead(s.userId, s.epoch, acks, reached)) return changed(s) ?: Result.Failed
             if (readDevices) readDevices(s)
+            roleChanged.forEach { roleChanged(s, it) }
             if (resync) { network.ledger.resetCursor(s.userId); continue } // a snapshot, as asked
             if (held) return Result.Failed
             if (!page.hasMore) return Result.Done(applied, reached)
@@ -216,6 +220,20 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
     private fun changed(s: SessionStore.Session): Result? {
         val now = network.store.session.value ?: return Result.SignedOut
         return if (now.token == s.token) null else Result.Failed
+    }
+
+    /**
+     * ROLE_CHANGED (G10/D1): this user's role in [groupId] changed — the groups are read again (their epochs too), and when the
+     * user may edit its schedule again, its drafts refused for the role go again (I3-5, DraftPolicy.retry). A demotion needs
+     * nothing here: the server refuses what it no longer takes, and the draft keeps the reason.
+     */
+    private suspend fun roleChanged(s: SessionStore.Session, groupId: String) {
+        val list = (network.api.groups() as? ApiResult.Ok)?.value ?: return
+        if (changed(s) != null) return
+        network.memberships.replace(s.userId, list.groups.associate { it.groupId to it.membershipEpoch })
+        val role = list.groups.firstOrNull { it.groupId == groupId }?.role
+        if ((role == app.larmu.shared.protocol.GroupRole.OWNER || role == app.larmu.shared.protocol.GroupRole.ADMIN) &&
+            network.ledger.retryRefusedDrafts(s.userId, groupId) > 0) network.send()
     }
 
     /** DEVICE_DISABLED (G4): this device's receiving was turned off elsewhere — read again, the account's alarms stop here. */

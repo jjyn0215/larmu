@@ -61,6 +61,7 @@ import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.groups.GroupOrb
 import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcons
+import app.larmu.ui.resources.app_cf_elsewhere
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_cf_invalid
 import app.larmu.ui.resources.cf_compare
@@ -102,7 +103,7 @@ fun ConflictScreen(case: ConflictCase, onApply: (DraftContent) -> Unit, onKeepLa
     val rows = conflictRows(case, picks)
     val merged = resolveConflict(case, picks)
     val next = nextRevision(case, merged)
-    val by = case.latestBy ?: stringResource(Res.string.cf_someone)
+    val by = case.latestBy ?: stringResource(if (case.personal) Res.string.app_cf_elsewhere else Res.string.cf_someone)
     val type = LocalAppTypography.current
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
     Column(Modifier.fillMaxSize()) {

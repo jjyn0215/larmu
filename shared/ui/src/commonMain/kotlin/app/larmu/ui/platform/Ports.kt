@@ -35,6 +35,8 @@ interface PlatformPorts {
     val connectivity: ConnectivityPort
     val account: AccountPort
     val settings: AppSettingsPort
+    /** I3-5: the 409 comparisons kept on this device; none before sign-in. */
+    val conflicts: ConflictPort get() = ConflictPort.None
 }
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }

@@ -59,6 +59,7 @@ import kotlinx.datetime.TimeZone
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlinx.coroutines.launch
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -292,5 +293,19 @@ class GroupScheduleUiTest {
             assertTrue(has("저장했어요 · 참여를 켜야 내 기기에서 울려요"))
             assertFalse(has("저장했어요 · 예약 꺼짐"))
         }
+    }
+
+    /** I3-5: the schedule changed on the server first (409): the editor hands over to the comparison, no draft kept. */
+    @Test fun aScheduleThatChangedFirstOpensItsComparison() {
+        val schedules = PreviewSchedules().also { it.conflicted += "g-1" }
+        val model = GroupEditorViewModel(rig().participation, "g-1", SavedStateHandle(), schedules, clock)
+        val seen = mutableListOf<GroupEditorViewModel.Outcome>()
+        val watching = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { model.events.collect { seen += it } }
+        model.updateSchedule { it.copy(title = "새벽 스터디") }
+        model.save("알람")
+        watching.cancel()
+        assertEquals(listOf<GroupEditorViewModel.Outcome>(GroupEditorViewModel.Outcome.Conflict("g-1")), seen)
+        assertEquals(null, model.kept.value)
+        assertTrue(schedules.drafts.isEmpty())
     }
 }

@@ -96,4 +96,7 @@ enum class AlarmSync {
 
     /** This device could not register its next ring with the OS: 적용 실패. */
     FAILED,
+
+    /** A change of the account's alarm met a newer one on the server (409, I3-5): the latest rings, the comparison waits. */
+    CONFLICT,
 }
