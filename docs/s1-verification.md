@@ -930,6 +930,11 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - 하지 않은 것(남은 이슈): DB 지문(시스템 식별자·타임라인·DB OID)을 세대 파일에 저장해, 복원이 없었으면 플래그가 있어도 거부하는 자동 확인.
 - 검증: 서버 플래그 `:shared:jvmTest :server:test` 통과(server 191, shared JVM 35, 실패 0), 바로 뒤 `pnpm -C web test:contract` 57 통과. 운영 조작 없음. s1d6과 함께 배포할 예정이다.
 
+**S1-d7 리뷰 낮음 반영 (2026-10-29)**:
+- `start-sync-generation`은 위치 인자가 원장 디렉터리 정확히 1개이고 플래그는 `--after-restore`만 받는다. 디렉터리를 둘 주거나 플래그를 잘못 쓰면(`--after-restor`·`--force`) 무시하지 않고 `usage: …`로 거부한다(종료 코드 1, 파일·DB 그대로). 전에는 첫 디렉터리만 쓰고 나머지는 조용히 버렸다.
+- `pitr-rehearsal.sh`의 세대 단계는 출력을 통째로 받아, 거부·실패면 그 메시지(스택 줄 제외)를 보이고 멈춘다. 전에는 `sync generation started|ERROR`만 걸러 거부 이유가 화면에 나오지 않고 `pipefail`로 조용히 끝났다. 바꾼 부분은 대역 명령으로 두 경로를 확인했고, 리허설 전체는 다시 돌리지 않았다(이미지·PITR 구성 필요).
+- `MaintenanceCommandTest` 2개 추가: 여분·모르는 인자 거부(수정 전 실패 확인), 원장 디렉터리를 쓸 수 없으면 예외와 함께 DB가 그대로(세대 0, `event_seq`·`event_floor` 그대로) — 세대 파일을 DB 트랜잭션 안에서 쓰기 때문이다. 파일을 커밋 뒤에 쓰도록 바꾼 변이에서 실패함을 확인했다.
+
 **남은 위험**:
 - 런북 6번을 빼먹은 복원은 이 보호를 받지 못한다(옛 동작). `serverRestored`의 “cursor가 뒤로 감” 조건으로 스냅숏을 받은 기기만 안다.
 - 복원 없이 `start-sync-generation --after-restore`를 실행하는 실수는 플래그로만 막는다(위 자동 확인은 하지 않음).

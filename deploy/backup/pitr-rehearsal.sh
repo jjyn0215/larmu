@@ -134,10 +134,17 @@ docker run --rm --network "${project}_default" --env-file "$work/env" \
 log "after re-apply: allow_remote_dismiss=$(rq "SELECT allow_remote_dismiss FROM participations WHERE alarm_id='$galarm'") dismiss_consent_epoch=$(rq "SELECT dismiss_consent_epoch FROM participations WHERE alarm_id='$galarm'")"
 
 log 'starting a new sync generation (server start-sync-generation --after-restore, once right after the restore; S1-d7)'
-docker run --rm --network "${project}_default" --env-file "$work/env" \
+# The output is kept whole: a refusal (usage, missing --after-restore) or a failure is shown as the command said it, not filtered
+# away (s1d7 review, low).
+if ! generation_out=$(docker run --rm --network "${project}_default" --env-file "$work/env" \
     -e JDBC_URL="jdbc:postgresql://$restored:5432/alarm" -e AUTH_VERIFIER=disabled -e PUSH_SENDER=disabled \
     -v "${project}_revocations:/var/lib/letsalarm/revocations" \
-    lets-alarm-server:local start-sync-generation /var/lib/letsalarm/revocations --after-restore 2>&1 | { grep -E 'sync generation started|ERROR' || true; } | sed 's/^/    /'
+    lets-alarm-server:local start-sync-generation /var/lib/letsalarm/revocations --after-restore 2>&1); then
+    log 'start-sync-generation refused or failed:'
+    printf '%s\n' "$generation_out" | grep -vE '^[[:space:]]+at |^[[:space:]]*\.\.\. [0-9]+ more' | sed 's/^/    /' >&2
+    exit 1
+fi
+printf '%s\n' "$generation_out" | grep -E 'start-sync-generation:|sync generation started' | sed 's/^/    /'
 log "after the new generation: min(event_seq >> 40)=$(rq 'SELECT COALESCE(min(event_seq >> 40), 0) FROM users')"
 log "timings: up→incident $((t_incident - t0))s, incident→restored+promoted $((t_restored - t_incident))s"
 log 'PASS criteria: before-target=1, after-target=0, allow_remote_dismiss f after re-apply, min(event_seq >> 40) >= 1 after the new generation'

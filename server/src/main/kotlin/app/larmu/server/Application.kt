@@ -129,8 +129,14 @@ internal fun runCommand(args: Array<String>, config: ServerConfig): Boolean {
         "start-sync-generation" -> {
             // Restore runbook step 6 (S1-d7): once, right after a restore, after reapply-revocations, with the service stopped. Not
             // idempotent on purpose — every run moves every cursor to a new generation — so it needs --after-restore.
-            val dir = File(requireNotNull(args.drop(1).firstOrNull { !it.startsWith("--") }) { "usage: start-sync-generation <journal-dir> --after-restore" })
-            require(AFTER_RESTORE in args) { START_SYNC_GENERATION_EFFECT + "\nRe-run with $AFTER_RESTORE to confirm." }
+            // Exactly one journal directory and no flag but --after-restore (in any order): a second directory or a mistyped flag
+            // is refused rather than ignored (s1d7 review, low).
+            val usage = "usage: start-sync-generation <journal-dir> $AFTER_RESTORE"
+            val (flags, positional) = args.drop(1).partition { it.startsWith("--") }
+            require(positional.size == 1) { "$usage (one journal directory, got ${positional.size})" }
+            require(flags.all { it == AFTER_RESTORE }) { "$usage (unknown option ${flags.first { it != AFTER_RESTORE }})" }
+            require(AFTER_RESTORE in flags) { START_SYNC_GENERATION_EFFECT + "\nRe-run with $AFTER_RESTORE to confirm." }
+            val dir = File(positional.single())
             log.info("start-sync-generation: {}", START_SYNC_GENERATION_EFFECT)
             Db.open(config, migrate = false).use { db ->
                 val before = SyncGenerationFile.read(dir)

@@ -108,6 +108,62 @@ class MaintenanceCommandTest {
         }
     }
 
+    /** A database at V6 with one user at event_seq 42 (generation 0). */
+    private fun generationDb(): String {
+        val name = Pg.freshDatabase()
+        Flyway.configure().dataSource(Pg.url(name), Pg.user, Pg.password).load().migrate()
+        DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
+            c.createStatement().use { s -> s.execute("""INSERT INTO users(id, auth_subject, ui_language, format_locale, display_zone_id, hour_cycle,
+                age16_confirmed_at, age_policy_version, terms_version, privacy_version, event_seq, created_at, updated_at)
+                VALUES ('00000000-0000-4000-8000-000000000001', 's', 'en', 'en', 'UTC', 'H23', now(), '1', '1', '1', 42, now(), now())""") }
+        }
+        return name
+    }
+
+    /** s1d7 review (low): one journal directory and only --after-restore — a second directory or a mistyped flag is refused, not ignored. */
+    @Test fun startSyncGenerationRefusesExtraOrUnknownArguments() {
+        val name = generationDb()
+        val journal = Files.createTempDirectory("larmu-journal").toFile()
+        val other = Files.createTempDirectory("larmu-journal-other").toFile()
+        try {
+            for (args in listOf(
+                arrayOf("start-sync-generation", journal.path, other.path, "--after-restore"),
+                arrayOf("start-sync-generation", journal.path, "--after-restore", "--force"),
+                arrayOf("start-sync-generation", journal.path, "--after-restor", "--after-restore"),
+            )) {
+                val refused = assertFailsWith<IllegalArgumentException>(args.joinToString(" ")) { runCommand(args, config(name)) }
+                assertTrue("usage: start-sync-generation" in refused.message!!, refused.message)
+            }
+            assertFalse(java.io.File(journal, "sync-generation").exists(), "nothing written when refused")
+            assertFalse(java.io.File(other, "sync-generation").exists())
+            assertEquals(0L, maxGeneration(name))
+        } finally {
+            journal.deleteRecursively(); other.deleteRecursively()
+        }
+    }
+
+    /**
+     * s1d7 review (low): the generation file is written inside the database transaction, so a journal directory that cannot be
+     * written leaves the database as it was (no generation the file does not know of).
+     */
+    @Test fun startSyncGenerationRollsBackWhenTheJournalDirectoryCannotBeWritten() {
+        val name = generationDb()
+        val journal = Files.createTempDirectory("larmu-journal").toFile()
+        try {
+            assertTrue(journal.setWritable(false, false))
+            assertFailsWith<java.io.IOException> { runCommand(arrayOf("start-sync-generation", journal.path, "--after-restore"), config(name)) }
+            assertEquals(0L, maxGeneration(name), "rolled back")
+            val seq = DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
+                c.createStatement().use { s -> s.executeQuery("SELECT event_seq, event_floor FROM users").use { r -> r.next(); r.getLong(1) to r.getLong(2) } }
+            }
+            assertEquals(42L to 0L, seq, "the user's cursor position untouched")
+            assertFalse(java.io.File(journal, "sync-generation").exists())
+        } finally {
+            journal.setWritable(true, false)
+            journal.deleteRecursively()
+        }
+    }
+
     private fun maxGeneration(name: String): Long = DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
         c.createStatement().use { s -> s.executeQuery("SELECT COALESCE(max(GREATEST(event_seq, event_floor) >> 40), 0) FROM users").use { r -> r.next(); r.getLong(1) } }
     }
