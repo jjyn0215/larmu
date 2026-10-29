@@ -1,0 +1,4 @@
+-- v11 -> v12 (I3-5 account alarm writes): this device's binding of an account alarm keeps the server's revision of it, so a
+-- binding from the sync is taken only when newer and this device's own change goes on the revision it was made on. Existing
+-- rows have none (null: not known). LedgerMigrationTest proves migrate(11->12) yields exactly the fresh v12 schema.
+ALTER TABLE device_alarm_setting ADD COLUMN binding_revision INTEGER;

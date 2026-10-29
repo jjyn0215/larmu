@@ -357,4 +357,30 @@ class EngineSyncTest {
         assertEquals("REVISION_CONFLICT", rig.ledger.draft(ns, gym)!!.rejectCode)
         assertFalse(rig.core.alarmSummaries()!!.single { it.definition.id == gym }.waiting)
     }
+
+    /** I3-5: a binding is as new as its own revision — an older one changes nothing even with a newer participation. */
+    @Test fun aBindingIsTakenOnlyWhenItsRevisionIsNewer() {
+        signedIn()
+        upsert(2)
+        assertEquals(Outcome.APPLIED, apply(AccountChange.ParticipationChanged(joined(4), ringsHere = false, bindingRevision = 5)))
+        assertTrue(groupArmed().isEmpty())
+        assertEquals(Outcome.APPLIED, apply(AccountChange.ParticipationChanged(joined(6), ringsHere = true, bindingRevision = 4)), "the participation is newer…")
+        assertTrue(groupArmed().isEmpty(), "…the binding is not: off stands")
+        apply(AccountChange.ParticipationChanged(joined(7), ringsHere = true, bindingRevision = 6))
+        assertEquals(2, groupArmed().size)
+    }
+
+    /** I3-5: this device's switch of the account's alarm goes to the server as its binding, on the revision known. */
+    @Test fun thisDevicesSwitchOfAnAccountAlarmGoesAsItsBinding() {
+        signedIn()
+        upsert(2)
+        apply(AccountChange.ParticipationChanged(joined(4), ringsHere = true, bindingRevision = 3))
+        assertTrue(rig.core.setReceiving(alarm, false))
+        assertTrue(groupArmed().isEmpty(), "off here at once")
+        val sent = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+            .let { app.larmu.shared.protocol.ProtocolJson.tolerant.decodeFromString(app.larmu.shared.protocol.AlarmWrite.serializer(), it.payload) }
+        assertEquals(Triple(app.larmu.shared.protocol.AlarmWrite.Op.BINDING, 3L, device), Triple(sent.op, sent.baseRevision, sent.deviceId))
+        assertEquals(false, sent.enabled)
+        assertTrue(rig.core.alarmSummaries()!!.single { it.definition.id == alarm }.waiting)
+    }
 }

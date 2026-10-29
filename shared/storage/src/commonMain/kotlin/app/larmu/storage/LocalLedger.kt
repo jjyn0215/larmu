@@ -264,6 +264,7 @@ class LocalLedger(
         // Its unsent writes cannot reach it any more (I3-5): ended with the reason; its draft goes with it.
         sync.endOpenWrites(ALARM_GONE, ns, alarmId)
         sync.endOpenWrites(ALARM_GONE, ns, participationAggregate(alarmId))
+        sync.endOpenWrites(ALARM_GONE, ns, bindingAggregate(alarmId))
         defs.deleteDefinition(ns, alarmId)
         defs.deleteVersions(ns, alarmId)
         defs.deleteRevisionMark(ns, KIND_ALARM, alarmId)
@@ -345,8 +346,8 @@ class LocalLedger(
     }
 
     /** Whether a write of [alarmId] from here still waits for the server (저장 대기). */
-    fun writePending(ns: String, alarmId: String): Boolean =
-        sync.selectOpenWrite(ns, alarmId).executeAsOneOrNull() != null || sync.selectOpenWrite(ns, participationAggregate(alarmId)).executeAsOneOrNull() != null
+    fun writePending(ns: String, alarmId: String): Boolean = listOf(alarmId, participationAggregate(alarmId), bindingAggregate(alarmId))
+        .any { sync.selectOpenWrite(ns, it).executeAsOneOrNull() != null }
 
     /**
      * The ALARM_WRITE row [outboxId] got its 2xx: [answer] (the alarm after it) is the confirmed definition now and the row ends,
@@ -355,7 +356,9 @@ class LocalLedger(
      */
     fun completeAlarmWrite(ns: String, outboxId: Long, answer: AlarmDefinition): Boolean = db.transactionWithResult {
         val (row, sent) = openWrite(ns, outboxId) ?: return@transactionWithResult false
-        require(sent.op != AlarmWrite.Op.PARTICIPATION && (sent.op == AlarmWrite.Op.CREATE || answer.id == sent.alarmId)) { "answer for another write" }
+        require(sent.op != AlarmWrite.Op.PARTICIPATION && sent.op != AlarmWrite.Op.BINDING && (sent.op == AlarmWrite.Op.CREATE || answer.id == sent.alarmId)) {
+            "answer for another write"
+        }
         sync.markOutboxDone(row.id)
         val state = defs.selectDefinition(ns, answer.id).executeAsOneOrNull()?.sync_state
         val local = loadRecord(ns, answer.id)?.definition
@@ -404,6 +407,8 @@ class LocalLedger(
                     sync.markOutboxDead(code, row.id)
                     latestParticipation?.takeIf { it.alarmId == sent.alarmId }?.let { applyServerConsent(ns, it) }
                 }
+                // The binding changed elsewhere (or is not this device's to set): the server's comes with the sync and stands.
+                sent.op == AlarmWrite.Op.BINDING -> sync.markOutboxDead(code, row.id)
                 sent.op == AlarmWrite.Op.DELETE && outcome == DraftPolicy.Outcome.Conflict && latest != null && !latest.isDeleted ->
                     sync.rebaseOutbox(encodeWrite(sent.copy(baseRevision = latest.revision)), "${row.idempotency_key.substringBefore(":r")}:r${latest.revision}", row.id)
                 else -> {
@@ -763,8 +768,51 @@ class LocalLedger(
 
     // ---------------- device settings ----------------
 
-    fun saveDeviceSetting(ns: String, setting: DeviceAlarmSetting, now: Instant) {
-        device.upsertDeviceSetting(Device_alarm_setting(ns, setting.alarmId, setting.mode.name, if (setting.enabled) 1 else 0, now.toEpochMilliseconds()))
+    /** How this device rings [setting]'s alarm and its receive switch; the binding revision known for it stays. */
+    fun saveDeviceSetting(ns: String, setting: DeviceAlarmSetting, now: Instant) = db.transaction {
+        val known = device.selectDeviceSetting(ns, setting.alarmId).executeAsOneOrNull()?.binding_revision
+        device.upsertDeviceSetting(Device_alarm_setting(ns, setting.alarmId, setting.mode.name, if (setting.enabled) 1 else 0, now.toEpochMilliseconds(), known))
+    }
+
+    // ---------------- this device's binding of an account alarm (I3-5) ----------------
+
+    /** The server revision of this device's binding of [alarmId] (DeviceAlarmBinding), null when none is known. */
+    fun bindingRevision(ns: String, alarmId: String): Long? = device.selectDeviceSetting(ns, alarmId).executeAsOneOrNull()?.binding_revision
+
+    /**
+     * This device's binding of [alarmId] as the server says it, at [revision]: taken only when newer than the one known here (an
+     * older one — delivered out of order, an older snapshot — changes nothing: false). The switch itself is the caller's to set.
+     */
+    fun takeBindingRevision(ns: String, alarmId: String, revision: Long, now: Instant): Boolean = db.transactionWithResult {
+        val row = device.selectDeviceSetting(ns, alarmId).executeAsOneOrNull()
+        if (row?.binding_revision != null && revision <= row.binding_revision) return@transactionWithResult false
+        if (row == null) device.upsertDeviceSetting(Device_alarm_setting(ns, alarmId, RingingModeSetting.SOUND.name, 1, now.toEpochMilliseconds(), revision))
+        else device.setBindingRevision(revision, ns, alarmId)
+        true
+    }
+
+    /**
+     * This device's receive switch of the account's alarm [alarmId] changed here ([enabled]) — it applies here at once (the
+     * engine's) and goes to the server as this device's binding on the revision known (`PUT /devices/{id}/alarm-bindings/{alarmId}`).
+     * One open per alarm: a row never tried yet takes the latest.
+     */
+    fun writeBinding(ns: String, alarmId: String, deviceId: String, enabled: Boolean, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
+        val payload = encodeWrite(AlarmWrite(AlarmWrite.Op.BINDING, alarmId, bindingRevision(ns, alarmId) ?: 0, deviceId = deviceId, enabled = enabled))
+        val open = sync.selectOpenWrite(ns, bindingAggregate(alarmId)).executeAsOneOrNull()
+        when {
+            open != null && open.attempt == 0L && open.last_error == null -> sync.rebaseOutbox(payload, idempotencyKey, open.id)
+            else -> sync.insertOutbox(ns, idempotencyKey, OutboxKind.ALARM_WRITE.name, bindingAggregate(alarmId), payload, now.toEpochMilliseconds(), now.toEpochMilliseconds())
+        }
+        true
+    }
+
+    /** A binding write's 2xx: its [revision] is the one known here now and the row ends. */
+    fun completeBindingWrite(ns: String, outboxId: Long, revision: Long, now: Instant): Boolean = db.transactionWithResult {
+        val (row, sent) = openWrite(ns, outboxId) ?: return@transactionWithResult false
+        require(sent.op == AlarmWrite.Op.BINDING) { "not a binding write" }
+        sync.markOutboxDone(row.id)
+        takeBindingRevision(ns, sent.alarmId, revision, now)
+        true
     }
 
     fun deviceSetting(ns: String, alarmId: String): DeviceAlarmSetting? = device.selectDeviceSetting(ns, alarmId).executeAsOneOrNull()?.let {
@@ -1285,6 +1333,8 @@ class LocalLedger(
         val ROLE_REFUSALS = setOf("ROLE_REQUIRED", "FORBIDDEN", "NOT_FOUND", "HTTP_403")
         /** The outbox aggregate of an alarm's participation write (one open per alarm, apart from its definition's). */
         fun participationAggregate(alarmId: String) = "p:$alarmId"
+        /** The outbox aggregate of this device's binding write of an alarm. */
+        fun bindingAggregate(alarmId: String) = "b:$alarmId"
         const val PENDING = "PENDING"
         /** last_error of an opt-out ended unsent by joining again, and of one a newer server value replaced (D6). */
         const val OPT_OUT_CANCELLED = "CANCELLED: joined again before it was sent"

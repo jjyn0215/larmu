@@ -319,6 +319,17 @@ class OutboxSenderTest {
         assertTrue(Backoff.next(entry.copy(kind = "ACTION", revocation = false), 422, null, t0, random) <= t0 + 10.minutes)
         assertEquals(t0 + 10.minutes, Backoff.next(entry.copy(attempt = 0), 429, 1.hours, t0, random), "Retry-After is capped")
     }
+
+    /** I3-5: this device's binding goes as PUT /devices/{id}/alarm-bindings/{alarmId} on the revision known. */
+    @Test fun aBindingWriteGoesToTheDevicesBinding() = runTest {
+        val store = FakeStore()
+        store.add("ALARM_WRITE", "b:$ALARM", """{"op":"BINDING","alarmId":"$ALARM","baseRevision":"3","deviceId":"$DEVICE","enabled":false}""", key = "binding-key-1")
+        val server = MockServer { json("""{"deviceId":"$DEVICE","alarmId":"$ALARM","enabled":false,"revision":"4"}""") }
+        OutboxSender(server.api(), store, FixedClock(t0)).flush()
+        assertEquals("PUT /devices/$DEVICE/alarm-bindings/$ALARM", server.seen.single().let { "${it.method} ${it.path}" })
+        assertEquals("""{"enabled":false,"baseRevision":"3"}""", server.seen.single().body)
+        assertEquals(listOf(200), store.writeAnswers.map { it.first })
+    }
 }
 
 private fun MockRequestHandleScope.respondNoContent() = respond("", HttpStatusCode.NoContent)

@@ -188,8 +188,8 @@ class AccountLedger(private val context: Context) {
         override fun drop(entry: OutboxEntry, reason: String) { store { it.drop(entry, reason) } }
     }
 
-    /** The alarm an ALARM_WRITE row is about (a participation write's aggregate is `p:<alarmId>`). */
-    private fun alarmOf(entry: OutboxEntry) = entry.aggregateId.removePrefix("p:")
+    /** The alarm an ALARM_WRITE row is about (a participation write's aggregate is `p:<alarmId>`, a binding write's `b:<alarmId>`). */
+    private fun alarmOf(entry: OutboxEntry) = entry.aggregateId.removePrefix("p:").removePrefix("b:")
 
     companion object {
         /** `POST /sync/acks` takes at most 100 of each kind. */

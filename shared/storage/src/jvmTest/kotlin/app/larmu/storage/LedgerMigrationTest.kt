@@ -53,7 +53,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(11, AlarmDatabase.Schema.version)
+        assertEquals(12, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -75,7 +75,7 @@ class LedgerMigrationTest {
                 d.strings("SELECT action_id, status FROM action_journal", 2))
             // The new tables are usable through the generated queries.
             val db = AlarmDatabase(d)
-            db.deviceQueries.upsertDeviceSetting(Device_alarm_setting("ns", "a1", "VIBRATE_ONLY", 1, 5))
+            db.deviceQueries.upsertDeviceSetting(Device_alarm_setting("ns", "a1", "VIBRATE_ONLY", 1, 5, null))
             assertEquals("VIBRATE_ONLY", db.deviceQueries.selectDeviceSetting("ns", "a1").executeAsOne().ringing_mode)
         }
     }
@@ -300,6 +300,21 @@ class LedgerMigrationTest {
             assertEquals(fresh, d.schema())
             val ledger = LocalLedger(AlarmDatabase(d))
             assertEquals(42L to 42L, ledger.cursor("account:u1") to ledger.reached("account:u1"))
+        }
+    }
+
+    /** v11→v12 (I3-5): device settings learn the binding revision; existing ones keep everything else and know none. */
+    @Test fun migrationFromV11KeepsTheSettingsWithoutABindingRevision() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 11)
+            d.execute(null, "INSERT INTO device_alarm_setting VALUES ('account:u1', 'a1', 'VIBRATE_ONLY', 0, 5)", 0)
+            AlarmDatabase.Schema.migrate(d, 11, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
+            val ledger = LocalLedger(AlarmDatabase(d))
+            assertEquals(DeviceAlarmSetting("a1", RingingModeSetting.VIBRATE_ONLY, false), ledger.deviceSetting("account:u1", "a1"))
+            assertEquals(null, ledger.bindingRevision("account:u1", "a1"))
         }
     }
 }

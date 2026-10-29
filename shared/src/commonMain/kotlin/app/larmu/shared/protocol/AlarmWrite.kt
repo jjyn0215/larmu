@@ -18,14 +18,18 @@ data class AlarmWrite(
     /** CREATE of a group alarm: its group. */
     val groupId: String? = null,
     val participation: ParticipationUpdate? = null,
+    /** BINDING: the device whose binding it sets (this one) and to what (`PUT /devices/{id}/alarm-bindings/{alarmId}`). */
+    val deviceId: String? = null,
+    val enabled: Boolean? = null,
 ) {
-    enum class Op { CREATE, UPDATE, DELETE, PARTICIPATION }
+    enum class Op { CREATE, UPDATE, DELETE, PARTICIPATION, BINDING }
 
     @Serializable
     data class Content(val title: String, val schedule: ScheduleRuleDto)
 
     init {
-        require(op == Op.DELETE || op == Op.PARTICIPATION || content != null) { "$op carries its content" }
+        require(op == Op.DELETE || op == Op.PARTICIPATION || op == Op.BINDING || content != null) { "$op carries its content" }
+        require(op != Op.BINDING || (deviceId != null && enabled != null)) { "a binding write names its device and value" }
         require(op != Op.PARTICIPATION || participation != null) { "a participation write carries it" }
         require(op != Op.CREATE || (baseRevision == 0L && groupId != null)) { "a create is a new group alarm on revision 0" }
     }

@@ -8,6 +8,9 @@ CREATE TABLE device_alarm_setting (
   ringing_mode TEXT NOT NULL CHECK (ringing_mode IN ('SOUND', 'SOUND_ONLY', 'VIBRATE_ONLY')),
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
   updated_at_ms INTEGER NOT NULL,
+  -- v12 (I3-5): the server revision of this device's binding of an account alarm (DeviceAlarmBinding.revision, the base of a
+  -- binding write); null when the server has none or it is not known.
+  binding_revision INTEGER,
   PRIMARY KEY (owner_ns, alarm_id)
 );
 
@@ -26,6 +29,9 @@ INSERT OR REPLACE INTO device_alarm_setting VALUES ?;
 
 selectDeviceSetting:
 SELECT * FROM device_alarm_setting WHERE owner_ns = ? AND alarm_id = ?;
+
+setBindingRevision:
+UPDATE device_alarm_setting SET binding_revision = ? WHERE owner_ns = ? AND alarm_id = ?;
 
 upsertReservation:
 INSERT OR REPLACE INTO os_reservation VALUES ?;

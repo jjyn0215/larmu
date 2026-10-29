@@ -6,6 +6,7 @@ import app.larmu.shared.protocol.AlarmCreate
 import app.larmu.shared.protocol.AlarmUpdate
 import app.larmu.shared.protocol.AlarmWrite
 import app.larmu.shared.protocol.ApiStatus
+import app.larmu.shared.protocol.BindingUpdate
 import app.larmu.shared.protocol.ImportRequest
 import app.larmu.shared.protocol.ImportResult
 import app.larmu.shared.protocol.ParticipationUpdate
@@ -113,6 +114,8 @@ object OutboxRoutes {
             AlarmWrite.Op.DELETE -> Route(HttpMethod.Delete, "/alarms/$id", query = listOf("baseRevision" to w.baseRevision.toString()))
             AlarmWrite.Op.PARTICIPATION -> Route(HttpMethod.Put, "/alarms/$id/participation",
                 body = json.encodeToString(ParticipationUpdate.serializer(), w.participation!!))
+            AlarmWrite.Op.BINDING -> Route(HttpMethod.Put, "/devices/${LarmuApi.seg(w.deviceId!!)}/alarm-bindings/$id",
+                body = json.encodeToString(BindingUpdate.serializer(), BindingUpdate(w.enabled!!, w.baseRevision)))
         }
     }
 

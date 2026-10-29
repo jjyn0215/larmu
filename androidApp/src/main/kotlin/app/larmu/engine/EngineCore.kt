@@ -247,6 +247,8 @@ class EngineCore(
         val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
         val closed = switchHere(ledger, s, alarmId, enabled, now)
+        // The account's alarm: this device's binding on the server follows (I3-5), else the next sync would set it back.
+        if (isAccount(s)) ledger.session(s.ns)?.device_id?.let { device -> ledger.writeBinding(s.ns, alarmId, device, enabled, newId(), now) }
         reconcileAndApply(ledger, s, alarmId, now)
         project(ledger, now)
         log.event("RECEIVE_SWITCH", "alarmId" to alarmId, "enabled" to enabled, "closedStarted" to closed)
@@ -1091,7 +1093,7 @@ class EngineCore(
             is AccountChange.AlarmDeleted -> ledger.applyAlarmDelete(s.ns, eventId, change.alarmId, change.revision, change.deletedAt)
                 .also { reconcileAndApply(ledger, s, change.alarmId, now) }
             is AccountChange.ParticipationChanged -> takeParticipation(ledger, s, change.participation, now).also { taken ->
-                if (taken in TAKEN) change.ringsHere?.let { on -> bindHere(ledger, s, change.participation.alarmId, on, now) }
+                if (taken in TAKEN) change.ringsHere?.let { on -> bindHere(ledger, s, change.participation.alarmId, on, change.bindingRevision, now) }
                 reconcileAndApply(ledger, s, change.participation.alarmId, now)
             }
             is AccountChange.ConsentChanged -> takeParticipation(ledger, s, change.participation, now)
@@ -1171,7 +1173,7 @@ class EngineCore(
             ledger.writePersonal(s.ns, here, newId(), now, baseContent = imported)
         }
         val joined = alarm.participation?.let { takeParticipation(ledger, s, it, now, restored) }
-        if (joined in TAKEN) alarm.ringsHere?.let { bindHere(ledger, s, id, it, now) }
+        if (joined in TAKEN) alarm.ringsHere?.let { bindHere(ledger, s, id, it, alarm.bindingRevision, now) }
         reconcileAndApply(ledger, s, id, now)
         alarm.ownStates.forEach { (occurrenceId, state) ->
             ledger.occurrence(s.ns, occurrenceId)?.let {
@@ -1192,7 +1194,9 @@ class EngineCore(
     }
 
     /** This device's binding of [alarmId] as the server has it (another device or the web chose where it rings): the receive switch here follows. */
-    private fun bindHere(ledger: LocalLedger, s: EngineSession, alarmId: String, ringsHere: Boolean, now: Instant) {
+    private fun bindHere(ledger: LocalLedger, s: EngineSession, alarmId: String, ringsHere: Boolean, revision: Long?, now: Instant) {
+        // Its own revision first (I3-5): an older binding changes nothing, whatever came with it.
+        if (revision != null && !ledger.takeBindingRevision(s.ns, alarmId, revision, now)) return
         if ((ledger.deviceSetting(s.ns, alarmId)?.enabled ?: true) == ringsHere) return
         val closed = switchHere(ledger, s, alarmId, ringsHere, now)
         log.event("BINDING", "alarmId" to alarmId, "enabled" to ringsHere, "closedStarted" to closed)

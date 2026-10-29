@@ -62,6 +62,8 @@ data class ServerAlarm(
     val ownStates: List<Pair<String, OwnState>> = emptyList(),
     val effects: List<RemoteEffect> = emptyList(),
     val membershipEpoch: Long? = null,
+    /** That binding's revision (I3-5): taken only when newer than the one known here. */
+    val bindingRevision: Long? = null,
 )
 
 /** The account state one sync message carries (I3-4). */
@@ -69,7 +71,7 @@ sealed interface AccountChange {
     data class AlarmUpserted(val alarm: ServerAlarm) : AccountChange
     data class AlarmDeleted(val alarmId: String, val revision: Long, val deletedAt: Instant) : AccountChange
     /** Joined or left (here, elsewhere, or by leaving the group), with this device's binding when the server sent it. */
-    data class ParticipationChanged(val participation: Participation, val ringsHere: Boolean?) : AccountChange
+    data class ParticipationChanged(val participation: Participation, val ringsHere: Boolean?, val bindingRevision: Long? = null) : AccountChange
     data class ConsentChanged(val participation: Participation) : AccountChange
     data class SharingChanged(val groupId: String, val shareResponse: Boolean, val shareRevision: Long) : AccountChange
 }
@@ -107,16 +109,17 @@ data class AccountSnapshot(
 fun serverAlarm(definition: app.larmu.shared.protocol.AlarmDefinitionDto, versions: List<app.larmu.shared.protocol.ScheduleDto>, participation: ParticipationDto?,
                 binding: BindingDto?, ownStates: List<OwnStateDto>, effects: List<EffectDto>, userId: String, deviceId: String, membershipEpoch: Long?) =
     ServerAlarm(definition.toDomain(), versions.map { it.toDomain() }, participation?.toDomain(), binding.ringsOn(deviceId),
-        ownStates.map { it.occurrenceId to it.toDomain() }, effects.map { it.toDomain(userId, membershipEpoch) }, membershipEpoch)
+        ownStates.map { it.occurrenceId to it.toDomain() }, effects.map { it.toDomain(userId, membershipEpoch) }, membershipEpoch, binding.revisionOn(deviceId))
 
 private fun BindingDto?.ringsOn(deviceId: String): Boolean? = this?.takeIf { it.deviceId == deviceId }?.enabled
+private fun BindingDto?.revisionOn(deviceId: String): Long? = this?.takeIf { it.deviceId == deviceId }?.revision
 
 /** The account change [payload] carries, null for any other message. */
 internal fun accountChange(payload: MessagePayload?, ctx: ReceiverContext, membershipEpoch: Long?): AccountChange? = when (payload) {
     is AlarmUpsert -> AccountChange.AlarmUpserted(serverAlarm(payload.definition, emptyList(), payload.participation, payload.binding, payload.ownStates,
         payload.effects, ctx.userId, ctx.deviceId, membershipEpoch))
     is AlarmDelete -> AccountChange.AlarmDeleted(payload.alarmId, payload.revision, payload.deletedAt)
-    is ParticipationChanged -> AccountChange.ParticipationChanged(payload.participation.toDomain(), payload.binding.ringsOn(ctx.deviceId))
+    is ParticipationChanged -> AccountChange.ParticipationChanged(payload.participation.toDomain(), payload.binding.ringsOn(ctx.deviceId), payload.binding.revisionOn(ctx.deviceId))
     is ConsentChanged -> AccountChange.ConsentChanged(payload.participation.toDomain())
     is SharingChanged -> AccountChange.SharingChanged(payload.groupId, payload.shareResponse, payload.shareRevision)
     else -> null

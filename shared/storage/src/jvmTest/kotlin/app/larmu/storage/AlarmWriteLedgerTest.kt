@@ -224,4 +224,25 @@ class AlarmWriteLedgerTest {
         assertEquals(setOf(study.id), ledger.conflicted(ns))
         assertEquals("Study (Admin)", ledger.loadRecord(ns, study.id)!!.definition!!.title, "the latest, meanwhile")
     }
+
+    // ---------------- this device's binding ----------------
+
+    /** v12: a binding from the server is taken only when newer; this device's own goes on the revision known, its answer the next one. */
+    @Test fun thisDevicesBindingKeepsTheServersRevision() {
+        assertNull(ledger.bindingRevision(ns, alarm))
+        assertTrue(ledger.takeBindingRevision(ns, alarm, 3, t0))
+        assertFalse(ledger.takeBindingRevision(ns, alarm, 2, t0), "an older one changes nothing")
+        assertFalse(ledger.takeBindingRevision(ns, alarm, 3, t0))
+        ledger.saveDeviceSetting(ns, DeviceAlarmSetting(alarm, RingingModeSetting.VIBRATE_ONLY, false), t0)
+        assertEquals(3, ledger.bindingRevision(ns, alarm), "saving how it rings keeps the revision")
+        assertTrue(ledger.writeBinding(ns, alarm, "device-1", false, "binding-key-1", t0))
+        val row = ledger.due(ns, t0 + 1.hours).single()
+        val sent = write(row)
+        assertEquals(AlarmWrite.Op.BINDING, sent.op)
+        assertEquals(Triple(3L, "device-1", false), Triple(sent.baseRevision, sent.deviceId, sent.enabled))
+        assertTrue(ledger.writePending(ns, alarm))
+        assertTrue(ledger.completeBindingWrite(ns, row.id, 4, t0))
+        assertEquals(4, ledger.bindingRevision(ns, alarm))
+        assertFalse(ledger.writePending(ns, alarm))
+    }
 }
