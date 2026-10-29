@@ -6,7 +6,8 @@ import kotlinx.serialization.Serializable
  * I3-5: the payload of an ALARM_WRITE outbox row — this device's own record of a write to an account alarm, not an API body as
  * a whole. [op] picks the route (`POST /alarms`, `PATCH /alarms/{id}`, `DELETE /alarms/{id}?baseRevision=`, `PUT /alarms/{id}/
  * participation`); [baseRevision] is the server revision the change was made on, [base] the content it started from (the 409
- * comparison's base, design/final 충돌 — never moved to the latest), [content] what it changes the alarm to.
+ * comparison's base, design/final 충돌 — never moved to the latest), [content] what it changes the alarm to. [baseScheduleVersion]
+ * is this device's own: the schedule version [base] is here, which a change refused for good goes back to (never sent).
  */
 @Serializable
 data class AlarmWrite(
@@ -21,6 +22,7 @@ data class AlarmWrite(
     /** BINDING: the device whose binding it sets (this one) and to what (`PUT /devices/{id}/alarm-bindings/{alarmId}`). */
     val deviceId: String? = null,
     val enabled: Boolean? = null,
+    @Serializable(DecimalLongSerializer::class) val baseScheduleVersion: Long? = null,
 ) {
     enum class Op { CREATE, UPDATE, DELETE, PARTICIPATION, BINDING }
 

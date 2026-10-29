@@ -342,7 +342,10 @@ class EngineSyncTest {
         assertEquals(5, rig.ledger.loadConsent(ns, gym, user)!!.confirmed.snoozeMinutes, "the snooze length applies with the server's answer")
         assertTrue(rig.core.deleteLocalAlarm(gym))
         assertTrue(gymArmed().isEmpty(), "deleted here at once")
-        assertTrue(rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).any { it.kind == "ALARM_WRITE" && it.payload.contains("\"op\":\"DELETE\"") })
+        assertTrue(rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).none { it.payload.contains("\"op\":\"DELETE\"") }, "it waits for the edit's answer")
+        val edit = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).first { it.kind == "ALARM_WRITE" && it.aggregate_id == gym }
+        rig.core.withAccountAlarm(gym) { it.completeAlarmWrite(ns, edit.id, personal(4).definition.copy(schedule = ScheduleVersion(2, rig.clock.now, local.copy(localTime = LocalTime(6, 30))))) }
+        assertTrue(rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).any { it.kind == "ALARM_WRITE" && it.payload.contains("\"op\":\"DELETE\"") && it.payload.contains("\"baseRevision\":\"4\"") })
     }
 
     /** The write's answer is settled with the alarm re-judged: a 409 leaves a draft to compare and the latest rings meanwhile. */

@@ -109,13 +109,16 @@ SELECT * FROM outbox WHERE id = ?;
 -- Revocations first, the session revoke last (it ends the session the others need), then by due time. While any revocation
 -- of the namespace is still unsent (open, even one waiting for its retry, and never refused) the session revoke is not handed out.
 -- An opt-out waits for the unsent consent revokes of its alarm: their answers move the participation revision it is based on
--- (LocalLedger rebases it), so sent first it would only meet a 409.
+-- (LocalLedger rebases it), so sent first it would only meet a 409. An account alarm write waits for the one before it of the
+-- same aggregate (I3-5): that one may be on its way, and its answer gives the revision this one goes on (LocalLedger moves it).
 selectDueOutbox:
 SELECT * FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND next_attempt_at_ms <= ?
   AND (kind <> 'SESSION_REVOKE' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
     AND r.kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND r.refused_status IS NULL) = 0)
   AND (kind <> 'OPT_OUT' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
     AND r.kind = 'CONSENT_REVOKE' AND r.aggregate_id = outbox.aggregate_id AND r.refused_status IS NULL) = 0)
+  AND (kind <> 'ALARM_WRITE' OR (SELECT count(*) FROM outbox AS w WHERE w.owner_ns = outbox.owner_ns AND w.status = 'PENDING'
+    AND w.kind = 'ALARM_WRITE' AND w.aggregate_id = outbox.aggregate_id AND w.id < outbox.id) = 0)
 ORDER BY CASE kind WHEN 'CONSENT_REVOKE' THEN 0 WHEN 'DEVICE_RECEIVE_OFF' THEN 0 WHEN 'SHARE_OFF' THEN 0 WHEN 'SESSION_REVOKE' THEN 2 ELSE 1 END,
   next_attempt_at_ms, id LIMIT ?;
 
@@ -123,13 +126,23 @@ ORDER BY CASE kind WHEN 'CONSENT_REVOKE' THEN 0 WHEN 'DEVICE_RECEIVE_OFF' THEN 0
 selectOpenRevocationPayloads:
 SELECT payload FROM outbox WHERE owner_ns = ? AND kind = ? AND aggregate_id = ? AND status = 'PENDING';
 
--- The open opt-out of one alarm (at most one is queued).
--- I3-5: the account alarm write still open for an alarm (at most one is queued at a time per alarm).
+-- I3-5: the first account alarm write still open for an aggregate (an alarm, its participation, this device's binding) — the
+-- one that may be on its way; at most one more waits behind it (selectOpenWrites).
 selectOpenWrite:
 SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_id = ? AND status = 'PENDING' ORDER BY id LIMIT 1;
 
+selectOpenWrites:
+SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_id = ? AND status = 'PENDING' ORDER BY id;
+
+-- The aggregates with a change not on the server yet (one, whether or not a second write waits behind the first).
 countOpenWrites:
-SELECT count(*) FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND status = 'PENDING';
+SELECT count(DISTINCT aggregate_id) FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND status = 'PENDING';
+
+-- The write that waited behind an answered one (never sent) goes on the answer's revision — under the server's ID for a new
+-- group alarm's — with its own key.
+followOutbox:
+UPDATE outbox SET aggregate_id = ?, payload = ?, attempt = 0, last_error = NULL, refused_status = NULL, next_attempt_at_ms = 0
+WHERE id = ? AND status = 'PENDING';
 
 -- A group draft refused for the role, the role back (ROLE_CHANGED): its write is sent again as it was, on its key (DraftPolicy.retry).
 reviveOutbox:
@@ -140,6 +153,7 @@ WHERE idempotency_key = ? AND status = 'DEAD' AND kind = 'ALARM_WRITE';
 endOpenWrites:
 UPDATE outbox SET status = 'DEAD', last_error = ? WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_id = ? AND status = 'PENDING';
 
+-- The open opt-out of one alarm (at most one is queued).
 selectOpenOptOut:
 SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'OPT_OUT' AND aggregate_id = ? AND status = 'PENDING' ORDER BY id DESC LIMIT 1;
 

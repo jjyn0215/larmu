@@ -225,6 +225,66 @@ class ServerContractTest {
         driver.close()
     }
 
+    /**
+     * I3-5 review A1·Major 1: the switch toggled and the alarm edited again while their writes are on their way (inside the
+     * request). The answers are for what was sent: what changed meanwhile goes next on the revision answered; a binding written
+     * before v12 (base 0) meets a 409 and goes again, as the switch is now, on the 409's current revision.
+     */
+    @Test fun whatChangesWhileAWriteIsOnItsWayGoesNextOnItsAnswer() = runBlocking {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AlarmDatabase.Schema.create(it) }
+        val ledger = LocalLedger(AlarmDatabase(driver))
+        val ns = "account:$user"
+        val alarm = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val rule = app.larmu.shared.domain.ScheduleRule(kotlinx.datetime.LocalTime(7, 0), app.larmu.shared.domain.WeekdaySet.EVERY_DAY, "Asia/Seoul",
+            kotlinx.datetime.LocalDate(2026, 10, 1))
+        val confirmed = app.larmu.shared.domain.AlarmDefinition(alarm, app.larmu.shared.domain.AlarmScope.PERSONAL, user, null, "Gym", 3,
+            app.larmu.shared.domain.ScheduleVersion(1, Instant.parse("2026-10-01T00:00:00Z"), rule))
+        ledger.applySnapshotAlarm(ns, confirmed, emptyList())
+        fun at(hour: Int, revision: Long, version: Long) = confirmed.copy(revision = revision,
+            schedule = app.larmu.shared.domain.ScheduleVersion(version, now, rule.copy(localTime = kotlinx.datetime.LocalTime(hour, 0))))
+        ledger.writePersonal(ns, at(8, 4, 2), "edit-key-1", now)
+        ledger.writeBinding(ns, alarm, device, false, "bind-key-1", now)
+        val seen = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath.removePrefix("/api/v1")
+            val body = (request.body as? io.ktor.http.content.TextContent)?.text.orEmpty()
+            seen += "${request.method.value} $path ${request.headers["Idempotency-Key"]} $body"
+            val json = headersOf(HttpHeaders.ContentType, "application/json")
+            when {
+                request.method == HttpMethod.Patch && seen.count { it.startsWith("PATCH") } == 1 -> {
+                    ledger.writePersonal(ns, at(9, 4, 3), "edit-key-2", now) // edited again while the first is on its way
+                    respond(alarmDto(at(8, 4, 2)), HttpStatusCode.OK, json)
+                }
+                request.method == HttpMethod.Patch -> respond(alarmDto(at(9, 5, 3)), HttpStatusCode.OK, json)
+                path.contains("/alarm-bindings/") && seen.count { it.contains("/alarm-bindings/") } == 1 -> {
+                    ledger.writeBinding(ns, alarm, device, true, "bind-key-2", now) // switched again while the first is on its way
+                    respond("""{"code":"REVISION_CONFLICT","messageKey":"x","requestId":"r","currentRevision":"3"}""", HttpStatusCode.Conflict, json)
+                }
+                path.contains("/alarm-bindings/") -> respond("""{"deviceId":"$device","alarmId":"$alarm","enabled":true,"revision":"4"}""", HttpStatusCode.OK, json)
+                else -> respond("", HttpStatusCode.NoContent)
+            }
+        }
+        val session = object : SessionAuth {
+            override fun current() = SessionCredentials("session-token", user)
+            override suspend fun reauthenticate(rejected: SessionCredentials) = false
+        }
+        OutboxSender(LarmuApi(HttpClient(engine), "https://api.test/api/v1", session), LedgerOutboxStore(ledger, ns, user), clock, Random(3)).flush()
+        val patches = seen.filter { it.startsWith("PATCH") }
+        assertEquals(listOf("edit-key-1", "edit-key-2"), patches.map { it.split(" ")[2] })
+        assertEquals(true, patches[1].contains("\"baseRevision\":\"4\"") && patches[1].contains("09:00"), patches[1])
+        assertEquals(5L to kotlinx.datetime.LocalTime(9, 0), ledger.loadRecord(ns, alarm)!!.let { it.revision to it.definition!!.schedule.rule.localTime })
+        val bindings = seen.filter { it.contains("/alarm-bindings/") }
+        assertEquals(listOf("bind-key-1", "bind-key-1:r3"), bindings.map { it.split(" ")[2] })
+        assertEquals(true, bindings[0].contains("\"baseRevision\":\"0\""), bindings[0])
+        assertEquals(true, bindings[1].contains("\"enabled\":true") && bindings[1].contains("\"baseRevision\":\"3\""), bindings[1])
+        assertEquals(4L, ledger.bindingRevision(ns, alarm))
+        assertEquals(false, ledger.writePending(ns, alarm))
+        driver.close()
+    }
+
+    private fun alarmDto(d: app.larmu.shared.domain.AlarmDefinition) = app.larmu.shared.protocol.ProtocolJson.strict.encodeToString(app.larmu.shared.protocol.AlarmDto.serializer(),
+        app.larmu.shared.protocol.AlarmDto(app.larmu.shared.protocol.AlarmDefinitionDto.from(d), canEdit = true))
+
     private fun stop(eventId: String, sessionEpoch: Long = 3, membershipEpoch: Long = 2, expires: Instant = now + kotlin.time.Duration.parse("90s")): Map<String, String> {
         val effect = EffectDto("55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666", occurrence, ActionType.DISMISS, 4, expires)
         val payload = ProtocolCodec.encodePayload(StopOccurrence("77777777-7777-4777-8777-777777777777", occurrence, 0, effect = effect))

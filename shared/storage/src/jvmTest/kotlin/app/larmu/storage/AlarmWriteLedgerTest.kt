@@ -62,14 +62,68 @@ class AlarmWriteLedgerTest {
         assertEquals(AlarmWrite.Op.UPDATE to 3L, sent.op to sent.baseRevision)
         assertEquals(LocalTime(7, 0), sent.base!!.schedule.localTime, "the content it started from, for the comparison")
         assertTrue(ledger.writePending(ns, alarm))
-        // Again before it went: the same row with the latest content, a new key, the same base.
+        // Again: the row may be on its way already (nothing marks it) — it stays as it is, and the change waits behind it.
         assertTrue(ledger.writePersonal(ns, edited(LocalTime(9, 0), version = 4), "write-key-2", t0))
-        val again = openRow()!!
-        assertEquals("write-key-2", again.idempotency_key)
-        assertEquals(LocalTime(9, 0), write(again).content!!.schedule.localTime)
-        assertEquals(LocalTime(7, 0), write(again).base!!.schedule.localTime)
+        assertEquals("write-key-1" to LocalTime(8, 0), openRow()!!.let { it.idempotency_key to write(it).content!!.schedule.localTime })
         assertEquals(1, ledger.due(ns, t0 + 1.hours).count { it.kind == "ALARM_WRITE" })
-        assertEquals(1, ledger.logoutWarning(ns).drafts, "a logout would drop it")
+        assertEquals(1, ledger.logoutWarning(ns).drafts, "a logout would drop it (one alarm's change)")
+    }
+
+    /**
+     * A1: the row was handed to the sender and the alarm changed again while it was on its way (a quick off and on): the
+     * first's answer is for what it carried — the later change is not taken for sent; it goes next, on the answer's revision.
+     */
+    @Test fun aChangeMadeWhileTheFirstIsOnItsWayGoesAfterItsAnswer() {
+        ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
+        val onItsWay = ledger.due(ns, t0 + 1.hours).single()
+        ledger.writePersonal(ns, edited(LocalTime(9, 0), version = 4), "write-key-2", t0)
+        val head = openRow()!!
+        assertEquals("write-key-1" to LocalTime(8, 0), head.idempotency_key to write(head).content!!.schedule.localTime, "what is on its way is not changed")
+        assertEquals(listOf(onItsWay.id), ledger.due(ns, t0 + 1.hours).map { it.id }, "the change waits for its answer")
+        assertTrue(ledger.completeAlarmWrite(ns, onItsWay.id, eightAt(4)))
+        assertEquals(SyncState.LOCAL_PENDING.name to 4L, state(), "09:00 is not taken for sent")
+        assertEquals(LocalTime(9, 0), ledger.loadRecord(ns, alarm)!!.definition!!.schedule.rule.localTime)
+        val next = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(4L to LocalTime(9, 0), write(next).baseRevision to write(next).content!!.schedule.localTime, "on the revision just taken")
+        assertEquals(LocalTime(8, 0), write(next).base!!.schedule.localTime)
+        assertTrue(ledger.completeAlarmWrite(ns, next.id, edited(LocalTime(9, 0), version = 4).copy(revision = 5)))
+        assertEquals(SyncState.CONFIRMED.name to null, state())
+        assertFalse(ledger.writePending(ns, alarm))
+    }
+
+    /** An answer for another request than the row's (its key) is not this row's: it stays open. */
+    @Test fun anAnswerForAnotherKeyIsNotTheRows() {
+        ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
+        val row = openRow()!!
+        assertFalse(ledger.completeAlarmWrite(ns, row.id, eightAt(4), sentKey = "write-key-0"))
+        assertFalse(ledger.refuseAlarmWrite(ns, row.id, DraftPolicy.Outcome.Conflict, null, null, t0, sentKey = "write-key-0"))
+        assertEquals("PENDING", db.syncQueries.selectOutboxById(row.id).executeAsOne().status)
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), sentKey = "write-key-1"))
+    }
+
+    /** Edited, then deleted while the edit was on its way, and the edit met a newer one: the deletion still wins, on the latest. */
+    @Test fun aDeletionWaitingBehindAConflictedEditWins() {
+        ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
+        val edit = ledger.due(ns, t0 + 1.hours).single()
+        ledger.writePersonal(ns, confirmed.copy(revision = 4, deletedAt = t0), "write-key-2", t0)
+        val latest = confirmed.copy(revision = 6, title = "Gym (web)")
+        assertTrue(ledger.refuseAlarmWrite(ns, edit.id, DraftPolicy.Outcome.Conflict, latest, null, t0))
+        val again = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(AlarmWrite.Op.DELETE to 6L, write(again).op to write(again).baseRevision)
+        assertNull(ledger.draft(ns, alarm), "nothing to compare: it is deleted")
+        assertTrue(ledger.loadRecord(ns, alarm)!!.isTombstoned, "still gone here")
+    }
+
+    /** Changed back to what is on its way: its answer is what this device has — nothing more goes. */
+    @Test fun aChangeBackToWhatIsOnItsWayEndsWithItsAnswer() {
+        ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
+        val onItsWay = ledger.due(ns, t0 + 1.hours).single()
+        ledger.writePersonal(ns, edited(LocalTime(9, 0), version = 4), "write-key-2", t0)
+        ledger.writePersonal(ns, edited(LocalTime(8, 0), version = 5), "write-key-3", t0)
+        assertTrue(ledger.completeAlarmWrite(ns, onItsWay.id, eightAt(4)))
+        assertTrue(ledger.due(ns, t0 + 1.hours).isEmpty())
+        assertEquals(SyncState.CONFIRMED.name to null, state())
+        assertFalse(ledger.writePending(ns, alarm))
     }
 
     @Test fun theAnswerConfirmsItAndWhatChangedSinceGoesNext() {
@@ -80,7 +134,7 @@ class AlarmWriteLedgerTest {
         assertEquals("write-key-1", openRow()!!.idempotency_key, "the row on its way stays as it is")
         assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4)))
         val next = openRow()!!
-        assertEquals("write-key-1:r4", next.idempotency_key)
+        assertEquals("write-key-2", next.idempotency_key, "the change that waited, never sent: its own key")
         assertEquals(4L to LocalTime(8, 0), write(next).baseRevision to write(next).base!!.schedule.localTime, "on the revision just taken")
         assertEquals(LocalTime(9, 0), write(next).content!!.schedule.localTime)
         assertEquals(SyncState.LOCAL_PENDING.name to 4L, state())
@@ -131,10 +185,18 @@ class AlarmWriteLedgerTest {
         assertTrue(ledger.loadRecord(ns, alarm)!!.isTombstoned)
     }
 
+    /** A3: refused for good otherwise (422, 403): kept as a draft with its reason, and the alarm here goes back to the server's. */
     @Test fun aRefusedChangeKeepsItsReason() {
         ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
+        ledger.writePersonal(ns, edited(LocalTime(9, 0), version = 4), "write-key-2", t0) // waiting behind it
         assertTrue(ledger.refuseAlarmWrite(ns, openRow()!!.id, DraftPolicy.Outcome.Rejected("ALARM_LIMIT_EXCEEDED"), null, null, t0))
         assertEquals("ALARM_LIMIT_EXCEEDED", ledger.draft(ns, alarm)!!.rejectCode)
+        assertEquals(LocalTime(9, 0), ledger.draft(ns, alarm)!!.draft.rule.localTime, "mine: the latest change made here")
+        assertEquals(SyncState.CONFIRMED.name to null, state(), "the refused change does not ring here")
+        val back = ledger.loadRecord(ns, alarm)!!
+        assertEquals(Triple(3L, 2L, LocalTime(7, 0)), Triple(back.revision, back.definition!!.scheduleVersion, back.definition!!.schedule.rule.localTime))
+        assertTrue(back.versions.none { it.version > 2 }, "the versions made by the refused change go")
+        assertFalse(ledger.writePending(ns, alarm), "what waited behind it goes with it")
         assertFalse(ledger.refuseAlarmWrite(ns, 999, DraftPolicy.Outcome.Retry, null, null, t0), "not final: not this function's")
     }
 
@@ -152,6 +214,23 @@ class AlarmWriteLedgerTest {
         val conflicted = ledger.due(ns, t0 + 1.hours).single()
         assertTrue(ledger.refuseAlarmWrite(ns, conflicted.id, DraftPolicy.Outcome.Conflict, null, p.copy(revision = 5, snoozeMinutes = 5), t0))
         assertEquals(5, ledger.loadConsent(ns, alarm, user)!!.confirmed.snoozeMinutes, "the change elsewhere stands")
+        assertFalse(ledger.writePending(ns, alarm))
+    }
+
+    /** A5: the snooze length changed twice before the first was answered: the second goes on the first's answer (not a 409 on the same base). */
+    @Test fun aSecondSnoozeChangeGoesOnTheFirstsAnswer() {
+        val p = Participation(alarm, user, true, 2, null, 5)
+        ledger.saveConsent(ns, LocalConsent(p))
+        ledger.writeSnoozeMinutes(ns, alarm, user, 10, "snooze-key-1", t0)
+        val first = ledger.due(ns, t0 + 1.hours).single()
+        ledger.writeSnoozeMinutes(ns, alarm, user, 15, "snooze-key-2", t0)
+        assertEquals(listOf(first.id to "snooze-key-1"), ledger.due(ns, t0 + 1.hours).map { it.id to it.idempotency_key }, "the second waits")
+        assertEquals(10, write(ledger.due(ns, t0 + 1.hours).single()).participation!!.snoozeMinutes)
+        assertTrue(ledger.completeParticipationWrite(ns, first.id, p.copy(revision = 3, snoozeMinutes = 10)))
+        val second = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(3L to 15, write(second).participation!!.let { it.baseRevision to it.snoozeMinutes })
+        assertTrue(ledger.completeParticipationWrite(ns, second.id, p.copy(revision = 4, snoozeMinutes = 15)))
+        assertEquals(15, ledger.loadConsent(ns, alarm, user)!!.confirmed.snoozeMinutes)
         assertFalse(ledger.writePending(ns, alarm))
     }
 
@@ -212,6 +291,25 @@ class AlarmWriteLedgerTest {
         assertEquals(0, ledger.retryRefusedDrafts(ns, "another-group", t0))
     }
 
+    /**
+     * Low 4: a draft edited again while its write was on its way, both refused for the role: the role back, only the edited
+     * content goes — not the first one on its old key and then the edit (two revisions, the members ringing the old one).
+     */
+    @Test fun aRefusedDraftEditedOnItsWayGoesAsEditedWhenTheRoleIsBack() {
+        ledger.applyAlarmUpsert(ns, "e-study", study)
+        val first = groupDraft(DraftContent("Study 2", seven), "draft-key-1")
+        ledger.queueGroupDraft(ns, first, t0)
+        val onItsWay = groupRow()!!
+        ledger.fail(onItsWay.id, null, "offline", t0) // tried once already
+        ledger.queueGroupDraft(ns, DraftPolicy.reedit(first, DraftContent("Study 3", seven), "draft-key-2", t0), t0)
+        assertTrue(ledger.refuseAlarmWrite(ns, onItsWay.id, DraftPolicy.Outcome.Rejected("ROLE_REQUIRED"), null, null, t0))
+        assertEquals("Study 3", ledger.draft(ns, study.id)!!.draft.title)
+        assertEquals(1, ledger.retryRefusedDrafts(ns, group, t0))
+        val sent = ledger.due(ns, t0 + 1.hours).filter { it.kind == "ALARM_WRITE" }
+        assertEquals(listOf("Study 3" to 7L), sent.map { write(it).content!!.title to write(it).baseRevision }, "only the edited content, on its base")
+        assertTrue(sent.single().idempotency_key != "draft-key-1", "not on the key the first content went with")
+    }
+
     @Test fun aDraftThrownAwayEndsItsWriteAndAConflictIsKeptToCompare() {
         ledger.applyAlarmUpsert(ns, "e-study", study)
         ledger.queueGroupDraft(ns, groupDraft(DraftContent("Study 2", seven), "draft-key-1"), t0)
@@ -243,6 +341,57 @@ class AlarmWriteLedgerTest {
         assertTrue(ledger.writePending(ns, alarm))
         assertTrue(ledger.completeBindingWrite(ns, row.id, 4, t0))
         assertEquals(4, ledger.bindingRevision(ns, alarm))
+        assertFalse(ledger.writePending(ns, alarm))
+    }
+
+    /**
+     * Major 1b: an install from before v12 knew no binding revision (base 0) and the server has one: the 409's current revision
+     * is taken and the switch — as it is now — goes again on it; a 409 that says nothing newer ends it.
+     */
+    @Test fun aBindingConflictGoesAgainOnTheServersRevision() {
+        assertNull(ledger.bindingRevision(ns, alarm))
+        ledger.writeBinding(ns, alarm, "device-1", false, "binding-key-1", t0)
+        val row = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(0L, write(row).baseRevision)
+        ledger.writeBinding(ns, alarm, "device-1", true, "binding-key-2", t0) // switched again meanwhile
+        assertTrue(ledger.refuseAlarmWrite(ns, row.id, DraftPolicy.Outcome.Conflict, null, null, t0, currentRevision = 3))
+        assertEquals(3, ledger.bindingRevision(ns, alarm))
+        val again = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(Triple(3L, true, "binding-key-1:r3"), Triple(write(again).baseRevision, write(again).enabled, again.idempotency_key))
+        assertTrue(ledger.refuseAlarmWrite(ns, again.id, DraftPolicy.Outcome.Conflict, null, null, t0, currentRevision = 3))
+        assertFalse(ledger.writePending(ns, alarm), "nothing newer to go on: it ends")
+    }
+
+    /** After the server's restore its binding revision is taken whatever it is (it went back with the backup). */
+    @Test fun aRestoredBindingRevisionIsTakenEvenWhenLower() {
+        ledger.takeBindingRevision(ns, alarm, 5, t0)
+        assertFalse(ledger.takeBindingRevision(ns, alarm, 2, t0))
+        assertTrue(ledger.takeBindingRevision(ns, alarm, 2, t0, restored = true))
+        assertEquals(2, ledger.bindingRevision(ns, alarm))
+        assertTrue(ledger.takeBindingRevision(ns, alarm, 3, t0), "from there the next one is newer")
+    }
+
+    /**
+     * Major 1a: switched again while its binding is on its way — the second goes on the first's answer (not a 409 on the same
+     * base that would leave the server with the first); switched back to what is on its way, nothing more goes.
+     */
+    @Test fun aSwitchToggledWhileItsBindingIsOnItsWayGoesOnTheAnswer() {
+        ledger.takeBindingRevision(ns, alarm, 3, t0)
+        ledger.writeBinding(ns, alarm, "device-1", false, "binding-key-1", t0)
+        val first = ledger.due(ns, t0 + 1.hours).single()
+        ledger.writeBinding(ns, alarm, "device-1", true, "binding-key-2", t0)
+        assertEquals(listOf("binding-key-1" to false), ledger.due(ns, t0 + 1.hours).map { it.idempotency_key to write(it).enabled })
+        assertTrue(ledger.completeBindingWrite(ns, first.id, 4, t0))
+        val second = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(4L to true, write(second).baseRevision to write(second).enabled)
+        assertTrue(ledger.completeBindingWrite(ns, second.id, 5, t0))
+        assertEquals(5, ledger.bindingRevision(ns, alarm))
+        ledger.writeBinding(ns, alarm, "device-1", false, "binding-key-3", t0)
+        val third = ledger.due(ns, t0 + 1.hours).single()
+        ledger.writeBinding(ns, alarm, "device-1", true, "binding-key-4", t0)
+        ledger.writeBinding(ns, alarm, "device-1", false, "binding-key-5", t0)
+        assertTrue(ledger.completeBindingWrite(ns, third.id, 6, t0))
+        assertTrue(ledger.due(ns, t0 + 1.hours).isEmpty(), "off, as on its way")
         assertFalse(ledger.writePending(ns, alarm))
     }
 }
