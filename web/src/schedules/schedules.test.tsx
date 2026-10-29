@@ -139,6 +139,20 @@ describe('W2 side peek (?peek=id)', () => {
     expect(await screen.findByText('저장했어요 · Android 기기에 보내는 중')).toBeTruthy();
   });
 
+  it('[2026-10-29] any minute 00–59, as on the phone (1-minute steps, not the dial’s 5-minute snap)', async () => {
+    const { seen } = setup((s) => (s.method === 'PATCH' ? { body: alarm(A1, { time: '07:07', rev: '13' }) } : undefined));
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    const minute = within(peek).getByRole('combobox', { name: '분' }) as HTMLSelectElement;
+    expect([...minute.options].map((o) => o.textContent)).toEqual(Array.from({ length: 60 }, (_, m) => String(m).padStart(2, '0')));
+    fireEvent.change(minute, { target: { value: '7' } });
+    expect(minute.value).toBe('7');
+    expect([...minute.options]).toHaveLength(60); // no extra entry for a value off the 5-minute grid
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    expect((seen.find((r) => r.method === 'PATCH')!.body as { schedule: { localTime: string } }).schedule.localTime).toBe('07:07');
+  });
+
   it('read-only for members of a group alarm', async () => {
     const b = backend({ alarms: [alarm(A2, { title: '가족 아침 식사', groupId: GROUP_ID, canEdit: false })], groups: [group('MEMBER')], plan: () => [] });
     window.history.replaceState(null, '', `/schedules?peek=${A2}`);

@@ -247,7 +247,7 @@
     panel.append(h('h2', { tabindex: '-1', class: 'peek-title' }, d.name || t('alarm.default')));
     const timeVal = canDef ? h('div', { class: 'peek-time' },
       h('select', { class: 'field sm', 'aria-label': t('edit.unit.h'), 'data-k': 'pk-h', onchange: (e) => { d.hour = +e.target.value; rerender(); } }, opt(24, 1, d.hour)), h('span', { class: 'colon' }, ':'),
-      h('select', { class: 'field sm', 'aria-label': t('edit.unit.m'), 'data-k': 'pk-m', onchange: (e) => { d.minute = +e.target.value; rerender(); } }, opt(60, 5, d.minute - (d.minute % 5))),
+      h('select', { class: 'field sm', 'aria-label': t('edit.unit.m'), 'data-k': 'pk-m', onchange: (e) => { d.minute = +e.target.value; rerender(); } }, opt(60, 1, d.minute)),
       h('span', { class: 'muted small' }, fmt.time(d.hour, d.minute)))
       : UI.bigTime(d.hour, d.minute);
     panel.append(prop('clock', t('web.p.time'), timeVal));

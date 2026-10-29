@@ -54,6 +54,12 @@ export interface SchedulePeekProps {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/**
+ * Every minute, 00–59 (user decision 2026-10-29): the phone's dial snaps to 5 minutes but its input field and −/+ reach any
+ * minute, and the design had carried over only the snap. With two-digit labels the select's type-ahead goes to “37” as typed.
+ */
+const MINUTES = Array.from({ length: 60 }, (_, m) => m);
+
 let zoneList: string[] | null = null;
 function zones(): string[] {
   zoneList ??= (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return []; } })();
@@ -71,10 +77,6 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const valid = validContent({ ...d, title: d.title.trim() || t('alarm.default') });
   const nameId = useId();
   const [hour, minute] = d.localTime.split(':').map(Number);
-  const minutes = useMemo(() => {
-    const list = Array.from({ length: 12 }, (_, i) => i * 5);
-    return list.includes(minute) ? list : [...list, minute].sort((a, b) => a - b);
-  }, [minute]);
   const zoneOptions = useMemo(() => (zones().includes(d.zoneId) ? zones() : [d.zoneId, ...zones()]), [d.zoneId]);
   const set = (patch: Partial<Content>) => onDraft({ ...d, ...patch });
 
@@ -106,7 +108,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
             </select>
             <span className="colon" aria-hidden="true">:</span>
             <select className="field sm" aria-label={t('edit.unit.m')} value={minute} onChange={(e) => set({ localTime: `${pad(hour)}:${pad(Number(e.target.value))}` })}>
-              {minutes.map((m) => <option key={m} value={m}>{pad(m)}</option>)}
+              {MINUTES.map((m) => <option key={m} value={m}>{pad(m)}</option>)}
             </select>
             <span className="muted small">{f.wallTime(d.localTime)}</span>
           </div>
