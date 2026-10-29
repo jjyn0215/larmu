@@ -637,12 +637,13 @@ class LocalLedger(
      * [fromUser]) to the account's [to] ([toUser]) in one transaction — its definition (the account's now, at the server's
      * [revision], confirmed), versions, occurrences with their member states, journal, effects, marks and seen events,
      * reservations, device setting and its participation copy. Its occurrence IDs stay and one namespace holds them, never
-     * both (the same IDs in two namespaces would be found in the wrong one). False when the account already holds the alarm or
-     * the local one is not here.
+     * both (the same IDs in two namespaces would be found in the wrong one). False when the account already holds the alarm — or
+     * its tombstone, deleted on the server before the import's answer came ([tombstoned]) — or the local one is not here.
      */
     fun moveAlarm(from: String, fromUser: String, to: String, toUser: String, alarmId: String, revision: Long): Boolean = db.transactionWithResult {
         if (defs.selectDefinition(from, alarmId).executeAsOneOrNull() == null) return@transactionWithResult false
-        if (defs.selectDefinition(to, alarmId).executeAsOneOrNull() != null || occ.selectOccurrencesForAlarm(to, alarmId).executeAsList().isNotEmpty()) {
+        if (defs.selectDefinition(to, alarmId).executeAsOneOrNull() != null || defs.selectRevisionMark(to, KIND_ALARM, alarmId).executeAsOneOrNull() != null ||
+            occ.selectOccurrencesForAlarm(to, alarmId).executeAsList().isNotEmpty()) {
             return@transactionWithResult false
         }
         // What hangs on the occurrences first: they are found in [from] until they move.
@@ -662,6 +663,9 @@ class LocalLedger(
         sync.moveConsent(to = to, toUser = toUser, from = from, alarmId = alarmId, fromUser = fromUser)
         true
     }
+
+    /** Whether [ns] holds [alarmId]'s tombstone (deleted, the definition there or not). */
+    fun tombstoned(ns: String, alarmId: String): Boolean = defs.selectRevisionMark(ns, KIND_ALARM, alarmId).executeAsOneOrNull()?.tombstoned == 1L
 
     /** The import [outboxId]'s answer was applied: the row ends. */
     fun completeImport(accountNs: String, outboxId: Long): Boolean = db.transactionWithResult {

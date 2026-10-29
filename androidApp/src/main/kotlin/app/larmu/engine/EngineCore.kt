@@ -385,6 +385,7 @@ class EngineCore(
      * transaction as the move (review A4).
      */
     private fun adopt(ledger: LocalLedger, local: EngineSession, account: EngineSession, alarmId: String, imported: ImportAlarm, now: Instant) {
+        if (ledger.tombstoned(account.ns, alarmId)) return dropDeletedImport(ledger, local, alarmId, now)
         val moved = ledger.inTransaction {
             if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION)) return@inTransaction false
             changedSinceImport(ledger, ledger.loadRecord(account.ns, alarmId)?.definition, imported)?.let { here ->
@@ -395,6 +396,21 @@ class EngineCore(
         if (!moved) return
         reconcileAndApply(ledger, account, alarmId, now)
         log.event("ALARM_MOVED", "alarmId" to alarmId)
+    }
+
+    /**
+     * The import's answer came after the account's tombstone of [alarmId] (the answer lost, the web deleted it meanwhile): this
+     * install's copy goes — its current ring or snooze ends (not a dismissal), its reservations and the Direct Boot copy's
+     * marks with the deletion.
+     */
+    private fun dropDeletedImport(ledger: LocalLedger, local: EngineSession, alarmId: String, now: Instant) {
+        val here = ledger.loadRecord(local.ns, alarmId)?.definition?.takeIf { !it.isDeleted } ?: return
+        closeStarted(ledger, local, alarmId, now)
+        val deleted = AlarmEditor.delete(here, here.revision, now) as? EditResult.Accepted ?: return
+        markCancelled(ledger, local, alarmId, now, includeStarted = false)
+        ledger.saveDefinition(local.ns, deleted.definition)
+        reconcileAndApply(ledger, local, alarmId, now)
+        log.event("IMPORT_DELETED_ELSEWHERE", "alarmId" to alarmId)
     }
 
     /** [here] when it is not what the import sent ([imported]): changed or deleted on this device since. */

@@ -3,6 +3,7 @@ package app.larmu.engine
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.MemberStatus
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.domain.Outcome
 import app.larmu.shared.domain.ScheduleRule
@@ -24,6 +25,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -152,6 +155,41 @@ class EngineImportTest {
         assertEquals(Outcome.APPLIED, rig.core.applyAccountChange(user, "11111111-1111-4111-8111-000000000503", AccountChange.AlarmUpserted(ServerAlarm(web))))
         assertEquals(1L to LocalTime(6, 30), writes().single().let { it.baseRevision to it.content!!.schedule.localTime }, "it meets the web's as a 409, not over it")
         assertEquals(LocalTime(7, 0), writes().single().base!!.schedule.localTime, "the import's content its base")
+    }
+
+    /**
+     * The import's answer was lost and the web deleted the alarm meanwhile — the deletion reached here first, by its event or a
+     * snapshot's tombstone: the late answer finds the account's tombstone. This install's copy goes with its reservations and
+     * Direct Boot marks, its ring stops (not a dismissal), and the import ends.
+     */
+    @Test fun anImportedAlarmDeletedOnTheWebGoesWithTheLateAnswerByItsEvent() = deletedOnTheWeb { wake ->
+        assertEquals(Outcome.APPLIED, rig.core.applyAccountChange(user, "11111111-1111-4111-8111-000000000701", AccountChange.AlarmDeleted(wake, 2, kst("2026-10-20T07:01"))))
+    }
+
+    @Test fun anImportedAlarmDeletedOnTheWebGoesWithTheLateAnswerByASnapshotsTombstone() = deletedOnTheWeb { wake ->
+        assertNotNull(rig.core.applySnapshot(user, app.larmu.sync.AccountSnapshot(40, rig.ledger.session(ns)!!.session_epoch, device, true, emptyList(), emptyList(),
+            listOf(AccountChange.AlarmDeleted(wake, 2, kst("2026-10-20T07:01"))))))
+    }
+
+    private fun deletedOnTheWeb(delete: (String) -> Unit) {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake))
+        rig.advance(kst("2026-10-20T07:00") - rig.clock.now)
+        val today = occ(wake, "2026-10-20T07:00")
+        rig.os.armed.remove(today); rig.core.onTrigger(today, TriggerKind.PLANNED)
+        assertTrue(rig.ringing.active.containsKey(today))
+        delete(wake)
+        val row = importRow()
+        assertTrue(rig.core.importAnswered(user, row.id, listOf(wake to (wake to 1L))))
+        assertTrue(rig.ledger.loadRecord(local(), wake)!!.isTombstoned, "this install's copy goes")
+        assertTrue(rig.os.armed.values.none { it.first.alarmId == wake }, "and its reservations")
+        assertFalse(rig.ringing.active.containsKey(today), "its ring stops")
+        assertTrue(today in rig.de.load().cancelled.map { it.occurrenceId }, "the Direct Boot copy knows")
+        assertNotEquals(MemberStatus.DISMISSED, rig.ledger.loadMember(local(), today, rig.session().userId)?.status(rig.clock.now), "not a dismissal")
+        assertTrue(rig.ledger.importing(ns).isEmpty(), "the import ends")
+        assertTrue(rig.core.alarmSummaries()!!.none { it.definition.id == wake })
+        assertFalse(rig.core.importAnswered(user, row.id, listOf(wake to (wake to 1L))), "once")
     }
 
     /** Signed in, a new personal alarm rings here at once and moves to the account by the same import (its ID kept). */

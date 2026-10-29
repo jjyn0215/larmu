@@ -79,6 +79,16 @@ class MoveAlarmLedgerTest {
         assertFalse(ledger.moveAlarm(local, owner, account, user, "8c9e6679-7425-40de-944b-e07fc1f90ae8", 1), "nothing to move")
     }
 
+    /** Deleted on the server before the import's answer came (its tombstone here, no definition): not moved over it. */
+    @Test fun anAlarmTheAccountHasATombstoneOfIsNotMoved() {
+        ledger.saveDefinition(local, AlarmDefinition(alarm, AlarmScope.PERSONAL, owner, null, "Wake", 1, ScheduleVersion(1, t0, rule)))
+        assertEquals(app.larmu.shared.domain.Outcome.APPLIED, ledger.applyAlarmDelete(account, "e-del", alarm, 2, t0))
+        assertTrue(ledger.tombstoned(account, alarm))
+        assertFalse(ledger.moveAlarm(local, owner, account, user, alarm, 1))
+        assertTrue(ledger.loadRecord(local, alarm) != null, "left where it is")
+        assertFalse(ledger.tombstoned(local, alarm))
+    }
+
     @Test fun anImportIsQueuedAndItsAlarmsKnown() {
         val item = ImportAlarm(alarm, "Wake", 1, t0, ScheduleRuleDto(LocalTime(7, 0), 127, "Asia/Seoul", LocalDate(2026, 10, 28)))
         assertTrue(ledger.queueImport(account, "33333333-3333-4333-8333-333333333333", listOf(item), t0))
