@@ -399,4 +399,21 @@ class AccountSyncTest {
         assertNull(ledgerDraft(), "sent again and taken")
         assertEquals(2, server.seen.count { it.method == "PATCH" })
     }
+
+    /** I3-5: a group alarm's card carries its group's name as the server last listed it (the snapshot's groups, any group list). */
+    @Test fun aGroupAlarmCarriesItsGroupsName() = runBlocking {
+        val server = Server { s ->
+            when (s.path) {
+                "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                "/sync" -> json(page(40))
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        val port = app.larmu.ui.AndroidAlarmsPort.get(context)
+        port.refresh()
+        val item = until("the list") { port.alarms.value?.firstOrNull { it.id == studyId } }
+        assertEquals(group to "Study", item.group!!.id to item.group!!.name)
+    }
 }

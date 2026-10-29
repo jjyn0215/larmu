@@ -63,7 +63,7 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
             (api.groups() as? ApiResult.Ok)?.let { ok ->
                 val list = ok.value.groups.map { it.summary() }
                 if (network.store.session.value?.userId == userId && userId != null) {
-                    network.memberships.replace(userId, ok.value.groups.associate { it.groupId to it.membershipEpoch }) // messages are checked against these
+                    network.memberships.replaceGroups(userId, ok.value.groups) // messages are checked against these
                     state.value = list // an answer for the account that asked
                 }
             }

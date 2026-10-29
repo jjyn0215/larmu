@@ -78,7 +78,7 @@ object AndroidNetwork {
         suspend fun refreshMemberships(userId: String): Boolean {
             val list = (api.groups() as? app.larmu.client.ApiResult.Ok)?.value ?: return false
             if (store.session.value?.userId != userId) return false
-            memberships.replace(userId, list.groups.associate { it.groupId to it.membershipEpoch })
+            memberships.replaceGroups(userId, list.groups)
             return true
         }
 

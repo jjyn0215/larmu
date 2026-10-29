@@ -202,7 +202,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
         var taken: app.larmu.engine.EngineCore.SnapshotApplied? = null
         val r = network.api.snapshot { snap ->
             if (changed(s) != null) return@snapshot
-            network.memberships.replace(s.userId, snap.groups.associate { it.groupId to it.membershipEpoch })
+            network.memberships.replaceGroups(s.userId, snap.groups)
             taken = EngineHost.get(network.context).call { it.applySnapshot(s.userId, AccountSnapshot.of(snap, s.userId)) }
         }
         changed(s)?.let { return it }
@@ -230,7 +230,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
     private suspend fun roleChanged(s: SessionStore.Session, groupId: String) {
         val list = (network.api.groups() as? ApiResult.Ok)?.value ?: return
         if (changed(s) != null) return
-        network.memberships.replace(s.userId, list.groups.associate { it.groupId to it.membershipEpoch })
+        network.memberships.replaceGroups(s.userId, list.groups)
         val role = list.groups.firstOrNull { it.groupId == groupId }?.role
         if ((role == app.larmu.shared.protocol.GroupRole.OWNER || role == app.larmu.shared.protocol.GroupRole.ADMIN) &&
             network.ledger.retryRefusedDrafts(s.userId, groupId) > 0) network.send()

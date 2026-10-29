@@ -272,9 +272,12 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
         EngineHost.get(context).submit(onError = { cont.resume(null) }) { core -> cont.resume(block(core)) }
     }
 
-    /** On the engine thread: the list as the ledger has it now, published. */
-    internal fun publish(core: EngineCore): List<AlarmItem>? =
-        core.alarmSummaries(TestRings.ids(context))?.map { it.toItem() }?.also { state.value = it }
+    /** On the engine thread: the list as the ledger has it now, published — group alarms with their group's name (I3-5). */
+    internal fun publish(core: EngineCore): List<AlarmItem>? {
+        val names = app.larmu.net.SessionStore.get(context).session.value?.let { app.larmu.net.MembershipEpochs(context).names(it.userId) }.orEmpty()
+        return core.alarmSummaries(TestRings.ids(context))?.map { s -> s.toItem().let { item -> item.group?.let { g -> item.copy(group = g.copy(name = names[g.id].orEmpty())) } ?: item } }
+            ?.also { state.value = it }
+    }
 
     companion object {
         @Volatile private var instance: AndroidAlarmsPort? = null
