@@ -7,7 +7,8 @@ import kotlinx.serialization.Serializable
  * a whole. [op] picks the route (`POST /alarms`, `PATCH /alarms/{id}`, `DELETE /alarms/{id}?baseRevision=`, `PUT /alarms/{id}/
  * participation`); [baseRevision] is the server revision the change was made on, [base] the content it started from (the 409
  * comparison's base, design/final 충돌 — never moved to the latest), [content] what it changes the alarm to. [baseScheduleVersion]
- * is this device's own: the schedule version [base] is here, which a change refused for good goes back to (never sent).
+ * and [baseEnabled] are this device's own (never sent): the schedule version [base] is here, and a binding's switch before the
+ * change — what a change refused for good goes back to.
  */
 @Serializable
 data class AlarmWrite(
@@ -23,6 +24,7 @@ data class AlarmWrite(
     val deviceId: String? = null,
     val enabled: Boolean? = null,
     @Serializable(DecimalLongSerializer::class) val baseScheduleVersion: Long? = null,
+    val baseEnabled: Boolean? = null,
 ) {
     enum class Op { CREATE, UPDATE, DELETE, PARTICIPATION, BINDING }
 

@@ -246,9 +246,10 @@ class EngineCore(
         val ledger = ledgerAccess() ?: return false
         val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
+        val was = ledger.deviceSetting(s.ns, alarmId)?.enabled ?: true
         val closed = switchHere(ledger, s, alarmId, enabled, now)
         // The account's alarm: this device's binding on the server follows (I3-5), else the next sync would set it back.
-        if (isAccount(s)) ledger.session(s.ns)?.device_id?.let { device -> ledger.writeBinding(s.ns, alarmId, device, enabled, newId(), now) }
+        if (isAccount(s)) ledger.session(s.ns)?.device_id?.let { device -> ledger.writeBinding(s.ns, alarmId, device, enabled, newId(), now, wasEnabled = was) }
         reconcileAndApply(ledger, s, alarmId, now)
         project(ledger, now)
         log.event("RECEIVE_SWITCH", "alarmId" to alarmId, "enabled" to enabled, "closedStarted" to closed)
@@ -1194,15 +1195,21 @@ class EngineCore(
         ledger: LocalLedger, s: EngineSession, alarm: ServerAlarm, eventId: String, now: Instant, restored: Boolean = false, define: (ServerAlarm) -> Outcome,
     ): Outcome {
         val id = alarm.definition.id
-        val changedHere = adoptFromLocal(ledger, s, id, now)
-        val outcome = define(alarm)
-        changedHere?.let { here ->
-            // Made on the import (1), whatever the server's is now (review A2): a newer one meets it as a 409.
-            val imported = ledger.importing(s.ns).getValue(id)
-            ledger.writePersonal(s.ns, here, newId(), now, baseContent = contentOf(imported), baseVersion = imported.scheduleVersion, baseRevision = IMPORTED_REVISION)
+        // This install's alarm moved, the server's definition taken and what changed here meanwhile queued: one transaction.
+        val outcome = ledger.inTransaction {
+            val changedHere = adoptFromLocal(ledger, s, id, now)
+            define(alarm).also {
+                changedHere?.let { here ->
+                    // Made on the import (1), whatever the server's is now (review A2): a newer one meets it as a 409.
+                    val imported = ledger.importing(s.ns).getValue(id)
+                    ledger.writePersonal(s.ns, here, newId(), now, baseContent = contentOf(imported), baseVersion = imported.scheduleVersion, baseRevision = IMPORTED_REVISION)
+                }
+            }
         }
         val joined = alarm.participation?.let { takeParticipation(ledger, s, it, now, restored) }
         if (joined in TAKEN) alarm.ringsHere?.let { bindHere(ledger, s, id, it, alarm.bindingRevision, now, restored) }
+        // The restored server has no binding of this device for it: neither does this one (the next write goes on 0).
+        if (restored && alarm.bindingRevision == null) ledger.forgetBindingRevision(s.ns, id)
         reconcileAndApply(ledger, s, id, now)
         alarm.ownStates.forEach { (occurrenceId, state) ->
             ledger.occurrence(s.ns, occurrenceId)?.let {
@@ -1238,13 +1245,16 @@ class EngineCore(
 
     /**
      * I3-5: [block] settles something of the account's alarm [alarmId] in the ledger (a write's answer) — then the alarm is
-     * re-judged here at once, its definition may have changed. Null while CE is locked.
+     * re-judged here at once, its definition may have changed; its receive switch put back to off (a refused binding) ends its
+     * current ring here too, as switching it off does. Null while CE is locked.
      */
     fun <T> withAccountAlarm(alarmId: String, block: (LocalLedger) -> T): T? {
         val ledger = ledgerAccess() ?: return null
+        val before = accountSession(ledger)?.let { ledger.deviceSetting(it.ns, alarmId)?.enabled }
         val result = block(ledger)
         accountSession(ledger)?.let { s ->
             val now = clock.now()
+            if (before == true && ledger.deviceSetting(s.ns, alarmId)?.enabled == false) closeStarted(ledger, s, alarmId, now)
             reconcileAndApply(ledger, s, alarmId, now)
             project(ledger, now)
         }

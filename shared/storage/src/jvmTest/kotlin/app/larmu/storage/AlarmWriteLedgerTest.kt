@@ -189,7 +189,7 @@ class AlarmWriteLedgerTest {
     @Test fun aRefusedChangeKeepsItsReason() {
         ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
         ledger.writePersonal(ns, edited(LocalTime(9, 0), version = 4), "write-key-2", t0) // waiting behind it
-        assertTrue(ledger.refuseAlarmWrite(ns, openRow()!!.id, DraftPolicy.Outcome.Rejected("ALARM_LIMIT_EXCEEDED"), null, null, t0))
+        assertTrue(ledger.refuseAlarmWrite(ns, openRow()!!.id, DraftPolicy.Outcome.Rejected("ALARM_LIMIT_EXCEEDED"), null, null, t0, status = 422))
         assertEquals("ALARM_LIMIT_EXCEEDED", ledger.draft(ns, alarm)!!.rejectCode)
         assertEquals(LocalTime(9, 0), ledger.draft(ns, alarm)!!.draft.rule.localTime, "mine: the latest change made here")
         assertEquals(SyncState.CONFIRMED.name to null, state(), "the refused change does not ring here")
@@ -214,6 +214,16 @@ class AlarmWriteLedgerTest {
         val conflicted = ledger.due(ns, t0 + 1.hours).single()
         assertTrue(ledger.refuseAlarmWrite(ns, conflicted.id, DraftPolicy.Outcome.Conflict, null, p.copy(revision = 5, snoozeMinutes = 5), t0))
         assertEquals(5, ledger.loadConsent(ns, alarm, user)!!.confirmed.snoozeMinutes, "the change elsewhere stands")
+        assertFalse(ledger.writePending(ns, alarm))
+    }
+
+    /** Low A-L2: the alarm was deleted on the server (410 ALARM_DELETED, or 404): not put back — deleted here too, no draft kept. */
+    @Test fun aChangeOfAnAlarmDeletedOnTheServerDeletesItHere() {
+        ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
+        assertTrue(ledger.refuseAlarmWrite(ns, openRow()!!.id, DraftPolicy.Outcome.Rejected("ALARM_DELETED"), null, null, t0, status = 410))
+        assertTrue(ledger.loadRecord(ns, alarm)!!.isTombstoned)
+        assertNull(ledger.draft(ns, alarm), "nothing to send it to any more")
+        assertEquals(SyncState.CONFIRMED.name, state().first)
         assertFalse(ledger.writePending(ns, alarm))
     }
 
@@ -360,6 +370,31 @@ class AlarmWriteLedgerTest {
         assertEquals(Triple(3L, true, "binding-key-1:r3"), Triple(write(again).baseRevision, write(again).enabled, again.idempotency_key))
         assertTrue(ledger.refuseAlarmWrite(ns, again.id, DraftPolicy.Outcome.Conflict, null, null, t0, currentRevision = 3))
         assertFalse(ledger.writePending(ns, alarm), "nothing newer to go on: it ends")
+    }
+
+    /**
+     * Low B-L1: the server was restored and has no binding any more (0) — a binding on its way on the old revision meets a 409 with
+     * the lower one: taken as it is, and the switch goes again on it.
+     */
+    @Test fun aBindingConflictAfterARestoreGoesOnTheLowerRevision() {
+        ledger.takeBindingRevision(ns, alarm, 5, t0)
+        ledger.writeBinding(ns, alarm, "device-1", false, "binding-key-1", t0)
+        val row = ledger.due(ns, t0 + 1.hours).single()
+        assertTrue(ledger.refuseAlarmWrite(ns, row.id, DraftPolicy.Outcome.Conflict, null, null, t0, currentRevision = 0))
+        assertEquals(0L, ledger.bindingRevision(ns, alarm))
+        val again = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(0L to false, write(again).baseRevision to write(again).enabled)
+    }
+
+    /** Low B-L2: refused for good (422 PARTICIPATION_REQUIRED — not joined —, 403): the switch goes back to what it was before. */
+    @Test fun aRefusedBindingPutsTheSwitchBack() {
+        ledger.saveDeviceSetting(ns, DeviceAlarmSetting(alarm, RingingModeSetting.VIBRATE_ONLY, true), t0) // switched on here; it was off
+        ledger.writeBinding(ns, alarm, "device-1", true, "binding-key-1", t0, wasEnabled = false)
+        val row = ledger.due(ns, t0 + 1.hours).single()
+        ledger.writeBinding(ns, alarm, "device-1", true, "binding-key-2", t0, wasEnabled = true) // again, waiting behind it
+        assertTrue(ledger.refuseAlarmWrite(ns, row.id, DraftPolicy.Outcome.Rejected("PARTICIPATION_REQUIRED"), null, null, t0, status = 422))
+        assertEquals(DeviceAlarmSetting(alarm, RingingModeSetting.VIBRATE_ONLY, false), ledger.deviceSetting(ns, alarm), "off, as before the first change")
+        assertFalse(ledger.writePending(ns, alarm))
     }
 
     /** After the server's restore its binding revision is taken whatever it is (it went back with the backup). */

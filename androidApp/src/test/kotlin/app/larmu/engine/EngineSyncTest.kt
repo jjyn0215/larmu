@@ -385,6 +385,26 @@ class EngineSyncTest {
         assertTrue(groupArmed().isEmpty(), "from there a newer one is taken again")
     }
 
+    /** Low B-L1: the restored server has no binding of this device for it: the revision known here goes too (the next write goes on 0). */
+    @Test fun aRestoredSnapshotWithoutABindingForgetsItsRevision() {
+        signedIn()
+        snapshot(40, ServerAlarm(def(2), participation = joined(4), ringsHere = false, bindingRevision = 5, membershipEpoch = 2))
+        assertTrue(snapshot(30, ServerAlarm(def(2), participation = joined(3), membershipEpoch = 2))!!.restored)
+        assertNull(rig.ledger.bindingRevision(ns, alarm))
+    }
+
+    /** Low B-L2: this device's switch refused for good (403): back to what it was — off undone, the alarm armed here again. */
+    @Test fun aRefusedSwitchGoesBack() {
+        signedIn()
+        upsert(2)
+        apply(AccountChange.ParticipationChanged(joined(4), ringsHere = true, bindingRevision = 3))
+        assertTrue(rig.core.setReceiving(alarm, false))
+        assertTrue(groupArmed().isEmpty())
+        val row = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+        rig.core.withAccountAlarm(alarm) { it.refuseAlarmWrite(ns, row.id, app.larmu.shared.domain.DraftPolicy.Outcome.Rejected("FORBIDDEN"), null, null, rig.clock.now, status = 403) }
+        assertEquals(2, groupArmed().size, "on again, as before the refused change")
+    }
+
     /**
      * I3-5 review Major 1: switched off and on again while the first binding is on its way — the sync's binding meanwhile (the
      * first's echo, or a change elsewhere that this one meets as a 409) does not flip the switch: the last one here stands.

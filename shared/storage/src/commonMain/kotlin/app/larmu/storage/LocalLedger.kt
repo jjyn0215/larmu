@@ -401,16 +401,19 @@ class LocalLedger(
     /**
      * The ALARM_WRITE row [outboxId] was refused for good ([outcome] of the shared draft rules: [DraftPolicy.Outcome.Conflict] or
      * [DraftPolicy.Outcome.Rejected]; [latest]: the alarm as the server has it, from a 409's body; [currentRevision]: the 409's
-     * current revision). A changed definition in conflict becomes a draft to compare (base, mine — the latest change made here —,
-     * latest: REVISION_CONFLICT) and the latest rings here meanwhile; refused otherwise it is a draft with the reason (보내지
-     * 못했어요) and the alarm here goes back to what the write started from (A3). A deletion in conflict wins: sent again on the
-     * latest revision. A participation write gives way to the server's (D6). This device's binding in conflict goes again, as the
-     * switch is now, on the current revision (an install from before v12 knew none: base 0). What waited behind the row goes
-     * with it. False when the row is not open (or not the request [sentKey] answered), or for an outcome that is not final.
+     * current revision; [status]: the answer's HTTP status). A changed definition in conflict becomes a draft to compare (base,
+     * mine — the latest change made here —, latest: REVISION_CONFLICT) and the latest rings here meanwhile; refused otherwise it is
+     * a draft with the reason (보내지 못했어요), and refused by policy or for the right (422, 403) the alarm here goes back to what
+     * the write started from (A3). A personal alarm deleted on the server (410, 404) is deleted here too. A deletion in conflict
+     * wins: sent again on the latest revision. A participation write gives way to the server's (D6). This device's binding in
+     * conflict goes again, as the switch is now, on the current revision — whatever it is (an install from before v12 knew none:
+     * base 0; after the server's restore it may be lower); refused (422 PARTICIPATION_REQUIRED, 403) the switch goes back to
+     * what it was. What waited behind the row goes with it. False when the row is not open (or not the request [sentKey]
+     * answered), or for an outcome that is not final.
      */
     fun refuseAlarmWrite(
         ns: String, outboxId: Long, outcome: DraftPolicy.Outcome, latest: AlarmDefinition?, latestParticipation: Participation?, now: Instant,
-        currentRevision: Long? = null, sentKey: String? = null,
+        currentRevision: Long? = null, sentKey: String? = null, status: Int? = null,
     ): Boolean = db.transactionWithResult {
         if (outcome !is DraftPolicy.Outcome.Rejected && outcome != DraftPolicy.Outcome.Conflict) return@transactionWithResult false
         val (row, sent) = openWrite(ns, outboxId, sentKey) ?: return@transactionWithResult false
@@ -427,11 +430,22 @@ class LocalLedger(
                 latestParticipation?.takeIf { it.alarmId == sent.alarmId }?.let { applyServerConsent(ns, it) }
             }
             sent.op == AlarmWrite.Op.BINDING -> {
-                val current = currentRevision?.takeIf { outcome == DraftPolicy.Outcome.Conflict && it > sent.baseRevision }
-                if (current == null) sync.endOpenWrites(code, ns, row.aggregate_id)
-                else { takeBindingRevision(ns, sent.alarmId, current, now); again(current) }
+                val current = currentRevision?.takeIf { outcome == DraftPolicy.Outcome.Conflict && it != sent.baseRevision }
+                if (current != null) { takeBindingRevision(ns, sent.alarmId, current, now, restored = true); again(current) }
+                else {
+                    sync.endOpenWrites(code, ns, row.aggregate_id)
+                    if (status in PUT_BACK) sent.baseEnabled?.let { switchBack(ns, sent.alarmId, it, now) }
+                }
             }
             wanted.op == AlarmWrite.Op.DELETE && outcome == DraftPolicy.Outcome.Conflict && latest != null && !latest.isDeleted -> again(latest.revision)
+            status in GONE && defs.selectDefinition(ns, sent.alarmId).executeAsOneOrNull()?.scope == AlarmScope.PERSONAL.name -> {
+                // Deleted on the server (or not this account's to see): deleted here, at a revision above the one known — the
+                // server's own tombstone, when it comes, changes nothing more.
+                sync.endOpenWrites(code, ns, row.aggregate_id)
+                val known = loadRecord(ns, sent.alarmId)!!.revision
+                applyAlarmDelete(ns, "refused:${row.idempotency_key}", sent.alarmId, known + 1, now)
+                defs.confirmDefinition(loadRecord(ns, sent.alarmId)!!.revision, ns, sent.alarmId)
+            }
             else -> {
                 sync.endOpenWrites(code, ns, row.aggregate_id)
                 val definition = defs.selectDefinition(ns, sent.alarmId).executeAsOneOrNull()
@@ -445,7 +459,7 @@ class LocalLedger(
                         DraftPolicy.Status.REJECTED, code, (waiting ?: row).idempotency_key, Instant.fromEpochMilliseconds(row.created_at_ms), now))
                 }
                 if (latest != null) takeServer(ns, "refused:${row.idempotency_key}", latest)
-                else if (definition?.sync_state == SyncState.LOCAL_PENDING.name) revertToBase(ns, sent, "refused:${row.idempotency_key}")
+                else if (status in PUT_BACK && definition?.sync_state == SyncState.LOCAL_PENDING.name) revertToBase(ns, sent, "refused:${row.idempotency_key}")
             }
         }
         true
@@ -477,6 +491,13 @@ class LocalLedger(
     /** What waited goes as [next] (under [aggregate]); null: it ends, the server has what it says. */
     private fun follow(waiting: Outbox, next: AlarmWrite?, aggregate: String = waiting.aggregate_id) {
         if (next == null) sync.markOutboxDone(waiting.id) else sync.followOutbox(aggregate, encodeWrite(next), waiting.id)
+    }
+
+    /** This device's switch of [alarmId] back to [enabled] (its binding refused for good); how it rings stays. */
+    private fun switchBack(ns: String, alarmId: String, enabled: Boolean, now: Instant) {
+        device.selectDeviceSetting(ns, alarmId).executeAsOneOrNull()?.let {
+            device.upsertDeviceSetting(it.copy(enabled = if (enabled) 1 else 0, updated_at_ms = now.toEpochMilliseconds()))
+        }
     }
 
     /**
@@ -852,15 +873,21 @@ class LocalLedger(
     }
 
     /**
-     * This device's receive switch of the account's alarm [alarmId] changed here ([enabled]) — it applies here at once (the
-     * engine's) and goes to the server as this device's binding on the revision known (`PUT /devices/{id}/alarm-bindings/{alarmId}`),
-     * behind one still open for it ([queueWrite]).
+     * This device's receive switch of the account's alarm [alarmId] changed here ([enabled], from [wasEnabled]) — it applies here
+     * at once (the engine's) and goes to the server as this device's binding on the revision known (`PUT /devices/{id}/alarm-
+     * bindings/{alarmId}`), behind one still open for it ([queueWrite]). Refused for good, the switch goes back to what it was
+     * before the first change still open.
      */
-    fun writeBinding(ns: String, alarmId: String, deviceId: String, enabled: Boolean, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
-        check(queueWrite(ns, bindingAggregate(alarmId), AlarmWrite(AlarmWrite.Op.BINDING, alarmId, bindingRevision(ns, alarmId) ?: 0, deviceId = deviceId, enabled = enabled),
-            idempotencyKey, now)) { "duplicate idempotency key $idempotencyKey" }
-        true
-    }
+    fun writeBinding(ns: String, alarmId: String, deviceId: String, enabled: Boolean, idempotencyKey: String, now: Instant, wasEnabled: Boolean? = null): Boolean =
+        db.transactionWithResult {
+            val before = sync.selectOpenWrite(ns, bindingAggregate(alarmId)).executeAsOneOrNull()?.let { decodeWrite(it.payload).baseEnabled } ?: wasEnabled
+            check(queueWrite(ns, bindingAggregate(alarmId), AlarmWrite(AlarmWrite.Op.BINDING, alarmId, bindingRevision(ns, alarmId) ?: 0, deviceId = deviceId,
+                enabled = enabled, baseEnabled = before), idempotencyKey, now)) { "duplicate idempotency key $idempotencyKey" }
+            true
+        }
+
+    /** The server was restored and has no binding of this device for [alarmId]: none is known here either (the next goes on 0). */
+    fun forgetBindingRevision(ns: String, alarmId: String) = device.setBindingRevision(null, ns, alarmId)
 
     /** Whether this device's binding of [alarmId] is on its way to the server: the switch here is the latest word on it until answered. */
     fun bindingPending(ns: String, alarmId: String): Boolean = sync.selectOpenWrite(ns, bindingAggregate(alarmId)).executeAsOneOrNull() != null
@@ -1399,6 +1426,10 @@ class LocalLedger(
          * sent again when the role is back. An archived group's refusal (422 GROUP_ARCHIVED) is final and not among them.
          */
         val ROLE_REFUSALS = setOf("ROLE_REQUIRED", "FORBIDDEN", "NOT_FOUND", "HTTP_403")
+        /** Final refusals of a change that put this device's copy back to what the change started from: policy (422) and right (403). */
+        val PUT_BACK = setOf(422, 403)
+        /** The alarm is gone on the server (410 ALARM_DELETED) or not this account's to see (404): a personal one goes here too. */
+        val GONE = setOf(410, 404)
         /** The outbox aggregate of an alarm's participation write (one open per alarm, apart from its definition's). */
         fun participationAggregate(alarmId: String) = "p:$alarmId"
         /** The outbox aggregate of this device's binding write of an alarm. */
