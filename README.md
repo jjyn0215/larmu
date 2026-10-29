@@ -242,6 +242,11 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - **배경 블러는 직접 구현**(Haze 등 라이브러리 없음): `GraphicsLayer`에 하늘(내용의 유리용)과 하늘+화면(오버레이 유리용)을 기록하고 유리마다 그 부분을 RenderEffect로 흐린다. CSS `blur(L)`의 L은 가우스 σ라 RenderEffect 반경 r = (σ − 0.5) / 0.57735, `saturate()`는 ColorMatrix 체인(API 31+).
     API 29–30·lowRam·절전은 solid 토큰(절전은 실행 중 전환도 따름). 데스크톱은 블러 없음(PreviewPorts, M10에서 결정).
   - **의존성**: `material-ripple` 1.9.3(commonMain, 리플 노드만)과 androidMain `activity-compose`(예측형 뒤로·edge-to-edge) — 둘 다 이미 APK에 있던 라이브러리다. material3는 `:shared:ui`에 넣지 않고 컴포넌트를 직접 만들었다(시안 모양·모션). Compose MP는 1.9.3 그대로.
+  - **앱 테마(2026-10-29, S24+ 첫 실행)**: application에 `Theme.Larmu`(플랫폼 `Theme.Material.NoActionBar`, AppCompat 없음) — 액션바 없음, 첫 프레임부터
+    투명 상태·내비게이션 바(밝은 아이콘, 대비 스크림 없음, 컷아웃까지), 창 배경과 Android 12+ 시스템 스플래시 배경은 시안 첫 화면 하늘(`sky.dawn.s1` `#0A1130`)이라
+    Compose가 그리기 전 흰·회색 깜빡임이 없다. 그 뒤 아이콘 색은 하늘 단계가 정한다(낮은 어두운 아이콘, 나머지는 밝은 아이콘 — `SystemBarsFollowSky`).
+    울림 화면 `Theme.Larmu.Ringing`은 같은 테마에 전체 화면. 그 전에는 테마가 없어 기기 기본 테마의 액션바(“Larmu”)와 검은 상태바가 보였다 — 화면 확인이
+    데스크톱 스크린샷과 Robolectric·Compose 테스트(창 장식 없는 호스트)로만 되어 실제 MainActivity 창에서 드러나지 않았다.
   - **글꼴**: 시안의 WOFF2는 Android 글꼴 로더가 읽지 못하고, 변환·부분 집합은 OFL Reserved Font Name 문제가 있어 같은 버전(1.309, cmap·글리프 수 동일)의 공식 `PretendardVariable.ttf`(pretendard 1.3.9, npm·GitHub 태그 sha256 `3090ccde…6e22` 일치)를 수정 없이 `composeResources/font/`에 넣었다.
     OFL 원문은 `composeResources/files/licenses/Pretendard-OFL.txt`(APK assets에도 들어감, 오픈소스 고지 화면은 A 작업 — 다른 라이브러리 고지와 함께 릴리스 전 필수).
     **압축하지 않는다**(리뷰 M1, `androidResources.noCompress += "ttf"`): 압축된 asset은 mmap이 안 돼 굵기마다 처음 쓸 때 6.7 MB를 메모리에 풀 수 있어서다. APK·설치 크기 +3.56 MB(release 34,202,587 B), 콜드 스타트·PSS는 기기 확인. 데스크톱 테스트는 글꼴을 비동기로 읽는 `Font(resource)` 대신 바이트로 만든 글꼴을 주입한다(빈 글꼴로 재면 잘림 검사가 거짓 통과).

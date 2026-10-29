@@ -1,0 +1,6 @@
+<resources>
+    <!-- Android 12+: the system splash is the same colour as the first sky (no splash library; the launcher icon on it). -->
+    <style name="Theme.Larmu" parent="Base.Theme.Larmu">
+        <item name="android:windowSplashScreenBackground">@color/larmu_first_sky</item>
+    </style>
+</resources>

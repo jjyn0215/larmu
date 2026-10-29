@@ -1,6 +1,9 @@
 package app.larmu.ui
 
 import android.content.ContentProvider
+import android.content.ComponentName
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.content.Context
 import android.os.Looper
 import android.view.View
@@ -23,6 +26,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -91,5 +95,38 @@ class MainActivityShellTest {
         )
         val notAsked = fine.copy(notifications = false).states(notificationsNeverAsked = true)
         assertEquals(ReadinessState.ASK, notAsked[ReadinessIssue.NOTIFICATIONS], "Android 13+ before the prompt: 허용 필요")
+    }
+
+    /**
+     * The app's own theme (the S24+ first run showed the device default's action bar and a black status bar): no action bar, the
+     * bars transparent from the first frame and the window the design's first sky (dawn s1), so no white or grey flash before
+     * Compose draws; the ringing screen's theme is the same one, full screen.
+     */
+    @Test fun theWindowIsTheSkysFromTheFirstFrame() {
+        startComposeResourcesProvider()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(activity.actionBar, "no action bar")
+        assertEquals(DAWN_S1, (activity.window.decorView.background as? ColorDrawable)?.color, "the first sky behind the first frame")
+        val pm = activity.packageManager
+        assertEquals(app.larmu.R.style.Theme_Larmu, pm.getApplicationInfo(activity.packageName, 0).theme, "the application's theme")
+        val ringing = pm.getActivityInfo(ComponentName(activity, app.larmu.engine.AlarmActivity::class.java), 0).themeResource
+        assertEquals(app.larmu.R.style.Theme_Larmu_Ringing, ringing)
+        for (theme in listOf(app.larmu.R.style.Theme_Larmu, ringing)) {
+            val a = activity.obtainStyledAttributes(theme, intArrayOf(android.R.attr.windowBackground, android.R.attr.windowActionBar,
+                android.R.attr.statusBarColor, android.R.attr.navigationBarColor))
+            try {
+                assertEquals(DAWN_S1, a.getColor(0, 0))
+                assertFalse(a.getBoolean(1, true), "no action bar")
+                assertEquals(Color.TRANSPARENT to Color.TRANSPARENT, a.getColor(2, -1) to a.getColor(3, -1), "transparent bars before the first frame")
+            } finally {
+                a.recycle()
+            }
+        }
+    }
+
+    private companion object {
+        /** tokens.json sky.dawn.s1 (design/final's first screen). */
+        val DAWN_S1 = 0xFF0A1130.toInt()
     }
 }

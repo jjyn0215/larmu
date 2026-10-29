@@ -1,0 +1,4 @@
+<resources>
+    <!-- ui-contract/tokens.json sky.dawn.s1: design/final's first screen, the window behind the first frame (themes.xml). -->
+    <color name="larmu_first_sky">#0A1130</color>
+</resources>

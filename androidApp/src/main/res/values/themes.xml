@@ -1,5 +1,26 @@
 <resources>
-    <style name="Theme.Larmu.Ringing" parent="android:style/Theme.Material.Light.NoActionBar">
+    <!--
+      The app's window (S24+ first run: without a theme the device default's action bar and a black status bar showed). No action
+      bar; transparent status and navigation bars from the first frame, before enableLarmuEdgeToEdge, with light icons for the dark
+      first sky (the sky then sets them, SystemBarsFollowSky); the window is that sky's top colour, so nothing flashes white or grey
+      before Compose draws.
+    -->
+    <style name="Base.Theme.Larmu" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/larmu_first_sky</item>
+        <item name="android:colorBackground">@color/larmu_first_sky</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
+    <style name="Theme.Larmu" parent="Base.Theme.Larmu" />
+
+    <!-- The ringing screen: the same window, full screen. -->
+    <style name="Theme.Larmu.Ringing">
         <item name="android:windowFullscreen">true</item>
     </style>
 </resources>
