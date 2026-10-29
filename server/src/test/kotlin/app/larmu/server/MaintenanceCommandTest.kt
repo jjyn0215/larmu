@@ -2,6 +2,7 @@ package app.larmu.server
 
 import app.larmu.server.service.ReceiptSeal
 import org.flywaydb.core.Flyway
+import org.junit.Assume.assumeTrue
 import java.nio.file.Files
 import java.sql.DriverManager
 import java.util.Base64
@@ -147,6 +148,8 @@ class MaintenanceCommandTest {
      * written leaves the database as it was (no generation the file does not know of).
      */
     @Test fun startSyncGenerationRollsBackWhenTheJournalDirectoryCannotBeWritten() {
+        // root writes into a read-only directory anyway, so there the failure cannot be made: skipped, not passed.
+        assumeTrue("needs a non-root user", com.sun.security.auth.module.UnixSystem().uid != 0L)
         val name = generationDb()
         val journal = Files.createTempDirectory("larmu-journal").toFile()
         try {

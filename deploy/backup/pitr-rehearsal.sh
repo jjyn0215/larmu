@@ -144,7 +144,10 @@ if ! generation_out=$(docker run --rm --network "${project}_default" --env-file 
     printf '%s\n' "$generation_out" | grep -vE '^[[:space:]]+at |^[[:space:]]*\.\.\. [0-9]+ more' | sed 's/^/    /' >&2
     exit 1
 fi
-printf '%s\n' "$generation_out" | grep -E 'start-sync-generation:|sync generation started' | sed 's/^/    /'
+# A success that printed neither line (another log level, a reworded message) warns instead of ending silently through pipefail.
+if ! printf '%s\n' "$generation_out" | grep -E 'start-sync-generation:|sync generation started' | sed 's/^/    /'; then
+    log 'WARN: start-sync-generation exited 0 but printed no "sync generation started" line'
+fi
 log "after the new generation: min(event_seq >> 40)=$(rq 'SELECT COALESCE(min(event_seq >> 40), 0) FROM users')"
 log "timings: up→incident $((t_incident - t0))s, incident→restored+promoted $((t_restored - t_incident))s"
 log 'PASS criteria: before-target=1, after-target=0, allow_remote_dismiss f after re-apply, min(event_seq >> 40) >= 1 after the new generation'
