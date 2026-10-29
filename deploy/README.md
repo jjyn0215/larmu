@@ -1,14 +1,37 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-10-28 11:39 UTC~):** oracle-test3는 release **`20261028T112947Z`**(master `74560ea`, 이미지 `letsalarm-server:20261028T112947Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V6**(이번 배포에서 변경 없음)이다. s1d6·s1d7과 i4 deploy 파일이 들어갔지만 **터널은 꺼져 있다**
-> (`COMPOSE_PROFILES` 없음, cloudflared 없음, 쿠키·Origin 전환 안 함). Caddy는 `:80`(Tailscale) 외에 호스트에 공개하지 않는 `:8081`을 갖고, `letsalarm_tunnel`(172.20.0.0/16)에는 caddy만 붙어 있다.
-> 직전 release는 `20261025T045345Z`(V1~V6)이고, 되돌리기는 그 release로 코드만 돌리면 된다(스키마 변경 없음). 함께 쓰는 것: `.env.bak-20261028T112947Z`, 배포 직전 dump `alarm-20261028T113018-13197.dump`.
-> 되돌릴 때도 **서비스를 지정한 `up`**만 쓴다(아래 “알려진 제약”). 옛 release로 caddy를 다시 만들면 `letsalarm_tunnel` 네트워크는 빈 채 남는다(무해, 지우려면 deploy-plan 4.6).
-> PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용). HTTPS(I4)는 deploy-plan 3.8 승인·사용자 작업 전까지 꺼 둔다.
+> **현재 상태(2026-10-29 07:36 UTC~):** oracle-test3는 release **`20261028T112947Z`**(master `74560ea`, 이미지 `letsalarm-server:20261028T112947Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V6**이다. **HTTPS 켬(I4, deploy-plan 3.8 ①·②)**: `https://larmu.app`은 Cloudflare 엣지 →
+> Access(`salmakis.cloudflareaccess.com`, `/.well-known/*`만 Bypass) → 터널 `cloudflared`(프로필 `tunnel`, 포트 없음) → `caddy:8081`(HSTS)로 온다.
+> 웹 세션은 `__Host-la_session`(Secure)이고 `WEB_ORIGINS=https://larmu.app`이다. Tailscale `http://100.89.229.73`은 health·운영 점검과 Android(bearer)용이고, 이 출처의 웹 로그인은 403 `ORIGIN_DENIED`다.
+> 되돌리기: 터널만 내리기·쿠키 되돌리기는 deploy-plan 4.6이다(`.env.bak-i4-20261029T073435Z`는 ① 직전, `.env.bak-i4c-20261029T073559Z`는 ② 직전). 코드는 직전 release `20261025T045345Z`로 돌린다(스키마 같음).
+> 어느 쪽이든 **서비스를 지정한 `up`**만 쓴다(아래 “알려진 제약”). PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용).
 > 이력: 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절)
-> → 22:38 `20261018T223644Z`(12절) → 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → **2026-10-28 11:37 `20261028T112947Z`**(아래 운영 기록 세 개).
+> → 22:38 `20261018T223644Z`(12절) → 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → **2026-10-29 07:35 HTTPS 켬**(아래 운영 기록 네 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-10-29 (4) — HTTPS 켜기 (deploy-plan 3.8 ①·②, 사용자 승인 2026-10-29)
+
+release `20261028T112947Z`(master `74560ea`) 그대로이고 코드는 다시 빌드하지 않았다. 바꾼 것은 `.env` 네 줄과 cloudflared 컨테이너 하나, server 재기동이다.
+사전 상태는 오케스트레이터와 사용자가 확인했다:
+- 토큰 파일 `~/letsalarm/cloudflared.token`: 600, ubuntu 소유, 한 줄.
+- Cloudflare: `larmu.app` 프록시 DNS, Access가 `/`·`/api/health`를 막고 `/.well-known/assetlinks.json`은 Bypass, 터널 경로 `larmu.app → http://caddy:8081`.
+- Firebase 승인 도메인에 `larmu.app`이 있다.
+VM 기록은 `~/letsalarm/records/i4-20261029T073435Z-*`에 있다. 토큰·비밀값은 출력하지 않았다. 토큰 파일은 권한·주인·줄 수만, `.env`는 바꾼 줄만 확인했다.
+
+| 단계 | 결과 |
+|---|---|
+| 사전 | 기존 서비스·포트·소켓·Docker 네트워크·경로 스냅숏. Compose 5.6.1. `token-ok`(600, 비어 있지 않음, 1줄), `owner-ok`(주인 UID = `BACKUP_UID`). `COMPOSE_PROFILES`·`CLOUDFLARED_TOKEN_FILE`·`WEB_COOKIE_SECURE` 없음, cloudflared 컨테이너 없음 |
+| ① 터널 | `.env.bak-i4-20261029T073435Z` 뒤 `COMPOSE_PROFILES=tunnel`·`CLOUDFLARED_TOKEN_FILE=/home/ubuntu/letsalarm/cloudflared.token` 추가. `config --quiet` 통과, postgres·server·caddy·backup 설정 해시 그대로. dry-run(`--no-deps cloudflared`)은 cloudflared 생성뿐(postgres·server·caddy·backup 없음) → 기동 11초에 healthy. postgres·server·caddy 그대로. cloudflared: 이미지 `2026.10.3@sha256:faa8e0a1…`, user 1001:1001, 100MiB/0.05 CPU, 포트 없음, 네트워크 `letsalarm_tunnel`만, env에는 `TUNNEL_TOKEN_FILE` 경로만(토큰 값 없음). 로그: `Registered tunnel connection` 4개, 원격 설정의 ingress `larmu.app → http://caddy:8081`(그 밖 `http_status:404`). 시작 1초 전의 WRN(“No ingress rules … in provided config”)은 원격 설정을 받기 전 메시지이고 그 뒤로 ERR/WRN 없음. 바깥(이 LXC): `https://larmu.app/`·`/api/health` → 302 `salmakis.cloudflareaccess.com`(엣지 응답이라 HSTS 없음), `/.well-known/assetlinks.json` → 404 + `Strict-Transport-Security: max-age=31536000`(오리진 `:8081` 응답). Tailscale `:80` health 200. `letsalarm_tunnel` 172.20.0.0/16에 caddy·cloudflared |
+| ② 쿠키·Origin | `.env.bak-i4c-20261029T073559Z` 뒤 두 줄만 교체: `WEB_ORIGINS=https://larmu.app`(임시 `http://localhost:18080`과 Tailscale HTTP 출처 제거), `WEB_COOKIE_SECURE=true`. 다른 줄은 그대로임을 비교로 확인. dry-run(`--no-deps server`)은 server뿐 → 13초에 healthy, server env 반영 확인, 마이그레이션 없음, `auth=FIREBASE, push=FCM`, `/ready` ready, 76초 뒤 로그 ERROR·WARN 0. postgres·cloudflared 그대로. Tailscale `:80`: health·ready·웹 200. `POST /sessions/web`의 Origin `http://100.89.229.73`·`http://localhost:18080`·외부 → 403 `ORIGIN_DENIED`, Origin `https://larmu.app` → 401 `INVALID_ID_TOKEN`(허용 목록 통과). 바깥 경로는 ①과 같음 |
+| 사후 비교 | 기존 서비스·TCP 응답·리스닝 소켓·Docker 네트워크·경로 **같음**(호스트에 8081·20241 소켓 없음). 바뀐 것: cloudflared 추가(17MiB/100MiB, CPU 0.2% 안팎), server 재기동. 로그 비밀 패턴 0(cloudflared 포함) |
+
+남은 확인(사용자 몫):
+- `https://larmu.app`에서 Access를 통과한 뒤 Google 로그인. 쿠키 `__Host-la_session`(Secure·HttpOnly·SameSite=Strict), 기기 화면의 웹 행 이름, 알람 만들기·고치기.
+- SSE `/api/v1/events` heartbeat(Cloudflare 경유).
+- Access 세션 만료 뒤 동작(deploy-plan 3.8 ②의 알려진 제약).
+- 보조 울림 T 표(이제 secure context), Safari·Firefox.
+- 5.4의 SSH 포워드 경로(`localhost:18080`)는 끝났다.
 
 ## 운영 기록 2026-10-28 (3) — release `20261028T112947Z` (서버 재배포, 사용자 승인 2026-10-28)
 
