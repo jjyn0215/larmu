@@ -11,4 +11,10 @@ class OrbTest {
         assertEquals(6, LarmuTokens.Orb.palette.size)
         assertEquals(3, LarmuTokens.Orb.palette.first().size, "light → mid → deep")
     }
+
+    /** An invite's orb (S1-d8): the server's colour first; none from an older server, or out of range: the fallback rule on the name, as before. */
+    @Test fun theServersColourComesFirst() {
+        assertEquals(4, orbIndex(4, "합창단"))
+        assertEquals(orbIndex(null, "합창단"), orbIndex(9, "합창단"))
+    }
 }

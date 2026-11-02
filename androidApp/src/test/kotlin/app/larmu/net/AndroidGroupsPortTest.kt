@@ -127,6 +127,18 @@ class AndroidGroupsPortTest {
         assertEquals("""{"ttlHours":168,"maxUses":2}""", server.seen.last().body, "7 days, the uses picked (the web's rule)")
     }
 
+    /** S1-d8: the server's count and orb reach the screen; an older server sends neither. */
+    @Test fun anInvitesPreviewCarriesItsCountAndOrb() = runBlocking {
+        var extra = ""","alarmCount":3,"orb":2"""
+        val server = Server { json("""{"groupName":"합창단","inviterDisplayName":"민아","memberCount":4,"expiresAt":"2026-11-09T00:00:00Z","alreadyMember":false$extra}""") }
+        val port = signedIn(server).groups
+        val preview = assertIs<GroupResult.Ok<app.larmu.ui.platform.InvitePreview>>(port.previewInvite("tok")).value
+        assertEquals(3 to 2, preview.alarmCount to preview.orb)
+        extra = ""
+        val older = assertIs<GroupResult.Ok<app.larmu.ui.platform.InvitePreview>>(port.previewInvite("tok")).value
+        assertEquals(null to null, older.alarmCount to older.orb)
+    }
+
     @Test fun theServersRefusalsAreTheScreensWords() = runBlocking {
         var code = "INVITE_NOT_FOUND"
         val server = Server { s -> json(error(code), when (code) { "INVITE_NOT_FOUND" -> 404; "INVITE_EXPIRED", "INVITE_EXHAUSTED" -> 410; else -> 422 }) }

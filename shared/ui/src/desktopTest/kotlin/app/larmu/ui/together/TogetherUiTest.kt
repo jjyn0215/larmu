@@ -454,6 +454,51 @@ class TogetherUiTest {
     }
 
     /** A6 review M3: an invite closed without joining or declining lets go of its token too. */
+    private fun choir() = GroupView(GroupSummary("00000000-0000-4000-8000-00000000c0de", "합창단", null, GroupRole.MEMBER, 3), emptyList())
+
+    /** S1-d8: how many alarms, never which; none at zero or from an older server (as the web). */
+    @Test fun anInviteSaysHowManyAlarms() = withLocale("ko") {
+        val rig = rig()
+        rig.groups.previews["many"] = InvitePreview("합창단", null, 3, now + 7.days, alreadyMember = false, alarmCount = 3, orb = 2) to choir()
+        rig.groups.previews["none"] = InvitePreview("합창단", null, 3, now + 7.days, alreadyMember = false, alarmCount = 0, orb = 2) to choir()
+        rig.groups.previews["older"] = InvitePreview("합창단", null, 3, now + 7.days, alreadyMember = false) to choir()
+        val many = InviteTokens.hold("many")
+        val nav = on(Route.Today, Route.Invite(many))
+        app(rig, nav) {
+            assertTrue(has("이 그룹의 알람 3개") && has("가입해도 울리지 않아요"))
+            nav.back()
+            waitForIdle()
+            nav.push(Route.Invite(InviteTokens.hold("none")))
+            waitForIdle()
+            assertTrue(has("합창단") && !has("이 그룹의 알람", substring = true), "zero: no line")
+            nav.back()
+            waitForIdle()
+            nav.push(Route.Invite(InviteTokens.hold("older")))
+            waitForIdle()
+            assertTrue(has("합창단") && !has("이 그룹의 알람", substring = true), "an older server says nothing")
+        }
+    }
+
+    @Test fun oneAlarmIsSingularInEnglish() = withLocale("en") {
+        val rig = rig()
+        rig.groups.previews["one"] = InvitePreview("Choir", null, 3, now + 7.days, alreadyMember = false, alarmCount = 1) to choir()
+        app(rig, on(Route.Today, Route.Invite(InviteTokens.hold("one")))) {
+            assertTrue(has("1 alarm in this group"))
+        }
+    }
+
+    /** A member's link: the group's own words, no count (as the web); the count is not said in any state of it. */
+    @Test fun aMembersInviteSaysNoCount() = withLocale("ko") {
+        assertEquals(null, InvitePreview("합창단", null, 3, now, alreadyMember = true, alarmCount = 3).alarmsShown)
+        assertEquals(3, InvitePreview("합창단", null, 3, now, alreadyMember = false, alarmCount = 3).alarmsShown)
+        val rig = rig()
+        rig.groups.previews["member"] = InvitePreview("합창단", null, 3, now + 7.days, alreadyMember = false, alarmCount = 3) to choir()
+        kotlinx.coroutines.runBlocking { rig.groups.acceptInvite("member", "지윤") } // a member now: the port says so
+        app(rig, on(Route.Today, Route.Invite(InviteTokens.hold("member")))) {
+            assertTrue(has("이미 이 그룹의 멤버예요.") && !has("이 그룹의 알람", substring = true))
+        }
+    }
+
     @Test fun anInviteClosedLetsGoOfItsToken() = withLocale("ko") {
         val rig = rig()
         rig.groups.previews["tok3"] = InvitePreview("합창단", null, 3, now + 7.days, alreadyMember = false) to

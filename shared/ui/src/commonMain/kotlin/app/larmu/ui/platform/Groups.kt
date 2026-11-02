@@ -98,7 +98,14 @@ data class InviteLink(val inviteId: String, val url: String, val expiresAt: Inst
 
 data class InviteSummary(val inviteId: String, val createdAt: Instant, val expiresAt: Instant, val maxUses: Int, val usedCount: Int, val revoked: Boolean)
 
-data class InvitePreview(val groupName: String, val inviterName: String?, val memberCount: Int, val expiresAt: Instant, val alreadyMember: Boolean)
+/** [alarmCount], [orb] (S1-d8): how many alarms, never which (PRD 5.3), and the orb's colour 0..5 worked out by the server; null from an older server. */
+data class InvitePreview(
+    val groupName: String, val inviterName: String?, val memberCount: Int, val expiresAt: Instant, val alreadyMember: Boolean,
+    val alarmCount: Int? = null, val orb: Int? = null,
+) {
+    /** The count the preview says: none at zero, from an older server, or to a member (as the web). */
+    val alarmsShown: Int? get() = alarmCount?.takeIf { it > 0 && !alreadyMember }
+}
 
 /** Why an invite cannot be used (server 404/410/409/422). */
 enum class InviteRefusal { NOT_FOUND, GONE, FULL, ALREADY_MEMBER }

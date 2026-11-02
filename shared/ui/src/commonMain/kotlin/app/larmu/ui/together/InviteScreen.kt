@@ -74,6 +74,7 @@ import app.larmu.ui.resources.inv_full
 import app.larmu.ui.resources.inv_gone
 import app.larmu.ui.resources.inv_join
 import app.larmu.ui.resources.inv_joinedSub
+import app.larmu.ui.resources.inv_noRingYet
 import app.larmu.ui.resources.inv_loginJoin
 import app.larmu.ui.resources.inv_needName
 import app.larmu.ui.resources.inv_notFound
@@ -184,7 +185,7 @@ private fun Preview(ref: String, token: String, accountName: String, onClose: ()
             val p = l.preview
             val days = ((p.expiresAt - clock.now()).inWholeHours + 23) / 24
             Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                GroupOrb(null, p.groupName, 104.dp) // the preview carries no colour or id (README)
+                GroupOrb(p.orb, p.groupName, 104.dp) // the server's colour (S1-d8); an older server's preview has none, no group ID either (README)
                 AppText(p.groupName, Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
                 AppText((p.inviterName?.let { LarmuText.inv_meta(name = it, n = p.memberCount, d = days) } ?: LarmuText.inv_metaAnon(n = p.memberCount, d = days)).resolve(),
                     style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
@@ -192,6 +193,10 @@ private fun Preview(ref: String, token: String, accountName: String, onClose: ()
             Card(Modifier.padding(top = Dimens.section)) {
                 CardTitle(stringResource(Res.string.inv_shared))
                 Rules(listOf(Res.string.inv_shared1, Res.string.inv_shared2, Res.string.inv_shared3, Res.string.inv_shared4).map { stringResource(it) })
+            }
+            // How many, never which: titles, times and days stay with the group's members (PRD 5.3, S1-d8).
+            p.alarmsShown?.let { n ->
+                SectionTitle(LarmuText.inv_alarmsN(n = n).resolve(), stringResource(Res.string.inv_noRingYet), Modifier.padding(top = Dimens.section))
             }
             LarmuTextField(name, { name = it }, stringResource(Res.string.inv_display), Modifier.padding(top = Dimens.section), placeholder = stringResource(Res.string.inv_displayPh), maxLength = 20)
             AppText(stringResource(Res.string.gn_displayHint), Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp), style = type.label, color = live.ink2)

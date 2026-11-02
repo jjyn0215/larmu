@@ -111,7 +111,7 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
 
     override suspend fun previewInvite(token: String): GroupResult<InvitePreview> = signedIn {
         when (val r = api.previewInvite(token)) {
-            is ApiResult.Ok -> GroupResult.Ok(r.value.let { InvitePreview(it.groupName, it.inviterDisplayName, it.memberCount, it.expiresAt, it.alreadyMember) })
+            is ApiResult.Ok -> GroupResult.Ok(r.value.let { InvitePreview(it.groupName, it.inviterDisplayName, it.memberCount, it.expiresAt, it.alreadyMember, it.alarmCount, it.orb) })
             is ApiResult.Failure -> r.result()
         }
     }
