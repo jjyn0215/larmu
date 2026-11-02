@@ -38,6 +38,7 @@ import app.larmu.shared.protocol.ScheduleRuleDto
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.storage.AppliedState
 import app.larmu.storage.DeviceAlarmSetting
+import app.larmu.storage.JoinWish
 import app.larmu.storage.LocalLedger
 import app.larmu.storage.LogoutWarning
 import app.larmu.storage.OutboxItem
@@ -563,7 +564,7 @@ class EngineCore(
         val definition: AlarmDefinition,
         /** Whether it may ring here: its receive switch here and, for the account's alarms, this device's receiving (I3-4 review L1). */
         val receiving: Boolean,
-        /** Group alarms: this member opted in and did not opt out here since (always true for personal ones). */
+        /** Group alarms: this member opted in and did not opt out here since, or chose to by a join still on its way (always true for personal ones). */
         val optedIn: Boolean,
         /** The earliest open occurrence on this device (armed or snooze-armed); null = it will not ring here. */
         val next: NextOccurrence?,
@@ -602,7 +603,7 @@ class EngineCore(
             }
             val consent = ledger.loadConsent(s.ns, id, s.userId)
             val allowed = consent?.let { c -> ActionType.entries.filter { t -> (c.confirmed.allows(t) && t !in c.pendingRevoke) || t in c.pendingGrant?.types.orEmpty() }.toSet() }
-            AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent), next,
+            AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent) || ledger.wantedParticipating(s.ns, id) == true, next,
                 consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving, id in conflicted)
         }
     }
@@ -610,9 +611,9 @@ class EngineCore(
     // ------------------------------------------------------------------ my part in a group alarm (A4)
 
     /** A group alarm as its editor shows it: the confirmed definition, my consent copy, an opt-out from here, how it rings here. */
-    data class GroupAlarm(val definition: AlarmDefinition, val consent: LocalConsent, val optedOutHere: Boolean, val mode: RingingMode) {
-        /** Joined as far as this device goes: confirmed opted in, no unsent opt-out. */
-        val optedIn: Boolean get() = consent.confirmed.optedIn && !optedOutHere
+    data class GroupAlarm(val definition: AlarmDefinition, val consent: LocalConsent, val optedOutHere: Boolean, val mode: RingingMode, val wantedJoin: Boolean? = null) {
+        /** Joined as far as this device's choice goes: the last write still open says so ([wantedJoin]), else confirmed opted in and no unsent opt-out. Whether it rings: [joined]. */
+        val optedIn: Boolean get() = wantedJoin ?: (consent.confirmed.optedIn && !optedOutHere)
     }
 
     fun groupAlarm(alarmId: String): GroupAlarm? {
@@ -626,7 +627,7 @@ class EngineCore(
         val definition = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { !it.isDeleted && it.scope == AlarmScope.GROUP } ?: return null
         // No participation from the server yet: not joined, nothing allowed (PRD 7.1 defaults).
         val consent = ledger.loadConsent(s.ns, alarmId, s.userId) ?: LocalConsent(Participation(alarmId, s.userId, false, 0, null))
-        return GroupAlarm(definition, consent, ledger.optOutPending(s.ns, alarmId), mode(ledger, s, alarmId))
+        return GroupAlarm(definition, consent, ledger.optOutPending(s.ns, alarmId), mode(ledger, s, alarmId), ledger.wantedParticipating(s.ns, alarmId))
     }
 
     /**
@@ -700,7 +701,7 @@ class EngineCore(
     /**
      * Joining again before the leave was sent: the server still has this member opted in, so ending the unsent opt-out is all
      * it takes ([LocalLedger.cancelOptOut]). Released occurrences come back with the same IDs, closed ones do not; revoked
-     * consents stay revoked. False when there is no such opt-out or it was tried already (joining is then the server's write, I3).
+     * consents stay revoked. False when there is no such opt-out or it was tried already (joining is then the server's write, [joinGroupAlarm]).
      */
     fun cancelOptOut(alarmId: String): Boolean {
         val ledger = ledgerAccess() ?: return false
@@ -712,6 +713,32 @@ class EngineCore(
         reconcileAndApply(ledger, s, alarmId, now)
         project(ledger, now)
         log.event("OPT_OUT_CANCELLED", "alarmId" to alarmId)
+        return true
+    }
+
+    /**
+     * Joining the group alarm [alarmId] (FR-008 opt-in): it goes to the server ([LocalLedger.writeJoin]) — offline it waits in the
+     * outbox, 저장 대기 — and it rings only once the answer confirmed it. False with no account (nothing to join on) or no such alarm.
+     */
+    fun joinGroupAlarm(alarmId: String, wish: JoinWish = JoinWish()): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = sessionOf(ledger, alarmId)?.takeIf { isAccount(it) } ?: return false
+        groupAlarm(ledger, s, alarmId) ?: return false
+        val now = clock.now()
+        if (!ledger.writeJoin(s.ns, alarmId, s.userId, newId(), now, wish)) return false
+        project(ledger, now)
+        log.event("JOIN_QUEUED", "alarmId" to alarmId)
+        return true
+    }
+
+    /** Turned off while its join is still open ([LocalLedger.writeJoinWithdrawn]): it does not ring when that join's answer comes. */
+    fun withdrawJoin(alarmId: String): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = sessionOf(ledger, alarmId) ?: return false
+        val now = clock.now()
+        if (!ledger.writeJoinWithdrawn(s.ns, alarmId, s.userId, newId(), now)) return false
+        project(ledger, now)
+        log.event("JOIN_WITHDRAWN", "alarmId" to alarmId)
         return true
     }
 
@@ -730,7 +757,7 @@ class EngineCore(
             val setting = ledger.deviceSetting(s.ns, alarmId) ?: DeviceAlarmSetting(alarmId, mode.setting(), true)
             ledger.saveDeviceSetting(s.ns, setting.copy(mode = mode.setting()), now)
             val consent = ledger.loadConsent(s.ns, alarmId, s.userId)
-            if (consent != null && group.optedIn) {
+            if (consent != null && group.optedIn && consent.confirmed.optedIn) {
                 if (consent.unmet.isNotEmpty()) ledger.saveConsent(s.ns, consent.clearUnmet())
                 val fresh = grant.filterNot { consent.allows(it) || it in consent.pendingGrant?.types.orEmpty() }.toSet()
                 if (fresh.isNotEmpty()) ledger.grantConsentLocally(s.ns, alarmId, s.userId, fresh)
@@ -891,9 +918,13 @@ class EngineCore(
         return ledger.receiveEnabled(s.ns, device) != false
     }
 
-    /** Personal alarms always; a group alarm when the confirmed participation is opted in and no opt-out from here waits (FR-008). */
+    /**
+     * Personal alarms always; a group alarm when the confirmed participation is opted in, no opt-out from here waits and no off
+     * chosen since waits behind a join (FR-008). A join not answered yet is not confirmed: it does not ring.
+     */
     private fun joined(ledger: LocalLedger, s: EngineSession, definition: AlarmDefinition, consent: LocalConsent?): Boolean =
-        definition.scope != AlarmScope.GROUP || (consent?.confirmed?.optedIn == true && !ledger.optOutPending(s.ns, definition.id))
+        definition.scope != AlarmScope.GROUP || (consent?.confirmed?.optedIn == true && !ledger.optOutPending(s.ns, definition.id) &&
+            ledger.wantedParticipating(s.ns, definition.id) != false)
 
     private fun apply(ledger: LocalLedger, s: EngineSession, d: ReconcileDecision, now: Instant) {
         val o = d.occurrence

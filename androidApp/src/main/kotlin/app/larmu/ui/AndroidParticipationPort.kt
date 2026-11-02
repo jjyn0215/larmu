@@ -1,6 +1,7 @@
 package app.larmu.ui
 
 import android.content.Context
+import app.larmu.storage.JoinWish
 import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.shared.domain.ActionScope
@@ -35,10 +36,12 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         var revoked = false
         when {
             group.optedIn == on -> Unit
+            !on && group.wantedJoin == true -> if (!core.withdrawJoin(alarmId)) return@onEngine ParticipationResult.Failed
             !on -> revoked = core.optOut(alarmId)?.isNotEmpty() ?: return@onEngine ParticipationResult.Failed
-            !core.cancelOptOut(alarmId) -> return@onEngine ParticipationResult.NeedsConnection
+            // Back before the unsent leave went: nothing to send. Otherwise the server's write; no account: none to write to.
+            !core.cancelOptOut(alarmId) && !core.joinGroupAlarm(alarmId) -> return@onEngine ParticipationResult.NeedsConnection
         }
-        done(core, alarmId, revoked)
+        done(core, alarmId, revoked).also { alarms.sendWrites() }
     } ?: ParticipationResult.Failed
 
     override suspend fun saveMySettings(alarmId: String, settings: MySettings): ParticipationResult = onEngine { core ->
@@ -46,23 +49,28 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         val mine = group.toEdit().mine
         val leaving = mine.optedIn && !settings.optedIn
         val joining = !mine.optedIn && settings.optedIn
-        // Decided before anything is written, so a save either applies here as a whole or not at all.
-        if (joining && !(group.optedOutHere && group.consent.confirmed.optedIn)) return@onEngine ParticipationResult.NeedsConnection
-        // Leaving makes scopes and the snooze length moot here (it stops ringing, the scopes shrink with the revokes).
+        // Leaving makes scopes and the snooze length moot here (it stops ringing, the scopes shrink with the revokes); a join carries them.
         val serverFields = settings.snoozeMinutes != mine.snoozeMinutes || settings.dismissScope != mine.dismissScope || settings.snoozeScope != mine.snoozeScope
-        if (!leaving && serverFields) return@onEngine ParticipationResult.NeedsConnection
+        val wanted = ActionType.entries.filter { settings.allows(it) && !mine.allows(it) }.toSet()
+        // Decided before anything is written, so a save either applies here as a whole or not at all.
+        if (!leaving && !joining && serverFields) return@onEngine ParticipationResult.NeedsConnection
+        if (!joining && group.wantedJoin == true && wanted.isNotEmpty()) return@onEngine ParticipationResult.NeedsConnection // the join's answer first
         var revoked = false
         when {
+            leaving && group.wantedJoin == true -> if (!core.withdrawJoin(alarmId)) return@onEngine ParticipationResult.Failed
             leaving -> revoked = core.optOut(alarmId)?.isNotEmpty() ?: return@onEngine ParticipationResult.Failed
-            joining -> if (!core.cancelOptOut(alarmId)) return@onEngine ParticipationResult.Failed
+            // Back before the unsent leave went, nothing else changed: nothing to send. Otherwise the join carries what was chosen
+            // (a consent only after the two-step sheet: the server takes it with the join); no account: none to write to.
+            joining -> if (!(wanted.isEmpty() && !serverFields && core.cancelOptOut(alarmId)) && !core.joinGroupAlarm(alarmId, JoinWish(settings.snoozeMinutes,
+                settings.dismissScope, settings.snoozeScope, settings.allows(ActionType.DISMISS), settings.allows(ActionType.SNOOZE)))) return@onEngine ParticipationResult.NeedsConnection
         }
         if (!leaving) {
             // Turned off in the editor: already revoked at the switch (FR-025); again here only if that did not happen.
             ActionType.entries.filter { mine.allows(it) && !settings.allows(it) }.toSet().takeIf { it.isNotEmpty() }?.let { core.revokeConsent(alarmId, it) }
         }
-        val grant = if (leaving) emptySet() else ActionType.entries.filter { settings.allows(it) && !mine.allows(it) }.toSet()
+        val grant = if (leaving || joining) emptySet() else wanted
         if (!core.saveGroupSettings(alarmId, settings.style.mode(), grant)) return@onEngine ParticipationResult.Failed
-        done(core, alarmId, revoked, onlyLeft = leaving && serverFields)
+        done(core, alarmId, revoked, onlyLeft = leaving && serverFields).also { alarms.sendWrites() }
     } ?: ParticipationResult.Failed
 
     private fun done(core: EngineCore, alarmId: String, revoked: Boolean, onlyLeft: Boolean = false): ParticipationResult {

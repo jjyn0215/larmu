@@ -266,7 +266,7 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     } ?: false
 
     /** A change of the account's alarm goes to the server now when it can (I3-5); offline it waits in the outbox. */
-    private fun sendWrites() {
+    internal fun sendWrites() {
         if (app.larmu.net.SessionStore.get(context).session.value != null) app.larmu.net.AndroidNetwork.get(context).send()
     }
 

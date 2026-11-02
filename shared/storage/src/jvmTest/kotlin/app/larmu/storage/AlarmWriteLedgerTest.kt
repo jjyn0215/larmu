@@ -244,6 +244,82 @@ class AlarmWriteLedgerTest {
         assertFalse(ledger.writePending(ns, alarm))
     }
 
+    // ---------------- joining a group alarm (FR-008 opt-in) ----------------
+
+    private val joiningAlarm = "5c9e6679-7425-40de-944b-e07fc1f90ae5"
+    private fun joinRows(a: String = joiningAlarm) = db.syncQueries.selectOpenWrites(ns, "p:$a").executeAsList()
+    private fun notJoined(revision: Long = 0) = Participation(joiningAlarm, user, false, revision, null)
+
+    /**
+     * Joining goes to the server as a participation write with the remote consents off, on the revision known (0: no row yet);
+     * nothing is confirmed here until its answer, so the alarm does not ring before the server took it.
+     */
+    @Test fun joiningIsAWriteConfirmedByItsAnswer() {
+        assertTrue(ledger.writeJoin(ns, joiningAlarm, user, "join-key-1", t0))
+        val sent = write(joinRows().single()).participation!!
+        assertEquals(Triple(true, 0L, false), Triple(sent.optedIn, sent.baseRevision, sent.allowRemoteDismiss || sent.allowRemoteSnooze))
+        assertEquals(true, ledger.wantedParticipating(ns, joiningAlarm))
+        assertNull(ledger.loadConsent(ns, joiningAlarm, user), "nothing confirmed yet")
+        assertTrue(ledger.completeParticipationWrite(ns, joinRows().single().id, notJoined(1).copy(optedIn = true)))
+        assertEquals(true, ledger.loadConsent(ns, joiningAlarm, user)!!.confirmed.optedIn)
+        assertNull(ledger.wantedParticipating(ns, joiningAlarm))
+        assertFalse(ledger.writePending(ns, joiningAlarm))
+    }
+
+    /** Turned off while the join is on its way: that waits behind it and goes on its answer; on again, nothing more goes. */
+    @Test fun aJoinTurnedOffOnItsWayFollowsItsAnswer() {
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-1", t0)
+        val first = joinRows().single()
+        assertTrue(ledger.writeJoinWithdrawn(ns, joiningAlarm, user, "join-key-2", t0))
+        assertEquals(false, ledger.wantedParticipating(ns, joiningAlarm))
+        assertEquals(listOf(first.id), ledger.due(ns, t0 + 1.hours).map { it.id }, "what is on its way is not changed; the off waits")
+        assertTrue(ledger.completeParticipationWrite(ns, first.id, notJoined(1).copy(optedIn = true)))
+        val off = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(false to 1L, write(off).participation!!.let { it.optedIn to it.baseRevision }, "on the revision just taken")
+        ledger.completeParticipationWrite(ns, off.id, notJoined(2))
+        // On, off, on before the first answer: its answer is what is wanted.
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-3", t0)
+        val again = joinRows().single()
+        ledger.writeJoinWithdrawn(ns, joiningAlarm, user, "join-key-4", t0)
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-5", t0)
+        assertTrue(ledger.completeParticipationWrite(ns, again.id, notJoined(3).copy(optedIn = true)))
+        assertFalse(ledger.writePending(ns, joiningAlarm))
+    }
+
+    /** A leave or a revoke may move the revision: a join waits for them (the leave may already be on its way) and then goes. */
+    @Test fun aJoinWaitsForAnOpenLeaveOrRevoke() {
+        val joined = notJoined(4).copy(optedIn = true)
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.queueOptOut(ns, joined, "optout-key-1", t0)
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-1", t0)
+        assertEquals(listOf("OPT_OUT"), ledger.due(ns, t0 + 1.hours).map { it.kind }, "the join is held")
+        val leave = ledger.due(ns, t0 + 1.hours).single()
+        ledger.completeOptOut(ns, leave.id, notJoined(5))
+        assertEquals(listOf("ALARM_WRITE"), ledger.due(ns, t0 + 1.hours).map { it.kind })
+    }
+
+    /**
+     * A 409 on a join (the leave's answer, the web's change: the revision moved): it changes only whether I take part, so it goes
+     * again on the server's value, the rest as the server has it. Already joined there: done. No value in the answer: it ends.
+     */
+    @Test fun aJoinThatMetAConflictGoesAgainOnTheServersValue() {
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-1", t0)
+        val row = joinRows().single()
+        val server = notJoined(7).copy(snoozeMinutes = 10)
+        assertTrue(ledger.refuseAlarmWrite(ns, row.id, DraftPolicy.Outcome.Conflict, null, server, t0))
+        val again = joinRows().single()
+        assertEquals("join-key-1:r7", again.idempotency_key)
+        assertEquals(Triple(true, 7L, 10), write(again).participation!!.let { Triple(it.optedIn, it.baseRevision, it.snoozeMinutes) })
+        assertEquals(7L, ledger.loadConsent(ns, joiningAlarm, user)!!.confirmed.revision, "the server's value is taken")
+        assertTrue(ledger.refuseAlarmWrite(ns, again.id, DraftPolicy.Outcome.Conflict, null, server.copy(revision = 8, optedIn = true), t0))
+        assertFalse(ledger.writePending(ns, joiningAlarm), "joined there already")
+        assertEquals(true, ledger.loadConsent(ns, joiningAlarm, user)!!.confirmed.optedIn)
+        ledger.writeJoin(ns, "8c9e6679-7425-40de-944b-e07fc1f90ae8", user, "join-key-2", t0)
+        val other = joinRows("8c9e6679-7425-40de-944b-e07fc1f90ae8").single()
+        assertTrue(ledger.refuseAlarmWrite(ns, other.id, DraftPolicy.Outcome.Rejected("NOT_FOUND"), null, null, t0))
+        assertTrue(joinRows("8c9e6679-7425-40de-944b-e07fc1f90ae8").isEmpty(), "refused otherwise: it ends")
+    }
+
     @Test fun anAlarmTheAccountNoLongerSeesEndsItsWrites() {
         ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
         val id = openRow()!!.id

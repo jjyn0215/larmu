@@ -373,6 +373,43 @@ class EngineSyncTest {
         assertEquals(2, groupArmed().size)
     }
 
+    /**
+     * FR-008: joining from here goes to the server and the alarm rings only once it answered — the card meanwhile says it is on
+     * and 저장 대기. Turned off on its way, it does not ring when the join's answer comes.
+     */
+    @Test fun joiningRingsOnlyAfterTheServersAnswer() {
+        signedIn()
+        upsert(2, participation = null)
+        assertTrue(groupArmed().isEmpty())
+        assertTrue(rig.core.joinGroupAlarm(alarm))
+        assertTrue(groupArmed().isEmpty(), "not before the server took it")
+        val card = rig.core.alarmSummaries()!!.single { it.definition.id == alarm }
+        assertTrue(card.waiting && card.optedIn && card.next == null, "저장 대기, switched on, not ringing yet")
+        assertTrue(rig.core.groupAlarm(alarm)!!.optedIn, "the editor says what was chosen")
+        val row = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+        rig.core.withAccountAlarm(alarm) { it.completeParticipationWrite(ns, row.id, joined(1)) }
+        assertEquals(2, groupArmed().size, "armed with the answer")
+        assertFalse(rig.core.alarmSummaries()!!.single { it.definition.id == alarm }.waiting)
+    }
+
+    @Test fun aJoinTurnedOffOnItsWayDoesNotRingWithItsAnswer() {
+        signedIn()
+        upsert(2, participation = null)
+        rig.core.joinGroupAlarm(alarm)
+        val row = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+        assertTrue(rig.core.withdrawJoin(alarm))
+        assertFalse(rig.core.groupAlarm(alarm)!!.optedIn)
+        rig.core.withAccountAlarm(alarm) { it.completeParticipationWrite(ns, row.id, joined(1)) }
+        assertTrue(groupArmed().isEmpty(), "off, as switched last")
+        val off = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+        assertTrue(off.payload.contains("\"optedIn\":false"), off.payload)
+    }
+
+    /** This install's alarms and a signed-out device have no server to join on. */
+    @Test fun joiningNeedsAnAccount() {
+        assertFalse(rig.core.joinGroupAlarm(alarm))
+    }
+
     /** I3-5 review Medium 2: the server went back to a backup — its binding is taken as it has it, the revision lower now. */
     @Test fun aRestoredSnapshotsBindingIsTaken() {
         signedIn()

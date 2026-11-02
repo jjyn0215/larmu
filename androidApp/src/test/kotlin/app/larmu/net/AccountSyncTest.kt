@@ -400,6 +400,31 @@ class AccountSyncTest {
         assertEquals(2, server.seen.count { it.method == "PATCH" && it.body.contains(""""baseRevision":"4"""") })
     }
 
+    /** FR-008: the switch of 그룹·가입 직후·편집기 goes to the server (`PUT participation`, consents off) and rings with its answer. */
+    @Test fun joiningAGroupAlarmGoesToTheServerAndRingsWithTheAnswer() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PUT" && s.path == "/alarms/$studyId/participation" -> json("""{"alarmId":"$studyId","userId":"$user","optedIn":true,"revision":"1","snoozeMinutes":5,""" +
+                    """"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,"dismissConsentEpoch":"0","snoozeConsentEpoch":"0"}""")
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        val alarms = app.larmu.ui.AndroidAlarmsPort.get(context)
+        val port = app.larmu.ui.AndroidParticipationPort(context, alarms)
+        val answer = port.setParticipating(studyId, true)
+        assertTrue(answer is app.larmu.ui.platform.ParticipationResult.Done && answer.alarm.mine.optedIn, "not refused for want of a connection")
+        net.flush()
+        val put = server.seen.single { it.method == "PUT" && it.path == "/alarms/$studyId/participation" }
+        assertTrue(put.body.contains(""""optedIn":true""") && put.body.contains(""""baseRevision":"0"""") && put.body.contains(""""allowRemoteDismiss":false"""), put.body)
+        val confirmed = EngineHost.get(context).withLedger { it!!.loadConsent(ns, studyId, user)!!.confirmed }
+        assertTrue(confirmed.optedIn)
+        assertEquals(false, EngineHost.get(context).withLedger { it!!.writePending(ns, studyId) })
+    }
+
     /** ROLE_CHANGED: an Admin again, a draft refused for the role goes again as it was. */
     @Test fun aDraftRefusedForTheRoleGoesAgainWhenTheRoleIsBack() = runBlocking {
         var role = "MEMBER"

@@ -8,7 +8,7 @@ import app.larmu.shared.domain.ScheduleRule
  * My part in a group alarm (A4): joining, how far my own dismiss/snooze reaches, and whether others may stop mine. The
  * device copy follows the shared consent model (s1-verification 10: one source per fact) — a revoke is applied here at once
  * and queued fail-safe, a new consent waits as provisional until the server takes it (CAS). Joining, scopes and the snooze
- * length are server writes (`PUT participation`); before sign-in and the sync (I1, I3) they answer [ParticipationResult.NeedsConnection].
+ * length are server writes (`PUT participation`): joining goes through the outbox and rings with its answer; without an account, and for scopes and the snooze length of a joined alarm, the answer is [ParticipationResult.NeedsConnection].
  */
 interface ParticipationPort {
     /** The group alarm as the editor shows it; null if it is gone or not a group alarm. */

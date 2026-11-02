@@ -53,6 +53,15 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlin.time.Duration.Companion.days
 
+/** What a join carries besides taking part ([LocalLedger.writeJoin]): null keeps the snooze length known; a consent only after the two-step sheet. */
+data class JoinWish(
+    val snoozeMinutes: Int? = null,
+    val dismissScope: ActionScope = ActionScope.SELF_DEVICES,
+    val snoozeScope: ActionScope = ActionScope.SELF_DEVICES,
+    val allowRemoteDismiss: Boolean = false,
+    val allowRemoteSnooze: Boolean = false,
+)
+
 enum class SyncState { CONFIRMED, LOCAL_PENDING, CONFLICT }
 
 enum class AppliedState { NONE, REGISTERED, REMOVED, FAILED }
@@ -339,6 +348,40 @@ class LocalLedger(
         true
     }
 
+    /**
+     * Joining the group alarm [alarmId] from here (FR-008 opt-in): a participation write on the revision known (0: no row yet),
+     * with what [wish] says — by default the remote consents off and both scopes this device's own. Nothing is confirmed here: it
+     * rings once the answer made the participation joined ([completeParticipationWrite]). It waits behind a write of the same
+     * participation still open and for this alarm's unsent leave and revokes (selectDueOutbox).
+     */
+    fun writeJoin(ns: String, alarmId: String, userId: String, idempotencyKey: String, now: Instant, wish: JoinWish = JoinWish()): Boolean = db.transactionWithResult {
+        val on = loadConsent(ns, alarmId, userId)?.confirmed ?: Participation(alarmId, userId, false, 0, null)
+        check(queueWrite(ns, participationAggregate(alarmId), AlarmWrite(AlarmWrite.Op.PARTICIPATION, alarmId, on.revision, participation = ParticipationUpdate(true,
+            wish.snoozeMinutes ?: on.snoozeMinutes, wish.dismissScope, wish.snoozeScope, wish.allowRemoteDismiss, wish.allowRemoteSnooze, on.revision,
+            consentConfirmed = wish.allowRemoteDismiss || wish.allowRemoteSnooze)), idempotencyKey, now)) { "duplicate idempotency key $idempotencyKey" }
+        true
+    }
+
+    /**
+     * Turned off again while its join is still open. Held behind this alarm's leave or revokes it was never sent: it just ends.
+     * Otherwise it may be on its way, so the off waits behind it and goes on its answer. False when no join is open.
+     */
+    fun writeJoinWithdrawn(ns: String, alarmId: String, userId: String, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
+        if (wantedParticipating(ns, alarmId) != true) return@transactionWithResult false
+        if (optOutPending(ns, alarmId) || queuedConsentRevokes(ns, alarmId).isNotEmpty()) {
+            sync.endOpenWrites(JOIN_WITHDRAWN, ns, participationAggregate(alarmId))
+            return@transactionWithResult true
+        }
+        val on = loadConsent(ns, alarmId, userId)?.confirmed ?: Participation(alarmId, userId, false, 0, null)
+        check(queueWrite(ns, participationAggregate(alarmId), AlarmWrite(AlarmWrite.Op.PARTICIPATION, alarmId, on.revision, participation = ParticipationUpdate(false,
+            on.snoozeMinutes, ActionScope.SELF_DEVICES, ActionScope.SELF_DEVICES, false, false, on.revision)), idempotencyKey, now)) { "duplicate idempotency key $idempotencyKey" }
+        true
+    }
+
+    /** Whether this member last chose to take part in [alarmId] by a write still open (its latest row); null with none open. */
+    fun wantedParticipating(ns: String, alarmId: String): Boolean? =
+        sync.selectOpenWrites(ns, participationAggregate(alarmId)).executeAsList().lastOrNull()?.let { decodeWrite(it.payload).participation?.optedIn }
+
     /** The snooze length this device last chose for [alarmId]: its latest write still open, else the confirmed one. */
     fun wantedSnoozeMinutes(ns: String, alarmId: String, userId: String): Int? =
         sync.selectOpenWrites(ns, participationAggregate(alarmId)).executeAsList().lastOrNull()?.let { decodeWrite(it.payload).participation?.snoozeMinutes }
@@ -392,8 +435,13 @@ class LocalLedger(
         sync.markOutboxDone(row.id)
         applyServerConsent(ns, answer)
         waitingBehind(ns, row)?.let { w ->
-            val minutes = decodeWrite(w.payload).participation!!.snoozeMinutes
-            follow(w, snoozeWrite(answer, minutes).takeIf { minutes != answer.snoozeMinutes })
+            val next = decodeWrite(w.payload)
+            val wanted = next.participation!!
+            follow(w, when {
+                wanted.optedIn != answer.optedIn -> next.copy(baseRevision = answer.revision, participation = wanted.copy(baseRevision = answer.revision)) // on or off, as chosen last
+                wanted.snoozeMinutes != answer.snoozeMinutes -> snoozeWrite(answer, wanted.snoozeMinutes)
+                else -> null
+            })
         }
         true
     }
@@ -426,8 +474,17 @@ class LocalLedger(
         }
         when {
             sent.op == AlarmWrite.Op.PARTICIPATION -> {
-                sync.endOpenWrites(code, ns, row.aggregate_id) // a later choice was made on the same base: it gives way too
-                latestParticipation?.takeIf { it.alarmId == sent.alarmId }?.let { applyServerConsent(ns, it) }
+                val server = latestParticipation?.takeIf { it.alarmId == sent.alarmId }
+                server?.let { applyServerConsent(ns, it) }
+                // A join changes only whether this member takes part, so a revision that moved (the leave's answer, a change on the
+                // web) does not undo it: it goes again on the server's value, keeping what that says. Everything else gives way (D6).
+                val rejoin = wanted.participation!!.takeIf { it.optedIn && outcome == DraftPolicy.Outcome.Conflict && server != null && !server.optedIn && server.revision != sent.baseRevision }
+                if (rejoin == null) sync.endOpenWrites(code, ns, row.aggregate_id) // a later choice was made on the same base: it gives way too
+                else {
+                    waiting?.let { sync.markOutboxDone(it.id) }
+                    sync.rebaseOutbox(encodeWrite(wanted.copy(baseRevision = server!!.revision, participation = rejoin.copy(snoozeMinutes = server.snoozeMinutes, baseRevision = server.revision))),
+                        "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
+                }
             }
             sent.op == AlarmWrite.Op.BINDING -> {
                 val current = currentRevision?.takeIf { outcome == DraftPolicy.Outcome.Conflict && it != sent.baseRevision }
@@ -1430,6 +1487,8 @@ class LocalLedger(
          * sent again when the role is back. An archived group's refusal (422 GROUP_ARCHIVED) is final and not among them.
          */
         val ROLE_REFUSALS = setOf("ROLE_REQUIRED", "FORBIDDEN", "NOT_FOUND", "HTTP_403")
+        /** A join turned off again before it went: its row ends with this. */
+        const val JOIN_WITHDRAWN = "JOIN_WITHDRAWN"
         /** Final refusals of a change that put this device's copy back to what the change started from: policy (422) and right (403). */
         val PUT_BACK = setOf(422, 403)
         /** The alarm is gone on the server (410 ALARM_DELETED) or not this account's to see (404): a personal one goes here too. */
