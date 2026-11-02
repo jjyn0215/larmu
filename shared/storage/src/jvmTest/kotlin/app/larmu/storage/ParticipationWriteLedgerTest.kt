@@ -248,4 +248,162 @@ class ParticipationWriteLedgerTest {
         assertTrue(save(snooze = 10, dismiss = self))
         assertEquals(ParticipationUpdate(false, 10, self, self, false, false, 4), body(rows().single()))
     }
+
+    private val out = joined.copy(optedIn = false, revision = 4, dismissScope = self, allowRemoteDismiss = false, dismissConsentEpoch = 3)
+    private val wish = JoinWish(snoozeMinutes = 15, dismissScope = all, allowRemoteDismiss = true)
+
+    /** Gemini review 2-1a: my settings are no join: left elsewhere meanwhile, they give way (D6) and taking part is not brought back. */
+    @Test fun aSaveGivesWayToALeaveElsewhere() {
+        save(snooze = 10)
+        assertTrue(ledger.refuseAlarmWrite(ns, rows().single().id, DraftPolicy.Outcome.Conflict, null, out.copy(revision = 6), t0, userId = user))
+        assertTrue(rows().isEmpty(), "not sent again")
+        assertEquals(false, consent().confirmed.optedIn)
+    }
+
+    /** Gemini review 2-1b: a grant refused by a 409 is never sent again on the newer revision: asked again, whatever the server now says. */
+    @Test fun aGrantRefusedByALeaveElsewhereIsNotSentAgain() {
+        ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.SNOOZE))
+        save()
+        assertTrue(ledger.refuseAlarmWrite(ns, rows().single().id, DraftPolicy.Outcome.Conflict, null, out.copy(revision = 6), t0, userId = user))
+        assertTrue(rows().isEmpty())
+        assertNull(consent().pendingGrant)
+        assertEquals(setOf(ActionType.SNOOZE), consent().unmet, "재동의 미반영")
+    }
+
+    /** A join's 409: only taking part goes again (consents off, scopes mine, the server's length); the consent it carried is asked for again. */
+    @Test fun aJoinsConflictSendsAgainOnlyTakingPart() {
+        ledger.saveConsent(ns, LocalConsent(out))
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, wish)
+        val server = out.copy(revision = 6, snoozeMinutes = 10)
+        assertTrue(ledger.refuseAlarmWrite(ns, rows().single().id, DraftPolicy.Outcome.Conflict, null, server, t0, userId = user))
+        val again = rows().single()
+        assertEquals(ParticipationUpdate(true, 10, self, self, false, false, 6), body(again), "no consent on a newer base")
+        assertEquals(setOf(ActionType.DISMISS), consent().unmet, "shown, to ask from the first step")
+        assertTrue(ledger.completeParticipationWrite(ns, again.id, server.copy(revision = 7, optedIn = true)))
+        assertEquals(true, consent().confirmed.optedIn)
+        assertEquals(setOf(ActionType.DISMISS), consent().unmet, "until an explicit save")
+    }
+
+    /** Joined elsewhere meanwhile, or refused for good: the join ends, its consent asked for again all the same. */
+    @Test fun aJoinsConsentRefusedAnyWayIsAskedAgain() {
+        ledger.saveConsent(ns, LocalConsent(out))
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, wish)
+        assertTrue(ledger.refuseAlarmWrite(ns, rows().single().id, DraftPolicy.Outcome.Conflict, null, out.copy(revision = 6, optedIn = true), t0, userId = user))
+        assertTrue(rows().isEmpty())
+        assertEquals(setOf(ActionType.DISMISS), consent().unmet)
+        ledger.writeJoin(ns, alarm, user, "join-2", t0, JoinWish(allowRemoteSnooze = true))
+        assertTrue(ledger.refuseAlarmWrite(ns, rows().single().id, DraftPolicy.Outcome.Rejected("NOT_FOUND"), null, null, t0, status = 404, userId = user))
+        assertEquals(ActionType.entries.toSet(), consent().unmet)
+    }
+
+    /** Turned off behind its join: what was asked no longer stands, nothing to ask again. */
+    @Test fun aJoinWithdrawnLeavesNoConsentToAskAgain() {
+        ledger.saveConsent(ns, LocalConsent(out))
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, wish)
+        ledger.writeJoinWithdrawn(ns, alarm, user, "join-2", t0)
+        assertTrue(ledger.refuseAlarmWrite(ns, rows().first().id, DraftPolicy.Outcome.Conflict, null, out.copy(revision = 6), t0, userId = user))
+        assertTrue(rows().isEmpty() && consent().unmet.isEmpty())
+    }
+
+    /** A consent taken makes the old refusal of it moot. */
+    @Test fun aConsentTakenIsNoLongerUnmet() {
+        ledger.saveConsent(ns, LocalConsent(out, unmet = setOf(ActionType.DISMISS)))
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, wish)
+        assertTrue(ledger.completeParticipationWrite(ns, rows().single().id, joined.copy(revision = 5, dismissConsentEpoch = 4)))
+        assertTrue(consent().unmet.isEmpty())
+    }
+
+    /** My own leave's answer: the two-step yes still stands on it. Another's change in its place: only taking part goes, as after a 409. */
+    @Test fun aJoinBehindALeaveKeepsItsConsentOnlyOnThatLeavesOwnAnswer() {
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, wish)
+        val own = ConsentPolicyOwnLeave()
+        ledger.completeOptOut(ns, due().single().id, own)
+        val kept = body(due().single())
+        assertEquals(Triple(true, 4L, 15), Triple(kept.allowRemoteDismiss, kept.baseRevision, kept.snoozeMinutes))
+        assertTrue(consent().unmet.isEmpty())
+    }
+
+    @Test fun aJoinBehindALeaveDropsItsConsentOnAChangeElsewhere() {
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, wish)
+        ledger.applyServerConsent(ns, out.copy(revision = 8, snoozeMinutes = 10))
+        assertEquals(ParticipationUpdate(true, 10, self, self, false, false, 8), body(due().single()))
+        assertEquals(setOf(ActionType.DISMISS), consent().unmet)
+    }
+
+    /** What the server has after this device's leave of [joined]: one write, both consents off, the epochs of what really went off. */
+    private fun ConsentPolicyOwnLeave() = app.larmu.shared.domain.ConsentPolicy.revoke(joined, ActionType.entries.toSet()).copy(optedIn = false, revision = joined.revision + 1)
+
+    /** Gemini review 2-2i: reconnecting, the leave comes forward, so what holds it comes too; a write with no leave behind it keeps its backoff. */
+    @Test fun whatHoldsALeaveComesForwardWithIt() {
+        save(snooze = 10)
+        val first = rows().single()
+        val later = t0 + 1.hours
+        ledger.fail(first.id, 503, "DOWN", later)
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        assertTrue(ledger.due(ns, t0).isEmpty(), "both wait")
+        ledger.expediteRevocations(ns, t0)
+        assertEquals(listOf(first.id), ledger.due(ns, t0).map { it.id })
+        ledger.completeParticipationWrite(ns, first.id, joined.copy(revision = 4, snoozeMinutes = 10))
+        assertEquals("OPT_OUT", ledger.due(ns, t0).single().kind)
+
+        val other = "8c9e6679-7425-40de-944b-e07fc1f90ae8"
+        ledger.saveConsent(ns, LocalConsent(joined.copy(alarmId = other)))
+        ledger.writeMySettings(ns, other, user, 10, all, self, "settings-3", t0)
+        val alone = db.syncQueries.selectOpenWrites(ns, "p:$other").executeAsOne()
+        ledger.fail(alone.id, 503, "DOWN", later)
+        ledger.expediteRevocations(ns, t0)
+        assertTrue(ledger.due(ns, t0).none { it.id == alone.id }, "no leave behind it: its backoff stays")
+    }
+
+    /**
+     * The answer that never came may have been taken: signed out before it could be asked again, the write stays with the leave —
+     * its answer after the next login moves the leave, or the leave would meet a 409 on the old base and the alarm ring again.
+     */
+    @Test fun aWriteHoldingALeaveSurvivesALogoutWithIt() {
+        save(snooze = 10)
+        val first = rows().single()
+        ledger.fail(first.id, null, "NO_ANSWER", t0)
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        val other = "8c9e6679-7425-40de-944b-e07fc1f90ae8"
+        ledger.writeJoin(ns, other, user, "join-other", t0)
+        assertEquals(0L, ledger.logoutWarning(ns).let { w -> w.drafts - 1 }, "what stays is no draft lost: only the other alarm's")
+        ledger.purgeNamespace(ns)
+        assertEquals(first.idempotency_key, rows().single().idempotency_key, "the same request, to be asked again")
+        assertTrue(db.syncQueries.selectOpenWrites(ns, "p:$other").executeAsList().isEmpty(), "nothing holds on that one: it goes as before")
+        ledger.saveSession(Session(ns, null, user, "android-1", 2, null, null))
+        assertTrue(ledger.completeParticipationWrite(ns, due().single().id, joined.copy(revision = 4, snoozeMinutes = 10)))
+        val leave = due().single()
+        assertEquals("OPT_OUT" to "optout-1:r4", leave.kind to leave.idempotency_key)
+    }
+
+    /** The write's answer was lost and the sync brought its effect: that is ours, not a change elsewhere — the leave moves past it (no D6). */
+    @Test fun aLeaveMovesPastItsOwnWriteTheSyncBroughtFirst() {
+        save(snooze = 10)
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        ledger.applyServerConsent(ns, joined.copy(revision = 4, snoozeMinutes = 10))
+        assertTrue(ledger.optOutPending(ns, alarm), "not dropped")
+        assertEquals("optout-1:r4", db.syncQueries.selectOpenOptOut(ns, alarm).executeAsOne().idempotency_key)
+        ledger.applyServerConsent(ns, joined.copy(revision = 5, snoozeMinutes = 15))
+        assertFalse(ledger.optOutPending(ns, alarm), "another length: elsewhere, D6")
+    }
+
+    /** Gemini review 2-2ii: a write held behind an earlier revoke was never sent: leaving ends it too, nothing to wait for. */
+    @Test fun aLeaveEndsAWriteThatWasNeverSent() {
+        revokeDismiss()
+        save(snooze = 10)
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        assertTrue(rows().isEmpty())
+        assertEquals(listOf("CONSENT_REVOKE"), due().map { it.kind })
+    }
+
+    /** Behind a refused revoke it may have gone: it stays, and the leave moves past its answer. */
+    @Test fun aLeaveKeepsAWriteBehindARefusedRevoke() {
+        revokeDismiss()
+        save(snooze = 10)
+        ledger.fail(revokeRow().id, 422, "REFUSED", t0)
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        assertEquals(1, rows().size)
+    }
 }

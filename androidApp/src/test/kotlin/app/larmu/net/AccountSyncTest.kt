@@ -730,4 +730,39 @@ class AccountSyncTest {
         until("sent") { true.takeIf { synchronized(server.seen) { server.seen.any { it.path == "/alarms/$studyId/consents/revoke" } } } }
         Unit
     }
+
+    /**
+     * Gemini review 2-2i: online, signing out sends the leave, and so what holds it: a save still waiting out a backoff goes first,
+     * then the leave on its answer — before the session ends.
+     */
+    @Test fun signingOutSendsTheLeaveAndWhatHoldsIt() = runBlocking {
+        var down = false
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(studyAlarm(true, 1))))
+                s.path == "/sync" -> json(page(40))
+                s.path == "/alarms/$studyId/participation" -> if (down) json("{}", 503) else ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), s.body)
+                    .let { json(answered(it, it.baseRevision + 1)) }
+                else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        val port = settingsPort()
+        down = true
+        val mine = port.groupAlarm(studyId)!!.mine
+        assertIs<app.larmu.ui.platform.ParticipationResult.Done>(port.saveMySettings(studyId, mine.copy(snoozeMinutes = 10)))
+        until("tried once") { true.takeIf { synchronized(server.seen) { server.seen.any { it.path == "/alarms/$studyId/participation" } } } }
+        net.flush()
+        assertIs<app.larmu.ui.platform.ParticipationResult.Done>(port.setParticipating(studyId, false))
+        net.flush()
+        down = false
+        synchronized(server.seen) { server.seen.clear() }
+        net.account.signOut()
+        val sent = synchronized(server.seen) { server.seen.filter { it.path == "/alarms/$studyId/participation" } }
+            .map { ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), it.body) }
+        assertEquals(listOf(true to 1L, false to 2L), sent.map { it.optedIn to it.baseRevision }, "the save, then the leave on its answer")
+        assertEquals(10, sent.first().snoozeMinutes)
+        assertEquals(0, EngineHost.get(context).withLedger { it!!.logoutWarning(ns).optOuts.toInt() }, "nothing of it left to send")
+    }
 }

@@ -208,4 +208,25 @@ class AndroidParticipationPortTest {
         val mine = runBlocking { port.groupAlarm(alarm) }!!.mine
         assertEquals(ParticipationResult.NeedsConnection, runBlocking { port.saveMySettings(alarm, mine.copy(snoozeMinutes = 10)) })
     }
+
+    /** Gemini review 2-1b: joining from the editor with a consent, refused by a 409: the editor says it was not applied, and the join goes without it. */
+    @Test fun aConsentAJoinCarriedShowsAsNotAppliedWhenRefused() {
+        val ns = joinedOnTheAccount()
+        val out = Participation(alarm, user, false, 3, 3)
+        val host = EngineHost.get(context)
+        host.withLedger { it!!.saveConsent(ns, LocalConsent(out)) }
+        val port = AndroidParticipationPort(context, AndroidAlarmsPort.get(context))
+        val mine = runBlocking { port.groupAlarm(alarm) }!!.mine
+        assertIs<ParticipationResult.Done>(runBlocking { port.saveMySettings(alarm, mine.copy(optedIn = true, allowDismiss = true)) })
+        host.withLedger { l ->
+            val row = l!!.due(ns, Clock.System.now() + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+            assertTrue(row.payload.contains("\"allowRemoteDismiss\":true"), row.payload)
+            assertTrue(l.refuseAlarmWrite(ns, row.id, app.larmu.shared.domain.DraftPolicy.Outcome.Conflict, null, out.copy(revision = 5), Clock.System.now(), userId = user))
+        }
+        assertEquals(ConsentState.NOT_APPLIED, runBlocking { port.groupAlarm(alarm) }!!.consent[ActionType.DISMISS])
+        host.withLedger { l ->
+            val again = l!!.due(ns, Clock.System.now() + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+            assertTrue(again.payload.contains("\"allowRemoteDismiss\":false") && again.payload.contains("\"optedIn\":true"), again.payload)
+        }
+    }
 }

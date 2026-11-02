@@ -25,6 +25,8 @@ data class AlarmWrite(
     val enabled: Boolean? = null,
     @Serializable(DecimalLongSerializer::class) val baseScheduleVersion: Long? = null,
     val baseEnabled: Boolean? = null,
+    /** PARTICIPATION: this write is joining, not my settings changed while joined: only a join goes again after a 409 (this device's own, never sent). */
+    val join: Boolean = false,
 ) {
     enum class Op { CREATE, UPDATE, DELETE, PARTICIPATION, BINDING }
 

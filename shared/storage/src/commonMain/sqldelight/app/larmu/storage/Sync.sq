@@ -144,9 +144,11 @@ SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_i
 selectOpenWrites:
 SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND aggregate_id = ? AND status = 'PENDING' ORDER BY id;
 
--- The aggregates with a change not on the server yet (one, whether or not a second write waits behind the first).
+-- The aggregates with a change not on the server yet (one, whether or not a second write waits behind the first) that a logout
+-- drops: not one a leave waits for (purgeOutbox).
 countOpenWrites:
-SELECT count(DISTINCT aggregate_id) FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND status = 'PENDING';
+SELECT count(DISTINCT aggregate_id) FROM outbox WHERE owner_ns = ? AND kind = 'ALARM_WRITE' AND status = 'PENDING' AND (SELECT count(*) FROM outbox AS o
+  WHERE o.owner_ns = outbox.owner_ns AND o.status = 'PENDING' AND o.kind = 'OPT_OUT' AND 'p:' || o.aggregate_id = outbox.aggregate_id AND o.id > outbox.id) = 0;
 
 -- The write that waited behind an answered one (never sent) goes on the answer's revision — under the server's ID for a new
 -- group alarm's — with its own key.
@@ -198,10 +200,12 @@ markOutboxDead:
 UPDATE outbox SET status = 'DEAD', last_error = ? WHERE id = ? AND status = 'PENDING';
 
 -- Re-login / reconnect (M4 착수 조건 5): open revocations waiting out a backoff (up to 6 hours after a refusal) go first now,
--- and so does a leave (I3 review 4; it still waits for its alarm's unsent revokes, selectDueOutbox).
+-- and so does a leave (I3 review 4; it still waits for its alarm's unsent revokes, selectDueOutbox) with the write queued before it,
+-- which it waits for too.
 expediteRevocations:
-UPDATE outbox SET next_attempt_at_ms = :now WHERE owner_ns = :ns AND status = 'PENDING'
-  AND kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT') AND next_attempt_at_ms > :now;
+UPDATE outbox SET next_attempt_at_ms = :now WHERE owner_ns = :ns AND status = 'PENDING' AND next_attempt_at_ms > :now
+  AND (kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT') OR (kind = 'ALARM_WRITE' AND (SELECT count(*) FROM outbox AS o
+    WHERE o.owner_ns = outbox.owner_ns AND o.status = 'PENDING' AND o.kind = 'OPT_OUT' AND 'p:' || o.aggregate_id = outbox.aggregate_id AND o.id > outbox.id) > 0));
 
 countOutbox:
 SELECT count(*) FROM outbox WHERE owner_ns = ? AND status = ?;
@@ -250,7 +254,10 @@ SELECT * FROM session ORDER BY owner_ns;
 
 -- Logout/account switch: drop one namespace entirely, never another account's rows. Pending revocations and opt-outs stay (only
 -- this namespace reads them, on the same account's next login, before anything else is sent).
-purgeOutbox: DELETE FROM outbox WHERE owner_ns = ? AND (status <> 'PENDING' OR kind NOT IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT'));
+-- A write queued before a leave stays with it: it may have reached the server, and the leave goes on its answer (without it: a 409 on the old base).
+purgeOutbox: DELETE FROM outbox WHERE owner_ns = ? AND (status <> 'PENDING' OR (kind NOT IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF', 'OPT_OUT')
+  AND (kind <> 'ALARM_WRITE' OR (SELECT count(*) FROM outbox AS o WHERE o.owner_ns = outbox.owner_ns AND o.status = 'PENDING' AND o.kind = 'OPT_OUT'
+    AND 'p:' || o.aggregate_id = outbox.aggregate_id AND o.id > outbox.id) = 0)));
 -- A deleted account (S1-d5 ACCOUNT_DELETED): nothing of it will ever be sent again — every row goes, queued ones too.
 purgeOutboxAll: DELETE FROM outbox WHERE owner_ns = ?;
 -- The copy kept through a logout for a leave, once that leave has ended (I3 re-review L2); an alarm the account lost (I3-4).
