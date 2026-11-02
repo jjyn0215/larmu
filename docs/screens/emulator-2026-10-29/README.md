@@ -12,6 +12,7 @@
 | 로그인 후 화면 | redroid API 35(같은 VM, 864×1920·336dpi = 411×914dp). 공식 에뮬레이터가 로그인 흐름에서 반복해 SIGSEGV(종료 코드 139)로 죽어 바꿨다(아래 한계). 호스트 시계를 공유해 시각을 못 바꾸므로 밤 하늘(22시대)이다 |
 | 서버 | 로컬 개발 서버(이 LXC, `AUTH_VERIFIER=dev-insecure`, 일회용 Postgres 컨테이너, 시험망 10.0.11.2에만 열고 끝나고 내림). 운영 서버·운영 Firebase는 쓰지 않음 — 개발 빌드는 `-PlarmuDevAuth=true -PlarmuFirebase=false`(새 Gradle 속성: debug를 google-services.json 없이) |
 | 시험 데이터 | 계정 `Larmu dev`(이 기기), 하린·민준(API로 만든 dev 계정), 그룹 `우리 가족`·`Morning Crew`. adb 입력은 ASCII만 돼 앱에서 만든 이름은 영문 |
+| 다시 찍은 화면 | 2026-11-02 15시대 redroid(HEAD `b3702e2`·`7c9c95e`). 시각을 못 바꿔 낮(아침 단계) 하늘이다: invite-joined-pick, group, edit-group-member, together, today-signed-in, settings, data, data-reauth, draft, device-limit, devices |
 | 개인정보 | 화면에 토큰·이메일·실제 계정 없음(테스트 이름만). 상태바 시계는 에뮬레이터 시스템 UI가 UTC로 남아 앱 시각과 다를 수 있다 |
 
 ## 비교
@@ -31,43 +32,46 @@
 | age | age.png | 일치 | — | — | — |
 | edit-new | edit-new.png | 일치 | — | — | — |
 | edit-kb | edit-kb.png | 수정 | 숫자 칸이 좁았다(시안 `.tf-big input { width: 1.9em }`, 앱 1.2배) | 낮음 | 수정 |
-| (편집 · 시간대 시트) | edit-timezone-sheet.png | 결정 필요 | `Kolkata`만 한국어 이름이 없음(기기 ICU 데이터의 지명, 시안은 `콜카타` 표) | 낮음 | 결정 필요 |
-| edit (멤버) | edit-group-member.png | 일치 | 일정 잠김 안내. 이 캡처는 아래 그룹 이름 수정 전이라 맨 아래에 `그룹 · —`가 남아 있다 | — | — |
+| (편집 · 시간대 시트) | edit-timezone-sheet.png | 결정 필요 | `Kolkata`만 한국어 이름이 없음(기기 ICU 데이터의 지명, 시안은 `콜카타` 표) | 낮음 | 결정(5): 그대로 둠 |
+| edit (멤버) | edit-group-member.png | 일치 | 일정 잠김 안내, 맨 아래 `그룹 · 우리 가족 · 일정 rev 3` | — | — |
 | edit (소유자) | edit-group-owner.png | 수정 | `그룹 · — · 일정 rev` — 편집기에 그룹 이름이 빠져 있었다. 수정 뒤 화면 글자(uiautomator)로 `그룹 · 우리 가족 · 일정 rev 3` 확인, 이 캡처는 그 줄 아래로 스크롤된 상태. 08:00 일정이라 편집기 하늘이 낮으로 바뀐 것은 의도 | 낮음 | 수정 |
 | consent | consent-step1.png, consent-step2.png | 일치 | — | — | — |
 | result | result.png | 수정 | 이름 없는 알람에 `이름 · 알람`(시안 `이름 붙이기`), 체크 원 후광(`.res-mark` box-shadow) 없음 | 낮음 | 수정 |
 | conflict | conflict.png | 일치 | 머리글은 저장 시각을 모르므로 시간 없이(`app.cf.savedRev`, I3-5 후속). 고른 값이 최신과 같으면 `rev`가 오르지 않는 것은 의도 | — | — |
-| draft | draft.png | 차이 | 가운데 아이콘 원이 작고 아이콘이 흰색(시안은 크고 경고색) | 낮음 | 결정 필요 |
-| ring | ring.png, ring-notification.png | 차이 | 울림 화면이 상태바를 숨김(`Theme.Larmu.Ringing` 전체 화면), 시안은 상태바가 보임. 화면이 켜져 있으면 전체 화면 대신 알림으로 뜨는 것은 플랫폼 동작 | 낮음 | 결정 필요 |
+| draft | draft.png | 수정 | 가운데 아이콘 원이 작고 아이콘이 흰색이었다 → 120dp·경고색(결정 5). 하늘색 위 경고색은 캡처로만 확인 | 낮음 | 수정 |
+| ring | ring.png, ring-notification.png | 차이 | 울림 화면이 상태바를 숨김(`Theme.Larmu.Ringing` 전체 화면), 시안은 상태바가 보임. 화면이 켜져 있으면 전체 화면 대신 알림으로 뜨는 것은 플랫폼 동작 | 낮음 | 결정(4): 전체 화면 유지 |
 | ring-multi | ring-multi.png | 차이 | 구성은 시안과 같다. 다만 알림을 눌러 울림 화면을 연 뒤에도 헤드업 알림이 위에 남아 시각 위쪽을 가렸다(캡처까지 10초 넘게). 전체 화면 인텐트로 뜨는 잠금 상태와 다른 경로이고 redroid라 실기기 확인이 필요 | 중간 | 결정 필요(실기기 확인) |
 | history | history.png | 수정 | 종류 아이콘이 원형 칩·종류 색 없이 맨 아이콘이었다(`.hrow .kind`) | 낮음 | 수정 |
-| together | together.png | 차이 | 아래 버튼: 시안은 반폭 유리 버튼 2개(그룹 만들기·초대 링크), 앱은 전폭 버튼 + `초대 링크로 열기` 링크 | 낮음 | 결정 필요 |
-| invite | invite.png | 차이 | 시안의 `이 그룹의 알람 N개` 목록이 없음 — 서버 `POST /invites/preview` 응답(`InvitePreview`)에 알람이 없다. 미리보기 구슬 색도 응답에 없어 가입 뒤 색과 다를 수 있음 | 중간 | 결정 필요 |
+| together | together.png | 수정 | 아래 버튼을 시안대로 반폭 유리 버튼 2개(그룹 만들기·초대 링크)로(결정 5) | 낮음 | 수정 |
+| invite | invite.png | 차이 | 시안의 `이 그룹의 알람 N개` 목록이 없음 — 서버 `POST /invites/preview` 응답(`InvitePreview`)에 알람이 없다. 미리보기 구슬 색도 응답에 없어 가입 뒤 색과 다를 수 있음 | 중간 | 결정(2): 서버 수정 대기 |
 | (가입 직후) | invite-joined-pick.png | 수정 | `참여할 알람 고르기`가 비어 있었다(그룹 알람이 푸시로 오는 동기화에만 의존) — 수락 직후 동기화. 시각도 가는 큰 숫자로 | 중간 | 수정 |
-| (가입 직후) | invite-joined-pick.png | 결정 필요 | **참여 켜기가 서버로 가지 않음**: 앱의 참여 켜기는 대기 중 참여 끄기를 취소할 때만 되고, 처음 켜기(`PUT participation optedIn=true`)는 구현돼 있지 않아 항상 `연결이 필요해요`. 가입 뒤 알람을 켤 수 없다(촬영은 API로 켬) | 높음 | 결정 필요(후속 구현) |
-| group | group.png | 수정·차이 | 알람 줄 시각을 가는 큰 숫자로 수정. 참여 중 알람 줄의 범위 요약(`해제 그룹 전체 · 스누즈 내 기기만`)은 없음. `지금 회차 응답`은 공개 응답이 있는 회차가 없어 미확인 | 낮음 | 수정 / 결정 필요 |
+| (가입 직후) | invite-joined-pick.png | 수정 | 참여 켜기가 서버로 가지 않았다 → `PUT participation` 쓰기를 넣었다(결정 1). 이 캡처는 앱 스위치로 켠 것이고 서버 `opted_in=t`를 확인했다. 예약은 서버 응답 뒤에 건다 | 높음 | 수정 |
+| group | group.png | 수정 | 알람 줄 시각을 가는 큰 숫자로, 줄마다 범위 요약(`해제 내 기기만 · 스누즈 내 기기만`)을 더했다(결정 5). `지금 회차 응답`은 공개 응답이 있는 회차가 없어 미확인 | 낮음 | 수정 |
 | members | members.png | 일치 | 멤버로 볼 때 역할은 읽기 전용 | — | — |
 | group-new | group-new.png, group-new-invite-sheet.png | 일치 | — | — | — |
 | leave-owner | leave-owner.png | 일치 | — | — | — |
 | owner-new | owner-new.png | 일치 | `다른 멤버에게 넘기기` 버튼 채움색이 조금 다름 | 낮음 | — |
-| settings | settings.png, settings-signed-out.png, settings-day.png | 차이 | 프로필 카드에 가린 이메일(`ji•••@gmail.com`) 없음, 세그먼트가 줄 전체 폭(시안은 내용 폭). `지역 형식` 줄 없음은 README의 기존 결정 | 낮음 | 결정 필요 |
+| settings | settings.png, settings-signed-out.png, settings-day.png | 수정 | 프로필 카드에 가린 이메일(`an•••@dev.invalid`, 시험 주소), 세그먼트 최대 240dp(결정 5). 이미 로그인한 기기는 다음 로그인까지 주소가 없다. settings-signed-out·settings-day는 이 수정 전 캡처. `지역 형식` 줄 없음은 README의 기존 결정 | 낮음 | 수정 |
 | readiness | readiness.png | 일치 | 로그인 전이라 기기별 적용 상태 칸 없음 | — | — |
 | (권한) | permission-notifications.png | 일치 | 시스템 알림 권한 대화상자 | — | — |
 | devices | devices.png | 수정 | `적용 상태 읽는 법` 범례 카드가 없었고 큰 숫자가 작았다(`.dev-count .big-n`) | 낮음 | 수정 |
-| device-limit | device-limit.png | 차이 | 시안은 이 기기가 꺼진 채 한도일 때의 카드, 앱 캡처는 다른 기기를 켤 때의 422 대화상자(코드 칩 없음) — 상황 차이. 시안의 카드 상황은 찍지 못했다. 이 캡처는 위 기기 화면 수정 전이다 | 낮음 | — |
-| data | data.png | 수정·차이 | 계정 알람까지 `이 기기에만 있는 알람`으로 세고 로컬 내보내기에도 넣었다(수정). 시안의 `계정(서버)` 카드는 `GET /account/data`가 최근 재인증을 요구해 처음엔 안 보임 | 중간 | 수정 / 결정 필요 |
+| device-limit | device-limit.png | 차이 | 시안은 이 기기가 꺼진 채 한도일 때의 카드, 앱 캡처는 다른 기기를 켤 때의 422 대화상자(코드 칩 없음) — 상황 차이. 시안의 카드 상황은 찍지 못했다 | 낮음 | — |
+| data | data.png, data-reauth.png | 수정 | 계정 알람까지 `이 기기에만 있는 알람`으로 세고 로컬 내보내기에도 넣었다(수정). `계정(서버)` 카드는 항상 보이고 재인증 전에는 안내와 `다시 확인하고 보기`(data-reauth), 뒤에는 수(data)(결정 3) | 중간 | 수정 |
 | delete | delete.png | 수정 | 아이콘 원(`.big-ic.danger`)과 채운 위험 버튼(`btn-danger-solid`)이 달랐다 | 낮음 | 수정 |
 | (세션 종료 안내) | session-ended.png | 일치 | 다른 기기에서 이 기기를 뺐을 때 | — | — |
 
 ## 결정 필요 목록
 
-1. **그룹 알람 참여 켜기 서버 쓰기 없음**(높음, 기능): 가입 직후·그룹 화면·편집기의 참여 켜기가 항상 `연결이 필요해요`로 끝난다. `PUT /alarms/{id}/participation`(optedIn=true, 동의는 꺼진 채) 쓰기를 I3 outbox에 더할지.
-2. 초대 미리보기의 그룹 알람 목록·구슬 색: 서버 `InvitePreview`에 필드를 더할지(서버 계약 변경), 아니면 시안에서 뺄지.
+1. 그룹 알람 참여 켜기 서버 쓰기: **결정(2026-11-02)** 구현(`ab9c022`). 스누즈·범위 변경의 서버 쓰기는 아직 없어 `연결이 필요해요`로 끝난다.
+2. 초대 미리보기의 그룹 알람 목록·구슬 색: **결정(2026-11-02)** 서버 `InvitePreview`를 먼저 고치고(다른 작업) 병합 뒤 화면을 붙인다. 대기 중.
 3. 내 데이터의 `계정(서버)` 카드: **결정(2026-11-02)** 카드는 항상 있고, 재인증 전에는 안내와 “다시 확인하고 보기”, 재인증 뒤에 수를 보인다(서버 변경 없음).
 4. 울림 화면 상태바: **결정(2026-11-02)** 전체 화면 유지, 시안 README에 기록. 에뮬레이터는 숨겨졌고 redroid에서는 보였다. 울림 화면 위 헤드업 알림이 시각을 가리는 경우가 실기기에서도 나는지는 아직 확인 필요.
 5. **결정(2026-11-02)** 함께 화면 아래 반폭 버튼 2개, 설정 세그먼트 최대 240dp, 프로필의 가린 이메일(서버 값, 가린 형태만 저장), 그룹 알람 줄의 범위 요약, 오프라인 초안 아이콘 120dp·경고색은 시안대로 맞췄다. 시간대 시트의 기기 미번역 지명은 앱 쪽 지명 표를 두지 않고 그대로 둔다.
 
 ## 찍지 못한 것·한계
+
+- **재촬영 중 찾은 버그**: 그룹을 나가도 그 알람 예약이 남아 울렸다(`7c9c95e`에서 수정, redroid에서 나간 뒤 예약 2→0 확인). 첫 전 화면 점검은 나가기를 시험하지 않아 놓쳤다.
+- **다른 앱 알림**: 같은 redroid에 `com.teamproject.synced_alarm`이 설치돼 있어 그 헤드업 알림이 캡처를 덮을 수 있다. 덮인 캡처는 다시 찍었고 그 앱은 건드리지 않았다.
 
 - **API 29(블러 없음)**: 공식 에뮬레이터가 이 VM에서 불안정해(아래) 찍지 못했다. 단색 분기는 이번 점검으로 확인되지 않았다.
 - **공식 에뮬레이터 불안정**: 1080×2400(`wm size`) 첫 세션은 25분 뒤 컨테이너 4GiB 한도에서 OOM, 그 뒤 720×1600(덮어쓰기·AVD 물리 화면 모두, swiftshader·guest GPU 모두)에서 로그인 흐름·언어 전환 중 qemu SIGSEGV(139)가 6번 났다. 로그에 원인이 없다. 로그인 후 화면은 redroid로 찍었다.
