@@ -5,6 +5,7 @@ import app.larmu.client.ApiResult
 import app.larmu.engine.EngineHost
 import app.larmu.shared.protocol.AckRequest
 import app.larmu.shared.protocol.AckStatus
+import app.larmu.shared.protocol.Envelope
 import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.ReceiverContext
 import app.larmu.shared.protocol.SessionRevoked
@@ -135,6 +136,16 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
 
     suspend fun fetch(): Result = running.withLock { pull() }
 
+    /**
+     * A group message refused for an epoch the groups no longer say: that membership period ended, and its closing message
+     * (`Groups.endMembership`, the old epoch) may be this one, read after the list. Refused, it would leave the group's alarms
+     * ringing here: the snapshot says what the account sees now — left, the alarms forgotten; joined again, every one off.
+     */
+    private fun periodOver(s: SessionStore.Session, envelope: Envelope?): Boolean {
+        val group = envelope?.groupId ?: return false
+        return network.memberships.epochs(s.userId)[group] != envelope.membershipEpoch
+    }
+
     private suspend fun pull(): Result {
         val s = network.store.session.value ?: return Result.SignedOut
         var applied = 0
@@ -171,6 +182,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                     is Handled.Done -> {
                         acks += handled.ack
                         if (handled.ack.status == AckStatus.APPLIED) applied++
+                        if (handled.ack.status == AckStatus.STALE && periodOver(s, ok?.envelope)) resync = true
                         val hint = ok?.payload as? SyncFetchHint
                         when (hint?.reason) {
                             SyncFetchReason.RESYNC -> resync = true

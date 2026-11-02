@@ -89,12 +89,14 @@ class AccountSyncTest {
     private fun gym(revision: Long) = SnapshotAlarm(AlarmDefinitionDto(alarm, AlarmScope.PERSONAL, user, null, "Gym", revision,
         ScheduleDto(1, Instant.parse("2026-10-01T00:00:00Z"), LocalTime(7, 0), 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true)), versions = emptyList())
 
-    private fun snapshot(cursor: Long, alarms: List<SnapshotAlarm>, receiving: Boolean = true, name: String = "지윤") = """{"cursor":"$cursor",""" +
+    private fun snapshot(cursor: Long, alarms: List<SnapshotAlarm>, receiving: Boolean = true, name: String = "지윤", inGroup: Boolean = true) = """{"cursor":"$cursor",""" +
         """"generatedAt":"${Clock.System.now()}","profile":{"userId":"$user","displayName":"$name","uiLanguage":"ko","formatLocale":"ko-KR",""" +
         """"displayZoneId":"Asia/Seoul","hourCycle":"H23","age16ConfirmedAt":"2026-10-01T00:00:00Z","agePolicyVersion":"2026-10","termsVersion":"draft-2026-10",""" +
         """"privacyVersion":"draft-2026-10","profileRevision":"1"},"device":${device(receiving)},"sessionEpoch":"3",""" +
-        """"groups":[{"groupId":"$group","name":"Study","revision":"1","role":"MEMBER","memberCount":2,"archived":false,"membershipEpoch":"5",""" +
-        """"shareResponse":true,"shareRevision":"1"}],"alarms":[${alarms.joinToString(",") { ProtocolJson.strict.encodeToString(SnapshotAlarm.serializer(), it) }}],"tombstones":[]}"""
+        """"groups":[${if (inGroup) groupJson else ""}],"alarms":[${alarms.joinToString(",") { ProtocolJson.strict.encodeToString(SnapshotAlarm.serializer(), it) }}],"tombstones":[]}"""
+
+    private val groupJson = """{"groupId":"$group","name":"Study","revision":"1","role":"MEMBER","memberCount":2,"archived":false,"membershipEpoch":"5",""" +
+        """"shareResponse":true,"shareRevision":"1"}"""
 
     private fun device(receiving: Boolean) = """{"deviceId":"$device","platform":"ANDROID","alarmEnabled":$receiving,"hasPushToken":true,"createdAt":"2026-10-01T00:00:00Z"}"""
 
@@ -487,5 +489,77 @@ class AccountSyncTest {
         port.refresh()
         val item = until("the list") { port.alarms.value?.firstOrNull { it.id == studyId } }
         assertEquals(group to "Study", item.group!!.id to item.group!!.name)
+    }
+
+    private fun participation(optedIn: Boolean, revision: Long) = ProtocolJson.strict.decodeFromString(app.larmu.shared.protocol.ParticipationDto.serializer(),
+        """{"alarmId":"$studyId","userId":"$user","optedIn":$optedIn,"revision":"$revision","snoozeMinutes":5,""" +
+            """"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,"dismissConsentEpoch":"0","snoozeConsentEpoch":"0"}""")
+    private fun studyAlarm(optedIn: Boolean, revision: Long) = SnapshotAlarm(study(4), versions = emptyList(), participation = participation(optedIn, revision))
+
+    /** What ends a membership period: it carries the period's own epoch (`Groups.endMembership`). */
+    private fun closing(seq: Long) = ProtocolCodec.encodeEnvelope(Envelope(ProtocolCodec.SCHEMA_VERSION,
+        "11111111-1111-4111-8111-0000000005%02d".format(seq), MessageType.PARTICIPATION_CHANGED.channel, MessageType.PARTICIPATION_CHANGED, OccurrenceId.PLAN_ALGORITHM_VERSION,
+        emptyList(), user, device, 3, group, 5, studyId, 2, seq, issuedAt = Clock.System.now(),
+        payload = ProtocolCodec.encodePayload(app.larmu.shared.protocol.ParticipationChanged(participation(false, 2)))))
+
+    /** A joined alarm's server: the first snapshot, then [ended] says the period is over. */
+    private fun membershipServer(after: String, ended: () -> Boolean): Pair<Server, () -> Int> {
+        var snapshots = 0
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(if (++snapshots == 1) snapshot(40, listOf(studyAlarm(true, 1))) else after)
+                s.path == "/sync" && s.query.startsWith("cursor=40") -> json(if (ended()) page(41, closing(41)) else page(40))
+                s.path == "/sync" -> json(page(41))
+                s.path == "/groups" -> json("""{"groups":[${if (ended()) "" else groupJson}],"groupLimit":3}""")
+                s.method == "DELETE" -> respond("", HttpStatusCode.NoContent)
+                else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+            }
+        }
+        return server to { snapshots }
+    }
+
+    /** The groups read before the closing message came (the screens read them at any time): the message is stale, the alarm must not ring on. */
+    @Test fun aGroupNoLongerListedIsLeftEvenIfItsLastMessageComesAfterTheList() = runBlocking {
+        var ended = false
+        val (server, snapshots) = membershipServer(snapshot(41, emptyList(), inGroup = false)) { ended }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        assertTrue(reserved() > 0, "joined: it rings here")
+        ended = true
+        assertTrue(net.refreshMemberships(user))
+        net.fetcher.fetch()
+        assertEquals(2, snapshots(), "a message of a period over: what the account sees is read again")
+        assertEquals(0, reserved(), "the alarm of a group left: nothing armed")
+        assertNull(EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId) })
+    }
+
+    /** Left and joined again before the closing message came: the new period starts with every alarm off. */
+    @Test fun aGroupJoinedAgainKeepsNoParticipationOfThePeriodBefore() = runBlocking {
+        var ended = false
+        val (server, snapshots) = membershipServer(snapshot(41, listOf(studyAlarm(false, 2)))) { ended }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        assertTrue(reserved() > 0, "joined: it rings here")
+        ended = true
+        net.memberships.put(user, group, 6)
+        net.fetcher.fetch()
+        assertEquals(2, snapshots())
+        assertEquals(0, reserved(), "the new period's participation is off")
+        assertEquals(false, EngineHost.get(context).withLedger { it!!.loadConsent(ns, studyId, user)!!.confirmed.optedIn })
+    }
+
+    /** The sheet promises the reservations go at once (`grp_leave…`): not at the next sync. */
+    @Test fun leavingAGroupCancelsItsAlarmsHereAtOnce() = runBlocking {
+        var ended = false
+        val (server, _) = membershipServer(snapshot(41, emptyList(), inGroup = false)) { ended }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        assertTrue(reserved() > 0, "joined: it rings here")
+        ended = true
+        val answer = AndroidGroupsPort(net).leave(group, null, false)
+        assertIs<app.larmu.ui.platform.GroupResult.Ok<Unit>>(answer)
+        until("the reservations gone") { reserved().takeIf { it == 0 } }
+        until("the alarm forgotten") { EngineHost.get(context).withLedger { l -> true.takeIf { l!!.loadRecord(ns, studyId) == null } } }
+        Unit
     }
 }
