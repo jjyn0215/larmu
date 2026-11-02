@@ -100,8 +100,9 @@ fun BoxScope.FloatingTabBar(
     ) {
         Box(Modifier.fillMaxWidth()) {
             BottomFade(Modifier.align(Alignment.BottomCenter))
+            // At the bottom of the fade, not at its top (emulator 2026-10-29: the bar floated ~70dp up with the inset).
             Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = navigationBottom() + 10.dp),
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = navigationBottom() + 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

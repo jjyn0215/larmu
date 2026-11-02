@@ -1,5 +1,9 @@
 package app.larmu.ui.together
 
+import app.larmu.ui.components.BigTime
+import app.larmu.ui.theme.Numeral
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.larmu.ui.app.LocalAppClock
@@ -239,16 +244,24 @@ private fun Choose(groupId: String, groupName: String, color: Int?, onDone: () -
         GlassList(Modifier.padding(top = Dimens.section)) {
             alarms.forEachIndexed { i, a ->
                 if (i > 0) Divider()
-                ListRow(format.text(a.time) + "  " + a.title, daysText(a.weekdays) + " · " + stringResource(if (a.participating) Res.string.inv_willRing else Res.string.inv_wontRing),
-                    trailing = {
-                        LarmuSwitch(a.participating, { on ->
-                            scope.launch {
-                                if (ports.participation.setParticipating(a.id, on) == ParticipationResult.NeedsConnection) {
-                                    snackbar.show(UiText.of(Res.string.offline_write).load(resources))
-                                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        // css `.t1`: the row's thin numerals, then the name (as 그룹 and 초대's alarm rows).
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BigTime(a.time, Numeral.ROW, format = format)
+                            AppText(a.title, style = type.body.copy(fontWeight = FontWeight(550)))
+                        }
+                        AppText(daysText(a.weekdays) + " · " + stringResource(if (a.participating) Res.string.inv_willRing else Res.string.inv_wontRing),
+                            style = type.caption, color = LocalLiveColors.current.ink2)
+                    }
+                    LarmuSwitch(a.participating, { on ->
+                        scope.launch {
+                            if (ports.participation.setParticipating(a.id, on) == ParticipationResult.NeedsConnection) {
+                                snackbar.show(UiText.of(Res.string.offline_write).load(resources))
                             }
-                        }, contentDescription = a.title + " " + join)
-                    })
+                        }
+                    }, contentDescription = a.title + " " + join)
+                }
             }
         }
     }

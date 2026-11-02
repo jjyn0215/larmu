@@ -1,5 +1,7 @@
 package app.larmu.ui.together
 
+import app.larmu.ui.components.BigTime
+import app.larmu.ui.theme.Numeral
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -313,7 +315,11 @@ private fun GroupAlarms(alarms: List<AlarmItem>, archived: Boolean, onAlarm: (St
                         .clearAndSetSemantics { contentDescription = label; role = Role.Button; onClick { onAlarm(a.id); true } }
                         .padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                 ) {
-                    AppText(format.text(a.time) + "  " + a.title, style = type.body.copy(fontWeight = FontWeight(550)))
+                    // css `.t1`: the row's thin numerals (`UI.bigTime … tm-row`), then the name.
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BigTime(a.time, Numeral.ROW, format = format)
+                        AppText(a.title, style = type.body.copy(fontWeight = FontWeight(550)))
+                    }
                     AppText(daysText(a.weekdays), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
                 }
                 LarmuSwitch(a.participating, { on ->

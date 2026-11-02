@@ -22,12 +22,12 @@ import kotlin.coroutines.resume
 class AndroidParticipationPort(context: Context, private val alarms: AndroidAlarmsPort) : ParticipationPort {
     private val context = context.applicationContext
 
-    override suspend fun groupAlarm(alarmId: String): GroupAlarmEdit? = onEngine { core -> core.groupAlarm(alarmId)?.toEdit() }
+    override suspend fun groupAlarm(alarmId: String): GroupAlarmEdit? = onEngine { core -> core.groupAlarm(alarmId)?.toEdit()?.named() }
 
     override suspend fun revokeConsent(alarmId: String, types: Set<ActionType>): GroupAlarmEdit? = onEngine { core ->
         core.revokeConsent(alarmId, types) ?: return@onEngine null
         alarms.publish(core)
-        core.groupAlarm(alarmId)?.toEdit()
+        core.groupAlarm(alarmId)?.toEdit()?.named()
     }
 
     override suspend fun setParticipating(alarmId: String, on: Boolean): ParticipationResult = onEngine { core ->
@@ -67,7 +67,13 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
 
     private fun done(core: EngineCore, alarmId: String, revoked: Boolean, onlyLeft: Boolean = false): ParticipationResult {
         alarms.publish(core)
-        return core.groupAlarm(alarmId)?.let { ParticipationResult.Done(it.toEdit(), revoked, onlyLeft) } ?: ParticipationResult.Failed
+        return core.groupAlarm(alarmId)?.let { ParticipationResult.Done(it.toEdit().named(), revoked, onlyLeft) } ?: ParticipationResult.Failed
+    }
+
+    /** Its group's name as the last full group list had it (I3-5, as the alarm list's cards); empty before one was read. */
+    private fun GroupAlarmEdit.named(): GroupAlarmEdit {
+        val userId = app.larmu.net.SessionStore.get(context).session.value?.userId ?: return this
+        return copy(groupName = app.larmu.net.MembershipEpochs(context).names(userId)[groupId].orEmpty())
     }
 
     /** Runs [block] on the engine thread; null when it failed (logged by the host). */

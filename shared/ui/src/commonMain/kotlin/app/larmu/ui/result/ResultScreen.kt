@@ -26,6 +26,9 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +63,8 @@ import app.larmu.ui.platform.AlarmSync
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.alarm_default
+import app.larmu.ui.resources.res_addName
 import app.larmu.ui.resources.app_res_failed
 import app.larmu.ui.resources.common_later
 import app.larmu.ui.resources.common_ok
@@ -135,7 +140,15 @@ fun ResultScreen(
                             Icon(LarmuIcons.alert, contentDescription = null, size = 26.dp, tint = rememberColor(c.warn))
                         }
                     } else {
-                        Box(Modifier.size(52.dp).background(c.accent, CircleShape), contentAlignment = Alignment.Center) {
+                        // css `.res-mark`: box-shadow 0 0 0 6px arc-b 18%, 0 0 24px arc-b 45%.
+                        Box(
+                            Modifier.size(52.dp).drawBehind {
+                                val r = size.minDimension / 2
+                                drawCircle(Brush.radialGradient(listOf(c.arcB.copy(alpha = 0.45f), Color.Transparent), center, r + 24.dp.toPx()), r + 24.dp.toPx())
+                                drawCircle(c.arcB.copy(alpha = 0.18f), r + 6.dp.toPx())
+                            }.background(c.accent, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Icon(LarmuIcons.check, contentDescription = null, size = 26.dp, tint = rememberColor(c.onAccent))
                         }
                     }
@@ -179,7 +192,9 @@ fun ResultScreen(
                 if (item.group == null) {
                     // Personal alarms rename through the editor's save path (A3 이관 1: CAS, drafts); group alarms are A6's.
                     FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.Center) {
-                        NameChip(LarmuText.res_nameIs(name = item.title).resolve(), onEditName)
+                        // Saved without a name it carries the default one: 이름 붙이기 (design `res.addName`).
+                        val unnamed = item.title == stringResource(Res.string.alarm_default)
+                        NameChip(if (unnamed) stringResource(Res.string.res_addName) else LarmuText.res_nameIs(name = item.title).resolve(), onEditName)
                     }
                 }
             }

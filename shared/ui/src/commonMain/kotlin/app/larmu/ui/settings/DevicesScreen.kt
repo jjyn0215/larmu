@@ -1,5 +1,15 @@
 package app.larmu.ui.settings
 
+import app.larmu.ui.resources.st_legend
+import app.larmu.ui.resources.st_d_queued
+import app.larmu.ui.resources.st_d_saved
+import app.larmu.ui.resources.st_d_delivered
+import app.larmu.ui.resources.st_d_applied
+import app.larmu.ui.resources.st_d_failed
+import app.larmu.ui.resources.st_d_off
+import app.larmu.ui.components.ApplyStatusIcon
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -128,7 +138,9 @@ fun DevicesScreen(onBack: () -> Unit) {
                 return@Column
             }
             Row(Modifier.padding(top = 8.dp, start = 4.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppText(o.active.toString(), style = type.titleM.copy(fontWeight = FontWeight(300)))
+                // css `.dev-count .big-n`: min(3.5rem, 72px), the thin numerals.
+                val big = with(LocalDensity.current) { if (56.sp.toDp() > 72.dp) 72.dp.toSp() else 56.sp }
+                AppText(o.active.toString(), style = type.titleM.copy(fontSize = big, lineHeight = big, fontWeight = FontWeight(200)))
                 AppText("/ ${o.limit}", style = type.body, color = live.ink2)
                 AppText(stringResource(Res.string.dev_countLabel), style = type.label, color = live.ink2)
             }
@@ -165,7 +177,20 @@ fun DevicesScreen(onBack: () -> Unit) {
                     })
                 }
             }
-            Hint(stringResource(Res.string.st_notRingLong))
+            // css `.card.legend`: how to read the apply states, then what 적용됨 does not mean.
+            Card(Modifier.padding(top = Dimens.section)) {
+                CardTitle(stringResource(Res.string.st_legend))
+                listOf(ApplyStatus.QUEUED to Res.string.st_d_queued, ApplyStatus.SAVED to Res.string.st_d_saved, ApplyStatus.DELIVERED to Res.string.st_d_delivered,
+                    ApplyStatus.APPLIED to Res.string.st_d_applied, ApplyStatus.FAILED to Res.string.st_d_failed, ApplyStatus.OFF to Res.string.st_d_off).forEach { (status, line) ->
+                    Row(Modifier.heightIn(min = 36.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ApplyStatusIcon(status, label = null)
+                        AppText(stringResource(status.label), style = type.label.copy(fontWeight = FontWeight(650)))
+                        AppText(stringResource(line), style = type.caption, color = live.ink2)
+                    }
+                }
+                AppText(stringResource(Res.string.st_notRingLong), Modifier.padding(top = 10.dp), style = type.label, color = live.ink2)
+            }
             Hint(stringResource(Res.string.dev_inactive90))
         }
     }

@@ -64,7 +64,8 @@ class AndroidRightsPort(
     private var exportFor: String? = null
 
     override suspend fun localSummary(): LocalSummary = onEngine { core ->
-        val alarms = core.alarmSummaries(TestRings.ids(context)).orEmpty().count { it.definition.groupId == null }
+        // This install's alarms only (its own namespace): the account's personal alarms are the account card's (emulator 2026-10-29).
+        val alarms = core.localAlarmSummaries(TestRings.ids(context)).orEmpty().size
         LocalSummary(alarms, history.read(core).orEmpty().count { it.source == HistorySource.DEVICE })
     } ?: LocalSummary(0, 0)
 
@@ -76,7 +77,7 @@ class AndroidRightsPort(
 
     override suspend fun exportLocal(): Boolean {
         val json = onEngine { core ->
-            val alarms = core.alarmSummaries(TestRings.ids(context)).orEmpty().filter { it.definition.groupId == null }.map { it.toItem() }
+            val alarms = core.localAlarmSummaries(TestRings.ids(context)).orEmpty().map { it.toItem() }
             localExportJson(Clock.System.now(), AndroidPrefs.read(context), alarms, history.read(core).orEmpty())
         } ?: return false
         return files.save("larmu-this-device.json", "application/json", json.encodeToByteArray())

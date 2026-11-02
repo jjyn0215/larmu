@@ -1,5 +1,8 @@
 package app.larmu.ui.history
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -191,13 +194,24 @@ private fun HistoryRow(e: HistoryEntry) {
             AppText(stringResource(kind) + " · " + e.title, style = type.bodyS.copy(fontWeight = FontWeight(600)))
             AppText(detail(e), style = type.caption, color = LocalLiveColors.current.ink2)
         }
-        SourceIcon(icon, stringResource(if (e.source == HistorySource.DEVICE) Res.string.hist_srcDevice else Res.string.hist_srcAccount))
+        SourceIcon(icon, e.kind, stringResource(if (e.source == HistorySource.DEVICE) Res.string.hist_srcDevice else Res.string.hist_srcAccount))
     }
 }
 
+/** css `.hrow .kind`: the kind's icon in a 36dp chip circle, in the kind's colour (`.k-dismiss` ok, `.k-snooze` accent ink, …). */
 @Composable
-private fun SourceIcon(icon: LarmuIcon, label: String) {
-    Icon(icon, contentDescription = label, size = 20.dp)
+private fun SourceIcon(icon: LarmuIcon, kind: HistoryKind, label: String) {
+    val c = LocalAppColors.current
+    val tint = when (kind) {
+        HistoryKind.DISMISS -> c.ok
+        HistoryKind.SNOOZE -> c.accentInk
+        HistoryKind.TIMEOUT, HistoryKind.UNKNOWN -> c.warn
+        HistoryKind.APPLIED -> c.group
+        HistoryKind.TEST -> c.ink
+    }
+    Box(Modifier.size(36.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = label, size = 20.dp, tint = rememberColor(tint))
+    }
 }
 
 /** design `histRow` KIND lines. */

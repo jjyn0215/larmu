@@ -1,5 +1,11 @@
 package app.larmu.ui.settings
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import app.larmu.ui.glass.rememberColor
+import app.larmu.ui.theme.LocalAppColors
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -165,7 +171,10 @@ fun DeleteAccountScreen(onBack: () -> Unit, onExportFirst: () -> Unit, onDone: (
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
             if (step == DeleteStep.FAILED) Note(LarmuIcons.wifiOff, stringResource(Res.string.del_failed) + " · ", stringResource(Res.string.del_failedBody), Modifier.padding(top = 8.dp))
             Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(LarmuIcons.trash, contentDescription = null, size = 32.dp)
+                // css `.big-ic.danger`: a 72dp chip circle, the icon in the danger colour.
+                Box(Modifier.size(72.dp).background(LocalAppColors.current.chip, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(LarmuIcons.trash, contentDescription = null, size = 32.dp, tint = rememberColor(LocalAppColors.current.danger))
+                }
                 AppText(stringResource(Res.string.del_heroTitle), Modifier.padding(top = 10.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
                 AppText(stringResource(Res.string.del_heroSub), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             }
@@ -194,7 +203,7 @@ fun DeleteAccountScreen(onBack: () -> Unit, onExportFirst: () -> Unit, onDone: (
             LarmuButton(stringResource(Res.string.del_exportFirst), onExportFirst, Modifier.padding(top = Dimens.section).fillMaxWidth(), kind = ButtonKind.GLASS,
                 size = ButtonSize.LARGE, icon = LarmuIcons.download)
             LarmuButton(stringResource(Res.string.del_reauthGo), { if (guard.requireOnline()) reauth = true }, Modifier.padding(top = 10.dp).fillMaxWidth(),
-                kind = ButtonKind.DANGER, size = ButtonSize.LARGE)
+                kind = ButtonKind.DANGER_SOLID, size = ButtonSize.LARGE) // design `del-go`: btn-danger-solid
         }
     }
     val pickingGroup = handovers.firstOrNull { it.group.id == picking }

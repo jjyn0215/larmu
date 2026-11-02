@@ -42,7 +42,7 @@ fun BigTime(
     val ink2 = LocalAppColors.current.ink2
     val text = buildAnnotatedString {
         // css `.tm .ap`: .34em, 500, raised .9em, .22em apart from the digits.
-        val ap = SpanStyle(fontSize = 0.34.em, fontWeight = FontWeight(500), letterSpacing = 0.em, color = ink2, baselineShift = BaselineShift(0.9f))
+        val ap = SpanStyle(fontSize = 0.34.em, fontWeight = FontWeight(500), letterSpacing = 0.em, color = ink2, baselineShift = BaselineShift(AP_RAISE))
         if (parts.ap != null && parts.apFirst) { withStyle(ap) { append(parts.ap) }; append(HAIR_SPACE) }
         append(parts.main)
         if (parts.ap != null && !parts.apFirst) { append(HAIR_SPACE); withStyle(ap) { append(parts.ap) } }
@@ -57,3 +57,10 @@ fun BigTime(
 }
 
 private const val HAIR_SPACE = " "
+
+/**
+ * css `.tm .ap { vertical-align: .9em }` — .9em of the marker's own size (.34em), i.e. .306em of the digits — as a
+ * [BaselineShift] multiplier here: Android scales it by the surrounding digits' ascent, desktop by the span's own size
+ * (emulator 2026-10-29: with .9 on Android 오전/AM floated above the digits).
+ */
+internal expect val AP_RAISE: Float

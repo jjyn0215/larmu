@@ -1,5 +1,7 @@
 package app.larmu.ui.together
 
+import app.larmu.ui.components.BigTime
+import app.larmu.ui.theme.Numeral
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -177,7 +179,11 @@ private fun CheckRow(a: AlarmItem, on: Boolean, onChange: (Boolean) -> Unit) {
             contentAlignment = Alignment.Center,
         ) { if (on) Icon(LarmuIcons.check, contentDescription = null, size = 16.dp, tint = rememberColor(c.onAccent)) }
         Column(Modifier.weight(1f)) {
-            AppText(format.text(a.time) + "  " + a.title, style = type.body.copy(fontWeight = FontWeight(550)))
+            // css `.t1`: the time in the row's thin numerals (`UI.bigTime … tm thin tm-row`), then the name.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BigTime(a.time, Numeral.ROW, format = format)
+                AppText(a.title, style = type.body.copy(fontWeight = FontWeight(550)))
+            }
             AppText(daysText(a.weekdays), style = type.caption, color = LocalLiveColors.current.ink2)
         }
     }

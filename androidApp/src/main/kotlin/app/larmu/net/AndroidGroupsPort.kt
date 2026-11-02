@@ -119,7 +119,8 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
     override suspend fun acceptInvite(token: String, displayName: String): GroupResult<GroupSummary> = signedIn {
         rename(displayName)?.let { return it }
         when (val r = api.acceptInvite(token, newIdempotencyKey())) {
-            is ApiResult.Ok -> GroupResult.Ok(r.value.summary()).also { refresh() }
+            // The group's alarms come with the sync: started now, so 참여할 알람 고르기 lists them without waiting for a push.
+            is ApiResult.Ok -> GroupResult.Ok(r.value.summary()).also { refresh(); network.sync() }
             is ApiResult.Failure -> r.result()
         }
     }

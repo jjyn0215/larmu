@@ -122,7 +122,8 @@ private fun BigField(value: Int, range: IntRange, onValue: (Int) -> Unit, unit: 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val size = cappedSp(64.sp, 84.dp)
-        NumberField(value, range, onValue, "$unit (${range.first}–${range.last})", with(LocalDensity.current) { (size * 1.2f).toDp() }, size, FontWeight(LocalAppTypography.current.numeral(app.larmu.ui.theme.Numeral.DIAL).fontWeight?.weight ?: 200))
+        // css `.tf-big input { width: 1.9em }`.
+        NumberField(value, range, onValue, "$unit (${range.first}–${range.last})", with(LocalDensity.current) { (size * 1.9f).toDp() }, size, FontWeight(LocalAppTypography.current.numeral(app.larmu.ui.theme.Numeral.DIAL).fontWeight?.weight ?: 200))
         AppText(unit, Modifier.clearAndSetSemantics { }, style = LocalAppTypography.current.caption, color = LocalLiveColors.current.ink2)
     }
 }

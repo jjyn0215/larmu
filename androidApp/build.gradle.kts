@@ -35,8 +35,12 @@ android {
             buildConfigField("boolean", "DEV_AUTH", providers.gradleProperty("larmuDevAuth").getOrElse("false"))
         }
     }
+    // -PlarmuFirebase=false (debug): built without the variant's google-services.json — no FCM and no Google sign-in, for a
+    // local development server with -PlarmuDevAuth=true that must not touch the production Firebase project (2026-10-29).
+    val withFirebase = providers.gradleProperty("larmuFirebase").getOrElse("true").toBoolean()
     buildTypes.forEach { type ->
-        val firebase = googleServices(file("src/${type.name}/google-services.json"), "app.larmu" + (type.applicationIdSuffix ?: ""))
+        val firebase = if (withFirebase || type.name != "debug") googleServices(file("src/${type.name}/google-services.json"), "app.larmu" + (type.applicationIdSuffix ?: ""))
+            else FirebaseConfig()
         type.buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"${firebase.webClientId}\"")
         type.buildConfigField("String", "FIREBASE_API_KEY", "\"${firebase.apiKey}\"")
         // I2: the resources the google-services plugin would make, so FirebaseInitProvider sets up FCM (no plugin, no Analytics).
