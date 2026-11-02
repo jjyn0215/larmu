@@ -51,7 +51,7 @@ class GroupEditorViewModel(
     sealed interface Outcome {
         /** [left]: this save left the alarm; [revoked]: consents went with it; [onlyLeft]: scope/snooze changes were dropped. */
         data class Saved(val alarm: GroupAlarmEdit, val left: Boolean, val revoked: Boolean, val onlyLeft: Boolean = false) : Outcome
-        /** Joining, scopes or the snooze length need the server, and there is none to write to: the draft stays. */
+        /** Joining, scopes or the snooze length need the server, and there is none to write to, or a join still waits for its answer: the draft stays. */
         data object NeedsConnection : Outcome
         /** The schedule change is kept as a draft (offline); the confirmed schedule keeps ringing (design `draftQueued`). */
         data class Drafted(val alarmId: String) : Outcome
@@ -173,7 +173,7 @@ class GroupEditorViewModel(
 
     /**
      * 저장 keeps all it was asked to or nothing (A6 review High-1). My settings go first when they changed: if they need the
-     * server and there is none (joining, scopes, the snooze length offline), nothing is saved — not the schedule draft
+     * server and there is none (joining, scopes, the snooze length with no account), nothing is saved — not the schedule draft
      * either — and the editor stays with both ([Outcome.NothingSaved]). Then the schedule change: taken by the server, or kept
      * as a draft the editor knows at once ([kept], its base for the next save). Doing it the other way round could keep a
      * draft and then stop, with the editor still open on settings it could not save.

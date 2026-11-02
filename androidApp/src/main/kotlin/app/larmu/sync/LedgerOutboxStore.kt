@@ -54,7 +54,7 @@ class LedgerOutboxStore(private val ledger: LocalLedger, private val ns: String,
         val latest = error?.latestAlarm?.definition?.takeIf { it.alarmId == write.alarmId }?.toDomain()
         val participation = error?.participation?.takeIf { it.alarmId == write.alarmId && it.userId == ownerUserId }?.toDomain()
         return ledger.refuseAlarmWrite(ns, entry.id, DraftPolicy.outcome(status, error?.code), latest, participation, Clock.System.now(),
-            currentRevision = error?.currentRevision, sentKey = entry.idempotencyKey, status = status)
+            currentRevision = error?.currentRevision, sentKey = entry.idempotencyKey, status = status, userId = ownerUserId)
     }
 
     override fun completeConsentRevoke(entry: OutboxEntry, answer: ParticipationDto) {

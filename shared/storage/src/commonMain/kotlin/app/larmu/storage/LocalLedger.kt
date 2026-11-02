@@ -33,6 +33,7 @@ import app.larmu.shared.domain.PlannedOccurrence
 import app.larmu.shared.domain.ReconcileAction
 import app.larmu.shared.domain.ReconcileDecision
 import app.larmu.shared.domain.Reconciler
+import app.larmu.shared.domain.ReconsentCas
 import app.larmu.shared.domain.RevisionGuard
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleTimeline
@@ -379,9 +380,52 @@ class LocalLedger(
         true
     }
 
-    /** Whether this member last chose to take part in [alarmId] by a write still open (its latest row); null with none open. */
-    fun wantedParticipating(ns: String, alarmId: String): Boolean? =
-        sync.selectOpenWrites(ns, participationAggregate(alarmId)).executeAsList().lastOrNull()?.let { decodeWrite(it.payload).participation?.optedIn }
+    /**
+     * My settings of the group alarm [alarmId] saved here (FR-010/011): what the server is to have — taking part as chosen last,
+     * [snoozeMinutes], the scopes — a participation write on the revision known, the consents as they stand here: off while a
+     * revoke waits, on with a provisional grant (FR-025; `consentConfirmed`: the two-step sheet said yes, [grantConsentLocally]). It
+     * waits for the alarm's revokes, whose answers move it ([followRevokes]); a change elsewhere meets it as a 409 and wins (D6).
+     * A grant no longer on its base is refused here (it never goes on a newer one, [ReconsentCas]). False with nothing to write.
+     */
+    fun writeMySettings(
+        ns: String, alarmId: String, userId: String, snoozeMinutes: Int, dismissScope: ActionScope, snoozeScope: ActionScope, idempotencyKey: String, now: Instant,
+    ): Boolean = db.transactionWithResult {
+        val c = (loadConsent(ns, alarmId, userId) ?: LocalConsent(Participation(alarmId, userId, false, 0, null))).let { settleGrant(ns, it) }
+        val leaving = optOutPending(ns, alarmId)
+        val takingPart = wantedParticipating(ns, alarmId) ?: (c.confirmed.optedIn && !leaving)
+        val granted = c.pendingGrant?.types.orEmpty()
+        fun on(t: ActionType) = takingPart && (c.allows(t) || t in granted)
+        fun scope(t: ActionType, chosen: ActionScope) = if (on(t)) chosen else ActionScope.SELF_DEVICES
+        val body = ParticipationUpdate(takingPart, snoozeMinutes, scope(ActionType.DISMISS, dismissScope), scope(ActionType.SNOOZE, snoozeScope), on(ActionType.DISMISS), on(ActionType.SNOOZE),
+            c.confirmed.revision, consentConfirmed = takingPart && granted.isNotEmpty())
+        val last = sync.selectOpenWrites(ns, participationAggregate(alarmId)).executeAsList().lastOrNull()?.let { decodeWrite(it.payload).participation }
+        val same = if (last != null) last.copy(baseRevision = body.baseRevision) == body else body.says(standing(c, leaving))
+        if (same) return@transactionWithResult false
+        check(queueWrite(ns, participationAggregate(alarmId), AlarmWrite(AlarmWrite.Op.PARTICIPATION, alarmId, body.baseRevision, participation = body), idempotencyKey, now)) {
+            "duplicate idempotency key $idempotencyKey"
+        }
+        true
+    }
+
+    /** Where the server ends up with what is queued anyway: the unsent revokes, a leave. */
+    private fun standing(c: LocalConsent, leaving: Boolean) = ConsentPolicy.revoke(c.confirmed, c.pendingRevoke).let { if (leaving) it.copy(optedIn = false) else it }
+
+    /** A provisional grant whose revokes were all answered: still on its base it may go; otherwise it is refused now, the server's value adopted. */
+    private fun settleGrant(ns: String, c: LocalConsent): LocalConsent {
+        if (c.pendingGrant == null || c.pendingRevoke.isNotEmpty()) return c
+        val base = c.reconsentBase() as? ReconsentCas.Base.Rejected ?: return c
+        return c.rejectGrant(base.server).also { saveConsent(ns, it) }
+    }
+
+    /** What this member last chose for [alarmId] by a write still open: its latest row, unless a leave came after it. Null with none. */
+    fun wantedParticipation(ns: String, alarmId: String): ParticipationUpdate? {
+        val last = sync.selectOpenWrites(ns, participationAggregate(alarmId)).executeAsList().lastOrNull() ?: return null
+        if (sync.selectOpenOptOut(ns, alarmId).executeAsOneOrNull()?.let { it.id > last.id } == true) return null
+        return decodeWrite(last.payload).participation
+    }
+
+    /** Whether this member last chose to take part in [alarmId] by a write still open; null with none open. */
+    fun wantedParticipating(ns: String, alarmId: String): Boolean? = wantedParticipation(ns, alarmId)?.optedIn
 
     /** The snooze length this device last chose for [alarmId]: its latest write still open, else the confirmed one. */
     fun wantedSnoozeMinutes(ns: String, alarmId: String, userId: String): Int? =
@@ -434,13 +478,35 @@ class LocalLedger(
         val (row, sent) = openWrite(ns, outboxId, sentKey) ?: return@transactionWithResult false
         require(sent.op == AlarmWrite.Op.PARTICIPATION && answer.alarmId == sent.alarmId) { "answer for another write" }
         sync.markOutboxDone(row.id)
-        applyServerConsent(ns, answer)
-        waitingBehind(ns, row)?.let { w ->
+        takeOwnAnswer(ns, sent.participation!!, answer)
+        val leave = sync.selectOpenOptOut(ns, answer.alarmId).executeAsOneOrNull()
+        // What waited behind a leave queued since goes on that leave's answer ([followLeave]).
+        waitingBehind(ns, row)?.takeIf { leave == null || leave.id > it.id }?.let { w ->
             val next = decodeWrite(w.payload)
             val wanted = next.participation!!
             follow(w, if (wanted.says(answer)) null else next.copy(baseRevision = answer.revision, participation = wanted.copy(baseRevision = answer.revision)))
         }
         true
+    }
+
+    /**
+     * The answer to my own write [sent]: the confirmed value if newer. A grant it carried ends with it ([LocalConsent.acceptGrant]);
+     * one made since waits in what is queued behind, on this answer. A leave queued since moves past it ([followOwnWrite]).
+     */
+    private fun takeOwnAnswer(ns: String, sent: ParticipationUpdate, answer: Participation) {
+        val local = loadConsent(ns, answer.alarmId, answer.userId) ?: return applyServerConsent(ns, answer).let {}
+        val grant = local.pendingGrant
+        val carried = grant?.types.orEmpty().filter { sent.consentConfirmed && sent.allows(it) }.toSet()
+        val next = when {
+            carried.isEmpty() -> local.applyServer(answer).first
+            else -> local.copy(pendingGrant = grant!!.copy(types = carried)).acceptGrant(answer).let { taken ->
+                val later = grant.types - carried
+                if (later.isEmpty()) taken
+                else taken.copy(pendingGrant = PendingGrant(later, taken.confirmed.revision, ActionType.entries.filter { taken.confirmed.allows(it) }.toSet(), emptySet()))
+            }
+        }
+        saveConsent(ns, next)
+        if (next.confirmed.revision > local.confirmed.revision) followOwnWrite(ns, local.confirmed, next.confirmed)
     }
 
     /** Whether the server's [p] already is what this write asks for, whatever its base. */
@@ -462,7 +528,7 @@ class LocalLedger(
      */
     fun refuseAlarmWrite(
         ns: String, outboxId: Long, outcome: DraftPolicy.Outcome, latest: AlarmDefinition?, latestParticipation: Participation?, now: Instant,
-        currentRevision: Long? = null, sentKey: String? = null, status: Int? = null,
+        currentRevision: Long? = null, sentKey: String? = null, status: Int? = null, userId: String? = null,
     ): Boolean = db.transactionWithResult {
         if (outcome !is DraftPolicy.Outcome.Rejected && outcome != DraftPolicy.Outcome.Conflict) return@transactionWithResult false
         val (row, sent) = openWrite(ns, outboxId, sentKey) ?: return@transactionWithResult false
@@ -476,7 +542,14 @@ class LocalLedger(
         when {
             sent.op == AlarmWrite.Op.PARTICIPATION -> {
                 val server = latestParticipation?.takeIf { it.alarmId == sent.alarmId }
-                server?.let { applyServerConsent(ns, it) }
+                // A grant it carried is refused with it: the server's value adopted, 재동의 미반영 until the next save (never sent again on a newer base).
+                val local = (server?.userId ?: userId)?.let { loadConsent(ns, sent.alarmId, it) }
+                val refusedGrant = local?.pendingGrant != null && (sent.participation!!.consentConfirmed || wanted.participation?.consentConfirmed == true)
+                when {
+                    refusedGrant && server != null -> rejectConsentGrant(ns, server)
+                    refusedGrant -> saveConsent(ns, local!!.rejectGrant(local.confirmed))
+                    else -> server?.let { applyServerConsent(ns, it) }
+                }
                 // A join changes only whether this member takes part, so a revision that moved (the leave's answer, a change on the
                 // web) does not undo it: it goes again on the server's value, keeping what that says. Everything else gives way (D6).
                 val rejoin = wanted.participation!!.takeIf { it.optedIn && outcome == DraftPolicy.Outcome.Conflict && server != null && !server.optedIn && server.revision != sent.baseRevision }
@@ -1057,6 +1130,7 @@ class LocalLedger(
             ?: (LocalConsent(server, queuedConsentRevokes(ns, server.alarmId)) to Outcome.APPLIED)
         if (outcome == Outcome.APPLIED) {
             saveConsent(ns, next)
+            followRevokes(ns, before?.confirmed, next.confirmed, onlyHeld = true)
             followServer(ns, before?.confirmed, next.confirmed, before?.pendingGrant)
         }
         next to outcome
@@ -1079,7 +1153,42 @@ class LocalLedger(
         sync.markOutboxDone(outboxId)
         saveConsent(ns, settled)
         if (settled.confirmed.revision > (before?.confirmed?.revision ?: -1)) followServer(ns, before?.confirmed, settled.confirmed)
+        followRevokes(ns, before?.confirmed, settled.confirmed, onlyHeld = false)
+        // Its last revoke answered: the grant behind it is judged now (D6: another write in between refuses it, and what was queued with it gives way too).
+        val queued = sync.selectOpenWrite(ns, participationAggregate(answer.alarmId)).executeAsOneOrNull() != null
+        if (queued && settled.pendingGrant != null && settleGrant(ns, settled).pendingGrant == null) sync.endOpenWrites(REVISION_CONFLICT, ns, participationAggregate(answer.alarmId))
         loadConsent(ns, answer.alarmId, answer.userId)
+    }
+
+    /**
+     * The server's value went from [before] to [after], or a revoke of mine was answered: my settings still queued keep up. A consent
+     * off here stays off in them, a grant only while provisional (a revoke of it: it may already be its answer); nothing left to
+     * ask of the server, the row ends. When the change is only revokes (mine, or elsewhere: `revokedOnly`, as a leave moves) they
+     * go on its revision, as a new request. A join is left alone: what it carries was chosen after the revokes. [onlyHeld]: from a
+     * server value, which comes at any time, only rows held behind a revoke — anything else may be on its way; a revoke's answer
+     * comes from the sender, one row at a time, so nothing is.
+     */
+    private fun followRevokes(ns: String, before: Participation?, after: Participation, onlyHeld: Boolean) {
+        val rows = sync.selectOpenWrites(ns, participationAggregate(after.alarmId)).executeAsList()
+        if (rows.isEmpty() || !after.optedIn) return
+        val c = loadConsent(ns, after.alarmId, after.userId) ?: return
+        val leave = sync.selectOpenOptOut(ns, after.alarmId).executeAsOneOrNull()
+        val moved = before != null && before.revision != after.revision && revokedOnly(before, after)
+        val granted = c.pendingGrant?.types.orEmpty()
+        for (row in rows) {
+            if ((leave != null && leave.id < row.id) || (onlyHeld && !heldByRevoke(ns, after.alarmId, row.id))) continue
+            val write = decodeWrite(row.payload)
+            val p = write.participation?.takeIf { it.optedIn } ?: continue
+            fun on(t: ActionType) = p.allows(t) && (c.allows(t) || t in granted)
+            fun scope(t: ActionType) = if (on(t)) p.scope(t) else ActionScope.SELF_DEVICES
+            val base = if (moved && p.baseRevision == before!!.revision) after.revision else p.baseRevision
+            val next = p.copy(dismissScope = scope(ActionType.DISMISS), snoozeScope = scope(ActionType.SNOOZE), allowRemoteDismiss = on(ActionType.DISMISS), allowRemoteSnooze = on(ActionType.SNOOZE),
+                baseRevision = base, consentConfirmed = p.consentConfirmed && granted.isNotEmpty())
+            when {
+                next.says(standing(c, leaving = false)) -> sync.markOutboxDone(row.id)
+                next != p -> sync.rebaseOutbox(encodeWrite(write.copy(baseRevision = base, participation = next)), "${row.idempotency_key.substringBefore(":r")}:r$base", row.id)
+            }
+        }
     }
 
     // ---------------- leaving a group alarm (v9, I3 start condition A4 review M2) ----------------
@@ -1095,6 +1204,8 @@ class LocalLedger(
      */
     fun queueOptOut(ns: String, confirmed: Participation, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
         if (optOutPending(ns, confirmed.alarmId)) return@transactionWithResult false
+        // What waited behind a write on its way goes with this choice; that write goes first and the leave moves past its answer.
+        sync.selectOpenWrites(ns, participationAggregate(confirmed.alarmId)).executeAsList().drop(1).forEach { sync.markOutboxDead(LEFT_INSTEAD, it.id) }
         val payload = optOutBody(confirmed, confirmed.revision)
         check(sync.insertOutbox(ns, idempotencyKey, OutboxKind.OPT_OUT.name, confirmed.alarmId, payload, now.toEpochMilliseconds(),
             now.toEpochMilliseconds()).value == 1L) { "duplicate idempotency key $idempotencyKey" }
@@ -1513,6 +1624,7 @@ class LocalLedger(
         const val PENDING = "PENDING"
         /** last_error of an opt-out ended unsent by joining again, and of one a newer server value replaced (D6). */
         const val OPT_OUT_CANCELLED = "CANCELLED: joined again before it was sent"
+        const val LEFT_INSTEAD = "LEFT: the alarm was left before this was sent"
         const val OPT_OUT_SUPERSEDED = "SUPERSEDED: the server participation changed elsewhere, revision"
         /** Status text of a failed attempt without any answer (offline, timeout). */
         const val NO_ANSWER = "no answer"

@@ -16,9 +16,10 @@ import kotlin.coroutines.resume
 
 /**
  * My part in a group alarm on the engine thread (A4). What the device decides alone applies at once: a revoke, leaving
- * (FR-008), cancelling an opt-out not sent yet, how it rings here, a provisional consent. Joining, scopes and the snooze
- * length are the server's (`PUT participation`): there is no API connection before sign-in and the sync (I1, I3), so they
- * answer [ParticipationResult.NeedsConnection] and nothing of that save is applied. Every change republishes the alarms.
+ * (FR-008), cancelling an opt-out not sent yet, how it rings here, a provisional consent. Joining, scopes, the snooze length
+ * and a new consent are the server's (`PUT participation`): queued (저장 대기, online or not) and applied with its answer; without
+ * an account there is none to write to: [ParticipationResult.NeedsConnection], nothing of that save applied. Refused for good,
+ * the server's value just stands: no reason in its refusals is the person's to act on (README). Every change republishes the alarms.
  */
 class AndroidParticipationPort(context: Context, private val alarms: AndroidAlarmsPort) : ParticipationPort {
     private val context = context.applicationContext
@@ -28,7 +29,7 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
     override suspend fun revokeConsent(alarmId: String, types: Set<ActionType>): GroupAlarmEdit? = onEngine { core ->
         core.revokeConsent(alarmId, types) ?: return@onEngine null
         alarms.publish(core)
-        core.groupAlarm(alarmId)?.toEdit()?.named()
+        core.groupAlarm(alarmId)?.toEdit()?.named().also { alarms.sendWrites() }
     }
 
     override suspend fun setParticipating(alarmId: String, on: Boolean): ParticipationResult = onEngine { core ->
@@ -36,7 +37,7 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         var revoked = false
         when {
             group.optedIn == on -> Unit
-            !on && group.wantedJoin == true -> if (!core.withdrawJoin(alarmId)) return@onEngine ParticipationResult.Failed
+            !on && group.joining -> if (!core.withdrawJoin(alarmId)) return@onEngine ParticipationResult.Failed
             !on -> revoked = core.optOut(alarmId)?.isNotEmpty() ?: return@onEngine ParticipationResult.Failed
             // Back while the leave is certainly unsent: nothing to send. Otherwise the server's write, after that leave's answer; no account: none to write to.
             !core.cancelOptOut(alarmId) && !core.joinGroupAlarm(alarmId) -> return@onEngine ParticipationResult.NeedsConnection
@@ -52,12 +53,13 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         // Leaving makes scopes and the snooze length moot here (it stops ringing, the scopes shrink with the revokes); a join carries them.
         val serverFields = settings.snoozeMinutes != mine.snoozeMinutes || settings.dismissScope != mine.dismissScope || settings.snoozeScope != mine.snoozeScope
         val wanted = ActionType.entries.filter { settings.allows(it) && !mine.allows(it) }.toSet()
+        val onServer = core.writesToServer(alarmId)
         // Decided before anything is written, so a save either applies here as a whole or not at all.
-        if (!leaving && !joining && serverFields) return@onEngine ParticipationResult.NeedsConnection
-        if (!joining && group.wantedJoin == true && wanted.isNotEmpty()) return@onEngine ParticipationResult.NeedsConnection // the join's answer first
+        if (!leaving && !joining && serverFields && !onServer) return@onEngine ParticipationResult.NeedsConnection
+        if (!leaving && !joining && group.joining && (serverFields || wanted.isNotEmpty())) return@onEngine ParticipationResult.NeedsConnection // the join's answer first
         var revoked = false
         when {
-            leaving && group.wantedJoin == true -> if (!core.withdrawJoin(alarmId)) return@onEngine ParticipationResult.Failed
+            leaving && group.joining -> if (!core.withdrawJoin(alarmId)) return@onEngine ParticipationResult.Failed
             leaving -> revoked = core.optOut(alarmId)?.isNotEmpty() ?: return@onEngine ParticipationResult.Failed
             // Back while the leave is certainly unsent, nothing else changed: nothing to send. Otherwise the join carries what was chosen
             // (a consent only after the two-step sheet: the server takes it with the join); no account: none to write to.
@@ -70,6 +72,7 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         }
         val grant = if (leaving || joining) emptySet() else wanted
         if (!core.saveGroupSettings(alarmId, settings.style.mode(), grant)) return@onEngine ParticipationResult.Failed
+        if (!leaving && !joining && !group.joining && onServer) core.writeMySettings(alarmId, settings.snoozeMinutes, settings.dismissScope, settings.snoozeScope)
         done(core, alarmId, revoked, onlyLeft = leaving && serverFields).also { alarms.sendWrites() }
     } ?: ParticipationResult.Failed
 
@@ -106,7 +109,13 @@ fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
         }
     }
     fun on(t: ActionType) = states[t] == ConsentState.ON || states[t] == ConsentState.PROVISIONAL
-    fun scope(t: ActionType) = if (c.allows(t)) c.confirmed.scope(t) else ActionScope.SELF_DEVICES
+    // What was chosen last, while it waits for the server: the next save starts from it.
+    fun scope(t: ActionType) = when {
+        !on(t) -> ActionScope.SELF_DEVICES
+        wanted?.optedIn == true -> wanted.scope(t)
+        c.allows(t) -> c.confirmed.scope(t)
+        else -> ActionScope.SELF_DEVICES
+    }
     val rule = definition.schedule.rule
     return GroupAlarmEdit(
         alarmId = definition.id,
@@ -115,7 +124,7 @@ fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
         rule = rule,
         revision = definition.revision,
         mine = MySettings(optedIn, scope(ActionType.DISMISS), scope(ActionType.SNOOZE), on(ActionType.DISMISS), on(ActionType.SNOOZE),
-            c.confirmed.snoozeMinutes, mode.style()),
+            wanted?.snoozeMinutes ?: c.confirmed.snoozeMinutes, mode.style()),
         consent = states,
         groupId = definition.groupId.orEmpty(),
     )

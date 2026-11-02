@@ -149,4 +149,63 @@ class AndroidParticipationPortTest {
         assertEquals(ParticipationResult.NeedsConnection, runBlocking { port.saveMySettings(alarm, mine.copy(optedIn = true)) })
         assertEquals(ParticipationResult.Failed, runBlocking { port.setParticipating("00000000-0000-4000-8000-000000000000", false) }, "not a group alarm here")
     }
+
+    private val user = "00000000-0000-4000-8000-0000000000aa"
+    private val device = "00000000-0000-4000-8000-0000000000d1"
+
+    /** The account's group alarm I joined at revision 2. Returns the namespace. */
+    private fun joinedOnTheAccount(): String {
+        val host = EngineHost.get(context)
+        host.call { it.signIn(user, "android-1", 1, device) }
+        val ns = app.larmu.engine.EngineCore.accountNs(user)
+        val zone = TimeZone.currentSystemDefault()
+        val rule = ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date)
+        val group = AlarmDefinition(alarm, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "Study", 1, ScheduleVersion(1, Clock.System.now(), rule))
+        host.withLedger { l ->
+            l!!.applyAlarmUpsert(ns, "e1", group)
+            l.saveConsent(ns, LocalConsent(Participation(alarm, user, true, 2, 3)))
+        }
+        host.call { it.reconcileAll("SYNC") }
+        return ns
+    }
+
+    private fun openWrites(ns: String) = EngineHost.get(context).withLedger { it!!.outboxCount(ns, "PENDING") }
+
+    /** The length and scopes of a joined alarm no longer need a connection now: they wait in the outbox and the editor shows what was chosen. */
+    @Test fun theLengthOfAJoinedAlarmWaitsForTheServerAndShowsAsChosen() {
+        val ns = joinedOnTheAccount()
+        val port = AndroidParticipationPort(context, AndroidAlarmsPort.get(context))
+        val mine = runBlocking { port.groupAlarm(alarm) }!!.mine
+        val saved = assertIs<ParticipationResult.Done>(runBlocking { port.saveMySettings(alarm, mine.copy(snoozeMinutes = 10)) })
+        assertEquals(10, saved.alarm.mine.snoozeMinutes)
+        assertEquals(10, runBlocking { port.groupAlarm(alarm) }!!.mine.snoozeMinutes, "read back while it waits")
+        assertEquals(1L, openWrites(ns))
+        assertEquals(app.larmu.ui.platform.AlarmSync.WAITING, item().sync)
+        assertIs<ParticipationResult.Done>(runBlocking { port.saveMySettings(alarm, saved.alarm.mine) })
+        assertEquals(1L, openWrites(ns), "nothing new to write")
+    }
+
+    /** Turned off with my settings still waiting: that is leaving, at once here — not a join withdrawn. */
+    @Test fun leavingWithSettingsWaitingStopsItHereAtOnce() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val ns = joinedOnTheAccount()
+        val port = AndroidParticipationPort(context, AndroidAlarmsPort.get(context))
+        val mine = runBlocking { port.groupAlarm(alarm) }!!.mine
+        runBlocking { port.saveMySettings(alarm, mine.copy(snoozeMinutes = 10)) }
+        assertTrue(item().next != null)
+        val left = assertIs<ParticipationResult.Done>(runBlocking { port.setParticipating(alarm, false) })
+        assertFalse(left.alarm.mine.optedIn)
+        assertNull(item().next, "it does not ring here any more")
+        assertTrue(EngineHost.get(context).withLedger { it!!.optOutPending(ns, alarm) })
+    }
+
+    /** While a join waits for its answer the rest of my settings wait too: the editor shows the confirmed ones until then. */
+    @Test fun aJoinsAnswerComesBeforeOtherSettings() {
+        joinedOnTheAccount()
+        EngineHost.get(context).withLedger { it!!.saveConsent(app.larmu.engine.EngineCore.accountNs(user), LocalConsent(Participation(alarm, user, false, 3, 3))) }
+        val port = AndroidParticipationPort(context, AndroidAlarmsPort.get(context))
+        assertIs<ParticipationResult.Done>(runBlocking { port.setParticipating(alarm, true) })
+        val mine = runBlocking { port.groupAlarm(alarm) }!!.mine
+        assertEquals(ParticipationResult.NeedsConnection, runBlocking { port.saveMySettings(alarm, mine.copy(snoozeMinutes = 10)) })
+    }
 }

@@ -31,6 +31,7 @@ import app.larmu.shared.domain.RemoteEffect
 import app.larmu.shared.domain.RingingContract
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleVersion
+import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.AlarmWrite
 import app.larmu.shared.protocol.ImportAlarm
 import app.larmu.shared.protocol.OccurrenceActionRequest
@@ -617,9 +618,11 @@ class EngineCore(
     // ------------------------------------------------------------------ my part in a group alarm (A4)
 
     /** A group alarm as its editor shows it: the confirmed definition, my consent copy, an opt-out from here, how it rings here. */
-    data class GroupAlarm(val definition: AlarmDefinition, val consent: LocalConsent, val optedOutHere: Boolean, val mode: RingingMode, val wantedJoin: Boolean? = null) {
-        /** Joined as far as this device's choice goes: the last write still open says so ([wantedJoin]), else confirmed opted in and no unsent opt-out. Whether it rings: [joined]. */
-        val optedIn: Boolean get() = wantedJoin ?: (consent.confirmed.optedIn && !optedOutHere)
+    data class GroupAlarm(val definition: AlarmDefinition, val consent: LocalConsent, val optedOutHere: Boolean, val mode: RingingMode, val wanted: ParticipationUpdate? = null) {
+        /** Joined as far as this device's choice goes: the last write still open says so ([wanted]), else confirmed opted in and no unsent opt-out. Whether it rings: [joined]. */
+        val optedIn: Boolean get() = wanted?.optedIn ?: (consent.confirmed.optedIn && !optedOutHere)
+        /** A join not answered yet: taking part as chosen here, not on the server — unlike my settings changed while joined. */
+        val joining: Boolean get() = wanted?.optedIn == true && (!consent.confirmed.optedIn || optedOutHere)
     }
 
     fun groupAlarm(alarmId: String): GroupAlarm? {
@@ -633,7 +636,7 @@ class EngineCore(
         val definition = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { !it.isDeleted && it.scope == AlarmScope.GROUP } ?: return null
         // No participation from the server yet: not joined, nothing allowed (PRD 7.1 defaults).
         val consent = ledger.loadConsent(s.ns, alarmId, s.userId) ?: LocalConsent(Participation(alarmId, s.userId, false, 0, null))
-        return GroupAlarm(definition, consent, ledger.optOutPending(s.ns, alarmId), mode(ledger, s, alarmId), ledger.wantedParticipating(s.ns, alarmId))
+        return GroupAlarm(definition, consent, ledger.optOutPending(s.ns, alarmId), mode(ledger, s, alarmId), ledger.wantedParticipation(s.ns, alarmId))
     }
 
     /**
@@ -748,10 +751,32 @@ class EngineCore(
         return true
     }
 
+    /** Whether my part in [alarmId] has a server to go to: an account's alarm, not this install's. */
+    fun writesToServer(alarmId: String): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        return sessionOf(ledger, alarmId)?.let { isAccount(it) } == true
+    }
+
+    /**
+     * My settings of the account's group alarm [alarmId] as saved in the editor go to the server ([LocalLedger.writeMySettings]),
+     * with a new consent from [saveGroupSettings] — offline they wait in the outbox, 저장 대기 — and apply with its answer. False when
+     * there was nothing to write.
+     */
+    fun writeMySettings(alarmId: String, snoozeMinutes: Int, dismissScope: ActionScope, snoozeScope: ActionScope): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = sessionOf(ledger, alarmId)?.takeIf { isAccount(it) } ?: return false
+        groupAlarm(ledger, s, alarmId) ?: return false
+        val now = clock.now()
+        if (!ledger.writeMySettings(s.ns, alarmId, s.userId, snoozeMinutes, dismissScope, snoozeScope, newId(), now)) return false
+        project(ledger, now)
+        log.event("SETTINGS_QUEUED", "alarmId" to alarmId)
+        return true
+    }
+
     /**
      * The group editor's save of what applies here without the server: how this device rings it, and new consents after the
-     * two-step sheet — provisional until the server takes the CAS ([LocalLedger.grantConsentLocally], sent after the
-     * revocation outbox, I3), never letting a command in before. An explicit save also clears 재동의 미반영. Grants only while
+     * two-step sheet — provisional until the server takes the CAS ([LocalLedger.grantConsentLocally], sent by [writeMySettings]
+     * after the revocation outbox), never letting a command in before. An explicit save also clears 재동의 미반영. Grants only while
      * joined. False when refused (locked, not a group alarm).
      */
     fun saveGroupSettings(alarmId: String, mode: RingingMode, grant: Set<ActionType>): Boolean {

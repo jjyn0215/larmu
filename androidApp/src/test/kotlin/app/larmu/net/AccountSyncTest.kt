@@ -9,6 +9,7 @@ import app.larmu.shared.protocol.AlarmDefinitionDto
 import app.larmu.shared.protocol.Envelope
 import app.larmu.shared.protocol.MessageType
 import app.larmu.shared.protocol.ProtocolCodec
+import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.ScheduleDto
 import app.larmu.shared.protocol.SnapshotAlarm
@@ -659,6 +660,74 @@ class AccountSyncTest {
         assertEquals(3, snapshots, "what was read before the leave counts for nothing")
         assertEquals(emptyMap(), net.memberships.epochs(user))
         until("the cursor of the snapshot after it") { net.ledger.cursor(user)?.takeIf { it == 42L } }
+        Unit
+    }
+
+    /** Joined at revision 1, its answers as the server's: the save reaches `PUT participation` and is what the alarm has with its answer. */
+    private fun answeringServer(body: (ParticipationUpdate) -> String): Server = Server { s ->
+        when {
+            s.path == "/sync/snapshot" -> json(snapshot(40, listOf(studyAlarm(true, 1))))
+            s.path == "/sync" -> json(page(40))
+            s.path == "/groups" -> json("""{"groups":[$groupJson],"groupLimit":3}""")
+            s.path == "/alarms/$studyId/participation" -> json(body(ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), s.body)))
+            else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+        }
+    }
+
+    private fun answered(p: ParticipationUpdate, revision: Long, consentEpoch: Long = 0) =
+        """{"alarmId":"$studyId","userId":"$user","optedIn":${p.optedIn},"revision":"$revision","snoozeMinutes":${p.snoozeMinutes},""" +
+            """"dismissScope":"${p.dismissScope}","snoozeScope":"${p.snoozeScope}","allowRemoteDismiss":${p.allowRemoteDismiss},"allowRemoteSnooze":${p.allowRemoteSnooze},""" +
+            """"dismissConsentEpoch":"$consentEpoch","snoozeConsentEpoch":"0"}"""
+
+    private fun settingsPort() = app.larmu.ui.AndroidParticipationPort(context, app.larmu.ui.AndroidAlarmsPort.get(context))
+    private fun consent() = EngineHost.get(context).withLedger { it!!.loadConsent(ns, studyId, user)!! }
+
+    /** The snooze length of a joined alarm goes to the server and is the alarm's with its answer; not "연결이 필요해요". */
+    @Test fun theSnoozeLengthOfAJoinedAlarmReachesTheServer() = runBlocking {
+        val server = answeringServer { answered(it, 2) }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        val port = settingsPort()
+        val mine = port.groupAlarm(studyId)!!.mine
+        val saved = assertIs<app.larmu.ui.platform.ParticipationResult.Done>(port.saveMySettings(studyId, mine.copy(snoozeMinutes = 10)))
+        assertEquals(10, saved.alarm.mine.snoozeMinutes, "what was chosen, while it waits too")
+        until("its answer taken") { consent().confirmed.snoozeMinutes.takeIf { it == 10 } }
+        val sent = ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), server.seen.single { it.path == "/alarms/$studyId/participation" }.body)
+        assertEquals(ParticipationUpdate(true, 10, app.larmu.shared.domain.ActionScope.SELF_DEVICES, app.larmu.shared.domain.ActionScope.SELF_DEVICES, false, false, 1), sent)
+        Unit
+    }
+
+    /** 동의 켜기: "확인 대기" goes as the CAS with the scope chosen with it, and only the server's answer lets commands in. */
+    @Test fun aNewConsentIsSentAndConfirmedByItsAnswer() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val server = answeringServer { gate.complete(Unit); answered(it, 2, consentEpoch = 1) }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        val port = settingsPort()
+        val mine = port.groupAlarm(studyId)!!.mine
+        val saved = assertIs<app.larmu.ui.platform.ParticipationResult.Done>(port.saveMySettings(studyId, mine.copy(allowDismiss = true, dismissScope = app.larmu.shared.domain.ActionScope.CONSENTED_GROUP)))
+        assertEquals(app.larmu.ui.platform.ConsentState.PROVISIONAL, saved.alarm.consent[app.larmu.shared.domain.ActionType.DISMISS])
+        until("its answer taken") { true.takeIf { consent().confirmed.allowRemoteDismiss } }
+        assertNull(consent().pendingGrant)
+        val sent = ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), server.seen.single { it.path == "/alarms/$studyId/participation" }.body)
+        assertTrue(sent.allowRemoteDismiss && sent.consentConfirmed && sent.dismissScope == app.larmu.shared.domain.ActionScope.CONSENTED_GROUP, "$sent")
+        Unit
+    }
+
+    /** A revoke at the switch goes now, not with the next sync (FR-025). */
+    @Test fun aRevokeIsSentAtOnce() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList(), participation = participation(true, 1).copy(allowRemoteDismiss = true)))))
+                s.path == "/sync" -> json(page(40))
+                s.path == "/alarms/$studyId/consents/revoke" -> json(answered(ParticipationUpdate(true, 5, app.larmu.shared.domain.ActionScope.SELF_DEVICES, app.larmu.shared.domain.ActionScope.SELF_DEVICES, false, false, 1), 2, consentEpoch = 1))
+                else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+            }
+        }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        settingsPort().revokeConsent(studyId, setOf(app.larmu.shared.domain.ActionType.DISMISS))
+        until("sent") { true.takeIf { synchronized(server.seen) { server.seen.any { it.path == "/alarms/$studyId/consents/revoke" } } } }
         Unit
     }
 }

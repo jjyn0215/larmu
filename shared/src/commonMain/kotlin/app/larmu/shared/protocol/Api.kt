@@ -447,7 +447,10 @@ data class ParticipationUpdate(
     val allowRemoteSnooze: Boolean,
     @Serializable(DecimalLongSerializer::class) val baseRevision: Long,
     val consentConfirmed: Boolean = false,
-)
+) {
+    fun allows(type: ActionType) = if (type == ActionType.DISMISS) allowRemoteDismiss else allowRemoteSnooze
+    fun scope(type: ActionType) = if (type == ActionType.DISMISS) dismissScope else snoozeScope
+}
 
 @Serializable enum class RevokeType { DISMISS, SNOOZE, BOTH }
 

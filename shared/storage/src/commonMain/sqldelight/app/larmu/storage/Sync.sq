@@ -111,17 +111,20 @@ SELECT * FROM outbox WHERE id = ?;
 -- An opt-out waits for the unsent consent revokes of its alarm: their answers move the participation revision it is based on
 -- (LocalLedger rebases it), so sent first it would only meet a 409. An account alarm write waits for the one before it of the
 -- same aggregate (I3-5): that one may be on its way, and its answer gives the revision this one goes on (LocalLedger moves it).
--- A participation write (`p:<alarm>`) also waits for that alarm's unsent leave and revokes: sent first, the leave would undo a join.
+-- A participation write (`p:<alarm>`) also waits for that alarm's unsent revokes and a leave queued before it: sent first, the leave
+-- would undo a join. A write queued before the leave goes first instead (it may be on its way): its answer moves the leave's base.
 selectDueOutbox:
 SELECT * FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND next_attempt_at_ms <= ?
   AND (kind <> 'SESSION_REVOKE' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
     AND r.kind IN ('CONSENT_REVOKE', 'DEVICE_RECEIVE_OFF', 'SHARE_OFF') AND r.refused_status IS NULL) = 0)
   AND (kind <> 'OPT_OUT' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
     AND r.kind = 'CONSENT_REVOKE' AND r.aggregate_id = outbox.aggregate_id AND r.refused_status IS NULL) = 0)
+  AND (kind <> 'OPT_OUT' OR (SELECT count(*) FROM outbox AS w WHERE w.owner_ns = outbox.owner_ns AND w.status = 'PENDING'
+    AND w.kind = 'ALARM_WRITE' AND w.aggregate_id = 'p:' || outbox.aggregate_id AND w.id < outbox.id) = 0)
   AND (kind <> 'ALARM_WRITE' OR (SELECT count(*) FROM outbox AS w WHERE w.owner_ns = outbox.owner_ns AND w.status = 'PENDING'
     AND w.kind = 'ALARM_WRITE' AND w.aggregate_id = outbox.aggregate_id AND w.id < outbox.id) = 0)
   AND (kind <> 'ALARM_WRITE' OR (SELECT count(*) FROM outbox AS r WHERE r.owner_ns = outbox.owner_ns AND r.status = 'PENDING'
-    AND r.kind IN ('OPT_OUT', 'CONSENT_REVOKE') AND 'p:' || r.aggregate_id = outbox.aggregate_id AND r.refused_status IS NULL) = 0)
+    AND 'p:' || r.aggregate_id = outbox.aggregate_id AND ((r.kind = 'CONSENT_REVOKE' AND r.refused_status IS NULL) OR (r.kind = 'OPT_OUT' AND r.id < outbox.id))) = 0)
 ORDER BY CASE kind WHEN 'CONSENT_REVOKE' THEN 0 WHEN 'DEVICE_RECEIVE_OFF' THEN 0 WHEN 'SHARE_OFF' THEN 0 WHEN 'SESSION_REVOKE' THEN 2 ELSE 1 END,
   next_attempt_at_ms, id LIMIT ?;
 
