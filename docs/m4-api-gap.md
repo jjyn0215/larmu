@@ -78,7 +78,7 @@
 | owner-new(넘겨받은 사람) | “이 그룹의 소유자가 되었어요” 알림·배너 + 다른 멤버에게 넘기기 | 역할 변경 신호 + 원인(`ownerChange`) | **없음**(`updateRole`은 이벤트 없음) | `Groups:217-238` | **G10**(`ROLE_CHANGED`) + **G9b** |
 | 초대 링크 만들기(앱 공유 시트·웹) | 토큰 1회 반환 | `POST /groups/{id}/invites {ttlHours, maxUses}` → `InviteCreated{inviteId, token}` | 있음 | `Routes:292`, `Groups:128-140` | 클라이언트만(링크 형식 아래 주의 1) |
 | 초대 링크 열기·폐기, 웹 초대 목록 | 살아 있는 초대 보기·폐기 | `GET /groups/{id}/invites`(토큰 없이 id·만료·사용 수·만든 사람) | **없음** — 폐기 `DELETE /invites/{id}`는 있지만 inviteId를 만든 기기만 안다 | `Routes:304`, `Groups:142-148` | **서버 추가 G8** |
-| invite 미리보기 | 그룹·초대자·멤버 수·만료, 가입 여부 | `POST /invites/preview {token}` → `InvitePreview` / 404 `INVITE_NOT_FOUND` / 410 `INVITE_EXPIRED` / 429 | 있음(로그인 필요) | `Routes:296`, `Api:225-231`, `Groups:161-181` | 불필요 |
+| invite 미리보기 | 그룹·초대자·멤버 수·만료, 가입 여부, 알람 개수·구슬 색(S1-d8, 정의는 없음) | `POST /invites/preview {token}` → `InvitePreview` / 404 `INVITE_NOT_FOUND` / 410 `INVITE_EXPIRED` / 429 | 있음(로그인 필요) | `Routes:296`, `Api:225-231`, `Groups:161-181` | 불필요 |
 | invite 수락 | 서버만 멤버십 생성, 참여 OFF | `POST /invites/accept` → `GroupDto` / 410 `INVITE_EXHAUSTED` / 422 `GROUP_FULL`·`GROUP_LIMIT_EXCEEDED` | 있음 | `Routes:300`, `Groups:183-213` | 불필요(PRD 7.2 “수락은 재인증”과 다름 → **D7 → (a)** PRD 개정 6에서 문서 수정) |
 | invite 거절 | 가입하지 않음 | — | 서버 상태 없음 | — | 클라이언트만(로컬 목록에서 제거) |
 | invite 가입 직후 “모두 꺼짐 → 선택” | 그룹 알람 목록과 참여 켜기 | `GET /alarms`(가입 그룹 알람 포함) + `PUT participation` | 있음 | `Alarms` `list`, `Routes:340` | 불필요 |

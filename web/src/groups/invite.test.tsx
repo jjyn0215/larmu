@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { backend, errorBody, GROUP_ID, renderApp, tokens, type BackendOptions } from '../test/backend';
 import '../test/dom';
 import { forgetInviteToken } from './inviteToken';
+import { ORBS } from './Orb';
 
 const TOKEN = 'tok_ABCDEFGHIJKLMNOPQRSTUV';
 const withToken = (r: { body: unknown; path: string }) => JSON.stringify(r).includes(TOKEN);
@@ -16,6 +17,42 @@ function open(o: Partial<BackendOptions> = {}, hash = `#${TOKEN}`) {
   return b;
 }
 const join = () => screen.findByRole('button', { name: '가입하기' });
+
+const PREVIEW = { groupName: '우리 가족', inviterDisplayName: '민아', memberCount: 3, expiresAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), alreadyMember: false };
+const card = async () => (await screen.findByRole('heading', { name: '우리 가족' })).closest('section')!;
+
+describe('S1-d8: before joining, how many alarms and the orb colour (PRD 5.3: no titles, times or days)', () => {
+  it('says how many alarms the group has, with the colour the server worked out', async () => {
+    open({ invitePreview: { ...PREVIEW, alarmCount: 3, orb: 3 } });
+    const c = await card();
+    expect(within(c).getByRole('heading', { name: '이 그룹의 알람 3개', level: 3 })).toBeTruthy();
+    const orb = c.querySelector<HTMLElement>('.orb')!;
+    expect(orb.getAttribute('aria-hidden')).toBe('true');
+    expect(orb.style.getPropertyValue('--o1')).toBe(ORBS[3][0]);
+  });
+
+  it('hides the line at zero and still shows the orb', async () => {
+    open({ invitePreview: { ...PREVIEW, alarmCount: 0, orb: 0 } });
+    const c = await card();
+    expect(c.textContent).not.toContain('이 그룹의 알람');
+    expect(c.querySelector<HTMLElement>('.orb')!.style.getPropertyValue('--o1')).toBe(ORBS[0][0]);
+  });
+
+  it('an older server, without either field: neither is shown and joining still works', async () => {
+    open({ invitePreview: PREVIEW });
+    const c = await card();
+    expect(c.textContent).not.toContain('이 그룹의 알람');
+    expect(c.querySelector('.orb')).toBeNull();
+    expect(await join()).toBeTruthy();
+  });
+
+  it('a member reading their own invite is not told the count again', async () => {
+    open({ invitePreview: { ...PREVIEW, alreadyMember: true, alarmCount: 3, orb: 1 } });
+    const c = await card();
+    expect(c.textContent).not.toContain('이 그룹의 알람');
+    expect(c.querySelector('.orb')).not.toBeNull();
+  });
+});
 
 describe('web invite acceptance (user decision 2026-10-23): preview → join; signed out: sign in (or sign up) first', () => {
   it('signed in: the preview (token in the body only), what is shared, join → the group (token gone from the address)', async () => {

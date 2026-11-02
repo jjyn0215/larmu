@@ -113,6 +113,7 @@ export const SuccessionPreview = z.object({ groupId: z.string(), outcome: z.enum
 export const InviteCreated = z.object({ inviteId: z.string(), token: z.string(), expiresAt: instant, maxUses: int });
 export const InvitePreview = z.object({
   groupName: z.string(), inviterDisplayName: opt(z.string()), memberCount: int, expiresAt: instant, alreadyMember: z.boolean(),
+  alarmCount: opt(int), orb: opt(int),
 });
 export const InviteDto = z.object({
   inviteId: z.string(), createdAt: instant, expiresAt: instant, maxUses: int, usedCount: int, revoked: z.boolean(), creatorDisplayName: opt(z.string()),

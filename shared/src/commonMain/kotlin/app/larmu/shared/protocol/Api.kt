@@ -355,6 +355,10 @@ data class InvitePreview(
     val memberCount: Int,
     @Serializable(UtcInstantSerializer::class) val expiresAt: Instant,
     val alreadyMember: Boolean,
+    /** S1-d8: the group's alarms not deleted — the count only; titles, times and days stay with its members (PRD 5.3). */
+    val alarmCount: Int? = null,
+    /** S1-d8: the orb's colour 0..5, worked out by the server so a person who has not joined needs no group ID. */
+    val orb: Int? = null,
 )
 
 /** G8: GET /groups/{id}/invites (Owner/Admin). Never carries the token; only its metadata. */

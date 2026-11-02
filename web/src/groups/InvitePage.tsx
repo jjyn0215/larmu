@@ -11,6 +11,7 @@ import { useLoad } from '../schedules/data';
 import { SignInForm, SignupPanel } from '../session/LoginPage';
 import { useSession } from '../session/SessionProvider';
 import { forgetInviteToken, heldInviteToken, holdInviteToken } from './inviteToken';
+import { Orb } from './Orb';
 
 /** The token of `https://larmu.app/invite#<token>`: only in the fragment (never sent in a URL or logged, m4-api-gap 2.3). */
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
@@ -108,6 +109,8 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
 
   return (
     <section className="panel glass invite-panel" aria-labelledby="inv-group">
+      {/* The server works the colour out: someone not yet in the group has no group ID (S1-d8); an older server sends none. */}
+      {p.orb != null ? <Orb color={p.orb} groupId="" size={48} /> : null}
       <h2 id="inv-group">{p.groupName}</h2>
       <p className="muted small">{p.inviterDisplayName ? t('inv.meta', { name: p.inviterDisplayName, n: p.memberCount, d: days }) : t('web.inv.metaAnon', { n: p.memberCount, d: days })}</p>
       {p.alreadyMember ? (
@@ -119,6 +122,8 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
         <>
           <h3 className="small mt">{t('inv.shared')}</h3>
           <ul className="rules">{(['inv.shared1', 'inv.shared2', 'inv.shared3', 'inv.shared4'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
+          {/* How many, never which: titles, times and days stay with the group's members (PRD 5.3, S1-d8). */}
+          {p.alarmCount ? <h3 className="small mt">{t('inv.alarmsN', { n: p.alarmCount })}</h3> : null}
           <p className="small mt"><b>{t('inv.noRingYet')}</b> · {t('inv.joinedSub')}</p>
           <div className="head-acts mt">
             <Button onClick={() => { forgetInviteToken(); toast.show(t('inv.declined')); navigate('/schedules', { replace: true }); }} disabled={busy}>{t('inv.decline')}</Button>

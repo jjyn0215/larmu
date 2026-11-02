@@ -155,7 +155,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     if (path === '/sessions/revoke') { signedIn = false; return json(204); }
     if (path === '/account/profile') return json(200, profile);
     if (path === '/invites/preview') {
-      return json(200, { groupName: '토요 러닝 크루', inviterDisplayName: '민아', memberCount: 9, expiresAt: new Date(Date.now() + 6 * 86_400_000).toISOString(), alreadyMember: false });
+      return json(200, { groupName: '토요 러닝 크루', inviterDisplayName: '민아', memberCount: 9, expiresAt: new Date(Date.now() + 6 * 86_400_000).toISOString(), alreadyMember: false, alarmCount: 3, orb: 3 });
     }
     if (path === '/invites/accept') { const g = groups.find((x) => x.groupId === G3)!; return json(200, { ...g, revision: '1', archived: false, membershipEpoch: '1',
       shareRevision: String(g.shareRevision), successorConsent: false }); }
