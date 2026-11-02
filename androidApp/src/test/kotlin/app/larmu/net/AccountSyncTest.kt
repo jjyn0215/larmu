@@ -400,6 +400,21 @@ class AccountSyncTest {
         assertEquals(2, server.seen.count { it.method == "PATCH" && it.body.contains(""""baseRevision":"4"""") })
     }
 
+    /** Design `acct`: only the masked address is ever kept (no raw address on disk), and it goes with the session. */
+    @Test fun onlyTheMaskedAddressIsKept() {
+        val store = SessionStore.get(context)
+        store.save(SessionStore.Session("token-value", user, "device-1", 1, Instant.parse("2030-01-01T00:00:00Z"), "지윤"))
+        store.setEmail("jiyun@gmail.com")
+        assertEquals("ji•••@gmail.com", store.session.value!!.maskedEmail)
+        val kept = java.io.File(context.applicationInfo.dataDir, "shared_prefs").listFiles().orEmpty().joinToString { it.readText() }
+        assertTrue(!kept.contains("jiyun"), "never as it is")
+        store.rename("지윤2")
+        assertEquals("ji•••@gmail.com", store.session.value!!.maskedEmail, "a new name keeps it")
+        store.clear()
+        store.save(SessionStore.Session("token-value", user, "device-1", 1, Instant.parse("2030-01-01T00:00:00Z"), "지윤"))
+        assertNull(store.session.value!!.maskedEmail, "gone with the session")
+    }
+
     /** FR-008: the switch of 그룹·가입 직후·편집기 goes to the server (`PUT participation`, consents off) and rings with its answer. */
     @Test fun joiningAGroupAlarmGoesToTheServerAndRingsWithTheAnswer() = runBlocking {
         val server = Server { s ->

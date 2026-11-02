@@ -81,8 +81,9 @@ fun DraftResultScreen(isNew: Boolean, rejected: Boolean, draftTime: LocalTime, c
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.size(196.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(72.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(LarmuIcons.wifiOff, contentDescription = null, size = 32.dp, tint = if (rejected) rememberColor(c.danger) else live.ink)
+                    // css `.big-ic.draft-ic`: 120dp, the warning colour.
+                    Box(Modifier.size(120.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(LarmuIcons.wifiOff, contentDescription = null, size = 32.dp, tint = rememberColor(if (rejected) c.danger else c.warn))
                     }
                 }
                 val time = format.text(draftTime)

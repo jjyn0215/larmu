@@ -308,6 +308,8 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         enabled = rule.enabled,
         group = definition.groupId?.let { AlarmGroupRef(it, "") },
         participating = optedIn,
+        dismissScope = dismissScope,
+        snoozeScope = snoozeScope,
         next = next?.let { NextRing(it.at, it.snoozed, it.snoozeCount, it.failed) },
         sync = when {
             next?.failed == true -> AlarmSync.FAILED

@@ -195,7 +195,7 @@ fun SettingsScreen(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
             if (account != null) {
                 GlassList(Modifier.padding(top = 8.dp)) {
-                    ListRow(account.displayName, null, leading = { GroupOrb(0, account.accountId, 44.dp, text = account.initial) })
+                    ListRow(account.displayName, account.maskedEmail, leading = { GroupOrb(0, account.accountId, 44.dp, text = account.initial) })
                 }
             } else {
                 Card(Modifier.padding(top = 8.dp)) {
@@ -245,7 +245,7 @@ fun SettingsScreen(
                     val label = stringResource(Res.string.set_volKeys)
                     LarmuSegmented(listOf(stringResource(Res.string.set_volNone), stringResource(Res.string.set_volSnooze), stringResource(Res.string.set_volDismiss)),
                         prefs.volumeKeys.ordinal, { i -> update { it.copy(volumeKeys = VolumeKeyAction.entries[i]) } },
-                        Modifier.padding(top = 10.dp).fillMaxWidth().semantics { contentDescription = label })
+                        Modifier.padding(top = 10.dp).widthIn(max = 240.dp).fillMaxWidth().semantics { contentDescription = label })
                 }
             }
             Hint(stringResource(Res.string.set_volNote))
@@ -379,7 +379,8 @@ private fun SegRow(icon: app.larmu.ui.icons.LarmuIcon, title: String, sub: Strin
                 AppText(sub, style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
             }
         }
-        LarmuSegmented(options, selected, onSelect, Modifier.padding(top = 10.dp).fillMaxWidth().widthIn(max = 420.dp).semantics { contentDescription = title })
+        // css `.row .seg { max-width: 240px }`.
+        LarmuSegmented(options, selected, onSelect, Modifier.padding(top = 10.dp).widthIn(max = 240.dp).fillMaxWidth().semantics { contentDescription = title })
     }
 }
 

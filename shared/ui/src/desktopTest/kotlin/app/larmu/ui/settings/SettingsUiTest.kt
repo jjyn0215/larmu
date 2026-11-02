@@ -1,5 +1,8 @@
 package app.larmu.ui.settings
 
+import app.larmu.ui.platform.maskEmail
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
@@ -129,6 +132,31 @@ class SettingsUiTest {
     private fun SkikoComposeUiTest.selected(label: String) = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton) and hasText(label))
         .fetchSemanticsNodes().any { it.config.getOrNull(SemanticsProperties.Selected) == true }
     private fun settings() = Navigator.start().apply { push(Route.Settings) }
+
+    /** css `.row .seg { max-width: 240px }`: the choice takes what it needs, not the row. */
+    @Test fun theSegmentsInARowAreNotWiderThanTheDesign() = withLocale("ko") {
+        app(Rig(signedIn = true), settings()) {
+            val width = onNodeWithContentDescription("시간 형식").getBoundsInRoot().let { it.right - it.left }
+            assertTrue(width <= 240.dp, "$width")
+        }
+    }
+
+    /** Design `acct`: the address is shown masked, never as it is. */
+    @Test fun theAccountCardShowsTheMaskedAddress() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        rig.account.value = AccountSummary("acct-1", "지윤", maskEmail("jiyun@gmail.com"))
+        app(rig, settings()) {
+            assertTrue(has("ji•••@gmail.com"))
+        }
+    }
+
+    @Test fun anAddressIsMaskedToItsFirstLettersAndDomain() {
+        assertEquals("ji•••@gmail.com", maskEmail("jiyun@gmail.com"))
+        assertEquals("j•••@b.co", maskEmail("jy@b.co"), "a short name keeps less")
+        assertEquals("a•••@b.co", maskEmail("a@b.co"))
+        assertEquals(null, maskEmail("no-address"))
+        assertEquals(null, maskEmail("@b.co"))
+    }
 
     @Test fun displayChoicesApplyAndTheVolumeKeysDoNothingByDefault() = withLocale("ko") {
         val rig = Rig(signedIn = false)

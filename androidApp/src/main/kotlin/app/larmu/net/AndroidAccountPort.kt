@@ -21,8 +21,8 @@ import kotlinx.coroutines.Dispatchers
  */
 class AndroidAccountPort(private val activity: Activity, private val network: AndroidNetwork.Graph) : AccountPort {
     override val account: StateFlow<AccountSummary?> = network.store.session
-        .map { s -> s?.let { AccountSummary(it.userId, it.displayName) } }
-        .stateIn(network.scope, SharingStarted.Eagerly, network.store.session.value?.let { AccountSummary(it.userId, it.displayName) })
+        .map { s -> s?.let { AccountSummary(it.userId, it.displayName, it.maskedEmail) } }
+        .stateIn(network.scope, SharingStarted.Eagerly, network.store.session.value?.let { AccountSummary(it.userId, it.displayName, it.maskedEmail) })
 
     /** S1-d5: why the account ended here without this device asking (the push or a 401 SESSION_REVOKED), until told. */
     override val ended: StateFlow<AccountEnd?> = network.ended

@@ -1,5 +1,8 @@
 package app.larmu.ui.together
 
+import app.larmu.shared.domain.ActionScope
+import app.larmu.ui.resources.scope_group
+import app.larmu.ui.resources.scope_self
 import app.larmu.ui.components.BigTime
 import app.larmu.ui.theme.Numeral
 import androidx.compose.foundation.clickable
@@ -320,7 +323,9 @@ private fun GroupAlarms(alarms: List<AlarmItem>, archived: Boolean, onAlarm: (St
                         BigTime(a.time, Numeral.ROW, format = format)
                         AppText(a.title, style = type.body.copy(fontWeight = FontWeight(550)))
                     }
-                    AppText(daysText(a.weekdays), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+                    // Design `group`: its days, then how far my dismiss and snooze reach.
+                    AppText(daysText(a.weekdays) + " · " + LarmuText.grp_scopes(d = stringResource(scopeName(a.dismissScope)), s = stringResource(scopeName(a.snoozeScope))).resolve(),
+                        style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
                 }
                 LarmuSwitch(a.participating, { on ->
                     scope.launch {
@@ -425,3 +430,5 @@ internal fun MemberRadios(members: List<app.larmu.ui.platform.GroupMember>, view
         }
     }, pick, onPick)
 }
+
+private fun scopeName(scope: ActionScope) = if (scope == ActionScope.CONSENTED_GROUP) Res.string.scope_group else Res.string.scope_self

@@ -405,6 +405,14 @@ class EngineSyncTest {
         assertTrue(off.payload.contains("\"optedIn\":false"), off.payload)
     }
 
+    /** 그룹's alarm row says how far my dismiss and snooze reach: the scope only while its consent is on. */
+    @Test fun theCardKnowsTheScopes() {
+        signedIn()
+        upsert(2, participation = joined().copy(allowRemoteDismiss = true, dismissScope = ActionScope.CONSENTED_GROUP))
+        val card = rig.core.alarmSummaries()!!.single { it.definition.id == alarm }
+        assertEquals(ActionScope.CONSENTED_GROUP to ActionScope.SELF_DEVICES, card.dismissScope to card.snoozeScope)
+    }
+
     /** This install's alarms and a signed-out device have no server to join on. */
     @Test fun joiningNeedsAnAccount() {
         assertFalse(rig.core.joinGroupAlarm(alarm))

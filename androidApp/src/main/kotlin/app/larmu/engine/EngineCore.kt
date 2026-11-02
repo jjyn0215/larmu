@@ -574,6 +574,9 @@ class EngineCore(
         val consentProvisional: Boolean = false,
         /** What other members may do to mine: confirmed and not being revoked, or waiting for the server (A8 계정·설정). */
         val remoteAllowed: Set<ActionType> = emptySet(),
+        /** Group alarms: how far my own dismiss and snooze reach: the scope while its consent is on, else this user's devices (as the editor reads it). */
+        val dismissScope: ActionScope = ActionScope.SELF_DEVICES,
+        val snoozeScope: ActionScope = ActionScope.SELF_DEVICES,
         /** A change made here not on the server yet (I3-5: 저장 대기). */
         val waiting: Boolean = false,
         /** A change made here met a newer one on the server: the latest rings, the comparison waits (I3-5: 비교 필요). */
@@ -604,9 +607,12 @@ class EngineCore(
             val consent = ledger.loadConsent(s.ns, id, s.userId)
             val allowed = consent?.let { c -> ActionType.entries.filter { t -> (c.confirmed.allows(t) && t !in c.pendingRevoke) || t in c.pendingGrant?.types.orEmpty() }.toSet() }
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent) || ledger.wantedParticipating(s.ns, id) == true, next,
-                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving, id in conflicted)
+                consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), scopeHere(consent, ActionType.DISMISS), scopeHere(consent, ActionType.SNOOZE),
+                (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving, id in conflicted)
         }
     }
+
+    private fun scopeHere(consent: LocalConsent?, type: ActionType) = consent?.takeIf { it.allows(type) }?.confirmed?.scope(type) ?: ActionScope.SELF_DEVICES
 
     // ------------------------------------------------------------------ my part in a group alarm (A4)
 

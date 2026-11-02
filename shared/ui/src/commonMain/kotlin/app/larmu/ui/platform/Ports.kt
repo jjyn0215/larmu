@@ -255,7 +255,7 @@ sealed interface SignInResult {
     data object Unavailable : SignInResult
 }
 
-data class AccountSummary(val accountId: String, val displayName: String) {
+data class AccountSummary(val accountId: String, val displayName: String, val maskedEmail: String? = null) {
     /** First character of the display name for the avatar (user input: shown as text, never formatted). */
     val initial: String get() = displayName.trim().take(1).ifEmpty { "?" }
 
@@ -290,4 +290,14 @@ enum class DateStyle {
 
     /** 10월 25일 (일) · Sun, Oct 25 (a day further than tomorrow, badge dates). */
     WEEKDAY_SHORT,
+}
+
+/**
+ * An address as the account card shows it (design `acct`: `ji•••@gmail.com`): the first letters of its name, the rest hidden, its
+ * domain. The only form of it kept or shown here. Null for something that is no address.
+ */
+fun maskEmail(email: String): String? {
+    val at = email.indexOf('@')
+    if (at <= 0 || at == email.lastIndex) return null
+    return email.take(if (at > 2) 2 else 1) + "•••" + email.substring(at)
 }

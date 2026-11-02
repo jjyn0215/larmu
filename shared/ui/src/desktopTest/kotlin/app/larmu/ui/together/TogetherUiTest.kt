@@ -1,5 +1,6 @@
 package app.larmu.ui.together
 
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
@@ -146,6 +147,15 @@ class TogetherUiTest {
     }
     private fun on(vararg routes: Route) = Navigator.start(routes.first()).apply { routes.drop(1).forEach { push(it) } }
 
+    /** css `.two-btn`: 그룹 만들기 and 초대 링크, half a row each. */
+    @Test fun theTwoActionsSitSideBySide() = withLocale("ko") {
+        app(rig(), on(Route.Together)) {
+            val new = onNodeWithText("그룹 만들기").getBoundsInRoot()
+            val link = onNodeWithText("초대 링크").getBoundsInRoot()
+            assertTrue((new.top - link.top).value.let { it > -1f && it < 1f } && link.left > new.right, "one row: $new $link")
+        }
+    }
+
     @Test fun signedOutTogetherSaysWhatAGroupNeeds() = withLocale("ko") {
         app(rig(signedIn = false), on(Route.Together)) {
             assertTrue(has("그룹 알람") && has("함께 깨우고, 각자 끄기") && has("계정으로 시작 (만 16세 이상)"))
@@ -259,7 +269,7 @@ class TogetherUiTest {
     @Test fun aPastedLinkOpensTheInviteAndAnythingElseIsRefused() = withLocale("ko") {
         val nav = on(Route.Together)
         app(rig(), nav) {
-            tap("초대 링크로 열기")
+            tap("초대 링크")
             type("초대 링크", "https://example.com/invite#abc")
             click("열기")
             assertTrue(has("초대 링크가 올바르지 않아요. 받은 주소를 그대로 붙여 넣어 주세요."))

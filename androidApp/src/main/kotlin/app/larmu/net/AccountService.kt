@@ -122,7 +122,7 @@ class AccountService(
                     // The renewed session ended meanwhile (revoked elsewhere, signed out): the new one is not this device's to keep.
                     (store.session.value?.token == now.token).also { still ->
                         if (still) {
-                            store.save(r.value.toSession(now.displayName, now.subject ?: token.subject))
+                            store.save(r.value.toSession(now.displayName, now.subject ?: token.subject, now.maskedEmail))
                             ledger.start(issued.userId, store.installationId, issued.sessionEpoch, issued.deviceId)
                         }
                     }
@@ -166,7 +166,10 @@ class AccountService(
                     ledger.start(login.session.userId, store.installationId, login.session.sessionEpoch, login.session.deviceId) // its alarms ring here from now on (I3)
                 }
                 // With the session stored: the account's one name as the server has it (D3).
-                (api().profile() as? ApiResult.Ok)?.value?.displayName?.takeIf { it != store.session.value?.displayName }?.let(store::rename)
+                (api().profile() as? ApiResult.Ok)?.value?.let { profile ->
+                    profile.displayName.takeIf { it != store.session.value?.displayName }?.let(store::rename)
+                    store.setEmail(profile.email) // masked at once, never kept as it is
+                }
                 SignIn.Done(store.session.value!!, enrolled)
             }
             is ApiResult.Failure -> failure(first)
@@ -289,8 +292,8 @@ class AccountService(
         else -> SignIn.Failed(f.code)
     }
 
-    private fun DeviceLoginResponse.toSession(name: String, subject: String?) =
-        SessionStore.Session(session.sessionToken, session.userId, session.deviceId, session.sessionEpoch, session.expiresAt, name, subject)
+    private fun DeviceLoginResponse.toSession(name: String, subject: String?, maskedEmail: String? = null) =
+        SessionStore.Session(session.sessionToken, session.userId, session.deviceId, session.sessionEpoch, session.expiresAt, name, subject, maskedEmail)
 
     companion object {
         /** How long a sign-out waits for the queued offs before it revokes the session anyway (they stay queued). */

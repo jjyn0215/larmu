@@ -62,6 +62,9 @@ data class AlarmItem(
     val group: AlarmGroupRef? = null,
     /** Group alarms: this member opted in. Always true for personal ones. */
     val participating: Boolean = true,
+    /** Group alarms: how far my own dismiss and snooze reach (the 그룹 screen's row). */
+    val dismissScope: app.larmu.shared.domain.ActionScope = app.larmu.shared.domain.ActionScope.SELF_DEVICES,
+    val snoozeScope: app.larmu.shared.domain.ActionScope = app.larmu.shared.domain.ActionScope.SELF_DEVICES,
     /** The next ring on this device, snooze included; null = it will not ring here. */
     val next: NextRing? = null,
     val sync: AlarmSync = AlarmSync.NONE,

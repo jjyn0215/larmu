@@ -1,5 +1,6 @@
 package app.larmu.net
 
+import app.larmu.ui.platform.maskEmail
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,9 +17,10 @@ class SessionStore private constructor(context: Context) {
     /**
      * [displayName]: the account's one name (D3), as the server last said it. [subject]: the sign-in identity it was made with
      * (Firebase `localId`), null for a session stored before it was kept — a silent renewal must be for the same one (P9).
+     * [maskedEmail]: the account's address as the card shows it; the address itself is never kept ([setEmail]).
      */
     class Session(val token: String, val userId: String, val deviceId: String, val epoch: Long, val expiresAt: Instant, val displayName: String,
-                  val subject: String? = null) {
+                  val subject: String? = null, val maskedEmail: String? = null) {
         override fun toString() = "Session(userId=$userId, deviceId=$deviceId, epoch=$epoch, token=<redacted>)"
     }
 
@@ -39,7 +41,7 @@ class SessionStore private constructor(context: Context) {
 
     @Synchronized fun save(s: Session) {
         val edit = prefs.edit().putString(TOKEN, s.token).putString(USER, s.userId).putString(DEVICE, s.deviceId).putLong(EPOCH, s.epoch)
-            .putLong(EXPIRES, s.expiresAt.toEpochMilliseconds()).putString(NAME, s.displayName).putString(SUBJECT, s.subject)
+            .putLong(EXPIRES, s.expiresAt.toEpochMilliseconds()).putString(NAME, s.displayName).putString(SUBJECT, s.subject).putString(MASKED_EMAIL, s.maskedEmail)
         if (deletedAccount == s.userId) edit.remove(DELETED)
         edit.commit()
         state.value = s
@@ -47,12 +49,19 @@ class SessionStore private constructor(context: Context) {
 
     @Synchronized fun rename(displayName: String) {
         val s = state.value ?: return
-        save(Session(s.token, s.userId, s.deviceId, s.epoch, s.expiresAt, displayName, s.subject))
+        save(Session(s.token, s.userId, s.deviceId, s.epoch, s.expiresAt, displayName, s.subject, s.maskedEmail))
+    }
+
+    /** The account's address as the server has it: only its masked form is kept. */
+    @Synchronized fun setEmail(email: String?) {
+        val s = state.value ?: return
+        val masked = email?.let(::maskEmail)
+        if (masked != s.maskedEmail) save(Session(s.token, s.userId, s.deviceId, s.epoch, s.expiresAt, s.displayName, s.subject, masked))
     }
 
     /** The session goes; [deleted]: because its account was deleted ([deletedAccount]). */
     @Synchronized fun clear(deleted: Boolean = false) {
-        val edit = prefs.edit().remove(TOKEN).remove(USER).remove(DEVICE).remove(EPOCH).remove(EXPIRES).remove(NAME).remove(SUBJECT)
+        val edit = prefs.edit().remove(TOKEN).remove(USER).remove(DEVICE).remove(EPOCH).remove(EXPIRES).remove(NAME).remove(SUBJECT).remove(MASKED_EMAIL)
         state.value?.takeIf { deleted }?.let { edit.putString(DELETED, it.userId) }
         edit.commit()
         state.value = null
@@ -61,7 +70,7 @@ class SessionStore private constructor(context: Context) {
     private fun load(): Session? {
         val token = prefs.getString(TOKEN, null) ?: return null
         return Session(token, prefs.getString(USER, null) ?: return null, prefs.getString(DEVICE, null) ?: return null, prefs.getLong(EPOCH, 0),
-            Instant.fromEpochMilliseconds(prefs.getLong(EXPIRES, 0)), prefs.getString(NAME, null).orEmpty(), prefs.getString(SUBJECT, null))
+            Instant.fromEpochMilliseconds(prefs.getLong(EXPIRES, 0)), prefs.getString(NAME, null).orEmpty(), prefs.getString(SUBJECT, null), prefs.getString(MASKED_EMAIL, null))
     }
 
     companion object {
@@ -73,6 +82,7 @@ class SessionStore private constructor(context: Context) {
         private const val EPOCH = "epoch"
         private const val EXPIRES = "expiresAt"
         private const val NAME = "displayName"
+        private const val MASKED_EMAIL = "maskedEmail"
         private const val SUBJECT = "subject"
         private const val DELETED = "deletedAccount"
         @Volatile private var instance: SessionStore? = null

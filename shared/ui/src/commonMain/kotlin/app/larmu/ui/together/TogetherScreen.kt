@@ -1,5 +1,7 @@
 package app.larmu.ui.together
 
+import androidx.compose.foundation.layout.widthIn
+import app.larmu.ui.resources.tg_inviteLink
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -89,8 +91,11 @@ fun ColumnScope.TogetherScreen(onStartAccount: () -> Unit, onGroup: (String) -> 
         groups.forEach { g -> GroupCard(g, alarms.filter { it.group?.id == g.id }) { onGroup(g.id) } }
         if (groups.isEmpty()) AppText(stringResource(Res.string.tg_none), Modifier.fillMaxWidth().padding(16.dp), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
     }
-    LarmuButton(stringResource(Res.string.tg_newGroup), onNewGroup, Modifier.padding(top = Dimens.section).fillMaxWidth(), kind = ButtonKind.GLASS, icon = LarmuIcons.plus)
-    LarmuButton(stringResource(Res.string.wl_invite), onOpenLink, Modifier.padding(top = 6.dp).fillMaxWidth(), kind = ButtonKind.TEXT, icon = LarmuIcons.link)
+    // css `.two-btn`: half a row each (flex: 1 1 140px), one above the other when large text needs it.
+    FlowRow(Modifier.padding(top = Dimens.section).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LarmuButton(stringResource(Res.string.tg_newGroup), onNewGroup, Modifier.weight(1f).widthIn(min = 140.dp), kind = ButtonKind.GLASS, icon = LarmuIcons.plus)
+        LarmuButton(stringResource(Res.string.tg_inviteLink), onOpenLink, Modifier.weight(1f).widthIn(min = 140.dp), kind = ButtonKind.GLASS, icon = LarmuIcons.link)
+    }
 }
 
 /** css `.empty` for 함께 signed out. */
