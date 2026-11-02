@@ -8,6 +8,7 @@ import app.larmu.shared.protocol.ApiStatus
 import app.larmu.shared.protocol.DeviceDto
 import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.DeviceRegistration
+import app.larmu.shared.protocol.InvitePreview
 import app.larmu.shared.protocol.MessagePayload
 import app.larmu.shared.protocol.SessionRevoked
 import app.larmu.shared.protocol.Platform
@@ -191,6 +192,17 @@ class ApiContractTest {
      * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
      * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
      */
+    /** S1-d8: an old server's preview still decodes, and an old client reads the new one without the two fields. */
+    @Test fun invitePreviewAdditionsAreOptional() {
+        val old = ProtocolJson.tolerant.decodeFromString(InvitePreview.serializer(),
+            """{"groupName":"G","inviterDisplayName":null,"memberCount":2,"expiresAt":"2026-10-26T22:00:00Z","alreadyMember":false}""")
+        assertEquals(null, old.alarmCount)
+        assertEquals(null, old.orb)
+        val encoded = ProtocolJson.strict.encodeToString(InvitePreview.serializer(), old.copy(alarmCount = 3, orb = 2))
+        assertTrue("\"alarmCount\":3" in encoded && "\"orb\":2" in encoded, encoded)
+        assertEquals(old.copy(alarmCount = 3, orb = 2), ProtocolJson.tolerant.decodeFromString(InvitePreview.serializer(), encoded))
+    }
+
     @Test fun s1dAdditionsAreOptional() {
         val list = ProtocolJson.tolerant.decodeFromString(DeviceList.serializer(), """{"devices":[],"activeAlarmDevices":5,"alarmDeviceLimit":5}""")
         assertEquals(null, list.webRingerLimit)

@@ -65,6 +65,18 @@ import kotlin.time.Duration.Companion.minutes
 /** How many succession previews one user may ask for per hour (S1-a review: no polling of others' activity). */
 const val SUCCESSION_PREVIEW_PER_HOUR = 20
 
+/** How many times one account may read one invite's preview per hour (S1-d8: no watching a group's alarm count change). */
+const val INVITE_PREVIEW_PER_HOUR = 30
+
+/**
+ * The group's orb colour 0..5, as ui-contract/tokens.json `orb` has it (the web's and shared/ui's orbIndex, same examples): the
+ * stored colour, else the group ID's last 4 hex digits mod 6. Here for the invite preview, which gives a stranger no group ID.
+ */
+internal fun orbIndex(color: Int?, groupId: String): Int {
+    if (color != null && color in 0..5) return color
+    return (groupId.filter { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' }.takeLast(4).ifEmpty { "0" }).toInt(16) % 6
+}
+
 /** A succession preview answer is kept this long unless the group's membership changes (S1-a re-review). */
 val SUCCESSION_PREVIEW_TTL = 24.hours
 
@@ -259,9 +271,12 @@ class Groups(private val app: App) {
         val groupId = invite[Invites.groupId]
         val group = groupRow(groupId)!!
         if (group[GroupsTable.archivedAt] != null) gone("INVITE_EXPIRED")
+        if (!app.limiter.tryHit("invite-preview:${p.userId}:${invite[Invites.id]}", INVITE_PREVIEW_PER_HOUR, 1.hours)) tooMany()
         val inviter = invite[Invites.creatorId]?.let { c -> Users.selectAll().where { Users.id eq c }.singleOrNull()?.get(Users.displayName) }
+        // PRD 5.3: alarm definitions stay with members; before joining, how many there are and the orb's colour only.
+        val alarmCount = Alarms.selectAll().where { (Alarms.groupId eq groupId) and Alarms.deletedAt.isNull() }.count().toInt()
         return InvitePreview(group[GroupsTable.name], inviter, activeMembers(groupId).size, invite[Invites.expiresAt],
-            activeMembership(groupId, p.userId) != null)
+            activeMembership(groupId, p.userId) != null, alarmCount, orbIndex(group[GroupsTable.color], groupId.toString()))
     }
 
     /** Only the server creates memberships; a link alone never joins or arms alarms (participation stays OFF, FR-005). */

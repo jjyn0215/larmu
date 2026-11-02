@@ -21,6 +21,7 @@ const PAGES: { name: string; url: string; ready(page: Page): Promise<unknown>; o
   { name: 'devices', url: '/devices?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'account', url: '/account?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'invite', url: '/invite?mock=out#e2e-token', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
+  { name: 'invite preview', url: '/invite?mock=1#e2e-token-0123456789', ready: (p) => p.getByRole('heading', { name: '이 그룹의 알람 3개' }).waitFor() },
 ];
 
 /** What on the page breaks the narrow layout: wider than the window, too small to touch, or without a name. */

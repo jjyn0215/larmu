@@ -226,11 +226,8 @@
     root.append(h('section', { class: 'section' }, h('label', { class: 'lbl', for: 'iv-name' }, t('inv.display')),
       h('input', { class: 'field', id: 'iv-name', 'data-k': 'iv-name', maxlength: '20', value: ui.inviteName != null ? ui.inviteName : (st.user ? LA.loc(st.user.name) : ''), placeholder: t('inv.displayPh'), autocomplete: 'off', 'aria-describedby': 'iv-name-hint', oninput: (e) => { ui.inviteName = e.target.value; } }),
       h('p', { class: 'muted small hint', id: 'iv-name-hint' }, t('gn.displayHint'))));
-    const list = h('div', { class: 'list glass' });
-    inv.alarms.forEach((a) => list.append(h('div', { class: 'row' }, h('div', { class: 'grow' },
-      h('div', { class: 't1' }, UI.bigTime(a.hour, a.minute, { class: 'tm thin tm-row' }), LA.loc(a.name)),
-      h('div', { class: 't2' }, fmt.days(a.days))), UI.badge(t('inv.startsOff'), 'off'))));
-    root.append(h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, t('inv.alarmsN', { n: inv.alarms.length })), h('span', { class: 'muted' }, t('inv.noRingYet'))), list));
+    // PRD 5.3: how many, never which — titles, times and days come after joining (S1-d8, the choose step above).
+    if (inv.alarms.length) root.append(h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, t('inv.alarmsN', { n: inv.alarms.length })), h('span', { class: 'muted' }, t('inv.noRingYet')))));
     root.append(h('div', { class: 'section stack-acts' },
       h('button', { class: 'btn btn-primary btn-lg btn-block', 'data-k': 'iv-join', onclick: () => M.joinInvite(inv) }, st.loggedIn ? t('inv.join') : t('inv.loginJoin')),
       h('button', { class: 'btn btn-text', 'data-k': 'iv-decline', onclick: () => { if (!M.requireOnline()) return; st.invites = st.invites.filter((x) => x.id !== inv.id); save(); M.back(); M.toast(t('inv.declined')); } }, t('inv.decline'))));
