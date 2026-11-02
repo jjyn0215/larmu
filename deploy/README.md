@@ -1,14 +1,35 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-10-29 07:36 UTC~):** oracle-test3는 release **`20261028T112947Z`**(master `74560ea`, 이미지 `letsalarm-server:20261028T112947Z`)를
+> **현재 상태(2026-11-02 13:17 UTC~):** oracle-test3는 release **`20261102T131002Z`**(master `b030e1c`, 이미지 `letsalarm-server:20261102T131002Z`)를
 > **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V6**이다. **HTTPS 켬(I4, deploy-plan 3.8 ①·②)**: `https://larmu.app`은 Cloudflare 엣지 →
 > Access(`salmakis.cloudflareaccess.com`, `/.well-known/*`만 Bypass) → 터널 `cloudflared`(프로필 `tunnel`, 포트 없음) → `caddy:8081`(HSTS)로 온다.
 > 웹 세션은 `__Host-la_session`(Secure)이고 `WEB_ORIGINS=https://larmu.app`이다. Tailscale `http://100.89.229.73`은 health·운영 점검과 Android(bearer)용이고, 이 출처의 웹 로그인은 403 `ORIGIN_DENIED`다.
-> 되돌리기: 터널만 내리기·쿠키 되돌리기는 deploy-plan 4.6이다(`.env.bak-i4-20261029T073435Z`는 ① 직전, `.env.bak-i4c-20261029T073559Z`는 ② 직전). 코드는 직전 release `20261025T045345Z`로 돌린다(스키마 같음).
+> 되돌리기: 터널만 내리기·쿠키 되돌리기는 deploy-plan 4.6이다(`.env.bak-i4-20261029T073435Z`는 ① 직전, `.env.bak-i4c-20261029T073559Z`는 ② 직전). 코드는 직전 release `20261028T112947Z`로 돌린다(스키마 같음, `.env.bak-20261102T131002Z`).
 > 어느 쪽이든 **서비스를 지정한 `up`**만 쓴다(아래 “알려진 제약”). PITR(pgBackRest)은 아직 oracle 구성에 없다(일일 pg_dump만 사용).
 > 이력: 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절)
-> → 22:38 `20261018T223644Z`(12절) → 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → **2026-10-29 07:35 HTTPS 켬**(아래 운영 기록 네 개).
+> → 22:38 `20261018T223644Z`(12절) → 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → 2026-10-29 07:35 HTTPS 켬 → **2026-11-02 13:16 `20261102T131002Z`**(아래 운영 기록 다섯 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-11-02 (5) — release `20261102T131002Z` (서버·웹 재배포, 사용자 승인 2026-11-02)
+
+대상은 master `b030e1c`의 서버·웹이고, 깨끗한 worktree(`git worktree add --detach`)에서 빌드했다. 새로 들어간 것:
+- **웹**: 분 선택 1분 단위(00~59), 초대 화면의 알람 개수·구슬 색.
+- **서버**: s1d7 리뷰 낮음(`start-sync-generation` 인자 검사), s1d8 `InvitePreview.alarmCount`·`orb`와 성공 조회 제한(계정·초대마다 시간당 30회), ApiStatus 상수·shared 프로토콜 변경.
+- 같은 범위의 Android 변경은 배포 대상이 아니다. compose·Caddyfile·Dockerfile은 직전 release와 같고(`cmp`), deploy 파일 차이는 `backup/pitr-rehearsal.sh`뿐이다. Flyway는 V1~V6 그대로다.
+VM 기록은 `~/letsalarm/records/20261102T131002Z-*`에 있다. 비밀값은 출력하지 않았다. `.env`는 지정한 줄과 차이만, 로그는 비밀 패턴 개수만 봤다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Compose 5.6.1, 컨테이너 7개(esphome·arcane·우리 5개), 소켓·네트워크·경로·TCP 22/111/3552/6052/6055, 설정 해시. Mem 가용 10Gi, 디스크 31%. 운영 DB: Flyway `1~6`, 사용자 1행, 감사 26행, 평문 토큰 영수증 0. `.env`: `WEB_ORIGINS=https://larmu.app`, `WEB_COOKIE_SECURE=true`, `COMPOSE_PROFILES=tunnel` |
+| 2 백업·복원 | `alarm-20261102T131020-57713.dump`(76,719 B), checksum OK. 임시 DB 복원 → Flyway·사용자·감사·알람(2)·그룹(0)·기기(6) 수가 운영과 같음 → 임시 DB 삭제(남은 것 0). `reapply-revocations`·`start-sync-generation`은 실행하지 않았다 |
+| 3 빌드·전송 | worktree(`b030e1c`, 미커밋 0): `:shared:jvmTest :server:test`(shared 36·server 199) · `test:contract`(57) · `:shared:storage:jvmTest` · 웹 `build`·`test`(366)·`test:e2e`(43, Caddy 포함) · `compose config` 통과. tarball sha256 `68f8c699…` 일치. 새 이미지 arm64 |
+| 4 dry-run | `.env.bak-20261102T131002Z` 뒤 **`SERVER_IMAGE` 한 줄만** 바뀜(다른 줄은 비교로 확인). 설정 해시: postgres·cloudflared 같음, server(이미지)·caddy·backup(release 경로) 바뀜. 서비스 지정 dry-run은 각각 server / caddy·backup만 재생성, **postgres·cloudflared 없음** |
+| 5 서버 | `--no-deps server` → 14초에 healthy. `Schema "public" is up to date`, Flyway `1~6`, `auth=FIREBASE, push=FCM`, Firebase 초기화, `/api/health` 200·`/ready` ready. 77초 뒤 로그 ERROR·WARN 0, RestartCount 0 |
+| 6 나머지 | `--no-deps caddy backup` → 17초에 healthy. backup은 스크립트가 release 안에 있어 함께 재생성했다. `current` → 새 release. cloudflared는 건드리지 않았다 |
+| 7 스모크 | Tailscale `:80`: health·ready·웹 200(`no-cache`, `no-referrer`, `nosniff`, CSP `frame-src` auth 도메인), 첫 청크 `index-ByKAIIU2.js`(로컬 빌드와 같음) 1년, 글꼴 30일, 없는 asset 404, `/ring-plan` 401. `POST /sessions/web`: Origin `https://larmu.app` → 401 `INVALID_ID_TOKEN`(통과), `http://100.89.229.73`·외부 → 403 `ORIGIN_DENIED`. 바깥(이 LXC): `https://larmu.app/`·`/api/health` → Access 302, `/.well-known/assetlinks.json` → 404 + `Strict-Transport-Security: max-age=31536000`(터널로 새 caddy `:8081`까지 닿음). server env `WEB_ORIGINS`·`WEB_COOKIE_SECURE=true` 유지 |
+| 8 사후 비교 | esphome·arcane·postgres·cloudflared는 ID·StartedAt·RestartCount **같음**. 소켓·Docker 네트워크·경로·TCP 응답 **같음**. cloudflared healthy, 최근 로그 ERR/WRN 0. 사용자·Flyway·평문 영수증 0 그대로, 감사 26→28은 스모크의 `ORIGIN_DENIED` 2건이다. 로그 비밀 패턴 0(4개 컨테이너). 자원: server 124MiB/2GiB, caddy 13MiB/150MiB, backup 1MiB/400MiB, postgres 104MiB/3GiB |
+
+확인하지 못한 것(사용자 몫): 초대 미리보기의 개수·구슬과 성공 조회 제한은 세션이 필요해 운영에서 실제로 호출하지 않았다(로컬 테스트만). Access 통과 뒤 웹 로그인·분 선택·SSE·쿠키 속성 확인은 (4)의 남은 확인과 같다. 쿠키는 설정값 유지만 확인했고 실제 `__Host-la_session` 발급은 보지 않았다.
 
 ## 운영 기록 2026-10-29 (4) — HTTPS 켜기 (deploy-plan 3.8 ①·②, 사용자 승인 2026-10-29)
 
