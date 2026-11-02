@@ -236,12 +236,13 @@ class OutboxSender(
             }
         }
         // A 2xx whose body could not be read (or is about another target or account) is no answer: the row stays and the same
-        // key fetches the same answer.
-        val status = if (ex.kind == ApiStatus.Kind.OK) null else ex.status
+        // key fetches the same answer. So is this key's first request still running — only this row's business: the others go on.
+        val running = ex.status == 409 && ex.error?.code == ApiStatus.IDEMPOTENCY_IN_PROGRESS
+        val status = if (ex.kind == ApiStatus.Kind.OK || running) null else ex.status
         val reason = if (ex.kind == ApiStatus.Kind.OK) ApiResult.UNREADABLE_ANSWER else ex.message
         val ended = store.fail(row, status, reason, Backoff.next(row, status, ex.retryAfter, clock.now(), random))
         val kind = if (ex.ownerChanged) ApiStatus.Kind.REAUTH else ApiStatus.of(status)
-        return Step(ended = ended, stop = kind.takeIf { it == ApiStatus.Kind.BACKOFF || it == ApiStatus.Kind.REAUTH })
+        return Step(ended = ended, stop = kind.takeIf { !running && (it == ApiStatus.Kind.BACKOFF || it == ApiStatus.Kind.REAUTH) })
     }
 
     /** Hands a 2xx to the store; false if the answer of a revocation or a leave cannot be read or is about another target or account. */

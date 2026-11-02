@@ -286,17 +286,21 @@ class LocalLedger(
 
     /**
      * The server was restored from a backup (its log went back): its participation replaces the copy here whatever the revision
-     * (the queued revokes and leave are still read from the outbox and still win). A pending grant does not survive it. A leave
-     * still queued here was not taken: it now goes on the restored participation (a new key) — unless the server has this user
-     * not participating any more, then it is done.
+     * (the queued revokes and leave are still read from the outbox and still win). A pending grant does not survive it: it leaves
+     * what was queued with it and is asked for again. A leave still queued here was not taken: it now goes on the restored
+     * participation (a new key) — unless the server has this user not participating any more, then it is done and what waited for
+     * it follows ([followLeave]).
      */
     fun replaceServerConsent(ns: String, server: Participation): LocalConsent = db.transactionWithResult {
+        val granted = loadConsent(ns, server.alarmId, server.userId)?.pendingGrant?.types.orEmpty()
         sync.deleteConsent(ns, server.alarmId)
+        saveConsent(ns, LocalConsent(server, queuedConsentRevokes(ns, server.alarmId), unmet = granted.filterNot { server.allows(it) }.toSet()))
         sync.selectOpenOptOut(ns, server.alarmId).executeAsOneOrNull()?.let { row ->
-            if (!server.optedIn) sync.markOutboxDone(row.id)
-            else sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
+            if (server.optedIn) sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
+            else { sync.markOutboxDone(row.id); followLeave(ns, row, server, own = false) }
         }
-        LocalConsent(server, queuedConsentRevokes(ns, server.alarmId)).also { saveConsent(ns, it) }
+        followRevokes(ns, null, server, onlyHeld = false)
+        loadConsent(ns, server.alarmId, server.userId)!!
     }
 
     /** The server was restored: its response sharing in [groupId] replaces the value here whatever the share revision. */
@@ -398,7 +402,7 @@ class LocalLedger(
         fun scope(t: ActionType, chosen: ActionScope) = if (on(t)) chosen else ActionScope.SELF_DEVICES
         val body = ParticipationUpdate(takingPart, snoozeMinutes, scope(ActionType.DISMISS, dismissScope), scope(ActionType.SNOOZE, snoozeScope), on(ActionType.DISMISS), on(ActionType.SNOOZE),
             c.confirmed.revision, consentConfirmed = takingPart && granted.isNotEmpty())
-        val last = sync.selectOpenWrites(ns, participationAggregate(alarmId)).executeAsList().lastOrNull()?.let { decodeWrite(it.payload).participation }
+        val last = wantedParticipation(ns, alarmId)
         val same = if (last != null) last.copy(baseRevision = body.baseRevision) == body else body.says(standing(c, leaving))
         if (same) return@transactionWithResult false
         check(queueWrite(ns, participationAggregate(alarmId), AlarmWrite(AlarmWrite.Op.PARTICIPATION, alarmId, body.baseRevision, participation = body), idempotencyKey, now)) {
@@ -408,7 +412,8 @@ class LocalLedger(
     }
 
     /** Where the server ends up with what is queued anyway: the unsent revokes, a leave. */
-    private fun standing(c: LocalConsent, leaving: Boolean) = ConsentPolicy.revoke(c.confirmed, c.pendingRevoke).let { if (leaving) it.copy(optedIn = false) else it }
+    private fun standing(c: LocalConsent, leaving: Boolean) =
+        if (leaving) ConsentPolicy.revoke(c.confirmed, ActionType.entries.toSet()).copy(optedIn = false) else ConsentPolicy.revoke(c.confirmed, c.pendingRevoke)
 
     /** A provisional grant whose revokes were all answered: still on its base it may go; otherwise it is refused now, the server's value adopted. */
     private fun settleGrant(ns: String, c: LocalConsent): LocalConsent {
@@ -1190,7 +1195,7 @@ class LocalLedger(
         val granted = c.pendingGrant?.types.orEmpty()
         for (row in rows) {
             if ((leave != null && leave.id < row.id) || (onlyHeld && !heldByRevoke(ns, after.alarmId, row.id))) continue
-            val write = decodeWrite(row.payload)
+            val write = decodeWrite(row.payload).takeUnless { it.join } ?: continue
             val p = write.participation?.takeIf { it.optedIn } ?: continue
             fun on(t: ActionType) = p.allows(t) && (c.allows(t) || t in granted)
             fun scope(t: ActionType) = if (on(t)) p.scope(t) else ActionScope.SELF_DEVICES
@@ -1198,7 +1203,10 @@ class LocalLedger(
             val next = p.copy(dismissScope = scope(ActionType.DISMISS), snoozeScope = scope(ActionType.SNOOZE), allowRemoteDismiss = on(ActionType.DISMISS), allowRemoteSnooze = on(ActionType.SNOOZE),
                 baseRevision = base, consentConfirmed = p.consentConfirmed && granted.isNotEmpty())
             when {
-                next.says(standing(c, leaving = false)) -> sync.markOutboxDone(row.id)
+                next.says(standing(c, leaving = false)) -> {
+                    sync.markOutboxDone(row.id)
+                    if (next.consentConfirmed) saveConsent(ns, c.copy(pendingGrant = null)) // the server has it: nothing left to wait for
+                }
                 next != p -> sync.rebaseOutbox(encodeWrite(write.copy(baseRevision = base, participation = next)), "${row.idempotency_key.substringBefore(":r")}:r$base", row.id)
             }
         }
@@ -1261,14 +1269,20 @@ class LocalLedger(
     /**
      * The leave [leave] ended and [server] is known: the write that waited for it (never sent) goes on that revision. [own]: that is
      * this leave's own result, all of what waited still stands. Otherwise another write came in between: a join then is taking part
-     * only, as after a 409 (done if the server has it), what it asked of consents asked for again ([askAgain]).
+     * only, as after a 409 (done if the server has it), what it asked of consents asked for again ([askAgain]); my settings give
+     * way (D6: they say "not taking part", which the server's value no longer has to do with).
      */
     private fun followLeave(ns: String, leave: Outbox, server: Participation, own: Boolean) {
         val waiting = sync.selectOpenWrites(ns, participationAggregate(server.alarmId)).executeAsList().firstOrNull { it.id > leave.id } ?: return
         val next = decodeWrite(waiting.payload)
-        if (!next.join || own) return follow(waiting, next.copy(baseRevision = server.revision, participation = next.participation!!.copy(baseRevision = server.revision)))
-        follow(waiting, bareJoin(next, server).takeIf { !server.optedIn })
-        askAgain(ns, server.alarmId, server.userId, next.participation!!)
+        when {
+            own -> follow(waiting, next.copy(baseRevision = server.revision, participation = next.participation!!.copy(baseRevision = server.revision)))
+            next.join -> {
+                follow(waiting, bareJoin(next, server).takeIf { !server.optedIn })
+                askAgain(ns, server.alarmId, server.userId, next.participation!!)
+            }
+            else -> follow(waiting, null)
+        }
     }
 
     /**
@@ -1294,7 +1308,7 @@ class LocalLedger(
             }
             base != null && before != null && before.revision == base && (revokedOnly(before, server) || grantedOnly(grant, before, server) || writtenHere(ns, row, base, server)) ->
                 sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
-            else -> { sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id); dropKeptCopy(ns, server.alarmId) }
+            else -> { sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id); followLeave(ns, row, server, own = false); dropKeptCopy(ns, server.alarmId) }
         }
     }
 
@@ -1516,12 +1530,12 @@ class LocalLedger(
      * FR-025) and is tried again at [nextAttemptAt] — exponential backoff with jitter, same idempotency key — with [error] kept
      * on it for the app ([revocationErrors]); a revocation the server refused ([OutboxRouting.refused]) no longer holds the
      * session revoke. Returns true if the row ended. A row that already ended (a late answer after its 2xx or terminal answer)
-     * stays as it is (M4 착수 조건 2) and false is returned.
+     * stays as it is (M4 착수 조건 2) and false is returned; so does one moved on since [sentKey] went (a new base, a new request).
      */
-    fun fail(id: Long, status: Int?, error: String, nextAttemptAt: Instant): Boolean = db.transactionWithResult {
+    fun fail(id: Long, status: Int?, error: String, nextAttemptAt: Instant, sentKey: String? = null): Boolean = db.transactionWithResult {
         require(status == null || status !in 200..299) { "a 2xx completes the row" }
         val row = sync.selectOutboxById(id).executeAsOneOrNull() ?: return@transactionWithResult false
-        if (row.status != PENDING) return@transactionWithResult false
+        if (row.status != PENDING || (sentKey != null && sentKey != row.idempotency_key)) return@transactionWithResult false
         val kind = row.kind
         val text = "${status ?: NO_ANSWER}: $error"
         val ends = OutboxRouting.ends(kind, status)

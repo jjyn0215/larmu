@@ -406,4 +406,111 @@ class ParticipationWriteLedgerTest {
         ledger.queueOptOut(ns, joined, "optout-1", t0)
         assertEquals(1, rows().size)
     }
+
+    /** Gemini review 3: the leave given way to a change elsewhere: the join behind it ends with it (the server has me in), its consent asked for again. */
+    @Test fun aJoinEndsWithALeaveDroppedForAChangeElsewhere() {
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, JoinWish(allowRemoteSnooze = true))
+        ledger.applyServerConsent(ns, joined.copy(revision = 4, snoozeMinutes = 15))
+        assertFalse(ledger.optOutPending(ns, alarm))
+        assertTrue(rows().isEmpty(), "not left waiting on the old base")
+        assertEquals(setOf(ActionType.SNOOZE), consent().unmet)
+    }
+
+    /** Gemini review 3: a revoke's answer leaves a join as it is: what it carries was chosen after that revoke. */
+    @Test fun aRevokesAnswerLeavesAJoinAlone() {
+        revokeDismiss()
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, wish)
+        val before = rows().single()
+        ledger.completeConsentRevoke(ns, revokeRow().id, revoked)
+        val after = rows().single()
+        assertEquals(before.idempotency_key to before.payload, after.idempotency_key to after.payload)
+    }
+
+    /** Gemini review 3: a server value during a revoke does not end a join held behind it: its 409 ends it, and says what was not taken. */
+    @Test fun aServerValueLeavesAJoinHeldBehindARevokeAlone() {
+        ledger.saveConsent(ns, LocalConsent(out.copy(allowRemoteSnooze = false)))
+        ledger.revokeConsentLocally(ns, alarm, user, setOf(ActionType.SNOOZE), "revoke-1", t0)
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, JoinWish(allowRemoteSnooze = true))
+        val server = out.copy(revision = 6, optedIn = true)
+        ledger.applyServerConsent(ns, server)
+        assertEquals(1, rows().size)
+        assertTrue(body(rows().single()).allowRemoteSnooze)
+        assertTrue(ledger.refuseAlarmWrite(ns, rows().single().id, DraftPolicy.Outcome.Conflict, null, server, t0, userId = user))
+        assertEquals(setOf(ActionType.SNOOZE), consent().unmet)
+    }
+
+    /** What the combinations found: my settings behind a leave go only on that leave's own answer — otherwise the server's value stands (D6). */
+    @Test fun settingsBehindALeaveGoOnlyOnItsOwnAnswer() {
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        assertTrue(save(snooze = 10, dismiss = self))
+        assertEquals(false, body(rows().single()).optedIn)
+        ledger.applyServerConsent(ns, joined.copy(revision = 4, snoozeMinutes = 15))
+        assertFalse(ledger.optOutPending(ns, alarm))
+        assertTrue(rows().isEmpty(), "taken back in elsewhere: this would have left again")
+    }
+
+    @Test fun settingsBehindALeaveEndWhenLeftElsewhere() {
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        save(snooze = 10, dismiss = self)
+        ledger.applyServerConsent(ns, out.copy(revision = 9, snoozeMinutes = 15))
+        assertTrue(rows().isEmpty())
+    }
+
+    @Test fun settingsBehindALeaveGoOnItsOwnAnswer() {
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        save(snooze = 10, dismiss = self)
+        ledger.completeOptOut(ns, due().single().id, app.larmu.shared.domain.ConsentPolicy.revoke(joined, ActionType.entries.toSet()).copy(optedIn = false, revision = 4))
+        assertEquals(4L to 10, body(due().single()).let { it.baseRevision to it.snoozeMinutes })
+    }
+
+    /** Saved, then left with the same length: nothing to add behind the leave. */
+    @Test fun nothingNewBehindALeaveWhenNothingChanged() {
+        save(snooze = 10)
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        assertFalse(save(snooze = 5, dismiss = self, key = "settings-2"), "the leave's body keeps the length it has")
+        assertEquals(1, rows().size)
+    }
+
+    /** The server restored: a leave already not there ends and the join behind it is taking part only; a provisional grant is asked for again and leaves its write. */
+    @Test fun aRestoredServerSettlesWhatWaited() {
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        ledger.writeJoin(ns, alarm, user, "join-1", t0, wish)
+        ledger.replaceServerConsent(ns, out.copy(revision = 2, snoozeMinutes = 10))
+        assertFalse(ledger.optOutPending(ns, alarm))
+        assertEquals(ParticipationUpdate(true, 10, self, self, false, false, 2), body(due().single()))
+        assertEquals(setOf(ActionType.DISMISS), consent().unmet)
+    }
+
+    @Test fun aRestoredServerAsksAgainForAProvisionalGrant() {
+        ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.SNOOZE))
+        save(dismiss = all)
+        val restored = joined.copy(revision = 2)
+        ledger.replaceServerConsent(ns, restored)
+        assertNull(consent().pendingGrant)
+        assertEquals(setOf(ActionType.SNOOZE), consent().unmet)
+        assertTrue(rows().isEmpty(), "nothing else in it: it ends, its consent never sent")
+    }
+
+    /** An answer to a request the row no longer is (moved on while it was on its way): that refusal says nothing about the row. */
+    @Test fun aFailureOfTheRequestBeforeTheMoveLeavesTheRow() {
+        ledger.queueOptOut(ns, joined, "optout-1", t0)
+        val sent = db.syncQueries.selectOpenOptOut(ns, alarm).executeAsOne()
+        ledger.applyServerConsent(ns, revoked)
+        assertFalse(ledger.fail(sent.id, 409, "REVISION_CONFLICT", t0, sentKey = sent.idempotency_key))
+        val moved = db.syncQueries.selectOpenOptOut(ns, alarm).executeAsOne()
+        assertEquals("PENDING" to "optout-1:r4", moved.status to moved.idempotency_key)
+        assertEquals(0, moved.attempt)
+    }
+
+    /** The consent granted elsewhere meanwhile: the write held behind a revoke has nothing left to ask, and "확인 대기" does not outlive it. */
+    @Test fun aGrantTheServerAlreadyHasEndsWithItsWrite() {
+        revokeDismiss()
+        ledger.grantConsentLocally(ns, alarm, user, setOf(ActionType.SNOOZE))
+        save(dismiss = self)
+        ledger.applyServerConsent(ns, joined.copy(revision = 4, allowRemoteSnooze = true, snoozeConsentEpoch = 1))
+        assertTrue(rows().isEmpty())
+        assertNull(consent().pendingGrant)
+        assertTrue(consent().unmet.isEmpty())
+    }
 }

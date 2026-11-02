@@ -145,7 +145,7 @@ object DraftPolicy {
 
     /** Maps a write answer (HTTP status and error code; null status = no answer) to the draft outcome (PRD 6.4 큐·삭제). */
     fun outcome(status: Int?, code: String?): Outcome = when {
-        status == null || status == 401 || status == 429 || status >= 500 -> Outcome.Retry
+        status == null || status == 401 || status == 408 || status == 429 || status >= 500 -> Outcome.Retry
         status in 200..299 -> Outcome.Confirmed
         status == 409 && code == "REVISION_CONFLICT" -> Outcome.Conflict
         status == 409 && code == "IDEMPOTENCY_IN_PROGRESS" -> Outcome.Retry

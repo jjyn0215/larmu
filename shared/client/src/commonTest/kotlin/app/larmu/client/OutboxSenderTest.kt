@@ -125,6 +125,34 @@ class OutboxSenderTest {
         assertTrue(kept.next > t0 && kept.next <= t0 + 6.hours, "${kept.next}")
     }
 
+    /**
+     * The same key's first request still running (409 IDEMPOTENCY_IN_PROGRESS) says nothing about the row: it stays and asks again,
+     * revocations not counted as refused; the other rows go on. A 408 is a retry for a write too (ApiStatus).
+     */
+    @Test fun aRequestStillRunningIsAskedAgain() = runTest {
+        val store = FakeStore()
+        val revoke = store.add("CONSENT_REVOKE", ALARM)
+        val leave = store.add("OPT_OUT", ALARM)
+        val write = store.add("ALARM_WRITE", "p:$ALARM", """{"op":"PARTICIPATION","alarmId":"$ALARM","baseRevision":"1","participation":{"optedIn":true,"snoozeMinutes":5,"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,"allowRemoteSnooze":false,"baseRevision":"1"}}""")
+        var answer = 409 to """{"code":"IDEMPOTENCY_IN_PROGRESS","messageKey":"x","requestId":"r"}"""
+        val server = MockServer { _ -> json(answer.second, answer.first) }
+        val sender = OutboxSender(server.api(), store, FixedClock(t0), Random(3))
+        sender.flush()
+        assertEquals(3, server.seen.size, "none stops the others")
+        for (r in listOf(revoke, leave, write)) store.rows.single { it.entry.id == r.entry.id }.let { row ->
+            assertEquals("PENDING", row.status, row.entry.kind)
+            assertEquals(null, row.lastStatus, row.entry.kind)
+            assertTrue(!row.refused && row.next > t0 && row.next <= t0 + 10.minutes, row.entry.kind)
+        }
+        assertEquals(emptyList(), store.writeAnswers)
+
+        val later = OutboxSender(server.api(), store, FixedClock(t0 + 11.minutes), Random(3))
+        answer = 408 to """{"code":"TIMEOUT","messageKey":"x","requestId":"r"}"""
+        later.flush()
+        assertEquals("PENDING", store.rows.single { it.entry.id == write.entry.id }.status)
+        assertEquals(emptyList(), store.writeAnswers, "a 408 is no answer to settle")
+    }
+
     /** A pass stops at an answer every other row would get too; untried rows stay due. Retries reuse the row's key. */
     @Test fun aPassStopsWhenTheServerOrNetworkIsDownAndRetriesWithTheSameKey() = runTest {
         val store = FakeStore()

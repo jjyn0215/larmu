@@ -49,6 +49,9 @@ object ApiStatus {
     /** A revocation the server received and refused: kept queued and blocking, but counted as sent (PRD 6.4 해석: 거절 수신 = 보냄). */
     fun refused(revocation: Boolean, status: Int?): Boolean = revocation && of(status) == Kind.REJECTED
 
+    /** The 409 code of a key whose first request still runs: it says nothing about the request, the same key asks again. */
+    const val IDEMPOTENCY_IN_PROGRESS = "IDEMPOTENCY_IN_PROGRESS"
+
     /** The 401 code of a session the account ended on purpose ([SessionRevokeReason]); `UNAUTHENTICATED` is the other 401. */
     const val SESSION_REVOKED = "SESSION_REVOKED"
 

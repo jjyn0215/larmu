@@ -65,7 +65,7 @@ class LedgerOutboxStore(private val ledger: LocalLedger, private val ns: String,
 
     override fun completeShareOff(entry: OutboxEntry, answer: SharingDto) = ledger.completeShareOff(ns, entry.id, answer.shareResponse, answer.shareRevision)
 
-    override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean = ledger.fail(entry.id, status, error, nextAttemptAt)
+    override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean = ledger.fail(entry.id, status, error, nextAttemptAt, entry.idempotencyKey)
 
     override fun expediteRevocations(now: Instant) {
         ledger.expediteRevocations(ns, now)
