@@ -280,6 +280,26 @@ class SettingsUiTest {
         }
     }
 
+    /**
+     * 화면 점검 결정 3: the account's card is there before the recent sign-in, saying what it takes; the sign-in from it reads the
+     * counts and starts no export.
+     */
+    @Test fun theAccountsCardAsksForTheSignInThenShowsTheCounts() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        rig.rights.account = AccountDataSummary(alarms = 3, groups = 1, devices = 2, history = 7)
+        rig.rights.accountNeedsReauth = true
+        app(rig, Navigator.start().apply { push(Route.Data) }) {
+            assertTrue(has("계정(서버)"), "the card is there")
+            assertTrue(has("다시 확인하면 서버에 있는 내 데이터 수를 볼 수 있어요."))
+            tap("다시 확인하고 보기")
+            assertTrue(has("서버에 있는 내 데이터 수를 보려면 Google 계정으로 다시 확인해요."))
+            click("이 계정으로 확인")
+            assertTrue(has("알람 3개 · 그룹 1개 · 기기 2대", substring = true))
+            assertFalse(has("다시 확인하고 보기"))
+            assertEquals(0, rig.rights.exports, "the counts only")
+        }
+    }
+
     /** I1 review 6: a closed save is not a failure — the file is still there while its link lasts, no new job. */
     @Test fun aClosedSaveKeepsTheFileToDownloadAgain() = withLocale("ko") {
         val rig = Rig(signedIn = true)

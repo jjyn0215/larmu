@@ -1,5 +1,8 @@
 package app.larmu.ui.settings
 
+import app.larmu.ui.resources.app_data_reauthCounts
+import app.larmu.ui.resources.app_data_serverReauth
+import app.larmu.ui.resources.app_data_serverReauthBtn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -136,6 +139,7 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
     var phase by rememberSaveable { mutableStateOf<ExportPhase?>(null) }
     var expiresAt by rememberSaveable { mutableStateOf<Long?>(null) }
     var reauthFor by rememberSaveable { mutableStateOf(false) }
+    var reauthCounts by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var reads by remember { mutableStateOf(0) }
     LaunchedEffect(signedIn, reads) {
@@ -166,10 +170,15 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
                 TitleRow(LarmuIcons.phone, stringResource(Res.string.data_local))
                 local?.let { AppText(LarmuText.data_localBody(a = it.alarms, h = it.history).resolve(), style = type.label, color = live.ink2) }
             }
-            if (signedIn) server?.let { s ->
-                Card(Modifier.padding(top = 12.dp)) {
-                    TitleRow(LarmuIcons.globe, stringResource(Res.string.data_server))
-                    AppText(LarmuText.data_serverBody(a = s.alarms, g = s.groups, d = s.devices, h = s.history).resolve(), style = type.label, color = live.ink2)
+            // 시안의 계정(서버) 카드: the counts need a recent sign-in (D8, `GET /account/data`), so before it the card says so and offers it.
+            if (signedIn) Card(Modifier.padding(top = 12.dp)) {
+                TitleRow(LarmuIcons.globe, stringResource(Res.string.data_server))
+                val s = server
+                if (s != null) AppText(LarmuText.data_serverBody(a = s.alarms, g = s.groups, d = s.devices, h = s.history).resolve(), style = type.label, color = live.ink2)
+                else {
+                    AppText(stringResource(Res.string.app_data_serverReauth), style = type.label, color = live.ink2)
+                    LarmuButton(stringResource(Res.string.app_data_serverReauthBtn), { if (guard.requireOnline()) reauthCounts = true }, Modifier.padding(top = 10.dp),
+                        kind = ButtonKind.GLASS, size = ButtonSize.SMALL)
                 }
             }
             SectionTitle(stringResource(Res.string.data_export), modifier = Modifier.padding(top = Dimens.section))
@@ -206,6 +215,7 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
     }
     // The account's counts need the same recent sign-in (D8, `GET /account/data`): read again once it is there (I1 review 6).
     ReauthSheet(reauthFor, export = true, onClose = { reauthFor = false }) { reauthFor = false; reads++; exportNow() }
+    ReauthSheet(reauthCounts, export = false, onClose = { reauthCounts = false }, body = stringResource(Res.string.app_data_reauthCounts)) { reauthCounts = false; reads++ }
     LarmuDialog(
         visible = deleting,
         onDismissRequest = { deleting = false },
@@ -262,7 +272,7 @@ private fun ExportLine(phase: ExportPhase?, onAgain: () -> Unit, onRetry: () -> 
  * the platform's Google picker is the real one (the design's account row stands for it). [onDone]: confirmed.
  */
 @Composable
-internal fun ReauthSheet(visible: Boolean, export: Boolean, onClose: () -> Unit, onDone: () -> Unit) {
+internal fun ReauthSheet(visible: Boolean, export: Boolean, onClose: () -> Unit, body: String? = null, onDone: () -> Unit) {
     val ports = LocalPlatformPorts.current
     val guard = LocalOnlineGuard.current
     val snackbar = LocalSnackbar.current
@@ -274,7 +284,7 @@ internal fun ReauthSheet(visible: Boolean, export: Boolean, onClose: () -> Unit,
     val offline = stringResource(Res.string.offline_login)
     LarmuBottomSheet(visible, onClose, title) {
         SheetTitle(title)
-        SheetText(stringResource(if (export) Res.string.reauth_bodyExport else Res.string.reauth_body))
+        SheetText(body ?: stringResource(if (export) Res.string.reauth_bodyExport else Res.string.reauth_body))
         GlassList {
             ListRow(stringResource(if (busy) Res.string.reauth_busy else Res.string.reauth_acct), account?.displayName, onClick = {
                 if (busy || !guard.requireOnline(offline)) return@ListRow
