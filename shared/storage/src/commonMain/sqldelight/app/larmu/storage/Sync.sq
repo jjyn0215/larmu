@@ -125,6 +125,10 @@ SELECT * FROM outbox WHERE owner_ns = ? AND status = 'PENDING' AND next_attempt_
 ORDER BY CASE kind WHEN 'CONSENT_REVOKE' THEN 0 WHEN 'DEVICE_RECEIVE_OFF' THEN 0 WHEN 'SHARE_OFF' THEN 0 WHEN 'SESSION_REVOKE' THEN 2 ELSE 1 END,
   next_attempt_at_ms, id LIMIT ?;
 
+-- An alarm's unsent, unrefused revokes queued before row :before: while one is open, that row was never handed out (selectDueOutbox).
+countRevokesBefore:
+SELECT count(*) FROM outbox WHERE owner_ns = ? AND kind = 'CONSENT_REVOKE' AND aggregate_id = ? AND status = 'PENDING' AND refused_status IS NULL AND id < :before;
+
 -- Open revocations of one aggregate: they win over a snapshot after the same account logs in again (design/final).
 selectOpenRevocationPayloads:
 SELECT payload FROM outbox WHERE owner_ns = ? AND kind = ? AND aggregate_id = ? AND status = 'PENDING';

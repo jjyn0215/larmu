@@ -6,6 +6,8 @@ import app.larmu.engine.EngineHost
 import app.larmu.shared.protocol.AckRequest
 import app.larmu.shared.protocol.AckStatus
 import app.larmu.shared.protocol.Envelope
+import app.larmu.shared.protocol.MessagePayload
+import app.larmu.shared.protocol.ParticipationChanged
 import app.larmu.shared.protocol.ProtocolCodec
 import app.larmu.shared.protocol.ReceiverContext
 import app.larmu.shared.protocol.SessionRevoked
@@ -18,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -45,6 +48,7 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
         // The groups read again for a message (M2) count against the same budget; past it the message waits (I2 review Low a).
         val handled = withTimeoutOrNull(BUDGET) { handle(ProtocolCodec.decodeFcmForClient(data)) } ?: Handled.Held
         val done = handled as? Handled.Done
+        if (done?.resync == true) session?.let { network.fetcher.needSnapshot(it.userId) }
         // Its ACK only for the session it was checked with (signed out and in again meanwhile: not the new one's).
         done?.let { d -> session?.let { s -> network.ledger.queueAcks(s.userId, s.epoch, listOf(d.ack)) } }
         // A message that waits is read again over REST (I2 review Low b): the fetch is asked for.
@@ -57,8 +61,8 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
     fun onDeleted() = runBlocking { finish(fetch = true, budget = BUDGET) }
 
     sealed interface Handled {
-        /** Applied (or judged) here; [ack] is to be sent ([fetch]: the REST fetch is asked for). */
-        class Done(val ack: AckRequest, val fetch: Boolean) : Handled
+        /** Applied (or judged) here; [ack] is to be sent ([fetch]: the REST fetch is asked for; [resync]: only a snapshot says what it meant). */
+        class Done(val ack: AckRequest, val fetch: Boolean, val resync: Boolean = false) : Handled
         /** Nothing may be said yet: signed out, or a group whose epoch could not be read — the message waits. */
         data object Held : Handled
         /** Not this install's (another install, or the session that just ended): no ACK. */
@@ -72,14 +76,31 @@ class PushReceiver(private val context: Context, private val network: AndroidNet
         val ctx = ReceiverContext(s.userId, s.deviceId, s.epoch, epochs)
         val ack = EngineHost.get(context).call { core -> PushMessageAdapter(core, { ctx }).handle(decoded) } ?: return Handled.Held
         if (ack.reason == TARGET_MISMATCH) return Handled.NotOurs
-        val payload = (decoded as? ProtocolCodec.ClientDecode.Ok)?.payload
+        val ok = decoded as? ProtocolCodec.ClientDecode.Ok
+        val payload = ok?.payload
         if (payload is SessionRevoked && ack.status == AckStatus.RECEIVED && payload.revokedSessionEpoch == s.epoch) {
             // Ended elsewhere (S1-d5: signed out elsewhere, this device removed, the account deleted): the server already ended this
             // session — the account ends here with the reason told, as by a 401 SESSION_REVOKED. Its ACK is never sent (the session is
             // gone when the caller would queue it). Ended already, or another session here since (I3-3 review L1): not ours any more.
             return if (network.revokedHere(s.token, payload.reason)) Handled.Done(ack, fetch = false) else Handled.NotOurs
         }
-        return Handled.Done(ack, fetch = payload is SyncFetchHint)
+        val resync = periodOver(s.userId, ok?.envelope, payload, ack.status)
+        return Handled.Done(ack, fetch = payload is SyncFetchHint || resync, resync = resync)
+    }
+
+    /**
+     * Whether a group message is the end of a membership period (`Groups.endMembership`: its alarms' last PARTICIPATION_CHANGED,
+     * under the period's own epoch; the message itself does not say) — that takes a snapshot: the account's alarms of that group go,
+     * or start off when joined again; the message alone would only stop them, or be refused and leave them ringing. Refused for an
+     * epoch the groups no longer say: read after the list. Taken, it says "not taking part" like a leave of one alarm elsewhere:
+     * the groups are read again to tell; when they cannot be, the snapshot decides (the next sync, no cursor).
+     */
+    private suspend fun periodOver(userId: String, envelope: Envelope?, payload: MessagePayload?, status: AckStatus): Boolean {
+        val group = envelope?.groupId ?: return false
+        val notTakingPart = status == AckStatus.APPLIED && (payload as? ParticipationChanged)?.participation?.optedIn == false
+        if (status != AckStatus.STALE && !notTakingPart) return false
+        if (notTakingPart && !network.refreshMemberships(userId)) return true
+        return network.memberships.epochs(userId)[group] != envelope.membershipEpoch
     }
 
     /**
@@ -136,14 +157,19 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
 
     suspend fun fetch(): Result = running.withLock { pull() }
 
+    /** Asks counted on the engine thread, where a snapshot is applied: read before one of them, it is not applied after it. */
+    private val snapshotAsks = AtomicLong()
+
     /**
-     * A group message refused for an epoch the groups no longer say: that membership period ended, and its closing message
-     * (`Groups.endMembership`, the old epoch) may be this one, read after the list. Refused, it would leave the group's alarms
-     * ringing here: the snapshot says what the account sees now — left, the alarms forgotten; joined again, every one off.
+     * What just happened (this account left a group, a period ended) only a snapshot read from now on shows: the cursor goes, so the
+     * next sync takes it, and one on its way — read before this — is not applied: its groups and cursor would bring back what ended
+     * and skip the snapshot asked for. A page on its way makes no cursor ([app.larmu.storage.LocalLedger.advanceCursor]).
      */
-    private fun periodOver(s: SessionStore.Session, envelope: Envelope?): Boolean {
-        val group = envelope?.groupId ?: return false
-        return network.memberships.epochs(s.userId)[group] != envelope.membershipEpoch
+    fun needSnapshot(userId: String) {
+        EngineHost.get(network.context).call { core ->
+            snapshotAsks.incrementAndGet()
+            core.withAccountLedger { it.resetCursor(AccountLedger.ns(userId)) }
+        }
     }
 
     private suspend fun pull(): Result {
@@ -182,7 +208,7 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
                     is Handled.Done -> {
                         acks += handled.ack
                         if (handled.ack.status == AckStatus.APPLIED) applied++
-                        if (handled.ack.status == AckStatus.STALE && periodOver(s, ok?.envelope)) resync = true
+                        if (handled.resync) resync = true
                         val hint = ok?.payload as? SyncFetchHint
                         when (hint?.reason) {
                             SyncFetchReason.RESYNC -> resync = true
@@ -212,14 +238,18 @@ class SyncFetcher(private val network: AndroidNetwork.Graph) {
      */
     private suspend fun snapshot(s: SessionStore.Session): Result? {
         var taken: app.larmu.engine.EngineCore.SnapshotApplied? = null
+        val asks = snapshotAsks.get()
         val r = network.api.snapshot { snap ->
             if (changed(s) != null) return@snapshot
-            network.memberships.replaceGroups(s.userId, snap.groups)
-            taken = EngineHost.get(network.context).call { it.applySnapshot(s.userId, AccountSnapshot.of(snap, s.userId)) }
+            taken = EngineHost.get(network.context).call { core ->
+                if (snapshotAsks.get() != asks) return@call null // read before what was asked: the fetch waiting behind this one takes the new one
+                network.memberships.replaceGroups(s.userId, snap.groups)
+                core.applySnapshot(s.userId, AccountSnapshot.of(snap, s.userId))
+            }
         }
         changed(s)?.let { return it }
         val snap = (r as? ApiResult.Ok)?.value ?: return Result.Failed
-        val applied = taken ?: return Result.Failed // CE locked, the engine does not ring this account, or another session read it
+        val applied = taken ?: return Result.Failed // CE locked, the engine does not ring this account, another session read it, or it was read too early
         snap.profile.displayName.takeIf { it != network.store.session.value?.displayName }?.let(network.store::rename)
         network.ledger.queueApplied(s.userId, s.epoch, snap.cursor, applied.held)
         return null

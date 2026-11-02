@@ -298,6 +298,39 @@ class AlarmWriteLedgerTest {
         assertEquals(listOf("ALARM_WRITE"), ledger.due(ns, t0 + 1.hours).map { it.kind })
     }
 
+    /** Withdrawn while a revoke was refused: that holds nothing back, so the join may be on its way and the off waits for its answer. */
+    @Test fun aJoinWithdrawnBehindARefusedRevokeWaitsForItsAnswer() {
+        val joined = notJoined(4).copy(optedIn = true, allowRemoteDismiss = true, dismissConsentEpoch = 1)
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.revokeConsentLocally(ns, joiningAlarm, user, setOf(app.larmu.shared.domain.ActionType.DISMISS), "revoke-key-1", t0)
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-1", t0)
+        assertTrue(ledger.writeJoinWithdrawn(ns, joiningAlarm, user, "join-key-2", t0))
+        assertTrue(joinRows().isEmpty(), "held behind the revoke: never sent, it just ends")
+        ledger.fail(ledger.due(ns, t0 + 1.hours).single().id, 422, "REFUSED", t0)
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-3", t0)
+        assertTrue(ledger.writeJoinWithdrawn(ns, joiningAlarm, user, "join-key-4", t0))
+        assertEquals(2, joinRows().size, "the off waits behind it")
+    }
+
+    /** Gemini review 3: what waited says more than joining and the length: the consents and scopes it chose still go. */
+    @Test fun whatWaitedGoesWhenItDiffersInAnyField() {
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-1", t0)
+        val first = joinRows().single()
+        ledger.writeJoin(ns, joiningAlarm, user, "join-key-2", t0, JoinWish(allowRemoteDismiss = true, dismissScope = app.larmu.shared.domain.ActionScope.CONSENTED_GROUP))
+        assertTrue(ledger.completeParticipationWrite(ns, first.id, notJoined(1).copy(optedIn = true)))
+        val next = write(joinRows().single()).participation!!
+        assertEquals(Triple(1L, true, app.larmu.shared.domain.ActionScope.CONSENTED_GROUP), Triple(next.baseRevision, next.allowRemoteDismiss, next.dismissScope))
+        assertTrue(next.consentConfirmed, "the two-step sheet's yes goes with it")
+        assertTrue(ledger.completeParticipationWrite(ns, joinRows().single().id,
+            notJoined(2).copy(optedIn = true, allowRemoteDismiss = true, dismissScope = app.larmu.shared.domain.ActionScope.CONSENTED_GROUP, dismissConsentEpoch = 1)))
+        // The answer already says what waited: nothing more goes.
+        ledger.writeJoin(ns, "8c9e6679-7425-40de-944b-e07fc1f90ae8", user, "join-key-3", t0)
+        val other = joinRows("8c9e6679-7425-40de-944b-e07fc1f90ae8").single()
+        ledger.writeJoin(ns, "8c9e6679-7425-40de-944b-e07fc1f90ae8", user, "join-key-4", t0)
+        assertTrue(ledger.completeParticipationWrite(ns, other.id, Participation("8c9e6679-7425-40de-944b-e07fc1f90ae8", user, true, 1, null)))
+        assertFalse(ledger.writePending(ns, "8c9e6679-7425-40de-944b-e07fc1f90ae8"))
+    }
+
     /**
      * A 409 on a join (the leave's answer, the web's change: the revision moved): it changes only whether I take part, so it goes
      * again on the server's value, the rest as the server has it. Already joined there: done. No value in the answer: it ends.

@@ -23,6 +23,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
@@ -497,10 +498,11 @@ class AccountSyncTest {
     private fun studyAlarm(optedIn: Boolean, revision: Long) = SnapshotAlarm(study(4), versions = emptyList(), participation = participation(optedIn, revision))
 
     /** What ends a membership period: it carries the period's own epoch (`Groups.endMembership`). */
-    private fun closing(seq: Long) = ProtocolCodec.encodeEnvelope(Envelope(ProtocolCodec.SCHEMA_VERSION,
+    private fun closingMessage(seq: Long) = Envelope(ProtocolCodec.SCHEMA_VERSION,
         "11111111-1111-4111-8111-0000000005%02d".format(seq), MessageType.PARTICIPATION_CHANGED.channel, MessageType.PARTICIPATION_CHANGED, OccurrenceId.PLAN_ALGORITHM_VERSION,
         emptyList(), user, device, 3, group, 5, studyId, 2, seq, issuedAt = Clock.System.now(),
-        payload = ProtocolCodec.encodePayload(app.larmu.shared.protocol.ParticipationChanged(participation(false, 2)))))
+        payload = ProtocolCodec.encodePayload(app.larmu.shared.protocol.ParticipationChanged(participation(false, 2))))
+    private fun closing(seq: Long) = ProtocolCodec.encodeEnvelope(closingMessage(seq))
 
     /** A joined alarm's server: the first snapshot, then [ended] says the period is over. */
     private fun membershipServer(after: String, ended: () -> Boolean): Pair<Server, () -> Int> {
@@ -560,6 +562,103 @@ class AccountSyncTest {
         assertIs<app.larmu.ui.platform.GroupResult.Ok<Unit>>(answer)
         until("the reservations gone") { reserved().takeIf { it == 0 } }
         until("the alarm forgotten") { EngineHost.get(context).withLedger { l -> true.takeIf { l!!.loadRecord(ns, studyId) == null } } }
+        Unit
+    }
+
+    /** Gemini review 2a: the server sends the closing message over FCM too; after the list it is stale, and the alarm must not ring on until a later sync. */
+    @Test fun aClosingMessageOverFcmAfterTheListTakesASnapshot() = runBlocking {
+        var ended = false
+        val (server, snapshots) = membershipServer(snapshot(41, emptyList(), inGroup = false)) { ended }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        ended = true
+        assertTrue(net.refreshMemberships(user))
+        assertEquals(app.larmu.shared.protocol.AckStatus.STALE, net.receiver.onMessage(ProtocolCodec.toFcmData(closingMessage(41)))?.status)
+        assertEquals(2, snapshots(), "read again before the callback ends")
+        assertEquals(0, reserved())
+        assertNull(EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId) })
+    }
+
+    /** Gemini review 2c: left elsewhere and the message came before the list: stopping it is not enough — the card and the definition go too. */
+    @Test fun aClosingMessageBeforeTheListForgetsTheAlarm() = runBlocking {
+        var ended = false
+        val (server, snapshots) = membershipServer(snapshot(41, emptyList(), inGroup = false)) { ended }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        ended = true
+        assertEquals(app.larmu.shared.protocol.AckStatus.APPLIED, net.receiver.onMessage(ProtocolCodec.toFcmData(closingMessage(41)))?.status)
+        assertEquals(2, snapshots())
+        assertNull(EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId) })
+        assertEquals(emptyMap(), net.memberships.epochs(user))
+    }
+
+    /** Only this alarm left elsewhere (still in the group, same period): no snapshot; the alarm stays listed, not ringing. */
+    @Test fun aLeaveOfOneAlarmElsewhereKeepsTheCard() = runBlocking {
+        val (server, snapshots) = membershipServer(snapshot(41, emptyList(), inGroup = false)) { false }
+        val net = signedIn(server)
+        net.fetcher.fetch()
+        assertEquals(app.larmu.shared.protocol.AckStatus.APPLIED, net.receiver.onMessage(ProtocolCodec.toFcmData(closingMessage(41)))?.status)
+        assertEquals(1, snapshots())
+        assertEquals(40L, net.ledger.cursor(user))
+        assertEquals(0, reserved())
+        assertEquals(false, EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId) == null })
+    }
+
+    /** Whether the period ended cannot be read now: the next sync decides with a snapshot (no cursor), as after leaving here. */
+    @Test fun aLeaveWhoseGroupsCannotBeReadLeavesASnapshotToDo() = runBlocking {
+        var groups = true
+        var snapshots = 0
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> if (++snapshots == 1) json(snapshot(40, listOf(studyAlarm(true, 1)))) else json("{}", 503)
+                s.path == "/sync" -> json(page(40))
+                s.path == "/groups" -> if (groups) json("""{"groups":[$groupJson],"groupLimit":3}""") else json("{}", 503)
+                else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+            }
+        }
+        val net = signedIn(server)
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context,
+            androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())
+        net.fetcher.fetch()
+        groups = false
+        net.receiver.onMessage(ProtocolCodec.toFcmData(closingMessage(41)))
+        assertNull(net.ledger.cursor(user))
+    }
+
+    /** Gemini review 2b: a snapshot read before the leave and applied after it would bring the group back and make a cursor that skips the next one. */
+    @Test fun leavingAGroupDropsASnapshotOnItsWay() = runBlocking {
+        var ended = false
+        var snapshots = 0
+        val readBeforeTheLeave = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val stale = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> when (++snapshots) {
+                    1 -> json(snapshot(40, listOf(studyAlarm(true, 1))))
+                    2 -> { readBeforeTheLeave.complete(Unit); stale.await(); json(snapshot(41, listOf(studyAlarm(true, 1)))) }
+                    else -> json(snapshot(42, emptyList(), inGroup = false))
+                }
+                s.path == "/sync" -> json(page(if (snapshots == 2) 41 else 42))
+                s.path == "/groups" -> json("""{"groups":[${if (ended) "" else groupJson}],"groupLimit":3}""")
+                s.method == "DELETE" -> respond("", HttpStatusCode.NoContent)
+                else -> json("""{"acks":1,"executions":0,"ignored":0}""")
+            }
+        }
+        val net = signedIn(server)
+        androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(context,
+            androidx.work.Configuration.Builder().setExecutor(androidx.work.testing.SynchronousExecutor()).build())
+        net.fetcher.fetch()
+        net.ledger.resetCursor(user)
+        val onItsWay = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) { net.fetcher.fetch() }
+        readBeforeTheLeave.await()
+        ended = true
+        assertIs<app.larmu.ui.platform.GroupResult.Ok<Unit>>(AndroidGroupsPort(net).leave(group, null, false))
+        stale.complete(Unit)
+        onItsWay.join()
+        until("the alarm forgotten") { EngineHost.get(context).withLedger { l -> true.takeIf { l!!.loadRecord(ns, studyId) == null } } }
+        assertEquals(3, snapshots, "what was read before the leave counts for nothing")
+        assertEquals(emptyMap(), net.memberships.epochs(user))
+        until("the cursor of the snapshot after it") { net.ledger.cursor(user)?.takeIf { it == 42L } }
         Unit
     }
 }

@@ -118,16 +118,51 @@ class OptOutLedgerTest {
         assertEquals("DONE|null", status("optout-key-1"))
     }
 
-    @Test fun joiningAgainCancelsOnlyALeaveNeverTried() {
+    /** Only a leave still held behind the revoke queued before it was certainly never sent: nothing marks a row handed to the sender. */
+    @Test fun joiningAgainCancelsOnlyALeaveHeldBehindItsRevoke() {
         ledger.saveConsent(ns, LocalConsent(joined))
-        ledger.queueOptOut(ns, joined, "optout-key-1", t0)
+        leave()
         assertTrue(ledger.cancelOptOut(ns, alarm))
         assertFalse(ledger.optOutPending(ns, alarm))
         assertFalse(ledger.cancelOptOut(ns, alarm), "nothing left")
+        ledger.fail(revokeRow().id, 422, "REFUSED", t0)
         ledger.queueOptOut(ns, joined, "optout-key-2", t0)
-        ledger.fail(optOutRow().id, null, "offline", t0)
-        assertFalse(ledger.cancelOptOut(ns, alarm), "tried: it may have reached the server")
+        assertFalse(ledger.cancelOptOut(ns, alarm), "a refused revoke holds nothing: the leave may be on its way")
         assertTrue(ledger.optOutPending(ns, alarm))
+    }
+
+    /**
+     * Gemini review 1: never tried is not never sent. On again while the leave is on its way: its 200 still ends the row and is
+     * taken, and the join waits for it and goes on the revision it gave — not a 409, and no leave lost.
+     */
+    @Test fun aJoinWhileTheLeaveMayBeOnItsWayGoesOnItsAnswer() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.queueOptOut(ns, joined, "optout-key-1", t0)
+        val onItsWay = optOutRow()
+        assertEquals(0, onItsWay.attempt)
+        assertFalse(ledger.cancelOptOut(ns, alarm), "it may have reached the server")
+        assertTrue(ledger.writeJoin(ns, alarm, user, "join-key-1", t0))
+        assertEquals(listOf("OPT_OUT"), due(), "the join waits for it")
+
+        ledger.completeOptOut(ns, onItsWay.id, revoked.copy(optedIn = false, revision = 5))
+        assertEquals(5, ledger.loadConsent(ns, alarm, user)!!.confirmed.revision, "the leave's answer was taken")
+        val join = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals("ALARM_WRITE", join.kind)
+        val sent = ProtocolJson.tolerant.decodeFromString(app.larmu.shared.protocol.AlarmWrite.serializer(), join.payload)
+        assertEquals(5L to 5L, sent.baseRevision to sent.participation!!.baseRevision, "on the revision the leave gave")
+        assertTrue(ledger.completeParticipationWrite(ns, join.id, revoked.copy(optedIn = true, revision = 6)))
+        assertEquals(true, ledger.loadConsent(ns, alarm, user)!!.confirmed.optedIn, "joined, as chosen last")
+    }
+
+    /** The leave's own change came first through the sync, or it was made elsewhere: the join goes on that revision too. */
+    @Test fun aJoinFollowsALeaveTheSyncBroughtFirst() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        ledger.queueOptOut(ns, joined, "optout-key-1", t0)
+        ledger.writeJoin(ns, alarm, user, "join-key-1", t0)
+        ledger.applyServerConsent(ns, revoked.copy(optedIn = false, revision = 5))
+        assertFalse(ledger.optOutPending(ns, alarm))
+        val sent = ProtocolJson.tolerant.decodeFromString(app.larmu.shared.protocol.AlarmWrite.serializer(), ledger.due(ns, t0 + 1.hours).single().payload)
+        assertEquals(5L, sent.participation!!.baseRevision)
     }
 
     /** A refused revoke has reached the server (PRD 6.4 해석): it no longer holds the leave, which may go and meet the server. */

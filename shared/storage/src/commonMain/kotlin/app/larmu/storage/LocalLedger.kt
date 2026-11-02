@@ -363,12 +363,13 @@ class LocalLedger(
     }
 
     /**
-     * Turned off again while its join is still open. Held behind this alarm's leave or revokes it was never sent: it just ends.
+     * Turned off again while its join is still open. Held behind this alarm's leave or a revoke it was never sent: it just ends.
      * Otherwise it may be on its way, so the off waits behind it and goes on its answer. False when no join is open.
      */
     fun writeJoinWithdrawn(ns: String, alarmId: String, userId: String, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
         if (wantedParticipating(ns, alarmId) != true) return@transactionWithResult false
-        if (optOutPending(ns, alarmId) || queuedConsentRevokes(ns, alarmId).isNotEmpty()) {
+        val first = sync.selectOpenWrite(ns, participationAggregate(alarmId)).executeAsOne()
+        if (sync.selectOpenOptOut(ns, alarmId).executeAsOneOrNull()?.let { it.id < first.id } == true || heldByRevoke(ns, alarmId, first.id)) {
             sync.endOpenWrites(JOIN_WITHDRAWN, ns, participationAggregate(alarmId))
             return@transactionWithResult true
         }
@@ -437,14 +438,14 @@ class LocalLedger(
         waitingBehind(ns, row)?.let { w ->
             val next = decodeWrite(w.payload)
             val wanted = next.participation!!
-            follow(w, when {
-                wanted.optedIn != answer.optedIn -> next.copy(baseRevision = answer.revision, participation = wanted.copy(baseRevision = answer.revision)) // on or off, as chosen last
-                wanted.snoozeMinutes != answer.snoozeMinutes -> snoozeWrite(answer, wanted.snoozeMinutes)
-                else -> null
-            })
+            follow(w, if (wanted.says(answer)) null else next.copy(baseRevision = answer.revision, participation = wanted.copy(baseRevision = answer.revision)))
         }
         true
     }
+
+    /** Whether the server's [p] already is what this write asks for, whatever its base. */
+    private fun ParticipationUpdate.says(p: Participation) = optedIn == p.optedIn && snoozeMinutes == p.snoozeMinutes && dismissScope == p.dismissScope &&
+        snoozeScope == p.snoozeScope && allowRemoteDismiss == p.allowRemoteDismiss && allowRemoteSnooze == p.allowRemoteSnooze
 
     /**
      * The ALARM_WRITE row [outboxId] was refused for good ([outcome] of the shared draft rules: [DraftPolicy.Outcome.Conflict] or
@@ -1104,15 +1105,19 @@ class LocalLedger(
     fun optOutPending(ns: String, alarmId: String): Boolean = sync.selectOpenOptOut(ns, alarmId).executeAsOneOrNull() != null
 
     /**
-     * Joining again before the leave went out: the open opt-out ends unsent. Only one never tried — once tried it may have reached
-     * the server, and joining is then the server's write. False when there is no such row.
+     * Joining again before the leave went out: the open opt-out ends unsent. Only one held behind a revoke queued before it was
+     * certainly never sent — nothing marks a row handed to the sender, so never tried may still be on its way: joining is then
+     * the server's write, waiting for the leave's answer ([writeJoin]). False when there is no such row.
      */
     fun cancelOptOut(ns: String, alarmId: String): Boolean = db.transactionWithResult {
         val row = sync.selectOpenOptOut(ns, alarmId).executeAsOneOrNull() ?: return@transactionWithResult false
-        if (row.attempt > 0 || row.last_error != null) return@transactionWithResult false
+        if (!heldByRevoke(ns, alarmId, row.id)) return@transactionWithResult false
         sync.markOutboxDead(OPT_OUT_CANCELLED, row.id)
         true
     }
+
+    /** Whether row [id] of [alarmId] was never handed out: since it was queued, a revoke before it has held it back (selectDueOutbox). */
+    private fun heldByRevoke(ns: String, alarmId: String, id: Long) = sync.countRevokesBefore(ns, alarmId, id).executeAsOne() > 0
 
     /** The opt-out row [outboxId] got its 2xx: [answer] (the participation after it) is taken like any server value and the row ends. */
     fun completeOptOut(ns: String, outboxId: Long, answer: Participation) = db.transaction {
@@ -1121,8 +1126,16 @@ class LocalLedger(
         require(answer.alarmId == row.aggregate_id) { "answer for another alarm" }
         if (row.status != PENDING) return@transaction
         sync.markOutboxDone(outboxId)
-        applyServerConsent(ns, answer)
+        val server = applyServerConsent(ns, answer).first.confirmed
+        followLeave(ns, row, server)
         dropKeptCopy(ns, answer.alarmId)
+    }
+
+    /** The leave [leave] ended and [server] is known: the write that waited for it (never sent) goes on that revision. */
+    private fun followLeave(ns: String, leave: Outbox, server: Participation) {
+        val waiting = sync.selectOpenWrites(ns, participationAggregate(server.alarmId)).executeAsList().firstOrNull { it.id > leave.id } ?: return
+        val next = decodeWrite(waiting.payload)
+        follow(waiting, next.copy(baseRevision = server.revision, participation = next.participation!!.copy(baseRevision = server.revision)))
     }
 
     /**
@@ -1140,7 +1153,7 @@ class LocalLedger(
         val base = runCatching { ProtocolJson.tolerant.decodeFromString(ParticipationUpdate.serializer(), row.payload).baseRevision }.getOrNull()
         when {
             base != null && server.revision <= base -> Unit
-            !server.optedIn -> { sync.markOutboxDone(row.id); dropKeptCopy(ns, server.alarmId) }
+            !server.optedIn -> { sync.markOutboxDone(row.id); followLeave(ns, row, server); dropKeptCopy(ns, server.alarmId) }
             base != null && before != null && before.revision == base && (revokedOnly(before, server) || grantedOnly(grant, before, server)) ->
                 sync.rebaseOutbox(optOutBody(server, server.revision), "${row.idempotency_key.substringBefore(":r")}:r${server.revision}", row.id)
             else -> { sync.markOutboxDead("$OPT_OUT_SUPERSEDED ${server.revision}", row.id); dropKeptCopy(ns, server.alarmId) }

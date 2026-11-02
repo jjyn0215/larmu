@@ -405,6 +405,24 @@ class EngineSyncTest {
         assertTrue(off.payload.contains("\"optedIn\":false"), off.payload)
     }
 
+    /** Gemini review 1: on again while the leave may be on its way: not ringing until the join's answer, and the leave's answer is not lost. */
+    @Test fun aJoinWhileTheLeaveMayBeOnItsWayRingsWithItsAnswer() {
+        signedIn()
+        upsert(2, participation = joined(3))
+        assertTrue(groupArmed().isNotEmpty())
+        rig.core.optOut(alarm)
+        val leave = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "OPT_OUT" }
+        assertFalse(rig.core.cancelOptOut(alarm), "it may be on its way")
+        assertTrue(rig.core.joinGroupAlarm(alarm))
+        assertTrue(rig.core.groupAlarm(alarm)!!.optedIn && groupArmed().isEmpty(), "chosen, not ringing yet")
+        rig.core.withAccountAlarm(alarm) { it.completeOptOut(ns, leave.id, joined(4).copy(optedIn = false)) }
+        assertTrue(groupArmed().isEmpty())
+        val join = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).single { it.kind == "ALARM_WRITE" }
+        assertTrue(join.payload.contains("\"baseRevision\":\"4\""), join.payload)
+        rig.core.withAccountAlarm(alarm) { it.completeParticipationWrite(ns, join.id, joined(5)) }
+        assertEquals(2, groupArmed().size, "armed with the answer")
+    }
+
     /** 그룹's alarm row says how far my dismiss and snooze reach: the scope only while its consent is on. */
     @Test fun theCardKnowsTheScopes() {
         signedIn()

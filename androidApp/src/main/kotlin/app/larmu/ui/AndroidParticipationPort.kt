@@ -38,7 +38,7 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
             group.optedIn == on -> Unit
             !on && group.wantedJoin == true -> if (!core.withdrawJoin(alarmId)) return@onEngine ParticipationResult.Failed
             !on -> revoked = core.optOut(alarmId)?.isNotEmpty() ?: return@onEngine ParticipationResult.Failed
-            // Back before the unsent leave went: nothing to send. Otherwise the server's write; no account: none to write to.
+            // Back while the leave is certainly unsent: nothing to send. Otherwise the server's write, after that leave's answer; no account: none to write to.
             !core.cancelOptOut(alarmId) && !core.joinGroupAlarm(alarmId) -> return@onEngine ParticipationResult.NeedsConnection
         }
         done(core, alarmId, revoked).also { alarms.sendWrites() }
@@ -59,7 +59,7 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         when {
             leaving && group.wantedJoin == true -> if (!core.withdrawJoin(alarmId)) return@onEngine ParticipationResult.Failed
             leaving -> revoked = core.optOut(alarmId)?.isNotEmpty() ?: return@onEngine ParticipationResult.Failed
-            // Back before the unsent leave went, nothing else changed: nothing to send. Otherwise the join carries what was chosen
+            // Back while the leave is certainly unsent, nothing else changed: nothing to send. Otherwise the join carries what was chosen
             // (a consent only after the two-step sheet: the server takes it with the join); no account: none to write to.
             joining -> if (!(wanted.isEmpty() && !serverFields && core.cancelOptOut(alarmId)) && !core.joinGroupAlarm(alarmId, JoinWish(settings.snoozeMinutes,
                 settings.dismissScope, settings.snoozeScope, settings.allows(ActionType.DISMISS), settings.allows(ActionType.SNOOZE)))) return@onEngine ParticipationResult.NeedsConnection

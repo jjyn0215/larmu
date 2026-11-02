@@ -141,9 +141,9 @@ class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort 
 
     override suspend fun leave(groupId: String, successorUserId: String?, archive: Boolean): GroupResult<Unit> = signedIn {
         when (val r = api.leaveGroup(groupId, newIdempotencyKey(), successorUserId, archive)) {
-            // Its alarms go at once, as the sheet says: a snapshot is what forgets them (no cursor: the next sync takes it if this one fails).
+            // Its alarms go at once, as the sheet says: a snapshot read after this is what forgets them (no cursor: the next sync takes it if this one fails).
             is ApiResult.Ok -> GroupResult.Ok(Unit).also {
-                network.store.session.value?.let { network.ledger.resetCursor(it.userId) }
+                network.store.session.value?.let { network.fetcher.needSnapshot(it.userId) }
                 refresh()
                 network.sync()
             }
