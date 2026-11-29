@@ -12,6 +12,11 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.slideIn
+import androidx.compose.animation.slideOut
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
@@ -19,10 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -188,13 +190,44 @@ fun Modifier.sharedNavElement(key: Any): Modifier {
     return with(shared) { this@sharedNavElement.sharedElement(rememberSharedContentState(key), scope, boundsTransform = { _, _ -> Motion.spring(Motion.springs.shared) }) }
 }
 
-/** Bounds that morph into another element (FAB → 다이얼), each side drawing its own content. */
+/**
+ * Bounds that morph into another element (FAB → 다이얼), each side drawing its own content: the one leaving fades out in
+ * 200 ms, the one coming fades in over 320 ms after 80 (motion.css `vt-dial`). Not with reduced motion (no View Transitions).
+ */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.sharedNavBounds(key: Any, scope: AnimatedVisibilityScope? = LocalNavAnimatedScope.current): Modifier {
     val shared = LocalSharedTransitionScope.current ?: return this
     val visibility = scope ?: return this
-    return with(shared) { this@sharedNavBounds.sharedBounds(rememberSharedContentState(key), visibility, boundsTransform = { _, _ -> Motion.spring(Motion.springs.morph) }) }
+    if (LocalReduceMotion.current) return this
+    return with(shared) {
+        this@sharedNavBounds.sharedBounds(rememberSharedContentState(key), visibility, enter = fadeIn(tween(320, delayMillis = 80, easing = LinearEasing)),
+            exit = fadeOut(tween(200, easing = LinearEasing)), boundsTransform = { _, _ -> Motion.spring(Motion.springs.morph) })
+    }
+}
+
+/**
+ * The same object at two sizes (구슬, 카드 시각 → 편집기 시각): bounds on the shared spring, each side drawn scaled into them and
+ * crossfading — what View Transitions do with the two images of a named element. Not with reduced motion.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.sharedNavMorph(key: Any): Modifier {
+    val shared = LocalSharedTransitionScope.current ?: return this
+    val scope = LocalNavAnimatedScope.current ?: return this
+    if (LocalReduceMotion.current) return this
+    val fade = Motion.springMillis(Motion.springs.shared)
+    return with(shared) {
+        this@sharedNavMorph.sharedBounds(rememberSharedContentState(key), scope, enter = fadeIn(tween(fade, easing = LinearEasing)), exit = fadeOut(tween(fade, easing = LinearEasing)),
+            resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Fit, Alignment.Center), boundsTransform = { _, _ -> Motion.spring(Motion.springs.shared) })
+    }
+}
+
+/** The design's shared elements by name (design/final main.js `shareOf`): a card's time, a group's orb, the 오늘 FAB's dial. */
+object SharedKeys {
+    fun time(alarmId: String) = "time:$alarmId"
+    fun orb(groupId: String) = "orb:$groupId"
+    const val NEW_DIAL = "dial:new"
 }
 
 /** Share of the seek used by the finger (0..1 progress → 0..0.8); the commit plays the rest (scale .9 → .86, fade). */
@@ -232,27 +265,48 @@ internal class BackGestureState {
         ?: target?.let { BackDrive.Seek(it, progress * BACK_SHARE) } ?: BackDrive.Follow(top)
 }
 
+/**
+ * A plain screen change as design/final draws it (motion.css View Transitions + motion.js `MO.enter`, README 모션 스펙): the
+ * old screen leaves on (.4,0,1,1) in [exitMillis] towards [exitOffset], the new one comes from [enterOffset] after [enterDelay]
+ * on the nav spring, drawn over the old one (the transition's new image is on top). Offsets in dp, x signed by tab direction.
+ * Reduced motion: the new screen only fades in over 160 ms and the old one is gone at once (no View Transitions).
+ */
+internal data class ScreenMotion(
+    val exitMillis: Int,
+    val exitOffsetX: Int,
+    val exitOffsetY: Int,
+    val enterDelay: Int,
+    val enterOffsetX: Int,
+    val enterOffsetY: Int,
+    val reduced: Boolean = false,
+)
+
+internal const val REDUCED_SCREEN_FADE_MILLIS = 160
+
+/** How a plain [change] from [from] to [to] moves (design `navInfo`: a tab between tab roots, else a pop when the stack shrank, else a push). */
+internal fun screenMotion(change: NavChange, from: Route, to: Route, reduce: Boolean): ScreenMotion = when {
+    reduce -> ScreenMotion(0, 0, 0, 0, 0, 0, reduced = true)
+    change == NavChange.TAB && from.isTab && to.isTab -> {
+        val dir = if (to.tabIndex >= from.tabIndex) 1 else -1
+        ScreenMotion(exitMillis = 150, exitOffsetX = -18 * dir, exitOffsetY = 0, enterDelay = 60, enterOffsetX = 24 * dir, enterOffsetY = 0)
+    }
+    change == NavChange.PUSH -> ScreenMotion(exitMillis = 170, exitOffsetX = 0, exitOffsetY = -14, enterDelay = 70, enterOffsetX = 0, enterOffsetY = 28)
+    else -> ScreenMotion(exitMillis = 190, exitOffsetX = 0, exitOffsetY = 22, enterDelay = 60, enterOffsetX = 0, enterOffsetY = -12)
+}
+
 private fun AnimatedContentTransitionScope<NavEntry>.spec(navigator: Navigator, gesture: BackGestureState, reduce: Boolean, density: Density): ContentTransform {
     fun Int.dpPx(): Int = with(density) { this@dpPx.dp.roundToPx() }
     if (gesture.active) return backSpec(gesture.fromLeftEdge, reduce, (if (gesture.fromLeftEdge) 20 else -20).dpPx())
-    if (reduce) return (fadeIn(tween(Motion.REDUCED_FADE_MILLIS)) togetherWith fadeOut(tween(Motion.REDUCED_FADE_MILLIS)))
+    val m = screenMotion(navigator.lastChange, initialState.route, targetState.route, reduce)
+    if (m.reduced) return fadeIn(tween(REDUCED_SCREEN_FADE_MILLIS, easing = LinearEasing)) togetherWith fadeOut(snap())
     val nav = Motion.springEasing(Motion.springs.nav)
     val navMillis = Motion.springMillis(Motion.springs.nav)
-    val change = navigator.lastChange
-    return when {
-        change == NavChange.TAB && initialState.route.isTab && targetState.route.isTab -> {
-            val dir = if (targetState.route.tabIndex >= initialState.route.tabIndex) 1 else -1
-            (fadeIn(tween(navMillis, delayMillis = 60, easing = nav)) + slideInHorizontally(tween(navMillis, delayMillis = 60, easing = nav)) { (dir * 24).dpPx() }) togetherWith
-                (fadeOut(tween(150, easing = Motion.accelerate)) + slideOutHorizontally(tween(150, easing = Motion.accelerate)) { (-dir * 18).dpPx() })
-        }
-        change == NavChange.PUSH -> (fadeIn(tween(navMillis, delayMillis = 70, easing = nav)) + slideInVertically(tween(navMillis, delayMillis = 70, easing = nav)) { 28.dpPx() }) togetherWith
-            (fadeOut(tween(170, easing = Motion.accelerate)) + slideOutVertically(tween(170, easing = Motion.accelerate)) { (-14).dpPx() })
-        else -> ContentTransform(
-            fadeIn(tween(navMillis, delayMillis = 60, easing = nav)) + slideInVertically(tween(navMillis, delayMillis = 60, easing = nav)) { (-12).dpPx() },
-            fadeOut(tween(190, easing = Motion.accelerate)) + slideOutVertically(tween(190, easing = Motion.accelerate)) { 22.dpPx() },
-            targetContentZIndex = -1f, // the leaving screen stays on top while it drops away
-        )
-    }
+    val enter = tween<Float>(navMillis, delayMillis = m.enterDelay, easing = nav)
+    val enterMove = tween<IntOffset>(navMillis, delayMillis = m.enterDelay, easing = nav)
+    val exit = tween<Float>(m.exitMillis, easing = Motion.accelerate)
+    val exitMove = tween<IntOffset>(m.exitMillis, easing = Motion.accelerate)
+    return (fadeIn(enter) + slideIn(enterMove) { IntOffset(m.enterOffsetX.dpPx(), m.enterOffsetY.dpPx()) }) togetherWith
+        (fadeOut(exit) + slideOut(exitMove) { IntOffset(m.exitOffsetX.dpPx(), m.exitOffsetY.dpPx()) })
 }
 
 /**

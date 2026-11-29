@@ -66,6 +66,7 @@ import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.glass.toShadow
 import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcon
+import app.larmu.ui.nav.sharedNavBounds
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
@@ -194,7 +195,7 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
  * Reduced motion: the place changes at once and the circle only fades in.
  */
 @Composable
-fun Fab(label: String, onClick: () -> Unit, icon: LarmuIcon, visible: Boolean = true) {
+fun Fab(label: String, onClick: () -> Unit, icon: LarmuIcon, visible: Boolean = true, sharedKey: Any? = null) {
     val c = LocalAppColors.current
     val reduce = LocalReduceMotion.current
     val popMillis = Motion.springMillis(Motion.springs.pop)
@@ -214,6 +215,8 @@ fun Fab(label: String, onClick: () -> Unit, icon: LarmuIcon, visible: Boolean = 
                         fadeIn(tween(popMillis, 140, Motion.springEasing(Motion.springs.pop))),
                     exit = if (reduce) ExitTransition.None else scaleOut(tween(160, easing = Motion.accelerate), targetScale = 0.4f) + fadeOut(tween(160, easing = Motion.accelerate)),
                 )
+                // The new alarm's dial grows out of it (design: from 오늘 only, `data-vt-dial`).
+                .then(if (sharedKey != null) Modifier.sharedNavBounds(sharedKey, this@AnimatedVisibility) else Modifier)
                 .size(68.dp)
                 .graphicsLayer { rotationZ = spin.value }
                 .dropShadow(CircleShape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.22f), offset = DpOffset(0.dp, 10.dp)))

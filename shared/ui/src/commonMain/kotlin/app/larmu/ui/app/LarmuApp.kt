@@ -114,6 +114,7 @@ import app.larmu.ui.nav.AppEntry
 import app.larmu.ui.nav.EntryOutcome
 import app.larmu.ui.nav.LarmuNavHost
 import app.larmu.ui.nav.LocalSharedTransitionScope
+import app.larmu.ui.nav.SharedKeys
 import app.larmu.ui.nav.NavEntry
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
@@ -374,7 +375,10 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
                     tabs = tabs,
                     selected = navigator.currentTab.tabIndex,
                     onSelect = { navigator.selectTab(Route.tabs[it]) },
-                    fab = { Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime)) },
+                    fab = {
+                        Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime),
+                            sharedKey = SharedKeys.NEW_DIAL.takeIf { navigator.currentTab == Route.Today })
+                    },
                 )
             }
         }

@@ -1,5 +1,8 @@
 package app.larmu.ui.editor
 
+import app.larmu.ui.nav.sharedNavMorph
+import app.larmu.ui.nav.sharedNavBounds
+import app.larmu.ui.nav.SharedKeys
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -289,11 +292,14 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
     var keyboard by rememberSaveable { mutableStateOf(false) }
     val next = remember(rule, wall.now) { previewRings(rule, wall.now, 1).firstOrNull() }
     val ringsIn = next?.let { LarmuText.edit_ringsIn(`when` = remainText(it.at, wall.now)).resolve() }
+    // The card's time becomes this time; a new alarm's dial grows out of 오늘's FAB (design `shareOf`: time / dial).
+    val sharedTime = draft.alarmId?.let { Modifier.sharedNavMorph(SharedKeys.time(it)) } ?: Modifier
+    val sharedDial = if (draft.alarmId == null) Modifier.sharedNavBounds(SharedKeys.NEW_DIAL) else Modifier
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (locked) {
             Dial24(wall.minuteOfDay, draft.minuteOfDay, showArc = true, h24 = format.h24, size = if (big) 236.dp else 280.dp, modifier = Modifier.semantics(mergeDescendants = true) {}) {
                 if (!big) Caption(stringResource(Res.string.edit_ringAt))
-                BigTime(draft.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
+                BigTime(draft.time, Numeral.DIAL, sharedTime.padding(top = 2.dp, bottom = 4.dp), format)
                 if (!big && ringsIn != null) AppText(ringsIn, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             }
             if (big && ringsIn != null) AppText(ringsIn, Modifier.padding(top = 8.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
@@ -310,9 +316,10 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
                 size = if (big) 236.dp else 280.dp,
                 label = stringResource(Res.string.edit_dialA11y),
                 valueText = spokenTime(draft.time),
+                modifier = sharedDial,
             ) {
                 if (!big) Caption(stringResource(Res.string.edit_ringAt))
-                BigTime(draft.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
+                BigTime(draft.time, Numeral.DIAL, sharedTime.padding(top = 2.dp, bottom = 4.dp), format)
                 if (!big && ringsIn != null) AppText(ringsIn, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             }
             if (big && ringsIn != null) AppText(ringsIn, Modifier.padding(top = 8.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
