@@ -371,7 +371,7 @@
     }, 'kind'));
     if (groupWhy && d._isNew) {
       kindSec.append(h('p', { class: 'muted small hint' }, groupWhy),
-        !st.loggedIn ? h('button', { class: 'btn btn-text', 'data-k': 'ed-login', onclick: () => M.sheet('age', { then: 'edit' }) }, t('common.startAccount')) : '');
+        !st.loggedIn ? h('button', { class: 'btn btn-text', 'data-k': 'ed-login', onclick: () => M.sheet('google', { then: 'edit' }) }, t('common.startAccount')) : '');
     }
     if (isGroup && d._isNew) {
       const gc = h('div', { class: 'chips', role: 'radiogroup', 'aria-label': t('edit.pickGroup'), style: { 'margin-top': '10px' } });
@@ -1191,7 +1191,7 @@
       h('p', { class: 'lead' }, t('wl.lead')),
       h('div', { class: 'acts' },
         h('button', { class: 'btn btn-primary btn-lg', 'data-k': 'wl-start', onclick: () => M.go('edit', {}) }, t('wl.start')),
-        h('button', { class: 'btn btn-glass btn-lg', 'data-k': 'wl-acct', onclick: () => M.sheet('age', { then: 'today' }) }, t('wl.account')),
+        h('button', { class: 'btn btn-glass btn-lg', 'data-k': 'wl-acct', onclick: () => M.sheet('google', { then: 'today' }) }, t('wl.account')),
         h('button', { class: 'btn btn-text', 'data-k': 'wl-inv', onclick: () => M.go('invite', { id: 'inv-camp' }) }, t('wl.invite')),
         h('p', { class: 'fine' }, t('wl.fine')))));
     return root;

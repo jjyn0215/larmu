@@ -150,7 +150,8 @@ class AccountService(
         var first = register(token.token, alarmEnabled = true)
         if (first is ApiResult.Failure && first.code == "ENROLLMENT_REQUIRED") {
             val f = facts()
-            val enroll = api().enroll(EnrollRequest(token.token, age16Confirmed = true, agePolicyVersion = PolicyVersions.AGE, termsVersion = PolicyVersions.TERMS,
+            // No age check (PRD rev 9): neither age field is sent.
+            val enroll = api().enroll(EnrollRequest(token.token, termsVersion = PolicyVersions.TERMS,
                 privacyVersion = PolicyVersions.PRIVACY, displayName = displayNameOf(token), uiLanguage = f.uiLanguage, formatLocale = f.formatLocale,
                 displayZoneId = f.zoneId, hourCycle = if (f.h24) HourCycle.H23 else HourCycle.H12))
             if (enroll is ApiResult.Failure) return failure(enroll)

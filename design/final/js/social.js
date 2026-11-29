@@ -26,7 +26,7 @@
         h('div', { class: 'orb-pair' }, UI.orb(['#FFE3CF', '#F09A8C', '#5A3F8C'], 72), UI.orb(['#E2E8FF', '#8FA2F5', '#3A2F86'], 72)),
         h('h2', null, t('tg.outTitle')),
         h('p', null, t('tg.outBody')),
-        h('button', { class: 'btn btn-primary btn-lg btn-block', 'data-k': 'tg-login', onclick: () => M.sheet('age', { then: 'together' }) }, t('common.startAccount')),
+        h('button', { class: 'btn btn-primary btn-lg btn-block', 'data-k': 'tg-login', onclick: () => M.sheet('google', { then: 'together' }) }, t('common.startAccount')),
         h('button', { class: 'btn btn-text', style: { 'margin-top': '8px' }, 'data-k': 'tg-link', onclick: () => M.go('invite', { id: 'inv-camp' }) }, icon('link', 20), t('tg.openLink'))));
       return root;
     }
@@ -235,7 +235,7 @@
   };
   M.joinInvite = function (inv) {
     const st = S(), ui = U();
-    if (!st.loggedIn) { M.sheet('age', { then: 'join', inviteId: inv.id }); return; }
+    if (!st.loggedIn) { M.sheet('google', { then: 'join', inviteId: inv.id }); return; }
     if (!M.requireOnline()) return;
     const name = (ui.inviteName != null ? ui.inviteName : LA.loc(st.user.name)).trim();
     if (!name) { M.toast(t('inv.needName')); const f = document.getElementById('iv-name'); if (f) f.focus(); return; }

@@ -217,11 +217,7 @@
     'wl.start': ['바로 알람 만들기', 'Create an alarm now'], 'wl.account': ['계정·그룹으로 시작', 'Start with account & groups'], 'wl.invite': ['초대 링크로 열기', 'Open an invite link'],
     'wl.fine': ['계정은 그룹을 쓸 때만 필요해요.', 'An account is only needed for groups.'],
 
-    /* 16+ · 로그인 · 이전 */
-    'age.title': ['만 16세 이상인가요?', 'Are you 16 or older?'], 'age.body': ['계정과 그룹은 만 16세 이상만 쓸 수 있어요. 알람은 나이와 상관없이 로그인 없이 쓸 수 있어요.', 'Accounts and groups are for people 16 and older. Alarms work for everyone without signing in.'],
-    'age.b1': ['생년월일이나 신분증은 받지 않아요', 'We never ask for your birthday or ID'], 'age.b2': ['Google 계정으로 나이를 추정하지 않아요', 'We don’t infer age from your Google account'], 'age.b3': ['확인했다는 기록만 저장해요', 'We only store that you confirmed'],
-    'age.yes': ['네, 만 16세 이상이에요', 'Yes, I’m 16 or older'], 'age.no': ['아니요', 'No'],
-    'u16.title': ['이 기기에서 계속 쓸 수 있어요', 'You can keep using this device'], 'u16.body': ['계정·그룹은 만들지 않았어요. 지금 있는 알람은 이 기기에 그대로 남고, 평소처럼 울려요.', 'No account or group was created. Your alarms stay on this device and ring as usual.'], 'u16.ok': ['알람으로 돌아가기', 'Back to alarms'],
+    /* 로그인 · 이전 (연령 확인은 없음, PRD 개정 9) */
     'google.title': ['Google 계정 선택', 'Choose a Google account'], 'google.body': ['이름·이메일만 받아요(프로필 사진 제외).', 'We only receive your name and email (no profile photo).'],
     'google.note': ['시안용 모사 화면이에요. 실제 앱은 Android 계정 선택기(Credential Manager)와 공식 버튼을 써요.', 'Mock for the prototype. The app uses the Android account picker (Credential Manager) and official button.'],
     'mig.title': ['이 기기의 알람을 계정으로 옮길까요?', 'Move this device’s alarms to your account?'], 'mig.body': ['로그인 전에 만든 알람이 {n}개 있어요. 옮길 알람만 고르세요.', 'You have {n} alarms made before signing in. Pick the ones to move.'],

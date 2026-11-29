@@ -98,14 +98,14 @@ class AccountUiTest {
     private fun SkikoComposeUiTest.tap(text: String) { onNodeWithText(text).performScrollTo().performClick(); waitForIdle() }
     private fun SkikoComposeUiTest.click(text: String) { onNodeWithText(text).performClick(); waitForIdle() }
 
-    @Test fun sixteenAndOverSignsInAndMovesOnlyThePickedAlarms() = withLocale("ko") {
+    /** PRD rev 9 (2026-11-29): no age question — 계정으로 시작 signs in at once, then asks which alarms made before move. */
+    @Test fun startingAnAccountSignsInAtOnceAndMovesOnlyThePickedAlarms() = withLocale("ko") {
         val account = Account(SignInResult.Done(listOf(wake, gym)))
         val nav = Navigator.start(Route.Together)
         app(account, nav) {
             tap("계정으로 시작")
-            assertTrue(has("만 16세 이상인가요?") && has("생년월일이나 신분증은 받지 않아요") && has("확인했다는 기록만 저장해요"))
-            click("네, 만 16세 이상이에요")
-            assertEquals(1, account.signIns)
+            assertEquals(1, account.signIns, "straight to Google")
+            assertFalse(has("16세", substring = true), "no age anywhere")
             assertTrue(has("이 기기의 알람을 계정으로 옮길까요?") && has("로그인 전에 만든 알람이 2개 있어요. 옮길 알람만 고르세요."))
             assertTrue(has("2개 옮기기"), "all picked")
             onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasText("운동", substring = true)).performClick()
@@ -118,16 +118,15 @@ class AccountUiTest {
         }
     }
 
-    @Test fun underSixteenKeepsEverythingOnThisDevice() = withLocale("ko") {
-        val account = Account(SignInResult.Done(emptyList()))
+    /** From the first start too: Google at once; cancelled, 첫 시작 stays as it was. */
+    @Test fun theFirstStartsAccountButtonSignsInAtOnce() = withLocale("ko") {
+        val account = Account(SignInResult.Cancelled)
         val nav = Navigator.start()
         app(account, nav, alarms = emptyList(), onboarded = false) {
             tap("계정·그룹으로 시작")
-            click("아니요")
-            assertTrue(has("이 기기에서 계속 쓸 수 있어요") && has("계정·그룹은 만들지 않았어요. 지금 있는 알람은 이 기기에 그대로 남고, 평소처럼 울려요."))
-            click("알람으로 돌아가기")
-            assertEquals(0, account.signIns)
-            assertEquals(Route.Edit(), nav.top.route, "from the first start: on to making an alarm")
+            assertEquals(1, account.signIns)
+            assertFalse(has("16세", substring = true) || has("이 기기에서 계속 쓸 수 있어요"), "no age question, no under-16 sheet")
+            assertEquals(Route.Today, nav.top.route)
         }
     }
 
@@ -135,16 +134,13 @@ class AccountUiTest {
         val offline = Account(SignInResult.Done(emptyList()))
         app(offline, Navigator.start(Route.Together), online = false) {
             tap("계정으로 시작")
-            click("네, 만 16세 이상이에요")
             assertEquals(0, offline.signIns)
             assertTrue(has("로그인하려면 연결이 필요해요"))
         }
         val before = Account(null)
         app(before, Navigator.start(Route.Together)) {
             tap("계정으로 시작")
-            click("네, 만 16세 이상이에요")
             assertTrue(has("이 화면은 준비 중이에요."))
-            assertTrue(!has("만 16세 이상인가요?"), "the sheet closes")
         }
     }
 
@@ -152,7 +148,6 @@ class AccountUiTest {
         val account = Account(SignInResult.Done(emptyList()))
         app(account, Navigator.start(Route.Together)) {
             tap("계정으로 시작")
-            click("네, 만 16세 이상이에요")
             assertTrue(has("로그인했어요") && !has("이 기기의 알람을 계정으로 옮길까요?"))
         }
     }

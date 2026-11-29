@@ -62,6 +62,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -354,7 +355,9 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
         }
     }
     val start = startMode(ports)
-    val startAccount: (AccountThen) -> Unit = { then -> accountThen = then; accountStep = AccountStep.AGE }
+    // 계정으로 시작 → Google at once (no age question since PRD rev 9); counted, not saved.
+    var signInAsks by remember { mutableIntStateOf(0) }
+    val startAccount: (AccountThen) -> Unit = { then -> accountThen = then; signInAsks++ }
     val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say, snack, scope, startAccount)
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalOnlineGuard provides guard) {
         LarmuNavHost(navigator) { entry -> Screen(entry, actions) }
@@ -386,7 +389,7 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
         }
         ReadinessAndTest(shell, readiness, { readiness = it }, startTest, say)
         AccountEndedDialog()
-        AccountSheets(accountStep, { accountStep = it },
+        AccountSheets(accountStep, { accountStep = it }, signInAsks,
             onSignedIn = { moved ->
                 ports.settings.setOnboarded() // design `finishLogin`: signed in is past the first start
                 when (accountThen) {
@@ -396,7 +399,6 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
                 }
                 say(if (moved > 0) LarmuText.login_moved(n = moved) else UiText.of(Res.string.login_done))
             },
-            onUnder16 = { if (start == StartMode.WELCOME) navigator.push(Route.Edit()) }, // design: back to making an alarm
         )
         LarmuSnackbarHost(snackbar, bottomOffset = if (top.route.isTab) 100.dp else 16.dp)
     }

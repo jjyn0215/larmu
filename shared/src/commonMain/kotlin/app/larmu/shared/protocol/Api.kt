@@ -51,11 +51,10 @@ data class ApiError(
 /**
  * The policy versions an account is made with (`POST /account/enroll`, user decision 2026-10-23), the same on the web
  * (`web/src/session/policy.ts`) and in the app (A6): the terms and privacy documents, drafts until published before launch (D7).
- * The server stores them as given. [AGE] was the 16+ self-confirmation of PRD rev 4/6; PRD rev 9 (user decision 2026-11-29)
- * removed the age check — kept only until the app stops sending it.
+ * The server stores them as given. The 16+ self-confirmation of PRD rev 4/6 is gone (PRD rev 9, user decision 2026-11-29); the
+ * app stopped sending it (2026-11-30).
  */
 object PolicyVersions {
-    const val AGE = "2026-10"
     const val TERMS = "draft-2026-10"
     const val PRIVACY = "draft-2026-10"
 }

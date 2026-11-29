@@ -45,13 +45,6 @@ import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.SignInResult
 import app.larmu.ui.resources.Res
-import app.larmu.ui.resources.age_b1
-import app.larmu.ui.resources.age_b2
-import app.larmu.ui.resources.age_b3
-import app.larmu.ui.resources.age_body
-import app.larmu.ui.resources.age_no
-import app.larmu.ui.resources.age_title
-import app.larmu.ui.resources.age_yes
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.app_placeholder
 import app.larmu.ui.resources.mig_body
@@ -60,9 +53,6 @@ import app.larmu.ui.resources.mig_note
 import app.larmu.ui.resources.mig_skip
 import app.larmu.ui.resources.mig_title
 import app.larmu.ui.resources.offline_login
-import app.larmu.ui.resources.u16_body
-import app.larmu.ui.resources.u16_ok
-import app.larmu.ui.resources.u16_title
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.load
 import app.larmu.ui.text.resolve
@@ -74,18 +64,17 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
 
-/** Which account sheet shows (design `SH.age` → Google → `SH.migrate`, or `SH.under16`); the shell keeps it saved. */
-enum class AccountStep { NONE, AGE, UNDER16, MIGRATE }
+/** Which account sheet shows (design `SH.migrate` after Google); the shell keeps it saved. */
+enum class AccountStep { NONE, MIGRATE }
 
 /**
- * The account path (A6, design `SH.age`·`SH.under16`·`SH.migrate`): 만 16세 이상인가요? — what is and is not asked (no birth
- * date, no ID, Google does not guess the age, only that it was confirmed is kept); yes signs in (online only, I1 does
- * Google and the server account) and, when alarms were made before, asks which of them move to the account (all picked;
- * the others stay on this device and are never sent); no says the alarms here go on as they are. The design's mock
- * Google picker is the system's Credential Manager here. [onSignedIn]: how many alarms moved.
+ * The account path (A6, design `SH.google` → `SH.migrate`): no age question since PRD rev 9 (user decision 2026-11-29: who may
+ * use Larmu is in the terms). Each [signInAsks] (계정으로 시작, wherever it is) signs in at once — online only — and, when
+ * alarms were made before, asks which of them move to the account (all picked; the others stay on this device and are never
+ * sent). The design's mock Google picker is the system's Credential Manager here. [onSignedIn]: how many alarms moved.
  */
 @Composable
-fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, onSignedIn: (Int) -> Unit, onUnder16: () -> Unit) {
+fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signInAsks: Int, onSignedIn: (Int) -> Unit) {
     val ports = LocalPlatformPorts.current
     val guard = LocalOnlineGuard.current
     val snackbar = LocalSnackbar.current
@@ -95,36 +84,18 @@ fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, onSignedIn: 
     var local by remember { mutableStateOf<List<AlarmItem>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     val say: (UiText) -> Unit = { text -> scope.launch { snackbar.show(text.load(resources)) } }
-    val ageTitle = stringResource(Res.string.age_title)
-    LarmuBottomSheet(step == AccountStep.AGE, { onStep(AccountStep.NONE) }, ageTitle) {
-        SheetTitle(ageTitle)
-        SheetText(stringResource(Res.string.age_body))
-        Rules(listOf(Res.string.age_b1, Res.string.age_b2, Res.string.age_b3).map { stringResource(it) })
-        SheetActions {
-            LarmuButton(stringResource(Res.string.age_yes), {
-                if (busy || !guard.requireOnline(offline)) return@LarmuButton
-                busy = true
-                scope.launch {
-                    when (val r = ports.account.signIn()) {
-                        is SignInResult.Done -> if (r.local.isEmpty()) { onStep(AccountStep.NONE); onSignedIn(0) } else { local = r.local; onStep(AccountStep.MIGRATE) }
-                        SignInResult.Cancelled -> Unit
-                        SignInResult.NeedsConnection -> say(UiText.Raw(offline))
-                        SignInResult.Failed -> say(UiText.of(Res.string.app_editor_saveFailed))
-                        SignInResult.Unavailable -> { onStep(AccountStep.NONE); say(UiText.of(Res.string.app_placeholder)) }
-                    }
-                    busy = false
-                }
-            }, Modifier.fillMaxWidth(), size = ButtonSize.LARGE, enabled = !busy)
-            LarmuButton(stringResource(Res.string.age_no), { onStep(AccountStep.UNDER16) }, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS, size = ButtonSize.LARGE)
+    // Not saved: a process restored later does not start a sign-in nobody asked for again.
+    LaunchedEffect(signInAsks) {
+        if (signInAsks == 0 || busy || !guard.requireOnline(offline)) return@LaunchedEffect
+        busy = true
+        when (val r = ports.account.signIn()) {
+            is SignInResult.Done -> if (r.local.isEmpty()) onSignedIn(0) else { local = r.local; onStep(AccountStep.MIGRATE) }
+            SignInResult.Cancelled -> Unit
+            SignInResult.NeedsConnection -> say(UiText.Raw(offline))
+            SignInResult.Failed -> say(UiText.of(Res.string.app_editor_saveFailed))
+            SignInResult.Unavailable -> say(UiText.of(Res.string.app_placeholder))
         }
-    }
-    val u16 = stringResource(Res.string.u16_title)
-    LarmuBottomSheet(step == AccountStep.UNDER16, { onStep(AccountStep.NONE) }, u16) {
-        SheetTitle(u16)
-        SheetText(stringResource(Res.string.u16_body))
-        SheetActions {
-            LarmuButton(stringResource(Res.string.u16_ok), { onStep(AccountStep.NONE); onUnder16() }, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
-        }
+        busy = false
     }
     // After process death the list is gone with the sign-in that read it: nothing to ask, the alarms stay here.
     LaunchedEffect(step, local) { if (step == AccountStep.MIGRATE && local.isEmpty()) onStep(AccountStep.NONE) }

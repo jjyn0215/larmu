@@ -80,8 +80,9 @@ class AccountServiceTest {
             """"session":{"userId":"$user","deviceId":"d-1","sessionToken":"$token","sessionEpoch":"1","expiresAt":"2027-01-01T00:00:00Z"}}"""
     }
 
+    // PRD rev 9 (2026-11-29): an account made now has no age values — the profile comes without them.
     private val profile = """{"userId":"u-1","displayName":"지윤","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"Asia/Seoul","hourCycle":"H23",""" +
-        """"age16ConfirmedAt":"2026-10-01T00:00:00Z","agePolicyVersion":"2026-10","termsVersion":"draft-2026-10","privacyVersion":"draft-2026-10","profileRevision":"1"}"""
+        """"termsVersion":"draft-2026-10","privacyVersion":"draft-2026-10","profileRevision":"1"}"""
 
     private class Tokens : IdTokenSource {
         val asked = mutableListOf<Boolean>()
@@ -106,8 +107,9 @@ class AccountServiceTest {
         assertTrue(r.enrolled)
         assertEquals(listOf("/devices", "/account/enroll", "/devices", "/account/profile"), server.seen.map { it.path })
         val enroll = Json.parseToJsonElement(server.seen[1].body).jsonObject
-        assertEquals(listOf("id-token-1", "true", PolicyVersions.AGE, PolicyVersions.TERMS, PolicyVersions.PRIVACY, "지윤"),
-            listOf("idToken", "age16Confirmed", "agePolicyVersion", "termsVersion", "privacyVersion", "displayName").map { enroll[it]!!.jsonPrimitive.content })
+        assertEquals(listOf("id-token-1", PolicyVersions.TERMS, PolicyVersions.PRIVACY, "지윤"),
+            listOf("idToken", "termsVersion", "privacyVersion", "displayName").map { enroll[it]!!.jsonPrimitive.content })
+        assertTrue("age16Confirmed" !in enroll && "agePolicyVersion" !in enroll, "no age check (PRD rev 9): neither field is sent")
         val device = Json.parseToJsonElement(server.seen[2].body).jsonObject
         assertEquals(net.store.installationId, device["installationId"]!!.jsonPrimitive.content)
         assertTrue(device["alarmEnabled"]!!.jsonPrimitive.boolean, "this device asks to receive")

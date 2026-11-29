@@ -18,7 +18,7 @@
         h('div', { class: 'grow' }, h('div', { class: 't1' }, LA.loc(st.user.name)), h('div', { class: 't2' }, st.user.email))));
     } else {
       root.append(h('section', { class: 'card glass' }, h('p', { class: 'desc' }, t('set.outBody')),
-        h('button', { class: 'btn btn-primary btn-block', style: { 'margin-top': '12px' }, 'data-k': 'set-login', onclick: () => M.sheet('age', {}) }, t('common.startAccount'))));
+        h('button', { class: 'btn btn-primary btn-block', style: { 'margin-top': '12px' }, 'data-k': 'set-login', onclick: () => M.sheet('google', {}) }, t('common.startAccount'))));
     }
     const disp = h('div', { class: 'list glass' },
       UI.rowBtn('globe', t('set.lang'), t('lang.' + set.lang), () => M.sheet('lang'), 'set-lang'),

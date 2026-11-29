@@ -41,7 +41,7 @@
 
   /* ---------- 뷰어 ---------- */
   const SCREENS = [
-    ['', '앱 · 시작'], ['welcome', '첫 시작'], ['today', '오늘'], ['migrate', '로그인 전 알람 이전'], ['age', '16+ 확인 → Google'],
+    ['', '앱 · 시작'], ['welcome', '첫 시작'], ['today', '오늘'], ['migrate', '로그인 전 알람 이전'], ['age', '계정으로 시작 → Google'],
     ['', '앱 · 알람'], ['edit', '알람 편집 · 그룹'], ['edit-new', '새 알람'], ['edit-kb', '시간 직접 입력'], ['consent', '수신 동의 2단계'], ['result', '저장 결과 · 첫 저장'], ['conflict', '일정 충돌 409'], ['draft', '오프라인 그룹 초안'],
     ['', '앱 · 울림'], ['ring', '울림'], ['ring-multi', '동시 울림'], ['history', '기록'],
     ['', '앱 · 함께'], ['together', '함께'], ['group', '그룹 상세'], ['members', '멤버와 역할'], ['group-new', '그룹 만들기'], ['leave-owner', '나가기 · 소유권 자동 승계'], ['owner-new', '소유권 넘겨받음'], ['invite', '초대 미리보기'],
@@ -208,7 +208,7 @@
     }
     if (k === 'invite') { M.go('together'); M.go('invite', { id: 'inv-camp' }); return; }
     if (k === 'readiness') { M.go('today'); M.sheet('readiness'); return; }
-    if (k === 'age') { M.go('today'); M.sheet('age', { then: 'together' }); return; }
+    if (k === 'age') { M.go('today'); M.sheet('google', { then: 'together' }); return; }
     if (k === 'migrate') {
       LA.store.reset('first');
       const st = S(); st.onboarded = true;
@@ -297,7 +297,7 @@
     const cur = ui.view === 'web' ? (!S().loggedIn ? (ui.webOut === 'replaced' ? 'web-replaced' : ui.webNewAccount || ui.webSignup ? 'web-signup' : (S().otherSessions || []).length ? 'web-signin-replaces' : 'web') : RW ? (RW.late ? 'web-ring-late' : RW.resumed ? 'web-ring-takeover' : RW.cycle > 0 ? 'web-ring-again' : RW.others.length ? 'web-ring-multi' : LA.web.ringState().sound !== 'ok' ? 'web-sound-locked' : 'web-ring')
       : ui.webDialog && ui.webDialog.kind === 'ringSetup' ? (ui.webDialog.step === 'denied' ? 'web-ring-denied' : ui.webDialog.step === 'limit' ? 'web-ring-limit' : 'web-ring-setup')
       : ui.webMobile ? 'web-mobile' : ui.webMissed && ui.webMissed.length ? 'web-missed' : ui.webSnoozed ? (ui.webSnoozed.by === 'group' ? 'web-ring-group' : ui.webSnoozed.by === 'phone' ? 'web-ring-phone-first' : 'web-ring-snoozed') : ui.webPeek ? 'web-peek' : ui.webPage === 'groups' ? (ui.webTab === 'members' ? 'web-members' : 'web-groups') : ui.webPage === 'devices' ? 'web-devices' : ui.webView === 'calendar' ? 'web-cal' : 'web')
-      : sh === 'readiness' ? 'readiness' : (sh === 'age' || sh === 'google') ? 'age' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || (sh === 'transfer' && ui.sheet.args && ui.sheet.args.purpose === 'leave')) ? 'leave-owner'
+      : sh === 'readiness' ? 'readiness' : sh === 'google' ? 'age' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || (sh === 'transfer' && ui.sheet.args && ui.sheet.args.purpose === 'leave')) ? 'leave-owner'
         : r === 'group' && (LA.group(ui.route.id) || {}).ownerNotice ? 'owner-new'
         : r === 'edit' ? (ui.draft && ui.draft._isNew ? (ui.timeInput === 'keyboard' ? 'edit-kb' : 'edit-new') : 'edit') : r === 'ring' && ui.ring && ui.ring.others.length ? 'ring-multi' : r;
     listEl.querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', b.dataset.s === cur ? 'true' : 'false'));

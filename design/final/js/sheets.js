@@ -11,15 +11,7 @@
   const SH = LA.SHEETS, DL = LA.DIALOGS;
   const btn = (cls, k, label, onclick, extra) => h('button', Object.assign({ class: 'btn ' + cls, 'data-k': k, onclick }, extra || {}), label);
 
-  /* ---------- 16+ → Google → 로컬 알람 이전 ---------- */
-  SH.age = function (args) {
-    return UI.sheetWrap(t('age.title'), [h('p', null, t('age.body')), h('ul', { class: 'rules' }, h('li', null, t('age.b1')), h('li', null, t('age.b2')), h('li', null, t('age.b3')))],
-      [btn('btn-primary btn-lg', 'age-yes', t('age.yes'), () => M.sheet('google', args)), btn('btn-glass btn-lg', 'age-no', t('age.no'), () => M.sheet('under16'))], { name: 'age' });
-  };
-  SH.under16 = function () {
-    return UI.sheetWrap(t('u16.title'), [h('p', null, t('u16.body'))],
-      [btn('btn-primary btn-lg', 'u16-ok', t('u16.ok'), () => { M.closeSheet(); if (U().route.name === 'welcome') M.go('edit', {}); })]);
-  };
+  /* ---------- Google → 로컬 알람 이전 (연령 확인 없음: 사용자 결정 2026-11-29, PRD 개정 9) ---------- */
   SH.google = function (args) {
     return UI.sheetWrap(t('google.title'), [
       h('p', null, t('google.body')),
