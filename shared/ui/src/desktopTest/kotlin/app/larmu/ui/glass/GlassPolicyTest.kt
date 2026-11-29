@@ -11,6 +11,8 @@ import kotlin.test.assertTrue
 
 /** Blur branch (P5): API 31+ blurs; API 29–30, low-RAM and battery saver use the solid glass tokens. */
 class GlassPolicyTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @Test fun blurOnlyFromApi31OnCapableDevices() {
         for (sdk in 29..30) assertFalse(GlassPolicy.blurAvailable(sdk, lowRamDevice = false, powerSaveMode = false), "API $sdk")
         for (sdk in 31..37) assertTrue(GlassPolicy.blurAvailable(sdk, lowRamDevice = false, powerSaveMode = false), "API $sdk")

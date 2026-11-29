@@ -33,6 +33,8 @@ import kotlin.test.assertTrue
 /** A3 409 3-way comparison (shared DefinitionMerge) and the offline group draft result, ahead of their wiring (I3). */
 @OptIn(ExperimentalTestApi::class)
 class ConflictUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     private fun rule(h: Int, m: Int, days: WeekdaySet = WeekdaySet.EVERY_DAY, start: LocalDate = LocalDate(2026, 10, 1), end: LocalDate? = null) =
         ScheduleRule(LocalTime(h, m), days, "UTC", start, end)
 

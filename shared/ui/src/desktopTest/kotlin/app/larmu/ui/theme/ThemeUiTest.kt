@@ -36,6 +36,8 @@ import kotlin.test.assertTrue
 /** Dark/light × the four sky stages, always-dark, the stage path and the blur branch, rendered on the desktop JVM. */
 @OptIn(ExperimentalTestApi::class)
 class ThemeUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     private fun close(a: Color, b: Color, tolerance: Float = 2.5f / 255f) =
         abs(a.red - b.red) <= tolerance && abs(a.green - b.green) <= tolerance && abs(a.blue - b.blue) <= tolerance && abs(a.alpha - b.alpha) <= tolerance
 

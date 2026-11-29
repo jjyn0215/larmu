@@ -128,7 +128,8 @@
     }
     root.append(hero(M.nextArmed()));
     const issues = LA.readyIssues();
-    root.append(h('button', { class: 'ready-strip glass' + (issues.length ? ' issue' : ''), 'data-k': 'ready-strip', onclick: () => M.sheet('readiness') },
+    // 사용자 결정 2026-11-29: 확인할 것이 있을 때만 띄운다. 모두 준비되면 머리의 방패(문제 있으면 점)가 진입점이고 1분 시험 울림도 그 시트에 있다.
+    if (issues.length) root.append(h('button', { class: 'ready-strip glass' + (issues.length ? ' issue' : ''), 'data-k': 'ready-strip', onclick: () => M.sheet('readiness') },
       h('span', { class: 'lead', 'aria-hidden': 'true' }, icon(issues.length ? 'alert' : 'shield', 20)),
       h('span', { class: 'grow' }, issues.length ? t('ready.stripIssue', { n: issues.length }) : t('ready.stripOk'),
         h('span', null, issues.length ? issues.map((k) => t('ready.' + k)).join(', ') + ' — ' + t('ready.tapFix') : t('ready.stripOkSub'))),
@@ -1214,7 +1215,8 @@
       pill.append(h('button', { class: 'tab', 'aria-current': r === k ? 'page' : null, 'data-k': 'tab-' + k, onclick: () => M.go(k) }, icon(ic, 22), h('span', null, t('tabs.' + k))));
     });
     nav.append(pill);
-    if (r === 'today') nav.append(h('button', { class: 'fab', 'aria-label': t('fab.add'), 'data-k': 'fab', 'data-vt-dial': 'new', onclick: () => M.go('edit', {}) }, icon('plus', 28)));
+    // 사용자 결정 2026-11-29: 새 알람 버튼은 탭 루트 세 곳(오늘·함께·기록) 모두.
+    nav.append(h('button', { class: 'fab', 'aria-label': t('fab.add'), 'data-k': 'fab', 'data-vt-dial': 'new', onclick: () => M.go('edit', {}) }, icon('plus', 28)));
     return nav;
   };
 })();

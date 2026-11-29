@@ -114,6 +114,7 @@ import app.larmu.ui.nav.AppEntry
 import app.larmu.ui.nav.EntryOutcome
 import app.larmu.ui.nav.LarmuNavHost
 import app.larmu.ui.nav.LocalSharedTransitionScope
+import app.larmu.ui.nav.SharedKeys
 import app.larmu.ui.nav.NavEntry
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
@@ -374,7 +375,10 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
                     tabs = tabs,
                     selected = navigator.currentTab.tabIndex,
                     onSelect = { navigator.selectTab(Route.tabs[it]) },
-                    fab = { Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime)) },
+                    fab = {
+                        Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime),
+                            sharedKey = SharedKeys.NEW_DIAL.takeIf { navigator.currentTab == Route.Today })
+                    },
                 )
             }
         }
@@ -754,8 +758,11 @@ private fun ConsentRejections(ports: PlatformPorts, actions: ShellActions) {
 internal fun showTabBar(top: Route, todayIsToday: Boolean, imeVisible: Boolean): Boolean =
     top.isTab && !(top == Route.Today && !todayIsToday) && !imeVisible
 
-/** The FAB: on 오늘 itself only, and not while the keyboard shows. */
-internal fun showFab(top: Route, todayIsToday: Boolean, imeVisible: Boolean): Boolean = top == Route.Today && todayIsToday && !imeVisible
+/**
+ * The FAB (새 알람): on every tab root (2026-11-29 decision: 오늘·함께·기록), hidden on pushed screens and while the keyboard
+ * shows — and on the 오늘 root while it is 첫 시작 ([todayIsToday] false), whose own 알람 만들기 is the way in.
+ */
+internal fun showFab(top: Route, todayIsToday: Boolean, imeVisible: Boolean): Boolean = showTabBar(top, todayIsToday, imeVisible)
 
 /** What the screens of the shell call back into: navigation, the readiness sheet, the test ring and snackbars. */
 private class ShellActions(

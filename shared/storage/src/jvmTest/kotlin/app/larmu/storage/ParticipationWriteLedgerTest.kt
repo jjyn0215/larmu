@@ -513,4 +513,13 @@ class ParticipationWriteLedgerTest {
         assertNull(consent().pendingGrant)
         assertTrue(consent().unmet.isEmpty())
     }
+
+    /** S1-d9 re-review 2: the revoke's answer carries the server's opt-in time (not kept here): the write still moves past it. */
+    @Test fun withTheOptInTimeAWriteStillMovesPastTheRevoke() {
+        revokeDismiss()
+        assertTrue(save(snooze = 10, dismiss = all))
+        ledger.completeConsentRevoke(ns, revokeRow().id, revoked.copy(optedInAt = Instant.parse("2026-11-01T21:00:00Z")))
+        val moved = due().single()
+        assertEquals(4L to "settings-1:r4", body(moved).baseRevision to moved.idempotency_key, "rebased, not sent on 3 for a 409")
+    }
 }

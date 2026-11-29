@@ -35,6 +35,7 @@ import app.larmu.shared.domain.EffectRecord
 import app.larmu.shared.domain.MemberOccurrence
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.domain.OccurrencePlanner
+import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.OwnState
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.domain.PlannedOccurrence
@@ -303,7 +304,7 @@ class Alarms(private val app: App) {
             stored == null && alarm.scope == AlarmScope.PERSONAL -> ownerParticipation(alarm.id, userId)
             stored == null -> Participation(alarm.id.toString(), userId.toString(), optedIn = false, revision = 0, membershipEpoch = m!!.epoch)
             // A new membership period starts from the (already revoked, opted-out) row with the new epoch.
-            m != null && stored.membershipEpoch != m.epoch -> stored.copy(membershipEpoch = m.epoch, optedIn = false)
+            m != null && stored.membershipEpoch != m.epoch -> stored.copy(membershipEpoch = m.epoch, optedIn = false, optedInAt = null)
             else -> stored
         }
     }
@@ -345,8 +346,15 @@ class Alarms(private val app: App) {
         }
         next = next.copy(optedIn = req.optedIn, snoozeMinutes = req.snoozeMinutes, revision = base.revision)
         if (next == base && loadParticipation(alarm.id, p.userId) != null) return ParticipationDto.from(base)
-        next = next.copy(revision = base.revision + 1)
         val now = clock.now()
+        // S1-d9: a group alarm's opt-in time starts at an opt-in (also the first of a new membership period), stays while taking
+        // part, and is cleared by an opt-out. Personal alarms always take part: no time.
+        val optedInAt = when {
+            !next.optedIn || alarm.scope != AlarmScope.GROUP -> null
+            base.optedIn -> base.optedInAt
+            else -> now
+        }
+        next = next.copy(revision = base.revision + 1, optedInAt = optedInAt)
         val consentChanged = next.allowRemoteDismiss != base.allowRemoteDismiss || next.allowRemoteSnooze != base.allowRemoteSnooze
         saveParticipation(next, now, consentChanged)
         val revoked = ActionType.entries.filter { base.allows(it) && !next.allows(it) || (base.optedIn && !next.optedIn) }.toSet()
@@ -479,11 +487,11 @@ class Alarms(private val app: App) {
         if (end < start || end - start > Limits.RING_PLAN_MAX_DAYS.days) badRequest("PLAN_WINDOW_TOO_LARGE")
         val cursor = Users.selectAll().where { Users.id eq p.userId }.single()[Users.eventSeq]
         val alarms = viewerAlarms(p.userId, deletedAfter = start).filter { it.optedIn }
-        val capped = capOccurrences(viewerOccurrences(alarms, start, end), Limits.RING_PLAN_MAX_ITEMS, end)
-        val ids = capped.items.map { UUID.fromString(it.occurrence.id) }
         val parts = if (alarms.isEmpty()) emptyMap() else Participations.selectAll().where {
             (Participations.userId eq p.userId) and (Participations.alarmId inList alarms.map { it.alarm.id })
         }.associate { it[Participations.alarmId] to it.toParticipation() }
+        val capped = capOccurrences(ringableOccurrences(p, viewerOccurrences(alarms, start, end), parts, now), Limits.RING_PLAN_MAX_ITEMS, end)
+        val ids = capped.items.map { UUID.fromString(it.occurrence.id) }
         val own = if (ids.isEmpty()) emptyMap() else MemberStates.selectAll().where { (MemberStates.userId eq p.userId) and (MemberStates.occurrenceId inList ids) }
             .associateBy { it[MemberStates.occurrenceId] }
         val gates = if (ids.isEmpty()) emptyMap() else Gates.selectAll().where { (Gates.userId eq p.userId) and (Gates.occurrenceId inList ids) }
@@ -499,6 +507,26 @@ class Alarms(private val app: App) {
                 part.dismissScope, part.snoozeScope, stops[id])
         }
         return RingPlanResponse(p.userId.toString(), now, now, cursor, start, capped.until, capped.truncated, items)
+    }
+
+    /**
+     * S1-d9: [occurrences] the caller may ring ([RingingContract.ringable]), before the cap so a left-out one never takes a place of
+     * the 200. The bound per alarm is the latest of: the alarm came to the server (an import), the caller's opt-in of a group alarm,
+     * and — for a browser — its ringing registration (FR-030 late ring is for a tab that was registered and slept; turning ringing
+     * off and on is a new registration). A past occurrence under the bound stays only if the caller's own state records it (a
+     * device's dismiss or snooze; not the NONE rows a group command's fan-out writes). Member states are read only for those.
+     */
+    private fun Transaction.ringableOccurrences(p: Principal, occurrences: List<ViewerOccurrence>, parts: Map<UUID, Participation>, now: Instant): List<ViewerOccurrence> {
+        val ringer = if (p.kind != SessionKind.WEB) null else Devices.selectAll().where { Devices.id eq p.deviceId }.single()[Devices.ringerEnabledAt]
+        fun bound(v: ViewerOccurrence) = RingingContract.boundOf(v.source.alarm.ringableFrom, parts[v.source.alarm.id]?.optedInAt, ringer)
+        val doubtful = occurrences.filter { v -> !RingingContract.ringable(v.occurrence.plannedAt, now, bound(v), recorded = false) }
+        if (doubtful.isEmpty()) return occurrences
+        val recorded = MemberStates.selectAll().where {
+            (MemberStates.userId eq p.userId) and (MemberStates.occurrenceId inList doubtful.map { UUID.fromString(it.occurrence.id) }) and
+                (MemberStates.ownKind neq OwnKind.NONE.name)
+        }.map { it[MemberStates.occurrenceId].toString() }.toSet()
+        val left = doubtful.filter { it.occurrence.id !in recorded }.map { it.occurrence.id }.toSet()
+        return occurrences.filter { it.occurrence.id !in left }
     }
 
     /**

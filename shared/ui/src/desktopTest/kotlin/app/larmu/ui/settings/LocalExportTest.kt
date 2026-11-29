@@ -18,6 +18,8 @@ import kotlin.test.assertEquals
 
 /** A8 이 기기 데이터 내보내기: mine only, this device's lines only, what is left out said. */
 class LocalExportTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @Test fun theFileHoldsMineOnly() {
         val at = Instant.parse("2026-10-23T22:00:00Z")
         val alarm = AlarmItem("a-1", "출근", LocalTime(7, 5), WEEKDAYS, "Asia/Seoul", true)

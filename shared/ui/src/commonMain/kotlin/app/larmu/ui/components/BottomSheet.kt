@@ -1,5 +1,6 @@
 package app.larmu.ui.components
 
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -128,7 +129,8 @@ fun LarmuBottomSheet(
             Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier.fillMaxSize()
-                        .animateEnterExit(enter = fadeIn(tween(if (reduce) Motion.REDUCED_FADE_MILLIS else 300)), exit = fadeOut(tween(if (reduce) Motion.REDUCED_FADE_MILLIS else Motion.SHEET_OUT_MILLIS)))
+                        .animateEnterExit(enter = fadeIn(tween(if (reduce) Motion.REDUCED_FADE_MILLIS else SHEET_SCRIM_MILLIS, easing = LinearEasing)),
+                            exit = fadeOut(tween(if (reduce) Motion.REDUCED_FADE_MILLIS else SHEET_SCRIM_MILLIS, easing = LinearEasing))) // motion.js: 260 ms linear both ways
                         .background(c.scrim)
                         .scrimTaps(dismiss),
                 )
@@ -216,3 +218,5 @@ fun SheetText(text: String, modifier: Modifier = Modifier) {
 fun SheetActions(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
+
+private const val SHEET_SCRIM_MILLIS = 260

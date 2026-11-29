@@ -41,6 +41,8 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class NavEntryOwnerTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     class Draft(val handle: SavedStateHandle, private val cleared: MutableList<String>, private val name: String) : ViewModel() {
         override fun onCleared() { cleared += name }
     }

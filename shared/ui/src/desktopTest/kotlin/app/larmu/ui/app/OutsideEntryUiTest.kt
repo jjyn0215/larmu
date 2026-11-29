@@ -40,6 +40,8 @@ import kotlin.test.assertTrue
 /** O9 on the shared side: `LarmuApp(entry)` is applied once, over the stack that is there, and handed back. */
 @OptIn(ExperimentalTestApi::class)
 class OutsideEntryUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() = Dispatchers.resetMain()
 

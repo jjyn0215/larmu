@@ -6,6 +6,8 @@ import kotlin.test.assertEquals
 
 /** A6: the orb rule shared with the web — every ui-contract example gives the same index here. */
 class OrbTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @Test fun everyContractExampleGivesItsIndex() {
         LarmuTokens.Orb.examples.forEach { e -> assertEquals(e.index, orbIndex(e.color, e.groupId), "${e.groupId}/${e.color}") }
         assertEquals(6, LarmuTokens.Orb.palette.size)

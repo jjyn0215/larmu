@@ -1,5 +1,7 @@
 package app.larmu.ui.together
 
+import app.larmu.ui.nav.sharedNavMorph
+import app.larmu.ui.nav.SharedKeys
 import app.larmu.shared.domain.ActionScope
 import app.larmu.ui.resources.scope_group
 import app.larmu.ui.resources.scope_self
@@ -205,7 +207,7 @@ private fun GroupContent(
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                GroupOrb(g.color, g.id, 92.dp)
+                GroupOrb(g.color, g.id, 92.dp, Modifier.sharedNavMorph(SharedKeys.orb(g.id))) // from 함께's card (design `data-vt-orb`)
                 AppText(g.name, Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
                 AppText(LarmuText.tg_membersRole(n = g.memberCount, role = UiText.of(g.role.label)).resolve(), style = type.bodyS, color = live.ink2)
                 if (g.archived) AppText(stringResource(Res.string.grp_archived), Modifier.padding(top = 4.dp), style = type.caption, color = live.ink2)
@@ -320,7 +322,7 @@ private fun GroupAlarms(alarms: List<AlarmItem>, archived: Boolean, onAlarm: (St
                 ) {
                     // css `.t1`: the row's thin numerals (`UI.bigTime … tm-row`), then the name.
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BigTime(a.time, Numeral.ROW, format = format)
+                        BigTime(a.time, Numeral.ROW, Modifier.sharedNavMorph(SharedKeys.time(a.id)), format = format) // → the editor's time
                         AppText(a.title, style = type.body.copy(fontWeight = FontWeight(550)))
                     }
                     // Design `group`: its days, then how far my dismiss and snooze reach.

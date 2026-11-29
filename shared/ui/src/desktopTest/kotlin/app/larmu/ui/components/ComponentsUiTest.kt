@@ -74,6 +74,8 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class ComponentsUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     private fun phone(fontScale: Float, height: Float = 5200f, block: SkikoComposeUiTest.() -> Unit) =
         runSkikoComposeUiTest(size = Size(360f * 2f, height), density = Density(2f, fontScale), block = block)
 

@@ -4,13 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
 
 /**
  * A destination of the app (design/final screen keys). [key] is stable text, saved across process death; screens that
@@ -131,29 +129,43 @@ enum class EntryOutcome {
  */
 @Stable
 class Navigator internal constructor(initial: List<NavEntry>, private var nextId: Long) {
-    private val entries = mutableStateListOf<NavEntry>().apply { addAll(initial) }
+    /**
+     * The whole stack and how it last changed as one immutable value, so every change is one plain state write: atomic for
+     * readers, and never a nested snapshot applied on the caller's thread — whose apply observers then ran right there and,
+     * with a UI thread applying at the same time, could take Compose's locks in the other order (desktop test deadlock,
+     * 2026-11-30). Changes come from the UI thread (back, taps, effects).
+     */
+    @Immutable
+    private class State(val entries: List<NavEntry>, val lastChange: NavChange, val previousTabIndex: Int)
+
+    private var state by mutableStateOf(State(initial.toList(), NavChange.NONE, initial.first().route.tabIndex))
     private val tabRoots = Route.tabs.associateWith { NavEntry(NavEntry.tabId(it), it) }
 
     /** Bottom (tab root) to top. */
-    val backStack: List<NavEntry> get() = entries
-    val top: NavEntry get() = entries.last()
-    val currentTab: Route get() = entries.first().route
+    val backStack: List<NavEntry> get() = state.entries
+    val top: NavEntry get() = state.entries.last()
+    val currentTab: Route get() = state.entries.first().route
 
-    var lastChange by mutableStateOf(NavChange.NONE)
-        private set
+    val lastChange: NavChange get() = state.lastChange
 
     /** Tab index the last tab switch came from, for the slide direction. */
-    var previousTabIndex by mutableStateOf(currentTab.tabIndex)
-        private set
+    val previousTabIndex: Int get() = state.previousTabIndex
+
+    private fun change(entries: List<NavEntry>, change: NavChange, previousTabIndex: Int = state.previousTabIndex) {
+        state = State(entries, change, previousTabIndex)
+    }
 
     /** Something to go back to inside the app (else the system handles back: home). */
-    val canGoBack: Boolean get() = entries.size > 1 || currentTab != Route.Today
+    val canGoBack: Boolean get() = state.entries.size > 1 || currentTab != Route.Today
 
     /** Where back leads: the screen below, or the 오늘 root from another tab root. */
-    fun backTarget(): NavEntry? = when {
-        entries.size > 1 -> entries[entries.size - 2]
-        currentTab != Route.Today -> tabRoot(Route.Today)
-        else -> null
+    fun backTarget(): NavEntry? {
+        val entries = state.entries
+        return when {
+            entries.size > 1 -> entries[entries.size - 2]
+            currentTab != Route.Today -> tabRoot(Route.Today)
+            else -> null
+        }
     }
 
     fun navigate(route: Route) {
@@ -162,19 +174,13 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
 
     fun push(route: Route) {
         require(!route.isTab) { "tabs are selected, not pushed: $route" }
-        Snapshot.withMutableSnapshot {
-            entries += NavEntry("e${nextId++}", route)
-            lastChange = NavChange.PUSH
-        }
+        change(state.entries + NavEntry("e${nextId++}", route), NavChange.PUSH)
     }
 
     /** The top screen gives way to [route] (그룹 만들기 → the group, 초대 → the group joined): back skips the one replaced. */
     fun replace(route: Route) {
-        require(!route.isTab && entries.size > 1) { "only a pushed screen is replaced: $route" }
-        Snapshot.withMutableSnapshot {
-            entries[entries.lastIndex] = NavEntry("e${nextId++}", route)
-            lastChange = NavChange.PUSH
-        }
+        require(!route.isTab && state.entries.size > 1) { "only a pushed screen is replaced: $route" }
+        change(state.entries.dropLast(1) + NavEntry("e${nextId++}", route), NavChange.PUSH)
     }
 
     /**
@@ -183,26 +189,14 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
      */
     fun resetTo(route: Route) {
         require(!route.isTab) { "tabs are selected: $route" }
-        Snapshot.withMutableSnapshot {
-            previousTabIndex = currentTab.tabIndex
-            entries.clear()
-            entries += tabRoot(Route.Today)
-            entries += NavEntry("e${nextId++}", route)
-            lastChange = NavChange.PUSH
-        }
+        change(listOf(tabRoot(Route.Today), NavEntry("e${nextId++}", route)), NavChange.PUSH, previousTabIndex = currentTab.tabIndex)
     }
 
     /** One atomic change: readers never see the stack empty between clearing and adding the root. */
     fun selectTab(tab: Route) {
         require(tab.isTab) { "not a tab: $tab" }
-        if (entries.size == 1 && currentTab == tab) return
-        Snapshot.withMutableSnapshot {
-            previousTabIndex = currentTab.tabIndex
-            val changesTab = currentTab != tab
-            entries.clear()
-            entries += tabRoot(tab)
-            lastChange = if (changesTab) NavChange.TAB else NavChange.POP
-        }
+        if (state.entries.size == 1 && currentTab == tab) return
+        change(listOf(tabRoot(tab)), if (currentTab != tab) NavChange.TAB else NavChange.POP, previousTabIndex = currentTab.tabIndex)
     }
 
     /**
@@ -217,29 +211,26 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
             push(route)
             return EntryOutcome.OPENED
         }
-        if (entries.size == 1) {
+        if (state.entries.size == 1) {
             if (route == currentTab) return EntryOutcome.ALREADY_OPEN
             selectTab(route)
             return EntryOutcome.OPENED
         }
         // The same entries above, so their saved state (an editor's draft) stays; what shows does not change.
-        if (route != currentTab) Snapshot.withMutableSnapshot { entries[0] = tabRoot(route) }
+        if (route != currentTab) change(listOf(tabRoot(route)) + state.entries.drop(1), state.lastChange)
         return EntryOutcome.UNDER_OPEN_SCREENS
     }
 
     /** Back inside the app; false when there is nothing to go back to (오늘 root). */
     fun back(): Boolean = when {
-        entries.size > 1 -> {
-            Snapshot.withMutableSnapshot { entries.removeAt(entries.lastIndex); lastChange = NavChange.POP }
-            true
-        }
+        state.entries.size > 1 -> { change(state.entries.dropLast(1), NavChange.POP); true }
         currentTab != Route.Today -> { selectTab(Route.Today); true }
         else -> false
     }
 
     internal fun tabRoot(tab: Route): NavEntry = tabRoots.getValue(tab)
 
-    internal fun save(): List<String> = listOf(nextId.toString()) + entries.map { "${it.id}|${it.route.key}" }
+    internal fun save(): List<String> = listOf(nextId.toString()) + state.entries.map { "${it.id}|${it.route.key}" }
 
     companion object {
         fun start(tab: Route = Route.Today): Navigator {

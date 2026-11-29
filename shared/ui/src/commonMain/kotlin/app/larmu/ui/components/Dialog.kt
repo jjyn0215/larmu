@@ -1,5 +1,8 @@
 package app.larmu.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -88,16 +91,24 @@ fun LarmuDialog(
         val type = LocalAppTypography.current
         val reduce = LocalReduceMotion.current
         val firstAction = remember { FocusRequester() }
-        val fadeMillis = if (reduce) Motion.REDUCED_FADE_MILLIS else Motion.DIALOG_IN_MILLIS
-        AnimatedVisibility(state, enter = fadeIn(tween(fadeMillis, easing = Motion.emphasized)), exit = fadeOut(tween(Motion.DIALOG_OUT_MILLIS, easing = Motion.emphasizedAccelerate))) {
+        // motion.js `dialogIn`/`dialogOut`: the scrim on its own (200 ms in, 150 ms out, linear), the dialog scaling .92 → 1 with
+        // its fade (260 ms emphasized) and out to .96 (150 ms emphasized accelerate). Reduced: both fade 140 ms in, 150 out, no scale.
+        AnimatedVisibility(state, enter = EnterTransition.None, exit = ExitTransition.None) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Box(
-                    Modifier.fillMaxSize().background(c.scrim).scrimTaps(if (dismissOnScrim) onDismissRequest else null),
+                    Modifier.fillMaxSize()
+                        .animateEnterExit(enter = fadeIn(tween(if (reduce) DIALOG_REDUCED_IN_MILLIS else DIALOG_SCRIM_IN_MILLIS, easing = LinearEasing)),
+                            exit = fadeOut(tween(Motion.DIALOG_OUT_MILLIS, easing = LinearEasing)))
+                        .background(c.scrim).scrimTaps(if (dismissOnScrim) onDismissRequest else null),
                 )
                 BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.Center) {
-                    val scale = if (reduce) Modifier else Modifier.animateEnterExit(
-                        enter = scaleIn(tween(Motion.DIALOG_IN_MILLIS, easing = Motion.emphasized), initialScale = 0.92f, transformOrigin = TransformOrigin.Center),
-                        exit = scaleOut(tween(Motion.DIALOG_OUT_MILLIS, easing = Motion.emphasizedAccelerate), targetScale = 0.96f),
+                    val scale = if (reduce) Modifier.animateEnterExit(enter = fadeIn(tween(DIALOG_REDUCED_IN_MILLIS, easing = LinearEasing)),
+                        exit = fadeOut(tween(Motion.DIALOG_OUT_MILLIS, easing = LinearEasing)))
+                    else Modifier.animateEnterExit(
+                        enter = fadeIn(tween(Motion.DIALOG_IN_MILLIS, easing = Motion.emphasized)) +
+                            scaleIn(tween(Motion.DIALOG_IN_MILLIS, easing = Motion.emphasized), initialScale = 0.92f, transformOrigin = TransformOrigin.Center),
+                        exit = fadeOut(tween(Motion.DIALOG_OUT_MILLIS, easing = Motion.emphasizedAccelerate)) +
+                            scaleOut(tween(Motion.DIALOG_OUT_MILLIS, easing = Motion.emphasizedAccelerate), targetScale = 0.96f),
                     )
                     val shape = RoundedCornerShape(Dimens.radiusDialog)
                     Column(
@@ -139,3 +150,6 @@ fun LarmuDialog(
 fun DialogText(text: String) {
     AppText(text, Modifier.padding(bottom = 8.dp), style = LocalAppTypography.current.bodyS, color = LocalLiveColors.current.ink2)
 }
+
+private const val DIALOG_SCRIM_IN_MILLIS = 200
+private const val DIALOG_REDUCED_IN_MILLIS = 140

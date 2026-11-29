@@ -47,6 +47,8 @@ import kotlin.test.assertTrue
 /** A1 app shell: floating tab bar and FAB, header actions, sub-screen bar, clock-driven sky, online guard. */
 @OptIn(ExperimentalTestApi::class)
 class ShellUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     // collectAsStateWithLifecycle and viewModelScope run on Main; the skiko test host has none.
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() = Dispatchers.resetMain()
@@ -216,7 +218,11 @@ class ShellUiTest {
             waitForIdle()
             assertEquals(Route.Together, nav.top.route)
             assertEquals(listOf(false, true, false), tabs().map { it.config[SemanticsProperties.Selected] })
-            assertFalse(onAllNodes(hasContentDescription("알람 추가")).fetchSemanticsNodes().isNotEmpty(), "the FAB is on 오늘 only")
+            onNodeWithContentDescription("알람 추가").performClick() // every tab root has it (2026-11-29)
+            waitForIdle()
+            assertEquals(Route.Edit(), nav.top.route, "a new alarm from 함께 too")
+            nav.back()
+            waitForIdle()
             assertTrue(has("그룹 알람") && has("함께"))
         }
     }
@@ -303,7 +309,17 @@ class ShellUiTest {
         assertFalse(showTabBar(Route.Settings, todayIsToday = true, imeVisible = false), "a pushed screen")
         assertTrue(showFab(Route.Today, todayIsToday = true, imeVisible = false))
         assertFalse(showFab(Route.Today, todayIsToday = true, imeVisible = true))
-        assertFalse(showFab(Route.History, todayIsToday = true, imeVisible = false))
+    }
+
+    /** 2026-11-29 decision: the FAB on every tab root, never on a pushed screen, under the keyboard or on 첫 시작's 오늘. */
+    @Test fun theFabIsOnEveryTabRoot() {
+        for (tab in Route.tabs) {
+            assertTrue(showFab(tab, todayIsToday = true, imeVisible = false), tab.key)
+            assertFalse(showFab(tab, todayIsToday = true, imeVisible = true), "${tab.key}: keyboard up")
+        }
+        assertFalse(showFab(Route.Today, todayIsToday = false, imeVisible = false), "첫 시작 has its own 알람 만들기")
+        assertTrue(showFab(Route.Together, todayIsToday = false, imeVisible = false), "함께 while 첫 시작 still shows on 오늘")
+        for (pushed in listOf(Route.Settings, Route.Edit(), Route.Group("g"), Route.Devices)) assertFalse(showFab(pushed, todayIsToday = true, imeVisible = false), pushed.key)
     }
 
     @Test fun onlineGuardBlocksServerWritesOfflineWithAReason() {

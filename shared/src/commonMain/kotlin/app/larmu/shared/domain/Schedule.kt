@@ -86,6 +86,8 @@ data class AlarmDefinition(
     val revision: Long,
     val schedule: ScheduleVersion,
     val deletedAt: Instant? = null,
+    /** S1-d9: see [ScheduleTimeline.ringableFrom]. */
+    val ringableFrom: Instant? = null,
 ) {
     init {
         Uuids.requireCanonical(id, "alarmId")
@@ -134,8 +136,20 @@ object AlarmEditor {
     }
 }
 
-/** Ordered schedule versions of one alarm plus its deletion tombstone. */
-class ScheduleTimeline(val alarmId: String, versions: List<ScheduleVersion>, val deletedAt: Instant? = null) {
+/**
+ * Ordered schedule versions of one alarm plus its deletion tombstone.
+ *
+ * [ringableFrom] (S1-d9): when the alarm came to the account's server copy, if its schedule reaches back before that — a
+ * `POST /imports` keeps the device's schedule version and effectiveAt so occurrence IDs stay. The planner still plans those
+ * earlier occurrences (a device may report on them), but they are not the account's to ring: see [RingingContract.ringable].
+ * `null` for an alarm whose schedule started on the server (creation) or a pre-login local alarm.
+ */
+class ScheduleTimeline(
+    val alarmId: String,
+    versions: List<ScheduleVersion>,
+    val deletedAt: Instant? = null,
+    val ringableFrom: Instant? = null,
+) {
     val versions: List<ScheduleVersion> = versions.sortedBy { it.version }
 
     init {
@@ -156,7 +170,7 @@ class ScheduleTimeline(val alarmId: String, versions: List<ScheduleVersion>, val
     }
 
     companion object {
-        fun of(definition: AlarmDefinition) = ScheduleTimeline(definition.id, listOf(definition.schedule), definition.deletedAt)
+        fun of(definition: AlarmDefinition) = ScheduleTimeline(definition.id, listOf(definition.schedule), definition.deletedAt, definition.ringableFrom)
     }
 }
 

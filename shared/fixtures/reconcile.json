@@ -1,5 +1,5 @@
 {
- "description": "PRD 6.3 마지막 단락/6.3.6/6.3.9, FR-014 reconcile of one alarm against the local ledger. Hand-derived. Zone Africa/Abidjan (UTC+0, no DST) keeps wall time = UTC. Ledger member state is built by replaying memberReducer events. Expected keys are 'v<version>@<plannedAt>'. Scenarios with \"pinned\": true run Reconciler.reconcilePinned (Direct Boot copy without the rule, PRD 6.3.7): nothing generated, nothing cancelled as out of plan. A run may give \"monotonicSnooze\" (same-boot countdown, PRD 6.3.9): {key: {snoozeUntil, dueAt}}, used only while the stored snooze still ends at snoozeUntil.",
+ "description": "PRD 6.3 마지막 단락/6.3.6/6.3.9, FR-014 reconcile of one alarm against the local ledger. Hand-derived. Zone Africa/Abidjan (UTC+0, no DST) keeps wall time = UTC. Ledger member state is built by replaying memberReducer events. Expected keys are 'v<version>@<plannedAt>'. Scenarios with \"pinned\": true run Reconciler.reconcilePinned (Direct Boot copy without the rule, PRD 6.3.7): nothing generated, nothing cancelled as out of plan. A run may give \"monotonicSnooze\" (same-boot countdown, PRD 6.3.9): {key: {snoozeUntil, dueAt}}, used only while the stored snooze still ends at snoozeUntil. A scenario may give \"ringableFrom\" (S1-d9: when the alarm came to the server, e.g. an import after a planned instant): a due occurrence planned at or before it that the ledger does not hold is not generated — no late ring, no missed mark; what the ledger holds and anything not yet due by this clock still decide.",
  "alarm": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
  "zoneId": "Africa/Abidjan",
  "startDate": "2026-10-01",
@@ -193,6 +193,32 @@
     {"now": "2026-10-13T07:20:00Z", "expected": {
     "v1@2026-10-13T07:00:00Z": {"action": "MARK_MISSED"},
     "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
-    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]}
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "s1d9-import-after-the-plan-no-late-ring-no-missed", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "ringableFrom": "2026-10-13T07:00:49Z", "ledger": [],
+   "runs": [{"now": "2026-10-13T07:06:32Z", "expected": {
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}},
+    {"now": "2026-10-13T07:30:00Z", "expected": {
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "s1d9-at-the-boundary-not-ringable", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "ringableFrom": "2026-10-13T07:00:00Z", "ledger": [],
+   "runs": [{"now": "2026-10-13T07:05:00Z", "expected": {
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "s1d9-the-device-ledger-still-decides", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "ringableFrom": "2026-10-13T07:00:49Z",
+   "ledger": [{"version": 1, "plannedAt": "2026-10-13T07:00:00Z"}],
+   "runs": [{"now": "2026-10-13T07:06:32Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:06:32Z", "until": "2026-10-13T07:16:32Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "s1d9-import-before-the-plan-rings-late", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "ringableFrom": "2026-10-13T06:59:30Z", "ledger": [],
+   "runs": [{"now": "2026-10-13T07:06:32Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "LATE_RING", "at": "2026-10-13T07:06:32Z", "until": "2026-10-13T07:16:32Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"},
+    "v1@2026-10-15T07:00:00Z": {"action": "REGISTER", "at": "2026-10-15T07:00:00Z"}}}]},
+  {"name": "s1d9-a-clock-behind-the-server-keeps-the-future", "versions": [{"version": 1, "effectiveAt": "2026-10-01T00:00:00Z", "localTime": "07:00"}], "ringableFrom": "2026-10-13T07:01:00Z", "ledger": [],
+   "runs": [{"now": "2026-10-13T06:59:00Z", "expected": {
+    "v1@2026-10-13T07:00:00Z": {"action": "REGISTER", "at": "2026-10-13T07:00:00Z"},
+    "v1@2026-10-14T07:00:00Z": {"action": "REGISTER", "at": "2026-10-14T07:00:00Z"}}}]}
  ]
 }

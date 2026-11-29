@@ -10,6 +10,8 @@ import kotlin.test.assertTrue
 
 /** design/final js/mobile.js navigation: tabs reset the stack, back pops, 함께/기록 go back to 오늘, 오늘 root is the system's. */
 class NavigatorTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @Test fun pushAndPopAboveATabRoot() {
         val nav = Navigator.start()
         assertEquals(Route.Today, nav.top.route)

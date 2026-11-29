@@ -24,6 +24,8 @@ import kotlin.time.Duration.Companion.seconds
 /** design/final js/i18n.js `fmt`: remaining time, 12/24-hour parts, spoken time, days and dates in ko and en. */
 @OptIn(ExperimentalTestApi::class)
 class FormatsTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     private val now = Instant.parse("2026-10-23T22:00:00Z")
 
     private fun remain(lang: String, cases: List<Duration>): List<String> = withLocale(lang) {

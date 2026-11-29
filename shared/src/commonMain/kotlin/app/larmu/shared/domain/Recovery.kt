@@ -16,6 +16,23 @@ object RingingContract {
 
     /** A ringing cycle stops after 10 minutes or at the occurrence expiry, whichever comes first. */
     fun ringDeadline(startedAt: Instant, expiresAt: Instant): Instant = minOf(startedAt + MAX_RINGING, expiresAt)
+
+    /**
+     * S1-d9: whether an occurrence is the account's to ring — on time, late (≤10분) or as missed (≤60분) — on every platform.
+     * An alarm owns its occurrences from the moment it came to the server ([ringableFrom], the server's acceptance of an
+     * import): an earlier one belonged to the device that had the alarm then, so it counts only where something [recorded] it
+     * (that device's local ledger, or a member state a device reported). Not-yet-due occurrences by this clock ([plannedAt] >
+     * [now]) are always kept: a clock behind the server's may move an alarm, never drop it. `null` [ringableFrom]: no bound.
+     */
+    fun ringable(plannedAt: Instant, now: Instant, ringableFrom: Instant?, recorded: Boolean): Boolean =
+        recorded || ringableFrom == null || plannedAt > ringableFrom || plannedAt > now
+
+    /**
+     * S1-d9: the one lower bound [ringable] reads — the latest of the bounds that apply (null ones don't): the alarm's
+     * `ringableFrom` (it came to the server), the member's `optedInAt` (a group alarm taken part in only since then) and, for a
+     * browser, its ringing registration (it rang nothing before). A phone combines the first two.
+     */
+    fun boundOf(vararg bounds: Instant?): Instant? = bounds.filterNotNull().maxOrNull()
 }
 
 enum class RecoveryAction {
@@ -111,6 +128,8 @@ data class ReconcileDecision(
  * - Never-started ledger entries that the plan no longer produces are cancelled (tombstone, no regeneration).
  * - Due occurrences go through [RecoveryPolicy] (10 min late ring, MISSED, 60 min expiry).
  * - A new-version occurrence at the same instant as a started/responded one of the same alarm is suppressed.
+ * - S1-d9: a due occurrence planned at or before the timeline's `ringableFrom` is not generated from the plan — no late ring, no
+ *   missed mark ([RingingContract.ringable]); a ledger entry for it still decides as above.
  */
 object Reconciler {
     const val ARMED_AHEAD = 2
@@ -137,7 +156,9 @@ object Reconciler {
         val candidates = linkedMapOf<String, PlannedOccurrence>()
         ledger.forEach { candidates[it.occurrence.id] = it.occurrence }
         if (timeline != null) {
-            OccurrencePlanner.plan(timeline, now - RingingContract.OCCURRENCE_EXPIRY, now + 1.milliseconds).forEach { candidates.getOrPut(it.id) { it } }
+            OccurrencePlanner.plan(timeline, now - RingingContract.OCCURRENCE_EXPIRY, now + 1.milliseconds)
+                .filter { RingingContract.ringable(it.plannedAt, now, timeline.ringableFrom, recorded = it.id in byId) }
+                .forEach { candidates.getOrPut(it.id) { it } }
             OccurrencePlanner.next(timeline, now, armedAhead).forEach { candidates.getOrPut(it.id) { it } }
         }
         // One status function for both the dedupe set and the per-candidate decision. Only SCHEDULED candidates

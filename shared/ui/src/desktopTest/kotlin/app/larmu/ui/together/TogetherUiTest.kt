@@ -77,6 +77,8 @@ import kotlin.time.Duration.Companion.hours
  */
 @OptIn(ExperimentalTestApi::class)
 class TogetherUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() { Dispatchers.resetMain(); InviteTokens.clear() }
 

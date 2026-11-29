@@ -1262,7 +1262,7 @@ class LocalLedger(
         if (row.status != PENDING) return@transaction
         sync.markOutboxDone(outboxId)
         val server = applyServerConsent(ns, answer).first.confirmed
-        followLeave(ns, row, server, own = server == answer)
+        followLeave(ns, row, server, own = server.sameState(answer))
         dropKeptCopy(ns, answer.alarmId)
     }
 
@@ -1303,7 +1303,7 @@ class LocalLedger(
             base != null && server.revision <= base -> Unit
             !server.optedIn -> {
                 sync.markOutboxDone(row.id)
-                followLeave(ns, row, server, own = before != null && server == ConsentPolicy.revoke(before, ActionType.entries.toSet()).copy(optedIn = false, revision = before.revision + 1))
+                followLeave(ns, row, server, own = before != null && server.sameState(ConsentPolicy.revoke(before, ActionType.entries.toSet()).copy(optedIn = false, revision = before.revision + 1)))
                 dropKeptCopy(ns, server.alarmId)
             }
             base != null && before != null && before.revision == base && (revokedOnly(before, server) || grantedOnly(grant, before, server) || writtenHere(ns, row, base, server)) ->
@@ -1348,13 +1348,13 @@ class LocalLedger(
     private fun grantedOnly(grant: PendingGrant?, before: Participation, after: Participation): Boolean {
         val turnedOn = grant?.types.orEmpty().filter { !before.allows(it) }
         if (turnedOn.isEmpty()) return false
-        return after == turnedOn.fold(before) { p, type -> ConsentPolicy.setAllow(p, type, true) }.copy(revision = before.revision + 1)
+        return after.sameState(turnedOn.fold(before) { p, type -> ConsentPolicy.setAllow(p, type, true) }.copy(revision = before.revision + 1))
     }
 
     /** [after] is exactly [before] with the consents that went off revoked (the shared rule: one change each), nothing else. */
     private fun revokedOnly(before: Participation, after: Participation): Boolean {
         val turnedOff = ActionType.entries.filter { before.allows(it) && !after.allows(it) }.toSet()
-        return turnedOff.isNotEmpty() && after == ConsentPolicy.revoke(before, turnedOff)
+        return turnedOff.isNotEmpty() && after.sameState(ConsentPolicy.revoke(before, turnedOff))
     }
 
     private fun optOutBody(p: Participation, baseRevision: Long): String = ProtocolJson.strict.encodeToString(ParticipationUpdate.serializer(),

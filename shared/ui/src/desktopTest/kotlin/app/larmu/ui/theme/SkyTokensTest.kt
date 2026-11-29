@@ -11,6 +11,8 @@ import kotlin.test.assertEquals
 
 /** The design's sky rules (core.js skyOf/themeOf/phaseOf, motion.js pathOf and lengths) as Kotlin. */
 class SkyTokensTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @Test fun stagesFollowTheHourAndTheirTheme() {
         assertEquals(listOf(NIGHT, DAWN, DAY, DUSK), SkyStage.order)
         val byHour = (0..23).map { SkyStage.ofHour(it) }
