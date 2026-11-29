@@ -25,6 +25,12 @@ data class Participation(
     val allowRemoteSnooze: Boolean = false,
     val dismissConsentEpoch: Long = 0,
     val snoozeConsentEpoch: Long = 0,
+    /**
+     * S1-d9: server time of the latest opt-in of a group alarm in the current membership period (null while opted out, for a personal
+     * alarm, and for a participation kept before it was recorded). Occurrences planned before it are not the member's to ring
+     * ([RingingContract.boundOf], [RingingContract.ringable]).
+     */
+    val optedInAt: Instant? = null,
 ) {
     init {
         Uuids.requireCanonical(alarmId, "alarmId")

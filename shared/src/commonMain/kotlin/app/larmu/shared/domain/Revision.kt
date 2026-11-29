@@ -50,7 +50,12 @@ data class AlarmRecord(
     val seen: SeenEvents = SeenEvents(),
 ) {
     val isTombstoned: Boolean get() = deletedAt != null
-    fun timeline(): ScheduleTimeline? = if (versions.isEmpty()) null else ScheduleTimeline(alarmId, versions, deletedAt, definition?.ringableFrom)
+    /**
+     * The plan the [Reconciler] reads. S1-d9: its lower bound is the alarm's `ringableFrom` and, for a group alarm, the member's
+     * [optedInAt] (their participation's) — the later of the two ([RingingContract.boundOf]).
+     */
+    fun timeline(optedInAt: Instant? = null): ScheduleTimeline? =
+        if (versions.isEmpty()) null else ScheduleTimeline(alarmId, versions, deletedAt, RingingContract.boundOf(definition?.ringableFrom, optedInAt))
 }
 
 object AlarmAggregateReducer {

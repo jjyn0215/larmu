@@ -158,6 +158,7 @@ object Participations : Table("participations") {
     val dismissConsentEpoch = long("dismiss_consent_epoch")
     val snoozeConsentEpoch = long("snooze_consent_epoch")
     val consentChangedAt = instant("consent_changed_at").nullable()
+    val optedInAt = instant("opted_in_at").nullable()
     val updatedAt = instant("updated_at")
     override val primaryKey = PrimaryKey(alarmId, userId)
 }

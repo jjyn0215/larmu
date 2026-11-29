@@ -961,7 +961,7 @@ PRD 확인: 6.3-9(지연 울림 +10분·이후 누락), 3.2 종료 기준(웹 +1
 
 규칙(shared `RingingContract.ringable(plannedAt, now, ringableFrom, recorded)` 하나):
 - 알람이 서버에 생긴 시각 `ringableFrom`(가져오기를 받은 서버 시각) 이전·같은 시각에 계획된 **지난** 회차는, 기록이 없으면 울림·지연 울림·놓침 대상이 아니다.
-- 기록은 기기의 로컬 원장(Android `LedgerEntry`), 또는 서버의 본인 상태(`member_occurrence_states`, 기기가 보고한 것)다. 기록이 있으면 그것을 따른다(예: 가져오기 때 울리던 중이라 뒤에 스누즈를 보고했으면 웹도 그 스누즈를 따른다).
+- 기록은 기기의 로컬 원장(Android `LedgerEntry`), 또는 서버의 본인 상태(`member_states`, 기기가 보고한 것)다. 기록이 있으면 그것을 따른다(예: 가져오기 때 울리던 중이라 뒤에 스누즈를 보고했으면 웹도 그 스누즈를 따른다).
 - 아직 오지 않은 회차(그 기기 시계로)는 빼지 않는다. 기기 시계가 서버보다 늦어 `ringableFrom`보다 앞선 시각에 울릴 회차를 빠뜨리지 않기 위해서다.
 - 회차 계획(`OccurrencePlanner`)과 행동 검증은 그대로다. 기기는 그 회차를 계속 보고할 수 있다.
 
@@ -980,8 +980,42 @@ PRD 확인: 6.3-9(지연 울림 +10분·이후 누락), 3.2 종료 기준(웹 +1
 - `S1cTest.ringPlanPagesOnAtOnceWhenPastOccurrencesFillTheCap`: SQL로 넣은 알람의 `created_at`을 `effective_at`과 같게 맞췄다(1시간 전부터 있던 알람이라는 테스트 의도, 새 규칙에서는 가져온 알람으로 보였다).
 - 결과: 서버 플래그 `:shared:jvmTest :server:test`(shared 37, server 203) → `test:contract` 58(새 골든 `AlarmDto.imported`), `:shared:client:jvmTest` 28, `:shared:storage:jvmTest` 154, `:shared:ui:compileKotlinDesktop`·`:androidApp:compileDebugKotlin` 성공(공통 생성자에 기본값 필드만 더함), 웹 `test` 366·`build`, e2e `ringing.spec.ts` 6 — 실패 0. 운영 배포 없음.
 
-남은 것:
-- **Android 엔진 적용(Android 담당)**: 정의의 `ringableFrom`을 저장(shared/storage)하고, `AlarmRecord.timeline()`·`ScheduleTimeline(…, ringableFrom)`으로 `Reconciler`에 넘긴다. 다른 경로에서 `RecoveryPolicy`를 직접 부르면 같은 판정(`RingingContract.ringable`)을 먼저 적용한다.
-- **새 브라우저 첫 로그인의 지연 울림(제안)**: 웹 로그인마다 기기 행이 새로 생기고 울림 등록(`ringer_enabled_at`)도 그때 생긴다. FR-030의 지연 울림은 울리기로 등록된 탭이 잠들거나 닫혀 놓친 회차를 위한 것이다. 등록 전에 계획된 회차는 그 브라우저가 울릴 회차가 아니었다. 그래서 웹 세션의 `/ring-plan`은 `ringableFrom`을 `max(알람의 ringableFrom, 이 브라우저의 ringer_enabled_at)`로 두자고 제안한다(같은 함수). 휴대폰이 이미 울리고 사용자가 껐지만 보고가 늦은 경우도 대부분 피한다. 등록이 이어진 채 탭이 잠들었다 깬 경우는 지금처럼 지연 울림한다. PRD FR-030 문구(“탭 잠재우기·종료·절전 뒤 복귀”)와 맞지만 사용자에게 보이는 동작이 바뀌므로 결정을 받아 구현한다.
-- 같은 종류의 경우: 그룹 알람에 늦게 참여(opt-in)하거나 가입한 직후, 참여 전에 계획된 회차도 지연 울림 대상이 된다. 참여 시각을 같은 함수의 하한으로 쓰면 되지만, 지금 참여 행에는 opt-in 시각이 따로 없다.
+남은 것(첫 커밋 기준, 아래 후속에서 두 제안은 구현):
+- **Android 엔진 적용(Android 담당)**: 아래 후속의 “Android가 적용할 것” 참고.
 
+**S1-d9 후속 (사용자 결정 2026-11-29: 두 제안 승인)**
+
+1. 웹 세션의 하한 = 알람 `ringableFrom`과 이 브라우저의 울림 등록 시각(`devices.ringer_enabled_at`) 중 늦은 쪽(`RingingContract.boundOf`).
+   - 등록된 채 잠들었다 깬 탭은 지금처럼 지연 울림한다. 새 로그인은 새 기기 행·새 등록이고, 끄고 다시 켜면 그 시각이 새 하한이다. 이미 켜져 있을 때 다시 켜는 요청은 시각을 바꾸지 않는다(서버는 전환 때만 씀).
+   - FR-030과 맞다: 지연 울림은 “잠재우기·종료·절전 뒤 복귀”이고, 등록이 풀린 동안 탭은 울리지 않는다. PRD FR-030에 문장 하나를 더했다.
+2. 그룹 알람 참여 시각 `optedInAt`을 하한에 더했다.
+   - Flyway **V7** `participations.opted_in_at TIMESTAMPTZ`(추가만, 기존 행 NULL = 제한 없음, **로컬만, 운영 미적용**).
+   - `PUT /alarms/{id}/participation`이 끔→켬일 때 서버 시각을 쓰고, 켠 채 설정만 바꾸면 그대로, 끄면 NULL이다. 그룹을 나가면(멤버십 종료) NULL이고, 새 가입 기간의 첫 참여는 새로 쓴다. 개인 알람은 언제나 NULL(항상 참여)이다.
+   - `ParticipationDto.optedInAt`(선택)으로 REST·스냅숏(`SnapshotAlarm.participation`)·`PARTICIPATION_CHANGED`에 실린다. 도메인 `Participation.optedInAt`.
+   - `/ring-plan`은 그 전에 계획된 지난 회차를 본인 응답이 없으면 뺀다. 앱 세션의 `/ring-plan`에는 브라우저 하한이 없다.
+- `/ring-plan`에서 클라이언트가 따로 판정할 값은 없다. 서버가 하한을 적용해 뺀 뒤 보내고, 웹 원장은 plan에서 빠진 회차를 지금 울리는 것만 남기고 버린다(`ringing/ledger.ts` `reconcile`).
+
+V7 되돌리기(필요할 때만, 서버를 V6 이미지로 되돌린 뒤): 옛 이미지는 이 열을 읽지도 쓰지도 않으므로 남겨 둬도 된다. 지우려면:
+```sql
+ALTER TABLE participations DROP COLUMN opted_in_at;
+DELETE FROM flyway_schema_history WHERE version = '7';
+```
+
+**Gemini 리뷰 1회차 반려 반영 (같은 브랜치)**
+1. [중] `/ring-plan`이 200 상한을 센 뒤에 걸러, 뺀 회차가 자리를 차지해 빈 `truncated` 페이지가 나올 수 있었다. → `ringableOccurrences`가 상한 **전에** 뺀다. 하한 아래의 지난 회차(후보)만 `member_states`를 조회하고, 후보가 없으면 조회하지 않는다.
+2. [중] `recorded = id in own`이 그룹 명령 fan-out(`Actions.lockMember`)이 쓰는 `own_kind = 'NONE'`(revision 0) 행도 기록으로 봤다. → `own_kind <> 'NONE'`만 기록이다. 참여 하한과 함께 고쳤다.
+3. [낮음] 테스트를 더했다: 가져온 뒤 PATCH로 v2가 생겨도 `ringableFrom` 유지(v1 07:00 빠짐, v2 07:30 울림). 가져온 알람 150개의 06:00(빠짐)과 100개의 07:00일 때 첫 페이지가 07:00 100개(빈 페이지 없음). fan-out NONE 행이 있어도 참여 전 회차는 빠짐.
+4. [사소] 테이블 이름 `member_occurrence_states` → `member_states`.
+
+후속 검증(수정 전 실패 확인):
+- `S1d9Test`에 9개를 더했다(모두 13개). 새 브라우저(07:03 로그인·등록)는 07:00을 울리지 않고 앱 plan은 그대로. 06:55에 등록한 탭은 07:06에 `lateRingUntil`이 있음. 끄고 켜면 빠짐. 07:02에 참여한 멤버는 07:00이 없고 다음 날은 있음(소유자는 07:00 있음). `optedInAt`이 REST·스냅숏·`PARTICIPATION_CHANGED` 기록에 있음. 끄면 null, 다시 켜면 새 시각, 설정만 바꾸면 유지, 나갔다 다시 가입하면 새 시각. V7 이전 행(null)은 제한 없음. 위 리뷰 3건.
+- 수정 전: 브라우저·참여 테스트 4개가 실패했다(잠든 탭·null 행은 이미 통과). 리뷰 3건의 테스트는 수정과 함께 썼고, 수정 전 실패는 확인하지 않았다.
+- `DatabaseTest.v7AddsOptedInAtAsNullForExistingParticipations`: V6에서 만든 참여 행이 V7 뒤 NULL이다. Flyway 목록 기대값은 1~7(DatabaseTest·MaintenanceCommandTest).
+- 기존 테스트 2개는 브라우저 등록 시점만 옮겼다. `S1cTest.ringPlanPagesOnAtOnceWhenPastOccurrencesFillTheCap`은 06:00 전에 등록한 브라우저(SQL)이고, `WebContractTest`는 07:00 전에 등록한다. 둘 다 “등록된 브라우저가 놓친 지난 회차”를 보는 테스트라 의도는 같다.
+- `ApiContractTest`: `optedInAt` 선택 필드 양방향, `boundOf`, `AlarmRecord.timeline(optedInAt)`.
+
+Android가 적용할 것(Android 담당, androidApp·shared/storage는 건드리지 않음):
+- 필드: `AlarmDefinitionDto.ringableFrom`(정의: 스냅숏·ALARM_UPSERT·REST), `ParticipationDto.optedInAt`(참여: 스냅숏·`PARTICIPATION_CHANGED`·REST). 둘 다 선택이고, 없으면 제한 없음이다.
+- 저장: 정의의 `ringableFrom`(도메인 `AlarmDefinition.ringableFrom`), 참여의 `optedInAt`(도메인 `Participation.optedInAt`).
+- 적용: `AlarmRecord.timeline(optedInAt = participation?.optedInAt)`이 `ScheduleTimeline.ringableFrom = boundOf(정의의 ringableFrom, optedInAt)`을 만들고, `Reconciler.reconcile`이 계획에서 만든 지난 회차 중 하한 이하를 만들지 않는다. 원장에 있는 회차와 아직 오지 않은 회차는 그대로다. `RecoveryPolicy`를 직접 부르는 경로가 있으면 `RingingContract.ringable`을 먼저 적용한다.
+- 휴대폰에는 브라우저 하한이 없다.

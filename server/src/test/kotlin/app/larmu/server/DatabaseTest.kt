@@ -17,7 +17,7 @@ class DatabaseTest {
         val name = Pg.freshDatabase()
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7"), versions)
             val legacy = db.blockingTx { sqlQuery("SELECT to_regclass('public.outbox') IS NULL") { it.getBoolean(1) } }.single()
             assertTrue(legacy, "M0 skeleton queue is replaced")
             DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { listener ->
@@ -87,7 +87,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7"), versions)
             val updatedBy = db.blockingTx { sqlQuery("SELECT id::text, updated_by::text FROM alarms") { it.getString(1) to it.getString(2) } }.toMap()
             assertEquals(mapOf(personal to u1, fresh to u2, edited to null, orphan to null), updatedBy)
             val groupRow = db.blockingTx {
@@ -142,7 +142,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7"), versions)
             assertEquals(listOf("FREE"), db.blockingTx { sqlQuery("SELECT plan FROM users") { it.getString(1) } })
             assertEquals(5, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE alarm_enabled AND revoked_at IS NULL") { it.getInt(1) } }.single())
             assertEquals(0, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE ringer_enabled_at IS NOT NULL") { it.getInt(1) } }.single())
@@ -183,7 +183,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(mapOf("h1" to null, "h2" to "REPLACED_BY_NEW_WEB_SESSION"),
                 db.blockingTx { sqlQuery("SELECT token_hash, revoked_reason FROM sessions") { it.getString(1) to it.getString(2) } }.toMap())
@@ -193,4 +193,28 @@ class DatabaseTest {
             assertTrue(runCatching { db.blockingTx { sqlUpdate("UPDATE sessions SET revoked_reason = 'STOLEN' WHERE token_hash = 'h1'") } }.isFailure)
         }
     }
+
+    /** S1-d9: V6 → V7 adds the opt-in time; every existing participation starts without one (no bound). */
+    @Test fun v7AddsOptedInAtAsNullForExistingParticipations() {
+        val name = Pg.freshDatabase()
+        Flyway.configure().dataSource(Pg.url(name), Pg.user, Pg.password).target("6").load().migrate()
+        val u = "00000000-0000-4000-8000-000000000001"; val a = "00000000-0000-4000-8000-0000000000a1"
+        DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
+            c.createStatement().use { s ->
+                s.execute("""INSERT INTO users(id, auth_subject, display_name, ui_language, format_locale, display_zone_id, hour_cycle,
+                    age16_confirmed_at, age_policy_version, terms_version, privacy_version, created_at, updated_at)
+                    VALUES ('$u', 's-1', 'N', 'en', 'en', 'UTC', 'H23', now(), '1', '1', '1', now(), now())""")
+                s.execute("""INSERT INTO alarms(id, scope, owner_user_id, title, revision, schedule_version, effective_at, created_by, created_at, updated_at)
+                    VALUES ('$a', 'PERSONAL', '$u', 'T', 1, 1, now(), '$u', now(), now())""")
+                s.execute("""INSERT INTO participations(alarm_id, user_id, opted_in, revision, snooze_minutes, dismiss_scope, snooze_scope, updated_at)
+                    VALUES ('$a', '$u', true, 1, 5, 'SELF_DEVICES', 'SELF_DEVICES', now())""")
+            }
+        }
+        Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7"),
+                db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
+            assertEquals(listOf<Any?>(null), db.blockingTx { sqlQuery("SELECT opted_in_at FROM participations") { it.getObject(1) } })
+        }
+    }
 }
+

@@ -1,5 +1,7 @@
 package app.larmu.shared
 
+import app.larmu.shared.domain.AlarmAggregateReducer
+import app.larmu.shared.domain.RingingContract
 import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.protocol.AckBatch
 import app.larmu.shared.protocol.AlarmDefinitionDto
@@ -11,6 +13,7 @@ import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.DeviceRegistration
 import app.larmu.shared.protocol.InvitePreview
 import app.larmu.shared.protocol.MessagePayload
+import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.SessionRevoked
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ReplacedWebSessionDto
@@ -208,6 +211,33 @@ class ApiContractTest {
         assertEquals(imported, AlarmDefinitionDto.from(imported.toDomain()))
         // An older client reads the new body (unknown key ignored).
         assertEquals(decoded.title, ProtocolJson.tolerant.decodeFromString(AlarmDefinitionDto.serializer(), encoded).title)
+    }
+
+    /** S1-d9 follow-up: `optedInAt` is optional both ways, and the bounds combine into the one the shared rule reads. */
+    @Test fun optedInAtIsOptionalAndBoundsCombine() {
+        val old = """{"alarmId":"7c9e6679-7425-40de-944b-e07fc1f90ae7","userId":"00000000-0000-4000-8000-000000000001","optedIn":true,"revision":"2",""" +
+            """"membershipEpoch":"1","snoozeMinutes":5,"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,""" +
+            """"allowRemoteSnooze":false,"dismissConsentEpoch":"0","snoozeConsentEpoch":"0"}"""
+        val decoded = ProtocolJson.strict.decodeFromString(ParticipationDto.serializer(), old)
+        assertEquals(null, decoded.optedInAt)
+        assertTrue("optedInAt" !in ProtocolJson.strict.encodeToString(ParticipationDto.serializer(), decoded))
+        val at = Instant.parse("2026-10-19T22:02:00Z")
+        val joined = decoded.copy(optedInAt = at)
+        assertTrue("\"optedInAt\":\"2026-10-19T22:02:00Z\"" in ProtocolJson.strict.encodeToString(ParticipationDto.serializer(), joined))
+        assertEquals(joined, ParticipationDto.from(joined.toDomain()))
+
+        val imported = Instant.parse("2026-10-19T22:00:49Z")
+        assertEquals(null, RingingContract.boundOf(null, null))
+        assertEquals(imported, RingingContract.boundOf(imported, null))
+        assertEquals(at, RingingContract.boundOf(imported, at))
+        assertEquals(at, RingingContract.boundOf(at, imported))
+        // What a phone keeps: the alarm record's plan takes the later of the alarm's bound and the member's opt-in.
+        val definition = ProtocolJson.strict.decodeFromString(AlarmDefinitionDto.serializer(), """{"alarmId":"7c9e6679-7425-40de-944b-e07fc1f90ae7",""" +
+            """"scope":"GROUP","groupId":"g","title":"T","revision":"1","schedule":{"scheduleVersion":"1","effectiveAt":"2026-10-01T00:00:00Z",""" +
+            """"localTime":"07:00","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-10-01","enabled":true},"ringableFrom":"$imported"}""").toDomain()
+        val record = AlarmAggregateReducer.upsert(null, "e-1", definition).record
+        assertEquals(imported, record.timeline()!!.ringableFrom)
+        assertEquals(at, record.timeline(optedInAt = at)!!.ringableFrom)
     }
 
     /** S1-d8: an old server's preview still decodes, and an old client reads the new one without the two fields. */

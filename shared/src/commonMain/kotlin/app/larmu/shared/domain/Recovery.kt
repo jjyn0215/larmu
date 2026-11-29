@@ -26,6 +26,13 @@ object RingingContract {
      */
     fun ringable(plannedAt: Instant, now: Instant, ringableFrom: Instant?, recorded: Boolean): Boolean =
         recorded || ringableFrom == null || plannedAt > ringableFrom || plannedAt > now
+
+    /**
+     * S1-d9: the one lower bound [ringable] reads — the latest of the bounds that apply (null ones don't): the alarm's
+     * `ringableFrom` (it came to the server), the member's `optedInAt` (a group alarm taken part in only since then) and, for a
+     * browser, its ringing registration (it rang nothing before). A phone combines the first two.
+     */
+    fun boundOf(vararg bounds: Instant?): Instant? = bounds.filterNotNull().maxOrNull()
 }
 
 enum class RecoveryAction {

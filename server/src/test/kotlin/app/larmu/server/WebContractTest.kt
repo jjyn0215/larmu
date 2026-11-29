@@ -97,14 +97,15 @@ class WebContractTest {
                 .jsonArray.single().jsonObject["alarmId"]!!.jsonPrimitive.content
             assertTrue("ringableFrom" in web.get("/alarms/$imported").expect(OK).golden("AlarmDto.imported").body)
 
+            // S1-d: the ring plan is for a browser registered to ring (“이 브라우저에서 울리기”) — registered before 07:00 (S1-d9: a
+            // browser rings nothing planned before its registration).
+            web.get("/ring-plan").expect(Forbidden, "RINGER_NOT_ENABLED").golden("ApiError.ringerNotEnabled")
+            web.put("/devices/${web.deviceId}/ringer", """{"enabled":true}""").expect(OK).golden("DeviceDto.ringer")
             // Ringing: Bob's group dismiss on Ann (remoteStopped), Ann's own web snooze on her personal alarm (ownState).
             env.clock.current = FIRST_PLANNED + 30.seconds
             ann.ringing(a).expect(OK)
             bob.act(a, "DISMISS", "CONSENTED_GROUP", at = env.clock.now()).expect(OK)
             web.act(mine, "SNOOZE", at = env.clock.now()).expect(OK).golden("ActionResponse")
-            // S1-d: the ring plan is for a browser registered to ring (“이 브라우저에서 울리기”).
-            web.get("/ring-plan").expect(Forbidden, "RINGER_NOT_ENABLED").golden("ApiError.ringerNotEnabled")
-            web.put("/devices/${web.deviceId}/ringer", """{"enabled":true}""").expect(OK).golden("DeviceDto.ringer")
             val plan = web.get("/ring-plan").expect(OK).golden("RingPlanResponse")
             assertTrue("remoteStopped" in plan.body && "snoozeUntil" in plan.body, plan.body)
             // A third sign-in replaces the oldest browser, which learns why; a second ringer is refused with the one ringing now.

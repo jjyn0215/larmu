@@ -128,12 +128,14 @@ data class ParticipationDto(
     val allowRemoteSnooze: Boolean,
     @Serializable(DecimalLongSerializer::class) val dismissConsentEpoch: Long,
     @Serializable(DecimalLongSerializer::class) val snoozeConsentEpoch: Long,
+    /** S1-d9: [app.larmu.shared.domain.Participation.optedInAt]; absent from older servers and for rows kept before it (no bound). */
+    @Serializable(UtcInstantSerializer::class) val optedInAt: Instant? = null,
 ) {
     fun toDomain() = Participation(alarmId, userId, optedIn, revision, membershipEpoch, snoozeMinutes, dismissScope, snoozeScope,
-        allowRemoteDismiss, allowRemoteSnooze, dismissConsentEpoch, snoozeConsentEpoch)
+        allowRemoteDismiss, allowRemoteSnooze, dismissConsentEpoch, snoozeConsentEpoch, optedInAt)
     companion object {
         fun from(p: Participation) = ParticipationDto(p.alarmId, p.userId, p.optedIn, p.revision, p.membershipEpoch, p.snoozeMinutes,
-            p.dismissScope, p.snoozeScope, p.allowRemoteDismiss, p.allowRemoteSnooze, p.dismissConsentEpoch, p.snoozeConsentEpoch)
+            p.dismissScope, p.snoozeScope, p.allowRemoteDismiss, p.allowRemoteSnooze, p.dismissConsentEpoch, p.snoozeConsentEpoch, p.optedInAt)
     }
 }
 

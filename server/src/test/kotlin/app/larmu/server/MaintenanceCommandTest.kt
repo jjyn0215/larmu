@@ -75,8 +75,8 @@ class MaintenanceCommandTest {
         } finally {
             journal.deleteRecursively()
         }
-        // Its SQL writes this image's columns (V5 ringer registration, V6 revoke reasons), as the server about to serve the restore would migrate.
-        assertEquals(listOf("1", "2", "3", "4", "5", "6"), flywayVersions(name))
+        // Its SQL writes this image's columns (V5 ringer registration, V6 revoke reasons, V7 opt-in time), as the server about to serve the restore would migrate.
+        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7"), flywayVersions(name))
     }
 
     /**
