@@ -34,6 +34,8 @@ import kotlin.test.assertTrue
 /** A5 울림 (design/final `ring`·`ring-multi`): what rings, its scopes as set, the way out, several at once, lock, offline. */
 @OptIn(ExperimentalTestApi::class)
 class RingScreenUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     private val started = Instant.parse("2026-10-24T07:00:00Z")
     private val clock = object : Clock { override fun now() = started + kotlin.time.Duration.parse("60s") }
     private val wake = RingItem("o1", LocalTime(7, 0), "출근 준비", RingItem.Kind.PERSONAL, days = WEEKDAYS, snoozeMinutes = 5, snoozesUsed = 1,

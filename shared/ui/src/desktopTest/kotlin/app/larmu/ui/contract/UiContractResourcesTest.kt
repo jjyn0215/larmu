@@ -23,6 +23,8 @@ import kotlin.test.assertNotNull
 
 /** P4 → P10 pipeline: every ui-contract string comes back verbatim from the generated Compose MP resources, per locale. */
 class UiContractResourcesTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     /** generateUiContract's copy of the strings.json it generated from (the live file may be edited meanwhile). */
     private val source = File(requireNotNull(System.getProperty("larmu.uiContractStrings")) { "larmu.uiContractStrings not set" })
     private fun strings(lang: String) = Json.parseToJsonElement(source.readText()).jsonObject

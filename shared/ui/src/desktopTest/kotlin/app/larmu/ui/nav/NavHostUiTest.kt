@@ -39,6 +39,8 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class NavHostUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     private class FakeBack : BackPort {
         var enabled = false
         var progress: ((BackProgress) -> Unit)? = null

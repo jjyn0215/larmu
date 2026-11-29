@@ -47,6 +47,8 @@ import kotlin.test.assertTrue
 /** A2 첫 시작 (no age question for the local path) and 저장 결과 (a schedule, not a ring; readiness after the first save). */
 @OptIn(ExperimentalTestApi::class)
 class StartAndResultUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() = Dispatchers.resetMain()
 

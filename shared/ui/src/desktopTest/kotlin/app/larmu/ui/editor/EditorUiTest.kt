@@ -68,6 +68,8 @@ import kotlin.test.assertTrue
 /** A3 알람 편집 for personal alarms: dial, typed time, days, name, zone, preview, how it rings, save · undo · delete. */
 @OptIn(ExperimentalTestApi::class)
 class EditorUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() = Dispatchers.resetMain()
 

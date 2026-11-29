@@ -52,6 +52,8 @@ import kotlin.test.assertTrue
 /** A2 오늘: hero, readiness strip, filter, cards and their switch, badges, empty state — as the engine's list says. */
 @OptIn(ExperimentalTestApi::class)
 class TodayUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() = Dispatchers.resetMain()
 

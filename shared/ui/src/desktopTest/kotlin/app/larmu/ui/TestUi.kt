@@ -90,3 +90,10 @@ fun SemanticsNode.textLayout(): TextLayoutResult? {
     config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
     return results.firstOrNull()
 }
+
+/**
+ * Per-test time limit (2026-11-30: a deadlocked UI test held the shared build lock for 39 minutes). A test that takes longer
+ * fails with the stack of the thread it is stuck in; the desktopTest task has its own limit (build.gradle.kts) for the rest.
+ */
+fun hangGuard(): org.junit.rules.Timeout =
+    org.junit.rules.Timeout.builder().withTimeout(5, java.util.concurrent.TimeUnit.MINUTES).withLookingForStuckThread(true).build()

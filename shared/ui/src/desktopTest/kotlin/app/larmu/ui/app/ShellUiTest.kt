@@ -47,6 +47,8 @@ import kotlin.test.assertTrue
 /** A1 app shell: floating tab bar and FAB, header actions, sub-screen bar, clock-driven sky, online guard. */
 @OptIn(ExperimentalTestApi::class)
 class ShellUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     // collectAsStateWithLifecycle and viewModelScope run on Main; the skiko test host has none.
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() = Dispatchers.resetMain()

@@ -23,6 +23,8 @@ import kotlin.test.assertTrue
 
 /** A3 editor model: the rule it saves, the DST-aware preview, zone texts, and the draft surviving process death. */
 class EditorModelTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() = Dispatchers.resetMain()
 

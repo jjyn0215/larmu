@@ -1,5 +1,6 @@
 @file:OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class) // compose.uiTest (runComposeUiTest) is experimental API
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+import java.time.Duration
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 
 // Shared Compose UI (m4-m5-plan §1.6, P10): screens, state, tokens and strings for Android and desktop (M10). iOS screens
@@ -71,6 +72,9 @@ if (enableDesktop) tasks.named<Test>("desktopTest") {
     systemProperty("larmu.uiContractStrings", layout.buildDirectory.file("generated/ui-contract/source/strings.json").get().asFile.absolutePath)
     systemProperty("java.awt.headless", "true")
     maxHeapSize = "1g"
+    // A deadlock must not hold the shared build lock (2026-11-30: 39 minutes). The whole suite takes about 10 minutes;
+    // each test also has its own 5-minute limit (TestUi.kt hangGuard).
+    timeout.set(Duration.ofMinutes(30))
 }
 
 // AGENTS.md boundary for shared/ui: project dependencies only :shared, :shared:storage, :shared:client, and android.* /

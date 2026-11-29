@@ -50,6 +50,8 @@ import kotlin.test.assertTrue
 /** A2 준비 상태 and the 1-minute test (FR-002): the six checks with their state and fixes, the test, 들렸나요. */
 @OptIn(ExperimentalTestApi::class)
 class ReadinessUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @BeforeTest fun main() = Dispatchers.setMain(Dispatchers.Unconfined)
     @AfterTest fun noMain() = Dispatchers.resetMain()
 

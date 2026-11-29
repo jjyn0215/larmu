@@ -12,6 +12,8 @@ import kotlin.test.assertNull
 
 /** Ordering and the DST badge of 오늘 (display only: the next ring itself is the engine's). */
 class TodayModelTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     private fun alarm(id: String, time: String, next: String?, group: Boolean = false) = AlarmItem(
         id, id, LocalTime.parse(time), WeekdaySet.EVERY_DAY, "UTC", enabled = next != null,
         group = if (group) AlarmGroupRef("g", "Camp") else null, next = next?.let { NextRing(Instant.parse(it)) },

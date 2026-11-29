@@ -12,6 +12,8 @@ import kotlin.test.assertEquals
 /** L4: named-argument builders put each value where its {name} is, whatever the %N$s order; plurals pick en `one`. */
 @OptIn(ExperimentalTestApi::class)
 class LarmuTextTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     private fun resolve(lang: String, vararg texts: UiText): List<String> = withLocale(lang) {
         val out = mutableListOf<String>()
         runComposeUiTest {

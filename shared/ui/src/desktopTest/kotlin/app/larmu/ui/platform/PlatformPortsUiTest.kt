@@ -17,6 +17,8 @@ import kotlin.test.assertEquals
 /** Compose UI on the desktop JVM: a shared composable reads a generated contract string and calls a platform port. */
 @OptIn(ExperimentalTestApi::class)
 class PlatformPortsUiTest {
+    @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
+
     @Test fun composableUsesContractStringAndPort() {
         val default = Locale.getDefault()
         Locale.setDefault(Locale.KOREAN)
