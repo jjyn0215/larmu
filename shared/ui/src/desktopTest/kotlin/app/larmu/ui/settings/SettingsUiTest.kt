@@ -161,7 +161,7 @@ class SettingsUiTest {
     @Test fun displayChoicesApplyAndTheVolumeKeysDoNothingByDefault() = withLocale("ko") {
         val rig = Rig(signedIn = false)
         app(rig, settings()) {
-            assertTrue(has("로그인하지 않아도 이 기기의 알람은 그대로 울려요.", substring = true) && has("계정으로 시작 (만 16세 이상)"))
+            assertTrue(has("로그인하지 않아도 이 기기의 알람은 그대로 울려요.", substring = true) && has("계정으로 시작"))
             assertTrue(selected("아무 동작 안 함"), "the volume keys do nothing by default")
             option("스누즈")
             assertEquals(VolumeKeyAction.SNOOZE, rig.settings.prefs.value.volumeKeys)

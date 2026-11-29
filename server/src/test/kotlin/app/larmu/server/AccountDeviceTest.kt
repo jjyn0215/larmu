@@ -18,18 +18,27 @@ import kotlin.time.Duration.Companion.minutes
 
 /** FR-003/004/016/026, PRD 6.4 세션, 7.2 enroll/devices/sessions. */
 class AccountDeviceTest {
-    @Test fun enrollRequiresExplicit16PlusAndGoogle() = TestEnv().use { env ->
+    /**
+     * PRD rev 9 (user decision 2026-11-29): no age check in the app — who may use it is in the terms. An account needs Google only;
+     * an older app's `age16Confirmed=true` (with its policy version) is still accepted and kept, so that app reads its profile as
+     * before. Nothing else about age is asked or stored.
+     */
+    @Test fun enrollNeedsGoogleButNoAgeCheck() = TestEnv().use { env ->
         env.http {
-            enroll("ann", age = null).expect(HttpStatusCode.Forbidden, "AGE_REQUIRED")
-            enroll("ann", age = false).expect(HttpStatusCode.Forbidden, "AGE_REQUIRED")
             // A valid Firebase identity alone never creates a service account or a session (FR-003).
             device("ann").expect(HttpStatusCode.Forbidden, "ENROLLMENT_REQUIRED")
-            call(HttpMethod.Post, "/account/enroll", """{"idToken":"dev:ann:0:password","age16Confirmed":true,"agePolicyVersion":"1","termsVersion":"1",
+            call(HttpMethod.Post, "/account/enroll", """{"idToken":"dev:ann:0:password","termsVersion":"1",
                 "privacyVersion":"1","displayName":"Ann","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"Asia/Seoul"}""")
                 .expect(HttpStatusCode.Forbidden, "GOOGLE_SIGN_IN_REQUIRED")
             val profile = enroll("ann").expect(HttpStatusCode.OK)
-            assertTrue(profile.body.contains("age16ConfirmedAt"))
+            assertTrue("age16ConfirmedAt" !in profile.body && "agePolicyVersion" !in profile.body, profile.body)
             assertTrue("birth" !in profile.body.lowercase())
+            assertTrue("age16ConfirmedAt" !in enroll("bob", age = false).expect(HttpStatusCode.OK).body, "a false is no longer refused, and not kept")
+            // An older app: accepted, and what it confirmed is kept (its profile model still expects the field).
+            val old = enroll("old", age = true).expect(HttpStatusCode.OK)
+            assertTrue("\"age16ConfirmedAt\"" in old.body && "\"agePolicyVersion\":\"2026-10\"" in old.body, old.body)
+            // Signing up again from a new client keeps it (existing values are kept, never cleared).
+            assertEquals(old.str("age16ConfirmedAt"), enroll("old").expect(HttpStatusCode.OK).str("age16ConfirmedAt"))
             // Re-enroll is idempotent per subject (same user).
             assertEquals(profile.str("userId"), enroll("ann").expect(HttpStatusCode.OK).str("userId"))
             // Unknown fields are rejected by the strict server parser.

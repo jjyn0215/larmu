@@ -127,16 +127,17 @@ class Accounts(private val app: App) {
 
     // ------------------------------------------------------------------ enroll / profile
 
-    /** POST /account/enroll: Firebase identity + explicit 16+ self-confirmation → service User (FR-003/026). */
+    /**
+     * POST /account/enroll: Firebase identity → service User (FR-003). PRD rev 9 (user decision 2026-11-29): no age check. An older
+     * app still sends `age16Confirmed = true` with its policy version: kept as sent (that app reads its profile with the field);
+     * anything else about age is neither required nor stored, and an existing account's values are never changed or cleared.
+     */
     suspend fun enroll(req: EnrollRequest, ip: String, requestId: String): ProfileDto {
         limitIp(ip, "enroll")
         val identity = app.verifier.verify(req.idToken)
         requireGoogle(identity)
-        if (req.age16Confirmed != true) {
-            app.db.tx { audit(app, requestId, "ENROLL", null, "subject", identity.subject, "AGE_REQUIRED") }
-            forbidden("AGE_REQUIRED")
-        }
-        listOf(req.agePolicyVersion, req.termsVersion, req.privacyVersion).forEach { if (!VERSION.matches(it)) badRequest("INVALID_POLICY_VERSION") }
+        listOfNotNull(req.agePolicyVersion, req.termsVersion, req.privacyVersion).forEach { if (!VERSION.matches(it)) badRequest("INVALID_POLICY_VERSION") }
+        val olderAppAge = req.age16Confirmed == true && req.agePolicyVersion != null
         val name = validName(req.displayName)
         validLocale(req.uiLanguage); validLocale(req.formatLocale); Zones.requireIana(req.displayZoneId)
         val now = clock.now()
@@ -145,7 +146,7 @@ class Accounts(private val app: App) {
             if (existing != null) {
                 if (existing[Users.deletionStatus] != "ACTIVE") forbidden("ACCOUNT_DELETION_PENDING")
                 Users.update({ Users.id eq existing[Users.id] }) {
-                    it[agePolicyVersion] = req.agePolicyVersion; it[termsVersion] = req.termsVersion; it[privacyVersion] = req.privacyVersion
+                    it[termsVersion] = req.termsVersion; it[privacyVersion] = req.privacyVersion
                     it[email] = identity.email; it[updatedAt] = now
                 }
                 audit(app, requestId, "ENROLL", existing[Users.id], null, null, "UPDATED")
@@ -155,7 +156,8 @@ class Accounts(private val app: App) {
                 Users.insert {
                     it[Users.id] = id; it[authSubject] = identity.subject; it[email] = identity.email; it[displayName] = name
                     it[uiLanguage] = req.uiLanguage; it[formatLocale] = req.formatLocale; it[displayZoneId] = req.displayZoneId
-                    it[hourCycle] = req.hourCycle.name; it[age16ConfirmedAt] = now; it[agePolicyVersion] = req.agePolicyVersion
+                    it[hourCycle] = req.hourCycle.name
+                    it[age16ConfirmedAt] = if (olderAppAge) now else null; it[agePolicyVersion] = if (olderAppAge) req.agePolicyVersion else null
                     it[termsVersion] = req.termsVersion; it[privacyVersion] = req.privacyVersion
                     it[accountEpoch] = 1; it[eventSeq] = 0; it[eventFloor] = 0; it[profileRevision] = 1; it[deletionStatus] = "ACTIVE"
                     it[createdAt] = now; it[updatedAt] = now

@@ -66,9 +66,8 @@
     ui.webOut = null; ui.webSignup = null; ui.webNewAccount = false;
     LA.model.flushRevokes(); save(); toast(t(opts && opts.fresh ? 'web.signup.done' : 'login.done'));
   }
-  function loginView() {
+  function loginView() { // 연령 확인 없음(PRD 개정 9, 사용자 결정 2026-11-29): 이용 연령은 약관에
     const ui = U();
-    const ok = !!ui.webAge;
     if (ui.webSignup) return signupView();
     const out = ui.webOut === 'replaced' ? h('div', { class: 'note callout warn', role: 'status', 'data-k': 'wso' }, icon('alert', 20),
       h('div', null, h('b', null, t('web.sessionReplaced')), h('p', { class: 'muted small' }, t('wso.body', { n: LA.plan().webSessions })))) : null;
@@ -78,8 +77,7 @@
         out,
         h('p', { class: 'muted' }, t('web.loginBody')),
         out ? null : h('p', { class: 'muted small', 'data-k': 'wso-note' }, t('wso.loginNote', { n: LA.PLAN.webSessions })), // 로그인 전이라 계정 플랜을 모름 → 무료 값
-        h('label', { class: 'checkrow' }, h('input', { type: 'checkbox', checked: ok, 'data-k': 'wl-age', onchange: (e) => { ui.webAge = e.target.checked; rerender(); } }), h('span', null, t('web.age'))),
-      h('button', { class: 'btn btn-primary btn-lg btn-block', disabled: !ok, 'data-k': 'wl-google',
+      h('button', { class: 'btn btn-primary btn-lg btn-block', 'data-k': 'wl-google',
           onclick: () => {
             if (!W.requireOnline()) return;
             if (ui.webNewAccount) { ui.webSignup = { name: LA.loc({ ko: '김지민', en: 'Jimin Kim' }) }; rerender(); return; } // 이 Google 계정으로 만든 계정이 없음 → 가입 단계(아직 아무것도 만들지 않음)
@@ -124,7 +122,7 @@
     const st = S(), ui = U();
     W.clearRing();
     if (st.webRing) st.webRing.on = false;
-    st.loggedIn = false; ui.webOut = 'replaced'; ui.webAge = false; ui.webDialog = null; ui.webPeek = null;
+    st.loggedIn = false; ui.webOut = 'replaced'; ui.webDialog = null; ui.webPeek = null;
     save(); rerender();
   };
 

@@ -12,8 +12,9 @@ const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionP
   'web.sessionReplaced']);
 
 /**
- * W1 sign-in (design web.js loginView) and web sign-up (user decision 2026-10-23): the 16+ self-check first (no birthday or
- * ID, PRD 4 첫 시작), then Google. A Google account without a Larmu account gets the sign-up step instead of an error.
+ * W1 sign-in (design web.js loginView) and web sign-up (user decision 2026-10-23): Google, with no age check (PRD rev 9, user
+ * decision 2026-11-29 — who may use the service is in the terms). A Google account without a Larmu account gets the sign-up step
+ * instead of an error.
  */
 export function LoginPage() {
   const t = useT();
@@ -32,12 +33,10 @@ export function LoginPage() {
   );
 }
 
-/** The 16+ check and the Google button, with the last notice (sign-in page and the signed-out invite page). */
+/** The Google button, with the last notice (sign-in page and the signed-out invite page). */
 export function SignInForm() {
   const t = useT();
   const { busy, notice, signIn, prepareSignIn, ringingStopped } = useSession();
-  const [age, setAge] = useState(false);
-  const ageId = useId();
   useEffect(() => prepareSignIn(), [prepareSignIn]);
   const replacedHere = notice === 'web.sessionReplaced';
   return (
@@ -45,11 +44,7 @@ export function SignInForm() {
       {/* Signing in here may sign another browser out (FR-031): said before it happens, not again under the “signed out” reason.
           A signed-out visitor's plan is not known: the free plan's number (the only plan now). */}
       {replacedHere ? null : <p className="muted small">{t('wso.loginNote', { n: FREE_PLAN.webSessions })}</p>}
-      <label className="checkrow" htmlFor={ageId}>
-        <input id={ageId} type="checkbox" checked={age} onChange={(e) => setAge(e.target.checked)} />
-        <span>{t('web.age')}</span>
-      </label>
-      <Button variant="primary" size="lg" block disabled={!age || busy} aria-busy={busy || undefined} onClick={() => { void signIn(); }}>
+      <Button variant="primary" size="lg" block disabled={busy} aria-busy={busy || undefined} onClick={() => { void signIn(); }}>
         {t(busy ? 'web.signingIn' : 'web.googleSignIn')}
       </Button>
       {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
@@ -62,7 +57,7 @@ export function SignInForm() {
 
 /**
  * Sign-up (design web.js signupView, wording until the design keys `wsg.*` reach the contract): the display name is the Google
- * name by default (server rule 1–40 characters); nothing is sent before “계정 만들기”. 16+ was confirmed before Google.
+ * name by default (server rule 1–40 characters); nothing is sent before “계정 만들기”.
  */
 export function SignupPanel({ level }: { level: 1 | 2 }) {
   const t = useT();

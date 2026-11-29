@@ -172,7 +172,7 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   무료는 알람 받는 Android 기기 3대(이전 5대)·웹 울림 브라우저 1개·웹 로그인 1개이고, 유료 값·결제 수단은 미정(OQ-14). 이미 3대를 넘는 계정은 자동 축출 없이 유지하고 새 활성화만 422다.
   ‘이 브라우저에서 울리기’ 켜기·끄기는 서버 등록(`PUT /devices/{id}/ringer`, 한도면 422 `RINGER_LIMIT_EXCEEDED` → 그 브라우저 끄고 바꾸기, 등록이 없으면 `/ring-plan` 403 `RINGER_NOT_ENABLED`)이고
   알람별 끄기만 브라우저 로컬이다(W-D6 변경). 웹은 알람 기기 한도·G1 밖이지만 울림 브라우저 한도를 따른다(W-D7 변경). 다른 브라우저에서 웹 로그인하면 로그인 시각이 가장 오래된 웹 세션이 철회되고,
-  그 탭은 401 `SESSION_REVOKED`+`REPLACED_BY_NEW_WEB_SESSION`에 사유를 안내한다(FR-031). 웹에서 16+ → Google → 가입하고 초대도 웹에서 수락한다(FR-005·FR-026).
+  그 탭은 401 `SESSION_REVOKED`+`REPLACED_BY_NEW_WEB_SESSION`에 사유를 안내한다(FR-031). 웹에서 Google → 가입하고 초대도 웹에서 수락한다(FR-005·FR-026, 개정 9부터 연령 확인 없음).
   - S1-d에서 정한 것(14.4): 그룹 단위 한도는 그룹 현재 Owner의 플랜을 따른다. 네이티브 `/ring-plan`에는 등록 게이트가 없다. 어떤 플랜도 알람 기기 5대를 넘기려면 6.4 FCM 예산을 다시 잰다.
     ~~`SESSION_REVOKED`는 사유가 기록된 철회에만 쓰고 그 밖의 철회는 `UNAUTHENTICATED` 그대로~~ · ~~PITR 복구 뒤 철회 사유가 사라질 수 있다~~ → **S1-d5(14.11)로 대체**.
   - **S1-d5에서 정한 것(14.11, Flyway V6 운영 미적용·승인 대상)**: 의도적으로 끝낸 세션은 앱·웹 모두 401 `SESSION_REVOKED`+사유다
@@ -183,6 +183,12 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
     그 푸시를 보내거나 포기하면 지운다. 같은 설치의 다음 계정이 주소를 올리면 이전 행에서 빠진다.
   - 공용 문구 키 `dev.limitBody`·`dev.notAlarm`·`dev.webNotCounted`·`lim.devTitle`은 숫자 대신 `{n}`(플랜 값)을 쓴다(오케스트레이터 결정, 시안 스냅숏과 계약을 같은 커밋으로).
 - **멱등 영수증 비밀 봉인(s1-verification 13, master `571cb2d`, 2026-10-23)**: 응답에 `token`/`…Token` 문자열 필드가 있는 영수증(초대 생성, 탈퇴 요청)은 `APP_MASTER_KEY` 파생 키로 AES-GCM 봉인해 저장한다(AAD=버전·사용자·멱등 키). 같은 키 재전송은 같은 토큰을 돌려주고, 열 수 없으면 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`이다. PRD 8 “초대 토큰 HMAC 저장”과 달리 영수증에는 토큰이 암호문으로 최대 30일 남는다. 기존 평문 행은 Housekeeping이 기동 60초 뒤 봉인한다(Flyway 없음). 봉인 전 이미지로 롤백하려면 서버를 멈춘 뒤 `server unseal-receipts`를 먼저 실행해야 하고, 배포 직전 DB 백업은 필수다.
+- **앱 내 연령 확인 없음(PRD 개정 9, 사용자 결정 2026-11-29)**: 앱·웹의 “만 16세 이상” 자기 확인과 문구를 없앴다. 이용 연령은 약관에 명시한다(약관은 출시 전 작성).
+  - **서버**: `POST /account/enroll`은 Google 신원만 요구하고 403 `AGE_REQUIRED`는 없다. 새 계정은 연령 값이 없고, Flyway **V8**로 `users.age16_confirmed_at`·`age_policy_version`이 NULL 허용이 됐다(로컬만, 운영 미적용). V7은 s1d9 브랜치에 있다.
+  - **이전 앱 호환**: 이전 앱이 보내는 `age16Confirmed=true`·`agePolicyVersion`은 받아 그대로 기록한다. 그 앱의 `ProfileDto`는 두 필드가 필수라서다. 기존 계정의 값은 보존하고(다시 가입해도 바꾸거나 지우지 않음) 열람·내보내기에 그대로 나간다. `ProfileDto`의 두 필드는 선택이 됐다.
+  - **웹**: 로그인 화면의 체크박스를 지웠다(초대 페이지의 로그인 포함). 가입 요청에 연령 필드가 없다.
+  - **문구 계약**: 16+가 든 공용 키의 문구를 바꿨고 `web.age`는 지웠다. `age.*`는 Android 연령 시트가 아직 써서 남겼다(Android가 시트를 지운 뒤 삭제). 시안은 웹 로그인만 맞췄고, 앱의 연령 시트 흐름(`sheets.js`)은 Android 작업 때 맞춘다.
+  - PRD 개정 9가 문서의 기준이다(FR-003·FR-026·5.3·7.1·7.2 등).
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
@@ -485,8 +491,8 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
     - **플래그**: S1·S2 뒤 `RING_SOUND_AND_NOTIFICATIONS = true`(오케스트레이터 승인). e2e 6은 플래그를 켠 채 출력 기록 더블(`window.__larmuOutput`, mock 전용)로 리더만 소리·알림을 내고 해제에 둘 다 멈추는지 본다. 실제 소리·알림 표시는 사용자 PC 수동(6.1 표 T11·T12b). mock의 `?mock=ring-output`은 없앴다(플래그가 켜져 있음).
   - **W9·W10 재확인 승인(2026-10-24) 뒤 낮음 항목**: **L-α** 다시 리더가 돼 깨우는 `resume()`(울림 시작·freeze에서 돌아옴)도 `UNLOCK_TIMEOUT_MS`(2초)와 경쟁시켜, 답이 없으면 페이지 소리를 “잠김”으로 돌린다(안내 없이 무음이 되지 않게). **L-β** 위 S2의 절충. **L-δ** e2e 6에 리더 교대 단계 — 리더 탭을 닫으면 새 리더가 소리 1회·같은 `tag` 알림 1회(2초 더 지켜봐도 그대로), 그 뒤 새로 연 탭에서 누른 해제로 새 리더가 둘 다 멈춘다. L-γ·L-ε는 기록만([m4-m5-plan](docs/m4-m5-plan.md) 5.6 O17·O18).
 - **웹 가입·초대 수락·웹 세션 철회 안내(2026-10-23 사용자 결정)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) “웹 가입·초대 수락 상태”. 정한 것:
-  - **가입 순서**: 로그인 화면의 만 16세 이상 확인(Google 전, 생년월일·신분증 없음) → Google → `POST /sessions/web`이 403 `ENROLLMENT_REQUIRED`면 가입 단계 → “계정 만들기” → `POST /account/enroll` → 같은 ID 토큰으로 `POST /sessions/web` → 프로필. 이미 계정이 있으면 가입 단계 없이 로그인된다(`enroll`은 기존 계정에서는 정책 버전만 다시 기록하므로 로그인마다 부르지 않는다). 가입 단계 전에는 서버에 아무것도 만들지 않고, ID 토큰은 이 단계 동안 메모리에만 둔다(취소·완료·실패 때 버림). 가입 단계에서 돌아가면 16+ 확인을 새로 받는다. 웹 `client.ts` `enroll()`은 Kotlin `LarmuApi.enroll`과 같은 의미(세션·CSRF 없음, 401은 재로그인 대상 아님), 골든 `ProfileDto.enroll`·`ApiError.enrollmentRequired`.
-  - **정책 버전**(`web/src/session/policy.ts`): `agePolicyVersion = "2026-10"`(PRD 개정 4·6의 16+ 자기 확인), `termsVersion = privacyVersion = "draft-2026-10"`(약관·개인정보 처리방침은 출시 전 사용자 입력 D7 — 초안이라 `draft-`). Android 가입도 같은 값을 보내야 한다(A6 비고). 문서가 공개되면 새 버전을 쓰고, 다시 동의받는 흐름은 그때 정한다.
+  - **가입 순서**: 로그인 화면의 Google(연령 확인 없음, PRD 개정 9) → `POST /sessions/web`이 403 `ENROLLMENT_REQUIRED`면 가입 단계 → “계정 만들기” → `POST /account/enroll` → 같은 ID 토큰으로 `POST /sessions/web` → 프로필. 이미 계정이 있으면 가입 단계 없이 로그인된다(`enroll`은 기존 계정에서는 정책 버전만 다시 기록하므로 로그인마다 부르지 않는다). 가입 단계 전에는 서버에 아무것도 만들지 않고, ID 토큰은 이 단계 동안 메모리에만 둔다(취소·완료·실패 때 버림). 가입 단계에서 돌아가면 처음 로그인 화면이다. 웹 `client.ts` `enroll()`은 Kotlin `LarmuApi.enroll`과 같은 의미(세션·CSRF 없음, 401은 재로그인 대상 아님), 골든 `ProfileDto.enroll`·`ApiError.enrollmentRequired`.
+  - **정책 버전**(`web/src/session/policy.ts`): `termsVersion = privacyVersion = "draft-2026-10"`(연령 정책 버전은 PRD 개정 9로 보내지 않는다)(약관·개인정보 처리방침은 출시 전 사용자 입력 D7 — 초안이라 `draft-`). Android 가입도 같은 값을 보내야 한다(A6 비고). 문서가 공개되면 새 버전을 쓰고, 다시 동의받는 흐름은 그때 정한다.
   - **표시 이름**: Google 계정 이름을 서버 규칙(앞뒤 공백 제거·1~40 코드포인트·제어 문자 없음)에 맞춰 기본값으로 넣는다(제어 문자는 공백으로, 연속 공백은 하나로, 40자에서 자름). 남는 게 없으면 직접 입력한다(“표시 이름을 입력해 주세요”). 서버 400 `INVALID_DISPLAY_NAME`도 같은 안내. 계정 만들 때 `uiLanguage`는 지금 화면 언어, `formatLocale`·`displayZoneId`·`hourCycle`은 브라우저 값(앱 설정에서 바꿈).
   - **초대 수락 순서**: `/invite#<token>`은 로그인 없이 열리지만, 서버 미리보기(`POST /invites/preview`)가 세션을 요구해서(실패 예산이 계정별) **로그인(또는 가입)이 미리보기보다 먼저다**(지시의 “미리보기 → 로그인·가입 → 수락”과 다름). 로그인 전에는 토큰을 어떤 요청에도 보내지 않는다. 로그인 뒤 미리보기(토큰은 본문만) → 가입하면 공유되는 것 → “가입하기”(`POST /invites/accept`, 멱등 키, 응답 없던 재시도는 같은 키) 또는 “거절”(서버 호출 없음). 가입하면 그 그룹으로 가고 토큰은 주소창에서 사라진다(replace). 이미 멤버면 “그룹 열기” — 미리보기에 그룹 ID가 없어 같은 수락을 부른다(서버는 멤버의 수락에 그룹을 돌려주고 사용 횟수를 쓰지 않음). 오류: 404·410·429, 422 `GROUP_FULL`·`GROUP_LIMIT_EXCEEDED`. 골든 `InvitePreview.web`·`GroupDto.accepted`.
   - **초대 화면의 알람은 개수만(사용자 결정 2026-11-02, S1-d8)**: 시안에는 가입 전 알람 목록이 있었지만 PRD 5.3(알람 정의는 현재 멤버만)에 따라 가입 전에는 개수만 준다. 시안에서도 목록을 뺐다. `InvitePreview`에 선택 필드 `alarmCount`(지운 알람 제외)와 `orb`(서버가 계산한 0~5, 비회원에게 그룹 ID를 주지 않음)를 더했다. 웹은 “이 그룹의 알람 N개”(0개·이미 멤버면 숨김)와 구슬을 보이고, 필드가 없는 옛 서버면 둘 다 보이지 않는다. 성공한 미리보기는 계정·초대마다 시간당 30회로 제한한다(같은 링크로 개수 변화를 지켜보지 못하게, 메모리 안 제한이라 서버를 다시 시작하면 비워진다). 넘으면 기존 429이고 감사에는 경로 참조(가명)·코드만 남는다.
@@ -693,7 +699,7 @@ redroid API35와 공식 에뮬레이터 API29/31/32/33/34/35에서 통과. Direc
   리뷰 반영(공개키 조회 실패 503) release `20261018T220405Z`를 22:06 UTC에 같은 방식으로 재배포했다([10절](docs/m3-verification.md)).
   ID token 401/503 재분류와 보강 테스트를 담은 현재 release `20261018T223644Z`는 22:38 UTC에 배포했다([11·12절](docs/m3-verification.md)).
 
-- server `service/`: Accounts(enroll 16+·Google 전용·기기 로그인/플랜 한도(무료 3대, 개정 8 — 이전 5대)·세션 epoch·웹 쿠키/CSRF·재인증), Groups(초대 HMAC·역할/승계·탈퇴 epoch·공유),
+- server `service/`: Accounts(enroll Google 전용(연령 확인 없음, 개정 9)·기기 로그인/플랜 한도(무료 3대, 개정 8 — 이전 5대)·세션 epoch·웹 쿠키/CSRF·재인증), Groups(초대 HMAC·역할/승계·탈퇴 epoch·공유),
   Alarms(CAS·버전·import·참여/동의·철회·바인딩·projection), Actions(`ServerMemberReducer`+`FanOutPlanner`를 잠금 순서 고정 트랜잭션으로 감쌈),
   Sync(로그/필터/snapshot), Rights(열람·export·삭제·철회 원장·재적용), Events(수신자 본인 payload·outbox enqueue). 판정은 모두 shared 호출.
 - 워커: 전용 LISTEN 연결, NOTIFY 즉시 + 20초 백업 폴링, `FOR UPDATE SKIP LOCKED` batch50·lease 30초 commit 후 전송(병렬 4), lease owner 조건부 완료,

@@ -77,7 +77,9 @@ export const ApiError = z.object({
 
 export const ProfileDto = z.object({
   userId: z.string(), displayName: z.string(), email: opt(z.string()), uiLanguage: z.string(), formatLocale: z.string(), displayZoneId: z.string(),
-  hourCycle: HourCycle, age16ConfirmedAt: instant, agePolicyVersion: z.string(), termsVersion: z.string(), privacyVersion: z.string(),
+  hourCycle: HourCycle, termsVersion: z.string(), privacyVersion: z.string(),
+  /** Only accounts made with the earlier 16+ self-confirmation have these (PRD rev 9 removed the age check); the web shows neither. */
+  age16ConfirmedAt: opt(instant), agePolicyVersion: opt(z.string()),
   profileRevision: decimal,
 });
 
@@ -262,7 +264,7 @@ export type InviteCreate = { ttlHours?: number; maxUses?: number };
 export type PreferencesUpdate = { uiLanguage?: string; formatLocale?: string; displayZoneId?: string; hourCycle?: z.infer<typeof HourCycle>; baseRevision: string };
 export type ProfileUpdate = { displayName: string; baseRevision: string };
 export type EnrollRequest = {
-  idToken: string; age16Confirmed: boolean; agePolicyVersion: string; termsVersion: string; privacyVersion: string; displayName: string;
+  idToken: string; termsVersion: string; privacyVersion: string; displayName: string;
   uiLanguage: string; formatLocale: string; displayZoneId: string; hourCycle: z.infer<typeof HourCycle>;
 };
 export type DeletionRequest = { confirm: boolean; successors?: { groupId: string; userId: string }[] };

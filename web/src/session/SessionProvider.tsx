@@ -14,7 +14,7 @@ import { forgetAccount, welcomeAccount, type SessionEnding } from './forgetAccou
 import { isOnline } from '../platform/online';
 import { suggestedDisplayName, validDisplayName } from './displayName';
 import { firebaseIdTokenSource, SignInError, type IdTokenSource } from './googleSignIn';
-import { AGE_POLICY_VERSION, PRIVACY_VERSION, TERMS_VERSION } from './policy';
+import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 
 export type SessionState =
   | { status: 'checking' }
@@ -338,7 +338,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setSignup(null);
   }, []);
 
-  /** 16+ was confirmed before Google (the sign-in page asks first); enroll, then the session with the same token. */
+  /** Enroll (no age check, PRD rev 9), then the session with the same token. */
   const completeSignup = useCallback(async (displayName: string): Promise<boolean> => {
     const idToken = pendingSignup.current;
     const name = validDisplayName(displayName);
@@ -347,8 +347,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setBusy(true);
     setNotice(null);
     try {
-      const enrolled = await api.enroll({ idToken, age16Confirmed: true, agePolicyVersion: AGE_POLICY_VERSION, termsVersion: TERMS_VERSION,
-        privacyVersion: PRIVACY_VERSION, displayName: name, ...browserPreferences(lang) });
+      const enrolled = await api.enroll({ idToken, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, displayName: name,
+        ...browserPreferences(lang) });
       if (!enrolled.ok) {
         if (enrolled.code === 'INVALID_DISPLAY_NAME') { setNotice('web.signup.nameRule'); return false; }
         cancelSignup();

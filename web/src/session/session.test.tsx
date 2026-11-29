@@ -22,8 +22,10 @@ describe('W1 sign-in', () => {
     await signInPage();
     expect(document.title).toBe('Larmu 웹 관리');
     expect(screen.queryByRole('navigation')).toBeNull();
-    expect(signInButton()).toHaveProperty('disabled', true);
-    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
+    // PRD rev 9 (user decision 2026-11-29): no age check — Google at once.
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText(/16/)).toBeNull();
+    expect(signInButton()).toHaveProperty('disabled', false);
     await act(async () => { fireEvent.click(signInButton()); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(source.calls).toBe(1);
@@ -48,7 +50,6 @@ describe('W1 sign-in', () => {
       const { fetcher, seen } = backend({ signedIn: false });
       renderApp({ fetcher, tokenSource: tokens() });
       await signInPage();
-      fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
       await act(async () => { fireEvent.click(signInButton()); });
       await screen.findByRole('navigation', { name: '관리 메뉴' });
       expect(seen.find((r) => r.path === '/sessions/web')!.body).toEqual({ idToken: 'id-token', deviceName: 'Chrome · Windows' });
@@ -82,7 +83,6 @@ describe('W1 sign-in', () => {
     const { fetcher } = backend({ signedIn: false, handle: (s) => (answer && s.path === '/sessions/web' ? answer : undefined) });
     renderApp({ fetcher, tokenSource: tokens(token) });
     await signInPage();
-    fireEvent.click(screen.getByRole('checkbox'));
     await act(async () => { fireEvent.click(signInButton()); });
     expect((await screen.findByRole('alert')).textContent).toContain(text);
     expect(screen.queryByRole('navigation')).toBeNull();
@@ -93,7 +93,6 @@ describe('W1 sign-in', () => {
     const source = tokens(() => new SignInError('cancelled'));
     renderApp({ fetcher, tokenSource: source });
     await signInPage();
-    fireEvent.click(screen.getByRole('checkbox'));
     await act(async () => { fireEvent.click(signInButton()); });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(seen.some((r) => r.path === '/sessions/web')).toBe(false);

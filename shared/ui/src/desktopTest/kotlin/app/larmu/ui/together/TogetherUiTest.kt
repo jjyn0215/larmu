@@ -158,7 +158,7 @@ class TogetherUiTest {
 
     @Test fun signedOutTogetherSaysWhatAGroupNeeds() = withLocale("ko") {
         app(rig(signedIn = false), on(Route.Together)) {
-            assertTrue(has("그룹 알람") && has("함께 깨우고, 각자 끄기") && has("계정으로 시작 (만 16세 이상)"))
+            assertTrue(has("그룹 알람") && has("함께 깨우고, 각자 끄기") && has("계정으로 시작"))
             assertFalse(has("우리 가족"), "no groups before sign-in")
         }
     }

@@ -100,7 +100,7 @@ class AccountUiTest {
         val account = Account(SignInResult.Done(listOf(wake, gym)))
         val nav = Navigator.start(Route.Together)
         app(account, nav) {
-            tap("계정으로 시작 (만 16세 이상)")
+            tap("계정으로 시작")
             assertTrue(has("만 16세 이상인가요?") && has("생년월일이나 신분증은 받지 않아요") && has("확인했다는 기록만 저장해요"))
             click("네, 만 16세 이상이에요")
             assertEquals(1, account.signIns)
@@ -120,7 +120,7 @@ class AccountUiTest {
         val account = Account(SignInResult.Done(emptyList()))
         val nav = Navigator.start()
         app(account, nav, alarms = emptyList(), onboarded = false) {
-            tap("계정·그룹으로 시작 (만 16세 이상)")
+            tap("계정·그룹으로 시작")
             click("아니요")
             assertTrue(has("이 기기에서 계속 쓸 수 있어요") && has("계정·그룹은 만들지 않았어요. 지금 있는 알람은 이 기기에 그대로 남고, 평소처럼 울려요."))
             click("알람으로 돌아가기")
@@ -132,14 +132,14 @@ class AccountUiTest {
     @Test fun signingInNeedsAConnectionAndIsNotReadyBeforeI1() = withLocale("ko") {
         val offline = Account(SignInResult.Done(emptyList()))
         app(offline, Navigator.start(Route.Together), online = false) {
-            tap("계정으로 시작 (만 16세 이상)")
+            tap("계정으로 시작")
             click("네, 만 16세 이상이에요")
             assertEquals(0, offline.signIns)
             assertTrue(has("로그인하려면 연결이 필요해요"))
         }
         val before = Account(null)
         app(before, Navigator.start(Route.Together)) {
-            tap("계정으로 시작 (만 16세 이상)")
+            tap("계정으로 시작")
             click("네, 만 16세 이상이에요")
             assertTrue(has("이 화면은 준비 중이에요."))
             assertTrue(!has("만 16세 이상인가요?"), "the sheet closes")
@@ -149,7 +149,7 @@ class AccountUiTest {
     @Test fun nothingMadeBeforeSignsInAtOnce() = withLocale("ko") {
         val account = Account(SignInResult.Done(emptyList()))
         app(account, Navigator.start(Route.Together)) {
-            tap("계정으로 시작 (만 16세 이상)")
+            tap("계정으로 시작")
             click("네, 만 16세 이상이에요")
             assertTrue(has("로그인했어요") && !has("이 기기의 알람을 계정으로 옮길까요?"))
         }

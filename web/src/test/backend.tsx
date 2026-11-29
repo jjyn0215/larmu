@@ -22,7 +22,7 @@ export const GROUP_ID = '33333333-3333-4333-8333-333333333333';
 
 export const profile = (userId = USER_ID, name = '지민') => ({
   userId, displayName: name, email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23',
-  age16ConfirmedAt: '2026-10-01T00:00:00Z', agePolicyVersion: '1', termsVersion: '1', privacyVersion: '1', profileRevision: '1',
+  termsVersion: '1', privacyVersion: '1', profileRevision: '1',
 });
 
 export const errorBody = (code: string, extra: Record<string, unknown> = {}) => ({ code, messageKey: `error.${code}`, requestId: 'r-1', ...extra });
@@ -103,8 +103,7 @@ export function backend(o: BackendOptions = {}) {
     if (dm) return s.headers['X-Deletion-Token'] === 'st-1'
       ? { body: { jobId: dm[1], status: 'PENDING', requestedAt: '2026-10-20T00:00:00Z', steps: ['REVOKED'] } } : { status: 404, body: errorBody('NOT_FOUND') };
     if (s.path === '/account/enroll' && s.method === 'POST') {
-      const b = s.body as { age16Confirmed?: boolean; displayName: string };
-      if (b.age16Confirmed !== true) return { status: 403, body: errorBody('AGE_REQUIRED') };
+      const b = s.body as { displayName: string }; // no age check (PRD rev 9)
       state.enrolled = true;
       state.name = b.displayName;
       return { body: { ...profile(state.userId, b.displayName) } };

@@ -10,6 +10,7 @@ import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.DeviceRegistration
 import app.larmu.shared.protocol.InvitePreview
 import app.larmu.shared.protocol.MessagePayload
+import app.larmu.shared.protocol.ProfileDto
 import app.larmu.shared.protocol.SessionRevoked
 import app.larmu.shared.protocol.Platform
 import app.larmu.shared.protocol.ReplacedWebSessionDto
@@ -61,12 +62,26 @@ class ApiContractTest {
         assertTrue("\"currentRevision\":\"3\"" in ProtocolJson.strict.encodeToString(ApiError.serializer(), error))
     }
 
+    /** PRD rev 9: a profile made without the age check has no age fields; an older one keeps them. */
+    @Test fun profileAgeFieldsAreOptional() {
+        val base = """{"userId":"u","displayName":"A","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"Asia/Seoul","hourCycle":"H23",""" +
+            """"termsVersion":"1","privacyVersion":"1","profileRevision":"1"}"""
+        val modern = ProtocolJson.strict.decodeFromString(ProfileDto.serializer(), base)
+        assertEquals(null, modern.age16ConfirmedAt)
+        assertTrue("age" !in ProtocolJson.strict.encodeToString(ProfileDto.serializer(), modern).lowercase().replace("language", ""))
+        val older = ProtocolJson.strict.decodeFromString(ProfileDto.serializer(),
+            base.replace("\"termsVersion\"", "\"age16ConfirmedAt\":\"2026-10-01T00:00:00Z\",\"agePolicyVersion\":\"2026-10\",\"termsVersion\""))
+        assertEquals("2026-10", older.agePolicyVersion)
+    }
+
     @Test fun serverDecodingRejectsSmuggledFields() {
         val enroll = """{"idToken":"t","age16Confirmed":true,"agePolicyVersion":"1","termsVersion":"1","privacyVersion":"1","displayName":"A",
             "uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"Asia/Seoul"}"""
         assertEquals(true, ProtocolJson.strict.decodeFromString(EnrollRequest.serializer(), enroll).age16Confirmed)
-        // Missing confirmation decodes as null so the server answers 403 AGE_REQUIRED rather than 400.
-        assertEquals(null, ProtocolJson.strict.decodeFromString(EnrollRequest.serializer(), enroll.replace("\"age16Confirmed\":true,", "")).age16Confirmed)
+        // PRD rev 9: no age check — today's clients send neither age field; an older app's pair still decodes (and is kept).
+        val modern = ProtocolJson.strict.decodeFromString(EnrollRequest.serializer(), enroll.replace("\"age16Confirmed\":true,\"agePolicyVersion\":\"1\",", ""))
+        assertEquals(null, modern.age16Confirmed)
+        assertEquals(null, modern.agePolicyVersion)
         assertFailsWith<SerializationException> { ProtocolJson.strict.decodeFromString(EnrollRequest.serializer(), enroll.replace("}", ",\"role\":\"OWNER\"}")) }
         val participation = """{"optedIn":true,"snoozeMinutes":5,"dismissScope":"SELF_DEVICES","snoozeScope":"SELF_DEVICES","allowRemoteDismiss":false,
             "allowRemoteSnooze":false,"baseRevision":"0","userId":"someone-else"}"""

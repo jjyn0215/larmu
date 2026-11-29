@@ -139,9 +139,10 @@ class Http(val client: HttpClient, val env: TestEnv) {
         return Res(r.status, r.bodyAsText(), r.headers)
     }
 
-    suspend fun enroll(subject: String, age: Boolean? = true, zone: String = "Asia/Seoul"): Res = call(HttpMethod.Post, "/account/enroll",
-        """{"idToken":"dev:$subject","age16Confirmed":${age},"agePolicyVersion":"2026-10","termsVersion":"1","privacyVersion":"1",
-           "displayName":"${subject.replaceFirstChar { it.uppercase() }}","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"$zone"}""".replace("\"age16Confirmed\":null,", ""))
+    /** [age] null: today's clients (no age check, user decision 2026-11-29); true/false: what an older app sends with its policy version. */
+    suspend fun enroll(subject: String, age: Boolean? = null, zone: String = "Asia/Seoul"): Res = call(HttpMethod.Post, "/account/enroll",
+        """{"idToken":"dev:$subject",${age?.let { "\"age16Confirmed\":$it,\"agePolicyVersion\":\"2026-10\"," } ?: ""}"termsVersion":"1","privacyVersion":"1",
+           "displayName":"${subject.replaceFirstChar { it.uppercase() }}","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"$zone"}""")
 
     /** [alarmEnabled] null leaves the field out (S1-d4: keep the stored value). */
     suspend fun device(subject: String, installation: String = "install-$subject-1", platform: String = "ANDROID", alarmEnabled: Boolean? = true,

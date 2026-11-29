@@ -133,7 +133,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
   let enrolled = mode !== 'new';
   let exportReadyAt = 0;
   const profile = { userId: USER, displayName: '지민', email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23',
-    age16ConfirmedAt: '2026-10-01T00:00:00Z', agePolicyVersion: '1', termsVersion: '1', privacyVersion: '1', profileRevision: '1' };
+    termsVersion: '1', privacyVersion: '1', profileRevision: '1' };
   const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const error = (status: number, code: string, extra: Json = {}) => json(status, { code, messageKey: `error.${code}`, requestId: 'mock', ...extra });
 

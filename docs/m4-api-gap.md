@@ -22,7 +22,7 @@
 | 화면/흐름 | 필요한 동작 | 필요한 API·필드 | 현재 | 근거 | 조치 |
 |---|---|---|---|---|---|
 | welcome·today(비로그인) | 로컬 알람만 | — | 있음(서버 불필요) | — | 불필요 |
-| age(16+ → Google) | 16+ 자기 확인 후 계정 생성 | `POST /account/enroll` `age16Confirmed`·정책 버전 → 403 `AGE_REQUIRED` | 있음 | `Routes:186`, `Accounts:122` | 불필요 |
+| 계정 생성(Google) | 연령 확인 없이 계정 생성(PRD 개정 9, 이전: 16+ 자기 확인) | `POST /account/enroll` 정책 버전(연령 필드 없음, 이전 앱의 `age16Confirmed`는 기록만) | 있음 | `Routes:186`, `Accounts:122` | 불필요 |
 | migrate | 고른 로컬 알람만 이전 | `POST /imports`(importId·localAlarmId 멱등) | 있음 | `Routes:274` | 불필요 |
 | Android 기기 로그인 | 설치 등록·세션 | `POST /devices` → `DeviceLoginResponse` | 있음 | `Routes:230` | 불필요 |
 | 6번째 기기(device-limit) | 받기 꺼진 채 로그인 → 다른 기기 끄기 → 이 기기 켜기 | `POST /devices`(`alarmEnabled=true`면 422 `DEVICE_LIMIT_EXCEEDED`), 재시도 `alarmEnabled=false` → `PATCH /devices/{id}` | 있음(2단계 호출) | `Accounts:240`, `Accounts:391` | 클라이언트만: 422면 `alarmEnabled=false`로 다시 등록하고 한도 카드를 표시 |

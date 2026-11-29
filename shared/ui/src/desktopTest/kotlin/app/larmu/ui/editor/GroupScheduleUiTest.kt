@@ -151,7 +151,7 @@ class GroupScheduleUiTest {
 
     @Test fun whyAGroupCannotBePicked() = withLocale("ko") {
         app(rig(signedIn = false), editing()) {
-            assertTrue(has("그룹 알람은 로그인(만 16세 이상) 후 만들 수 있어요.") && has("계정으로 시작 (만 16세 이상)"))
+            assertTrue(has("그룹 알람은 로그인 후 만들 수 있어요.") && has("계정으로 시작"))
         }
         app(rig(views = listOf(view(clubId, "동아리", GroupRole.MEMBER))), editing()) {
             assertTrue(has("관리자인 그룹이 없어요."))

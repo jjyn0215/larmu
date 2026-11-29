@@ -79,10 +79,10 @@ class StartAndResultUiTest {
         val nav = Navigator.start()
         app(emptyList(), onboarded = false, nav = nav) {
             assertTrue(has("Larmu") && has("같이 깨우고,\n각자 끄는 알람") && has("함께, 같은 아침"))
-            assertTrue(has("나이·생년월일은 묻지 않아요. 계정은 그룹을 쓸 때만 필요해요."))
+            assertTrue(has("계정은 그룹을 쓸 때만 필요해요."))
             assertTrue(tabs().isEmpty(), "no tab bar on 첫 시작")
             assertFalse(has("오늘"), "no header")
-            onNodeWithText("계정·그룹으로 시작 (만 16세 이상)").performClick()
+            onNodeWithText("계정·그룹으로 시작").performClick()
             waitForIdle()
             assertTrue(has("만 16세 이상인가요?"), "the account path starts with the 16+ question (A6)")
             onNodeWithText("아니요").performClick()

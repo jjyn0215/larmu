@@ -246,7 +246,7 @@ describe('ApiClient', () => {
     let relogins = 0;
     const { fetcher, seen } = fakeFetch((r) => (r.path === '/account/enroll' ? { status: 401, body: error('INVALID_ID_TOKEN') } : { body: { csrfToken: 'c' } }));
     const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
-    const body = { idToken: 't', age16Confirmed: true, agePolicyVersion: '2026-10', termsVersion: 'draft-2026-10', privacyVersion: 'draft-2026-10',
+    const body = { idToken: 't', termsVersion: 'draft-2026-10', privacyVersion: 'draft-2026-10',
       displayName: '지민', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23' as const };
     expect(await api.enroll(body)).toMatchObject({ ok: false, status: 401, code: 'INVALID_ID_TOKEN' });
     expect(seen.map((r) => `${r.method} ${r.path}`)).toEqual(['POST /account/enroll']);

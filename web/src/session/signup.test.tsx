@@ -4,16 +4,15 @@ import { describe, expect, it } from 'vitest';
 import { backend, errorBody, renderApp, tokens } from '../test/backend';
 import '../test/dom';
 import { translate } from '../i18n/strings';
-import { AGE_POLICY_VERSION, PRIVACY_VERSION, TERMS_VERSION } from './policy';
+import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { suggestedDisplayName } from './displayName';
 
 const signIn = async () => {
   await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
-  fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
 };
 
-describe('web sign-up (user decision 2026-10-23): 16+ → Google → enroll → session', () => {
+describe('web sign-up (user decision 2026-10-23): Google → enroll → session (no age check, PRD rev 9)', () => {
   it('a Google account without Larmu: create it here with the Google name, then the session; one Google sign-in', async () => {
     window.history.replaceState(null, '', '/schedules');
     const b = backend({ signedIn: false, enrolled: false });
@@ -29,7 +28,7 @@ describe('web sign-up (user decision 2026-10-23): 16+ → Google → enroll → 
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     const enroll = b.seen.find((r) => r.path === '/account/enroll')!;
     expect(enroll.body).toEqual({
-      idToken: 'id-token', age16Confirmed: true, agePolicyVersion: AGE_POLICY_VERSION, termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION,
+      idToken: 'id-token', termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, // no age field (PRD rev 9)
       displayName: '김지민', uiLanguage: 'ko', formatLocale: expect.any(String), displayZoneId: expect.any(String), hourCycle: expect.stringMatching(/^H(12|23)$/),
     });
     expect(enroll.headers['X-CSRF-Token']).toBeUndefined();
@@ -77,7 +76,6 @@ describe('web sign-up (user decision 2026-10-23): 16+ → Google → enroll → 
     expect((await screen.findByRole('alert')).textContent).toBe('Google 확인이 오래됐어요. 다시 로그인해 주세요.');
     expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
     code = 'ACCOUNT_DELETION_PENDING';
-    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' })); // a new attempt confirms 16+ again
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     { const b = await screen.findByRole('button', { name: '계정 만들기' }); await act(async () => { fireEvent.click(b); }); }
     expect((await screen.findByRole('alert')).textContent).toBe('이 계정은 삭제 중이라 로그인할 수 없어요.');
@@ -121,7 +119,6 @@ describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `repla
   async function signInHere() {
     await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
     expect(screen.getByText(NOTE)).toBeTruthy(); // before signing in
-    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
   }

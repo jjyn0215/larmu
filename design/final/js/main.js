@@ -162,7 +162,7 @@
     ui.webMobile = k === 'web-mobile';
     if (/^web-(ring|sound|missed|mobile)/.test(k)) { openWebRing(k); return; }
     if (k === 'web-signup' || k === 'web-replaced' || k === 'web-signin-replaces') { // 로그아웃 상태의 웹 화면(개정 8)
-      LA.store.reset('demo'); ui.view = 'web'; ui.webPage = 'schedules'; ui.webAge = false; ui.webSignup = null; ui.webReplacedOthers = null;
+      LA.store.reset('demo'); ui.view = 'web'; ui.webPage = 'schedules'; ui.webSignup = null; ui.webReplacedOthers = null;
       ui.webNewAccount = k === 'web-signup'; ui.webOut = null;
       if (k === 'web-signin-replaces') S().otherSessions = [{ lastSeenMin: 600, wasRinging: true }]; // 대표: 이름 없는 경우(웹이 로그인 때 deviceName을 보내기 전 — 서버 S1-d3, 웹 M5) // 다른 브라우저가 로그인해 있고 울리는 중
       if (k === 'web-replaced') { const r = LA.web.ringState(); r.on = true; r.perm = 'granted'; LA.web.demoReplaced(); return; }

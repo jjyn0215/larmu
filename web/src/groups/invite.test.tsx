@@ -78,7 +78,6 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
     expect(await screen.findByRole('heading', { level: 1, name: '초대' })).toBeTruthy();
     expect(screen.getByText(/로그인하면 이 초대를 열어/)).toBeTruthy();
     expect(b.seen.some(withToken)).toBe(false);
-    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     { const b = await join(); await act(async () => { fireEvent.click(b); }); }
     expect(b.seen.map((r) => r.path).filter((p) => p.startsWith('/invites') || p === '/sessions/web')).toEqual(['/sessions/web', '/invites/preview', '/invites/accept']);
@@ -93,7 +92,6 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
     renderApp({ fetcher: b.fetcher, tokenSource: source });
     await screen.findByRole('heading', { level: 1, name: '초대' });
     expect(window.location.pathname + window.location.search + window.location.hash).toBe('/invite');
-    fireEvent.click(screen.getByRole('checkbox', { name: '만 16세 이상이에요' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     expect(hrefs).toHaveLength(1);
     expect(hrefs[0]).not.toContain('#');
@@ -111,7 +109,7 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
 
   it('signed out and new: sign in → create the account → preview → join', async () => {
     const b = open({ signedIn: false, enrolled: false });
-    fireEvent.click(await screen.findByRole('checkbox', { name: '만 16세 이상이에요' }));
+    await screen.findByRole('button', { name: 'Google로 로그인' });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     { const b = await screen.findByRole('button', { name: '계정 만들기' }); await act(async () => { fireEvent.click(b); }); }
     { const b = await join(); await act(async () => { fireEvent.click(b); }); }

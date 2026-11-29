@@ -50,8 +50,9 @@ data class ApiError(
 
 /**
  * The policy versions an account is made with (`POST /account/enroll`, user decision 2026-10-23), the same on the web
- * (`web/src/session/policy.ts`) and in the app (A6): the 16+ self-confirmation of PRD rev 4/6, and the terms and privacy
- * documents, drafts until published before launch (D7). The server stores them as given.
+ * (`web/src/session/policy.ts`) and in the app (A6): the terms and privacy documents, drafts until published before launch (D7).
+ * The server stores them as given. [AGE] was the 16+ self-confirmation of PRD rev 4/6; PRD rev 9 (user decision 2026-11-29)
+ * removed the age check — kept only until the app stops sending it.
  */
 object PolicyVersions {
     const val AGE = "2026-10"
@@ -59,12 +60,15 @@ object PolicyVersions {
     const val PRIVACY = "draft-2026-10"
 }
 
-/** POST /account/enroll. [age16Confirmed] must be explicitly true (FR-026); null/false is 403 AGE_REQUIRED. */
+/**
+ * POST /account/enroll. PRD rev 9 (user decision 2026-11-29): no age check — who may use the service is in the terms. Today's
+ * clients send neither age field; an older app's `age16Confirmed = true` with its [agePolicyVersion] is still accepted and kept.
+ */
 @Serializable
 data class EnrollRequest(
     val idToken: String,
     val age16Confirmed: Boolean? = null,
-    val agePolicyVersion: String,
+    val agePolicyVersion: String? = null,
     val termsVersion: String,
     val privacyVersion: String,
     val displayName: String,
@@ -83,8 +87,9 @@ data class ProfileDto(
     val formatLocale: String,
     val displayZoneId: String,
     val hourCycle: HourCycle,
-    @Serializable(UtcInstantSerializer::class) val age16ConfirmedAt: Instant,
-    val agePolicyVersion: String,
+    /** Only for accounts made with the earlier 16+ self-confirmation (kept as it was); absent since PRD rev 9. */
+    @Serializable(UtcInstantSerializer::class) val age16ConfirmedAt: Instant? = null,
+    val agePolicyVersion: String? = null,
     val termsVersion: String,
     val privacyVersion: String,
     @Serializable(DecimalLongSerializer::class) val profileRevision: Long,
