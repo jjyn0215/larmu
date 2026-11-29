@@ -950,3 +950,38 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - 감사: 성공은 기록하지 않고, 초과는 기존 `RATE_LIMITED` 한 줄(경로 참조는 `audit()`이 가명화, 코드)이다. 토큰·제목·개수는 없다.
 - PRD: 4절 초대 미리보기와 7.2 초대 행에 항목만 더했다. 개인정보 표(5.3)는 그대로, 개정 번호는 올리지 않았다(작은 API 추가를 행 안에서 고친 `3df63f9` 관례).
 - `S1d8Test` 6개(수정 전 4개 실패 확인): 개수(지운 알람·개인 알람·다른 그룹 제외), 색(저장·대체·나중에 정함), 계약 예시, 본문에 정의·그룹 ID 없음, 폐기·만료는 그대로 410, 성공 제한과 감사.
+
+### 14.14 S1-d9: 서버에 생기기 전에 계획된 회차 (2026-11-29, 브랜치 `s1d9`, 실사용 버그)
+
+S24+ 로그(오케스트레이터 확인): 22:45:00 로그인 전 로컬 알람이 울리고 22:45:01 이 기기에서 해제했다(로컬이라 보고 안 됨). 22:45:49 로그인하면서 가져오기(ID 그대로)를 했다. 22:50:57 로그아웃(계정 namespace 정리로 해제 기록 소실) 뒤 22:51:27 재로그인하자 스냅숏에서 22:45 회차를 `LATE_RING`(392초 늦음)으로 다시 울렸다. 웹도 같다: 서버는 22:45를 응답 없는 회차로 알고 있어, 새로 로그인한 웹의 `/ring-plan`이 +10분 지연 울림 창 안의 그 회차를 울렸다.
+
+원인: `POST /imports`는 회차 ID(알람 ID·scheduleVersion·plannedAt)를 지키려고 기기의 effectiveAt을 그대로 쓴다(`minOf(item.effectiveAt, now)`). 그래서 서버 타임라인은 가져오기 전의 회차도 가진다. 그 회차의 기록은 가져온 기기에만 있다.
+
+PRD 확인: 6.3-9(지연 울림 +10분·이후 누락), 3.2 종료 기준(웹 +10분 한 번·60분까지 놓침 표시, “종료된 회차를 재접속으로 새로 울리지 않는다”), FR-030, 6.4(“로컬 해제 원장은 업로드 전 스냅샷으로 덮어쓰지 않음”), 7.2 `POST /imports`(“원본 로컬 예약 유지”). 가져오기 전 회차를 누가 울리는지는 정하지 않았고 반대되는 규칙도 없다. 그래서 7.2 가져오기 행에 규칙만 더했다(개정 번호 그대로).
+
+규칙(shared `RingingContract.ringable(plannedAt, now, ringableFrom, recorded)` 하나):
+- 알람이 서버에 생긴 시각 `ringableFrom`(가져오기를 받은 서버 시각) 이전·같은 시각에 계획된 **지난** 회차는, 기록이 없으면 울림·지연 울림·놓침 대상이 아니다.
+- 기록은 기기의 로컬 원장(Android `LedgerEntry`), 또는 서버의 본인 상태(`member_occurrence_states`, 기기가 보고한 것)다. 기록이 있으면 그것을 따른다(예: 가져오기 때 울리던 중이라 뒤에 스누즈를 보고했으면 웹도 그 스누즈를 따른다).
+- 아직 오지 않은 회차(그 기기 시계로)는 빼지 않는다. 기기 시계가 서버보다 늦어 `ringableFrom`보다 앞선 시각에 울릴 회차를 빠뜨리지 않기 위해서다.
+- 회차 계획(`OccurrencePlanner`)과 행동 검증은 그대로다. 기기는 그 회차를 계속 보고할 수 있다.
+
+구현:
+- shared 도메인: `ScheduleTimeline.ringableFrom`, `AlarmDefinition.ringableFrom`(선택), `AlarmRecord.timeline()`이 정의의 값을 넘긴다. `Reconciler`는 계획에서 만든 후보 중 규칙에 맞지 않는 것을 만들지 않는다. 원장에 있는 회차는 그대로 판단한다.
+- 프로토콜: `AlarmDefinitionDto.ringableFrom`(선택, 추가만). 서버는 보관한 버전 중 effectiveAt이 생성 시각보다 앞선 것이 있을 때(가져온 알람)만 보낸다. 서버에서 만든 알람은 effectiveAt = 생성 시각이라 보내지 않는다. 스냅숏·알람 목록·단건·ALARM_UPSERT 모두 같은 정의 DTO다.
+- 서버 `/ring-plan`: 규칙에 맞지 않는 회차를 뺀다(본인 상태가 있으면 남긴다). 웹은 `/ring-plan`만 보고 울리므로 웹 코드 변경은 스키마뿐이다.
+- 이전 앱 호환: 옛 앱은 모르는 키를 무시한다(지금과 같은 동작). 새 앱은 옛 서버에서 null을 받는다(제한 없음).
+
+웹 지연 울림 규칙에 대한 제안(구현하지 않음): 아래 “남은 것” 참고.
+
+검증:
+- fixture `reconcile.json` 5개 시나리오(Android·서버 공통 러너): 가져오기 뒤 지연 울림·놓침 없음, 같은 시각 경계, 원장에 있으면 그대로 지연 울림, 가져오기가 먼저면 지연 울림, 서버보다 늦은 시계의 미래 회차 유지. 수정 전 2개 시나리오 실패 확인.
+- `S1d9Test` 4개(수정 전 3개 실패 확인): 가져오기 전 회차가 `/ring-plan`에 없음(6분·26분 뒤), 다음 날 회차는 있음, 스냅숏·목록·단건의 `ringableFrom`. 보고된 스누즈는 남음. 가져오기가 먼저면 `lateRingUntil`이 있음. 서버에서 만든 알람에는 필드가 없고, 가져오기의 ALARM_UPSERT 기록에는 있음.
+- `ApiContractTest`: 선택 필드 양방향, 도메인 타임라인까지 전달.
+- `S1cTest.ringPlanPagesOnAtOnceWhenPastOccurrencesFillTheCap`: SQL로 넣은 알람의 `created_at`을 `effective_at`과 같게 맞췄다(1시간 전부터 있던 알람이라는 테스트 의도, 새 규칙에서는 가져온 알람으로 보였다).
+- 결과: 서버 플래그 `:shared:jvmTest :server:test`(shared 37, server 203) → `test:contract` 58(새 골든 `AlarmDto.imported`), `:shared:client:jvmTest` 28, `:shared:storage:jvmTest` 154, `:shared:ui:compileKotlinDesktop`·`:androidApp:compileDebugKotlin` 성공(공통 생성자에 기본값 필드만 더함), 웹 `test` 366·`build`, e2e `ringing.spec.ts` 6 — 실패 0. 운영 배포 없음.
+
+남은 것:
+- **Android 엔진 적용(Android 담당)**: 정의의 `ringableFrom`을 저장(shared/storage)하고, `AlarmRecord.timeline()`·`ScheduleTimeline(…, ringableFrom)`으로 `Reconciler`에 넘긴다. 다른 경로에서 `RecoveryPolicy`를 직접 부르면 같은 판정(`RingingContract.ringable`)을 먼저 적용한다.
+- **새 브라우저 첫 로그인의 지연 울림(제안)**: 웹 로그인마다 기기 행이 새로 생기고 울림 등록(`ringer_enabled_at`)도 그때 생긴다. FR-030의 지연 울림은 울리기로 등록된 탭이 잠들거나 닫혀 놓친 회차를 위한 것이다. 등록 전에 계획된 회차는 그 브라우저가 울릴 회차가 아니었다. 그래서 웹 세션의 `/ring-plan`은 `ringableFrom`을 `max(알람의 ringableFrom, 이 브라우저의 ringer_enabled_at)`로 두자고 제안한다(같은 함수). 휴대폰이 이미 울리고 사용자가 껐지만 보고가 늦은 경우도 대부분 피한다. 등록이 이어진 채 탭이 잠들었다 깬 경우는 지금처럼 지연 울림한다. PRD FR-030 문구(“탭 잠재우기·종료·절전 뒤 복귀”)와 맞지만 사용자에게 보이는 동작이 바뀌므로 결정을 받아 구현한다.
+- 같은 종류의 경우: 그룹 알람에 늦게 참여(opt-in)하거나 가입한 직후, 참여 전에 계획된 회차도 지연 울림 대상이 된다. 참여 시각을 같은 함수의 하한으로 쓰면 되지만, 지금 참여 행에는 opt-in 시각이 따로 없다.
+

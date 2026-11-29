@@ -489,7 +489,11 @@ class Alarms(private val app: App) {
         val gates = if (ids.isEmpty()) emptyMap() else Gates.selectAll().where { (Gates.userId eq p.userId) and (Gates.occurrenceId inList ids) }
             .associateBy { it[Gates.occurrenceId] }
         val stops = remoteStops(p.userId, ids, parts, now)
-        val items = capped.items.map { v ->
+        // S1-d9: an occurrence from before the alarm came to the server (an import) rings here only if the caller's state holds it.
+        val ringable = capped.items.filter { v ->
+            RingingContract.ringable(v.occurrence.plannedAt, now, v.source.alarm.ringableFrom, recorded = UUID.fromString(v.occurrence.id) in own)
+        }
+        val items = ringable.map { v ->
             val o = v.occurrence; val a = v.source.alarm; val id = UUID.fromString(o.id)
             val part = parts[a.id] ?: ownerParticipation(a.id, p.userId)
             val state = own[id]?.toOwnState(0) ?: OwnState()

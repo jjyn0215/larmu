@@ -1,5 +1,6 @@
 package app.larmu.shared
 
+import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.protocol.AckBatch
 import app.larmu.shared.protocol.AlarmDefinitionDto
 import app.larmu.shared.protocol.AlarmDeviceList
@@ -192,6 +193,23 @@ class ApiContractTest {
      * S1-d: plan limits, the browser ringer and the session revoke reason are optional additions only. S1-c bodies still decode
      * and absent values stay off the wire; the new refusals read like every other answer (422 rejected, 401 sign in again).
      */
+    /** S1-d9: `ringableFrom` is optional both ways and travels into the domain timeline (the shared rule reads it there). */
+    @Test fun ringableFromIsOptionalAndReachesTheTimeline() {
+        val old = """{"alarmId":"7c9e6679-7425-40de-944b-e07fc1f90ae7","scope":"PERSONAL","ownerUserId":"u","title":"T","revision":"1",""" +
+            """"schedule":{"scheduleVersion":"1","effectiveAt":"2026-10-01T00:00:00Z","localTime":"07:00","weekdays":127,"zoneId":"Asia/Seoul","startDate":"2026-10-01","enabled":true}}"""
+        val decoded = ProtocolJson.strict.decodeFromString(AlarmDefinitionDto.serializer(), old)
+        assertEquals(null, decoded.ringableFrom)
+        assertTrue("ringableFrom" !in ProtocolJson.strict.encodeToString(AlarmDefinitionDto.serializer(), decoded))
+        val at = Instant.parse("2026-10-19T22:00:49Z")
+        val imported = decoded.copy(ringableFrom = at)
+        val encoded = ProtocolJson.strict.encodeToString(AlarmDefinitionDto.serializer(), imported)
+        assertTrue("\"ringableFrom\":\"2026-10-19T22:00:49Z\"" in encoded, encoded)
+        assertEquals(at, ScheduleTimeline.of(imported.toDomain()).ringableFrom)
+        assertEquals(imported, AlarmDefinitionDto.from(imported.toDomain()))
+        // An older client reads the new body (unknown key ignored).
+        assertEquals(decoded.title, ProtocolJson.tolerant.decodeFromString(AlarmDefinitionDto.serializer(), encoded).title)
+    }
+
     /** S1-d8: an old server's preview still decodes, and an old client reads the new one without the two fields. */
     @Test fun invitePreviewAdditionsAreOptional() {
         val old = ProtocolJson.tolerant.decodeFromString(InvitePreview.serializer(),

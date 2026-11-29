@@ -50,7 +50,7 @@ data class AlarmRecord(
     val seen: SeenEvents = SeenEvents(),
 ) {
     val isTombstoned: Boolean get() = deletedAt != null
-    fun timeline(): ScheduleTimeline? = if (versions.isEmpty()) null else ScheduleTimeline(alarmId, versions, deletedAt)
+    fun timeline(): ScheduleTimeline? = if (versions.isEmpty()) null else ScheduleTimeline(alarmId, versions, deletedAt, definition?.ringableFrom)
 }
 
 object AlarmAggregateReducer {

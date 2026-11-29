@@ -89,6 +89,9 @@ data class ScheduleDto(
 /**
  * [updatedAt] (G2): server time of the latest accepted write ("누가·언제" of the 409 comparison). [updatedByDisplayName]
  * (D5, S1-b): who made it; contract only until the alarms.updated_by column exists.
+ * [ringableFrom] (S1-d9): server time the alarm came to the account, sent only when its schedule reaches back before that (an
+ * imported alarm). A past occurrence planned at or before it rings, late-rings or counts as missed only where a device recorded
+ * it ([app.larmu.shared.domain.RingingContract.ringable]). Absent: every occurrence the schedule plans is the account's.
  */
 @Serializable
 data class AlarmDefinitionDto(
@@ -102,10 +105,12 @@ data class AlarmDefinitionDto(
     @Serializable(UtcInstantSerializer::class) val deletedAt: Instant? = null,
     @Serializable(UtcInstantSerializer::class) val updatedAt: Instant? = null,
     val updatedByDisplayName: String? = null,
+    @Serializable(UtcInstantSerializer::class) val ringableFrom: Instant? = null,
 ) {
-    fun toDomain() = AlarmDefinition(alarmId, scope, ownerUserId, groupId, title, revision, schedule.toDomain(), deletedAt)
+    fun toDomain() = AlarmDefinition(alarmId, scope, ownerUserId, groupId, title, revision, schedule.toDomain(), deletedAt, ringableFrom)
     companion object {
-        fun from(d: AlarmDefinition) = AlarmDefinitionDto(d.id, d.scope, d.ownerUserId, d.groupId, d.title, d.revision, ScheduleDto.from(d.schedule), d.deletedAt)
+        fun from(d: AlarmDefinition) = AlarmDefinitionDto(d.id, d.scope, d.ownerUserId, d.groupId, d.title, d.revision, ScheduleDto.from(d.schedule), d.deletedAt,
+            ringableFrom = d.ringableFrom)
     }
 }
 

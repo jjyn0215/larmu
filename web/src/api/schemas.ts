@@ -44,6 +44,8 @@ export const ScheduleDto = z.object({
 export const AlarmDefinitionDto = z.object({
   alarmId: z.string(), scope: AlarmScope, ownerUserId: opt(z.string()), groupId: opt(z.string()), title: z.string(), revision: decimal,
   schedule: ScheduleDto, deletedAt: opt(instant), updatedAt: opt(instant), updatedByDisplayName: opt(z.string()),
+  /** S1-d9: when an imported alarm came to the server; `/ring-plan` already leaves out what was before it (nothing to do here). */
+  ringableFrom: opt(instant),
 });
 
 export const ParticipationDto = z.object({

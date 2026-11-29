@@ -354,7 +354,7 @@ private fun reconcile(ctx: Ctx, root: JsonObject) {
     root.objs("scenarios").forEach { sc ->
         ctx.case(sc.str("name")) {
             val versions = sc.opt("versions")?.jsonArray?.map { version(it.jsonObject, zoneId, root.str("startDate")) }
-            val timeline = versions?.let { ScheduleTimeline(alarm, it, sc.optInstant("deletedAt")) }
+            val timeline = versions?.let { ScheduleTimeline(alarm, it, sc.optInstant("deletedAt"), sc.optInstant("ringableFrom")) }
             val ledger = sc.objs("ledger").map { e ->
                 val v = e.long("version")
                 val at = e.instant("plannedAt")

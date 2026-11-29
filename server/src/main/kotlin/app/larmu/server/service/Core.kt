@@ -265,8 +265,13 @@ class AlarmRecord(val row: ResultRow, val versions: List<ScheduleVersion>) {
     val revision: Long get() = row[Alarms.revision]
     val deletedAt: Instant? get() = row[Alarms.deletedAt]
     val current: ScheduleVersion get() = versions.first { it.version == row[Alarms.scheduleVersion] }
+    /**
+     * S1-d9: when the alarm came to the server, if a kept schedule version reaches back before that — `POST /imports` keeps the
+     * device's effectiveAt so occurrence IDs stay. An alarm made here starts its version at creation: null, nothing to bound.
+     */
+    val ringableFrom: Instant? get() = row[Alarms.createdAt].takeIf { created -> versions.any { it.effectiveAt < created } }
     val definition: AlarmDefinition get() = AlarmDefinition(id.toString(), scope, ownerUserId?.toString(), groupId?.toString(),
-        row[Alarms.title], revision, current, deletedAt)
+        row[Alarms.title], revision, current, deletedAt, ringableFrom)
     /**
      * Wire form with the server time of the latest accepted write (G2 "언제"). Without the writer's name: this form also goes
      * into the durable log (ALARM_UPSERT); live responses add the name with [liveDefinitionDto] (D5).
@@ -274,7 +279,7 @@ class AlarmRecord(val row: ResultRow, val versions: List<ScheduleVersion>) {
     val definitionDto: AlarmDefinitionDto get() = AlarmDefinitionDto.from(definition).copy(updatedAt = row[Alarms.updatedAt])
     /** D5: [definitionDto] plus the latest writer's name from [editorNames]. */
     fun liveDefinitionDto(names: Map<UUID, String>): AlarmDefinitionDto = definitionDto.copy(updatedByDisplayName = names[id])
-    val timeline: ScheduleTimeline get() = ScheduleTimeline(id.toString(), versions, deletedAt)
+    val timeline: ScheduleTimeline get() = ScheduleTimeline(id.toString(), versions, deletedAt, ringableFrom)
 }
 
 fun Transaction.uuidArray(ids: Collection<UUID>): java.sql.Array = jdbc().createArrayOf("uuid", ids.toTypedArray())
