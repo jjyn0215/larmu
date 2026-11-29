@@ -177,13 +177,22 @@ class LocalLedger(
         val versions = defs.selectVersions(ns, alarmId).executeAsList().map { it.toDomain() }
         val definition = row?.let { r ->
             val current = versions.first { it.version == r.schedule_version }
-            AlarmDefinition(r.alarm_id, AlarmScope.valueOf(r.scope), r.owner_user_id, r.group_id, r.title, r.revision, current, r.deleted_at_ms?.let(::instant))
+            AlarmDefinition(r.alarm_id, AlarmScope.valueOf(r.scope), r.owner_user_id, r.group_id, r.title, r.revision, current, r.deleted_at_ms?.let(::instant),
+                r.ringable_from_ms?.let(::instant))
         }
         return AlarmRecord(alarmId, definition, versions, mark?.revision ?: definition!!.revision, mark?.deleted_at_ms?.let(::instant),
             SeenEvents(mem.selectSeen(ns, alarmScope(alarmId)).executeAsList()))
     }
 
-    fun timeline(ns: String, alarmId: String): ScheduleTimeline? = loadRecord(ns, alarmId)?.timeline()
+    /**
+     * The plan of [alarmId] the Reconciler reads (S1-d9): bounded by when the alarm came to the account and, for a group alarm,
+     * by when [userId] took part — nothing before the later is this account's to ring unless this device recorded it.
+     */
+    fun timeline(ns: String, alarmId: String, userId: String): ScheduleTimeline? {
+        val record = loadRecord(ns, alarmId) ?: return null
+        val optedInAt = if (record.definition?.scope == AlarmScope.GROUP) loadConsent(ns, alarmId, userId)?.confirmed?.optedInAt else null
+        return record.timeline(optedInAt)
+    }
 
     /** Alarms with a stored definition (including tombstoned ones that may still own an open occurrence). */
     fun alarmIds(ns: String): List<String> = defs.selectDefinitions(ns).executeAsList().map { it.alarm_id }
@@ -228,7 +237,7 @@ class LocalLedger(
         record.versions.forEach { v -> defs.insertVersion(v.toRow(ns, record.alarmId)) }
         record.definition?.let { d ->
             defs.upsertDefinition(Alarm_definition(ns, d.id, d.scope.name, d.ownerUserId, d.groupId, d.title, d.revision, d.scheduleVersion,
-                d.deletedAt?.toEpochMilliseconds(), syncState.name, baseRevision))
+                d.deletedAt?.toEpochMilliseconds(), syncState.name, baseRevision, d.ringableFrom?.toEpochMilliseconds()))
         }
         defs.upsertRevisionMark(Revision_mark(ns, KIND_ALARM, record.alarmId, record.revision, if (record.isTombstoned) 1 else 0, record.deletedAt?.toEpochMilliseconds()))
         saveSeen(ns, alarmScope(record.alarmId), record.seen)
@@ -934,7 +943,7 @@ class LocalLedger(
         ns: String, alarmId: String, userId: String, now: Instant, eligible: Boolean = true,
         snoozeClock: Map<String, MonotonicSnooze> = emptyMap(),
     ): List<ReconcileDecision> = db.transactionWithResult {
-        val timeline = if (eligible) timeline(ns, alarmId) else null
+        val timeline = if (eligible) timeline(ns, alarmId, userId) else null
         val rows = occ.selectOccurrencesForReconcile(ns, alarmId, (now - RECONCILE_LOOKBACK).toEpochMilliseconds()).executeAsList()
         val ledger = rows.map { r ->
             LedgerEntry(r.toPlanned(), r.desired_state == "CANCELLED", r.desired_state == "FINALIZED", loadMember(ns, r.occurrence_id, userId))
@@ -1094,7 +1103,8 @@ class LocalLedger(
             p.dismissConsentEpoch, p.snoozeConsentEpoch,
             flag(g?.types, ActionType.DISMISS), flag(g?.types, ActionType.SNOOZE), g?.baseRevision,
             flag(g?.baseAllowed, ActionType.DISMISS), flag(g?.baseAllowed, ActionType.SNOOZE), flag(g?.revokedSince, ActionType.DISMISS),
-            flag(g?.revokedSince, ActionType.SNOOZE), consent.source.name, flag(consent.unmet, ActionType.DISMISS), flag(consent.unmet, ActionType.SNOOZE)))
+            flag(g?.revokedSince, ActionType.SNOOZE), consent.source.name, flag(consent.unmet, ActionType.DISMISS), flag(consent.unmet, ActionType.SNOOZE),
+            p.optedInAt?.toEpochMilliseconds()))
     }
 
     /** The device copy with its queued revokes, read in one transaction. */
@@ -1106,7 +1116,8 @@ class LocalLedger(
         fun types(dismiss: Long, snooze: Long) = buildSet { if (dismiss == 1L) add(ActionType.DISMISS); if (snooze == 1L) add(ActionType.SNOOZE) }
         return LocalConsent(
             Participation(r.alarm_id, r.user_id, r.opted_in == 1L, r.revision, r.membership_epoch, r.snooze_minutes.toInt(), ActionScope.valueOf(r.dismiss_scope),
-                ActionScope.valueOf(r.snooze_scope), r.allow_remote_dismiss == 1L, r.allow_remote_snooze == 1L, r.dismiss_consent_epoch, r.snooze_consent_epoch),
+                ActionScope.valueOf(r.snooze_scope), r.allow_remote_dismiss == 1L, r.allow_remote_snooze == 1L, r.dismiss_consent_epoch, r.snooze_consent_epoch,
+                r.opted_in_at_ms?.let(::instant)),
             queuedConsentRevokes(ns, r.alarm_id),
             r.grant_base_revision?.let { base ->
                 PendingGrant(types(r.pending_grant_dismiss, r.pending_grant_snooze), base, types(r.grant_base_allow_dismiss, r.grant_base_allow_snooze),

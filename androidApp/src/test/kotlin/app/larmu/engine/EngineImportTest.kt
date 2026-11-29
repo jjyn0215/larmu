@@ -200,4 +200,49 @@ class EngineImportTest {
         assertEquals(listOf(id), imported(importRow()).alarms.map { it.localAlarmId })
         assertTrue(rig.core.alarmSummaries()!!.single().waiting)
     }
+
+    /**
+     * S24+ (2026-11-29, S1-d9): dismissed while this install's, moved to the account, signed out (the account's ledger goes)
+     * and in again: the snapshot says when the alarm came to the account, and the occurrence before that — dismissed here, never
+     * the account's — does not ring late. Tomorrow's rings as usual.
+     */
+    @Test fun aRingDismissedBeforeTheImportDoesNotRingAgainAfterSigningOutAndIn() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
+        val schedule = rig.ledger.loadRecord(local(), wake)!!.definition!!.schedule
+        rig.advance(kst("2026-10-20T07:00") - rig.clock.now)
+        val today = occ(wake, "2026-10-20T07:00")
+        rig.os.armed.remove(today); rig.core.onTrigger(today, TriggerKind.PLANNED)
+        assertTrue(rig.ringing.active.containsKey(today))
+        rig.advance(kotlin.time.Duration.parse("1m"))
+        rig.core.localAction(today, ActionType.DISMISS)
+        assertTrue(rig.ringing.active.isEmpty())
+        signedIn()
+        rig.core.moveToAccount(setOf(wake))
+        rig.advance(kotlin.time.Duration.parse("1m"))
+        val cameAt = rig.clock.now // the server took the import
+        assertTrue(rig.core.importAnswered(user, importRow().id, listOf(wake to (wake to 1L))))
+        rig.advance(kotlin.time.Duration.parse("1m"))
+        rig.core.endAccount(ns) // signed out: the account's occurrences and states go with its namespace
+        rig.advance(kotlin.time.Duration.parse("1m"))
+        assertTrue(rig.core.signIn(user, "android-1", 2, device))
+        val definition = AlarmDefinition(wake, AlarmScope.PERSONAL, user, null, "Wake", 1, schedule, ringableFrom = cameAt)
+        rig.core.applySnapshot(user, app.larmu.sync.AccountSnapshot(60, 2, device, true, emptyList(), listOf(ServerAlarm(definition)), emptyList()))
+        assertTrue(rig.ringing.active.isEmpty(), "07:00 was this install's and dismissed: no late ring")
+        assertFalse(today in rig.os.armed.keys)
+        assertTrue(occ(wake, "2026-10-21T07:00") in rig.os.armed.keys, "tomorrow rings")
+    }
+
+    /** S1-d9: joined a group alarm at 07:03 — its 07:00 was before I took part: no late ring here. */
+    @Test fun aGroupAlarmDoesNotRingWhatCameBeforeIJoined() {
+        signedIn()
+        rig.advance(kst("2026-10-20T07:05") - rig.clock.now)
+        val group = "99999999-9999-4999-8999-999999999999"
+        val study = "8c9e6679-7425-40de-944b-e07fc1f90ae8"
+        val definition = AlarmDefinition(study, AlarmScope.GROUP, null, group, "Study", 2, ScheduleVersion(1, kst("2026-10-01T00:00"), daily))
+        val joined = app.larmu.shared.domain.Participation(study, user, true, 3, 2, optedInAt = kst("2026-10-20T07:03"))
+        rig.core.applySnapshot(user, app.larmu.sync.AccountSnapshot(60, 1, device, true, emptyList(), listOf(ServerAlarm(definition, participation = joined, membershipEpoch = 2)), emptyList()))
+        assertTrue(rig.ringing.active.isEmpty(), "07:00 came before my opt-in")
+        assertFalse(occ(study, "2026-10-20T07:00") in rig.os.armed.keys)
+        assertTrue(occ(study, "2026-10-21T07:00") in rig.os.armed.keys)
+    }
 }

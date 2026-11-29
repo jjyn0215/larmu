@@ -15,6 +15,9 @@ CREATE TABLE alarm_definition (
   -- CONFIRMED = server state, LOCAL_PENDING = offline personal edit awaiting CAS on base_revision, CONFLICT = 409 to resolve.
   sync_state TEXT NOT NULL CHECK (sync_state IN ('CONFIRMED', 'LOCAL_PENDING', 'CONFLICT')),
   base_revision INTEGER,
+  -- (v13, S1-d9) when the alarm came to the account's server copy, if its schedule reaches back before that: an occurrence planned
+  -- at or before it is not the account's to ring unless something here recorded it (RingingContract.ringable). Null: no bound.
+  ringable_from_ms INTEGER,
   PRIMARY KEY (owner_ns, alarm_id)
 );
 

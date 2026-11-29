@@ -1,0 +1,63 @@
+-- v12 -> v13 (S1-d9): an alarm keeps when it came to the account's server copy (ringable_from_ms) and a participation when the
+-- member took part (opted_in_at_ms); the Reconciler plans nothing before the later of them that this device did not record.
+-- Existing rows know neither (null: no bound, as from a server before S1-d9). Both tables end in table constraints, where an
+-- added column would not land in the current DDL: renamed, created with the current DDL, copied, the old ones dropped
+-- (as 4.sqm). LedgerMigrationTest proves migrate(12->13) yields exactly the fresh v13 schema.
+ALTER TABLE alarm_definition RENAME TO alarm_definition_v12;
+
+CREATE TABLE alarm_definition (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('PERSONAL', 'GROUP')),
+  owner_user_id TEXT,
+  group_id TEXT,
+  title TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  schedule_version INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  sync_state TEXT NOT NULL CHECK (sync_state IN ('CONFIRMED', 'LOCAL_PENDING', 'CONFLICT')),
+  base_revision INTEGER,
+  ringable_from_ms INTEGER,
+  PRIMARY KEY (owner_ns, alarm_id)
+);
+
+INSERT INTO alarm_definition(owner_ns, alarm_id, scope, owner_user_id, group_id, title, revision, schedule_version, deleted_at_ms, sync_state, base_revision)
+SELECT owner_ns, alarm_id, scope, owner_user_id, group_id, title, revision, schedule_version, deleted_at_ms, sync_state, base_revision FROM alarm_definition_v12;
+
+DROP TABLE alarm_definition_v12;
+
+ALTER TABLE consent_state RENAME TO consent_state_v12;
+
+CREATE TABLE consent_state (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  opted_in INTEGER NOT NULL CHECK (opted_in IN (0, 1)),
+  revision INTEGER NOT NULL,
+  membership_epoch INTEGER,
+  snooze_minutes INTEGER NOT NULL,
+  dismiss_scope TEXT NOT NULL,
+  snooze_scope TEXT NOT NULL,
+  allow_remote_dismiss INTEGER NOT NULL CHECK (allow_remote_dismiss IN (0, 1)),
+  allow_remote_snooze INTEGER NOT NULL CHECK (allow_remote_snooze IN (0, 1)),
+  dismiss_consent_epoch INTEGER NOT NULL,
+  snooze_consent_epoch INTEGER NOT NULL,
+  pending_grant_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_dismiss IN (0, 1)),
+  pending_grant_snooze INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_snooze IN (0, 1)),
+  grant_base_revision INTEGER,
+  grant_base_allow_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (grant_base_allow_dismiss IN (0, 1)),
+  grant_base_allow_snooze INTEGER NOT NULL DEFAULT 0 CHECK (grant_base_allow_snooze IN (0, 1)),
+  grant_revoked_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (grant_revoked_dismiss IN (0, 1)),
+  grant_revoked_snooze INTEGER NOT NULL DEFAULT 0 CHECK (grant_revoked_snooze IN (0, 1)),
+  source TEXT NOT NULL DEFAULT 'SNAPSHOT' CHECK (source IN ('SNAPSHOT', 'LOCAL_REVOKE', 'EXPLICIT')),
+  unmet_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (unmet_dismiss IN (0, 1)),
+  unmet_snooze INTEGER NOT NULL DEFAULT 0 CHECK (unmet_snooze IN (0, 1)),
+  opted_in_at_ms INTEGER,
+  PRIMARY KEY (owner_ns, alarm_id, user_id),
+  CHECK ((pending_grant_dismiss = 0 AND pending_grant_snooze = 0) = (grant_base_revision IS NULL))
+);
+
+INSERT INTO consent_state(owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope, allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_grant_dismiss, pending_grant_snooze, grant_base_revision, grant_base_allow_dismiss, grant_base_allow_snooze, grant_revoked_dismiss, grant_revoked_snooze, source, unmet_dismiss, unmet_snooze)
+SELECT owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope, allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_grant_dismiss, pending_grant_snooze, grant_base_revision, grant_base_allow_dismiss, grant_base_allow_snooze, grant_revoked_dismiss, grant_revoked_snooze, source, unmet_dismiss, unmet_snooze FROM consent_state_v12;
+
+DROP TABLE consent_state_v12;

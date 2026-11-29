@@ -53,7 +53,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(12, AlarmDatabase.Schema.version)
+        assertEquals(13, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -315,6 +315,20 @@ class LedgerMigrationTest {
             val ledger = LocalLedger(AlarmDatabase(d))
             assertEquals(DeviceAlarmSetting("a1", RingingModeSetting.VIBRATE_ONLY, false), ledger.deviceSetting("account:u1", "a1"))
             assertEquals(null, ledger.bindingRevision("account:u1", "a1"))
+        }
+    }
+
+    /**
+     * v12→v13 (S1-d9): an alarm keeps when it came to the account's server copy and a participation when the member took part;
+     * rows from before know neither (no bound, as from an older server).
+     */
+    @Test fun migrationFromV12KeepsRowsWithoutTheS1d9Bounds() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 12)
+            AlarmDatabase.Schema.migrate(d, 12, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
         }
     }
 }

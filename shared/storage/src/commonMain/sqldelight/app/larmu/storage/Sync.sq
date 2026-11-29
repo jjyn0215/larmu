@@ -49,6 +49,8 @@ CREATE TABLE consent_state (
   source TEXT NOT NULL DEFAULT 'SNAPSHOT' CHECK (source IN ('SNAPSHOT', 'LOCAL_REVOKE', 'EXPLICIT')),
   unmet_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (unmet_dismiss IN (0, 1)),
   unmet_snooze INTEGER NOT NULL DEFAULT 0 CHECK (unmet_snooze IN (0, 1)),
+  -- (v13, S1-d9) when this member took part in the group alarm (the server's): nothing before it is theirs to ring. Null: no bound.
+  opted_in_at_ms INTEGER,
   PRIMARY KEY (owner_ns, alarm_id, user_id),
   CHECK ((pending_grant_dismiss = 0 AND pending_grant_snooze = 0) = (grant_base_revision IS NULL))
 );
