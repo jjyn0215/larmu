@@ -36,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -57,7 +56,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.theme.LocalReduceMotion
 import app.larmu.ui.theme.Motion
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 
 /** For screens that want shared elements (구슬·카드 시각·FAB→다이얼): the host's layout and the screen's own scope. */
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -78,19 +77,23 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
     val seekable = remember { SeekableTransitionState(navigator.top) }
     val transition = rememberTransition(seekable, label = "nav")
     val gesture = remember { BackGestureState() }
-    val scope = rememberCoroutineScope()
     val saveable = rememberSaveableStateHolder()
     val stores = entryStores()
 
-    // Plain navigation: animate to the new top (a committed gesture already stands there).
-    LaunchedEffect(navigator) {
-        snapshotFlow { navigator.top }.collect { top ->
-            if (!gesture.active && (seekable.currentState != top || seekable.targetState != top)) seekable.animateTo(top)
-        }
-    }
-    LaunchedEffect(seekable, gesture) {
-        snapshotFlow { gesture.target to gesture.progress }.collect { (target, p) ->
-            if (target != null && gesture.active && !gesture.releasing) seekable.seekTo(p * BACK_SHARE, target)
+    // One coroutine drives the transition (S24+ report, 2026-11-29): a seek or an animation started from another coroutine
+    // cancels the coroutine of the one it interrupts (the transition's MutatorMutex), and an effect cancelled so never ran
+    // again — the stack moved on while the screen stayed. Here a newer drive only replaces the one in this same flow: plain
+    // navigation follows the stack's top, the finger seeks, a cancel or commit settles and then the stack's top is followed again.
+    LaunchedEffect(navigator, seekable, gesture) {
+        snapshotFlow { gesture.drive(navigator.top) }.collectLatest { d ->
+            when (d) {
+                is BackDrive.Follow -> if (seekable.currentState != d.top || seekable.targetState != d.top) seekable.animateTo(d.top)
+                is BackDrive.Seek -> seekable.seekTo(d.fraction, d.target)
+                is BackDrive.Settle -> {
+                    seekable.animateTo(d.to, if (d.commit) tween(BACK_COMMIT_MILLIS, easing = Motion.emphasizedAccelerate) else Motion.spring(Motion.springs.back))
+                    gesture.clear() // then the stack's top, wherever further backs took it
+                }
+            }
         }
     }
     // Entry lifecycles: the top follows the activity, everything else stays CREATED (A1 review M-a).
@@ -128,27 +131,13 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
             }
             gesture.progress = p.fraction
         },
-        onCancel = {
-            if (gesture.active && !gesture.releasing) scope.launch {
-                gesture.releasing = true
-                seekable.animateTo(navigator.top, Motion.spring(Motion.springs.back))
-                gesture.clear()
-                if (seekable.currentState != navigator.top) seekable.animateTo(navigator.top)
-            }
-        },
+        // Back to the screen as the stack has it now (a tab chosen meanwhile included).
+        onCancel = { if (gesture.dragging) gesture.settle(navigator.top, commit = false) },
         onBack = {
-            val target = gesture.target
-            if (gesture.active && !gesture.releasing && target != null) {
-                // Pop now, so every back counts (A1 review L5); the seek then finishes on screen.
-                gesture.releasing = true
-                navigator.back()
-                scope.launch {
-                    seekable.animateTo(target, tween(BACK_COMMIT_MILLIS, easing = Motion.emphasizedAccelerate))
-                    gesture.clear()
-                    // Another back while this one settled: go on to the screen it reached.
-                    if (seekable.currentState != navigator.top) seekable.animateTo(navigator.top)
-                }
-            } else navigator.back()
+            // Pop now, so every back counts (A1 review L5); the seek then finishes on screen, onto what the pop left on top.
+            val dragging = gesture.dragging
+            navigator.back()
+            if (dragging) gesture.settle(navigator.top, commit = true)
         },
     )
 
@@ -214,6 +203,13 @@ private const val BACK_TOTAL_MILLIS = 1000
 private const val BACK_HOLD_MILLIS = 800
 private const val BACK_COMMIT_MILLIS = 160
 
+/** What the host's one transition coroutine does now ([BackGestureState.drive]). */
+internal sealed interface BackDrive {
+    data class Follow(val top: NavEntry) : BackDrive
+    data class Seek(val target: NavEntry, val fraction: Float) : BackDrive
+    data class Settle(val to: NavEntry, val commit: Boolean) : BackDrive
+}
+
 @Stable
 internal class BackGestureState {
     /** The screen being left and the one it goes back to. */
@@ -221,11 +217,19 @@ internal class BackGestureState {
     var target by mutableStateOf<NavEntry?>(null)
     var progress by mutableFloatStateOf(0f)
     var fromLeftEdge by mutableStateOf(true)
-    var releasing by mutableStateOf(false)
+    /** Released (cancelled or committed): the screen the gesture settles on. */
+    private var settleTo by mutableStateOf<NavEntry?>(null)
+    private var commit by mutableStateOf(false)
     val active: Boolean get() = target != null
+    val releasing: Boolean get() = settleTo != null
+    val dragging: Boolean get() = active && !releasing
 
-    fun start(leaving: NavEntry, to: NavEntry, leftEdge: Boolean) { from = leaving; target = to; fromLeftEdge = leftEdge; progress = 0f; releasing = false }
-    fun clear() { from = null; target = null; progress = 0f; releasing = false }
+    fun start(leaving: NavEntry, to: NavEntry, leftEdge: Boolean) { from = leaving; target = to; fromLeftEdge = leftEdge; progress = 0f; settleTo = null }
+    fun settle(to: NavEntry, commit: Boolean) { this.commit = commit; settleTo = to }
+    fun clear() { from = null; target = null; progress = 0f; settleTo = null }
+
+    fun drive(top: NavEntry): BackDrive = settleTo?.let { BackDrive.Settle(it, commit) }
+        ?: target?.let { BackDrive.Seek(it, progress * BACK_SHARE) } ?: BackDrive.Follow(top)
 }
 
 private fun AnimatedContentTransitionScope<NavEntry>.spec(navigator: Navigator, gesture: BackGestureState, reduce: Boolean, density: Density): ContentTransform {

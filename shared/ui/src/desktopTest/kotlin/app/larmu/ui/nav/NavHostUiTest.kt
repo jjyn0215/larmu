@@ -225,4 +225,100 @@ class NavHostUiTest {
             assertTrue(onAllNodes(hasTestTag("orb settings")).fetchSemanticsNodes().isEmpty())
         }
     }
+
+    /**
+     * S24+ report (2026-11-29): after a back gesture the screen showed 오늘 while the tab bar (the stack) said 함께, and back
+     * stayed the app's. What shows must be the stack's top once it settles — whatever came in between: a gesture during a
+     * push or tab animation, a commit during one, a tab chosen during a gesture or its commit, backs in a row, a cancel then a
+     * commit — and back is the app's only while there is something to go back to.
+     */
+    private fun SkikoComposeUiTest.settledOn(nav: Navigator, back: FakeBack, step: String) {
+        mainClock.autoAdvance = true
+        waitForIdle()
+        val keys = listOf("today", "together", "history", "settings", "edit", "devices")
+        val top = nav.top.route.key
+        assertTrue(shown("$top taps=0"), "$step: the stack's top $top shows")
+        keys.filter { it != top }.forEach { assertFalse(shown("$it taps=0"), "$step: $it is not left on screen (top $top)") }
+        assertEquals(nav.canGoBack, back.enabled, "$step: back is the app's only with something to go back to")
+    }
+
+    private fun SkikoComposeUiTest.gesture(back: FakeBack, vararg fractions: Float) {
+        for (f in fractions) { back.progress!!(BackProgress(f, fromLeftEdge = true)); mainClock.advanceTimeBy(16) }
+    }
+
+    @Test fun aGestureDuringAPushStillLetsLaterNavigationShow() {
+        val back = FakeBack()
+        val nav = Navigator.start()
+        host(back, nav, mutableListOf()) {
+            mainClock.autoAdvance = false
+            nav.push(Route.Settings)
+            mainClock.advanceTimeBy(48) // the push is still animating
+            gesture(back, 0.2f, 0.5f)
+            back.commit!!()
+            settledOn(nav, back, "back during the push")
+            nav.selectTab(Route.Together)
+            settledOn(nav, back, "a tab chosen after it")
+            nav.push(Route.Devices)
+            settledOn(nav, back, "a push after it")
+            back.commit!!()
+            settledOn(nav, back, "a key back after it")
+        }
+    }
+
+    @Test fun aCommitDuringATabSwitchStillLetsLaterNavigationShow() {
+        val back = FakeBack()
+        val nav = Navigator.start()
+        host(back, nav, mutableListOf()) {
+            nav.selectTab(Route.Together)
+            settledOn(nav, back, "함께")
+            nav.push(Route.Settings)
+            settledOn(nav, back, "a screen over 함께")
+            gesture(back, 0.3f, 0.6f)
+            mainClock.autoAdvance = false
+            nav.selectTab(Route.History) // a tab chosen while the finger is down
+            mainClock.advanceTimeBy(32)
+            back.commit!!()
+            settledOn(nav, back, "a tab chosen during the gesture")
+            mainClock.autoAdvance = false
+            nav.selectTab(Route.Together)
+            mainClock.advanceTimeBy(40) // the tab switch still animates
+            gesture(back, 0.4f)
+            back.commit!!()
+            mainClock.advanceTimeBy(40) // the commit still animates
+            nav.selectTab(Route.History)
+            settledOn(nav, back, "a tab chosen during the commit")
+            nav.selectTab(Route.Today)
+            settledOn(nav, back, "오늘 again")
+        }
+    }
+
+    @Test fun backsInARowCancelsAndCommitsLandOnTheStack() {
+        val back = FakeBack()
+        val nav = Navigator.start()
+        host(back, nav, mutableListOf()) {
+            nav.push(Route.Settings); settledOn(nav, back, "settings")
+            nav.push(Route.Edit()); settledOn(nav, back, "edit")
+            mainClock.autoAdvance = false
+            gesture(back, 0.2f, 0.4f)
+            back.cancel!!()
+            mainClock.advanceTimeBy(24) // the cancel still springs back
+            gesture(back, 0.3f)
+            back.commit!!()
+            mainClock.advanceTimeBy(24)
+            gesture(back, 0.5f)
+            back.commit!!()
+            mainClock.advanceTimeBy(24)
+            back.commit!!() // 오늘 root: the system's
+            settledOn(nav, back, "three backs and a cancel")
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+            nav.selectTab(Route.History)
+            settledOn(nav, back, "기록 after them")
+            gesture(back, 0.5f)
+            back.cancel!!()
+            settledOn(nav, back, "cancelled at 기록")
+            gesture(back, 0.5f)
+            back.commit!!()
+            settledOn(nav, back, "기록 → 오늘")
+        }
+    }
 }

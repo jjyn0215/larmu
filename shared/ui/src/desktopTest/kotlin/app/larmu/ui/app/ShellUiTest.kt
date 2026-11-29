@@ -20,6 +20,7 @@ import app.larmu.ui.accessibleName
 import app.larmu.ui.components.LarmuSnackbarState
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
+import app.larmu.ui.nav.isTab
 import app.larmu.ui.platform.ConnectivityPort
 import app.larmu.ui.platform.PreviewEngine
 import app.larmu.ui.platform.PreviewPorts
@@ -73,6 +74,126 @@ class ShellUiTest {
     }
 
     private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+
+    /**
+     * Back as Android's OnBackPressedDispatcher hands it out: every handler the screens compose is registered in composition
+     * order, the last enabled one gets the back, a gesture stays with the handler it started on, and with none enabled the
+     * system takes it (home).
+     */
+    private class DispatcherBack : app.larmu.ui.platform.BackPort {
+        private class Callback(var enabled: Boolean, var progress: ((app.larmu.ui.platform.BackProgress) -> Unit)?, var cancel: (() -> Unit)?, var back: () -> Unit)
+        private val callbacks = mutableListOf<Callback>()
+        private var gesture: Callback? = null
+
+        @androidx.compose.runtime.Composable override fun Handler(enabled: Boolean, onBack: () -> Unit) = register(enabled, null, null, onBack)
+
+        @androidx.compose.runtime.Composable
+        override fun PredictiveHandler(enabled: Boolean, onProgress: (app.larmu.ui.platform.BackProgress) -> Unit, onCancel: () -> Unit, onBack: () -> Unit) =
+            register(enabled, onProgress, onCancel, onBack)
+
+        @androidx.compose.runtime.Composable
+        private fun register(enabled: Boolean, progress: ((app.larmu.ui.platform.BackProgress) -> Unit)?, cancel: (() -> Unit)?, back: () -> Unit) {
+            val cb = remember { Callback(enabled, progress, cancel, back) }
+            androidx.compose.runtime.SideEffect { cb.enabled = enabled; cb.progress = progress; cb.cancel = cancel; cb.back = back }
+            androidx.compose.runtime.DisposableEffect(cb) { callbacks += cb; onDispose { callbacks -= cb; if (gesture == cb) gesture = null } }
+        }
+
+        /** Whether the app takes back now (else the system: home). */
+        val appTakes: Boolean get() = callbacks.any { it.enabled }
+
+        fun drag(fraction: Float) {
+            val cb = gesture ?: callbacks.lastOrNull { it.enabled }?.also { gesture = it } ?: return
+            cb.progress?.invoke(app.larmu.ui.platform.BackProgress(fraction, fromLeftEdge = true))
+        }
+        fun cancel() { gesture?.cancel?.invoke(); gesture = null }
+        /** A gesture's release or a key back. False when the system took it. */
+        fun back(): Boolean {
+            val cb = gesture ?: callbacks.lastOrNull { it.enabled } ?: return false
+            gesture = null
+            cb.back()
+            return true
+        }
+    }
+
+    /** What shows of each place, to tell them apart on screen. */
+    private val marks = mapOf(Route.Today to "10월 23일 금요일", Route.Together to "함께 깨우고, 각자 끄기", Route.History to "최근 7일", Route.Settings to "계정·설정", Route.Edit() to "새 알람")
+
+    private fun SkikoComposeUiTest.hasPart(text: String) = onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    /** Settled: what shows is the stack's top, the selected tab is the stack's tab, and back is the app's only with somewhere to go. */
+    private fun SkikoComposeUiTest.settled(nav: Navigator, back: DispatcherBack, step: String, appTakes: Boolean = nav.canGoBack) {
+        mainClock.autoAdvance = true
+        waitForIdle()
+        val top = nav.top.route
+        assertTrue(hasPart(marks.getValue(top)), "$step: ${top.key} shows")
+        marks.filterKeys { it != top }.forEach { (route, mark) -> assertFalse(hasPart(mark), "$step: ${route.key} is not left on screen (top ${top.key})") }
+        val selected = tabs().map { it.config[SemanticsProperties.Selected] }
+        if (top.isTab) assertEquals(Route.tabs.map { it == nav.currentTab }, selected, "$step: the selected tab is the stack's")
+        else assertTrue(selected.isEmpty(), "$step: no tab bar over a pushed screen")
+        assertEquals(appTakes, back.appTakes, "$step: back is the app's only with somewhere to go")
+    }
+
+    private fun SkikoComposeUiTest.tap(tab: String) = onAllNodes(hasText(tab) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))[0].performClick()
+
+    /** S24+ report (2026-11-29): tab switches, pushes, backs in a row and predictive back cancelled then committed, through the whole app. */
+    @Test fun whatShowsIsTheStackAndTheTabThroughBacksAndTabs() = withLocale("ko") {
+        val nav = Navigator.start()
+        val back = DispatcherBack()
+        runSkikoComposeUiTest(size = Size(720f, 1600f), density = Density(2f)) {
+            setContent {
+                val ports = remember { PreviewPorts(engine = engine(emptySet()), back = back) }
+                LarmuAppForTest(ports, ThemeMode.FOLLOW_SKY, nav, clockAt("2026-10-23T07:30:00Z")) { }
+            }
+            settled(nav, back, "start")
+            tap("함께"); settled(nav, back, "함께")
+            onNodeWithContentDescription("계정·설정 (로그인 전)").performClick(); settled(nav, back, "settings over 함께")
+            mainClock.autoAdvance = false
+            assertTrue(runOnUiThread { back.back() }); mainClock.advanceTimeBy(40)
+            assertTrue(runOnUiThread { back.back() }) // back again while the first still animates: 함께 → 오늘
+            settled(nav, back, "two backs in a row")
+            assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
+            assertFalse(runOnUiThread { back.back() }, "오늘 root: the system's")
+            tap("기록"); mainClock.autoAdvance = false; mainClock.advanceTimeBy(40)
+            runOnUiThread { back.drag(0.3f) }; mainClock.advanceTimeBy(16); runOnUiThread { back.drag(0.6f) }; mainClock.advanceTimeBy(16)
+            runOnUiThread { back.cancel() }; mainClock.advanceTimeBy(24)
+            runOnUiThread { back.drag(0.5f) }; mainClock.advanceTimeBy(16)
+            assertTrue(runOnUiThread { back.back() })
+            settled(nav, back, "a gesture during the tab switch, cancelled, then committed")
+            onNodeWithContentDescription("알람 추가").performClick(); mainClock.autoAdvance = false; mainClock.advanceTimeBy(48)
+            runOnUiThread { back.drag(0.4f) }; mainClock.advanceTimeBy(16)
+            assertTrue(runOnUiThread { back.back() })
+            settled(nav, back, "a gesture during the push to the editor")
+            tap("함께"); settled(nav, back, "a tab after it")
+            tap("오늘"); settled(nav, back, "오늘 after it")
+            onNodeWithContentDescription("알람 추가").performClick(); settled(nav, back, "the editor")
+            assertTrue(runOnUiThread { back.back() }); settled(nav, back, "back from the editor (nothing changed)")
+        }
+    }
+
+    /** A sheet takes back before the screen; closed, back goes on as the stack says, and at the 오늘 root it is the system's. */
+    @Test fun aSheetTakesBackFirstThenTheStack() = withLocale("ko") {
+        val nav = Navigator.start()
+        val back = DispatcherBack()
+        runSkikoComposeUiTest(size = Size(720f, 1600f), density = Density(2f)) {
+            setContent {
+                val ports = remember { PreviewPorts(engine = engine(setOf(ReadinessIssue.NOTIFICATIONS)), back = back) }
+                LarmuAppForTest(ports, ThemeMode.FOLLOW_SKY, nav, clockAt("2026-10-23T07:30:00Z")) { }
+            }
+            settled(nav, back, "start")
+            onNodeWithContentDescription("울림 준비 상태 · 확인 필요 1개").performClick()
+            waitForIdle()
+            assertTrue(back.appTakes, "the open sheet takes back at the 오늘 root")
+            runOnUiThread { back.drag(0.5f) }; mainClock.advanceTimeBy(16); runOnUiThread { back.cancel() }
+            waitForIdle()
+            assertTrue(hasPart("거부해도 알람은 편집할 수 있어요"), "a cancelled gesture leaves the sheet open")
+            assertTrue(runOnUiThread { back.back() })
+            waitForIdle()
+            assertFalse(hasPart("거부해도 알람은 편집할 수 있어요"), "back closed the sheet")
+            settled(nav, back, "the sheet closed")
+            tap("기록"); settled(nav, back, "기록")
+            assertTrue(runOnUiThread { back.back() }); settled(nav, back, "기록 → 오늘")
+        }
+    }
     private fun SkikoComposeUiTest.tabs() = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).fetchSemanticsNodes()
 
     @Test fun tabBarAndFabFollowTheRoute() = withLocale("ko") {
