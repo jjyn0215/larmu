@@ -754,8 +754,11 @@ private fun ConsentRejections(ports: PlatformPorts, actions: ShellActions) {
 internal fun showTabBar(top: Route, todayIsToday: Boolean, imeVisible: Boolean): Boolean =
     top.isTab && !(top == Route.Today && !todayIsToday) && !imeVisible
 
-/** The FAB: on 오늘 itself only, and not while the keyboard shows. */
-internal fun showFab(top: Route, todayIsToday: Boolean, imeVisible: Boolean): Boolean = top == Route.Today && todayIsToday && !imeVisible
+/**
+ * The FAB (새 알람): on every tab root (2026-11-29 decision: 오늘·함께·기록), hidden on pushed screens and while the keyboard
+ * shows — and on the 오늘 root while it is 첫 시작 ([todayIsToday] false), whose own 알람 만들기 is the way in.
+ */
+internal fun showFab(top: Route, todayIsToday: Boolean, imeVisible: Boolean): Boolean = showTabBar(top, todayIsToday, imeVisible)
 
 /** What the screens of the shell call back into: navigation, the readiness sheet, the test ring and snackbars. */
 private class ShellActions(

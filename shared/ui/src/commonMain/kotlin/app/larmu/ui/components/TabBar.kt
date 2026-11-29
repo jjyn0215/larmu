@@ -2,16 +2,20 @@ package app.larmu.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -77,7 +81,8 @@ data class TabItem(val icon: LarmuIcon, val label: String)
 /**
  * Floating glass pill tab bar (ANDROID-CONVENTIONS 5, css `.tabbar`): above the gesture/3-button navigation bar plus
  * 10dp, a sliding indicator (tab spring + squash), 56dp tabs with icon and label (`Role.Tab`, selected state). [fab] sits
- * at the end on the 오늘 tab. Shown on tab roots only; it slides in from 28dp below and leaves the same way.
+ * at the end on every tab root (2026-11-29 decision); the pill's width follows it with the nav spring (motion.js: flex-basis).
+ * Shown on tab roots only; it slides in from 28dp below and leaves the same way.
  */
 @Composable
 fun BoxScope.FloatingTabBar(
@@ -101,9 +106,9 @@ fun BoxScope.FloatingTabBar(
         Box(Modifier.fillMaxWidth()) {
             BottomFade(Modifier.align(Alignment.BottomCenter))
             // At the bottom of the fade, not at its top (emulator 2026-10-29: the bar floated ~70dp up with the inset).
+            // No row spacing: the FAB brings its 10dp gap with it, so the pill's width changes as one motion when it comes and goes.
             Row(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = navigationBottom() + 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TabPill(tabs, selected, onSelect, Modifier.weight(1f))
@@ -183,8 +188,10 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
 }
 
 /**
- * Add button (css `.fab`): 68dp accent circle, + icon, named by [label]. It pops in (scale .4, -90° → upright, pop
- * spring, 140 ms late) when 오늘 shows and spins out when it leaves.
+ * Add button (css `.fab`): 68dp accent circle, + icon, named by [label], with the 10dp gap before it. Its place opens and
+ * closes with the nav spring, so the tab pill beside it narrows and widens smoothly (motion.js `MO.diff`: the pill's
+ * flex-basis on `nav`); the circle pops in (scale .4, -90° → upright, pop spring, 140 ms late) and spins out (160 ms).
+ * Reduced motion: the place changes at once and the circle only fades in.
  */
 @Composable
 fun Fab(label: String, onClick: () -> Unit, icon: LarmuIcon, visible: Boolean = true) {
@@ -193,15 +200,20 @@ fun Fab(label: String, onClick: () -> Unit, icon: LarmuIcon, visible: Boolean = 
     val popMillis = Motion.springMillis(Motion.springs.pop)
     AnimatedVisibility(
         visible,
-        enter = if (reduce) fadeIn(tween(Motion.REDUCED_FADE_MILLIS)) else scaleIn(tween(popMillis, 140, Motion.springEasing(Motion.springs.pop)), initialScale = 0.4f) +
-            fadeIn(tween(popMillis, 140, Motion.springEasing(Motion.springs.pop))),
-        exit = if (reduce) fadeOut(tween(Motion.REDUCED_FADE_MILLIS)) else scaleOut(tween(160, easing = Motion.accelerate), targetScale = 0.4f) + fadeOut(tween(160, easing = Motion.accelerate)),
+        enter = if (reduce) EnterTransition.None else expandHorizontally(Motion.spring(Motion.springs.nav), expandFrom = Alignment.Start, clip = false),
+        exit = if (reduce) ExitTransition.None else shrinkHorizontally(Motion.spring(Motion.springs.nav), shrinkTowards = Alignment.Start, clip = false),
     ) {
         val spin = transition.animateFloat(label = "fab spin", transitionSpec = { if (reduce) snap() else tween(popMillis, 140, Motion.springEasing(Motion.springs.pop)) }) { state ->
             when (state) { EnterExitState.PreEnter -> -90f; EnterExitState.Visible -> 0f; EnterExitState.PostExit -> 90f }
         }
         Box(
             Modifier
+                .padding(start = 10.dp)
+                .animateEnterExit(
+                    enter = if (reduce) fadeIn(tween(Motion.REDUCED_FADE_MILLIS)) else scaleIn(tween(popMillis, 140, Motion.springEasing(Motion.springs.pop)), initialScale = 0.4f) +
+                        fadeIn(tween(popMillis, 140, Motion.springEasing(Motion.springs.pop))),
+                    exit = if (reduce) ExitTransition.None else scaleOut(tween(160, easing = Motion.accelerate), targetScale = 0.4f) + fadeOut(tween(160, easing = Motion.accelerate)),
+                )
                 .size(68.dp)
                 .graphicsLayer { rotationZ = spin.value }
                 .dropShadow(CircleShape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.22f), offset = DpOffset(0.dp, 10.dp)))

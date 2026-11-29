@@ -1214,7 +1214,8 @@
       pill.append(h('button', { class: 'tab', 'aria-current': r === k ? 'page' : null, 'data-k': 'tab-' + k, onclick: () => M.go(k) }, icon(ic, 22), h('span', null, t('tabs.' + k))));
     });
     nav.append(pill);
-    if (r === 'today') nav.append(h('button', { class: 'fab', 'aria-label': t('fab.add'), 'data-k': 'fab', 'data-vt-dial': 'new', onclick: () => M.go('edit', {}) }, icon('plus', 28)));
+    // 사용자 결정 2026-11-29: 새 알람 버튼은 탭 루트 세 곳(오늘·함께·기록) 모두.
+    nav.append(h('button', { class: 'fab', 'aria-label': t('fab.add'), 'data-k': 'fab', 'data-vt-dial': 'new', onclick: () => M.go('edit', {}) }, icon('plus', 28)));
     return nav;
   };
 })();
