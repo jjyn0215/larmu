@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,13 +161,13 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
                 ) {
                     saveable.SaveableStateProvider(entry.id) {
                         ProvideEntryOwner(entry, stores) {
-                            CompositionLocalProvider(LocalNavAnimatedScope provides this@AnimatedContent) { content(entry) }
+                            CompositionLocalProvider(LocalNavAnimatedScope provides this@AnimatedContent, LocalBackGestureActive provides gesture.active) { content(entry) }
                         }
                     }
                 }
             }
       }
-      if (gesture.active && !reduce) BackArrow(gesture.progress, gesture.fromLeftEdge, Modifier.align(if (gesture.fromLeftEdge) Alignment.CenterStart else Alignment.CenterEnd))
+      if (gesture.active && !reduce) BackArrow(gesture.progress, gesture.fromLeftEdge, gesture.releasing, Modifier.align(if (gesture.fromLeftEdge) Alignment.CenterStart else Alignment.CenterEnd))
     }
 }
 
@@ -178,28 +179,33 @@ private fun SharedLayout(content: @Composable () -> Unit) {
     SharedTransitionLayout(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalSharedTransitionScope provides this, content = content) }
 }
 
+/** Whether a predictive back gesture drives the screens now: shared elements stand aside (design main.js: no View Transitions for `back`). */
+val LocalBackGestureActive = compositionLocalOf { false }
+
 /**
- * The same object across screens (design/final 공유 요소: 구슬·카드 시각, spring(0.42, 0.9) 392 ms). Following the
- * host's transition, it also follows the predictive back gesture. Outside a host it does nothing.
+ * Whether a shared element may join the transition [scope] is in: never with reduced motion or during a back gesture
+ * (design/final draws neither with View Transitions); [forwardOnly] only on the way in (the new alarm's dial: no morph back
+ * into the FAB on save or close, 2026-11-30 decision); and not when it first appears after its screen's transition has
+ * begun (a screen still loading) — matched late, it would jump from wherever the other one has got to.
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun Modifier.sharedNavElement(key: Any): Modifier {
-    val shared = LocalSharedTransitionScope.current ?: return this
-    val scope = LocalNavAnimatedScope.current ?: return this
-    return with(shared) { this@sharedNavElement.sharedElement(rememberSharedContentState(key), scope, boundsTransform = { _, _ -> Motion.spring(Motion.springs.shared) }) }
+private fun shareable(scope: AnimatedVisibilityScope, forwardOnly: Boolean): Boolean {
+    val t = scope.transition
+    val late = remember { t.isRunning && t.targetState == EnterExitState.Visible && t.playTimeNanos > 0L }
+    if (LocalReduceMotion.current || LocalBackGestureActive.current || late) return false
+    return !(forwardOnly && t.targetState == EnterExitState.PostExit)
 }
 
 /**
  * Bounds that morph into another element (FAB → 다이얼), each side drawing its own content: the one leaving fades out in
- * 200 ms, the one coming fades in over 320 ms after 80 (motion.css `vt-dial`). Not with reduced motion (no View Transitions).
+ * 200 ms, the one coming fades in over 320 ms after 80 (motion.css `vt-dial`). [forwardOnly]: only while its screen comes in.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun Modifier.sharedNavBounds(key: Any, scope: AnimatedVisibilityScope? = LocalNavAnimatedScope.current): Modifier {
+fun Modifier.sharedNavBounds(key: Any, scope: AnimatedVisibilityScope? = LocalNavAnimatedScope.current, forwardOnly: Boolean = false): Modifier {
     val shared = LocalSharedTransitionScope.current ?: return this
     val visibility = scope ?: return this
-    if (LocalReduceMotion.current) return this
+    if (!shareable(visibility, forwardOnly)) return this
     return with(shared) {
         this@sharedNavBounds.sharedBounds(rememberSharedContentState(key), visibility, enter = fadeIn(tween(320, delayMillis = 80, easing = LinearEasing)),
             exit = fadeOut(tween(200, easing = LinearEasing)), boundsTransform = { _, _ -> Motion.spring(Motion.springs.morph) })
@@ -208,14 +214,14 @@ fun Modifier.sharedNavBounds(key: Any, scope: AnimatedVisibilityScope? = LocalNa
 
 /**
  * The same object at two sizes (구슬, 카드 시각 → 편집기 시각): bounds on the shared spring, each side drawn scaled into them and
- * crossfading — what View Transitions do with the two images of a named element. Not with reduced motion.
+ * crossfading — what View Transitions do with the two images of a named element. Both ways ([shareable] says when not).
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun Modifier.sharedNavMorph(key: Any): Modifier {
     val shared = LocalSharedTransitionScope.current ?: return this
     val scope = LocalNavAnimatedScope.current ?: return this
-    if (LocalReduceMotion.current) return this
+    if (!shareable(scope, forwardOnly = false)) return this
     val fade = Motion.springMillis(Motion.springs.shared)
     return with(shared) {
         this@sharedNavMorph.sharedBounds(rememberSharedContentState(key), scope, enter = fadeIn(tween(fade, easing = LinearEasing)), exit = fadeOut(tween(fade, easing = LinearEasing)),
@@ -296,7 +302,7 @@ internal fun screenMotion(change: NavChange, from: Route, to: Route, reduce: Boo
 
 private fun AnimatedContentTransitionScope<NavEntry>.spec(navigator: Navigator, gesture: BackGestureState, reduce: Boolean, density: Density): ContentTransform {
     fun Int.dpPx(): Int = with(density) { this@dpPx.dp.roundToPx() }
-    if (gesture.active) return backSpec(gesture.fromLeftEdge, reduce, (if (gesture.fromLeftEdge) 20 else -20).dpPx())
+    if (gesture.active) return backSpec(reduce, (if (gesture.fromLeftEdge) 20 else -20).dpPx())
     val m = screenMotion(navigator.lastChange, initialState.route, targetState.route, reduce)
     if (m.reduced) return fadeIn(tween(REDUCED_SCREEN_FADE_MILLIS, easing = LinearEasing)) togetherWith fadeOut(snap())
     val nav = Motion.springEasing(Motion.springs.nav)
@@ -314,7 +320,7 @@ private fun AnimatedContentTransitionScope<NavEntry>.spec(navigator: Navigator, 
  * leaving screen scale 1 → .9 and X ±20 dp while dragging, then .86 and fading out; the previous screen opacity .35 → 1
  * and scale .96 → 1, drawn underneath. Reduced motion: no movement, the current screen only fades to half.
  */
-private fun backSpec(leftEdge: Boolean, reduce: Boolean, shiftPx: Int): ContentTransform {
+private fun backSpec(reduce: Boolean, shiftPx: Int): ContentTransform {
     if (reduce) {
         return ContentTransform(
             EnterTransition.None,

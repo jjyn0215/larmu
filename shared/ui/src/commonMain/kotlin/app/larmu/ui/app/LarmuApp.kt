@@ -68,6 +68,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -376,8 +377,9 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
                     selected = navigator.currentTab.tabIndex,
                     onSelect = { navigator.selectTab(Route.tabs[it]) },
                     fab = {
+                        // Its morph into the new alarm's dial goes only that way (2026-11-30 decision: none back on save or close).
                         Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime),
-                            sharedKey = SharedKeys.NEW_DIAL.takeIf { navigator.currentTab == Route.Today })
+                            sharedKey = SharedKeys.NEW_DIAL, morphing = top.route == Route.Edit(), modifier = Modifier.align(Alignment.CenterEnd))
                     },
                 )
             }

@@ -222,6 +222,14 @@ fun EditorScreen(
         ) {
             LarmuButton(stringResource(Res.string.common_save), { model.save(defaultTitle) }, size = ButtonSize.SMALL, enabled = draft != null)
         }
+        // Still being read: the card's time where the dial will be, so the card's time has something to become in the first
+        // frame (design `data-vt-time`; matched later it would jump). Not interactive; the editor replaces it as it is.
+        if (draft == null && item != null) {
+            val shown = remember(item) { Draft(item.id, item.title, item.time.hour, item.time.minute, item.weekdays, item.zoneId, item.enabled) }
+            Column(Modifier.fillMaxWidth().padding(start = Dimens.gutter, end = Dimens.gutter)) {
+                TimeSection(shown, remember(shown, wall.now) { shown.rule(wall.now) }, {})
+            }
+        }
         if (draft != null) {
             SkyFollows(draft.minuteOfDay)
             val rule = remember(draft, original, wall.now) { draft.rule(wall.now, original) }
@@ -294,7 +302,7 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
     val ringsIn = next?.let { LarmuText.edit_ringsIn(`when` = remainText(it.at, wall.now)).resolve() }
     // The card's time becomes this time; a new alarm's dial grows out of 오늘's FAB (design `shareOf`: time / dial).
     val sharedTime = draft.alarmId?.let { Modifier.sharedNavMorph(SharedKeys.time(it)) } ?: Modifier
-    val sharedDial = if (draft.alarmId == null) Modifier.sharedNavBounds(SharedKeys.NEW_DIAL) else Modifier
+    val sharedDial = if (draft.alarmId == null) Modifier.sharedNavBounds(SharedKeys.NEW_DIAL, forwardOnly = true) else Modifier
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (locked) {
             Dial24(wall.minuteOfDay, draft.minuteOfDay, showArc = true, h24 = format.h24, size = if (big) 236.dp else 280.dp, modifier = Modifier.semantics(mergeDescendants = true) {}) {

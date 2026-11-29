@@ -301,6 +301,30 @@ class ShellUiTest {
         }
     }
 
+    /**
+     * 2026-11-30 review: the FAB is not part of the tab bar's visibility — it stays while it grows into the new alarm's dial
+     * (the bar leaves in 200 ms, the morph takes 392), from 함께 too, and is back when the editor closes.
+     */
+    @Test fun theFabStaysWhileItBecomesTheDial() = withLocale("ko") {
+        for (tab in listOf("오늘", "함께")) {
+            val nav = Navigator.start()
+            shell(nav) {
+                if (tab != "오늘") { tap(tab); waitForIdle() }
+                mainClock.autoAdvance = false
+                onNodeWithContentDescription("알람 추가").performClick()
+                mainClock.advanceTimeBy(300)
+                assertTrue(onAllNodes(hasContentDescription("알람 추가")).fetchSemanticsNodes().isNotEmpty(), "$tab: still there at 300 ms")
+                mainClock.autoAdvance = true
+                waitForIdle()
+                assertEquals(Route.Edit(), nav.top.route)
+                assertTrue(onAllNodes(hasContentDescription("알람 추가")).fetchSemanticsNodes().isEmpty(), "$tab: gone on the editor")
+                onNodeWithContentDescription("닫기").performClick()
+                waitForIdle()
+                assertTrue(onAllNodes(hasContentDescription("알람 추가")).fetchSemanticsNodes().isNotEmpty(), "$tab: back with the tab root")
+            }
+        }
+    }
+
     /** A1 review L6: the tab bar and the FAB step aside while the keyboard shows (a field on a tab root, A3/A4). */
     @Test fun barsHideWhileTheKeyboardShows() {
         assertTrue(showTabBar(Route.Together, todayIsToday = true, imeVisible = false))

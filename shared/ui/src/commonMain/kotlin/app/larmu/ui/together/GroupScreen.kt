@@ -1,5 +1,6 @@
 package app.larmu.ui.together
 
+import app.larmu.ui.platform.GroupSummary
 import app.larmu.ui.nav.sharedNavMorph
 import app.larmu.ui.nav.SharedKeys
 import app.larmu.shared.domain.ActionScope
@@ -167,7 +168,11 @@ fun GroupScreen(groupId: String, onBack: () -> Unit, onMembers: () -> Unit, onAl
     }
     when (val load = model.load.collectAsStateWithLifecycle().value) {
         GroupViewModel.Load.Loading, GroupViewModel.Load.Failed -> Column(Modifier.fillMaxSize()) {
-            SubBar("", onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back))
+            // The group as 함께's list has it, where the read one will be: its orb is there for the card's orb from the first
+            // frame (design `data-vt-orb`; matched late it would jump).
+            val known = ports.groups.groups.collectAsStateWithLifecycle().value?.firstOrNull { it.id == groupId }
+            SubBar(known?.name.orEmpty(), onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back))
+            if (known != null) Column(Modifier.fillMaxWidth().padding(start = Dimens.gutter, end = Dimens.gutter)) { GroupHero(known) }
         }
         GroupViewModel.Load.Gone -> LaunchedEffect(Unit) { onBack() }
         is GroupViewModel.Load.Ready -> GroupContent(load.view, model, onBack, onMembers, onAlarm, freshInvite, transfer) { transfer = it }
@@ -206,12 +211,7 @@ private fun GroupContent(
             if (admin) GlassIconButton(LarmuIcons.link, stringResource(Res.string.grp_inviteLink), { if (guard.requireOnline()) inviting = true })
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                GroupOrb(g.color, g.id, 92.dp, Modifier.sharedNavMorph(SharedKeys.orb(g.id))) // from 함께's card (design `data-vt-orb`)
-                AppText(g.name, Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
-                AppText(LarmuText.tg_membersRole(n = g.memberCount, role = UiText.of(g.role.label)).resolve(), style = type.bodyS, color = live.ink2)
-                if (g.archived) AppText(stringResource(Res.string.grp_archived), Modifier.padding(top = 4.dp), style = type.caption, color = live.ink2)
-            }
+            GroupHero(g)
             val change = g.ownerChange
             // 확인 hides that change on this device for good (web `ownerSeen.*`); a newer change shows again (A6 review M4).
             val account = ports.account.account.collectAsStateWithLifecycle().value
@@ -434,3 +434,16 @@ internal fun MemberRadios(members: List<app.larmu.ui.platform.GroupMember>, view
 }
 
 private fun scopeName(scope: ActionScope) = if (scope == ActionScope.CONSENTED_GROUP) Res.string.scope_group else Res.string.scope_self
+
+/** css `.ghero`: the orb (from 함께's card, design `data-vt-orb`), the name, members and my role, archived. */
+@Composable
+private fun GroupHero(g: GroupSummary) {
+    val type = LocalAppTypography.current
+    val live = LocalLiveColors.current
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        GroupOrb(g.color, g.id, 92.dp, Modifier.sharedNavMorph(SharedKeys.orb(g.id)))
+        AppText(g.name, Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
+        AppText(LarmuText.tg_membersRole(n = g.memberCount, role = UiText.of(g.role.label)).resolve(), style = type.bodyS, color = live.ink2)
+        if (g.archived) AppText(stringResource(Res.string.grp_archived), Modifier.padding(top = 4.dp), style = type.caption, color = live.ink2)
+    }
+}

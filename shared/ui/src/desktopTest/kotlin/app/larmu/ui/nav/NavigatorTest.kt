@@ -59,7 +59,6 @@ class NavigatorTest {
         nav.selectTab(Route.Together)
         assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
         assertEquals(NavChange.TAB, nav.lastChange)
-        assertEquals(0, nav.previousTabIndex)
         assertTrue(nav.canGoBack)
         assertEquals(nav.tabRoot(Route.Today), nav.backTarget())
         assertTrue(nav.back())

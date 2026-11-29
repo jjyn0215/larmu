@@ -136,9 +136,9 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
      * 2026-11-30). Changes come from the UI thread (back, taps, effects).
      */
     @Immutable
-    private class State(val entries: List<NavEntry>, val lastChange: NavChange, val previousTabIndex: Int)
+    private class State(val entries: List<NavEntry>, val lastChange: NavChange)
 
-    private var state by mutableStateOf(State(initial.toList(), NavChange.NONE, initial.first().route.tabIndex))
+    private var state by mutableStateOf(State(initial.toList(), NavChange.NONE))
     private val tabRoots = Route.tabs.associateWith { NavEntry(NavEntry.tabId(it), it) }
 
     /** Bottom (tab root) to top. */
@@ -148,11 +148,8 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
 
     val lastChange: NavChange get() = state.lastChange
 
-    /** Tab index the last tab switch came from, for the slide direction. */
-    val previousTabIndex: Int get() = state.previousTabIndex
-
-    private fun change(entries: List<NavEntry>, change: NavChange, previousTabIndex: Int = state.previousTabIndex) {
-        state = State(entries, change, previousTabIndex)
+    private fun change(entries: List<NavEntry>, change: NavChange) {
+        state = State(entries, change)
     }
 
     /** Something to go back to inside the app (else the system handles back: home). */
@@ -189,14 +186,14 @@ class Navigator internal constructor(initial: List<NavEntry>, private var nextId
      */
     fun resetTo(route: Route) {
         require(!route.isTab) { "tabs are selected: $route" }
-        change(listOf(tabRoot(Route.Today), NavEntry("e${nextId++}", route)), NavChange.PUSH, previousTabIndex = currentTab.tabIndex)
+        change(listOf(tabRoot(Route.Today), NavEntry("e${nextId++}", route)), NavChange.PUSH)
     }
 
     /** One atomic change: readers never see the stack empty between clearing and adding the root. */
     fun selectTab(tab: Route) {
         require(tab.isTab) { "not a tab: $tab" }
         if (state.entries.size == 1 && currentTab == tab) return
-        change(listOf(tabRoot(tab)), if (currentTab != tab) NavChange.TAB else NavChange.POP, previousTabIndex = currentTab.tabIndex)
+        change(listOf(tabRoot(tab)), if (currentTab != tab) NavChange.TAB else NavChange.POP)
     }
 
     /**
