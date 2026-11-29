@@ -950,3 +950,44 @@ S1cTest 9 → **12**, shared JVM 27 → **28**, shared Android host 26 → **27*
 - 감사: 성공은 기록하지 않고, 초과는 기존 `RATE_LIMITED` 한 줄(경로 참조는 `audit()`이 가명화, 코드)이다. 토큰·제목·개수는 없다.
 - PRD: 4절 초대 미리보기와 7.2 초대 행에 항목만 더했다. 개인정보 표(5.3)는 그대로, 개정 번호는 올리지 않았다(작은 API 추가를 행 안에서 고친 `3df63f9` 관례).
 - `S1d8Test` 6개(수정 전 4개 실패 확인): 개수(지운 알람·개인 알람·다른 그룹 제외), 색(저장·대체·나중에 정함), 계약 예시, 본문에 정의·그룹 ID 없음, 폐기·만료는 그대로 410, 성공 제한과 감사.
+
+### 14.15 age-gate: 앱 내 연령 확인 없음 (2026-11-29~30, 브랜치 `age-gate`, PRD 개정 9)
+
+(14.14는 s1d9 브랜치의 절이다. 병합은 s1d9 → age-gate 순서.)
+
+사용자 결정(2026-11-29): 앱·웹에서 “만 16세 이상” 확인과 문구를 없앤다. 이용 연령은 약관에 명시한다(약관은 출시 전 작성).
+- 서버 `POST /account/enroll`: 403 `AGE_REQUIRED`를 없앴고 새 계정은 연령 값이 없다.
+- 이전 앱의 `age16Confirmed=true`+`agePolicyVersion`은 값이 없는 계정(새 계정, 웹 가입 계정)에 기록한다. 이미 있는 값은 바꾸지 않고, 계정 삭제(`purgeUser`) 때 NULL로 지운다.
+- `ProfileDto`·`EnrollRequest`의 연령 필드는 선택이다. 웹은 체크박스와 연령 필드를 없앴다.
+- 문구 계약: 16+ 공용 키의 문구를 바꿨고 `web.age`는 삭제했다. `age.*`·`u16.*`는 Android 연령 시트가 지워진 뒤 삭제한다.
+
+Flyway **V8** `V8__no_age_check.sql`: `users.age16_confirmed_at`·`age_policy_version` DROP NOT NULL(완화만, 로컬만, 운영 미적용).
+- **V8은 V7(s1d9 `participations.opted_in_at`) 뒤**다. 병합 순서 s1d9 → age-gate(오케스트레이터 결정), `outOfOrder` 미사용.
+- age-gate 브랜치만으로 V8을 적용한 로컬 DB는 V7이 들어온 코드에서 “적용되지 않은 마이그레이션 7”로 검증에 실패하므로 새로 만든다. 테스트 DB는 매번 새로 만든다.
+
+**V8 롤백 제약**: V8 뒤에 연령이 NULL인 users 행(새 계정·삭제된 계정)이 생기면, V8 이전 이미지는 users 행을 읽을 때 Exposed non-null 열에서 실패한다. 그래서 코드만 되돌리기(deploy-plan 4.2)는 그대로는 안 된다. 서버를 멈춘 뒤 옛 이미지를 띄우기 **전에** NULL을 표식 값으로 채운다. 이 값은 연령 확인이 아니다(표식):
+```sql
+UPDATE users SET age16_confirmed_at = COALESCE(age16_confirmed_at, created_at), age_policy_version = COALESCE(age_policy_version, 'none-rev9')
+ WHERE age16_confirmed_at IS NULL OR age_policy_version IS NULL;
+```
+다시 V8 이상 코드로 올리면 표식을 되돌린다:
+```sql
+UPDATE users SET age16_confirmed_at = NULL, age_policy_version = NULL WHERE age_policy_version = 'none-rev9';
+```
+NOT NULL은 다시 걸지 않는다(옛 코드는 NULL 허용 열에서도 동작). V8 자체를 되돌릴 일은 없다.
+
+**배포 순서(이전 앱 호환은 보장하지 않음, 오케스트레이터 결정 2026-11-30)**: 이전 Android 앱의 `ProfileDto`는 연령 필드가 필수라 연령 값이 없는 계정의 프로필을 읽지 못한다. 서버(이 변경)를 배포하기 **전에** 시험 기기의 앱을 이 변경(shared `ProfileDto` 연령 필드 선택)이 들어간 빌드로 먼저 바꾼다.
+
+Gemini 리뷰 1회차 반려 반영:
+1. [높음] `PolicyVersionsTest`가 웹에서 지운 `AGE_POLICY_VERSION`을 검사해 `--rerun`에서 실패했다(캐시로 통과). 테스트는 이제 “웹에 연령 정책 버전 없음”과 약관·개인정보 버전 일치를 본다. `shared/build.gradle.kts`가 `web/src/session/policy.ts`를 `jvmTest` 입력으로 둔다(수정 전 `--rerun` 실패 확인).
+2. [높음] V8 순서·롤백 제약을 위와 README에 기록했다.
+3. [높음] 이전 앱 호환은 보장하지 않고 배포 순서로 해결한다(README·PRD 7.2·개정 9 기록). 연령 값이 없는 기존 계정에 이전 앱이 true+버전을 보내면 채운다.
+4. [중간] `purgeUser`가 연령 두 열도 NULL로 지운다(PRD 5.3 “계정 삭제 때 함께 삭제”).
+5. [중간] `u16.*`(`u16.title`·`u16.body`·`u16.ok`)를 Android 정리 대상 키에 더했다(README·시안 README).
+6. [낮음] PRD 남은 문구 3곳(M4 온보딩, 배포 체크리스트, OQ 정리 문단의 “글로벌 배포/16+”)을 고쳤다.
+7. [중간] 테스트를 더했다.
+   - `RightsTest.ageFieldsInDataAndExportAndAfterDeletion`: 새 계정은 `/account/data`·export에 연령 필드가 없고, 기존 계정은 그대로이며, 삭제 뒤에는 NULL이다.
+   - `AccountDeviceTest`: 연령 값이 없는 계정에 이전 앱이 보내면 채우고, 이미 있으면 그대로다. true에 버전이 없으면 기록하지 않고, 잘못된 버전은 400 `INVALID_POLICY_VERSION`이다.
+   - `WebContractTest` 골든 `ProfileDto.olderAccount`.
+   - 수정 전에 채우기·삭제 2개가 실패하는 것을 확인했다.
+

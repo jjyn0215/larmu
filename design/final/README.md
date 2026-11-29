@@ -626,7 +626,7 @@ Compose 환산 `spring(dampingRatio = ζ, stiffness = (2π / response)²)`. 시�
 
 ## 문서와 다르거나 문서가 정하지 않아 정한 것
 
-- **연령 확인 없음(PRD 개정 9, 사용자 결정 2026-11-29)**: 웹 로그인의 “만 16세 이상이에요” 체크박스와 `web.age`를 없앴고, 16+가 든 공용 문구(`common.startAccount`·`edit.groupNeedLogin`·`il.r3`·`inv.loginJoin`·`tg.outBody`·`wl.account`·`wl.fine`·`web.loginBody`)를 바꿨다(i18n.js 스냅숏도 같은 값). 앱의 연령 시트(`SH.age`·`SH.under16`, `age.*`)는 Android 화면을 바꿀 때 함께 지운다. 이 README의 이전 기록(상태 스캔·스크린숏의 체크박스)은 당시 기록으로 둔다.
+- **연령 확인 없음(PRD 개정 9, 사용자 결정 2026-11-29)**: 웹 로그인의 “만 16세 이상이에요” 체크박스와 `web.age`를 없앴고, 16+가 든 공용 문구(`common.startAccount`·`edit.groupNeedLogin`·`il.r3`·`inv.loginJoin`·`tg.outBody`·`wl.account`·`wl.fine`·`web.loginBody`)를 바꿨다(i18n.js 스냅숏도 같은 값). 앱의 연령 시트(`SH.age`·`SH.under16`, 키 `age.*`·`u16.*`)는 Android 화면을 바꿀 때 함께 지운다. 이 README의 이전 기록(상태 스캔·스크린숏의 체크박스)은 당시 기록으로 둔다.
 - **초대 화면은 알람 개수만**(사용자 결정 2026-11-02, S1-d8): 이 시안에는 가입 전 초대 화면에 알람 목록(제목·시각·요일·“꺼진 채 시작”)이 있었지만, PRD 5.3은 알람 정의를 현재 멤버에게만 준다. PRD 5.3에 따라 가입 전에는 “이 그룹의 알람 N개”(0개면 숨김)와 구슬 색만 보이고, 목록은 가입 뒤 참여할 알람 고르기 단계에서 본다. `inv.startsOff`는 이 시안에서 쓰지 않게 됐고 계약에는 남겼다.
 - **업데이트 시각**을 공개 멤버 응답의 최댓값으로 정의(PRD 4절 “업데이트 시각”의 범위를 개인정보 원칙에 맞춰 좁힘). 공개 변화가 없으면 “공개된 변화 없음”.
 - **그룹 명령 보낸 사람**은 그 사람이 응답 공개일 때만 이름 표시(그룹 화면·내 기록 모두). PRD 7.1 RemoteEffect “공개 OFF actor 식별정보 payload 제외”를 화면에도 적용.

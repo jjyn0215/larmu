@@ -185,9 +185,11 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
 - **멱등 영수증 비밀 봉인(s1-verification 13, master `571cb2d`, 2026-10-23)**: 응답에 `token`/`…Token` 문자열 필드가 있는 영수증(초대 생성, 탈퇴 요청)은 `APP_MASTER_KEY` 파생 키로 AES-GCM 봉인해 저장한다(AAD=버전·사용자·멱등 키). 같은 키 재전송은 같은 토큰을 돌려주고, 열 수 없으면 410 `IDEMPOTENCY_RECEIPT_UNREADABLE`이다. PRD 8 “초대 토큰 HMAC 저장”과 달리 영수증에는 토큰이 암호문으로 최대 30일 남는다. 기존 평문 행은 Housekeeping이 기동 60초 뒤 봉인한다(Flyway 없음). 봉인 전 이미지로 롤백하려면 서버를 멈춘 뒤 `server unseal-receipts`를 먼저 실행해야 하고, 배포 직전 DB 백업은 필수다.
 - **앱 내 연령 확인 없음(PRD 개정 9, 사용자 결정 2026-11-29)**: 앱·웹의 “만 16세 이상” 자기 확인과 문구를 없앴다. 이용 연령은 약관에 명시한다(약관은 출시 전 작성).
   - **서버**: `POST /account/enroll`은 Google 신원만 요구하고 403 `AGE_REQUIRED`는 없다. 새 계정은 연령 값이 없고, Flyway **V8**로 `users.age16_confirmed_at`·`age_policy_version`이 NULL 허용이 됐다(로컬만, 운영 미적용). V7은 s1d9 브랜치에 있다.
-  - **이전 앱 호환**: 이전 앱이 보내는 `age16Confirmed=true`·`agePolicyVersion`은 받아 그대로 기록한다. 그 앱의 `ProfileDto`는 두 필드가 필수라서다. 기존 계정의 값은 보존하고(다시 가입해도 바꾸거나 지우지 않음) 열람·내보내기에 그대로 나간다. `ProfileDto`의 두 필드는 선택이 됐다.
+  - **이전 앱 호환은 보장하지 않는다(미출시, 오케스트레이터 결정 2026-11-30)**: 이전 앱의 `ProfileDto`는 연령 두 필드가 필수라, 연령 값이 없는 계정(새 계정, 웹 가입)의 프로필을 읽지 못한다. 그래서 **배포 순서로 해결한다**: 이 서버를 배포하기 전에 시험 기기의 앱을 이 변경(`shared` `ProfileDto`의 연령 필드 선택)이 들어간 빌드로 먼저 바꾼다(Android 화면 변경은 없어도 된다). 이전 앱이 보내는 `age16Confirmed=true`·`agePolicyVersion`은 받아 기록한다. 새 계정에도, 연령 값이 아직 없는 기존 계정에도 기록하고, 이미 있는 값은 바꾸지 않는다. 버전 없이 true만 오면 기록하지 않고, 형식이 틀린 버전은 400 `INVALID_POLICY_VERSION`이다. 기존 값은 열람·내보내기에 그대로 나가고 계정 삭제 때 함께 지운다(PRD 5.3). `ProfileDto`·`EnrollRequest`의 연령 필드는 선택이다.
+  - **Flyway 순서**: **V8은 s1d9의 V7 뒤**에 적용한다. 병합 순서는 s1d9 → age-gate로 고정하고(오케스트레이터 결정), `outOfOrder`는 쓰지 않는다. V8만 적용된 로컬 DB는 V7이 들어온 코드로 검증에 실패하므로 새로 만든다. 운영에는 둘 다 아직 없다.
+  - **V8 롤백 제약**: V8 뒤에 연령이 NULL인 행(새 계정·삭제된 계정)이 생기면, V8 이전 서버 이미지는 그 행을 읽다 실패한다(Exposed non-null 열). 그래서 코드만 되돌리는 롤백은 그대로는 안 되고, 먼저 NULL을 표식 값으로 채운다(SQL은 s1-verification 14.15). 다시 올리면 표식을 NULL로 되돌린다.
   - **웹**: 로그인 화면의 체크박스를 지웠다(초대 페이지의 로그인 포함). 가입 요청에 연령 필드가 없다.
-  - **문구 계약**: 16+가 든 공용 키의 문구를 바꿨고 `web.age`는 지웠다. `age.*`는 Android 연령 시트가 아직 써서 남겼다(Android가 시트를 지운 뒤 삭제). 시안은 웹 로그인만 맞췄고, 앱의 연령 시트 흐름(`sheets.js`)은 Android 작업 때 맞춘다.
+  - **문구 계약**: 16+가 든 공용 키의 문구를 바꿨고 `web.age`는 지웠다. `age.*`·`u16.*`(16세 미만 안내 `u16.title`·`u16.body`·`u16.ok`)는 Android 연령 시트가 아직 써서 남겼다(Android가 시트를 지운 뒤 삭제). 시안은 웹 로그인만 맞췄고, 앱의 연령 시트 흐름(`sheets.js`)은 Android 작업 때 맞춘다.
   - PRD 개정 9가 문서의 기준이다(FR-003·FR-026·5.3·7.1·7.2 등).
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).

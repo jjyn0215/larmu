@@ -39,6 +39,19 @@ class AccountDeviceTest {
             assertTrue("\"age16ConfirmedAt\"" in old.body && "\"agePolicyVersion\":\"2026-10\"" in old.body, old.body)
             // Signing up again from a new client keeps it (existing values are kept, never cleared).
             assertEquals(old.str("age16ConfirmedAt"), enroll("old").expect(HttpStatusCode.OK).str("age16ConfirmedAt"))
+            // An older app on an account made without the check fills it in (review 3); a value already there is not moved.
+            env.clock.advance(1.minutes)
+            val filled = enroll("ann", age = true).expect(HttpStatusCode.OK)
+            assertTrue("\"agePolicyVersion\":\"2026-10\"" in filled.body, filled.body)
+            assertEquals(old.str("age16ConfirmedAt"), enroll("old", age = true).expect(HttpStatusCode.OK).str("age16ConfirmedAt"))
+            // true without a policy version: accepted, nothing kept (an older app always sends both).
+            fun body(subject: String, age: String) = """{"idToken":"dev:$subject",$age"termsVersion":"1","privacyVersion":"1","displayName":"D",""" +
+                """"uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"Asia/Seoul"}"""
+            val noVersion = call(HttpMethod.Post, "/account/enroll", body("dan", "\"age16Confirmed\":true,")).expect(HttpStatusCode.OK)
+            assertTrue("age16ConfirmedAt" !in noVersion.body, noVersion.body)
+            // A malformed policy version is still refused (the same rule as the terms and privacy versions).
+            call(HttpMethod.Post, "/account/enroll", body("eve", "\"age16Confirmed\":true,\"agePolicyVersion\":\"no spaces allowed\","))
+                .expect(HttpStatusCode.BadRequest, "INVALID_POLICY_VERSION")
             // Re-enroll is idempotent per subject (same user).
             assertEquals(profile.str("userId"), enroll("ann").expect(HttpStatusCode.OK).str("userId"))
             // Unknown fields are rejected by the strict server parser.

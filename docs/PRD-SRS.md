@@ -2,7 +2,7 @@
 
 작성일: 2026-10-07 · 개정일: 2026-11-29 · 버전: 9.0 · 상태: 글로벌 출시·연령·전파 정책·1인 개발 계획 확정 / 구현·출시 검증 대기
 
-변경 이력 — **개정 9, 2026-11-29: 앱 내 연령 확인 없음(사용자 결정).** 앱·웹의 ‘만 16세 이상’ 자기 확인과 그 문구를 없앴다. 이용 연령은 약관에 명시한다(약관은 출시 전 작성). 계정 생성(`POST /account/enroll`)은 Google 신원만 요구하고 연령 값을 받지도 저장하지도 않는다. 이전 앱이 보내는 `age16Confirmed=true`·정책 버전은 받아 그대로 기록하고(그 앱이 프로필을 예전처럼 읽도록), 기존 계정의 값은 보존한다. 바뀐 곳: 1절 연령·운영, 2절 페르소나, FR-003·FR-026, 4절 첫 시작, NFR-007, 5.3 개인정보 표·Play 대상 연령 문단, 7.1 User, 7.2 enroll, 8절, 9절 시험·출시 판정, 10절 M3/M5·테스터, 11절 연령 위험·OQ-01. Play 대상 연령 신고(13+, 아동 대상 아님)는 그대로다.
+변경 이력 — **개정 9, 2026-11-29: 앱 내 연령 확인 없음(사용자 결정).** 앱·웹의 ‘만 16세 이상’ 자기 확인과 그 문구를 없앴다. 이용 연령은 약관에 명시한다(약관은 출시 전 작성). 계정 생성(`POST /account/enroll`)은 Google 신원만 요구하고 연령 값을 받지도 저장하지도 않는다. 이전 앱이 보내는 `age16Confirmed=true`·정책 버전은 받아 값이 없는 계정에 기록하고, 기존 계정의 값은 보존하며 계정 삭제 때 함께 지운다. 미출시라 이전 앱 호환은 보장하지 않는다: 연령 값이 없는 계정을 이전 앱은 읽지 못하므로 서버 배포 전에 시험 기기 앱을 새 앱으로 먼저 바꾼다. 바뀐 곳: 1절 연령·운영, 2절 페르소나, FR-003·FR-026, 4절 첫 시작, NFR-007, 5.3 개인정보 표·Play 대상 연령 문단, 7.1 User, 7.2 enroll, 8절, 9절 시험·출시 판정, 10절 M3/M5·테스터, 11절 연령 위험·OQ-01. Play 대상 연령 신고(13+, 아동 대상 아님)는 그대로다.
 
 변경 이력 — **개정 8, 2026-10-23: 유료 플랜·무료 한도·웹 가입(사용자 결정).** 사용량 한도를 플랜에 넣었다(3.2 끝 문단). 무료 플랜은 알람 받는 Android 기기 **3대**(이전 5대), 웹 보조 울림 브라우저 **1개**, 웹 로그인(세션) **1개**(울림 브라우저 수와 같음)이고, 다른 브라우저에서 로그인하면 기존 웹 세션이 철회된다(FR-031). ‘이 브라우저에서 울리기’의 켜기·끄기는 브라우저 로컬 설정에서 **서버 등록**으로 바뀌었다(알람별 끄기만 로컬, 3.1·FR-030). 이미 한도를 넘는 계정은 자동으로 줄이지 않고 새 활성화만 막는다(FR-004). 웹에서도 16세 이상 확인 → Google → 가입할 수 있고 초대 수락도 웹에서 한다(FR-005·FR-026). 유료 플랜의 값과 결제 수단은 미정(OQ-14). 서버는 S1-d(Flyway V5, s1-verification 14절)로 구현했고 운영 적용은 승인 대상이다.
 
@@ -410,7 +410,7 @@ effective 상태는 shared reducer가 ownState와 현 기기에 적법하게 적
 
 | API | 주요 입력 → 결과 / 인가 |
 |---|---|
-| POST /account/enroll; PATCH /account/preferences | Google ID token·약관/개인정보 정책 버전 → 서비스 User. 연령 값 없음(개정 9: 403 AGE_REQUIRED 폐지, 이전 앱의 age16Confirmed=true·agePolicyVersion은 받아 기록만). locale/displayZoneId 본인 수정. ID token만으로 enroll/그룹 권한 부여 금지 |
+| POST /account/enroll; PATCH /account/preferences | Google ID token·약관/개인정보 정책 버전 → 서비스 User. 연령 값 없음(개정 9: 403 AGE_REQUIRED 폐지, 이전 앱의 age16Confirmed=true·agePolicyVersion은 받아 기록만 — 값이 없는 계정에만 기록). 미출시라 이전 앱 호환은 보장하지 않으며, 서버 배포 전에 시험 기기 앱을 연령 필드가 선택인 새 앱으로 먼저 바꾼다. locale/displayZoneId 본인 수정. ID token만으로 enroll/그룹 권한 부여 금지 |
 | POST /devices; PATCH /devices/{id}; DELETE /devices/{id} | 본인 설치ID·플랫폼/capability·토큰·수신 선택 → server device/session. userId 불변·동일 설치 멱등, 계정별 직렬화로 활성 알람 기기가 플랜 한도(무료 3대)에 닿으면 새 활성화 422 DEVICE_LIMIT_EXCEEDED(이미 넘는 계정은 유지). 자동 축출 없이 명시 철회 화면, Web alarmEnabled=false. `GET /devices`는 alarmDeviceLimit·activeWebRingers·webRingerLimit·webSessionLimit을 준다(개정 8) |
 | POST /sessions/web; PUT /devices/{id}/ringer | Google ID token·선택 `deviceName`(브라우저·OS 이름, 예: “Chrome · Windows” — 웹 기기 행의 이름이 되고 기기 이름 규칙(G3)에 맞지 않으면 무시, s1-verification 14.9) → 웹 세션(HttpOnly, CSRF). 플랜별 웹 세션 수(무료 1)를 넘으면 로그인 시각이 가장 오래된 웹 세션부터 철회하고 응답 replacedWebSessions에 수를, 선택 필드 `replaced: [{deviceName?, lastSeenAt?, wasRinging}]`에 철회한 이전 브라우저를 준다(로그인한 쪽 안내, s1-verification 14.8). 철회된 세션의 다음 요청은 401 SESSION_REVOKED+reason REPLACED_BY_NEW_WEB_SESSION, 열린 SSE는 `session-revoked`로 끝난다 / `{enabled}`·멱등 키 → 웹 울림 등록(개정 8): 켜기는 그 브라우저 자신의 세션만(다른 세션·앱 403 RINGER_SELF_ONLY, 웹 행이 아니면 422 RINGER_WEB_ONLY), 플랜 값 이상이면 422 RINGER_LIMIT_EXCEEDED+activeRingers(이름·마지막 접속); 끄기는 본인의 어느 세션이든. 세션 철회·로그아웃·기기 삭제·계정 삭제는 등록을 함께 지운다 |
 | POST /imports | importId·localAlarmId·정의 → 서버 id/revision 매핑; (user,importId,localAlarmId) 멱등, 원본 로컬 예약 유지 |
@@ -551,7 +551,7 @@ API 29/31/32/33/34/35 및 출시 당시 최신 안정 OS를 검증한다. 전체
 | M1 shared 도메인+fixture | 3주 | 정의/IANA/DST/회차 ID·멤버 reducer·effect/동의/epoch·멱등·프로토콜·SQLDelight 원장. JVM/Android fixture 동일 결과·서버 권위 경계 |
 | M2 Android 알람 엔진 | 4주 | AlarmManager/FGS/Activity/Direct Boot/WorkManager·로컬 울림/해제/스누즈·복구·API29+ 실기기. native 계획/동의 적용 경계 통과. M0에서 이동: Direct Boot·PIN 잠금화면/FSI·API29~35 에뮬레이터 행동, 실제 소리/진동 출력·OEM 절전 실기기 증거 |
 | M3 서버 API/동기화/전달/백업 | 4주 | 단일 Ktor JVM API+코루틴 워커·NOTIFY+SKIP LOCKED/lease·Google 로그인·인가/동의·원자 snooze 카운트/멱등·SSE/FCM NORMAL/HIGH·recipient payload/hint·PITR/권리 API·공용 예산 |
-| M4 Android UI | 4주 | 온보딩/연령·알람/그룹/현황·행동별 동의/범위·기록/권리·ko/en/로캘/RTL 대비·접근성, 개인정보/약관 원고. 화면·상태는 Android·Desktop 공용 Compose 모듈에 둔다 |
+| M4 Android UI | 4주 | 온보딩(연령 확인 없음, 개정 9)·알람/그룹/현황·행동별 동의/범위·기록/권리·ko/en/로캘/RTL 대비·접근성, 개인정보/약관 원고. 화면·상태는 Android·Desktop 공용 Compose 모듈에 둔다 |
 | M5 웹 관리 + 보조 울림 | 4~5주(개정 7, 이전 2~3주) | React 일정/참여/그룹/계정·데이터관리/현황·Google 로그인·서버 projection·CSRF·권리/문의 + 보조 울림(알림·소리·울림 화면·다중 탭·놓친 알람·모바일 숨김), SELF 해제·스누즈, 서버 GROUP·ACK 403. 범위·수신 동의는 읽기 전용·철회만. 서버 S1-c(`/ring-plan`·웹 SELF)는 S1-b와 같은 창. 개정 8: 웹 가입·초대 수락, 울림 등록(`PUT /devices/{id}/ringer`, 한도 바꾸기)·등록 없으면 목록 요청 중지, 웹 세션 교체 사유 안내(서버 S1-d) |
 | M6 통합·신뢰성 매트릭스 | 3주 | Android OEM 장시간·진동 FGS/HIGH 현재 울림 KPI·NOTIFY crash/hint 경계·스누즈 남용/웹 GROUP·ACK 403/기기 한도 422·웹 보조 울림 매트릭스(9.1, 개정 7)·global locale/DST·동의 조합/철회·3명×2기기+웹·SDK/권리/국외 이전 checklist·공용 동시부하/분리 판단·복원 훈련. 실기기 시험 축소 금지 |
 | M7 비공개 테스트+스토어 등록 | 최소 14일+약 3주 | 베타 시작 전 무료 외부 HTTPS 업타임/경보 도입. 신규 개인 계정 12명 이상 연속 14일 opt-in·실사용 피드백·프로덕션 접근 신청/승인·신원/기기 확인. 출시 전 PAYG/과금·대시보드/경량 대안·권리/처리자/Data safety·대상 13+/Families 비적용·가능한 지원 국가 전체·Play 권한 선언 확인 |
@@ -564,7 +564,7 @@ API 29/31/32/33/34/35 및 출시 당시 최신 안정 OS를 검증한다. 전체
 
 **1인 범위 절제:** Android+웹(관리·탭 열림 동안 보조 울림, 개정 7) P0·Google 단독·API29+·ko/en·주간 반복·작은 그룹 상한만 먼저 완성한다. 플랜별 한도는 무료 값으로 출시하고, 유료 플랜의 값·결제 연동은 정해질 때까지 범위 밖이다(개정 8, OQ-14). 글로벌 출시는 언어/고객지원 인력 확대 약속이 아니며 문의는 ko/en으로 처리한다. 타인 강제 ring·비동의 제어·수면 분석·결제/광고·공개 그룹·대체 로그인·추가 언어·iOS/Desktop를 MVP에 끼워 넣지 않는다. 동의 기반 GROUP 전파는 확정 P0라서 시간 부족을 이유로 불안전한 일괄 동작으로 단순화하지 않는다. 기능 추가보다 수용 기준/신뢰성/권리/스토어 gate를 우선한다.
 
-배포 체크리스트: 공용 포트/볼륨/보호 예산·모든 mem_limit/cpus·Tailscale SSH/배포 계정 docker 권한·backup/restore. 출시 전 PAYG 상태/과금/월 US$10 경보, 베타 업타임/대시보드 선택·PII 필터·공용 유지/전용 분리 근거, 운영자/문의 이메일·국외 이전/처리자·GDPR/PIPA/CCPA 권리 경로·Data safety·Google/연령 gate·동의/철회·지원 국가·개인 계정 테스트/신원 증빙을 기록한다. 개인정보 법률 자문을 필수 승인 단계로 두지 않는다.
+배포 체크리스트: 공용 포트/볼륨/보호 예산·모든 mem_limit/cpus·Tailscale SSH/배포 계정 docker 권한·backup/restore. 출시 전 PAYG 상태/과금/월 US$10 경보, 베타 업타임/대시보드 선택·PII 필터·공용 유지/전용 분리 근거, 운영자/문의 이메일·국외 이전/처리자·GDPR/PIPA/CCPA 권리 경로·Data safety·Google 로그인·약관의 이용 연령(개정 9)·동의/철회·지원 국가·개인 계정 테스트/신원 증빙을 기록한다. 개인정보 법률 자문을 필수 승인 단계로 두지 않는다.
 
 이전/현재 API·shared 프로토콜·계획 schema를 최소 90일 호환, Flyway/SQLDelight migration 별도 gate. digest/healthcheck/이전 이미지 복귀·앱 프로젝트만 운영·Caddy 인증서/소유권 보존, 파괴적 VM/전체 볼륨 rollback 금지. 앱 배포 중단은 설치 앱 회수가 아니므로 결함은 수정 릴리스/사용자 안내가 필요하다. 복구/지원 runbook·오프라인 키·계정 복구 경로를 문서화해 1인 부재 위험을 낮춘다.
 
@@ -620,7 +620,7 @@ MVP 뒤 로드맵(개정 6): Desktop(P2 M10, Windows·Linux 먼저) → iOS(P1 M
 | OQ-14 남음 | 유료 플랜(개정 8): 사용량 한도를 플랜에 넣었고 무료 값(알람 기기 3대·울리는 웹 브라우저 1개·웹 로그인 1개, 나머지는 기존 상한)은 확정. **유료 플랜의 값과 결제 수단(스토어 결제·웹 결제·구독 관리), 가격, 환불·다운그레이드 때 한도 처리는 미정.** 알람 기기 5대를 넘기는 값은 6.4 예산 재검증 뒤에만 | 결제 도입 전 사용자 결정 |
 | OQ-12 해결 | M4 화면 대비 API 공백 결정 D1~D9(2026-10-22): 소유권 자동 승계(3.1)·그룹 색 서버 저장·그룹별 표시 이름 없음·비공개 행 미전송·409 수정자 표시·participation CAS 보수 유지·초대 수락 재인증 없음·내보내기 10~15분 재인증·웹 동의 읽기 전용/철회만. 장기 미접속 30일은 제안값으로 베타에서 재검토 | M4/M5·서버 S1, M7 재검토 |
 
-전용 VM 분리·ARM64 용량·backup/복구 실측·테스터 유지·처리방침 연락처/권리 기한 입력은 확인 작업이다. 사용자에게 남은 정책/기술 선택은 OQ-09~11·OQ-14만 보고한다. 글로벌 배포/16+·동의·1인 일정·비용 가정을 OQ로 되돌리지 않는다.
+전용 VM 분리·ARM64 용량·backup/복구 실측·테스터 유지·처리방침 연락처/권리 기한 입력은 확인 작업이다. 사용자에게 남은 정책/기술 선택은 OQ-09~11·OQ-14만 보고한다. 글로벌 배포·연령 정책(개정 9: 앱 내 확인 없음, 약관에 명시)·동의·1인 일정·비용 가정을 OQ로 되돌리지 않는다.
 
 ## 12. 부록: 기존 구현에서 계승·폐기한 것
 

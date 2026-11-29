@@ -68,6 +68,9 @@ class WebContractTest {
             val enroll = """{"idToken":"dev:cat","termsVersion":"draft-2026-10",""" + // PRD rev 9: no age fields
                 """"privacyVersion":"draft-2026-10","displayName":"Cat","uiLanguage":"ko","formatLocale":"ko-KR","displayZoneId":"Asia/Seoul","hourCycle":"H23"}"""
             call(HttpMethod.Post, "/account/enroll", enroll, origin = WEB_ORIGIN, idem = null).expect(OK).golden("ProfileDto.enroll")
+            // An account made with the earlier 16+ self-confirmation keeps its age fields: the web reads them (and shows neither).
+            call(HttpMethod.Post, "/account/enroll", enroll.replace("dev:cat", "dev:dot").replace("\"termsVersion\"", "\"age16Confirmed\":true,\"agePolicyVersion\":\"2026-10\",\"termsVersion\""),
+                origin = WEB_ORIGIN, idem = null).expect(OK).golden("ProfileDto.olderAccount").also { assertTrue("age16ConfirmedAt" in it.body, it.body) }
             val cat = web("cat")
             cat.post("/invites/preview", """{"token":"$token"}""", idem = null).expect(OK).golden("InvitePreview.web")
             cat.post("/invites/accept", """{"token":"$token"}""").expect(OK).golden("GroupDto.accepted")

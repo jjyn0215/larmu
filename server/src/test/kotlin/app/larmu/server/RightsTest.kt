@@ -153,4 +153,36 @@ class RightsTest {
         }
     }
 
+    /**
+     * PRD rev 9 (5.3): an account made without the age check has no age fields in its data and export; an older account keeps
+     * them as they were; deleting the account clears them with the rest.
+     */
+    @Test fun ageFieldsInDataAndExportAndAfterDeletion() = TestEnv().use { env ->
+        env.http {
+            val ann = user("ann")
+            enroll("dan", age = true).expect(HttpStatusCode.OK)
+            val dan = login("dan")
+            suspend fun Actor.exported(): String {
+                reauth()
+                val job = post("/account/export", "{}").expect(HttpStatusCode.Accepted).decode<JobAccepted>()
+                Housekeeping(env.app, env.api.rights, null).runOnce()
+                return get("/account/export/${job.jobId}").expect(HttpStatusCode.OK).body
+            }
+            for (body in listOf(ann.exported(), ann.get("/account/data").expect(HttpStatusCode.OK).body)) {
+                assertTrue("age16ConfirmedAt" !in body && "agePolicyVersion" !in body, body)
+            }
+            for (body in listOf(dan.exported(), dan.get("/account/data").expect(HttpStatusCode.OK).body)) {
+                assertTrue("\"age16ConfirmedAt\"" in body && "\"agePolicyVersion\":\"2026-10\"" in body, body)
+            }
+            dan.post("/account/deletion", """{"confirm":true}""").expect(HttpStatusCode.Accepted)
+            env.worker().drain()
+            Housekeeping(env.app, env.api.rights, null).runOnce()
+            val age = env.db.blockingTx {
+                sqlQuery("SELECT age16_confirmed_at, age_policy_version, deletion_status FROM users WHERE id = ?", UUID.fromString(dan.userId)) {
+                    listOf(it.getObject(1), it.getObject(2), it.getString(3)) }
+            }.single()
+            assertEquals(listOf<Any?>(null, null, "DELETED"), age)
+        }
+    }
 }
+

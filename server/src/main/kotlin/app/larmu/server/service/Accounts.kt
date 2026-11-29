@@ -129,8 +129,10 @@ class Accounts(private val app: App) {
 
     /**
      * POST /account/enroll: Firebase identity → service User (FR-003). PRD rev 9 (user decision 2026-11-29): no age check. An older
-     * app still sends `age16Confirmed = true` with its policy version: kept as sent (that app reads its profile with the field);
-     * anything else about age is neither required nor stored, and an existing account's values are never changed or cleared.
+     * app still sends `age16Confirmed = true` with its policy version: kept as sent — on a new account, and on an existing one that
+     * has none yet (review 3) — so that app reads its profile with the field. Anything else about age is neither required nor
+     * stored, and values an account already has are never changed or cleared. An older app is not otherwise supported (not yet
+     * released): test devices get the new app before the server is deployed (README).
      */
     suspend fun enroll(req: EnrollRequest, ip: String, requestId: String): ProfileDto {
         limitIp(ip, "enroll")
@@ -147,6 +149,7 @@ class Accounts(private val app: App) {
                 if (existing[Users.deletionStatus] != "ACTIVE") forbidden("ACCOUNT_DELETION_PENDING")
                 Users.update({ Users.id eq existing[Users.id] }) {
                     it[termsVersion] = req.termsVersion; it[privacyVersion] = req.privacyVersion
+                    if (olderAppAge && existing[Users.age16ConfirmedAt] == null) { it[age16ConfirmedAt] = now; it[agePolicyVersion] = req.agePolicyVersion }
                     it[email] = identity.email; it[updatedAt] = now
                 }
                 audit(app, requestId, "ENROLL", existing[Users.id], null, null, "UPDATED")

@@ -33,6 +33,10 @@ kotlin {
         if (enableAndroid) getByName("androidDeviceTest").dependencies { implementation(libs.androidx.test.runner); implementation(kotlin("test-junit")) }
     }
 }
+// PolicyVersionsTest reads the web's policy versions: a change to that file must run it again, not come back as a cached pass.
+tasks.matching { it.name == "jvmTest" }.configureEach {
+    inputs.file(rootProject.file("web/src/session/policy.ts")).withPropertyName("webPolicyVersions").withPathSensitivity(PathSensitivity.RELATIVE)
+}
 // Generate the exact same JSON source for every commonTest target, including Native.
 val generateFixtures by tasks.registering {
     inputs.dir("fixtures")

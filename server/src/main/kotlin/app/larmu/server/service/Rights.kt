@@ -221,7 +221,9 @@ class Rights(private val app: App, private val groups: Groups) {
         sqlUpdate("UPDATE invites SET creator_id = NULL WHERE creator_id = ?", userId)
         sqlUpdate("DELETE FROM memberships WHERE user_id = ?", userId)
         sqlUpdate(
-            "UPDATE users SET auth_subject = NULL, email = NULL, display_name = NULL, deletion_status = 'DELETED', updated_at = ? WHERE id = ?",
+            // PRD 5.3: the age record (accounts made before rev 9) goes with the account.
+            "UPDATE users SET auth_subject = NULL, email = NULL, display_name = NULL, age16_confirmed_at = NULL, age_policy_version = NULL, " +
+                "deletion_status = 'DELETED', updated_at = ? WHERE id = ?",
             clock.now(), userId,
         )
     }
