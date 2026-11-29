@@ -12,7 +12,7 @@ Gradle `generateFixtures`가 JSON 원문 UTF-8 바이트를 hex 청크로 common
 | merge.json | 409 3-way 비교: 한쪽만 바뀐 필드는 그쪽, 양쪽이 다르게 바꾸면 충돌(기본 최신), 요일+종료일은 한 필드, 무효 조합은 최신 그대로 (P8 DefinitionMerge) | 손계산 |
 | occurrenceId.json | UUIDv5 namespace·정규화 이름/바이트·RFC 예시·effect ID·거부 입력 (6.3.1) | reference.py(uuid) |
 | plan.json | Seoul/LA/London/Kolkata/Kathmandu, DST 시작/종료, 자정·요일·윤일, 일회성/종료일/비활성, 당일 수정, 버전 경계, 삭제 tombstone, Apia 하루 건너뜀, LA/Kolkata/Seoul 표시 (6.3, FR-017) | reference.py(zoneinfo, 별도 계획 구현) |
-| reconcile.json | 대체/삭제 취소·시작 회차 버전 고정·같은 instant 중복 방지·지연 울림/누락/만료·스누즈/울림 복구 (6.3.6/6.3.9, FR-014), 규칙 없는 Direct Boot 사본 `pinned` (6.3.7, M2), 같은 부팅 monotonic 스누즈 (6.3.9, M2 리뷰) | 손계산 |
+| reconcile.json | 대체/삭제 취소·시작 회차 버전 고정·같은 instant 중복 방지·지연 울림/누락/만료·스누즈/울림 복구 (6.3.6/6.3.9, FR-014), 규칙 없는 Direct Boot 사본 `pinned` (6.3.7, M2), 같은 부팅 monotonic 스누즈 (6.3.9, M2 리뷰), 서버에 생기기 전 회차 `ringableFrom` (S1-d9) | 손계산 |
 | draft.json | 대기 초안 전이: 시작 시 base 복사·재편집/재시도/재전송에 base 고정·신규 초안 rev 0 생성·3-way 해결 뒤에만 최신 base, 응답(상태·코드) → 확정/충돌/재시도/거절 (P8, design/final 대기 초안) | 손계산 |
 | memberReducer.json | terminal 우선·역순/중복·journal/ack·effect 분리·동의 guard·철회·스누즈 상한·만료·epoch 격리 (6.4, 7.1), **이 기기만 해제**(로컬 끝 상태 — 뒤에 온 본인 기기 SELF·그룹 스누즈로 다시 울리지 않음, 보내지 않음, 울림·스누즈 중에만, A5) | 손계산 |
 | consent.json | 동의/범위 정책·pending revoke(미전송 철회는 자기 응답 `revokeSettled`·종결 `revokeDropped`로만 풀리고 서버 값은 풀지 못함, 응답 순서·역전·중복)·서버 fan-out(대상 선정·RINGING 30초·원격2/총3·60초)·공개 독립 (3.1, 6.4), 그룹 현황 보기(비공개 행 제외·hiddenCount·publicUpdatedAt, D4·G5) | 손계산 |

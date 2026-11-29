@@ -218,7 +218,9 @@ class S1cTest {
             env.db.blockingTx {
                 sqlUpdate("""INSERT INTO alarms(id, scope, owner_user_id, title, revision, schedule_version, effective_at, created_by, updated_by, created_at, updated_at)
                     SELECT gen_random_uuid(), 'PERSONAL', ?, CASE WHEN i <= 150 THEN 'Six ' ELSE 'Seven ' END || i, 1, 1, ?, ?, ?, ?, ?
-                    FROM generate_series(1, 250) i""", owner, now - 1.hours, owner, owner, now, now)
+                    FROM generate_series(1, 250) i""", owner, now - 1.hours, owner, owner, now - 1.hours, now)  // made an hour ago (S1-d9: not an import)
+                // …and this browser has rung since before 06:00 (S1-d9: it rings nothing planned before its registration).
+                sqlUpdate("UPDATE devices SET ringer_enabled_at = ? WHERE id = ?::uuid", now - 2.hours, web.deviceId)
                 sqlUpdate("""INSERT INTO alarm_versions(alarm_id, version, effective_at, local_time, weekdays, zone_id, start_date, enabled)
                     SELECT id, 1, effective_at, CASE WHEN title LIKE 'Six %' THEN '06:00' ELSE '07:00' END, 127, 'Asia/Seoul', DATE '2026-10-20', true
                     FROM alarms""")

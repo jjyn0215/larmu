@@ -520,7 +520,7 @@ class Groups(private val app: App) {
         for (alarm in alarms) {
             val current = loadParticipation(alarm.id, userId, forUpdate = true) ?: continue
             val revoked = ConsentPolicy.revoke(current, setOf(ActionType.DISMISS, ActionType.SNOOZE))
-            val next = revoked.copy(optedIn = false, revision = current.revision + 1)
+            val next = revoked.copy(optedIn = false, optedInAt = null, revision = current.revision + 1)
             saveParticipation(next, now, consentChanged = revoked != current)
             revokePendingEffects(app, alarm.id, userId, setOf(ActionType.DISMISS, ActionType.SNOOZE), groupId, m.epoch, closesMembership = true)
             emit(app, userId, EventSpec(MessageType.PARTICIPATION_CHANGED, alarm.id, next.revision, ParticipationChanged(ParticipationDto.from(next)),

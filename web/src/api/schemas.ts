@@ -44,12 +44,16 @@ export const ScheduleDto = z.object({
 export const AlarmDefinitionDto = z.object({
   alarmId: z.string(), scope: AlarmScope, ownerUserId: opt(z.string()), groupId: opt(z.string()), title: z.string(), revision: decimal,
   schedule: ScheduleDto, deletedAt: opt(instant), updatedAt: opt(instant), updatedByDisplayName: opt(z.string()),
+  /** S1-d9: when an imported alarm came to the server; `/ring-plan` already leaves out what was before it (nothing to do here). */
+  ringableFrom: opt(instant),
 });
 
 export const ParticipationDto = z.object({
   alarmId: z.string(), userId: z.string(), optedIn: z.boolean(), revision: decimal, membershipEpoch: opt(decimal), snoozeMinutes: int,
   dismissScope: ActionScope, snoozeScope: ActionScope, allowRemoteDismiss: z.boolean(), allowRemoteSnooze: z.boolean(),
   dismissConsentEpoch: decimal, snoozeConsentEpoch: decimal,
+  /** S1-d9: when a group alarm was last opted in to; `/ring-plan` already leaves out what was planned before it. */
+  optedInAt: opt(instant),
 });
 
 export const BindingDto = z.object({ deviceId: z.string(), alarmId: z.string(), enabled: z.boolean(), revision: decimal });

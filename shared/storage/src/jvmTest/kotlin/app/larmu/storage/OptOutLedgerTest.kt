@@ -346,4 +346,38 @@ class OptOutLedgerTest {
             assertFalse(ledger.optOutPending(ns, alarm), label)
         }
     }
+
+    // ---------------- S1-d9 re-review 2: the server's opt-in time ----------------
+
+    /** The time the member opted in (S1-d9), which the server sends and this copy does not keep: not a change. */
+    private val optedInAt = Instant.parse("2026-10-24T21:00:00Z")
+
+    /** An offline revoke then the leave: the revoke's answer carries the opt-in time — still our revoke, the leave moves past it. */
+    @Test fun withTheOptInTimeTheLeaveStillMovesPastItsRevoke() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        leave()
+        ledger.completeConsentRevoke(ns, revokeRow().id, revoked.copy(optedInAt = optedInAt))
+        assertTrue(ledger.optOutPending(ns, alarm), "not SUPERSEDED: the alarm would ring on")
+        val moved = optOutRow()
+        assertEquals(4L to "optout-key-1:r4", base(moved).baseRevision to moved.idempotency_key)
+        ledger.completeOptOut(ns, moved.id, revoked.copy(optedIn = false, revision = 5)) // opted out: the server has no time
+        assertFalse(ledger.optOutPending(ns, alarm))
+        assertEquals(false, ledger.loadConsent(ns, alarm, user)!!.confirmed.optedIn)
+    }
+
+    /** The same through the sync, and our grant judged with the time on it (grantedOnly). */
+    @Test fun withTheOptInTimeOurRevokeAndOurGrantFromTheSyncAreOurs() {
+        ledger.saveConsent(ns, LocalConsent(joined))
+        leave()
+        ledger.applyServerConsent(ns, revoked.copy(optedInAt = optedInAt))
+        assertEquals(4, base(optOutRow()).baseRevision)
+
+        val off = joined.copy(alarmId = "8d0f7780-8536-41ef-a55c-f18c2e301bf8", allowRemoteDismiss = false, dismissScope = ActionScope.SELF_DEVICES)
+        ledger.saveConsent(ns, LocalConsent(off))
+        ledger.grantConsentLocally(ns, off.alarmId, user, setOf(ActionType.DISMISS))
+        ledger.queueOptOut(ns, off, "optout-key-2", t0)
+        ledger.applyServerConsent(ns, off.copy(revision = 4, allowRemoteDismiss = true, dismissConsentEpoch = 3, optedInAt = optedInAt))
+        assertTrue(ledger.optOutPending(ns, off.alarmId), "our own grant, with the time on it")
+        assertEquals(4, base(db.syncQueries.selectOpenOptOut(ns, off.alarmId).executeAsOne()).baseRevision)
+    }
 }
