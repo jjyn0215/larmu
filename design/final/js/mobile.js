@@ -128,7 +128,8 @@
     }
     root.append(hero(M.nextArmed()));
     const issues = LA.readyIssues();
-    root.append(h('button', { class: 'ready-strip glass' + (issues.length ? ' issue' : ''), 'data-k': 'ready-strip', onclick: () => M.sheet('readiness') },
+    // 사용자 결정 2026-11-29: 확인할 것이 있을 때만 띄운다. 모두 준비되면 머리의 방패(문제 있으면 점)가 진입점이고 1분 시험 울림도 그 시트에 있다.
+    if (issues.length) root.append(h('button', { class: 'ready-strip glass' + (issues.length ? ' issue' : ''), 'data-k': 'ready-strip', onclick: () => M.sheet('readiness') },
       h('span', { class: 'lead', 'aria-hidden': 'true' }, icon(issues.length ? 'alert' : 'shield', 20)),
       h('span', { class: 'grow' }, issues.length ? t('ready.stripIssue', { n: issues.length }) : t('ready.stripOk'),
         h('span', null, issues.length ? issues.map((k) => t('ready.' + k)).join(', ') + ' — ' + t('ready.tapFix') : t('ready.stripOkSub'))),

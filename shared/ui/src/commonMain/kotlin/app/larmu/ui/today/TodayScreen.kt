@@ -99,8 +99,6 @@ import app.larmu.ui.resources.ready_dnd
 import app.larmu.ui.resources.ready_exact
 import app.larmu.ui.resources.ready_fullscreen
 import app.larmu.ui.resources.ready_notif
-import app.larmu.ui.resources.ready_stripOk
-import app.larmu.ui.resources.ready_stripOkSub
 import app.larmu.ui.resources.ready_tapFix
 import app.larmu.ui.resources.ready_volume
 import app.larmu.ui.resources.snack_undo
@@ -127,7 +125,7 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Duration.Companion.days
 
 /**
- * 오늘 (design/final `today`): the next ring on this device in the 24-hour dial with the time left, the readiness strip,
+ * 오늘 (design/final `today`): the next ring on this device in the 24-hour dial with the time left, the readiness strip (only with something to check),
  * the type filter and the alarm cards (on/off switch, tap to edit), or the empty state with 알람 만들기. Lives in the tab
  * root's column under the header. [onReadiness] opens the readiness sheet; [onAdd]·[onEdit] the editor (A3).
  */
@@ -171,7 +169,8 @@ fun ColumnScope.TodayContent(
         items.isEmpty() -> EmptyToday(onAdd)
         else -> {
             Hero(heroOf(items))
-            ReadyStrip(issues, onReadiness)
+            // Only while something needs checking (2026-11-29 decision): all ready, the header shield is the way in, its test included.
+            if (READY_ORDER.any { it in issues }) ReadyStrip(issues, onReadiness)
             var filter by rememberSaveable { mutableStateOf(AlarmFilter.ALL) }
             val filterLabel = stringResource(Res.string.today_filter)
             LarmuSegmented(
@@ -312,16 +311,15 @@ private fun StateBadges(item: AlarmItem, wall: WallClock, format: TimeFormat) {
     )
 }
 
-/** css `.ready-strip`: everything fine (shield) or how many things to check with their names (alert). */
+/** css `.ready-strip`: how many things to check with their names (alert); not drawn when all is ready (the shield stays). */
 @Composable
 private fun ReadyStrip(issues: Set<ReadinessIssue>, onClick: () -> Unit) {
     val c = LocalAppColors.current
     val type = LocalAppTypography.current
     val shape = RoundedCornerShape(28.dp)
     val ordered = READY_ORDER.filter { it in issues }
-    val title = if (ordered.isEmpty()) stringResource(Res.string.ready_stripOk) else LarmuText.ready_stripIssue(n = ordered.size).resolve()
-    val sub = if (ordered.isEmpty()) stringResource(Res.string.ready_stripOkSub)
-    else ordered.map { stringResource(it.label) }.joinToString(", ") + " — " + stringResource(Res.string.ready_tapFix)
+    val title = LarmuText.ready_stripIssue(n = ordered.size).resolve()
+    val sub = ordered.map { stringResource(it.label) }.joinToString(", ") + " — " + stringResource(Res.string.ready_tapFix)
     Row(
         Modifier.padding(top = 22.dp).fillMaxWidth().heightIn(min = 56.dp).glass(Dimens.backdrop.glass, shape).clip(shape)
             .clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
@@ -329,8 +327,7 @@ private fun ReadyStrip(issues: Set<ReadinessIssue>, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(36.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
-            if (ordered.isEmpty()) Icon(LarmuIcons.shield, contentDescription = null, size = 20.dp)
-            else Icon(LarmuIcons.alert, contentDescription = null, size = 20.dp, tint = rememberColor(c.warn))
+            Icon(LarmuIcons.alert, contentDescription = null, size = 20.dp, tint = rememberColor(c.warn))
         }
         Column(Modifier.weight(1f)) {
             AppText(title, style = type.bodyS.copy(fontWeight = FontWeight(550)))

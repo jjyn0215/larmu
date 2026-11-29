@@ -121,7 +121,9 @@ class ReadinessUiTest {
     @Test fun theTestIsScheduledAndTheSheetSaysWhen() = withLocale("ko") {
         val engine = PreviewEngine.withIssues(emptySet(), clock)
         app(engine) {
-            onNodeWithText("울림 준비 완료").performClick()
+            // 2026-11-29 decision: all ready, 오늘 has no readiness card; the shield (no dot) leads to the sheet and its test.
+            assertFalse(has("울림 준비 완료") || has("1분 시험 울림으로 실제 소리를 확인해 보세요"), "no card when all is ready")
+            onNodeWithContentDescription("울림 준비 상태 · 모두 정상").performClick() // all ready: the shield (no card, 2026-11-29)
             waitForIdle()
             onNodeWithText("1분 시험 울림").performClick()
             waitForIdle()
@@ -135,7 +137,7 @@ class ReadinessUiTest {
     @Test fun aTestThatCouldNotBeScheduledSaysSo() = withLocale("ko") {
         val engine = PreviewEngine.withIssues(emptySet(), clock).apply { testResult = { TestRingStart.Refused } }
         app(engine) {
-            onNodeWithText("울림 준비 완료").performClick()
+            onNodeWithContentDescription("울림 준비 상태 · 모두 정상").performClick() // all ready: the shield (no card, 2026-11-29)
             waitForIdle()
             onNodeWithText("1분 시험 울림").performClick()
             waitForIdle()
@@ -144,7 +146,7 @@ class ReadinessUiTest {
         }
         val locked = PreviewEngine.withIssues(emptySet(), clock).apply { testResult = { TestRingStart.Locked } }
         app(locked) {
-            onNodeWithText("울림 준비 완료").performClick()
+            onNodeWithContentDescription("울림 준비 상태 · 모두 정상").performClick() // all ready: the shield (no card, 2026-11-29)
             waitForIdle()
             onNodeWithText("1분 시험 울림").performClick()
             waitForIdle()

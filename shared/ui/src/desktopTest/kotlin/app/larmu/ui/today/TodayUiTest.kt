@@ -107,7 +107,8 @@ class TodayUiTest {
             assertTrue(has("다음 울림 · 내일") && has("8시간 후") && has("Gym"), "hero = Gym tomorrow 06:00")
             onNodeWithContentDescription("오전 6시").fetchSemanticsNode() // the big time is read as spoken time
             assertTrue(has("개인") && has("이 기기"))
-            assertTrue(has("울림 준비 완료") && has("1분 시험 울림으로 실제 소리를 확인해 보세요"))
+            // 2026-11-29 decision: nothing to check, no card — the header shield is the way in (and has the 1-minute test).
+            assertFalse(has("울림 준비 완료") || has("1분 시험 울림으로 실제 소리를 확인해 보세요"), "all ready: no readiness card")
             val cards = onAllNodes(hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 .fetchSemanticsNodes().map { it.accessibleName }.filter { it.endsWith("편집") }
             assertEquals(listOf("오전 6시, Gym, 한 번. 편집", "오전 7시 30분, 출근 준비, 평일. 편집", "오후 2시, 낮잠, 매일, 울리지 않음. 편집"), cards, "armed first, soonest first")
