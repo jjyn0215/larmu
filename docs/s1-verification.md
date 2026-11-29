@@ -1019,3 +1019,13 @@ Android가 적용할 것(Android 담당, androidApp·shared/storage는 건드리
 - 저장: 정의의 `ringableFrom`(도메인 `AlarmDefinition.ringableFrom`), 참여의 `optedInAt`(도메인 `Participation.optedInAt`).
 - 적용: `AlarmRecord.timeline(optedInAt = participation?.optedInAt)`이 `ScheduleTimeline.ringableFrom = boundOf(정의의 ringableFrom, optedInAt)`을 만들고, `Reconciler.reconcile`이 계획에서 만든 지난 회차 중 하한 이하를 만들지 않는다. 원장에 있는 회차와 아직 오지 않은 회차는 그대로다. `RecoveryPolicy`를 직접 부르는 경로가 있으면 `RingingContract.ringable`을 먼저 적용한다.
 - 휴대폰에는 브라우저 하한이 없다.
+
+**Gemini 재확인(2회차) 반려 반영**
+1. [높음] 도메인 `Participation`에 `optedInAt`이 들어가 `ParticipationDto.toDomain()`이 채우는데, 저장소(`shared/storage`)는 이 값을 저장·복원하지 않는다. 그래서 저장된 `before`(null)와 서버 응답(non-null)을 `==`로 비교한 LocalLedger의 세 곳이 늘 거짓이었다. `followServer`의 OPT_OUT 판정, `grantedOnly`, `revokedOnly`다.
+   - 결과로 오프라인 동의 철회 뒤 OPT_OUT이 SUPERSEDED로 버려져 알람이 계속 울리고, 대기 중인 설정 쓰기가 rebase되지 않아 409가 났다.
+   - 고친 방법: 비교 전용 함수 `Participation.sameState(other)`(= `optedInAt`만 빼고 비교)를 두고, 위 세 곳과 같은 종류인 `completeOptOut`의 `server == answer`에 썼다.
+   - 나중에 저장소가 `optedInAt`을 저장해도 깨지지 않는다(서버는 opt-out에서 `optedInAt`을 비우므로 OPT_OUT 기대값과도 맞음). 저장소의 `optedInAt` 저장 자체는 하지 않았다(최소 변경, Android 엔진 적용 때).
+   - 테스트: `OptOutLedgerTest` 2개(오프라인 철회+OPT_OUT, sync로 온 철회·우리 grant 판정)와 `ParticipationWriteLedgerTest` 1개(설정 쓰기 rebase)는 서버 값에 `optedInAt`이 있는 경우다. 수정 전 3개 모두 실패를 확인했다(SUPERSEDED, 열린 OPT_OUT 없음, base 3에 그대로). `ApiContractTest`는 `sameState`가 `optedInAt`만 무시하는지 본다.
+2. [낮음] `S1d9Test.aRevokeAndABindingKeepTheOptInTime`: 동의 철회(`/consents/revoke`)와 기기 바인딩(`/alarm-bindings`) 뒤에도 `optedInAt`이 그대로다. `DatabaseTest` V7에 그룹 알람 참여 행(membership_epoch 1)을 더했다(NULL로 시작).
+- 결과: `:shared:jvmTest` 38, `:shared:storage:jvmTest --rerun` 157, 서버 플래그 `:server:test` 214 → `test:contract` 58, `:shared:client:jvmTest` 28, `:androidApp:testDebugUnitTest` 259 — 실패 0.
+

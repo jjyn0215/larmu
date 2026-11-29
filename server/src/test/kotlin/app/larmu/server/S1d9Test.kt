@@ -307,5 +307,22 @@ class S1d9Test {
             assertNull(bob.get("/ring-plan").expect(OK).decode<RingPlanResponse>().item(occurrenceId(a)))
         }
     }
-}
 
+    /** Re-review 2: a consent revoke and a device binding change the participation but keep its opt-in time. */
+    @Test fun aRevokeAndABindingKeepTheOptInTime() = TestEnv().use { env ->
+        env.http {
+            val owner = user("own")
+            val g = owner.createGroup()
+            val bob = user("bob")
+            bob.join(owner.invite(g)).expect(OK)
+            val a = owner.groupAlarm(g)
+            env.clock.current = FIRST_PLANNED + 2.minutes
+            val joined = bob.participate(a).expect(OK).decode<ParticipationDto>().optedInAt!!
+            env.clock.current = FIRST_PLANNED + 3.minutes
+            assertEquals(joined, bob.post("/alarms/$a/consents/revoke", """{"type":"SNOOZE"}""").expect(OK).decode<ParticipationDto>().optedInAt)
+            bob.put("/devices/${bob.deviceId}/alarm-bindings/$a", """{"enabled":false,"baseRevision":"0"}""").expect(OK)
+            assertEquals(joined, bob.get("/alarms/$a").expect(OK).decode<AlarmDto>().participation!!.optedInAt)
+            assertNull(bob.get("/ring-plan").expect(OK).decode<RingPlanResponse>().item(occurrenceId(a)))
+        }
+    }
+}

@@ -40,6 +40,12 @@ data class Participation(
         require(snoozeScope == ActionScope.SELF_DEVICES || allowRemoteSnooze) { "GROUP snooze needs own consent" }
     }
 
+    /**
+     * Whether [other] is the same participation state, leaving out [optedInAt] (S1-d9 re-review 2): a server time a device's copy
+     * may not keep, and which the server clears on an opt-out. Compare participations with this, never with `==`.
+     */
+    fun sameState(other: Participation): Boolean = copy(optedInAt = null) == other.copy(optedInAt = null)
+
     fun allows(type: ActionType) = if (type == ActionType.DISMISS) allowRemoteDismiss else allowRemoteSnooze
     fun consentEpoch(type: ActionType) = if (type == ActionType.DISMISS) dismissConsentEpoch else snoozeConsentEpoch
     fun scope(type: ActionType) = if (type == ActionType.DISMISS) dismissScope else snoozeScope

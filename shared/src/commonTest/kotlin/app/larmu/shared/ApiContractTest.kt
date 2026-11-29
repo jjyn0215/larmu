@@ -238,6 +238,11 @@ class ApiContractTest {
         val record = AlarmAggregateReducer.upsert(null, "e-1", definition).record
         assertEquals(imported, record.timeline()!!.ringableFrom)
         assertEquals(at, record.timeline(optedInAt = at)!!.ringableFrom)
+        // A device may not keep the server's opt-in time: state comparisons leave it out, and only it (re-review 2).
+        val stored = joined.toDomain().copy(optedInAt = null)
+        assertTrue(stored.sameState(joined.toDomain()))
+        assertFalse(stored.sameState(joined.toDomain().copy(snoozeMinutes = 10)))
+        assertFalse(stored.sameState(joined.toDomain().copy(revision = 3)))
     }
 
     /** S1-d8: an old server's preview still decodes, and an old client reads the new one without the two fields. */

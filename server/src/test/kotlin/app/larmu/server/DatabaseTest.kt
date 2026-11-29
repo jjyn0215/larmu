@@ -199,6 +199,7 @@ class DatabaseTest {
         val name = Pg.freshDatabase()
         Flyway.configure().dataSource(Pg.url(name), Pg.user, Pg.password).target("6").load().migrate()
         val u = "00000000-0000-4000-8000-000000000001"; val a = "00000000-0000-4000-8000-0000000000a1"
+        val g = "00000000-0000-4000-8000-0000000000b1"; val ga = "00000000-0000-4000-8000-0000000000a2"
         DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
             c.createStatement().use { s ->
                 s.execute("""INSERT INTO users(id, auth_subject, display_name, ui_language, format_locale, display_zone_id, hour_cycle,
@@ -208,12 +209,19 @@ class DatabaseTest {
                     VALUES ('$a', 'PERSONAL', '$u', 'T', 1, 1, now(), '$u', now(), now())""")
                 s.execute("""INSERT INTO participations(alarm_id, user_id, opted_in, revision, snooze_minutes, dismiss_scope, snooze_scope, updated_at)
                     VALUES ('$a', '$u', true, 1, 5, 'SELF_DEVICES', 'SELF_DEVICES', now())""")
+                // …and a group alarm taken part in (the rows the bound is for).
+                s.execute("INSERT INTO groups(id, name, revision, created_at, updated_at) VALUES ('$g', 'Family', 1, now(), now())")
+                s.execute("INSERT INTO memberships(group_id, user_id, role, membership_epoch, joined_at) VALUES ('$g', '$u', 'OWNER', 1, now())")
+                s.execute("""INSERT INTO alarms(id, scope, group_id, title, revision, schedule_version, effective_at, created_by, created_at, updated_at)
+                    VALUES ('$ga', 'GROUP', '$g', 'T', 1, 1, now(), '$u', now(), now())""")
+                s.execute("""INSERT INTO participations(alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope, updated_at)
+                    VALUES ('$ga', '$u', true, 2, 1, 5, 'SELF_DEVICES', 'SELF_DEVICES', now())""")
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             assertEquals(listOf("1", "2", "3", "4", "5", "6", "7"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
-            assertEquals(listOf<Any?>(null), db.blockingTx { sqlQuery("SELECT opted_in_at FROM participations") { it.getObject(1) } })
+            assertEquals(listOf<Any?>(null, null), db.blockingTx { sqlQuery("SELECT opted_in_at FROM participations") { it.getObject(1) } })
         }
     }
 }
