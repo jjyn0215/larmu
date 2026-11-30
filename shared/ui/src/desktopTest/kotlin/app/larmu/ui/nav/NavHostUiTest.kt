@@ -419,6 +419,76 @@ class NavHostUiTest {
         return now
     }
 
+    /**
+     * redroid 2026-11-30 (e7fda10): matched, the card's time sat where it was and then jumped into the dial. A shared element
+     * must travel: mid-way it is drawn between where it was and where it goes, not at either end ("active" alone does not say so).
+     */
+    @Test fun aSharedElementTravelsBetweenItsTwoPlaces() {
+        val nav = Navigator.start()
+        runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
+            setContent {
+                TestScreen(ports = androidx.compose.runtime.remember { PreviewPorts(back = FakeBack()) }) {
+                    LarmuNavHost(nav) { entry ->
+                        val start = entry.route == Route.Today
+                        androidx.compose.foundation.layout.Box(Modifier.size(400.dp, 800.dp)) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.align(if (start) androidx.compose.ui.Alignment.TopStart else androidx.compose.ui.Alignment.BottomEnd)
+                                    .size(if (start) 40.dp else 120.dp).sharedNavMorph("orb").background(androidx.compose.ui.graphics.Color.Red),
+                            )
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+            fun red(x: Int, y: Int) = onRoot().captureToImage().toPixelMap()[x, y].let { it.red > 0.6f && it.green < 0.35f && it.red > it.blue + 0.3f }
+            assertTrue(red(20, 20) && !red(340, 740), "at rest on 오늘: top left")
+            mainClock.autoAdvance = false
+            nav.push(Route.Settings)
+            mainClock.advanceTimeBy(160)
+            val path = (1..19).map { k -> (20 + (340 - 20) * k / 20) to (20 + (740 - 20) * k / 20) }
+            assertTrue(!red(20, 20) && !red(340, 740) && path.any { (x, y) -> red(x, y) }, "mid-way it is on its way, at neither end")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertTrue(red(340, 740) && !red(20, 20), "landed: bottom right")
+        }
+    }
+
+    /**
+     * redroid 2026-11-30: the 07:00 card (오늘 under the day sky) held while 08:00 (same sky) travelled — the editor turns the sky
+     * to its hour at once. The theme flipping light → dark under a morph must not stop it here (on Android the hold was the bar
+     * icons' window relayout on those first frames; SystemBarsFollowSky now turns them half-way through the sky's change).
+     */
+    @Test fun aSharedElementTravelsWhileTheSkyTurnsUnderIt() {
+        val nav = Navigator.start()
+        runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
+            var stage by mutableStateOf(app.larmu.ui.theme.SkyStage.DAY)
+            setContent {
+                TestScreen(stage = stage, ports = androidx.compose.runtime.remember { PreviewPorts(back = FakeBack()) }) {
+                    LarmuNavHost(nav) { entry ->
+                        val start = entry.route == Route.Today
+                        if (!start) androidx.compose.runtime.SideEffect { stage = app.larmu.ui.theme.SkyStage.DAWN } // like SkyFollows
+                        androidx.compose.foundation.layout.Box(Modifier.size(400.dp, 800.dp)) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.align(if (start) androidx.compose.ui.Alignment.TopStart else androidx.compose.ui.Alignment.BottomEnd)
+                                    .size(if (start) 40.dp else 120.dp).sharedNavMorph("orb").background(androidx.compose.ui.graphics.Color.Red),
+                            )
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+            fun red(x: Int, y: Int) = onRoot().captureToImage().toPixelMap()[x, y].let { it.red > 0.6f && it.green < 0.35f && it.red > it.blue + 0.3f }
+            mainClock.autoAdvance = false
+            nav.push(Route.Settings)
+            mainClock.advanceTimeBy(160)
+            val path = (1..19).map { k -> (20 + (340 - 20) * k / 20) to (20 + (740 - 20) * k / 20) }
+            assertTrue(!red(20, 20) && path.any { (x, y) -> red(x, y) }, "mid-way it is on its way, though the theme turned dark under it")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertTrue(red(340, 740) && !red(20, 20), "landed: bottom right")
+        }
+    }
+
     @Test fun aMorphRunsBothWays() {
         val nav = Navigator.start()
         sharing(FakeBack(), nav) { active ->

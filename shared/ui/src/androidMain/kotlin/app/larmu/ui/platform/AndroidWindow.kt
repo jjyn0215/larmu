@@ -18,6 +18,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import app.larmu.ui.theme.LocalReduceMotion
+import app.larmu.ui.theme.SkyTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -30,10 +33,22 @@ fun ComponentActivity.enableLarmuEdgeToEdge(lightSky: Boolean = false) {
     enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
 }
 
-/** Keeps the bar icons readable when the sky changes between light (day) and dark. */
+/**
+ * Keeps the bar icons readable when the sky changes between light (day) and dark — half-way through the sky's change, when
+ * its contrast turns (design: the status bar ink follows `--ink` as the sky moves), not at its start. There the window
+ * relayout it takes landed on the first frames of the screen change that turned the sky (the editor of another hour's alarm)
+ * and held the card's time where it was while its morph ran out (redroid 2026-11-30: ~280 → ~165 ms held without it).
+ * The first one, at start, applies at once.
+ */
 @Composable
 fun SystemBarsFollowSky(activity: ComponentActivity, lightSky: Boolean) {
-    LaunchedEffect(activity, lightSky) { activity.enableLarmuEdgeToEdge(lightSky) }
+    val reduce = LocalReduceMotion.current
+    val first = remember { booleanArrayOf(true) }
+    LaunchedEffect(activity, lightSky) {
+        if (!first[0]) delay((if (reduce) SkyTokens.REDUCED_MILLIS else SkyTokens.stageChangeMillis(2)) / 2L)
+        first[0] = false
+        activity.enableLarmuEdgeToEdge(lightSky)
+    }
 }
 
 /**
