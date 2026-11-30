@@ -83,6 +83,52 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect((await request.get(BASE + '/fonts/missing.woff2')).status()).toBe(404);
   });
 
+  test('web v2: the public site answers with its own pages, every other address with the app (noindex)', async ({ request }) => {
+    for (const [path, marker] of [['/', 'data-site="landing"'], ['/en/', '<html lang="en"'], ['/en', '<html lang="en"'], ['/privacy', 'data-site="privacy"'],
+      ['/terms/', 'data-site="terms"'], ['/en/support', 'data-site="support"']]) {
+      const r = await request.get(BASE + path);
+      expect(r.status(), path).toBe(200);
+      const body = await r.text();
+      expect(body, path).toContain(marker);
+      expect(body, path).not.toContain('<div id="root">');
+      expect(r.headers()['cache-control'], path).toBe('no-cache');
+      expect(r.headers()['content-security-policy'], path).toContain("default-src 'self'");
+    }
+    for (const path of ['/login', '/login?lang=en', '/schedules', '/invite']) {
+      const body = await (await request.get(BASE + path)).text();
+      expect(body, path).toContain('<div id="root">');
+      expect(body, path).toContain('<meta name="robots" content="noindex">');
+    }
+    const image = await request.get(BASE + '/site/ring-ko-300.avif');
+    expect(image.status()).toBe(200);
+    expect(image.headers()['content-type']).toContain('image/avif');
+    expect(image.headers()['cache-control']).toBe('no-cache');
+    const missing = await request.get(BASE + '/site/missing-0000.webp');
+    expect(missing.status()).toBe(404);
+    expect(await missing.text()).not.toContain('<div id="root">');
+    expect((await request.get(BASE + '/login/')).status()).toBe(200);
+  });
+
+  test('web v2: the landing runs under the CSP and loads none of the app (no React, no Firebase, no app chunk)', async ({ page }) => {
+    const seen: string[] = [];
+    page.on('request', (r) => seen.push(new URL(r.url()).pathname));
+    await page.addInitScript(() => {
+      const found: string[] = [];
+      (window as unknown as { __csp: string[] }).__csp = found;
+      document.addEventListener('securitypolicyviolation', (e) => found.push(`${e.violatedDirective} ${e.blockedURI}`));
+    });
+    await page.goto(BASE + '/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await page.getByRole('link', { name: '자주 묻는 질문' }).click();
+    await page.waitForLoadState('networkidle');
+    expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
+    const scripts = seen.filter((p) => p.endsWith('.js'));
+    expect(scripts.length).toBeGreaterThan(0);
+    expect(scripts.filter((p) => !/^\/assets\/(site|modulepreload-polyfill)-[\w-]+\.js$/.test(p))).toEqual([]);
+    expect(seen.some((p) => p.startsWith('/api/'))).toBe(true); // the signed-in check (the stub answers 502: it stays)
+    await expect(page).toHaveURL(BASE + '/#faq');
+  });
+
   test('I4: the tunnel site is the same app with HSTS; the Tailscale HTTP site has none; well-known files are never the app page', async ({ request }) => {
     const tunnel = await request.get(TUNNEL + '/schedules');
     expect(tunnel.status()).toBe(200);

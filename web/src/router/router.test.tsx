@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import '../test/dom';
 import { Link } from './Link';
-import { navigate, useLocation, useSearchParam } from './router';
+import { navigate, setLeaveGuard, useLocation, useSearchParam } from './router';
 
 function Where() {
   const loc = useLocation();
@@ -87,5 +87,53 @@ describe('same URL again', () => {
     expect(push).not.toHaveBeenCalled();
     expect(where()).toBe('/groups REPLACE');
     push.mockRestore();
+  });
+});
+
+describe('leave guard and history direction (web v2 step 6 review)', () => {
+  const popped = () => new Promise<void>((resolve) => window.addEventListener('popstate', () => setTimeout(resolve, 0), { once: true }));
+
+  it('Forward held: the address goes back by the same step (history order kept), and going on moves forward again', async () => {
+    render(<Where />);
+    act(() => navigate('/schedules'));
+    act(() => navigate('/schedules?peek=a1'));
+    act(() => navigate('/groups'));
+    await act(async () => { const p = popped(); window.history.back(); await p; });
+    expect(where()).toBe('/schedules?peek=a1 POP');
+    const length = window.history.length;
+    const asked: (() => void)[] = [];
+    const off = setLeaveGuard({ blocks: (to) => to.pathname !== '/schedules', ask: (go) => asked.push(go) });
+    // Forward: held — the address is put back one step, no entry added, nothing told to the page.
+    await act(async () => { const p = popped(); window.history.forward(); await p; await new Promise((r) => setTimeout(r, 20)); });
+    expect(asked).toHaveLength(1);
+    expect(window.location.pathname + window.location.search).toBe('/schedules?peek=a1');
+    expect(where()).toBe('/schedules?peek=a1 POP');
+    expect(window.history.length).toBe(length);
+    // Kept editing, then Forward again: still there, asked again.
+    await act(async () => { const p = popped(); window.history.forward(); await p; await new Promise((r) => setTimeout(r, 20)); });
+    expect(asked).toHaveLength(2);
+    // Going on: forward to /groups; Back is the peek's entry once, then the schedules — no duplicate.
+    await act(async () => { const p = popped(); asked[1](); await p; });
+    expect(where()).toBe('/groups POP');
+    off();
+    await act(async () => { const p = popped(); window.history.back(); await p; });
+    expect(where()).toBe('/schedules?peek=a1 POP');
+    await act(async () => { const p = popped(); window.history.back(); await p; });
+    expect(where()).toBe('/schedules POP');
+  });
+
+  it('Back held the same way; an entry the router did not number falls back to putting the address back', async () => {
+    render(<Where />);
+    act(() => navigate('/schedules?peek=a1'));
+    const asked: (() => void)[] = [];
+    const off = setLeaveGuard({ blocks: (to) => new URLSearchParams(to.search).get('peek') !== 'a1', ask: (go) => asked.push(go) });
+    await act(async () => { const p = popped(); window.history.back(); await p; await new Promise((r) => setTimeout(r, 20)); });
+    expect(asked).toHaveLength(1);
+    expect(window.location.search).toBe('?peek=a1');
+    // Not numbered (another script's entry): put back as before.
+    act(() => { window.history.pushState(null, '', '/elsewhere'); window.dispatchEvent(new PopStateEvent('popstate')); });
+    expect(asked).toHaveLength(2);
+    expect(window.location.search).toBe('?peek=a1');
+    off();
   });
 });

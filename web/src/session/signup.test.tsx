@@ -19,8 +19,20 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     const source = tokens(() => 'id-token', '  김지민\n ');
     renderApp({ fetcher: b.fetcher, tokenSource: source });
     await signIn();
-    const panel = (await screen.findByRole('heading', { name: '이 Google 계정으로 Larmu 계정을 만들까요?' })).closest('section')!;
+    const panel = (await screen.findByRole('heading', { name: 'Larmu 계정 만들기' })).closest('section')!;
     expect(within(panel).getByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeTruthy(); // a new account starts free
+    // Web v2 step 5: the name's one line under the field, the terms and privacy policy linked right before the button.
+    expect(within(panel).getByText('모든 그룹에 이 이름이 표시돼요.')).toBeTruthy();
+    expect(within(panel).getByRole('link', { name: '이용약관' }).getAttribute('href')).toBe('/terms/');
+    expect(within(panel).getByRole('link', { name: '개인정보처리방침' }).getAttribute('href')).toBe('/privacy/');
+    // In a new tab: leaving would lose the Google sign-in, the name typed here and an invite token kept only in memory (review 2).
+    for (const name of ['이용약관', '개인정보처리방침']) {
+      const link = within(panel).getByRole('link', { name });
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')?.split(' ').sort()).toEqual(['noopener', 'noreferrer']);
+    }
+    expect(within(panel).getByRole('link', { name: '개인정보처리방침' }).compareDocumentPosition(within(panel).getByRole('button', { name: '계정 만들기' }))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const name = within(panel).getByRole('textbox', { name: '내 표시 이름 (계정)' }) as HTMLInputElement;
     expect(name.value).toBe('김지민'); // Google's name, made to fit the server rule
     expect(b.seen.some((r) => r.path === '/account/enroll')).toBe(false); // nothing created before the person says so
@@ -42,7 +54,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     const b = backend({ signedIn: false, enrolled: false });
     renderApp({ fetcher: b.fetcher, tokenSource: tokens(() => 'id-token', null) });
     await signIn();
-    const panel = (await screen.findByRole('heading', { name: '이 Google 계정으로 Larmu 계정을 만들까요?' })).closest('section')!;
+    const panel = (await screen.findByRole('heading', { name: 'Larmu 계정 만들기' })).closest('section')!;
     const create = within(panel).getByRole('button', { name: '계정 만들기' });
     fireEvent.click(create);
     expect(await within(panel).findByText('표시 이름을 입력해 주세요')).toBeTruthy();
@@ -60,7 +72,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     const b = backend({ signedIn: false, enrolled: false });
     renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
     await signIn();
-    const panel = (await screen.findByRole('heading', { name: '이 Google 계정으로 Larmu 계정을 만들까요?' })).closest('section')!;
+    const panel = (await screen.findByRole('heading', { name: 'Larmu 계정 만들기' })).closest('section')!;
     fireEvent.click(within(panel).getByRole('button', { name: '취소' }));
     expect(await screen.findByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
     expect(b.seen.some((r) => r.path === '/account/enroll')).toBe(false);

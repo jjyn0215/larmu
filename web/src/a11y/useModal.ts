@@ -15,11 +15,17 @@ export interface ModalOptions {
   fallbackFocus?: () => HTMLElement | null;
   /** Wrapper kept interactive with the modal (its scrim, which must still take clicks); the modal itself by default. */
   layer?: RefObject<HTMLElement | null>;
+  /**
+   * Read when it closes: false leaves focus where the page puts it (a drawer link that went to another page, whose heading
+   * takes focus). True by default.
+   */
+  returnFocus?: () => boolean;
 }
 
 /**
  * Modal behaviour for `ref` while `active`: the rest of the page becomes inert (screen readers and Tab stay inside),
- * Tab wraps, Esc goes to `onEscape`, page scroll is locked, and focus returns to whatever opened it (README 접근성).
+ * Tab wraps, Esc goes to `onEscape`, page scroll is locked, focus moves inside (unless it is there already) and returns to
+ * whatever opened it (README 접근성).
  */
 export function useModal(ref: RefObject<HTMLElement | null>, active: boolean, options: ModalOptions = {}): void {
   const opts = useRef(options);
@@ -35,9 +41,11 @@ export function useModal(ref: RefObject<HTMLElement | null>, active: boolean, op
     const release = inertOthers(opts.current.layer?.current ?? root);
     if (scrollLocks++ === 0) doc.documentElement.classList.add('modal-open');
 
-    const initial = opts.current.initialFocus ?? 'first';
-    const target = initial === 'container' ? root : initial === 'first' ? tabbables(root)[0] ?? root : initial.current ?? root;
-    focusElement(target);
+    // Focus already inside (a panel that became modal while someone was typing in it) stays where it is.
+    if (!root.contains(doc.activeElement)) {
+      const initial = opts.current.initialFocus ?? 'first';
+      focusElement(initial === 'container' ? root : initial === 'first' ? tabbables(root)[0] ?? root : initial.current ?? root);
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (stack[stack.length - 1] !== id || e.defaultPrevented) return;
@@ -56,6 +64,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, active: boolean, op
       if (at >= 0) stack.splice(at, 1);
       release();
       if (--scrollLocks === 0) doc.documentElement.classList.remove('modal-open');
+      if (opts.current.returnFocus?.() === false) return;
       if (!focusElement(opener)) focusElement(opts.current.fallbackFocus?.() ?? null);
     };
   }, [ref, active]);

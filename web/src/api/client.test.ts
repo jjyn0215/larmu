@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiClient, EXPORT_TIMEOUT_MS, NO_ANSWER, REQUEST_TIMEOUT_MS, UNREADABLE_ANSWER, newIdempotencyKey } from './client';
+import { ACCESS_LOGIN, ApiClient, EXPORT_TIMEOUT_MS, NO_ANSWER, REQUEST_TIMEOUT_MS, UNREADABLE_ANSWER, newIdempotencyKey } from './client';
 import { classifyStatus } from './status';
 import { ALARM, USER, error, fakeFetch } from './testing';
 
@@ -270,5 +270,40 @@ describe('ApiClient', () => {
     const api = new ApiClient({ fetch: fetcher, reauthenticate: async (e) => { bodies.push(e); return false; } });
     await api.reauth('id-token');
     expect(bodies).toHaveLength(1);
+  });
+});
+
+describe('Access login redirect (web v2 step 6)', () => {
+  it('a redirect instead of an answer is ACCESS_LOGIN (no answer: the same key repeats later), told to the page once per request', async () => {
+    const told = vi.fn();
+    const inits: (RequestInit | undefined)[] = [];
+    const api = new ApiClient({
+      onAccessLogin: told,
+      fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        inits.push(init);
+        return { type: 'opaqueredirect', status: 0, ok: false, headers: new Headers(), text: async () => '' } as unknown as Response;
+      }) as typeof fetch,
+    });
+    const r = await api.groups();
+    expect(r).toMatchObject({ ok: false, status: null, kind: 'BACKOFF', code: ACCESS_LOGIN });
+    expect(inits[0]?.redirect).toBe('manual');
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Access login redirect when checking the session (step 6 review)', () => {
+  it('refreshCsrf asks without following redirects; Access’s redirect is told to the page (not just “no session”)', async () => {
+    const told = vi.fn();
+    const inits: (RequestInit | undefined)[] = [];
+    const api = new ApiClient({
+      onAccessLogin: told,
+      fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        inits.push(init);
+        return { type: 'opaqueredirect', status: 0, ok: false, headers: new Headers(), text: async () => '' } as unknown as Response;
+      }) as typeof fetch,
+    });
+    expect(await api.refreshCsrf()).toBe(false);
+    expect(inits[0]?.redirect).toBe('manual');
+    expect(told).toHaveBeenCalledTimes(1);
   });
 });

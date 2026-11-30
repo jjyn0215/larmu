@@ -237,8 +237,8 @@ describe('W2 week calendar', () => {
     expect(within(day).getByRole('button', { name: /가족 아침 식사.*참여 안 함/ })).toBeTruthy();
     const calendarPlan = b.seen.find((r) => r.path === '/plan' && r.query.from)!;
     expect(Date.parse(calendarPlan.query.to) - Date.parse(calendarPlan.query.from)).toBe(9 * 86_400_000);
-    // The view is in the URL; switching back to the table replaces it.
-    fireEvent.click(screen.getByRole('radio', { name: '표' }));
+    // The view is in the URL; switching back to the list replaces it.
+    fireEvent.click(screen.getByRole('radio', { name: '목록' }));
     expect(window.location.search).toBe('');
   });
 });

@@ -91,7 +91,8 @@ export function RingScreen({ api, rounds, audio, soundOutput, run }: {
   return (
     <Dialog open role="alertdialog" dismissible={false} initialFocus="title" className="wring"
       title={<><span className="wr-time thin num">{main.item.localLabel}</span><span className="wr-name">{name(main)}</span></>}
-      description={<>{t('wr.snzLeftHere', { n: main.snoozesLeft })}</>}>
+      // What happens next, read with the title: this browser only, so whether the phone rings on (design/web-v2 문제 9).
+      description={<span className="wr-note"><Icon name="phone" size={16} />{t(phone ? 'wr.phoneStill' : 'wr.phoneMaybe')}</span>}>
       <div className="wr-top">
         {main.lateMinutes > 0 ? <p className="wr-late"><Icon name="clock" size={18} />{t('wr.late', { n: main.lateMinutes })}</p> : null}
         {main.resumed ? <p className="wr-late"><Icon name="sync" size={18} />{t('wr.resumed')}</p> : null}
@@ -126,17 +127,24 @@ export function RingScreen({ api, rounds, audio, soundOutput, run }: {
           <span className="l2">{t('wr.scopeHere')}</span>
         </button>
       </div>
-      <p className="wr-note"><Icon name="phone" size={16} />{t(phone ? 'wr.phoneStill' : 'wr.phoneMaybe')}</p>
-      <div className="wr-more">
-        {others.length ? (
+      {others.length ? (
+        <div className="wr-more">
           <Button size="sm" disabled={busy} onClick={() => {
             void press(rounds.map((r) => ({ kind: 'dismissHere' as const, occurrenceId: r.occurrenceId, cycle: r.cycle })), t('wr.dismissedAll', { n: rounds.length }));
           }}>{t('wr.dismissAllHere', { n: rounds.length })}</Button>
-        ) : null}
-        <Button size="sm" disabled={busy || serverSnoozesLeft <= 0} onClick={() => all('SNOOZE')}>{t('wr.snoozeAll', { min: main.item.snoozeMinutes })}</Button>
-        <Button size="sm" disabled={busy} onClick={() => all('DISMISS')}>{t('wr.dismissAll')}</Button>
+        </div>
+      ) : null}
+      {/* The other scope on its own: all my devices (the phone too), online only, with the server's snooze count. */}
+      <div className="wr-all" role="group" aria-labelledby="wr-all-h">
+        <p id="wr-all-h" className="small"><b>{t('web.wr.allH')}</b> · {t('web.wr.allSnoozes', { n: Math.max(0, serverSnoozesLeft) })}</p>
+        <div className="wr-more">
+          <Button size="sm" disabled={busy || serverSnoozesLeft <= 0} onClick={() => all('SNOOZE')}>{t('wr.snoozeAll', { min: main.item.snoozeMinutes })}</Button>
+          <Button size="sm" disabled={busy} onClick={() => all('DISMISS')}>{t('wr.dismissAll')}</Button>
+        </div>
       </div>
-      <p className="muted small">{online ? t('wr.allNote') : t('wr.allOffline')} {t('wr.autoStopIn', { n: minutesLeft })}</p>
+      {/* The buttons say their scope; how the two differ (whose snooze count, the phone) is folded (design/web-v2 울림 범위). */}
+      <p className="muted small">{online ? null : <>{t('wr.allOffline')} </>}{t('wr.autoStopIn', { n: minutesLeft })}</p>
+      {online ? <details className="more-inline"><summary>{t('web.wr.scopes')}</summary><p className="muted small">{t('wr.allNote')}</p></details> : null}
     </Dialog>
   );
 }

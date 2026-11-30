@@ -1,23 +1,27 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 import { fetchPlan, newIdempotencyKey, type Alarm, type SchedulePlan } from '../api';
+import { focusElement } from '../a11y/focus';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
+import { LoadProblem } from '../components/LoadProblem';
 import { Segmented } from '../components/Segmented';
 import { useI18n } from '../i18n/I18nProvider';
 import { useShellStatus } from '../layout/shellStatus';
 import { useToast } from '../layout/Toaster';
-import { useIsMobileBrowser } from '../platform/media';
+import { useIsMobileBrowser, useMediaQuery } from '../platform/media';
 import { isOnline, useOnline } from '../platform/online';
-import { navigate, useSearchParam } from '../router/router';
+import { useWidthAtLeast } from '../platform/useWidth';
+import { leaveFreely, navigate, setLeaveGuard, useSearchParam } from '../router/router';
 import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
+import { ApplyNote } from './ApplyNote';
 import type { Conflict } from './ConflictDialog';
 import { blankContent, contentOf, ruleOf, sameContent, type Content } from './content';
-import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData, type ApplyKind } from './data';
+import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
 import type { PeekEdit } from './SchedulePeek';
-import { ScheduleTable } from './ScheduleTable';
-import { StatusIcon } from './StatusLine';
+import { ScheduleList, ScheduleTable } from './ScheduleTable';
 import { usePeek } from './usePeek';
 import { WeekCalendar } from './WeekCalendar';
 
@@ -26,7 +30,6 @@ const ConflictDialog = lazy(() => import('./ConflictDialog').then((m) => ({ defa
 /** Loaded when a peek first opens (a link with `?peek=` waits for it too). */
 const SchedulePeek = lazy(() => import('./SchedulePeek').then((m) => ({ default: m.SchedulePeek })));
 
-const LEGEND: readonly ApplyKind[] = ['saved', 'delivered', 'applied', 'unknown', 'failed', 'off'];
 
 const byTime = (a: Alarm, b: Alarm) =>
   a.definition.schedule.localTime.localeCompare(b.definition.schedule.localTime) || a.definition.title.localeCompare(b.definition.title);
@@ -35,6 +38,11 @@ const fresh = (a: Alarm): PeekEdit => ({ alarmId: a.definition.alarmId, base: co
 
 /** Plain date at 00:00 UTC as an instant: a window edge wide enough for any display zone (±14 h). */
 const utcMidnight = (date: string) => `${date}T00:00:00Z`;
+
+/** Panel width (content box) from which the schedules are a table; below it, a list. */
+export const SCHEDULE_TABLE_MIN = 640;
+/** Where the panel cannot be measured: the list up to this viewport width. */
+export const SCHEDULE_LIST = '(max-width: 719px)';
 
 /**
  * W2 schedules (design web.js schedulesPage): table ⇄ week calendar of the server's projection (`/alarms`, `/plan` with
@@ -102,7 +110,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     }
     const alarm = alarmsById.get(peek);
     if (!alarm) {
-      if (alarms !== null) { toast.show(t('web.alarmGone')); closePeek(); }
+      if (alarms !== null) { toast.show(t('web.alarmGone')); leaveFreely(closePeek); } // gone: nothing left to save
       return;
     }
     setEdit((e) => {
@@ -115,6 +123,30 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       return fresh(alarm);
     });
   }, [peek, alarmsById]);
+
+  /**
+   * Unsaved changes in the peek (step 3 carried over, design/web-v2 일정 피크 “이탈 확인”): closing it, opening another alarm,
+   * another page, Back, or closing the browser tab asks first. “계속 편집” keeps everything as it was.
+   */
+  const dirty = peek !== null && edit !== null && !sameContent(edit.draft, edit.base);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const [leaving, setLeaving] = useState<{ go(): void } | null>(null);
+  useEffect(() => {
+    if (!dirty) return;
+    const off = setLeaveGuard({
+      blocks: (to) => to.pathname !== route.path || new URLSearchParams(to.search).get('peek') !== peek,
+      ask: (go) => setLeaving({ go }),
+    });
+    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onUnload);
+    return () => { off(); window.removeEventListener('beforeunload', onUnload); };
+  }, [dirty, peek, route.path]);
+  /** The peek's close (button, Esc, the scrim): asked here, so its history entry stays as it was when the person keeps editing. */
+  const requestClose = useCallback(() => {
+    if (dirtyRef.current) setLeaving({ go: () => leaveFreely(closePeek) });
+    else closePeek();
+  }, [closePeek]);
 
   // ------------------------------------------------------------------ writes (online only, CAS)
   const [saving, setSaving] = useState(false);
@@ -149,7 +181,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       if (result.ok) {
         const saved = result.value;
         afterWrite(saved);
-        if (!alarm) { pendingEdit.current = fresh(saved); openPeek(saved.definition.alarmId); }
+        if (!alarm) { pendingEdit.current = fresh(saved); leaveFreely(() => openPeek(saved.definition.alarmId)); } // saved: the new alarm's peek
         else setEdit((e) => (e && e.alarmId === saved.definition.alarmId && (toggle === undefined || sameContent(e.draft, e.base)) ? fresh(saved) : e));
         toast.show(t(toggle === undefined ? 'web.savedToast' : toggle ? 'web.on' : 'web.off'));
         return true;
@@ -231,63 +263,94 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   const peekAlarm = edit?.alarmId ? alarmsById.get(edit.alarmId) ?? null : null;
   const ringHere = mobile ? 'hidden' : shell.ringEnabled && shell.notificationPermission === 'granted' ? 'on' : 'off';
   const loading = data.alarms.status === 'loading' && alarms === null;
+  // The table needs about 640px; a narrower panel (a phone, a drawer band, beside an open peek) gets the list.
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const tableFits = useWidthAtLeast(panel, SCHEDULE_TABLE_MIN);
+  const narrowFallback = useMediaQuery(SCHEDULE_LIST);
+  const asList = tableFits !== null ? !tableFits : narrowFallback;
+  const newButton = useRef<HTMLButtonElement>(null);
+  /** The open button of [alarmId] in the table or list now shown (`data-peek-open`). */
+  const rowOpen = (alarmId: string | null) => (alarmId && panel
+    ? [...panel.querySelectorAll<HTMLElement>('[data-peek-open]')].find((b) => b.dataset.peekOpen === alarmId) ?? null : null);
+  /**
+   * Focus after the peek closes when its opener is gone (a table row that became a list row): that alarm's row as shown now,
+   * else “새 개인 일정”, else the page heading.
+   */
+  const peekReturn = () => rowOpen(edit?.alarmId ?? null) ?? (newButton.current?.isConnected ? newButton.current : null)
+    ?? document.getElementById('sched-title');
+  /** The row control that had focus last (an alarm's open button or switch), so a switch of table ⇄ list keeps it. */
+  const rowFocus = useRef<{ el: Element; alarmId: string; control: 'open' | 'switch' } | null>(null);
+  const onPanelFocus = (e: FocusEvent) => {
+    const target = e.target as Element;
+    const alarmId = target.closest('tr, li.sched-item')?.querySelector<HTMLElement>('[data-peek-open]')?.dataset.peekOpen;
+    rowFocus.current = alarmId ? { el: target, alarmId, control: target.getAttribute('role') === 'switch' ? 'switch' : 'open' } : null;
+  };
+  useLayoutEffect(() => {
+    // The table and the list are different elements: the one that had focus is gone with the switch — focus the same
+    // control of the same alarm, unless focus has gone somewhere else since.
+    const was = rowFocus.current;
+    if (!was || was.el.isConnected) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const open = rowOpen(was.alarmId);
+    focusElement((was.control === 'switch' ? open?.closest('tr, li')?.querySelector<HTMLElement>('[role="switch"]') : null) ?? open);
+  }, [asList]);
+  const empty = alarms !== null && alarms.length === 0;
+  const rowsProps = {
+    alarms: alarms ?? [], groups, next, planStatus: data.plan.status, devices: deviceState.devices, f, selected: peek, onOpen: openPeek,
+    onToggle: toggle, onJoin: (a: Alarm, on: boolean) => { void join(a, on); }, busy: part.busy,
+  };
 
   return (
     <>
+      {/* The title and its one action on the first line, the view below (design/web-v2 일정 목록). */}
       <div className="web-head">
         <div>
           <h1 id="sched-title" tabIndex={-1}>{t(route.title)}</h1>
           <p>{t('web.schedSub', { zone: f.zoneLong(f.zone, now), fmtName: f.hourCycleName })}</p>
         </div>
-        <div className="head-acts">
-          <Segmented label={t('web.viewLabel')} value={mode} onChange={(v) => setViewParam(v === 'table' ? null : v, { replace: true })}
-            options={[{ value: 'table', label: t('web.viewTable') }, { value: 'calendar', label: t('web.viewCal') }]} />
-          <Button variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
-        </div>
+        <Button ref={newButton} variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
+      </div>
+      <div className="sched-tools">
+        <Segmented label={t('web.viewLabel')} value={mode} onChange={(v) => setViewParam(v === 'table' ? null : v, { replace: true })}
+          options={[{ value: 'table', label: t('web.viewList') }, { value: 'calendar', label: t('web.viewWeek') }]} />
       </div>
 
-      <section className="panel glass" aria-labelledby="sched-title" aria-busy={loading || undefined}>
+      <section ref={setPanel} className="panel glass sched-panel" aria-labelledby="sched-title" aria-busy={loading || undefined} onFocus={onPanelFocus}>
         {data.alarms.status === 'error' && alarms === null ? (
-          <p className="notice-line problem" role="alert">
-            {t('web.loadFailed')} <Button variant="text" onClick={data.alarms.reload}>{t('exp.retry')}</Button>
-          </p>
+          <LoadProblem failure={data.alarms.failure} onRetry={data.alarms.reload} />
         ) : loading ? (
           <p className="muted" role="status">{t('web.loading')}</p>
         ) : mode === 'calendar' ? (
           <WeekCalendar week={week} today={today} plan={weekPlan} alarms={alarmsById} groups={groups} f={f} showOff={showOff} onShowOff={setShowOff}
             onOpen={openPeek} onRetry={weekPlan.reload} now={now} />
-        ) : (
-          <ScheduleTable alarms={alarms ?? []} groups={groups} next={next} planStatus={data.plan.status} devices={deviceState.devices} f={f}
-            selected={peek} onOpen={openPeek} onToggle={toggle} onJoin={(a, on) => { void join(a, on); }} busy={part.busy} />
-        )}
+        ) : empty ? (
+          // No alarm yet: the reason and the one next step, in the place the list would be (design/web-v2 오류·빈 상태).
+          <div className="empty-state">
+            <p>{t('web.noAlarms')}</p>
+            <Button variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
+          </div>
+        ) : asList ? <ScheduleList {...rowsProps} /> : <ScheduleTable {...rowsProps} />}
       </section>
 
-      <div className="web-cols2">
-        <section className="panel glass" aria-labelledby="web-can">
-          <h2 id="web-can">{t('web.can')}</h2>
-          <ul className="rules">{(['web.can1', 'web.can2', 'web.can3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
-          <h2 className="mt">{t('web.cannot')}</h2>
-          <ul className="rules">{(['web.cannot1', 'web.cannot2'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
-        </section>
-        <section className="panel glass" aria-labelledby="st-legend">
-          <h2 id="st-legend">{t('st.legend')}</h2>
-          <dl className="legend">
-            {LEGEND.map((k) => (
-              <div key={k} className="lg-row"><dt><StatusIcon kind={k} /><b>{t(`st.${k}`)}</b></dt><dd className="muted small">{t(`st.d.${k}`)}</dd></div>
-            ))}
-          </dl>
-          <p className="muted small mt">{t('st.notRingLong')}</p>
-        </section>
-      </div>
+      {/* What the web can and cannot do and how to read the apply states moved to the help (design/web-v2 문제 6): one line
+          here, its “ⓘ”, and the top bar's “도움말”. */}
+      <ApplyNote />
 
       {peek !== null && edit ? (
         <Suspense fallback={null}><SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}
           edit={edit} f={f} view={view} online={online} saving={saving} ringHere={ringHere}
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
-          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={closePeek}
+          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={requestClose}
           onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
-          partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} /></Suspense>
+          partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} returnFallback={peekReturn} /></Suspense>
       ) : null}
+
+      <Dialog open={leaving !== null} role="alertdialog" onClose={() => setLeaving(null)} title={t('web.leave.title')} description={t('web.leave.body')}
+        actions={<>
+          <Button onClick={() => setLeaving(null)}>{t('web.leave.stay')}</Button>
+          <Button variant="danger-solid" onClick={() => { const next = leaving; setLeaving(null); next?.go(); }}>{t('web.leave.discard')}</Button>
+        </>} />
 
       {conflicted.current ? (
         <Suspense fallback={null}>

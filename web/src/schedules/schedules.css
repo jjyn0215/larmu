@@ -53,7 +53,47 @@
 .tbl.mini td, .tbl.mini th { padding: 8px 6px; }
 [data-noblur='1'] .day { -webkit-backdrop-filter: none; backdrop-filter: none; }
 
-/* ───────── Week calendar (a list of days; seven columns from 769px) ───────── */
+/* ───────── Schedules page (web v2 step 3) ───────── */
+/* The view switch on its own line under the title and its action. */
+.sched-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -6px 0 16px; }
+/* Table: time, next ring, apply state and the switch stay on one line each; the name takes the rest and wraps between words. */
+.sched-tbl td.nw, .sched-tbl th.nw { white-space: nowrap; }
+.sched-tbl .nm, .sched-tbl .sub { word-break: keep-all; overflow-wrap: anywhere; }
+.sched-tbl th[scope='row'] { min-width: 10em; }
+/* List (a narrow panel): time, name and group, then the next ring and the apply state; the switch at the end. */
+.sched-list { list-style: none; margin: 0; padding: 0; }
+.sched-item { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.sched-item + .sched-item { border-top: 1px solid var(--line); }
+.sched-item.sel { background: var(--line); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 14px; }
+.sched-item.dim .nm, .sched-item.dim .tm { color: var(--ink-2); }
+.si-open { position: relative; overflow: hidden; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 8px 10px;
+  border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.si-open:hover { background: var(--chip); }
+.si-time { flex: none; display: flex; flex-direction: column; min-width: 4.2em; }
+.si-time .tm { font-size: var(--fs-row); font-weight: 220; line-height: 1; white-space: nowrap; }
+.si-time .sub, .si-text .sub { color: var(--ink-2); font-size: var(--fs-caption); }
+.si-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; word-break: keep-all; overflow-wrap: anywhere; }
+.si-text .nm { font-weight: 600; font-size: var(--fs-body-s); }
+.si-state { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 2px; font-size: var(--fs-caption); }
+.sched-item > .sw { flex: none; }
+/* No alarm yet: the reason and the next step where the list would be. */
+
+/* Peek (web v2 step 3): the repeat row's name above the days, the seven of them filling one line; the rest folds away. */
+.prop.prop-stack { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 0; }
+/* Seven equal buttons on one line, as wide as the peek allows: ≥45px from a 360px phone to the 400px side peek; below that they
+   wrap rather than drop under 44px. */
+.prop-stack .days { gap: 2px; }
+.prop-stack .day { flex: 1 1 0; min-width: 44px; padding-inline: 0; }
+.peek-more { margin-top: 10px; border-top: 1px solid var(--line); }
+.peek-more > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--touch); padding: 4px 2px;
+  font-weight: 650; cursor: pointer; list-style: none; border-radius: 8px; }
+.peek-more > summary::-webkit-details-marker { display: none; }
+.peek-more > summary .ic { flex: none; color: var(--ink-2); transition: transform 160ms ease; }
+.peek-more[open] > summary { margin-bottom: 4px; }
+.peek-more[open] > summary .ic { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .peek-more > summary .ic { transition: none; } }
+
+/* ───────── Week calendar (seven columns where the panel has room, else a list of days) ───────── */
 .wcal-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .wcal { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-radius: 18px; overflow: hidden; border: 1px solid var(--line); }
 .wcal-day { min-height: 260px; display: flex; flex-direction: column; min-width: 0; }
@@ -72,14 +112,25 @@
 .ev-t { font-size: var(--fs-body); }
 .ev-n { font-size: var(--fs-micro); font-weight: 600; overflow-wrap: anywhere; }
 .ev-z { font-size: 11px; color: var(--ink-2); }
-.ev-empty { display: block; padding: 10px; color: var(--ink-3); text-align: center; opacity: .5; }
-@media (max-width: 1099px) { .wcal-day { min-height: 200px; } }
-@media (max-width: 768px) {
+.ev-empty { display: block; padding: 10px; color: var(--ink-3); text-align: center; }
+.ev-dot { opacity: .5; }
+.ev-none { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ev-n { word-break: keep-all; }
+/* Seven columns need about 120px each (an alarm in another zone shows its city and time). Narrower: the week as a list of days —
+   the day on the start side, its alarms one line each, an empty day in a word. */
+.wcal-box { container-type: inline-size; }
+@container (max-width: 839px) {
   .wcal { grid-template-columns: minmax(0, 1fr); }
-  .wcal-day { min-height: 0; }
+  .wcal-day { min-height: 0; display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); align-items: start; }
   .wcal-day + .wcal-day { border-inline-start: 0; border-top: 1px solid var(--line); }
-  .wcal-dh { flex-direction: row; justify-content: flex-start; gap: 10px; padding-inline: 14px; }
-  .ev-empty { text-align: start; padding-inline: 14px; }
+  .wcal-dh { flex-direction: column; justify-content: flex-start; gap: 0; padding: 10px 6px; border-bottom: 0; border-inline-end: 1px solid var(--line); height: 100%; }
+  .wcal-evs { padding: 6px 8px; gap: 4px; }
+  .ev { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-height: var(--touch); padding: 6px 10px; }
+  .ev-t { font-size: var(--fs-body); }
+  .ev-n { font-size: var(--fs-label); }
+  .ev-empty { display: flex; align-items: center; min-height: var(--touch); padding: 6px 14px; text-align: start; }
+  .ev-dot { display: none; }
+  .ev-none { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; white-space: normal; font-size: var(--fs-label); }
 }
 
 /* ───────── 409 comparison ───────── */
@@ -100,3 +151,8 @@
 .wdialog .note .ic { color: var(--ink); margin-top: 1px; }
 /* Buttons in table cells keep their words on one line (the table scrolls sideways before a button breaks mid-word). */
 .tbl td .btn { white-space: nowrap; }
+/* One line next to the apply states (web v2 step 5): not a record of ringing, and its “ⓘ”. */
+.apply-note { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; margin: 10px 4px 0; }
+.peek .apply-note { margin-inline: 0; }
+/* A failed read: why, and the one thing to do next (web v2 step 6). */
+.load-problem { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }

@@ -15,8 +15,10 @@
 .tbl .nm { font-weight: 600; font-size: var(--fs-body-s); }
 .tbl .sub { color: var(--ink-2); font-size: var(--fs-caption); }
 
-/* ≤768px: each row is a card of “header: value” lines (the table roles in the markup keep it a table for screen readers). */
-@media (max-width: 768px) {
+/* A table narrower than 640px (its box, not the window — web v2 step 4): each row is a card of “header: value” lines (the table
+   roles in the markup keep it a table for screen readers). */
+.tbl-wrap { container-type: inline-size; }
+@container (max-width: 639px) {
   .tbl-stack, .tbl-stack > tbody, .tbl-stack tr, .tbl-stack td, .tbl-stack th[scope='row'] { display: block; }
   .tbl-stack > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .tbl-stack tbody tr { padding: 10px 2px; border-bottom: 1px solid var(--line); }
@@ -26,22 +28,22 @@
   .tbl-stack [data-label]::before { content: attr(data-label); content: attr(data-label) / ''; color: var(--ink-2); font-size: var(--fs-caption); font-weight: 600; overflow-wrap: anywhere; }
 }
 
-/* ───────── Side peek: column beside the table (side), modal drawer (drawer, 769–1099px), modal full sheet (sheet, ≤768px).
-   data-mode comes from SidePeek (same breakpoints); the layer only exists as a box when the peek is modal. ───────── */
+/* ───────── Side peek: column beside the table (side, a page body of 980px or more), modal drawer (drawer), modal full sheet
+   (sheet, ≤599px). data-mode comes from SidePeek; the layer only exists as a box when the peek is modal. ───────── */
 .peek-layer { display: contents; }
 .peek { position: sticky; top: var(--banner-h); align-self: start; z-index: 15; height: calc(100vh - var(--banner-h)); height: calc(100dvh - var(--banner-h));
-  overflow-y: auto; margin: 0; padding: 18px 22px 0; display: flex; flex-direction: column; border-radius: 0; border-width: 0; border-inline-start-width: 1px;
+  --peek-pad: 22px; overflow-y: auto; margin: 0; padding: 18px var(--peek-pad) 0; display: flex; flex-direction: column; border-radius: 0; border-width: 0; border-inline-start-width: 1px;
   animation: peekIn 240ms cubic-bezier(.2, .8, .2, 1); }
 .peek-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .peek-title { margin: 6px 0 14px; font-size: 1.5rem; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .peek-body { flex: 1 0 auto; padding-bottom: 24px; }
 .peek h3 { margin: 18px 0 6px; font-size: var(--fs-label); color: var(--ink-2); font-weight: 650; letter-spacing: .02em; }
-.peek-save { position: sticky; bottom: 0; margin: 0 -22px; padding: 12px 22px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+.peek-save { position: sticky; bottom: 0; margin: 0 calc(-1 * var(--peek-pad)); padding: 12px var(--peek-pad); display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
   background: var(--sheet); border-top: 1px solid var(--line); }
 .peek-save .small { flex: 1 1 160px; color: var(--ink-2); }
 .prop { display: grid; grid-template-columns: minmax(110px, 140px) minmax(0, 1fr); gap: 8px 12px; align-items: center; min-height: 48px; padding: 4px 0; }
 .prop + .prop { border-top: 1px solid var(--line); }
-.prop .pk { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: var(--fs-label); overflow-wrap: anywhere; min-width: 0; }
+.prop .pk { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: var(--fs-label); word-break: keep-all; overflow-wrap: anywhere; min-width: 0; }
 .prop .pv { min-width: 0; font-size: var(--fs-body-s); }
 @keyframes peekIn { from { opacity: 0; transform: translateX(calc(32px * var(--dx, 1))); } }
 
@@ -49,8 +51,9 @@
 .peek-layer > .scrim { position: absolute; inset: 0; background: var(--scrim); animation: fadeIn 240ms linear; }
 /* align-self/justify-self: stretch, or the absolutely placed panel sizes to its content (abspos alignment). */
 .peek:is([data-mode='drawer'], [data-mode='sheet']) { position: absolute; top: 0; bottom: 0; height: auto; align-self: stretch; justify-self: stretch; }
-.peek[data-mode='drawer'] { inset-inline-end: 0; width: min(420px, 100%); background: var(--sheet); box-shadow: var(--shadow-sheet); }
-.peek[data-mode='sheet'] { inset-inline: 0; width: auto; border: 0; background: var(--sheet-solid); animation: sheetIn var(--dur-sheet) var(--ease-sheet); }
+.peek[data-mode='drawer'] { inset-inline-end: 0; width: min(480px, 100%); background: var(--sheet); box-shadow: var(--shadow-sheet); }
+/* A phone's sheet keeps the page's 16px gutter, so seven day buttons still get 44px each at 360px. */
+.peek[data-mode='sheet'] { --peek-pad: 16px; inset-inline: 0; width: auto; border: 0; background: var(--sheet-solid); animation: sheetIn var(--dur-sheet) var(--ease-sheet); }
 @keyframes sheetIn { from { transform: translateY(32px); opacity: 0; } }
 
 /* ───────── Dialog ───────── */
@@ -90,3 +93,38 @@
   .dlg-layer[data-state='closing'] > .wdialog { animation: fadeOut 150ms linear forwards; }
   .role-menu { animation: none; }
 }
+
+/* ───────── “ⓘ” and its one sentence (InfoTip, web v2 step 5) ─────────
+   A 44px button that takes no more than a line's height; the sentence opens under it (above near the bottom of the window),
+   kept inside the window and any box that clips. */
+.infotip { position: relative; display: inline-flex; vertical-align: middle; margin-block: -12px; }
+.infotip-btn.icon-btn { background: transparent; border-color: transparent; color: var(--ink-2); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.infotip-btn[aria-expanded='true'] { color: var(--accent-ink); }
+.infotip-pop { position: absolute; z-index: 40; top: calc(100% + 2px); width: max-content; max-width: min(300px, calc(100vw - 16px));
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px 4px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--sheet-solid); color: var(--ink); box-shadow: var(--shadow-sheet); font-size: var(--fs-label); font-weight: 500; line-height: 1.45;
+  text-align: start; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+.infotip-pop:not(:has(.infotip-more)) { padding-bottom: 10px; }
+.infotip-pop[hidden] { display: none; }
+.infotip-pop[data-above] { top: auto; bottom: calc(100% + 2px); }
+.infotip-more { min-height: var(--touch); padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-weight: 650;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* ───────── Help (one dialog for the longer explanations, web v2 step 5) ───────── */
+.help-sec + .help-sec { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.help-sec h3 { margin: 0 0 8px; font-size: var(--fs-body); font-weight: 650; }
+.help-sec h4 { margin: 12px 0 4px; font-size: var(--fs-label); font-weight: 650; }
+.help-sec :is(h3, h4)[tabindex='-1']:focus { outline: none; }
+.help-sec .rules { margin-bottom: 4px; }
+.help-sec p { margin: 6px 0 0; }
+
+/* “자세히” where a screen keeps its notes folded (web v2 step 5): a line with a marker, the notes under it. */
+.more-inline { margin-top: 8px; }
+.more-inline > summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--touch); cursor: pointer; list-style: none;
+  color: var(--ink-2); font-size: var(--fs-label); font-weight: 600; }
+.more-inline > summary::-webkit-details-marker { display: none; }
+.more-inline > summary::after { content: ''; width: 7px; height: 7px; margin-inline-start: 2px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg); transition: transform 160ms ease; }
+.more-inline[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+.more-inline > :not(summary) { margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { .more-inline > summary::after { transition: none; } }

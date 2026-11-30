@@ -1,6 +1,7 @@
+import { useId } from 'react';
 import type { Alarm, Group } from '../api';
 import { Badge } from '../components/Badge';
-import { Button } from '../components/Button';
+import { IconButton } from '../components/Button';
 import { Switch } from '../components/Switch';
 import { Table, type Column } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
@@ -46,7 +47,7 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
   const t = useT();
   const columns: Column<Alarm>[] = [
     {
-      key: 'time', header: t('web.col.time'),
+      key: 'time', header: t('web.col.time'), className: 'nw',
       cell: (a) => (
         <>
           <span className="tm thin">{f.wallTime(a.definition.schedule.localTime)}</span>
@@ -63,42 +64,84 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
         </>
       ),
     },
-    {
-      key: 'next', header: t('web.col.next'),
-      cell: (a) => {
-        if (!a.definition.schedule.enabled) return <Badge tone="off">{t('badge.off')}</Badge>;
-        if (!isPersonal(a) && !a.participation?.optedIn) return <Badge tone="off">{t('badge.notJoined')}</Badge>;
-        const item = next.get(a.definition.alarmId);
-        if (item) return <span className="num">{f.whenLabel(item.plannedAt, item.displayLocalDate)}</span>;
-        return <span className="muted">{t(planStatus === 'ok' ? 'web.noNextWeek' : planStatus === 'error' ? 'web.loadFailed' : 'web.loading')}</span>;
-      },
-    },
-    {
-      key: 'apply', header: t('web.col.apply'),
-      cell: (a) => {
-        const list = devices.get(a.definition.alarmId);
-        if (!list) return <span className="muted small">{t('web.loading')}</span>;
-        const kind = applySummary(list);
-        if (!kind) return <span className="muted small">{t('web.noAlarmDevices')}</span>;
-        return <StatusLine kind={kind} extra={kind === 'applied' ? `rev ${a.definition.revision}` : undefined} />;
-      },
-    },
-    {
-      key: 'on', header: t('web.col.onJoin'),
-      cell: (a) => isPersonal(a)
-        ? <Switch checked={a.definition.schedule.enabled} disabled={!a.canEdit} label={`${a.definition.title} ${t('sw.on')}`} onChange={(v) => onToggle(a, v)} />
-        : <Switch checked={a.participation?.optedIn === true} disabled={busy.has(a.definition.alarmId)}
-            aria-busy={busy.has(a.definition.alarmId) || undefined} label={`${a.definition.title} ${t('sw.join')}`} onChange={(v) => onJoin(a, v)} />,
-    },
+    { key: 'next', header: t('web.col.next'), className: 'nw', cell: (a) => <NextRing a={a} next={next} planStatus={planStatus} f={f} /> },
+    { key: 'apply', header: t('web.col.apply'), className: 'nw', cell: (a) => <Apply a={a} devices={devices} /> },
+    { key: 'on', header: t('web.col.onJoin'), className: 'nw', cell: (a) => <OnSwitch a={a} onToggle={onToggle} onJoin={onJoin} busy={busy} /> },
     {
       key: 'open', header: t('web.col.open'), hideHeader: true, align: 'end',
-      cell: (a) => (
-        <Button size="sm" icon="peek" aria-label={t('web.openA11y', { name: a.definition.title })} onClick={() => onOpen(a.definition.alarmId)}>{t('web.open')}</Button>
-      ),
+      // An icon (its name says which alarm): the words need room the name column uses better (web v2 step 3).
+      cell: (a) => <IconButton icon="peek" label={t('web.openA11y', { name: a.definition.title })} data-peek-open={a.definition.alarmId}
+        onClick={() => onOpen(a.definition.alarmId)} />,
     },
   ];
   return (
     <Table caption={t('web.sched')} columns={columns} rows={alarms} rowKey={(a) => a.definition.alarmId} selectedKey={selected} isDim={(a) => !armed(a)}
-      empty={<span>{t('web.noAlarms')}</span>} />
+      noStack className="sched-tbl" />
+  );
+}
+
+function NextRing({ a, next, planStatus, f }: { a: Alarm; next: ReadonlyMap<string, PlanItem>; planStatus: ScheduleRowsProps['planStatus']; f: Formats }) {
+  const t = useT();
+  if (!a.definition.schedule.enabled) return <Badge tone="off">{t('badge.off')}</Badge>;
+  if (!isPersonal(a) && !a.participation?.optedIn) return <Badge tone="off">{t('badge.notJoined')}</Badge>;
+  const item = next.get(a.definition.alarmId);
+  if (item) return <span className="num">{f.whenLabel(item.plannedAt, item.displayLocalDate)}</span>;
+  return <span className="muted">{t(planStatus === 'ok' ? 'web.noNextWeek' : planStatus === 'error' ? 'web.loadFailed' : 'web.loading')}</span>;
+}
+
+function Apply({ a, devices }: { a: Alarm; devices: ReadonlyMap<string, AlarmDeviceList> }) {
+  const t = useT();
+  const list = devices.get(a.definition.alarmId);
+  if (!list) return <span className="muted small">{t('web.loading')}</span>;
+  const kind = applySummary(list);
+  if (!kind) return <span className="muted small">{t('web.noAlarmDevices')}</span>;
+  return <StatusLine kind={kind} extra={kind === 'applied' ? `rev ${a.definition.revision}` : undefined} />;
+}
+
+/** Personal alarms switch on/off (a CAS write); group alarms switch my participation (W4). */
+function OnSwitch({ a, onToggle, onJoin, busy }: Pick<ScheduleRowsProps, 'onToggle' | 'onJoin' | 'busy'> & { a: Alarm }) {
+  const t = useT();
+  return isPersonal(a)
+    ? <Switch checked={a.definition.schedule.enabled} disabled={!a.canEdit} label={`${a.definition.title} ${t('sw.on')}`} onChange={(v) => onToggle(a, v)} />
+    : <Switch checked={a.participation?.optedIn === true} disabled={busy.has(a.definition.alarmId)}
+        aria-busy={busy.has(a.definition.alarmId) || undefined} label={`${a.definition.title} ${t('sw.join')}`} onChange={(v) => onJoin(a, v)} />;
+}
+
+/**
+ * The same schedules where the panel is narrow (web v2 step 3, design/web-v2 일정 목록): a list whose rows say the time, the
+ * name and its group, then the next ring and the device apply state, with the on / take-part switch at the end. The row opens
+ * the peek: its name says which alarm, its description reads the time, the group and repeat, then the state line.
+ */
+export function ScheduleList({ alarms, groups, next, planStatus, devices, f, selected, onOpen, onToggle, onJoin, busy }: ScheduleRowsProps) {
+  const t = useT();
+  const base = useId();
+  return (
+    <ul className="sched-list" aria-label={t('web.sched')}>
+      {alarms.map((a, i) => {
+        const id = a.definition.alarmId;
+        const ids = { time: `${base}-${i}-t`, sub: `${base}-${i}-s`, state: `${base}-${i}-st` };
+        const cls = ['sched-item', selected === id && 'sel', !armed(a) && 'dim'].filter(Boolean).join(' ');
+        return (
+          <li key={id} className={cls} aria-current={selected === id ? 'true' : undefined}>
+            <button type="button" className="si-open" aria-label={t('web.openA11y', { name: a.definition.title })} aria-describedby={`${ids.time} ${ids.sub} ${ids.state}`}
+              data-peek-open={id}
+              onClick={() => onOpen(id)}>
+              <span id={ids.time} className="si-time">
+                <span className="tm thin">{f.wallTime(a.definition.schedule.localTime)}</span>
+                {a.definition.schedule.zoneId !== f.zone ? <span className="sub">{f.zoneCity(a.definition.schedule.zoneId)}</span> : null}
+              </span>
+              <span className="si-text">
+                <span className="nm">{a.definition.title}</span>
+                <span id={ids.sub} className="sub">{alarmSub(t, f, a, a.definition.groupId ? groups.get(a.definition.groupId) : undefined)}</span>
+                <span id={ids.state} className="si-state">
+                  <NextRing a={a} next={next} planStatus={planStatus} f={f} /><Apply a={a} devices={devices} />
+                </span>
+              </span>
+            </button>
+            <OnSwitch a={a} onToggle={onToggle} onJoin={onJoin} busy={busy} />
+          </li>
+        );
+      })}
+    </ul>
   );
 }

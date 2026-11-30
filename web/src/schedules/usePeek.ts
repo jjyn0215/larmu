@@ -1,8 +1,12 @@
 import { useCallback } from 'react';
 import { getLocation, useSearchParam } from '../router/router';
 
-/** The history entry this page pushed for its open peek (location key), or null if the peek came with the URL. */
-let pushedKey: number | null = null;
+/**
+ * The history entry this page pushed for its open peek (the router's entry number), or null if the peek came with the URL.
+ * A number, not the location's key: switching rows replaces the entry and keeps its number, even when the switch waited for
+ * “변경 버리기” (step 6 review) — so closing still goes back over that one entry.
+ */
+let pushedIndex: number | null = null;
 
 /**
  * `?peek=<alarmId|new>` as the peek's state (W2; m4-m5-plan W2 비고 “피크 닫기 history”). Opening from the page pushes one
@@ -14,19 +18,18 @@ export function usePeek(): { peek: string | null; openPeek(id: string): void; cl
   const openPeek = useCallback((id: string) => {
     if (peek === null) {
       setPeek(id);
-      pushedKey = getLocation().key;
+      pushedIndex = getLocation().index;
     } else {
-      const ours = pushedKey === getLocation().key;
-      setPeek(id, { replace: true });
-      pushedKey = ours ? getLocation().key : null;
+      setPeek(id, { replace: true }); // the same entry: pushedIndex stands
     }
   }, [peek, setPeek]);
   const closePeek = useCallback(() => {
-    if (pushedKey !== null && pushedKey === getLocation().key) {
-      pushedKey = null;
+    const here = getLocation().index;
+    if (pushedIndex !== null && here !== null && pushedIndex === here) {
+      pushedIndex = null;
       window.history.back();
     } else {
-      pushedKey = null;
+      pushedIndex = null;
       setPeek(null, { replace: true });
     }
   }, [setPeek]);

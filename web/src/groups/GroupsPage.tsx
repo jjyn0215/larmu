@@ -1,13 +1,17 @@
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import type { z } from 'zod';
+import { focusElement } from '../a11y/focus';
 import type { Alarm, Group, schemas } from '../api';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
+import { LoadProblem } from '../components/LoadProblem';
 import { Icon } from '../components/Icon';
 import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useParticipationActions } from '../participation/participation';
+import { useMediaQuery } from '../platform/media';
 import { readPref, writePref } from '../platform/prefs';
+import { useWidthAtLeast } from '../platform/useWidth';
 import { useSearchParam } from '../router/router';
 import { loadAlarms, useLoad } from '../schedules/data';
 import { makeFormats } from '../schedules/format';
@@ -21,6 +25,11 @@ type Detail = z.infer<typeof schemas.GroupDetail>;
 const TABS = ['status', 'members', 'alarms'] as const;
 type Tab = (typeof TABS)[number];
 const roleKey = (r: string) => `role.${r.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
+
+/** Width of the groups area from which the list of groups sits beside the chosen group (260px list + the group). */
+export const GROUPS_BESIDE_MIN = 880;
+/** Where it cannot be measured: one column up to this viewport width. */
+export const GROUPS_ONE_COLUMN = '(max-width: 1099px)';
 
 /**
  * W3 groups (design web.js groupsPage): my groups on the side, the chosen one with its owner notice and three tabs —
@@ -74,6 +83,66 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
     groups.reload();
   }, [detail, groups]);
   const onAlarm = useCallback((a: Alarm) => setLocalAlarms((m) => new Map(m).set(a.definition.alarmId, a)), []);
+  // The list of groups beside the group where both fit (880px), else a “switch group” button by its name (design/web-v2 그룹).
+  const [box, setBox] = useState<HTMLElement | null>(null);
+  const besideFits = useWidthAtLeast(box, GROUPS_BESIDE_MIN);
+  const oneColumnFallback = useMediaQuery(GROUPS_ONE_COLUMN);
+  const beside = besideFits ?? !oneColumnFallback;
+  const [picking, setPicking] = useState(false);
+  // The list opened behind “switch group” belongs to the narrow layout: once it sits beside (or there is no other group to
+  // switch to), it is closed, so narrowing again does not bring it back open (step 4 review).
+  const switchable = !beside && list.length > 1;
+  if (picking && !switchable) setPicking(false);
+  const pickerId = useId();
+  const switchButton = useRef<HTMLButtonElement>(null);
+  const pick = (groupId: string) => {
+    setG(groupId, { replace: true });
+    setLocalDetail(null);
+    if (!beside) { setPicking(false); switchButton.current?.focus(); }
+  };
+  /** Esc in the open list (or on its button) closes it; focus goes back to “switch group”. */
+  const onPickerKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !picking) return;
+    e.preventDefault();
+    setPicking(false);
+    switchButton.current?.focus();
+  };
+  /** The group card or “switch group” that had focus last, so a change of layout (beside ⇄ narrow) keeps focus near it. */
+  const lastFocus = useRef<{ el: Element; groupId: string | null } | null>(null);
+  const onAreaFocus = (e: FocusEvent) => {
+    const target = e.target as Element;
+    const card = target.closest<HTMLElement>('[data-group-card]');
+    lastFocus.current = card ? { el: target, groupId: card.dataset.groupCard ?? null }
+      : target === switchButton.current ? { el: target, groupId: null } : null;
+  };
+  useLayoutEffect(() => {
+    // The list beside and the one behind the button are different elements, and the button exists only narrow: the one that
+    // had focus is gone with the change — wide, the same group's card (from the button: the shown group's); narrow, the
+    // button, else the page heading. Not if focus has gone somewhere else since.
+    const was = lastFocus.current;
+    if (!was || was.el.isConnected) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const id = was.groupId ?? gid;
+    const card = box ? [...box.querySelectorAll<HTMLElement>('[data-group-card]')].find((c) => c.dataset.groupCard === id) : undefined;
+    if (!focusElement(beside ? card : switchButton.current)) focusElement(document.getElementById('groups-title'));
+  }, [beside]);
+  const groupList = (id?: string) => (
+    <nav id={id} className="gpick" aria-label={t('web.groups')} onKeyDown={id ? onPickerKey : undefined}>
+      {list.map((g) => (
+        <button key={g.groupId} type="button" className="gcard glass" data-group-card={g.groupId} aria-current={g.groupId === gid ? 'true' : undefined}
+          onClick={() => pick(g.groupId)}>
+          <span className="top">
+            <Orb color={g.color} groupId={g.groupId} size={44} />
+            <span className="gtxt">
+              <span className="nm">{g.name}</span>
+              <span className="sub">{t('tg.membersRole', { n: g.memberCount, role: t(roleKey(g.role)) })}{g.archived ? ` · ${t('grp.archived')}` : ''}</span>
+            </span>
+          </span>
+        </button>
+      ))}
+    </nav>
+  );
 
   return (
     <>
@@ -84,39 +153,46 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
         </div>
       </div>
       {groups.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
-        : groups.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={groups.reload}>{t('exp.retry')}</Button></p>
-        : !group ? <p className="muted">{t('web.noGroups')}</p> : (
-          <div className="web-gcols">
-            <nav className="gpick" aria-label={t('web.groups')}>
-              {list.map((g) => (
-                <button key={g.groupId} type="button" className="gcard glass" aria-current={g.groupId === gid ? 'true' : undefined}
-                  onClick={() => { setG(g.groupId, { replace: true }); setLocalDetail(null); }}>
-                  <span className="top">
-                    <Orb color={g.color} groupId={g.groupId} size={44} />
-                    <span className="gtxt">
-                      <span className="nm">{g.name}</span>
-                      <span className="sub">{t('tg.membersRole', { n: g.memberCount, role: t(roleKey(g.role)) })}{g.archived ? ` · ${t('grp.archived')}` : ''}</span>
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </nav>
+        : groups.status === 'error' ? <LoadProblem failure={groups.failure} onRetry={groups.reload} />
+        : !group ? (
+          // No group: what to do next — open the invite link that was received; groups are made in the app (design/web-v2 오류·빈 상태).
+          <section className="panel glass" aria-labelledby="no-groups">
+            <div className="empty-state">
+              <h2 id="no-groups">{t('web.noGroups.title')}</h2>
+              <p>{t('web.noGroups.next')}</p>
+              <p className="muted small">{t('web.noGroups.app')} <a href={lang === 'en' ? '/en/support/' : '/support/'}>{t('web.site.android.link')}</a></p>
+            </div>
+          </section>
+        ) : (
+          <div ref={setBox} className={beside ? 'web-gcols' : 'web-gcols one'} onFocus={onAreaFocus}>
+            {beside ? groupList() : null}
             <div>
+              {/* The group's name, my role and the member count in one block; narrow, the switch to another group sits by it. */}
               <div className="wg-head">
                 <Orb color={group.color} groupId={group.groupId} size={48} />
-                <div>
+                <div className="grow">
                   <h2>{group.name}</h2>
-                  <p className="muted small">{t('tg.membersRole', { n: group.memberCount, role: t(roleKey(group.role)) })}</p>
+                  <p className="muted small">{t('tg.membersRole', { n: group.memberCount, role: t(roleKey(group.role)) })}{group.archived ? ` · ${t('grp.archived')}` : ''}</p>
                 </div>
+                {switchable ? (
+                  <Button ref={switchButton} size="sm" icon="chevDown" aria-expanded={picking} aria-controls={pickerId} onClick={() => setPicking((v) => !v)}
+                    onKeyDown={onPickerKey}>
+                    {t('web.grp.switch')}
+                  </Button>
+                ) : null}
               </div>
-              <OwnerNotice group={group} userId={profile.userId} onHandOn={() => setTab('members', { replace: true })} />
+              {switchable && picking ? groupList(pickerId) : null}
               <Tabs tab={tab} onTab={(k) => setTab(k === 'status' ? null : k, { replace: true })} />
               <section className="panel glass" role="tabpanel" id="wgt-panel" aria-labelledby={`wgt-tab-${tab}`} tabIndex={0}>
+                {/* After the tabs, not before them: what this group is for comes first (design/web-v2 문제 7). */}
+                {/* Keyed by group: its “OK” state is that group's change, not carried to the next group shown. */}
+                <OwnerNotice key={group.groupId} group={group} userId={profile.userId} onHandOn={() => setTab('members', { replace: true })} />
                 {tab === 'status' ? (
                   <GroupStatus page={occ} members={shownDetail?.members ?? []} color={group.color} groupId={gid} me={profile.userId} f={f} onRetry={occ.reload} />
                 ) : tab === 'members' ? (
                   shownDetail ? <GroupMembers api={api} group={group} detail={shownDetail} alarms={groupAlarms} me={profile.userId} f={f} onDetail={onDetail} onReload={reloadGroup} />
-                    : <p className="muted" role="status">{t(detail.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>
+                    : detail.status === 'error' ? <LoadProblem failure={detail.failure} onRetry={detail.reload} />
+                    : <p className="muted" role="status">{t('web.loading')}</p>
                 ) : (
                   <GroupAlarms api={api} group={group} alarms={groupAlarms} f={f} part={part} onAlarm={onAlarm} onGroup={onGroup} onReload={reloadGroup} />
                 )}

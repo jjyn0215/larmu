@@ -5,6 +5,8 @@
 const PATHS = {
   plus: ['M12 5v14M5 12h14'],
   close: ['M6 6l12 12M18 6L6 18'],
+  menu: ['M4 7h16M4 12h16M4 17h16'],
+  sidebar: ['M4 5h16v14H4z', 'M9.5 5v14'],
   back: ['M20 12H5', 'M11 6l-6 6 6 6'],
   chev: ['M9 5l7 7-7 7'],
   chevDown: ['M6 9l6 6 6-6'],

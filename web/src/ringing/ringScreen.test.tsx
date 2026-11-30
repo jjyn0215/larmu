@@ -75,10 +75,18 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     expect(screen.getByRole('alertdialog', { name: /07:00\s*출근/ })).toBeTruthy();
     expect(within(dlg).getByRole('button', { name: T('wr.snoozeA11y', { min: 9, n: 3 }) })).toBeTruthy();
     expect(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })).toBeTruthy();
-    expect(dlg.textContent).toContain(T('wr.snzLeftHere', { n: 3 }));
     expect(dlg.textContent).toContain(T('wr.assist'));
     expect(dlg.textContent).toContain(T('wr.phoneMaybe')); // no Android device has this alarm applied
+    // Web v2 step 6: read with the title, what happens next (the phone rings on); the other scope is its own group with the
+    // server's snooze count.
+    expect(document.getElementById(dlg.getAttribute('aria-describedby')!)!.textContent).toBe(T('wr.phoneMaybe'));
+    const all = within(dlg).getByRole('group', { name: `${T('web.wr.allH')} · ${T('web.wr.allSnoozes', { n: 3 })}` });
+    expect(within(all).getAllByRole('button').map((b) => b.textContent)).toEqual([T('wr.snoozeAll', { min: 9 }), T('wr.dismissAll')]);
     expect(dlg.textContent).toContain(T('wr.autoStopIn', { n: 10 }));
+    // Web v2 step 5: each button says its scope; how the two differ is folded under its own line.
+    const scopes = within(dlg).getByText(T('web.wr.scopes')).closest('details')!;
+    expect(scopes.open).toBe(false);
+    expect(scopes.textContent).toContain(T('wr.allNote'));
     expect(t.audio.ringing).toBe(false);
     expect(t.notes).toEqual([]);
   });
@@ -357,13 +365,16 @@ describe('W10 late and missed alarms', () => {
 
   it('past the late window but before it expires (+60 min): no ring — a band and one notification without sound; “확인” hides it', async () => {
     const t = setup({ item: () => due(at(20)), env: testEnv({ output: true }) });
-    const band = (await screen.findByText(T('wr.missedB', { time: '07:00', name: '출근' }).trim())).closest('[role="status"]') as HTMLElement;
+    // Web v2 step 6: one band, “이 브라우저에서 놓친 알람 1개”; which and why behind “보기”.
+    const band = (await screen.findByText(T('web.missed.title', { n: 1 }))).closest('[role="status"]') as HTMLElement;
+    fireEvent.click(within(band).getByRole('button', { name: T('web.missed.show') }));
+    expect(band.textContent).toContain('07:00 출근');
     expect(band.textContent).toContain(T('wr.missed'));
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(t.audio.ringing).toBe(false);
     expect(t.notes).toEqual([expect.objectContaining({ title: '07:00 · 출근', tag: `${OCC}#missed`, body: T('wn.missedBody') })]);
     expect(t.notes[0].requireInteraction).toBeUndefined();
-    await act(async () => { fireEvent.click(within(band).getByRole('button', { name: T('common.ok') })); });
+    await act(async () => { fireEvent.click(within(band).getByRole('button', { name: T('web.missed.close') })); });
     await waitFor(() => expect(screen.queryByText(T('wr.missed'))).toBeNull());
     await serverChanged(t); // read again: still acknowledged
     expect(screen.queryByText(T('wr.missed'))).toBeNull();

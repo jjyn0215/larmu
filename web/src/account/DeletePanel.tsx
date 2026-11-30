@@ -43,8 +43,9 @@ const unanswered = (r: { ok: false; status: number | null }) => r.status === nul
 
 /**
  * “계정 삭제” on the web (design web.js accountPage/ownedHandover/delStatus, PRD FR-006·FR-019, D1): pressing it starts the
- * flow — for each group I own, who takes it over: the server's automatic choice (`succession-preview`, Owner-only and rate
- * limited: kept on this page and asked again only when the group's members change) or a member I pick. Then a recent
+ * flow and never sends by itself — for each group I own, who takes it over: the server's automatic choice
+ * (`succession-preview`, Owner-only and rate limited: kept on this page and asked again only when the group's members
+ * change) or a member I pick; what deletion does and that it is final (shown with no group, too). Its own button, then a recent
  * Google sign-in, a fresh check that the shown/chosen people are still members (if not, choose again), and
  * `POST /account/deletion` with the shown successors named, so what happens is what was shown. A request without an answer
  * may have been accepted (the server ends every session at once): its repeat uses the same body and key, and a 401 then
@@ -92,7 +93,8 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     const list = await loadOwned();
     if (!list) { setPhase({ at: 'unloaded' }); return; }
     setOwned(list);
-    if (list.length === 0) { await send([], new Map()); return; }
+    // Even with no group to hand over, the steps (what deletion does, that it cannot be undone) and their button come first:
+    // a sign-in still recent from an export must not turn “계정 삭제” into the request itself (step 4 review).
     setPhase({ at: 'choosing' });
   };
 
@@ -141,7 +143,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
   };
 
   const send = async (current: Owned[], chosen: ReadonlyMap<string, string>) => {
-    const back: Phase = current.length ? { at: 'choosing' } : { at: 'idle' };
+    const back: Phase = { at: 'choosing' };
     if (!isOnline()) { toast.show(t('web.offlineWrite')); setPhase(back); return; }
     setProblems([]);
     if (!(await recent.ensure('delete'))) { setPhase(back); return; }
@@ -178,18 +180,32 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     : phase.at === 'unanswered' ? t('web.delNoAnswer')
     : phase.at === 'maybe' ? t('web.delMaybe') : null;
   return (
-    <section className="panel glass" aria-labelledby="del-h">
+    // Its own danger area below everything else (design/web-v2 계정 삭제); once started, numbered steps: who gets my groups, what
+    // deletion does and that it cannot be undone, then the Google check (the button).
+    <section className="panel glass danger-zone" aria-labelledby="del-h">
       <h2 id="del-h">{t('data.deleteAccount')}</h2>
-      <p className="muted small">{t('web.delPath')}</p>
+      {/* What it is in one line; what it does, that it is final and the Google check come as its steps (design/web-v2). */}
+      <p className="muted small">{t('web.del.lead')}</p>
       {notice ? <div className="notice-line problem" role="alert">{notice}</div> : null}
       {problems.length ? <div className="notice-line problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div> : null}
-      {choosing && owned.length ? (
-        <div className="mt">
-          <h3 className="small">{t('del.ownedGroups')}</h3>
-          {owned.map((o) => <Successor key={o.group.groupId} owned={o} picked={picked.get(o.group.groupId) ?? ''} disabled={phase.at === 'sending'}
-            onPick={(userId) => setPicked((m) => { const next = new Map(m); if (userId) next.set(o.group.groupId, userId); else next.delete(o.group.groupId); return next; })} />)}
-          <p className="muted small">{t('del.noBlock')}</p>
-        </div>
+      {choosing ? (
+        <ol className="del-steps">
+          {owned.length ? (
+            <li>
+              <h3>{t('del.ownedGroups')}</h3>
+              <div>
+                {owned.map((o) => <Successor key={o.group.groupId} owned={o} picked={picked.get(o.group.groupId) ?? ''} disabled={phase.at === 'sending'}
+                  onPick={(userId) => setPicked((m) => { const next = new Map(m); if (userId) next.set(o.group.groupId, userId); else next.delete(o.group.groupId); return next; })} />)}
+              </div>
+              <p className="muted small">{t('del.noBlock')}</p>
+            </li>
+          ) : null}
+          <li>
+            <h3>{t('web.del.impact')}</h3>
+            <p className="small"><b>{t('web.del.permanent')}</b></p>
+            <p className="muted small">{t('web.delBody')}</p>
+          </li>
+        </ol>
       ) : null}
       <div className="head-acts mt">
         {phase.at === 'unanswered' ? (

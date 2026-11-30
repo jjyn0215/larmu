@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { ApiClient } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
@@ -18,8 +18,8 @@ const SNOOZED_BY: Record<StopBy, StringKey> = { here: 'wr.snzByHere', all: 'wr.s
 /**
  * Bands above the page while ringing here is on (design webring.js bands, W9): the page's sound is locked (one click unlocks
  * it — needed after every reload; until then only the notification), and each round waiting after a snooze — “{name} ·
- * {time}에 다시 울려요” with who snoozed it and “스누즈 끝내기” (ends it in this browser only); W10: each alarm this browser
- * missed (the tab slept, the PC was off — no cause asserted) until it expires or “확인”.
+ * {time}에 다시 울려요” with who snoozed it and “스누즈 끝내기” (ends it in this browser only); W10: the alarms this browser
+ * missed (the tab slept, the PC was off — no cause asserted) in one band until they expire or “닫기” (design/web-v2 문제 9).
  */
 export function RingBands({ api, view, audio, soundOutput, run }: {
   api: ApiClient; view: RingView; audio: AudioPort; soundOutput: boolean; run(command: RingCommand): Promise<CommandOutcome>;
@@ -36,7 +36,7 @@ export function RingBands({ api, view, audio, soundOutput, run }: {
         </div>
       ) : null}
       {view.snoozed.map((s) => <SnoozedBand key={`${s.occurrenceId}#${s.cycle}`} api={api} round={s} run={run} />)}
-      {view.missed.map((m) => <MissedBand key={m.occurrenceId} round={m} run={run} />)}
+      {view.missed.length ? <MissedBand rounds={view.missed} run={run} /> : null}
     </>
   );
 }
@@ -69,14 +69,49 @@ function SnoozedBand({ api, round, run }: { api: ApiClient; round: SnoozedRound;
   );
 }
 
-function MissedBand({ round, run }: { round: MissedRound; run(command: RingCommand): Promise<CommandOutcome> }) {
+/**
+ * “이 브라우저에서 놓친 알람 {n}개” with “보기” (which ones, when, and why it may have happened) and “닫기” (acknowledges them
+ * all): one line however many were missed, instead of a sentence each across the top of the page.
+ */
+function MissedBand({ rounds, run }: { rounds: readonly MissedRound[]; run(command: RingCommand): Promise<CommandOutcome> }) {
   const { t } = useI18n();
-  const name = round.item.title.trim() || t('ring.generic');
+  const toast = useToast();
+  const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const listId = useId();
+  /** One at a time (a follower tab waits for the ringing tab's answer); the first that fails is told and the rest wait. */
+  const close = async () => {
+    setBusy(true);
+    try {
+      for (const round of rounds) {
+        const outcome = await run({ kind: 'ackMissed', occurrenceId: round.occurrenceId, cycle: 0 });
+        const problem = outcomeProblem(outcome, t);
+        if (problem) { toast.show(problem); return; }
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className="note glass wband warn" role="status">
+    <div className="note glass wband warn missed-band" role="status">
       <Icon name="alert" size={20} />
-      <div className="grow"><b>{t('wr.missedB', { time: round.item.localLabel, name })}</b>{t('wr.missed')}</div>
-      <Button size="sm" onClick={() => { void run({ kind: 'ackMissed', occurrenceId: round.occurrenceId, cycle: 0 }); }}>{t('common.ok')}</Button>
+      <div className="grow">
+        <b>{t('web.missed.title', { n: rounds.length })}</b>
+        <div id={listId} className="missed-list" hidden={!shown}>
+          <ul>
+            {rounds.map((r) => (
+              <li key={r.occurrenceId}><span className="num">{r.item.localLabel}</span> {r.item.title.trim() || t('ring.generic')}</li>
+            ))}
+          </ul>
+          <p className="small">{t('wr.missed')}</p>
+        </div>
+      </div>
+      <div className="band-acts">
+        <Button size="sm" variant="text" aria-expanded={shown} aria-controls={listId} onClick={() => setShown((v) => !v)}>
+          {t(shown ? 'web.missed.hide' : 'web.missed.show')}
+        </Button>
+        <Button size="sm" disabled={busy} aria-busy={busy || undefined} onClick={() => { void close(); }}>{t('web.missed.close')}</Button>
+      </div>
     </div>
   );
 }

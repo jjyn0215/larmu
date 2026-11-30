@@ -31,6 +31,9 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     const p = await panel();
     expect(within(p).getByRole('switch', { name: '이 브라우저에서 울리기' }).getAttribute('aria-checked')).toBe('false');
     expect(p.textContent).toContain('탭이 열려 있을 때만 울려요');
+    // Web v2 step 5: one line and “ⓘ”; the conditions are the onboarding's first step (and the help), not a list here.
+    expect(within(p).getByRole('button', { name: '이 브라우저에서 울리기 설명' })).toBeTruthy();
+    expect(within(p).queryAllByRole('listitem')).toHaveLength(0);
     fireEvent.click(within(p).getByRole('switch'));
     expect(dialog().textContent).toContain('1/3');
     expect(screen.getByRole('alertdialog', { name: '보조 알람이에요' })).toBeTruthy();
@@ -51,7 +54,13 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     expect(p.textContent).toContain('알림 허용됨');
     expect(p.textContent).toContain('소리 허용됨(이 페이지)');
     expect(p.textContent).toContain('울릴 알람 1개');
-    expect(screen.getByRole('note').dataset.state).toBe('on'); // the banner follows
+    expect(screen.getByRole('note').dataset.state).toBe('on'); // the top bar follows
+    expect(screen.getByRole('note').textContent).toBe('보조 울림 · 탭이 열려 있을 때만');
+    // How to keep the tab awake: in the help, one press away (focus on that part of it).
+    fireEvent.click(within(p).getByRole('button', { name: '탭이 잠들지 않게 하는 법' }));
+    const help = screen.getByRole('dialog', { name: '도움말' });
+    expect(document.activeElement).toBe(within(help).getByRole('heading', { name: '탭이 잠들지 않게 하기' }));
+    fireEvent.click(within(help).getByRole('button', { name: '닫기' }));
     // The scheduler starts: /ring-plan, then SSE from its cursor.
     await waitFor(() => expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(true));
     await waitFor(() => expect(t.calls.events).toEqual(['1']));

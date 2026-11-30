@@ -5,12 +5,12 @@ import { translate } from '../i18n/strings';
 import { navigate } from '../router/router';
 import { backend, renderApp } from '../test/backend';
 import { media, renderUi } from '../test/dom';
-import { BANNER_COPY, RingBanner } from './RingBanner';
 import { bannerState, type ShellStatus } from './shellStatus';
+import { RING_COPY, TopBar } from './TopBar';
 
 const status = (s: Partial<ShellStatus>): ShellStatus => ({ signedIn: true, ringEnabled: false, notificationPermission: 'default', ...s });
 
-describe('ringing banner (PRD 개정 7: “탭이 열려 있을 때만 보조로 울려요”)', () => {
+describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭이 열려 있을 때만 보조로 울려요”, web v2 step 5)', () => {
   it('state priority: phone or tablet browser > signed out > blocked notifications > on > off', () => {
     expect(bannerState(status({ ringEnabled: true }), 'phone')).toBe('mobile');
     expect(bannerState(status({ signedIn: false, ringEnabled: true }), 'tablet')).toBe('tablet');
@@ -20,44 +20,40 @@ describe('ringing banner (PRD 개정 7: “탭이 열려 있을 때만 보조로
     expect(bannerState(status({ ringEnabled: false, notificationPermission: 'denied' }), null)).toBe('off');
   });
 
-  it('on: the backup-alarm sentence and its limits, no button', () => {
-    renderUi(<RingBanner state="on" onAction={() => {}} />);
-    const note = screen.getByRole('note');
-    expect(note.textContent).toContain('이 브라우저는 탭이 열려 있을 때만 보조로 울려요.');
-    expect(note.textContent).toContain('휴대폰 알람을 함께 쓰세요');
+  it('on: “only while the tab is open” stays in view, in one short line, no button', () => {
+    renderUi(<TopBar state="on" onAction={() => {}} />);
+    const note = screen.getByRole('note', { name: '이 브라우저의 울림' });
+    expect(note.textContent).toBe('보조 울림 · 탭이 열려 있을 때만');
     expect(within(note).queryByRole('button')).toBeNull();
   });
 
-  it('off and blocked offer the way to the setting; phone and signed-out only explain', () => {
+  it('off and blocked offer the way to the setting; phone, tablet and signed-out only say what applies', () => {
     const onAction = vi.fn();
-    const { rerender } = renderUi(<RingBanner state="off" onAction={onAction} />);
-    expect(screen.getByRole('note').textContent).toContain('이 브라우저에서 울리기가 꺼져 있어요.');
+    const { rerender } = renderUi(<TopBar state="off" onAction={onAction} />);
+    expect(screen.getByRole('note').textContent).toBe('보조 울림 꺼짐켜기');
     fireEvent.click(screen.getByRole('button', { name: '켜기' }));
     expect(onAction).toHaveBeenCalledWith('off');
 
-    rerender(<RingBanner state="denied" onAction={onAction} />);
-    expect(screen.getByRole('note').textContent).toContain('알림이 차단돼 있어요.');
+    rerender(<TopBar state="denied" onAction={onAction} />);
+    expect(screen.getByRole('note').textContent).toContain('알림 차단 · 울리지 않아요');
     fireEvent.click(screen.getByRole('button', { name: '고치는 법' }));
     expect(onAction).toHaveBeenLastCalledWith('denied');
 
-    rerender(<RingBanner state="mobile" onAction={onAction} />);
-    expect(screen.getByRole('note').textContent).toContain('휴대폰 브라우저에서는 울리지 않아요.');
-    expect(screen.queryByRole('button')).toBeNull();
-
-    rerender(<RingBanner state="tablet" onAction={onAction} />);
-    expect(screen.getByRole('note').textContent).toBe(translate('ko', 'web.bannerTabletB') + translate('ko', 'web.bannerMobile'));
-    expect(screen.queryByRole('button')).toBeNull();
-
-    rerender(<RingBanner state="signedOut" onAction={onAction} />);
-    expect(screen.getByRole('note').textContent).toContain('탭이 열려 있을 때만 보조로 울려요');
-    expect(screen.queryByRole('button')).toBeNull();
+    for (const [state, text] of [['mobile', '휴대폰 브라우저에서는 울리지 않아요'], ['tablet', '태블릿 브라우저에서는 울리지 않아요'],
+      ['signedOut', '보조 울림 · 로그인 후 켤 수 있어요']] as const) {
+      rerender(<TopBar state={state} onAction={onAction} />);
+      expect(screen.getByRole('note').textContent).toBe(text);
+      expect(within(screen.getByRole('note')).queryByRole('button')).toBeNull();
+    }
   });
 
-  it('every state has ko and en copy', () => {
-    for (const copy of Object.values(BANNER_COPY)) {
+  it('every state has a short ko and en line (no sentence of explanation: that is the help’s)', () => {
+    for (const copy of Object.values(RING_COPY)) {
       for (const lang of ['ko', 'en'] as const) {
-        expect(translate(lang, copy.lead).trim()).not.toBe('');
-        expect(translate(lang, copy.body).trim()).not.toBe('');
+        const text = translate(lang, copy.text);
+        expect(text.trim()).not.toBe('');
+        expect(text.length).toBeLessThanOrEqual(lang === 'ko' ? 24 : 48);
+        expect(text).not.toMatch(/[.。]$/);
       }
     }
   });

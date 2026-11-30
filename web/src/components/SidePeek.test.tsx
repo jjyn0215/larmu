@@ -3,13 +3,12 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { tabbables } from '../a11y/focus';
-import { media, renderUi } from '../test/dom';
+import { changeMedia, media, renderUi } from '../test/dom';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 import { RoleMenu, type GroupRole } from './RadioMenu';
-import { PEEK_MODAL, PeekProp, SidePeek } from './SidePeek';
+import { PEEK_MODAL, PEEK_SHEET, PEEK_SIDE_MIN, PeekProp, SidePeek, peekMode } from './SidePeek';
 import { Switch } from './Switch';
-import { NARROW } from '../platform/media';
 
 function Harness() {
   const [open, setOpen] = useState(false);
@@ -82,8 +81,8 @@ describe('SidePeek (non-modal region beside the table)', () => {
     expect(document.activeElement).toBe(other);
   });
 
-  it('≤768px: a full-screen modal dialog with the page behind inert', () => {
-    media.set('(max-width: 768px)', true);
+  it('≤599px: a full-screen modal dialog with the page behind inert', () => {
+    media.set(PEEK_SHEET, true);
     renderUi(<Harness />, { lang: 'en' });
     const opener = openPeek();
     const sheet = screen.getByRole('dialog', { name: 'Family breakfast' });
@@ -140,7 +139,7 @@ describe('SidePeek between 769 and 1099px (modal drawer: nothing focusable hides
 });
 
 describe('SidePeek with layers inside it', () => {
-  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', NARROW]] as const)('%s: Esc in a dialog opened from the peek closes only the dialog', async (_mode, query) => {
+  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', PEEK_SHEET]] as const)('%s: Esc in a dialog opened from the peek closes only the dialog', async (_mode, query) => {
     if (query) media.set(query, true);
     renderUi(<Harness />, { lang: 'en' });
     const opener = openPeek();
@@ -161,7 +160,7 @@ describe('SidePeek with layers inside it', () => {
     expect(opener.closest('[inert]')).toBeNull();
   });
 
-  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', NARROW]] as const)('%s: Esc in the role menu closes only the menu', (_mode, query) => {
+  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', PEEK_SHEET]] as const)('%s: Esc in the role menu closes only the menu', (_mode, query) => {
     if (query) media.set(query, true);
     renderUi(<Harness />, { lang: 'en' });
     const opener = openPeek();
@@ -175,5 +174,81 @@ describe('SidePeek with layers inside it', () => {
     escape();
     expect(document.querySelector('.peek')).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+});
+
+describe('web v2 step 3: where the peek sits', () => {
+  it('beside the content when the body fits it (from 980px), a drawer below, a sheet up to 599px; unmeasured, the media query', () => {
+    expect(PEEK_SIDE_MIN).toBe(980);
+    expect(peekMode(false, true, true)).toBe('side');
+    expect(peekMode(false, false, false)).toBe('drawer');
+    expect(peekMode(true, true, false)).toBe('sheet');
+    expect(peekMode(false, null, true)).toBe('drawer');
+    expect(peekMode(false, null, false)).toBe('side');
+  });
+});
+
+/** A table row that becomes a list row (the panel narrowed): the row that opened the peek is gone when it closes. */
+function Rows() {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState(false);
+  return (
+    <div>
+      {list ? <Button key="list">list row</Button> : <Button key="table" onClick={() => setOpen(true)}>table row</Button>}
+      <Button onClick={() => setList((v) => !v)}>swap</Button>
+      {open ? (
+        <SidePeek label="Peek" title="Alarm" onClose={() => setOpen(false)} returnFallback={() => screen.queryByRole('button', { name: 'list row' })}>
+          <input aria-label="name" />
+        </SidePeek>
+      ) : null}
+    </div>
+  );
+}
+
+const openRow = () => {
+  const row = screen.getByRole('button', { name: 'table row' });
+  row.focus();
+  act(() => row.click());
+  return row;
+};
+
+describe('step 3 review: a change of mode is not a close', () => {
+  it('side → drawer → side keeps focus in the field being edited; closing then returns it to the row that opened the peek', () => {
+    renderUi(<Rows />, { lang: 'en' });
+    const row = openRow();
+    const name = screen.getByRole('textbox', { name: 'name' });
+    name.focus();
+    act(() => changeMedia(PEEK_MODAL, true));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(document.activeElement).toBe(name);
+    act(() => changeMedia(PEEK_MODAL, false));
+    expect(screen.getByRole('region', { name: 'Peek' })).toBeTruthy();
+    expect(document.activeElement).toBe(name);
+    fireEvent.keyDown(name, { key: 'Escape' });
+    expect(screen.queryByRole('region')).toBeNull();
+    expect(document.activeElement).toBe(row);
+  });
+
+  it('opened as a drawer, then beside the page: the title keeps focus, and closing returns it to the row', () => {
+    media.set(PEEK_MODAL, true);
+    renderUi(<Rows />, { lang: 'en' });
+    const row = openRow();
+    const title = screen.getByRole('heading', { level: 2, name: 'Alarm' });
+    expect(document.activeElement).toBe(title);
+    act(() => changeMedia(PEEK_MODAL, false));
+    expect(document.activeElement).toBe(title);
+    fireEvent.click(screen.getByRole('button', { name: 'Close side peek' }));
+    expect(document.activeElement).toBe(row);
+  });
+
+  it('the row that opened it is gone: focus goes where the page says (the same alarm in the list)', () => {
+    renderUi(<Rows />, { lang: 'en' });
+    openRow();
+    act(() => screen.getByRole('button', { name: 'swap' }).click());
+    expect(screen.queryByRole('button', { name: 'table row' })).toBeNull();
+    const name = screen.getByRole('textbox', { name: 'name' });
+    name.focus();
+    fireEvent.keyDown(name, { key: 'Escape' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'list row' }));
   });
 });

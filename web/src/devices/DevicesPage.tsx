@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { newIdempotencyKey, type Device, type DeviceListAnswer } from '../api';
 import type { RouteDef } from '../app/routes';
-import { Button } from '../components/Button';
+import { Button, IconButton } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
+import { LoadProblem } from '../components/LoadProblem';
 import { Switch } from '../components/Switch';
 import { Table } from '../components/Table';
 import { useI18n } from '../i18n/I18nProvider';
@@ -112,6 +113,29 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
     toast.show(t(on ? 'dev.onToast' : 'dev.offToast', { name: deviceName(done, t) }));
     list.reload();
   };
+  const phones = rows.filter((d) => d.platform !== 'WEB');
+  const browsers = rows.filter((d) => d.platform === 'WEB');
+  /** Name, what it is, and its rename button (an icon whose name says which device: web v2 step 4). */
+  const deviceCell = (d: Device) => {
+    const name = deviceName(d, t);
+    return (
+      <div className="mcell dev-cell">
+        <Icon name={d.platform === 'WEB' ? 'globe' : 'phone'} size={22} />
+        <div className="grow">
+          <div className="nm">{name}{d.platform === 'WEB' && d.current ? <span className="badge b-here">{t('web.thisBrowser')}</span> : null}</div>
+          <div className="sub">{d.platform === 'WEB'
+            ? `${t('dev.webAssist')}${d.current ? ` · ${t(ringingHere ? 'wrp.hereOn' : 'wrp.hereOff')}` : ''}`
+            : [d.osVersion, d.appVersion ? `Larmu ${d.appVersion}` : null].filter(Boolean).join(' · ') || name}</div>
+        </div>
+        <IconButton icon="edit" label={t('web.dev.renameA11y', { name })} disabled={busy.has(d.deviceId)} onClick={() => setRenaming(d)} />
+      </div>
+    );
+  };
+  const seen = { key: 'seen', header: t('web.col.seen'), className: 'nw', cell: (d: Device) => (d.lastSeenAt ? f.ago(d.lastSeenAt) : <span aria-hidden="true">—</span>) };
+  const failedList = list.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
+    : list.status === 'error' ? <LoadProblem failure={list.failure} onRetry={list.reload} />
+    : null;
+
   return (
     <>
       <div className="web-head">
@@ -120,64 +144,66 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
           {counted ? <p>{t('dev.count', { n: receiving, max: counted.alarmDeviceLimit })} · {t('dev.webNotCounted', { n: counted.alarmDeviceLimit })}</p> : null}
         </div>
       </div>
-      <RingPanel api={api} userId={profile.userId} onRegistrationChanged={list.reload}
-        ringers={counted?.activeWebRingers != null && counted.webRingerLimit != null ? { n: counted.activeWebRingers, max: counted.webRingerLimit } : undefined} />
-      <section className="panel glass mt">
-        {list.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
-          : list.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={list.reload}>{t('exp.retry')}</Button></p>
-          : (
-            <Table caption={t('web.dev.caption')} rows={rows} rowKey={(d) => d.deviceId} columns={[
-              { key: 'device', header: t('web.col.device'), rowHeader: true, cell: (d) => {
-                const name = deviceName(d, t);
-                return (
-                  <div className="mcell dev-cell">
-                    <Icon name={d.platform === 'WEB' ? 'globe' : 'phone'} size={22} />
-                    <div className="grow">
-                      <div className="nm">{name}{d.platform === 'WEB' && d.current ? ` · ${t('web.thisBrowser')}` : ''}</div>
-                      <div className="sub">{d.platform === 'WEB'
-                        // Only this browser knows whether it rings (O1): other browser rows say what a browser can do.
-                        ? `${t('dev.webAssist')}${d.current ? ` · ${t(ringingHere ? 'wrp.hereOn' : 'wrp.hereOff')}` : ''}`
-                        : [d.osVersion, d.appVersion ? `Larmu ${d.appVersion}` : null].filter(Boolean).join(' · ') || name}</div>
-                    </div>
-                    <Button size="sm" variant="text" icon="edit" aria-label={t('web.dev.renameA11y', { name })} disabled={busy.has(d.deviceId)}
-                      onClick={() => setRenaming(d)}>{t('web.dev.rename')}</Button>
-                  </div>
-                );
-              } },
-              { key: 'receive', header: t('web.col.receive'), cell: (d) => (d.platform === 'WEB'
-                ? (counted ? <span className="muted small">{t('dev.notAlarm', { n: counted.alarmDeviceLimit })}</span> : null)
-                : <Switch checked={d.alarmEnabled} label={t('dev.receiveA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)}
-                    aria-busy={busy.has(d.deviceId) || undefined} onChange={(v) => { void setReceive(d, v); }} />) },
-              { key: 'apply', header: t('web.col.apply'), cell: (d) => {
-                if (d.platform === 'WEB') {
-                  if (!d.ringerEnabled) return <span aria-hidden="true">—</span>;
-                  return (
-                    <span className="pv-row">
-                      <span className="small">{t('dev.ringerOn')}</span>
-                      {!d.current ? (
-                        <Button size="sm" aria-label={t('dev.ringerOffA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)}
-                          onClick={() => { void stopRinger(d); }}>{t('dev.ringerOff')}</Button>
-                      ) : null}
-                    </span>
-                  );
-                }
-                const { kind, extra } = applyOf(d, t);
-                const behind = d.alarmEnabled && ((d.failedAlarms ?? 0) > 0 || (d.pendingAlarms ?? 0) > 0);
-                return (
-                  <span className="pv-row">
-                    <StatusLine kind={kind} extra={extra} />
-                    {behind ? (
-                      <Button size="sm" aria-label={t('web.dev.resyncA11y', { name: deviceName(d, t) })} disabled={resyncing.has(d.deviceId)}
-                        aria-busy={resyncing.has(d.deviceId) || undefined}
-                        onClick={async () => { if (await resync(d.deviceId, deviceName(d, t))) list.reload(); }}>{t('st.resend')}</Button>
-                    ) : null}
-                  </span>
-                );
-              } },
-              { key: 'seen', header: t('web.col.seen'), cell: (d) => (d.lastSeenAt ? f.ago(d.lastSeenAt) : <span aria-hidden="true">—</span>) },
-            ]} />
-          )}
+      {/* Two groups (design/web-v2 기기·울림 설정): the phones that receive alarms, with the plan's limit; then the browsers, with
+          this browser's backup ringing first. */}
+      <section className="panel glass dev-group" aria-labelledby="dev-phones">
+        <div className="sec-head">
+          <h2 id="dev-phones">{t('web.dev.alarmDevices')}</h2>
+          {counted ? <span className="muted small num">{receiving}/{counted.alarmDeviceLimit}</span> : null}
+        </div>
+        {failedList ?? (phones.length === 0 ? (
+          <div className="empty-state">
+            <p>{t('web.dev.noPhones')}</p>
+            <a className="btn btn-glass" href={lang === 'en' ? '/en/support/' : '/support/'}>{t('web.site.android.link')}</a>
+          </div>
+        ) : (
+          <Table caption={t('web.dev.alarmDevices')} rows={phones} rowKey={(d) => d.deviceId} className="dev-tbl" columns={[
+            { key: 'device', header: t('web.col.device'), rowHeader: true, cell: deviceCell },
+            { key: 'receive', header: t('web.col.receive'), className: 'nw', cell: (d) => (
+              <Switch checked={d.alarmEnabled} label={t('dev.receiveA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)}
+                aria-busy={busy.has(d.deviceId) || undefined} onChange={(v) => { void setReceive(d, v); }} />) },
+            { key: 'apply', header: t('web.col.apply'), cell: (d) => {
+              const { kind, extra } = applyOf(d, t);
+              const behind = d.alarmEnabled && ((d.failedAlarms ?? 0) > 0 || (d.pendingAlarms ?? 0) > 0);
+              return (
+                <span className="pv-row">
+                  <StatusLine kind={kind} extra={extra} />
+                  {behind ? (
+                    <Button size="sm" aria-label={t('web.dev.resyncA11y', { name: deviceName(d, t) })} disabled={resyncing.has(d.deviceId)}
+                      aria-busy={resyncing.has(d.deviceId) || undefined}
+                      onClick={async () => { if (await resync(d.deviceId, deviceName(d, t))) list.reload(); }}>{t('st.resend')}</Button>
+                  ) : null}
+                </span>
+              );
+            } },
+            seen,
+          ]} />
+        ))}
         <p className="muted small hint">{t('dev.inactive90')}</p>
+      </section>
+
+      <section className="panel glass dev-group mt" aria-labelledby="dev-browsers">
+        <div className="sec-head">
+          <h2 id="dev-browsers">{t('web.dev.browsers')}</h2>
+        </div>
+        <RingPanel api={api} userId={profile.userId} onRegistrationChanged={list.reload}
+          ringers={counted?.activeWebRingers != null && counted.webRingerLimit != null ? { n: counted.activeWebRingers, max: counted.webRingerLimit } : undefined} />
+        {/* Loading or failed: said once, in the first group. */}
+        {list.status !== 'ok' ? null : (
+          <Table caption={t('web.dev.browsers')} rows={browsers} rowKey={(d) => d.deviceId} className="dev-tbl" columns={[
+            { key: 'device', header: t('web.col.device'), rowHeader: true, cell: deviceCell },
+            { key: 'ringer', header: t('web.col.ringer'), cell: (d) => (!d.ringerEnabled ? <span className="muted small">{t('badge.off')}</span> : (
+              <span className="pv-row">
+                <span className="small">{t('dev.ringerOn')}</span>
+                {!d.current ? (
+                  <Button size="sm" aria-label={t('dev.ringerOffA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)}
+                    onClick={() => { void stopRinger(d); }}>{t('dev.ringerOff')}</Button>
+                ) : null}
+              </span>
+            )) },
+            seen,
+          ]} />
+        )}
         {/* The free plan's line (design web.js `wdev-plan`, free only): the API names no plan, so its limits tell. */}
         {counted?.webRingerLimit != null && counted.webSessionLimit != null
           && isFreePlan({ alarmDevices: counted.alarmDeviceLimit, webRingers: counted.webRingerLimit, webSessions: counted.webSessionLimit }) ? (

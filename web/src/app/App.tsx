@@ -14,13 +14,14 @@ import { navigate, useLocation } from '../router/router';
 import { AccountFooter } from '../session/AccountFooter';
 import type { IdTokenSource } from '../session/googleSignIn';
 import { LoginPage } from '../session/LoginPage';
+import { ConnectionBand } from '../session/ConnectionBand';
 import { ReplacedBand } from '../session/ReplacedBand';
 import { SessionProvider, useSession } from '../session/SessionProvider';
 import { installRipple } from '../theme/ripple';
 import type { Sky } from '../theme/sky';
 import { SKY_ORDER } from '../theme/sky';
 import { ThemeProvider } from '../theme/ThemeProvider';
-import { HOME, matchRoute, ROUTES } from './routes';
+import { HOME, LOGIN, matchRoute, nextAfterLogin, ROUTES } from './routes';
 
 /** Development only: `?sky=day` pins the stage for screenshots and contrast checks. */
 /** The W8 scheduler loads only for a browser with ringing on (most never turn it on): its own chunk. */
@@ -86,8 +87,10 @@ export function AppRoutes() {
   const accountMismatch = useCallback(() => { void reloadProfile(); }, [reloadProfile]); // W13 completes this (all tabs, caches)
 
   useEffect(() => {
-    if (signedIn && !route) navigate(HOME, { replace: true });
-  }, [route, signedIn]);
+    // Signed in: the sign-in address goes on to its checked `next` (or home); unknown addresses go home.
+    if (signedIn && location.pathname.replace(/\/+$/, '') === LOGIN) navigate(nextAfterLogin(location.search), { replace: true });
+    else if (signedIn && !route) navigate(HOME, { replace: true });
+  }, [route, signedIn, location.pathname, location.search]);
 
   useEffect(() => {
     document.title = (signedIn || route?.public) && route ? `${t(route.title)} · ${t('appName')}` : t('web.loginTitle');
@@ -131,6 +134,7 @@ export function AppRoutes() {
     return (
       <ShellStatusContext.Provider value={status}>
         <AppShell>
+          <ConnectionBand />
           {route?.public ? (
             <Suspense fallback={null}><route.Page route={route} /></Suspense>
           ) : session.state.status === 'checking'
@@ -147,6 +151,7 @@ export function AppRoutes() {
         {userId && ringEnabled ? (
           <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
         ) : null}
+        <ConnectionBand />
         <ReplacedBand />
         <Suspense fallback={null}>
           <Arrived key={route.path} path={route.path} onArrive={arrived}>
