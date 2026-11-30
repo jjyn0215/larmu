@@ -981,6 +981,7 @@
   "web.err.reload": { "ko": "새로 고침", "en": "Reload" },
   "web.err.server": { "ko": "서버에 문제가 있어 불러오지 못했어요.", "en": "The server had a problem, so this couldn’t load." },
   "web.err.toSchedules": { "ko": "일정으로 돌아가기", "en": "Back to schedules" },
+  "web.err.tooMany": { "ko": "요청이 많아요. 잠시 뒤 다시 시도해 주세요.", "en": "Too many requests. Try again in a moment." },
   "web.exp.inProgress": { "ko": "이미 준비 중인 내보내기가 있어요. 잠시 뒤 다시 시도해 주세요.", "en": "An export is already being prepared. Try again in a moment." },
   "web.exp.reauthAgain": { "ko": "본인 확인이 끝나지 않았어요. 다시 확인해 주세요.", "en": "Your identity check didn’t go through. Confirm again." },
   "web.exp.saveFailed": { "ko": "파일을 저장하지 못했어요. 다시 받기를 눌러 주세요.", "en": "Couldn’t save the file. Select Download again." },

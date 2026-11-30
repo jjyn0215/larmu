@@ -202,7 +202,11 @@ export class ApiClient {
   async refreshCsrf(): Promise<boolean> {
     try {
       return await this.within(REQUEST_TIMEOUT_MS, async (signal) => {
-        const response = await this.fetcher(this.baseUrl + '/sessions/csrf', { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal });
+        const response = await this.fetcher(this.baseUrl + '/sessions/csrf', {
+          method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal, redirect: 'manual',
+        });
+        // Access's login instead of the API (opening the app, following another tab's sign-in): not “no session” — say so.
+        if (response.type === 'opaqueredirect') { this.onAccessLogin?.(); return false; }
         if (!response.ok) return false;
         const parsed = S.CsrfResponse.safeParse(JSON.parse(await response.text()));
         if (!parsed.success) return false;

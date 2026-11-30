@@ -48,6 +48,34 @@ test('1440px: the browser’s Back with unsaved changes asks; “변경 버리�
   expect(new URL(page.url()).searchParams.get('peek')).toBeNull();
 });
 
+test('1440px: Forward with unsaved changes asks without reordering the history; kept, Forward asks again; gone, Back is one step each (review)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  await page.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }).click();
+  const peekUrl = page.url();
+  await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '그룹' }).click(); // nothing changed: no question
+  await expect(page.getByRole('heading', { level: 1, name: '그룹' })).toBeVisible();
+  await page.evaluate(() => history.back());
+  const peek = page.getByRole('region', { name: '일정 사이드 피크' });
+  await peek.getByRole('textbox', { name: '이름' }).fill('일찍 출근');
+  const length = await page.evaluate(() => history.length);
+  await page.evaluate(() => history.forward());
+  await expect(asked(page)).toBeVisible();
+  await expect.poll(() => page.url()).toBe(peekUrl);
+  await asked(page).getByRole('button', { name: '계속 편집' }).click();
+  await expect(peek.getByRole('textbox', { name: '이름' })).toHaveValue('일찍 출근');
+  expect(await page.evaluate(() => history.length)).toBe(length); // no entry added
+  await page.evaluate(() => history.forward()); // the groups entry is still ahead
+  await expect(asked(page)).toBeVisible();
+  await asked(page).getByRole('button', { name: '변경 버리기' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '그룹' })).toBeVisible();
+  await page.evaluate(() => history.back());
+  await expect.poll(() => page.url()).toBe(peekUrl); // the peek's entry, once
+  await page.evaluate(() => history.back());
+  await expect.poll(() => new URL(page.url()).searchParams.get('peek')).toBeNull();
+  expect(new URL(page.url()).pathname).toBe('/schedules');
+});
+
 test('1440px: the peek’s close with unsaved changes asks; discarded, focus goes back to the alarm’s row', async ({ page }) => {
   const peek = await editPeek(page);
   await peek.getByRole('button', { name: /닫기/ }).first().click();

@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../api';
 import { NAV_WIDE, resetNavChoiceForTests } from '../layout/navLayout';
+import { ToastProvider } from '../layout/Toaster';
 import type { MissedRound } from '../ringing/ledger';
 import { RingBands } from '../ringing/RingBands';
 import { navigate } from '../router/router';
@@ -55,6 +56,27 @@ describe('missed alarms: one band, “보기” lists them, “닫기” acknowl
   });
 });
 
+describe('missed alarms: “닫기” is one press at a time and says when it could not (review 4)', () => {
+  const round = (id: string): MissedRound => ({ occurrenceId: id, alarmId: A1, dueAt: 0, notified: true,
+    item: { occurrenceId: id, alarmId: A1, title: '출근 준비', localLabel: '07:00' } as unknown as MissedRound['item'] });
+  it('busy while it runs; a failure is told and the rest is not tried', async () => {
+    let release!: (v: unknown) => void;
+    const first = new Promise((r) => { release = r; });
+    const run = vi.fn(async () => { await first; return { ok: false, reason: 'noLeader' } as never; });
+    renderUi(<ToastProvider><RingBands api={new ApiClient()} view={{ ringing: [], snoozed: [], missed: [round('o1'), round('o2')] }}
+      audio={{ state: () => 'ok', subscribe: () => () => {} } as never} soundOutput={false} run={run} /></ToastProvider>);
+    const close = screen.getByRole('button', { name: '닫기' });
+    fireEvent.click(close);
+    expect((close as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(close);
+    expect(run).toHaveBeenCalledTimes(1);
+    await act(async () => { release(undefined); await first; });
+    expect(await screen.findByText('이 브라우저의 울리는 탭이 답하지 않아요. 페이지를 새로 고친 뒤 다시 눌러 주세요.')).toBeTruthy();
+    expect(run).toHaveBeenCalledTimes(1); // o2 not tried after o1 failed
+    expect((screen.getByRole('button', { name: '닫기' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
 describe('load failures say why and what next (design 문제 10)', () => {
   it('a server error: “서버에 문제가 있어 …” with “다시 시도”, which loads again', async () => {
     let down = true;
@@ -82,6 +104,12 @@ describe('load failures say why and what next (design 문제 10)', () => {
     Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
     act(() => { window.dispatchEvent(new Event('online')); });
     expect(screen.queryByText('오프라인이에요.')).toBeNull();
+  });
+
+  it('too many requests (429): “요청이 많아요 …” with “다시 시도” (review 5)', async () => {
+    open('/devices', { handle: (s) => (s.path === '/devices' ? { status: 429, body: errorBody('RATE_LIMITED') } : undefined) });
+    const problem = await screen.findByText('요청이 많아요. 잠시 뒤 다시 시도해 주세요.');
+    expect(within(problem.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: '다시 시도' })).toBeTruthy();
   });
 
   it('not allowed (403): “볼 수 있는 권한이 없어요” and the way back to the schedules', async () => {
@@ -199,6 +227,77 @@ describe('the peek keeps what was typed: leaving with changes asks first (step 3
     const again = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(again);
     expect(again.defaultPrevented).toBe(false);
+  });
+
+  it('saved while it was deleted elsewhere (404): the peek closes without asking — nothing is left to save (review 1)', async () => {
+    media.set(NAV_WIDE, true);
+    let gone = false;
+    const b = backend({ alarms: [alarm(A1, { title: '출근 준비', time: '07:00', days: 31 }), alarm(A2, { title: '운동', time: '06:00', days: 127 })],
+      groups: [group('OWNER')], plan: () => [],
+      handle: (s) => {
+        if (s.method === 'PATCH') { gone = true; return { status: 404, body: errorBody('NOT_FOUND') }; }
+        if (gone && s.path === '/alarms' && s.method === 'GET') return { body: { alarms: [alarm(A2, { title: '운동', time: '06:00', days: 127 })] } };
+        return undefined;
+      } });
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '일찍 출근' } });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    await waitFor(() => expect(screen.queryByRole('region', { name: '일정 사이드 피크' })).toBeNull());
+    await settle();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(new URLSearchParams(window.location.search).get('peek')).toBeNull();
+  });
+
+  it('signed out with changes: nothing is held any more — no question, no beforeunload (review c)', async () => {
+    await editPeek();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await screen.findByText('로그아웃했어요');
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(false);
+    act(() => navigate('/groups'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(window.location.pathname).toBe('/groups');
+  });
+
+  it('the session replaced in another browser with changes: the guard goes with the page (review c)', async () => {
+    media.set(NAV_WIDE, true);
+    // Saving meets the server's answer that this browser's session was replaced by a sign-in elsewhere (S1-d).
+    open('/schedules', { handle: (s) => (s.method === 'PATCH'
+      ? { status: 401, body: { ...errorBody('SESSION_REVOKED'), reason: 'REPLACED_BY_NEW_WEB_SESSION' } } : undefined) });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '일찍 출근' } });
+    await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+    expect(await screen.findByText(/다른 브라우저에서 로그인해서 이 브라우저는 로그아웃됐어요/)).toBeTruthy();
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(false);
+    act(() => navigate('/groups'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('another alarm after “변경 버리기”, then closed: back over the one entry the peek made, no extra one (review 5)', async () => {
+    media.set(NAV_WIDE, true);
+    open('/schedules');
+    await screen.findByRole('table');
+    const before = (window.history.state as { larmuIndex?: number } | null)?.larmuIndex;
+    expect(typeof before).toBe('number');
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '일찍 출근' } });
+    fireEvent.click(screen.getByRole('button', { name: '운동 사이드 피크로 열기' }));
+    fireEvent.click(screen.getByRole('button', { name: '변경 버리기' }));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('peek')).toBe(A2));
+    await settle();
+    fireEvent.click(within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('button', { name: /닫기/ }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '일정 사이드 피크' })).toBeNull());
+    expect((window.history.state as { larmuIndex?: number } | null)?.larmuIndex).toBe(before); // went back, not replaced
   });
 
   it('a peek without changes closes at once', async () => {

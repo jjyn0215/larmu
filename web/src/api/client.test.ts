@@ -290,3 +290,20 @@ describe('Access login redirect (web v2 step 6)', () => {
     expect(told).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('Access login redirect when checking the session (step 6 review)', () => {
+  it('refreshCsrf asks without following redirects; Access’s redirect is told to the page (not just “no session”)', async () => {
+    const told = vi.fn();
+    const inits: (RequestInit | undefined)[] = [];
+    const api = new ApiClient({
+      onAccessLogin: told,
+      fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        inits.push(init);
+        return { type: 'opaqueredirect', status: 0, ok: false, headers: new Headers(), text: async () => '' } as unknown as Response;
+      }) as typeof fetch,
+    });
+    expect(await api.refreshCsrf()).toBe(false);
+    expect(inits[0]?.redirect).toBe('manual');
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+});

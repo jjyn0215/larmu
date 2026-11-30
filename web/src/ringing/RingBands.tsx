@@ -75,10 +75,22 @@ function SnoozedBand({ api, round, run }: { api: ApiClient; round: SnoozedRound;
  */
 function MissedBand({ rounds, run }: { rounds: readonly MissedRound[]; run(command: RingCommand): Promise<CommandOutcome> }) {
   const { t } = useI18n();
+  const toast = useToast();
   const [shown, setShown] = useState(false);
+  const [busy, setBusy] = useState(false);
   const listId = useId();
+  /** One at a time (a follower tab waits for the ringing tab's answer); the first that fails is told and the rest wait. */
   const close = async () => {
-    for (const round of rounds) await run({ kind: 'ackMissed', occurrenceId: round.occurrenceId, cycle: 0 });
+    setBusy(true);
+    try {
+      for (const round of rounds) {
+        const outcome = await run({ kind: 'ackMissed', occurrenceId: round.occurrenceId, cycle: 0 });
+        const problem = outcomeProblem(outcome, t);
+        if (problem) { toast.show(problem); return; }
+      }
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div className="note glass wband warn missed-band" role="status">
@@ -98,7 +110,7 @@ function MissedBand({ rounds, run }: { rounds: readonly MissedRound[]; run(comma
         <Button size="sm" variant="text" aria-expanded={shown} aria-controls={listId} onClick={() => setShown((v) => !v)}>
           {t(shown ? 'web.missed.hide' : 'web.missed.show')}
         </Button>
-        <Button size="sm" onClick={() => { void close(); }}>{t('web.missed.close')}</Button>
+        <Button size="sm" disabled={busy} aria-busy={busy || undefined} onClick={() => { void close(); }}>{t('web.missed.close')}</Button>
       </div>
     </div>
   );

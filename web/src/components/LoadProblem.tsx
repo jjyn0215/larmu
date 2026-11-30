@@ -8,7 +8,7 @@ import { Button } from './Button';
 /** What a failed read got: the client's failure (status null = no answer). */
 export interface LoadFailure { status: number | null; code: string }
 
-type Cause = 'offline' | 'access' | 'forbidden' | 'gone' | 'server' | 'noAnswer' | 'failed';
+type Cause = 'offline' | 'access' | 'forbidden' | 'gone' | 'server' | 'tooMany' | 'noAnswer' | 'failed';
 
 /** Why a read failed, as the person can act on it (design/web-v2 오류·빈 상태). */
 export function causeOf(failure: LoadFailure | undefined): Cause {
@@ -18,18 +18,19 @@ export function causeOf(failure: LoadFailure | undefined): Cause {
   if (failure.status === 403) return 'forbidden';
   if (failure.status === 404 || failure.status === 410) return 'gone';
   if (failure.status !== null && failure.status >= 500) return 'server';
-  if (failure.status === null || failure.status === 408 || failure.status === 429) return 'noAnswer';
+  if (failure.status === 429) return 'tooMany';
+  if (failure.status === null || failure.status === 408) return 'noAnswer';
   return 'failed';
 }
 
 const TEXT: Record<Cause, StringKey> = {
   offline: 'web.err.offline', access: 'web.err.access', forbidden: 'web.err.forbidden', gone: 'web.err.gone', server: 'web.err.server',
-  noAnswer: 'web.err.noAnswer', failed: 'web.loadFailed',
+  tooMany: 'web.err.tooMany', noAnswer: 'web.err.noAnswer', failed: 'web.loadFailed',
 };
 
 /**
  * A read that failed, in the place its data would be: why, and the one thing to do next (design/web-v2 오류·빈 상태) —
- * “다시 시도” while trying again may help (offline, no answer, the server's trouble), “새로 고침” when Access's login expired,
+ * “다시 시도” while trying again may help (offline, no answer, too many requests, the server's trouble), “새로 고침” when Access's login expired,
  * “일정으로 돌아가기” when it is not ours to see or no longer there. Announced here once (`alert`), not again elsewhere.
  */
 export function LoadProblem({ failure, onRetry, className }: { failure?: LoadFailure; onRetry?(): void; className?: string }) {

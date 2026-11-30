@@ -13,15 +13,34 @@ export interface Location {
   action: NavAction;
   /** Changes on every navigation, including to the same URL. */
   key: number;
+  /**
+   * This history entry's place as the router numbered it (+1 for each entry it pushes, kept by a replace), or null for an entry
+   * made elsewhere: how far and which way Back/Forward went (web v2 step 6 review).
+   */
+  index: number | null;
 }
 
 let seq = 0;
 let current: Location | null = null;
 const listeners = new Set<() => void>();
+const INDEX = 'larmuIndex';
+/** The entry a held Back/Forward is being stepped back to: its own popstate is not a navigation. */
+let restoring: number | null = null;
+
+function indexOf(state: unknown): number | null {
+  const value = state && typeof state === 'object' ? (state as Record<string, unknown>)[INDEX] : undefined;
+  return typeof value === 'number' ? value : null;
+}
+
+/** The entry's own state with [index] added (another script's fields are kept). */
+function numbered(index: number): Record<string, unknown> {
+  const state: unknown = window.history.state;
+  return { ...(state && typeof state === 'object' ? state : {}), [INDEX]: index };
+}
 
 function read(action: NavAction): Location {
   const { pathname, search, hash } = window.location;
-  return { pathname, search, hash, action, key: ++seq };
+  return { pathname, search, hash, action, key: ++seq, index: indexOf(window.history.state) };
 }
 
 /**
@@ -59,11 +78,22 @@ function held(to: URL, proceed: () => void): boolean {
 }
 
 const onPopState = () => {
-  // Back/Forward has already moved the address: put the guarded one back (as a new entry) and ask; going on goes back again.
+  const arrived = indexOf(window.history.state);
+  if (restoring !== null && arrived === restoring) { restoring = null; return; }
+  restoring = null;
+  // Back/Forward has already moved the address. Held: step back by as many entries and the same way (both numbered), so the
+  // history keeps its order, and ask; going on repeats the step. An entry from elsewhere: put the address back as a new entry
+  // and, going on, go back.
   if (current && guard) {
-    const from = current.pathname + current.search + current.hash;
-    if (held(new URL(window.location.href), () => window.history.back())) {
-      window.history.pushState(window.history.state, '', from);
+    const from = current;
+    const delta = arrived !== null && from.index !== null ? arrived - from.index : 0;
+    if (held(new URL(window.location.href), () => { if (delta) window.history.go(delta); else window.history.back(); })) {
+      if (delta) {
+        restoring = from.index;
+        window.history.go(-delta);
+      } else {
+        window.history.pushState(from.index === null ? null : { [INDEX]: from.index }, '', from.pathname + from.search + from.hash);
+      }
       return;
     }
   }
@@ -85,8 +115,12 @@ function subscribe(listener: () => void): () => void {
  * first location when nothing is mounted yet, otherwise as a replace.
  */
 export function getLocation(): Location {
+  // A held Back/Forward is being stepped back (asynchronously): the address is off for a moment, the location is not.
+  if (restoring !== null && current !== null) return current;
   const { pathname, search, hash } = window.location;
   if (current === null || current.pathname !== pathname || current.search !== search || current.hash !== hash) {
+    // An entry not numbered yet (the first page, another script's replace): number it in place — the same entry.
+    if (indexOf(window.history.state) === null) window.history.replaceState(numbered(current?.index ?? 0), '');
     current = read(current === null || listeners.size === 0 ? 'INIT' : 'REPLACE');
   }
   return current;
@@ -114,8 +148,9 @@ export function navigate(to: string, options: NavigateOptions = {}): void {
 
 function go(to: string, { replace = false }: NavigateOptions): void {
   const asReplace = replace || isCurrentUrl(to);
-  if (asReplace) window.history.replaceState(window.history.state, '', to);
-  else window.history.pushState(null, '', to);
+  const here = current?.index ?? indexOf(window.history.state) ?? 0;
+  if (asReplace) window.history.replaceState(numbered(here), '', to);
+  else window.history.pushState({ [INDEX]: here + 1 }, '', to);
   current = read(asReplace ? 'REPLACE' : 'PUSH');
   listeners.forEach((l) => l());
 }
