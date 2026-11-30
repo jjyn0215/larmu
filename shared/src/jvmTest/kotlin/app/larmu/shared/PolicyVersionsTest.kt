@@ -8,8 +8,8 @@ import kotlin.test.assertNull
 
 /**
  * A6: the app enrolls with the web's policy versions (`web/src/session/policy.ts`, user decision 2026-10-23). PRD rev 9: no age
- * check, so the web has no age policy version ([PolicyVersions.AGE] stays only until the app drops its age sheet). The file is a
- * Gradle input of `jvmTest` (shared/build.gradle.kts), so a change there runs this again.
+ * check, so neither the web nor the app sends an age policy version. The file is a Gradle input of `jvmTest`
+ * (shared/build.gradle.kts), so a change there runs this again.
  */
 class PolicyVersionsTest {
     @Test fun theAppSendsTheWebsPolicyVersions() {

@@ -46,9 +46,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * A6 the account path (design/final `SH.age`·`SH.under16`·`SH.migrate`): 16+ asked first (no birth date, no ID), yes signs in
- * online only and asks which alarms made before move to the account, no keeps everything on this device. The sign-in itself
- * is I1's: before it, the sheet says it is not ready.
+ * A6 the account path (design/final `SH.migrate`; PRD rev 9: no age question): 계정으로 시작 goes straight to Google, online only,
+ * then asks which alarms made before move to the account. The sign-in itself is I1's: before it, the app says it is not ready.
  */
 @OptIn(ExperimentalTestApi::class)
 class AccountUiTest {
@@ -141,6 +140,17 @@ class AccountUiTest {
         app(before, Navigator.start(Route.Together)) {
             tap("계정으로 시작")
             assertTrue(has("이 화면은 준비 중이에요."))
+        }
+    }
+
+    /** redroid 2026-11-30: a failed sign-in says so — not the editor's "저장하지 못했어요". */
+    @Test fun aFailedSignInSaysSignInFailed() = withLocale("ko") {
+        val failed = Account(SignInResult.Failed)
+        app(failed, Navigator.start(Route.Together)) {
+            tap("계정으로 시작")
+            assertEquals(1, failed.signIns)
+            assertTrue(has("로그인하지 못했어요. 잠시 뒤 다시 시도하세요."))
+            assertFalse(has("저장하지 못했어요", substring = true))
         }
     }
 

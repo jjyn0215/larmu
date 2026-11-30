@@ -41,17 +41,17 @@
 
   /* ---------- 뷰어 ---------- */
   const SCREENS = [
-    ['', '앱 · 시작'], ['welcome', '첫 시작'], ['today', '오늘'], ['migrate', '로그인 전 알람 이전'], ['age', '계정으로 시작 → Google'],
+    ['', '앱 · 시작'], ['welcome', '첫 시작'], ['today', '오늘'], ['migrate', '로그인 전 알람 이전'], ['signin', '계정으로 시작 → Google'],
     ['', '앱 · 알람'], ['edit', '알람 편집 · 그룹'], ['edit-new', '새 알람'], ['edit-kb', '시간 직접 입력'], ['consent', '수신 동의 2단계'], ['result', '저장 결과 · 첫 저장'], ['conflict', '일정 충돌 409'], ['draft', '오프라인 그룹 초안'],
     ['', '앱 · 울림'], ['ring', '울림'], ['ring-multi', '동시 울림'], ['history', '기록'],
     ['', '앱 · 함께'], ['together', '함께'], ['group', '그룹 상세'], ['members', '멤버와 역할'], ['group-new', '그룹 만들기'], ['leave-owner', '나가기 · 소유권 자동 승계'], ['owner-new', '소유권 넘겨받음'], ['invite', '초대 미리보기'],
     ['', '앱 · 설정'], ['settings', '계정·설정'], ['readiness', '준비 상태'], ['devices', '기기 · 적용 상태'], ['device-limit', '기기 한도(무료 3대) · 기존 초과 유지'], ['data', '내 데이터'], ['delete', '계정 삭제'],
-    ['', '웹 관리'], ['web-signup', '웹 가입(16+ → Google → 계정 만들기)'], ['web-signin-replaces', '로그인 → 이전 브라우저 로그아웃 안내(새 브라우저 쪽)'], ['web-replaced', '다른 브라우저 로그인으로 로그아웃(이전 브라우저 쪽)'], ['web', '일정 · 표'], ['web-cal', '일정 · 캘린더'], ['web-peek', '사이드 피크'], ['web-groups', '그룹 현황'], ['web-members', '멤버와 권한'], ['web-devices', '기기'],
+    ['', '웹 관리'], ['web-signup', '웹 가입(Google → 계정 만들기)'], ['web-signin-replaces', '로그인 → 이전 브라우저 로그아웃 안내(새 브라우저 쪽)'], ['web-replaced', '다른 브라우저 로그인으로 로그아웃(이전 브라우저 쪽)'], ['web', '일정 · 표'], ['web-cal', '일정 · 캘린더'], ['web-peek', '사이드 피크'], ['web-groups', '그룹 현황'], ['web-members', '멤버와 권한'], ['web-devices', '기기'],
     ['', '웹 보조 울림'], ['web-ring-setup', '켜기 ①~③ 온보딩'], ['web-ring-limit', '울리는 브라우저 한도 → 바꾸기(웹 로그인 > 울림 한도인 플랜에서만, 현재 없음)'], ['web-ring-denied', '알림 권한 거부'], ['web-ring', '웹 울림'], ['web-ring-late', '지연 울림'], ['web-ring-multi', '동시 울림'],
     ['web-ring-snoozed', '스누즈 카운트다운'], ['web-ring-again', '스누즈 뒤 다시 울림'], ['web-ring-takeover', '리더 탭 교대 · 이어 울림'], ['web-ring-stopped', '휴대폰에서 멈춤'], ['web-ring-group', '그룹 명령으로 멈춤(스누즈)'], ['web-ring-phone-first', '휴대폰 스누즈 먼저 받음(안 울림)'], ['web-sound-locked', '소리 잠김'], ['web-missed', '놓친 알람'], ['web-mobile', '모바일 브라우저(숨김)']
   ];
   const NOTES = {
-    welcome: { p: ['TIDE 홈의 하늘 + 큰 인사말', 'Bevel 24시간 링'], r: ['무연령 ‘바로 알람 만들기’ 우선', '계정·그룹은 16+ 자기 확인 → Google', '로고는 심볼, 앱 이름은 사전 appName 한 곳'], a: ['edge-to-edge: 상태 막대·내비게이션 바 밑까지 하늘', '시스템 뒤로 = 앱 닫기(홈으로 줄어드는 예측형 애니메이션)'] },
+    welcome: { p: ['TIDE 홈의 하늘 + 큰 인사말', 'Bevel 24시간 링'], r: ['무연령 ‘바로 알람 만들기’ 우선', '계정·그룹은 바로 Google(연령 확인 없음, PRD 개정 9)', '로고는 심볼, 앱 이름은 사전 appName 한 곳'], a: ['edge-to-edge: 상태 막대·내비게이션 바 밑까지 하늘', '시스템 뒤로 = 앱 닫기(홈으로 줄어드는 예측형 애니메이션)'] },
     today: { p: ['Bevel 다이얼 호 = 지금 → 다음 울림', 'TIDE 떠 있는 유리 탭 바 + 둥근 버튼', '시간대·DST 배지(이번 시안 추가)'], r: ['배지: 꺼짐/참여 안 함/저장 대기/적용 실패/원격 미확인/스누즈 중/다른 시간대/DST', '그룹 스위치 = 내 참여', '켜기·끄기 스낵바에 실행 취소'], a: ['누름 = 리플(M3 상태 층), 눌려 줄어드는 iOS식 반응 없음', '탭 바는 제스처 내비게이션 영역 위로 띄움', '토스트 → 스낵바(시작 정렬 + 동작)'] },
     edit: { p: ['Bevel 다이얼 손잡이(관성·5분 스냅)', 'Linear 상태 아이콘 → 기기별 적용 상태(궤도 링)', 'Toss 2단계 동의 시트'], r: ['해제·스누즈 범위 분리, 기본 ‘내 기기만’', '수신 동의 2종 기본 꺼짐, 켤 때 위험 확인 → 최종 확인', '멤버는 정의 잠금', '시간대·DST: 없는 시각은 간격만큼 뒤로, 두 번이면 먼저'], a: ['M3 전체 화면 대화상자: ✕ · 제목 시작 정렬 · 저장', '시간 입력 = 다이얼 + 숫자 직접 입력(키보드 전환 버튼)', '변경 후 뒤로 → “버릴까요?” 대화상자'] },
     ring: { p: ['TIDE 링 + 궤도 점(10분 자동 종료 진행)', '해제(크림 불투명) / 스누즈(유리)'], r: ['버튼마다 현재 범위', '항상 ‘이 기기만 해제’', '동시 울림: 내 현재 알람 모두 해제(이 기기만, 그룹 전파 없음)', '잠금화면은 ‘알람’만'], a: ['시스템 뒤로는 막음(해제·스누즈로만 닫힘)', '잠금화면 위 전용 Activity, 화면 켜짐'] },
@@ -76,7 +76,7 @@
     group: ['구슬 공유 전환', '예측형 뒤로 미리보기'],
     web: ['피크: 표 옆에서 열림(표는 계속 조작)', '역할 메뉴 · 적용 상태 아이콘']
   };
-  const NOTE_ALIAS = { draft: 'conflict', 'edit-new': 'edit', 'edit-kb': 'edit', consent: 'edit', 'ring-multi': 'ring', 'group-new': 'together', 'leave-owner': 'group', 'owner-new': 'group', 'device-limit': 'devices', readiness: 'devices', delete: 'data', migrate: 'welcome', age: 'welcome' };
+  const NOTE_ALIAS = { draft: 'conflict', 'edit-new': 'edit', 'edit-kb': 'edit', consent: 'edit', 'ring-multi': 'ring', 'group-new': 'together', 'leave-owner': 'group', 'owner-new': 'group', 'device-limit': 'devices', readiness: 'devices', delete: 'data', migrate: 'welcome', signin: 'welcome' };
   function noteKey() {
     const ui = U();
     if (ui.view === 'web') return 'web';
@@ -208,7 +208,7 @@
     }
     if (k === 'invite') { M.go('together'); M.go('invite', { id: 'inv-camp' }); return; }
     if (k === 'readiness') { M.go('today'); M.sheet('readiness'); return; }
-    if (k === 'age') { M.go('today'); M.sheet('google', { then: 'together' }); return; }
+    if (k === 'signin') { M.go('today'); M.sheet('google', { then: 'together' }); return; }
     if (k === 'migrate') {
       LA.store.reset('first');
       const st = S(); st.onboarded = true;
@@ -297,7 +297,7 @@
     const cur = ui.view === 'web' ? (!S().loggedIn ? (ui.webOut === 'replaced' ? 'web-replaced' : ui.webNewAccount || ui.webSignup ? 'web-signup' : (S().otherSessions || []).length ? 'web-signin-replaces' : 'web') : RW ? (RW.late ? 'web-ring-late' : RW.resumed ? 'web-ring-takeover' : RW.cycle > 0 ? 'web-ring-again' : RW.others.length ? 'web-ring-multi' : LA.web.ringState().sound !== 'ok' ? 'web-sound-locked' : 'web-ring')
       : ui.webDialog && ui.webDialog.kind === 'ringSetup' ? (ui.webDialog.step === 'denied' ? 'web-ring-denied' : ui.webDialog.step === 'limit' ? 'web-ring-limit' : 'web-ring-setup')
       : ui.webMobile ? 'web-mobile' : ui.webMissed && ui.webMissed.length ? 'web-missed' : ui.webSnoozed ? (ui.webSnoozed.by === 'group' ? 'web-ring-group' : ui.webSnoozed.by === 'phone' ? 'web-ring-phone-first' : 'web-ring-snoozed') : ui.webPeek ? 'web-peek' : ui.webPage === 'groups' ? (ui.webTab === 'members' ? 'web-members' : 'web-groups') : ui.webPage === 'devices' ? 'web-devices' : ui.webView === 'calendar' ? 'web-cal' : 'web')
-      : sh === 'readiness' ? 'readiness' : sh === 'google' ? 'age' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || (sh === 'transfer' && ui.sheet.args && ui.sheet.args.purpose === 'leave')) ? 'leave-owner'
+      : sh === 'readiness' ? 'readiness' : sh === 'google' ? 'signin' : sh === 'consent' ? 'consent' : sh === 'migrate' ? 'migrate' : (sh === 'leaveOwner' || (sh === 'transfer' && ui.sheet.args && ui.sheet.args.purpose === 'leave')) ? 'leave-owner'
         : r === 'group' && (LA.group(ui.route.id) || {}).ownerNotice ? 'owner-new'
         : r === 'edit' ? (ui.draft && ui.draft._isNew ? (ui.timeInput === 'keyboard' ? 'edit-kb' : 'edit-new') : 'edit') : r === 'ring' && ui.ring && ui.ring.others.length ? 'ring-multi' : r;
     listEl.querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', b.dataset.s === cur ? 'true' : 'false'));

@@ -52,8 +52,8 @@ data class DeviceFacts(
 )
 
 /**
- * Sign-in, renewal and sign-out over `:shared:client` (I1, PRD 7.2). Sign-in: a fresh ID token (the 16+ question was
- * answered first, FR-026) → `POST /devices`; a Google account without Larmu (403 ENROLLMENT_REQUIRED) is enrolled with the
+ * Sign-in, renewal and sign-out over `:shared:client` (I1, PRD 7.2). Sign-in: a fresh ID token (no age question, PRD rev 9)
+ * → `POST /devices`; a Google account without Larmu (403 ENROLLMENT_REQUIRED) is enrolled with the
  * web's policy versions and its Google name (D3, 1–40) and signed in again with the same token. This device asks to receive
  * alarms; at the plan's limit (422 DEVICE_LIMIT_EXCEEDED) it signs in without receiving — the devices screen says why
  * (FR-004: nothing is removed for the user). The session goes to [SessionStore] first, then the account's name is read with

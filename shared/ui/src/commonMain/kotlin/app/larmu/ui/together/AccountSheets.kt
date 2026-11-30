@@ -45,7 +45,7 @@ import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.SignInResult
 import app.larmu.ui.resources.Res
-import app.larmu.ui.resources.app_editor_saveFailed
+import app.larmu.ui.resources.app_login_failed
 import app.larmu.ui.resources.app_placeholder
 import app.larmu.ui.resources.mig_body
 import app.larmu.ui.resources.mig_none
@@ -92,7 +92,7 @@ fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signInAsks: 
             is SignInResult.Done -> if (r.local.isEmpty()) onSignedIn(0) else { local = r.local; onStep(AccountStep.MIGRATE) }
             SignInResult.Cancelled -> Unit
             SignInResult.NeedsConnection -> say(UiText.Raw(offline))
-            SignInResult.Failed -> say(UiText.of(Res.string.app_editor_saveFailed))
+            SignInResult.Failed -> say(UiText.of(Res.string.app_login_failed))
             SignInResult.Unavailable -> say(UiText.of(Res.string.app_placeholder))
         }
         busy = false
