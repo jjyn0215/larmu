@@ -136,7 +136,8 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
         }
     }
 
-    LocalPlatformPorts.current.back.PredictiveHandler(
+    val back = LocalPlatformPorts.current.back
+    back.PredictiveHandler(
         enabled = navigator.canGoBack,
         onProgress = { p ->
             if (gesture.releasing) return@PredictiveHandler // a back while the last one settles: it pops on commit
@@ -192,7 +193,10 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
                 }
             }
       }
-      if (gesture.active && !reduce) BackArrow(gesture.progress, gesture.fromLeftEdge, gesture.releasing, Modifier.align(if (gesture.fromLeftEdge) Alignment.CenterStart else Alignment.CenterEnd))
+      // Android draws its own arrow during the gesture (BackPort.drawsBackArrow): then none of ours, or two show.
+      if (gesture.active && !reduce && !back.drawsBackArrow) {
+          BackArrow(gesture.progress, gesture.fromLeftEdge, gesture.releasing, Modifier.align(if (gesture.fromLeftEdge) Alignment.CenterStart else Alignment.CenterEnd))
+      }
     }
 }
 

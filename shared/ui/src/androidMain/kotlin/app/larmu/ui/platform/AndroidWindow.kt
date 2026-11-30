@@ -59,6 +59,9 @@ class AndroidBackPort : BackPort {
     @Composable
     override fun Handler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
 
+    /** The system draws the edge arrow of the back gesture (progress only arrives on 14+, with gesture navigation, where it does). */
+    override val drawsBackArrow: Boolean get() = true
+
     @Composable
     override fun PredictiveHandler(enabled: Boolean, onProgress: (BackProgress) -> Unit, onCancel: () -> Unit, onBack: () -> Unit) {
         val progress by rememberUpdatedState(onProgress)

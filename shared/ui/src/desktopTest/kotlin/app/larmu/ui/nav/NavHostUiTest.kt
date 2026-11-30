@@ -45,7 +45,7 @@ import kotlin.test.assertTrue
 class NavHostUiTest {
     @get:org.junit.Rule val hang: org.junit.rules.Timeout = app.larmu.ui.hangGuard()
 
-    private class FakeBack : BackPort {
+    private class FakeBack(override val drawsBackArrow: Boolean = false) : BackPort {
         var enabled = false
         var progress: ((BackProgress) -> Unit)? = null
         var cancel: (() -> Unit)? = null
@@ -219,6 +219,44 @@ class NavHostUiTest {
                 assertEquals(Route.Settings, nav.top.route)
             }
         }
+    }
+
+    /**
+     * 2026-11-30 decision: where the platform draws its own arrow while a back gesture drags (Android's system affordance — two
+     * showed on redroid) the app draws none; elsewhere (desktop) its edge arrow stays. Both screens are black here; the arrow's
+     * glass is what lights the left edge.
+     */
+    @Test fun theAppDrawsItsBackArrowOnlyWhereThePlatformDrawsNone() {
+        fun edge(platformArrow: Boolean): Float {
+            val back = FakeBack(drawsBackArrow = platformArrow)
+            val nav = Navigator.start()
+            var brightness = 0f
+            runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
+                setContent {
+                    TestScreen(ports = androidx.compose.runtime.remember { PreviewPorts(back = back) }) {
+                        LarmuNavHost(nav) { androidx.compose.foundation.layout.Box(Modifier.size(400.dp, 800.dp).background(androidx.compose.ui.graphics.Color.Black)) }
+                    }
+                }
+                waitForIdle()
+                nav.push(Route.Settings)
+                waitForIdle()
+                mainClock.autoAdvance = false
+                back.progress!!(BackProgress(0.5f, fromLeftEdge = true))
+                mainClock.advanceTimeBy(48)
+                // The brightest pixel where the 40×64 tab sits at half progress (9 dp out, at .85): its chevron is drawn in the
+                // light ink, so it stands far above the dark screens around it.
+                val pixels = onRoot().captureToImage().toPixelMap()
+                brightness = (0..26).maxOf { x -> (380..420).maxOf { y -> pixels[x, y].let { it.red + it.green + it.blue } } }
+                back.cancel!!()
+                mainClock.autoAdvance = true
+                waitForIdle()
+                assertEquals(Route.Settings, nav.top.route)
+            }
+            return brightness
+        }
+        val own = edge(platformArrow = false)
+        val none = edge(platformArrow = true)
+        assertTrue(own - none > 0.8f, "the app's arrow on the edge only without the platform's: own=$own, with the platform's=$none")
     }
 
     /** Review round 1: released (cancel or commit), the edge arrow fades out over 120 ms where it is (motion.js `backEnd`), not stopping. */

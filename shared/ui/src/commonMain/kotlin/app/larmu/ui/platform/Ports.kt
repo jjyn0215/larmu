@@ -140,6 +140,12 @@ interface BackPort {
     @Composable
     fun PredictiveHandler(enabled: Boolean, onProgress: (BackProgress) -> Unit, onCancel: () -> Unit, onBack: () -> Unit) =
         Handler(enabled, onBack)
+
+    /**
+     * The platform draws its own edge arrow while a back gesture drags (Android: the system's back affordance), so the app
+     * draws none of its own (2026-11-30 decision: two showed). Where false (desktop) the app's arrow, css `.back-arrow`, is it.
+     */
+    val drawsBackArrow: Boolean get() = false
 }
 
 /** [fraction] 0..1 of the back gesture; [fromLeftEdge] false when it started at the right edge. */

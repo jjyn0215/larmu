@@ -23,7 +23,8 @@ import app.larmu.ui.theme.LocalAppColors
 /**
  * The edge arrow of the back gesture (css `.back-arrow`): a 40×64 glass tab on the edge the finger started from,
  * fading in by 3× progress, sliding 18dp in and growing from .7; [released] (cancelled or committed) it fades out over 120 ms
- * where it is (motion.js `backEnd`). Decoration only (the gesture is the action).
+ * where it is (motion.js `backEnd`). Decoration only (the gesture is the action). Where the platform draws its own arrow
+ * (Android's system affordance, [app.larmu.ui.platform.BackPort.drawsBackArrow]) the host draws none of this.
  */
 @Composable
 internal fun BackArrow(progress: Float, fromLeftEdge: Boolean, released: Boolean, modifier: Modifier = Modifier) {
