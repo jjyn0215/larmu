@@ -178,18 +178,31 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     : phase.at === 'unanswered' ? t('web.delNoAnswer')
     : phase.at === 'maybe' ? t('web.delMaybe') : null;
   return (
-    <section className="panel glass" aria-labelledby="del-h">
+    // Its own danger area below everything else (design/web-v2 계정 삭제); once started, numbered steps: who gets my groups, what
+    // deletion does and that it cannot be undone, then the Google check (the button).
+    <section className="panel glass danger-zone" aria-labelledby="del-h">
       <h2 id="del-h">{t('data.deleteAccount')}</h2>
       <p className="muted small">{t('web.delPath')}</p>
       {notice ? <div className="notice-line problem" role="alert">{notice}</div> : null}
       {problems.length ? <div className="notice-line problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div> : null}
-      {choosing && owned.length ? (
-        <div className="mt">
-          <h3 className="small">{t('del.ownedGroups')}</h3>
-          {owned.map((o) => <Successor key={o.group.groupId} owned={o} picked={picked.get(o.group.groupId) ?? ''} disabled={phase.at === 'sending'}
-            onPick={(userId) => setPicked((m) => { const next = new Map(m); if (userId) next.set(o.group.groupId, userId); else next.delete(o.group.groupId); return next; })} />)}
-          <p className="muted small">{t('del.noBlock')}</p>
-        </div>
+      {choosing ? (
+        <ol className="del-steps">
+          {owned.length ? (
+            <li>
+              <h3>{t('del.ownedGroups')}</h3>
+              <div>
+                {owned.map((o) => <Successor key={o.group.groupId} owned={o} picked={picked.get(o.group.groupId) ?? ''} disabled={phase.at === 'sending'}
+                  onPick={(userId) => setPicked((m) => { const next = new Map(m); if (userId) next.set(o.group.groupId, userId); else next.delete(o.group.groupId); return next; })} />)}
+              </div>
+              <p className="muted small">{t('del.noBlock')}</p>
+            </li>
+          ) : null}
+          <li>
+            <h3>{t('web.del.impact')}</h3>
+            <p className="small"><b>{t('web.del.permanent')}</b></p>
+            <p className="muted small">{t('web.delBody')}</p>
+          </li>
+        </ol>
       ) : null}
       <div className="head-acts mt">
         {phase.at === 'unanswered' ? (

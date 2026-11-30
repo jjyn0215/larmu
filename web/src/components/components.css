@@ -15,8 +15,10 @@
 .tbl .nm { font-weight: 600; font-size: var(--fs-body-s); }
 .tbl .sub { color: var(--ink-2); font-size: var(--fs-caption); }
 
-/* ≤768px: each row is a card of “header: value” lines (the table roles in the markup keep it a table for screen readers). */
-@media (max-width: 768px) {
+/* A table narrower than 640px (its box, not the window — web v2 step 4): each row is a card of “header: value” lines (the table
+   roles in the markup keep it a table for screen readers). */
+.tbl-wrap { container-type: inline-size; }
+@container (max-width: 639px) {
   .tbl-stack, .tbl-stack > tbody, .tbl-stack tr, .tbl-stack td, .tbl-stack th[scope='row'] { display: block; }
   .tbl-stack > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .tbl-stack tbody tr { padding: 10px 2px; border-bottom: 1px solid var(--line); }
@@ -26,8 +28,8 @@
   .tbl-stack [data-label]::before { content: attr(data-label); content: attr(data-label) / ''; color: var(--ink-2); font-size: var(--fs-caption); font-weight: 600; overflow-wrap: anywhere; }
 }
 
-/* ───────── Side peek: column beside the table (side), modal drawer (drawer, 769–1099px), modal full sheet (sheet, ≤768px).
-   data-mode comes from SidePeek (same breakpoints); the layer only exists as a box when the peek is modal. ───────── */
+/* ───────── Side peek: column beside the table (side, a page body of 980px or more), modal drawer (drawer), modal full sheet
+   (sheet, ≤599px). data-mode comes from SidePeek; the layer only exists as a box when the peek is modal. ───────── */
 .peek-layer { display: contents; }
 .peek { position: sticky; top: var(--banner-h); align-self: start; z-index: 15; height: calc(100vh - var(--banner-h)); height: calc(100dvh - var(--banner-h));
   --peek-pad: 22px; overflow-y: auto; margin: 0; padding: 18px var(--peek-pad) 0; display: flex; flex-direction: column; border-radius: 0; border-width: 0; border-inline-start-width: 1px;

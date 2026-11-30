@@ -242,9 +242,14 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
 describe('W5 account page', () => {
   it('operator and contact are placeholders until launch (D7); profile is read-only', async () => {
     setup();
-    const support = (await screen.findByRole('heading', { name: '운영자·문의' })).closest('section')!;
+    // Web v2 step 4: help and policies — the operator and contact rows, and links to the public support and policy pages.
+    const support = (await screen.findByRole('heading', { name: '도움·정책' })).closest('section')!;
     expect(support.textContent).toContain('개인 개발자 운영 · 이름은 출시 전 입력');
-    expect(within(support).getAllByText('출시 전 입력')).toHaveLength(2);
+    expect(within(support).getAllByText('출시 전 입력')).toHaveLength(1);
+    expect(within(support).getByRole('link', { name: '지원' }).getAttribute('href')).toBe('/support/');
+    expect(within(support).getByRole('link', { name: '개인정보처리방침' }).getAttribute('href')).toBe('/privacy/');
+    expect(within(support).getByRole('link', { name: '이용약관' }).getAttribute('href')).toBe('/terms/');
+    expect(screen.getAllByText('읽기 전용')).toHaveLength(2); // profile, and language & formats
     expect(support.textContent).not.toMatch(/@/);
     expect(screen.getByText('jimin@example.com')).toBeTruthy();
     expect(maskEmail('jimin@example.com')).toBe('ji•••@example.com');

@@ -77,8 +77,6 @@
 .si-state { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 2px; font-size: var(--fs-caption); }
 .sched-item > .sw { flex: none; }
 /* No alarm yet: the reason and the next step where the list would be. */
-.empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 12px 4px; }
-.empty-state p { margin: 0; color: var(--ink-2); }
 
 /* Peek (web v2 step 3): the repeat row's name above the days, the seven of them filling one line; the rest folds away. */
 .prop.prop-stack { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 0; }

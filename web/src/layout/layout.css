@@ -83,6 +83,11 @@
 .panel { border-radius: 22px; padding: 18px 20px; }
 .panel h2 { margin: 0 0 10px; font-size: var(--fs-body); font-weight: 650; }
 .panel p { margin: 0; }
+/* A section's heading with what it counts or offers on the same line (web v2 step 4); an empty list's reason and next step. */
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 10px; }
+.sec-head h2, .sec-head h3 { margin: 0; }
+.empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 12px 4px; }
+.empty-state p { margin: 0; color: var(--ink-2); }
 .web-cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
 
 /* Side peek as a column next to the content on wide screens (narrower, it is a modal drawer or sheet: SidePeek). */

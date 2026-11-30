@@ -1,7 +1,7 @@
 /* W7 “이 브라우저에서 울리기” panel and onboarding (design web.css .wring-panel/.wrp-state/.wsetup/.wr-heard). */
-.wring-panel { margin-bottom: 16px; }
+.wring-panel { margin-bottom: 16px; padding: 14px 16px; border-radius: 18px; background: var(--chip); } /* inset in the browsers group (step 4) */
 .wring-panel .opt { display: flex; gap: 16px; align-items: center; }
-.wring-panel h2 { margin: 0; }
+.wring-panel h3 { margin: 0; font-size: var(--fs-body); font-weight: 650; }
 .wring-panel .callout { margin: 12px 0 0; align-items: center; }
 .wrp-state { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 10px 0 4px; }
 .wrp-state .lg-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-height: 36px; font-size: var(--fs-label); }

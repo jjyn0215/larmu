@@ -20,19 +20,27 @@ describe('W5 devices', () => {
     const [mine, phone] = defaultDevices();
     setup({ deviceList: [{ ...mine, lastSeenAt: new Date().toISOString() }, phone,
       device('d0000000-0000-4000-8000-0000000000b2', { platform: 'WEB', alarmEnabled: false, current: false })] });
-    const table = await screen.findByRole('table', { name: '내 기기' });
+    // Web v2 step 4: two groups — the phones that receive alarms (counted), then the browsers (backup ringing, not counted).
+    const phones = await screen.findByRole('table', { name: '알람 받는 기기' });
+    const browsers = screen.getByRole('table', { name: '웹 브라우저' });
     expect(screen.getByText('알람 받을 기기 1/3대 · 웹 브라우저는 보조 알람이라 3대에 세지 않아요')).toBeTruthy();
     expect(screen.getByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeTruthy();
-    const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows.map((r) => within(r).getByRole('rowheader').querySelector('.nm')!.textContent)).toEqual(['웹 브라우저 · 이 브라우저', 'Galaxy S24', '웹 브라우저']);
-    // Only this browser knows whether it rings (design W.webRowSub); another browser's row says what a browser can do.
-    expect(within(rows[0]).getByText('보조 알람 · 탭이 열려 있을 때만 · 이 브라우저에서 꺼짐')).toBeTruthy();
-    expect(within(rows[2]).getByText('보조 알람 · 탭이 열려 있을 때만')).toBeTruthy();
-    expect(within(rows[0]).getByText('3대에 안 셈')).toBeTruthy();
-    expect(within(rows[0]).queryByRole('switch')).toBeNull();
-    expect(within(rows[0]).getByText('지금')).toBeTruthy(); // last seen under a minute ago (not Intl's “현재 분”)
-    expect(within(rows[1]).getByText('Android 16 · Larmu 1.0.0')).toBeTruthy();
-    expect(within(rows[1]).getByText('적용됨')).toBeTruthy();
+    const names = (table: HTMLElement) => within(table).getAllByRole('row').slice(1).map((r) => within(r).getByRole('rowheader').querySelector('.nm')!.firstChild!.textContent);
+    expect(names(phones)).toEqual(['Galaxy S24']);
+    expect(names(browsers)).toEqual(['웹 브라우저', '웹 브라우저']);
+    const [here, other] = within(browsers).getAllByRole('row').slice(1);
+    // Only this session's row is marked, beside its name; only this browser knows whether it rings (design W.webRowSub).
+    expect(within(here!).getByText('이 브라우저').classList.contains('badge')).toBe(true);
+    expect(within(other!).queryByText('이 브라우저')).toBeNull();
+    expect(within(here!).getByText('보조 알람 · 탭이 열려 있을 때만 · 이 브라우저에서 꺼짐')).toBeTruthy();
+    expect(within(other!).getByText('보조 알람 · 탭이 열려 있을 때만')).toBeTruthy();
+    expect(within(browsers).queryByRole('switch')).toBeNull(); // a browser is no alarm device
+    expect(within(here!).getByText('꺼짐')).toBeTruthy(); // its backup ringing
+    expect(within(here!).getByText('지금')).toBeTruthy(); // last seen under a minute ago (not Intl's “현재 분”)
+    const phone1 = within(phones).getAllByRole('row')[1]!;
+    expect(within(phone1).getByText('Android 16 · Larmu 1.0.0')).toBeTruthy();
+    expect(within(phone1).getByText('적용됨')).toBeTruthy();
+    expect(within(phone1).getByRole('button', { name: 'Galaxy S24 이름 바꾸기' })).toBeTruthy();
   });
 
   it('receiving on and off from the web (decision 2026-10-23, design web-devices): PATCH alarmEnabled with CSRF and key', async () => {

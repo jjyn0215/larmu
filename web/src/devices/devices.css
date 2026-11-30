@@ -6,3 +6,10 @@
 .dev-name p { margin: 0; }
 .code-chip { display: inline-block; margin: 10px 0 2px; padding: 4px 10px; border-radius: 10px; background: var(--chip); font-size: var(--fs-caption);
   font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace; }
+
+/* Web v2 step 4 (design/web-v2 기기·울림 설정): two groups, each a heading with its count; one-line status and last-seen cells;
+   the current browser's badge beside its name. */
+.dev-group .dev-tbl td.nw, .dev-group .dev-tbl th[scope='col'] { white-space: nowrap; }
+.dev-group .dev-tbl .nm { word-break: keep-all; overflow-wrap: anywhere; }
+.dev-group .dev-tbl .pv-row { flex-wrap: wrap; }
+.badge.b-here { margin-inline-start: 8px; vertical-align: 1px; font-weight: 600; }

@@ -12,3 +12,19 @@
 .web-del-steps .lg-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-height: 44px; font-size: var(--fs-label); }
 .notice-line.problem p { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .acct { transition: background-color .12s linear, box-shadow .12s linear; } }
+/* Web v2 step 4: the help and policy pages as rows of links; deletion in its own danger area, its steps numbered. */
+.acct-top { margin-top: 0; }
+.acct-links { list-style: none; margin: 6px 0 0; padding: 0; }
+.acct-links li + li { border-top: 1px solid var(--line); }
+.acct-links a { display: flex; align-items: center; gap: 10px; min-height: var(--touch); padding: 4px 2px; color: inherit; text-decoration: none; font-size: var(--fs-label); }
+.acct-links a span { flex: 1 1 auto; }
+.acct-links a .ic { color: var(--ink-2); flex: none; }
+.acct-links a:hover span { text-decoration: underline; }
+.danger-zone { margin-top: 16px; border-color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.del-steps { list-style: none; margin: 14px 0 0; padding: 0; counter-reset: del; display: grid; gap: 14px; }
+.del-steps > li { counter-increment: del; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.del-steps > li::before { content: counter(del); grid-row: span 3; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--chip); font-size: var(--fs-caption); font-weight: 700; }
+.del-steps > li > * { grid-column: 2; }
+.del-steps h3 { margin: 2px 0 4px; font-size: var(--fs-body-s); font-weight: 650; }
+.del-steps p { margin: 0 0 4px; }

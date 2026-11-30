@@ -19,6 +19,7 @@ export default function AccountPage({ route }: { route: RouteDef }) {
   const recent = useRecentSignIn();
   const lang = profile.uiLanguage === 'en' ? 'lang.en' : 'lang.ko';
 
+  const site = lang === 'lang.en' ? '/en' : '';
   return (
     <>
       <div className="web-head">
@@ -27,23 +28,36 @@ export default function AccountPage({ route }: { route: RouteDef }) {
           <p>{t('web.accountSub')}</p>
         </div>
       </div>
-      <section className="panel glass" aria-label={t('web.nav.account')}>
-        <Prop icon="user" label={t('web.p.name')}>{profile.displayName}</Prop>
-        {profile.email ? <Prop icon="send" label={t('web.p.email')}>{profile.email}</Prop> : null}
-        <Prop icon="globe" label={t('set.lang')}>{t(lang)}</Prop>
-        <Prop icon="clock" label={t('set.timeFmt')}>{t(profile.hourCycle === 'H12' ? 'set.h12' : 'set.h24')}</Prop>
-        <Prop icon="tz" label={t('set.tz')}>{profile.displayZoneId}</Prop>
-      </section>
+      {/* design/web-v2 계정·내 데이터·삭제: profile and formats (read-only here), my data, help and policies, then deletion in its
+          own danger area with its steps. */}
+      <div className="web-cols2 acct-top">
+        <section className="panel glass" aria-labelledby="acc-profile">
+          <div className="sec-head"><h2 id="acc-profile">{t('web.acc.profile')}</h2><span className="badge">{t('web.acc.readOnly')}</span></div>
+          <Prop icon="user" label={t('web.p.name')}>{profile.displayName}</Prop>
+          {profile.email ? <Prop icon="send" label={t('web.p.email')}>{profile.email}</Prop> : null}
+        </section>
+        <section className="panel glass" aria-labelledby="acc-format">
+          <div className="sec-head"><h2 id="acc-format">{t('web.acc.format')}</h2><span className="badge">{t('web.acc.readOnly')}</span></div>
+          <Prop icon="globe" label={t('set.lang')}>{t(lang)}</Prop>
+          <Prop icon="clock" label={t('set.timeFmt')}>{t(profile.hourCycle === 'H12' ? 'set.h12' : 'set.h24')}</Prop>
+          <Prop icon="tz" label={t('set.tz')}>{profile.displayZoneId}</Prop>
+        </section>
+      </div>
       <div className="web-cols2">
         <ExportPanel api={api} recent={recent} locked={deletion !== null} />
-        <DeletePanel api={api} me={profile.userId} recent={recent} />
+        <section className="panel glass" aria-labelledby="sup-h">
+          <h2 id="sup-h">{t('web.acc.help')}</h2>
+          <Prop icon="user" label={t('set.operator')}>{t('set.operatorVal')}</Prop>
+          <Prop icon="send" label={t('set.contact')}>{t('set.tbd')}</Prop>
+          {/* The public pages (step 2): support, privacy policy and terms, each where it is asked about. */}
+          <ul className="acct-links">
+            {([['support', 'web.site.footer.support'], ['privacy', 'web.site.footer.privacy'], ['terms', 'web.site.footer.terms']] as const).map(([page, key]) => (
+              <li key={page}><a href={`${site}/${page}/`}><Icon name="link" size={18} /><span>{t(key)}</span><Icon name="chev" size={18} /></a></li>
+            ))}
+          </ul>
+        </section>
       </div>
-      <section className="panel glass mt" aria-labelledby="sup-h">
-        <h2 id="sup-h">{t('set.support')}</h2>
-        <Prop icon="user" label={t('set.operator')}>{t('set.operatorVal')}</Prop>
-        <Prop icon="send" label={t('set.contact')}>{t('set.tbd')}</Prop>
-        <Prop icon="link" label={t('set.policy')}>{t('set.tbd')}</Prop>
-      </section>
+      <DeletePanel api={api} me={profile.userId} recent={recent} />
       {recent.dialog}
     </>
   );

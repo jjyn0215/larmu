@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { z } from 'zod';
 import type { Alarm, Group, schemas } from '../api';
 import type { RouteDef } from '../app/routes';
@@ -7,7 +7,9 @@ import { Icon } from '../components/Icon';
 import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useParticipationActions } from '../participation/participation';
+import { useMediaQuery } from '../platform/media';
 import { readPref, writePref } from '../platform/prefs';
+import { useWidthAtLeast } from '../platform/useWidth';
 import { useSearchParam } from '../router/router';
 import { loadAlarms, useLoad } from '../schedules/data';
 import { makeFormats } from '../schedules/format';
@@ -21,6 +23,11 @@ type Detail = z.infer<typeof schemas.GroupDetail>;
 const TABS = ['status', 'members', 'alarms'] as const;
 type Tab = (typeof TABS)[number];
 const roleKey = (r: string) => `role.${r.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
+
+/** Width of the groups area from which the list of groups sits beside the chosen group (260px list + the group). */
+export const GROUPS_BESIDE_MIN = 880;
+/** Where it cannot be measured: one column up to this viewport width. */
+export const GROUPS_ONE_COLUMN = '(max-width: 1099px)';
 
 /**
  * W3 groups (design web.js groupsPage): my groups on the side, the chosen one with its owner notice and three tabs —
@@ -74,6 +81,34 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
     groups.reload();
   }, [detail, groups]);
   const onAlarm = useCallback((a: Alarm) => setLocalAlarms((m) => new Map(m).set(a.definition.alarmId, a)), []);
+  // The list of groups beside the group where both fit (880px), else a “switch group” button by its name (design/web-v2 그룹).
+  const [box, setBox] = useState<HTMLElement | null>(null);
+  const besideFits = useWidthAtLeast(box, GROUPS_BESIDE_MIN);
+  const oneColumnFallback = useMediaQuery(GROUPS_ONE_COLUMN);
+  const beside = besideFits ?? !oneColumnFallback;
+  const [picking, setPicking] = useState(false);
+  const pickerId = useId();
+  const switchButton = useRef<HTMLButtonElement>(null);
+  const pick = (groupId: string) => {
+    setG(groupId, { replace: true });
+    setLocalDetail(null);
+    if (!beside) { setPicking(false); switchButton.current?.focus(); }
+  };
+  const groupList = (id?: string) => (
+    <nav id={id} className="gpick" aria-label={t('web.groups')}>
+      {list.map((g) => (
+        <button key={g.groupId} type="button" className="gcard glass" aria-current={g.groupId === gid ? 'true' : undefined} onClick={() => pick(g.groupId)}>
+          <span className="top">
+            <Orb color={g.color} groupId={g.groupId} size={44} />
+            <span className="gtxt">
+              <span className="nm">{g.name}</span>
+              <span className="sub">{t('tg.membersRole', { n: g.memberCount, role: t(roleKey(g.role)) })}{g.archived ? ` · ${t('grp.archived')}` : ''}</span>
+            </span>
+          </span>
+        </button>
+      ))}
+    </nav>
+  );
 
   return (
     <>
@@ -85,33 +120,28 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
       </div>
       {groups.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
         : groups.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={groups.reload}>{t('exp.retry')}</Button></p>
-        : !group ? <p className="muted">{t('web.noGroups')}</p> : (
-          <div className="web-gcols">
-            <nav className="gpick" aria-label={t('web.groups')}>
-              {list.map((g) => (
-                <button key={g.groupId} type="button" className="gcard glass" aria-current={g.groupId === gid ? 'true' : undefined}
-                  onClick={() => { setG(g.groupId, { replace: true }); setLocalDetail(null); }}>
-                  <span className="top">
-                    <Orb color={g.color} groupId={g.groupId} size={44} />
-                    <span className="gtxt">
-                      <span className="nm">{g.name}</span>
-                      <span className="sub">{t('tg.membersRole', { n: g.memberCount, role: t(roleKey(g.role)) })}{g.archived ? ` · ${t('grp.archived')}` : ''}</span>
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </nav>
+        : !group ? <section className="panel glass"><div className="empty-state"><p>{t('web.noGroups')}</p></div></section> : (
+          <div ref={setBox} className={beside ? 'web-gcols' : 'web-gcols one'}>
+            {beside ? groupList() : null}
             <div>
+              {/* The group's name, my role and the member count in one block; narrow, the switch to another group sits by it. */}
               <div className="wg-head">
                 <Orb color={group.color} groupId={group.groupId} size={48} />
-                <div>
+                <div className="grow">
                   <h2>{group.name}</h2>
-                  <p className="muted small">{t('tg.membersRole', { n: group.memberCount, role: t(roleKey(group.role)) })}</p>
+                  <p className="muted small">{t('tg.membersRole', { n: group.memberCount, role: t(roleKey(group.role)) })}{group.archived ? ` · ${t('grp.archived')}` : ''}</p>
                 </div>
+                {!beside && list.length > 1 ? (
+                  <Button ref={switchButton} size="sm" icon="chevDown" aria-expanded={picking} aria-controls={pickerId} onClick={() => setPicking((v) => !v)}>
+                    {t('web.grp.switch')}
+                  </Button>
+                ) : null}
               </div>
-              <OwnerNotice group={group} userId={profile.userId} onHandOn={() => setTab('members', { replace: true })} />
+              {!beside && picking ? groupList(pickerId) : null}
               <Tabs tab={tab} onTab={(k) => setTab(k === 'status' ? null : k, { replace: true })} />
               <section className="panel glass" role="tabpanel" id="wgt-panel" aria-labelledby={`wgt-tab-${tab}`} tabIndex={0}>
+                {/* After the tabs, not before them: what this group is for comes first (design/web-v2 문제 7). */}
+                <OwnerNotice group={group} userId={profile.userId} onHandOn={() => setTab('members', { replace: true })} />
                 {tab === 'status' ? (
                   <GroupStatus page={occ} members={shownDetail?.members ?? []} color={group.color} groupId={gid} me={profile.userId} f={f} onRetry={occ.reload} />
                 ) : tab === 'members' ? (

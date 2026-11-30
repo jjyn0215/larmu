@@ -50,8 +50,8 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
 
   if (mobile || !env.supported()) {
     return (
-      <section className="panel glass wring-panel" aria-labelledby="wrp-h">
-        <h2 id="wrp-h">{t('wrp.title')}</h2>
+      <section className="wring-panel" aria-labelledby="wrp-h">
+        <h3 id="wrp-h">{t('wrp.title')}</h3>
         <p className="muted small">{t(mobile === 'tablet' ? 'web.ring.tablet' : mobile ? 'wrp.mobile'
           // Plain HTTP (the Tailscale deployment until HTTPS, I4): no Web Locks, notifications always denied — not the browser's age.
           : typeof window !== 'undefined' && window.isSecureContext === false ? 'web.ring.insecure' : 'web.ring.unsupported')}</p>
@@ -67,10 +67,10 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
     if (r.ok) { toast.show(t('wrp.offToast')); onRegistrationChanged?.(); }
   };
   return (
-    <section className="panel glass wring-panel" aria-labelledby="wrp-h">
+    <section className="wring-panel" aria-labelledby="wrp-h">
       <div className="opt">
         <div className="grow">
-          <h2 id="wrp-h">{t('wrp.title')}</h2>
+          <h3 id="wrp-h">{t('wrp.title')}</h3>
           <p className="muted small">{t('wrp.sub')}</p>
         </div>
         <Switch checked={on && !denied} labelledBy="wrp-h"
