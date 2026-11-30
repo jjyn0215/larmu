@@ -63,4 +63,5 @@
 .invites-top .sec-head h3 { margin: 0; }
 .inv-make { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .mem-notes { margin-top: 14px; }
-.mem-notes .callout { margin: 0 0 8px; }
+.mem-notes > summary .ic { flex: none; }
+.mem-notes > p + p { margin-top: 6px; }

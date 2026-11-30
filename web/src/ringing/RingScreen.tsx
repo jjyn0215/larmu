@@ -136,7 +136,9 @@ export function RingScreen({ api, rounds, audio, soundOutput, run }: {
         <Button size="sm" disabled={busy || serverSnoozesLeft <= 0} onClick={() => all('SNOOZE')}>{t('wr.snoozeAll', { min: main.item.snoozeMinutes })}</Button>
         <Button size="sm" disabled={busy} onClick={() => all('DISMISS')}>{t('wr.dismissAll')}</Button>
       </div>
-      <p className="muted small">{online ? t('wr.allNote') : t('wr.allOffline')} {t('wr.autoStopIn', { n: minutesLeft })}</p>
+      {/* The buttons say their scope; how the two differ (whose snooze count, the phone) is folded (design/web-v2 울림 범위). */}
+      <p className="muted small">{online ? null : <>{t('wr.allOffline')} </>}{t('wr.autoStopIn', { n: minutesLeft })}</p>
+      {online ? <details className="more-inline"><summary>{t('web.wr.scopes')}</summary><p className="muted small">{t('wr.allNote')}</p></details> : null}
     </Dialog>
   );
 }

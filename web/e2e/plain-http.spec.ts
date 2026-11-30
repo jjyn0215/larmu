@@ -18,6 +18,10 @@ test('plain HTTP: writes go out (keys without crypto.randomUUID); ringing here i
     // The app's own key generator, on this origin (the dev server serves the module).
     const key = await page.evaluate(async () => (await import('/src/api/client.ts' as string)).newIdempotencyKey() as string);
     expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    // Web v2 step 5: the short line in view, why under “자세히”.
+    await expect(page.getByText('이 주소에선 보조 울림을 켤 수 없어요.')).toBeVisible();
+    await expect(page.getByText('이 주소는 HTTPS가 아니어서')).toBeHidden();
+    await page.getByText('자세히', { exact: true }).click();
     await expect(page.getByText('이 주소는 HTTPS가 아니어서')).toBeVisible();
     await expect(page.getByRole('switch', { name: /이 브라우저에서 울리기/ })).toHaveCount(0);
     // A write: signing out (POST /sessions/revoke, made with a new Idempotency-Key) reaches the sign-in page.

@@ -13,13 +13,13 @@ import { useWidthAtLeast } from '../platform/useWidth';
 import { navigate, useSearchParam } from '../router/router';
 import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
+import { ApplyNote } from './ApplyNote';
 import type { Conflict } from './ConflictDialog';
 import { blankContent, contentOf, ruleOf, sameContent, type Content } from './content';
-import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData, type ApplyKind } from './data';
+import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
 import type { PeekEdit } from './SchedulePeek';
 import { ScheduleList, ScheduleTable } from './ScheduleTable';
-import { StatusIcon } from './StatusLine';
 import { usePeek } from './usePeek';
 import { WeekCalendar } from './WeekCalendar';
 
@@ -28,7 +28,6 @@ const ConflictDialog = lazy(() => import('./ConflictDialog').then((m) => ({ defa
 /** Loaded when a peek first opens (a link with `?peek=` waits for it too). */
 const SchedulePeek = lazy(() => import('./SchedulePeek').then((m) => ({ default: m.SchedulePeek })));
 
-const LEGEND: readonly ApplyKind[] = ['saved', 'delivered', 'applied', 'unknown', 'failed', 'off'];
 
 const byTime = (a: Alarm, b: Alarm) =>
   a.definition.schedule.localTime.localeCompare(b.definition.schedule.localTime) || a.definition.title.localeCompare(b.definition.title);
@@ -310,23 +309,9 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         ) : asList ? <ScheduleList {...rowsProps} /> : <ScheduleTable {...rowsProps} />}
       </section>
 
-      <div className="web-cols2">
-        <section className="panel glass" aria-labelledby="web-can">
-          <h2 id="web-can">{t('web.can')}</h2>
-          <ul className="rules">{(['web.can1', 'web.can2', 'web.can3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
-          <h2 className="mt">{t('web.cannot')}</h2>
-          <ul className="rules">{(['web.cannot1', 'web.cannot2'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
-        </section>
-        <section className="panel glass" aria-labelledby="st-legend">
-          <h2 id="st-legend">{t('st.legend')}</h2>
-          <dl className="legend">
-            {LEGEND.map((k) => (
-              <div key={k} className="lg-row"><dt><StatusIcon kind={k} /><b>{t(`st.${k}`)}</b></dt><dd className="muted small">{t(`st.d.${k}`)}</dd></div>
-            ))}
-          </dl>
-          <p className="muted small mt">{t('st.notRingLong')}</p>
-        </section>
-      </div>
+      {/* What the web can and cannot do and how to read the apply states moved to the help (design/web-v2 문제 6): one line
+          here, its “ⓘ”, and the top bar's “도움말”. */}
+      <ApplyNote />
 
       {peek !== null && edit ? (
         <Suspense fallback={null}><SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}

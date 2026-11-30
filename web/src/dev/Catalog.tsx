@@ -14,7 +14,7 @@ import { RoleMenu, type GroupRole } from '../components/RadioMenu';
 import { Switch } from '../components/Switch';
 import { Table, type Column } from '../components/Table';
 import { useI18n } from '../i18n/I18nProvider';
-import { RingBanner } from '../layout/RingBanner';
+import { TopBar } from '../layout/TopBar';
 import type { BannerState } from '../layout/shellStatus';
 import { useSearchParam } from '../router/router';
 import { useTheme } from '../theme/ThemeProvider';
@@ -35,7 +35,7 @@ const ROWS: Row[] = [
   { id: 'a3', time: '09:30', name: 'Weekend lie-in', sub: 'Personal · Weekends', next: '—', on: false, group: false },
 ];
 
-const STATES: BannerState[] = ['on', 'off', 'denied', 'signedOut', 'mobile'];
+const STATES: BannerState[] = ['on', 'off', 'denied', 'signedOut', 'mobile', 'tablet'];
 
 export default function Catalog({ route }: { route: RouteDef }) {
   const { t, lang, setLang } = useI18n();
@@ -93,7 +93,7 @@ export default function Catalog({ route }: { route: RouteDef }) {
           </div>
         </section>
         <section className="panel glass" aria-label="Banner states">
-          {STATES.map((s) => <div key={s} style={{ marginBottom: 8 }}><RingBanner state={s} onAction={() => {}} /></div>)}
+          {STATES.map((s) => <div key={s} style={{ marginBottom: 8 }}><TopBar state={s} onAction={() => {}} /></div>)}
         </section>
       </div>
 

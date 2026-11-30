@@ -8,6 +8,7 @@ import { Switch } from '../components/Switch';
 import { Table } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
+import { ApplyNote } from './ApplyNote';
 import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
 import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
 import type { Formats } from './format';
@@ -205,7 +206,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
               ]} />
             ) : <p className="muted small">{t('web.noAlarmDevices')}</p>
           ) : <p className="muted small">{t(devices.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}
-          <p className="muted small">{t('st.notRingLong')}</p>
+          <ApplyNote />
         </details>
       ) : null}
     </SidePeek>

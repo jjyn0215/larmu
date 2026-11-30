@@ -153,7 +153,16 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
       </div>
       {groups.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
         : groups.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={groups.reload}>{t('exp.retry')}</Button></p>
-        : !group ? <section className="panel glass"><div className="empty-state"><p>{t('web.noGroups')}</p></div></section> : (
+        : !group ? (
+          // No group: what to do next — open the invite link that was received; groups are made in the app (design/web-v2 오류·빈 상태).
+          <section className="panel glass" aria-labelledby="no-groups">
+            <div className="empty-state">
+              <h2 id="no-groups">{t('web.noGroups.title')}</h2>
+              <p>{t('web.noGroups.next')}</p>
+              <p className="muted small">{t('web.noGroups.app')} <a href={lang === 'en' ? '/en/support/' : '/support/'}>{t('web.site.android.link')}</a></p>
+            </div>
+          </section>
+        ) : (
           <div ref={setBox} className={beside ? 'web-gcols' : 'web-gcols one'} onFocus={onAreaFocus}>
             {beside ? groupList() : null}
             <div>

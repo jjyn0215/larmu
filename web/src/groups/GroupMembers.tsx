@@ -85,11 +85,14 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onRe
         // D6: whether others take part is theirs to tell; only my own count is shown.
         { key: 'joined', header: t('web.mc.joined'), cell: (m) => (m.userId === me ? <span className="num">{joinedCount}/{alarms.length}</span> : <span aria-hidden="true">—</span>) },
       ]} />
-      <div className="mem-notes">
-        <div className="note callout"><Icon name="shield" size={20} /><span><b>{t('mem.calloutB')}</b>{t('mem.callout')}</span></div>
+      {/* Roles, ownership and why others' participation is not listed: one line, the rest folded (design/web-v2 문구를 줄이는
+          위치). A role or ownership change says what it does in its own dialog before it happens. */}
+      <details className="mem-notes more-inline">
+        <summary><Icon name="shield" size={18} />{t('mem.calloutB').trim()}</summary>
+        <p className="muted small">{t('mem.callout')}</p>
         <p className="muted small">{t(owner ? 'mem.ownerNote' : 'mem.memberNote')}</p>
         <p className="muted small">{t('web.joinPrivate')}</p>
-      </div>
+      </details>
 
       <Dialog open={transfer !== null} role="alertdialog" onClose={() => setTransfer(null)}
         title={transfer ? t('own.transferTo', { name: transfer.displayName }) : ''} description={transfer ? t('own.transferToBody', { name: transfer.displayName }) : ''}
@@ -200,8 +203,12 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
           </ul>
         )
       ) : <p className="muted small mt">{t(list.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}
+      {/* How links work in one line; its rules folded, so the members come right after (step 4 carried over). */}
       <p className="muted small mt">{t('il.body')}</p>
-      <ul className="rules">{(['il.r1', 'il.r2', 'il.r3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
+      <details className="more-inline">
+        <summary>{t('web.inv.rules')}</summary>
+        <ul className="rules">{(['il.r1', 'il.r2', 'il.r3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
+      </details>
     </section>
   );
 }

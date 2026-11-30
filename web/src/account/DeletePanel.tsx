@@ -184,7 +184,8 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     // deletion does and that it cannot be undone, then the Google check (the button).
     <section className="panel glass danger-zone" aria-labelledby="del-h">
       <h2 id="del-h">{t('data.deleteAccount')}</h2>
-      <p className="muted small">{t('web.delPath')}</p>
+      {/* What it is in one line; what it does, that it is final and the Google check come as its steps (design/web-v2). */}
+      <p className="muted small">{t('web.del.lead')}</p>
       {notice ? <div className="notice-line problem" role="alert">{notice}</div> : null}
       {problems.length ? <div className="notice-line problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div> : null}
       {choosing ? (

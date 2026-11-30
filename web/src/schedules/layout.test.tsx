@@ -74,6 +74,10 @@ describe('peek', () => {
     const more = within(peek).getByText('다음 울림·기기 적용').closest('details')!;
     await waitFor(() => expect(within(more).getByRole('table')).toBeTruthy());
     expect(more.open).toBe(false);
+    // Web v2 step 5: under the devices, the one line and its “ⓘ” (the long sentence is the help's).
+    expect(within(more).getByText('기기 적용은 울림 기록과 달라요.')).toBeTruthy();
+    expect(within(more).getByRole('button', { name: '기기 적용 설명' })).toBeTruthy();
+    expect(more.textContent).not.toContain('적용됨은 그 기기에 예약을 마쳤다는 뜻이지');
   });
 
   it('a device that could not schedule it: its fold opens by itself, with “resend”', async () => {

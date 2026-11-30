@@ -93,3 +93,38 @@
   .dlg-layer[data-state='closing'] > .wdialog { animation: fadeOut 150ms linear forwards; }
   .role-menu { animation: none; }
 }
+
+/* ───────── “ⓘ” and its one sentence (InfoTip, web v2 step 5) ─────────
+   A 44px button that takes no more than a line's height; the sentence opens under it (above near the bottom of the window),
+   kept inside the window and any box that clips. */
+.infotip { position: relative; display: inline-flex; vertical-align: middle; margin-block: -12px; }
+.infotip-btn.icon-btn { background: transparent; border-color: transparent; color: var(--ink-2); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.infotip-btn[aria-expanded='true'] { color: var(--accent-ink); }
+.infotip-pop { position: absolute; z-index: 40; top: calc(100% + 2px); width: max-content; max-width: min(300px, calc(100vw - 16px));
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px 4px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--sheet-solid); color: var(--ink); box-shadow: var(--shadow-sheet); font-size: var(--fs-label); font-weight: 500; line-height: 1.45;
+  text-align: start; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+.infotip-pop:not(:has(.infotip-more)) { padding-bottom: 10px; }
+.infotip-pop[hidden] { display: none; }
+.infotip-pop[data-above] { top: auto; bottom: calc(100% + 2px); }
+.infotip-more { min-height: var(--touch); padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-weight: 650;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* ───────── Help (one dialog for the longer explanations, web v2 step 5) ───────── */
+.help-sec + .help-sec { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.help-sec h3 { margin: 0 0 8px; font-size: var(--fs-body); font-weight: 650; }
+.help-sec h4 { margin: 12px 0 4px; font-size: var(--fs-label); font-weight: 650; }
+.help-sec :is(h3, h4)[tabindex='-1']:focus { outline: none; }
+.help-sec .rules { margin-bottom: 4px; }
+.help-sec p { margin: 6px 0 0; }
+
+/* “자세히” where a screen keeps its notes folded (web v2 step 5): a line with a marker, the notes under it. */
+.more-inline { margin-top: 8px; }
+.more-inline > summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--touch); cursor: pointer; list-style: none;
+  color: var(--ink-2); font-size: var(--fs-label); font-weight: 600; }
+.more-inline > summary::-webkit-details-marker { display: none; }
+.more-inline > summary::after { content: ''; width: 7px; height: 7px; margin-inline-start: 2px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg); transition: transform 160ms ease; }
+.more-inline[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+.more-inline > :not(summary) { margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { .more-inline > summary::after { transition: none; } }

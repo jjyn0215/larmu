@@ -151,3 +151,6 @@
 .wdialog .note .ic { color: var(--ink); margin-top: 1px; }
 /* Buttons in table cells keep their words on one line (the table scrolls sideways before a button breaks mid-word). */
 .tbl td .btn { white-space: nowrap; }
+/* One line next to the apply states (web v2 step 5): not a record of ringing, and its “ⓘ”. */
+.apply-note { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; margin: 10px 4px 0; }
+.peek .apply-note { margin-inline: 0; }

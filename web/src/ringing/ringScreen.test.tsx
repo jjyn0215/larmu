@@ -79,6 +79,10 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     expect(dlg.textContent).toContain(T('wr.assist'));
     expect(dlg.textContent).toContain(T('wr.phoneMaybe')); // no Android device has this alarm applied
     expect(dlg.textContent).toContain(T('wr.autoStopIn', { n: 10 }));
+    // Web v2 step 5: each button says its scope; how the two differ is folded under its own line.
+    const scopes = within(dlg).getByText(T('web.wr.scopes')).closest('details')!;
+    expect(scopes.open).toBe(false);
+    expect(scopes.textContent).toContain(T('wr.allNote'));
     expect(t.audio.ringing).toBe(false);
     expect(t.notes).toEqual([]);
   });

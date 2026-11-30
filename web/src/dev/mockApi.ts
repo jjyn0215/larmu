@@ -2,7 +2,7 @@
  * Development-only stand-in for `/api/v1` and Google sign-in (`?mock` in a dev build; never in production). Sample data in
  * the shape of the server DTOs so the web can be run, tried and screenshotted without a server or a Google account.
  * `?mock=out` starts signed out, `?mock=new` signs in as a Google account without a Larmu account (web sign-up), `?mock=conflict` answers the first save of “가족 아침 식사” with 409, `?mock=nodel` refuses the
- * account deletion (503) so its failure state can be seen. The occurrence
+ * account deletion (503) so its failure state can be seen, `?mock=nogroups` belongs to no group (the empty groups page). The occurrence
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
  */
 import { serverRingerRegistration } from '../ringing/registration';
@@ -194,7 +194,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     }
     const groupDto = (g: (typeof groups)[number]) => ({ ...g, revision: '1', archived: false, membershipEpoch: '1', shareRevision: String(g.shareRevision), successorConsent: false,
       ownerChange: g.role === 'OWNER' ? g.ownerChange : undefined });
-    if (path === '/groups') return json(200, { groups: groups.map(groupDto), groupLimit: 10 });
+    if (path === '/groups') return json(200, { groups: mode === 'nogroups' ? [] : groups.map(groupDto), groupLimit: 10 });
     const gm = /^\/groups\/([^/]+)(\/occurrences|\/invites|\/members\/me\/sharing|\/members\/([^/]+))?$/.exec(path);
     const g = gm && groups.find((x) => x.groupId === gm[1]);
     const sp = /^\/groups\/([^/]+)\/succession-preview$/.exec(path);
