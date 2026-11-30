@@ -45,6 +45,8 @@ export function InfoTip({ about, children, more }: { about: string; children: Re
   const [left, setLeft] = useState(0);
   const [above, setAbove] = useState(false);
   const escaped = useRef(false);
+  /** Focus coming back to “ⓘ” from inside the closing tip (Esc on “자세히 보기”): not a new keyboard focus that reopens it. */
+  const returning = useRef(false);
   const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const show = (how: Exclude<Open, null>) => {
@@ -63,6 +65,12 @@ export function InfoTip({ about, children, more }: { about: string; children: Re
       if (e.key !== 'Escape' || wrap.current?.closest('[inert]')) return;
       e.preventDefault();
       e.stopPropagation();
+      // Focus inside the tip (“자세히 보기”) would be lost with it: back to “ⓘ” first, without that focus reopening it.
+      if (pop.current?.contains(doc.activeElement)) {
+        returning.current = true;
+        button.current?.focus();
+        returning.current = false;
+      }
       escaped.current = true;
       hide();
     };
@@ -114,7 +122,7 @@ export function InfoTip({ about, children, more }: { about: string; children: Re
       <button ref={button} type="button" className="icon-btn infotip-btn" aria-label={t('web.info.a11y', { what: about })}
         aria-expanded={open !== null} aria-controls={popId} aria-describedby={textId}
         // A new keyboard focus is a new trigger: a tip dismissed with Esc earlier shows again.
-        onFocus={(e) => { if (focusVisible(e.currentTarget)) { escaped.current = false; show('focus'); } }}
+        onFocus={(e) => { if (!returning.current && focusVisible(e.currentTarget)) { escaped.current = false; show('focus'); } }}
         onClick={() => {
           escaped.current = false;
           if (open === 'pinned') hide(); else { clearTimeout(leave.current); setOpen('pinned'); }

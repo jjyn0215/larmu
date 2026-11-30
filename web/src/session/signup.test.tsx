@@ -25,6 +25,12 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     expect(within(panel).getByText('모든 그룹에 이 이름이 표시돼요.')).toBeTruthy();
     expect(within(panel).getByRole('link', { name: '이용약관' }).getAttribute('href')).toBe('/terms/');
     expect(within(panel).getByRole('link', { name: '개인정보처리방침' }).getAttribute('href')).toBe('/privacy/');
+    // In a new tab: leaving would lose the Google sign-in, the name typed here and an invite token kept only in memory (review 2).
+    for (const name of ['이용약관', '개인정보처리방침']) {
+      const link = within(panel).getByRole('link', { name });
+      expect(link.getAttribute('target')).toBe('_blank');
+      expect(link.getAttribute('rel')?.split(' ').sort()).toEqual(['noopener', 'noreferrer']);
+    }
     expect(within(panel).getByRole('link', { name: '개인정보처리방침' }).compareDocumentPosition(within(panel).getByRole('button', { name: '계정 만들기' }))
       & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const name = within(panel).getByRole('textbox', { name: '내 표시 이름 (계정)' }) as HTMLInputElement;

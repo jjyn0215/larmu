@@ -890,7 +890,7 @@
   "web.alarmGone": { "ko": "이 일정은 삭제됐어요.", "en": "This alarm was deleted." },
   "web.appOnly": { "ko": "범위는 Android 앱에서 바꿔요. 원격 받기는 여기서 끄기만 할 수 있고, 켜기는 Android 앱에서 위험 설명을 확인한 뒤에 해요.", "en": "Change scopes in the Android app. Here you can only turn remote control off; turning it on happens in the Android app after the risk notice." },
   "web.applyNote": { "ko": "기기 적용은 울림 기록과 달라요.", "en": "Device status isn’t a record of ringing." },
-  "web.applyTip": { "ko": "서버 저장 → 전달됨 → 적용됨 순으로 바뀌고, 실패한 기기에는 다시 보낼 수 있어요.", "en": "It goes saved → delivered → applied, and a device that failed can be sent it again." },
+  "web.applyTip": { "ko": "서버 저장 → 전달됨 → 적용됨 순으로 바뀌고, 실패한 기기에는 다시 보낼 수 있어요.", "en": "It goes saved → delivered → applied, and failed devices can be retried." },
   "web.banner": { "ko": "탭을 닫거나 브라우저가 탭을 잠재우거나 PC가 잠들면 울리지 않아요 · 휴대폰 알람을 함께 쓰세요.", "en": "Closing the tab, tab sleeping or PC sleep stops it · keep your phone alarm on too." },
   "web.bannerB": { "ko": "이 브라우저는 탭이 열려 있을 때만 보조로 울려요. ", "en": "This browser rings only while its tab is open — as a backup. " },
   "web.bannerDenied": { "ko": "허용하기 전에는 이 브라우저에서 울리지 않아요.", "en": "This browser won’t ring until you allow notifications." },

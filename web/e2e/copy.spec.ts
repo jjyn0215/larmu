@@ -55,6 +55,15 @@ test('1440px: ⓘ on hover stays while the pointer moves onto its sentence, leav
   await page.keyboard.press('Escape');
   await expect(pop).toBeHidden();
   await expect(tip).toBeFocused();
+  // Tab into the tip, Esc: focus goes back to the ⓘ (not lost with the tip), which stays closed (step 5 review).
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(pop.getByRole('button', { name: '자세히 보기' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden();
+  await expect(tip).toBeFocused();
+  await page.waitForTimeout(300);
+  await expect(pop).toBeHidden();
   // Enter keeps it open; “자세히 보기” opens the help at the definitions, and closing it gives focus back.
   await page.keyboard.press('Enter');
   await expect(pop).toBeVisible();
@@ -108,6 +117,7 @@ test('390px: “도움말” opens one dialog with the three parts; Esc closes i
   await page.goto('/devices?mock=1');
   const button = page.getByRole('banner').getByRole('button', { name: '도움말' });
   await button.click();
+  await expect(page.getByRole('dialog', { name: '도움말' })).toBeVisible();
   const help = page.getByRole('dialog', { name: '도움말' });
   await expect(help.getByRole('heading', { level: 3 })).toHaveText(['웹 울림 안내', '적용 상태 읽는 법', '웹과 앱에서 하는 일']);
   await inView(page, help);

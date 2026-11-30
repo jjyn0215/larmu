@@ -98,9 +98,10 @@ export function SignupPanel({ level }: { level: 1 | 2 }) {
       <p className="muted small">{t('plan.freeLine', { devices: FREE_PLAN.alarmDevices, ringers: FREE_PLAN.webRingers, sessions: FREE_PLAN.webSessions })}</p>
       {/* Right before the button, with the documents it means (design/web-v2 화면별 명세 가입). */}
       <p className="muted small">{t('web.signup.policy')}</p>
+      {/* In a new tab: leaving this one would lose the Google sign-in, the name typed here and an invite kept only in memory. */}
       <p className="small signup-links">
-        <a href={`${site}/terms/`}>{t('web.site.footer.terms')}</a>
-        <a href={`${site}/privacy/`}>{t('web.site.footer.privacy')}</a>
+        <a href={`${site}/terms/`} target="_blank" rel="noopener noreferrer">{t('web.site.footer.terms')}</a>
+        <a href={`${site}/privacy/`} target="_blank" rel="noopener noreferrer">{t('web.site.footer.privacy')}</a>
       </p>
       <div className="head-acts mt">
         <Button onClick={cancelSignup} disabled={busy}>{t('common.cancel')}</Button>

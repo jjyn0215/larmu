@@ -44,7 +44,8 @@ export const TopBar = forwardRef<HTMLElement, { state: BannerState; onAction?(st
           <span className="top-ring-t">{t(copy.text)}</span>
           {copy.action && onAction ? <Button size="sm" onClick={() => onAction(state)}>{t(copy.action)}</Button> : null}
         </div>
-        {help ? <Button size="sm" icon="info" className="top-help" onClick={() => help.open()}>{t('web.help.title')}</Button> : null}
+        {/* Focus comes back to it on close even where a click does not focus a button (Safari). */}
+        {help ? <Button size="sm" icon="info" className="top-help" onClick={(e) => { const b = e.currentTarget; help.open(null, () => b); }}>{t('web.help.title')}</Button> : null}
       </header>
     );
   },

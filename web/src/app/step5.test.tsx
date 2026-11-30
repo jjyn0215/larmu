@@ -42,6 +42,18 @@ describe('top bar', () => {
     expect(within(bar).getByRole('button', { name: '도움말' })).toBeTruthy();
   });
 
+  it('“도움말” pressed without taking focus (Safari): closing the help still gives focus back to it (review 3)', async () => {
+    media.set(NAV_WIDE, true);
+    open('/groups');
+    const button = await screen.findByRole('button', { name: '도움말' });
+    expect(document.activeElement).not.toBe(button);
+    fireEvent.click(button); // a click that does not focus the button
+    const help = screen.getByRole('dialog', { name: '도움말' });
+    fireEvent.click(within(help).getByRole('button', { name: '닫기' }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+    expect(document.activeElement).toBe(button);
+  });
+
   it('“도움말” opens the help — ringing on the web, reading apply states, the web and the app — and Esc gives focus back', async () => {
     media.set(NAV_WIDE, true);
     open('/groups');
@@ -126,6 +138,28 @@ describe('schedules: one line and “ⓘ” instead of the two panels below the 
     expect(pop.hidden).toBe(false);
     act(() => document.getElementById('sched-title')!.focus());
     expect(pop.hidden).toBe(true);
+  });
+
+  it('Esc with focus on “자세히 보기” closes the tip and puts focus back on the ⓘ, which does not open again by itself (review 1)', async () => {
+    media.set(NAV_WIDE, true);
+    open('/schedules');
+    const tip = await screen.findByRole('button', { name: '기기 적용 설명' });
+    const pop = document.getElementById(tip.getAttribute('aria-controls')!)!;
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    act(() => tip.focus());
+    expect(pop.hidden).toBe(false);
+    const more = within(pop).getByRole('button', { name: '자세히 보기' });
+    act(() => more.focus());
+    expect(pop.hidden).toBe(false);
+    fireEvent.keyDown(more, { key: 'Escape' });
+    expect(document.activeElement).toBe(tip);
+    expect(pop.hidden).toBe(true);
+    expect(tip.getAttribute('aria-expanded')).toBe('false');
+    // Only that one return of focus is held back: Tab away and back opens it again.
+    act(() => document.getElementById('sched-title')!.focus());
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    act(() => tip.focus());
+    expect(pop.hidden).toBe(false);
   });
 
   it('a press outside closes a pinned ⓘ', async () => {
