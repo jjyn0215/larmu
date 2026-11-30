@@ -155,3 +155,131 @@ describe('up to 1023px: a top bar and a modal drawer', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
+
+// ---------------- Gemini review 1 (2026-11-30) ----------------
+
+describe('review 1: the drawer keeps focus and state right', () => {
+  it('the current page link: the drawer closes and the page heading takes focus (not the body)', async () => {
+    media.set(NAV_DRAWER, true);
+    await renderShell('/schedules');
+    fireEvent.click(screen.getByRole('button', { name: '메뉴 열기' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('link', { name: '일정' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: '일정' })));
+  });
+
+  it('a click with a modifier key or another button opens elsewhere: the drawer stays as it is', async () => {
+    media.set(NAV_DRAWER, true);
+    await renderShell('/schedules');
+    fireEvent.click(screen.getByRole('button', { name: '메뉴 열기' }));
+    const link = () => within(screen.getByRole('dialog')).getByRole('link', { name: '기기' });
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+      fireEvent.click(link(), init);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      expect(window.location.pathname).toBe('/schedules');
+    }
+  });
+
+  it('signed out with the drawer open, then in again: the drawer starts closed', async () => {
+    media.set(NAV_DRAWER, true);
+    await renderShell('/schedules');
+    fireEvent.click(screen.getByRole('button', { name: '메뉴 열기' }));
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '로그아웃' })); });
+    const google = await screen.findByRole('button', { name: 'Google로 로그인' });
+    await act(async () => { fireEvent.click(google); });
+    const menu = await screen.findByRole('button', { name: '메뉴 열기' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('Back while the drawer is open: it closes and the new page heading takes focus', async () => {
+    media.set(NAV_DRAWER, true);
+    await renderShell('/schedules');
+    fireEvent.click(screen.getByRole('button', { name: '메뉴 열기' }));
+    act(() => {
+      window.history.replaceState(null, '', '/groups');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const heading = await screen.findByRole('heading', { level: 1, name: '그룹' });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('a page without a nav entry (the invite page): focus still goes into the drawer, and to the side nav when widened', async () => {
+    media.set(NAV_DRAWER, true);
+    window.location.hash = '';
+    await renderShell('/invite');
+    fireEvent.click(screen.getByRole('button', { name: '메뉴 열기' }));
+    const drawer = screen.getByRole('dialog');
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    act(() => { changeMedia(NAV_DRAWER, false); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sideNav().contains(document.activeElement)).toBe(true);
+  });
+
+  it('opened by a click that gave the button no focus while the heading had it: closing goes back to the menu button', async () => {
+    media.set(NAV_DRAWER, true);
+    await renderShell('/schedules');
+    const heading = screen.getByRole('heading', { level: 1 });
+    heading.focus();
+    const menu = screen.getByRole('button', { name: '메뉴 열기' });
+    fireEvent.click(menu); // Safari: a click does not focus the button
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.activeElement).toBe(menu);
+  });
+});
+
+describe('review 1: the web UI setting', () => {
+  it('a broken or non-object value is replaced, not a reason to stop saving', async () => {
+    media.set(NAV_WIDE, true);
+    for (const broken of ['{nav', '["rail"]', '7']) {
+      localStorage.setItem(NAV_STORAGE_KEY, broken);
+      const view = await renderShell();
+      expect(sideNav().dataset.mode).toBe('wide');
+      fireEvent.click(within(sideNav()).getByRole('button', { name: '사이드바 접기' }));
+      expect(JSON.parse(localStorage.getItem(NAV_STORAGE_KEY)!)).toEqual({ nav: 'rail' });
+      view.unmount();
+      localStorage.clear();
+    }
+  });
+
+  it('a browser that refuses even to read it: the default, and the choice kept for the visit', async () => {
+    media.set(NAV_WIDE, true);
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+    try {
+      await renderShell();
+      expect(sideNav().dataset.mode).toBe('wide');
+      fireEvent.click(within(sideNav()).getByRole('button', { name: '사이드바 접기' }));
+      expect(sideNav().dataset.mode).toBe('rail');
+    } finally {
+      get.mockRestore(); set.mockRestore();
+    }
+  });
+
+  it('a choice made in another tab applies here', async () => {
+    media.set(NAV_WIDE, true);
+    await renderShell();
+    act(() => {
+      localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify({ nav: 'rail' }));
+      window.dispatchEvent(new StorageEvent('storage', { key: NAV_STORAGE_KEY }));
+    });
+    expect(sideNav().dataset.mode).toBe('rail');
+  });
+});
+
+describe('review 1: names shown beside the folded icons', () => {
+  it('Esc hides them until focus moves; sign-out has one too', async () => {
+    media.set(NAV_WIDE, true);
+    localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify({ nav: 'rail' }));
+    await renderShell();
+    const nav = sideNav();
+    within(nav).getByRole('link', { name: '그룹' }).focus();
+    fireEvent.keyDown(within(nav).getByRole('link', { name: '그룹' }), { key: 'Escape' });
+    expect(nav.dataset.tips).toBe('hidden');
+    act(() => within(nav).getByRole('link', { name: '기기' }).focus());
+    expect(nav.dataset.tips).toBeUndefined();
+    const out = within(nav).getByRole('button', { name: '로그아웃' });
+    expect(out.parentElement!.querySelector('.nav-tip')?.textContent).toBe('로그아웃');
+  });
+});

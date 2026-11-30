@@ -31,10 +31,20 @@ function stored(): NavFold | null {
   }
 }
 
-function choose(fold: NavFold): void {
+/** The other web UI settings to keep beside the fold: a plain object, or nothing (a broken or foreign value is replaced). */
+function otherSettings(): Record<string, unknown> {
   try {
-    const before = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) ?? '{}') as Record<string, unknown>;
-    localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify({ ...(before && typeof before === 'object' ? before : {}), nav: fold }));
+    const value: unknown = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) ?? '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+function choose(fold: NavFold): void {
+  const next = JSON.stringify({ ...otherSettings(), nav: fold });
+  try {
+    localStorage.setItem(NAV_STORAGE_KEY, next);
     visitChoice = null;
   } catch {
     visitChoice = fold; // kept for this visit only

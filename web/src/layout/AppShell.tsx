@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { focusElement } from '../a11y/focus';
 import { useModal } from '../a11y/useModal';
 import { IconButton } from '../components/Button';
@@ -42,7 +42,12 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
   const main = useRef<HTMLElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  /** The page the drawer was opened on; null: closed. It shows only on that page, signed in, in the drawer's range. */
+  const [drawer, setDrawer] = useState<string | null>(null);
+  /** Whether focus goes back to the menu button when the drawer goes (read by the drawer as it closes). */
+  const drawerReturn = useRef(true);
+  /** After the drawer went for its own page's link: that page's heading takes focus. */
+  const headingNext = useRef(false);
 
   useEffect(() => {
     // The nav and the peek stick below the banner, whose height changes with wrapping text and zoom.
@@ -53,28 +58,49 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
     return () => observer.disconnect();
   }, []);
 
-  // Wider than the drawer's range while it is open: it closes, and focus goes to the same page's link in the side nav.
-  useEffect(() => { if (mode !== 'drawer') setDrawerOpen(false); }, [mode]);
-
   const withNav = !!nav;
-  const shown = withNav ? mode : undefined;
+  const page = current ?? '';
+  const drawerShown = withNav && mode === 'drawer' && drawer === page;
+  if (drawer !== null && !drawerShown) {
+    // Gone without a close: signed out, or another page (a link, Back) — that page's heading takes focus; widened — focus goes
+    // to the side nav (the menu button is gone with the top bar).
+    drawerReturn.current = withNav && drawer === page;
+  }
+  useEffect(() => {
+    if (drawer !== null && !drawerShown) setDrawer(null); // so it never comes back by itself (after signing in again)
+  }, [drawer, drawerShown]);
+  useEffect(() => {
+    if (drawer !== null || !headingNext.current) return;
+    headingNext.current = false;
+    focusElement(main.current?.querySelector<HTMLElement>('h1') ?? main.current);
+  }, [drawer]);
+
+  const closeDrawer = (returnFocus: boolean) => { drawerReturn.current = returnFocus; setDrawer(null); };
+  /** A link in the drawer: another page shows and its heading takes focus; this page's link closes it onto the heading. */
+  const linkInDrawer = (e: MouseEvent, path: string) => {
+    if (e.button !== 0 || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return; // opens elsewhere: the drawer stays
+    if (path !== page) return;
+    headingNext.current = true;
+    closeDrawer(false);
+  };
+
   return (
-    <div ref={shell} className={withNav ? 'shell' : 'shell shell-bare'} data-nav={shown}>
+    <div ref={shell} className={withNav ? 'shell' : 'shell shell-bare'} data-nav={withNav ? mode : undefined}>
       <SkyBackground />
       <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); focusElement(main.current); }}>{t('web.skipToMain')}</a>
       <RingBanner ref={banner} state={bannerState(status, mobile)} onAction={() => navigate(ringSettingsPath)} />
       {nav && mode === 'drawer' ? (
         <header className="web-top">
-          <IconButton ref={menuButton} icon="menu" label={t('web.nav.open')} aria-controls={drawerId} aria-expanded={drawerOpen}
-            onClick={() => setDrawerOpen(true)} />
+          {/* Focused on press, so the drawer gives focus back to it even where a click does not focus a button (Safari). */}
+          <IconButton ref={menuButton} icon="menu" label={t('web.nav.open')} aria-controls={drawerId} aria-expanded={drawerShown}
+            onClick={(e) => { e.currentTarget.focus(); drawerReturn.current = true; setDrawer(page); }} />
           <span className="logo"><Logo size={24} /><span>{t('appName')}</span></span>
         </header>
       ) : null}
-      {nav && mode !== 'drawer' ? <SideNav id={navId} items={nav} current={current ?? ''} mode={mode} footer={navFooter} onToggle={toggle} /> : null}
-      {nav && mode === 'drawer' && drawerOpen ? (
-        <NavDrawer id={drawerId} onClose={() => setDrawerOpen(false)} menuButton={menuButton}>
-          {(close) => <SideNav id={navId} items={nav} current={current ?? ''} mode="drawer" footer={navFooter} onClose={() => close(true)}
-            onNavigate={() => close(false)} />}
+      {nav && mode !== 'drawer' ? <SideNav id={navId} items={nav} current={page} mode={mode} footer={navFooter} onToggle={toggle} /> : null}
+      {nav && drawerShown ? (
+        <NavDrawer id={drawerId} onClose={() => closeDrawer(true)} returnFocus={() => drawerReturn.current} menuButton={menuButton}>
+          <SideNav id={navId} items={nav} current={page} mode="drawer" footer={navFooter} onClose={() => closeDrawer(true)} onNavigate={linkInDrawer} />
         </NavDrawer>
       ) : null}
       <div className="web-body">
@@ -87,36 +113,34 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
   );
 }
 
+/** First of: the menu button, the side nav's current page, its first link, the page heading (where focus lands after the drawer). */
+function afterDrawer(menuButton: RefObject<HTMLButtonElement | null>): HTMLElement | null {
+  if (menuButton.current?.isConnected) return menuButton.current;
+  return document.querySelector<HTMLElement>('.web-nav a[aria-current="page"]') ?? document.querySelector<HTMLElement>('.web-nav a')
+    ?? document.querySelector<HTMLElement>('#main h1');
+}
+
 /**
- * The nav as a modal drawer (up to 1023px): the page behind is inert, Tab stays inside, Esc, the close button and a click on
- * the scrim close it and give focus back to the menu button. A link closes it without that: the new page's heading takes
- * focus. If the window widens while it is open, it closes and focus goes to the current page's link in the side nav.
+ * The nav as a modal drawer (up to 1023px): the page behind is inert, Tab stays inside, focus starts on the current page's link
+ * (or the first one). Esc, the close button and a click on the scrim close it and give focus back to the menu button; when it
+ * goes for another reason, [returnFocus] says false and the page decides (AppShell).
  */
-function NavDrawer({ id, onClose, menuButton, children }: {
-  id: string; onClose(): void; menuButton: RefObject<HTMLButtonElement | null>; children: (close: (returnFocus: boolean) => void) => ReactNode;
+function NavDrawer({ id, onClose, returnFocus, menuButton, children }: {
+  id: string; onClose(): void; returnFocus(): boolean; menuButton: RefObject<HTMLButtonElement | null>; children: ReactNode;
 }) {
   const t = useT();
   const layer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const back = useRef(true);
-  const close = (returnFocus: boolean) => { back.current = returnFocus; onClose(); };
-  const current = useRef<HTMLElement | null>(null);
-  useModal(panel, true, {
-    onEscape: () => close(true),
-    initialFocus: current,
-    layer,
-    returnFocus: () => back.current,
-    // Opened by a click that gave the button no focus (Safari): back to it all the same; widened: the side nav's current link.
-    fallbackFocus: () => (menuButton.current?.isConnected ? menuButton.current : document.querySelector<HTMLElement>('.web-nav a[aria-current="page"]')),
-  });
+  const start = useRef<HTMLElement | null>(null);
+  useModal(panel, true, { onEscape: onClose, initialFocus: start, layer, returnFocus, fallbackFocus: () => afterDrawer(menuButton) });
   return (
     <div ref={layer} className="drawer-layer">
-      <div className="drawer-scrim" aria-hidden="true" onClick={() => close(true)} />
+      <div className="drawer-scrim" aria-hidden="true" onClick={onClose} />
       <div ref={(el) => {
         panel.current = el;
-        current.current = el?.querySelector<HTMLElement>('a[aria-current="page"]') ?? null;
-      }} id={id} className="drawer" role="dialog" aria-modal="true" aria-label={t('web.menu')}>
-        {children(close)}
+        start.current = el?.querySelector<HTMLElement>('a[aria-current="page"]') ?? el?.querySelector<HTMLElement>('a') ?? null;
+      }} id={id} className="drawer" role="dialog" aria-modal="true" aria-label={t('web.menu')} tabIndex={-1}>
+        {children}
       </div>
     </div>
   );

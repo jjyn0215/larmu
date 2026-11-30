@@ -90,3 +90,40 @@ test('390px: the drawer is at most 320px and leaves the page behind visible', as
   await page.locator('.drawer-scrim').click({ position: { x: 370, y: 400 } });
   await expect(page.getByRole('dialog')).toBeHidden();
 });
+
+test('review 1 · 1440px folded: Esc hides the name beside a focused icon; sign-out shows its name too', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const nav = page.getByRole('navigation', { name: '관리 메뉴' });
+  await nav.getByRole('button', { name: '사이드바 접기' }).click();
+  await nav.getByRole('button', { name: '사이드바 펼치기' }).focus();
+  await page.keyboard.press('Tab');
+  const tip = nav.locator('li', { has: page.getByRole('link', { name: '일정' }) }).locator('.nav-tip');
+  await expect(tip).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCSS('opacity', '0');
+  await expect(nav.getByRole('link', { name: '일정' })).toBeFocused(); // focus stays where it was
+  const out = nav.getByRole('button', { name: '로그아웃' });
+  await out.focus();
+  await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab'); // focus-visible from the keyboard
+  await expect(nav.locator('.me-out-host .nav-tip')).toHaveCSS('opacity', '1');
+  await expect(nav.locator('.me-out-host .nav-tip')).toHaveText('로그아웃');
+});
+
+test('review 1 · 900px: the current page link closes the drawer onto the heading; Ctrl+click opens a tab and keeps the drawer', async ({ page, context }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const menu = page.getByRole('button', { name: '메뉴 열기' });
+  await menu.click();
+  const drawer = page.getByRole('dialog', { name: '관리 메뉴' });
+  await drawer.getByRole('link', { name: '일정' }).click();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1, name: '일정' })).toBeFocused();
+
+  await menu.click();
+  const opened = context.waitForEvent('page');
+  await drawer.getByRole('link', { name: '기기' }).click({ modifiers: ['Control'] });
+  await (await opened).close();
+  await expect(drawer).toBeVisible();
+  await expect(page).toHaveURL(/\/schedules/);
+});

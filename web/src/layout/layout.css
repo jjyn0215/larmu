@@ -31,7 +31,7 @@
 .nav-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 14px 8px; }
 .web-nav .logo, .web-top .logo { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 650; font-size: 1.0625rem; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.nav-list li { position: relative; }
+.tip-host { position: relative; }
 .web-nav a { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; min-height: var(--touch); padding: 4px 14px;
   border-radius: 14px; color: var(--ink-2); font-weight: 550; text-decoration: none; transition: background-color .2s var(--ease), color .2s var(--ease); }
 .web-nav a:hover { background: var(--chip); color: var(--ink); }
@@ -52,7 +52,9 @@
 .nav-tip { position: absolute; z-index: 30; inset-inline-start: calc(100% + 22px); top: 50%; transform: translateY(-50%); padding: 6px 10px;
   border-radius: 10px; border: 1px solid var(--line); background: var(--sheet-solid); color: var(--ink); box-shadow: var(--shadow-sheet);
   font-size: var(--fs-label); font-weight: 550; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s linear; }
-.nav-list li:hover > .nav-tip, .nav-list li:has(> a:focus-visible) > .nav-tip { opacity: 1; }
+.tip-host:hover > .nav-tip, .tip-host:has(> :focus-visible) > .nav-tip { opacity: 1; }
+.web-nav:not([data-mode='rail']) .nav-tip, .web-nav[data-tips='hidden'] .tip-host > .nav-tip { opacity: 0; }
+.web-nav:not([data-mode='rail']) .nav-tip { display: none; }
 
 /* Up to 1023px: the top bar holds the menu button (the nav opens as a modal drawer from the start edge). */
 .web-top { position: sticky; top: var(--banner-h); z-index: 15; display: flex; align-items: center; gap: 8px; min-height: var(--web-header-height);

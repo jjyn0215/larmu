@@ -22,8 +22,11 @@ export function AccountFooter() {
         <span className="me-n">{displayName}</span>
         {email ? <span className="muted me-e">{maskEmail(email)}</span> : null}
       </span>
-      {/* Folded to icons, only the icon shows; its name stays (nav-label). */}
-      <Button size="sm" icon="logout" className="me-out" onClick={() => { void signOut(); }}><span className="nav-label">{t('set.logout')}</span></Button>
+      {/* Folded to icons, only the icon shows: its name stays (nav-label) and shows beside it like the links' (nav-tip). */}
+      <span className="tip-host me-out-host">
+        <Button size="sm" icon="logout" className="me-out" onClick={() => { void signOut(); }}><span className="nav-label">{t('set.logout')}</span></Button>
+        <span className="nav-tip" aria-hidden="true">{t('set.logout')}</span>
+      </span>
     </>
   );
 }
