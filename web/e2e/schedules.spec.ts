@@ -110,3 +110,54 @@ for (const { width, mode, fold } of PEEK) {
     for (const d of days) { expect(d.w).toBeGreaterThanOrEqual(44); expect(d.right).toBeLessThanOrEqual(edge); }
   });
 }
+
+/*
+ * Step 3 review: the peek's focus across a change of mode and a table that becomes a list (only a real browser has inert,
+ * ResizeObserver and the frame order), and no modal frame where the peek sits beside the page.
+ */
+test('1200px folded: a table row opens the peek beside a list, never as a drawer first; Esc gives focus back to that row in the table', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { peekSeen: string[] }).peekSeen = seen;
+    new MutationObserver(() => {
+      const mode = document.querySelector('.peek')?.getAttribute('data-mode');
+      if (mode && seen.at(-1) !== mode) seen.push(mode);
+      if (document.documentElement.classList.contains('modal-open') && seen.at(-1) !== 'modal-open') seen.push('modal-open');
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-mode', 'class'] });
+  });
+  await page.goto('/schedules?mock=1');
+  await page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('button', { name: '사이드바 접기' }).click();
+  const row = page.locator('table.sched-tbl').getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' });
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('region', { name: '일정 사이드 피크' })).toBeVisible();
+  await expect(page.locator('ul.sched-list')).toBeVisible(); // the panel beside the peek is a list now
+  await expect(page.getByRole('region', { name: '일정 사이드 피크' }).getByRole('heading', { level: 2 })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.peek')).toHaveCount(0);
+  await expect(page.locator('table.sched-tbl').getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' })).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { peekSeen: string[] }).peekSeen)).toEqual(['side']);
+});
+
+test('1200px: editing the name in the drawer, widened to 1440px (beside) and back — the field keeps focus; Esc returns it to the row', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const row = page.locator('table.sched-tbl').getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' });
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.peek')).toHaveAttribute('data-mode', 'drawer');
+  const name = page.locator('.peek').getByLabel('이름');
+  await name.focus();
+  await page.keyboard.type(' 2');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator('.peek')).toHaveAttribute('data-mode', 'side');
+  await expect(name).toBeFocused();
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect(page.locator('.peek')).toHaveAttribute('data-mode', 'drawer');
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue('가족 아침 식사 2');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.peek')).toHaveCount(0);
+  await expect(row).toBeFocused();
+});

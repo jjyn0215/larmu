@@ -1,5 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
 import { fetchPlan, newIdempotencyKey, type Alarm, type SchedulePlan } from '../api';
+import { focusElement } from '../a11y/focus';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
 import { Segmented } from '../components/Segmented';
@@ -8,7 +9,7 @@ import { useShellStatus } from '../layout/shellStatus';
 import { useToast } from '../layout/Toaster';
 import { useIsMobileBrowser, useMediaQuery } from '../platform/media';
 import { isOnline, useOnline } from '../platform/online';
-import { useElementWidth } from '../platform/useWidth';
+import { useWidthAtLeast } from '../platform/useWidth';
 import { navigate, useSearchParam } from '../router/router';
 import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
@@ -239,9 +240,36 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   const loading = data.alarms.status === 'loading' && alarms === null;
   // The table needs about 640px; a narrower panel (a phone, a drawer band, beside an open peek) gets the list.
   const [panel, setPanel] = useState<HTMLElement | null>(null);
-  const panelWidth = useElementWidth(panel);
+  const tableFits = useWidthAtLeast(panel, SCHEDULE_TABLE_MIN);
   const narrowFallback = useMediaQuery(SCHEDULE_LIST);
-  const asList = panelWidth !== null ? panelWidth < SCHEDULE_TABLE_MIN : narrowFallback;
+  const asList = tableFits !== null ? !tableFits : narrowFallback;
+  const newButton = useRef<HTMLButtonElement>(null);
+  /** The open button of [alarmId] in the table or list now shown (`data-peek-open`). */
+  const rowOpen = (alarmId: string | null) => (alarmId && panel
+    ? [...panel.querySelectorAll<HTMLElement>('[data-peek-open]')].find((b) => b.dataset.peekOpen === alarmId) ?? null : null);
+  /**
+   * Focus after the peek closes when its opener is gone (a table row that became a list row): that alarm's row as shown now,
+   * else “새 개인 일정”, else the page heading.
+   */
+  const peekReturn = () => rowOpen(edit?.alarmId ?? null) ?? (newButton.current?.isConnected ? newButton.current : null)
+    ?? document.getElementById('sched-title');
+  /** The row control that had focus last (an alarm's open button or switch), so a switch of table ⇄ list keeps it. */
+  const rowFocus = useRef<{ el: Element; alarmId: string; control: 'open' | 'switch' } | null>(null);
+  const onPanelFocus = (e: FocusEvent) => {
+    const target = e.target as Element;
+    const alarmId = target.closest('tr, li.sched-item')?.querySelector<HTMLElement>('[data-peek-open]')?.dataset.peekOpen;
+    rowFocus.current = alarmId ? { el: target, alarmId, control: target.getAttribute('role') === 'switch' ? 'switch' : 'open' } : null;
+  };
+  useLayoutEffect(() => {
+    // The table and the list are different elements: the one that had focus is gone with the switch — focus the same
+    // control of the same alarm, unless focus has gone somewhere else since.
+    const was = rowFocus.current;
+    if (!was || was.el.isConnected) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const open = rowOpen(was.alarmId);
+    focusElement((was.control === 'switch' ? open?.closest('tr, li')?.querySelector<HTMLElement>('[role="switch"]') : null) ?? open);
+  }, [asList]);
   const empty = alarms !== null && alarms.length === 0;
   const rowsProps = {
     alarms: alarms ?? [], groups, next, planStatus: data.plan.status, devices: deviceState.devices, f, selected: peek, onOpen: openPeek,
@@ -256,14 +284,14 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
           <h1 id="sched-title" tabIndex={-1}>{t(route.title)}</h1>
           <p>{t('web.schedSub', { zone: f.zoneLong(f.zone, now), fmtName: f.hourCycleName })}</p>
         </div>
-        <Button variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
+        <Button ref={newButton} variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
       </div>
       <div className="sched-tools">
         <Segmented label={t('web.viewLabel')} value={mode} onChange={(v) => setViewParam(v === 'table' ? null : v, { replace: true })}
           options={[{ value: 'table', label: t('web.viewList') }, { value: 'calendar', label: t('web.viewWeek') }]} />
       </div>
 
-      <section ref={setPanel} className="panel glass sched-panel" aria-labelledby="sched-title" aria-busy={loading || undefined}>
+      <section ref={setPanel} className="panel glass sched-panel" aria-labelledby="sched-title" aria-busy={loading || undefined} onFocus={onPanelFocus}>
         {data.alarms.status === 'error' && alarms === null ? (
           <p className="notice-line problem" role="alert">
             {t('web.loadFailed')} <Button variant="text" onClick={data.alarms.reload}>{t('exp.retry')}</Button>
@@ -306,7 +334,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
           onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={closePeek}
           onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
-          partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} /></Suspense>
+          partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} returnFallback={peekReturn} /></Suspense>
       ) : null}
 
       {conflicted.current ? (

@@ -51,24 +51,32 @@ export function nextByAlarm(plan: SchedulePlan | undefined, now: number): Map<st
 
 /** Load with stale-answer protection: a reload or unmount makes earlier answers drop. */
 export function useLoad<T>(load: () => Promise<ApiResult<T>>, deps: readonly unknown[]): Loadable<T> & { reload(): void } {
-  const [state, setState] = useState<Loadable<T>>({ status: 'loading' });
+  const [state, setState] = useState<{ deps: readonly unknown[]; loaded: Loadable<T> }>({ deps, loaded: { status: 'loading' } });
   const run = useRef(0);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const depsNow = useRef(deps);
+  depsNow.current = deps;
   const reload = useCallback(() => {
     const id = ++run.current;
+    const asked = depsNow.current;
     loadRef.current().then((result) => {
       if (id !== run.current) return;
-      setState(result.ok ? { status: 'ok', value: result.value } : { status: 'error', failure: result });
+      setState({ deps: asked, loaded: result.ok ? { status: 'ok', value: result.value } : { status: 'error', failure: result } });
     });
   }, []);
   useEffect(() => {
-    setState({ status: 'loading' });
+    setState({ deps, loaded: { status: 'loading' } });
     reload();
     return () => { run.current++; };
   }, deps);
-  return { ...state, reload };
+  // A result belongs to what it was asked for: on the render where the deps change (another alarm in the peek) the last
+  // one's answer is not shown as this one's — it is loading (step 3 review: a failed device must not open another alarm's fold).
+  const current: Loadable<T> = sameDeps(state.deps, deps) ? state.loaded : { status: 'loading' };
+  return { ...current, reload };
 }
+
+const sameDeps = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
 
 /**
  * Apply state per alarm (`GET /alarms/{id}/devices`), fetched a few at a time for the rows on screen and refreshed one by

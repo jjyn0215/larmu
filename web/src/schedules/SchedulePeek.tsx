@@ -50,6 +50,8 @@ export interface SchedulePeekProps {
   partBusy: boolean;
   onRingSetup(): void;
   onClose(): void;
+  /** Where focus goes on close when the row that opened the peek is gone (SidePeek returnFallback). */
+  returnFallback?: () => HTMLElement | null;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -68,7 +70,7 @@ function zones(): string[] {
 
 /** Side peek of one schedule (design web.js peek): edit, on/off, ring here, next rings and devices — all from the server. */
 export function SchedulePeek(props: SchedulePeekProps) {
-  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, partBusy, onRingSetup, onClose } = props;
+  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, partBusy, onRingSetup, onClose, returnFallback } = props;
   const t = useT();
   const toast = useToast();
   const d = edit.draft;
@@ -101,7 +103,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const hint = !online ? t('web.offlineSave') : alarm ? t('web.saveHint', { rev: String(BigInt(alarm.definition.revision) + 1n) }) : t('web.saveHintNew');
 
   return (
-    <SidePeek label={t('web.peekA11y')} title={d.title.trim() || t('alarm.default')} meta={meta} onClose={onClose} focusKey={edit.alarmId ?? 'new'}
+    <SidePeek label={t('web.peekA11y')} title={d.title.trim() || t('alarm.default')} meta={meta} onClose={onClose} focusKey={edit.alarmId ?? 'new'} returnFallback={returnFallback}
       footer={dirty ? (
         <>
           <span className="small" role={online ? undefined : 'status'}>{hint}</span>
@@ -163,7 +165,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
         onChanged={(v) => toast.show(t(v ? 'wrp.alarmOn' : 'wrp.alarmOff'))} /> : null}
       {/* Scopes and remote consent behind “advanced” (design/web-v2 일정 피크): read and turned off here, turned on in the app. */}
       {alarm && !isPersonal(alarm) ? (
-        <details className="peek-more">
+        <details key={alarmKey} className="peek-more">
           <summary><span>{t('web.p.advanced')}</span><Icon name="chevDown" size={20} /></summary>
           <ConsentRows alarm={alarm} online={online} busy={partBusy} onRevoke={onRevoke} />
         </details>

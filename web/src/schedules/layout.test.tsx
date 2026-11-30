@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { alarm, backend, group, GROUP_ID, planItem, renderApp, type BackendOptions } from '../test/backend';
-import { media } from '../test/dom';
+import { changeMedia, media } from '../test/dom';
 import { SCHEDULE_LIST } from './SchedulesPage';
 
 /*
@@ -11,6 +11,7 @@ import { SCHEDULE_LIST } from './SchedulesPage';
  */
 const A1 = 'a1111111-1111-4111-8111-111111111111';
 const A2 = 'a2222222-2222-4222-8222-222222222222';
+const A3 = 'a3333333-3333-4333-8333-333333333333';
 const FAR = '2030-01-02T22:00:00Z';
 
 function open(o: { alarms?: unknown[]; failed?: boolean; path?: string; handle?: BackendOptions['handle'] } = {}) {
@@ -100,6 +101,46 @@ describe('peek', () => {
     fireEvent(more, new Event('toggle'));
     await act(async () => {});
     expect(more.open).toBe(false);
+  });
+});
+
+describe('step 3 review', () => {
+  it('from an alarm with a failed device to one without: the second one\'s fold stays folded', async () => {
+    open({ failed: true });
+    fireEvent.click(await screen.findByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
+    const fold = () => within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByText('다음 울림·기기 적용').closest('details')!;
+    await waitFor(() => expect(fold().open).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
+    await waitFor(() => expect(within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('heading', { level: 2 }).textContent).toBe('출근 준비'));
+    await waitFor(() => expect(within(fold()).getByRole('table').textContent).toContain('적용됨'));
+    expect(fold().open).toBe(false);
+  });
+
+  it('“advanced” folds again for another alarm', async () => {
+    open({ alarms: [alarm(A2, { title: '가족 아침 식사', time: '07:30', days: 127, groupId: GROUP_ID }),
+      alarm(A3, { title: '주말 장보기', time: '10:00', days: 64, groupId: GROUP_ID })] });
+    fireEvent.click(await screen.findByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
+    const advanced = () => within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByText('고급 설정').closest('details')!;
+    advanced().open = true;
+    fireEvent.click(screen.getByRole('button', { name: '주말 장보기 사이드 피크로 열기' }));
+    await waitFor(() => expect(within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('heading', { level: 2 }).textContent).toBe('주말 장보기'));
+    expect(advanced().open).toBe(false);
+  });
+
+  it('the table became a list while the peek was open: closing gives focus to the alarm\'s list row, then to its table row again', async () => {
+    open();
+    const tableRow = await screen.findByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' });
+    tableRow.focus();
+    fireEvent.click(tableRow);
+    await screen.findByRole('region', { name: '일정 사이드 피크' });
+    act(() => changeMedia(SCHEDULE_LIST, true)); // the panel narrowed beside the peek
+    expect(screen.getByRole('list', { name: '일정' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '사이드 피크 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '일정 사이드 피크' })).toBeNull());
+    const listRow = within(screen.getByRole('list', { name: '일정' })).getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' });
+    expect(document.activeElement).toBe(listRow);
+    act(() => changeMedia(SCHEDULE_LIST, false)); // and widened again without the peek
+    expect(document.activeElement).toBe(within(screen.getByRole('table')).getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
   });
 });
 

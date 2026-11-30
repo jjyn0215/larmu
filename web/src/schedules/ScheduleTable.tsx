@@ -70,7 +70,8 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
     {
       key: 'open', header: t('web.col.open'), hideHeader: true, align: 'end',
       // An icon (its name says which alarm): the words need room the name column uses better (web v2 step 3).
-      cell: (a) => <IconButton icon="peek" label={t('web.openA11y', { name: a.definition.title })} onClick={() => onOpen(a.definition.alarmId)} />,
+      cell: (a) => <IconButton icon="peek" label={t('web.openA11y', { name: a.definition.title })} data-peek-open={a.definition.alarmId}
+        onClick={() => onOpen(a.definition.alarmId)} />,
     },
   ];
   return (
@@ -123,6 +124,7 @@ export function ScheduleList({ alarms, groups, next, planStatus, devices, f, sel
         return (
           <li key={id} className={cls} aria-current={selected === id ? 'true' : undefined}>
             <button type="button" className="si-open" aria-label={t('web.openA11y', { name: a.definition.title })} aria-describedby={`${ids.time} ${ids.sub} ${ids.state}`}
+              data-peek-open={id}
               onClick={() => onOpen(id)}>
               <span id={ids.time} className="si-time">
                 <span className="tm thin">{f.wallTime(a.definition.schedule.localTime)}</span>
