@@ -26,11 +26,14 @@ fun SkyBackground(modifier: Modifier = Modifier) {
     Spacer(modifier.fillMaxSize().drawBehind { drawSky(colors.value) }) // read while drawing: a transition only redraws
 }
 
-/** `linear-gradient(180deg, s1 0%, s2 34%, s3 70%, s4 100%)` + bottom glow + stars. */
-fun DrawScope.drawSky(c: SkyColors) {
+/**
+ * `linear-gradient(180deg, s1 0%, s2 34%, s3 70%, s4 100%)` + bottom glow + [stars] (`.sky::before`; a screen drawn as a card
+ * during a back gesture has the gradient and the glow only, css `.phone.backing .screen`).
+ */
+fun DrawScope.drawSky(c: SkyColors, stars: Boolean = true) {
     drawRect(Brush.verticalGradient(0f to c.s1, 0.34f to c.s2, 0.70f to c.s3, 1f to c.s4))
     drawGlow(c.glow)
-    if (c.stars > 0f) drawStars(c.stars)
+    if (stars && c.stars > 0f) drawStars(c.stars)
 }
 
 /** `radial-gradient(130% 52% at 50% 108%, glow, transparent 72%)`: an ellipse, drawn as a circle stretched along x. */

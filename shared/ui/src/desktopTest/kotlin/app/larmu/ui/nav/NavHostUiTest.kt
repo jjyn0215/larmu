@@ -189,6 +189,38 @@ class NavHostUiTest {
         }
     }
 
+    /**
+     * redroid 2026-11-30: while a back gesture leaves a screen, the one under it must not show through (css `.phone.backing
+     * .screen`: a card with the sky under its content). Here the screen under it is solid red and the one on top draws nothing.
+     */
+    @Test fun theScreenABackGestureLeavesIsACardOfItsOwn() {
+        for (reduce in listOf(false, true)) {
+            val back = FakeBack()
+            val nav = Navigator.start()
+            runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
+                setContent {
+                    TestScreen(reduceMotion = reduce, ports = androidx.compose.runtime.remember { PreviewPorts(back = back) }) {
+                        LarmuNavHost(nav) { entry ->
+                            if (entry.route == Route.Today) androidx.compose.foundation.layout.Box(Modifier.size(400.dp, 800.dp).background(androidx.compose.ui.graphics.Color.Red))
+                        }
+                    }
+                }
+                waitForIdle()
+                nav.push(Route.Settings)
+                waitForIdle()
+                mainClock.autoAdvance = false
+                back.progress!!(BackProgress(0.5f, fromLeftEdge = true))
+                mainClock.advanceTimeBy(48)
+                val px = onRoot().captureToImage().toPixelMap()[200, 400]
+                assertTrue(px.red < 0.5f, "reduce=$reduce: the leaving screen covers the red one under it ($px)")
+                back.cancel!!()
+                mainClock.autoAdvance = true
+                waitForIdle()
+                assertEquals(Route.Settings, nav.top.route)
+            }
+        }
+    }
+
     /** Review round 1: released (cancel or commit), the edge arrow fades out over 120 ms where it is (motion.js `backEnd`), not stopping. */
     @Test fun theBackArrowFadesOutWhereItIsWhenReleased() = runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
         var released by mutableStateOf(false)

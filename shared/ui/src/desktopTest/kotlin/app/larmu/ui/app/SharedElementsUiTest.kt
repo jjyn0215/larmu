@@ -40,6 +40,8 @@ import app.larmu.ui.platform.PreviewGroups
 import app.larmu.ui.platform.PreviewParticipation
 import app.larmu.ui.platform.PreviewPorts
 import app.larmu.ui.platform.previewGroupAlarm
+import app.larmu.ui.theme.LocalSky
+import app.larmu.ui.theme.SkyStage
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
 import kotlinx.coroutines.CompletableDeferred
@@ -113,7 +115,7 @@ class SharedElementsUiTest {
 
     private fun rig() = Rig(listOf(wake, study), listOf(family), me, clock)
 
-    private fun app(rig: Rig, nav: Navigator, block: SkikoComposeUiTest.(active: () -> Boolean) -> Unit) =
+    private fun app(rig: Rig, nav: Navigator, inTheme: @androidx.compose.runtime.Composable () -> Unit = {}, block: SkikoComposeUiTest.(active: () -> Boolean) -> Unit) =
         runSkikoComposeUiTest(size = Size(720f, 2000f), density = Density(2f)) {
             var scope: SharedTransitionScope? = null
             setContent {
@@ -125,7 +127,7 @@ class SharedElementsUiTest {
                     scope = this
                     CompositionLocalProvider(LocalSharedTransitionScope provides this) {
                         ProvideResumedLifecycle {
-                            LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = nav, clock = clock, zone = { TimeZone.UTC }, fontFamily = TestPretendard)
+                            LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = nav, clock = clock, zone = { TimeZone.UTC }, fontFamily = TestPretendard, inTheme = inTheme)
                         }
                     }
                 }
@@ -256,6 +258,33 @@ class SharedElementsUiTest {
             assertTrue(fab != null && fab < 68 * 2 * 0.5f, "still small at the start of its pop: $fab")
             settle()
             assertEquals(68f * 2, onAllNodes(hasContentDescription("알람 추가")).fetchSemanticsNodes().first().boundsInRoot.width)
+        }
+    }
+
+    /**
+     * redroid 2026-11-30: the edited hour's sky is the editor's while it is the top screen; closed or saved, the sky turns back
+     * with that change — not once the editor has gone (결과·기록 came up under the edited hour's sky first).
+     */
+    @Test fun theEditedHoursSkyLastsOnlyWhileTheEditorIsOnTop() = withLocale("ko") {
+        val edited = SkyStage.ofMinute(7 * 60 + 30)
+        val now = SkyStage.ofMinute(22 * 60)
+        assertTrue(edited != now, "the test needs two skies")
+        for (leave in listOf("닫기", "저장")) {
+            val rig = rig()
+            val nav = Navigator.start()
+            var stage: SkyStage? = null
+            app(rig, nav, inTheme = { stage = LocalSky.current.stage }) { _ ->
+                assertEquals(now, stage)
+                runOnUiThread { nav.push(Route.Edit(wake.id)) }
+                settle()
+                assertEquals(edited, stage, "$leave: the editor shows its hour's sky")
+                mainClock.autoAdvance = false
+                if (leave == "닫기") onNodeWithContentDescription("닫기").performClick() else onNodeWithText("저장").performClick()
+                mainClock.advanceTimeBy(48)
+                assertEquals(now, stage, "$leave: the sky turns back with the change, while the editor is still leaving")
+                settle()
+                assertEquals(Route.Today, nav.top.route)
+            }
         }
     }
 }

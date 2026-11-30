@@ -48,6 +48,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.unit.DpOffset
+import app.larmu.ui.sky.drawSky
+import app.larmu.ui.theme.LocalSky
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -78,6 +88,7 @@ val LocalNavAnimatedScope = staticCompositionLocalOf<AnimatedVisibilityScope?> {
 fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @Composable (NavEntry) -> Unit) {
     val reduce = LocalReduceMotion.current
     val density = LocalDensity.current
+    val sky = LocalSky.current.colors
     val seekable = remember { SeekableTransitionState(navigator.top) }
     val transition = rememberTransition(seekable, label = "nav")
     val gesture = remember { BackGestureState() }
@@ -153,16 +164,29 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
                 transitionSpec = { spec(navigator, gesture, reduce, density) },
             ) { entry ->
                 val exitingByBack = gesture.active && entry == gesture.from
+                val underBack = gesture.active && entry == gesture.target
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        // Predictive back rounds the leaving screen's corners up to 36 dp as it shrinks.
-                        val f = if (exitingByBack && !reduce) (seekable.fraction / BACK_SHARE).coerceIn(0f, 1f) else 0f
-                        if (f > 0f) { shape = RoundedCornerShape((36 * f).dp); clip = true } else { shape = RectangleShape; clip = false }
-                    },
+                    Modifier.fillMaxSize()
+                        // css `.phone.backing .screen`: the screen a back gesture leaves is a card of its own — the sky (no stars)
+                        // under its content and a shadow — so the one under it never shows through (redroid 2026-11-30: its text
+                        // did, through the transparent screen). Reduced motion too: there it only fades to half over the other.
+                        .then(if (exitingByBack) Modifier.dropShadow(BACK_CARD_SHAPE, BACK_CARD_SHADOW) else Modifier)
+                        .graphicsLayer {
+                            // Predictive back rounds the leaving screen's corners up to 36 dp as it shrinks.
+                            val f = if (exitingByBack && !reduce) (seekable.fraction / BACK_SHARE).coerceIn(0f, 1f) else 0f
+                            if (f > 0f) { shape = RoundedCornerShape((36 * f).dp); clip = true } else { shape = RectangleShape; clip = false }
+                        }
+                        .then(if (exitingByBack) Modifier.drawBehind { drawSky(sky.value, stars = false) } else Modifier)
+                        // css `.phone.backing .under`: the screen it goes back to, dimmed (its .35 → 1 fade and .96 → 1 are backSpec's).
+                        .then(if (underBack) Modifier.dimmed(BACK_UNDER_BRIGHTNESS) else Modifier),
                 ) {
                     saveable.SaveableStateProvider(entry.id) {
                         ProvideEntryOwner(entry, stores) {
-                            CompositionLocalProvider(LocalNavAnimatedScope provides this@AnimatedContent, LocalBackGestureActive provides gesture.active) { content(entry) }
+                            CompositionLocalProvider(
+                                LocalNavAnimatedScope provides this@AnimatedContent,
+                                LocalBackGestureActive provides gesture.active,
+                                LocalNavEntryOnTop provides (entry == navigator.top),
+                            ) { content(entry) }
                         }
                     }
                 }
@@ -185,6 +209,24 @@ internal fun SharedTransitionHost(content: @Composable () -> Unit) {
 
 /** Whether a predictive back gesture drives the screens now: shared elements stand aside (design main.js: no View Transitions for `back`). */
 val LocalBackGestureActive = compositionLocalOf { false }
+
+/**
+ * Whether this screen is the stack's top — from the moment the stack changes, not once its transition has ended: what follows
+ * the top screen (the editor's sky of the edited hour) turns back with the change itself. True outside a host.
+ */
+val LocalNavEntryOnTop = compositionLocalOf { true }
+
+/** css `.phone.backing .screen` / `.under` during a back gesture. */
+private val BACK_CARD_SHAPE = RoundedCornerShape(36.dp)
+private val BACK_CARD_SHADOW = Shadow(radius = 60.dp, color = Color.Black.copy(alpha = 0.35f), offset = DpOffset(0.dp, 20.dp))
+private const val BACK_UNDER_BRIGHTNESS = 0.82f
+
+/** css `filter: brightness(b)` on what this draws: colours scaled, transparency kept (black over it, source-atop, offscreen). */
+private fun Modifier.dimmed(brightness: Float): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(Color.Black.copy(alpha = 1f - brightness), blendMode = BlendMode.SrcAtop)
+    }
 
 /**
  * Which side of a change a shared element takes part on, by what its own screen (or visibility) does: [BOTH] coming in and

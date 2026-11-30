@@ -2,6 +2,7 @@ package app.larmu.ui.editor
 
 import app.larmu.ui.nav.sharedNavMorph
 import app.larmu.ui.nav.sharedNavBounds
+import app.larmu.ui.nav.LocalNavEntryOnTop
 import app.larmu.ui.nav.SharedKeys
 import app.larmu.ui.nav.ShareWay
 import androidx.compose.foundation.background
@@ -275,18 +276,28 @@ fun EditorScreen(
 /** An alarm as the list has it, for the editors to draw until theirs is read (only the schedule fields: they show nothing else). */
 internal fun AlarmItem.asListed(): Draft = Draft(id, title, time.hour, time.minute, weekdays, zoneId, enabled)
 
-/** The sky takes the phase of the edited hour, moving the way the dial turned (design `setSky(phase, {dir})`). */
+/**
+ * The sky takes the phase of the edited hour, moving the way the dial turned (design `setSky(phase, {dir})`) — while this screen
+ * is the stack's top: saved, closed or backed out of, the sky turns back with that change, not once the editor has gone
+ * (redroid 2026-11-30: 결과·기록 came up under the edited hour's sky). It gives back only what it took.
+ */
 @Composable
 internal fun SkyFollows(minute: Int) {
     val preview = LocalSkyPreview.current
-    val last = remember { intArrayOf(-1) }
+    val onTop = LocalNavEntryOnTop.current
+    val last = remember { intArrayOf(-1) } // the minute it set; -1: it holds no sky
     SideEffect {
+        if (!onTop) {
+            if (last[0] >= 0) { preview.stage = null; preview.direction = 0 }
+            last[0] = -1
+            return@SideEffect
+        }
         val delta = if (last[0] < 0) 0 else ((minute - last[0]) % 1440 + 1440 + 720) % 1440 - 720
         last[0] = minute
         if (delta != 0) preview.direction = if (delta > 0) 1 else -1
         preview.stage = SkyStage.ofMinute(minute)
     }
-    DisposableEffect(preview) { onDispose { preview.stage = null; preview.direction = 0 } }
+    DisposableEffect(preview) { onDispose { if (last[0] >= 0) { preview.stage = null; preview.direction = 0 } } }
 }
 
 /**
