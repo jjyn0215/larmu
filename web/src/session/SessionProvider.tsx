@@ -71,6 +71,8 @@ export interface SessionValue {
   /** The browsers this sign-in signed out (FR-031, revision 8), told once on the signed-in pages until dismissed. */
   replaced: ReplacedBrowsers | null;
   dismissReplaced(): void;
+  /** A request met Cloudflare Access's login instead of the API (`ACCESS_LOGIN`, web v2 step 6): reloading the page cures it. */
+  accessExpired: boolean;
 }
 
 /**
@@ -215,7 +217,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     });
     return pendingReauth.current;
   }, []);
-  const [api] = useState(() => new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, reauthenticate: (error) => relogin(error) }));
+  const [accessExpired, setAccessExpired] = useState(false);
+  const [api] = useState(() => new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, reauthenticate: (error) => relogin(error),
+    onAccessLogin: () => setAccessExpired(true) }));
   /**
    * This tab's session ended (W13): signed out here with [why] on the sign-in page, the other tabs told (unless they told us:
    * `followed`), and what this browser keeps of the account cleaned up as [ending] says (forgetAccount.ts).
@@ -506,9 +510,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
     signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced,
-    dismissReplaced }),
+    dismissReplaced, accessExpired }),
   [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
-    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced]);
+    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced, accessExpired]);
 
   return (
     <SessionContext.Provider value={value}>

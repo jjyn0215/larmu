@@ -14,6 +14,7 @@ import { navigate, useLocation } from '../router/router';
 import { AccountFooter } from '../session/AccountFooter';
 import type { IdTokenSource } from '../session/googleSignIn';
 import { LoginPage } from '../session/LoginPage';
+import { ConnectionBand } from '../session/ConnectionBand';
 import { ReplacedBand } from '../session/ReplacedBand';
 import { SessionProvider, useSession } from '../session/SessionProvider';
 import { installRipple } from '../theme/ripple';
@@ -133,6 +134,7 @@ export function AppRoutes() {
     return (
       <ShellStatusContext.Provider value={status}>
         <AppShell>
+          <ConnectionBand />
           {route?.public ? (
             <Suspense fallback={null}><route.Page route={route} /></Suspense>
           ) : session.state.status === 'checking'
@@ -149,6 +151,7 @@ export function AppRoutes() {
         {userId && ringEnabled ? (
           <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
         ) : null}
+        <ConnectionBand />
         <ReplacedBand />
         <Suspense fallback={null}>
           <Arrived key={route.path} path={route.path} onArrive={arrived}>

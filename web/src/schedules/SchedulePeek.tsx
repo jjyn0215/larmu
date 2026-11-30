@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import type { Alarm, ApiClient, Group, schemas, ViewQuery } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
+import { LoadProblem } from '../components/LoadProblem';
 import { PeekProp, SidePeek } from '../components/SidePeek';
 import { Switch } from '../components/Switch';
 import { Table } from '../components/Table';
@@ -185,7 +186,8 @@ export function SchedulePeek(props: SchedulePeekProps) {
                 ))}
               </ul>
             ) : <p className="muted small">{t('web.noNextWeek')}</p>
-          ) : <p className="muted small">{t(plan.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}
+          ) : plan.status === 'error' ? <LoadProblem failure={plan.failure} onRetry={plan.reload} />
+            : <p className="muted small">{t('web.loading')}</p>}
           <p className="muted small">{t('web.serverCalc')}</p>
 
           <h3>{t('web.p.devices')}</h3>
@@ -205,7 +207,8 @@ export function SchedulePeek(props: SchedulePeekProps) {
                 ) : null) },
               ]} />
             ) : <p className="muted small">{t('web.noAlarmDevices')}</p>
-          ) : <p className="muted small">{t(devices.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}
+          ) : devices.status === 'error' ? <LoadProblem failure={devices.failure} onRetry={devices.reload} />
+            : <p className="muted small">{t('web.loading')}</p>}
           <ApplyNote />
         </details>
       ) : null}

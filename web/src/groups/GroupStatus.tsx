@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { schemas } from '../api';
 import { Icon } from '../components/Icon';
+import { LoadProblem } from '../components/LoadProblem';
 import { useT, type Translate } from '../i18n/I18nProvider';
 import type { Loadable } from '../schedules/data';
 import type { Formats } from '../schedules/format';
@@ -36,7 +37,7 @@ export function GroupStatus({ page, members, color, groupId, me, f, onRetry }: {
   const t = useT();
   if (page.status === 'loading') return <p className="muted" role="status">{t('web.loading')}</p>;
   if (page.status === 'error') {
-    return <p className="notice-line problem" role="alert">{t('web.loadFailed')} <button type="button" className="btn btn-text" onClick={onRetry}>{t('exp.retry')}</button></p>;
+    return <LoadProblem failure={page.failure} onRetry={onRetry} />;
   }
   const roles = new Map(members.map((m) => [m.userId, m.role]));
   const items = page.value.items;

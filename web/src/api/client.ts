@@ -20,6 +20,12 @@ export const UNREADABLE_ANSWER = 'UNREADABLE_ANSWER';
 export const USER_MISMATCH = 'USER_MISMATCH';
 export const PAGING_STALLED = 'PAGING_STALLED';
 export const NO_ANSWER = 'NO_ANSWER';
+/**
+ * A redirect instead of an answer (web v2 step 6): the API itself never redirects, so it is what sits in front of it — Cloudflare
+ * Access whose login expired — asking for a sign-in in the page, which a fetch cannot do. Nothing reached the server: like no
+ * answer (a write repeats later with the same key), but the cure is reloading the page.
+ */
+export const ACCESS_LOGIN = 'ACCESS_LOGIN';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /**
@@ -76,6 +82,8 @@ export interface ApiClientOptions {
    * 401 is returned as REAUTH. [error] is the 401's body (a session replaced in another browser is not signed in again, S1-d).
    */
   reauthenticate?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
+  /** A request met Access's login redirect (`ACCESS_LOGIN`): the page should say so once (the session's band). */
+  onAccessLogin?: () => void;
 }
 
 /** Also on a plain-HTTP origin, where `crypto.randomUUID` is missing (uuid.ts). */
@@ -94,12 +102,14 @@ export class ApiClient {
   readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
   private readonly relogin?: (error: S.ApiErrorBody | undefined) => Promise<boolean>;
+  private readonly onAccessLogin?: () => void;
   private csrfToken: string | null = null;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '/api/v1').replace(/\/+$/, '');
     this.fetcher = options.fetch ?? ((input, init) => fetch(input, init));
     this.relogin = options.reauthenticate;
+    this.onAccessLogin = options.onAccessLogin;
   }
 
   /** Forget the CSRF token (sign-out, account switch). */
@@ -157,7 +167,12 @@ export class ApiClient {
       return await this.within(options.timeoutMs ?? REQUEST_TIMEOUT_MS, async (signal) => {
         const response = await this.fetcher(this.baseUrl + path + queryString(options.query), {
           method, headers, credentials: 'same-origin', body: options.body === undefined ? undefined : JSON.stringify(options.body), signal,
+          redirect: 'manual',
         });
+        if (response.type === 'opaqueredirect') {
+          this.onAccessLogin?.();
+          return { status: null, text: '', headers: null, error: undefined, code: ACCESS_LOGIN };
+        }
         const text = await response.text();
         return { status: response.status, text, headers: response.headers, error: errorBody(response.status, text) };
       });
@@ -171,7 +186,7 @@ export class ApiClient {
     if (kind !== 'OK') {
       const retryAfter = Number(raw.headers?.get('Retry-After') ?? NaN);
       return {
-        ok: false, status: raw.status, kind, code: raw.status === null ? NO_ANSWER : raw.error?.code ?? `HTTP_${raw.status}`, error: raw.error,
+        ok: false, status: raw.status, kind, code: raw.code ?? (raw.status === null ? NO_ANSWER : raw.error?.code ?? `HTTP_${raw.status}`), error: raw.error,
         retryAfterMs: Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter * 1000 : undefined,
       };
     }
@@ -336,7 +351,7 @@ export class ApiClient {
   syncPage(cursor: string, limit?: number) { return this.request('GET', '/sync', { query: { cursor, limit }, schema: S.SyncPage }); }
 }
 
-type Raw = { status: number | null; text: string; headers: Headers | null; error: S.ApiErrorBody | undefined };
+type Raw = { status: number | null; text: string; headers: Headers | null; error: S.ApiErrorBody | undefined; code?: string };
 
 function errorBody(status: number, text: string): S.ApiErrorBody | undefined {
   if (status >= 200 && status <= 299) return undefined;

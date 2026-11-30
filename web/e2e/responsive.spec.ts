@@ -14,8 +14,23 @@ const WIDTHS = [
   { width: 1023, height: 900 }, { width: 1024, height: 900 }, // web v2: drawer / folded nav
   { width: 1199, height: 900 }, { width: 1200, height: 900 }, // web v2: folded / wide nav
   { width: 1440, height: 1000 }, // web v2 design width
+  { width: 640, height: 360 }, // web v2 step 6: a 1280×720 screen at 200% zoom (and under 560px tall: nothing sticks)
 ];
-const PAGES: { name: string; url: string; ready(page: Page): Promise<unknown>; open?(page: Page): Promise<unknown> }[] = [
+/** Web v2 step 6's states, at the widths asked for (360·390·600·768·900·1024·1200·1440) and 200% zoom. */
+const FINAL_WIDTHS = [360, 390, 600, 640, 768, 900, 1024, 1200, 1440];
+const RING_USER = '00000000-0000-4000-8000-00000000a11c';
+/** This browser rings (the dev mock's ring-plan for `mock=e2e`): notifications allowed, the setting on. */
+const ringOn = async (page: Page) => {
+  await page.context().grantPermissions(['notifications']);
+  await page.context().addInitScript((user) => { localStorage.setItem(`larmu.ring.on.${user}`, '1'); }, RING_USER);
+};
+const PAGES: {
+  name: string; url: string | (() => string); ready(page: Page): Promise<unknown>; open?(page: Page): Promise<unknown>;
+  /** Before the page loads (the context's permissions and storage). */
+  prepare?(page: Page): Promise<unknown>;
+  /** Only these widths (step 6's states). */
+  widths?: number[];
+}[] = [
   { name: 'landing', url: '/', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'landing en', url: '/en/', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'policy page', url: '/privacy', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
@@ -35,6 +50,33 @@ const PAGES: { name: string; url: string; ready(page: Page): Promise<unknown>; o
   { name: 'account', url: '/account?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'invite', url: '/invite?mock=out#e2e-token', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'invite preview', url: '/invite?mock=1#e2e-token-0123456789', ready: (p) => p.getByRole('heading', { name: '이 그룹의 알람 3개' }).waitFor() },
+  // Web v2 step 6: bands, errors, empty states and the dialogs that ask.
+  {
+    name: 'missed band', widths: FINAL_WIDTHS, prepare: ringOn, url: () => `/groups?mock=e2e&ringAt=${Date.now() - 20 * 60_000}`,
+    ready: (p) => p.getByText(/놓친 알람 1개/).waitFor(), open: (p) => p.getByRole('button', { name: '보기' }).click(),
+  },
+  {
+    name: 'ringing dialog', widths: FINAL_WIDTHS, prepare: ringOn, url: () => `/groups?mock=e2e&ringAt=${Date.now() + 1500}`,
+    ready: (p) => p.getByRole('alertdialog').waitFor({ timeout: 10_000 }),
+  },
+  {
+    name: 'unsaved changes', widths: FINAL_WIDTHS, url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
+    open: async (p) => {
+      await p.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }).click(); // a personal alarm: its name can change
+      await p.waitForTimeout(500);
+      await p.getByRole('textbox', { name: '이름' }).fill('바뀐 이름');
+      await p.getByRole('button', { name: /닫기/ }).first().click();
+      await p.getByRole('alertdialog', { name: '저장하지 않은 변경이 있어요' }).waitFor();
+    },
+  },
+  { name: 'help', widths: FINAL_WIDTHS, url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
+    open: (p) => p.getByRole('banner').getByRole('button', { name: '도움말' }).click() },
+  { name: 'server down', widths: FINAL_WIDTHS, url: '/schedules?mock=down', ready: (p) => p.getByText('서버에 문제가 있어 불러오지 못했어요.').waitFor() },
+  { name: 'offline', widths: FINAL_WIDTHS, url: '/groups?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
+    open: async (p) => { await p.context().setOffline(true); await p.getByText('오프라인이에요.').waitFor(); } },
+  { name: 'invite gone', widths: FINAL_WIDTHS, url: '/invite?mock=gone#e2e-token-0123456789',
+    ready: (p) => p.getByRole('heading', { name: '이 초대 링크를 쓸 수 없어요' }).waitFor() },
+  { name: 'no groups', widths: FINAL_WIDTHS, url: '/groups?mock=nogroups', ready: (p) => p.getByRole('heading', { name: '가입한 그룹이 없어요' }).waitFor() },
 ];
 
 /** What on the page breaks the narrow layout: wider than the window, too small to touch, or without a name. */
@@ -96,9 +138,11 @@ test('the check itself finds a page wider than the window, a small control and a
 
 for (const size of WIDTHS) {
   for (const p of PAGES) {
-    test(`${size.width}px · ${p.name}: fits, touchable, named`, async ({ page }) => {
+    if (p.widths && !p.widths.includes(size.width)) continue;
+    test(`${size.width}px${size.height < 560 ? `×${size.height}` : ''} · ${p.name}: fits, touchable, named`, async ({ page }) => {
       await page.setViewportSize(size);
-      await page.goto(p.url);
+      await p.prepare?.(page);
+      await page.goto(typeof p.url === 'string' ? p.url : p.url());
       await p.ready(page);
       if (p.open) { await p.open(page); await page.waitForTimeout(700); } // the sheet's entrance has settled
       await page.waitForTimeout(300); // lazily loaded panels and the plan read
@@ -152,3 +196,15 @@ test('a touch-screen PC whose primary pointer is a mouse keeps the ringing setti
   await expect(page.getByRole('switch', { name: /이 브라우저에서 울리기/ })).toHaveCount(1); // what the phones above lack
   await context.close();
 });
+
+for (const size of [{ width: 640, height: 360 }, { width: 1280, height: 560 }]) {
+  test(`${size.width}×${size.height} (200% zoom, or short): the top bar and the nav scroll with the page; nothing wider than the window`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.goto('/schedules?mock=1');
+    await page.getByRole('heading', { level: 1 }).waitFor();
+    expect(await page.locator('.web-top').evaluate((el) => getComputedStyle(el).position)).toBe('static');
+    const nav = page.locator('nav.web-nav');
+    if (await nav.count()) expect(await nav.evaluate((el) => getComputedStyle(el).position)).toBe('static');
+    expect(await problems(page)).toEqual([]);
+  });
+}

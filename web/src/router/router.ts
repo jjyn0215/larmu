@@ -24,7 +24,49 @@ function read(action: NavAction): Location {
   return { pathname, search, hash, action, key: ++seq };
 }
 
+/**
+ * What leaving would lose (web v2 step 6: the peek's unsaved changes): [blocks] says which destinations it holds, [ask] asks the
+ * person and calls back to go on. Going on drops the guard — what it guarded is being left.
+ */
+export interface LeaveGuard {
+  blocks(to: URL): boolean;
+  ask(proceed: () => void): void;
+}
+
+let guard: LeaveGuard | null = null;
+
+/** Holds navigations [g] blocks until the person agrees; returns its removal. One guard at a time (the page in view). */
+export function setLeaveGuard(g: LeaveGuard): () => void {
+  guard = g;
+  return () => { if (guard === g) guard = null; };
+}
+
+/** A navigation the page itself decided on after asking (or with nothing to lose): the guard does not ask again. */
+export function leaveFreely(run: () => void): void {
+  guard = null;
+  run();
+}
+
+/** True when the guard holds a navigation to [to]; it then asks, and [proceed] runs only if the person agrees. */
+function held(to: URL, proceed: () => void): boolean {
+  const g = guard;
+  if (!g || !g.blocks(to)) return false;
+  g.ask(() => {
+    if (guard === g) guard = null;
+    proceed();
+  });
+  return true;
+}
+
 const onPopState = () => {
+  // Back/Forward has already moved the address: put the guarded one back (as a new entry) and ask; going on goes back again.
+  if (current && guard) {
+    const from = current.pathname + current.search + current.hash;
+    if (held(new URL(window.location.href), () => window.history.back())) {
+      window.history.pushState(window.history.state, '', from);
+      return;
+    }
+  }
   current = read('POP');
   listeners.forEach((l) => l());
 };
@@ -61,8 +103,16 @@ export function isCurrentUrl(to: string): boolean {
   return target.pathname === pathname && target.search === search && target.hash === hash;
 }
 
-/** Same-origin path (with optional ?query#hash). Going to the URL already shown replaces it instead of adding a history entry. */
-export function navigate(to: string, { replace = false }: NavigateOptions = {}): void {
+/**
+ * Same-origin path (with optional ?query#hash). Going to the URL already shown replaces it instead of adding a history entry.
+ * A leave guard may hold it until the person agrees (`setLeaveGuard`).
+ */
+export function navigate(to: string, options: NavigateOptions = {}): void {
+  if (held(new URL(to, window.location.href), () => go(to, options))) return;
+  go(to, options);
+}
+
+function go(to: string, { replace = false }: NavigateOptions): void {
   const asReplace = replace || isCurrentUrl(to);
   if (asReplace) window.history.replaceState(window.history.state, '', to);
   else window.history.pushState(null, '', to);

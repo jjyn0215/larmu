@@ -154,3 +154,5 @@
 /* One line next to the apply states (web v2 step 5): not a record of ringing, and its “ⓘ”. */
 .apply-note { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; margin: 10px 4px 0; }
 .peek .apply-note { margin-inline: 0; }
+/* A failed read: why, and the one thing to do next (web v2 step 6). */
+.load-problem { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }

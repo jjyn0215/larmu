@@ -4,6 +4,7 @@ import type { RouteDef } from '../app/routes';
 import { Button, IconButton } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
+import { LoadProblem } from '../components/LoadProblem';
 import { Switch } from '../components/Switch';
 import { Table } from '../components/Table';
 import { useI18n } from '../i18n/I18nProvider';
@@ -132,7 +133,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   };
   const seen = { key: 'seen', header: t('web.col.seen'), className: 'nw', cell: (d: Device) => (d.lastSeenAt ? f.ago(d.lastSeenAt) : <span aria-hidden="true">—</span>) };
   const failedList = list.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
-    : list.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={list.reload}>{t('exp.retry')}</Button></p>
+    : list.status === 'error' ? <LoadProblem failure={list.failure} onRetry={list.reload} />
     : null;
 
   return (

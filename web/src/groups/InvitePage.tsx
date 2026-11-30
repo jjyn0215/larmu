@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { newIdempotencyKey, type ApiClient } from '../api';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
+import { LoadProblem } from '../components/LoadProblem';
 import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
@@ -16,7 +17,8 @@ import { Orb } from './Orb';
 /** The token of `https://larmu.app/invite#<token>`: only in the fragment (never sent in a URL or logged, m4-api-gap 2.3). */
 const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 
-const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFound', 410: 'web.inv.gone', 429: 'web.inv.tooMany' };
+/** Why a preview failed, without the next step (the problem screen says that on its own line). */
+const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFoundWhy', 410: 'web.inv.goneWhy', 429: 'web.inv.tooMany' };
 
 /**
  * The invite token, in this page's memory only (review H1, `inviteToken.ts`): Firebase's sign-in popup sends `location.href`
@@ -52,7 +54,7 @@ export default function InvitePage({ route }: { route: RouteDef }) {
         <h1 tabIndex={-1}>{t(route.title)}</h1>
       </div>
       {token === 'bad' || token === 'none' ? (
-        <section className="panel glass invite-panel"><p className="notice-line problem" role="alert">{t(token === 'bad' ? 'web.inv.badLink' : 'web.inv.reopen')}</p></section>
+        <InviteProblem why={token === 'bad' ? 'web.inv.badLink' : 'web.inv.reopen'} />
       )
         : state.status !== 'signedIn' ? (
           signup ? <SignupPanel level={2} /> : (
@@ -77,8 +79,13 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
 
   if (preview.status === 'loading') return <p className="muted" role="status">{t('web.loading')}</p>;
   if (preview.status === 'error') {
-    const why = PREVIEW_ERRORS[preview.failure.status ?? 0] ?? 'web.loadFailed';
-    return <section className="panel glass invite-panel"><p className="notice-line problem" role="alert">{t(why)}</p></section>;
+    const why = PREVIEW_ERRORS[preview.failure.status ?? 0];
+    // Gone, not found or too many tries: this link and what next; anything else is the connection's or the server's.
+    if (why) {
+      return <InviteProblem why={why} next={why === 'web.inv.tooMany' ? undefined : 'web.inv.askNew'}
+        retry={why === 'web.inv.tooMany' ? preview.reload : undefined} />;
+    }
+    return <section className="panel glass invite-panel"><LoadProblem failure={preview.failure} onRetry={preview.reload} /></section>;
   }
   const p = preview.value;
   const days = Math.max(1, Math.ceil((Date.parse(p.expiresAt) - Date.now()) / 86_400_000));
@@ -100,7 +107,8 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
       }
       if (r.kind === 'REAUTH') return;
       setProblem(r.code === 'GROUP_FULL' ? t('web.inv.full') : r.code === 'GROUP_LIMIT_EXCEEDED' ? `${t('lim.grpTitle')} · ${t('lim.grpBody')}`
-        : r.status === 410 ? t('web.inv.gone') : r.status === 404 ? t('web.inv.notFound') : r.status === 429 ? t('web.inv.tooMany')
+        : r.status === 410 ? `${t('web.inv.goneWhy')} ${t('web.inv.askNew')}` : r.status === 404 ? `${t('web.inv.notFoundWhy')} ${t('web.inv.askNew')}`
+        : r.status === 429 ? t('web.inv.tooMany')
         : t('web.inv.joinFailed', { code: r.code }));
     } finally {
       setBusy(false);
@@ -132,6 +140,25 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
         </>
       )}
       {problem ? <p className="notice-line problem" role="alert">{problem}</p> : null}
+    </section>
+  );
+}
+
+/**
+ * An invite that cannot be used (design/web-v2 오류·빈 상태): a heading, why (announced), what to do about it — ask the person who
+ * invited for a new link — and the one action: try again when it was only too many tries, else back to the schedules.
+ */
+function InviteProblem({ why, next, retry }: { why: StringKey; next?: StringKey; retry?: () => void }) {
+  const t = useT();
+  return (
+    <section className="panel glass invite-panel" aria-labelledby="inv-problem">
+      <div className="empty-state">
+        <h2 id="inv-problem">{t('web.inv.cantUse')}</h2>
+        <p role="alert">{t(why)}</p>
+        {next ? <p>{t(next)}</p> : null}
+        {retry ? <Button onClick={retry}>{t('exp.retry')}</Button>
+          : <Button onClick={() => navigate('/schedules')}>{t('web.err.toSchedules')}</Button>}
+      </div>
     </section>
   );
 }

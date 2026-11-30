@@ -157,7 +157,10 @@ test('1200px: editing the name in the drawer, widened to 1440px (beside) and bac
   await expect(page.locator('.peek')).toHaveAttribute('data-mode', 'drawer');
   await expect(name).toBeFocused();
   await expect(name).toHaveValue('가족 아침 식사 2');
+  // The name was changed: Esc asks first (web v2 step 6); discarding closes it and focus returns to the row.
   await page.keyboard.press('Escape');
+  const ask = page.getByRole('alertdialog', { name: '저장하지 않은 변경이 있어요' });
+  await ask.getByRole('button', { name: '변경 버리기' }).click();
   await expect(page.locator('.peek')).toHaveCount(0);
   await expect(row).toBeFocused();
 });

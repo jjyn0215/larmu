@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import type { Alarm, Group } from '../api';
+import { LoadProblem } from '../components/LoadProblem';
 import { useT } from '../i18n/I18nProvider';
 import type { Loadable, PlanItem } from './data';
 import { isoDayOf, type Formats } from './format';
@@ -46,7 +47,7 @@ export function WeekCalendar({ week, today, plan, alarms, groups, f, showOff, on
         </label>
       </div>
       {plan.status === 'error' ? (
-        <p className="notice-line problem" role="alert">{t('web.loadFailed')} <button type="button" className="btn btn-text" onClick={onRetry}>{t('exp.retry')}</button></p>
+        <LoadProblem failure={plan.failure} onRetry={onRetry} />
       ) : null}
       <ol className="wcal" aria-label={t('web.calA11y')} aria-busy={plan.status === 'loading' || undefined}>
         {week.map((date) => {

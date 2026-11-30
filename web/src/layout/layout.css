@@ -123,8 +123,18 @@
 
 /* A one-time band above the page (design web.css .wband): after a sign-in that signed other browsers out. */
 .wband { margin-bottom: 14px; align-items: center; }
-.wband .grow { flex: 1 1 auto; min-width: 0; }
+.wband .grow { flex: 1 1 14rem; min-width: 0; } /* beside its icon; the buttons wrap below when narrow */
 .wband .btn { flex: none; }
 /* The terms and privacy policy right before “계정 만들기” (web v2 step 5). */
 .signup-links { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .signup-links a { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--accent-ink); font-weight: 600; }
+/* Missed alarms in one band (web v2 step 6): the count, “보기” for which and why, “닫기”. */
+.wband { flex-wrap: wrap; }
+.band-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.missed-list ul { margin: 6px 0 4px; padding: 0; list-style: none; }
+.missed-list li { padding: 2px 0; }
+.missed-list .num { font-weight: 650; margin-inline-end: 4px; }
+.missed-list p { margin: 4px 0 0; color: var(--ink-2); }
+.missed-list[hidden] { display: none; }
+.missed-band { align-items: flex-start; }
+.missed-band > .ic { margin-top: 2px; }

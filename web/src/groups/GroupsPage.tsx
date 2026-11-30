@@ -4,6 +4,7 @@ import { focusElement } from '../a11y/focus';
 import type { Alarm, Group, schemas } from '../api';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
+import { LoadProblem } from '../components/LoadProblem';
 import { Icon } from '../components/Icon';
 import { useI18n } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
@@ -152,7 +153,7 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
         </div>
       </div>
       {groups.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
-        : groups.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={groups.reload}>{t('exp.retry')}</Button></p>
+        : groups.status === 'error' ? <LoadProblem failure={groups.failure} onRetry={groups.reload} />
         : !group ? (
           // No group: what to do next — open the invite link that was received; groups are made in the app (design/web-v2 오류·빈 상태).
           <section className="panel glass" aria-labelledby="no-groups">
@@ -190,7 +191,8 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
                   <GroupStatus page={occ} members={shownDetail?.members ?? []} color={group.color} groupId={gid} me={profile.userId} f={f} onRetry={occ.reload} />
                 ) : tab === 'members' ? (
                   shownDetail ? <GroupMembers api={api} group={group} detail={shownDetail} alarms={groupAlarms} me={profile.userId} f={f} onDetail={onDetail} onReload={reloadGroup} />
-                    : <p className="muted" role="status">{t(detail.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>
+                    : detail.status === 'error' ? <LoadProblem failure={detail.failure} onRetry={detail.reload} />
+                    : <p className="muted" role="status">{t('web.loading')}</p>
                 ) : (
                   <GroupAlarms api={api} group={group} alarms={groupAlarms} f={f} part={part} onAlarm={onAlarm} onGroup={onGroup} onReload={reloadGroup} />
                 )}

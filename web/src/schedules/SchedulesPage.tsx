@@ -3,6 +3,8 @@ import { fetchPlan, newIdempotencyKey, type Alarm, type SchedulePlan } from '../
 import { focusElement } from '../a11y/focus';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
+import { LoadProblem } from '../components/LoadProblem';
 import { Segmented } from '../components/Segmented';
 import { useI18n } from '../i18n/I18nProvider';
 import { useShellStatus } from '../layout/shellStatus';
@@ -10,7 +12,7 @@ import { useToast } from '../layout/Toaster';
 import { useIsMobileBrowser, useMediaQuery } from '../platform/media';
 import { isOnline, useOnline } from '../platform/online';
 import { useWidthAtLeast } from '../platform/useWidth';
-import { navigate, useSearchParam } from '../router/router';
+import { leaveFreely, navigate, setLeaveGuard, useSearchParam } from '../router/router';
 import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { ApplyNote } from './ApplyNote';
@@ -108,7 +110,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     }
     const alarm = alarmsById.get(peek);
     if (!alarm) {
-      if (alarms !== null) { toast.show(t('web.alarmGone')); closePeek(); }
+      if (alarms !== null) { toast.show(t('web.alarmGone')); leaveFreely(closePeek); } // gone: nothing left to save
       return;
     }
     setEdit((e) => {
@@ -121,6 +123,30 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       return fresh(alarm);
     });
   }, [peek, alarmsById]);
+
+  /**
+   * Unsaved changes in the peek (step 3 carried over, design/web-v2 일정 피크 “이탈 확인”): closing it, opening another alarm,
+   * another page, Back, or closing the browser tab asks first. “계속 편집” keeps everything as it was.
+   */
+  const dirty = peek !== null && edit !== null && !sameContent(edit.draft, edit.base);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const [leaving, setLeaving] = useState<{ go(): void } | null>(null);
+  useEffect(() => {
+    if (!dirty) return;
+    const off = setLeaveGuard({
+      blocks: (to) => to.pathname !== route.path || new URLSearchParams(to.search).get('peek') !== peek,
+      ask: (go) => setLeaving({ go }),
+    });
+    const onUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onUnload);
+    return () => { off(); window.removeEventListener('beforeunload', onUnload); };
+  }, [dirty, peek, route.path]);
+  /** The peek's close (button, Esc, the scrim): asked here, so its history entry stays as it was when the person keeps editing. */
+  const requestClose = useCallback(() => {
+    if (dirtyRef.current) setLeaving({ go: () => leaveFreely(closePeek) });
+    else closePeek();
+  }, [closePeek]);
 
   // ------------------------------------------------------------------ writes (online only, CAS)
   const [saving, setSaving] = useState(false);
@@ -155,7 +181,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       if (result.ok) {
         const saved = result.value;
         afterWrite(saved);
-        if (!alarm) { pendingEdit.current = fresh(saved); openPeek(saved.definition.alarmId); }
+        if (!alarm) { pendingEdit.current = fresh(saved); leaveFreely(() => openPeek(saved.definition.alarmId)); } // saved: the new alarm's peek
         else setEdit((e) => (e && e.alarmId === saved.definition.alarmId && (toggle === undefined || sameContent(e.draft, e.base)) ? fresh(saved) : e));
         toast.show(t(toggle === undefined ? 'web.savedToast' : toggle ? 'web.on' : 'web.off'));
         return true;
@@ -292,9 +318,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
 
       <section ref={setPanel} className="panel glass sched-panel" aria-labelledby="sched-title" aria-busy={loading || undefined} onFocus={onPanelFocus}>
         {data.alarms.status === 'error' && alarms === null ? (
-          <p className="notice-line problem" role="alert">
-            {t('web.loadFailed')} <Button variant="text" onClick={data.alarms.reload}>{t('exp.retry')}</Button>
-          </p>
+          <LoadProblem failure={data.alarms.failure} onRetry={data.alarms.reload} />
         ) : loading ? (
           <p className="muted" role="status">{t('web.loading')}</p>
         ) : mode === 'calendar' ? (
@@ -317,10 +341,16 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         <Suspense fallback={null}><SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}
           edit={edit} f={f} view={view} online={online} saving={saving} ringHere={ringHere}
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
-          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={closePeek}
+          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={requestClose}
           onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
           partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} returnFallback={peekReturn} /></Suspense>
       ) : null}
+
+      <Dialog open={leaving !== null} role="alertdialog" onClose={() => setLeaving(null)} title={t('web.leave.title')} description={t('web.leave.body')}
+        actions={<>
+          <Button onClick={() => setLeaving(null)}>{t('web.leave.stay')}</Button>
+          <Button variant="danger-solid" onClick={() => { const next = leaving; setLeaving(null); next?.go(); }}>{t('web.leave.discard')}</Button>
+        </>} />
 
       {conflicted.current ? (
         <Suspense fallback={null}>

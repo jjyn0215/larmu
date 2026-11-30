@@ -2,7 +2,8 @@
  * Development-only stand-in for `/api/v1` and Google sign-in (`?mock` in a dev build; never in production). Sample data in
  * the shape of the server DTOs so the web can be run, tried and screenshotted without a server or a Google account.
  * `?mock=out` starts signed out, `?mock=new` signs in as a Google account without a Larmu account (web sign-up), `?mock=conflict` answers the first save of “가족 아침 식사” with 409, `?mock=nodel` refuses the
- * account deletion (503) so its failure state can be seen, `?mock=nogroups` belongs to no group (the empty groups page). The occurrence
+ * account deletion (503) so its failure state can be seen, `?mock=nogroups` belongs to no group (the empty groups page), `?mock=down`
+ * answers the lists 503 (the server's trouble) and `?mock=gone` an invite preview 410 (expired, revoked or used up). The occurrence
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
  */
 import { serverRingerRegistration } from '../ringing/registration';
@@ -143,6 +144,9 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     const path = url.pathname.replace(/^\/api\/v1/, '');
     const method = init?.method ?? 'GET';
     const body = init?.body ? JSON.parse(String(init.body)) as Json : {};
+    // Web v2 step 6: what a failure looks like — the lists (not the session or the profile) 503, an invite preview 410.
+    if (mode === 'down' && method === 'GET' && /^\/(alarms|plan|groups|devices)(\/|$|\?)/.test(path)) return error(503, 'UNAVAILABLE');
+    if (mode === 'gone' && path === '/invites/preview') return error(410, 'INVITE_GONE');
     // `?mock=new`: this Google account has no Larmu account until the web sign-up (POST /account/enroll).
     if (path === '/account/enroll' && method === 'POST') { enrolled = true; Object.assign(profile, { displayName: String(body.displayName) }); return json(200, profile); }
     if (path === '/sessions/web' && method === 'POST') {

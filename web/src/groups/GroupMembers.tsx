@@ -4,6 +4,7 @@ import { newIdempotencyKey, type Alarm, type ApiClient, type Group, type schemas
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
+import { LoadProblem } from '../components/LoadProblem';
 import { RoleMenu, type GroupRole } from '../components/RadioMenu';
 import { Table } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
@@ -202,7 +203,8 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
             })}
           </ul>
         )
-      ) : <p className="muted small mt">{t(list.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}
+      ) : list.status === 'error' ? <LoadProblem className="mt" failure={list.failure} onRetry={list.reload} />
+        : <p className="muted small mt">{t('web.loading')}</p>}
       {/* How links work in one line; its rules folded, so the members come right after (step 4 carried over). */}
       <p className="muted small mt">{t('il.body')}</p>
       <details className="more-inline">
