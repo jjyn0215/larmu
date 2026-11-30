@@ -21,6 +21,7 @@ import app.larmu.shared.domain.MemberReducer
 import app.larmu.shared.domain.MemberStatus
 import app.larmu.shared.domain.MonotonicSnooze
 import app.larmu.shared.domain.Outcome
+import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.domain.PlannedOccurrence
 import app.larmu.shared.domain.ReceiverConsent
@@ -1288,8 +1289,19 @@ class EngineCore(
         if (joined in TAKEN) alarm.ringsHere?.let { bindHere(ledger, s, id, it, alarm.bindingRevision, now, restored) }
         // The restored server has no binding of this device for it: neither does this one (the next write goes on 0).
         if (restored && alarm.bindingRevision == null) ledger.forgetBindingRevision(s.ns, id)
+        // S1-d9 (14.14): a record is followed. My own state the server holds (a snooze or dismissal reported, e.g. one made on
+        // the importing device) goes into the ledger first, on its occurrence as the plan has it: the bound keeps the plan from
+        // making a past occurrence anew, so without the row the reconcile would not see it and the state would be dropped.
+        val recorded = if (!eligible(ledger, s, id)) emptySet() else alarm.ownStates.filter { (_, state) -> state.kind != OwnKind.NONE }
+            .mapNotNullTo(mutableSetOf()) { (occurrenceId, state) ->
+                if (ledger.occurrence(s.ns, occurrenceId) != null) return@mapNotNullTo null
+                val o = ledger.recordedOccurrence(s.ns, id, s.userId, occurrenceId, now) ?: return@mapNotNullTo null
+                ledger.reduceMember(s.ns, initialMember(ledger, s, o), MemberEvent.ServerState("$eventId:state:$occurrenceId", alarm.membershipEpoch, state, now))
+                occurrenceId
+            }
         reconcileAndApply(ledger, s, id, now)
         alarm.ownStates.forEach { (occurrenceId, state) ->
+            if (occurrenceId in recorded) return@forEach
             ledger.occurrence(s.ns, occurrenceId)?.let {
                 memberEvent(ledger, s, ledger.planned(it), MemberEvent.ServerState("$eventId:state:$occurrenceId", alarm.membershipEpoch, state, now), now)
             }

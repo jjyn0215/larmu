@@ -232,6 +232,33 @@ class EngineImportTest {
         assertTrue(occ(wake, "2026-10-21T07:00") in rig.os.armed.keys, "tomorrow rings")
     }
 
+    /**
+     * S1-d9 (14.14 "기록이 있으면 따른다"): 07:00 rang on the importing device and was snoozed there, reported after the import.
+     * Signed in again here at 07:05, the server's own state of that occurrence is a record: the snooze is followed (07:10 rings
+     * again), though the bound keeps the plan from making 07:00 anew. A dismissal recorded the same way stays closed.
+     */
+    @Test fun aSnoozeTheServerRecordedBeforeTheBoundIsFollowed() {
+        signedIn()
+        rig.advance(kst("2026-10-20T07:05") - rig.clock.now)
+        val wake = "4b3f8a52-1f0c-4a8e-9a43-3c1b2d0e7a11"
+        val today = occ(wake, "2026-10-20T07:00")
+        val definition = AlarmDefinition(wake, AlarmScope.PERSONAL, user, null, "Wake", 1, ScheduleVersion(1, kst("2026-10-01T00:00"), daily),
+            ringableFrom = kst("2026-10-20T07:02"))
+        val snoozed = app.larmu.shared.domain.OwnState(app.larmu.shared.domain.OwnKind.SNOOZED, kst("2026-10-20T07:10"), 1, 0, 1, kst("2026-10-20T07:01"), "a-1")
+        rig.core.applySnapshot(user, app.larmu.sync.AccountSnapshot(60, 1, device, true, emptyList(), listOf(ServerAlarm(definition, ownStates = listOf(today to snoozed))), emptyList()))
+        assertEquals(kst("2026-10-20T07:10"), rig.os.at(today), "the reported snooze rings again here")
+        assertEquals(MemberStatus.SNOOZED, rig.ledger.loadMember(ns, today, user)?.status(rig.clock.now))
+        assertTrue(rig.ringing.active.isEmpty())
+
+        val other = "5c4e9b63-2a1d-4b9f-8b54-4d2c3e1f8b22"
+        val dismissed = app.larmu.shared.domain.OwnState(app.larmu.shared.domain.OwnKind.DISMISSED, null, 0, 0, 1, kst("2026-10-20T07:01"), "a-2")
+        val closed = definition.copy(id = other)
+        rig.core.applyAccountChange(user, "e-2", AccountChange.AlarmUpserted(ServerAlarm(closed, ownStates = listOf(occ(other, "2026-10-20T07:00") to dismissed))))
+        assertEquals(MemberStatus.DISMISSED, rig.ledger.loadMember(ns, occ(other, "2026-10-20T07:00"), user)?.status(rig.clock.now))
+        assertFalse(occ(other, "2026-10-20T07:00") in rig.os.armed.keys)
+        assertTrue(occ(other, "2026-10-21T07:00") in rig.os.armed.keys)
+    }
+
     /** S1-d9: joined a group alarm at 07:03 — its 07:00 was before I took part: no late ring here. */
     @Test fun aGroupAlarmDoesNotRingWhatCameBeforeIJoined() {
         signedIn()

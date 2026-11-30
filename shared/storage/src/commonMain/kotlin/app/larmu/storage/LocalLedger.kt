@@ -24,6 +24,7 @@ import app.larmu.shared.domain.MemberOccurrence
 import app.larmu.shared.domain.MemberReducer
 import app.larmu.shared.domain.MemberStatus
 import app.larmu.shared.domain.MonotonicSnooze
+import app.larmu.shared.domain.OccurrencePlanner
 import app.larmu.shared.domain.Outcome
 import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.OwnState
@@ -35,6 +36,7 @@ import app.larmu.shared.domain.ReconcileDecision
 import app.larmu.shared.domain.Reconciler
 import app.larmu.shared.domain.ReconsentCas
 import app.larmu.shared.domain.RevisionGuard
+import app.larmu.shared.domain.RingingContract
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
@@ -53,6 +55,7 @@ import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
 
 /** What a join carries besides taking part ([LocalLedger.writeJoin]): null keeps the snooze length known; a consent only after the two-step sheet. */
 data class JoinWish(
@@ -928,6 +931,24 @@ class LocalLedger(
     fun planned(row: Occurrence): PlannedOccurrence = row.toPlanned()
 
     /**
+     * S1-d9 (14.14 "기록이 있으면 따른다"): occurrence [occurrenceId] of [alarmId] as a record kept elsewhere names it — the
+     * server's own state of [userId] — written here as its plan has it when no row is here yet, so the [Reconciler] judges it
+     * as recorded: the bound ([ScheduleTimeline.ringableFrom]) keeps the plan from making a past one anew. Null when the plan
+     * has no such occurrence that is not expired yet (nothing left to follow).
+     */
+    fun recordedOccurrence(ns: String, alarmId: String, userId: String, occurrenceId: String, now: Instant): PlannedOccurrence? {
+        occurrence(ns, occurrenceId)?.let { return it.toPlanned() }
+        val timeline = timeline(ns, alarmId, userId) ?: return null
+        val o = OccurrencePlanner.plan(timeline, now - RingingContract.OCCURRENCE_EXPIRY, now + 1.milliseconds)
+            .firstOrNull { it.id == occurrenceId } ?: return null
+        occ.insertOccurrenceIfAbsent(newOccurrence(ns, o, now.toEpochMilliseconds()))
+        return o
+    }
+
+    private fun newOccurrence(ns: String, o: PlannedOccurrence, nowMs: Long) = Occurrence(ns, o.id, o.alarmId, o.scheduleVersion,
+        o.plannedAt.toEpochMilliseconds(), o.localDate.toString(), "ARMED", o.plannedAt.toEpochMilliseconds(), AppliedState.NONE.name, null, null, null, nowMs)
+
+    /**
      * Runs the shared [Reconciler] for one alarm and stores the desired reservation state in the same
      * transaction. MARK_MISSED/TIME_OUT are applied to the member state immediately; cancelled/finalized rows
      * are tombstones that later runs cannot re-arm. Returns the decisions for the platform adapter.
@@ -954,8 +975,7 @@ class LocalLedger(
         decisions.forEach { d ->
             val o = d.occurrence
             if (d.action == ReconcileAction.NONE && o.id !in known) return@forEach
-            occ.insertOccurrenceIfAbsent(Occurrence(ns, o.id, o.alarmId, o.scheduleVersion, o.plannedAt.toEpochMilliseconds(), o.localDate.toString(),
-                "ARMED", o.plannedAt.toEpochMilliseconds(), AppliedState.NONE.name, null, null, null, nowMs))
+            occ.insertOccurrenceIfAbsent(newOccurrence(ns, o, nowMs))
             val base = ledger.firstOrNull { it.occurrence.id == o.id }?.member ?: MemberOccurrence(o.id, userId, o.plannedAt, null)
             when (d.action) {
                 ReconcileAction.REGISTER, ReconcileAction.LATE_RING, ReconcileAction.RESUME_RING ->

@@ -3,6 +3,7 @@ package app.larmu.storage
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.datetime.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -327,8 +328,39 @@ class LedgerMigrationTest {
         JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
             d.execute(null, m0Schema, 0)
             AlarmDatabase.Schema.migrate(d, 1, 12)
+            val (ns, a, u, g) = listOf("account:22222222-2222-4222-8222-222222222222", "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                "22222222-2222-4222-8222-222222222222", "99999999-9999-4999-8999-999999999999")
+            // v12 rows: a group alarm (its version) and my participation with every column off its default.
+            d.execute(null, "INSERT INTO alarm_definition VALUES ('$ns', '$a', 'GROUP', NULL, '$g', 'Study', 3, 2, NULL, 'LOCAL_PENDING', 2)", 0)
+            d.execute(null, "INSERT INTO schedule_version VALUES ('$ns', '$a', 2, 1000, '07:30', 31, 'Asia/Seoul', '2026-10-20', NULL, 1)", 0)
+            d.execute(null, "INSERT INTO consent_state VALUES ('$ns', '$a', '$u', 1, 4, 2, 15, 'CONSENTED_GROUP', 'SELF_DEVICES', 1, 0, 5, 6, " +
+                "1, 0, 3, 0, 0, 0, 1, 'EXPLICIT', 1, 0)", 0)
             AlarmDatabase.Schema.migrate(d, 12, AlarmDatabase.Schema.version)
             assertEquals(fresh, d.schema())
+            val ledger = LocalLedger(AlarmDatabase(d))
+
+            val definition = ledger.loadRecord(ns, a)!!.definition!!
+            assertEquals(listOf("GROUP", g, "Study", "3", "07:30", "31", "null"),
+                listOf(definition.scope.name, definition.groupId, definition.title, "${definition.revision}", "${definition.schedule.rule.localTime}",
+                    "${definition.schedule.rule.weekdays.bits}", "${definition.ringableFrom}"))
+            assertEquals(listOf("LOCAL_PENDING|2|null"), d.strings("SELECT sync_state, base_revision, ringable_from_ms FROM alarm_definition", 3))
+
+            val consent = ledger.loadConsent(ns, a, u)!!
+            val p = consent.confirmed
+            assertEquals(listOf("true", "4", "2", "15", "CONSENTED_GROUP", "SELF_DEVICES", "true", "false", "5", "6", "null"),
+                listOf(p.optedIn, p.revision, p.membershipEpoch, p.snoozeMinutes, p.dismissScope, p.snoozeScope, p.allowRemoteDismiss,
+                    p.allowRemoteSnooze, p.dismissConsentEpoch, p.snoozeConsentEpoch, p.optedInAt).map { "$it" })
+            val grantColumns = "pending_grant_dismiss, pending_grant_snooze, grant_base_revision, grant_base_allow_dismiss, grant_base_allow_snooze, " +
+                "grant_revoked_dismiss, grant_revoked_snooze, source, unmet_dismiss, unmet_snooze, opted_in_at_ms"
+            assertEquals(listOf("1|0|3|0|0|0|1|EXPLICIT|1|0|null"), d.strings("SELECT $grantColumns FROM consent_state", 11))
+
+            // The new columns are written and read like the rest.
+            val came = Instant.parse("2026-10-20T00:00:00Z")
+            ledger.saveDefinition(ns, definition.copy(revision = 4, ringableFrom = came))
+            assertEquals(came, ledger.loadRecord(ns, a)!!.definition!!.ringableFrom)
+            val joined = Instant.parse("2026-10-20T01:00:00Z")
+            ledger.replaceServerConsent(ns, p.copy(revision = 5, optedInAt = joined))
+            assertEquals(joined, ledger.loadConsent(ns, a, u)!!.confirmed.optedInAt)
         }
     }
 }
