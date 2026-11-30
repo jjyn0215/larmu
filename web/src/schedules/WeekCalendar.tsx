@@ -24,6 +24,8 @@ export interface WeekCalendarProps {
  * Week view (design web-cal, Notion calendar re-drawn on the sky): the server's occurrences placed on the day the server
  * says they fall on in the display zone (`displayLocalDate` — an alarm in another zone can land on another day). The web
  * never plans: alarms that are off have no occurrences, so “show off” can only add the ones I have not joined.
+ * Seven columns where the panel is wide enough, otherwise the same week as a list of days, each alarm on one line and an empty
+ * day saying so in a word (CSS container query, web v2 step 3).
  */
 export function WeekCalendar({ week, today, plan, alarms, groups, f, showOff, onShowOff, onOpen, onRetry, now }: WeekCalendarProps) {
   const t = useT();
@@ -35,7 +37,7 @@ export function WeekCalendar({ week, today, plan, alarms, groups, f, showOff, on
     byDay.get(item.displayLocalDate)?.push(item);
   }
   return (
-    <div>
+    <div className="wcal-box">
       <div className="wcal-top">
         <strong>{t('web.weekOf', { from: f.dayLabel(week[0]), to: f.dayLabel(week[week.length - 1]) })}</strong>
         <label className="checkrow small" htmlFor={offId}>
@@ -59,7 +61,7 @@ export function WeekCalendar({ week, today, plan, alarms, groups, f, showOff, on
                 <span className="n num">{dayNumber}</span>
                 <span className="sr-only">{f.dayLabel(date)}</span>
               </h3>
-              {list.length === 0 ? <span className="ev-empty" aria-hidden="true">·</span> : (
+              {list.length === 0 ? <span className="ev-empty"><span className="ev-dot" aria-hidden="true">·</span><span className="ev-none">{t('web.cal.none')}</span></span> : (
                 <ul className="wcal-evs">
                   {list.map((item) => {
                     const alarm = alarms.get(item.alarmId);

@@ -4,7 +4,7 @@
    1280px screen) a top bar's menu button opens the nav as a modal drawer. Web-only layout values (no contract tokens). */
 
 .shell { --banner-h: 0px; --web-nav-wide: 224px; --web-nav-rail: 72px; --web-header-height: 56px; --web-content-max: 1280px;
-  --web-drawer-max: 320px; --web-gutter: 32px;
+  --web-drawer-max: 320px; --web-peek-width: 400px; --web-gutter: 32px;
   position: relative; isolation: isolate; min-height: 100vh; min-height: 100dvh; display: grid;
   grid-template-columns: var(--web-nav-wide) minmax(0, 1fr); grid-template-rows: auto 1fr; color: var(--ink); font-size: var(--fs-body-s); line-height: 1.45; }
 .shell[data-nav='rail'] { grid-template-columns: var(--web-nav-rail) minmax(0, 1fr); }
@@ -86,7 +86,7 @@
 .web-cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
 
 /* Side peek as a column next to the content on wide screens (narrower, it is a modal drawer or sheet: SidePeek). */
-.web-body:has(.peek[data-mode='side']) { grid-template-columns: minmax(0, 1fr) 420px; }
+.web-body:has(.peek[data-mode='side']) { grid-template-columns: minmax(0, 1fr) var(--web-peek-width); }
 
 @media (max-width: 1199px) { .shell { --web-gutter: 24px; } }
 @media (max-width: 599px) {

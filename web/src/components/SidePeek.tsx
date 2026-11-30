@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { focusElement } from '../a11y/focus';
 import { useModal } from '../a11y/useModal';
 import { useT } from '../i18n/I18nProvider';
-import { NARROW, useMediaQuery } from '../platform/media';
+import { useMediaQuery } from '../platform/media';
+import { useElementWidth } from '../platform/useWidth';
 import { IconButton } from './Button';
 import { Icon, type IconName } from './Icon';
 
@@ -24,14 +25,28 @@ export interface SidePeekProps {
   focusKey?: string;
 }
 
-/** How the peek sits: a column beside the table (≥1100px), a modal drawer from the end edge (769–1099px), a full sheet (≤768px). */
+/**
+ * How the peek sits (design/web-v2 관리 레이아웃): a 400px column beside the content when the page body (the side nav
+ * aside) is at least [PEEK_SIDE_MIN] wide — the content keeps 540px or more — a modal drawer from the end edge (at most 480px)
+ * below that, and a full-height sheet up to 599px.
+ */
 export type PeekMode = 'side' | 'drawer' | 'sheet';
 
+/** Up to this the peek is a full-height editing sheet. */
+export const PEEK_SHEET = '(max-width: 599px)';
+/** Page body width (beside the side nav) from which the peek sits beside the content. */
+export const PEEK_SIDE_MIN = 980;
 /**
- * Below this the peek no longer fits beside the table: with the 236px nav, a 420px panel would cover most of the
- * content (WCAG 2.2 2.4.11 — focus must not hide under it), so it becomes modal.
+ * Where the body cannot be measured (no ResizeObserver): modal below this viewport width, the nearest the media query can
+ * say (1280px less the wide 224px nav leaves 1056px; 1200px with it, 976px).
  */
-export const PEEK_MODAL = '(max-width: 1099px)';
+export const PEEK_MODAL = '(max-width: 1279px)';
+
+/** The mode for a [sheet]-width screen and a measured [bodyWidth] (null: unmeasured, then [modalFallback]). */
+export function peekMode(sheet: boolean, bodyWidth: number | null, modalFallback: boolean): PeekMode {
+  if (sheet) return 'sheet';
+  return (bodyWidth !== null ? bodyWidth < PEEK_SIDE_MIN : modalFallback) ? 'drawer' : 'side';
+}
 
 /**
  * Side peek (Notion-style document panel, README “웹 사이드 피크”): on wide screens a non-modal `region` beside the table
@@ -42,9 +57,11 @@ export const PEEK_MODAL = '(max-width: 1099px)';
 export function SidePeek({ label, title, meta, onClose, children, footer, focusKey }: SidePeekProps) {
   const t = useT();
   const slot = useContext(PeekSlotContext);
-  const narrow = useMediaQuery(NARROW);
+  const sheet = useMediaQuery(PEEK_SHEET);
   const covering = useMediaQuery(PEEK_MODAL);
-  const mode: PeekMode = narrow ? 'sheet' : covering ? 'drawer' : 'side';
+  // The slot sits in the page body (AppShell .web-body), whose width does not change with the peek beside it.
+  const bodyWidth = useElementWidth(slot?.parentElement);
+  const mode = peekMode(sheet, bodyWidth, covering);
   const modal = mode !== 'side';
   const layer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -100,10 +117,13 @@ export function SidePeek({ label, title, meta, onClose, children, footer, focusK
   return slot ? createPortal(content, slot) : content;
 }
 
-/** Property row of the peek: icon + name on the start side, value (text or control) on the end side. */
-export function PeekProp({ icon, label, children, labelId }: { icon: IconName; label: ReactNode; children: ReactNode; labelId?: string }) {
+/**
+ * Property row of the peek: icon + name on the start side, value (text or control) on the end side — or, [stack]ed, the name
+ * above a value that needs the whole width (the seven day buttons on one line, web v2 step 3).
+ */
+export function PeekProp({ icon, label, children, labelId, stack }: { icon: IconName; label: ReactNode; children: ReactNode; labelId?: string; stack?: boolean }) {
   return (
-    <div className="prop">
+    <div className={stack ? 'prop prop-stack' : 'prop'}>
       <span className="pk" id={labelId}><Icon name={icon} size={18} />{label}</span>
       <div className="pv">{children}</div>
     </div>

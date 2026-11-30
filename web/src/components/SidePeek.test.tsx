@@ -7,9 +7,8 @@ import { media, renderUi } from '../test/dom';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 import { RoleMenu, type GroupRole } from './RadioMenu';
-import { PEEK_MODAL, PeekProp, SidePeek } from './SidePeek';
+import { PEEK_MODAL, PEEK_SHEET, PEEK_SIDE_MIN, PeekProp, SidePeek, peekMode } from './SidePeek';
 import { Switch } from './Switch';
-import { NARROW } from '../platform/media';
 
 function Harness() {
   const [open, setOpen] = useState(false);
@@ -82,8 +81,8 @@ describe('SidePeek (non-modal region beside the table)', () => {
     expect(document.activeElement).toBe(other);
   });
 
-  it('≤768px: a full-screen modal dialog with the page behind inert', () => {
-    media.set('(max-width: 768px)', true);
+  it('≤599px: a full-screen modal dialog with the page behind inert', () => {
+    media.set(PEEK_SHEET, true);
     renderUi(<Harness />, { lang: 'en' });
     const opener = openPeek();
     const sheet = screen.getByRole('dialog', { name: 'Family breakfast' });
@@ -140,7 +139,7 @@ describe('SidePeek between 769 and 1099px (modal drawer: nothing focusable hides
 });
 
 describe('SidePeek with layers inside it', () => {
-  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', NARROW]] as const)('%s: Esc in a dialog opened from the peek closes only the dialog', async (_mode, query) => {
+  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', PEEK_SHEET]] as const)('%s: Esc in a dialog opened from the peek closes only the dialog', async (_mode, query) => {
     if (query) media.set(query, true);
     renderUi(<Harness />, { lang: 'en' });
     const opener = openPeek();
@@ -161,7 +160,7 @@ describe('SidePeek with layers inside it', () => {
     expect(opener.closest('[inert]')).toBeNull();
   });
 
-  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', NARROW]] as const)('%s: Esc in the role menu closes only the menu', (_mode, query) => {
+  it.each([['side', null], ['drawer', PEEK_MODAL], ['sheet', PEEK_SHEET]] as const)('%s: Esc in the role menu closes only the menu', (_mode, query) => {
     if (query) media.set(query, true);
     renderUi(<Harness />, { lang: 'en' });
     const opener = openPeek();
@@ -177,3 +176,17 @@ describe('SidePeek with layers inside it', () => {
     expect(document.activeElement).toBe(opener);
   });
 });
+
+describe('web v2 step 3: where the peek sits', () => {
+  it('beside the content from a 980px body, a drawer below, a sheet up to 599px; unmeasured, the media query', () => {
+    expect(peekMode(false, PEEK_SIDE_MIN, true)).toBe('side');
+    expect(peekMode(false, 1216, false)).toBe('side'); // 1440px with the wide nav
+    expect(peekMode(false, 976, false)).toBe('drawer'); // 1200px with the wide nav
+    expect(peekMode(false, 952, false)).toBe('drawer'); // 1024px folded
+    expect(peekMode(false, 1128, false)).toBe('side'); // 1200px folded
+    expect(peekMode(true, 1216, false)).toBe('sheet');
+    expect(peekMode(false, null, true)).toBe('drawer');
+    expect(peekMode(false, null, false)).toBe('side');
+  });
+});
+

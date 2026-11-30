@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { z } from 'zod';
 import type { Alarm, ApiClient, Group, schemas, ViewQuery } from '../api';
 import { Button } from '../components/Button';
@@ -85,6 +85,15 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const devices = useLoad<AlarmDeviceList | null>(async () => (alarm ? api.alarmDevices(alarm.definition.alarmId) : { ok: true as const, status: 200, replayed: false, value: null }),
     [alarm?.definition.alarmId, alarm?.definition.revision]);
   const { resync, busy: resyncing } = useResync(api);
+  /*
+   * “Next rings and devices” is folded, but opens by itself when a device could not schedule the alarm (its resend must not
+   * hide). Once open it stays until the person folds it — also after a resend succeeds, so focus never ends in a folded box.
+   */
+  const alarmKey = alarm?.definition.alarmId ?? null;
+  const failed = devices.status === 'ok' && !!devices.value?.devices.some((x) => x.applyState === 'FAILED');
+  const [more, setMore] = useState({ key: alarmKey, open: false, chosen: false });
+  if (more.key !== alarmKey) setMore({ key: alarmKey, open: false, chosen: false });
+  else if (failed && !more.open && !more.chosen) setMore({ ...more, open: true });
 
   const meta = alarm
     ? `${isPersonal(alarm) ? t('badge.personal') : group?.name ?? t('badge.groupOf', { name: '—' })} · rev ${alarm.definition.revision}`
@@ -114,7 +123,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
           </div>
         ) : <span className="tm thin">{f.wallTime(d.localTime)}</span>}
       </PeekProp>
-      <PeekProp icon="calendar" label={t('web.p.repeat')}>
+      <PeekProp icon="calendar" label={t('web.p.repeat')} stack>
         <div className="days sm" role="group" aria-label={t('edit.repeatDays')}>
           {f.week.map((day) => {
             const on = hasDay(d.weekdays, day);
@@ -150,12 +159,20 @@ export function SchedulePeek(props: SchedulePeekProps) {
                 label={`${alarm.definition.title} ${t('sw.join')}`} onChange={onJoin} />}
         </PeekProp>
       ) : null}
-      {alarm && !isPersonal(alarm) ? <ConsentRows alarm={alarm} online={online} busy={partBusy} onRevoke={onRevoke} /> : null}
       {alarm && ringHere !== 'hidden' ? <RingHereRow userId={userId} alarm={alarm} on={ringHere === 'on'} onSetup={onRingSetup}
         onChanged={(v) => toast.show(t(v ? 'wrp.alarmOn' : 'wrp.alarmOff'))} /> : null}
+      {/* Scopes and remote consent behind “advanced” (design/web-v2 일정 피크): read and turned off here, turned on in the app. */}
+      {alarm && !isPersonal(alarm) ? (
+        <details className="peek-more">
+          <summary><span>{t('web.p.advanced')}</span><Icon name="chevDown" size={20} /></summary>
+          <ConsentRows alarm={alarm} online={online} busy={partBusy} onRevoke={onRevoke} />
+        </details>
+      ) : null}
 
       {alarm ? (
-        <>
+        <details className="peek-more" open={more.key === alarmKey && more.open}
+          onToggle={(e) => { const open = e.currentTarget.open; setMore((m) => (m.open === open ? m : { key: alarmKey, open, chosen: true })); }}>
+          <summary><span>{t('web.p.applyMore')}</span><Icon name="chevDown" size={20} /></summary>
           <h3>{t('web.p.next')}</h3>
           {plan.status === 'ok' && plan.value ? (
             plan.value.occurrences.length ? (
@@ -187,7 +204,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
             ) : <p className="muted small">{t('web.noAlarmDevices')}</p>
           ) : <p className="muted small">{t(devices.status === 'error' ? 'web.loadFailed' : 'web.loading')}</p>}
           <p className="muted small">{t('st.notRingLong')}</p>
-        </>
+        </details>
       ) : null}
     </SidePeek>
   );

@@ -25,6 +25,11 @@ const PAGES: { name: string; url: string; ready(page: Page): Promise<unknown>; o
     name: 'schedule editor', url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
     open: (p) => p.getByRole('button', { name: '새 개인 일정' }).first().click(),
   },
+  {
+    name: 'schedule peek', url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
+    open: (p) => p.getByRole('button', { name: /사이드 피크로 열기/ }).first().click(),
+  },
+  { name: 'week', url: '/schedules?mock=1&view=calendar', ready: (p) => p.getByRole('list', { name: '이번 주 일정' }).waitFor() },
   { name: 'groups', url: '/groups?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'devices', url: '/devices?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'account', url: '/account?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },

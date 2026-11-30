@@ -6,8 +6,9 @@ import { Segmented } from '../components/Segmented';
 import { useI18n } from '../i18n/I18nProvider';
 import { useShellStatus } from '../layout/shellStatus';
 import { useToast } from '../layout/Toaster';
-import { useIsMobileBrowser } from '../platform/media';
+import { useIsMobileBrowser, useMediaQuery } from '../platform/media';
 import { isOnline, useOnline } from '../platform/online';
+import { useElementWidth } from '../platform/useWidth';
 import { navigate, useSearchParam } from '../router/router';
 import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
@@ -16,7 +17,7 @@ import { blankContent, contentOf, ruleOf, sameContent, type Content } from './co
 import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData, type ApplyKind } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
 import type { PeekEdit } from './SchedulePeek';
-import { ScheduleTable } from './ScheduleTable';
+import { ScheduleList, ScheduleTable } from './ScheduleTable';
 import { StatusIcon } from './StatusLine';
 import { usePeek } from './usePeek';
 import { WeekCalendar } from './WeekCalendar';
@@ -35,6 +36,11 @@ const fresh = (a: Alarm): PeekEdit => ({ alarmId: a.definition.alarmId, base: co
 
 /** Plain date at 00:00 UTC as an instant: a window edge wide enough for any display zone (±14 h). */
 const utcMidnight = (date: string) => `${date}T00:00:00Z`;
+
+/** Panel width (content box) from which the schedules are a table; below it, a list. */
+export const SCHEDULE_TABLE_MIN = 640;
+/** Where the panel cannot be measured: the list up to this viewport width. */
+export const SCHEDULE_LIST = '(max-width: 719px)';
 
 /**
  * W2 schedules (design web.js schedulesPage): table ⇄ week calendar of the server's projection (`/alarms`, `/plan` with
@@ -231,22 +237,33 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   const peekAlarm = edit?.alarmId ? alarmsById.get(edit.alarmId) ?? null : null;
   const ringHere = mobile ? 'hidden' : shell.ringEnabled && shell.notificationPermission === 'granted' ? 'on' : 'off';
   const loading = data.alarms.status === 'loading' && alarms === null;
+  // The table needs about 640px; a narrower panel (a phone, a drawer band, beside an open peek) gets the list.
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const panelWidth = useElementWidth(panel);
+  const narrowFallback = useMediaQuery(SCHEDULE_LIST);
+  const asList = panelWidth !== null ? panelWidth < SCHEDULE_TABLE_MIN : narrowFallback;
+  const empty = alarms !== null && alarms.length === 0;
+  const rowsProps = {
+    alarms: alarms ?? [], groups, next, planStatus: data.plan.status, devices: deviceState.devices, f, selected: peek, onOpen: openPeek,
+    onToggle: toggle, onJoin: (a: Alarm, on: boolean) => { void join(a, on); }, busy: part.busy,
+  };
 
   return (
     <>
+      {/* The title and its one action on the first line, the view below (design/web-v2 일정 목록). */}
       <div className="web-head">
         <div>
           <h1 id="sched-title" tabIndex={-1}>{t(route.title)}</h1>
           <p>{t('web.schedSub', { zone: f.zoneLong(f.zone, now), fmtName: f.hourCycleName })}</p>
         </div>
-        <div className="head-acts">
-          <Segmented label={t('web.viewLabel')} value={mode} onChange={(v) => setViewParam(v === 'table' ? null : v, { replace: true })}
-            options={[{ value: 'table', label: t('web.viewTable') }, { value: 'calendar', label: t('web.viewCal') }]} />
-          <Button variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
-        </div>
+        <Button variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
+      </div>
+      <div className="sched-tools">
+        <Segmented label={t('web.viewLabel')} value={mode} onChange={(v) => setViewParam(v === 'table' ? null : v, { replace: true })}
+          options={[{ value: 'table', label: t('web.viewList') }, { value: 'calendar', label: t('web.viewWeek') }]} />
       </div>
 
-      <section className="panel glass" aria-labelledby="sched-title" aria-busy={loading || undefined}>
+      <section ref={setPanel} className="panel glass sched-panel" aria-labelledby="sched-title" aria-busy={loading || undefined}>
         {data.alarms.status === 'error' && alarms === null ? (
           <p className="notice-line problem" role="alert">
             {t('web.loadFailed')} <Button variant="text" onClick={data.alarms.reload}>{t('exp.retry')}</Button>
@@ -256,10 +273,13 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         ) : mode === 'calendar' ? (
           <WeekCalendar week={week} today={today} plan={weekPlan} alarms={alarmsById} groups={groups} f={f} showOff={showOff} onShowOff={setShowOff}
             onOpen={openPeek} onRetry={weekPlan.reload} now={now} />
-        ) : (
-          <ScheduleTable alarms={alarms ?? []} groups={groups} next={next} planStatus={data.plan.status} devices={deviceState.devices} f={f}
-            selected={peek} onOpen={openPeek} onToggle={toggle} onJoin={(a, on) => { void join(a, on); }} busy={part.busy} />
-        )}
+        ) : empty ? (
+          // No alarm yet: the reason and the one next step, in the place the list would be (design/web-v2 오류·빈 상태).
+          <div className="empty-state">
+            <p>{t('web.noAlarms')}</p>
+            <Button variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
+          </div>
+        ) : asList ? <ScheduleList {...rowsProps} /> : <ScheduleTable {...rowsProps} />}
       </section>
 
       <div className="web-cols2">
