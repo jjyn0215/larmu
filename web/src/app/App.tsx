@@ -87,7 +87,7 @@ export function AppRoutes() {
 
   useEffect(() => {
     // Signed in: the sign-in address goes on to its checked `next` (or home); unknown addresses go home.
-    if (signedIn && location.pathname === LOGIN) navigate(nextAfterLogin(location.search), { replace: true });
+    if (signedIn && location.pathname.replace(/\/+$/, '') === LOGIN) navigate(nextAfterLogin(location.search), { replace: true });
     else if (signedIn && !route) navigate(HOME, { replace: true });
   }, [route, signedIn, location.pathname, location.search]);
 

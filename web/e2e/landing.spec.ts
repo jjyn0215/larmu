@@ -83,3 +83,15 @@ test('the landing loads its own script only: no app entry, React, Firebase or ri
   expect(seen.some((p) => p === '/src/site/site.ts')).toBe(true);
   expect(seen.filter((p) => /main\.tsx|\/src\/app\/|react|firebase|ringTimer|\/src\/i18n\//.test(p))).toEqual([]);
 });
+
+test('review 1: the sticking bar has its own background over the page (not see-through text)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#faq');
+  await page.getByRole('heading', { level: 2, name: '자주 묻는 질문' }).waitFor();
+  const bar = page.locator('.site-top');
+  expect(await bar.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
+  const bg = await bar.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(bg).not.toBe('rgba(0, 0, 0, 0)');
+  expect((await bar.boundingBox())!.width).toBe(390); // the whole width
+});
+

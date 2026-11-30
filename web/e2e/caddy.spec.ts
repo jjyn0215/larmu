@@ -102,6 +102,11 @@ test.describe('deploy Caddyfile on the built app', () => {
     const image = await request.get(BASE + '/site/ring-ko-300.avif');
     expect(image.status()).toBe(200);
     expect(image.headers()['content-type']).toContain('image/avif');
+    expect(image.headers()['cache-control']).toBe('no-cache');
+    const missing = await request.get(BASE + '/site/missing-0000.webp');
+    expect(missing.status()).toBe(404);
+    expect(await missing.text()).not.toContain('<div id="root">');
+    expect((await request.get(BASE + '/login/')).status()).toBe(200);
   });
 
   test('web v2: the landing runs under the CSP and loads none of the app (no React, no Firebase, no app chunk)', async ({ page }) => {

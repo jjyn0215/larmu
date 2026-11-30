@@ -48,6 +48,15 @@
         file_server
     }
     # Fonts keep their names across builds: cached for a month. Missing → 404.
+    # The public site's images (web v2: sample screens, share images, logo). Not content-hashed, so always checked again; a
+    # missing one is 404, never the app's page.
+    handle /site/* {
+        import web_headers
+        root * /srv
+        header Cache-Control "no-cache"
+        file_server
+    }
+
     handle /fonts/* {
         import web_headers
         root * /srv

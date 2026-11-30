@@ -253,3 +253,10 @@
   - 지원 페이지의 문의 주소·Android 테스트 참여 방법과 약관·개인정보처리방침 원문(출시 전 사용자 입력)이 필요하다.
   - Play 출시 때 ‘Android 앱 받기’로 바꾼다.
   - 배포하면 Caddyfile도 함께 바뀌어야 한다(`try_files` → `/app.html`).
+- Gemini 리뷰 1회차 반려 반영:
+  - 로그인 확인(`src/site/signedIn.ts`): `cache: 'no-store'`·`redirect: 'manual'`로 묻는다. 200 + `application/json` + 문자열 `userId`일 때만 이동하고, 리다이렉트(Access 로그인 페이지)·200 HTML·401·502·연결 없음·5초 초과는 랜딩에 남는다. 정책 페이지는 묻지 않는다.
+  - 상단 바는 전체 폭 `--bar` 배경과 흐림을 쓴다. 흐림 미지원·투명도 줄이기에서는 `--bar-solid`, 560px 이하 높이에서는 고정을 푼다.
+  - Caddy는 `handle /site/*`로 분리했다(`no-cache`, 없는 파일 404).
+  - `/login/` 끝 슬래시도 같은 경로로 본다(`next`·`lang`). 쓰지 않는 CSS를 지웠다.
+  - 테스트: `signedIn.test.ts` 13개, `next` 경계(`/%09/evil.example`·`%2F%2Fevil.example`·`/GROUPS`·`/login/`), 상단 바 배경 e2e, Caddy `/site/` 404·캐시. 수정 전 실패를 확인했다(`next` 경계 3개는 이미 거부해 회귀 방지로 둠).
+

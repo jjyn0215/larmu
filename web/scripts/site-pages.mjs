@@ -70,10 +70,10 @@ function head(t, lang, page, title, description) {
 function top(t, lang, page, { anchors }) {
   const home = pathFor('landing', lang);
   return `<a class="skip-link" href="#main">${t('web.skipToMain')}</a>` +
-    `<header class="site-top"><a class="site-brand" href="${home}"><img src="/site/logo.svg" width="28" height="28" alt=""><span>Larmu</span></a>` +
+    `<header class="site-top"><div class="site-top-in"><a class="site-brand" href="${home}"><img src="/site/logo.svg" width="28" height="28" alt=""><span>Larmu</span></a>` +
     (anchors ? `<nav class="site-anchors" aria-label="${t('web.site.nav.label')}"><a href="#features">${t('web.site.nav.features')}</a><a href="#faq">${t('web.site.nav.faq')}</a></nav>` : '<span class="site-gap"></span>') +
     `<a class="site-lang" href="${pathFor(page, other(lang))}" hreflang="${other(lang)}" lang="${other(lang)}" data-lang="${other(lang)}">${t('web.site.langSwitch')}</a>` +
-    `<a class="btn btn-glass btn-sm" href="/login?lang=${lang}">${t('web.site.login')}</a></header>`;
+    `<a class="btn btn-glass btn-sm" href="/login?lang=${lang}">${t('web.site.login')}</a></div></header>`;
 }
 
 function footer(t, lang, page) {

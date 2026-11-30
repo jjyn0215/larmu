@@ -11,8 +11,12 @@ body { margin: 0; min-height: 100vh; min-height: 100dvh; color: var(--ink); font
 a { color: inherit; }
 main:focus { outline: none; }
 
-.site-top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap;
-  max-width: 1200px; margin: 0 auto; padding: 12px 24px; }
+/* The bar sticks over the page with a full-width glass background (solid where blur is off or unsupported). */
+.site-top { position: sticky; top: 0; z-index: 10; background: var(--bar); border-bottom: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(var(--blur-tabbar)); backdrop-filter: blur(var(--blur-tabbar)); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .site-top { background: var(--bar-solid); } }
+@media (prefers-reduced-transparency: reduce) { .site-top { background: var(--bar-solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+.site-top-in { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; max-width: 1200px; margin: 0 auto; padding: 10px 24px; }
 .site-brand { display: inline-flex; align-items: center; gap: 10px; min-height: var(--touch); font-weight: 650; font-size: 1.125rem; text-decoration: none; }
 .site-anchors { display: flex; gap: 4px; margin-inline-start: auto; }
 .site-gap { margin-inline-start: auto; }
@@ -65,10 +69,11 @@ img { display: block; max-width: 100%; height: auto; }
   .site-features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 599px) {
-  .site-top, main, .site-foot { padding-inline: 16px; }
+  .site-top-in, main, .site-foot { padding-inline: 16px; }
   .site-anchors { display: none; }
-  .site-gap-sm { margin-inline-start: auto; }
   .site-lang { margin-inline-start: auto; }
   .site-features { grid-template-columns: minmax(0, 1fr); }
   .site-hero-shot img, .site-shot-phone img { width: min(300px, 80vw); }
 }
+/* Short viewports (landscape phones, high zoom): the bar scrolls away with the page. */
+@media (max-height: 560px) { .site-top { position: static; } }

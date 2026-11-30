@@ -18,7 +18,7 @@ const LANG_PREF = 'lang';
  * (account settings, W5), then the browser's language list. Language never changes times or IDs (PRD 4).
  */
 export function initialLang(): Lang {
-  const asked = typeof location !== 'undefined' && location.pathname === '/login' ? new URLSearchParams(location.search).get('lang') : null;
+  const asked = typeof location !== 'undefined' && location.pathname.replace(/\/+$/, '') === '/login' ? new URLSearchParams(location.search).get('lang') : null;
   if (asked && (LANGS as readonly string[]).includes(asked)) return asked as Lang;
   const saved = readPref(LANG_PREF);
   if (saved && (LANGS as readonly string[]).includes(saved)) return saved as Lang;
