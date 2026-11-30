@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { RouteDef } from '../app/routes';
 import { Icon, type IconName } from '../components/Icon';
-import { useT } from '../i18n/I18nProvider';
+import { useI18n } from '../i18n/I18nProvider';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { DeletePanel } from './DeletePanel';
 import { ExportPanel } from './ExportPanel';
@@ -13,13 +13,13 @@ import { useRecentSignIn } from './recentSignIn';
  * email and the privacy policy are placeholders until the user fills them in before launch (D7): no real personal data here.
  */
 export default function AccountPage({ route }: { route: RouteDef }) {
-  const t = useT();
+  const { t, lang: shown } = useI18n();
   const { api, deletion } = useSession();
   const profile = useProfile();
   const recent = useRecentSignIn();
   const lang = profile.uiLanguage === 'en' ? 'lang.en' : 'lang.ko';
-
-  const site = lang === 'lang.en' ? '/en' : '';
+  // The public pages in the language this screen is shown in (as the devices page's link), not the profile's setting.
+  const site = shown === 'en' ? '/en' : '';
   return (
     <>
       <div className="web-head">

@@ -1,5 +1,6 @@
-import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import type { z } from 'zod';
+import { focusElement } from '../a11y/focus';
 import type { Alarm, Group, schemas } from '../api';
 import type { RouteDef } from '../app/routes';
 import { Button } from '../components/Button';
@@ -87,6 +88,10 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
   const oneColumnFallback = useMediaQuery(GROUPS_ONE_COLUMN);
   const beside = besideFits ?? !oneColumnFallback;
   const [picking, setPicking] = useState(false);
+  // The list opened behind “switch group” belongs to the narrow layout: once it sits beside (or there is no other group to
+  // switch to), it is closed, so narrowing again does not bring it back open (step 4 review).
+  const switchable = !beside && list.length > 1;
+  if (picking && !switchable) setPicking(false);
   const pickerId = useId();
   const switchButton = useRef<HTMLButtonElement>(null);
   const pick = (groupId: string) => {
@@ -94,10 +99,38 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
     setLocalDetail(null);
     if (!beside) { setPicking(false); switchButton.current?.focus(); }
   };
+  /** Esc in the open list (or on its button) closes it; focus goes back to “switch group”. */
+  const onPickerKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !picking) return;
+    e.preventDefault();
+    setPicking(false);
+    switchButton.current?.focus();
+  };
+  /** The group card or “switch group” that had focus last, so a change of layout (beside ⇄ narrow) keeps focus near it. */
+  const lastFocus = useRef<{ el: Element; groupId: string | null } | null>(null);
+  const onAreaFocus = (e: FocusEvent) => {
+    const target = e.target as Element;
+    const card = target.closest<HTMLElement>('[data-group-card]');
+    lastFocus.current = card ? { el: target, groupId: card.dataset.groupCard ?? null }
+      : target === switchButton.current ? { el: target, groupId: null } : null;
+  };
+  useLayoutEffect(() => {
+    // The list beside and the one behind the button are different elements, and the button exists only narrow: the one that
+    // had focus is gone with the change — wide, the same group's card (from the button: the shown group's); narrow, the
+    // button, else the page heading. Not if focus has gone somewhere else since.
+    const was = lastFocus.current;
+    if (!was || was.el.isConnected) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const id = was.groupId ?? gid;
+    const card = box ? [...box.querySelectorAll<HTMLElement>('[data-group-card]')].find((c) => c.dataset.groupCard === id) : undefined;
+    if (!focusElement(beside ? card : switchButton.current)) focusElement(document.getElementById('groups-title'));
+  }, [beside]);
   const groupList = (id?: string) => (
-    <nav id={id} className="gpick" aria-label={t('web.groups')}>
+    <nav id={id} className="gpick" aria-label={t('web.groups')} onKeyDown={id ? onPickerKey : undefined}>
       {list.map((g) => (
-        <button key={g.groupId} type="button" className="gcard glass" aria-current={g.groupId === gid ? 'true' : undefined} onClick={() => pick(g.groupId)}>
+        <button key={g.groupId} type="button" className="gcard glass" data-group-card={g.groupId} aria-current={g.groupId === gid ? 'true' : undefined}
+          onClick={() => pick(g.groupId)}>
           <span className="top">
             <Orb color={g.color} groupId={g.groupId} size={44} />
             <span className="gtxt">
@@ -121,7 +154,7 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
       {groups.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
         : groups.status === 'error' ? <p className="notice-line problem" role="alert">{t('web.loadFailed')} <Button variant="text" onClick={groups.reload}>{t('exp.retry')}</Button></p>
         : !group ? <section className="panel glass"><div className="empty-state"><p>{t('web.noGroups')}</p></div></section> : (
-          <div ref={setBox} className={beside ? 'web-gcols' : 'web-gcols one'}>
+          <div ref={setBox} className={beside ? 'web-gcols' : 'web-gcols one'} onFocus={onAreaFocus}>
             {beside ? groupList() : null}
             <div>
               {/* The group's name, my role and the member count in one block; narrow, the switch to another group sits by it. */}
@@ -131,17 +164,19 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
                   <h2>{group.name}</h2>
                   <p className="muted small">{t('tg.membersRole', { n: group.memberCount, role: t(roleKey(group.role)) })}{group.archived ? ` · ${t('grp.archived')}` : ''}</p>
                 </div>
-                {!beside && list.length > 1 ? (
-                  <Button ref={switchButton} size="sm" icon="chevDown" aria-expanded={picking} aria-controls={pickerId} onClick={() => setPicking((v) => !v)}>
+                {switchable ? (
+                  <Button ref={switchButton} size="sm" icon="chevDown" aria-expanded={picking} aria-controls={pickerId} onClick={() => setPicking((v) => !v)}
+                    onKeyDown={onPickerKey}>
                     {t('web.grp.switch')}
                   </Button>
                 ) : null}
               </div>
-              {!beside && picking ? groupList(pickerId) : null}
+              {switchable && picking ? groupList(pickerId) : null}
               <Tabs tab={tab} onTab={(k) => setTab(k === 'status' ? null : k, { replace: true })} />
               <section className="panel glass" role="tabpanel" id="wgt-panel" aria-labelledby={`wgt-tab-${tab}`} tabIndex={0}>
                 {/* After the tabs, not before them: what this group is for comes first (design/web-v2 문제 7). */}
-                <OwnerNotice group={group} userId={profile.userId} onHandOn={() => setTab('members', { replace: true })} />
+                {/* Keyed by group: its “OK” state is that group's change, not carried to the next group shown. */}
+                <OwnerNotice key={group.groupId} group={group} userId={profile.userId} onHandOn={() => setTab('members', { replace: true })} />
                 {tab === 'status' ? (
                   <GroupStatus page={occ} members={shownDetail?.members ?? []} color={group.color} groupId={gid} me={profile.userId} f={f} onRetry={occ.reload} />
                 ) : tab === 'members' ? (

@@ -47,7 +47,7 @@ export function GroupStatus({ page, members, color, groupId, me, f, onRetry }: {
         const rows = occ.members.filter((m) => m.visible || m.userId === me);
         return (
           <section key={occ.occurrenceId} className="occ-block" aria-label={`${occ.title} · ${t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}`}>
-            <h2>{occ.title} · {t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}</h2>
+            <h3>{occ.title} · {t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}</h3>
             <p className="muted small">
               {occ.publicUpdatedAt ? t('grp.updated', { time: f.instantTime(occ.publicUpdatedAt) }) : t('grp.noPublic')} · {t('web.readOnly')}
             </p>

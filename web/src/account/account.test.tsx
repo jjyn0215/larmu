@@ -154,12 +154,43 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     expect(seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(2);
   });
 
-  it('no owned group: straight to the sign-in, no preview (Owner only), no successors', async () => {
+  it('no owned group: the warning and the Google check still come first; no preview (Owner only), no successors', async () => {
     const { seen } = setup({ groups: [group('MEMBER')], members: [member(USER_ID, '지민', 'MEMBER'), member(MINA, '민아', 'OWNER')] });
     fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    // Nothing to hand over, but what deletion does and that it cannot be undone are shown, and nothing is asked yet.
+    const go = await screen.findByRole('button', { name: 'Google로 다시 확인하고 삭제' });
+    const area = go.closest('section')!;
+    const steps = area.querySelector('ol.del-steps') as HTMLElement;
+    expect(within(steps).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['삭제하면']);
+    expect(steps.textContent).toContain('삭제한 계정과 계정 데이터는 되돌릴 수 없어요.');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(seen.some((r) => r.path === '/account/deletion')).toBe(false);
+    fireEvent.click(go);
     await confirmIdentity();
     await waitFor(() => expect(seen.find((r) => r.path === '/account/deletion')?.body).toEqual({ confirm: true, successors: [] }));
     expect(seen.some((r) => r.path.endsWith('/succession-preview'))).toBe(false);
+  });
+
+  it('no owned group, right after an export (sign-in still recent): “계정 삭제” alone sends nothing — the warning and its button first', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { seen, source } = setup({ groups: [group('MEMBER')], members: [member(USER_ID, '지민', 'MEMBER'), member(MINA, '민아', 'OWNER')] });
+    fireEvent.click(await screen.findByRole('button', { name: 'JSON으로 내보내기' }));
+    await confirmIdentity();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
+    await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '계정 삭제' })); });
+    const go = await screen.findByRole('button', { name: 'Google로 다시 확인하고 삭제' });
+    expect(go.closest('section')!.textContent).toContain('삭제한 계정과 계정 데이터는 되돌릴 수 없어요.');
+    expect(seen.some((r) => r.path === '/account/deletion')).toBe(false);
+    // Cancel leaves it as it was.
+    fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    expect(await screen.findByRole('button', { name: '계정 삭제' })).toBeTruthy();
+    expect(seen.some((r) => r.path === '/account/deletion')).toBe(false);
+    // Pressed on purpose: the sign-in from the export is still recent, so no second Google check.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '계정 삭제' })); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Google로 다시 확인하고 삭제' })); });
+    await waitFor(() => expect(seen.find((r) => r.path === '/account/deletion')?.body).toEqual({ confirm: true, successors: [] }));
+    expect(source.calls).toBe(1);
   });
 
   it('[M1] no answer, but the server took it: the retry (same body and key, no new preview) gets 401 — “may have been accepted”, no re-login', async () => {
@@ -197,6 +228,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
       return undefined;
     } });
     fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Google로 다시 확인하고 삭제' }));
     await confirmIdentity();
     await screen.findByText('응답을 받지 못해 삭제가 접수됐는지 알 수 없어요. 같은 요청을 다시 보내 확인해요.');
     fireEvent.click(screen.getByRole('link', { name: '기기' }));
@@ -211,6 +243,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     let down = true;
     const { seen } = setup({ groups: [], handle: (s) => (down && s.path === '/account/deletion' ? 'offline' : undefined) });
     fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Google로 다시 확인하고 삭제' }));
     await confirmIdentity();
     expect(await screen.findByText('응답을 받지 못해 삭제가 접수됐는지 알 수 없어요. 같은 요청을 다시 보내 확인해요.')).toBeTruthy();
     down = false;
@@ -254,5 +287,15 @@ describe('W5 account page', () => {
     expect(screen.getByText('jimin@example.com')).toBeTruthy();
     expect(maskEmail('jimin@example.com')).toBe('ji•••@example.com');
     expect(maskEmail('김@example.com')).toBe('김•••@example.com');
+  });
+
+  it('an English screen links to the English public pages, whatever language the profile has (review 3)', async () => {
+    const b = backend({});
+    window.history.replaceState(null, '', '/account');
+    renderApp({ fetcher: b.fetcher, tokenSource: tokens(), lang: 'en' }); // the profile's uiLanguage is 'ko'
+    const help = (await screen.findByRole('heading', { name: 'Help & policies' })).closest('section')!;
+    expect(within(help).getByRole('link', { name: 'Support' }).getAttribute('href')).toBe('/en/support/');
+    expect(within(help).getByRole('link', { name: 'Privacy' }).getAttribute('href')).toBe('/en/privacy/');
+    expect(within(help).getByRole('link', { name: 'Terms' }).getAttribute('href')).toBe('/en/terms/');
   });
 });

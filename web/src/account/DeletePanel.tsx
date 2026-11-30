@@ -43,8 +43,9 @@ const unanswered = (r: { ok: false; status: number | null }) => r.status === nul
 
 /**
  * “계정 삭제” on the web (design web.js accountPage/ownedHandover/delStatus, PRD FR-006·FR-019, D1): pressing it starts the
- * flow — for each group I own, who takes it over: the server's automatic choice (`succession-preview`, Owner-only and rate
- * limited: kept on this page and asked again only when the group's members change) or a member I pick. Then a recent
+ * flow and never sends by itself — for each group I own, who takes it over: the server's automatic choice
+ * (`succession-preview`, Owner-only and rate limited: kept on this page and asked again only when the group's members
+ * change) or a member I pick; what deletion does and that it is final (shown with no group, too). Its own button, then a recent
  * Google sign-in, a fresh check that the shown/chosen people are still members (if not, choose again), and
  * `POST /account/deletion` with the shown successors named, so what happens is what was shown. A request without an answer
  * may have been accepted (the server ends every session at once): its repeat uses the same body and key, and a 401 then
@@ -92,7 +93,8 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     const list = await loadOwned();
     if (!list) { setPhase({ at: 'unloaded' }); return; }
     setOwned(list);
-    if (list.length === 0) { await send([], new Map()); return; }
+    // Even with no group to hand over, the steps (what deletion does, that it cannot be undone) and their button come first:
+    // a sign-in still recent from an export must not turn “계정 삭제” into the request itself (step 4 review).
     setPhase({ at: 'choosing' });
   };
 
@@ -141,7 +143,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
   };
 
   const send = async (current: Owned[], chosen: ReadonlyMap<string, string>) => {
-    const back: Phase = current.length ? { at: 'choosing' } : { at: 'idle' };
+    const back: Phase = { at: 'choosing' };
     if (!isOnline()) { toast.show(t('web.offlineWrite')); setPhase(back); return; }
     setProblems([]);
     if (!(await recent.ensure('delete'))) { setPhase(back); return; }
