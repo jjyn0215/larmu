@@ -1,5 +1,6 @@
 package app.larmu.ui.nav
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
@@ -10,8 +11,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -185,6 +189,29 @@ class NavHostUiTest {
         }
     }
 
+    /** Review round 1: released (cancel or commit), the edge arrow fades out over 120 ms where it is (motion.js `backEnd`), not stopping. */
+    @Test fun theBackArrowFadesOutWhereItIsWhenReleased() = runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
+        var released by mutableStateOf(false)
+        setContent {
+            TestScreen {
+                androidx.compose.foundation.layout.Box(Modifier.size(400.dp, 800.dp).background(androidx.compose.ui.graphics.Color.Black)) {
+                    BackArrow(1f, fromLeftEdge = true, released = released, modifier = Modifier.align(androidx.compose.ui.Alignment.CenterStart))
+                }
+            }
+        }
+        waitForIdle()
+        // Inside the 40×64 tab at the left edge, above its chevron: the glass fill over black, or black once it is gone.
+        fun lit() = onRoot().captureToImage().toPixelMap()[20, 376].let { it.red + it.green + it.blue > 0.15f }
+        assertTrue(lit(), "shown while the finger is down")
+        mainClock.autoAdvance = false
+        released = true
+        mainClock.advanceTimeBy(48)
+        assertTrue(lit(), "still fading at 48 ms")
+        mainClock.advanceTimeBy(112)
+        assertFalse(lit(), "gone by 160 ms")
+        mainClock.autoAdvance = true
+    }
+
     @Test fun backWithoutAGesturePops() {
         val back = FakeBack()
         val nav = Navigator.start()
@@ -329,7 +356,7 @@ class NavHostUiTest {
      * reduced motion, or for an element that appears after its screen's transition began. Read from the transition scope.
      */
     @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
-    private fun sharing(back: FakeBack, nav: Navigator, reduce: Boolean = false, forwardOnly: Boolean = false, lateOn: Route? = null,
+    private fun sharing(back: FakeBack, nav: Navigator, reduce: Boolean = false, oneWay: Boolean = false, lateOn: Route? = null,
                         block: SkikoComposeUiTest.(active: () -> Boolean) -> Unit) =
         runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
             var scope: androidx.compose.animation.SharedTransitionScope? = null
@@ -341,7 +368,7 @@ class NavHostUiTest {
                         androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(120); there = true }
                         val big = entry.route != Route.Today
                         if (there) androidx.compose.foundation.layout.Box(
-                            Modifier.size(if (big) 120.dp else 40.dp).then(if (forwardOnly) Modifier.sharedNavBounds("dial", forwardOnly = entry.route != Route.Today) else Modifier.sharedNavMorph("orb")),
+                            Modifier.size(if (big) 120.dp else 40.dp).then(if (oneWay) Modifier.sharedNavBounds("dial", way = if (big) ShareWay.IN else ShareWay.OUT) else Modifier.sharedNavMorph("orb")),
                         )
                     }
                 }
@@ -368,10 +395,10 @@ class NavHostUiTest {
         }
     }
 
-    /** 2026-11-30 decision: the FAB grows into the new alarm's dial; on save or close nothing morphs back into it. */
+    /** 2026-11-30 decision: the FAB (OUT) grows into the new alarm's dial (IN); on save or close nothing morphs back into it. */
     @Test fun theNewAlarmsDialMorphsOnlyOnTheWayIn() {
         val nav = Navigator.start()
-        sharing(FakeBack(), nav, forwardOnly = true) { active ->
+        sharing(FakeBack(), nav, oneWay = true) { active ->
             assertTrue(midway({ nav.push(Route.Settings) }, active), "in: morphs")
             assertFalse(midway({ nav.back() }, active), "back: none")
         }
@@ -398,11 +425,16 @@ class NavHostUiTest {
         sharing(FakeBack(), reduced, reduce = true) { active -> assertFalse(midway({ reduced.push(Route.Settings) }, active), "reduced motion") }
     }
 
-    /** A screen still loading draws its element later: matched then, it would jump from wherever the other one got to. */
+    /**
+     * A screen still loading draws its element later: matched then, it would jump from wherever the other one got to. It sits
+     * out only that entrance (review round 2 [High]): on the way back it morphs like any other.
+     */
     @Test fun anElementThatAppearsAfterTheTransitionBeganIsNotMatched() {
         val nav = Navigator.start()
         sharing(FakeBack(), nav, lateOn = Route.Settings) { active ->
             assertFalse(midway({ nav.push(Route.Settings) }, active, at = 240), "it came 120 ms late")
+            assertTrue(midway({ nav.back() }, active), "pop after that late entrance: it morphs back")
+            assertFalse(midway({ nav.push(Route.Settings) }, active, at = 240), "a new entry whose element comes late again: not matched")
         }
     }
 }

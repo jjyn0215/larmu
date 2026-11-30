@@ -57,6 +57,22 @@ class TabBarUiTest {
         assertEquals(width, tabWidth(), "the same width every time it shows")
     }
 
+    /**
+     * Review round 2 [Medium]: going anywhere but into the dial, it spins out in 160 ms (css `vt-fab-out`) and is gone then —
+     * not left on screen invisible and tappable while a spin on the pop's timing (140 ms late, ~400 ms) finishes.
+     */
+    @Test fun theFabIsGoneOnceItsSpinOutEnds() = bar { setShown ->
+        mainClock.autoAdvance = false
+        setShown(false)
+        mainClock.advanceTimeBy(64)
+        assertTrue(fabWidth() != null, "still leaving at 64 ms")
+        mainClock.advanceTimeBy(160)
+        assertEquals(null, fabWidth(), "gone after its 160 ms exit: nothing left to tap")
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertEquals(null, fabWidth())
+    }
+
     @Test fun theFabPopsInAgainWhenItComesBack() = bar { setShown ->
         assertEquals(68, fabWidth())
         setShown(false)

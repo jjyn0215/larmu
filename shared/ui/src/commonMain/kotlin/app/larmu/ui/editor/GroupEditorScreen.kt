@@ -149,8 +149,10 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
     val kept = model.kept.collectAsStateWithLifecycle().value
     val groups = ports.groups.groups.collectAsStateWithLifecycle().value
     val online = ports.connectivity.online.collectAsStateWithLifecycle().value
-    // Owners and Admins of a group that is not archived change the schedule (role from the server's group list).
-    val admin = alarm != null && groups.orEmpty().any { it.id == alarm.groupId && it.canEditSchedule && !it.archived }
+    // Owners and Admins of a group that is not archived change the schedule (role from the server's group list); known from the
+    // list's alarm before this one is read, so the dial is the same kind from the first frame.
+    val groupId = alarm?.groupId?.ifEmpty { null } ?: item?.group?.id
+    val admin = groupId != null && groups.orEmpty().any { it.id == groupId && it.canEditSchedule && !it.archived }
     var discard by rememberSaveable { mutableStateOf(false) }
     var consentFor by rememberSaveable { mutableStateOf<ActionType?>(null) }
     var zones by rememberSaveable { mutableStateOf(false) }
@@ -164,22 +166,30 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
         SubBar(stringResource(Res.string.edit_title), onBack = close, navIcon = LarmuIcons.close, navLabel = stringResource(Res.string.a11y_close)) {
             LarmuButton(stringResource(Res.string.common_save), { model.save(defaultTitle) }, size = ButtonSize.SMALL, enabled = mine != null)
         }
-        if (alarm != null && mine != null) {
-            val editing = admin && plan != null
-            val draft = remember(alarm, mine, plan, editing) { if (editing) plan!!.copy(style = mine.style, snoozeMinutes = mine.snoozeMinutes) else alarm.asDraft(mine) }
-            val rule = remember(draft, planStart, wall.now, editing) { if (editing) draft.rule(wall.now, planStart) else alarm.rule }
+        // Until the alarm and my settings are read: the alarm as its card or group row has it, in the same sections, so that time
+        // has this one to become from the first frame and goes on becoming it when the alarm comes (see EditorScreen).
+        val read = alarm != null && mine != null
+        val editing = read && admin && plan != null
+        val listed = remember(item) { item?.asListed() }
+        val draft = if (alarm != null && mine != null) remember(alarm, mine, plan, editing) { if (editing) plan!!.copy(style = mine.style, snoozeMinutes = mine.snoozeMinutes) else alarm.asDraft(mine) } else listed
+        if (draft != null) {
+            val rule = remember(draft, planStart, wall.now, editing, alarm) { if (editing) draft.rule(wall.now, planStart) else alarm?.rule ?: draft.rule(wall.now) }
             SkyFollows(draft.minuteOfDay)
             val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues(LocalDensity.current).calculateBottomPadding()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
-                DraftNotes(alarm, kept, offlineAdmin = admin && !online, onDrop = model::dropDraft)
-                TimeSection(draft, rule, model::updateSchedule, locked = !editing)
-                DaysSection(draft, model::updateSchedule, locked = !editing)
-                NameAndZone(draft, model::updateSchedule, locked = !editing) { zones = true }
-                GroupKindSection(alarm)
-                NextSection(draft, rule)
-                SoundSection(draft) { change -> val d = change(draft); model.update { it.copy(style = d.style, snoozeMinutes = d.snoozeMinutes) } }
-                MySettingsSection(alarm, mine, model::update) { type, on -> if (on) consentFor = type else model.turnOff(type) }
-                DevicesSection(isNew = false, item = item)
+                if (alarm != null && mine != null) DraftNotes(alarm, kept, offlineAdmin = admin && !online, onDrop = model::dropDraft)
+                // The dial's kind by the role alone (an Admin's turns, a member's only shows): it must not change as the alarm comes
+                // in, or the time would become another node mid-morph. Changes wait for the schedule (updateSchedule needs it).
+                TimeSection(draft, rule, model::updateSchedule, locked = !admin)
+                if (alarm != null && mine != null) {
+                    DaysSection(draft, model::updateSchedule, locked = !editing)
+                    NameAndZone(draft, model::updateSchedule, locked = !editing) { zones = true }
+                    GroupKindSection(alarm)
+                    NextSection(draft, rule)
+                    SoundSection(draft) { change -> val d = change(draft); model.update { it.copy(style = d.style, snoozeMinutes = d.snoozeMinutes) } }
+                    MySettingsSection(alarm, mine, model::update) { type, on -> if (on) consentFor = type else model.turnOff(type) }
+                    DevicesSection(isNew = false, item = item)
+                }
             }
             if (editing) TimeZoneSheet(zones, draft.zoneId, wall.zone.id, wall.now, { id -> model.updateSchedule { it.copy(zoneId = id) }; zones = false }, { zones = false })
         }

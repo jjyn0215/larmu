@@ -11,6 +11,7 @@ import app.larmu.ui.theme.Numeral
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -167,23 +168,23 @@ fun GroupScreen(groupId: String, onBack: () -> Unit, onMembers: () -> Unit, onAl
         }
     }
     when (val load = model.load.collectAsStateWithLifecycle().value) {
-        GroupViewModel.Load.Loading, GroupViewModel.Load.Failed -> Column(Modifier.fillMaxSize()) {
-            // The group as 함께's list has it, where the read one will be: its orb is there for the card's orb from the first
-            // frame (design `data-vt-orb`; matched late it would jump).
-            val known = ports.groups.groups.collectAsStateWithLifecycle().value?.firstOrNull { it.id == groupId }
-            SubBar(known?.name.orEmpty(), onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back))
-            if (known != null) Column(Modifier.fillMaxWidth().padding(start = Dimens.gutter, end = Dimens.gutter)) { GroupHero(known) }
-        }
         GroupViewModel.Load.Gone -> LaunchedEffect(Unit) { onBack() }
-        is GroupViewModel.Load.Ready -> GroupContent(load.view, model, onBack, onMembers, onAlarm, freshInvite, transfer) { transfer = it }
+        // Loading, failed or read: one screen, so the orb is one node from the first frame — 함께's card's orb has it to become
+        // and goes on becoming it when the group comes (design `data-vt-orb`; review round 2: two branches swapped it mid-morph).
+        else -> {
+            val known = ports.groups.groups.collectAsStateWithLifecycle().value?.firstOrNull { it.id == groupId }
+            GroupContent((load as? GroupViewModel.Load.Ready)?.view, known, model, onBack, onMembers, onAlarm, freshInvite, transfer) { transfer = it }
+        }
     }
 }
 
 enum class TransferPurpose { GIVE, LEAVE }
 
+/** [view] null while the group is read (or that failed): the bar and the hero as [known] — 함께's list — has them, nothing else. */
 @Composable
 private fun GroupContent(
-    view: GroupView,
+    view: GroupView?,
+    known: GroupSummary?,
     model: GroupViewModel,
     onBack: () -> Unit,
     onMembers: () -> Unit,
@@ -192,79 +193,93 @@ private fun GroupContent(
     transfer: TransferPurpose?,
     onTransfer: (TransferPurpose?) -> Unit,
 ) {
+    val shown = view?.group ?: known
+    val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
+    val guard = LocalOnlineGuard.current
+    var inviting by rememberSaveable { mutableStateOf(freshInvite) }
+    var fresh by rememberSaveable { mutableStateOf(freshInvite) }
+    Column(Modifier.fillMaxSize()) {
+        SubBar(shown?.name.orEmpty(), onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back)) {
+            if (view != null && view.group.canEditSchedule) GlassIconButton(LarmuIcons.link, stringResource(Res.string.grp_inviteLink), { if (guard.requireOnline()) inviting = true })
+        }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
+            if (shown != null) GroupHero(shown)
+            if (view != null) GroupDetails(view, model, onMembers, onAlarm, transfer, onTransfer)
+        }
+    }
+    if (view != null) InviteLinkSheet(inviting, view.group, fresh = fresh, onClose = { inviting = false; fresh = false })
+}
+
+/** Everything under the hero once the group is read, with the sheets and dialogs it opens. */
+@Composable
+private fun ColumnScope.GroupDetails(
+    view: GroupView,
+    model: GroupViewModel,
+    onMembers: () -> Unit,
+    onAlarm: (String) -> Unit,
+    transfer: TransferPurpose?,
+    onTransfer: (TransferPurpose?) -> Unit,
+) {
     val g = view.group
     val ports = LocalPlatformPorts.current
     val guard = LocalOnlineGuard.current
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
-    val admin = g.canEditSchedule
-    var inviting by rememberSaveable { mutableStateOf(freshInvite) }
-    var fresh by rememberSaveable { mutableStateOf(freshInvite) }
     var sharing by rememberSaveable { mutableStateOf(false) }
     var leaveOwner by rememberSaveable { mutableStateOf(false) }
     var leaving by rememberSaveable { mutableStateOf<String?>(null) } // "" = no successor named
     var archiving by rememberSaveable { mutableStateOf(false) }
     val alarms = ports.alarms.alarms.collectAsStateWithLifecycle().value.orEmpty().filter { it.group?.id == g.id }
-    val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
-    Column(Modifier.fillMaxSize()) {
-        SubBar(g.name, onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back)) {
-            if (admin) GlassIconButton(LarmuIcons.link, stringResource(Res.string.grp_inviteLink), { if (guard.requireOnline()) inviting = true })
-        }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
-            GroupHero(g)
-            val change = g.ownerChange
-            // 확인 hides that change on this device for good (web `ownerSeen.*`); a newer change shows again (A6 review M4).
-            val account = ports.account.account.collectAsStateWithLifecycle().value
-            val seenKey = "${account?.accountId.orEmpty()}.${g.id}"
-            var seenAt by remember(seenKey) { mutableStateOf(ports.settings.ownerNoticeSeen(seenKey)) }
-            if (g.role == GroupRole.OWNER && change != null && seenAt != change.at) {
-                Card(Modifier.padding(top = Dimens.section)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(LarmuIcons.crown, contentDescription = null, size = 22.dp)
-                        CardTitle(stringResource(Res.string.own_newB))
-                    }
-                    val from = change.fromName
-                    val body = when (change.reason) {
-                        OwnerChangeReason.AUTO_LEFT -> if (from != null) LarmuText.own_newBody(name = from).resolve() else stringResource(Res.string.own_leftAnon)
-                        OwnerChangeReason.AUTO_DELETED -> stringResource(Res.string.own_newBodyAnon)
-                        OwnerChangeReason.TRANSFER -> if (from != null) LarmuText.own_transferBy(name = from).resolve() else stringResource(Res.string.own_transferAnon)
-                    }
-                    AppText(body, style = type.label, color = live.ink2)
-                    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LarmuButton(stringResource(Res.string.own_handOn), { onTransfer(TransferPurpose.GIVE) }, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS)
-                        LarmuButton(stringResource(Res.string.common_ok), { ports.settings.setOwnerNoticeSeen(seenKey, change.at); seenAt = change.at },
-                            Modifier.fillMaxWidth(), kind = ButtonKind.TEXT)
-                    }
-                }
+    val change = g.ownerChange
+    // 확인 hides that change on this device for good (web `ownerSeen.*`); a newer change shows again (A6 review M4).
+    val account = ports.account.account.collectAsStateWithLifecycle().value
+    val seenKey = "${account?.accountId.orEmpty()}.${g.id}"
+    var seenAt by remember(seenKey) { mutableStateOf(ports.settings.ownerNoticeSeen(seenKey)) }
+    if (g.role == GroupRole.OWNER && change != null && seenAt != change.at) {
+        Card(Modifier.padding(top = Dimens.section)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(LarmuIcons.crown, contentDescription = null, size = 22.dp)
+                CardTitle(stringResource(Res.string.own_newB))
             }
-            GroupNow(view, model.occurrences.collectAsStateWithLifecycle().value, Modifier.padding(top = Dimens.section))
-            SectionTitle(stringResource(Res.string.grp_alarms), stringResource(Res.string.grp_joinDefault), Modifier.padding(top = Dimens.section))
-            GroupAlarms(alarms, g.archived, onAlarm)
-            GlassList(Modifier.padding(top = Dimens.section)) {
-                val counts = view.members.groupingBy { it.role }.eachCount()
-                ListRow(stringResource(Res.string.mem_title), LarmuText.mem_counts(o = counts[GroupRole.OWNER] ?: 0, a = counts[GroupRole.ADMIN] ?: 0, m = counts[GroupRole.MEMBER] ?: 0).resolve(),
-                    onClick = onMembers, leading = { Icon(LarmuIcons.users, contentDescription = null, size = 22.dp) })
+            val from = change.fromName
+            val body = when (change.reason) {
+                OwnerChangeReason.AUTO_LEFT -> if (from != null) LarmuText.own_newBody(name = from).resolve() else stringResource(Res.string.own_leftAnon)
+                OwnerChangeReason.AUTO_DELETED -> stringResource(Res.string.own_newBodyAnon)
+                OwnerChangeReason.TRANSFER -> if (from != null) LarmuText.own_transferBy(name = from).resolve() else stringResource(Res.string.own_transferAnon)
             }
-            Card(Modifier.padding(top = Dimens.section)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        AppText(stringResource(Res.string.share_toggle), style = type.bodyS)
-                        AppText(stringResource(Res.string.share_toggleSub), style = type.caption, color = live.ink2)
-                    }
-                    LarmuSwitch(g.shareResponse, { on -> if (on) { if (guard.requireOnline()) sharing = true } else model.setSharing(false) },
-                        contentDescription = stringResource(Res.string.share_toggle))
-                }
+            AppText(body, style = type.label, color = live.ink2)
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LarmuButton(stringResource(Res.string.own_handOn), { onTransfer(TransferPurpose.GIVE) }, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS)
+                LarmuButton(stringResource(Res.string.common_ok), { ports.settings.setOwnerNoticeSeen(seenKey, change.at); seenAt = change.at },
+                    Modifier.fillMaxWidth(), kind = ButtonKind.TEXT)
             }
-            Card(Modifier.padding(top = Dimens.section)) {
-                CardTitle(stringResource(Res.string.rules_title))
-                Rules(listOf(Res.string.rules_1, Res.string.rules_2, Res.string.rules_3, Res.string.rules_4).map { stringResource(it) })
-            }
-            LarmuButton(stringResource(Res.string.grp_leave), {
-                if (g.role == GroupRole.OWNER) { model.loadSuccessor(); leaveOwner = true } else leaving = ""
-            }, Modifier.padding(top = Dimens.section).align(Alignment.CenterHorizontally), kind = ButtonKind.DANGER, icon = LarmuIcons.logout)
         }
     }
-    InviteLinkSheet(inviting, g, fresh = fresh, onClose = { inviting = false; fresh = false })
+    GroupNow(view, model.occurrences.collectAsStateWithLifecycle().value, Modifier.padding(top = Dimens.section))
+    SectionTitle(stringResource(Res.string.grp_alarms), stringResource(Res.string.grp_joinDefault), Modifier.padding(top = Dimens.section))
+    GroupAlarms(alarms, g.archived, onAlarm)
+    GlassList(Modifier.padding(top = Dimens.section)) {
+        val counts = view.members.groupingBy { it.role }.eachCount()
+        ListRow(stringResource(Res.string.mem_title), LarmuText.mem_counts(o = counts[GroupRole.OWNER] ?: 0, a = counts[GroupRole.ADMIN] ?: 0, m = counts[GroupRole.MEMBER] ?: 0).resolve(),
+            onClick = onMembers, leading = { Icon(LarmuIcons.users, contentDescription = null, size = 22.dp) })
+    }
+    Card(Modifier.padding(top = Dimens.section)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                AppText(stringResource(Res.string.share_toggle), style = type.bodyS)
+                AppText(stringResource(Res.string.share_toggleSub), style = type.caption, color = live.ink2)
+            }
+            LarmuSwitch(g.shareResponse, { on -> if (on) { if (guard.requireOnline()) sharing = true } else model.setSharing(false) },
+                contentDescription = stringResource(Res.string.share_toggle))
+        }
+    }
+    Card(Modifier.padding(top = Dimens.section)) {
+        CardTitle(stringResource(Res.string.rules_title))
+        Rules(listOf(Res.string.rules_1, Res.string.rules_2, Res.string.rules_3, Res.string.rules_4).map { stringResource(it) })
+    }
+    LarmuButton(stringResource(Res.string.grp_leave), {
+        if (g.role == GroupRole.OWNER) { model.loadSuccessor(); leaveOwner = true } else leaving = ""
+    }, Modifier.padding(top = Dimens.section).align(Alignment.CenterHorizontally), kind = ButtonKind.DANGER, icon = LarmuIcons.logout)
     ShareSheet(sharing, g.name, onYes = { if (guard.requireOnline()) { sharing = false; model.setSharing(true) } }, onClose = { sharing = false })
     val auto = model.autoSuccessor.collectAsStateWithLifecycle().value?.let { id -> view.members.firstOrNull { it.userId == id && !it.me } }
     LeaveOwnerSheet(leaveOwner, view, auto,

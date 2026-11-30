@@ -1,7 +1,5 @@
 package app.larmu.ui.app
 
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.layout.ime
 import app.larmu.ui.components.SnackbarResult
 import app.larmu.ui.editor.EditorScreen
@@ -115,7 +113,7 @@ import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.nav.AppEntry
 import app.larmu.ui.nav.EntryOutcome
 import app.larmu.ui.nav.LarmuNavHost
-import app.larmu.ui.nav.LocalSharedTransitionScope
+import app.larmu.ui.nav.SharedTransitionHost
 import app.larmu.ui.nav.SharedKeys
 import app.larmu.ui.nav.NavEntry
 import app.larmu.ui.nav.Navigator
@@ -202,7 +200,6 @@ import org.jetbrains.compose.resources.stringResource
  * [entry] is an outside way in (O9), applied once over the restored stack; [onEntry] gets its id once it is done.
  * [mode] is the host's starting theme; 계정·설정's choices (A8: theme, 12/24, week start) are applied over it here.
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun LarmuApp(
     ports: PlatformPorts,
@@ -227,11 +224,7 @@ fun LarmuApp(
                 inTheme()
                 CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock, LocalSkyPreview provides preview) {
                     // One shared transition scope over screens and overlays: the FAB (overlay) can morph into a screen's dial.
-                    SharedTransitionLayout(Modifier.fillMaxSize()) {
-                        CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-                            LarmuRoot { Shell(navigator, entry, onEntry) }
-                        }
-                    }
+                    SharedTransitionHost { LarmuRoot { Shell(navigator, entry, onEntry) } }
                 }
             }
         }

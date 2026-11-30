@@ -3,6 +3,7 @@ package app.larmu.ui.editor
 import app.larmu.ui.nav.sharedNavMorph
 import app.larmu.ui.nav.sharedNavBounds
 import app.larmu.ui.nav.SharedKeys
+import app.larmu.ui.nav.ShareWay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -222,35 +223,34 @@ fun EditorScreen(
         ) {
             LarmuButton(stringResource(Res.string.common_save), { model.save(defaultTitle) }, size = ButtonSize.SMALL, enabled = draft != null)
         }
-        // Still being read: the card's time where the dial will be, so the card's time has something to become in the first
-        // frame (design `data-vt-time`; matched later it would jump). Not interactive; the editor replaces it as it is.
-        if (draft == null && item != null) {
-            val shown = remember(item) { Draft(item.id, item.title, item.time.hour, item.time.minute, item.weekdays, item.zoneId, item.enabled) }
-            Column(Modifier.fillMaxWidth().padding(start = Dimens.gutter, end = Dimens.gutter)) {
-                TimeSection(shown, remember(shown, wall.now) { shown.rule(wall.now) }, {})
-            }
-        }
-        if (draft != null) {
-            SkyFollows(draft.minuteOfDay)
-            val rule = remember(draft, original, wall.now) { draft.rule(wall.now, original) }
+        // Until the draft is read: the alarm as its card has it (a new one: the defaults), in the same sections — so the card's
+        // time, or the FAB, has the editor's to become from the first frame and goes on becoming it when the draft comes: one
+        // node, only its content changes (design `data-vt-time` · `data-vt-dial`; review round 2). Edits wait for the draft.
+        val listed = remember(item, zone) { item?.asListed() ?: if (alarmId == null) Draft.new(zone) else null }
+        val shown = draft ?: listed
+        if (shown != null) {
+            SkyFollows(shown.minuteOfDay)
+            val rule = remember(shown, original, wall.now) { shown.rule(wall.now, original) }
             val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues(LocalDensity.current).calculateBottomPadding()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
-                TimeSection(draft, rule, model::update)
-                DaysSection(draft, model::update)
-                NameAndZone(draft, model::update) { zones = true }
-                KindSection(signedIn, model.isNew, group, adminGroups, model::setGroup, onStartAccount)
-                NextSection(draft, rule)
-                if (group == null) {
-                    SoundSection(draft, model::update)
-                    Note(LarmuIcons.phone, stringResource(Res.string.edit_personalScopeB), stringResource(Res.string.edit_personalScope), Modifier.padding(top = Dimens.section))
-                    DevicesSection(model.isNew, item)
-                }
-                if (!model.isNew) {
-                    LarmuButton(stringResource(Res.string.edit_delete), { deleting = true }, Modifier.padding(top = Dimens.section).align(Alignment.CenterHorizontally),
-                        kind = ButtonKind.DANGER, icon = LarmuIcons.trash)
+                TimeSection(shown, rule, model::update) // a no-op until the draft is there
+                if (draft != null) {
+                    DaysSection(draft, model::update)
+                    NameAndZone(draft, model::update) { zones = true }
+                    KindSection(signedIn, model.isNew, group, adminGroups, model::setGroup, onStartAccount)
+                    NextSection(draft, rule)
+                    if (group == null) {
+                        SoundSection(draft, model::update)
+                        Note(LarmuIcons.phone, stringResource(Res.string.edit_personalScopeB), stringResource(Res.string.edit_personalScope), Modifier.padding(top = Dimens.section))
+                        DevicesSection(model.isNew, item)
+                    }
+                    if (!model.isNew) {
+                        LarmuButton(stringResource(Res.string.edit_delete), { deleting = true }, Modifier.padding(top = Dimens.section).align(Alignment.CenterHorizontally),
+                            kind = ButtonKind.DANGER, icon = LarmuIcons.trash)
+                    }
                 }
             }
-            TimeZoneSheet(zones, draft.zoneId, wall.zone.id, wall.now, { id -> model.update { it.copy(zoneId = id) }; zones = false }, { zones = false })
+            if (draft != null) TimeZoneSheet(zones, draft.zoneId, wall.zone.id, wall.now, { id -> model.update { it.copy(zoneId = id) }; zones = false }, { zones = false })
         }
     }
     LarmuDialog(
@@ -271,6 +271,9 @@ fun EditorScreen(
         dismiss = DialogAction(stringResource(Res.string.common_cancel), { deleting = false }),
     )
 }
+
+/** An alarm as the list has it, for the editors to draw until theirs is read (only the schedule fields: they show nothing else). */
+internal fun AlarmItem.asListed(): Draft = Draft(id, title, time.hour, time.minute, weekdays, zoneId, enabled)
 
 /** The sky takes the phase of the edited hour, moving the way the dial turned (design `setSky(phase, {dir})`). */
 @Composable
@@ -302,7 +305,7 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
     val ringsIn = next?.let { LarmuText.edit_ringsIn(`when` = remainText(it.at, wall.now)).resolve() }
     // The card's time becomes this time; a new alarm's dial grows out of 오늘's FAB (design `shareOf`: time / dial).
     val sharedTime = draft.alarmId?.let { Modifier.sharedNavMorph(SharedKeys.time(it)) } ?: Modifier
-    val sharedDial = if (draft.alarmId == null) Modifier.sharedNavBounds(SharedKeys.NEW_DIAL, forwardOnly = true) else Modifier
+    val sharedDial = if (draft.alarmId == null) Modifier.sharedNavBounds(SharedKeys.NEW_DIAL, way = ShareWay.IN) else Modifier
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (locked) {
             Dial24(wall.minuteOfDay, draft.minuteOfDay, showArc = true, h24 = format.h24, size = if (big) 236.dp else 280.dp, modifier = Modifier.semantics(mergeDescendants = true) {}) {

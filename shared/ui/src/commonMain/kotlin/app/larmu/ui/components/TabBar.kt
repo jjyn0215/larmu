@@ -2,8 +2,8 @@ package app.larmu.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
@@ -65,6 +65,7 @@ import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.glass.toShadow
 import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcon
+import app.larmu.ui.nav.ShareWay
 import app.larmu.ui.nav.sharedNavBounds
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
@@ -118,6 +119,10 @@ fun BoxScope.FloatingTabBar(
 
 /** The FAB and the gap before it, kept at the pill's end. */
 private val FAB_PLACE = 68.dp + 10.dp
+
+/** css `vt-fab-out` (its spin-out), and `vt-dial`'s old image (the FAB fading as it becomes the dial). */
+private const val FAB_OUT_MILLIS = 160
+private const val FAB_MORPH_FADE_MILLIS = 200
 
 @Composable
 private fun navigationBottom() = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
@@ -190,8 +195,10 @@ private fun TabPill(tabs: List<TabItem>, selected: Int, onSelect: (Int) -> Unit,
 
 /**
  * Add button (css `.fab`): 68dp accent circle, + icon, named by [label]. It pops in (scale .4, -90° → upright, pop spring,
- * 140 ms late) whenever it comes back and spins out (160 ms) when it goes — unless it is [morphing] into the new alarm's dial
- * ([sharedKey], design `data-vt-dial`): then the shared bounds carry it and it only fades (200 ms). Reduced motion: fades.
+ * 140 ms late) whenever it comes back and spins out when it goes (scale .4, 90°, fade: 160 ms on (.4,0,1,1), css
+ * `vt-fab-out`), gone with that — unless it is [morphing] into the new alarm's dial ([sharedKey], design `data-vt-dial`): then
+ * the shared bounds carry it and fade it in 200 ms (it fades the same way by itself should no dial come to meet it). It is
+ * only ever the side that leaves ([ShareWay.OUT]): coming back it pops in as itself. Reduced motion: fades.
  */
 @Composable
 fun Fab(label: String, onClick: () -> Unit, icon: LarmuIcon, visible: Boolean = true, sharedKey: Any? = null, morphing: Boolean = false, modifier: Modifier = Modifier) {
@@ -199,22 +206,32 @@ fun Fab(label: String, onClick: () -> Unit, icon: LarmuIcon, visible: Boolean = 
     val reduce = LocalReduceMotion.current
     val popMillis = Motion.springMillis(Motion.springs.pop)
     val pop = tween<Float>(popMillis, 140, Motion.springEasing(Motion.springs.pop))
+    val out = tween<Float>(FAB_OUT_MILLIS, easing = Motion.accelerate)
     AnimatedVisibility(
         visible,
         modifier,
         enter = if (reduce) fadeIn(tween(Motion.REDUCED_FADE_MILLIS)) else scaleIn(pop, initialScale = 0.4f) + fadeIn(pop),
         exit = when {
             reduce -> fadeOut(tween(Motion.REDUCED_FADE_MILLIS))
-            morphing -> ExitTransition.None // the shared bounds fade it as they grow
-            else -> scaleOut(tween(160, easing = Motion.accelerate), targetScale = 0.4f) + fadeOut(tween(160, easing = Motion.accelerate))
+            // Matched, the shared bounds draw it above the screens with their own fade (this one does not reach there).
+            morphing -> fadeOut(tween(FAB_MORPH_FADE_MILLIS, easing = LinearEasing))
+            else -> scaleOut(out, targetScale = 0.4f) + fadeOut(out)
         },
     ) {
-        val spin = transition.animateFloat(label = "fab spin", transitionSpec = { if (reduce) snap() else tween(popMillis, 140, Motion.springEasing(Motion.springs.pop)) }) { state ->
+        // Out with the scale and the fade (review round 2: on the pop's timing it kept the FAB composed, invisible and
+        // tappable, for ~550 ms after they ended).
+        val spin = transition.animateFloat(label = "fab spin", transitionSpec = {
+            when {
+                reduce -> snap()
+                targetState == EnterExitState.PostExit -> out
+                else -> pop
+            }
+        }) { state ->
             when (state) { EnterExitState.PreEnter -> -90f; EnterExitState.Visible -> 0f; EnterExitState.PostExit -> if (morphing) 0f else 90f }
         }
         Box(
             Modifier
-                .then(if (sharedKey != null) Modifier.sharedNavBounds(sharedKey, this@AnimatedVisibility) else Modifier)
+                .then(if (sharedKey != null) Modifier.sharedNavBounds(sharedKey, this@AnimatedVisibility, ShareWay.OUT) else Modifier)
                 .size(68.dp)
                 .graphicsLayer { rotationZ = spin.value }
                 .dropShadow(CircleShape, Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.22f), offset = DpOffset(0.dp, 10.dp)))

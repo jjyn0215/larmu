@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -145,7 +146,7 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
     )
 
     Box(modifier.fillMaxSize()) {
-      SharedLayout {
+      SharedTransitionHost {
             transition.AnimatedContent(
                 modifier = Modifier.fillMaxSize(),
                 contentKey = { it.id },
@@ -171,10 +172,13 @@ fun LarmuNavHost(navigator: Navigator, modifier: Modifier = Modifier, content: @
     }
 }
 
-/** The app's shared transition layout when there is one (LarmuApp: overlays included), else a local one. */
+/**
+ * The shared transition layout already above when there is one (the app's, overlays included; a test's that reads whether a
+ * morph runs), else a new one for [content].
+ */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun SharedLayout(content: @Composable () -> Unit) {
+internal fun SharedTransitionHost(content: @Composable () -> Unit) {
     if (LocalSharedTransitionScope.current != null) return content()
     SharedTransitionLayout(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalSharedTransitionScope provides this, content = content) }
 }
@@ -183,29 +187,47 @@ private fun SharedLayout(content: @Composable () -> Unit) {
 val LocalBackGestureActive = compositionLocalOf { false }
 
 /**
- * Whether a shared element may join the transition [scope] is in: never with reduced motion or during a back gesture
- * (design/final draws neither with View Transitions); [forwardOnly] only on the way in (the new alarm's dial: no morph back
- * into the FAB on save or close, 2026-11-30 decision); and not when it first appears after its screen's transition has
- * begun (a screen still loading) — matched late, it would jump from wherever the other one has got to.
+ * Which side of a change a shared element takes part on, by what its own screen (or visibility) does: [BOTH] coming in and
+ * going out (구슬, 카드 시각 ↔ 편집기 시각: push and pop); [IN] only coming in (the new alarm's dial grows out of the FAB);
+ * [OUT] only going out (the FAB becomes the dial and comes back as itself). The FAB is OUT and the dial IN, so nothing morphs
+ * back into the FAB on save or close, whatever order the two are drawn in (2026-11-30 decision).
+ */
+enum class ShareWay { BOTH, IN, OUT }
+
+/**
+ * Whether a shared element takes part in the change [scope] is in now: never with reduced motion or during a back gesture
+ * (design/final draws neither with View Transitions), only on its [way], and not in the entrance it was first drawn in after
+ * that entrance had begun (a screen still loading: matched then, it would jump from wherever the other one has got to). That
+ * last one belongs to the entrance, not to the element: once it is over the element takes part again — pop included (review
+ * round 2). Screens draw their shared element from the first frame, from what the list already has, so late is the exception.
  */
 @Composable
-private fun shareable(scope: AnimatedVisibilityScope, forwardOnly: Boolean): Boolean {
+private fun shareable(scope: AnimatedVisibilityScope, way: ShareWay): Boolean {
     val t = scope.transition
-    val late = remember { t.isRunning && t.targetState == EnterExitState.Visible && t.playTimeNanos > 0L }
-    if (LocalReduceMotion.current || LocalBackGestureActive.current || late) return false
-    return !(forwardOnly && t.targetState == EnterExitState.PostExit)
+    val entering = t.targetState == EnterExitState.Visible && t.currentState != EnterExitState.Visible
+    val late = remember(t) { LateEntrance(entering && Snapshot.withoutReadObservation { t.isRunning && t.playTimeNanos > 0L }) }
+    if (!entering) late.value = false // that entrance is over (or it leaves now): from here on it shares
+    if (LocalReduceMotion.current || LocalBackGestureActive.current || late.value) return false
+    return when (way) {
+        ShareWay.BOTH -> true
+        ShareWay.IN -> t.targetState != EnterExitState.PostExit
+        ShareWay.OUT -> !entering
+    }
 }
+
+/** First drawn after its screen's entrance had begun; false for good once that entrance is over. */
+private class LateEntrance(var value: Boolean)
 
 /**
  * Bounds that morph into another element (FAB → 다이얼), each side drawing its own content: the one leaving fades out in
- * 200 ms, the one coming fades in over 320 ms after 80 (motion.css `vt-dial`). [forwardOnly]: only while its screen comes in.
+ * 200 ms, the one coming fades in over 320 ms after 80 (motion.css `vt-dial`), on the morph spring. [way]: see [ShareWay].
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun Modifier.sharedNavBounds(key: Any, scope: AnimatedVisibilityScope? = LocalNavAnimatedScope.current, forwardOnly: Boolean = false): Modifier {
+fun Modifier.sharedNavBounds(key: Any, scope: AnimatedVisibilityScope? = LocalNavAnimatedScope.current, way: ShareWay = ShareWay.BOTH): Modifier {
     val shared = LocalSharedTransitionScope.current ?: return this
     val visibility = scope ?: return this
-    if (!shareable(visibility, forwardOnly)) return this
+    if (!shareable(visibility, way)) return this
     return with(shared) {
         this@sharedNavBounds.sharedBounds(rememberSharedContentState(key), visibility, enter = fadeIn(tween(320, delayMillis = 80, easing = LinearEasing)),
             exit = fadeOut(tween(200, easing = LinearEasing)), boundsTransform = { _, _ -> Motion.spring(Motion.springs.morph) })
@@ -221,7 +243,7 @@ fun Modifier.sharedNavBounds(key: Any, scope: AnimatedVisibilityScope? = LocalNa
 fun Modifier.sharedNavMorph(key: Any): Modifier {
     val shared = LocalSharedTransitionScope.current ?: return this
     val scope = LocalNavAnimatedScope.current ?: return this
-    if (!shareable(scope, forwardOnly = false)) return this
+    if (!shareable(scope, ShareWay.BOTH)) return this
     val fade = Motion.springMillis(Motion.springs.shared)
     return with(shared) {
         this@sharedNavMorph.sharedBounds(rememberSharedContentState(key), scope, enter = fadeIn(tween(fade, easing = LinearEasing)), exit = fadeOut(tween(fade, easing = LinearEasing)),
