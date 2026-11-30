@@ -34,6 +34,7 @@ import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
 import app.larmu.ui.platform.AccountPort
 import app.larmu.ui.platform.AccountSummary
+import app.larmu.ui.platform.SignInResult
 import app.larmu.ui.platform.AlarmGroupRef
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.GroupMember
@@ -115,7 +116,13 @@ class TogetherUiTest {
                 val ports = remember {
                     PreviewPorts(
                         engine = PreviewEngine.withIssues(emptySet(), clock), alarms = rig.alarms, groups = rig.groups,
-                        account = object : AccountPort { override val account = rig.account },
+                        account = object : AccountPort {
+                            override val account = rig.account
+                            override suspend fun signIn(): SignInResult {
+                                rig.groups.signedIn = true; rig.account.value = AccountSummary("acct-1", "지윤")
+                                return SignInResult.Done(emptyList())
+                            }
+                        },
                         share = object : SharePort { override fun shareText(text: String) { rig.shared += text } },
                     )
                 }
@@ -240,6 +247,21 @@ class TogetherUiTest {
             assertNull(InviteTokens.token(ref), "the token is let go once joined")
             tap("완료")
             assertEquals(listOf(Route.Today, Route.Group(hikingId)), nav.backStack.map { it.route })
+        }
+    }
+
+    /** Gemini review of 56ad86d (#4): signed out, 로그인하고 가입하기 signs in at once and the same screen shows the invite. */
+    @Test fun signedOutAnInviteSignsInAtOnceThenShowsTheGroup() = withLocale("ko") {
+        val hiking = GroupView(GroupSummary("00000000-0000-4000-8000-00000000beef", "등산 모임", 4, GroupRole.MEMBER, 3), listOf(GroupMember(minjun, "민준", GroupRole.OWNER, now)))
+        val rig = rig(alarms = emptyList(), signedIn = false)
+        rig.groups.previews["tok3"] = InvitePreview("등산 모임", "민준", 3, now + 3.days - 2.hours, alreadyMember = false) to hiking
+        val ref = InviteTokens.hold("tok3")
+        val nav = on(Route.Today, Route.Invite(ref))
+        app(rig, nav) {
+            assertFalse(has("민준님이 초대했어요", substring = true), "nothing of the group before signing in")
+            tap("로그인하고 가입하기")
+            assertTrue(has("등산 모임") && has("민준님이 초대했어요 · 멤버 3명 · 3일 후 만료"), "the invite, right there")
+            assertEquals(listOf(Route.Today, Route.Invite(ref)), nav.backStack.map { it.route }, "it stays")
         }
     }
 

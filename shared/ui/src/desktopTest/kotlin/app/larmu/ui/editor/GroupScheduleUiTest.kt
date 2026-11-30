@@ -28,6 +28,7 @@ import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
 import app.larmu.ui.platform.AccountPort
 import app.larmu.ui.platform.AccountSummary
+import app.larmu.ui.platform.SignInResult
 import app.larmu.ui.platform.AlarmGroupRef
 import app.larmu.ui.platform.AlarmItem
 import app.larmu.ui.platform.ConnectivityPort
@@ -106,7 +107,14 @@ class GroupScheduleUiTest {
                 val ports = remember {
                     PreviewPorts(
                         engine = PreviewEngine.withIssues(emptySet(), clock), alarms = rig.alarms, participation = rig.participation, groups = rig.groups,
-                        schedules = rig.schedules, account = object : AccountPort { override val account = rig.account },
+                        schedules = rig.schedules,
+                        account = object : AccountPort {
+                            override val account = rig.account
+                            override suspend fun signIn(): SignInResult {
+                                rig.groups.signedIn = true; rig.groups.refresh(); rig.account.value = AccountSummary("acct-1", "지윤")
+                                return SignInResult.Done(emptyList())
+                            }
+                        },
                         connectivity = object : ConnectivityPort { override val online = rig.online },
                     )
                 }
@@ -159,6 +167,18 @@ class GroupScheduleUiTest {
             assertTrue(has("관리자인 그룹이 없어요."))
             tap("그룹")
             assertFalse("동아리" in radios(), "the segment does not switch: no group to pick")
+        }
+    }
+
+    /** Gemini review of 56ad86d (#4): a new alarm's 계정으로 시작 signs in at once; the editor stays and its group can be picked. */
+    @Test fun signingInFromANewAlarmLetsItPickAGroup() = withLocale("ko") {
+        val nav = editing()
+        app(rig(signedIn = false), nav) {
+            tap("계정으로 시작")
+            assertFalse(has("그룹 알람은 로그인 후 만들 수 있어요."))
+            assertEquals(Route.Edit(), nav.top.route, "the editor stays")
+            tap("그룹")
+            assertEquals(listOf("우리 가족"), radios() - setOf("개인", "그룹"))
         }
     }
 

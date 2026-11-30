@@ -60,7 +60,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -174,6 +173,7 @@ import app.larmu.ui.theme.SkyStage
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.theme.pretendardFamily
 import app.larmu.ui.together.AccountSheets
+import app.larmu.ui.together.AccountSignIn
 import app.larmu.ui.together.AccountStep
 import app.larmu.ui.together.GroupNewScreen
 import app.larmu.ui.together.GroupScreen
@@ -348,9 +348,10 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
         }
     }
     val start = startMode(ports)
-    // 계정으로 시작 → Google at once (no age question since PRD rev 9); counted, not saved.
-    var signInAsks by remember { mutableIntStateOf(0) }
-    val startAccount: (AccountThen) -> Unit = { then -> accountThen = then; signInAsks++ }
+    // 계정으로 시작 → Google at once (no age question since PRD rev 9): one at a time, remembered, not saved. A tap while one is
+    // on its way is ignored, its destination too (the first tap's leads).
+    val signIn = remember { AccountSignIn() }
+    val startAccount: (AccountThen) -> Unit = { then -> signIn.start { accountThen = then } }
     val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say, snack, scope, startAccount)
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalOnlineGuard provides guard) {
         LarmuNavHost(navigator) { entry -> Screen(entry, actions) }
@@ -382,7 +383,7 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
         }
         ReadinessAndTest(shell, readiness, { readiness = it }, startTest, say)
         AccountEndedDialog()
-        AccountSheets(accountStep, { accountStep = it }, signInAsks,
+        AccountSheets(accountStep, { accountStep = it }, signIn,
             onSignedIn = { moved ->
                 ports.settings.setOnboarded() // design `finishLogin`: signed in is past the first start
                 when (accountThen) {
@@ -772,7 +773,7 @@ private class ShellActions(
     /** A snackbar with one action (실행 취소); the action runs in the shell's scope, after the screen may be gone. */
     val snack: (UiText, UiText, suspend () -> Unit) -> Unit,
     val scope: CoroutineScope,
-    /** The account path (16+ → sign-in → which alarms move), then where to go. */
+    /** The account path (sign-in → which alarms move), then where to go; one at a time. */
     val startAccount: (AccountThen) -> Unit,
 )
 

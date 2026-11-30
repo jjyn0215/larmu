@@ -1,6 +1,13 @@
 package app.larmu.ui.together
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -30,6 +37,7 @@ import app.larmu.ui.platform.PreviewSettings
 import app.larmu.ui.platform.SignInResult
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.resetMain
@@ -140,6 +148,82 @@ class AccountUiTest {
         app(before, Navigator.start(Route.Together)) {
             tap("계정으로 시작")
             assertTrue(has("이 화면은 준비 중이에요."))
+        }
+    }
+
+    /** Signs in when [answer] is completed (Credential Manager's picker still open until then). */
+    private class PendingAccount : AccountPort {
+        override val account = MutableStateFlow<AccountSummary?>(null)
+        var signIns = 0
+        var answer = CompletableDeferred<SignInResult>()
+        override suspend fun signIn(): SignInResult {
+            signIns++
+            val r = answer.await()
+            if (r is SignInResult.Done) account.value = AccountSummary("acct-1", "지윤")
+            return r
+        }
+    }
+
+    /**
+     * Gemini review of 56ad86d (#1): with no age sheet the buttons stay live while the picker is open. Tapping again (here from
+     * 계정·설정, which would stay) neither starts a second sign-in nor cancels the first: its answer is taken where the first
+     * tap leads (함께, under the open screen), and once it is over a new tap signs in again.
+     */
+    @Test fun aTapWhileSigningInIsIgnoredAndTheFirstAnswerIsTaken() = withLocale("ko") {
+        val account = PendingAccount()
+        val nav = Navigator.start(Route.Together)
+        runSkikoComposeUiTest(size = Size(720f, 2200f), density = Density(2f)) {
+            setContent {
+                val ports = remember { PreviewPorts(engine = PreviewEngine.withIssues(emptySet(), clock), alarms = PreviewAlarms(emptyList()), account = account) }
+                ProvideResumedLifecycle {
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = true, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                }
+            }
+            waitForIdle()
+            tap("계정으로 시작") // 함께: then 함께
+            assertEquals(1, account.signIns)
+            runOnUiThread { nav.selectTab(Route.History); nav.push(Route.Settings) }
+            waitForIdle()
+            tap("계정으로 시작") // 계정·설정: would stay
+            assertEquals(1, account.signIns, "one sign-in at a time")
+            account.answer.complete(SignInResult.Done(emptyList()))
+            waitForIdle()
+            assertTrue(has("로그인했어요"), "the first sign-in's answer is taken")
+            assertEquals(listOf(Route.Together, Route.Settings), nav.backStack.map { it.route }, "where the first tap leads: 함께, under 계정·설정")
+        }
+    }
+
+    /**
+     * Over (cancelled), a new tap signs in again; a process restored afterwards (its saved state taken back, everything
+     * remembered gone — desktop has no SaveableStateRegistry, so one is provided here) does not start one nobody asked for.
+     */
+    @Test fun aSignInOverCanStartAgainAndARestoreStartsNone() = withLocale("ko") {
+        val account = Account(SignInResult.Cancelled)
+        val nav = Navigator.start(Route.Together)
+        var saved: Map<String, List<Any?>>? = null
+        var registry: SaveableStateRegistry? = null
+        var process by mutableIntStateOf(0)
+        runSkikoComposeUiTest(size = Size(720f, 2200f), density = Density(2f)) {
+            setContent {
+                key(process) {
+                    val r = remember { SaveableStateRegistry(saved) { true } }.also { registry = it }
+                    CompositionLocalProvider(LocalSaveableStateRegistry provides r) {
+                        val ports = remember { PreviewPorts(engine = PreviewEngine.withIssues(emptySet(), clock), alarms = PreviewAlarms(listOf(wake)), account = account) }
+                        ProvideResumedLifecycle {
+                            LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = true, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                        }
+                    }
+                }
+            }
+            waitForIdle()
+            tap("계정으로 시작")
+            tap("계정으로 시작")
+            assertEquals(2, account.signIns, "the first one was over: the second tap signs in again")
+            runOnUiThread { saved = registry!!.performSave(); process++ }
+            waitForIdle()
+            assertTrue(saved!!.isNotEmpty(), "the shell saved its state")
+            assertEquals(2, account.signIns, "restored: no sign-in started by itself")
+            assertTrue(has("계정으로 시작"))
         }
     }
 

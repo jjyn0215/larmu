@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,13 +71,31 @@ import org.jetbrains.compose.resources.stringResource
 enum class AccountStep { NONE, MIGRATE }
 
 /**
+ * 계정으로 시작, wherever it is: one sign-in at a time. A tap while one (or the move after it) is on its way is ignored — it
+ * neither starts a second one nor cancels the first (Gemini review of 56ad86d #1: the picker leaves the buttons live). The shell
+ * remembers it, never saves it: a process restored later does not start a sign-in nobody asked for again.
+ */
+@Stable
+class AccountSignIn {
+    /** A sign-in, or the move of alarms after it, is on its way. */
+    var busy by mutableStateOf(false)
+        internal set
+    internal var begin: ((accepted: () -> Unit) -> Unit)? = null
+
+    /** Signs in unless one is on its way (or [AccountSheets] is not composed); [accepted] runs only for a sign-in that starts. */
+    fun start(accepted: () -> Unit = {}) {
+        if (!busy) begin?.invoke(accepted)
+    }
+}
+
+/**
  * The account path (A6, design `SH.google` → `SH.migrate`): no age question since PRD rev 9 (user decision 2026-11-29: who may
- * use Larmu is in the terms). Each [signInAsks] (계정으로 시작, wherever it is) signs in at once — online only — and, when
- * alarms were made before, asks which of them move to the account (all picked; the others stay on this device and are never
- * sent). The design's mock Google picker is the system's Credential Manager here. [onSignedIn]: how many alarms moved.
+ * use Larmu is in the terms). [signIn] (계정으로 시작, wherever it is) signs in at once — online only — and, when alarms were
+ * made before, asks which of them move to the account (all picked; the others stay on this device and are never sent). The
+ * design's mock Google picker is the system's Credential Manager here. [onSignedIn]: how many alarms moved.
  */
 @Composable
-fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signInAsks: Int, onSignedIn: (Int) -> Unit) {
+fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signIn: AccountSignIn, onSignedIn: (Int) -> Unit) {
     val ports = LocalPlatformPorts.current
     val guard = LocalOnlineGuard.current
     val snackbar = LocalSnackbar.current
@@ -82,30 +103,49 @@ fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signInAsks: 
     val resources = rememberResourceEnvironment()
     val offline = stringResource(Res.string.offline_login)
     var local by remember { mutableStateOf<List<AlarmItem>>(emptyList()) }
-    var busy by remember { mutableStateOf(false) }
     val say: (UiText) -> Unit = { text -> scope.launch { snackbar.show(text.load(resources)) } }
-    // Not saved: a process restored later does not start a sign-in nobody asked for again.
-    LaunchedEffect(signInAsks) {
-        if (signInAsks == 0 || busy || !guard.requireOnline(offline)) return@LaunchedEffect
-        busy = true
-        when (val r = ports.account.signIn()) {
-            is SignInResult.Done -> if (r.local.isEmpty()) onSignedIn(0) else { local = r.local; onStep(AccountStep.MIGRATE) }
-            SignInResult.Cancelled -> Unit
-            SignInResult.NeedsConnection -> say(UiText.Raw(offline))
-            SignInResult.Failed -> say(UiText.of(Res.string.app_login_failed))
-            SignInResult.Unavailable -> say(UiText.of(Res.string.app_placeholder))
+    val signedIn by rememberUpdatedState(onSignedIn)
+    val stepTo by rememberUpdatedState(onStep)
+    val online by rememberUpdatedState(guard)
+    val offlineText by rememberUpdatedState(offline)
+    val tell by rememberUpdatedState(say)
+    val account by rememberUpdatedState(ports.account)
+    // Busy from the tap until the answer is handled, whatever ends it (finally, also when leaving cancels it): a sign-in that
+    // ended never locks the path, and one on its way is never cut off by another tap.
+    DisposableEffect(signIn, scope) {
+        signIn.begin = begin@{ accepted ->
+            if (!online.requireOnline(offlineText)) return@begin
+            accepted()
+            signIn.busy = true
+            scope.launch {
+                try {
+                    when (val r = account.signIn()) {
+                        is SignInResult.Done -> if (r.local.isEmpty()) signedIn(0) else { local = r.local; stepTo(AccountStep.MIGRATE) }
+                        SignInResult.Cancelled -> Unit
+                        SignInResult.NeedsConnection -> tell(UiText.Raw(offlineText))
+                        SignInResult.Failed -> tell(UiText.of(Res.string.app_login_failed))
+                        SignInResult.Unavailable -> tell(UiText.of(Res.string.app_placeholder))
+                    }
+                } finally {
+                    signIn.busy = false
+                }
+            }
         }
-        busy = false
+        onDispose { signIn.begin = null }
     }
     // After process death the list is gone with the sign-in that read it: nothing to ask, the alarms stay here.
     LaunchedEffect(step, local) { if (step == AccountStep.MIGRATE && local.isEmpty()) onStep(AccountStep.NONE) }
-    MigrateSheet(step == AccountStep.MIGRATE && local.isNotEmpty(), local, busy) { ids ->
-        busy = true
+    MigrateSheet(step == AccountStep.MIGRATE && local.isNotEmpty(), local, signIn.busy) { ids ->
+        if (signIn.busy) return@MigrateSheet
+        signIn.busy = true
         scope.launch {
-            val moved = if (ids.isEmpty()) 0 else ports.account.moveToAccount(ids)
-            busy = false
-            onStep(AccountStep.NONE)
-            onSignedIn(moved)
+            try {
+                val moved = if (ids.isEmpty()) 0 else ports.account.moveToAccount(ids)
+                stepTo(AccountStep.NONE)
+                signedIn(moved)
+            } finally {
+                signIn.busy = false
+            }
         }
     }
 }
