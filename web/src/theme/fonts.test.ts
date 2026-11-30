@@ -35,6 +35,6 @@ describe('W6 Pretendard as unicode-range slices', () => {
 
   it('the whole font file is gone (nothing preloads 2 MB any more)', () => {
     expect(existsSync(here('../../public/fonts/PretendardVariable.woff2'))).toBe(false);
-    expect(readFileSync(here('../../index.html'), 'utf8')).not.toContain('PretendardVariable.woff2');
+    expect(readFileSync(here('../../app.html'), 'utf8')).not.toContain('PretendardVariable.woff2');
   });
 });

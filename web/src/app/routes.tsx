@@ -45,6 +45,22 @@ export const ROUTES: readonly RouteDef[] = [
 ];
 
 export const HOME = '/schedules';
+/** Google sign-in (web v2 step 2): signed out it is the sign-in page; signed in it goes to [nextAfterLogin]. */
+export const LOGIN = '/login';
+
+/**
+ * Where `/login?next=` may send a signed-in visitor: a page of this app by its path only — never another site, `//host`,
+ * a backslash trick, the sign-in page itself or a query someone wrote into the link. Anything else: [HOME].
+ */
+export function nextAfterLogin(search: string): string {
+  const next = new URLSearchParams(search).get('next');
+  if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return HOME;
+  let url: URL;
+  try { url = new URL(next, 'https://larmu.invalid'); } catch { return HOME; }
+  if (url.origin !== 'https://larmu.invalid') return HOME;
+  const route = matchRoute(url.pathname);
+  return route && !route.public ? route.path : HOME;
+}
 
 export function matchRoute(pathname: string): RouteDef | null {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;

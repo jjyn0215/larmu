@@ -16,6 +16,9 @@ const WIDTHS = [
   { width: 1440, height: 1000 }, // web v2 design width
 ];
 const PAGES: { name: string; url: string; ready(page: Page): Promise<unknown>; open?(page: Page): Promise<unknown> }[] = [
+  { name: 'landing', url: '/', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
+  { name: 'landing en', url: '/en/', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
+  { name: 'policy page', url: '/privacy', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   { name: 'sign-in', url: '/schedules?mock=out', ready: (p) => p.getByRole('button', { name: /Google/ }).first().waitFor() },
   { name: 'schedules', url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
   {

@@ -55,12 +55,15 @@
         header @font Cache-Control "public, max-age=2592000"
         file_server
     }
-    # The app's page for every other path (client-side routes); always checked again so a new build is picked up.
+    # The public site's pages and, for every other path, the app's page (client-side routes); always checked again so a new
+    # build is picked up.
     handle {
         import web_headers
         root * /srv
         header Cache-Control "no-cache"
-        try_files {path} /index.html
+        # The public site (web v2): `/`, `/en/`, `/privacy`, `/terms`, `/support` (and under `/en/`) are their own pages; every
+        # other address is the app (app.html), whose router reads it.
+        try_files {path} {path}/index.html /app.html
         file_server
     }
 }

@@ -211,3 +211,45 @@
   - 웹 UI 설정은 읽기와 쓰기를 분리했다. 깨졌거나 객체가 아닌 값은 바꿔 쓴다.
   - 레일 툴팁은 Esc로 숨고 초점·포인터가 옮겨 가면 다시 나온다(WCAG 1.4.13). 로그아웃에도 이름 표시를 둔다.
 
+
+### 단계 2 · 로그인 전 랜딩과 공개 경로 (브랜치 `web-v2`, 2026-11-30)
+
+- 진입점 분리:
+  - 앱은 `web/app.html`(이전 `index.html`, `noindex`)이다. 공개 사이트는 `/`·`/en/`과 `/privacy`·`/terms`·`/support`(각각 `/en/` 아래에도)의 정적 HTML이다.
+  - 각 진입 파일에는 `<!--site:<page>:<lang>-->` 표식만 있다. Vite 플러그인(`web/scripts/site-pages.mjs`)이 문구 계약 `web.site.*`로 페이지를 쓰며, 개발 서버와 빌드가 같다.
+  - React·Firebase·관리 문자열 없이 `src/site/site.css`(토큰·base 재사용)와 `src/site/site.ts` 하나만 받는다.
+- 경로:
+  - Caddy는 `try_files {path} {path}/index.html /app.html`이다. 개발 서버도 같은 플러그인이 사이트 페이지가 아닌 HTML 요청을 `app.html`로 보낸다.
+  - `/login`은 로그인 전에는 Google 로그인 화면이다. 로그인 상태면 검증한 `next`(이 앱의 비공개 경로, 경로만·쿼리 없음, 다른 사이트·`//`·역슬래시·`/login` 거부)나 `/schedules`로 간다.
+  - 초대 `/invite#…`는 그대로다. `/i/`는 두지 않았다(결정 ①).
+- 로그인 상태 확인:
+  - 랜딩의 스크립트가 `GET /api/v1/account/profile`(5초 제한)이 200이면 `/schedules`로 기록을 교체해 이동한다. 응답이 없거나 실패면 랜딩과 로그인 링크를 그대로 둔다.
+  - 계정 정보는 그리지 않는다. 개발 서버의 `?mock=1`은 로그인 상태로 본다.
+- 언어:
+  - `/`는 한국어, `/en/`은 영어다. 언어 링크는 앱 표시 언어(`larmu.lang`)로도 저장한다.
+  - 시작·로그인 링크는 `/login?lang=`로 랜딩 언어를 넘기며, 이 값은 그 방문에만 쓰고 저장하지 않는다.
+  - 로그인 뒤 프로필 언어를 적용하는 것은 기존 앱에 없고 이번 범위도 아니다.
+- 메타: 페이지마다 `lang`·제목·설명·canonical(`https://larmu.app/…`)·hreflang ko/en/x-default·OG(제목·설명·주소·이미지 1200×630)·트위터 카드를 넣는다. 앱(`app.html`)은 `noindex`다.
+- 랜딩 구성(설계 순서):
+  - 상단 바: 소개·FAQ 앵커, 언어, 로그인.
+  - 히어로 ‘같은 시간에, 함께 일어나요’: ‘웹으로 시작’ → `/login`, ‘Android 앱’ → 설치 영역, 비공개 테스트 안내. 오른쪽에 Android 울림 예시가 있다.
+  - 핵심 기능 4개, ‘그룹 알람은 이렇게 써요’ 3단계와 예시 2장.
+  - Android ‘비공개 테스트 중’과 ‘참여 방법 보기’ → `/support`.
+  - FAQ 4개(`details`).
+  - 푸터: 약관·개인정보·지원·언어.
+- 예시 화면은 실제 데이터가 아니다. `design/final` 시안의 데모 데이터에서 캡처한 Android 울림 ‘07:30 가족 아침 식사’와 웹 주간 일정을 언어별 AVIF·WebP 1x/2x로 쓴다. 히어로는 바로, 나머지는 지연 로드다. OG 이미지는 랜딩 히어로를 언어별 JPEG로 만들었다.
+- 정책 페이지는 자리만 있다. ‘준비 중’과 ‘문의 방법은 출시 전에 지원 페이지에 올림’만 적고, 법적 문구는 쓰지 않았다.
+- 크기: 첫 진입 CSS 20.3 KiB + JS 0.4 KiB + modulepreload polyfill 0.4 KiB(gzip)로 약 21 KiB다(목표 60 KiB). 히어로 이미지는 1x AVIF 9~11 KiB, 2x WebP 27~33 KiB다(목표 120 KiB).
+- 새 문자열: `web.site.*` 57개(ko/en, `web.site.faq.a4.one` 포함).
+- 캡처: [after/2](after/2/) — 랜딩 1440·900·390(첫 화면과 전체), 영어 1440, 390 FAQ 펼침, 개인정보 390, 지원 1440, 로그인 900.
+- 검증:
+  - 단위 테스트: `site/site.test.ts`(모든 공개 페이지의 메타·hreflang·OG, 인라인 스크립트·style 없음, 채워지지 않은 문구 없음, 플랜 수치), `app/login.test.tsx`(`next` 검증, `/login` 로그인 전후, `?lang`). 웹 전체 403개, 빌드.
+  - e2e:
+    - `landing.spec.ts`: 구성, FAQ, 언어 전환, 시작 → 로그인 언어, 정책 페이지, 로그인 상태 이동, 앱 모듈 미로딩.
+    - `responsive.spec.ts`: 랜딩·영어 랜딩·정책 페이지를 11개 폭에서 확인한다(넘침·44px·이름).
+    - `caddy.spec.ts`(실제 Caddy): 공개 페이지 응답과 앱 폴백·`noindex`, CSP 위반 없음, 랜딩이 `site`·polyfill 스크립트만 받는지 확인한다.
+  - 전체 e2e 165개와 `strings --check`·`check-tokens`·`test:gen`이 통과했다.
+- 남은 것:
+  - 지원 페이지의 문의 주소·Android 테스트 참여 방법과 약관·개인정보처리방침 원문(출시 전 사용자 입력)이 필요하다.
+  - Play 출시 때 ‘Android 앱 받기’로 바꾼다.
+  - 배포하면 Caddyfile도 함께 바뀌어야 한다(`try_files` → `/app.html`).

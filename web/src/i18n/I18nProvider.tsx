@@ -13,8 +13,13 @@ interface I18nValue {
 const I18nContext = createContext<I18nValue | null>(null);
 const LANG_PREF = 'lang';
 
-/** Saved choice (account settings, W5) first, then the browser's language list. Language never changes times or IDs (PRD 4). */
+/**
+ * The language the public site sent to the sign-in page (`/login?lang=`, web v2 step 2) for this visit, then the saved choice
+ * (account settings, W5), then the browser's language list. Language never changes times or IDs (PRD 4).
+ */
 export function initialLang(): Lang {
+  const asked = typeof location !== 'undefined' && location.pathname === '/login' ? new URLSearchParams(location.search).get('lang') : null;
+  if (asked && (LANGS as readonly string[]).includes(asked)) return asked as Lang;
   const saved = readPref(LANG_PREF);
   if (saved && (LANGS as readonly string[]).includes(saved)) return saved as Lang;
   return pickLang(typeof navigator === 'undefined' ? undefined : navigator.languages);

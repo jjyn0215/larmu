@@ -20,7 +20,7 @@ import { installRipple } from '../theme/ripple';
 import type { Sky } from '../theme/sky';
 import { SKY_ORDER } from '../theme/sky';
 import { ThemeProvider } from '../theme/ThemeProvider';
-import { HOME, matchRoute, ROUTES } from './routes';
+import { HOME, LOGIN, matchRoute, nextAfterLogin, ROUTES } from './routes';
 
 /** Development only: `?sky=day` pins the stage for screenshots and contrast checks. */
 /** The W8 scheduler loads only for a browser with ringing on (most never turn it on): its own chunk. */
@@ -86,8 +86,10 @@ export function AppRoutes() {
   const accountMismatch = useCallback(() => { void reloadProfile(); }, [reloadProfile]); // W13 completes this (all tabs, caches)
 
   useEffect(() => {
-    if (signedIn && !route) navigate(HOME, { replace: true });
-  }, [route, signedIn]);
+    // Signed in: the sign-in address goes on to its checked `next` (or home); unknown addresses go home.
+    if (signedIn && location.pathname === LOGIN) navigate(nextAfterLogin(location.search), { replace: true });
+    else if (signedIn && !route) navigate(HOME, { replace: true });
+  }, [route, signedIn, location.pathname, location.search]);
 
   useEffect(() => {
     document.title = (signedIn || route?.public) && route ? `${t(route.title)} · ${t('appName')}` : t('web.loginTitle');
