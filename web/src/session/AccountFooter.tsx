@@ -22,7 +22,8 @@ export function AccountFooter() {
         <span className="me-n">{displayName}</span>
         {email ? <span className="muted me-e">{maskEmail(email)}</span> : null}
       </span>
-      <Button size="sm" className="me-out" onClick={() => { void signOut(); }}>{t('set.logout')}</Button>
+      {/* Folded to icons, only the icon shows; its name stays (nav-label). */}
+      <Button size="sm" icon="logout" className="me-out" onClick={() => { void signOut(); }}><span className="nav-label">{t('set.logout')}</span></Button>
     </>
   );
 }

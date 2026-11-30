@@ -15,6 +15,11 @@ export interface ModalOptions {
   fallbackFocus?: () => HTMLElement | null;
   /** Wrapper kept interactive with the modal (its scrim, which must still take clicks); the modal itself by default. */
   layer?: RefObject<HTMLElement | null>;
+  /**
+   * Read when it closes: false leaves focus where the page puts it (a drawer link that went to another page, whose heading
+   * takes focus). True by default.
+   */
+  returnFocus?: () => boolean;
 }
 
 /**
@@ -56,6 +61,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, active: boolean, op
       if (at >= 0) stack.splice(at, 1);
       release();
       if (--scrollLocks === 0) doc.documentElement.classList.remove('modal-open');
+      if (opts.current.returnFocus?.() === false) return;
       if (!focusElement(opener)) focusElement(opts.current.fallbackFocus?.() ?? null);
     };
   }, [ref, active]);

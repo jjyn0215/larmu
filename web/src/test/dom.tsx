@@ -12,6 +12,14 @@ import { ThemeProvider } from '../theme/ThemeProvider';
 
 /** Media query → matches, for the next render. */
 export const media = new Map<string, boolean>();
+/** Listeners of each query's MediaQueryList (`useMediaQuery`), told by [changeMedia]. */
+const mediaListeners = new Map<string, Set<() => void>>();
+
+/** A media query starts or stops matching while the page is shown (the window was resized). */
+export function changeMedia(query: string, matches: boolean): void {
+  media.set(query, matches);
+  for (const listener of mediaListeners.get(query) ?? []) listener();
+}
 
 // Node ≥25 has its own global localStorage (undefined without --localstorage-file) that hides jsdom's: use jsdom's.
 const jsdomWindow = (globalThis as { jsdom?: { window: Window } }).jsdom?.window;
@@ -22,10 +30,16 @@ if (jsdomWindow) {
 }
 
 function installStubs() {
-  window.matchMedia = (query: string) => ({
-    matches: media.get(query) ?? false, media: query, onchange: null,
-    addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
-  }) as MediaQueryList;
+  window.matchMedia = (query: string) => {
+    const listeners = mediaListeners.get(query) ?? new Set<() => void>();
+    mediaListeners.set(query, listeners);
+    return {
+      matches: media.get(query) ?? false, media: query, onchange: null,
+      addEventListener(_type: string, listener: () => void) { listeners.add(listener); },
+      removeEventListener(_type: string, listener: () => void) { listeners.delete(listener); },
+      addListener() {}, removeListener() {}, dispatchEvent: () => false,
+    } as unknown as MediaQueryList;
+  };
   window.scrollTo = () => {};
 }
 
@@ -37,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   media.clear();
+  mediaListeners.clear();
   localStorage.clear();
   document.title = '';
   for (const name of ['data-sky', 'data-theme', 'data-noblur', 'lang', 'dir', 'style', 'class']) document.documentElement.removeAttribute(name);

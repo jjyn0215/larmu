@@ -8,7 +8,12 @@ import { devices, expect, test, type Page } from '@playwright/test';
 const WIDTHS = [
   { width: 360, height: 740 }, // small Android phone
   { width: 390, height: 844 }, // iPhone
-  { width: 768, height: 1024 }, // the breakpoint itself (portrait tablet)
+  { width: 599, height: 900 }, { width: 600, height: 900 }, // web v2: the 16 / 24px gutter
+  { width: 768, height: 1024 }, // the old breakpoint (portrait tablet)
+  { width: 900, height: 1024 }, // web v2 design width (iPadOS desktop mode)
+  { width: 1023, height: 900 }, { width: 1024, height: 900 }, // web v2: drawer / folded nav
+  { width: 1199, height: 900 }, { width: 1200, height: 900 }, // web v2: folded / wide nav
+  { width: 1440, height: 1000 }, // web v2 design width
 ];
 const PAGES: { name: string; url: string; ready(page: Page): Promise<unknown>; open?(page: Page): Promise<unknown> }[] = [
   { name: 'sign-in', url: '/schedules?mock=out', ready: (p) => p.getByRole('button', { name: /Google/ }).first().waitFor() },

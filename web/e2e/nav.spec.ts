@@ -1,0 +1,92 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/*
+ * Web v2 step 1 in a real browser (design/web-v2 관리 레이아웃): the nav's form at each band and on both sides of its
+ * boundaries, the remembered fold, the names of the folded icons on keyboard focus, and the drawer's keyboard and focus rules.
+ */
+const BANDS: { width: number; mode: 'wide' | 'rail' | 'drawer' }[] = [
+  { width: 1440, mode: 'wide' }, { width: 1200, mode: 'wide' }, { width: 1199, mode: 'rail' }, { width: 1024, mode: 'rail' },
+  { width: 1023, mode: 'drawer' }, { width: 900, mode: 'drawer' }, { width: 600, mode: 'drawer' }, { width: 599, mode: 'drawer' },
+  { width: 390, mode: 'drawer' },
+];
+
+const shellMode = (page: Page) => page.locator('.shell').getAttribute('data-nav');
+
+for (const { width, mode } of BANDS) {
+  test(`${width}px: the nav is ${mode} and nothing is wider than the window`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/schedules?mock=1');
+    await page.getByRole('heading', { level: 1 }).waitFor();
+    expect(await shellMode(page)).toBe(mode);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (mode === 'drawer') await expect(page.getByRole('button', { name: '메뉴 열기' })).toBeVisible();
+    else await expect(page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '그룹' })).toBeVisible();
+  });
+}
+
+test('1440px: folding is remembered across a reload; a folded link shows its name on keyboard focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const nav = page.getByRole('navigation', { name: '관리 메뉴' });
+  await nav.getByRole('button', { name: '사이드바 접기' }).click();
+  expect(await shellMode(page)).toBe('rail');
+  expect((await nav.boundingBox())!.width).toBe(72);
+  await page.reload();
+  await page.getByRole('heading', { level: 1 }).waitFor();
+  expect(await shellMode(page)).toBe('rail');
+
+  await nav.getByRole('button', { name: '사이드바 펼치기' }).focus();
+  await page.keyboard.press('Tab'); // the first page link, from the keyboard
+  await expect(nav.getByRole('link', { name: '일정' })).toBeFocused();
+  const tip = nav.locator('li', { has: page.getByRole('link', { name: '일정' }) }).locator('.nav-tip');
+  await expect(tip).toHaveCSS('opacity', '1');
+  await expect(tip).toHaveText('일정');
+  const box = (await tip.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(72); // past the rail's edge (the li sits inside its 12px padding)
+});
+
+test('900px: the drawer — Tab stays inside, Esc closes it back to the menu button, a link moves focus to the new heading', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const menu = page.getByRole('button', { name: '메뉴 열기' });
+  await menu.focus();
+  await page.keyboard.press('Enter');
+  const drawer = page.getByRole('dialog', { name: '관리 메뉴' });
+  await expect(drawer).toBeVisible();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await expect(drawer.getByRole('link', { name: '일정' })).toBeFocused();
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(menu).toBeFocused();
+
+  await menu.click();
+  await drawer.getByRole('link', { name: '기기' }).click();
+  await expect(page).toHaveURL(/\/devices/);
+  await expect(drawer).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1, name: '기기' })).toBeFocused();
+});
+
+test('widening the window with the drawer open closes it; focus goes to the current link of the side nav', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto('/groups?mock=1');
+  await page.getByRole('button', { name: '메뉴 열기' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('link', { name: '그룹' })).toBeFocused();
+});
+
+test('390px: the drawer is at most 320px and leaves the page behind visible', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/schedules?mock=1');
+  await page.getByRole('button', { name: '메뉴 열기' }).click();
+  const drawer = page.locator('.drawer');
+  await expect.poll(async () => Math.round((await drawer.boundingBox())!.x)).toBe(0); // its entrance has settled
+  expect((await drawer.boundingBox())!.width).toBeLessThanOrEqual(320.5);
+  await page.locator('.drawer-scrim').click({ position: { x: 370, y: 400 } });
+  await expect(page.getByRole('dialog')).toBeHidden();
+});
