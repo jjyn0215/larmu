@@ -19,6 +19,7 @@ import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.resources.app_cf_applied
+import app.larmu.ui.resources.app_cf_kept
 import app.larmu.ui.resources.app_editor_groupForbidden
 import app.larmu.ui.resources.app_editor_nothingSaved
 import app.larmu.ui.resources.app_editor_saveFailed
@@ -455,7 +456,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 },
                 onKeepLatest = {
                     actions.scope.launch {
-                        if (ports.conflicts.keepLatest(route.alarmId)) { navigator.back(); actions.say(LarmuText.cf_keptToast(rev = shown.latestRevision.toString())) }
+                        if (ports.conflicts.keepLatest(route.alarmId)) { navigator.back(); actions.say(UiText.of(Res.string.app_cf_kept)) }
                         else actions.say(UiText.of(Res.string.app_editor_saveFailed))
                     }
                 },

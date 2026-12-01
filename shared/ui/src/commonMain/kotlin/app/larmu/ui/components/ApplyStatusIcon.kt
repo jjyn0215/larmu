@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -143,12 +144,18 @@ private fun checkPath(origin: Offset, fraction: Float): Path {
     return Path().also { measure.getSegment(0f, measure.length * fraction, it, true) }
 }
 
-/** css `.st-line`: decorative icon + the state's words (+ detail), so colour is never the only signal. */
+/**
+ * css `.st-line`: decorative icon + the state's words, so colour is never the only signal; a [detail] follows as its own
+ * quieter text in reading order (copy-diet 3 C: no dot between them).
+ */
 @Composable
 fun ApplyStatusLine(status: ApplyStatus, modifier: Modifier = Modifier, detail: String? = null) {
-    val text = stringResource(status.label) + (detail?.let { " · $it" } ?: "")
     Row(modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         ApplyStatusIcon(status, size = 18.dp, label = null)
-        AppText(text, Modifier.weight(1f, fill = false), style = LocalAppTypography.current.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(550)))
+        AppText(stringResource(status.label), style = LocalAppTypography.current.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(550)))
+        detail?.let {
+            AppText(it, Modifier.weight(1f, fill = false).padding(start = 4.dp), style = LocalAppTypography.current.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(400)),
+                color = LocalLiveColors.current.ink2)
+        }
     }
 }

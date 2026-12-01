@@ -1119,3 +1119,15 @@ XML에 남은 시험·진단 리소스 중 런타임 직접 참조가 없는 `te
 - `hero.nextOn` 영문은 `Next alarm: {day}`(요일 이름 대문자 때문에 콜론), `toast.onIn`은 `{when} 울려요` / `Rings {when}`(`{when}`이 남은 시간이라 `예약됨`과 맞지 않음), `toast.joined`는 `참여했어요` / `Joined`(참여는 이 기기만이 아니라 내 기기 전체라서)로 정했다.
 - `ready.stripIssue`에 영문 단수형 `.one`을 더했다.
 - 오늘 머리글의 하늘 이름은 `LarmuApp.kt`의 한 줄과 `phaseName` 함수를 지워 뺐다(모션 작업 파일, 최소 변경).
+
+편집·결과·충돌·동의(4.3)
+
+- 앱에는 도움말 화면이 없어서 "도움말로 이동" 판정 문구는 섹션 제목 옆 정보 버튼(`components/HelpButton.kt`, 48dp, `{제목} 도움말`로 읽힘)을 누르면 열리는 대화상자로 옮겼다. 편집: 알람 범위(개인 범위, 그룹 참여), 울림 방식(스누즈 규칙), 울릴 기기(`st.notRingLong`), 조작 범위(`scope.desc`·`scope.selfMeans`·`scope.groupMeans`·`cs.finalNote`), 원격 받기(`consent.desc`·`consent.dismissSub`·`consent.snoozeSub`), 시간대 시트(`tz.alarmHelp`·`tz.rule`), 충돌(`app.cf.rule`).
+- 다이얼 아래 하늘 설명(`phase.desc.*`)과 `edit.personalScope`·`edit.locked`·`edit.onlyMe`·`res.foot`·`draft.resFoot`·`cs.mineOnly`·`cs.warnB`·`draft.editingB`·`draft.offlineB`를 화면에서 뺐다.
+- 동의 시트의 필수 확인 항목(`cs.risk.*`)은 개수를 줄이지 않았다. 문서는 `cs.risk.dismiss.1` 삭제와 `cs.risk.snooze.3` 이동을 제안했지만 필수 확인은 수신 동의 계약(FR-025)이라 바꾸지 않고, 가운데점만 없앴다.
+- 충돌 화면의 `409` 배지와 rev 표기를 지웠다. 웹 공용 `cf.*` 키는 그대로 두고 앱 전용 `app.cf.*`(who, mineBase, apply, keepLatest, keepTheirs, onlyMine, onlyTheirs, rule, kept)를 만들었다. 누가 바꿨는지는 `{name} ({ago})` 한 줄과 `편집 중 일정이 바뀌었어요.` 두 줄이다(이름 뒤 `님이`가 `다른 기기나 웹`에 어색해서). `app.cf.savedRev`는 지웠다.
+- `draft.editing`·`draft.resKeep`·`draft.resKeepRejected`·`cf.mineDraft`·`res.nextRing`에서 `{rev}`·`{when}`을 뺐다(호출부 함께 수정). 반복 종료일은 값 다음 줄(`\n~날짜`)이다.
+- 결과 화면 이름 칩은 `이름 · {name}` 대신 연필 아이콘과 이름만이다(`res.nameIs` 미사용). 초안 결과의 상태는 면 없는 `StateText`다.
+- 다른 시간대 변환 문장(`edit.tzConv`)은 `app.edit.tzSet`·`app.edit.tzShown` 두 조각, 서머타임 안내와 바뀐 시각은 두 줄이다. 시간대 행은 도시와 UTC 오프셋 두 조각(IANA ID는 시트에)이다.
+- 기기 적용 상태 행의 `받지 않음·참여 안 함`(`st.d.off`, 웹 공용)은 앱 전용 `app.st.notReceiving`(수신 꺼짐)으로 바꿨다. `ApplyStatusLine`은 상태와 상세를 두 텍스트로 나눴다.
+- `app.days.join`은 쉼표(`월, 수, 금`)다.

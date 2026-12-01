@@ -253,7 +253,7 @@ class SettingsUiTest {
             onNodeWithContentDescription("Pixel 8 알람 받기").performScrollTo().performClick()
             waitForIdle()
             assertTrue(has("연결되면 Pixel 8 받기를 꺼요", substring = true), "off offline: queued, said")
-            assertTrue(has("꺼짐 · 연결되면 서버에 알려요"), "its line: off, the server told when connected")
+            assertTrue(has("꺼짐") && has("연결되면 서버에 알려요"), "its line: off, the server told when connected (two texts)")
         }
         app(Rig(signedIn = false), Navigator.start().apply { push(Route.Devices) }) {
             assertTrue(has("Pixel 8 · 이 기기") && has("이 설치의 정보만 보여요.", substring = true))

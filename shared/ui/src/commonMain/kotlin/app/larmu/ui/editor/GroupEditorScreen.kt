@@ -54,6 +54,8 @@ import app.larmu.ui.components.DialogText
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.components.LarmuDialog
 import app.larmu.ui.components.LarmuSegmented
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.components.LarmuSwitch
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.contract.LarmuText
@@ -68,6 +70,7 @@ import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.MySettings
 import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.cs_finalNote
 import app.larmu.ui.resources.a11y_close
 import app.larmu.ui.resources.alarm_default
 import app.larmu.ui.resources.common_save
@@ -89,15 +92,12 @@ import app.larmu.ui.resources.dc_discard
 import app.larmu.ui.resources.dc_keep
 import app.larmu.ui.resources.dc_title
 import app.larmu.ui.resources.draft_drop
-import app.larmu.ui.resources.draft_editingB
 import app.larmu.ui.resources.draft_offline
-import app.larmu.ui.resources.draft_offlineB
 import app.larmu.ui.resources.draft_rejected
 import app.larmu.ui.resources.edit_groupMine
 import app.larmu.ui.resources.edit_join
 import app.larmu.ui.resources.edit_joinSub
 import app.larmu.ui.resources.edit_kind
-import app.larmu.ui.resources.edit_onlyMe
 import app.larmu.ui.resources.edit_optOutRevokes
 import app.larmu.ui.resources.edit_title
 import app.larmu.ui.resources.edit_who
@@ -222,13 +222,13 @@ private fun DraftNotes(alarm: GroupAlarmEdit, kept: ScheduleDraft?, offlineAdmin
     when {
         kept != null -> Column(Modifier.padding(bottom = 12.dp)) {
             if (kept.rejected) {
-                Note(LarmuIcons.sync, "", stringResource(Res.string.draft_rejected) + " " + LarmuText.draft_resKeepRejected(time = time, rev = alarm.revision).resolve())
+                Note(LarmuIcons.sync, stringResource(Res.string.draft_rejected), LarmuText.draft_resKeepRejected(time = time).resolve())
             } else {
-                Note(LarmuIcons.sync, stringResource(Res.string.draft_editingB), LarmuText.draft_editing(time = time, rev = alarm.revision).resolve())
+                Note(LarmuIcons.sync, LarmuText.draft_editing(time = time).resolve(), "")
             }
             LarmuButton(stringResource(Res.string.draft_drop), onDrop, Modifier.align(Alignment.End), kind = ButtonKind.TEXT)
         }
-        offlineAdmin -> Note(LarmuIcons.wifiOff, stringResource(Res.string.draft_offlineB), stringResource(Res.string.draft_offline), Modifier.padding(bottom = 12.dp))
+        offlineAdmin -> Note(LarmuIcons.wifiOff, stringResource(Res.string.draft_offline), "", Modifier.padding(bottom = 12.dp))
     }
 }
 
@@ -236,7 +236,7 @@ private fun DraftNotes(alarm: GroupAlarmEdit, kept: ScheduleDraft?, offlineAdmin
 private fun GroupAlarmEdit.asDraft(mine: MySettings) = Draft(alarmId, title, rule.localTime.hour, rule.localTime.minute, rule.weekdays, rule.zoneId, rule.enabled,
     rule.startDate, mine.style, mine.snoozeMinutes)
 
-/** 누구와 울릴까요: a saved alarm's kind does not change; the group and the schedule revision. */
+/** 알람 범위: a saved alarm's kind does not change; the group by name (its revision is the conflict screen's, copy-diet 2). */
 @Composable
 private fun GroupKindSection(alarm: GroupAlarmEdit) {
     Column(Modifier.padding(top = Dimens.section)) {
@@ -244,7 +244,7 @@ private fun GroupKindSection(alarm: GroupAlarmEdit) {
         val kind = stringResource(Res.string.edit_kind)
         LarmuSegmented(listOf(stringResource(Res.string.filter_personal), stringResource(Res.string.filter_group)), 1, {},
             Modifier.fillMaxWidth().semantics { contentDescription = kind }, enabled = { false })
-        Hint(LarmuText.edit_groupRev(name = alarm.groupName.ifBlank { "—" }, rev = alarm.revision).resolve())
+        alarm.groupName.takeIf { it.isNotBlank() }?.let { MetaText(it, Modifier.padding(start = 4.dp, top = 10.dp), icon = LarmuIcons.users) }
     }
 }
 
@@ -252,7 +252,7 @@ private fun GroupKindSection(alarm: GroupAlarmEdit) {
 @Composable
 private fun MySettingsSection(alarm: GroupAlarmEdit, mine: MySettings, update: ((MySettings) -> MySettings) -> Unit, onConsent: (ActionType, Boolean) -> Unit) {
     Column(Modifier.padding(top = Dimens.section)) {
-        SectionHeader(stringResource(Res.string.edit_groupMine), stringResource(Res.string.edit_onlyMe))
+        SectionHeader(stringResource(Res.string.edit_groupMine))
         Card {
             Opt(stringResource(Res.string.edit_join), stringResource(Res.string.edit_joinSub), mine.optedIn, stringResource(Res.string.edit_join)) { on -> update { it.copy(optedIn = on) } }
             if (!mine.optedIn && alarm.mine.optedIn && (alarm.mine.allowDismiss || alarm.mine.allowSnooze)) {
@@ -261,20 +261,22 @@ private fun MySettingsSection(alarm: GroupAlarmEdit, mine: MySettings, update: (
             }
         }
         Card(Modifier.padding(top = 12.dp)) {
-            CardTitle(stringResource(Res.string.scope_title), stringResource(Res.string.scope_desc))
+            CardTitle(stringResource(Res.string.scope_title), listOf(stringResource(Res.string.scope_desc), stringResource(Res.string.scope_selfMeans),
+                stringResource(Res.string.scope_groupMeans), stringResource(Res.string.cs_finalNote)))
             ActionType.entries.forEachIndexed { i, type ->
                 if (i > 0) Divider()
                 ScopeBlock(type, mine, update)
             }
         }
         Card(Modifier.padding(top = 12.dp)) {
-            CardTitle(stringResource(Res.string.consent_title), stringResource(Res.string.consent_desc))
-            Opt(stringResource(Res.string.consent_dismiss), stringResource(Res.string.consent_dismissSub), mine.allowDismiss, stringResource(Res.string.consent_dismissA11y)) {
+            CardTitle(stringResource(Res.string.consent_title), listOf(stringResource(Res.string.consent_desc), stringResource(Res.string.consent_dismissSub),
+                stringResource(Res.string.consent_snoozeSub)))
+            Opt(stringResource(Res.string.consent_dismiss), null, mine.allowDismiss, stringResource(Res.string.consent_dismissA11y)) {
                 onConsent(ActionType.DISMISS, it)
             }
             StateLine(alarm.consent[ActionType.DISMISS], mine.allowDismiss)
             Divider()
-            Opt(stringResource(Res.string.consent_snooze), stringResource(Res.string.consent_snoozeSub), mine.allowSnooze, stringResource(Res.string.consent_snoozeA11y)) {
+            Opt(stringResource(Res.string.consent_snooze), null, mine.allowSnooze, stringResource(Res.string.consent_snoozeA11y)) {
                 onConsent(ActionType.SNOOZE, it)
             }
             StateLine(alarm.consent[ActionType.SNOOZE], mine.allowSnooze)
@@ -283,7 +285,7 @@ private fun MySettingsSection(alarm: GroupAlarmEdit, mine: MySettings, update: (
     }
 }
 
-/** css `.scope-blk`: 내 기기만 / 그룹 전체 (the latter only with that consent on) and what it means. */
+/** css `.scope-blk`: 내 기기만 / 그룹 전체 (the latter only with that consent on); what each means is in the card's help. */
 @Composable
 private fun ScopeBlock(type: ActionType, mine: MySettings, update: ((MySettings) -> MySettings) -> Unit) {
     val type2 = LocalAppTypography.current
@@ -295,12 +297,10 @@ private fun ScopeBlock(type: ActionType, mine: MySettings, update: ((MySettings)
         LarmuSegmented(listOf(stringResource(Res.string.scope_selfShort), stringResource(Res.string.scope_groupShort)), if (group) 1 else 0,
             { i -> update { it.withScope(type, if (i == 1) ActionScope.CONSENTED_GROUP else ActionScope.SELF_DEVICES) } },
             Modifier.fillMaxWidth().semantics { contentDescription = title }, enabled = { it == 0 || can })
-        val means = when {
-            !can -> LarmuText.scope_needConsent(what = actText(type)).resolve()
-            group -> stringResource(Res.string.scope_groupMeans)
-            else -> stringResource(Res.string.scope_selfMeans)
+        if (!can) {
+            AppText(LarmuText.scope_needConsent(what = actText(type)).resolve(), Modifier.padding(start = 2.dp, end = 2.dp, top = 8.dp),
+                style = type2.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.45.em), color = LocalLiveColors.current.ink2)
         }
-        AppText(means, Modifier.padding(start = 2.dp, end = 2.dp, top = 8.dp), style = type2.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.45.em), color = LocalLiveColors.current.ink2)
     }
 }
 
@@ -333,23 +333,25 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope
     Column(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(18.dp), content = content)
 }
 
-/** css `.card h3` + `.desc`. */
+/** css `.card h3`; what the card's settings mean is behind its info button (copy-diet 4). */
 @Composable
-private fun CardTitle(title: String, desc: String) {
+private fun CardTitle(title: String, help: List<String>) {
     val type = LocalAppTypography.current
-    AppText(title, Modifier.padding(bottom = 4.dp).semantics { heading() }, style = type.body.copy(fontWeight = FontWeight(650)))
-    AppText(desc, Modifier.padding(bottom = 4.dp), style = type.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em), color = LocalLiveColors.current.ink2)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        AppText(title, Modifier.weight(1f).semantics { heading() }, style = type.body.copy(fontWeight = FontWeight(650)))
+        HelpButton(title, help)
+    }
 }
 
-/** css `.opt`: what it is and what it means, and its switch. */
+/** css `.opt`: what it is, what it means when that is not in the card's help, and its switch. */
 @Composable
-private fun Opt(title: String, sub: String, checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
+private fun Opt(title: String, sub: String?, checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
     val type = LocalAppTypography.current
     FlowRow(Modifier.fillMaxWidth().heightIn(min = 64.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.Center,
         itemVerticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             AppText(title, style = type.bodyS.copy(fontWeight = FontWeight(600)))
-            AppText(sub, Modifier.padding(top = 2.dp), style = type.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.45.em), color = LocalLiveColors.current.ink2)
+            if (sub != null) AppText(sub, Modifier.padding(top = 2.dp), style = type.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.45.em), color = LocalLiveColors.current.ink2)
         }
         LarmuSwitch(checked, onChange, contentDescription = label)
     }

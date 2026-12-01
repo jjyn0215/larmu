@@ -94,7 +94,7 @@ class ConflictFlowUiTest {
             assertEquals(Route.Conflict("a-1"), nav.top.route, "the comparison, not the editor")
             assertTrue(has("다른 기기나 웹"), "a personal alarm's latest came from another device or the web")
             onNodeWithText("내 변경").performScrollTo().performClick()
-            onNodeWithText("고른 대로 저장 (rev 5)").performScrollTo().performClick()
+            onNodeWithText("고른 값 저장").performScrollTo().performClick()
             waitForIdle()
             assertEquals(LocalTime(6, 30), conflicts.applied?.rule?.localTime)
             assertEquals(Route.Today, nav.top.route)
@@ -105,11 +105,11 @@ class ConflictFlowUiTest {
         val conflicts = Conflicts(case)
         val nav = Navigator.start().also { it.push(Route.Conflict("a-1")) }
         app(conflicts, nav) {
-            onNodeWithText("최신 그대로 두기 (내 변경 버리기)").performScrollTo().performClick()
+            onNodeWithText("최신 유지").performScrollTo().performClick()
             waitForIdle()
             assertEquals(1, conflicts.kept)
             assertEquals(Route.Today, nav.top.route)
-            assertTrue(has("최신 rev 4을 그대로 두었어요"))
+            assertTrue(has("최신 일정 유지"))
         }
     }
 
@@ -134,7 +134,7 @@ class ConflictFlowUiTest {
     @Test fun aLatestWithoutItsTimeSaysNoTime() = withLocale("ko") {
         val nav = Navigator.start().also { it.push(Route.Conflict("a-1")) }
         app(Conflicts(case.copy(latestAt = null)), nav) {
-            assertTrue(has("다른 기기나 웹 · rev 4로 저장했어요"))
+            assertTrue(has("다른 기기나 웹"))
         }
     }
 

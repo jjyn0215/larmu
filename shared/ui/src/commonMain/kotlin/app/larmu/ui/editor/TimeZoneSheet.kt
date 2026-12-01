@@ -31,6 +31,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.components.LarmuBottomSheet
 import app.larmu.ui.components.LarmuTextField
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.MetaRow
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.components.SheetText
 import app.larmu.ui.components.SheetTitle
 import app.larmu.ui.glass.glass
@@ -59,8 +62,10 @@ import org.jetbrains.compose.resources.stringResource
 fun TimeZoneSheet(visible: Boolean, selected: String, deviceZone: String, now: Instant, onPick: (String) -> Unit, onClose: () -> Unit) {
     val title = stringResource(Res.string.tz_title)
     LarmuBottomSheet(visible, onClose, title) {
-        SheetTitle(title)
-        SheetText(stringResource(Res.string.tz_alarmHelp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SheetTitle(title, Modifier.weight(1f))
+            HelpButton(title, listOf(stringResource(Res.string.tz_alarmHelp), stringResource(Res.string.tz_rule)))
+        }
         var query by rememberSaveable(visible) { mutableStateOf("") }
         LarmuTextField(query, { query = it }, stringResource(Res.string.app_tz_search), maxLength = 40,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
@@ -83,17 +88,16 @@ fun TimeZoneSheet(visible: Boolean, selected: String, deviceZone: String, now: I
                 }
             }
         }
-        AppText(stringResource(Res.string.tz_rule), Modifier.padding(top = 12.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400)))
     }
 }
 
-/** css `.radio-row`: dot, place name, “ID · UTC+9 · 서머타임 있음”. */
+/** css `.radio-row`: dot, place name, then the ID, UTC+9 and 서머타임 있음 as separate pieces (copy-diet 3 B). */
 @Composable
 private fun ZoneRow(id: String, name: String, selected: Boolean, now: Instant, modifier: Modifier, onClick: () -> Unit) {
     val c = LocalAppColors.current
     val type = LocalAppTypography.current
     val dst = stringResource(Res.string.tz_hasDst)
-    val detail = remember(id, now.epochSeconds / 3600) { id + " · " + utcOffsetText(id, now) + if (observesDst(id, now)) " · " + dst else "" }
+    val detail = remember(id, now.epochSeconds / 3600) { listOfNotNull(id, utcOffsetText(id, now), dst.takeIf { observesDst(id, now) }) }
     Row(
         modifier.fillMaxWidth().heightIn(min = 64.dp).selectable(selected, role = Role.RadioButton, onClick = onClick)
             .padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
@@ -105,7 +109,7 @@ private fun ZoneRow(id: String, name: String, selected: Boolean, now: Instant, m
         }
         Column(Modifier.weight(1f)) {
             AppText(name, style = type.body.copy(fontWeight = FontWeight(550)))
-            AppText(detail, style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+            MetaRow { detail.forEach { MetaText(it) } }
         }
     }
 }

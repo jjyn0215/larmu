@@ -142,7 +142,7 @@ class EditorUiTest {
             assertEquals(RingStyle.SOUND_AND_VIBRATION, saved.style)
             assertEquals(5, saved.snoozeMinutes)
             assertEquals(listOf(Route.Today, Route.Result(alarms.state.value!!.single().id, first = true)), nav.backStack.map { it.route })
-            assertTrue(has("저장했어요. 울림 준비를 확인할까요?") || has("울림 준비 확인하기"), "the first save offers readiness")
+            assertTrue(has("저장했어요. 울림 준비를 확인할까요?") || has("울림 준비 확인"), "the first save offers readiness")
         }
     }
 
@@ -157,11 +157,11 @@ class EditorUiTest {
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("예약했어요 · 내일 07:01"))
+            assertTrue(has("내일 07:01 예약됨"))
             onNodeWithText("실행 취소").performClick()
             waitForIdle()
             assertEquals(LocalTime(7, 0), alarms.saved.last().rule.localTime, "undo saves the fields as they were")
-            assertTrue(has("일정 저장을 되돌렸어요. 수신 동의는 유지돼요."))
+            assertTrue(has("저장을 되돌렸어요. 동의는 바뀌지 않았어요."))
         }
         val fresh = PreviewAlarms(listOf(wake))
         val nav2 = Navigator.start().apply { push(Route.Edit()) }
@@ -269,7 +269,7 @@ class EditorUiTest {
             tapNamed("토요일")
             tapNamed("월요일")
             waitForIdle()
-            assertTrue(has("화·수·목·금·토"), "from the region's first day (Sunday here)")
+            assertTrue(has("화, 수, 목, 금, 토"), "from the region's first day (Sunday here)")
             tap("한 번")
             onNode(hasSetTextAction() and hasContentDescription("이름")).performScrollTo().performTextReplacement("x".repeat(50))
             waitForIdle()
@@ -279,8 +279,8 @@ class EditorUiTest {
             waitForIdle()
             onNodeWithText("Los Angeles").performClick()
             waitForIdle()
-            assertTrue(has("Los Angeles (America/Los_Angeles) · UTC−7"))
-            assertTrue(has("Los Angeles 07:00 기준 · 위 시각은 UTC(이 기기 시간대)로 바꾼 값이에요."))
+            assertTrue(has("Los Angeles") && has("UTC−7"), "city and UTC as two pieces")
+            assertTrue(has("Los Angeles 07:00 기준") && has("위 시각은 UTC 기준"))
             assertTrue(has("Los Angeles 서머타임이 11월 1일 (일)에 끝나요."), "the DST note within two weeks")
             assertTrue(has("내일 14:00"), "07:00 in LA is 14:00 here")
             tap("진동")
@@ -319,7 +319,7 @@ class EditorUiTest {
 
     /** Review M1: sound only at alarm volume 0 says it is not heard and vibrates instead; the other choices say nothing. */
     @Test fun soundOnlyAtAlarmVolumeZeroSaysItVibratesInstead() = withLocale("ko") {
-        val note = "알람 음량이 0이에요. 소리가 들리지 않는 동안 진동으로 알려요." // bold lead + explanation, one text
+        val note = "알람 음량이 0이라 진동으로 알려요."
         editor(PreviewAlarms(listOf(wake)), Navigator.start().apply { push(Route.Edit("a-1")) }, issues = setOf(ReadinessIssue.ALARM_VOLUME)) {
             assertFalse(has(note), "sound with vibration is heard as vibration anyway")
             tap("소리")
@@ -355,7 +355,7 @@ class EditorUiTest {
         editor(alarms, nav) {
             tap("알람 삭제")
             waitForIdle()
-            assertTrue(has("‘출근 준비’을 삭제할까요?") && has("앞으로 울릴 회차가 모두 사라져요. 기록은 남아요."))
+            assertTrue(has("‘출근 준비’을 삭제할까요?") && has("앞으로 울릴 알람을 취소해요. 기록은 남아요."))
             onNodeWithText("삭제").performClick()
             waitForIdle()
             assertTrue(alarms.state.value!!.isEmpty())
@@ -373,8 +373,8 @@ class EditorUiTest {
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertEquals(Route.Result("a-1", updated = true), nav.top.route)
-            assertFalse(has("예약했어요 · 내일 07:00"))
-            assertTrue(has("이 기기에 예약하지 못했어요. 준비 상태를 확인하고 다시 저장해 주세요."))
+            assertFalse(has("내일 07:00 예약됨"))
+            assertTrue(has("예약에 실패했어요. 울림 준비를 확인하세요."))
         }
     }
 

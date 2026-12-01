@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasContentDescription
@@ -148,14 +149,18 @@ class GroupScheduleUiTest {
         app(rig, nav) {
             tap("그룹")
             assertEquals(listOf("우리 가족"), radios() - setOf("개인", "그룹"), "not where I am a member, not an archived group")
-            assertTrue(has("참여는 멤버마다 따로 켜요. 만든 사람도 기본은 꺼짐이에요."))
-            assertFalse(has("이 기기에서 울리는 방식") || has("울릴 기기"), "nobody joined it yet: nothing rings here")
+            onNodeWithContentDescription("알람 범위 도움말").performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(has("참여는 멤버마다 따로 켜요. 만든 사람도 기본은 꺼짐이에요."), "in the section's help")
+            onNodeWithText("닫기").performClick()
+            waitForIdle()
+            assertFalse(has("울림 방식") || has("울릴 기기"), "nobody joined it yet: nothing rings here")
             name("가족 기상")
             save()
             assertEquals(listOf(Triple<String?, String, DraftContent>(null, familyId, DraftContent("가족 기상", ScheduleRule(LocalTime(7, 0), WEEKDAYS, "UTC", LocalDate(2026, 10, 23))))),
                 rig.schedules.saved.toList())
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("우리 가족에 알람을 만들었어요 · 참여를 켜야 내 기기에서 울려요"))
+            assertTrue(has("우리 가족에 저장했어요. 울리려면 참여를 켜세요."))
         }
     }
 
@@ -191,7 +196,7 @@ class GroupScheduleUiTest {
             save()
             val id = rig.schedules.drafts.keys.single()
             assertEquals(listOf(Route.Today, Route.DraftResult(id, isNew = true)), nav.backStack.map { it.route })
-            assertTrue(has("연결되면 그룹에 만들어요 · 그 전에는 울리지 않아요"))
+            assertTrue(has("서버에 저장되면 울려요."))
         }
     }
 
@@ -199,7 +204,7 @@ class GroupScheduleUiTest {
         val rig = rig()
         val nav = editing("g-1")
         app(rig, nav) {
-            assertFalse(has("일정은 그룹 관리자만 바꿀 수 있어요.", substring = true), "an Admin's schedule is not locked")
+            assertFalse(has("소유자와 관리자만 일정을 바꿀 수 있어요."), "an Admin's schedule is not locked")
             assertTrue(nameEnabled())
             name("가족 스터디")
             save()
@@ -208,7 +213,7 @@ class GroupScheduleUiTest {
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
         }
         app(rig(familyRole = GroupRole.MEMBER), editing("g-1")) {
-            assertTrue(has("일정은 그룹 관리자만 바꿀 수 있어요.", substring = true))
+            assertTrue(has("소유자와 관리자만 일정을 바꿀 수 있어요."))
             assertTrue(!editable() || !nameEnabled(), "a member's name field is shown, not changed")
         }
     }
@@ -219,20 +224,20 @@ class GroupScheduleUiTest {
         rig.online.value = false
         val nav = editing("g-1")
         app(rig, nav) {
-            assertTrue(has("오프라인이에요. 그룹 일정을 바꿔 저장하면", substring = true))
+            assertTrue(has("오프라인에서는 초안만 저장돼요. 확정 일정으로 울려요."))
             name("새벽 스터디")
             save()
             assertEquals(listOf(Route.Today, Route.DraftResult("g-1", isNew = false)), nav.backStack.map { it.route })
-            assertTrue(has("연결될 때까지 확정 일정 07:00 (rev 3)으로 울려요"), "the confirmed schedule keeps ringing")
+            assertTrue(has("확정 일정 07:00으로 울려요."), "the confirmed schedule keeps ringing")
             assertTrue(rig.schedules.saved.isEmpty())
             nav.push(Route.Edit("g-1"))
             waitForIdle()
-            assertTrue(has("보내기 대기 초안을 편집 중이에요. 확정 일정은 07:00 (rev 3)이고, 연결될 때까지 그대로 울려요."))
+            assertTrue(has("확정 일정 07:00으로 울려요.") && has("초안 버리기"), "a kept draft: what still rings, and the way to drop it")
             assertTrue(has("새벽 스터디"), "the editor starts from the kept draft")
             tap("초안 버리기")
-            assertTrue(has("초안을 버렸어요 · 확정 일정 그대로예요"))
+            assertTrue(has("초안을 버렸어요."))
             assertTrue(rig.schedules.drafts.isEmpty() && has("스터디"))
-            assertFalse(has("보내기 대기 초안을 편집 중이에요.", substring = true))
+            assertFalse(has("확정 일정 07:00으로 울려요.") || has("초안 버리기"))
         }
     }
 
@@ -240,7 +245,7 @@ class GroupScheduleUiTest {
         val rig = rig(familyRole = GroupRole.MEMBER)
         rig.schedules.drafts["g-1"] = ScheduleDraft(DraftContent("바뀐 스터디", ScheduleRule(LocalTime(6, 30), WEEKDAYS, "UTC", LocalDate(2026, 10, 1))), 3, rejected = true)
         app(rig, editing("g-1")) {
-            assertTrue(has("일정 관리 권한이 없어 전송이 거절됐어요. 초안은 보관했어요. 확정 일정 07:00 (rev 3)으로 계속 울려요"))
+            assertTrue(has("권한이 없어 전송하지 못했어요. 초안은 보관했어요.") && has("확정 일정 07:00으로 울려요."))
             assertTrue(has("초안 버리기"))
         }
     }
@@ -280,7 +285,7 @@ class GroupScheduleUiTest {
             assertTrue(rig.schedules.drafts.isEmpty(), "no draft kept when my part cannot be saved")
             assertTrue(rig.participation.saves.isEmpty())
             assertEquals(Route.Edit("g-1"), nav.top.route, "the editor stays with both changes")
-            assertTrue(has("연결된 뒤 다시 저장하세요 · 참여·범위·스누즈 간격은 서버가 확정해야 해서 일정 초안도 보관하지 않았어요"))
+            assertTrue(has("초안을 저장하지 못했어요. 연결 후 다시 저장하세요."))
             tap("5분")
             tap("진동")
             save()
@@ -312,8 +317,8 @@ class GroupScheduleUiTest {
             name("가족 스터디")
             save()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("저장했어요 · 참여를 켜야 내 기기에서 울려요"))
-            assertFalse(has("저장했어요 · 예약 꺼짐"))
+            assertTrue(has("울리려면 참여를 켜세요."))
+            assertFalse(has("꺼진 채로 저장했어요."))
         }
     }
 

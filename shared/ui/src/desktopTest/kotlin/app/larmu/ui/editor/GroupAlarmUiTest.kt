@@ -101,14 +101,17 @@ class GroupAlarmUiTest {
 
     @Test fun aMemberSeesTheScheduleLockedAndChangesOnlyTheirOwnSettings() = withLocale("ko") {
         app(rig(), editing()) {
-            assertTrue(has("일정은 그룹 관리자만 바꿀 수 있어요.", substring = true), "who may change the schedule")
+            assertTrue(has("소유자와 관리자만 일정을 바꿀 수 있어요."), "who may change the schedule")
             assertTrue(onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).fetchSemanticsNodes().isEmpty(), "the dial only shows the time")
             assertTrue(onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty() && has("스터디"), "the name is the group's: shown, not editable")
             assertFalse(enabled(hasContentDescription("월요일")), "so are the days")
-            assertTrue(has("그룹 · 스터디 모임 · 일정 rev 3"))
-            assertTrue(switchOn("이 알람에 참여") && switchOn("다른 멤버가 내 알람을 해제하는 것 허용") && !switchOn("다른 멤버가 내 알람을 스누즈하는 것 허용"))
-            assertTrue(has("‘스누즈 받기 허용’을 켜야 그룹 전체로 보낼 수 있어요."), "the whole group needs that consent first")
-            assertTrue(has("내 폰·태블릿 등 내 기기만 멈춰요."))
+            assertTrue(has("스터디 모임") && !has("그룹 · 스터디 모임 · 일정 rev 3"), "copy-diet: the group by name, no revision")
+            assertTrue(switchOn("내 참여") && switchOn("다른 멤버가 내 알람을 해제하는 것 허용") && !switchOn("다른 멤버가 내 알람을 스누즈하는 것 허용"))
+            assertTrue(has("그룹에 보내려면 스누즈 받기를 허용하세요."), "the whole group needs that consent first")
+            assertFalse(has("내 폰과 태블릿 등 내 기기만 멈춰요."), "what a scope means is in the card's help")
+            onNodeWithContentDescription("조작 범위 도움말").performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(has("내 폰과 태블릿 등 내 기기만 멈춰요."))
         }
     }
 
@@ -117,16 +120,16 @@ class GroupAlarmUiTest {
         val nav = editing()
         app(rig, nav) {
             tapNamed("다른 멤버가 내 알람을 스누즈하는 것 허용")
-            assertTrue(has("1/2 · 위험 확인") && has("다른 멤버가 내 알람을 스누즈해도 될까요?") && has("‘스터디’에만 적용돼요."))
-            onNodeWithText("지금 울리고 있을 때만 적용돼요 · 스누즈 중엔 안 받아요", substring = true).performClick()
+            assertTrue(has("1/2 위험 확인") && has("다른 멤버가 내 알람을 스누즈해도 될까요?") && has("‘스터디’에만 적용돼요."))
+            onNodeWithText("울리는 중에만 적용돼요. 스누즈 중엔 받지 않아요.", substring = true).performClick()
             waitForIdle()
             assertEquals(1, onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Role))
                 .fetchSemanticsNodes().count { it.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Checkbox })
             tap("모두 확인했어요")
             tap("다음")
-            assertTrue(has("2/2 · 최종 확인") && has("‘스터디’에서만 원격 스누즈를 받을게요") && has("평일 07:00") && has("저장한 뒤부터"))
+            assertTrue(has("2/2 최종 확인") && has("‘스터디’에서만 원격 스누즈를 받을게요") && has("평일 07:00") && has("저장한 뒤부터"))
             tap("허용하기")
-            assertTrue(has("스누즈 받기를 허용했어요 · 저장해야 적용돼요"))
+            assertTrue(has("스누즈 받기는 저장 후 적용돼요."))
             assertTrue(switchOn("다른 멤버가 내 알람을 스누즈하는 것 허용"))
             assertTrue(rig.participation.saves.isEmpty(), "not applied before 저장")
             onNodeWithText("저장").performClick()
@@ -134,10 +137,10 @@ class GroupAlarmUiTest {
             assertTrue(rig.participation.saves.single().second.allowSnooze)
             assertEquals(ConsentState.PROVISIONAL, rig.participation.groups.getValue("g-1").consent[ActionType.SNOOZE])
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("예약했어요", substring = true))
+            assertTrue(has("예약됨", substring = true))
             nav.push(Route.Edit("g-1"))
             waitForIdle()
-            assertTrue(has("오프라인에서 켠 허용은 확인 대기 중이에요. 연결 후 승인돼야 다른 기기에 반영돼요."), "the state line")
+            assertTrue(has("동의 승인 대기. 연결 후 다른 기기에 반영돼요."), "the state line")
         }
         // 동의하지 않을래요 or closing at step 2: nothing changes, and it opens at step 1 again.
         val other = rig()
@@ -152,7 +155,7 @@ class GroupAlarmUiTest {
             waitForIdle()
             assertFalse(switchOn("다른 멤버가 내 알람을 스누즈하는 것 허용"))
             tapNamed("다른 멤버가 내 알람을 스누즈하는 것 허용")
-            assertTrue(has("1/2 · 위험 확인") && has("모두 확인했어요"), "a new start, nothing ticked")
+            assertTrue(has("1/2 위험 확인") && has("모두 확인했어요"), "a new start, nothing ticked")
         }
     }
 
@@ -162,8 +165,8 @@ class GroupAlarmUiTest {
         app(rig, nav) {
             tapNamed("다른 멤버가 내 알람을 해제하는 것 허용")
             assertEquals(listOf("g-1" to setOf(ActionType.DISMISS)), rig.participation.revokes, "at the switch, not at 저장")
-            assertTrue(has("철회했어요 · 이 기기는 바로 막고, 꺼져 있는 기기는 연결되면 반영돼요"))
-            assertTrue(has("오프라인 · 서버와 내 다른 기기에는 연결되면 반영(그 전에 도착한 명령은 막을 수 없어요)"))
+            assertTrue(has("이 기기에서 철회했어요. 다른 기기는 연결되면 반영돼요."))
+            assertTrue(has("이 기기는 차단됐어요. 다른 기기는 연결 전까지 받을 수 있어요."))
             onNodeWithContentDescription("닫기").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route }, "nothing left to throw away: the revoke is done")
@@ -175,8 +178,8 @@ class GroupAlarmUiTest {
         val rig = rig()
         val nav = editing()
         app(rig, nav) {
-            tapNamed("이 알람에 참여")
-            assertTrue(has("참여를 끄고 저장하면 이 알람의 원격 해제·스누즈 받기 허용도 철회돼요. 다시 참여해도 되살아나지 않아요."))
+            tapNamed("내 참여")
+            assertTrue(has("참여를 끄고 저장하면 원격 수신도 꺼져요. 다시 참여해도 꺼진 채예요."))
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
@@ -192,7 +195,7 @@ class GroupAlarmUiTest {
         app(rig, nav) {
             onAllNodes(hasText("그룹 전체") and hasClickAction())[0].performScrollTo().performClick()
             waitForIdle()
-            tapNamed("이 알람에 참여")
+            tapNamed("내 참여")
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
@@ -208,7 +211,7 @@ class GroupAlarmUiTest {
             // The dismiss scope's 그룹 전체 (its consent is on); the snooze one is off without its consent.
             onAllNodes(hasText("그룹 전체") and hasClickAction())[0].performScrollTo().performClick()
             waitForIdle()
-            assertTrue(has("그룹 전체 = 같은 동의를 켠 참여 멤버만. 모두에게 즉시 전달된다고 보장하지 않아요."))
+            assertFalse(has("그룹 전체 = 같은 동의를 켠 참여 멤버만. 모두에게 즉시 전달된다고 보장하지 않아요."), "in the card's help")
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertTrue(has("연결 후 다시 시도하세요."))
@@ -227,7 +230,7 @@ class GroupAlarmUiTest {
             // On 오늘: one sentence with 보기, and the card's badge.
             assertTrue(has("‘스터디’ 재동의가 반영되지 않았어요") && has("재동의 미반영"))
             click("보기")
-            assertTrue(has("최신 동의와 달라 재동의가 반영되지 않았어요. 꺼짐을 확인하고 다시 동의하세요."), "the editor's state line")
+            assertTrue(has("재동의 실패. 꺼짐을 확인하고 다시 동의하세요."), "the editor's state line")
             tapNamed("다른 멤버가 내 알람을 스누즈하는 것 허용")
             tap("모두 확인했어요")
             tap("다음")
@@ -240,7 +243,7 @@ class GroupAlarmUiTest {
             onResult.participation.groups["g-1"] = onResult.participation.groups.getValue("g-1").let { it.copy(consent = it.consent + (ActionType.SNOOZE to ConsentState.PROVISIONAL)) }
             runOnIdle { onResult.participation.rejectGrant("g-1") }
             waitForIdle()
-            assertTrue(has("최신 동의와 달라 재동의가 반영되지 않았어요. 꺼짐을 확인하고 다시 동의하세요."))
+            assertTrue(has("재동의 실패. 꺼짐을 확인하고 다시 동의하세요."))
             assertFalse(has("‘스터디’ 재동의가 반영되지 않았어요"), "one or the other")
         }
     }

@@ -156,7 +156,8 @@ class ComponentsUiTest {
                 val icon = onNodeWithContentDescription(label).fetchSemanticsNode()
                 assertEquals(Role.Image, icon.config[SemanticsProperties.Role])
             }
-            onNodeWithText("확인 전 · 이 기기가 아직 적용 여부를 알려 주지 않았어요 · 앱을 열거나 연결되면 확인돼요").fetchSemanticsNode()
+            onNodeWithText("확인 전").fetchSemanticsNode() // copy-diet 3 C: the state and its detail are two texts, no dot between them
+            onNodeWithText("이 기기가 아직 적용 여부를 알려 주지 않았어요", substring = true).fetchSemanticsNode()
         }
     }
 
