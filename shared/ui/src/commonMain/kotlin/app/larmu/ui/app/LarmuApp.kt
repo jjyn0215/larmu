@@ -118,6 +118,7 @@ import app.larmu.ui.nav.NavEntry
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
 import app.larmu.ui.nav.isTab
+import app.larmu.ui.nav.rememberNavHostState
 import app.larmu.ui.nav.rememberNavigator
 import app.larmu.ui.nav.tabIndex
 import app.larmu.ui.platform.LocalPlatformPorts
@@ -353,11 +354,14 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
     val signIn = remember { AccountSignIn() }
     val startAccount: (AccountThen) -> Unit = { then -> signIn.start { accountThen = then } }
     val actions = ShellActions(navigator, shell, start, { readiness = it }, startTest, say, snack, scope, startAccount)
+    val host = rememberNavHostState(navigator)
     CompositionLocalProvider(LocalSnackbar provides snackbar, LocalOnlineGuard provides guard) {
-        LarmuNavHost(navigator) { entry -> Screen(entry, actions) }
+        LarmuNavHost(navigator, state = host) { entry -> Screen(entry, actions) }
         ConsentRejections(ports, actions)
         OutsideEntry(entry, navigator, say, onEntry)
-        val top = navigator.top
+        // What belongs to a screen outside the host (the bar, the FAB) leaves and comes with that screen as the host shows
+        // it: from the frame it takes a change up, and with a back gesture's commit — not a frame or more ahead, with the stack.
+        val top = host.top
         val tabs = listOf(
             TabItem(LarmuIcons.sunrise, stringResource(Res.string.tabs_today)),
             TabItem(LarmuIcons.users, stringResource(Res.string.tabs_together)),
@@ -368,15 +372,19 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
             Box(Modifier.fillMaxSize()) {
                 // A1 review L6: the keyboard covers the bottom, so the bar and the FAB step aside while it shows.
                 val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val todayIsToday = start == StartMode.TODAY
+                val arriving = host.arrivingByBack { showTabBar(it.route, todayIsToday, ime) }
                 FloatingTabBar(
                     visible = showTabBar(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime),
                     tabs = tabs,
                     selected = navigator.currentTab.tabIndex,
                     onSelect = { navigator.selectTab(Route.tabs[it]) },
+                    arriving = arriving,
+                    preview = host.tabPreview,
                     fab = {
                         // Its morph into the new alarm's dial goes only that way (2026-11-30 decision: none back on save or close).
                         Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime),
-                            sharedKey = SharedKeys.NEW_DIAL, morphing = top.route == Route.Edit(), modifier = Modifier.align(Alignment.CenterEnd))
+                            sharedKey = SharedKeys.NEW_DIAL, morphing = top.route == Route.Edit(), arriving = arriving, modifier = Modifier.align(Alignment.CenterEnd))
                     },
                 )
             }
