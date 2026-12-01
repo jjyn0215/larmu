@@ -1,6 +1,8 @@
 package app.larmu.ui
 
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -64,6 +66,8 @@ class AndroidPermissionsTest {
         assertEquals(listOf(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT to "package:$pkg", details, settings), plan(ReadinessIssue.FULL_SCREEN_INTENT))
         assertEquals(listOf(details, settings), plan(ReadinessIssue.FULL_SCREEN_INTENT, sdk = 33))
         assertEquals(listOf(Settings.ACTION_APP_NOTIFICATION_SETTINGS to null, details, settings), plan(ReadinessIssue.NOTIFICATIONS))
+        assertEquals(listOf(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS to null, Settings.ACTION_APP_NOTIFICATION_SETTINGS to null, details, settings),
+            plan(ReadinessIssue.NOTIFICATIONS, channel = "ringing"), "the channel page, then the app's notification settings")
         val channel = AndroidPermissions.fixScreens(ReadinessIssue.NOTIFICATIONS, pkg, 35, "ringing").first()
         assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, channel.action, "only the ringing channel is off: that channel")
         assertEquals("ringing", channel.getStringExtra(Settings.EXTRA_CHANNEL_ID))
@@ -75,6 +79,39 @@ class AndroidPermissionsTest {
         assertEquals(pkg, list.getStringExtra(":settings:fragment_args_key"))
         assertEquals(pkg, list.getBundleExtra(":settings:show_fragment_args")?.getString(":settings:fragment_args_key"))
         assertEquals("alarm_volume", AndroidPermissions.fixScreens(ReadinessIssue.ALARM_VOLUME, pkg, 35)[0].getStringExtra(":settings:fragment_args_key"))
+    }
+
+    @Test fun onlyTheRingingChannelOffOpensThatChannelElseTheAppNotifications() {
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("ringing", "Ringing", NotificationManager.IMPORTANCE_NONE))
+        val fixes = AndroidPermissions(activity, askNotifications = null, ringingChannel = "ringing")
+        assertTrue(fixes.openFix(ReadinessIssue.NOTIFICATIONS))
+        val channel = opened()
+        assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, channel.action, "notifications on, the ringing channel off: that channel")
+        assertEquals("ringing", channel.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        assertEquals(activity.packageName, channel.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertTrue(fixes.openFix(ReadinessIssue.NOTIFICATIONS))
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened().action, "the app's notifications off: the app's settings, not the channel")
+
+        shadowOf(manager).setNotificationsEnabled(true)
+        // (A deleted channel comes back with the user's settings, as on Android: another channel that is on.)
+        manager.createNotificationChannel(NotificationChannel("loud", "Ringing", NotificationManager.IMPORTANCE_HIGH))
+        assertTrue(AndroidPermissions(activity, askNotifications = null, ringingChannel = "loud").openFix(ReadinessIssue.NOTIFICATIONS))
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened().action, "the channel on: the app's settings")
+    }
+
+    @Test fun aMakerWithoutTheChannelPageGetsTheAppNotificationSettings() {
+        shadowOf(activity.application).checkActivities(true)
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("ringing", "Ringing", NotificationManager.IMPORTANCE_NONE))
+        val app = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        shadowOf(activity.packageManager).addResolveInfoForIntent(app, ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply { packageName = "com.android.settings"; name = "AppNotifications" }
+        })
+        assertTrue(AndroidPermissions(activity, ringingChannel = "ringing").openFix(ReadinessIssue.NOTIFICATIONS))
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened().action)
     }
 
     @Test fun batteryFallsBackToTheHighlightedListWhenTheAppDetailsDoNotOpen() {

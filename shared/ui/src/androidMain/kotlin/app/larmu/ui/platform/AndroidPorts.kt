@@ -184,9 +184,10 @@ class AndroidPermissions(
             val pkg = Uri.parse("package:$packageName")
             val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
             val own: List<Intent> = when (check) {
-                ReadinessIssue.NOTIFICATIONS -> listOf(
-                    if (offChannel != null) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, offChannel)
-                    else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                // The ringing channel's own page when only it is off; the app's notification settings hold it too (a maker without the channel page).
+                ReadinessIssue.NOTIFICATIONS -> listOfNotNull(
+                    offChannel?.let { Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, it) },
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
                 )
                 ReadinessIssue.EXACT_ALARM -> if (sdk >= 31) listOf(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)) else emptyList()
                 ReadinessIssue.FULL_SCREEN_INTENT -> if (sdk >= 34) listOf(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)) else emptyList()
