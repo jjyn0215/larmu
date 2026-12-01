@@ -1,9 +1,8 @@
 package app.larmu.net
 
-import android.content.Context
 import app.larmu.client.OutboxEntry
 import app.larmu.client.OutboxStore
-import app.larmu.engine.EngineHost
+import app.larmu.engine.EngineAccess
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.DefinitionDraft
 import app.larmu.shared.protocol.AckBatch
@@ -28,11 +27,12 @@ import kotlinx.datetime.Instant
  * The signed-in account's namespace (`account:<userId>`) in this device's ledger, as the network side uses it (I1): this
  * device's receiving and the response sharing as the server last answered them, an off queued at once (design/final 철회
  * outbox: kept on this device, sent first, ended only with its answer) and what sign-out removes. Every call runs on the engine
- * thread; whatever turns this device's receiving off or on re-judges the account's alarms there (I3-4).
+ * thread; whatever turns this device's receiving off or on re-judges the account's alarms there (I3-4). The engine is the
+ * platform's ([EngineAccess]: Android's EngineHost, the desktop app's engine thread, M10 L2).
  */
-class AccountLedger(private val context: Context) {
+class AccountLedger(private val engine: EngineAccess) {
     /** On the engine thread; a change of this device's receiving is re-judged there at once (I3-4, [app.larmu.engine.EngineCore.withAccountLedger]). */
-    private fun <T> onLedger(block: (LocalLedger) -> T): T? = EngineHost.get(context).call { it.withAccountLedger(block) }
+    private fun <T> onLedger(block: (LocalLedger) -> T): T? = engine.call { it.withAccountLedger(block) }
 
     /** This device's receiving as the app must treat it: off while an off is queued, else the server's value; null if never known. */
     fun receiving(userId: String, deviceId: String): Boolean? = onLedger { it.receiveEnabled(ns(userId), deviceId) }
@@ -117,7 +117,7 @@ class AccountLedger(private val context: Context) {
 
     /** A save answered 409 at once: kept to compare, the latest taken — and re-judged in the engine (it may ring differently now). */
     fun keepConflict(userId: String, draft: DefinitionDraft, latest: AlarmDefinition?) {
-        EngineHost.get(context).call { core -> core.withAccountAlarm(draft.alarmId) { it.keepConflict(ns(userId), draft, latest) } }
+        engine.call { core -> core.withAccountAlarm(draft.alarmId) { it.keepConflict(ns(userId), draft, latest) } }
     }
 
     /** ROLE_CHANGED: [groupId]'s drafts refused for the role go again (the role is back). How many. */
@@ -139,23 +139,22 @@ class AccountLedger(private val context: Context) {
      * Sign-out or a session ended elsewhere: the namespace goes (PRD 6.4 세션); pending revocations and opt-outs stay for the same
      * account's next login ([LocalLedger.purgeNamespace]). A deleted account ([keepQueued] false): everything goes.
      */
-    fun end(userId: String, keepQueued: Boolean = true) { EngineHost.get(context).call { it.endAccount(ns(userId), keepQueued) } }
+    fun end(userId: String, keepQueued: Boolean = true) { engine.call { it.endAccount(ns(userId), keepQueued) } }
 
     /**
      * I3: the account rings here from now on — its namespace in the engine, with this session's epoch (another account still
      * there is ended first, A→B). Its alarms come with the sync.
      */
     fun start(userId: String, installationId: String, sessionEpoch: Long, deviceId: String) {
-        EngineHost.get(context).call { it.signIn(userId, installationId, sessionEpoch, deviceId) }
+        engine.call { it.signIn(userId, installationId, sessionEpoch, deviceId) }
     }
 
     /**
-     * At start ([AccountService.align]): the engine rings the account the session store has, no other — a session ended while the
+     * At start ([AccountCore.align]): the engine rings the account the session store has, no other — a session ended while the
      * engine did not hear of it (an older version, a crash in between) is ended there now, keeping nothing queued for the account
      * [deletedAccount]; and a session the engine does not know is started.
      */
     fun align(session: SessionStore.Session?, installationId: String, deletedAccount: String? = null) {
-        val engine = EngineHost.get(context)
         val ringing = engine.call { it.accountNamespace() }
         when {
             session == null -> ringing?.let { ns -> engine.call { it.endAccount(ns, keepQueued = ns != deletedAccount?.let(::ns)) } }
@@ -176,10 +175,10 @@ class AccountLedger(private val context: Context) {
         override fun completeOptOut(entry: OutboxEntry, answer: ParticipationDto) { store { it.completeOptOut(entry, answer) } }
         /** I3-5: the alarms the import kept are moved to the account here at once (the engine's, it re-judges them). */
         override fun completeImport(entry: OutboxEntry, answer: app.larmu.shared.protocol.ImportResult) {
-            EngineHost.get(context).call { core -> core.importAnswered(userId, entry.id, answer.items.map { it.localAlarmId to (it.alarmId to it.revision) }) }
+            engine.call { core -> core.importAnswered(userId, entry.id, answer.items.map { it.localAlarmId to (it.alarmId to it.revision) }) }
         }
         /** I3-5: settled in the ledger and the alarm re-judged in the engine at once (its definition may have changed). */
-        override fun answerAlarmWrite(entry: OutboxEntry, status: Int, body: String): Boolean = EngineHost.get(context).call { core ->
+        override fun answerAlarmWrite(entry: OutboxEntry, status: Int, body: String): Boolean = engine.call { core ->
             core.withAccountAlarm(alarmOf(entry)) { LedgerOutboxStore(it, ns(userId), userId).answerAlarmWrite(entry, status, body) }
         } == true
         override fun fail(entry: OutboxEntry, status: Int?, error: String, nextAttemptAt: Instant): Boolean =

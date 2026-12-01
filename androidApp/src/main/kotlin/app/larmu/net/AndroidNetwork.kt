@@ -1,10 +1,12 @@
 package app.larmu.net
 
 import android.content.Context
+import android.os.Build
 import android.text.format.DateFormat
 import app.larmu.BuildConfig
 import app.larmu.client.LarmuApi
 import app.larmu.client.OutboxSender
+import app.larmu.shared.protocol.Platform
 import app.larmu.storage.AlarmDatabase
 import app.larmu.ui.AndroidPrefs
 import app.larmu.ui.platform.AccountEnd
@@ -24,13 +26,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The process's one API client (P9: one [LarmuApi] with its receive fence and one outbox sender per process) on OkHttp (O6),
- * the session store and the account service that signs in and renews ([AccountService] is the client's [app.larmu.client.SessionAuth]).
+ * the session store and the account service that signs in and renews ([AccountCore] is the client's [app.larmu.client.SessionAuth]).
  * Where the API is and how sign-in gets its token are the build's (BuildConfig: release the production origin over HTTPS and
  * Google; debug a dev server, optionally `dev:` tokens).
  */
 object AndroidNetwork {
     class Graph(
-        val context: Context, val http: HttpClient, val store: SessionStore, val account: AccountService, val api: LarmuApi, val tokens: IdTokenSource,
+        val context: Context, val http: HttpClient, val store: SessionStore, val account: AccountCore, val api: LarmuApi, val tokens: IdTokenSource,
         val ledger: AccountLedger, private val senders: (String) -> OutboxSender, channel: PushChannel,
     ) {
         /** Process-lifetime work of the ports (state derived from the session); IO: ledger reads wait for the engine thread. */
@@ -88,7 +90,7 @@ object AndroidNetwork {
         /** This device's session with [token] was ended elsewhere: the account ends here and the reason is kept to tell. */
         suspend fun revokedHere(token: String, reason: String?): Boolean = account.revokedHere(token, reason)
 
-        /** What follows the end of an account here, whoever ended it ([AccountService.endHere]). */
+        /** What follows the end of an account here, whoever ended it ([AccountCore.endHere]). */
         internal fun ended(userId: String) {
             push.stop()
             memberships.clear(userId)
@@ -120,13 +122,13 @@ object AndroidNetwork {
         devTokens(context) ?: GoogleIdTokens(context, BuildConfig.GOOGLE_SERVER_CLIENT_ID, BuildConfig.FIREBASE_API_KEY, http)
 
     private fun build(context: Context, http: HttpClient, tokens: IdTokenSource, channel: PushChannel, baseUrl: String = BuildConfig.API_BASE_URL): Graph {
-        val store = SessionStore.get(context)
-        val ledger = AccountLedger(context)
+        val store = AndroidSessionStore.get(context)
+        val ledger = AccountLedger(app.larmu.engine.EngineHost.access(context))
         var api: LarmuApi? = null
         var graph: Graph? = null
         val senders = ConcurrentHashMap<String, OutboxSender>()
         val outbox: (String) -> OutboxSender = { userId -> senders.getOrPut(userId) { OutboxSender(api!!, ledger.outbox(userId)) } }
-        val account = AccountService({ api!! }, store, tokens, { facts(context) }, ledger, outbox, onEnded = { userId -> graph?.ended(userId) },
+        val account = AccountCore({ api!! }, store, tokens, { facts(context) }, ledger, outbox, onEnded = { userId -> graph?.ended(userId) },
             onRevoked = { reason -> graph?.ended?.value = AccountEnd.of(reason) })
         api = LarmuApi(http, baseUrl, account, allowCleartext = BuildConfig.ALLOW_CLEARTEXT)
         return Graph(context, http, store, account, api, tokens, ledger, outbox, channel).also { graph = it }
@@ -143,6 +145,9 @@ object AndroidNetwork {
             formatLocale = Locale.getDefault(Locale.Category.FORMAT).toLanguageTag(),
             zoneId = prefs.defaultZone ?: TimeZone.currentSystemDefault().id,
             h24 = prefs.h24 ?: DateFormat.is24HourFormat(context),
+            model = Build.MODEL,
+            osVersion = "Android ${Build.VERSION.RELEASE}",
+            platform = Platform.ANDROID,
         )
     }
 

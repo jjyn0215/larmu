@@ -9,6 +9,7 @@ import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.engine.TestRings
 import app.larmu.net.AccountLedger
+import app.larmu.net.ActivityHost
 import app.larmu.net.AndroidNetwork
 import app.larmu.net.IdToken
 import app.larmu.shared.protocol.DeletionRequest
@@ -85,7 +86,7 @@ class AndroidRightsPort(
 
     override suspend fun reauthenticate(): RightsResult {
         if (network.store.session.value == null) return RightsResult.SignedOut
-        val token = when (val t = network.tokens.token(activity, interactive = true)) {
+        val token = when (val t = network.tokens.token(ActivityHost(activity), interactive = true)) {
             is IdToken.Fresh -> t
             IdToken.Cancelled, IdToken.NeedsUser -> return RightsResult.Cancelled
             IdToken.NoConnection -> return RightsResult.NeedsConnection

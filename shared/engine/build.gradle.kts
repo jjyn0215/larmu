@@ -17,7 +17,7 @@ kotlin {
     if (enableAndroid) extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") { namespace = "app.larmu.engine.shared"; compileSdk = 37; minSdk = 29 }
     applyDefaultHierarchyTemplate()
     sourceSets {
-        commonMain.dependencies { api(project(":shared")); api(project(":shared:storage")); api(project(":shared:client")) }
+        commonMain.dependencies { api(project(":shared")); api(project(":shared:storage")); api(project(":shared:client")); api(libs.coroutines) }
         jvmTest.dependencies {
             implementation(kotlin("test")); implementation(libs.sqldelight.sqlite.driver); implementation(libs.ktor.client.mock)
             implementation(libs.coroutines)

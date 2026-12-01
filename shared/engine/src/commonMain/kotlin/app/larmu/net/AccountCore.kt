@@ -1,7 +1,5 @@
 package app.larmu.net
 
-import android.app.Activity
-import android.os.Build
 import app.larmu.client.ApiResult
 import app.larmu.client.LarmuApi
 import app.larmu.client.SessionAuth
@@ -27,6 +25,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.IO
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.seconds
 
 /** How a sign-in ended (I1). */
@@ -39,7 +39,10 @@ sealed interface SignIn {
     data class Failed(val reason: String) : SignIn
 }
 
-/** What this device says about itself when it signs in (`POST /devices`). */
+/**
+ * What this device says about itself when it signs in (`POST /devices`). [model] is the device row's default name (Android:
+ * the phone's model, desktop: the host name), [platform] the row's platform (M10 L2: the account core is shared).
+ */
 data class DeviceFacts(
     val appVersion: String?,
     val schemaVersion: Int,
@@ -47,12 +50,14 @@ data class DeviceFacts(
     val formatLocale: String,
     val zoneId: String,
     val h24: Boolean,
-    val model: String = Build.MODEL,
-    val osVersion: String = "Android ${Build.VERSION.RELEASE}",
+    val model: String,
+    val osVersion: String,
+    val platform: Platform,
 )
 
 /**
- * Sign-in, renewal and sign-out over `:shared:client` (I1, PRD 7.2). Sign-in: a fresh ID token (no age question, PRD rev 9)
+ * Sign-in, renewal and sign-out over `:shared:client` (I1, PRD 7.2), the same on Android and the desktop (M10 L2: moved from
+ * Android's AccountService; the session store, the token source and the engine are the platform's). Sign-in: a fresh ID token (no age question, PRD rev 9)
  * → `POST /devices`; a Google account without Larmu (403 ENROLLMENT_REQUIRED) is enrolled with the
  * web's policy versions and its Google name (D3, 1–40) and signed in again with the same token. This device asks to receive
  * alarms; at the plan's limit (422 DEVICE_LIMIT_EXCEEDED) it signs in without receiving — the devices screen says why
@@ -71,7 +76,7 @@ data class DeviceFacts(
  * never on whatever session of that account is here by then; this device's own sign-out or deletion ends the account's session
  * here whichever it is by then (a renewal may have replaced it, [endHere]).
  */
-class AccountService(
+class AccountCore(
     private val api: () -> LarmuApi,
     private val store: SessionStore,
     private val tokens: IdTokenSource,
@@ -134,8 +139,8 @@ class AccountService(
         }
     }
 
-    suspend fun signIn(activity: Activity?): SignIn {
-        val token = when (val t = tokens.token(activity, interactive = true)) {
+    suspend fun signIn(host: SignInHost?): SignIn {
+        val token = when (val t = tokens.token(host, interactive = true)) {
             is IdToken.Fresh -> t
             IdToken.Cancelled -> return SignIn.Cancelled
             IdToken.NoConnection -> return SignIn.NoConnection
@@ -282,7 +287,7 @@ class AccountService(
 
     private fun registration(idToken: String, alarmEnabled: Boolean?): DeviceRegistration {
         val f = facts()
-        return DeviceRegistration(idToken = idToken, installationId = store.installationId, platform = Platform.ANDROID, alarmEnabled = alarmEnabled,
+        return DeviceRegistration(idToken = idToken, installationId = store.installationId, platform = f.platform, alarmEnabled = alarmEnabled,
             planAlgorithmVersion = OccurrenceId.PLAN_ALGORITHM_VERSION, schemaVersion = f.schemaVersion, appVersion = f.appVersion?.take(64),
             osVersion = f.osVersion.take(64), displayName = f.model.trim().take(40).ifEmpty { null })
     }
@@ -303,6 +308,17 @@ class AccountService(
         /** D3: the account's one name — Google's, else the address's local part, 1–40 characters. */
         fun displayNameOf(token: IdToken.Fresh): String =
             (token.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: token.email?.substringBefore('@')?.takeIf { it.isNotEmpty() } ?: "Larmu")
-                .let { name -> if (name.codePointCount(0, name.length) > 40) name.substring(0, name.offsetByCodePoints(0, 40)) else name }
+                .let { name -> name.substring(0, codePointPrefix(name, 40)) }
+
+        /** The end of the first [max] code points of [s] (a surrogate pair is one, as String.offsetByCodePoints counts them). */
+        internal fun codePointPrefix(s: String, max: Int): Int {
+            var i = 0
+            var points = 0
+            while (i < s.length && points < max) {
+                i += if (s[i].isHighSurrogate() && i + 1 < s.length && s[i + 1].isLowSurrogate()) 2 else 1
+                points++
+            }
+            return i
+        }
     }
 }

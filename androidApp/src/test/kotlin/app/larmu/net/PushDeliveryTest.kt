@@ -66,7 +66,7 @@ class PushDeliveryTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
     }
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest() }
 
     private class Seen(val method: String, val path: String, val query: String, val body: String)
 
@@ -83,7 +83,7 @@ class PushDeliveryTest {
 
     private fun signedIn(server: Server, userId: String = user, deviceId: String = device): AndroidNetwork.Graph {
         val net = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
-            override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+            override suspend fun token(host: SignInHost?, interactive: Boolean) = IdToken.NeedsUser
         })
         net.store.save(SessionStore.Session("s-1", userId, deviceId, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
         net.ledger.start(userId, net.store.installationId, 3, deviceId) // the engine rings the account, as after sign-in or the start's align

@@ -63,7 +63,7 @@ class AccountSyncTest {
     @After fun reset() {
         // Work a test left queued must not run into the next one's (it would bind the network to that test's application).
         runCatching { androidx.work.WorkManager.getInstance(context).cancelAllWork().result.get() }
-        AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest()
+        AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest()
     }
 
     private class Seen(val method: String, val path: String, val query: String, val body: String)
@@ -80,7 +80,7 @@ class AccountSyncTest {
 
     private fun signedIn(server: Server): AndroidNetwork.Graph {
         val net = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
-            override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+            override suspend fun token(host: SignInHost?, interactive: Boolean) = IdToken.NeedsUser
         })
         net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
         net.ledger.start(user, net.store.installationId, 3, device)
@@ -406,7 +406,7 @@ class AccountSyncTest {
 
     /** Design `acct`: only the masked address is ever kept (no raw address on disk), and it goes with the session. */
     @Test fun onlyTheMaskedAddressIsKept() {
-        val store = SessionStore.get(context)
+        val store = AndroidSessionStore.get(context)
         store.save(SessionStore.Session("token-value", user, "device-1", 1, Instant.parse("2030-01-01T00:00:00Z"), "지윤"))
         store.setEmail("jiyun@gmail.com")
         assertEquals("ji•••@gmail.com", store.session.value!!.maskedEmail)

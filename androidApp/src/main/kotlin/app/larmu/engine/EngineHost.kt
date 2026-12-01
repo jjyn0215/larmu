@@ -5,7 +5,7 @@ import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import app.larmu.shared.domain.Participation
 import app.larmu.shared.domain.RingingContract
 import app.larmu.storage.AlarmDatabase
-import app.larmu.net.SessionStore
+import app.larmu.net.AndroidSessionStore
 import app.larmu.storage.LocalLedger
 import kotlinx.datetime.Clock
 import java.util.UUID
@@ -14,7 +14,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** Process-wide engine: one thread owns the ledger, the DE file and every OS side effect, so nothing interleaves. */
-class EngineHost private constructor(private val context: Context) {
+class EngineHost private constructor(private val context: Context) : EngineAccess {
     val env = AndroidEnv(context)
     private val log: EngineLog = AndroidEngineLog
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "larmu-engine") }
@@ -28,7 +28,7 @@ class EngineHost private constructor(private val context: Context) {
     private fun ledger(): LocalLedger? {
         if (!env.isUserUnlocked()) return null
         return opened ?: LocalLedger(AlarmDatabase(AndroidSqliteDriver(AlarmDatabase.Schema, context, DB_NAME))) { ns ->
-            SessionStore.get(context).session.value?.let { EngineCore.accountNs(it.userId) } == ns
+            AndroidSessionStore.get(context).session.value?.let { EngineCore.accountNs(it.userId) } == ns
         }.also { opened = it }
     }
 
@@ -48,7 +48,7 @@ class EngineHost private constructor(private val context: Context) {
         }
     }
 
-    fun <T> call(block: (EngineCore) -> T): T = executor.submit(Callable { block(core) }).get()
+    override fun <T> call(block: (EngineCore) -> T): T = executor.submit(Callable { block(core) }).get()
 
     /**
      * The CE ledger on the engine thread, for the account's server state that is not the engine's (I1: queued offs, this
@@ -81,6 +81,14 @@ class EngineHost private constructor(private val context: Context) {
             val app = context.applicationContext
             instance?.takeIf { it.context === app }?.let { return it }
             return synchronized(this) { instance?.takeIf { it.context === app } ?: EngineHost(app).also { instance = it } }
+        }
+
+        /**
+         * The engine for the shared account ledger (M10 L2): each call finds the process's host as [get] does, as the ledger
+         * did when it held the context.
+         */
+        fun access(context: Context): EngineAccess = object : EngineAccess {
+            override fun <T> call(block: (EngineCore) -> T): T = get(context).call(block)
         }
 
         /** Tests only: Robolectric creates a new Application per test, so the process-wide host must be dropped. */
