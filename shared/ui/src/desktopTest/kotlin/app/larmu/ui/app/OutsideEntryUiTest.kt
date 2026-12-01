@@ -92,7 +92,7 @@ class OutsideEntryUiTest {
             host.entry = AppEntry("n2", null)
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("이 링크는 열 수 없어서 오늘 화면을 열었어요."))
+            assertTrue(has("링크를 열 수 없어요."))
             host.entry = AppEntry("n3", Route.Result("a-1")) // not a way in from outside
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
@@ -113,14 +113,14 @@ class OutsideEntryUiTest {
             waitForIdle()
             assertEquals(listOf(Route.History, Route.Edit()), nav.backStack.map { it.route })
             assertTrue(has("새벽 수영"), "the draft is still in the editor")
-            assertTrue(has("열려 있던 화면은 그대로 두었어요. 닫으면 링크가 연 화면이 보여요."))
+            assertTrue(has("열려 있던 화면은 그대로 두었어요."))
             mainClock.advanceTimeBy(6_000) // the snackbar before goes first
             waitForIdle()
             host.entry = AppEntry("n5", null)
             waitForIdle()
             assertEquals(listOf(Route.History, Route.Edit()), nav.backStack.map { it.route }, "not even the tab underneath changes")
-            assertTrue(has("이 링크는 열 수 없어요. 열려 있던 화면은 그대로 두었어요."))
-            assertFalse(has("이 링크는 열 수 없어서 오늘 화면을 열었어요."))
+            assertTrue(has("링크를 열 수 없어요."))
+            assertTrue(onAllNodes(androidx.compose.ui.test.hasText("링크를 열 수 없어요.")).fetchSemanticsNodes().size == 1, "said once")
             assertTrue(has("새벽 수영"))
         }
     }

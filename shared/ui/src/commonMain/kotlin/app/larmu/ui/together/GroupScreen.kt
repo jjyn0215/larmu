@@ -2,8 +2,6 @@ package app.larmu.ui.together
 
 import app.larmu.ui.platform.GroupSummary
 import app.larmu.shared.domain.ActionScope
-import app.larmu.ui.resources.scope_group
-import app.larmu.ui.resources.scope_self
 import app.larmu.ui.components.BigTime
 import app.larmu.ui.theme.Numeral
 import androidx.compose.foundation.clickable
@@ -62,6 +60,10 @@ import app.larmu.ui.components.SheetText
 import app.larmu.ui.components.SheetTitle
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.contract.LarmuText
+import androidx.compose.foundation.layout.Box
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.MetaRow
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.format.daysText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.format.spokenTime
@@ -73,6 +75,12 @@ import app.larmu.ui.platform.GroupView
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.ParticipationResult
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.scope_selfShort
+import app.larmu.ui.resources.scope_groupShort
+import app.larmu.ui.resources.app_share_body2
+import app.larmu.ui.resources.app_share_body1
+import app.larmu.ui.resources.app_share_toggleSub
+import app.larmu.ui.resources.tg_sharing
 import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.app_toggleFailed
 import app.larmu.ui.resources.ar_body
@@ -82,7 +90,6 @@ import app.larmu.ui.resources.common_ok
 import app.larmu.ui.resources.grp_alarms
 import app.larmu.ui.resources.grp_archived
 import app.larmu.ui.resources.grp_inviteLink
-import app.larmu.ui.resources.grp_joinDefault
 import app.larmu.ui.resources.grp_leave
 import app.larmu.ui.resources.grp_noAlarms
 import app.larmu.ui.resources.lg_body
@@ -103,24 +110,17 @@ import app.larmu.ui.resources.own_newB
 import app.larmu.ui.resources.own_newBodyAnon
 import app.larmu.ui.resources.own_next
 import app.larmu.ui.resources.own_noOne
-import app.larmu.ui.resources.own_noOneSub
 import app.larmu.ui.resources.own_transferAnon
 import app.larmu.ui.resources.own_transferBody
 import app.larmu.ui.resources.own_transferBodyLeave
 import app.larmu.ui.resources.own_transferLeave
-import app.larmu.ui.resources.own_transferLeaveSub
 import app.larmu.ui.resources.own_transferTitle
 import app.larmu.ui.resources.privacy_smallGroup
 import app.larmu.ui.resources.rules_1
 import app.larmu.ui.resources.rules_2
 import app.larmu.ui.resources.rules_3
 import app.larmu.ui.resources.rules_4
-import app.larmu.ui.resources.rules_title
-import app.larmu.ui.resources.share_body1
-import app.larmu.ui.resources.share_body2
 import app.larmu.ui.resources.share_no
-import app.larmu.ui.resources.share_toggle
-import app.larmu.ui.resources.share_toggleSub
 import app.larmu.ui.resources.share_yes
 import app.larmu.ui.resources.sw_join
 import app.larmu.ui.resources.toast_joined
@@ -235,17 +235,18 @@ private fun ColumnScope.GroupDetails(
     var seenAt by remember(seenKey) { mutableStateOf(ports.settings.ownerNoticeSeen(seenKey)) }
     if (g.role == GroupRole.OWNER && change != null && seenAt != change.at) {
         Card(Modifier.padding(top = Dimens.section)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(LarmuIcons.crown, contentDescription = null, size = 22.dp)
-                CardTitle(stringResource(Res.string.own_newB))
-            }
             val from = change.fromName
             val body = when (change.reason) {
-                OwnerChangeReason.AUTO_LEFT -> if (from != null) LarmuText.own_newBody(name = from).resolve() else stringResource(Res.string.own_leftAnon)
+                OwnerChangeReason.AUTO_LEFT -> if (from != null) LarmuText.app_own_newLeft(name = from).resolve() else stringResource(Res.string.own_leftAnon)
                 OwnerChangeReason.AUTO_DELETED -> stringResource(Res.string.own_newBodyAnon)
                 OwnerChangeReason.TRANSFER -> if (from != null) LarmuText.own_transferBy(name = from).resolve() else stringResource(Res.string.own_transferAnon)
             }
-            AppText(body, style = type.label, color = live.ink2)
+            // copy-diet 4: how the ownership came is behind the info button; the card is the news and what to do.
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(LarmuIcons.crown, contentDescription = null, size = 22.dp)
+                Box(Modifier.weight(1f)) { CardTitle(stringResource(Res.string.own_newB)) }
+                HelpButton(stringResource(Res.string.own_newB), listOf(body))
+            }
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 LarmuButton(stringResource(Res.string.own_handOn), { onTransfer(TransferPurpose.GIVE) }, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS)
                 LarmuButton(stringResource(Res.string.common_ok), { ports.settings.setOwnerNoticeSeen(seenKey, change.at); seenAt = change.at },
@@ -254,7 +255,8 @@ private fun ColumnScope.GroupDetails(
         }
     }
     GroupNow(view, model.occurrences.collectAsStateWithLifecycle().value, Modifier.padding(top = Dimens.section))
-    SectionTitle(stringResource(Res.string.grp_alarms), stringResource(Res.string.grp_joinDefault), Modifier.padding(top = Dimens.section))
+    SectionTitle(stringResource(Res.string.grp_alarms), modifier = Modifier.padding(top = Dimens.section),
+        help = listOf(Res.string.rules_1, Res.string.rules_2, Res.string.rules_3, Res.string.rules_4).map { stringResource(it) })
     GroupAlarms(alarms, g.archived, onAlarm)
     GlassList(Modifier.padding(top = Dimens.section)) {
         val counts = view.members.groupingBy { it.role }.eachCount()
@@ -264,16 +266,12 @@ private fun ColumnScope.GroupDetails(
     Card(Modifier.padding(top = Dimens.section)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                AppText(stringResource(Res.string.share_toggle), style = type.bodyS)
-                AppText(stringResource(Res.string.share_toggleSub), style = type.caption, color = live.ink2)
+                AppText(stringResource(Res.string.tg_sharing), style = type.bodyS)
+                AppText(stringResource(Res.string.app_share_toggleSub), style = type.caption, color = live.ink2)
             }
             LarmuSwitch(g.shareResponse, { on -> if (on) { if (guard.requireOnline()) sharing = true } else model.setSharing(false) },
-                contentDescription = stringResource(Res.string.share_toggle))
+                contentDescription = stringResource(Res.string.tg_sharing))
         }
-    }
-    Card(Modifier.padding(top = Dimens.section)) {
-        CardTitle(stringResource(Res.string.rules_title))
-        Rules(listOf(Res.string.rules_1, Res.string.rules_2, Res.string.rules_3, Res.string.rules_4).map { stringResource(it) })
     }
     LarmuButton(stringResource(Res.string.grp_leave), {
         if (g.role == GroupRole.OWNER) { model.loadSuccessor(); leaveOwner = true } else leaving = ""
@@ -338,9 +336,12 @@ private fun GroupAlarms(alarms: List<AlarmItem>, archived: Boolean, onAlarm: (St
                         BigTime(a.time, Numeral.ROW, format = format)
                         AppText(a.title, style = type.body.copy(fontWeight = FontWeight(550)))
                     }
-                    // Design `group`: its days, then how far my dismiss and snooze reach.
-                    AppText(daysText(a.weekdays) + " · " + LarmuText.grp_scopes(d = stringResource(scopeName(a.dismissScope)), s = stringResource(scopeName(a.snoozeScope))).resolve(),
-                        style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+                    // Design `group`: its days, then how far my dismiss and snooze reach — three pieces, no dot (copy-diet 3 B).
+                    MetaRow {
+                        MetaText(daysText(a.weekdays))
+                        MetaText(LarmuText.app_grp_dismissScope(d = stringResource(scopeName(a.dismissScope))).resolve())
+                        MetaText(LarmuText.app_grp_snoozeScope(s = stringResource(scopeName(a.snoozeScope))).resolve())
+                    }
                 }
                 LarmuSwitch(a.participating, { on ->
                     scope.launch {
@@ -363,8 +364,8 @@ internal fun ShareSheet(visible: Boolean, name: String, onYes: () -> Unit, onClo
     val title = LarmuText.share_title(name = name).resolve()
     LarmuBottomSheet(visible, onClose, title) {
         SheetTitle(title)
-        SheetText(stringResource(Res.string.share_body1))
-        SheetText(stringResource(Res.string.share_body2))
+        SheetText(stringResource(Res.string.app_share_body1))
+        SheetText(stringResource(Res.string.app_share_body2))
         AppText(stringResource(Res.string.privacy_smallGroup), style = LocalAppTypography.current.label, color = LocalLiveColors.current.ink2)
         SheetActions {
             LarmuButton(stringResource(Res.string.share_yes), onYes, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
@@ -387,7 +388,7 @@ private fun LeaveOwnerSheet(
     val title = stringResource(Res.string.own_leaveTitle)
     val others = view.members.filter { !it.me }
     LarmuBottomSheet(visible, onClose, title) {
-        SheetTitle(title)
+        TitleWithRule(title)
         SheetText(when {
             auto != null -> LarmuText.own_leaveAuto(name = auto.displayName).resolve()
             others.isNotEmpty() -> stringResource(Res.string.own_leaveNoAuto)
@@ -395,19 +396,18 @@ private fun LeaveOwnerSheet(
         })
         GlassList {
             if (auto != null) {
-                ListRow(LarmuText.own_leaveAutoRow(name = auto.displayName).resolve(), LarmuText.own_leaveAutoSub(name = auto.displayName).resolve(), onClick = onAuto,
+                ListRow(LarmuText.own_leaveAutoRow(name = auto.displayName).resolve(), onClick = onAuto,
                     leading = { Icon(LarmuIcons.logout, contentDescription = null, size = 22.dp) })
                 Divider()
             }
             if (others.isNotEmpty()) {
-                ListRow(stringResource(Res.string.own_transferLeave), stringResource(Res.string.own_transferLeaveSub), onClick = onTransfer,
+                ListRow(stringResource(Res.string.own_transferLeave), onClick = onTransfer,
                     leading = { Icon(LarmuIcons.crown, contentDescription = null, size = 22.dp) })
                 Divider()
             }
             ListRow(stringResource(Res.string.own_archiveLeave), stringResource(Res.string.own_archiveLeaveSub), onClick = onArchive,
                 leading = { Icon(LarmuIcons.archive, contentDescription = null, size = 22.dp) })
         }
-        AppText(stringResource(Res.string.own_autoRule), Modifier.padding(top = 12.dp), style = LocalAppTypography.current.label, color = LocalLiveColors.current.ink2)
         SheetActions { LarmuButton(stringResource(Res.string.common_cancel), onClose, Modifier.fillMaxWidth(), kind = ButtonKind.TEXT) }
     }
 }
@@ -423,11 +423,10 @@ private fun TransferSheet(purpose: TransferPurpose?, view: GroupView, auto: Stri
     val candidates = view.members.filter { !it.me }
     LarmuBottomSheet(purpose != null, onClose, title) {
         var pick by rememberSaveable(purpose) { mutableStateOf((if (shown == TransferPurpose.LEAVE) auto else null) ?: candidates.firstOrNull()?.userId) }
-        SheetTitle(title)
+        TitleWithRule(title)
         SheetText(stringResource(if (shown == TransferPurpose.LEAVE) Res.string.own_transferBodyLeave else Res.string.own_transferBody))
         MemberRadios(candidates, view, pick, if (shown == TransferPurpose.LEAVE) auto else null) { pick = it }
-        if (candidates.isEmpty()) GlassList { ListRow(stringResource(Res.string.own_noOne), stringResource(Res.string.own_noOneSub)) }
-        AppText(stringResource(Res.string.own_autoRule), Modifier.padding(top = 12.dp), style = LocalAppTypography.current.label, color = LocalLiveColors.current.ink2)
+        if (candidates.isEmpty()) GlassList { ListRow(stringResource(Res.string.own_noOne)) }
         SheetActions {
             LarmuButton(stringResource(if (shown == TransferPurpose.LEAVE) Res.string.own_next else Res.string.own_give), { pick?.let { onPick(shown, it) } },
                 Modifier.fillMaxWidth(), size = ButtonSize.LARGE, enabled = pick != null)
@@ -440,13 +439,22 @@ private fun TransferSheet(purpose: TransferPurpose?, view: GroupView, auto: Stri
 internal fun MemberRadios(members: List<app.larmu.ui.platform.GroupMember>, view: GroupView, pick: String?, auto: String?, onPick: (String) -> Unit) {
     val autoTag = stringResource(Res.string.own_autoTag)
     RadioList(members.map { m ->
-        RadioOption(m.userId, m.displayName, stringResource(m.role.label) + if (m.userId == auto) " · $autoTag" else "") {
+        RadioOption(m.userId, m.displayName, stringResource(m.role.label) + if (m.userId == auto) " ($autoTag)" else "") { // copy-diet 3 B: brackets, not a dot
             GroupOrb(view.group.color, view.group.id, 32.dp, text = m.initial)
         }
     }, pick, onPick)
 }
 
-private fun scopeName(scope: ActionScope) = if (scope == ActionScope.CONSENTED_GROUP) Res.string.scope_group else Res.string.scope_self
+private fun scopeName(scope: ActionScope) = if (scope == ActionScope.CONSENTED_GROUP) Res.string.scope_groupShort else Res.string.scope_selfShort
+
+/** A sheet's title with the automatic-handover rule behind an info button (copy-diet 4). */
+@Composable
+private fun TitleWithRule(title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SheetTitle(title, Modifier.weight(1f))
+        HelpButton(title, listOf(stringResource(Res.string.own_autoRule)))
+    }
+}
 
 /** css `.ghero`: the orb, the name, members and my role, archived. */
 @Composable
@@ -456,7 +464,10 @@ private fun GroupHero(g: GroupSummary) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         GroupOrb(g.color, g.id, 92.dp)
         AppText(g.name, Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
-        AppText(LarmuText.tg_membersRole(n = g.memberCount, role = UiText.of(g.role.label)).resolve(), style = type.bodyS, color = live.ink2)
-        if (g.archived) AppText(stringResource(Res.string.grp_archived), Modifier.padding(top = 4.dp), style = type.caption, color = live.ink2)
+        MetaRow(Modifier.padding(top = 2.dp), center = true) {
+            MetaText(LarmuText.app_tg_members(n = g.memberCount).resolve())
+            MetaText(stringResource(g.role.label))
+            if (g.archived) MetaText(stringResource(Res.string.grp_archived), icon = LarmuIcons.archive)
+        }
     }
 }

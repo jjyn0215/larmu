@@ -49,6 +49,7 @@ import app.larmu.ui.components.LarmuDialog
 import app.larmu.ui.components.LarmuSwitch
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.format.agoText
 import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcons
@@ -57,6 +58,9 @@ import app.larmu.ui.platform.DeviceRow
 import app.larmu.ui.platform.DeviceWrite
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_st_notReceiving
+import app.larmu.ui.resources.app_st_d_failed
+import app.larmu.ui.resources.app_st_d_queued
 import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.common_ok
@@ -69,7 +73,6 @@ import app.larmu.ui.resources.dev_offQueuedThis
 import app.larmu.ui.resources.dev_readyThis
 import app.larmu.ui.resources.dev_ringerOff
 import app.larmu.ui.resources.dev_ringerOn
-import app.larmu.ui.resources.dev_this
 import app.larmu.ui.resources.dev_useThis
 import app.larmu.ui.resources.dev_webNever
 import app.larmu.ui.resources.lim_devBody
@@ -120,7 +123,7 @@ fun DevicesScreen(onBack: () -> Unit) {
         if (on && !guard.requireOnline()) return
         scope.launch {
             when (ports.devices.setReceiving(d.id, on)) {
-                DeviceWrite.Done -> say(if (on) LarmuText.dev_onToast(name = d.name) else LarmuText.dev_offToast(name = d.name))
+                DeviceWrite.Done -> say(if (on) LarmuText.app_dev_onToast(name = d.name) else LarmuText.dev_offToast(name = d.name))
                 DeviceWrite.Queued -> say(if (d.current) UiText.of(Res.string.dev_offQueuedThis) else LarmuText.dev_offQueuedOther(name = d.name))
                 DeviceWrite.LimitReached -> limit = true
                 DeviceWrite.NeedsConnection -> say(UiText.of(Res.string.offline_write))
@@ -129,11 +132,19 @@ fun DevicesScreen(onBack: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        SubBar(stringResource(Res.string.set_devices), onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back))
+        SubBar(stringResource(Res.string.set_devices), onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back)) {
+            // copy-diet 4: how to read the apply states (with their icons), what 적용됨 does not mean and the 90-day rule, on demand.
+            if (overview?.signedIn == true) HelpButton(stringResource(Res.string.st_legend), listOf(stringResource(Res.string.st_notRingLong), stringResource(Res.string.dev_inactive90))) {
+                listOf(ApplyStatus.QUEUED to Res.string.app_st_d_queued, ApplyStatus.SAVED to Res.string.st_d_saved, ApplyStatus.DELIVERED to Res.string.st_d_delivered,
+                    ApplyStatus.APPLIED to Res.string.st_d_applied, ApplyStatus.FAILED to Res.string.app_st_d_failed, ApplyStatus.OFF to Res.string.app_st_notReceiving).forEach { (status, line) ->
+                    ApplyStatusLine(status, Modifier.padding(bottom = 8.dp), detail = stringResource(line))
+                }
+            }
+        }
         val o = overview ?: return@Column
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
             if (!o.signedIn) {
-                GlassList(Modifier.padding(top = 8.dp)) { o.devices.forEach { d -> ListRow(d.name + " · " + stringResource(Res.string.dev_this), d.os, leading = { KindIcon(d.kind) }) } }
+                GlassList(Modifier.padding(top = 8.dp)) { o.devices.forEach { d -> ListRow(LarmuText.app_dev_this(name = d.name).resolve(), d.os, leading = { KindIcon(d.kind) }) } }
                 Hint(stringResource(Res.string.dev_localOnly))
                 return@Column
             }
@@ -144,7 +155,7 @@ fun DevicesScreen(onBack: () -> Unit) {
                 AppText("/ ${o.limit}", style = type.body, color = live.ink2)
                 AppText(stringResource(Res.string.dev_countLabel), style = type.label, color = live.ink2)
             }
-            if (o.freePlan) Hint(LarmuText.plan_freeLine(devices = o.limit, ringers = o.webRingerLimit ?: 0, sessions = o.webSessionLimit ?: 0).resolve())
+            if (o.freePlan) Hint(LarmuText.app_plan_free(devices = o.limit, ringers = o.webRingerLimit ?: 0, sessions = o.webSessionLimit ?: 0).resolve())
             val me = o.devices.firstOrNull { it.current }
             if (me != null && !me.receiving) {
                 Card(Modifier.padding(top = Dimens.section)) {
@@ -177,21 +188,6 @@ fun DevicesScreen(onBack: () -> Unit) {
                     })
                 }
             }
-            // css `.card.legend`: how to read the apply states, then what 적용됨 does not mean.
-            Card(Modifier.padding(top = Dimens.section)) {
-                CardTitle(stringResource(Res.string.st_legend))
-                listOf(ApplyStatus.QUEUED to Res.string.st_d_queued, ApplyStatus.SAVED to Res.string.st_d_saved, ApplyStatus.DELIVERED to Res.string.st_d_delivered,
-                    ApplyStatus.APPLIED to Res.string.st_d_applied, ApplyStatus.FAILED to Res.string.st_d_failed, ApplyStatus.OFF to Res.string.st_d_off).forEach { (status, line) ->
-                    Row(Modifier.heightIn(min = 36.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ApplyStatusIcon(status, label = null)
-                        AppText(stringResource(status.label), style = type.label.copy(fontWeight = FontWeight(650)))
-                        AppText(stringResource(line), style = type.caption, color = live.ink2)
-                    }
-                }
-                AppText(stringResource(Res.string.st_notRingLong), Modifier.padding(top = 10.dp), style = type.label, color = live.ink2)
-            }
-            Hint(stringResource(Res.string.dev_inactive90))
         }
     }
     LarmuDialog(
@@ -209,10 +205,9 @@ fun DevicesScreen(onBack: () -> Unit) {
 private fun DeviceLine(d: DeviceRow, max: Int, onReceive: (Boolean) -> Unit, onRingerOff: () -> Unit) {
     val wall = LocalWallClock.current.value
     val seen = d.lastSeen?.let { agoText((wall.now - it).inWholeMinutes).resolve() }
-    val this_ = stringResource(Res.string.dev_this)
-    val name = d.name + if (d.current) " · $this_" else ""
+    val name = if (d.current) LarmuText.app_dev_this(name = d.name).resolve() else d.name // copy-diet 3 B: brackets, not a dot
     if (d.kind == DeviceKind.WEB) {
-        val sub = listOfNotNull(stringResource(Res.string.dev_webNever), seen, if (d.ringer) stringResource(Res.string.dev_ringerOn) else null).joinToString(" · ")
+        val sub = listOfNotNull(stringResource(Res.string.dev_webNever), seen, if (d.ringer) stringResource(Res.string.dev_ringerOn) else null).joinToString("\n")
         ListRow(name, sub, leading = { KindIcon(d.kind) }, trailing = {
             if (d.ringer) LarmuButton(stringResource(Res.string.dev_ringerOff), onRingerOff, kind = ButtonKind.GLASS, size = ButtonSize.SMALL,
                 label = LarmuText.dev_ringerOffA11y(name = d.name).resolve())
@@ -221,7 +216,7 @@ private fun DeviceLine(d: DeviceRow, max: Int, onReceive: (Boolean) -> Unit, onR
         return
     }
     Column {
-        ListRow(name, listOfNotNull(d.os, seen).joinToString(" · "), leading = { KindIcon(d.kind) }, trailing = {
+        ListRow(name, listOfNotNull(d.os, seen).joinToString("\n"), leading = { KindIcon(d.kind) }, trailing = {
             LarmuSwitch(d.receiving, onReceive, contentDescription = LarmuText.dev_receiveA11y(name = d.name).resolve())
         })
         val status = when {

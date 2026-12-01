@@ -26,12 +26,14 @@ export function useShellStatus(): ShellStatus {
   return useContext(ShellStatusContext) ?? defaultShellStatus();
 }
 
-/** The five banner states of the design (webring.js W.banner), in priority order; tablets get their own wording (W6). */
-export type BannerState = 'mobile' | 'tablet' | 'signedOut' | 'denied' | 'on' | 'off';
+/**
+ * The banner states of the design (webring.js W.banner), in priority order; tablets get their own wording (W6). The top bar is
+ * the signed-in frame's: before signing in there is no ringing status (design/web-v3 로그인 전).
+ */
+export type BannerState = 'mobile' | 'tablet' | 'denied' | 'on' | 'off';
 
 export function bannerState(status: ShellStatus, mobile: MobileKind | null): BannerState {
   if (mobile) return mobile === 'tablet' ? 'tablet' : 'mobile';
-  if (!status.signedIn) return 'signedOut';
   if (status.ringEnabled && status.notificationPermission === 'denied') return 'denied';
   return status.ringEnabled ? 'on' : 'off';
 }

@@ -140,7 +140,7 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
       if (bits === 127) return t('days.every');
       if (bits === 31) return t('days.weekdays');
       if (bits === 96) return t('days.weekend');
-      return week.filter((d) => hasDay(bits, d)).map((d) => self.weekdayShort(d)).join(lang === 'en' ? ', ' : '·');
+      return week.filter((d) => hasDay(bits, d)).map((d) => self.weekdayShort(d)).join(', ');
     },
     zoneCity: (z) => (z.split('/').pop() ?? z).replace(/_/g, ' '),
     utcOffset(z, at = Date.now()) {
@@ -152,7 +152,7 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
     },
     zoneLong(z, at = Date.now()) {
       const name = new Intl.DateTimeFormat(locale, { timeZone: z, timeZoneName: 'longGeneric' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value;
-      return `${name ?? self.zoneCity(z)} (${z}) · ${self.utcOffset(z, at)}`;
+      return `${name ?? self.zoneCity(z)} (${self.utcOffset(z, at)})`;
     },
     hourCycleName: t(h12 ? 'set.h12' : 'set.h24'),
   };

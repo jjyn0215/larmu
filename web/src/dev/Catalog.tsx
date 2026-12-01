@@ -1,12 +1,10 @@
 /**
  * Development-only component catalogue at /_catalog (not in production builds: the route is behind import.meta.env.DEV).
- * Shows every shared component in the page sky for screenshots and manual keyboard/zoom checks. Demo rows below are
- * sample data, not product copy. `?sky=day|dawn|dusk|night` pins the stage, `?peek=a2` opens the peek, `?dialog` the
- * confirm dialog; the buttons switch language, theme and blur.
+ * Shows every shared component on the web's light page for screenshots and manual keyboard/zoom checks. Demo rows below are
+ * sample data, not product copy. `?peek=a2` opens the peek, `?dialog` the confirm dialog; the button switches language.
  */
 import { useState } from 'react';
 import type { RouteDef } from '../app/routes';
-import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { PeekProp, SidePeek } from '../components/SidePeek';
@@ -17,7 +15,7 @@ import { useI18n } from '../i18n/I18nProvider';
 import { TopBar } from '../layout/TopBar';
 import type { BannerState } from '../layout/shellStatus';
 import { useSearchParam } from '../router/router';
-import { useTheme } from '../theme/ThemeProvider';
+import { StatusLine } from '../schedules/StatusLine';
 
 interface Row {
   id: string;
@@ -30,16 +28,15 @@ interface Row {
 }
 
 const ROWS: Row[] = [
-  { id: 'a1', time: '07:00', name: 'Morning run', sub: 'Personal · Weekdays', next: '07:00', on: true, group: false },
-  { id: 'a2', time: '07:30', name: 'Family breakfast', sub: 'Group · Owner · Every day', next: '07:30', on: true, group: true },
-  { id: 'a3', time: '09:30', name: 'Weekend lie-in', sub: 'Personal · Weekends', next: '—', on: false, group: false },
+  { id: 'a1', time: '07:00', name: 'Morning run', sub: 'Weekdays', next: '07:00', on: true, group: false },
+  { id: 'a2', time: '07:30', name: 'Family breakfast', sub: 'Family', next: '07:30', on: true, group: true },
+  { id: 'a3', time: '09:30', name: 'Weekend lie-in', sub: 'Weekends', next: '—', on: false, group: false },
 ];
 
-const STATES: BannerState[] = ['on', 'off', 'denied', 'signedOut', 'mobile', 'tablet'];
+const STATES: BannerState[] = ['on', 'off', 'denied', 'mobile', 'tablet'];
 
 export default function Catalog({ route }: { route: RouteDef }) {
   const { t, lang, setLang } = useI18n();
-  const theme = useTheme();
   const [rows, setRows] = useState(ROWS);
   const [peek, setPeek] = useSearchParam('peek');
   const [dialog, setDialog] = useState(() => new URLSearchParams(window.location.search).has('dialog'));
@@ -50,9 +47,9 @@ export default function Catalog({ route }: { route: RouteDef }) {
   const columns: Column<Row>[] = [
     { key: 'time', header: t('web.col.time'), cell: (r) => <span className="tm thin">{r.time}</span> },
     { key: 'name', header: t('web.col.name'), rowHeader: true, cell: (r) => <><div className="nm">{r.name}</div><div className="sub">{r.sub}</div></> },
-    { key: 'next', header: t('web.col.next'), cell: (r) => (r.on ? <span className="num">{r.next}</span> : <Badge tone="off">{t('badge.off')}</Badge>) },
-    { key: 'apply', header: t('web.col.apply'), cell: (r) => (r.group ? <Badge tone="warn">{t('st.saved')}</Badge> : <Badge tone="ok" icon="check">{t('st.applied')}</Badge>) },
-    { key: 'on', header: t('web.col.onJoin'), cell: (r) => <Switch checked={r.on} onChange={(v) => toggle(r.id, v)} label={`${r.name} ${t(r.group ? 'sw.join' : 'sw.on')}`} /> },
+    { key: 'next', header: t('web.col.next'), cell: (r) => (r.on ? <span className="num">{r.next}</span> : <span className="muted" aria-hidden="true">—</span>) },
+    { key: 'apply', header: t('web.col.apply'), cell: (r) => <StatusLine kind={r.group ? 'saved' : 'applied'} /> },
+    { key: 'on', header: t('web.col.toggle'), cell: (r) => <Switch checked={r.on} onChange={(v) => toggle(r.id, v)} label={`${r.name} ${t(r.group ? 'sw.join' : 'sw.on')}`} /> },
     { key: 'open', header: t('web.col.open'), hideHeader: true, align: 'end',
       cell: (r) => <Button size="sm" icon="peek" aria-label={t('web.openA11y', { name: r.name })} onClick={() => setPeek(r.id)}>{t('web.open')}</Button> },
   ];
@@ -61,13 +58,11 @@ export default function Catalog({ route }: { route: RouteDef }) {
     <>
       <div className="web-head">
         <div>
-          <h1 tabIndex={-1}>{t(route.title)} · catalogue</h1>
-          <p>sky {theme.sky} · theme {theme.theme} · noblur {String(theme.noBlur)} · {lang}</p>
+          <h1 tabIndex={-1}>{t(route.title)} (catalogue)</h1>
+          <p>{lang}</p>
         </div>
         <div className="head-acts">
           <Button size="sm" onClick={() => setLang(lang === 'ko' ? 'en' : 'ko')}>{lang === 'ko' ? 'English' : '한국어'}</Button>
-          <Button size="sm" onClick={() => theme.setMode(theme.mode === 'dark' ? 'sky' : 'dark')}>{theme.mode === 'dark' ? 'Follow sky' : 'Always dark'}</Button>
-          <Button size="sm" onClick={() => theme.setBlur(theme.blur === 'off' ? 'auto' : 'off')}>{theme.blur === 'off' ? 'Blur auto' : 'No blur'}</Button>
         </div>
       </div>
 
@@ -78,13 +73,13 @@ export default function Catalog({ route }: { route: RouteDef }) {
       <div className="web-cols2">
         <section className="panel glass" aria-labelledby="cat-controls">
           <h2 id="cat-controls">Controls</h2>
-          <div className="badges">
-            <Badge tone="group">{t('badge.groupOf', { name: 'Family' })}</Badge>
-            <Badge tone="warn">{t('badge.syncWait')}</Badge>
-            <Badge tone="ok">{t('st.applied')}</Badge>
-            <Badge tone="danger">{t('badge.applyFail')}</Badge>
-            <Badge tone="off">{t('badge.notJoined')}</Badge>
-            <Badge>{t('badge.personal')}</Badge>
+          {/* States are an icon and plain words in their column, never a pill (copy-diet §2). */}
+          <div className="pv-stack">
+            <StatusLine kind="saved" />
+            <StatusLine kind="applied" />
+            <StatusLine kind="failed" label="2 failed" />
+            <StatusLine kind="off" />
+            <span className="muted small">{t('badge.notJoined')}</span>
           </div>
           <p className="muted small" style={{ margin: '12px 0' }}>{t('role.title', { name: 'Mina' })}</p>
           <RoleMenu memberName="Mina" role={role} onSelect={(r) => (r === 'owner' ? setDialog(true) : setRole(r))} />
@@ -98,7 +93,7 @@ export default function Catalog({ route }: { route: RouteDef }) {
       </div>
 
       {open ? (
-        <SidePeek label={t('web.peekA11y')} title={open.name} meta={`${open.group ? 'Family' : t('badge.personal')} · rev 42`} focusKey={open.id}
+        <SidePeek label={t('web.peekA11y')} title={open.name} meta={open.group ? 'Family' : t('badge.personal')} focusKey={open.id}
           onClose={() => setPeek(null)} footer={<><span className="small">{t('web.saveHint', { rev: 43 })}</span><Button variant="primary">{t('common.save')}</Button></>}>
           <PeekProp icon="clock" label={t('web.p.time')}><span className="num">{open.time}</span></PeekProp>
           <PeekProp icon="users" label={t(open.group ? 'sw.join' : 'sw.on')}>

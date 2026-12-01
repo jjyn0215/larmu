@@ -47,7 +47,7 @@ object RingingNotifications {
         val ui = activityIntent(context, request.occurrenceId)
         val text = context.getString(R.string.ringing_at, time(context, request))
         val builder = Notification.Builder(context, CHANNEL_RINGING)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_dawn_bell_notification)
             .setContentTitle(request.title ?: context.getString(R.string.alarm_generic))
             .setContentText(if (activeCount > 1) context.getString(R.string.ringing_count, activeCount) else text)
             .setCategory(Notification.CATEGORY_ALARM)
@@ -65,7 +65,7 @@ object RingingNotifications {
     /** Last-resort foreground notification when building the full one failed: startForeground must still be called. */
     fun minimal(context: Context): Notification {
         ensureChannels(context)
-        return Notification.Builder(context, CHANNEL_RINGING).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+        return Notification.Builder(context, CHANNEL_RINGING).setSmallIcon(R.drawable.ic_dawn_bell_notification)
             .setContentTitle(context.getString(R.string.alarm_generic)).setCategory(Notification.CATEGORY_ALARM).setOngoing(true).build()
     }
 
@@ -74,7 +74,7 @@ object RingingNotifications {
         val ui = activityIntent(context, request.occurrenceId)
         val text = context.getString(R.string.limited_text, time(context, request))
         val builder = Notification.Builder(context, CHANNEL_LIMITED)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_dawn_bell_notification)
             .setContentTitle(request.title ?: context.getString(R.string.alarm_generic))
             .setContentText(text)
             .setCategory(Notification.CATEGORY_ALARM)
@@ -94,7 +94,7 @@ object RingingNotifications {
     private fun limitedId(occurrenceId: String) = 2000 + (occurrenceId.hashCode() and 0x7fff)
 
     private fun publicVersion(context: Context, channel: String, text: String) = Notification.Builder(context, channel)
-        .setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(context.getString(R.string.alarm_generic)).setContentText(text)
+        .setSmallIcon(R.drawable.ic_dawn_bell_notification).setContentTitle(context.getString(R.string.alarm_generic)).setContentText(text)
         .setCategory(Notification.CATEGORY_ALARM).build()
 
     private fun time(context: Context, request: RingRequest) =

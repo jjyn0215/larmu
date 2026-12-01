@@ -20,7 +20,6 @@ import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.act_dismiss
 import app.larmu.ui.resources.act_snooze
 import app.larmu.ui.resources.app_toggleFailed
-import app.larmu.ui.resources.consent_draftOff
 import app.larmu.ui.resources.consent_revoked
 import app.larmu.ui.resources.draft_dropped
 import app.larmu.ui.text.UiText
@@ -153,16 +152,13 @@ class GroupEditorViewModel(
 
     /**
      * Off at the switch (design `consentChange`): a consent that is on or provisional is revoked now, not by 저장, so what the
-     * draft started from moves with it; one turned on only in this draft just goes off (`consent.draftOff`).
+     * draft started from moves with it; one turned on only in this draft just goes off, silently (the switch says it).
      */
     fun turnOff(type: ActionType) {
         val alarm = current.value ?: return
         update { it.allow(type, false) }
         val live = alarm.consent[type] == ConsentState.ON || alarm.consent[type] == ConsentState.PROVISIONAL
-        if (!live) {
-            notes.tryEmit(UiText.of(Res.string.consent_draftOff))
-            return
-        }
+        if (!live) return
         start.value?.allow(type, false)?.let { start.value = it; saved[ORIGINAL] = encodeSettings(it) }
         viewModelScope.launch {
             val after = runCatching { participation.revokeConsent(alarmId, setOf(type)) }.getOrNull()

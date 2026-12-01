@@ -167,7 +167,8 @@ class TogetherUiTest {
 
     @Test fun signedOutTogetherSaysWhatAGroupNeeds() = withLocale("ko") {
         app(rig(signedIn = false), on(Route.Together)) {
-            assertTrue(has("그룹 알람") && has("함께 깨우고, 각자 끄기") && has("계정으로 시작"))
+            assertTrue(has("그룹 알람") && has("계정으로 시작"))
+            assertFalse(has("함께 깨우고, 각자 끄기"), "copy-diet: the one action, no intro")
             assertFalse(has("우리 가족"), "no groups before sign-in")
         }
     }
@@ -177,11 +178,12 @@ class TogetherUiTest {
         app(rig(), nav) {
             assertTrue(has("그룹 1개"), "the kicker counts the groups")
             assertTrue(named("우리 가족, 멤버 3명, 참여 1/1", substring = true), "the card reads as one sentence")
-            assertTrue(has("내 참여 1/1") && has("내 응답 비공개"))
+            assertTrue(has("내 참여 1/1"))
+            assertFalse(has("내 응답 비공개"), "private is the default: not repeated on the card")
             onNodeWithContentDescription("우리 가족, 멤버 3명, 참여 1/1", substring = true).performScrollTo().performClick()
             waitForIdle()
             assertEquals(listOf(Route.Together, Route.Group(familyId)), nav.backStack.map { it.route })
-            assertTrue(has("멤버 3명 · 나는 소유자") && has("알람과 내 참여") && has("소유자 1 · 관리자 1 · 멤버 1"))
+            assertTrue(has("멤버 3명") && has("소유자") && has("그룹 알람") && has("소유자 1명, 관리자 1명, 멤버 1명"))
             assertTrue(switchOn("기상 내 참여"), "my participation switch on the group's alarm")
         }
     }
@@ -198,17 +200,17 @@ class TogetherUiTest {
             assertEquals("주말 등산", made.name)
             assertEquals("지윤", rig.groups.displayName, "the account's one name (D3)")
             assertEquals(listOf(Route.Together, Route.Group(made.id, fresh = true)), nav.backStack.map { it.route }, "그룹 만들기 gives way to the group")
-            assertTrue(has("주말 등산 그룹을 만들었어요 · 멤버를 초대해요"), "its invite link sheet opens")
+            assertTrue(has("주말 등산 초대 링크"), "its invite link sheet opens")
             assertTrue(has("1회"), "one use by default")
             assertTrue(disabled("사용 횟수 −"))
             tapNamed("사용 횟수 +")
             assertTrue(has("2회"))
             click("초대 링크 만들기")
             assertEquals(listOf(made.id to 2), rig.groups.inviteLog)
-            assertTrue(has("https://larmu.app/invite#tok", substring = true) && has("새 초대 링크예요. 지금만 보여요 — 공유하거나 복사해 두세요."))
+            assertTrue(has("https://larmu.app/invite#tok", substring = true) && has("링크는 지금만 볼 수 있어요. 복사하거나 공유하세요."))
             click("공유…")
             assertTrue(rig.shared.single().startsWith("https://larmu.app/invite#"))
-            assertTrue(has("7일 뒤 만료 · 언제든 회수할 수 있어요"))
+            assertTrue(has("7일 후 만료. 언제든 회수할 수 있어요."))
         }
     }
 
@@ -222,7 +224,7 @@ class TogetherUiTest {
         }
         app(rig(views = listOf(family(extra = 17))), on(Route.Together, Route.Group(familyId))) {
             tapNamed("초대 링크")
-            assertTrue(has("그룹이 가득 찼어요(최대 20명). 초대 링크를 만들 자리가 없어요."))
+            assertTrue(has("그룹이 가득 찼어요(20명)."))
             assertFalse(has("초대 링크 만들기"))
         }
     }
@@ -236,13 +238,13 @@ class TogetherUiTest {
         val ref = InviteTokens.hold("tok1")
         val nav = on(Route.Today, Route.Invite(ref))
         app(rig, nav) {
-            assertTrue(has("등산 모임") && has("민준님이 초대했어요 · 멤버 3명 · 3일 후 만료"))
-            assertTrue(has("가입하면 공유되는 것") && has("다른 멤버가 내 알람을 멈추는 것은 알람마다 따로 동의 · 기본 꺼짐"))
+            assertTrue(has("등산 모임") && has("민준님의 초대") && has("멤버 3명, 3일 후 만료"))
+            assertTrue(has("가입하면 공유되는 것") && has("다른 멤버의 조작은 알람마다 따로 허용해요."))
             assertTrue(has("지윤"), "the account's name, to change for every group")
             assertTrue(rig.groups.groups.value!!.none { it.id == hikingId }, "the link alone joins nobody")
             tap("가입하기")
             assertEquals("지윤", rig.groups.displayName)
-            assertTrue(has("참여할 알람 고르기") && has("등산 모임에 가입했어요") && has("모든 알람이 꺼진 채로 시작해요. 원하는 것만 켜세요."))
+            assertTrue(has("참여할 알람 고르기") && has("등산 모임에 가입했어요"))
             assertTrue(has("울리지 않음", substring = true) && !switchOn("새벽 산행 내 참여"), "every alarm starts off")
             assertNull(InviteTokens.token(ref), "the token is let go once joined")
             tap("완료")
@@ -258,9 +260,9 @@ class TogetherUiTest {
         val ref = InviteTokens.hold("tok3")
         val nav = on(Route.Today, Route.Invite(ref))
         app(rig, nav) {
-            assertFalse(has("민준님이 초대했어요", substring = true), "nothing of the group before signing in")
+            assertFalse(has("민준님의 초대"), "nothing of the group before signing in")
             tap("로그인하고 가입하기")
-            assertTrue(has("등산 모임") && has("민준님이 초대했어요 · 멤버 3명 · 3일 후 만료"), "the invite, right there")
+            assertTrue(has("등산 모임") && has("민준님의 초대") && has("멤버 3명, 3일 후 만료"), "the invite, right there")
             assertEquals(listOf(Route.Today, Route.Invite(ref)), nav.backStack.map { it.route }, "it stays")
         }
     }
@@ -270,7 +272,7 @@ class TogetherUiTest {
         val ref = InviteTokens.hold("tok-gone")
         val nav = on(Route.Today, Route.Invite(ref))
         app(rig, nav) {
-            assertTrue(has("초대 링크를 찾을 수 없어요. 주소를 다시 확인하거나 새 링크를 받아 주세요."))
+            assertTrue(has("링크를 찾을 수 없어요. 주소를 확인하세요."))
             nav.back()
             waitForIdle()
             val choir = GroupView(GroupSummary("00000000-0000-4000-8000-00000000c0de", "합창단", null, GroupRole.MEMBER, 3), emptyList())
@@ -278,7 +280,7 @@ class TogetherUiTest {
             val second = InviteTokens.hold("tok2")
             nav.push(Route.Invite(second))
             waitForIdle()
-            assertTrue(has("멤버 3명 · 7일 후 만료"), "no inviter name: the anonymous line")
+            assertTrue(has("멤버 3명, 7일 후 만료") && !has("님의 초대", substring = true), "no inviter name: the anonymous line")
             tap("거절")
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
             assertTrue(has("초대를 거절했어요"))
@@ -286,7 +288,7 @@ class TogetherUiTest {
         }
         // After process death the route comes back but the token does not: open the link again.
         app(rig(), on(Route.Today, Route.Invite("i0-1"))) {
-            assertTrue(has("초대 링크를 다시 열어 주세요. 앱이 다시 시작되면 링크 정보가 지워져요."))
+            assertTrue(has("초대 링크를 다시 열어 주세요."))
         }
     }
 
@@ -296,7 +298,7 @@ class TogetherUiTest {
             tap("초대 링크")
             type("초대 링크", "https://example.com/invite#abc")
             click("열기")
-            assertTrue(has("초대 링크가 올바르지 않아요. 받은 주소를 그대로 붙여 넣어 주세요."))
+            assertTrue(has("초대 링크를 다시 확인하세요."))
             type("초대 링크", " https://larmu.app/invite#abc_123 ")
             click("열기")
             val top = nav.top.route
@@ -308,13 +310,16 @@ class TogetherUiTest {
     @Test fun theOwnerHandsTheGroupOverAtOnce() = withLocale("ko") {
         val rig = rig()
         app(rig, on(Route.Together, Route.Members(familyId))) {
-            assertTrue(has("역할은 일정 관리 권한이에요. ", substring = true))
+            assertFalse(has("역할은 일정 관리 권한이에요.", substring = true), "copy-diet 4: in the help, not a note on top")
+            tapNamed("멤버와 역할 도움말")
+            assertTrue(has("역할은 일정 관리 권한이에요.", substring = true))
+            click("닫기")
             tapNamed("민준 역할: 관리자 — 바꾸기")
             assertTrue(has("민준님의 역할"))
             radio("소유자")
-            assertTrue(has("바로 넘어가요. 나는 관리자가 되고, 되돌리려면 민준님이 다시 넘겨야 해요."), "what follows (D1: at once)")
+            assertTrue(has("민준님에게 소유권을 넘기면 나는 관리자가 돼요."), "what follows (D1: at once)")
             click("넘기기")
-            assertTrue(has("민준님이 이제 소유자예요 · 나는 관리자예요"))
+            assertTrue(has("민준님에게 소유권을 넘겼어요."))
             val members = rig.groups.groups.value!!.single()
             assertEquals(GroupRole.ADMIN, members.role)
             assertTrue(has("역할은 소유자만 바꿀 수 있어요."), "an Admin now")
@@ -328,10 +333,10 @@ class TogetherUiTest {
         app(rig, nav) {
             tap("그룹 나가기")
             assertTrue(has("나가면 소유권이 민준님에게 바로 넘어가요."))
-            click("나가기 · 민준님이 소유자가 돼요")
+            click("민준님에게 넘기고 나가기")
             assertTrue(has("우리 가족에서 나갈까요?") && has("소유권은 민준님에게 넘어가요."))
             click("나가기")
-            assertTrue(has("고른 사람에게 넘길 수 없어요(그사이 나갔거나 계정을 삭제하는 중). 다시 골라 주세요."))
+            assertTrue(has("넘길 수 없어요. 다른 사람을 고르세요."))
             assertTrue(has("누구에게 넘길까요?"), "pick again")
             radio("서연")
             click("다음")
@@ -339,14 +344,17 @@ class TogetherUiTest {
             click("나가기")
             assertEquals(listOf(Triple<String, String?, Boolean>(familyId, seoyeon, false)), rig.groups.left.toList())
             assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
-            assertTrue(has("우리 가족에서 나왔어요 · 소유권은 서연님에게 넘어갔어요"))
+            assertTrue(has("우리 가족에서 나왔어요. 새 소유자는 서연님이에요."))
         }
     }
 
     @Test fun aNewOwnerIsToldWhyOnce() = withLocale("ko") {
         val change = OwnerChange(now - 1.hours, OwnerChangeReason.AUTO_LEFT, "하린")
         app(rig(views = listOf(family(ownerChange = change))), on(Route.Together, Route.Group(familyId))) {
-            assertTrue(has("이 그룹의 소유자가 되었어요") && has("하린님이 나가서", substring = true))
+            assertTrue(has("이 그룹의 소유자가 되었어요"))
+            tapNamed("이 그룹의 소유자가 되었어요 도움말")
+            assertTrue(has("하린님이 나가서", substring = true), "why, in the notice's help")
+            click("닫기")
             tap("확인")
             assertFalse(has("이 그룹의 소유자가 되었어요"))
         }
@@ -355,7 +363,7 @@ class TogetherUiTest {
     @Test fun sharingMyResponsesAsksFirstAndTurnsOffAtOnce() = withLocale("ko") {
         val rig = rig()
         app(rig, on(Route.Together, Route.Group(familyId))) {
-            onNodeWithContentDescription("내 해제·스누즈를 그룹에 공개").performScrollTo().performClick()
+            onNodeWithContentDescription("내 응답 공개").performScrollTo().performClick()
             waitForIdle()
             assertTrue(has("내 응답을 우리 가족에 공개할까요?"))
             assertFalse(rig.groups.groups.value!!.single().shareResponse, "not before 공개하기")
@@ -363,7 +371,7 @@ class TogetherUiTest {
             assertTrue(rig.groups.groups.value!!.single().shareResponse)
             assertTrue(has("공개를 켰어요"))
             rig.groups.online = false
-            onNodeWithContentDescription("내 해제·스누즈를 그룹에 공개").performScrollTo().performClick()
+            onNodeWithContentDescription("내 응답 공개").performScrollTo().performClick()
             waitForIdle()
             assertFalse(rig.groups.groups.value!!.single().shareResponse, "off never waits for a connection")
         }
@@ -379,14 +387,15 @@ class TogetherUiTest {
             MemberResponse(seoyeon, "서연", visible = false, MemberStatus.DISMISSED, ResponseVisibility.Source.SELF, Instant.parse("2026-10-23T21:01:00Z")),
         ), hiddenCount = 1, publicUpdatedAt = Instant.parse("2026-10-23T21:05:00Z")))
         app(rig, on(Route.Together, Route.Group(familyId))) {
-            assertTrue(has("지금 회차 응답") && has("공개한 멤버만"))
-            assertTrue(has("기상 · 오늘 21:00 회차") && has("21:05 업데이트"))
-            assertTrue(has("지윤 (나)") && has("소유자 · 나만 보여요 · 그룹에는 비공개"), "my row while I do not share")
-            assertTrue(has("21:03 · 본인"), "when and how")
-            assertTrue(has("민준") && has("스누즈") && has("21:05 · 그룹 명령 적용"))
+            assertTrue(has("지금 회차 응답") && !has("공개한 멤버만"))
+            assertTrue(has("기상") && has("오늘 21:00 회차") && has("21:05 업데이트"))
+            assertTrue(has("지윤 (나)") && has("나만 보기"), "my row while I do not share")
+            assertTrue(has("21:03") && has("본인"), "when and how, two lines")
+            assertTrue(has("민준") && has("스누즈") && has("21:05") && has("그룹 명령 적용"))
             assertFalse(has("서연"), "a member who does not share is never shown")
-            assertTrue(has("1명은 현황을 공개하지 않아요") && has("공개는 멤버마다 직접 켜요 · 기본 꺼짐"))
-            assertTrue(has("해제는 기상 증명이 아니에요", substring = true))
+            assertTrue(has("1명은 현황을 공개하지 않아요"))
+            tapNamed("지금 회차 응답 도움말")
+            assertTrue(has("해제는 기상 증명이 아니에요", substring = true), "in the section's help")
         }
     }
 
@@ -394,14 +403,14 @@ class TogetherUiTest {
     @Test fun aHandOverOnMembersShowsOnTheGroupWhenBack() = withLocale("ko") {
         val nav = on(Route.Together, Route.Group(familyId))
         app(rig(), nav) {
-            assertTrue(has("멤버 3명 · 나는 소유자"))
+            assertTrue(has("멤버 3명") && has("소유자"))
             tap("멤버와 역할")
             tapNamed("민준 역할: 관리자 — 바꾸기")
             radio("소유자")
             click("넘기기")
             nav.back()
             waitForIdle()
-            assertTrue(has("멤버 3명 · 나는 관리자"), "not the Owner any more")
+            assertTrue(has("멤버 3명") && has("관리자"), "not the Owner any more")
             assertFalse(has("그룹 나가기") && has("소유자로 나가기"))
         }
     }
@@ -420,7 +429,7 @@ class TogetherUiTest {
             assertTrue(has("누구에게 넘길까요?"))
             assertTrue(onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton) and hasText("민준")).fetchSemanticsNodes().isEmpty(),
                 "민준 left: read again, not a candidate")
-            assertTrue(has("멤버 2명 · 나는 소유자"))
+            assertTrue(has("멤버 2명") && has("소유자"))
         }
     }
 
@@ -440,10 +449,10 @@ class TogetherUiTest {
         app(shared, on(Route.Together, Route.Group(familyId))) {
             shared.groups.serverShare(familyId, true)
             shared.groups.refuse = "CONFLICT"
-            onNodeWithContentDescription("내 해제·스누즈를 그룹에 공개").performScrollTo().performClick()
+            onNodeWithContentDescription("내 응답 공개").performScrollTo().performClick()
             waitForIdle()
             click("공개하기")
-            assertTrue(switchOn("내 해제·스누즈를 그룹에 공개"), "the server's value after the conflict")
+            assertTrue(switchOn("내 응답 공개"), "the server's value after the conflict")
         }
     }
 
@@ -452,7 +461,9 @@ class TogetherUiTest {
         val handed = OwnerChange(now - 1.hours, OwnerChangeReason.TRANSFER, "민준")
         val nav = on(Route.Together, Route.Group(familyId))
         app(rig(views = listOf(family(ownerChange = handed))), nav) {
+            tapNamed("이 그룹의 소유자가 되었어요 도움말")
             assertTrue(has("민준님이 소유권을 넘겨줬어요.", substring = true))
+            click("닫기")
             tap("확인")
             nav.back()
             waitForIdle()
@@ -461,9 +472,11 @@ class TogetherUiTest {
             assertFalse(has("이 그룹의 소유자가 되었어요"), "dismissed for that change, also after coming back")
         }
         app(rig(views = listOf(family(ownerChange = OwnerChange(now, OwnerChangeReason.AUTO_LEFT, null)))), on(Route.Together, Route.Group(familyId))) {
+            tapNamed("이 그룹의 소유자가 되었어요 도움말")
             assertTrue(has("이전 소유자가 나가서 가입 순서에 따라 소유권이 넘어왔어요.", substring = true))
         }
         app(rig(views = listOf(family(ownerChange = OwnerChange(now, OwnerChangeReason.TRANSFER, null)))), on(Route.Together, Route.Group(familyId))) {
+            tapNamed("이 그룹의 소유자가 되었어요 도움말")
             assertTrue(has("이전 소유자가 소유권을 넘겨줬어요.", substring = true))
         }
     }

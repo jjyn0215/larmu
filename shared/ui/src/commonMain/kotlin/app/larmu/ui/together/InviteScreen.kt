@@ -46,6 +46,8 @@ import app.larmu.ui.components.LarmuSwitch
 import app.larmu.ui.components.LarmuTextField
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.MetaRow
 import app.larmu.ui.format.daysText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.groups.GroupOrb
@@ -59,6 +61,9 @@ import app.larmu.ui.platform.InviteRefusal
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.ParticipationResult
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_inv_shared4
+import app.larmu.ui.resources.app_inv_shared3
+import app.larmu.ui.resources.app_inv_shared1
 import app.larmu.ui.resources.a11y_close
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.app_inv_reopen
@@ -73,16 +78,12 @@ import app.larmu.ui.resources.inv_displayPh
 import app.larmu.ui.resources.inv_full
 import app.larmu.ui.resources.inv_gone
 import app.larmu.ui.resources.inv_join
-import app.larmu.ui.resources.inv_joinedSub
 import app.larmu.ui.resources.inv_noRingYet
 import app.larmu.ui.resources.inv_loginJoin
 import app.larmu.ui.resources.inv_needName
 import app.larmu.ui.resources.inv_notFound
 import app.larmu.ui.resources.inv_shared
-import app.larmu.ui.resources.inv_shared1
 import app.larmu.ui.resources.inv_shared2
-import app.larmu.ui.resources.inv_shared3
-import app.larmu.ui.resources.inv_shared4
 import app.larmu.ui.resources.inv_signedOut
 import app.larmu.ui.resources.inv_title
 import app.larmu.ui.resources.inv_willRing
@@ -187,12 +188,13 @@ private fun Preview(ref: String, token: String, accountName: String, onClose: ()
             Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 GroupOrb(p.orb, p.groupName, 104.dp) // the server's colour (S1-d8); an older server's preview has none, no group ID either (README)
                 AppText(p.groupName, Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
-                AppText((p.inviterName?.let { LarmuText.inv_meta(name = it, n = p.memberCount, d = days) } ?: LarmuText.inv_metaAnon(n = p.memberCount, d = days)).resolve(),
-                    style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
+                // Who invited, then the size and expiry: two lines, no dot (copy-diet 3 B).
+                p.inviterName?.let { AppText(LarmuText.app_inv_by(name = it).resolve(), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center) }
+                AppText(LarmuText.inv_metaAnon(n = p.memberCount, d = days).resolve(), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             }
             Card(Modifier.padding(top = Dimens.section)) {
                 CardTitle(stringResource(Res.string.inv_shared))
-                Rules(listOf(Res.string.inv_shared1, Res.string.inv_shared2, Res.string.inv_shared3, Res.string.inv_shared4).map { stringResource(it) })
+                Rules(listOf(Res.string.app_inv_shared1, Res.string.inv_shared2, Res.string.app_inv_shared3, Res.string.app_inv_shared4).map { stringResource(it) })
             }
             // How many, never which: titles, times and days stay with the group's members (PRD 5.3, S1-d8).
             p.alarmsShown?.let { n ->
@@ -243,7 +245,6 @@ private fun Choose(groupId: String, groupName: String, color: Int?, onDone: () -
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         GroupOrb(color, groupId, 72.dp)
         AppText(LarmuText.inv_joined(name = groupName).resolve(), Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
-        AppText(stringResource(Res.string.inv_joinedSub), style = type.bodyS, color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
     }
     if (alarms.isNotEmpty()) {
         GlassList(Modifier.padding(top = Dimens.section)) {
@@ -256,8 +257,7 @@ private fun Choose(groupId: String, groupName: String, color: Int?, onDone: () -
                             BigTime(a.time, Numeral.ROW, format = format)
                             AppText(a.title, style = type.body.copy(fontWeight = FontWeight(550)))
                         }
-                        AppText(daysText(a.weekdays) + " · " + stringResource(if (a.participating) Res.string.inv_willRing else Res.string.inv_wontRing),
-                            style = type.caption, color = LocalLiveColors.current.ink2)
+                        MetaRow { MetaText(daysText(a.weekdays)); MetaText(stringResource(if (a.participating) Res.string.inv_willRing else Res.string.inv_wontRing)) }
                     }
                     LarmuSwitch(a.participating, { on ->
                         scope.launch {

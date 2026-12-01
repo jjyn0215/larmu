@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -120,21 +121,27 @@ class ConflictUiTest {
 
     @Test fun theScreenShowsWhoChangedWhatAndSavesThePicks() = withLocale("ko") {
         conflict(design) { calls ->
-            assertTrue(has("일정이 먼저 바뀌었어요") && has("내 편집은 rev 42에서 시작했어요 · 서버 응답 409") && has("409"))
+            assertTrue(has("일정이 먼저 바뀌었어요") && has("편집 중 일정이 바뀌었어요."))
+            assertFalse(has("409") || onAllNodes(hasText("rev", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(), "copy-diet: no 409 badge, no revision on screen")
             assertTrue(has("겹친 항목 1개") && has("원래 07:30"))
-            assertTrue(has("최신 유지 · 엄마") && has("07:40") && has("내 변경") && has("07:15"))
-            assertTrue(has("가족 아침 (주말 늦게)") && has("나만 바꿈 · 내 변경 적용"))
-            assertTrue(has("자동으로 합치지 않아요. 고른 값만 최신(rev 43) 위에 다시 적용해 rev 44로 저장하고, 멤버 기기에는 저장 뒤에 전달돼요."))
+            assertTrue(has("최신 유지 (엄마)") && has("07:40") && has("내 변경") && has("07:15"))
+            assertTrue(has("가족 아침 (주말 늦게)") && has("내 변경 적용"))
+            assertFalse(has("자동으로 합치지 않아요. 고른 값만 최신 일정 위에 다시 적용해 저장하고, 멤버 기기에는 저장 뒤에 전달돼요."), "the rule is in the help")
+            onNodeWithContentDescription("일정이 먼저 바뀌었어요 도움말").performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(has("자동으로 합치지 않아요. 고른 값만 최신 일정 위에 다시 적용해 저장하고, 멤버 기기에는 저장 뒤에 전달돼요."))
+            onNodeWithText("닫기").performClick()
+            waitForIdle()
             val latest = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.RadioButton)).fetchSemanticsNodes()
             assertEquals(listOf(true, false), latest.map { it.config[SemanticsProperties.Selected] }, "latest by default")
-            onNodeWithText("고른 대로 저장 (rev 44)").performScrollTo().performClick()
+            onNodeWithText("고른 값 저장").performScrollTo().performClick()
             assertEquals(DraftContent("가족 아침 (주말 늦게)", rule(7, 40)), calls.single())
             calls.clear()
             onNodeWithText("내 변경").performScrollTo().performClick()
-            onNodeWithText("고른 대로 저장 (rev 44)").performScrollTo().performClick()
+            onNodeWithText("고른 값 저장").performScrollTo().performClick()
             assertEquals(LocalTime(7, 15), (calls.single() as DraftContent).rule.localTime)
             calls.clear()
-            onNodeWithText("최신 그대로 두기 (내 변경 버리기)").performScrollTo().performClick()
+            onNodeWithText("최신 유지").performScrollTo().performClick()
             onAllNodes(hasText("다시 편집") and hasClickAction())[0].performScrollTo().performClick()
             assertEquals(listOf<Any>("keep", "reedit"), calls)
         }
@@ -146,15 +153,15 @@ class ConflictUiTest {
             latest = DraftContent("가족", rule(7, 0, start = LocalDate(2026, 10, 20))), latestBy = null, fromDraft = true,
         )
         conflict(invalid) { calls ->
-            assertTrue(has("내 오프라인 초안은 rev 42에서 시작했어요 · 서버 응답 409"))
-            assertTrue(has("최신 유지 · 다른 관리자"), "no name: 다른 관리자")
-            assertTrue(has("이 조합으로는 일정을 만들 수 없어요. 겹친 항목에서 다른 값을 골라 주세요."))
+            assertTrue(has("초안을 저장한 뒤 일정이 바뀌었어요."))
+            assertTrue(has("최신 유지 (다른 관리자)"), "no name: 다른 관리자")
+            assertTrue(has("일정이 유효하지 않아요. 겹친 값을 다시 골라 주세요."))
             assertTrue(has("시작일") && onAllNodes(hasText("~10월 10일", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(), "the start date has its own row, the end date goes with the days")
-            onNodeWithText("고른 대로 저장 (rev 43)").performScrollTo().performClick()
+            onNodeWithText("고른 값 저장").performScrollTo().performClick()
             assertTrue(calls.isEmpty(), "disabled while invalid")
             onAllNodes(hasText("내 변경"))[1].performScrollTo().performClick() // the start date: mine
-            assertFalse(has("이 조합으로는 일정을 만들 수 없어요. 겹친 항목에서 다른 값을 골라 주세요."))
-            onNodeWithText("고른 대로 저장 (rev 44)").performScrollTo().performClick()
+            assertFalse(has("일정이 유효하지 않아요. 겹친 값을 다시 골라 주세요."))
+            onNodeWithText("고른 값 저장").performScrollTo().performClick()
             assertEquals(LocalDate(2026, 10, 10), (calls.single() as DraftContent).rule.endDate)
         }
     }
@@ -166,16 +173,16 @@ class ConflictUiTest {
                 waitForIdle()
                 fun has(t: String) = onAllNodes(hasText(t), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 val title = when {
-                    isNew && rejected -> "새 그룹 알람(07:15)을\n보내지 못했어요"
-                    isNew -> "새 그룹 알람(07:15)을\n보내기 대기 중이에요"
-                    rejected -> "그룹 일정 변경(07:15)을\n보내지 못했어요"
-                    else -> "그룹 일정 변경(07:15)을\n보내기 대기 중이에요"
+                    isNew && rejected -> "07:15 알람 생성 실패"
+                    isNew -> "07:15 알람 생성 대기"
+                    rejected -> "07:15 변경 전송 실패"
+                    else -> "07:15 변경 전송 대기"
                 }
                 assertTrue(has(title), "$isNew $rejected: $title")
                 assertTrue(has("멤버에게는 아직 공유되지 않았어요"))
-                if (!isNew) assertTrue(has(if (rejected) "확정 일정 07:30 (rev 42)으로 계속 울려요" else "연결될 때까지 확정 일정 07:30 (rev 42)으로 울려요"))
-                if (isNew) assertTrue(has(if (rejected) "그룹에 만들지 않았어요 · 울리지 않아요" else "연결되면 그룹에 만들어요 · 그 전에는 울리지 않아요"))
-                assertTrue(has(if (rejected) "실패 · 전송 거절" else "저장 대기 · 연결되면 보내요"))
+                if (!isNew) assertTrue(has("확정 일정 07:30으로 울려요."))
+                if (isNew) assertTrue(has(if (rejected) "울리지 않아요." else "서버에 저장되면 울려요."))
+                assertTrue(has(if (rejected) "전송 거절" else "연결되면 보내요"), "the sending state once, no face, no dot")
                 assertFalse(has("예약했어요"), "never “scheduled”")
             }
         }

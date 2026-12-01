@@ -15,11 +15,12 @@ type Member = z.infer<typeof schemas.GroupMemberDto>;
 /** One member's response line (design social.js respLabel) from the server's status — no counts or senders on this view. */
 export function statusText(t: Translate, f: Formats, m: MemberView): [string, string] {
   const at = m.respondedAt ? f.instantTime(m.respondedAt) : '';
-  const how = m.source === 'GROUP_APPLIED' ? t('resp.applied') : t('resp.self');
+  // The time, and only an unusual “how” (a group command); answering oneself is the default and goes unsaid (copy-diet §3 B).
+  const when = m.source === 'GROUP_APPLIED' ? (at ? t('web.resp.appliedAt', { time: at }) : t('resp.applied')) : at;
   switch (m.status) {
     case 'RINGING': return [t('resp.ringing'), at ? t('resp.since', { time: at }) : ''];
-    case 'SNOOZED': return [t('web.resp.snoozed'), at ? `${at} · ${how}` : how];
-    case 'DISMISSED': return [t('resp.dismiss'), at ? `${at} · ${how}` : how];
+    case 'SNOOZED': return [t('web.resp.snoozed'), when];
+    case 'DISMISSED': return [t('resp.dismiss'), when];
     case 'MISSED': return [t('web.resp.missed'), ''];
     case 'EXPIRED': return [t('web.resp.expired'), ''];
     default: return [t('resp.none'), ''];
@@ -47,10 +48,10 @@ export function GroupStatus({ page, members, color, groupId, me, f, onRetry }: {
         const day = f.relativeDay(occ.displayLocalDate, f.today()) ?? f.dayLabel(occ.displayLocalDate);
         const rows = occ.members.filter((m) => m.visible || m.userId === me);
         return (
-          <section key={occ.occurrenceId} className="occ-block" aria-label={`${occ.title} · ${t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}`}>
-            <h3>{occ.title} · {t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}</h3>
+          <section key={occ.occurrenceId} className="occ-block" aria-label={`${occ.title}, ${t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}`}>
+            <h3>{occ.title}<span className="occ-when">{t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}</span></h3>
             <p className="muted small">
-              {occ.publicUpdatedAt ? t('grp.updated', { time: f.instantTime(occ.publicUpdatedAt) }) : t('grp.noPublic')} · {t('web.readOnly')}
+              {occ.publicUpdatedAt ? t('grp.updated', { time: f.instantTime(occ.publicUpdatedAt) }) : t('grp.noPublic')}
             </p>
             <ul className="resp-list">
               {rows.map((m) => {
@@ -62,7 +63,8 @@ export function GroupStatus({ page, members, color, groupId, me, f, onRetry }: {
                     <Orb color={color} groupId={groupId} size={36} text={Array.from(m.displayName)[0] ?? ''} />
                     <div className="grow">
                       <div className="t1">{m.displayName}{mine ? ` ${t('common.meTag')}` : ''}</div>
-                      <div className="t2">{role ? t(`role.${role.toLowerCase() as 'owner' | 'admin' | 'member'}`) : ''}{mine && !m.visible ? ` · ${t('grp.onlyMe')}` : ''}</div>
+                      <div className="t2">{role ? t(`role.${role.toLowerCase() as 'owner' | 'admin' | 'member'}`) : ''}</div>
+                      {mine && !m.visible ? <div className="t2">{t('web.grp.onlyMe')}</div> : null}
                     </div>
                     <div className="resp-st">{t1}{t2 ? <small>{t2}</small> : null}</div>
                   </li>
@@ -71,14 +73,13 @@ export function GroupStatus({ page, members, color, groupId, me, f, onRetry }: {
               {occ.hiddenCount > 0 ? (
                 <li className="resp private">
                   <span className="lockcircle" aria-hidden="true"><Icon name="lock" size={18} /></span>
-                  <div className="grow"><div className="t1">{t('grp.hidden', { n: occ.hiddenCount })}</div><div className="t2">{t('grp.hiddenSub')}</div></div>
+                  <div className="grow"><div className="t1">{t('grp.hidden', { n: occ.hiddenCount })}</div></div>
                 </li>
               ) : null}
             </ul>
           </section>
         );
       })}
-      <p className="muted small mt">{t('web.noActions')}</p>
     </div>
   );
 }

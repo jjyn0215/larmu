@@ -1,24 +1,32 @@
-/* Web base: font, sky, glass, focus and the small shared controls. Values are the generated tokens (src/generated/tokens.css
-   from ui-contract/tokens.json); shapes follow design/final css/app.css and css/web.css. Host attributes on <html>:
-   data-sky (night|dawn|day|dusk), data-theme (dark|light), data-noblur="1" (solid glass), set by ThemeProvider. */
+/* Web base on the web's own tokens (theme/web.css, design/web-v3 1안 밝은 단색): font, focus and the small shared controls.
+   The size, weight and spacing steps still come from the shared tokens (src/generated/tokens.css). The role names the
+   components were written with (--ink, --glass, --line, --accent…) point at the web's roles here, so every surface is a flat
+   colour with a thin line: no sky, glass, blur, ripple or theme switch. */
 
 /* Pretendard Variable as unicode-range slices: pretendard.css (W6). */
 @import './pretendard.css';
 
-*, *::before, *::after { box-sizing: border-box; }
-html {
-  --sky-dur: 0ms;
-  background: var(--s1);
-  color: var(--ink);
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-  /* The sky and ink are registered properties: a stage change moves them together (motion spec: sky 1100ms + 450/stage). */
-  transition-property: --s1, --s2, --s3, --s4, --glow, --stars, --ink, --ink-2, --ink-3, --glass, --line;
-  transition-duration: var(--sky-dur);
-  transition-timing-function: cubic-bezier(.45, .05, .25, 1);
+:root {
+  color-scheme: light;
+  --font: var(--w-font);
+  --ink: var(--w-text); --ink-2: var(--w-text-2); --ink-3: var(--w-text-2);
+  --glass: var(--w-surface); --glass-hi: transparent; --glass-strong: var(--w-surface); --glass-solid: var(--w-surface); --glass-strong-solid: var(--w-surface);
+  --bar: var(--w-surface); --bar-solid: var(--w-surface); --sheet: var(--w-surface); --sheet-solid: var(--w-surface); --dialog: var(--w-surface);
+  --scrim: var(--w-scrim); --line: var(--w-line); --line-strong: var(--w-control); --chip: var(--w-hover); --seg-on: var(--w-surface);
+  --accent: var(--w-accent); --on-accent: var(--w-on-accent); --accent-ink: var(--w-link); --focus: var(--w-focus);
+  --dismiss: var(--w-accent); --on-dismiss: var(--w-on-accent); --on-dismiss-2: var(--w-text-2);
+  --group: var(--w-link); --warn: var(--w-warn); --danger: var(--w-error); --danger-solid: var(--w-error); --on-danger: #FFFFFF; --ok: var(--w-ok);
+  --knob-off: var(--w-control); --arc-a: var(--w-link); --arc-b: var(--w-accent); --dial-track: var(--w-line); --dial-tick: var(--w-control);
+  --ripple: transparent; --shadow: 0 0 transparent; --shadow-float: var(--w-lift); --shadow-sheet: var(--w-lift);
+  --r-pill: var(--w-r-control); --r-field: var(--w-r-control); --r-card: var(--w-r-box); --r-group: var(--w-r-box); --r-dialog: var(--w-r-box); --r-sheet: var(--w-r-box);
+  --touch: var(--w-touch); --fw-num: var(--w-fw-time); --fw-num-ring: var(--w-fw-time);
+  --blur-glass: 0px; --blur-button: 0px; --blur-chip: 0px; --blur-day: 0px; --blur-tabbar: 0px; --blur-sheet: 0px; --blur-snackbar: 0px;
 }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--w-page); color: var(--w-text); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html.modal-open { overflow: hidden; }
-body { margin: 0; min-height: 100vh; min-height: 100dvh; font-family: var(--font); font-size: var(--fs-body); line-height: 1.45; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+body { margin: 0; min-height: 100vh; min-height: 100dvh; font-family: var(--w-font); font-size: var(--fs-body); line-height: 1.45; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: inherit; }
@@ -27,85 +35,46 @@ h1, h2, h3 { line-height: 1.25; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 [dir='rtl'] { --dx: -1; }
 
-/* Focus: a ring for keyboard users only; headings that take focus on page change show none (README 접근성). */
+/* Focus: a ring for keyboard users only, shown at once; headings that take focus on page change show none (README 접근성). */
 :focus { outline: none; }
-:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--w-focus); outline-offset: 2px; }
 h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [role='dialog']:focus, [role='alertdialog']:focus { outline: none; }
 
-/* ───────── Sky: four stops, glow from below, stars on dark stages ───────── */
-.sky { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
-  background: linear-gradient(180deg, var(--s1) 0%, var(--s2) 34%, var(--s3) 70%, var(--s4) 100%); }
-.sky-page { position: fixed; }
-.sky::after { content: ''; position: absolute; inset: 0; background: radial-gradient(130% 52% at 50% 108%, var(--glow), transparent 72%); }
-.sky::before { content: ''; position: absolute; inset: 0 0 45% 0; opacity: var(--stars, 0);
-  -webkit-mask-image: radial-gradient(48% 42% at 50% 52%, transparent 55%, #000 80%); mask-image: radial-gradient(48% 42% at 50% 52%, transparent 55%, #000 80%);
-  background-image:
-    radial-gradient(1.3px 1.3px at 8% 14%, #fff 50%, transparent 52%), radial-gradient(1px 1px at 22% 30%, #fff 50%, transparent 52%),
-    radial-gradient(1.6px 1.6px at 36% 9%, #fff 50%, transparent 52%), radial-gradient(1px 1px at 47% 24%, #fff 50%, transparent 52%),
-    radial-gradient(1.2px 1.2px at 63% 13%, #fff 50%, transparent 52%), radial-gradient(1px 1px at 74% 36%, #fff 50%, transparent 52%),
-    radial-gradient(1.5px 1.5px at 88% 19%, #fff 50%, transparent 52%), radial-gradient(1px 1px at 93% 47%, #fff 50%, transparent 52%),
-    radial-gradient(1.1px 1.1px at 14% 52%, #fff 50%, transparent 52%), radial-gradient(1px 1px at 31% 66%, #fff 50%, transparent 52%),
-    radial-gradient(1.2px 1.2px at 56% 58%, #fff 50%, transparent 52%), radial-gradient(1px 1px at 81% 72%, #fff 50%, transparent 52%),
-    radial-gradient(1px 1px at 5% 84%, #fff 50%, transparent 52%), radial-gradient(1.3px 1.3px at 68% 88%, #fff 50%, transparent 52%); }
-.sky-scope { position: relative; isolation: isolate; color: var(--ink); }
+/* A surface: white with a thin line, no shadow (the class name stays from the glass days). */
+.glass { background: var(--w-surface); border: 1px solid var(--w-line); }
 
-/* ───────── Glass (solid fallback under data-noblur: the tokens swap, every backdrop-filter goes) ───────── */
-.glass { background: var(--glass); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--glass-hi), var(--shadow);
-  -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(140%); backdrop-filter: blur(var(--blur-glass)) saturate(140%); }
-[data-noblur='1'] :is(.glass, .btn-glass, .icon-btn, .chip, .field, .web-top, .peek, .role-menu, .wdialog),
-[data-noblur='1']:is(.glass, .btn-glass, .icon-btn, .chip, .field, .web-top, .peek, .role-menu, .wdialog) { -webkit-backdrop-filter: none; backdrop-filter: none; }
-
-/* ───────── Buttons: pill, 48px target, no size change on press ───────── */
-.btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--touch); padding: 4px 22px;
-  border-radius: var(--r-pill); border: 1px solid transparent; font-size: var(--fs-body); font-weight: 600; letter-spacing: -.005em; text-decoration: none; text-align: center; line-height: 1.25;
-  transition: background-color .2s var(--ease), box-shadow .2s var(--ease); }
-.btn::after, .icon-btn::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--ripple); opacity: 0; transition: opacity .2s var(--ease); pointer-events: none; }
-.btn:hover:not([disabled]):not([aria-disabled='true'])::after, .icon-btn:hover:not([disabled])::after { opacity: .6; }
-/* Press: ripple from the pressed point (theme/ripple.ts), drawn under the content. */
-.rip { position: absolute; border-radius: 50%; pointer-events: none; z-index: -1;
-  background: radial-gradient(circle closest-side, var(--ripple) 0, var(--ripple) 70%, transparent 100%); }
-:is(.btn, .icon-btn, .rm-item, .web-nav a, .gcard, .wtabs button, .cf-opt, .ev, .day, .seg > button, [data-ripple]) { isolation: isolate; }
+/* ───────── Buttons: 8px corners, 44px or taller; one peach action per area, the rest outlined or plain ───────── */
+.btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--w-touch); padding: 6px 18px;
+  border-radius: var(--w-r-control); border: 1px solid transparent; font-size: var(--fs-body); font-weight: 650; letter-spacing: -.005em; text-decoration: none;
+  text-align: center; line-height: 1.25; transition: background-color var(--w-dur-out) linear, border-color var(--w-dur-out) linear; }
 .btn[disabled], .btn[aria-disabled='true'] { opacity: .45; cursor: not-allowed; }
-.btn-primary { background: var(--accent); color: var(--on-accent); }
-.btn-glass { background: var(--glass); color: var(--ink); border-color: var(--line); box-shadow: inset 0 1px 0 var(--glass-hi);
-  -webkit-backdrop-filter: blur(var(--blur-button)); backdrop-filter: blur(var(--blur-button)); }
-.btn-text { background: transparent; color: var(--ink); padding: 4px 14px; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
-.btn-danger { background: transparent; color: var(--danger); border-color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
-.btn-danger-solid { background: var(--danger-solid); color: var(--on-danger); }
+.btn-primary { background: var(--w-accent); color: var(--w-on-accent); }
+.btn-primary:hover:not([disabled]):not([aria-disabled='true']) { background: var(--w-accent-hover); }
+.btn-glass { background: var(--w-surface); color: var(--w-text); border-color: var(--w-control); }
+.btn-glass:hover:not([disabled]):not([aria-disabled='true']) { background: var(--w-hover); }
+.btn-text { background: transparent; color: var(--w-link); padding: 4px 10px; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.btn-text:hover:not([disabled]) { background: var(--w-hover); }
+.btn-danger { background: var(--w-surface); color: var(--w-error); border-color: var(--w-error); }
+.btn-danger:hover:not([disabled]) { background: #FBEDEE; }
+.btn-danger-solid { background: var(--w-error); color: #FFFFFF; }
 .btn-block { width: 100%; }
-.btn-lg { min-height: 56px; font-size: 1.0625rem; }
-.btn-sm { padding: 4px 18px; font-size: var(--fs-body-s); }
-.icon-btn { position: relative; width: var(--touch); height: var(--touch); flex: none; display: inline-grid; place-items: center; padding: 0; border-radius: 50%; overflow: hidden;
-  background: var(--glass); border: 1px solid var(--line); color: var(--ink); box-shadow: inset 0 1px 0 var(--glass-hi);
-  -webkit-backdrop-filter: blur(var(--blur-button)); backdrop-filter: blur(var(--blur-button)); }
+.btn-lg { min-height: 52px; font-size: 1.0625rem; }
+.btn-sm { padding: 4px 14px; font-size: var(--fs-body-s); }
+.icon-btn { position: relative; width: var(--w-touch); height: var(--w-touch); flex: none; display: inline-grid; place-items: center; padding: 0;
+  border-radius: var(--w-r-control); background: transparent; border: 1px solid transparent; color: var(--w-text);
+  transition: background-color var(--w-dur-out) linear; }
+.icon-btn:hover:not([disabled]) { background: var(--w-hover); }
 .ic { flex: none; }
-.warn-ink { color: var(--warn); }
+.warn-ink { color: var(--w-warn); }
 
-/* ───────── Badge: text always says the state, the dot is decoration ───────── */
-.badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--r-pill); background: var(--chip);
-  font-size: var(--fs-caption); font-weight: 500; line-height: 1.25; color: var(--ink); max-width: 100%; }
-.badge-t { min-width: 0; overflow-wrap: anywhere; }
-.badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
-.badge .ic { width: 14px; height: 14px; color: var(--ink-2); }
-.badge.b-group .dot { background: var(--group); }
-.badge.b-warn .dot { background: var(--warn); }
-.badge.b-warn .ic { color: var(--warn); }
-.badge.b-ok .dot { background: var(--ok); }
-.badge.b-ok .ic { color: var(--ok); }
-.badge.b-danger .dot { background: var(--danger); }
-.badge.b-danger .ic { color: var(--danger); }
-.badge.b-off .dot { background: transparent; border: 1.5px solid var(--ink-3); }
-.badges { display: flex; flex-wrap: wrap; gap: 6px; }
-
-/* ───────── Switch: 52×32 track in a 56×48 target, knob grows when on (M3) ───────── */
-.sw { position: relative; width: 56px; height: var(--touch); flex: none; padding: 0; border: 0; background: none; display: inline-block; vertical-align: middle; }
-.sw::before { content: ''; position: absolute; inset-inline-start: 2px; top: 8px; width: 52px; height: 32px; border-radius: 16px;
-  background: var(--chip); border: 1.5px solid var(--line-strong); box-sizing: border-box; transition: background-color .22s var(--ease), border-color .22s; }
-.sw::after { content: ''; position: absolute; inset-inline-start: 9px; top: 15px; width: 18px; height: 18px; border-radius: 50%;
-  background: var(--knob-off); box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform var(--dur-knob) var(--ease-knob), background-color .22s; }
-[data-theme='light'] .sw::after { background: #5A6185; }
-.sw[aria-checked='true']::before { background: var(--accent); border-color: var(--accent); }
-.sw[aria-checked='true']::after { transform: translateX(calc(20px * var(--dx, 1))) scale(1.33); background: var(--on-accent); }
+/* ───────── Switch: 44px wide track in a 48px target; off is an outlined track, on the peach (a toggle keeps its own shape) ───────── */
+.sw { position: relative; width: 56px; height: var(--w-touch); flex: none; padding: 0; border: 0; background: none; display: inline-block; vertical-align: middle; }
+.sw::before { content: ''; position: absolute; inset-inline-start: 4px; top: 8px; width: 48px; height: 28px; border-radius: 14px;
+  background: var(--w-surface); border: 1.5px solid var(--w-control); box-sizing: border-box; transition: background-color var(--w-dur-out) linear, border-color var(--w-dur-out) linear; }
+.sw::after { content: ''; position: absolute; inset-inline-start: 10px; top: 14px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--w-control); transition: transform var(--w-dur-in) var(--w-ease-in), background-color var(--w-dur-out) linear; }
+.sw[aria-checked='true']::before { background: var(--w-accent); border-color: var(--w-on-accent); }
+.sw[aria-checked='true']::after { transform: translateX(calc(20px * var(--dx, 1))); background: var(--w-on-accent); }
 .sw[disabled] { opacity: .45; cursor: not-allowed; }
 @media (forced-colors: active) {
   .sw::before { border-color: ButtonText; }
@@ -114,49 +83,51 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 }
 
 /* ───────── Fields, notes, text helpers ───────── */
-.field { width: 100%; min-height: 52px; padding: 8px 18px; border-radius: var(--r-field); border: 1px solid var(--line-strong);
-  background: var(--glass); color: var(--ink); font-size: var(--fs-body); -webkit-backdrop-filter: blur(var(--blur-chip)); backdrop-filter: blur(var(--blur-chip)); }
-.field::placeholder { color: var(--ink-3); }
-.field:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
-.field.sm { min-height: var(--touch); padding: 4px 12px; border-radius: 12px; font-size: var(--fs-body-s); width: auto; max-width: 100%; }
-.note { display: flex; gap: 10px; align-items: flex-start; padding: 14px 16px; border-radius: 20px; font-size: var(--fs-label); line-height: 1.5; color: var(--ink-2); }
-.note b { color: var(--ink); font-weight: 650; }
-.muted { color: var(--ink-2); }
+.field { width: 100%; min-height: var(--w-touch); padding: 8px 12px; border-radius: var(--w-r-control); border: 1px solid var(--w-control);
+  background: var(--w-surface); color: var(--w-text); font-size: var(--fs-body); }
+.field::placeholder { color: var(--w-text-2); }
+.field:focus-visible { outline: 3px solid var(--w-focus); outline-offset: 1px; }
+.field.sm { min-height: var(--w-touch); padding: 4px 10px; font-size: var(--fs-body-s); width: auto; max-width: 100%; }
+/* A field that is a property's whole value (the peek's name, its time zone) takes the value column, so they line up. */
+.prop .pv > .field.sm { width: 100%; }
+.note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--w-r-box); font-size: var(--fs-label); line-height: 1.5; color: var(--w-text-2); }
+.note b { color: var(--w-text); font-weight: 650; }
+.muted { color: var(--w-text-2); }
 .small { font-size: var(--fs-label); }
 .num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum'; }
-.thin { font-weight: var(--fw-num); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+/* Times: tabular, medium weight (the class name stays from the thin dial type). */
+.thin { font-weight: var(--w-fw-time); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 
-/* Reduced motion: sky 200ms (ThemeProvider), no knob spring. */
 @media (prefers-reduced-motion: reduce) {
-  .sw::after, .sw::before, .btn, .btn::after, .icon-btn::after { transition-duration: 0s; }
+  .sw::after, .sw::before, .btn, .icon-btn { transition-duration: 0s; }
 }
 
-/* ───────── Segmented (radio) — pill thumb under the checked option ───────── */
-.seg { position: relative; display: flex; gap: 4px; padding: 4px; border-radius: var(--r-pill); background: var(--glass); border: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(var(--blur-button)); backdrop-filter: blur(var(--blur-button)); min-width: 200px; }
-.seg-thumb { position: absolute; top: 4px; bottom: 4px; inset-inline-start: 4px; width: calc((100% - 8px - (var(--n, 2) - 1) * 4px) / var(--n, 2));
-  border-radius: var(--r-pill); background: var(--seg-on); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); pointer-events: none;
-  transform: translateX(calc(var(--i, 0) * (100% + 4px) * var(--dx, 1))); transition: transform var(--dur-seg) var(--ease-seg); }
-.seg > button { position: relative; overflow: hidden; z-index: 1; flex: 1 1 0; min-width: 0; min-height: var(--touch); padding: 4px 14px; border: 0; border-radius: var(--r-pill);
-  background: transparent; color: var(--ink-2); font-weight: 500; font-size: var(--fs-body-s); line-height: 1.2; overflow-wrap: anywhere; }
-.seg > button[aria-checked='true'] { color: var(--ink); font-weight: 650; }
-[data-noblur='1'] .seg { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* ───────── Segmented (radio): words in a row, the checked one bold and underlined (a tab, not a pill) ───────── */
+.seg { position: relative; display: flex; gap: 20px; padding: 0; border-bottom: 1px solid var(--w-line); }
+.seg-thumb { display: none; }
+.seg > button { position: relative; flex: 0 0 auto; min-width: var(--w-touch); min-height: var(--w-touch); padding: 4px 2px; border: 0; border-radius: 0; margin-bottom: -1px;
+  background: transparent; color: var(--w-text-2); font-weight: 550; font-size: var(--fs-body-s); line-height: 1.2; overflow-wrap: anywhere;
+  border-bottom: 2px solid transparent; }
+.seg > button:hover { color: var(--w-text); }
+.seg > button[aria-checked='true'] { color: var(--w-text); font-weight: 650; border-bottom-color: var(--w-text); }
 
 /* ───────── Checkbox row, avatar ───────── */
-.checkrow { display: flex; gap: 12px; align-items: center; min-height: var(--touch); padding: 6px 4px; font-size: var(--fs-body-s); cursor: pointer; }
+.checkrow { display: flex; gap: 12px; align-items: center; min-height: var(--w-touch); padding: 6px 4px; font-size: var(--fs-body-s); cursor: pointer; }
 .checkrow.small { font-size: var(--fs-label); }
-.checkrow input { width: 24px; height: 24px; accent-color: var(--accent); flex: none; margin: 0; }
-.avatar { width: var(--touch); height: var(--touch); border-radius: 50%; border: 1px solid var(--line); flex: none; display: inline-grid; place-items: center; overflow: hidden;
-  font-weight: 700; font-size: 1rem; color: #1A1C3B; background: radial-gradient(circle at 32% 28%, #FFE9D6, #F4B7A0 55%, #B99BEB); }
+.checkrow input { width: 22px; height: 22px; accent-color: var(--w-link); flex: none; margin: 0; }
+.avatar { width: var(--w-touch); height: var(--w-touch); border-radius: 50%; flex: none; display: inline-grid; place-items: center; overflow: hidden;
+  font-weight: 700; font-size: 1rem; color: var(--w-text); background: var(--w-selected); border: 1px solid var(--w-line); }
 .avatar.sm { width: 36px; height: 36px; font-size: .875rem; }
-.tm .ap { font-size: .34em; font-weight: 500; margin: 0 .22em; vertical-align: .9em; color: var(--ink-2); }
+.tm .ap { font-size: .5em; font-weight: 550; margin: 0 .22em; vertical-align: .4em; color: var(--w-text-2); }
 
 /* ───────── Toast (snackbar): end corner, above everything, polite live region ───────── */
 .toast-region { position: fixed; z-index: 70; inset-inline-end: 24px; bottom: 24px; max-width: min(420px, calc(100vw - 32px)); pointer-events: none; }
-.toast { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px 18px; border-radius: 16px; background: var(--glass-strong); color: var(--ink);
-  border: 1px solid var(--line); font-size: var(--fs-body-s); font-weight: 550; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); pointer-events: auto;
-  -webkit-backdrop-filter: blur(var(--blur-snackbar)); backdrop-filter: blur(var(--blur-snackbar)); animation: toastIn .3s var(--ease-out); }
-[data-noblur='1'] .toast { -webkit-backdrop-filter: none; backdrop-filter: none; }
-@keyframes toastIn { from { opacity: 0; transform: translateY(10px); } }
+.toast { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px 16px; border-radius: var(--w-r-control); background: var(--w-text); color: var(--w-page);
+  font-size: var(--fs-body-s); font-weight: 550; box-shadow: var(--w-lift); pointer-events: auto; animation: toastIn var(--w-dur-in) var(--w-ease-in); }
+.toast .btn-text { color: var(--w-accent); }
+@keyframes toastIn { from { opacity: 0; transform: translateY(var(--w-move)); } }
 @media (max-width: 768px) { .toast-region { inset-inline: 16px; bottom: 16px; max-width: none; } }
-@media (prefers-reduced-motion: reduce) { .toast { animation-duration: .01s; } .seg-thumb { transition: none; } }
+
+/* ───────── A page arriving (web v3 모션: screen changes only) — a short fade that rises by --w-move (0 under reduced motion) ───────── */
+.page-in { animation: pageIn var(--w-dur-in) var(--w-ease-in); }
+@keyframes pageIn { from { opacity: 0; transform: translateY(var(--w-move)); } }

@@ -19,6 +19,7 @@ import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.resources.app_cf_applied
+import app.larmu.ui.resources.app_cf_kept
 import app.larmu.ui.resources.app_editor_groupForbidden
 import app.larmu.ui.resources.app_editor_nothingSaved
 import app.larmu.ui.resources.app_editor_saveFailed
@@ -139,10 +140,6 @@ import app.larmu.ui.resources.hist_kickerLocal
 import app.larmu.ui.resources.hist_title
 import app.larmu.ui.resources.inv_declined
 import app.larmu.ui.resources.offline_write
-import app.larmu.ui.resources.phase_dawn
-import app.larmu.ui.resources.phase_day
-import app.larmu.ui.resources.phase_dusk
-import app.larmu.ui.resources.phase_night
 import app.larmu.ui.resources.ready_a11yOk
 import app.larmu.ui.resources.set_title
 import app.larmu.ui.resources.tabs_history
@@ -418,8 +415,8 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             }
             StartMode.TODAY -> {
                 val wall = LocalWallClock.current.value
-                // design `todayKicker`: 10월 24일 토요일 · 새벽
-                val kicker = longDateText(wall.date) + " · " + phaseName(SkyStage.ofMinute(wall.minuteOfDay))
+                // design `todayKicker` without the sky's name (copy-diet 3 A): 10월 24일 토요일
+                val kicker = longDateText(wall.date)
                 TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness) {
                     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
                     val items = LocalPlatformPorts.current.alarms.alarms.collectAsStateWithLifecycle().value
@@ -464,7 +461,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 },
                 onKeepLatest = {
                     actions.scope.launch {
-                        if (ports.conflicts.keepLatest(route.alarmId)) { navigator.back(); actions.say(LarmuText.cf_keptToast(rev = shown.latestRevision.toString())) }
+                        if (ports.conflicts.keepLatest(route.alarmId)) { navigator.back(); actions.say(UiText.of(Res.string.app_cf_kept)) }
                         else actions.say(UiText.of(Res.string.app_editor_saveFailed))
                     }
                 },
@@ -565,16 +562,6 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
         }
     }
 }
-
-@Composable
-private fun phaseName(stage: SkyStage): String = stringResource(
-    when (stage) {
-        SkyStage.NIGHT -> Res.string.phase_night
-        SkyStage.DAWN -> Res.string.phase_dawn
-        SkyStage.DAY -> Res.string.phase_day
-        SkyStage.DUSK -> Res.string.phase_dusk
-    },
-)
 
 /** css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom; the shield opens the readiness sheet. */
 @Composable

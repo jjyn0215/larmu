@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.larmu.ui.components.ApplyStatus
-import app.larmu.ui.components.ApplyStatusLine
+import app.larmu.ui.components.StateText
 import app.larmu.ui.components.ButtonSize
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.contract.LarmuText
@@ -45,7 +45,6 @@ import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.common_ok
 import app.larmu.ui.resources.draft_rejectedShort
-import app.larmu.ui.resources.draft_resFoot
 import app.larmu.ui.resources.draft_resNewSub
 import app.larmu.ui.resources.draft_resNewSubRejected
 import app.larmu.ui.resources.draft_resNotShared
@@ -106,19 +105,18 @@ fun DraftResultScreen(isNew: Boolean, rejected: Boolean, draftTime: LocalTime, c
                 )
                 val keep = when {
                     isNew -> stringResource(if (rejected) Res.string.draft_resNewSubRejected else Res.string.draft_resNewSub)
-                    confirmedTime != null && confirmedRevision != null -> (if (rejected) LarmuText.draft_resKeepRejected(time = format.text(confirmedTime), rev = confirmedRevision)
-                        else LarmuText.draft_resKeep(time = format.text(confirmedTime), rev = confirmedRevision)).resolve()
+                    confirmedTime != null && confirmedRevision != null -> (if (rejected) LarmuText.draft_resKeepRejected(time = format.text(confirmedTime))
+                        else LarmuText.draft_resKeep(time = format.text(confirmedTime))).resolve()
                     else -> null
                 }
                 keep?.let { Sub(it) }
                 Sub(stringResource(Res.string.draft_resNotShared))
-                Box(Modifier.padding(top = 12.dp).background(c.chip, CircleShape).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    ApplyStatusLine(if (rejected) ApplyStatus.FAILED else ApplyStatus.QUEUED, detail = stringResource(if (rejected) Res.string.draft_rejectedShort else Res.string.draft_whenOnline))
-                }
+                // copy-diet 2: no face behind it, the sending state once (the title already says what waits).
+                StateText(stringResource(if (rejected) Res.string.draft_rejectedShort else Res.string.draft_whenOnline), if (rejected) ApplyStatus.FAILED else ApplyStatus.QUEUED,
+                    Modifier.padding(top = 12.dp))
             }
             Column(Modifier.fillMaxWidth().padding(top = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 LarmuButton(stringResource(Res.string.common_ok), onDone, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
-                if (!rejected) AppText(stringResource(Res.string.draft_resFoot), Modifier.padding(top = 8.dp), style = type.caption, color = live.ink2, textAlign = TextAlign.Center)
             }
         }
     }

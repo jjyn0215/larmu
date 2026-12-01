@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tabbables } from '../a11y/focus';
-import { backend, renderApp } from '../test/backend';
+import { backend, leftTo, renderApp } from '../test/backend';
 import { changeMedia, media } from '../test/dom';
 import { NAV_DRAWER, NAV_STORAGE_KEY, NAV_WIDE, resetNavChoiceForTests } from './navLayout';
 
@@ -40,7 +40,7 @@ describe('side nav: wide, folded to icons, remembered', () => {
     const unfold = within(nav).getByRole('button', { name: '사이드바 펼치기' });
     expect(unfold.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(unfold);
-    expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정·데이터']);
+    expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정']);
     expect(within(nav).getByRole('link', { name: '일정' }).getAttribute('aria-current')).toBe('page');
     expect(tabbables(nav).length).toBe(order);
     expect(within(nav).getByRole('button', { name: '로그아웃' })).toBeTruthy();
@@ -101,7 +101,7 @@ describe('up to 1023px: a top bar and a modal drawer', () => {
     expect(menu.getAttribute('aria-expanded')).toBe('true');
     expect(menu.getAttribute('aria-controls')).toBe(drawer.id);
     const nav = within(drawer).getByRole('navigation', { name: '관리 메뉴' });
-    expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정·데이터']);
+    expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정']);
     expect(document.activeElement).toBe(within(nav).getByRole('link', { name: '일정' }));
     expect(screen.getByRole('main').closest('[inert]')).not.toBeNull();
 
@@ -180,16 +180,14 @@ describe('review 1: the drawer keeps focus and state right', () => {
     }
   });
 
-  it('signed out with the drawer open, then in again: the drawer starts closed', async () => {
+  it('signed out with the drawer open: the drawer goes with the signed-in frame, and the landing is next (never the sign-in page)', async () => {
     media.set(NAV_DRAWER, true);
     await renderShell('/schedules');
     fireEvent.click(screen.getByRole('button', { name: '메뉴 열기' }));
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '로그아웃' })); });
-    const google = await screen.findByRole('button', { name: 'Google로 로그인' });
-    await act(async () => { fireEvent.click(google); });
-    const menu = await screen.findByRole('button', { name: '메뉴 열기' });
+    await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Google로 로그인' })).toBeNull();
   });
 
   it('Back while the drawer is open: it closes and the new page heading takes focus', async () => {

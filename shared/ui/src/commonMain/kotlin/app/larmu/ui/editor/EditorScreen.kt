@@ -74,6 +74,9 @@ import app.larmu.ui.components.GlassIconButton
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.components.LarmuDialog
 import app.larmu.ui.components.LarmuSegmented
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.MetaRow
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.components.LarmuTextField
 import app.larmu.ui.components.PillShape
 import app.larmu.ui.components.SubBar
@@ -98,6 +101,8 @@ import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.platform.RingStyle
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_st_notReceiving
+import app.larmu.ui.resources.st_notRingLong
 import app.larmu.ui.resources.a11y_close
 import app.larmu.ui.resources.alarm_default
 import app.larmu.ui.resources.badge_thisDevice
@@ -125,13 +130,11 @@ import app.larmu.ui.resources.edit_groupNeedLogin
 import app.larmu.ui.resources.edit_groupNoAdmin
 import app.larmu.ui.resources.edit_how
 import app.larmu.ui.resources.edit_kind
-import app.larmu.ui.resources.edit_locked
 import app.larmu.ui.resources.edit_lockedB
 import app.larmu.ui.resources.edit_mine
 import app.larmu.ui.resources.edit_name
 import app.larmu.ui.resources.edit_namePh
 import app.larmu.ui.resources.edit_next
-import app.larmu.ui.resources.edit_personalScope
 import app.larmu.ui.resources.edit_personalScopeB
 import app.larmu.ui.resources.edit_pickGroup
 import app.larmu.ui.resources.edit_repeat
@@ -141,7 +144,6 @@ import app.larmu.ui.resources.edit_snoozeGap
 import app.larmu.ui.resources.edit_snoozeRule
 import app.larmu.ui.resources.edit_sound
 import app.larmu.ui.resources.edit_soundOnlyMuted
-import app.larmu.ui.resources.edit_soundOnlyMutedB
 import app.larmu.ui.resources.edit_title
 import app.larmu.ui.resources.edit_titleNew
 import app.larmu.ui.resources.edit_toDial
@@ -150,17 +152,11 @@ import app.larmu.ui.resources.edit_tz
 import app.larmu.ui.resources.edit_who
 import app.larmu.ui.resources.filter_group
 import app.larmu.ui.resources.filter_personal
-import app.larmu.ui.resources.phase_desc_dawn
-import app.larmu.ui.resources.phase_desc_day
-import app.larmu.ui.resources.phase_desc_dusk
-import app.larmu.ui.resources.phase_desc_night
 import app.larmu.ui.resources.sound_both
 import app.larmu.ui.resources.sound_sound
 import app.larmu.ui.resources.sound_vibrate
 import app.larmu.ui.resources.st_applied
-import app.larmu.ui.resources.st_d_off
 import app.larmu.ui.resources.st_failedWhy
-import app.larmu.ui.resources.st_notRing
 import app.larmu.ui.resources.st_off
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
@@ -237,7 +233,6 @@ fun EditorScreen(
                     NextSection(draft, rule)
                     if (group == null) {
                         SoundSection(draft, model::update)
-                        Note(LarmuIcons.phone, stringResource(Res.string.edit_personalScopeB), stringResource(Res.string.edit_personalScope), Modifier.padding(top = Dimens.section))
                         DevicesSection(model.isNew, item)
                     }
                     if (!model.isNew) {
@@ -317,8 +312,7 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
                 if (!big && ringsIn != null) AppText(ringsIn, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             }
             if (big && ringsIn != null) AppText(ringsIn, Modifier.padding(top = 8.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
-            AppText(stringResource(phaseDescription(SkyStage.ofMinute(draft.minuteOfDay))), Modifier.padding(top = 6.dp), style = type.label.copy(fontWeight = FontWeight(400)), color = live.ink2, textAlign = TextAlign.Center)
-            Note(LarmuIcons.lock, stringResource(Res.string.edit_lockedB), stringResource(Res.string.edit_locked), Modifier.padding(top = 16.dp))
+            Note(LarmuIcons.lock, stringResource(Res.string.edit_lockedB), "", Modifier.padding(top = 16.dp))
             return@Column
         }
         if (!keyboard) {
@@ -337,7 +331,6 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
             }
             if (big && ringsIn != null) AppText(ringsIn, Modifier.padding(top = 8.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
         }
-        AppText(stringResource(phaseDescription(SkyStage.ofMinute(draft.minuteOfDay))), Modifier.padding(top = 6.dp), style = type.label.copy(fontWeight = FontWeight(400)), color = live.ink2, textAlign = TextAlign.Center)
         val toggle: @Composable () -> Unit = {
             GlassIconButton(if (keyboard) LarmuIcons.dialMode else LarmuIcons.keyboard, stringResource(if (keyboard) Res.string.edit_toDial else Res.string.edit_toKeyboard), { keyboard = !keyboard })
         }
@@ -356,12 +349,16 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
     }
 }
 
-/** css `.section-h`: a heading and a muted note at the end. */
+/** css `.section-h`: a heading, a muted note at the end, and the section's [help] behind an info button (copy-diet 4). */
 @Composable
-internal fun SectionHeader(title: String, note: String? = null) {
-    FlowRow(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        AppText(title, Modifier.semantics { heading() }, style = LocalAppTypography.current.body.copy(fontWeight = FontWeight(650), fontSize = LocalAppTypography.current.body.fontSize * 1.0625f))
-        if (note != null) AppText(note, style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+internal fun SectionHeader(title: String, note: String? = null, help: List<String> = emptyList()) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = if (help.isEmpty()) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(Modifier.weight(1f).padding(end = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
+            AppText(title, Modifier.semantics { heading() }, style = LocalAppTypography.current.body.copy(fontWeight = FontWeight(650), fontSize = LocalAppTypography.current.body.fontSize * 1.0625f))
+            if (note != null) AppText(note, style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+        }
+        if (help.isNotEmpty()) HelpButton(title, help)
     }
 }
 
@@ -427,7 +424,7 @@ internal fun NameAndZone(draft: Draft, update: ((Draft) -> Draft) -> Unit, locke
             Icon(LarmuIcons.tz, contentDescription = null, size = 22.dp)
             Column(Modifier.weight(1f)) {
                 AppText(stringResource(Res.string.edit_tz), style = type.body.copy(fontWeight = FontWeight(550)))
-                AppText(zoneText(draft.zoneId) + " (" + draft.zoneId + ") · " + utcOffsetText(draft.zoneId, now), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+                MetaRow { MetaText(zoneText(draft.zoneId)); MetaText(utcOffsetText(draft.zoneId, now)) } // city and UTC apart (copy-diet 3 B); the ID is in the sheet
             }
             if (!locked) Icon(LarmuIcons.chev, contentDescription = null, size = 20.dp)
         }
@@ -442,7 +439,7 @@ internal fun NameAndZone(draft: Draft, update: ((Draft) -> Draft) -> Unit, locke
 private fun KindSection(signedIn: Boolean, isNew: Boolean, group: String?, adminGroups: List<GroupSummary>, onGroup: (String?) -> Unit, onStartAccount: () -> Unit) {
     val hint = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400))
     Column(Modifier.padding(top = Dimens.section)) {
-        SectionHeader(stringResource(Res.string.edit_who))
+        SectionHeader(stringResource(Res.string.edit_who), help = listOf(stringResource(Res.string.edit_personalScopeB), stringResource(Res.string.edit_groupHint)))
         val kind = stringResource(Res.string.edit_kind)
         val canGroup = isNew && signedIn && adminGroups.isNotEmpty()
         LarmuSegmented(listOf(stringResource(Res.string.filter_personal), stringResource(Res.string.filter_group)), if (group != null) 1 else 0,
@@ -462,7 +459,6 @@ private fun KindSection(signedIn: Boolean, isNew: Boolean, group: String?, admin
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 adminGroups.forEach { g -> GroupChip(g, g.id == group) { onGroup(g.id) } }
             }
-            AppText(stringResource(Res.string.edit_groupHint), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = hint, color = LocalLiveColors.current.ink2)
         }
     }
 }
@@ -513,21 +509,24 @@ internal fun NextSection(draft: Draft, rule: ScheduleRule) {
             if (change != null) {
                 val date = dayText(change.at.toLocalDateTime(wall.zone).date, wall.date)
                 val zone = zoneText(draft.zoneId)
-                var text = (if (change.deltaMinutes < 0) LarmuText.dst_endNote(zone = zone, date = date) else LarmuText.dst_startNote(zone = zone, date = date)).resolve()
+                val text = (if (change.deltaMinutes < 0) LarmuText.dst_endNote(zone = zone, date = date) else LarmuText.dst_startNote(zone = zone, date = date)).resolve()
                 val after = remember(rule, change) { previewRings(rule, wall.now, 12).firstOrNull { it.at > change.at } }
-                if (after != null && draft.zoneId != wall.zone.id) {
-                    val at = after.at.toLocalDateTime(wall.zone)
-                    text += " " + LarmuText.dst_after(date = dayText(at.date, wall.date), time = format.text(at.time), here = zoneText(wall.zone.id)).resolve()
-                }
-                Row(Modifier.padding(top = 10.dp).fillMaxWidth().background(LocalAppColors.current.chip, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The change and, for another zone, the new time here: two lines, not one sentence glued to the other.
+                val then = after?.takeIf { draft.zoneId != wall.zone.id }?.at?.toLocalDateTime(wall.zone)
+                    ?.let { at -> LarmuText.dst_after(date = dayText(at.date, wall.date), time = format.text(at.time), here = zoneText(wall.zone.id)).resolve() }
+                Row(Modifier.padding(top = 10.dp).fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(LarmuIcons.clock, contentDescription = null, size = 18.dp, tint = rememberColor(LocalAppColors.current.warn))
-                    AppText(text, style = type.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em))
+                    Column {
+                        AppText(text, style = type.caption.copy(fontWeight = FontWeight(500), lineHeight = 1.5.em))
+                        then?.let { AppText(it, style = type.caption.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em), color = live.ink2) }
+                    }
                 }
             }
             if (draft.zoneId != wall.zone.id) {
-                AppText(LarmuText.edit_tzConv(zone = zoneText(draft.zoneId), time = format.text(draft.time), here = zoneText(wall.zone.id)).resolve(),
-                    Modifier.padding(top = 8.dp), style = type.label.copy(fontWeight = FontWeight(400)), color = live.ink2)
+                MetaRow(Modifier.padding(top = 8.dp)) {
+                    MetaText(LarmuText.app_edit_tzSet(zone = zoneText(draft.zoneId), time = format.text(draft.time)).resolve(), icon = LarmuIcons.globe)
+                    MetaText(LarmuText.app_edit_tzShown(here = zoneText(wall.zone.id)).resolve())
+                }
             }
         }
     }
@@ -540,19 +539,18 @@ internal fun NextSection(draft: Draft, rule: ScheduleRule) {
 @Composable
 internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
     Column(Modifier.padding(top = Dimens.section)) {
-        SectionHeader(stringResource(Res.string.edit_how), stringResource(Res.string.edit_mine))
+        SectionHeader(stringResource(Res.string.edit_how), stringResource(Res.string.edit_mine), help = listOf(stringResource(Res.string.edit_snoozeRule)))
         val sound = stringResource(Res.string.edit_sound)
         LarmuSegmented(listOf(stringResource(Res.string.sound_both), stringResource(Res.string.sound_sound), stringResource(Res.string.sound_vibrate)), draft.style.ordinal,
             { i -> update { it.copy(style = RingStyle.entries[i]) } }, Modifier.fillMaxWidth().semantics { contentDescription = sound })
         if (draft.style == RingStyle.SOUND_ONLY && alarmVolumeOff()) {
-            Note(LarmuIcons.volume, stringResource(Res.string.edit_soundOnlyMutedB), stringResource(Res.string.edit_soundOnlyMuted), Modifier.padding(top = 10.dp))
+            Note(LarmuIcons.volume, stringResource(Res.string.edit_soundOnlyMuted), "", Modifier.padding(top = 10.dp))
         }
         Spacer(Modifier.height(10.dp))
         val gap = stringResource(Res.string.edit_snoozeGap)
         val minutes = listOf(5, 10, 15)
         LarmuSegmented(minutes.map { LarmuText.common_min(n = it).resolve() }, minutes.indexOf(draft.snoozeMinutes).coerceAtLeast(0),
             { i -> update { it.copy(snoozeMinutes = minutes[i]) } }, Modifier.fillMaxWidth().semantics { contentDescription = gap })
-        AppText(stringResource(Res.string.edit_snoozeRule), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
     }
 }
 
@@ -572,7 +570,7 @@ private fun alarmVolumeOff(): Boolean {
 @Composable
 internal fun DevicesSection(isNew: Boolean, item: AlarmItem?) {
     Column(Modifier.padding(top = Dimens.section)) {
-        SectionHeader(stringResource(Res.string.edit_devices), stringResource(Res.string.st_notRing))
+        SectionHeader(stringResource(Res.string.edit_devices), help = listOf(stringResource(Res.string.st_notRingLong)))
         val shape = RoundedCornerShape(Dimens.radiusCard)
         val status = when {
             isNew -> ApplyStatus.APPLIED
@@ -583,7 +581,7 @@ internal fun DevicesSection(isNew: Boolean, item: AlarmItem?) {
         }
         val detail = when {
             isNew -> stringResource(Res.string.edit_devOnSave)
-            item?.receiving == false -> stringResource(Res.string.st_d_off) // A2 review L4: this device does not receive it
+            item?.receiving == false -> stringResource(Res.string.app_st_notReceiving) // A2 review L4: this device does not receive it
             status == ApplyStatus.FAILED -> stringResource(Res.string.st_failedWhy)
             status == ApplyStatus.APPLIED -> stringResource(Res.string.st_applied)
             else -> stringResource(Res.string.st_off)
@@ -604,33 +602,22 @@ internal fun DevicesSection(isNew: Boolean, item: AlarmItem?) {
     }
 }
 
-/** css `.note.glass`: an icon, a bold lead and the explanation. */
+/** css `.note.glass`: an icon, a bold lead and, on its own line, the explanation (either may be empty). */
 @Composable
 internal fun Note(icon: app.larmu.ui.icons.LarmuIcon, bold: String, text: String, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(20.dp)
     val type = LocalAppTypography.current
-    Row(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, contentDescription = null, size = 20.dp)
-        BasicText(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight(650), color = LocalAppColors.current.ink)) { append(bold) }
-                append(text)
-            },
-            Modifier.weight(1f),
-            style = type.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em),
-            color = LocalLiveColors.current.ink2,
-        )
+        Column(Modifier.weight(1f)) {
+            if (bold.isNotBlank()) AppText(bold.trim(), style = type.label.copy(fontWeight = FontWeight(650), lineHeight = 1.5.em))
+            if (text.isNotBlank()) AppText(text.trim(), style = type.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em), color = LocalLiveColors.current.ink2)
+        }
     }
 }
 
 @Composable
 private fun Caption(text: String) {
     AppText(text, style = LocalAppTypography.current.caption.copy(letterSpacing = 0.04.em), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
-}
-
-private fun phaseDescription(stage: SkyStage) = when (stage) {
-    SkyStage.NIGHT -> Res.string.phase_desc_night
-    SkyStage.DAWN -> Res.string.phase_desc_dawn
-    SkyStage.DAY -> Res.string.phase_desc_day
-    SkyStage.DUSK -> Res.string.phase_desc_dusk
 }

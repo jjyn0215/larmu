@@ -75,26 +75,24 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     expect(screen.getByRole('alertdialog', { name: /07:00\s*출근/ })).toBeTruthy();
     expect(within(dlg).getByRole('button', { name: T('wr.snoozeA11y', { min: 9, n: 3 }) })).toBeTruthy();
     expect(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })).toBeTruthy();
-    expect(dlg.textContent).toContain(T('wr.assist'));
-    expect(dlg.textContent).toContain(T('wr.phoneMaybe')); // no Android device has this alarm applied
-    // Web v2 step 6: read with the title, what happens next (the phone rings on); the other scope is its own group with the
-    // server's snooze count.
-    expect(document.getElementById(dlg.getAttribute('aria-describedby')!)!.textContent).toBe(T('wr.phoneMaybe'));
-    const all = within(dlg).getByRole('group', { name: `${T('web.wr.allH')} · ${T('web.wr.allSnoozes', { n: 3 })}` });
-    expect(within(all).getAllByRole('button').map((b) => b.textContent)).toEqual([T('wr.snoozeAll', { min: 9 }), T('wr.dismissAll')]);
-    expect(dlg.textContent).toContain(T('wr.autoStopIn', { n: 10 }));
-    // Web v2 step 5: each button says its scope; how the two differ is folded under its own line.
-    const scopes = within(dlg).getByText(T('web.wr.scopes')).closest('details')!;
-    expect(scopes.open).toBe(false);
-    expect(scopes.textContent).toContain(T('wr.allNote'));
+    expect(dlg.textContent).not.toContain(T('wr.assist')); // no badges on top (copy-diet §2)
+    expect(dlg.querySelector('.badge')).toBeNull();
+    // web-simple: the time, the name, the buttons with their scopes — no sentences (the phone, when it stops, the scopes' fine print).
+    expect(dlg.textContent).not.toContain(T('wr.phoneMaybe'));
+    expect(dlg.getAttribute('aria-describedby')).toBeNull();
+    const all = within(dlg).getByRole('group', { name: T('web.wr.allH') });
+    expect(within(all).getAllByRole('button').map((b) => b.textContent)).toEqual([T('web.wr.snoozeAll', { min: 9 }), T('wr.dismissAll')]);
+    expect(dlg.textContent).not.toContain(T('wr.autoStopIn', { n: 10 }));
+    expect(dlg.querySelector('details')).toBeNull();
     expect(t.audio.ringing).toBe(false);
     expect(t.notes).toEqual([]);
   });
 
-  it('“휴대폰은 따로 울려요” only when an Android device has the alarm applied', async () => {
+  it('“휴대폰은 따로 울려요” after dismissing here, only when an Android device has the alarm applied (the toast, web-simple)', async () => {
     setup({ phoneApplied: true });
     const dlg = await ringScreen();
-    expect(await within(dlg).findByText(T('wr.phoneStill'))).toBeTruthy();
+    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })); });
+    expect(await screen.findByText(T('web.wr.dismissedHere'))).toBeTruthy();
   });
 
   it('dismiss — this browser only: nothing sent, the screen closes and the round does not ring again here', async () => {
@@ -102,7 +100,7 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     const dlg = await ringScreen();
     await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(await screen.findByText(T('wr.dismissedHereMaybe'))).toBeTruthy();
+    expect(await screen.findByText(T('web.wr.dismissedHereMaybe'))).toBeTruthy();
     expect(t.acted).toEqual([]);
     await serverChanged(t); // the same item again: still dismissed here
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -114,8 +112,8 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.snoozeA11y', { min: 9, n: 3 }) })); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(await screen.findByText(T('wr.snoozedHere', { min: 9 }))).toBeTruthy();
-    const band = (await screen.findByText(/출근 · .*에 다시 울려요/)).closest('[role="status"]') as HTMLElement;
-    expect(band.textContent).toContain(T('wr.snzByHere').trim());
+    const band = (await screen.findByText(/에 다시 울려요$/)).closest('[role="status"]') as HTMLElement;
+    expect(band.textContent).not.toContain(T('wr.snzByHere').trim()); // web-simple: the toast said it; the band is when
     expect(t.acted).toEqual([]);
     await act(async () => { fireEvent.click(within(band).getByRole('button', { name: T('wr.endSnooze') })); });
     await waitFor(() => expect(screen.queryByText(/에 다시 울려요/)).toBeNull());
@@ -130,19 +128,19 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     expect(t.acted[0].path).toBe(`/occurrences/${OCC}/actions`);
     expect(t.acted[0].body).toMatchObject({ type: 'DISMISS', requestedScope: 'SELF_DEVICES', baseMemberRevision: '4' });
     expect(t.acted[0].body.actionId).toEqual(expect.any(String));
-    expect(await screen.findByText(T('wr.dismissedAllDevices'))).toBeTruthy();
+    expect(await screen.findByText(T('web.wr.dismissedAllDevices'))).toBeTruthy();
     expect(screen.queryByText(T('wr.stoppedPhone'))).toBeNull();
   });
 
   it('“내 기기 모두 스누즈”: the band says it was all my devices (sent from here), not the phone', async () => {
     const t = setup();
     const dlg = await ringScreen();
-    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.snoozeAll', { min: 9 }) })); });
+    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('web.wr.snoozeAll', { min: 9 }) })); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(t.acted[0].body).toMatchObject({ type: 'SNOOZE', requestedScope: 'SELF_DEVICES' });
-    const band = (await screen.findByText(/출근 · .*에 다시 울려요/)).closest('[role="status"]') as HTMLElement;
-    expect(band.textContent).toContain(T('wr.snzByAll').trim());
+    const band = (await screen.findByText(/에 다시 울려요$/)).closest('[role="status"]') as HTMLElement;
     expect(band.textContent).not.toContain(T('wr.snzByPhone').trim());
+    expect(await screen.findByText(T('wr.snoozedAll', { min: 9 }))).toBeTruthy(); // said once, by the toast
   });
 
   it('offline: “내 기기 모두” is not sent; “이 브라우저만” still works', async () => {
@@ -151,9 +149,8 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
     try {
       act(() => { window.dispatchEvent(new Event('offline')); });
-      expect(await within(dlg).findByText(new RegExp(T('wr.allOffline').slice(0, 12)))).toBeTruthy();
-      fireEvent.click(within(dlg).getByRole('button', { name: T('wr.snoozeAll', { min: 9 }) }));
-      expect(await screen.findByText(T('wr.needOnline'))).toBeTruthy();
+      fireEvent.click(within(dlg).getByRole('button', { name: T('web.wr.snoozeAll', { min: 9 }) }));
+      expect(await screen.findByText(T('web.wr.needOnline'))).toBeTruthy();
       expect(t.acted).toEqual([]);
     } finally {
       Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
@@ -177,7 +174,7 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(await screen.findByText(T('wr.snoozedGroup'))).toBeTruthy();
     const band = (await screen.findByText(/에 다시 울려요/)).closest('[role="status"]') as HTMLElement;
-    expect(band.textContent).toContain(T('wr.snzByGroup').trim());
+    expect(band.textContent).not.toContain(T('wr.snzByGroup').trim()); // the toast above said it
   });
 
   it('with sound and notifications on (after W11): the leader plays and notifies once per round (tag, requireInteraction); both stop on dismiss', async () => {
@@ -185,7 +182,7 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     const dlg = await ringScreen();
     await act(async () => { await t.audio.unlock(); });
     expect(t.audio.ringing).toBe(true);
-    expect(t.notes).toEqual([expect.objectContaining({ title: '07:00 · 출근', tag: `${OCC}#0`, body: T('wn.ringBody'), requireInteraction: true, closed: false })]);
+    expect(t.notes).toEqual([expect.objectContaining({ title: '출근', tag: `${OCC}#0`, body: T('web.wn.ringBody', { time: '07:00' }), requireInteraction: true, closed: false })]);
     await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })); });
     await waitFor(() => expect(t.audio.ringing).toBe(false));
     expect(t.notes[0].closed).toBe(true);
@@ -300,7 +297,7 @@ describe('W9 across tabs (W11 channel)', () => {
       ch.onmessage?.({ data: { type: 'view', epoch: 1, view: { ringing: [], snoozed: [], missed: [] } } } as MessageEvent);
     });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(await screen.findByText(T('wr.dismissedHereMaybe'))).toBeTruthy();
+    expect(await screen.findByText(T('web.wr.dismissedHereMaybe'))).toBeTruthy();
   });
 
   it('[review L2] a following tab waits past 10 s once the leader took the press (its server request may be slow)', async () => {
@@ -320,7 +317,7 @@ describe('W9 across tabs (W11 channel)', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(screen.queryByText(T('web.ring.noLeader'))).toBeNull();
       act(() => { ch.onmessage?.({ data: { type: 'answer', id: ask.id, outcome: { ok: true } } } as MessageEvent); });
-      expect(await screen.findByText(T('wr.dismissedAllDevices'))).toBeTruthy();
+      expect(await screen.findByText(T('web.wr.dismissedAllDevices'))).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -360,7 +357,7 @@ describe('W10 late and missed alarms', () => {
   it('back inside the late window (+10 min): rings once and says how late, without naming a cause', async () => {
     setup({ item: () => due(at(3.5)) }); // 3.5 minutes: not on a minute boundary (the clock correction moves it by ms)
     const dlg = await ringScreen();
-    expect(dlg.textContent).toContain(T('wr.late', { n: 3 }));
+    expect(dlg.textContent).toContain(T('web.wr.lateShort', { n: 3 }));
   });
 
   it('past the late window but before it expires (+60 min): no ring — a band and one notification without sound; “확인” hides it', async () => {
@@ -369,27 +366,27 @@ describe('W10 late and missed alarms', () => {
     const band = (await screen.findByText(T('web.missed.title', { n: 1 }))).closest('[role="status"]') as HTMLElement;
     fireEvent.click(within(band).getByRole('button', { name: T('web.missed.show') }));
     expect(band.textContent).toContain('07:00 출근');
-    expect(band.textContent).toContain(T('wr.missed'));
+    expect(band.textContent).not.toContain(T('wr.missed')); // web-simple: which and when, no explanation
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(t.audio.ringing).toBe(false);
-    expect(t.notes).toEqual([expect.objectContaining({ title: '07:00 · 출근', tag: `${OCC}#missed`, body: T('wn.missedBody') })]);
+    expect(t.notes).toEqual([expect.objectContaining({ title: '출근', tag: `${OCC}#missed`, body: T('web.wn.missedBody', { time: '07:00' }) })]);
     expect(t.notes[0].requireInteraction).toBeUndefined();
     await act(async () => { fireEvent.click(within(band).getByRole('button', { name: T('web.missed.close') })); });
-    await waitFor(() => expect(screen.queryByText(T('wr.missed'))).toBeNull());
+    await waitFor(() => expect(screen.queryByText(T('web.missed.title', { n: 1 }))).toBeNull());
     await serverChanged(t); // read again: still acknowledged
-    expect(screen.queryByText(T('wr.missed'))).toBeNull();
+    expect(screen.queryByText(T('web.missed.title', { n: 1 }))).toBeNull();
   });
 
   it('[review L5] the missed alarm\'s notification is shown once — not again after a reload', async () => {
     const store = memoryRoundStore();
     const env = testEnv({ output: true, store });
     const t = setup({ item: () => due(at(20)), env });
-    await screen.findByText(T('wr.missed'));
+    await screen.findByText(T('web.missed.title', { n: 1 }));
     await waitFor(() => expect(t.notes).toHaveLength(1));
     await waitFor(async () => expect([...(await store.all()).values()][0].missedNotified).toBe(true));
     cleanup(); // reloaded: the same browser (store), a new page
     renderApp({ fetcher: t.fetcher, ringingEnv: env.env });
-    await screen.findByText(T('wr.missed'));
+    await screen.findByText(T('web.missed.title', { n: 1 }));
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(t.notes).toHaveLength(1);
   });

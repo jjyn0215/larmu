@@ -33,7 +33,7 @@ describe('RoleMenu (menu button + menuitemradio)', () => {
     const admin = items()[1];
     expect(document.activeElement).toBe(admin);
     expect(document.getElementById(admin.getAttribute('aria-describedby')!)?.textContent).toBe('Creates, edits and deletes group alarms');
-    expect(menu.textContent).toContain('Role ≠ remote-control consent');
+    expect(menu.textContent).toContain('Remote dismiss and snooze are each member’s own choice, whatever the role.');
   });
 
   it('arrows wrap, Home/End jump, Esc closes back to the button', () => {

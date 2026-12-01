@@ -41,13 +41,8 @@ import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.appName
 import app.larmu.ui.resources.wl_account
-import app.larmu.ui.resources.wl_dialSub
-import app.larmu.ui.resources.wl_fine
 import app.larmu.ui.resources.wl_invite
-import app.larmu.ui.resources.wl_lead
 import app.larmu.ui.resources.wl_start
-import app.larmu.ui.resources.wl_title1
-import app.larmu.ui.resources.wl_title2
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppTypography
@@ -79,31 +74,16 @@ fun WelcomeScreen(onStart: () -> Unit, onAccount: () -> Unit, onInvite: () -> Un
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LarmuLogo(28.dp)
-                    AppText(stringResource(Res.string.appName), style = type.body.copy(fontWeight = FontWeight(650), letterSpacing = 0.02.em), color = live.ink2)
+                    AppText(stringResource(Res.string.appName), Modifier.semantics { heading() }, style = type.body.copy(fontWeight = FontWeight(650), letterSpacing = 0.02.em), color = live.ink2)
                 }
                 Dial24(wall.minuteOfDay, 7 * 60, showArc = true, h24 = format.h24, size = 232.dp, modifier = Modifier.padding(top = 28.dp)) {
                     BigTime(LocalTime(7, 0), Numeral.DIAL_MD, format = format)
-                    if (!big) AppText(stringResource(Res.string.wl_dialSub), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
                 }
-                val title1 = stringResource(Res.string.wl_title1)
-                val title2 = stringResource(Res.string.wl_title2)
-                BasicText(
-                    buildAnnotatedString {
-                        append(title1)
-                        append("\n")
-                        withStyle(SpanStyle(fontWeight = FontWeight(650))) { append(title2) }
-                    },
-                    Modifier.padding(top = 26.dp, bottom = 10.dp).semantics { heading() },
-                    style = type.titleXl.copy(textAlign = TextAlign.Center),
-                    color = live.ink,
-                )
-                AppText(stringResource(Res.string.wl_lead), Modifier.widthIn(max = 320.dp), color = live.ink2, textAlign = TextAlign.Center)
             }
             Column(Modifier.fillMaxWidth().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 LarmuButton(stringResource(Res.string.wl_start), onStart, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
                 LarmuButton(stringResource(Res.string.wl_account), onAccount, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS, size = ButtonSize.LARGE)
                 LarmuButton(stringResource(Res.string.wl_invite), onInvite, kind = ButtonKind.TEXT)
-                AppText(stringResource(Res.string.wl_fine), Modifier.padding(top = 4.dp), style = type.caption.copy(fontWeight = FontWeight(400)), color = live.ink2, textAlign = TextAlign.Center)
             }
         }
     }

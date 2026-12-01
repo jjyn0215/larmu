@@ -23,22 +23,21 @@ describe('W5 devices', () => {
     // Web v2 step 4: two groups — the phones that receive alarms (counted), then the browsers (backup ringing, not counted).
     const phones = await screen.findByRole('table', { name: '알람 받는 기기' });
     const browsers = screen.getByRole('table', { name: '웹 브라우저' });
-    expect(screen.getByText('알람 받을 기기 1/3대 · 웹 브라우저는 보조 알람이라 3대에 세지 않아요')).toBeTruthy();
-    expect(screen.getByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeTruthy();
+    expect((await screen.findByRole('heading', { name: '알람 받는 기기' })).closest('.sec-head')!.textContent).toBe('알람 받는 기기1/3'); // web-simple: the count on the group's line, no subtitle or plan line
+    expect(screen.queryByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeNull();
     const names = (table: HTMLElement) => within(table).getAllByRole('row').slice(1).map((r) => within(r).getByRole('rowheader').querySelector('.nm')!.firstChild!.textContent);
     expect(names(phones)).toEqual(['Galaxy S24']);
     expect(names(browsers)).toEqual(['웹 브라우저', '웹 브라우저']);
     const [here, other] = within(browsers).getAllByRole('row').slice(1);
     // Only this session's row is marked, beside its name; only this browser knows whether it rings (design W.webRowSub).
-    expect(within(here!).getByText('이 브라우저').classList.contains('badge')).toBe(true);
+    expect(within(here!).getByText('이 브라우저').className).toBe('here'); // small plain words, no pill (copy-diet §2)
     expect(within(other!).queryByText('이 브라우저')).toBeNull();
-    expect(within(here!).getByText('보조 알람 · 탭이 열려 있을 때만 · 이 브라우저에서 꺼짐')).toBeTruthy();
-    expect(within(other!).getByText('보조 알람 · 탭이 열려 있을 때만')).toBeTruthy();
+    expect(within(browsers).queryByText('탭이 열려 있을 때만 울려요')).toBeNull(); // said once, by the ringing panel (web v3)
     expect(within(browsers).queryByRole('switch')).toBeNull(); // a browser is no alarm device
     expect(within(here!).getByText('꺼짐')).toBeTruthy(); // its backup ringing
     expect(within(here!).getByText('지금')).toBeTruthy(); // last seen under a minute ago (not Intl's “현재 분”)
     const phone1 = within(phones).getAllByRole('row')[1]!;
-    expect(within(phone1).getByText('Android 16 · Larmu 1.0.0')).toBeTruthy();
+    expect(within(phone1).getByText('Android 16')).toBeTruthy();
     expect(within(phone1).getByText('적용됨')).toBeTruthy();
     expect(within(phone1).getByRole('button', { name: 'Galaxy S24 이름 바꾸기' })).toBeTruthy();
   });
@@ -56,7 +55,7 @@ describe('W5 devices', () => {
     expect(a40.getAttribute('aria-checked')).toBe('false');
     await act(async () => { fireEvent.click(a40); });
     expect(writes(seen)[1]).toMatchObject({ method: 'PATCH', path: `/devices/${off.deviceId}`, body: { alarmEnabled: true } });
-    expect(await screen.findByText('Galaxy A40에서 알람을 받아요 · 예약을 보내는 중')).toBeTruthy();
+    expect(await screen.findByText('Galaxy A40에서 알람을 받아요')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Galaxy A40 알람 받기' }).getAttribute('aria-checked')).toBe('true'));
   });
 
@@ -66,12 +65,12 @@ describe('W5 devices', () => {
     let full = false;
     const { seen } = setup({ deviceList: [...three, fourth],
       handle: (s) => (full && s.method === 'PATCH' ? { status: 422, body: errorBody('DEVICE_LIMIT_EXCEEDED') } : undefined) });
-    expect(await screen.findByText('알람 받을 기기 3/3대 · 웹 브라우저는 보조 알람이라 3대에 세지 않아요')).toBeTruthy();
+    await waitFor(async () => expect((await screen.findByRole('heading', { name: '알람 받는 기기' })).closest('.sec-head')!.textContent).toBe('알람 받는 기기3/3'));
     const lists = () => seen.filter((r) => r.path === '/devices').length;
     const before = lists();
     fireEvent.click(screen.getByRole('switch', { name: '폰 4 알람 받기' }));
     const dialog = await screen.findByRole('alertdialog', { name: '알람 받을 기기는 3대까지예요' });
-    expect(dialog.textContent).toContain('422 DEVICE_LIMIT_EXCEEDED');
+    expect(dialog.textContent).not.toContain('422'); // the code is for diagnostics (copy-diet §2)
     expect(writes(seen)).toEqual([]);
     // Decided from the list alone: the list is read again, it may be out of date (review R2).
     await waitFor(() => expect(lists()).toBeGreaterThan(before));
@@ -132,11 +131,11 @@ describe('W5 devices', () => {
       deviceList: [device(PHONE, { displayName: 'Galaxy S24', failedAlarms: 1 }), device(BROWSER, { platform: 'WEB', alarmEnabled: false, current: true })],
       handle: (s) => (limited && s.path.endsWith('/resync') ? { status: 429, body: errorBody('RATE_LIMITED') } : undefined),
     });
-    expect(await screen.findByText('실패 · 실패 1개')).toBeTruthy();
+    expect(await screen.findByText('실패 1개')).toBeTruthy();
     const before = seen.filter((r) => r.path === '/devices').length;
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Galaxy S24에 다시 보내기' })); });
     expect(writes(seen)[0]).toMatchObject({ method: 'POST', path: `/devices/${PHONE}/resync`, body: undefined });
-    expect(await screen.findByText('Galaxy S24에 다시 확인하라고 보냈어요 · 연결되면 적용 상태가 바뀌어요')).toBeTruthy();
+    expect(await screen.findByText('Galaxy S24에 다시 확인하라고 보냈어요')).toBeTruthy();
     await waitFor(() => expect(seen.filter((r) => r.path === '/devices').length).toBeGreaterThan(before));
     limited = true;
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Galaxy S24에 다시 보내기' })); });
@@ -187,7 +186,7 @@ describe('S1-d ringing browsers on the devices page', () => {
     expect(document.body.textContent).not.toMatch(/대에 세지 않아요|대에 안 셈|무료 플랜/); // no list yet: no line with an empty number
     listFails = false;
     fireEvent.click(retry);
-    expect(await screen.findByText('알람 받을 기기 2/3대 · 웹 브라우저는 보조 알람이라 3대에 세지 않아요')).toBeTruthy();
+    await waitFor(async () => expect((await screen.findByRole('heading', { name: '알람 받는 기기' })).closest('.sec-head')!.textContent).toBe('알람 받는 기기2/3'));
     fireEvent.click(screen.getByRole('switch', { name: '폰 3 알람 받기' }));
     listFails = true;
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '폰 1 알람 받기' })); }); // saved; reading the list again fails
@@ -203,15 +202,15 @@ describe('S1-d ringing browsers on the devices page', () => {
     setup({ deviceList: [...four, device('d0000000-0000-4000-8000-000000000004', { displayName: '폰 4', alarmEnabled: false })],
       handle: (s) => (s.path === '/devices' ? { body: { devices: [...four, device('d0000000-0000-4000-8000-000000000004', { displayName: '폰 4', alarmEnabled: false })],
         activeAlarmDevices: 3, alarmDeviceLimit: 3 } } : undefined) });
-    expect(await screen.findByText(/알람 받을 기기 3\/3대/)).toBeTruthy();
+    await waitFor(async () => expect((await screen.findByRole('heading', { name: '알람 받는 기기' })).closest('.sec-head')!.textContent).toBe('알람 받는 기기3/3'));
     fireEvent.click(screen.getByRole('switch', { name: '폰 4 알람 받기' }));
     expect(await screen.findByRole('alertdialog')).toBeTruthy();
   });
 
-  it('the “무료 플랜” line only for the free plan’s limits (the API names no plan)', async () => {
+  it('the limit as the server gives it (another plan: 10), and no plan line at all (web-simple)', async () => {
     setup({ handle: (s) => (s.path === '/devices' ? { body: { devices: defaultDevices(), activeAlarmDevices: 1, alarmDeviceLimit: 10, activeWebRingers: 0,
       webRingerLimit: 3, webSessionLimit: 3 } } : undefined) });
-    expect(await screen.findByText(/알람 받을 기기 1\/10대/)).toBeTruthy();
+    await waitFor(async () => expect((await screen.findByRole('heading', { name: '알람 받는 기기' })).closest('.sec-head')!.textContent).toBe('알람 받는 기기1/10'));
     expect(screen.queryByText(/무료 플랜/)).toBeNull();
   });
 });

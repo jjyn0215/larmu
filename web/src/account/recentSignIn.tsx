@@ -6,7 +6,6 @@ import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useProfile, useSession } from '../session/SessionProvider';
 
-export type SignInPurpose = 'export' | 'delete';
 
 /** Ask again a little before the server's window ends (clocks differ; the server's 401 is the final word). */
 const MARGIN_MS = 30_000;
@@ -19,25 +18,26 @@ const MARGIN_MS = 30_000;
 export function useRecentSignIn() {
   const { confirmIdentity, prepareSignIn } = useSession();
   const until = useRef(0);
-  const [asking, setAsking] = useState<{ purpose: SignInPurpose; resolve(ok: boolean): void } | null>(null);
+  /** One check serves export and deletion alike (web-simple dropped the per-purpose sentence). */
+  const [asking, setAsking] = useState<{ resolve(ok: boolean): void } | null>(null);
 
-  const ensure = useCallback((purpose: SignInPurpose): Promise<boolean> => {
+  const ensure = useCallback((): Promise<boolean> => {
     if (Date.now() < until.current - MARGIN_MS) return Promise.resolve(true);
-    return new Promise<boolean>((resolve) => setAsking({ purpose, resolve }));
+    return new Promise<boolean>((resolve) => setAsking({ resolve }));
   }, []);
 
   /** Runs [call] with a recent sign-in; null when the person cancelled the sign-in. */
-  const withRecentSignIn = useCallback(async <T,>(purpose: SignInPurpose, call: () => Promise<ApiResult<T>>): Promise<ApiResult<T> | null> => {
-    if (!(await ensure(purpose))) return null;
+  const withRecentSignIn = useCallback(async <T,>(call: () => Promise<ApiResult<T>>): Promise<ApiResult<T> | null> => {
+    if (!(await ensure())) return null;
     const first = await call();
     if (first.ok || first.status !== 401 || first.code !== 'REAUTH_REQUIRED') return first;
     until.current = 0;
-    if (!(await ensure(purpose))) return null;
+    if (!(await ensure())) return null;
     return call();
   }, [ensure]);
 
   const dialog = asking ? (
-    <ReauthDialog purpose={asking.purpose} confirm={confirmIdentity} prepare={prepareSignIn}
+    <ReauthDialog confirm={confirmIdentity} prepare={prepareSignIn}
       onDone={(validUntil) => { until.current = validUntil; asking.resolve(true); setAsking(null); }}
       onCancel={() => { asking.resolve(false); setAsking(null); }} />
   ) : null;
@@ -52,8 +52,7 @@ export function maskEmail(email: string): string {
   return `${Array.from(email.slice(0, at)).slice(0, 2).join('')}•••${email.slice(at)}`;
 }
 
-function ReauthDialog({ purpose, confirm, prepare, onDone, onCancel }: {
-  purpose: SignInPurpose;
+function ReauthDialog({ confirm, prepare, onDone, onCancel }: {
   confirm(): Promise<{ validUntil: number } | { notice: StringKey | null }>;
   prepare(): void;
   onDone(validUntil: number): void;
@@ -76,13 +75,13 @@ function ReauthDialog({ purpose, confirm, prepare, onDone, onCancel }: {
   };
   return (
     <Dialog open role="alertdialog" onClose={busy ? undefined : onCancel} title={t('reauth.title')}
-      description={t(purpose === 'export' ? 'web.reauthExport' : 'web.delBody')}
       actions={<Button onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>}>
       <button type="button" className="acct" onClick={() => { void run(); }} onFocus={prepare} onPointerEnter={prepare} disabled={busy} aria-busy={busy || undefined}>
         <span className="avatar sm" aria-hidden="true">{Array.from(profile.displayName)[0] ?? ''}</span>
         <span>
           <span className="acct-n">{busy ? t('web.reauthBusy') : t('web.reauthAcct')}</span>
-          <span className="t2">{profile.displayName}{profile.email ? ` · ${maskEmail(profile.email)}` : ''}</span>
+          <span className="t2">{profile.displayName}</span>
+          {profile.email ? <span className="t2">{maskEmail(profile.email)}</span> : null}
         </span>
       </button>
       {notice ? <p className="notice-line problem" role="alert">{t(notice)}</p> : null}

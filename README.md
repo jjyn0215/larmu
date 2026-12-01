@@ -50,6 +50,9 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
 
 ## 결정/한계
 
+- 브랜드 심볼은 Gemini 시안의 **새벽 자명종**으로 적용했다. 앱은 새벽 그라데이션과 밝은 자명종, 웹은 잉크색 자명종과 복숭아색 해를 사용한다.
+  Android는 minSdk 29에 맞춰 적응형 런처 아이콘을 제공하고, API 33 이상에서는 시스템 테마 아이콘 레이어도 제공한다.
+  웹은 SVG·32px PNG 파비콘과 180px Apple Touch 아이콘을 제공한다. [적용 비교](design/icon/applied/README.md).
 - 패키지 `app.larmu`(debug `app.larmu.debug`, M0~M3는 `dev.letsalarm.android`), minSdk29, compile/targetSdk35는 M0 빌드 기준(제출 시 재확정).
   USE_EXACT_ALARM(API33+)·SCHEDULE_EXACT_ALARM(maxSdk32).
 - FGS 타입(PRD 5.2/6.3.4): API34+ 진동 전용 systemExempted, 실제 오디오는 systemExempted|mediaPlayback.
@@ -232,6 +235,12 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - **대화상자**: `<body>` 끝 자기 층, 나머지 페이지 `inert`, Tab 순환, Esc·바깥 누름은 `dismissible`일 때만(울림 대화상자는 끔), 닫히면 연 요소로 포커스. 역할 메뉴는 고르면 메뉴를 닫고 버튼에 포커스를 돌린 뒤 콜백(소유자 선택 → 확인 대화상자가 그 버튼으로 돌아옴). 피크 안에서 연 대화상자·메뉴의 Esc는 그 층만 닫는다(포털의 React 이벤트는 컴포넌트 트리로 거슬러 오르므로 피크는 자기 DOM 안의 키만 받는다). 배너 안 유리 버튼은 라이트 테마에서도 보이게 `--line-strong` 테두리(오케스트레이터 결정, 시안 반영 여부는 나중에 확인).
   - **글꼴·리플**: Pretendard Variable을 수정 없이 `web/public/fonts/`에 OFL 전문과 함께 둔다(디자인 사본과 같은 git blob이라 저장소 크기 그대로, 약 2 MB — 부분 집합은 W6). 리플은 시안처럼 누른 점에서 번짐(문서 하나에 위임 리스너, 모션 줄이기면 번짐 없음).
   - **문구 2개**(`web.skipToMain`·`web.placeholder`)는 오케스트레이터 지시로 웹 작업자가 strings.json에 직접 넣었다(ui-contract/README 1항 “Android 단독 쓰기”의 예외). 개발 전용 `/_catalog`(컴포넌트 카탈로그, `?sky=`·`?peek=`·`?dialog`)는 `import.meta.env.DEV`에서만 있고 운영 번들에 없다. 지금 보이는 URL로 다시 이동하면 history에 쌓지 않고 바꾼다. 계약에 없는 키(서버가 새 역할 값을 보낸 동적 키 등)는 예외 대신 키 문자열을 보여 주고 개발 모드에서 한 번 경고한다.
+- **웹 v3 밝은 단색과 문구 정리(2026-12-01 사용자 결정, web-simple 브랜치)**: [design/web-v3](design/web-v3/README.md) 1안과 [design/web-v2/simplify.md](design/web-v2/simplify.md)를 따랐다. 위 P6의 하늘, 테마, 블러, 리플 항목은 웹에서 더 쓰지 않는다. `ThemeProvider`, `sky.ts`, `ripple.ts`를 지웠고, 남은 `larmu.theme`, `larmu.blur` 값은 읽지 않는다. 웹 역할 토큰은 `web/src/theme/web.css` 하나다. 문서와 다르거나 문서가 정하지 않아 정한 것:
+  - **토큰 추가**: `--w-accent-hover`, `--w-hover`, `--w-scrim`, `--w-lift`(메뉴, 피크 서랍, 대화상자, 토스트에만 쓰는 그림자)를 더했다. 강조색과 링크는 tokens.json의 다크 `accent`와 라이트 `accent-ink`와 같아야 한다(`webTokens.test.ts`).
+  - **랜딩 참여 그림**: v3 문서는 Android 참여 화면을 말하지만 design/final 스냅샷의 Android 그룹 화면에는 가운데점과 알약이 남아 있다. 그래서 같은 참여 스위치가 있는 웹 그룹 알람 탭을 휴대폰 폭(390px)으로 캡처했다. 앱 문구 정리(copy-diet)가 끝나면 Android 캡처로 바꿀 수 있다. 영어 캡처는 개발 목업의 한국어 이름을 영어로 바꿔 찍었다.
+  - **로그인 한도 문장**: v3 문구는 “한 곳만”이지만 계약의 `.one` 규칙(ko는 기본형과 같아야 함)과 플랜 값 연결을 지키려고 “무료 웹 로그인은 {n}곳만 가능해요.”로 썼다.
+  - **스위치와 그룹 카드**: 토글은 상태가 보이는 둥근 트랙을 유지했다. 그룹 고르기 카드는 12px 상자에 선택 색면이다. 일정 보기 전환(목록, 주간)도 그룹 탭처럼 밑줄 탭이다. 토스트는 진한 본문색 바탕이다.
+  - **모션**: 메뉴, 피크, 서랍, 대화상자, 토스트만 120~180ms(`--w-dur-in` 180, `--w-dur-out` 120)로 움직이고 화면이 바뀔 때 본문이 페이드인한다. 모션 감소 설정에서는 이동 거리(`--w-move`)가 0이라 페이드만 남는다.
 - **웹 로그인·일정(W1·W2, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) W1·W2 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **토큰 저장 0**: Firebase JS SDK(`firebase` 12.19.0 — 2주 된 13.x 대신 안정된 12.x 마지막, 로그인할 때만 받는 별도 청크)는 `inMemoryPersistence`로 쓰고 ID 토큰을 읽은 즉시 로그아웃한다 — 웹이 저장하는 토큰은 0이다(Firebase Auth 사용자·토큰도 남지 않음). 다만 Firebase가 요청 헤더용 heartbeat(날짜·UA, 토큰 아님)를 IndexedDB `firebase-heartbeat-database`에 남길 수 있어 W13에서 로그아웃 때 지운다(리뷰 L1: 처음 적은 “Firebase 상태 없음”은 정확하지 않았다). 세션은 서버 HttpOnly 쿠키, CSRF는 `ApiClient` 메모리. 빌드에는 `VITE_FIREBASE_*` 네 값(공개 웹 설정)만 들어가고, `VITE_API_BASE_URL`은 개발 서버에서만 읽는다(운영 빌드는 항상 `/api/v1`, `.env.local`이 실수로 실리지 않게).
   - **웹 가입**: W1 때는 앱에서 만든 계정만 받았다. 2026-10-23 사용자 결정으로 웹 가입을 허용했다 — 아래 “웹 가입·초대 수락”.
@@ -527,7 +536,7 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - **로그인 전 플랜 수치**: 로그인 전에는 계정의 플랜을 알 수 없어 `wso.loginNote`·`wso.body`의 `{n}`과 가입 단계의 `plan.freeLine`은 무료 플랜 값(`web/src/session/plan.ts` `FREE_PLAN`: 기기 3·울림 1·웹 로그인 1)을 쓴다. 새 계정은 무료로 시작하고 지금 플랜은 무료뿐이다. 유료 플랜이 생기면 로그인 뒤 서버 값으로 말하고 로그인 전 문구는 다시 정한다.
 - **HTTP 출처에서 되는 것·안 되는 것(오케스트레이터 결정 2026-10-24)**: 운영은 HTTPS(`https://larmu.app`, I4)가 목표 그대로지만, 그 전까지 Tailscale 안 `http://100.x.y.z`는 **secure context가 아니다**. 시스템 Chrome에서 루프백으로 매핑한 `http://larmu.test`(비보안)와 `http://127.0.0.1`(보안)을 비교해 확인했다(e2e `plain-http.spec.ts`). Firefox·Safari는 직접 확인하지 않았고 표준의 `[SecureContext]` 표시를 따랐다.
   - **된다**: 관리 화면 전부(읽기·쓰기). 쓰기의 멱등 키와 action ID는 `crypto.getRandomValues`로 만든 UUIDv4(`api/uuid.ts`) — `crypto.randomUUID`는 비보안 출처에 없어 전에는 쓰기가 모두 실패했다. IndexedDB·localStorage·BroadcastChannel(탭 사이 세션 공유)·Worker·EventSource(SSE)·Web Audio도 된다. 세션 쿠키는 `WEB_COOKIE_SECURE=false`일 때만 붙는다(`.env.example` 기본값, Secure 쿠키는 HTTP로 오가지 않음).
-  - **안 된다 — 웹 보조 울림 전체**: `navigator.locks`(Web Locks, 탭 하나만 울리게 하는 W11)가 없고, 알림 권한은 요청해도 늘 `denied`다. 울림 패널은 스위치 없이 “이 주소는 HTTPS가 아니어서 브라우저가 알림과 탭 사이 조율을 막아요…”(새 웹 키 `web.ring.insecure` — 전에는 “최신 브라우저에서 써 주세요”로 잘못 안내했다).
+  - **안 된다 — 웹 보조 울림 전체**: `navigator.locks`(Web Locks, 탭 하나만 울리게 하는 W11)가 없고, 알림 권한은 요청해도 늘 `denied`다. 울림 패널은 스위치 없이 “이 주소는 HTTPS가 아니어서 브라우저가 알림과 탭 사이 조율을 막아요…”(새 웹 키 `web.ring.insecure`, web-simple부터 `web.ring.insecureShort` “이 주소에선 보조 울림을 켤 수 없어요.” — 전에는 “최신 브라우저에서 써 주세요”로 잘못 안내했다).
   - **안 된다 — 그 밖**: 클립보드 API가 없어 초대 링크 “복사”는 실패 안내와 함께 주소를 선택해 둔다(직접 복사). UA Client Hints(`navigator.userAgentData`)가 없어 브라우저·OS 이름은 UA 문자열로, 휴대폰·태블릿 판정은 포인터와 화면 크기로만 한다. `crypto.subtle`·Service Worker도 없다(쓰지 않음).
   - **확인 안 함**: Google 로그인(Firebase 팝업)이 HTTP·IP 출처에서 되는지 — Firebase 승인 도메인 문제(위험 R3), 실제 로그인 시험은 하지 않았다.
   - HTTPS를 붙이면(I4) `WEB_COOKIE_SECURE=true`(`__Host-` 쿠키)와 HSTS를 함께 바꾼다 — 절차는 [deploy-plan](docs/deploy-plan.md) 3.8(전환)·4.6(되돌리기).

@@ -27,7 +27,7 @@ const UA_SYSTEMS: readonly [RegExp, string][] = [
 ];
 
 /**
- * This browser's name for its device row, e.g. “Chrome · Windows” (orchestrator decision 2026-10-24: the web sends it when
+ * This browser's name for its device row, e.g. “Chrome (Windows)” (orchestrator decision 2026-10-24: the web sends it when
  * signing in so that `replaced[].deviceName` and `activeRingers` have names). Client Hints first (low-entropy `brands` and
  * `platform`, no permission prompt), else the user-agent string. Only the browser and the system — no versions, nothing else
  * from the user agent, made again at every sign-in. Null when neither is known; the result follows the server's G3 rule.
@@ -40,6 +40,7 @@ export function browserDeviceName(nav: NavigatorLike | undefined = typeof naviga
   let system = (hints?.platform && CH_PLATFORMS[hints.platform]) || UA_SYSTEMS.find(([re]) => re.test(nav.userAgent))?.[1] || null;
   // iPadOS in desktop mode says it is a Mac.
   if (system === 'macOS' && nav.platform === 'MacIntel' && (nav.maxTouchPoints ?? 0) > 1) system = 'iPadOS';
-  const name = [browser, system].filter(Boolean).join(' · ');
+  // `Chrome (Windows)` (copy-diet §3 F); names already saved stay as they are.
+  const name = browser && system ? `${browser} (${system})` : browser ?? system ?? '';
   return name ? validDeviceNameText(name) : null;
 }

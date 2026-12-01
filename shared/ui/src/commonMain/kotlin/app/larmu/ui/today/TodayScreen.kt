@@ -47,10 +47,12 @@ import app.larmu.ui.app.LocalAppClock
 import app.larmu.ui.app.LocalSnackbar
 import app.larmu.ui.app.LocalWallClock
 import app.larmu.ui.app.WallClock
-import app.larmu.ui.components.BadgeTone
+import app.larmu.ui.components.ApplyStatus
 import app.larmu.ui.components.BigTime
+import app.larmu.ui.components.MetaRow
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.StateText
 import app.larmu.ui.components.Dial24
-import app.larmu.ui.components.LarmuBadge
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.components.LarmuSegmented
 import app.larmu.ui.components.LarmuSwitch
@@ -74,24 +76,18 @@ import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.resources.app_badge_conflict
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_hero_mayNotRing
-import app.larmu.ui.resources.app_hero_nearest
 import app.larmu.ui.resources.badge_applyFail
 import app.larmu.ui.resources.badge_consentRejected
 import app.larmu.ui.resources.badge_notJoined
 import app.larmu.ui.resources.badge_off
-import app.larmu.ui.resources.badge_personal
 import app.larmu.ui.resources.badge_remoteUnconfirmed
 import app.larmu.ui.resources.badge_syncWait
-import app.larmu.ui.resources.badge_thisDevice
 import app.larmu.ui.resources.card_a11yOff
-import app.larmu.ui.resources.empty_body
 import app.larmu.ui.resources.empty_cta
-import app.larmu.ui.resources.empty_title
 import app.larmu.ui.resources.filter_all
 import app.larmu.ui.resources.filter_group
 import app.larmu.ui.resources.filter_personal
 import app.larmu.ui.resources.hero_next
-import app.larmu.ui.resources.hero_none
 import app.larmu.ui.resources.hero_noneSub
 import app.larmu.ui.resources.hero_snoozed
 import app.larmu.ui.resources.ready_battery
@@ -99,7 +95,6 @@ import app.larmu.ui.resources.ready_dnd
 import app.larmu.ui.resources.ready_exact
 import app.larmu.ui.resources.ready_fullscreen
 import app.larmu.ui.resources.ready_notif
-import app.larmu.ui.resources.ready_tapFix
 import app.larmu.ui.resources.ready_volume
 import app.larmu.ui.resources.snack_undo
 import app.larmu.ui.resources.sw_join
@@ -216,99 +211,101 @@ private fun Hero(item: AlarmItem?) {
         if (item == null || next == null) {
             Caption(stringResource(Res.string.hero_next), Modifier.padding(top = 6.dp, bottom = 10.dp))
             Dial24(wall.minuteOfDay, wall.minuteOfDay, showArc = false, h24 = format.h24, size = 232.dp) {
-                AppText(stringResource(Res.string.hero_none), style = type.numeral(Numeral.DIAL_MD), textAlign = TextAlign.Center)
+                AppText(stringResource(Res.string.hero_noneSub), Modifier.padding(horizontal = 24.dp), style = type.body, color = live.ink2, textAlign = TextAlign.Center)
             }
-            AppText(stringResource(Res.string.hero_noneSub), Modifier.padding(top = 10.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             return@Column
         }
         val local = next.at.toLocalDateTime(wall.zone)
-        // A2 re-check L-c: a refused one stays in the hero, but not as the “next ring”.
+        // A2 re-check L-c: a refused one stays in the hero, but not as the “next ring” (no kicker over it).
         val kicker = when {
-            next.failed -> stringResource(Res.string.app_hero_nearest)
+            next.failed -> null
             next.snoozed -> stringResource(Res.string.hero_snoozed)
             else -> LarmuText.hero_nextOn(day = dayText(local.date, wall.date)).resolve()
         }
         // A2 review M1: the OS refused this reservation, so it is not counted down as a ring (design applySummary 'failed'
-        // keeps it in view with 적용 실패; hiding it would hide the problem). The readiness strip below leads to the fix.
-        val remain = if (next.failed) stringResource(Res.string.app_hero_mayNotRing) else remainText(next.at, wall.now).resolve()
-        val remainColor = if (next.failed) rememberColor(LocalAppColors.current.warn) else live.ink2
-        if (big) Caption(kicker, Modifier.padding(top = 6.dp, bottom = 10.dp))
+        // keeps it in view; hiding it would hide the problem): the failure sign and one short line instead of the time left.
+        // The readiness strip below leads to the fix.
+        val remain: @Composable () -> Unit = {
+            if (next.failed) StateText(stringResource(Res.string.app_hero_mayNotRing), ApplyStatus.FAILED)
+            else AppText(remainText(next.at, wall.now).resolve(), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
+        }
+        if (big) kicker?.let { Caption(it, Modifier.padding(top = 6.dp, bottom = 10.dp)) }
         Dial24(wall.minuteOfDay, local.hour * 60 + local.minute, showArc = !next.failed && next.at - wall.now < 1.days, h24 = format.h24, size = if (big) 212.dp else 244.dp) {
-            if (!big) Caption(kicker)
+            if (!big) kicker?.let { Caption(it) }
             BigTime(local.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
-            if (!big) AppText(remain, style = type.bodyS, color = remainColor, textAlign = TextAlign.Center)
+            if (!big) remain()
         }
-        if (big) AppText(remain, Modifier.padding(top = 10.dp), style = type.bodyS, color = remainColor, textAlign = TextAlign.Center)
-        AppText(item.title, Modifier.padding(top = 14.dp, bottom = 8.dp), style = type.titleS, textAlign = TextAlign.Center)
-        Badges(Modifier.fillMaxWidth(), center = true) { HeroBadges(item, wall, format) }
-        if (next.snoozed) {
-            AppText(
-                LarmuText.hero_snzLine(n = next.snoozeCount, time = format.text(local.time)).resolve(),
-                Modifier.padding(top = 14.dp),
-                style = type.caption,
-                color = live.ink2,
-                textAlign = TextAlign.Center,
-            )
-        }
+        if (big) Box(Modifier.padding(top = 10.dp)) { remain() }
+        AppText(item.title, Modifier.padding(top = 14.dp, bottom = 6.dp), style = type.titleS, textAlign = TextAlign.Center)
+        MetaRow(Modifier.fillMaxWidth(), center = true) { HeroMeta(item, wall, format) }
     }
 }
 
+/**
+ * Under the hero's name (copy-diet 2, 보조 줄): the days, the group by name only, then an exception if there is one. Personal,
+ * this device and the device count are not repeated here (the editor and the device list say them).
+ */
 @Composable
-private fun Badges(modifier: Modifier, center: Boolean, content: @Composable () -> Unit) {
-    FlowRow(
-        modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, if (center) Alignment.CenterHorizontally else Alignment.Start),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) { content() }
+private fun HeroMeta(item: AlarmItem, wall: WallClock, format: TimeFormat) {
+    MetaText(daysText(item.weekdays))
+    item.group?.let { MetaText(it.name, icon = LarmuIcons.users) }
+    StateMeta(item, wall, format)
 }
 
-/** design `hero` badges: personal or group, the devices it rings on, then the state badges. */
+/**
+ * Under a card's name: the days and the group, then what the switch cannot say — a group alarm the group switched off,
+ * not joined, snoozed until when — and an exception. A personal alarm that is off says nothing more: the switch does.
+ */
 @Composable
-private fun HeroBadges(item: AlarmItem, wall: WallClock, format: TimeFormat) {
-    val group = item.group
-    if (group != null) LarmuBadge(LarmuText.badge_groupOf(name = group.name).resolve(), tone = BadgeTone.GROUP)
-    else LarmuBadge(stringResource(Res.string.badge_personal), tone = BadgeTone.INK)
-    LarmuBadge(if (item.devices > 1) LarmuText.badge_myDevices(n = item.devices).resolve() else stringResource(Res.string.badge_thisDevice), tone = BadgeTone.INK)
-    StateBadges(item, wall, format)
-}
-
-/** design `alarmCard` badges: group name, off or not joined, snoozing, then the state badges. */
-@Composable
-private fun CardBadges(item: AlarmItem, wall: WallClock, format: TimeFormat) {
-    item.group?.let { LarmuBadge(it.name, tone = BadgeTone.GROUP) }
-    if (!item.enabled) LarmuBadge(stringResource(Res.string.badge_off), tone = BadgeTone.OFF)
-    else if (item.group != null && !item.participating) LarmuBadge(stringResource(Res.string.badge_notJoined), tone = BadgeTone.OFF)
+private fun CardMeta(item: AlarmItem, days: String, wall: WallClock, format: TimeFormat) {
+    MetaText(days)
+    item.group?.let { MetaText(it.name, icon = LarmuIcons.users) }
+    if (item.group != null && !item.enabled) MetaText(stringResource(Res.string.badge_off))
+    else if (item.group != null && !item.participating) MetaText(stringResource(Res.string.badge_notJoined))
     val next = item.next
     if (next != null && next.snoozed) {
-        LarmuBadge(LarmuText.badge_snoozing(time = format.text(next.at.toLocalDateTime(wall.zone).time)).resolve(), tone = BadgeTone.WARN)
+        MetaText(LarmuText.badge_snoozing(time = format.text(next.at.toLocalDateTime(wall.zone).time)).resolve(), icon = LarmuIcons.snooze)
     }
-    StateBadges(item, wall, format)
+    StateMeta(item, wall, format)
 }
 
-/** 저장 대기 · 적용 실패 · 원격 미확인, and for an alarm in another zone its local time here and a DST change within 14 days. */
+/**
+ * The one most urgent exception (copy-diet 2: the rest are in the editor) — not applied, a conflict, consent not applied,
+ * remote not confirmed, then waiting to send, never merged into one another — and for an alarm in another zone its zone
+ * and its time here, and a DST change within 14 days.
+ */
 @Composable
-private fun StateBadges(item: AlarmItem, wall: WallClock, format: TimeFormat) {
-    when (item.sync) {
-        AlarmSync.WAITING -> LarmuBadge(stringResource(Res.string.badge_syncWait), tone = BadgeTone.WARN)
-        AlarmSync.FAILED -> LarmuBadge(stringResource(Res.string.badge_applyFail), tone = BadgeTone.DANGER)
-        AlarmSync.CONFLICT -> LarmuBadge(stringResource(Res.string.app_badge_conflict), tone = BadgeTone.WARN)
-        AlarmSync.NONE -> Unit
-    }
-    if (item.consentRejected) LarmuBadge(stringResource(Res.string.badge_consentRejected), tone = BadgeTone.WARN)
-    if (item.remoteUnconfirmed) LarmuBadge(stringResource(Res.string.badge_remoteUnconfirmed), tone = BadgeTone.WARN)
-    if (item.zoneId == wall.zone.id) return
+private fun StateMeta(item: AlarmItem, wall: WallClock, format: TimeFormat) {
+    exceptionOf(item)?.let { (text, status) -> StateText(stringResource(text), status) }
+    val zone = zoneWords(item, wall, format) ?: return
+    MetaText(zone.zone, icon = LarmuIcons.globe)
+    MetaText(zone.here)
+    zone.dst?.let { MetaText(it, icon = LarmuIcons.clock, iconTint = rememberColor(LocalAppColors.current.warn)) }
+}
+
+/** The one exception a card or the hero shows, most urgent first, never merged into another (with its status icon, or the warning sign). */
+private fun exceptionOf(item: AlarmItem): Pair<StringResource, ApplyStatus?>? = when {
+    item.sync == AlarmSync.FAILED -> Res.string.badge_applyFail to ApplyStatus.FAILED
+    item.sync == AlarmSync.CONFLICT -> Res.string.app_badge_conflict to null
+    item.consentRejected -> Res.string.badge_consentRejected to null
+    item.remoteUnconfirmed -> Res.string.badge_remoteUnconfirmed to ApplyStatus.UNKNOWN
+    item.sync == AlarmSync.WAITING -> Res.string.badge_syncWait to ApplyStatus.QUEUED
+    else -> null
+}
+
+private class ZoneWords(val zone: String, val here: String, val dst: String?)
+
+/** For an alarm in another zone: its zone, its time here, and a DST change within 14 days; null in this device's zone. */
+@Composable
+private fun zoneWords(item: AlarmItem, wall: WallClock, format: TimeFormat): ZoneWords? {
+    if (item.zoneId == wall.zone.id) return null
     val here = item.next?.let { format.text(it.at.toLocalDateTime(wall.zone).time) } ?: "—"
-    LarmuBadge(
-        LarmuText.badge_otherTz(zone = zoneText(item.zoneId), time = here, here = zoneText(wall.zone.id)).resolve(),
-        icon = { Icon(LarmuIcons.globe, contentDescription = null, size = 14.dp) },
-    )
-    val change = remember(item.zoneId, wall.now) { dstChange(item.zoneId, wall.now) } ?: return
-    val date = dayText(change.at.toLocalDateTime(wall.zone).date, wall.date)
-    val warn = rememberColor(LocalAppColors.current.warn)
-    LarmuBadge(
-        (if (change.deltaMinutes < 0) LarmuText.badge_dstEnd(date = date) else LarmuText.badge_dstStart(date = date)).resolve(),
-        icon = { Icon(LarmuIcons.clock, contentDescription = null, size = 14.dp, tint = warn) },
-    )
+    val change = remember(item.zoneId, wall.now) { dstChange(item.zoneId, wall.now) }
+    val dst = change?.let {
+        val date = dayText(it.at.toLocalDateTime(wall.zone).date, wall.date)
+        (if (it.deltaMinutes < 0) LarmuText.badge_dstEnd(date = date) else LarmuText.badge_dstStart(date = date)).resolve()
+    }
+    return ZoneWords(LarmuText.app_today_tzZone(zone = zoneText(item.zoneId)).resolve(), LarmuText.app_today_tzHere(here = zoneText(wall.zone.id), time = here).resolve(), dst)
 }
 
 /** css `.ready-strip`: how many things to check with their names (alert); not drawn when all is ready (the shield stays). */
@@ -319,7 +316,7 @@ private fun ReadyStrip(issues: Set<ReadinessIssue>, onClick: () -> Unit) {
     val shape = RoundedCornerShape(28.dp)
     val ordered = READY_ORDER.filter { it in issues }
     val title = LarmuText.ready_stripIssue(n = ordered.size).resolve()
-    val sub = ordered.map { stringResource(it.label) }.joinToString(", ") + " — " + stringResource(Res.string.ready_tapFix)
+    val sub = ordered.map { stringResource(it.label) }.joinToString(", ")
     Row(
         Modifier.padding(top = 22.dp).fillMaxWidth().heightIn(min = 56.dp).glass(Dimens.backdrop.glass, shape).clip(shape)
             .clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
@@ -346,8 +343,14 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
     val c = LocalAppColors.current
     val armed = item.enabled && (item.group == null || item.participating)
     val days = daysText(item.weekdays)
+    // The card's area is one TalkBack node (clearAndSetSemantics), so what its quiet line says is read here too: the group,
+    // when a snooze rings again, the exception and another zone — after 울리지 않음 when it will not ring.
+    val snoozing = item.next?.takeIf { it.snoozed }?.let { LarmuText.badge_snoozing(time = format.text(it.at.toLocalDateTime(wall.zone).time)).resolve() }
+    val zone = zoneWords(item, wall, format)
+    val words = listOfNotNull(item.group?.name, snoozing, exceptionOf(item)?.let { stringResource(it.first) }, zone?.zone, zone?.here, zone?.dst)
     val label = LarmuText.card_a11y(
-        time = spokenTime(item.time), name = item.title, days = days, state = if (armed) "" else stringResource(Res.string.card_a11yOff),
+        time = spokenTime(item.time), name = item.title, days = days,
+        state = (if (armed) "" else stringResource(Res.string.card_a11yOff)) + words.joinToString("") { ", $it" },
     ).resolve()
     val shape = RoundedCornerShape(Dimens.radiusCard)
     Row(
@@ -363,16 +366,8 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
         ) {
             val dim = Modifier.alpha(if (armed) 1f else 0.66f)
             BigTime(item.time, Numeral.CARD, dim, format)
-            BasicText(
-                buildAnnotatedString {
-                    append(item.title)
-                    withStyle(SpanStyle(fontWeight = FontWeight(400), color = c.ink2)) { append(" · $days") }
-                },
-                dim.padding(top = 6.dp),
-                style = type.bodyS.copy(fontWeight = FontWeight(550)),
-                color = LocalLiveColors.current.ink,
-            )
-            Badges(Modifier.padding(top = 8.dp), center = false) { CardBadges(item, wall, format) }
+            AppText(item.title, dim.padding(top = 6.dp), style = type.bodyS.copy(fontWeight = FontWeight(550)))
+            MetaRow(Modifier.padding(top = 4.dp)) { CardMeta(item, days, wall, format) }
         }
         val group = item.group != null
         LarmuSwitch(
@@ -384,7 +379,7 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
     }
 }
 
-/** css `.empty`: the dial at now, 첫 알람을 만들어 보세요, 알람 만들기. */
+/** css `.empty`: the dial at now and 알람 만들기 (copy-diet: no title or body over the one action). */
 @Composable
 private fun EmptyToday(onAdd: () -> Unit) {
     val wall = LocalWallClock.current.value
@@ -396,9 +391,7 @@ private fun EmptyToday(onAdd: () -> Unit) {
             if (!big) Caption(stringResource(Res.string.today_now))
             BigTime(LocalTime(wall.minuteOfDay / 60, wall.minuteOfDay % 60), Numeral.DIAL_MD, format = format)
         }
-        AppText(stringResource(Res.string.empty_title), Modifier.padding(top = 18.dp, bottom = 6.dp), style = type.titleM.copy(fontWeight = FontWeight(600)), textAlign = TextAlign.Center)
-        AppText(stringResource(Res.string.empty_body), Modifier.padding(bottom = 18.dp), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
-        LarmuButton(stringResource(Res.string.empty_cta), onAdd)
+        LarmuButton(stringResource(Res.string.empty_cta), onAdd, Modifier.padding(top = 24.dp))
     }
 }
 

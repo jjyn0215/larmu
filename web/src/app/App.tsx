@@ -3,6 +3,7 @@ import { focusElement } from '../a11y/focus';
 import { I18nProvider, useT } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
 import { AppShell } from '../layout/AppShell';
+import { PublicShell } from '../layout/PublicShell';
 import { ShellStatusContext } from '../layout/shellStatus';
 import type { NavItem } from '../layout/SideNav';
 import { ToastProvider } from '../layout/Toaster';
@@ -17,25 +18,13 @@ import { LoginPage } from '../session/LoginPage';
 import { ConnectionBand } from '../session/ConnectionBand';
 import { ReplacedBand } from '../session/ReplacedBand';
 import { SessionProvider, useSession } from '../session/SessionProvider';
-import { installRipple } from '../theme/ripple';
-import type { Sky } from '../theme/sky';
-import { SKY_ORDER } from '../theme/sky';
-import { ThemeProvider } from '../theme/ThemeProvider';
 import { HOME, LOGIN, matchRoute, nextAfterLogin, ROUTES } from './routes';
 
-/** Development only: `?sky=day` pins the stage for screenshots and contrast checks. */
 /** The W8 scheduler loads only for a browser with ringing on (most never turn it on): its own chunk. */
 const RingRuntime = lazy(() => import('../ringing/RingRuntime').then((m) => ({ default: m.RingRuntime })));
 
-function devPhase(): Sky | undefined {
-  if (!import.meta.env.DEV) return undefined;
-  const sky = new URLSearchParams(window.location.search).get('sky');
-  return (SKY_ORDER as readonly string[]).includes(sky ?? '') ? (sky as Sky) : undefined;
-}
-
 export interface AppProps {
   lang?: Lang;
-  now?: () => Date;
   /** Network and Google sign-in doubles (tests, the development mock). */
   fetch?: typeof fetch;
   tokenSource?: IdTokenSource;
@@ -43,19 +32,17 @@ export interface AppProps {
   ringingEnv?: RingingEnv;
 }
 
-export function App({ lang, now, fetch, tokenSource, ringingEnv }: AppProps) {
-  useEffect(() => installRipple(), []);
+/** The web has one light look (design/web-v3 1안): no sky stage, theme switch or ripple any more. */
+export function App({ lang, fetch, tokenSource, ringingEnv }: AppProps) {
   return (
     <I18nProvider lang={lang}>
-      <ThemeProvider now={now} phase={devPhase()}>
-        <ToastProvider>
-          <SessionProvider fetch={fetch} tokenSource={tokenSource}>
-            <RingingEnvContext.Provider value={ringingEnv ?? null}>
-              <AppRoutes />
-            </RingingEnvContext.Provider>
-          </SessionProvider>
-        </ToastProvider>
-      </ThemeProvider>
+      <ToastProvider>
+        <SessionProvider fetch={fetch} tokenSource={tokenSource}>
+          <RingingEnvContext.Provider value={ringingEnv ?? null}>
+            <AppRoutes />
+          </RingingEnvContext.Provider>
+        </SessionProvider>
+      </ToastProvider>
     </I18nProvider>
   );
 }
@@ -93,8 +80,10 @@ export function AppRoutes() {
   }, [route, signedIn, location.pathname, location.search]);
 
   useEffect(() => {
-    document.title = (signedIn || route?.public) && route ? `${t(route.title)} · ${t('appName')}` : t('web.loginTitle');
-  }, [route, signedIn, t]);
+    // Leaving (the session is over, the landing is next): the name only — never the sign-in page's title on the way.
+    document.title = session.state.status === 'leaving' ? t('appName')
+      : (signedIn || route?.public) && route ? `${t(route.title)} - ${t('appName')}` : t('web.login.title');
+  }, [route, signedIn, session.state.status, t]);
 
   /**
    * A page whose chunk is still loading has no heading yet (the old page may still be in the DOM, hidden by Suspense): its
@@ -130,17 +119,20 @@ export function AppRoutes() {
     wasSignedIn.current = signedIn;
   }, [session.state.status, signedIn]);
 
+  // The session is over and the landing is next (after a dialog or the clean-up): an empty public frame, not the sign-in page.
+  if (session.state.status === 'leaving') return <PublicShell>{null}</PublicShell>;
   if (!signedIn) {
     return (
       <ShellStatusContext.Provider value={status}>
-        <AppShell>
+        {/* Before signing in: the public site's frame, no ringing status (design/web-v3 로그인 전). */}
+        <PublicShell>
           <ConnectionBand />
           {route?.public ? (
             <Suspense fallback={null}><route.Page route={route} /></Suspense>
           ) : session.state.status === 'checking'
             ? <p className="muted center-note" role="status">{t('web.checkingSession')}</p>
             : <LoginPage />}
-        </AppShell>
+        </PublicShell>
       </ShellStatusContext.Provider>
     );
   }
@@ -154,10 +146,13 @@ export function AppRoutes() {
         <ConnectionBand />
         <ReplacedBand />
         <Suspense fallback={null}>
-          <Arrived key={route.path} path={route.path} onArrive={arrived}>
-            {/* Keyed on the account: nothing loaded for another account survives a switch. */}
-            <route.Page key={session.accountKey} route={route} />
-          </Arrived>
+          {/* A page arriving fades in (web v3: screen changes are the one motion besides menus, the peek and dialogs). */}
+          <div key={route.path} className="page-in">
+            <Arrived path={route.path} onArrive={arrived}>
+              {/* Keyed on the account: nothing loaded for another account survives a switch. */}
+              <route.Page key={session.accountKey} route={route} />
+            </Arrived>
+          </div>
         </Suspense>
       </AppShell>
     </ShellStatusContext.Provider>

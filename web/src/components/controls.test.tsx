@@ -3,7 +3,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import '../test/dom';
-import { Badge } from './Badge';
+import { I18nProvider } from '../i18n/I18nProvider';
+import { StatusLine } from '../schedules/StatusLine';
 import { Button, IconButton } from './Button';
 import { Switch } from './Switch';
 import { Table, type Column } from './Table';
@@ -39,19 +40,13 @@ describe('Switch', () => {
   });
 });
 
-describe('Badge', () => {
-  it('text carries the state; the dot or icon is hidden from screen readers', () => {
-    render(<><Badge tone="warn">Waiting to sync</Badge><Badge tone="ok" icon="check">Applied</Badge><Badge>Personal</Badge></>);
-    const warn = screen.getByText('Waiting to sync').parentElement!;
-    expect(warn.className).toBe('badge b-warn');
-    expect(warn.querySelector('.dot')?.getAttribute('aria-hidden')).toBe('true');
-    expect(screen.getByText('Applied').parentElement!.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(screen.getByText('Personal').parentElement!.querySelector('.dot')).toBeNull();
-  });
-
-  it('live badges are status messages', () => {
-    render(<Badge tone="danger" live>Not applied</Badge>);
-    expect(screen.getByRole('status').textContent).toBe('Not applied');
+describe('state words (copy-diet §2: no pill badges)', () => {
+  it('a state is a decorative icon and plain words — the exact label when given, never two joined', () => {
+    render(<I18nProvider lang="en"><StatusLine kind="applied" /><StatusLine kind="failed" label="2 failed" /></I18nProvider>);
+    const applied = screen.getByText('Applied').parentElement!;
+    expect(applied.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.getByText('2 failed').parentElement!.textContent).toBe('2 failed');
+    expect(document.querySelector('.badge')).toBeNull();
   });
 });
 

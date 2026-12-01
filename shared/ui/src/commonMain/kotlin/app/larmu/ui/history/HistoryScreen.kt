@@ -42,6 +42,9 @@ import app.larmu.ui.app.LocalWallClock
 import app.larmu.ui.components.BigTime
 import app.larmu.ui.components.PillShape
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.MetaRow
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.format.dayText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.glass.glass
@@ -61,7 +64,6 @@ import app.larmu.ui.resources.hist_appliedDismissAnon
 import app.larmu.ui.resources.hist_appliedNote
 import app.larmu.ui.resources.hist_appliedSnoozeAnon
 import app.larmu.ui.resources.hist_empty
-import app.larmu.ui.resources.hist_emptySub
 import app.larmu.ui.resources.hist_f_all
 import app.larmu.ui.resources.hist_f_applied
 import app.larmu.ui.resources.hist_f_dismiss
@@ -129,15 +131,18 @@ fun ColumnScope.HistoryScreen() {
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
     val label = stringResource(Res.string.hist_filter)
-    FlowRow(Modifier.padding(top = 14.dp).semantics { contentDescription = label }.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HistoryFilter.entries.forEach { f -> FilterChip(stringResource(f.label), f == filter) { filter = f } }
+    // The filters, and next to them what a group command in my history means (copy-diet 4: on demand, by the 그룹 명령 chip).
+    Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        FlowRow(Modifier.weight(1f).semantics { contentDescription = label }.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HistoryFilter.entries.forEach { f -> FilterChip(stringResource(f.label), f == filter) { filter = f } }
+        }
+        HelpButton(stringResource(Res.string.hist_k_applied), listOf(stringResource(Res.string.hist_appliedNote)))
     }
     val shown = entries.filter { filter.shows(it.kind) }
     if (shown.isEmpty()) {
         Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             AppText(stringResource(Res.string.hist_empty), Modifier.semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
-            AppText(stringResource(Res.string.hist_emptySub), Modifier.padding(top = 8.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
         }
     }
     shown.groupBy { it.at.toLocalDateTime(wall.zone).date }.forEach { (date, day) ->
@@ -151,7 +156,6 @@ fun ColumnScope.HistoryScreen() {
             }
         }
     }
-    AppText(stringResource(Res.string.hist_appliedNote), Modifier.padding(top = Dimens.section, start = 4.dp, end = 4.dp), style = type.caption, color = live.ink2)
 }
 
 /** css `.chip[role=radio]`. */
@@ -170,7 +174,7 @@ private fun FilterChip(text: String, on: Boolean, onPick: () -> Unit) {
     }
 }
 
-/** css `.hrow`: the time, “what · which alarm”, the detail, and where it was read from (an icon with that as its name). */
+/** css `.hrow`: the time, what happened and which alarm, the details as separate pieces, and where it was read from (an icon with that as its name). */
 @Composable
 private fun HistoryRow(e: HistoryEntry) {
     val type = LocalAppTypography.current
@@ -191,8 +195,10 @@ private fun HistoryRow(e: HistoryEntry) {
     ) {
         BigTime(e.at.toLocalDateTime(wall.zone).time, Numeral.ROW, format = format)
         Column(Modifier.weight(1f)) {
-            AppText(stringResource(kind) + " · " + e.title, style = type.bodyS.copy(fontWeight = FontWeight(600)))
-            AppText(detail(e), style = type.caption, color = LocalLiveColors.current.ink2)
+            // What, then which alarm, then the details — separate pieces in reading order, no dot (copy-diet 3 B).
+            AppText(stringResource(kind), style = type.bodyS.copy(fontWeight = FontWeight(600)))
+            AppText(e.title, style = type.bodyS)
+            MetaRow(Modifier.padding(top = 2.dp)) { detail(e).forEach { MetaText(it) } }
         }
         SourceIcon(icon, e.kind, stringResource(if (e.source == HistorySource.DEVICE) Res.string.hist_srcDevice else Res.string.hist_srcAccount))
     }
@@ -214,30 +220,31 @@ private fun SourceIcon(icon: LarmuIcon, kind: HistoryKind, label: String) {
     }
 }
 
-/** design `histRow` KIND lines. */
+/** design `histRow` KIND lines, as pieces: the press, how far it reached, then a group send's delivery. */
 @Composable
-private fun detail(e: HistoryEntry): String {
+private fun detail(e: HistoryEntry): List<String> {
     val scope = when {
         e.here -> stringResource(Res.string.scope_device)
         e.scope == ActionScope.CONSENTED_GROUP -> stringResource(Res.string.scope_groupShort)
         else -> stringResource(Res.string.scope_selfShort)
     }
     val delivery = when (e.delivery) {
-        HistoryDelivery.PENDING -> " · " + stringResource(Res.string.deliv_pending)
-        HistoryDelivery.ACCEPTED -> " · " + stringResource(Res.string.deliv_accepted)
-        null -> ""
+        HistoryDelivery.PENDING -> stringResource(Res.string.deliv_pending)
+        HistoryDelivery.ACCEPTED -> stringResource(Res.string.deliv_accepted)
+        null -> null
     }
     return when (e.kind) {
-        HistoryKind.DISMISS -> scope + delivery
-        HistoryKind.SNOOZE -> LarmuText.hist_snoozeLine(n = e.snoozeCount ?: 1, min = e.snoozeMinutes ?: 5, scope = scope).resolve() + delivery
-        HistoryKind.TIMEOUT -> stringResource(Res.string.hist_timeoutLine)
-        HistoryKind.UNKNOWN -> LarmuText.hist_unknownLine(device = e.device ?: stringResource(Res.string.hist_otherDevice)).resolve()
+        HistoryKind.DISMISS -> listOfNotNull(scope, delivery)
+        HistoryKind.SNOOZE -> listOfNotNull(LarmuText.hist_snoozeLine(n = e.snoozeCount ?: 1, min = e.snoozeMinutes ?: 5).resolve(), scope, delivery)
+        HistoryKind.TIMEOUT -> listOf(stringResource(Res.string.hist_timeoutLine))
+        HistoryKind.UNKNOWN -> listOf(LarmuText.hist_unknownLine(device = e.device ?: stringResource(Res.string.hist_otherDevice)).resolve())
         HistoryKind.APPLIED -> {
             val snooze = e.applied == ActionType.SNOOZE
             val by = e.by
-            if (by == null) stringResource(if (snooze) Res.string.hist_appliedSnoozeAnon else Res.string.hist_appliedDismissAnon)
-            else (if (snooze) LarmuText.hist_appliedSnooze(by = by) else LarmuText.hist_appliedDismiss(by = by)).resolve()
+            // Not my response: the kind says it (그룹 조작 적용) and the help explains it.
+            listOf(if (by == null) stringResource(if (snooze) Res.string.hist_appliedSnoozeAnon else Res.string.hist_appliedDismissAnon)
+                else (if (snooze) LarmuText.hist_appliedSnooze(by = by) else LarmuText.hist_appliedDismiss(by = by)).resolve())
         }
-        HistoryKind.TEST -> stringResource(if (e.heard == true) Res.string.hist_testOk else Res.string.hist_testNo)
+        HistoryKind.TEST -> listOf(stringResource(if (e.heard == true) Res.string.hist_testOk else Res.string.hist_testNo))
     }
 }

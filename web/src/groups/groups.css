@@ -1,40 +1,48 @@
 /* W3 groups (design/final css/web.css “그룹: 왼쪽 목록 + 탭 + 패널” and the app.css pieces it uses). */
 .web-gcols { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 20px; align-items: start; }
 .gpick { display: flex; flex-direction: column; gap: 10px; }
-.gcard { position: relative; overflow: hidden; display: block; width: 100%; text-align: start; border-radius: var(--r-group); padding: 14px; color: inherit; margin: 0; }
-.gcard[aria-current='true'] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gcard { position: relative; display: block; width: 100%; text-align: start; border-radius: var(--w-r-box); padding: 12px 14px; color: inherit; margin: 0; }
+.gcard:hover { background: var(--w-hover); }
+.gcard[aria-current='true'] { background: var(--w-selected); border-color: var(--w-focus); }
 .gcard .top { display: flex; gap: 14px; align-items: center; }
 .gcard .gtxt { display: flex; flex-direction: column; min-width: 0; flex: 1 1 120px; }
 .gcard .nm { font-size: var(--fs-body); font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .gcard .sub { font-size: var(--fs-caption); color: var(--ink-2); margin-top: 2px; }
 .orb { flex: none; border-radius: 50%; display: inline-grid; place-items: center; color: #1A1C3B; font-weight: 700;
   background: radial-gradient(circle at 30% 26%, var(--o1, #FFE3CF) 0%, var(--o2, #E58A9E) 58%, var(--o3, #4B3F8F) 100%);
-  box-shadow: inset -6px -8px 18px rgba(0, 0, 0, .18), 0 6px 20px rgba(0, 0, 0, .18); }
+  box-shadow: inset -4px -5px 10px rgba(0, 0, 0, .12); }
 .wg-head { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; }
 .wg-head h2 { margin: 0; font-size: 1.25rem; font-weight: 650; overflow-wrap: anywhere; }
 .wg-head p { margin: 2px 0 0; }
-.wtabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
-.wtabs button { position: relative; overflow: hidden; min-height: var(--touch); padding: 4px 16px; border-radius: 999px; border: 1px solid var(--line);
-  background: var(--glass); color: var(--ink-2); font-weight: 600; }
-.wtabs button[aria-selected='true'] { background: var(--seg-on); color: var(--ink); }
-.callout { background: var(--chip); margin-bottom: 12px; }
+/* Tabs: words in a row over a line; the selected one bold and underlined (design/web-v3 그룹). */
+.wtabs { display: flex; gap: 4px 24px; margin-bottom: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--w-line); }
+.wtabs button { position: relative; min-width: var(--w-touch); min-height: var(--w-touch); padding: 4px 2px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  background: none; color: var(--w-text-2); font-weight: 550; }
+.wtabs button:hover { color: var(--w-text); }
+.wtabs button[aria-selected='true'] { color: var(--w-text); font-weight: 700; border-bottom-color: var(--w-text); }
+.callout { background: var(--w-nav); margin-bottom: 12px; }
 .callout .ic { margin-top: 1px; color: var(--ink); }
 .note-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .owner-note .ic { color: var(--accent-ink); }
 .occ-block + .occ-block { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .occ-block h3 { margin: 0; font-size: var(--fs-body); font-weight: 650; }
+.occ-block .occ-when { display: block; font-size: var(--fs-caption); font-weight: 500; color: var(--ink-2); }
 .occ-block > p { margin: 4px 0 6px; }
 .resp-list { list-style: none; margin: 0; padding: 0; }
 .resp { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; flex-wrap: wrap; }
 .resp + .resp { border-top: 1px solid var(--line); }
 .resp .grow { flex: 1 1 120px; min-width: 0; }
+/* A group's alarm: time, the name with its days and state, the switch — on one line at every width. */
+.ga-row { flex-wrap: nowrap; }
+.ga-row .grow { flex: 1 1 auto; }
+.ga-state { margin-top: 4px; }
 .resp .t1 { font-size: var(--fs-body-s); font-weight: 600; overflow-wrap: anywhere; }
 .resp .t2 { font-size: var(--fs-caption); color: var(--ink-2); }
 .resp .resp-st { min-width: 120px; font-size: var(--fs-label); font-weight: 550; text-align: end; }
 .resp .resp-st small { display: block; font-size: var(--fs-micro); font-weight: 400; color: var(--ink-2); }
 .resp.private .t1 { font-weight: 500; color: var(--ink-2); }
-.lockcircle { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--chip); color: var(--ink-2); flex: none; }
-.tm-row { font-size: var(--fs-row); line-height: 1; min-width: 5.2ch; }
+.lockcircle { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--w-nav); color: var(--w-text-2); flex: none; }
+.tm-row { font-size: var(--w-fs-time); line-height: 1.1; min-width: 5.2ch; }
 .mcell { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .opt { display: flex; align-items: center; gap: 12px; min-height: 64px; flex-wrap: wrap; }
 .opt .grow { flex: 1 1 180px; min-width: 0; padding: 8px 0; }
@@ -42,7 +50,7 @@
 .opt .t2 { font-size: var(--fs-caption); color: var(--ink-2); line-height: 1.45; margin-top: 2px; }
 .invites { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .invites h3 { margin: 0 0 6px; font-size: var(--fs-body); font-weight: 650; }
-.link-box { margin-top: 12px; padding: 12px 14px; border-radius: 18px; }
+.link-box { margin-top: 12px; padding: 12px 14px; border-radius: var(--w-r-box); }
 .link-box p { margin: 0 0 8px; }
 .inv-uses { display: inline-flex; gap: 8px; align-items: center; }
 .inv-uses select { min-width: 88px; min-height: 44px; }
@@ -50,7 +58,8 @@
 .inv-list { list-style: none; margin: 12px 0 0; padding: 0; }
 .inv-row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; min-height: 48px; padding: 6px 0; }
 .inv-row + .inv-row { border-top: 1px solid var(--line); }
-.inv-row .badge { margin-inline-start: 8px; }
+.inv-info { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.inv-state { color: var(--ink-2); white-space: nowrap; text-align: end; } /* the state column at the row's end, by the revoke button */
 .invite-panel { display: flex; flex-direction: column; gap: 8px; max-width: 560px; }
 .invite-panel p { margin: 0; }
 /* Web v2 step 4: one column below 880px of groups area (GroupsPage measures it) — the list opens from “switch group” under the

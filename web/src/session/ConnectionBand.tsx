@@ -17,7 +17,7 @@ export function ConnectionBand() {
     return (
       <div className="note glass wband warn" role="alert">
         <Icon name="alert" size={20} />
-        <div className="grow"><b>{t('web.conn.accessB')}</b> {t('web.conn.access')}</div>
+        <div className="grow"><b>{t('web.conn.accessB')}</b></div>
         <Button size="sm" onClick={() => window.location.reload()}>{t('web.err.reload')}</Button>
       </div>
     );
@@ -26,7 +26,7 @@ export function ConnectionBand() {
     return (
       <div className="note glass wband" role="status">
         <Icon name="wifiOff" size={20} />
-        <div className="grow"><b>{t('web.conn.offlineB')}</b> {t('web.conn.offline')}</div>
+        <div className="grow"><b>{t('web.conn.offlineB')}</b></div>
       </div>
     );
   }

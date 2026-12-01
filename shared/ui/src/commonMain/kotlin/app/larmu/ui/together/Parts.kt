@@ -38,6 +38,7 @@ import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcon
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.theme.AppText
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
@@ -80,21 +81,18 @@ internal fun Rules(lines: List<String>) {
     }
 }
 
-/** css `.note.glass`: an icon, a bold lead and the text. */
+/** css `.note.glass`: an icon, a bold lead and, on its own line, the text (either may be empty; no joining dot). */
 @Composable
 internal fun Note(icon: LarmuIcon, bold: String, text: String, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(20.dp)
-    Row(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val type = LocalAppTypography.current
+    Row(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, contentDescription = null, size = 20.dp)
-        BasicText(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight(650), color = LocalAppColors.current.ink)) { append(bold) }
-                append(text)
-            },
-            Modifier.weight(1f),
-            style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em),
-            color = LocalLiveColors.current.ink2,
-        )
+        Column(Modifier.weight(1f)) {
+            if (bold.isNotBlank()) AppText(bold.trim(), style = type.label.copy(fontWeight = FontWeight(650), lineHeight = 1.5.em))
+            if (text.isNotBlank()) AppText(text.trim(), style = type.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em), color = LocalLiveColors.current.ink2)
+        }
     }
 }
 
@@ -128,10 +126,12 @@ internal fun ListRow(
 
 /** css `.section-h h2`. */
 @Composable
-internal fun SectionTitle(title: String, note: String? = null, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+internal fun SectionTitle(title: String, note: String? = null, modifier: Modifier = Modifier, help: List<String> = emptyList()) {
+    Row(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = if (help.isEmpty()) 12.dp else 0.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
         AppText(title, Modifier.weight(1f).semantics { heading() }, style = LocalAppTypography.current.body.copy(fontWeight = FontWeight(650)))
         if (note != null) AppText(note, style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+        if (help.isNotEmpty()) HelpButton(title, help) // copy-diet 4: the rules behind the title, not printed under it
     }
 }
 

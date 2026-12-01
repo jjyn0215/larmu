@@ -57,8 +57,6 @@ import app.larmu.ui.resources.cs_f_off
 import app.larmu.ui.resources.cs_f_offV
 import app.larmu.ui.resources.cs_f_when
 import app.larmu.ui.resources.cs_f_whenV
-import app.larmu.ui.resources.cs_finalNote
-import app.larmu.ui.resources.cs_mineOnly
 import app.larmu.ui.resources.cs_next
 import app.larmu.ui.resources.cs_no
 import app.larmu.ui.resources.cs_prev
@@ -72,7 +70,6 @@ import app.larmu.ui.resources.cs_risk_snooze_2
 import app.larmu.ui.resources.cs_risk_snooze_3
 import app.larmu.ui.resources.cs_step1
 import app.larmu.ui.resources.cs_step2
-import app.larmu.ui.resources.cs_warnB
 import app.larmu.ui.resources.cs_warn_dismiss
 import app.larmu.ui.resources.cs_warn_snooze
 import app.larmu.ui.resources.privacy_smallGroup
@@ -110,7 +107,6 @@ fun ConsentSheet(type: ActionType?, alarmName: String, alarmWhen: String, onAllo
                     stringResource(Res.string.cs_f_when) to stringResource(Res.string.cs_f_whenV),
                 ),
             )
-            Small(stringResource(Res.string.cs_finalNote))
             Small(stringResource(Res.string.privacy_smallGroup))
             SheetActions {
                 LarmuButton(stringResource(Res.string.cs_allow), { onAllow(shown) }, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
@@ -118,7 +114,7 @@ fun ConsentSheet(type: ActionType?, alarmName: String, alarmWhen: String, onAllo
             }
         } else {
             SheetText(LarmuText.cs_only(name = alarmName).resolve())
-            Note(LarmuIcons.alert, stringResource(Res.string.cs_warnB), stringResource(if (shown == ActionType.DISMISS) Res.string.cs_warn_dismiss else Res.string.cs_warn_snooze))
+            Note(LarmuIcons.alert, stringResource(if (shown == ActionType.DISMISS) Res.string.cs_warn_dismiss else Res.string.cs_warn_snooze), "")
             val risks = if (shown == ActionType.DISMISS) DISMISS_RISKS else SNOOZE_RISKS
             val group = stringResource(Res.string.cs_riskGroup)
             Column(Modifier.padding(top = 14.dp).semantics { contentDescription = group }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,7 +122,6 @@ fun ConsentSheet(type: ActionType?, alarmName: String, alarmWhen: String, onAllo
                     RiskRow(stringResource(risk), i in checked) { on -> checked = if (on) checked + i else checked - i }
                 }
             }
-            Small(stringResource(Res.string.cs_mineOnly), muted = true)
             val all = checked.size == risks.size
             SheetActions {
                 LarmuButton(stringResource(if (all) Res.string.cs_next else Res.string.cs_checkAll), { if (all) final = true else checked = risks.indices.toList() },

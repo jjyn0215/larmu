@@ -146,7 +146,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     const back: Phase = { at: 'choosing' };
     if (!isOnline()) { toast.show(t('web.offlineWrite')); setPhase(back); return; }
     setProblems([]);
-    if (!(await recent.ensure('delete'))) { setPhase(back); return; }
+    if (!(await recent.ensure())) { setPhase(back); return; }
     setPhase({ at: 'sending' });
     const successors = await recheck(current, chosen);
     if (successors === null) return;
@@ -154,7 +154,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     const sig = JSON.stringify(body);
     if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
     const sent = { body, key: attempt.current.key };
-    const r = await recent.withRecentSignIn('delete', () => api.requestDeletion(sent.body, sent.key));
+    const r = await recent.withRecentSignIn(() => api.requestDeletion(sent.body, sent.key));
     if (r && (r.ok || !unanswered(r))) attempt.current = null;
     settle(r, sent, back);
   };
@@ -168,14 +168,14 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     const first = await api.requestDeletion(sent.body, sent.key);
     // Asked for a recent sign-in: the session is alive, so the first one was not accepted; sign in and repeat.
     const r = !first.ok && first.status === 401 && RECENT_SIGN_IN_CODES.has(first.code)
-      ? await recent.withRecentSignIn('delete', () => api.requestDeletion(sent.body, sent.key)) : first;
+      ? await recent.withRecentSignIn(() => api.requestDeletion(sent.body, sent.key)) : first;
     settle(r, sent, { at: 'unanswered' });
   };
 
   if (deletion) return <DeletionStatus api={api} job={deletion} />;
 
   const choosing = phase.at === 'choosing' || phase.at === 'sending' || phase.at === 'refused';
-  const notice = phase.at === 'refused' ? <><b>{t(phase.why)}</b>{phase.why === 'del.failed' ? <> · {t('del.failedBody')}</> : null}</>
+  const notice = phase.at === 'refused' ? <><b>{t(phase.why)}</b>{phase.why === 'del.failed' ? <><br />{t('del.failedBody')}</> : null}</>
     : phase.at === 'unloaded' ? t('web.loadFailed')
     : phase.at === 'unanswered' ? t('web.delNoAnswer')
     : phase.at === 'maybe' ? t('web.delMaybe') : null;
@@ -185,7 +185,6 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     <section className="panel glass danger-zone" aria-labelledby="del-h">
       <h2 id="del-h">{t('data.deleteAccount')}</h2>
       {/* What it is in one line; what it does, that it is final and the Google check come as its steps (design/web-v2). */}
-      <p className="muted small">{t('web.del.lead')}</p>
       {notice ? <div className="notice-line problem" role="alert">{notice}</div> : null}
       {problems.length ? <div className="notice-line problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div> : null}
       {choosing ? (
@@ -197,13 +196,11 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
                 {owned.map((o) => <Successor key={o.group.groupId} owned={o} picked={picked.get(o.group.groupId) ?? ''} disabled={phase.at === 'sending'}
                   onPick={(userId) => setPicked((m) => { const next = new Map(m); if (userId) next.set(o.group.groupId, userId); else next.delete(o.group.groupId); return next; })} />)}
               </div>
-              <p className="muted small">{t('del.noBlock')}</p>
             </li>
           ) : null}
           <li>
             <h3>{t('web.del.impact')}</h3>
             <p className="small"><b>{t('web.del.permanent')}</b></p>
-            <p className="muted small">{t('web.delBody')}</p>
           </li>
         </ol>
       ) : null}
@@ -228,7 +225,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
 /** Accepted: the four steps, followed with the status token (the account's sessions are already gone). */
 function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; statusToken: string | null } }) {
   const t = useT();
-  const { signOutAfterDeletion } = useSession();
+  const { signOutAfterDeletion, ringingStopped } = useSession();
   const [status, setStatus] = useState<JobStatus | null>(null);
   const { jobId, statusToken } = job;
   useEffect(() => {
@@ -250,8 +247,8 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
   const serverDone = status?.status === 'COMPLETED' || steps.includes('SERVER_DATA_DELETED');
   const rows: [ApplyKind, StringKey, StringKey][] = [
     ['applied', 'del.s1', 'del.s1Sub'],
-    ['applied', 'del.s2', 'del.s2Sub'],
-    serverDone ? ['applied', 'del.s3', 'web.delStepDone'] : ['saved', 'del.s3', 'del.s3Sub'],
+    ['applied', 'web.del.s2', 'del.s2Sub'],
+    serverDone ? ['applied', 'del.s3', 'web.delStepDone'] : ['saved', 'del.s3', 'web.del.s3Sub'],
     ['off', 'del.s4', 'del.s4Sub'],
   ];
   return (
@@ -262,11 +259,11 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
           <li key={title} className="lg-row"><StatusIcon kind={kind} /><b>{t(title)}</b><span className="muted small">{t(sub)}</span></li>
         ))}
       </ol>
-      <p className="muted small mt"><b>{t('del.splitB')}</b>{t('del.split')}</p>
-      <p className="muted small">{t('web.delSession')}</p>
       {/* An account being deleted cannot sign in (ACCOUNT_DELETION_PENDING): not the app's `del.webToo`. */}
-      <p className="small">{t('web.delStatusHere')}</p>
-      <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.delSignOut')}</Button>
+      <p className="small mt">{t('web.del.continues')}</p>
+      {/* W13: this browser was set to ring; with every session ended it does not any more. */}
+      {ringingStopped ? <p className="small">{t('web.ring.signedOutNoRing')}</p> : null}
+      <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.del.signOut')}</Button>
     </section>
   );
 }
@@ -277,7 +274,7 @@ function Successor({ owned, picked, disabled, onPick }: { owned: Owned; picked: 
   const { group, members, preview } = owned;
   const id = `del-succ-${group.groupId}`;
   const autoName = preview.outcome === 'TRANSFER' ? members.find((m) => m.userId === preview.userId)?.displayName : undefined;
-  const auto = preview.outcome === 'ARCHIVE' ? t('web.delAutoNone') : autoName ? t('web.delAuto', { name: autoName }) : t('web.delAutoUnknown');
+  const auto = preview.outcome === 'ARCHIVE' ? t('web.del.autoNone') : autoName ? t('web.del.auto', { name: autoName }) : t('web.del.autoUnknown');
   return (
     <div className="prop">
       <label className="pk" htmlFor={members.length ? id : undefined}><Orb color={group.color} groupId={group.groupId} size={22} />{group.name}</label>
@@ -285,9 +282,9 @@ function Successor({ owned, picked, disabled, onPick }: { owned: Owned; picked: 
         {members.length ? (
           <select id={id} className="field sm" value={picked} disabled={disabled} onChange={(e) => onPick(e.target.value)}>
             <option value="">{auto}</option>
-            {members.map((m) => <option key={m.userId} value={m.userId}>{`${m.displayName} · ${t(roleKey(m.role))}`}</option>)}
+            {members.map((m) => <option key={m.userId} value={m.userId}>{`${m.displayName} (${t(roleKey(m.role))})`}</option>)}
           </select>
-        ) : <span>{t('del.archive')}</span>}
+        ) : <span>{t('web.del.archive')}</span>}
       </div>
     </div>
   );

@@ -80,33 +80,33 @@ class StartAndResultUiTest {
     @Test fun theFirstStartOffersAnAlarmRightAwayWithoutTabs() = withLocale("ko") {
         val nav = Navigator.start()
         app(emptyList(), onboarded = false, nav = nav) {
-            assertTrue(has("Larmu") && has("같이 깨우고,\n각자 끄는 알람") && has("함께, 같은 아침"))
-            assertTrue(has("계정은 그룹을 쓸 때만 필요해요."))
+            assertTrue(has("Larmu"))
+            assertFalse(has("같이 깨우고,\n각자 끄는 알람") || has("함께, 같은 아침") || has("계정은 그룹을 쓸 때만 필요해요."), "copy-diet: the actions, no intro")
             assertTrue(tabs().isEmpty(), "no tab bar on 첫 시작")
             assertFalse(has("오늘"), "no header")
-            onNodeWithText("계정·그룹으로 시작").performClick()
+            onNodeWithText("계정으로 시작").performClick()
             waitForIdle()
             assertFalse(has("만 16세 이상인가요?"), "no age question (PRD rev 9): the account path goes to Google at once")
-            assertTrue(has("바로 알람 만들기"), "not signed in here (no Google): still 첫 시작")
-            onNodeWithText("바로 알람 만들기").performClick()
+            assertTrue(has("알람 만들기") && tabs().isEmpty(), "not signed in here (no Google): still 첫 시작")
+            onNodeWithText("알람 만들기").performClick()
             waitForIdle()
             assertEquals(Route.Edit(), nav.top.route)
             nav.back()
             waitForIdle()
-            assertTrue(has("바로 알람 만들기"), "back from the editor without saving: still 첫 시작")
+            assertTrue(has("알람 만들기") && tabs().isEmpty(), "back from the editor without saving: still 첫 시작")
         }
     }
 
     @Test fun pastTheFirstStartOrWithAlarmsItIsToday() = withLocale("ko") {
         app(emptyList(), onboarded = true) {
-            assertTrue(has("첫 알람을 만들어 보세요") && !has("바로 알람 만들기"), "onboarded: 오늘's own empty state")
+            assertTrue(has("알람 만들기") && tabs().size == 3, "onboarded: 오늘's own empty state")
             assertEquals(3, tabs().size)
         }
         app(listOf(wake), onboarded = false) {
-            assertTrue(has("출근 준비") && !has("바로 알람 만들기"), "alarms already there (e.g. an older install)")
+            assertTrue(has("출근 준비") && !has("알람 만들기"), "alarms already there (e.g. an older install)")
         }
         app(null, onboarded = false) {
-            assertFalse(has("바로 알람 만들기") || has("오늘"), "while the ledger is read: neither")
+            assertFalse(has("알람 만들기") || has("오늘"), "while the ledger is read: neither")
             assertTrue(tabs().isEmpty())
         }
     }
@@ -115,15 +115,15 @@ class StartAndResultUiTest {
         val nav = Navigator.start()
         nav.resetTo(Route.Result("a-1", first = true))
         app(listOf(wake), onboarded = true, nav = nav) {
-            assertTrue(has("매일 07:00 알람을\n예약했어요"), "a schedule, not a ring")
-            assertTrue(has("다음 울림 · 내일 07:00 (9시간 후)") && has("이 기기에서 울려요"))
-            assertTrue(has("예약됐다고 꼭 울리는 건 아니에요."))
-            assertFalse(has("제때 울리지 않을 수 있어요. 준비 상태를 확인하세요."), "nothing at risk")
+            assertTrue(has("매일 07:00 예약됨"), "a schedule, not a ring")
+            assertTrue(has("내일 07:00 다음 울림") && has("이 기기에 예약됨"))
+            assertFalse(has("예약됐다고 꼭 울리는 건 아니에요."), "copy-diet: the test button says it")
+            assertFalse(has("제때 울리도록 울림 준비를 확인하세요."), "nothing at risk")
             assertTrue(tabs().isEmpty())
-            onNodeWithText("울림 준비 확인하기").performClick()
+            onNodeWithText("울림 준비 확인").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("저장했어요. 울림 준비를 확인할까요?"), "the readiness sheet, first-save title")
+            assertTrue(has("제때 울리도록 권한과 음량을 확인하세요."), "the readiness sheet")
         }
     }
 
@@ -131,9 +131,9 @@ class StartAndResultUiTest {
         val nav = Navigator.start()
         nav.resetTo(Route.Result("a-1", updated = true))
         app(listOf(wake), onboarded = true, nav = nav, engine = PreviewEngine.withIssues(setOf(ReadinessIssue.BATTERY_OPTIMIZATION), clock)) {
-            assertTrue(has("07:00으로\n바꿨어요"))
-            assertFalse(has("울림 준비 확인하기"), "battery optimization alone is not a risk")
-            onNodeWithText("이름 · 출근 준비").performClick()
+            assertTrue(has("07:00으로 변경"))
+            assertFalse(has("울림 준비 확인"), "battery optimization alone is not a risk")
+            onNodeWithText("출근 준비").performClick()
             waitForIdle()
             assertEquals(Route.Edit("a-1"), nav.top.route, "the name chip edits through the editor (A3)")
             nav.back()
@@ -144,12 +144,12 @@ class StartAndResultUiTest {
         }
         val risky = Navigator.start().apply { resetTo(Route.Result("a-1", updated = true)) }
         app(listOf(wake.copy(enabled = false, next = null)), onboarded = true, nav = risky, engine = PreviewEngine.withIssues(setOf(ReadinessIssue.EXACT_ALARM), clock)) {
-            assertTrue(has("제때 울리지 않을 수 있어요. 준비 상태를 확인하세요.") && has("울림 준비 확인하기") && has("나중에 할게요"))
-            assertTrue(has("켜져 있지 않아 울리지 않아요"))
+            assertTrue(has("제때 울리도록 울림 준비를 확인하세요.") && has("울림 준비 확인") && has("나중에 할게요"))
+            assertTrue(has("꺼짐"))
             onNodeWithText("나중에 할게요").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), risky.backStack.map { it.route })
-            assertFalse(has("저장했어요. 울림 준비를 확인할까요?"))
+            assertFalse(has("제때 울리도록 권한과 음량을 확인하세요."), "later: no readiness sheet")
         }
     }
 
@@ -158,11 +158,11 @@ class StartAndResultUiTest {
         val nav = Navigator.start().apply { resetTo(Route.Result("a-1")) }
         val refused = wake.copy(next = NextRing(Instant.parse("2026-10-24T07:00:00Z"), failed = true))
         app(listOf(refused), onboarded = true, nav = nav) {
-            assertFalse(has("매일 07:00 알람을\n예약했어요"))
-            assertTrue(has("매일 07:00 알람을\n저장했어요"))
-            assertTrue(has("이 기기에 예약하지 못했어요. 준비 상태를 확인하고 다시 저장해 주세요."))
-            assertFalse(has("다음 울림 · 내일 07:00 (9시간 후)"))
-            assertTrue(has("울림 준비 확인하기"), "readiness is offered even after a non-first save")
+            assertFalse(has("매일 07:00 예약됨"))
+            assertTrue(has("매일 07:00 저장됨"))
+            assertTrue(has("예약에 실패했어요. 울림 준비를 확인하세요."))
+            assertFalse(has("내일 07:00 다음 울림"))
+            assertTrue(has("울림 준비 확인"), "readiness is offered even after a non-first save")
         }
     }
 
@@ -170,10 +170,10 @@ class StartAndResultUiTest {
         val engine = PreviewEngine.withIssues(emptySet(), clock)
         val nav = Navigator.start().apply { resetTo(Route.Result("a-1")) }
         app(listOf(wake), onboarded = true, nav = nav, engine = engine) {
-            onNodeWithText("1분 시험 울림 해보기").performClick()
+            onNodeWithText("1분 시험 울림").performClick()
             waitForIdle()
             assertEquals(listOf(true), engine.testRings)
-            assertTrue(has("1분 시험 울림 · 22:01에 울려요"), "22:00:00 + 60 s is already a whole minute")
+            assertTrue(has("22:01 시험 울림 예약"), "22:00:00 + 60 s is already a whole minute")
         }
         val gone = Navigator.start().apply { resetTo(Route.Result("deleted")) }
         app(listOf(wake), onboarded = true, nav = gone) {

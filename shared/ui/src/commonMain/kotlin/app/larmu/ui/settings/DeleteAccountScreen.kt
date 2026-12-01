@@ -57,35 +57,32 @@ import app.larmu.ui.platform.GroupSummary
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.RightsResult
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_del_failedBody
+import app.larmu.ui.resources.app_del_webToo
+import app.larmu.ui.resources.app_del_s3Sub
+import app.larmu.ui.resources.app_del_s2
 import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_ok
-import app.larmu.ui.resources.del_archive
+import app.larmu.ui.resources.app_del_archive
 import app.larmu.ui.resources.del_archiveCanPick
 import app.larmu.ui.resources.del_change
 import app.larmu.ui.resources.del_doneToast
 import app.larmu.ui.resources.del_exportFirst
 import app.larmu.ui.resources.del_failed
-import app.larmu.ui.resources.del_failedBody
 import app.larmu.ui.resources.del_heroSub
-import app.larmu.ui.resources.del_heroTitle
 import app.larmu.ui.resources.del_noBlock
 import app.larmu.ui.resources.del_ownedGroups
 import app.larmu.ui.resources.del_pick
 import app.larmu.ui.resources.del_reauthGo
 import app.larmu.ui.resources.del_s1
-import app.larmu.ui.resources.del_s1Sub
-import app.larmu.ui.resources.del_s2
 import app.larmu.ui.resources.del_s2Sub
 import app.larmu.ui.resources.del_s3
-import app.larmu.ui.resources.del_s3Sub
 import app.larmu.ui.resources.del_s4
 import app.larmu.ui.resources.del_s4Sub
 import app.larmu.ui.resources.del_split
-import app.larmu.ui.resources.del_splitB
 import app.larmu.ui.resources.del_statusTitle
 import app.larmu.ui.resources.del_title
-import app.larmu.ui.resources.del_webToo
 import app.larmu.ui.resources.del_what1
 import app.larmu.ui.resources.del_what2
 import app.larmu.ui.resources.del_what3
@@ -153,14 +150,14 @@ fun DeleteAccountScreen(onBack: () -> Unit, onExportFirst: () -> Unit, onDone: (
                 .semantics { heading() }, style = type.titleM)
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
                 GlassList(Modifier.padding(top = 8.dp)) {
-                    listOf(Triple(ApplyStatus.APPLIED, Res.string.del_s1, Res.string.del_s1Sub), Triple(ApplyStatus.APPLIED, Res.string.del_s2, Res.string.del_s2Sub),
-                        Triple(ApplyStatus.SAVED, Res.string.del_s3, Res.string.del_s3Sub), Triple(ApplyStatus.QUEUED, Res.string.del_s4, Res.string.del_s4Sub)).forEachIndexed { i, (s, t, sub) ->
+                    listOf(Triple(ApplyStatus.APPLIED, Res.string.del_s1, null), Triple(ApplyStatus.APPLIED, Res.string.app_del_s2, Res.string.del_s2Sub),
+                        Triple(ApplyStatus.SAVED, Res.string.del_s3, Res.string.app_del_s3Sub), Triple(ApplyStatus.QUEUED, Res.string.del_s4, Res.string.del_s4Sub)).forEachIndexed { i, (s, t, sub) ->
                         if (i > 0) Divider()
-                        ListRow(stringResource(t), stringResource(sub), leading = { ApplyStatusIcon(s, label = null) })
+                        ListRow(stringResource(t), sub?.let { stringResource(it) }, leading = { ApplyStatusIcon(s, label = null) })
                     }
                 }
-                Note(LarmuIcons.info, stringResource(Res.string.del_splitB), stringResource(Res.string.del_split), Modifier.padding(top = Dimens.section))
-                AppText(stringResource(Res.string.del_webToo), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = type.label.copy(fontWeight = FontWeight(400)), color = live.ink2)
+                Note(LarmuIcons.info, stringResource(Res.string.del_split), "", Modifier.padding(top = Dimens.section))
+                AppText(stringResource(Res.string.app_del_webToo), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = type.label.copy(fontWeight = FontWeight(400)), color = live.ink2)
                 LarmuButton(stringResource(Res.string.common_ok), { onDone(UiText.of(Res.string.del_doneToast)) }, Modifier.padding(top = Dimens.section).fillMaxWidth(), size = ButtonSize.LARGE)
             }
         }
@@ -169,14 +166,13 @@ fun DeleteAccountScreen(onBack: () -> Unit, onExportFirst: () -> Unit, onDone: (
     Column(Modifier.fillMaxSize()) {
         SubBar(stringResource(Res.string.del_title), onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
-            if (step == DeleteStep.FAILED) Note(LarmuIcons.wifiOff, stringResource(Res.string.del_failed) + " · ", stringResource(Res.string.del_failedBody), Modifier.padding(top = 8.dp))
+            if (step == DeleteStep.FAILED) Note(LarmuIcons.wifiOff, stringResource(Res.string.del_failed), stringResource(Res.string.app_del_failedBody), Modifier.padding(top = 8.dp))
             Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // css `.big-ic.danger`: a 72dp chip circle, the icon in the danger colour.
                 Box(Modifier.size(72.dp).background(LocalAppColors.current.chip, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(LarmuIcons.trash, contentDescription = null, size = 32.dp, tint = rememberColor(LocalAppColors.current.danger))
                 }
-                AppText(stringResource(Res.string.del_heroTitle), Modifier.padding(top = 10.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
-                AppText(stringResource(Res.string.del_heroSub), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
+                AppText(stringResource(Res.string.del_heroSub), Modifier.padding(top = 10.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             }
             Card(Modifier.padding(top = Dimens.section)) {
                 Rules(listOf(Res.string.del_what1, Res.string.del_what2, Res.string.del_what3, Res.string.del_what4).map { stringResource(it) })
@@ -190,7 +186,7 @@ fun DeleteAccountScreen(onBack: () -> Unit, onExportFirst: () -> Unit, onDone: (
                             h.to != null && h.picked -> LarmuText.del_toPicked(name = h.to.displayName).resolve()
                             h.to != null -> LarmuText.del_toSuccessor(name = h.to.displayName).resolve()
                             h.candidates.isNotEmpty() -> stringResource(Res.string.del_archiveCanPick)
-                            else -> stringResource(Res.string.del_archive)
+                            else -> stringResource(Res.string.app_del_archive)
                         }
                         ListRow(h.group.name, sub, leading = { GroupOrb(h.group.color, h.group.id, 32.dp) }, trailing = {
                             if (h.candidates.isNotEmpty()) LarmuButton(stringResource(if (h.picked) Res.string.del_change else Res.string.del_pick), { picking = h.group.id },
@@ -243,9 +239,9 @@ private fun PickSheet(h: Handover?, onPick: (String) -> Unit, onClose: () -> Uni
         val shown = h ?: return@LarmuBottomSheet
         var pick by rememberSaveable(shown.group.id) { mutableStateOf(shown.to?.userId) }
         val autoTag = stringResource(Res.string.own_autoTag)
-        SheetTitle(shown.group.name + " · " + title)
+        SheetTitle(LarmuText.app_del_pickTitle(name = shown.group.name).resolve())
         RadioList(shown.candidates.map { m ->
-            RadioOption(m.userId, m.displayName, stringResource(m.role.label) + if (m.userId == shown.to?.userId && !shown.picked) " · $autoTag" else "") {
+            RadioOption(m.userId, m.displayName, stringResource(m.role.label) + if (m.userId == shown.to?.userId && !shown.picked) " ($autoTag)" else "") {
                 GroupOrb(shown.group.color, shown.group.id, 32.dp, text = m.initial)
             }
         }, pick, { pick = it })
