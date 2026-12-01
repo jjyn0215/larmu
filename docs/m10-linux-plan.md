@@ -1,6 +1,7 @@
 # M10 Linux 데스크톱 클라이언트 — 구현 계획
 
 작성 2026-12-01(사용자 지시: "리눅스 클라이언트를 지금 계획해 제작에 들어간다"). 기준 PRD-SRS 개정 8: 1절 플랫폼 표, 3절 FR-024/FR-031, 4절 Desktop 화면, 6.3-9 지연 규칙, 6.5 Desktop, NFR-001/002/010/012, 10절 M10(Windows, Linux 먼저).
+플랫폼은 **Compose Desktop 확정**(사용자 결정 2026-12-01: Rust/Tauri는 공통 로직 복제 금지 규칙 때문에 기각). 로그인은 **QR 로그인 기본 + Google 브라우저 로그인 대안**(같은 날 사용자 결정, 5.1절).
 범위: **Linux x86_64 Compose Desktop 앱**. Windows는 같은 모듈에 어댑터만 추가하는 후속, macOS 화면 방식 결정과 arm64는 범위 밖(11절).
 계약: 실행 중이고 PC가 깨어 있을 때만 **최선 노력 울림**. 종료, 절전 중에는 울리지 않고, 깨어나면 6.3-9 지연 규칙. 정시 SLI 제외(NFR-002).
 
@@ -13,7 +14,7 @@
 | `:shared:client` | `jvm()` 타깃, `LarmuApi`, `OutboxSender`, `SessionAuth` | **SSE 리더 없음** → 추가 |
 | 엔진 | `androidApp/engine/EngineCore.kt`(1,685줄), `Ports.kt`, `sync/ServerContract.kt`, `LedgerOutboxStore.kt`는 `android.*` import 없음 | 데스크톱이 쓰려면 **새 공용 모듈로 이동**(복제 금지 규칙) |
 | 계정 | `AccountService`, `SessionStore`, `AccountLedger`, `IdTokens`가 `Activity`/`Context`에 묶임 | 플랫폼 무관 핵심만 이동, 저장소와 토큰 공급은 포트 |
-| 서버 기기 | `Platform.DESKTOP` 있음, Flyway V2 CHECK에 `DESKTOP` 포함, `POST /devices`가 DESKTOP 등록과 NATIVE 세션(90일)을 이미 발급, 기기 한도 계산도 플랫폼 무관 | **Flyway 불필요**. 단 `requireAndroidActor`가 DESKTOP을 403 `PLATFORM_NOT_SUPPORTED`로 막음(`/sync/acks`, 회차 행동) → 서버 변경 필요 |
+| 서버 기기 | `Platform.DESKTOP` 있음, Flyway V2 CHECK에 `DESKTOP` 포함, `POST /devices`가 DESKTOP 등록과 NATIVE 세션(90일)을 이미 발급, 기기 한도 계산도 플랫폼 무관 | 데스크톱 기기 자체는 **Flyway 불필요**(QR 로그인만 V9 필요, 5.1절). 단 `requireAndroidActor`가 DESKTOP을 403 `PLATFORM_NOT_SUPPORTED`로 막음(`/sync/acks`, 회차 행동) → 서버 변경 필요 |
 | 서버 실시간 | `GET /events` SSE가 Bearer(NATIVE) 허용, `session-revoked` 이벤트, 사용자당 SSE 3개 상한 | 데스크톱 동기화 경로로 사용. FCM 대상은 `platform='ANDROID'`만이라 데스크톱엔 FCM 없음(의도와 일치) |
 | 로컬 원장 | `reservation.api` CHECK가 `ALARM_CLOCK`, `ALLOW_WHILE_IDLE`만 | 데스크톱 예약 표시용 `IN_PROCESS` 추가 → SQLDelight v14 마이그레이션 |
 | 시간 규칙 | `RingingContract`(10분 울림, 10분 지연 창, 60분 만료), `Reconciler.decide`는 shared | 지연 규칙 그대로 재사용 |
@@ -79,10 +80,12 @@ Gradle 플래그: `enableDesktop` 기본값을 `enableAndroid`와 같게(현재 
 | 실행 보고, ACK | `POST /sync/acks`(적용 ACK, RINGING 실행 보고). 원격 스누즈의 "30초 이내 RINGING 증거"가 이 보고에 의존 |
 | 기기 등록 | `POST /devices` `platform=DESKTOP`, `capabilities=["bestEffort"]`, `engineVersion`, `tzdbVersion`(번들 JRE tzdata), `osVersion`(`/etc/os-release` PRETTY_NAME), `displayName` 기본 호스트 이름(G3 규칙). 설치 ID는 원장 파일에 생성 |
 | 기기 한도 | DESKTOP은 **알람 기기**: "알람 받을 기기" 확인 후 `alarmEnabled=true`, 무료 3대에 포함, 초과 시 422 `DEVICE_LIMIT_EXCEEDED` 기존 화면. 웹 로그인 상한(FR-031)과 무관(NATIVE 세션) |
-| 서버 변경 | ① `requireAndroidActor` → `requireNativeAlarmActor`(ANDROID 또는 DESKTOP, IOS는 계속 403): `/sync/acks`, 회차 행동(SELF, GROUP), `acks()` 내부. ② 세션 철회 시 `emitSessionRevoked`를 DESKTOP에도(durable 이벤트, FCM 행은 토큰 없으니 생기지 않음). ③ Flyway 없음, 웹 계약 골든 변화 없음 예상(테스트로 확인). 운영 배포는 별도 사용자 승인 후 `--no-deps` |
+| 서버 변경 | ① `requireAndroidActor` → `requireNativeAlarmActor`(ANDROID 또는 DESKTOP, IOS는 계속 403): `/sync/acks`, 회차 행동(SELF, GROUP), `acks()` 내부. ② 세션 철회 시 `emitSessionRevoked`를 DESKTOP에도(durable 이벤트, FCM 행은 토큰 없으니 생기지 않음). ③ 이 변경은 Flyway 없음(QR 페어링 테이블 V9는 5.1절 Q1), 웹 계약 골든 변화 없음 예상(테스트로 확인). 운영 배포는 별도 사용자 승인 후 `--no-deps` |
 | SSE 상한 | 사용자당 3개: 데스크톱 1 + 웹 탭 2. 넘으면 429 `SSE_LIMIT` → 데스크톱은 REST 폴링으로 내려가고 재시도(값 조정은 위험 표 참고) |
 
 ## 5. 인증
+
+로그인 화면은 QR(5.1)을 먼저 보이고, 아래에 "Google로 로그인"(이 절의 브라우저 경로)을 둔다. 브라우저 경로는 휴대폰이 없거나 로그인되지 않은 사람, 그리고 재인증이 필요한 작업(내보내기 다운로드, 계정 삭제, 서버 `REAUTH_REQUIRED`)에 쓴다.
 
 | 단계 | 내용 |
 |---|---|
@@ -96,6 +99,99 @@ Gradle 플래그: `enableDesktop` 기본값을 `enableAndroid`와 같게(현재 
 | 설정 주입 | 데스크톱 OAuth 클라이언트 ID/비밀, Firebase API 키는 gitignore된 로컬 파일 또는 Gradle 속성에서 빌드 시 주입. 설치형 앱의 클라이언트 비밀은 Google 기준 기밀 아님이지만 저장소에는 넣지 않음 |
 
 사용자 작업(구현과 분리): 12절.
+
+## 5.1 QR 로그인(사용자 결정 2026-12-01)
+
+흐름: 데스크톱이 페어링 요청을 만들고 QR과 확인 코드를 보인다. 이미 로그인된 Android 앱이 스캔하고, 사용자가 승인 화면에서 기기 정보를 확인한 뒤 코드를 골라 승인한다. 그러면 데스크톱이 자기만 가진 비밀로 결과를 받아 DESKTOP 기기 세션을 얻는다.
+
+```
+데스크톱                          서버                               Android(로그인됨)
+POST /pairings  ───────────────▶ PENDING 생성(2분)
+◀── pairingId, pollSecret, qrToken, code
+QR(https://larmu.app/pair#qrToken)와 code 표시
+GET /pairings/{id}?wait=25 ────▶ (long-poll)
+                                                ◀── POST /pairings/preview {qrToken}   스캔
+                                 SCANNED ──────────▶ 이름, OS, 같은 네트워크 여부, 시각, 코드 후보 3개
+◀── SCANNED("휴대폰에서 확인 중")
+                                                ◀── POST /pairings/approve {qrToken, code, alarmEnabled}
+                                 APPROVED(userId, 선택값)
+◀── APPROVED
+POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세션 발급, CONSUMED
+◀── DeviceLoginResponse(POST /devices와 같은 형태)
+```
+
+### 서버
+
+| 항목 | 설계 |
+|---|---|
+| 테이블 | **Flyway V9 필요**: `device_pairings`(id, qr_token_hash, poll_secret_hash, code, status `PENDING/SCANNED/APPROVED/REJECTED/CONSUMED/EXPIRED`, platform, installation_id, display_name, os_version, app_version, 등록 필드 JSON, requester_ip_ref(HMAC), approver_user_id, approver_device_id, alarm_enabled, created_at, expires_at, approved_at, consumed_at). 토큰은 초대 토큰처럼 HMAC만 저장 |
+| `POST /pairings`(무인증) | 본문은 `DeviceRegistration`에서 `idToken`을 뺀 것(`platform=DESKTOP`만 허용, IOS/ANDROID/WEB 400). 응답 `pairingId`, `qrToken`(256비트), `pollSecret`(256비트, 데스크톱만 보관), `code`(2자리 숫자), `expiresAt`(생성+2분) |
+| 대기 | `GET /pairings/{id}?wait=25`, 헤더 `Authorization: Pairing <pollSecret>`. 상태가 바뀌거나 25초면 응답. SSE 대신 long-poll(무인증 SSE 상한 관리 불필요, Caddy `/api/*` 그대로). 실패 시 2초 폴링 |
+| `POST /pairings/preview`(Android 세션) | `qrToken` → 데스크톱 이름, OS, 요청 시각, **같은 네트워크 여부**(데스크톱 생성 IP와 승인 요청 IP의 공인 IP 비교), 코드 후보 3개(정답 1개). 상태 `SCANNED`. 원래 IP는 응답하지 않음 |
+| `POST /pairings/approve`(Android 세션, 멱등 키) | `qrToken` + 고른 `code` + `alarmEnabled`. 코드가 틀리면 즉시 `REJECTED`(재사용 불가, 데스크톱은 새 QR). `alarmEnabled=true`면 이 시점에 기기 한도 검사(422 `DEVICE_LIMIT_EXCEEDED` → 휴대폰에 "알람 받지 않고 로그인" 선택지) |
+| `POST /pairings/{id}/complete`(pollSecret) | `APPROVED`일 때만 한 번. 사용자 행 잠금 아래 `registerDevice`와 같은 공용 함수(`loginDevice`)로 기기 행 생성/재사용, epoch 증가, 이전 세션 철회, 한도 재검사. 세션 토큰은 이 응답으로만 전달(서버에 평문 저장 안 함). 상태 `CONSUMED` |
+| `POST /pairings/{id}/cancel` | 데스크톱(pollSecret) 또는 승인자 세션, 거절도 여기 |
+| 승인자 | ANDROID NATIVE 세션만(웹, DESKTOP은 403 `PAIRING_APPROVER_UNSUPPORTED`). 서비스는 승인자 Principal을 받는 플랫폼 무관 함수라 나중에 웹 승인(세션 + CSRF)이나 데스크톱 승인으로 허용 범위만 넓히면 됨 |
+| 만료, 재사용 | 2분 TTL, 모든 전이는 조건부 갱신(`status` 비교) 1회, 만료 뒤 모든 호출 410 `PAIRING_EXPIRED`. Housekeeping이 24시간 뒤 행 삭제 |
+| 요청 한도 | `limitIp`: 생성 IP당 10회/10분, 대기 중 PENDING IP당 3개. preview/approve 사용자당 10회/10분. long-poll 동시 연결 전체 상한(기존 SSE 상한과 별도 값) |
+| 감사 | `PAIRING_CREATE`(IP는 HMAC 참조), `PAIRING_PREVIEW`, `PAIRING_APPROVE`, `PAIRING_REJECT`, `PAIRING_COMPLETE`(+ 기존 `DEVICE_LOGIN`), `PAIRING_EXPIRE` |
+| 알림 | complete 때 `notifyUserDevices`(기기 목록 갱신 힌트)와 사용자 이벤트 "새 PC가 로그인했어요"를 다른 기기 기기 화면에 반영 |
+| CSRF/Origin | 쿠키를 쓰지 않는 기기 API라 CSRF, `requireWebOrigin` 대상 아님. 웹 승인을 열 때만 웹 세션 규칙 적용 |
+| 계약 | 공용 DTO는 `:shared` protocol(`PairingCreate`, `PairingStatus`, `PairingPreview`, `PairingApprove`), `LarmuApi`에 메서드 추가, `WebContractTest` 골든 갱신 여부 확인 |
+
+### 보안
+
+| 위협 | 대응 |
+|---|---|
+| QR만 찍힌 경우(어깨너머, 사진) | QR 토큰만으로는 세션이 생기지 않음: 승인은 로그인된 휴대폰 세션, 세션 수령은 데스크톱만 가진 `pollSecret`이 필요. 2분 만료, 1회용 |
+| 피싱(공격자 PC의 QR을 피해자가 승인) | 승인 화면에 PC 이름, OS, 시각, **"다른 네트워크에서 요청했어요" 경고**(같은 네트워크면 표시 없음), 코드 고르기(무심코 누르는 승인 방지), 명시 버튼. 승인 뒤 기기 목록에 즉시 나타나고 기존 기기 삭제(세션 철회)로 끊을 수 있음 |
+| 반대 방향(공격자 휴대폰이 피해자 PC를 공격자 계정으로 로그인) | 로그인 직후 데스크톱에 계정 이름과 가린 이메일, "내 계정이 아니에요"(즉시 로그아웃) 표시 |
+| 무차별 대입 | 256비트 토큰, 2자리 코드는 1회 틀리면 폐기, IP/사용자 요청 한도 |
+| 로그 | 토큰, pollSecret, 세션 토큰은 로그와 감사 본문에 남기지 않음(기존 redaction 규칙) |
+| 대략 위치 | GeoIP DB가 없어 이번 범위는 같은 네트워크 여부만. 도시/국가 표시는 GeoIP 도입 결정 후(U13) |
+
+### Android 변경
+
+| 항목 | 결정 |
+|---|---|
+| 진입 | 기기 화면 "PC에서 로그인" → 스캐너. 시스템 카메라로 찍어도 되도록 App Links에 `/pair` 경로 추가(초대 링크와 같은 `larmu.app` assetlinks 재사용, fragment라 토큰은 서버 로그에 안 남음) |
+| 스캐너 | **권장 CameraX + zxing-core**(순수 Java, GMS 불필요, QR만 필요, 작음). ML Kit은 번들 모델이면 GMS 없이 되지만 ABI당 수 MB 증가, Google 코드 스캐너는 GMS 필요라 J2 Pro(Lineage, GMS 없음)에서 불가 → 제외 |
+| 권한 | `CAMERA` 런타임 권한을 스캐너를 열 때만 요청, `uses-feature camera required=false`. 거부 시 "시스템 카메라로 찍어도 돼요" 한 줄. 프레임은 기기 안에서만 해석(데이터 보안 양식 갱신) |
+| 화면 | 공통 UI(`:shared:ui`)에 승인 화면, 스캐너는 `QrScanPort` 포트(Android 구현만). 문구는 짧게: 제목 "이 PC에 로그인할까요?", PC 이름과 OS, 시각, 경고 한 줄, 코드 3개, "이 PC에서도 알람 받기" 토글, 승인/거절 |
+| 결과 | 승인 뒤 "PC에 로그인했어요", 한도 초과면 "알람 받지 않고 로그인" 선택지. 비로그인 앱은 "먼저 로그인하세요" |
+| 시험 기기 | J2 Pro는 GMS 없이 Google 로그인이 안 되므로 debug dev 인증으로 스캐너, 승인만 확인 |
+
+### 데스크톱 변경
+
+| 항목 | 결정 |
+|---|---|
+| QR 렌더 | zxing-core `QRCodeWriter` → Compose `ImageBitmap`(desktopApp, 오류 정정 M, 여백 4모듈, 밝은 배경 고정 대비) |
+| 화면 | QR, 큰 확인 코드, 남은 시간 막대(숫자 초 카운트다운 없이), 상태 한 줄("휴대폰으로 스캔하세요" → "휴대폰에서 확인 중" → 로그인됨). 아래 "Google로 로그인" |
+| 갱신 | 만료 10초 전에 창이 보이면 새 요청으로 교체, 창이 숨겨지면 대기 중단(요청 낭비 방지). 거절, 코드 불일치, 만료는 새 QR로 |
+| 저장 | 받은 세션 토큰은 5절 저장 규칙(Secret Service 또는 600 파일) |
+| 세션 수명 | QR 세션은 Firebase 토큰이 없어 Android처럼 조용히 다시 로그인할 수 없음 → U14(권장: DESKTOP 세션 갱신 엔드포인트) |
+| 재인증 작업 | 내보내기 다운로드, 계정 삭제는 "Google로 다시 확인"(브라우저 경로)으로. 원치 않으면 휴대폰에서 하도록 안내 |
+
+### 기기 한도, 세션 철회와의 관계
+
+| 상황 | 동작 |
+|---|---|
+| 한도 | QR로 로그인해도 같은 DESKTOP 기기 행. 알람 받기를 켜면 무료 3대에 포함, 끄면 미포함(나중에 기기 화면에서 켤 때 검사). 웹 로그인 상한(FR-031)과 무관 |
+| 같은 PC 재페어링 | 같은 `installationId` → 같은 기기 행, epoch 증가, 이전 세션 철회 |
+| 승인한 휴대폰 로그아웃/철회 | 데스크톱 세션은 독립이라 유지. 계정 전체 로그아웃(account epoch)이면 함께 끝남 |
+| 데스크톱 철회 | 기기 목록 삭제 → 기존 `revokeDevice`, SSE `session-revoked`(L3에서 DESKTOP 이벤트 추가) |
+
+### PRD 개정 필요(개정 10 후보, README에 결정 기록)
+
+| 위치 | 내용 |
+|---|---|
+| 3절 FR | 새 FR "PC QR 로그인(P2)": G 로그인된 Android / W PC QR 스캔과 코드 선택 승인 / T PC가 DESKTOP 기기로 로그인, 2분 1회용, 거절 또는 만료 시 세션 없음 |
+| 4절 화면 | Desktop 로그인 화면(QR 기본, Google 대안), Android 기기 화면의 "PC에서 로그인"과 승인 화면 |
+| 7.1 API 표 | `/pairings` 5개 엔드포인트, 무인증 생성과 pollSecret 인증 |
+| 7.2 보안 | QR 탈취, 피싱 대응, 요청 한도, 감사 항목, "단말 인증 SDK 없는 세션 발급 경로"(Google 단독 로그인 원칙의 예외: 계정 생성은 여전히 Google만, QR은 기존 계정의 기기 추가만) |
+| 8절 데이터 | `device_pairings` 보존 24시간 |
+| 6.5 Desktop | 로그인 방식과 QR 세션 수명 |
+| 개인정보 | 카메라 사용(기기 안에서만 해석), 요청 IP 비교만 하고 저장은 HMAC |
 
 ## 6. 패키징, 배포
 
@@ -130,6 +226,7 @@ Gradle 플래그: `enableDesktop` 기본값을 `enableAndroid`와 같게(현재 
 | 엔진 단위 | 이동한 `EngineCoreTest` 등 + 데스크톱 스케줄러: 가짜 시계로 정시, 절전 점프(5분/15분/2시간), 시계 앞뒤 변경, 지연 울림 한 번, 10분 종료, 스누즈가 절전을 넘을 때, 두 번째 인스턴스 | LXC `:shared:engine:jvmTest`, `:desktopApp:test` |
 | D-Bus | 사설 `dbus-daemon --session`에 모의 알림 서버, 모의 logind(`PrepareForSleep` 송신)를 띄워 어댑터 시험(시스템 버스 이름은 주소 주입으로 대체) | LXC |
 | 인증 | PKCE, state 불일치, loopback 파서, ktor mock 토큰/Identity Toolkit, 파일 600 확인, Secret Service 없음 대체 | LXC |
+| QR 로그인 | 서버: 생성/대기/preview/approve/complete 전이, 2분 만료, 재사용 410, 코드 불일치 폐기, pollSecret 없는 complete 401, 한도 422와 "알람 받지 않고" 경로, 같은 installationId 재페어링, IP/사용자 한도, 감사 행, 승인자 플랫폼 제한. Android: 스캐너 해석(정적 QR 이미지), 승인 화면 UI, 권한 거부. 데스크톱: QR 렌더 왕복 해석(zxing 디코더), 갱신과 만료 표시 | LXC `:server:test`, `:androidApp:testDebugUnitTest`, `:shared:ui:desktopTest`, `:desktopApp:test`. 실제 카메라 스캔은 실기기 |
 | 동기화 | `EventStream` 파서(재연결, `Last-Event-ID`, `session-revoked`), `:server:test`에 DESKTOP acks/행동 허용, IOS 403 유지, 세션 철회 이벤트 | LXC |
 | UI | `:shared:ui:desktopTest` 회귀 + 울림 창, 준비 상태 데스크톱 항목 | LXC(헤드리스) |
 | fixture(NFR-012) | 데스크톱은 서버와 같은 JVM 경로라 `:shared:jvmTest`가 같은 결과를 보증. 추가로 배포 런타임(jlink JRE)의 tzdata 버전을 등록에 보내고, `:desktopApp:test`에서 공통 fixture 러너 1회(12절 U9 승인 시) | LXC |
@@ -145,18 +242,21 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | L1 | `:shared:engine` 신설, `EngineCore`/엔진 포트/`ServerContract`/`LedgerOutboxStore` 이동(내용 무변경, 패키지 유지), 관련 테스트 이동, androidApp 의존 추가, 경계 검사 | `./gradlew :shared:engine:jvmTest :androidApp:testDebugUnitTest :androidApp:assembleDebug`(APK 경계 포함) | L |
 | L2 | 계정 핵심 이동: `AccountCore`(세션 시작, 갱신, 철회 순서), `IdTokenSource`의 `Activity`를 불투명 `SignInHost`로, `SessionStore`/`AccountLedger` 인터페이스화(Android 구현은 남김), `firebaseToken` 공유 | L1과 같음 | M |
 | L3 | 서버: `requireNativeAlarmActor`(DESKTOP 허용), DESKTOP 세션 철회 이벤트, 테스트(DESKTOP acks/SELF/GROUP 허용, IOS 403 유지) | `./gradlew :server:test` 직후 `pnpm -C web test:contract`, `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .` | S |
+| Q1 | **서버 페어링 API**: Flyway V9 `device_pairings`, `/pairings` 5개, `loginDevice` 공용 함수 추출(`registerDevice`와 공유), 한도, 감사, Housekeeping 삭제, protocol DTO와 `LarmuApi` 메서드 | `./gradlew :shared:jvmTest :shared:client:jvmTest :server:test` 직후 `pnpm -C web test:contract`, 서버 이미지 빌드 | M |
+| Q2 | **Android 승인**: CameraX + zxing-core 스캐너(`QrScanPort`), App Links `/pair`, 공통 승인 화면과 문구(ui-contract 절차), 기기 화면 진입, 카메라 권한 | `node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs && pnpm -C web test:gen`, `./gradlew :shared:ui:desktopTest :androidApp:testDebugUnitTest :androidApp:assembleDebug`. 실기기(S24+, A40, K11) 스캔은 Q3 뒤 | M |
 | L4 | storage v14: `ReservationApi.IN_PROCESS`(CHECK 재작성 마이그레이션), 마이그레이션 시험 | `./gradlew :shared:storage:jvmTest :shared:testAndroidHostTest :androidApp:testDebugUnitTest` | S |
 | L5 | `:desktopApp` 골격: settings 플래그, `main()`, 원장 경로, 단일 인스턴스, 데스크톱 `PlatformPorts`(로그인 전 로컬 알람까지), `PreviewPorts` → desktopTest 이동, `checkDesktopBoundary`, 서버 BoundaryTest/APK 검사 갱신 | `./gradlew :desktopApp:test :desktopApp:checkDesktopBoundary :shared:ui:desktopTest -PenableAndroid=false -PenableDesktop=true`, `./gradlew :androidApp:assembleDebug` | M |
 | L6 | 엔진 어댑터: `InProcessScheduler`, `EngineEnv`(boot_id, uptime), 점프 감지, logind 신호(dbus-java, JDK 유닉스 소켓 전송), 대사 트리거 | `./gradlew :desktopApp:test`(가짜 시계, 사설 D-Bus) | M |
 | L7a | shared/ui: 데스크톱 준비 상태 항목, 문구(ui-contract 절차) | `node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs && pnpm -C web test:gen`, `./gradlew :shared:ui:desktopTest`, `:androidApp:assembleDebug` | S |
 | L7b | 울림 표시: 울림 창, 오디오(Clip + 외부 대체), D-Bus 알림 액션, 잠금 감지, 시험 울림, 볼륨/방해금지 점검 | `./gradlew :desktopApp:test` | M |
 | L8 | 인증: loopback OAuth PKCE, Identity Toolkit, refresh 갱신, Secret Service/600 파일, devAuth | `./gradlew :desktopApp:test :desktopApp:checkDesktopBoundary` | M |
+| Q3 | **데스크톱 QR 화면**: 로그인 화면(QR 기본, Google 대안), QR 렌더, long-poll 대기, 갱신/만료, complete 후 세션 저장, "내 계정이 아니에요" | `./gradlew :desktopApp:test :desktopApp:checkDesktopBoundary`. 로컬 서버(dev 인증) + Android debug로 수동 왕복 | M |
 | L9 | 동기화: `:shared:client` `EventStream`, 데스크톱 SyncLoop(SSE, REST 백업, 410, acks/실행 보고, outbox), DESKTOP 기기 등록과 한도 처리 | `./gradlew :shared:client:jvmTest :desktopApp:test`. 선택: 로컬 서버(dev 인증) 대상 수동 e2e | M |
 | L10 | 상주, 자동 시작: 창 닫기 동작, 트레이(없을 때 안내), XDG autostart 토글, `--background` | `./gradlew :desktopApp:test` | S |
 | L11 | 패키징: 아이콘 렌더 태스크, `.desktop`, Deb, AppImage 태스크, `SHA256SUMS`, `--self-check`, 크기 실측 | `./gradlew :desktopApp:packageDeb`, `dpkg-deb -I/-c`, 풀어서 `--self-check` | M |
 | L12 | 문서: README M10 절(결정, 한계, 크기), AGENTS.md(모듈 규칙, 검증 명령), `docs/m10-linux-verification.md` 실기 체크리스트, PRD 다른 결정 기록 | 문서 검토 | S |
 
-L3은 L1과 독립이라 먼저 해도 된다. 서버 운영 반영(배포)은 L9 실기 검증 전에 사용자 승인으로 한 번.
+순서: L1 → L2 → L3 → **Q1(서버 페어링 API) → Q2(Android 승인)** → L4 → L5 → L6 → L7a → L7b → L8 → **Q3(데스크톱 QR 화면)** → L9 → L10 → L11 → L12. Q1은 L1, L2와 독립이라 L3 바로 뒤에 두고, Q2는 Q1의 DTO와 서버 테스트가 끝난 뒤, Q3는 데스크톱 골격(L5)과 토큰 저장(L8) 뒤. 서버 운영 반영(L3 + Q1, Flyway V9 실행 포함)은 Q3 실기 왕복 전에 사용자 승인으로 한 번.
 
 ## 10. 위험
 
@@ -170,6 +270,9 @@ L3은 L1과 독립이라 먼저 해도 된다. 서버 운영 반영(배포)은 L
 | 자동 시작과 수동 실행 겹침 | 두 번 울림, 원장 경합 | 파일 잠금 단일 인스턴스 |
 | SSE 사용자당 3개 상한 | 웹 탭 여러 개와 경합 시 데스크톱 실시간 끊김 | REST 백업으로 내려감. 실측 후 상한 4 상향 여부 결정(서버 변경) |
 | Firebase API 키가 Android 앱 제한 | 데스크톱 `signInWithIdp` 403 | 사용자 작업 W2로 확인, 필요 시 Identity Toolkit 전용 키 |
+| QR 피싱(공격자 PC QR을 피해자가 승인) | 계정 세션 탈취 | 다른 네트워크 경고, PC 이름/OS/시각, 코드 고르기, 2분 1회용, 기기 목록 즉시 반영과 삭제. 남는 위험은 PRD 7.2에 명시 |
+| QR 세션은 조용한 재로그인 불가 | 90일 뒤 동기화 끊김(울림은 로컬 원장으로 계속) | U14 갱신 엔드포인트 또는 만료 7일 전 준비 상태 표시 |
+| 페어링 무인증 생성 남용 | 서버 행, 연결 증가 | IP 한도, IP당 PENDING 3개, long-poll 전체 상한, 24시간 삭제 |
 | 키링 없음(경량 WM) | 토큰이 파일에 저장 | 600 권한, 화면 표시, 로그아웃 시 삭제 |
 | 패키지 크기, LXC 메모리 | 빌드 실패, 공유 자원 압박 | 순차 실행, desktopTest 30분 제한 유지, 크기 실측 기록 |
 | JVM 기본 시간대 캐시 | 표시 시각 오래됨(울림 시각은 불변) | 시간대 변경 감지 후 재설정 |
@@ -189,6 +292,11 @@ L3은 L1과 독립이라 먼저 해도 된다. 서버 운영 반영(배포)은 L
 | U9 | 공통 fixture 러너를 `:desktopApp` 테스트에 연결 | 허용(테스트 전용, 배포물 부재를 경계 검사로 보증), AGENTS.md 갱신 | `:shared:jvmTest`만으로 갈음 |
 | U10 | 이 LXC에 Xvfb 설치(sudo apt) | 설치해 창 스모크 스크린샷 자동화 | 설치 없이 헤드리스 UI 테스트 + 실기만 |
 | U11 | 토큰 저장 | Secret Service 우선, 없으면 600 파일 | 파일만, 또는 키링 없으면 로그인 거부 |
+| U12 | 승인 화면 확인 방식 | 코드 3개 중 PC 화면 코드 고르기 | 코드 눈으로 대조 후 승인 버튼만(빠르지만 무심코 승인 위험) |
+| U13 | 승인 화면 "대략 위치" | 같은 네트워크 여부만(GeoIP 없음) | GeoIP DB 도입해 국가/도시 표시(라이선스, 서버 용량 검토 필요) |
+| U14 | QR 세션 수명 | DESKTOP 세션 갱신 엔드포인트(유효 토큰으로 새 토큰, 이전 토큰 즉시 무효, Flyway 불필요) | 90일 만료 시 QR 다시 스캔 |
+| U15 | 스캐너 | CameraX + zxing-core | ML Kit 번들 모델(인식률 좋음, APK 증가), 앱 내 스캐너 없이 시스템 카메라 + App Links만 |
+| U16 | QR 승인 가능 주체 | 이번엔 Android만, 웹 승인은 서비스 함수만 준비 | 웹(로그인된 브라우저)도 바로 허용 |
 
 ## 12. 사용자 작업 항목
 
@@ -197,5 +305,5 @@ L3은 L1과 독립이라 먼저 해도 된다. 서버 운영 반영(배포)은 L
 | W1 | Google Cloud 콘솔(프로젝트 letsalarm-dev)에서 OAuth 클라이언트 유형 **데스크톱 앱** 생성, 클라이언트 ID와 비밀을 저장소 밖 로컬 파일로 전달 | L8 |
 | W2 | Firebase 웹 API 키의 제한 확인(Android 앱 제한이면 Identity Toolkit API 허용 키 추가). Firebase Authentication Google 제공자가 같은 프로젝트 클라이언트를 받는지 첫 로그인으로 확인 | L8 |
 | W3 | 실기 Linux PC: 최소 Ubuntu 24.04 GNOME(Wayland) 1대, 가능하면 KDE 또는 X11 1대. 절전 복귀 시험 가능해야 함 | L9 이후 |
-| W4 | L3 서버 변경의 oracle-test3 배포 승인(`--no-deps`, letsalarm만) | L9 실기 전 |
-| W5 | U1~U11 결정 | L5 착수 전(U3은 L3 전) |
+| W4 | L3와 Q1 서버 변경의 oracle-test3 배포 승인(`--no-deps`, letsalarm만, **Flyway V9 운영 DB 실행 포함**) | Q3 실기 왕복 전 |
+| W5 | U1~U16 결정 | L5 착수 전(U3은 L3 전, U12~U16은 Q1 전) |
