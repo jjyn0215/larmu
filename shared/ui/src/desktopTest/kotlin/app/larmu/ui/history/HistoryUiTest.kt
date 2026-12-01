@@ -1,5 +1,7 @@
 package app.larmu.ui.history
 
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
@@ -147,30 +149,39 @@ class HistoryUiTest {
         waitForIdle()
     }
 
+    /** One row (merged for TalkBack) that has all [parts] among its texts. */
+    private fun SkikoComposeUiTest.row(vararg parts: String) = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+        .any { n -> val texts = n.config[SemanticsProperties.Text].map { it.text }; parts.all { it in texts } }
+
     @Test fun theHistoryReadsEachLineAndFilters() = withLocale("ko") {
         val history = PreviewHistory(device = lines)
         app(history) {
             assertTrue(history.refreshes >= 1, "read again whenever 기록 shows")
-            assertTrue(has("최근 7일 · 이 기기") && has("오늘") && has("어제"))
-            assertTrue(has("스누즈 · 출근") && has("2회째 · 10분 · 그룹 전체 · 그룹 전송: 연결되면"))
-            assertTrue(has("해제 · 출근") && has("이 기기만"))
-            assertTrue(has("그룹 명령 적용 · 스터디") && has("다른 멤버의 해제 · 보낸 사람 비공개 · 내 응답 아님"))
-            assertTrue(has("결과 미확인 · 스터디") && has("태블릿에서 결과를 받지 못했어요"))
-            assertTrue(has("자동 종료 · 운동") && has("10분 동안 응답 없음"))
-            assertTrue(has("시험 울림 · 1분 시험 울림") && has("소리 들림 확인"))
+            assertTrue(has("최근 7일 (이 기기)") && has("오늘") && has("어제"))
+            // copy-diet 3 B: what, which alarm and the details are separate pieces of one row, no dot.
+            assertTrue(row("스누즈", "출근", "2회째 10분 스누즈", "그룹 전체", "그룹 전송: 연결되면"))
+            assertTrue(row("해제", "출근", "이 기기만"))
+            assertTrue(row("그룹 조작 적용", "스터디", "다른 멤버가 해제"))
+            assertTrue(row("결과 미확인", "스터디", "태블릿 결과 미확인"))
+            assertTrue(row("자동 종료", "운동", "10분 동안 응답 없음"))
+            assertTrue(row("시험 울림", "1분 시험 울림", "소리 확인"))
             assertTrue(onAllNodes(hasContentDescription("출처: 계정")).fetchSemanticsNodes().size == 1 && onAllNodes(hasContentDescription("출처: 이 기기")).fetchSemanticsNodes().size == 5)
-            assertTrue(has("‘그룹 명령 적용’은 다른 멤버가 보낸", substring = true))
+            onNodeWithContentDescription("그룹 조작 적용 도움말").performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(has("다른 멤버가 보낸 해제나 스누즈가", substring = true), "what a group action means, in the help")
+            onNodeWithText("닫기").performClick()
+            waitForIdle()
             chip("자동 종료")
-            assertTrue(has("자동 종료 · 운동") && has("결과 미확인 · 스터디"), "결과 미확인 goes with 자동 종료")
-            assertFalse(has("스누즈 · 출근") || has("시험 울림 · 1분 시험 울림"))
+            assertTrue(row("자동 종료", "운동") && row("결과 미확인", "스터디"), "결과 미확인 goes with 자동 종료")
+            assertFalse(row("스누즈", "출근") || row("시험 울림", "1분 시험 울림"))
             chip("시험")
-            assertTrue(has("소리 들림 확인") && !has("해제 · 출근"))
+            assertTrue(row("시험 울림", "소리 확인") && !row("해제", "출근"))
         }
     }
 
     @Test fun nothingYetSaysWhatWillShowHere() = withLocale("ko") {
         app(PreviewHistory()) {
-            assertTrue(has("기록이 없어요") && has("알람을 해제하거나 스누즈하면 여기에 남아요."))
+            assertTrue(has("기록이 없어요") && !has("알람을 해제하거나 스누즈하면 여기에 남아요."), "copy-diet: the title only")
         }
     }
 }

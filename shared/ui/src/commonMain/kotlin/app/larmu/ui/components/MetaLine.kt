@@ -7,7 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorProducer
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.icons.Icon
@@ -35,7 +34,8 @@ fun MetaRow(modifier: Modifier = Modifier, center: Boolean = false, content: @Co
 /** One piece of a [MetaRow]: a decorative [icon] leads the words; [color] defaults to the secondary ink. */
 @Composable
 fun MetaText(text: String, modifier: Modifier = Modifier, icon: LarmuIcon? = null, color: ColorProducer = LocalLiveColors.current.ink2, iconTint: ColorProducer = color) {
-    Row(modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    // No merging of its own: the icon is decoration, and a row that merges (a card, a history line) reads these words in order.
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         icon?.let { Icon(it, contentDescription = null, size = 14.dp, tint = iconTint) }
         AppText(text, Modifier.weight(1f, fill = false), style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(500)), color = color)
     }
@@ -48,7 +48,7 @@ fun MetaText(text: String, modifier: Modifier = Modifier, icon: LarmuIcon? = nul
  */
 @Composable
 fun StateText(text: String, status: ApplyStatus?, modifier: Modifier = Modifier) {
-    Row(modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         // Not an apply state (a conflict, a consent the server refused): the warning sign in the warning colour.
         if (status != null) ApplyStatusIcon(status, size = 16.dp, label = null)
         else Icon(LarmuIcons.alert, contentDescription = null, size = 16.dp, tint = rememberColor(LocalAppColors.current.warn))
