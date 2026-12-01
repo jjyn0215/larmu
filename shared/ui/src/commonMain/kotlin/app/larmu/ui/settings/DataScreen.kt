@@ -199,7 +199,7 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
                         phase = if (ok) ExportPhase.READY_LOCAL else ExportPhase.FAILED
                         if (ok) say(UiText.of(Res.string.data_exportedLocal))
                     }
-                }, Modifier.padding(top = 14.dp).fillMaxWidth(), icon = LarmuIcons.download, enabled = phase != ExportPhase.PREPARING)
+                }, Modifier.padding(top = if (phase != null) 14.dp else 0.dp).fillMaxWidth(), icon = LarmuIcons.download, enabled = phase != ExportPhase.PREPARING)
             }
             SectionTitle(stringResource(Res.string.data_delete), modifier = Modifier.padding(top = Dimens.section))
             GlassList {

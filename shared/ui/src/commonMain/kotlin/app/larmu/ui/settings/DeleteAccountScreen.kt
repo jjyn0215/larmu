@@ -64,7 +64,7 @@ import app.larmu.ui.resources.app_del_s2
 import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_ok
-import app.larmu.ui.resources.del_archive
+import app.larmu.ui.resources.app_del_archive
 import app.larmu.ui.resources.del_archiveCanPick
 import app.larmu.ui.resources.del_change
 import app.larmu.ui.resources.del_doneToast
@@ -186,7 +186,7 @@ fun DeleteAccountScreen(onBack: () -> Unit, onExportFirst: () -> Unit, onDone: (
                             h.to != null && h.picked -> LarmuText.del_toPicked(name = h.to.displayName).resolve()
                             h.to != null -> LarmuText.del_toSuccessor(name = h.to.displayName).resolve()
                             h.candidates.isNotEmpty() -> stringResource(Res.string.del_archiveCanPick)
-                            else -> stringResource(Res.string.del_archive)
+                            else -> stringResource(Res.string.app_del_archive)
                         }
                         ListRow(h.group.name, sub, leading = { GroupOrb(h.group.color, h.group.id, 32.dp) }, trailing = {
                             if (h.candidates.isNotEmpty()) LarmuButton(stringResource(if (h.picked) Res.string.del_change else Res.string.del_pick), { picking = h.group.id },

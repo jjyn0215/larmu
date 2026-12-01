@@ -161,12 +161,12 @@ class HistoryUiTest {
             // copy-diet 3 B: what, which alarm and the details are separate pieces of one row, no dot.
             assertTrue(row("스누즈", "출근", "2회째 10분 스누즈", "그룹 전체", "그룹 전송: 연결되면"))
             assertTrue(row("해제", "출근", "이 기기만"))
-            assertTrue(row("그룹 조작 적용", "스터디", "다른 멤버가 해제"))
+            assertTrue(row("그룹 명령 적용", "스터디", "다른 멤버가 해제"))
             assertTrue(row("결과 미확인", "스터디", "태블릿 결과 미확인"))
             assertTrue(row("자동 종료", "운동", "10분 동안 응답 없음"))
             assertTrue(row("시험 울림", "1분 시험 울림", "소리 확인"))
             assertTrue(onAllNodes(hasContentDescription("출처: 계정")).fetchSemanticsNodes().size == 1 && onAllNodes(hasContentDescription("출처: 이 기기")).fetchSemanticsNodes().size == 5)
-            onNodeWithContentDescription("그룹 조작 적용 도움말").performScrollTo().performClick()
+            onNodeWithContentDescription("그룹 명령 적용 도움말").performScrollTo().performClick() // by the filters
             waitForIdle()
             assertTrue(has("다른 멤버가 보낸 해제나 스누즈가", substring = true), "what a group action means, in the help")
             onNodeWithText("닫기").performClick()

@@ -131,9 +131,13 @@ fun ColumnScope.HistoryScreen() {
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
     val label = stringResource(Res.string.hist_filter)
-    FlowRow(Modifier.padding(top = 14.dp).semantics { contentDescription = label }.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HistoryFilter.entries.forEach { f -> FilterChip(stringResource(f.label), f == filter) { filter = f } }
+    // The filters, and next to them what a group command in my history means (copy-diet 4: on demand, by the 그룹 명령 chip).
+    Row(Modifier.padding(top = 14.dp).fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        FlowRow(Modifier.weight(1f).semantics { contentDescription = label }.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HistoryFilter.entries.forEach { f -> FilterChip(stringResource(f.label), f == filter) { filter = f } }
+        }
+        HelpButton(stringResource(Res.string.hist_k_applied), listOf(stringResource(Res.string.hist_appliedNote)))
     }
     val shown = entries.filter { filter.shows(it.kind) }
     if (shown.isEmpty()) {
@@ -150,12 +154,6 @@ fun ColumnScope.HistoryScreen() {
                 if (i > 0) Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalAppColors.current.line))
                 HistoryRow(e)
             }
-        }
-    }
-    // copy-diet 4: what a group action in my history means, on demand (it used to close the screen as a paragraph).
-    if (entries.any { it.kind == HistoryKind.APPLIED }) {
-        Row(Modifier.fillMaxWidth().padding(top = Dimens.section), horizontalArrangement = Arrangement.End) {
-            HelpButton(stringResource(Res.string.hist_k_applied), listOf(stringResource(Res.string.hist_appliedNote)))
         }
     }
 }

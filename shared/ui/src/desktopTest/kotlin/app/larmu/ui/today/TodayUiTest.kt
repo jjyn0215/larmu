@@ -148,6 +148,10 @@ class TodayUiTest {
             assertTrue(has("울림 설정 2개 확인") && has("정확한 알람, 알림"), "design order: exact, notif")
             assertTrue(has("적용 실패"))
             assertTrue(has("Los Angeles 기준") && has("UTC 16:00"), "the other zone's alarm in device time, two pieces")
+            // The card is one TalkBack node: what its quiet line says is in its name (the exception, another zone, a snooze).
+            val names = onAllNodes(hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes().map { it.accessibleName }
+            assertTrue(names.any { "LA call" in it && "적용 실패" in it && "Los Angeles 기준" in it && "UTC 16:00" in it }, "the failed card reads its exception: $names")
+            assertTrue(names.any { "Gym" in it && "22:09에 다시 울림" in it }, "the snoozed card reads when it rings again: $names")
             noDots()
             assertTrue(has("서머타임 종료 11월 1일 (일)"), "LA falls back on 1 Nov")
             onAllNodes(hasText("그룹") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))[0].performClick()

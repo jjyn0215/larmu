@@ -278,23 +278,36 @@ private fun CardMeta(item: AlarmItem, days: String, wall: WallClock, format: Tim
  */
 @Composable
 private fun StateMeta(item: AlarmItem, wall: WallClock, format: TimeFormat) {
-    when {
-        item.sync == AlarmSync.FAILED -> StateText(stringResource(Res.string.badge_applyFail), ApplyStatus.FAILED)
-        item.sync == AlarmSync.CONFLICT -> StateText(stringResource(Res.string.app_badge_conflict), null)
-        item.consentRejected -> StateText(stringResource(Res.string.badge_consentRejected), null)
-        item.remoteUnconfirmed -> StateText(stringResource(Res.string.badge_remoteUnconfirmed), ApplyStatus.UNKNOWN)
-        item.sync == AlarmSync.WAITING -> StateText(stringResource(Res.string.badge_syncWait), ApplyStatus.QUEUED)
-    }
-    if (item.zoneId == wall.zone.id) return
+    exceptionOf(item)?.let { (text, status) -> StateText(stringResource(text), status) }
+    val zone = zoneWords(item, wall, format) ?: return
+    MetaText(zone.zone, icon = LarmuIcons.globe)
+    MetaText(zone.here)
+    zone.dst?.let { MetaText(it, icon = LarmuIcons.clock, iconTint = rememberColor(LocalAppColors.current.warn)) }
+}
+
+/** The one exception a card or the hero shows, most urgent first, never merged into another (with its status icon, or the warning sign). */
+private fun exceptionOf(item: AlarmItem): Pair<StringResource, ApplyStatus?>? = when {
+    item.sync == AlarmSync.FAILED -> Res.string.badge_applyFail to ApplyStatus.FAILED
+    item.sync == AlarmSync.CONFLICT -> Res.string.app_badge_conflict to null
+    item.consentRejected -> Res.string.badge_consentRejected to null
+    item.remoteUnconfirmed -> Res.string.badge_remoteUnconfirmed to ApplyStatus.UNKNOWN
+    item.sync == AlarmSync.WAITING -> Res.string.badge_syncWait to ApplyStatus.QUEUED
+    else -> null
+}
+
+private class ZoneWords(val zone: String, val here: String, val dst: String?)
+
+/** For an alarm in another zone: its zone, its time here, and a DST change within 14 days; null in this device's zone. */
+@Composable
+private fun zoneWords(item: AlarmItem, wall: WallClock, format: TimeFormat): ZoneWords? {
+    if (item.zoneId == wall.zone.id) return null
     val here = item.next?.let { format.text(it.at.toLocalDateTime(wall.zone).time) } ?: "—"
-    MetaText(LarmuText.app_today_tzZone(zone = zoneText(item.zoneId)).resolve(), icon = LarmuIcons.globe)
-    MetaText(LarmuText.app_today_tzHere(here = zoneText(wall.zone.id), time = here).resolve())
-    val change = remember(item.zoneId, wall.now) { dstChange(item.zoneId, wall.now) } ?: return
-    val date = dayText(change.at.toLocalDateTime(wall.zone).date, wall.date)
-    MetaText(
-        (if (change.deltaMinutes < 0) LarmuText.badge_dstEnd(date = date) else LarmuText.badge_dstStart(date = date)).resolve(),
-        icon = LarmuIcons.clock, iconTint = rememberColor(LocalAppColors.current.warn),
-    )
+    val change = remember(item.zoneId, wall.now) { dstChange(item.zoneId, wall.now) }
+    val dst = change?.let {
+        val date = dayText(it.at.toLocalDateTime(wall.zone).date, wall.date)
+        (if (it.deltaMinutes < 0) LarmuText.badge_dstEnd(date = date) else LarmuText.badge_dstStart(date = date)).resolve()
+    }
+    return ZoneWords(LarmuText.app_today_tzZone(zone = zoneText(item.zoneId)).resolve(), LarmuText.app_today_tzHere(here = zoneText(wall.zone.id), time = here).resolve(), dst)
 }
 
 /** css `.ready-strip`: how many things to check with their names (alert); not drawn when all is ready (the shield stays). */
@@ -332,8 +345,14 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
     val c = LocalAppColors.current
     val armed = item.enabled && (item.group == null || item.participating)
     val days = daysText(item.weekdays)
+    // The card's area is one TalkBack node (clearAndSetSemantics), so what its quiet line says is read here too: the group,
+    // when a snooze rings again, the exception and another zone — after 울리지 않음 when it will not ring.
+    val snoozing = item.next?.takeIf { it.snoozed }?.let { LarmuText.badge_snoozing(time = format.text(it.at.toLocalDateTime(wall.zone).time)).resolve() }
+    val zone = zoneWords(item, wall, format)
+    val words = listOfNotNull(item.group?.name, snoozing, exceptionOf(item)?.let { stringResource(it.first) }, zone?.zone, zone?.here, zone?.dst)
     val label = LarmuText.card_a11y(
-        time = spokenTime(item.time), name = item.title, days = days, state = if (armed) "" else stringResource(Res.string.card_a11yOff),
+        time = spokenTime(item.time), name = item.title, days = days,
+        state = (if (armed) "" else stringResource(Res.string.card_a11yOff)) + words.joinToString("") { ", $it" },
     ).resolve()
     val shape = RoundedCornerShape(Dimens.radiusCard)
     Row(

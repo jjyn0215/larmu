@@ -167,7 +167,7 @@ class RingScreenUiTest {
             assertFalse(has("이 기기만 해제") || has("스누즈 5분") || has("실제 소리가 들리는지 확인하세요") || has("이 기기만"), "a test has only its dismiss")
         }
         ring(listOf(wake.copy(limited = true))) {
-            assertTrue(has("알림만 표시돼요. 울림 준비에서 정확한 알람을 허용하세요."), "limited mode: what is limited and what to do, one line")
+            assertTrue(has("알림으로만 울려요.\n울림 준비에서 정확한 알람을 허용하세요."), "limited mode: what is limited and what to do, one line")
         }
     }
 

@@ -1143,7 +1143,7 @@ XML에 남은 시험·진단 리소스 중 런타임 직접 참조가 없는 `te
 기록(4.5)
 
 - 행은 종류(굵게), 알람 이름, 상세 조각(스누즈 회차와 간격, 범위, 그룹 전송 상태)을 따로 둔다. `hist.kicker`·`hist.kickerLocal`은 한 줄 머리글이라 괄호(`최근 7일 (이 기기)`)로 바꿨다(`LarmuApp.kt` 변경 없음).
-- `hist.appliedNote`는 그룹 조작 적용 기록이 있을 때만 목록 끝의 도움말 버튼으로 연다.
+- `hist.appliedNote`는 필터 칩 오른쪽 도움말 버튼(`그룹 명령 적용 도움말`)으로 연다. `hist.k.applied`는 문서의 `그룹 조작 적용` 대신 원래 `그룹 명령 적용`을 유지해 필터 `그룹 명령`, 그룹 응답 `resp.applied`와 용어를 맞췄다(리뷰 반영).
 - 보조 줄 조각(`MetaText`·`StateText`)은 스스로 의미 노드를 묶지 않는다. 행이나 카드가 묶을 때 TalkBack이 읽는 순서대로 함께 읽힌다.
 
 설정·계정·기기(4.6)
@@ -1172,3 +1172,11 @@ XML에 남은 시험·진단 리소스 중 런타임 직접 참조가 없는 `te
 
 - 계약(`strings.json`): 기존 키 225개 문구 변경(그중 170개는 시안 스냅샷도 같이 변경), 앱 전용 키 55개 추가, 5개 삭제(`app.cf.savedRev`, `app.hero.nearest`, `edit.soundOnlyMutedB`, `inv.pasteBody`, `toast.snoozed.one`). 앱이 더는 쓰지 않는 키 132개 중 126개는 시안 스냅샷에 있어 계약에 남겼고 1개(`tg.membersRole.one`)는 웹이 쓴다. 앱이 참조하는 키는 808개에서 731개다.
 - 전후 캡처: `shared/ui/src/desktopTest/.../CopyDietShots.kt`는 `LARMU_SHOTS=<디렉터리>`가 있을 때만 PNG를 남기는 테스트다(없으면 건너뜀). master에 같은 파일을 두고 돌리면 전, 이 브랜치에서 돌리면 후다.
+
+리뷰 반영 (2026-12-01)
+
+- `del.archive`는 웹과 시안 값으로 되돌리고 앱은 `app.del.archive`를 쓴다.
+- `set.revokeNote`는 짧게 줄이되 오프라인 철회의 한계(`그 전에 도착한 명령은 막을 수 없어요`)를 남긴다(PRD §3.1, §9.1).
+- 오늘 카드는 한 TalkBack 노드라 보조 줄(그룹, 스누즈 재울림 시각, 예외 상태, 다른 시간대)을 카드 이름에도 넣는다.
+- 내 데이터의 내보내기 버튼 위 여백은 내보내기 상태 줄이 있을 때만, 기기 화면의 적용 상태 도움말은 로그인했을 때만 보인다.
+- `app.ring.limited`는 두 줄(`알림으로만 울려요.` / 행동)로 나눠 360dp에서 한 글자 줄바꿈이 없게 했다. 다른 형태와 같던 `ready.a11yIssues.one`, `res.myDevices.one`은 지웠다.

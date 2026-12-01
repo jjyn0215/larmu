@@ -134,7 +134,7 @@ fun DevicesScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         SubBar(stringResource(Res.string.set_devices), onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back)) {
             // copy-diet 4: how to read the apply states (with their icons), what 적용됨 does not mean and the 90-day rule, on demand.
-            HelpButton(stringResource(Res.string.st_legend), listOf(stringResource(Res.string.st_notRingLong), stringResource(Res.string.dev_inactive90))) {
+            if (overview?.signedIn == true) HelpButton(stringResource(Res.string.st_legend), listOf(stringResource(Res.string.st_notRingLong), stringResource(Res.string.dev_inactive90))) {
                 listOf(ApplyStatus.QUEUED to Res.string.app_st_d_queued, ApplyStatus.SAVED to Res.string.st_d_saved, ApplyStatus.DELIVERED to Res.string.st_d_delivered,
                     ApplyStatus.APPLIED to Res.string.st_d_applied, ApplyStatus.FAILED to Res.string.app_st_d_failed, ApplyStatus.OFF to Res.string.app_st_notReceiving).forEach { (status, line) ->
                     ApplyStatusLine(status, Modifier.padding(bottom = 8.dp), detail = stringResource(line))
