@@ -118,7 +118,7 @@ class ShellUiTest {
     }
 
     /** What shows of each place, to tell them apart on screen. */
-    private val marks = mapOf(Route.Today to "10월 23일 금요일", Route.Together to "=그룹 알람", Route.History to "최근 7일", Route.Settings to "계정·설정", Route.Edit() to "새 알람")
+    private val marks = mapOf(Route.Today to "10월 23일 금요일", Route.Together to "=그룹 알람", Route.History to "최근 7일", Route.Settings to "=설정", Route.Edit() to "새 알람")
 
     /** A mark starting with “=” is a whole text (함께's kicker 그룹 알람 is also part of the editor's 그룹 알람은 …); others are parts. */
     private fun SkikoComposeUiTest.hasMark(mark: String) =
@@ -240,7 +240,7 @@ class ShellUiTest {
                 onNodeWithContentDescription("설정").performClick()
                 waitForIdle()
                 assertEquals(Route.Settings, nav.top.route)
-                assertTrue(has("계정·설정"))
+                assertTrue(has("설정"))
             }
         }
     }

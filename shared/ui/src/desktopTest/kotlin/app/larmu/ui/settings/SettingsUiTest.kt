@@ -163,24 +163,24 @@ class SettingsUiTest {
     @Test fun displayChoicesApplyAndTheVolumeKeysDoNothingByDefault() = withLocale("ko") {
         val rig = Rig(signedIn = false)
         app(rig, settings()) {
-            assertTrue(has("로그인하지 않아도 이 기기의 알람은 그대로 울려요.", substring = true) && has("계정으로 시작"))
+            assertTrue(has("계정으로 시작") && !has("로그인하지 않아도 이 기기의 알람은 그대로 울려요.", substring = true), "copy-diet: the action alone")
             assertTrue(selected("아무 동작 안 함"), "the volume keys do nothing by default")
             option("스누즈")
             assertEquals(VolumeKeyAction.SNOOZE, rig.settings.prefs.value.volumeKeys)
-            assertTrue(has("07:30 · 19:30"), "24-hour here by default")
+            assertTrue(has("19:30"), "24-hour here by default, one example")
             option("12시간")
             assertEquals(false, rig.settings.prefs.value.h24)
-            assertTrue(has("7:30", substring = true) && !has("07:30 · 19:30"), "applied app-wide at once (the ports carry it)")
+            assertTrue(has("7:30", substring = true) && !has("19:30"), "applied app-wide at once (the ports carry it)")
             option("항상 어둡게")
             assertEquals(ThemeMode.ALWAYS_DARK, rig.settings.prefs.value.theme)
-            assertTrue(has("아침에도 어두운 하늘"))
+            assertFalse(has("아침에도 어두운 하늘"), "the segmented control says it")
             tap("주 시작 요일")
             option("월요일")
             assertEquals(DayOfWeek.MONDAY, rig.settings.prefs.value.weekStart)
             tap("언어")
             option("English (영어)")
             assertEquals("en", rig.settings.prefs.value.language)
-            assertTrue(has("지역 형식(날짜·주 시작)은 시스템 설정을 따라요", substring = true))
+            assertFalse(has("날짜 형식과 주 시작은 시스템 설정을 따라요.", substring = true), "in the help")
         }
     }
 
@@ -195,11 +195,11 @@ class SettingsUiTest {
         rig.groups = PreviewGroups(listOf(GroupView(GroupSummary(familyId, "우리 가족", 1, GroupRole.MEMBER, 2), listOf(GroupMember(me, "지윤", GroupRole.MEMBER, now, me = true)))), me = me)
         rig.devices = PreviewDevices(DeviceOverview(true, listOf(DeviceRow("this", "Pixel 8", DeviceKind.PHONE, current = true)), 0, 3))
         app(rig, settings()) {
-            assertTrue(has("아직 서버에 보내지 못한 끄기"))
-            assertTrue(has("스터디 · 연결되면 보내요"), "no answer is not an error")
-            assertTrue(has("우리 가족 · 서버가 받지 않았어요(HTTP 422) · 앱을 업데이트하거나 문의해 주세요"))
-            assertTrue(has("이 기기 · 다시 보내는 중 · 3번 시도했어요"))
-            assertTrue(has("이 기기에서는 이미 꺼져 있어요.", substring = true))
+            assertTrue(has("철회 전송 대기"))
+            assertTrue(has("스터디\n연결되면 보내요"), "no answer is not an error")
+            assertTrue(has("우리 가족\n전송 실패. 앱을 업데이트하거나 문의하세요."), "the HTTP code stays out of the user's words")
+            assertTrue(has("이 기기\n전송 재시도 3회"))
+            assertTrue(has("이 기기는 꺼졌어요.", substring = true))
         }
     }
 
@@ -211,17 +211,17 @@ class SettingsUiTest {
         rig.pending = PreviewPending(check = LogoutCheck(drafts = 1, revocations = 2))
         val nav = settings()
         app(rig, nav) {
-            assertTrue(has("스누즈 · 다른 멤버에게서 받기"), "what others may do to mine")
+            assertTrue(has("스누즈"), "what others may do to mine")
             onNodeWithContentDescription("우리 가족에 내 응답 공개").performScrollTo().performClick()
             waitForIdle()
             click("공개하기")
             assertTrue(rig.groups.groups.value!!.single().shareResponse)
             tap("로그아웃")
-            assertTrue(has("아직 보내지 못한 변경이 있어요") && has("미전송 철회 2개 · 일정 초안 1개.", substring = true))
+            assertTrue(has("아직 보내지 못한 변경이 있어요") && has("미전송 초안 1개는 삭제돼요. 철회 2개는 같은 계정으로 다시 로그인하면 전송돼요."))
             click("초안 버리고 로그아웃")
             assertEquals(1, rig.signOuts)
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("로그아웃했어요 · 계정 알람 예약을 이 기기에서 지웠어요"))
+            assertTrue(has("로그아웃했어요. 이 기기의 계정 예약을 취소했어요."))
         }
     }
 
@@ -237,8 +237,8 @@ class SettingsUiTest {
         ), active = 4, limit = 3, webRingerLimit = 1, webSessionLimit = 2))
         val nav = Navigator.start().apply { push(Route.Settings); push(Route.Devices) }
         app(rig, nav) {
-            assertTrue(has("4") && has("/ 3") && has("무료 플랜 · 알람 받을 기기 3대 · 울리는 브라우저 1개 · 웹 로그인 2개"))
-            assertTrue(has("지금 4대가 알람을 받고 있어요(이 플랜은 3대).", substring = true), "already over the limit: kept, told")
+            assertTrue(has("4") && has("/ 3") && has("무료 플랜: 수신 기기 3대, 울림 브라우저 1개, 웹 로그인 2개"))
+            assertTrue(has("현재 4대예요. 추가하려면 3대보다 적게 줄이세요."), "already over the limit: kept, told")
             assertTrue(has("실패 1개", substring = true))
             onNodeWithContentDescription("Galaxy A40 알람 받기").performScrollTo().performClick()
             waitForIdle()
@@ -252,11 +252,11 @@ class SettingsUiTest {
             rig.online.value = false
             onNodeWithContentDescription("Pixel 8 알람 받기").performScrollTo().performClick()
             waitForIdle()
-            assertTrue(has("연결되면 Pixel 8 받기를 꺼요", substring = true), "off offline: queued, said")
+            assertTrue(has("Pixel 8은 연결될 때까지 울릴 수 있어요."), "off offline: queued, said")
             assertTrue(has("꺼짐") && has("연결되면 서버에 알려요"), "its line: off, the server told when connected (two texts)")
         }
         app(Rig(signedIn = false), Navigator.start().apply { push(Route.Devices) }) {
-            assertTrue(has("Pixel 8 · 이 기기") && has("이 설치의 정보만 보여요.", substring = true))
+            assertTrue(has("Pixel 8 (이 기기)") && has("다른 기기를 보려면 로그인하세요."))
         }
     }
 
@@ -264,15 +264,15 @@ class SettingsUiTest {
         val rig = Rig(signedIn = false)
         rig.rights.local = LocalSummary(alarms = 2, history = 5)
         app(rig, Navigator.start().apply { push(Route.Data) }) {
-            assertTrue(has("이 기기에만 있는 알람 2개 · 기록 5건. 서버로 보내지 않아요."))
-            tap("이 기기 데이터 JSON으로 내보내기")
+            assertTrue(has("알람 2개, 기록 5건"))
+            tap("로컬 JSON 내보내기")
             assertEquals(1, rig.rights.exportsLocal)
-            assertTrue(has("완료 · 이 기기 데이터 파일을 받았어요"))
+            assertTrue(has("로컬 파일을 받았어요."))
             mainClock.advanceTimeBy(6_000) // the snackbar before goes first
             tap("이 기기 데이터 삭제")
             click("지우기")
             assertEquals(1, rig.rights.deletedLocal)
-            assertTrue(has("이 기기에만 있는 알람 0개 · 기록 0건. 서버로 보내지 않아요."), "read again")
+            assertTrue(has("알람 0개, 기록 0건"), "read again")
             assertTrue(has("이 기기 데이터를 지웠어요"), "said")
             assertFalse(has("계정 삭제"), "no account to delete")
         }
@@ -282,13 +282,13 @@ class SettingsUiTest {
         val rig = Rig(signedIn = true)
         rig.rights.account = AccountDataSummary(alarms = 3, groups = 1, devices = 2, history = 7)
         app(rig, Navigator.start().apply { push(Route.Data) }) {
-            assertTrue(has("알람 3개 · 그룹 1개 · 기기 2대", substring = true))
+            assertTrue(has("알람 3개, 그룹 1개, 기기 2대", substring = true))
             tap("JSON으로 내보내기")
-            assertTrue(has("본인 확인") && has("내 정보를 내보내려면 Google 계정으로 다시 확인해요.", substring = true))
+            assertTrue(has("본인 확인") && has("Google로 본인 확인 후 받으세요. 링크는 15분간 유효해요."))
             assertFalse(has("(시연)", substring = true), "the design's demo note is gone")
             click("이 계정으로 확인")
             assertEquals(1, rig.rights.exports)
-            assertTrue(has("완료 · 파일을 받았어요(링크 15분 유효)"))
+            assertTrue(has("파일을 받았어요. 링크는 15분간 유효해요."))
             tap("다시 받기")
             assertEquals(2, rig.rights.exports, "the same file while the link lasts")
             now += 16.minutes
@@ -303,10 +303,10 @@ class SettingsUiTest {
         rig.rights.account = AccountDataSummary(alarms = 3, groups = 1, devices = 2, history = 7)
         rig.rights.accountNeedsReauth = true
         app(rig, Navigator.start().apply { push(Route.Data) }) {
-            assertFalse(has("알람 3개 · 그룹 1개 · 기기 2대", substring = true), "not before the re-auth")
+            assertFalse(has("알람 3개, 그룹 1개, 기기 2대", substring = true), "not before the re-auth")
             tap("JSON으로 내보내기")
             click("이 계정으로 확인")
-            assertTrue(has("알람 3개 · 그룹 1개 · 기기 2대", substring = true), "read again after it")
+            assertTrue(has("알람 3개, 그룹 1개, 기기 2대", substring = true), "read again after it")
         }
     }
 
@@ -320,12 +320,12 @@ class SettingsUiTest {
         rig.rights.accountNeedsReauth = true
         app(rig, Navigator.start().apply { push(Route.Data) }) {
             assertTrue(has("계정(서버)"), "the card is there")
-            assertTrue(has("다시 확인하면 서버에 있는 내 데이터 수를 볼 수 있어요."))
-            tap("다시 확인하고 보기")
-            assertTrue(has("서버에 있는 내 데이터 수를 보려면 Google 계정으로 다시 확인해요."))
+            assertTrue(has("본인 확인 후 볼 수 있어요."))
+            tap("본인 확인")
+            assertTrue(has("서버 데이터를 보려면 Google로 다시 확인하세요."))
             click("이 계정으로 확인")
-            assertTrue(has("알람 3개 · 그룹 1개 · 기기 2대", substring = true))
-            assertFalse(has("다시 확인하고 보기"))
+            assertTrue(has("알람 3개, 그룹 1개, 기기 2대", substring = true))
+            assertFalse(has("본인 확인 후 볼 수 있어요."))
             assertEquals(0, rig.rights.exports, "the counts only")
         }
     }
@@ -337,12 +337,12 @@ class SettingsUiTest {
         app(rig, Navigator.start().apply { push(Route.Data) }) {
             tap("JSON으로 내보내기")
             click("이 계정으로 확인")
-            assertTrue(has("저장하지 않았어요 · 링크가 유효한 동안 다시 받을 수 있어요"))
-            assertFalse(has("실패 · 연결을 확인하고 다시 시도해 주세요"))
+            assertTrue(has("파일을 저장하지 않았어요. 다시 받을 수 있어요."))
+            assertFalse(has("내보내기 실패. 다시 시도하세요."))
             rig.rights.saveAnswer = true
             tap("다시 받기")
             assertEquals(2, rig.rights.exports, "the same file, no new re-auth")
-            assertTrue(has("완료 · 파일을 받았어요(링크 15분 유효)"))
+            assertTrue(has("파일을 받았어요. 링크는 15분간 유효해요."))
         }
     }
 
@@ -355,7 +355,7 @@ class SettingsUiTest {
         rig.rights.reauthed = false
         val nav = Navigator.start().apply { push(Route.Settings); push(Route.Data); push(Route.DeleteAccount) }
         app(rig, nav) {
-            assertTrue(has("소유권이 민준님에게 넘어가요. 다른 사람을 고를까요?"), "the automatic successor, named")
+            assertTrue(has("새 소유자: 민준"), "the automatic successor, named")
             onNodeWithContentDescription("우리 가족 새 소유자 고르기").performScrollTo().performClick()
             waitForIdle()
             option("서연")
@@ -365,10 +365,10 @@ class SettingsUiTest {
             click("이 계정으로 확인")
             assertEquals(listOf(mapOf(familyId to seoyeon)), rig.rights.deletions.toList(), "each successor shown is sent")
             assertTrue(has("계정 삭제 진행 상태") && has("삭제 요청 접수") && has("꺼져 있던 기기의 예약 정리"))
-            assertTrue(has("진행 상태는 이 화면에서만 볼 수 있어요.", substring = true), "del.webToo as it is: no sign-in while deleting")
+            assertTrue(has("삭제를 시작하면 로그인할 수 없어요.", substring = true), "no sign-in while deleting")
             tap("확인")
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("계정 삭제를 시작했어요 · 이 기기는 로그인 전 상태예요"))
+            assertTrue(has("계정 삭제를 시작했어요."))
         }
     }
 }

@@ -113,13 +113,13 @@ class AccountUiTest {
             tap("계정으로 시작")
             assertEquals(1, account.signIns, "straight to Google")
             assertFalse(has("16세", substring = true), "no age anywhere")
-            assertTrue(has("이 기기의 알람을 계정으로 옮길까요?") && has("로그인 전에 만든 알람이 2개 있어요. 옮길 알람만 고르세요."))
+            assertTrue(has("이 기기의 알람을 계정으로 옮길까요?") && has("계정으로 옮길 알람을 고르세요 (2개)."))
             assertTrue(has("2개 옮기기"), "all picked")
             onNode(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox) and hasText("운동", substring = true)).performClick()
             waitForIdle()
             click("1개 옮기기")
             assertEquals(listOf(setOf("a-1")), account.moved)
-            assertTrue(has("로그인했어요 · 알람 1개를 계정으로 옮겼어요"))
+            assertTrue(has("알람 1개를 계정으로 옮겼어요."))
             assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
             assertTrue(has("그룹 없음"), "함께 signed in")
         }
@@ -233,7 +233,7 @@ class AccountUiTest {
         app(failed, Navigator.start(Route.Together)) {
             tap("계정으로 시작")
             assertEquals(1, failed.signIns)
-            assertTrue(has("로그인하지 못했어요. 잠시 뒤 다시 시도하세요."))
+            assertTrue(has("로그인 실패. 다시 시도하세요."))
             assertFalse(has("저장하지 못했어요", substring = true))
         }
     }
@@ -253,14 +253,14 @@ class AccountUiTest {
             assertFalse(has("로그아웃됐어요"))
             account.ended.value = app.larmu.ui.platform.AccountEnd.of("DEVICE_REMOVED")
             waitForIdle()
-            assertTrue(has("로그아웃됐어요") && has("다른 기기나 웹에서 이 기기를 계정에서 뺐어요.", substring = true))
-            assertTrue(has("로그인 전에 만든 알람은 그대로 울려요.", substring = true))
+            assertTrue(has("로그아웃됐어요") && has("이 기기가 계정에서 제거됐어요.", substring = true))
+            assertTrue(has("로컬 알람은 계속 울려요.", substring = true))
             click("확인")
             assertEquals(null, account.ended.value, "told once")
-            assertFalse(has("다른 기기나 웹에서 이 기기를 계정에서 뺐어요.", substring = true))
+            assertFalse(has("이 기기가 계정에서 제거됐어요.", substring = true))
             account.ended.value = app.larmu.ui.platform.AccountEnd.of("SOMETHING_NEW")
             waitForIdle()
-            assertTrue(has("이 기기의 로그인이 끝났어요. 다시 로그인할 수 있어요.", substring = true), "a reason this version does not know")
+            assertTrue(has("다시 로그인하세요.", substring = true), "a reason this version does not know")
         }
         assertEquals(app.larmu.ui.platform.AccountEnd.Reason.REMOTE_SIGN_OUT, app.larmu.ui.platform.AccountEnd.of("REMOTE_SIGN_OUT").reason)
         assertEquals(app.larmu.ui.platform.AccountEnd.Reason.ACCOUNT_DELETED, app.larmu.ui.platform.AccountEnd.of("ACCOUNT_DELETED").reason)

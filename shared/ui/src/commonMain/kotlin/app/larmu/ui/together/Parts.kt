@@ -81,21 +81,18 @@ internal fun Rules(lines: List<String>) {
     }
 }
 
-/** css `.note.glass`: an icon, a bold lead and the text. */
+/** css `.note.glass`: an icon, a bold lead and, on its own line, the text (either may be empty; no joining dot). */
 @Composable
 internal fun Note(icon: LarmuIcon, bold: String, text: String, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(20.dp)
-    Row(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val type = LocalAppTypography.current
+    Row(modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, contentDescription = null, size = 20.dp)
-        BasicText(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight(650), color = LocalAppColors.current.ink)) { append(bold) }
-                append(text)
-            },
-            Modifier.weight(1f),
-            style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em),
-            color = LocalLiveColors.current.ink2,
-        )
+        Column(Modifier.weight(1f)) {
+            if (bold.isNotBlank()) AppText(bold.trim(), style = type.label.copy(fontWeight = FontWeight(650), lineHeight = 1.5.em))
+            if (text.isNotBlank()) AppText(text.trim(), style = type.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em), color = LocalLiveColors.current.ink2)
+        }
     }
 }
 

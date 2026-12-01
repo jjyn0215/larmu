@@ -58,6 +58,11 @@ import app.larmu.ui.platform.LocalSummary
 import app.larmu.ui.platform.RightsResult
 import app.larmu.ui.resources.app_exp_notSaved
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_exp_failed
+import app.larmu.ui.resources.app_exp_ready
+import app.larmu.ui.resources.app_exp_preparing
+import app.larmu.ui.resources.app_data_exc1
+import app.larmu.ui.resources.app_data_inc1
 import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.common_cancel
@@ -66,13 +71,11 @@ import app.larmu.ui.resources.data_deleteAccount
 import app.larmu.ui.resources.data_deleteAccountSub
 import app.larmu.ui.resources.data_deleteLocal
 import app.larmu.ui.resources.data_deleteLocalSub
-import app.larmu.ui.resources.data_exc1
 import app.larmu.ui.resources.data_export
 import app.larmu.ui.resources.data_exportBtn
 import app.larmu.ui.resources.data_exportLocalBtn
 import app.larmu.ui.resources.data_exported
 import app.larmu.ui.resources.data_exportedLocal
-import app.larmu.ui.resources.data_inc1
 import app.larmu.ui.resources.data_inc2
 import app.larmu.ui.resources.data_local
 import app.larmu.ui.resources.data_retention
@@ -84,9 +87,6 @@ import app.larmu.ui.resources.dl_title
 import app.larmu.ui.resources.dl_toast
 import app.larmu.ui.resources.exp_again
 import app.larmu.ui.resources.exp_expired
-import app.larmu.ui.resources.exp_failed
-import app.larmu.ui.resources.exp_preparing
-import app.larmu.ui.resources.exp_ready
 import app.larmu.ui.resources.exp_readyLocal
 import app.larmu.ui.resources.exp_reauth
 import app.larmu.ui.resources.exp_retry
@@ -181,9 +181,10 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
                         kind = ButtonKind.GLASS, size = ButtonSize.SMALL)
                 }
             }
-            SectionTitle(stringResource(Res.string.data_export), modifier = Modifier.padding(top = Dimens.section))
+            // copy-diet 4: what the file holds and how long data is kept, behind the section's info button.
+            SectionTitle(stringResource(Res.string.data_export), modifier = Modifier.padding(top = Dimens.section),
+                help = listOf(Res.string.app_data_inc1, Res.string.data_inc2, Res.string.app_data_exc1, Res.string.data_retention).map { stringResource(it) })
             Card {
-                Rules(listOf(Res.string.data_inc1, Res.string.data_inc2, Res.string.data_exc1).map { stringResource(it) })
                 val expired = (phase == ExportPhase.READY || phase == ExportPhase.NOT_SAVED) && (expiresAt ?: 0) <= clock.now().toEpochMilliseconds()
                 ExportLine(if (expired) ExportPhase.EXPIRED else phase,
                     onAgain = {
@@ -200,7 +201,6 @@ fun DataScreen(onBack: () -> Unit, onDeleteAccount: () -> Unit) {
                     }
                 }, Modifier.padding(top = 14.dp).fillMaxWidth(), icon = LarmuIcons.download, enabled = phase != ExportPhase.PREPARING)
             }
-            AppText(stringResource(Res.string.data_retention), Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp), style = type.label.copy(fontWeight = FontWeight(400)), color = live.ink2)
             SectionTitle(stringResource(Res.string.data_delete), modifier = Modifier.padding(top = Dimens.section))
             GlassList {
                 ListRow(stringResource(Res.string.data_deleteLocal), stringResource(Res.string.data_deleteLocalSub), onClick = { deleting = true },
@@ -247,11 +247,11 @@ private fun TitleRow(icon: app.larmu.ui.icons.LarmuIcon, title: String) {
 private fun ExportLine(phase: ExportPhase?, onAgain: () -> Unit, onRetry: () -> Unit) {
     phase ?: return
     val (status, text) = when (phase) {
-        ExportPhase.PREPARING -> ApplyStatus.SAVED to Res.string.exp_preparing
-        ExportPhase.READY -> ApplyStatus.APPLIED to Res.string.exp_ready
+        ExportPhase.PREPARING -> ApplyStatus.SAVED to Res.string.app_exp_preparing
+        ExportPhase.READY -> ApplyStatus.APPLIED to Res.string.app_exp_ready
         ExportPhase.NOT_SAVED -> ApplyStatus.QUEUED to Res.string.app_exp_notSaved
         ExportPhase.READY_LOCAL -> ApplyStatus.APPLIED to Res.string.exp_readyLocal
-        ExportPhase.FAILED -> ApplyStatus.FAILED to Res.string.exp_failed
+        ExportPhase.FAILED -> ApplyStatus.FAILED to Res.string.app_exp_failed
         ExportPhase.EXPIRED -> ApplyStatus.QUEUED to Res.string.exp_expired
     }
     Row(Modifier.padding(top = 12.dp).fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,

@@ -1145,3 +1145,12 @@ XML에 남은 시험·진단 리소스 중 런타임 직접 참조가 없는 `te
 - 행은 종류(굵게), 알람 이름, 상세 조각(스누즈 회차와 간격, 범위, 그룹 전송 상태)을 따로 둔다. `hist.kicker`·`hist.kickerLocal`은 한 줄 머리글이라 괄호(`최근 7일 (이 기기)`)로 바꿨다(`LarmuApp.kt` 변경 없음).
 - `hist.appliedNote`는 그룹 조작 적용 기록이 있을 때만 목록 끝의 도움말 버튼으로 연다.
 - 보조 줄 조각(`MetaText`·`StateText`)은 스스로 의미 노드를 묶지 않는다. 행이나 카드가 묶을 때 TalkBack이 읽는 순서대로 함께 읽힌다.
+
+설정·계정·기기(4.6)
+
+- 설정: 로그인 전 카드는 `계정으로 시작` 버튼만, 시간 형식 예시는 하나(19:30), 기본 시간대는 `도시 (UTC±h)`(한 줄 행이라 괄호, IANA ID는 시트), 테마 보조 설명과 `울림 준비 완료` 보조 줄은 지웠다. 언어 노트(`set.langNote`)와 볼륨 키 노트(`set.volNote`)는 섹션 도움말이다. 원격 받기 행은 `해제, 스누즈`(쉼표)만, 미전송 철회 행은 대상과 상태를 두 줄로 둔다. `rev.refused`에서 HTTP 코드를 뺐다.
+- 운영자 행은 운영자 이름이 정해질 때까지 숨겼고(`set.operator`는 실제 정보가 있을 때만), 문의·정책 행의 `출시 전 입력` 값은 지웠다. 브랜드와 버전은 두 조각이다.
+- 기기: 적용 상태 범례(아이콘 포함), `st.notRingLong`, `dev.inactive90`은 상단 바 도움말로 옮겼다(`HelpButton`에 내용 슬롯 추가). 범례의 가운데점 있는 웹 공용 `st.d.*`는 앱 전용 `app.st.d.queued`·`app.st.d.failed`·`app.st.notReceiving`으로 바꿨다. 이 기기 표시는 `app.dev.this`(`이름 (이 기기)`), OS와 최근 접속은 두 줄, 무료 플랜 한도는 `app.plan.free`(콜론과 쉼표), 켜기 토스트는 `app.dev.onToast`다.
+- 내 데이터: 내보내기 포함·제외·보존 기간은 섹션 도움말이다(`app.data.inc1`·`app.data.exc1` 앱 전용). 내보내기 상태는 `app.exp.preparing/ready/failed`다.
+- 계정 삭제: 큰 제목(`del.heroTitle`)과 접수 줄의 `지금`, `del.splitB`를 지웠다. 실패 안내는 제목과 다음 행동 두 줄(`app.del.failedBody`), 진행 상태는 `app.del.s2`·`app.del.s3Sub`, 새 소유자 시트 제목은 `app.del.pickTitle`, 자동 승계 대상은 괄호다.
+- 함께 영역의 `Note`도 굵은 첫 줄과 설명을 두 줄로 그린다.
