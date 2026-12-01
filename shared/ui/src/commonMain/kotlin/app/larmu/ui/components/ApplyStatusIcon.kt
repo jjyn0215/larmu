@@ -91,6 +91,8 @@ fun ApplyStatusIcon(status: ApplyStatus, modifier: Modifier = Modifier, size: Dp
     LaunchedEffect(status, reduce) {
         val changed = drawn[0] != status
         drawn[0] = status
+        // A pulse cut short (the state moved on, or reduced motion came on) does not stay grown.
+        pulse.snapTo(1f)
         if (reduce || !changed) {
             arc.snapTo(status.progress); check.snapTo(if (status == ApplyStatus.APPLIED) 1f else 0f); return@LaunchedEffect
         }

@@ -3,6 +3,7 @@ package app.larmu.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -97,12 +98,14 @@ fun BoxScope.FloatingTabBar(
     val shown = Modifier.arriving(arriving)
     val enter = if (withBack) EnterTransition.None else Motion.screenFadeIn(reduce)
     val exit = Motion.screenFadeOut(reduce)
-    AnimatedVisibility(visible, Modifier.align(Alignment.BottomCenter).fillMaxWidth().then(shown), enter = enter, exit = exit) {
+    val fade = rememberShown(visible, atOnce = withBack)
+    val pill = rememberShown(visible, atOnce = withBack)
+    AnimatedVisibility(fade, Modifier.align(Alignment.BottomCenter).fillMaxWidth().then(shown), enter = enter, exit = exit) {
         BottomFade(Modifier)
     }
     // At the bottom of the fade, not at its top (emulator 2026-10-29: the bar floated ~70dp up with the inset).
     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = navigationBottom() + 10.dp)) {
-        AnimatedVisibility(visible, Modifier.fillMaxWidth().align(Alignment.Center).then(shown), enter = enter, exit = exit) {
+        AnimatedVisibility(pill, Modifier.fillMaxWidth().align(Alignment.Center).then(shown), enter = enter, exit = exit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TabPill(tabs, selected, onSelect, preview, Modifier.weight(1f))
                 if (fab != null) Spacer(Modifier.width(FAB_PLACE))
@@ -117,6 +120,19 @@ fun BoxScope.FloatingTabBar(
  * screen above has gone ([by]; null: it is simply there). Read while drawing — the commit's own frames, no clock of its own.
  */
 private fun Modifier.arriving(by: (() -> Float)?): Modifier = if (by == null) this else graphicsLayer { alpha = by().coerceIn(0f, 1f) }
+
+/**
+ * [visible] as a transition state. [atOnce] (it comes in by `arriving`): in place now, whatever was left of its own fade —
+ * also when it was still on its way out (a change undone at once, played backwards by the host: review 2026-12-01). Turned
+ * back mid-fade, a visibility springs from where it was on a clock of its own (dipping first) and trailed its screen.
+ */
+@Composable
+private fun rememberShown(visible: Boolean, atOnce: Boolean): MutableTransitionState<Boolean> {
+    val held = remember { arrayOf(MutableTransitionState(visible)) }
+    if (atOnce && visible && !(held[0].isIdle && held[0].currentState)) held[0] = MutableTransitionState(true)
+    held[0].targetState = visible
+    return held[0]
+}
 
 /** The FAB's size. */
 private val FAB_SIZE = 68.dp
@@ -228,7 +244,7 @@ fun Fab(
     val reduce = LocalReduceMotion.current
     val withBack = remember(visible) { visible && arriving != null }
     AnimatedVisibility(
-        visible,
+        rememberShown(visible, atOnce = withBack),
         modifier.arriving(arriving),
         enter = if (withBack) EnterTransition.None else Motion.screenFadeIn(reduce),
         exit = Motion.screenFadeOut(reduce),
