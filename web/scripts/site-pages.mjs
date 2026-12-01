@@ -166,11 +166,19 @@ function privacy(t) {
     `<p class="site-effective">${t('web.site.privacy.effective')}</p>`;
 }
 
+/** The terms, short: what the service is, the account, what we ask, alarms and liability, free use, changes, contact. */
+function terms(t) {
+  const section = (key, body) => `<section aria-labelledby="tm-${key}"><h2 id="tm-${key}">${t(`web.site.terms.${key}T`)}</h2>${body}</section>`;
+  return section('service', `<p>${t('web.site.terms.service')}</p>`) + section('account', `<p>${t('web.site.terms.account')}</p>`) +
+    section('duty', `<p>${t('web.site.terms.duty')}</p>`) +
+    section('alarm', `<p>${t('web.site.terms.alarm')}</p><p>${t('web.site.terms.liability')}</p>`) +
+    section('free', `<p>${t('web.site.terms.free')}</p>`) + section('change', `<p>${t('web.site.terms.change')}</p>`) +
+    section('contact', operatorFacts(t)) + `<p class="site-effective">${t('web.site.terms.effective')}</p>`;
+}
+
 function doc(t, lang, name) {
   const title = t(`web.site.${name}.title`);
-  const body = name === 'privacy' ? privacy(t)
-    : name === 'support' ? `<p>${t('web.site.support.body')}</p>${operatorFacts(t)}`
-    : `<p>${t('web.site.doc.pending')}</p>${operatorFacts(t)}`;
+  const body = name === 'privacy' ? privacy(t) : name === 'terms' ? terms(t) : `<p>${t('web.site.support.body')}</p>${operatorFacts(t)}`;
   return page(t, lang, name, `${title} - Larmu`, title, `<main id="main" tabindex="-1" class="site-doc"><h1>${title}</h1>${body}` +
     `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>`);
 }

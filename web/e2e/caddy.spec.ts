@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +24,21 @@ const TUNNEL = `http://127.0.0.1:${TUNNEL_PORT}`;
 const AUTH_DOMAIN = 'example-project.firebaseapp.com';
 const web = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(web, 'dist');
+
+/** A GET with the path exactly as given (no URL clean-up on our side), its status, body and headers. */
+function raw(base: string, path: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
+  const { hostname, port } = new URL(base);
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ host: hostname, port: Number(port), path, headers }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (c: string) => { body += c; });
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 test.describe('deploy Caddyfile on the built app', () => {
   test.skip(!CADDY || !existsSync(join(dist, 'index.html')), 'needs LARMU_CADDY and a build (pnpm build)');
@@ -72,7 +87,7 @@ test.describe('deploy Caddyfile on the built app', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test('headers: CSP (worker-src, the auth domain frame), no-referrer, nosniff; the page no-cache, hashed assets immutable; missing files 404', async ({ request }) => {
+  test('headers: CSP (worker-src, the auth domain frame), strict-origin referrer, nosniff; the page no-cache, hashed assets immutable; missing files 404', async ({ request }) => {
     const page = await request.get(BASE + '/');
     const csp = page.headers()['content-security-policy'];
     expect(csp).toContain("default-src 'self'");
@@ -83,9 +98,10 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(csp).toContain(`frame-src https://accounts.google.com/gsi/ https://${AUTH_DOMAIN};`);
     expect(csp).not.toMatch(/https:\/\/accounts\.google\.com(?!\/gsi\/)/); // nothing else of accounts.google.com
     expect(csp).toContain("worker-src 'self'");
-    expect(csp).toMatch(new RegExp(`frame-src [^;]*https://${AUTH_DOMAIN.replace(/\./g, '\\.')}[;\s]`));
+    expect(csp).toContain(`https://${AUTH_DOMAIN};`); // the auth domain, last in frame-src
     expect(csp).toContain("frame-ancestors 'none'");
-    expect(page.headers()['referrer-policy']).toBe('no-referrer');
+    // The origin only (GIS checks it from the referrer); never a path or query.
+    expect(page.headers()['referrer-policy']).toBe('strict-origin');
     expect(page.headers()['x-content-type-options']).toBe('nosniff');
     expect(page.headers()['cache-control']).toBe('no-cache');
     const route = await request.get(BASE + '/groups?g=x');
@@ -132,12 +148,26 @@ test.describe('deploy Caddyfile on the built app', () => {
     const first = firebaseSeen[0]!.headers;
     expect(first.host).toBe(firebaseHost); // the upstream's own host name (Firebase Hosting routes on it)
     expect(first.cookie).toBeUndefined(); // our session never leaves for Google's hosting
-    expect(first['cf-connecting-ip']).toBeUndefined();
-    expect(first['x-forwarded-for']).toBeUndefined();
+    for (const h of ['cf-connecting-ip', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded']) expect(first[h], h).toBeUndefined();
+    expect(handler.headers()['x-content-type-options']).toBe('nosniff');
     // On the tunnel listener the answer still gets HSTS, and nothing else of ours.
     const tunnel = await request.get(TUNNEL + '/__/auth/iframe');
     expect(tunnel.headers()['strict-transport-security']).toBe('max-age=31536000');
     expect(tunnel.headers()['content-security-policy']).toBeUndefined();
+    // A path that climbs out of /__/auth with `..` (raw, as a client may send it) never reaches Firebase as such: whatever it
+    // becomes is not a Firebase path carrying our cookie.
+    firebaseSeen.length = 0;
+    // (Caddy routes on the cleaned path: such a request may land on /api — whose stub here answers only its own exact path — but
+    // never on the Firebase proxy as a path outside it.)
+    for (const sneaky of ['/__/auth/../api/__echo', '/__/auth/%2e%2e/api/__echo', '/__/firebase/..%2fapi/__echo', '/__/auth/./../../api/__echo']) {
+      const answer = await raw(BASE, sneaky, { cookie: 'larmu_session=secret-session' });
+      expect(answer.status, sneaky).toBeGreaterThan(0);
+    }
+    for (const r of firebaseSeen) {
+      expect(r.url, r.url).toMatch(/^\/__\/(auth|firebase)\//);
+      expect(decodeURIComponent(r.url).split(/[/?]/)).not.toContain('..');
+      expect(r.headers.cookie).toBeUndefined();
+    }
     // Everything else is unchanged: the app's page with our CSP, a path merely starting alike is the app.
     const page = await request.get(BASE + '/__/other');
     expect(await page.text()).toContain('<div id="root">');

@@ -438,7 +438,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 
 - **Caddy**: `/__/auth/*`와 `/__/firebase/*`를 `https://{$LARMU_FIREBASE_AUTH_UPSTREAM}`(Firebase Hosting)으로 프록시한다.
   - `Host`는 업스트림 호스트로 바꿔 보낸다.
-  - 세션 쿠키, `CF-Connecting-IP`, `X-Forwarded-For`는 보내지 않는다.
+  - 세션 쿠키, `CF-Connecting-IP`, `X-Forwarded-*`, `Forwarded`는 보내지 않는다. 응답에는 `X-Content-Type-Options: nosniff`를 붙인다. `..`로 이 경로를 벗어나는 요청이 Firebase로 가지 않는지 Caddy e2e가 확인한다.
   - 이 경로에는 `web_headers`(CSP 등)를 붙이지 않는다. 핸들러 페이지가 자체 스크립트와 정책을 쓰기 때문이다. 캐시 헤더도 업스트림 것을 그대로 쓴다.
   - 터널 리스너(`:8081`)의 HSTS는 이 경로에도 붙는다. 다른 경로는 바뀌지 않는다. Caddy e2e가 모의 업스트림으로 이것을 확인한다.
 - **`.env`**: 새 필수값 `LARMU_FIREBASE_AUTH_UPSTREAM=letsalarm-dev.firebaseapp.com`이 생겼다. 없으면 `compose config`와 `up`이 멈춘다.
@@ -458,6 +458,10 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
   - 받은 Google ID 토큰은 Firebase `signInWithCredential(GoogleAuthProvider.credential(token))`로 Firebase ID 토큰이 된다. 이후 흐름은 같다(`POST /sessions/web`). 서버 변경은 없다.
   - 페이지마다 무작위 nonce를 만든다. GIS에는 그 SHA-256을 주고, 웹이 토큰의 `nonce`가 이 페이지 것이며 한 번만 쓰였는지 확인한다. Firebase의 Google 자격 증명에는 nonce 매개변수가 없다.
 - **대체 경로**: 클라이언트 ID가 없거나, 스크립트가 막혔거나, 보안 컨텍스트가 아니면(Tailscale HTTP 주소) 예전 Firebase 팝업 버튼이 나온다. “다시 로그인”과 내보내기·삭제 전 재확인도 팝업을 쓴다. `larmu.app/__/auth` 프록시와 `apis.google.com`은 이 경로 때문에 남는다.
+- **Referrer-Policy**: `no-referrer`에서 `strict-origin`으로 바꿨다(Caddy 헤더와 `app.html`). GIS 버튼과 One Tap이 referrer로 페이지 출처를 확인하고, 없으면 거부하기 때문이다. 경로와 쿼리는 여전히 보내지 않는다. 초대 토큰은 fragment라 원래 나가지 않는다.
+- **그려지지 않을 때**: Google이 버튼 프레임의 크기를 5초 안에 잡지 않으면(출처 거부, 프레임 차단) 팝업 버튼으로 바꾼다.
+- **세션 확인 중**: 이때는 GIS와 One Tap을 시작하지 않는다. 로그아웃하면 `disableAutoSelect`를 부른다.
+- **중복 막기**: 로그인이 진행 중이면 다른 시도(키보드 연타, One Tap과 버튼이 동시에 온 자격 증명)는 조용히 버린다. 그래서 `POST /sessions/web`은 한 번만 나간다.
 - **CSP**(Caddyfile `web_headers`): Google 문서대로 아래만 더했다.
   - `script-src https://accounts.google.com/gsi/client`
   - `style-src https://accounts.google.com/gsi/style`

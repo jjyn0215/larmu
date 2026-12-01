@@ -9,18 +9,20 @@ import { googleIdentityServices, nonceOf, sha256Hex, type GisButtonOptions, type
  * Google Identity Services on the sign-in page (user decision 2026-12-02): Google's button and One Tap instead of Firebase's
  * popup; its credential becomes a Firebase ID token and the same `POST /sessions/web`. The popup stays as the fallback.
  */
-function fakeGis(o: { start?: boolean; nonce?: boolean } = {}) {
-  const calls = { rendered: [] as GisButtonOptions[], prompts: 0, cancels: 0, taken: [] as string[] };
+function fakeGis(o: { start?: boolean; nonce?: boolean; shows?: boolean } = {}) {
+  const calls = { rendered: [] as GisButtonOptions[], prompts: 0, cancels: 0, taken: [] as string[], starts: 0, signedOut: 0 };
   let callback: ((c: string) => void) | null = null;
   const port: GisPort = {
-    async start(onCredential) { callback = onCredential; return o.start ?? true; },
+    async start(onCredential) { calls.starts++; callback = onCredential; return o.start ?? true; },
     renderButton(el, options) {
       calls.rendered.push(options);
       el.replaceChildren(Object.assign(document.createElement('span'), { textContent: 'google-button' }));
+      return Promise.resolve(o.shows ?? true);
     },
     prompt() { calls.prompts++; },
     cancel() { calls.cancels++; },
     async takeNonce(credential) { calls.taken.push(credential); return o.nonce ?? true; },
+    disableAutoSelect() { calls.signedOut++; },
   };
   return { port, calls, credential: (c: string) => act(async () => { callback?.(c); }) };
 }
@@ -83,6 +85,65 @@ describe('the sign-in page with Google Identity Services', () => {
   });
 });
 
+describe('Gemini review of GIS', () => {
+  it('Google never draws its button (origin refused, frame blocked): the popup button instead, One Tap cancelled', async () => {
+    const gis = fakeGis({ shows: false });
+    const { source } = signedOut(gis.port);
+    const button = await screen.findByRole('button', { name: 'Google로 로그인' });
+    expect(gis.calls.cancels).toBeGreaterThan(0);
+    await act(async () => { button.click(); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(source.calls).toBe(1);
+  });
+
+  it('two credentials at once (One Tap and the button): one session request, no error said', async () => {
+    const gis = fakeGis();
+    let release: () => void = () => {};
+    const slow = new Promise<void>((r) => { release = r; });
+    const fromGoogle = vi.fn(async () => { await slow; return { idToken: 'id-token', displayName: '김지민' }; });
+    window.history.replaceState(null, '', '/login');
+    const b = backend({ signedIn: false });
+    renderApp({ fetcher: b.fetcher, tokenSource: Object.assign(tokens(), { gis: gis.port, fromGoogle }) });
+    await screen.findByText('google-button');
+    await gis.credential('first');
+    await gis.credential('second');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => { release(); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(gis.calls.taken).toEqual(['first']); // the second never reached the nonce
+    expect(fromGoogle).toHaveBeenCalledTimes(1);
+    expect(b.seen.filter((r) => r.path === '/sessions/web')).toHaveLength(1);
+  });
+
+  it('while the cookie session is being checked (the invite page shows first): no GIS and no One Tap', async () => {
+    const gis = fakeGis();
+    let answer: () => void = () => {};
+    const held = new Promise<void>((r) => { answer = r; });
+    const b = backend({ signedIn: false });
+    const fetcher: typeof fetch = async (input, init) => {
+      if (String(input).includes('/sessions/csrf')) await held;
+      return b.fetcher(input, init);
+    };
+    window.history.replaceState(null, '', '/invite#tok_ABCDEFGHIJKLMNOPQRSTUV');
+    renderApp({ fetcher, tokenSource: Object.assign(tokens(), { gis: gis.port, fromGoogle: async () => ({ idToken: 'id-token', displayName: null }) }) });
+    expect(await screen.findByText('로그인 상태를 확인하는 중…')).toBeTruthy();
+    expect(gis.calls.starts).toBe(0);
+    expect(gis.calls.prompts).toBe(0);
+    await act(async () => { answer(); });
+    await screen.findByText('google-button'); // signed out after all: now Google's button and One Tap
+    expect(gis.calls.prompts).toBe(1);
+  });
+
+  it('signing out tells GIS not to sign this browser straight back in', async () => {
+    const gis = fakeGis();
+    const b = backend();
+    renderApp({ fetcher: b.fetcher, tokenSource: Object.assign(tokens(), { gis: gis.port }) });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    await act(async () => { screen.getByRole('button', { name: '로그아웃' }).click(); });
+    expect(gis.calls.signedOut).toBe(1);
+  });
+});
+
 describe('gis.ts against Google’s API', () => {
   const jwt = (payload: object) => `h.${btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}.s`;
   function google() {
@@ -118,15 +179,53 @@ describe('gis.ts against Google’s API', () => {
 
   it('the button: Google’s large standard one, outline or black, in the page’s language, 200–400px wide', async () => {
     const api = google();
-    const gis = googleIdentityServices('client-id')!;
+    const gis = googleIdentityServices('client-id', { renderTimeoutMs: 20 })!;
     await gis.start(() => {});
-    const el = document.createElement('div');
-    gis.renderButton(el, { theme: 'dark', locale: 'en', width: 900 });
+    const el = document.body.appendChild(document.createElement('div'));
+    void gis.renderButton(el, { theme: 'dark', locale: 'en', width: 900 });
     expect(api.renderButton).toHaveBeenLastCalledWith(el, expect.objectContaining({ type: 'standard', size: 'large', theme: 'filled_black', locale: 'en', width: 400 }));
-    gis.renderButton(el, { theme: 'light', locale: 'ko', width: 120 });
+    void gis.renderButton(el, { theme: 'light', locale: 'ko', width: 120 });
     expect(api.renderButton).toHaveBeenLastCalledWith(el, expect.objectContaining({ theme: 'outline', locale: 'ko', width: 200 }));
     gis.prompt();
     expect(api.prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('the button counts as shown only once Google sizes its frame; none in time, or the slot gone: not shown', async () => {
+    const api = google();
+    const gis = googleIdentityServices('client-id', { renderTimeoutMs: 300 })!;
+    await gis.start(() => {});
+    const empty = document.body.appendChild(document.createElement('div'));
+    expect(await gis.renderButton(empty, { theme: 'light', locale: 'ko', width: 400 })).toBe(false); // refused: nothing drawn
+    api.renderButton.mockImplementation((el: HTMLElement) => {
+      const frame = el.appendChild(document.createElement('iframe'));
+      setTimeout(() => {
+        Object.defineProperty(frame, 'offsetHeight', { value: 40 });
+        Object.defineProperty(frame, 'offsetWidth', { value: 300 });
+      }, 50);
+    });
+    const slot = document.body.appendChild(document.createElement('div'));
+    expect(await gis.renderButton(slot, { theme: 'light', locale: 'ko', width: 400 })).toBe(true);
+    slot.remove();
+    api.renderButton.mockClear();
+    await gis.takeNonce('x'); // a new nonce redraws, but not into a slot that left the page
+    expect(api.renderButton).not.toHaveBeenCalled();
+  });
+
+  it('two credentials checked at once with this page’s nonce: only one passes (spent before any await)', async () => {
+    const api = google();
+    const gis = googleIdentityServices('client-id')!;
+    await gis.start(() => {});
+    const nonce = (api.initialize.mock.calls.at(-1)![0] as { nonce: string }).nonce;
+    const credential = jwt({ nonce });
+    const answers = await Promise.all([gis.takeNonce(credential), gis.takeNonce(credential)]);
+    expect(answers.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('signing out: disableAutoSelect when Google’s script is on the page', async () => {
+    const api = Object.assign(google(), { disableAutoSelect: vi.fn() });
+    const gis = googleIdentityServices('client-id')!;
+    gis.disableAutoSelect(); // not started here: Google's script is the page's anyway
+    expect(api.disableAutoSelect).toHaveBeenCalledTimes(1);
   });
 
   it('nonceOf reads the claim of a JWT and nothing else; sha256Hex is the hex digest', async () => {

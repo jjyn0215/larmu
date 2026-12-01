@@ -34,8 +34,11 @@ export function LoginPage() {
 /** The Google button, with the last notice (sign-in page and the signed-out invite page). */
 export function SignInForm() {
   const t = useT();
-  const { busy, notice, prepareSignIn } = useSession();
+  const { notice, prepareSignIn, state } = useSession();
   useEffect(() => prepareSignIn(), [prepareSignIn]);
+  // While the cookie session is still being checked (the invite page shows before the answer), nothing starts GIS or One
+  // Tap: the person may well be signed in already (Gemini review).
+  if (state.status !== 'signedOut') return <p className="muted small" role="status">{t('web.checkingSession')}</p>;
   return (
     <>
       {/* Signing in here may sign another browser out (FR-031): said right before the button. A signed-out visitor's plan is
@@ -43,7 +46,6 @@ export function SignInForm() {
           why and whether this browser stopped ringing, then the landing. */}
       <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>
       <GoogleButton />
-      {busy ? <p className="notice-line" role="status">{t('web.signingIn')}</p> : null}
       {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
     </>
   );
@@ -75,7 +77,11 @@ function GoogleButton() {
   }, [gis]);
   useEffect(() => {
     if (!gis || !ready || !slot.current) return;
-    gis.renderButton(slot.current, { theme: scheme, locale: lang, width: slot.current.clientWidth || 400 });
+    let live = true;
+    // A button Google never draws (its origin check refused, the frame blocked): the popup instead.
+    void gis.renderButton(slot.current, { theme: scheme, locale: lang, width: slot.current.clientWidth || 400 })
+      .then((shown) => { if (live && !shown) { gis.cancel(); setReady(false); } });
+    return () => { live = false; };
   }, [gis, ready, scheme, lang]);
   if (ready === false) {
     return (
@@ -84,8 +90,14 @@ function GoogleButton() {
       </Button>
     );
   }
-  // Google draws the button in its frame; while signing in it rests (the status line under it says so).
-  return <div ref={slot} className="gis-button" aria-busy={busy || undefined} data-busy={busy || undefined} />;
+  // Google draws the button in its frame; while signing in it rests, and one line under it says so (the popup button says
+  // it on itself, so that line is GIS's only).
+  return (
+    <>
+      <div ref={slot} className="gis-button" aria-busy={busy || undefined} data-busy={busy || undefined} />
+      {busy ? <p className="notice-line" role="status">{t('web.signingIn')}</p> : null}
+    </>
+  );
 }
 
 /**

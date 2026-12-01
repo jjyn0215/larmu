@@ -82,7 +82,18 @@ describe('public site pages', () => {
         expect(html).not.toMatch(/문의 방법은|How to contact us will be posted|·/);
       }
     }
-    expect(renderSitePage('terms', 'ko')).toContain('준비 중이에요.'); // the terms' own text is still to come
+  });
+
+  it('terms: the service, the account, what we ask, no promise an alarm rings and the liability, free use, changes, contact', () => {
+    for (const lang of ['ko', 'en'] as const) {
+      const html: string = renderSitePage('terms', lang);
+      expect(html.match(/<h2 id="tm-/g)).toHaveLength(7);
+      expect(html).toContain(lang === 'ko' ? '늦거나 울리지 않을 수 있어요' : 'may be late or not ring');
+      expect(html).toContain(lang === 'ko' ? '탭이 열려 있을 때만 울려요' : 'ring only while the tab is open');
+      expect(html).toContain(lang === 'ko' ? '법이 허용하는 범위에서' : 'To the extent the law allows');
+      expect(html).toContain(lang === 'ko' ? '시행일 2026년 12월 2일' : 'Effective December 2, 2026');
+      expect(html).not.toMatch(/준비 중|Coming soon|초안|draft|·/i);
+    }
   });
 
   it('the sign-in limit in the answers is the free plan’s', () => {

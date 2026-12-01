@@ -267,6 +267,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    * at once when the person ended it here, after one dialog saying [why] when it ended elsewhere.
    */
   const endHere = useRef((why: StringKey | null, ending: SessionEnding) => {
+    source.gis?.disableAutoSelect(); // Google must not sign this browser straight back in
     const current = stateRef.current;
     const userId = current.status === 'signedIn' ? current.profile.userId : null;
     api.clearSession();
@@ -360,7 +361,11 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     return exchangeOnce(account);
   }, [exchangeOnce]);
 
+  /** One sign-in at a time: a key press while busy, One Tap and the button at once (Gemini review). */
+  const signingIn = useRef(false);
   const signInWith = useCallback(async (account?: () => Promise<GoogleAccount>) => {
+    if (signingIn.current) return false;
+    signingIn.current = true;
     setBusy(true);
     setNotice(null);
     try {
@@ -380,13 +385,16 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setNotice(result.notice);
       return false;
     } finally {
+      signingIn.current = false;
       setBusy(false);
     }
   }, [exchange]);
   const signIn = useCallback(() => signInWith(), [signInWith]);
   const gis = source.gis ?? null;
   const signInWithGoogle = useCallback(async (credential: string) => {
-    // Only a credential made for this page (its nonce, once): anything else is no sign-in (gis.ts).
+    // A second credential while one is being used (One Tap and the button, a double press) is dropped quietly: one
+    // POST /sessions/web. Otherwise only a credential made for this page (its nonce, once) signs in (gis.ts).
+    if (signingIn.current) return false;
     const fromGoogle = source.fromGoogle;
     if (!gis || !fromGoogle || !(await gis.takeNonce(credential))) { setNotice('web.signInFailed'); return false; }
     return signInWith(() => fromGoogle(credential));

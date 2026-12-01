@@ -23,9 +23,11 @@ export function mockGis(off = new URLSearchParams(window.location.search).get('g
       button.textContent = options.locale === 'en' ? 'Sign in with Google' : 'Google로 로그인';
       button.addEventListener('click', () => callback?.('mock-google-credential'));
       el.replaceChildren(button);
+      return Promise.resolve(true);
     },
     prompt() { seen.prompts += 1; },
     cancel() {},
     async takeNonce() { return true; },
+    disableAutoSelect() {},
   };
 }
