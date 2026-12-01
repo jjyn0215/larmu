@@ -25,7 +25,8 @@ import { useResync } from './useResync';
  * whether it rings here, another browser's row whether the server has it ringing (“울림 끄기” stops it). A phone's receiving
  * is turned on or off here as in the design (decision 2026-10-23: D9 is about per-alarm consent, not device receiving); one
  * past the limit gets the limit dialog (422 DEVICE_LIMIT_EXCEEDED, nothing is taken out automatically). Names (G3) can be
- * changed; a phone with alarms not applied gets “다시 보내기” (G12). Writes are online-only. Every number comes from the
+ * changed; a phone with alarms not applied gets “다시 보내기” (G12). Another device can be removed (signed out there, confirmed
+ * first); names on the list more than once say since when (2026-12-02 devices cleanup). Writes are online-only. Every number comes from the
  * server's list: until it has answered, the lines with a number wait (no empty `{n}`, no “0대”).
  */
 export default function DevicesPage({ route }: { route: RouteDef }) {
@@ -40,6 +41,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   /** The alarm-device limit the dialog is about: from GET /devices (S1-d: the plan's, 3 for free). */
   const [limit, setLimit] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<Device | null>(null);
+  const [removing, setRemoving] = useState<Device | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const { resync, busy: resyncing } = useResync(api);
   const env = useRingingEnv();
@@ -86,6 +88,29 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
     }
   };
 
+  /**
+   * Another device off the list (DELETE /devices/{id}, confirmed first): signed out there, no longer counted. Never this
+   * browser (it signs out from the account menu). Already gone (404) reloads the list.
+   */
+  const remove = async (d: Device) => {
+    setRemoving(null);
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
+    const sig = JSON.stringify([d.deviceId, 'remove']);
+    const key = keys.current.get(sig) ?? newIdempotencyKey();
+    keys.current.set(sig, key);
+    setBusy((s) => new Set(s).add(d.deviceId));
+    try {
+      const r = await api.deleteDevice(d.deviceId, key);
+      if (r.ok || r.kind !== 'BACKOFF') keys.current.delete(sig);
+      if (r.ok) toast.show(t('dev.removedToast', { name: deviceName(d, t) }));
+      else if (r.status === 404) toast.show(t('web.dev.gone'));
+      else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
+      reload();
+    } finally {
+      setBusy((s) => { const next = new Set(s); next.delete(d.deviceId); return next; });
+    }
+  };
+
   /** The last list the server gave (kept while a reload fails), for its limits. */
   const lastList = useRef<DeviceListAnswer | null>(null);
   if (list.status === 'ok') lastList.current = list.value;
@@ -94,7 +119,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   /** The limit dialog with the plan's number; without a list yet (nothing to say a number from) its body alone. */
   const showLimit = () => {
     if (counted) setLimit(counted.alarmDeviceLimit);
-    else toast.show(t('lim.devBody'));
+    else toast.show(t('lim.devRemoveBody'));
     list.reload();
   };
   const setReceive = async (d: Device, on: boolean) => {
@@ -109,7 +134,14 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   };
   const phones = rows.filter((d) => d.platform !== 'WEB');
   const browsers = rows.filter((d) => d.platform === 'WEB');
-  /** Name, what it is, and its rename button (an icon whose name says which device: web v2 step 4). */
+  /** Names on the list more than once (one phone's earlier installation, a second build): those rows say since when. */
+  const sameNames = useMemo(() => {
+    const counts = new Map<string, number>();
+    rows.forEach((d) => { const n = deviceName(d, t); counts.set(n, (counts.get(n) ?? 0) + 1); });
+    return new Set([...counts].filter(([, n]) => n > 1).map(([name]) => name));
+  }, [rows, t]);
+  const addedOn = (iso: string) => { const day = f.today(Date.parse(iso)); return f.relativeDay(day, f.today()) ?? f.dayLabel(day); };
+  /** Name, what it is (and since when, for a shared name), its rename button and, for another device, its remove button. */
   const deviceCell = (d: Device) => {
     const name = deviceName(d, t);
     return (
@@ -119,8 +151,10 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
           <div className="nm">{name}{d.platform === 'WEB' && d.current ? <span className="here">{t('web.thisBrowser')}</span> : null}</div>
           {/* A phone's system (its app version waits for a detail view); a browser's limit is said once, by the ringing panel above. */}
           {d.platform !== 'WEB' && d.osVersion ? <div className="sub">{d.osVersion}</div> : null}
+          {sameNames.has(name) && d.createdAt ? <div className="sub">{t('dev.added', { date: addedOn(d.createdAt) })}</div> : null}
         </div>
         <IconButton icon="edit" label={t('web.dev.renameA11y', { name })} disabled={busy.has(d.deviceId)} onClick={() => setRenaming(d)} />
+        {!d.current ? <IconButton icon="trash" label={t('dev.removeA11y', { name })} disabled={busy.has(d.deviceId)} onClick={() => setRemoving(d)} /> : null}
       </div>
     );
   };
@@ -198,8 +232,14 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
       </section>
 
       <Dialog open={limit !== null} role="alertdialog" onClose={() => setLimit(null)} title={limit !== null ? t('lim.devTitle', { n: limit }) : ''}
-        description={t('lim.devBody')}
+        description={t('lim.devRemoveBody')}
         actions={<Button variant="primary" onClick={() => setLimit(null)}>{t('common.ok')}</Button>} />
+      <Dialog open={removing !== null} role="alertdialog" onClose={() => setRemoving(null)} title={t('dev.removeTitle')}
+        description={removing ? t('dev.removeBody', { name: deviceName(removing, t) }) : ''}
+        actions={<>
+          <Button onClick={() => setRemoving(null)}>{t('common.cancel')}</Button>
+          <Button variant="danger" onClick={() => { if (removing) void remove(removing); }}>{t('dev.remove')}</Button>
+        </>} />
       {renaming ? <RenameDialog device={renaming} onClose={() => setRenaming(null)} save={(name) => write(renaming, { displayName: name })} /> : null}
     </>
   );

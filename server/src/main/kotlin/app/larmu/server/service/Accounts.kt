@@ -46,6 +46,7 @@ import kotlinx.datetime.Instant
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import org.jetbrains.exposed.sql.ResultRow
+import org.jetbrains.exposed.sql.SortOrder
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.neq
 import org.jetbrains.exposed.sql.Transaction
@@ -85,6 +86,7 @@ object SessionPolicy {
 }
 
 private val INSTALLATION = Regex("[A-Za-z0-9._-]{8,128}")
+private val INSTALL_KEY = Regex("[A-Za-z0-9._-]{16,128}")
 private val VERSION = Regex("[A-Za-z0-9._+-]{1,32}")
 
 fun ResultRow.toProfile() = ProfileDto(
@@ -242,6 +244,11 @@ class Accounts(private val app: App) {
      * row lock, so concurrent registrations cannot exceed the plan's limit (FR-004 422 DEVICE_LIMIT_EXCEEDED, 자동 축출 없음).
      * A device already receiving keeps receiving on re-login even when the account is above a lowered limit (S1-d). An absent
      * alarmEnabled keeps the stored value, off for a new or removed installation (S1-d4); only switching on counts against the plan.
+     *
+     * A new installation with an install key (V11) that a live device of the account and platform holds is that device again —
+     * the same app reinstalled on the same phone, whose earlier installation no longer exists: it takes the row over (its
+     * installationId, a new epoch, receiving as it was) instead of filling one more of the plan's devices. Removed rows are not
+     * taken over. The key is kept as HMAC(userId:key) only, and on one row of the account at a time.
      */
     suspend fun registerDevice(req: DeviceRegistration, ip: String, requestId: String): DeviceLoginResponse {
         limitIp(ip, "login")
@@ -253,11 +260,18 @@ class Accounts(private val app: App) {
         if (req.schemaVersion < 1) policy("SCHEMA_UNSUPPORTED")
         val name = req.displayName?.let { validDeviceName(it) }
         val caps = capabilitiesJson(req.capabilities)
+        val installKey = req.installKey?.also { if (!INSTALL_KEY.matches(it)) badRequest("INVALID_INSTALL_KEY") }
         val now = clock.now()
         return app.db.tx {
             val user = activeUserBySubject(identity.subject)
             val userId = user[Users.id]
-            val existing = Devices.selectAll().where { (Devices.userId eq userId) and (Devices.installationId eq req.installationId) }.forUpdate().singleOrNull()
+            val keyHash = installKey?.let { Crypto.hmacHex(app.keys.installKey, "$userId:$it") }
+            val same = Devices.selectAll().where { (Devices.userId eq userId) and (Devices.installationId eq req.installationId) }.forUpdate().singleOrNull()
+            // The same app reinstalled on this phone: its earlier row, if the account still has it (never a removed one).
+            val previous = if (same != null || keyHash == null) null else Devices.selectAll().where {
+                (Devices.userId eq userId) and (Devices.installKeyHash eq keyHash) and (Devices.platform eq req.platform.name) and Devices.revokedAt.isNull()
+            }.orderBy(Devices.lastSeenAt, SortOrder.DESC_NULLS_LAST).limit(1).forUpdate().singleOrNull()
+            val existing = same ?: previous
             if (existing != null && existing[Devices.platform] != req.platform.name) conflict("PLATFORM_MISMATCH")
             val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
             val alarm = req.alarmEnabled ?: wasAlarm
@@ -273,6 +287,7 @@ class Accounts(private val app: App) {
                     it[planAlgorithmVersion] = req.planAlgorithmVersion; it[tzdbVersion] = req.tzdbVersion?.take(32); it[schemaVersion] = req.schemaVersion
                     it[appVersion] = req.appVersion?.take(64); it[osVersion] = req.osVersion?.take(64); it[sessionEpoch] = epoch
                     it[displayName] = name; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
+                    it[installKeyHash] = keyHash
                 }
             } else {
                 Sessions.update({ (Sessions.deviceId eq deviceId) and Sessions.revokedAt.isNull() }) { it[revokedAt] = now }
@@ -282,13 +297,18 @@ class Accounts(private val app: App) {
                     it[appVersion] = req.appVersion?.take(64); it[osVersion] = req.osVersion?.take(64); it[sessionEpoch] = epoch
                     // A re-login without a name keeps the stored one (G3).
                     if (name != null) it[displayName] = name
+                    if (previous != null) it[installationId] = req.installationId
+                    if (keyHash != null) it[installKeyHash] = keyHash
                     it[revokedAt] = null; it[lastSeenAt] = now; it[updatedAt] = now
                 }
             }
+            // One row per key: a key that moved (an older row of the account that still had it) leaves the other rows.
+            if (keyHash != null) Devices.update({ (Devices.userId eq userId) and (Devices.installKeyHash eq keyHash) and (Devices.id neq deviceId) }) { it[installKeyHash] = null }
             if (req.pushToken != null) assignPushToken(deviceId, req.pushToken, req.pushEnvironment)
+            else if (previous != null) assignPushToken(deviceId, null, null) // the earlier installation's address died with it
             val (_, token) = newSession(userId, deviceId, SessionKind.NATIVE, epoch, user[Users.accountEpoch], now)
             notifyUserDevices(userId)
-            audit(app, requestId, "DEVICE_LOGIN", userId, "device", deviceId.toString(), if (existing == null) "CREATED" else "REUSED")
+            audit(app, requestId, "DEVICE_LOGIN", userId, "device", deviceId.toString(), when { existing == null -> "CREATED"; previous != null -> "REINSTALLED"; else -> "REUSED" })
             val device = Devices.selectAll().where { Devices.id eq deviceId }.single().toDeviceDto(deviceId)
             DeviceLoginResponse(device, SessionGrant(userId.toString(), deviceId.toString(), token, epoch, now + SessionPolicy.NATIVE_TTL))
         }

@@ -3,6 +3,7 @@ package app.larmu.net
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import app.larmu.BuildConfig
 import app.larmu.client.ApiResult
 import app.larmu.client.newIdempotencyKey
 import app.larmu.shared.protocol.DeviceDto
@@ -30,7 +31,8 @@ import kotlinx.coroutines.withContext
  * at the top, browsers last. Turning one on is `PATCH /devices/{id}` within the limit (online; 422 says turn one off). Turning
  * one off is a revocation (FR-025, design/final 철회 outbox): off here at once, queued in the ledger (`DEVICE_RECEIVE_OFF`), sent
  * first and ended only with its answer — offline it waits ([DeviceWrite.Queued]) and the row says so. A browser's 이 브라우저에서
- * 울리기 goes off with `PUT /devices/{id}/ringer` (online). What the engine rings for the account follows with the sync (I3).
+ * 울리기 goes off with `PUT /devices/{id}/ringer` (online). Another device can be removed (`DELETE /devices/{id}`, online). What
+ * the engine rings for the account follows with the sync (I3).
  */
 class AndroidDevicesPort(context: Context, private val network: AndroidNetwork.Graph) : DevicesPort {
     private val thisDevice = thisDevice(context.applicationContext)
@@ -98,6 +100,23 @@ class AndroidDevicesPort(context: Context, private val network: AndroidNetwork.G
         }
     }
 
+    /**
+     * `DELETE /devices/{id}` (online): that device is signed out (its app is told, SESSION_REVOKED DEVICE_REMOVED) and leaves the
+     * list and the plan's count. Never this device: it signs out from 설정. Already gone (404) reads as done after a refresh.
+     */
+    override suspend fun remove(deviceId: String): DeviceWrite = withContext(Dispatchers.IO) {
+        val s = network.store.session.value ?: return@withContext DeviceWrite.Failed
+        if (deviceId == s.deviceId) return@withContext DeviceWrite.Failed
+        when (val r = network.api.deleteDevice(deviceId, newIdempotencyKey())) {
+            is ApiResult.Ok -> DeviceWrite.Done.also { refresh() }
+            is ApiResult.Failure -> when {
+                r.status == 404 -> DeviceWrite.Done.also { refresh() }
+                r.status == null -> DeviceWrite.NeedsConnection
+                else -> DeviceWrite.Failed.also { refresh() }
+            }
+        }
+    }
+
     override suspend fun ringerOff(deviceId: String): DeviceWrite = withContext(Dispatchers.IO) {
         if (network.store.session.value == null) return@withContext DeviceWrite.Failed
         when (val r = network.api.setRinger(deviceId, enabled = false, key = newIdempotencyKey())) {
@@ -118,6 +137,9 @@ class AndroidDevicesPort(context: Context, private val network: AndroidNetwork.G
         offPending = offPending,
         pendingAlarms = pendingAlarms ?: 0,
         failedAlarms = failedAlarms ?: 0,
+        addedAt = createdAt,
+        // A debug build marks the rows of debug builds (the same phone often has both); a release shows nothing of it.
+        tag = if (BuildConfig.DEBUG && appVersion?.endsWith(DEBUG_VERSION_SUFFIX) == true) "debug" else null,
     )
 
     companion object {
@@ -125,11 +147,14 @@ class AndroidDevicesPort(context: Context, private val network: AndroidNetwork.G
         const val FREE_DEVICES = 3
         const val FREE_RINGERS = 1
         const val FREE_WEB_SESSIONS = 1
+        /** `versionNameSuffix` of the debug build type: its rows' `appVersion` ends with it. */
+        const val DEBUG_VERSION_SUFFIX = "-debug"
 
         fun thisDevice(context: Context): DeviceRow {
             val c = context.resources.configuration
             val tablet = c.smallestScreenWidthDp >= 600 || c.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK >= Configuration.SCREENLAYOUT_SIZE_LARGE
-            return DeviceRow("this", Build.MODEL, if (tablet) DeviceKind.TABLET else DeviceKind.PHONE, "Android ${Build.VERSION.RELEASE}", current = true, receiving = true)
+            return DeviceRow("this", DeviceIdentity.name(context) ?: Build.MODEL, if (tablet) DeviceKind.TABLET else DeviceKind.PHONE, "Android ${Build.VERSION.RELEASE}",
+                current = true, receiving = true)
         }
     }
 }

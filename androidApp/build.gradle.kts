@@ -45,6 +45,8 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            // Its device rows say so in a debug build's 기기 screen (the same phone often has the release too, 2026-12-02).
+            versionNameSuffix = "-debug"
             buildConfigField("String", "API_BASE_URL", "\"${providers.gradleProperty("larmuApiBaseUrl").getOrElse("http://10.0.2.2:8080/api/v1")}\"")
             buildConfigField("boolean", "ALLOW_CLEARTEXT", "true")
             buildConfigField("boolean", "DEV_AUTH", providers.gradleProperty("larmuDevAuth").getOrElse("false"))

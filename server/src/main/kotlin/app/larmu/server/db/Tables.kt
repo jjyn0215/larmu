@@ -51,6 +51,8 @@ object Devices : Table("devices") {
     val displayName = text("display_name").nullable()
     /** V5: since when this browser row rings (“이 브라우저에서 울리기”); null = not registered. WEB rows that are not revoked only. */
     val ringerEnabledAt = instant("ringer_enabled_at").nullable()
+    /** V11: HMAC of the account and the client's install key (the same app reinstalled on the same phone); null when none was sent. */
+    val installKeyHash = text("install_key_hash").nullable()
     val createdAt = instant("created_at")
     val updatedAt = instant("updated_at")
     override val primaryKey = PrimaryKey(id)

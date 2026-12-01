@@ -32,6 +32,8 @@ import app.larmu.ui.resources.app_toast_unjoinedRevokedOnly
 import app.larmu.ui.resources.common_view
 import app.larmu.ui.resources.da_toast
 import app.larmu.ui.resources.login_done
+import app.larmu.ui.resources.app_login_devices
+import app.larmu.ui.resources.app_login_notReceiving
 import app.larmu.ui.resources.res_snackOff
 import app.larmu.ui.resources.res_undoStale
 import app.larmu.ui.resources.res_undone
@@ -386,14 +388,16 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
         ReadinessAndTest(shell, readiness, { readiness = it }, startTest, say)
         AccountEndedDialog()
         AccountSheets(accountStep, { accountStep = it }, signIn,
-            onSignedIn = { moved ->
+            onSignedIn = { moved, receiving ->
                 ports.settings.setOnboarded() // design `finishLogin`: signed in is past the first start
                 when (accountThen) {
                     AccountThen.TODAY -> navigator.enter(Route.Today)
                     AccountThen.TOGETHER -> navigator.enter(Route.Together)
                     AccountThen.STAY -> Unit
                 }
-                say(if (moved > 0) LarmuText.login_moved(n = moved) else UiText.of(Res.string.login_done))
+                // At the plan's limit this device signed in without receiving: said now, with the way to the devices to tidy up.
+                if (!receiving) snack(UiText.of(Res.string.app_login_notReceiving), UiText.of(Res.string.app_login_devices)) { navigator.push(Route.Devices) }
+                else say(if (moved > 0) LarmuText.login_moved(n = moved) else UiText.of(Res.string.login_done))
             },
         )
         LarmuSnackbarHost(snackbar, bottomOffset = if (top.route.isTab) 100.dp else 16.dp)

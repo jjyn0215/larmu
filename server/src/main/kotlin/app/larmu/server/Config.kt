@@ -101,5 +101,6 @@ class Keys(master: ByteArray) {
     val audit: ByteArray = Crypto.hmac(master, "audit-ref-v1")
     val csrf: ByteArray = Crypto.hmac(master, "csrf-v1")
     val receipt: ByteArray = Crypto.hmac(master, "receipt-aes-v1")
+    val installKey: ByteArray = Crypto.hmac(master, "install-key-v1")
     override fun toString() = "Keys(<redacted>)"
 }
