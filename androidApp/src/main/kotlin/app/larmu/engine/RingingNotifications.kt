@@ -21,8 +21,24 @@ import java.util.Date
  */
 object RingingNotifications {
     const val CHANNEL_RINGING = "alarm_ringing_v1"
+    /** Limited mode, sound with vibration (the channel of every limited alarm before 2026-12-02). */
     const val CHANNEL_LIMITED = "alarm_limited_v1"
+    /** Limited mode, sound only. */
+    const val CHANNEL_LIMITED_SOUND = "alarm_limited_sound_v1"
+    /** Limited mode, vibration only: no sound at all. */
+    const val CHANNEL_LIMITED_VIBRATE = "alarm_limited_vibrate_v1"
     const val FGS_NOTIFICATION_ID = 1001
+    private val LIMITED_VIBRATION = longArrayOf(0, 800, 600, 800)
+
+    /**
+     * The limited alert follows how this device rings the alarm (2026-12-02, S24+ 보고 "진동인데 소리도 남"): its sound and
+     * vibration are the channel's and a channel's never change once made, so each ringing mode has its own channel.
+     */
+    fun limitedChannel(mode: RingingMode): String = when (mode) {
+        RingingMode.SOUND -> CHANNEL_LIMITED
+        RingingMode.SOUND_ONLY -> CHANNEL_LIMITED_SOUND
+        RingingMode.VIBRATE_ONLY -> CHANNEL_LIMITED_VIBRATE
+    }
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -32,14 +48,22 @@ object RingingNotifications {
             enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         })
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_LIMITED, context.getString(R.string.channel_limited), NotificationManager.IMPORTANCE_HIGH).apply {
-            // No FGS in limited mode: the one-shot channel alert is the only sound (not a loop).
-            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0, 800, 600, 800)
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        })
+        // No FGS in limited mode: the one-shot channel alert is the only sound (not a loop), and only where the mode has sound.
+        RingingMode.entries.forEach { mode ->
+            val name = context.getString(when (mode) {
+                RingingMode.SOUND -> R.string.channel_limited
+                RingingMode.SOUND_ONLY -> R.string.channel_limited_sound
+                RingingMode.VIBRATE_ONLY -> R.string.channel_limited_vibrate
+            })
+            manager.createNotificationChannel(NotificationChannel(limitedChannel(mode), name, NotificationManager.IMPORTANCE_HIGH).apply {
+                if (mode.sound) setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                else setSound(null, null)
+                enableVibration(mode.vibration)
+                if (mode.vibration) vibrationPattern = LIMITED_VIBRATION
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            })
+        }
     }
 
     fun ringing(context: Context, request: RingRequest, activeCount: Int): Notification {
@@ -73,7 +97,8 @@ object RingingNotifications {
         ensureChannels(context)
         val ui = activityIntent(context, request.occurrenceId)
         val text = context.getString(R.string.limited_text, time(context, request))
-        val builder = Notification.Builder(context, CHANNEL_LIMITED)
+        val channel = limitedChannel(request.mode)
+        val builder = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_dawn_bell_notification)
             .setContentTitle(request.title ?: context.getString(R.string.alarm_generic))
             .setContentText(text)
@@ -81,7 +106,7 @@ object RingingNotifications {
             .setContentIntent(ui)
             .setFullScreenIntent(ui, true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(publicVersion(context, CHANNEL_LIMITED, text))
+            .setPublicVersion(publicVersion(context, channel, text))
             .setTimeoutAfter((request.ringUntil.toEpochMilliseconds() - System.currentTimeMillis()).coerceAtLeast(1_000))
             .addAction(action(context, request, ActionType.DISMISS))
         if (request.snoozeAllowed) builder.addAction(action(context, request, ActionType.SNOOZE))

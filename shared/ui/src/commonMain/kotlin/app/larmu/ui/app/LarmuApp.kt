@@ -329,12 +329,13 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
             if (snackbar.show(text.load(resources), action.load(resources)) == SnackbarResult.ACTION) onAction()
         }
     }
-    val startTest: () -> Unit = {
+    // [alarmId]: the save result's test, rung the way this device rings that alarm; null: the readiness test, with sound.
+    val startTest: (String?) -> Unit = { alarmId ->
         readiness = ReadinessSheetMode.CLOSED
         scope.launch {
             // A2 review M2: only a scheduled test says when it rings.
             say(
-                when (val result = shell.startTestRing()) {
+                when (val result = shell.startTestRing(alarmId)) {
                     is TestRingStart.Scheduled -> LarmuText.app_test_scheduled(time = format.text(result.at.toLocalDateTime(wall.value.zone).time))
                     TestRingStart.Refused -> UiText.of(Res.string.app_test_failed)
                     TestRingStart.Locked -> UiText.of(Res.string.app_test_locked)
@@ -440,7 +441,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 onCheckReadiness = { navigator.selectTab(Route.Today); actions.openReadiness(ReadinessSheetMode.FIRST) },
                 onDone = { navigator.selectTab(Route.Today) },
                 onEditName = { navigator.push(Route.Edit(route.alarmId)) },
-                onTest = actions.startTest,
+                onTest = { actions.startTest(route.alarmId) },
                 onGone = { navigator.selectTab(Route.Today) },
             )
         }
@@ -760,7 +761,7 @@ private class ShellActions(
     val shell: ShellViewModel,
     val start: StartMode,
     val openReadiness: (ReadinessSheetMode) -> Unit,
-    val startTest: () -> Unit,
+    val startTest: (String?) -> Unit,
     val say: (UiText) -> Unit,
     /** A snackbar with one action (실행 취소); the action runs in the shell's scope, after the screen may be gone. */
     val snack: (UiText, UiText, suspend () -> Unit) -> Unit,
@@ -794,14 +795,14 @@ private fun startMode(ports: PlatformPorts): StartMode {
  * once (a test that rang out unanswered only gets the 10-minute notice).
  */
 @Composable
-private fun ReadinessAndTest(shell: ShellViewModel, mode: ReadinessSheetMode, onMode: (ReadinessSheetMode) -> Unit, startTest: () -> Unit, say: (UiText) -> Unit) {
+private fun ReadinessAndTest(shell: ShellViewModel, mode: ReadinessSheetMode, onMode: (ReadinessSheetMode) -> Unit, startTest: (String?) -> Unit, say: (UiText) -> Unit) {
     val ports = LocalPlatformPorts.current
     ReadinessSheet(
         visible = mode != ReadinessSheetMode.CLOSED,
         first = mode == ReadinessSheetMode.FIRST,
         states = shell.readiness.collectAsStateWithLifecycle().value,
         onFix = { check -> if (!ports.permissions.openFix(check)) say(UiText.of(Res.string.app_ready_noScreen)) },
-        onTest = startTest,
+        onTest = { startTest(null) },
         onClose = { onMode(ReadinessSheetMode.CLOSED) },
     )
     val ended = shell.endedTestRing.collectAsStateWithLifecycle().value

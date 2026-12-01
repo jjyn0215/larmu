@@ -86,4 +86,15 @@ class AndroidPermissionsTest {
         assertEquals(mapOf("old" to TestRings.Result.SUPERSEDED, "never" to TestRings.Result.NOT_RUNG), closed)
         assertEquals(null to emptyMap(), chooseEndedTest(emptyMap()))
     }
+
+    /** 2026-12-02: a test rung vibration only (the result's test of a 진동 alarm) had nothing to hear — 소리가 들렸나요 is not asked. */
+    @Test fun aVibrationOnlyTestIsNotAskedWhetherItWasHeard() {
+        fun end(kind: EngineCore.RingEndKind, at: String) = EngineCore.RingEnd(kind, Instant.parse(at))
+        val ends = mapOf("old" to end(EngineCore.RingEndKind.DISMISSED, "2026-10-23T07:00:00Z"), "buzz" to end(EngineCore.RingEndKind.DISMISSED, "2026-10-23T08:00:00Z"))
+        assertEquals(null to mapOf("old" to TestRings.Result.SUPERSEDED, "buzz" to TestRings.Result.NO_ANSWER), chooseEndedTest(ends, vibrateOnly = setOf("buzz")))
+        assertEquals(EndedTestRing("buzz", timedOut = false) to mapOf("old" to TestRings.Result.SUPERSEDED), chooseEndedTest(ends, vibrateOnly = setOf("old")),
+            "only the one asked about matters")
+        val timedOut = mapOf("buzz" to end(EngineCore.RingEndKind.TIMED_OUT, "2026-10-23T08:00:00Z"))
+        assertEquals(EndedTestRing("buzz", timedOut = true) to emptyMap(), chooseEndedTest(timedOut, vibrateOnly = setOf("buzz")), "its 10-minute notice still shows")
+    }
 }

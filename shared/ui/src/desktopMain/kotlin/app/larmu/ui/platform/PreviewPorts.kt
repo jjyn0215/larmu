@@ -162,6 +162,14 @@ class PreviewEngine(
         return testResult(Instant.fromEpochSeconds((now.epochSeconds + 60 + 59) / 60 * 60))
     }
 
+    /** The alarms a test was asked to ring like (the save result's test), in order. */
+    val testRingsLike = mutableListOf<String>()
+
+    override suspend fun startTestRing(alarmId: String): TestRingStart {
+        testRingsLike += alarmId
+        return startTestRing(withSound = true)
+    }
+
     override fun readiness(): Map<ReadinessIssue, ReadinessState> = states
 
     override suspend fun endedTestRing(): EndedTestRing? = ended
