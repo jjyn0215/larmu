@@ -1,0 +1,62 @@
+/* The web's own roles (design/web-v3, 1안 밝은 단색 — user decision 2026-12-01). The public site (site/site.css) and the
+   signed-in pages read these; the app's sky, glass and theme tokens (generated/tokens.css) stay the app's. Two values come
+   from the shared design so the brand stays one: the peach accent is the app's dark-theme `accent`, the link the app's
+   light-theme `accent-ink` (theme/webTokens.test.ts holds them to ui-contract/tokens.json). Everything else is the web's. */
+
+:root {
+  /* Colour (contrast in webTokens.test.ts: text 15.9:1, secondary 6.5:1, on accent 12.1:1 on the page). */
+  --w-page: #FBF9F6;
+  --w-surface: #FFFFFF;
+  --w-nav: #F5F2EE;
+  --w-text: #211D19;
+  --w-text-2: #615A52;
+  --w-line: #E4DED7;
+  --w-control: #8E8277;
+  --w-accent: #FFD3B0;
+  --w-on-accent: #211D19;
+  --w-accent-hover: #FFC596;
+  --w-link: #7A3710;
+  --w-selected: #FFF1E6;
+  --w-hover: #F5F2EE;
+  --w-focus: #925030;
+  --w-ok: #216348;
+  --w-warn: #8A4B16;
+  --w-error: #A12832;
+  --w-scrim: rgba(33, 29, 25, .32);
+  --w-lift: 0 8px 24px rgba(33, 29, 25, .12); /* menus, the peek drawer and dialogs only: content has no shadow */
+
+  /* Type: Pretendard with the system fallbacks (--font). Sizes in rem so 200% zoom grows them. */
+  --w-fs-hero: clamp(2.25rem, 1.65rem + 2.4vw, 3.5rem);     /* 36–56 */
+  --w-fs-section: clamp(1.625rem, 1.35rem + 1.1vw, 2.25rem); /* 26–36 */
+  --w-fs-lead: clamp(1rem, .95rem + .25vw, 1.125rem);        /* 16–18 */
+  --w-fs-title: clamp(1.5rem, 1.4rem + .4vw, 1.75rem);       /* admin page title 24–28 */
+  --w-fs-row: .9375rem;                                      /* rows 15 */
+  --w-fs-small: .8125rem;
+  --w-fs-time: clamp(1.25rem, 1.2rem + .25vw, 1.5rem);       /* times 20–24, tabular */
+  --w-fw-head: 650;
+  --w-fw-time: 550;
+  --w-lh-hero: 1.15;
+  --w-lh-section: 1.25;
+  --w-lh-body: 1.55;
+
+  /* Space and size: a 4px step. */
+  --w-pad: 20px;            /* page sides: 20 narrow, 40 wide */
+  --w-section-gap: 64px;    /* landing sections: 64 narrow, 96 wide */
+  --w-max: 1120px;          /* landing body */
+  --w-hero-text: 460px;
+  --w-row: 52px;            /* admin rows */
+  --w-touch: 44px;          /* inputs and anything pressed */
+  --w-peek: 400px;
+
+  /* Shape and motion: 8px controls, 12px previews and dialogs; only menus, the peek and dialogs move (120–180ms); focus shows
+     at once. Reduced motion keeps the fades and drops the movement. */
+  --w-r-control: 8px;
+  --w-r-box: 12px;
+  --w-dur-in: 180ms;
+  --w-dur-out: 120ms;
+  --w-ease-in: cubic-bezier(.2, 0, 0, 1);
+  --w-ease-out: cubic-bezier(.4, 0, 1, 1);
+  --w-move: 8px;            /* how far a menu or the peek travels while it fades in */
+}
+@media (min-width: 768px) { :root { --w-pad: 40px; --w-section-gap: 96px; } }
+@media (prefers-reduced-motion: reduce) { :root { --w-move: 0px; } }

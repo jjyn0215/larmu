@@ -2,6 +2,7 @@
    design A. Shared tokens and base (font, sky, buttons) from the app; nothing else of the app is loaded here. */
 @import '../generated/tokens.css';
 @import '../theme/base.css';
+@import '../theme/web.css';
 
 /* Korean wraps between words (a syllable alone on a line reads badly); a very long word may still break. */
 body { margin: 0; min-height: 100vh; min-height: 100dvh; color: var(--ink); font-size: var(--fs-body); line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
