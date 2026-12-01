@@ -182,14 +182,15 @@ describe('W1 401 → sign in again', () => {
     expect(screen.getByText('다른 계정으로 로그인했어요. 그 계정으로 처음부터 불러와요.')).toBeTruthy();
   });
 
-  it('“later” ends the session: back to sign-in', async () => {
+  it('“later” ends the session: the landing', async () => {
     const { done } = setup();
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '나중에 할게요' })); });
     await waitFor(() => expect(done.ok).toBe(false));
-    await signInPage();
+    await waitFor(() => expect(leftTo).toEqual(['/'])); // web-simple: the landing, never the sign-in page on the way
+    expect(screen.queryByRole('heading', { name: 'Larmu 로그인' })).toBeNull();
   });
 });
 
@@ -215,7 +216,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
     expect((within(dialog).getByRole('button', { name: 'Google로 다시 로그인' }) as HTMLButtonElement).disabled).toBe(false);
     await act(async () => { fireEvent.click(later); });
     await waitFor(() => expect(done.ok).toBe(false));
-    await signInPage();
+    await waitFor(() => expect(leftTo).toEqual(['/']));
   });
 
   it('during “sign in again” a 401 on the profile after the session answer does not wait on itself', async () => {

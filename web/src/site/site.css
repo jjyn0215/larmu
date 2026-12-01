@@ -6,8 +6,10 @@
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--w-page); color: var(--w-text); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; color-scheme: light; }
 /* Korean wraps between words (a syllable alone on a line reads badly); a very long word may still break. */
-body { margin: 0; min-height: 100vh; min-height: 100dvh; font-family: var(--w-font); font-size: 1rem; line-height: var(--w-lh-body);
-  word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
+/* A column: a short page (the policy placeholders) keeps its footer at the bottom of the window. */
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; font-family: var(--w-font); font-size: 1rem;
+  line-height: var(--w-lh-body); word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
+body > main { flex: 1 0 auto; width: 100%; }
 a { color: var(--w-link); text-underline-offset: 3px; }
 img { display: block; max-width: 100%; height: auto; }
 figure { margin: 0; }

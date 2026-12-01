@@ -17,7 +17,7 @@
   --w-accent-hover: #FFC596;
   --w-link: #7A3710;
   --w-selected: #FFF1E6;
-  --w-hover: #F5F2EE;
+  --w-hover: #EDE8E2;      /* darker than the nav, so a hovered nav link shows */
   --w-focus: #925030;
   --w-ok: #216348;
   --w-warn: #8A4B16;

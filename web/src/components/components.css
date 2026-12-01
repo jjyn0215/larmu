@@ -116,14 +116,3 @@
 .help-sec :is(h3, h4)[tabindex='-1']:focus { outline: none; }
 .help-sec .rules { margin-bottom: 4px; }
 .help-sec p { margin: 6px 0 0; }
-
-/* “자세히” where a screen keeps its notes folded (web v2 step 5): a line with a marker, the notes under it. */
-.more-inline { margin-top: 8px; }
-.more-inline > summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--touch); cursor: pointer; list-style: none;
-  color: var(--ink-2); font-size: var(--fs-label); font-weight: 600; }
-.more-inline > summary::-webkit-details-marker { display: none; }
-.more-inline > summary::after { content: ''; width: 7px; height: 7px; margin-inline-start: 2px; border: solid currentColor; border-width: 0 2px 2px 0;
-  transform: translateY(-2px) rotate(45deg); transition: transform 160ms ease; }
-.more-inline[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
-.more-inline > :not(summary) { margin-top: 4px; }
-@media (prefers-reduced-motion: reduce) { .more-inline > summary::after { transition: none; } }

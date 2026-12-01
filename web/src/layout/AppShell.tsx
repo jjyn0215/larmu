@@ -87,7 +87,7 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
 
   return (
     <HelpProvider>
-      <div ref={shell} className={withNav ? 'shell' : 'shell shell-bare'} data-nav={withNav ? mode : undefined}>
+      <div ref={shell} className="shell" data-nav={withNav ? mode : undefined}>
         <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); focusElement(main.current); }}>{t('web.skipToMain')}</a>
         <TopBar ref={banner} state={bannerState(status, mobile)} onAction={(s) => navigate(`${ringSettingsPath}?ring=${s === 'denied' ? 'fix' : 'setup'}`)} lead={nav && mode === 'drawer' ? (
           <>

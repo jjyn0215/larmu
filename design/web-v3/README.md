@@ -168,3 +168,11 @@ Android  Android에서 알람 받기
 - 모션 프레임: [../web-v2/after-simple/motion/](../web-v2/after-simple/motion/). 피크, 대화상자, 화면 전환, 서랍을 0/60/120/180ms에 멈춘 장면이다. `-reduced`는 모션 감소 설정으로, 이동 없이 페이드만 있다.
 - 남은 것: 랜딩의 참여 그림은 Android 화면이 아니라 같은 참여 스위치가 있는 웹 그룹 알람 탭이다. design/final의 Android 그룹 화면에는 가운데점과 알약이 남아 있다. 앱 문구 정리(copy-diet)가 끝나면 Android 캡처로 바꾼다.
 - 검증(2026-12-01): `strings.mjs --check`, `check-tokens.mjs`, `pnpm -C web test:gen` 5개, `pnpm -C web test` 474개, `pnpm -C web build`, Caddy를 포함한 전체 e2e 327개(`LARMU_CADDY`), `:shared:ui:desktopTest`가 모두 통과했다. 밑줄 탭과 푸터 링크도 44px 터치 영역을 지킨다.
+- 리뷰 반영(Gemini, 2026-12-01):
+  - 세션이 끝나면 `leaving` 상태로 바로 랜딩에 간다. 로그인 화면과 그 제목, 포커스를 거치지 않는다.
+  - 종료 대화상자는 이유를 말하고, 이 브라우저가 울리고 있었다면 울림이 멈췄다는 것도 말한다.
+  - 서버가 로그아웃을 받지 않으면 로그인 상태로 남고 재시도를 안내한다.
+  - 초대 행의 상태 열을 끝에 정렬했다. 짧은 정책 페이지도 푸터가 창 아래에 붙는다.
+  - 피크의 이름 입력과 시간대 선택의 폭을 맞췄다. 탐색 호버 색(`--w-hover` #EDE8E2)이 탐색 바탕과 다르다.
+  - 휴대폰 폭 랜딩은 좁은 목록 캡처(`schedm`)를 쓴다.
+  - 쓰지 않는 코드와 CSS를 지웠다. 대화상자 닫힘 시간은 120ms로 맞췄다.

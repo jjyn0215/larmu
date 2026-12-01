@@ -43,14 +43,23 @@ const pathFor = (page, lang) => SITE_PAGES.find((p) => p.page === page && p.lang
  */
 const IMAGES = {
   sched: { w: 640, h: 284 },
+  // The same three alarms as a phone shows them (time, name, switch): the wide table would be too small to read there.
+  schedm: { w: 390, h: { ko: 474, en: 512 } },
   join: { w: 300, h: 400 },
 };
-function picture(name, lang, alt, { eager = false } = {}) {
-  const { w, h } = IMAGES[name];
-  const file = (width, ext) => `/site/${name}-${lang}-${width}.${ext}`;
-  const set = (ext) => `${file(w, ext)} 1x, ${file(w * 2, ext)} 2x`;
-  return `<picture><source type="image/avif" srcset="${set('avif')}"><source type="image/webp" srcset="${set('webp')}">` +
-    `<img src="${file(w, 'webp')}" width="${w}" height="${h}" alt="${alt}" ` +
+/** Below 768px the landing's layout is one column: a picture with a [narrow] variant uses it there. */
+const NARROW = '(max-width: 767px)';
+function picture(name, lang, alt, { eager = false, narrow } = {}) {
+  const size = (n) => ({ w: IMAGES[n].w, h: typeof IMAGES[n].h === 'number' ? IMAGES[n].h : IMAGES[n].h[lang] });
+  const file = (n, width, ext) => `/site/${n}-${lang}-${width}.${ext}`;
+  const set = (n, ext) => `${file(n, size(n).w, ext)} 1x, ${file(n, size(n).w * 2, ext)} 2x`;
+  const sources = (n, media) => ['avif', 'webp'].map((ext) => {
+    const { w, h } = size(n);
+    return `<source${media ? ` media="${media}" width="${w}" height="${h}"` : ''} type="image/${ext}" srcset="${set(n, ext)}">`;
+  }).join('');
+  const { w, h } = size(name);
+  return `<picture>${narrow ? sources(narrow, NARROW) : ''}${sources(name)}` +
+    `<img src="${file(name, w, 'webp')}" width="${w}" height="${h}" alt="${alt}" ` +
     `${eager ? 'fetchpriority="high"' : 'loading="lazy" decoding="async"'}></picture>`;
 }
 
@@ -94,7 +103,7 @@ function landing(t, lang) {
     `<section class="site-hero" aria-labelledby="hero-title"><div class="site-hero-text">` +
     `<h1 id="hero-title">${t('web.site.hero.title')}</h1><p class="site-lead">${t('web.site.hero.body')}</p>` +
     `<a class="btn btn-primary btn-lg" href="/login?lang=${lang}">${t('web.site.start')}</a></div>` +
-    `<figure class="site-shot site-shot-web">${picture('sched', lang, t('web.site.hero.webAlt'), { eager: true })}</figure></section>` +
+    `<figure class="site-shot site-shot-web">${picture('sched', lang, t('web.site.hero.webAlt'), { eager: true, narrow: 'schedm' })}</figure></section>` +
     `<section id="join" class="site-section site-join" aria-labelledby="join-title"><div class="site-join-text">` +
     `<h2 id="join-title">${t('web.site.join.title')}</h2>` +
     `<ol class="site-steps"><li>${t('web.site.join.s1')}</li><li>${t('web.site.join.s2')}</li></ol></div>` +
