@@ -27,6 +27,9 @@ services:
       # The CSP's frame-src for Google sign-in (Caddyfile web_headers). Required: without it the web's Google sign-in is
       # blocked, so the stack does not start (README).
       LARMU_FIREBASE_AUTH_DOMAIN: ${LARMU_FIREBASE_AUTH_DOMAIN:?LARMU_FIREBASE_AUTH_DOMAIN required (the web build's Firebase auth domain)}
+      # Where /__/auth/* and /__/firebase/* are proxied (the project's Firebase Hosting, Caddyfile): with the auth domain on our own
+      # domain, Google sign-in needs it. Required like the auth domain: an empty one would make Caddy refuse to start, said here first.
+      LARMU_FIREBASE_AUTH_UPSTREAM: ${LARMU_FIREBASE_AUTH_UPSTREAM:?LARMU_FIREBASE_AUTH_UPSTREAM required (the project's Firebase Hosting host, e.g. letsalarm-dev.firebaseapp.com)}
     ports:
     - 100.89.229.73:${CADDY_PORT:-80}:80
     # :8081 (the tunnel's listener) is deliberately not published.

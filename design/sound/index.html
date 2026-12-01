@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Larmu 알람음</title>
+<title>Larmu 알람음 후보</title>
 <link rel="icon" href="data:,">
 <style>
   :root {
@@ -11,7 +11,7 @@
     --s1: #0A1130; --s2: #1F275A; --s3: #463C70; --s4: #583A5E;
     --ink: #F6F4FF; --ink-2: rgba(246, 244, 255, .80);
     --glass: rgba(14, 16, 44, .40); --line: rgba(255, 255, 255, .16);
-    --accent: #FFD3B0; --on-accent: #1A1C3B; --wave: #FFC59A;
+    --accent: #FFD3B0; --on-accent: #1A1C3B; --link: #FFCDA6;
     --r-card: 26px; --touch: 48px;
   }
   * { box-sizing: border-box; }
@@ -22,17 +22,19 @@
   }
   main { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
   h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -.01em; }
+  h2.group { font-size: 15px; font-weight: 600; color: var(--accent); margin: 28px 0 10px; }
   .lead { margin: 0 0 20px; color: var(--ink-2); }
-  .volume { display: flex; align-items: center; gap: 12px; margin: 0 0 24px; }
+  .volume { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; }
   .volume input { flex: 1; max-width: 260px; accent-color: var(--accent); min-height: var(--touch); }
+  a { color: var(--link); }
   .tone {
     background: var(--glass); border: 1px solid var(--line); border-radius: var(--r-card);
-    padding: 20px; margin: 0 0 16px; backdrop-filter: blur(16px);
+    padding: 20px; margin: 0 0 14px; backdrop-filter: blur(16px);
   }
   .tone[data-playing] { border-color: var(--accent); }
-  .head { display: flex; align-items: baseline; gap: 10px; }
-  .head h2 { font-size: 20px; margin: 0; }
-  .head .note { color: var(--accent); font-size: 14px; }
+  .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .head h3 { font-size: 20px; margin: 0; }
+  .head .id { color: var(--ink-2); font-size: 13px; font-family: ui-monospace, monospace; }
   .about { margin: 2px 0 12px; color: var(--ink-2); }
   .wavebox { position: relative; height: 72px; border-radius: 12px; overflow: hidden; background: rgba(0, 0, 0, .18); }
   .wavebox img { display: block; width: 100%; height: 100%; }
@@ -44,27 +46,33 @@
     font: inherit; font-weight: 600; color: var(--ink); background: transparent; border: 1px solid var(--line);
   }
   button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-  button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   .meter { display: none; align-items: center; gap: 12px; margin: 12px 0 0; font-variant-numeric: tabular-nums; }
   .tone[data-ramping] .meter { display: flex; }
   .track { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
   .fill { height: 100%; width: 0; background: var(--accent); }
-  .facts { margin: 12px 0 0; color: var(--ink-2); font-size: 14px; }
+  .facts, .license { margin: 10px 0 0; color: var(--ink-2); font-size: 14px; }
+  details.hold { margin-top: 36px; }
+  details.hold summary { cursor: pointer; min-height: var(--touch); display: flex; align-items: center; font-weight: 600; }
   footer { color: var(--ink-2); font-size: 14px; margin-top: 28px; }
   @media (prefers-reduced-motion: reduce) { .wavebox .head-line { display: none; } }
 </style>
 </head>
 <body>
 <main>
-  <h1>Larmu 알람음</h1>
-  <p class="lead">볼륨을 낮춘 뒤 들어 보세요.</p>
+  <h1>Larmu 알람음 후보</h1>
+  <p class="lead">출처와 라이선스가 분명한 음원이에요. 볼륨을 낮춘 뒤 들어 보세요.</p>
   <label class="volume">볼륨 <input id="volume" type="range" min="0" max="100" value="50"></label>
-  <div id="tones"></div>
-  <footer>tools/sound/gen.py로 합성했어요. 외부 음원은 쓰지 않았어요.</footer>
+  <div id="candidates"></div>
+  <details class="hold">
+    <summary>보류한 합성 톤</summary>
+    <div id="synth"></div>
+  </details>
+  <footer>원본은 candidates/sources, 출처와 표기 문구는 <a href="LICENSES.md">LICENSES.md</a>에 있어요.</footer>
 </main>
 <template id="tone">
   <section class="tone">
-    <div class="head"><h2></h2><span class="note"></span></div>
+    <div class="head"><h3></h3><span class="id"></span></div>
     <p class="about"></p>
     <div class="wavebox"><img alt=""><div class="head-line"></div></div>
     <div class="actions">
@@ -72,15 +80,18 @@
       <button type="button" class="ramp" aria-pressed="false">점점 크게 20초</button>
     </div>
     <div class="meter" aria-live="off"><span class="time">0초</span><div class="track"><div class="fill"></div></div><span class="level"></span></div>
+    <p class="license"></p>
     <p class="facts"></p>
   </section>
 </template>
-<script src="manifest.js"></script>
+<script src="candidates/manifest.js"></script>
+<script src="synth/manifest.js"></script>
 <script>
 (() => {
   const RAMP_DEMO_S = 20;
   const RAMP_DEMO_FROM_DB = -30;
-  const tones = window.LARMU_SOUNDS.tones;
+  const KINDS = [['soft', '부드러운'], ['bell', '벨과 종'], ['classic', '전통 자명종'], ['digital', '디지털'], ['nature', '자연'], ['playful', '경쾌한']];
+  const LICENSE_SHORT = { 'CC0-1.0': 'CC0 1.0', 'Apache-2.0': 'Apache 2.0' };
   const volume = document.getElementById('volume');
   const master = () => (Number(volume.value) / 100) ** 2; // perceptual slider
   const db = (g) => (g <= 0.00001 ? '-∞' : (20 * Math.log10(g)).toFixed(0)) + ' dB';
@@ -88,17 +99,17 @@
   let ctx = null;
   const buffers = new Map();
   /** WebAudio for a gapless loop when served over http; an <audio loop> element when opened from disk. */
-  async function source(tone) {
+  async function source(url) {
     try {
       ctx ??= new AudioContext();
       if (ctx.state !== 'running') await ctx.resume();
-      if (!buffers.has(tone.id)) {
-        const res = await fetch(tone.wav);
+      if (!buffers.has(url)) {
+        const res = await fetch(url);
         if (!res.ok) throw new Error(res.status);
-        buffers.set(tone.id, await ctx.decodeAudioData(await res.arrayBuffer()));
+        buffers.set(url, await ctx.decodeAudioData(await res.arrayBuffer()));
       }
       const node = ctx.createBufferSource();
-      node.buffer = buffers.get(tone.id);
+      node.buffer = buffers.get(url);
       node.loop = true;
       const gain = ctx.createGain();
       const out = ctx.createGain();
@@ -118,7 +129,7 @@
         stop() { try { node.stop(); } catch {} node.disconnect(); gain.disconnect(); out.disconnect(); },
       };
     } catch {
-      const el = new Audio(tone.wav);
+      const el = new Audio(url);
       el.loop = true;
       let rampS = 0, fromDb = 0, t0 = 0, timer = 0, mv = master();
       const apply = () => {
@@ -135,7 +146,7 @@
     }
   }
 
-  let current = null; // { tone, card, player, ramp, raf }
+  let current = null; // { card, player, ramp, raf }
   let seq = 0; // the latest click wins while a sound is still loading
   function stop() {
     if (!current) return;
@@ -150,14 +161,14 @@
     current = null;
   }
 
-  async function play(tone, card, ramp) {
+  async function play(item, card, ramp) {
     const same = current && current.card === card && current.ramp === ramp;
     stop();
     const mine = ++seq;
     if (same) return;
-    const player = await source(tone);
+    const player = await source(item.url);
     if (mine !== seq) { player.stop(); return; }
-    current = { tone, card, player, ramp, raf: 0 };
+    current = { card, player, ramp, raf: 0 };
     card.dataset.playing = '';
     if (ramp) card.dataset.ramping = '';
     const button = card.querySelector(ramp ? '.ramp' : '.play');
@@ -170,7 +181,7 @@
     const level = card.querySelector('.level');
     const frame = () => {
       const t = player.elapsed();
-      line.style.left = ((t % tone.loopSeconds) / tone.loopSeconds * 100).toFixed(2) + '%';
+      line.style.left = ((t % item.loop) / item.loop * 100).toFixed(2) + '%';
       if (ramp) {
         const p = Math.min(1, t / RAMP_DEMO_S);
         fill.style.width = (p * 100).toFixed(1) + '%';
@@ -182,21 +193,61 @@
     frame();
   }
 
-  const root = document.getElementById('tones');
   const tpl = document.getElementById('tone');
-  for (const tone of tones) {
-    const card = tpl.content.firstElementChild.cloneNode(true);
-    card.querySelector('h2').textContent = tone.name.ko;
-    card.querySelector('.note').textContent = tone.default ? '기본' : '';
-    card.querySelector('.about').textContent = tone.about.ko;
-    card.querySelector('img').src = tone.waveform;
-    card.querySelector('.ramp').textContent = '점점 크게 ' + RAMP_DEMO_S + '초';
-    const alarmRamp = tone.ramp.seconds > 0 ? `알람에서는 ${tone.ramp.seconds}초 동안 ${tone.ramp.fromDb} dB부터 커져요` : '알람에서는 처음부터 같은 크기예요';
-    card.querySelector('.facts').textContent =
-      `한 바퀴 ${tone.loopSeconds}초, ${tone.loudnessLufs} LUFS, 최대 ${tone.truePeakDbtp} dBTP. ${alarmRamp}.`;
-    card.querySelector('.play').addEventListener('click', () => play(tone, card, false));
-    card.querySelector('.ramp').addEventListener('click', () => play(tone, card, true));
-    root.append(card);
+  function card(item) {
+    const el = tpl.content.firstElementChild.cloneNode(true);
+    el.querySelector('h3').textContent = item.name;
+    el.querySelector('.id').textContent = item.id;
+    el.querySelector('.about').textContent = item.about;
+    el.querySelector('img').src = item.waveform;
+    el.querySelector('.ramp').textContent = '점점 크게 ' + RAMP_DEMO_S + '초';
+    const lic = el.querySelector('.license');
+    if (item.source) lic.append(...item.source);
+    else lic.remove();
+    el.querySelector('.facts').textContent = item.facts;
+    el.querySelector('.play').addEventListener('click', () => play(item, el, false));
+    el.querySelector('.ramp').addEventListener('click', () => play(item, el, true));
+    return el;
+  }
+  const link = (href, text) => Object.assign(document.createElement('a'), { href, textContent: text, rel: 'noopener' });
+
+  const cand = window.LARMU_CANDIDATES.candidates;
+  const root = document.getElementById('candidates');
+  for (const [kind, label] of KINDS) {
+    const list = cand.filter((c) => c.kind === kind);
+    if (!list.length) continue;
+    const h = document.createElement('h2');
+    h.className = 'group';
+    h.textContent = label;
+    root.append(h);
+    for (const c of list) {
+      const quiet = c.loudnessLufs < -17.5 ? ' 순간 최대가 커서 다른 후보보다 작게 맞췄어요.' : '';
+      root.append(card({
+        id: c.id,
+        name: c.name.ko,
+        about: c.about.ko,
+        url: 'candidates/' + c.prepared,
+        waveform: 'candidates/' + c.waveform,
+        loop: c.loopSeconds,
+        source: [
+          link(c.licenseUrl, LICENSE_SHORT[c.license] || c.license), `, ${c.author}, `,
+          link(c.url, c.site.split(',')[0]), ', ', link('candidates/' + c.source, '원본'),
+        ],
+        facts: `한 바퀴 ${c.loopSeconds}초, ${c.loudnessLufs} LUFS, 최대 ${c.truePeakDbtp} dBTP.${quiet}`,
+      }));
+    }
+  }
+  const synthRoot = document.getElementById('synth');
+  for (const t of window.LARMU_SOUNDS.tones) {
+    synthRoot.append(card({
+      id: t.id,
+      name: t.name.ko,
+      about: t.about.ko,
+      url: 'synth/' + t.wav,
+      waveform: 'synth/' + t.waveform,
+      loop: t.loopSeconds,
+      facts: `tools/sound/gen.py로 합성. 한 바퀴 ${t.loopSeconds}초, ${t.loudnessLufs} LUFS.`,
+    }));
   }
   volume.addEventListener('input', () => current?.player.setMaster(master()));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') stop(); });

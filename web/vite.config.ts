@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv, type ProxyOptions } from 'vite';
 import { SITE_PAGES, sitePages } from './scripts/site-pages.mjs';
 
 // The web imports the shared UI contract from outside its root (ui-contract/i18n/strings.json, ui-contract/tokens.json).
@@ -17,14 +17,30 @@ const VENDOR: [RegExp, string][] = [
  * stylesheet (scripts/site-pages.mjs) — and the app (app.html), which answers every other address (Caddy `try_files`, and
  * this dev server through the same plugin). `appType: 'mpa'`: no fallback to index.html, which is the landing now.
  */
-export default defineConfig({
+/**
+ * Google sign-in with the auth domain on this server (deploy/Caddyfile does the same on larmu.app, Firebase “redirect best
+ * practices” option 3): with `VITE_FIREBASE_AUTH_UPSTREAM` (the project's <project>.firebaseapp.com) the dev server and the
+ * preview proxy Firebase's /__/auth and /__/firebase there — as that host, without our cookies — so
+ * `VITE_FIREBASE_AUTH_DOMAIN=localhost:<port>` works locally (that origin's handler URL must be an authorized redirect URI).
+ */
+function firebaseAuthProxy(upstream: string | undefined): Record<string, ProxyOptions> | undefined {
+  if (!upstream) return undefined;
+  const to: ProxyOptions = {
+    target: `https://${upstream}`, changeOrigin: true, secure: true,
+    configure: (proxy) => proxy.on('proxyReq', (req) => { req.removeHeader('cookie'); }),
+  };
+  return { '/__/auth': to, '/__/firebase': to };
+}
+
+export default defineConfig(({ mode }) => ({
   appType: 'mpa',
   plugins: [sitePages()],
-  server: { fs: { allow: [here('.'), here('../ui-contract')] } },
+  server: { fs: { allow: [here('.'), here('../ui-contract')] }, proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
+  preview: { proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   build: {
     rollupOptions: {
       input: { app: here('app.html'), ...Object.fromEntries(SITE_PAGES.map((p) => [p.file.replace(/\.html$/, ''), here(p.file)])) },
       output: { manualChunks: (id) => VENDOR.find(([pattern]) => pattern.test(id))?.[1] },
     },
   },
-});
+}));

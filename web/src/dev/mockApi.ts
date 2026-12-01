@@ -13,6 +13,7 @@ import { browserChannel, browserLocks, browserStore, browserSupportsRinging, RIN
 import { browserNotify, type Notify } from '../ringing/output';
 import type { AudioPort } from '../ringing/sound';
 import type { IdTokenSource } from '../session/googleSignIn';
+import { mockGis } from './mockGis';
 
 type Json = Record<string, unknown>;
 const USER = '00000000-0000-4000-8000-00000000a11c';
@@ -313,7 +314,13 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
 
   return {
     fetch: fetcher,
-    tokenSource: { prepare() {}, googleAccount: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; } },
+    tokenSource: {
+      prepare() {},
+      googleAccount: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; },
+      // Google Identity Services, mocked (no call to Google): its button signs in like the popup.
+      gis: mockGis(),
+      fromGoogle: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; },
+    },
     // No server here: no SSE stream (the plan is read at start, on visibility/online and every 15 minutes).
     ringingEnv: { registration: serverRingerRegistration, startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
       locks: browserLocks, channel: browserChannel, openStore: browserStore, supported: browserSupportsRinging,

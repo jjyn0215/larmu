@@ -4,7 +4,7 @@
 No recordings, samples or presets: every tone is additive synthesis written below (modal bars, bells, a band-limited
 square), so the files carry no third-party rights. Needs python3 and numpy only.
 
-  python3 tools/sound/gen.py            write design/sound/{wav,wave}/ and design/sound/manifest.json
+  python3 tools/sound/gen.py            write design/sound/synth/{wav,wave}/ and design/sound/synth/manifest.json
   python3 tools/sound/gen.py --check    regenerate in memory and fail if any committed file differs
 
 Each tone is one seamless loop: notes are rendered on a timeline one loop long and whatever rings past the end is folded
@@ -35,7 +35,7 @@ import numpy as np
 
 SR = 48_000
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "design" / "sound"
+OUT = ROOT / "design" / "sound" / "synth"  # on hold since 2026-12-01: candidates from licensed recordings replaced them
 TRUE_PEAK_MAX_DB = -1.0
 LOW_CUT_HZ = 250.0  # phone speakers give nothing useful below this; keep energy where it is heard
 HIGH_CUT_HZ = 9_000.0  # no harsh top end, and partials above this are dropped at synthesis

@@ -1,0 +1,18 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.larmu",
+      "sha256_cert_fingerprints": ["31:29:69:DD:BB:26:4E:50:37:EC:8D:EA:ED:BF:01:A8:11:5F:EB:4F:77:44:CD:AC:42:DA:6C:22:BD:A6:9C:01"]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.larmu.debug",
+      "sha256_cert_fingerprints": ["BF:78:D8:80:87:4F:EE:2F:4B:B4:BA:7C:24:E4:DD:D1:D0:5B:76:BF:15:26:FB:CB:13:0A:1B:06:7A:CB:35:A5"]
+    }
+  }
+]

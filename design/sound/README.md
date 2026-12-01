@@ -1,41 +1,42 @@
 # Larmu 알람음
 
-외부 음원이나 샘플 없이 `tools/sound/gen.py`(python3 + numpy)로 합성한 알람음 4개다. 계획은 [docs/sound-plan.md](../../docs/sound-plan.md).
+**지금은 라이선스가 분명한 기존 음원에서 고른 후보 11개를 듣고 고르는 단계다**(사용자 결정 2026-12-01, 합성 톤은 보류). 계획은 [docs/sound-plan.md](../../docs/sound-plan.md), 출처와 표기 문구는 [LICENSES.md](LICENSES.md).
 
-| id | 이름 | 성격 | 한 바퀴 | 라우드니스 | 점점 커짐(재생기가 적용) |
-|---|---|---|---|---|---|
-| `larmu_dawn` | 새벽(기본) | 부드러운 마림바 계열 상행 프레이즈, D 장조 5음 음계 | 8.96초 | -15 LUFS | 20초, -30 dB부터 |
-| `larmu_bell` | 맑은 종 | 핸드벨 계열의 빠른 상행 4음, 1.5초마다 | 3초 | -14 LUFS | 3초, -12 dB부터 |
-| `larmu_digital` | 디지털 | 비프 4번과 쉼, A6 대역 제한 사각파 | 1.2초 | -15 LUFS | 없음 |
-| `larmu_calm` | 잔잔한 | 드문드문한 차임, G 장조 5음 음계, 부드러운 어택 | 9.6초 | -16 LUFS | 12초, -24 dB부터 |
+## 미리 듣기
+
+```
+python3 -m http.server -d design/sound 8766   # http://127.0.0.1:8766
+```
+
+`index.html`은 상대 경로만 쓴다. 후보는 종류별(부드러운, 벨과 종, 전통 자명종, 디지털, 자연, 경쾌한)로 묶여 있고 항목마다 재생, 점점 크게 20초, 파형, 라이선스와 출처 한 줄, 원본 링크가 있다. 아래 '보류한 합성 톤'을 펼치면 이전 합성 톤도 들을 수 있다. file://로 열면 반복 이음새가 끊길 수 있다(`<audio loop>` 대체).
 
 ## 파일
 
 ```
 design/sound/
-  index.html        미리 듣기(재생, 점점 크게 20초, 파형). 상대 경로만 쓴다
-  manifest.json     톤 목록과 측정값(라우드니스, 트루 피크, 램프). 앱과 웹이 읽을 원본
-  manifest.js       같은 내용의 스크립트(file://로 열 때 index.html이 읽음)
-  wav/*.wav         원본 48 kHz, 16 bit, 모노, 끊김 없는 루프
-  wave/*.svg        파형(생성 스크립트가 그림)
+  index.html             미리 듣기
+  LICENSES.md            후보별 라이선스, 작성자, 원본 URL, 해시, 앱 표기 문구, 제외한 출처
+  candidates/
+    sources/             받은 원본(데이터로만 다룸). 긴 녹음 3개는 쓰는 구간만 무손실로 잘라 보존
+    prepared/            가공본: 48 kHz, 16 bit, 모노 WAV, 끊김 없는 루프, 라우드니스 정규화
+    wave/                파형 SVG
+    manifest.json(.js)   출처, 라이선스, 해시, 가공 내용, 측정값
+  synth/                 보류한 합성 톤(tools/sound/gen.py)
 ```
 
-## 다시 만들기와 확인
+## 다시 만들기
 
 ```
-python3 tools/sound/gen.py           # 쓰기
-python3 tools/sound/gen.py --check   # 커밋된 파일과 바이트 단위 비교(같은 numpy에서 결정적)
-python3 -m http.server -d design/sound 8766   # 미리 듣기: http://127.0.0.1:8766
+python3 -E -P tools/sound/prep.py           # candidates/{prepared,wave,manifest.*} 쓰기
+python3 -E -P tools/sound/prep.py --check   # 커밋된 파일과 바이트 단위 비교
+python3 tools/sound/gen.py --check          # 보류한 합성 톤 확인
 ```
 
-생성 때마다 다음을 검사하고 어기면 실패한다: 트루 피크 -1 dBTP 이하(4배 대역 제한 보간), 라우드니스 목표 ±0.5 LU(ITU-R BS.1770-4, 모노, 루프에서 순환 측정), 루프 이음새의 점프가 루프 안의 가장 큰 샘플 간 변화보다 작음. 지금 값은 리미터 개입 0 dB, 300 Hz 아래 에너지 -58 dB 이하(휴대폰 스피커가 못 내는 저음 없음), 주 에너지 500 Hz~4 kHz.
-
-점점 커짐은 파일에 굽지 않았다. 루프 안에 넣으면 반복마다 다시 작아지기 때문이다. 재생기가 `ramp`(초, 시작 dB)를 dB 기준 직선으로 올린다.
+- 후보 명세는 `tools/sound/candidates.json`(출처, 구간, 가공 방식). 디코딩은 `tools/sound/decode.cjs`가 headless Chrome으로 한다(이 컨테이너에 ffmpeg, oggdec, sox가 없음). `web/node_modules`의 Playwright와 Chrome이 필요하다. 같은 Chrome 버전에서 결과가 같다.
+- 가공은 길이 정리, 루프 이음새, 라우드니스 정규화만 한다(-16 LUFS 목표, 트루 피크 -1 dBTP 이하, 리미터 최대 3 dB, EQ와 잡음 제거 없음). 리미터 한도 때문에 목표까지 못 올린 후보는 그보다 작다(Gallop -23.1, 풍경 -17.8, Helium -17.0, 새벽 새소리 -16.8 LUFS).
+- 긴 원본 구간은 `tools/sound/excerpt.py`로 잘랐다. 전체 파일은 저장소에 없고 해시와 구간 위치가 manifest에 있다.
+- 받은 파일은 실행하지 않는다. 스크립트는 `tools/sound/`에 두고 경로 인자로 넘기며, Python은 `-E -P`로 돌려 현재 디렉터리와 환경 변수가 import 경로에 끼지 않게 한다.
 
 ## 압축본
 
-이 컨테이너에는 `oggenc`, `ffmpeg`(오디오 인코더 있는 것)가 없어서 WAV만 있다(Playwright 동봉 ffmpeg는 WebM 영상 인코더만 있음). 인코더가 PATH에 있으면 `gen.py`가 `ogg/*.ogg`(Vorbis q4, `ANDROID_LOOP=true` 태그)를 함께 쓰지만 이 경로는 여기서 실행해 보지 못했다. 결정은 계획 문서 14절 D6.
-
-## 출처와 권리
-
-모든 소리는 이 저장소의 코드가 수식으로 만든다(사인파 합, 지수 감쇠, 대역 제한 사각파). 녹음, 샘플, 외부 프리셋, 타사 멜로디를 쓰지 않았다. 프레이즈는 5음 음계 아르페지오로 새로 만들었다.
+이 컨테이너에는 오디오 인코더(oggenc, ffmpeg)가 없어 WAV만 있다(Playwright 동봉 ffmpeg는 WebM 영상만). 채택 뒤 압축은 계획 문서 14절 D6.

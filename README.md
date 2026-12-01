@@ -49,7 +49,22 @@ docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .
 Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.md](deploy/README.md), 검증 기록은 [docs/m0-verification.md](docs/m0-verification.md).
 **배포 전제(W13·W6)**: 배포 `.env`에 `LARMU_FIREBASE_AUTH_DOMAIN`(웹 빌드의 `VITE_FIREBASE_AUTH_DOMAIN`과 같은 Firebase auth 도메인)이 있어야 한다 —
 Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compose가 필수값으로 요구한다(`deploy/.env.example`, deploy/README).
+**공개 정책 페이지(2026-12-02)**: `/privacy`, `/terms`(ko/en)의 개인정보처리방침과 이용약관은 법률 검토 전 초안이다(화면에는 표시하지 않음). 운영자는 “Larmu”, 문의는 jjyn0215@gmail.com(사용자가 공개 게시를 지시함, `web/src/operator.json`)이다. 개인정보 보호책임자 실명 표기와 국외 이전 같은 법정 항목은 검토 때 보완한다.
+`LARMU_FIREBASE_AUTH_UPSTREAM`(Firebase Hosting 호스트, `/__/auth` 프록시 대상)도 필수값이다. 웹 빌드의 `VITE_GOOGLE_CLIENT_ID`(Web OAuth 클라이언트 ID)가 있으면 로그인 화면은 Google Identity Services 버튼과 One Tap을 쓰고, 없으면 Firebase 팝업을 쓴다(deploy/README “Google Identity Services”). auth 도메인을 `larmu.app`으로 옮기는 순서는 deploy/README “Google 로그인 도메인”에 있다.
 웹 브라우저 테스트: `larmu-heavy pnpm -C web test:e2e`(시스템 Chrome, mock API; `LARMU_CADDY=<caddy 2.10.0>`이면 배포 Caddyfile 헤더도). `LARMU_E2E_GPU=1`이면 headless Chrome이 SwiftShader 대신 ANGLE/Vulkan으로 GPU를 써서 그린다(선택, 이 LXC의 Radeon 780M에서 오류 0·속도 차이 없어 기본은 꺼짐).
+
+### 릴리스 APK(직접 전달, 2026-12-01 A안)
+
+```bash
+ANDROID_HOME=$HOME/android-sdk larmu-heavy ./gradlew :androidApp:assembleRelease --max-workers=2
+# → androidApp/build/outputs/apk/release/androidApp-release.apk (키가 없으면 androidApp-release-unsigned.apk)
+apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-release.apk   # SHA-256 31:29:69:DD:…:9C:01
+```
+
+- 서명 키는 저장소 밖에 둔다. `-PlarmuKeystore=<경로>`(기본 `~/.larmu-secrets/keystore.properties`, 키 `storeFile`·`storePassword`·`keyAlias`·`keyPassword`, 상대 `storeFile`은 그 파일 기준). 파일이 없으면 경고를 내고 서명 없이 빌드한다. `*.jks`·`*.keystore`·`keystore.properties`는 gitignore.
+- Google 로그인·FCM은 `androidApp/src/release/google-services.json`(gitignore, `app.larmu` 항목)이 있어야 들어간다. 없으면 `larmu: no app.larmu entry in src/release/google-services.json` 경고와 함께 로그인 없는 APK가 된다. 파일을 넣고 다시 빌드한 뒤 이 경고가 사라졌는지 본다.
+- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 3 / 0.1.0.
+- App Links: `web/public/.well-known/assetlinks.json`에 `app.larmu`(릴리스 키)와 `app.larmu.debug`(이 LXC의 debug 키)의 SHA-256을 둔다. 키를 바꾸면 이 파일도 바꾼다. 매니페스트의 자동 확인 경로는 `/invite` 하나다. QR 로그인 `/pair`(M10 계획)는 앱 쪽 처리가 생길 때 더한다. 웹 배포본을 옮길 때 `dist/.well-known`(점 디렉터리)이 빠지지 않게 디렉터리째 tar로 옮긴다.
 
 ## 결정/한계
 
@@ -547,7 +562,7 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - `cloudflared`는 compose **프로필 `tunnel`**로만 뜬다(`.env` `COMPOSE_PROFILES=tunnel`). 토큰을 넣기 전에 이 compose를 배포해도 실패하며 재시작하는 컨테이너가 생기지 않게 하려는 것이다. 토큰은 `~/letsalarm/cloudflared.token`(600, 토큰만)에만 두고, 읽기 전용 마운트 + `TUNNEL_TOKEN_FILE`로 읽는다. env 파일이 아니라서 `docker inspect`에 나오지 않는다(리뷰 L4). 컨테이너는 파일 주인인 VM 사용자로 돈다.
   - 자원: backup에서 100MiB/0.05 CPU를 떼어 cloudflared(100MiB/0.05, `GOMEMLIMIT=80MiB`)에 줬다. 우리 앱 합계는 그대로이고 기존 서비스·OS 보호 몫은 건드리지 않는다.
   - 클라이언트 주소: Caddy `:8081`에서 `trusted_proxies static private_ranges` + `client_ip_headers CF-Connecting-IP`로 `{client_ip}`를 정한다. 그 값을 `X-Forwarded-For` 한 줄로 덮어쓰고, `CF-Connecting-IP`는 서버로 넘기지 않는다. 서버 코드는 바꾸지 않았다(마지막 항목만 믿는 기존 규칙, `ClientAddressTest`로 고정).
-  - `/.well-known/*`는 정적 파일만 내주고 없으면 404다. Access 우회 경로가 앱 화면이나 API에 닿지 않게 하려는 것이다. `assetlinks.json` 내용(서명 SHA-256)은 별도 작업이다.
+  - `/.well-known/*`는 정적 파일만 내주고 없으면 404다. Access 우회 경로가 앱 화면이나 API에 닿지 않게 하려는 것이다. `assetlinks.json`은 2026-12-01 릴리스 APK 작업에서 넣었다(위 "릴리스 APK").
   - deploy-plan 5.2 표의 경로 대상 `http://caddy:80`은 5.3대로 `http://caddy:8081`로 고쳤다.
   - Access 세션은 1주(웹 세션 7일과 같게)를 권장한다. 만료 뒤 열린 탭의 API·SSE는 Access 로그인 302가 CSP·CORS에 막혀 `NO_ANSWER`로만 보이고, 새로 고침하면 돌아온다(알려진 제약, deploy-plan 3.8 ②).
   - 개발 모드에서 보인 것: 세션 탭 채널을 처음 한 번만 만들어 두었더니 StrictMode의 시험 해제가 그것을 닫아, 개발 서버에서는 탭 사이 로그인·로그아웃 알림이 오가지 않았다(운영 빌드는 해당 없음). 채널을 effect에서 열도록 고쳤다(StrictMode 단위 테스트).
