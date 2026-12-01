@@ -106,6 +106,7 @@ import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.Numeral
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.toLocalDateTime
@@ -163,25 +164,40 @@ fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEd
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
+    // A deletion while the last one's 실행 취소 still shows (two swipes in a row): one snackbar for both, undoing both — a queued
+    // second one would leave the first one's undo on screen for its whole time.
+    val open = remember { arrayOfNulls<Pair<Job, TodayViewModel.Undo.Restore>>(1) }
     LaunchedEffect(model, snackbar, resources) {
         model.messages.collect { toast ->
-            val undo = toast.undo
-            val action = if (undo != null) getString(resources, Res.string.snack_undo) else null
-            val text = toast.text.load(resources)
-            scope.launch {
-                if (snackbar.show(text, action) == SnackbarResult.ACTION && undo != null) model.undo(undo)
+            var undo = toast.undo
+            var message = toast.text
+            if (undo is TodayViewModel.Undo.Restore) {
+                open[0]?.takeIf { it.first.isActive }?.let { (job, before) ->
+                    job.cancel()
+                    undo = TodayViewModel.Undo.Restore(before.alarms + (undo as TodayViewModel.Undo.Restore).alarms)
+                    message = LarmuText.app_deleted(n = (undo as TodayViewModel.Undo.Restore).alarms.size)
+                }
             }
+            val shown = undo
+            val action = if (shown != null) getString(resources, Res.string.snack_undo) else null
+            val text = message.load(resources)
+            val job = scope.launch {
+                if (snackbar.show(text, action) == SnackbarResult.ACTION && shown != null) model.undo(shown)
+            }
+            open[0] = (shown as? TodayViewModel.Undo.Restore)?.let { job to it }
         }
     }
     val items = model.items.collectAsStateWithLifecycle().value
     val selection = model.selection.collectAsStateWithLifecycle().value
     val filter = model.filter.collectAsStateWithLifecycle().value
-    model.selectable.collectAsStateWithLifecycle() // what a card may do follows my roles too
-    // Selecting is this screen's while it is the top one: back ends it (registered after the host's, so it comes first).
+    // What a card may do follows my roles: they may come after the list (the groups are read from the server).
+    val roles = model.roles.collectAsStateWithLifecycle().value
+    // Selecting is this screen's while it is the top one: back ends it (registered after the host's, so it comes first). Another
+    // screen on top ends it, and a deletion asked meanwhile with it.
     val onTop = LocalNavEntryOnTop.current
     ports.back.Handler(enabled = selection != null && onTop) { model.endSelection() }
-    LaunchedEffect(onTop) { if (!onTop) model.endSelection() }
-    val actions = remember(model) { CardActions(model::kindOf, model::startSelection, model::toggle) { id -> model.delete(listOf(id)) } }
+    LaunchedEffect(onTop) { if (!onTop) { model.endSelection(); model.cancelDelete() } }
+    val actions = remember(model, roles) { CardActions({ deleteKind(it, roles) }, model::startSelection, model::toggle) { id -> model.delete(listOf(id)) } }
     TodayContent(
         items, issues, onAdd, onEdit, model::setEnabled, onReadiness, model::setParticipating,
         filter = filter, onFilter = model::setFilter, selection = selection, actions = actions,

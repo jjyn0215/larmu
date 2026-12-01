@@ -121,8 +121,8 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
                 is ApiResult.Failure -> when {
                     answer.revokedSession -> return@withContext GroupDelete.SignedOut
                     answer.status == null -> return@withContext GroupDelete.NeedsConnection
-                    // Gone already (deleted elsewhere): what this device has catches up with the sync.
-                    answer.status == 410 -> { network.sync(); return@withContext GroupDelete.Deleted }
+                    // Gone already (deleted elsewhere): a draft kept for it goes now; the tombstone comes with the sync.
+                    answer.status == 410 -> { network.ledger.dropDraft(s.userId, alarmId); network.sync(); return@withContext GroupDelete.Deleted }
                     answer.status == 409 && attempt == 0 -> {
                         base = answer.error?.latestAlarm?.definition?.takeIf { it.alarmId == alarmId }?.revision ?: return@withContext GroupDelete.Failed
                     }

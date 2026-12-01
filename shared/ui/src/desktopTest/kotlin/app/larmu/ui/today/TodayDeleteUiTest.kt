@@ -34,6 +34,9 @@ import app.larmu.ui.app.LarmuApp
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.platform.AlarmGroupRef
 import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.AlarmsPort
+import app.larmu.ui.platform.GroupsPort
+import app.larmu.ui.nav.Route
 import app.larmu.ui.platform.BackPort
 import app.larmu.ui.platform.BackProgress
 import app.larmu.ui.platform.ConnectivityPort
@@ -117,7 +120,15 @@ class TodayDeleteUiTest {
 
     private class Rig(val alarms: PreviewAlarms, val schedules: PreviewSchedules, val groups: PreviewGroups, val online: MutableStateFlow<Boolean>, val back: DispatcherBack)
 
-    private fun today(items: List<AlarmItem>, online: Boolean = true, reduceMotion: Boolean = false, block: SkikoComposeUiTest.(Rig) -> Unit) {
+    private fun today(
+        items: List<AlarmItem>,
+        online: Boolean = true,
+        reduceMotion: Boolean = false,
+        nav: Navigator = Navigator.start(),
+        groupsPort: (PreviewGroups) -> GroupsPort = { it },
+        alarmsPort: (PreviewAlarms) -> AlarmsPort = { it },
+        block: SkikoComposeUiTest.(Rig) -> Unit,
+    ) {
         val alarms = PreviewAlarms(items)
         val rig = Rig(alarms, PreviewSchedules(alarms = alarms), PreviewGroups(listOf(view(familyId, "우리 가족", GroupRole.ADMIN), view(clubId, "동아리", GroupRole.MEMBER)), me = me, clock = clock),
             MutableStateFlow(online), DispatcherBack())
@@ -125,13 +136,14 @@ class TodayDeleteUiTest {
             setContent {
                 val ports = remember {
                     PreviewPorts(
-                        engine = PreviewEngine.withIssues(emptySet(), clock), alarms = alarms, participation = PreviewParticipation(alarms, items.filter { it.group != null }.map { previewGroupAlarm(it) }),
-                        groups = rig.groups, schedules = rig.schedules, back = rig.back,
+                        engine = PreviewEngine.withIssues(emptySet(), clock), alarms = alarmsPort(alarms),
+                        participation = PreviewParticipation(alarms, items.filter { it.group != null }.map { previewGroupAlarm(it) }),
+                        groups = groupsPort(rig.groups), schedules = rig.schedules, back = rig.back,
                         connectivity = object : ConnectivityPort { override val online = rig.online },
                     )
                 }
                 ProvideResumedLifecycle {
-                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = Navigator.start(), clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
                 }
             }
             waitForIdle()
@@ -315,6 +327,97 @@ class TodayDeleteUiTest {
             assertEquals(listOf("g-camp"), rig.schedules.deleted)
             assertTrue(has("2개를 삭제했어요"))
             assertFalse(has("실행 취소"), "never an undo that brings back only part of it")
+        }
+    }
+
+    /** Review High 1: my roles come from the server, after the list: once they do, the admin's group card can be swiped and selected. */
+    @Test fun rolesThatComeAfterTheListMakeTheGroupCardDeletable() = withLocale("ko") {
+        val late = MutableStateFlow<List<GroupSummary>?>(null)
+        today(listOf(work, camp), groupsPort = { g -> object : GroupsPort by g { override val groups = late } }) { rig ->
+            assertNull(card("캠프").config.getOrNull(SemanticsActions.CustomActions), "roles not read yet: not deletable")
+            drag("캠프", -card("캠프").boundsInRoot.width * 0.6f)
+            assertFalse(has("‘캠프’을 삭제할까요?"))
+            late.value = rig.groups.groups.value
+            waitForIdle()
+            assertEquals(listOf("삭제"), card("캠프").config[SemanticsActions.CustomActions].map { it.label }, "the card follows my roles")
+            assertEquals("선택", card("캠프").config[SemanticsActions.OnLongClick].label)
+            drag("캠프", -card("캠프").boundsInRoot.width * 0.6f)
+            assertTrue(has("‘캠프’을 삭제할까요?"))
+        }
+    }
+
+    /** Review High 3: a group alarm the server did not delete stops the rest — the personal one is not gone with no undo. */
+    @Test fun aGroupDeletionThatFailsStopsTheMixedOneAndKeepsItSelected() = withLocale("ko") {
+        today(listOf(work, gym, camp)) { rig ->
+            longPress("Gym")
+            tapCard("캠프")
+            onNodeWithText("삭제").performClick(); waitForIdle()
+            assertTrue(has("2개를 삭제할까요?"))
+            rig.schedules.online = false // the connection went while the dialog was up
+            onNode(hasText("삭제") and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick) and SemanticsMatcher("in the dialog") { it.boundsInRoot.top > 400f }).performClick()
+            waitForIdle()
+            assertEquals(listOf("a-work", "a-gym", "g-camp"), ids(rig), "nothing deleted")
+            assertTrue(has("연결된 뒤 삭제할 수 있어요"))
+            assertFalse(has("0개를 삭제했어요") || has("삭제했어요"))
+            assertTrue(has("2개 선택"), "still selected, to try again or leave the group one out")
+        }
+    }
+
+    /** Review Medium 5: another screen on top drops a deletion still asking. */
+    @Test fun leavingTheScreenDropsTheDialog() = withLocale("ko") {
+        val nav = Navigator.start()
+        today(listOf(work, camp), nav = nav) { rig ->
+            drag("캠프", -card("캠프").boundsInRoot.width * 0.6f)
+            assertTrue(has("‘캠프’을 삭제할까요?"))
+            runOnUiThread { nav.push(Route.Settings) }
+            waitForIdle()
+            assertFalse(has("‘캠프’을 삭제할까요?"))
+            runOnUiThread { nav.back() }
+            waitForIdle()
+            assertFalse(has("‘캠프’을 삭제할까요?"), "not back with the screen either")
+            assertEquals(listOf("a-work", "g-camp"), ids(rig))
+        }
+    }
+
+    /** Review Medium 6: a deletion the engine refused brings the card back; an undo that could not make it again says so. */
+    @Test fun aRefusedDeletionComesBackAndAFailedUndoSaysSo() = withLocale("ko") {
+        var refuse = true
+        var undoFails = false
+        today(listOf(work, gym), alarmsPort = { a ->
+            object : AlarmsPort by a {
+                override suspend fun delete(alarmId: String) = if (refuse) false else a.delete(alarmId)
+                override suspend fun savePersonal(edit: app.larmu.ui.platform.AlarmEdit) = if (undoFails) null else a.savePersonal(edit)
+            }
+        }) { rig ->
+            drag("Gym", -card("Gym").boundsInRoot.width * 0.6f)
+            assertTrue(has("변경 실패. 다시 시도하세요."))
+            mainClock.advanceTimeBy(4_000); waitForIdle()
+            assertEquals(listOf("a-work", "a-gym"), ids(rig))
+            assertTrue(onAllNodes(SemanticsMatcher("card Gym") { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.any { ", Gym, " in it } == true })
+                .fetchSemanticsNodes().isNotEmpty(), "the card is back in the list")
+            refuse = false
+            undoFails = true
+            drag("Gym", -card("Gym").boundsInRoot.width * 0.6f)
+            assertEquals(listOf("a-work"), ids(rig))
+            onNodeWithText("실행 취소").performClick(); waitForIdle()
+            assertTrue(has("되돌리지 못했어요"))
+            assertEquals(listOf("a-work"), ids(rig))
+        }
+    }
+
+    /** Review Low 8: two swipes in a row share one snackbar, and its undo brings both back. */
+    @Test fun twoSwipesInARowShareOneUndo() = withLocale("ko") {
+        val nap = AlarmItem("a-nap", "낮잠", LocalTime(14, 0), WeekdaySet.EVERY_DAY, "UTC", enabled = false)
+        today(listOf(work, gym, nap)) { rig ->
+            val width = card("Gym").boundsInRoot.width
+            drag("Gym", -width * 0.6f)
+            assertTrue(has("삭제했어요"))
+            drag("출근 준비", -width * 0.6f)
+            assertEquals(listOf("a-nap"), ids(rig))
+            assertTrue(has("2개를 삭제했어요"), "one snackbar for both")
+            assertEquals(1, onAllNodes(hasText("실행 취소")).fetchSemanticsNodes().size)
+            onNodeWithText("실행 취소").performClick(); waitForIdle()
+            assertEquals(setOf("낮잠", "출근 준비", "Gym"), rig.alarms.state.value!!.map { it.title }.toSet(), "both made again")
         }
     }
 }

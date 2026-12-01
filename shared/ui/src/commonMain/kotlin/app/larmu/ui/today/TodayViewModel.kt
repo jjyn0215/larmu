@@ -65,7 +65,8 @@ class TodayViewModel(
 ) : ViewModel() {
     /** Alarms being deleted or deleted from here: out of the list before the engine's next list says so. */
     private val hidden = MutableStateFlow<Set<String>>(emptySet())
-    private val roles: StateFlow<List<GroupSummary>?> = groups?.groups ?: MutableStateFlow(emptyList())
+    /** My groups and my role in each (the server's, read after sign-in — null until then): what I may delete follows them. */
+    val roles: StateFlow<List<GroupSummary>?> = groups?.groups ?: MutableStateFlow(emptyList())
 
     val items: StateFlow<List<AlarmItem>?> = combine(alarms.alarms, hidden) { list, h -> list?.filterNot { it.id in h } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, alarms.alarms.value)
@@ -80,8 +81,8 @@ class TodayViewModel(
         data class Restore(val alarms: List<AlarmEdit>) : Undo
     }
 
-    /** A deletion waiting for 삭제 in its dialog: one alarm by its name, else how many. */
-    data class DeleteAsk(val ids: List<String>, val name: String?, val count: Int)
+    /** A deletion waiting for 삭제 in its dialog: one alarm by its name, else how many; [selected]: asked from a selection. */
+    data class DeleteAsk(val ids: List<String>, val name: String?, val count: Int, val selected: Boolean = false)
 
     private val toasts = MutableSharedFlow<Toast>(extraBufferCapacity = 4)
     val messages: SharedFlow<Toast> = toasts.asSharedFlow()
@@ -101,13 +102,12 @@ class TodayViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, selectable(items.value, filterState.value, roles.value))
 
     init {
-        // A card that went, was filtered out or that I may no longer delete leaves the selection (once the list is read: a
-        // selection kept over a recreated screen waits for it).
-        viewModelScope.launch { selectable.collect { can -> if (items.value != null) select { s -> s.filter { it in can }.toSet() } } }
+        // A card that went, was filtered out or that I may no longer delete leaves the selection — once the list and my roles are
+        // read: a selection kept over a recreated screen waits for both (a group alarm in it is not dropped for roles not read yet).
+        viewModelScope.launch {
+            selectable.collect { can -> if (items.value != null && roles.value != null) select { s -> s.filter { it in can }.toSet() } }
+        }
     }
-
-    /** Whether I may delete [item] here, and how. */
-    fun kindOf(item: AlarmItem): DeleteKind = deleteKind(item, roles.value)
 
     private fun selectable(list: List<AlarmItem>?, f: AlarmFilter, g: List<GroupSummary>?): Set<String> =
         listed(list.orEmpty(), f).filter { deleteKind(it, g) != DeleteKind.NONE }.map { it.id }.toSet()
@@ -153,14 +153,14 @@ class TodayViewModel(
 
     /** 삭제 in the selection bar. */
     fun deleteSelected() {
-        selected.value?.takeIf { it.isNotEmpty() }?.let(::delete)
+        selected.value?.takeIf { it.isNotEmpty() }?.let { delete(it, fromSelection = true) }
     }
 
     /**
      * Deletes [ids] (a selection, a swipe, TalkBack's 삭제) by [deletePlan]: personal ones at once with 실행 취소; any group alarm
      * asks first — offline it says why and nothing is deleted.
      */
-    fun delete(ids: Collection<String>) {
+    fun delete(ids: Collection<String>, fromSelection: Boolean = false) {
         val list = items.value.orEmpty()
         val plan = deletePlan(ids, list, roles.value)
         if (plan.isEmpty) return
@@ -168,7 +168,7 @@ class TodayViewModel(
             if (connectivity?.online?.value == false) { toasts.tryEmit(Toast(UiText.of(Res.string.offline_groupDelete), null)); return }
             val ordered = plan.group + plan.personal
             val name = if (ordered.size == 1) list.firstOrNull { it.id == ordered[0] }?.title else null
-            ask.value = DeleteAsk(ordered, name, ordered.size)
+            ask.value = DeleteAsk(ordered, name, ordered.size, fromSelection)
             return
         }
         hidden.update { it + plan.personal }
@@ -186,7 +186,12 @@ class TodayViewModel(
 
     fun cancelDelete() { ask.value = null }
 
-    /** 삭제 in the dialog: the group alarms on the server first, then the personal ones here; nothing of it is undone. */
+    /**
+     * 삭제 in the dialog: the group alarms on the server first, then the personal ones here; nothing of it is undone. A group alarm
+     * the server did not delete (no connection, no longer an Owner or Admin, signed out) stops it there: the personal ones are not
+     * deleted either — never gone with no undo for a deletion that half failed — and what is left comes back, still selected
+     * when it was a selection.
+     */
     fun confirmDelete() {
         val a = ask.value ?: return
         ask.value = null
@@ -195,24 +200,22 @@ class TodayViewModel(
         hidden.update { it + plan.group + plan.personal }
         endSelection()
         viewModelScope.launch {
-            var failure: GroupDelete? = null
             var done = 0
             for (id in plan.group) {
                 val r = runCatching { schedules?.delete(id) }.getOrNull() ?: GroupDelete.Failed
-                if (r == GroupDelete.Deleted) done++ else { failure = failure ?: r; hidden.update { it - id } }
+                if (r == GroupDelete.Deleted) { done++; continue }
+                val left = plan.group.drop(done) + plan.personal
+                hidden.update { it - left.toSet() }
+                if (a.selected) setSelection(left.toSet())
+                toasts.emit(Toast(UiText.of(when (r) {
+                    GroupDelete.NeedsConnection -> Res.string.offline_groupDelete
+                    GroupDelete.Forbidden -> Res.string.app_editor_groupForbidden
+                    else -> Res.string.app_toggleFailed
+                }), null))
+                return@launch
             }
             done += deletePersonal(plan.personal).size
-            toasts.emit(
-                Toast(
-                    when (failure) {
-                        null -> deletedText(done)
-                        GroupDelete.NeedsConnection -> UiText.of(Res.string.offline_groupDelete)
-                        GroupDelete.Forbidden -> UiText.of(Res.string.app_editor_groupForbidden)
-                        else -> UiText.of(Res.string.app_toggleFailed)
-                    },
-                    null,
-                ),
-            )
+            toasts.emit(Toast(if (done == 0) UiText.of(Res.string.app_toggleFailed) else deletedText(done), null))
         }
     }
 
@@ -271,7 +274,7 @@ class TodayViewModel(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val FILTER = "larmu.today.filter"
         const val SELECTION = "larmu.today.selection"
         const val SEP = "\n"

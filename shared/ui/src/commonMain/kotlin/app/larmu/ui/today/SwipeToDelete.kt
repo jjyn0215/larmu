@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -67,6 +68,16 @@ internal fun dragAxis(dx: Float, dy: Float, slop: Float): DragAxis? {
     return if (abs(dy) <= abs(dx) * SWIPE_MAX_SLOPE) DragAxis.ACROSS else DragAxis.ALONG
 }
 
+/** How far the card moves for a drag of [dx] once past the [slop]: the slop taken off, never past zero to the other side. */
+internal fun slopped(dx: Float, slop: Float): Float = if (abs(dx) <= slop) 0f else sign(dx) * (abs(dx) - slop)
+
+/**
+ * Whether a drag across ended by being let go: an up nobody consumed. A cancel — the touch taken by the system (the shade, a
+ * full-screen ring, a system gesture) — reaches a pointer input as an up already consumed (Compose's `onCancelPointerInput`
+ * synthesizes it so), and a pointer that is gone ([change] null) was not let go here either.
+ */
+internal fun releasedBy(change: PointerInputChange?): Boolean = change != null && !change.pressed && !change.isConsumed
+
 /** A drag that went down at [x] (window px) in a window [width] wide began on a back-gesture edge ([left]·[right] px wide). */
 internal fun inBackEdge(x: Float, width: Float, left: Float, right: Float): Boolean = x < left || x > width - right
 
@@ -106,6 +117,7 @@ internal fun SwipeToDelete(
     val bin = rememberColor(c.onDanger)
     // Where the card is in the window, read by the gesture (not state: nothing is drawn from it).
     val place = remember { FloatArray(2) } // [left in root, root width]
+    val committed = remember { BooleanArray(1) }
     val shape = RoundedCornerShape(28.dp)
     Box(
         modifier
@@ -119,6 +131,8 @@ internal fun SwipeToDelete(
                 val fling = SWIPE_FLING_DP_PER_S * density.density
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // Let go past the line, it is being deleted: a new touch does not take it back halfway.
+                    if (committed[0]) return@awaitEachGesture
                     if (inBackEdge(place[0] + down.position.x, place[1], edgeLeft, edgeRight)) return@awaitEachGesture
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)
@@ -136,36 +150,45 @@ internal fun SwipeToDelete(
                         if (axis == DragAxis.ACROSS) change.consume()
                     }
                     if (axis == DragAxis.ALONG) return@awaitEachGesture
-                    // From where the slop ended, so the card does not jump by it.
-                    var at = offset.value + dx - sign(dx) * slop
+                    // From where the slop ended, so the card does not jump by it (nor to the other side when it ended short of it).
+                    var at = offset.value + slopped(dx, slop)
                     scope.launch { offset.snapTo(at) }
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        at += change.positionChange().x
-                        change.consume()
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        val now = at
-                        scope.launch { offset.snapTo(now) }
+                    // Only a lift ends it as a release. A cancel (the touch taken by the system — the shade, a full-screen ring,
+                    // another app — or this gesture dropped) is an up already consumed, or no event at all: back in place.
+                    var released = false
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) { released = releasedBy(change); break }
+                            at += change.positionChange().x
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            val now = at
+                            scope.launch { offset.snapTo(now) }
+                        }
+                    } finally {
+                        if (!released) scope.launch { offset.animateTo(0f, Motion.spring(Motion.springs.back)) }
                     }
+                    if (!released) return@awaitEachGesture
                     val width = size.width.toFloat()
                     val velocity = tracker.calculateVelocity().x
+                    if (!swipeCommits(at, velocity, width, fling)) {
+                        scope.launch { offset.snapTo(at); offset.animateTo(0f, Motion.spring(Motion.springs.back)) }
+                        return@awaitEachGesture
+                    }
+                    if (!leaves) {
+                        // Asks first (a group alarm): back in its place while the dialog opens.
+                        swiped()
+                        scope.launch { offset.snapTo(at); offset.animateTo(0f, Motion.spring(Motion.springs.back)) }
+                        return@awaitEachGesture
+                    }
+                    committed[0] = true
                     scope.launch {
-                        offset.snapTo(at)
-                        if (swipeCommits(at, velocity, width, fling)) {
-                            if (leaves) {
-                                if (!reduce) offset.animateTo(sign(at) * width, tween(SWIPE_OUT_MILLIS, easing = Motion.accelerate))
-                                swiped()
-                                // Gone with the card once the list drops it; still here after a while (the deletion failed): back in its place.
-                                delay(SWIPE_RESET_MILLIS)
-                                offset.snapTo(0f)
-                            } else {
-                                swiped()
-                                offset.animateTo(0f, Motion.spring(Motion.springs.back))
-                            }
-                        } else {
-                            offset.animateTo(0f, Motion.spring(Motion.springs.back))
-                        }
+                        slideOut(offset, at, sign(at) * width, animate = !reduce) { swiped() }
+                        // Gone with the card once the list drops it; still here after a while (the deletion failed): back in its place.
+                        delay(SWIPE_RESET_MILLIS)
+                        committed[0] = false
+                        offset.snapTo(0f)
                     }
                 }
             },
@@ -189,6 +212,20 @@ internal fun SwipeToDelete(
             }
         }
         Box(Modifier.graphicsLayer { translationX = offset.value }) { content() }
+    }
+}
+
+/**
+ * Let go past the line: from [from] the rest of the way out to [to] ([animate]: not with reduced motion), then [delete] —
+ * always, even when the slide is stopped halfway (a new touch taking the card, the card leaving the screen): a swipe let go past
+ * the line is a deletion.
+ */
+internal suspend fun slideOut(offset: Animatable<Float, *>, from: Float, to: Float, animate: Boolean, delete: () -> Unit) {
+    try {
+        offset.snapTo(from)
+        if (animate) offset.animateTo(to, tween(SWIPE_OUT_MILLIS, easing = Motion.accelerate))
+    } finally {
+        delete()
     }
 }
 
