@@ -46,6 +46,8 @@ docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .
 Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.md](deploy/README.md), 검증 기록은 [docs/m0-verification.md](docs/m0-verification.md).
 **배포 전제(W13·W6)**: 배포 `.env`에 `LARMU_FIREBASE_AUTH_DOMAIN`(웹 빌드의 `VITE_FIREBASE_AUTH_DOMAIN`과 같은 Firebase auth 도메인)이 있어야 한다 —
 Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compose가 필수값으로 요구한다(`deploy/.env.example`, deploy/README).
+**공개 정책 페이지(2026-12-02)**: `/privacy`, `/terms`(ko/en)의 개인정보처리방침과 이용약관은 법률 검토 전 초안이다(화면에는 표시하지 않음). 운영자는 “Larmu”, 문의는 jjyn0215@gmail.com(사용자가 공개 게시를 지시함, `web/src/operator.json`)이다. 개인정보 보호책임자 실명 표기와 국외 이전 같은 법정 항목은 검토 때 보완한다.
+`LARMU_FIREBASE_AUTH_UPSTREAM`(Firebase Hosting 호스트, `/__/auth` 프록시 대상)도 필수값이다. 웹 빌드의 `VITE_GOOGLE_CLIENT_ID`(Web OAuth 클라이언트 ID)가 있으면 로그인 화면은 Google Identity Services 버튼과 One Tap을 쓰고, 없으면 Firebase 팝업을 쓴다(deploy/README “Google Identity Services”). auth 도메인을 `larmu.app`으로 옮기는 순서는 deploy/README “Google 로그인 도메인”에 있다.
 웹 브라우저 테스트: `larmu-heavy pnpm -C web test:e2e`(시스템 Chrome, mock API; `LARMU_CADDY=<caddy 2.10.0>`이면 배포 Caddyfile 헤더도). `LARMU_E2E_GPU=1`이면 headless Chrome이 SwiftShader 대신 ANGLE/Vulkan으로 GPU를 써서 그린다(선택, 이 LXC의 Radeon 780M에서 오류 0·속도 차이 없어 기본은 꺼짐).
 
 ### 릴리스 APK(직접 전달, 2026-12-01 A안)
