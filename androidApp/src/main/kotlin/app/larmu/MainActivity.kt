@@ -14,9 +14,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.larmu.engine.EngineHost
 import app.larmu.engine.ReconcileScheduler
+import app.larmu.engine.RingingEntry
+import app.larmu.engine.RingingRegistry
 import app.larmu.engine.TestRings
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.datetime.Clock
 import app.larmu.ui.AndroidPlatformPorts
 import app.larmu.ui.AndroidPrefs
 import app.larmu.ui.AppEntries
@@ -72,6 +81,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AndroidPrefs.syncLanguage(this) // a per-app language set in the system settings (Android 13+)
         if (savedInstanceState == null) entry = AppEntries.read(intent) else AppEntries.forgetLink(intent)
+        // While something rings here this screen hands over to the ringing screen: each time it is in front, and for a ring
+        // that starts meanwhile — the one way to stop a ring the system shows no notification for (RingingEntry, P0).
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                RingingRegistry.rings.map { rings -> RingingEntry.ringing(rings, Clock.System.now()).map { it.request.cycleId } }
+                    .distinctUntilChanged()
+                    .collect { cycles -> if (cycles.isNotEmpty()) RingingEntry.open(this@MainActivity, "MAIN", cycles.size) }
+            }
+        }
         enableLarmuEdgeToEdge()
         setContent {
             val glass = rememberAndroidGlassCapability()

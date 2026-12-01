@@ -83,6 +83,7 @@ import app.larmu.ui.resources.empty_cta
 import app.larmu.ui.resources.filter_all
 import app.larmu.ui.resources.filter_group
 import app.larmu.ui.resources.filter_personal
+import app.larmu.ui.resources.app_hero_noScreen
 import app.larmu.ui.resources.hero_next
 import app.larmu.ui.resources.hero_noneSub
 import app.larmu.ui.resources.hero_snoozed
@@ -237,7 +238,7 @@ fun ColumnScope.TodayContent(
         items == null -> Unit
         items.isEmpty() -> EmptyToday(onAdd)
         else -> {
-            Hero(heroOf(items))
+            Hero(heroOf(items), noScreen = ReadinessIssue.NOTIFICATIONS in issues)
             // Only while something needs checking (2026-11-29 decision): all ready, the header shield is the way in, its test included.
             if (READY_ORDER.any { it in issues }) ReadyStrip(issues, onReadiness)
             val filterLabel = stringResource(Res.string.today_filter)
@@ -319,9 +320,12 @@ private fun Caption(text: String, modifier: Modifier = Modifier) {
     AppText(text, modifier, style = LocalAppTypography.current.caption.copy(letterSpacing = 0.04.em), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
 }
 
-/** css `.hero`: at 150% font and more only the time stays in the dial, the day and time left move outside it. */
+/**
+ * css `.hero`: at 150% font and more only the time stays in the dial, the day and time left move outside it. [noScreen]:
+ * notifications are off here, so the next ring will sound with no screen (limited, P0 2026-12-02) — said under its name.
+ */
 @Composable
-private fun Hero(item: AlarmItem?) {
+private fun Hero(item: AlarmItem?, noScreen: Boolean = false) {
     val wall = LocalWallClock.current.value
     val big = LocalDensity.current.fontScale >= 1.5f
     val type = LocalAppTypography.current
@@ -359,6 +363,7 @@ private fun Hero(item: AlarmItem?) {
         if (big) Box(Modifier.padding(top = 10.dp)) { remain() }
         AppText(item.title, Modifier.padding(top = 14.dp, bottom = 6.dp), style = type.titleS, textAlign = TextAlign.Center)
         MetaRow(Modifier.fillMaxWidth(), center = true) { HeroMeta(item, wall, format) }
+        if (noScreen && !next.failed) StateText(stringResource(Res.string.app_hero_noScreen), null, Modifier.padding(top = 6.dp))
     }
 }
 
@@ -566,9 +571,12 @@ private fun EmptyToday(onAdd: () -> Unit) {
     }
 }
 
-/** Design order of the readiness checks (READY_KEYS). */
+/**
+ * Order of the readiness checks: the design's READY_KEYS with notifications first (P0 2026-12-02: without them a ring shows
+ * no screen at all — RingReadinessAsk.REQUIRED).
+ */
 internal val READY_ORDER = listOf(
-    ReadinessIssue.EXACT_ALARM, ReadinessIssue.NOTIFICATIONS, ReadinessIssue.FULL_SCREEN_INTENT,
+    ReadinessIssue.NOTIFICATIONS, ReadinessIssue.EXACT_ALARM, ReadinessIssue.FULL_SCREEN_INTENT,
     ReadinessIssue.ALARM_VOLUME, ReadinessIssue.BATTERY_OPTIMIZATION, ReadinessIssue.DO_NOT_DISTURB,
 )
 
