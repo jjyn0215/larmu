@@ -66,3 +66,14 @@ test('the landing on a phone shows the schedule list as a phone shows it, not th
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/site\/sched-ko-(640|1280)\.(avif|webp)$/);
 });
+
+test('icon addresses carry the icon version in the page as served (the site header and the app), so a new icon shows at once', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.site-brand img')).toHaveAttribute('src', /\/site\/logo\.svg\?v=dawnbell2$/);
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute('href', '/favicon.svg?v=dawnbell2');
+  await page.goto('/schedules?mock=1');
+  await expect(page.locator('.web-nav .logo-mark').first()).toHaveAttribute('src', /\/site\/logo\.svg\?v=dawnbell2$/);
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute('href', '/favicon.svg?v=dawnbell2');
+  const svg = await (await page.request.get('/favicon.svg?v=dawnbell2')).text();
+  expect(svg).not.toContain('<rect');
+});

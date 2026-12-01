@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
-import { FREE_WEB_SESSIONS, renderSitePage, SITE_PAGES, SITE_URL } from '../../scripts/site-pages.mjs';
+import { FREE_WEB_SESSIONS, ICON_VERSION, renderSitePage, SITE_PAGES, SITE_URL } from '../../scripts/site-pages.mjs';
 import { FREE_PLAN } from '../session/plan';
 
 /* Web v2 step 2: the public site's pages as the build writes them (scripts/site-pages.mjs). */
@@ -21,7 +21,7 @@ describe('public site pages', () => {
     }
     expect(html).toContain(`hreflang="x-default" href="${SITE_URL}${pages.find((q) => q.page === p.page && q.lang === 'ko')!.path}"`);
     expect(meta(html, 'property', 'og:url')).toBe(SITE_URL + p.path);
-    expect(meta(html, 'property', 'og:image')).toBe(`${SITE_URL}/site/og-${p.lang}.jpg?v=dawnbell`);
+    expect(meta(html, 'property', 'og:image')).toBe(`${SITE_URL}/site/og-${p.lang}.jpg?v=${ICON_VERSION}`);
     expect(html).not.toContain('noindex');
     // Every string filled, nothing inline that the CSP would refuse, nothing of the app.
     expect(html).not.toMatch(/\{\w+\}|\{\{/);
