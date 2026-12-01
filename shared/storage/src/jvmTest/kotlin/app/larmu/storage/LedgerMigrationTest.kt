@@ -54,7 +54,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(13, AlarmDatabase.Schema.version)
+        assertEquals(14, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -361,6 +361,33 @@ class LedgerMigrationTest {
             val joined = Instant.parse("2026-10-20T01:00:00Z")
             ledger.replaceServerConsent(ns, p.copy(revision = 5, optedInAt = joined))
             assertEquals(joined, ledger.loadConsent(ns, a, u)!!.confirmed.optedInAt)
+        }
+    }
+
+    /**
+     * M10 L4 (v13→v14): os_reservation is rebuilt so api also takes IN_PROCESS (the desktop's own timer). Every Android row survives
+     * as is, v13 refuses the new value, v14 takes it and reads it back, and the result equals the fresh v14 schema.
+     */
+    @Test fun migrationFromV13AddsTheInProcessReservation() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 13)
+            d.execute(null, "INSERT INTO os_reservation VALUES ('ns', 'o1', 'ALARM_CLOCK', 1000, 10), ('ns', 'o2', 'ALLOW_WHILE_IDLE', 2000, 20), " +
+                "('other', 'o1', 'ALARM_CLOCK', 3000, 30)", 0)
+            assertTrue(runCatching { d.execute(null, "INSERT INTO os_reservation VALUES ('ns', 'o3', 'IN_PROCESS', 0, 0)", 0) }.isFailure,
+                "v13 refuses the new value (that is why the table is rebuilt)")
+            val rows = "SELECT owner_ns, occurrence_id, api, trigger_at_ms, registered_at_ms FROM os_reservation ORDER BY owner_ns, occurrence_id"
+            val before = d.strings(rows, 5)
+            AlarmDatabase.Schema.migrate(d, 13, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
+            assertEquals(before, d.strings(rows, 5))
+            val ledger = LocalLedger(AlarmDatabase(d))
+            ledger.recordReservation("ns", "o3", ReservationApi.IN_PROCESS, Instant.fromEpochMilliseconds(4000), Instant.fromEpochMilliseconds(40))
+            assertEquals("IN_PROCESS", ledger.reservation("ns", "o3")!!.api)
+            assertEquals(ReservationApi.ALLOW_WHILE_IDLE.name, ledger.reservation("ns", "o2")!!.api)
+            assertTrue(runCatching { d.execute(null, "INSERT INTO os_reservation VALUES ('ns', 'o4', 'LATER', 0, 0)", 0) }.isFailure,
+                "the CHECK still refuses unknown values")
         }
     }
 }

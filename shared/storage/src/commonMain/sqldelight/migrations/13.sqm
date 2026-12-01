@@ -1,0 +1,19 @@
+-- v13 -> v14 (M10 L4): os_reservation.api also takes 'IN_PROCESS', the desktop app's reservation (its own timer while it runs;
+-- no OS alarm, best effort). Android rows keep their values. SQLite cannot change a CHECK in place: the table is renamed,
+-- created with the current DDL, every row copied as is, and the old one dropped (as 6.sqm).
+-- LedgerMigrationTest proves migrate(13->14) keeps the rows and yields exactly the fresh v14 schema.
+ALTER TABLE os_reservation RENAME TO os_reservation_v13;
+
+CREATE TABLE os_reservation (
+  owner_ns TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL,
+  api TEXT NOT NULL CHECK (api IN ('ALARM_CLOCK', 'ALLOW_WHILE_IDLE', 'IN_PROCESS')),
+  trigger_at_ms INTEGER NOT NULL,
+  registered_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (owner_ns, occurrence_id)
+);
+
+INSERT INTO os_reservation (owner_ns, occurrence_id, api, trigger_at_ms, registered_at_ms)
+SELECT owner_ns, occurrence_id, api, trigger_at_ms, registered_at_ms FROM os_reservation_v13;
+
+DROP TABLE os_reservation_v13;
