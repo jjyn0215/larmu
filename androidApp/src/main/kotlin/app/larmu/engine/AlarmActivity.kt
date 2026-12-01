@@ -56,9 +56,10 @@ import kotlinx.datetime.toLocalDateTime
  * OnBackPressedCallback receives through androidx (manifest opt-in makes API33~35 the same).
  *
  * The screen is the shared [RingScreen] (design/final `ring`, A5) under this hour's sky, with [RingingScreenPorts] only: it
- * also runs before the first unlock, where only the DE copy is readable (no name, no days — PRD 4). Each ring's name, days
+ * also runs before the first unlock, where only the DE copy is readable (no name — PRD 4). Each ring's name
  * and snooze count come from the engine ([EngineCore.ringDetails]); the lock state is read again every second, so details
- * appear once the user unlocks over it. After the last ring ends here a short system toast says what was done.
+ * appear once the user unlocks over it. After the last ring ends here a short system toast says what was done when it matters
+ * (a group action, this device only, several at once — not a plain dismiss).
  *
  * Into the app (O9): when the user ends the 1-minute test ring here and the device is unlocked, the app opens on 오늘,
  * where 들렸나요 is asked (design: dismissing the test ring returns to the app with the heard sheet). Other rings return to
@@ -138,7 +139,7 @@ class AlarmActivity : ComponentActivity() {
             }
             LaunchedEffect(rings.isEmpty()) { if (rings.isEmpty()) leave() }
             val details = remember { mutableStateMapOf<String, EngineCore.RingDetails>() }
-            // Read again for every new ring cycle (a snooze that rings again counts one more) and once unlocked (name, days).
+            // Read again for every new ring cycle (a snooze that rings again counts one more) and once unlocked (the name).
             val keys = rings.map { "${it.request.occurrenceId}/${it.request.cycleId}/$locked" }
             LaunchedEffect(keys) {
                 rings.forEach { ring ->
@@ -269,7 +270,6 @@ private fun RingingRegistry.ActiveRing.item(details: EngineCore.RingDetails?, te
             details?.group == true -> RingItem.Kind.GROUP
             else -> RingItem.Kind.PERSONAL
         },
-        days = if (locked) null else details?.days,
         snoozeMinutes = r.snoozeMinutes,
         snoozesUsed = details?.snoozesUsed ?: 0,
         snoozeAllowed = r.snoozeAllowed,

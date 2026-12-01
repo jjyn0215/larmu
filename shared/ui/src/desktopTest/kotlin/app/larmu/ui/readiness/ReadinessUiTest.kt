@@ -127,7 +127,7 @@ class ReadinessUiTest {
             assertFalse(has("울림 준비 완료") || has("1분 시험 울림으로 실제 소리를 확인해 보세요"), "no card when all is ready")
             onNodeWithContentDescription("울림 준비 상태 · 모두 정상").performClick() // all ready: the shield (no card, 2026-11-29)
             waitForIdle()
-            onNodeWithText("1분 시험 울림").performClick()
+            onNodeWithText("시험 알람").performClick()
             waitForIdle()
             assertEquals(listOf(true), engine.testRings, "with sound")
             assertFalse(has("울림 준비 상태"), "the sheet closes")
@@ -141,7 +141,7 @@ class ReadinessUiTest {
         app(engine) {
             onNodeWithContentDescription("울림 준비 상태 · 모두 정상").performClick() // all ready: the shield (no card, 2026-11-29)
             waitForIdle()
-            onNodeWithText("1분 시험 울림").performClick()
+            onNodeWithText("시험 알람").performClick()
             waitForIdle()
             assertTrue(has("시험 울림을 예약하지 못했어요. 준비 상태를 확인해 주세요."))
             assertFalse(has("1분 시험 울림 · 22:02에 울려요"))
@@ -150,7 +150,7 @@ class ReadinessUiTest {
         app(locked) {
             onNodeWithContentDescription("울림 준비 상태 · 모두 정상").performClick() // all ready: the shield (no card, 2026-11-29)
             waitForIdle()
-            onNodeWithText("1분 시험 울림").performClick()
+            onNodeWithText("시험 알람").performClick()
             waitForIdle()
             assertTrue(has("기기 잠금을 한 번 푼 뒤 다시 시도해 주세요."))
         }

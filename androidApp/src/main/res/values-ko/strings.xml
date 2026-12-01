@@ -1,10 +1,10 @@
 <resources>
     <string name="alarm_generic">알람</string>
     <string name="channel_ringing">울리는 알람</string>
-    <string name="channel_limited">제한 알람(정확한 알람 권한 없음)</string>
-    <string name="ringing_at">울리는 중 · %1$s</string>
+    <string name="channel_limited">제한 알림</string>
+    <string name="ringing_at">%1$s</string>
     <string name="ringing_count">알람 %1$d개 울리는 중</string>
-    <string name="limited_text">제한 모드 · %1$s · 정확한 알람이 허용되지 않음</string>
+    <string name="limited_text">%1$s 알람: 정확한 알람을 허용하세요.</string>
     <string name="dismiss">해제</string>
     <string name="snooze_minutes">%1$d분 스누즈</string>
     <string name="test_alarm_title">시험 알람</string>
