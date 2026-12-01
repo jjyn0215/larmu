@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from 'react';
+import manifest from '../../../ui-contract/sound/manifest.json';
 
 /*
  * Sound in this page (W7 ③): browsers start an AudioContext suspended until the page gets a user gesture, and forget it on
  * every reload — so the state is per page: `locked` until the first click or key press here (or the setup's test button),
- * then `ok`. The test sound is a short synthesized pattern. The ringing sound (W9) is a 2-second pattern rendered once into an
- * AudioBuffer and looped — made here, not a file, so there is nothing to fetch or allow in the CSP (W13). A page frozen by the
- * browser (Page Lifecycle `freeze`) suspends it; it continues after `resume` only if this tab still leads (W11).
+ * then `ok`. The ringing sound (sound-plan 7) is the alarm's own: one of the bundled CC0 recordings (ui-contract/sound, same
+ * origin, so nothing to allow in the CSP), fetched and decoded once, looped gaplessly, getting louder over its ramp. Until it is
+ * decoded (or when it cannot be) the 2-second synthesized pattern rings instead, so a ring is never silent for a download. A page
+ * frozen by the browser (Page Lifecycle `freeze`) suspends it; it continues after `resume` only if this tab still leads (W11).
  */
 export type SoundState = 'locked' | 'ok' | 'unsupported';
 
@@ -15,8 +17,8 @@ export interface AudioPort {
   unlock(): Promise<SoundState>;
   /** Unlock and play the 2-second test pattern; false when nothing could be played. */
   playTest(): Promise<boolean>;
-  /** The ringing sound, looped until [stopRing]; silent while the page's audio is locked (it starts once unlocked). */
-  startRing(): void;
+  /** The ringing sound ([sound]: an AlarmSound id, the default when absent), looped until [stopRing]; silent while locked. */
+  startRing(sound?: string | null): void;
   stopRing(): void;
   /** Page frozen / woken (W11 fencing decides whether to resume). */
   suspend(): void;
@@ -51,21 +53,58 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
     return state;
   };
   let ringing = false;
+  let wanted: string = SOUND_DEFAULT;
   let source: AudioBufferSourceNode | null = null;
+  let gain: GainNode | null = null;
+  let playing: string | null = null; // the sound id playing, or 'beep' for the stand-in
+  let rampFrom = 0; // context time the ring's sound started (the ramp runs from there, across the stand-in and the file)
   let tone: AudioBuffer | null = null;
-  const play = () => {
-    if (!ringing || source || !ctx || ctx.state !== 'running') return;
-    tone ??= ringTone(ctx);
-    source = ctx.createBufferSource();
-    source.buffer = tone;
-    source.loop = true;
-    source.connect(ctx.destination);
-    source.start();
+  const files = new Map<string, Promise<AudioBuffer | null>>();
+  /** The decoded file of [id] (fetched once per page); null when it cannot be had (offline, decode error). */
+  const fileOf = (c: AudioContext, id: string) => {
+    let p = files.get(id);
+    if (!p) {
+      p = fetch(soundUrl(id)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((bytes) => c.decodeAudioData(bytes)).catch(() => null);
+      files.set(id, p);
+    }
+    return p;
   };
   const silence = () => {
     try { source?.stop(); } catch { /* not started */ }
     source?.disconnect();
+    try { gain?.disconnect(); } catch { /* already gone */ }
     source = null;
+    gain = null;
+    playing = null;
+  };
+  /** Loops [buffer] (the file of [id], or the stand-in) on the wanted sound's ramp, from where it is since [rampFrom]. */
+  const loop = (c: AudioContext, buffer: AudioBuffer, id: string) => {
+    silence();
+    source = c.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    gain = c.createGain();
+    const ramp = rampOf(wanted);
+    const left = rampFrom + ramp.seconds - c.currentTime;
+    if (ramp.seconds > 0 && left > 0) {
+      gain.gain.setValueAtTime(10 ** ((ramp.fromDb * left / ramp.seconds) / 20), c.currentTime);
+      gain.gain.exponentialRampToValueAtTime(1, c.currentTime + left);
+    }
+    source.connect(gain);
+    gain.connect(c.destination);
+    source.start();
+    playing = id;
+  };
+  const play = () => {
+    if (!ringing || source || !ctx || ctx.state !== 'running') return;
+    const c = ctx;
+    const id = wanted;
+    // The stand-in at once; the file replaces it when decoded, if this ring still wants it.
+    rampFrom = c.currentTime;
+    tone ??= ringTone(c);
+    loop(c, tone, 'beep');
+    void fileOf(c, id).then((buffer) => { if (buffer && ringing && wanted === id && playing === 'beep' && ctx === c) loop(c, buffer, id); });
   };
   /**
    * Wakes the context suspended by a freeze (review S1), then plays if ringing. One that will not wake, or does not answer within
@@ -80,11 +119,23 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
     unlock,
     async playTest() {
       if ((await unlock()) !== 'ok' || !ctx) return false;
-      const start = ctx.currentTime + 0.05;
-      for (let i = 0; i < 4; i++) beep(ctx, start + i * 0.5, 0.3, i % 2 ? 660 : 880);
+      // The default sound for 2.5 s (what will ring), the short synthesized pattern when it cannot be had.
+      const c = ctx;
+      const buffer = await fileOf(c, SOUND_DEFAULT);
+      if (buffer) {
+        const node = c.createBufferSource();
+        node.buffer = buffer;
+        node.connect(c.destination);
+        node.start();
+        node.stop(c.currentTime + TEST_SECONDS);
+      } else {
+        const start = c.currentTime + 0.05;
+        for (let i = 0; i < 4; i++) beep(c, start + i * 0.5, 0.3, i % 2 ? 660 : 880);
+      }
       return true;
     },
-    startRing() {
+    startRing(sound) {
+      wanted = resolveSound(sound);
       ringing = true;
       // Suspended since a freeze while this tab did not lead (review S1): wake it before playing.
       if (ctx && state === 'ok' && ctx.state === 'suspended') { wake(ctx); return; }
@@ -97,7 +148,63 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
   };
 }
 
-/** Two short tones twice, then a pause: 2 s, looped (the shape of the test pattern, louder edges softened). */
+/** The bundled sounds (sound-plan 1.1): ids in sheet order, the default (also the fallback), each one's ramp and file. */
+type ManifestSound = { id: string; file: string; ramp: { seconds: number; fromDb: number } };
+const SOUNDS = manifest.sounds as ManifestSound[];
+export const SOUND_DEFAULT: string = manifest.default;
+export const SOUND_FALLBACK: string = manifest.fallback;
+export const SYSTEM_DEFAULT = 'system_default';
+export const BUNDLED_SOUNDS: readonly string[] = SOUNDS.map((s) => s.id);
+const TEST_SECONDS = 2.5;
+const URLS = import.meta.glob('../../../ui-contract/sound/*.wav', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
+
+/** What this browser rings for [id]: a bundled sound as it is; the phone's own sound, an unknown or no id: the fallback. */
+export function resolveSound(id?: string | null): string {
+  return id && BUNDLED_SOUNDS.includes(id) ? id : SOUND_FALLBACK;
+}
+export function soundUrl(id: string): string {
+  const file = SOUNDS.find((s) => s.id === resolveSound(id))!.file;
+  return URLS[`../../../ui-contract/sound/${file}`];
+}
+function rampOf(id: string): { seconds: number; fromDb: number } {
+  return SOUNDS.find((s) => s.id === id)?.ramp ?? { seconds: 0, fromDb: 0 };
+}
+
+let previewCtx: AudioContext | null = null;
+let previewNode: AudioBufferSourceNode | null = null;
+/**
+ * A few seconds of [id] from a click (the peek's preview, sound-plan 7): its own context, started inside the user gesture. False
+ * when the page cannot play or the file cannot be had.
+ */
+export async function playPreview(id: string, Context: Ctor | undefined = typeof AudioContext === 'undefined' ? undefined : AudioContext): Promise<boolean> {
+  stopPreview();
+  if (!Context) return false;
+  try {
+    previewCtx ??= new Context();
+    const c = previewCtx;
+    if (c.state !== 'running') await c.resume();
+    const res = await fetch(soundUrl(id));
+    if (!res.ok) return false;
+    const buffer = await c.decodeAudioData(await res.arrayBuffer());
+    stopPreview();
+    previewNode = c.createBufferSource();
+    previewNode.buffer = buffer;
+    previewNode.connect(c.destination);
+    previewNode.start();
+    previewNode.stop(c.currentTime + PREVIEW_SECONDS);
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function stopPreview() {
+  try { previewNode?.stop(); } catch { /* not started */ }
+  previewNode?.disconnect();
+  previewNode = null;
+}
+const PREVIEW_SECONDS = 4;
+
+/** Two short tones twice, then a pause: 2 s, looped (the stand-in while the file loads or when it cannot be had). */
 function ringTone(ctx: AudioContext): AudioBuffer {
   const rate = ctx.sampleRate;
   const buffer = ctx.createBuffer(1, Math.round(rate * 2), rate);
