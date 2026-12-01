@@ -58,7 +58,8 @@ test('policy pages: placeholders in both languages, linked back to the landing',
     await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
   }
   await page.goto('/privacy');
-  await expect(page.getByText('준비 중이에요. 출시 전에 이 주소에 올려요.')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: '받는 정보' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'jjyn0215@gmail.com' })).toHaveAttribute('href', 'mailto:jjyn0215@gmail.com');
   await page.getByRole('link', { name: 'Larmu 홈으로' }).click();
   await expect(page).toHaveURL(/\/$/);
 });

@@ -59,12 +59,30 @@ describe('public site pages', () => {
     }
   });
 
-  it('the policy pages are placeholders with no invented legal text', () => {
-    for (const page of ['privacy', 'terms']) {
-      expect(renderSitePage(page, 'ko')).toContain('준비 중이에요. 출시 전에 이 주소에 올려요.');
-      expect(renderSitePage(page, 'en')).toContain('Coming soon.');
+  it('privacy (Google brand verification): what Google sign-in gives, what for, keeping and deleting, processors, whom to ask', () => {
+    for (const lang of ['ko', 'en'] as const) {
+      const html: string = renderSitePage('privacy', lang);
+      expect(html.match(/<h2 id="pv-/g)).toHaveLength(5);
+      expect(html).toContain(lang === 'ko' ? 'Google 로그인으로 받는 이름, 이메일 주소, Google 계정 식별자' : 'From Google sign-in: your name, email address and Google account ID');
+      expect(html).toContain(lang === 'ko' ? '광고나 판매에는 쓰지 않아요' : 'Never for ads or sale');
+      expect(html).toContain(lang === 'ko' ? 'Google(Firebase)' : 'Google (Firebase)');
+      expect(html).toContain(lang === 'ko' ? '7일 안에 지우고' : 'erase it within 7 days');
+      expect(html).toContain(lang === 'ko' ? '계정 화면에서 내려받거나 지울 수 있고' : 'download or delete your data on the account page');
+      expect(html).toContain(lang === 'ko' ? '개인정보 보호책임자' : 'Privacy contact');
+      expect(html).toContain('<a href="mailto:jjyn0215@gmail.com">jjyn0215@gmail.com</a>');
+      expect(html).not.toMatch(/출시 전|before launch|Coming soon|·/);
     }
-    expect(renderSitePage('support', 'ko')).toContain('문의 방법은 준비 중이에요');
+  });
+
+  it('terms and support name the operator and the contact (published on purpose, user decision 2026-12-01)', () => {
+    for (const page of ['terms', 'support']) {
+      for (const lang of ['ko', 'en'] as const) {
+        const html: string = renderSitePage(page, lang);
+        expect(html).toMatch(/<dl class="site-facts"><div><dt>[^<]+<\/dt><dd>Larmu<\/dd><\/div><div><dt>[^<]+<\/dt><dd><a href="mailto:jjyn0215@gmail\.com">/);
+        expect(html).not.toMatch(/문의 방법은|How to contact us will be posted|·/);
+      }
+    }
+    expect(renderSitePage('terms', 'ko')).toContain('준비 중이에요.'); // the terms' own text is still to come
   });
 
   it('the sign-in limit in the answers is the free plan’s', () => {

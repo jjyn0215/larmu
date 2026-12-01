@@ -12,6 +12,8 @@ const STRINGS = fileURLToPath(new URL('../../ui-contract/i18n/strings.json', imp
  * Cloudflare gives static files a 4-hour browser cache — a new icon under the same address would wait that long.
  */
 export const ICON_VERSION = JSON.parse(readFileSync(fileURLToPath(new URL('../src/iconVersion.json', import.meta.url)), 'utf8')).version;
+/** The service's operator and contact (src/operator.json, also the account page). */
+const OPERATOR = JSON.parse(readFileSync(fileURLToPath(new URL('../src/operator.json', import.meta.url)), 'utf8'));
 /** The dawn bell's shapes (src/brandMark.json, also components/Logo.tsx): drawn inline so it follows light and dark. */
 const MARK = JSON.parse(readFileSync(fileURLToPath(new URL('../src/brandMark.json', import.meta.url)), 'utf8'));
 const logo = (size) => `<svg class="logo-mark" viewBox="${MARK.viewBox}" width="${size}" height="${size}" aria-hidden="true" focusable="false">` +
@@ -146,9 +148,29 @@ function landing(t, lang) {
     `<a class="btn btn-secondary" href="${pathFor('support', lang)}">${t('web.site.android.link')}</a></section></main>`);
 }
 
+/** Who runs the service and how to reach them (user decision 2026-12-01: published on purpose). */
+const mailto = `<a href="mailto:${OPERATOR.email}">${OPERATOR.email}</a>`;
+const operatorFacts = (t) => `<dl class="site-facts"><div><dt>${t('web.site.op.label')}</dt><dd>${OPERATOR.name}</dd></div>` +
+  `<div><dt>${t('web.site.op.contact')}</dt><dd>${mailto}</dd></div></dl>`;
+
+/**
+ * The privacy policy, short: what Google sign-in and the service give us, what for, how long, who handles it, and whom to ask
+ * (Google's brand verification asks the policy on the app's own domain to say how Google user data is used).
+ */
+function privacy(t) {
+  const section = (key, body) => `<section aria-labelledby="pv-${key}"><h2 id="pv-${key}">${t(`web.site.privacy.${key}T`)}</h2>${body}</section>`;
+  return section('collect', `<ul><li>${t('web.site.privacy.collect1')}</li><li>${t('web.site.privacy.collect2')}</li></ul>`) +
+    section('use', `<p>${t('web.site.privacy.use')}</p>`) + section('keep', `<p>${t('web.site.privacy.keep')}</p><p>${t('web.site.privacy.rights')}</p>`) +
+    section('share', `<p>${t('web.site.privacy.share')}</p>`) +
+    section('officer', `<p>${t('web.site.privacy.officer')}, ${mailto}</p>`) +
+    `<p class="site-effective">${t('web.site.privacy.effective')}</p>`;
+}
+
 function doc(t, lang, name) {
   const title = t(`web.site.${name}.title`);
-  const body = name === 'support' ? `<p>${t('web.site.support.body')}</p>` : `<p>${t('web.site.doc.pending')}</p><p>${t('web.site.doc.contact')}</p>`;
+  const body = name === 'privacy' ? privacy(t)
+    : name === 'support' ? `<p>${t('web.site.support.body')}</p>${operatorFacts(t)}`
+    : `<p>${t('web.site.doc.pending')}</p>${operatorFacts(t)}`;
   return page(t, lang, name, `${title} - Larmu`, title, `<main id="main" tabindex="-1" class="site-doc"><h1>${title}</h1>${body}` +
     `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>`);
 }
