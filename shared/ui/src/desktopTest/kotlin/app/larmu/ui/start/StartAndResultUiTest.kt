@@ -80,8 +80,8 @@ class StartAndResultUiTest {
     @Test fun theFirstStartOffersAnAlarmRightAwayWithoutTabs() = withLocale("ko") {
         val nav = Navigator.start()
         app(emptyList(), onboarded = false, nav = nav) {
-            assertTrue(has("Larmu"))
-            assertFalse(has("같이 깨우고,\n각자 끄는 알람") || has("함께, 같은 아침") || has("계정은 그룹을 쓸 때만 필요해요."), "copy-diet: the actions, no intro")
+            assertTrue(has("Larmu") && has("같이 깨우고, 각자 끄는 알람"), "the wordmark and its line (design/welcome)")
+            assertFalse(has("함께, 같은 아침") || has("계정은 그룹을 쓸 때만 필요해요."), "copy-diet: no dial subline, no footnote")
             assertTrue(tabs().isEmpty(), "no tab bar on 첫 시작")
             assertFalse(has("오늘"), "no header")
             onNodeWithText("계정으로 시작").performClick()
