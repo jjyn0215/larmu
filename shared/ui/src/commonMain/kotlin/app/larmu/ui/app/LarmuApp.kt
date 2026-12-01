@@ -188,6 +188,10 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
+import app.larmu.ui.today.TodaySelectionBar
+import app.larmu.ui.today.rememberTodayModel
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 
 /**
  * The app (m4-m5-plan A1): platform ports → the sky of the current hour → theme → root, then the screen host, the
@@ -418,13 +422,16 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 val wall = LocalWallClock.current.value
                 // design `todayKicker` without the sky's name (copy-diet 3 A): 10월 24일 토요일
                 val kicker = longDateText(wall.date)
-                TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness) {
+                val today = rememberTodayModel()
+                // Selecting (2026-12-02): its bar takes the header's place, pinned while the list scrolls.
+                val selecting = today.selection.collectAsStateWithLifecycle().value != null
+                TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness, pinned = if (selecting) ({ TodaySelectionBar(today) }) else null) {
                     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
                     val items = LocalPlatformPorts.current.alarms.alarms.collectAsStateWithLifecycle().value
                     // A change that met a newer one on the server opens its comparison first (I3-5).
                     TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onReadiness = openReadiness, onEdit = { id ->
                         navigator.push(if (items?.firstOrNull { it.id == id }?.sync == AlarmSync.CONFLICT) Route.Conflict(id) else Route.Edit(id))
-                    })
+                    }, model = today)
                 }
             }
         }
@@ -564,7 +571,10 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
     }
 }
 
-/** css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom; the shield opens the readiness sheet. */
+/**
+ * css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom; the shield opens the readiness sheet.
+ * [pinned] (오늘's selection bar): drawn over the top instead of the header, which keeps its room unseen so the list does not jump.
+ */
 @Composable
 private fun TabRoot(
     kicker: String,
@@ -572,22 +582,27 @@ private fun TabRoot(
     navigator: Navigator,
     shell: ShellViewModel,
     openReadiness: () -> Unit,
+    pinned: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit = { PlaceholderNote(Modifier.padding(top = Dimens.section)) },
 ) {
     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
     val account = LocalPlatformPorts.current.account.account.collectAsStateWithLifecycle().value
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = Dimens.gutter, end = Dimens.gutter, top = 12.dp, bottom = bottom + 118.dp),
-    ) {
-        AppHead(kicker, title) {
-            val readiness = if (issues.isEmpty()) stringResource(Res.string.ready_a11yOk) else LarmuText.ready_a11yIssues(n = issues.size).resolve()
-            GlassIconButton(LarmuIcons.shield, readiness, openReadiness, pip = issues.isNotEmpty())
-            val me = if (account == null) stringResource(Res.string.head_meOut) else LarmuText.head_meIn(name = UiText.Raw(account.displayName)).resolve()
-            Avatar(account, me, { navigator.push(Route.Settings) })
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.statusBars)
+                .padding(start = Dimens.gutter, end = Dimens.gutter, top = 12.dp, bottom = bottom + 118.dp),
+        ) {
+            if (pinned != null) AppHead(kicker, title, Modifier.alpha(0f).clearAndSetSemantics { })
+            else AppHead(kicker, title) {
+                val readiness = if (issues.isEmpty()) stringResource(Res.string.ready_a11yOk) else LarmuText.ready_a11yIssues(n = issues.size).resolve()
+                GlassIconButton(LarmuIcons.shield, readiness, openReadiness, pip = issues.isNotEmpty())
+                val me = if (account == null) stringResource(Res.string.head_meOut) else LarmuText.head_meIn(name = UiText.Raw(account.displayName)).resolve()
+                Avatar(account, me, { navigator.push(Route.Settings) })
+            }
+            content()
         }
-        content()
+        pinned?.invoke()
     }
 }
 
