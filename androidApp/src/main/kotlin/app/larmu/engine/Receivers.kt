@@ -32,6 +32,8 @@ class RecoveryReceiver : BroadcastReceiver() {
         host.submit(done = pending::finish) { core ->
             core.reconcileAll(action.substringAfterLast('.'))
             ReconcileScheduler.ensure(context)
+            // Own actions taken before the first unlock were merged into the outbox just now: sent (scheduled) like any other.
+            if (action == Intent.ACTION_USER_UNLOCKED) app.larmu.net.ActionSend.unlocked(context, core)
         }
     }
 
@@ -49,7 +51,7 @@ class RecoveryReceiver : BroadcastReceiver() {
     }
 }
 
-/** Dismiss/snooze buttons of the ringing or limited notification. */
+/** Dismiss/snooze buttons of the ringing or limited notification; recorded, then sent at once (app.larmu.net.ActionSend). */
 class AlarmActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
@@ -57,7 +59,7 @@ class AlarmActionReceiver : BroadcastReceiver() {
         val type = segments.getOrNull(0)?.let { runCatching { ActionType.valueOf(it) }.getOrNull() } ?: return
         val occurrenceId = segments.getOrNull(1) ?: return
         val pending = goAsync()
-        EngineHost.get(context).submit(done = pending::finish) { it.localAction(occurrenceId, type) }
+        EngineHost.get(context).submit(done = pending::finish) { app.larmu.net.ActionSend.act(context, it, occurrenceId, type) }
     }
 
     companion object { const val ACTION = "app.larmu.action.ALARM_ACTION" }

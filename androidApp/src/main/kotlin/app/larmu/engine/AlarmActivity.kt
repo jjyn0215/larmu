@@ -169,16 +169,16 @@ class AlarmActivity : ComponentActivity() {
                             val canSnooze = ring.snoozeAllowed && ring.snoozesUsed < MemberActionGate.MAX_TOTAL_SNOOZES
                             KeyActions(
                                 ring.occurrenceId,
-                                if (canSnooze) ({ act(ring, feedback?.snoozed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE) } }) else null,
-                                { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.DISMISS) } },
+                                if (canSnooze) ({ act(ring, feedback?.snoozed, feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, ActionType.SNOOZE) } }) else null,
+                                { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, ActionType.DISMISS) } },
                             )
                         }
                     }
                     LarmuRoot {
                         RingScreen(
                             items, locked, online,
-                            onDismiss = { act(it, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.DISMISS) } },
-                            onSnooze = { act(it, feedback?.snoozed, feedback, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.SNOOZE) } },
+                            onDismiss = { act(it, feedback?.dismissed, feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, it.occurrenceId, ActionType.DISMISS) } },
+                            onSnooze = { act(it, feedback?.snoozed, feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, it.occurrenceId, ActionType.SNOOZE) } },
                             onDismissHere = { act(it, feedback?.here, feedback, last = items.size == 1) { core -> core.dismissHere(it.occurrenceId) } },
                             onDismissAllHere = { items.forEach { ring -> act(ring, feedback?.all, feedback, last = true) { core -> core.dismissHere(ring.occurrenceId) } } },
                             notice = notice,
