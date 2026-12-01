@@ -28,11 +28,15 @@ LABELS = {
     "14-two-ringing-next": "동시 울림: 첫 알람 끈 뒤",
     "15-en-200pct-after-stop": "끈 뒤: 영문 200% (첫 화면)",
     "15-en-200pct-after-stop-end": "끈 뒤: 영문 200% (끝까지 내림)",
+    "16-snooze-adjusted": "스누즈 −/+ 로 10분",
+    "17-day-10h": "낮 10:00 하늘",
+    "18-night-23h": "밤 23:30 하늘",
 }
 TITLES = {
     "A": "시안 A  밀어서 끄기 + 위에 스누즈, 범위는 버튼 밖 한 줄, 여기서만 끄기 항상",
     "B": "시안 B  큰 끄기 + 작은 스누즈, 그룹 범위는 끈 뒤 한 단계(보내기 유예 + 나만 끄기)",
     "C": "시안 C  시계를 길게 눌러 끄기 + 스누즈 하나, 그룹은 한 줄과 작은 나만 끄기",
+    "D": "시안 D  큰 한 줄 시각 + 둥근 끄기 + −/+ 스누즈 알약, 지금 시각의 하늘, 그룹은 끈 뒤 5초",
     "current": "현재 (master, copy-diet 후)",
 }
 CURRENT = {
@@ -83,7 +87,7 @@ def main():
     shots, out, font = sys.argv[1], sys.argv[2], sys.argv[3]
     current = sys.argv[4] if len(sys.argv) > 4 else None
     os.makedirs(out, exist_ok=True)
-    for draft in ("A", "B", "C"):
+    for draft in ("A", "B", "C", "D"):
         folder = os.path.join(shots, draft)
         if not os.path.isdir(folder):
             continue

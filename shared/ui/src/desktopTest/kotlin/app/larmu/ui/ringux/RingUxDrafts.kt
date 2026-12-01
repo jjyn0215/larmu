@@ -90,7 +90,7 @@ import kotlin.math.sin
  *     small 나만 끄기 next to it.
  */
 
-enum class RingDraft { A, B, C }
+enum class RingDraft { A, B, C, D }
 
 /** What the draft shows beyond plain ringing (captures only). */
 sealed interface DraftPhase {
@@ -103,6 +103,8 @@ sealed interface DraftPhase {
     data class AfterGroup(val action: ActionType, val secondsLeft: Int) : DraftPhase
     /** B with more than one ringing: the next one rings and the previous one's group send waits in a banner. */
     data class NextWithPending(val previous: RingItem, val secondsLeft: Int) : DraftPhase
+    /** D: the snooze length changed with −/+ for this snooze only. */
+    data class Adjusted(val minutes: Int) : DraftPhase
 }
 
 const val HOLD_SECONDS = 5
@@ -114,6 +116,7 @@ fun DraftRingScreen(draft: RingDraft, rings: List<RingItem>, locked: Boolean, on
     val ringing = tr("울리는 중", "Ringing")
     Box(Modifier.fillMaxSize().semantics { paneTitle = ringing }) {
         when {
+            draft == RingDraft.D -> DraftD(ring, next, locked, online, now, phase)
             phase is DraftPhase.AfterGroup -> AfterGroupB(ring, phase, locked, online)
             draft == RingDraft.A -> DraftA(ring, next, locked, online, now, (phase as? DraftPhase.Dragging)?.fraction ?: 0f)
             draft == RingDraft.B -> DraftB(ring, next, locked, now, phase as? DraftPhase.NextWithPending)
@@ -267,7 +270,7 @@ private fun Names(ring: RingItem, locked: Boolean, modifier: Modifier) {
 
 /** The next one that rings once this one is off (동시 울림 하나로): its time and name, the generic name when locked. */
 @Composable
-private fun UpNext(next: RingItem, locked: Boolean) {
+internal fun UpNext(next: RingItem, locked: Boolean) {
     val format = rememberTimeFormat()
     val name = if (locked || next.title == null) stringResource(Res.string.ring_generic) else next.title
     val time = format.text(next.time)
@@ -318,7 +321,7 @@ private fun SnoozeButton(ring: RingItem, height: Dp, size: androidx.compose.ui.u
 
 /** Spent (or not allowed): no disabled button, one quiet line where it was. */
 @Composable
-private fun SpentLine() {
+internal fun SpentLine() {
     AppText(tr("더 미룰 수 없어요", "No more snoozes"), Modifier.heightIn(min = 48.dp).padding(top = 12.dp),
         style = LocalAppTypography.current.body.copy(fontWeight = FontWeight(500)), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
 }
@@ -437,7 +440,7 @@ private fun Countdown(secondsLeft: Int, size: Dp) {
 
 /** B with several ringing: the one just stopped, its group send still waiting, over the next one's screen. */
 @Composable
-private fun PendingBanner(p: DraftPhase.NextWithPending, locked: Boolean) {
+internal fun PendingBanner(p: DraftPhase.NextWithPending, locked: Boolean) {
     val type = LocalAppTypography.current
     val shape = RoundedCornerShape(22.dp)
     val name = if (locked || p.previous.title == null) stringResource(Res.string.ring_generic) else p.previous.title
@@ -456,10 +459,10 @@ private fun PendingBanner(p: DraftPhase.NextWithPending, locked: Boolean) {
 
 // ------------------------------------------------------------------------------------------------------------ helpers
 
-private val RingItem.snoozesLeft get() = (MemberActionGate.MAX_TOTAL_SNOOZES - snoozesUsed).coerceAtLeast(0)
-private val RingItem.canSnooze get() = kind != RingItem.Kind.TEST && snoozeAllowed && snoozesLeft > 0
-private val RingItem.groupDismiss get() = kind == RingItem.Kind.GROUP && dismissScope == ActionScope.CONSENTED_GROUP
-private val RingItem.groupSnooze get() = kind == RingItem.Kind.GROUP && snoozeScope == ActionScope.CONSENTED_GROUP
+internal val RingItem.snoozesLeft get() = (MemberActionGate.MAX_TOTAL_SNOOZES - snoozesUsed).coerceAtLeast(0)
+internal val RingItem.canSnooze get() = kind != RingItem.Kind.TEST && snoozeAllowed && snoozesLeft > 0
+internal val RingItem.groupDismiss get() = kind == RingItem.Kind.GROUP && dismissScope == ActionScope.CONSENTED_GROUP
+internal val RingItem.groupSnooze get() = kind == RingItem.Kind.GROUP && snoozeScope == ActionScope.CONSENTED_GROUP
 
 @Composable
-private fun tr(ko: String, en: String): String = if (Locale.current.language == "en") en else ko
+internal fun tr(ko: String, en: String): String = if (Locale.current.language == "en") en else ko

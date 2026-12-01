@@ -41,12 +41,12 @@ class RingUxShots {
 
     /** [scrolled]: also the same screen scrolled to the end (200 % on a 360×800 dp phone does not fit). */
     private fun shot(name: String, lang: String = "ko", fontScale: Float = 1f, height: Float = 1600f, h24: Boolean = true, scrolled: String? = null,
-                     content: @Composable () -> Unit) {
+                     stage: SkyStage = SkyStage.DAWN, content: @Composable () -> Unit) {
         Assume.assumeTrue(dir != null)
         withLocale(lang) {
             runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
                 setContent {
-                    TestScreen(stage = SkyStage.DAWN, reduceMotion = true, ports = remember { PreviewPorts(localeFormat = PreviewLocaleFormat(h24 = h24)) }, content = content)
+                    TestScreen(stage = stage, reduceMotion = true, ports = remember { PreviewPorts(localeFormat = PreviewLocaleFormat(h24 = h24)) }, content = content)
                 }
                 waitForIdle()
                 val first = onRoot().captureToImage().toAwtImage()
@@ -86,7 +86,8 @@ class RingUxShots {
     )
 
     private fun en200(d: RingDraft, phase: DraftPhase = DraftPhase.Ringing, name: String = "09-en-12h-200pct") =
-        shot("${d.name}/$name", lang = "en", fontScale = 2f, h24 = false, scrolled = "${d.name}/$name-end") {
+        // D rings in the sky of its hour (19:30 is 황혼); A–C were drawn on 새벽 throughout.
+        shot("${d.name}/$name", lang = "en", fontScale = 2f, h24 = false, scrolled = "${d.name}/$name-end", stage = if (d == RingDraft.D) SkyStage.DUSK else SkyStage.DAWN) {
             val s = study.copy(time = LocalTime(19, 30), title = "Study wake-up", groupName = "Study group", startedAt = started, snoozesUsed = 1)
             DraftRingScreen(d, listOf(s, gym.copy(time = LocalTime(19, 35), title = "Gym")), locked = false, online = true, now = now, phase = phase)
         }
@@ -114,5 +115,26 @@ class RingUxShots {
         all(RingDraft.C)
         en200(RingDraft.C)
         shot("C/10-holding") { DraftRingScreen(RingDraft.C, listOf(wake), locked = false, online = true, now = now, phase = DraftPhase.Holding(0.6f)) }
+    }
+
+    @Test fun draftD() {
+        all(RingDraft.D)
+        en200(RingDraft.D)
+        val d = RingDraft.D
+        shot("D/10-after-stop-group") { DraftRingScreen(d, listOf(study), false, true, now, DraftPhase.AfterGroup(ActionType.DISMISS, 4)) }
+        shot("D/11-after-stop-offline") { DraftRingScreen(d, listOf(study), false, false, now, DraftPhase.AfterGroup(ActionType.DISMISS, 4)) }
+        shot("D/12-after-stop-locked") { DraftRingScreen(d, listOf(study.copy(title = null)), true, true, now, DraftPhase.AfterGroup(ActionType.DISMISS, 4)) }
+        shot("D/13-after-snooze-group") { DraftRingScreen(d, listOf(study), false, true, now, DraftPhase.AfterGroup(ActionType.SNOOZE, 4)) }
+        shot("D/14-two-ringing-next") { DraftRingScreen(d, listOf(gym), false, true, now, DraftPhase.NextWithPending(study, 3)) }
+        en200(d, DraftPhase.AfterGroup(ActionType.DISMISS, 4), "15-en-200pct-after-stop")
+        shot("D/16-snooze-adjusted") { DraftRingScreen(d, listOf(wake.copy(snoozesUsed = 2)), false, true, now, DraftPhase.Adjusted(10)) }
+        val day = Instant.parse("2026-10-24T10:00:00Z")
+        shot("D/17-day-10h", stage = SkyStage.DAY) {
+            DraftRingScreen(d, listOf(wake.copy(time = LocalTime(10, 0), title = "회의 준비", snoozesUsed = 0, startedAt = day, ringUntil = day + Duration.parse("10m"))), false, true, day + Duration.parse("60s"))
+        }
+        val night = Instant.parse("2026-10-24T23:30:00Z")
+        shot("D/18-night-23h", stage = SkyStage.NIGHT) {
+            DraftRingScreen(d, listOf(wake.copy(time = LocalTime(23, 30), title = "약 먹기", snoozesUsed = 0, startedAt = night, ringUntil = night + Duration.parse("10m"))), false, true, night + Duration.parse("60s"))
+        }
     }
 }
