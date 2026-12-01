@@ -1,8 +1,8 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-01 11:56 UTC~):** oracle-test3는 release **`20261201T114618Z`**(master `0b98e43`의 웹, 서버는 그대로 이미지 `letsalarm-server:20261130T143459Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V8**이다. 웹은 v3(밝은 단색·새벽 자명종 로고, 정적 랜딩·정책 페이지, 앱은 `app.html`)다.
-> 웹만 되돌릴 때는 직전 release `20261130T143459Z`의 compose로 `… --no-deps … caddy backup`만 다시 올리고 `current`를 돌린다(`.env` 변경 없음).
+> **현재 상태(2026-12-01 13:29 UTC~):** oracle-test3는 release **`20261201T131853Z`**(master `045ac90`의 웹·Caddyfile, 서버는 그대로 이미지 `letsalarm-server:20261130T143459Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V8**이다. 웹은 v3(밝은 단색·다크 모드·새벽 자명종 로고, 정적 랜딩·정책 페이지, 앱은 `app.html`)다.
+> 웹만 되돌릴 때는 직전 release `20261201T114618Z`의 compose로 `… --no-deps … caddy backup`만 다시 올리고 `current`를 돌린다(`.env` 변경 없음).
 > **HTTPS(I4, deploy-plan 3.8 ①·②)**: `https://larmu.app`은 Cloudflare 엣지 → 터널 `cloudflared`(프로필 `tunnel`, 포트 없음) → `caddy:8081`(HSTS)로 온다.
 > **2026-11-30 사용자가 Access를 해제해 공개 상태다(의도).** `/`(랜딩)·`/schedules`(앱)·`/api/*`가 Access 없이 열려 있다.
 > 웹 세션은 `__Host-la_session`(Secure)이고 `WEB_ORIGINS=https://larmu.app`이다. Tailscale `http://100.89.229.73`은 health·운영 점검과 Android(bearer)용이고, 이 출처의 웹 로그인은 403 `ORIGIN_DENIED`다.
@@ -14,8 +14,38 @@
 > 이력:
 > - 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
 > - 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → 2026-10-29 07:35 HTTPS 켬 → 2026-11-02 13:16 `20261102T131002Z`.
-> - 2026-11-30 14:47 `20261130T143459Z` → **2026-12-01 11:56 `20261201T114618Z`**(웹만, 아래 운영 기록 일곱 개).
+> - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → **13:29 `20261201T131853Z`**(웹·Caddyfile, 아래 운영 기록 여덟 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-01 (8) — release `20261201T131853Z` (웹·Caddyfile 재배포, 사용자 승인 2026-12-01)
+
+대상은 master `045ac90`이다. (7)(`f351f57`) 뒤 server·shared/src 변경 0, deploy는 `Caddyfile`만(+11줄: `handle /scheme.js`, 있으면 1년 immutable, 없으면 404) 바뀌었다.
+웹: 탭 파비콘 배경 제거와 `?v=dawnbell2`, 웹 다크 모드(`/scheme.js`, `schemeCore` 청크). **서버 이미지·server 재생성·`.env` 변경은 없다.**
+빌드는 깨끗한 worktree(`git worktree add --detach`)에 `web/.env.local`(600)을 넣어서 했다(Firebase 웹 설정 5개가 빌드에 들어감, 값은 출력하지 않음).
+release의 `server/`는 직전 release에서 `cp -a`로 넣었다(`20261130T143459Z`와 `diff -rq` 같음). VM 기록은 `~/letsalarm/records/20261201T131853Z-*`다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 37%. 컨테이너·소켓·네트워크·경로·TCP 22/111/3552/6052/6055·설정 해시. DB: Flyway `1~8`, 사용자 1, 감사 58, 알람 10, 기기 8, 참여 10. 평문 영수증 검사식을 "문자열 값을 가진 token 키"로 좁혔다(`hasPushToken` 불리언 제외) → 0 |
+| 2 백업 | `alarm-20261201T131910-686.dump`(84,516 B, 600), checksum OK |
+| 3 빌드·전송 | 웹 `build`·`test`(497)·`test:e2e`(338 전부, Caddy 포함, (7)의 간헐 실패 없음), `compose config` 통과. tarball sha256 `aa05cdb0…` VM에서 일치. VM에서 compose·Dockerfile·`backup/`·`server/` 같음, Caddyfile 차이 11줄(git diff와 같음) |
+| 4 dry-run | 설정 해시는 caddy·backup만 바뀜. `--no-deps caddy backup` 재생성 대상은 caddy·backup뿐(postgres·server·cloudflared 없음) |
+| 5 올리기 | `--no-deps --wait caddy backup`(`.env`+`firebase.env`) → 17초에 healthy. `current` → 새 release. caddy WARN 6줄은 (6)·(7)과 같은 설정 안내 |
+
+6 스모크(Tailscale `:80`과 `https://larmu.app` 같은 결과, (7) 항목 전부 통과):
+- `/schedules` 첫 청크 `app-3Q2ur-VC.js` = 로컬 빌드. `/` 랜딩은 `favicon.svg?v=dawnbell2`를 가리킨다.
+- `/scheme.js?v=1`·`/scheme.js` 200 `text/javascript`, `public, max-age=31536000, immutable`. `/scheme-x.js`는 전처럼 catch-all(`app.html` 200 `no-cache`).
+- `/favicon.svg?v=dawnbell2`에 `<rect>` 없음. `/`·`/en/`·`/schedules`·`/privacy`에 `<meta name="color-scheme" content="light dark">`와 `scheme.js?v=1`.
+- `scheme.js`·`schemeCore-BPUgOvis.js`·favicon(ico·svg·32px)·apple-touch·OG·`index.html` 바이트가 빌드와 같다(larmu.app은 Cloudflare HIT·재검증).
+- health·ready, 정책 페이지, 캐시, 없는 asset 404, `/api/v1/ring-plan` 401, `POST /sessions/web` larmu.app 401·evil 403.
+
+7 사후 비교: esphome·arcane·sikr-postgres·sikr-server·postgres·server·cloudflared의 ID·StartedAt·RestartCount, TCP 소켓·네트워크·경로·TCP 응답 그대로.
+바뀐 것은 caddy·backup 컨테이너, 그 shim 소켓, sikr-backup-1 재시작 수(배포 전부터 반복)뿐이다.
+server·backup 로그 ERROR·WARN 0, cloudflared WRN 1(버전 안내), postgres ERROR는 (6)·(7) 때의 점검 쿼리 4건 그대로, 비밀 패턴 0.
+감사 58→60은 스모크의 `ORIGIN_DENIED` 2건. 자원: server 182MiB, caddy 12MiB, backup 1MiB, postgres 103MiB, cloudflared 18MiB.
+
+남은 것: `/scheme.js`는 버전 없는 요청도 1년 immutable이고 Cloudflare 엣지에 HIT로 남는다. 내용을 바꿀 때는 페이지의 `?v=`를 올려야 한다.
+로그인한 상태의 다크 모드 화면과 선택 유지는 사용자 몫이다.
 
 ## 운영 기록 2026-12-01 (7) — release `20261201T114618Z` (웹만 재배포, 사용자 승인 2026-12-01)
 
