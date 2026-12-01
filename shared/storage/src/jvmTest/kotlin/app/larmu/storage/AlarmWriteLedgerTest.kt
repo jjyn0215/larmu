@@ -3,6 +3,7 @@ package app.larmu.storage
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.DraftContent
 import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.domain.LocalConsent
@@ -242,6 +243,42 @@ class AlarmWriteLedgerTest {
         assertTrue(ledger.completeParticipationWrite(ns, second.id, p.copy(revision = 4, snoozeMinutes = 15)))
         assertEquals(15, ledger.loadConsent(ns, alarm, user)!!.confirmed.snoozeMinutes)
         assertFalse(ledger.writePending(ns, alarm))
+    }
+
+    /** sound-plan 4: the sound goes with the snooze length in one participation write; the last one chosen is what rings meanwhile. */
+    @Test fun theSoundIsAParticipationWriteAndRingsAsChosen() {
+        val p = Participation(alarm, user, true, 2, null, 5)
+        ledger.saveConsent(ns, LocalConsent(p))
+        assertEquals(AlarmSound.DEFAULT, ledger.wantedSound(ns, alarm, user))
+        assertTrue(ledger.writePreferences(ns, alarm, user, 5, "larmu_dawn_birds", "sound-key-1", t0))
+        assertEquals("larmu_dawn_birds", ledger.wantedSound(ns, alarm, user), "chosen, on its way")
+        assertEquals(AlarmSound.DEFAULT, ledger.loadConsent(ns, alarm, user)!!.confirmed.sound, "applies once the server took it")
+        ledger.writeSnoozeMinutes(ns, alarm, user, 10, "snooze-key-1", t0)
+        assertEquals("larmu_dawn_birds", ledger.wantedSound(ns, alarm, user), "a later snooze write leaves the sound as chosen")
+        val first = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals("larmu_dawn_birds", write(first).participation!!.sound)
+        assertTrue(ledger.completeParticipationWrite(ns, first.id, p.copy(revision = 3, sound = "larmu_dawn_birds")))
+        val second = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(null, write(second).participation!!.sound, "null: kept as the server has it")
+        assertTrue(ledger.completeParticipationWrite(ns, second.id, p.copy(revision = 4, snoozeMinutes = 10, sound = "larmu_dawn_birds")))
+        assertEquals("larmu_dawn_birds", ledger.loadConsent(ns, alarm, user)!!.confirmed.sound)
+        assertEquals("larmu_dawn_birds", ledger.wantedSound(ns, alarm, user))
+    }
+
+    /** sound-plan 6: this phone's own sound stays with the device setting (mode changes keep it) and never makes a server write. */
+    @Test fun thePhonesOwnSoundIsLocalOnly() {
+        assertFalse(ledger.setDeviceSound(ns, alarm, "content://media/internal/audio/media/7", "Argon"), "no device setting yet")
+        ledger.saveDeviceSetting(ns, DeviceAlarmSetting(alarm, RingingModeSetting.SOUND, true), t0)
+        assertTrue(ledger.setDeviceSound(ns, alarm, "content://media/internal/audio/media/7", "Argon"))
+        ledger.saveDeviceSetting(ns, DeviceAlarmSetting(alarm, RingingModeSetting.SOUND_ONLY, true), t0)
+        assertEquals(DeviceSound(alarm, "content://media/internal/audio/media/7", "Argon", false), ledger.deviceSound(ns, alarm))
+        ledger.markDeviceSoundMissing(ns, alarm, true)
+        assertEquals(listOf(true), ledger.deviceSounds(ns).map { it.missing })
+        assertTrue(ledger.setDeviceSound(ns, alarm, "content://media/internal/audio/media/8", "Neon"), "a new pick is not missing")
+        assertEquals(false, ledger.deviceSound(ns, alarm)!!.missing)
+        assertTrue(ledger.setDeviceSound(ns, alarm, null, "ignored"))
+        assertNull(ledger.deviceSound(ns, alarm))
+        assertFalse(ledger.writePending(ns, alarm), "nothing for the server")
     }
 
     // ---------------- joining a group alarm (FR-008 opt-in) ----------------

@@ -2,6 +2,7 @@ package app.larmu.storage
 
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.AlarmAggregateReducer
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmRecord
@@ -146,6 +147,12 @@ enum class RingingModeSetting { SOUND, SOUND_ONLY, VIBRATE_ONLY }
 enum class ReservationApi { ALARM_CLOCK, ALLOW_WHILE_IDLE }
 
 data class DeviceAlarmSetting(val alarmId: String, val mode: RingingModeSetting, val enabled: Boolean)
+
+/**
+ * This phone's own sound for one alarm (sound-plan 6, Android "휴대폰 소리 고르기"): a content URI picked with the system picker and
+ * its title then. Never synced; it rings before the participation's sound. [missing]: the last check could not open it.
+ */
+data class DeviceSound(val alarmId: String, val uri: String, val title: String?, val missing: Boolean)
 
 data class OutboxItem(val idempotencyKey: String, val kind: OutboxKind, val aggregateId: String, val payload: String)
 
@@ -359,11 +366,19 @@ class LocalLedger(
      * The snooze length of the account's personal alarm [alarmId] changed here: a participation write on the confirmed one (D6:
      * a change elsewhere wins, [refuseAlarmWrite]); it applies once the server took it.
      */
-    fun writeSnoozeMinutes(ns: String, alarmId: String, userId: String, minutes: Int, idempotencyKey: String, now: Instant): Boolean = db.transactionWithResult {
-        val confirmed = loadConsent(ns, alarmId, userId)?.confirmed ?: return@transactionWithResult false
-        check(queueWrite(ns, participationAggregate(alarmId), snoozeWrite(confirmed, minutes), idempotencyKey, now)) { "duplicate idempotency key $idempotencyKey" }
-        true
-    }
+    fun writeSnoozeMinutes(ns: String, alarmId: String, userId: String, minutes: Int, idempotencyKey: String, now: Instant): Boolean =
+        writePreferences(ns, alarmId, userId, minutes, null, idempotencyKey, now)
+
+    /**
+     * The snooze length [minutes] and, when not null, the [sound] (sound-plan 4) chosen here for the account's alarm [alarmId]: one
+     * participation write, as [writeSnoozeMinutes]. A null [sound] leaves it as the server has it.
+     */
+    fun writePreferences(ns: String, alarmId: String, userId: String, minutes: Int, sound: String?, idempotencyKey: String, now: Instant): Boolean =
+        db.transactionWithResult {
+            val confirmed = loadConsent(ns, alarmId, userId)?.confirmed ?: return@transactionWithResult false
+            check(queueWrite(ns, participationAggregate(alarmId), snoozeWrite(confirmed, minutes, sound), idempotencyKey, now)) { "duplicate idempotency key $idempotencyKey" }
+            true
+        }
 
     /**
      * Joining the group alarm [alarmId] from here (FR-008 opt-in): a participation write on the revision known (0: no row yet),
@@ -405,6 +420,7 @@ class LocalLedger(
      */
     fun writeMySettings(
         ns: String, alarmId: String, userId: String, snoozeMinutes: Int, dismissScope: ActionScope, snoozeScope: ActionScope, idempotencyKey: String, now: Instant,
+        sound: String? = null,
     ): Boolean = db.transactionWithResult {
         val c = (loadConsent(ns, alarmId, userId) ?: LocalConsent(Participation(alarmId, userId, false, 0, null))).let { settleGrant(ns, it) }
         val leaving = optOutPending(ns, alarmId)
@@ -413,7 +429,7 @@ class LocalLedger(
         fun on(t: ActionType) = takingPart && (c.allows(t) || t in granted)
         fun scope(t: ActionType, chosen: ActionScope) = if (on(t)) chosen else ActionScope.SELF_DEVICES
         val body = ParticipationUpdate(takingPart, snoozeMinutes, scope(ActionType.DISMISS, dismissScope), scope(ActionType.SNOOZE, snoozeScope), on(ActionType.DISMISS), on(ActionType.SNOOZE),
-            c.confirmed.revision, consentConfirmed = takingPart && granted.isNotEmpty())
+            c.confirmed.revision, consentConfirmed = takingPart && granted.isNotEmpty(), sound = sound?.takeIf { it != wantedSound(ns, alarmId, userId) })
         val last = wantedParticipation(ns, alarmId)
         val same = if (last != null) last.copy(baseRevision = body.baseRevision) == body else body.says(standing(c, leaving))
         if (same) return@transactionWithResult false
@@ -448,6 +464,11 @@ class LocalLedger(
     fun wantedSnoozeMinutes(ns: String, alarmId: String, userId: String): Int? =
         sync.selectOpenWrites(ns, participationAggregate(alarmId)).executeAsList().lastOrNull()?.let { decodeWrite(it.payload).participation?.snoozeMinutes }
             ?: loadConsent(ns, alarmId, userId)?.confirmed?.snoozeMinutes
+
+    /** The sound this member last chose for [alarmId]: the latest write still open that sets one, else the confirmed one; null with neither. */
+    fun wantedSound(ns: String, alarmId: String, userId: String): String? =
+        sync.selectOpenWrites(ns, participationAggregate(alarmId)).executeAsList().mapNotNull { decodeWrite(it.payload).participation?.sound }.lastOrNull()
+            ?: loadConsent(ns, alarmId, userId)?.confirmed?.sound
 
     /** Whether a write of [alarmId] from here still waits for the server (저장 대기). */
     fun writePending(ns: String, alarmId: String): Boolean = listOf(alarmId, participationAggregate(alarmId), bindingAggregate(alarmId))
@@ -528,7 +549,7 @@ class LocalLedger(
 
     /** Whether the server's [p] already is what this write asks for, whatever its base. */
     private fun ParticipationUpdate.says(p: Participation) = optedIn == p.optedIn && snoozeMinutes == p.snoozeMinutes && dismissScope == p.dismissScope &&
-        snoozeScope == p.snoozeScope && allowRemoteDismiss == p.allowRemoteDismiss && allowRemoteSnooze == p.allowRemoteSnooze
+        snoozeScope == p.snoozeScope && allowRemoteDismiss == p.allowRemoteDismiss && allowRemoteSnooze == p.allowRemoteSnooze && (sound == null || sound == p.sound)
 
     /**
      * The ALARM_WRITE row [outboxId] was refused for good ([outcome] of the shared draft rules: [DraftPolicy.Outcome.Conflict] or
@@ -693,9 +714,10 @@ class LocalLedger(
         if (definition.isDeleted) AlarmWrite(AlarmWrite.Op.DELETE, definition.id, baseRevision, base = base, baseScheduleVersion = baseVersion)
         else AlarmWrite(AlarmWrite.Op.UPDATE, definition.id, baseRevision, writeContent(definition), base, baseScheduleVersion = baseVersion)
 
-    /** The snooze length [minutes] on the participation [on] (the rest of it as it is there). */
-    private fun snoozeWrite(on: Participation, minutes: Int) = AlarmWrite(AlarmWrite.Op.PARTICIPATION, on.alarmId, on.revision,
-        participation = ParticipationUpdate(on.optedIn, minutes, on.dismissScope, on.snoozeScope, on.allowRemoteDismiss, on.allowRemoteSnooze, on.revision))
+    /** The snooze length [minutes] (and the [sound], when not null) on the participation [on] (the rest of it as it is there). */
+    private fun snoozeWrite(on: Participation, minutes: Int, sound: String? = null) = AlarmWrite(AlarmWrite.Op.PARTICIPATION, on.alarmId, on.revision,
+        participation = ParticipationUpdate(on.optedIn, minutes, on.dismissScope, on.snoozeScope, on.allowRemoteDismiss, on.allowRemoteSnooze, on.revision,
+            sound = sound))
 
     private fun writeContent(d: AlarmDefinition) = d.schedule.rule.let { r ->
         AlarmWrite.Content(d.title, ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled))
@@ -1032,8 +1054,32 @@ class LocalLedger(
 
     /** How this device rings [setting]'s alarm and its receive switch; the binding revision known for it stays. */
     fun saveDeviceSetting(ns: String, setting: DeviceAlarmSetting, now: Instant) = db.transaction {
-        val known = device.selectDeviceSetting(ns, setting.alarmId).executeAsOneOrNull()?.binding_revision
-        device.upsertDeviceSetting(Device_alarm_setting(ns, setting.alarmId, setting.mode.name, if (setting.enabled) 1 else 0, now.toEpochMilliseconds(), known))
+        val row = device.selectDeviceSetting(ns, setting.alarmId).executeAsOneOrNull()
+        device.upsertDeviceSetting(Device_alarm_setting(ns, setting.alarmId, setting.mode.name, if (setting.enabled) 1 else 0, now.toEpochMilliseconds(),
+            row?.binding_revision, row?.sound_uri, row?.sound_title, row?.sound_missing ?: 0))
+    }
+
+    /**
+     * This phone's own sound for [alarmId] (null [uri]: none any more), picked here and checked to open (sound-plan 6). Never goes to
+     * the server. The alarm needs its device setting (every alarm this device rings has one); false without.
+     */
+    fun setDeviceSound(ns: String, alarmId: String, uri: String?, title: String?): Boolean = db.transactionWithResult {
+        if (device.selectDeviceSetting(ns, alarmId).executeAsOneOrNull() == null) return@transactionWithResult false
+        device.setDeviceSound(uri, title?.takeIf { uri != null }, ns, alarmId)
+        true
+    }
+
+    /** Whether the last check (or a ring) could open [alarmId]'s own sound; nothing when it has none. */
+    fun markDeviceSoundMissing(ns: String, alarmId: String, missing: Boolean) = device.setDeviceSoundMissing(if (missing) 1 else 0, ns, alarmId)
+
+    /** This phone's own sound for [alarmId], null when it has none. */
+    fun deviceSound(ns: String, alarmId: String): DeviceSound? = device.selectDeviceSetting(ns, alarmId).executeAsOneOrNull()?.let { r ->
+        r.sound_uri?.let { DeviceSound(alarmId, it, r.sound_title, r.sound_missing == 1L) }
+    }
+
+    /** Every alarm of [ns] with a sound of this phone's own (for the checks on the way to the front and at reconcile). */
+    fun deviceSounds(ns: String): List<DeviceSound> = device.selectDeviceSounds(ns).executeAsList().map {
+        DeviceSound(it.alarm_id, it.sound_uri!!, it.sound_title, it.sound_missing == 1L)
     }
 
     // ---------------- this device's binding of an account alarm (I3-5) ----------------
@@ -1049,7 +1095,7 @@ class LocalLedger(
     fun takeBindingRevision(ns: String, alarmId: String, revision: Long, now: Instant, restored: Boolean = false): Boolean = db.transactionWithResult {
         val row = device.selectDeviceSetting(ns, alarmId).executeAsOneOrNull()
         if (!restored && row?.binding_revision != null && revision <= row.binding_revision) return@transactionWithResult false
-        if (row == null) device.upsertDeviceSetting(Device_alarm_setting(ns, alarmId, RingingModeSetting.SOUND.name, 1, now.toEpochMilliseconds(), revision))
+        if (row == null) device.upsertDeviceSetting(Device_alarm_setting(ns, alarmId, RingingModeSetting.SOUND.name, 1, now.toEpochMilliseconds(), revision, null, null, 0))
         else device.setBindingRevision(revision, ns, alarmId)
         true
     }
@@ -1124,7 +1170,7 @@ class LocalLedger(
             flag(g?.types, ActionType.DISMISS), flag(g?.types, ActionType.SNOOZE), g?.baseRevision,
             flag(g?.baseAllowed, ActionType.DISMISS), flag(g?.baseAllowed, ActionType.SNOOZE), flag(g?.revokedSince, ActionType.DISMISS),
             flag(g?.revokedSince, ActionType.SNOOZE), consent.source.name, flag(consent.unmet, ActionType.DISMISS), flag(consent.unmet, ActionType.SNOOZE),
-            p.optedInAt?.toEpochMilliseconds()))
+            p.optedInAt?.toEpochMilliseconds(), p.sound))
     }
 
     /** The device copy with its queued revokes, read in one transaction. */
@@ -1137,7 +1183,7 @@ class LocalLedger(
         return LocalConsent(
             Participation(r.alarm_id, r.user_id, r.opted_in == 1L, r.revision, r.membership_epoch, r.snooze_minutes.toInt(), ActionScope.valueOf(r.dismiss_scope),
                 ActionScope.valueOf(r.snooze_scope), r.allow_remote_dismiss == 1L, r.allow_remote_snooze == 1L, r.dismiss_consent_epoch, r.snooze_consent_epoch,
-                r.opted_in_at_ms?.let(::instant)),
+                r.opted_in_at_ms?.let(::instant), r.sound.takeIf(AlarmSound::isWellFormed) ?: AlarmSound.DEFAULT),
             queuedConsentRevokes(ns, r.alarm_id),
             r.grant_base_revision?.let { base ->
                 PendingGrant(types(r.pending_grant_dismiss, r.pending_grant_snooze), base, types(r.grant_base_allow_dismiss, r.grant_base_allow_snooze),
