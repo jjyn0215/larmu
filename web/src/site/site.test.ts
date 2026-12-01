@@ -48,12 +48,12 @@ describe('public site pages', () => {
       // Gemini review: a phone gets the list as a phone shows it (time, name, switch), not the six-column table shrunk.
       expect(html).toMatch(new RegExp(`<source media="\\(max-width: 767px\\)" width="390" height="\\d+" type="image/avif" srcset="/site/schedm-${lang}-390.avif 1x, /site/schedm-${lang}-780.avif 2x">`));
       expect(html.indexOf(`schedm-${lang}-390.avif`)).toBeLessThan(html.indexOf(`sched-${lang}-640.avif`)); // the narrow source first
-      expect(html.match(/fetchpriority="high"/g)).toHaveLength(2); // the hero (light and dark), at once
+      expect(html.match(/fetchpriority="high"/g)).toHaveLength(1); // the hero, at once — one picture, its dark sources inside
       expect(html.match(/loading="lazy"/g)).toHaveLength(2); // the picture below it (light and dark), later and only the shown one
-      // Light and dark captures side by side; site.css shows the one the page is in (the system's or the pinned scheme).
-      expect(html).toMatch(/<span class="shot-l"><picture>.*?<\/picture><\/span><span class="shot-d"><picture>.*?sched-dark-/);
-      expect(html).toContain(`/site/schedm-dark-${lang}-390.avif 1x`);
-      expect(html).toContain(`/site/join-dark-${lang}-300.webp 1x`);
+      expect(html).toContain(`<source data-dark media="(prefers-color-scheme: dark) and (max-width: 767px)" width="390" height="${lang === 'ko' ? 474 : 512}" type="image/avif" srcset="/site/schedm-dark-${lang}-390.avif 1x`);
+      expect(html).toContain(`<source data-dark media="(prefers-color-scheme: dark)" width="640" height="284" type="image/avif" srcset="/site/sched-dark-${lang}-640.avif 1x`);
+      // Below the fold, light and dark side by side; site.css shows the one the page is in (the system's or the pinned scheme).
+      expect(html).toMatch(/<span class="shot-l"><picture>.*?join-.*?<\/picture><\/span><span class="shot-d"><picture>.*?join-dark-/);
       // Narrow, each block reads text and action before its picture: the picture comes last in the markup.
       for (const block of html.split('<section ').slice(1, 3)) expect(block.indexOf('<figure')).toBeGreaterThan(block.indexOf('<h'));
     }

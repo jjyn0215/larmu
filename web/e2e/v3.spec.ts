@@ -161,4 +161,30 @@ test('dark contrast as rendered: page text, secondary text, links and the accent
     }));
   });
   for (const [sel, r] of Object.entries(ratios)) expect(r, sel).toBeGreaterThanOrEqual(4.5);
+  await context.close();
+});
+
+test('the landing fetches one hero picture: the system’s light or dark, or the one pinned in this browser', async ({ browser }) => {
+  const heroes = async (scheme: 'light' | 'dark', pinned?: 'light' | 'dark') => {
+    const context = await browser.newContext({ colorScheme: scheme, locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+    if (pinned) await context.addInitScript((v) => localStorage.setItem('larmu.scheme', v), pinned);
+    const page = await context.newPage();
+    const asked: string[] = [];
+    page.on('request', (r) => { const p = new URL(r.url()).pathname; if (/^\/site\/schedm?-/.test(p)) asked.push(p); });
+    await page.goto('/');
+    const hero = page.getByRole('img', { name: '그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록' });
+    await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    const shown = await hero.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname);
+    await context.close();
+    return { asked, shown };
+  };
+  const light = await heroes('light');
+  expect(light.asked).toEqual([light.shown]);
+  expect(light.shown).toMatch(/^\/site\/sched-ko-/);
+  const dark = await heroes('dark');
+  expect(dark.asked).toEqual([dark.shown]);
+  expect(dark.shown).toMatch(/^\/site\/sched-dark-ko-/);
+  // Pinned against the system: the page starts on the system's picture and swaps once (the only case with two).
+  expect((await heroes('light', 'dark')).shown).toMatch(/^\/site\/sched-dark-ko-/);
+  expect((await heroes('dark', 'light')).shown).toMatch(/^\/site\/sched-ko-/);
 });

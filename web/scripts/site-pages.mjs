@@ -64,25 +64,31 @@ const IMAGES = {
 for (const n of ['sched', 'schedm', 'join']) IMAGES[`${n}-dark`] = IMAGES[n];
 /** Below 768px the landing's layout is one column: a picture with a [narrow] variant uses it there. */
 const NARROW = '(max-width: 767px)';
+const DARK = '(prefers-color-scheme: dark)';
 /**
- * A sample screen in the page's light or dark (user decision 2026-12-01): both pictures are in the page and site.css shows
- * the one that matches — the system's choice or the one this browser pinned (`data-scheme`), which a `media` query on a
- * <source> could not see. The hidden one is not in the accessibility tree; a lazy one is not even fetched.
+ * A sample screen below the fold in the page's light or dark (user decision 2026-12-01): both pictures are in the page and
+ * site.css shows the one that matches — the system's choice or the one this browser pinned (`data-scheme`), which a `media`
+ * query could not see. Both are lazy, so only the shown one is fetched; the hidden one is not in the accessibility tree.
  */
 function shot(name, lang, alt, opts = {}) {
   return `<span class="shot-l">${picture(name, lang, alt, opts)}</span>` +
-    `<span class="shot-d">${picture(`${name}-dark`, lang, alt, { ...opts, narrow: opts.narrow && `${opts.narrow}-dark` })}</span>`;
+    `<span class="shot-d">${picture(`${name}-dark`, lang, alt, opts)}</span>`;
 }
-function picture(name, lang, alt, { eager = false, narrow } = {}) {
+/**
+ * [dark]: the same picture's dark capture for the system's dark, in one <picture> (the hero: one image fetched, at once). A
+ * choice pinned in this browser rewrites those sources as the page starts (site/heroScheme.ts): `data-dark` marks them.
+ */
+function picture(name, lang, alt, { eager = false, narrow, dark = false } = {}) {
   const size = (n) => ({ w: IMAGES[n].w, h: typeof IMAGES[n].h === 'number' ? IMAGES[n].h : IMAGES[n].h[lang] });
   const file = (n, width, ext) => `/site/${n}-${lang}-${width}.${ext}`;
   const set = (n, ext) => `${file(n, size(n).w, ext)} 1x, ${file(n, size(n).w * 2, ext)} 2x`;
-  const sources = (n, media) => ['avif', 'webp'].map((ext) => {
+  const sources = (n, media, isDark = false) => ['avif', 'webp'].map((ext) => {
     const { w, h } = size(n);
-    return `<source${media ? ` media="${media}" width="${w}" height="${h}"` : ''} type="image/${ext}" srcset="${set(n, ext)}">`;
+    return `<source${isDark ? ' data-dark' : ''}${media ? ` media="${media}" width="${w}" height="${h}"` : ''} type="image/${ext}" srcset="${set(n, ext)}">`;
   }).join('');
   const { w, h } = size(name);
-  return `<picture>${narrow ? sources(narrow, NARROW) : ''}${sources(name)}` +
+  return `<picture>${narrow && dark ? sources(`${narrow}-dark`, `${DARK} and ${NARROW}`, true) : ''}${narrow ? sources(narrow, NARROW) : ''}` +
+    `${dark ? sources(`${name}-dark`, DARK, true) : ''}${sources(name)}` +
     `<img src="${file(name, w, 'webp')}" width="${w}" height="${h}" alt="${alt}" ` +
     `${eager ? 'fetchpriority="high"' : 'loading="lazy" decoding="async"'}></picture>`;
 }
@@ -130,7 +136,7 @@ function landing(t, lang) {
     `<section class="site-hero" aria-labelledby="hero-title"><div class="site-hero-text">` +
     `<h1 id="hero-title">${t('web.site.hero.title')}</h1><p class="site-lead">${t('web.site.hero.body')}</p>` +
     `<a class="btn btn-primary btn-lg" href="/login?lang=${lang}">${t('web.site.start')}</a></div>` +
-    `<figure class="site-shot site-shot-web">${shot('sched', lang, t('web.site.hero.webAlt'), { eager: true, narrow: 'schedm' })}</figure></section>` +
+    `<figure class="site-shot site-shot-web">${picture('sched', lang, t('web.site.hero.webAlt'), { eager: true, narrow: 'schedm', dark: true })}</figure></section>` +
     `<section id="join" class="site-section site-join" aria-labelledby="join-title"><div class="site-join-text">` +
     `<h2 id="join-title">${t('web.site.join.title')}</h2>` +
     `<ol class="site-steps"><li>${t('web.site.join.s1')}</li><li>${t('web.site.join.s2')}</li></ol></div>` +

@@ -131,6 +131,8 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 .toast { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px 16px; border-radius: var(--w-r-control); background: var(--w-toast-bg); color: var(--w-toast-text);
   font-size: var(--fs-body-s); font-weight: 550; box-shadow: var(--w-lift); pointer-events: auto; animation: toastIn var(--w-dur-in) var(--w-ease-in); }
 .toast .btn-text { color: var(--w-toast-link); }
+/* On the toast's inverse colour the page's hover fill would sink the words: a thicker underline says hover instead. */
+.toast .btn-text:hover:not([disabled]) { background: transparent; text-decoration-thickness: 2px; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(var(--w-move)); } }
 @media (max-width: 768px) { .toast-region { inset-inline: 16px; bottom: 16px; max-width: none; } }
 
