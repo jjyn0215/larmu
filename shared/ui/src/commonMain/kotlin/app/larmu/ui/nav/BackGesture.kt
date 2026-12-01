@@ -41,8 +41,7 @@ class NavHostState internal constructor(initial: NavEntry) {
 
     /**
      * The screen shown or being changed to. A plain change: the stack's top from the frame the host takes it up — the frame
-     * the new screen is first composed in, so what leaves with the old screen (the FAB into the new alarm's dial) starts with
-     * it. A back gesture: the screen being left while it drags or springs back, the one under it from the moment it commits.
+     * the new screen is first composed in, so what leaves with the old screen (the tab bar, the FAB) starts with it. A back gesture: the screen being left while it drags or springs back, the one under it from the moment it commits.
      */
     val top: NavEntry
         get() = when (back.phase) {
@@ -95,7 +94,8 @@ internal const val BACK_PREVIEW_SHARE = 0.8f
 /** design/final 모션 스펙 · motion.js `backMove` / `backEnd`. */
 internal const val BACK_COMMIT_MILLIS = 160
 internal const val BACK_CANCEL_FADE_MILLIS = 160
-internal const val BACK_REDUCED_MILLIS = 100
+/** Reduced motion: the one crossfade every screen change has (2026-12-01). */
+internal const val BACK_REDUCED_MILLIS = Motion.REDUCED_FADE_MILLIS
 /** A gesture comes in over this long once the screen under is there: one that starts late or with a jump never pops in. */
 internal const val BACK_ENGAGE_MILLIS = 100
 
@@ -105,7 +105,7 @@ internal const val BACK_ENGAGE_MILLIS = 100
  * corners 0 → 36 dp) and the one under it ([target]: opacity .35 → 1, scale .96 → 1, brightness .82). Released, it settles from
  * exactly where it is, on its own clock: committed in 160 ms (the card to .86 and gone on (.3,0,.8,.15), the screen under to its
  * place and full brightness on (.2,0,0,1)), cancelled on the back spring (the screen under fading in 160 ms). Reduced motion:
- * no movement — the card only fades to half over the other, then out or back in 100 ms.
+ * no movement — the card only fades to half over the other, then out or back in 150 ms (the screen changes' crossfade).
  *
  * Every value is state read while drawing, so a frame of the gesture recomposes nothing.
  */

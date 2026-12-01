@@ -58,30 +58,30 @@ class TabBarUiTest {
     }
 
     /**
-     * Review round 2 [Medium]: going anywhere but into the dial, it spins out in 160 ms (css `vt-fab-out`) and is gone then —
-     * not left on screen invisible and tappable while a spin on the pop's timing (140 ms late, ~400 ms) finishes.
+     * 2026-12-01 사용자 결정: the FAB goes with its screen on the screen change's 90 ms fade and is gone then — at its own size
+     * all the while, nothing left on screen invisible and tappable.
      */
-    @Test fun theFabIsGoneOnceItsSpinOutEnds() = bar { setShown ->
+    @Test fun theFabIsGoneWithItsScreensFade() = bar { setShown ->
         mainClock.autoAdvance = false
         setShown(false)
-        mainClock.advanceTimeBy(64)
-        assertTrue(fabWidth() != null, "still leaving at 64 ms")
-        mainClock.advanceTimeBy(160)
-        assertEquals(null, fabWidth(), "gone after its 160 ms exit: nothing left to tap")
+        mainClock.advanceTimeBy(32)
+        assertEquals(68, fabWidth(), "still leaving at 32 ms, at its own size")
+        mainClock.advanceTimeBy(96)
+        assertEquals(null, fabWidth(), "gone after the 90 ms fade: nothing left to tap")
         mainClock.autoAdvance = true
         waitForIdle()
         assertEquals(null, fabWidth())
     }
 
-    @Test fun theFabPopsInAgainWhenItComesBack() = bar { setShown ->
+    /** It comes back as itself: no pop, no scale — at its own size from the first frame, fading in with its screen. */
+    @Test fun theFabComesBackAtItsOwnSize() = bar { setShown ->
         assertEquals(68, fabWidth())
         setShown(false)
         waitForIdle()
         mainClock.autoAdvance = false
         setShown(true)
-        mainClock.advanceTimeBy(64) // inside the 140 ms before the pop starts
-        val early = fabWidth()
-        assertTrue(early != null && early < 40, "still small (scale .4) at the start of its pop: $early")
+        val widths = (1..20).map { mainClock.advanceTimeBy(16); fabWidth() }
+        assertTrue(widths.all { it == 68 }, "at its own size all the way in: $widths")
         mainClock.autoAdvance = true
         waitForIdle()
         assertEquals(68, fabWidth())

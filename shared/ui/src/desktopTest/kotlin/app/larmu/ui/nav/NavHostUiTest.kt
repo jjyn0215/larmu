@@ -12,14 +12,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runSkikoComposeUiTest
@@ -294,37 +291,6 @@ class NavHostUiTest {
             assertTrue(shown("today taps=0") && !shown("settings taps=0"))
         }
     }
-    /** Shared elements (구슬) ride the host's transition and the gesture without breaking either. */
-    @Test fun sharedElementsFollowPushAndPredictiveBack() {
-        val back = FakeBack()
-        val nav = Navigator.start()
-        runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
-            setContent {
-                TestScreen(ports = androidx.compose.runtime.remember { PreviewPorts(back = back) }) {
-                    LarmuNavHost(nav) { entry ->
-                        val big = entry.route != Route.Today
-                        androidx.compose.foundation.layout.Box(
-                            Modifier.size(if (big) 120.dp else 40.dp).sharedNavMorph("orb").testTag("orb ${entry.route.key}"),
-                        )
-                    }
-                }
-            }
-            waitForIdle()
-            nav.push(Route.Settings)
-            waitForIdle()
-            onNodeWithTag("orb settings").fetchSemanticsNode()
-            mainClock.autoAdvance = false
-            back.progress!!(BackProgress(0.5f, fromLeftEdge = true))
-            mainClock.advanceTimeBy(32)
-            onNodeWithTag("orb today").fetchSemanticsNode()
-            back.commit!!()
-            mainClock.autoAdvance = true
-            waitForIdle()
-            assertEquals(Route.Today, nav.top.route)
-            assertTrue(onAllNodes(hasTestTag("orb settings")).fetchSemanticsNodes().isEmpty())
-        }
-    }
-
     /**
      * S24+ report (2026-11-29): after a back gesture the screen showed 오늘 while the tab bar (the stack) said 함께, and back
      * stayed the app's. What shows must be the stack's top once it settles — whatever came in between: a gesture during a
@@ -418,163 +384,6 @@ class NavHostUiTest {
             gesture(back, 0.5f)
             back.commit!!()
             settledOn(nav, back, "기록 → 오늘")
-        }
-    }
-
-    /**
-     * Shared elements (2026-11-30): a morph both ways; the new alarm's dial only on the way in; none during a back gesture, with
-     * reduced motion, or for an element that appears after its screen's transition began. Read from the transition scope.
-     */
-    @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
-    private fun sharing(back: FakeBack, nav: Navigator, reduce: Boolean = false, oneWay: Boolean = false, lateOn: Route? = null,
-                        block: SkikoComposeUiTest.(active: () -> Boolean) -> Unit) =
-        runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
-            var scope: androidx.compose.animation.SharedTransitionScope? = null
-            setContent {
-                TestScreen(reduceMotion = reduce, ports = androidx.compose.runtime.remember { PreviewPorts(back = back) }) {
-                    LarmuNavHost(nav) { entry ->
-                        scope = LocalSharedTransitionScope.current
-                        var there by androidx.compose.runtime.remember { mutableStateOf(entry.route != lateOn) }
-                        androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(120); there = true }
-                        val big = entry.route != Route.Today
-                        if (there) androidx.compose.foundation.layout.Box(
-                            Modifier.size(if (big) 120.dp else 40.dp).then(if (oneWay) Modifier.sharedNavBounds("dial", way = if (big) ShareWay.IN else ShareWay.OUT) else Modifier.sharedNavMorph("orb")),
-                        )
-                    }
-                }
-            }
-            waitForIdle()
-            block { scope?.isTransitionActive == true }
-        }
-
-    private fun SkikoComposeUiTest.midway(change: () -> Unit, active: () -> Boolean, at: Long = 96): Boolean {
-        mainClock.autoAdvance = false
-        change()
-        mainClock.advanceTimeBy(at)
-        val now = active()
-        mainClock.autoAdvance = true
-        waitForIdle()
-        return now
-    }
-
-    /**
-     * redroid 2026-11-30 (e7fda10): matched, the card's time sat where it was and then jumped into the dial. A shared element
-     * must travel: mid-way it is drawn between where it was and where it goes, not at either end ("active" alone does not say so).
-     */
-    @Test fun aSharedElementTravelsBetweenItsTwoPlaces() {
-        val nav = Navigator.start()
-        runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
-            setContent {
-                TestScreen(ports = androidx.compose.runtime.remember { PreviewPorts(back = FakeBack()) }) {
-                    LarmuNavHost(nav) { entry ->
-                        val start = entry.route == Route.Today
-                        androidx.compose.foundation.layout.Box(Modifier.size(400.dp, 800.dp)) {
-                            androidx.compose.foundation.layout.Box(
-                                Modifier.align(if (start) androidx.compose.ui.Alignment.TopStart else androidx.compose.ui.Alignment.BottomEnd)
-                                    .size(if (start) 40.dp else 120.dp).sharedNavMorph("orb").background(androidx.compose.ui.graphics.Color.Red),
-                            )
-                        }
-                    }
-                }
-            }
-            waitForIdle()
-            fun red(x: Int, y: Int) = onRoot().captureToImage().toPixelMap()[x, y].let { it.red > 0.6f && it.green < 0.35f && it.red > it.blue + 0.3f }
-            assertTrue(red(20, 20) && !red(340, 740), "at rest on 오늘: top left")
-            mainClock.autoAdvance = false
-            nav.push(Route.Settings)
-            mainClock.advanceTimeBy(160)
-            val path = (1..19).map { k -> (20 + (340 - 20) * k / 20) to (20 + (740 - 20) * k / 20) }
-            assertTrue(!red(20, 20) && !red(340, 740) && path.any { (x, y) -> red(x, y) }, "mid-way it is on its way, at neither end")
-            mainClock.autoAdvance = true
-            waitForIdle()
-            assertTrue(red(340, 740) && !red(20, 20), "landed: bottom right")
-        }
-    }
-
-    /**
-     * redroid 2026-11-30: the 07:00 card (오늘 under the day sky) held while 08:00 (same sky) travelled — the editor turns the sky
-     * to its hour at once. The theme flipping light → dark under a morph must not stop it here (on Android the hold was the bar
-     * icons' window relayout on those first frames; SystemBarsFollowSky now turns them half-way through the sky's change).
-     */
-    @Test fun aSharedElementTravelsWhileTheSkyTurnsUnderIt() {
-        val nav = Navigator.start()
-        runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
-            var stage by mutableStateOf(app.larmu.ui.theme.SkyStage.DAY)
-            setContent {
-                TestScreen(stage = stage, ports = androidx.compose.runtime.remember { PreviewPorts(back = FakeBack()) }) {
-                    LarmuNavHost(nav) { entry ->
-                        val start = entry.route == Route.Today
-                        if (!start) androidx.compose.runtime.SideEffect { stage = app.larmu.ui.theme.SkyStage.DAWN } // like SkyFollows
-                        androidx.compose.foundation.layout.Box(Modifier.size(400.dp, 800.dp)) {
-                            androidx.compose.foundation.layout.Box(
-                                Modifier.align(if (start) androidx.compose.ui.Alignment.TopStart else androidx.compose.ui.Alignment.BottomEnd)
-                                    .size(if (start) 40.dp else 120.dp).sharedNavMorph("orb").background(androidx.compose.ui.graphics.Color.Red),
-                            )
-                        }
-                    }
-                }
-            }
-            waitForIdle()
-            fun red(x: Int, y: Int) = onRoot().captureToImage().toPixelMap()[x, y].let { it.red > 0.6f && it.green < 0.35f && it.red > it.blue + 0.3f }
-            mainClock.autoAdvance = false
-            nav.push(Route.Settings)
-            mainClock.advanceTimeBy(160)
-            val path = (1..19).map { k -> (20 + (340 - 20) * k / 20) to (20 + (740 - 20) * k / 20) }
-            assertTrue(!red(20, 20) && path.any { (x, y) -> red(x, y) }, "mid-way it is on its way, though the theme turned dark under it")
-            mainClock.autoAdvance = true
-            waitForIdle()
-            assertTrue(red(340, 740) && !red(20, 20), "landed: bottom right")
-        }
-    }
-
-    @Test fun aMorphRunsBothWays() {
-        val nav = Navigator.start()
-        sharing(FakeBack(), nav) { active ->
-            assertTrue(midway({ nav.push(Route.Settings) }, active), "push: the orb morphs")
-            assertTrue(midway({ nav.back() }, active), "pop: it morphs back")
-        }
-    }
-
-    /** 2026-11-30 decision: the FAB (OUT) grows into the new alarm's dial (IN); on save or close nothing morphs back into it. */
-    @Test fun theNewAlarmsDialMorphsOnlyOnTheWayIn() {
-        val nav = Navigator.start()
-        sharing(FakeBack(), nav, oneWay = true) { active ->
-            assertTrue(midway({ nav.push(Route.Settings) }, active), "in: morphs")
-            assertFalse(midway({ nav.back() }, active), "back: none")
-        }
-    }
-
-    @Test fun noSharingDuringABackGestureOrWithReducedMotion() {
-        val back = FakeBack()
-        val nav = Navigator.start()
-        sharing(back, nav) { active ->
-            nav.push(Route.Settings)
-            waitForIdle()
-            mainClock.autoAdvance = false
-            back.progress!!(BackProgress(0.5f, fromLeftEdge = true))
-            mainClock.advanceTimeBy(48)
-            assertFalse(active(), "while dragging")
-            back.commit!!()
-            mainClock.advanceTimeBy(48)
-            assertFalse(active(), "while it settles")
-            mainClock.autoAdvance = true
-            waitForIdle()
-            assertEquals(Route.Today, nav.top.route)
-        }
-        val reduced = Navigator.start()
-        sharing(FakeBack(), reduced, reduce = true) { active -> assertFalse(midway({ reduced.push(Route.Settings) }, active), "reduced motion") }
-    }
-
-    /**
-     * A screen still loading draws its element later: matched then, it would jump from wherever the other one got to. It sits
-     * out only that entrance (review round 2 [High]): on the way back it morphs like any other.
-     */
-    @Test fun anElementThatAppearsAfterTheTransitionBeganIsNotMatched() {
-        val nav = Navigator.start()
-        sharing(FakeBack(), nav, lateOn = Route.Settings) { active ->
-            assertFalse(midway({ nav.push(Route.Settings) }, active, at = 240), "it came 120 ms late")
-            assertTrue(midway({ nav.back() }, active), "pop after that late entrance: it morphs back")
-            assertFalse(midway({ nav.push(Route.Settings) }, active, at = 240), "a new entry whose element comes late again: not matched")
         }
     }
 }

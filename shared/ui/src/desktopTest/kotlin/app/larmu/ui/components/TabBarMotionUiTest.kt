@@ -3,9 +3,7 @@ package app.larmu.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -27,16 +24,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.TestScreen
 import app.larmu.ui.icons.LarmuIcons
-import app.larmu.ui.nav.LarmuNavHost
-import app.larmu.ui.nav.NavHostState
-import app.larmu.ui.nav.Navigator
-import app.larmu.ui.nav.Route
-import app.larmu.ui.nav.ShareWay
-import app.larmu.ui.nav.SharedKeys
-import app.larmu.ui.nav.SharedTransitionHost
 import app.larmu.ui.nav.TabPreview
-import app.larmu.ui.nav.isTab
-import app.larmu.ui.nav.sharedNavBounds
 import app.larmu.ui.theme.SkyStage
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -45,9 +33,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The tab bar and the FAB in motion, frame by frame (S24+ 2026-12-01, DI-01 · DI-04 · DI-06): the FAB becoming the new
- * alarm's dial, the bar and the FAB coming in with a back gesture's commit, and the indicator going with a gesture between
- * tab roots. Over black, so a pixel says what is drawn there.
+ * The tab bar and the FAB in motion, frame by frame (S24+ 2026-12-01, DI-04 · DI-06; 2026-12-01 사용자 결정): the FAB going and
+ * coming as the bar does, the bar and the FAB coming in with a back gesture's commit, and the indicator going with a gesture
+ * between tab roots. Over black, so a pixel says what is drawn there.
  */
 @OptIn(ExperimentalTestApi::class)
 class TabBarMotionUiTest {
@@ -59,101 +47,51 @@ class TabBarMotionUiTest {
     private fun SkikoComposeUiTest.pixels() = onRoot().captureToImage().toPixelMap()
     private fun Color.lum() = (red + green + blue) / 3f
 
-    /** Where the morphing bounds are in one frame: over black, whatever is drawn (the FAB's surface, then the dial). */
-    private class Bounds(val left: Int, val right: Int, val top: Int, val bottom: Int) {
-        val width get() = right - left + 1
-        val cx get() = (left + right) / 2
-        val cy get() = (top + bottom) / 2
-    }
-
-    private fun PixelMap.drawn(): Bounds? {
-        var l = Int.MAX_VALUE; var r = -1; var t = Int.MAX_VALUE; var b = -1
-        for (y in 0 until height) for (x in 0 until width) {
-            if (this[x, y].lum() > 0.03f) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y }
-        }
-        return if (r < 0) null else Bounds(l, r, t, b)
-    }
-
     /**
-     * DI-01: the FAB becoming the dial. Its surface grows with the morphing bounds; the + keeps its size at their centre and
-     * is gone before the dial's content starts to show. Scaled with the bounds as one picture it grew to four times its size
-     * and lay over the dial's time for some frames.
+     * 2026-12-01 사용자 결정: the FAB follows the tab bar's rule. Going (its screen pushed over), it neither moves, grows nor
+     * turns — it fades with the bar on the screen change's fade and is gone in the same frame; coming back, the same.
      */
-    @Test fun theFabsSurfaceGrowsIntoTheDialAndItsPlusNeverDoes() {
-        val nav = Navigator.start()
-        val state = NavHostState(nav.top)
+    @Test fun theFabGoesAndComesAsTheBarDoesAsItIs() {
+        var visible by mutableStateOf(true)
         runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
             setContent {
                 TestScreen(stage = SkyStage.NIGHT) {
-                    SharedTransitionHost {
-                        Box(Modifier.fillMaxSize().background(Color.Black)) {
-                            LarmuNavHost(nav, state = state) { entry ->
-                                Box(Modifier.fillMaxSize()) {
-                                    // The dial's stand-in: where the editor has it, drawn as one blue disc.
-                                    if (entry.route == Route.Edit()) {
-                                        Box(Modifier.align(Alignment.TopCenter).padding(top = 100.dp).size(280.dp)
-                                            .sharedNavBounds(SharedKeys.NEW_DIAL, way = ShareWay.IN, zIndex = 1f).background(Color.Blue, CircleShape))
-                                    }
-                                }
-                            }
-                            val top = state.top
-                            Fab("add", { nav.push(Route.Edit()) }, LarmuIcons.plus, visible = top.route.isTab, sharedKey = SharedKeys.NEW_DIAL,
-                                morphing = top.route == Route.Edit(), modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp))
-                        }
+                    Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        FloatingTabBar(visible, tabs, selected = 0, onSelect = {}, fab = {
+                            Fab("add", {}, LarmuIcons.plus, visible = visible, modifier = Modifier.align(Alignment.CenterEnd))
+                        })
                     }
                 }
             }
             waitForIdle()
-            // At rest: a 68 px disc at the bottom end, the + dark on it. Its arms end 8 px from the centre.
+            val node = onNode(hasContentDescription("add")).fetchSemanticsNode()
+            val at = node.positionInRoot
+            val size = node.size
+            val fx = (node.boundsInRoot.center.x + 14).roundToInt(); val fy = (node.boundsInRoot.center.y + 14).roundToInt()
+            val bx = 60; val by = fy // on the pill, in the selected tab
             val rest = pixels()
-            val disc = rest.drawn()!!
-            assertTrue(abs(disc.width - 68) <= 2 && abs(disc.cx - 350) <= 2 && abs(disc.cy - 750) <= 2, "the FAB at rest: ${disc.width} at ${disc.cx},${disc.cy}")
-            val accent = rest[disc.cx + 12, disc.cy + 12]
-            assertTrue(accent.red > 0.5f && accent.red > accent.blue * 1.2f, "its accent: $accent")
-            assertTrue(rest[disc.cx, disc.cy].lum() < accent.lum() * 0.6f, "the + is dark on the accent")
-            assertTrue(abs(rest[disc.cx, disc.cy - 14].lum() - accent.lum()) < 0.05f, "and ends well inside 14 px of the centre")
-
-            mainClock.autoAdvance = false
-            nav.push(Route.Edit())
-            class Seen(val width: Int, val surface: Float, val plus: Boolean, val armReaches: Boolean, val dial: Boolean)
-            val seen = mutableListOf<Seen>()
-            repeat(20) {
-                frame()
-                val img = pixels()
-                val b = img.drawn()!!
-                val side = img[b.cx + 12, b.cy + 12]              // beside the +, never on an arm
-                // How much of the accent surface shows there (the dial's blue disc has no red).
-                val surface = side.red / accent.red
-                val readable = surface > 0.15f                    // enough of it to read a + on
-                val plus = readable && img[b.cx, b.cy].lum() < side.lum() * 0.75f
-                // An arm of a + grown with the bounds passes 14 px from the centre, on the axes.
-                val armReaches = readable && (img[b.cx, b.cy - 14].lum() < side.lum() * 0.75f || img[b.cx + 14, b.cy].lum() < side.lum() * 0.75f)
-                // The dial's blue over the surface: more blue than the accent alone has for its red.
-                val dial = side.blue - side.red * (accent.blue / accent.red) > 0.04f
-                seen += Seen(b.width, surface, plus, armReaches, dial)
+            val fabRest = rest[fx, fy]; val barRest = rest[bx, by]
+            for (going in listOf(true, false)) {
+                val way = if (going) "going" else "coming"
+                mainClock.autoAdvance = false
+                visible = !going
+                val fab = mutableListOf<Float>()
+                val bar = mutableListOf<Float>()
+                repeat(24) {
+                    frame()
+                    onAllNodes(hasContentDescription("add")).fetchSemanticsNodes().forEach {
+                        assertTrue(abs(it.positionInRoot.x - at.x) < 0.1f && abs(it.positionInRoot.y - at.y) < 0.1f && it.size == size, "$way: the FAB where it is, at its size, upright (${it.positionInRoot} ${it.size})")
+                    }
+                    val img = pixels()
+                    fab += img[fx, fy].red / fabRest.red
+                    bar += img[bx, by].lum() / barRest.lum()
+                }
+                assertTrue(fab.indices.all { abs(fab[it] - bar[it]) < 0.08f }, "$way: the FAB fades as the bar does, frame by frame: FAB $fab, bar $bar")
+                if (going) assertTrue(fab.indexOfFirst { it < 0.02f } in 2..8, "going: gone with the old screen's 90 ms: $fab")
+                else assertTrue(fab.take(5).all { it < 0.02f } && fab.count { it > 0.05f && it < 0.95f } >= 3 && fab.last() > 0.98f, "coming: with the new screen, after the old one is gone: $fab")
+                mainClock.autoAdvance = true
+                waitForIdle()
             }
-            val widths = seen.map { it.width }
-            val moving = widths.indexOfFirst { it > 70 }
-            assertTrue(moving >= 0 && widths[moving] < 100, "the bounds start to grow from the FAB's own size, not with a jump: $widths")
-            assertTrue(widths.zipWithNext().all { (a, b) -> b >= a - 2 }, "and only grow: $widths")
-            // spring(0.42, 0.9): about three quarters of the way after 160 ms, there within its 392.
-            assertTrue(widths[moving + 10] in 215..250 && widths.last() > 262, "to the dial's 280 on the morph spring: $widths")
-            assertTrue(seen.none { it.armReaches }, "the + never grows with them: ${seen.map { it.armReaches }} at $widths")
-            assertTrue(seen.none { it.plus && it.dial }, "and is never over the dial's content: + ${seen.map { it.plus }}, dial ${seen.map { it.dial }}")
-            assertTrue(seen.take(moving + 1).any { it.plus }, "it is there when the FAB starts out: ${seen.map { it.plus }}")
-            assertTrue(seen.drop(moving + 6).none { it.plus }, "and gone 80 ms in (+ a frame or two): ${seen.map { it.plus }}")
-            // The surface is what grows: still there, fading, when the bounds are twice the FAB's size.
-            val grown = seen.first { it.width >= 136 }
-            assertTrue(grown.surface in 0.2f..0.9f, "the surface fills the grown bounds, fading (${grown.surface} at ${grown.width})")
-            val surfaces = seen.map { it.surface }
-            assertTrue(surfaces.drop(moving).zipWithNext().all { (a, b) -> b <= a + 0.02f }, "it only fades: $surfaces")
-            assertTrue(surfaces.last() < 0.03f, "and is gone at the end: $surfaces")
-            assertTrue(seen.any { it.dial }, "the dial comes in over it: ${seen.map { it.dial }}")
-            mainClock.autoAdvance = true
-            waitForIdle()
-            assertEquals(Route.Edit(), nav.top.route)
-            val end = pixels()
-            assertTrue(end[200, 240].blue > 0.98f && end[200, 240].red < 0.02f && end[350, 750].lum() < 0.02f, "landed: the dial where it belongs, the FAB gone")
         }
     }
 
@@ -205,7 +143,7 @@ class TabBarMotionUiTest {
                     val fabIn = mutableListOf<Float>()
                     val barIn = mutableListOf<Float>()
                     repeat(9) { frame(); val img = pixels(); fabIn += img[fx, fy].red / fabRest.red; barIn += img[bx, by].lum() / barRest.lum() }
-                    assertTrue(fabIn[7] < 0.1f && barIn[6] < 0.1f, "by itself: the bar slides in 120 ms later, the FAB pops in after 140: FAB $fabIn, bar $barIn")
+                    assertTrue(fabIn[4] < 0.1f && barIn[4] < 0.1f, "by itself: both come in with a new screen, after the old one's 90 ms: FAB $fabIn, bar $barIn")
                 }
                 mainClock.autoAdvance = true
                 waitForIdle()

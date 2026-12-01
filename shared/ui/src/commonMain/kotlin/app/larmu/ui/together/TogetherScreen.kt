@@ -1,7 +1,5 @@
 package app.larmu.ui.together
 
-import app.larmu.ui.nav.sharedNavMorph
-import app.larmu.ui.nav.SharedKeys
 import androidx.compose.foundation.layout.widthIn
 import app.larmu.ui.resources.tg_inviteLink
 import androidx.compose.foundation.clickable
@@ -130,7 +128,7 @@ private fun GroupCard(g: GroupSummary, alarms: List<AlarmItem>, onClick: () -> U
             .padding(18.dp),
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            GroupOrb(g.color, g.id, 56.dp, Modifier.sharedNavMorph(SharedKeys.orb(g.id))) // → the group's orb
+            GroupOrb(g.color, g.id, 56.dp)
             Column(Modifier.weight(1f)) {
                 AppText(g.name, style = type.body.copy(fontWeight = FontWeight(650)))
                 MetaRow { MetaText(LarmuText.app_tg_members(n = g.memberCount).resolve()); MetaText(role) }

@@ -1,8 +1,6 @@
 package app.larmu.ui.together
 
 import app.larmu.ui.platform.GroupSummary
-import app.larmu.ui.nav.sharedNavMorph
-import app.larmu.ui.nav.SharedKeys
 import app.larmu.shared.domain.ActionScope
 import app.larmu.ui.components.BigTime
 import app.larmu.ui.theme.Numeral
@@ -169,8 +167,8 @@ fun GroupScreen(groupId: String, onBack: () -> Unit, onMembers: () -> Unit, onAl
     }
     when (val load = model.load.collectAsStateWithLifecycle().value) {
         GroupViewModel.Load.Gone -> LaunchedEffect(Unit) { onBack() }
-        // Loading, failed or read: one screen, so the orb is one node from the first frame — 함께's card's orb has it to become
-        // and goes on becoming it when the group comes (design `data-vt-orb`; review round 2: two branches swapped it mid-morph).
+        // Loading, failed or read: one screen, so the orb is one node from the first frame and only its content changes when the
+        // group comes (review round 2: two branches swapped it mid-change).
         else -> {
             val known = ports.groups.groups.collectAsStateWithLifecycle().value?.firstOrNull { it.id == groupId }
             GroupContent((load as? GroupViewModel.Load.Ready)?.view, known, model, onBack, onMembers, onAlarm, freshInvite, transfer) { transfer = it }
@@ -335,7 +333,7 @@ private fun GroupAlarms(alarms: List<AlarmItem>, archived: Boolean, onAlarm: (St
                 ) {
                     // css `.t1`: the row's thin numerals (`UI.bigTime … tm-row`), then the name.
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        BigTime(a.time, Numeral.ROW, Modifier.sharedNavMorph(SharedKeys.time(a.id)), format = format) // → the editor's time
+                        BigTime(a.time, Numeral.ROW, format = format)
                         AppText(a.title, style = type.body.copy(fontWeight = FontWeight(550)))
                     }
                     // Design `group`: its days, then how far my dismiss and snooze reach — three pieces, no dot (copy-diet 3 B).
@@ -458,13 +456,13 @@ private fun TitleWithRule(title: String) {
     }
 }
 
-/** css `.ghero`: the orb (from 함께's card, design `data-vt-orb`), the name, members and my role, archived. */
+/** css `.ghero`: the orb, the name, members and my role, archived. */
 @Composable
 private fun GroupHero(g: GroupSummary) {
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        GroupOrb(g.color, g.id, 92.dp, Modifier.sharedNavMorph(SharedKeys.orb(g.id)))
+        GroupOrb(g.color, g.id, 92.dp)
         AppText(g.name, Modifier.padding(top = 14.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
         MetaRow(Modifier.padding(top = 2.dp), center = true) {
             MetaText(LarmuText.app_tg_members(n = g.memberCount).resolve())

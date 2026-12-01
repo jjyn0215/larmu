@@ -1,7 +1,5 @@
 package app.larmu.ui.today
 
-import app.larmu.ui.nav.sharedNavMorph
-import app.larmu.ui.nav.SharedKeys
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -367,7 +365,7 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         ) {
             val dim = Modifier.alpha(if (armed) 1f else 0.66f)
-            BigTime(item.time, Numeral.CARD, Modifier.sharedNavMorph(SharedKeys.time(item.id)).then(dim), format) // → the editor's time (design `data-vt-time`)
+            BigTime(item.time, Numeral.CARD, dim, format)
             AppText(item.title, dim.padding(top = 6.dp), style = type.bodyS.copy(fontWeight = FontWeight(550)))
             MetaRow(Modifier.padding(top = 4.dp)) { CardMeta(item, days, wall, format) }
         }
