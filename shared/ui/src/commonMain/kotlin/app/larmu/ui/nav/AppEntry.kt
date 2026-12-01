@@ -39,6 +39,9 @@ open class HeldTokens(private val tag: String) {
     fun forget(ref: String) { held.remove(ref) }
 
     fun clear() = held.clear()
+
+    /** How many links are held now. */
+    val count: Int get() = held.size
 }
 
 /** Invite tokens ([Route.Invite], A6). */

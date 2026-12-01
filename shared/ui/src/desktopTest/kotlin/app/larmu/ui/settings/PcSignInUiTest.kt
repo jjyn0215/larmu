@@ -90,8 +90,11 @@ class PcSignInUiTest {
     /** A camera that "reads" [text] when its button is tapped, or refuses like a denied permission. */
     private class FakeCamera(val text: String, val granted: Boolean = true) : QrScanPort {
         override val available = true
+        /** The last scanner's callback, kept past the scanner as a late camera frame would be. */
+        var last: ((String) -> Unit)? = null
         @Composable
         override fun Scanner(modifier: Modifier, onText: (String) -> Unit, denied: @Composable () -> Unit) {
+            last = onText
             if (granted) BasicText("fake-scan", Modifier.clickable { onText(text) }) else denied()
         }
     }
@@ -208,6 +211,38 @@ class PcSignInUiTest {
         app(FakePairing(PcLookup.Failed, mutableListOf()), FakeCamera(""), devices().apply { push(Route.PcSignIn()) }, signedIn = false) {
             assertTrue(has("먼저 이 휴대폰에서 로그인하세요.") && has("로그인"))
             assertFalse(has("fake-scan"), "no camera before signing in")
+        }
+    }
+
+    /** Q2 review 1: a frame read as the camera leaves replaces nothing (not the screen below, not a lone root) and holds no token. */
+    @Test fun aLateScanAfterLeavingTheCameraChangesNothing() = withLocale("ko") {
+        val camera = FakeCamera(PairingLink.url(token))
+        val nav = devices()
+        app(FakePairing(PcLookup.Found(request()), mutableListOf()), camera, nav) {
+            tap("PC에서 로그인")
+            assertEquals(Route.PcSignIn(), nav.backStack.last().route)
+            nav.back()
+            waitForIdle()
+            val before = nav.backStack.map { it.route }
+            runOnIdle { camera.last!!.invoke(PairingLink.url(token)) }
+            waitForIdle()
+            assertEquals(before, nav.backStack.map { it.route }, "기기 stays")
+            assertEquals(0, PairingTokens.count, "nothing held")
+        }
+    }
+
+    /** Q2 review 4: at the request's end its offer (sign in without alarms) closes with it. */
+    @Test fun theLimitOfferClosesWhenTheRequestRunsOut() = withLocale("ko") {
+        val pairing = FakePairing(PcLookup.Found(request().copy(expiresAt = now + 1.minutes)), mutableListOf(PcApproval.LimitReached))
+        app(pairing, FakeCamera(""), devices().apply { push(Route.PcSignIn(PairingTokens.hold(token))) }) {
+            code("07"); tap("로그인 허용")
+            assertTrue(has("이 PC는 알람 없이 로그인할 수 있어요."))
+            mainClock.autoAdvance = false
+            mainClock.advanceTimeBy(61_000)
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertFalse(has("이 PC는 알람 없이 로그인할 수 있어요."), "the offer is gone")
+            assertTrue(has("시간이 지났어요. PC에서 새 QR로 다시 해 주세요."))
         }
     }
 

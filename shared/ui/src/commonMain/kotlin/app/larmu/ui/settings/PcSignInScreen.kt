@@ -221,6 +221,7 @@ private fun Approval(ref: String, token: String, onScanAgain: () -> Unit, onClos
             // The request's two minutes, as the server set them: past them the screen says so instead of an approval that would fail.
             LaunchedEffect(request.expiresAt) {
                 delay((request.expiresAt - clock.now()).inWholeMilliseconds.coerceAtLeast(0))
+                limit = false // its offer (sign in without alarms) is gone with it (Q2 review 4)
                 stage = Stage.Over(Res.string.app_pc_expired, again = true)
             }
             Request(request, code, { code = it }, alarms, { alarms = it }, busy, onApprove = { approve(alarms) }, onDecline = {

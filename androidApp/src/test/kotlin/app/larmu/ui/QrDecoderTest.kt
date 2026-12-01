@@ -38,6 +38,22 @@ class QrDecoderTest {
         assertEquals(PairingLink.url(token), decoder.decode(frame(PairingLink.url(token), x = 300, y = 40, scale = 5, mirror = true), 704, 640, 480))
     }
 
+    /** Q2 review 4: the frame bytes are reused from frame to frame; only a larger frame allocates. */
+    @Test fun framesReuseOneBuffer() {
+        val decoder = QrDecoder()
+        val luma = frame(PairingLink.url(token))
+        // As the camera hands the Y plane over: the last row without its padding.
+        fun plane(bytes: ByteArray, stride: Int, width: Int, height: Int) = java.nio.ByteBuffer.wrap(bytes, 0, stride * (height - 1) + width).slice()
+        assertEquals(PairingLink.url(token), decoder.decode(plane(luma, 704, 640, 480), 704, 640, 480))
+        assertEquals(PairingLink.url(token), decoder.decode(plane(luma, 704, 640, 480), 704, 640, 480))
+        assertEquals(1, decoder.allocations)
+        val bigger = frame(PairingLink.url(token), width = 800, height = 600, stride = 832)
+        assertEquals(PairingLink.url(token), decoder.decode(plane(bigger, 832, 800, 600), 832, 800, 600))
+        assertEquals(2, decoder.allocations)
+        decoder.decode(plane(luma, 704, 640, 480), 704, 640, 480)
+        assertEquals(2, decoder.allocations, "a smaller frame fits the buffer it has")
+    }
+
     @Test fun aFrameWithoutACodeIsNothing() {
         val decoder = QrDecoder()
         val noise = Random(7).let { r -> ByteArray(704 * 480) { r.nextInt(256).toByte() } }
