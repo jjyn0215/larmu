@@ -1,79 +1,90 @@
-/* The public site (landing and policy pages, design/web-v2 공개 홈): the fixed dawn sky, glass panels, the thin large type of
-   design A. Shared tokens and base (font, sky, buttons) from the app; nothing else of the app is loaded here. */
-@import '../generated/tokens.css';
-@import '../theme/base.css';
+/* The public site (landing and policy pages) on the web's own tokens (design/web-v3 1안 밝은 단색): a warm white page, dark
+   type, one peach action, product pictures framed by a thin line. Nothing of the app's sky, glass or theme is loaded here. */
+@import '../theme/pretendard.css';
+@import '../theme/web.css';
 
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--w-page); color: var(--w-text); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; color-scheme: light; }
 /* Korean wraps between words (a syllable alone on a line reads badly); a very long word may still break. */
-body { margin: 0; min-height: 100vh; min-height: 100dvh; color: var(--ink); font-size: var(--fs-body); line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
-.skip-link { position: absolute; z-index: 100; top: 8px; inset-inline-start: 12px; padding: 12px 18px; border-radius: var(--r-pill);
-  background: var(--accent); color: var(--on-accent); font-weight: 650; text-decoration: none; transform: translateY(-160%); }
-.skip-link:focus { transform: none; }
-a { color: inherit; }
+/* A column: a short page (the policy placeholders) keeps its footer at the bottom of the window. */
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; font-family: var(--w-font); font-size: 1rem;
+  line-height: var(--w-lh-body); word-break: keep-all; overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
+body > main { flex: 1 0 auto; width: 100%; }
+a { color: var(--w-link); text-underline-offset: 3px; }
+img { display: block; max-width: 100%; height: auto; }
+figure { margin: 0; }
+h1, h2 { margin: 0; font-weight: var(--w-fw-head); letter-spacing: -.02em; }
+:focus { outline: none; }
+:focus-visible { outline: 3px solid var(--w-focus); outline-offset: 2px; }
 main:focus { outline: none; }
 
-/* The bar sticks over the page with a full-width glass background (solid where blur is off or unsupported). */
-.site-top { position: sticky; top: 0; z-index: 10; background: var(--bar); border-bottom: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(var(--blur-tabbar)); backdrop-filter: blur(var(--blur-tabbar)); }
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .site-top { background: var(--bar-solid); } }
-@media (prefers-reduced-transparency: reduce) { .site-top { background: var(--bar-solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
-.site-top-in { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; max-width: 1200px; margin: 0 auto; padding: 10px 24px; }
-.site-brand { display: inline-flex; align-items: center; gap: 10px; min-height: var(--touch); font-weight: 650; font-size: 1.125rem; text-decoration: none; }
-.site-anchors { display: flex; gap: 4px; margin-inline-start: auto; }
-.site-gap { margin-inline-start: auto; }
-.site-anchors a, .site-lang { display: inline-flex; align-items: center; min-height: var(--touch); padding: 0 12px; border-radius: var(--r-pill);
-  color: var(--ink-2); text-decoration: none; font-size: var(--fs-label); font-weight: 550; }
-.site-anchors a:hover, .site-lang:hover { color: var(--ink); background: var(--chip); }
+.skip-link { position: absolute; z-index: 100; top: 8px; inset-inline-start: 12px; padding: 10px 16px; border-radius: var(--w-r-control);
+  background: var(--w-accent); color: var(--w-on-accent); font-weight: 650; text-decoration: none; transform: translateY(-160%); }
+.skip-link:focus { transform: none; }
 
-main { max-width: 1200px; margin: 0 auto; padding: 0 24px 48px; }
-.site-hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: center; gap: 40px; padding: 48px 0 56px; }
-.site-hero h1 { margin: 0; font-size: clamp(2.25rem, 1.2rem + 3.6vw, 3.75rem); font-weight: 300; letter-spacing: -.035em; line-height: 1.12; }
-.site-lead { margin: 18px 0 0; max-width: 34em; color: var(--ink-2); font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem); }
-.site-acts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
-.site-note { margin: 14px 0 0; color: var(--ink-2); font-size: var(--fs-label); }
-figure { margin: 0; }
-figcaption { margin-top: 10px; color: var(--ink-2); font-size: var(--fs-label); text-align: center; }
-img { display: block; max-width: 100%; height: auto; }
-.site-hero-shot { justify-self: center; }
-.site-hero-shot img, .site-shot-phone img { width: 300px; border-radius: 34px; box-shadow: var(--shadow-sheet); }
+/* Buttons: 8px corners, 44px or taller; one peach action per block, the rest outlined. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--w-touch); padding: 8px 18px;
+  border-radius: var(--w-r-control); border: 1px solid transparent; font: inherit; font-weight: 650; line-height: 1.25; text-align: center;
+  text-decoration: none; cursor: pointer; transition: background-color var(--w-dur-out) linear, border-color var(--w-dur-out) linear; }
+.btn-primary { background: var(--w-accent); color: var(--w-on-accent); }
+.btn-primary:hover { background: var(--w-accent-hover); }
+.btn-secondary { background: var(--w-surface); color: var(--w-text); border-color: var(--w-control); }
+.btn-secondary:hover { background: var(--w-hover); }
+.btn-lg { min-height: 52px; padding-inline: 24px; font-size: 1.0625rem; }
+.btn-sm { min-height: var(--w-touch); padding-inline: 14px; font-size: .9375rem; }
 
-.site-section { padding: 48px 0; scroll-margin-top: 72px; }
-.site-section h2 { margin: 0 0 20px; font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem); font-weight: 400; letter-spacing: -.02em; }
-.site-features { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.site-feature, .site-faq-item, .site-android { border-radius: 22px; background: var(--glass); border: 1px solid var(--line); }
-.site-feature { padding: 20px; }
-.site-feature h3 { margin: 0 0 8px; font-size: var(--fs-body); font-weight: 650; }
-.site-feature p { margin: 0; color: var(--ink-2); font-size: var(--fs-body-s); }
-.site-steps { margin: 0; padding-inline-start: 1.4em; display: grid; gap: 10px; font-size: var(--fs-body); }
-.site-steps li::marker { color: var(--ink-2); font-weight: 650; }
-.site-shots { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: 32px; margin-top: 28px; }
-.site-shot-web { flex: 1 1 420px; max-width: 720px; }
-.site-shot-web img { width: 100%; border-radius: 18px; box-shadow: var(--shadow-sheet); }
-.site-android { padding: 28px; }
-.site-android h2 { margin-bottom: 8px; }
-.site-android p { margin: 0 0 18px; color: var(--ink-2); }
-.site-faq { display: grid; gap: 10px; }
-.site-faq-item summary { min-height: var(--touch); padding: 12px 20px; cursor: pointer; font-weight: 600; list-style-position: inside; }
-.site-faq-item p { margin: 0; padding: 0 20px 18px; color: var(--ink-2); }
+/* Header: home, the other language, sign in. */
+.site-top { position: sticky; top: 0; z-index: 10; background: var(--w-page); border-bottom: 1px solid var(--w-line); }
+.site-top-in, .site-foot-in, main { max-width: calc(var(--w-max) + 2 * var(--w-pad)); margin: 0 auto; padding-inline: var(--w-pad); }
+.site-top-in { display: flex; align-items: center; gap: 8px 12px; min-height: 64px; }
+.site-brand { display: inline-flex; align-items: center; gap: 10px; min-height: var(--w-touch); margin-inline-end: auto; color: var(--w-text);
+  font-weight: 650; font-size: 1.125rem; text-decoration: none; }
+.site-lang { display: inline-flex; align-items: center; min-height: var(--w-touch); padding: 0 10px; color: var(--w-text-2); font-size: .9375rem;
+  font-weight: 550; text-decoration: none; border-radius: var(--w-r-control); }
+.site-lang:hover { color: var(--w-text); background: var(--w-hover); }
 
-.site-doc { max-width: 760px; padding-top: 32px; }
-.site-doc h1 { margin: 0 0 16px; font-size: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem); font-weight: 400; letter-spacing: -.02em; }
-.site-doc p { color: var(--ink-2); }
+/* Hero: the title, one sentence and the one web action beside the screen that action leads to. */
+.site-hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: 48px; padding-block: 72px var(--w-section-gap); }
+.site-hero-text { max-width: var(--w-hero-text); }
+.site-hero h1 { font-size: var(--w-fs-hero); line-height: var(--w-lh-hero); }
+.site-lead { margin: 20px 0 28px; color: var(--w-text-2); font-size: var(--w-fs-lead); }
 
-.site-foot { max-width: 1200px; margin: 0 auto; padding: 24px 24px 40px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: var(--fs-label); }
-.site-foot nav { display: flex; flex-wrap: wrap; gap: 4px 8px; }
-.site-foot a { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); min-width: var(--touch); padding: 0 8px; }
-.site-foot p { margin: 8px 8px 0; }
+/* Product pictures: framed by a thin line on the page, 12px corners, no shadow. */
+.site-shot img { width: 100%; border: 1px solid var(--w-line); border-radius: var(--w-r-box); background: var(--w-surface); }
+.site-shot-phone { justify-self: center; width: min(300px, 100%); }
 
-@media (max-width: 960px) {
-  .site-hero { grid-template-columns: minmax(0, 1fr); gap: 32px; padding-top: 24px; }
-  .site-features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 599px) {
-  .site-top-in, main, .site-foot { padding-inline: 16px; }
-  .site-anchors { display: none; }
-  .site-lang { margin-inline-start: auto; }
-  .site-features { grid-template-columns: minmax(0, 1fr); }
-  .site-hero-shot img, .site-shot-phone img { width: min(300px, 80vw); }
+.site-section { padding-block: var(--w-section-gap); border-top: 1px solid var(--w-line); }
+.site-section h2 { font-size: var(--w-fs-section); line-height: var(--w-lh-section); }
+/* Taking part: the phone on the start side when wide, though the title and the steps are read first. */
+.site-join { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: 48px; }
+.site-join-text { grid-column: 2; grid-row: 1; max-width: 520px; }
+.site-join .site-shot { grid-column: 1; grid-row: 1; }
+.site-steps { margin: 24px 0 0; padding-inline-start: 1.4em; display: grid; gap: 12px; font-size: var(--w-fs-lead); }
+.site-steps li::marker { color: var(--w-text-2); font-weight: 650; }
+/* The Android app: its state in one line and the way to support. */
+.site-android { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; }
+.site-android p { margin: 8px 0 0; color: var(--w-text-2); font-size: var(--w-fs-lead); }
+
+.site-doc { padding-block: 56px var(--w-section-gap); }
+.site-doc > * { max-width: 760px; } /* lined up with the header's start edge, a readable measure */
+.site-doc h1 { margin-bottom: 16px; font-size: var(--w-fs-section); line-height: var(--w-lh-section); }
+.site-doc p { color: var(--w-text-2); }
+
+.site-foot { border-top: 1px solid var(--w-line); color: var(--w-text-2); font-size: .875rem; }
+.site-foot-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding-block: 16px 32px; }
+.site-foot nav { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-inline-start: -8px; }
+.site-foot a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--w-touch); min-height: var(--w-touch); padding: 0 8px; color: var(--w-text-2); }
+.site-foot a:hover { color: var(--w-text); }
+.site-foot p { margin: 0; }
+
+/* Under 768px: text, action, then the picture, in reading order. */
+@media (max-width: 767px) {
+  .site-hero, .site-join { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .site-hero { padding-top: 40px; }
+  .site-join-text, .site-join .site-shot { grid-column: 1; grid-row: auto; }
+  .site-shot-phone { width: min(280px, 80vw); }
 }
 /* Short viewports (landscape phones, high zoom): the bar scrolls away with the page. */
 @media (max-height: 560px) { .site-top { position: static; } }
+@media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+@media (forced-colors: active) { .btn { border-color: ButtonText; } }

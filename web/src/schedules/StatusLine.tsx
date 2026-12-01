@@ -33,13 +33,13 @@ export function StatusIcon({ kind, size = 18 }: { kind: ApplyKind; size?: number
   );
 }
 
-/** Icon + `적용됨 · rev 12`. */
-export function StatusLine({ kind, extra }: { kind: ApplyKind; extra?: string }) {
+/** Icon + one plain text: the state (`적용됨`), or what is more exact about it (`실패 2개`) — never both joined. */
+export function StatusLine({ kind, label }: { kind: ApplyKind; label?: string }) {
   const t = useT();
   return (
     <span className={`st-line st-l-${kind}`}>
       <StatusIcon kind={kind} />
-      <span>{t(`st.${kind}`)}{extra ? ` · ${extra}` : ''}</span>
+      <span>{label ?? t(`st.${kind}`)}</span>
     </span>
   );
 }

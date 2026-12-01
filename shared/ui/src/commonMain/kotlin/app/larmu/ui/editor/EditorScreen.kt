@@ -311,7 +311,7 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
     val ringsIn = next?.let { LarmuText.edit_ringsIn(`when` = remainText(it.at, wall.now)).resolve() }
     // The card's time becomes this time; a new alarm's dial grows out of 오늘's FAB (design `shareOf`: time / dial).
     val sharedTime = draft.alarmId?.let { Modifier.sharedNavMorph(SharedKeys.time(it)) } ?: Modifier
-    val sharedDial = if (draft.alarmId == null) Modifier.sharedNavBounds(SharedKeys.NEW_DIAL, way = ShareWay.IN) else Modifier
+    val sharedDial = if (draft.alarmId == null) Modifier.sharedNavBounds(SharedKeys.NEW_DIAL, way = ShareWay.IN, zIndex = 1f) else Modifier // over the FAB's surface, which it grows out of
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (locked) {
             Dial24(wall.minuteOfDay, draft.minuteOfDay, showArc = true, h24 = format.h24, size = if (big) 236.dp else 280.dp, modifier = Modifier.semantics(mergeDescendants = true) {}) {

@@ -1,0 +1,35 @@
+/* The pages before signing in (design/web-v3 로그인 전): the public site's header and footer around the page, on the web's own
+   tokens (theme/web.css); the shared controls (.btn, .field, notes) read the same roles as on the signed-in pages (base.css). */
+.pub {
+  position: relative; z-index: 0; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh;
+  background: var(--w-page); color: var(--w-text); font-family: var(--w-font); line-height: var(--w-lh-body); color-scheme: light; word-break: keep-all;
+}
+.pub-in { width: 100%; max-width: calc(var(--w-max) + 2 * var(--w-pad)); margin: 0 auto; padding-inline: var(--w-pad); }
+.pub-top { position: sticky; top: 0; z-index: 10; background: var(--w-page); border-bottom: 1px solid var(--w-line); }
+.pub-top-in { display: flex; align-items: center; gap: 8px 12px; min-height: 64px; }
+.pub-brand { display: inline-flex; align-items: center; gap: 10px; min-height: var(--w-touch); margin-inline-end: auto; color: var(--w-text);
+  font-weight: 650; font-size: 1.125rem; text-decoration: none; }
+.pub-lang { min-height: var(--w-touch); padding: 0 10px; border: 0; border-radius: var(--w-r-control); background: none; color: var(--w-text-2);
+  font: inherit; font-size: .9375rem; font-weight: 550; cursor: pointer; }
+.pub-lang:hover { color: var(--w-text); background: var(--w-hover); }
+.pub-main { flex: 1 0 auto; padding-block: 56px 72px; }
+.pub-main:focus { outline: none; }
+.pub-foot { border-top: 1px solid var(--w-line); color: var(--w-text-2); font-size: .875rem; }
+.pub-foot-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding-block: 16px 32px; }
+.pub-foot nav { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-inline-start: -8px; }
+.pub-foot a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--w-touch); min-height: var(--w-touch); padding: 0 8px; color: var(--w-text-2); text-underline-offset: 3px; }
+.pub-foot a:hover { color: var(--w-text); }
+.pub-foot p { margin: 0; }
+
+/* Sign-in: a 400px column on the page colour — the title, the sign-in limit right above the button, the button. Sign-up has a
+   field, so it gets a thin frame. */
+.pub .web-login { display: block; min-height: 0; padding: 0; }
+.pub .login-panel { width: min(400px, 100%); margin: 0 auto; padding: 0; display: flex; flex-direction: column; gap: 16px;
+  background: none; border: 0; border-radius: 0; box-shadow: none; }
+.pub .login-panel.signup { padding: 28px; border: 1px solid var(--w-line); border-radius: var(--w-r-box); background: var(--w-surface); }
+.pub .login-panel :is(h1, h2) { margin: 0; font-size: var(--w-fs-title); font-weight: var(--w-fw-head); letter-spacing: -.02em; line-height: 1.25; }
+.pub .login-panel p { margin: 0; }
+.pub .login-panel .field { min-height: var(--w-touch); }
+.pub .center-note { margin: 12vh 0; }
+.pub-main a:not(.btn) { color: var(--w-link); }
+@media (max-width: 599px) { .pub-main { padding-block: 32px 48px; } .pub .login-panel.signup { padding: 20px; } }

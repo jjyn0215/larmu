@@ -20,7 +20,7 @@ function Harness() {
       <Button onClick={() => setOpen(true)}>open row</Button>
       <Button>other</Button>
       {open ? (
-        <SidePeek label="Schedule side peek" title="Family breakfast" meta="Family · rev 42" onClose={() => setOpen(false)}>
+        <SidePeek label="Schedule side peek" title="Family breakfast" meta="Family" onClose={() => setOpen(false)}>
           <PeekProp icon="users" label="my participation">
             <Switch checked={on} onChange={setOn} label="Family breakfast my participation" />
           </PeekProp>

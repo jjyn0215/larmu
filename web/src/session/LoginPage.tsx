@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../components/Button';
-import { Logo } from '../components/Logo';
 import { useI18n, useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { validDisplayName } from './displayName';
@@ -8,8 +7,7 @@ import { FREE_PLAN } from './plan';
 import { useSession } from './SessionProvider';
 
 /** Messages that report a problem (alert); others are notes (status). */
-const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionPending', 'web.signInUnavailable', 'offline.login', 'web.signup.expired',
-  'web.sessionReplaced']);
+const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionPending', 'web.signInUnavailable', 'offline.login', 'web.signup.expired']);
 
 /**
  * W1 sign-in (design web.js loginView) and web sign-up (user decision 2026-10-23): Google, with no age check (PRD rev 9, user
@@ -19,13 +17,12 @@ const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionP
 export function LoginPage() {
   const t = useT();
   const { signup } = useSession();
+  // design/web-v3 로그인 전: the title, the sign-in limit right above the Google button; home and the language are the header's.
   return (
     <div className="web-login">
       {signup ? <SignupPanel level={1} /> : (
-        <section className="panel glass login-panel" aria-labelledby="login-title">
-          <Logo size={40} />
-          <h1 id="login-title" tabIndex={-1}>{t('web.loginTitle')}</h1>
-          <p className="muted">{t('web.loginBody')}</p>
+        <section className="login-panel" aria-labelledby="login-title">
+          <h1 id="login-title" tabIndex={-1}>{t('web.login.title')}</h1>
           <SignInForm />
         </section>
       )}
@@ -36,27 +33,18 @@ export function LoginPage() {
 /** The Google button, with the last notice (sign-in page and the signed-out invite page). */
 export function SignInForm() {
   const t = useT();
-  const { busy, notice, signIn, prepareSignIn, ringingStopped } = useSession();
+  const { busy, notice, signIn, prepareSignIn } = useSession();
   useEffect(() => prepareSignIn(), [prepareSignIn]);
-  const replacedHere = notice === 'web.sessionReplaced';
   return (
     <>
-      {/* Signing in here may sign another browser out (FR-031): said before it happens, not again under the “signed out” reason.
-          A signed-out visitor's plan is not known: the free plan's number (the only plan now). */}
-      {replacedHere ? null : (
-        <>
-          <p className="muted small">{t('wso.loginNote', { n: FREE_PLAN.webSessions })}</p>
-          {/* Why the other browser's ringing stops too, folded (design/web-v2 문구를 줄이는 위치). */}
-          <details className="more-inline"><summary>{t('web.more')}</summary><p className="muted small">{t('wso.body', { n: FREE_PLAN.webSessions })}</p></details>
-        </>
-      )}
+      {/* Signing in here may sign another browser out (FR-031): said right before the button. A signed-out visitor's plan is
+          not known: the free plan's number (the only plan now). A session that ended never comes back here: its dialog says
+          why and whether this browser stopped ringing, then the landing. */}
+      <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>
       <Button variant="primary" size="lg" block disabled={busy} aria-busy={busy || undefined} onClick={() => { void signIn(); }}>
         {t(busy ? 'web.signingIn' : 'web.googleSignIn')}
       </Button>
       {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
-      {replacedHere ? <p className="muted small">{t('wso.body', { n: FREE_PLAN.webSessions })}</p> : null}
-      {/* W13: this browser was set to ring; signed out it does not (until signing in again). */}
-      {ringingStopped ? <p className="notice-line" role="status">{t('web.ring.signedOutNoRing')}</p> : null}
     </>
   );
 }
@@ -72,6 +60,7 @@ export function SignupPanel({ level }: { level: 1 | 2 }) {
   const [name, setName] = useState(signup?.suggestedName ?? '');
   const [error, setError] = useState<StringKey | null>(null);
   const fieldId = useId();
+  const hintId = `${fieldId}-hint`;
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
@@ -84,18 +73,14 @@ export function SignupPanel({ level }: { level: 1 | 2 }) {
   };
   const Heading = level === 1 ? 'h1' : 'h2';
   return (
-    <section className="panel glass login-panel" aria-labelledby={`${fieldId}-t`}>
-      <Logo size={40} />
+    <section className="login-panel signup" aria-labelledby={`${fieldId}-t`}>
       <Heading id={`${fieldId}-t`} ref={heading} tabIndex={-1}>{t('web.signup.head')}</Heading>
-      <p className="muted">{t('web.signup.body')}</p>
-      <label className="small" htmlFor={fieldId}>{t('inv.display')}</label>
+      <label className="small" htmlFor={fieldId}>{t('web.signup.nameLabel')}</label>
       <input ref={field} id={fieldId} className="field" value={name} autoComplete="name" maxLength={80} placeholder={t('inv.displayPh')}
-        aria-invalid={shown ? true : undefined} aria-describedby={`${fieldId}-hint`}
+        aria-invalid={shown ? true : undefined} aria-describedby={hintId}
         onChange={(e) => { setName(e.target.value); setError(null); }} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
+      <p id={hintId} className="muted small">{t('web.signup.nameHint')}</p>
       {shown ? <p className="notice-line problem" role="alert">{t(shown)}</p> : null}
-      <p className="muted small" id={`${fieldId}-hint`}>{t('web.signup.nameHint')}</p>
-      {/* A new account starts on the free plan (design web.js signupView `wsg-plan`). */}
-      <p className="muted small">{t('plan.freeLine', { devices: FREE_PLAN.alarmDevices, ringers: FREE_PLAN.webRingers, sessions: FREE_PLAN.webSessions })}</p>
       {/* Right before the button, with the documents it means (design/web-v2 화면별 명세 가입). */}
       <p className="muted small">{t('web.signup.policy')}</p>
       {/* In a new tab: leaving this one would lose the Google sign-in, the name typed here and an invite kept only in memory. */}

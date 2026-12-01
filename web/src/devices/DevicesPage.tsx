@@ -15,9 +15,6 @@ import { makeFormats } from '../schedules/format';
 import { StatusLine } from '../schedules/StatusLine';
 import { useRingingEnv } from '../ringing/env';
 import { RingPanel } from '../ringing/RingPanel';
-import { useNotificationPermission } from '../ringing/permission';
-import { useRingOn } from '../ringing/settings';
-import { isFreePlan } from '../session/plan';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { deviceName, validDeviceName } from './deviceName';
 import { useResync } from './useResync';
@@ -45,7 +42,6 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
   const [renaming, setRenaming] = useState<Device | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const { resync, busy: resyncing } = useResync(api);
-  const [ringOn] = useRingOn(profile.userId);
   const env = useRingingEnv();
   const registration = useMemo(() => env.registration(api), [env, api]);
   /** S1-d: stop another browser's ringing from here (its row says “보조 울림 켜짐”). */
@@ -61,8 +57,6 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
       setBusy((b) => { const next = new Set(b); next.delete(d.deviceId); return next; });
     }
   };
-  const permission = useNotificationPermission();
-  const ringingHere = ringOn && permission === 'granted';
   /** One key per write until it gets an answer (a press after no answer repeats the same write). */
   const keys = useRef(new Map<string, string>());
 
@@ -110,7 +104,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
     const done = await write(d, { alarmEnabled: on });
     if (done === 'limit') { showLimit(); return; }
     if (!done || done === 'invalid') return;
-    toast.show(t(on ? 'dev.onToast' : 'dev.offToast', { name: deviceName(done, t) }));
+    toast.show(t(on ? 'web.dev.onToast' : 'dev.offToast', { name: deviceName(done, t) }));
     list.reload();
   };
   const phones = rows.filter((d) => d.platform !== 'WEB');
@@ -122,10 +116,9 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
       <div className="mcell dev-cell">
         <Icon name={d.platform === 'WEB' ? 'globe' : 'phone'} size={22} />
         <div className="grow">
-          <div className="nm">{name}{d.platform === 'WEB' && d.current ? <span className="badge b-here">{t('web.thisBrowser')}</span> : null}</div>
-          <div className="sub">{d.platform === 'WEB'
-            ? `${t('dev.webAssist')}${d.current ? ` · ${t(ringingHere ? 'wrp.hereOn' : 'wrp.hereOff')}` : ''}`
-            : [d.osVersion, d.appVersion ? `Larmu ${d.appVersion}` : null].filter(Boolean).join(' · ') || name}</div>
+          <div className="nm">{name}{d.platform === 'WEB' && d.current ? <span className="here">{t('web.thisBrowser')}</span> : null}</div>
+          {/* A phone's system (its app version waits for a detail view); a browser's limit is said once, by the ringing panel above. */}
+          {d.platform !== 'WEB' && d.osVersion ? <div className="sub">{d.osVersion}</div> : null}
         </div>
         <IconButton icon="edit" label={t('web.dev.renameA11y', { name })} disabled={busy.has(d.deviceId)} onClick={() => setRenaming(d)} />
       </div>
@@ -141,7 +134,6 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
       <div className="web-head">
         <div>
           <h1 tabIndex={-1}>{t(route.title)}</h1>
-          {counted ? <p>{t('dev.count', { n: receiving, max: counted.alarmDeviceLimit })} · {t('dev.webNotCounted', { n: counted.alarmDeviceLimit })}</p> : null}
         </div>
       </div>
       {/* Two groups (design/web-v2 기기·울림 설정): the phones that receive alarms, with the plan's limit; then the browsers, with
@@ -153,7 +145,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
         </div>
         {failedList ?? (phones.length === 0 ? (
           <div className="empty-state">
-            <p>{t('web.dev.noPhones')}</p>
+            <p>{t('web.dev.noPhonesShort')}</p>
             <a className="btn btn-glass" href={lang === 'en' ? '/en/support/' : '/support/'}>{t('web.site.android.link')}</a>
           </div>
         ) : (
@@ -163,11 +155,11 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
               <Switch checked={d.alarmEnabled} label={t('dev.receiveA11y', { name: deviceName(d, t) })} disabled={busy.has(d.deviceId)}
                 aria-busy={busy.has(d.deviceId) || undefined} onChange={(v) => { void setReceive(d, v); }} />) },
             { key: 'apply', header: t('web.col.apply'), cell: (d) => {
-              const { kind, extra } = applyOf(d, t);
+              const { kind, label } = applyOf(d, t);
               const behind = d.alarmEnabled && ((d.failedAlarms ?? 0) > 0 || (d.pendingAlarms ?? 0) > 0);
               return (
                 <span className="pv-row">
-                  <StatusLine kind={kind} extra={extra} />
+                  <StatusLine kind={kind} label={label} />
                   {behind ? (
                     <Button size="sm" aria-label={t('web.dev.resyncA11y', { name: deviceName(d, t) })} disabled={resyncing.has(d.deviceId)}
                       aria-busy={resyncing.has(d.deviceId) || undefined}
@@ -179,7 +171,6 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
             seen,
           ]} />
         ))}
-        <p className="muted small hint">{t('dev.inactive90')}</p>
       </section>
 
       <section className="panel glass dev-group mt" aria-labelledby="dev-browsers">
@@ -204,15 +195,10 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
             seen,
           ]} />
         )}
-        {/* The free plan's line (design web.js `wdev-plan`, free only): the API names no plan, so its limits tell. */}
-        {counted?.webRingerLimit != null && counted.webSessionLimit != null
-          && isFreePlan({ alarmDevices: counted.alarmDeviceLimit, webRingers: counted.webRingerLimit, webSessions: counted.webSessionLimit }) ? (
-          <p className="muted small hint">{t('plan.freeLine', { devices: counted.alarmDeviceLimit, ringers: counted.webRingerLimit, sessions: counted.webSessionLimit })}</p>
-        ) : null}
       </section>
 
       <Dialog open={limit !== null} role="alertdialog" onClose={() => setLimit(null)} title={limit !== null ? t('lim.devTitle', { n: limit }) : ''}
-        description={<><p>{t('lim.devBody')}</p><p className="code-chip">422 DEVICE_LIMIT_EXCEEDED</p></>}
+        description={t('lim.devBody')}
         actions={<Button variant="primary" onClick={() => setLimit(null)}>{t('common.ok')}</Button>} />
       {renaming ? <RenameDialog device={renaming} onClose={() => setRenaming(null)} save={(name) => write(renaming, { displayName: name })} /> : null}
     </>
@@ -220,11 +206,11 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
 }
 
 /** G1 summary of one device (`pendingAlarms`/`failedAlarms`); never more than the server knows. */
-function applyOf(d: Device, t: (k: 'dev.failedN' | 'web.dev.pendingN', p: { n: number }) => string): { kind: ApplyKind; extra?: string } {
+function applyOf(d: Device, t: (k: 'dev.failedN' | 'web.dev.pendingN', p: { n: number }) => string): { kind: ApplyKind; label?: string } {
   if (!d.alarmEnabled) return { kind: 'off' };
   if (d.failedAlarms == null || d.pendingAlarms == null) return { kind: 'unknown' };
-  if (d.failedAlarms > 0) return { kind: 'failed', extra: t('dev.failedN', { n: d.failedAlarms }) };
-  if (d.pendingAlarms > 0) return { kind: 'saved', extra: t('web.dev.pendingN', { n: d.pendingAlarms }) };
+  if (d.failedAlarms > 0) return { kind: 'failed', label: t('dev.failedN', { n: d.failedAlarms }) };
+  if (d.pendingAlarms > 0) return { kind: 'saved', label: t('web.dev.pendingN', { n: d.pendingAlarms }) };
   return { kind: 'applied' };
 }
 
@@ -258,11 +244,9 @@ function RenameDialog({ device, onClose, save }: { device: Device; onClose(): vo
       <form className="dev-name" onSubmit={(e) => { void submit(e); }} noValidate>
         <label className="small" htmlFor="dev-name-input">{t('web.dev.nameLabel')}</label>
         <input ref={input} id="dev-name-input" className="field" value={value} maxLength={80} autoComplete="off" placeholder={deviceName(device, t)}
-          aria-invalid={invalid || undefined} aria-describedby="dev-name-help"
+          aria-invalid={invalid || undefined} aria-describedby={invalid ? 'dev-name-help' : undefined}
           onChange={(e) => { setValue(e.target.value); setInvalid(false); }} />
-        <p id="dev-name-help" className={invalid ? 'notice-line problem' : 'muted small'} role={invalid ? 'alert' : undefined}>
-          {t(invalid ? 'web.dev.nameInvalid' : 'web.dev.nameHelp')}
-        </p>
+        {invalid ? <p id="dev-name-help" className="notice-line problem" role="alert">{t('web.dev.nameInvalid')}</p> : null}
       </form>
     </Dialog>
   );

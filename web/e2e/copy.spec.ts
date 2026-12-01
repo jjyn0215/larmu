@@ -75,8 +75,8 @@ test('1440px: ⓘ on hover stays while the pointer moves onto its sentence, leav
   await expect(tip).toBeFocused();
 });
 
-test('390px: a tap opens ⓘ inside the window and keeps it; a tap elsewhere closes it', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'ko-KR' });
+test('900px touch: a tap opens the table header’s ⓘ inside the window and keeps it; a tap elsewhere closes it', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 1024 }, hasTouch: true, locale: 'ko-KR' });
   const page = await context.newPage();
   await page.goto('/schedules?mock=1');
   const tip = page.getByRole('button', { name: '기기 적용 설명' });
@@ -90,26 +90,6 @@ test('390px: a tap opens ⓘ inside the window and keeps it; a tap elsewhere clo
   await page.getByRole('heading', { level: 1 }).tap();
   await expect(pop).toBeHidden();
   await context.close();
-});
-
-test('900px peek (a drawer): ⓘ stays inside it; the first Esc closes the tip, the second the peek', async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 900 });
-  await page.goto('/schedules?mock=1');
-  await page.getByRole('button', { name: /사이드 피크로 열기/ }).first().click();
-  const peek = page.getByRole('dialog');
-  await expect(peek).toBeVisible();
-  await page.waitForTimeout(400); // the entrance has settled
-  await peek.getByText('다음 울림·기기 적용').click();
-  const tip = peek.getByRole('button', { name: '기기 적용 설명' });
-  await tip.click();
-  const pop = peek.locator('.infotip-pop');
-  await expect(pop).toBeVisible();
-  await inView(page, pop, peek);
-  await page.keyboard.press('Escape');
-  await expect(pop).toBeHidden();
-  await expect(peek).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(peek).toHaveCount(0);
 });
 
 test('390px: “도움말” opens one dialog with the three parts; Esc closes it and focus is back on the button', async ({ page }) => {
@@ -127,12 +107,12 @@ test('390px: “도움말” opens one dialog with the three parts; Esc closes i
 });
 
 for (const width of [1440, 390]) {
-  test(`${width}px: no group — a heading, the next step and where groups are made, in the place the group would be`, async ({ page }) => {
+  test(`${width}px: no group — a heading and the next step, in the place the group would be`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/groups?mock=nogroups');
     const box = page.locator('section', { has: page.getByRole('heading', { level: 2, name: '가입한 그룹이 없어요' }) });
     await expect(box).toContainText('받은 초대 링크를 열어 주세요.');
-    await expect(box.getByRole('link', { name: '참여 방법 보기' })).toHaveAttribute('href', '/support/');
+    await expect(box.getByRole('link')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }

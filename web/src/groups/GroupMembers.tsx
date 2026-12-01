@@ -3,7 +3,6 @@ import type { z } from 'zod';
 import { newIdempotencyKey, type Alarm, type ApiClient, type Group, type schemas } from '../api';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
-import { Icon } from '../components/Icon';
 import { LoadProblem } from '../components/LoadProblem';
 import { RoleMenu, type GroupRole } from '../components/RadioMenu';
 import { Table } from '../components/Table';
@@ -56,7 +55,7 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onRe
       const result = await api.updateMemberRole(group.groupId, m.userId, upper(role), keyFor(JSON.stringify([group.groupId, m.userId, role, detail.group.revision])));
       if (result.ok) {
         onDetail(result.value);
-        toast.show(role === 'owner' ? t('own.transferred', { name: m.displayName }) : t('role.changed', { name: m.displayName, role: t(`role.${role}`) }));
+        toast.show(role === 'owner' ? t('web.own.transferred', { name: m.displayName }) : t('role.changed', { name: m.displayName, role: t(`role.${role}`) }));
       } else if (result.status === 403 || result.status === 404 || result.status === 422) {
         // The member left, I am no longer the owner (handed over elsewhere) or the group was archived: say which, then show
         // what the server has now instead of keeping a menu that cannot work.
@@ -86,17 +85,10 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onRe
         // D6: whether others take part is theirs to tell; only my own count is shown.
         { key: 'joined', header: t('web.mc.joined'), cell: (m) => (m.userId === me ? <span className="num">{joinedCount}/{alarms.length}</span> : <span aria-hidden="true">—</span>) },
       ]} />
-      {/* Roles, ownership and why others' participation is not listed: one line, the rest folded (design/web-v2 문구를 줄이는
-          위치). A role or ownership change says what it does in its own dialog before it happens. */}
-      <details className="mem-notes more-inline">
-        <summary><Icon name="shield" size={18} />{t('mem.calloutB').trim()}</summary>
-        <p className="muted small">{t('mem.callout')}</p>
-        <p className="muted small">{t(owner ? 'mem.ownerNote' : 'mem.memberNote')}</p>
-        <p className="muted small">{t('web.joinPrivate')}</p>
-      </details>
+      {/* web-simple: no notes under the table. An ownership change says what it does in its own dialog before it happens. */}
 
       <Dialog open={transfer !== null} role="alertdialog" onClose={() => setTransfer(null)}
-        title={transfer ? t('own.transferTo', { name: transfer.displayName }) : ''} description={transfer ? t('own.transferToBody', { name: transfer.displayName }) : ''}
+        title={transfer ? t('own.transferTo', { name: transfer.displayName }) : ''} description={transfer ? t('web.own.transferShort') : ''}
         actions={<>
           <Button onClick={() => setTransfer(null)}>{t('common.cancel')}</Button>
           <Button variant="primary" disabled={busy} onClick={() => { const m = transfer; setTransfer(null); if (m) void setRole(m, 'owner'); }}>{t('own.give')}</Button>
@@ -150,7 +142,7 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
   const revoke = async (invite: Invite) => {
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
     const r = await api.revokeInvite(invite.inviteId, newIdempotencyKey());
-    if (r.ok) { toast.show(t('il.revoked')); list.reload(); }
+    if (r.ok) { toast.show(t('web.il.revoked')); list.reload(); }
     else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
   };
   const now = Date.now();
@@ -176,7 +168,7 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
       {seats === 0 ? <p className="notice-line" role="status">{t('web.inv.noSeats')}</p> : null}
       {fresh ? (
         <div className="link-box glass" role="status">
-          <p className="small">{t('web.inv.fresh')}</p>
+          <p className="small">{t('web.inv.freshShort')}</p>
           <div className="pv-row">
             <input ref={linkRef} className="field sm link-field" readOnly value={fresh} aria-label={t('web.inv.linkA11y')} onFocus={(e) => e.target.select()} />
             <Button size="sm" onClick={() => { void copy(); }}>{t('il.copy')}</Button>
@@ -191,10 +183,13 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
               const created = when(inv.createdAt);
               return (
                 <li key={inv.inviteId} className="inv-row">
-                  <span className="grow small">
-                    {t('web.inv.meta', { created, expires: when(inv.expiresAt), used: inv.usedCount, max: inv.maxUses })}
-                    {inv.revoked ? <span className="badge b-off"><span className="dot" aria-hidden="true" />{t('web.inv.revokedTag')}</span>
-                      : expired ? <span className="badge b-off"><span className="dot" aria-hidden="true" />{t('web.inv.expiredTag')}</span> : null}
+                  {/* When it was made, then its end; the state on its own (copy-diet §2: a plain status column, no badge). */}
+                  <span className="grow small inv-info">
+                    <span>{t('web.inv.made', { created })}</span>
+                    <span className="muted">{t('web.inv.expires', { expires: when(inv.expiresAt) })}</span>
+                  </span>
+                  <span className="small inv-state">
+                    {inv.revoked ? t('web.inv.revokedTag') : expired ? t('web.inv.expiredTag') : t('web.inv.usedOf', { used: inv.usedCount, max: inv.maxUses })}
                   </span>
                   {!inv.revoked && !expired
                     ? <Button size="sm" variant="text" aria-label={t('web.inv.revokeA11y', { created })} onClick={() => { void revoke(inv); }}>{t('il.revoke')}</Button> : null}
@@ -205,12 +200,6 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
         )
       ) : list.status === 'error' ? <LoadProblem className="mt" failure={list.failure} onRetry={list.reload} />
         : <p className="muted small mt">{t('web.loading')}</p>}
-      {/* How links work in one line; its rules folded, so the members come right after (step 4 carried over). */}
-      <p className="muted small mt">{t('il.body')}</p>
-      <details className="more-inline">
-        <summary>{t('web.inv.rules')}</summary>
-        <ul className="rules">{(['il.r1', 'il.r2', 'il.r3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
-      </details>
     </section>
   );
 }

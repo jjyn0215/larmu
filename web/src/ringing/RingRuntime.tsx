@@ -102,8 +102,8 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     const pending = new Map<string, { settle(outcome: CommandOutcome): void; acked(): void }>();
     const output = ringOutput({
       enabled: env.output, audio: env.audio, notify: env.notify, focus: () => window.focus(),
-      title: (r) => `${r.item.localLabel} · ${r.item.title.trim() || tRef.current('ring.generic')}`, body: () => tRef.current('wn.ringBody'),
-      missedBody: () => tRef.current('wn.missedBody'),
+      title: (r) => r.item.title.trim() || tRef.current('ring.generic'), body: (r) => tRef.current('web.wn.ringBody', { time: r.item.localLabel }),
+      missedBody: (r) => tRef.current('web.wn.missedBody', { time: r.item.localLabel }),
       onMissedNotified: (id) => { void scheduler?.act('missedNotified', id, 0); },
     });
 

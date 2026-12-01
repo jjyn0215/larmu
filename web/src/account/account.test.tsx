@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Seen } from '../api/testing';
 import { dateIn } from '../schedules/format';
-import { backend, errorBody, group, GROUP_ID, member, renderApp, tokens, USER_ID, type BackendOptions } from '../test/backend';
+import { backend, errorBody, group, GROUP_ID, leftTo, member, renderApp, tokens, USER_ID, type BackendOptions } from '../test/backend';
 import '../test/dom';
 import { maskEmail } from './recentSignIn';
 
@@ -44,9 +44,9 @@ describe('W5 account: recent sign-in (D8)', () => {
     await confirmIdentity();
     expect(source.calls).toBe(1);
     expect(seen.find((r) => r.path === '/sessions/reauth')!.body).toEqual({ idToken: 'id-token' });
-    expect(await screen.findByText('처리 중 · 내 정보만 모으는 중이에요')).toBeTruthy();
+    expect(await screen.findByText('내 정보를 모으는 중이에요')).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
-    expect(await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)')).toBeTruthy();
+    expect(await screen.findByText('파일을 받았어요(링크 15분 유효)')).toBeTruthy();
     expect(await saved[0].text()).toBe('{\n  "exportVersion": 1\n}'); // the file exactly as the server sent it
     // Named with the date in the account's display zone (W6): one file per day is told apart.
     expect(downloads.at(-1)).toMatch(/^larmu-export-\d{4}-\d{2}-\d{2}\.json$/);
@@ -72,7 +72,7 @@ describe('W5 account: recent sign-in (D8)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'JSON으로 내보내기' }));
     await confirmIdentity();
     await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
-    await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)');
+    await screen.findByText('파일을 받았어요(링크 15분 유효)');
     stale = true;
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 받기' })); });
     await confirmIdentity();
@@ -90,7 +90,7 @@ describe('W5 account: export edge (review L3)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'JSON으로 내보내기' }));
     await confirmIdentity();
     await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
-    await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)');
+    await screen.findByText('파일을 받았어요(링크 15분 유효)');
     stale = 2;
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 받기' })); });
     await confirmIdentity();
@@ -104,8 +104,8 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     const { seen } = setup(owners);
     fireEvent.click(await screen.findByRole('button', { name: '계정 삭제' }));
     const select = await screen.findByRole('combobox', { name: '우리 가족' });
-    expect((select as HTMLSelectElement).selectedOptions[0].textContent).toBe('자동 · 민아');
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['자동 · 민아', '민아 · 관리자', '태오 · 멤버']);
+    expect((select as HTMLSelectElement).selectedOptions[0].textContent).toBe('자동 (민아)');
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['자동 (민아)', '민아 (관리자)', '태오 (멤버)']);
     fireEvent.click(screen.getByRole('button', { name: 'Google로 다시 확인하고 삭제' }));
     await confirmIdentity();
     const post = await waitFor(() => { const p = seen.find((r) => r.path === '/account/deletion'); expect(p).toBeDefined(); return p!; });
@@ -115,19 +115,19 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     const status = await screen.findByRole('heading', { name: '계정 삭제 진행 상태' });
     const panel = status.closest('section')!;
     // Accounts being deleted cannot sign in: the progress is on this screen only (not the app's “웹에서 로그인해 …” line).
-    expect(panel.textContent).toContain('진행 상태는 이 화면에서만 볼 수 있어요. 화면을 닫거나 로그아웃해도 삭제는 계속 진행돼요.');
+    expect(panel.textContent).toContain('이 화면을 닫아도 삭제는 계속돼요.'); // web-simple: one line
     expect(panel.textContent).not.toContain('웹에서 로그인해');
     expect(within(panel).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      '삭제 요청 접수지금', '로그인 세션·기기·그룹 접근 철회완료', '서버 데이터 삭제진행 중 · 7일 이내', '꺼져 있던 기기의 예약 정리연결되면 진행']);
+      '삭제 요청 접수지금', '로그인 세션, 기기, 그룹 접근 철회완료', '서버 데이터 삭제7일 안에 끝나요', '꺼져 있던 기기의 예약 정리연결되면 진행']);
     await waitFor(() => expect(seen.some((r) => r.path === '/account/deletion/del-1' && r.headers['X-Deletion-Token'] === 'st-1')).toBe(true));
     // The sessions are gone: another page's 401 asks nobody to sign in again, and the status is still there on return.
     fireEvent.click(screen.getByRole('link', { name: '기기' }));
     expect(await screen.findByText('불러오지 못했어요.')).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
-    fireEvent.click(screen.getByRole('link', { name: '계정·데이터' }));
+    fireEvent.click(screen.getByRole('link', { name: '계정' }));
     const again = (await screen.findByRole('heading', { name: '계정 삭제 진행 상태' })).closest('section')!;
-    fireEvent.click(within(again).getByRole('button', { name: '확인 · 로그아웃' }));
-    expect(await screen.findByText('계정 삭제를 시작했어요 · 이 브라우저는 로그아웃했어요')).toBeTruthy();
+    fireEvent.click(within(again).getByRole('button', { name: '로그아웃' }));
+    await waitFor(() => expect(leftTo).toEqual(['/'])); // web-simple: then the landing
     expect(seen.some((r) => r.path === '/sessions/web')).toBe(false);
   });
 
@@ -146,7 +146,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     expect(seen.some((r) => r.path === '/account/deletion')).toBe(false);
     const select = screen.getByRole('combobox', { name: '우리 가족' }) as HTMLSelectElement;
     expect(select.value).toBe('');
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['자동 · 민아', '민아 · 관리자']);
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['자동 (민아)', '민아 (관리자)']);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 다시 확인하고 삭제' })); });
     await waitFor(() => expect(seen.find((r) => r.path === '/account/deletion')?.body).toEqual({ confirm: true, successors: [{ groupId: GROUP_ID, userId: MINA }] }));
     expect(source.calls).toBe(1);
@@ -177,7 +177,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'JSON으로 내보내기' }));
     await confirmIdentity();
     await act(async () => { await vi.advanceTimersByTimeAsync(3_500); });
-    await screen.findByText('완료 · 파일을 받았어요(링크 15분 유효)');
+    await screen.findByText('파일을 받았어요(링크 15분 유효)');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '계정 삭제' })); });
     const go = await screen.findByRole('button', { name: 'Google로 다시 확인하고 삭제' });
     expect(go.closest('section')!.textContent).toContain('삭제한 계정과 계정 데이터는 되돌릴 수 없어요.');
@@ -218,7 +218,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     expect(b.seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(1);
     expect(b.source.calls).toBe(1);
     fireEvent.click(within(maybe).getByRole('button', { name: '로그아웃' }));
-    expect(await screen.findByText('다시 로그인해 보세요. ‘삭제 중이라 로그인할 수 없어요’가 나오면 삭제가 접수된 것이고, 로그인되면 계정 삭제를 다시 요청해 주세요.')).toBeTruthy();
+    await waitFor(() => expect(leftTo).toEqual(['/'])); // web-simple: the dialog said it; then the landing
   });
 
   it('[R1] leaving the page while a deletion is unanswered: another page’s 401 says it may have been accepted (not a silent failure)', async () => {
@@ -235,7 +235,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     const maybe = await screen.findByRole('alertdialog', { name: '계정 삭제가 접수됐을 수 있어요' });
     expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
     fireEvent.click(within(maybe).getByRole('button', { name: '로그아웃' }));
-    expect(await screen.findByText('다시 로그인해 보세요. ‘삭제 중이라 로그인할 수 없어요’가 나오면 삭제가 접수된 것이고, 로그인되면 계정 삭제를 다시 요청해 주세요.')).toBeTruthy();
+    await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(b.source.calls).toBe(1);
   });
 
@@ -276,13 +276,13 @@ describe('W5 account page', () => {
   it('operator and contact are placeholders until launch (D7); profile is read-only', async () => {
     setup();
     // Web v2 step 4: help and policies — the operator and contact rows, and links to the public support and policy pages.
-    const support = (await screen.findByRole('heading', { name: '도움·정책' })).closest('section')!;
-    expect(support.textContent).toContain('개인 개발자 운영 · 이름은 출시 전 입력');
+    const support = (await screen.findByRole('heading', { name: '도움말과 정책' })).closest('section')!;
+    expect(support.textContent).toContain('개인 개발자');
     expect(within(support).getAllByText('출시 전 입력')).toHaveLength(1);
     expect(within(support).getByRole('link', { name: '지원' }).getAttribute('href')).toBe('/support/');
     expect(within(support).getByRole('link', { name: '개인정보처리방침' }).getAttribute('href')).toBe('/privacy/');
     expect(within(support).getByRole('link', { name: '이용약관' }).getAttribute('href')).toBe('/terms/');
-    expect(screen.getAllByText('읽기 전용')).toHaveLength(2); // profile, and language & formats
+    expect(screen.queryByText('읽기 전용')).toBeNull(); // copy-diet §2: no badge says it twice; the values are plain rows
     expect(support.textContent).not.toMatch(/@/);
     expect(screen.getByText('jimin@example.com')).toBeTruthy();
     expect(maskEmail('jimin@example.com')).toBe('ji•••@example.com');

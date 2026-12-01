@@ -24,7 +24,7 @@ describe('/login', () => {
     renderApp({ fetcher: backend({ signedIn: false }).fetcher });
     expect(await screen.findByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
     expect(window.location.pathname).toBe('/login');
-    expect(document.title).toBe('Larmu 웹 관리');
+    expect(document.title).toBe('Larmu 로그인');
   });
 
   it('signed in at /login/ (a trailing slash): the same', async () => {

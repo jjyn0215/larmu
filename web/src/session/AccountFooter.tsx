@@ -1,4 +1,5 @@
 import { Button } from '../components/Button';
+import { Icon } from '../components/Icon';
 import { useT } from '../i18n/I18nProvider';
 import { useSession } from './SessionProvider';
 
@@ -17,7 +18,7 @@ export function AccountFooter() {
   const { displayName, email } = state.profile;
   return (
     <>
-      <span className="avatar sm" aria-hidden="true">{Array.from(displayName.trim())[0] ?? '·'}</span>
+      <span className="avatar sm" aria-hidden="true">{Array.from(displayName.trim())[0] ?? <Icon name="user" size={16} />}</span>
       <span className="me-text">
         <span className="me-n">{displayName}</span>
         {email ? <span className="muted me-e">{maskEmail(email)}</span> : null}
