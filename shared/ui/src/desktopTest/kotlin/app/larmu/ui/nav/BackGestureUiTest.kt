@@ -73,6 +73,8 @@ class BackGestureUiTest {
     /** Left of a screen that has shrunk (at half the way its left edge is 20 px in): the screen under shows here. */
     private fun SkikoComposeUiTest.edge() = pixel(4, 400)
     private fun SkikoComposeUiTest.composed(route: Route) = onAllNodes(hasTestTag(route.key)).fetchSemanticsNodes().isNotEmpty()
+    /** The top right corner: a screen at its own size covers it (going back it moves right), a gesture's shrunk card never does. */
+    private fun SkikoComposeUiTest.corner() = pixel(398, 2)
 
     /** One frame of the test clock. */
     private fun SkikoComposeUiTest.frame() = mainClock.advanceTimeBy(16)
@@ -183,8 +185,8 @@ class BackGestureUiTest {
 
     /**
      * DI-05: an edge handle that reports only the release (One Hand Operation+) sends a progress and the commit together. No
-     * gesture was shown, so it is a plain pop — the old screen leaving over 190 ms at its own size — not the tail of a gesture
-     * played in a blink (33 ms on the phone).
+     * gesture was shown, so it is a plain pop — the one screen change: the old screen fading out at its own size in 90 ms, the
+     * new one coming in over 300 — not the tail of a gesture played in a blink (33 ms on the phone).
      */
     @Test fun aBackWhoseGestureNeverShowedIsAPlainPop() {
         val nav = Navigator.start()
@@ -195,12 +197,14 @@ class BackGestureUiTest {
             back.progress!!(BackProgress(0.7f, true))
             back.commit!!()
             assertEquals(Route.Today, nav.top.route)
-            repeat(6) { frame() } // 96 ms
-            assertTrue(pixel(5, 400).green > 0.2f, "96 ms in: the old screen is leaving at its own size, not as a shrunk card (${pixel(5, 400)})")
-            repeat(3) { frame() } // 144 ms
-            assertTrue(centre().green in 0.05f..0.95f, "144 ms in: it is fading out (${centre()})")
-            repeat(2) { frame() } // 176 ms
-            assertTrue(centre().red < 0.9f, "176 ms in: the new screen is still coming in (${centre()})")
+            repeat(3) { frame() } // 48 ms
+            assertTrue(corner().green > 0.2f, "48 ms in: the old screen is leaving at its own size, not as a shrunk card (${corner()})")
+            val old = mutableListOf<Float>()
+            val new = mutableListOf<Float>()
+            repeat(20) { frame(); centre().let { old += it.green; new += it.red } }
+            val gone = old.indexOfFirst { it < 0.02f }
+            assertTrue(gone in 1..6 && old.zipWithNext().all { (a, b) -> b <= a + 0.01f }, "the old screen fades out within its 90 ms: $old")
+            assertTrue(new.zipWithNext().all { (a, b) -> b >= a - 0.01f } && new[gone] < 0.9f && new.last() > 0.98f, "the new one comes in after it, over the rest of the 300: $new")
             mainClock.autoAdvance = true
             waitForIdle()
             assertTrue(centre().red > 0.98f && centre().green < 0.02f)
@@ -218,8 +222,8 @@ class BackGestureUiTest {
             back.cancel!!()
             repeat(3) { frame(); assertTrue(centre().green > 0.98f && pixel(5, 400).green > 0.98f, "nothing moved") }
             back.commit!!()
-            repeat(6) { frame() }
-            assertTrue(pixel(5, 400).green > 0.2f, "a plain pop (${pixel(5, 400)})")
+            repeat(3) { frame() }
+            assertTrue(corner().green > 0.2f, "a plain pop (${corner()})")
             mainClock.autoAdvance = true
             waitForIdle()
             assertEquals(Route.Today, nav.top.route)
@@ -291,7 +295,7 @@ class BackGestureUiTest {
             back.commit!!()
             val top = mutableListOf<Float>()
             repeat(10) { frame(); top += centre().green }
-            assertTrue(top.zipWithNext().all { (a, b) -> b <= a + 0.01f } && top.count { it > 0.02f && it < 0.48f } >= 3, "committed: it fades out over 100 ms: $top")
+            assertTrue(top.zipWithNext().all { (a, b) -> b <= a + 0.01f } && top.count { it > 0.02f && it < 0.48f } >= 3, "committed: it fades out over 150 ms: $top")
             mainClock.autoAdvance = true
             waitForIdle()
             assertEquals(Route.Today, nav.top.route)
@@ -411,8 +415,8 @@ class BackGestureUiTest {
             back.commit!!()
             assertEquals(Route.Today, nav.top.route)
             assertTrue(!state.back.active, "never held: it ends as a plain pop, not as a commit from where it is")
-            repeat(6) { frame() }
-            assertTrue(pixel(5, 200).green > 0.2f, "96 ms in: the old screen is leaving at its own size (${pixel(5, 200)})")
+            repeat(3) { frame() }
+            assertTrue(corner().green > 0.2f, "48 ms in: the old screen is leaving at its own size (${corner()})")
             mainClock.autoAdvance = true
             waitForIdle()
             assertTrue(centre().red > 0.98f && centre().green < 0.02f && !state.parked)

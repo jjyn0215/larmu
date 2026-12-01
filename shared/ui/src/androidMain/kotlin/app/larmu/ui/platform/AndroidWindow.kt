@@ -37,7 +37,7 @@ fun ComponentActivity.enableLarmuEdgeToEdge(lightSky: Boolean = false) {
  * Keeps the bar icons readable when the sky changes between light (day) and dark — half-way through the sky's change, when
  * its contrast turns (design: the status bar ink follows `--ink` as the sky moves), not at its start. There the window
  * relayout it takes landed on the first frames of the screen change that turned the sky (the editor of another hour's alarm)
- * and held the card's time where it was while its morph ran out (redroid 2026-11-30: ~280 → ~165 ms held without it).
+ * and held them (redroid 2026-11-30: ~280 → ~165 ms held without it).
  * The first one, at start, applies at once.
  */
 @Composable

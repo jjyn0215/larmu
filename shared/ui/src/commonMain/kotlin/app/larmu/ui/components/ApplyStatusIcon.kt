@@ -74,7 +74,9 @@ fun ApplyState.toApplyStatus(): ApplyStatus = when (this) {
  * Orbit ring (css `.st`, viewBox 20): dashed when queued, a quarter/half arc with a sun when saved/delivered, full ring
  * and check when applied, `!` when failed, a bare ring when off, a thinner grey ring when not confirmed yet.
  * Named by its state ([label] null = decorative, e.g. inside a status line that already says it). State changes animate:
- * arc 260 ms, sun 200 ms (180 delay), check 300 ms (160 delay), pulse 420 ms; reduced motion jumps.
+ * arc 260 ms, sun 200 ms (180 delay), check 300 ms (160 delay), pulse 420 ms; reduced motion jumps. Only a change does: drawn
+ * first with its screen it is as it is (2026-12-01 사용자 결정: nothing on a screen moves on its own as it comes in — an
+ * applied icon pulsed half a second after every screen it is on had opened).
  */
 @Composable
 fun ApplyStatusIcon(status: ApplyStatus, modifier: Modifier = Modifier, size: Dp = 20.dp, label: String? = stringResource(status.label)) {
@@ -84,8 +86,11 @@ fun ApplyStatusIcon(status: ApplyStatus, modifier: Modifier = Modifier, size: Dp
     val arc = remember { Animatable(status.progress) }
     val check = remember { Animatable(if (status == ApplyStatus.APPLIED) 1f else 0f) }
     val pulse = remember { Animatable(1f) }
+    val drawn = remember { arrayOf(status) } // the state the icon was last drawn in
     LaunchedEffect(status, reduce) {
-        if (reduce) {
+        val changed = drawn[0] != status
+        drawn[0] = status
+        if (reduce || !changed) {
             arc.snapTo(status.progress); check.snapTo(if (status == ApplyStatus.APPLIED) 1f else 0f); return@LaunchedEffect
         }
         if (status == ApplyStatus.APPLIED && check.value < 1f) check.snapTo(0f)

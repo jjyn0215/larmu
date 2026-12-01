@@ -112,8 +112,6 @@ import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.nav.AppEntry
 import app.larmu.ui.nav.EntryOutcome
 import app.larmu.ui.nav.LarmuNavHost
-import app.larmu.ui.nav.SharedTransitionHost
-import app.larmu.ui.nav.SharedKeys
 import app.larmu.ui.nav.NavEntry
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
@@ -224,8 +222,7 @@ fun LarmuApp(
             LarmuTheme(preview.stage ?: SkyStage.ofMinute(minute.value), prefs.theme ?: mode, reduceMotion, direction = preview.direction, fontFamily = fontFamily) {
                 inTheme()
                 CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock, LocalSkyPreview provides preview) {
-                    // One shared transition scope over screens and overlays: the FAB (overlay) can morph into a screen's dial.
-                    SharedTransitionHost { LarmuRoot { Shell(navigator, entry, onEntry) } }
+                    LarmuRoot { Shell(navigator, entry, onEntry) }
                 }
             }
         }
@@ -382,9 +379,9 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
                     arriving = arriving,
                     preview = host.tabPreview(navigator.top),
                     fab = {
-                        // Its morph into the new alarm's dial goes only that way (2026-11-30 decision: none back on save or close).
+                        // Pressed, it goes with its screen as the bar does (2026-12-01 사용자 결정: no morph into the dial).
                         Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime),
-                            sharedKey = SharedKeys.NEW_DIAL, morphing = top.route == Route.Edit(), arriving = arriving, modifier = Modifier.align(Alignment.CenterEnd))
+                            arriving = arriving, modifier = Modifier.align(Alignment.CenterEnd))
                     },
                 )
             }

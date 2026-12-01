@@ -1,10 +1,6 @@
 package app.larmu.ui.editor
 
-import app.larmu.ui.nav.sharedNavMorph
-import app.larmu.ui.nav.sharedNavBounds
 import app.larmu.ui.nav.LocalNavEntryOnTop
-import app.larmu.ui.nav.SharedKeys
-import app.larmu.ui.nav.ShareWay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -224,9 +220,8 @@ fun EditorScreen(
         ) {
             LarmuButton(stringResource(Res.string.common_save), { model.save(defaultTitle) }, size = ButtonSize.SMALL, enabled = draft != null)
         }
-        // Until the draft is read: the alarm as its card has it (a new one: the defaults), in the same sections — so the card's
-        // time, or the FAB, has the editor's to become from the first frame and goes on becoming it when the draft comes: one
-        // node, only its content changes (design `data-vt-time` · `data-vt-dial`; review round 2). Edits wait for the draft.
+        // Until the draft is read: the alarm as its card has it (a new one: the defaults), in the same sections — the screen comes
+        // in whole from the first frame and only its content changes when the draft comes (review round 2). Edits wait for it.
         val listed = remember(item, zone) { item?.asListed() ?: if (alarmId == null) Draft.new(zone) else null }
         val shown = draft ?: listed
         if (shown != null) {
@@ -314,14 +309,11 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
     var keyboard by rememberSaveable { mutableStateOf(false) }
     val next = remember(rule, wall.now) { previewRings(rule, wall.now, 1).firstOrNull() }
     val ringsIn = next?.let { LarmuText.edit_ringsIn(`when` = remainText(it.at, wall.now)).resolve() }
-    // The card's time becomes this time; a new alarm's dial grows out of 오늘's FAB (design `shareOf`: time / dial).
-    val sharedTime = draft.alarmId?.let { Modifier.sharedNavMorph(SharedKeys.time(it)) } ?: Modifier
-    val sharedDial = if (draft.alarmId == null) Modifier.sharedNavBounds(SharedKeys.NEW_DIAL, way = ShareWay.IN, zIndex = 1f) else Modifier // over the FAB's surface, which it grows out of
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (locked) {
             Dial24(wall.minuteOfDay, draft.minuteOfDay, showArc = true, h24 = format.h24, size = if (big) 236.dp else 280.dp, modifier = Modifier.semantics(mergeDescendants = true) {}) {
                 if (!big) Caption(stringResource(Res.string.edit_ringAt))
-                BigTime(draft.time, Numeral.DIAL, sharedTime.padding(top = 2.dp, bottom = 4.dp), format)
+                BigTime(draft.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
                 if (!big && ringsIn != null) AppText(ringsIn, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             }
             if (big && ringsIn != null) AppText(ringsIn, Modifier.padding(top = 8.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
@@ -338,10 +330,9 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
                 size = if (big) 236.dp else 280.dp,
                 label = stringResource(Res.string.edit_dialA11y),
                 valueText = spokenTime(draft.time),
-                modifier = sharedDial,
             ) {
                 if (!big) Caption(stringResource(Res.string.edit_ringAt))
-                BigTime(draft.time, Numeral.DIAL, sharedTime.padding(top = 2.dp, bottom = 4.dp), format)
+                BigTime(draft.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
                 if (!big && ringsIn != null) AppText(ringsIn, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
             }
             if (big && ringsIn != null) AppText(ringsIn, Modifier.padding(top = 8.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)

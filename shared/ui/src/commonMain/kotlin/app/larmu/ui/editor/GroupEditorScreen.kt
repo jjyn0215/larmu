@@ -179,7 +179,7 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
                 if (alarm != null && mine != null) DraftNotes(alarm, kept, offlineAdmin = admin && !online, onDrop = model::dropDraft)
                 // The dial's kind by the role alone (an Admin's turns, a member's only shows): it must not change as the alarm comes
-                // in, or the time would become another node mid-morph. Changes wait for the schedule (updateSchedule needs it).
+                // in, or the time would be swapped for another node mid-change. Changes wait for the schedule (updateSchedule needs it).
                 TimeSection(draft, rule, model::updateSchedule, locked = !admin)
                 if (alarm != null && mine != null) {
                     DaysSection(draft, model::updateSchedule, locked = !editing)
