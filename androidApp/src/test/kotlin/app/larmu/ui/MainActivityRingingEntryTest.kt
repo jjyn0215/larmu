@@ -1,0 +1,85 @@
+package app.larmu.ui
+
+import android.content.ContentProvider
+import android.content.Context
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import app.larmu.MainActivity
+import app.larmu.engine.AlarmActivity
+import app.larmu.engine.EngineHost
+import app.larmu.engine.RingRequest
+import app.larmu.engine.RingingEntry
+import app.larmu.engine.RingingMode
+import app.larmu.engine.RingingRegistry
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * P0 2026-12-02 (S24+, notifications not allowed): the ring had sound and no screen, and opening the app did not lead to it —
+ * the service only switched to the ringing screen when the app was in front as the ring began. Now the app's screen hands
+ * over to the ringing screen whenever it comes to the front while something rings, and when a ring starts while it is there.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivityRingingEntryTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Before fun resources() {
+        @Suppress("UNCHECKED_CAST")
+        val provider = Class.forName("org.jetbrains.compose.resources.AndroidContextProvider") as Class<ContentProvider>
+        Robolectric.setupContentProvider(provider, "${context.packageName}.resources.AndroidContextProvider")
+    }
+
+    @After fun reset() {
+        RingingRegistry.rings.value.forEach { RingingRegistry.remove(it.request.occurrenceId) }
+        EngineHost.resetForTest(); AndroidAlarmsPort.resetForTest(); AndroidAppSettings.resetForTest()
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun ring(id: String, until: Instant = Clock.System.now() + 10.minutes, limited: Boolean = false) {
+        val now = Clock.System.now()
+        val request = RingRequest(occurrenceId = id, alarmId = "alarm-$id", cycleId = "cycle-$id", plannedAt = now, startedAt = now, ringUntil = until,
+            mode = RingingMode.SOUND, snoozeMinutes = 5, snoozeAllowed = true, dismissScopeGroup = false, snoozeScopeGroup = false, title = null, resumed = false)
+        RingingRegistry.put(RingingRegistry.ActiveRing(request, limited))
+    }
+
+    @Test fun openingTheAppWhileSomethingRingsShowsTheRingingScreen() {
+        ring("o1") // rang in the background: no screen came up (no notification), the app is opened afterwards
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        idle()
+        assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className)
+        // Back in front (the ringing screen went to the background, the ring goes on): the ringing screen again.
+        controller.pause().stop().restart().start().resume()
+        idle()
+        assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className)
+    }
+
+    @Test fun aRingThatStartsWhileTheAppIsInFrontShowsTheRingingScreen() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        idle()
+        assertNull(shadowOf(controller.get()).nextStartedActivity, "nothing rings: the app stays")
+        ring("o2", limited = true) // also a limited ring (no FGS), which the service never switched to
+        idle()
+        assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className)
+    }
+
+    @Test fun aRingPastItsDeadlineDoesNotOpenIt() {
+        ring("o3", until = Clock.System.now() - 1.minutes, limited = true) // waits for the reconcile to close it
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        idle()
+        assertNull(shadowOf(controller.get()).nextStartedActivity)
+        assertEquals(emptyList(), RingingEntry.ringing(RingingRegistry.rings.value, Clock.System.now()))
+    }
+}

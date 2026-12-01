@@ -108,6 +108,7 @@ import app.larmu.ui.format.longDateText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.readiness.HeardSheet
 import app.larmu.ui.readiness.ReadinessSheet
+import app.larmu.ui.readiness.RingReadinessAskEffect
 import app.larmu.ui.glass.glass
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.nav.AppEntry
@@ -320,6 +321,8 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
     // The account path (A6): which sheet shows, and where it goes once signed in.
     var accountStep by rememberSaveable { mutableStateOf(AccountStep.NONE) }
     var accountThen by rememberSaveable { mutableStateOf(AccountThen.STAY) }
+    // Signed in during this session: Android's notification prompt follows (RingReadinessAsk, P0 2026-12-02).
+    var signedInNow by rememberSaveable { mutableStateOf(false) }
     val resources = rememberResourceEnvironment()
     val wall = LocalWallClock.current
     val format = rememberTimeFormat()
@@ -384,9 +387,20 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
             }
         }
         ReadinessAndTest(shell, readiness, { readiness = it }, startTest, say)
+        // P0 2026-12-02: the notification prompt once alarms ring here or right after sign-in; the readiness sheet when the
+        // account brings one while notifications or full-screen alerts are off (a ring would show no screen).
+        RingReadinessAskEffect(
+            readiness = shell.readiness.collectAsStateWithLifecycle().value,
+            items = ports.alarms.alarms.collectAsStateWithLifecycle().value,
+            signedIn = signedInNow,
+            atRoot = top.route.isTab && readiness == ReadinessSheetMode.CLOSED && accountStep == AccountStep.NONE,
+            onPrompt = { ports.permissions.openFix(ReadinessIssue.NOTIFICATIONS) },
+            onSheet = { readiness = ReadinessSheetMode.OPEN },
+        )
         AccountEndedDialog()
         AccountSheets(accountStep, { accountStep = it }, signIn,
             onSignedIn = { moved ->
+                signedInNow = true
                 ports.settings.setOnboarded() // design `finishLogin`: signed in is past the first start
                 when (accountThen) {
                     AccountThen.TODAY -> navigator.enter(Route.Today)
