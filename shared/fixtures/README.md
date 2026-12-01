@@ -21,6 +21,7 @@ Gradle `generateFixtures`가 JSON 원문 UTF-8 바이트를 hex 청크로 common
 | reconsent.json | 오프라인 재동의 CAS: 철회 응답 revision = R0 + 실제로 꺼진 종류 수일 때만 새 base, 아니면 거절·서버 값 채택(OFF·SELF·서버 epoch, 출처 SNAPSHOT), 서버 ConsentPolicy 모사(m4-api-gap 2.3-2, D6), 기기 쪽 임시 동의 전이(LocalConsent 철회·임시 켜기·철회 응답 뒤에만 CAS·수락·거절 채택·409 채택) | 손계산 |
 | revision.json | revision/epoch guard·삭제 high-watermark·CAS 편집·멱등 receipt·버전 보존 (6.4) | 손계산 |
 | succession.json | 소유권 자동 승계: Admin → Member, 가입 순, 삭제 진행 중·30일 이상 미접속 제외(경계 포함), 없으면 보관 (D1) | 손계산 |
+| sound.json | 알람음 id: 묶음 목록과 순서, 기본음과 대체음, 쓰기 허용(known)과 보존(형식), 플랫폼별 재생 해석, 데스크톱 자원 경로 (sound-plan) | 손계산 |
 | protocol.json | 봉투/본문 wire 바이트·FCM data·3,500B 경계·hint 강등·decimal-string·수신 검증·우선순위·targetUserIds 거부·미지 필드 전방 호환 (7.3, FR-028) | reference.py(명시 필드 순서로 직렬화) |
 
 `python3 -I shared/fixtures/tools/reference.py`는 생성 대상 파일을 다시 쓰고 wallTimeToUtc를 검사한다. 결과 diff가 없어야 한다.

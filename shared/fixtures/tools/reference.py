@@ -315,7 +315,7 @@ def upsert_payload(title, own_states=1, effects=1):
                                "zoneId": "America/Argentina/Buenos_Aires", "startDate": "2026-10-01", "endDate": "2027-12-31", "enabled": True}}
     participation = {"alarmId": A1, "userId": U1, "optedIn": True, "revision": "12", "membershipEpoch": "7", "snoozeMinutes": 15,
                      "dismissScope": "CONSENTED_GROUP", "snoozeScope": "CONSENTED_GROUP", "allowRemoteDismiss": True, "allowRemoteSnooze": True,
-                     "dismissConsentEpoch": "5", "snoozeConsentEpoch": "6"}
+                     "dismissConsentEpoch": "5", "snoozeConsentEpoch": "6", "sound": "larmu_electronic_alarm"}  # the longest sound id
     binding = {"deviceId": D1, "alarmId": A1, "enabled": True, "revision": "2"}
     own = [{"occurrenceId": OCC1, "kind": "SNOOZED", "snoozeUntil": "2026-10-12T22:15:00Z", "ownSnoozeCount": 1, "remoteSnoozeCount": 1,
             "revision": "8", "actionAt": "2026-10-12T22:00:00.123Z", "lastActionId": ACT1}] * own_states

@@ -3,6 +3,7 @@ package app.larmu.shared.protocol
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.MemberStatus
 import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.ResponseVisibility
@@ -451,6 +452,8 @@ data class ParticipationUpdate(
     val allowRemoteSnooze: Boolean,
     @Serializable(DecimalLongSerializer::class) val baseRevision: Long,
     val consentConfirmed: Boolean = false,
+    /** A new [app.larmu.shared.domain.AlarmSound] id; null (or absent, an older client) keeps the sound as it is. */
+    val sound: String? = null,
 ) {
     fun allows(type: ActionType) = if (type == ActionType.DISMISS) allowRemoteDismiss else allowRemoteSnooze
     fun scope(type: ActionType) = if (type == ActionType.DISMISS) dismissScope else snoozeScope
@@ -571,6 +574,8 @@ data class RingPlanItem(
     val dismissScope: ActionScope,
     val snoozeScope: ActionScope,
     val remoteStopped: RingPlanRemoteStop? = null,
+    /** The caller's sound for this alarm ([app.larmu.shared.domain.AlarmSound]); the browser plays the fallback for one it cannot. */
+    val sound: String = AlarmSound.DEFAULT,
 )
 
 /** A valid group command on the caller's occurrence (W-D1): DISMISS stops it, SNOOZE rings again at [until]. */
