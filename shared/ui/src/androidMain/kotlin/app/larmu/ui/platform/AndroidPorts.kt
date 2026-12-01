@@ -122,9 +122,11 @@ class AndroidHaptics(private val view: View) : Haptics {
 
 /**
  * Fixing a readiness check (A2, A1 review L3): Android's notification prompt while it still asks, otherwise the system
- * screen for that check (exact alarms, notification or channel settings, full-screen intent, sound, battery
- * optimization list — no direct exemption request, PRD 5.2 — and Do Not Disturb). A missing screen (some makers) falls
- * back to the app's details, then to Settings. Nothing waits for a result: the shell reads the state again on resume.
+ * screen for that check, Larmu's own where Android has one (exact alarms, notification or channel settings, full-screen
+ * intent, battery: the app's details — Samsung 배터리 > 제한 없음, AOSP 앱 배터리 사용량 > 제한 없음 — before the
+ * optimization list; no direct exemption request, PRD 5.2), sound and Do Not Disturb otherwise. Lists and pages get the
+ * Settings highlight extra (ignored where unsupported). A missing screen (some makers) falls back to the app's details,
+ * then to Settings. Nothing waits for a result: the shell reads the state again on resume.
  */
 class AndroidPermissions(
     private val activity: Activity,
@@ -132,8 +134,7 @@ class AndroidPermissions(
     private val ringingChannel: String? = null,
 ) : PermissionPort {
     override fun openFix(check: ReadinessIssue): Boolean {
-        val pkg = Uri.parse("package:${activity.packageName}")
-        val screen: Intent? = when (check) {
+        val screens: List<Intent> = when (check) {
             ReadinessIssue.NOTIFICATIONS -> {
                 if (askNotifications != null && canPrompt()) {
                     markNotificationsAsked(activity)
@@ -142,17 +143,12 @@ class AndroidPermissions(
                 }
                 val manager = activity.getSystemService(NotificationManager::class.java)
                 val channel = ringingChannel?.let { manager.getNotificationChannel(it) }
-                if (manager.areNotificationsEnabled() && channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
-                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel.id)
-                } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                val offChannel = channel?.takeIf { manager.areNotificationsEnabled() && it.importance == NotificationManager.IMPORTANCE_NONE }
+                fixScreens(check, activity.packageName, Build.VERSION.SDK_INT, offChannel?.id)
             }
-            ReadinessIssue.EXACT_ALARM -> if (Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg) else null
-            ReadinessIssue.FULL_SCREEN_INTENT -> if (Build.VERSION.SDK_INT >= 34) Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg) else null
-            ReadinessIssue.ALARM_VOLUME -> Intent(Settings.ACTION_SOUND_SETTINGS)
-            ReadinessIssue.BATTERY_OPTIMIZATION -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            ReadinessIssue.DO_NOT_DISTURB -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+            else -> fixScreens(check, activity.packageName, Build.VERSION.SDK_INT)
         }
-        return start(screen) || start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)) || start(Intent(Settings.ACTION_SETTINGS))
+        return screens.any { start(it) }
     }
 
     /** The runtime prompt still shows: API 33+, not granted, and never asked or Android wants a second ask (rationale). */
@@ -173,6 +169,35 @@ class AndroidPermissions(
     }
 
     companion object {
+        /** Settings' search-highlight extras (AOSP `SettingsActivity`; makers that ignore them still open the screen). */
+        private const val HIGHLIGHT = ":settings:fragment_args_key"
+        private const val HIGHLIGHT_ARGS = ":settings:show_fragment_args"
+
+        private fun Intent.highlight(key: String): Intent =
+            putExtra(HIGHLIGHT, key).putExtra(HIGHLIGHT_ARGS, android.os.Bundle().apply { putString(HIGHLIGHT, key) })
+
+        /**
+         * The screens to try for [check], in order, ending with the app's details and Settings: the closest to Larmu's own
+         * setting first. [offChannel]: the ringing channel when only it is turned off.
+         */
+        fun fixScreens(check: ReadinessIssue, packageName: String, sdk: Int, offChannel: String? = null): List<Intent> {
+            val pkg = Uri.parse("package:$packageName")
+            val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
+            val own: List<Intent> = when (check) {
+                ReadinessIssue.NOTIFICATIONS -> listOf(
+                    if (offChannel != null) Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, offChannel)
+                    else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                )
+                ReadinessIssue.EXACT_ALARM -> if (sdk >= 31) listOf(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)) else emptyList()
+                ReadinessIssue.FULL_SCREEN_INTENT -> if (sdk >= 34) listOf(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)) else emptyList()
+                // Larmu's details hold its battery choice on Samsung and AOSP 12+; the list (highlighted on Larmu) where they do not open.
+                ReadinessIssue.BATTERY_OPTIMIZATION -> listOf(details, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).highlight(packageName))
+                ReadinessIssue.ALARM_VOLUME -> listOf(Intent(Settings.ACTION_SOUND_SETTINGS).highlight("alarm_volume"))
+                ReadinessIssue.DO_NOT_DISTURB -> listOf(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS))
+            }
+            return (own + details + Intent(Settings.ACTION_SETTINGS)).distinctBy { listOf(it.action, it.dataString) }
+        }
+
         private const val PREFS = "larmu.permissions"
         private const val NOTIFICATIONS_ASKED = "notifications_asked"
 
