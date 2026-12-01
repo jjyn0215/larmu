@@ -29,6 +29,10 @@ test.describe('deploy Caddyfile on the built app', () => {
   test.skip(!CADDY || !existsSync(join(dist, 'index.html')), 'needs LARMU_CADDY and a build (pnpm build)');
   let caddy: ChildProcess | null = null;
   let upstream: Server | null = null;
+  /** The project's Firebase Hosting stand-in behind /__/auth and /__/firebase, and what reached it. */
+  let firebase: Server | null = null;
+  let firebaseHost = '';
+  const firebaseSeen: { url: string; headers: Record<string, string | string[] | undefined> }[] = [];
   let dir = '';
 
   test.beforeAll(async () => {
@@ -39,13 +43,22 @@ test.describe('deploy Caddyfile on the built app', () => {
     });
     await new Promise<void>((resolve) => upstream!.listen(0, '127.0.0.1', resolve));
     const upstreamPort = (upstream.address() as AddressInfo).port;
+    firebase = createServer((req, res) => {
+      firebaseSeen.push({ url: req.url ?? '', headers: req.headers });
+      res.writeHead(200, { 'content-type': req.url?.endsWith('.json') ? 'application/json' : 'text/html', 'cache-control': 'public, max-age=1800', 'x-upstream': 'firebase' })
+        .end(req.url?.endsWith('.json') ? '{"projectId":"example-project"}' : '<html><script src="/__/auth/handler.js"></script></html>');
+    });
+    await new Promise<void>((resolve) => firebase!.listen(0, '127.0.0.1', resolve));
+    firebaseHost = `127.0.0.1:${(firebase.address() as AddressInfo).port}`;
     dir = mkdtempSync(join(tmpdir(), 'larmu-caddy-'));
     const config = readFileSync(join(web, '../deploy/Caddyfile'), 'utf8').replace('\n:80 {', `\nhttp://127.0.0.1:${PORT} {`)
       .replace('reverse_proxy server:{$SERVER_PORT:8080}', 'reverse_proxy 127.0.0.1:{$SERVER_PORT:8080}')
-      .replace('\n:8081 {', `\nhttp://127.0.0.1:${TUNNEL_PORT} {`).replace('servers :8081 {', `servers :${TUNNEL_PORT} {`).replaceAll('root * /srv', `root * ${dist}`);
+      .replace('\n:8081 {', `\nhttp://127.0.0.1:${TUNNEL_PORT} {`).replace('servers :8081 {', `servers :${TUNNEL_PORT} {`).replaceAll('root * /srv', `root * ${dist}`)
+      // The Firebase Hosting upstream is HTTPS in production; here the stand-in speaks plain HTTP.
+      .replace('reverse_proxy https://{$LARMU_FIREBASE_AUTH_UPSTREAM}', `reverse_proxy http://${firebaseHost}`);
     writeFileSync(join(dir, 'Caddyfile'), config);
     caddy = spawn(CADDY!, ['run', '--config', join(dir, 'Caddyfile'), '--adapter', 'caddyfile'],
-      { env: { ...process.env, LARMU_FIREBASE_AUTH_DOMAIN: AUTH_DOMAIN, SERVER_PORT: String(upstreamPort), XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir }, stdio: 'ignore' });
+      { env: { ...process.env, LARMU_FIREBASE_AUTH_DOMAIN: AUTH_DOMAIN, LARMU_FIREBASE_AUTH_UPSTREAM: 'example-project.firebaseapp.com', SERVER_PORT: String(upstreamPort), XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir }, stdio: 'ignore' });
     for (let k = 0; k < 50; k++) {
       try { if ((await fetch(BASE + '/')).ok) return; } catch { /* starting */ }
       await new Promise((r) => setTimeout(r, 200));
@@ -55,6 +68,7 @@ test.describe('deploy Caddyfile on the built app', () => {
   test.afterAll(() => {
     caddy?.kill(); // this test's own process only
     upstream?.close();
+    firebase?.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -96,6 +110,33 @@ test.describe('deploy Caddyfile on the built app', () => {
     } finally {
       renameSync(join(dist, 'scheme.js.off'), join(dist, 'scheme.js'));
     }
+  });
+
+  test('Google sign-in on our domain: /__/auth and /__/firebase go to the Firebase upstream as its own host, with nothing of ours', async ({ request }) => {
+    firebaseSeen.length = 0;
+    const sent = { Cookie: 'larmu_session=secret-session', 'CF-Connecting-IP': '203.0.113.9', 'X-Forwarded-For': '198.51.100.7' };
+    const handler = await request.get(BASE + '/__/auth/handler?apiKey=k&appName=%5BDEFAULT%5D', { headers: sent });
+    expect(handler.status()).toBe(200);
+    expect(await handler.text()).toContain('/__/auth/handler.js'); // the upstream's page, not the app's
+    expect(handler.headers()['x-upstream']).toBe('firebase');
+    expect(handler.headers()['content-security-policy']).toBeUndefined(); // our CSP would break the handler's own scripts
+    expect(handler.headers()['cache-control']).toBe('public, max-age=1800'); // the upstream's caching, not our no-cache
+    const init = await request.get(BASE + '/__/firebase/init.json');
+    expect(await init.json()).toEqual({ projectId: 'example-project' });
+    expect(firebaseSeen.map((r) => r.url)).toEqual(['/__/auth/handler?apiKey=k&appName=%5BDEFAULT%5D', '/__/firebase/init.json']);
+    const first = firebaseSeen[0]!.headers;
+    expect(first.host).toBe(firebaseHost); // the upstream's own host name (Firebase Hosting routes on it)
+    expect(first.cookie).toBeUndefined(); // our session never leaves for Google's hosting
+    expect(first['cf-connecting-ip']).toBeUndefined();
+    expect(first['x-forwarded-for']).toBeUndefined();
+    // On the tunnel listener the answer still gets HSTS, and nothing else of ours.
+    const tunnel = await request.get(TUNNEL + '/__/auth/iframe');
+    expect(tunnel.headers()['strict-transport-security']).toBe('max-age=31536000');
+    expect(tunnel.headers()['content-security-policy']).toBeUndefined();
+    // Everything else is unchanged: the app's page with our CSP, a path merely starting alike is the app.
+    const page = await request.get(BASE + '/__/other');
+    expect(await page.text()).toContain('<div id="root">');
+    expect(page.headers()['content-security-policy']).toContain(`frame-src https://${AUTH_DOMAIN}`);
   });
 
   test('web v2: the public site answers with its own pages, every other address with the app (noindex)', async ({ request }) => {

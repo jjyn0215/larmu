@@ -13,7 +13,9 @@
 # Response headers of the web app (W13, m4-m5-plan P6/W3·W4 notes). The bundle has no inline script or style attribute
 # string (styles set through the CSSOM are not affected), its timer Worker is a same-origin module, and the API and its SSE
 # stream are same-origin. Google sign-in (Firebase popup) needs Google's API script, the project's auth domain in a hidden
-# frame and the Identity Toolkit / Secure Token endpoints: LARMU_FIREBASE_AUTH_DOMAIN (deploy/.env) is that auth domain.
+# frame and the Identity Toolkit / Secure Token endpoints: LARMU_FIREBASE_AUTH_DOMAIN (deploy/.env) is that auth domain —
+# larmu.app itself once its /__/auth proxy (below) is in use, which on larmu.app is 'self' but not on the Tailscale origin, so the
+# variable stays.
 (web_headers) {
     header {
         Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://{$LARMU_FIREBASE_AUTH_DOMAIN}; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -25,6 +27,21 @@
 # The site, served on both listeners. {args[0]} is the client address the API sees as its single X-Forwarded-For entry: the API
 # trusts only the last entry (rate limits, review M-1), and this replaces whatever the client sent.
 (site) {
+    # Google sign-in on our own domain (Firebase “redirect best practices”, option 3): the auth handler and its config come
+    # from the project's Firebase Hosting (LARMU_FIREBASE_AUTH_UPSTREAM, e.g. letsalarm-dev.firebaseapp.com), so the sign-in
+    # window shows larmu.app instead of the project's name. Not the web app: none of web_headers (the handler page brings its
+    # own scripts and policy) and the upstream's own caching. Nothing of ours goes there: no cookie (the session), no client
+    # address headers.
+    @firebase_auth path /__/auth/* /__/firebase/*
+    handle @firebase_auth {
+        reverse_proxy https://{$LARMU_FIREBASE_AUTH_UPSTREAM} {
+            header_up Host {upstream_hostport}
+            header_up -Cookie
+            header_up -CF-Connecting-IP
+            header_up -X-Forwarded-For
+            header_up -X-Forwarded-Host
+        }
+    }
     handle /api/* {
         reverse_proxy server:{$SERVER_PORT:8080} {
             flush_interval -1

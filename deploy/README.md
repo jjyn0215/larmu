@@ -432,6 +432,51 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
    `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
 
+## Google 로그인 도메인 — `larmu.app/__/auth` (2026-12-01, 배포 전)
+
+웹 Google 로그인 창에 Firebase 프로젝트 주소(`letsalarm-dev.firebaseapp.com`)가 그대로 보였다. Firebase의 [리디렉션 권장안](https://firebase.google.com/docs/auth/web/redirect-best-practices) 3번(자체 도메인에서 `/__/auth` 프록시)을 따라 auth 도메인을 `larmu.app`으로 옮긴다.
+
+- **Caddy**: `/__/auth/*`와 `/__/firebase/*`를 `https://{$LARMU_FIREBASE_AUTH_UPSTREAM}`(Firebase Hosting)으로 프록시한다.
+  - `Host`는 업스트림 호스트로 바꿔 보낸다.
+  - 세션 쿠키, `CF-Connecting-IP`, `X-Forwarded-For`는 보내지 않는다.
+  - 이 경로에는 `web_headers`(CSP 등)를 붙이지 않는다. 핸들러 페이지가 자체 스크립트와 정책을 쓰기 때문이다. 캐시 헤더도 업스트림 것을 그대로 쓴다.
+  - 터널 리스너(`:8081`)의 HSTS는 이 경로에도 붙는다. 다른 경로는 바뀌지 않는다. Caddy e2e가 모의 업스트림으로 이것을 확인한다.
+- **`.env`**: 새 필수값 `LARMU_FIREBASE_AUTH_UPSTREAM=letsalarm-dev.firebaseapp.com`이 생겼다. 없으면 `compose config`와 `up`이 멈춘다.
+  - `LARMU_FIREBASE_AUTH_DOMAIN`은 웹 빌드와 같은 값인 `larmu.app`으로 바꾼다.
+  - CSP `frame-src https://larmu.app`은 larmu.app에서는 `'self'`와 같다. 하지만 Tailscale 주소(`http://100.89.229.73`)에서는 다른 출처라 변수와 함께 남긴다.
+- **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build`로 빌드한다. 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
+  - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
+
+### 사용자 콘솔 작업 (배포 전에 먼저)
+
+- [ ] (a) Google Cloud 콘솔 → Google Auth Platform → 브랜딩
+  - 앱 이름: `Larmu`
+  - 로고: [firebase/larmu-logo-120.png](firebase/larmu-logo-120.png)(새벽 자명종, 120×120 PNG)
+  - 사용자 지원 이메일: 운영 연락처
+  - 앱 도메인
+    - 홈: `https://larmu.app`
+    - 개인정보처리방침: `https://larmu.app/privacy`
+    - 서비스 약관: `https://larmu.app/terms`
+  - 승인된 도메인: `larmu.app`
+  - 로고를 바꾸면 Google 확인이 필요할 수 있다. 확인 전에는 로고 없이 이름만 보일 수 있다.
+- [ ] (b) Google Cloud 콘솔 → API 및 서비스 → 사용자 인증 정보 → Firebase가 만든 Web client(“Web client (auto created by Google Service)”)
+  - 승인된 JavaScript 원본: `https://larmu.app` 추가
+  - 승인된 리디렉션 URI: `https://larmu.app/__/auth/handler` 추가
+  - 기존 `https://letsalarm-dev.firebaseapp.com/__/auth/handler`는 되돌리기용으로 남긴다.
+- [ ] (c) Firebase 콘솔 → Authentication → 설정 → 승인된 도메인: `larmu.app`이 있는지 확인한다. 없으면 추가한다.
+
+CLI로 (a)의 이름과 리디렉션 URI를 맞출 때는 [firebase/firebase.auth.example.json](firebase/firebase.auth.example.json)을 아래 “Firebase 인증 공급자” 절차대로 쓴다. 로고, 앱 도메인, JavaScript 원본은 콘솔에서만 바꿀 수 있다.
+
+### 운영 전환 순서
+
+1. 위 콘솔 작업 (a)~(c)를 끝낸다. 추가만 하므로 지금 운영에는 영향이 없다.
+2. `.env`에 `LARMU_FIREBASE_AUTH_UPSTREAM=letsalarm-dev.firebaseapp.com`을 넣는다. 이 Caddyfile을 배포하고 caddy만 다시 만든다(`--no-deps`).
+   - 확인: `curl -sI https://larmu.app/__/auth/handler`가 200이고 우리 CSP가 없어야 한다. 본문은 Firebase 핸들러다. 아직 auth 도메인이 firebaseapp라 로그인은 그대로다.
+3. `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`으로 빌드한 웹을 배포한다. `.env`의 `LARMU_FIREBASE_AUTH_DOMAIN=larmu.app`으로 바꾸고 caddy를 다시 만든다.
+4. 확인: 웹 로그인 창 주소가 `larmu.app/__/auth/handler`인지, 동의 화면에 “Larmu”가 보이는지, 로그인, 로그아웃, 재로그인이 되는지 본다. Tailscale 주소에서도 로그인해 본다.
+
+**되돌리기**: 이전 웹 release(auth 도메인 firebaseapp)로 돌리고, `.env`의 `LARMU_FIREBASE_AUTH_DOMAIN`을 `letsalarm-dev.firebaseapp.com`으로 되돌린 뒤 caddy를 다시 만든다. 프록시와 `LARMU_FIREBASE_AUTH_UPSTREAM`, 콘솔에 추가한 항목은 남겨도 해가 없다. 기존 firebaseapp 리디렉션 URI를 지우지 않았으면 바로 돌아간다.
+
 ## Firebase 인증 공급자 (`letsalarm-dev`) — 2026-10-19 Google 활성화
 
 `firebase.json`은 저장소 루트에 두지 않는다. 지원 이메일은 개인정보이기 때문이다. 예시 파일은 [firebase/firebase.auth.example.json](firebase/firebase.auth.example.json)이다.

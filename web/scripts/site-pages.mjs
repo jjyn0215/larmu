@@ -166,7 +166,8 @@ export function sitePages() {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
     const html = req.method === 'GET' && (req.headers.accept ?? '').includes('text/html');
-    if (html && !/\.[a-z0-9]+$/i.test(path) && !path.startsWith('/@') && !path.startsWith('/api/')) {
+    // `/__/` is Firebase's sign-in handler, proxied when the auth domain is this server (vite.config.ts): never the app page.
+    if (html && !/\.[a-z0-9]+$/i.test(path) && !path.startsWith('/@') && !path.startsWith('/api/') && !path.startsWith('/__/')) {
       const dir = path.endsWith('/') ? path : `${path}/`;
       req.url = (pagePaths.has(dir) ? `${dir}index.html` : '/app.html') + url.search;
     }
