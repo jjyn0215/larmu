@@ -68,6 +68,8 @@ class AndroidAdaptersTest {
         assertFalse(AlarmActivity.opensAppAfter("t1", tests, unlocked = true, keyguardLocked = true), "not over the lock screen")
         assertFalse(AlarmActivity.opensAppAfter("t1", emptySet(), unlocked = false, keyguardLocked = true), "before the first unlock")
         assertFalse(AlarmActivity.opensAppAfter(null, tests, unlocked = true, keyguardLocked = false), "it rang out: nobody pressed anything")
+        assertFalse(AlarmActivity.opensAppAfter("t1", tests, unlocked = true, keyguardLocked = false, vibrateOnly = true),
+            "a test rung vibration only is not asked 들렸나요 (2026-12-02): nothing to open the app for")
     }
 
     @Test fun alarmClockPerOccurrenceWithImmutableIdempotentPendingIntent() {
@@ -403,6 +405,8 @@ class AndroidAdaptersTest {
             val channel = manager.getNotificationChannel(posted.channelId)
             assertEquals(mode.sound, channel.sound != null, "${mode.name}: sound only where the mode has it")
             assertEquals(mode.vibration, channel.shouldVibrate(), "${mode.name}: vibration only where the mode has it")
+            // Silent or not, the alarm usage: a channel without attributes vibrates as a notification (muted by 알림 진동 끔, alarms-only DND).
+            assertEquals(android.media.AudioAttributes.USAGE_ALARM, channel.audioAttributes?.usage, "${mode.name}: alarm usage")
             port.stop("occ-$i", StopReason.DISMISS)
         }
         assertEquals(3, RingingMode.entries.map(RingingNotifications::limitedChannel).toSet().size)

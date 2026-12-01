@@ -29,6 +29,8 @@ object RingingNotifications {
     const val CHANNEL_LIMITED_VIBRATE = "alarm_limited_vibrate_v1"
     const val FGS_NOTIFICATION_ID = 1001
     private val LIMITED_VIBRATION = longArrayOf(0, 800, 600, 800)
+    private val ALARM_AUDIO: AudioAttributes =
+        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
 
     /**
      * The limited alert follows how this device rings the alarm (2026-12-02, S24+ 보고 "진동인데 소리도 남"): its sound and
@@ -56,9 +58,9 @@ object RingingNotifications {
                 RingingMode.VIBRATE_ONLY -> R.string.channel_limited_vibrate
             })
             manager.createNotificationChannel(NotificationChannel(limitedChannel(mode), name, NotificationManager.IMPORTANCE_HIGH).apply {
-                if (mode.sound) setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                else setSound(null, null)
+                // No sound for vibrate only, but the alarm usage stays: the channel's attributes are what its vibration is judged by
+                // (null = notification usage, muted by 알림 진동 끔 and by Do Not Disturb that lets only alarms through).
+                setSound(if (mode.sound) RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) else null, ALARM_AUDIO)
                 enableVibration(mode.vibration)
                 if (mode.vibration) vibrationPattern = LIMITED_VIBRATION
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
