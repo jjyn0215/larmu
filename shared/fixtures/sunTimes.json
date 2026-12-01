@@ -1,0 +1,27 @@
+{
+  "description": "Sunrise and sunset placed on the editing dial (2026-12-02 dial decision): local wall time of each, or polar day/night. Places are the zone's tzdb zone.tab position unless lat/lon is given. Expected: sunrise-sunset.org API (tzid, seconds rounded to the minute), cross-checked with timeanddate.com within a minute.",
+  "toleranceMinutes": 2,
+  "cases": [
+    {"name": "seoul-winter", "zone": "Asia/Seoul", "date": "2026-12-02", "sunrise": "2026-12-02T07:29", "sunset": "2026-12-02T17:14"},
+    {"name": "seoul-summer", "zone": "Asia/Seoul", "date": "2026-06-21", "sunrise": "2026-06-21T05:11", "sunset": "2026-06-21T19:57"},
+    {"name": "new-york-before-dst", "zone": "America/New_York", "date": "2026-03-07", "sunrise": "2026-03-07T06:20", "sunset": "2026-03-07T17:54"},
+    {"name": "new-york-dst-starts", "zone": "America/New_York", "date": "2026-03-08", "sunrise": "2026-03-08T07:18", "sunset": "2026-03-08T18:55"},
+    {"name": "new-york-last-dst-day", "zone": "America/New_York", "date": "2026-10-31", "sunrise": "2026-10-31T07:25", "sunset": "2026-10-31T17:54"},
+    {"name": "new-york-dst-ends", "zone": "America/New_York", "date": "2026-11-01", "sunrise": "2026-11-01T06:27", "sunset": "2026-11-01T16:53"},
+    {"name": "reykjavik-sets-after-midnight", "zone": "Atlantic/Reykjavik", "date": "2026-06-21", "sunrise": "2026-06-21T02:55", "sunset": "2026-06-22T00:04"},
+    {"name": "reykjavik-winter", "zone": "Atlantic/Reykjavik", "date": "2026-12-21", "sunrise": "2026-12-21T11:22", "sunset": "2026-12-21T15:29"},
+    {"name": "tromso-equinox", "zone": "Europe/Oslo", "lat": 69.6496, "lon": 18.956, "date": "2026-03-20", "sunrise": "2026-03-20T05:43", "sunset": "2026-03-20T18:01"},
+    {"name": "tromso-midnight-sun", "zone": "Europe/Oslo", "lat": 69.6496, "lon": 18.956, "date": "2026-06-21", "polar": "day"},
+    {"name": "tromso-polar-night", "zone": "Europe/Oslo", "lat": 69.6496, "lon": 18.956, "date": "2026-12-21", "polar": "night"},
+    {"name": "longyearbyen-midnight-sun", "zone": "Arctic/Longyearbyen", "date": "2026-06-21", "polar": "day"},
+    {"name": "longyearbyen-polar-night", "zone": "Arctic/Longyearbyen", "date": "2026-12-21", "polar": "night"},
+    {"name": "auckland-utc-plus-13", "zone": "Pacific/Auckland", "date": "2026-12-02", "sunrise": "2026-12-02T05:55", "sunset": "2026-12-02T20:25"}
+  ],
+  "places": [
+    {"zone": "Asia/Seoul", "position": "+3733+12658"},
+    {"zone": "America/New_York", "position": "+404251-0740023"},
+    {"zone": "America/Port-au-Prince", "position": "+1832-07220"},
+    {"zone": "Etc/UTC", "position": null},
+    {"zone": "UTC", "position": null}
+  ]
+}
