@@ -282,6 +282,22 @@ class TabBarMotionUiTest {
             mainClock.autoAdvance = true
             waitForIdle()
             assertEquals(0f, at(), 0.05f, "committed: on 오늘")
+            // Review 2026-12-01 [3]: a tab chosen while the gesture drags ends the preview with that change — the indicator
+            // goes on from where it is to the chosen tab, never by way of the gesture's tab from the new one.
+            selected = 2
+            waitForIdle()
+            mainClock.autoAdvance = false
+            preview = TabPreview(0) { fraction }
+            fraction = 0.25f
+            repeat(2) { frame() }
+            assertEquals(1.5f, at(), 0.06f)
+            preview = null
+            selected = 1
+            val way = (1..6).map { frame(); at() }
+            assertTrue(way.all { it in 0.9f..1.56f } && way.zipWithNext().all { (a, b) -> b <= a + 0.02f }, "from 1.5 on to 함께 on the tab spring, no jump: $way")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertEquals(1f, at(), 0.05f, "on 함께")
         }
     }
 

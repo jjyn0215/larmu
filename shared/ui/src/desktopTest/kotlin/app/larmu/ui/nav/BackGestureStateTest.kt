@@ -122,6 +122,10 @@ class BackGestureStateTest {
         assertEquals(BackDrive.Settle(settings, today, commit = true), g.drive(today), "a commit settles whatever the stack does next")
         g.clear()
         assertEquals(BackDrive.Follow(today), g.drive(today))
+        // Review 2026-12-01 [1]: a cancel springs back only while the stack stays on the screen it springs back to.
+        val c = BackGestureState().apply { start(settings, today, true); engage = 1f; progress = 0.5f; release(commit = false) }
+        assertEquals(BackDrive.Settle(settings, today, commit = false), c.drive(settings), "a cancel springs back while the stack stays")
+        assertEquals(BackDrive.Follow(today), c.drive(today), "and is dropped, the stack followed at once, when it moves on")
         val first = g.serial
         g.start(settings, today, true)
         assertTrue(g.serial > first, "each gesture's screen under goes below the last one's")

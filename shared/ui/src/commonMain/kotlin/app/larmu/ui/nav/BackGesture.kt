@@ -21,11 +21,20 @@ class NavHostState internal constructor(initial: NavEntry) {
     internal val back = BackGestureState()
 
     /**
-     * The transition is held on a back gesture's target, the screen under composed or on its way (see `LarmuNavHost`). A
-     * release then settles from where the gesture is; a plain change first lets go of it. Before it (no progress came, or it
-     * came with the release — a key, the 3-button bar, an edge handle that reports the release only) a back is a plain pop.
+     * The gesture ([BackGestureState.serial]) the transition is held for — its screen under composed or on its way (see
+     * `LarmuNavHost`); 0: none. A release of that gesture settles from where it is; a plain change first lets go of the
+     * hold. A gesture the host does not hold (no progress came, or it came with the release — a key, the 3-button bar, an
+     * edge handle that reports the release only) ends as a plain pop, or as nothing. By serial, not a flag: while the host
+     * lets go of one gesture (a frame) the next may already have begun and ended, and it is not that one's hold (review
+     * 2026-12-01).
      */
-    internal var parked by mutableStateOf(false)
+    internal var parkedFor by mutableStateOf(0)
+
+    /** The transition is held on some gesture's target. */
+    internal val parked: Boolean get() = parkedFor != 0
+
+    /** The transition is held for the gesture that is dragging now. */
+    internal val holdsGesture: Boolean get() = back.dragging && parkedFor != 0 && parkedFor == back.serial
 
     /** The screen the composition last saw the transition at rest on; null while it changes. */
     internal var composedAtRest by mutableStateOf<NavEntry?>(null)
@@ -55,14 +64,17 @@ class NavHostState internal constructor(initial: NavEntry) {
     }
     private val arrival: () -> Float = { back.reveal }
 
-    /** A back gesture dragging from one tab root to another: the tab it leads to and how far the screens have moved. */
-    val tabPreview: TabPreview?
-        get() {
-            val from = back.from
-            val to = back.target
-            if (back.phase != BackPhase.DRAG || from == null || to == null || !from.isTabRoot || !to.isTabRoot) return null
-            return TabPreview(to.route.tabIndex) { back.drag * BACK_PREVIEW_SHARE }
-        }
+    /**
+     * A back gesture dragging from one tab root to another: the tab it leads to and how far the screens have moved. Only
+     * while the screen it drags is still the stack's top ([stackTop]): a tab chosen meanwhile ends it with that very change —
+     * a frame later the indicator would have gone towards the old gesture's tab from the new one (review 2026-12-01).
+     */
+    fun tabPreview(stackTop: NavEntry): TabPreview? {
+        val from = back.from
+        val to = back.target
+        if (back.phase != BackPhase.DRAG || from == null || to == null || from != stackTop || !from.isTabRoot || !to.isTabRoot) return null
+        return TabPreview(to.route.tabIndex) { back.drag * BACK_PREVIEW_SHARE }
+    }
 }
 
 /** Where a back gesture between tab roots leads ([toward], a tab index) and how far it is ([fraction], 0..1; read while placing). */
@@ -206,10 +218,14 @@ internal class BackGestureState {
         val to = target
         return when {
             leaving == null || to == null -> BackDrive.Follow(top)
+            // A commit has popped the stack itself: it lands whatever the stack does next.
             phase == BackPhase.COMMIT -> BackDrive.Settle(leaving, to, commit = true)
+            // The stack left the screen it drags or springs back to (a tab chosen, a push, a back meanwhile): the gesture is
+            // dropped and the stack followed at once — springing back to the end first kept the old screen up, under a tab
+            // bar already on the new tab, for the spring's ~300 ms (review 2026-12-01).
+            leaving != top -> BackDrive.Follow(top)
             phase == BackPhase.CANCEL -> BackDrive.Settle(leaving, to, commit = false)
-            leaving == top -> BackDrive.Drag(leaving, to)
-            else -> BackDrive.Follow(top) // the stack left the screen it dragged (a tab chosen meanwhile): the gesture is dropped
+            else -> BackDrive.Drag(leaving, to)
         }
     }
 }

@@ -380,7 +380,7 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
                     selected = navigator.currentTab.tabIndex,
                     onSelect = { navigator.selectTab(Route.tabs[it]) },
                     arriving = arriving,
-                    preview = host.tabPreview,
+                    preview = host.tabPreview(navigator.top),
                     fab = {
                         // Its morph into the new alarm's dial goes only that way (2026-11-30 decision: none back on save or close).
                         Fab(fabLabel, { navigator.push(Route.Edit()) }, LarmuIcons.plus, visible = showFab(top.route, todayIsToday = start == StartMode.TODAY, imeVisible = ime),

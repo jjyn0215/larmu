@@ -326,6 +326,119 @@ class BackGestureUiTest {
         }
     }
 
+    /**
+     * Review 2026-12-01 [1]: while a cancelled gesture springs back (~300 ms) the stack may move on — a tab chosen, a push, a
+     * back. The host then drops the gesture and follows the stack at once; it used to spring back to the end first, the old
+     * screen up under a tab bar already on the new tab.
+     */
+    @Test fun whatTheStackDoesWhileACancelSpringsBackIsFollowedAtOnce() {
+        val changes = listOf<Pair<String, (Navigator, FakeBack) -> Unit>>(
+            "a tab chosen" to { nav, _ -> nav.selectTab(Route.History) },
+            "a push" to { nav, _ -> nav.push(Route.Devices) },
+            "a key back" to { _, back -> back.commit!!() },
+        )
+        for ((step, change) in changes) {
+            val nav = Navigator.start()
+            val state = NavHostState(nav.top)
+            host(nav, state = state) { back ->
+                nav.push(Route.Settings)
+                waitForIdle()
+                mainClock.autoAdvance = false
+                drag(back, 1f)
+                back.cancel!!()
+                repeat(2) { frame() }
+                assertTrue(state.back.releasing && state.top.route == Route.Settings && pixel(30, 200).green < 0.5f, "$step: the cancel has only begun to spring back")
+                change(nav, back)
+                repeat(4) { frame() }
+                assertTrue(!state.back.active, "$step: the gesture is dropped")
+                assertEquals(nav.top.route, state.top.route, "$step: the host follows the stack at once, not once the spring has ended")
+                mainClock.autoAdvance = true
+                waitForIdle()
+                assertTrue(composed(nav.top.route) && !composed(Route.Settings), "$step: settled on the stack's top")
+                val want = colors.getValue(nav.top.route)
+                val shows = centre()
+                assertTrue(abs(shows.red - want.red) < 0.02f && abs(shows.green - want.green) < 0.02f && abs(shows.blue - want.blue) < 0.02f, "$step: and it shows ($shows)")
+            }
+        }
+    }
+
+    /**
+     * Review 2026-12-01 [1]: a cancel of a gesture that has moved nothing (the screen under only just composed) has nothing
+     * to spring back or fade, so it ends at once — settling it kept the next gesture out for the settle's 160 ms.
+     */
+    @Test fun aCancelThatMovedNothingEndsAtOnceAndTheNextGestureIsTaken() {
+        val nav = Navigator.start()
+        val state = NavHostState(nav.top)
+        host(nav, state = state) { back ->
+            nav.push(Route.Settings)
+            waitForIdle()
+            mainClock.autoAdvance = false
+            back.progress!!(BackProgress(0.3f, true)); frame()
+            assertTrue(state.holdsGesture && state.back.drag == 0f, "held, and nothing has moved yet")
+            back.cancel!!()
+            assertTrue(!state.back.active, "nothing to undo: the gesture is over with the cancel")
+            back.progress!!(BackProgress(0.1f, true))
+            assertTrue(state.back.dragging, "and the next one is taken, not ignored while the last settles")
+            drag(back, 1f)
+            assertTrue(edge().red > 0.6f && centre().green > 0.98f, "it draws as any other (${edge()})")
+            back.commit!!()
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertEquals(Route.Today, nav.top.route)
+            assertTrue(centre().red > 0.98f && !composed(Route.Settings))
+        }
+    }
+
+    /**
+     * Review 2026-12-01 [2]: the host's hold belongs to one gesture. While it lets go of a dropped gesture's hold (a frame)
+     * the next gesture may begin and end — an edge handle that reports only the release. That one was never held, so it is a
+     * plain pop; read as a flag the old hold made it a gesture's commit.
+     */
+    @Test fun theHoldOfADroppedGestureIsNotTheNextOnes() {
+        val nav = Navigator.start()
+        val state = NavHostState(nav.top)
+        host(nav, state = state) { back ->
+            nav.push(Route.Settings)
+            waitForIdle()
+            mainClock.autoAdvance = false
+            back.progress!!(BackProgress(0.3f, true)); frame()
+            assertTrue(state.holdsGesture && state.back.drag == 0f)
+            back.cancel!!()
+            assertTrue(state.parked && !state.back.active, "dropped; the host still holds its screen under until the next frame")
+            // The next gesture, begun and released in that very frame.
+            back.progress!!(BackProgress(0.7f, true))
+            assertTrue(state.back.dragging && !state.holdsGesture, "the hold is the dropped gesture's, not this one's")
+            back.commit!!()
+            assertEquals(Route.Today, nav.top.route)
+            assertTrue(!state.back.active, "never held: it ends as a plain pop, not as a commit from where it is")
+            repeat(6) { frame() }
+            assertTrue(pixel(5, 200).green > 0.2f, "96 ms in: the old screen is leaving at its own size (${pixel(5, 200)})")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertTrue(centre().red > 0.98f && centre().green < 0.02f && !state.parked)
+        }
+    }
+
+    /**
+     * Review 2026-12-01 [3]: a tab chosen while a gesture drags between tab roots ends the gesture's preview with that very
+     * change — a frame later the indicator would have gone towards the old gesture's tab from the newly selected one.
+     */
+    @Test fun aTabChosenWhileAGestureDragsEndsItsPreviewWithThatChange() {
+        val nav = Navigator.start(Route.History)
+        val state = NavHostState(nav.top)
+        host(nav, state = state) { back ->
+            mainClock.autoAdvance = false
+            drag(back, 0.5f)
+            assertTrue(state.tabPreview(nav.top)?.toward == 0, "기록 → 오늘: the indicator goes with it")
+            nav.selectTab(Route.Together)
+            assertTrue(state.tabPreview(nav.top) == null, "the stack has left the screen it drags: no preview, from this change on")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertEquals(Route.Together, state.top.route)
+            assertTrue(!state.back.active && composed(Route.Together) && !composed(Route.History))
+        }
+    }
+
     /** What the tab bar and the FAB read: the screen shown, a commit bringing it in, and a gesture between tab roots. */
     @Test fun theHostSaysWhatShowsAndHowABackGestureMovesIt() {
         val nav = Navigator.start(Route.History)
@@ -343,13 +456,13 @@ class BackGestureUiTest {
             // 기록 → 오늘: between tab roots, the indicator's way.
             for (i in 1..6) { back.progress!!(BackProgress(i / 6f, true)); frame() }
             repeat(10) { back.progress!!(BackProgress(1f, true)); frame() }
-            val preview = state.tabPreview
+            val preview = state.tabPreview(nav.top)
             assertTrue(preview != null && preview.toward == 0, "a gesture between tab roots leads to 오늘")
             assertEquals(BACK_PREVIEW_SHARE, preview!!.fraction(), 0.001f, "at the end of the drag: the screens' share of the way")
             assertEquals(Route.History, state.top.route, "while it drags the screen shown is the one being left")
             assertTrue(state.arrivingByBack { false } == null)
             back.cancel!!()
-            assertTrue(state.tabPreview == null, "released: the indicator is its own again")
+            assertTrue(state.tabPreview(nav.top) == null, "released: the indicator is its own again")
             assertEquals(Route.History, state.top.route)
             mainClock.autoAdvance = true
             waitForIdle()
@@ -357,7 +470,7 @@ class BackGestureUiTest {
             for (i in 1..6) { back.progress!!(BackProgress(i / 6f, true)); frame() }
             back.commit!!()
             assertEquals(Route.Today, state.top.route, "committed: the screen under is the one shown")
-            assertTrue(state.tabPreview == null)
+            assertTrue(state.tabPreview(nav.top) == null)
             val arriving = state.arrivingByBack { false }
             assertTrue(arriving != null && arriving() == 0f, "what the screen being left did not have comes with the commit, from nothing")
             assertTrue(state.arrivingByBack { it.route.isTab } == null, "what it had already (the bar, between tab roots) does not arrive: it is there")
@@ -377,7 +490,7 @@ class BackGestureUiTest {
             waitForIdle()
             mainClock.autoAdvance = false
             for (i in 1..6) { back.progress!!(BackProgress(i / 6f, true)); frame() }
-            assertTrue(state.tabPreview == null, "from a pushed screen: no tab moves")
+            assertTrue(state.tabPreview(nav.top) == null, "from a pushed screen: no tab moves")
             assertEquals(Route.Settings, state.top.route)
             back.cancel!!()
             mainClock.autoAdvance = true

@@ -167,13 +167,14 @@ fun LarmuNavHost(
             }
             gesture.progress = p.fraction
         },
-        // Held (the screen under is at least on its way): it springs back from where it is. Else there is nothing to undo.
-        onCancel = { if (gesture.dragging) { if (state.parked) gesture.release(commit = false) else gesture.clear() } },
+        // Held and moved: it springs back from where it is. Else there is nothing to undo — and nothing to wait for: settling
+        // what never moved would keep the next gesture out for its 160 ms (review 2026-12-01).
+        onCancel = { if (gesture.dragging) { if (state.holdsGesture && gesture.drag != 0f) gesture.release(commit = false) else gesture.clear() } },
         onBack = {
-            // Pop now, so every back counts (A1 review L5). A gesture that holds the screen it pops to settles on it from where
-            // it is; a back that brought no gesture with it — a key, the 3-button bar, an edge handle that reports the release
-            // only (One Hand Operation+) — is a plain pop with its own animation.
-            val live = gesture.dragging && state.parked && gesture.from == navigator.top && gesture.target == navigator.backTarget()
+            // Pop now, so every back counts (A1 review L5). A gesture the host holds the screen under for settles on it from
+            // where it is; a back that brought no gesture with it — a key, the 3-button bar, an edge handle that reports the
+            // release only (One Hand Operation+) — is a plain pop with its own animation.
+            val live = state.holdsGesture && gesture.from == navigator.top && gesture.target == navigator.backTarget()
             navigator.back()
             if (gesture.dragging) { if (live) gesture.release(commit = true) else gesture.clear() }
         },
@@ -234,7 +235,7 @@ private suspend fun NavHostState.unpark() {
     val shown = seekable.currentState
     seekable.snapTo(shown)
     awaitAtRest(shown)
-    parked = false
+    parkedFor = 0
 }
 
 private suspend fun NavHostState.awaitAtRest(entry: NavEntry) {
@@ -247,14 +248,15 @@ private suspend fun NavHostState.awaitAtRest(entry: NavEntry) {
  * keeps two screens in the composition, each with its own saved state and scope.
  */
 private suspend fun NavHostState.park(from: NavEntry, target: NavEntry) {
-    val held = parked && seekable.currentState == from && seekable.targetState == target
+    val held = parked && parkedFor == back.serial && seekable.currentState == from && seekable.targetState == target
     if (!held) {
-        // Something else was on its way (a push still coming in): it ends where the stack is, and what it left is gone
-        // before the gesture composes its own screen under — a screen kept from before would come in the way it did then.
+        // Something else was on its way (a push still coming in, another gesture's hold): it ends where the stack is, and
+        // what it left is gone before the gesture composes its own screen under — a screen kept from before would come in
+        // the way it did then.
         if (parked) unpark()
         if (seekable.currentState != from || seekable.targetState != from) seekable.snapTo(from)
         awaitAtRest(from)
-        parked = true
+        parkedFor = back.serial
     }
     seekable.seekTo(0f, target)
 }
@@ -271,13 +273,14 @@ private suspend fun NavHostState.settle(d: BackDrive.Settle, reduce: Boolean) {
         animate(0f, 1f, animationSpec = tween(if (reduce) BACK_REDUCED_MILLIS else BACK_COMMIT_MILLIS, easing = LinearEasing)) { v, _ -> g.settle = v }
         seekable.snapTo(d.target)
     } else {
-        coroutineScope {
-            if (!reduce && g.rest != 0f) launch { animate(g.rest, 0f, animationSpec = Motion.spring(Motion.springs.back, visibilityThreshold = 0.0005f)) { v, _ -> g.rest = v } }
+        // What never moved has nothing to spring back or fade (the host's cancel drops such a gesture before it gets here).
+        if (g.rest != 0f) coroutineScope {
+            if (!reduce) launch { animate(g.rest, 0f, animationSpec = Motion.spring(Motion.springs.back, visibilityThreshold = 0.0005f)) { v, _ -> g.rest = v } }
             animate(0f, 1f, animationSpec = tween(if (reduce) BACK_REDUCED_MILLIS else BACK_CANCEL_FADE_MILLIS, easing = LinearEasing)) { v, _ -> g.settle = v }
         }
         seekable.snapTo(d.from)
     }
-    parked = false
+    parkedFor = 0
     g.clear()
 }
 
