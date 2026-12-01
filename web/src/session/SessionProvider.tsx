@@ -16,9 +16,15 @@ import { suggestedDisplayName, validDisplayName } from './displayName';
 import { firebaseIdTokenSource, SignInError, type IdTokenSource } from './googleSignIn';
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 
+/**
+ * `leaving`: the session is over and the page is on its way to the landing (web-simple) — after the browser's data for the
+ * account is cleaned up and, when there is something to say, after one dialog. Neither the signed-in pages nor the sign-in
+ * page show meanwhile (Gemini review: the sign-in page used to flash, title and focus included).
+ */
 export type SessionState =
   | { status: 'checking' }
   | { status: 'signedOut' }
+  | { status: 'leaving' }
   | { status: 'signedIn'; profile: Profile };
 
 export interface SessionValue {
@@ -66,7 +72,7 @@ export interface SessionValue {
   deletionUnanswered(open: boolean): void;
   /** Local sign-out after the deletion was accepted (or may have been): the server already ended the sessions. */
   signOutAfterDeletion(notice?: StringKey): void;
-  /** The session ended while this browser was set to ring (W13): the sign-in page says it does not ring now. */
+  /** The session ended while this browser was set to ring (W13): the dialog that ends it, or the deletion status, says so. */
   ringingStopped: boolean;
   /** The browsers this sign-in signed out (FR-031, revision 8), told once on the signed-in pages until dismissed. */
   replaced: ReplacedBrowsers | null;
@@ -175,8 +181,11 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const leaveRef = useRef(leave ?? ((url: string) => window.location.assign(url)));
   /** To the landing in the language shown (`/` or `/en/`). */
   const toLanding = useRef(() => leaveRef.current(langRef.current === 'en' ? '/en/' : '/'));
-  /** Why the session ended, when someone else ended it: said once, then the landing. */
-  const [ended, setEnded] = useState<StringKey | null>(null);
+  /**
+   * Said once before the landing: why the session ended when someone or something else ended it, and that this browser no
+   * longer rings when it was set to (W13) — that one also after signing out here.
+   */
+  const [ended, setEnded] = useState<{ why: StringKey | null; ringing: boolean } | null>(null);
   /** What this browser keeps of the account being cleaned up (the landing waits for it, at most 3 s). */
   const cleaned = useRef<Promise<unknown>>(Promise.resolve());
   const toast = useToast();
@@ -211,6 +220,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [maybeDeleted, setMaybeDeleted] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
+  /**
+   * Set when the session ends here (with the `leaving` state, but at once — the clean-up may finish before React renders);
+   * cleared when another tab signs this one in again meanwhile (its `signedIn` message, W13): then there is no landing.
+   */
+  const leaving = useRef(false);
+  const leaveNow = useRef(() => { if (leaving.current) toLanding.current(); });
   const pendingReauth = useRef<Promise<boolean> | null>(null);
   /** The open “sign in again” dialog's answer (another tab's sign-in can settle it, W13). */
   const reauthRef = useRef<{ resolve(ok: boolean): void } | null>(null);
@@ -252,15 +267,19 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setReplaced(null);
     setAccountKey('none');
     setNotice(null);
-    setState({ status: 'signedOut' });
+    leaving.current = true;
+    setState({ status: 'leaving' });
+    // Read before forgetAccount clears the intent.
+    const ringing = userId !== null && ringOn(userId);
     if (userId) {
-      setRingingStopped(ringOn(userId));
+      setRingingStopped(ringing);
       if (ending !== 'followed') channelRef.current?.postMessage({ type: 'signedOut', userId, notice: why } satisfies SessionMessage);
       cleaned.current = Promise.race([forgetAccount(userId, ending).catch(() => undefined), new Promise((r) => setTimeout(r, 3000))]);
     }
-    // Another tab's plain sign-out (an older tab still says “signed out”) needs no words either.
-    if (why && why !== 'web.signedOut') setEnded(why);
-    else void cleaned.current.then(() => toLanding.current());
+    // Another tab's plain sign-out (an older tab still says “signed out”) needs no words either — unless this browser rang.
+    const reason = why && why !== 'web.signedOut' ? why : null;
+    if (reason || ringing) setEnded({ why: reason, ringing });
+    else void cleaned.current.then(() => leaveNow.current());
   });
   /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
   const endSession = useRef((why: StringKey) => endHere.current(why, 'signedOut'));
@@ -435,10 +454,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [reauth]);
 
   const signOut = useCallback(async () => {
-    // The server forgets the session and clears the cookie; whatever the answer, this tab is signed out and the others follow.
-    await api.signOut(newIdempotencyKey());
+    // The server forgets the session and clears the cookie. Only an answer that it is gone (or was already: 401) ends it here:
+    // with the cookie still there the landing would send the person straight back to their schedules (Gemini review).
+    const answer = await api.signOut(newIdempotencyKey());
+    if (!answer.ok && answer.status !== 401) { toast.show(t('web.signOutFailed')); return; }
     endHere.current(null, 'signedOut');
-  }, [api]);
+  }, [api, t, toast]);
 
   /**
    * Read the profile again (a preferences change, a new display name) — and the account: a `/ring-plan` about another account
@@ -478,6 +499,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setSignup(null);
     setNotice(null);
     setReplaced(null);
+    leaving.current = false;
+    setEnded(null); // a tab on its way out (leaving) is back: its “session ended” dialog goes, and so does the landing
     welcome.current(message.userId, now.status === 'signedIn' ? now.profile.userId : null, false);
     setAccountKey(message.userId);
     setState({ status: 'signedIn', profile: profile.value });
@@ -526,12 +549,13 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setReplaced(null);
     setAccountKey('none');
     setNotice(null);
-    setState({ status: 'signedOut' });
+    leaving.current = true;
+    setState({ status: 'leaving' });
     setDeletion(null);
     setMaybeDeleted(false);
     deleted.current = false;
     deletionOpen.current = false;
-    void cleaned.current.then(() => toLanding.current());
+    void cleaned.current.then(() => leaveNow.current());
   }, [api]);
 
   const dismissReplaced = useCallback(() => setReplaced(null), []);
@@ -554,9 +578,11 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
         </>}>
         {reauthNotice ? <p className="notice-line" role="alert">{t(reauthNotice)}</p> : null}
       </Dialog>
-      {/* A session ended elsewhere: why, in one line, and on to the landing. */}
-      <Dialog open={ended !== null} role="alertdialog" dismissible={false} title={ended ? t(ENDED_TITLE[ended] ?? 'web.end.generic') : ''}
-        actions={<Button variant="primary" onClick={() => { void cleaned.current.then(() => toLanding.current()); }}>{t('common.ok')}</Button>} />
+      {/* The session ended: why, in one line, and whether this browser stopped ringing; then the landing. */}
+      <Dialog open={ended !== null} role="alertdialog" dismissible={false}
+        title={ended ? t((ended.why && ENDED_TITLE[ended.why]) || 'web.end.generic') : ''}
+        description={ended?.ringing ? t('web.ring.signedOutNoRing') : undefined}
+        actions={<Button variant="primary" onClick={() => { void cleaned.current.then(() => leaveNow.current()); }}>{t('common.ok')}</Button>} />
       <Dialog open={maybeDeleted} role="alertdialog" onClose={() => setMaybeDeleted(false)} title={t('web.delMaybeTitle')} description={t('web.delMaybe')}
         actions={<Button variant="primary" onClick={() => signOutAfterDeletion('web.delMaybeCheck')}>{t('set.logout')}</Button>} />
     </SessionContext.Provider>

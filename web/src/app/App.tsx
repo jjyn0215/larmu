@@ -25,7 +25,6 @@ const RingRuntime = lazy(() => import('../ringing/RingRuntime').then((m) => ({ d
 
 export interface AppProps {
   lang?: Lang;
-  now?: () => Date;
   /** Network and Google sign-in doubles (tests, the development mock). */
   fetch?: typeof fetch;
   tokenSource?: IdTokenSource;
@@ -81,8 +80,10 @@ export function AppRoutes() {
   }, [route, signedIn, location.pathname, location.search]);
 
   useEffect(() => {
-    document.title = (signedIn || route?.public) && route ? `${t(route.title)} - ${t('appName')}` : t('web.login.title');
-  }, [route, signedIn, t]);
+    // Leaving (the session is over, the landing is next): the name only — never the sign-in page's title on the way.
+    document.title = session.state.status === 'leaving' ? t('appName')
+      : (signedIn || route?.public) && route ? `${t(route.title)} - ${t('appName')}` : t('web.login.title');
+  }, [route, signedIn, session.state.status, t]);
 
   /**
    * A page whose chunk is still loading has no heading yet (the old page may still be in the DOM, hidden by Suspense): its
@@ -118,6 +119,8 @@ export function AppRoutes() {
     wasSignedIn.current = signedIn;
   }, [session.state.status, signedIn]);
 
+  // The session is over and the landing is next (after a dialog or the clean-up): an empty public frame, not the sign-in page.
+  if (session.state.status === 'leaving') return <PublicShell>{null}</PublicShell>;
   if (!signedIn) {
     return (
       <ShellStatusContext.Provider value={status}>

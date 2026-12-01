@@ -146,7 +146,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     const back: Phase = { at: 'choosing' };
     if (!isOnline()) { toast.show(t('web.offlineWrite')); setPhase(back); return; }
     setProblems([]);
-    if (!(await recent.ensure('delete'))) { setPhase(back); return; }
+    if (!(await recent.ensure())) { setPhase(back); return; }
     setPhase({ at: 'sending' });
     const successors = await recheck(current, chosen);
     if (successors === null) return;
@@ -154,7 +154,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     const sig = JSON.stringify(body);
     if (attempt.current?.sig !== sig) attempt.current = { sig, key: newIdempotencyKey() };
     const sent = { body, key: attempt.current.key };
-    const r = await recent.withRecentSignIn('delete', () => api.requestDeletion(sent.body, sent.key));
+    const r = await recent.withRecentSignIn(() => api.requestDeletion(sent.body, sent.key));
     if (r && (r.ok || !unanswered(r))) attempt.current = null;
     settle(r, sent, back);
   };
@@ -168,7 +168,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     const first = await api.requestDeletion(sent.body, sent.key);
     // Asked for a recent sign-in: the session is alive, so the first one was not accepted; sign in and repeat.
     const r = !first.ok && first.status === 401 && RECENT_SIGN_IN_CODES.has(first.code)
-      ? await recent.withRecentSignIn('delete', () => api.requestDeletion(sent.body, sent.key)) : first;
+      ? await recent.withRecentSignIn(() => api.requestDeletion(sent.body, sent.key)) : first;
     settle(r, sent, { at: 'unanswered' });
   };
 
@@ -225,7 +225,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
 /** Accepted: the four steps, followed with the status token (the account's sessions are already gone). */
 function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; statusToken: string | null } }) {
   const t = useT();
-  const { signOutAfterDeletion } = useSession();
+  const { signOutAfterDeletion, ringingStopped } = useSession();
   const [status, setStatus] = useState<JobStatus | null>(null);
   const { jobId, statusToken } = job;
   useEffect(() => {
@@ -261,6 +261,8 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
       </ol>
       {/* An account being deleted cannot sign in (ACCOUNT_DELETION_PENDING): not the app's `del.webToo`. */}
       <p className="small mt">{t('web.del.continues')}</p>
+      {/* W13: this browser was set to ring; with every session ended it does not any more. */}
+      {ringingStopped ? <p className="small">{t('web.ring.signedOutNoRing')}</p> : null}
       <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.del.signOut')}</Button>
     </section>
   );

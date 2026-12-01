@@ -41,7 +41,7 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
   const download = useCallback(async (jobId: string, expiresAt: number | null) => {
-    const r = await withRecentSignIn('export', () => api.exportFile(jobId));
+    const r = await withRecentSignIn(() => api.exportFile(jobId));
     if (!live.current || r === null) return;
     if (r.ok && r.value.ready) {
       setJob({ state: 'ready', jobId, expiresAt });
@@ -85,7 +85,7 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
     attempt.current ??= newIdempotencyKey();
     const key = attempt.current;
-    const r = await withRecentSignIn('export', () => api.requestExport(key));
+    const r = await withRecentSignIn(() => api.requestExport(key));
     if (!live.current || r === null) return;
     if (r.ok || r.kind !== 'BACKOFF') attempt.current = null; // an answered request: the next press is a new export
     if (r.ok) setJob({ state: 'preparing', jobId: r.value.jobId });

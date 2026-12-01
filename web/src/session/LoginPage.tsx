@@ -7,8 +7,7 @@ import { FREE_PLAN } from './plan';
 import { useSession } from './SessionProvider';
 
 /** Messages that report a problem (alert); others are notes (status). */
-const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionPending', 'web.signInUnavailable', 'offline.login', 'web.signup.expired',
-  'web.sessionReplaced']);
+const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionPending', 'web.signInUnavailable', 'offline.login', 'web.signup.expired']);
 
 /**
  * W1 sign-in (design web.js loginView) and web sign-up (user decision 2026-10-23): Google, with no age check (PRD rev 9, user
@@ -34,21 +33,18 @@ export function LoginPage() {
 /** The Google button, with the last notice (sign-in page and the signed-out invite page). */
 export function SignInForm() {
   const t = useT();
-  const { busy, notice, signIn, prepareSignIn, ringingStopped } = useSession();
+  const { busy, notice, signIn, prepareSignIn } = useSession();
   useEffect(() => prepareSignIn(), [prepareSignIn]);
-  const replacedHere = notice === 'web.sessionReplaced';
   return (
     <>
-      {/* Signing in here may sign another browser out (FR-031): said before it happens, not again under the “signed out” reason.
-          A signed-out visitor's plan is not known: the free plan's number (the only plan now). */}
-      {replacedHere ? null : <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>}
+      {/* Signing in here may sign another browser out (FR-031): said right before the button. A signed-out visitor's plan is
+          not known: the free plan's number (the only plan now). A session that ended never comes back here: its dialog says
+          why and whether this browser stopped ringing, then the landing. */}
+      <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>
       <Button variant="primary" size="lg" block disabled={busy} aria-busy={busy || undefined} onClick={() => { void signIn(); }}>
         {t(busy ? 'web.signingIn' : 'web.googleSignIn')}
       </Button>
       {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
-      {replacedHere ? <p className="muted small">{t('wso.body', { n: FREE_PLAN.webSessions })}</p> : null}
-      {/* W13: this browser was set to ring; signed out it does not (until signing in again). */}
-      {ringingStopped ? <p className="notice-line" role="status">{t('web.ring.signedOutNoRing')}</p> : null}
     </>
   );
 }

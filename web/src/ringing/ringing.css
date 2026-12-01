@@ -39,7 +39,4 @@
 .wr-all { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--w-r-box); border: 1px solid var(--w-line); }
 .wring .wr-all p { margin: 0; color: var(--ink-2); word-break: keep-all; overflow-wrap: anywhere; }
 .wr-all b { color: var(--ink); font-weight: 650; }
-.wrp-awake { margin-top: 2px; }
-/* The ringing dialog's “how the two scopes differ”: right under the line above it (the dialog's own gap is enough). */
-.wring > .more-inline { margin-top: -14px; }
 .wrp-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; margin-top: 2px; }

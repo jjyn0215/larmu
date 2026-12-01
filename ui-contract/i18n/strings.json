@@ -1184,6 +1184,7 @@
   "web.signInAgain": { "ko": "Google로 다시 로그인", "en": "Sign in with Google again" },
   "web.signInFailed": { "ko": "로그인하지 못했어요. 잠시 뒤 다시 시도하세요.", "en": "Couldn’t sign in. Try again in a moment." },
   "web.signInUnavailable": { "ko": "로그인 설정이 없어 지금은 로그인할 수 없어요.", "en": "Sign-in isn’t set up here, so you can’t sign in right now." },
+  "web.signOutFailed": { "ko": "로그아웃하지 못했어요. 연결을 확인하고 다시 시도해 주세요.", "en": "Couldn’t sign out. Check your connection and try again." },
   "web.signedOut": { "ko": "로그아웃했어요", "en": "Signed out" },
   "web.signingIn": { "ko": "로그인하는 중…", "en": "Signing in…" },
   "web.signup.body": { "ko": "이 Google 계정으로 만든 계정이 아직 없어요. 여기서 만들면 휴대폰 앱에서도 같은 Google 계정으로 로그인할 수 있어요.", "en": "There’s no account for this Google account yet. Create it here, then sign in with the same Google account in the phone app." },

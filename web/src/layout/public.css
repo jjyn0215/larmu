@@ -1,12 +1,6 @@
 /* The pages before signing in (design/web-v3 로그인 전): the public site's header and footer around the page, on the web's own
-   tokens (theme/web.css). The app's role names used by the shared controls (.btn, .field, notes) point at the web's roles
-   here, so a button or a field looks as it does on the landing. */
+   tokens (theme/web.css); the shared controls (.btn, .field, notes) read the same roles as on the signed-in pages (base.css). */
 .pub {
-  --ink: var(--w-text); --ink-2: var(--w-text-2); --ink-3: var(--w-text-2); --accent: var(--w-accent); --on-accent: var(--w-on-accent);
-  --accent-ink: var(--w-link); --line: var(--w-line); --line-strong: var(--w-control); --glass: var(--w-surface); --glass-hi: transparent;
-  --glass-strong: var(--w-surface); --sheet: var(--w-surface); --sheet-solid: var(--w-surface); --chip: var(--w-hover); --seg-on: var(--w-surface);
-  --focus: var(--w-focus); --warn: var(--w-warn); --danger: var(--w-error); --ok: var(--w-ok); --scrim: var(--w-scrim); --shadow: 0 0 transparent;
-  --ripple: rgba(33, 29, 25, .08); --r-pill: var(--w-r-control); --r-field: var(--w-r-control); --blur-glass: 0px; --blur-button: 0px; --blur-chip: 0px;
   position: relative; z-index: 0; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh;
   background: var(--w-page); color: var(--w-text); font-family: var(--w-font); line-height: var(--w-lh-body); color-scheme: light; word-break: keep-all;
 }

@@ -4,7 +4,7 @@ import { useModal, type InitialFocus } from '../a11y/useModal';
 import { usePresence } from '../a11y/usePresence';
 
 /** Close animation length (README 모션 스펙: 대화상자 닫기 150ms). */
-export const DIALOG_EXIT_MS = 150;
+export const DIALOG_EXIT_MS = 120; // theme/web.css --w-dur-out: the closing animation's length
 
 export interface DialogProps {
   open: boolean;

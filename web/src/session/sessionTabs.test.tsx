@@ -62,7 +62,10 @@ describe('W13 the browser\'s tabs share one session', () => {
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
-    await waitFor(() => expect(leftTo).toEqual(['/'])); // web-simple: the landing, once this browser has forgotten the account
+    // This browser rang: one dialog says it stopped (Gemini review), then the landing once the account is forgotten here.
+    const said = await screen.findByRole('alertdialog', { name: T('web.end.generic') });
+    await act(async () => { fireEvent.click(within(said).getByRole('button', { name: '확인' })); });
+    await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
     expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBeNull();
     expect(localStorage.getItem('larmu.ring.off.' + USER_ID)).toBeNull();
@@ -156,7 +159,10 @@ describe('W13 the browser\'s tabs share one session', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '나중에 할게요' })); });
-    await screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
+    // This browser rang: the dialog says it stopped (not the sign-in page behind it).
+    const said = await screen.findByRole('alertdialog', { name: T('web.end.generic') });
+    expect(said.textContent).toContain(T('web.ring.signedOutNoRing'));
+    expect(screen.queryByRole('heading', { name: 'Larmu 로그인' })).toBeNull();
     expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
     expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBe('row-1');
   });

@@ -2,15 +2,18 @@ package app.larmu.ui.app
 
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -169,6 +172,70 @@ class ShellUiTest {
             tap("오늘"); settled(nav, back, "오늘 after it")
             onNodeWithContentDescription("알람 추가").performClick(); settled(nav, back, "the editor")
             assertTrue(runOnUiThread { back.back() }); settled(nav, back, "back from the editor (nothing changed)")
+        }
+    }
+
+    /**
+     * S24+ 2026-12-01 (DI-04 · DI-06), through the whole app: after a back gesture's commit onto a tab root the bar and the FAB
+     * are there with the commit — not a bottom left empty until they slide and pop in —, and a gesture between tab roots takes
+     * the indicator with it. Read from the pixels: the FAB's accent, and the indicator's lighter pill in a tab's cell.
+     */
+    @Test fun theBarComesWithABackGesturesCommitAndItsIndicatorGoesWithAGestureBetweenTabs() = withLocale("ko") {
+        val nav = Navigator.start()
+        val back = DispatcherBack()
+        runSkikoComposeUiTest(size = Size(720f, 1600f), density = Density(2f)) {
+            setContent {
+                val ports = remember { PreviewPorts(engine = engine(emptySet()), back = back) }
+                LarmuAppForTest(ports, ThemeMode.FOLLOW_SKY, nav, clockAt("2026-10-23T22:00:00Z")) { }
+            }
+            settled(nav, back, "start")
+            fun image() = onRoot().captureToImage().toPixelMap()
+            val fab = onNodeWithContentDescription("알람 추가").fetchSemanticsNode().boundsInRoot
+            val fx = (fab.center.x + 28).toInt(); val fy = (fab.center.y + 28).toInt() // on the disc, beside the +
+            val accent = image()[fx, fy]
+            assertTrue(accent.red > 0.5f, "the FAB's accent at rest: $accent")
+            // In each tab's cell, beside its icon (16 dp right of the middle, 20 dp down): inside the indicator when it covers
+            // that part of the cell, on the pill when not.
+            val cells = tabs().map { it.boundsInRoot }.map { (it.center.x + 32).toInt() to (it.top + 40).toInt() }
+            fun lit(tab: Int, of: androidx.compose.ui.graphics.PixelMap = image()) = of[cells[tab].first, cells[tab].second].let { it.red + it.green + it.blue }
+            val on = lit(0); val off = lit(2)
+            assertTrue(on > off + 0.05f, "the indicator is lighter than the pill: $on on 오늘, $off on 기록")
+            fun onTab(tab: Int, of: androidx.compose.ui.graphics.PixelMap) = lit(tab, of) > (on + off) / 2f
+
+            // 계정·설정 → 오늘 by gesture: nothing of the bar while it drags, all of it with the commit.
+            runOnUiThread { nav.push(Route.Settings) }
+            settled(nav, back, "settings")
+            assertTrue(image()[fx, fy].red < accent.red * 0.5f, "no FAB over a pushed screen")
+            mainClock.autoAdvance = false
+            for (i in 1..6) { runOnUiThread { back.drag(i / 6f) }; mainClock.advanceTimeBy(16) }
+            repeat(8) { runOnUiThread { back.drag(1f) }; mainClock.advanceTimeBy(16) }
+            assertTrue(tabs().isEmpty(), "while it drags the bar is the screen under's: not drawn over the card")
+            assertTrue(runOnUiThread { back.back() })
+            val shown = (1..14).map { mainClock.advanceTimeBy(16); image()[fx, fy].red / accent.red }
+            assertTrue(shown.zipWithNext().all { (a, b) -> b >= a - 0.03f }, "the FAB comes in place with the commit: $shown")
+            assertTrue(shown.count { it > 0.08f && it < 0.95f } >= 4, "over its length, as the screen above fades: $shown")
+            assertTrue(shown[12] > 0.97f, "and is there when the commit is over (160 ms and the frames it starts in): $shown")
+            assertEquals(Route.tabs.map { it == Route.Today }, tabs().map { it.config[SemanticsProperties.Selected] }, "the bar with it")
+            settled(nav, back, "landed on 오늘")
+
+            // 기록 → 오늘 by gesture: the indicator goes with the finger, comes back on a cancel, goes on with a commit.
+            tap("기록"); settled(nav, back, "기록")
+            assertTrue(onTab(2, image()) && !onTab(0, image()), "at rest: the indicator on 기록")
+            mainClock.autoAdvance = false
+            for (i in 1..6) { runOnUiThread { back.drag(i / 6f) }; mainClock.advanceTimeBy(16) }
+            repeat(8) { runOnUiThread { back.drag(1f) }; mainClock.advanceTimeBy(16) }
+            image().let { assertTrue(!onTab(2, it) && onTab(0, it), "dragged to the end: it has left 기록 and is most of the way to 오늘") }
+            assertTrue(image()[fx, fy].red > accent.red * 0.95f, "the FAB stays: both are tab roots")
+            runOnUiThread { back.cancel() }
+            settled(nav, back, "cancelled at 기록")
+            assertTrue(onTab(2, image()) && !onTab(0, image()), "cancelled: back on 기록")
+            mainClock.autoAdvance = false
+            for (i in 1..6) { runOnUiThread { back.drag(i / 6f) }; mainClock.advanceTimeBy(16) }
+            assertTrue(runOnUiThread { back.back() })
+            val bar = (1..12).map { mainClock.advanceTimeBy(16); image().let { it[fx, fy].red / accent.red } }
+            assertTrue(bar.all { it > 0.95f }, "between tab roots the bar is there all along — it does not arrive: $bar")
+            settled(nav, back, "기록 → 오늘")
+            assertTrue(onTab(0, image()) && !onTab(2, image()), "committed: on 오늘")
         }
     }
 

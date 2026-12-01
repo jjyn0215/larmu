@@ -45,6 +45,9 @@ describe('public site pages', () => {
       expect(html).toContain('<meta name="color-scheme" content="light">');
       expect(html).toContain(`/site/sched-${lang}-640.avif 1x, /site/sched-${lang}-1280.avif 2x`);
       expect(html).toContain(`/site/join-${lang}-300.webp 1x, /site/join-${lang}-600.webp 2x`);
+      // Gemini review: a phone gets the list as a phone shows it (time, name, switch), not the six-column table shrunk.
+      expect(html).toMatch(new RegExp(`<source media="\\(max-width: 767px\\)" width="390" height="\\d+" type="image/avif" srcset="/site/schedm-${lang}-390.avif 1x, /site/schedm-${lang}-780.avif 2x">`));
+      expect(html.indexOf(`schedm-${lang}-390.avif`)).toBeLessThan(html.indexOf(`sched-${lang}-640.avif`)); // the narrow source first
       expect(html.match(/fetchpriority="high"/g)).toHaveLength(1); // the hero, at once
       expect(html.match(/loading="lazy"/g)).toHaveLength(1); // the picture below it, later
       // Narrow, each block reads text and action before its picture: the picture comes last in the markup.

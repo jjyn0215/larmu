@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>Larmu 아이콘 비교 (Gemini)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px 20px 20px;
+      width: 760px;
+      background: #e2e2e0;
+      color: #1c1a17;
+      font-family: system-ui, "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    th {
+      font-size: 13px;
+      font-weight: 700;
+      padding: 0 0 12px;
+      text-align: center;
+      color: #211d19;
+    }
+    th.col-name { width: 108px; text-align: left; }
+    th.col-app { width: 158px; }
+    th.col-mono { width: 158px; }
+    th.col-web { width: 158px; }
+    th.col-f32 { width: 80px; }
+    th.col-f16 { width: 58px; }
+
+    td {
+      padding: 8px 0;
+      text-align: center;
+      vertical-align: middle;
+    }
+    td.name {
+      text-align: left;
+      padding-right: 10px;
+    }
+    .name strong {
+      display: block;
+      font-size: 15px;
+      font-weight: 700;
+      color: #1a1815;
+    }
+    .name span {
+      display: block;
+      margin-top: 2px;
+      font-size: 12px;
+      color: #5b554d;
+    }
+
+    /* Android adaptive icon circle mask (72/108 visible -> 150% layer size) */
+    .circle-mask {
+      position: relative;
+      display: inline-block;
+      width: 144px;
+      height: 144px;
+      border-radius: 50%;
+      overflow: hidden;
+      vertical-align: middle;
+    }
+    .circle-mask img {
+      position: absolute;
+      inset: -25%;
+      width: 150%;
+      height: 150%;
+      display: block;
+    }
+
+    /* Monochrome on light themed surface */
+    .mono-cell {
+      background: #f2efe9;
+      border-left: 1px solid #d5d0c8;
+      border-right: 1px solid #d5d0c8;
+    }
+    .mono-circle {
+      background: #fce4cf;
+    }
+
+    /* Web 512 rounded square 144px */
+    .web-tile {
+      display: inline-block;
+      width: 144px;
+      height: 144px;
+      border-radius: 32px;
+      overflow: hidden;
+      border: 1px solid #d8d1c8;
+      vertical-align: middle;
+      background: #fbf9f6;
+    }
+    .web-tile img {
+      display: block;
+      width: 144px;
+      height: 144px;
+    }
+
+    /* Favicon white strip */
+    .fav-cell {
+      background: #ffffff;
+      border-left: 1px solid #dcdcdc;
+    }
+    .fav-cell img {
+      display: inline-block;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <table>
+    <thead>
+      <tr>
+        <th class="col-name">후보</th>
+        <th class="col-app">앱 (원 마스크 144)</th>
+        <th class="col-mono">단색 (밝은 배경)</th>
+        <th class="col-web">웹 512 (둥근 사각)</th>
+        <th class="col-f32">파비콘 32</th>
+        <th class="col-f16">16</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="name"><strong>relay</strong><span>닿음</span></td>
+        <td><span class="circle-mask"><img src="relay/android-background.svg" alt=""><img src="relay/android-foreground.svg" alt=""></span></td>
+        <td class="mono-cell"><span class="circle-mask mono-circle"><img src="relay/android-monochrome.svg" alt=""></span></td>
+        <td><span class="web-tile"><img src="relay/apple-touch.svg" alt=""></span></td>
+        <td class="fav-cell"><img src="relay/favicon.svg" width="32" height="32" alt=""></td>
+        <td class="fav-cell"><img src="relay/favicon.svg" width="16" height="16" alt=""></td>
+      </tr>
+      <tr>
+        <td class="name"><strong>windows</strong><span>두 창</span></td>
+        <td><span class="circle-mask"><img src="windows/android-background.svg" alt=""><img src="windows/android-foreground.svg" alt=""></span></td>
+        <td class="mono-cell"><span class="circle-mask mono-circle"><img src="windows/android-monochrome.svg" alt=""></span></td>
+        <td><span class="web-tile"><img src="windows/apple-touch.svg" alt=""></span></td>
+        <td class="fav-cell"><img src="windows/favicon.svg" width="32" height="32" alt=""></td>
+        <td class="fav-cell"><img src="windows/favicon.svg" width="16" height="16" alt=""></td>
+      </tr>
+      <tr>
+        <td class="name"><strong>curtain</strong><span>아침 커튼</span></td>
+        <td><span class="circle-mask"><img src="curtain/android-background.svg" alt=""><img src="curtain/android-foreground.svg" alt=""></span></td>
+        <td class="mono-cell"><span class="circle-mask mono-circle"><img src="curtain/android-monochrome.svg" alt=""></span></td>
+        <td><span class="web-tile"><img src="curtain/apple-touch.svg" alt=""></span></td>
+        <td class="fav-cell"><img src="curtain/favicon.svg" width="32" height="32" alt=""></td>
+        <td class="fav-cell"><img src="curtain/favicon.svg" width="16" height="16" alt=""></td>
+      </tr>
+      <tr>
+        <td class="name"><strong>lantern</strong><span>새벽 등</span></td>
+        <td><span class="circle-mask"><img src="lantern/android-background.svg" alt=""><img src="lantern/android-foreground.svg" alt=""></span></td>
+        <td class="mono-cell"><span class="circle-mask mono-circle"><img src="lantern/android-monochrome.svg" alt=""></span></td>
+        <td><span class="web-tile"><img src="lantern/apple-touch.svg" alt=""></span></td>
+        <td class="fav-cell"><img src="lantern/favicon.svg" width="32" height="32" alt=""></td>
+        <td class="fav-cell"><img src="lantern/favicon.svg" width="16" height="16" alt=""></td>
+      </tr>
+      <tr>
+        <td class="name"><strong>pendulum</strong><span>한 박자</span></td>
+        <td><span class="circle-mask"><img src="pendulum/android-background.svg" alt=""><img src="pendulum/android-foreground.svg" alt=""></span></td>
+        <td class="mono-cell"><span class="circle-mask mono-circle"><img src="pendulum/android-monochrome.svg" alt=""></span></td>
+        <td><span class="web-tile"><img src="pendulum/apple-touch.svg" alt=""></span></td>
+        <td class="fav-cell"><img src="pendulum/favicon.svg" width="32" height="32" alt=""></td>
+        <td class="fav-cell"><img src="pendulum/favicon.svg" width="16" height="16" alt=""></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

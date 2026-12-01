@@ -88,6 +88,8 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 .field::placeholder { color: var(--w-text-2); }
 .field:focus-visible { outline: 3px solid var(--w-focus); outline-offset: 1px; }
 .field.sm { min-height: var(--w-touch); padding: 4px 10px; font-size: var(--fs-body-s); width: auto; max-width: 100%; }
+/* A field that is a property's whole value (the peek's name, its time zone) takes the value column, so they line up. */
+.prop .pv > .field.sm { width: 100%; }
 .note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--w-r-box); font-size: var(--fs-label); line-height: 1.5; color: var(--w-text-2); }
 .note b { color: var(--w-text); font-weight: 650; }
 .muted { color: var(--w-text-2); }
