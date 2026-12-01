@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.compose)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.aboutlibraries)
 }
 android {
     namespace = "app.larmu"
@@ -109,6 +110,22 @@ fun googleServices(json: File, pkg: String): FirebaseConfig {
     @Suppress("UNCHECKED_CAST")
     val appId = (client["client_info"] as Map<String, Any?>)["mobilesdk_app_id"] as? String
     return FirebaseConfig(web ?: "", key ?: "", appId ?: "", project["project_number"]?.toString() ?: "", project["project_id"]?.toString() ?: "")
+}
+
+/**
+ * 설정 > 정보 > 오픈소스 라이선스 (docs/sound-plan.md 1.3): the libraries the release APK ships, exported from its runtime
+ * classpath into shared/ui's resources and committed (`./gradlew :androidApp:exportLibraryDefinitions` after a dependency
+ * change, on its own: it writes into shared/ui resources). Offline: names, versions and licenses from the POMs, no network. The alarm sounds' credits come from
+ * the shared AlarmSound table, not from here.
+ */
+aboutLibraries {
+    offlineMode = true
+    export {
+        outputFile = rootProject.file("shared/ui/src/commonMain/composeResources/files/aboutlibraries.json")
+        variant = "release"
+        excludeFields.addAll("developers", "funding", "description", "organization", "scm")
+        prettyPrint = true
+    }
 }
 
 /**

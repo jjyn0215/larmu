@@ -177,6 +177,7 @@ import app.larmu.ui.together.InviteScreen
 import app.larmu.ui.together.MembersScreen
 import app.larmu.ui.together.OpenInviteSheet
 import app.larmu.ui.together.TogetherScreen
+import app.larmu.ui.settings.LicensesScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -527,10 +528,12 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             onDevices = { navigator.push(Route.Devices) },
             onReadiness = openReadiness,
             onData = { navigator.push(Route.Data) },
+            onLicenses = { navigator.push(Route.Licenses) },
             onAlarm = { navigator.push(Route.Edit(it)) },
             onSignedOut = { text -> navigator.selectTab(Route.Today); actions.say(text) },
         )
         Route.Devices -> DevicesScreen(onBack = { navigator.back() })
+        Route.Licenses -> LicensesScreen(onBack = { navigator.back() })
         Route.Data -> DataScreen(onBack = { navigator.back() }, onDeleteAccount = { navigator.push(Route.DeleteAccount) })
         Route.DeleteAccount -> DeleteAccountScreen(
             onBack = { navigator.back() },
