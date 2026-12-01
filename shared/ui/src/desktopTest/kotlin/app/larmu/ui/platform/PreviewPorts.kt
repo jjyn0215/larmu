@@ -19,8 +19,8 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /**
- * Fake ports for desktop previews and Compose UI tests. M4 only compiles and tests the desktop target; the real desktop
- * engine, tray and packaging come in M10 (m4-m5-plan §1.6). Nothing here schedules or rings.
+ * Fake ports for the desktop Compose UI tests (test source set only since M10 L5: the desktop app has real ports, and
+ * checkDesktopBoundary proves none of these is packaged). Nothing here schedules or rings.
  */
 class PreviewPorts(
     override val engine: EnginePort = PreviewEngine(),
@@ -144,7 +144,7 @@ class PreviewLocaleFormat(private val h24: Boolean = true, private val firstDay:
  * recorded ([testRings]) and [ended] plays back a finished one; [answers] keeps what was answered.
  */
 class PreviewEngine(
-    var states: Map<ReadinessIssue, ReadinessState> = ReadinessIssue.entries.associateWith { ReadinessState.OK },
+    var states: Map<ReadinessIssue, ReadinessState> = ReadinessIssue.PHONE.associateWith { ReadinessState.OK },
     private val clock: Clock = Clock.System,
 ) : EnginePort {
     val testRings = mutableListOf<Boolean>()
@@ -167,8 +167,8 @@ class PreviewEngine(
     override suspend fun endedTestRing(): EndedTestRing? = ended
 
     companion object {
-        /** [issues] OFF (battery: CHECK), the rest OK. */
-        fun withIssues(issues: Set<ReadinessIssue>, clock: Clock = Clock.System) = PreviewEngine(ReadinessIssue.entries.associateWith {
+        /** Android's six checks: [issues] OFF (battery: CHECK), the rest OK. */
+        fun withIssues(issues: Set<ReadinessIssue>, clock: Clock = Clock.System) = PreviewEngine(ReadinessIssue.PHONE.associateWith {
             when {
                 it !in issues -> ReadinessState.OK
                 it == ReadinessIssue.BATTERY_OPTIMIZATION -> ReadinessState.CHECK

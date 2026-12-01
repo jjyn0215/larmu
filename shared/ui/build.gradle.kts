@@ -62,6 +62,8 @@ kotlin {
 }
 compose.resources {
     packageOfResClass = "app.larmu.ui.resources"
+    // M10 L5: the desktop app's own texts (test alarm, notifications, tray) are contract strings too, read outside the screens.
+    publicResClass = true
     generateResClass = always
     customDirectory("commonMain", syncComposeResources.map { commonResources.get() })
 }

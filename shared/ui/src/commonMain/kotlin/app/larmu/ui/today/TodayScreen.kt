@@ -91,7 +91,10 @@ import app.larmu.ui.resources.hero_next
 import app.larmu.ui.resources.hero_noneSub
 import app.larmu.ui.resources.hero_snoozed
 import app.larmu.ui.resources.ready_battery
+import app.larmu.ui.resources.ready_autostart
+import app.larmu.ui.resources.ready_background
 import app.larmu.ui.resources.ready_dnd
+import app.larmu.ui.resources.ready_sleep
 import app.larmu.ui.resources.ready_exact
 import app.larmu.ui.resources.ready_fullscreen
 import app.larmu.ui.resources.ready_notif
@@ -399,6 +402,7 @@ private fun EmptyToday(onAdd: () -> Unit) {
 internal val READY_ORDER = listOf(
     ReadinessIssue.EXACT_ALARM, ReadinessIssue.NOTIFICATIONS, ReadinessIssue.FULL_SCREEN_INTENT,
     ReadinessIssue.ALARM_VOLUME, ReadinessIssue.BATTERY_OPTIMIZATION, ReadinessIssue.DO_NOT_DISTURB,
+    ReadinessIssue.AUTOSTART, ReadinessIssue.BACKGROUND, // desktop (M10); SLEEP is a notice, never in the strip
 )
 
 internal val ReadinessIssue.label: StringResource get() = when (this) {
@@ -408,4 +412,7 @@ internal val ReadinessIssue.label: StringResource get() = when (this) {
     ReadinessIssue.ALARM_VOLUME -> Res.string.ready_volume
     ReadinessIssue.BATTERY_OPTIMIZATION -> Res.string.ready_battery
     ReadinessIssue.DO_NOT_DISTURB -> Res.string.ready_dnd
+    ReadinessIssue.AUTOSTART -> Res.string.ready_autostart
+    ReadinessIssue.BACKGROUND -> Res.string.ready_background
+    ReadinessIssue.SLEEP -> Res.string.ready_sleep
 }

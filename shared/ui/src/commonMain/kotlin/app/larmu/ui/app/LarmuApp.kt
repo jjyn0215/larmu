@@ -623,7 +623,7 @@ private fun afterEdit(
         is EditorViewModel.Outcome.Saved -> {
             val first = !ports.settings.onboarded.value
             ports.settings.setOnboarded()
-            val risk = readiness.any { (check, state) -> check != ReadinessIssue.BATTERY_OPTIMIZATION && state != ReadinessState.OK }
+            val risk = readiness.any { (check, state) -> check != ReadinessIssue.BATTERY_OPTIMIZATION && !check.notice && state != ReadinessState.OK }
             val refused = outcome.item.next?.failed == true || outcome.item.sync == AlarmSync.FAILED
             if (first || risk || refused) {
                 navigator.resetTo(Route.Result(outcome.item.id, updated = outcome.updated, first = first))

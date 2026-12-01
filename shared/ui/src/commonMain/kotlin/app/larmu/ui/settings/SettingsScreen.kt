@@ -110,6 +110,9 @@ import app.larmu.ui.resources.set_unsent
 import app.larmu.ui.resources.set_unsentNote
 import app.larmu.ui.resources.set_volDismiss
 import app.larmu.ui.resources.set_volKeys
+import app.larmu.ui.resources.ready_autostart
+import app.larmu.ui.resources.ready_background
+import app.larmu.ui.resources.app_desk_quit
 import app.larmu.ui.resources.set_volNone
 import app.larmu.ui.resources.set_volNote
 import app.larmu.ui.resources.set_volSnooze
@@ -236,6 +239,8 @@ fun SettingsScreen(
                         Modifier.padding(top = 10.dp).widthIn(max = 240.dp).fillMaxWidth().semantics { contentDescription = label })
                 }
             }
+
+            ports.settings.desktop?.let { desk -> DesktopSection(desk) }
 
             if (account != null && groups.isNotEmpty()) {
                 SectionTitle(stringResource(Res.string.set_share), stringResource(Res.string.set_defaultOff), Modifier.padding(top = Dimens.section))
@@ -429,4 +434,24 @@ private fun issueState(issue: RevocationIssue): String = when {
     issue.refused != null -> stringResource(Res.string.rev_refused) // the HTTP code is the diagnostics', not the user's
     issue.status == null -> stringResource(Res.string.draft_whenOnline)
     else -> LarmuText.rev_retrying(n = issue.attempts.toInt()).resolve()
+}
+
+/** The desktop app's switches (M10 L10): ring with the window closed, start at login, and quit. */
+@Composable
+private fun DesktopSection(desk: app.larmu.ui.platform.DesktopSettings) {
+    val keep = desk.keepRunning.collectAsStateWithLifecycle().value
+    val auto = desk.autostart.collectAsStateWithLifecycle().value
+    val background = stringResource(Res.string.ready_background)
+    val autostart = stringResource(Res.string.ready_autostart)
+    GlassList(Modifier.padding(top = 12.dp)) {
+        ListRow(background, leading = { Icon(LarmuIcons.alarm, contentDescription = null, size = 22.dp) },
+            trailing = { LarmuSwitch(keep, { desk.setKeepRunning(it) }, contentDescription = background) })
+        if (desk.autostartAvailable) {
+            Divider()
+            ListRow(autostart, leading = { Icon(LarmuIcons.sunrise, contentDescription = null, size = 22.dp) },
+                trailing = { LarmuSwitch(auto, { desk.setAutostart(it) }, contentDescription = autostart) })
+        }
+        Divider()
+        ListRow(stringResource(Res.string.app_desk_quit), onClick = { desk.quit() }, leading = { Icon(LarmuIcons.logout, contentDescription = null, size = 22.dp) })
+    }
 }

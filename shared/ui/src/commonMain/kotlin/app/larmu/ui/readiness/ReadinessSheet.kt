@@ -46,7 +46,10 @@ import app.larmu.ui.resources.ready_fix
 import app.larmu.ui.resources.ready_testNote
 import app.larmu.ui.resources.ready_title
 import app.larmu.ui.resources.ready_why_battery
+import app.larmu.ui.resources.ready_why_autostart
+import app.larmu.ui.resources.ready_why_background
 import app.larmu.ui.resources.ready_why_dnd
+import app.larmu.ui.resources.ready_why_sleep
 import app.larmu.ui.resources.ready_why_exact
 import app.larmu.ui.resources.ready_why_fullscreen
 import app.larmu.ui.resources.ready_why_notif
@@ -90,7 +93,9 @@ fun ReadinessSheet(
         SheetText(stringResource(Res.string.ready_body))
         val line = LocalLiveColors.current.line
         Column(Modifier.fillMaxWidth()) {
-            ReadinessIssue.entries.forEachIndexed { i, check ->
+            // Android's six (a missing one shows as fine), or the desktop's own when it reports any of them (M10 L7a).
+            val checks = if (states.keys.any { it !in ReadinessIssue.PHONE }) ReadinessIssue.entries.filter { it in states } else ReadinessIssue.PHONE
+            checks.forEachIndexed { i, check ->
                 val divider = if (i == 0) Modifier else Modifier.drawBehind { drawLine(line(), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
                 ReadyItem(check, states[check] ?: ReadinessState.OK, divider) { onFix(check) }
             }
@@ -127,7 +132,7 @@ private fun ReadyItem(check: ReadinessIssue, state: ReadinessState, modifier: Mo
             val okLabel = stringResource(Res.string.rstate_ok)
             Icon(LarmuIcons.check, contentDescription = null, size = 22.dp, tint = rememberColor(c.ok),
                 modifier = Modifier.semantics { contentDescription = okLabel; role = Role.Image })
-        } else {
+        } else if (!check.notice) { // a notice (the PC asleep or off) has nothing to open
             LarmuButton(stringResource(Res.string.ready_fix), onFix, kind = ButtonKind.GLASS, size = ButtonSize.SMALL, label = LarmuText.ready_fixA11y(name = name).resolve())
         }
     }
@@ -154,6 +159,9 @@ private val ReadinessIssue.icon: LarmuIcon get() = when (this) {
     ReadinessIssue.ALARM_VOLUME -> LarmuIcons.volume
     ReadinessIssue.BATTERY_OPTIMIZATION -> LarmuIcons.battery
     ReadinessIssue.DO_NOT_DISTURB -> LarmuIcons.moon
+    ReadinessIssue.AUTOSTART -> LarmuIcons.sunrise
+    ReadinessIssue.BACKGROUND -> LarmuIcons.alarm
+    ReadinessIssue.SLEEP -> LarmuIcons.info
 }
 
 private val ReadinessIssue.why: StringResource get() = when (this) {
@@ -163,6 +171,9 @@ private val ReadinessIssue.why: StringResource get() = when (this) {
     ReadinessIssue.ALARM_VOLUME -> Res.string.ready_why_volume
     ReadinessIssue.BATTERY_OPTIMIZATION -> Res.string.ready_why_battery
     ReadinessIssue.DO_NOT_DISTURB -> Res.string.ready_why_dnd
+    ReadinessIssue.AUTOSTART -> Res.string.ready_why_autostart
+    ReadinessIssue.BACKGROUND -> Res.string.ready_why_background
+    ReadinessIssue.SLEEP -> Res.string.ready_why_sleep
 }
 
 private val ReadinessState.label: StringResource get() = when (this) {

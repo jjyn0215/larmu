@@ -151,6 +151,7 @@ class AndroidPermissions(
             ReadinessIssue.ALARM_VOLUME -> Intent(Settings.ACTION_SOUND_SETTINGS)
             ReadinessIssue.BATTERY_OPTIMIZATION -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
             ReadinessIssue.DO_NOT_DISTURB -> Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)
+            ReadinessIssue.AUTOSTART, ReadinessIssue.BACKGROUND, ReadinessIssue.SLEEP -> null // the desktop's checks (M10), never Android's
         }
         return start(screen) || start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)) || start(Intent(Settings.ACTION_SETTINGS))
     }
