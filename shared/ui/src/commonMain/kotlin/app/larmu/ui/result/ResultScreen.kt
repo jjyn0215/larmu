@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -47,7 +48,8 @@ import androidx.compose.ui.unit.sp
 import app.larmu.ui.app.LocalWallClock
 import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.ButtonSize
-import app.larmu.ui.components.Dial24
+import app.larmu.ui.components.ClockDial
+import app.larmu.ui.components.SunMarks
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.format.dayText
@@ -84,7 +86,6 @@ import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalLiveColors
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
-import kotlin.time.Duration.Companion.days
 
 /**
  * 저장 결과 (design/final `result`, “예약했어요” is a schedule, not a ring): the dial with a check, a risk note when
@@ -133,7 +134,9 @@ fun ResultScreen(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val target = local?.let { it.hour * 60 + it.minute } ?: (item.time.hour * 60 + item.time.minute)
-                Dial24(wall.minuteOfDay, target, showArc = next != null && next.at - wall.now < 1.days, h24 = format.h24, size = 196.dp, modifier = Modifier.padding(top = 8.dp)) {
+                // The same 12-hour face as the editor, in this device's time; the sun and the moon of the alarm's place that day.
+                val sun = remember(item.zoneId, local?.date ?: wall.date, wall.zone) { SunMarks.of(local?.date ?: wall.date, item.zoneId, wall.zone) }
+                ClockDial(wall.minuteOfDay, target, h24 = format.h24, size = 196.dp, modifier = Modifier.padding(top = 8.dp), showArc = next != null, sun = sun) {
                     if (failed) {
                         Box(Modifier.size(52.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
                             Icon(LarmuIcons.alert, contentDescription = null, size = 26.dp, tint = rememberColor(c.warn))

@@ -34,7 +34,7 @@ import app.larmu.ui.app.LocalWallClock
 import app.larmu.ui.components.BigTime
 import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.ButtonSize
-import app.larmu.ui.components.Dial24
+import app.larmu.ui.components.ClockDial
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.components.LarmuLogo
 import app.larmu.ui.format.rememberTimeFormat
@@ -76,7 +76,7 @@ fun WelcomeScreen(onStart: () -> Unit, onAccount: () -> Unit, onInvite: () -> Un
                     LarmuLogo(28.dp)
                     AppText(stringResource(Res.string.appName), Modifier.semantics { heading() }, style = type.body.copy(fontWeight = FontWeight(650), letterSpacing = 0.02.em), color = live.ink2)
                 }
-                Dial24(wall.minuteOfDay, 7 * 60, showArc = true, h24 = format.h24, size = 232.dp, modifier = Modifier.padding(top = 28.dp)) {
+                ClockDial(wall.minuteOfDay, 7 * 60, h24 = format.h24, size = 232.dp, modifier = Modifier.padding(top = 28.dp)) {
                     BigTime(LocalTime(7, 0), Numeral.DIAL_MD, format = format)
                 }
             }

@@ -212,8 +212,8 @@ class EditorUiTest {
             dial().performKeyInput { pressKey(Key.PageDown) }
             waitForIdle()
             assertEquals("오전 6시 40분", dialValue())
-            // Dragging: the handle follows the finger around the day (3 o'clock = 06:00, 6 o'clock = 12:00); held still
-            // before letting go, it stays where it was let go.
+            // Dragging on the 12-hour face: a touch at 3 o'clock is 3 in the same half (오전), the hand follows the finger to
+            // 6 o'clock; held still before letting go, it stays where it was let go.
             dial().performTouchInput {
                 down(Offset(width - 2f, height / 2f))
                 moveTo(Offset(width / 2f, height - 2f))
@@ -221,7 +221,63 @@ class EditorUiTest {
                 up()
             }
             waitForIdle()
-            assertEquals("오후 12시", dialValue())
+            assertEquals("오전 6시", dialValue())
+        }
+    }
+
+    /** 2026-12-02: one turn is 12 hours; past 12 the time goes on into the other half, both ways, like a clock's hand. */
+    @Test fun aTurnPastTwelveChangesTheHalf() = withLocale("ko") {
+        val nav = Navigator.start().apply { push(Route.Edit()) }
+        editor(PreviewAlarms(emptyList()), nav) {
+            dial().performTouchInput {
+                down(Offset(2f, height / 2f)) // 9 o'clock in 오전 (07:00 now)
+                moveTo(Offset(width / 2f, 2f)) // up to 12: noon
+                moveTo(Offset(width - 2f, height / 2f)) // on to 3: 15:00
+                advanceEventTime(200)
+                up()
+            }
+            waitForIdle()
+            assertEquals("오후 3시", dialValue(), "clockwise past 12: 오전 → 오후")
+            dial().performTouchInput {
+                down(Offset(width - 2f, height / 2f)) // 3 in 오후
+                moveTo(Offset(width / 2f, 2f)) // back to 12
+                moveTo(Offset(2f, height / 2f)) // on to 9: 09:00
+                advanceEventTime(200)
+                up()
+            }
+            waitForIdle()
+            assertEquals("오전 9시", dialValue(), "counter-clockwise past 12: 오후 → 오전")
+            // A touch keeps the half it is in.
+            dial().performTouchInput {
+                down(Offset(width / 2f, height - 2f)) // 6 o'clock
+                advanceEventTime(200)
+                up()
+            }
+            waitForIdle()
+            assertEquals("오전 6시", dialValue())
+        }
+    }
+
+    /** The half under the face (for 24-hour clocks too) and TalkBack's actions: an hour later or earlier, the other half. */
+    @Test fun theHalfToggleAndTheDialsActions() = withLocale("ko") {
+        val nav = Navigator.start().apply { push(Route.Edit()) }
+        editor(PreviewAlarms(emptyList()), nav) {
+            onAllNodes(hasText("오후") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))[0].performClick()
+            waitForIdle()
+            assertEquals("오후 7시", dialValue())
+            val actions = dial().fetchSemanticsNode().config[SemanticsActions.CustomActions]
+            assertEquals(listOf("1시간 늦게", "1시간 일찍", "오전/오후 바꾸기"), actions.map { it.label })
+            actions[0].action()
+            waitForIdle()
+            assertEquals("오후 8시", dialValue())
+            actions[2].action()
+            waitForIdle()
+            assertEquals("오전 8시", dialValue())
+            dial().fetchSemanticsNode().config[SemanticsActions.CustomActions][1].action()
+            waitForIdle()
+            assertEquals("오전 7시", dialValue())
+            assertTrue(onAllNodes(hasText("오전") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).fetchSemanticsNodes()
+                .single().config[SemanticsProperties.Selected], "the toggle follows the face")
         }
     }
 
@@ -231,12 +287,12 @@ class EditorUiTest {
             val nav = Navigator.start().apply { push(Route.Edit()) }
             editor(PreviewAlarms(emptyList()), nav, reduceMotion = reduce) {
                 dial().performTouchInput {
-                    down(Offset(width - 2f, height / 2f)) // 06:00
-                    moveTo(Offset(width / 2f, height - 2f)) // 12:00 within one frame: fast
+                    down(Offset(width - 2f, height / 2f)) // 03:00
+                    moveTo(Offset(width / 2f, height - 2f)) // 06:00 within one frame: fast
                     up()
                 }
                 waitForIdle()
-                assertEquals(if (reduce) "오후 12시" else "오후 4시", dialValue(), "reduce=$reduce")
+                assertEquals(if (reduce) "오전 6시" else "오전 10시", dialValue(), "reduce=$reduce")
             }
         }
     }

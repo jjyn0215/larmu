@@ -135,9 +135,10 @@ class GroupScheduleUiTest {
         onNode(hasSetTextAction() and hasContentDescription("이름")).performScrollTo().performTextReplacement(text)
         waitForIdle()
     }
+    /** The radio buttons below the time (오전·오후 under the clock face is the time's, not a choice of kind or group). */
     private fun SkikoComposeUiTest.radios() =
         onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton), useUnmergedTree = false).fetchSemanticsNodes()
-            .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() } - setOf("오전", "오후")
     private fun SkikoComposeUiTest.editable() = onAllNodes(hasSetTextAction() and hasContentDescription("이름")).fetchSemanticsNodes().isNotEmpty()
     private fun SkikoComposeUiTest.nameEnabled() =
         onNode(hasSetTextAction() and hasContentDescription("이름")).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null

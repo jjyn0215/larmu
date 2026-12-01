@@ -67,7 +67,8 @@ import app.larmu.ui.components.ApplyStatusIcon
 import app.larmu.ui.components.BigTime
 import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.ButtonSize
-import app.larmu.ui.components.Dial24
+import app.larmu.ui.components.ClockDial
+import app.larmu.ui.components.SunMarks
 import app.larmu.ui.components.DialogAction
 import app.larmu.ui.components.DialogText
 import app.larmu.ui.components.GlassIconButton
@@ -168,6 +169,7 @@ import app.larmu.ui.theme.Numeral
 import app.larmu.ui.theme.SkyStage
 import app.larmu.ui.today.dstChange
 import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
 
@@ -291,8 +293,10 @@ internal fun SkyFollows(minute: Int) {
 }
 
 /**
- * css `.edit-time`: the dial (or the big fields), the sky phase of that hour, the mode switch and the number fields. [locked]
- * (a group alarm I cannot reschedule, A4): the dial only shows the time and a note says who may change it (design `edit.locked`).
+ * css `.edit-time`: the 12-hour clock face (or the big fields) with the sun at sunrise and the moon at sunset of the next
+ * ring's day in the alarm's zone, the sky phase of that hour, 오전·오후 and the mode switch under the face, and the number
+ * fields. [locked] (a group alarm I cannot reschedule, A4): the face only shows the time and a note says who may change it
+ * (design `edit.locked`). The face and now are in the alarm's zone, like the time it rings at.
  */
 @Composable
 internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> Draft) -> Unit, locked: Boolean = false) {
@@ -304,9 +308,15 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
     var keyboard by rememberSaveable { mutableStateOf(false) }
     val next = remember(rule, wall.now) { previewRings(rule, wall.now, 1).firstOrNull() }
     val ringsIn = next?.let { LarmuText.edit_ringsIn(`when` = remainText(it.at, wall.now)).resolve() }
+    val zone = remember(draft.zoneId) { TimeZone.of(draft.zoneId) }
+    val now = remember(wall.now, zone) { wall.now.toLocalDateTime(zone) }
+    val day = next?.at?.toLocalDateTime(zone)?.date ?: now.date
+    val sun = remember(day, draft.zoneId) { SunMarks.of(day, draft.zoneId, zone) }
+    val nowMinute = now.hour * 60 + now.minute
+    val size = if (big) 236.dp else 280.dp
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (locked) {
-            Dial24(wall.minuteOfDay, draft.minuteOfDay, showArc = true, h24 = format.h24, size = if (big) 236.dp else 280.dp, modifier = Modifier.semantics(mergeDescendants = true) {}) {
+            ClockDial(nowMinute, draft.minuteOfDay, h24 = format.h24, size = size, sun = sun, modifier = Modifier.semantics(mergeDescendants = true) {}) {
                 if (!big) Caption(stringResource(Res.string.edit_ringAt))
                 BigTime(draft.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
                 if (!big && ringsIn != null) AppText(ringsIn, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
@@ -319,11 +329,12 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
             EditDial(
                 minute = draft.minuteOfDay,
                 onMinute = { m -> update { it.withMinuteOfDay(m) } },
-                nowMinute = wall.minuteOfDay,
+                nowMinute = nowMinute,
                 h24 = format.h24,
-                size = if (big) 236.dp else 280.dp,
+                size = size,
                 label = stringResource(Res.string.edit_dialA11y),
                 valueText = spokenTime(draft.time),
+                sun = sun,
             ) {
                 if (!big) Caption(stringResource(Res.string.edit_ringAt))
                 BigTime(draft.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
@@ -340,10 +351,15 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
                 toggle()
             }
         } else {
-            // css `.time-entry`: the mode switch on its own line (order -1), the steppers under it.
+            // Under the face: which half it shows (for 24-hour clocks too: one face is 12 hours) beside the mode switch, then
+            // the steppers. The half moves the time by 12 hours and the hand turns a whole round to it.
             Column(Modifier.padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                toggle()
-                TimeEntry(draft, format, keyboard = false) { d -> update { d } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(10.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically) {
+                    HalfToggle(draft) { d -> update { d } }
+                    toggle()
+                }
+                TimeEntry(draft, format, keyboard = false, half = false) { d -> update { d } }
             }
         }
     }

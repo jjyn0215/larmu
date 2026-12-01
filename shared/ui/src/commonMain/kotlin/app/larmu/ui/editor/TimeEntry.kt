@@ -64,10 +64,11 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Typing the time (design `timeFields`): with the dial, − / field / + for the hour and the minute (wrapping); in keyboard
- * mode (M3 TimeInput) two big fields with a colon. 12-hour clocks add 오전·오후. Hour:minute stays in that order in RTL.
+ * mode (M3 TimeInput) two big fields with a colon. 12-hour clocks add 오전·오후 unless [half] is false (with the clock face
+ * the toggle sits under the face, [HalfToggle]). Hour:minute stays in that order in RTL.
  */
 @Composable
-fun TimeEntry(draft: Draft, format: TimeFormat, keyboard: Boolean, onChange: (Draft) -> Unit) {
+fun TimeEntry(draft: Draft, format: TimeFormat, keyboard: Boolean, half: Boolean = true, onChange: (Draft) -> Unit) {
     val pm = draft.hour >= 12
     val h12 = !format.h24
     val hourShown = if (h12) (draft.hour % 12).let { if (it == 0) 12 else it } else draft.hour
@@ -76,12 +77,7 @@ fun TimeEntry(draft: Draft, format: TimeFormat, keyboard: Boolean, onChange: (Dr
     val setMinute = { v: Int -> onChange(draft.copy(minute = v)) }
     val hourUnit = stringResource(Res.string.edit_unit_h)
     val minuteUnit = stringResource(Res.string.edit_unit_m)
-    val ampm: @Composable () -> Unit = {
-        if (h12) {
-            LarmuSegmented(listOf(stringResource(Res.string.time_am), stringResource(Res.string.time_pm)), if (pm) 1 else 0,
-                { onChange(draft.copy(hour = draft.hour % 12 + if (it == 1) 12 else 0)) }, Modifier.widthIn(max = 180.dp))
-        }
-    }
+    val ampm: @Composable () -> Unit = { if (h12 && half) HalfToggle(draft, onChange) }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         if (keyboard) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -100,6 +96,13 @@ fun TimeEntry(draft: Draft, format: TimeFormat, keyboard: Boolean, onChange: (Dr
             }
         }
     }
+}
+
+/** 오전·오후: which half of the day — the clock face shows one at a time, so 24-hour clocks have it there too. */
+@Composable
+fun HalfToggle(draft: Draft, onChange: (Draft) -> Unit) {
+    LarmuSegmented(listOf(stringResource(Res.string.time_am), stringResource(Res.string.time_pm)), if (draft.hour >= 12) 1 else 0,
+        { onChange(draft.copy(hour = draft.hour % 12 + if (it == 1) 12 else 0)) }, Modifier.widthIn(max = 180.dp))
 }
 
 /** css `.stepper`: − field unit + on a glass pill; the field takes 0–2 digits and wraps at the ends with ▲▼. */

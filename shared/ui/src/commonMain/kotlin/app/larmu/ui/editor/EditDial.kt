@@ -21,31 +21,40 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
-import app.larmu.ui.components.Dial24
+import app.larmu.ui.components.ClockDial
+import app.larmu.ui.components.ClockFace
+import app.larmu.ui.components.SunMarks
 import app.larmu.ui.platform.HapticKind
 import app.larmu.ui.platform.LocalPlatformPorts
+import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_edit_dialEarlier
+import app.larmu.ui.resources.app_edit_dialHalf
+import app.larmu.ui.resources.app_edit_dialLater
 import app.larmu.ui.theme.LocalReduceMotion
 import app.larmu.ui.theme.Motion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.PI
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 /**
- * The editing 24-hour dial (design/final `buildDial`): drag the handle around the day in 5-minute steps with a tick each
- * step, fling it to keep turning (up to 4 hours, then it settles on 5 minutes; not with reduced motion), arrow keys
- * ±5 minutes and Page Up/Down ±1 hour. For TalkBack it is a slider over the day ([label], the spoken time as its value,
- * adjusted in 5-minute steps). A change from elsewhere (the number fields) turns the handle there in 300 ms the short
- * way round. [onMinute] gets every new 5-minute value; the draft owns it.
+ * The editing clock face (design/final `buildDial`, 12 hours since 2026-12-02): drag the handle in 5-minute steps with a tick
+ * each step; past 12 the time goes on into the other half (오전 ↔ 오후, a firmer tick), as a clock's hand does. A touch puts
+ * the handle there in the same half. Fling it to keep turning (up to 4 hours, then it settles on 5 minutes; not with reduced
+ * motion); arrow keys ±5 minutes and Page Up/Down ±1 hour, also across 12. For TalkBack it is a slider over the whole day
+ * ([label], the spoken time as its value, adjusted in 5-minute steps) with actions for an hour later, an hour earlier and the
+ * other half. A change from elsewhere (the number fields, the 오전·오후 toggle) turns the handle there in 300 ms the short way
+ * round. [onMinute] gets every new 5-minute value; the draft owns it. [sun] places the sun and the moon on the face.
  */
 @Composable
 fun EditDial(
@@ -57,6 +66,7 @@ fun EditDial(
     label: String,
     valueText: String,
     modifier: Modifier = Modifier,
+    sun: SunMarks? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shown = remember { Animatable(minute.toFloat()) }
@@ -66,77 +76,85 @@ fun EditDial(
     val current by rememberUpdatedState(minute)
     val report by rememberUpdatedState(onMinute)
     val spin = remember { arrayOfNulls<Job>(1) }
-    // Driven from outside (fields, keys, restore): turn the short way to the new value unless a gesture is moving it.
+    // Driven from outside (fields, keys, the toggle, restore): turn the short way to the new value unless a gesture is moving
+    // it. A switch of half (12 hours either way) turns the hand a whole round, so it shows the face changing over.
     LaunchedEffect(minute) {
         if (spin[0]?.isActive == true) return@LaunchedEffect
         val from = shown.value
-        val delta = ((minute - from) % 1440 + 1440 + 720) % 1440 - 720
+        val delta = ((minute - from) % ClockFace.DAY + ClockFace.DAY + ClockFace.HALF) % ClockFace.DAY - ClockFace.HALF
         if (abs(delta) < 0.5f) return@LaunchedEffect
         if (reduce) shown.snapTo(minute.toFloat()) else shown.animateTo(from + delta, tween(300, easing = Motion.ease))
-        shown.snapTo(wrap(minute.toFloat()))
+        shown.snapTo(ClockFace.wrapDay(minute.toFloat()))
     }
     fun set(m: Int) {
-        val snapped = wrap(m.toFloat()).roundToInt() % 1440
-        if (snapped != current) {
-            haptics.perform(HapticKind.TICK)
-            report(snapped)
+        val wrapped = ClockFace.wrapDay(m.toFloat()).toInt()
+        if (wrapped != current) {
+            haptics.perform(if (ClockFace.isPm(wrapped.toFloat()) != ClockFace.isPm(current.toFloat())) HapticKind.CONFIRM else HapticKind.TICK)
+            report(wrapped)
         }
     }
-    Dial24(
+    fun step(by: Int) {
+        spin[0]?.cancel()
+        set(current + by)
+    }
+    val later = stringResource(Res.string.app_edit_dialLater)
+    val earlier = stringResource(Res.string.app_edit_dialEarlier)
+    val half = stringResource(Res.string.app_edit_dialHalf)
+    ClockDial(
         nowMinute = nowMinute,
-        target = { wrap(shown.value) },
-        showArc = true,
+        target = { ClockFace.wrapDay(shown.value) },
         h24 = h24,
         size = size,
         handle = true,
+        sun = sun,
         modifier = modifier
             .semantics {
                 contentDescription = label
                 stateDescription = valueText
                 progressBarRangeInfo = ProgressBarRangeInfo(minute.toFloat(), 0f..1435f, steps = 1435 / 5 - 1)
                 setProgress { value -> set(snap(value)); true }
+                customActions = listOf(
+                    CustomAccessibilityAction(later) { step(60); true },
+                    CustomAccessibilityAction(earlier) { step(-60); true },
+                    CustomAccessibilityAction(half) { step(ClockFace.HALF); true },
+                )
             }
             .focusable()
             .onKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                val step = when (e.key) {
-                    Key.DirectionRight, Key.DirectionUp -> 5
-                    Key.DirectionLeft, Key.DirectionDown -> -5
-                    Key.PageUp -> 60
-                    Key.PageDown -> -60
-                    else -> return@onKeyEvent false
-                }
-                spin[0]?.cancel()
-                set(current + step)
+                step(
+                    when (e.key) {
+                        Key.DirectionRight, Key.DirectionUp -> 5
+                        Key.DirectionLeft, Key.DirectionDown -> -5
+                        Key.PageUp -> 60
+                        Key.PageDown -> -60
+                        else -> return@onKeyEvent false
+                    },
+                )
                 true
             }
             .pointerInput(reduce) {
-                fun rawMinute(p: Offset): Float {
-                    val x = p.x - this.size.width / 2f
-                    val y = p.y - this.size.height / 2f
-                    var angle = atan2(y, x) + PI.toFloat() / 2f
-                    if (angle < 0) angle += 2f * PI.toFloat()
-                    return angle / (2f * PI.toFloat()) * 1440f
-                }
+                fun facePosition(p: Offset): Float = ClockFace.halfMinuteAt(p.x - this.size.width / 2f, p.y - this.size.height / 2f)
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     spin[0]?.cancel()
-                    // Unwrapped samples (minutes keep counting past midnight) for the release velocity.
+                    // Unwrapped minutes of the day: a drag keeps counting past 12 (into the other half) and past midnight.
+                    var hand = ClockFace.place(current, facePosition(down.position))
                     val samples = ArrayDeque<Pair<Long, Float>>()
-                    fun track(time: Long, m: Float) {
-                        val last = samples.lastOrNull()?.second ?: m
-                        samples.addLast(time to m + ((last - m) / 1440f).roundToInt() * 1440f)
+                    fun track(time: Long) {
+                        samples.addLast(time to hand)
                         if (samples.size > 8) samples.removeFirst()
-                        val snapped = snap(m)
+                        val snapped = snap(hand)
                         scope.launch { shown.snapTo(snapped.toFloat()) }
                         set(snapped)
                     }
-                    track(down.uptimeMillis, rawMinute(down.position))
+                    track(down.uptimeMillis)
                     var upTime = down.uptimeMillis
                     drag(down.id) { change ->
                         change.consume()
                         upTime = change.uptimeMillis
-                        track(change.uptimeMillis, rawMinute(change.position))
+                        hand = ClockFace.turn(hand, facePosition(change.position))
+                        track(change.uptimeMillis)
                     }
                     val recent = samples.filter { upTime - it.first < 100 }
                     val velocity = if (recent.size >= 2 && recent.last().first > recent.first().first) {
@@ -150,7 +168,7 @@ fun EditDial(
                             shown.snapTo(from)
                             shown.animateTo(end, tween(520, easing = Motion.emphasized)) { set(snap(value)) }
                             set(snap(end))
-                            shown.snapTo(wrap(end))
+                            shown.snapTo(ClockFace.wrapDay(end))
                         }
                     }
                 }
@@ -159,7 +177,5 @@ fun EditDial(
     )
 }
 
-private fun wrap(m: Float): Float = ((m % 1440f) + 1440f) % 1440f
-
 /** The nearest 5 minutes, wrapped into the day. */
-private fun snap(m: Float): Int = ((wrap(m) / 5f).roundToInt() * 5) % 1440
+private fun snap(m: Float): Int = ((ClockFace.wrapDay(m) / 5f).roundToInt() * 5) % ClockFace.DAY

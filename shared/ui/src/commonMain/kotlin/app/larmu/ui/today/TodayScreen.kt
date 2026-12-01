@@ -27,7 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -52,7 +51,6 @@ import app.larmu.ui.components.BigTime
 import app.larmu.ui.components.MetaRow
 import app.larmu.ui.components.MetaText
 import app.larmu.ui.components.StateText
-import app.larmu.ui.components.Dial24
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.components.LarmuSegmented
 import app.larmu.ui.components.LarmuSwitch
@@ -120,7 +118,7 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Duration.Companion.days
 
 /**
- * 오늘 (design/final `today`): the next ring on this device in the 24-hour dial with the time left, the readiness strip (only with something to check),
+ * 오늘 (design/final `today`): the next ring on this device in big numerals with the time left, the readiness strip (only with something to check),
  * the type filter and the alarm cards (on/off switch, tap to edit), or the empty state with 알람 만들기. Lives in the tab
  * root's column under the header. [onReadiness] opens the readiness sheet; [onAdd]·[onEdit] the editor (A3).
  */
@@ -198,21 +196,21 @@ private fun Caption(text: String, modifier: Modifier = Modifier) {
     AppText(text, modifier, style = LocalAppTypography.current.caption.copy(letterSpacing = 0.04.em), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
 }
 
-/** css `.hero`: at 150% font and more only the time stays in the dial, the day and time left move outside it. */
+/**
+ * css `.hero` without a dial (2026-12-02: the 24-hour ring did not read like a clock): what day over the next ring's time in
+ * the big thin numerals, the time left under it, then its name and quiet line. Nothing to ring: the caption and 켜진 알람 없음.
+ */
 @Composable
 private fun Hero(item: AlarmItem?) {
     val wall = LocalWallClock.current.value
-    val big = LocalDensity.current.fontScale >= 1.5f
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
     val format = rememberTimeFormat()
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val next = item?.next
         if (item == null || next == null) {
-            Caption(stringResource(Res.string.hero_next), Modifier.padding(top = 6.dp, bottom = 10.dp))
-            Dial24(wall.minuteOfDay, wall.minuteOfDay, showArc = false, h24 = format.h24, size = 232.dp) {
-                AppText(stringResource(Res.string.hero_noneSub), Modifier.padding(horizontal = 24.dp), style = type.body, color = live.ink2, textAlign = TextAlign.Center)
-            }
+            Caption(stringResource(Res.string.hero_next))
+            AppText(stringResource(Res.string.hero_noneSub), Modifier.padding(top = 10.dp, bottom = 8.dp), style = type.body, color = live.ink2, textAlign = TextAlign.Center)
             return@Column
         }
         val local = next.at.toLocalDateTime(wall.zone)
@@ -222,21 +220,14 @@ private fun Hero(item: AlarmItem?) {
             next.snoozed -> stringResource(Res.string.hero_snoozed)
             else -> LarmuText.hero_nextOn(day = dayText(local.date, wall.date)).resolve()
         }
+        kicker?.let { Caption(it) }
+        BigTime(local.time, Numeral.RING, format = format)
         // A2 review M1: the OS refused this reservation, so it is not counted down as a ring (design applySummary 'failed'
         // keeps it in view; hiding it would hide the problem): the failure sign and one short line instead of the time left.
         // The readiness strip below leads to the fix.
-        val remain: @Composable () -> Unit = {
-            if (next.failed) StateText(stringResource(Res.string.app_hero_mayNotRing), ApplyStatus.FAILED)
-            else AppText(remainText(next.at, wall.now).resolve(), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
-        }
-        if (big) kicker?.let { Caption(it, Modifier.padding(top = 6.dp, bottom = 10.dp)) }
-        Dial24(wall.minuteOfDay, local.hour * 60 + local.minute, showArc = !next.failed && next.at - wall.now < 1.days, h24 = format.h24, size = if (big) 212.dp else 244.dp) {
-            if (!big) kicker?.let { Caption(it) }
-            BigTime(local.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
-            if (!big) remain()
-        }
-        if (big) Box(Modifier.padding(top = 10.dp)) { remain() }
-        AppText(item.title, Modifier.padding(top = 14.dp, bottom = 6.dp), style = type.titleS, textAlign = TextAlign.Center)
+        if (next.failed) StateText(stringResource(Res.string.app_hero_mayNotRing), ApplyStatus.FAILED)
+        else AppText(remainText(next.at, wall.now).resolve(), style = type.body, color = live.ink2, textAlign = TextAlign.Center)
+        AppText(item.title, Modifier.padding(top = 16.dp, bottom = 6.dp), style = type.titleS, textAlign = TextAlign.Center)
         MetaRow(Modifier.fillMaxWidth(), center = true) { HeroMeta(item, wall, format) }
     }
 }
@@ -379,19 +370,15 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
     }
 }
 
-/** css `.empty`: the dial at now and 알람 만들기 (copy-diet: no title or body over the one action). */
+/** css `.empty`: now in the big thin numerals and 알람 만들기 (copy-diet: no title or body over the one action; no dial since 2026-12-02). */
 @Composable
 private fun EmptyToday(onAdd: () -> Unit) {
     val wall = LocalWallClock.current.value
-    val big = LocalDensity.current.fontScale >= 1.5f
-    val type = LocalAppTypography.current
     val format = rememberTimeFormat()
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Dial24(wall.minuteOfDay, wall.minuteOfDay, showArc = false, h24 = format.h24, size = 220.dp) {
-            if (!big) Caption(stringResource(Res.string.today_now))
-            BigTime(LocalTime(wall.minuteOfDay / 60, wall.minuteOfDay % 60), Numeral.DIAL_MD, format = format)
-        }
-        LarmuButton(stringResource(Res.string.empty_cta), onAdd, Modifier.padding(top = 24.dp))
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 40.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Caption(stringResource(Res.string.today_now))
+        BigTime(LocalTime(wall.minuteOfDay / 60, wall.minuteOfDay % 60), Numeral.RING, format = format)
+        LarmuButton(stringResource(Res.string.empty_cta), onAdd, Modifier.padding(top = 28.dp))
     }
 }
 
