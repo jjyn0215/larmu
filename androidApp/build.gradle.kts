@@ -78,6 +78,15 @@ dependencies {
     implementation(libs.androidx.credentials); implementation(libs.androidx.credentials.play); implementation(libs.googleid)
     implementation(libs.androidx.fragment) // over the 1.2.5 play-services-auth brings (ActivityResult API, lintVitalRelease)
     implementation(libs.firebase.messaging) // I2: FCM only (FID registration); no Analytics, no google-services plugin
+    // M10 Q2 PC sign-in (U15): the camera and on-device QR decoding, no Google Play services (J2 Pro has none).
+    implementation(libs.androidx.camera.camera2); implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view) {
+        // PreviewView only: CameraController's video API (camera-video) and the full Guava it brings are never loaded (~3,600 classes;
+        // release has no R8 yet). camera-core's ListenableFuture comes from com.google.guava:listenablefuture as before.
+        exclude(group = "androidx.camera", module = "camera-video")
+        exclude(group = "com.google.guava", module = "guava")
+    }
+    implementation(libs.zxing.core)
     testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
     testImplementation(libs.sqldelight.sqlite.driver); testImplementation(libs.ktor.client.mock)
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)

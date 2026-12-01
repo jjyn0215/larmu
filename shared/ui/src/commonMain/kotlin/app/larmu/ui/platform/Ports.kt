@@ -37,6 +37,9 @@ interface PlatformPorts {
     val settings: AppSettingsPort
     /** I3-5: the 409 comparisons kept on this device; none before sign-in. */
     val conflicts: ConflictPort get() = ConflictPort.None
+    /** M10: approving a PC's QR sign-in from this phone, and the camera that reads the QR; none where no phone approves (U16). */
+    val pairing: PairingPort get() = PairingPort.None
+    val qrScan: QrScanPort get() = QrScanPort.None
 }
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }

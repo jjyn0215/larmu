@@ -130,12 +130,16 @@ fun LarmuNavHost(
     // joining or declining; never one that has not been shown yet).
     LaunchedEffect(navigator, stores, state) {
         var invites = emptySet<String>()
+        var pairings = emptySet<String>()
         snapshotFlow { Triple(navigator.backStack.toList(), seekable.currentState.takeIf { it == seekable.targetState }, gesture.active) }.collect { (stack, rest, backing) ->
             if (rest == null || backing) return@collect
             stores.retainOnly(stack.map { it.id }.toSet()) { id -> saveable.removeState(id) }
             val shown = stack.mapNotNullTo(HashSet()) { (it.route as? Route.Invite)?.ref }
             (invites - shown).forEach(InviteTokens::forget)
             invites = shown
+            val shownPairings = stack.mapNotNullTo(HashSet()) { (it.route as? Route.PcSignIn)?.ref }
+            (pairings - shownPairings).forEach(PairingTokens::forget)
+            pairings = shownPairings
         }
     }
 

@@ -153,6 +153,7 @@ import app.larmu.ui.result.DraftResultScreen
 import app.larmu.ui.settings.DataScreen
 import app.larmu.ui.settings.DeleteAccountScreen
 import app.larmu.ui.settings.DevicesScreen
+import app.larmu.ui.settings.PcSignInScreen
 import app.larmu.ui.settings.SettingsScreen
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.load
@@ -530,7 +531,15 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             onAlarm = { navigator.push(Route.Edit(it)) },
             onSignedOut = { text -> navigator.selectTab(Route.Today); actions.say(text) },
         )
-        Route.Devices -> DevicesScreen(onBack = { navigator.back() })
+        Route.Devices -> DevicesScreen(onBack = { navigator.back() }, onPcSignIn = { navigator.push(Route.PcSignIn()) })
+        is Route.PcSignIn -> PcSignInScreen(
+            route.ref,
+            onClose = { navigator.back() },
+            onStartAccount = { actions.startAccount(AccountThen.STAY) },
+            onScanned = { ref -> navigator.replace(Route.PcSignIn(ref)) },
+            onScanAgain = { navigator.replace(Route.PcSignIn()) },
+            onDone = { text -> navigator.back(); actions.say(text) },
+        )
         Route.Data -> DataScreen(onBack = { navigator.back() }, onDeleteAccount = { navigator.push(Route.DeleteAccount) })
         Route.DeleteAccount -> DeleteAccountScreen(
             onBack = { navigator.back() },

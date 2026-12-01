@@ -182,6 +182,21 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | 결과 | 승인 뒤 "PC에 로그인했어요", 한도 초과면 "알람 받지 않고 로그인" 선택지. 비로그인 앱은 "먼저 로그인하세요" |
 | 시험 기기 | J2 Pro는 GMS 없이 Google 로그인이 안 되므로 debug dev 인증으로 스캐너, 승인만 확인 |
 
+구현 메모(Q2, 2026-12-01, 브랜치 `m10-qr`):
+
+| 항목 | 구현 |
+|---|---|
+| 공통 UI | `:shared:ui` `PcSignInScreen`(경로 `Route.PcSignIn(ref)`, 키 `pc-signin`/`pc-signin/<ref>`), 포트 `PairingPort`(preview, approve, decline)와 `QrScanPort`(`@Composable Scanner`, 권한 거부 시 화면이 준 문구 슬롯). 둘 다 `PlatformPorts` 기본값 `None`이라 데스크톱과 미리보기는 그대로 |
+| 토큰 | 초대 토큰과 같은 메모리 보관(`HeldTokens`, `PairingTokens`), 경로 키와 저장 상태, 인텐트에 남기지 않음. 화면을 떠나면 잊음 |
+| 화면 순서 | 기기 화면 맨 아래 "PC에서 로그인"(휴대폰이 승인할 수 있을 때만) → 카메라 → 읽은 QR이 페어링 링크면 승인 화면으로 교체(뒤로 가면 기기 화면). 다른 QR은 "Larmu 로그인 QR이 아니에요" 후 카메라 유지 |
+| 승인 화면 | PC 아이콘, "이 PC에 로그인할까요?", PC 이름(없으면 "이름 없는 PC")과 OS, "{시각}에 요청", 다른 네트워크면 경고 한 줄, "PC에 보이는 숫자를 고르세요" + 숫자 칸 3개(라디오, 알약 아님), "이 PC에서도 알람 받기"(기본 켬), "로그인 허용"(숫자를 골라야 켜짐)과 "거절". 만료 시각이 지나면 화면이 스스로 만료 안내로 바뀜 |
+| 한도 | 422 `DEVICE_LIMIT_EXCEEDED` → "알람 받을 기기는 n대까지예요" 대화상자, "알람 받지 않고 로그인"(새 멱등 키로 같은 승인, 받기 끔) |
+| 거절 | 네트워크를 기다리지 않고 닫음(앱 네트워크 범위에서 보냄). 이 계정에 묶여 다른 계정은 승인할 수 없고 2분이면 끝나므로 |
+| 스캐너 | `AndroidQrScanPort`: CameraX 1.7.0(Preview + ImageAnalysis, 최신 프레임만) + zxing-core 3.5.4 `QRCodeReader`(Y 평면, 행 stride 채움, 거울상도 읽음). 뒤 카메라, 없으면 앞 카메라. 권한은 스캐너가 처음 보일 때 묻고, 돌아올 때마다 다시 읽음. GMS 불필요 |
+| 크기 | `camera-view`가 끌어오는 `camera-video`와 Guava 전체는 쓰지 않아(PreviewView만) 의존성에서 제외. 디버그 APK 압축 기준 약 +2.2MB(제외 전 dex +10MB). 릴리스에 R8이 아직 없어 그대로 반영됨 |
+| 매니페스트 | `CAMERA` 권한, `android.hardware.camera.any` required=false, App Links `https://larmu.app/pair`(초대와 같은 호스트, 별도 intent-filter). `assetlinks.json`은 도메인 단위라 경로 추가로 바뀔 것 없음 |
+| 기기 목록 | `DeviceKind.DESKTOP`과 PC 아이콘(시안 스냅숏에 없는 앱 추가 아이콘, 같은 선 굵기) |
+| 미검증 | 실기기 카메라 스캔(S24+, A40, K11, J2 Pro), 시스템 카메라 앱에서 링크 열기(App Links 검증은 운영 assetlinks 필요). Play 데이터 보안 양식의 카메라 항목 갱신은 출시 작업 |
 
 ### 데스크톱 변경
 
