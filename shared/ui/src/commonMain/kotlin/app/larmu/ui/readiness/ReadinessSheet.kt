@@ -33,6 +33,8 @@ import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.platform.ReadinessIssue
 import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.resources.Res
+import androidx.compose.foundation.layout.FlowRow
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.resources.common_close
 import app.larmu.ui.resources.heard_body
 import app.larmu.ui.resources.heard_no
@@ -81,7 +83,10 @@ fun ReadinessSheet(
 ) {
     val title = stringResource(if (first) Res.string.ready_firstTitle else Res.string.ready_title)
     LarmuBottomSheet(visible, onClose, title) {
-        SheetTitle(title)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SheetTitle(title, Modifier.weight(1f))
+            HelpButton(title, listOf(stringResource(Res.string.ready_testNote))) // copy-diet 4: scheduled is not heard, on demand
+        }
         SheetText(stringResource(Res.string.ready_body))
         val line = LocalLiveColors.current.line
         Column(Modifier.fillMaxWidth()) {
@@ -90,7 +95,6 @@ fun ReadinessSheet(
                 ReadyItem(check, states[check] ?: ReadinessState.OK, divider) { onFix(check) }
             }
         }
-        AppText(stringResource(Res.string.ready_testNote), Modifier.padding(top = 12.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(400)))
         SheetActions {
             LarmuButton(stringResource(Res.string.test_name), onTest, Modifier.fillMaxWidth(), size = ButtonSize.LARGE, icon = LarmuIcons.bell)
             LarmuButton(stringResource(Res.string.common_close), onClose, Modifier.align(Alignment.CenterHorizontally), kind = ButtonKind.TEXT)
@@ -98,7 +102,7 @@ fun ReadinessSheet(
     }
 }
 
-/** css `.ready-item`: icon in ok or warning colour, “name · state” and why, then ✓ or 해결. */
+/** css `.ready-item`: icon in ok or warning colour, the name and (only when it needs something) its state and why, then ✓ or 설정 열기. */
 @Composable
 private fun ReadyItem(check: ReadinessIssue, state: ReadinessState, modifier: Modifier, onFix: () -> Unit) {
     val c = LocalAppColors.current
@@ -112,8 +116,12 @@ private fun ReadyItem(check: ReadinessIssue, state: ReadinessState, modifier: Mo
     ) {
         Icon(check.icon, contentDescription = null, size = 22.dp, tint = rememberColor(if (ok) c.ok else c.warn))
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-            AppText("$name · ${stringResource(state.label)}", style = type.bodyS.copy(fontWeight = FontWeight(600)))
-            AppText(stringResource(check.why), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+            // The name and the state are two texts (copy-diet 3 C); a check that is fine says nothing more than its ✓.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                AppText(name, style = type.bodyS.copy(fontWeight = FontWeight(600)))
+                if (!ok) AppText(stringResource(state.label), style = type.caption.copy(fontWeight = FontWeight(600)), color = rememberColor(c.warn))
+            }
+            if (!ok) AppText(stringResource(check.why), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
         }
         if (ok) {
             val okLabel = stringResource(Res.string.rstate_ok)

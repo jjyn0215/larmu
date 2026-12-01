@@ -199,7 +199,7 @@ class GroupAlarmUiTest {
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("참여를 껐어요 · 원격 해제·스누즈 받기 허용도 철회했어요 · 끄기만 적용했어요(범위·간격 변경은 적용하지 않았어요)"))
+            assertTrue(has("참여와 원격 수신을 껐어요. 범위와 간격은 저장되지 않았어요."))
             assertEquals(ActionScope.SELF_DEVICES, rig.participation.groups.getValue("g-1").mine.dismissScope)
         }
     }

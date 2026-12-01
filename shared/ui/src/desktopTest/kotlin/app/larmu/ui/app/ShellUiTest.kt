@@ -186,15 +186,15 @@ class ShellUiTest {
                 LarmuAppForTest(ports, ThemeMode.FOLLOW_SKY, nav, clockAt("2026-10-23T07:30:00Z")) { }
             }
             settled(nav, back, "start")
-            onNodeWithContentDescription("울림 준비 상태 · 확인 필요 1개").performClick()
+            onNodeWithContentDescription("울림 준비 확인 1개").performClick()
             waitForIdle()
             assertTrue(back.appTakes, "the open sheet takes back at the 오늘 root")
             runOnUiThread { back.drag(0.5f) }; mainClock.advanceTimeBy(16); runOnUiThread { back.cancel() }
             waitForIdle()
-            assertTrue(hasPart("거부해도 알람은 편집할 수 있어요"), "a cancelled gesture leaves the sheet open")
+            assertTrue(hasPart("제때 울리도록 권한과 음량을 확인하세요"), "a cancelled gesture leaves the sheet open")
             assertTrue(runOnUiThread { back.back() })
             waitForIdle()
-            assertFalse(hasPart("거부해도 알람은 편집할 수 있어요"), "back closed the sheet")
+            assertFalse(hasPart("제때 울리도록 권한과 음량을 확인하세요"), "back closed the sheet")
             settled(nav, back, "the sheet closed")
             tap("기록"); settled(nav, back, "기록")
             assertTrue(runOnUiThread { back.back() }); settled(nav, back, "기록 → 오늘")
@@ -235,7 +235,7 @@ class ShellUiTest {
         for (issues in listOf(emptySet(), setOf(ReadinessIssue.NOTIFICATIONS, ReadinessIssue.BATTERY_OPTIMIZATION))) {
             val nav = Navigator.start()
             shell(nav, issues) {
-                val readiness = if (issues.isEmpty()) "울림 준비 상태 · 모두 정상" else "울림 준비 상태 · 확인 필요 2개"
+                val readiness = if (issues.isEmpty()) "울림 준비 완료" else "울림 준비 확인 2개"
                 onNodeWithContentDescription(readiness).fetchSemanticsNode()
                 onNodeWithContentDescription("설정").performClick()
                 waitForIdle()

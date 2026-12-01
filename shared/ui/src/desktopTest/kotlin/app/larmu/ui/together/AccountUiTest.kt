@@ -130,7 +130,7 @@ class AccountUiTest {
         val account = Account(SignInResult.Cancelled)
         val nav = Navigator.start()
         app(account, nav, alarms = emptyList(), onboarded = false) {
-            tap("계정·그룹으로 시작")
+            tap("계정으로 시작")
             assertEquals(1, account.signIns)
             assertFalse(has("16세", substring = true) || has("이 기기에서 계속 쓸 수 있어요"), "no age question, no under-16 sheet")
             assertEquals(Route.Today, nav.top.route)

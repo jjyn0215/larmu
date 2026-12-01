@@ -188,13 +188,13 @@ class ComponentsUiTest {
                 TestScreen(ports = PreviewPorts(back = back)) {
                     LarmuButton("behind", {})
                     LarmuBottomSheet(open, { dismissed++; open = false }, title = "준비 상태") {
-                        AppTextBlock("울림 준비 상태 · 확인 필요 2개 — 정확한 알람과 알림을 확인해요. 글자를 200%로 키워도 잘리지 않아야 해요.")
+                        AppTextBlock("울림 준비 확인 2개. 정확한 알람과 알림을 확인해요. 글자를 200%로 키워도 잘리지 않아야 해요.")
                         LarmuButton(stringResource(Res.string.common_ok), {})
                     }
                 }
             }
             waitForIdle()
-            val label = "시트 닫기 · 아래로 끌어도 닫혀요"
+            val label = "시트 닫기"
             onNodeWithContentDescription(label).assertIsFocused()
             onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes().single().let { assertEquals("준비 상태", it.config[SemanticsProperties.PaneTitle]) }
             assertTrue(onAllNodes(hasText("behind")).fetchSemanticsNodes().isEmpty(), "screen behind the sheet must be inert")
@@ -288,7 +288,7 @@ class ComponentsUiTest {
             waitForIdle()
             onNodeWithText("Delete…").performClick()
             waitForIdle()
-            val handle = "Close sheet · or drag down"
+            val handle = "Close sheet"
             assertTrue(onAllNodes(hasText("Delete…")).fetchSemanticsNodes().isEmpty(), "sheet under the dialog must be inert")
             assertTrue(onAllNodes(hasContentDescription(handle)).fetchSemanticsNodes().isEmpty(), "sheet handle under the dialog must be inert")
             assertEquals(listOf("Delete?"), onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes().map { it.config[SemanticsProperties.PaneTitle] })
