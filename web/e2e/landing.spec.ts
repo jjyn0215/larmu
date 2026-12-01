@@ -5,16 +5,17 @@ import { expect, test } from '@playwright/test';
  * and sample screens, the way to sign in with the site's language, the policy pages, someone signed in going to their
  * schedules, and none of the app on the landing (its own script only).
  */
-test('ko landing (web-simple): hero line and one more, short features, how it works, Android in a line, footer; the sample loads', async ({ page }) => {
+test('ko landing (web v3): hero with one web action, taking part, the Android app, footer; light, the sample loads', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1, name: '같은 시간에, 함께 일어나요' })).toBeVisible();
-  await expect(page).toHaveTitle('Larmu - 함께 일어나는 그룹 알람');
-  await expect(page.locator('.site-feature')).toHaveCount(4);
-  await expect(page.getByRole('heading', { name: '그룹 알람은 이렇게 써요' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
+  await expect(page).toHaveTitle('Larmu - 그룹 알람');
+  await expect(page.locator('main > section')).toHaveCount(3);
+  await expect(page.getByRole('heading', { level: 2, name: '받을 알람만 켜세요' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Android에서 알람 받기' })).toBeVisible();
   await expect(page.getByText('비공개 테스트 중이에요.')).toBeVisible();
-  await expect(page.locator('.site-feature p')).toHaveCount(0); // titles only
-  await expect(page.locator('details.site-faq-item')).toHaveCount(0);
-  const hero = page.getByRole('img', { name: 'Android 알람 예시 화면: 07:30 가족 아침 식사' }).first();
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(251, 249, 246)'); // the web's page colour
+  await expect(page.locator('.sky')).toHaveCount(0);
+  const hero = page.getByRole('img', { name: '그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록' });
   await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 
   const footer = page.getByRole('navigation', { name: '사이트 안내' });
@@ -23,16 +24,16 @@ test('ko landing (web-simple): hero line and one more, short features, how it wo
   }
 });
 
-test('start on the web → the sign-in page in the site’s language; English the same', async ({ page }) => {
+test('“웹에서 일정 관리” → the sign-in page in the site’s language; English the same', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('link', { name: '웹으로 시작' }).click();
+  await page.getByRole('link', { name: '웹에서 일정 관리' }).click();
   await expect(page).toHaveURL(/\/login\?lang=ko$/);
   await expect(page.getByRole('button', { name: 'Google로 로그인' })).toBeVisible();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
 
   await page.goto('/en/');
-  await expect(page.getByRole('heading', { level: 1, name: 'Wake up together, at the same time' })).toBeVisible();
-  await page.getByRole('link', { name: 'Start on the web' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Set a shared alarm time' })).toBeVisible();
+  await page.getByRole('link', { name: 'Manage schedules' }).click();
   await expect(page).toHaveURL(/\/login\?lang=en$/);
   await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
 });
@@ -64,7 +65,7 @@ test('signed in, the landing goes to the schedules (history replaced); signed ou
   await expect(page).toHaveURL(/\/schedules\?mock=1$/);
   await expect(page.getByRole('heading', { level: 1, name: '일정' })).toBeVisible();
   await page.goto('/?mock=out');
-  await expect(page.getByRole('heading', { level: 1, name: '같은 시간에, 함께 일어나요' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
 });
 
 test('the landing loads its own script only: no app entry, React, Firebase or ring worker', async ({ page }) => {
@@ -80,7 +81,7 @@ test('the landing loads its own script only: no app entry, React, Firebase or ri
 test('review 1: the sticking bar has its own background over the page (not see-through text)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#android');
-  await page.getByRole('heading', { level: 2, name: 'Android 앱' }).waitFor();
+  await page.getByRole('heading', { level: 2, name: 'Android에서 알람 받기' }).waitFor();
   const bar = page.locator('.site-top');
   expect(await bar.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
   const bg = await bar.evaluate((el) => getComputedStyle(el).backgroundColor);

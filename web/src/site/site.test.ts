@@ -30,18 +30,23 @@ describe('public site pages', () => {
     expect(html).not.toMatch(/main\.tsx|id="root"/);
   });
 
-  it('landing (web-simple): the start and sign-in links carry the language; a hero line and one more, short features, no FAQ', () => {
+  it('landing (web v3): three blocks — hero with one web action, taking part, the Android app — light, no sky; links carry the language', () => {
     for (const lang of ['ko', 'en'] as const) {
       const html: string = renderSitePage('landing', lang);
       expect(html.match(/href="\/login\?lang=(\w+)"/g)?.every((m) => m.endsWith(`lang=${lang}"`))).toBe(true);
-      expect(html).not.toContain('site-faq');
-      expect(html).not.toContain('site-anchors');
-      for (const id of ['features', 'how', 'android']) expect(html).toContain(`id="${id}"`);
-      expect(html.match(/<li class="site-feature"><h3>[^<]+<\/h3><\/li>/g)).toHaveLength(4); // titles only
+      expect(html.match(/<section /g)).toHaveLength(3);
+      for (const id of ['join', 'android']) expect(html).toContain(`id="${id}"`);
+      expect(html.match(/class="btn btn-primary[^"]*"/g)).toHaveLength(1); // one peach action on the page
+      expect(html).toContain(lang === 'ko' ? '그룹 알람 시간을 함께 정하세요' : 'Set a shared alarm time');
+      expect(html).toContain(lang === 'ko' ? '웹에서 일정 관리' : 'Manage schedules');
       expect(html).toContain(lang === 'ko' ? '비공개 테스트 중' : 'closed testing');
-      expect(html).toContain(`/site/ring-${lang}-300.avif 1x, /site/ring-${lang}-600.avif 2x`);
-      expect(html).toContain('fetchpriority="high"'); // the hero, at once
-      expect(html).not.toContain('loading="lazy"'); // no more pictures below it
+      expect(html).toContain(`<title>${lang === 'ko' ? 'Larmu - 그룹 알람' : 'Larmu - Group alarms'}</title>`);
+      expect(html).not.toMatch(/data-sky|data-theme|class="sky|site-faq|site-feature|·/);
+      expect(html).toContain('<meta name="color-scheme" content="light">');
+      expect(html.match(/fetchpriority="high"/g)).toHaveLength(1); // the hero, at once
+      expect(html.match(/loading="lazy"/g)).toHaveLength(1); // the picture below it, later
+      // Narrow, each block reads text and action before its picture: the picture comes last in the markup.
+      for (const block of html.split('<section ').slice(1, 3)) expect(block.indexOf('<figure')).toBeGreaterThan(block.indexOf('<h'));
     }
   });
 

@@ -119,14 +119,13 @@ test.describe('deploy Caddyfile on the built app', () => {
     });
     await page.goto(BASE + '/');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await page.getByRole('link', { name: '자주 묻는 질문' }).click();
     await page.waitForLoadState('networkidle');
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
     const scripts = seen.filter((p) => p.endsWith('.js'));
     expect(scripts.length).toBeGreaterThan(0);
     expect(scripts.filter((p) => !/^\/assets\/(site|modulepreload-polyfill)-[\w-]+\.js$/.test(p))).toEqual([]);
     expect(seen.some((p) => p.startsWith('/api/'))).toBe(true); // the signed-in check (the stub answers 502: it stays)
-    await expect(page).toHaveURL(BASE + '/#faq');
+    await expect(page).toHaveURL(BASE + '/');
   });
 
   test('I4: the tunnel site is the same app with HSTS; the Tailscale HTTP site has none; well-known files are never the app page', async ({ request }) => {

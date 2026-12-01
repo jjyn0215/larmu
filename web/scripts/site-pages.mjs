@@ -37,8 +37,9 @@ const other = (lang) => (lang === 'ko' ? 'en' : 'ko');
 const pathFor = (page, lang) => SITE_PAGES.find((p) => p.page === page && p.lang === lang).path;
 
 /**
- * Sample screens in each language (public/site, captured from design/final's demo data — no real account): the Android ring
- * screen and the web's weekly schedule. Width × height of the 1x file; AVIF and WebP at 1x and 2x.
+ * Sample screens in each language (public/site, captured from design/final's demo data — no real account): the web's weekly
+ * schedule and the Android ring screen, until the v3 captures of the schedule list and the group's participation replace them
+ * (web v3 step 5). Width × height of the 1x file; AVIF and WebP at 1x and 2x.
  */
 const IMAGES = {
   ring: { w: 300, h: 666 },
@@ -57,7 +58,7 @@ function head(t, lang, page, title, description) {
   const url = SITE_URL + pathFor(page, lang);
   const alternates = ['ko', 'en'].map((l) => `<link rel="alternate" hreflang="${l}" href="${SITE_URL}${pathFor(page, l)}">`).join('') +
     `<link rel="alternate" hreflang="x-default" href="${SITE_URL}${pathFor(page, 'ko')}">`;
-  return `<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">` +
+  return `<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">` +
     `<meta name="referrer" content="no-referrer"><title>${title}</title><meta name="description" content="${description}">` +
     `<link rel="canonical" href="${url}">${alternates}` +
     `<meta property="og:type" content="website"><meta property="og:site_name" content="Larmu"><meta property="og:title" content="${title}">` +
@@ -67,52 +68,47 @@ function head(t, lang, page, title, description) {
     `<link rel="stylesheet" href="/src/site/site.css"><script type="module" src="/src/site/site.ts"></script>`;
 }
 
-function top(t, lang, page, { anchors }) {
+function top(t, lang, page) {
   const home = pathFor('landing', lang);
   return `<a class="skip-link" href="#main">${t('web.skipToMain')}</a>` +
     `<header class="site-top"><div class="site-top-in"><a class="site-brand" href="${home}"><img src="/site/logo.svg" width="28" height="28" alt=""><span>Larmu</span></a>` +
-    (anchors ? `<nav class="site-anchors" aria-label="${t('web.site.nav.label')}"><a href="#features">${t('web.site.nav.features')}</a><a href="#faq">${t('web.site.nav.faq')}</a></nav>` : '<span class="site-gap"></span>') +
     `<a class="site-lang" href="${pathFor(page, other(lang))}" hreflang="${other(lang)}" lang="${other(lang)}" data-lang="${other(lang)}">${t('web.site.langSwitch')}</a>` +
-    `<a class="btn btn-glass btn-sm" href="/login?lang=${lang}">${t('web.site.login')}</a></div></header>`;
+    `<a class="btn btn-secondary btn-sm" href="/login?lang=${lang}">${t('web.site.login')}</a></div></header>`;
 }
 
-function footer(t, lang, page) {
-  return `<footer class="site-foot"><nav aria-label="${t('web.site.footer.label')}">` +
+function footer(t, lang) {
+  return `<footer class="site-foot"><div class="site-foot-in"><nav aria-label="${t('web.site.footer.label')}">` +
     `<a href="${pathFor('terms', lang)}">${t('web.site.footer.terms')}</a><a href="${pathFor('privacy', lang)}">${t('web.site.footer.privacy')}</a>` +
-    `<a href="${pathFor('support', lang)}">${t('web.site.footer.support')}</a>` +
-    `<a href="${pathFor(page, other(lang))}" hreflang="${other(lang)}" lang="${other(lang)}" data-lang="${other(lang)}">${t('web.site.langSwitch')}</a>` +
-    `</nav><p>© Larmu</p></footer>`;
+    `<a href="${pathFor('support', lang)}">${t('web.site.footer.support')}</a></nav><p>© Larmu</p></div></footer>`;
 }
+
+/** The page frame both kinds share: light, no sky (design/web-v3 1안). */
+const page = (t, lang, name, title, description, main) =>
+  `<!doctype html><html lang="${lang}" data-site="${name}"><head>` + head(t, lang, name, title, description) + `</head><body>` +
+  top(t, lang, name) + main + footer(t, lang) + `</body></html>`;
 
 function landing(t, lang) {
-  // web-simple (user 2026-12-01): a hero line and one more, short feature titles, the steps as titles, Android in one line.
-  const features = [1, 2, 3, 4].map((i) => `<li class="site-feature"><h3>${t(`web.site.f${i}.title`)}</h3></li>`).join('');
-  return `<!doctype html><html lang="${lang}" data-sky="dawn" data-theme="dark" data-site="landing"><head>` +
-    head(t, lang, 'landing', t('web.site.meta.title'), t('web.site.meta.description')) + `</head><body>` +
-    `<div class="sky sky-page" aria-hidden="true"></div>` + top(t, lang, 'landing', { anchors: false }) +
-    `<main id="main" tabindex="-1">` +
+  // Web v3 (design/web-v3 랜딩 와이어): three blocks — the hero with the one web action and the screen it leads to, how to take
+  // part (text first, the phone beside it), and the Android app's state. Narrow, each block reads text, action, then picture.
+  return page(t, lang, 'landing', t('web.site.meta.title'), t('web.site.meta.description'), `<main id="main" tabindex="-1">` +
     `<section class="site-hero" aria-labelledby="hero-title"><div class="site-hero-text">` +
     `<h1 id="hero-title">${t('web.site.hero.title')}</h1><p class="site-lead">${t('web.site.hero.body')}</p>` +
-    `<div class="site-acts"><a class="btn btn-primary btn-lg" href="/login?lang=${lang}">${t('web.site.start')}</a>` +
-    `<a class="btn btn-glass btn-lg" href="#android">${t('web.site.android.title')}</a></div></div>` +
-    `<figure class="site-hero-shot">${picture('ring', lang, t('web.site.hero.sampleAlt'), { eager: true })}</figure></section>` +
-    `<section id="features" class="site-section" aria-labelledby="features-title"><h2 id="features-title">${t('web.site.features.title')}</h2>` +
-    `<ul class="site-features">${features}</ul></section>` +
-    `<section id="how" class="site-section" aria-labelledby="how-title"><h2 id="how-title">${t('web.site.how.title')}</h2>` +
-    `<ol class="site-steps"><li>${t('web.site.how.s1')}</li><li>${t('web.site.how.s2')}</li><li>${t('web.site.how.s3')}</li></ol></section>` +
-    `<section id="android" class="site-section site-android" aria-labelledby="android-title"><h2 id="android-title">${t('web.site.android.title')}</h2>` +
-    `<p>${t('web.site.android.short')}</p><a class="btn btn-glass" href="${pathFor('support', lang)}">${t('web.site.android.link')}</a></section>` +
-    `</main>` + footer(t, lang, 'landing') + `</body></html>`;
+    `<a class="btn btn-primary btn-lg" href="/login?lang=${lang}">${t('web.site.start')}</a></div>` +
+    `<figure class="site-shot site-shot-web">${picture('week', lang, t('web.site.hero.webAlt'), { eager: true })}</figure></section>` +
+    `<section id="join" class="site-section site-join" aria-labelledby="join-title"><div class="site-join-text">` +
+    `<h2 id="join-title">${t('web.site.join.title')}</h2>` +
+    `<ol class="site-steps"><li>${t('web.site.join.s1')}</li><li>${t('web.site.join.s2')}</li></ol></div>` +
+    `<figure class="site-shot site-shot-phone">${picture('ring', lang, t('web.site.hero.sampleAlt'))}</figure></section>` +
+    `<section id="android" class="site-section site-android" aria-labelledby="android-title"><div>` +
+    `<h2 id="android-title">${t('web.site.android.title')}</h2><p>${t('web.site.android.short')}</p></div>` +
+    `<a class="btn btn-secondary" href="${pathFor('support', lang)}">${t('web.site.android.link')}</a></section></main>`);
 }
 
-function doc(t, lang, page) {
-  const title = t(`web.site.${page}.title`);
-  const body = page === 'support' ? `<p>${t('web.site.support.body')}</p>` : `<p>${t('web.site.doc.pending')}</p><p>${t('web.site.doc.contact')}</p>`;
-  return `<!doctype html><html lang="${lang}" data-sky="dawn" data-theme="dark" data-site="${page}"><head>` +
-    head(t, lang, page, `${title} - Larmu`, title) + `</head><body>` +
-    `<div class="sky sky-page" aria-hidden="true"></div>` + top(t, lang, page, { anchors: false }) +
-    `<main id="main" tabindex="-1" class="site-doc"><h1>${title}</h1>${body}` +
-    `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>` + footer(t, lang, page) + `</body></html>`;
+function doc(t, lang, name) {
+  const title = t(`web.site.${name}.title`);
+  const body = name === 'support' ? `<p>${t('web.site.support.body')}</p>` : `<p>${t('web.site.doc.pending')}</p><p>${t('web.site.doc.contact')}</p>`;
+  return page(t, lang, name, `${title} - Larmu`, title, `<main id="main" tabindex="-1" class="site-doc"><h1>${title}</h1>${body}` +
+    `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>`);
 }
 
 /** The HTML of [page] in [lang] (exported for tests). */

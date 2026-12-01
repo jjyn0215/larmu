@@ -25,7 +25,7 @@ test('plain HTTP: writes go out (keys without crypto.randomUUID); ringing here i
     // A write: signing out (POST /sessions/revoke, made with a new Idempotency-Key) goes through; then the landing (web-simple).
     await page.getByRole('button', { name: '로그아웃' }).click();
     await expect(page).toHaveURL('http://larmu.test:5199/');
-    await expect(page.getByRole('heading', { level: 1, name: '같은 시간에, 함께 일어나요' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
     await browser.close();
