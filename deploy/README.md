@@ -432,6 +432,77 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 5. PITR(pgBackRest) 이미지는 아직 oracle 구성에 넣지 않았다. VM은 런타임 전용(빌드 금지)이므로 CI buildx의 arm64
    `deploy/postgres-pitr.Dockerfile` 이미지를 digest로 가져오는 경로와 OCI Object Storage 자격증명이 준비된 뒤 별도 승인으로 전환한다.
 
+## Google 로그인 도메인 — `larmu.app/__/auth` (2026-12-01, 배포 전)
+
+웹 Google 로그인 창에 Firebase 프로젝트 주소(`letsalarm-dev.firebaseapp.com`)가 그대로 보였다. Firebase의 [리디렉션 권장안](https://firebase.google.com/docs/auth/web/redirect-best-practices) 3번(자체 도메인에서 `/__/auth` 프록시)을 따라 auth 도메인을 `larmu.app`으로 옮긴다.
+
+- **Caddy**: `/__/auth/*`와 `/__/firebase/*`를 `https://{$LARMU_FIREBASE_AUTH_UPSTREAM}`(Firebase Hosting)으로 프록시한다.
+  - `Host`는 업스트림 호스트로 바꿔 보낸다.
+  - 세션 쿠키, `CF-Connecting-IP`, `X-Forwarded-*`, `Forwarded`는 보내지 않는다. 응답에는 `X-Content-Type-Options: nosniff`를 붙인다. `..`로 이 경로를 벗어나는 요청이 Firebase로 가지 않는지 Caddy e2e가 확인한다.
+  - 이 경로에는 `web_headers`(CSP 등)를 붙이지 않는다. 핸들러 페이지가 자체 스크립트와 정책을 쓰기 때문이다. 캐시 헤더도 업스트림 것을 그대로 쓴다.
+  - 터널 리스너(`:8081`)의 HSTS는 이 경로에도 붙는다. 다른 경로는 바뀌지 않는다. Caddy e2e가 모의 업스트림으로 이것을 확인한다.
+- **`.env`**: 새 필수값 `LARMU_FIREBASE_AUTH_UPSTREAM=letsalarm-dev.firebaseapp.com`이 생겼다. 없으면 `compose config`와 `up`이 멈춘다.
+  - `LARMU_FIREBASE_AUTH_DOMAIN`은 웹 빌드와 같은 값인 `larmu.app`으로 바꾼다.
+  - CSP `frame-src https://larmu.app`은 larmu.app에서는 `'self'`와 같다. 하지만 Tailscale 주소(`http://100.89.229.73`)에서는 다른 출처라 변수와 함께 남긴다.
+- **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build`로 빌드한다. 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
+  - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
+
+### Google Identity Services (GIS) — 로그인 버튼과 One Tap (2026-12-02)
+
+로그인 화면(초대 페이지의 로그인 포함)은 이제 Firebase 팝업 창 대신 Google이 그리는 “Google로 로그인” 버튼과 One Tap을 쓴다.
+
+- **동작**
+  - 버튼은 페이지의 밝게/어둡게와 ko/en을 따른다.
+  - One Tap은 로그인 화면에서만 띄운다. FedCM(`use_fedcm_for_prompt`)을 쓰고, 사용자가 닫으면 GIS 기본 쿨다운을 그대로 따른다.
+  - 공개 랜딩에서는 One Tap을 띄우지 않는다. 로그인을 고르기 전에 Google 스크립트를 싣지 않고, 정적 페이지에서 세션으로 자격 증명을 넘길 길도 없기 때문이다.
+  - 받은 Google ID 토큰은 Firebase `signInWithCredential(GoogleAuthProvider.credential(token))`로 Firebase ID 토큰이 된다. 이후 흐름은 같다(`POST /sessions/web`). 서버 변경은 없다.
+  - 페이지마다 무작위 nonce를 만든다. GIS에는 그 SHA-256을 주고, 웹이 토큰의 `nonce`가 이 페이지 것이며 한 번만 쓰였는지 확인한다. Firebase의 Google 자격 증명에는 nonce 매개변수가 없다.
+- **대체 경로**: 클라이언트 ID가 없거나, 스크립트가 막혔거나, 보안 컨텍스트가 아니면(Tailscale HTTP 주소) 예전 Firebase 팝업 버튼이 나온다. “다시 로그인”과 내보내기·삭제 전 재확인도 팝업을 쓴다. `larmu.app/__/auth` 프록시와 `apis.google.com`은 이 경로 때문에 남는다.
+- **Referrer-Policy**: `no-referrer`에서 `strict-origin`으로 바꿨다(Caddy 헤더와 `app.html`). GIS 버튼과 One Tap이 referrer로 페이지 출처를 확인하고, 없으면 거부하기 때문이다. 경로와 쿼리는 여전히 보내지 않는다. 초대 토큰은 fragment라 원래 나가지 않는다.
+- **그려지지 않을 때**: Google이 버튼 프레임의 크기를 5초 안에 잡지 않으면(출처 거부, 프레임 차단) 팝업 버튼으로 바꾼다.
+- **세션 확인 중**: 이때는 GIS와 One Tap을 시작하지 않는다. 로그아웃하면 `disableAutoSelect`를 부른다.
+- **중복 막기**: 로그인이 진행 중이면 다른 시도(키보드 연타, One Tap과 버튼이 동시에 온 자격 증명)는 조용히 버린다. 그래서 `POST /sessions/web`은 한 번만 나간다.
+- **CSP**(Caddyfile `web_headers`): Google 문서대로 아래만 더했다.
+  - `script-src https://accounts.google.com/gsi/client`
+  - `style-src https://accounts.google.com/gsi/style`
+  - `connect-src https://accounts.google.com/gsi/`
+  - `frame-src https://accounts.google.com/gsi/`
+- **빌드**: `VITE_GOOGLE_CLIENT_ID`에 Firebase가 만든 Web OAuth 클라이언트 ID를 넣는다(공개값). release 빌드 셸이나 `web/.env.local`에 둔다. 없으면 팝업만 쓴다.
+- **개발과 e2e**: `?mock=` 개발 서버에서는 GIS를 모의로 대신한다(`dev/mockGis.ts`). Google은 부르지 않고, `?gis=off`로 대체 경로를 볼 수 있다.
+
+### 사용자 콘솔 작업 (배포 전에 먼저)
+
+- [ ] (a) Google Cloud 콘솔 → Google Auth Platform → 브랜딩
+  - 앱 이름: `Larmu`
+  - 로고: [firebase/larmu-logo-120.png](firebase/larmu-logo-120.png)(새벽 자명종, 120×120 PNG)
+  - 사용자 지원 이메일: 운영 연락처
+  - 앱 도메인
+    - 홈: `https://larmu.app`
+    - 개인정보처리방침: `https://larmu.app/privacy`
+    - 서비스 약관: `https://larmu.app/terms`
+  - 승인된 도메인: `larmu.app`
+  - 로고를 바꾸면 Google 확인이 필요할 수 있다. 확인 전에는 로고 없이 이름만 보일 수 있다.
+- [ ] (b) Google Cloud 콘솔 → API 및 서비스 → 사용자 인증 정보 → Firebase가 만든 Web client(“Web client (auto created by Google Service)”)
+  - 승인된 JavaScript 원본: `https://larmu.app` 추가
+  - 승인된 리디렉션 URI: `https://larmu.app/__/auth/handler` 추가
+  - 기존 `https://letsalarm-dev.firebaseapp.com/__/auth/handler`는 되돌리기용으로 남긴다.
+- [ ] (c) Firebase 콘솔 → Authentication → 설정 → 승인된 도메인: `larmu.app`이 있는지 확인한다. 없으면 추가한다.
+- [ ] (d) GIS: 같은 Web client의 승인된 JavaScript 원본에 `https://larmu.app`이 있는지 확인한다(사용자가 2026-12-02에 추가함). GIS 버튼과 One Tap(FedCM 포함)에는 리디렉션 URI가 필요 없다. 콘솔에서 FedCM을 따로 켤 것도 없다.
+  - 로컬에서 실제 GIS를 시험하려면 그 출처(예: `http://localhost:5173`)를 JavaScript 원본에 더한다. 모의 개발 서버에는 필요 없다.
+  - 브랜딩 (a)의 앱 이름과 로고는 One Tap과 버튼의 계정 선택 화면에도 쓰인다.
+
+CLI로 (a)의 이름과 리디렉션 URI를 맞출 때는 [firebase/firebase.auth.example.json](firebase/firebase.auth.example.json)을 아래 “Firebase 인증 공급자” 절차대로 쓴다. 로고, 앱 도메인, JavaScript 원본은 콘솔에서만 바꿀 수 있다.
+
+### 운영 전환 순서
+
+1. 위 콘솔 작업 (a)~(c)를 끝낸다. 추가만 하므로 지금 운영에는 영향이 없다.
+2. `.env`에 `LARMU_FIREBASE_AUTH_UPSTREAM=letsalarm-dev.firebaseapp.com`을 넣는다. 이 Caddyfile을 배포하고 caddy만 다시 만든다(`--no-deps`).
+   - 확인: `curl -sI https://larmu.app/__/auth/handler`가 200이고 우리 CSP가 없어야 한다. 본문은 Firebase 핸들러다. 아직 auth 도메인이 firebaseapp라 로그인은 그대로다.
+3. `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`으로 빌드한 웹을 배포한다. `.env`의 `LARMU_FIREBASE_AUTH_DOMAIN=larmu.app`으로 바꾸고 caddy를 다시 만든다.
+4. 확인: 웹 로그인 창 주소가 `larmu.app/__/auth/handler`인지, 동의 화면에 “Larmu”가 보이는지, 로그인, 로그아웃, 재로그인이 되는지 본다. Tailscale 주소에서도 로그인해 본다.
+
+**되돌리기**: 이전 웹 release(auth 도메인 firebaseapp)로 돌리고, `.env`의 `LARMU_FIREBASE_AUTH_DOMAIN`을 `letsalarm-dev.firebaseapp.com`으로 되돌린 뒤 caddy를 다시 만든다. 프록시와 `LARMU_FIREBASE_AUTH_UPSTREAM`, 콘솔에 추가한 항목은 남겨도 해가 없다. 기존 firebaseapp 리디렉션 URI를 지우지 않았으면 바로 돌아간다.
+
 ## Firebase 인증 공급자 (`letsalarm-dev`) — 2026-10-19 Google 활성화
 
 `firebase.json`은 저장소 루트에 두지 않는다. 지원 이메일은 개인정보이기 때문이다. 예시 파일은 [firebase/firebase.auth.example.json](firebase/firebase.auth.example.json)이다.

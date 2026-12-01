@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { followSchemeAcrossTabs, readScheme, saveScheme, type Scheme } from './schemeCore';
+import { followSchemeAcrossTabs, readScheme, saveScheme, shownScheme, type Scheme } from './schemeCore';
 
 export { applyScheme, readScheme, type Scheme } from './schemeCore';
 
@@ -15,4 +15,18 @@ export function useScheme(): [Scheme, (next: Scheme) => void] {
     setState(next);
   }, []);
   return [scheme, set];
+}
+
+/** Light or dark as the page shows it now, following a pin (`data-scheme`) and the system's change alike. */
+export function useShownScheme(): 'light' | 'dark' {
+  const [shown, setShown] = useState(shownScheme);
+  useEffect(() => {
+    const update = () => setShown(shownScheme());
+    const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+    media?.addEventListener?.('change', update);
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(update) : null;
+    observer?.observe(document.documentElement, { attributes: true, attributeFilter: ['data-scheme'] });
+    return () => { media?.removeEventListener?.('change', update); observer?.disconnect(); };
+  }, []);
+  return shown;
 }

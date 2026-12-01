@@ -22,7 +22,7 @@ test('invite links: the made/expires text takes the row, the state sits at its e
 
 test('a short policy page keeps its footer at the bottom of the window (390px)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/privacy/');
+  await page.goto('/support/'); // the shortest page (privacy and terms have their text now)
   const foot = (await page.locator('.site-foot').boundingBox())!;
   expect(Math.round(foot.y + foot.height)).toBe(844);
 });

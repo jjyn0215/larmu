@@ -27,3 +27,29 @@ test('sign-up: the terms open in a new tab; this one keeps the Google sign-in an
   await expect(page.getByRole('heading', { name: '계정 만들기' })).toBeVisible();
   await expect(name).toHaveValue('새 이름');
 });
+
+/*
+ * Google Identity Services (user decision 2026-12-02), mocked in development (dev/mockGis.ts: no call to Google): Google's
+ * button in the page and One Tap on the sign-in page; Firebase's popup only when GIS cannot run.
+ */
+test('GIS: Google’s button and One Tap on the sign-in page; the button signs in', async ({ page }) => {
+  await page.goto('/login?mock=out');
+  const google = page.locator('.gis-button').getByRole('button', { name: 'Google로 로그인' });
+  await expect(google).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __larmuGis: { prompts: number } }).__larmuGis.prompts)).toBe(1);
+  await google.click();
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();
+});
+
+test('GIS blocked: the popup button instead; a dark page gets the dark button', async ({ browser }) => {
+  const off = await browser.newPage();
+  await off.goto('/login?mock=out&gis=off');
+  await expect(off.locator('.gis-button')).toHaveCount(0);
+  await expect(off.getByRole('button', { name: 'Google로 로그인' })).toBeVisible();
+  await off.close();
+  const context = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR' });
+  const dark = await context.newPage();
+  await dark.goto('/login?mock=out');
+  await expect(dark.locator('.gis-button .gis-mock-dark')).toBeVisible();
+  await context.close();
+});
