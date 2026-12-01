@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Larmu - 그룹 알람</title>
+  <link rel="icon" href="../../../web/public/site/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="motion.css">
+  <script src="motion.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">본문으로 건너뛰기</a>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="./index.html">
+        <img src="../../../web/public/site/logo.svg" width="28" height="28" alt="">
+        <span>Larmu</span>
+      </a>
+      <nav aria-label="사이트 안내">
+        <button class="theme-button" type="button" aria-pressed="false" aria-label="다크 모드" hidden>
+          <span class="theme-icon" aria-hidden="true"></span>
+          <span class="theme-label">다크 모드</span>
+        </button>
+        <a href="https://larmu.app/en/" hreflang="en" lang="en">English</a>
+        <a class="button button-secondary" href="https://larmu.app/login?lang=ko">로그인</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap" id="main" tabindex="-1">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-text">
+        <h1 id="hero-title"><span class="title-line">그룹 알람 시간을</span>
+          <span class="title-line title-accent">함께 정하세요<span class="title-light" aria-hidden="true">함께 정하세요</span></span></h1>
+        <p>웹에서 일정을 관리하고 Android에서 알람을 받아요.</p>
+        <a class="button button-primary" href="https://larmu.app/login?lang=ko">웹에서 일정 관리</a>
+      </div>
+      <figure class="hero-figure">
+        <div class="stage">
+          <div class="stage-light" aria-hidden="true"></div>
+          <div class="preview">
+            <picture>
+              <source media="(max-width: 767px)" width="390" height="474"
+                srcset="../../../web/public/site/schedm-ko-390.webp 1x, ../../../web/public/site/schedm-ko-780.webp 2x">
+              <img src="../../../web/public/site/sched-ko-640.webp" width="640" height="284"
+                srcset="../../../web/public/site/sched-ko-640.webp 1x, ../../../web/public/site/sched-ko-1280.webp 2x"
+                alt="그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록" fetchpriority="high">
+            </picture>
+            <div class="preview-focus" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div class="figure-actions">
+          <button class="replay" type="button" hidden><span aria-hidden="true">↻</span> 모션 다시 보기</button>
+        </div>
+      </figure>
+    </section>
+
+    <section class="join" aria-labelledby="join-title">
+      <div class="join-text">
+        <h2 id="join-title">받을 알람만 켜세요</h2>
+        <ol>
+          <li>Android에서 그룹을 만들고 초대 링크를 보내세요.</li>
+          <li>가입한 멤버는 받을 알람을 직접 켜요.</li>
+        </ol>
+      </div>
+      <figure class="join-figure">
+        <img src="../../../web/public/site/join-ko-300.webp"
+          srcset="../../../web/public/site/join-ko-300.webp 1x, ../../../web/public/site/join-ko-600.webp 2x"
+          width="300" height="400" alt="가족 아침 식사 알람과 참여 스위치가 있는 그룹 화면" loading="lazy" decoding="async">
+      </figure>
+    </section>
+
+    <section class="android" aria-labelledby="android-title">
+      <div>
+        <h2 id="android-title">Android에서 알람 받기</h2>
+        <p>비공개 테스트 중이에요.</p>
+      </div>
+      <a class="button button-secondary" href="https://larmu.app/support/">지원</a>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <nav aria-label="사이트 안내">
+        <a href="https://larmu.app/terms/">이용약관</a>
+        <a href="https://larmu.app/privacy/">개인정보처리방침</a>
+        <a href="https://larmu.app/support/">지원</a>
+      </nav>
+      <p>© Larmu</p>
+    </div>
+  </footer>
+</body>
+</html>
