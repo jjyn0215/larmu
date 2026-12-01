@@ -32,10 +32,20 @@ test('the peek: the name field and the time zone are one width', async ({ page }
   await page.goto('/schedules?mock=1');
   await page.getByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }).click();
   const peek = page.getByRole('region', { name: '일정 사이드 피크' });
-  const name = (await peek.getByRole('textbox', { name: '이름' }).boundingBox())!;
-  const zone = (await peek.getByRole('combobox', { name: '시간대' }).boundingBox())!;
-  expect(Math.round(name.width)).toBe(Math.round(zone.width));
-  expect(Math.round(name.x)).toBe(Math.round(zone.x));
+  const name = peek.getByRole('textbox', { name: '이름' });
+  const zone = peek.getByRole('combobox', { name: '시간대' });
+  await expect(zone).toBeVisible();
+  // The peek slides in (peekIn): measured apart mid-slide, the two were 1px off now and then. Wait for the peek's own
+  // animations to end, then read both boxes in the same frame.
+  const [n, z] = await page.evaluate(async ([a, b]) => {
+    const box = a!.closest('.peek');
+    await Promise.all(document.getAnimations()
+      .filter((x) => { const target = (x.effect as KeyframeEffect | null)?.target; return !!box && !!target && (box === target || box.contains(target)); })
+      .map((x) => x.finished.catch(() => undefined)));
+    return [a!, b!].map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, w: r.width }; });
+  }, [await name.elementHandle(), await zone.elementHandle()] as const);
+  expect(Math.round(n.w)).toBe(Math.round(z.w));
+  expect(Math.round(n.x)).toBe(Math.round(z.x));
 });
 
 test('a nav link shows hover against the nav colour', async ({ page }) => {
