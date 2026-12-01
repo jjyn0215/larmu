@@ -41,6 +41,47 @@ object AlarmSound {
         else -> Playable.Bundled(FALLBACK)
     }
 
+    /**
+     * How a bundled sound gets louder when it starts to ring (applied by the player, never baked into the file): from [Ramp.fromDb]
+     * to full over [Ramp.seconds], linear in dB. [Ramp.NONE] for the phone's sounds and the ones that start at full (clock, beeps).
+     * The same values as `ui-contract/sound/manifest.json` (SoundManifestTest).
+     */
+    fun ramp(id: String): Ramp = RAMPS[id] ?: Ramp.NONE
+
+    private val RAMPS: Map<String, Ramp> = mapOf(
+        WIND_CHIMES to Ramp(20, -30.0), "larmu_pendulum_clock" to Ramp(20, -30.0), "larmu_wind_up_clock" to Ramp.NONE,
+        "larmu_electronic_alarm" to Ramp.NONE, "larmu_dawn_birds" to Ramp(10, -20.0), "larmu_blackbird" to Ramp(10, -20.0),
+        "larmu_steel_drum" to Ramp(20, -30.0),
+    )
+
+    data class Ramp(val seconds: Int, val fromDb: Double) {
+        /** The gain (0..1] [atSeconds] after the start. */
+        fun gainAt(atSeconds: Double): Double =
+            if (seconds <= 0 || atSeconds >= seconds) 1.0 else kotlin.math.exp(fromDb * (1.0 - maxOf(atSeconds, 0.0) / seconds) / 20.0 * kotlin.math.ln(10.0))
+
+        companion object {
+            val NONE = Ramp(0, 0.0)
+        }
+    }
+
+    /**
+     * Who made a bundled sound and under which license, for the open source licenses screen (docs/sound-plan.md 1.3). All CC0: no
+     * credit is required, it is given anyway. The same values as `ui-contract/sound/manifest.json` `credit` (SoundManifestTest).
+     */
+    fun credit(id: String): Credit? = CREDITS[id]
+
+    data class Credit(val author: String, val site: String, val siteUrl: String, val url: String, val license: String)
+
+    private val CREDITS: Map<String, Credit> = mapOf(
+        "larmu_wind_chimes" to Credit("Pierre SIBANARCO", "BigSoundBank", "https://bigsoundbank.com", "https://bigsoundbank.com/cluster-chimes-1-s2687.html", "CC0-1.0"),
+        "larmu_pendulum_clock" to Credit("Joseph SARDIN & Axeline T.", "BigSoundBank", "https://bigsoundbank.com", "https://bigsoundbank.com/12-pendulum-chimes-s3362.html", "CC0-1.0"),
+        "larmu_wind_up_clock" to Credit("Joseph SARDIN", "BigSoundBank", "https://bigsoundbank.com", "https://bigsoundbank.com/mechanical-alarm-clock-ringtone-11-s2814.html", "CC0-1.0"),
+        "larmu_electronic_alarm" to Credit("Joseph SARDIN", "BigSoundBank", "https://bigsoundbank.com", "https://bigsoundbank.com/electronic-alarm-buzzer-1-s0035.html", "CC0-1.0"),
+        "larmu_dawn_birds" to Credit("Joseph SARDIN", "BigSoundBank", "https://bigsoundbank.com", "https://bigsoundbank.com/birds-waking-4-s1906.html", "CC0-1.0"),
+        "larmu_blackbird" to Credit("Le tiroir du fond", "BigSoundBank", "https://bigsoundbank.com", "https://bigsoundbank.com/common-blackbird-30-s3503.html", "CC0-1.0"),
+        "larmu_steel_drum" to Credit("Kenney Vleugels (Kenney.nl)", "Kenney", "https://kenney.nl", "https://kenney.nl/assets/music-jingles", "CC0-1.0"),
+    )
+
     /** Classpath resource of a bundled sound for JVM players (desktop): `sounds/<id>.wav`. */
     fun resourcePath(id: String): String {
         require(id in BUNDLED) { "not a bundled sound: $id" }

@@ -8,16 +8,18 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import app.larmu.R
+import app.larmu.shared.domain.AlarmSound
 
 /**
  * The one ringing FGS for every ringing mode (PRD 5.2 울림 FGS, 6.3.4). Type per [RingingPolicy] (API34+
@@ -35,6 +37,9 @@ class AlarmRingingService : Service() {
     private val active = linkedMapOf<String, Active>()
     private var vibrator: Vibrator? = null
     private var player: MediaPlayer? = null
+    /** The ramp of a bundled sound (sound-plan 6): its start (elapsedRealtime) and shape; stepped by [stepRamp]. */
+    private var rampStartMs = 0L
+    private var ramp = AlarmSound.Ramp.NONE
     private var focus: AudioFocusRequest? = null
     private var audioPending = false
     /** No sound source played (AUDIO_FAILED); reset when the audio is released. */
@@ -282,25 +287,62 @@ class AlarmRingingService : Service() {
         }, AudioPolicy.CALL_CHECK_MS)
     }
 
+    /**
+     * Plays the sound of the first ring that wants sound (several at once share one player; it is not swapped while they ring):
+     * [SoundSource.chain] in order, a bundled sound with its ramp ([stepRamp]: player volume inside the alarm volume, which is never changed).
+     */
     private fun createPlayer(): MediaPlayer? {
+        val request = active.values.firstOrNull { it.request.mode.sound }?.request ?: return null
         val system = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
-        val sources = listOfNotNull(system?.let { "system" to it }, "bundled" to null)
-        for ((label, uri) in sources) {
+        for (source in SoundSource.chain(request.sound, request.deviceSoundUri, system != null)) {
             val created = runCatching {
                 MediaPlayer().apply {
                     setAudioAttributes(ALARM_ATTRIBUTES)
-                    if (uri != null) setDataSource(this@AlarmRingingService, uri)
-                    else resources.openRawResourceFd(R.raw.alarm_tone).use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+                    when (source) {
+                        is SoundSource.Source.Device -> setDataSource(this@AlarmRingingService, Uri.parse(source.uri))
+                        SoundSource.Source.System -> setDataSource(this@AlarmRingingService, system!!)
+                        is SoundSource.Source.Bundled -> resources.openRawResourceFd(SoundSource.rawRes(source.id))
+                            .use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+                    }
                     isLooping = true
                     prepare()
-                    start()
                 }
             }
-            created.onSuccess { log.event("AUDIO_STARTED", "source" to label, "playing" to it.isPlaying); return it }
-            created.onFailure { log.event("AUDIO_SOURCE_FAILED", "source" to label, "error" to it.javaClass.simpleName) }
+            created.onFailure {
+                log.event(if (source is SoundSource.Source.Device) "DEVICE_SOUND_FAILED" else "AUDIO_SOURCE_FAILED", "source" to source.label,
+                    "error" to it.javaClass.simpleName)
+            }
+            val prepared = created.getOrNull() ?: continue
+            ramp = SoundSource.ramp(source)
+            rampStartMs = SystemClock.elapsedRealtime()
+            val started = runCatching {
+                ramp.gainAt(0.0).toFloat().let { prepared.setVolume(it, it) }
+                prepared.start()
+            }
+            if (started.isFailure) {
+                log.event("AUDIO_SOURCE_FAILED", "source" to source.label, "error" to started.exceptionOrNull()!!.javaClass.simpleName)
+                ramp = AlarmSound.Ramp.NONE
+                prepared.runCatching { release() }
+                continue
+            }
+            if (ramp.seconds > 0) handler.postDelayed(stepRamp, RAMP_STEP_MS)
+            val sound = (source as? SoundSource.Source.Bundled)?.id ?: request.sound
+            log.event("AUDIO_STARTED", "source" to source.label, "sound" to sound, "ramp" to SoundSource.ramp(source).seconds, "playing" to prepared.isPlaying)
+            return prepared
         }
         log.event("AUDIO_FAILED")
         return null
+    }
+
+    /** One step of the ramp: player volume from the dB-linear rise ([AlarmSound.Ramp.gainAt]) on clock time since the sound started. */
+    private val stepRamp = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            if (ramp.seconds <= 0) return
+            val gain = ramp.gainAt((SystemClock.elapsedRealtime() - rampStartMs) / 1000.0).toFloat()
+            p.runCatching { setVolume(gain, gain) }
+            if (gain < 1f) handler.postDelayed(this, RAMP_STEP_MS)
+        }
     }
 
     private fun releaseAudio() {
@@ -308,6 +350,8 @@ class AlarmRingingService : Service() {
         audioFailed = false
         waitingForCall = false
         focusAttempts = 0
+        handler.removeCallbacks(stepRamp)
+        ramp = AlarmSound.Ramp.NONE
         player?.runCatching { stop(); release() }
         player = null
         focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
@@ -334,6 +378,8 @@ class AlarmRingingService : Service() {
         @Volatile var current: AlarmRingingService? = null
             private set
         private const val WAKE_MARGIN_MS = 5_000L
+        /** Ramp step: about 0.4 dB at a time on a 20 s rise from -30 dB, not heard as steps. */
+        private const val RAMP_STEP_MS = 250L
         /** Repeating alarm waveform: 0.8s on / 0.6s off, repeated from index 0. */
         val VIBRATION_PATTERN = longArrayOf(0, 800, 600)
         /** Stand-in for a sound-only ring during a call (review M1): a short tap every 2 s, felt at the ear, not a buzz over the call. */

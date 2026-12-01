@@ -30,6 +30,20 @@ class SoundManifestTest {
         assertEquals(listOf(AlarmSound.DEFAULT), sounds.filter { it.getValue("default").jsonPrimitive.boolean }.map { "id".field(it) })
     }
 
+    @Test fun ramps_match_the_shared_table() {
+        sounds.forEach { s ->
+            val ramp = s.getValue("ramp").jsonObject
+            val expected = AlarmSound.ramp("id".field(s))
+            assertEquals(expected.seconds, "seconds".field(ramp).toDouble().toInt(), "id".field(s))
+            assertEquals(expected.fromDb, "fromDb".field(ramp).toDouble(), "id".field(s))
+        }
+        assertEquals(AlarmSound.Ramp.NONE, AlarmSound.ramp(AlarmSound.SYSTEM_DEFAULT))
+        val r = AlarmSound.ramp(AlarmSound.WIND_CHIMES)
+        assertEquals(0.0316, r.gainAt(0.0), 0.0001)
+        assertEquals(1.0, r.gainAt(20.0))
+        assertEquals(0.1, r.gainAt(r.seconds / 3.0), 0.0001)
+    }
+
     @Test fun every_sound_has_its_file_and_a_credit() {
         sounds.forEach { s ->
             val id = "id".field(s)
@@ -40,6 +54,8 @@ class SoundManifestTest {
                 assertTrue(it.field(credit).isNotBlank(), "$id: credit.$it")
             }
             assertEquals("CC0-1.0", "license".field(credit), "$id: only CC0 sounds are bundled (decision D11)")
+            assertEquals(AlarmSound.Credit("author".field(credit), "site".field(credit), "siteUrl".field(credit), "url".field(credit), "license".field(credit)),
+                AlarmSound.credit(id), "$id: the shared credit table")
             val name = s.getValue("name").jsonObject
             assertTrue("ko".field(name).isNotBlank() && "en".field(name).isNotBlank(), "$id: names")
         }

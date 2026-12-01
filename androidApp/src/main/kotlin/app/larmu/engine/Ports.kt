@@ -1,6 +1,7 @@
 package app.larmu.engine
 
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.storage.ReservationApi
 import kotlinx.datetime.Instant
 
@@ -35,6 +36,10 @@ data class RingRequest(
     val snoozeScopeGroup: Boolean,
     val title: String?,
     val resumed: Boolean,
+    /** The participation's sound ([AlarmSound] id; the fallback when this phone's own sound cannot be used, e.g. before unlock). */
+    val sound: String = AlarmSound.DEFAULT,
+    /** This phone's own sound for the alarm (Android picker, sound-plan 6), only while the user is unlocked; it rings first. */
+    val deviceSoundUri: String? = null,
 )
 
 enum class RingStart { FOREGROUND_SERVICE, LIMITED_NOTIFICATION, FAILED }

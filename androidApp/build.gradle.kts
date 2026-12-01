@@ -111,6 +111,33 @@ fun googleServices(json: File, pkg: String): FirebaseConfig {
     return FirebaseConfig(web ?: "", key ?: "", appId ?: "", project["project_number"]?.toString() ?: "", project["project_id"]?.toString() ?: "")
 }
 
+/**
+ * The bundled alarm sounds (docs/sound-plan.md): ui-contract/sound/<id>.(wav|ogg) copied as res/raw/<id> into a generated res
+ * directory, so the WAVs tools/sound/prep.py writes are the only copy (no hand-kept duplicate in src/main/res).
+ */
+abstract class CopyLarmuSounds : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val from: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction fun copy() {
+        val raw = outputDir.get().dir("raw").asFile
+        raw.deleteRecursively()
+        raw.mkdirs()
+        val sounds = from.get().asFile.listFiles { f -> f.extension == "wav" || f.extension == "ogg" }.orEmpty()
+        check(sounds.isNotEmpty()) { "no sounds in ${from.get()}" }
+        sounds.forEach { it.copyTo(File(raw, it.name), overwrite = true) }
+    }
+}
+
+val copyLarmuSounds = tasks.register<CopyLarmuSounds>("copyLarmuSounds") {
+    from.set(rootProject.layout.projectDirectory.dir("ui-contract/sound"))
+    outputDir.set(layout.buildDirectory.dir("generated/larmuSound/res"))
+}
+
+androidComponents {
+    onVariants { variant -> variant.sources.res?.addGeneratedSourceDirectory(copyLarmuSounds, CopyLarmuSounds::outputDir) }
+}
+
 // Boundary check on each variant's own APK: the test-only conformance runner must never be packaged, while the shared
 // domain must be (proves the scan reads real dex type descriptors) and so must the P9 API client the app sends with.
 // Debug-only tools (spike, probe, P5 catalog) never reach release. Runs after every assemble<Variant>.
