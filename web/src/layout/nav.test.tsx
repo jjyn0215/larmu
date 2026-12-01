@@ -40,7 +40,7 @@ describe('side nav: wide, folded to icons, remembered', () => {
     const unfold = within(nav).getByRole('button', { name: '사이드바 펼치기' });
     expect(unfold.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(unfold);
-    expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정·데이터']);
+    expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정']);
     expect(within(nav).getByRole('link', { name: '일정' }).getAttribute('aria-current')).toBe('page');
     expect(tabbables(nav).length).toBe(order);
     expect(within(nav).getByRole('button', { name: '로그아웃' })).toBeTruthy();
@@ -101,7 +101,7 @@ describe('up to 1023px: a top bar and a modal drawer', () => {
     expect(menu.getAttribute('aria-expanded')).toBe('true');
     expect(menu.getAttribute('aria-controls')).toBe(drawer.id);
     const nav = within(drawer).getByRole('navigation', { name: '관리 메뉴' });
-    expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정·데이터']);
+    expect(linkNames(nav)).toEqual(['일정', '그룹', '기기', '계정']);
     expect(document.activeElement).toBe(within(nav).getByRole('link', { name: '일정' }));
     expect(screen.getByRole('main').closest('[inert]')).not.toBeNull();
 

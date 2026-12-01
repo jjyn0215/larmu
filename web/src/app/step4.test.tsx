@@ -96,7 +96,7 @@ describe('groups', () => {
       displayLocalDate: '2030-01-03', localLabel: '07:30', members: [], hiddenCount: 0, publicUpdatedAt: null,
     }] });
     await screen.findByRole('heading', { level: 2, name: '우리 가족' });
-    const occ = await screen.findByRole('heading', { level: 3, name: /가족 아침 식사 · / });
+    const occ = await screen.findByRole('heading', { level: 3, name: /^가족 아침 식사/ });
     expect(occ.closest('.occ-block')).not.toBeNull();
     expect(document.querySelectorAll('.occ-block h2')).toHaveLength(0);
   });
@@ -133,7 +133,7 @@ describe('account deletion', () => {
     const start = await screen.findByRole('button', { name: '계정 삭제' });
     const area = start.closest('section')!;
     expect(area.classList.contains('danger-zone')).toBe(true);
-    expect(area.compareDocumentPosition(screen.getByRole('heading', { name: '도움·정책' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(area.compareDocumentPosition(screen.getByRole('heading', { name: '도움말과 정책' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     fireEvent.click(start);
     await screen.findByRole('combobox', { name: '우리 가족' });
     const steps = area.querySelector('ol.del-steps')!;

@@ -52,7 +52,7 @@ describe('W1 sign-in', () => {
       await signInPage();
       await act(async () => { fireEvent.click(signInButton()); });
       await screen.findByRole('navigation', { name: '관리 메뉴' });
-      expect(seen.find((r) => r.path === '/sessions/web')!.body).toEqual({ idToken: 'id-token', deviceName: 'Chrome · Windows' });
+      expect(seen.find((r) => r.path === '/sessions/web')!.body).toEqual({ idToken: 'id-token', deviceName: 'Chrome (Windows)' });
       expect(localStorage.length).toBe(0); // not stored
     } finally {
       delete (navigator as { userAgent?: string }).userAgent;

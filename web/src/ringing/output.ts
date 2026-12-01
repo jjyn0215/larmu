@@ -23,7 +23,7 @@ export interface RingOutput {
 export const browserNotify: Notify = (title, options) => new Notification(title, options);
 
 export function ringOutput(deps: { enabled: boolean; audio: AudioPort; notify: Notify | null; title(round: { item: RingingRound['item'] }): string;
-  body(): string; missedBody(): string; focus(): void;
+  body(round: { item: RingingRound['item'] }): string; missedBody(round: { item: RingingRound['item'] }): string; focus(): void;
   /** A missed alarm's notification was shown (W10 review L5: the ledger keeps it, so it is not shown again). */
   onMissedNotified?(occurrenceId: string): void }): RingOutput {
   const shown = new Map<string, NotificationLike>();
@@ -52,10 +52,10 @@ export function ringOutput(deps: { enabled: boolean; audio: AudioPort; notify: N
           return false;
         }
       };
-      for (const round of view.ringing) notify(`${round.occurrenceId}#${round.cycle}`, deps.title(round), { body: deps.body(), requireInteraction: true });
+      for (const round of view.ringing) notify(`${round.occurrenceId}#${round.cycle}`, deps.title(round), { body: deps.body(round), requireInteraction: true });
       // W10: a missed alarm gets one notification without sound (the band says the rest) — once, ever (L5).
       for (const m of view.missed) {
-        if (!m.notified && notify(`${m.occurrenceId}#missed`, deps.title(m), { body: deps.missedBody() })) deps.onMissedNotified?.(m.occurrenceId);
+        if (!m.notified && notify(`${m.occurrenceId}#missed`, deps.title(m), { body: deps.missedBody(m) })) deps.onMissedNotified?.(m.occurrenceId);
       }
     },
     stop() {

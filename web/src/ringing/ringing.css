@@ -10,6 +10,7 @@
 .ring-others { list-style: none; margin: 10px 0 0; padding: 0; }
 .ring-others .lg-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-height: 48px; }
 .ring-others .grow { flex: 1 1 180px; min-width: 0; }
+.ring-others .grow > span { display: block; } /* the name, then when it was last seen (copy-diet §3 B) */
 
 /* W9 ring screen (design web.css .wring/.wr-*, app.css .rbtn): big snooze and dismiss, the scope on each, notes above the title. */
 .wdialog.wring { width: min(520px, calc(100% - 48px)); max-height: calc(100% - 48px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }

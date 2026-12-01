@@ -64,9 +64,9 @@ describe('top bar', () => {
     const help = screen.getByRole('dialog', { name: '도움말' });
     expect(within(help).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['웹 울림 안내', '적용 상태 읽는 법', '웹과 앱에서 하는 일']);
     expect(help.textContent).toContain('탭을 닫거나, 브라우저가 탭을 잠재우거나, PC가 잠들면 울리지 않아요');
-    expect(help.textContent).toContain('Chrome 설정 > 성능 > 메모리 절약');
+    expect(help.textContent).toContain('Chrome: 설정 > 성능 > 메모리 절약');
     expect(help.textContent).toContain('적용됨은 그 기기에 예약을 마쳤다는 뜻이지 울렸다는 뜻이 아니에요.');
-    expect(help.textContent).toContain('그룹 전체 해제·스누즈 — Android 앱에서만');
+    expect(help.textContent).toContain('그룹 전체 해제와 스누즈 — Android 앱에서만');
     expect(document.activeElement).toBe(within(help).getByRole('heading', { level: 2, name: '도움말' }));
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     await act(async () => { await new Promise((r) => setTimeout(r, 200)); });

@@ -109,7 +109,7 @@ function doc(t, lang, page) {
   const title = t(`web.site.${page}.title`);
   const body = page === 'support' ? `<p>${t('web.site.support.body')}</p>` : `<p>${t('web.site.doc.pending')}</p><p>${t('web.site.doc.contact')}</p>`;
   return `<!doctype html><html lang="${lang}" data-sky="dawn" data-theme="dark" data-site="${page}"><head>` +
-    head(t, lang, page, `${title} · Larmu`, title) + `</head><body>` +
+    head(t, lang, page, `${title} - Larmu`, title) + `</head><body>` +
     `<div class="sky sky-page" aria-hidden="true"></div>` + top(t, lang, page, { anchors: false }) +
     `<main id="main" tabindex="-1" class="site-doc"><h1>${title}</h1>${body}` +
     `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>` + footer(t, lang, page) + `</body></html>`;

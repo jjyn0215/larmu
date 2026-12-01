@@ -52,7 +52,7 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
     if (r.status === 410) setJob({ state: 'expired' });
     // Still asked for a recent sign-in after confirming (review L3): say so; “다시 시도” asks again for this file.
     else if (RECENT_SIGN_IN_CODES.has(r.code)) setJob({ state: 'failed', why: 'web.exp.reauthAgain', again: { jobId, expiresAt } });
-    else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'exp.failed', again: { jobId, expiresAt } });
+    else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'web.exp.failed', again: { jobId, expiresAt } });
   }, [api, withRecentSignIn]);
 
   // Preparing: read the job status (no sign-in needed) until it is ready, failed or gone.
@@ -66,7 +66,7 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
       if (cancelled) return;
       if (r.ok && r.value.status === 'READY') { void download(jobId, r.value.expiresAt ? Date.parse(r.value.expiresAt) : null); return; }
       if (r.ok && r.value.status === 'EXPIRED') { setJob({ state: 'expired' }); return; }
-      if ((r.ok && r.value.status === 'FAILED') || (!r.ok && r.kind !== 'BACKOFF') || n >= POLL_LIMIT) { setJob({ state: 'failed', why: 'exp.failed' }); return; }
+      if ((r.ok && r.value.status === 'FAILED') || (!r.ok && r.kind !== 'BACKOFF') || n >= POLL_LIMIT) { setJob({ state: 'failed', why: 'web.exp.failed' }); return; }
       timer = setTimeout(() => { void poll(n + 1); }, pollDelay(n));
     };
     timer = setTimeout(() => { void poll(0); }, pollDelay(0));
@@ -91,7 +91,7 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
     if (r.ok) setJob({ state: 'preparing', jobId: r.value.jobId });
     else if (r.code === 'EXPORT_IN_PROGRESS') setJob({ state: 'failed', why: 'web.exp.inProgress' });
     else if (RECENT_SIGN_IN_CODES.has(r.code)) setJob({ state: 'failed', why: 'web.exp.reauthAgain' });
-    else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'exp.failed' });
+    else if (r.kind !== 'REAUTH') setJob({ state: 'failed', why: 'web.exp.failed' });
   };
 
   const fetchAgain = (target: { jobId: string; expiresAt: number | null }) => {
@@ -113,7 +113,7 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
 
 function ExportState({ job, onAgain, onRetry }: { job: Job; onAgain(): void; onRetry(): void }) {
   const t = useT();
-  const [kind, text]: [ApplyKind, StringKey] = job.state === 'preparing' ? ['saved', 'exp.preparing'] : job.state === 'ready' ? ['applied', 'exp.ready']
+  const [kind, text]: [ApplyKind, StringKey] = job.state === 'preparing' ? ['saved', 'web.exp.preparing'] : job.state === 'ready' ? ['applied', 'web.exp.ready']
     : job.state === 'expired' ? ['off', 'exp.expired'] : ['failed', job.why];
   return (
     <div className="export-state" role="status">

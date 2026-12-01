@@ -35,7 +35,7 @@ describe('W4 participation (PUT /alarms/{id}/participation, D6 CAS)', () => {
     expect(put.path).toBe(`/alarms/${A2}/participation`);
     expect(put.body).toMatchObject({ optedIn: false, baseRevision: '1' });
     expect(put.headers['X-CSRF-Token']).toBe('csrf-1');
-    expect(await screen.findByText('참여를 껐어요 · 원격 받기 허용도 철회했어요')).toBeTruthy();
+    expect(await screen.findByText('참여를 끄고 원격 받기 허용도 철회했어요')).toBeTruthy();
     expect(screen.getByRole('switch', { name: '가족 아침 식사 내 참여' }).getAttribute('aria-checked')).toBe('false');
   });
 
@@ -72,13 +72,13 @@ describe('W4 consent in the peek: read-only, turn off only (D9)', () => {
     const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
     expect(peek.textContent).toContain('해제 범위그룹 전체(동의한 멤버)');
     expect(peek.textContent).toContain('스누즈 범위내 기기만');
-    expect(peek.textContent).toContain('받지 않음 · 켜기는 앱에서');
+    expect(peek.textContent).toContain('받지 않음켜기는 앱에서');
     expect(within(peek).queryByRole('button', { name: '원격 스누즈 받기 허용 끄기' })).toBeNull();
     await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '원격 해제 받기 허용 끄기' })); });
     const post = seen.find((r) => r.path.endsWith('/consents/revoke'))!;
     expect(post.body).toEqual({ type: 'DISMISS' });
     expect(post.headers['Idempotency-Key']).toBeDefined();
-    expect(await screen.findByText('원격 해제 받기를 껐어요 · 대기 중이던 원격 해제도 무효예요 · 내 기기에 알려요')).toBeTruthy();
+    expect(await screen.findByText('원격 해제 받기를 껐어요')).toBeTruthy();
     await waitFor(() => expect(within(screen.getByRole('region', { name: '일정 사이드 피크' })).queryByRole('button', { name: '원격 해제 받기 허용 끄기' })).toBeNull());
     expect(seen.some((r) => r.method === 'PUT')).toBe(false);
   });

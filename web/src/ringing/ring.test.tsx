@@ -46,16 +46,16 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     expect(t.audio.plays).toBe(1);
     expect(within(sound).getByText('들렸나요?')).toBeTruthy();
     expect(ringOn(USER_ID)).toBe(false); // not yet: the registration comes first
-    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요 · 켜기' })); });
+    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요' })); });
     expect(t.calls.register).toBe(1);
     expect(ringOn(USER_ID)).toBe(true);
     expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBe(ME); // the registered browser row (M1)
-    expect(await screen.findByText('이 브라우저에서 울리기를 켰어요 · 참여 중인 알람 1개')).toBeTruthy();
+    expect(await screen.findByText('이 브라우저에서 울리기를 켰어요')).toBeTruthy();
     expect(p.textContent).toContain('알림 허용됨');
     expect(p.textContent).toContain('소리 허용됨(이 페이지)');
     expect(p.textContent).toContain('울릴 알람 1개');
     expect(screen.getByRole('note').dataset.state).toBe('on'); // the top bar follows
-    expect(screen.getByRole('note').textContent).toBe('보조 울림 · 탭이 열려 있을 때만');
+    expect(screen.getByRole('note').textContent).toBe('탭이 열려 있을 때만 울려요');
     // web-simple: how to keep the tab awake is in the help (top bar), not a button here.
     expect(within(p).queryByRole('button', { name: '탭이 잠들지 않게 하는 법' })).toBeNull();
     // The scheduler starts: /ring-plan, then SSE from its cursor.
@@ -74,9 +74,9 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     answer = 'denied';
     await act(async () => { fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' })); });
     const denied = await screen.findByRole('alertdialog', { name: '알림이 차단돼 있어요' });
-    expect(denied.textContent).toContain('Chrome·Edge: 주소창 왼쪽 사이트 정보 > 알림 > 허용');
+    expect(denied.textContent).toContain('Chrome, Edge: 주소창 왼쪽 사이트 정보 > 알림 > 허용');
     fireEvent.click(within(denied).getByRole('button', { name: '다시 확인' }));
-    expect(await screen.findByText('아직 차단돼 있어요 · 브라우저 설정을 바꾼 뒤 다시 확인해 주세요')).toBeTruthy();
+    expect(await screen.findByText('아직 차단돼 있어요. 브라우저 설정을 바꾼 뒤 다시 확인해 주세요.')).toBeTruthy();
     N.permission = 'granted'; // changed in the browser's site settings
     fireEvent.click(within(denied).getByRole('button', { name: '다시 확인' }));
     expect(await screen.findByRole('alertdialog', { name: '소리 시험' })).toBeTruthy();
@@ -90,7 +90,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' }));
     const sound = await screen.findByRole('alertdialog', { name: '소리 시험' });
     await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '소리 들어보기' })); });
-    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요 · 켜기' })); });
+    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요' })); });
     const limit = await screen.findByRole('alertdialog', { name: '울리는 브라우저는 1개까지예요' });
     expect(limit.textContent).toContain('울리는 브라우저는 1개까지예요'); // the plan's number, from the server (no fixed number)
     expect(ringOn(USER_ID)).toBe(false);
@@ -124,7 +124,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     setup();
     const p = await panel();
     expect(within(p).queryByRole('switch')).toBeNull();
-    expect(p.textContent).toContain('휴대폰·태블릿 브라우저에서는 울리지 않아요');
+    expect(p.textContent).toContain('휴대폰이나 태블릿 브라우저에서는 울리지 않아요');
   });
 
   it('[W6] a tablet browser: the same, called a tablet', async () => {
@@ -182,9 +182,9 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' }));
     const sound = await screen.findByRole('alertdialog', { name: '소리 시험' });
     await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '소리 들어보기' })); });
-    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요 · 켜기' })); });
+    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요' })); });
     const limit = await screen.findByRole('alertdialog', { name: '울리는 브라우저는 1개까지예요' });
-    expect(limit.textContent).toContain('회사 PC · 마지막 접속 3분 전');
+    expect(limit.textContent).toContain('회사 PC마지막 접속 3분 전');
     full = false;
     const switchHere = within(limit).getByRole('button', { name: '회사 PC의 울림을 끄고 이 브라우저에서 울리기' });
     expect(switchHere.textContent).toBe('그 브라우저 끄고 여기서 울리기');
@@ -253,7 +253,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     setup({ env: testEnv({ status: () => ({ deviceId: ME, enabled: false }),
       register: () => ({ ok: false, reason: 'limit', code: 'RINGER_LIMIT_EXCEEDED', activeRingers: [other] as never, limit: 1 }) }), path: '/groups' });
     const limit = await screen.findByRole('alertdialog', { name: '울리는 브라우저는 1개까지예요' });
-    expect(limit.textContent).toContain('회사 PC · 마지막 접속');
+    expect(limit.textContent).toContain('회사 PC마지막 접속');
     fireEvent.click(within(limit).getByRole('button', { name: '취소' }));
     await waitFor(() => expect(ringOn(USER_ID)).toBe(false));
   });
@@ -429,7 +429,7 @@ describe('W11 review — the runtime', () => {
     fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' }));
     const sound = await screen.findByRole('alertdialog', { name: '소리 시험' });
     await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '소리 들어보기' })); });
-    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요 · 켜기' })); });
+    await act(async () => { fireEvent.click(within(sound).getByRole('button', { name: '들렸어요' })); });
     expect(await within(dialog()).findByText(translate('ko', 'web.ring.noStorage'))).toBeTruthy();
     expect(env.calls.register).toBe(0);
     expect(ringOn(USER_ID)).toBe(false);

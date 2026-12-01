@@ -8,7 +8,7 @@ import { expect, test } from '@playwright/test';
 test('ko landing (web-simple): hero line and one more, short features, how it works, Android in a line, footer; the sample loads', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: '같은 시간에, 함께 일어나요' })).toBeVisible();
-  await expect(page).toHaveTitle('Larmu · 함께 일어나는 그룹 알람');
+  await expect(page).toHaveTitle('Larmu - 함께 일어나는 그룹 알람');
   await expect(page.locator('.site-feature')).toHaveCount(4);
   await expect(page.getByRole('heading', { name: '그룹 알람은 이렇게 써요' })).toBeVisible();
   await expect(page.getByText('비공개 테스트 중이에요.')).toBeVisible();

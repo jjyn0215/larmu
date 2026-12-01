@@ -29,11 +29,11 @@ describe('W3 status tab (read-only, public responses only)', () => {
       { userId: MINA, displayName: '민아', visible: true, status: 'DISMISSED', source: 'SELF', respondedAt: '2030-01-02T22:33:00Z' },
     ], { hiddenCount: 1, publicUpdatedAt: '2030-01-02T22:33:00Z' })] });
     const panel = await screen.findByRole('tabpanel');
-    await waitFor(() => expect(within(panel).getByText(/가족 아침 식사 · /)).toBeTruthy());
+    await waitFor(() => expect(within(panel).getByRole('heading', { level: 3, name: /^가족 아침 식사/ })).toBeTruthy());
     expect(panel.textContent).toContain('07:33 업데이트');
     expect(panel.textContent).not.toContain('조회 전용'); // web-simple: no notes
     expect(panel.textContent).toContain('지민 (나)');
-    expect(panel.textContent).toContain('나만 보여요 · 그룹에는 비공개');
+    expect(panel.textContent).toContain('나만 보여요');
     expect(panel.textContent).toContain('민아');
     expect(panel.textContent).toContain('해제');
     expect(panel.textContent).not.toContain('태오');
@@ -110,7 +110,7 @@ describe('W3 members & roles', () => {
     expect(seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '넘기기' })); });
     expect(seen.filter((r) => r.method === 'PATCH')[1].body).toEqual({ role: 'OWNER' });
-    expect(await screen.findByText('민아님이 이제 소유자예요 · 나는 관리자예요')).toBeTruthy();
+    expect(await screen.findByText('민아님이 이제 소유자예요')).toBeTruthy();
     // I am an admin now: no more role menus.
     await waitFor(() => expect(screen.queryByRole('button', { name: /역할: .* — 바꾸기/ })).toBeNull());
   });
@@ -143,23 +143,23 @@ describe('W3 members & roles', () => {
     expect(screen.getByText('회수됨')).toBeTruthy();
     await act(async () => { fireEvent.click(revokeButtons[0]); });
     expect(seen.some((r) => r.method === 'DELETE' && r.path === '/invites/inv-1')).toBe(true);
-    expect(await screen.findByText('링크를 회수했어요 · 이전 링크는 열리지 않아요')).toBeTruthy();
+    expect(await screen.findByText('링크를 회수했어요')).toBeTruthy();
   });
 });
 
 describe('W3 alarms tab & sharing', () => {
   it('sharing on goes through the explanation; off is immediate', async () => {
     const { seen } = setup({}, '/groups?tab=alarms');
-    const share = await screen.findByRole('switch', { name: '내 해제·스누즈를 그룹에 공개' });
+    const share = await screen.findByRole('switch', { name: '내 해제와 스누즈를 그룹에 공개' });
     fireEvent.click(share);
     const dialog = await screen.findByRole('alertdialog', { name: '내 응답을 우리 가족에 공개할까요?' });
     expect(seen.some((r) => r.path.endsWith('/sharing'))).toBe(false);
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '공개하기' })); });
     expect(seen.find((r) => r.path.endsWith('/sharing'))!.body).toEqual({ shareResponse: true, baseShareRevision: '1' });
-    await waitFor(() => expect(screen.getByRole('switch', { name: '내 해제·스누즈를 그룹에 공개' }).getAttribute('aria-checked')).toBe('true'));
-    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '내 해제·스누즈를 그룹에 공개' })); });
+    await waitFor(() => expect(screen.getByRole('switch', { name: '내 해제와 스누즈를 그룹에 공개' }).getAttribute('aria-checked')).toBe('true'));
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '내 해제와 스누즈를 그룹에 공개' })); });
     expect(seen.filter((r) => r.path.endsWith('/sharing'))[1].body).toEqual({ shareResponse: false, baseShareRevision: '2' });
-    expect(await screen.findByText('공개를 껐어요 · 지난 기록도 그룹에서 숨겼어요')).toBeTruthy();
+    expect(await screen.findByText('공개를 끄고 지난 기록도 숨겼어요')).toBeTruthy();
   });
 });
 
@@ -209,7 +209,7 @@ describe('review alt2 (W3·W4 조건부) — reproduced first', () => {
 
   it('[L2] a sharing 409 reloads the groups (fresh shareRevision) and says so', async () => {
     const { seen } = setup({ handle: (s) => (s.path.endsWith('/sharing') ? { status: 409, body: { code: 'REVISION_CONFLICT', messageKey: 'e', requestId: 'r' } } : undefined) }, '/groups?tab=alarms');
-    const share = await screen.findByRole('switch', { name: '내 해제·스누즈를 그룹에 공개' });
+    const share = await screen.findByRole('switch', { name: '내 해제와 스누즈를 그룹에 공개' });
     const before = gets(seen, '/groups');
     fireEvent.click(share);
     await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '공개하기' })); });

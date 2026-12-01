@@ -182,7 +182,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         afterWrite(saved);
         if (!alarm) { pendingEdit.current = fresh(saved); leaveFreely(() => openPeek(saved.definition.alarmId)); } // saved: the new alarm's peek
         else setEdit((e) => (e && e.alarmId === saved.definition.alarmId && (toggle === undefined || sameContent(e.draft, e.base)) ? fresh(saved) : e));
-        toast.show(t(toggle === undefined ? 'web.savedToast' : toggle ? 'web.on' : 'web.off'));
+        toast.show(t(toggle === undefined ? 'web.toast.saved' : toggle ? 'web.toast.on' : 'web.toast.off'));
         return true;
       }
       if (alarm && result.status === 409 && result.code === 'REVISION_CONFLICT' && result.error?.latestAlarm) {
@@ -233,7 +233,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     const latest = conflict.latest;
     setConflict(null);
     setEdit((e) => (e && e.alarmId === conflict.alarmId ? fresh(latest) : e));
-    toast.show(t('cf.keptToast', { rev: latest.definition.revision }));
+    toast.show(t('web.cf.keptToast'));
   };
   const applyConflict = async (content: Content) => {
     if (!conflict) return;

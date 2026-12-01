@@ -81,7 +81,8 @@ function ReauthDialog({ purpose, confirm, prepare, onDone, onCancel }: {
         <span className="avatar sm" aria-hidden="true">{Array.from(profile.displayName)[0] ?? ''}</span>
         <span>
           <span className="acct-n">{busy ? t('web.reauthBusy') : t('web.reauthAcct')}</span>
-          <span className="t2">{profile.displayName}{profile.email ? ` · ${maskEmail(profile.email)}` : ''}</span>
+          <span className="t2">{profile.displayName}</span>
+          {profile.email ? <span className="t2">{maskEmail(profile.email)}</span> : null}
         </span>
       </button>
       {notice ? <p className="notice-line problem" role="alert">{t(notice)}</p> : null}

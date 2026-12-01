@@ -81,21 +81,6 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 .ic { flex: none; }
 .warn-ink { color: var(--warn); }
 
-/* ───────── Badge: text always says the state, the dot is decoration ───────── */
-.badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--r-pill); background: var(--chip);
-  font-size: var(--fs-caption); font-weight: 500; line-height: 1.25; color: var(--ink); max-width: 100%; }
-.badge-t { min-width: 0; overflow-wrap: anywhere; }
-.badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
-.badge .ic { width: 14px; height: 14px; color: var(--ink-2); }
-.badge.b-group .dot { background: var(--group); }
-.badge.b-warn .dot { background: var(--warn); }
-.badge.b-warn .ic { color: var(--warn); }
-.badge.b-ok .dot { background: var(--ok); }
-.badge.b-ok .ic { color: var(--ok); }
-.badge.b-danger .dot { background: var(--danger); }
-.badge.b-danger .ic { color: var(--danger); }
-.badge.b-off .dot { background: transparent; border: 1.5px solid var(--ink-3); }
-.badges { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* ───────── Switch: 52×32 track in a 56×48 target, knob grows when on (M3) ───────── */
 .sw { position: relative; width: 56px; height: var(--touch); flex: none; padding: 0; border: 0; background: none; display: inline-block; vertical-align: middle; }

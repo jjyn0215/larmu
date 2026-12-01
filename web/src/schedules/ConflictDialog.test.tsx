@@ -34,7 +34,7 @@ describe('[H1] 409 dialog with an invalid default combination (merge.json invali
     expect(within(dialog).getByRole('alert').textContent).toBe('이 조합으로는 저장할 수 없어요. 다르게 골라 주세요.');
     const apply = within(dialog).getAllByRole('button').find((b) => b.textContent?.startsWith('고른 대로 저장'))!;
     expect((apply as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(within(start).getByRole('radio', { name: /최신 유지/ }));
+    fireEvent.click(within(start).getByRole('radio', { name: /님 변경|최신 변경/ }));
     expect(within(dialog).queryByRole('alert')).toBeNull();
     fireEvent.click(apply);
     expect(onApply).toHaveBeenCalledWith({ ...base, endDate: c.latest.endDate });

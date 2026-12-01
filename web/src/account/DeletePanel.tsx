@@ -175,7 +175,7 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
   if (deletion) return <DeletionStatus api={api} job={deletion} />;
 
   const choosing = phase.at === 'choosing' || phase.at === 'sending' || phase.at === 'refused';
-  const notice = phase.at === 'refused' ? <><b>{t(phase.why)}</b>{phase.why === 'del.failed' ? <> · {t('del.failedBody')}</> : null}</>
+  const notice = phase.at === 'refused' ? <><b>{t(phase.why)}</b>{phase.why === 'del.failed' ? <><br />{t('del.failedBody')}</> : null}</>
     : phase.at === 'unloaded' ? t('web.loadFailed')
     : phase.at === 'unanswered' ? t('web.delNoAnswer')
     : phase.at === 'maybe' ? t('web.delMaybe') : null;
@@ -247,8 +247,8 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
   const serverDone = status?.status === 'COMPLETED' || steps.includes('SERVER_DATA_DELETED');
   const rows: [ApplyKind, StringKey, StringKey][] = [
     ['applied', 'del.s1', 'del.s1Sub'],
-    ['applied', 'del.s2', 'del.s2Sub'],
-    serverDone ? ['applied', 'del.s3', 'web.delStepDone'] : ['saved', 'del.s3', 'del.s3Sub'],
+    ['applied', 'web.del.s2', 'del.s2Sub'],
+    serverDone ? ['applied', 'del.s3', 'web.delStepDone'] : ['saved', 'del.s3', 'web.del.s3Sub'],
     ['off', 'del.s4', 'del.s4Sub'],
   ];
   return (
@@ -261,7 +261,7 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
       </ol>
       {/* An account being deleted cannot sign in (ACCOUNT_DELETION_PENDING): not the app's `del.webToo`. */}
       <p className="small mt">{t('web.del.continues')}</p>
-      <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.delSignOut')}</Button>
+      <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.del.signOut')}</Button>
     </section>
   );
 }
@@ -272,7 +272,7 @@ function Successor({ owned, picked, disabled, onPick }: { owned: Owned; picked: 
   const { group, members, preview } = owned;
   const id = `del-succ-${group.groupId}`;
   const autoName = preview.outcome === 'TRANSFER' ? members.find((m) => m.userId === preview.userId)?.displayName : undefined;
-  const auto = preview.outcome === 'ARCHIVE' ? t('web.delAutoNone') : autoName ? t('web.delAuto', { name: autoName }) : t('web.delAutoUnknown');
+  const auto = preview.outcome === 'ARCHIVE' ? t('web.del.autoNone') : autoName ? t('web.del.auto', { name: autoName }) : t('web.del.autoUnknown');
   return (
     <div className="prop">
       <label className="pk" htmlFor={members.length ? id : undefined}><Orb color={group.color} groupId={group.groupId} size={22} />{group.name}</label>
@@ -280,9 +280,9 @@ function Successor({ owned, picked, disabled, onPick }: { owned: Owned; picked: 
         {members.length ? (
           <select id={id} className="field sm" value={picked} disabled={disabled} onChange={(e) => onPick(e.target.value)}>
             <option value="">{auto}</option>
-            {members.map((m) => <option key={m.userId} value={m.userId}>{`${m.displayName} · ${t(roleKey(m.role))}`}</option>)}
+            {members.map((m) => <option key={m.userId} value={m.userId}>{`${m.displayName} (${t(roleKey(m.role))})`}</option>)}
           </select>
-        ) : <span>{t('del.archive')}</span>}
+        ) : <span>{t('web.del.archive')}</span>}
       </div>
     </div>
   );

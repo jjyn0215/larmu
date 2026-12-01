@@ -44,7 +44,7 @@ describe('schedules list (a narrow panel)', () => {
     const openButton = within(first).getByRole('button', { name: '출근 준비 사이드 피크로 열기' });
     const described = openButton.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent).join(' ');
     expect(described).toContain('07:00');
-    expect(described).toContain('개인');
+    expect(described).toContain('평일'); // the repeat under the time; a personal alarm names no group (copy-diet §2)
     expect(described).toContain('적용됨');
     fireEvent.click(openButton);
     expect(window.location.search).toContain('peek=');
@@ -71,7 +71,7 @@ describe('peek', () => {
     const advanced = within(peek).getByText('고급 설정').closest('details')!;
     expect(advanced.open).toBe(false);
     expect(within(advanced).getByText('해제 범위')).toBeTruthy();
-    const more = within(peek).getByText('다음 울림·기기 적용').closest('details')!;
+    const more = within(peek).getByText('다음 울림과 기기 적용').closest('details')!;
     await waitFor(() => expect(within(more).getByRole('table')).toBeTruthy());
     expect(more.open).toBe(false);
     // web-simple: the devices and their states, no notes under them (the definitions are in the help).
@@ -83,7 +83,7 @@ describe('peek', () => {
     open({ failed: true });
     fireEvent.click(await screen.findByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
     const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
-    const more = within(peek).getByText('다음 울림·기기 적용').closest('details')!;
+    const more = within(peek).getByText('다음 울림과 기기 적용').closest('details')!;
     await waitFor(() => expect(more.open).toBe(true));
     expect(within(more).getByRole('button', { name: /다시 보내기/ })).toBeTruthy();
   });
@@ -93,7 +93,7 @@ describe('peek', () => {
     open(o);
     fireEvent.click(await screen.findByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
     const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
-    const more = within(peek).getByText('다음 울림·기기 적용').closest('details')!;
+    const more = within(peek).getByText('다음 울림과 기기 적용').closest('details')!;
     const resend = await within(more).findByRole('button', { name: /다시 보내기/ });
     o.failed = false; // the device applies it this time
     fireEvent.click(resend);
@@ -111,7 +111,7 @@ describe('step 3 review', () => {
   it('from an alarm with a failed device to one without: the second one\'s fold stays folded', async () => {
     open({ failed: true });
     fireEvent.click(await screen.findByRole('button', { name: '가족 아침 식사 사이드 피크로 열기' }));
-    const fold = () => within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByText('다음 울림·기기 적용').closest('details')!;
+    const fold = () => within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByText('다음 울림과 기기 적용').closest('details')!;
     await waitFor(() => expect(fold().open).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
     await waitFor(() => expect(within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('heading', { level: 2 }).textContent).toBe('출근 준비'));

@@ -98,9 +98,8 @@ export function SchedulePeek(props: SchedulePeekProps) {
   if (more.key !== alarmKey) setMore({ key: alarmKey, open: false, chosen: false });
   else if (failed && !more.open && !more.chosen) setMore({ ...more, open: true });
 
-  const meta = alarm
-    ? `${isPersonal(alarm) ? t('badge.personal') : group?.name ?? t('badge.groupOf', { name: '—' })} · rev ${alarm.definition.revision}`
-    : t('web.newPersonal');
+  // The group by its name alone; the revision stays in the conflict details (copy-diet §3).
+  const meta = alarm ? (isPersonal(alarm) ? t('badge.personal') : group?.name ?? t('alarm.groupDefault')) : t('web.newPersonal');
 
   return (
     <SidePeek label={t('web.peekA11y')} title={d.title.trim() || t('alarm.default')} meta={meta} onClose={onClose} focusKey={edit.alarmId ?? 'new'} returnFallback={returnFallback}
@@ -147,7 +146,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
       <PeekProp icon="tz" label={t('edit.tz')}>
         {canEdit ? (
           <select className="field sm" aria-label={t('edit.tz')} value={d.zoneId} onChange={(e) => set({ zoneId: e.target.value })}>
-            {zoneOptions.map((z) => <option key={z} value={z}>{`${f.zoneCity(z)} · ${f.utcOffset(z)}`}</option>)}
+            {zoneOptions.map((z) => <option key={z} value={z}>{`${f.zoneCity(z)} (${f.utcOffset(z)})`}</option>)}
           </select>
         ) : <span>{f.zoneLong(d.zoneId)}</span>}
       </PeekProp>
@@ -162,7 +161,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
         </PeekProp>
       ) : null}
       {alarm && ringHere !== 'hidden' ? <RingHereRow userId={userId} alarm={alarm} on={ringHere === 'on'} onSetup={onRingSetup}
-        onChanged={(v) => toast.show(t(v ? 'wrp.alarmOn' : 'wrp.alarmOff'))} /> : null}
+        onChanged={(v) => toast.show(t(v ? 'wrp.alarmOn' : 'web.wrp.alarmOff'))} /> : null}
       {/* Scopes and remote consent behind “advanced” (design/web-v2 일정 피크): read and turned off here, turned on in the app. */}
       {alarm && !isPersonal(alarm) ? (
         <details key={alarmKey} className="peek-more">
@@ -193,8 +192,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
               <Table caption={t('web.p.devices')} className="mini" noStack rowKey={(x) => x.deviceId} rows={devices.value.devices} columns={[
                 { key: 'device', header: t('web.col.device'), rowHeader: true, cell: (x) => deviceName(x, t) },
                 { key: 'apply', header: t('web.col.apply'), cell: (x) => {
-                  const kind = APPLY_KIND[x.applyState];
-                  return <StatusLine kind={kind} extra={kind === 'applied' && x.appliedRevision ? `rev ${x.appliedRevision}` : undefined} />;
+                  return <StatusLine kind={APPLY_KIND[x.applyState]} />;
                 } },
                 // Design web.js peek: a device that could not schedule it gets “다시 보내기” (G12 resync).
                 { key: 'resend', header: t('st.resend'), hideHeader: true, align: 'end', cell: (x) => (x.applyState === 'FAILED' && x.alarmEnabled ? (
@@ -234,7 +232,7 @@ function ConsentRows({ alarm, online, busy, onRevoke }: { alarm: Alarm; online: 
                 <span>{t('web.p.allowed')}</span>
                 <Button size="sm" disabled={!online || busy} aria-label={t('web.revokeA11y', { what })} onClick={() => onRevoke(type)}>{t('web.revoke')}</Button>
               </span>
-            ) : <span>{`${t('web.p.remoteNone')} · ${t('web.onInApp')}`}</span>}
+            ) : <span className="pv-stack"><span>{t('web.p.remoteNone')}</span><span className="sub">{t('web.onInApp')}</span></span>}
           </PeekProp>
         );
       })}

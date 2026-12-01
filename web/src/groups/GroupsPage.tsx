@@ -24,7 +24,6 @@ import { Orb } from './Orb';
 type Detail = z.infer<typeof schemas.GroupDetail>;
 const TABS = ['status', 'members', 'alarms'] as const;
 type Tab = (typeof TABS)[number];
-const roleKey = (r: string) => `role.${r.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
 
 /** Width of the groups area from which the list of groups sits beside the chosen group (260px list + the group). */
 export const GROUPS_BESIDE_MIN = 880;
@@ -136,7 +135,8 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
             <Orb color={g.color} groupId={g.groupId} size={44} />
             <span className="gtxt">
               <span className="nm">{g.name}</span>
-              <span className="sub">{t('tg.membersRole', { n: g.memberCount, role: t(roleKey(g.role)) })}{g.archived ? ` · ${t('grp.archived')}` : ''}</span>
+              <span className="sub">{t('web.grp.members', { n: g.memberCount })}</span>
+              {g.archived ? <span className="sub">{t('grp.archived')}</span> : null}
             </span>
           </span>
         </button>
@@ -165,12 +165,14 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
           <div ref={setBox} className={beside ? 'web-gcols' : 'web-gcols one'} onFocus={onAreaFocus}>
             {beside ? groupList() : null}
             <div>
-              {/* The group's name, my role and the member count in one block; narrow, the switch to another group sits by it. */}
+              {/* The group's name and the member count in one block; narrow, the switch to another group sits by it. */}
               <div className="wg-head">
                 <Orb color={group.color} groupId={group.groupId} size={48} />
                 <div className="grow">
                   <h2>{group.name}</h2>
-                  <p className="muted small">{t('tg.membersRole', { n: group.memberCount, role: t(roleKey(group.role)) })}{group.archived ? ` · ${t('grp.archived')}` : ''}</p>
+                  {/* The count, then the archive if any — one fact per line; my role is in 멤버와 권한 (copy-diet §3 B). */}
+                  <p className="muted small">{t('web.grp.members', { n: group.memberCount })}</p>
+                  {group.archived ? <p className="muted small">{t('grp.archived')}</p> : null}
                 </div>
                 {switchable ? (
                   <Button ref={switchButton} size="sm" icon="chevDown" aria-expanded={picking} aria-controls={pickerId} onClick={() => setPicking((v) => !v)}

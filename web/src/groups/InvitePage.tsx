@@ -87,7 +87,6 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
     return <section className="panel glass invite-panel"><LoadProblem failure={preview.failure} onRetry={preview.reload} /></section>;
   }
   const p = preview.value;
-  const days = Math.max(1, Math.ceil((Date.parse(p.expiresAt) - Date.now()) / 86_400_000));
 
   /** Join (or, for a member, read the group: the server answers a member's accept with the group and uses nothing). */
   const accept = async (member: boolean) => {
@@ -105,7 +104,7 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
         return;
       }
       if (r.kind === 'REAUTH') return;
-      setProblem(r.code === 'GROUP_FULL' ? t('web.inv.full') : r.code === 'GROUP_LIMIT_EXCEEDED' ? `${t('lim.grpTitle')} · ${t('lim.grpBody')}`
+      setProblem(r.code === 'GROUP_FULL' ? t('web.inv.full') : r.code === 'GROUP_LIMIT_EXCEEDED' ? t('web.inv.groupLimit')
         : r.status === 410 ? `${t('web.inv.goneWhy')} ${t('web.inv.askNew')}` : r.status === 404 ? `${t('web.inv.notFoundWhy')} ${t('web.inv.askNew')}`
         : r.status === 429 ? t('web.inv.tooMany')
         : t('web.inv.joinFailed', { code: r.code }));
@@ -119,7 +118,9 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
       {/* The server works the colour out: someone not yet in the group has no group ID (S1-d8); an older server sends none. */}
       {p.orb != null ? <Orb color={p.orb} groupId="" size={48} /> : null}
       <h2 id="inv-group">{p.groupName}</h2>
-      <p className="muted small">{p.inviterDisplayName ? t('inv.meta', { name: p.inviterDisplayName, n: p.memberCount, d: days }) : t('web.inv.metaAnon', { n: p.memberCount, d: days })}</p>
+      {/* Who asked, then how many are in it — one fact per line (copy-diet §3 B); the link's end is the error's business. */}
+      {p.inviterDisplayName ? <p className="muted small">{t('web.inv.from', { name: p.inviterDisplayName })}</p> : null}
+      <p className="muted small">{t('web.grp.members', { n: p.memberCount })}</p>
       {p.alreadyMember ? (
         <>
           <p>{t('web.inv.already')}</p>

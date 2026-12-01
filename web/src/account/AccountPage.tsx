@@ -27,16 +27,16 @@ export default function AccountPage({ route }: { route: RouteDef }) {
           <h1 tabIndex={-1}>{t(route.title)}</h1>
         </div>
       </div>
-      {/* design/web-v2 계정·내 데이터·삭제: profile and formats (read-only here), my data, help and policies, then deletion in its
-          own danger area with its steps. */}
+      {/* design/web-v2 계정, 내 데이터, 삭제: profile and formats (read-only here, changed in the app — no badge says so twice),
+          my data, help and policies, then deletion in its own danger area with its steps. */}
       <div className="web-cols2 acct-top">
         <section className="panel glass" aria-labelledby="acc-profile">
-          <div className="sec-head"><h2 id="acc-profile">{t('web.acc.profile')}</h2><span className="badge">{t('web.acc.readOnly')}</span></div>
+          <div className="sec-head"><h2 id="acc-profile">{t('web.acc.profile')}</h2></div>
           <Prop icon="user" label={t('web.p.name')}>{profile.displayName}</Prop>
           {profile.email ? <Prop icon="send" label={t('web.p.email')}>{profile.email}</Prop> : null}
         </section>
         <section className="panel glass" aria-labelledby="acc-format">
-          <div className="sec-head"><h2 id="acc-format">{t('web.acc.format')}</h2><span className="badge">{t('web.acc.readOnly')}</span></div>
+          <div className="sec-head"><h2 id="acc-format">{t('web.acc.format')}</h2></div>
           <Prop icon="globe" label={t('set.lang')}>{t(lang)}</Prop>
           <Prop icon="clock" label={t('set.timeFmt')}>{t(profile.hourCycle === 'H12' ? 'set.h12' : 'set.h24')}</Prop>
           <Prop icon="tz" label={t('set.tz')}>{profile.displayZoneId}</Prop>
@@ -46,7 +46,7 @@ export default function AccountPage({ route }: { route: RouteDef }) {
         <ExportPanel api={api} recent={recent} locked={deletion !== null} />
         <section className="panel glass" aria-labelledby="sup-h">
           <h2 id="sup-h">{t('web.acc.help')}</h2>
-          <Prop icon="user" label={t('set.operator')}>{t('set.operatorVal')}</Prop>
+          <Prop icon="user" label={t('set.operator')}>{t('web.set.operatorVal')}</Prop>
           <Prop icon="send" label={t('set.contact')}>{t('set.tbd')}</Prop>
           {/* The public pages (step 2): support, privacy policy and terms, each where it is asked about. */}
           <ul className="acct-links">

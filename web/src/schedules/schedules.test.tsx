@@ -44,13 +44,13 @@ describe('W2 schedules table (server projection only)', () => {
     expect(plan.query).toMatchObject({ displayZoneId: 'Asia/Seoul', formatLocale: 'ko-KR', hourCycle: 'H23' });
 
     const first = row('출근 준비');
-    expect(first.textContent).toContain('개인 · 평일');
+    expect(first.textContent).toContain('평일');
     await waitFor(() => expect(within(first).getAllByRole('cell')[1].textContent).toContain('07:00'));
     expect(within(first).getAllByRole('cell')[1].textContent).toContain('1월 3일');
-    await waitFor(() => expect(first.textContent).toContain('적용됨 · rev 12'));
+    await waitFor(() => expect(first.textContent).toContain('적용됨'));
 
     const family = row('가족 아침 식사');
-    expect(family.textContent).toContain('그룹 · 우리 가족 · 소유자 · 매일');
+    expect(family.textContent).toContain('우리 가족');
     await waitFor(() => expect(family.textContent).toContain('서버 저장'));
     expect(within(family).getByRole('switch', { name: '가족 아침 식사 내 참여' }).getAttribute('aria-checked')).toBe('true');
 
@@ -72,7 +72,7 @@ describe('W2 schedules table (server projection only)', () => {
     expect(patch.body).toEqual({ title: '출근 준비', schedule: { localTime: '07:00', weekdays: 31, zoneId: 'Asia/Seoul', startDate: '2026-10-01', enabled: false }, baseRevision: '12' });
     expect(patch.headers['X-CSRF-Token']).toBe('csrf-1');
     expect(patch.headers['Idempotency-Key']).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
-    expect(await screen.findByText('껐어요 · Android 기기에 보내는 중')).toBeTruthy();
+    expect(await screen.findByText('껐어요')).toBeTruthy();
     expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
   });
 
@@ -135,7 +135,7 @@ describe('W2 side peek (?peek=id)', () => {
     await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
     const patch = seen.find((r) => r.method === 'PATCH')!;
     expect(patch.body).toEqual({ title: '일찍 출근', schedule: { localTime: '06:30', weekdays: 31 | 32, zoneId: 'Asia/Seoul', startDate: '2026-10-01', enabled: true }, baseRevision: '12' });
-    expect(await screen.findByText('저장했어요 · Android 기기에 보내는 중')).toBeTruthy();
+    expect(await screen.findByText('저장했어요')).toBeTruthy();
   });
 
   it('[2026-10-29] any minute 00–59, as on the phone (1-minute steps, not the dial’s 5-minute snap)', async () => {
@@ -181,15 +181,15 @@ describe('W2 409 comparison (same rules as the app)', () => {
 
     const dialog = await screen.findByRole('alertdialog', { name: '일정이 먼저 바뀌었어요' });
     expect(dialog.textContent).toContain('민아님이');
-    expect(dialog.textContent).toContain('rev 43로 저장했어요');
-    expect(dialog.textContent).toContain('내 편집은 rev 42에서 시작했어요');
+    expect(dialog.textContent).toContain('먼저 저장했어요');
+    expect(dialog.textContent).not.toMatch(/rev|409/); // revisions and the code stay in the diagnostics (copy-diet §3)
     // Time: both changed → a choice (latest by default); name: only they changed → kept.
     const time = within(dialog).getByRole('radiogroup', { name: '시각' });
     expect(within(time).getByRole('radio', { checked: true }).textContent).toContain('07:40');
-    expect(dialog.textContent).toContain('민아님만 바꿈 · 최신 유지');
-    expect(within(dialog).getByRole('button', { name: '고른 대로 저장 (rev 43)' })).toBeTruthy();
+    expect(dialog.textContent).toContain('민아님만 바꿨어요');
+    expect(within(dialog).getByRole('button', { name: '고른 대로 저장' })).toBeTruthy();
     fireEvent.click(within(time).getByRole('radio', { name: /내 변경/ }));
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '고른 대로 저장 (rev 44)' })); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '고른 대로 저장' })); });
 
     const second = seen.filter((r) => r.method === 'PATCH')[1];
     expect(second.body).toMatchObject({ title: '가족 아침', schedule: { localTime: '07:15' }, baseRevision: '43' });
@@ -206,10 +206,10 @@ describe('W2 409 comparison (same rules as the app)', () => {
     fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '출근 준비!' } });
     await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog.textContent).toContain('rev 13로 저장됐어요');
+    expect(dialog.textContent).toContain('다른 변경이');
     expect(dialog.textContent).not.toContain('님이');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '최신 그대로 두기 (내 변경 버리기)' })); });
-    expect(await screen.findByText('최신 rev 13을 그대로 두었어요')).toBeTruthy();
+    expect(await screen.findByText('최신 일정을 그대로 두었어요')).toBeTruthy();
     expect((within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('textbox', { name: '이름' }) as HTMLInputElement).value).toBe('출근');
     expect(seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
   });
@@ -277,9 +277,9 @@ describe('review alt2 (W2 반려) — reproduced first', () => {
     await editFamilyAndSave(seen);
     const dialog = await screen.findByRole('alertdialog');
     // Time conflicts and keeps the latest by default: the result is the latest as it is.
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '고른 대로 저장 (rev 43)' })); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '고른 대로 저장' })); });
     expect(seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
-    expect(await screen.findByText('최신 rev 43을 그대로 두었어요')).toBeTruthy();
+    expect(await screen.findByText('최신 일정을 그대로 두었어요')).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect((within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('combobox', { name: '분' }) as HTMLSelectElement).value).toBe('40');
   });

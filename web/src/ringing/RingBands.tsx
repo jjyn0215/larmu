@@ -53,7 +53,7 @@ function SnoozedBand({ api, round, run }: { api: ApiClient; round: SnoozedRound;
       const outcome = await run({ kind: 'dismissHere', occurrenceId: round.occurrenceId, cycle: round.cycle });
       const problem = outcomeProblem(outcome, t);
       if (problem) toast.show(problem);
-      else if (outcome.ok) toast.show(t(phone ? 'wr.dismissedHere' : 'wr.dismissedHereMaybe'));
+      else if (outcome.ok) toast.show(t(phone ? 'web.wr.dismissedHere' : 'web.wr.dismissedHereMaybe'));
     } finally {
       setBusy(false);
     }
@@ -61,7 +61,7 @@ function SnoozedBand({ api, round, run }: { api: ApiClient; round: SnoozedRound;
   return (
     <div className="note glass wband" role="status">
       <Icon name="snooze" size={20} />
-      <div className="grow"><b>{t('wr.snzBandB', { name, time: f.instantTime(new Date(round.until).toISOString()) })}</b></div>
+      <div className="grow"><b>{name}</b><div className="small">{t('web.wr.snzAt', { time: f.instantTime(new Date(round.until).toISOString()) })}</div></div>
       <Button size="sm" disabled={busy} onClick={() => { void end(); }}>{t('wr.endSnooze')}</Button>
     </div>
   );

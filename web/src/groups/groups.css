@@ -23,6 +23,7 @@
 .owner-note .ic { color: var(--accent-ink); }
 .occ-block + .occ-block { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .occ-block h3 { margin: 0; font-size: var(--fs-body); font-weight: 650; }
+.occ-block .occ-when { display: block; font-size: var(--fs-caption); font-weight: 500; color: var(--ink-2); }
 .occ-block > p { margin: 4px 0 6px; }
 .resp-list { list-style: none; margin: 0; padding: 0; }
 .resp { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; flex-wrap: wrap; }
@@ -50,7 +51,8 @@
 .inv-list { list-style: none; margin: 12px 0 0; padding: 0; }
 .inv-row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; min-height: 48px; padding: 6px 0; }
 .inv-row + .inv-row { border-top: 1px solid var(--line); }
-.inv-row .badge { margin-inline-start: 8px; }
+.inv-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.inv-state { color: var(--ink-2); white-space: nowrap; }
 .invite-panel { display: flex; flex-direction: column; gap: 8px; max-width: 560px; }
 .invite-panel p { margin: 0; }
 /* Web v2 step 4: one column below 880px of groups area (GroupsPage measures it) — the list opens from “switch group” under the

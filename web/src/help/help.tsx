@@ -23,6 +23,10 @@ export function useHelp(): HelpApi | null {
 
 /** The status order of the definitions (design web.js legend). */
 export const LEGEND: readonly ApplyKind[] = ['saved', 'delivered', 'applied', 'unknown', 'failed', 'off'];
+/** What each state means, in the web's words where the shared ones join two with “·” (copy-diet §3). */
+const LEGEND_D = {
+  saved: 'st.d.saved', delivered: 'st.d.delivered', applied: 'st.d.applied', unknown: 'web.st.d.unknown', failed: 'web.st.d.failed', off: 'web.st.d.off',
+} as const satisfies Record<ApplyKind, StringKey>;
 
 type Shown = { section: HelpSection | null; fallback?: () => HTMLElement | null };
 
@@ -60,16 +64,16 @@ function HelpDialog({ open, section, fallback, onClose }: {
       fallbackFocus={fallback} actions={<Button onClick={onClose}>{t('common.close')}</Button>}>
       <section className="help-sec" aria-labelledby="help-ring">
         <h3 {...at('ring')}>{t('web.help.ring')}</h3>
-        {list(['wrs.limit1', 'wrs.limit2', 'wrs.limit3', 'wrs.limit4'])}
+        {list(['wrs.limit1', 'wrs.limit2', 'web.wrs.limit3', 'wrs.limit4'])}
         <p className="small">{t('web.help.mobile')}</p>
         <h4 {...at('awake')}>{t('web.help.awake')}</h4>
-        <p className="small">{t('wrs.sleepTip')}</p>
+        {list(['web.awake.chrome', 'web.awake.edge', 'web.awake.rest'])}
       </section>
       <section className="help-sec" aria-labelledby="help-apply">
         <h3 {...at('apply')}>{t('st.legend')}</h3>
         <dl className="legend">
           {LEGEND.map((k) => (
-            <div key={k} className="lg-row"><dt><StatusIcon kind={k} /><b>{t(`st.${k}`)}</b></dt><dd className="muted small">{t(`st.d.${k}`)}</dd></div>
+            <div key={k} className="lg-row"><dt><StatusIcon kind={k} /><b>{t(`st.${k}`)}</b></dt><dd className="muted small">{t(LEGEND_D[k])}</dd></div>
           ))}
         </dl>
         <p className="small">{t('st.notRingLong')}</p>
@@ -77,9 +81,9 @@ function HelpDialog({ open, section, fallback, onClose }: {
       <section className="help-sec" aria-labelledby="help-web">
         <h3 {...at('web')}>{t('web.help.web')}</h3>
         <h4>{t('web.can')}</h4>
-        {list(['web.can1', 'web.can2', 'web.can3'])}
+        {list(['web.help.can1', 'web.can2', 'web.help.can3'])}
         <h4>{t('web.cannot')}</h4>
-        {list(['web.cannot1', 'web.cannot2'])}
+        {list(['web.help.cannot1', 'web.cannot2'])}
       </section>
     </Dialog>
   );

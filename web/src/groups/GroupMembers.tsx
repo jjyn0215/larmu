@@ -55,7 +55,7 @@ export function GroupMembers({ api, group, detail, alarms, me, f, onDetail, onRe
       const result = await api.updateMemberRole(group.groupId, m.userId, upper(role), keyFor(JSON.stringify([group.groupId, m.userId, role, detail.group.revision])));
       if (result.ok) {
         onDetail(result.value);
-        toast.show(role === 'owner' ? t('own.transferred', { name: m.displayName }) : t('role.changed', { name: m.displayName, role: t(`role.${role}`) }));
+        toast.show(role === 'owner' ? t('web.own.transferred', { name: m.displayName }) : t('role.changed', { name: m.displayName, role: t(`role.${role}`) }));
       } else if (result.status === 403 || result.status === 404 || result.status === 422) {
         // The member left, I am no longer the owner (handed over elsewhere) or the group was archived: say which, then show
         // what the server has now instead of keeping a menu that cannot work.
@@ -142,7 +142,7 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
   const revoke = async (invite: Invite) => {
     if (!isOnline()) { toast.show(t('web.offlineWrite')); return; }
     const r = await api.revokeInvite(invite.inviteId, newIdempotencyKey());
-    if (r.ok) { toast.show(t('il.revoked')); list.reload(); }
+    if (r.ok) { toast.show(t('web.il.revoked')); list.reload(); }
     else if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
   };
   const now = Date.now();
@@ -183,10 +183,13 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
               const created = when(inv.createdAt);
               return (
                 <li key={inv.inviteId} className="inv-row">
-                  <span className="grow small">
-                    {t('web.inv.meta', { created, expires: when(inv.expiresAt), used: inv.usedCount, max: inv.maxUses })}
-                    {inv.revoked ? <span className="badge b-off"><span className="dot" aria-hidden="true" />{t('web.inv.revokedTag')}</span>
-                      : expired ? <span className="badge b-off"><span className="dot" aria-hidden="true" />{t('web.inv.expiredTag')}</span> : null}
+                  {/* When it was made, then its end; the state on its own (copy-diet §2: a plain status column, no badge). */}
+                  <span className="grow small inv-info">
+                    <span>{t('web.inv.made', { created })}</span>
+                    <span className="muted">{t('web.inv.expires', { expires: when(inv.expiresAt) })}</span>
+                  </span>
+                  <span className="small inv-state">
+                    {inv.revoked ? t('web.inv.revokedTag') : expired ? t('web.inv.expiredTag') : t('web.inv.usedOf', { used: inv.usedCount, max: inv.maxUses })}
                   </span>
                   {!inv.revoked && !expired
                     ? <Button size="sm" variant="text" aria-label={t('web.inv.revokeA11y', { created })} onClick={() => { void revoke(inv); }}>{t('il.revoke')}</Button> : null}

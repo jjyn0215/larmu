@@ -35,7 +35,7 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
       const r = await api.setSharing(group.groupId, { shareResponse: on, baseShareRevision: group.shareRevision }, newIdempotencyKey());
       if (r.ok) {
         onGroup({ ...group, shareResponse: r.value.shareResponse, shareRevision: r.value.shareRevision });
-        toast.show(t(on ? 'share.onToast' : 'share.offToast'));
+        toast.show(t(on ? 'share.onToast' : 'web.share.offToast'));
       } else if (r.status === 409) {
         // Changed on another device first: take the server's sharing and revision instead of failing again on every press.
         toast.show(t('web.shareConflict'));
@@ -59,9 +59,11 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
                 <span className="tm thin tm-row">{f.wallTime(a.definition.schedule.localTime)}</span>
                 <div className="grow">
                   <div className="t1">{a.definition.title}</div>
-                  <div className="t2">{f.days(a.definition.schedule.weekdays)}{a.definition.schedule.enabled ? '' : ` · ${t('badge.off')}`}</div>
+                  <div className="t2">{f.days(a.definition.schedule.weekdays)}</div>
                 </div>
-                {kind ? <StatusLine kind={kind} /> : <span className="muted small">{t(list ? 'web.noAlarmDevices' : 'web.loading')}</span>}
+                {/* An alarm turned off says so where the apply state would be (copy-diet §2: the state column, in words). */}
+                {!a.definition.schedule.enabled ? <StatusLine kind="off" />
+                  : kind ? <StatusLine kind={kind} /> : <span className="muted small">{t(list ? 'web.noAlarmDevices' : 'web.loading')}</span>}
                 <Switch checked={participationOf(a).optedIn} disabled={part.busy.has(id)} aria-busy={part.busy.has(id) || undefined}
                   label={`${a.definition.title} ${t('sw.join')}`}
                   onChange={async (v) => { const u = await part.setJoined(a, v); if (u) { onAlarm(u); devices.refresh(id); } }} />
@@ -72,7 +74,7 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
       )}
       <div className="opt mt">
         <div className="grow">
-          <div className="t1" id={shareId}>{t('share.toggle')}</div>
+          <div className="t1" id={shareId}>{t('web.share.toggle')}</div>
         </div>
         <Switch checked={group.shareResponse} labelledBy={shareId} disabled={sharing}
           onChange={(v) => { if (v) setAsking(true); else void setShare(false); }} />

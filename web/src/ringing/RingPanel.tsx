@@ -106,7 +106,7 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
         <>
           <div className="wrp-state">
             <div className="lg-row"><StatusIcon kind="applied" /><b>{t('wrp.permOk')}</b></div>
-            <div className="lg-row"><StatusIcon kind={sound === 'ok' ? 'applied' : 'saved'} /><b>{t(sound === 'ok' ? 'wrp.soundOk' : 'wrp.soundLocked')}</b></div>
+            <div className="lg-row"><StatusIcon kind={sound === 'ok' ? 'applied' : 'saved'} /><b>{t(sound === 'ok' ? 'wrp.soundOk' : 'web.wrp.soundLocked')}</b></div>
             <div className="lg-row"><Icon name="alarm" size={18} /><b>{count === null ? t('web.loading') : t('wrp.count', { n: count })}</b>
 </div>
             {ringers ? <div className="lg-row"><Icon name="globe" size={18} /><span>{t('wrl.count', { n: ringers.n, max: ringers.max })}</span></div> : null}
@@ -124,7 +124,7 @@ export function RingPanel({ api, userId, ringers, onRegistrationChanged }: {
           onDone={(deviceId, from) => {
             setSetup(null);
             setOn(deviceId);
-            toast.show(from ? t('wrl.switched', { name: from }) : t('wrs.onToast', { n: count ?? 0 }));
+            toast.show(from ? t('wrl.switched', { name: from }) : t('web.wrs.onToast'));
             onRegistrationChanged?.();
           }} />
       ) : null}

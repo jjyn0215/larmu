@@ -62,7 +62,7 @@ export function WeekCalendar({ week, today, plan, alarms, groups, f, showOff, on
                 <span className="n num">{dayNumber}</span>
                 <span className="sr-only">{f.dayLabel(date)}</span>
               </h3>
-              {list.length === 0 ? <span className="ev-empty"><span className="ev-dot" aria-hidden="true">·</span><span className="ev-none">{t('web.cal.none')}</span></span> : (
+              {list.length === 0 ? <span className="ev-empty"><span className="ev-none">{t('web.cal.none')}</span></span> : (
                 <ul className="wcal-evs">
                   {list.map((item) => {
                     const alarm = alarms.get(item.alarmId);

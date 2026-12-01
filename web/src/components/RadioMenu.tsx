@@ -118,8 +118,11 @@ export function RadioMenu<V extends string>({ buttonLabel, children, menuLabel, 
 export type GroupRole = 'owner' | 'admin' | 'member';
 export const GROUP_ROLES: readonly GroupRole[] = ['owner', 'admin', 'member'];
 
+/** What each role may do, in the web's words (no “·” lists: copy-diet §3 E). */
+const ROLE_DESC = { owner: 'web.role.owner', admin: 'web.role.admin', member: 'role.desc.member' } as const;
+
 export const roleOptions = (t: Translate): MenuOption<GroupRole>[] =>
-  GROUP_ROLES.map((r) => ({ value: r, label: t(`role.${r}`), description: t(`role.desc.${r}`) }));
+  GROUP_ROLES.map((r) => ({ value: r, label: t(`role.${r}`), description: t(ROLE_DESC[r]) }));
 
 /**
  * A member's role menu (group members tab, W3): owner/admin/member with what each may do, and the reminder that a role
@@ -129,7 +132,7 @@ export function RoleMenu({ memberName, role, onSelect, disabled }: { memberName:
   const t = useT();
   return (
     <RadioMenu buttonLabel={t('mem.changeRole', { name: memberName, role: t(`role.${role}`) })} menuLabel={t('role.title', { name: memberName })}
-      options={roleOptions(t)} value={role} onSelect={onSelect} note={t('mem.calloutShort')} disabled={disabled}>
+      options={roleOptions(t)} value={role} onSelect={onSelect} note={t('web.role.note')} disabled={disabled}>
       {t(`role.${role}`)}
     </RadioMenu>
   );

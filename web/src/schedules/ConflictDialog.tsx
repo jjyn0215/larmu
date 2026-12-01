@@ -63,8 +63,6 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
   const merge = useMemo(() => threeWay(conflict.base, conflict.mine, latest), [conflict, latest]);
   const [choices, setChoices] = useState<Partial<Record<Field, Side>>>({});
   const resolved = merge.resolve(choices);
-  const latestRev = BigInt(conflict.latest.definition.revision);
-  const nextRev = resolved && !sameContent(resolved, latest) ? latestRev + 1n : latestRev;
   const name = conflict.latest.definition.updatedByDisplayName ?? null;
   const updatedAt = conflict.latest.definition.updatedAt ?? null;
   const ago = updatedAt ? f.ago(updatedAt) : '';
@@ -73,8 +71,8 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
     switch (field) {
       case 'TITLE': return c.title || '—';
       case 'TIME': return f.wallTime(c.localTime);
-      case 'REPEAT': return c.endDate ? `${f.days(c.weekdays)} · ~${f.dayLabel(c.endDate)}` : f.days(c.weekdays);
-      case 'ZONE': return `${f.zoneCity(c.zoneId)} · ${f.utcOffset(c.zoneId)}`;
+      case 'REPEAT': return c.endDate ? t('web.cf.repeatUntil', { days: f.days(c.weekdays), end: f.dayLabel(c.endDate) }) : f.days(c.weekdays);
+      case 'ZONE': return `${f.zoneCity(c.zoneId)} (${f.utcOffset(c.zoneId)})`;
       case 'START_DATE': return f.dayLabel(c.startDate);
       case 'ENABLED': return t(c.enabled ? 'web.cf.on' : 'badge.off');
     }
@@ -82,10 +80,8 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
   const rows = merge.fields.filter((x) => x.mineChanged || x.latestChanged);
   return (
     <>
-      <p>
-        {name ? t('cf.who', { name, ago, rev: conflict.latest.definition.revision }) : t('web.cf.whenOnly', { ago, rev: conflict.latest.definition.revision })}
-        {' · '}{t('cf.mineBase', { rev: conflict.baseRevision })}
-      </p>
+      {/* Who saved first and when; revisions and the 409 stay in the diagnostics (copy-diet §3). */}
+      <p>{name ? t('web.cf.savedBy', { name, ago }) : t('web.cf.savedAnon', { ago })}</p>
       <div className="cf-list">
         {rows.map((row) => {
           const choose = merge.needsChoice.includes(row.field);
@@ -97,13 +93,13 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
                 <RadioCards label={label} value={choices[row.field] ?? (row.defaultSide === 'MINE' ? 'MINE' : 'LATEST')}
                   onChange={(side) => setChoices((c) => ({ ...c, [row.field]: side }))}
                   options={[
-                    { value: 'LATEST', label: t('cf.keepTheirs', { name: byName }), detail: show(row.field, latest), thin: row.field === 'TIME' },
+                    { value: 'LATEST', label: name ? t('web.cf.theirs', { name }) : t('web.cf.theirsAnon'), detail: show(row.field, latest), thin: row.field === 'TIME' },
                     { value: 'MINE', label: t('cf.useMine'), detail: show(row.field, conflict.mine), thin: row.field === 'TIME' },
                   ]} />
               ) : (
                 <div className="cf-one">
                   <span className={row.field === 'TIME' ? 'cf-o-v thin' : 'cf-o-v'}>{show(row.field, row.latestChanged ? latest : conflict.mine)}</span>
-                  <span className="muted small">{row.latestChanged && row.mineChanged ? t('cf.same') : row.latestChanged ? t('cf.onlyTheirs', { name: byName }) : t('cf.onlyMine')}</span>
+                  <span className="muted small">{row.latestChanged && row.mineChanged ? t('cf.same') : row.latestChanged ? t('web.cf.onlyTheirs', { name: byName }) : t('web.cf.onlyMine')}</span>
                 </div>
               )}
             </div>
@@ -116,7 +112,7 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
         <Button variant="text" onClick={() => onReedit()}>{t('cf.reedit')}</Button>
         <Button onClick={onKeepLatest}>{t('cf.discardMine')}</Button>
         <Button variant="primary" disabled={!resolved || !online || saving} aria-busy={saving || undefined} onClick={() => resolved && onApply(resolved)}>
-          {t('cf.apply', { rev: String(nextRev) })}
+          {t('web.cf.apply')}
         </Button>
       </div>
     </>

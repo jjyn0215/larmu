@@ -1,6 +1,5 @@
 import { useId } from 'react';
 import type { Alarm, Group } from '../api';
-import { Badge } from '../components/Badge';
 import { IconButton } from '../components/Button';
 import { InfoTip } from '../components/InfoTip';
 import { Switch } from '../components/Switch';
@@ -31,12 +30,12 @@ export const isPersonal = (a: Alarm) => a.definition.scope === 'PERSONAL';
 /** Rings for me: on, and mine or joined (design LA.armed). */
 export const armed = (a: Alarm) => a.definition.schedule.enabled && (isPersonal(a) || a.participation?.optedIn === true);
 
-const roleKey = (g: Group) => `role.${g.role.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
-
-/** `개인 · 평일` / `그룹 · 우리 가족 · 소유자 · 매일`. */
-export function alarmSub(t: ReturnType<typeof useT>, f: Formats, a: Alarm, group: Group | undefined): string {
-  const who = isPersonal(a) ? t('badge.personal') : group ? `${t('badge.groupOf', { name: group.name })} · ${t(roleKey(group))}` : t('badge.groupOf', { name: '—' });
-  return `${who} · ${f.days(a.definition.schedule.weekdays)}`;
+/**
+ * A group alarm's group by its name alone (copy-diet §2: no “그룹 ·” prefix, no role); `그룹 알람` while the name is unknown.
+ * A personal alarm says nothing: the screen is mine.
+ */
+export function groupLabel(t: ReturnType<typeof useT>, a: Alarm, group: Group | undefined): string | null {
+  return isPersonal(a) ? null : group?.name ?? t('alarm.groupDefault');
 }
 
 /**
@@ -52,24 +51,28 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
       cell: (a) => (
         <>
           <span className="tm thin">{f.wallTime(a.definition.schedule.localTime)}</span>
+          <div className="sub">{f.days(a.definition.schedule.weekdays)}</div>
           {a.definition.schedule.zoneId !== f.zone ? <div className="sub">{f.zoneCity(a.definition.schedule.zoneId)}</div> : null}
         </>
       ),
     },
     {
       key: 'name', header: t('web.col.name'), rowHeader: true,
-      cell: (a) => (
-        <>
-          <div className="nm">{a.definition.title}</div>
-          <div className="sub">{alarmSub(t, f, a, a.definition.groupId ? groups.get(a.definition.groupId) : undefined)}</div>
-        </>
-      ),
+      cell: (a) => {
+        const group = groupLabel(t, a, a.definition.groupId ? groups.get(a.definition.groupId) : undefined);
+        return (
+          <>
+            <div className="nm">{a.definition.title}</div>
+            {group ? <div className="sub">{group}</div> : null}
+          </>
+        );
+      },
     },
     { key: 'next', header: t('web.col.next'), className: 'nw', cell: (a) => <NextRing a={a} next={next} planStatus={planStatus} f={f} /> },
     // The one “ⓘ” left on the screens (web-simple): an apply state is not a record of ringing.
     { key: 'apply', header: t('web.col.apply'), headerAddon: <InfoTip about={t('web.col.apply')} more="apply">{t('web.applyNote')}</InfoTip>,
       className: 'nw', cell: (a) => <Apply a={a} devices={devices} /> },
-    { key: 'on', header: t('web.col.onJoin'), className: 'nw', cell: (a) => <OnSwitch a={a} onToggle={onToggle} onJoin={onJoin} busy={busy} /> },
+    { key: 'on', header: t('web.col.toggle'), className: 'nw', cell: (a) => <OnSwitch a={a} onToggle={onToggle} onJoin={onJoin} busy={busy} /> },
     {
       key: 'open', header: t('web.col.open'), hideHeader: true, align: 'end',
       // An icon (its name says which alarm): the words need room the name column uses better (web v2 step 3).
@@ -85,8 +88,9 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
 
 function NextRing({ a, next, planStatus, f }: { a: Alarm; next: ReadonlyMap<string, PlanItem>; planStatus: ScheduleRowsProps['planStatus']; f: Formats }) {
   const t = useT();
-  if (!a.definition.schedule.enabled) return <Badge tone="off">{t('badge.off')}</Badge>;
-  if (!isPersonal(a) && !a.participation?.optedIn) return <Badge tone="off">{t('badge.notJoined')}</Badge>;
+  // Off: the switch says so (copy-diet §2), the cell is empty to the eye. Not joined differs from off, so it stays in words.
+  if (!a.definition.schedule.enabled) return <span className="muted"><span aria-hidden="true">—</span><span className="sr-only">{t('badge.off')}</span></span>;
+  if (!isPersonal(a) && !a.participation?.optedIn) return <span className="muted">{t('badge.notJoined')}</span>;
   const item = next.get(a.definition.alarmId);
   if (item) return <span className="num">{f.whenLabel(item.plannedAt, item.displayLocalDate)}</span>;
   return <span className="muted">{t(planStatus === 'ok' ? 'web.noNextWeek' : planStatus === 'error' ? 'web.loadFailed' : 'web.loading')}</span>;
@@ -98,7 +102,7 @@ function Apply({ a, devices }: { a: Alarm; devices: ReadonlyMap<string, AlarmDev
   if (!list) return <span className="muted small">{t('web.loading')}</span>;
   const kind = applySummary(list);
   if (!kind) return <span className="muted small">{t('web.noAlarmDevices')}</span>;
-  return <StatusLine kind={kind} extra={kind === 'applied' ? `rev ${a.definition.revision}` : undefined} />;
+  return <StatusLine kind={kind} />;
 }
 
 /** Personal alarms switch on/off (a CAS write); group alarms switch my participation (W4). */
@@ -112,7 +116,7 @@ function OnSwitch({ a, onToggle, onJoin, busy }: Pick<ScheduleRowsProps, 'onTogg
 
 /**
  * The same schedules where the panel is narrow (web v2 step 3, design/web-v2 일정 목록): a list whose rows say the time, the
- * name and its group, then the next ring and the device apply state, with the on / take-part switch at the end. The row opens
+ * repeat days under the time, the name and its group, then the next ring and the device apply state, with the on / take-part switch at the end. The row opens
  * the peek: its name says which alarm, its description reads the time, the group and repeat, then the state line.
  */
 export function ScheduleList({ alarms, groups, next, planStatus, devices, f, selected, onOpen, onToggle, onJoin, busy }: ScheduleRowsProps) {
@@ -123,19 +127,21 @@ export function ScheduleList({ alarms, groups, next, planStatus, devices, f, sel
       {alarms.map((a, i) => {
         const id = a.definition.alarmId;
         const ids = { time: `${base}-${i}-t`, sub: `${base}-${i}-s`, state: `${base}-${i}-st` };
+        const group = groupLabel(t, a, a.definition.groupId ? groups.get(a.definition.groupId) : undefined);
         const cls = ['sched-item', selected === id && 'sel', !armed(a) && 'dim'].filter(Boolean).join(' ');
         return (
           <li key={id} className={cls} aria-current={selected === id ? 'true' : undefined}>
-            <button type="button" className="si-open" aria-label={t('web.openA11y', { name: a.definition.title })} aria-describedby={`${ids.time} ${ids.sub} ${ids.state}`}
+            <button type="button" className="si-open" aria-label={t('web.openA11y', { name: a.definition.title })} aria-describedby={[ids.time, group ? ids.sub : null, ids.state].filter(Boolean).join(' ')}
               data-peek-open={id}
               onClick={() => onOpen(id)}>
               <span id={ids.time} className="si-time">
                 <span className="tm thin">{f.wallTime(a.definition.schedule.localTime)}</span>
+                <span className="sub">{f.days(a.definition.schedule.weekdays)}</span>
                 {a.definition.schedule.zoneId !== f.zone ? <span className="sub">{f.zoneCity(a.definition.schedule.zoneId)}</span> : null}
               </span>
               <span className="si-text">
                 <span className="nm">{a.definition.title}</span>
-                <span id={ids.sub} className="sub">{alarmSub(t, f, a, a.definition.groupId ? groups.get(a.definition.groupId) : undefined)}</span>
+                {group ? <span id={ids.sub} className="sub">{group}</span> : null}
                 <span id={ids.state} className="si-state">
                   <NextRing a={a} next={next} planStatus={planStatus} f={f} /><Apply a={a} devices={devices} />
                 </span>

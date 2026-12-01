@@ -23,7 +23,7 @@ describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭
   it('on: “only while the tab is open” stays in view, in one short line, no button', () => {
     renderUi(<TopBar state="on" onAction={() => {}} />);
     const note = screen.getByRole('note', { name: '이 브라우저의 울림' });
-    expect(note.textContent).toBe('보조 울림 · 탭이 열려 있을 때만');
+    expect(note.textContent).toBe('탭이 열려 있을 때만 울려요');
     expect(within(note).queryByRole('button')).toBeNull();
   });
 
@@ -35,12 +35,12 @@ describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭
     expect(onAction).toHaveBeenCalledWith('off');
 
     rerender(<TopBar state="denied" onAction={onAction} />);
-    expect(screen.getByRole('note').textContent).toContain('알림 차단 · 울리지 않아요');
+    expect(screen.getByRole('note').textContent).toContain('알림이 차단돼 울리지 않아요');
     fireEvent.click(screen.getByRole('button', { name: '고치는 법' }));
     expect(onAction).toHaveBeenLastCalledWith('denied');
 
     for (const [state, text] of [['mobile', '휴대폰 브라우저에서는 울리지 않아요'], ['tablet', '태블릿 브라우저에서는 울리지 않아요'],
-      ['signedOut', '보조 울림 · 로그인 후 켤 수 있어요']] as const) {
+      ['signedOut', '로그인하면 보조 울림을 켤 수 있어요']] as const) {
       rerender(<TopBar state={state} onAction={onAction} />);
       expect(screen.getByRole('note').textContent).toBe(text);
       expect(within(screen.getByRole('note')).queryByRole('button')).toBeNull();
@@ -73,12 +73,12 @@ describe('app shell: side nav, skip link, routes', () => {
     expect(window.location.pathname).toBe('/schedules');
     const nav = screen.getByRole('navigation', { name: '관리 메뉴' });
     const links = within(nav).getAllByRole('link');
-    expect(links.map((a) => a.textContent)).toEqual(['일정', '그룹', '기기', '계정·데이터']);
+    expect(links.map((a) => a.textContent)).toEqual(['일정', '그룹', '기기', '계정']);
     expect(within(nav).getByRole('link', { name: '일정' }).getAttribute('aria-current')).toBe('page');
     expect(within(nav).getByRole('link', { name: '그룹' }).getAttribute('aria-current')).toBeNull();
     expect(screen.getByRole('main')).toBeTruthy();
     expect(await screen.findByRole('heading', { level: 1, name: '일정' })).toBeTruthy(); // its own chunk (W6)
-    expect(document.title).toBe('일정 · Larmu');
+    expect(document.title).toBe('일정 - Larmu');
   });
 
   it('the skip link is the first focusable element and moves focus to <main>', async () => {
@@ -98,7 +98,7 @@ describe('app shell: side nav, skip link, routes', () => {
     // The page loads in its own chunk: its heading takes focus when it arrives.
     const heading = await screen.findByRole('heading', { level: 1, name: 'Devices' });
     await waitFor(() => expect(document.activeElement).toBe(heading));
-    expect(document.title).toBe('Devices · Larmu');
+    expect(document.title).toBe('Devices - Larmu');
     expect(screen.getByRole('link', { name: 'Devices' }).getAttribute('aria-current')).toBe('page');
 
     act(() => {

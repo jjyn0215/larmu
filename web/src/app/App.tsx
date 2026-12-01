@@ -93,7 +93,7 @@ export function AppRoutes() {
   }, [route, signedIn, location.pathname, location.search]);
 
   useEffect(() => {
-    document.title = (signedIn || route?.public) && route ? `${t(route.title)} · ${t('appName')}` : t('web.loginTitle');
+    document.title = (signedIn || route?.public) && route ? `${t(route.title)} - ${t('appName')}` : t('web.loginTitle');
   }, [route, signedIn, t]);
 
   /**
