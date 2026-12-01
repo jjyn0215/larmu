@@ -51,7 +51,6 @@ import app.larmu.ui.resources.ready_why_battery
 import app.larmu.ui.resources.ready_why_dnd
 import app.larmu.ui.resources.ready_why_exact
 import app.larmu.ui.resources.ready_why_fullscreen
-import app.larmu.ui.resources.ready_why_notif
 import app.larmu.ui.resources.ready_why_volume
 import app.larmu.ui.resources.rstate_ask
 import app.larmu.ui.resources.rstate_check
@@ -125,7 +124,7 @@ private fun ReadyItem(check: ReadinessIssue, state: ReadinessState, modifier: Mo
                 if (!ok && check == ReadinessIssue.NOTIFICATIONS) AppText(stringResource(Res.string.app_ready_required), style = type.caption.copy(fontWeight = FontWeight(700)), color = rememberColor(c.warn))
                 if (!ok) AppText(stringResource(state.label), style = type.caption.copy(fontWeight = FontWeight(600)), color = rememberColor(c.warn))
             }
-            if (!ok) AppText(stringResource(if (check == ReadinessIssue.NOTIFICATIONS) Res.string.app_ready_whyNotifRequired else check.why), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+            if (!ok) AppText(stringResource(check.why), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
         }
         if (ok) {
             val okLabel = stringResource(Res.string.rstate_ok)
@@ -162,7 +161,7 @@ private val ReadinessIssue.icon: LarmuIcon get() = when (this) {
 
 private val ReadinessIssue.why: StringResource get() = when (this) {
     ReadinessIssue.EXACT_ALARM -> Res.string.ready_why_exact
-    ReadinessIssue.NOTIFICATIONS -> Res.string.ready_why_notif
+    ReadinessIssue.NOTIFICATIONS -> Res.string.app_ready_whyNotifRequired // what is at stake, not the design's ready.why.notif (P0 2026-12-02)
     ReadinessIssue.FULL_SCREEN_INTENT -> Res.string.ready_why_fullscreen
     ReadinessIssue.ALARM_VOLUME -> Res.string.ready_why_volume
     ReadinessIssue.BATTERY_OPTIMIZATION -> Res.string.ready_why_battery

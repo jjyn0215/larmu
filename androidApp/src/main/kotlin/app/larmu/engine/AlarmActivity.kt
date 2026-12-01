@@ -127,7 +127,17 @@ class AlarmActivity : ComponentActivity() {
             val glass = rememberAndroidGlassCapability()
             val connectivity = rememberAndroidConnectivity()
             val ports = remember(glass, connectivity) { RingingScreenPorts(this, glass, connectivity) }
-            val rings by RingingRegistry.rings.collectAsState()
+            val registered by RingingRegistry.rings.collectAsState()
+            // Rings past their deadline leave as they do in the app (RingingEntry): a limited one has no service timer.
+            var deadlineSeen by remember { mutableStateOf(Clock.System.now()) }
+            LaunchedEffect(registered) {
+                while (true) {
+                    val next = registered.map { it.request.ringUntil }.filter { it > deadlineSeen }.minOrNull() ?: break
+                    delay((next - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0) + 1)
+                    deadlineSeen = Clock.System.now()
+                }
+            }
+            val rings = RingingEntry.ringing(registered, deadlineSeen)
             var locked by remember { mutableStateOf(keyguard.isKeyguardLocked) }
             var minute by remember { mutableStateOf(minuteNow()) }
             LaunchedEffect(Unit) {

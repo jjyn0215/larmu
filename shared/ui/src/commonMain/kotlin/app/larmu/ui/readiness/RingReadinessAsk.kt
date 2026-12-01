@@ -18,11 +18,13 @@ import app.larmu.ui.platform.ReadinessState
  * save result that offers the sheet).
  *
  * - [Step.PROMPT]: Android's notification prompt while it can still show (허용 필요, Android 13+), as soon as an alarm rings
- *   here or right after sign-in. PRD 5.2 asks in the context of a first test or an alarm turned on; signing in counts as one
- *   (the account's alarms come to this device then — README, 2026-12-02).
- * - [Step.SHEET]: the readiness sheet when the account brings an alarm that rings here while notifications or full-screen
- *   alerts are still off and the prompt cannot help any more: once per app session, only over a tab root with nothing else
- *   open. A save made here is not one (its result screen already offers the sheet), nor is switching an alarm back on.
+ *   here or right after sign-in — once nothing else is open (no sheet or dialog, the account path's sheets included). PRD 5.2
+ *   asks in the context of a first test or an alarm turned on; signing in counts as one (the account's alarms come to this
+ *   device then — README, 2026-12-02).
+ * - [Step.SHEET]: the readiness sheet for an alarm the account brought ([arrived]) while notifications or full-screen alerts
+ *   were off, once the app is on a tab root with nothing else open: once per session, and not in a session where the prompt
+ *   was just shown (its answer was the user's say). One that arrives on another screen waits for the root; a save made here
+ *   is not one (its result screen offers the sheet), nor is an alarm switched back on.
  */
 object RingReadinessAsk {
     /** Without these a ring shows no screen at all (notifications) or none over the lock screen (full-screen alerts). */
@@ -30,23 +32,35 @@ object RingReadinessAsk {
 
     enum class Step { NONE, PROMPT, SHEET }
 
+    /** A required check is read and not fine (an unread map is not). */
+    fun requiredOff(readiness: Map<ReadinessIssue, ReadinessState>): Boolean =
+        REQUIRED.any { (readiness[it] ?: ReadinessState.OK) != ReadinessState.OK }
+
     /**
-     * [ringsHere]: an alarm will ring on this device; [signedIn]: signed in during this session; [arrived]: an alarm new to
-     * this device that rings here appeared while [atRoot]; [prompted]/[sheetShown]: already done in this session.
+     * Whether [items] bring an alarm new to this device ([before]: the ids seen so far, null before the first read) that rings
+     * here, while a required check is off — not while one is being saved here ([saving]: the editor or its result on top).
+     */
+    fun arrived(before: Set<String>?, items: List<AlarmItem>, readiness: Map<ReadinessIssue, ReadinessState>, saving: Boolean): Boolean =
+        before != null && !saving && requiredOff(readiness) && items.any { it.id !in before && it.next?.failed == false }
+
+    /**
+     * [ringsHere]: an alarm will ring on this device; [signedIn]: signed in during this session; [pending]: an [arrived]
+     * alarm not answered yet; [idle]: no sheet or dialog open; [atRoot]: [idle] on a tab root; [prompted]/[sheetShown]:
+     * already done in this session.
      */
     fun step(
         readiness: Map<ReadinessIssue, ReadinessState>,
         ringsHere: Boolean,
         signedIn: Boolean,
-        arrived: Boolean,
+        pending: Boolean,
+        idle: Boolean,
         atRoot: Boolean,
         prompted: Boolean,
         sheetShown: Boolean,
     ): Step {
         val notifications = readiness[ReadinessIssue.NOTIFICATIONS] ?: return Step.NONE // not read yet, or a platform without it
-        if (notifications == ReadinessState.ASK) return if (!prompted && (ringsHere || signedIn)) Step.PROMPT else Step.NONE
-        val off = REQUIRED.any { (readiness[it] ?: ReadinessState.OK) != ReadinessState.OK }
-        return if (off && arrived && atRoot && !sheetShown) Step.SHEET else Step.NONE
+        if (notifications == ReadinessState.ASK) return if (!prompted && idle && (ringsHere || signedIn)) Step.PROMPT else Step.NONE
+        return if (pending && atRoot && !prompted && !sheetShown && requiredOff(readiness)) Step.SHEET else Step.NONE
     }
 
     /** Alarms that will ring on this device (on, joined, scheduled and not refused by the OS). */
@@ -63,28 +77,31 @@ fun RingReadinessAskEffect(
     readiness: Map<ReadinessIssue, ReadinessState>,
     items: List<AlarmItem>?,
     signedIn: Boolean,
+    saving: Boolean,
+    idle: Boolean,
     atRoot: Boolean,
     onPrompt: () -> Unit,
     onSheet: () -> Unit,
 ) {
     var prompted by rememberSaveable { mutableStateOf(false) }
     var sheetShown by rememberSaveable { mutableStateOf(false) }
+    var pending by rememberSaveable { mutableStateOf(false) }
     // Every alarm id seen in this composition: the first list read is where it starts, not an arrival.
     val known = remember { mutableStateOf<Set<String>?>(null) }
-    var arrived by remember { mutableStateOf(false) }
-    val ringing = RingReadinessAsk.ringingHere(items)
     LaunchedEffect(items) {
         val list = items ?: return@LaunchedEffect
-        val ids = list.mapTo(mutableSetOf()) { it.id }
         val before = known.value
-        known.value = ids
-        if (before != null && atRoot && list.any { it.id !in before && it.next?.failed == false }) arrived = true
+        known.value = list.mapTo(mutableSetOf()) { it.id }
+        if (RingReadinessAsk.arrived(before, list, readiness, saving)) pending = true
     }
-    val step = RingReadinessAsk.step(readiness, !ringing.isNullOrEmpty(), signedIn, arrived, atRoot, prompted, sheetShown)
+    // Fixed meanwhile (back from the settings): nothing is left to show for it.
+    LaunchedEffect(readiness) { if (pending && readiness.isNotEmpty() && !RingReadinessAsk.requiredOff(readiness)) pending = false }
+    val ringing = RingReadinessAsk.ringingHere(items)
+    val step = RingReadinessAsk.step(readiness, !ringing.isNullOrEmpty(), signedIn, pending, idle, atRoot, prompted, sheetShown)
     LaunchedEffect(step) {
         when (step) {
-            RingReadinessAsk.Step.PROMPT -> { prompted = true; onPrompt() }
-            RingReadinessAsk.Step.SHEET -> { sheetShown = true; arrived = false; onSheet() }
+            RingReadinessAsk.Step.PROMPT -> { prompted = true; pending = false; onPrompt() }
+            RingReadinessAsk.Step.SHEET -> { sheetShown = true; pending = false; onSheet() }
             RingReadinessAsk.Step.NONE -> Unit
         }
     }

@@ -71,6 +71,7 @@ class ReadinessUiTest {
         engine: PreviewEngine,
         permissions: PreviewPermissions = PreviewPermissions(),
         alarms: PreviewAlarms = PreviewAlarms(listOf(alarm)),
+        nav: Navigator = Navigator.start(),
         fontScale: Float = 1f,
         height: Float = 3600f,
         rtl: Boolean = false,
@@ -83,13 +84,16 @@ class ReadinessUiTest {
                 val direction = if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
                     ProvideResumedLifecycle {
-                        LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = Navigator.start(), clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                        LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
                     }
                 }
             }
             waitForIdle()
             block()
         }
+
+    /** Only the readiness sheet says this (설정 has a 울림 준비 상태 row too). */
+    private val SHEET_BODY = "제때 울리도록 권한과 음량을 확인하세요."
 
     private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
@@ -154,6 +158,37 @@ class ReadinessUiTest {
             alarms.state.value = listOf(alarm, alarm.copy(id = "b", title = "운동"), alarm.copy(id = "c", title = "산책"))
             waitForIdle()
             assertFalse(has("울림 준비 상태"), "once in the session")
+        }
+    }
+
+    /** Review 2026-12-02 1(c): an alarm the account brings while another screen is open waits for the tab root, then the sheet. */
+    @Test fun anArrivalOnAnotherScreenOpensTheSheetBackAtTheRoot() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(alarm))
+        val nav = Navigator.start()
+        app(PreviewEngine.withIssues(setOf(ReadinessIssue.NOTIFICATIONS), clock), alarms = alarms, nav = nav) {
+            nav.push(app.larmu.ui.nav.Route.Settings)
+            waitForIdle()
+            alarms.state.value = listOf(alarm, alarm.copy(id = "b", title = "운동"))
+            waitForIdle()
+            assertFalse(has(SHEET_BODY), "not over 설정")
+            nav.back()
+            waitForIdle()
+            assertTrue(has(SHEET_BODY), "back at 오늘: the sheet for the alarm that came meanwhile")
+        }
+    }
+
+    /** Review 2026-12-02 2: never over another sheet (들렸나요 here) — it waits until that one closed. */
+    @Test fun theSheetWaitsForAnotherSheetToClose() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(alarm))
+        val engine = PreviewEngine.withIssues(setOf(ReadinessIssue.NOTIFICATIONS), clock).apply { ended = EndedTestRing("t1", timedOut = false) }
+        app(engine, alarms = alarms) {
+            assertTrue(has("실제로 소리가 들렸나요?"))
+            alarms.state.value = listOf(alarm, alarm.copy(id = "b", title = "운동"))
+            waitForIdle()
+            assertFalse(has(SHEET_BODY), "not over 들렸나요")
+            onNodeWithText("들렸어요").performClick()
+            waitForIdle()
+            assertTrue(has(SHEET_BODY), "after it closed")
         }
     }
 

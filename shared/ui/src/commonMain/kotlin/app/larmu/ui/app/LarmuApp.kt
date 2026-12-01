@@ -99,6 +99,7 @@ import app.larmu.ui.components.DialogAction
 import app.larmu.ui.components.LarmuDialog
 import app.larmu.ui.components.LarmuSnackbarHost
 import app.larmu.ui.components.LarmuSnackbarState
+import app.larmu.ui.components.LocalOverlayHost
 import app.larmu.ui.components.Overlay
 import app.larmu.ui.components.OverlayLayer
 import app.larmu.ui.components.SubBar
@@ -388,12 +389,17 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
         }
         ReadinessAndTest(shell, readiness, { readiness = it }, startTest, say)
         // P0 2026-12-02: the notification prompt once alarms ring here or right after sign-in; the readiness sheet when the
-        // account brings one while notifications or full-screen alerts are off (a ring would show no screen).
+        // account brings one while notifications or full-screen alerts are off (a ring would show no screen). Neither over
+        // another sheet or dialog (들렸나요, the account path, an invite, an ended account…).
+        val idle = LocalOverlayHost.current?.modalOpen != true && readiness == ReadinessSheetMode.CLOSED && accountStep == AccountStep.NONE
+        val onTop = navigator.top.route
         RingReadinessAskEffect(
             readiness = shell.readiness.collectAsStateWithLifecycle().value,
             items = ports.alarms.alarms.collectAsStateWithLifecycle().value,
             signedIn = signedInNow,
-            atRoot = top.route.isTab && readiness == ReadinessSheetMode.CLOSED && accountStep == AccountStep.NONE,
+            saving = onTop is Route.Edit || onTop is Route.Result || onTop is Route.DraftResult || onTop is Route.Conflict,
+            idle = idle,
+            atRoot = idle && onTop.isTab,
             onPrompt = { ports.permissions.openFix(ReadinessIssue.NOTIFICATIONS) },
             onSheet = { readiness = ReadinessSheetMode.OPEN },
         )
