@@ -1,0 +1,246 @@
+/* Larmu landing, prototype 3. Web v3 colours on flat surfaces; type and real product screens carry the page. Every
+   chapter fills one screen; the phones live on one sticky WebGL stage under the text. */
+@import 'lenis/dist/lenis.css';
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#FBF9F6, #14171E);
+  --surface: light-dark(#FFFFFF, #1A1E27);
+  --text: light-dark(#211D19, #F5F6F7);
+  --text-2: light-dark(#615A52, #B7C0CE);
+  --line: light-dark(#E4DED7, #323948);
+  --control: light-dark(#8E8277, #727F94);
+  --accent: #FFD3B0;
+  --on-accent: #211D19;
+  --accent-hover: light-dark(#FFC596, #FFE1C9);
+  --link: light-dark(#7A3710, #FFD3B0);
+  --hover: light-dark(#EDE8E2, #262B37);
+  --focus: light-dark(#925030, #FFD3B0);
+  --final-bg: light-dark(#14171E, #1E232D);
+
+  --font: 'PretendardV', 'Pretendard Variable', 'Pretendard', system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --pad: 20px;
+  --max: 1280px;
+  --head: 84px;              /* the floating bar and its offset */
+  --r-control: 10px;
+  --touch: 44px;
+  --out: cubic-bezier(.2, .8, .2, 1);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+@media (min-width: 768px) { :root { --pad: 40px; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--page); color: var(--text); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; font-family: var(--font); font-size: 1rem; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased; background: var(--page); }
+a { color: var(--link); text-underline-offset: 3px; }
+img { display: block; max-width: 100%; }
+h1, h2, h3, p, dl, dd, ul, ol { margin: 0; }
+h1, h2 { font-weight: 650; letter-spacing: -.03em; }
+:focus { outline: none; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+main:focus { outline: none; }
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.line { display: block; }
+
+.skip { position: fixed; z-index: 100; top: 8px; inset-inline-start: 12px; padding: 10px 16px; border-radius: var(--r-control);
+  background: var(--accent); color: var(--on-accent); font-weight: 650; text-decoration: none; transform: translateY(-200%); }
+.skip:focus { transform: none; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); padding: 8px 18px; border-radius: var(--r-control);
+  border: 1px solid transparent; font: inherit; font-weight: 650; line-height: 1.25; text-decoration: none; cursor: pointer;
+  transition: background-color .12s linear, border-color .12s linear; }
+.btn-secondary { background: var(--surface); color: var(--text); border-color: var(--control); }
+.btn-secondary:hover { background: var(--hover); }
+
+/* The bar (user request 2026-12-02): over the top of the page it is just the row of controls; as soon as the page moves it
+   gathers into a narrower floating glass pill, like the app's tab bar. Over the dark download block it turns to dark glass. */
+.bar { position: fixed; top: 12px; inset-inline: 0; z-index: 30; display: flex; justify-content: center; pointer-events: none; }
+.bar-in { pointer-events: auto; display: flex; align-items: center; gap: 4px; width: min(100% - 24px, var(--max) + 2 * var(--pad) - 24px);
+  height: 60px; padding: 0 8px 0 16px; border-radius: 999px; border: 1px solid transparent; background: transparent;
+  transition: width .55s var(--out), height .35s var(--out), background-color .3s linear, border-color .3s linear, box-shadow .3s linear; }
+.bar[data-scrolled] .bar-in { width: min(100% - 24px, 900px); height: 54px;
+  background: color-mix(in srgb, var(--page) 70%, transparent); border-color: color-mix(in srgb, var(--line) 90%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .4) inset, 0 12px 32px -16px rgba(33, 29, 25, .35); }
+.bar[data-on-dark] { --page: #14171E; --text: #F5F6F7; --text-2: #B7C0CE; --line: #3A4253; --hover: rgba(255, 255, 255, .08); --focus: #FFD3B0; }
+.bar[data-on-dark][data-scrolled] .bar-in { background: rgba(30, 34, 44, .62); box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset, 0 12px 32px -16px rgba(0, 0, 0, .6); }
+.brand { display: inline-flex; align-items: center; gap: 9px; min-height: var(--touch); color: var(--text); font-weight: 650; font-size: 1.0625rem;
+  text-decoration: none; }
+.mark-ink { fill: var(--text); }
+.mark-legs { fill: none; stroke: var(--text); stroke-width: 2.2; stroke-linecap: round; }
+.mark-sun { fill: var(--accent); }
+.mark-hand { fill: none; stroke: var(--page); stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.bar-nav { flex: 1; display: flex; justify-content: center; gap: 2px; }
+.bar-nav a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 999px; color: var(--text-2);
+  font-size: .9375rem; font-weight: 550; text-decoration: none; transition: color .15s linear, background-color .15s linear; }
+.bar-nav a:hover { color: var(--text); background: var(--hover); }
+.bar-tools { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
+.icon-btn, .lang-btn { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--text-2); font: inherit; font-size: .875rem; font-weight: 600; cursor: pointer; }
+.icon-btn:hover, .lang-btn:hover { color: var(--text); background: var(--hover); }
+.icon-btn svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.i-moon { display: none; }
+:root[data-dark] .i-sun { display: none; }
+:root[data-dark] .i-moon { display: inline; }
+.bar-login { display: inline-flex; align-items: center; min-height: 40px; margin-inline-start: 4px; padding: 0 18px; border-radius: 999px;
+  background: var(--text); color: var(--page); font-size: .9375rem; font-weight: 650; text-decoration: none; transition: opacity .15s linear; }
+.bar-login:hover { opacity: .86; }
+@media (max-width: 899px) { .bar-nav { display: none; } }
+@media (max-width: 420px) { .bar-in { padding-inline-start: 12px; } .brand span { font-size: 1rem; } }
+
+/* The story: a sticky stage (z 1) under the chapter text (z 2); the hero's giant time and the dark block sit under it (z 0).
+   The first chapter is pulled up under the stage. */
+.story { position: relative; }
+.stage { position: sticky; top: 0; height: 100svh; z-index: 1; pointer-events: none; }
+.has3d .stage + .chapter { margin-top: -100svh; }
+.gl { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .3s linear; }
+.gl-ready .gl { opacity: 1; }
+.static .stage { display: none; }
+
+.chapter { position: relative; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center;
+  padding: calc(var(--head) + 28px) max(var(--pad), (100% - var(--max)) / 2) 56px; scroll-margin-top: 0; }
+.copy { position: relative; z-index: 2; max-width: 480px; }
+.chapter h2 { font-size: clamp(2.5rem, 1.25rem + 3.6vw, 4.75rem); line-height: 1.06; }
+.chapter .copy > p { margin-top: 24px; color: var(--text-2); font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem); }
+.chapter .copy > p.note { margin-top: 14px; font-size: .9375rem; }
+.chapter .btn { margin-top: 32px; }
+
+/* Titles rise into place the first time they are seen (only with motion; the text is there from the start otherwise). */
+.motion .rise .line { opacity: 0; transform: translateY(.4em); transition: opacity .6s linear, transform 1s var(--out); }
+.motion .rise .line + .line { transition-delay: .08s; }
+.motion .rise.in .line { opacity: 1; transform: none; }
+
+/* Hero: the shared time as a giant thin numeral (the app's ring screen type), the phone over it, the title below. */
+.ch-hero { align-content: end; padding-bottom: 8svh; }
+.frame { position: absolute; inset: 0 0 auto; height: 100svh; pointer-events: none; }
+.ch-hero .giant { position: absolute; z-index: 0; margin: 0; top: calc(var(--head) + 1svh);
+  left: max(var(--pad), (100% - var(--max)) / 2); right: max(var(--pad), (100% - var(--max)) / 2);
+  display: flex; justify-content: space-between; font-weight: 100; font-size: min(28vw, 54svh); line-height: .8;
+  letter-spacing: -.05em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text); user-select: none; }
+.hero-still { position: absolute; z-index: 1; left: calc(var(--px, .37) * 100%); top: calc(var(--py, .17) * 100%); width: calc(var(--pw, .26) * 100%);
+  height: calc(var(--ph, .8) * 100%); transition: opacity .3s linear; }
+.hero-still img { width: 100%; height: 100%; object-fit: contain; }
+.gl-ready .hero-still { opacity: 0; }
+.ch-hero h1 { font-size: clamp(2.5rem, 1.2rem + 2.6vw, 3.75rem); line-height: 1.08; }
+.ch-hero .lead { margin-top: 20px; color: var(--text-2); font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem); }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-top: 28px; }
+.play { display: inline-block; border-radius: 10px; }
+.play img { height: 52px; width: auto; }
+.text-link { display: inline-flex; align-items: center; gap: 6px; min-height: var(--touch); color: var(--text); font-weight: 650; text-decoration: none; }
+.text-link::after { content: '→'; transition: transform .2s var(--out); }
+.text-link:hover::after { transform: translateX(3px); }
+/* Wide: the phone stands where the colon is; the title on its left, the sentence and the actions on its right. */
+@media (min-aspect-ratio: 11/10) {
+  .ch-hero .copy { max-width: none; display: grid; grid-template-columns: minmax(0, 37fr) minmax(0, 26fr) minmax(0, 37fr); align-items: end; }
+  .ch-hero h1 { grid-column: 1; }
+  .hero-side { grid-column: 3; justify-self: end; max-width: 22em; }
+  .ch-hero .lead { margin-top: 0; }
+}
+
+/* Three steps: thin numerals like the times, the action on one line and what happens under it. */
+.steps { list-style: none; padding: 0; margin-top: 36px; display: grid; counter-reset: step; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 52px minmax(0, 1fr); column-gap: 14px; padding: 18px 0; border-top: 1px solid var(--line); }
+.steps li:last-child { border-bottom: 1px solid var(--line); }
+.steps li::before { content: counter(step); grid-row: 1 / span 2; font-weight: 100; font-size: 3rem; line-height: .85; font-variant-numeric: tabular-nums; }
+.steps strong { font-size: 1.1875rem; font-weight: 650; }
+.steps span { margin-top: 2px; color: var(--text-2); }
+
+/* Scenes: three mornings, each led by its time in the giant thin numerals. */
+.ch-scenes .copy.wide { max-width: none; }
+.scenes { list-style: none; padding: 0; margin-top: 56px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
+.scenes li { border-top: 1px solid var(--line); padding-top: 24px; }
+.scenes .time { font-weight: 100; font-size: clamp(4rem, 1.5rem + 6vw, 7.5rem); line-height: .9; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.scenes h3 { margin-top: 22px; font-size: 1.375rem; font-weight: 650; letter-spacing: -.01em; }
+.scenes .when { margin-top: 2px; color: var(--text-2); font-size: .9375rem; }
+.scenes li > p:last-child { margin-top: 14px; color: var(--text-2); font-size: 1.0625rem; max-width: 24em; }
+
+/* Download: one dark flat block (drawn under the stage, so the phone turns over it). */
+.final { color: #F5F6F7; --text: #F5F6F7; --text-2: #B7C0CE; --line: rgba(255, 255, 255, .14); --focus: #FFD3B0; }
+.final::before { content: ''; position: absolute; inset: 0; z-index: 0; background: var(--final-bg); }
+.final .copy { max-width: 720px; }
+.final h2 { font-size: clamp(3rem, 1rem + 6vw, 7rem); line-height: 1; letter-spacing: -.04em; }
+.platforms { margin-top: 44px; display: grid; }
+.pf { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px 16px; padding: 20px 0; border-top: 1px solid var(--line); }
+.pf:last-child { border-bottom: 1px solid var(--line); }
+.pf dt { grid-row: 1 / span 2; padding-top: 12px; font-size: 1.125rem; font-weight: 650; }
+.pf-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.pf-note { color: var(--text-2); font-size: .9375rem; }
+.dl-btn { display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .3);
+  color: #F5F6F7; font-weight: 650; text-decoration: none; transition: background-color .15s linear, border-color .15s linear; }
+.dl-btn:hover { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .5); }
+.dl-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.plan { margin-top: 28px; color: var(--text-2); font-size: 1.0625rem; }
+.plan strong { color: #F5F6F7; margin-inline-end: 8px; }
+.static .final .still { position: relative; z-index: 1; }
+
+/* Questions: one screen, the answers open in place. */
+.faq { min-height: 100svh; display: grid; align-content: center; }
+.faq-in { width: 100%; max-width: calc(var(--max) + 2 * var(--pad)); margin: 0 auto; padding: calc(var(--head) + 28px) var(--pad) 64px;
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px 64px; align-items: start; }
+.faq h2 { font-size: clamp(2.5rem, 1.25rem + 3.6vw, 4.75rem); line-height: 1.06; }
+.qa details { border-top: 1px solid var(--line); }
+.qa details:last-child { border-bottom: 1px solid var(--line); }
+.qa summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 72px; padding: 16px 0; cursor: pointer;
+  list-style: none; font-size: 1.1875rem; font-weight: 600; }
+.qa summary::-webkit-details-marker { display: none; }
+.qa summary::after { content: ''; flex: none; width: 14px; height: 14px; border-right: 2px solid var(--text-2); border-bottom: 2px solid var(--text-2);
+  transform: translateY(-3px) rotate(45deg); transition: transform .3s var(--out); }
+.qa details[open] summary::after { transform: translateY(3px) rotate(225deg); }
+.qa details p { padding: 0 0 24px; color: var(--text-2); font-size: 1.0625rem; max-width: 34em; }
+@supports (interpolate-size: allow-keywords) {
+  :root { interpolate-size: allow-keywords; }
+  .motion .qa details::details-content { height: 0; overflow: clip; transition: height .35s var(--out), content-visibility .35s allow-discrete; }
+  .motion .qa details[open]::details-content { height: auto; }
+}
+
+.foot { border-top: 1px solid var(--line); color: var(--text-2); font-size: .875rem; }
+.foot-in { max-width: calc(var(--max) + 2 * var(--pad)); margin: 0 auto; padding: 16px var(--pad) 32px; display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: 8px 24px; }
+.foot nav { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-inline-start: -8px; }
+.foot a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch); padding: 0 8px; color: var(--text-2); }
+.foot a:hover { color: var(--text); }
+.foot .legal { flex-basis: 100%; order: 3; font-size: .8125rem; }
+
+/* Without 3D (no WebGL, reduced motion): each chapter shows its still beside the text. */
+.has3d .still { display: none; }
+.static .still { width: auto; height: auto; max-width: 100%; max-height: calc(100svh - var(--head) - 120px); justify-self: center; }
+@media (min-aspect-ratio: 11/10) {
+  .static .chapter:not(.ch-hero, .ch-scenes) { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: 40px; }
+}
+
+/* Portrait screens: text on top, the phones below it. */
+@media (max-aspect-ratio: 11/10) {
+  .chapter { align-content: start; padding-top: calc(var(--head) + 16px); }
+  .ch-hero { align-content: start; padding-top: calc(var(--head) + 31vw * .8 + 20px); padding-bottom: 0; }
+  .ch-hero .giant { font-size: 31vw; top: calc(var(--head) + 4px); left: var(--pad); right: var(--pad); }
+  .hero-actions { margin-top: 22px; }
+  .play img { height: 46px; }
+  .copy { max-width: 560px; }
+  .steps { margin-top: 24px; }
+  .steps li { padding: 12px 0; }
+  .steps li::before { font-size: 2.5rem; }
+  .scenes { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 28px; }
+  .scenes li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; padding: 18px 0; }
+  .scenes .time { grid-row: 1 / span 3; font-size: 3.5rem; }
+  .scenes h3 { margin-top: 2px; font-size: 1.125rem; }
+  .scenes li > p:last-child { margin-top: 6px; font-size: .9375rem; }
+  .final h2 { font-size: clamp(2.75rem, 1rem + 9vw, 4rem); }
+  .platforms { margin-top: 24px; }
+  .pf { grid-template-columns: minmax(0, 1fr); padding: 16px 0; }
+  .pf dt { grid-row: auto; padding-top: 0; }
+  .faq-in { grid-template-columns: minmax(0, 1fr); padding-top: calc(var(--head) + 16px); }
+  .static .chapter:not(.ch-hero) { gap: 28px; }
+}
+@media (max-height: 560px) { .bar { position: absolute; } }
+
+/* Capture mode for the posters: only the stage, on a transparent page. */
+.poster-mode, .poster-mode body { background: transparent; }
+.poster-mode .bar, .poster-mode .chapter, .poster-mode .faq, .poster-mode .foot, .poster-mode .skip { display: none; }
+.poster-mode .stage { position: fixed; inset: 0; height: 100vh; margin: 0; }
+.poster-mode .gl { opacity: 1; transition: none; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+@media (forced-colors: active) { .bar-in { border-color: CanvasText; } .stage, .hero-still, .still { display: none; } }

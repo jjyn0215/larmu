@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import groovy.json.JsonSlurper
+import java.util.Properties
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -13,7 +14,7 @@ android {
     namespace = "app.larmu"
     compileSdk = 37
     defaultConfig {
-        applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 2; versionName = "0.0.2"
+        applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 3; versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true; resValues = true }
@@ -27,7 +28,21 @@ android {
         buildConfigField("boolean", "DEV_AUTH", "false")
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    // Release signing (A안 2026-12-01: release APKs handed out directly). The key stays outside the repository: a properties
+    // file (storeFile, storePassword, keyAlias, keyPassword) at -PlarmuKeystore, default ~/.larmu-secrets/keystore.properties.
+    // Without it the release APK is built unsigned, as before; with it, apksigner shows the release certificate (README).
+    val releaseKey = releaseKeystore(providers.gradleProperty("larmuKeystore").getOrElse("~/.larmu-secrets/keystore.properties"))
+    if (releaseKey != null) signingConfigs.create("release") {
+        storeFile = releaseKey.storeFile; storePassword = releaseKey.storePassword
+        keyAlias = releaseKey.keyAlias; keyPassword = releaseKey.keyPassword
+    }
     buildTypes {
+        release {
+            // R8 stays off for now: no keep rules yet for Firebase, ktor, kotlinx.serialization, SQLDelight and Compose MP
+            // resources, and the APK handed out must behave like the one tested. Shrinking is a later step with its own checks.
+            isMinifyEnabled = false; isShrinkResources = false; isDebuggable = false
+            signingConfig = signingConfigs.findByName("release")
+        }
         debug {
             applicationIdSuffix = ".debug"
             buildConfigField("String", "API_BASE_URL", "\"${providers.gradleProperty("larmuApiBaseUrl").getOrElse("http://10.0.2.2:8080/api/v1")}\"")
@@ -41,6 +56,9 @@ android {
     buildTypes.forEach { type ->
         val firebase = if (withFirebase || type.name != "debug") googleServices(file("src/${type.name}/google-services.json"), "app.larmu" + (type.applicationIdSuffix ?: ""))
             else FirebaseConfig()
+        if (type.name == "release" && firebase.webClientId.isEmpty()) {
+            logger.warn("larmu: no app.larmu entry in src/release/google-services.json, the release APK has no Google sign-in and no FCM")
+        }
         type.buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"${firebase.webClientId}\"")
         type.buildConfigField("String", "FIREBASE_API_KEY", "\"${firebase.apiKey}\"")
         // I2: the resources the google-services plugin would make, so FirebaseInitProvider sets up FCM (no plugin, no Analytics).
@@ -92,6 +110,23 @@ dependencies {
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
     androidTestImplementation(kotlin("test")); androidTestImplementation(kotlin("test-junit"))
     androidTestImplementation(libs.androidx.test.runner); androidTestImplementation(libs.androidx.test.ext.junit)
+}
+
+/** The release key read from a keystore.properties outside the repository; its values are never logged. */
+class ReleaseKey(val storeFile: File, val storePassword: String, val keyAlias: String, val keyPassword: String)
+
+fun releaseKeystore(path: String): ReleaseKey? {
+    val file = File(if (path.startsWith("~/")) System.getProperty("user.home") + path.substring(1) else path)
+    if (!file.isFile) {
+        logger.warn("larmu: no release keystore properties at $file, the release APK is unsigned")
+        return null
+    }
+    val props = Properties().apply { file.inputStream().use { load(it) } }
+    val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword").filter { props.getProperty(it).isNullOrEmpty() }
+    check(missing.isEmpty()) { "$file: missing $missing" }
+    val store = File(props.getProperty("storeFile")).let { if (it.isAbsolute) it else File(file.parentFile, it.path) }
+    check(store.isFile) { "$file: storeFile does not exist" }
+    return ReleaseKey(store, props.getProperty("storePassword"), props.getProperty("keyAlias"), props.getProperty("keyPassword"))
 }
 
 /**
