@@ -1,0 +1,164 @@
+/* Larmu landing, second prototype. Web v3 colours on flat surfaces; type and real product screens carry the page. Every
+   chapter fills one screen; the phones live on one sticky WebGL stage under the text. */
+
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#FBF9F6, #14171E);
+  --surface: light-dark(#FFFFFF, #1A1E27);
+  --text: light-dark(#211D19, #F5F6F7);
+  --text-2: light-dark(#615A52, #B7C0CE);
+  --line: light-dark(#E4DED7, #323948);
+  --control: light-dark(#8E8277, #727F94);
+  --accent: #FFD3B0;
+  --on-accent: #211D19;
+  --accent-hover: light-dark(#FFC596, #FFE1C9);
+  --link: light-dark(#7A3710, #FFD3B0);
+  --hover: light-dark(#EDE8E2, #262B37);
+  --focus: light-dark(#925030, #FFD3B0);
+  --final-bg: light-dark(#14171E, #1E232D);
+
+  --font: 'PretendardV', 'Pretendard Variable', 'Pretendard', system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --pad: 20px;
+  --max: 1280px;
+  --head: 64px;
+  --r-control: 8px;
+  --touch: 44px;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+@media (min-width: 768px) { :root { --pad: 40px; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--page); color: var(--text); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; font-family: var(--font); font-size: 1rem; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased; background: var(--page); }
+a { color: var(--link); text-underline-offset: 3px; }
+img { display: block; max-width: 100%; }
+h1, h2, p { margin: 0; }
+h1, h2 { font-weight: 650; letter-spacing: -.03em; }
+:focus { outline: none; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+main:focus { outline: none; }
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.line { display: block; }
+
+.skip { position: fixed; z-index: 100; top: 8px; inset-inline-start: 12px; padding: 10px 16px; border-radius: var(--r-control);
+  background: var(--accent); color: var(--on-accent); font-weight: 650; text-decoration: none; transform: translateY(-200%); }
+.skip:focus { transform: none; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); padding: 8px 18px; border-radius: var(--r-control);
+  border: 1px solid transparent; font: inherit; font-weight: 650; line-height: 1.25; text-decoration: none; cursor: pointer;
+  transition: background-color .12s linear, border-color .12s linear; }
+.btn-primary { background: var(--accent); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-hover); }
+.btn-secondary { background: var(--surface); color: var(--text); border-color: var(--control); }
+.btn-secondary:hover { background: var(--hover); }
+.btn-ghost { background: transparent; color: #F5F6F7; border-color: #727F94; }
+.btn-ghost:hover { background: rgba(245, 246, 247, .08); }
+.btn-lg { min-height: 56px; padding-inline: 26px; font-size: 1.0625rem; }
+.btn-sm { padding-inline: 14px; font-size: .9375rem; }
+
+/* Header: over the page, one flat bar. */
+.top { position: fixed; inset: 0 0 auto; z-index: 20; background: var(--page); border-bottom: 1px solid var(--line); }
+.top-in, .foot-in { max-width: calc(var(--max) + 2 * var(--pad)); margin: 0 auto; padding-inline: var(--pad); }
+.top-in { display: flex; align-items: center; gap: 4px 8px; height: var(--head); }
+.brand { display: inline-flex; align-items: center; gap: 10px; min-height: var(--touch); margin-inline-end: auto; color: var(--text);
+  font-weight: 650; font-size: 1.125rem; text-decoration: none; }
+.mark-ink { fill: var(--text); }
+.mark-legs { fill: none; stroke: var(--text); stroke-width: 2.2; stroke-linecap: round; }
+.mark-sun { fill: var(--accent); }
+.mark-hand { fill: none; stroke: var(--page); stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn, .lang-btn { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch);
+  padding: 0 10px; border: 0; border-radius: var(--r-control); background: none; color: var(--text-2); font: inherit; font-size: .9375rem;
+  font-weight: 550; cursor: pointer; }
+.icon-btn:hover, .lang-btn:hover { color: var(--text); background: var(--hover); }
+.icon-btn svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.i-moon { display: none; }
+:root[data-dark] .i-sun { display: none; }
+:root[data-dark] .i-moon { display: inline; }
+
+/* The story: a sticky stage (z 1) under the chapter text (z 2); the hero's giant time sits under the stage (z 0). */
+.story { position: relative; }
+/* The first chapter is pulled up under the stage (a negative margin on the sticky stage itself would keep it stuck one screen
+   past the story). */
+.stage { position: sticky; top: 0; height: 100svh; z-index: 1; pointer-events: none; }
+.has3d .stage + .chapter { margin-top: -100svh; }
+.gl { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .3s linear; }
+.gl-ready .gl { opacity: 1; }
+.static .stage { display: none; }
+
+.chapter { position: relative; min-height: 100svh; display: grid; grid-template-columns: minmax(0, 1fr); align-content: center;
+  padding: calc(var(--head) + 40px) max(var(--pad), (100% - var(--max)) / 2) 56px; }
+.copy { position: relative; z-index: 2; max-width: 470px; }
+.chapter h2 { font-size: clamp(2.5rem, 1.25rem + 3.6vw, 4.75rem); line-height: 1.06; }
+.chapter p, .steps { margin-top: 24px; color: var(--text-2); font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem); }
+.chapter .btn { margin-top: 32px; }
+.steps { padding: 0; list-style: none; counter-reset: step; display: grid; gap: 14px; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 2.2em minmax(0, 1fr); align-items: baseline; }
+.steps li::before { content: counter(step, decimal-leading-zero); color: var(--text); font-weight: 300; font-variant-numeric: tabular-nums; }
+
+/* Hero: the shared time as a giant thin numeral (the app's ring screen type), the phone over it, the title below. */
+.ch-hero { align-content: end; padding-bottom: 8svh; }
+.frame { position: absolute; inset: 0 0 auto; height: 100svh; pointer-events: none; }
+.ch-hero .giant { position: absolute; z-index: 0; margin: 0; top: calc(var(--head) + 3svh);
+  left: max(var(--pad), (100% - var(--max)) / 2); right: max(var(--pad), (100% - var(--max)) / 2);
+  display: flex; justify-content: space-between; font-weight: 100; font-size: min(28vw, 56svh); line-height: .8;
+  letter-spacing: -.05em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text); user-select: none; }
+.hero-still { position: absolute; z-index: 1; left: calc(var(--px, .58) * 100%); top: calc(var(--py, .26) * 100%); width: calc(var(--pw, .22) * 100%);
+  height: calc(var(--ph, .74) * 100%); transition: opacity .3s linear; }
+.hero-still img { width: 100%; height: 100%; object-fit: contain; }
+.gl-ready .hero-still { opacity: 0; }
+.ch-hero h1 { font-size: clamp(2.5rem, 1.2rem + 2.6vw, 3.75rem); line-height: 1.08; }
+.ch-hero .lead { margin-top: 20px; color: var(--text-2); font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem); }
+.ch-hero .btn { margin-top: 32px; }
+/* Wide: the phone stands where the colon is; the title on its left, the sentence and the action on its right. */
+@media (min-aspect-ratio: 11/10) {
+  .ch-hero .copy { max-width: none; display: grid; grid-template-columns: minmax(0, 37fr) minmax(0, 26fr) minmax(0, 37fr); align-items: end; }
+  .ch-hero h1 { grid-column: 1; grid-row: 1 / span 2; }
+  .ch-hero .lead { grid-column: 3; grid-row: 1; margin: 0 0 0 auto; max-width: 22em; }
+  .ch-hero .btn { grid-column: 3; grid-row: 2; justify-self: end; }
+}
+
+/* Without 3D (no WebGL, reduced motion): each chapter shows its still beside the text. */
+.has3d .still { display: none; }
+.static .still { width: auto; height: auto; max-width: 100%; max-height: calc(100svh - var(--head) - 120px); justify-self: center; }
+@media (min-aspect-ratio: 11/10) {
+  .static .chapter:not(.ch-hero) { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: 40px; }
+}
+
+/* Get the app: one dark flat block (drawn under the stage, so the phone turns over it), the largest type on the page. */
+.final { color: #F5F6F7; }
+.final::before { content: ''; position: absolute; inset: 0; z-index: 0; background: var(--final-bg); }
+.final .copy { max-width: 760px; }
+.final h2 { font-size: clamp(3.25rem, 1rem + 7vw, 8.5rem); line-height: 1; letter-spacing: -.04em; }
+.final p { margin-top: 28px; color: #B7C0CE; font-size: clamp(1.0625rem, 1rem + .4vw, 1.375rem); }
+.final .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 40px; }
+.final .actions .btn { margin-top: 0; }
+.final :focus-visible { outline-color: #FFD3B0; }
+.static .final .still { position: relative; z-index: 1; }
+
+.foot { border-top: 1px solid var(--line); color: var(--text-2); font-size: .875rem; }
+.foot-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding-block: 16px 32px; }
+.foot nav { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-inline-start: -8px; }
+.foot a { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch); padding: 0 8px; color: var(--text-2); }
+.foot a:hover { color: var(--text); }
+
+/* Portrait screens: text on top, the phones below it. */
+@media (max-aspect-ratio: 11/10) {
+  .chapter { align-content: start; padding-top: calc(var(--head) + 28px); }
+  .ch-hero { align-content: start; padding-top: calc(var(--head) + 12px + 31vw * .8 + 24px); padding-bottom: 0; }
+  .ch-hero .giant { font-size: 31vw; top: calc(var(--head) + 12px); left: var(--pad); right: var(--pad); }
+  .copy { max-width: 560px; }
+  .static .chapter:not(.ch-hero) { gap: 28px; }
+}
+@media (max-height: 520px) { .top { position: absolute; } }
+
+/* Capture mode for the posters: only the stage, on a transparent page. */
+.poster-mode, .poster-mode body { background: transparent; }
+.poster-mode .top, .poster-mode .chapter, .poster-mode .final, .poster-mode .foot, .poster-mode .skip { display: none; }
+.poster-mode .stage { position: fixed; inset: 0; height: 100vh; margin: 0; }
+.poster-mode .gl { opacity: 1; transition: none; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+@media (forced-colors: active) { .btn { border-color: ButtonText; } .stage, .hero-still, .still { display: none; } }
