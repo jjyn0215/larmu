@@ -50,6 +50,9 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
 
 ## 결정/한계
 
+- 브랜드 심볼은 Gemini 시안의 **새벽 자명종**으로 적용했다. 앱은 새벽 그라데이션과 밝은 자명종, 웹은 잉크색 자명종과 복숭아색 해를 사용한다.
+  Android는 minSdk 29에 맞춰 적응형 런처 아이콘을 제공하고, API 33 이상에서는 시스템 테마 아이콘 레이어도 제공한다.
+  웹은 SVG·32px PNG 파비콘과 180px Apple Touch 아이콘을 제공한다. [적용 비교](design/icon/applied/README.md).
 - 패키지 `app.larmu`(debug `app.larmu.debug`, M0~M3는 `dev.letsalarm.android`), minSdk29, compile/targetSdk35는 M0 빌드 기준(제출 시 재확정).
   USE_EXACT_ALARM(API33+)·SCHEDULE_EXACT_ALARM(maxSdk32).
 - FGS 타입(PRD 5.2/6.3.4): API34+ 진동 전용 systemExempted, 실제 오디오는 systemExempted|mediaPlayback.

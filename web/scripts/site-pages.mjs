@@ -60,6 +60,9 @@ function head(t, lang, page, title, description) {
     `<link rel="alternate" hreflang="x-default" href="${SITE_URL}${pathFor(page, 'ko')}">`;
   return `<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">` +
     `<meta name="referrer" content="no-referrer"><title>${title}</title><meta name="description" content="${description}">` +
+    `<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">` +
+    `<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">` +
+    `<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">` +
     `<link rel="canonical" href="${url}">${alternates}` +
     `<meta property="og:type" content="website"><meta property="og:site_name" content="Larmu"><meta property="og:title" content="${title}">` +
     `<meta property="og:description" content="${description}"><meta property="og:url" content="${url}">` +
