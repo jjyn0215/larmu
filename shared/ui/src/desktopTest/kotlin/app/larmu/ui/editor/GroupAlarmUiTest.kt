@@ -180,7 +180,7 @@ class GroupAlarmUiTest {
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
-            assertTrue(has("참여를 껐어요 · 이 알람의 원격 해제·스누즈 받기 허용도 철회했어요"))
+            assertTrue(has("참여와 원격 수신을 껐어요."))
             assertFalse(rig.alarms.state.value!!.single().participating)
         }
     }
@@ -211,7 +211,7 @@ class GroupAlarmUiTest {
             assertTrue(has("그룹 전체 = 같은 동의를 켠 참여 멤버만. 모두에게 즉시 전달된다고 보장하지 않아요."))
             onNodeWithText("저장").performClick()
             waitForIdle()
-            assertTrue(has("연결된 뒤 다시 시도하세요 · 서버가 확정해야 하는 변경이에요"))
+            assertTrue(has("연결 후 다시 시도하세요."))
             assertEquals(Route.Edit("g-1"), nav.top.route, "the draft stays")
             assertTrue(rig.participation.saves.isEmpty())
             assertEquals(ActionScope.SELF_DEVICES, rig.participation.groups.getValue("g-1").mine.dismissScope)
@@ -249,18 +249,18 @@ class GroupAlarmUiTest {
         val rig = rig()
         app(rig, Navigator.start()) {
             tapNamed("스터디 내 참여")
-            assertTrue(has("참여를 껐어요 · 이 알람의 원격 해제·스누즈 받기 허용도 철회했어요"))
+            assertTrue(has("참여와 원격 수신을 껐어요."))
             assertFalse(switchOn("스터디 내 참여"))
             assertTrue(has("참여 안 함"))
             click("실행 취소")
-            assertTrue(has("참여했어요 · 내 기기에 예약했어요"), "joining again before it was sent needs no server")
+            assertTrue(has("참여했어요"), "joining again before it was sent needs no server")
             assertTrue(switchOn("스터디 내 참여"))
             assertFalse(rig.participation.groups.getValue("g-1").mine.allowDismiss, "the consent does not come back")
         }
         val notJoined = rig(study.copy(participating = false, next = null), MySettings(optedIn = false))
         app(notJoined, Navigator.start()) {
             tapNamed("스터디 내 참여")
-            assertTrue(has("연결된 뒤 다시 시도하세요 · 서버가 확정해야 하는 변경이에요"), "joining is the server's write")
+            assertTrue(has("연결 후 다시 시도하세요."), "joining is the server's write")
             assertFalse(switchOn("스터디 내 참여"))
         }
         val off = rig(study.copy(enabled = false))

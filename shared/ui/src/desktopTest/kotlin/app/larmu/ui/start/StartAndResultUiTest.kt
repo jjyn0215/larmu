@@ -99,7 +99,7 @@ class StartAndResultUiTest {
 
     @Test fun pastTheFirstStartOrWithAlarmsItIsToday() = withLocale("ko") {
         app(emptyList(), onboarded = true) {
-            assertTrue(has("첫 알람을 만들어 보세요") && !has("바로 알람 만들기"), "onboarded: 오늘's own empty state")
+            assertTrue(has("알람 만들기") && !has("바로 알람 만들기"), "onboarded: 오늘's own empty state")
             assertEquals(3, tabs().size)
         }
         app(listOf(wake), onboarded = false) {

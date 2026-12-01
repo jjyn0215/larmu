@@ -43,7 +43,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * I3-5: a change of the account's alarm that met a newer one on the server is told on its card (비교 필요) and opens its 409
+ * I3-5: a change of the account's alarm that met a newer one on the server is told on its card (일정 충돌) and opens its 409
  * comparison (design/final 충돌): the picks are saved on the latest, or the latest is kept; afterwards 오늘 again.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -88,7 +88,7 @@ class ConflictFlowUiTest {
         val conflicts = Conflicts(case)
         val nav = Navigator.start()
         app(conflicts, nav) {
-            assertTrue(has("비교 필요"), "the card says it")
+            assertTrue(has("일정 충돌"), "the card says it")
             onAllNodes(hasContentDescription("Gym", substring = true) and hasClickAction())[0].performClick() // the card
             waitForIdle()
             assertEquals(Route.Conflict("a-1"), nav.top.route, "the comparison, not the editor")

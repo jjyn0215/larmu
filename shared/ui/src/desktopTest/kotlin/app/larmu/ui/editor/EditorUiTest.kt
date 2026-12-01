@@ -344,7 +344,7 @@ class EditorUiTest {
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertEquals(1, alarms.saved.size)
-            assertFalse(has("연결된 뒤 다시 시도하세요 · 서버가 확정해야 하는 변경이에요"), "no online guard on the local path")
+            assertFalse(has("연결 후 다시 시도하세요."), "no online guard on the local path")
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
         }
     }

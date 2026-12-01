@@ -148,7 +148,7 @@ class ShellUiTest {
             }
             settled(nav, back, "start")
             tap("함께"); settled(nav, back, "함께")
-            onNodeWithContentDescription("계정·설정 (로그인 전)").performClick(); settled(nav, back, "settings over 함께")
+            onNodeWithContentDescription("설정").performClick(); settled(nav, back, "settings over 함께")
             mainClock.autoAdvance = false
             assertTrue(runOnUiThread { back.back() }); mainClock.advanceTimeBy(40)
             assertTrue(runOnUiThread { back.back() }) // back again while the first still animates: 함께 → 오늘
@@ -233,7 +233,7 @@ class ShellUiTest {
             shell(nav, issues) {
                 val readiness = if (issues.isEmpty()) "울림 준비 상태 · 모두 정상" else "울림 준비 상태 · 확인 필요 2개"
                 onNodeWithContentDescription(readiness).fetchSemanticsNode()
-                onNodeWithContentDescription("계정·설정 (로그인 전)").performClick()
+                onNodeWithContentDescription("설정").performClick()
                 waitForIdle()
                 assertEquals(Route.Settings, nav.top.route)
                 assertTrue(has("계정·설정"))
@@ -243,10 +243,10 @@ class ShellUiTest {
 
     @Test fun theSkyAndKickerFollowTheClock() = withLocale("ko") {
         val cases = listOf(
-            Triple("2026-10-23T07:30:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAWN to "10월 23일 금요일 · 새벽"),
-            Triple("2026-10-23T12:00:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAY to "10월 23일 금요일 · 아침"),
-            Triple("2026-10-23T12:00:00Z", ThemeMode.ALWAYS_DARK, SkyStage.NIGHT to "10월 23일 금요일 · 아침"), // dark sky, the hour keeps its name
-            Triple("2026-10-23T22:15:00Z", ThemeMode.FOLLOW_SKY, SkyStage.NIGHT to "10월 23일 금요일 · 밤"),
+            Triple("2026-10-23T07:30:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAWN to "10월 23일 금요일"),
+            Triple("2026-10-23T12:00:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAY to "10월 23일 금요일"),
+            Triple("2026-10-23T12:00:00Z", ThemeMode.ALWAYS_DARK, SkyStage.NIGHT to "10월 23일 금요일"), // dark sky
+            Triple("2026-10-23T22:15:00Z", ThemeMode.FOLLOW_SKY, SkyStage.NIGHT to "10월 23일 금요일"), // copy-diet: the date only, no sky name
         )
         for ((at, mode, expected) in cases) {
             var sky: SkyStage? = null

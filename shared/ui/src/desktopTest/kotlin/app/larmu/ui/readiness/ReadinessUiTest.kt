@@ -95,8 +95,8 @@ class ReadinessUiTest {
     @Test fun theSheetShowsEveryCheckAndOpensItsFix() = withLocale("ko") {
         val permissions = PreviewPermissions()
         app(PreviewEngine(mixed, clock), permissions) {
-            assertTrue(has("울림 준비 · 확인 필요 4개"))
-            onNodeWithText("울림 준비 · 확인 필요 4개").performClick()
+            assertTrue(has("울림 설정 4개 확인"))
+            onNodeWithText("울림 설정 4개 확인").performClick()
             waitForIdle()
             assertTrue(has("울림 준비 상태") && has("거부해도 알람은 편집할 수 있어요. 다만 아래 항목이 막히면 늦게 울리거나 소리가 안 날 수 있어요."))
             listOf("정확한 알람 · 꺼짐", "알림 · 허용 필요", "전체 화면 알림 · 정상", "알람 음량 · 정상", "배터리 최적화 · 확인 필요", "방해 금지 · 제한됨").forEach { assertTrue(has(it), it) }
@@ -188,7 +188,7 @@ class ReadinessUiTest {
     @Test fun rightToLeftPutsTheFixAtTheEnd() = withLocale("en") {
         for (rtl in listOf(false, true)) {
             app(PreviewEngine(mixed, clock), rtl = rtl) {
-                onNodeWithText("Readiness · 4 to check").performClick()
+                onNodeWithText("Check 4 alarm settings").performClick()
                 waitForIdle()
                 val fix = onNodeWithContentDescription("Fix Exact alarms").fetchSemanticsNode().boundsInRoot
                 val name = onAllNodes(hasText("Exact alarms · Off"), useUnmergedTree = true).fetchSemanticsNodes().single().boundsInRoot
@@ -212,7 +212,7 @@ class ReadinessUiTest {
         for (lang in listOf("ko", "en")) withLocale(lang) {
             // Tall enough that the sheet does not scroll: a scrolled-away line would look cut to this check.
             app(PreviewEngine(mixed, clock), fontScale = 2f, height = 9000f) {
-                onNodeWithText(if (lang == "ko") "울림 준비 · 확인 필요 4개" else "Readiness · 4 to check").performClick()
+                onNodeWithText(if (lang == "ko") "울림 설정 4개 확인" else "Check 4 alarm settings").performClick()
                 waitForIdle()
                 val min = with(density) { 48.dp.toPx() } - 0.5f
                 onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach {

@@ -24,10 +24,10 @@ class LarmuTextTest {
     }
 
     @Test fun namedArgumentsLandInTheirPlaceholders() {
-        // en "{zone} time · {time} in {here}", ko "{zone} 기준 · {here} {time}": different orders, same call.
-        val text = LarmuText.badge_otherTz(zone = "Asia/Seoul", here = "London", time = "07:30")
-        assertEquals(listOf("Asia/Seoul time · 07:30 in London"), resolve("en", text))
-        assertEquals(listOf("Asia/Seoul 기준 · London 07:30"), resolve("ko", text))
+        // en "{time} in {here}", ko "{here} {time}": different orders, same call.
+        val text = LarmuText.app_today_tzHere(here = "London", time = "07:30")
+        assertEquals(listOf("07:30 in London"), resolve("en", text))
+        assertEquals(listOf("London 07:30"), resolve("ko", text))
     }
 
     @Test fun pluralsUseTheEnglishSingularForOne() {
