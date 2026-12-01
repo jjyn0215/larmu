@@ -698,8 +698,17 @@ M2에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 - 오디오 포커스를 3초(100ms×30) 안에 못 받으면 `AUDIO_FOCUS_DENIED`로 기록하고 **포커스 없이 재생**한다(포커스는 협조 규칙, 알람을 무음으로 두지 않음).
   단 **통화 중(`MODE_IN_CALL`/`MODE_IN_COMMUNICATION`)에는 포커스 요청·강제 재생을 하지 않고 진동만** 하다가 통화가 끝나면 소리를 시작하며,
   재생 중 통화가 시작되면 일시정지 후 재개한다(`AudioPolicy`, 리뷰 6).
-  소리는 시스템 기본 알람 URI, 실패 시 앱 내장 합성 톤(`res/raw/alarm_tone.wav`, 이 저장소에서 생성).
+  소리는 알람마다 고른 소리(아래 "알람음")이고, 합성 톤 `alarm_tone.wav`는 지웠다(2026-12-02).
 - 제한 모드(정확 권한 없음)의 알림 채널은 1회성 알람 소리+진동을 낸다(FGS·루프 없음, 10분 `setTimeoutAfter`).
+- **알람음(2026-12-01 사용자 결정, [docs/sound-plan.md](docs/sound-plan.md))**: CC0 녹음 7개(풍경이 기본이자 대체음)와 Android '휴대폰 기본 알람음'
+  (`system_default`), Android '휴대폰 소리 고르기'(그 기기의 그 알람만, URI). 문서와 다른 결정: 지시안은 알람 정의의 필드였으나 **사람×알람
+  `Participation.sound`**(스누즈 분과 같은 자리)로 했다. 그룹 알람은 멤버마다 자기 소리, 소리만 바꿔도 그룹 정의 revision과 409가 생기지 않는다.
+  서버 Flyway V10(V9는 m10-qr), 원장 v14(`consent_state.sound`, `device_alarm_setting.sound_uri/title/missing`), `ParticipationUpdate.sound`는
+  생략하면 유지(옛 클라이언트), 모르는 id는 보존하고 울릴 때만 대체음. 울림 순서는 `SoundSource.chain`(기기 소리 → 대체음 → 시스템, 또는
+  고른 소리 → 시스템 → 대체음), 점점 커짐은 소리마다 고정값(`AlarmSound.ramp`, 250 ms마다 플레이어 음량, 시스템 음량은 그대로). 잠금 해제 전
+  (Direct Boot)에는 기기 소리를 열지 않고 대체음, DE 사본에는 URI 없이 표시만. 제한 모드 알림 채널 소리는 알람별로 바뀌지 않는다(채널 고정).
+  자산은 `ui-contract/sound/`(WAV, `tools/sound/prep.py`), Android는 빌드가 `res/raw`로 복사, 웹은 Vite 자산. OGG 압축은 인코더 설치 뒤.
+  출처는 설정 > 정보 > 오픈소스 라이선스(AboutLibraries 내보내기 + `AlarmSound.credit`).
 - 트리거 처리 중 엔진 예외 시 **fail-open**: 기본값으로 1회 울리고(`RING_FAIL_OPEN`), 다음 대사가 실제 결과를 기록한다.
 - 프로세스가 울림 중 죽으면 `START_STICKY` 재시작 또는 다음 대사(앱 foreground/주기 작업)가 RESUME 즉시 트리거를 걸어 같은 cycle·같은 deadline으로 재개한다.
   null intent 재시작은 대사만 요청하고 `START_NOT_STICKY`로 끝낸다(복원할 상태가 새 프로세스에 없음, 리뷰 4). STICKY는 울림이 활성인 동안만.

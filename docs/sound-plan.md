@@ -105,7 +105,7 @@ B의 세부:
 ### 편집 화면 (shared/ui, androidMain 포트)
 
 - 알람 편집의 '울림 방식' 행 아래에 '알람음' 행. 누르면 시트: 휴대폰 기본 알람음, 채택한 Larmu 소리들(기본음에 '기본'), 그 아래 '이 휴대폰에서만' 구역의 '휴대폰 소리 고르기'. 라디오 의미(TalkBack "선택됨"), 행 48dp 이상.
-- 행을 누르면 고르면서 바로 미리 듣기(약 3초, 점점 커짐 없이). 다시 누르거나 시트를 닫거나 앱이 뒤로 가면 멈춤. 공통 화면은 포트 `SoundPreviewPort { play(sound), stop() }`만 부르고, 구현은 androidMain(`MediaPlayer`, USAGE_ALARM, 알람 음량으로 들림)과 desktop(Clip).
+- 행을 누르면 고르면서 바로 미리 듣기(약 3초, 점점 커짐 없이). 다시 누르거나 시트를 닫거나 앱이 뒤로 가면 멈춤. 공통 화면은 포트 `SoundPort`(`preview`, `previewDevice`, `stopPreview`, `pickDeviceSound`)만 부르고, Android 구현은 `AndroidSoundPort`(`MediaPlayer`, USAGE_ALARM, 알람 음량, 4초). 데스크톱은 기본 구현(아무것도 안 함)이라 목록만 보이고 미리 듣기는 L7b에서.
 - 이 기기가 '진동만'이면 행 보조 문구로 알림(값은 그대로 고를 수 있음, 다른 기기에 쓰임). 알람 음량 0이면 기존 `edit.soundOnlyMuted*` 안내를 같이 보임.
 - 그룹 알람 편집에서도 같은 행(본인 참여 설정). 관리자도 남의 소리는 바꾸지 못함.
 
@@ -118,7 +118,7 @@ B의 세부:
   - 알 수 없는 값: 번들 기본음부터.
   - 기기 로컬 소리가 있으면 맨 앞: 사용자 잠금이 풀린 상태에서만 그 URI → 실패하면 번들 기본음 → 시스템 알람음 → `AUDIO_FAILED`. 잠금 해제 전이면 URI를 시도하지 않고 기본음부터.
   - 로그 `AUDIO_STARTED`에 `source`(system/bundled/device)와 `sound` id. 기기 로컬 소리의 URI와 제목은 로그에 남기지 않고 실패는 `DEVICE_SOUND_FAILED`(사유 분류만).
-- 점점 커짐: `MediaPlayer.createVolumeShaper`(API 26+, minSdk 29라 항상 가능). manifest의 `ramp`를 dB 직선 곡선으로 16점 샘플해 선형 보간 곡선으로 넘긴다. 시스템 알람 음량은 바꾸지 않는다. 통화로 멈췄다 재생하면 남은 램프를 이어 간다. 스누즈 뒤 다시 울림, 지연 울림은 처음부터 커진다. `system_default`와 기기 로컬 소리에는 적용하지 않는다(14절 D5). 녹음 자체가 서서히 커지는 소리(예: 새소리)는 램프를 짧게 하거나 없앨 수 있도록 소리마다 정한다.
+- 점점 커짐: 250 ms마다 `MediaPlayer.setVolume`으로 `AlarmSound.ramp`의 dB 직선 값을 준다(실제 시간 기준, 20초 -30 dB에서 한 단계 약 0.4 dB). VolumeShaper는 반복 재생에서 시간 기준이 기기마다 애매해 쓰지 않았다(구현 때 변경). 시스템 알람 음량은 바꾸지 않는다. 스누즈 뒤 다시 울림, 지연 울림은 처음부터 커진다. `system_default`와 기기 로컬 소리에는 적용하지 않는다.
 - 여러 회차가 겹치면 플레이어는 하나라 먼저 소리를 낸 회차의 소리를 유지하고, 소리 회차가 모두 끝날 때까지 바꾸지 않는다.
 - 바꾸지 않는 것: USAGE_ALARM 속성, 포커스 재시도와 화면 표시 때 재요청, 통화 중 보류, '소리만'인데 안 들리면 진동 대신, 10분 종료, FGS 타입.
 - 제한 모드(정확 권한 없음)의 알림 채널 소리는 채널마다 고정이라 알람별 소리를 적용하지 않는다(지금처럼 시스템 알람음 1회). 문서와 준비 상태 설명에 남긴다.
@@ -234,14 +234,14 @@ B의 세부:
 | 단계 | 내용 |
 |---|---|
 | S0, S0b | 합성 톤과 음원 후보, 미리 듣기, 계획(master에 있음) |
-| C1 | 확정: CC0 7개로 정리(AOSP, 합성 제거), 노이즈 게이트와 고역 기울기, `ui-contract/sound/`, 이 확정본 |
-| C2 | shared: `AlarmSound`, `Participation.sound`, DTO, `ParticipationUpdate.sound?`, `RingPlanItem.sound`, fixture와 conformance, manifest 일치 시험 |
-| C3 | 서버: Flyway V10, 매핑, PUT 검증(`INVALID_SOUND`), ring-plan, 시험, 웹 계약 골든 |
-| C4 | storage `13.sqm`(consent_state.sound, device_alarm_setting 기기 로컬 소리 열), LocalLedger(`wantedSound`, 쓰기, 기기 로컬 소리) |
+| C1 | 확정: CC0 7개로 정리(AOSP, 합성 제거), 노이즈 게이트와 고역 기울기, `ui-contract/sound/`, 이 확정본 (커밋 c1f1e98) |
+| C2 | shared: `AlarmSound`, `Participation.sound`, DTO, `ParticipationUpdate.sound?`, `RingPlanItem.sound`, fixture와 conformance, manifest 일치 시험 (bb189a5) |
+| C3 | 서버: Flyway V10, 매핑, PUT 검증(`INVALID_SOUND`), ring-plan, 시험, 웹 계약 골든 (ef3c9d9) |
+| C4 | storage `13.sqm`(consent_state.sound, device_alarm_setting 기기 로컬 소리 열), LocalLedger(`wantedSound`, 쓰기, 기기 로컬 소리) (233fc2e) |
 | C5 | Android 엔진과 울림: 소리를 RingRequest, intent, DE 사본에 싣고, 소스 사슬, VolumeShaper 램프, raw 자원 생성, `alarm_tone.wav` 제거 |
-| C6 | shared/ui 알람음 시트(개인, 그룹), `SoundPreviewPort`, 문구 |
-| C7 | Android 휴대폰 소리 고르기(기기 로컬) |
-| C8 | 설정 > 정보 > 오픈소스 라이선스 화면(라이브러리 + 알람음) |
+| C6 | shared/ui 알람음 시트(개인, 그룹), `SoundPort`(미리 듣기, 휴대폰 소리 고르기), 문구 |
+| C7 | Android 휴대폰 소리 고르기(기기 로컬): C6과 같은 포트라 한 커밋 |
+| C8 | 설정 > 정보 > 오픈소스 라이선스 화면(알람음, 글꼴, 라이브러리). 라이브러리 목록은 AboutLibraries 15.3.0 `:androidApp:exportLibraryDefinitions`(따로 실행, release 의존성 178개)로 만들어 커밋 |
 | C9 | 웹: 참여 설정의 알람음, 미리 듣기, 파일 기반 울림과 램프, 합성 비프 대체, 시험 소리, 알람음 출처 |
 | C10 | 문서: README 결정 기록, PRD 7.1 Participation `sound`(개정 기록) |
 | C11 | OGG 압축(`command -v oggenc`가 될 때, 마지막) |
