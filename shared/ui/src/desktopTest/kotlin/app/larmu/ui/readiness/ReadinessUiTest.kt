@@ -132,6 +132,7 @@ class ReadinessUiTest {
             onNodeWithText("시험 알람").performClick()
             waitForIdle()
             assertEquals(listOf(true), engine.testRings, "with sound")
+            assertEquals(emptyList(), engine.testRingsLike, "not like any alarm")
             assertFalse(has("울림 준비 상태"), "the sheet closes")
             assertTrue(has("22:02 시험 울림 예약"), "the next whole minute at least 60 s away")
         }
