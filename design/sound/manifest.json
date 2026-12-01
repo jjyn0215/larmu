@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "generator": "tools/sound/gen.py",
+  "sampleRate": 48000,
+  "bitsPerSample": 16,
+  "channels": 1,
+  "loudness": "ITU-R BS.1770-4 integrated, mono, measured on the loop",
+  "ramp": "applied by the player, linear in dB from fromDb to 0 dB over seconds; 0 seconds = none",
+  "tones": [
+    {
+      "id": "larmu_dawn",
+      "name": {
+        "ko": "새벽",
+        "en": "Dawn"
+      },
+      "about": {
+        "ko": "부드럽게 시작해서 점점 커져요",
+        "en": "Starts soft, gets louder"
+      },
+      "default": true,
+      "wav": "wav/larmu_dawn.wav",
+      "waveform": "wave/larmu_dawn.svg",
+      "loopSeconds": 8.96,
+      "loudnessLufs": -15.0,
+      "truePeakDbtp": -3.8,
+      "samplePeakDbfs": -3.8,
+      "limiterCutDb": 0.0,
+      "below300HzDb": -74.3,
+      "ramp": {
+        "seconds": 20.0,
+        "fromDb": -30.0
+      }
+    },
+    {
+      "id": "larmu_bell",
+      "name": {
+        "ko": "맑은 종",
+        "en": "Clear bell"
+      },
+      "about": {
+        "ko": "또렷한 종소리",
+        "en": "Bright bells"
+      },
+      "default": false,
+      "wav": "wav/larmu_bell.wav",
+      "waveform": "wave/larmu_bell.svg",
+      "loopSeconds": 3.0,
+      "loudnessLufs": -14.0,
+      "truePeakDbtp": -2.6,
+      "samplePeakDbfs": -2.6,
+      "limiterCutDb": 0.0,
+      "below300HzDb": -58.9,
+      "ramp": {
+        "seconds": 3.0,
+        "fromDb": -12.0
+      }
+    },
+    {
+      "id": "larmu_digital",
+      "name": {
+        "ko": "디지털",
+        "en": "Digital"
+      },
+      "about": {
+        "ko": "익숙한 비프음",
+        "en": "Classic beeps"
+      },
+      "default": false,
+      "wav": "wav/larmu_digital.wav",
+      "waveform": "wave/larmu_digital.svg",
+      "loopSeconds": 1.2,
+      "loudnessLufs": -15.0,
+      "truePeakDbtp": -11.3,
+      "samplePeakDbfs": -11.3,
+      "limiterCutDb": 0.0,
+      "below300HzDb": -92.3,
+      "ramp": {
+        "seconds": 0.0,
+        "fromDb": 0.0
+      }
+    },
+    {
+      "id": "larmu_calm",
+      "name": {
+        "ko": "잔잔한",
+        "en": "Calm"
+      },
+      "about": {
+        "ko": "낮잠에 어울리는 가벼운 소리",
+        "en": "Light, for naps"
+      },
+      "default": false,
+      "wav": "wav/larmu_calm.wav",
+      "waveform": "wave/larmu_calm.svg",
+      "loopSeconds": 9.6,
+      "loudnessLufs": -16.0,
+      "truePeakDbtp": -5.8,
+      "samplePeakDbfs": -5.8,
+      "limiterCutDb": 0.0,
+      "below300HzDb": -102.7,
+      "ramp": {
+        "seconds": 12.0,
+        "fromDb": -24.0
+      }
+    }
+  ]
+}
