@@ -14,24 +14,24 @@ const ua = {
 describe('browser name for the web device row (sent at sign-in once the server reads it)', () => {
   it('Client Hints first: the specific brand over Chromium, the platform', () => {
     expect(browserDeviceName({ userAgent: ua.chromeWin, userAgentData: { brands: [{ brand: 'Not)A;Brand' }, { brand: 'Chromium' }, { brand: 'Google Chrome' }], platform: 'Windows' } }))
-      .toBe('Chrome · Windows');
+      .toBe('Chrome (Windows)');
     expect(browserDeviceName({ userAgent: ua.edgeWin, userAgentData: { brands: [{ brand: 'Chromium' }, { brand: 'Microsoft Edge' }], platform: 'Windows' } }))
-      .toBe('Edge · Windows');
-    expect(browserDeviceName({ userAgent: '', userAgentData: { brands: [{ brand: 'Chromium' }], platform: 'Chrome OS' } })).toBe('Chromium · ChromeOS');
+      .toBe('Edge (Windows)');
+    expect(browserDeviceName({ userAgent: '', userAgentData: { brands: [{ brand: 'Chromium' }], platform: 'Chrome OS' } })).toBe('Chromium (ChromeOS)');
   });
 
   it('the user agent without Client Hints (Firefox, Safari); Edge and Samsung Internet before Chrome', () => {
-    expect(browserDeviceName({ userAgent: ua.firefoxMac })).toBe('Firefox · macOS');
-    expect(browserDeviceName({ userAgent: ua.safariMac })).toBe('Safari · macOS');
-    expect(browserDeviceName({ userAgent: ua.firefoxLinux })).toBe('Firefox · Linux');
-    expect(browserDeviceName({ userAgent: ua.safariIphone })).toBe('Safari · iOS');
-    expect(browserDeviceName({ userAgent: ua.edgeWin })).toBe('Edge · Windows');
-    expect(browserDeviceName({ userAgent: ua.samsungAndroid })).toBe('Samsung Internet · Android');
-    expect(browserDeviceName({ userAgent: ua.chromeWin })).toBe('Chrome · Windows');
+    expect(browserDeviceName({ userAgent: ua.firefoxMac })).toBe('Firefox (macOS)');
+    expect(browserDeviceName({ userAgent: ua.safariMac })).toBe('Safari (macOS)');
+    expect(browserDeviceName({ userAgent: ua.firefoxLinux })).toBe('Firefox (Linux)');
+    expect(browserDeviceName({ userAgent: ua.safariIphone })).toBe('Safari (iOS)');
+    expect(browserDeviceName({ userAgent: ua.edgeWin })).toBe('Edge (Windows)');
+    expect(browserDeviceName({ userAgent: ua.samsungAndroid })).toBe('Samsung Internet (Android)');
+    expect(browserDeviceName({ userAgent: ua.chromeWin })).toBe('Chrome (Windows)');
   });
 
   it('iPadOS in desktop mode, half-known and unknown agents', () => {
-    expect(browserDeviceName({ userAgent: ua.safariMac, platform: 'MacIntel', maxTouchPoints: 5 })).toBe('Safari · iPadOS');
+    expect(browserDeviceName({ userAgent: ua.safariMac, platform: 'MacIntel', maxTouchPoints: 5 })).toBe('Safari (iPadOS)');
     expect(browserDeviceName({ userAgent: 'SomeBot/1.0 (Windows NT 10.0)' })).toBe('Windows');
     expect(browserDeviceName({ userAgent: 'curl/8.0' })).toBeNull();
     expect(browserDeviceName(undefined)).toBeNull();

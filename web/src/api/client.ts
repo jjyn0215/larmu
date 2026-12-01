@@ -231,9 +231,10 @@ export class ApiClient {
     if (result.ok) this.csrfToken = result.value.csrfToken;
     return result;
   }
+  /** Ends this session on the server; the client forgets it only when the server did (or had: 401) — otherwise it may retry. */
   async signOut(key: string) {
     const result = await this.request('POST', '/sessions/revoke', { body: { scope: 'CURRENT' }, idempotencyKey: key, schema: null });
-    this.clearSession();
+    if (result.ok || result.status === 401) this.clearSession();
     return result;
   }
   /**

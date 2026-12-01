@@ -39,7 +39,7 @@ export const ROUTES: readonly RouteDef[] = [
   { id: 'schedules', path: '/schedules', title: 'web.sched', nav: { label: 'web.nav.schedules', icon: 'alarm' }, Page: SchedulesPage },
   { id: 'groups', path: '/groups', title: 'web.groups', nav: { label: 'web.nav.groups', icon: 'users' }, Page: GroupsPage },
   { id: 'devices', path: '/devices', title: 'web.nav.devices', nav: { label: 'web.nav.devices', icon: 'phone' }, Page: DevicesPage },
-  { id: 'account', path: '/account', title: 'web.nav.account', nav: { label: 'web.nav.account', icon: 'user' }, Page: AccountPage },
+  { id: 'account', path: '/account', title: 'web.nav.acct', nav: { label: 'web.nav.acct', icon: 'user' }, Page: AccountPage },
   { id: 'invite', path: '/invite', title: 'inv.title', public: true, Page: InvitePage },
   ...(Catalog ? [{ id: 'catalog' as const, path: '/_catalog', title: 'appName' as const, Page: Catalog }] : []),
 ];

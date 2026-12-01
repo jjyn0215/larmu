@@ -58,9 +58,9 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
   it('signed in: the preview (token in the body only), what is shared, join → the group (token gone from the address)', async () => {
     const b = open();
     const card = (await screen.findByRole('heading', { name: '우리 가족' })).closest('section')!;
-    expect(card.textContent).toContain('민아님이 초대했어요 · 멤버 3명 · 3일 후 만료');
-    expect(card.textContent).toContain('표시 이름 (계정 이름 · 모든 그룹에 같아요)');
-    expect(card.textContent).toContain('가입해도 울리지 않아요');
+    expect(card.textContent).toContain('민아님의 초대멤버 3명');
+    // What joining shares, in one sentence (web-simple): it decides.
+    expect(card.textContent).toContain('가입하면 표시 이름과 참여하는 알람이 그룹에 보이고, 응답 공개, 원격 해제와 스누즈는 꺼진 채 시작해요.');
     const preview = b.seen.find((r) => r.path === '/invites/preview')!;
     expect(preview).toMatchObject({ method: 'POST', body: { token: TOKEN }, query: {} });
     { const b = await join(); await act(async () => { fireEvent.click(b); }); }
@@ -76,7 +76,7 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
   it('signed out: nothing is sent with the token; sign in on the page, then the preview and join', async () => {
     const b = open({ signedIn: false });
     expect(await screen.findByRole('heading', { level: 1, name: '초대' })).toBeTruthy();
-    expect(screen.getByText(/로그인하면 이 초대를 열어/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
     expect(b.seen.some(withToken)).toBe(false);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     { const b = await join(); await act(async () => { fireEvent.click(b); }); }
@@ -120,7 +120,8 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
   it('already a member: says so, opens the group; decline joins nothing', async () => {
     open({ invitePreview: { groupName: '우리 가족', inviterDisplayName: null, memberCount: 3, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), alreadyMember: true } });
     expect(await screen.findByText('이미 이 그룹의 멤버예요.')).toBeTruthy();
-    expect(screen.getByText('멤버 3명 · 1일 후 만료')).toBeTruthy(); // no inviter name to show
+    expect(screen.getByText('멤버 3명')).toBeTruthy(); // no inviter name to show
+    expect(screen.queryByText(/님의 초대$/)).toBeNull();
     expect(screen.queryByRole('button', { name: '가입하기' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '그룹 열기' }));
     await waitFor(() => expect(window.location.search).toBe(`?g=${GROUP_ID}`));
@@ -133,8 +134,8 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
   });
 
   it.each([
-    [404, 'INVITE_NOT_FOUND', '초대 링크를 찾을 수 없어요'],
-    [410, 'INVITE_EXPIRED', '만료됐거나 회수됐거나 다 쓴 초대 링크예요'],
+    [404, 'INVITE_NOT_FOUND', '초대한 사람에게 새 링크를 요청해 주세요.'],
+    [410, 'INVITE_EXPIRED', '초대한 사람에게 새 링크를 요청해 주세요.'],
     [429, 'RATE_LIMITED', '잠시 뒤 다시 시도해 주세요'],
   ])('preview %i %s: explained, no join button', async (status, code, text) => {
     open({ handle: (s) => (s.path === '/invites/preview' ? { status, body: errorBody(code) } : undefined) });

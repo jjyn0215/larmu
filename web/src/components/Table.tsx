@@ -4,6 +4,8 @@ export interface Column<R> {
   key: string;
   /** Header text; also the label shown before each value when the table turns into cards (≤768px). */
   header: string;
+  /** After the header text, not in the narrow card's label (an “ⓘ”). */
+  headerAddon?: ReactNode;
   /** Header only for screen readers (e.g. the “open” button column). */
   hideHeader?: boolean;
   align?: 'start' | 'end';
@@ -61,7 +63,7 @@ export function Table<R>({ caption, showCaption, columns, rows, rowKey, selected
           <tr role="row">
             {columns.map((c) => (
               <th key={c.key} role="columnheader" scope="col" className={c.align === 'end' ? 'end' : undefined}>
-                {c.hideHeader ? <span className="sr-only">{c.header}</span> : c.header}
+                {c.hideHeader ? <span className="sr-only">{c.header}</span> : c.header}{c.headerAddon ?? null}
               </th>
             ))}
           </tr>

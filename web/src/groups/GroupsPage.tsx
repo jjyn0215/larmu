@@ -24,7 +24,6 @@ import { Orb } from './Orb';
 type Detail = z.infer<typeof schemas.GroupDetail>;
 const TABS = ['status', 'members', 'alarms'] as const;
 type Tab = (typeof TABS)[number];
-const roleKey = (r: string) => `role.${r.toLowerCase() as 'owner' | 'admin' | 'member'}` as const;
 
 /** Width of the groups area from which the list of groups sits beside the chosen group (260px list + the group). */
 export const GROUPS_BESIDE_MIN = 880;
@@ -136,7 +135,8 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
             <Orb color={g.color} groupId={g.groupId} size={44} />
             <span className="gtxt">
               <span className="nm">{g.name}</span>
-              <span className="sub">{t('tg.membersRole', { n: g.memberCount, role: t(roleKey(g.role)) })}{g.archived ? ` · ${t('grp.archived')}` : ''}</span>
+              <span className="sub">{t('web.grp.members', { n: g.memberCount })}</span>
+              {g.archived ? <span className="sub">{t('grp.archived')}</span> : null}
             </span>
           </span>
         </button>
@@ -149,7 +149,6 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
       <div className="web-head">
         <div>
           <h1 id="groups-title" tabIndex={-1}>{t(route.title)}</h1>
-          <p>{t('web.groupsSub')}</p>
         </div>
       </div>
       {groups.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
@@ -160,19 +159,20 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
             <div className="empty-state">
               <h2 id="no-groups">{t('web.noGroups.title')}</h2>
               <p>{t('web.noGroups.next')}</p>
-              <p className="muted small">{t('web.noGroups.app')} <a href={lang === 'en' ? '/en/support/' : '/support/'}>{t('web.site.android.link')}</a></p>
             </div>
           </section>
         ) : (
           <div ref={setBox} className={beside ? 'web-gcols' : 'web-gcols one'} onFocus={onAreaFocus}>
             {beside ? groupList() : null}
             <div>
-              {/* The group's name, my role and the member count in one block; narrow, the switch to another group sits by it. */}
+              {/* The group's name and the member count in one block; narrow, the switch to another group sits by it. */}
               <div className="wg-head">
                 <Orb color={group.color} groupId={group.groupId} size={48} />
                 <div className="grow">
                   <h2>{group.name}</h2>
-                  <p className="muted small">{t('tg.membersRole', { n: group.memberCount, role: t(roleKey(group.role)) })}{group.archived ? ` · ${t('grp.archived')}` : ''}</p>
+                  {/* The count, then the archive if any — one fact per line; my role is in 멤버와 권한 (copy-diet §3 B). */}
+                  <p className="muted small">{t('web.grp.members', { n: group.memberCount })}</p>
+                  {group.archived ? <p className="muted small">{t('grp.archived')}</p> : null}
                 </div>
                 {switchable ? (
                   <Button ref={switchButton} size="sm" icon="chevDown" aria-expanded={picking} aria-controls={pickerId} onClick={() => setPicking((v) => !v)}
@@ -246,15 +246,12 @@ function OwnerNotice({ group, userId, onHandOn }: { group: Group; userId: string
   const pref = `ownerSeen.${userId}.${group.groupId}`;
   const [seen, setSeen] = useState(() => readPref(pref));
   if (!change || group.role !== 'OWNER' || seen === change.at) return null;
-  const name = change.fromDisplayName ?? null;
-  const body = change.reason === 'AUTO_DELETED' ? t('own.newBodyAnon')
-    : change.reason === 'AUTO_LEFT' ? (name ? t('own.newBody', { name }) : t('web.own.leftAnon'))
-    : name ? t('web.own.transferBy', { name }) : t('web.own.transferAnon');
+  // web-simple: the notice is its title and its two buttons (why it came is in the group's history in the app).
   return (
     <div className="note callout owner-note" role="status">
       <Icon name="crown" size={20} />
       <div>
-        <b>{t('own.newB')} </b>{body}
+        <b>{t('own.newB')}</b>
         <div className="note-acts">
           <Button size="sm" onClick={onHandOn}>{t('own.handOn')}</Button>
           <Button size="sm" variant="text" onClick={() => { writePref(pref, change.at); setSeen(change.at); }}>{t('common.ok')}</Button>

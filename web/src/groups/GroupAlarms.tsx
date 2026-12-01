@@ -35,7 +35,7 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
       const r = await api.setSharing(group.groupId, { shareResponse: on, baseShareRevision: group.shareRevision }, newIdempotencyKey());
       if (r.ok) {
         onGroup({ ...group, shareResponse: r.value.shareResponse, shareRevision: r.value.shareRevision });
-        toast.show(t(on ? 'share.onToast' : 'share.offToast'));
+        toast.show(t(on ? 'share.onToast' : 'web.share.offToast'));
       } else if (r.status === 409) {
         // Changed on another device first: take the server's sharing and revision instead of failing again on every press.
         toast.show(t('web.shareConflict'));
@@ -55,13 +55,18 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
             const list = devices.devices.get(id);
             const kind = applySummary(list);
             return (
-              <li key={id} className="resp">
+              <li key={id} className="resp ga-row">
                 <span className="tm thin tm-row">{f.wallTime(a.definition.schedule.localTime)}</span>
+                {/* The name, its days, then its state under them (design/web-v3: time and switch on the two sides, the rest between);
+                    an alarm turned off says so where the apply state would be (copy-diet §2). */}
                 <div className="grow">
                   <div className="t1">{a.definition.title}</div>
-                  <div className="t2">{f.days(a.definition.schedule.weekdays)}{a.definition.schedule.enabled ? '' : ` · ${t('badge.off')}`}</div>
+                  <div className="t2">{f.days(a.definition.schedule.weekdays)}</div>
+                  <div className="ga-state">
+                    {!a.definition.schedule.enabled ? <StatusLine kind="off" />
+                      : kind ? <StatusLine kind={kind} /> : <span className="muted small">{t(list ? 'web.noAlarmDevices' : 'web.loading')}</span>}
+                  </div>
                 </div>
-                {kind ? <StatusLine kind={kind} /> : <span className="muted small">{t(list ? 'web.noAlarmDevices' : 'web.loading')}</span>}
                 <Switch checked={participationOf(a).optedIn} disabled={part.busy.has(id)} aria-busy={part.busy.has(id) || undefined}
                   label={`${a.definition.title} ${t('sw.join')}`}
                   onChange={async (v) => { const u = await part.setJoined(a, v); if (u) { onAlarm(u); devices.refresh(id); } }} />
@@ -72,15 +77,14 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
       )}
       <div className="opt mt">
         <div className="grow">
-          <div className="t1" id={shareId}>{t('share.toggle')}</div>
-          <div className="t2">{t('share.toggleSub')}</div>
+          <div className="t1" id={shareId}>{t('web.share.toggle')}</div>
         </div>
         <Switch checked={group.shareResponse} labelledBy={shareId} disabled={sharing}
           onChange={(v) => { if (v) setAsking(true); else void setShare(false); }} />
       </div>
 
       <Dialog open={asking} role="alertdialog" onClose={() => setAsking(false)} title={t('share.title', { name: group.name })}
-        description={<><p>{t('share.body1')}</p><p>{t('share.body2')}</p><p className="muted small">{t('privacy.smallGroup')}</p></>}
+        description={t('web.share.risk')}
         actions={<>
           <Button onClick={() => setAsking(false)}>{t('share.no')}</Button>
           <Button variant="primary" onClick={() => { setAsking(false); void setShare(true); }}>{t('share.yes')}</Button>

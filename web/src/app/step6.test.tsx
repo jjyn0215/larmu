@@ -7,7 +7,7 @@ import { ToastProvider } from '../layout/Toaster';
 import type { MissedRound } from '../ringing/ledger';
 import { RingBands } from '../ringing/RingBands';
 import { navigate } from '../router/router';
-import { alarm, backend, errorBody, group, renderApp, tokens, type BackendOptions } from '../test/backend';
+import { alarm, backend, errorBody, group, leftTo, renderApp, tokens, type BackendOptions } from '../test/backend';
 import { media, renderUi } from '../test/dom';
 
 /*
@@ -49,7 +49,6 @@ describe('missed alarms: one band, “보기” lists them, “닫기” acknowl
     expect(list.hidden).toBe(false);
     expect(within(band).getByRole('button', { name: '접기' }).getAttribute('aria-expanded')).toBe('true');
     expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['07:00 출근 준비', '06:00 운동']);
-    expect(list.textContent).toContain('탭이 멈춰 있었거나 PC가 잠들었을 수 있어요.');
     await act(async () => { fireEvent.click(within(band).getByRole('button', { name: '닫기' })); });
     expect(run.mock.calls.map((c) => (c as unknown as [{ kind: string; occurrenceId: string }])[0])).toEqual([
       { kind: 'ackMissed', occurrenceId: 'o1', cycle: 0 }, { kind: 'ackMissed', occurrenceId: 'o2', cycle: 0 }]);
@@ -100,7 +99,7 @@ describe('load failures say why and what next (design 문제 10)', () => {
     expect(await screen.findByText('인터넷에 연결되어 있지 않아 불러오지 못했어요.')).toBeTruthy();
     const band = screen.getByText('오프라인이에요.').closest('.wband')!;
     expect(band.getAttribute('role')).toBe('status');
-    expect(band.textContent).toContain('연결되면 다시 불러오고 저장할 수 있어요.');
+    expect(band.textContent).toBe('오프라인이에요.'); // web-simple: the state, no explanation
     Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
     act(() => { window.dispatchEvent(new Event('online')); });
     expect(screen.queryByText('오프라인이에요.')).toBeNull();
@@ -138,7 +137,7 @@ describe('load failures say why and what next (design 문제 10)', () => {
     expect(await screen.findByText('접속 확인이 만료됐어요. 새로 고쳐 다시 확인해 주세요.')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: '새로 고침' }).length).toBeGreaterThan(0);
     const band = screen.getByText('접속 확인이 만료됐어요.').closest('.wband')!;
-    expect(band.textContent).toContain('새로 고치면 다시 확인한 뒤 이어서 쓸 수 있어요.');
+    expect(band.textContent).toBe('접속 확인이 만료됐어요.새로 고침');
   });
 });
 
@@ -149,7 +148,7 @@ describe('an invite link that cannot be used: why, and what next', () => {
     renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
     const heading = await screen.findByRole('heading', { level: 2, name: '이 초대 링크를 쓸 수 없어요' });
     const box = heading.closest('section')!;
-    expect(box.textContent).toContain('만료됐거나 회수됐거나 다 쓴 초대 링크예요.');
+    // web-simple: the title, the one thing to do, and the way back.
     expect(box.textContent).toContain('초대한 사람에게 새 링크를 요청해 주세요.');
     fireEvent.click(within(box).getByRole('button', { name: '일정으로 돌아가기' }));
     expect(window.location.pathname).toBe('/schedules');
@@ -182,7 +181,7 @@ describe('the peek keeps what was typed: leaving with changes asks first (step 3
     const peek = await editPeek();
     fireEvent.click(within(peek).getByRole('button', { name: /닫기/ }));
     const ask = screen.getByRole('alertdialog', { name: '저장하지 않은 변경이 있어요' });
-    expect(ask.textContent).toContain('지금 나가면 바꾼 내용이 사라져요.');
+    expect(ask.textContent).toBe('저장하지 않은 변경이 있어요계속 편집변경 버리기'); // the title and the two choices
     fireEvent.click(within(ask).getByRole('button', { name: '계속 편집' }));
     await settle();
     expect(screen.getByRole('region', { name: '일정 사이드 피크' })).toBe(peek);
@@ -255,7 +254,7 @@ describe('the peek keeps what was typed: leaving with changes asks first (step 3
   it('signed out with changes: nothing is held any more — no question, no beforeunload (review c)', async () => {
     await editPeek();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
-    await screen.findByText('로그아웃했어요');
+    await waitFor(() => expect(leftTo).toEqual(['/']));
     const leave = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leave);
     expect(leave.defaultPrevented).toBe(false);
@@ -274,12 +273,12 @@ describe('the peek keeps what was typed: leaving with changes asks first (step 3
     const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
     fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '일찍 출근' } });
     await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
-    expect(await screen.findByText(/다른 브라우저에서 로그인해서 이 브라우저는 로그아웃됐어요/)).toBeTruthy();
+    expect(await screen.findByRole('alertdialog', { name: '다른 브라우저에서 로그인해 로그아웃됐어요' })).toBeTruthy();
     const leave = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leave);
     expect(leave.defaultPrevented).toBe(false);
     act(() => navigate('/groups'));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('alertdialog', { name: '저장하지 않은 변경이 있어요' })).toBeNull(); // only the “signed out” dialog
   });
 
   it('another alarm after “변경 버리기”, then closed: back over the one entry the peek made, no extra one (review 5)', async () => {

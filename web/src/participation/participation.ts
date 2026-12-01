@@ -70,7 +70,7 @@ export function useParticipationActions(api: ApiClient): ParticipationActions {
     try {
       const result = await api.setParticipation(id, body, keyFor(JSON.stringify(['part', id, body])));
       if (result.ok) {
-        toast.show(t(on ? 'web.joinOn' : hasRemoteConsent(before) ? 'web.joinOffRevoked' : 'web.joinOff'));
+        toast.show(t(on ? 'web.join.on' : hasRemoteConsent(before) ? 'web.join.offRevoked' : 'web.join.off'));
         return withParticipation(alarm, result.value);
       }
       if (result.status === 409 && result.error?.participation) {

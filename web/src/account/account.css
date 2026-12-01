@@ -1,17 +1,17 @@
 /* W5 account & data (design app.css .acct/.export-state/.lg-row, web.css .web-del-steps). */
 .acct { position: relative; overflow: hidden; isolation: isolate; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 8px 14px;
-  margin: 8px 0 12px; border-radius: 20px; border: 1px solid var(--line); background: var(--chip); text-align: start; color: inherit; font: inherit; cursor: pointer;
-  transition: background-color .2s var(--ease), box-shadow .15s var(--ease); }
+  margin: 8px 0 12px; border-radius: var(--w-r-control); border: 1px solid var(--w-control); background: var(--w-surface); text-align: start; color: inherit; font: inherit; cursor: pointer;
+  transition: background-color var(--w-dur-out) linear; }
+.acct:hover:not(:disabled) { background: var(--w-hover); }
 .acct:disabled { cursor: progress; opacity: .7; }
 .acct .acct-n { display: block; font-weight: 600; }
 .acct .t2 { display: block; font-size: var(--fs-caption); color: var(--ink-2); overflow-wrap: anywhere; }
-.export-state { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding: 8px 12px; border-radius: 14px; background: var(--chip);
+.export-state { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding: 8px 12px; border-radius: var(--w-r-control); background: var(--w-nav);
   font-size: var(--fs-caption); font-weight: 550; }
 .export-state > span { flex: 1 1 160px; }
 .web-del-steps { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 0; padding: 0; list-style: none; }
 .web-del-steps .lg-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; min-height: 44px; font-size: var(--fs-label); }
 .notice-line.problem p { margin: 0; }
-@media (prefers-reduced-motion: reduce) { .acct { transition: background-color .12s linear, box-shadow .12s linear; } }
 /* Web v2 step 4: the help and policy pages as rows of links; deletion in its own danger area, its steps numbered. */
 .acct-top { margin-top: 0; }
 .acct-links { list-style: none; margin: 6px 0 0; padding: 0; }
@@ -20,11 +20,12 @@
 .acct-links a span { flex: 1 1 auto; }
 .acct-links a .ic { color: var(--ink-2); flex: none; }
 .acct-links a:hover span { text-decoration: underline; }
-.danger-zone { margin-top: 16px; border-color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+/* Deletion apart under a thin line of its own (design/web-v3 계정과 데이터), not a red box. */
+.danger-zone { margin-top: 32px; padding-top: 24px; border: 0; border-top: 1px solid var(--w-line); border-radius: 0; background: none; padding-inline: 0; }
 .del-steps { list-style: none; margin: 14px 0 0; padding: 0; counter-reset: del; display: grid; gap: 14px; }
 .del-steps > li { counter-increment: del; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .del-steps > li::before { content: counter(del); grid-row: span 3; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--chip); font-size: var(--fs-caption); font-weight: 700; }
+  background: var(--w-nav); font-size: var(--fs-caption); font-weight: 700; }
 .del-steps > li > * { grid-column: 2; }
 .del-steps h3 { margin: 2px 0 4px; font-size: var(--fs-body-s); font-weight: 650; }
 .del-steps p { margin: 0 0 4px; }

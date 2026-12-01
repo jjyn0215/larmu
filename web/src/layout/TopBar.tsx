@@ -22,7 +22,6 @@ export const RING_COPY: Record<BannerState, RingCopy> = {
   on: { icon: 'bell', text: 'web.top.on' },
   off: { icon: 'bellOff', text: 'web.top.off', action: 'web.ringTurnOn' },
   denied: { icon: 'alert', text: 'web.top.denied', action: 'wr.howFix' },
-  signedOut: { icon: 'bell', text: 'web.top.signedOut' },
   mobile: { icon: 'bellOff', text: 'web.top.mobile' },
   tablet: { icon: 'bellOff', text: 'web.top.tablet' },
 };
