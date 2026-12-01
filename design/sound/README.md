@@ -34,7 +34,7 @@ python3 -m http.server -d design/sound 8766   # 미리 듣기: http://127.0.0.1:
 
 ## 압축본
 
-이 컨테이너에는 `oggenc`, `ffmpeg`(오디오 인코더 있는 것)가 없어서 WAV만 있다(Playwright 동봉 ffmpeg는 WebM 영상 인코더만 있음). 인코더가 PATH에 있으면 `gen.py`가 `ogg/*.ogg`(Vorbis q4, `ANDROID_LOOP=true` 태그)를 함께 쓰지만 이 경로는 여기서 실행해 보지 못했다. 결정은 계획 문서 9절.
+이 컨테이너에는 `oggenc`, `ffmpeg`(오디오 인코더 있는 것)가 없어서 WAV만 있다(Playwright 동봉 ffmpeg는 WebM 영상 인코더만 있음). 인코더가 PATH에 있으면 `gen.py`가 `ogg/*.ogg`(Vorbis q4, `ANDROID_LOOP=true` 태그)를 함께 쓰지만 이 경로는 여기서 실행해 보지 못했다. 결정은 계획 문서 14절 D6.
 
 ## 출처와 권리
 
