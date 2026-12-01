@@ -99,6 +99,7 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
  */
 fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
     val c = consent
+    val wish = wanted // EngineCore lives in :shared:engine (M10 L1): a local copy for the smart cast
     val states = ActionType.entries.associateWith { t ->
         when {
             t in c.pendingGrant?.types.orEmpty() -> ConsentState.PROVISIONAL
@@ -112,7 +113,7 @@ fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
     // What was chosen last, while it waits for the server: the next save starts from it.
     fun scope(t: ActionType) = when {
         !on(t) -> ActionScope.SELF_DEVICES
-        wanted?.optedIn == true -> wanted.scope(t)
+        wish?.optedIn == true -> wish.scope(t)
         c.allows(t) -> c.confirmed.scope(t)
         else -> ActionScope.SELF_DEVICES
     }
@@ -124,7 +125,7 @@ fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
         rule = rule,
         revision = definition.revision,
         mine = MySettings(optedIn, scope(ActionType.DISMISS), scope(ActionType.SNOOZE), on(ActionType.DISMISS), on(ActionType.SNOOZE),
-            wanted?.snoozeMinutes ?: c.confirmed.snoozeMinutes, mode.style()),
+            wish?.snoozeMinutes ?: c.confirmed.snoozeMinutes, mode.style()),
         consent = states,
         groupId = definition.groupId.orEmpty(),
     )
