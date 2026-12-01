@@ -1161,3 +1161,9 @@ XML에 남은 시험·진단 리소스 중 런타임 직접 참조가 없는 `te
 - 첫 시작: 큰 제목·설명·다이얼 부제·하단 안내를 지우고 로고와 앱 이름(제목으로 읽힘), 다이얼, 버튼 셋만 남겼다. `wl.start`는 오늘 빈 화면과 같은 `알람 만들기`다.
 - `LarmuApp.kt`가 쓰는 스낵바 문구는 값만 줄였다. `heard.okToast`(삭제 판정)와 `app.entry.underOpen`은 호출부를 지우는 대신 짧은 한 문장으로 남겼다.
 - `a11y.closeSheet`는 `시트 닫기` / `Close sheet`다.
+
+배지 정리(2절)
+
+- `components/Badge.kt`를 지웠다. 컴포넌트 테스트와 디버그 카탈로그의 배지 예제는 `MetaRow`·`MetaText`·`StateText` 예제로 바꿨다.
+- 앱이 참조하는 계약 키 중 값에 가운데점이 남은 키는 0개, 앱 코드(`shared/ui` commonMain·androidMain, `androidApp/src/main`)의 가운데점 조합도 0개다. 디버그 전용 진단·스파이크 화면(`androidApp/src/debug`의 EngineDiagnostics, AlarmSpike)은 사용자 화면이 아니라 손대지 않았다.
+- 선택 조작(`LarmuSegmented`, 기록 필터 칩, 요일·반복 프리셋·그룹 칩)의 알약 모양은 이번에 바꾸지 않았다. 상태 배지가 아니라 선택 조작이고, 2절의 `굵기 + 밑줄` 대안은 제외된 TabBar 활성 탭과 같은 시각 언어라 함께 다루는 편이 맞다고 봤다(남은 이슈).

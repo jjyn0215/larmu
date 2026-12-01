@@ -48,7 +48,6 @@ import app.larmu.ui.platform.BackProgress
 import app.larmu.ui.platform.PreviewPorts
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.a11y_closeSheet
-import app.larmu.ui.resources.badge_groupOf
 import app.larmu.ui.resources.badge_off
 import app.larmu.ui.resources.badge_remoteUnconfirmed
 import app.larmu.ui.resources.badge_syncWait
@@ -90,11 +89,13 @@ class ComponentsUiTest {
             LarmuButton(stringResource(Res.string.snack_undo), {}, kind = ButtonKind.TEXT)
             LarmuSwitch(on, { on = it }, contentDescription = "Switch")
             LarmuSegmented(listOf("24-hour", "12-hour (AM/PM)", "System default"), seg, { seg = it })
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LarmuBadge(stringResource(Res.string.badge_groupOf, "Morning run club"), tone = BadgeTone.GROUP)
-                LarmuBadge(stringResource(Res.string.badge_off), tone = BadgeTone.OFF)
-                LarmuBadge(stringResource(Res.string.badge_syncWait), tone = BadgeTone.WARN)
-                LarmuBadge(stringResource(Res.string.badge_remoteUnconfirmed), tone = BadgeTone.DANGER)
+            // copy-diet 2: the quiet line and the exception states that replaced the badges.
+            MetaRow {
+                MetaText("Weekdays")
+                MetaText("Morning run club", icon = app.larmu.ui.icons.LarmuIcons.users)
+                MetaText(stringResource(Res.string.badge_off))
+                StateText(stringResource(Res.string.badge_syncWait), ApplyStatus.QUEUED)
+                StateText(stringResource(Res.string.badge_remoteUnconfirmed), ApplyStatus.UNKNOWN)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ApplyStatus.entries.forEach { ApplyStatusIcon(it) } }
             ApplyStatus.entries.forEach { ApplyStatusLine(it, detail = if (it == ApplyStatus.UNKNOWN) stringResource(Res.string.st_d_unknown) else null) }
