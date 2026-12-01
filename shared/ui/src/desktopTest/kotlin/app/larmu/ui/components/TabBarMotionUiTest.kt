@@ -24,7 +24,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.TestScreen
 import app.larmu.ui.icons.LarmuIcons
+import app.larmu.ui.nav.LarmuNavHost
+import app.larmu.ui.nav.NavHostState
+import app.larmu.ui.nav.Navigator
+import app.larmu.ui.nav.Route
 import app.larmu.ui.nav.TabPreview
+import app.larmu.ui.nav.isTab
 import app.larmu.ui.theme.SkyStage
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -91,6 +96,66 @@ class TabBarMotionUiTest {
                 else assertTrue(fab.take(5).all { it < 0.02f } && fab.count { it > 0.05f && it < 0.95f } >= 3 && fab.last() > 0.98f, "coming: with the new screen, after the old one is gone: $fab")
                 mainClock.autoAdvance = true
                 waitForIdle()
+            }
+        }
+    }
+
+    /**
+     * Review 2026-12-01 (Low): a push undone at once — back within the old screen's 90 ms fade. The change plays backwards from
+     * where it is: the screen comes back the way it went (as a new change it went out to 0 for some frames first — a blink),
+     * and the tab bar and the FAB with it, never behind it and without the new screen's 90 ms wait.
+     * 오늘 is red over the top of the window, the bar and the FAB below it over black.
+     */
+    @Test fun aPushUndoneAtOnceBringsTheBarBackWithItsScreen() {
+        val nav = Navigator.start()
+        val state = NavHostState(nav.top)
+        runSkikoComposeUiTest(size = Size(400f, 800f), density = Density(1f)) {
+            setContent {
+                TestScreen(stage = SkyStage.NIGHT) {
+                    Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        LarmuNavHost(nav, state = state) { entry ->
+                            Box(Modifier.size(400.dp, 560.dp).background(if (entry.route == Route.Today) Color.Red else Color.Green))
+                        }
+                        // As the app has them: what the screen shown has, coming in with it as the host says.
+                        val tabRoot = state.top.route.isTab
+                        val arriving = state.arrivingByBack { it.route.isTab }
+                        FloatingTabBar(tabRoot, tabs, selected = 0, onSelect = {}, arriving = arriving, fab = {
+                            Fab("add", {}, LarmuIcons.plus, visible = tabRoot, arriving = arriving, modifier = Modifier.align(Alignment.CenterEnd))
+                        })
+                    }
+                }
+            }
+            waitForIdle()
+            val node = onNode(hasContentDescription("add")).fetchSemanticsNode()
+            val fx = (node.boundsInRoot.center.x + 14).roundToInt(); val fy = (node.boundsInRoot.center.y + 14).roundToInt()
+            val bx = 60; val by = fy
+            val rest = pixels()
+            val fabRest = rest[fx, fy]; val barRest = rest[bx, by]
+            for (undoAfter in listOf(1, 3, 5)) {
+                mainClock.autoAdvance = false
+                nav.push(Route.Settings)
+                repeat(undoAfter) { frame() }
+                nav.back()
+                val screen = mutableListOf<Float>()
+                val fab = mutableListOf<Float>()
+                val bar = mutableListOf<Float>()
+                repeat(30) {
+                    frame()
+                    val img = pixels()
+                    screen += img[200, 280].red
+                    fab += img[fx, fy].red / fabRest.red
+                    bar += img[bx, by].lum() / barRest.lum()
+                }
+                val step = "back ${undoAfter * 16} ms into the push"
+                assertTrue(screen.indices.all { fab[it] >= screen[it] - 0.1f && bar[it] >= screen[it] - 0.1f },
+                    "$step: the bar and the FAB never behind their screen: screen $screen, FAB $fab, bar $bar")
+                fun rises(xs: List<Float>) = xs.zipWithNext().all { (a, b) -> b >= a - 0.02f }
+                assertTrue(rises(screen) && rises(fab) && rises(bar), "$step: played backwards from where they are, no dip on the way (a blink): screen $screen, FAB $fab, bar $bar")
+                assertTrue(screen.drop(6).all { it > 0.98f } && fab.drop(6).all { it > 0.98f }, "$step: back within the time it had run (+ the bar's 90 ms): screen $screen, FAB $fab")
+                assertTrue(screen.last() > 0.98f && fab.last() > 0.98f && bar.last() > 0.98f, "$step: all back: screen $screen, FAB $fab, bar $bar")
+                mainClock.autoAdvance = true
+                waitForIdle()
+                assertEquals(Route.Today, state.top.route)
             }
         }
     }

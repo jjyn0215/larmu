@@ -39,6 +39,9 @@ class NavHostState internal constructor(initial: NavEntry) {
     /** The screen the composition last saw the transition at rest on; null while it changes. */
     internal var composedAtRest by mutableStateOf<NavEntry?>(null)
 
+    /** A plain change being played backwards to this screen (undone while on its way, `follow`); null otherwise. */
+    internal var undoingTo by mutableStateOf<NavEntry?>(null)
+
     /**
      * The screen shown or being changed to. A plain change: the stack's top from the frame the host takes it up — the frame
      * the new screen is first composed in, so what leaves with the old screen (the tab bar, the FAB) starts with it. A back gesture: the screen being left while it drags or springs back, the one under it from the moment it commits.
@@ -47,21 +50,28 @@ class NavHostState internal constructor(initial: NavEntry) {
         get() = when (back.phase) {
             BackPhase.COMMIT -> back.target ?: seekable.targetState
             BackPhase.DRAG, BackPhase.CANCEL -> back.from ?: seekable.targetState
-            // Still held for a gesture that was dropped: the screen it was on, until the host has let go of the other.
-            null -> if (parked) seekable.currentState else seekable.targetState
+            // Still held for a gesture that was dropped: the screen it was on, until the host has let go of the other. A change
+            // played backwards: the screen it goes back to, from the moment it turns.
+            null -> undoingTo ?: if (parked) seekable.currentState else seekable.targetState
         }
 
     /**
      * A committed back gesture is bringing [top] in, and with it something outside the host that the screen being left did
      * not have ([had]: whether a screen has it — the tab bar and the FAB on tab roots): how far the screen above has gone,
      * 0..1, read while drawing. Null otherwise. That something shows by exactly that much (design: the bar and the FAB are
-     * part of the screen under, there as the one above fades) instead of coming in on a clock of its own.
+     * part of the screen under, there as the one above fades) instead of coming in on a clock of its own. The same while a
+     * change undone at once plays backwards to [top] (`LarmuNavHost`): by how far [top] has faded back in.
      */
     fun arrivingByBack(had: (NavEntry) -> Boolean): (() -> Float)? {
         val from = back.from
-        return if (back.phase == BackPhase.COMMIT && from != null && !had(from)) arrival else null
+        if (back.phase == BackPhase.COMMIT && from != null && !had(from)) return arrival
+        return if (undoingTo != null && !had(seekable.targetState)) undoing else null
     }
     private val arrival: () -> Float = { back.reveal }
+    /** The screen an undone change goes back to, as opaque as the change played backwards has made it again. */
+    private val undoing: () -> Float = {
+        1f - Motion.accelerate.transform((seekable.fraction * Motion.SCREEN_MILLIS / Motion.SCREEN_OUT_MILLIS).coerceIn(0f, 1f))
+    }
 
     /**
      * A back gesture dragging from one tab root to another: the tab it leads to and how far the screens have moved. Only

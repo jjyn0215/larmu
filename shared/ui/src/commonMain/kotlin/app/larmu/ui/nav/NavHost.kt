@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
@@ -202,8 +203,32 @@ fun LarmuNavHost(
 private suspend fun NavHostState.follow(top: NavEntry, reduce: Boolean) {
     if (parked) unpark()
     if (seekable.currentState == top && seekable.targetState == top) return
+    if (!reduce && seekable.currentState == top) return undo(top)
     if (!reduce && seekable.currentState == seekable.targetState) seekable.seekTo(0f, top)
     seekable.animateTo(top)
+}
+
+/**
+ * A change undone while on its way (back within a push, the tab it left chosen again) plays backwards from where it is, for as
+ * long as it had run: the screen it left comes back the way it went, the bar and the FAB with it ([NavHostState.top] turns at
+ * once). As a new change from there that screen first went out to the start of its entrance and came in again — undone 80 ms
+ * into a push, 42 % → 0 → 0 → back over 300 ms (review 2026-12-01: a blink).
+ */
+private suspend fun NavHostState.undo(top: NavEntry) {
+    undoingTo = top
+    try {
+        val from = seekable.fraction
+        val millis = from * Motion.SCREEN_MILLIS
+        val start = withFrameNanos { it }
+        while (true) {
+            val f = if (millis <= 0f) 0f else (from * (1f - (withFrameNanos { it } - start) / 1_000_000f / millis)).coerceAtLeast(0f)
+            seekable.seekTo(f)
+            if (f <= 0f) break
+        }
+        seekable.snapTo(top)
+    } finally {
+        undoingTo = null
+    }
 }
 
 /** Lets go of a gesture's screen under: the transition rests where it was, and that screen has left the composition. */
