@@ -447,6 +447,25 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build`로 빌드한다. 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
   - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
 
+### Google Identity Services (GIS) — 로그인 버튼과 One Tap (2026-12-02)
+
+로그인 화면(초대 페이지의 로그인 포함)은 이제 Firebase 팝업 창 대신 Google이 그리는 “Google로 로그인” 버튼과 One Tap을 쓴다.
+
+- **동작**
+  - 버튼은 페이지의 밝게/어둡게와 ko/en을 따른다.
+  - One Tap은 로그인 화면에서만 띄운다. FedCM(`use_fedcm_for_prompt`)을 쓰고, 사용자가 닫으면 GIS 기본 쿨다운을 그대로 따른다.
+  - 공개 랜딩에서는 One Tap을 띄우지 않는다. 로그인을 고르기 전에 Google 스크립트를 싣지 않고, 정적 페이지에서 세션으로 자격 증명을 넘길 길도 없기 때문이다.
+  - 받은 Google ID 토큰은 Firebase `signInWithCredential(GoogleAuthProvider.credential(token))`로 Firebase ID 토큰이 된다. 이후 흐름은 같다(`POST /sessions/web`). 서버 변경은 없다.
+  - 페이지마다 무작위 nonce를 만든다. GIS에는 그 SHA-256을 주고, 웹이 토큰의 `nonce`가 이 페이지 것이며 한 번만 쓰였는지 확인한다. Firebase의 Google 자격 증명에는 nonce 매개변수가 없다.
+- **대체 경로**: 클라이언트 ID가 없거나, 스크립트가 막혔거나, 보안 컨텍스트가 아니면(Tailscale HTTP 주소) 예전 Firebase 팝업 버튼이 나온다. “다시 로그인”과 내보내기·삭제 전 재확인도 팝업을 쓴다. `larmu.app/__/auth` 프록시와 `apis.google.com`은 이 경로 때문에 남는다.
+- **CSP**(Caddyfile `web_headers`): Google 문서대로 아래만 더했다.
+  - `script-src https://accounts.google.com/gsi/client`
+  - `style-src https://accounts.google.com/gsi/style`
+  - `connect-src https://accounts.google.com/gsi/`
+  - `frame-src https://accounts.google.com/gsi/`
+- **빌드**: `VITE_GOOGLE_CLIENT_ID`에 Firebase가 만든 Web OAuth 클라이언트 ID를 넣는다(공개값). release 빌드 셸이나 `web/.env.local`에 둔다. 없으면 팝업만 쓴다.
+- **개발과 e2e**: `?mock=` 개발 서버에서는 GIS를 모의로 대신한다(`dev/mockGis.ts`). Google은 부르지 않고, `?gis=off`로 대체 경로를 볼 수 있다.
+
 ### 사용자 콘솔 작업 (배포 전에 먼저)
 
 - [ ] (a) Google Cloud 콘솔 → Google Auth Platform → 브랜딩
@@ -464,6 +483,9 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
   - 승인된 리디렉션 URI: `https://larmu.app/__/auth/handler` 추가
   - 기존 `https://letsalarm-dev.firebaseapp.com/__/auth/handler`는 되돌리기용으로 남긴다.
 - [ ] (c) Firebase 콘솔 → Authentication → 설정 → 승인된 도메인: `larmu.app`이 있는지 확인한다. 없으면 추가한다.
+- [ ] (d) GIS: 같은 Web client의 승인된 JavaScript 원본에 `https://larmu.app`이 있는지 확인한다(사용자가 2026-12-02에 추가함). GIS 버튼과 One Tap(FedCM 포함)에는 리디렉션 URI가 필요 없다. 콘솔에서 FedCM을 따로 켤 것도 없다.
+  - 로컬에서 실제 GIS를 시험하려면 그 출처(예: `http://localhost:5173`)를 JavaScript 원본에 더한다. 모의 개발 서버에는 필요 없다.
+  - 브랜딩 (a)의 앱 이름과 로고는 One Tap과 버튼의 계정 선택 화면에도 쓰인다.
 
 CLI로 (a)의 이름과 리디렉션 URI를 맞출 때는 [firebase/firebase.auth.example.json](firebase/firebase.auth.example.json)을 아래 “Firebase 인증 공급자” 절차대로 쓴다. 로고, 앱 도메인, JavaScript 원본은 콘솔에서만 바꿀 수 있다.
 

@@ -76,9 +76,14 @@ test.describe('deploy Caddyfile on the built app', () => {
     const page = await request.get(BASE + '/');
     const csp = page.headers()['content-security-policy'];
     expect(csp).toContain("default-src 'self'");
-    expect(csp).toContain("script-src 'self' https://apis.google.com");
+    // Google Identity Services (button, One Tap) at Google's documented paths only; Firebase's popup (the fallback) as before.
+    expect(csp).toContain("script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com;");
+    expect(csp).toContain("style-src 'self' https://accounts.google.com/gsi/style;");
+    expect(csp).toContain("connect-src 'self' https://accounts.google.com/gsi/ https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;");
+    expect(csp).toContain(`frame-src https://accounts.google.com/gsi/ https://${AUTH_DOMAIN};`);
+    expect(csp).not.toMatch(/https:\/\/accounts\.google\.com(?!\/gsi\/)/); // nothing else of accounts.google.com
     expect(csp).toContain("worker-src 'self'");
-    expect(csp).toContain(`frame-src https://${AUTH_DOMAIN}`);
+    expect(csp).toMatch(new RegExp(`frame-src [^;]*https://${AUTH_DOMAIN.replace(/\./g, '\\.')}[;\s]`));
     expect(csp).toContain("frame-ancestors 'none'");
     expect(page.headers()['referrer-policy']).toBe('no-referrer');
     expect(page.headers()['x-content-type-options']).toBe('nosniff');
@@ -136,7 +141,7 @@ test.describe('deploy Caddyfile on the built app', () => {
     // Everything else is unchanged: the app's page with our CSP, a path merely starting alike is the app.
     const page = await request.get(BASE + '/__/other');
     expect(await page.text()).toContain('<div id="root">');
-    expect(page.headers()['content-security-policy']).toContain(`frame-src https://${AUTH_DOMAIN}`);
+    expect(page.headers()['content-security-policy']).toContain(`https://${AUTH_DOMAIN};`);
   });
 
   test('web v2: the public site answers with its own pages, every other address with the app (noindex)', async ({ request }) => {
