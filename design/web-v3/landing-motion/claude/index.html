@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Larmu - 그룹 알람</title>
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="landing.css">
+<script src="landing.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main" data-t="skip">본문으로 건너뛰기</a>
+
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="index.html">
+      <svg class="mark" viewBox="2 2 28 28" width="28" height="28" aria-hidden="true">
+        <path class="mark-ink" d="M6.3 12.8C3.6 9.6 9.5 4.2 12.5 7.0Q9.8 10.3 6.3 12.8ZM19.5 7.0C22.5 4.2 28.4 9.6 25.7 12.8Q22.2 10.3 19.5 7.0Z"/>
+        <path class="mark-legs" d="M11.0 23.5L9.5 25.4M21.0 23.5L22.5 25.4"/>
+        <circle class="mark-ink" cx="16" cy="17" r="9"/>
+        <path class="mark-sun" d="M10.0 21.7A6.8 6.8 0 0 1 22.0 21.7A7.6 7.6 0 0 1 10.0 21.7Z"/>
+        <path class="mark-hand" d="M16 11.4V15.6L19.8 13.5"/>
+      </svg>
+      <span>Larmu</span>
+    </a>
+    <button class="icon-btn theme-btn" type="button" aria-pressed="false" aria-label="어두운 화면" data-t-label="dark" hidden>
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <g class="i-sun"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></g>
+        <path class="i-moon" d="M19.5 14.6A7.9 7.9 0 0 1 9.4 4.5a7.9 7.9 0 1 0 10.1 10.1Z"/>
+      </svg>
+    </button>
+    <button class="lang-btn" type="button" lang="en" data-t="langSwitch" hidden>English</button>
+    <a class="btn btn-secondary btn-sm" href="https://larmu.app/login?lang=ko" data-t="login" data-href="login">로그인</a>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="sky" aria-hidden="true">
+      <div class="sun-wrap"><div class="sun"></div><div class="sun-flare"></div></div>
+    </div>
+    <canvas class="field" aria-hidden="true"></canvas>
+    <div class="hero-in">
+      <div class="hero-text">
+        <h1 id="hero-title"><span class="h-line">그룹 알람 시간을</span> <span class="h-line dawn"><span class="lift">함께</span> <span>정하세요</span></span></h1>
+        <p class="lead" data-t="lead">웹에서 일정을 관리하고 Android에서 알람을 받아요.</p>
+        <a class="btn btn-primary btn-lg" href="https://larmu.app/login?lang=ko" data-t="start" data-href="login">웹에서 일정 관리</a>
+      </div>
+      <figure class="shot shot-web">
+        <picture>
+          <source media="(max-width: 767px)" width="390" height="474" data-img="schedm" srcset="assets/schedm-ko-390.webp 1x, assets/schedm-ko-780.webp 2x">
+          <img data-img="sched" src="assets/sched-ko-640.webp" srcset="assets/sched-ko-640.webp 1x, assets/sched-ko-1280.webp 2x"
+            width="640" height="284" alt="그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록" data-t-alt="webAlt" fetchpriority="high">
+        </picture>
+        <span class="ring-row" aria-hidden="true"></span>
+      </figure>
+    </div>
+  </section>
+
+  <section class="sec join" id="join" aria-labelledby="join-title">
+    <div class="sec-in join-in">
+      <div class="join-text">
+        <h2 id="join-title" class="rise"><span class="rise-mask"><span class="rise-line" data-t="joinTitle">받을 알람만 켜세요</span></span></h2>
+        <ol class="steps">
+          <li class="step"><svg class="step-ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18.5" pathLength="1"/></svg><span class="step-n" aria-hidden="true">1</span><span data-t="s1">Android에서 그룹을 만들고 초대 링크를 보내세요.</span></li>
+          <li class="step"><svg class="step-ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18.5" pathLength="1"/></svg><span class="step-n" aria-hidden="true">2</span><span data-t="s2">가입한 멤버는 받을 알람을 직접 켜요.</span></li>
+        </ol>
+      </div>
+      <div class="phone-drift">
+        <div class="join-glow" aria-hidden="true"></div>
+        <figure class="shot shot-phone">
+          <picture>
+            <img data-img="join" src="assets/join-ko-300.webp" srcset="assets/join-ko-300.webp 1x, assets/join-ko-600.webp 2x"
+              width="300" height="400" alt="가족 아침 식사 알람과 참여 스위치가 있는 그룹 화면" data-t-alt="joinAlt" loading="lazy" decoding="async">
+          </picture>
+          <div class="demo" aria-hidden="true">
+            <span class="demo-tap"></span>
+            <span class="demo-switch"><span class="demo-knob"></span></span>
+            <span class="demo-status">
+              <svg viewBox="0 0 24 24"><circle class="st-track" cx="12" cy="12" r="9.5"/><circle class="st-arc" cx="12" cy="12" r="9.5" pathLength="1"/><path class="st-check" d="M7.6 12.3l3 3 5.8-6.1" pathLength="1"/></svg>
+              <span class="st-text">꺼짐</span>
+            </span>
+          </div>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec android" id="android" aria-labelledby="android-title">
+    <div class="sec-in android-in">
+      <div class="bell" aria-hidden="true">
+        <svg viewBox="2 2 28 28">
+          <defs><clipPath id="dial-clip"><circle cx="16" cy="17" r="8.2"/></clipPath></defs>
+          <g class="bell-ears"><path class="mark-ink" d="M6.3 12.8C3.6 9.6 9.5 4.2 12.5 7.0Q9.8 10.3 6.3 12.8ZM19.5 7.0C22.5 4.2 28.4 9.6 25.7 12.8Q22.2 10.3 19.5 7.0Z"/></g>
+          <path class="mark-legs" d="M11.0 23.5L9.5 25.4M21.0 23.5L22.5 25.4"/>
+          <circle class="mark-ink" cx="16" cy="17" r="9"/>
+          <g clip-path="url(#dial-clip)"><g class="bell-sun"><path class="mark-sun" d="M10.0 21.7A6.8 6.8 0 0 1 22.0 21.7A7.6 7.6 0 0 1 10.0 21.7Z"/></g></g>
+          <path class="mark-hand" d="M16 11.4V15.6L19.8 13.5"/>
+        </svg>
+      </div>
+      <div class="android-text">
+        <h2 id="android-title" class="rise"><span class="rise-mask"><span class="rise-line" data-t="androidTitle">Android에서 알람 받기</span></span></h2>
+        <p data-t="androidShort">비공개 테스트 중이에요.</p>
+      </div>
+      <a class="btn btn-secondary" href="https://larmu.app/support/" data-t="support" data-href="support">지원</a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-in">
+    <nav aria-label="사이트 안내" data-t-label="footLabel">
+      <a href="https://larmu.app/terms/" data-t="terms" data-href="terms">이용약관</a>
+      <a href="https://larmu.app/privacy/" data-t="privacy" data-href="privacy">개인정보처리방침</a>
+      <a href="https://larmu.app/support/" data-t="support" data-href="support">지원</a>
+    </nav>
+    <p>© Larmu</p>
+  </div>
+</footer>
+</body>
+</html>
