@@ -43,6 +43,8 @@ describe('public site pages', () => {
       expect(html).toContain(`<title>${lang === 'ko' ? 'Larmu - 그룹 알람' : 'Larmu - Group alarms'}</title>`);
       expect(html).not.toMatch(/data-sky|data-theme|class="sky|site-faq|site-feature|·/);
       expect(html).toContain('<meta name="color-scheme" content="light">');
+      expect(html).toContain(`/site/sched-${lang}-640.avif 1x, /site/sched-${lang}-1280.avif 2x`);
+      expect(html).toContain(`/site/join-${lang}-300.webp 1x, /site/join-${lang}-600.webp 2x`);
       expect(html.match(/fetchpriority="high"/g)).toHaveLength(1); // the hero, at once
       expect(html.match(/loading="lazy"/g)).toHaveLength(1); // the picture below it, later
       // Narrow, each block reads text and action before its picture: the picture comes last in the markup.

@@ -37,13 +37,13 @@ const other = (lang) => (lang === 'ko' ? 'en' : 'ko');
 const pathFor = (page, lang) => SITE_PAGES.find((p) => p.page === page && p.lang === lang).path;
 
 /**
- * Sample screens in each language (public/site, captured from design/final's demo data — no real account): the web's weekly
- * schedule and the Android ring screen, until the v3 captures of the schedule list and the group's participation replace them
- * (web v3 step 5). Width × height of the 1x file; AVIF and WebP at 1x and 2x.
+ * Sample screens in each language (public/site, the web's development mock — no real account; English names in the English
+ * captures): the schedule list with 07:30 Family breakfast (`sched`), and the same group's alarms with their participation
+ * switches at phone width (`join`). Width × height of the 1x file; AVIF and WebP at 1x and 2x.
  */
 const IMAGES = {
-  ring: { w: 300, h: 666 },
-  week: { w: 720, h: 353 },
+  sched: { w: 640, h: 284 },
+  join: { w: 300, h: 400 },
 };
 function picture(name, lang, alt, { eager = false } = {}) {
   const { w, h } = IMAGES[name];
@@ -94,11 +94,11 @@ function landing(t, lang) {
     `<section class="site-hero" aria-labelledby="hero-title"><div class="site-hero-text">` +
     `<h1 id="hero-title">${t('web.site.hero.title')}</h1><p class="site-lead">${t('web.site.hero.body')}</p>` +
     `<a class="btn btn-primary btn-lg" href="/login?lang=${lang}">${t('web.site.start')}</a></div>` +
-    `<figure class="site-shot site-shot-web">${picture('week', lang, t('web.site.hero.webAlt'), { eager: true })}</figure></section>` +
+    `<figure class="site-shot site-shot-web">${picture('sched', lang, t('web.site.hero.webAlt'), { eager: true })}</figure></section>` +
     `<section id="join" class="site-section site-join" aria-labelledby="join-title"><div class="site-join-text">` +
     `<h2 id="join-title">${t('web.site.join.title')}</h2>` +
     `<ol class="site-steps"><li>${t('web.site.join.s1')}</li><li>${t('web.site.join.s2')}</li></ol></div>` +
-    `<figure class="site-shot site-shot-phone">${picture('ring', lang, t('web.site.hero.sampleAlt'))}</figure></section>` +
+    `<figure class="site-shot site-shot-phone">${picture('join', lang, t('web.site.join.alt'))}</figure></section>` +
     `<section id="android" class="site-section site-android" aria-labelledby="android-title"><div>` +
     `<h2 id="android-title">${t('web.site.android.title')}</h2><p>${t('web.site.android.short')}</p></div>` +
     `<a class="btn btn-secondary" href="${pathFor('support', lang)}">${t('web.site.android.link')}</a></section></main>`);

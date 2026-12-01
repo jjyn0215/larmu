@@ -264,6 +264,10 @@
 - 쓰지 않게 된 웹 키 14개(`web.inv.meta`, `web.inv.metaAnon`, `web.wr.allSnoozes`, `web.delAutoUnknown`, `web.cf.whenOnly`, `web.acc.readOnly`, `web.conn.access`, `web.conn.offline`, `web.dev.noPhones`, `web.dev.rename`, `web.inv.fresh`, `web.ring.insecure`, `web.ring.sub`, `web.ring.unsupported`)는 지웠다. 스냅샷 키는 남겼다.
 - 남은 ‘·’는 테스트 이름과 소스 주석, 사용자가 입력한 이름뿐이다.
 
+## 5. 모션 (사용자 지적 2026-12-01, web-v3 형태와 모션 행으로 좁힘)
+
+웹 v3 토큰(`--w-dur-in` 180ms, `--w-dur-out` 120ms, `--w-move` 8px)만 쓴다. 움직이는 것은 메뉴, 피크(옆 열, 서랍, 시트), 탐색 서랍, 대화상자, 토스트, 그리고 화면이 바뀔 때의 본문 페이드인이다. 포커스 링은 바로 보인다. 모션 감소 설정에서는 `--w-move`가 0이라 같은 애니메이션이 이동 없이 페이드만 한다. 프레임은 [after-simple/motion/](after-simple/motion/)에 있다(0/60/120/180ms, `-reduced`는 모션 감소). 랜딩에는 모션이 없다.
+
 ## 검증 (문구·흐름 커밋)
 
 - 단위 테스트: 바뀐 문구·흐름에 맞췄다. 새 `app/simple.test.tsx` 4개(‘켜기’·‘고치는 법’ 바로 열림, ‘나중에’ → 랜딩, 영어 → `/en/`)와, 세션·계정 테스트의 랜딩 이동 확인을 더했다.

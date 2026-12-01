@@ -99,7 +99,7 @@ test.describe('deploy Caddyfile on the built app', () => {
       expect(body, path).toContain('<div id="root">');
       expect(body, path).toContain('<meta name="robots" content="noindex">');
     }
-    const image = await request.get(BASE + '/site/ring-ko-300.avif');
+    const image = await request.get(BASE + '/site/sched-ko-640.avif');
     expect(image.status()).toBe(200);
     expect(image.headers()['content-type']).toContain('image/avif');
     expect(image.headers()['cache-control']).toBe('no-cache');

@@ -1208,7 +1208,6 @@
   "web.site.footer.support": { "ko": "지원", "en": "Support" },
   "web.site.footer.terms": { "ko": "이용약관", "en": "Terms" },
   "web.site.hero.body": { "ko": "웹에서 일정을 관리하고 Android에서 알람을 받아요.", "en": "Manage schedules on the web and get alarms on Android." },
-  "web.site.hero.sampleAlt": { "ko": "Android 알람 예시 화면: 07:30 가족 아침 식사", "en": "Android alarm sample screen: 07:30 Family breakfast" },
   "web.site.hero.title": { "ko": "그룹 알람 시간을 함께 정하세요", "en": "Set a shared alarm time" },
   "web.site.hero.webAlt": { "ko": "그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록", "en": "Web schedule showing group alarm names, times and upcoming alarms" },
   "web.site.join.alt": { "ko": "가족 아침 식사 알람과 참여 스위치가 있는 그룹 화면", "en": "Group screen showing the Family breakfast alarm and its participation switch" },

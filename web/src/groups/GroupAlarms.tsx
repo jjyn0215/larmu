@@ -55,15 +55,18 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
             const list = devices.devices.get(id);
             const kind = applySummary(list);
             return (
-              <li key={id} className="resp">
+              <li key={id} className="resp ga-row">
                 <span className="tm thin tm-row">{f.wallTime(a.definition.schedule.localTime)}</span>
+                {/* The name, its days, then its state under them (design/web-v3: time and switch on the two sides, the rest between);
+                    an alarm turned off says so where the apply state would be (copy-diet §2). */}
                 <div className="grow">
                   <div className="t1">{a.definition.title}</div>
                   <div className="t2">{f.days(a.definition.schedule.weekdays)}</div>
+                  <div className="ga-state">
+                    {!a.definition.schedule.enabled ? <StatusLine kind="off" />
+                      : kind ? <StatusLine kind={kind} /> : <span className="muted small">{t(list ? 'web.noAlarmDevices' : 'web.loading')}</span>}
+                  </div>
                 </div>
-                {/* An alarm turned off says so where the apply state would be (copy-diet §2: the state column, in words). */}
-                {!a.definition.schedule.enabled ? <StatusLine kind="off" />
-                  : kind ? <StatusLine kind={kind} /> : <span className="muted small">{t(list ? 'web.noAlarmDevices' : 'web.loading')}</span>}
                 <Switch checked={participationOf(a).optedIn} disabled={part.busy.has(id)} aria-busy={part.busy.has(id) || undefined}
                   label={`${a.definition.title} ${t('sw.join')}`}
                   onChange={async (v) => { const u = await part.setJoined(a, v); if (u) { onAlarm(u); devices.refresh(id); } }} />

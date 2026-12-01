@@ -32,6 +32,10 @@
 .resp { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; flex-wrap: wrap; }
 .resp + .resp { border-top: 1px solid var(--line); }
 .resp .grow { flex: 1 1 120px; min-width: 0; }
+/* A group's alarm: time, the name with its days and state, the switch — on one line at every width. */
+.ga-row { flex-wrap: nowrap; }
+.ga-row .grow { flex: 1 1 auto; }
+.ga-state { margin-top: 4px; }
 .resp .t1 { font-size: var(--fs-body-s); font-weight: 600; overflow-wrap: anywhere; }
 .resp .t2 { font-size: var(--fs-caption); color: var(--ink-2); }
 .resp .resp-st { min-width: 120px; font-size: var(--fs-label); font-weight: 550; text-align: end; }

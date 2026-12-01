@@ -17,6 +17,9 @@ test('ko landing (web v3): hero with one web action, taking part, the Android ap
   await expect(page.locator('.sky')).toHaveCount(0);
   const hero = page.getByRole('img', { name: '그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록' });
   await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  const join = page.getByRole('img', { name: '가족 아침 식사 알람과 참여 스위치가 있는 그룹 화면' });
+  await join.scrollIntoViewIfNeeded();
+  await expect.poll(() => join.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 
   const footer = page.getByRole('navigation', { name: '사이트 안내' });
   for (const [name, href] of [['이용약관', '/terms/'], ['개인정보처리방침', '/privacy/'], ['지원', '/support/']]) {
