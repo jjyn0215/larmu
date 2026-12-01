@@ -65,6 +65,20 @@ describe('a session that ends never shows the sign-in page', () => {
     expect(loginShown()).toBe(false);
   });
 
+  it('another tab signs in again while this one is leaving: the dialog goes, the pages come back, no landing', async () => {
+    localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
+    const tab = otherTab();
+    renderApp({ fetcher: backend().fetcher, sessionChannel: tab.factory });
+    await admin();
+    await tab.say({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' });
+    await screen.findByRole('alertdialog', { name: T('web.end.replaced') });
+    await tab.say({ type: 'signedIn', userId: USER_ID });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(await admin()).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50)); // the clean-up's own wait: it must not send this tab away now
+    expect(leftTo).toEqual([]);
+  });
+
   it('replaced by a sign-in elsewhere (the server says so): the dialog, not the sign-in page', async () => {
     let replaced = false;
     const b = backend({ handle: (s) => (replaced && s.path === '/groups' ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
