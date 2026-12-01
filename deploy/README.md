@@ -1,7 +1,8 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-11-30 14:48 UTC~):** oracle-test3는 release **`20261130T143459Z`**(master `834b40d`, 이미지 `letsalarm-server:20261130T143459Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V8**이다. 웹은 v2(정적 랜딩·정책 페이지, 앱은 `app.html`)다.
+> **현재 상태(2026-12-01 11:56 UTC~):** oracle-test3는 release **`20261201T114618Z`**(master `0b98e43`의 웹, 서버는 그대로 이미지 `letsalarm-server:20261130T143459Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V8**이다. 웹은 v3(밝은 단색·새벽 자명종 로고, 정적 랜딩·정책 페이지, 앱은 `app.html`)다.
+> 웹만 되돌릴 때는 직전 release `20261130T143459Z`의 compose로 `… --no-deps … caddy backup`만 다시 올리고 `current`를 돌린다(`.env` 변경 없음).
 > **HTTPS(I4, deploy-plan 3.8 ①·②)**: `https://larmu.app`은 Cloudflare 엣지 → 터널 `cloudflared`(프로필 `tunnel`, 포트 없음) → `caddy:8081`(HSTS)로 온다.
 > **2026-11-30 사용자가 Access를 해제해 공개 상태다(의도).** `/`(랜딩)·`/schedules`(앱)·`/api/*`가 Access 없이 열려 있다.
 > 웹 세션은 `__Host-la_session`(Secure)이고 `WEB_ORIGINS=https://larmu.app`이다. Tailscale `http://100.89.229.73`은 health·운영 점검과 Android(bearer)용이고, 이 출처의 웹 로그인은 403 `ORIGIN_DENIED`다.
@@ -13,8 +14,43 @@
 > 이력:
 > - 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
 > - 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → 2026-10-29 07:35 HTTPS 켬 → 2026-11-02 13:16 `20261102T131002Z`.
-> - **2026-11-30 14:47 `20261130T143459Z`**(아래 운영 기록 여섯 개).
+> - 2026-11-30 14:47 `20261130T143459Z` → **2026-12-01 11:56 `20261201T114618Z`**(웹만, 아래 운영 기록 일곱 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-01 (7) — release `20261201T114618Z` (웹만 재배포, 사용자 승인 2026-12-01)
+
+대상은 master `0b98e43`의 웹이다. 직전 release `20261130T143459Z`(`834b40d`) 뒤 server·shared/src·compose·Caddyfile·backup 변경은 0이다(`git diff --stat`, VM에서 `cmp`·`diff -rq`).
+새로 들어간 것은 웹뿐이다: 로그아웃하면 랜딩, 문구 정리, 웹 v3 밝은 단색, 모션, 새벽 자명종 로고·favicon(svg·ico·32px)·apple-touch·OG 이미지.
+**서버 이미지 재빌드·server 재생성·`.env` 변경은 없다.** release의 `server/`는 직전 release에서 `cp -a`로 복사했다(같은 코드, `diff -rq` 같음).
+VM 기록은 `~/letsalarm/records/20261201T114618Z-*`에 있다. 비밀값은 출력하지 않았다. 로그는 비밀 패턴 개수만 봤다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Compose 5.6.1. 컨테이너: esphome·arcane, `sikr` 4개(`sikr-backup-1`은 여전히 재시작 반복, 우리와 무관), 우리 5개. 소켓·네트워크·경로·TCP 22/111/3552/6052/6055, 설정 해시. Mem 가용 10Gi, 디스크 37%. DB: Flyway `1~8`, 사용자 1, 연령 NULL 0, 감사 50, 알람 9, 그룹 0, 기기 5, 참여 9. 비밀 토큰 평문 영수증 0(넓힌 검사식에 걸린 4행은 `hasPushToken` 불리언 키, 11-29 행). cloudflared WRN 1건은 (6)과 같은 버전 안내 |
+| 2 백업 | `alarm-20261201T114648-9963.dump`(82,648 B, 600), checksum OK. DB를 바꾸지 않아 복원 리허설은 하지 않았다 |
+| 3 빌드·전송 | worktree(`0b98e43`, 미커밋 0): 웹 `build`·`test`(481)·`test:e2e`(332 중 331, Caddy 6 포함, 아래 남은 것). 패키지는 codex가 만든 tarball(sha256 `fc1a612c…`)이다. worktree에 `web/.env.local`(Firebase 웹 설정)을 넣어 다시 빌드한 dist와 **바이트 단위로 같음**을 확인했다(설정 없이 빌드하면 청크 해시가 달라진다). 최종 dist로 Caddy e2e 6개 다시 통과. VM에서 sha256 일치 |
+| 4 dry-run | 설정 해시: postgres·server·cloudflared 같음, caddy·backup만 바뀜(release 경로). `--no-deps caddy backup` dry-run 재생성 대상은 caddy·backup뿐 |
+| 5 올리기 | `--no-deps --wait caddy backup`(`.env`+`firebase.env`) → 17초에 healthy. `current` → 새 release. caddy 시작 WARN 6줄은 (6)과 같은 설정 안내다 |
+| 6 스모크 | 아래 |
+| 7 사후 비교 | 아래 |
+
+6 스모크(Tailscale `:80`과 `https://larmu.app` 같은 결과):
+- health 200·ready. `/` 200 정적 랜딩(`Larmu - 그룹 알람`, 앱 스크립트 없음, `favicon.svg?v=dawnbell`), `no-cache`, CSP `frame-src` auth 도메인, `no-referrer`, `nosniff`, HSTS는 larmu.app에만.
+- `/en/`·`/privacy`·`/terms/`·`/support/` 200. `/schedules` 200 `app.html`(`noindex`, 첫 청크 `app-CiP8yu-q.js` = 로컬 빌드).
+- `/favicon.ico`(vnd.microsoft.icon)·`/favicon.svg?v=dawnbell`(svg+xml)·`/favicon-32.png`·`/apple-touch-icon.png`(png)·`/site/og-ko.jpg?v=dawnbell`·`/site/og-en.jpg`(jpeg) 200, 바이트가 빌드와 같음(larmu.app은 Cloudflare 재검증·MISS).
+- asset 1년 immutable, 글꼴 30일. 없는 asset·`/site/` 파일 404, assetlinks 404. `/api/v1/ring-plan` 401.
+- `POST /sessions/web`(가짜 토큰): Origin `https://larmu.app` → 401 `INVALID_ID_TOKEN`, `https://evil.example` → 403 `ORIGIN_DENIED`.
+
+7 사후 비교:
+- 그대로: esphome·arcane·sikr-postgres·sikr-server·postgres·server·cloudflared의 ID·StartedAt·RestartCount, TCP 소켓·Docker 네트워크·경로·TCP 응답. 바뀐 것은 caddy·backup 컨테이너와 그 containerd shim 소켓, sikr-backup-1 재시작 수(13638→13649, 배포 전부터)뿐.
+- 로그: server·backup ERROR·WARN 0, cloudflared WRN 1(버전 안내), 비밀 패턴 0(5개). postgres ERROR 3건은 11-30 수동 점검 쿼리 오타이고, 이번 점검 쿼리의 열 이름 오류 1건이 더 남았다(운영 영향 없음).
+- DB: 감사 50→52는 스모크의 `ORIGIN_DENIED` 2건. 나머지 수 같음.
+- 자원: server 179MiB/2GiB, caddy 12MiB/150MiB, backup 3MiB/400MiB, postgres 104MiB/3GiB, cloudflared 18MiB/100MiB.
+
+남은 것:
+- e2e `v3.spec.ts:30`(피크 이름·시간대 x좌표)이 간헐 실패한다(5회 중 2회, 1px). 피크의 `peekIn` 슬라이드 중에 두 요소를 따로 재는 테스트 경합이다. 배포물과 무관하지만 테스트 수정이 필요하다.
+- larmu.app의 정적 파일에는 Cloudflare가 `max-age=14400`을 붙인다(Caddy는 `no-cache`). 버전 없는 `/favicon.ico`·`/apple-touch-icon.png`는 이미 받은 브라우저에서 최대 4시간 옛 아이콘이 보일 수 있다.
+- 로그인한 상태의 웹 v3 화면, 로그아웃 → 랜딩은 사용자 몫이다(세션 필요).
 
 ## 운영 기록 2026-11-30 (6) — release `20261130T143459Z` (서버·웹·Caddyfile 재배포, 사용자 승인 2026-11-30)
 
