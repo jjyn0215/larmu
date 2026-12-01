@@ -1,5 +1,5 @@
 {
-  "description": "Sunrise and sunset placed on the editing dial (2026-12-02 dial decision): local wall time of each, or polar day/night. Places are the zone's tzdb zone.tab position unless lat/lon is given. Expected: sunrise-sunset.org API (tzid, seconds rounded to the minute), cross-checked with timeanddate.com within a minute.",
+  "description": "Sunrise and sunset placed on the editing dial (2026-12-02 dial decision): local wall time of each, or polar day/night. Places are the zone's tzdb zone.tab position unless lat/lon is given; places pin that table (position and country). Expected: sunrise-sunset.org API (tzid, seconds rounded to the minute), cross-checked with timeanddate.com within a minute.",
   "toleranceMinutes": 2,
   "cases": [
     {"name": "seoul-winter", "zone": "Asia/Seoul", "date": "2026-12-02", "sunrise": "2026-12-02T07:29", "sunset": "2026-12-02T17:14"},
@@ -18,10 +18,10 @@
     {"name": "auckland-utc-plus-13", "zone": "Pacific/Auckland", "date": "2026-12-02", "sunrise": "2026-12-02T05:55", "sunset": "2026-12-02T20:25"}
   ],
   "places": [
-    {"zone": "Asia/Seoul", "position": "+3733+12658"},
-    {"zone": "America/New_York", "position": "+404251-0740023"},
-    {"zone": "America/Port-au-Prince", "position": "+1832-07220"},
-    {"zone": "Etc/UTC", "position": null},
-    {"zone": "UTC", "position": null}
+    {"zone": "Asia/Seoul", "position": "+3733+12658", "country": "KR"},
+    {"zone": "America/New_York", "position": "+404251-0740023", "country": "US"},
+    {"zone": "America/Port-au-Prince", "position": "+1832-07220", "country": "HT"},
+    {"zone": "Etc/UTC", "position": null, "country": null},
+    {"zone": "UTC", "position": null, "country": null}
   ]
 }

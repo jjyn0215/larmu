@@ -11,6 +11,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -24,6 +26,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runSkikoComposeUiTest
@@ -119,23 +122,29 @@ class EditorUiTest {
     }
 
     private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
-    private fun SkikoComposeUiTest.dial() = onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+    /** A time wheel by its TalkBack name (시 · 분 · 오전/오후, Hour · Minute · AM/PM). */
+    private fun SkikoComposeUiTest.wheel(label: String) = onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo) and hasContentDescription(label))
+    private fun SkikoComposeUiTest.wheelValue(label: String) = wheel(label).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+    /** TalkBack's adjust: the wheel steps to [index]. */
+    private fun SkikoComposeUiTest.setWheel(label: String, index: Int) {
+        wheel(label).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(index.toFloat()) }
+        waitForIdle()
+    }
     /** Lower parts of the editor scroll into view before a tap. */
     private fun SkikoComposeUiTest.tap(text: String) = onNodeWithText(text).performScrollTo().performClick()
     private fun SkikoComposeUiTest.tapNamed(name: String) = onNodeWithContentDescription(name).performScrollTo().performClick()
-    private fun SkikoComposeUiTest.dialValue() = dial().fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
 
     @Test fun theFirstSaveOfANewAlarmShowsTheResult() = withLocale("ko") {
         val alarms = PreviewAlarms(emptyList())
         val nav = Navigator.start().apply { push(Route.Edit()) }
         editor(alarms, nav, onboarded = false) {
-            assertTrue(has("새 알람") && has("평일"), "design defaults: 07:00 on weekdays")
-            assertEquals("오전 7시", dialValue())
+            assertTrue(has("새 알람"), "a new alarm")
+            assertEquals(listOf("22시", "0분"), listOf(wheelValue("시"), wheelValue("분")), "2026-12-02: it starts at now (22:00), not 07:00")
             onNodeWithText("저장").performClick()
             waitForIdle()
             val saved = alarms.saved.single()
             assertEquals("알람", saved.title, "no name: the default")
-            assertEquals(LocalTime(7, 0), saved.rule.localTime)
+            assertEquals(LocalTime(22, 0), saved.rule.localTime)
             assertEquals(WEEKDAYS, saved.rule.weekdays)
             assertEquals("UTC", saved.rule.zoneId)
             assertEquals(LocalDate(2026, 10, 23), saved.rule.startDate)
@@ -151,9 +160,8 @@ class EditorUiTest {
         val nav = Navigator.start().apply { push(Route.Edit("a-1")) }
         editor(alarms, nav) {
             assertTrue(has("알람 편집"))
-            tapNamed("분 늘리기")
-            waitForIdle()
-            assertEquals("오전 7시 01분", dialValue())
+            setWheel("분", 1)
+            assertEquals(listOf("7시", "1분"), listOf(wheelValue("시"), wheelValue("분")))
             onNodeWithText("저장").performClick()
             waitForIdle()
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
@@ -196,125 +204,111 @@ class EditorUiTest {
         }
     }
 
-    @Test fun theDialTurnsByKeysSliderStepsAndDrag() = withLocale("ko") {
-        val nav = Navigator.start().apply { push(Route.Edit()) }
-        editor(PreviewAlarms(emptyList()), nav) {
-            val range = dial().fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
-            assertEquals(420f, range.current)
-            assertEquals(0f..1435f, range.range)
-            dial().performSemanticsAction(SemanticsActions.SetProgress) { it(457f) }
-            waitForIdle()
-            assertEquals("오전 7시 35분", dialValue(), "TalkBack steps snap to 5 minutes")
-            dial().requestFocus()
-            dial().performKeyInput { pressKey(Key.DirectionRight) }
-            waitForIdle()
-            assertEquals("오전 7시 40분", dialValue())
-            dial().performKeyInput { pressKey(Key.PageDown) }
-            waitForIdle()
-            assertEquals("오전 6시 40분", dialValue())
-            // Dragging on the 12-hour face: a touch at 3 o'clock is 3 in the same half (오전), the hand follows the finger to
-            // 6 o'clock; held still before letting go, it stays where it was let go.
-            dial().performTouchInput {
-                down(Offset(width - 2f, height / 2f))
-                moveTo(Offset(width / 2f, height - 2f))
-                advanceEventTime(200)
+    /**
+     * 2026-12-02 user decision: the time is turned on wheels — swipe, flick, a tap on a row, ↑/↓, a mouse wheel, TalkBack's
+     * adjust; nothing typed, no − / +. Every minute; the minute goes round on its own.
+     */
+    @Test fun theWheelsFollowASwipeATapKeysAndTalkBack() = withLocale("ko") {
+        val nav = Navigator.start().apply { push(Route.Edit("a-1")) }
+        editor(PreviewAlarms(listOf(wake)), nav) {
+            assertTrue(onAllNodes(hasContentDescription("숫자로 직접 입력") or hasContentDescription("분 늘리기")).fetchSemanticsNodes().isEmpty(), "no typing, no − / +")
+            val range = wheel("분").fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+            assertEquals(0f..59f, range.range)
+            val row = wheel("분").fetchSemanticsNode().size.height / 5f
+            wheel("분").performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -row * 2.3f))
+                advanceEventTime(300)
                 up()
             }
             waitForIdle()
-            assertEquals("오전 6시", dialValue())
+            assertEquals("2분", wheelValue("분"), "two rows up: the next two minutes")
+            wheel("분").performTouchInput { click(Offset(width / 2f, height / 2f + row)) }
+            waitForIdle()
+            assertEquals("3분", wheelValue("분"), "a tap on the row below brings it to the middle")
+            wheel("분").requestFocus()
+            wheel("분").performKeyInput { pressKey(Key.DirectionDown) }
+            waitForIdle()
+            assertEquals("4분", wheelValue("분"))
+            wheel("분").performKeyInput { pressKey(Key.DirectionUp); pressKey(Key.DirectionUp); pressKey(Key.DirectionUp); pressKey(Key.DirectionUp); pressKey(Key.DirectionUp) }
+            waitForIdle()
+            assertEquals("59분", wheelValue("분"), "round past 00")
+            assertEquals("7시", wheelValue("시"), "the hour stays")
+            setWheel("시", 8)
+            assertEquals("8시", wheelValue("시"))
         }
     }
 
-    /** 2026-12-02: one turn is 12 hours; past 12 the time goes on into the other half, both ways, like a clock's hand. */
-    @Test fun aTurnPastTwelveChangesTheHalf() = withLocale("ko") {
-        val nav = Navigator.start().apply { push(Route.Edit()) }
-        editor(PreviewAlarms(emptyList()), nav) {
-            dial().performTouchInput {
-                down(Offset(2f, height / 2f)) // 9 o'clock in 오전 (07:00 now)
-                moveTo(Offset(width / 2f, 2f)) // up to 12: noon
-                moveTo(Offset(width - 2f, height / 2f)) // on to 3: 15:00
-                advanceEventTime(200)
-                up()
-            }
-            waitForIdle()
-            assertEquals("오후 3시", dialValue(), "clockwise past 12: 오전 → 오후")
-            dial().performTouchInput {
-                down(Offset(width - 2f, height / 2f)) // 3 in 오후
-                moveTo(Offset(width / 2f, 2f)) // back to 12
-                moveTo(Offset(2f, height / 2f)) // on to 9: 09:00
-                advanceEventTime(200)
-                up()
-            }
-            waitForIdle()
-            assertEquals("오전 9시", dialValue(), "counter-clockwise past 12: 오후 → 오전")
-            // A touch keeps the half it is in.
-            dial().performTouchInput {
-                down(Offset(width / 2f, height - 2f)) // 6 o'clock
-                advanceEventTime(200)
-                up()
-            }
-            waitForIdle()
-            assertEquals("오전 6시", dialValue())
-        }
-    }
-
-    /** The half under the face (for 24-hour clocks too) and TalkBack's actions: an hour later or earlier, the other half. */
-    @Test fun theHalfToggleAndTheDialsActions() = withLocale("ko") {
-        val nav = Navigator.start().apply { push(Route.Edit()) }
-        editor(PreviewAlarms(emptyList()), nav) {
-            onAllNodes(hasText("오후") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))[0].performClick()
-            waitForIdle()
-            assertEquals("오후 7시", dialValue())
-            val actions = dial().fetchSemanticsNode().config[SemanticsActions.CustomActions]
-            assertEquals(listOf("1시간 늦게", "1시간 일찍", "오전/오후 바꾸기"), actions.map { it.label })
-            actions[0].action()
-            waitForIdle()
-            assertEquals("오후 8시", dialValue())
-            actions[2].action()
-            waitForIdle()
-            assertEquals("오전 8시", dialValue())
-            dial().fetchSemanticsNode().config[SemanticsActions.CustomActions][1].action()
-            waitForIdle()
-            assertEquals("오전 7시", dialValue())
-            assertTrue(onAllNodes(hasText("오전") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).fetchSemanticsNodes()
-                .single().config[SemanticsProperties.Selected], "the toggle follows the face")
-        }
-    }
-
-    /** A quick flick keeps turning (design `motion.decay`, at most 4 hours) and settles on 5 minutes; not with reduced motion. */
-    @Test fun aFlickKeepsTheDialTurning() = withLocale("ko") {
+    /** A quick flick keeps the wheel turning and it settles on a row; not with reduced motion. */
+    @Test fun aFlickKeepsTheWheelTurning() = withLocale("ko") {
         for (reduce in listOf(false, true)) {
-            val nav = Navigator.start().apply { push(Route.Edit()) }
-            editor(PreviewAlarms(emptyList()), nav, reduceMotion = reduce) {
-                dial().performTouchInput {
-                    down(Offset(width - 2f, height / 2f)) // 03:00
-                    moveTo(Offset(width / 2f, height - 2f)) // 06:00 within one frame: fast
+            val nav = Navigator.start().apply { push(Route.Edit("a-1")) }
+            editor(PreviewAlarms(listOf(wake)), nav, reduceMotion = reduce) {
+                val row = wheel("분").fetchSemanticsNode().size.height / 5f
+                wheel("분").performTouchInput {
+                    down(center)
+                    moveBy(Offset(0f, -row * 1.2f), delayMillis = 8)
+                    moveBy(Offset(0f, -row * 1.2f), delayMillis = 8)
                     up()
                 }
                 waitForIdle()
-                assertEquals(if (reduce) "오전 6시" else "오전 10시", dialValue(), "reduce=$reduce")
+                val minute = wheelValue("분")!!.removeSuffix("분").toInt()
+                if (reduce) assertEquals(2, minute, "reduced motion: where it was let go") else assertTrue(minute > 4, "flicked on to $minute")
             }
         }
     }
 
-    @Test fun typingTheTimeAndTheAmPmSwitch() = withLocale("en") {
-        val nav = Navigator.start().apply { push(Route.Edit()) }
-        editor(PreviewAlarms(emptyList()), nav, h24 = false) {
-            onNodeWithContentDescription("Type the time").performClick()
+    /** 12-hour clocks: 오전/오후 is a wheel where the language writes it; an hour past 11 crosses into the other half. */
+    @Test fun twelveHourWheelsAndTheHalf() {
+        withLocale("en") {
+            val nav = Navigator.start().apply { push(Route.Edit()) }
+            editor(PreviewAlarms(emptyList()), nav, h24 = false) {
+                assertEquals(listOf("10", "0 min", "PM"), listOf(wheelValue("Hour"), wheelValue("Minute"), wheelValue("AM/PM")), "now: 10:00 PM")
+                val order = listOf("Hour", "Minute", "AM/PM").map { wheel(it).fetchSemanticsNode().boundsInRoot.left }
+                assertEquals(order.sorted(), order, "en: hour, minute, then AM/PM")
+                setWheel("Hour", 11)
+                assertEquals(listOf("11", "PM"), listOf(wheelValue("Hour"), wheelValue("AM/PM")))
+                wheel("Hour").requestFocus()
+                wheel("Hour").performKeyInput { pressKey(Key.DirectionDown) }
+                waitForIdle()
+                assertEquals(listOf("12", "AM"), listOf(wheelValue("Hour"), wheelValue("AM/PM")), "11 PM → 12 AM, as a clock goes")
+                setWheel("AM/PM", 1)
+                assertEquals(listOf("12", "PM"), listOf(wheelValue("Hour"), wheelValue("AM/PM")))
+                onNodeWithText("Save").performClick()
+                waitForIdle()
+            }
+        }
+        withLocale("ko") {
+            val nav = Navigator.start().apply { push(Route.Edit()) }
+            editor(PreviewAlarms(emptyList()), nav, h24 = false) {
+                assertEquals(listOf("오후", "10시"), listOf(wheelValue("오전/오후"), wheelValue("시")))
+                assertTrue(wheel("오전/오후").fetchSemanticsNode().boundsInRoot.left < wheel("시").fetchSemanticsNode().boundsInRoot.left, "ko: 오전/오후 first")
+            }
+        }
+    }
+
+    /** 반복 in two rows apart (2026-12-02): the quick picks as words, the days as round toggles; each follows the other. */
+    @Test fun theRepeatPicksAndTheDaysAreTwoGroups() = withLocale("ko") {
+        val nav = Navigator.start().apply { push(Route.Edit("a-1")) }
+        editor(PreviewAlarms(listOf(wake)), nav) {
+            assertTrue(onAllNodes(hasContentDescription("빠른 선택")).fetchSemanticsNodes().isNotEmpty() && onAllNodes(hasContentDescription("반복 요일")).fetchSemanticsNodes().isNotEmpty(),
+                "TalkBack reads two named groups")
+            onNodeWithText("매일").performScrollTo().assertIsSelected()
+            assertFalse(has("일, 월, 화, 수, 목, 금, 토") || has("매일 울려요"), "no line repeating the choice")
+            tap("평일")
             waitForIdle()
-            onNode(hasSetTextAction() and hasContentDescription("Hour (1–12)")).performTextReplacement("9")
-            onNode(hasSetTextAction() and hasContentDescription("Minute (0–59)")).performTextReplacement("45")
+            onNodeWithText("평일").assertIsSelected()
+            onNodeWithContentDescription("월요일").assertIsOn()
+            onNodeWithContentDescription("토요일").assertIsOff()
+            tapNamed("토요일")
             waitForIdle()
-            onAllNodes(hasText("PM") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))[0].performClick()
+            for (pick in listOf("한 번", "매일", "평일", "주말")) onNodeWithText(pick).assertIsNotSelected()
+            tapNamed("토요일")
             waitForIdle()
-            onNodeWithContentDescription("Pick on the dial").performClick()
-            waitForIdle()
-            assertEquals("9:45 PM", dialValue())
-            onNodeWithContentDescription("Increase Hour").performClick()
-            onNodeWithContentDescription("Increase Hour").performClick()
-            onNodeWithContentDescription("Increase Hour").performClick()
-            waitForIdle()
-            assertEquals("12:45 PM", dialValue(), "the hour wraps within its half of the day")
+            onNodeWithText("평일").assertIsSelected()
+            val quick = onNodeWithText("평일").fetchSemanticsNode().boundsInRoot
+            val days = onNodeWithContentDescription("월요일").fetchSemanticsNode().boundsInRoot
+            assertTrue(days.top - quick.bottom >= with(density) { 20.dp.toPx() }, "the rows stand apart: ${days.top - quick.bottom}")
         }
     }
 
@@ -322,23 +316,27 @@ class EditorUiTest {
         val alarms = PreviewAlarms(emptyList())
         val nav = Navigator.start().apply { push(Route.Edit()) }
         editor(alarms, nav) {
+            setWheel("시", 7)
             tapNamed("토요일")
             tapNamed("월요일")
             waitForIdle()
-            assertTrue(has("화, 수, 목, 금, 토"), "from the region's first day (Sunday here)")
+            onNodeWithContentDescription("월요일").assertIsOff()
+            onNodeWithContentDescription("토요일").assertIsOn()
+            assertFalse(has("다음 울림"), "the next rings are what the time and days say: not listed")
             tap("한 번")
             onNode(hasSetTextAction() and hasContentDescription("이름")).performScrollTo().performTextReplacement("x".repeat(50))
             waitForIdle()
             tap("시간대")
             waitForIdle()
-            onNode(hasSetTextAction() and hasContentDescription("도시나 시간대 검색")).performTextReplacement("los ang")
+            onNode(hasSetTextAction() and hasContentDescription("도시, 나라, UTC 검색")).performTextReplacement("los ang")
             waitForIdle()
             onNodeWithText("Los Angeles").performClick()
             waitForIdle()
             assertTrue(has("Los Angeles") && has("UTC−7"), "city and UTC as two pieces")
-            assertTrue(has("Los Angeles 07:00 기준") && has("위 시각은 UTC 기준"))
-            assertTrue(has("Los Angeles 서머타임이 11월 1일 (일)에 끝나요."), "the DST note within two weeks")
-            assertTrue(has("내일 14:00"), "07:00 in LA is 14:00 here")
+            assertTrue(has("UTC 14:00"), "another zone: the zone row says the time here (07:00 in LA is 14:00 UTC)")
+            assertFalse(has("Los Angeles 07:00 기준") || has("위 시각은 UTC 기준"), "nothing beside 다음 울림")
+            assertTrue(has("다음 울림") && has("Los Angeles 서머타임이 11월 1일 (일)에 끝나요."), "the DST note within two weeks")
+            assertTrue(has("내일 07:00"), "the rows in the alarm's zone, as picked")
             tap("진동")
             tap("10분")
             onNodeWithText("저장").performClick()
@@ -347,9 +345,52 @@ class EditorUiTest {
             assertEquals(WeekdaySet.NONE, saved.rule.weekdays)
             assertEquals("x".repeat(40), saved.title, "40 characters at most")
             assertEquals("America/Los_Angeles", saved.rule.zoneId)
+            assertEquals(LocalTime(7, 0), saved.rule.localTime)
             assertEquals(LocalDate(2026, 10, 24), saved.rule.startDate, "07:00 in LA is still ahead: 24 Oct there")
             assertEquals(RingStyle.VIBRATION, saved.style)
             assertEquals(10, saved.snoozeMinutes)
+        }
+    }
+
+    /** The whole list (2026-12-02): this device's zone first, then every zone; search by city, country or offset. */
+    @Test fun theZoneSheetListsEveryZoneAndSearchesCityCountryAndOffset() = withLocale("ko") {
+        val nav = Navigator.start().apply { push(Route.Edit("a-1")) }
+        editor(PreviewAlarms(listOf(wake, wake.copy(id = "a-2", zoneId = "Asia/Kolkata"))), nav) {
+            tap("시간대")
+            waitForIdle()
+            assertTrue(has("이 기기") && has("최근 사용") && has("전체") && has("Kolkata"), "this device's, the ones my alarms use, then all")
+            val search = onNode(hasSetTextAction() and hasContentDescription("도시, 나라, UTC 검색"))
+            search.performTextReplacement("UTC+9")
+            waitForIdle()
+            assertTrue(has("Seoul") && has("Tokyo") && !has("Kolkata"), "by offset")
+            search.performTextReplacement("+5:30")
+            waitForIdle()
+            assertTrue(has("Kolkata") && !has("Seoul"))
+            search.performTextReplacement("대한민국")
+            waitForIdle()
+            assertTrue(has("Seoul"), "by country")
+            search.performTextReplacement("reykjav")
+            waitForIdle()
+            assertTrue(has("Reykjavik") && has("아이슬란드"), "by city, with its country")
+            search.performTextReplacement("Etc/GMT")
+            waitForIdle()
+            assertTrue(has("찾는 시간대가 없어요."), "no fixed offsets")
+        }
+    }
+
+    /** 울릴 기기 only when something is wrong here (2026-12-02): one warning line, nothing said twice. */
+    @Test fun theDevicesLineOnlyWhenSomethingIsWrong() = withLocale("ko") {
+        editor(PreviewAlarms(listOf(wake)), Navigator.start().apply { push(Route.Edit("a-1")) }) {
+            assertFalse(has("울릴 기기") || has("적용됨") || has("이 기기"), "applied: nothing to say")
+        }
+        editor(PreviewAlarms(emptyList()), Navigator.start().apply { push(Route.Edit()) }) {
+            assertFalse(has("울릴 기기") || has("저장하면 바로 이 기기에 예약"), "a new alarm is scheduled on save anyway")
+        }
+        editor(PreviewAlarms(listOf(wake.copy(next = NextRing(Instant.parse("2026-10-24T07:00:00Z"), failed = true)))), Navigator.start().apply { push(Route.Edit("a-1")) }) {
+            assertTrue(has("이 기기에 예약하지 못했어요. 알람 권한을 확인하세요."))
+        }
+        editor(PreviewAlarms(listOf(wake.copy(receiving = false))), Navigator.start().apply { push(Route.Edit("a-1")) }) {
+            assertTrue(has("이 기기는 알람 받기가 꺼져 있어 울리지 않아요."))
         }
     }
 
@@ -436,10 +477,10 @@ class EditorUiTest {
 
     @Test fun nothingIsCutAndEveryControlIsNamedAtFontScale2() {
         for (lang in listOf("ko", "en")) withLocale(lang) {
-            for (keyboard in listOf(false, true)) {
+            run {
+                val keyboard = false // name kept for the messages; there is no typing mode since 2026-12-02
                 val nav = Navigator.start().apply { push(Route.Edit("a-1")) }
                 editor(PreviewAlarms(listOf(wake.copy(zoneId = "America/Los_Angeles"))), nav, h24 = false, fontScale = 2f, height = 12000f) {
-                    if (keyboard) onNodeWithContentDescription(if (lang == "ko") "숫자로 직접 입력" else "Type the time").performClick()
                     waitForIdle()
                     val min = with(density) { 48.dp.toPx() } - 0.5f
                     onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach {
@@ -459,10 +500,9 @@ class EditorUiTest {
     @Test fun rightToLeftKeepsHourBeforeMinute() = withLocale("en") {
         val nav = Navigator.start().apply { push(Route.Edit()) }
         editor(PreviewAlarms(emptyList()), nav, rtl = true) {
-            val hour = onNode(hasSetTextAction() and hasContentDescription("Hour (0–23)")).fetchSemanticsNode().boundsInRoot
-            val minute = onNode(hasSetTextAction() and hasContentDescription("Minute (0–59)")).fetchSemanticsNode().boundsInRoot
-            // Reading order hour → minute (a narrow screen may put them on two lines): never minute first.
-            assertTrue(hour.top < minute.top - 1f || (kotlin.math.abs(hour.top - minute.top) < 1f && hour.left < minute.left), "hour before minute in RTL too: $hour $minute")
+            val hour = wheel("Hour").fetchSemanticsNode().boundsInRoot
+            val minute = wheel("Minute").fetchSemanticsNode().boundsInRoot
+            assertTrue(hour.left < minute.left, "hour before minute in RTL too: $hour $minute")
             assertTrue(onNodeWithContentDescription("Close").fetchSemanticsNode().boundsInRoot.left > 360f, "✕ at the start (right) in RTL")
         }
     }

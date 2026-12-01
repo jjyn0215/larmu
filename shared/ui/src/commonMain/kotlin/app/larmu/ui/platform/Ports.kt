@@ -287,6 +287,9 @@ interface LocaleFormat {
 
     /** A place name for an IANA zone (서울 · Los Angeles) in badges; the ID itself when the platform has none. */
     fun zoneName(zoneId: String): String
+
+    /** A country's name for its ISO 3166 code (대한민국 · South Korea), for the time zone sheet; the code when unknown. */
+    fun countryName(code: String): String = code
 }
 
 /** Date patterns the screens use (skeletons resolved per locale, so order and punctuation follow the region). */

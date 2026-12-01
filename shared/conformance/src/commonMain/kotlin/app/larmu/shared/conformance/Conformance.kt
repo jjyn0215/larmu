@@ -219,6 +219,7 @@ private fun sunTimes(ctx: Ctx, root: JsonObject) {
     root.objs("places").forEach { p ->
         ctx.case("place ${p.str("zone")}") {
             ctx.eq("position", p.optStr("position")?.let { ZoneCoordinates.iso6709(it) }, ZoneCoordinates.of(p.str("zone")))
+            ctx.eq("country", p.optStr("country"), ZoneCoordinates.country(p.str("zone")))
         }
     }
 }

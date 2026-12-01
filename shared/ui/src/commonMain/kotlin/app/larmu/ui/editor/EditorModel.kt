@@ -145,3 +145,10 @@ val alarmZoneIds: List<String> by lazy {
         '/' in id && !id.startsWith("Etc/") && !id.startsWith("SystemV/") && runCatching { Zones.requireIana(id) }.isSuccess
     }.sorted()
 }
+
+/**
+ * A new alarm starts at this minute in [zoneId] (2026-12-02 user decision, instead of the design's 07:00); the rest as
+ * [Draft.new]. Saved as it is, it rings at the next such minute — tomorrow's, as the time has just passed.
+ */
+fun Draft.Companion.newAt(zoneId: String, now: Instant): Draft =
+    now.toLocalDateTime(TimeZone.of(zoneId)).let { Draft.new(zoneId).copy(hour = it.hour, minute = it.minute) }

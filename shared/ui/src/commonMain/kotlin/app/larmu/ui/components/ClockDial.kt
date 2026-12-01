@@ -40,9 +40,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.PI
-import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.sin
 
 /**
@@ -67,8 +65,8 @@ data class SunMarks(val sunrise: Int, val sunset: Int) {
 
 /**
  * The 12-hour clock face (2026-12-02 decision; it replaces the 24-hour ring): 12 at the top, 3 right, 6 down, 9 left, one turn
- * is 12 hours. Which half — 오전 or 오후 — is the target's; a turn past 12 crosses into the other. Minutes here are minutes of
- * the day (0‥1439); a face position is a minute of its half (0‥720), 0 at 12 o'clock, clockwise.
+ * is 12 hours. Which half — 오전 or 오후 — is the target's. Minutes here are minutes of the day (0‥1439); a face position is a
+ * minute of its half (0‥720), 0 at 12 o'clock, clockwise.
  */
 object ClockFace {
     const val HALF = 720
@@ -84,26 +82,6 @@ object ClockFace {
     /** Degrees clockwise from 12 o'clock. */
     fun angle(minute: Float): Float = halfMinute(minute) / HALF * 360f
 
-    /** The face position under a point ([x], [y]) from the centre, y down. */
-    fun halfMinuteAt(x: Float, y: Float): Float {
-        var a = atan2(y, x) + PI.toFloat() / 2f
-        if (a < 0f) a += 2f * PI.toFloat()
-        return (a / (2f * PI.toFloat()) * HALF) % HALF
-    }
-
-    /**
-     * Turning the hand from [from] (minutes, not wrapped: a drag keeps counting) to face position [to] the short way round:
-     * past 12 it goes on into the other half, as a clock's hand does (11:55 → 12:05 is 오전 → 오후).
-     */
-    fun turn(from: Float, to: Float): Float {
-        val at = ((from % HALF) + HALF) % HALF
-        val delta = ((to - at) % HALF + HALF + HALF / 2) % HALF - HALF / 2
-        return from + delta
-    }
-
-    /** A touch on the face at position [to] keeps [current]'s half: 오전 stays 오전 (the toggle or a turn past 12 changes it). */
-    fun place(current: Int, to: Float): Float = floor(wrapDay(current.toFloat()) / HALF) * HALF + to
-
     /** The 12·3·6·9 numbers: 12-hour `12 3 6 9`; 24-hour `0 3 6 9` before noon and `12 15 18 21` after. */
     fun labels(h24: Boolean, pm: Boolean): List<String> = when {
         !h24 -> listOf("12", "3", "6", "9")
@@ -111,14 +89,11 @@ object ClockFace {
         else -> listOf("0", "3", "6", "9")
     }
 
-    /** Minutes between two times of the day, the short way round (0‥720). */
-    fun apart(a: Float, b: Float): Float = wrapDay(a - b).let { if (it > HALF) DAY - it else it }
-
     /** Minutes from [now] on to [target] when one face can show them (under 12 hours, at least a minute), else null. */
     fun ahead(now: Int, target: Float): Float? = wrapDay(target - now).takeIf { it >= 1f && it < HALF }
 }
 
-/** A display face at a fixed [targetMinute] (no handle). */
+/** A face at a fixed [targetMinute]. */
 @Composable
 fun ClockDial(
     nowMinute: Int,
@@ -129,15 +104,15 @@ fun ClockDial(
     showArc: Boolean = true,
     sun: SunMarks? = null,
     content: @Composable ColumnScope.() -> Unit = {},
-) = ClockDial(nowMinute, { targetMinute.toFloat() }, h24, size, modifier, handle = false, showArc = showArc, sun = sun, content = content)
+) = ClockDial(nowMinute, { targetMinute.toFloat() }, h24, size, modifier, showArc, sun, content)
 
 /**
  * The clock face (design/final css `.dial`, now 12 hours): the track, 48 ticks (hours longer, 12·3·6·9 longest) and those
  * four numbers, the sun outside the ring at sunrise and the moon at sunset ([sun]; the one in the target's half drawn
- * full, the other faint), now as a dot, and the target — a glowing dot, or the editor's grab [handle]. With [showArc] the
- * gradient arc runs from now on to the target while that is under 12 hours ahead. [target] is read while drawing
- * (fractional minutes while the editing face turns). Drawn in a 300-unit view box scaled to [size]; never mirrored in RTL
- * (a clock face). Decorative: [content] in the middle carries the meaning.
+ * full, the other faint), now as a dot, and the target as a glowing dot. With [showArc] the gradient arc runs from now on
+ * to the target while that is under 12 hours ahead. [target] is read while drawing (fractional minutes while it moves to a
+ * new time). Drawn in a 300-unit view box scaled to [size]; never mirrored in RTL (a clock face). Display only since the
+ * wheels pick the time (2026-12-02): [content] in the middle carries the meaning.
  */
 @Composable
 fun ClockDial(
@@ -146,7 +121,6 @@ fun ClockDial(
     h24: Boolean,
     size: Dp,
     modifier: Modifier = Modifier,
-    handle: Boolean,
     showArc: Boolean = true,
     sun: SunMarks? = null,
     content: @Composable ColumnScope.() -> Unit = {},
@@ -185,21 +159,8 @@ fun ClockDial(
                 if (ahead != null) arc(nowMinute.toFloat(), ahead, Brush.linearGradient(listOf(c.arcA, c.arcB), Offset.Zero, Offset(VIEW, VIEW)))
                 drawCircle(live.sky.ink, 4f, point(nowMinute.toFloat(), R))
                 val at = point(minute, R)
-                if (handle) {
-                    drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent), at + Offset(0f, 2f), 25f), 25f, at + Offset(0f, 2f))
-                    drawCircle(c.dismiss, 15f, at)
-                    drawCircle(c.arcB, 15f, at, style = Stroke(3f))
-                    // The handle on sunrise or sunset covers that mark: the handle carries it instead.
-                    if (sun != null) {
-                        when {
-                            ClockFace.apart(sun.sunrise.toFloat(), minute) <= ON_MARK -> glyph(sunIcon, at, c.onDismiss)
-                            ClockFace.apart(sun.sunset.toFloat(), minute) <= ON_MARK -> glyph(moonIcon, at, c.onDismiss)
-                        }
-                    }
-                } else {
-                    drawCircle(Brush.radialGradient(listOf(c.arcB.copy(alpha = 0.55f), Color.Transparent), at, 15f), 15f, at)
-                    drawCircle(c.arcB, 7f, at)
-                }
+                drawCircle(Brush.radialGradient(listOf(c.arcB.copy(alpha = 0.55f), Color.Transparent), at, 15f), 15f, at)
+                drawCircle(c.arcB, 7f, at)
             }
         }
         // Clear of the 3 and the 9 (their inner edge is about 0.32 of the size from the centre), so a wide time at 200% font
@@ -223,9 +184,6 @@ private fun point(minute: Float, radius: Float): Offset {
     val a = ClockFace.angle(minute) / 180.0 * PI - PI / 2
     return Offset((C + radius * cos(a)).toFloat(), (C + radius * sin(a)).toFloat())
 }
-
-/** Within this many minutes the handle sits on a mark. */
-private const val ON_MARK = 10f
 
 /** The sun or the moon by the bezel at [minute], full in the face's half and faint in the other. */
 private fun DrawScope.mark(paths: List<Path>, minute: Int, color: Color, current: Boolean) =

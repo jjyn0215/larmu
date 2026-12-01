@@ -5,7 +5,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import app.larmu.shared.domain.WeekdaySet
@@ -44,7 +47,7 @@ class DialShots {
     private val seoul = "Asia/Seoul"
 
     private fun app(name: String, alarms: List<AlarmItem>, nav: Navigator = Navigator.start(), lang: String = "ko", h24: Boolean = false,
-                    fontScale: Float = 1f, height: Float = 1800f) {
+                    fontScale: Float = 1f, height: Float = 1800f, action: (androidx.compose.ui.test.SkikoComposeUiTest.() -> Unit)? = null) {
         Assume.assumeTrue(dir != null)
         Dispatchers.setMain(Dispatchers.Unconfined)
         try {
@@ -60,6 +63,8 @@ class DialShots {
                                 zone = { TimeZone.of(seoul) }, fontFamily = TestPretendard)
                         }
                     }
+                    waitForIdle()
+                    action?.invoke(this)
                     waitForIdle()
                     ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(dir, "$name.png").also { it.parentFile.mkdirs() })
                 }
@@ -82,4 +87,11 @@ class DialShots {
     @Test fun todayEn200() = app("today-en-200pct", listOf(work, evening), lang = "en", fontScale = 2f, height = 3200f)
     @Test fun editEn200() = app("edit-en-200pct", listOf(work, evening), edit("a-eve"), lang = "en", fontScale = 2f, height = 3200f)
     @Test fun result() = app("result", listOf(work), Navigator.start().apply { push(Route.Result("a-work", first = true)) })
+    /** The repeat area and what is under it (the editor scrolled down by a tall capture). */
+    @Test fun editRepeat() = app("edit-repeat-full", listOf(work, evening), edit("a-work"), height = 4400f)
+    @Test fun editNew() = app("edit-new-full", listOf(work, evening), Navigator.start().apply { push(Route.Edit()) }, height = 4400f)
+    @Test fun zoneSheet() = app("zone-sheet", listOf(work, evening.copy(zoneId = "America/New_York")), edit("a-work")) {
+        onNodeWithText("시간대").performScrollTo().performClick()
+    }
+    @Test fun editOtherZone() = app("edit-other-zone-full", listOf(work, evening.copy(zoneId = "America/New_York")), edit("a-eve"), height = 4400f)
 }

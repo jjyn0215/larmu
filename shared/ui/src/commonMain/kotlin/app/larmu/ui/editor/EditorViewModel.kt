@@ -73,7 +73,7 @@ class EditorViewModel(
             before = edit
             if (state.value != null) return@launch
             val mine = alarmId?.let { id -> reedit?.let { runCatching { it.conflict(id) }.getOrNull()?.mine } }
-            val first = if (alarmId == null) Draft.new(deviceZone) else edit?.let { e -> Draft.of(mine?.let { e.copy(title = it.title, rule = it.rule) } ?: e) }
+            val first = if (alarmId == null) Draft.newAt(deviceZone, clock.now()) else edit?.let { e -> Draft.of(mine?.let { e.copy(title = it.title, rule = it.rule) } ?: e) }
             if (first == null) { outcomes.emit(Outcome.Gone); return@launch }
             start.value = first
             saved[ORIGINAL] = first.encode()
