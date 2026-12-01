@@ -3,7 +3,6 @@ package app.larmu.server.service
 import app.larmu.server.Crypto
 import app.larmu.server.auth.VerifiedIdentity
 import app.larmu.server.db.Devices
-import app.larmu.server.db.Receipts
 import app.larmu.server.db.Sessions
 import app.larmu.server.db.Users
 import app.larmu.server.db.sqlQuery
@@ -132,9 +131,6 @@ class DeviceLogin private constructor(
     val tzdbVersion: String?, val schemaVersion: Int, val appVersion: String?, val osVersion: String?, val displayName: String?,
     val alarmEnabled: Boolean?, val pushToken: String?, val pushEnvironment: String?,
 ) {
-    fun withAlarm(alarmEnabled: Boolean) = DeviceLogin(installationId, platform, capabilitiesJson, engineVersion, planAlgorithmVersion, tzdbVersion,
-        schemaVersion, appVersion, osVersion, displayName, alarmEnabled, pushToken, pushEnvironment)
-
     companion object {
         fun of(installationId: String, platform: Platform, capabilities: List<String>, engineVersion: String?, planAlgorithmVersion: Int,
                tzdbVersion: String?, schemaVersion: Int, appVersion: String?, osVersion: String?, displayName: String?, strictName: Boolean,
@@ -455,54 +451,63 @@ class Accounts(private val app: App) {
      * U14 POST /sessions/refresh (user decision 2026-12-01): a DESKTOP session signed in by QR has no Google token to sign in again
      * silently, so it trades its valid token for a new one (90 days from now, same device and epochs, same re-auth time). The old
      * token ends at once (401 UNAUTHENTICATED, renewable — never SESSION_REVOKED, which would end the account) and keeps a pointer
-     * to its successor: when the answer was lost, the same request (old token, same Idempotency-Key) within
-     * [SessionPolicy.REFRESH_REPLAY_WINDOW] replays the stored answer (sealed, it carries the token) instead of minting another
-     * one; nothing else accepts the old token. Other platforms 403 SESSION_REFRESH_UNSUPPORTED (Android signs in again with
-     * Google); at most [SessionPolicy.REFRESH_PER_HOUR] per device.
+     * to its successor. A lost answer: the same request (old token, same Idempotency-Key) within
+     * [SessionPolicy.REFRESH_REPLAY_WINDOW] gets the same answer again, kept for that only on the old row — sealed and bound to
+     * that row and key, cleared by Housekeeping after the window — never in `action_receipts` (Q1 review 1/3: a receipt is the
+     * account's for 30 days, not this session's). Every other call with a valid token rotates. Other platforms 403
+     * SESSION_REFRESH_UNSUPPORTED (Android signs in again with Google); at most [SessionPolicy.REFRESH_PER_HOUR] per device.
+     * Returns the answer's JSON and whether it was replayed.
      */
-    suspend fun refreshSession(bearer: String?, key: String?, requestHash: String, requestId: String): Stored {
+    suspend fun refreshSession(bearer: String?, key: String?, requestId: String): Pair<String, Boolean> {
         if (bearer == null || bearer.length !in 20..200) unauthorized()
+        val idemKey = requireIdempotencyKey(key)
         val hash = Crypto.sha256Hex(bearer)
+        val keyHash = Crypto.sha256Hex(idemKey)
         val now = clock.now()
         return app.db.tx {
             val s = sqlQuery(
-                """SELECT s.id, s.user_id, s.device_id, s.session_epoch, s.account_epoch, s.reauth_at, s.revoked_at, s.expires_at, s.rotated_to, d.platform
+                """SELECT s.id, s.user_id, s.device_id, s.session_epoch, s.account_epoch, s.reauth_at, s.revoked_at, s.expires_at, s.rotated_to,
+                          s.rotated_key_hash, s.rotated_grant, d.platform
                    FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
                    WHERE s.token_hash = ? AND s.kind = 'NATIVE' AND d.revoked_at IS NULL AND d.session_epoch = s.session_epoch
                      AND u.account_epoch = s.account_epoch AND u.deletion_status = 'ACTIVE'
                    FOR UPDATE OF s""", hash,
             ) { rs ->
                 RefreshRow(rs.uuid("id")!!, rs.uuid("user_id")!!, rs.uuid("device_id")!!, rs.getLong("session_epoch"), rs.getLong("account_epoch"),
-                    rs.instant("reauth_at"), rs.instant("revoked_at"), rs.instant("expires_at")!!, rs.uuid("rotated_to"), Platform.valueOf(rs.getString("platform")))
+                    rs.instant("reauth_at"), rs.instant("revoked_at"), rs.instant("expires_at")!!, rs.uuid("rotated_to"), rs.getString("rotated_key_hash"),
+                    rs.getBytes("rotated_grant"), Platform.valueOf(rs.getString("platform")))
             }.singleOrNull() ?: refused(hash, SessionKind.NATIVE)
             val revokedAt = s.revokedAt
             when {
                 revokedAt == null && s.expiresAt > now -> {
                     if (s.platform != Platform.DESKTOP) forbidden("SESSION_REFRESH_UNSUPPORTED")
-                    idempotent(s.userId, key, requestHash, now, app.keys.receipt, requestId) {
-                        if (!app.limiter.tryHit("session-refresh:${s.deviceId}", SessionPolicy.REFRESH_PER_HOUR, 1.hours)) tooMany()
-                        val (newId, token) = newSession(s.userId, s.deviceId, SessionKind.NATIVE, s.sessionEpoch, s.accountEpoch, now, s.reauthAt)
-                        Sessions.update({ Sessions.id eq s.id }) { it[Sessions.revokedAt] = now; it[rotatedTo] = newId }
-                        audit(app, requestId, "SESSION_REFRESH", s.userId, "device", s.deviceId.toString(), "OK")
-                        Stored(HttpStatusCode.OK, encode(SessionGrant(s.userId.toString(), s.deviceId.toString(), token, s.sessionEpoch, now + SessionPolicy.NATIVE_TTL)))
+                    if (!app.limiter.tryHit("session-refresh:${s.deviceId}", SessionPolicy.REFRESH_PER_HOUR, 1.hours)) tooMany()
+                    val (newId, token) = newSession(s.userId, s.deviceId, SessionKind.NATIVE, s.sessionEpoch, s.accountEpoch, now, s.reauthAt)
+                    val answer = encode(SessionGrant(s.userId.toString(), s.deviceId.toString(), token, s.sessionEpoch, now + SessionPolicy.NATIVE_TTL))
+                    Sessions.update({ Sessions.id eq s.id }) {
+                        it[Sessions.revokedAt] = now; it[rotatedTo] = newId; it[rotatedKeyHash] = keyHash
+                        it[rotatedGrant] = Crypto.encrypt(app.keys.sessionReplay, answer, refreshAad(s.id, keyHash))
                     }
+                    audit(app, requestId, "SESSION_REFRESH", s.userId, "device", s.deviceId.toString(), "OK")
+                    answer to false
                 }
-                // Replay only: the successor must still be the device's live session and the receipt this very request's.
-                s.rotatedTo != null && revokedAt != null && now - revokedAt <= SessionPolicy.REFRESH_REPLAY_WINDOW && key != null &&
+                // Replay only: this very row's refresh, this very key, its successor still the device's live session.
+                s.rotatedTo != null && revokedAt != null && now - revokedAt <= SessionPolicy.REFRESH_REPLAY_WINDOW && s.rotatedGrant != null &&
+                    s.rotatedKeyHash != null && Crypto.constantTimeEquals(s.rotatedKeyHash, keyHash) &&
                     sqlQuery("SELECT 1 FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?", s.rotatedTo, now) { true }.isNotEmpty() -> {
-                    val receipt = Receipts.selectAll().where { (Receipts.userId eq s.userId) and (Receipts.idemKey eq key) }.singleOrNull()
-                    val status = receipt?.get(Receipts.responseStatus)
-                    if (receipt == null || status == null || receipt[Receipts.requestHash] != requestHash) unauthorized()
-                    val body = ReceiptSeal.open(app.keys.receipt, s.userId, key, receipt[Receipts.responseBody] ?: "") ?: unauthorized()
-                    Stored(HttpStatusCode.fromValue(status), body, replayed = true)
+                    val answer = runCatching { Crypto.decrypt(app.keys.sessionReplay, s.rotatedGrant, refreshAad(s.id, keyHash)) }.getOrNull() ?: unauthorized()
+                    answer to true
                 }
                 else -> refused(hash, SessionKind.NATIVE)
             }
         }
     }
 
+    private fun refreshAad(sessionId: UUID, keyHash: String) = "session_refresh:v1\n$sessionId\n$keyHash".encodeToByteArray()
+
     private class RefreshRow(val id: UUID, val userId: UUID, val deviceId: UUID, val sessionEpoch: Long, val accountEpoch: Long, val reauthAt: Instant?,
-                             val revokedAt: Instant?, val expiresAt: Instant, val rotatedTo: UUID?, val platform: Platform)
+                             val revokedAt: Instant?, val expiresAt: Instant, val rotatedTo: UUID?, val rotatedKeyHash: String?, val rotatedGrant: ByteArray?,
+                             val platform: Platform)
 
     /**
      * POST /sessions/reauth (PRD 7.2 최근 재인증): the window is measured from the token's auth_time (the actual Google

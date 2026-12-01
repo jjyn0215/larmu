@@ -3,7 +3,6 @@ package app.larmu.server.service
 import app.larmu.server.Crypto
 import app.larmu.server.db.DevicePairings
 import app.larmu.server.db.Devices
-import app.larmu.server.db.Users
 import app.larmu.server.db.sqlQuery
 import app.larmu.server.db.sqlUpdate
 import app.larmu.server.db.uuid
@@ -50,27 +49,35 @@ object PairingPolicy {
     val TTL = 2.minutes
     /** Housekeeping deletes a pairing this long after it was made (PRD 8 후보: `device_pairings` 보존 24시간). */
     val RETENTION = 24.hours
-    /** Pairings made from one address per 10 minutes, and open ones (not ended, not expired) per address at a time. */
-    const val CREATE_PER_IP = 10
-    const val OPEN_PER_IP = 3
+    /**
+     * Per requesting network (IPv4 address, IPv6 /64 — a host cannot step around them by rotating its own IPv6 addresses, Q1
+     * review 4): pairings made per 10 minutes, open ones (not ended, not expired) at a time, and the PC's calls without a session
+     * (status, complete, cancel) per 10 minutes, counted before any database read.
+     */
+    const val CREATE_PER_NETWORK = 10
+    const val OPEN_PER_NETWORK = 3
+    const val PC_CALLS_PER_NETWORK = 300
     /** Previews and approvals (and rejections) per approving account per 10 minutes. */
     const val APPROVER_PER_10_MINUTES = 10
-    /** Longest long-poll; status reads of one pairing over its lifetime. */
+    /** Longest long-poll; status reads of one pairing over its lifetime; long-polls of one pairing at a time (Q1 review 2). */
     const val MAX_WAIT_SECONDS = 25
     const val POLLS_PER_PAIRING = 120
+    const val WAITS_PER_PAIRING = 2
     /** A long-poll re-reads at least this often (expiry, a wake from another path). */
     val RECHECK = 5.seconds
 }
 
 private val OPEN = listOf(PairingState.PENDING, PairingState.SCANNED, PairingState.APPROVED).map { it.name }
+private val ENDED = setOf(PairingState.REJECTED, PairingState.CONSUMED, PairingState.EXPIRED)
 private val random = SecureRandom()
 
 /**
  * In-process wake-ups for pairing long-polls (one JVM, PRD 6.2): a state change calls [wake] after its commit, waiters of that
- * pairing re-read. At most [max] waits at a time across the server (separate from the SSE limit); past that a poll answers at
- * once with the state as it is, and the PC polls again a little later.
+ * pairing re-read. At most [max] waits at a time across the server (separate from the SSE limit) and [perPairing] for one
+ * pairing, so one pairing cannot hold the server's waits (Q1 review 2); past either a poll answers at once with the state as it
+ * is, and the PC polls again a little later.
  */
-class PairingWaits(private val max: Int) {
+class PairingWaits(private val max: Int, private val perPairing: Int = PairingPolicy.WAITS_PER_PAIRING) {
     private class Slot { val version = MutableStateFlow(0L); var users = 0 }
     private val slots = HashMap<UUID, Slot>()
     private val active = AtomicInteger()
@@ -82,8 +89,11 @@ class PairingWaits(private val max: Int) {
     /** [check] now and after every [wake] of [id] (and every [PairingPolicy.RECHECK]) until it gives a value or [timeout] passes. */
     suspend fun <T : Any> await(id: UUID, timeout: Duration, check: suspend () -> T?): T? {
         if (timeout <= Duration.ZERO) return check()
-        if (active.incrementAndGet() > max) { active.decrementAndGet(); return check() }
-        val slot = synchronized(slots) { slots.getOrPut(id) { Slot() }.also { it.users++ } }
+        val slot = synchronized(slots) {
+            val existing = slots[id]
+            if ((existing?.users ?: 0) >= perPairing || active.get() >= max) null
+            else (existing ?: Slot().also { slots[id] = it }).also { it.users++; active.incrementAndGet() }
+        } ?: return check()
         try {
             var result: T? = null
             withTimeoutOrNull(timeout) {
@@ -116,10 +126,13 @@ class PairingWaits(private val max: Int) {
 class Pairings(private val app: App, private val accounts: Accounts) {
     private val clock get() = app.clock
 
-    /** POST /pairings: [ipRef]/[netRef] are keyed references of the caller's address and network, never the address. */
+    /**
+     * POST /pairings: [ipRef]/[netRef] are keyed references of the caller's address and network, never the address. The limits
+     * are the network's ([PairingPolicy.CREATE_PER_NETWORK], [PairingPolicy.OPEN_PER_NETWORK]).
+     */
     suspend fun create(req: PairingCreate, ipRef: String, netRef: String, requestId: String): PairingCreated {
+        if (!app.limiter.tryHit("pairing-create:$netRef", PairingPolicy.CREATE_PER_NETWORK, 10.minutes)) tooMany()
         if (req.platform != Platform.DESKTOP) badRequest("PAIRING_PLATFORM_UNSUPPORTED")
-        if (!app.limiter.tryHit("pairing-create:$ipRef", PairingPolicy.CREATE_PER_IP, 10.minutes)) tooMany()
         // The same checks as a device sign-in now, so a PC learns of a bad request before anyone scans; a bad name is dropped (G3).
         val login = DeviceLogin.of(req.installationId, req.platform, req.capabilities, req.engineVersion, req.planAlgorithmVersion, req.tzdbVersion,
             req.schemaVersion, req.appVersion, req.osVersion, req.displayName, strictName = false, alarmEnabled = null, pushToken = null, pushEnvironment = null)
@@ -133,12 +146,12 @@ class Pairings(private val app: App, private val accounts: Accounts) {
         val now = clock.now()
         val expires = now + PairingPolicy.TTL
         return app.db.tx {
-            // One address at a time, so concurrent requests cannot both pass the open-pairings count.
-            sqlQuery("SELECT pg_advisory_xact_lock(hashtext(?))", "pairing:$ipRef") { }
+            // One network at a time, so concurrent requests cannot both pass the open-pairings count.
+            sqlQuery("SELECT pg_advisory_xact_lock(hashtext(?))", "pairing:$netRef") { }
             val open = DevicePairings.selectAll().where {
-                (DevicePairings.requesterIpRef eq ipRef) and (DevicePairings.status inList OPEN) and (DevicePairings.expiresAt greater now)
+                (DevicePairings.requesterNetRef eq netRef) and (DevicePairings.status inList OPEN) and (DevicePairings.expiresAt greater now)
             }.count()
-            if (open >= PairingPolicy.OPEN_PER_IP) tooMany()
+            if (open >= PairingPolicy.OPEN_PER_NETWORK) tooMany()
             DevicePairings.insert {
                 it[DevicePairings.id] = id; it[qrTokenHash] = tokenHash(qrToken); it[pollSecretHash] = Crypto.sha256Hex(pollSecret)
                 it[DevicePairings.code] = code; it[codeChoices] = choices.joinToString(","); it[status] = PairingState.PENDING.name
@@ -154,16 +167,21 @@ class Pairings(private val app: App, private val accounts: Accounts) {
     }
 
     /**
-     * GET /pairings/{id} (PC): the state once it is not [seen], or after [wait] with the state as it is. A closed pairing (expired
-     * or used) is 410 PAIRING_EXPIRED; REJECTED is answered (the PC then shows a new QR).
+     * GET /pairings/{id} (PC, [netRef] its network): the state once it is not [seen], or after [wait] with the state as it is. A
+     * state other than [seen], or an ended one, is answered at once without waiting. A closed pairing (expired or used) is 410
+     * PAIRING_EXPIRED; REJECTED is answered (the PC then shows a new QR).
      */
-    suspend fun status(id: UUID, secret: String?, seen: PairingState, wait: Duration): PairingStatus {
+    suspend fun status(id: UUID, secret: String?, seen: PairingState, wait: Duration, netRef: String): PairingStatus {
+        limitRequester(netRef)
         val first = app.db.tx(readOnly = true) { requester(id, secret, forUpdate = false) }
         if (!app.limiter.tryHit("pairing-poll:$id", PairingPolicy.POLLS_PER_PAIRING, PairingPolicy.TTL + 1.minutes)) tooMany()
-        val remaining = first[DevicePairings.expiresAt] - clock.now() + 1.seconds
-        val row = app.pairingWaits.await(id, minOf(wait, remaining)) {
-            app.db.tx(readOnly = true) { requester(id, secret, forUpdate = false) }.takeIf { it.state() != seen }
-        } ?: app.db.tx(readOnly = true) { requester(id, secret, forUpdate = false) }
+        val now = first.state()
+        val row = if (now != seen || now in ENDED) first else {
+            val remaining = first[DevicePairings.expiresAt] - clock.now() + 1.seconds
+            app.pairingWaits.await(id, minOf(wait, remaining)) {
+                app.db.tx(readOnly = true) { requester(id, secret, forUpdate = false) }.takeIf { it.state() != seen }
+            } ?: app.db.tx(readOnly = true) { requester(id, secret, forUpdate = false) }
+        }
         val state = row.state()
         if (state == PairingState.EXPIRED || state == PairingState.CONSUMED) gone("PAIRING_EXPIRED")
         return PairingStatus(state, row[DevicePairings.expiresAt])
@@ -226,11 +244,12 @@ class Pairings(private val app: App, private val accounts: Accounts) {
             audit(app, requestId, "PAIRING_REJECT", p.userId, "pairing", id.toString(), "CODE_MISMATCH")
             return Approval(id, null, codeMismatch = true)
         }
+        // Receiving on is counted under the user row lock (as every device login); the installation is checked either way, so an
+        // approval never stands that the completion would refuse (Q1 review 6).
+        if (req.alarmEnabled) with(accounts) { activeUserById(p.userId) } ?: forbidden("ACCOUNT_DELETION_PENDING")
+        val existing = Devices.selectAll().where { (Devices.userId eq p.userId) and (Devices.installationId eq row[DevicePairings.installationId]) }.singleOrNull()
+        if (existing != null && existing[Devices.platform] != row[DevicePairings.platform]) conflict("PLATFORM_MISMATCH")
         if (req.alarmEnabled) {
-            val user = with(accounts) { activeUserById(p.userId) } ?: forbidden("ACCOUNT_DELETION_PENDING")
-            check(user[Users.id] == p.userId)
-            val existing = Devices.selectAll().where { (Devices.userId eq p.userId) and (Devices.installationId eq row[DevicePairings.installationId]) }.singleOrNull()
-            if (existing != null && existing[Devices.platform] != row[DevicePairings.platform]) conflict("PLATFORM_MISMATCH")
             val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
             if (!wasAlarm && !with(accounts) { alarmSlotFree(p.userId, existing?.get(Devices.id)) }) policy("DEVICE_LIMIT_EXCEEDED")
         }
@@ -249,7 +268,12 @@ class Pairings(private val app: App, private val accounts: Accounts) {
      * revoked). If the plan filled up since the approval, it signs in without receiving rather than failing. The session token is
      * only in this answer; the pairing is CONSUMED.
      */
-    suspend fun complete(id: UUID, secret: String?, requestId: String): DeviceLoginResponse = app.db.tx {
+    suspend fun complete(id: UUID, secret: String?, netRef: String, requestId: String): DeviceLoginResponse {
+        limitRequester(netRef)
+        return app.db.tx { completeLocked(id, secret, requestId) }
+    }
+
+    private fun Transaction.completeLocked(id: UUID, secret: String?, requestId: String): DeviceLoginResponse {
         val row = requester(id, secret, forUpdate = true)
         val now = clock.now()
         when (row.state(now)) {
@@ -258,6 +282,9 @@ class Pairings(private val app: App, private val accounts: Accounts) {
             else -> gone("PAIRING_EXPIRED")
         }
         val userId = row[DevicePairings.approverUserId]!!
+        // The account row first (locked, as every device login): an account-wide sign-out waits for it or has already ended the
+        // approving session below (Q1 review 6).
+        val user = with(accounts) { activeUserById(userId) } ?: gone("PAIRING_EXPIRED")
         // The approval stands only while the phone session that gave it does (not signed out, removed or account-wide ended).
         val approverLive = sqlQuery(
             """SELECT 1 FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
@@ -266,7 +293,6 @@ class Pairings(private val app: App, private val accounts: Accounts) {
             row[DevicePairings.approverSessionId], userId, now,
         ) { true }.isNotEmpty()
         if (!approverLive) gone("PAIRING_EXPIRED")
-        val user = with(accounts) { activeUserById(userId) } ?: gone("PAIRING_EXPIRED")
         val reg = ProtocolJson.strict.decodeFromString(PairingCreate.serializer(), row[DevicePairings.registration])
         val login = DeviceLogin.of(reg.installationId, reg.platform, reg.capabilities, reg.engineVersion, reg.planAlgorithmVersion, reg.tzdbVersion,
             reg.schemaVersion, reg.appVersion, reg.osVersion, reg.displayName, strictName = false, alarmEnabled = row[DevicePairings.alarmEnabled]!!,
@@ -277,13 +303,13 @@ class Pairings(private val app: App, private val accounts: Accounts) {
         }
         check(changed == 1) { "pairing changed under its lock" }
         audit(app, requestId, "PAIRING_COMPLETE", userId, "pairing", id.toString(), if (response.device.alarmEnabled) "ALARM_ON" else "ALARM_OFF")
-        response
+        return response
     }
 
     /** POST /pairings/{id}/cancel by the PC (poll secret): ends an open pairing; a used one is 410, an ended one stays as it is. */
-    suspend fun cancelByRequester(id: UUID, secret: String?, requestId: String) = app.db.tx {
-        val row = requester(id, secret, forUpdate = true)
-        cancel(row, "BY_REQUESTER", null, requestId)
+    suspend fun cancelByRequester(id: UUID, secret: String?, netRef: String, requestId: String) {
+        limitRequester(netRef)
+        app.db.tx { cancel(requester(id, secret, forUpdate = true), "BY_REQUESTER", null, requestId) }
     }
 
     /** POST /pairings/{id}/cancel by the phone that scanned it (its rejection); any other account 404. */
@@ -317,6 +343,11 @@ class Pairings(private val app: App, private val accounts: Accounts) {
     /** U16: who may preview, approve or reject — an Android native session today (others 403 PAIRING_APPROVER_UNSUPPORTED). */
     private fun requireApprover(p: Principal) {
         if (p.kind != SessionKind.NATIVE || p.platform != Platform.ANDROID) forbidden("PAIRING_APPROVER_UNSUPPORTED")
+    }
+
+    /** The PC's calls without a session, per network, before any database read (Q1 review 4). */
+    private fun limitRequester(netRef: String) {
+        if (!app.limiter.tryHit("pairing-pc:$netRef", PairingPolicy.PC_CALLS_PER_NETWORK, 10.minutes)) tooMany()
     }
 
     private fun limitApprover(p: Principal) {

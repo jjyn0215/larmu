@@ -1,6 +1,7 @@
 package app.larmu.server
 
 import app.larmu.server.db.sqlQuery
+import app.larmu.server.service.PairingPolicy
 import app.larmu.server.worker.Housekeeping
 import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.DeviceLoginResponse
@@ -286,6 +287,9 @@ class PairingTest {
             val q = create(installation = "install-ann-1")
             ann.preview(q).expect(OK)
             ann.approve(q).expect(Conflict, "PLATFORM_MISMATCH")
+            // Also without alarms (Q1 review 6): no approval stands that the completion would refuse.
+            ann.approve(q, alarm = false).expect(Conflict, "PLATFORM_MISMATCH")
+            complete(q).expect(Conflict, "PAIRING_NOT_APPROVED")
         }
     }
 
@@ -333,11 +337,61 @@ class PairingTest {
             env.clock.advance(5.minutes)
             assertEquals(Created, attempt())
 
+            // Per network (Q1 review 4): a host rotating its IPv6 addresses within its /64 is one requester.
+            val v6 = (1..11).map { i -> call(HttpMethod.Post, "/pairings", pc(installation = "pc-install-v6$i"), idem = null, extra = mapOf("X-Forwarded-For" to "2001:db8:7:7::$i")).status }
+            assertEquals(listOf(Created, Created, Created), v6.take(3)); assertTrue(v6.drop(3).all { it == TooManyRequests }, "open pairings per /64: $v6")
+            env.clock.advance(11.minutes)
+
             // Ten previews/approvals per approving account per 10 minutes.
             val ann = user("ann")
             val p = create(address = "198.51.100.21")
             val previews = (1..11).map { ann.preview(p).status }
             assertEquals(10, previews.count { it == OK }); assertEquals(TooManyRequests, previews.last())
+        }
+    }
+
+    /** Q1 review 4: the PC's calls without a session are counted per network before any database read (unknown IDs too). */
+    @Test fun pcCallsWithoutASessionAreLimitedPerNetwork() = TestEnv().use { env ->
+        env.http {
+            val addr = mapOf("X-Forwarded-For" to "203.0.113.99", "Authorization" to "Pairing ${"S".repeat(43)}")
+            val statuses = (1..PairingPolicy.PC_CALLS_PER_NETWORK).map { call(HttpMethod.Get, "/pairings/${java.util.UUID.randomUUID()}", extra = addr).status }
+            assertTrue(statuses.all { it == NotFound }, "${statuses.toSet()}")
+            call(HttpMethod.Get, "/pairings/${java.util.UUID.randomUUID()}", extra = addr).expect(TooManyRequests)
+            call(HttpMethod.Post, "/pairings/${java.util.UUID.randomUUID()}/complete", "", idem = null, extra = addr).expect(TooManyRequests)
+            call(HttpMethod.Post, "/pairings/${java.util.UUID.randomUUID()}/cancel", "", idem = null, extra = addr).expect(TooManyRequests)
+            // Another network is not affected.
+            call(HttpMethod.Get, "/pairings/${java.util.UUID.randomUUID()}", extra = addr + ("X-Forwarded-For" to "198.51.100.99")).expect(NotFound)
+        }
+    }
+
+    /** Q1 review 2: one pairing holds at most two waits; an ended state or one the PC has not seen answers without waiting. */
+    @Test fun onePairingCannotHoldTheWaits() = TestEnv().use { env ->
+        env.http {
+            val p = create()
+            val timed = coroutineScope {
+                val waits = (1..2).map { async { val t = TimeSource.Monotonic.markNow(); status(p, wait = 3).expect(OK); t.elapsedNow() } }
+                delay(400)
+                val third = TimeSource.Monotonic.markNow().let { t -> status(p, wait = 3).expect(OK); t.elapsedNow() }
+                waits.awaitAll() + third
+            }
+            assertTrue(timed[0] >= 2.seconds && timed[1] >= 2.seconds, "the first two wait: $timed")
+            assertTrue(timed[2] < 2.seconds, "the third answers at once: $timed")
+            call(HttpMethod.Post, "/pairings/${p.pairingId}/cancel", "", idem = null, extra = mapOf("Authorization" to "Pairing ${p.pollSecret}")).expect(NoContent)
+            val t = TimeSource.Monotonic.markNow()
+            assertEquals(PairingState.REJECTED, status(p, seen = PairingState.REJECTED, wait = 5).expect(OK).decode<PairingStatus>().status)
+            assertTrue(t.elapsedNow() < 2.seconds, "an ended pairing is answered without waiting")
+        }
+    }
+
+    /** Q1 review 5: per-pairing and per-network limiter keys go once their window has passed. */
+    @Test fun limiterKeysArePruned() = TestEnv().use { env ->
+        env.http {
+            val p = create()
+            status(p).expect(OK)
+            assertTrue(env.app.limiter.keys >= 3, "create, PC calls, polls")
+            env.clock.advance(25.hours)
+            Housekeeping(env.app, env.api.rights, null).runOnce()
+            assertEquals(0, env.app.limiter.keys)
         }
     }
 
@@ -378,12 +432,17 @@ class PairingTest {
             assertEquals("true", replay.headers["Idempotency-Replayed"])
             assertEquals(grant.sessionToken, replay.decode<SessionGrant>().sessionToken)
             pc.post("/sessions/refresh", "", idem = newKey()).expect(Unauthorized)
+            // Q1 review 3: never an action receipt (30 days); kept sealed on the old row only, and only for the window.
+            assertEquals(0, env.count("SELECT count(*) FROM action_receipts"))
+            val sealed = env.db.blockingTx { sqlQuery("SELECT rotated_grant FROM sessions WHERE rotated_grant IS NOT NULL") { it.getBytes(1) } }
+            assertEquals(1, sealed.size); assertFalse(grant.sessionToken in String(sealed.single(), Charsets.ISO_8859_1))
             env.clock.advance(3.minutes)
+            Housekeeping(env.app, env.api.rights, null).runOnce()
+            assertEquals(0, env.count("SELECT count(*) FROM sessions WHERE rotated_grant IS NOT NULL"), "cleared after the window")
             pc.post("/sessions/refresh", "", idem = key).expect(Unauthorized)
             renewed.get("/devices").expect(OK)
             assertEquals(1, env.count("SELECT count(*) FROM sessions WHERE revoked_at IS NULL AND device_id = ?::uuid", pc.deviceId))
-            // The receipt holds the token sealed, never in clear.
-            assertEquals(0, env.count("SELECT count(*) FROM action_receipts WHERE response_body LIKE ?", "%${grant.sessionToken}%"))
+            renewed.post("/sessions/refresh", "", idem = null).expect(io.ktor.http.HttpStatusCode.BadRequest, "IDEMPOTENCY_KEY_REQUIRED")
 
             // Android signs in again with Google instead; a removed PC cannot refresh.
             val phone = login("ann")
@@ -391,6 +450,30 @@ class PairingTest {
             phone.delete("/devices/${pc.deviceId}").expect(NoContent)
             renewed.post("/sessions/refresh", "").expect(Unauthorized, "SESSION_REVOKED")
             call(HttpMethod.Post, "/sessions/refresh", "").expect(Unauthorized)
+        }
+    }
+
+    /**
+     * Q1 review 1: a replay is this very session's and key's — another PC of the account using the same key gets its own rotation,
+     * each old token replays only its own answer, and a live token reusing a past key rotates instead of replaying.
+     */
+    @Test fun aRefreshReplayIsBoundToItsSession() = TestEnv().use { env ->
+        env.http {
+            user("ann")
+            val a = login("ann", installation = "pc-install-000a", platform = "DESKTOP")
+            val b = login("ann", installation = "pc-install-000b", platform = "DESKTOP")
+            val key = newKey()
+            val ga = a.post("/sessions/refresh", "", idem = key).expect(OK).decode<SessionGrant>()
+            val rb = b.post("/sessions/refresh", "", idem = key).expect(OK)
+            assertNull(rb.headers["Idempotency-Replayed"], "B rotates, it does not get A's answer")
+            val gb = rb.decode<SessionGrant>()
+            assertEquals(b.deviceId, gb.deviceId); assertNotEquals(ga.sessionToken, gb.sessionToken)
+            assertEquals(gb.sessionToken, b.post("/sessions/refresh", "", idem = key).expect(OK).decode<SessionGrant>().sessionToken)
+            assertEquals(ga.sessionToken, a.post("/sessions/refresh", "", idem = key).expect(OK).decode<SessionGrant>().sessionToken)
+            // A's new token with the same (past) key: a fresh rotation.
+            val again = Actor(this, "ann", a.userId, a.deviceId, token = ga.sessionToken).post("/sessions/refresh", "", idem = key).expect(OK)
+            assertNull(again.headers["Idempotency-Replayed"])
+            assertNotEquals(ga.sessionToken, again.decode<SessionGrant>().sessionToken)
         }
     }
 

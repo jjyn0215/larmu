@@ -319,12 +319,12 @@ private fun Route.deviceRoutes(api: Api) {
     }
     post("/sessions/refresh") {
         // U14: a DESKTOP session trades its token for a new one; the handler authenticates itself (a lost answer is replayed for
-        // the old token with the same Idempotency-Key, see Accounts.refreshSession).
-        val body = call.receiveBody()
+        // the old token with the same Idempotency-Key from the old session row, see Accounts.refreshSession — no receipt).
+        call.receiveBody() // no body; read so an oversized one is refused like elsewhere
         val bearer = call.request.headers[HttpHeaders.Authorization]?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
-        val stored = api.accounts.refreshSession(bearer, call.request.headers["Idempotency-Key"], requestHash(call.request.httpMethod.value, call.request.uri, body), call.requestId)
-        if (stored.replayed) call.response.header("Idempotency-Replayed", "true")
-        call.respondRaw(stored.body, stored.status)
+        val (answer, replayed) = api.accounts.refreshSession(bearer, call.request.headers["Idempotency-Key"], call.requestId)
+        if (replayed) call.response.header("Idempotency-Replayed", "true")
+        call.respondRaw(answer, HttpStatusCode.OK)
     }
     post("/sessions/revoke") {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<SessionRevokeRequest>(body.ifBlank { "{}" })
@@ -512,7 +512,7 @@ private fun Route.pairingRoutes(api: Api) {
         val q = call.request.queryParameters
         val wait = q["wait"]?.let { w -> w.toIntOrNull()?.takeIf { it in 0..PairingPolicy.MAX_WAIT_SECONDS } ?: badRequest("INVALID_WAIT") } ?: 0
         val seen = q["seen"]?.let { v -> PairingState.entries.firstOrNull { it.name == v } ?: badRequest("INVALID_SEEN") } ?: PairingState.PENDING
-        call.respondJson(api.pairings.status(pairingId, call.pairingSecret(), seen, wait.seconds))
+        call.respondJson(api.pairings.status(pairingId, call.pairingSecret(), seen, wait.seconds, call.clientNetworkRef(app)))
     }
     post("/pairings/preview") {
         val p = call.principal(api); val req = decodeStrict<PairingToken>(call.receiveBody())
@@ -534,13 +534,13 @@ private fun Route.pairingRoutes(api: Api) {
     }
     post("/pairings/{id}/complete") {
         val pairingId = id()
-        call.respondJson(api.pairings.complete(pairingId, call.pairingSecret(), call.requestId), HttpStatusCode.Created)
+        call.respondJson(api.pairings.complete(pairingId, call.pairingSecret(), call.clientNetworkRef(app), call.requestId), HttpStatusCode.Created)
     }
     post("/pairings/{id}/cancel") {
         val pairingId = id()
         val secret = call.pairingSecret()
         if (secret != null) {
-            api.pairings.cancelByRequester(pairingId, secret, call.requestId)
+            api.pairings.cancelByRequester(pairingId, secret, call.clientNetworkRef(app), call.requestId)
             call.respondText("", status = HttpStatusCode.NoContent)
         } else {
             val p = call.principal(api)

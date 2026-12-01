@@ -73,6 +73,9 @@ object Sessions : Table("sessions") {
     val revokedReason = text("revoked_reason").nullable()
     /** V9 (U14): the session that replaced this one through `POST /sessions/refresh`; set together with [revokedAt]. */
     val rotatedTo = uuid("rotated_to").nullable()
+    /** V9 (U14): SHA-256 of that refresh's Idempotency-Key, and its answer sealed for a lost-answer replay (cleared after 2 minutes). */
+    val rotatedKeyHash = text("rotated_key_hash").nullable()
+    val rotatedGrant = binary("rotated_grant").nullable()
     override val primaryKey = PrimaryKey(id)
 }
 

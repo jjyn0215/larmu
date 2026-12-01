@@ -105,5 +105,7 @@ class Keys(master: ByteArray) {
     val receipt: ByteArray = Crypto.hmac(master, "receipt-aes-v1")
     /** M10 QR sign-in: lookup HMAC of pairing QR tokens (like [invite]). */
     val pairing: ByteArray = Crypto.hmac(master, "pairing-token-v1")
+    /** U14: AES-GCM of a refreshed session's answer, kept 2 minutes on the old session row for a lost-answer replay. */
+    val sessionReplay: ByteArray = Crypto.hmac(master, "session-refresh-replay-v1")
     override fun toString() = "Keys(<redacted>)"
 }

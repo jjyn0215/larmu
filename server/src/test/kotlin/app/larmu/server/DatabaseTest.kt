@@ -272,7 +272,8 @@ class DatabaseTest {
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
-            assertEquals(listOf<Any?>(null), db.blockingTx { sqlQuery("SELECT rotated_to FROM sessions") { it.getObject(1) } })
+            assertEquals(listOf<Any?>(null, null, null), db.blockingTx { sqlQuery("SELECT rotated_to, rotated_key_hash, rotated_grant FROM sessions") {
+                listOf(it.getObject(1), it.getObject(2), it.getObject(3)) }.single() })
             fun insert(code: String = "07", choices: String = "07,41,93", status: String = "PENDING", platform: String = "DESKTOP", ttl: String = "2 minutes",
                        approver: String = "NULL") = runCatching {
                 db.blockingTx {

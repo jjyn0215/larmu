@@ -183,9 +183,9 @@ fun Transaction.unsealReceipts(key: ByteArray): Pair<Int, Int> {
  * stored sealed ([ReceiptSeal]); one that can no longer be opened answers 410 IDEMPOTENCY_RECEIPT_UNREADABLE, never a re-run.
  */
 fun Transaction.idempotent(
-    userId: UUID, key: String?, requestHash: String, now: Instant, receiptKey: ByteArray, requestId: String?, op: Transaction.() -> Stored,
+    userId: UUID, idempotencyKey: String?, requestHash: String, now: Instant, receiptKey: ByteArray, requestId: String?, op: Transaction.() -> Stored,
 ): Stored {
-    if (key == null || !KEY_PATTERN.matches(key)) badRequest("IDEMPOTENCY_KEY_REQUIRED")
+    val key = requireIdempotencyKey(idempotencyKey)
     val inserted = Receipts.insertIgnore {
         it[Receipts.userId] = userId; it[idemKey] = key; it[Receipts.requestHash] = requestHash; it[createdAt] = now
     }.insertedCount
@@ -207,31 +207,56 @@ fun Transaction.idempotent(
     return result
 }
 
+/** A usable Idempotency-Key (PRD 7.2), else 400 IDEMPOTENCY_KEY_REQUIRED. */
+fun requireIdempotencyKey(key: String?): String {
+    if (key == null || !KEY_PATTERN.matches(key)) badRequest("IDEMPOTENCY_KEY_REQUIRED")
+    return key
+}
+
 fun requestHash(method: String, path: String, body: String) = Crypto.sha256Hex("$method $path\n$body")
 
-/** In-memory sliding-window limiter (single JVM). Used for invite enumeration, logins and action floods (PRD 8). */
+/**
+ * In-memory sliding-window limiter (single JVM). Used for invite enumeration, logins, pairings and action floods (PRD 8). Each
+ * key remembers the longest window it was hit with, so [prune] (Housekeeping) can drop keys whose hits all lie behind it —
+ * per-pairing and per-address keys would otherwise pile up for the life of the process (Q1 review 5).
+ */
 class RateLimiter(private val clock: ServerClock) {
-    private val hits = ConcurrentHashMap<String, ArrayDeque<Long>>()
+    private class Bucket(var window: Long) { val hits = ArrayDeque<Long>() }
+    private val buckets = ConcurrentHashMap<String, Bucket>()
 
-    /** Records a hit and returns false if [limit] is already reached within [window]. */
+    /** Records a hit and returns false if [limit] is already reached within [window]. Atomic per key ([ConcurrentHashMap.compute]). */
     fun tryHit(key: String, limit: Int, window: Duration): Boolean {
         val now = clock.now().toEpochMilliseconds()
-        val deque = hits.computeIfAbsent(key) { ArrayDeque() }
-        synchronized(deque) {
-            while (deque.isNotEmpty() && deque.first() <= now - window.inWholeMilliseconds) deque.removeFirst()
-            if (deque.size >= limit) return false
-            deque.addLast(now)
-            return true
+        val span = window.inWholeMilliseconds
+        var allowed = false
+        buckets.compute(key) { _, existing ->
+            val b = existing ?: Bucket(span)
+            b.window = maxOf(b.window, span)
+            while (b.hits.isNotEmpty() && b.hits.first() <= now - span) b.hits.removeFirst()
+            allowed = b.hits.size < limit
+            if (allowed) b.hits.addLast(now)
+            b
         }
+        return allowed
     }
 
     fun count(key: String, window: Duration): Int {
         val now = clock.now().toEpochMilliseconds()
-        val deque = hits[key] ?: return 0
-        synchronized(deque) { return deque.count { it > now - window.inWholeMilliseconds } }
+        var n = 0
+        buckets.computeIfPresent(key) { _, b -> n = b.hits.count { it > now - window.inWholeMilliseconds }; b }
+        return n
     }
 
-    fun reset() = hits.clear()
+    /** Drops every key whose last hit is older than its window; returns how many keys remain. */
+    fun prune(): Int {
+        val now = clock.now().toEpochMilliseconds()
+        for (key in buckets.keys) buckets.computeIfPresent(key) { _, b -> b.takeUnless { b.hits.isEmpty() || b.hits.last() <= now - b.window } }
+        return buckets.size
+    }
+
+    val keys: Int get() = buckets.size
+
+    fun reset() = buckets.clear()
 }
 
 /** Security audit with keyed truncated references only (PRD 5.3 식별자를 축소한 보안 감사 90일). */

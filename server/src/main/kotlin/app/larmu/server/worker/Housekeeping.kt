@@ -3,6 +3,7 @@ package app.larmu.server.worker
 import app.larmu.server.db.sqlUpdate
 import app.larmu.server.service.App
 import app.larmu.server.service.Rights
+import app.larmu.server.service.SessionPolicy
 import app.larmu.server.service.expirePairings
 import app.larmu.server.service.sealLegacyReceipts
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +65,9 @@ class Housekeeping(
                 "outbox" to sqlUpdate("DELETE FROM delivery_outbox WHERE ctid IN (SELECT ctid FROM delivery_outbox WHERE status IN ('sent','dead') AND created_at < ? LIMIT 5000)", now - 7.days),
                 "occurrences" to sqlUpdate("DELETE FROM occurrences WHERE ctid IN (SELECT ctid FROM occurrences WHERE expires_at < ? LIMIT 2000)", now - 30.days),
                 "audit" to sqlUpdate("DELETE FROM audit_events WHERE ctid IN (SELECT ctid FROM audit_events WHERE at < ? LIMIT 5000)", now - 90.days),
+                // U14: a refreshed session's sealed answer is for a lost-answer replay within 2 minutes only.
+                "refreshAnswers" to sqlUpdate("UPDATE sessions SET rotated_grant = NULL WHERE rotated_grant IS NOT NULL AND revoked_at < ?",
+                    now - SessionPolicy.REFRESH_REPLAY_WINDOW),
                 "journal" to sqlUpdate("DELETE FROM revocation_journal WHERE exported_at IS NOT NULL AND at < ?", now - 90.days),
                 "inactiveDevices" to sqlUpdate(
                     "UPDATE devices SET alarm_enabled = false, push_token_cipher = NULL, push_token_hash = NULL, updated_at = ? " +
@@ -81,6 +85,8 @@ class Housekeeping(
         }
         // M10 QR sign-in: open pairings past their two minutes end as EXPIRED (audited), rows go 24 hours after they were made.
         val (pairingsExpired, pairingsDeleted) = app.db.tx { expirePairings(app) }
+        // Rate-limit keys whose window has passed (per pairing, per address): the limiter keeps nothing it no longer needs.
+        app.limiter.prune()
         val changed = (counts + mapOf("pairingsExpired" to pairingsExpired, "pairingsDeleted" to pairingsDeleted)).filterValues { it > 0 }
         if (changed.isNotEmpty() || metrics != null) log.info("housekeeping {} worker[{}] sse={}", changed, metrics, app.hub.connections.get())
     }
