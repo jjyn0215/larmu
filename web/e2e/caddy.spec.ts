@@ -152,7 +152,23 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(tunnel.headers()['strict-transport-security']).toBe('max-age=31536000');
     expect(tunnel.headers()['content-security-policy']).toContain("default-src 'self'");
     expect((await request.get(BASE + '/schedules')).headers()['strict-transport-security']).toBeUndefined();
-    for (const base of [BASE, TUNNEL]) expect((await request.get(base + '/.well-known/assetlinks.json')).status()).toBe(404);
+    for (const base of [BASE, TUNNEL]) expect((await request.get(base + '/.well-known/missing.json')).status()).toBe(404);
+  });
+
+  test('App Links: assetlinks.json is served as JSON on both sites for the release and debug packages', async ({ request }) => {
+    for (const base of [BASE, TUNNEL]) {
+      const res = await request.get(base + '/.well-known/assetlinks.json');
+      expect(res.status()).toBe(200);
+      expect(res.headers()['content-type']).toMatch(/^application\/json\b/);
+      expect(res.headers()['location']).toBeUndefined(); // Android's verifier does not follow redirects
+      const statements = (await res.json()) as { relation: string[]; target: { namespace: string; package_name: string; sha256_cert_fingerprints: string[] } }[];
+      expect(statements.map((s) => s.target.package_name).sort()).toEqual(['app.larmu', 'app.larmu.debug']);
+      for (const s of statements) {
+        expect(s.relation).toEqual(['delegate_permission/common.handle_all_urls']);
+        expect(s.target.namespace).toBe('android_app');
+        expect(s.target.sha256_cert_fingerprints.every((f) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(f))).toBe(true);
+      }
+    }
   });
 
   test('I4: the API gets one client address — CF-Connecting-IP on the tunnel site, the peer on :80 — and never the CF header itself', async ({ request }) => {
