@@ -117,9 +117,8 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
         <Icon name={d.platform === 'WEB' ? 'globe' : 'phone'} size={22} />
         <div className="grow">
           <div className="nm">{name}{d.platform === 'WEB' && d.current ? <span className="here">{t('web.thisBrowser')}</span> : null}</div>
-          {/* One fact per line (copy-diet §3 B): a browser's limit; a phone's system (its app version waits for a detail view). */}
-          {d.platform === 'WEB' ? <div className="sub">{t('web.dev.webAssist')}</div>
-            : d.osVersion ? <div className="sub">{d.osVersion}</div> : null}
+          {/* A phone's system (its app version waits for a detail view); a browser's limit is said once, by the ringing panel above. */}
+          {d.platform !== 'WEB' && d.osVersion ? <div className="sub">{d.osVersion}</div> : null}
         </div>
         <IconButton icon="edit" label={t('web.dev.renameA11y', { name })} disabled={busy.has(d.deviceId)} onClick={() => setRenaming(d)} />
       </div>

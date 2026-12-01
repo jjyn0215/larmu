@@ -983,7 +983,6 @@
   "web.dev.resyncDone": { "ko": "{name}에 다시 확인하라고 보냈어요", "en": "Asked {name} to check again" },
   "web.dev.resyncLimit": { "ko": "기기마다 10분에 3번까지 다시 보낼 수 있어요. 잠시 뒤 다시 시도해 주세요.", "en": "You can resend to a device 3 times in 10 minutes. Try again in a moment." },
   "web.dev.resyncOff": { "ko": "그 기기는 지금 알람을 받지 않아요. 목록을 다시 불러왔어요.", "en": "That device isn’t receiving alarms now. The list was reloaded." },
-  "web.dev.webAssist": { "ko": "탭이 열려 있을 때만 울려요", "en": "Rings only while the tab is open" },
   "web.empty.alarms": { "ko": "아직 일정이 없어요", "en": "No alarms yet" },
   "web.end.deleted": { "ko": "계정 삭제를 시작했어요", "en": "Account deletion started" },
   "web.end.generic": { "ko": "로그아웃됐어요", "en": "You’ve been signed out" },

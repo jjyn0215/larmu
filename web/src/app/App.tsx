@@ -18,21 +18,10 @@ import { LoginPage } from '../session/LoginPage';
 import { ConnectionBand } from '../session/ConnectionBand';
 import { ReplacedBand } from '../session/ReplacedBand';
 import { SessionProvider, useSession } from '../session/SessionProvider';
-import { installRipple } from '../theme/ripple';
-import type { Sky } from '../theme/sky';
-import { SKY_ORDER } from '../theme/sky';
-import { ThemeProvider } from '../theme/ThemeProvider';
 import { HOME, LOGIN, matchRoute, nextAfterLogin, ROUTES } from './routes';
 
-/** Development only: `?sky=day` pins the stage for screenshots and contrast checks. */
 /** The W8 scheduler loads only for a browser with ringing on (most never turn it on): its own chunk. */
 const RingRuntime = lazy(() => import('../ringing/RingRuntime').then((m) => ({ default: m.RingRuntime })));
-
-function devPhase(): Sky | undefined {
-  if (!import.meta.env.DEV) return undefined;
-  const sky = new URLSearchParams(window.location.search).get('sky');
-  return (SKY_ORDER as readonly string[]).includes(sky ?? '') ? (sky as Sky) : undefined;
-}
 
 export interface AppProps {
   lang?: Lang;
@@ -44,19 +33,17 @@ export interface AppProps {
   ringingEnv?: RingingEnv;
 }
 
-export function App({ lang, now, fetch, tokenSource, ringingEnv }: AppProps) {
-  useEffect(() => installRipple(), []);
+/** The web has one light look (design/web-v3 1안): no sky stage, theme switch or ripple any more. */
+export function App({ lang, fetch, tokenSource, ringingEnv }: AppProps) {
   return (
     <I18nProvider lang={lang}>
-      <ThemeProvider now={now} phase={devPhase()}>
-        <ToastProvider>
-          <SessionProvider fetch={fetch} tokenSource={tokenSource}>
-            <RingingEnvContext.Provider value={ringingEnv ?? null}>
-              <AppRoutes />
-            </RingingEnvContext.Provider>
-          </SessionProvider>
-        </ToastProvider>
-      </ThemeProvider>
+      <ToastProvider>
+        <SessionProvider fetch={fetch} tokenSource={tokenSource}>
+          <RingingEnvContext.Provider value={ringingEnv ?? null}>
+            <AppRoutes />
+          </RingingEnvContext.Provider>
+        </SessionProvider>
+      </ToastProvider>
     </I18nProvider>
   );
 }
@@ -156,10 +143,13 @@ export function AppRoutes() {
         <ConnectionBand />
         <ReplacedBand />
         <Suspense fallback={null}>
-          <Arrived key={route.path} path={route.path} onArrive={arrived}>
-            {/* Keyed on the account: nothing loaded for another account survives a switch. */}
-            <route.Page key={session.accountKey} route={route} />
-          </Arrived>
+          {/* A page arriving fades in (web v3: screen changes are the one motion besides menus, the peek and dialogs). */}
+          <div key={route.path} className="page-in">
+            <Arrived path={route.path} onArrive={arrived}>
+              {/* Keyed on the account: nothing loaded for another account survives a switch. */}
+              <route.Page key={session.accountKey} route={route} />
+            </Arrived>
+          </div>
         </Suspense>
       </AppShell>
     </ShellStatusContext.Provider>

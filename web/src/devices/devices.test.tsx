@@ -32,8 +32,7 @@ describe('W5 devices', () => {
     // Only this session's row is marked, beside its name; only this browser knows whether it rings (design W.webRowSub).
     expect(within(here!).getByText('이 브라우저').className).toBe('here'); // small plain words, no pill (copy-diet §2)
     expect(within(other!).queryByText('이 브라우저')).toBeNull();
-    expect(within(here!).getByText('탭이 열려 있을 때만 울려요')).toBeTruthy();
-    expect(within(other!).getByText('탭이 열려 있을 때만 울려요')).toBeTruthy();
+    expect(within(browsers).queryByText('탭이 열려 있을 때만 울려요')).toBeNull(); // said once, by the ringing panel (web v3)
     expect(within(browsers).queryByRole('switch')).toBeNull(); // a browser is no alarm device
     expect(within(here!).getByText('꺼짐')).toBeTruthy(); // its backup ringing
     expect(within(here!).getByText('지금')).toBeTruthy(); // last seen under a minute ago (not Intl's “현재 분”)

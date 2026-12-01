@@ -7,8 +7,6 @@ import type { ReactElement, ReactNode } from 'react';
 import { afterEach, beforeEach } from 'vitest';
 import { I18nProvider } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
-import type { Sky } from '../theme/sky';
-import { ThemeProvider } from '../theme/ThemeProvider';
 
 /** Media query → matches, for the next render. */
 export const media = new Map<string, boolean>();
@@ -58,14 +56,10 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-export function Providers({ children, lang = 'ko', phase = 'dawn' }: { children: ReactNode; lang?: Lang; phase?: Sky }) {
-  return (
-    <I18nProvider lang={lang}>
-      <ThemeProvider phase={phase}>{children}</ThemeProvider>
-    </I18nProvider>
-  );
+export function Providers({ children, lang = 'ko' }: { children: ReactNode; lang?: Lang }) {
+  return <I18nProvider lang={lang}>{children}</I18nProvider>;
 }
 
-export function renderUi(ui: ReactElement, { lang, phase, ...options }: { lang?: Lang; phase?: Sky } & Omit<RenderOptions, 'wrapper'> = {}) {
-  return render(ui, { wrapper: ({ children }) => <Providers lang={lang} phase={phase}>{children}</Providers>, ...options });
+export function renderUi(ui: ReactElement, { lang, ...options }: { lang?: Lang } & Omit<RenderOptions, 'wrapper'> = {}) {
+  return render(ui, { wrapper: ({ children }) => <Providers lang={lang}>{children}</Providers>, ...options });
 }

@@ -8,7 +8,6 @@ import { HelpProvider } from '../help/help';
 import { useT } from '../i18n/I18nProvider';
 import { useMobileKind } from '../platform/media';
 import { navigate } from '../router/router';
-import { SkyBackground } from '../theme/ThemeProvider';
 import { useNavLayout } from './navLayout';
 import { bannerState, useShellStatus } from './shellStatus';
 import { SideNav, type NavItem } from './SideNav';
@@ -29,8 +28,8 @@ export interface AppShellProps {
 /**
  * Page frame of the web (design/web-v2 관리 레이아웃): skip link, the top bar across the top (this browser's ringing in a few
  * words and “도움말”; up to 1023px also the menu button that opens the nav as a modal drawer), then the side nav (wide or folded
- * to icons) beside <main>, and a slot for the side peek beside <main>. The help is one dialog for every page. The sky is
- * painted behind everything.
+ * to icons) beside <main>, and a slot for the side peek beside <main>. The help is one dialog for every page. Signed in only:
+ * before signing in the pages use PublicShell.
  */
 export function AppShell({ nav, current, children, navFooter, ringSettingsPath = '/devices' }: AppShellProps) {
   const t = useT();
@@ -89,7 +88,6 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
   return (
     <HelpProvider>
       <div ref={shell} className={withNav ? 'shell' : 'shell shell-bare'} data-nav={withNav ? mode : undefined}>
-        <SkyBackground />
         <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); focusElement(main.current); }}>{t('web.skipToMain')}</a>
         <TopBar ref={banner} state={bannerState(status, mobile)} onAction={(s) => navigate(`${ringSettingsPath}?ring=${s === 'denied' ? 'fix' : 'setup'}`)} lead={nav && mode === 'drawer' ? (
           <>

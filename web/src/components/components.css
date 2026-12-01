@@ -1,18 +1,20 @@
-/* Shared components (design/final css/web.css): table, side peek, dialog, role menu. Motion from README 모션 스펙. */
+/* Shared components (design/final css/web.css, flattened by web v3): table, side peek, dialog, role menu. Motion: only menus,
+   the peek and dialogs move, 120–180ms (theme/web.css); reduced motion keeps the fades without travel. */
 
 /* ───────── Table ───────── */
 .tbl-wrap { overflow-x: auto; }
 .tbl { width: 100%; border-collapse: collapse; }
 .tbl-caption { caption-side: top; text-align: start; padding: 0 10px 8px; font-weight: 650; }
-.tbl th[scope='col'] { text-align: start; font-size: var(--fs-micro); font-weight: 600; letter-spacing: .04em; color: var(--ink-2); padding: 12px 10px; border-bottom: 1px solid var(--line); }
-.tbl td, .tbl th[scope='row'] { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; font-size: var(--fs-label); text-align: start; font-weight: inherit; }
+.tbl th[scope='col'] { text-align: start; font-size: var(--fs-caption); font-weight: 600; color: var(--w-text-2); padding: 10px 12px; border-bottom: 1px solid var(--w-line); }
+/* Rows 52px or taller: 14–16px words with room above and below. */
+.tbl td, .tbl th[scope='row'] { height: var(--w-row); padding: 10px 12px; border-bottom: 1px solid var(--w-line); vertical-align: middle; font-size: var(--w-fs-row); text-align: start; font-weight: inherit; }
 .tbl .end { text-align: end; }
 .tbl tbody tr:last-child > * { border-bottom: 0; }
-.tbl tr.sel > * { background: var(--line); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.tbl tr.sel > * { background: var(--w-selected); }
 .tbl tr.dim > * { color: var(--ink-2); }
 .tbl-empty td { color: var(--ink-2); text-align: center; padding: 24px 10px; }
-.tbl .tm { font-size: var(--fs-row); font-weight: 220; line-height: 1; white-space: nowrap; }
-.tbl .nm { font-weight: 600; font-size: var(--fs-body-s); }
+.tbl .tm { font-size: var(--w-fs-time); font-weight: var(--w-fw-time); line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tbl .nm { font-weight: 650; font-size: var(--w-fs-row); }
 .tbl .sub { color: var(--ink-2); font-size: var(--fs-caption); }
 
 /* A table narrower than 640px (its box, not the window — web v2 step 4): each row is a card of “header: value” lines (the table
@@ -21,7 +23,8 @@
 @container (max-width: 639px) {
   .tbl-stack, .tbl-stack > tbody, .tbl-stack tr, .tbl-stack td, .tbl-stack th[scope='row'] { display: block; }
   .tbl-stack > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .tbl-stack tbody tr { padding: 10px 2px; border-bottom: 1px solid var(--line); }
+  .tbl-stack tbody tr { padding: 10px 2px; border-bottom: 1px solid var(--w-line); }
+  .tbl-stack td, .tbl-stack th[scope='row'] { height: auto; }
   .tbl-stack tbody tr:last-child { border-bottom: 0; }
   .tbl-stack td, .tbl-stack th[scope='row'] { border: 0; padding: 4px 8px; text-align: start; }
   .tbl-stack [data-label] { display: grid; grid-template-columns: minmax(80px, 34%) minmax(0, 1fr); gap: 4px 12px; align-items: center; }
@@ -32,77 +35,73 @@
    (sheet, ≤599px). data-mode comes from SidePeek; the layer only exists as a box when the peek is modal. ───────── */
 .peek-layer { display: contents; }
 .peek { position: sticky; top: var(--banner-h); align-self: start; z-index: 15; height: calc(100vh - var(--banner-h)); height: calc(100dvh - var(--banner-h));
-  --peek-pad: 22px; overflow-y: auto; margin: 0; padding: 18px var(--peek-pad) 0; display: flex; flex-direction: column; border-radius: 0; border-width: 0; border-inline-start-width: 1px;
-  animation: peekIn 240ms cubic-bezier(.2, .8, .2, 1); }
+  --peek-pad: 24px; overflow-y: auto; margin: 0; padding: 18px var(--peek-pad) 0; display: flex; flex-direction: column; border-radius: 0; border-width: 0; border-inline-start-width: 1px;
+  background: var(--w-surface); animation: peekIn var(--w-dur-in) var(--w-ease-in); }
 .peek-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.peek-title { margin: 6px 0 14px; font-size: 1.5rem; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.peek-title { margin: 6px 0 14px; font-size: 1.375rem; font-weight: var(--w-fw-head); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .peek-body { flex: 1 0 auto; padding-bottom: 24px; }
-.peek h3 { margin: 18px 0 6px; font-size: var(--fs-label); color: var(--ink-2); font-weight: 650; letter-spacing: .02em; }
+.peek h3 { margin: 18px 0 6px; font-size: var(--fs-label); color: var(--w-text-2); font-weight: 650; }
 .peek-save { position: sticky; bottom: 0; margin: 0 calc(-1 * var(--peek-pad)); padding: 12px var(--peek-pad); display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-  background: var(--sheet); border-top: 1px solid var(--line); }
+  background: var(--w-surface); border-top: 1px solid var(--w-line); }
 .peek-save .small { flex: 1 1 160px; color: var(--ink-2); }
 .prop { display: grid; grid-template-columns: minmax(110px, 140px) minmax(0, 1fr); gap: 8px 12px; align-items: center; min-height: 48px; padding: 4px 0; }
 .prop + .prop { border-top: 1px solid var(--line); }
 .prop .pk { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: var(--fs-label); word-break: keep-all; overflow-wrap: anywhere; min-width: 0; }
 .prop .pv { min-width: 0; font-size: var(--fs-body-s); }
-@keyframes peekIn { from { opacity: 0; transform: translateX(calc(32px * var(--dx, 1))); } }
+@keyframes peekIn { from { opacity: 0; transform: translateX(calc(2 * var(--w-move) * var(--dx, 1))); } }
 
 .peek-layer:is([data-mode='drawer'], [data-mode='sheet']) { display: block; position: fixed; inset: 0; z-index: 40; }
-.peek-layer > .scrim { position: absolute; inset: 0; background: var(--scrim); animation: fadeIn 240ms linear; }
+.peek-layer > .scrim { position: absolute; inset: 0; background: var(--w-scrim); animation: fadeIn var(--w-dur-in) linear; }
 /* align-self/justify-self: stretch, or the absolutely placed panel sizes to its content (abspos alignment). */
 .peek:is([data-mode='drawer'], [data-mode='sheet']) { position: absolute; top: 0; bottom: 0; height: auto; align-self: stretch; justify-self: stretch; }
-.peek[data-mode='drawer'] { inset-inline-end: 0; width: min(480px, 100%); background: var(--sheet); box-shadow: var(--shadow-sheet); }
+.peek[data-mode='drawer'] { inset-inline-end: 0; width: min(480px, 100%); background: var(--w-surface); box-shadow: var(--w-lift); }
 /* A phone's sheet keeps the page's 16px gutter, so seven day buttons still get 44px each at 360px. */
-.peek[data-mode='sheet'] { --peek-pad: 16px; inset-inline: 0; width: auto; border: 0; background: var(--sheet-solid); animation: sheetIn var(--dur-sheet) var(--ease-sheet); }
-@keyframes sheetIn { from { transform: translateY(32px); opacity: 0; } }
+.peek[data-mode='sheet'] { --peek-pad: 16px; inset-inline: 0; width: auto; border: 0; background: var(--w-surface); animation: sheetIn var(--w-dur-in) var(--w-ease-in); }
+@keyframes sheetIn { from { transform: translateY(calc(2 * var(--w-move))); opacity: 0; } }
 
 /* ───────── Dialog ───────── */
 .dlg-layer { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; padding: 24px 16px; overflow-y: auto; overscroll-behavior: contain; }
-.dlg-layer > .scrim { position: fixed; inset: 0; background: var(--scrim); animation: fadeIn 260ms linear; }
-.wdialog { position: relative; margin: auto; width: min(440px, 100%); padding: 24px; border-radius: 24px; background: var(--sheet); color: var(--ink);
-  font-size: var(--fs-body-s); line-height: 1.5; animation: dialogIn 260ms cubic-bezier(.05, .7, .1, 1); }
+.dlg-layer > .scrim { position: fixed; inset: 0; background: var(--w-scrim); animation: fadeIn var(--w-dur-in) linear; }
+.wdialog { position: relative; margin: auto; width: min(440px, 100%); padding: 24px; border-radius: var(--w-r-box); background: var(--w-surface); color: var(--w-text);
+  border: 1px solid var(--w-line); box-shadow: var(--w-lift); font-size: var(--fs-body-s); line-height: 1.5; animation: dialogIn var(--w-dur-in) var(--w-ease-in); }
 .wdialog-lg { width: min(640px, 100%); }
-.wdialog-title { margin: 0 0 10px; font-size: 1.25rem; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
+.wdialog-title { margin: 0 0 10px; font-size: 1.25rem; font-weight: var(--w-fw-head); line-height: 1.3; overflow-wrap: anywhere; }
 .wdialog-desc, .wdialog p { color: var(--ink-2); margin: 0 0 8px; }
 .dl-acts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.dlg-layer[data-state='closing'] > .scrim { animation: fadeOut 150ms linear forwards; }
-.dlg-layer[data-state='closing'] > .wdialog { animation: dialogOut 150ms cubic-bezier(.3, 0, .8, .15) forwards; }
-@keyframes dialogIn { from { opacity: 0; transform: scale(.92); } }
-@keyframes dialogOut { to { opacity: 0; transform: scale(.96); } }
+.dlg-layer[data-state='closing'] > .scrim { animation: fadeOut var(--w-dur-out) linear forwards; }
+.dlg-layer[data-state='closing'] > .wdialog { animation: dialogOut var(--w-dur-out) var(--w-ease-out) forwards; }
+@keyframes dialogIn { from { opacity: 0; transform: translateY(var(--w-move)); } }
+@keyframes dialogOut { to { opacity: 0; transform: translateY(calc(var(--w-move) / 2)); } }
 @keyframes fadeIn { from { opacity: 0; } }
 @keyframes fadeOut { to { opacity: 0; } }
 
 /* ───────── Menu button + radio menu (role menu) ───────── */
 .menu-anchor { position: relative; display: inline-block; }
 .role-menu { position: absolute; z-index: 30; top: calc(100% + 6px); inset-inline-start: 0; width: 300px; max-width: calc(100vw - 32px); padding: 6px;
-  border-radius: 16px; background: var(--sheet); display: flex; flex-direction: column; animation: menuIn 160ms var(--ease-out); }
-.rm-item { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 52px; padding: 8px 12px;
-  border: 0; border-radius: 12px; background: transparent; color: var(--ink); text-align: start; }
+  border-radius: var(--w-r-control); border: 1px solid var(--w-line); background: var(--w-surface); box-shadow: var(--w-lift); display: flex; flex-direction: column;
+  animation: menuIn var(--w-dur-in) var(--w-ease-in); }
+.rm-item { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 52px; padding: 8px 12px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--w-text); text-align: start; }
+.rm-item[aria-checked='true'] { background: var(--w-selected); }
 .rm-item:hover, .rm-item:focus-visible { background: var(--chip); }
 .rm-item:focus-visible { outline-offset: -3px; }
 .rm-item[aria-disabled='true'] { opacity: .5; cursor: not-allowed; }
 .rm-t { display: flex; gap: 8px; align-items: center; font-weight: 650; }
 .rm-d { font-size: var(--fs-caption); color: var(--ink-2); }
 .rm-note { margin: 6px 8px 4px; font-size: var(--fs-micro); color: var(--ink-2); line-height: 1.45; }
-@keyframes menuIn { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes menuIn { from { opacity: 0; transform: translateY(calc(-1 * var(--w-move) / 2)); } }
 
-/* Reduced motion (README): sheets and dialogs 140–160ms fades, no movement. */
-@media (prefers-reduced-motion: reduce) {
-  .peek, .peek[data-mode='sheet'], .peek-layer > .scrim { animation: fadeIn 160ms linear; }
-  .wdialog { animation: fadeIn 140ms linear; }
-  .dlg-layer[data-state='closing'] > .wdialog { animation: fadeOut 150ms linear forwards; }
-  .role-menu { animation: none; }
-}
+/* Reduced motion: --w-move is 0 there, so the same animations are fades without travel. */
 
 /* ───────── “ⓘ” and its one sentence (InfoTip, web v2 step 5) ─────────
    A 44px button that takes no more than a line's height; the sentence opens under it (above near the bottom of the window),
    kept inside the window and any box that clips. */
 .infotip { position: relative; display: inline-flex; vertical-align: middle; margin-block: -12px; }
-.infotip-btn.icon-btn { background: transparent; border-color: transparent; color: var(--ink-2); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+.infotip-btn.icon-btn { background: transparent; border-color: transparent; color: var(--ink-2); }
 .infotip-btn[aria-expanded='true'] { color: var(--accent-ink); }
 .infotip-pop { position: absolute; z-index: 40; top: calc(100% + 2px); width: max-content; max-width: min(300px, calc(100vw - 16px));
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px 4px; border-radius: 12px; border: 1px solid var(--line);
-  background: var(--sheet-solid); color: var(--ink); box-shadow: var(--shadow-sheet); font-size: var(--fs-label); font-weight: 500; line-height: 1.45;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px 4px; border-radius: var(--w-r-control); border: 1px solid var(--w-line);
+  background: var(--w-surface); color: var(--w-text); box-shadow: var(--w-lift); font-size: var(--fs-label); font-weight: 500; line-height: 1.45;
   text-align: start; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .infotip-pop:not(:has(.infotip-more)) { padding-bottom: 10px; }
 .infotip-pop[hidden] { display: none; }

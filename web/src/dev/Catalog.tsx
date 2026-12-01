@@ -1,8 +1,7 @@
 /**
  * Development-only component catalogue at /_catalog (not in production builds: the route is behind import.meta.env.DEV).
- * Shows every shared component in the page sky for screenshots and manual keyboard/zoom checks. Demo rows below are
- * sample data, not product copy. `?sky=day|dawn|dusk|night` pins the stage, `?peek=a2` opens the peek, `?dialog` the
- * confirm dialog; the buttons switch language, theme and blur.
+ * Shows every shared component on the web's light page for screenshots and manual keyboard/zoom checks. Demo rows below are
+ * sample data, not product copy. `?peek=a2` opens the peek, `?dialog` the confirm dialog; the button switches language.
  */
 import { useState } from 'react';
 import type { RouteDef } from '../app/routes';
@@ -17,7 +16,6 @@ import { TopBar } from '../layout/TopBar';
 import type { BannerState } from '../layout/shellStatus';
 import { useSearchParam } from '../router/router';
 import { StatusLine } from '../schedules/StatusLine';
-import { useTheme } from '../theme/ThemeProvider';
 
 interface Row {
   id: string;
@@ -39,7 +37,6 @@ const STATES: BannerState[] = ['on', 'off', 'denied', 'mobile', 'tablet'];
 
 export default function Catalog({ route }: { route: RouteDef }) {
   const { t, lang, setLang } = useI18n();
-  const theme = useTheme();
   const [rows, setRows] = useState(ROWS);
   const [peek, setPeek] = useSearchParam('peek');
   const [dialog, setDialog] = useState(() => new URLSearchParams(window.location.search).has('dialog'));
@@ -62,12 +59,10 @@ export default function Catalog({ route }: { route: RouteDef }) {
       <div className="web-head">
         <div>
           <h1 tabIndex={-1}>{t(route.title)} (catalogue)</h1>
-          <p>{`sky ${theme.sky}, theme ${theme.theme}, noblur ${String(theme.noBlur)}, ${lang}`}</p>
+          <p>{lang}</p>
         </div>
         <div className="head-acts">
           <Button size="sm" onClick={() => setLang(lang === 'ko' ? 'en' : 'ko')}>{lang === 'ko' ? 'English' : '한국어'}</Button>
-          <Button size="sm" onClick={() => theme.setMode(theme.mode === 'dark' ? 'sky' : 'dark')}>{theme.mode === 'dark' ? 'Follow sky' : 'Always dark'}</Button>
-          <Button size="sm" onClick={() => theme.setBlur(theme.blur === 'off' ? 'auto' : 'off')}>{theme.blur === 'off' ? 'Blur auto' : 'No blur'}</Button>
         </div>
       </div>
 
