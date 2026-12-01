@@ -1,3 +1,5 @@
+import { startScheme } from '../theme/schemeCore';
+import { pinHeroScheme } from './heroScheme';
 import { startLanding } from './signedIn';
 
 /*
@@ -27,3 +29,6 @@ function rememberLanguage(): void {
 
 goHomeIfSignedIn();
 rememberLanguage();
+// Light or dark: the saved choice again (should /scheme.js not have loaded), other tabs' changes, and the hero picture.
+startScheme();
+pinHeroScheme(document);

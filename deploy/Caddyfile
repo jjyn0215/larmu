@@ -57,6 +57,17 @@
         file_server
     }
 
+    # This browser's light/dark choice (web/public/scheme.js), read by every page's <head> before it paints: the pages ask for
+    # it with a version (`?v=`), so it is cached for a year instead of checked again on every navigation. Missing → 404, never
+    # the app's page (HTML in a script tag).
+    handle /scheme.js {
+        import web_headers
+        root * /srv
+        @scheme file
+        header @scheme Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
+
     handle /fonts/* {
         import web_headers
         root * /srv

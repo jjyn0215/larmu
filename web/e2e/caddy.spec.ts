@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -81,6 +81,21 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(font.status()).toBe(200);
     expect(font.headers()['cache-control']).toBe('public, max-age=2592000');
     expect((await request.get(BASE + '/fonts/missing.woff2')).status()).toBe(404);
+    // The light/dark choice every page reads in <head>: a versioned address, cached for a year (no check on every navigation);
+    // missing, a 404 — never the app's page in a script tag (Gemini review of the dark mode).
+    const scheme = await request.get(BASE + '/scheme.js?v=1');
+    expect(scheme.status()).toBe(200);
+    expect(scheme.headers()['content-type']).toContain('javascript');
+    expect(scheme.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(scheme.headers()['content-security-policy']).toBeTruthy();
+    renameSync(join(dist, 'scheme.js'), join(dist, 'scheme.js.off'));
+    try {
+      const gone = await request.get(BASE + '/scheme.js?v=1');
+      expect(gone.status()).toBe(404);
+      expect(await gone.text()).not.toContain('<div id="root">');
+    } finally {
+      renameSync(join(dist, 'scheme.js.off'), join(dist, 'scheme.js'));
+    }
   });
 
   test('web v2: the public site answers with its own pages, every other address with the app (noindex)', async ({ request }) => {
@@ -123,7 +138,9 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
     const scripts = seen.filter((p) => p.endsWith('.js'));
     expect(scripts.length).toBeGreaterThan(0);
-    expect(scripts.filter((p) => !/^\/assets\/(site|modulepreload-polyfill)-[\w-]+\.js$/.test(p))).toEqual([]);
+    // The site's own bundle; the light/dark module it shares with the app (schemeCore: no React, a few hundred bytes); and
+    // /scheme.js (this browser's choice before the first paint; not inline, for the CSP).
+    expect(scripts.filter((p) => !/^\/assets\/(site|schemeCore|modulepreload-polyfill)-[\w-]+\.js$|^\/scheme\.js$/.test(p))).toEqual([]);
     expect(seen.some((p) => p.startsWith('/api/'))).toBe(true); // the signed-in check (the stub answers 502: it stays)
     await expect(page).toHaveURL(BASE + '/');
   });

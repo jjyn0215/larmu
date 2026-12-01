@@ -1,9 +1,13 @@
 /* The web's own roles (design/web-v3, 1안 밝은 단색 — user decision 2026-12-01). The public site (site/site.css) and the
    signed-in pages read these; the app's sky, glass and theme tokens (generated/tokens.css) stay the app's. Two values come
    from the shared design so the brand stays one: the peach accent is the app's dark-theme `accent`, the link the app's
-   light-theme `accent-ink` (theme/webTokens.test.ts holds them to ui-contract/tokens.json). Everything else is the web's. */
+   light-theme `accent-ink` (theme/webTokens.test.ts holds them to ui-contract/tokens.json). Everything else is the web's.
+   Dark (user decision 2026-12-01, design/web-v3 대안 차콜): the system's choice by default; `data-scheme` on <html> pins light
+   or dark (this browser's choice: theme/scheme.ts, public/scheme.js). The dark colours are written twice, for the system's
+   dark and for the pinned one; webTokens.test.ts holds the two copies equal and every pair of each set to WCAG AA. */
 
 :root {
+  color-scheme: light dark;
   /* Colour (contrast in webTokens.test.ts: text 15.9:1, secondary 6.5:1, on accent 12.1:1 on the page). */
   --w-page: #FBF9F6;
   --w-surface: #FFFFFF;
@@ -22,6 +26,13 @@
   --w-ok: #216348;
   --w-warn: #8A4B16;
   --w-error: #A12832;
+  --w-error-tint: #FBEDEE;  /* behind an outlined danger button on hover */
+  --w-on-error: #FFFFFF;
+  --w-toast-bg: #211D19;    /* a toast is the inverse of the page */
+  --w-toast-text: #FBF9F6;
+  --w-toast-link: #FFD3B0;
+  --w-logo-ink: #211D19;    /* the dawn bell drawn inline: its ink and hands follow the theme */
+  --w-logo-hand: #FBF9F6;
   --w-scrim: rgba(33, 29, 25, .32);
   --w-lift: 0 8px 24px rgba(33, 29, 25, .12); /* menus, the peek drawer and dialogs only: content has no shadow */
 
@@ -58,6 +69,69 @@
   --w-ease-in: cubic-bezier(.2, 0, 0, 1);
   --w-ease-out: cubic-bezier(.4, 0, 1, 1);
   --w-move: 8px;            /* how far a menu or the peek travels while it fades in */
+}
+:root[data-scheme='light'] { color-scheme: light; }
+/* Dark — the system's, unless this browser pinned light. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-scheme='light']) {
+    color-scheme: dark;
+    --w-page: #14171E;
+    --w-surface: #1A1E27;
+    --w-nav: #202532;
+    --w-text: #F5F6F7;
+    --w-text-2: #B7C0CE;
+    --w-line: #323948;
+    --w-control: #727F94;
+    --w-accent: #FFD3B0;
+    --w-on-accent: #211D19;
+    --w-accent-hover: #FFC596;
+    --w-link: #FFD3B0;
+    --w-selected: #342B2A;
+    --w-hover: #2A3040;
+    --w-focus: #FFD3B0;
+    --w-ok: #8AD2B2;
+    --w-warn: #F3BE83;
+    --w-error: #FF9BA4;
+    --w-error-tint: #3A2328;
+    --w-on-error: #211D19;
+    --w-toast-bg: #F5F6F7;
+    --w-toast-text: #14171E;
+    --w-toast-link: #7A3710;
+    --w-logo-ink: #F5F2EE;
+    --w-logo-hand: #211D19;
+    --w-scrim: rgba(0, 0, 0, .55);
+    --w-lift: 0 8px 24px rgba(0, 0, 0, .45);
+  }
+}
+/* Dark — pinned in this browser. */
+:root[data-scheme='dark'] {
+  color-scheme: dark;
+  --w-page: #14171E;
+  --w-surface: #1A1E27;
+  --w-nav: #202532;
+  --w-text: #F5F6F7;
+  --w-text-2: #B7C0CE;
+  --w-line: #323948;
+  --w-control: #727F94;
+  --w-accent: #FFD3B0;
+  --w-on-accent: #211D19;
+  --w-accent-hover: #FFC596;
+  --w-link: #FFD3B0;
+  --w-selected: #342B2A;
+  --w-hover: #2A3040;
+  --w-focus: #FFD3B0;
+  --w-ok: #8AD2B2;
+  --w-warn: #F3BE83;
+  --w-error: #FF9BA4;
+  --w-error-tint: #3A2328;
+  --w-on-error: #211D19;
+  --w-toast-bg: #F5F6F7;
+  --w-toast-text: #14171E;
+  --w-toast-link: #7A3710;
+  --w-logo-ink: #F5F2EE;
+  --w-logo-hand: #211D19;
+  --w-scrim: rgba(0, 0, 0, .55);
+  --w-lift: 0 8px 24px rgba(0, 0, 0, .45);
 }
 @media (min-width: 768px) { :root { --w-pad: 40px; --w-section-gap: 96px; } }
 @media (prefers-reduced-motion: reduce) { :root { --w-move: 0px; } }
