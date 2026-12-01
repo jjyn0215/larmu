@@ -65,6 +65,10 @@ describe('public site pages', () => {
       expect(renderSitePage(page, 'en')).toContain('Coming soon.');
     }
     expect(renderSitePage('support', 'ko')).toContain('문의 방법은 준비 중이에요');
+    // Already said: the same-device check keeps a hashed device identifier only (2026-12-02).
+    expect(renderSitePage('privacy', 'ko')).toContain('같은 기기인지 판별하기 위해 Android 기기 식별자를 변환(해시)해 저장해요.');
+    expect(renderSitePage('privacy', 'en')).toContain('a hashed form of the Android device identifier');
+    expect(renderSitePage('terms', 'ko')).not.toContain('식별자');
   });
 
   it('the sign-in limit in the answers is the free plan’s', () => {

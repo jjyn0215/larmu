@@ -1285,6 +1285,7 @@
   "web.site.login": { "ko": "로그인", "en": "Sign in" },
   "web.site.meta.description": { "ko": "가족, 스터디, 러닝 모임의 알람 시간을 한곳에서 맞추는 그룹 알람이에요. 받을 알람은 각자 골라요.", "en": "Group alarms that set one wake-up time for your family, study group or running club. Everyone picks what rings for them." },
   "web.site.meta.title": { "ko": "Larmu - 그룹 알람", "en": "Larmu - Group alarms" },
+  "web.site.privacy.deviceId": { "ko": "같은 기기인지 판별하기 위해 Android 기기 식별자를 변환(해시)해 저장해요. 원래 값은 저장하지 않아요.", "en": "To tell whether a sign-in comes from the same device, we store a hashed form of the Android device identifier, never the identifier itself." },
   "web.site.privacy.title": { "ko": "개인정보처리방침", "en": "Privacy Policy" },
   "web.site.start": { "ko": "웹에서 일정 관리", "en": "Manage schedules" },
   "web.site.support.body": { "ko": "지원 안내와 문의 방법은 준비 중이에요. Android 비공개 테스트 참여 방법도 이곳에 올려요.", "en": "Support and contact details are coming soon, including how to join the Android closed test." },

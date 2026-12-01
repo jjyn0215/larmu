@@ -29,8 +29,9 @@ object DeviceIdentity {
     fun pick(own: String?, model: String?): String? = clean(own) ?: clean(model)
 
     /**
-     * The server's G3 rule (1..40 code points, no Cc/Cf/Zl/Zp or unpaired surrogates) applied instead of refused: those
-     * characters dropped, runs of white space one space, trimmed, cut at 40 code points. Null when nothing is left.
+     * The server's G3 rule (1..40 code points, no Cc/Cf/Zl/Zp or unpaired surrogates) applied instead of refused: runs of white
+     * space (line breaks and separators too) one space, the other refused characters dropped, trimmed, cut at 40 code points.
+     * Null when nothing is left.
      */
     fun clean(raw: String?): String? {
         if (raw == null) return null
@@ -38,8 +39,9 @@ object DeviceIdentity {
         var space = false
         raw.codePoints().forEach { c ->
             when {
-                Character.getType(c).toByte() in REFUSED -> Unit
+                // White space first: a line break or separator between words stays a space, not a join.
                 Character.isWhitespace(c) || Character.isSpaceChar(c) -> space = out.isNotEmpty()
+                Character.getType(c).toByte() in REFUSED -> Unit
                 else -> {
                     if (space) out.append(' ')
                     space = false

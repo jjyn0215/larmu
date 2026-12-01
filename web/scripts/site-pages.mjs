@@ -148,7 +148,9 @@ function landing(t, lang) {
 
 function doc(t, lang, name) {
   const title = t(`web.site.${name}.title`);
-  const body = name === 'support' ? `<p>${t('web.site.support.body')}</p>` : `<p>${t('web.site.doc.pending')}</p><p>${t('web.site.doc.contact')}</p>`;
+  // Privacy: until the policy is written, the one processing it must already say (2026-12-02: a reinstall is the same device).
+  const known = name === 'privacy' ? `<p>${t('web.site.privacy.deviceId')}</p>` : '';
+  const body = name === 'support' ? `<p>${t('web.site.support.body')}</p>` : `<p>${t('web.site.doc.pending')}</p>${known}<p>${t('web.site.doc.contact')}</p>`;
   return page(t, lang, name, `${title} - Larmu`, title, `<main id="main" tabindex="-1" class="site-doc"><h1>${title}</h1>${body}` +
     `<p><a href="${pathFor('landing', lang)}">${t('web.site.doc.home')}</a></p></main>`);
 }
