@@ -20,6 +20,9 @@ oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM이며 우리 앱(`~
 - server: M3 단일 Ktor JVM — `/api/v1` 제품 API·인가/동의·원자 스누즈 카운트·SSE, outbox 전달 워커(NOTIFY+SKIP LOCKED/lease→FCM),
   housekeeping(보존·권리 작업·철회 원장), Exposed/Flyway(V2), Firebase Admin(인증/FCM, 키 있을 때만), Testcontainers 통합 테스트
 - web: React/TypeScript/Vite 관리 페이지 — 테마·i18n·라우터·레이아웃·공용 컴포넌트(P6), API 클라이언트 `src/api`(P9), 화면은 W 작업에서(API base `/api/v1`). PRD 개정 7로 M5에서 탭이 열려 있을 때만 울리는 보조 알람과 본인 SELF 해제·스누즈를 더한다(그룹 제어 없음)
+- shared/engine(M10): 울림 엔진·서버 계약·계정 핵심·메시지 처리와 동기화(Android·Desktop 공용, 아래 M10 절)
+- shared/appcore(M10): 엔진 상태 → 공통 화면 모델, 서버·엔진 기반 포트(Android·Desktop 공용)
+- desktopApp(M10): Linux Compose Desktop 앱(최선 노력 울림, Deb/AppImage)
 - deploy: 로컬 Compose, oracle-test3 런타임 Compose, Caddy, Dockerfile, 백업/런북
 - docs/spikes: redroid 스파이크 체크리스트·증거·프로브 스크립트
 
@@ -799,3 +802,23 @@ M3에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 - PRD 7.2 목록에 없는 Admin의 타 멤버 강제 제거(kick)는 구현하지 않았다. 서버는 schema 1만 보낸다(구버전 분기는 schema 2 도입 시).
 - 저장소 루트에 `firebase.json`을 두지 않았다. auth 배포 설정에는 지원 이메일(개인정보)이 들어가고, 루트에 두면 플레이스홀더 값 그대로 실수로 배포될 수 있다.
   저장소에는 `deploy/firebase/firebase.auth.example.json`(이메일 자리 `<SUPPORT_EMAIL>`)만 두고, 실제 파일은 저장소 밖 임시 디렉터리에서 만들어 배포한 뒤 지운다.
+
+## M10 Linux 데스크톱(2026-12-01, docs/m10-linux-plan.md)
+
+Compose Desktop 앱, Linux x86_64. **실행 중이고 PC가 깨어 있을 때만 최선 노력으로 울린다**(종료·절전 중에는 울리지 않음, 깨어나면 6.3-9 지연 규칙: 10분 안 한 번 늦게 울림, 그 뒤 누락). 정시 SLI 밖(NFR-002).
+U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결정은 계획서 13절(D1~D9).
+
+- 구조: 엔진·계정·동기화는 `:shared:engine`, 화면 모델과 서버 포트는 `:shared:appcore`로 옮겨 Android와 같은 코드를 쓴다(복제 없음). 데스크톱 고유는 예약(`WallTimer` 30초 UTC 재판정 + 시계 점프 감지 + logind `PrepareForSleep`), 울림(창·소리·D-Bus critical 알림), 인증, 상주.
+- 원장: `$XDG_DATA_HOME/larmu/larmu.db`(SQLDelight JVM, 스키마 v14 `IN_PROCESS` 예약). 설정 `$XDG_CONFIG_HOME/larmu/settings.properties`, 로그 `$XDG_STATE_HOME/larmu/engine.log`(PII 없음).
+- 로그인: Google 브라우저(PKCE S256 + loopback `127.0.0.1:<임의 포트>`) → Identity Toolkit → `POST /devices`(DESKTOP, NATIVE 세션). 갱신은 Firebase refresh token(브라우저 없음). 저장은 Secret Service, 없으면 600 파일. QR 로그인(Q3)은 Q1 병합 뒤.
+  빌드 설정: `desktopApp/local.properties` 또는 Gradle 속성 `larmuDesktopClientId`, `larmuDesktopClientSecret`, `larmuFirebaseApiKey`, `larmuApiBaseUrl`(W1, W2). 저장소에 넣지 않는다.
+  개발: `./gradlew :desktopApp:run -PlarmuDevAuth=true -PlarmuApiBaseUrl=http://<dev 서버>/api/v1`(dev 소스셋, 패키지 제외).
+- 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.
+- 상주: 창을 닫아도 실행(설정에서 끔), 트레이(있을 때) 열기/종료, 없으면 첫 닫기 때 안내 1회. 설치본은 첫 시작에 XDG autostart를 켠다(`--background`).
+- 서버(L3): DESKTOP 세션도 `/sync/acks`, 회차 행동 SELF/GROUP 허용, iOS는 계속 403. Flyway 변경 없음.
+- 패키지: `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums`(SHA256SUMS). AppImage는 `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 `:desktopApp:packageAppImageFile`. 설치본 점검 `larmu --self-check`.
+- 크기(2026-12-02 실측): deb 74 MB, 설치 155 MB(jlink 런타임 + Skiko). `--self-check` 통과, Xvfb에서 첫 화면 표시.
+- 한계: Wayland에서는 울림 창이 앞으로 오지 않을 수 있어 소리와 알림이 1차 신호. 순정 GNOME은 트레이 없음. 실기 검증은 `docs/m10-linux-verification.md`(LXC 결과와 분리).
+  deb의 `Depends`는 빌드 JDK(Debian 12 OpenJDK, 시스템 libjpeg·libpng 등을 링크)에서 나와 Debian 이름(`libjpeg62-turbo` 등)이 들어간다. Ubuntu에서 설치가 막히면
+  네이티브 라이브러리를 번들한 JDK(예: Temurin)로 빌드하거나 `Depends`를 대체 이름으로 다시 써야 한다(실기 확인 뒤 결정).
+

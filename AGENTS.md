@@ -16,6 +16,11 @@ teamproject1 코드 복사 금지.
 - fixtures: shared/fixtures가 모든 플랫폼 공통 입력 원본. 예약 성공을 실제 울림으로 보고 금지.
 - shared/client: Android·Desktop API 클라이언트(P9). `:shared`·ktor-client만 의존(저장소는 `OutboxStore` 포트 뒤로), 서버 미의존(BoundaryTest).
   HTTP 응답 판정은 shared `protocol/ApiStatus` 하나(storage `OutboxRouting`·웹 `web/src/api`도 같은 규칙).
+- shared/engine(M10): 울림 엔진(`EngineCore`, 엔진 포트), 서버 계약(`RemoteApplier`, `PushMessageAdapter`), 계정 핵심(`AccountCore`, `AccountLedger`, `SessionStore` 포트),
+  메시지 처리와 동기화(`MessageHandler`, `SyncFetcher`). `:shared`·`:shared:storage`·`:shared:client`만 의존, UI/서버/Android SDK 금지(`checkEngineBoundary`). OS 구현(예약·울림·환경)은 각 앱.
+- shared/appcore(M10): 엔진 상태를 공통 화면 모델로 바꾸는 층과 서버·엔진 기반 포트(그룹·일정·기기·참여·충돌). `:shared:engine`·`:shared:ui`만 의존(`checkAppcoreBoundary`).
+- desktopApp(M10): Compose Desktop 앱. 데스크톱 포트, 프로세스 내 예약(`InProcessAlarms`/`WallTimer`), 울림 창·소리·D-Bus 알림, 인증(PKCE loopback, Secret Service/600 파일),
+  SSE 동기화, 트레이·자동 시작, 패키징. Linux 전용은 `app.larmu.desktop.linux`. 서버·conformance·미리보기 가짜·dev 로그인 미포함(`checkDesktopBoundary`).
 - shared/conformance: 테스트 전용 fixture 판정 러너. :shared commonTest·:server test만 의존, 앱/서버 런타임 의존 금지(APK dex·서버 runtime classpath 검사).
 - 메모리/빌드/테스트는 순차 실행한다. 실기기와 서버 운영 검증을 로컬 결과와 구분한다.
 
@@ -24,6 +29,8 @@ teamproject1 코드 복사 금지.
 `pnpm -C web test:contract`(`:server:test` 또는 `--tests app.larmu.server.WebContractTest` 바로 뒤, 골든이 소스보다 오래되면 실패),
 `docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet`,
 `docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .`.
+데스크톱(M10): `./gradlew :shared:engine:jvmTest :desktopApp:test :desktopApp:checkDesktopBoundary`(Android SDK 없이 `-PenableAndroid=false -PenableDesktop=true`),
+패키지 `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums` 후 `dpkg-deb -I/-c`, 풀어서 `opt/larmu/bin/larmu --self-check`. 실기 결과는 `docs/m10-linux-verification.md`에 LXC 결과와 나눠 적는다.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
 KMP 모듈은 `com.android.kotlin.multiplatform.library`(P11): Android 단위는 `:shared:testAndroidHostTest`, 계측 APK는 `:shared:assembleAndroidDeviceTest`·`:androidApp:assembleDebugAndroidTest`.
 공유 UI·UI 계약(P4·P10): `./gradlew :shared:ui:desktopTest`(Android SDK 없이: `-PenableAndroid=false -PenableDesktop=true`),

@@ -307,3 +307,20 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | W3 | 실기 Linux PC: 최소 Ubuntu 24.04 GNOME(Wayland) 1대, 가능하면 KDE 또는 X11 1대. 절전 복귀 시험 가능해야 함 | L9 이후 |
 | W4 | L3와 Q1 서버 변경의 oracle-test3 배포 승인(`--no-deps`, letsalarm만, **Flyway V9 운영 DB 실행 포함**) | Q3 실기 왕복 전 |
 | W5 | U1~U16 결정 | 완료: 확정(2026-12-01), 전부 권장안 |
+
+## 13. 구현 중 결정(2026-12-01, 구현 에이전트, 문서와 다른 점)
+
+| # | 계획 | 구현 | 이유 |
+|---|---|---|---|
+| D1 | 모듈 3개(`:shared:engine`, `:desktopApp`, androidApp) | `:shared:appcore` 추가: 엔진 상태 → 공통 화면 모델(`toItem` 등)과 서버·엔진 기반 포트(그룹, 일정, 기기, 참여, 충돌) | `:shared:ui`는 엔진을, 엔진은 UI를 볼 수 없어 둘 다 보는 층이 필요. 데스크톱에 Android 포트를 복제하지 않기 위해 옮김(Android는 typealias·팩토리로 이름 유지) |
+| D2 | L2 계정 핵심만 이동 | `AccountLedger` 전체와 메시지 처리(`MessageHandler`, Android `PushReceiver.handle`), `SyncFetcher`도 `:shared:engine`으로 | 데스크톱 동기화가 같은 검증·reducer·커서·ACK 규칙을 써야 함. 플랫폼 차이는 `EngineAccess`, `Memberships`, `AccountGraph` 포트 |
+| D3 | SSE `envelope`을 바로 적용 | SSE는 깨우는 신호만, 적용은 REST `SyncFetcher`(원장 커서부터) | 커서 전진과 ACK를 한 단계로 하는 기존 규칙을 그대로 재사용. 지연은 REST 1회 왕복 |
+| D4 | `DirectBootStore` no-op | 메모리 보관 | 같은 프로세스 안 스누즈 단조 시계를 잃지 않음. 재시작은 원장 기준 |
+| D5 | `BackPort.drawsBackArrow=true` | 기본값 false 유지 | 포트 정의상 false가 "앱이 자기 뒤로 화살표를 그림"이라 데스크톱에 맞음 |
+| D6 | 첫 실행 때 자동 시작 질문(기본 켬) | 설치본 첫 시작에 자동 시작을 켜고(U2 기본값), 설정·준비 상태에서 끔 | 질문 화면 없이 같은 기본값. 끄는 경로는 설정 "로그인할 때 시작" |
+| D7 | `ReadinessIssue`에 데스크톱 항목 | `AUTOSTART`, `BACKGROUND`, `SLEEP(notice)` 추가. `SLEEP`은 항상 제한됨이지만 문제 수와 저장 뒤 위험 표시에서 제외 | 고칠 수 없는 항목이 늘 경고로 남지 않게 |
+| D8 | 데스크톱 기기 표시 | `DeviceKind.DESKTOP`(키보드 아이콘) 추가 | 휴대폰으로 보이던 PC 기기 |
+| D9 | AppImage 도구를 받아 실행 | 받지 않음: `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 준 도구만 해시 확인 후 실행 | 외부 실행 파일 다운로드를 빌드에서 하지 않음 |
+| D10 | Compose Desktop 기본 의존 | `kotlinx-coroutines-swing` 명시 추가, 경계 검사가 패키지에 있는지 확인 | Compose 1.9는 더 이상 가져오지 않아 Xvfb 스모크에서 창 코루틴이 `Dispatchers.Main` 없음으로 실패 |
+| D11 | deb 의존성 | jpackage 자동 계산 그대로(Debian 이름) | 빌드 JDK가 시스템 라이브러리를 링크. Ubuntu 설치는 실기에서 확인 후 JDK 교체 또는 `Depends` 재작성 결정(남은 이슈) |
+

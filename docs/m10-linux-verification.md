@@ -1,0 +1,52 @@
+# M10 Linux 데스크톱 검증 기록
+
+기준: `docs/m10-linux-plan.md` 8절. **LXC 결과와 실기(사용자 PC) 결과를 섞지 않는다.** 예약 성공을 실제 울림으로 적지 않는다(AGENTS.md).
+
+## 1. LXC에서 확인한 것(자동)
+
+2026-12-02 LXC 결과(이 작업 트리, Debian 12 x86_64, JDK 17.0.19, Xvfb 있음, 사운드 장치·키링·logind 없음):
+
+| 항목 | 결과 |
+|---|---|
+| `:shared:engine:jvmTest` | 107 통과 |
+| `:androidApp:testDebugUnitTest`, `assembleDebug`(`-PlarmuApiBaseUrl=http://100.89.229.73/api/v1`), `assembleDebugAndroidTest` | 162 통과, APK 경계 통과 |
+| `:server:test`, `pnpm -C web test:contract` | 220 통과(데스크톱 행위자 4 포함), 계약 59 통과(골든 변화 없음) |
+| `:shared:jvmTest`, `:shared:client:jvmTest` | 39, 31 통과(SSE 파서·스트림 포함) |
+| `:shared:storage:jvmTest`, `:shared:testAndroidHostTest` | 161(v13→v14 마이그레이션 포함), 37 통과 |
+| `:shared:ui:desktopTest` | 280 중 278 통과 → 실패 2건: 새 준비 상태 테스트의 단언(수정 후 통과), `BackGestureUiTest` 1건(부하 중 애니메이션 시점, 단독 재실행 13/13 통과) |
+| `:desktopApp:test`, `checkDesktopBoundary` | 34 통과(사설 dbus-daemon으로 logind 신호·알림 액션·Secret Service 모의 포함), 경계 통과 |
+| 서버 이미지 | `docker build -f deploy/server.Dockerfile` 성공(첫 시도는 부하 중 실패, 재시도 성공) |
+| `packageDeb` | `larmu_0.1.0-1_amd64.deb` 74 MB, 설치 크기 155 MB, `SHA256SUMS` 생성 |
+| 풀어서 `--self-check` | ledger v14, engine, timer, alarm tone, runtime 17.0.19 전부 ok |
+| Xvfb 창 스모크 | 첫 시도에서 `Dispatchers.Main` 없음 발견(coroutines-swing 누락) → 추가, 경계 검사가 패키지에 있는지 확인. 다시 풀어 실행: 첫 시작 화면 표시(`docs/m10-shots/desktop-first-start-xvfb.png`, Xvfb라 GL 없이 소프트웨어 렌더, 창 장식 없음) |
+| deb `Depends` | 빌드 호스트(Debian 12 OpenJDK)의 패키지 이름으로 생성됨(`libjpeg62-turbo`, `libasound2`, `libglib2.0-0` 등). Ubuntu 24.04(t64 이름)·22.04에서 `apt install`이 막힐 수 있음 → 실기 1번에서 확인, 해결책은 README M10 한계 |
+
+LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 신호, 실제 Secret Service, 트레이, Wayland, Google 로그인(W1/W2 설정 없음), 서버 왕복. 모두 2절 실기 항목.
+
+## 2. 사용자 PC에서 확인할 것(실기 체크리스트)
+
+환경: Ubuntu 24.04 GNOME(Wayland) 1대 필수, 가능하면 KDE 또는 X11 1대(W3). 각 줄에 날짜, 배포판/세션, 결과를 적는다.
+
+| # | 확인 | 방법 | 결과 |
+|---|---|---|---|
+| 1 | 설치/제거 | `sudo apt install ./larmu_*.deb`, 메뉴에 Larmu, `sudo apt remove larmu` 뒤 `~/.local/share/larmu`는 남음 | |
+| 2 | `--self-check` | `/opt/larmu/bin/larmu --self-check` 전부 ok | |
+| 3 | 로그인(Google) | 브라우저가 열리고 돌아온 뒤 계정 이름 표시. W1/W2 설정 필요 | |
+| 4 | 로그인(QR, Q3) | Android 앱 "PC에서 로그인"으로 승인(Q1·Q2·Q3 반영 뒤) | |
+| 5 | 알람 기기 등록 | 웹/Android 기기 목록에 PC가 "PC 앱"으로 보임, 알람 받기 켬 | |
+| 6 | 정시 울림 | 2분 뒤 알람: 울림 창(가운데, 항상 위), 소리, critical 알림(해제/스누즈 버튼) | |
+| 7 | 알림에서 해제/스누즈 | 알림 버튼으로 해제·스누즈, 다른 기기 기록 반영 | |
+| 8 | 창 닫은 뒤 울림 | 창 닫기 → 알람 시각에 울림 | |
+| 9 | 트레이 | KDE·Ubuntu GNOME: 트레이 아이콘, 열기/종료. 순정 GNOME: 첫 닫기 때 안내 알림 1회 | |
+| 10 | 자동 시작 | 로그아웃/로그인 뒤 창 없이 실행됨(`~/.config/autostart/app.larmu.desktop`) | |
+| 11 | 절전 복귀 5분 | 알람 5분 전 절전 → 정시+5분에 깨움: 한 번 늦게 울림 | |
+| 12 | 절전 복귀 15분 이상 | 놓친 알람으로 기록, 울리지 않음 | |
+| 13 | 시계/시간대 변경 | 시간대 변경 뒤 표시 갱신, 울림 시각(알람의 IANA 시간대 기준)은 그대로 | |
+| 14 | 잠금 화면 | 잠근 상태 알림에 알람 이름 대신 "알람" | |
+| 15 | 방해 금지 | 켠 상태에서 준비 상태에 "방해 금지" 제한, 소리와 창은 울림 | |
+| 16 | 볼륨 0/음소거 | 준비 상태 "알람 음량" 꺼짐 표시 | |
+| 17 | Wayland/X11 | 두 세션에서 울림 창 표시 위치, 포커스(Wayland에선 뒤에 뜰 수 있음: 소리와 알림이 1차) | |
+| 18 | 다른 기기 해제 반영 | 휴대폰에서 그룹 해제 → PC 울림이 SSE로 멈춤(수 초 이내) | |
+| 19 | 단일 인스턴스 | 실행 중 다시 실행하면 창만 앞으로 | |
+| 20 | 키링 | GNOME Keyring 있을 때 Secret Service에 저장(`secret-tool search application app.larmu`), 없으면 `~/.config/larmu/credentials` 600 | |
+| 21 | 오디오 대체 | PipeWire에서 javax.sound 실패 시 `pw-play`로 재생(로그 `RING_SOUND_FAILED` 없음) | |
