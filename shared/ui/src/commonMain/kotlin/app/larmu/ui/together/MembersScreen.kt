@@ -36,29 +36,27 @@ import app.larmu.ui.components.SheetActions
 import app.larmu.ui.components.SheetTitle
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.groups.GroupOrb
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.platform.GroupMember
 import app.larmu.ui.platform.GroupView
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_role_desc_admin
+import app.larmu.ui.resources.app_role_desc_owner
+import app.larmu.ui.resources.app_mem_callout
 import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.common_apply
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_meTag
 import app.larmu.ui.resources.grp_archived
 import app.larmu.ui.resources.grp_inviteLink
-import app.larmu.ui.resources.mem_callout
-import app.larmu.ui.resources.mem_calloutB
-import app.larmu.ui.resources.mem_calloutShort
 import app.larmu.ui.resources.mem_memberNote
 import app.larmu.ui.resources.mem_ownerNote
 import app.larmu.ui.resources.mem_title
 import app.larmu.ui.resources.own_give
-import app.larmu.ui.resources.own_giveNowB
-import app.larmu.ui.resources.role_desc_admin
 import app.larmu.ui.resources.role_desc_member
-import app.larmu.ui.resources.role_desc_owner
 import app.larmu.ui.text.load
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
@@ -98,20 +96,23 @@ fun MembersScreen(groupId: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         SubBar(stringResource(Res.string.mem_title), onBack = onBack, navIcon = LarmuIcons.back, navLabel = stringResource(Res.string.a11y_back)) {
             if (view?.group?.canEditSchedule == true) GlassIconButton(LarmuIcons.link, stringResource(Res.string.grp_inviteLink), { if (guard.requireOnline()) inviting = true })
+            // copy-diet 4: what roles are (and are not) and how ownership moves, on demand instead of a note on top.
+            HelpButton(stringResource(Res.string.mem_title), listOf(stringResource(Res.string.app_mem_callout), stringResource(Res.string.mem_ownerNote)))
         }
         if (view == null) return@Column
         // An archived group is read-only: roles are shown, not changed (A6 review L5).
         val owner = view.group.role == GroupRole.OWNER && !view.group.archived
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
-            Note(LarmuIcons.shield, stringResource(Res.string.mem_calloutB), stringResource(Res.string.mem_callout), Modifier.padding(top = 8.dp))
-            GlassList(Modifier.padding(top = Dimens.section)) {
+            GlassList(Modifier.padding(top = 8.dp)) {
                 ordered(view.members).forEachIndexed { i, m ->
                     if (i > 0) Divider()
                     MemberRow(view, m, owner) { editing = m.userId }
                 }
             }
-            AppText(stringResource(when { view.group.archived -> Res.string.grp_archived; owner -> Res.string.mem_ownerNote; else -> Res.string.mem_memberNote }), Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
-                style = LocalAppTypography.current.label, color = LocalLiveColors.current.ink2)
+            if (!owner) {
+                AppText(stringResource(if (view.group.archived) Res.string.grp_archived else Res.string.mem_memberNote), Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
+                    style = LocalAppTypography.current.label, color = LocalLiveColors.current.ink2)
+            }
         }
     }
     if (view != null) {
@@ -136,8 +137,7 @@ private fun MemberRow(view: GroupView, m: GroupMember, owner: Boolean, onEdit: (
                 LarmuButton(role, onEdit, kind = ButtonKind.GLASS, size = ButtonSize.SMALL, icon = LarmuIcons.chevDown,
                     label = LarmuText.mem_changeRole(name = m.displayName, role = role).resolve())
             } else {
-                AppText(role, Modifier.background(LocalAppColors.current.chip, PillShape).padding(horizontal = 10.dp, vertical = 4.dp),
-                    style = LocalAppTypography.current.caption, color = LocalLiveColors.current.ink2)
+                AppText(role, style = LocalAppTypography.current.caption, color = LocalLiveColors.current.ink2) // copy-diet 2: plain, no pill
             }
         },
     )
@@ -153,8 +153,7 @@ private fun RoleSheet(view: GroupView, member: GroupMember?, onApply: (GroupMemb
         val giving = pick == GroupRole.OWNER && shown.role != GroupRole.OWNER
         SheetTitle(title)
         RadioList(GroupRole.entries.map { r -> RadioOption(r.name, stringResource(r.label), stringResource(r.description)) }, pick.name, { pick = GroupRole.valueOf(it) })
-        if (giving) Note(LarmuIcons.crown, stringResource(Res.string.own_giveNowB), LarmuText.own_giveNow(name = shown.displayName).resolve(), Modifier.padding(top = 12.dp))
-        AppText(stringResource(Res.string.mem_calloutShort), Modifier.padding(top = 12.dp), style = LocalAppTypography.current.label, color = LocalLiveColors.current.ink2)
+        if (giving) Note(LarmuIcons.crown, LarmuText.own_giveNow(name = shown.displayName).resolve(), "", Modifier.padding(top = 12.dp))
         SheetActions {
             LarmuButton(stringResource(if (giving) Res.string.own_give else Res.string.common_apply), { onApply(shown, pick) }, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
             LarmuButton(stringResource(Res.string.common_cancel), onClose, Modifier.fillMaxWidth(), kind = ButtonKind.TEXT)
@@ -164,8 +163,8 @@ private fun RoleSheet(view: GroupView, member: GroupMember?, onApply: (GroupMemb
 
 /** role.desc.owner · admin · member. */
 val GroupRole.description: StringResource get() = when (this) {
-    GroupRole.OWNER -> Res.string.role_desc_owner
-    GroupRole.ADMIN -> Res.string.role_desc_admin
+    GroupRole.OWNER -> Res.string.app_role_desc_owner
+    GroupRole.ADMIN -> Res.string.app_role_desc_admin
     GroupRole.MEMBER -> Res.string.role_desc_member
 }
 

@@ -22,6 +22,8 @@ import app.larmu.shared.domain.MemberStatus
 import app.larmu.shared.domain.ResponseVisibility
 import app.larmu.ui.app.LocalWallClock
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.MetaRow
 import app.larmu.ui.format.dayText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.groups.GroupOrb
@@ -31,13 +33,11 @@ import app.larmu.ui.platform.GroupOccurrence
 import app.larmu.ui.platform.GroupView
 import app.larmu.ui.platform.MemberResponse
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_grp_onlyMe
 import app.larmu.ui.resources.common_meTag
-import app.larmu.ui.resources.grp_hiddenSub
 import app.larmu.ui.resources.grp_noPublic
 import app.larmu.ui.resources.grp_notProof
 import app.larmu.ui.resources.grp_now
-import app.larmu.ui.resources.grp_onlyMe
-import app.larmu.ui.resources.grp_publicOnly
 import app.larmu.ui.resources.resp_applied
 import app.larmu.ui.resources.resp_dismiss
 import app.larmu.ui.resources.resp_expired
@@ -64,7 +64,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun GroupNow(view: GroupView, occurrences: List<GroupOccurrence>, modifier: Modifier = Modifier) {
     if (occurrences.isEmpty()) return
     Column(modifier) {
-        SectionTitle(stringResource(Res.string.grp_now), stringResource(Res.string.grp_publicOnly))
+        SectionTitle(stringResource(Res.string.grp_now), help = listOf(stringResource(Res.string.grp_notProof)))
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             occurrences.forEach { OccurrenceCard(view, it) }
         }
@@ -83,8 +83,10 @@ private fun OccurrenceCard(view: GroupView, occ: GroupOccurrence) {
     val rows = occ.responses.filter { it.visible || it.userId == me }.sortedBy { it.userId != me }
     Card {
         FlowRow(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            AppText(occ.title + " · " + LarmuText.grp_occOf(day = dayText(local.date, wall.date), time = format.text(local.time)).resolve(),
-                style = type.bodyS.copy(fontWeight = FontWeight(650)))
+            Column {
+                AppText(occ.title, style = type.bodyS.copy(fontWeight = FontWeight(650)))
+                AppText(LarmuText.grp_occOf(day = dayText(local.date, wall.date), time = format.text(local.time)).resolve(), style = type.caption, color = live.ink2)
+            }
             val updated = occ.publicUpdatedAt?.let { LarmuText.grp_updated(time = format.text(it.toLocalDateTime(wall.zone).time)).resolve() }
             AppText(updated ?: stringResource(Res.string.grp_noPublic), style = type.caption, color = live.ink2)
         }
@@ -95,13 +97,9 @@ private fun OccurrenceCard(view: GroupView, occ: GroupOccurrence) {
                 Box(Modifier.size(36.dp).background(LocalAppColors.current.chip, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(LarmuIcons.lock, contentDescription = null, size = 18.dp)
                 }
-                Column(Modifier.weight(1f)) {
-                    AppText(LarmuText.grp_hidden(n = occ.hiddenCount).resolve(), style = type.bodyS)
-                    AppText(stringResource(Res.string.grp_hiddenSub), style = type.caption, color = live.ink2)
-                }
+                AppText(LarmuText.grp_hidden(n = occ.hiddenCount).resolve(), Modifier.weight(1f), style = type.bodyS)
             }
         }
-        AppText(stringResource(Res.string.grp_notProof), Modifier.padding(top = 8.dp), style = type.caption, color = live.ink2)
     }
 }
 
@@ -116,25 +114,25 @@ private fun ResponseRow(view: GroupView, m: MemberResponse, mine: Boolean) {
     val at = m.respondedAt?.let { format.text(it.toLocalDateTime(wall.zone).time) }
     val how = stringResource(if (m.source == ResponseVisibility.Source.GROUP_APPLIED) Res.string.resp_applied else Res.string.resp_self)
     val (status, detail) = when (m.status) {
-        MemberStatus.RINGING -> stringResource(Res.string.resp_ringing) to at?.let { LarmuText.resp_since(time = it).resolve() }
-        MemberStatus.SNOOZED -> stringResource(Res.string.resp_snoozed) to (if (at != null) "$at · $how" else how)
-        MemberStatus.DISMISSED -> stringResource(Res.string.resp_dismiss) to (if (at != null) "$at · $how" else how)
-        MemberStatus.MISSED -> stringResource(Res.string.resp_missed) to null
-        MemberStatus.EXPIRED -> stringResource(Res.string.resp_expired) to null
-        MemberStatus.SCHEDULED, null -> stringResource(Res.string.resp_none) to null
+        MemberStatus.RINGING -> stringResource(Res.string.resp_ringing) to listOfNotNull(at?.let { LarmuText.resp_since(time = it).resolve() })
+        MemberStatus.SNOOZED -> stringResource(Res.string.resp_snoozed) to listOfNotNull(at, how)
+        MemberStatus.DISMISSED -> stringResource(Res.string.resp_dismiss) to listOfNotNull(at, how)
+        MemberStatus.MISSED -> stringResource(Res.string.resp_missed) to emptyList()
+        MemberStatus.EXPIRED -> stringResource(Res.string.resp_expired) to emptyList()
+        MemberStatus.SCHEDULED, null -> stringResource(Res.string.resp_none) to emptyList()
     }
     val meTag = stringResource(Res.string.common_meTag)
-    val onlyMe = stringResource(Res.string.grp_onlyMe)
+    val onlyMe = stringResource(Res.string.app_grp_onlyMe)
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 6.dp).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         GroupOrb(view.group.color, view.group.id, 36.dp, text = m.displayName.trim().take(1))
         Column(Modifier.weight(1f)) {
             AppText(m.displayName + if (mine) " $meTag" else "", style = type.bodyS)
-            AppText(role + if (mine && !m.visible) " · $onlyMe" else "", style = type.caption, color = live.ink2)
+            MetaRow { MetaText(role); if (mine && !m.visible) MetaText(onlyMe, icon = LarmuIcons.lock) }
         }
         Column(horizontalAlignment = Alignment.End) {
             AppText(status, style = type.bodyS.copy(fontWeight = FontWeight(600)), textAlign = TextAlign.End)
-            if (detail != null) AppText(detail, style = type.caption, color = live.ink2, textAlign = TextAlign.End)
+            detail.forEach { AppText(it, style = type.caption, color = live.ink2, textAlign = TextAlign.End) } // when, then how: two lines
         }
     }
 }

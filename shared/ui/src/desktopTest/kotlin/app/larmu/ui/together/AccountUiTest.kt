@@ -121,7 +121,7 @@ class AccountUiTest {
             assertEquals(listOf(setOf("a-1")), account.moved)
             assertTrue(has("로그인했어요 · 알람 1개를 계정으로 옮겼어요"))
             assertEquals(listOf(Route.Together), nav.backStack.map { it.route })
-            assertTrue(has("아직 그룹이 없어요. 초대 링크로 참여하거나 새로 만들어 보세요."), "함께 signed in")
+            assertTrue(has("그룹 없음"), "함께 signed in")
         }
     }
 

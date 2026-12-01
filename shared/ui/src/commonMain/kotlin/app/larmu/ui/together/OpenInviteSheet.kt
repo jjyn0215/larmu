@@ -31,7 +31,6 @@ import app.larmu.ui.resources.inv_badLink
 import app.larmu.ui.resources.inv_link
 import app.larmu.ui.resources.inv_linkPh
 import app.larmu.ui.resources.inv_open
-import app.larmu.ui.resources.inv_pasteBody
 import app.larmu.ui.resources.wl_invite
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.LocalAppColors
@@ -49,7 +48,6 @@ fun OpenInviteSheet(visible: Boolean, onClose: () -> Unit, onOpen: (String) -> U
     var bad by remember(visible) { mutableStateOf(false) }
     LarmuBottomSheet(visible, onClose, title) {
         SheetTitle(title)
-        SheetText(stringResource(Res.string.inv_pasteBody))
         LarmuTextField(text, { text = it; bad = false }, stringResource(Res.string.inv_link), Modifier.fillMaxWidth(), placeholder = stringResource(Res.string.inv_linkPh),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
         if (bad) {

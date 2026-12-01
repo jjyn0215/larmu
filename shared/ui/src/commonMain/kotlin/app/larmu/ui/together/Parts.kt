@@ -38,6 +38,7 @@ import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcon
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.theme.AppText
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
@@ -128,10 +129,12 @@ internal fun ListRow(
 
 /** css `.section-h h2`. */
 @Composable
-internal fun SectionTitle(title: String, note: String? = null, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+internal fun SectionTitle(title: String, note: String? = null, modifier: Modifier = Modifier, help: List<String> = emptyList()) {
+    Row(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = if (help.isEmpty()) 12.dp else 0.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically) {
         AppText(title, Modifier.weight(1f).semantics { heading() }, style = LocalAppTypography.current.body.copy(fontWeight = FontWeight(650)))
         if (note != null) AppText(note, style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+        if (help.isNotEmpty()) HelpButton(title, help) // copy-diet 4: the rules behind the title, not printed under it
     }
 }
 

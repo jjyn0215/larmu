@@ -31,13 +31,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.larmu.shared.protocol.GroupRole
 import app.larmu.ui.app.LocalWallClock
-import app.larmu.ui.components.BadgeTone
 import app.larmu.ui.components.BigTime
 import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.ButtonSize
-import app.larmu.ui.components.LarmuBadge
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.MetaRow
 import app.larmu.ui.contract.LarmuTokens
 import app.larmu.ui.format.dayText
 import app.larmu.ui.format.rememberTimeFormat
@@ -57,9 +57,6 @@ import app.larmu.ui.resources.role_owner
 import app.larmu.ui.resources.tg_myGroups
 import app.larmu.ui.resources.tg_newGroup
 import app.larmu.ui.resources.tg_none
-import app.larmu.ui.resources.tg_notSharing
-import app.larmu.ui.resources.tg_outBody
-import app.larmu.ui.resources.tg_outTitle
 import app.larmu.ui.resources.tg_sharing
 import app.larmu.ui.resources.wl_invite
 import app.larmu.ui.text.resolve
@@ -109,8 +106,6 @@ private fun ColumnScope.SignedOut(onStartAccount: () -> Unit) {
             Orb(LarmuTokens.Orb.palette[0], 72.dp)
             Orb(LarmuTokens.Orb.palette[1], 72.dp, Modifier.offset(x = (-16).dp))
         }
-        AppText(stringResource(Res.string.tg_outTitle), Modifier.padding(top = 20.dp, bottom = 8.dp).semantics { heading() }, style = type.titleM, textAlign = TextAlign.Center)
-        AppText(stringResource(Res.string.tg_outBody), style = type.bodyS, color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
         LarmuButton(stringResource(Res.string.common_startAccount), onStartAccount, Modifier.padding(top = 24.dp).fillMaxWidth(), size = ButtonSize.LARGE)
     }
 }
@@ -138,19 +133,22 @@ private fun GroupCard(g: GroupSummary, alarms: List<AlarmItem>, onClick: () -> U
             GroupOrb(g.color, g.id, 56.dp, Modifier.sharedNavMorph(SharedKeys.orb(g.id))) // → the group's orb
             Column(Modifier.weight(1f)) {
                 AppText(g.name, style = type.body.copy(fontWeight = FontWeight(650)))
-                AppText(LarmuText.tg_membersRole(n = g.memberCount, role = role).resolve(), style = type.caption, color = live.ink2)
+                MetaRow { MetaText(LarmuText.app_tg_members(n = g.memberCount).resolve()); MetaText(role) }
             }
             if (next != null && nextLocal != null) {
                 Column(horizontalAlignment = Alignment.End) {
                     BigTime(nextLocal.time, Numeral.ROW, format = format)
-                    AppText(dayText(nextLocal.date, wall.date) + " · " + next.first.title, style = type.caption, color = live.ink2)
+                    AppText(dayText(nextLocal.date, wall.date), style = type.caption, color = live.ink2)
+                    AppText(next.first.title, style = type.caption, color = live.ink2)
                 }
             }
         }
-        FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LarmuBadge(LarmuText.tg_joinN(on = joined, all = alarms.size).resolve(), tone = if (joined > 0) BadgeTone.OK else BadgeTone.OFF)
-            LarmuBadge(stringResource(if (g.shareResponse) Res.string.tg_sharing else Res.string.tg_notSharing), tone = if (g.shareResponse) BadgeTone.GROUP else BadgeTone.OFF)
-            if (g.archived) LarmuBadge(stringResource(Res.string.grp_archived), tone = BadgeTone.WARN)
+        // copy-diet 2: participation as a plain figure; sharing only when on (private is the default, said in the group);
+        // archived as a word with its icon. No badge faces.
+        MetaRow(Modifier.padding(top = 12.dp)) {
+            MetaText(LarmuText.tg_joinN(on = joined, all = alarms.size).resolve())
+            if (g.shareResponse) MetaText(stringResource(Res.string.tg_sharing), icon = LarmuIcons.eye)
+            if (g.archived) MetaText(stringResource(Res.string.grp_archived), icon = LarmuIcons.archive)
         }
     }
 }

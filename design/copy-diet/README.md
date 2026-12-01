@@ -1131,3 +1131,11 @@ XML에 남은 시험·진단 리소스 중 런타임 직접 참조가 없는 `te
 - 다른 시간대 변환 문장(`edit.tzConv`)은 `app.edit.tzSet`·`app.edit.tzShown` 두 조각, 서머타임 안내와 바뀐 시각은 두 줄이다. 시간대 행은 도시와 UTC 오프셋 두 조각(IANA ID는 시트에)이다.
 - 기기 적용 상태 행의 `받지 않음·참여 안 함`(`st.d.off`, 웹 공용)은 앱 전용 `app.st.notReceiving`(수신 꺼짐)으로 바꿨다. `ApplyStatusLine`은 상태와 상세를 두 텍스트로 나눴다.
 - `app.days.join`은 쉼표(`월, 수, 금`)다.
+
+그룹(4.4)
+
+- 웹 공용이면서 가운데점이나 긴 문장이 있는 키는 앱 전용으로 나눴다: `app.grp.onlyMe`, `app.grp.dismissScope`·`app.grp.snoozeScope`, `app.il.r2`·`app.il.revoked`, `app.inv.by`·`app.inv.shared1/3/4`, `app.mem.callout`, `app.own.newLeft`·`app.own.transferred`, `app.role.desc.admin/owner`, `app.share.body1/body2/off/toggleSub`, `app.tg.members`(+`.one`). 공개 토글 이름은 기존 `tg.sharing`(내 응답 공개)을 쓴다.
+- 원격 조작 규칙 카드(`rules.*`)는 `그룹 알람` 제목의 도움말, 새 소유자 안내 본문은 카드 제목의 도움말, 멤버 화면 상단 안내(`mem.callout`·`mem.ownerNote`)는 상단 바의 도움말, 새 그룹 시작 규칙(`gn.rule2~4`)은 상단 바의 도움말, 자동 승계 규칙(`own.autoRule`)은 나가기·넘기기 시트 제목의 도움말, `grp.notProof`는 지금 회차 응답 제목의 도움말이다.
+- 함께 카드: 참여는 평문 `내 참여 n/m`, 공개는 켰을 때만(눈 아이콘), 보관은 아이콘과 평문. 비공개(기본값)는 카드에 쓰지 않는다. 다음 울림의 날짜와 알람 이름은 두 줄이다.
+- 멤버 행의 읽기 전용 역할은 배경 없는 평문, 자동 승계 대상 표시는 괄호(`관리자 (자동 승계 대상)`)다.
+- 로그인 전 함께 탭의 소개(`tg.outTitle`·`tg.outBody`)를 지웠다. 머리글 `tg.kickerOut`(그룹 알람)은 `LarmuApp.kt`를 건드리지 않으려고 남겼다.

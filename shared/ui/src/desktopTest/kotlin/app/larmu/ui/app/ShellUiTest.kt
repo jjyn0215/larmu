@@ -118,7 +118,11 @@ class ShellUiTest {
     }
 
     /** What shows of each place, to tell them apart on screen. */
-    private val marks = mapOf(Route.Today to "10월 23일 금요일", Route.Together to "함께 깨우고, 각자 끄기", Route.History to "최근 7일", Route.Settings to "계정·설정", Route.Edit() to "새 알람")
+    private val marks = mapOf(Route.Today to "10월 23일 금요일", Route.Together to "=그룹 알람", Route.History to "최근 7일", Route.Settings to "계정·설정", Route.Edit() to "새 알람")
+
+    /** A mark starting with “=” is a whole text (함께's kicker 그룹 알람 is also part of the editor's 그룹 알람은 …); others are parts. */
+    private fun SkikoComposeUiTest.hasMark(mark: String) =
+        if (mark.startsWith("=")) onAllNodes(hasText(mark.drop(1))).fetchSemanticsNodes().isNotEmpty() else hasPart(mark)
 
     private fun SkikoComposeUiTest.hasPart(text: String) = onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
@@ -127,8 +131,8 @@ class ShellUiTest {
         mainClock.autoAdvance = true
         waitForIdle()
         val top = nav.top.route
-        assertTrue(hasPart(marks.getValue(top)), "$step: ${top.key} shows")
-        marks.filterKeys { it != top }.forEach { (route, mark) -> assertFalse(hasPart(mark), "$step: ${route.key} is not left on screen (top ${top.key})") }
+        assertTrue(hasMark(marks.getValue(top)), "$step: ${top.key} shows")
+        marks.filterKeys { it != top }.forEach { (route, mark) -> assertFalse(hasMark(mark), "$step: ${route.key} is not left on screen (top ${top.key})") }
         val selected = tabs().map { it.config[SemanticsProperties.Selected] }
         if (top.isTab) assertEquals(Route.tabs.map { it == nav.currentTab }, selected, "$step: the selected tab is the stack's")
         else assertTrue(selected.isEmpty(), "$step: no tab bar over a pushed screen")

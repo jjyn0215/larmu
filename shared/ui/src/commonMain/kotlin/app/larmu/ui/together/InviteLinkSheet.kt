@@ -43,18 +43,16 @@ import app.larmu.ui.platform.InviteLink
 import app.larmu.ui.platform.InviteRules
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_il_revoked
+import app.larmu.ui.resources.app_il_r2
 import app.larmu.ui.resources.app_editor_saveFailed
-import app.larmu.ui.resources.il_body
 import app.larmu.ui.resources.il_copied
 import app.larmu.ui.resources.il_copy
 import app.larmu.ui.resources.il_create
 import app.larmu.ui.resources.il_fresh
 import app.larmu.ui.resources.il_noSeats
-import app.larmu.ui.resources.il_r1
-import app.larmu.ui.resources.il_r2
 import app.larmu.ui.resources.il_r3
 import app.larmu.ui.resources.il_revoke
-import app.larmu.ui.resources.il_revoked
 import app.larmu.ui.resources.il_share
 import app.larmu.ui.resources.il_title
 import app.larmu.ui.resources.il_uses
@@ -92,7 +90,6 @@ fun InviteLinkSheet(visible: Boolean, group: GroupSummary, fresh: Boolean, onClo
     val say: (UiText) -> Unit = { text -> scope.launch { snackbar.show(text.load(resources)) } }
     LarmuBottomSheet(visible, onClose, title) {
         SheetTitle(title)
-        SheetText(stringResource(Res.string.il_body))
         val seats = InviteRules.seats(group.memberCount)
         var uses by rememberSaveable(group.id) { mutableStateOf(InviteRules.DEFAULT_USES) }
         val made = link
@@ -109,7 +106,7 @@ fun InviteLinkSheet(visible: Boolean, group: GroupSummary, fresh: Boolean, onClo
             else -> UsesPicker(uses.coerceAtMost(seats), seats) { uses = it }
         }
         Column(Modifier.padding(top = 14.dp)) {
-            Rules(listOf(Res.string.il_r1, Res.string.il_r2, Res.string.il_r3).map { stringResource(it) })
+            Rules(listOf(Res.string.app_il_r2, Res.string.il_r3).map { stringResource(it) })
         }
         SheetActions {
             if (made != null) {
@@ -119,7 +116,7 @@ fun InviteLinkSheet(visible: Boolean, group: GroupSummary, fresh: Boolean, onClo
                 LarmuButton(stringResource(Res.string.il_revoke), {
                     if (guard.requireOnline()) scope.launch {
                         when (ports.groups.revokeInvite(made.inviteId)) {
-                            is GroupResult.Ok -> { link = null; onClose(); snackbar.show(UiText.of(Res.string.il_revoked).load(resources)) }
+                            is GroupResult.Ok -> { link = null; onClose(); snackbar.show(UiText.of(Res.string.app_il_revoked).load(resources)) }
                             GroupResult.NeedsConnection -> say(UiText.of(Res.string.offline_write))
                             else -> say(UiText.of(Res.string.app_editor_saveFailed))
                         }
