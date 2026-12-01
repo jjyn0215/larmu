@@ -63,22 +63,29 @@ import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
 
-/** Only registered, alarm-enabled Android sessions report execution/ACKs or send GROUP actions (MVP, FR-029, PRD 7.2). */
-fun requireAndroidActor(p: Principal) {
+/**
+ * Only registered, alarm-enabled native ringing sessions report execution/ACKs or send GROUP actions (MVP, FR-029, PRD 7.2):
+ * Android, and since M10 L3 the desktop app (it rings from the same engine and local ledger, U3: GROUP as on Android). iOS
+ * stays refused until it rings.
+ */
+fun requireNativeAlarmActor(p: Principal) {
     if (p.kind == SessionKind.WEB || p.platform == Platform.WEB) forbidden("WEB_ACTION_NOT_SUPPORTED")
-    if (p.platform != Platform.ANDROID) forbidden("PLATFORM_NOT_SUPPORTED")
+    if (p.platform !in NATIVE_ALARM_PLATFORMS) forbidden("PLATFORM_NOT_SUPPORTED")
     if (!p.alarmEnabled) forbidden("DEVICE_NOT_ALARM_ENABLED")
 }
 
+/** The platforms whose native sessions ring alarms and act on them (M10 L3). */
+val NATIVE_ALARM_PLATFORMS = setOf(Platform.ANDROID, Platform.DESKTOP)
+
 /**
- * Who may act on an occurrence before the body is read: Android as before, and Web sessions (S1-c C2, FR-029 개정 7) whose
+ * Who may act on an occurrence before the body is read: native ringing sessions (Android, desktop) as before, and Web sessions (S1-c C2, FR-029 개정 7) whose
  * scope is checked by [requireActionScope]. Web sessions pass CSRF/Origin in the route; `alarmEnabled` does not apply to them.
  */
 fun requireActionActor(p: Principal) {
-    if (p.kind != SessionKind.WEB) requireAndroidActor(p)
+    if (p.kind != SessionKind.WEB) requireNativeAlarmActor(p)
 }
 
-/** A Web session acts on its own devices only (SELF_DEVICES); GROUP stays Android-only (W-D2/W-D3). */
+/** A Web session acts on its own devices only (SELF_DEVICES); GROUP stays native-only (W-D2/W-D3). */
 fun requireActionScope(p: Principal, scope: ActionScope) {
     if (p.kind == SessionKind.WEB && scope != ActionScope.SELF_DEVICES) forbidden("WEB_ACTION_NOT_SUPPORTED")
 }
@@ -313,7 +320,7 @@ class Actions(private val app: App) {
     // ------------------------------------------------------------------ ACK / execution reports (PRD 7.3)
 
     fun Transaction.acks(p: Principal, batch: AckBatch): AckBatchResult {
-        requireAndroidActor(p)
+        requireNativeAlarmActor(p)
         if (batch.acks.size > 100 || batch.executions.size > 100 || batch.alarms.size > 100) badRequest("BATCH_TOO_LARGE")
         val now = clock.now()
         var ignored = 0

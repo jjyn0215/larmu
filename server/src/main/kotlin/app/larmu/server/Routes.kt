@@ -27,7 +27,7 @@ import app.larmu.server.service.idempotent
 import app.larmu.server.service.requestHash
 import app.larmu.server.service.requireActionActor
 import app.larmu.server.service.requireActionScope
-import app.larmu.server.service.requireAndroidActor
+import app.larmu.server.service.requireNativeAlarmActor
 import app.larmu.server.service.requireReplayable
 import app.larmu.server.service.audit
 import app.larmu.server.db.Users
@@ -448,7 +448,7 @@ private fun Route.syncRoutes(api: Api) {
     }
     post("/sync/acks") {
         val p = call.principal(api, csrf = false)
-        requireAndroidActor(p)
+        requireNativeAlarmActor(p)
         val batch = decodeStrict<AckBatch>(call.receiveBody())
         call.respondJson(app.db.tx { with(api.actions) { acks(p, batch) } })
     }
