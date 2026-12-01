@@ -62,7 +62,7 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(compose.runtime); implementation(compose.foundation); implementation(compose.ui); implementation(compose.components.resources)
     implementation(libs.jb.lifecycle.runtime.compose)
-    implementation(libs.coroutines)
+    implementation(libs.coroutines); implementation(libs.coroutines.swing) // Dispatchers.Main for the windows
     implementation(libs.ktor.client.okhttp)
     implementation(libs.sqldelight.sqlite.driver)
     implementation(libs.dbus.java.core); implementation(libs.dbus.java.unixsocket); runtimeOnly(libs.slf4j.nop)
@@ -127,7 +127,7 @@ compose.desktop {
                 shortcut = true
                 menuGroup = "Utility;Clock"
                 appCategory = "Utility"
-                debMaintainer = "Larmu <noreply@larmu.app>"
+                debMaintainer = "noreply@larmu.app" // jpackage writes it as "<vendor> <maintainer>"
                 appRelease = "1"
             }
         }
@@ -206,6 +206,8 @@ val checkDesktopBoundary by tasks.registering {
         check("app/larmu/ui/platform/PlatformPorts.class" in entries) { "shared UI missing, the scan is not reading classes" }
         check("app/larmu/client/OutboxSender.class" in entries) { "API client (:shared:client) missing" }
         check("app/larmu/engine/EngineCore.class" in entries) { "engine (:shared:engine) missing" }
+        // Without it every window's coroutine fails at start: "Module with the Main dispatcher is missing" (found by the Xvfb smoke).
+        check(has("kotlinx/coroutines/swing/")) { "kotlinx-coroutines-swing (Dispatchers.Main) missing" }
         check(!has("app/larmu/server/")) { "server classes packaged" }
         check(!has("app/larmu/shared/conformance/")) { "test-only conformance runner packaged" }
         check(entries.none { it.startsWith("app/larmu/ui/platform/Preview") }) { "preview fakes packaged" }
