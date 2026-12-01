@@ -20,7 +20,7 @@ test('sign-up: the terms open in a new tab; this one keeps the Google sign-in an
   const name = page.getByRole('textbox', { name: '표시 이름' });
   await expect(name).toBeVisible();
   await name.fill('새 이름');
-  const [terms] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '이용약관' }).click()]);
+  const [terms] = await Promise.all([context.waitForEvent('page'), page.locator('#main').getByRole('link', { name: '이용약관' }).click()]);
   await terms.waitForLoadState();
   expect(new URL(terms.url()).pathname).toBe('/terms/');
   expect(await terms.evaluate(() => window.opener)).toBeNull();

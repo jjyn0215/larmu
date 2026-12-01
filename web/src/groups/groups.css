@@ -16,7 +16,7 @@
 .wg-head p { margin: 2px 0 0; }
 /* Tabs: words in a row over a line; the selected one bold and underlined (design/web-v3 그룹). */
 .wtabs { display: flex; gap: 4px 24px; margin-bottom: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--w-line); }
-.wtabs button { position: relative; min-height: var(--w-touch); padding: 4px 2px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+.wtabs button { position: relative; min-width: var(--w-touch); min-height: var(--w-touch); padding: 4px 2px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
   background: none; color: var(--w-text-2); font-weight: 550; }
 .wtabs button:hover { color: var(--w-text); }
 .wtabs button[aria-selected='true'] { color: var(--w-text); font-weight: 700; border-bottom-color: var(--w-text); }

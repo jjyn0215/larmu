@@ -103,7 +103,7 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 /* ───────── Segmented (radio): words in a row, the checked one bold and underlined (a tab, not a pill) ───────── */
 .seg { position: relative; display: flex; gap: 20px; padding: 0; border-bottom: 1px solid var(--w-line); }
 .seg-thumb { display: none; }
-.seg > button { position: relative; flex: 0 0 auto; min-width: 0; min-height: var(--w-touch); padding: 4px 2px; border: 0; border-radius: 0; margin-bottom: -1px;
+.seg > button { position: relative; flex: 0 0 auto; min-width: var(--w-touch); min-height: var(--w-touch); padding: 4px 2px; border: 0; border-radius: 0; margin-bottom: -1px;
   background: transparent; color: var(--w-text-2); font-weight: 550; font-size: var(--fs-body-s); line-height: 1.2; overflow-wrap: anywhere;
   border-bottom: 2px solid transparent; }
 .seg > button:hover { color: var(--w-text); }
