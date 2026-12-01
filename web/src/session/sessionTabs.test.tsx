@@ -60,7 +60,7 @@ describe('W13 the browser\'s tabs share one session', () => {
     const t = tabs();
     const b = backend();
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
     await waitFor(() => expect(leftTo).toEqual(['/'])); // web-simple: the landing, once this browser has forgotten the account
     expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
@@ -74,7 +74,7 @@ describe('W13 the browser\'s tabs share one session', () => {
     const t = tabs();
     const b = backend();
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, strict: true });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     const csrf = () => b.seen.filter((r) => r.path === '/sessions/csrf').length;
     const before = csrf();
     await t.fromOther({ type: 'signedIn', userId: USER_ID }); // heard: it takes the new session's CSRF token
@@ -88,7 +88,7 @@ describe('W13 the browser\'s tabs share one session', () => {
     const t = tabs();
     const b = backend();
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await t.fromOther({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' });
     const said = await screen.findByRole('alertdialog', { name: T('web.end.replaced') });
     expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();
@@ -107,7 +107,7 @@ describe('W13 the browser\'s tabs share one session', () => {
       return undefined;
     } });
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Writer onDone={(ok) => { done.ok = ok; }} /> });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     expired = false; // the other tab's sign-in made a new session (cookie)
@@ -138,7 +138,7 @@ describe('W13 the browser\'s tabs share one session', () => {
     const t = tabs();
     const b = backend({ signedIn: false });
     renderApp({ fetcher: b.fetcher, tokenSource: tokens(), sessionChannel: t.factory });
-    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+    await screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(t.sent).toEqual([{ type: 'signedIn', userId: USER_ID }]);
@@ -152,11 +152,11 @@ describe('W13 the browser\'s tabs share one session', () => {
     const t = tabs();
     const b = backend({ handle: (s) => (s.path.endsWith('/consents/revoke') ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Writer onDone={() => {}} /> });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '나중에 할게요' })); });
-    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+    await screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
     expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
     expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBe('row-1');
   });
@@ -203,7 +203,7 @@ describe('W1·W2 review R1 — only the sign-in\'s own requests skip “sign in 
       );
     }
     renderApp({ fetcher: b.fetcher, tokenSource: source, children: <TwoWriters /> });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'first' })); });
     const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });

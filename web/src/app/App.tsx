@@ -3,6 +3,7 @@ import { focusElement } from '../a11y/focus';
 import { I18nProvider, useT } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
 import { AppShell } from '../layout/AppShell';
+import { PublicShell } from '../layout/PublicShell';
 import { ShellStatusContext } from '../layout/shellStatus';
 import type { NavItem } from '../layout/SideNav';
 import { ToastProvider } from '../layout/Toaster';
@@ -93,7 +94,7 @@ export function AppRoutes() {
   }, [route, signedIn, location.pathname, location.search]);
 
   useEffect(() => {
-    document.title = (signedIn || route?.public) && route ? `${t(route.title)} - ${t('appName')}` : t('web.loginTitle');
+    document.title = (signedIn || route?.public) && route ? `${t(route.title)} - ${t('appName')}` : t('web.login.title');
   }, [route, signedIn, t]);
 
   /**
@@ -133,14 +134,15 @@ export function AppRoutes() {
   if (!signedIn) {
     return (
       <ShellStatusContext.Provider value={status}>
-        <AppShell>
+        {/* Before signing in: the public site's frame, no ringing status (design/web-v3 로그인 전). */}
+        <PublicShell>
           <ConnectionBand />
           {route?.public ? (
             <Suspense fallback={null}><route.Page route={route} /></Suspense>
           ) : session.state.status === 'checking'
             ? <p className="muted center-note" role="status">{t('web.checkingSession')}</p>
             : <LoginPage />}
-        </AppShell>
+        </PublicShell>
       </ShellStatusContext.Provider>
     );
   }

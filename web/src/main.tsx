@@ -5,6 +5,7 @@ import './generated/tokens.css';
 import './theme/web.css';
 import './theme/base.css';
 import './layout/layout.css';
+import './layout/public.css';
 import './components/components.css';
 import './schedules/schedules.css';
 import './groups/groups.css';

@@ -17,13 +17,13 @@ for (const [name, url] of [['sign-in', '/schedules?mock=out'], ['invite, signed 
 test('sign-up: the terms open in a new tab; this one keeps the Google sign-in and the name typed (step 5 review)', async ({ page, context }) => {
   await page.goto('/login?mock=new');
   await page.getByRole('button', { name: /Google/ }).first().click();
-  const name = page.getByRole('textbox', { name: '내 표시 이름 (계정)' });
+  const name = page.getByRole('textbox', { name: '표시 이름' });
   await expect(name).toBeVisible();
   await name.fill('새 이름');
   const [terms] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '이용약관' }).click()]);
   await terms.waitForLoadState();
   expect(new URL(terms.url()).pathname).toBe('/terms/');
   expect(await terms.evaluate(() => window.opener)).toBeNull();
-  await expect(page.getByRole('heading', { name: 'Larmu 계정 만들기' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '계정 만들기' })).toBeVisible();
   await expect(name).toHaveValue('새 이름');
 });

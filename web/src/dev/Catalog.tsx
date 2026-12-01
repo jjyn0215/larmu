@@ -35,7 +35,7 @@ const ROWS: Row[] = [
   { id: 'a3', time: '09:30', name: 'Weekend lie-in', sub: 'Weekends', next: '—', on: false, group: false },
 ];
 
-const STATES: BannerState[] = ['on', 'off', 'denied', 'signedOut', 'mobile', 'tablet'];
+const STATES: BannerState[] = ['on', 'off', 'denied', 'mobile', 'tablet'];
 
 export default function Catalog({ route }: { route: RouteDef }) {
   const { t, lang, setLang } = useI18n();

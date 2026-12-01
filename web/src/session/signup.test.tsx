@@ -8,7 +8,7 @@ import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { suggestedDisplayName } from './displayName';
 
 const signIn = async () => {
-  await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+  await screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
 };
 
@@ -19,7 +19,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     const source = tokens(() => 'id-token', '  김지민\n ');
     renderApp({ fetcher: b.fetcher, tokenSource: source });
     await signIn();
-    const panel = (await screen.findByRole('heading', { name: 'Larmu 계정 만들기' })).closest('section')!;
+    const panel = (await screen.findByRole('heading', { name: '계정 만들기' })).closest('section')!;
     // web-simple: the name field, the terms line with its links, and the buttons — no plan line or explanations.
     expect(within(panel).queryByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeNull();
     expect(within(panel).getByRole('link', { name: '이용약관' }).getAttribute('href')).toBe('/terms/');
@@ -32,7 +32,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     }
     expect(within(panel).getByRole('link', { name: '개인정보처리방침' }).compareDocumentPosition(within(panel).getByRole('button', { name: '계정 만들기' }))
       & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const name = within(panel).getByRole('textbox', { name: '내 표시 이름 (계정)' }) as HTMLInputElement;
+    const name = within(panel).getByRole('textbox', { name: '표시 이름' }) as HTMLInputElement;
     expect(name.value).toBe('김지민'); // Google's name, made to fit the server rule
     expect(b.seen.some((r) => r.path === '/account/enroll')).toBe(false); // nothing created before the person says so
     await act(async () => { fireEvent.click(within(panel).getByRole('button', { name: '계정 만들기' })); });
@@ -53,7 +53,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     const b = backend({ signedIn: false, enrolled: false });
     renderApp({ fetcher: b.fetcher, tokenSource: tokens(() => 'id-token', null) });
     await signIn();
-    const panel = (await screen.findByRole('heading', { name: 'Larmu 계정 만들기' })).closest('section')!;
+    const panel = (await screen.findByRole('heading', { name: '계정 만들기' })).closest('section')!;
     const create = within(panel).getByRole('button', { name: '계정 만들기' });
     fireEvent.click(create);
     expect(await within(panel).findByText('표시 이름을 입력해 주세요')).toBeTruthy();
@@ -63,7 +63,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     expect(b.seen.some((r) => r.path === '/account/enroll')).toBe(false);
     fireEvent.change(within(panel).getByRole('textbox'), { target: { value: ' 지윤 ' } });
     await act(async () => { fireEvent.click(create); });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     expect((b.seen.find((r) => r.path === '/account/enroll')!.body as { displayName: string }).displayName).toBe('지윤');
   });
 
@@ -71,7 +71,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     const b = backend({ signedIn: false, enrolled: false });
     renderApp({ fetcher: b.fetcher, tokenSource: tokens() });
     await signIn();
-    const panel = (await screen.findByRole('heading', { name: 'Larmu 계정 만들기' })).closest('section')!;
+    const panel = (await screen.findByRole('heading', { name: '계정 만들기' })).closest('section')!;
     fireEvent.click(within(panel).getByRole('button', { name: '취소' }));
     expect(await screen.findByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
     expect(b.seen.some((r) => r.path === '/account/enroll')).toBe(false);
@@ -106,7 +106,7 @@ describe('session ended in another browser (S1-d connection point, code name con
     const b = backend({ handle: (s) => (replaced && s.path !== '/sessions/csrf' ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
     window.history.replaceState(null, '', '/groups');
     renderApp({ fetcher: b.fetcher });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     replaced = true;
     fireEvent.click(screen.getByRole('link', { name: '기기' }));
     const said = await screen.findByRole('alertdialog', { name: '다른 브라우저에서 로그인해 로그아웃됐어요' });
@@ -128,7 +128,7 @@ describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `repla
     renderApp({ fetcher: b.fetcher });
   }
   async function signInHere() {
-    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+    await screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
     expect(screen.getByText(NOTE)).toBeTruthy(); // before signing in
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });

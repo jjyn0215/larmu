@@ -122,7 +122,7 @@ describe('devices', () => {
     const empty = await screen.findByText('알람 받는 기기가 없어요'); // web-simple: one line and the way to get the app
     const group = empty.closest('section')!;
     expect(within(group).getByRole('heading', { name: '알람 받는 기기' })).toBeTruthy();
-    expect(within(group).getByRole('link', { name: '참여 방법 보기' }).getAttribute('href')).toBe('/support/');
+    expect(within(group).getByRole('link', { name: '지원' }).getAttribute('href')).toBe('/support/');
     expect(screen.getByRole('table', { name: '웹 브라우저' })).toBeTruthy();
   });
 });

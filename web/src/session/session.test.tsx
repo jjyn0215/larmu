@@ -10,7 +10,7 @@ import { useSession } from './SessionProvider';
 const signInButton = () => screen.getByRole('button', { name: 'Google로 로그인' });
 
 async function signInPage() {
-  return screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
+  return screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
 }
 
 describe('W1 sign-in', () => {
@@ -20,8 +20,8 @@ describe('W1 sign-in', () => {
     const source = tokens();
     renderApp({ fetcher, tokenSource: source });
     await signInPage();
-    expect(document.title).toBe('Larmu 웹 관리');
-    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(document.title).toBe('Larmu 로그인');
+    expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull(); // only the public footer's links
     // PRD rev 9 (user decision 2026-11-29): no age check — Google at once.
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByText(/16/)).toBeNull();
@@ -65,7 +65,7 @@ describe('W1 sign-in', () => {
     const { fetcher, seen } = backend({ signedIn: true });
     const source = tokens();
     renderApp({ fetcher, tokenSource: source });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     expect(seen.slice(0, 2).map((r) => r.path)).toEqual(['/sessions/csrf', '/account/profile']);
     expect(source.calls).toBe(0);
     expect(screen.getByText('지민')).toBeTruthy();
@@ -75,7 +75,7 @@ describe('W1 sign-in', () => {
   type Case = [string, () => string | SignInError, { status: number; body: unknown } | undefined, string];
   const failures: Case[] = [
     ['account being deleted', () => 'id-token', { status: 403, body: errorBody('ACCOUNT_DELETION_PENDING') }, '삭제 중이라'],
-    ['popup blocked', () => new SignInError('popupBlocked'), undefined, '팝업을 허용한 뒤'],
+    ['popup blocked', () => new SignInError('popupBlocked'), undefined, '팝업을 허용하고'],
     ['Firebase not configured', () => new SignInError('unavailable'), undefined, '로그인 설정이 없어'],
     ['server error', () => 'id-token', { status: 500, body: errorBody('INTERNAL') }, '로그인하지 못했어요'],
   ];
@@ -85,7 +85,7 @@ describe('W1 sign-in', () => {
     await signInPage();
     await act(async () => { fireEvent.click(signInButton()); });
     expect((await screen.findByRole('alert')).textContent).toContain(text);
-    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull(); // only the public footer's links
   });
 
   it('closing the Google window is not an error; offline never opens it', async () => {
@@ -110,7 +110,7 @@ describe('W1 sign-in', () => {
   it('sign out → POST /sessions/revoke, then the landing (web-simple: not the sign-in page)', async () => {
     const { fetcher, seen } = backend();
     renderApp({ fetcher });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(seen.find((r) => r.path === '/sessions/revoke')?.method).toBe('POST');
@@ -156,7 +156,7 @@ describe('W1 401 → sign in again', () => {
 
   it('asks in a dialog; the same account repeats the write once with the same key', async () => {
     const { seen, done } = setup();
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
@@ -171,7 +171,7 @@ describe('W1 401 → sign in again', () => {
 
   it('another account: the write is not repeated and the page starts over for that account', async () => {
     const { seen, done } = setup(() => OTHER_USER);
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
@@ -184,7 +184,7 @@ describe('W1 401 → sign in again', () => {
 
   it('“later” ends the session: back to sign-in', async () => {
     const { done } = setup();
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '나중에 할게요' })); });
@@ -204,7 +204,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
       },
     });
     renderApp({ fetcher: b.fetcher, children: <Writer onDone={(ok) => { done.ok = ok; }} /> });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
@@ -229,7 +229,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
       },
     });
     renderApp({ fetcher: b.fetcher, children: <Writer onDone={() => {}} /> });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
@@ -240,7 +240,7 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
   it('signing out after the session already ended goes to the landing without asking to sign in again', async () => {
     const b = backend({ handle: (s) => (s.path === '/sessions/revoke' ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
     renderApp({ fetcher: b.fetcher });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(screen.queryByRole('dialog')).toBeNull();

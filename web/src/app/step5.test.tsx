@@ -219,10 +219,17 @@ describe('account', () => {
 });
 
 describe('sign-in', () => {
-  it('the web sign-in limit in one sentence by the button (FR-031), nothing folded; the logo leads back to the landing', async () => {
+  it('the web sign-in limit in one sentence right above the button (FR-031); the public header leads home and switches language (web v3)', async () => {
     open('/login', { signedIn: false });
-    const note = await screen.findByText('웹 로그인은 1곳까지라 먼저 로그인한 다른 브라우저는 로그아웃돼요.');
+    const note = await screen.findByText('무료 웹 로그인은 1곳만 가능해요. 새 브라우저에서 로그인하면 이전 브라우저는 로그아웃돼요.');
     expect(note.closest('section')!.querySelector('details')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Larmu 홈으로' }).getAttribute('href')).toBe('/');
+    expect(note.nextElementSibling?.textContent).toBe('Google로 로그인');
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('link', { name: 'Larmu' }).getAttribute('href')).toBe('/');
+    expect(screen.queryByRole('note', { name: '이 브라우저의 울림' })).toBeNull(); // no ringing status before signing in
+    expect(within(screen.getByRole('contentinfo')).getByRole('link', { name: '지원' }).getAttribute('href')).toBe('/support/');
+    fireEvent.click(within(header).getByRole('button', { name: 'English' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Larmu' })).toBeTruthy();
+    expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Larmu' }).getAttribute('href')).toBe('/en/');
   });
 });

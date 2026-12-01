@@ -11,10 +11,9 @@ import { RING_COPY, TopBar } from './TopBar';
 const status = (s: Partial<ShellStatus>): ShellStatus => ({ signedIn: true, ringEnabled: false, notificationPermission: 'default', ...s });
 
 describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭이 열려 있을 때만 보조로 울려요”, web v2 step 5)', () => {
-  it('state priority: phone or tablet browser > signed out > blocked notifications > on > off', () => {
+  it('state priority: phone or tablet browser > blocked notifications > on > off (signed out has no top bar: web v3)', () => {
     expect(bannerState(status({ ringEnabled: true }), 'phone')).toBe('mobile');
     expect(bannerState(status({ signedIn: false, ringEnabled: true }), 'tablet')).toBe('tablet');
-    expect(bannerState(status({ signedIn: false, ringEnabled: true }), null)).toBe('signedOut');
     expect(bannerState(status({ ringEnabled: true, notificationPermission: 'denied' }), null)).toBe('denied');
     expect(bannerState(status({ ringEnabled: true, notificationPermission: 'granted' }), null)).toBe('on');
     expect(bannerState(status({ ringEnabled: false, notificationPermission: 'denied' }), null)).toBe('off');
@@ -27,7 +26,7 @@ describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭
     expect(within(note).queryByRole('button')).toBeNull();
   });
 
-  it('off and blocked offer the way to the setting; phone, tablet and signed-out only say what applies', () => {
+  it('off and blocked offer the way to the setting; phone and tablet only say what applies', () => {
     const onAction = vi.fn();
     const { rerender } = renderUi(<TopBar state="off" onAction={onAction} />);
     expect(screen.getByRole('note').textContent).toBe('보조 울림 꺼짐켜기');
@@ -39,8 +38,7 @@ describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭
     fireEvent.click(screen.getByRole('button', { name: '고치는 법' }));
     expect(onAction).toHaveBeenLastCalledWith('denied');
 
-    for (const [state, text] of [['mobile', '휴대폰 브라우저에서는 울리지 않아요'], ['tablet', '태블릿 브라우저에서는 울리지 않아요'],
-      ['signedOut', '로그인하면 보조 울림을 켤 수 있어요']] as const) {
+    for (const [state, text] of [['mobile', '휴대폰 브라우저에서는 울리지 않아요'], ['tablet', '태블릿 브라우저에서는 울리지 않아요']] as const) {
       rerender(<TopBar state={state} onAction={onAction} />);
       expect(screen.getByRole('note').textContent).toBe(text);
       expect(within(screen.getByRole('note')).queryByRole('button')).toBeNull();
@@ -62,7 +60,7 @@ describe('top bar: this browser’s ringing in a few words (PRD 개정 7: “탭
 async function renderShell(shell: Partial<ShellStatus> = {}, lang: 'ko' | 'en' = 'ko') {
   const { fetcher } = backend();
   const view = renderApp({ fetcher, lang, shell: { ringEnabled: false, notificationPermission: 'default', ...shell } });
-  await screen.findByRole('navigation');
+  await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
   return view;
 }
 

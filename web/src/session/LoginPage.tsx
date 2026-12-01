@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '../components/Button';
-import { Logo } from '../components/Logo';
 import { useI18n, useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { validDisplayName } from './displayName';
@@ -17,15 +16,14 @@ const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionP
  * instead of an error.
  */
 export function LoginPage() {
-  const { t, lang } = useI18n();
+  const t = useT();
   const { signup } = useSession();
+  // design/web-v3 로그인 전: the title, the sign-in limit right above the Google button; home and the language are the header's.
   return (
     <div className="web-login">
       {signup ? <SignupPanel level={1} /> : (
-        <section className="panel glass login-panel" aria-labelledby="login-title">
-          {/* The way back to the landing (web-simple): the sign-in page is only where “로그인” leads. */}
-          <a className="login-home" href={lang === 'en' ? '/en/' : '/'} aria-label={t('web.site.doc.home')}><Logo size={40} /></a>
-          <h1 id="login-title" tabIndex={-1}>{t('web.loginTitle')}</h1>
+        <section className="login-panel" aria-labelledby="login-title">
+          <h1 id="login-title" tabIndex={-1}>{t('web.login.title')}</h1>
           <SignInForm />
         </section>
       )}
@@ -66,6 +64,7 @@ export function SignupPanel({ level }: { level: 1 | 2 }) {
   const [name, setName] = useState(signup?.suggestedName ?? '');
   const [error, setError] = useState<StringKey | null>(null);
   const fieldId = useId();
+  const hintId = `${fieldId}-hint`;
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
@@ -78,13 +77,13 @@ export function SignupPanel({ level }: { level: 1 | 2 }) {
   };
   const Heading = level === 1 ? 'h1' : 'h2';
   return (
-    <section className="panel glass login-panel" aria-labelledby={`${fieldId}-t`}>
-      <Logo size={40} />
+    <section className="login-panel signup" aria-labelledby={`${fieldId}-t`}>
       <Heading id={`${fieldId}-t`} ref={heading} tabIndex={-1}>{t('web.signup.head')}</Heading>
-      <label className="small" htmlFor={fieldId}>{t('inv.display')}</label>
+      <label className="small" htmlFor={fieldId}>{t('web.signup.nameLabel')}</label>
       <input ref={field} id={fieldId} className="field" value={name} autoComplete="name" maxLength={80} placeholder={t('inv.displayPh')}
-        aria-invalid={shown ? true : undefined}
+        aria-invalid={shown ? true : undefined} aria-describedby={hintId}
         onChange={(e) => { setName(e.target.value); setError(null); }} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
+      <p id={hintId} className="muted small">{t('web.signup.nameHint')}</p>
       {shown ? <p className="notice-line problem" role="alert">{t(shown)}</p> : null}
       {/* Right before the button, with the documents it means (design/web-v2 화면별 명세 가입). */}
       <p className="muted small">{t('web.signup.policy')}</p>

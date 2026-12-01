@@ -62,7 +62,7 @@ describe('a session that ends goes to the landing', () => {
     const b = backend();
     window.history.replaceState(null, '', '/groups');
     renderApp({ fetcher: b.fetcher, tokenSource: tokens(), lang: 'en' });
-    await screen.findByRole('navigation');
+    await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign out' })); });
     await waitFor(() => expect(leftTo).toEqual(['/en/']));
   });
