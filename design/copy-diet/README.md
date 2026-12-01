@@ -1167,3 +1167,8 @@ XML에 남은 시험·진단 리소스 중 런타임 직접 참조가 없는 `te
 - `components/Badge.kt`를 지웠다. 컴포넌트 테스트와 디버그 카탈로그의 배지 예제는 `MetaRow`·`MetaText`·`StateText` 예제로 바꿨다.
 - 앱이 참조하는 계약 키 중 값에 가운데점이 남은 키는 0개, 앱 코드(`shared/ui` commonMain·androidMain, `androidApp/src/main`)의 가운데점 조합도 0개다. 디버그 전용 진단·스파이크 화면(`androidApp/src/debug`의 EngineDiagnostics, AlarmSpike)은 사용자 화면이 아니라 손대지 않았다.
 - 선택 조작(`LarmuSegmented`, 기록 필터 칩, 요일·반복 프리셋·그룹 칩)의 알약 모양은 이번에 바꾸지 않았다. 상태 배지가 아니라 선택 조작이고, 2절의 `굵기 + 밑줄` 대안은 제외된 TabBar 활성 탭과 같은 시각 언어라 함께 다루는 편이 맞다고 봤다(남은 이슈).
+
+결과와 캡처
+
+- 계약(`strings.json`): 기존 키 225개 문구 변경(그중 170개는 시안 스냅샷도 같이 변경), 앱 전용 키 55개 추가, 5개 삭제(`app.cf.savedRev`, `app.hero.nearest`, `edit.soundOnlyMutedB`, `inv.pasteBody`, `toast.snoozed.one`). 앱이 더는 쓰지 않는 키 132개 중 126개는 시안 스냅샷에 있어 계약에 남겼고 1개(`tg.membersRole.one`)는 웹이 쓴다. 앱이 참조하는 키는 808개에서 731개다.
+- 전후 캡처: `shared/ui/src/desktopTest/.../CopyDietShots.kt`는 `LARMU_SHOTS=<디렉터리>`가 있을 때만 PNG를 남기는 테스트다(없으면 건너뜀). master에 같은 파일을 두고 돌리면 전, 이 브랜치에서 돌리면 후다.
