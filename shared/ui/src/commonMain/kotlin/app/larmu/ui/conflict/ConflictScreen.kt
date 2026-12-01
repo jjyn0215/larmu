@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -44,13 +45,12 @@ import androidx.compose.ui.unit.em
 import app.larmu.shared.domain.DefinitionMerge.Side
 import app.larmu.shared.domain.DraftContent
 import app.larmu.ui.app.LocalWallClock
-import app.larmu.ui.components.BadgeTone
 import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.ButtonSize
-import app.larmu.ui.components.LarmuBadge
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.format.agoText
 import app.larmu.ui.format.dayText
 import app.larmu.ui.format.daysText
@@ -63,16 +63,18 @@ import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.resources.app_cf_elsewhere
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.cf_mineDraft
+import app.larmu.ui.resources.app_cf_onlyMine
+import app.larmu.ui.resources.app_cf_mineBase
+import app.larmu.ui.resources.app_cf_keepLatest
+import app.larmu.ui.resources.app_cf_apply
+import app.larmu.ui.resources.app_cf_rule
 import app.larmu.ui.resources.app_cf_invalid
-import app.larmu.ui.resources.cf_compare
-import app.larmu.ui.resources.cf_discardMine
 import app.larmu.ui.resources.cf_f_days
 import app.larmu.ui.resources.cf_f_name
 import app.larmu.ui.resources.cf_f_time
 import app.larmu.ui.resources.cf_f_tz
-import app.larmu.ui.resources.cf_onlyMine
 import app.larmu.ui.resources.cf_reedit
-import app.larmu.ui.resources.cf_ruleB
 import app.larmu.ui.resources.cf_on
 import app.larmu.ui.resources.badge_off
 import app.larmu.ui.resources.cf_f_start
@@ -102,7 +104,6 @@ fun ConflictScreen(case: ConflictCase, onApply: (DraftContent) -> Unit, onKeepLa
     val picks = decodePicks(saved)
     val rows = conflictRows(case, picks)
     val merged = resolveConflict(case, picks)
-    val next = nextRevision(case, merged)
     val by = case.latestBy ?: stringResource(if (case.personal) Res.string.app_cf_elsewhere else Res.string.cf_someone)
     val type = LocalAppTypography.current
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
@@ -110,9 +111,10 @@ fun ConflictScreen(case: ConflictCase, onApply: (DraftContent) -> Unit, onKeepLa
         SubBar(stringResource(Res.string.cf_title), onBack = onReedit, navLabel = stringResource(Res.string.cf_reedit))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
             Head(case, by)
-            FlowRow(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = Dimens.section, bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                AppText(stringResource(Res.string.cf_compare), style = type.body.copy(fontWeight = FontWeight(650)))
-                AppText(LarmuText.cf_nConflicts(n = rows.count { it.conflict }).resolve(), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+            // How the picks are saved is behind the info button (copy-diet 4; revisions and the 409 are not the user's words).
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = Dimens.section, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppText(LarmuText.cf_nConflicts(n = rows.count { it.conflict }).resolve(), Modifier.weight(1f).semantics { heading() }, style = type.body.copy(fontWeight = FontWeight(650)))
+                HelpButton(stringResource(Res.string.cf_title), listOf(stringResource(Res.string.app_cf_rule)))
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 rows.forEach { row ->
@@ -123,17 +125,16 @@ fun ConflictScreen(case: ConflictCase, onApply: (DraftContent) -> Unit, onKeepLa
                 AppText(stringResource(Res.string.app_cf_invalid), Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
                     style = type.label.copy(fontWeight = FontWeight(400)), color = rememberColor(LocalAppColors.current.warn))
             }
-            Rule(case.latestRevision, next)
             Column(Modifier.fillMaxWidth().padding(top = Dimens.section), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                LarmuButton(LarmuText.cf_apply(rev = next).resolve(), { merged?.let(onApply) }, Modifier.fillMaxWidth(), size = ButtonSize.LARGE, enabled = merged != null)
-                LarmuButton(stringResource(Res.string.cf_discardMine), onKeepLatest, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS, size = ButtonSize.LARGE)
+                LarmuButton(stringResource(Res.string.app_cf_apply), { merged?.let(onApply) }, Modifier.fillMaxWidth(), size = ButtonSize.LARGE, enabled = merged != null)
+                LarmuButton(stringResource(Res.string.app_cf_keepLatest), onKeepLatest, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS, size = ButtonSize.LARGE)
                 LarmuButton(stringResource(Res.string.cf_reedit), onReedit, kind = ButtonKind.TEXT)
             }
         }
     }
 }
 
-/** css `.cf-head`: the latest author's initial on the group's orb, “{name}님이 {ago} rev {n}로 저장했어요”, where my edit started, 409. */
+/** css `.cf-head`: the latest author's initial on the group's orb, who changed it and when, and that it changed under my edit. */
 @Composable
 private fun Head(case: ConflictCase, by: String) {
     val type = LocalAppTypography.current
@@ -150,13 +151,12 @@ private fun Head(case: ConflictCase, by: String) {
             }
         }
         Column(Modifier.weight(1f)) {
-            val who = case.latestAt?.let { LarmuText.cf_who(name = by, ago = agoText((wall.now - it).inWholeMinutes), rev = case.latestRevision) }
-                ?: LarmuText.app_cf_savedRev(name = by, rev = case.latestRevision)
-            AppText(who.resolve(), style = type.bodyS.copy(fontWeight = FontWeight(650)))
-            AppText((if (case.fromDraft) LarmuText.cf_mineDraft(rev = case.baseRevision) else LarmuText.cf_mineBase(rev = case.baseRevision)).resolve(),
+            // Who changed it (and how long ago, when known); the line under it says it changed under my edit.
+            val who = case.latestAt?.let { LarmuText.app_cf_who(name = by, ago = agoText((wall.now - it).inWholeMinutes)).resolve() } ?: by
+            AppText(who, style = type.bodyS.copy(fontWeight = FontWeight(650)))
+            AppText(stringResource(if (case.fromDraft) Res.string.cf_mineDraft else Res.string.app_cf_mineBase),
                 Modifier.padding(top = 2.dp), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
         }
-        LarmuBadge("409", tone = BadgeTone.WARN)
     }
 }
 
@@ -177,7 +177,7 @@ private fun RowCard(case: ConflictCase, row: ConflictRow, merged: DraftContent?,
         }
         if (row.conflict || row.mustChoose) {
             FlowRow(Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = label }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Option(LarmuText.cf_keepTheirs(name = by).resolve(), valueText(row.field, case.latest), row.field == ConflictRowField.TIME, row.side == Side.LATEST, Modifier.weight(1f)) { onPick(Side.LATEST) }
+                Option(LarmuText.app_cf_keepTheirs(name = by).resolve(), valueText(row.field, case.latest), row.field == ConflictRowField.TIME, row.side == Side.LATEST, Modifier.weight(1f)) { onPick(Side.LATEST) }
                 Option(stringResource(Res.string.cf_useMine), valueText(row.field, case.mine), row.field == ConflictRowField.TIME, row.side == Side.MINE, Modifier.weight(1f)) { onPick(Side.MINE) }
             }
         } else {
@@ -186,8 +186,8 @@ private fun RowCard(case: ConflictCase, row: ConflictRow, merged: DraftContent?,
                 AppText(valueText(row.field, shown), style = type.body.copy(fontWeight = FontWeight(600)))
                 val note = when {
                     row.same -> stringResource(Res.string.cf_same)
-                    row.latestChanged && !row.mineChanged -> LarmuText.cf_onlyTheirs(name = by).resolve()
-                    else -> stringResource(Res.string.cf_onlyMine)
+                    row.latestChanged && !row.mineChanged -> LarmuText.app_cf_onlyTheirs(name = by).resolve()
+                    else -> stringResource(Res.string.app_cf_onlyMine)
                 }
                 AppText(note, style = type.caption.copy(fontWeight = FontWeight(400)), color = live.ink2)
             }
@@ -213,34 +213,13 @@ private fun Option(label: String, value: String, time: Boolean, selected: Boolea
     }
 }
 
-/** css `.note`: 자동으로 합치지 않아요 — the picks go on top of rev {latest} as rev {next}, members get it after the save. */
-@Composable
-private fun Rule(latest: Long, next: Long) {
-    val type = LocalAppTypography.current
-    val shape = RoundedCornerShape(20.dp)
-    Row(Modifier.padding(top = Dimens.section).fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(LarmuIcons.merge, contentDescription = null, size = 20.dp)
-        val bold = stringResource(Res.string.cf_ruleB)
-        val rest = LarmuText.cf_rule(rev = latest, next = next).resolve()
-        BasicText(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight(650), color = LocalAppColors.current.ink)) { append(bold) }
-                append(rest)
-            },
-            Modifier.weight(1f),
-            style = type.label.copy(fontWeight = FontWeight(400), lineHeight = 1.5.em),
-            color = LocalLiveColors.current.ink2,
-        )
-    }
-}
-
 @Composable
 private fun valueText(field: ConflictRowField, content: DraftContent): String {
     val rule = content.rule
     val wall = LocalWallClock.current.value
     return when (field) {
         ConflictRowField.TIME -> rememberTimeFormat().text(rule.localTime)
-        ConflictRowField.REPEAT -> daysText(rule.weekdays) + (rule.endDate?.let { " · ~" + dayText(it, wall.date) } ?: "")
+        ConflictRowField.REPEAT -> daysText(rule.weekdays) + (rule.endDate?.let { "\n~" + dayText(it, wall.date) } ?: "") // the end on its own line
         ConflictRowField.START_DATE -> dayText(rule.startDate, wall.date)
         ConflictRowField.TITLE -> content.title.ifBlank { "—" }
         ConflictRowField.ZONE -> zoneText(rule.zoneId)

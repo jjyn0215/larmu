@@ -100,21 +100,25 @@ class TodayUiTest {
     }
 
     private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    /** copy-diet 3: no dot separator in any text on the screen. */
+    private fun SkikoComposeUiTest.noDots() = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
+        .flatMap { it.config[SemanticsProperties.Text] }.forEach { assertFalse("·" in it.text, "dot in “${it.text}”") }
     private fun SkikoComposeUiTest.switches() = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).fetchSemanticsNodes()
 
     @Test fun theHeroShowsTheSoonestRingWithItsTimeLeftAndTheListFollows() = withLocale("ko") {
         val alarms = PreviewAlarms(listOf(work, nap, gym))
         today(alarms) {
-            assertTrue(has("10월 23일 금요일 · 밤"), "kicker: date · sky phase")
-            assertTrue(has("다음 울림 · 내일") && has("8시간 후") && has("Gym"), "hero = Gym tomorrow 06:00")
+            assertTrue(has("10월 23일 금요일") && !has("밤"), "kicker: the date only (copy-diet: no sky name)")
+            assertTrue(has("내일 다음 울림") && has("8시간 후") && has("Gym"), "hero = Gym tomorrow 06:00")
             onNodeWithContentDescription("오전 6시").fetchSemanticsNode() // the big time is read as spoken time
-            assertTrue(has("개인") && has("이 기기"))
+            assertFalse(has("이 기기") || has("내 기기 1대"), "copy-diet: no personal or this-device badge under the hero")
+            noDots()
             // 2026-11-29 decision: nothing to check, no card — the header shield is the way in (and has the 1-minute test).
             assertFalse(has("울림 준비 완료") || has("1분 시험 울림으로 실제 소리를 확인해 보세요"), "all ready: no readiness card")
             val cards = onAllNodes(hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
                 .fetchSemanticsNodes().map { it.accessibleName }.filter { it.endsWith("편집") }
             assertEquals(listOf("오전 6시, Gym, 한 번. 편집", "오전 7시 30분, 출근 준비, 평일. 편집", "오후 2시, 낮잠, 매일, 울리지 않음. 편집"), cards, "armed first, soonest first")
-            assertTrue(has("꺼짐"), "off badge")
+            assertFalse(has("꺼짐"), "a personal alarm that is off: the switch says it")
             assertEquals(listOf("Gym 켜기", "출근 준비 켜기", "낮잠 켜기"), switches().map { it.accessibleName })
             assertEquals(listOf(true, true, false), switches().map { it.config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On })
         }
@@ -127,26 +131,32 @@ class TodayUiTest {
             waitForIdle()
             assertFalse(alarms.state.value!!.single().enabled)
             assertTrue(has("껐어요"))
-            assertTrue(has("다음 울림") && has("없음") && has("켜진 알람이 없어요"), "no ring left: the empty hero")
+            assertTrue(has("다음 울림") && has("켜진 알람 없음"), "no ring left: the empty hero")
             onNodeWithText("실행 취소").performClick()
             waitForIdle()
             assertTrue(alarms.state.value!!.single().enabled, "undo switches it back on")
-            assertTrue(has("켰어요 · 2일 9시간 후 울려요"), "a day or more drops the minutes (design fmt.remain)")
+            assertTrue(has("2일 9시간 후 울려요"), "a day or more drops the minutes (design fmt.remain)")
         }
     }
 
     @Test fun filterBadgesAndAnotherZone() = withLocale("ko") {
         val snoozed = gym.copy(next = NextRing(Instant.parse("2026-10-23T22:09:00Z"), snoozed = true, snoozeCount = 1))
         today(PreviewAlarms(listOf(snoozed, la)), issues = setOf(ReadinessIssue.NOTIFICATIONS, ReadinessIssue.EXACT_ALARM)) {
-            assertTrue(has("스누즈 후 다시") && has("9분 후") && has("스누즈 1/3회 사용 · 22:09에 다시 울려요"))
-            assertTrue(has("스누즈 중 · 22:09"))
-            assertTrue(has("울림 준비 · 확인 필요 2개") && has("정확한 알람, 알림 — 눌러서 해결"), "design order: exact, notif")
+            assertTrue(has("스누즈 후 다시") && has("9분 후"))
+            assertFalse(has("스누즈 1/3회 사용 · 22:09에 다시 울려요"), "copy-diet: no snooze-count line under the hero")
+            assertTrue(has("22:09에 다시 울림"), "the card: when it rings again, as plain words")
+            assertTrue(has("울림 설정 2개 확인") && has("정확한 알람, 알림"), "design order: exact, notif")
             assertTrue(has("적용 실패"))
-            assertTrue(has("Los Angeles 기준 · UTC 16:00"), "the other zone's alarm in device time")
+            assertTrue(has("Los Angeles 기준") && has("UTC 16:00"), "the other zone's alarm in device time, two pieces")
+            // The card is one TalkBack node: what its quiet line says is in its name (the exception, another zone, a snooze).
+            val names = onAllNodes(hasClickAction() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNodes().map { it.accessibleName }
+            assertTrue(names.any { "LA call" in it && "적용 실패" in it && "Los Angeles 기준" in it && "UTC 16:00" in it }, "the failed card reads its exception: $names")
+            assertTrue(names.any { "Gym" in it && "22:09에 다시 울림" in it }, "the snoozed card reads when it rings again: $names")
+            noDots()
             assertTrue(has("서머타임 종료 11월 1일 (일)"), "LA falls back on 1 Nov")
             onAllNodes(hasText("그룹") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))[0].performClick()
             waitForIdle()
-            assertTrue(has("이 종류의 알람이 없어요."))
+            assertTrue(has("해당 알람 없음"))
             assertTrue(has("스누즈 후 다시"), "the hero stays the soonest ring whatever the filter")
         }
     }
@@ -163,7 +173,7 @@ class TodayUiTest {
             assertFalse(SemanticsProperties.Disabled in switch.config)
             onNodeWithContentDescription("캠프 내 참여").performClick()
             waitForIdle()
-            assertTrue(has("바꾸지 못했어요. 다시 시도해 주세요."))
+            assertTrue(has("변경 실패. 다시 시도하세요."))
             assertTrue(alarms.state.value!!.single().let { it.enabled && it.participating }, "nothing was switched")
         }
     }
@@ -172,8 +182,8 @@ class TodayUiTest {
     @Test fun aRefusedReservationIsNotShownAsARing() = withLocale("ko") {
         val refused = gym.copy(next = NextRing(Instant.parse("2026-10-24T06:00:00Z"), failed = true), sync = AlarmSync.FAILED)
         today(PreviewAlarms(listOf(refused))) {
-            assertTrue(has("이 기기에 예약하지 못했어요 · 울리지 않을 수 있어요"), "the hero names the failure")
-            assertTrue(has("가장 가까운 알람") && !has("다음 울림 · 내일"), "A2 re-check L-c: a neutral kicker, not “next ring”")
+            assertTrue(has("이 기기 예약 실패"), "the hero names the failure")
+            assertFalse(has("내일 다음 울림"), "A2 re-check L-c: not “next ring”")
             assertFalse(has("8시간 후"), "no time left for a ring that may not happen")
             assertTrue(has("적용 실패"))
         }
@@ -185,15 +195,15 @@ class TodayUiTest {
         today(alarms) {
             onNodeWithContentDescription("낮잠 켜기").performClick()
             waitForIdle()
-            assertTrue(has("켰어요 · 이 기기에 예약하지 못했어요. 준비 상태를 확인해 주세요."))
-            assertFalse(has("켰어요 · 16시간 후 울려요"))
+            assertTrue(has("예약 실패. 울림 준비를 확인하세요."))
+            assertFalse(has("16시간 후 울려요"))
         }
     }
 
     @Test fun emptyStateCreatesTheFirstAlarm() = withLocale("en") {
         val nav = Navigator.start()
         today(PreviewAlarms(emptyList()), nav = nav, h24 = false) {
-            assertTrue(has("Make your first alarm") && has("It rings on this device right away—no account needed."))
+            assertFalse(has("Make your first alarm") || has("It rings on this device right away—no account needed."), "copy-diet: the one action only")
             onNodeWithContentDescription("10 PM").fetchSemanticsNode() // the dial at now, read as spoken time
             onNodeWithText("Create alarm").performClick()
             waitForIdle()

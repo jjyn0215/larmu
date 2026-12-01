@@ -74,7 +74,7 @@ class FormatsTest {
         assertEquals("오전 7:05", s.parts12.text)
         assertEquals(TimeParts("12:00", "오전", true), s.noon)
         assertEquals(listOf("오전 7시 30분", "오후 7시", "오전 12시 05분"), s.spoken)
-        assertEquals(listOf("한 번", "매일", "평일", "주말", "월·수·일"), s.days, "from the region's first day (Monday here)")
+        assertEquals(listOf("한 번", "매일", "평일", "주말", "월, 수, 일"), s.days, "from the region's first day (Monday here)")
         assertEquals(listOf("오늘", "내일", "어제", "10월 25일 (일)", "10월 23일 금요일"), s.dates)
     }
 

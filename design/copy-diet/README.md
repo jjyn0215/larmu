@@ -1085,3 +1085,98 @@ XML에 남은 시험·진단 리소스 중 런타임 직접 참조가 없는 `te
 | 새 시각 증거 | 위 캡처 사례의 ko/en, 12/24시간, 200%, 어두운/밝은 하늘을 구현 뒤 캡처해 비교한다. 긴 그룹명과 좁은 카드에서도 터치 영역과 글자 줄바꿈을 검증한다. |
 
 이 조사에서는 기존 캡처와 소스를 검토했다. Gradle, 웹 테스트, 새 스냅샷 생성 및 실기기 동작 확인은 구현 이후 검증 항목이다.
+
+## 8. 구현 결정 (앱, 2026-12-01 `copy-diet`)
+
+문서와 다르게 정했거나 문서가 정하지 않은 것만 적는다. 배지 대체는 사용자 결정(2026-12-01)대로 **보조 줄 + 상태 열**이다.
+
+공통
+
+- 웹과 같이 쓰는 키는 문구를 바꾸지 않는다. 앱에서 문구가 달라야 하면 앱 전용 `app.*` 키를 새로 만든다.
+- 앱이 더는 쓰지 않아도 시안 스냅샷(`design/final/js/i18n.js`)에 있는 키는 계약에 남긴다(스냅샷 키 ⊂ 계약 검사). 문구를 바꾼 키는 스냅샷도 같은 커밋에서 같이 바꾼다.
+
+울림(1절, 4.1, 5절)
+
+- 그룹 범위 보조 줄은 앱 전용 `app.ring.scopeGroup`(동의한 멤버), 스누즈 한도 표시는 `app.ring.snoozeLimit`(스누즈 한도 도달)을 쓴다. `scope.group`·`ring.snoozeSpentShort`·`ring.snoozeSpent`(접근성 레이블)는 웹과 공용이라 그대로다.
+- `ring.whenOnline`은 1절 문구 `연결되면 전송` / `Sends when connected`를 쓴다. 범위와 같은 보조 영역의 다음 줄에 둔다.
+- `ring.groupOffline`은 줄이지 않고 화면에서 뺐다. 1절대로 2분 제한은 그룹 전송을 시도한 뒤의 피드백(`toast.groupOfflineStop`·`toast.snoozeGroupOffline`)에서만 알린다.
+- 다른 회차 목록은 조작 아래로 옮기고 머리글 `ring.alsoRinging`은 웹 공용이라 그대로 둔다. `이 기기에서 {n}개 해제`는 그 목록 바로 아래다.
+- 시험 울림의 해제 버튼에는 범위 보조 줄을 두지 않는다(시험은 이 기기 전용). 잠금 중에는 지금처럼 범위를 숨긴다.
+- 자동 종료는 시각 표시 노드의 상태 설명(`{n}분 후 자동 종료`)으로만 읽힌다. 분 단위라 매초 바뀌지 않고 라이브 리전이 아니다.
+- `app.ring.limited` 영문은 화면 제목과 같은 `Ring readiness`를 쓴다.
+- 반복 요일을 더 표시하지 않으므로 `RingItem.days`와 엔진 `RingDetails.days`를 없앴다.
+- 개인 알람을 그냥 해제하면 토스트를 띄우지 않는다(`toast.dismissed` 미사용). 그룹 전송, 이 기기만, 여러 개 해제, 스누즈만 알린다.
+- 엔진 XML의 디버그 진단 문자열(`test_alarm_sound` 등)은 `src/debug`가 쓰므로 남긴다.
+
+오늘(4.2)
+
+- 배지 대신 공통 `MetaRow`·`MetaText`(보조 줄)와 `StateText`(예외 상태: 기존 적용 상태 아이콘 또는 경고 아이콘 + 짧은 평문)를 `components/MetaLine.kt`에 두었다.
+- 카드 보조 줄은 반복 요일, 그룹 이름(사람 아이콘), 스위치로 알 수 없는 것만이다. 그룹이 끈 알람은 `꺼짐`, 참여하지 않은 그룹 알람은 `참여 안 함`을 평문으로 남기고, 개인 알람의 꺼짐은 지웠다. 히어로 보조 줄은 반복 요일과 그룹 이름이다.
+- 예외 상태는 카드마다 하나만: 적용 실패 → 일정 충돌 → 재동의 미반영 → 원격 미확인 → 전송 대기 순이다.
+- 서머타임 전환(14일 이내, 다른 시간대 알람)은 오늘에서 지우지 않고 시계 아이콘 평문으로 남겼다. 울리는 시각이 바뀌는 예외라 편집을 열기 전에도 보여야 한다고 봤다.
+- 다른 시간대는 앱 전용 `app.today.tzZone`(`{zone} 기준`)과 `app.today.tzHere`(`{here} {time}`) 두 조각으로 나눴다. `badge.otherTz`는 시안 키라 계약에 남는다.
+- `badge.syncWait`(저장 대기)는 웹 공용이라 문구를 바꾸지 않았다.
+- `hero.nextOn` 영문은 `Next alarm: {day}`(요일 이름 대문자 때문에 콜론), `toast.onIn`은 `{when} 울려요` / `Rings {when}`(`{when}`이 남은 시간이라 `예약됨`과 맞지 않음), `toast.joined`는 `참여했어요` / `Joined`(참여는 이 기기만이 아니라 내 기기 전체라서)로 정했다.
+- `ready.stripIssue`에 영문 단수형 `.one`을 더했다.
+- 오늘 머리글의 하늘 이름은 `LarmuApp.kt`의 한 줄과 `phaseName` 함수를 지워 뺐다(모션 작업 파일, 최소 변경).
+
+편집·결과·충돌·동의(4.3)
+
+- 앱에는 도움말 화면이 없어서 "도움말로 이동" 판정 문구는 섹션 제목 옆 정보 버튼(`components/HelpButton.kt`, 48dp, `{제목} 도움말`로 읽힘)을 누르면 열리는 대화상자로 옮겼다. 편집: 알람 범위(개인 범위, 그룹 참여), 울림 방식(스누즈 규칙), 울릴 기기(`st.notRingLong`), 조작 범위(`scope.desc`·`scope.selfMeans`·`scope.groupMeans`·`cs.finalNote`), 원격 받기(`consent.desc`·`consent.dismissSub`·`consent.snoozeSub`), 시간대 시트(`tz.alarmHelp`·`tz.rule`), 충돌(`app.cf.rule`).
+- 다이얼 아래 하늘 설명(`phase.desc.*`)과 `edit.personalScope`·`edit.locked`·`edit.onlyMe`·`res.foot`·`draft.resFoot`·`cs.mineOnly`·`cs.warnB`·`draft.editingB`·`draft.offlineB`를 화면에서 뺐다.
+- 동의 시트의 필수 확인 항목(`cs.risk.*`)은 개수를 줄이지 않았다. 문서는 `cs.risk.dismiss.1` 삭제와 `cs.risk.snooze.3` 이동을 제안했지만 필수 확인은 수신 동의 계약(FR-025)이라 바꾸지 않고, 가운데점만 없앴다.
+- 충돌 화면의 `409` 배지와 rev 표기를 지웠다. 웹 공용 `cf.*` 키는 그대로 두고 앱 전용 `app.cf.*`(who, mineBase, apply, keepLatest, keepTheirs, onlyMine, onlyTheirs, rule, kept)를 만들었다. 누가 바꿨는지는 `{name} ({ago})` 한 줄과 `편집 중 일정이 바뀌었어요.` 두 줄이다(이름 뒤 `님이`가 `다른 기기나 웹`에 어색해서). `app.cf.savedRev`는 지웠다.
+- `draft.editing`·`draft.resKeep`·`draft.resKeepRejected`·`cf.mineDraft`·`res.nextRing`에서 `{rev}`·`{when}`을 뺐다(호출부 함께 수정). 반복 종료일은 값 다음 줄(`\n~날짜`)이다.
+- 결과 화면 이름 칩은 `이름 · {name}` 대신 연필 아이콘과 이름만이다(`res.nameIs` 미사용). 초안 결과의 상태는 면 없는 `StateText`다.
+- 다른 시간대 변환 문장(`edit.tzConv`)은 `app.edit.tzSet`·`app.edit.tzShown` 두 조각, 서머타임 안내와 바뀐 시각은 두 줄이다. 시간대 행은 도시와 UTC 오프셋 두 조각(IANA ID는 시트에)이다.
+- 기기 적용 상태 행의 `받지 않음·참여 안 함`(`st.d.off`, 웹 공용)은 앱 전용 `app.st.notReceiving`(수신 꺼짐)으로 바꿨다. `ApplyStatusLine`은 상태와 상세를 두 텍스트로 나눴다.
+- `app.days.join`은 쉼표(`월, 수, 금`)다.
+
+그룹(4.4)
+
+- 웹 공용이면서 가운데점이나 긴 문장이 있는 키는 앱 전용으로 나눴다: `app.grp.onlyMe`, `app.grp.dismissScope`·`app.grp.snoozeScope`, `app.il.r2`·`app.il.revoked`, `app.inv.by`·`app.inv.shared1/3/4`, `app.mem.callout`, `app.own.newLeft`·`app.own.transferred`, `app.role.desc.admin/owner`, `app.share.body1/body2/off/toggleSub`, `app.tg.members`(+`.one`). 공개 토글 이름은 기존 `tg.sharing`(내 응답 공개)을 쓴다.
+- 원격 조작 규칙 카드(`rules.*`)는 `그룹 알람` 제목의 도움말, 새 소유자 안내 본문은 카드 제목의 도움말, 멤버 화면 상단 안내(`mem.callout`·`mem.ownerNote`)는 상단 바의 도움말, 새 그룹 시작 규칙(`gn.rule2~4`)은 상단 바의 도움말, 자동 승계 규칙(`own.autoRule`)은 나가기·넘기기 시트 제목의 도움말, `grp.notProof`는 지금 회차 응답 제목의 도움말이다.
+- 함께 카드: 참여는 평문 `내 참여 n/m`, 공개는 켰을 때만(눈 아이콘), 보관은 아이콘과 평문. 비공개(기본값)는 카드에 쓰지 않는다. 다음 울림의 날짜와 알람 이름은 두 줄이다.
+- 멤버 행의 읽기 전용 역할은 배경 없는 평문, 자동 승계 대상 표시는 괄호(`관리자 (자동 승계 대상)`)다.
+- 로그인 전 함께 탭의 소개(`tg.outTitle`·`tg.outBody`)를 지웠다. 머리글 `tg.kickerOut`(그룹 알람)은 `LarmuApp.kt`를 건드리지 않으려고 남겼다.
+
+기록(4.5)
+
+- 행은 종류(굵게), 알람 이름, 상세 조각(스누즈 회차와 간격, 범위, 그룹 전송 상태)을 따로 둔다. `hist.kicker`·`hist.kickerLocal`은 한 줄 머리글이라 괄호(`최근 7일 (이 기기)`)로 바꿨다(`LarmuApp.kt` 변경 없음).
+- `hist.appliedNote`는 필터 칩 오른쪽 도움말 버튼(`그룹 명령 적용 도움말`)으로 연다. `hist.k.applied`는 문서의 `그룹 조작 적용` 대신 원래 `그룹 명령 적용`을 유지해 필터 `그룹 명령`, 그룹 응답 `resp.applied`와 용어를 맞췄다(리뷰 반영).
+- 보조 줄 조각(`MetaText`·`StateText`)은 스스로 의미 노드를 묶지 않는다. 행이나 카드가 묶을 때 TalkBack이 읽는 순서대로 함께 읽힌다.
+
+설정·계정·기기(4.6)
+
+- 설정: 로그인 전 카드는 `계정으로 시작` 버튼만, 시간 형식 예시는 하나(19:30), 기본 시간대는 `도시 (UTC±h)`(한 줄 행이라 괄호, IANA ID는 시트), 테마 보조 설명과 `울림 준비 완료` 보조 줄은 지웠다. 언어 노트(`set.langNote`)와 볼륨 키 노트(`set.volNote`)는 섹션 도움말이다. 원격 받기 행은 `해제, 스누즈`(쉼표)만, 미전송 철회 행은 대상과 상태를 두 줄로 둔다. `rev.refused`에서 HTTP 코드를 뺐다.
+- 운영자 행은 운영자 이름이 정해질 때까지 숨겼고(`set.operator`는 실제 정보가 있을 때만), 문의·정책 행의 `출시 전 입력` 값은 지웠다. 브랜드와 버전은 두 조각이다.
+- 기기: 적용 상태 범례(아이콘 포함), `st.notRingLong`, `dev.inactive90`은 상단 바 도움말로 옮겼다(`HelpButton`에 내용 슬롯 추가). 범례의 가운데점 있는 웹 공용 `st.d.*`는 앱 전용 `app.st.d.queued`·`app.st.d.failed`·`app.st.notReceiving`으로 바꿨다. 이 기기 표시는 `app.dev.this`(`이름 (이 기기)`), OS와 최근 접속은 두 줄, 무료 플랜 한도는 `app.plan.free`(콜론과 쉼표), 켜기 토스트는 `app.dev.onToast`다.
+- 내 데이터: 내보내기 포함·제외·보존 기간은 섹션 도움말이다(`app.data.inc1`·`app.data.exc1` 앱 전용). 내보내기 상태는 `app.exp.preparing/ready/failed`다.
+- 계정 삭제: 큰 제목(`del.heroTitle`)과 접수 줄의 `지금`, `del.splitB`를 지웠다. 실패 안내는 제목과 다음 행동 두 줄(`app.del.failedBody`), 진행 상태는 `app.del.s2`·`app.del.s3Sub`, 새 소유자 시트 제목은 `app.del.pickTitle`, 자동 승계 대상은 괄호다.
+- 함께 영역의 `Note`도 굵은 첫 줄과 설명을 두 줄로 그린다.
+
+권한·온보딩·스낵바(4.7, 4.8)
+
+- 울림 준비 시트: 정상 항목은 이름과 ✓만, 확인이 필요한 항목만 상태 단어(경고색)와 이유 한 줄을 둔다. 이름과 상태는 두 텍스트다. `ready.testNote`는 시트 제목의 도움말이다. `해결` 버튼은 `설정 열기`다.
+- 첫 시작: 큰 제목·설명·다이얼 부제·하단 안내를 지우고 로고와 앱 이름(제목으로 읽힘), 다이얼, 버튼 셋만 남겼다. `wl.start`는 오늘 빈 화면과 같은 `알람 만들기`다.
+- `LarmuApp.kt`가 쓰는 스낵바 문구는 값만 줄였다. `heard.okToast`(삭제 판정)와 `app.entry.underOpen`은 호출부를 지우는 대신 짧은 한 문장으로 남겼다.
+- `a11y.closeSheet`는 `시트 닫기` / `Close sheet`다.
+
+배지 정리(2절)
+
+- `components/Badge.kt`를 지웠다. 컴포넌트 테스트와 디버그 카탈로그의 배지 예제는 `MetaRow`·`MetaText`·`StateText` 예제로 바꿨다.
+- 앱이 참조하는 계약 키 중 값에 가운데점이 남은 키는 0개, 앱 코드(`shared/ui` commonMain·androidMain, `androidApp/src/main`)의 가운데점 조합도 0개다. 디버그 전용 진단·스파이크 화면(`androidApp/src/debug`의 EngineDiagnostics, AlarmSpike)은 사용자 화면이 아니라 손대지 않았다.
+- 선택 조작(`LarmuSegmented`, 기록 필터 칩, 요일·반복 프리셋·그룹 칩)의 알약 모양은 이번에 바꾸지 않았다. 상태 배지가 아니라 선택 조작이고, 2절의 `굵기 + 밑줄` 대안은 제외된 TabBar 활성 탭과 같은 시각 언어라 함께 다루는 편이 맞다고 봤다(남은 이슈).
+
+결과와 캡처
+
+- 계약(`strings.json`): 기존 키 225개 문구 변경(그중 170개는 시안 스냅샷도 같이 변경), 앱 전용 키 55개 추가, 5개 삭제(`app.cf.savedRev`, `app.hero.nearest`, `edit.soundOnlyMutedB`, `inv.pasteBody`, `toast.snoozed.one`). 앱이 더는 쓰지 않는 키 132개 중 126개는 시안 스냅샷에 있어 계약에 남겼고 1개(`tg.membersRole.one`)는 웹이 쓴다. 앱이 참조하는 키는 808개에서 731개다.
+- 전후 캡처: `shared/ui/src/desktopTest/.../CopyDietShots.kt`는 `LARMU_SHOTS=<디렉터리>`가 있을 때만 PNG를 남기는 테스트다(없으면 건너뜀). master에 같은 파일을 두고 돌리면 전, 이 브랜치에서 돌리면 후다.
+
+리뷰 반영 (2026-12-01)
+
+- `del.archive`는 웹과 시안 값으로 되돌리고 앱은 `app.del.archive`를 쓴다.
+- `set.revokeNote`는 짧게 줄이되 오프라인 철회의 한계(`그 전에 도착한 명령은 막을 수 없어요`)를 남긴다(PRD §3.1, §9.1).
+- 오늘 카드는 한 TalkBack 노드라 보조 줄(그룹, 스누즈 재울림 시각, 예외 상태, 다른 시간대)을 카드 이름에도 넣는다.
+- 내 데이터의 내보내기 버튼 위 여백은 내보내기 상태 줄이 있을 때만, 기기 화면의 적용 상태 도움말은 로그인했을 때만 보인다.
+- `app.ring.limited`는 두 줄(`알림으로만 울려요.` / 행동)로 나눠 360dp에서 한 글자 줄바꿈이 없게 했다. 다른 형태와 같던 `ready.a11yIssues.one`, `res.myDevices.one`은 지웠다.

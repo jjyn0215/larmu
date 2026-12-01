@@ -48,6 +48,8 @@ import app.larmu.ui.components.SheetText
 import app.larmu.ui.components.SheetTitle
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.MetaRow
 import app.larmu.ui.editor.TimeZoneSheet
 import app.larmu.ui.editor.utcOffsetText
 import app.larmu.ui.format.rememberTimeFormat
@@ -61,23 +63,21 @@ import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.RevocationIssue
 import app.larmu.ui.platform.VolumeKeyAction
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.rev_refused
 import app.larmu.ui.resources.a11y_back
 import app.larmu.ui.resources.act_dismiss
 import app.larmu.ui.resources.act_snooze
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.common_cancel
 import app.larmu.ui.resources.common_startAccount
-import app.larmu.ui.resources.data_rowSub
 import app.larmu.ui.resources.data_title
 import app.larmu.ui.resources.dev_this
 import app.larmu.ui.resources.draft_whenOnline
 import app.larmu.ui.resources.lang_native_en
 import app.larmu.ui.resources.lang_native_ko
-import app.larmu.ui.resources.lang_note
 import app.larmu.ui.resources.logout_confirm
 import app.larmu.ui.resources.logout_pendingTitle
 import app.larmu.ui.resources.offline_write
-import app.larmu.ui.resources.ready_stripOk
 import app.larmu.ui.resources.rev_consent
 import app.larmu.ui.resources.rev_receive
 import app.larmu.ui.resources.rev_sharing
@@ -93,24 +93,16 @@ import app.larmu.ui.resources.set_lang
 import app.larmu.ui.resources.set_langNote
 import app.larmu.ui.resources.set_loggedOut
 import app.larmu.ui.resources.set_logout
-import app.larmu.ui.resources.set_operator
-import app.larmu.ui.resources.set_operatorVal
-import app.larmu.ui.resources.set_outBody
 import app.larmu.ui.resources.set_policy
 import app.larmu.ui.resources.set_ready
 import app.larmu.ui.resources.set_remote
-import app.larmu.ui.resources.set_remoteFrom
 import app.larmu.ui.resources.set_remoteNone
-import app.larmu.ui.resources.set_remoteNoneSub
 import app.larmu.ui.resources.set_revokeNote
 import app.larmu.ui.resources.set_share
 import app.larmu.ui.resources.set_support
-import app.larmu.ui.resources.set_tbd
 import app.larmu.ui.resources.set_theme
 import app.larmu.ui.resources.set_themeDark
-import app.larmu.ui.resources.set_themeDarkSub
 import app.larmu.ui.resources.set_themeSky
-import app.larmu.ui.resources.set_themeSkySub
 import app.larmu.ui.resources.set_timeFmt
 import app.larmu.ui.resources.set_title
 import app.larmu.ui.resources.set_tz
@@ -198,13 +190,10 @@ fun SettingsScreen(
                     ListRow(account.displayName, account.maskedEmail, leading = { GroupOrb(0, account.accountId, 44.dp, text = account.initial) })
                 }
             } else {
-                Card(Modifier.padding(top = 8.dp)) {
-                    AppText(stringResource(Res.string.set_outBody), style = type.bodyS, color = live.ink2)
-                    LarmuButton(stringResource(Res.string.common_startAccount), onStartAccount, Modifier.padding(top = 12.dp).fillMaxWidth())
-                }
+                LarmuButton(stringResource(Res.string.common_startAccount), onStartAccount, Modifier.padding(top = 8.dp).fillMaxWidth()) // copy-diet: the action alone
             }
 
-            SectionTitle(stringResource(Res.string.set_display), modifier = Modifier.padding(top = Dimens.section))
+            SectionTitle(stringResource(Res.string.set_display), modifier = Modifier.padding(top = Dimens.section), help = listOf(stringResource(Res.string.set_langNote)))
             GlassList {
                 ListRow(stringResource(Res.string.set_lang), languageName(prefs.language ?: Locale.current.language), onClick = { sheet = "lang" },
                     leading = { Icon(LarmuIcons.globe, contentDescription = null, size = 22.dp) })
@@ -214,27 +203,26 @@ fun SettingsScreen(
                     else ports.localeFormat.weekdayLong(prefs.weekStart), onClick = { sheet = "week" }, leading = { Icon(LarmuIcons.calendar, contentDescription = null, size = 22.dp) })
                 Divider()
                 val h24 = format.h24
-                SegRow(LarmuIcons.clock, stringResource(Res.string.set_timeFmt), format.text(LocalTime(7, 30)) + " · " + format.text(LocalTime(19, 30)),
+                SegRow(LarmuIcons.clock, stringResource(Res.string.set_timeFmt), format.text(LocalTime(19, 30)), // one example (copy-diet 3 B)
                     listOf(stringResource(Res.string.set_h24), stringResource(Res.string.set_h12)), if (h24) 0 else 1) { i -> update { it.copy(h24 = i == 0) } }
                 Divider()
                 val zone = prefs.defaultZone ?: wall.zone.id
-                ListRow(stringResource(Res.string.set_tz), zoneText(zone) + " (" + zone + ") · " + utcOffsetText(zone, wall.now), onClick = { sheet = "tz" },
+                ListRow(stringResource(Res.string.set_tz), zoneText(zone) + " (" + utcOffsetText(zone, wall.now) + ")", onClick = { sheet = "tz" }, // city (UTC); the ID is in the sheet
                     leading = { Icon(LarmuIcons.tz, contentDescription = null, size = 22.dp) })
                 Divider()
                 val dark = (prefs.theme ?: ThemeMode.FOLLOW_SKY) == ThemeMode.ALWAYS_DARK
-                SegRow(LarmuIcons.moon, stringResource(Res.string.set_theme), stringResource(if (dark) Res.string.set_themeDarkSub else Res.string.set_themeSkySub),
+                SegRow(LarmuIcons.moon, stringResource(Res.string.set_theme), null,
                     listOf(stringResource(Res.string.set_themeSky), stringResource(Res.string.set_themeDark)), if (dark) 1 else 0) { i ->
                     update { it.copy(theme = if (i == 1) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY) }
                 }
             }
-            Hint(stringResource(Res.string.set_langNote))
 
-            SectionTitle(stringResource(Res.string.set_devRing), modifier = Modifier.padding(top = Dimens.section))
+            SectionTitle(stringResource(Res.string.set_devRing), modifier = Modifier.padding(top = Dimens.section), help = listOf(stringResource(Res.string.set_volNote)))
             GlassList {
                 val sub = if (devices?.signedIn == true) LarmuText.dev_count(n = devices.active, max = devices.limit).resolve() else stringResource(Res.string.dev_this)
                 ListRow(stringResource(Res.string.set_devices), sub, onClick = onDevices, leading = { Icon(LarmuIcons.phone, contentDescription = null, size = 22.dp) })
                 Divider()
-                ListRow(stringResource(Res.string.set_ready), if (readinessIssues > 0) LarmuText.ready_stripIssue(n = readinessIssues).resolve() else stringResource(Res.string.ready_stripOk),
+                ListRow(stringResource(Res.string.set_ready), if (readinessIssues > 0) LarmuText.ready_stripIssue(n = readinessIssues).resolve() else null,
                     onClick = onReadiness, leading = { Icon(LarmuIcons.shield, contentDescription = null, size = 22.dp) })
                 Divider()
                 Column(Modifier.padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
@@ -248,7 +236,6 @@ fun SettingsScreen(
                         Modifier.padding(top = 10.dp).widthIn(max = 240.dp).fillMaxWidth().semantics { contentDescription = label })
                 }
             }
-            Hint(stringResource(Res.string.set_volNote))
 
             if (account != null && groups.isNotEmpty()) {
                 SectionTitle(stringResource(Res.string.set_share), stringResource(Res.string.set_defaultOff), Modifier.padding(top = Dimens.section))
@@ -268,15 +255,14 @@ fun SettingsScreen(
                 SectionTitle(stringResource(Res.string.set_remote), stringResource(Res.string.set_defaultOff), Modifier.padding(top = Dimens.section))
                 val allowed = alarms.filter { it.remoteAllowed.isNotEmpty() }
                 GlassList {
-                    if (allowed.isEmpty()) ListRow(stringResource(Res.string.set_remoteNone), stringResource(Res.string.set_remoteNoneSub),
+                    if (allowed.isEmpty()) ListRow(stringResource(Res.string.set_remoteNone),
                         leading = { Icon(LarmuIcons.shield, contentDescription = null, size = 22.dp) })
                     val dismiss = stringResource(Res.string.act_dismiss)
                     val snooze = stringResource(Res.string.act_snooze)
-                    val from = stringResource(Res.string.set_remoteFrom)
                     allowed.forEachIndexed { i, a ->
                         if (i > 0) Divider()
                         val what = listOfNotNull(dismiss.takeIf { ActionType.DISMISS in a.remoteAllowed }, snooze.takeIf { ActionType.SNOOZE in a.remoteAllowed })
-                        ListRow(a.title, (what + from).joinToString(" · "), onClick = { onAlarm(a.id) }, leading = { Icon(LarmuIcons.users, contentDescription = null, size = 22.dp) })
+                        ListRow(a.title, what.joinToString(", "), onClick = { onAlarm(a.id) }, leading = { Icon(LarmuIcons.users, contentDescription = null, size = 22.dp) })
                     }
                 }
                 Hint(stringResource(Res.string.set_revokeNote))
@@ -287,7 +273,7 @@ fun SettingsScreen(
                 GlassList {
                     issues.forEachIndexed { i, issue ->
                         if (i > 0) Divider()
-                        ListRow(stringResource(issue.kind.label), issueTarget(issue, alarms, groups, devices) + " · " + issueState(issue),
+                        ListRow(stringResource(issue.kind.label), issueTarget(issue, alarms, groups, devices) + "\n" + issueState(issue), // what, then where it stands
                             leading = { Icon(if (issue.refused != null) LarmuIcons.alert else LarmuIcons.sync, contentDescription = null, size = 22.dp) })
                     }
                 }
@@ -296,16 +282,15 @@ fun SettingsScreen(
 
             SectionTitle(stringResource(Res.string.set_data), modifier = Modifier.padding(top = Dimens.section))
             GlassList {
-                ListRow(stringResource(Res.string.data_title), stringResource(Res.string.data_rowSub), onClick = onData, leading = { Icon(LarmuIcons.eye, contentDescription = null, size = 22.dp) })
+                ListRow(stringResource(Res.string.data_title), onClick = onData, leading = { Icon(LarmuIcons.eye, contentDescription = null, size = 22.dp) })
             }
 
             SectionTitle(stringResource(Res.string.set_support), modifier = Modifier.padding(top = Dimens.section))
             GlassList {
-                ListRow(stringResource(Res.string.set_operator), stringResource(Res.string.set_operatorVal), leading = { Icon(LarmuIcons.user, contentDescription = null, size = 22.dp) })
+                // The operator row comes back with the operator's name (set.operator); until launch no placeholder values.
+                ListRow(stringResource(Res.string.set_contact), leading = { Icon(LarmuIcons.send, contentDescription = null, size = 22.dp) })
                 Divider()
-                ListRow(stringResource(Res.string.set_contact), stringResource(Res.string.set_tbd), leading = { Icon(LarmuIcons.send, contentDescription = null, size = 22.dp) })
-                Divider()
-                ListRow(stringResource(Res.string.set_policy), stringResource(Res.string.set_tbd), leading = { Icon(LarmuIcons.link, contentDescription = null, size = 22.dp) })
+                ListRow(stringResource(Res.string.set_policy), leading = { Icon(LarmuIcons.link, contentDescription = null, size = 22.dp) })
             }
 
             if (account != null) {
@@ -318,8 +303,10 @@ fun SettingsScreen(
                 }, Modifier.padding(top = Dimens.section).align(Alignment.CenterHorizontally), kind = ButtonKind.GLASS, icon = LarmuIcons.logout)
             }
             val version = ports.settings.appVersion
-            AppText("Larmu" + if (version.isNotEmpty()) " · " + LarmuText.set_versionN(v = version).resolve() else "",
-                Modifier.fillMaxWidth().padding(top = Dimens.section), style = type.caption, color = live.ink2, textAlign = TextAlign.Center)
+            MetaRow(Modifier.fillMaxWidth().padding(top = Dimens.section), center = true) {
+                MetaText("Larmu")
+                if (version.isNotEmpty()) MetaText(LarmuText.set_versionN(v = version).resolve())
+            }
         }
     }
 
@@ -369,14 +356,14 @@ private suspend fun signOut(ports: app.larmu.ui.platform.PlatformPorts, onSigned
 
 /** css `.row` with a segmented control at its end (시간 형식 · 테마). */
 @Composable
-private fun SegRow(icon: app.larmu.ui.icons.LarmuIcon, title: String, sub: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+private fun SegRow(icon: app.larmu.ui.icons.LarmuIcon, title: String, sub: String?, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val type = LocalAppTypography.current
     Column(Modifier.padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, contentDescription = null, size = 22.dp)
             Column(Modifier.weight(1f)) {
                 AppText(title, style = type.body.copy(fontWeight = FontWeight(550)))
-                AppText(sub, style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+                if (sub != null) AppText(sub, style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
             }
         }
         // css `.row .seg { max-width: 240px }`.
@@ -401,7 +388,6 @@ private fun LanguageSheet(visible: Boolean, current: String, onPick: (String) ->
     LarmuBottomSheet(visible, onClose, title) {
         SheetTitle(title)
         RadioList(AppPrefs.LANGUAGES.map { RadioOption(it, languageName(it), null) }, current.takeIf { it in AppPrefs.LANGUAGES } ?: "en", onPick)
-        SheetText(stringResource(Res.string.lang_note), Modifier.padding(top = 12.dp))
     }
 }
 
@@ -440,7 +426,7 @@ private fun issueTarget(issue: RevocationIssue, alarms: List<app.larmu.ui.platfo
  */
 @Composable
 private fun issueState(issue: RevocationIssue): String = when {
-    issue.refused != null -> LarmuText.rev_refused(code = issue.refused.toString()).resolve()
+    issue.refused != null -> stringResource(Res.string.rev_refused) // the HTTP code is the diagnostics', not the user's
     issue.status == null -> stringResource(Res.string.draft_whenOnline)
     else -> LarmuText.rev_retrying(n = issue.attempts.toInt()).resolve()
 }

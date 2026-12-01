@@ -193,7 +193,7 @@ class SharedElementsUiTest {
             val (before, after) = openWhileReading(rig.groupReads, active, nav, Route.Group(familyId))
             assertTrue(before, "the card's orb morphs from the first frames: the group screen draws it before the group is read")
             assertTrue(after, "and goes on once the group came in the middle of it")
-            assertTrue(has("알람과 내 참여"), "the group itself is there")
+            assertTrue(has("그룹 알람"), "the group itself is there")
             assertTrue(midway(active) { nav.back() }, "pop: the group's orb becomes the card's again")
             assertEquals(Route.Together, nav.top.route)
         }
@@ -204,7 +204,7 @@ class SharedElementsUiTest {
         val rig = rig()
         val nav = Navigator.start(Route.Together).apply { push(Route.Group(familyId)) }
         app(rig, nav) { active ->
-            assertTrue(has("알람과 내 참여"))
+            assertTrue(has("그룹 알람"))
             val (before, after) = openWhileReading(rig.groupAlarmReads, active, nav, Route.Edit(study.id))
             assertTrue(before, "the row's time morphs from the first frames: the group editor draws it before the alarm is read")
             assertTrue(after, "and goes on once the alarm came in the middle of it")

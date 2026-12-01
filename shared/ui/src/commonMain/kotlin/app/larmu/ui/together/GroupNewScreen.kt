@@ -54,6 +54,7 @@ import app.larmu.ui.platform.GroupResult
 import app.larmu.ui.platform.GroupSummary
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.resources.Res
+import app.larmu.ui.components.HelpButton
 import app.larmu.ui.resources.a11y_close
 import app.larmu.ui.resources.app_editor_saveFailed
 import app.larmu.ui.resources.common_ok
@@ -63,11 +64,9 @@ import app.larmu.ui.resources.gn_display
 import app.larmu.ui.resources.gn_displayHint
 import app.larmu.ui.resources.gn_name
 import app.larmu.ui.resources.gn_namePh
-import app.larmu.ui.resources.gn_rule1
 import app.larmu.ui.resources.gn_rule2
 import app.larmu.ui.resources.gn_rule3
 import app.larmu.ui.resources.gn_rule4
-import app.larmu.ui.resources.gn_startsWith
 import app.larmu.ui.resources.gn_title
 import app.larmu.ui.resources.lim_grpBody
 import app.larmu.ui.resources.lim_grpTitle
@@ -106,7 +105,9 @@ fun GroupNewScreen(onClose: () -> Unit, onCreated: (GroupSummary) -> Unit) {
     val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues(LocalDensity.current).calculateBottomPadding()
     val title = stringResource(Res.string.gn_title)
     Column(Modifier.fillMaxSize()) {
-        SubBar(title, onBack = onClose, navIcon = LarmuIcons.close, navLabel = stringResource(Res.string.a11y_close))
+        SubBar(title, onBack = onClose, navIcon = LarmuIcons.close, navLabel = stringResource(Res.string.a11y_close)) {
+            HelpButton(title, listOf(Res.string.gn_rule2, Res.string.gn_rule3, Res.string.gn_rule4).map { stringResource(it) }) // copy-diet 4
+        }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Orb(LarmuTokens.Orb.palette[color], 92.dp)
@@ -128,10 +129,6 @@ fun GroupNewScreen(onClose: () -> Unit, onCreated: (GroupSummary) -> Unit) {
             }
             LarmuTextField(display, { display = it }, stringResource(Res.string.gn_display), Modifier.padding(top = Dimens.section), maxLength = 20)
             AppText(stringResource(Res.string.gn_displayHint), Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp), style = type.label, color = app.larmu.ui.theme.LocalLiveColors.current.ink2)
-            Card(Modifier.padding(top = Dimens.section)) {
-                CardTitle(stringResource(Res.string.gn_startsWith))
-                Rules(listOf(Res.string.gn_rule1, Res.string.gn_rule2, Res.string.gn_rule3, Res.string.gn_rule4).map { stringResource(it) })
-            }
             LarmuButton(stringResource(Res.string.gn_create), {
                 if (busy || name.isBlank() || !guard.requireOnline()) return@LarmuButton
                 busy = true

@@ -35,11 +35,13 @@ import app.larmu.ui.AndroidPlatformPorts
 import app.larmu.ui.components.ApplyStatus
 import app.larmu.ui.components.ApplyStatusIcon
 import app.larmu.ui.components.ApplyStatusLine
-import app.larmu.ui.components.BadgeTone
 import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.DialogAction
 import app.larmu.ui.components.DialogText
-import app.larmu.ui.components.LarmuBadge
+import app.larmu.ui.components.MetaRow
+import app.larmu.ui.icons.LarmuIcons
+import app.larmu.ui.components.MetaText
+import app.larmu.ui.components.StateText
 import app.larmu.ui.components.LarmuBottomSheet
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.components.LarmuDialog
@@ -149,7 +151,7 @@ private fun CatalogContent(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         AppText("Component catalog (debug)", Modifier.semantics { heading() }, style = type.titleL)
-        AppText("API ${Build.VERSION.SDK_INT} · device blur ${if (blurOnDevice) "on" else "off (solid)"}", style = type.caption, color = LocalLiveColors.current.ink2)
+        AppText("API ${Build.VERSION.SDK_INT}, device blur ${if (blurOnDevice) "on" else "off (solid)"}", style = type.caption, color = LocalLiveColors.current.ink2)
         Section("Sky")
         LarmuSegmented(SkyStage.order.map { it.name.lowercase() }, SkyStage.order.indexOf(stage), { onStage(SkyStage.order[it]) })
         LarmuSegmented(listOf("follow sky", "always dark"), mode.ordinal, { onMode(ThemeMode.entries[it]) })
@@ -160,11 +162,11 @@ private fun CatalogContent(
             for ((name, style) in listOf("glass" to LarmuTokens.Backdrop.glass, "button" to LarmuTokens.Backdrop.button, "chip" to LarmuTokens.Backdrop.chip,
                 "tabbar" to LarmuTokens.Backdrop.tabbar, "sheet" to LarmuTokens.Backdrop.sheet, "snackbar" to LarmuTokens.Backdrop.snackbar)) {
                 Box(Modifier.glass(style, RoundedCornerShape(Dimens.radiusCard)).padding(16.dp)) {
-                    AppText("$name ${style.blur.value.toInt()}·${(style.saturation * 100).toInt()}%", style = type.label)
+                    AppText("$name ${style.blur.value.toInt()}/${(style.saturation * 100).toInt()}%", style = type.label)
                 }
             }
         }
-        Section("Buttons · ripple")
+        Section("Buttons and ripple")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LarmuButton("Save", {})
             LarmuButton("Cancel", {}, kind = ButtonKind.GLASS)
@@ -173,21 +175,25 @@ private fun CatalogContent(
             LarmuButton("Delete account", {}, kind = ButtonKind.DANGER_SOLID)
             LarmuButton("Disabled", {}, enabled = false)
         }
-        Section("Switch · segment")
+        Section("Switch and segment")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             LarmuSwitch(on, { on = it }, contentDescription = "Switch")
             LarmuSwitch(!on, null)
             LarmuSwitch(true, {}, enabled = false, contentDescription = "Disabled switch")
         }
-        Section("Badges")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            LarmuBadge(LarmuText.badge_groupOf(name = "Morning run").resolve(), tone = BadgeTone.GROUP)
-            LarmuBadge("Personal")
-            LarmuBadge("Off", tone = BadgeTone.OFF)
-            LarmuBadge("Waiting to sync", tone = BadgeTone.WARN)
-            LarmuBadge("Remote unconfirmed", tone = BadgeTone.DANGER)
-            LarmuBadge(LarmuText.badge_snoozing(time = "07:40").resolve(), tone = BadgeTone.INK)
-            LarmuBadge("Test", tone = BadgeTone.OK)
+        Section("Quiet line and states")
+        // design/copy-diet 2: no badge faces — plain secondary words, and exceptions as the status icon and a word.
+        MetaRow {
+            MetaText("Weekdays")
+            MetaText("Morning run", icon = LarmuIcons.users)
+            MetaText("Not joined")
+            MetaText(LarmuText.badge_snoozing(time = "07:40").resolve(), icon = LarmuIcons.snooze)
+        }
+        MetaRow {
+            StateText("Not applied", ApplyStatus.FAILED)
+            StateText("Schedule conflict", null)
+            StateText("Remote unconfirmed", ApplyStatus.UNKNOWN)
+            StateText("Waiting to sync", ApplyStatus.QUEUED)
         }
         Section("Apply status")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { ApplyStatus.entries.forEach { ApplyStatusIcon(it, size = 28.dp) } }
@@ -196,7 +202,7 @@ private fun CatalogContent(
             ApplyStatusIcon(status, size = 36.dp)
             LarmuButton("Next state", { status = ApplyStatus.entries[(status.ordinal + 1) % ApplyStatus.entries.size] }, kind = ButtonKind.GLASS)
         }
-        Section("Snackbar · dialog · sheet")
+        Section("Snackbar, dialog, sheet")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             LarmuButton("Snackbar", { scope.launch { snackbar.show(saved) } }, kind = ButtonKind.GLASS)
             LarmuButton("Snackbar + undo", { scope.launch { snackbar.show(saved, undo) } }, kind = ButtonKind.GLASS)

@@ -121,7 +121,11 @@ class ShellUiTest {
     }
 
     /** What shows of each place, to tell them apart on screen. */
-    private val marks = mapOf(Route.Today to "10월 23일 금요일", Route.Together to "함께 깨우고, 각자 끄기", Route.History to "최근 7일", Route.Settings to "계정·설정", Route.Edit() to "새 알람")
+    private val marks = mapOf(Route.Today to "10월 23일 금요일", Route.Together to "=그룹 알람", Route.History to "최근 7일", Route.Settings to "=설정", Route.Edit() to "새 알람")
+
+    /** A mark starting with “=” is a whole text (함께's kicker 그룹 알람 is also part of the editor's 그룹 알람은 …); others are parts. */
+    private fun SkikoComposeUiTest.hasMark(mark: String) =
+        if (mark.startsWith("=")) onAllNodes(hasText(mark.drop(1))).fetchSemanticsNodes().isNotEmpty() else hasPart(mark)
 
     private fun SkikoComposeUiTest.hasPart(text: String) = onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
@@ -130,8 +134,8 @@ class ShellUiTest {
         mainClock.autoAdvance = true
         waitForIdle()
         val top = nav.top.route
-        assertTrue(hasPart(marks.getValue(top)), "$step: ${top.key} shows")
-        marks.filterKeys { it != top }.forEach { (route, mark) -> assertFalse(hasPart(mark), "$step: ${route.key} is not left on screen (top ${top.key})") }
+        assertTrue(hasMark(marks.getValue(top)), "$step: ${top.key} shows")
+        marks.filterKeys { it != top }.forEach { (route, mark) -> assertFalse(hasMark(mark), "$step: ${route.key} is not left on screen (top ${top.key})") }
         val selected = tabs().map { it.config[SemanticsProperties.Selected] }
         if (top.isTab) assertEquals(Route.tabs.map { it == nav.currentTab }, selected, "$step: the selected tab is the stack's")
         else assertTrue(selected.isEmpty(), "$step: no tab bar over a pushed screen")
@@ -151,7 +155,7 @@ class ShellUiTest {
             }
             settled(nav, back, "start")
             tap("함께"); settled(nav, back, "함께")
-            onNodeWithContentDescription("계정·설정 (로그인 전)").performClick(); settled(nav, back, "settings over 함께")
+            onNodeWithContentDescription("설정").performClick(); settled(nav, back, "settings over 함께")
             mainClock.autoAdvance = false
             assertTrue(runOnUiThread { back.back() }); mainClock.advanceTimeBy(40)
             assertTrue(runOnUiThread { back.back() }) // back again while the first still animates: 함께 → 오늘
@@ -249,15 +253,15 @@ class ShellUiTest {
                 LarmuAppForTest(ports, ThemeMode.FOLLOW_SKY, nav, clockAt("2026-10-23T07:30:00Z")) { }
             }
             settled(nav, back, "start")
-            onNodeWithContentDescription("울림 준비 상태 · 확인 필요 1개").performClick()
+            onNodeWithContentDescription("울림 준비 확인 1개").performClick()
             waitForIdle()
             assertTrue(back.appTakes, "the open sheet takes back at the 오늘 root")
             runOnUiThread { back.drag(0.5f) }; mainClock.advanceTimeBy(16); runOnUiThread { back.cancel() }
             waitForIdle()
-            assertTrue(hasPart("거부해도 알람은 편집할 수 있어요"), "a cancelled gesture leaves the sheet open")
+            assertTrue(hasPart("제때 울리도록 권한과 음량을 확인하세요"), "a cancelled gesture leaves the sheet open")
             assertTrue(runOnUiThread { back.back() })
             waitForIdle()
-            assertFalse(hasPart("거부해도 알람은 편집할 수 있어요"), "back closed the sheet")
+            assertFalse(hasPart("제때 울리도록 권한과 음량을 확인하세요"), "back closed the sheet")
             settled(nav, back, "the sheet closed")
             tap("기록"); settled(nav, back, "기록")
             assertTrue(runOnUiThread { back.back() }); settled(nav, back, "기록 → 오늘")
@@ -298,22 +302,22 @@ class ShellUiTest {
         for (issues in listOf(emptySet(), setOf(ReadinessIssue.NOTIFICATIONS, ReadinessIssue.BATTERY_OPTIMIZATION))) {
             val nav = Navigator.start()
             shell(nav, issues) {
-                val readiness = if (issues.isEmpty()) "울림 준비 상태 · 모두 정상" else "울림 준비 상태 · 확인 필요 2개"
+                val readiness = if (issues.isEmpty()) "울림 준비 완료" else "울림 준비 확인 2개"
                 onNodeWithContentDescription(readiness).fetchSemanticsNode()
-                onNodeWithContentDescription("계정·설정 (로그인 전)").performClick()
+                onNodeWithContentDescription("설정").performClick()
                 waitForIdle()
                 assertEquals(Route.Settings, nav.top.route)
-                assertTrue(has("계정·설정"))
+                assertTrue(has("설정"))
             }
         }
     }
 
     @Test fun theSkyAndKickerFollowTheClock() = withLocale("ko") {
         val cases = listOf(
-            Triple("2026-10-23T07:30:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAWN to "10월 23일 금요일 · 새벽"),
-            Triple("2026-10-23T12:00:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAY to "10월 23일 금요일 · 아침"),
-            Triple("2026-10-23T12:00:00Z", ThemeMode.ALWAYS_DARK, SkyStage.NIGHT to "10월 23일 금요일 · 아침"), // dark sky, the hour keeps its name
-            Triple("2026-10-23T22:15:00Z", ThemeMode.FOLLOW_SKY, SkyStage.NIGHT to "10월 23일 금요일 · 밤"),
+            Triple("2026-10-23T07:30:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAWN to "10월 23일 금요일"),
+            Triple("2026-10-23T12:00:00Z", ThemeMode.FOLLOW_SKY, SkyStage.DAY to "10월 23일 금요일"),
+            Triple("2026-10-23T12:00:00Z", ThemeMode.ALWAYS_DARK, SkyStage.NIGHT to "10월 23일 금요일"), // dark sky
+            Triple("2026-10-23T22:15:00Z", ThemeMode.FOLLOW_SKY, SkyStage.NIGHT to "10월 23일 금요일"), // copy-diet: the date only, no sky name
         )
         for ((at, mode, expected) in cases) {
             var sky: SkyStage? = null

@@ -71,7 +71,6 @@ import app.larmu.ui.resources.common_ok
 import app.larmu.ui.resources.consent_casRejected
 import app.larmu.ui.resources.consent_provisional
 import app.larmu.ui.resources.res_checkReady
-import app.larmu.ui.resources.res_foot
 import app.larmu.ui.resources.res_groupJoinOff
 import app.larmu.ui.resources.res_noNext
 import app.larmu.ui.resources.res_risk
@@ -178,7 +177,7 @@ fun ResultScreen(
                 )
                 if (!failed) {
                     val nextLine = if (next != null && local != null) {
-                        LarmuText.res_nextRing(day = dayText(local.date, wall.date), time = format.text(local.time), `when` = remainText(next.at, wall.now)).resolve()
+                        LarmuText.res_nextRing(day = dayText(local.date, wall.date), time = format.text(local.time)).resolve()
                     } else stringResource(Res.string.res_noNext)
                     Sub(nextLine)
                     Sub(
@@ -194,7 +193,7 @@ fun ResultScreen(
                     FlowRow(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.Center) {
                         // Saved without a name it carries the default one: 이름 붙이기 (design `res.addName`).
                         val unnamed = item.title == stringResource(Res.string.alarm_default)
-                        NameChip(if (unnamed) stringResource(Res.string.res_addName) else LarmuText.res_nameIs(name = item.title).resolve(), onEditName)
+                        NameChip(if (unnamed) stringResource(Res.string.res_addName) else item.title, onEditName) // the pen says it edits (copy-diet: no “이름 ·”)
                     }
                 }
             }
@@ -205,10 +204,7 @@ fun ResultScreen(
                 } else {
                     LarmuButton(stringResource(Res.string.common_ok), onDone, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
                 }
-                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center) {
-                    AppText(stringResource(Res.string.res_foot), Modifier.align(Alignment.CenterVertically), style = type.caption, color = live.ink2, textAlign = TextAlign.Center)
-                    LarmuButton(stringResource(Res.string.res_test), onTest, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
-                }
+                LarmuButton(stringResource(Res.string.res_test), onTest, Modifier.padding(top = 8.dp), kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
             }
         }
     }
