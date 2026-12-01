@@ -8,6 +8,9 @@ import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.protocol.AlarmCreate
 import app.larmu.shared.protocol.AlarmUpdate
 import app.larmu.shared.protocol.ScheduleRuleDto
+import app.larmu.engine.EngineHost
+import app.larmu.sync.AccountChange
+import app.larmu.ui.platform.GroupDelete
 import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.platform.ScheduleSave
@@ -93,6 +96,42 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
     override suspend fun dropDraft(alarmId: String): Boolean = withContext(Dispatchers.IO) {
         val s = network.store.session.value ?: return@withContext false
         network.ledger.dropDraft(s.userId, alarmId)
+    }
+
+    /**
+     * `DELETE /alarms/{id}` on the revision confirmed here; a 409 (changed elsewhere meanwhile) is sent again once on the latest
+     * the answer carries — a deletion wins, as the outbox does for a personal alarm. The answer's tombstone is applied here at once
+     * (the server does not push it back to the device that asked) and a draft kept for it goes. No connection: nothing is kept.
+     */
+    override suspend fun delete(alarmId: String): GroupDelete = withContext(Dispatchers.IO) {
+        val s = network.store.session.value ?: return@withContext GroupDelete.SignedOut
+        val confirmed = network.ledger.confirmed(s.userId, alarmId)?.takeIf { it.scope == AlarmScope.GROUP && !it.isDeleted } ?: return@withContext GroupDelete.Failed
+        var base = confirmed.revision
+        repeat(2) { attempt ->
+            val key = newIdempotencyKey()
+            when (val answer = network.api.deleteAlarm(alarmId, base, key)) {
+                is ApiResult.Ok -> {
+                    val d = answer.value.definition
+                    val at = d.deletedAt ?: Clock.System.now()
+                    EngineHost.get(network.context).call { it.applyAccountChange(s.userId, "deleted:$key", AccountChange.AlarmDeleted(alarmId, d.revision, at)) }
+                    network.ledger.dropDraft(s.userId, alarmId)
+                    network.shown()
+                    return@withContext GroupDelete.Deleted
+                }
+                is ApiResult.Failure -> when {
+                    answer.revokedSession -> return@withContext GroupDelete.SignedOut
+                    answer.status == null -> return@withContext GroupDelete.NeedsConnection
+                    // Gone already (deleted elsewhere): what this device has catches up with the sync.
+                    answer.status == 410 -> { network.sync(); return@withContext GroupDelete.Deleted }
+                    answer.status == 409 && attempt == 0 -> {
+                        base = answer.error?.latestAlarm?.definition?.takeIf { it.alarmId == alarmId }?.revision ?: return@withContext GroupDelete.Failed
+                    }
+                    answer.status == 403 || answer.status == 404 || answer.code == "GROUP_ARCHIVED" -> return@withContext GroupDelete.Forbidden
+                    else -> return@withContext GroupDelete.Failed
+                }
+            }
+        }
+        GroupDelete.Failed
     }
 
     private companion object {
