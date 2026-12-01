@@ -32,6 +32,11 @@ junit = "4.13.2"
 firebase-admin = "9.11.0"
 # google-http-client line that firebase-admin 9.11.0 resolves through com.google.cloud:libraries-bom 26.88.1
 google-http-client = "2.2.0"
+# M10 desktop (docs/m10-linux-plan.md): D-Bus (logind sleep signal, notifications, Secret Service) over the JDK 16+ unix socket
+# transport (no JNI), and the QR code of the QR sign-in (Q3).
+dbus-java = "5.2.2"
+slf4j = "2.0.17"
+zxing = "3.5.4"
 [libraries]
 datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "datetime" }
 serialization = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
@@ -80,6 +85,10 @@ androidx-test-core = { module = "androidx.test:core", version.ref = "androidx-te
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-test-ext" }
 junit = { module = "junit:junit", version.ref = "junit" }
+dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbus-java" }
+dbus-java-unixsocket = { module = "com.github.hypfvieh:dbus-java-transport-native-unixsocket", version.ref = "dbus-java" }
+slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

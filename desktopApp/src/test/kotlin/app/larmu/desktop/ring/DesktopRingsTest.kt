@@ -1,0 +1,60 @@
+package app.larmu.desktop.ring
+
+import app.larmu.desktop.DesktopPaths
+import app.larmu.desktop.PrefsFile
+import app.larmu.desktop.engine.DesktopEngineHost
+import app.larmu.desktop.engine.DesktopRinging
+import app.larmu.desktop.engine.DesktopTestRings
+import app.larmu.engine.RingRequest
+import app.larmu.engine.RingingMode
+import app.larmu.engine.StopReason
+import kotlinx.datetime.Clock
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/** M10 L7b: what a ring shows — the window's list and the tone (sound modes only), stopped with the last ring. */
+class DesktopRingsTest {
+    private class FakeSound : AlarmSound {
+        var starts = 0
+        override var playing = false
+        override fun start(): Boolean { starts++; playing = true; return true }
+        override fun stop() { playing = false }
+    }
+
+    private val dir = Files.createTempDirectory("larmu-rings")
+    private val sound = FakeSound()
+    private lateinit var ringing: DesktopRinging
+    private lateinit var rings: DesktopRings
+    private val host = DesktopEngineHost(null, { h -> DesktopRinging(h) { rings }.also { ringing = it } }, log = { _, _ -> })
+    private val tests = DesktopTestRings(PrefsFile(dir.resolve("t.properties")))
+
+    init { rings = DesktopRings(host, { ringing }, tests, sound, lock = null, useNotifications = false) }
+
+    @AfterTest fun clean() { host.close(); dir.toFile().deleteRecursively() }
+
+    private fun request(id: String, mode: RingingMode): RingRequest {
+        val now = Clock.System.now()
+        return RingRequest(id, "a-$id", "c-$id", now, now, now + 10.minutes, mode, 5, true, false, false, "Wake $id", false)
+    }
+
+    @Test fun soundOnlyForSoundModesAndUntilTheLastRingStops() {
+        ringing.start(request("1", RingingMode.VIBRATE_ONLY))
+        assertFalse(sound.playing, "a vibrate-only ring is the window and the notification only on a desktop")
+        ringing.start(request("2", RingingMode.SOUND))
+        assertTrue(sound.playing)
+        assertEquals(listOf("1", "2"), rings.rings.value.map { it.request.occurrenceId })
+        assertEquals("Wake 2", rings.rings.value.last().item(locked = false).title)
+        assertEquals(null, rings.rings.value.last().item(locked = true).title, "no name on a locked screen")
+        ringing.stop("2", StopReason.DISMISS)
+        assertFalse(sound.playing, "the only sound ring stopped")
+        assertEquals(listOf("1"), rings.rings.value.map { it.request.occurrenceId })
+        ringing.stop("1", StopReason.TIMEOUT)
+        assertTrue(rings.rings.value.isEmpty())
+        assertTrue(ringing.ringing().isEmpty())
+    }
+}
