@@ -37,6 +37,8 @@ interface PlatformPorts {
     val settings: AppSettingsPort
     /** I3-5: the 409 comparisons kept on this device; none before sign-in. */
     val conflicts: ConflictPort get() = ConflictPort.None
+    /** Alarm sound previews and this phone's own sound (docs/sound-plan.md); nothing on a platform without them yet. */
+    val sounds: SoundPort get() = SoundPort.None
 }
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }

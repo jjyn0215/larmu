@@ -6,6 +6,7 @@ import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.ui.platform.DeviceSoundChoice
 import app.larmu.ui.platform.ConsentState
 import app.larmu.ui.platform.GroupAlarmEdit
 import app.larmu.ui.platform.MySettings
@@ -51,7 +52,8 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         val leaving = mine.optedIn && !settings.optedIn
         val joining = !mine.optedIn && settings.optedIn
         // Leaving makes scopes and the snooze length moot here (it stops ringing, the scopes shrink with the revokes); a join carries them.
-        val serverFields = settings.snoozeMinutes != mine.snoozeMinutes || settings.dismissScope != mine.dismissScope || settings.snoozeScope != mine.snoozeScope
+        val serverFields = settings.snoozeMinutes != mine.snoozeMinutes || settings.dismissScope != mine.dismissScope || settings.snoozeScope != mine.snoozeScope ||
+            settings.sound != mine.sound
         val wanted = ActionType.entries.filter { settings.allows(it) && !mine.allows(it) }.toSet()
         val onServer = core.writesToServer(alarmId)
         // Decided before anything is written, so a save either applies here as a whole or not at all.
@@ -72,7 +74,11 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
         }
         val grant = if (leaving || joining) emptySet() else wanted
         if (!core.saveGroupSettings(alarmId, settings.style.mode(), grant)) return@onEngine ParticipationResult.Failed
-        if (!leaving && !joining && !group.joining && onServer) core.writeMySettings(alarmId, settings.snoozeMinutes, settings.dismissScope, settings.snoozeScope)
+        if (!leaving && !joining && !group.joining && onServer) {
+            core.writeMySettings(alarmId, settings.snoozeMinutes, settings.dismissScope, settings.snoozeScope, settings.sound.takeIf { it != mine.sound })
+        }
+        // This phone's own sound applies here only (sound-plan 6), whatever the server writes do.
+        if (!leaving) core.setDeviceSound(alarmId, settings.deviceSound?.uri, settings.deviceSound?.title)
         done(core, alarmId, revoked, onlyLeft = leaving && serverFields).also { alarms.sendWrites() }
     } ?: ParticipationResult.Failed
 
@@ -124,7 +130,7 @@ fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
         rule = rule,
         revision = definition.revision,
         mine = MySettings(optedIn, scope(ActionType.DISMISS), scope(ActionType.SNOOZE), on(ActionType.DISMISS), on(ActionType.SNOOZE),
-            wanted?.snoozeMinutes ?: c.confirmed.snoozeMinutes, mode.style()),
+            wanted?.snoozeMinutes ?: c.confirmed.snoozeMinutes, mode.style(), sound, deviceSound?.let { DeviceSoundChoice(it.uri, it.title, it.missing) }),
         consent = states,
         groupId = definition.groupId.orEmpty(),
     )

@@ -11,6 +11,7 @@ import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.engine.RingingNotifications
 import app.larmu.engine.TestRings
+import app.larmu.ui.platform.DeviceSoundChoice
 import app.larmu.ui.platform.AccountPort
 import app.larmu.ui.platform.AlarmEdit
 import app.larmu.ui.platform.AlarmGroupRef
@@ -71,6 +72,8 @@ class AndroidPlatformPorts(
     askNotifications: (() -> Unit)? = null,
     /** SAF CreateDocument (A8 내 데이터): the activity's launcher, registered before it started. */
     saveFile: (suspend (String, String, ByteArray) -> Boolean)? = null,
+    /** The system sound picker (sound-plan 6): the activity's launcher, registered before it started. */
+    pickSound: (suspend (android.content.Intent) -> android.net.Uri?)? = null,
 ) : PlatformPorts {
     override val engine = AndroidEnginePort(activity.applicationContext)
     override val alarms: AlarmsPort = AndroidAlarmsPort.get(activity)
@@ -92,6 +95,7 @@ class AndroidPlatformPorts(
     override val groups: GroupsPort = network.groups
     override val schedules: GroupSchedulePort = network.schedules
     override val conflicts: app.larmu.ui.platform.ConflictPort = AndroidConflictPort(activity, AndroidAlarmsPort.get(activity), network)
+    override val sounds: app.larmu.ui.platform.SoundPort = AndroidSoundPort(activity, pickSound)
     private val historyPort = AndroidHistoryPort(activity)
     override val history: HistoryPort = historyPort
     override val devices: DevicesPort = network.devices
@@ -234,7 +238,11 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     private val state = MutableStateFlow<List<AlarmItem>?>(null)
     override val alarms: StateFlow<List<AlarmItem>?> = state.asStateFlow()
 
-    override fun refresh() = EngineHost.get(context).submit { publish(it) }
+    override fun refresh() = EngineHost.get(context).submit {
+        // On the way to the front: this phone's own sounds still open (sound-plan 6); one that does not rings the fallback.
+        it.checkDeviceSounds { uri -> DeviceSounds.open(context, uri) }
+        publish(it)
+    }
 
     override suspend fun setEnabled(alarmId: String, enabled: Boolean): AlarmItem? = suspendCancellableCoroutine { cont ->
         EngineHost.get(context).submit(onError = { cont.resume(null) }) { core ->
@@ -247,7 +255,8 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
 
     override suspend fun editable(alarmId: String): AlarmEdit? = onEngine { core ->
         core.localAlarm(alarmId)?.let { a ->
-            AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule, a.mode.style(), a.snoozeMinutes)
+            AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule, a.mode.style(), a.snoozeMinutes, a.sound,
+                core.deviceSound(alarmId)?.let { DeviceSoundChoice(it.uri, it.title, it.missing) })
         }
     }
 
@@ -255,7 +264,8 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
 
     /** [reedit]: 다시 편집 from the alarm's 409 comparison ([EngineCore.saveLocalAlarm]; [AndroidConflictPort.reedit]). */
     suspend fun savePersonal(edit: AlarmEdit, reedit: Boolean): AlarmItem? = onEngine { core ->
-        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes), reedit)
+        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes, edit.sound), reedit)
+        id?.let { core.setDeviceSound(it, edit.deviceSound?.uri, edit.deviceSound?.title) }
         val list = publish(core)
         id?.let { sendWrites() }
         id?.let { saved -> list?.firstOrNull { it.id == saved } }

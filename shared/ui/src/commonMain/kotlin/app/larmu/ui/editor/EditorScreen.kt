@@ -158,6 +158,7 @@ import app.larmu.ui.resources.sound_vibrate
 import app.larmu.ui.resources.st_applied
 import app.larmu.ui.resources.st_failedWhy
 import app.larmu.ui.resources.st_off
+import app.larmu.ui.resources.tone_vibrateOnlyHere
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
@@ -546,6 +547,15 @@ internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
         if (draft.style == RingStyle.SOUND_ONLY && alarmVolumeOff()) {
             Note(LarmuIcons.volume, stringResource(Res.string.edit_soundOnlyMuted), "", Modifier.padding(top = 10.dp))
         }
+        // 알람음 (docs/sound-plan.md 6): on all my devices; this phone may hold its own for this alarm.
+        var picking by rememberSaveable { mutableStateOf(false) }
+        Spacer(Modifier.height(10.dp))
+        SoundRow(draft) { picking = true }
+        if (draft.style == RingStyle.VIBRATION) {
+            AppText(stringResource(Res.string.tone_vibrateOnlyHere), Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
+                style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+        }
+        SoundSheet(picking, draft.sound, draft.deviceSound, { sound, device -> update { it.copy(sound = sound, deviceSound = device) } }, { picking = false })
         Spacer(Modifier.height(10.dp))
         val gap = stringResource(Res.string.edit_snoozeGap)
         val minutes = listOf(5, 10, 15)

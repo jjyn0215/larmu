@@ -2,6 +2,8 @@ package app.larmu
 
 import android.content.Context
 import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -65,6 +67,24 @@ class MainActivity : ComponentActivity() {
         createJson.launch(name)
     }
 
+    // 휴대폰 소리 고르기 (sound-plan 6): the system sound picker; one at a time, cancelled (null) when the process died meanwhile.
+    private var pendingPick: CancellableContinuation<Uri?>? = null
+    private val soundPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val cont = pendingPick ?: return@registerForActivityResult
+        pendingPick = null
+        val picked = if (result.resultCode == RESULT_OK) result.data?.let {
+            if (Build.VERSION.SDK_INT >= 33) it.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            else @Suppress("DEPRECATION") it.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        } else null
+        cont.resume(picked)
+    }
+
+    private suspend fun pickSound(intent: Intent): Uri? = suspendCancellableCoroutine { cont ->
+        pendingPick?.resume(null)
+        pendingPick = cont
+        runCatching { soundPicker.launch(intent) }.onFailure { pendingPick = null; cont.resume(null) }
+    }
+
     /** Before Android 13, the per-app language (A8) is applied to this activity's context (ANDROID-CONVENTIONS 17). */
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
 
@@ -78,7 +98,7 @@ class MainActivity : ComponentActivity() {
             val connectivity = rememberAndroidConnectivity()
             val ports = remember(glass, connectivity) {
                 AndroidPlatformPorts(this, glass, connectivity, askNotifications = { notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
-                    saveFile = ::saveFile)
+                    saveFile = ::saveFile, pickSound = ::pickSound)
             }
             // Back online: what the account has queued (offs first) goes now, those waiting out a backoff too (I1 review 4), then
             // the sync (I3-4), and the FCM address if the server lacks it (I2 review Low 4).

@@ -1,6 +1,7 @@
 package app.larmu.ui.editor
 
 import androidx.compose.runtime.Immutable
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.OccurrencePlanner
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleTimeline
@@ -9,7 +10,10 @@ import app.larmu.shared.domain.WallTime
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.shared.domain.Zones
 import app.larmu.ui.platform.AlarmEdit
+import app.larmu.ui.platform.DeviceSoundChoice
 import app.larmu.ui.platform.RingStyle
+import kotlin.math.abs
+import kotlin.time.Duration.Companion.hours
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
@@ -20,8 +24,6 @@ import kotlinx.datetime.atTime
 import kotlinx.datetime.offsetAt
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
-import kotlin.math.abs
-import kotlin.time.Duration.Companion.hours
 
 /**
  * The editor's draft (design `ui.draft`). [startDate] is the saved rule's (null for a new alarm); [enabled] stays as saved
@@ -39,6 +41,8 @@ data class Draft(
     val startDate: LocalDate? = null,
     val style: RingStyle = RingStyle.SOUND_AND_VIBRATION,
     val snoozeMinutes: Int = 5,
+    val sound: String = AlarmSound.DEFAULT,
+    val deviceSound: DeviceSoundChoice? = null,
 ) {
     val time: LocalTime get() = LocalTime(hour, minute)
     val minuteOfDay: Int get() = hour * 60 + minute
@@ -62,23 +66,24 @@ data class Draft(
     }
 
     fun edit(now: Instant, defaultTitle: String, saved: Draft? = null): AlarmEdit =
-        AlarmEdit(alarmId, title.trim().ifEmpty { defaultTitle }, rule(now, saved), style, snoozeMinutes)
+        AlarmEdit(alarmId, title.trim().ifEmpty { defaultTitle }, rule(now, saved), style, snoozeMinutes, sound, deviceSound)
 
     /** One line per field (SavedStateHandle); the title goes last because it may hold anything. */
-    fun encode(): String = listOf(alarmId.orEmpty(), hour, minute, days.bits, zoneId, enabled, startDate?.toString().orEmpty(), style.name, snoozeMinutes, title)
-        .joinToString(SEP)
+    fun encode(): String = listOf(alarmId.orEmpty(), hour, minute, days.bits, zoneId, enabled, startDate?.toString().orEmpty(), style.name, snoozeMinutes,
+        sound, deviceSound?.uri.orEmpty(), deviceSound?.title.orEmpty(), deviceSound?.missing ?: false, title).joinToString(SEP)
 
     companion object {
         /** design `LA.newAlarm`: 07:00 on weekdays in this device's zone, sound with vibration, 5-minute snooze. */
         fun new(zoneId: String) = Draft(null, "", 7, 0, WEEKDAYS, zoneId)
 
         fun of(edit: AlarmEdit) = Draft(edit.alarmId, edit.title, edit.rule.localTime.hour, edit.rule.localTime.minute, edit.rule.weekdays, edit.rule.zoneId,
-            edit.rule.enabled, edit.rule.startDate, edit.style, edit.snoozeMinutes)
+            edit.rule.enabled, edit.rule.startDate, edit.style, edit.snoozeMinutes, edit.sound, edit.deviceSound)
 
         fun decode(text: String): Draft? = runCatching {
-            val p = text.split(SEP, limit = 10)
-            Draft(p[0].ifEmpty { null }, p[9], p[1].toInt(), p[2].toInt(), WeekdaySet(p[3].toInt()), p[4], p[5].toBooleanStrict(),
-                p[6].ifEmpty { null }?.let(LocalDate::parse), RingStyle.valueOf(p[7]), p[8].toInt())
+            val p = text.split(SEP, limit = 14)
+            Draft(p[0].ifEmpty { null }, p[13], p[1].toInt(), p[2].toInt(), WeekdaySet(p[3].toInt()), p[4], p[5].toBooleanStrict(),
+                p[6].ifEmpty { null }?.let(LocalDate::parse), RingStyle.valueOf(p[7]), p[8].toInt(), p[9],
+                p[10].ifEmpty { null }?.let { DeviceSoundChoice(it, p[11].ifEmpty { null }, p[12].toBooleanStrict()) })
         }.getOrNull()
 
         private const val SEP = "\u001F"

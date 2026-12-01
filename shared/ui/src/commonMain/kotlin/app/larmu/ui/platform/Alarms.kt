@@ -1,5 +1,6 @@
 package app.larmu.ui.platform
 
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +47,10 @@ data class AlarmEdit(
     val rule: ScheduleRule,
     val style: RingStyle = RingStyle.SOUND_AND_VIBRATION,
     val snoozeMinutes: Int = 5,
+    /** The sound it rings with (an AlarmSound id; on all my devices). */
+    val sound: String = AlarmSound.DEFAULT,
+    /** This phone's own sound for it (Android picker, never synced); null: none. */
+    val deviceSound: DeviceSoundChoice? = null,
 )
 
 data class AlarmItem(
