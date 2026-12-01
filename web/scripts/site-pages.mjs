@@ -12,6 +12,14 @@ const STRINGS = fileURLToPath(new URL('../../ui-contract/i18n/strings.json', imp
  * Cloudflare gives static files a 4-hour browser cache — a new icon under the same address would wait that long.
  */
 export const ICON_VERSION = JSON.parse(readFileSync(fileURLToPath(new URL('../src/iconVersion.json', import.meta.url)), 'utf8')).version;
+/** The dawn bell's shapes (src/brandMark.json, also components/Logo.tsx): drawn inline so it follows light and dark. */
+const MARK = JSON.parse(readFileSync(fileURLToPath(new URL('../src/brandMark.json', import.meta.url)), 'utf8'));
+const logo = (size) => `<svg class="logo-mark" viewBox="${MARK.viewBox}" width="${size}" height="${size}" aria-hidden="true" focusable="false">` +
+  `<path class="lm-ink" d="${MARK.bells}"/><path class="lm-legs" d="${MARK.legs}" fill="none" stroke-width="2.2" stroke-linecap="round"/>` +
+  `<circle class="lm-ink" cx="${MARK.face.cx}" cy="${MARK.face.cy}" r="${MARK.face.r}"/><path class="lm-sun" d="${MARK.sun}"/>` +
+  `<path class="lm-hands" d="${MARK.hands}" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+/** This browser's light/dark choice before the first paint (public/scheme.js; the CSP allows no inline script). */
+export const SCHEME_SCRIPT = '/scheme.js?v=1';
 
 /** The free plan's web sign-ins (web/src/session/plan.ts FREE_PLAN.webSessions; a unit test keeps them equal). */
 export const FREE_WEB_SESSIONS = 1;
@@ -52,8 +60,19 @@ const IMAGES = {
   schedm: { w: 390, h: { ko: 474, en: 512 } },
   join: { w: 300, h: 400 },
 };
+// The same captures of the dark pages (theme/web.css dark set), same sizes.
+for (const n of ['sched', 'schedm', 'join']) IMAGES[`${n}-dark`] = IMAGES[n];
 /** Below 768px the landing's layout is one column: a picture with a [narrow] variant uses it there. */
 const NARROW = '(max-width: 767px)';
+/**
+ * A sample screen in the page's light or dark (user decision 2026-12-01): both pictures are in the page and site.css shows
+ * the one that matches — the system's choice or the one this browser pinned (`data-scheme`), which a `media` query on a
+ * <source> could not see. The hidden one is not in the accessibility tree; a lazy one is not even fetched.
+ */
+function shot(name, lang, alt, opts = {}) {
+  return `<span class="shot-l">${picture(name, lang, alt, opts)}</span>` +
+    `<span class="shot-d">${picture(`${name}-dark`, lang, alt, { ...opts, narrow: opts.narrow && `${opts.narrow}-dark` })}</span>`;
+}
 function picture(name, lang, alt, { eager = false, narrow } = {}) {
   const size = (n) => ({ w: IMAGES[n].w, h: typeof IMAGES[n].h === 'number' ? IMAGES[n].h : IMAGES[n].h[lang] });
   const file = (n, width, ext) => `/site/${n}-${lang}-${width}.${ext}`;
@@ -72,7 +91,7 @@ function head(t, lang, page, title, description) {
   const url = SITE_URL + pathFor(page, lang);
   const alternates = ['ko', 'en'].map((l) => `<link rel="alternate" hreflang="${l}" href="${SITE_URL}${pathFor(page, l)}">`).join('') +
     `<link rel="alternate" hreflang="x-default" href="${SITE_URL}${pathFor(page, 'ko')}">`;
-  return `<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">` +
+  return `<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><script src="${SCHEME_SCRIPT}"></script>` +
     `<meta name="referrer" content="no-referrer"><title>${title}</title><meta name="description" content="${description}">` +
     `<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=${ICON_VERSION}">` +
     `<link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=${ICON_VERSION}">` +
@@ -88,7 +107,7 @@ function head(t, lang, page, title, description) {
 function top(t, lang, page) {
   const home = pathFor('landing', lang);
   return `<a class="skip-link" href="#main">${t('web.skipToMain')}</a>` +
-    `<header class="site-top"><div class="site-top-in"><a class="site-brand" href="${home}"><img src="/site/logo.svg?v=${ICON_VERSION}" width="28" height="28" alt=""><span>Larmu</span></a>` +
+    `<header class="site-top"><div class="site-top-in"><a class="site-brand" href="${home}">${logo(28)}<span>Larmu</span></a>` +
     `<a class="site-lang" href="${pathFor(page, other(lang))}" hreflang="${other(lang)}" lang="${other(lang)}" data-lang="${other(lang)}">${t('web.site.langSwitch')}</a>` +
     `<a class="btn btn-secondary btn-sm" href="/login?lang=${lang}">${t('web.site.login')}</a></div></header>`;
 }
@@ -111,11 +130,11 @@ function landing(t, lang) {
     `<section class="site-hero" aria-labelledby="hero-title"><div class="site-hero-text">` +
     `<h1 id="hero-title">${t('web.site.hero.title')}</h1><p class="site-lead">${t('web.site.hero.body')}</p>` +
     `<a class="btn btn-primary btn-lg" href="/login?lang=${lang}">${t('web.site.start')}</a></div>` +
-    `<figure class="site-shot site-shot-web">${picture('sched', lang, t('web.site.hero.webAlt'), { eager: true, narrow: 'schedm' })}</figure></section>` +
+    `<figure class="site-shot site-shot-web">${shot('sched', lang, t('web.site.hero.webAlt'), { eager: true, narrow: 'schedm' })}</figure></section>` +
     `<section id="join" class="site-section site-join" aria-labelledby="join-title"><div class="site-join-text">` +
     `<h2 id="join-title">${t('web.site.join.title')}</h2>` +
     `<ol class="site-steps"><li>${t('web.site.join.s1')}</li><li>${t('web.site.join.s2')}</li></ol></div>` +
-    `<figure class="site-shot site-shot-phone">${picture('join', lang, t('web.site.join.alt'))}</figure></section>` +
+    `<figure class="site-shot site-shot-phone">${shot('join', lang, t('web.site.join.alt'))}</figure></section>` +
     `<section id="android" class="site-section site-android" aria-labelledby="android-title"><div>` +
     `<h2 id="android-title">${t('web.site.android.title')}</h2><p>${t('web.site.android.short')}</p></div>` +
     `<a class="btn btn-secondary" href="${pathFor('support', lang)}">${t('web.site.android.link')}</a></section></main>`);

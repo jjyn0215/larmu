@@ -7,7 +7,6 @@
 @import './pretendard.css';
 
 :root {
-  color-scheme: light;
   --font: var(--w-font);
   --ink: var(--w-text); --ink-2: var(--w-text-2); --ink-3: var(--w-text-2);
   --glass: var(--w-surface); --glass-hi: transparent; --glass-strong: var(--w-surface); --glass-solid: var(--w-surface); --glass-strong-solid: var(--w-surface);
@@ -15,7 +14,7 @@
   --scrim: var(--w-scrim); --line: var(--w-line); --line-strong: var(--w-control); --chip: var(--w-hover); --seg-on: var(--w-surface);
   --accent: var(--w-accent); --on-accent: var(--w-on-accent); --accent-ink: var(--w-link); --focus: var(--w-focus);
   --dismiss: var(--w-accent); --on-dismiss: var(--w-on-accent); --on-dismiss-2: var(--w-text-2);
-  --group: var(--w-link); --warn: var(--w-warn); --danger: var(--w-error); --danger-solid: var(--w-error); --on-danger: #FFFFFF; --ok: var(--w-ok);
+  --group: var(--w-link); --warn: var(--w-warn); --danger: var(--w-error); --danger-solid: var(--w-error); --on-danger: var(--w-on-error); --ok: var(--w-ok);
   --knob-off: var(--w-control); --arc-a: var(--w-link); --arc-b: var(--w-accent); --dial-track: var(--w-line); --dial-tick: var(--w-control);
   --ripple: transparent; --shadow: 0 0 transparent; --shadow-float: var(--w-lift); --shadow-sheet: var(--w-lift);
   --r-pill: var(--w-r-control); --r-field: var(--w-r-control); --r-card: var(--w-r-box); --r-group: var(--w-r-box); --r-dialog: var(--w-r-box); --r-sheet: var(--w-r-box);
@@ -40,6 +39,13 @@ h1, h2, h3 { line-height: 1.25; }
 :focus-visible { outline: 3px solid var(--w-focus); outline-offset: 2px; }
 h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [role='dialog']:focus, [role='alertdialog']:focus { outline: none; }
 
+/* The dawn bell drawn inline (components/Logo.tsx, the site header): ink and hands follow the theme, the sun stays peach. */
+.logo-mark { flex: none; }
+.logo-mark .lm-ink { fill: var(--w-logo-ink); }
+.logo-mark .lm-legs { stroke: var(--w-logo-ink); }
+.logo-mark .lm-sun { fill: #FFD3B0; }
+.logo-mark .lm-hands { stroke: var(--w-logo-hand); }
+
 /* A surface: white with a thin line, no shadow (the class name stays from the glass days). */
 .glass { background: var(--w-surface); border: 1px solid var(--w-line); }
 
@@ -55,8 +61,8 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 .btn-text { background: transparent; color: var(--w-link); padding: 4px 10px; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 .btn-text:hover:not([disabled]) { background: var(--w-hover); }
 .btn-danger { background: var(--w-surface); color: var(--w-error); border-color: var(--w-error); }
-.btn-danger:hover:not([disabled]) { background: #FBEDEE; }
-.btn-danger-solid { background: var(--w-error); color: #FFFFFF; }
+.btn-danger:hover:not([disabled]) { background: var(--w-error-tint); }
+.btn-danger-solid { background: var(--w-error); color: var(--w-on-error); }
 .btn-block { width: 100%; }
 .btn-lg { min-height: 52px; font-size: 1.0625rem; }
 .btn-sm { padding: 4px 14px; font-size: var(--fs-body-s); }
@@ -103,7 +109,7 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 }
 
 /* ───────── Segmented (radio): words in a row, the checked one bold and underlined (a tab, not a pill) ───────── */
-.seg { position: relative; display: flex; gap: 20px; padding: 0; border-bottom: 1px solid var(--w-line); }
+.seg { position: relative; display: flex; flex-wrap: wrap; gap: 0 20px; padding: 0; border-bottom: 1px solid var(--w-line); } /* wraps in a narrow value column */
 .seg-thumb { display: none; }
 .seg > button { position: relative; flex: 0 0 auto; min-width: var(--w-touch); min-height: var(--w-touch); padding: 4px 2px; border: 0; border-radius: 0; margin-bottom: -1px;
   background: transparent; color: var(--w-text-2); font-weight: 550; font-size: var(--fs-body-s); line-height: 1.2; overflow-wrap: anywhere;
@@ -122,9 +128,9 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 
 /* ───────── Toast (snackbar): end corner, above everything, polite live region ───────── */
 .toast-region { position: fixed; z-index: 70; inset-inline-end: 24px; bottom: 24px; max-width: min(420px, calc(100vw - 32px)); pointer-events: none; }
-.toast { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px 16px; border-radius: var(--w-r-control); background: var(--w-text); color: var(--w-page);
+.toast { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 10px 16px; border-radius: var(--w-r-control); background: var(--w-toast-bg); color: var(--w-toast-text);
   font-size: var(--fs-body-s); font-weight: 550; box-shadow: var(--w-lift); pointer-events: auto; animation: toastIn var(--w-dur-in) var(--w-ease-in); }
-.toast .btn-text { color: var(--w-accent); }
+.toast .btn-text { color: var(--w-toast-link); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(var(--w-move)); } }
 @media (max-width: 768px) { .toast-region { inset-inline: 16px; bottom: 16px; max-width: none; } }
 

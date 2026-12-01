@@ -123,7 +123,8 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
     const scripts = seen.filter((p) => p.endsWith('.js'));
     expect(scripts.length).toBeGreaterThan(0);
-    expect(scripts.filter((p) => !/^\/assets\/(site|modulepreload-polyfill)-[\w-]+\.js$/.test(p))).toEqual([]);
+    // The site's own bundle, and /scheme.js (this browser's light/dark choice before the first paint; not inline, for the CSP).
+    expect(scripts.filter((p) => !/^\/assets\/(site|modulepreload-polyfill)-[\w-]+\.js$|^\/scheme\.js$/.test(p))).toEqual([]);
     expect(seen.some((p) => p.startsWith('/api/'))).toBe(true); // the signed-in check (the stub answers 502: it stays)
     await expect(page).toHaveURL(BASE + '/');
   });

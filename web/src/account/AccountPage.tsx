@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 import type { RouteDef } from '../app/routes';
 import { Icon, type IconName } from '../components/Icon';
+import { Segmented } from '../components/Segmented';
 import { useI18n } from '../i18n/I18nProvider';
 import { useProfile, useSession } from '../session/SessionProvider';
+import { useScheme, type Scheme } from '../theme/scheme';
 import { DeletePanel } from './DeletePanel';
 import { ExportPanel } from './ExportPanel';
 import { useRecentSignIn } from './recentSignIn';
@@ -17,6 +19,7 @@ export default function AccountPage({ route }: { route: RouteDef }) {
   const { api, deletion } = useSession();
   const profile = useProfile();
   const recent = useRecentSignIn();
+  const [scheme, setScheme] = useScheme();
   const lang = profile.uiLanguage === 'en' ? 'lang.en' : 'lang.ko';
   // The public pages in the language this screen is shown in (as the devices page's link), not the profile's setting.
   const site = shown === 'en' ? '/en' : '';
@@ -40,6 +43,11 @@ export default function AccountPage({ route }: { route: RouteDef }) {
           <Prop icon="globe" label={t('set.lang')}>{t(lang)}</Prop>
           <Prop icon="clock" label={t('set.timeFmt')}>{t(profile.hourCycle === 'H12' ? 'set.h12' : 'set.h24')}</Prop>
           <Prop icon="tz" label={t('set.tz')}>{profile.displayZoneId}</Prop>
+          {/* Light or dark for this browser (user decision 2026-12-01): the system's by default; kept here, not on the server. */}
+          <Prop icon="moon" label={t('web.acc.scheme')}>
+            <Segmented<Scheme> label={t('web.acc.scheme')} value={scheme} onChange={setScheme}
+              options={[{ value: 'system', label: t('web.scheme.system') }, { value: 'light', label: t('web.scheme.light') }, { value: 'dark', label: t('web.scheme.dark') }]} />
+          </Prop>
         </section>
       </div>
       <div className="web-cols2">

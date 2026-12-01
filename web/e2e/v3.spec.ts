@@ -67,13 +67,98 @@ test('the landing on a phone shows the schedule list as a phone shows it, not th
   await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/site\/sched-ko-(640|1280)\.(avif|webp)$/);
 });
 
-test('icon addresses carry the icon version in the page as served (the site header and the app), so a new icon shows at once', async ({ page }) => {
+test('icon addresses carry the icon version in the page as served; the logo is drawn inline and follows the theme', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.site-brand img')).toHaveAttribute('src', /\/site\/logo\.svg\?v=dawnbell2$/);
+  const ink = (sel: string) => page.locator(`${sel} svg.logo-mark .lm-ink`).first().evaluate((el) => getComputedStyle(el).fill);
+  expect(await ink('.site-brand')).toBe('rgb(33, 29, 25)');
   await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute('href', '/favicon.svg?v=dawnbell2');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  expect(await ink('.site-brand')).toBe('rgb(245, 242, 238)'); // light ink on the dark page
+  await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/schedules?mock=1');
-  await expect(page.locator('.web-nav .logo-mark').first()).toHaveAttribute('src', /\/site\/logo\.svg\?v=dawnbell2$/);
+  expect(await ink('.web-nav')).toBe('rgb(33, 29, 25)');
   await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute('href', '/favicon.svg?v=dawnbell2');
   const svg = await (await page.request.get('/favicon.svg?v=dawnbell2')).text();
   expect(svg).not.toContain('<rect');
+});
+
+/*
+ * Dark mode (user decision 2026-12-01): the system's choice by default, or the one this browser pinned on the account page
+ * (localStorage `larmu.scheme`) — on the public pages too, before the first paint (public/scheme.js).
+ */
+const bg = (page: import('@playwright/test').Page) => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+const DARK_PAGE = 'rgb(20, 23, 30)';
+const LIGHT_PAGE = 'rgb(251, 249, 246)';
+
+test('the system’s dark: the landing, sign-in and the app follow it; the dark captures show', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR' });
+  const page = await context.newPage();
+  for (const path of ['/', '/privacy/', '/login?mock=out', '/schedules?mock=1']) {
+    await page.goto(path);
+    await page.getByRole('heading', { level: 1 }).first().waitFor();
+    expect(await bg(page), path).toBe(DARK_PAGE);
+  }
+  await page.goto('/');
+  const hero = page.getByRole('img', { name: '그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록' });
+  await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/site\/sched-dark-ko-/);
+  await context.close();
+});
+
+test('pinned in the account: dark on a light system, kept after a reload and on the public pages; 시스템 gives it back', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'light', locale: 'ko-KR' });
+  const page = await context.newPage();
+  await page.goto('/account?mock=1');
+  const theme = page.getByRole('radiogroup', { name: '화면 테마' });
+  await theme.getByRole('radio', { name: '어둡게' }).click();
+  expect(await bg(page)).toBe(DARK_PAGE);
+  await page.reload();
+  await page.getByRole('heading', { level: 1 }).waitFor();
+  expect(await bg(page)).toBe(DARK_PAGE);
+  await expect(theme.getByRole('radio', { name: '어둡게' })).toHaveAttribute('aria-checked', 'true');
+  // The landing reads the same choice before it paints (its first frame is already dark).
+  await page.goto('/?mock=out');
+  expect(await page.evaluate(() => document.documentElement.getAttribute('data-scheme'))).toBe('dark');
+  expect(await bg(page)).toBe(DARK_PAGE);
+  await page.goto('/account?mock=1');
+  await theme.getByRole('radio', { name: '시스템' }).click();
+  expect(await bg(page)).toBe(LIGHT_PAGE);
+  await context.close();
+});
+
+test('pinned light on a dark system stays light', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR' });
+  await context.addInitScript(() => localStorage.setItem('larmu.scheme', 'light'));
+  const page = await context.newPage();
+  for (const path of ['/', '/schedules?mock=1']) {
+    await page.goto(path);
+    await page.getByRole('heading', { level: 1 }).first().waitFor();
+    expect(await bg(page), path).toBe(LIGHT_PAGE);
+  }
+  await context.close();
+});
+
+test('dark contrast as rendered: page text, secondary text, links and the accent button read at 4.5:1 or more', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR' });
+  const page = await context.newPage();
+  await page.goto('/schedules?mock=1');
+  await page.getByRole('heading', { level: 1 }).waitFor();
+  const ratios = await page.evaluate(() => {
+    const rgb = (c: string) => (c.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(Number);
+    const lum = (c: string) => {
+      const [r, g, b] = rgb(c).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    /** The first ancestor with a background colour that is not transparent. */
+    const behind = (el: Element) => {
+      for (let e: Element | null = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (!/rgba\(0, 0, 0, 0\)|transparent/.test(c)) return c; }
+      return getComputedStyle(document.documentElement).backgroundColor;
+    };
+    const pick = (sel: string) => document.querySelector(sel)!;
+    return Object.fromEntries(['h1', '.tbl .nm', '.tbl .sub', '.web-nav a', '.btn-primary', '.tbl th[scope="col"]'].map((sel) => {
+      const el = pick(sel);
+      return [sel, ratio(getComputedStyle(el).color, behind(el))];
+    }));
+  });
+  for (const [sel, r] of Object.entries(ratios)) expect(r, sel).toBeGreaterThanOrEqual(4.5);
 });

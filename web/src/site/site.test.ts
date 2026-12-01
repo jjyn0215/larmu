@@ -30,7 +30,7 @@ describe('public site pages', () => {
     expect(html).not.toMatch(/main\.tsx|id="root"/);
   });
 
-  it('landing (web v3): three blocks — hero with one web action, taking part, the Android app — light, no sky; links carry the language', () => {
+  it('landing (web v3): three blocks — hero with one web action, taking part, the Android app — no sky; light or dark as this browser says; links carry the language', () => {
     for (const lang of ['ko', 'en'] as const) {
       const html: string = renderSitePage('landing', lang);
       expect(html.match(/href="\/login\?lang=(\w+)"/g)?.every((m) => m.endsWith(`lang=${lang}"`))).toBe(true);
@@ -42,14 +42,18 @@ describe('public site pages', () => {
       expect(html).toContain(lang === 'ko' ? '비공개 테스트 중' : 'closed testing');
       expect(html).toContain(`<title>${lang === 'ko' ? 'Larmu - 그룹 알람' : 'Larmu - Group alarms'}</title>`);
       expect(html).not.toMatch(/data-sky|data-theme|class="sky|site-faq|site-feature|·/);
-      expect(html).toContain('<meta name="color-scheme" content="light">');
+      expect(html).toContain('<meta name="color-scheme" content="light dark"><script src="/scheme.js?v=1"></script>'); // this browser's choice before paint
       expect(html).toContain(`/site/sched-${lang}-640.avif 1x, /site/sched-${lang}-1280.avif 2x`);
       expect(html).toContain(`/site/join-${lang}-300.webp 1x, /site/join-${lang}-600.webp 2x`);
       // Gemini review: a phone gets the list as a phone shows it (time, name, switch), not the six-column table shrunk.
       expect(html).toMatch(new RegExp(`<source media="\\(max-width: 767px\\)" width="390" height="\\d+" type="image/avif" srcset="/site/schedm-${lang}-390.avif 1x, /site/schedm-${lang}-780.avif 2x">`));
       expect(html.indexOf(`schedm-${lang}-390.avif`)).toBeLessThan(html.indexOf(`sched-${lang}-640.avif`)); // the narrow source first
-      expect(html.match(/fetchpriority="high"/g)).toHaveLength(1); // the hero, at once
-      expect(html.match(/loading="lazy"/g)).toHaveLength(1); // the picture below it, later
+      expect(html.match(/fetchpriority="high"/g)).toHaveLength(2); // the hero (light and dark), at once
+      expect(html.match(/loading="lazy"/g)).toHaveLength(2); // the picture below it (light and dark), later and only the shown one
+      // Light and dark captures side by side; site.css shows the one the page is in (the system's or the pinned scheme).
+      expect(html).toMatch(/<span class="shot-l"><picture>.*?<\/picture><\/span><span class="shot-d"><picture>.*?sched-dark-/);
+      expect(html).toContain(`/site/schedm-dark-${lang}-390.avif 1x`);
+      expect(html).toContain(`/site/join-dark-${lang}-300.webp 1x`);
       // Narrow, each block reads text and action before its picture: the picture comes last in the markup.
       for (const block of html.split('<section ').slice(1, 3)) expect(block.indexOf('<figure')).toBeGreaterThan(block.indexOf('<h'));
     }

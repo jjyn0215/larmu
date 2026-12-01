@@ -52,7 +52,7 @@ afterEach(() => {
   mediaListeners.clear();
   localStorage.clear();
   document.title = '';
-  for (const name of ['data-sky', 'data-theme', 'data-noblur', 'lang', 'dir', 'style', 'class']) document.documentElement.removeAttribute(name);
+  for (const name of ['data-sky', 'data-theme', 'data-noblur', 'data-scheme', 'lang', 'dir', 'style', 'class']) document.documentElement.removeAttribute(name);
   document.body.innerHTML = '';
 });
 

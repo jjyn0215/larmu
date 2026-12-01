@@ -3,13 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
 import { ICON_VERSION, renderSitePage, SITE_PAGES } from '../../scripts/site-pages.mjs';
-import { LOGO_SRC } from '../components/Logo';
+import mark from '../brandMark.json';
 import icon from '../iconVersion.json';
 
 /*
  * The dawn bell on larmu.app (user feedback 2026-12-01): Cloudflare gives static files a 4-hour browser cache, so every icon and
- * logo address carries the icon version — a new icon under an old address would wait that long. The tab icon is the bell alone
- * on a transparent tab (light ink on a dark tab bar); the home-screen icon keeps its background (iOS fills transparency black).
+ * address carries the icon version — a new icon under an old address would wait that long. The logo is drawn inline (it follows
+ * light and dark), so it is no address at all. The tab icon is the bell alone on a transparent tab (light ink on a dark tab
+ * bar); the home-screen icon keeps its background (iOS fills transparency black).
  */
 const read = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)));
 const png = (p: string) => {
@@ -19,18 +20,25 @@ const png = (p: string) => {
 const ICON_REF = /(?:href|src|content)="([^"]*(?:favicon|apple-touch-icon|logo\.svg|\/site\/og-)[^"]*)"/g;
 
 describe('icon addresses carry the icon version', () => {
-  it('one version, shared by the site pages, the app page and the app’s logo', () => {
+  it('one version, shared by the site pages and the app page', () => {
     expect(ICON_VERSION).toBe(icon.version);
     expect(icon.version).toBe('dawnbell2');
-    expect(LOGO_SRC).toBe(`/site/logo.svg?v=${icon.version}`);
   });
 
-  it('every site page: favicons, the home-screen icon, the header logo and the share image', () => {
+  it('every site page: favicons, the home-screen icon and the share image; the header logo is drawn inline', () => {
     for (const p of SITE_PAGES as { page: string; lang: string }[]) {
-      const refs = [...(renderSitePage(p.page, p.lang) as string).matchAll(ICON_REF)].map((m) => m[1]);
-      expect(refs.length).toBeGreaterThanOrEqual(5);
+      const html = renderSitePage(p.page, p.lang) as string;
+      const refs = [...html.matchAll(ICON_REF)].map((m) => m[1]);
+      expect(refs).toHaveLength(4);
       for (const ref of refs) expect(ref, `${p.page} ${p.lang}`).toMatch(new RegExp(`\\?v=${icon.version}$`));
+      expect(html).toMatch(/<a class="site-brand"[^>]*><svg class="logo-mark"/);
     }
+  });
+
+  it('the inline logo is the dawn bell of public/site/logo.svg', () => {
+    const svg = read('../../public/site/logo.svg').toString('utf8');
+    for (const d of [mark.bells, mark.legs, mark.sun, mark.hands]) expect(svg).toContain(`d="${d}"`);
+    expect(svg).toContain(`viewBox="${mark.viewBox}"`);
   });
 
   it('the app page (app.html)', () => {

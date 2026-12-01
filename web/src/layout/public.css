@@ -2,7 +2,7 @@
    tokens (theme/web.css); the shared controls (.btn, .field, notes) read the same roles as on the signed-in pages (base.css). */
 .pub {
   position: relative; z-index: 0; display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh;
-  background: var(--w-page); color: var(--w-text); font-family: var(--w-font); line-height: var(--w-lh-body); color-scheme: light; word-break: keep-all;
+  background: var(--w-page); color: var(--w-text); font-family: var(--w-font); line-height: var(--w-lh-body); word-break: keep-all;
 }
 .pub-in { width: 100%; max-width: calc(var(--w-max) + 2 * var(--w-pad)); margin: 0 auto; padding-inline: var(--w-pad); }
 .pub-top { position: sticky; top: 0; z-index: 10; background: var(--w-page); border-bottom: 1px solid var(--w-line); }
