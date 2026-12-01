@@ -188,6 +188,10 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
+import app.larmu.ui.today.TodaySelectionBar
+import app.larmu.ui.today.rememberTodayModel
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 
 /**
  * The app (m4-m5-plan A1): platform ports → the sky of the current hour → theme → root, then the screen host, the
@@ -317,12 +321,13 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
             if (snackbar.show(text.load(resources), action.load(resources)) == SnackbarResult.ACTION) onAction()
         }
     }
-    val startTest: () -> Unit = {
+    // [alarmId]: the save result's test, rung the way this device rings that alarm; null: the readiness test, with sound.
+    val startTest: (String?) -> Unit = { alarmId ->
         readiness = ReadinessSheetMode.CLOSED
         scope.launch {
             // A2 review M2: only a scheduled test says when it rings.
             say(
-                when (val result = shell.startTestRing()) {
+                when (val result = shell.startTestRing(alarmId)) {
                     is TestRingStart.Scheduled -> LarmuText.app_test_scheduled(time = format.text(result.at.toLocalDateTime(wall.value.zone).time))
                     TestRingStart.Refused -> UiText.of(Res.string.app_test_failed)
                     TestRingStart.Locked -> UiText.of(Res.string.app_test_locked)
@@ -405,13 +410,16 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 val wall = LocalWallClock.current.value
                 // design `todayKicker` without the sky's name (copy-diet 3 A): 10월 24일 토요일
                 val kicker = longDateText(wall.date)
-                TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness) {
+                val today = rememberTodayModel()
+                // Selecting (2026-12-02): its bar takes the header's place, pinned while the list scrolls.
+                val selecting = today.selection.collectAsStateWithLifecycle().value != null
+                TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness, pinned = if (selecting) ({ TodaySelectionBar(today) }) else null) {
                     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
                     val items = LocalPlatformPorts.current.alarms.alarms.collectAsStateWithLifecycle().value
                     // A change that met a newer one on the server opens its comparison first (I3-5).
                     TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onReadiness = openReadiness, onEdit = { id ->
                         navigator.push(if (items?.firstOrNull { it.id == id }?.sync == AlarmSync.CONFLICT) Route.Conflict(id) else Route.Edit(id))
-                    })
+                    }, model = today)
                 }
             }
         }
@@ -428,7 +436,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 onCheckReadiness = { navigator.selectTab(Route.Today); actions.openReadiness(ReadinessSheetMode.FIRST) },
                 onDone = { navigator.selectTab(Route.Today) },
                 onEditName = { navigator.push(Route.Edit(route.alarmId)) },
-                onTest = actions.startTest,
+                onTest = { actions.startTest(route.alarmId) },
                 onGone = { navigator.selectTab(Route.Today) },
             )
         }
@@ -551,7 +559,10 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
     }
 }
 
-/** css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom; the shield opens the readiness sheet. */
+/**
+ * css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom; the shield opens the readiness sheet.
+ * [pinned] (오늘's selection bar): drawn over the top instead of the header, which keeps its room unseen so the list does not jump.
+ */
 @Composable
 private fun TabRoot(
     kicker: String,
@@ -559,22 +570,27 @@ private fun TabRoot(
     navigator: Navigator,
     shell: ShellViewModel,
     openReadiness: () -> Unit,
+    pinned: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit = { PlaceholderNote(Modifier.padding(top = Dimens.section)) },
 ) {
     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
     val account = LocalPlatformPorts.current.account.account.collectAsStateWithLifecycle().value
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = Dimens.gutter, end = Dimens.gutter, top = 12.dp, bottom = bottom + 118.dp),
-    ) {
-        AppHead(kicker, title) {
-            val readiness = if (issues.isEmpty()) stringResource(Res.string.ready_a11yOk) else LarmuText.ready_a11yIssues(n = issues.size).resolve()
-            GlassIconButton(LarmuIcons.shield, readiness, openReadiness, pip = issues.isNotEmpty())
-            val me = if (account == null) stringResource(Res.string.head_meOut) else LarmuText.head_meIn(name = UiText.Raw(account.displayName)).resolve()
-            Avatar(account, me, { navigator.push(Route.Settings) })
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.statusBars)
+                .padding(start = Dimens.gutter, end = Dimens.gutter, top = 12.dp, bottom = bottom + 118.dp),
+        ) {
+            if (pinned != null) AppHead(kicker, title, Modifier.alpha(0f).clearAndSetSemantics { })
+            else AppHead(kicker, title) {
+                val readiness = if (issues.isEmpty()) stringResource(Res.string.ready_a11yOk) else LarmuText.ready_a11yIssues(n = issues.size).resolve()
+                GlassIconButton(LarmuIcons.shield, readiness, openReadiness, pip = issues.isNotEmpty())
+                val me = if (account == null) stringResource(Res.string.head_meOut) else LarmuText.head_meIn(name = UiText.Raw(account.displayName)).resolve()
+                Avatar(account, me, { navigator.push(Route.Settings) })
+            }
+            content()
         }
-        content()
+        pinned?.invoke()
     }
 }
 
@@ -748,7 +764,7 @@ private class ShellActions(
     val shell: ShellViewModel,
     val start: StartMode,
     val openReadiness: (ReadinessSheetMode) -> Unit,
-    val startTest: () -> Unit,
+    val startTest: (String?) -> Unit,
     val say: (UiText) -> Unit,
     /** A snackbar with one action (실행 취소); the action runs in the shell's scope, after the screen may be gone. */
     val snack: (UiText, UiText, suspend () -> Unit) -> Unit,
@@ -782,14 +798,14 @@ private fun startMode(ports: PlatformPorts): StartMode {
  * once (a test that rang out unanswered only gets the 10-minute notice).
  */
 @Composable
-private fun ReadinessAndTest(shell: ShellViewModel, mode: ReadinessSheetMode, onMode: (ReadinessSheetMode) -> Unit, startTest: () -> Unit, say: (UiText) -> Unit) {
+private fun ReadinessAndTest(shell: ShellViewModel, mode: ReadinessSheetMode, onMode: (ReadinessSheetMode) -> Unit, startTest: (String?) -> Unit, say: (UiText) -> Unit) {
     val ports = LocalPlatformPorts.current
     ReadinessSheet(
         visible = mode != ReadinessSheetMode.CLOSED,
         first = mode == ReadinessSheetMode.FIRST,
         states = shell.readiness.collectAsStateWithLifecycle().value,
         onFix = { check -> if (!ports.permissions.openFix(check)) say(UiText.of(Res.string.app_ready_noScreen)) },
-        onTest = startTest,
+        onTest = { startTest(null) },
         onClose = { onMode(ReadinessSheetMode.CLOSED) },
     )
     val ended = shell.endedTestRing.collectAsStateWithLifecycle().value

@@ -69,6 +69,33 @@ class AndroidAlarmsPortTest {
         assertEquals(TestRings.Result.NOT_HEARD, TestRings.result(context, id), "its answer stays for 기록")
     }
 
+    /**
+     * 2026-12-02 (S24+ 보고 "울림 방식을 진동으로 해도 소리와 진동이 같이 남"): the save result's 1분 시험 울림 made its test alarm
+     * with sound whatever the saved alarm's 울림 방식. It rings the way this device rings that alarm now; readiness's test stays
+     * with sound, and an alarm this device does not know rings with sound.
+     */
+    @Test fun theSaveResultsTestRingsTheWayThisDeviceRingsTheAlarm() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val zone = TimeZone.currentSystemDefault()
+        val today = Clock.System.now().toLocalDateTime(zone).date
+        val engine = AndroidEnginePort(context)
+        fun alarm(mode: RingingMode) = assertNotNull(EngineHost.get(context).call {
+            it.createLocalAlarm(EngineCore.NewAlarm("Wake", ScheduleRule(LocalTime(7, 0), WeekdaySet.EVERY_DAY, zone.id, today), mode))
+        })
+        fun testMode(start: suspend () -> TestRingStart): RingingMode {
+            val before = TestRings.ids(context)
+            assertTrue(runBlocking { start() } is TestRingStart.Scheduled)
+            val test = (TestRings.ids(context) - before).single()
+            return EngineHost.get(context).call { it.localAlarm(test)!!.mode }
+        }
+        for (mode in RingingMode.entries) {
+            val id = alarm(mode)
+            assertEquals(mode, testMode { engine.startTestRing(id) }, mode.name)
+        }
+        assertEquals(RingingMode.SOUND, testMode { engine.startTestRing(withSound = true) }, "readiness's test")
+        assertEquals(RingingMode.SOUND, testMode { engine.startTestRing("00000000-0000-4000-8000-000000000000") }, "not known here")
+    }
+
     @Test fun theListComesFromTheLedgerWithoutTestRingsAndTheSwitchWorks() {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         val zone = TimeZone.currentSystemDefault()

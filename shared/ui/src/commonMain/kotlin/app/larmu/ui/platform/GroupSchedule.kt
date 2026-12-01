@@ -21,6 +21,24 @@ interface GroupSchedulePort {
 
     /** Throws the kept draft away; the confirmed schedule stays as it is. */
     suspend fun dropDraft(alarmId: String): Boolean
+
+    /**
+     * Deletes the confirmed group alarm [alarmId] for every member (`DELETE /alarms/{id}`, Owners and Admins). Online only —
+     * no draft is kept (design `offline.groupDelete`) — and never undone: the server keeps the tombstone (NFR-004). A change
+     * made elsewhere meanwhile does not stop it (a deletion wins, as for a personal alarm). Once taken it is applied here at
+     * once: its future rings go; one ringing or snoozed now is ended by each person.
+     */
+    suspend fun delete(alarmId: String): GroupDelete = GroupDelete.Failed
+}
+
+sealed interface GroupDelete {
+    data object Deleted : GroupDelete
+    /** No connection: nothing was deleted. */
+    data object NeedsConnection : GroupDelete
+    /** Not an Owner or Admin of the group (any more), or the group was archived. */
+    data object Forbidden : GroupDelete
+    data object SignedOut : GroupDelete
+    data object Failed : GroupDelete
 }
 
 /** A kept draft: what it would change [baseRevision] to; [rejected] the server refused it (no admin role any more). */

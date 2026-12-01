@@ -172,6 +172,8 @@ class StartAndResultUiTest {
         app(listOf(wake), onboarded = true, nav = nav, engine = engine) {
             onNodeWithText("1분 시험 울림").performClick()
             waitForIdle()
+            // 2026-12-02 (S24+ 보고 "진동인데 소리도 남"): the result's test rings the way this device rings the saved alarm.
+            assertEquals(listOf("a-1"), engine.testRingsLike, "rung like the saved alarm")
             assertEquals(listOf(true), engine.testRings)
             assertTrue(has("22:01 시험 울림 예약"), "22:00:00 + 60 s is already a whole minute")
         }

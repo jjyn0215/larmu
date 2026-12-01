@@ -88,7 +88,8 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     알람 진동 패턴. 소리가 다시 들리면(통화 종료 뒤 재생, 음량 올림 — 2초마다 다시 봄) 진동을 멈춘다. 첫 포커스 재시도(최대 3초) 동안은 대신하지 않는다. 바뀔 때마다
     `SOUND_ONLY_VIBRATION`으로 기록한다. 편집기에서 소리만을 고른 채 알람 음량이 0이면 "알람 음량이 0이에요. 소리가 들리지 않는 동안 진동으로 알려요."를 붙인다
     (`edit.soundOnlyMuted*`, 앱이 앞에 올 때 다시 읽음). 방해 금지가 알람을 막는 경우는 대신하지 않고 준비 상태(DND)로 안내한다(AOSP `ZenModeHelper`가 막은 용도의 소리와 진동을 함께 제한해 대신할 수 없음, 오케스트레이터 확인 2026-10-24, 실기기 확인은 m4-m5-plan 4.2 D12).
-  - 정확 권한이 없는 제한 모드 알림 채널은 모드와 관계없이 1회성 소리+진동이다(채널 설정은 알림마다 바꿀 수 없음, 기존 동작). 실제 소리·무진동·대신 진동 확인은 실기기 단계에서 한다.
+  - 정확 권한이 없는(또는 FGS가 거부된) 제한 모드 알림은 **울림 방식마다 다른 채널**이다(2026-12-02 S24+ 보고 "울림 방식 진동인데 소리와 진동이 같이 남" 뒤, 이전의 "모드와 관계없이 1회성 소리+진동"을 바꿈): 소리+진동 `alarm_limited_v1`(기존 채널 그대로), 소리만 `alarm_limited_sound_v1`(진동 없음), 진동만 `alarm_limited_vibrate_v1`(소리 없음). 채널의 소리·진동은 알림마다 바꿀 수 없고 만든 뒤에는 앱이 바꾸지 못해 모드마다 채널을 만든다(`RingingNotifications.limitedChannel`). 실제 소리·무진동·대신 진동 확인은 실기기 단계에서 한다.
+  - **저장 결과의 1분 시험 울림은 그 알람의 울림 방식대로 울린다**(같은 보고): 이전에는 결과 화면의 시험도 준비 상태의 시험처럼 늘 소리+진동이어서, 진동으로 저장한 뒤 시험하면 소리가 났다. 이제 `EnginePort.startTestRing(alarmId)`가 이 기기에서 그 알람을 울리는 방식(개인·그룹)으로 시험 알람을 만들고, 준비 상태의 시험은 그대로 소리+진동이다. 진동만 시험은 들을 소리가 없으므로 "실제로 소리가 들렸나요?"를 묻지 않고 답 없음으로 닫으며(10분 무응답 안내는 그대로, 기록에 줄 없음), 울림 화면에서 끝내도 앱을 열지 않고 원래 있던 곳으로 돌아간다(토스트만). 진동만 제한 채널도 소리는 없지만 `USAGE_ALARM` 속성을 둔다 — 속성이 없으면 그 진동이 알림 용도로 취급돼 '알림 진동 끔'·알람만 허용하는 방해 금지에서 억눌린다.
   - **한계(다운그레이드, 리뷰 L2)**: 업그레이드 방향만 안전하다. 이전 앱으로 내려가면 원장 v7→v6은 SQLiteOpenHelper 기본 onDowngrade가 실패하고, DE 사본의 `"SOUND_ONLY"`는
     이전 앱이 스냅숏 전체를 읽지 못하며(SerializationException), 울림 intent의 `valueOf`는 예외를 낸다. 출시 전이라 기록만 하고, 출시 뒤 값을 더할 때는 모르는 값을 `SOUND`로 읽는 대비를 검토한다.
 - API35 백그라운드 알람 직후 오디오 포커스 요청이 일시 실패하므로 진동을 먼저 시작하고 포커스를 짧게 재시도한다(M2 확정).
@@ -592,6 +593,17 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **Caddy(배포 파일만, 운영 배포 안 함)**: CSP `default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'` + Google Identity Toolkit·Secure Token, `frame-src https://<Firebase auth domain>`(`LARMU_FIREBASE_AUTH_DOMAIN` — **배포 전 `.env`에 필요**, compose 필수값이라 없으면 `config`·`up`이 멈춤(리뷰 M1)), `worker-src 'self'`, `object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`. 캐시 `/assets/*` 1년 immutable, `/fonts/*` 30일, 앱 페이지 `no-cache`; `/assets/*`·`/fonts/*`에 없는 파일은 앱 페이지가 아니라 404. zod는 eval 없이(`z.config({ jitless: true })`) — eval 가능 여부를 시험하는 것 자체가 CSP 위반으로 보고돼서. 울림 소리는 파일이 아니라 페이지에서 만든 AudioBuffer라 자체 호스팅할 파일이 없다.
   - **검증 방법**: 이 컨테이너의 `docker`는 호스트의 Docker라 Caddy 컨테이너를 띄우지 않았다. 대신 compose와 같은 Caddy 2.10.0 릴리스를 체크섬(sha512) 확인 뒤 받아 `caddy validate`, 그리고 e2e `caddy.spec.ts`가 그 바이너리를 이 테스트의 프로세스로 띄워 빌드된 앱에 헤더·404·캐시와 CSP 위반 0(로그인 화면, 울림 타이머 Worker)을 확인하고 인라인 스크립트가 막히는지 본다(`LARMU_CADDY` 없으면 건너뜀). CI 워크플로(`web-e2e.yaml`)는 tgz의 sha512를 **워크플로에 상수로 고정**하고, Caddy가 자기 릴리스 워크플로에서 Sigstore keyless로 서명한 checksums 파일을 cosign(v2.6.5, 바이너리 sha256도 상수로 고정)으로 검증한 뒤 그 파일에 고정 해시가 있는지까지 본다(리뷰 M2, 서명 주체 `caddyserver/caddy/.github/workflows/release.yml@refs/tags/v2.10.0`·발급자 GitHub Actions OIDC). 이 단계는 로컬에서 같은 스크립트로 통과, 다른 주체·변조 파일은 거부됨을 확인했다(원격 CI 실행은 안 함). Actions 자체의 커밋 SHA 고정은 이관 후보(m4-m5-plan 5.6 O15). 실제 Google 로그인 팝업과 로그인한 화면 전체를 CSP 아래에서 보는 것은 운영 배포 뒤 수동.
 
+- **오늘에서 알람 지우기(2026-12-02 사용자 결정)**: 편집 화면의 알람 삭제 말고도 오늘 카드를 길게 눌러 여러 개를 고르거나(삼성·구글 시계처럼 위가 선택 바: 개수, 전체 선택/전체 해제, 삭제, ✕) 옆으로 밀어 지운다. 공용 UI(`shared/ui` 오늘)라 Android·Desktop이 같다.
+  - **누가 무엇을**: 개인 알람은 누구나. 그룹 알람은 그 그룹의 소유자·관리자만(편집 화면과 같은 `canEditSchedule`, 보관된 그룹 제외), 모든 멤버에게 적용되므로 확인 대화상자(`da.title`·`da.bodyGroup`)를 거치고 연결돼 있어야 한다(없으면 `offline.groupDelete`, 초안으로 남기지 않음 — 시안 `needsOnlineDelete`). 권한 없는 멤버의 그룹 알람은 밀리지도 선택되지도 않는다(선택 중엔 흐리게, 누를 수 없음). 그 사람에게는 카드 스위치(참여 끄기)가 그대로 길이다 — 밀기를 참여 끄기로 바꾸지 않았다.
+  - **개인·그룹이 섞인 선택**: 그룹 알람이 하나라도 있으면 전체를 한 번 묻고(한 개면 이름, 여러 개면 “N개를 삭제할까요?”) 연결이 필요하며, 실행 취소는 없다. 일부만 되살리는 실행 취소를 두지 않으려는 것. 그룹 알람을 먼저 서버에서 지우고, 그중 하나라도 실패하면(연결 끊김, 권한 강등, 로그아웃) 거기서 멈춰 개인 알람은 지우지 않는다 — 되돌릴 수 없는 반쪽 삭제를 막으려는 것(리뷰 2026-12-02). 남은 것은 다시 보이고 선택에서 왔으면 선택된 채 남는다. 개인 알람만이면 묻지 않고 바로 지우고 스낵바에 실행 취소, 그 스낵바가 떠 있는 동안 또 지우면 하나로 합쳐(“N개를 삭제했어요”) 실행 취소가 모두 되살린다.
+  - **실행 취소는 재생성**: 개인 알람 삭제는 편집 화면과 같은 엔진 경로(`deleteLocalAlarm`: DE 사본 먼저 취소 표시, 예약 해제, 계정 알람이면 outbox `ALARM_WRITE DELETE`)로 바로 하고, 실행 취소는 지우기 직전의 편집 값(`AlarmsPort.editable`: 이름·규칙·켜짐·울림 방식·스누즈 간격)으로 **새 알람**을 만든다(`savePersonal`, 로그인 중이면 새 알람처럼 import로 계정에 옮김). 삭제 전송을 보류하는 방식은 outbox의 “열린 첫 행은 이미 전송 중일 수 있어 바꾸지 않는다” 규칙과 맞지 않고, 지운 ID를 되살리는 것은 tombstone 규칙(NFR-004 부활0)에 어긋나서다. 그래서 되살린 알람은 ID가 새것이고 이 기기 수신 스위치(끔)·지운 알람의 기록 연결은 따라오지 않는다(기록은 지운 알람 이름으로 남음). 그룹 삭제는 서버 tombstone이라 되돌리지 않는다.
+  - **그룹 삭제 경로**: `GroupSchedulePort.delete` 추가 — Android는 `DELETE /alarms/{id}`(이 기기의 확정 revision, 409면 응답의 최신 revision으로 한 번 더: 개인 알람처럼 삭제가 이김), 성공 응답의 tombstone을 엔진에 바로 적용(`AlarmDeleted`, 서버는 요청한 기기에 푸시하지 않음)하고 남은 초안을 지운다. 410은 동기화로 맞춘다. 엔진 `deleteLocalAlarm`은 이제 개인 알람만 받는다(그룹 알람이 들어오면 DE 취소 표시만 남고 예외가 나던 잠재 문제).
+  - **밀기**: 가로 기울기 30° 안쪽(`tan 30°`)이고 터치 슬롭을 넘은 뒤에만 카드가 손가락을 따라온다(그 밖은 목록 스크롤). 손을 뗀 것만 놓기로 본다: 시스템이 터치를 가져가면(알림창, 울림 화면, 시스템 제스처 — Compose가 소비된 up으로 합성) 제자리로 돌아오고 지우지 않는다. 선을 넘겨 놓은 뒤 밀려 나가는 동안의 새 터치는 무시하고 삭제는 반드시 일어난다. 창 좌우 가장자리 24dp(또는 시스템 제스처 영역이 더 넓으면 그 폭)에서 시작한 끌기는 받지 않는다 — 예측형 뒤로가 우선. 카드 폭 40% 이상, 또는 20% 이상에서 같은 방향으로 빠르게(1000dp/s) 놓으면 지운다. 개인은 끝까지 밀려 나가고, 그룹은 제자리로 돌아오며 대화상자가 뜬다. 움직임은 손가락을 따라오는 카드와 체크 표시뿐(새 진입 모션 없음, 줄이기 설정이면 밀려 나가는 150ms도 생략).
+  - **접근성**: 카드에 TalkBack 동작 “삭제”(사용자 지정 동작)와 길게 누르기 동작 “선택”. 선택 중 카드는 체크박스(편집 없는 이름)로 읽힌다. 시스템 뒤로·✕는 선택만 끝낸다(화면의 뒤로 처리기가 호스트보다 나중에 등록돼 먼저 받음, 다른 화면이 위에 오면 선택이 끝남).
+  - **함께 > 그룹 화면**은 카드가 아니라 목록 행이라 이번에 넣지 않았다(같은 카드 구조일 때만이라는 지시).
+  - **알려진 한계(순서)**: 계정 개인 알람을 지우고 실행 취소하면 outbox에 `ALARM_WRITE DELETE`(그 알람)와 `IMPORT`(새 알람)가 생기는데 집합(aggregate)이 달라 순서가 보장되지 않는다. 개인 알람 한도에 닿은 계정에서 DELETE가 백오프(5xx·오프라인 뒤) 중일 때 IMPORT가 먼저 가면 422로 거절될 수 있다. 저장소 outbox 순서 규칙을 바꾸는 일이라 이번에는 기록만 한다.
+  - **문구**: 시안 키 `offline.groupDelete`(가운데점 제거, “연결된 뒤 삭제할 수 있어요”)와 `da.bodyGroup`(한 문장으로)을 줄였고 i18n.js 스냅샷도 같은 커밋에서 고쳤다. 새 앱 키 `app.sel.*`·`app.card.select`·`app.card.a11ySel`·`app.deleted`·`app.da.titleN`·`app.undoFailed`.
+
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
 사용자 결정 D1(전체 rename): Android뿐 아니라 shared(모든 하위 모듈)·server의 Kotlin 패키지까지 `dev.letsalarm.*` → `app.larmu.*`.
@@ -725,8 +737,8 @@ M2에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
   단 **통화 중(`MODE_IN_CALL`/`MODE_IN_COMMUNICATION`)에는 포커스 요청·강제 재생을 하지 않고 진동만** 하다가 통화가 끝나면 소리를 시작하며,
   재생 중 통화가 시작되면 일시정지 후 재개한다(`AudioPolicy`, 리뷰 6).
   소리는 시스템 기본 알람 URI, 실패 시 앱 내장 합성 톤(`res/raw/alarm_tone.wav`, 이 저장소에서 생성).
-- 제한 모드(정확 권한 없음)의 알림 채널은 1회성 알람 소리+진동을 낸다(FGS·루프 없음, 10분 `setTimeoutAfter`).
-- 트리거 처리 중 엔진 예외 시 **fail-open**: 기본값으로 1회 울리고(`RING_FAIL_OPEN`), 다음 대사가 실제 결과를 기록한다.
+- 제한 모드(정확 권한 없음)의 알림 채널은 1회성 알람 소리+진동을 낸다(FGS·루프 없음, 10분 `setTimeoutAfter`). 2026-12-02부터 채널이 울림 방식을 따른다(소리만·진동만 채널, 위 울림 방식 항목).
+- 트리거 처리 중 엔진 예외 시 **fail-open**: 1회 울리고(`RING_FAIL_OPEN`), 다음 대사가 실제 결과를 기록한다. 울림 방식은 DE 사본에 그 회차가 있으면 그 값(진동만은 진동만, 2026-12-02), 없으면 소리+진동.
 - 프로세스가 울림 중 죽으면 `START_STICKY` 재시작 또는 다음 대사(앱 foreground/주기 작업)가 RESUME 즉시 트리거를 걸어 같은 cycle·같은 deadline으로 재개한다.
   null intent 재시작은 대사만 요청하고 `START_NOT_STICKY`로 끝낸다(복원할 상태가 새 프로세스에 없음, 리뷰 4). STICKY는 울림이 활성인 동안만.
 - `startForegroundService` 뒤에는 정책 타입이 없어도(정확 권한이 트리거와 시작 사이에 회수됨) **반드시 `startForeground`를 호출**한다.
