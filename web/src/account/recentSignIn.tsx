@@ -76,7 +76,6 @@ function ReauthDialog({ purpose, confirm, prepare, onDone, onCancel }: {
   };
   return (
     <Dialog open role="alertdialog" onClose={busy ? undefined : onCancel} title={t('reauth.title')}
-      description={t(purpose === 'export' ? 'web.reauthExport' : 'web.delBody')}
       actions={<Button onClick={onCancel} disabled={busy}>{t('common.cancel')}</Button>}>
       <button type="button" className="acct" onClick={() => { void run(); }} onFocus={prepare} onPointerEnter={prepare} disabled={busy} aria-busy={busy || undefined}>
         <span className="avatar sm" aria-hidden="true">{Array.from(profile.displayName)[0] ?? ''}</span>

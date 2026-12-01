@@ -30,16 +30,18 @@ describe('public site pages', () => {
     expect(html).not.toMatch(/main\.tsx|id="root"/);
   });
 
-  it('landing: the start and sign-in links carry the language; anchors, the Android note and four questions', () => {
+  it('landing (web-simple): the start and sign-in links carry the language; a hero line and one more, short features, no FAQ', () => {
     for (const lang of ['ko', 'en'] as const) {
       const html: string = renderSitePage('landing', lang);
       expect(html.match(/href="\/login\?lang=(\w+)"/g)?.every((m) => m.endsWith(`lang=${lang}"`))).toBe(true);
-      expect(html.match(/<details class="site-faq-item">/g)).toHaveLength(4);
-      for (const id of ['features', 'how', 'android', 'faq']) expect(html).toContain(`id="${id}"`);
+      expect(html).not.toContain('site-faq');
+      expect(html).not.toContain('site-anchors');
+      for (const id of ['features', 'how', 'android']) expect(html).toContain(`id="${id}"`);
+      expect(html.match(/<li class="site-feature"><h3>[^<]+<\/h3><\/li>/g)).toHaveLength(4); // titles only
       expect(html).toContain(lang === 'ko' ? '비공개 테스트 중' : 'closed testing');
       expect(html).toContain(`/site/ring-${lang}-300.avif 1x, /site/ring-${lang}-600.avif 2x`);
       expect(html).toContain('fetchpriority="high"'); // the hero, at once
-      expect(html).toContain('loading="lazy"'); // the rest after scrolling
+      expect(html).not.toContain('loading="lazy"'); // no more pictures below it
     }
   });
 

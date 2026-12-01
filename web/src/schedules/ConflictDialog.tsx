@@ -2,7 +2,6 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Alarm } from '../api';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
-import { Icon } from '../components/Icon';
 import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { contentOf, sameContent, type Content } from './content';
@@ -112,7 +111,6 @@ function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onRe
         })}
       </div>
       {resolved === null ? <p className="notice-line problem" role="alert">{t('web.cf.invalid')}</p> : null}
-      <p className="note"><Icon name="merge" size={20} /><span><b>{t('cf.ruleB')}</b>{t('cf.rule', { rev: String(latestRev), next: String(nextRev) })}</span></p>
       {!online ? <p className="notice-line" role="status">{t('save.needConnection')}</p> : null}
       <div className="dl-acts">
         <Button variant="text" onClick={() => onReedit()}>{t('cf.reedit')}</Button>

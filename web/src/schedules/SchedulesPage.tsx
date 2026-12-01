@@ -15,7 +15,6 @@ import { useWidthAtLeast } from '../platform/useWidth';
 import { leaveFreely, navigate, setLeaveGuard, useSearchParam } from '../router/router';
 import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
-import { ApplyNote } from './ApplyNote';
 import type { Conflict } from './ConflictDialog';
 import { blankContent, contentOf, ruleOf, sameContent, type Content } from './content';
 import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData } from './data';
@@ -307,7 +306,6 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       <div className="web-head">
         <div>
           <h1 id="sched-title" tabIndex={-1}>{t(route.title)}</h1>
-          <p>{t('web.schedSub', { zone: f.zoneLong(f.zone, now), fmtName: f.hourCycleName })}</p>
         </div>
         <Button ref={newButton} variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
       </div>
@@ -327,26 +325,24 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
         ) : empty ? (
           // No alarm yet: the reason and the one next step, in the place the list would be (design/web-v2 오류·빈 상태).
           <div className="empty-state">
-            <p>{t('web.noAlarms')}</p>
+            <p>{t('web.empty.alarms')}</p>
             <Button variant="primary" icon="plus" onClick={() => openPeek('new')}>{t('web.newPersonal')}</Button>
           </div>
         ) : asList ? <ScheduleList {...rowsProps} /> : <ScheduleTable {...rowsProps} />}
       </section>
 
-      {/* What the web can and cannot do and how to read the apply states moved to the help (design/web-v2 문제 6): one line
-          here, its “ⓘ”, and the top bar's “도움말”. */}
-      <ApplyNote />
+      {/* web-simple: what the web can do and how to read the apply states are in the help (top bar), the table's “ⓘ” only. */}
 
       {peek !== null && edit ? (
         <Suspense fallback={null}><SchedulePeek api={api} userId={profile.userId} alarm={peekAlarm} group={peekAlarm?.definition.groupId ? groups.get(peekAlarm.definition.groupId) : undefined}
           edit={edit} f={f} view={view} online={online} saving={saving} ringHere={ringHere}
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
-          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices')} onClose={requestClose}
+          onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices?ring=setup')} onClose={requestClose}
           onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
           partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} returnFallback={peekReturn} /></Suspense>
       ) : null}
 
-      <Dialog open={leaving !== null} role="alertdialog" onClose={() => setLeaving(null)} title={t('web.leave.title')} description={t('web.leave.body')}
+      <Dialog open={leaving !== null} role="alertdialog" onClose={() => setLeaving(null)} title={t('web.leave.title')}
         actions={<>
           <Button onClick={() => setLeaving(null)}>{t('web.leave.stay')}</Button>
           <Button variant="danger-solid" onClick={() => { const next = leaving; setLeaving(null); next?.go(); }}>{t('web.leave.discard')}</Button>

@@ -125,14 +125,13 @@ describe('W2 side peek (?peek=id)', () => {
     await screen.findByRole('table');
     fireEvent.click(screen.getByRole('button', { name: '출근 준비 사이드 피크로 열기' }));
     const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
-    await waitFor(() => expect(within(peek).getByText('서버가 계산한 값이에요. 웹은 회차를 계산하지 않아요.')).toBeTruthy());
-    expect(within(peek).getByText(/1월 3일/)).toBeTruthy();
+    await waitFor(() => expect(within(peek).getByText(/1월 3일/)).toBeTruthy());
     expect(within(peek).queryByRole('button', { name: '저장' })).toBeNull();
     fireEvent.change(within(peek).getByRole('combobox', { name: '시' }), { target: { value: '6' } });
     fireEvent.change(within(peek).getByRole('combobox', { name: '분' }), { target: { value: '30' } });
     fireEvent.change(within(peek).getByRole('textbox', { name: '이름' }), { target: { value: '일찍 출근' } });
     fireEvent.click(within(peek).getByRole('button', { name: '토요일' }));
-    expect(within(peek).getByText('저장하면 rev 13로 내 기기에 보내요')).toBeTruthy();
+    expect(within(peek).queryByText('저장하면 rev 13로 내 기기에 보내요')).toBeNull(); // web-simple: the buttons only
     await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
     const patch = seen.find((r) => r.method === 'PATCH')!;
     expect(patch.body).toEqual({ title: '일찍 출근', schedule: { localTime: '06:30', weekdays: 31 | 32, zoneId: 'Asia/Seoul', startDate: '2026-10-01', enabled: true }, baseRevision: '12' });

@@ -25,7 +25,6 @@ export default function AccountPage({ route }: { route: RouteDef }) {
       <div className="web-head">
         <div>
           <h1 tabIndex={-1}>{t(route.title)}</h1>
-          <p>{t('web.accountSub')}</p>
         </div>
       </div>
       {/* design/web-v2 계정·내 데이터·삭제: profile and formats (read-only here), my data, help and policies, then deletion in its

@@ -17,15 +17,15 @@ const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionP
  * instead of an error.
  */
 export function LoginPage() {
-  const t = useT();
+  const { t, lang } = useI18n();
   const { signup } = useSession();
   return (
     <div className="web-login">
       {signup ? <SignupPanel level={1} /> : (
         <section className="panel glass login-panel" aria-labelledby="login-title">
-          <Logo size={40} />
+          {/* The way back to the landing (web-simple): the sign-in page is only where “로그인” leads. */}
+          <a className="login-home" href={lang === 'en' ? '/en/' : '/'} aria-label={t('web.site.doc.home')}><Logo size={40} /></a>
           <h1 id="login-title" tabIndex={-1}>{t('web.loginTitle')}</h1>
-          <p className="muted">{t('web.loginBody')}</p>
           <SignInForm />
         </section>
       )}
@@ -43,13 +43,7 @@ export function SignInForm() {
     <>
       {/* Signing in here may sign another browser out (FR-031): said before it happens, not again under the “signed out” reason.
           A signed-out visitor's plan is not known: the free plan's number (the only plan now). */}
-      {replacedHere ? null : (
-        <>
-          <p className="muted small">{t('wso.loginNote', { n: FREE_PLAN.webSessions })}</p>
-          {/* Why the other browser's ringing stops too, folded (design/web-v2 문구를 줄이는 위치). */}
-          <details className="more-inline"><summary>{t('web.more')}</summary><p className="muted small">{t('wso.body', { n: FREE_PLAN.webSessions })}</p></details>
-        </>
-      )}
+      {replacedHere ? null : <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>}
       <Button variant="primary" size="lg" block disabled={busy} aria-busy={busy || undefined} onClick={() => { void signIn(); }}>
         {t(busy ? 'web.signingIn' : 'web.googleSignIn')}
       </Button>
@@ -87,15 +81,11 @@ export function SignupPanel({ level }: { level: 1 | 2 }) {
     <section className="panel glass login-panel" aria-labelledby={`${fieldId}-t`}>
       <Logo size={40} />
       <Heading id={`${fieldId}-t`} ref={heading} tabIndex={-1}>{t('web.signup.head')}</Heading>
-      <p className="muted">{t('web.signup.body')}</p>
       <label className="small" htmlFor={fieldId}>{t('inv.display')}</label>
       <input ref={field} id={fieldId} className="field" value={name} autoComplete="name" maxLength={80} placeholder={t('inv.displayPh')}
-        aria-invalid={shown ? true : undefined} aria-describedby={`${fieldId}-hint`}
+        aria-invalid={shown ? true : undefined}
         onChange={(e) => { setName(e.target.value); setError(null); }} onKeyDown={(e) => { if (e.key === 'Enter') submit(); }} />
       {shown ? <p className="notice-line problem" role="alert">{t(shown)}</p> : null}
-      <p className="muted small" id={`${fieldId}-hint`}>{t('web.signup.nameHint')}</p>
-      {/* A new account starts on the free plan (design web.js signupView `wsg-plan`). */}
-      <p className="muted small">{t('plan.freeLine', { devices: FREE_PLAN.alarmDevices, ringers: FREE_PLAN.webRingers, sessions: FREE_PLAN.webSessions })}</p>
       {/* Right before the button, with the documents it means (design/web-v2 화면별 명세 가입). */}
       <p className="muted small">{t('web.signup.policy')}</p>
       {/* In a new tab: leaving this one would lose the Google sign-in, the name typed here and an invite kept only in memory. */}

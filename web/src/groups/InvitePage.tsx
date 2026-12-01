@@ -59,7 +59,6 @@ export default function InvitePage({ route }: { route: RouteDef }) {
         : state.status !== 'signedIn' ? (
           signup ? <SignupPanel level={2} /> : (
             <section className="panel glass invite-panel login-panel">
-              <p>{t('web.inv.signedOut')}</p>
               <SignInForm />
             </section>
           )
@@ -128,11 +127,9 @@ function InviteCard({ api, token }: { api: ApiClient; token: string }) {
         </>
       ) : (
         <>
-          <h3 className="small mt">{t('inv.shared')}</h3>
-          <ul className="rules">{(['inv.shared1', 'inv.shared2', 'inv.shared3', 'inv.shared4'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
+          <p className="small mt">{t('web.inv.sharedLine')}</p>
           {/* How many, never which: titles, times and days stay with the group's members (PRD 5.3, S1-d8). */}
           {p.alarmCount ? <h3 className="small mt">{t('inv.alarmsN', { n: p.alarmCount })}</h3> : null}
-          <p className="small mt"><b>{t('inv.noRingYet')}</b> · {t('inv.joinedSub')}</p>
           <div className="head-acts mt">
             <Button onClick={() => { forgetInviteToken(); toast.show(t('inv.declined')); navigate('/schedules', { replace: true }); }} disabled={busy}>{t('inv.decline')}</Button>
             <Button variant="primary" onClick={() => { void accept(false); }} disabled={busy} aria-busy={busy || undefined}>{t('inv.join')}</Button>
@@ -154,8 +151,7 @@ function InviteProblem({ why, next, retry }: { why: StringKey; next?: StringKey;
     <section className="panel glass invite-panel" aria-labelledby="inv-problem">
       <div className="empty-state">
         <h2 id="inv-problem">{t('web.inv.cantUse')}</h2>
-        <p role="alert">{t(why)}</p>
-        {next ? <p>{t(next)}</p> : null}
+        <p role="alert">{t(next ?? why)}</p>
         {retry ? <Button onClick={retry}>{t('exp.retry')}</Button>
           : <Button onClick={() => navigate('/schedules')}>{t('web.err.toSchedules')}</Button>}
       </div>

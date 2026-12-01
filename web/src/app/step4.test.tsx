@@ -81,13 +81,13 @@ describe('groups', () => {
   it('the owner notice belongs to its group: “OK” on one does not hide another’s (review 4)', async () => {
     const change = { at: '2026-10-22T00:00:00Z', reason: 'TRANSFER' as const, fromDisplayName: '태오' };
     open('/groups', { groups: [group('OWNER', '우리 가족', { ownerChange: change }), group('OWNER', '새벽 스터디', { groupId: G2, ownerChange: change })] });
-    expect(await screen.findByText(/태오님이 소유권을 넘겨줬어요/)).toBeTruthy();
+    expect(await screen.findByText('이 그룹의 소유자가 되었어요')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '확인' }));
-    expect(screen.queryByText(/태오님이 소유권을 넘겨줬어요/)).toBeNull();
+    expect(screen.queryByText('이 그룹의 소유자가 되었어요')).toBeNull();
     const list = screen.getByRole('navigation', { name: '그룹' });
     fireEvent.click(within(list).getByRole('button', { name: /새벽 스터디/ }));
     expect(screen.getByRole('heading', { level: 2, name: '새벽 스터디' })).toBeTruthy();
-    expect(screen.getByText(/태오님이 소유권을 넘겨줬어요/)).toBeTruthy();
+    expect(screen.getByText('이 그룹의 소유자가 되었어요')).toBeTruthy();
   });
 
   it('a group’s status: each upcoming ring is a heading below the group’s name (h3 under h2) (review 5)', async () => {
@@ -119,7 +119,7 @@ describe('groups', () => {
 describe('devices', () => {
   it('no alarm device yet: the reason and where to get the app, in the alarm devices group', async () => {
     open('/devices', { deviceList: [defaultDevices()[0]!] });
-    const empty = await screen.findByText('알람 받는 기기가 아직 없어요. Android 앱에 같은 Google 계정으로 로그인하면 여기에 보여요.');
+    const empty = await screen.findByText('알람 받는 기기가 없어요'); // web-simple: one line and the way to get the app
     const group = empty.closest('section')!;
     expect(within(group).getByRole('heading', { name: '알람 받는 기기' })).toBeTruthy();
     expect(within(group).getByRole('link', { name: '참여 방법 보기' }).getAttribute('href')).toBe('/support/');

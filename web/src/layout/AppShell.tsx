@@ -91,7 +91,7 @@ export function AppShell({ nav, current, children, navFooter, ringSettingsPath =
       <div ref={shell} className={withNav ? 'shell' : 'shell shell-bare'} data-nav={withNav ? mode : undefined}>
         <SkyBackground />
         <a className="skip-link" href="#main" onClick={(e) => { e.preventDefault(); focusElement(main.current); }}>{t('web.skipToMain')}</a>
-        <TopBar ref={banner} state={bannerState(status, mobile)} onAction={() => navigate(ringSettingsPath)} lead={nav && mode === 'drawer' ? (
+        <TopBar ref={banner} state={bannerState(status, mobile)} onAction={(s) => navigate(`${ringSettingsPath}?ring=${s === 'denied' ? 'fix' : 'setup'}`)} lead={nav && mode === 'drawer' ? (
           <>
             {/* Focused on press, so the drawer gives focus back to it even where a click does not focus a button (Safari). */}
             <IconButton ref={menuButton} icon="menu" label={t('web.nav.open')} aria-controls={drawerId} aria-expanded={drawerShown}

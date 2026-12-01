@@ -105,22 +105,21 @@ export function RingSetupDialog({ env, registration, start, refused, checkStorag
   if (step === 'limits') {
     label = '1/3';
     title = t('wrs.limitsT');
-    body = <><ul className="rules">{(['wrs.limit1', 'wrs.limit2', 'wrs.limit3', 'wrs.limit4'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
-      <p className="muted small mt">{t('wrs.sleepTip')}</p></>;
+    body = <p>{t('web.setup.limits')}</p>;
     actions = <>{cancel}<Button variant="primary" onClick={() => go('perm')}>{t('cs.next')}</Button></>;
   } else if (step === 'perm') {
     label = '2/3';
     title = t('wrs.permT');
-    body = <><p>{t('wrs.perm')}</p><p className="muted small">{t('wrs.permNote')}</p></>;
+    body = null;
     actions = <>{cancel}<Button variant="primary" onClick={ask} disabled={busy} aria-busy={busy || undefined}>{t('wrs.ask')}</Button></>;
   } else if (step === 'denied') {
     title = t('wrs.deniedT');
-    body = <><p>{t('wrs.denied')}</p><ul className="rules">{(['wrs.fix1', 'wrs.fix2', 'wrs.fix3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul></>;
+    body = <ul className="rules">{(['wrs.fix1', 'wrs.fix2', 'wrs.fix3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>;
     actions = <><Button onClick={onClose}>{t('common.close')}</Button><Button variant="primary" onClick={recheck}>{t('wrs.recheck')}</Button></>;
   } else if (step === 'sound') {
     label = '3/3';
     title = t('wrs.soundT');
-    body = <><p>{t('wrs.sound')}</p>{played ? <p className="wr-heard">{t('wrs.heardQ')}</p> : null}</>;
+    body = played ? <p className="wr-heard">{t('wrs.heardQ')}</p> : null;
     actions = played
       ? <><Button onClick={() => { setPlayed(false); setNotice('wrs.notHeard'); }} disabled={busy}>{t('wrs.no')}</Button>
         <Button variant="primary" onClick={() => { void turnOn(); }} disabled={busy} aria-busy={busy || undefined}>{t('wrs.yes')}</Button></>

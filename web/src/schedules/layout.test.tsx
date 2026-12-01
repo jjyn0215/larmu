@@ -55,7 +55,7 @@ describe('schedules list (a narrow panel)', () => {
 describe('no alarm yet', () => {
   it('the reason and “새 개인 일정” in the panel, which opens a new one', async () => {
     open({ alarms: [] });
-    const panel = (await screen.findByText('아직 일정이 없어요. 새 개인 일정을 만들어 보세요.')).closest('section')!;
+    const panel = (await screen.findByText('아직 일정이 없어요')).closest('section')!;
     fireEvent.click(within(panel).getByRole('button', { name: '새 개인 일정' }));
     expect(new URLSearchParams(window.location.search).get('peek')).toBe('new');
   });
@@ -74,10 +74,9 @@ describe('peek', () => {
     const more = within(peek).getByText('다음 울림·기기 적용').closest('details')!;
     await waitFor(() => expect(within(more).getByRole('table')).toBeTruthy());
     expect(more.open).toBe(false);
-    // Web v2 step 5: under the devices, the one line and its “ⓘ” (the long sentence is the help's).
-    expect(within(more).getByText('기기 적용은 울림 기록과 달라요.')).toBeTruthy();
-    expect(within(more).getByRole('button', { name: '기기 적용 설명' })).toBeTruthy();
-    expect(more.textContent).not.toContain('적용됨은 그 기기에 예약을 마쳤다는 뜻이지');
+    // web-simple: the devices and their states, no notes under them (the definitions are in the help).
+    expect(more.textContent).not.toContain('기기 적용은 울림 기록과 달라요.');
+    expect(more.textContent).not.toContain('서버가 계산한 값이에요');
   });
 
   it('a device that could not schedule it: its fold opens by itself, with “resend”', async () => {

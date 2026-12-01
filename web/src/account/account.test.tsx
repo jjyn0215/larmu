@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Seen } from '../api/testing';
 import { dateIn } from '../schedules/format';
-import { backend, errorBody, group, GROUP_ID, member, renderApp, tokens, USER_ID, type BackendOptions } from '../test/backend';
+import { backend, errorBody, group, GROUP_ID, leftTo, member, renderApp, tokens, USER_ID, type BackendOptions } from '../test/backend';
 import '../test/dom';
 import { maskEmail } from './recentSignIn';
 
@@ -115,7 +115,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     const status = await screen.findByRole('heading', { name: '계정 삭제 진행 상태' });
     const panel = status.closest('section')!;
     // Accounts being deleted cannot sign in: the progress is on this screen only (not the app's “웹에서 로그인해 …” line).
-    expect(panel.textContent).toContain('진행 상태는 이 화면에서만 볼 수 있어요. 화면을 닫거나 로그아웃해도 삭제는 계속 진행돼요.');
+    expect(panel.textContent).toContain('이 화면을 닫아도 삭제는 계속돼요.'); // web-simple: one line
     expect(panel.textContent).not.toContain('웹에서 로그인해');
     expect(within(panel).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
       '삭제 요청 접수지금', '로그인 세션·기기·그룹 접근 철회완료', '서버 데이터 삭제진행 중 · 7일 이내', '꺼져 있던 기기의 예약 정리연결되면 진행']);
@@ -127,7 +127,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     fireEvent.click(screen.getByRole('link', { name: '계정·데이터' }));
     const again = (await screen.findByRole('heading', { name: '계정 삭제 진행 상태' })).closest('section')!;
     fireEvent.click(within(again).getByRole('button', { name: '확인 · 로그아웃' }));
-    expect(await screen.findByText('계정 삭제를 시작했어요 · 이 브라우저는 로그아웃했어요')).toBeTruthy();
+    await waitFor(() => expect(leftTo).toEqual(['/'])); // web-simple: then the landing
     expect(seen.some((r) => r.path === '/sessions/web')).toBe(false);
   });
 
@@ -218,7 +218,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     expect(b.seen.filter((r) => r.path.endsWith('/succession-preview'))).toHaveLength(1);
     expect(b.source.calls).toBe(1);
     fireEvent.click(within(maybe).getByRole('button', { name: '로그아웃' }));
-    expect(await screen.findByText('다시 로그인해 보세요. ‘삭제 중이라 로그인할 수 없어요’가 나오면 삭제가 접수된 것이고, 로그인되면 계정 삭제를 다시 요청해 주세요.')).toBeTruthy();
+    await waitFor(() => expect(leftTo).toEqual(['/'])); // web-simple: the dialog said it; then the landing
   });
 
   it('[R1] leaving the page while a deletion is unanswered: another page’s 401 says it may have been accepted (not a silent failure)', async () => {
@@ -235,7 +235,7 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
     const maybe = await screen.findByRole('alertdialog', { name: '계정 삭제가 접수됐을 수 있어요' });
     expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
     fireEvent.click(within(maybe).getByRole('button', { name: '로그아웃' }));
-    expect(await screen.findByText('다시 로그인해 보세요. ‘삭제 중이라 로그인할 수 없어요’가 나오면 삭제가 접수된 것이고, 로그인되면 계정 삭제를 다시 요청해 주세요.')).toBeTruthy();
+    await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(b.source.calls).toBe(1);
   });
 

@@ -3,17 +3,15 @@ import type { ApiClient } from '../api';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { useI18n } from '../i18n/I18nProvider';
-import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
 import { makeFormats } from '../schedules/format';
 import { useProfile } from '../session/SessionProvider';
 import type { CommandOutcome, RingCommand } from './commands';
-import type { MissedRound, RingView, SnoozedRound, StopBy } from './ledger';
+import type { MissedRound, RingView, SnoozedRound } from './ledger';
 import { outcomeProblem, usePhoneApplied } from './RingScreen';
 import type { AudioPort } from './sound';
 import { useSoundState } from './sound';
 
-const SNOOZED_BY: Record<StopBy, StringKey> = { here: 'wr.snzByHere', all: 'wr.snzByAll', phone: 'wr.snzByPhone', group: 'wr.snzByGroup' };
 
 /**
  * Bands above the page while ringing here is on (design webring.js bands, W9): the page's sound is locked (one click unlocks
@@ -31,7 +29,7 @@ export function RingBands({ api, view, audio, soundOutput, run }: {
       {soundOutput && sound === 'locked' && !view.ringing.length ? (
         <div className="note glass wband" role="status">
           <Icon name="volume" size={20} />
-          <div className="grow"><b>{t('wr.soundLockedB')}</b>{t('wr.soundBand')}</div>
+          <div className="grow"><b>{t('wr.soundLockedB').trim()}</b></div>
           <Button size="sm" onClick={() => { void audio.unlock(); }}>{t('wr.soundOn')}</Button>
         </div>
       ) : null}
@@ -63,7 +61,7 @@ function SnoozedBand({ api, round, run }: { api: ApiClient; round: SnoozedRound;
   return (
     <div className="note glass wband" role="status">
       <Icon name="snooze" size={20} />
-      <div className="grow"><b>{t('wr.snzBandB', { name, time: f.instantTime(new Date(round.until).toISOString()) })}</b>{t(SNOOZED_BY[round.by])}</div>
+      <div className="grow"><b>{t('wr.snzBandB', { name, time: f.instantTime(new Date(round.until).toISOString()) })}</b></div>
       <Button size="sm" disabled={busy} onClick={() => { void end(); }}>{t('wr.endSnooze')}</Button>
     </div>
   );
@@ -103,7 +101,6 @@ function MissedBand({ rounds, run }: { rounds: readonly MissedRound[]; run(comma
               <li key={r.occurrenceId}><span className="num">{r.item.localLabel}</span> {r.item.title.trim() || t('ring.generic')}</li>
             ))}
           </ul>
-          <p className="small">{t('wr.missed')}</p>
         </div>
       </div>
       <div className="band-acts">

@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NAV_DRAWER, NAV_WIDE, resetNavChoiceForTests } from '../layout/navLayout';
-import { backend, group, member, renderApp, tokens, USER_ID, type BackendOptions } from '../test/backend';
+import { alarm, backend, group, member, renderApp, tokens, USER_ID, type BackendOptions } from '../test/backend';
 import { media } from '../test/dom';
 
 /*
@@ -13,7 +13,8 @@ import { media } from '../test/dom';
 const MINA = '44444444-4444-4444-8444-444444444444';
 
 function open(path: string, o: Partial<BackendOptions> = {}, lang: 'ko' | 'en' = 'ko') {
-  const b = backend({ groups: [group('OWNER')], members: [member(USER_ID, '지민', 'OWNER'), member(MINA, '민아', 'ADMIN')], ...o });
+  const b = backend({ groups: [group('OWNER')], members: [member(USER_ID, '지민', 'OWNER'), member(MINA, '민아', 'ADMIN')],
+    alarms: [alarm('a1111111-1111-4111-8111-111111111111', { title: '출근 준비', time: '07:00', days: 31 })], plan: () => [], ...o });
   window.history.replaceState(null, '', path);
   renderApp({ fetcher: b.fetcher, tokenSource: tokens(), lang });
   return b;
@@ -74,17 +75,18 @@ describe('top bar', () => {
   });
 });
 
-describe('schedules: one line and “ⓘ” instead of the two panels below the list', () => {
-  it('no “what the web can do” or legend panel; the apply note’s ⓘ shows one sentence and leads to the help’s definitions', async () => {
+describe('schedules: no panels or notes below the list; the one “ⓘ” is in the apply column’s header (web-simple)', () => {
+  it('no “what the web can do”, legend or note line; the header’s ⓘ shows one sentence and leads to the help’s definitions', async () => {
     media.set(NAV_WIDE, true);
     open('/schedules');
-    const note = await screen.findByText('기기 적용은 울림 기록과 달라요.');
+    const tip = await screen.findByRole('button', { name: '기기 적용 설명' });
+    expect(tip.closest('th')).not.toBeNull();
+    expect(document.querySelector('.apply-note')).toBeNull();
     expect(screen.queryByRole('heading', { name: '웹에서 할 수 있는 것' })).toBeNull();
     expect(screen.queryByRole('heading', { name: '적용 상태 읽는 법' })).toBeNull();
-    const tip = within(note.closest('p')!).getByRole('button', { name: '기기 적용 설명' });
     // Its sentence is its description, before it is ever shown.
     const sentence = document.getElementById(tip.getAttribute('aria-describedby')!)!;
-    expect(sentence.textContent).toBe('서버 저장 → 전달됨 → 적용됨 순으로 바뀌고, 실패한 기기에는 다시 보낼 수 있어요.');
+    expect(sentence.textContent).toBe('기기 적용은 울림 기록과 달라요.');
     const pop = document.getElementById(tip.getAttribute('aria-controls')!)!;
     expect(pop.hidden).toBe(true);
     // A press (or tap) shows it and keeps it; Esc hides it without moving focus.
@@ -175,58 +177,52 @@ describe('schedules: one line and “ⓘ” instead of the two panels below the 
 });
 
 describe('groups', () => {
-  it('members & roles: the invite rules folded under one line, the members right after; the role notes folded at the end', async () => {
+  it('members & roles: the invite (its controls and links), then the members — no rules or notes (web-simple)', async () => {
     media.set(NAV_WIDE, true);
     open('/groups?tab=members');
     const table = await screen.findByRole('table', { name: '멤버와 권한' });
-    const rules = screen.getByText('초대 링크 규칙').closest('details')!;
-    expect(rules.open).toBe(false);
-    expect(rules.textContent).toContain('링크만으로는 가입되지 않고 알람도 켜지지 않아요');
-    expect(rules.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const roles = screen.getByText('역할은 일정 관리 권한이에요.').closest('details')!;
-    expect(roles.open).toBe(false);
-    expect(roles.textContent).toContain('소유자·관리자여도 다른 멤버의 알람을 끌 수 없어요.');
-    expect(table.compareDocumentPosition(roles) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const invite = screen.getByRole('heading', { name: '초대 링크' });
+    expect(invite.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const panel = screen.getByRole('tabpanel');
+    expect(panel.querySelector('details')).toBeNull();
+    expect(panel.textContent).not.toContain('링크만으로는 가입되지 않고');
+    expect(panel.textContent).not.toContain('역할은 일정 관리 권한이에요');
   });
 
-  it('no group: a heading, what to do next (open the invite link), and that groups are made in the app', async () => {
+  it('no group: a heading and what to do next (open the invite link) — nothing else', async () => {
     media.set(NAV_WIDE, true);
     open('/groups', { groups: [] });
     const heading = await screen.findByRole('heading', { level: 2, name: '가입한 그룹이 없어요' });
     const box = heading.closest('section')!;
-    expect(box.textContent).toContain('받은 초대 링크를 열어 주세요.');
-    expect(box.textContent).toContain('그룹은 Android 앱에서 만들어요.');
-    expect(within(box).getByRole('link', { name: '참여 방법 보기' }).getAttribute('href')).toBe('/support/');
+    expect(box.textContent).toBe('가입한 그룹이 없어요받은 초대 링크를 열어 주세요.');
   });
 
-  it('no group, English: the same, and the support link in English', async () => {
+  it('no group, English: the same', async () => {
     media.set(NAV_WIDE, true);
     open('/groups', { groups: [] }, 'en');
     const box = (await screen.findByRole('heading', { level: 2, name: 'No groups yet' })).closest('section')!;
-    expect(within(box).getByRole('link').getAttribute('href')).toBe('/en/support/');
+    expect(box.textContent).toBe('No groups yetOpen an invite link you received.');
   });
 });
 
 describe('account', () => {
-  it('deletion says what it is in one line; what it does and that it is final stay in its steps', async () => {
+  it('deletion: its title and button; once started, that it is final in one sentence (web-simple)', async () => {
     media.set(NAV_WIDE, true);
     open('/account', { groups: [] });
     const area = (await screen.findByRole('heading', { name: '계정 삭제' })).closest('section')!;
-    expect(area.textContent).toContain('계정과 계정 데이터를 삭제해요.');
+    expect(area.textContent).toBe('계정 삭제계정 삭제'); // the heading and the button
     fireEvent.click(within(area).getByRole('button', { name: '계정 삭제' }));
     await within(area).findByRole('button', { name: 'Google로 다시 확인하고 삭제' });
     expect(area.textContent).toContain('삭제한 계정과 계정 데이터는 되돌릴 수 없어요.');
-    expect(area.textContent).toContain('서버 데이터는 7일 안에 지워지고');
+    expect(area.textContent).not.toContain('서버 데이터는 7일 안에 지워지고');
   });
 });
 
 describe('sign-in', () => {
-  it('the web sign-in limit stays in view; why the other browser’s ringing stops too is under “자세히”', async () => {
+  it('the web sign-in limit in one sentence by the button (FR-031), nothing folded; the logo leads back to the landing', async () => {
     open('/login', { signedIn: false });
-    const note = await screen.findByText('무료 플랜은 웹 로그인이 1곳까지예요. 넘으면 먼저 로그인한 다른 브라우저가 로그아웃돼요.');
-    const more = note.parentElement!.querySelector('details')!;
-    expect(more.open).toBe(false);
-    expect(within(more).getByText('자세히')).toBeTruthy();
-    expect(more.textContent).toContain('그 브라우저의 보조 울림도 꺼져요');
+    const note = await screen.findByText('웹 로그인은 1곳까지라 먼저 로그인한 다른 브라우저는 로그아웃돼요.');
+    expect(note.closest('section')!.querySelector('details')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Larmu 홈으로' }).getAttribute('href')).toBe('/');
   });
 });

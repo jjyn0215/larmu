@@ -6,7 +6,7 @@ import { heldInviteToken, holdInviteToken } from '../groups/inviteToken';
 import { translate } from '../i18n/strings';
 import type { ChannelLike } from '../ringing/leader';
 import { emitRing, lastRingEvents } from '../ringing/ringBus';
-import { backend, errorBody, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
+import { backend, errorBody, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
 import '../test/dom';
 import { useSession, type SessionMessage } from './SessionProvider';
 
@@ -62,14 +62,12 @@ describe('W13 the browser\'s tabs share one session', () => {
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
     await screen.findByRole('navigation');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
-    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
-    expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: 'web.signedOut' }]);
+    await waitFor(() => expect(leftTo).toEqual(['/'])); // web-simple: the landing, once this browser has forgotten the account
+    expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
     expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBeNull();
     expect(localStorage.getItem('larmu.ring.off.' + USER_ID)).toBeNull();
     expect(heldInviteToken()).toBeNull();
     expect(lastRingEvents().ring).toEqual([]);
-    // It was set to ring here: the sign-in page says it does not now.
-    expect(screen.getByText(T('web.ring.signedOutNoRing'))).toBeTruthy();
   });
 
   it('[StrictMode] the channel outlives React\'s trial unmount (development): signing out still tells the other tabs, theirs still arrive', async () => {
@@ -82,18 +80,20 @@ describe('W13 the browser\'s tabs share one session', () => {
     await t.fromOther({ type: 'signedIn', userId: USER_ID }); // heard: it takes the new session's CSRF token
     expect(csrf()).toBe(before + 1);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
-    await screen.findByRole('heading', { level: 1, name: 'Larmu 웹 관리' });
-    expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: 'web.signedOut' }]);
+    await waitFor(() => expect(leftTo).toEqual(['/']));
+    expect(t.sent).toEqual([{ type: 'signedOut', userId: USER_ID, notice: null }]);
   });
 
-  it('another tab signed out: this one goes to the sign-in page with the reason (no server call, no “sign in again”)', async () => {
+  it('another tab signed out: this one says why in one dialog, then the landing (no server call, no “sign in again”)', async () => {
     const t = tabs();
     const b = backend();
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
     await screen.findByRole('navigation');
     await t.fromOther({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' });
-    expect(await screen.findByText(T('web.sessionReplaced'))).toBeTruthy();
+    const said = await screen.findByRole('alertdialog', { name: T('web.end.replaced') });
     expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();
+    await act(async () => { fireEvent.click(within(said).getByRole('button', { name: '확인' })); });
+    await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(b.seen.some((r) => r.path === '/sessions/revoke')).toBe(false);
     expect(t.sent).toEqual([]); // it does not echo
   });

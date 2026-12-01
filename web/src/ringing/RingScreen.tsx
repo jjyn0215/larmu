@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ApiClient } from '../api';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
@@ -58,12 +58,10 @@ export function RingScreen({ api, rounds, audio, soundOutput, run }: {
   const main = rounds[0];
   const others = rounds.slice(1);
   const phone = usePhoneApplied(api, main?.alarmId ?? null);
-  const now = useMinuteClock();
   const name = (r: RingingRound) => r.item.title.trim() || t('ring.generic');
   const groupId = main?.item.groupId ?? null;
   const groups = useLoad<Answer<'groups'> | null>(async () => (groupId ? api.groups() : NOTHING), [api, groupId]);
   const group = groups.status === 'ok' ? groups.value?.groups.find((g) => g.groupId === groupId)?.name ?? null : null;
-  const minutesLeft = main ? Math.max(1, Math.ceil((main.endsAt - now) / 60_000)) : 0;
   const serverSnoozesLeft = main ? SERVER_SNOOZES - main.item.snoozeCount : 0;
 
   const press = async (commands: RingCommand[], done: string) => {
@@ -91,10 +89,9 @@ export function RingScreen({ api, rounds, audio, soundOutput, run }: {
   return (
     <Dialog open role="alertdialog" dismissible={false} initialFocus="title" className="wring"
       title={<><span className="wr-time thin num">{main.item.localLabel}</span><span className="wr-name">{name(main)}</span></>}
-      // What happens next, read with the title: this browser only, so whether the phone rings on (design/web-v2 문제 9).
-      description={<span className="wr-note"><Icon name="phone" size={16} />{t(phone ? 'wr.phoneStill' : 'wr.phoneMaybe')}</span>}>
+>
       <div className="wr-top">
-        {main.lateMinutes > 0 ? <p className="wr-late"><Icon name="clock" size={18} />{t('wr.late', { n: main.lateMinutes })}</p> : null}
+        {main.lateMinutes > 0 ? <p className="wr-late"><Icon name="clock" size={18} />{t('web.wr.lateShort', { n: main.lateMinutes })}</p> : null}
         {main.resumed ? <p className="wr-late"><Icon name="sync" size={18} />{t('wr.resumed')}</p> : null}
         {main.cycle > 0 ? <p className="wr-late"><Icon name="snooze" size={18} />{t('wr.again', { n: main.cycle })}</p> : null}
         <div className="badges">
@@ -105,7 +102,7 @@ export function RingScreen({ api, rounds, audio, soundOutput, run }: {
       </div>
       {soundOutput && sound === 'locked' ? (
         <button type="button" className="wr-sound" onClick={() => { void audio.unlock(); }}>
-          <Icon name="volume" size={18} /><span><b>{t('wr.soundLockedB')}</b>{t('wr.soundLocked')}</span>
+          <Icon name="volume" size={18} /><span><b>{t('wr.soundOn')}</b></span>
         </button>
       ) : null}
       {others.length ? (
@@ -142,19 +139,7 @@ export function RingScreen({ api, rounds, audio, soundOutput, run }: {
           <Button size="sm" disabled={busy} onClick={() => all('DISMISS')}>{t('wr.dismissAll')}</Button>
         </div>
       </div>
-      {/* The buttons say their scope; how the two differ (whose snooze count, the phone) is folded (design/web-v2 울림 범위). */}
-      <p className="muted small">{online ? null : <>{t('wr.allOffline')} </>}{t('wr.autoStopIn', { n: minutesLeft })}</p>
-      {online ? <details className="more-inline"><summary>{t('web.wr.scopes')}</summary><p className="muted small">{t('wr.allNote')}</p></details> : null}
     </Dialog>
   );
 }
 
-/** Now, again every 30 s (the “N분 뒤 저절로 멈춰요” line). */
-function useMinuteClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
-  return now;
-}

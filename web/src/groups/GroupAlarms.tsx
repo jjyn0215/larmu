@@ -73,14 +73,13 @@ export function GroupAlarms({ api, group, alarms, f, part, onAlarm, onGroup, onR
       <div className="opt mt">
         <div className="grow">
           <div className="t1" id={shareId}>{t('share.toggle')}</div>
-          <div className="t2">{t('share.toggleSub')}</div>
         </div>
         <Switch checked={group.shareResponse} labelledBy={shareId} disabled={sharing}
           onChange={(v) => { if (v) setAsking(true); else void setShare(false); }} />
       </div>
 
       <Dialog open={asking} role="alertdialog" onClose={() => setAsking(false)} title={t('share.title', { name: group.name })}
-        description={<><p>{t('share.body1')}</p><p>{t('share.body2')}</p><p className="muted small">{t('privacy.smallGroup')}</p></>}
+        description={t('web.share.risk')}
         actions={<>
           <Button onClick={() => setAsking(false)}>{t('share.no')}</Button>
           <Button variant="primary" onClick={() => { setAsking(false); void setShare(true); }}>{t('share.yes')}</Button>

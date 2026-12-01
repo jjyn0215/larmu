@@ -85,31 +85,23 @@ function footer(t, lang, page) {
 }
 
 function landing(t, lang) {
-  const features = [1, 2, 3, 4].map((i) => `<li class="site-feature"><h3>${t(`web.site.f${i}.title`)}</h3><p>${t(`web.site.f${i}.body`)}</p></li>`).join('');
-  const faq = [1, 2, 3, 4].map((i) =>
-    `<details class="site-faq-item"><summary>${t(`web.site.faq.q${i}`)}</summary><p>${t(`web.site.faq.a${i}`, { n: FREE_WEB_SESSIONS })}</p></details>`).join('');
+  // web-simple (user 2026-12-01): a hero line and one more, short feature titles, the steps as titles, Android in one line.
+  const features = [1, 2, 3, 4].map((i) => `<li class="site-feature"><h3>${t(`web.site.f${i}.title`)}</h3></li>`).join('');
   return `<!doctype html><html lang="${lang}" data-sky="dawn" data-theme="dark" data-site="landing"><head>` +
     head(t, lang, 'landing', t('web.site.meta.title'), t('web.site.meta.description')) + `</head><body>` +
-    `<div class="sky sky-page" aria-hidden="true"></div>` + top(t, lang, 'landing', { anchors: true }) +
+    `<div class="sky sky-page" aria-hidden="true"></div>` + top(t, lang, 'landing', { anchors: false }) +
     `<main id="main" tabindex="-1">` +
     `<section class="site-hero" aria-labelledby="hero-title"><div class="site-hero-text">` +
     `<h1 id="hero-title">${t('web.site.hero.title')}</h1><p class="site-lead">${t('web.site.hero.body')}</p>` +
     `<div class="site-acts"><a class="btn btn-primary btn-lg" href="/login?lang=${lang}">${t('web.site.start')}</a>` +
-    `<a class="btn btn-glass btn-lg" href="#android">${t('web.site.android.title')}</a></div>` +
-    `<p class="site-note">${t('web.site.hero.androidNote')}</p></div>` +
-    `<figure class="site-hero-shot">${picture('ring', lang, t('web.site.hero.sampleAlt'), { eager: true })}` +
-    `<figcaption>${t('web.site.hero.sampleCaption')}</figcaption></figure></section>` +
+    `<a class="btn btn-glass btn-lg" href="#android">${t('web.site.android.title')}</a></div></div>` +
+    `<figure class="site-hero-shot">${picture('ring', lang, t('web.site.hero.sampleAlt'), { eager: true })}</figure></section>` +
     `<section id="features" class="site-section" aria-labelledby="features-title"><h2 id="features-title">${t('web.site.features.title')}</h2>` +
     `<ul class="site-features">${features}</ul></section>` +
     `<section id="how" class="site-section" aria-labelledby="how-title"><h2 id="how-title">${t('web.site.how.title')}</h2>` +
-    `<ol class="site-steps"><li>${t('web.site.how.s1')}</li><li>${t('web.site.how.s2')}</li><li>${t('web.site.how.s3')}</li></ol>` +
-    `<p class="site-note">${t('web.site.how.note')}</p><div class="site-shots">` +
-    `<figure class="site-shot-phone">${picture('ring', lang, t('web.site.hero.sampleAlt'))}<figcaption>${t('web.site.how.androidCaption')}</figcaption></figure>` +
-    `<figure class="site-shot-web">${picture('week', lang, t('web.site.how.webAlt'))}<figcaption>${t('web.site.how.webCaption')}</figcaption></figure>` +
-    `</div></section>` +
+    `<ol class="site-steps"><li>${t('web.site.how.s1')}</li><li>${t('web.site.how.s2')}</li><li>${t('web.site.how.s3')}</li></ol></section>` +
     `<section id="android" class="site-section site-android" aria-labelledby="android-title"><h2 id="android-title">${t('web.site.android.title')}</h2>` +
-    `<p>${t('web.site.android.body')}</p><a class="btn btn-glass" href="${pathFor('support', lang)}">${t('web.site.android.link')}</a></section>` +
-    `<section id="faq" class="site-section" aria-labelledby="faq-title"><h2 id="faq-title">${t('web.site.faq.title')}</h2><div class="site-faq">${faq}</div></section>` +
+    `<p>${t('web.site.android.short')}</p><a class="btn btn-glass" href="${pathFor('support', lang)}">${t('web.site.android.link')}</a></section>` +
     `</main>` + footer(t, lang, 'landing') + `</body></html>`;
 }
 

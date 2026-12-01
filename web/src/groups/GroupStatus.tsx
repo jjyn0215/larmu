@@ -50,7 +50,7 @@ export function GroupStatus({ page, members, color, groupId, me, f, onRetry }: {
           <section key={occ.occurrenceId} className="occ-block" aria-label={`${occ.title} · ${t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}`}>
             <h3>{occ.title} · {t('grp.occOf', { day, time: f.instantTime(occ.plannedAt) })}</h3>
             <p className="muted small">
-              {occ.publicUpdatedAt ? t('grp.updated', { time: f.instantTime(occ.publicUpdatedAt) }) : t('grp.noPublic')} · {t('web.readOnly')}
+              {occ.publicUpdatedAt ? t('grp.updated', { time: f.instantTime(occ.publicUpdatedAt) }) : t('grp.noPublic')}
             </p>
             <ul className="resp-list">
               {rows.map((m) => {
@@ -71,14 +71,13 @@ export function GroupStatus({ page, members, color, groupId, me, f, onRetry }: {
               {occ.hiddenCount > 0 ? (
                 <li className="resp private">
                   <span className="lockcircle" aria-hidden="true"><Icon name="lock" size={18} /></span>
-                  <div className="grow"><div className="t1">{t('grp.hidden', { n: occ.hiddenCount })}</div><div className="t2">{t('grp.hiddenSub')}</div></div>
+                  <div className="grow"><div className="t1">{t('grp.hidden', { n: occ.hiddenCount })}</div></div>
                 </li>
               ) : null}
             </ul>
           </section>
         );
       })}
-      <p className="muted small mt">{t('web.noActions')}</p>
     </div>
   );
 }

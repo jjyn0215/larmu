@@ -9,7 +9,6 @@ import { Switch } from '../components/Switch';
 import { Table } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
-import { ApplyNote } from './ApplyNote';
 import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
 import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
 import type { Formats } from './format';
@@ -102,13 +101,12 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const meta = alarm
     ? `${isPersonal(alarm) ? t('badge.personal') : group?.name ?? t('badge.groupOf', { name: '—' })} · rev ${alarm.definition.revision}`
     : t('web.newPersonal');
-  const hint = !online ? t('web.offlineSave') : alarm ? t('web.saveHint', { rev: String(BigInt(alarm.definition.revision) + 1n) }) : t('web.saveHintNew');
 
   return (
     <SidePeek label={t('web.peekA11y')} title={d.title.trim() || t('alarm.default')} meta={meta} onClose={onClose} focusKey={edit.alarmId ?? 'new'} returnFallback={returnFallback}
       footer={dirty ? (
         <>
-          <span className="small" role={online ? undefined : 'status'}>{hint}</span>
+          {online ? <span className="grow" /> : <span className="small grow" role="status">{t('web.offlineShort')}</span>}
           <Button size="sm" onClick={onReset} disabled={saving}>{t('common.cancel')}</Button>
           <Button size="sm" variant="primary" onClick={onSave} disabled={!online || !valid || saving} aria-busy={saving || undefined}>{t('common.save')}</Button>
         </>
@@ -188,7 +186,6 @@ export function SchedulePeek(props: SchedulePeekProps) {
             ) : <p className="muted small">{t('web.noNextWeek')}</p>
           ) : plan.status === 'error' ? <LoadProblem failure={plan.failure} onRetry={plan.reload} />
             : <p className="muted small">{t('web.loading')}</p>}
-          <p className="muted small">{t('web.serverCalc')}</p>
 
           <h3>{t('web.p.devices')}</h3>
           {devices.status === 'ok' && devices.value ? (
@@ -209,7 +206,6 @@ export function SchedulePeek(props: SchedulePeekProps) {
             ) : <p className="muted small">{t('web.noAlarmDevices')}</p>
           ) : devices.status === 'error' ? <LoadProblem failure={devices.failure} onRetry={devices.reload} />
             : <p className="muted small">{t('web.loading')}</p>}
-          <ApplyNote />
         </details>
       ) : null}
     </SidePeek>
@@ -242,7 +238,6 @@ function ConsentRows({ alarm, online, busy, onRevoke }: { alarm: Alarm; online: 
           </PeekProp>
         );
       })}
-      <p className="muted small lock-line"><Icon name="phone" size={16} />{t('web.appOnly')}</p>
     </>
   );
 }

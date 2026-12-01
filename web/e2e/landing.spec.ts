@@ -5,24 +5,17 @@ import { expect, test } from '@playwright/test';
  * and sample screens, the way to sign in with the site's language, the policy pages, someone signed in going to their
  * schedules, and none of the app on the landing (its own script only).
  */
-test('ko landing: hero, features, how it works, Android note, four questions, footer; samples load', async ({ page }) => {
+test('ko landing (web-simple): hero line and one more, short features, how it works, Android in a line, footer; the sample loads', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: '같은 시간에, 함께 일어나요' })).toBeVisible();
   await expect(page).toHaveTitle('Larmu · 함께 일어나는 그룹 알람');
   await expect(page.locator('.site-feature')).toHaveCount(4);
   await expect(page.getByRole('heading', { name: '그룹 알람은 이렇게 써요' })).toBeVisible();
-  await expect(page.getByText('Android 앱은 비공개 테스트 중이에요.')).toBeVisible();
+  await expect(page.getByText('비공개 테스트 중이에요.')).toBeVisible();
+  await expect(page.locator('.site-feature p')).toHaveCount(0); // titles only
+  await expect(page.locator('details.site-faq-item')).toHaveCount(0);
   const hero = page.getByRole('img', { name: 'Android 알람 예시 화면: 07:30 가족 아침 식사' }).first();
   await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  const week = page.getByRole('img', { name: '웹 주간 일정 예시 화면(예시 데이터)' });
-  await week.scrollIntoViewIfNeeded();
-  await expect.poll(() => week.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-
-  const faq = page.locator('details.site-faq-item');
-  await expect(faq).toHaveCount(4);
-  await page.getByText('그룹에 가입하면 모든 알람이 켜지나요?').click();
-  await expect(page.getByText('가입해도 그룹 알람은 모두 꺼진 채 시작해요.')).toBeVisible();
-  await expect(page.getByText('무료 플랜은 웹 로그인 1곳까지예요.', { exact: false })).toBeHidden(); // its own row stays closed
 
   const footer = page.getByRole('navigation', { name: '사이트 안내' });
   for (const [name, href] of [['이용약관', '/terms/'], ['개인정보처리방침', '/privacy/'], ['지원', '/support/']]) {
@@ -86,8 +79,8 @@ test('the landing loads its own script only: no app entry, React, Firebase or ri
 
 test('review 1: the sticking bar has its own background over the page (not see-through text)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/#faq');
-  await page.getByRole('heading', { level: 2, name: '자주 묻는 질문' }).waitFor();
+  await page.goto('/#android');
+  await page.getByRole('heading', { level: 2, name: 'Android 앱' }).waitFor();
   const bar = page.locator('.site-top');
   expect(await bar.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
   const bg = await bar.evaluate((el) => getComputedStyle(el).backgroundColor);

@@ -30,14 +30,15 @@ describe('W3 status tab (read-only, public responses only)', () => {
     ], { hiddenCount: 1, publicUpdatedAt: '2030-01-02T22:33:00Z' })] });
     const panel = await screen.findByRole('tabpanel');
     await waitFor(() => expect(within(panel).getByText(/가족 아침 식사 · /)).toBeTruthy());
-    expect(panel.textContent).toContain('07:33 업데이트 · 조회 전용');
+    expect(panel.textContent).toContain('07:33 업데이트');
+    expect(panel.textContent).not.toContain('조회 전용'); // web-simple: no notes
     expect(panel.textContent).toContain('지민 (나)');
     expect(panel.textContent).toContain('나만 보여요 · 그룹에는 비공개');
     expect(panel.textContent).toContain('민아');
     expect(panel.textContent).toContain('해제');
     expect(panel.textContent).not.toContain('태오');
     expect(panel.textContent).toContain('1명은 현황을 공개하지 않아요');
-    expect(panel.textContent).toContain('웹에서는 그룹 해제·스누즈를 보낼 수 없어요.');
+    expect(panel.textContent).not.toContain('웹에서는 그룹 해제·스누즈를 보낼 수 없어요.'); // in the help
   });
 
   it('no public response yet → “no public updates” (private activity never moves the time)', async () => {
@@ -65,18 +66,19 @@ describe('W3 tabs and owner notice', () => {
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('wgt-tab-alarms');
   });
 
-  it('G9b: the new owner sees why (handed over by name) and “OK” hides it for that change', async () => {
+  it('G9b: the new owner is told (web-simple: the title and its two buttons) and “OK” hides it for that change', async () => {
     setup({ groups: [group('OWNER', '우리 가족', { ownerChange: { at: '2026-10-22T00:00:00Z', reason: 'TRANSFER', fromDisplayName: '태오' } })] });
-    const note = await screen.findByText(/태오님이 소유권을 넘겨줬어요/);
+    const note = await screen.findByText('이 그룹의 소유자가 되었어요');
     expect(note.closest('[role="status"]')).not.toBeNull();
+    expect(note.closest('[role="status"]')!.textContent).toBe('이 그룹의 소유자가 되었어요다른 멤버에게 넘기기확인');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '확인' })); });
-    expect(screen.queryByText(/태오님이 소유권을 넘겨줬어요/)).toBeNull();
+    expect(screen.queryByText('이 그룹의 소유자가 되었어요')).toBeNull();
     expect(localStorage.getItem(`larmu.ownerSeen.${USER_ID}.${GROUP_ID}`)).toBe('2026-10-22T00:00:00Z');
   });
 
-  it('G9b wording by reason, and not for non-owners', async () => {
+  it('G9b for every reason (an account deleted too)', async () => {
     setup({ groups: [group('OWNER', '우리 가족', { ownerChange: { at: '2026-10-22T00:00:00Z', reason: 'AUTO_DELETED' } })] });
-    expect(await screen.findByText(/이전 소유자가 계정을 삭제해서/)).toBeTruthy();
+    expect(await screen.findByText('이 그룹의 소유자가 되었어요')).toBeTruthy();
   });
 
   it('a member never sees the owner notice even if a change is present', async () => {
@@ -117,7 +119,6 @@ describe('W3 members & roles', () => {
     setup({ groups: [group('MEMBER')], members: [member(USER_ID, '지민', 'MEMBER'), member(MINA, '민아', 'OWNER')] }, '/groups?tab=members');
     await screen.findByRole('table');
     expect(screen.queryByRole('button', { name: /바꾸기/ })).toBeNull();
-    expect(screen.getByText('역할은 소유자만 바꿀 수 있어요.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '초대 링크 만들기' })).toBeNull();
   });
 

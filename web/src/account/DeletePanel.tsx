@@ -185,7 +185,6 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
     <section className="panel glass danger-zone" aria-labelledby="del-h">
       <h2 id="del-h">{t('data.deleteAccount')}</h2>
       {/* What it is in one line; what it does, that it is final and the Google check come as its steps (design/web-v2). */}
-      <p className="muted small">{t('web.del.lead')}</p>
       {notice ? <div className="notice-line problem" role="alert">{notice}</div> : null}
       {problems.length ? <div className="notice-line problem" role="alert">{problems.map((p) => <p key={p}>{p}</p>)}</div> : null}
       {choosing ? (
@@ -197,13 +196,11 @@ export function DeletePanel({ api, me, recent }: { api: ApiClient; me: string; r
                 {owned.map((o) => <Successor key={o.group.groupId} owned={o} picked={picked.get(o.group.groupId) ?? ''} disabled={phase.at === 'sending'}
                   onPick={(userId) => setPicked((m) => { const next = new Map(m); if (userId) next.set(o.group.groupId, userId); else next.delete(o.group.groupId); return next; })} />)}
               </div>
-              <p className="muted small">{t('del.noBlock')}</p>
             </li>
           ) : null}
           <li>
             <h3>{t('web.del.impact')}</h3>
             <p className="small"><b>{t('web.del.permanent')}</b></p>
-            <p className="muted small">{t('web.delBody')}</p>
           </li>
         </ol>
       ) : null}
@@ -262,10 +259,8 @@ function DeletionStatus({ api, job }: { api: ApiClient; job: { jobId: string; st
           <li key={title} className="lg-row"><StatusIcon kind={kind} /><b>{t(title)}</b><span className="muted small">{t(sub)}</span></li>
         ))}
       </ol>
-      <p className="muted small mt"><b>{t('del.splitB')}</b>{t('del.split')}</p>
-      <p className="muted small">{t('web.delSession')}</p>
       {/* An account being deleted cannot sign in (ACCOUNT_DELETION_PENDING): not the app's `del.webToo`. */}
-      <p className="small">{t('web.delStatusHere')}</p>
+      <p className="small mt">{t('web.del.continues')}</p>
       <Button variant="primary" className="mt" onClick={() => signOutAfterDeletion()}>{t('web.delSignOut')}</Button>
     </section>
   );

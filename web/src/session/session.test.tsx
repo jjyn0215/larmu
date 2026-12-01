@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { newIdempotencyKey } from '../api';
-import { backend, errorBody, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
+import { backend, errorBody, leftTo, OTHER_USER, renderApp, tokens, USER_ID } from '../test/backend';
 import '../test/dom';
 import { SignInError } from './googleSignIn';
 import { useSession } from './SessionProvider';
@@ -107,14 +107,14 @@ describe('W1 sign-in', () => {
     }
   });
 
-  it('sign out → POST /sessions/revoke, back to sign-in with a note', async () => {
+  it('sign out → POST /sessions/revoke, then the landing (web-simple: not the sign-in page)', async () => {
     const { fetcher, seen } = backend();
     renderApp({ fetcher });
     await screen.findByRole('navigation');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
-    await signInPage();
+    await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(seen.find((r) => r.path === '/sessions/revoke')?.method).toBe('POST');
-    expect(screen.getByText('로그아웃했어요').getAttribute('role')).toBe('status');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });
 
@@ -237,13 +237,12 @@ describe('review alt2 [M1] — no re-login loop on the session endpoints', () =>
     expect((within(dialog).getByRole('button', { name: '나중에 할게요' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('signing out after the session already ended goes to sign-in without asking to sign in again', async () => {
+  it('signing out after the session already ended goes to the landing without asking to sign in again', async () => {
     const b = backend({ handle: (s) => (s.path === '/sessions/revoke' ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
     renderApp({ fetcher: b.fetcher });
     await screen.findByRole('navigation');
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
-    await signInPage();
+    await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByText('로그아웃했어요')).toBeTruthy();
   });
 });

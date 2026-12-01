@@ -31,8 +31,8 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     const p = await panel();
     expect(within(p).getByRole('switch', { name: '이 브라우저에서 울리기' }).getAttribute('aria-checked')).toBe('false');
     expect(p.textContent).toContain('탭이 열려 있을 때만 울려요');
-    // Web v2 step 5: one line and “ⓘ”; the conditions are the onboarding's first step (and the help), not a list here.
-    expect(within(p).getByRole('button', { name: '이 브라우저에서 울리기 설명' })).toBeTruthy();
+    // web-simple: that one line (“only while the tab is open”); the conditions are the onboarding's first step, in one sentence.
+    expect(within(p).queryAllByRole('button').filter((b) => b.getAttribute('role') !== 'switch')).toHaveLength(0);
     expect(within(p).queryAllByRole('listitem')).toHaveLength(0);
     fireEvent.click(within(p).getByRole('switch'));
     expect(dialog().textContent).toContain('1/3');
@@ -56,11 +56,8 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     expect(p.textContent).toContain('울릴 알람 1개');
     expect(screen.getByRole('note').dataset.state).toBe('on'); // the top bar follows
     expect(screen.getByRole('note').textContent).toBe('보조 울림 · 탭이 열려 있을 때만');
-    // How to keep the tab awake: in the help, one press away (focus on that part of it).
-    fireEvent.click(within(p).getByRole('button', { name: '탭이 잠들지 않게 하는 법' }));
-    const help = screen.getByRole('dialog', { name: '도움말' });
-    expect(document.activeElement).toBe(within(help).getByRole('heading', { name: '탭이 잠들지 않게 하기' }));
-    fireEvent.click(within(help).getByRole('button', { name: '닫기' }));
+    // web-simple: how to keep the tab awake is in the help (top bar), not a button here.
+    expect(within(p).queryByRole('button', { name: '탭이 잠들지 않게 하는 법' })).toBeNull();
     // The scheduler starts: /ring-plan, then SSE from its cursor.
     await waitFor(() => expect(t.seen.some((r) => r.path === '/ring-plan')).toBe(true));
     await waitFor(() => expect(t.calls.events).toEqual(['1']));
@@ -127,7 +124,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     setup();
     const p = await panel();
     expect(within(p).queryByRole('switch')).toBeNull();
-    expect(p.textContent).toContain('휴대폰 브라우저는 뒤로 간 탭을 바로 멈춰서');
+    expect(p.textContent).toContain('휴대폰·태블릿 브라우저에서는 울리지 않아요');
   });
 
   it('[W6] a tablet browser: the same, called a tablet', async () => {
@@ -139,7 +136,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
       setup();
       const p = await panel();
       expect(within(p).queryByRole('switch')).toBeNull();
-      expect(p.textContent).toContain(translate('ko', 'web.ring.tablet'));
+      expect(p.textContent).toContain(translate('ko', 'web.ring.mobileShort'));
     } finally {
       Object.defineProperty(window.screen, 'width', { value: 0, configurable: true });
       Object.defineProperty(window.screen, 'height', { value: 0, configurable: true });
@@ -152,8 +149,8 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
       setup({ env: testEnv({ supported: false }) }); // no Web Locks, notifications always denied
       const p = await panel();
       expect(within(p).queryByRole('switch')).toBeNull();
-      expect(p.textContent).toContain(translate('ko', 'web.ring.insecure'));
-      expect(p.textContent).not.toContain(translate('ko', 'web.ring.unsupported'));
+      expect(p.textContent).toContain(translate('ko', 'web.ring.insecureShort'));
+      expect(p.textContent).not.toContain(translate('ko', 'web.ring.unsupportedShort'));
     } finally {
       Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
     }
@@ -163,7 +160,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     setup({ env: testEnv({ supported: false }) });
     const p = await panel();
     expect(within(p).queryByRole('switch')).toBeNull();
-    expect(p.textContent).toContain('여기서는 울리기를 켤 수 없어요');
+    expect(p.textContent).toContain('이 브라우저에서는 울릴 수 없어요');
   });
 
   it('the scheduler runs only while ringing is on and allowed', async () => {
@@ -227,7 +224,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     const t = setup({ path: '/groups' });
     await waitFor(() => expect(t.calls.handlers).toHaveLength(1));
     act(() => { t.calls.handlers[0].onRevoked('REPLACED_BY_NEW_WEB_SESSION'); });
-    expect(await screen.findByText('다른 브라우저에서 로그인해서 이 브라우저는 로그아웃됐어요. 여기서 다시 로그인하면 그 브라우저가 로그아웃돼요.')).toBeTruthy();
+    expect(await screen.findByRole('alertdialog', { name: '다른 브라우저에서 로그인해 로그아웃됐어요' })).toBeTruthy(); // then the landing
     expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
   });
 

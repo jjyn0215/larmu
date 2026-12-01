@@ -88,7 +88,6 @@ export function WeekCalendar({ week, today, plan, alarms, groups, f, showOff, on
           );
         })}
       </ol>
-      <p className="muted small hint">{t('web.calNote', { zone: f.zoneCity(f.zone) })}</p>
     </div>
   );
 }

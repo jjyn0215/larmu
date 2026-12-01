@@ -117,7 +117,7 @@ test('missed alarms: one band — “보기” lists them with why, “닫기”
   await show.click();
   await expect(band.locator('.missed-list')).toBeVisible();
   await expect(band.getByRole('button', { name: '접기' })).toHaveAttribute('aria-expanded', 'true');
-  await expect(band).toContainText('탭이 멈춰 있었거나 PC가 잠들었을 수 있어요.');
+  await expect(band).not.toContainText('탭이 멈춰 있었거나'); // web-simple: which and when
   await band.getByRole('button', { name: '닫기' }).click();
   await expect(band).toHaveCount(0);
 });
@@ -144,8 +144,26 @@ test('an invite link that expired: why, ask the inviter for a new one, and back 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/invite?mock=gone#e2e-token-0123456789');
   const box = page.locator('section', { has: page.getByRole('heading', { name: '이 초대 링크를 쓸 수 없어요' }) });
-  await expect(box).toContainText('만료됐거나 회수됐거나 다 쓴 초대 링크예요.');
   await expect(box).toContainText('초대한 사람에게 새 링크를 요청해 주세요.');
   await box.getByRole('button', { name: '일정으로 돌아가기' }).click();
   await expect(page).toHaveURL(/\/schedules/);
+});
+
+test('sign out: the landing (a page of its own), not the sign-in page; “로그인” there leads to it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  await page.getByRole('button', { name: '로그아웃' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('heading', { level: 1, name: '같은 시간에, 함께 일어나요' })).toBeVisible();
+  await page.getByRole('banner').getByRole('link', { name: '로그인' }).click();
+  await expect(page).toHaveURL(/\/login\?lang=ko$/);
+  await expect(page.getByRole('button', { name: 'Google로 로그인' })).toBeVisible();
+});
+
+test('the top bar’s “켜기”: the devices page with the ringing setup already open', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  await page.getByRole('banner').getByRole('button', { name: '켜기' }).click();
+  await expect(page.getByRole('alertdialog', { name: '보조 알람이에요' })).toBeVisible();
+  await expect(page).toHaveURL(/\/devices$/);
 });

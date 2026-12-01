@@ -141,7 +141,18 @@ export interface SessionProviderProps {
   tokenSource?: IdTokenSource;
   /** The other tabs of this browser (W13); default `BroadcastChannel('larmu:session')`, null: none (tests). */
   sessionChannel?: (() => ChannelLike | null) | null;
+  /**
+   * Where the browser goes once the session is over (web-simple): the public landing, a page of its own (`location.assign`).
+   * The sign-in page is only for someone who asked to sign in. Tests pass a double.
+   */
+  leave?: (url: string) => void;
 }
+
+/** A session that ended elsewhere, in one line for its dialog (the reasons the server or another tab gives). */
+const ENDED_TITLE: Partial<Record<StringKey, StringKey>> = {
+  'web.sessionReplaced': 'web.end.replaced',
+  'web.delDone': 'web.end.deleted',
+};
 
 /** What one tab tells the others about the browser's (shared, cookie) session (W13). */
 export type SessionMessage =
@@ -157,8 +168,17 @@ const browserSessionChannel = (): ChannelLike | null =>
  * `GET /sessions/csrf` + `GET /account/profile`. A 401 later asks the user to sign in again in a dialog (a popup needs their
  * click); the request is repeated once with the same Idempotency-Key only if the same account comes back.
  */
-export function SessionProvider({ children, fetch: givenFetch, tokenSource: givenSource, sessionChannel }: SessionProviderProps) {
+export function SessionProvider({ children, fetch: givenFetch, tokenSource: givenSource, sessionChannel, leave }: SessionProviderProps) {
   const { t, lang } = useI18n();
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const leaveRef = useRef(leave ?? ((url: string) => window.location.assign(url)));
+  /** To the landing in the language shown (`/` or `/en/`). */
+  const toLanding = useRef(() => leaveRef.current(langRef.current === 'en' ? '/en/' : '/'));
+  /** Why the session ended, when someone else ended it: said once, then the landing. */
+  const [ended, setEnded] = useState<StringKey | null>(null);
+  /** What this browser keeps of the account being cleaned up (the landing waits for it, at most 3 s). */
+  const cleaned = useRef<Promise<unknown>>(Promise.resolve());
   const toast = useToast();
   const [state, setState] = useState<SessionState>({ status: 'checking' });
   const [busy, setBusy] = useState(false);
@@ -221,8 +241,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [api] = useState(() => new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, reauthenticate: (error) => relogin(error),
     onAccessLogin: () => setAccessExpired(true) }));
   /**
-   * This tab's session ended (W13): signed out here with [why] on the sign-in page, the other tabs told (unless they told us:
-   * `followed`), and what this browser keeps of the account cleaned up as [ending] says (forgetAccount.ts).
+   * This tab's session ended (W13): signed out here, the other tabs told (unless they told us: `followed`), and what this browser
+   * keeps of the account cleaned up as [ending] says (forgetAccount.ts). Then the landing (web-simple: never the sign-in page):
+   * at once when the person ended it here, after one dialog saying [why] when it ended elsewhere.
    */
   const endHere = useRef((why: StringKey | null, ending: SessionEnding) => {
     const current = stateRef.current;
@@ -230,12 +251,16 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     api.clearSession();
     setReplaced(null);
     setAccountKey('none');
-    setNotice(why);
+    setNotice(null);
     setState({ status: 'signedOut' });
-    if (!userId) return;
-    setRingingStopped(ringOn(userId));
-    if (ending !== 'followed') channelRef.current?.postMessage({ type: 'signedOut', userId, notice: why } satisfies SessionMessage);
-    void forgetAccount(userId, ending);
+    if (userId) {
+      setRingingStopped(ringOn(userId));
+      if (ending !== 'followed') channelRef.current?.postMessage({ type: 'signedOut', userId, notice: why } satisfies SessionMessage);
+      cleaned.current = Promise.race([forgetAccount(userId, ending).catch(() => undefined), new Promise((r) => setTimeout(r, 3000))]);
+    }
+    // Another tab's plain sign-out (an older tab still says “signed out”) needs no words either.
+    if (why && why !== 'web.signedOut') setEnded(why);
+    else void cleaned.current.then(() => toLanding.current());
   });
   /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
   const endSession = useRef((why: StringKey) => endHere.current(why, 'signedOut'));
@@ -412,7 +437,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const signOut = useCallback(async () => {
     // The server forgets the session and clears the cookie; whatever the answer, this tab is signed out and the others follow.
     await api.signOut(newIdempotencyKey());
-    endHere.current('web.signedOut', 'signedOut');
+    endHere.current(null, 'signedOut');
   }, [api]);
 
   /**
@@ -489,21 +514,24 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setRingingStopped(ringOn(current.profile.userId));
       channelRef.current?.postMessage({ type: 'signedOut', userId: current.profile.userId, notice: 'web.delDone' } satisfies SessionMessage);
       const userId = current.profile.userId;
-      void forgetAccount(userId, 'deleted');
+      cleaned.current = Promise.race([forgetAccount(userId, 'deleted').catch(() => undefined), new Promise((r) => setTimeout(r, 3000))]);
     }
   }, [api]);
   const deletionUnanswered = useCallback((open: boolean) => { deletionOpen.current = open; }, []);
   const signOutAfterDeletion = useCallback((after: StringKey = 'web.delDone') => {
-    // The server already ended every session of the account (and cleared nothing in this browser it needs): sign out here.
+    // The server already ended every session of the account (and cleared nothing in this browser it needs): sign out here,
+    // then the landing (web-simple). [after] was the sign-in page's note; the person has just read the status or the dialog.
+    void after;
     api.clearSession();
     setReplaced(null);
     setAccountKey('none');
-    setNotice(after);
+    setNotice(null);
     setState({ status: 'signedOut' });
     setDeletion(null);
     setMaybeDeleted(false);
     deleted.current = false;
     deletionOpen.current = false;
+    void cleaned.current.then(() => toLanding.current());
   }, [api]);
 
   const dismissReplaced = useCallback(() => setReplaced(null), []);
@@ -526,6 +554,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
         </>}>
         {reauthNotice ? <p className="notice-line" role="alert">{t(reauthNotice)}</p> : null}
       </Dialog>
+      {/* A session ended elsewhere: why, in one line, and on to the landing. */}
+      <Dialog open={ended !== null} role="alertdialog" dismissible={false} title={ended ? t(ENDED_TITLE[ended] ?? 'web.end.generic') : ''}
+        actions={<Button variant="primary" onClick={() => { void cleaned.current.then(() => toLanding.current()); }}>{t('common.ok')}</Button>} />
       <Dialog open={maybeDeleted} role="alertdialog" onClose={() => setMaybeDeleted(false)} title={t('web.delMaybeTitle')} description={t('web.delMaybe')}
         actions={<Button variant="primary" onClick={() => signOutAfterDeletion('web.delMaybeCheck')}>{t('set.logout')}</Button>} />
     </SessionContext.Provider>

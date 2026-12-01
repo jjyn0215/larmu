@@ -149,7 +149,6 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
       <div className="web-head">
         <div>
           <h1 id="groups-title" tabIndex={-1}>{t(route.title)}</h1>
-          <p>{t('web.groupsSub')}</p>
         </div>
       </div>
       {groups.status === 'loading' ? <p className="muted" role="status">{t('web.loading')}</p>
@@ -160,7 +159,6 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
             <div className="empty-state">
               <h2 id="no-groups">{t('web.noGroups.title')}</h2>
               <p>{t('web.noGroups.next')}</p>
-              <p className="muted small">{t('web.noGroups.app')} <a href={lang === 'en' ? '/en/support/' : '/support/'}>{t('web.site.android.link')}</a></p>
             </div>
           </section>
         ) : (
@@ -246,15 +244,12 @@ function OwnerNotice({ group, userId, onHandOn }: { group: Group; userId: string
   const pref = `ownerSeen.${userId}.${group.groupId}`;
   const [seen, setSeen] = useState(() => readPref(pref));
   if (!change || group.role !== 'OWNER' || seen === change.at) return null;
-  const name = change.fromDisplayName ?? null;
-  const body = change.reason === 'AUTO_DELETED' ? t('own.newBodyAnon')
-    : change.reason === 'AUTO_LEFT' ? (name ? t('own.newBody', { name }) : t('web.own.leftAnon'))
-    : name ? t('web.own.transferBy', { name }) : t('web.own.transferAnon');
+  // web-simple: the notice is its title and its two buttons (why it came is in the group's history in the app).
   return (
     <div className="note callout owner-note" role="status">
       <Icon name="crown" size={20} />
       <div>
-        <b>{t('own.newB')} </b>{body}
+        <b>{t('own.newB')}</b>
         <div className="note-acts">
           <Button size="sm" onClick={onHandOn}>{t('own.handOn')}</Button>
           <Button size="sm" variant="text" onClick={() => { writePref(pref, change.at); setSeen(change.at); }}>{t('common.ok')}</Button>

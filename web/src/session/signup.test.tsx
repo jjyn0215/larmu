@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { backend, errorBody, renderApp, tokens } from '../test/backend';
+import { backend, errorBody, leftTo, renderApp, tokens } from '../test/backend';
 import '../test/dom';
 import { translate } from '../i18n/strings';
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
@@ -20,9 +20,8 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     renderApp({ fetcher: b.fetcher, tokenSource: source });
     await signIn();
     const panel = (await screen.findByRole('heading', { name: 'Larmu 계정 만들기' })).closest('section')!;
-    expect(within(panel).getByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeTruthy(); // a new account starts free
-    // Web v2 step 5: the name's one line under the field, the terms and privacy policy linked right before the button.
-    expect(within(panel).getByText('모든 그룹에 이 이름이 표시돼요.')).toBeTruthy();
+    // web-simple: the name field, the terms line with its links, and the buttons — no plan line or explanations.
+    expect(within(panel).queryByText(translate('ko', 'plan.freeLine', { devices: 3, ringers: 1, sessions: 1 }))).toBeNull();
     expect(within(panel).getByRole('link', { name: '이용약관' }).getAttribute('href')).toBe('/terms/');
     expect(within(panel).getByRole('link', { name: '개인정보처리방침' }).getAttribute('href')).toBe('/privacy/');
     // In a new tab: leaving would lose the Google sign-in, the name typed here and an invite token kept only in memory (review 2).
@@ -102,7 +101,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
 });
 
 describe('session ended in another browser (S1-d connection point, code name confirmed when S1-d merges)', () => {
-  it('a 401 saying the session was replaced: no “sign in again” dialog, the sign-in page says why', async () => {
+  it('a 401 saying the session was replaced: no “sign in again” dialog; one dialog says why, then the landing (web-simple)', async () => {
     let replaced = false;
     const b = backend({ handle: (s) => (replaced && s.path !== '/sessions/csrf' ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
     window.history.replaceState(null, '', '/groups');
@@ -110,18 +109,18 @@ describe('session ended in another browser (S1-d connection point, code name con
     await screen.findByRole('navigation');
     replaced = true;
     fireEvent.click(screen.getByRole('link', { name: '기기' }));
-    expect(await screen.findByText('다른 브라우저에서 로그인해서 이 브라우저는 로그아웃됐어요. 여기서 다시 로그인하면 그 브라우저가 로그아웃돼요.')).toBeTruthy();
+    const said = await screen.findByRole('alertdialog', { name: '다른 브라우저에서 로그인해 로그아웃됐어요' });
     expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' })).toBeNull();
     await waitFor(() => expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull());
-    // The plan's rule under the reason; the note said before signing in is not repeated.
-    expect(screen.getByText(translate('ko', 'wso.body', { n: 1 }))).toBeTruthy();
-    expect(screen.queryByText(translate('ko', 'wso.loginNote', { n: 1 }))).toBeNull();
+    expect(leftTo).toEqual([]); // not before it was read
+    await act(async () => { fireEvent.click(within(said).getByRole('button', { name: '확인' })); });
+    await waitFor(() => expect(leftTo).toEqual(['/']));
   });
 });
 
 describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `replaced[]` band)', () => {
   // Matched by key (the wording may change): the free plan's one web sign-in before signing in.
-  const NOTE = translate('ko', 'wso.loginNote', { n: 1 });
+  const NOTE = translate('ko', 'web.login.limit', { n: 1 });
   const NAMED = translate('ko', 'wso.replaced', { name: '회사 PC' });
   function signInWith(replaced: unknown) {
     const b = backend({ signedIn: false, webSession: { replaced } });

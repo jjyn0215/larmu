@@ -105,7 +105,6 @@ export function ExportPanel({ api, recent, locked }: { api: ApiClient; recent: R
   return (
     <section className="panel glass" aria-labelledby="exp-h">
       <h2 id="exp-h">{t('data.export')}</h2>
-      <ul className="rules">{(['data.inc1', 'data.inc2', 'data.exc1'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
       {job ? <ExportState job={job} onAgain={again} onRetry={retry} /> : null}
       <Button variant="primary" className="mt" icon="download" disabled={locked || job?.state === 'preparing'} onClick={() => { void start(); }}>{t('data.exportBtn')}</Button>
     </section>

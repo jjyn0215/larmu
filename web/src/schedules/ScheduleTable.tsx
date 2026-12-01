@@ -2,6 +2,7 @@ import { useId } from 'react';
 import type { Alarm, Group } from '../api';
 import { Badge } from '../components/Badge';
 import { IconButton } from '../components/Button';
+import { InfoTip } from '../components/InfoTip';
 import { Switch } from '../components/Switch';
 import { Table, type Column } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
@@ -65,7 +66,9 @@ export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, se
       ),
     },
     { key: 'next', header: t('web.col.next'), className: 'nw', cell: (a) => <NextRing a={a} next={next} planStatus={planStatus} f={f} /> },
-    { key: 'apply', header: t('web.col.apply'), className: 'nw', cell: (a) => <Apply a={a} devices={devices} /> },
+    // The one “ⓘ” left on the screens (web-simple): an apply state is not a record of ringing.
+    { key: 'apply', header: t('web.col.apply'), headerAddon: <InfoTip about={t('web.col.apply')} more="apply">{t('web.applyNote')}</InfoTip>,
+      className: 'nw', cell: (a) => <Apply a={a} devices={devices} /> },
     { key: 'on', header: t('web.col.onJoin'), className: 'nw', cell: (a) => <OnSwitch a={a} onToggle={onToggle} onJoin={onJoin} busy={busy} /> },
     {
       key: 'open', header: t('web.col.open'), hideHeader: true, align: 'end',

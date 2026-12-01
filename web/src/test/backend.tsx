@@ -234,6 +234,9 @@ export function tokens(result: () => string | SignInError = () => 'id-token', di
   return source;
 }
 
+/** Where the app sent the browser (`SessionProvider.leave`, web-simple: the landing after a session ends), newest last. */
+export const leftTo: string[] = [];
+
 export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell, ringingEnv, children, sessionChannel = null, strict = false }: {
   fetcher: typeof fetch; tokenSource?: IdTokenSource; lang?: Lang; shell?: Partial<ShellStatus>; ringingEnv?: RingingEnv; children?: ReactNode;
   /** The other tabs (W13); none unless a test gives one. */
@@ -241,10 +244,11 @@ export function renderApp({ fetcher, tokenSource = tokens(), lang = 'ko', shell,
   /** In <StrictMode>, as main.tsx renders: development mounts, unmounts and mounts every effect once more. */
   strict?: boolean;
 }) {
+  leftTo.length = 0;
   const app = (
     <Providers lang={lang}>
       <ToastProvider>
-        <SessionProvider fetch={fetcher} tokenSource={tokenSource} sessionChannel={sessionChannel}>
+        <SessionProvider fetch={fetcher} tokenSource={tokenSource} sessionChannel={sessionChannel} leave={(url) => { leftTo.push(url); }}>
           <RingingEnvContext.Provider value={ringingEnv ?? null}>
             <AppRoutes />
             {children}
