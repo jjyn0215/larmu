@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -30,6 +32,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -134,6 +137,17 @@ class ComponentsUiTest {
             val clipped = n.boundsInRoot
             assertTrue(clipped.width >= n.size.width - 1f && clipped.height >= n.size.height - 1f, "clipped by a parent: $name ${n.size} → ${clipped.size}")
         }
+    }
+
+    @Test fun dawnBellKeepsItsHandsAndPeachSunAtWelcomeSize() = phone(fontScale = 1f, height = 120f) {
+        setContent { LarmuLogo(28.dp, Modifier.testTag("brand")) }
+        val node = onNodeWithTag("brand")
+        val pixels = node.captureToImage().toPixelMap()
+        assertEquals(56, pixels.width)
+        assertEquals(56, pixels.height)
+        assertEquals(Color(0xFFF6F4FF), pixels[28, 23])
+        assertEquals(Color(0xFFFFD3B0), pixels[28, 38])
+        assertTrue(node.fetchSemanticsNode().accessibleName.isEmpty())
     }
 
     @Test fun controlsAreNamedRoledAndAtLeast48dp() = withLocale("ko") {

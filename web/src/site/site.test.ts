@@ -21,7 +21,7 @@ describe('public site pages', () => {
     }
     expect(html).toContain(`hreflang="x-default" href="${SITE_URL}${pages.find((q) => q.page === p.page && q.lang === 'ko')!.path}"`);
     expect(meta(html, 'property', 'og:url')).toBe(SITE_URL + p.path);
-    expect(meta(html, 'property', 'og:image')).toBe(`${SITE_URL}/site/og-${p.lang}.jpg`);
+    expect(meta(html, 'property', 'og:image')).toBe(`${SITE_URL}/site/og-${p.lang}.jpg?v=dawnbell`);
     expect(html).not.toContain('noindex');
     // Every string filled, nothing inline that the CSP would refuse, nothing of the app.
     expect(html).not.toMatch(/\{\w+\}|\{\{/);

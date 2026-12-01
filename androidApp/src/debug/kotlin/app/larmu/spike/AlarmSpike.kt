@@ -184,7 +184,7 @@ object Spike {
         })
         val ui = PendingIntent.getActivity(context, 9, Intent(context, SpikeAlarmActivity::class.java).putExtra("case", case).putExtra("source", "notification"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Larmu Spike")
+        return Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_dawn_bell_notification).setContentTitle("Larmu Spike")
             .setContentText("$text · $case").setCategory(Notification.CATEGORY_ALARM).setOngoing(true).setContentIntent(ui).setFullScreenIntent(ui, true)
     }
 
