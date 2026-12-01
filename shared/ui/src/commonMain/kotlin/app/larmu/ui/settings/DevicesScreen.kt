@@ -239,6 +239,7 @@ private fun KindIcon(kind: DeviceKind) = Icon(when (kind) {
     DeviceKind.PHONE -> LarmuIcons.phone
     DeviceKind.TABLET -> LarmuIcons.tablet
     DeviceKind.WEB -> LarmuIcons.globe
+    DeviceKind.DESKTOP -> LarmuIcons.keyboard // the PC app (M10)
 }, contentDescription = null, size = 22.dp)
 
 @Composable

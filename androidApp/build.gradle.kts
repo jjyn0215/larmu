@@ -71,6 +71,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":shared")); implementation(project(":shared:storage")); implementation(project(":shared:client")); implementation(project(":shared:ui"))
     implementation(project(":shared:engine")) // M10 L1: EngineCore, engine ports and the server contract, shared with the desktop app
+    implementation(project(":shared:appcore")) // M10 L5: the engine state as the shared screens show it, shared with the desktop app
     implementation(compose.material3); implementation(libs.activity.compose)
     implementation(libs.sqldelight.android.driver)
     implementation(libs.work.runtime)

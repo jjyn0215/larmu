@@ -33,7 +33,7 @@ data class DeviceOverview(
     val webSessionLimit: Int? = null,
 )
 
-enum class DeviceKind { PHONE, TABLET, WEB }
+enum class DeviceKind { PHONE, TABLET, WEB, DESKTOP }
 
 /**
  * One device. [offPending]: turned off here, the server not told yet. [pendingAlarms]/[failedAlarms]: alarms not applied

@@ -8,4 +8,5 @@ val enableIos = providers.gradleProperty("enableIos").getOrElse("false").toBoole
 val enableDesktop = providers.gradleProperty("enableDesktop").getOrElse(enableAndroid.toString()).toBoolean()
 if (enableAndroid) include(":androidApp")
 if (enableAndroid || enableIos || enableDesktop) include(":shared:storage")
-if (enableAndroid || enableDesktop) include(":shared:ui", ":shared:engine")
+if (enableAndroid || enableDesktop) include(":shared:ui", ":shared:engine", ":shared:appcore")
+if (enableDesktop) include(":desktopApp")

@@ -110,10 +110,10 @@ class PushRegistration(context: Context, private val network: AndroidNetwork.Gra
  * for a group is validated against (PRD 7.3: 탈퇴/재가입 격리; a group not listed is not mine). In the app's preferences, per
  * account; a full group list replaces it.
  */
-class MembershipEpochs(context: Context) {
+class MembershipEpochs(context: Context) : Memberships {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    @Synchronized fun epochs(userId: String): Map<String, Long> = prefs.getString(userId, null)?.let { text ->
+    @Synchronized override fun epochs(userId: String): Map<String, Long> = prefs.getString(userId, null)?.let { text ->
         runCatching { Json.parseToJsonElement(text).jsonObject.mapValues { it.value.jsonPrimitive.content.toLong() } }.getOrNull()
     }.orEmpty()
 
@@ -121,22 +121,22 @@ class MembershipEpochs(context: Context) {
     @Synchronized fun replace(userId: String, epochs: Map<String, Long>) = write(userId, epochs)
 
     /** All of the account's groups as a full list says them: their epochs, and their names for the alarms list (I3-5). */
-    @Synchronized fun replaceGroups(userId: String, groups: List<app.larmu.shared.protocol.GroupDto>) {
+    @Synchronized override fun replaceGroups(userId: String, groups: List<app.larmu.shared.protocol.GroupDto>) {
         write(userId, groups.associate { it.groupId to it.membershipEpoch })
         prefs.edit().putString(namesKey(userId), kotlinx.serialization.json.JsonObject(groups.associate { it.groupId to JsonPrimitive(it.name) }).toString()).commit()
     }
 
     /** The account's groups' names as the server last said them (empty before the first list). */
-    @Synchronized fun names(userId: String): Map<String, String> = prefs.getString(namesKey(userId), null)?.let { text ->
+    @Synchronized override fun names(userId: String): Map<String, String> = prefs.getString(namesKey(userId), null)?.let { text ->
         runCatching { Json.parseToJsonElement(text).jsonObject.mapValues { it.value.jsonPrimitive.content } }.getOrNull()
     }.orEmpty()
 
     private fun namesKey(userId: String) = "$userId:names"
 
     /** One group read again. */
-    @Synchronized fun put(userId: String, groupId: String, epoch: Long) = write(userId, epochs(userId) + (groupId to epoch))
+    @Synchronized override fun put(userId: String, groupId: String, epoch: Long) = write(userId, epochs(userId) + (groupId to epoch))
 
-    @Synchronized fun clear(userId: String) { prefs.edit().remove(userId).remove(namesKey(userId)).commit() }
+    @Synchronized override fun clear(userId: String) { prefs.edit().remove(userId).remove(namesKey(userId)).commit() }
 
     private fun write(userId: String, epochs: Map<String, Long>) {
         prefs.edit().putString(userId, kotlinx.serialization.json.JsonObject(epochs.mapValues { JsonPrimitive(it.value.toString()) }).toString()).commit()

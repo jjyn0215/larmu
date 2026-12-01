@@ -1,8 +1,5 @@
 package app.larmu.net
 
-import android.content.Context
-import android.content.res.Configuration
-import android.os.Build
 import app.larmu.client.ApiResult
 import app.larmu.client.newIdempotencyKey
 import app.larmu.shared.protocol.DeviceDto
@@ -21,19 +18,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 기기 on Android (I1, FR-004). Signed out: this installation only. Signed in: `GET /devices` (the client's fenced read, its
+ * 기기 (I1, FR-004), on Android and the desktop (M10 L9: moved from androidApp; [thisDevice] is the platform's own row). Signed out: this installation only. Signed in: `GET /devices` (the client's fenced read, its
  * receiving stored in the account's ledger under the fence) — the plan's `alarmDeviceLimit`, alarm devices first with this one
  * at the top, browsers last. Turning one on is `PATCH /devices/{id}` within the limit (online; 422 says turn one off). Turning
  * one off is a revocation (FR-025, design/final 철회 outbox): off here at once, queued in the ledger (`DEVICE_RECEIVE_OFF`), sent
  * first and ended only with its answer — offline it waits ([DeviceWrite.Queued]) and the row says so. A browser's 이 브라우저에서
  * 울리기 goes off with `PUT /devices/{id}/ringer` (online). What the engine rings for the account follows with the sync (I3).
  */
-class AndroidDevicesPort(context: Context, private val network: AndroidNetwork.Graph) : DevicesPort {
-    private val thisDevice = thisDevice(context.applicationContext)
+class AccountDevicesPort(private val thisDevice: DeviceRow, private val network: AppGraph) : DevicesPort {
     private val state = MutableStateFlow<DeviceOverview?>(local())
     override val devices: StateFlow<DeviceOverview?> = state.asStateFlow()
     /** The last server list, kept to show a queued off at once; dropped with the account. */
@@ -109,7 +107,7 @@ class AndroidDevicesPort(context: Context, private val network: AndroidNetwork.G
     private fun DeviceDto.row(offPending: Boolean) = DeviceRow(
         id = deviceId,
         name = displayName ?: if (current) thisDevice.name else platform.name.lowercase().replaceFirstChar { it.uppercase() },
-        kind = when { platform == Platform.WEB -> DeviceKind.WEB; current -> thisDevice.kind; else -> DeviceKind.PHONE },
+        kind = when { platform == Platform.WEB -> DeviceKind.WEB; current -> thisDevice.kind; platform == Platform.DESKTOP -> DeviceKind.DESKTOP; else -> DeviceKind.PHONE },
         os = osVersion,
         lastSeen = lastSeenAt,
         current = current,
@@ -125,11 +123,5 @@ class AndroidDevicesPort(context: Context, private val network: AndroidNetwork.G
         const val FREE_DEVICES = 3
         const val FREE_RINGERS = 1
         const val FREE_WEB_SESSIONS = 1
-
-        fun thisDevice(context: Context): DeviceRow {
-            val c = context.resources.configuration
-            val tablet = c.smallestScreenWidthDp >= 600 || c.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK >= Configuration.SCREENLAYOUT_SIZE_LARGE
-            return DeviceRow("this", Build.MODEL, if (tablet) DeviceKind.TABLET else DeviceKind.PHONE, "Android ${Build.VERSION.RELEASE}", current = true, receiving = true)
-        }
     }
 }

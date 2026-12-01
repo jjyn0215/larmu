@@ -12,9 +12,11 @@ import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.ScheduleDraft
 import app.larmu.ui.platform.ScheduleSave
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
-import java.util.UUID
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 /**
  * A group alarm's schedule on Android (I1, I3-5): online the server takes it — `POST /alarms` for a new one in the group,
@@ -25,7 +27,7 @@ import java.util.UUID
  * refused so is sent again when the role comes back, ROLE_CHANGED). A kept comparison is a kept draft too: 다시 편집 opens the
  * editor on it and its save goes on its original base (DraftPolicy.reedit) — a 409 again compares again.
  */
-class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : GroupSchedulePort {
+class AccountGroupSchedulePort(private val network: AppGraph) : GroupSchedulePort {
     override suspend fun draft(alarmId: String): ScheduleDraft? = withContext(Dispatchers.IO) {
         val s = network.store.session.value ?: return@withContext null
         network.ledger.draft(s.userId, alarmId)?.takeIf { it.scope == AlarmScope.GROUP }
@@ -73,7 +75,7 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
         val now = Clock.System.now()
         val kept = alarmId?.let { network.ledger.draft(userId, it) }?.takeIf { it.scope == AlarmScope.GROUP }
         val draft = kept?.let { DraftPolicy.reedit(it, content, key, now) } ?: if (alarmId == null) {
-            DraftPolicy.start(UUID.randomUUID().toString(), null, content, key, now, scope = AlarmScope.GROUP, groupId = groupId)
+            DraftPolicy.start(newAlarmId(), null, content, key, now, scope = AlarmScope.GROUP, groupId = groupId)
         } else {
             started(userId, alarmId, content, key, now, baseRevision, base) ?: return ScheduleSave.Failed
         }
@@ -99,3 +101,7 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
         const val REVISION_CONFLICT = "REVISION_CONFLICT"
     }
 }
+
+/** A new alarm's ID: a random UUID in its canonical lowercase form (java.util.UUID's, in common code). */
+@OptIn(ExperimentalUuidApi::class)
+internal fun newAlarmId(): String = Uuid.random().toString()

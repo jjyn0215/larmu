@@ -32,31 +32,33 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object AndroidNetwork {
     class Graph(
-        val context: Context, val http: HttpClient, val store: SessionStore, val account: AccountCore, val api: LarmuApi, val tokens: IdTokenSource,
-        val ledger: AccountLedger, private val senders: (String) -> OutboxSender, channel: PushChannel,
-    ) {
+        val context: Context, val http: HttpClient, override val store: SessionStore, override val account: AccountCore, override val api: LarmuApi,
+        override val tokens: IdTokenSource, override val ledger: AccountLedger, private val senders: (String) -> OutboxSender, channel: PushChannel,
+    ) : AppGraph {
+        /** The engine for the shared message handling and sync (M10 L9). */
+        override val engine: app.larmu.engine.EngineAccess = app.larmu.engine.EngineHost.access(context)
         /** Process-lifetime work of the ports (state derived from the session); IO: ledger reads wait for the engine thread. */
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        override val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /**
          * Sends the signed-in account's queued rows now (offs first, design/final 철회 outbox); [resume] also brings offs waiting
          * out a backoff forward (sign-in, back online, back to the app). Null signed out. One sender per account (P9).
          */
-        suspend fun flush(resume: Boolean = false): OutboxSender.Report? = withContext(Dispatchers.IO) {
+        override suspend fun flush(resume: Boolean): OutboxSender.Report? = withContext(Dispatchers.IO) {
             val userId = store.session.value?.userId ?: return@withContext null
             val sender = senders(userId)
             runCatching { if (resume) sender.resume() else sender.flush() }.getOrNull()
         }
 
         /** [flush] without waiting (after an off was queued, the app came back); what the answers changed is shown. */
-        fun send(resume: Boolean = false) { scope.launch { flush(resume)?.let { if (it.sent > 0 || it.ended > 0) shown() } } }
+        override fun send(resume: Boolean) { scope.launch { flush(resume)?.let { if (it.sent > 0 || it.ended > 0) shown() } } }
 
         /**
          * I3-4: the signed-in account brought up to date without waiting (signed in, back in the app, back online) — its queued
          * rows first (offs first, those waiting out a backoff too), then the sync (the snapshot first if there is no cursor yet),
          * then what the sync queued (its ACKs, the revisions held). A sync that fails is left to WorkManager, once there is a network.
          */
-        fun sync() {
+        override fun sync() {
             scope.launch {
                 if (store.session.value == null) return@launch
                 flush(resume = true)
@@ -68,27 +70,21 @@ object AndroidNetwork {
         }
 
         /** What the sync, a message or a write's answer changed reaches the screens that are open (the alarms list). */
-        fun shown() = app.larmu.ui.AndroidAlarmsPort.get(context).refresh()
+        override fun shown() = app.larmu.ui.AndroidAlarmsPort.get(context).refresh()
 
         /** I2: membership epochs for message validation, the FCM address, incoming messages and the REST fetch. */
-        val memberships = MembershipEpochs(context)
+        override val memberships = MembershipEpochs(context)
         val push = PushRegistration(context, this, channel)
         val receiver: PushReceiver by lazy { PushReceiver(context, this) }
-        val fetcher: SyncFetcher by lazy { SyncFetcher(this) }
-
-        /** The account's groups read again for their membership epochs (I2 review M2: a message of a group joined elsewhere). */
-        suspend fun refreshMemberships(userId: String): Boolean {
-            val list = (api.groups() as? app.larmu.client.ApiResult.Ok)?.value ?: return false
-            if (store.session.value?.userId != userId) return false
-            memberships.replaceGroups(userId, list.groups)
-            return true
-        }
+        /** M10 L9: the shared message checks and sync (the desktop runs the same). */
+        val messages: MessageHandler by lazy { MessageHandler(this) }
+        override val fetcher: SyncFetcher by lazy { SyncFetcher(this, messages) }
 
         /** S1-d5: why the account ended here without this device asking, until the person was told (AccountPort.ended). */
         val ended = MutableStateFlow<AccountEnd?>(null)
 
         /** This device's session with [token] was ended elsewhere: the account ends here and the reason is kept to tell. */
-        suspend fun revokedHere(token: String, reason: String?): Boolean = account.revokedHere(token, reason)
+        override suspend fun revokedHere(token: String, reason: String?): Boolean = account.revokedHere(token, reason)
 
         /** What follows the end of an account here, whoever ended it ([AccountCore.endHere]). */
         internal fun ended(userId: String) {

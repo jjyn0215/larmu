@@ -1,9 +1,7 @@
 package app.larmu.ui
 
-import android.content.Context
 import app.larmu.storage.JoinWish
 import app.larmu.engine.EngineCore
-import app.larmu.engine.EngineHost
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.ui.platform.ConsentState
@@ -11,8 +9,6 @@ import app.larmu.ui.platform.GroupAlarmEdit
 import app.larmu.ui.platform.MySettings
 import app.larmu.ui.platform.ParticipationPort
 import app.larmu.ui.platform.ParticipationResult
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 
 /**
  * My part in a group alarm on the engine thread (A4). What the device decides alone applies at once: a revoke, leaving
@@ -20,9 +16,14 @@ import kotlin.coroutines.resume
  * and a new consent are the server's (`PUT participation`): queued (저장 대기, online or not) and applied with its answer; without
  * an account there is none to write to: [ParticipationResult.NeedsConnection], nothing of that save applied. Refused for good,
  * the server's value just stands: no reason in its refusals is the person's to act on (README). Every change republishes the alarms.
+ * M10 L9: shared by Android and the desktop.
  */
-class AndroidParticipationPort(context: Context, private val alarms: AndroidAlarmsPort) : ParticipationPort {
-    private val context = context.applicationContext
+class EngineParticipationPort(
+    private val engine: EngineRunner,
+    private val alarms: AlarmsPublisher,
+    /** The account's group names as the last full group list had them (empty signed out). */
+    private val groupNames: () -> Map<String, String>,
+) : ParticipationPort {
 
     override suspend fun groupAlarm(alarmId: String): GroupAlarmEdit? = onEngine { core -> core.groupAlarm(alarmId)?.toEdit()?.named() }
 
@@ -82,51 +83,7 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
     }
 
     /** Its group's name as the last full group list had it (I3-5, as the alarm list's cards); empty before one was read. */
-    private fun GroupAlarmEdit.named(): GroupAlarmEdit {
-        val userId = app.larmu.net.SessionStore.get(context).session.value?.userId ?: return this
-        return copy(groupName = app.larmu.net.MembershipEpochs(context).names(userId)[groupId].orEmpty())
-    }
+    private fun GroupAlarmEdit.named(): GroupAlarmEdit = copy(groupName = groupNames()[groupId].orEmpty())
 
-    /** Runs [block] on the engine thread; null when it failed (logged by the host). */
-    private suspend fun <T> onEngine(block: (EngineCore) -> T): T? = suspendCancellableCoroutine { cont ->
-        EngineHost.get(context).submit(onError = { cont.resume(null) }) { core -> cont.resume(block(core)) }
-    }
-}
-
-/**
- * Where each consent stands (s1-verification 10): a provisional grant first (it goes after any unsent revoke), then an unsent
- * revoke, a refused re-consent, the confirmed value. A scope reaches the group only while its consent is on here.
- */
-fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
-    val c = consent
-    val wish = wanted // EngineCore lives in :shared:engine (M10 L1): a local copy for the smart cast
-    val states = ActionType.entries.associateWith { t ->
-        when {
-            t in c.pendingGrant?.types.orEmpty() -> ConsentState.PROVISIONAL
-            t in c.pendingRevoke -> ConsentState.REVOKING
-            t in c.unmet -> ConsentState.NOT_APPLIED
-            c.confirmed.allows(t) -> ConsentState.ON
-            else -> ConsentState.OFF
-        }
-    }
-    fun on(t: ActionType) = states[t] == ConsentState.ON || states[t] == ConsentState.PROVISIONAL
-    // What was chosen last, while it waits for the server: the next save starts from it.
-    fun scope(t: ActionType) = when {
-        !on(t) -> ActionScope.SELF_DEVICES
-        wish?.optedIn == true -> wish.scope(t)
-        c.allows(t) -> c.confirmed.scope(t)
-        else -> ActionScope.SELF_DEVICES
-    }
-    val rule = definition.schedule.rule
-    return GroupAlarmEdit(
-        alarmId = definition.id,
-        groupName = "", // the server's group list (I1–I3)
-        title = definition.title,
-        rule = rule,
-        revision = definition.revision,
-        mine = MySettings(optedIn, scope(ActionType.DISMISS), scope(ActionType.SNOOZE), on(ActionType.DISMISS), on(ActionType.SNOOZE),
-            wish?.snoozeMinutes ?: c.confirmed.snoozeMinutes, mode.style()),
-        consent = states,
-        groupId = definition.groupId.orEmpty(),
-    )
+    private suspend fun <T> onEngine(block: (EngineCore) -> T): T? = engine.onEngine(block)
 }

@@ -29,19 +29,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The account's groups on Android (I1) over [app.larmu.client.LarmuApi] — every read and write is the server's (D1–D3).
+ * The account's groups (I1; M10 L9: shared by Android and the desktop) over [app.larmu.client.LarmuApi] — every read and write is the server's (D1–D3).
  * Signed out every call answers [GroupResult.SignedOut]; no answer is [GroupResult.NeedsConnection]. The display name a
  * group or an invite shows is the account's one name (D3): changed with `PATCH /account/profile` first when it differs.
  * Turning response sharing off is a revocation (FR-025, design/final 철회 outbox): off here at once, queued in the account's
  * ledger (`SHARE_OFF`), sent first and ended only with its answer; the sharing a group shows is that queued off, else the
  * server's value as last read (kept in the ledger, only a newer share revision replaces it). Turning it on is online.
  */
-class AndroidGroupsPort(private val network: AndroidNetwork.Graph) : GroupsPort {
+class AccountGroupsPort(private val network: AppGraph) : GroupsPort {
     private val api get() = network.api
     private val state = MutableStateFlow<List<GroupSummary>?>(if (network.store.session.value == null) emptyList() else null)
     override val groups: StateFlow<List<GroupSummary>?> = state.asStateFlow()
