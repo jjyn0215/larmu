@@ -96,6 +96,7 @@ class App(
     val keys = config.keys
     val limiter = RateLimiter(this.clock)
     val hub = SyncHub()
+    val pairingWaits = PairingWaits(config.maxPairingWaits)
 }
 
 /** Response captured for an Idempotency-Key receipt. */

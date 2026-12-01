@@ -3,6 +3,7 @@ package app.larmu.server.worker
 import app.larmu.server.db.sqlUpdate
 import app.larmu.server.service.App
 import app.larmu.server.service.Rights
+import app.larmu.server.service.expirePairings
 import app.larmu.server.service.sealLegacyReceipts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -17,7 +18,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Background maintenance in the same JVM: rights jobs, revocation-journal export and retention (PRD 5.3: 기록 30일, 로그/감사 90일,
- * 90일 미접속 기기 비활성화; PRD 7.2: receipt 30일). Every statement is batch-limited to keep transactions short.
+ * 90일 미접속 기기 비활성화; PRD 7.2: receipt 30일; M10 QR 페어링 24시간). Every statement is batch-limited to keep transactions short.
  */
 class Housekeeping(
     private val app: App,
@@ -78,7 +79,9 @@ class Housekeeping(
                 ) + sqlUpdate("DELETE FROM devices WHERE platform = 'WEB' AND revoked_at < ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.device_id = devices.id)", now - 30.days),
             )
         }
-        val changed = counts.filterValues { it > 0 }
+        // M10 QR sign-in: open pairings past their two minutes end as EXPIRED (audited), rows go 24 hours after they were made.
+        val (pairingsExpired, pairingsDeleted) = app.db.tx { expirePairings(app) }
+        val changed = (counts + mapOf("pairingsExpired" to pairingsExpired, "pairingsDeleted" to pairingsDeleted)).filterValues { it > 0 }
         if (changed.isNotEmpty() || metrics != null) log.info("housekeeping {} worker[{}] sse={}", changed, metrics, app.hub.connections.get())
     }
 

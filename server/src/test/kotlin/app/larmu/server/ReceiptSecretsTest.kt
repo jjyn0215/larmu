@@ -189,6 +189,10 @@ class ReceiptSecretsTest {
     @Test fun secretLikeProtocolFieldsAreSealedOrAllowed() {
         val allowed = mapOf(
             "ApiError.code" to "error code, not a secret; a failed write rolls back and leaves no receipt",
+            // M10 QR sign-in: POST /pairings has no session, so no Idempotency-Key receipt — its answer is never stored.
+            "PairingCreated.pollSecret" to "answer of POST /pairings (no session, no receipt); the server keeps its SHA-256 only",
+            "PairingCreated.code" to "answer of POST /pairings (no receipt); two digits shown on the PC, not a secret alone",
+            "PairingApprove.code" to "request field: a receipt keeps the request's hash, never its body",
         )
         val found = secretLikeFields(protocolDescriptors())
         assertTrue("InviteCreated.token" in found && "JobAccepted.statusToken" in found && "ApiError.code" in found, "scan found: $found")

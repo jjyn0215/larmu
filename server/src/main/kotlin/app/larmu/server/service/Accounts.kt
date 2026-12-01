@@ -3,6 +3,7 @@ package app.larmu.server.service
 import app.larmu.server.Crypto
 import app.larmu.server.auth.VerifiedIdentity
 import app.larmu.server.db.Devices
+import app.larmu.server.db.Receipts
 import app.larmu.server.db.Sessions
 import app.larmu.server.db.Users
 import app.larmu.server.db.sqlQuery
@@ -12,6 +13,7 @@ import app.larmu.server.db.instant
 import app.larmu.server.http.ApiException
 import app.larmu.server.http.badRequest
 import app.larmu.server.http.conflict
+import app.larmu.server.http.encode
 import app.larmu.server.http.forbidden
 import app.larmu.server.http.notFound
 import app.larmu.server.http.policy
@@ -56,6 +58,7 @@ import org.jetbrains.exposed.sql.update
 import java.util.Locale
 import java.util.UUID
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
 enum class SessionKind { NATIVE, WEB }
@@ -82,6 +85,9 @@ object SessionPolicy {
     /** Rights endpoints need a Google sign-in (auth_time) at most this old; refreshing a token never extends it. */
     val REAUTH_WINDOW = 10.minutes
     val TOUCH_INTERVAL = 5.minutes
+    /** U14: how long a refreshed (old) token may still replay its own refresh answer (same Idempotency-Key), nothing else. */
+    val REFRESH_REPLAY_WINDOW = 2.minutes
+    const val REFRESH_PER_HOUR = 10
 }
 
 private val INSTALLATION = Regex("[A-Za-z0-9._-]{8,128}")
@@ -108,6 +114,40 @@ fun ResultRow.toDeviceDto(currentDevice: UUID?) = DeviceDto(
 private fun capabilitiesJson(list: List<String>): String {
     require(list.size <= 32 && list.all { it.length in 1..64 }) { "capabilities" }
     return ProtocolJson.strict.encodeToString(ListSerializer(String.serializer()), list)
+}
+
+/** The G3 rule without the 400: a sign-in ignores a name it cannot store (S1-d3). */
+fun deviceNameOrNull(name: String): String? {
+    val trimmed = name.trim()
+    if (trimmed.codePointCount(0, trimmed.length) !in 1..40) return null
+    return trimmed.takeIf { it.codePoints().allMatch { c -> Character.getType(c).toByte() !in REFUSED_IN_NAMES } }
+}
+
+/**
+ * One native sign-in's device fields, validated ([of]): installation ID shape, plan algorithm and schema version, capabilities,
+ * the bounded version strings and the G3 name.
+ */
+class DeviceLogin private constructor(
+    val installationId: String, val platform: Platform, val capabilitiesJson: String, val engineVersion: String?, val planAlgorithmVersion: Int,
+    val tzdbVersion: String?, val schemaVersion: Int, val appVersion: String?, val osVersion: String?, val displayName: String?,
+    val alarmEnabled: Boolean?, val pushToken: String?, val pushEnvironment: String?,
+) {
+    fun withAlarm(alarmEnabled: Boolean) = DeviceLogin(installationId, platform, capabilitiesJson, engineVersion, planAlgorithmVersion, tzdbVersion,
+        schemaVersion, appVersion, osVersion, displayName, alarmEnabled, pushToken, pushEnvironment)
+
+    companion object {
+        fun of(installationId: String, platform: Platform, capabilities: List<String>, engineVersion: String?, planAlgorithmVersion: Int,
+               tzdbVersion: String?, schemaVersion: Int, appVersion: String?, osVersion: String?, displayName: String?, strictName: Boolean,
+               alarmEnabled: Boolean?, pushToken: String?, pushEnvironment: String?): DeviceLogin {
+            if (!INSTALLATION.matches(installationId)) badRequest("INVALID_INSTALLATION_ID")
+            if (planAlgorithmVersion != OccurrenceId.PLAN_ALGORITHM_VERSION) policy("PLAN_ALGORITHM_UNSUPPORTED")
+            if (schemaVersion < 1) policy("SCHEMA_UNSUPPORTED")
+            // G3: `POST /devices` refuses a name it cannot store (400); a PC's pairing request goes on without it (S1-d3 rule).
+            val name = displayName?.let { deviceNameOrNull(it) ?: if (strictName) badRequest("INVALID_DEVICE_NAME") else null }
+            return DeviceLogin(installationId, platform, capabilitiesJson(capabilities), engineVersion?.take(64), planAlgorithmVersion, tzdbVersion?.take(32),
+                schemaVersion, appVersion?.take(64), osVersion?.take(64), name, alarmEnabled, pushToken, pushEnvironment)
+        }
+    }
 }
 
 /** Unicode general categories a device name may not contain (G3, S1-d3 review): Cc, Cf, Zl, Zp and unpaired surrogates (Cs). */
@@ -224,75 +264,87 @@ class Accounts(private val app: App) {
         }
     }
 
-    private fun Transaction.newSession(userId: UUID, deviceId: UUID, kind: SessionKind, epoch: Long, accountEpoch: Long, now: Instant): Pair<UUID, String> {
+    private fun Transaction.newSession(userId: UUID, deviceId: UUID, kind: SessionKind, epoch: Long, accountEpoch: Long, now: Instant,
+                                       reauthAt: Instant? = null): Pair<UUID, String> {
         val token = "las_" + Crypto.token(32)
         val id = UUID.randomUUID()
         Sessions.insert {
             it[Sessions.id] = id; it[Sessions.userId] = userId; it[Sessions.deviceId] = deviceId; it[Sessions.kind] = kind.name
             it[tokenHash] = Crypto.sha256Hex(token); it[sessionEpoch] = epoch; it[Sessions.accountEpoch] = accountEpoch
-            it[createdAt] = now; it[lastUsedAt] = now
+            it[createdAt] = now; it[lastUsedAt] = now; it[Sessions.reauthAt] = reauthAt
             it[expiresAt] = now + if (kind == SessionKind.NATIVE) SessionPolicy.NATIVE_TTL else SessionPolicy.WEB_TTL
         }
         return id to token
     }
 
     /**
-     * POST /devices: installation login. The same (user, installationId) is the same device (idempotent), every login is a
-     * new sessionEpoch and the previous session of that device is revoked. Active alarm devices are counted under the user
-     * row lock, so concurrent registrations cannot exceed the plan's limit (FR-004 422 DEVICE_LIMIT_EXCEEDED, 자동 축출 없음).
-     * A device already receiving keeps receiving on re-login even when the account is above a lowered limit (S1-d). An absent
-     * alarmEnabled keeps the stored value, off for a new or removed installation (S1-d4); only switching on counts against the plan.
+     * POST /devices: installation login with a Google identity. The device rules are [loginDevice]'s, shared with the QR sign-in
+     * of a PC ([Pairings.complete]).
      */
     suspend fun registerDevice(req: DeviceRegistration, ip: String, requestId: String): DeviceLoginResponse {
         limitIp(ip, "login")
         val identity = app.verifier.verify(req.idToken)
         requireGoogle(identity)
         if (req.platform == Platform.WEB) badRequest("USE_WEB_SESSION")
-        if (!INSTALLATION.matches(req.installationId)) badRequest("INVALID_INSTALLATION_ID")
-        if (req.planAlgorithmVersion != OccurrenceId.PLAN_ALGORITHM_VERSION) policy("PLAN_ALGORITHM_UNSUPPORTED")
-        if (req.schemaVersion < 1) policy("SCHEMA_UNSUPPORTED")
-        val name = req.displayName?.let { validDeviceName(it) }
-        val caps = capabilitiesJson(req.capabilities)
-        val now = clock.now()
-        return app.db.tx {
-            val user = activeUserBySubject(identity.subject)
-            val userId = user[Users.id]
-            val existing = Devices.selectAll().where { (Devices.userId eq userId) and (Devices.installationId eq req.installationId) }.forUpdate().singleOrNull()
-            if (existing != null && existing[Devices.platform] != req.platform.name) conflict("PLATFORM_MISMATCH")
-            val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
-            val alarm = req.alarmEnabled ?: wasAlarm
-            if (alarm && !wasAlarm && countAlarmDevices(userId, existing?.get(Devices.id)) >= entitlements(app, userId).alarmDevices) {
-                policy("DEVICE_LIMIT_EXCEEDED")
-            }
-            val deviceId = existing?.get(Devices.id) ?: UUID.randomUUID()
-            val epoch = (existing?.get(Devices.sessionEpoch) ?: 0) + 1
-            if (existing == null) {
-                Devices.insert {
-                    it[id] = deviceId; it[Devices.userId] = userId; it[installationId] = req.installationId; it[platform] = req.platform.name
-                    it[alarmEnabled] = alarm; it[capabilities] = caps; it[engineVersion] = req.engineVersion?.take(64)
-                    it[planAlgorithmVersion] = req.planAlgorithmVersion; it[tzdbVersion] = req.tzdbVersion?.take(32); it[schemaVersion] = req.schemaVersion
-                    it[appVersion] = req.appVersion?.take(64); it[osVersion] = req.osVersion?.take(64); it[sessionEpoch] = epoch
-                    it[displayName] = name; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
-                }
-            } else {
-                Sessions.update({ (Sessions.deviceId eq deviceId) and Sessions.revokedAt.isNull() }) { it[revokedAt] = now }
-                Devices.update({ Devices.id eq deviceId }) {
-                    it[alarmEnabled] = alarm; it[capabilities] = caps; it[engineVersion] = req.engineVersion?.take(64)
-                    it[planAlgorithmVersion] = req.planAlgorithmVersion; it[tzdbVersion] = req.tzdbVersion?.take(32); it[schemaVersion] = req.schemaVersion
-                    it[appVersion] = req.appVersion?.take(64); it[osVersion] = req.osVersion?.take(64); it[sessionEpoch] = epoch
-                    // A re-login without a name keeps the stored one (G3).
-                    if (name != null) it[displayName] = name
-                    it[revokedAt] = null; it[lastSeenAt] = now; it[updatedAt] = now
-                }
-            }
-            if (req.pushToken != null) assignPushToken(deviceId, req.pushToken, req.pushEnvironment)
-            val (_, token) = newSession(userId, deviceId, SessionKind.NATIVE, epoch, user[Users.accountEpoch], now)
-            notifyUserDevices(userId)
-            audit(app, requestId, "DEVICE_LOGIN", userId, "device", deviceId.toString(), if (existing == null) "CREATED" else "REUSED")
-            val device = Devices.selectAll().where { Devices.id eq deviceId }.single().toDeviceDto(deviceId)
-            DeviceLoginResponse(device, SessionGrant(userId.toString(), deviceId.toString(), token, epoch, now + SessionPolicy.NATIVE_TTL))
-        }
+        val login = DeviceLogin.of(req.installationId, req.platform, req.capabilities, req.engineVersion, req.planAlgorithmVersion, req.tzdbVersion,
+            req.schemaVersion, req.appVersion, req.osVersion, req.displayName, strictName = true, req.alarmEnabled, req.pushToken, req.pushEnvironment)
+        return app.db.tx { loginDevice(activeUserBySubject(identity.subject), login, requestId) }
     }
+
+    /**
+     * The device side of every native sign-in (`POST /devices`, the QR completion): the same (user, installationId) is the same
+     * device (idempotent), every login is a new sessionEpoch and the previous session of that device is revoked. Active alarm
+     * devices are counted under the user row lock ([user] is read FOR UPDATE by the caller), so concurrent sign-ins cannot exceed
+     * the plan's limit (FR-004 422 DEVICE_LIMIT_EXCEEDED, 자동 축출 없음). A device already receiving keeps receiving on re-login
+     * even when the account is above a lowered limit (S1-d). An absent alarmEnabled keeps the stored value, off for a new or
+     * removed installation (S1-d4); only switching on counts against the plan. [overLimitSignsInOff]: instead of 422, sign in
+     * without receiving (the QR completion, whose approval already passed the check: a race must not throw the approval away).
+     */
+    fun Transaction.loginDevice(user: ResultRow, login: DeviceLogin, requestId: String, overLimitSignsInOff: Boolean = false): DeviceLoginResponse {
+        val now = clock.now()
+        val userId = user[Users.id]
+        val existing = Devices.selectAll().where { (Devices.userId eq userId) and (Devices.installationId eq login.installationId) }.forUpdate().singleOrNull()
+        if (existing != null && existing[Devices.platform] != login.platform.name) conflict("PLATFORM_MISMATCH")
+        val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
+        var alarm = login.alarmEnabled ?: wasAlarm
+        if (alarm && !wasAlarm && !alarmSlotFree(userId, existing?.get(Devices.id))) {
+            if (overLimitSignsInOff) alarm = false else policy("DEVICE_LIMIT_EXCEEDED")
+        }
+        val deviceId = existing?.get(Devices.id) ?: UUID.randomUUID()
+        val epoch = (existing?.get(Devices.sessionEpoch) ?: 0) + 1
+        if (existing == null) {
+            Devices.insert {
+                it[id] = deviceId; it[Devices.userId] = userId; it[installationId] = login.installationId; it[platform] = login.platform.name
+                it[alarmEnabled] = alarm; it[capabilities] = login.capabilitiesJson; it[engineVersion] = login.engineVersion
+                it[planAlgorithmVersion] = login.planAlgorithmVersion; it[tzdbVersion] = login.tzdbVersion; it[schemaVersion] = login.schemaVersion
+                it[appVersion] = login.appVersion; it[osVersion] = login.osVersion; it[sessionEpoch] = epoch
+                it[displayName] = login.displayName; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
+            }
+        } else {
+            Sessions.update({ (Sessions.deviceId eq deviceId) and Sessions.revokedAt.isNull() }) { it[revokedAt] = now }
+            Devices.update({ Devices.id eq deviceId }) {
+                it[alarmEnabled] = alarm; it[capabilities] = login.capabilitiesJson; it[engineVersion] = login.engineVersion
+                it[planAlgorithmVersion] = login.planAlgorithmVersion; it[tzdbVersion] = login.tzdbVersion; it[schemaVersion] = login.schemaVersion
+                it[appVersion] = login.appVersion; it[osVersion] = login.osVersion; it[sessionEpoch] = epoch
+                // A re-login without a name keeps the stored one (G3).
+                if (login.displayName != null) it[displayName] = login.displayName
+                it[revokedAt] = null; it[lastSeenAt] = now; it[updatedAt] = now
+            }
+        }
+        if (login.pushToken != null) assignPushToken(deviceId, login.pushToken, login.pushEnvironment)
+        val (_, token) = newSession(userId, deviceId, SessionKind.NATIVE, epoch, user[Users.accountEpoch], now)
+        notifyUserDevices(userId)
+        audit(app, requestId, "DEVICE_LOGIN", userId, "device", deviceId.toString(), if (existing == null) "CREATED" else "REUSED")
+        val device = Devices.selectAll().where { Devices.id eq deviceId }.single().toDeviceDto(deviceId)
+        return DeviceLoginResponse(device, SessionGrant(userId.toString(), deviceId.toString(), token, epoch, now + SessionPolicy.NATIVE_TTL))
+    }
+
+    /** Whether one more alarm device fits the plan of [userId]; [device] (being switched on or signed in again) is not counted. */
+    fun Transaction.alarmSlotFree(userId: UUID, device: UUID?): Boolean = countAlarmDevices(userId, device) < entitlements(app, userId).alarmDevices
+
+    /** The active (not deleting) account row of [userId], locked: every device login and limit check runs under it. */
+    fun Transaction.activeUserById(userId: UUID): ResultRow? =
+        Users.selectAll().where { Users.id eq userId }.forUpdate().singleOrNull()?.takeIf { it[Users.deletionStatus] == "ACTIVE" }
 
     /**
      * POST /sessions/web: a browser is a WEB device row with alarmEnabled=false and a cookie session (FR-029). The account keeps
@@ -377,13 +429,7 @@ class Accounts(private val app: App) {
                 Principal(rs.uuid("user_id")!!, rs.uuid("device_id")!!, rs.uuid("session_id")!!, SessionKind.valueOf(rs.getString("kind")),
                     Platform.valueOf(rs.getString("platform")), rs.getLong("session_epoch"), rs.getLong("account_epoch"),
                     rs.getBoolean("alarm_enabled"), rs.instant("reauth_at")) to rs.instant("last_used_at")!!
-            }.singleOrNull() ?: run {
-                // Only for the very token presented, through its own channel: nothing about other sessions or accounts.
-                val reason = sqlQuery("SELECT revoked_reason FROM sessions WHERE token_hash = ? AND kind = ? AND revoked_reason IS NOT NULL",
-                    hash, kind.name) { it.getString(1) }.singleOrNull()
-                if (reason != null) throw ApiException(HttpStatusCode.Unauthorized, ApiStatus.SESSION_REVOKED, reason = reason)
-                unauthorized()
-            }
+            }.singleOrNull() ?: refused(hash, kind)
             val (principal, lastUsed) = row
             if (principal.kind != kind) unauthorized()
             if (now - lastUsed > SessionPolicy.TOUCH_INTERVAL) {
@@ -393,6 +439,70 @@ class Accounts(private val app: App) {
             principal
         }
     }
+
+    /**
+     * The 401 for a token that does not authenticate: 401 SESSION_REVOKED + reason when that very token was ended on purpose (S1-d),
+     * otherwise 401 UNAUTHENTICATED. Only for the token presented, through its own channel: nothing about other sessions or accounts.
+     */
+    private fun Transaction.refused(hash: String, kind: SessionKind): Nothing {
+        val reason = sqlQuery("SELECT revoked_reason FROM sessions WHERE token_hash = ? AND kind = ? AND revoked_reason IS NOT NULL",
+            hash, kind.name) { it.getString(1) }.singleOrNull()
+        if (reason != null) throw ApiException(HttpStatusCode.Unauthorized, ApiStatus.SESSION_REVOKED, reason = reason)
+        unauthorized()
+    }
+
+    /**
+     * U14 POST /sessions/refresh (user decision 2026-12-01): a DESKTOP session signed in by QR has no Google token to sign in again
+     * silently, so it trades its valid token for a new one (90 days from now, same device and epochs, same re-auth time). The old
+     * token ends at once (401 UNAUTHENTICATED, renewable — never SESSION_REVOKED, which would end the account) and keeps a pointer
+     * to its successor: when the answer was lost, the same request (old token, same Idempotency-Key) within
+     * [SessionPolicy.REFRESH_REPLAY_WINDOW] replays the stored answer (sealed, it carries the token) instead of minting another
+     * one; nothing else accepts the old token. Other platforms 403 SESSION_REFRESH_UNSUPPORTED (Android signs in again with
+     * Google); at most [SessionPolicy.REFRESH_PER_HOUR] per device.
+     */
+    suspend fun refreshSession(bearer: String?, key: String?, requestHash: String, requestId: String): Stored {
+        if (bearer == null || bearer.length !in 20..200) unauthorized()
+        val hash = Crypto.sha256Hex(bearer)
+        val now = clock.now()
+        return app.db.tx {
+            val s = sqlQuery(
+                """SELECT s.id, s.user_id, s.device_id, s.session_epoch, s.account_epoch, s.reauth_at, s.revoked_at, s.expires_at, s.rotated_to, d.platform
+                   FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
+                   WHERE s.token_hash = ? AND s.kind = 'NATIVE' AND d.revoked_at IS NULL AND d.session_epoch = s.session_epoch
+                     AND u.account_epoch = s.account_epoch AND u.deletion_status = 'ACTIVE'
+                   FOR UPDATE OF s""", hash,
+            ) { rs ->
+                RefreshRow(rs.uuid("id")!!, rs.uuid("user_id")!!, rs.uuid("device_id")!!, rs.getLong("session_epoch"), rs.getLong("account_epoch"),
+                    rs.instant("reauth_at"), rs.instant("revoked_at"), rs.instant("expires_at")!!, rs.uuid("rotated_to"), Platform.valueOf(rs.getString("platform")))
+            }.singleOrNull() ?: refused(hash, SessionKind.NATIVE)
+            val revokedAt = s.revokedAt
+            when {
+                revokedAt == null && s.expiresAt > now -> {
+                    if (s.platform != Platform.DESKTOP) forbidden("SESSION_REFRESH_UNSUPPORTED")
+                    idempotent(s.userId, key, requestHash, now, app.keys.receipt, requestId) {
+                        if (!app.limiter.tryHit("session-refresh:${s.deviceId}", SessionPolicy.REFRESH_PER_HOUR, 1.hours)) tooMany()
+                        val (newId, token) = newSession(s.userId, s.deviceId, SessionKind.NATIVE, s.sessionEpoch, s.accountEpoch, now, s.reauthAt)
+                        Sessions.update({ Sessions.id eq s.id }) { it[Sessions.revokedAt] = now; it[rotatedTo] = newId }
+                        audit(app, requestId, "SESSION_REFRESH", s.userId, "device", s.deviceId.toString(), "OK")
+                        Stored(HttpStatusCode.OK, encode(SessionGrant(s.userId.toString(), s.deviceId.toString(), token, s.sessionEpoch, now + SessionPolicy.NATIVE_TTL)))
+                    }
+                }
+                // Replay only: the successor must still be the device's live session and the receipt this very request's.
+                s.rotatedTo != null && revokedAt != null && now - revokedAt <= SessionPolicy.REFRESH_REPLAY_WINDOW && key != null &&
+                    sqlQuery("SELECT 1 FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?", s.rotatedTo, now) { true }.isNotEmpty() -> {
+                    val receipt = Receipts.selectAll().where { (Receipts.userId eq s.userId) and (Receipts.idemKey eq key) }.singleOrNull()
+                    val status = receipt?.get(Receipts.responseStatus)
+                    if (receipt == null || status == null || receipt[Receipts.requestHash] != requestHash) unauthorized()
+                    val body = ReceiptSeal.open(app.keys.receipt, s.userId, key, receipt[Receipts.responseBody] ?: "") ?: unauthorized()
+                    Stored(HttpStatusCode.fromValue(status), body, replayed = true)
+                }
+                else -> refused(hash, SessionKind.NATIVE)
+            }
+        }
+    }
+
+    private class RefreshRow(val id: UUID, val userId: UUID, val deviceId: UUID, val sessionEpoch: Long, val accountEpoch: Long, val reauthAt: Instant?,
+                             val revokedAt: Instant?, val expiresAt: Instant, val rotatedTo: UUID?, val platform: Platform)
 
     /**
      * POST /sessions/reauth (PRD 7.2 최근 재인증): the window is measured from the token's auth_time (the actual Google
@@ -573,12 +683,6 @@ class Accounts(private val app: App) {
      */
     private fun validDeviceName(name: String): String = deviceNameOrNull(name) ?: badRequest("INVALID_DEVICE_NAME")
 
-    /** The G3 rule without the 400: a sign-in ignores a name it cannot store (S1-d3). */
-    private fun deviceNameOrNull(name: String): String? {
-        val trimmed = name.trim()
-        if (trimmed.codePointCount(0, trimmed.length) !in 1..40) return null
-        return trimmed.takeIf { it.codePoints().allMatch { c -> Character.getType(c).toByte() !in REFUSED_IN_NAMES } }
-    }
 
     private fun validName(name: String): String {
         val trimmed = name.trim()

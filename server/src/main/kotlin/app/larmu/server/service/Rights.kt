@@ -206,6 +206,7 @@ class Rights(private val app: App, private val groups: Groups) {
         sqlUpdate("DELETE FROM action_receipts WHERE user_id = ?", userId)
         sqlUpdate("DELETE FROM imports WHERE user_id = ?", userId)
         sqlUpdate("DELETE FROM export_jobs WHERE user_id = ?", userId)
+        sqlUpdate("DELETE FROM device_pairings WHERE approver_user_id = ?", userId)
         sqlUpdate("DELETE FROM sessions WHERE user_id = ?", userId)
         sqlUpdate("DELETE FROM devices WHERE user_id = ?", userId)
         sqlUpdate("DELETE FROM remote_snooze_cooldowns WHERE user_id = ? OR actor_id = ?", userId, userId)
