@@ -10,9 +10,10 @@
 <script type="module" src="./src/main.js"></script>
 </head>
 <body>
+<div class="sky" aria-hidden="true"><div class="sky-layer" data-sky="dawn"></div><div class="sky-layer sky-next" data-sky="dawn"></div></div>
 <a class="skip" href="#main" data-t="skip">본문으로 건너뛰기</a>
 
-<header class="bar">
+<header class="bar" data-tone="dark">
   <div class="bar-in">
     <a class="brand" href="#top" aria-label="Larmu">
       <svg class="mark" viewBox="2 2 28 28" width="28" height="28" aria-hidden="true">
@@ -47,7 +48,7 @@
   <div class="story" id="story">
     <div class="stage" aria-hidden="true"><canvas class="gl"></canvas></div>
 
-    <section class="chapter ch-hero" id="top" data-ch="0" aria-labelledby="hero-title">
+    <section class="chapter ch-hero" id="top" data-ch="0" data-sky="dawn" data-tone="dark" aria-labelledby="hero-title">
       <div class="frame" aria-hidden="true">
         <p class="giant"><span>07</span><span class="colon">:</span><span>00</span></p>
         <picture class="hero-still">
@@ -68,7 +69,7 @@
       </div>
     </section>
 
-    <section class="chapter" id="features" data-ch="1" aria-labelledby="c1-title">
+    <section class="chapter" id="features" data-ch="1" data-sky="dawn" data-tone="dark" aria-labelledby="c1-title">
       <div class="copy">
         <h2 id="c1-title" class="rise"><span class="line" data-t="c1a">같은 시각에</span> <span class="line" data-t="c1b">함께 울려요</span></h2>
         <p data-t="c1p">그룹 알람은 참여한 멤버의 휴대폰마다 따로 예약돼서, 정한 시각에 모두 함께 울려요.</p>
@@ -77,7 +78,7 @@
       <img class="still" src="./src/posters/ch1.webp" alt="" loading="lazy" decoding="async">
     </section>
 
-    <section class="chapter" data-ch="2" aria-labelledby="c2-title">
+    <section class="chapter" data-ch="2" data-sky="first" data-tone="dark" aria-labelledby="c2-title">
       <div class="copy">
         <h2 id="c2-title" class="rise"><span class="line" data-t="c2a">받을 알람만</span> <span class="line" data-t="c2b">켜세요</span></h2>
         <p data-t="c2p">그룹에 들어가도 알람은 꺼진 채로 시작해요. 알람마다 내가 받을지 직접 골라요.</p>
@@ -86,7 +87,7 @@
       <img class="still" src="./src/posters/ch2.webp" alt="" loading="lazy" decoding="async">
     </section>
 
-    <section class="chapter" data-ch="3" aria-labelledby="c3-title">
+    <section class="chapter" data-ch="3" data-sky="first" data-tone="dark" aria-labelledby="c3-title">
       <div class="copy">
         <h2 id="c3-title" class="rise"><span class="line" data-t="c3a">끄는 건</span> <span class="line" data-t="c3b">각자</span></h2>
         <p data-t="c3p">해제와 스누즈는 기본으로 내 기기에만 적용돼요. 서로 허락한 멤버끼리만 함께 끌 수 있어요.</p>
@@ -96,7 +97,7 @@
       <img class="still" src="./src/posters/ch3.webp" alt="" loading="lazy" decoding="async">
     </section>
 
-    <section class="chapter" data-ch="4" aria-labelledby="c4-title">
+    <section class="chapter" data-ch="4" data-sky="first" data-tone="dark" aria-labelledby="c4-title">
       <div class="copy">
         <h2 id="c4-title" class="rise"><span class="line" data-t="c4a">인터넷이 끊겨도</span> <span class="line" data-t="c4b">울려요</span></h2>
         <p data-t="c4p">알람은 휴대폰 안에 예약돼요. 비행기 모드에서도, 휴대폰을 다시 켠 뒤에도 제시간에 울려요.</p>
@@ -106,7 +107,7 @@
       <img class="still" src="./src/posters/ch4.webp" alt="" loading="lazy" decoding="async">
     </section>
 
-    <section class="chapter" data-ch="5" aria-labelledby="c5-title">
+    <section class="chapter" data-ch="5" data-sky="first" data-tone="dark" aria-labelledby="c5-title">
       <div class="copy">
         <h2 id="c5-title" class="rise"><span class="line" data-t="c5a">일정은 웹에서</span> <span class="line" data-t="c5b">관리해요</span></h2>
         <p data-t="c5p">PC 브라우저에서 알람을 만들고 고치면 멤버 휴대폰에 반영돼요. 탭을 열어 두면 브라우저도 함께 울려요.</p>
@@ -116,7 +117,7 @@
       <img class="still" src="./src/posters/ch5.webp" alt="" loading="lazy" decoding="async">
     </section>
 
-    <section class="chapter" id="start" data-ch="6" aria-labelledby="c6-title">
+    <section class="chapter" id="start" data-ch="6" data-sky="day" data-tone="light" aria-labelledby="c6-title">
       <div class="copy">
         <h2 id="c6-title" class="rise"><span class="line" data-t="c6a">시작은</span> <span class="line" data-t="c6b">세 단계</span></h2>
         <ol class="steps">
@@ -129,7 +130,7 @@
       <img class="still" src="./src/posters/ch6.webp" alt="" loading="lazy" decoding="async">
     </section>
 
-    <section class="chapter ch-scenes" id="scenes" data-ch="7" aria-labelledby="c7-title">
+    <section class="chapter ch-scenes" id="scenes" data-ch="7" data-sky="day" data-tone="light" aria-labelledby="c7-title">
       <div class="copy wide">
         <h2 id="c7-title" class="rise"><span class="line" data-t="c7">이런 아침에 써요</span></h2>
         <ul class="scenes">
@@ -140,7 +141,7 @@
       </div>
     </section>
 
-    <section class="chapter final" id="download" data-ch="8" aria-labelledby="dl-title">
+    <section class="chapter final" id="download" data-ch="8" data-sky="night" data-tone="dark" aria-labelledby="dl-title">
       <div class="copy">
         <h2 id="dl-title" class="rise"><span class="line" data-t="dl">Larmu 받기</span></h2>
         <dl class="platforms">
@@ -170,7 +171,7 @@
     </section>
   </div>
 
-  <section class="faq" id="faq" aria-labelledby="faq-title">
+  <section class="faq" id="faq" data-sky="night" data-tone="dark" aria-labelledby="faq-title">
     <div class="faq-in">
       <h2 id="faq-title" data-t="faqTitle">자주 묻는 질문</h2>
       <div class="qa">
@@ -184,7 +185,7 @@
   </section>
 </main>
 
-<footer class="foot">
+<footer class="foot" data-sky="night" data-tone="dark">
   <div class="foot-in">
     <nav aria-label="사이트 안내" data-t-label="footLabel">
       <a href="https://larmu.app/terms/" data-t="terms" data-href="terms">이용약관</a>

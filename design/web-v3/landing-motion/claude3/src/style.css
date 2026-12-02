@@ -3,20 +3,8 @@
 @import 'lenis/dist/lenis.css';
 
 :root {
-  color-scheme: light dark;
-  --page: light-dark(#FBF9F6, #14171E);
-  --surface: light-dark(#FFFFFF, #1A1E27);
-  --text: light-dark(#211D19, #F5F6F7);
-  --text-2: light-dark(#615A52, #B7C0CE);
-  --line: light-dark(#E4DED7, #323948);
-  --control: light-dark(#8E8277, #727F94);
-  --accent: #FFD3B0;
-  --on-accent: #211D19;
-  --accent-hover: light-dark(#FFC596, #FFE1C9);
-  --link: light-dark(#7A3710, #FFD3B0);
-  --hover: light-dark(#EDE8E2, #262B37);
-  --focus: light-dark(#925030, #FFD3B0);
-  --final-bg: light-dark(#14171E, #1E232D);
+  color-scheme: dark;
+  /* Colours: the sky stages and the two text tones come from ui-contract/tokens.json (virtual:sky.css, sky-tokens.mjs). */
 
   --font: 'PretendardV', 'Pretendard Variable', 'Pretendard', system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
   --pad: 20px;
@@ -26,15 +14,15 @@
   --touch: 44px;
   --out: cubic-bezier(.2, .8, .2, 1);
 }
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+[data-tone="light"] { color-scheme: light; }
 @media (min-width: 768px) { :root { --pad: 40px; } }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { background: var(--page); color: var(--text); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html { background: var(--root-bg); color: var(--text); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { margin: 0; font-family: var(--font); font-size: 1rem; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere;
-  -webkit-font-smoothing: antialiased; background: var(--page); }
-a { color: var(--link); text-underline-offset: 3px; }
+  -webkit-font-smoothing: antialiased; }
+a { color: var(--text); text-underline-offset: 3px; }
+[data-tone] { color: var(--text); }
 img { display: block; max-width: 100%; }
 h1, h2, h3, p, dl, dd, ul, ol { margin: 0; }
 h1, h2 { font-weight: 650; letter-spacing: -.03em; }
@@ -52,8 +40,8 @@ main:focus { outline: none; }
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); padding: 8px 18px; border-radius: var(--r-control);
   border: 1px solid transparent; font: inherit; font-weight: 650; line-height: 1.25; text-decoration: none; cursor: pointer;
   transition: background-color .12s linear, border-color .12s linear; }
-.btn-secondary { background: var(--surface); color: var(--text); border-color: var(--control); }
-.btn-secondary:hover { background: var(--hover); }
+.btn-secondary { background: var(--chip); color: var(--text); border-color: var(--line-strong); }
+.btn-secondary:hover { background: var(--glass); }
 
 /* The bar (user request 2026-12-02): over the top of the page it is just the row of controls; as soon as the page moves it
    gathers into a narrower floating glass pill, like the app's tab bar. Over the dark download block it turns to dark glass. */
@@ -61,18 +49,15 @@ main:focus { outline: none; }
 .bar-in { pointer-events: auto; display: flex; align-items: center; gap: 4px; width: min(100% - 24px, var(--max) + 2 * var(--pad) - 24px);
   height: 60px; padding: 0 8px 0 16px; border-radius: 999px; border: 1px solid transparent; background: transparent;
   transition: width .55s var(--out), height .35s var(--out), background-color .3s linear, border-color .3s linear, box-shadow .3s linear; }
-.bar[data-scrolled] .bar-in { width: min(100% - 24px, 900px); height: 54px;
-  background: color-mix(in srgb, var(--page) 70%, transparent); border-color: color-mix(in srgb, var(--line) 90%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, .4) inset, 0 12px 32px -16px rgba(33, 29, 25, .35); }
-.bar[data-on-dark] { --page: #14171E; --text: #F5F6F7; --text-2: #B7C0CE; --line: #3A4253; --hover: rgba(255, 255, 255, .08); --focus: #FFD3B0; }
-.bar[data-on-dark][data-scrolled] .bar-in { background: rgba(30, 34, 44, .62); box-shadow: 0 1px 0 rgba(255, 255, 255, .06) inset, 0 12px 32px -16px rgba(0, 0, 0, .6); }
+.bar[data-scrolled] .bar-in { width: min(100% - 24px, 900px); height: 54px; background: var(--bar-bg); border-color: var(--line);
+  -webkit-backdrop-filter: blur(var(--bar-blur)) saturate(var(--bar-sat)); backdrop-filter: blur(var(--bar-blur)) saturate(var(--bar-sat));
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 12px 32px -16px rgba(0, 0, 0, .35); }
 .brand { display: inline-flex; align-items: center; gap: 9px; min-height: var(--touch); color: var(--text); font-weight: 650; font-size: 1.0625rem;
   text-decoration: none; }
 .mark-ink { fill: var(--text); }
 .mark-legs { fill: none; stroke: var(--text); stroke-width: 2.2; stroke-linecap: round; }
 .mark-sun { fill: var(--accent); }
-.mark-hand { fill: none; stroke: var(--page); stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+.mark-hand { fill: none; stroke: var(--on-solid); stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
 .bar-nav { flex: 1; display: flex; justify-content: center; gap: 2px; }
 .bar-nav a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 999px; color: var(--text-2);
   font-size: .9375rem; font-weight: 550; text-decoration: none; transition: color .15s linear, background-color .15s linear; }
@@ -86,10 +71,25 @@ main:focus { outline: none; }
 :root[data-dark] .i-sun { display: none; }
 :root[data-dark] .i-moon { display: inline; }
 .bar-login { display: inline-flex; align-items: center; min-height: 40px; margin-inline-start: 4px; padding: 0 18px; border-radius: 999px;
-  background: var(--text); color: var(--page); font-size: .9375rem; font-weight: 650; text-decoration: none; transition: opacity .15s linear; }
+  background: var(--solid); color: var(--on-solid); font-size: .9375rem; font-weight: 650; text-decoration: none; transition: opacity .15s linear; }
 .bar-login:hover { opacity: .86; }
 @media (max-width: 899px) { .bar-nav { display: none; } }
 @media (max-width: 420px) { .bar-in { padding-inline-start: 12px; } .brand span { font-size: 1rem; } }
+
+/* The sky: the app's own formula (design/final css/app.css .sky): s1..s4 top to bottom, the glow rising from below the
+   horizon, and still stars on the dark stages. With motion, one fixed sky behind everything cross-fades between the
+   sections' stages as they scroll in (two layers, opacity only). Without (no script, reduced motion), every section
+   paints its own stage. */
+.sky { display: none; position: fixed; inset: 0 0 auto; height: 100lvh; z-index: -1; pointer-events: none; }
+.motion .sky { display: block; }
+.sky-layer, .static [data-sky], :root:not(.motion) [data-sky] {
+  background: radial-gradient(130% 52% at 50% 108%, var(--glow), transparent 72%),
+    linear-gradient(180deg, var(--s1) 0%, var(--s2) 34%, var(--s3) 70%, var(--s4) 100%); }
+.motion [data-sky]:not(.sky-layer) { background: none; }
+.sky-layer { position: absolute; inset: 0; overflow: hidden; }
+.sky-next { display: none; opacity: 0; will-change: opacity; }
+/* Stars: the app's positions and mask, drawn as one SVG (virtual:sky.css). */
+.sky-layer::before { content: ''; position: absolute; inset: 0 0 45% 0; opacity: var(--stars, 0); background-size: 100% 100%; }
 
 /* The story: a sticky stage (z 1) under the chapter text (z 2); the hero's giant time and the dark block sit under it (z 0).
    The first chapter is pulled up under the stage. */
@@ -157,9 +157,7 @@ main:focus { outline: none; }
 .scenes .when { margin-top: 2px; color: var(--text-2); font-size: .9375rem; }
 .scenes li > p:last-child { margin-top: 14px; color: var(--text-2); font-size: 1.0625rem; max-width: 24em; }
 
-/* Download: one dark flat block (drawn under the stage, so the phone turns over it). */
-.final { color: #F5F6F7; --text: #F5F6F7; --text-2: #B7C0CE; --line: rgba(255, 255, 255, .14); --focus: #FFD3B0; }
-.final::before { content: ''; position: absolute; inset: 0; z-index: 0; background: var(--final-bg); }
+/* Download: under the night sky. */
 .final .copy { max-width: 720px; }
 .final h2 { font-size: clamp(3rem, 1rem + 6vw, 7rem); line-height: 1; letter-spacing: -.04em; }
 .platforms { margin-top: 44px; display: grid; }
@@ -168,12 +166,12 @@ main:focus { outline: none; }
 .pf dt { grid-row: 1 / span 2; padding-top: 12px; font-size: 1.125rem; font-weight: 650; }
 .pf-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .pf-note { color: var(--text-2); font-size: .9375rem; }
-.dl-btn { display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .3);
-  color: #F5F6F7; font-weight: 650; text-decoration: none; transition: background-color .15s linear, border-color .15s linear; }
-.dl-btn:hover { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .5); }
+.dl-btn { display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; border-radius: 10px; border: 1px solid var(--line-strong);
+  color: var(--text); font-weight: 650; text-decoration: none; transition: background-color .15s linear, border-color .15s linear; }
+.dl-btn:hover { background: var(--chip); }
 .dl-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .plan { margin-top: 28px; color: var(--text-2); font-size: 1.0625rem; }
-.plan strong { color: #F5F6F7; margin-inline-end: 8px; }
+.plan strong { color: var(--text); margin-inline-end: 8px; }
 .static .final .still { position: relative; z-index: 1; }
 
 /* Questions: one screen, the answers open in place. */

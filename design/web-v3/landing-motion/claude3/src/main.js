@@ -1,6 +1,7 @@
 // Larmu landing, prototype 3: page shell, words, the floating bar, smooth scrolling, and when to bring in the 3D stage.
 // three.js is its own chunk, loaded after the page is idle (or on the first scroll); the first paint is text and a still.
 import Lenis from 'lenis';
+import 'virtual:sky.css';
 import './fonts.css';
 import './style.css';
 import './posters/posters.css';
@@ -129,14 +130,18 @@ function applyLang() {
   stage?.setLang(lang);
 }
 
+// The moon button is the app's "always dark": every section under the night sky with light text. It starts on when the
+// system is dark, like the app's default.
 let themePick = ['light', 'dark'].includes(params.get('theme')) ? params.get('theme') : null;
 const isDark = () => (themePick ? themePick === 'dark' : darkMQ.matches);
 const themeBtn = document.querySelector('.theme-btn');
 const langBtn = document.querySelector('.lang-btn');
 function applyTheme() {
-  if (themePick) root.dataset.theme = themePick; else delete root.dataset.theme;
+  root.toggleAttribute('data-always-dark', isDark());
   root.toggleAttribute('data-dark', isDark());
   themeBtn.setAttribute('aria-pressed', String(isDark()));
+  skyState(true);
+  barState();
 }
 
 function webglOK() {
@@ -152,14 +157,45 @@ const use3d = webglOK() && moving;
 root.classList.add(use3d || poster ? 'has3d' : 'static');
 if (moving) root.classList.add('motion');
 
-/* The bar: full width and clear over the top of the page; once the page moves it gathers into a glass pill. Over the
-   dark download block it switches to its dark glass. */
+/* The bar: full width and clear over the top of the page; once the page moves it gathers into the app's glass tab bar.
+   It takes the text tone of the section under it. */
 const bar = document.querySelector('.bar');
+const sections = [...document.querySelectorAll('main [data-sky], .foot[data-sky]')];
 function barState() {
   bar.toggleAttribute('data-scrolled', window.scrollY > 24);
   const probe = 40;
-  const dark = [...document.querySelectorAll('.final')].some((el) => { const r = el.getBoundingClientRect(); return r.top <= probe && r.bottom >= probe; });
-  bar.toggleAttribute('data-on-dark', dark);
+  const under = sections.find((el) => { const r = el.getBoundingClientRect(); return r.top <= probe && r.bottom > probe; });
+  const tone = root.hasAttribute('data-always-dark') ? 'dark' : under?.dataset.tone || 'dark';
+  if (bar.dataset.tone !== tone) bar.dataset.tone = tone;
+}
+
+/* The sky: as a section comes up, the fixed sky cross-fades from the stage before it to its stage (opacity of the upper
+   layer only; a layer's stage changes only when the pair changes). The fade runs while the section's top crosses the
+   middle band of the screen, where the texts of both sections are mostly out of view. */
+const skyA = document.querySelector('.sky-layer:not(.sky-next)');
+const skyB = document.querySelector('.sky-next');
+const narrowMQ = matchMedia('(max-aspect-ratio: 11/10)');
+let skyLast = '';
+function skyState(force) {
+  if (!moving) return;
+  const vh = window.innerHeight;
+  const [from, to] = narrowMQ.matches ? [0.85, 0.5] : [0.68, 0.34];
+  let i = 0;
+  for (let j = 1; j < sections.length; j++) if (sections[j].getBoundingClientRect().top <= from * vh) i = j;
+  const cur = sections[i], prev = sections[Math.max(0, i - 1)];
+  const top = cur.getBoundingClientRect().top;
+  const k = i === 0 ? 1 : Math.min(1, Math.max(0, (from * vh - top) / ((from - to) * vh)));
+  const e = k * k * (3 - 2 * k);
+  const b = cur.dataset.sky, a = e >= 1 ? b : prev.dataset.sky;
+  // The upper layer is drawn only while a fade is under way (otherwise it would double every paint of the sky).
+  const fading = a !== b && e > 0;
+  const key = `${a}|${b}|${fading ? e.toFixed(3) : 0}`;
+  if (key === skyLast && !force) return;
+  skyLast = key;
+  if (skyA.dataset.sky !== a) skyA.dataset.sky = a;
+  if (skyB.dataset.sky !== b) skyB.dataset.sky = b;
+  skyB.style.opacity = fading ? e.toFixed(3) : '0';
+  skyB.style.display = fading ? 'block' : 'none';
 }
 
 /* Chapter titles rise out of their line once, the first time they come into view. */
@@ -205,8 +241,9 @@ reduceMQ.addEventListener('change', () => location.reload());
 applyTheme();
 applyLang();
 barState();
-window.addEventListener('scroll', barState, { passive: true });
-window.addEventListener('resize', barState);
+skyState(true);
+window.addEventListener('scroll', () => { barState(); skyState(); }, { passive: true });
+window.addEventListener('resize', () => { barState(); skyState(true); });
 reveals();
 
 // Smooth scrolling with a little inertia on wheels and trackpads (touch keeps the native scroll), so the scrubbed 3D
