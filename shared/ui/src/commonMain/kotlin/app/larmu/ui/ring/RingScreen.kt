@@ -6,6 +6,7 @@ import app.larmu.ui.resources.app_ring_justMeSnooze
 import app.larmu.ui.resources.app_ring_justMe
 import app.larmu.ui.resources.app_ring_heldStopped
 import app.larmu.ui.resources.app_ring_heldOffline
+import app.larmu.ui.resources.app_ring_heldOfflineAsSet
 import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.components.ButtonKind
 import app.larmu.shared.domain.ActionType
@@ -232,13 +233,21 @@ private fun RingHold.secondsLeft(now: Instant): Int = (((until - now).inWholeMil
 
 private const val HOLD_SECONDS = 5
 
-/** What a held action reaches, in one line: the group by name, offline the 2-minute rule; locked or nameless, “as set”. */
+/**
+ * What a held action reaches, in one line. Offline always the 2-minute rule (“as set” when locked: no group before unlock);
+ * locked, “as set”; the group by name when it is known, else consenting members without one.
+ */
 @Composable
-private fun heldLine(held: RingHold, locked: Boolean, s: Int): String = when {
-    locked || held.ring.groupName == null -> LarmuText.app_ring_heldAsSet(s = s).resolve()
-    !held.online -> stringResource(Res.string.app_ring_heldOffline)
-    held.type == ActionType.DISMISS -> LarmuText.app_ring_heldStop(s = s, group = held.ring.groupName).resolve()
-    else -> LarmuText.app_ring_heldSnooze(s = s, group = held.ring.groupName).resolve()
+private fun heldLine(held: RingHold, locked: Boolean, s: Int): String {
+    val group = held.ring.groupName?.takeIf { it.isNotBlank() }
+    val dismiss = held.type == ActionType.DISMISS
+    return when {
+        !held.online -> stringResource(if (locked) Res.string.app_ring_heldOfflineAsSet else Res.string.app_ring_heldOffline)
+        locked -> LarmuText.app_ring_heldAsSet(s = s).resolve()
+        group == null -> if (dismiss) LarmuText.app_ring_heldStopNoName(s = s).resolve() else LarmuText.app_ring_heldSnoozeNoName(s = s).resolve()
+        dismiss -> LarmuText.app_ring_heldStop(s = s, group = group).resolve()
+        else -> LarmuText.app_ring_heldSnooze(s = s, group = group).resolve()
+    }
 }
 
 /**
@@ -250,9 +259,10 @@ private fun HeldScreen(held: RingHold, locked: Boolean, now: Instant, onJustMe: 
     val type = LocalAppTypography.current
     val c = LocalAppColors.current
     val s = held.secondsLeft(now)
-    val ringing = stringResource(Res.string.ring_ringing)
+    val title = if (held.type == ActionType.DISMISS) stringResource(Res.string.app_ring_heldStopped) else LarmuText.app_ring_heldSnoozed(min = held.minutes).resolve()
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
-    Box(Modifier.fillMaxSize().semantics { paneTitle = ringing }) {
+    // The new pane title is what TalkBack says once on entry; the seconds below are read on focus only (no live region).
+    Box(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         Spacer(Modifier.fillMaxSize().softSky())
         BoxWithConstraints(Modifier.fillMaxSize()) {
             Column(
@@ -261,7 +271,7 @@ private fun HeldScreen(held: RingHold, locked: Boolean, now: Instant, onJustMe: 
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Spacer(Modifier.height(56.dp))
-                TimeBlock(held.ring, locked, now)
+                TimeBlock(held.ring, locked, now, autoStop = false)
                 Spacer(Modifier.weight(1f).heightIn(min = 32.dp))
                 val counting = LarmuText.app_ring_sendsIn(s = s).resolve()
                 Box(Modifier.size(STOP).clearAndSetSemantics { contentDescription = counting }, contentAlignment = Alignment.Center) {
@@ -275,9 +285,8 @@ private fun HeldScreen(held: RingHold, locked: Boolean, now: Instant, onJustMe: 
                     }
                     AppText("$s", style = type.titleXl.copy(fontSize = with(LocalDensity.current) { 40.dp.toSp() }, fontWeight = FontWeight(600)))
                 }
-                val title = if (held.type == ActionType.DISMISS) stringResource(Res.string.app_ring_heldStopped) else LarmuText.app_ring_heldSnoozed(min = held.minutes).resolve()
                 AppText(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = type.body.copy(fontSize = 19.sp, fontWeight = FontWeight(650)), textAlign = TextAlign.Center)
-                AppText(heldLine(held, locked, s), Modifier.padding(top = 6.dp).widthIn(max = 300.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                AppText(heldLine(held, locked, s), Modifier.padding(top = 6.dp).widthIn(max = 300.dp),
                     style = type.bodyS.copy(lineHeight = 1.45.em), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
                 Spacer(Modifier.weight(0.5f).heightIn(min = 24.dp))
                 val label = stringResource(if (held.type == ActionType.DISMISS) Res.string.app_ring_justMeStop else Res.string.app_ring_justMeSnooze)
@@ -303,10 +312,12 @@ private fun HeldBand(held: RingHold, locked: Boolean, now: Instant, onJustMe: ()
     val what = if (held.type == ActionType.DISMISS) LarmuText.app_ring_heldBannerStop(name = name).resolve() else LarmuText.app_ring_heldBannerSnooze(name = name).resolve()
     Row(
         Modifier.widthIn(max = 360.dp).fillMaxWidth().glass(Dimens.backdrop.glass, RoundedCornerShape(22.dp)).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(vertical = 6.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-            AppText(what, style = type.bodyS.copy(fontWeight = FontWeight(600)))
+        // Said once when it appears (what was done does not change); the seconds are read on focus only.
+        Column(Modifier.weight(1f).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}) {
+            AppText(what, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = type.bodyS.copy(fontWeight = FontWeight(600)))
             AppText(heldLine(held, locked, s), style = type.caption, color = LocalLiveColors.current.ink2)
         }
         LarmuButton(stringResource(Res.string.app_ring_justMe), onJustMe, kind = ButtonKind.GLASS)
@@ -353,7 +364,7 @@ private fun UpNext(next: RingItem, locked: Boolean) {
  * state, the whole minutes before the ring stops by itself.
  */
 @Composable
-private fun TimeBlock(ring: RingItem, locked: Boolean, now: Instant) {
+private fun TimeBlock(ring: RingItem, locked: Boolean, now: Instant, autoStop: Boolean = true) {
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
     val density = LocalDensity.current
@@ -370,10 +381,11 @@ private fun TimeBlock(ring: RingItem, locked: Boolean, now: Instant) {
         val parts = rememberTimeFormat().parts(ring.time)
         val spoken = spokenTime(ring.time)
         val minutesLeft = ((ring.ringUntil - now).inWholeSeconds.coerceAtLeast(0) + 59) / 60
-        val autoStop = LarmuText.ring_autoStop(time = LarmuText.common_min(n = minutesLeft.toInt())).resolve()
+        val stopsIn = LarmuText.ring_autoStop(time = LarmuText.common_min(n = minutesLeft.toInt())).resolve()
         val big = with(density) { 96.dp.toSp() }
         val small = with(density) { 26.dp.toSp() }
-        Row(Modifier.padding(top = 2.dp).clearAndSetSemantics { contentDescription = spoken; stateDescription = autoStop }, verticalAlignment = Alignment.Bottom) {
+        // Once the ring is over (a held action) there is no auto-stop to read.
+        Row(Modifier.padding(top = 2.dp).clearAndSetSemantics { contentDescription = spoken; if (autoStop) stateDescription = stopsIn }, verticalAlignment = Alignment.Bottom) {
             val ap: @Composable () -> Unit = {
                 parts.ap?.let { AppText(it, Modifier.padding(start = 6.dp, end = 6.dp, bottom = 19.dp), style = type.titleS.copy(fontSize = small, fontWeight = FontWeight(650))) }
             }

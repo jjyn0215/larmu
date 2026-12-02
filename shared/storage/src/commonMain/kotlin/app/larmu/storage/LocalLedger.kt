@@ -923,12 +923,13 @@ class LocalLedger(
 
     /**
      * 나만 (PRD 4 개정 10): [occurrenceId]'s own action still held before its first send goes to this user's devices only —
-     * its outbox body rewritten by [narrowed] and its journal row set to SELF_DEVICES together. False when none is held any
-     * more (sent, or due: the sender may already hold it), so a group send is never half taken back. The action ID is returned.
+     * its outbox body rewritten by [narrowed] and its journal row set to SELF_DEVICES together, and due now (my other devices
+     * stop without waiting out the hold). Null when none is held any more (sent, or due: the sender may already hold it), so a
+     * group send is never half taken back; call it between the sender's passes (`OutboxSender.betweenPasses`). The action ID.
      */
     fun narrowHeldAction(ns: String, occurrenceId: String, now: Instant, narrowed: (String) -> String): String? = db.transactionWithResult {
         val row = sync.selectHeldActions(ns, occurrenceId, now.toEpochMilliseconds()).executeAsList().maxByOrNull { it.id } ?: return@transactionWithResult null
-        sync.narrowHeldAction(narrowed(row.payload), row.id)
+        sync.narrowHeldAction(narrowed(row.payload), now.toEpochMilliseconds(), row.id)
         mem.narrowJournalScope(ns, row.idempotency_key)
         row.idempotency_key
     }

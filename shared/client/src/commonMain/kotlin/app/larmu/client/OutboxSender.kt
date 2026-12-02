@@ -198,6 +198,19 @@ class OutboxSender(
 
     suspend fun flush(): Report = running.withLock { pass() }
 
+    /**
+     * [block] while no pass runs (none can start until it returns): a row is never changed while a pass may be sending it,
+     * whatever the wall clock did (나만 on a held group action, PRD 6.4 개정 10). Null when no pass ended within [wait].
+     */
+    suspend fun <T> betweenPasses(wait: kotlin.time.Duration, block: () -> T): T? {
+        kotlinx.coroutines.withTimeoutOrNull(wait) { running.lock() } ?: return null
+        try {
+            return block()
+        } finally {
+            running.unlock()
+        }
+    }
+
     private class Step(val sent: Boolean = false, val ended: Boolean = false, val stop: ApiStatus.Kind? = null, val attempted: Boolean = true)
 
     private suspend fun pass(): Report {

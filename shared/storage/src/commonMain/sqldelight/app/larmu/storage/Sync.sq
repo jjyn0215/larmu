@@ -110,7 +110,7 @@ selectHeldActions:
 SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ACTION' AND aggregate_id = ? AND status = 'PENDING' AND attempt = 0 AND next_attempt_at_ms > ?;
 
 narrowHeldAction:
-UPDATE outbox SET payload = ? WHERE id = ? AND status = 'PENDING' AND attempt = 0;
+UPDATE outbox SET payload = ?, next_attempt_at_ms = ? WHERE id = ? AND status = 'PENDING' AND attempt = 0;
 
 selectOutboxById:
 SELECT * FROM outbox WHERE id = ?;

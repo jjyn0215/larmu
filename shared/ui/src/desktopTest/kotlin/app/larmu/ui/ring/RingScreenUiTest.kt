@@ -204,6 +204,12 @@ class RingScreenUiTest {
             assertTrue(has("알람") && has("4초 뒤 설정대로 보내요"))
             assertFalse(has("스터디 모임") || has("스터디 기상"), "no group before unlock")
         }
+        ring(emptyList(), locked = true, held = RingHold(study.copy(title = null), app.larmu.shared.domain.ActionType.DISMISS, 5, until, online = false)) {
+            assertTrue(has("연결되면 설정대로 보내요. 2분이 지나면 보내지 않아요"), "offline: the 2-minute rule, locked too")
+        }
+        ring(emptyList(), held = RingHold(study.copy(groupName = null), app.larmu.shared.domain.ActionType.DISMISS, 5, until, online = true)) {
+            assertTrue(has("4초 뒤 동의한 멤버도 꺼져요"), "the group's name not known yet")
+        }
         // Another still rings: a band over it, with 나만.
         ring(listOf(gym), held = RingHold(study, app.larmu.shared.domain.ActionType.DISMISS, 5, until, online = true)) { taps ->
             assertTrue(has("스터디 기상 껐어요") && has("운동") && named("끄기").isNotEmpty())
@@ -247,18 +253,32 @@ class RingScreenUiTest {
         }
     }
 
+    /** Every control named and 48 dp, nothing cut (also the held screen and the band). */
+    private fun SkikoComposeUiTest.namedAndWhole(lang: String) {
+        val min = with(density) { 48.dp.toPx() } - 0.5f
+        onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach {
+            assertTrue(it.accessibleName.isNotBlank(), "$lang unnamed control ${it.config}")
+            assertTrue(it.size.width >= min && it.size.height >= min, "$lang ${it.accessibleName} ${it.size}")
+        }
+        onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().forEach { n ->
+            val clipped = n.boundsInRoot
+            assertTrue(clipped.width >= n.size.width - 1f && clipped.height >= n.size.height - 1f, "$lang cut: ${n.accessibleName} ${n.size} → ${clipped.size}")
+        }
+    }
+
+    @Test fun aHeldActionAndItsBandAreWholeAndNamedAtFontScale2() {
+        val until = clock.now() + kotlin.time.Duration.parse("4s")
+        for (lang in listOf("ko", "en")) withLocale(lang) {
+            val held = RingHold(study, app.larmu.shared.domain.ActionType.SNOOZE, 10, until, online = false)
+            ring(emptyList(), fontScale = 2f, height = 3200f, h24 = lang == "ko", held = held) { namedAndWhole(lang) }
+            ring(listOf(gym.copy(title = "Gym")), fontScale = 2f, height = 3200f, h24 = lang == "ko", snoozeSteps = steps, held = held) { namedAndWhole(lang) }
+        }
+    }
+
     @Test fun nothingIsCutEveryControlIsNamedAndAgainStaysOneLineAtFontScale2() {
         for (lang in listOf("ko", "en")) withLocale(lang) {
             ring(listOf(study, gym.copy(title = "Gym")), fontScale = 2f, height = 3200f, h24 = lang == "ko", snoozeSteps = steps) {
-                val min = with(density) { 48.dp.toPx() } - 0.5f
-                onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach {
-                    assertTrue(it.accessibleName.isNotBlank(), "$lang unnamed control ${it.config}")
-                    assertTrue(it.size.width >= min && it.size.height >= min, "$lang ${it.accessibleName} ${it.size}")
-                }
-                onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().forEach { n ->
-                    val clipped = n.boundsInRoot
-                    assertTrue(clipped.width >= n.size.width - 1f && clipped.height >= n.size.height - 1f, "$lang cut: ${n.accessibleName} ${n.size} → ${clipped.size}")
-                }
+                namedAndWhole(lang)
                 val again = if (lang == "ko") "5분 뒤 다시" else "Again in 5 min"
                 val label = onAllNodes(hasText(again), useUnmergedTree = true).fetchSemanticsNodes().single()
                 assertEquals(1, label.textLayout()?.lineCount, "$lang: “$again” on one line between − and +")

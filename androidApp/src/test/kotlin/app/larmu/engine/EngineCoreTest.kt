@@ -369,6 +369,28 @@ class EngineCoreTest {
         assertEquals(kst("2026-10-21T07:21"), assertIs<ActionResult.Applied>(rig.core.localAction(tomorrow, ActionType.SNOOZE, 20)).snoozeUntil)
     }
 
+    /**
+     * A snooze with no length chosen on the screen (the notification's button): the set 5 minutes would end after the
+     * occurrence closes at 08:00, so the longest step that still fits (3) — not refused while the ring goes on.
+     */
+    @Test fun aSnoozeWithNoChosenLengthFitsBeforeTheOccurrenceCloses() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE, 30))
+        at("2026-10-20T07:31")
+        fire(today, TriggerKind.SNOOZE)
+        at("2026-10-20T07:32")
+        assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE, 20))
+        at("2026-10-20T07:52")
+        fire(today, TriggerKind.SNOOZE)
+        assertEquals(5, rig.ringing.started.last().snoozeMinutes, "at 07:52 the set 5 still fits")
+        at("2026-10-20T07:56")
+        assertEquals(kst("2026-10-20T07:59"), assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE)).snoozeUntil)
+    }
+
     @Test fun directBootSnoozeAndTimeoutMergeIntoTheLedger() {
         val alarm = create()
         val today = occ(alarm, "2026-10-20T07:00")

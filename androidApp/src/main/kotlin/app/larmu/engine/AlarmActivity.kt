@@ -2,6 +2,9 @@ package app.larmu.engine
 
 import android.app.KeyguardManager
 import android.os.Bundle
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 import android.os.SystemClock
 import android.os.UserManager
 import android.view.KeyEvent
@@ -75,6 +78,8 @@ class AlarmActivity : ComponentActivity() {
     private var held by mutableStateOf<RingHold?>(null)
     /** `app.ring.notSent`, read while a ring was on screen: the toast once 나만 took the group send back. */
     private var notSentText: String? = null
+    /** 나만 is being answered: the hold's own timer must not end it first (the closing toast would say it went to the group). */
+    private var narrowing by mutableStateOf(false)
     private var noticeId = 0
     private var backNotice: String? = null
     /** What the volume keys do to the ring on top (A8, set in 계정·설정): its snooze (when it may) and its dismiss. */
@@ -161,7 +166,7 @@ class AlarmActivity : ComponentActivity() {
             LaunchedEffect(held) {
                 val h = held ?: return@LaunchedEffect
                 delay((h.until - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0))
-                if (held === h) held = null
+                if (held === h && !narrowing) held = null // a 나만 in flight ends it itself ([justMe])
             }
             val details = remember { mutableStateMapOf<String, EngineCore.RingDetails>() }
             // Read again for every new ring cycle (a snooze that rings again counts one more) and once unlocked (the name).
@@ -174,13 +179,18 @@ class AlarmActivity : ComponentActivity() {
             }
             // TestRings lives in credential-encrypted storage: read only after the first unlock.
             val tests = remember(locked, keys) { if (getSystemService(UserManager::class.java).isUserUnlocked) TestRings.ids(this) else emptySet() }
+            // The groups' names as the last group list had them (CE storage, after the first unlock; none on the lock screen).
+            val groupNames = remember(locked, keys) {
+                if (locked || !getSystemService(UserManager::class.java).isUserUnlocked) emptyMap()
+                else app.larmu.net.SessionStore.get(this).session.value?.userId?.let { app.larmu.net.MembershipEpochs(this).names(it) }.orEmpty()
+            }
             val online = connectivity.online.collectAsState().value
             ProvidePlatformPorts(ports) {
                 // ANDROID-CONVENTIONS 16, like the app: a dark system theme rings under the dark sky.
                 val mode = AndroidPrefs.read(this@AlarmActivity).theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
                 LarmuTheme(SkyStage.ofMinute(minute), mode, rememberSystemReduceMotion()) {
                     SystemBarsFollowSky(this, LocalAppColors.current.isLight)
-                    val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked) }
+                    val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked, groupNames) }
                     val feedback = items.firstOrNull()?.let { ringFeedback(it, online, next = items.getOrNull(1)) }
                     backNotice = feedback?.back
                     feedback?.notSent?.let { notSentText = it }
@@ -189,15 +199,16 @@ class AlarmActivity : ComponentActivity() {
                      * shows its seconds and 나만 (the engine records it at once and holds only the send, [EngineCore.localAction]).
                      */
                     fun take(ring: RingItem, type: ActionType, minutes: Int?) {
-                        val scope = if (type == ActionType.DISMISS) ring.dismissScope else ring.snoozeScope
-                        val group = ring.kind == RingItem.Kind.GROUP && scope == ActionScope.CONSENTED_GROUP
+                        // From the ring request (known from the first frame, the details come later): only a group's consented
+                        // scope is ever CONSENTED_GROUP, and the engine holds only what really goes to the group.
+                        val group = (if (type == ActionType.DISMISS) ring.dismissScope else ring.snoozeScope) == ActionScope.CONSENTED_GROUP
                         val said = if (type == ActionType.DISMISS) feedback?.dismissed else feedback?.snoozed?.invoke(minutes ?: ring.snoozeMinutes)
                         val hold = if (group) RingHold(ring, type, minutes ?: ring.snoozeMinutes, Clock.System.now() + HOLD_SHOWN, online) else null
                         if (hold != null) held = hold
                         act(ring, said, feedback, last = items.size == 1, onResult = { result ->
                             // Not held after all (consent just revoked, before the first unlock, rejected): nothing to take back.
                             if (hold != null && (result as? ActionResult.Applied)?.heldUntil == null) runOnUiThread { if (held === hold) held = null }
-                        }) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, type, minutes, holdGroup = group) }
+                        }) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, type, minutes, holdGroup = true) }
                     }
                     // The P2 direct_boot probe checks this before the first unlock: shared strings read from APK assets (A5).
                     LaunchedEffect(feedback?.back.isNullOrBlank()) {
@@ -207,10 +218,13 @@ class AlarmActivity : ComponentActivity() {
                     val top = items.firstOrNull()
                     SideEffect {
                         keyActions = top?.let { ring ->
-                            val canSnooze = ring.snoozeAllowed && ring.snoozesUsed < MemberActionGate.MAX_TOTAL_SNOOZES
+                            // As the screen's pill: not when even the shortest snooze would end after the occurrence closes.
+                            val canSnooze = ring.snoozeAllowed && ring.snoozesUsed < MemberActionGate.MAX_TOTAL_SNOOZES &&
+                                ring.expiresAt?.let { Clock.System.now() + Participation.SNOOZE_STEPS.first().minutes < it } != false
                             KeyActions(
                                 ring.occurrenceId,
-                                if (canSnooze) ({ take(ring, ActionType.SNOOZE, chosenMinutes[ring.occurrenceId] ?: ring.snoozeMinutes) }) else null,
+                                // The length on screen; none set there yet, the engine fits the set one (EngineCore.fittingSnooze).
+                                if (canSnooze) ({ take(ring, ActionType.SNOOZE, chosenMinutes[ring.occurrenceId]) }) else null,
                                 { take(ring, ActionType.DISMISS, null) },
                             )
                         }
@@ -263,13 +277,18 @@ class AlarmActivity : ComponentActivity() {
      */
     private fun justMe() {
         val h = held ?: return
-        EngineHost.get(this).submit { core ->
-            val narrowed = core.narrowHeld(h.ring.occurrenceId)
+        if (narrowing) return
+        narrowing = true
+        lifecycleScope.launch {
+            val narrowed = app.larmu.net.ActionSend.narrow(applicationContext, h.ring.occurrenceId)
             AndroidEngineLog.event("ALARM_UI_JUST_ME", mapOf("narrowed" to narrowed))
-            runOnUiThread {
-                if (narrowed) session.narrowed(notSentText)
-                if (held === h) held = null
+            if (narrowed) {
+                session.narrowed(notSentText)
+                // Another still rings (the band): say it here, the screen stays.
+                if (RingingRegistry.rings.value.isNotEmpty()) show(notSentText)
             }
+            narrowing = false
+            if (held === h) held = null
         }
     }
 
@@ -335,7 +354,7 @@ internal class RingSession {
 }
 
 /** The engine's ring request with what the ledger adds when it is readable; [locked] (or before unlock): no name, no days. */
-private fun RingingRegistry.ActiveRing.item(details: EngineCore.RingDetails?, test: Boolean, locked: Boolean): RingItem {
+private fun RingingRegistry.ActiveRing.item(details: EngineCore.RingDetails?, test: Boolean, locked: Boolean, groupNames: Map<String, String>): RingItem {
     val r = request
     return RingItem(
         occurrenceId = r.occurrenceId,
@@ -343,11 +362,13 @@ private fun RingingRegistry.ActiveRing.item(details: EngineCore.RingDetails?, te
         date = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).date,
         expiresAt = r.plannedAt + RingingContract.OCCURRENCE_EXPIRY,
         title = if (locked) null else details?.title ?: r.title,
+        // A group scope says it is a group alarm from the first frame (the details come later).
         kind = when {
             test -> RingItem.Kind.TEST
-            details?.group == true -> RingItem.Kind.GROUP
+            details?.group == true || r.dismissScopeGroup || r.snoozeScopeGroup -> RingItem.Kind.GROUP
             else -> RingItem.Kind.PERSONAL
         },
+        groupName = if (locked) null else details?.groupId?.let { groupNames[it] }?.takeIf { it.isNotBlank() },
         snoozeMinutes = r.snoozeMinutes,
         snoozesUsed = details?.snoozesUsed ?: 0,
         snoozeAllowed = r.snoozeAllowed,
