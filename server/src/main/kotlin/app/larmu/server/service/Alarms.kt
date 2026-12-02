@@ -97,7 +97,9 @@ import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
 import java.time.ZoneId
+import java.time.chrono.IsoChronology
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
 import java.time.format.FormatStyle
 import java.util.Locale
 import java.util.UUID
@@ -112,8 +114,24 @@ object Labels {
         val zoned = at.toJavaInstant().atZone(ZoneId.of(zoneId))
         val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(zoned)
         val weekday = DateTimeFormatter.ofPattern("EEE", locale).format(zoned)
-        val time = DateTimeFormatter.ofPattern(if (hourCycle == HourCycle.H23) "HH:mm" else if (locale.language == "ko") "a h:mm" else "h:mm a", locale).format(zoned)
+        val time = DateTimeFormatter.ofPattern(timePattern(locale, hourCycle), locale).format(zoned)
         return "$date ($weekday) $time"
+    }
+
+    /** Languages whose 12-hour time puts the day period first (CLDR `hm`: ko a h:mm, ja aK:mm, zh ah:mm). */
+    private val PERIOD_FIRST = setOf("ko", "ja", "zh")
+    private val HOUR = Regex("H+|h+|k+|K+")
+
+    /**
+     * The time part (docs/i18n-plan.md 1.2, the server's one display string): H23 is `HH:mm` everywhere. H12 keeps where the
+     * locale's own short time pattern puts the day period (ko `a h:mm`, en `h:mm a`); a locale whose short pattern is 24-hour
+     * (ja, zh-CN, de, fr, en-GB…) gets the period first in [PERIOD_FIRST] languages and after the time elsewhere.
+     */
+    fun timePattern(locale: Locale, hourCycle: HourCycle): String {
+        if (hourCycle == HourCycle.H23) return "HH:mm"
+        val short = DateTimeFormatterBuilder.getLocalizedDateTimePattern(null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)
+        if ('a' in short) return HOUR.replace(short, "h")
+        return if (locale.language in PERIOD_FIRST) "ah:mm" else "h:mm a"
     }
 }
 

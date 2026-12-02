@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { readPref, writePref } from '../platform/prefs';
-import { LANGS, pickLang, translate, type Lang, type Params, type StringKey } from './strings';
+import { isLang } from './languages';
+import { isLoaded, loadLang, pickLang, translate, type Lang, type Params, type StringKey } from './strings';
 
 export type Translate = (key: StringKey, params?: Params) => string;
 
@@ -19,9 +20,9 @@ const LANG_PREF = 'lang';
  */
 export function initialLang(): Lang {
   const asked = typeof location !== 'undefined' && location.pathname.replace(/\/+$/, '') === '/login' ? new URLSearchParams(location.search).get('lang') : null;
-  if (asked && (LANGS as readonly string[]).includes(asked)) return asked as Lang;
+  if (isLang(asked)) return asked;
   const saved = readPref(LANG_PREF);
-  if (saved && (LANGS as readonly string[]).includes(saved)) return saved as Lang;
+  if (isLang(saved)) return saved;
   return pickLang(typeof navigator === 'undefined' ? undefined : navigator.languages);
 }
 
@@ -39,8 +40,20 @@ export function I18nProvider({ lang: fixed, children }: { lang?: Lang; children:
     writePref(LANG_PREF, next);
     setLangState(next);
   }, []);
-  const t = useCallback<Translate>((key, params) => translate(lang, key, params), [lang]);
+  // A language other than ko and en is a chunk of its own (docs/i18n-plan.md 2.4): nothing shows until it is here, so the
+  // page never flashes in English first (lang-flicker).
+  const [loaded, setLoaded] = useState(() => isLoaded(lang));
+  useEffect(() => {
+    if (isLoaded(lang)) { setLoaded(true); return; }
+    let live = true;
+    setLoaded(false);
+    void loadLang(lang).then(() => { if (live) setLoaded(true); });
+    return () => { live = false; };
+  }, [lang]);
+  // `loaded` is a dependency on purpose: the same language gives a new t once its strings are here.
+  const t = useCallback<Translate>((key, params) => translate(lang, key, params), [lang, loaded]);
   const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t]);
+  if (!isLoaded(lang)) return null;
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 

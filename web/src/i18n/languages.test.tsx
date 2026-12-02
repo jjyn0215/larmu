@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import resolveCases from '../../../ui-contract/i18n/resolve-cases.json';
+import { platformTag, resourceQualifiers } from '../../../ui-contract/scripts/languages.mjs';
+import { I18nProvider, useI18n } from './I18nProvider';
+import { LANGS, LANGUAGE_IDS, LANGUAGES, language, pickLang, policyBase, regionTag, resolveLang, siteBase, type Lang } from './languages';
+import { isLoaded, loadLang, setDictionaryForTest, translate } from './strings';
+
+/** docs/i18n-plan.md 2.1–2.4: one language list, one resolution table with the Android app, en key by key. */
+const cases = resolveCases as unknown as {
+  resolve: { available: Lang[]; cases: [string, Lang | null][] }[];
+  pick: { available: Lang[]; cases: [string[], Lang][] }[];
+  platform: [Lang, string, string][];
+  qualifiers: { available: Lang[]; cases: [string, string, string][] }[];
+};
+
+describe('languages (ui-contract/i18n/languages.json)', () => {
+  afterEach(() => { setDictionaryForTest('ja', null); setDictionaryForTest('fr', null); });
+
+  it('the web knows every language of the list, offers the shipped ones: ko and en first', () => {
+    expect(LANGUAGES.map((l) => l.id)).toEqual([...LANGUAGE_IDS]);
+    expect(LANGS).toEqual(LANGUAGES.filter((l) => l.status === 'shipped').map((l) => l.id));
+    expect(LANGS.slice(0, 2)).toEqual(['ko', 'en']);
+  });
+
+  it('resolves every case of resolve-cases.json as the app does', () => {
+    for (const g of cases.resolve) for (const [tag, id] of g.cases) expect(resolveLang(tag, g.available), tag).toBe(id);
+    for (const g of cases.pick) for (const [preferred, id] of g.cases) {
+      if (g.available.join() === LANGS.join()) expect(pickLang(preferred), preferred.join()).toBe(id);
+    }
+    for (const [id, region, tag] of cases.platform) expect(platformTag(id, region)).toBe(tag);
+    for (const g of cases.qualifiers) for (const [tag, lang, region] of g.cases) expect(resourceQualifiers(tag, g.available)).toEqual({ language: lang, region });
+  });
+
+  it('site paths: ko at the root, others under their ID; the policies are ko and en only', () => {
+    expect(siteBase('ko')).toBe('');
+    expect(siteBase('en')).toBe('/en');
+    expect(siteBase('zh-Hant')).toBe('/zh-Hant');
+    expect(policyBase('ko')).toBe('');
+    expect(policyBase('en')).toBe('/en');
+    expect(policyBase('ja')).toBe('/en');
+    expect(regionTag('ko')).toBe('ko-KR');
+    expect(regionTag('en')).toBe('en-US');
+    expect(language('ja').month).toBe('long');
+  });
+
+  it('another language shows its translation and en for what it lacks, plurals by its own rule', () => {
+    setDictionaryForTest('ja', { 'web.nav.schedules': 'スケジュール' });
+    expect(translate('ja', 'web.nav.schedules')).toBe('スケジュール');
+    expect(translate('ja', 'web.nav.groups')).toBe(translate('en', 'web.nav.groups'));
+    expect(translate('ja', 'tg.kicker', { n: 1 })).toBe('1 groups'); // ja has no `one`: the base (other) text, en here
+    setDictionaryForTest('fr', { 'tg.kicker': '{n} groupes', 'tg.kicker.one': '{n} groupe' });
+    expect(translate('fr', 'tg.kicker', { n: 0 })).toBe('0 groupe'); // fr `one` is 0 and 1
+    expect(translate('fr', 'tg.kicker', { n: 2 })).toBe('2 groupes');
+  });
+
+  it('the provider shows nothing until a language besides ko and en is loaded, then that language', async () => {
+    expect(isLoaded('ko') && isLoaded('en')).toBe(true);
+    expect(isLoaded('de')).toBe(false);
+    function Probe() {
+      const { t } = useI18n();
+      return <p>{t('web.nav.schedules')}</p>;
+    }
+    const view = render(<I18nProvider lang="de"><Probe /></I18nProvider>);
+    expect(view.container.textContent).toBe(''); // not English first
+    await act(async () => { await loadLang('de'); });
+    // Whatever this build has for de (a draft has no dictionary unless the dev server made one): its text, en where missing.
+    expect(await screen.findByText(translate('de', 'web.nav.schedules'))).toBeTruthy();
+    expect(document.documentElement.lang).toBe('de');
+  });
+});

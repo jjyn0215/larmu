@@ -1,0 +1,23 @@
+/* Per-language text (docs/i18n-plan.md 2.6, ui-contract/i18n/languages.json `font`), read from <html lang> — the site pages
+   write it, the app's I18nProvider sets it. Imported by theme/web.css (app and site) and the landing.
+   - Korean keeps words whole when a line wraps (keep-all). Japanese and Chinese have no spaces between words, so keep-all
+     would not break them at all: every other language wraps by its own rules.
+   - Japanese and Chinese set text in the system's fonts, which have their characters (Pretendard has kana but no Han, so a
+     sentence would mix two fonts) and their glyph forms by <html lang>. Times and numbers stay Pretendard (--w-font-num).
+     No web font is added. */
+:lang(ko) { --w-word-break: keep-all; }
+:root {
+  --w-font-num: 'PretendardV', 'Pretendard Variable', 'Pretendard', system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
+}
+:root:lang(ja), .lp:lang(ja) {
+  --w-font: system-ui, -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Noto Sans CJK JP', 'Yu Gothic UI', 'Meiryo', sans-serif;
+  --lp-font: var(--w-font);
+}
+:root:lang(zh-Hans), .lp:lang(zh-Hans) {
+  --w-font: system-ui, -apple-system, 'PingFang SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
+  --lp-font: var(--w-font);
+}
+:root:lang(zh-Hant), .lp:lang(zh-Hant) {
+  --w-font: system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Noto Sans CJK TC', 'Microsoft JhengHei', sans-serif;
+  --lp-font: var(--w-font);
+}

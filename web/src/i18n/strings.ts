@@ -1,14 +1,14 @@
 /**
  * UI strings straight from the shared contract (m4-m5-plan P4): ui-contract/i18n/strings.json is key → { ko, en },
- * already with `Larmu` written in place of `{app}`. The web picks one language and fills `{name}` placeholders;
- * nothing is generated, so a new key is usable as soon as it is in strings.json (ui-contract/README for the steps).
+ * already with `Larmu` written in place of `{app}`. The web picks one language and fills `{name}` placeholders; ko and en
+ * are bundled as they are, so a new key is usable as soon as it is in strings.json (ui-contract/README for the steps).
+ * Another language (docs/i18n-plan.md 2.4) is a generated dictionary, src/generated/strings/<id>.json (scripts/gen-strings.mjs:
+ * its fresh translations with en filled in key by key), loaded only when it is shown ([loadLang]).
  */
 import strings from '../../../ui-contract/i18n/strings.json';
+import { DEFAULT_LANG, LANGS, pickLang, type Lang } from './languages';
 
-export type Lang = 'ko' | 'en';
-export const LANGS: readonly Lang[] = ['ko', 'en'];
-/** Android's default resources are English (values/), Korean is values-ko: the web falls back the same way. */
-export const DEFAULT_LANG: Lang = 'en';
+export { DEFAULT_LANG, LANGS, pickLang, type Lang };
 
 export type StringKey = keyof typeof strings;
 export type Params = Readonly<Record<string, string | number>>;
@@ -51,16 +51,29 @@ export function translate(lang: Lang, key: StringKey, params?: Params): string {
     }
     return key;
   }
-  return format(entry[lang], params);
+  if (lang === 'ko' || lang === 'en') return format(entry[lang], params);
+  // Not loaded yet (the provider waits for it, so this is a caller outside it): English, the default resources.
+  return format(dictionaries.get(lang)?.[key] ?? entry.en, params);
 }
 
 export const hasKey = (key: string): key is StringKey => Object.hasOwn(strings, key);
 
-/** First supported language in the user's preference list (`navigator.languages`), by primary subtag: ko-KR → ko, en-GB → en. */
-export function pickLang(preferred: readonly string[] | undefined, fallback: Lang = DEFAULT_LANG): Lang {
-  for (const tag of preferred ?? []) {
-    const primary = tag.toLowerCase().split(/[-_]/)[0];
-    if ((LANGS as readonly string[]).includes(primary)) return primary as Lang;
-  }
-  return fallback;
+/** The generated dictionaries of the other languages, one chunk each (src/generated/strings/<id>.json). */
+const loaders = import.meta.glob<{ default: Record<string, string> }>('../generated/strings/*.json');
+const dictionaries = new Map<Lang, Record<string, string>>();
+
+/** Whether [lang]'s strings are here: ko and en always, another language once [loadLang] has brought it. */
+export const isLoaded = (lang: Lang): boolean => lang === 'ko' || lang === 'en' || dictionaries.has(lang);
+
+/** Brings [lang]'s dictionary (a language without one — not generated in this build — shows in English). */
+export async function loadLang(lang: Lang): Promise<void> {
+  if (isLoaded(lang)) return;
+  const load = loaders[`../generated/strings/${lang}.json`];
+  dictionaries.set(lang, load ? (await load()).default : {});
 }
+
+/** Tests: a dictionary as the generator would write it. */
+export const setDictionaryForTest = (lang: Lang, dictionary: Record<string, string> | null) => {
+  if (dictionary) dictionaries.set(lang, dictionary);
+  else dictionaries.delete(lang);
+};

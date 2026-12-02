@@ -119,4 +119,26 @@ class AndroidPrefsTest {
         shadowOf(Looper.getMainLooper()).idle()
         context.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.getEmptyLocaleList()
     }
+
+    /**
+     * i18n S1 (docs/i18n-plan.md 2.3): the system's per-app language list is the shipped languages as the app applies them
+     * (Chinese with a region, Compose resources have no script), and a per-app tag with a region reads as the app's ID.
+     */
+    @Test fun perAppLanguagesAreTheShippedOnesAsApplied() {
+        val listed = mutableListOf<String>()
+        context.resources.getXml(app.larmu.R.xml.locales_config).use { p ->
+            while (p.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (p.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && p.name == "locale") listed += p.getAttributeValue("http://schemas.android.com/apk/res/android", "name")
+            }
+        }
+        val shipped = app.larmu.ui.contract.LarmuLanguages.all.filter { it.shipped }
+        assertEquals(shipped.map { app.larmu.ui.text.LanguageTags.platformTag(it.id, "") }.sorted(), listed.sorted())
+        val locales = context.getSystemService(android.app.LocaleManager::class.java)
+        locales.applicationLocales = android.os.LocaleList.forLanguageTags("ko-KR")
+        assertEquals("ko", AppLanguage.system(context), "the whole tag, resolved")
+        AppLanguage.set(context, "en")
+        assertEquals("en", locales.applicationLocales.toLanguageTags())
+        locales.applicationLocales = android.os.LocaleList.getEmptyLocaleList()
+        assertEquals(null, AppLanguage.system(context))
+    }
 }

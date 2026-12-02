@@ -127,7 +127,7 @@ fun ClockDial(
     val c = LocalAppColors.current
     val live = LocalLiveColors.current
     val measurer = rememberTextMeasurer()
-    val labelStyle = TextStyle(fontFamily = LocalAppTypography.current.fontFamily, fontSize = 11.sp, fontWeight = FontWeight(500))
+    val labelStyle = TextStyle(fontFamily = LocalAppTypography.current.numeralFamily, fontSize = 11.sp, fontWeight = FontWeight(500))
     val sunIcon = remember { SUN.map { PathParser().parsePathString(it).toPath() } }
     val moonIcon = remember { listOf(PathParser().parsePathString(MOON).toPath()) }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {

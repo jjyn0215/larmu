@@ -108,7 +108,7 @@ if (threeD) {
     // No 3D after all (a failed chunk or capture, a context lost now or later): the stills, as without WebGL.
     const stills = () => { root.classList.remove('gl-ready'); root.classList.replace('has3d', 'static'); };
     void import('./stage')
-      .then(({ startStage }) => startStage(canvas, story, root.lang === 'en' ? 'en' : 'ko', { onLost: stills }))
+      .then(({ startStage }) => startStage(canvas, story, root.lang === 'ko' ? 'ko' : 'en', { onLost: stills }) // the schedule screen exists in ko and en: en for the rest)
       .then(() => root.classList.add('gl-ready'))
       .catch(stills);
   };

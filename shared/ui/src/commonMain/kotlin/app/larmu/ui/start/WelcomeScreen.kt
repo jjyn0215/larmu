@@ -141,7 +141,7 @@ private fun Wordmark(t: () -> Float, width: Dp) {
     val live = LocalLiveColors.current
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val family = type.titleXl.fontFamily
+    val family = type.numeralFamily // the Latin wordmark stays Pretendard in a CJK language
     val style = remember(width, family, density, measurer) {
         val base = TextStyle(fontFamily = family, fontWeight = FontWeight(700), letterSpacing = (-0.055).em, fontSize = 100.sp, textDirection = TextDirection.Ltr)
         val wide = measurer.measure(WelcomeMotion.WORD, base).size.width.toFloat().coerceAtLeast(1f)

@@ -16,6 +16,7 @@ import { TopBar } from '../layout/TopBar';
 import type { BannerState } from '../layout/shellStatus';
 import { useSearchParam } from '../router/router';
 import { StatusLine } from '../schedules/StatusLine';
+import { language, OPENABLE } from '../i18n/languages';
 
 interface Row {
   id: string;
@@ -37,6 +38,8 @@ const STATES: BannerState[] = ['on', 'off', 'denied', 'mobile', 'tablet'];
 
 export default function Catalog({ route }: { route: RouteDef }) {
   const { t, lang, setLang } = useI18n();
+  // The next language to look at (drafts too, in the dev server).
+  const next = OPENABLE[(OPENABLE.indexOf(lang) + 1) % OPENABLE.length];
   const [rows, setRows] = useState(ROWS);
   const [peek, setPeek] = useSearchParam('peek');
   const [dialog, setDialog] = useState(() => new URLSearchParams(window.location.search).has('dialog'));
@@ -62,7 +65,7 @@ export default function Catalog({ route }: { route: RouteDef }) {
           <p>{lang}</p>
         </div>
         <div className="head-acts">
-          <Button size="sm" onClick={() => setLang(lang === 'ko' ? 'en' : 'ko')}>{lang === 'ko' ? 'English' : '한국어'}</Button>
+          <Button size="sm" onClick={() => setLang(next)}>{language(next).native}</Button>
         </div>
       </div>
 

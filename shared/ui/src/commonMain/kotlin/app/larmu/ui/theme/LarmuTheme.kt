@@ -23,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.intl.Locale
+import app.larmu.ui.text.LanguageTags
 import androidx.compose.ui.text.style.TextAlign
 import app.larmu.ui.components.larmuIndication
 import app.larmu.ui.glass.GlassState
@@ -80,7 +82,9 @@ fun LarmuTheme(
     val live = remember(skyColors) { LiveColors(skyColors) }
     val colors = remember(theme, blur) { appColors(theme, blur) }
     val glass = remember(blur, capability) { GlassState(blur, capability) }
-    val typography = remember(fontFamily) { AppTypography(fontFamily) }
+    // CJK UI languages (languages.json font "system"): text in the system font, which has their characters; numerals stay.
+    val systemFont = LanguageTags.systemFont(Locale.current.toLanguageTag())
+    val typography = remember(fontFamily, systemFont) { AppTypography(if (systemFont) FontFamily.Default else fontFamily, numeralFamily = fontFamily) }
     val selection = remember(colors.accent) { TextSelectionColors(handleColor = colors.accent, backgroundColor = colors.accent.copy(alpha = 0.4f)) }
     CompositionLocalProvider(
         LocalAppColors provides colors,

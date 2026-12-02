@@ -1,0 +1,41 @@
+{
+  "about": "Language resolution shared by Kotlin (shared/ui LanguageResolution, desktopTest) and TypeScript (web src/i18n/languages.ts, vitest). resolve: [tag, expected id or null] against `available`. pick: [preference list, expected] with en as the fallback. platform: [id, system region, tag the app applies]. qualifiers: [tag, Compose resource language, region] among `available`.",
+  "resolve": [
+    {
+      "available": ["ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "de", "fr"],
+      "cases": [
+        ["ko", "ko"], ["ko-KR", "ko"], ["ko_KR", "ko"], ["KO", "ko"],
+        ["en", "en"], ["en-GB", "en"], ["en-US", "en"], ["en-KR", "en"],
+        ["ja", "ja"], ["ja-JP", "ja"],
+        ["zh", "zh-Hans"], ["zh-CN", "zh-Hans"], ["zh-SG", "zh-Hans"], ["zh-MY", "zh-Hans"], ["zh-Hans", "zh-Hans"], ["zh-Hans-CN", "zh-Hans"], ["zh-Hans-HK", "zh-Hans"],
+        ["zh-TW", "zh-Hant"], ["zh-HK", "zh-Hant"], ["zh-MO", "zh-Hant"], ["zh_TW", "zh-Hant"], ["zh-Hant", "zh-Hant"], ["zh-Hant-TW", "zh-Hant"], ["zh-hant-tw", "zh-Hant"], ["zh-Hant-CN", "zh-Hant"],
+        ["es", "es"], ["es-ES", "es"], ["es-419", "es"], ["es-MX", "es"],
+        ["de", "de"], ["de-AT", "de"], ["fr", "fr"], ["fr-CA", "fr"],
+        ["pt-BR", null], ["it", null], ["", null], ["und", null], ["zz", null]
+      ]
+    },
+    {
+      "available": ["ko", "en"],
+      "cases": [["ko-KR", "ko"], ["en-AU", "en"], ["ja-JP", null], ["zh-TW", null], ["zh", null], ["fr-CA", null]]
+    }
+  ],
+  "pick": [
+    { "available": ["ko", "en"], "cases": [[["fr-CA", "ko-KR", "en-US"], "ko"], [["en-GB", "ko"], "en"], [[], "en"], [["pt-BR"], "en"], [["ja-JP", "zh-TW"], "en"]] },
+    { "available": ["ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "de", "fr"], "cases": [[["pt-BR", "zh-HK", "en"], "zh-Hant"], [["es-419"], "es"]] }
+  ],
+  "platform": [
+    ["ko", "KR", "ko"], ["ko", "", "ko"], ["en", "KR", "en"], ["ja", "JP", "ja"], ["es", "MX", "es"], ["fr", "CA", "fr"],
+    ["zh-Hant", "TW", "zh-Hant-TW"], ["zh-Hant", "HK", "zh-Hant-HK"], ["zh-Hant", "MO", "zh-Hant-MO"], ["zh-Hant", "US", "zh-Hant-TW"], ["zh-Hant", "", "zh-Hant-TW"],
+    ["zh-Hans", "CN", "zh-Hans-CN"], ["zh-Hans", "SG", "zh-Hans-SG"], ["zh-Hans", "TW", "zh-Hans-CN"], ["zh-Hans", "HK", "zh-Hans-CN"], ["zh-Hans", "", "zh-Hans-CN"]
+  ],
+  "qualifiers": [
+    {
+      "available": ["ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "de", "fr"],
+      "cases": [
+        ["ko-KR", "ko", ""], ["en-US", "en", ""], ["pt-BR", "en", ""], ["ja-JP", "ja", ""], ["de-AT", "de", ""],
+        ["zh-TW", "zh", "TW"], ["zh-HK", "zh", "HK"], ["zh-Hant", "zh", "TW"], ["zh-Hans-HK", "zh", "CN"], ["zh-CN", "zh", "CN"], ["zh", "zh", "CN"]
+      ]
+    },
+    { "available": ["ko", "en"], "cases": [["ko-KR", "ko", ""], ["zh-TW", "en", ""], ["ja", "en", ""]] }
+  ]
+}

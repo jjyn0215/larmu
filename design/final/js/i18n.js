@@ -331,7 +331,7 @@
     'set.contact': ['문의 이메일', 'Contact email'], 'set.policy': ['개인정보 처리방침', 'Privacy policy'], 'set.tbd': ['출시 전 입력', 'Added before launch'],
     'set.logout': ['로그아웃', 'Sign out'], 'set.loggedOut': ['로그아웃했어요. 이 기기의 계정 예약을 취소했어요.', 'Signed out. Account alarms were canceled on this device.'], 'set.version': ['디자인 최종 시안', 'final design prototype'],
     'lang.ko': ['한국어', 'Korean'], 'lang.en': ['English', 'English'], 'lang.native.ko': ['한국어', '한국어 (Korean)'], 'lang.native.en': ['English (영어)', 'English'],
-    'lang.note': ['추가 언어는 출시 후예요. 지원하지 않는 언어는 영어로 보여요.', 'More languages come after launch. Unsupported languages fall back to English.'],
+    'lang.note': ['목록에 없는 언어는 영어로 보여요.', 'Languages not listed here show in English.'],
 
     /* 내 데이터·삭제 */
     'data.title': ['내 데이터', 'My data'], 'data.rowSub': ['열람 · JSON 내보내기 · 삭제', 'View · export JSON · delete'],

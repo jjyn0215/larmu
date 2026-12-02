@@ -37,10 +37,15 @@ enum class Numeral(val size: TextUnit, val max: Dp, val weight: Int) {
     ROW(Type.fsRow, Type.fsRowMax, Type.fwNum),
 }
 
-/** Text styles of design/final 타이포 (rem = sp). Colours are not part of a style: components take ink from the theme. */
+/**
+ * Text styles of design/final 타이포 (rem = sp). Colours are not part of a style: components take ink from the theme.
+ * [fontFamily] sets the text; [numeralFamily] the big time digits, dial labels and the wordmark, which stay Pretendard when
+ * a CJK language sets its text in the system font (languages.json `font`, docs/i18n-plan.md 2.6).
+ */
 @Immutable
 data class AppTypography(
     val fontFamily: FontFamily,
+    val numeralFamily: FontFamily = fontFamily,
     /** 첫 시작 headline (300; the emphasised part is 650). */
     val titleXl: TextStyle = style(fontFamily, Type.fsTitleXl, 300, lineHeight = 1.22, letterSpacing = -0.03),
     /** Tab titles. */
@@ -65,7 +70,7 @@ data class AppTypography(
     fun numeral(kind: Numeral): TextStyle {
         val density = LocalDensity.current
         val size = with(density) { if (kind.size.toDp() > kind.max) kind.max.toSp() else kind.size }
-        return style(fontFamily, size, kind.weight, lineHeight = 1.1, letterSpacing = -0.02).copy(fontFeatureSettings = "tnum")
+        return style(numeralFamily, size, kind.weight, lineHeight = 1.1, letterSpacing = -0.02).copy(fontFeatureSettings = "tnum")
     }
 
     companion object {

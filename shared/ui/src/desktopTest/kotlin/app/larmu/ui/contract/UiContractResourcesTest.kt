@@ -14,7 +14,10 @@ import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import androidx.compose.ui.unit.dp
+import app.larmu.ui.text.LanguageTags
+import kotlinx.serialization.json.JsonObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.test.Test
@@ -43,6 +46,60 @@ class UiContractResourcesTest {
         } finally {
             Locale.setDefault(default)
         }
+    }
+
+    /** generateUiContract's copy of languages.json and l10n/ (docs/i18n-plan.md 2.1–2.2). */
+    private val sourceDir = File(requireNotNull(System.getProperty("larmu.uiContractSource")) { "larmu.uiContractSource not set" })
+
+    /** What a translated language shows: its translation made from the current en text, else en (plurals as a whole). */
+    private fun shown(language: LarmuLanguages.Language): Map<String, String> {
+        val en = strings("en")
+        val file = sourceDir.resolve("l10n/${language.id}.json")
+        val entries = if (file.exists()) Json.parseToJsonElement(file.readText()).jsonObject else JsonObject(emptyMap())
+        fun hash(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(8)
+        val fresh = entries.filter { (k, v) -> en[k] != null && v.jsonObject.getValue("src").jsonPrimitive.content == hash(en.getValue(k)) }
+            .mapValues { it.value.jsonObject.getValue("t").jsonPrimitive.content }.toMutableMap()
+        if ("one" in language.plural) for (one in en.keys.filter { it.endsWith(".one") }) {
+            val base = one.removeSuffix(".one")
+            if (one !in fresh || base !in fresh) { fresh.remove(one); fresh.remove(base) }
+        }
+        return en.mapValues { (k, v) -> fresh[k] ?: v }
+    }
+
+    @Test fun everyOfferedLanguageResolvesItsStringsOrEnglish() = runBlocking {
+        val en = strings("en")
+        for (language in LarmuLanguages.offered.filter { it.id != "ko" && it.id != "en" }) {
+            val env = environment(LanguageTags.platformTag(language.id, ""))
+            val expected = shown(language)
+            for ((key, value) in expected) {
+                if (key.endsWith(".one")) continue
+                val name = key.replace('.', '_').replace('-', '_')
+                val args = LarmuStringArgs.order[name].orEmpty().map { "{$it}" }.toTypedArray()
+                val plural = Res.allPluralStringResources[name]
+                if (plural != null) assertEquals(value, getPluralString(env, plural, 2, *args), "${language.id} $key other")
+                else assertEquals(value, getString(env, assertNotNull(Res.allStringResources[name], name), *args), "${language.id} $key")
+            }
+            assertEquals(en.size, expected.size)
+        }
+    }
+
+    @Test fun draftLanguagesAreNotPackaged() {
+        // A packaged draft would show to everyone whose system language it is (docs/i18n-plan.md 2.1 status).
+        val dirs = mapOf("ja" to listOf("ja"), "zh-Hans" to listOf("zh"), "zh-Hant" to listOf("zh-rTW", "zh-rHK", "zh-rMO"), "es" to listOf("es"), "de" to listOf("de"), "fr" to listOf("fr"))
+        for (language in LarmuLanguages.all.filter { it.id in dirs && it !in LarmuLanguages.offered }) for (dir in dirs.getValue(language.id)) {
+            val packaged = javaClass.classLoader.getResource("composeResources/app.larmu.ui.resources/values-$dir/strings.commonMain.cvr")
+            assertEquals(null, packaged, "draft ${language.id} packaged as values-$dir")
+        }
+        assertNotNull(javaClass.classLoader.getResource("composeResources/app.larmu.ui.resources/values-ko/strings.commonMain.cvr"), "values-ko is where this test looks")
+    }
+
+    @Test fun aMissingPluralCategoryFallsBackToOther() = runBlocking {
+        // fr has `many` (1 000 000) and the contract only one/other: Compose MP takes `other` (docs/i18n-plan.md 2.1 plural).
+        // Without fr resources the en plural answers, with fr's plural rule.
+        val env = environment("fr")
+        val plural = assertNotNull(Res.allPluralStringResources["tg_kicker"])
+        assertEquals("1000000 groups", getPluralString(env, plural, 1_000_000, 1_000_000))
+        assertEquals("0 group", getPluralString(env, plural, 0, 0)) // fr `one` is 0 and 1: en's singular here
     }
 
     @Test fun everyStringResolvesVerbatimInKoAndEn() = runBlocking {

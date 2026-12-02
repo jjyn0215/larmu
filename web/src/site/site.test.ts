@@ -1,25 +1,28 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
-import { DOWNLOADS, FREE_ALARM_DEVICES, FREE_WEB_RINGERS, FREE_WEB_SESSIONS, ICON_VERSION, renderSitePage, SITE_PAGES, SITE_URL } from '../../scripts/site-pages.mjs';
+import { DOWNLOADS, FREE_ALARM_DEVICES, FREE_WEB_RINGERS, FREE_WEB_SESSIONS, ICON_VERSION, langSwitch, POLICY_PAGES, renderSitePage, SITE_LANGS, SITE_PAGES, SITE_URL } from '../../scripts/site-pages.mjs';
+import { readFileSync } from 'node:fs';
+import { LANGS, language } from '../i18n/languages';
 import { FREE_PLAN } from '../session/plan';
 
 /* Web v2 step 2: the public site's pages as the build writes them (scripts/site-pages.mjs). */
-type Page = { page: string; lang: 'ko' | 'en'; path: string };
+type Page = { page: string; lang: 'ko' | 'en'; path: string; file: string };
 const pages = SITE_PAGES as Page[];
 const meta = (html: string, attr: string, name: string) => new RegExp(`<meta ${attr}="${name}" content="([^"]*)"`).exec(html)?.[1];
 
 describe('public site pages', () => {
-  it.each(pages.map((p) => [p.path, p] as const))('%s: language, title, description, canonical, ko/en/x-default, Open Graph', (_path, p) => {
+  it.each(pages.map((p) => [p.path, p] as const))('%s: language, title, description, canonical, its languages/x-default, Open Graph', (_path, p) => {
     const html: string = renderSitePage(p.page, p.lang);
     expect(html.startsWith('<!doctype html><html lang="' + p.lang + '"')).toBe(true);
     expect(html).toMatch(/<title>[^<{]+<\/title>/);
     expect(meta(html, 'name', 'description')).toBeTruthy();
     expect(html).toContain(`<link rel="canonical" href="${SITE_URL}${p.path}">`);
-    for (const l of ['ko', 'en']) {
-      const other = pages.find((q) => q.page === p.page && q.lang === l)!;
-      expect(html).toContain(`<link rel="alternate" hreflang="${l}" href="${SITE_URL}${other.path}">`);
+    for (const other of pages.filter((q) => q.page === p.page)) {
+      expect(html).toContain(`<link rel="alternate" hreflang="${other.lang}" href="${SITE_URL}${other.path}">`);
     }
-    expect(html).toContain(`hreflang="x-default" href="${SITE_URL}${pages.find((q) => q.page === p.page && q.lang === 'ko')!.path}"`);
+    // x-default is en (user decision 2026-12-02: a visitor in a language the site does not have reads English).
+    expect(html).toContain(`hreflang="x-default" href="${SITE_URL}${pages.find((q) => q.page === p.page && q.lang === 'en')!.path}"`);
+    expect(meta(html, 'property', 'og:locale')).toBe(language(p.lang).og);
     expect(meta(html, 'property', 'og:url')).toBe(SITE_URL + p.path);
     expect(meta(html, 'property', 'og:image')).toBe(`${SITE_URL}/site/og-${p.lang}.jpg?v=${ICON_VERSION}`);
     expect(html).not.toContain('noindex');
@@ -132,5 +135,27 @@ describe('public site pages', () => {
     } finally {
       Object.assign(DOWNLOADS, saved);
     }
+  });
+});
+
+describe('public site languages (docs/i18n-plan.md 2.1, ui-contract/i18n/languages.json)', () => {
+  it('every shipped language has its landing and support page, the policies stay ko and en, each entry file holds its marker', () => {
+    expect(SITE_LANGS).toEqual([...LANGS]);
+    for (const lang of LANGS) {
+      const has = pages.filter((p) => p.lang === lang).map((p) => p.page).sort();
+      expect(has).toEqual(lang === 'ko' || lang === 'en' ? ['landing', 'privacy', 'support', 'terms'] : ['landing', 'support']);
+      expect(pages.find((p) => p.lang === lang && p.page === 'landing')!.path).toBe(lang === 'ko' ? '/' : `/${language(lang).site}/`);
+    }
+    expect(POLICY_PAGES).toEqual(['privacy', 'terms']);
+    for (const p of pages) expect(readFileSync(new URL(`../../${p.file}`, import.meta.url), 'utf8')).toContain(`<!--site:${p.page}:${p.lang}-->`);
+  });
+
+  it('the switch: two languages link to the other in its own name; more become a menu of the page’s languages', () => {
+    expect(langSwitch('site-lang', 'landing', 'ko', ['ko', 'en'])).toBe('<a class="site-lang" href="/en/" hreflang="en" lang="en" data-lang="en">English</a>');
+    expect(langSwitch('site-lang', 'support', 'en', ['ko', 'en'])).toBe('<a class="site-lang" href="/support/" hreflang="ko" lang="ko" data-lang="ko">한국어</a>');
+    const menu: string = langSwitch('lp-lang', 'landing', 'ko', ['ko', 'en', 'ja']);
+    expect(menu.startsWith('<details class="lp-lang site-langs"><summary lang="ko">한국어</summary><ul>')).toBe(true);
+    expect(menu).toContain('<span lang="ko" aria-current="true">한국어</span>');
+    expect(menu).toContain('hreflang="ja" lang="ja" data-lang="ja">日本語</a>');
   });
 });

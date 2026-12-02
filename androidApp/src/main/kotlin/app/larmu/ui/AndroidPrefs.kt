@@ -3,10 +3,12 @@ package app.larmu.ui
 import android.app.LocaleManager
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
 import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.VolumeKeyAction
+import app.larmu.ui.text.LanguageTags
 import app.larmu.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -92,17 +94,25 @@ object AppLanguage {
     /** Android 13+ only; before it the activity recreates itself when the stored choice changes (MainActivity). */
     fun set(context: Context, tag: String?) {
         if (Build.VERSION.SDK_INT < 33) return
-        context.getSystemService(LocaleManager::class.java).applicationLocales = if (tag == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)
+        context.getSystemService(LocaleManager::class.java).applicationLocales = if (tag == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(applied(tag))
     }
 
+    /** The per-app language as one of the app's IDs (the whole tag: zh-Hant-TW is zh-Hant, not zh), null when none applies. */
     fun system(context: Context): String? =
-        if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).applicationLocales.takeIf { !it.isEmpty }?.get(0)?.language else null
+        if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).applicationLocales.takeIf { !it.isEmpty }?.get(0)
+            ?.let { LanguageTags.resolve(it.toLanguageTag()) } else null
+
+    /**
+     * The platform tag for an app language ID: Chinese with a region of its script (docs/i18n-plan.md 2.3, Compose resources
+     * have no script qualifier), the system's region when it is one. Other languages as they are.
+     */
+    fun applied(id: String): String = LanguageTags.platformTag(id, Resources.getSystem().configuration.locales[0].country)
 
     /** Before Android 13: the activity's resources and the process default in the chosen language. */
     fun wrap(base: Context): Context {
         if (Build.VERSION.SDK_INT >= 33) return base
         val tag = AndroidPrefs.read(base).language ?: return base
-        val locale = Locale.forLanguageTag(tag)
+        val locale = Locale.forLanguageTag(applied(tag))
         Locale.setDefault(locale)
         val config = Configuration(base.resources.configuration).apply { setLocale(locale) }
         return base.createConfigurationContext(config)
