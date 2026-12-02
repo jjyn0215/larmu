@@ -393,7 +393,7 @@ class EngineCore(
     private fun adopt(ledger: LocalLedger, local: EngineSession, account: EngineSession, alarmId: String, imported: ImportAlarm, now: Instant) {
         if (ledger.tombstoned(account.ns, alarmId)) return dropDeletedImport(ledger, local, alarmId, now)
         val moved = ledger.inTransaction {
-            if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION)) return@inTransaction false
+            if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION, now)) return@inTransaction false
             changedSinceImport(ledger, ledger.loadRecord(account.ns, alarmId)?.definition, imported)?.let { here ->
                 ledger.writePersonal(account.ns, here, newId(), now, baseContent = contentOf(imported), baseVersion = imported.scheduleVersion, baseRevision = IMPORTED_REVISION)
             }
@@ -437,7 +437,7 @@ class EngineCore(
         val here = ledger.loadRecord(local.ns, alarmId)?.definition ?: return null
         val imported = ledger.importing(account.ns)[alarmId]
         // At the revision the import made it (1): the server's definition is then taken when newer, as any.
-        if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION)) return null
+        if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION, now)) return null
         log.event("ALARM_MOVED", "alarmId" to alarmId, "by" to "SYNC")
         return changedSinceImport(ledger, here.copy(ownerUserId = account.userId), imported)
     }

@@ -823,7 +823,7 @@ class LocalLedger(
      * both (the same IDs in two namespaces would be found in the wrong one). False when the account already holds the alarm — or
      * its tombstone, deleted on the server before the import's answer came ([tombstoned]) — or the local one is not here.
      */
-    fun moveAlarm(from: String, fromUser: String, to: String, toUser: String, alarmId: String, revision: Long): Boolean = db.transactionWithResult {
+    fun moveAlarm(from: String, fromUser: String, to: String, toUser: String, alarmId: String, revision: Long, now: Instant? = null): Boolean = db.transactionWithResult {
         if (defs.selectDefinition(from, alarmId).executeAsOneOrNull() == null) return@transactionWithResult false
         if (defs.selectDefinition(to, alarmId).executeAsOneOrNull() != null || defs.selectRevisionMark(to, KIND_ALARM, alarmId).executeAsOneOrNull() != null ||
             occ.selectOccurrencesForAlarm(to, alarmId).executeAsList().isNotEmpty()) {
@@ -842,9 +842,47 @@ class LocalLedger(
         defs.moveVersions(to = to, from = from, alarmId = alarmId)
         defs.moveRevisionMark(to = to, revision = revision, from = from, alarmId = alarmId)
         defs.moveDraft(to = to, from = from, alarmId = alarmId)
-        device.moveDeviceSetting(to = to, from = from, alarmId = alarmId)
-        sync.moveConsent(to = to, toUser = toUser, from = from, alarmId = alarmId, fromUser = fromUser)
+        moveDeviceSettingMerged(from, to, alarmId)
+        moveConsentMerged(from, fromUser, to, toUser, alarmId, now)
         true
+    }
+
+    /**
+     * This device's setting of [alarmId] to [to]. The account may hold one already: the server's binding of this device came before
+     * the alarm did (a ParticipationChanged with ringsHere ahead of the AlarmUpserted, takeBindingRevision made a default row) —
+     * then one row stays, with the user's choices from here (ringing mode, receive switch, this phone's own sound) and the binding
+     * revision the server gave (vibrate-fix: the plain UPDATE broke the import on the primary key).
+     */
+    private fun moveDeviceSettingMerged(from: String, to: String, alarmId: String) {
+        val mine = device.selectDeviceSetting(from, alarmId).executeAsOneOrNull() ?: return
+        val there = device.selectDeviceSetting(to, alarmId).executeAsOneOrNull()
+        if (there == null) {
+            device.moveDeviceSetting(to = to, from = from, alarmId = alarmId)
+            return
+        }
+        device.upsertDeviceSetting(mine.copy(owner_ns = to, binding_revision = there.binding_revision ?: mine.binding_revision,
+            updated_at_ms = maxOf(mine.updated_at_ms, there.updated_at_ms)))
+        device.deleteDeviceSetting(from, alarmId)
+    }
+
+    /**
+     * The participation copy of [alarmId] to [to] / [toUser]. The account may hold the server's already (it came before the alarm):
+     * that one stays — a confirmed copy never moves back — and the user's choices made here before sign-in that it does not have
+     * (snooze length, sound) go to the server as a participation write on its revision, when [now] says when. The local copy ends.
+     */
+    private fun moveConsentMerged(from: String, fromUser: String, to: String, toUser: String, alarmId: String, now: Instant?) {
+        val mine = sync.selectConsent(from, alarmId, fromUser).executeAsOneOrNull() ?: return
+        val there = sync.selectConsent(to, alarmId, toUser).executeAsOneOrNull()
+        if (there == null) {
+            sync.moveConsent(to = to, toUser = toUser, from = from, alarmId = alarmId, fromUser = fromUser)
+            return
+        }
+        sync.deleteConsent(from, alarmId)
+        val minutes = mine.snooze_minutes.toInt()
+        val sound = mine.sound.takeIf { it != there.sound }
+        if (now != null && (minutes != there.snooze_minutes.toInt() || sound != null) && minutes in Participation.SNOOZE_MINUTES) {
+            writePreferences(to, alarmId, toUser, minutes, sound, "moved-prefs:$alarmId:${there.revision}", now)
+        }
     }
 
     /** Whether [ns] holds [alarmId]'s tombstone (deleted, the definition there or not). */
