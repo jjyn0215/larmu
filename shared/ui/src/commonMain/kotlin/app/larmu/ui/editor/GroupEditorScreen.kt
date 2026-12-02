@@ -179,7 +179,7 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
                 TimeSection(draft, rule, model::updateSchedule, locked = !admin)
                 if (alarm != null && mine != null) {
                     DaysSection(draft, model::updateSchedule, locked = !editing)
-                    NameAndZone(draft, model::updateSchedule, locked = !editing) { zones = true }
+                    NameAndZone(draft, rule, model::updateSchedule, locked = !editing) { zones = true }
                     GroupKindSection(alarm)
                     NextSection(draft, rule)
                     SoundSection(draft) { change -> val d = change(draft); model.update { it.copy(style = d.style, snoozeMinutes = d.snoozeMinutes) } }

@@ -74,8 +74,10 @@ class EditorModelTest {
         assertEquals("UTC+10:30", utcOffsetText("Australia/Adelaide", now))
         assertTrue(observesDst("Europe/London", now))
         assertFalse(observesDst("Asia/Seoul", now))
-        assertTrue("Asia/Seoul" in alarmZoneIds && "America/Los_Angeles" in alarmZoneIds)
-        assertTrue(alarmZoneIds.none { it.startsWith("Etc/") || '/' !in it }, "region IDs only")
+        assertEquals(-5 * 3600, offsetQuery("utc-5"))
+        assertEquals(19_800, offsetQuery("+5:30"))
+        assertEquals(0, offsetQuery("gmt"))
+        assertEquals(null, offsetQuery("seoul"))
     }
 
     @Test fun theDraftEncodesWhateverTheNameHolds() {

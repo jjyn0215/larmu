@@ -7,7 +7,6 @@ import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.WallTime
 import app.larmu.shared.domain.WeekdaySet
-import app.larmu.shared.domain.Zones
 import app.larmu.ui.platform.AlarmEdit
 import app.larmu.ui.platform.RingStyle
 import kotlinx.datetime.DateTimeUnit
@@ -43,7 +42,6 @@ data class Draft(
     val time: LocalTime get() = LocalTime(hour, minute)
     val minuteOfDay: Int get() = hour * 60 + minute
 
-    fun withMinuteOfDay(m: Int): Draft = ((m % 1440) + 1440).rem(1440).let { copy(hour = it / 60, minute = it % 60) }
 
     /**
      * The rule to save at [now]: a one-time alarm rings at its time today, or tomorrow when that has passed (design
@@ -134,16 +132,6 @@ fun observesDst(zoneId: String, at: Instant): Boolean {
     val year = at.toLocalDateTime(zone).year
     fun offset(month: Int) = zone.offsetAt(WallTime.toInstant(LocalDate(year, month, 15).atTime(12, 0), zone))
     return offset(1) != offset(7)
-}
-
-/**
- * Region zone IDs an alarm may follow (PRD 6.3.8: IANA region IDs, no fixed offsets or legacy aliases), sorted. The
- * shared validator decides; Etc/ and the old SystemV/US-style aliases are left out of the list.
- */
-val alarmZoneIds: List<String> by lazy {
-    TimeZone.availableZoneIds.filter { id ->
-        '/' in id && !id.startsWith("Etc/") && !id.startsWith("SystemV/") && runCatching { Zones.requireIana(id) }.isSuccess
-    }.sorted()
 }
 
 /**

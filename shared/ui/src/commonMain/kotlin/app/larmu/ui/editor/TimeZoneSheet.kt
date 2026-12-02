@@ -58,7 +58,6 @@ import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalLiveColors
 import kotlinx.datetime.Instant
-import kotlinx.datetime.TimeZone
 import kotlinx.datetime.offsetAt
 import org.jetbrains.compose.resources.stringResource
 
@@ -94,9 +93,9 @@ fun TimeZoneSheet(visible: Boolean, selected: String, deviceZone: String, now: I
             if (q.isNotEmpty()) listOf(null to all.filter { it.matches(q) })
             else {
                 val byId = all.associateBy { it.id }
-                fun entry(id: String) = byId[id] ?: zoneEntry(id, format, now)
+                fun entry(id: String): ZoneEntry? = byId[id] ?: zoneEntry(id, format, now)
                 listOfNotNull(
-                    stringResource(Res.string.app_tz_here) to listOfNotNull(entry(deviceZone)),
+                    entry(deviceZone)?.let { stringResource(Res.string.app_tz_here) to listOf(it) },
                     recent.mapNotNull { entry(it) }.takeIf { it.isNotEmpty() }?.let { stringResource(Res.string.app_tz_recent) to it },
                     stringResource(Res.string.app_tz_all) to all,
                 )
@@ -142,7 +141,9 @@ private fun zoneEntries(format: LocaleFormat, now: Instant): List<ZoneEntry> =
     ZoneCoordinates.zones.mapNotNull { id -> zoneEntry(id, format, now) }.sortedWith(compareBy({ it.offsetSeconds }, { it.name }))
 
 private fun zoneEntry(id: String, format: LocaleFormat, now: Instant): ZoneEntry? {
-    val zone = runCatching { Zones.requireIana(id) }.getOrNull() ?: runCatching { TimeZone.of(id) }.getOrNull() ?: return null
+    // Only what an alarm may follow (PRD 6.3.8): a device on an offset zone (GMT+09:00) or anything else the shared rules
+    // refuse is not offered, or saving would fail.
+    val zone = runCatching { Zones.requireIana(id) }.getOrNull() ?: return null
     val code = ZoneCoordinates.country(id)
     return ZoneEntry(id, format.zoneName(id), code?.let(format::countryName), code, zone.offsetAt(now).totalSeconds, utcOffsetText(id, now))
 }

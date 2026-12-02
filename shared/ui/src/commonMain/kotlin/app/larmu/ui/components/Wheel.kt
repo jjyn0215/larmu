@@ -36,6 +36,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -45,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,6 +57,7 @@ import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.LocalReduceMotion
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
@@ -69,7 +72,7 @@ import kotlin.math.sign
  * 11 turns 오전 into 오후). [index] (0 until [count]) is where it rests; a change from elsewhere turns it there the short way.
  * TalkBack: an adjustable slider named [label] reading [spoken], the value said (swipe up/down or the volume keys step it); keyboard ↑/↓ and
  * a mouse wheel step it too. [style] is the middle row's; rows are tall enough for it at any font size, at least 48dp, five
- * shown (three from 150% font).
+ * shown (three from 150% font); wheels side by side pass one [rowHeight] so their rows line up.
  */
 @Composable
 fun Wheel(
@@ -83,6 +86,7 @@ fun Wheel(
     modifier: Modifier = Modifier,
     cyclic: Boolean = true,
     width: Dp = 72.dp,
+    rowHeight: Dp? = null,
 ) {
     val density = LocalDensity.current
     val reduce = LocalReduceMotion.current
@@ -90,14 +94,20 @@ fun Wheel(
     val live = LocalLiveColors.current
     val c = LocalAppColors.current
     val rows = if (density.fontScale >= 1.5f) 3 else 5
-    val rowHeight = with(density) { (style.fontSize.toPx() * 1.45f).toDp() }.coerceAtLeast(48.dp)
-    val rowPx = with(density) { rowHeight.toPx() }
+    val rowDp = rowHeight ?: wheelRowHeight(style)
+    val rowPx = with(density) { rowDp.toPx() }
     val scope = rememberCoroutineScope()
     val pos = remember { Animatable(index.toFloat()) } // rows, not wrapped: a cyclic wheel keeps counting
     val step by rememberUpdatedState(onStep)
     val current by rememberUpdatedState(index)
-    var busy by remember { mutableStateOf(false) } // the finger or a fling is turning it: it reports, nothing else moves it
-    var reported by remember { mutableStateOf(index) } // the unwrapped row last reported
+    // The finger or its fling is turning it: it reports, nothing from elsewhere moves it. Only the newest gesture (by its
+    // number) may end that — a fling cut short by a new touch must not clear it under the new drag.
+    var busy by remember { mutableStateOf(false) }
+    val gestures = remember { IntArray(1) }
+    val settling = remember { arrayOfNulls<Job>(1) }
+    // The unwrapped row the caller's value stands for: set when it is told a step or turned to a value from elsewhere, so a
+    // drag that starts mid-way through either still reports steps from what the caller holds.
+    var reported by remember { mutableStateOf(index) }
     var focused by remember { mutableStateOf(false) }
     fun wrap(i: Int) = if (cyclic) ((i % count) + count) % count else i.coerceIn(0, count - 1)
     fun bounded(p: Float) = if (cyclic) p else p.coerceIn(0f, (count - 1).toFloat())
@@ -121,15 +131,18 @@ fun Wheel(
         if (reduce) pos.snapTo(target) else pos.animateTo(target, spring(stiffness = 260f, dampingRatio = 0.9f), initialVelocity = velocityRows) { report() }
         report()
     }
-    // From elsewhere (the other wheels, TalkBack, keys, restore): the short way round to it, not reported back.
-    LaunchedEffect(index) {
-        if (busy) return@LaunchedEffect
+    /** To [i] the short way round (or onto its row), not reported back. */
+    suspend fun syncTo(i: Int) {
         val at = pos.value.roundToInt()
-        val delta = if (cyclic) ((index - wrap(at)) % count + count + count / 2) % count - count / 2 else index - at
-        if (delta == 0) return@LaunchedEffect
+        val delta = if (cyclic) ((i - wrap(at)) % count + count + count / 2) % count - count / 2 else i - at
         reported = at + delta
-        if (reduce) pos.snapTo((at + delta).toFloat()) else pos.animateTo((at + delta).toFloat(), spring(stiffness = 400f, dampingRatio = 0.9f))
+        if (pos.value == reported.toFloat()) return
+        if (reduce) pos.snapTo(reported.toFloat()) else pos.animateTo(reported.toFloat(), spring(stiffness = 400f, dampingRatio = 0.9f))
     }
+    /** Ends gesture [gen] if no newer one has begun; the value from elsewhere is caught up with then (below). */
+    fun release(gen: Int) { if (gestures[0] == gen) busy = false }
+    // From elsewhere (the other wheels, TalkBack, keys, restore), and once a gesture ends (a step the caller did not take).
+    LaunchedEffect(index, busy) { if (!busy) syncTo(index) }
     fun userStep(n: Int) {
         if (n == 0 || (!cyclic && wrap(current + n) == current)) return
         haptics.perform(HapticKind.TICK)
@@ -141,7 +154,7 @@ fun Wheel(
     Box(
         modifier
             .width(width)
-            .height(rowHeight * rows)
+            .height(rowDp * rows)
             .then(if (focused) Modifier.border(2.dp, c.accent, shape) else Modifier)
             .clipToBounds()
             .onFocusChanged { focused = it.isFocused }
@@ -178,19 +191,29 @@ fun Wheel(
             .pointerInput(count, cyclic, rowPx, reduce) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    val gen = ++gestures[0]
+                    busy = true
+                    // A touch on a wheel still turning from a flick stops it there (and picks nothing by itself).
+                    val flung = settling[0]?.isActive == true
+                    settling[0]?.cancel()
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)
                     var over = 0f
                     val slop = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop -> change.consume(); over = overSlop }
                     if (slop == null) {
-                        // A tap: the row under it comes to the middle.
-                        val rowsAway = ((down.position.y - size.height / 2f) / rowPx).roundToInt()
-                        userStep(rowsAway)
+                        // A tap is a finger lifted where it went down; a cancelled touch or a sideways swipe is not.
+                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                        val tap = up != null && up.changedToUp() && (up.position - down.position).getDistance() < viewConfiguration.touchSlop
+                        when {
+                            flung -> settling[0] = scope.launch { try { settle(0f) } finally { release(gen) } }
+                            tap -> {
+                                release(gen)
+                                userStep(((down.position.y - size.height / 2f) / rowPx).roundToInt()) // the row under it comes to the middle
+                            }
+                            else -> release(gen) // back to the caller's value if a turn from elsewhere was cut short
+                        }
                         return@awaitEachGesture
                     }
-                    busy = true
-                    scope.launch { pos.stop() }
-                    reported = pos.value.roundToInt()
                     var p = bounded(pos.value - over / rowPx) // the move past the slop counts, as a draggable's does
                     tracker.addPosition(slop.uptimeMillis, slop.position)
                     run { val at = p; scope.launch { follow(at) } }
@@ -202,9 +225,7 @@ fun Wheel(
                         change.consume()
                     }
                     val velocityRows = -tracker.calculateVelocity().y / rowPx
-                    scope.launch {
-                        try { settle(velocityRows) } finally { busy = false }
-                    }
+                    settling[0] = scope.launch { try { settle(velocityRows) } finally { release(gen) } }
                 }
             },
         contentAlignment = Alignment.Center,
@@ -216,7 +237,8 @@ fun Wheel(
             val selected = row == middle
             BasicText(
                 text(wrap(row)),
-                Modifier.width(width).clearAndSetSemantics { }.graphicsLayer {
+                // Rows are drawing only; the middle one carries a test tag (never read out) so tests see what is shown.
+                Modifier.width(width).clearAndSetSemantics { if (selected) testTag = WHEEL_ROW + label + "=" + text(wrap(row)) }.graphicsLayer {
                     val d = row - pos.value
                     translationY = d * rowPx
                     val away = abs(d).coerceAtMost(half.toFloat())
@@ -234,3 +256,10 @@ fun Wheel(
         }
     }
 }
+
+/** Test tag prefix of the row shown in the middle: `wheelRow:<label>=<text>`. */
+const val WHEEL_ROW = "wheelRow:"
+
+/** A row tall enough for [style]'s text at this font size, at least 48dp. */
+@Composable
+fun wheelRowHeight(style: TextStyle): Dp = with(LocalDensity.current) { (style.fontSize.toPx() * 1.45f).toDp() }.coerceAtLeast(48.dp)

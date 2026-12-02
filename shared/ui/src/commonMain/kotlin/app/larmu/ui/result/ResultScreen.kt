@@ -54,7 +54,6 @@ import app.larmu.ui.components.LarmuButton
 import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.format.dayText
 import app.larmu.ui.format.daysText
-import app.larmu.ui.format.remainText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.glass.glass
 import app.larmu.ui.glass.rememberColor
@@ -85,6 +84,8 @@ import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalLiveColors
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Duration.Companion.hours
+import kotlinx.datetime.TimeZone
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -134,9 +135,15 @@ fun ResultScreen(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val target = local?.let { it.hour * 60 + it.minute } ?: (item.time.hour * 60 + item.time.minute)
-                // The same 12-hour face as the editor, in this device's time; the sun and the moon of the alarm's place that day.
-                val sun = remember(item.zoneId, local?.date ?: wall.date, wall.zone) { SunMarks.of(local?.date ?: wall.date, item.zoneId, wall.zone) }
-                ClockDial(wall.minuteOfDay, target, h24 = format.h24, size = 196.dp, modifier = Modifier.padding(top = 8.dp), showArc = next != null, sun = sun) {
+                // The same 12-hour face as the editor, in this device's time; the sun and the moon of the alarm's place on the
+                // ring's day there. The arc only for a ring within the face's 12 hours.
+                val day = remember(item.zoneId, next?.at, wall.now) {
+                    val zone = runCatching { TimeZone.of(item.zoneId) }.getOrDefault(wall.zone)
+                    (next?.at ?: wall.now).toLocalDateTime(zone).date
+                }
+                val sun = remember(item.zoneId, day, wall.zone) { SunMarks.of(day, item.zoneId, wall.zone) }
+                val arc = next != null && item.enabled && next.at - wall.now < 12.hours
+                ClockDial(wall.minuteOfDay, target, h24 = format.h24, size = 196.dp, modifier = Modifier.padding(top = 8.dp), showArc = arc, sun = sun) {
                     if (failed) {
                         Box(Modifier.size(52.dp).background(c.chip, CircleShape), contentAlignment = Alignment.Center) {
                             Icon(LarmuIcons.alert, contentDescription = null, size = 26.dp, tint = rememberColor(c.warn))

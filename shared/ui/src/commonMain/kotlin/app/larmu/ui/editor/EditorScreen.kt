@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -29,7 +31,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -51,11 +51,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -84,9 +81,7 @@ import app.larmu.ui.components.LarmuTextField
 import app.larmu.ui.components.PillShape
 import app.larmu.ui.components.SubBar
 import app.larmu.ui.contract.LarmuText
-import app.larmu.ui.format.TimeFormat
 import app.larmu.ui.format.dayText
-import app.larmu.ui.format.daysText
 import app.larmu.ui.format.remainText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.format.zoneText
@@ -152,9 +147,6 @@ import app.larmu.ui.resources.filter_personal
 import app.larmu.ui.resources.sound_both
 import app.larmu.ui.resources.sound_sound
 import app.larmu.ui.resources.sound_vibrate
-import app.larmu.ui.resources.st_applied
-import app.larmu.ui.resources.st_failedWhy
-import app.larmu.ui.resources.st_off
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
@@ -168,15 +160,17 @@ import app.larmu.ui.today.dstChange
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Duration.Companion.hours
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * 알람 편집 (design/final `edit`, `edit-new`, `edit-kb`; A3) for a personal alarm on this device: the time on the 24-hour
- * dial or typed, repeat days, name, time zone, the next rings (DST and zone conversion shown), how this device rings it,
- * and where. ✕ and back ask before an edit is thrown away; 저장 hands the outcome to the shell (result screen or
- * snackbar with undo). The sky follows the edited hour while the editor is open. A new alarm may be a group's instead (A6:
- * signed in, an Owner or Admin there): the group is picked, nobody — its maker neither — joins it yet (`edit.groupHint`),
- * so how it rings here and on which devices are left to joining it.
+ * 알람 편집 (design/final `edit`, `edit-new`; A3, changed by the 2026-12-02 decisions) for a personal alarm on this device:
+ * the 12-hour face showing the time and the wheels that pick it, repeat (quick picks, days), name, time zone, the next rings
+ * only when DST or a clock change makes them unexpected, how this device rings it, and a line only when something is wrong
+ * here. A new alarm starts at now. The screen keeps now's sky. ✕ and back ask before an edit is thrown away; 저장 hands the
+ * outcome to the shell (result screen or snackbar with undo). A new alarm may be a group's instead (A6: signed in, an Owner
+ * or Admin there): the group is picked, nobody — its maker neither — joins it yet (`edit.groupHint`), so how it rings here
+ * and on which devices are left to joining it.
  */
 @Composable
 fun EditorScreen(
@@ -226,7 +220,7 @@ fun EditorScreen(
                 TimeSection(shown, rule, model::update) // a no-op until the draft is there
                 if (draft != null) {
                     DaysSection(draft, model::update)
-                    NameAndZone(draft, model::update) { zones = true }
+                    NameAndZone(draft, rule, model::update) { zones = true }
                     // A saved alarm keeps its kind: no disabled switch saying so (2026-12-02, nothing said for its own sake).
                     if (model.isNew) KindSection(signedIn, true, group, adminGroups, model::setGroup, onStartAccount)
                     NextSection(draft, rule)
@@ -286,9 +280,11 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
     val day = next?.at?.toLocalDateTime(zone)?.date ?: now.date
     val sun = remember(day, draft.zoneId) { SunMarks.of(day, draft.zoneId, zone) }
     val nowMinute = now.hour * 60 + now.minute
+    // The arc from now only for a ring that will come within the face's 12 hours (not for one days away or switched off).
+    val arc = next != null && rule.enabled && next.at - wall.now < 12.hours
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (locked) {
-            ClockDial(nowMinute, draft.minuteOfDay, h24 = format.h24, size = if (big) 236.dp else 280.dp, sun = sun, modifier = Modifier.semantics(mergeDescendants = true) {}) {
+            ClockDial(nowMinute, draft.minuteOfDay, h24 = format.h24, size = if (big) 236.dp else 280.dp, showArc = arc, sun = sun, modifier = Modifier.semantics(mergeDescendants = true) {}) {
                 if (!big) Caption(stringResource(Res.string.edit_ringAt))
                 BigTime(draft.time, Numeral.DIAL, Modifier.padding(top = 2.dp, bottom = 4.dp), format)
                 if (!big && ringsIn != null) AppText(ringsIn, style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
@@ -307,7 +303,7 @@ internal fun TimeSection(draft: Draft, rule: ScheduleRule, update: ((Draft) -> D
             shown.snapTo(ClockFace.wrapDay(shown.value))
         }
         // The middle stays empty (a clock face): the time left under it, not between the 9 and the 3.
-        ClockDial(nowMinute, { ClockFace.wrapDay(shown.value) }, h24 = format.h24, size = if (big) 200.dp else 224.dp, sun = sun)
+        ClockDial(nowMinute, { ClockFace.wrapDay(shown.value) }, h24 = format.h24, size = if (big) 200.dp else 224.dp, showArc = arc, sun = sun)
         if (ringsIn != null) AppText(ringsIn, Modifier.padding(top = 6.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
         TimeWheels(draft, format, update, Modifier.padding(top = 18.dp))
     }
@@ -344,11 +340,21 @@ internal fun DaysSection(draft: Draft, update: ((Draft) -> Draft) -> Unit, locke
         val first = format.firstDayOfWeek()
         val order = (0 until 7).map { DayOfWeek.entries[(first.ordinal + it) % 7] }
         val groupLabel = stringResource(Res.string.edit_repeatDays)
-        // Seven 48dp targets need 336dp: the row reaches 8dp into each gutter.
-        Row(Modifier.fillMaxWidth().widen(8.dp).semantics { contentDescription = groupLabel; isTraversalGroup = true }) {
-            order.forEach { day ->
-                DayToggle(format.weekdayShort(day).take(1), day in draft.days, format.weekdayLong(day), Modifier.weight(1f), enabled = !locked) {
-                    update { d -> d.copy(days = d.days.toggle(day)) }
+        val toggle: @Composable (DayOfWeek, Modifier) -> Unit = { day, m ->
+            DayToggle(format.weekdayShort(day).take(1), day in draft.days, format.weekdayLong(day), m, enabled = !locked) {
+                update { d -> d.copy(days = d.days.toggle(day)) }
+            }
+        }
+        // Seven 48dp targets need 336dp: the row reaches 8dp into each gutter. Narrower (a 320dp screen), four and three,
+        // each still a whole 48dp target — never smaller or overlapping.
+        BoxWithConstraints(Modifier.fillMaxWidth().widen(8.dp).semantics { contentDescription = groupLabel; isTraversalGroup = true }) {
+            if (maxWidth / 7 >= Dimens.touch) {
+                Row(Modifier.fillMaxWidth()) { order.forEach { toggle(it, Modifier.weight(1f)) } }
+            } else {
+                val cell = maxWidth / 4
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth()) { order.take(4).forEach { toggle(it, Modifier.width(cell)) } }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { order.drop(4).forEach { toggle(it, Modifier.width(cell)) } }
                 }
             }
         }
@@ -402,7 +408,7 @@ private fun DayToggle(text: String, on: Boolean, label: String, modifier: Modifi
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        val circle = Modifier.size(44.dp).clip(CircleShape)
+        val circle = Modifier.size(44.dp).clip(CircleShape) // inside a cell of at least 48dp (see DaysSection)
         Box(
             if (on) circle.background(c.accent) else circle.glass(Dimens.backdrop.button, CircleShape).border(1.dp, c.line, CircleShape),
             contentAlignment = Alignment.Center,
@@ -413,14 +419,15 @@ private fun DayToggle(text: String, on: Boolean, label: String, modifier: Modifi
     }
 }
 
-/** Name (40 characters) and the time zone row (css `.tz-row`); [locked]: shown, not changed. */
+/** Name (40 characters) and the time zone row (css `.tz-row`) for [rule], the screen's; [locked]: shown, not changed. */
 @Composable
-internal fun NameAndZone(draft: Draft, update: ((Draft) -> Draft) -> Unit, locked: Boolean = false, onZone: () -> Unit) {
+internal fun NameAndZone(draft: Draft, rule: ScheduleRule, update: ((Draft) -> Draft) -> Unit, locked: Boolean = false, onZone: () -> Unit) {
     val wall = LocalWallClock.current.value
     val now = wall.now
     val type = LocalAppTypography.current
     val format = rememberTimeFormat()
-    val here = if (draft.zoneId == wall.zone.id) null else remember(draft, now) { previewRings(draft.rule(now), now, 1).firstOrNull() }
+    // The screen's own rule (a saved start date, an end date); an alarm that is off still shows where its time falls here.
+    val here = if (draft.zoneId == wall.zone.id) null else remember(rule, now) { previewRings(rule.copy(enabled = true), now, 1).firstOrNull() }
         ?.let { LarmuText.app_today_tzHere(here = zoneText(wall.zone.id), time = format.text(it.at.toLocalDateTime(wall.zone).time)).resolve() }
     Column(Modifier.padding(top = Dimens.section)) {
         LarmuTextField(draft.title, { t -> update { it.copy(title = t) } }, stringResource(Res.string.edit_name), placeholder = stringResource(Res.string.edit_namePh), enabled = !locked, maxLength = 40)

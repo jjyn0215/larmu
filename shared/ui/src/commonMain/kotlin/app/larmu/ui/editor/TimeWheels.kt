@@ -10,13 +10,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.components.Wheel
+import app.larmu.ui.components.wheelRowHeight
 import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.format.TimeFormat
 import app.larmu.ui.resources.Res
@@ -43,10 +43,9 @@ import org.jetbrains.compose.resources.stringResource
 fun TimeWheels(draft: Draft, format: TimeFormat, update: ((Draft) -> Draft) -> Unit, modifier: Modifier = Modifier) {
     val type = LocalAppTypography.current
     val c = LocalAppColors.current
-    val density = LocalDensity.current
     val digits = type.numeral(Numeral.ROW).copy(fontSize = type.numeral(Numeral.ROW).fontSize * 1.1f)
     val words = digits.copy(fontSize = digits.fontSize * 0.68f, fontFeatureSettings = null)
-    val row = with(density) { (digits.fontSize.toPx() * 1.45f).toDp() }.coerceAtLeast(48.dp)
+    val row = wheelRowHeight(digits) // one height for all three, so 오전/오후 lines up with the digits at any font size
     val h24 = format.h24
     val am = stringResource(Res.string.time_am)
     val pm = stringResource(Res.string.time_pm)
@@ -57,7 +56,7 @@ fun TimeWheels(draft: Draft, format: TimeFormat, update: ((Draft) -> Draft) -> U
                 count = 2, index = if (draft.hour >= 12) 1 else 0,
                 onStep = { n -> update { d -> d.copy(hour = d.hour % 12 + if (((if (d.hour >= 12) 1 else 0) + n).coerceIn(0, 1) == 1) 12 else 0) } },
                 text = { if (it == 1) pm else am }, spoken = if (draft.hour >= 12) pm else am,
-                label = stringResource(Res.string.app_edit_half), style = words, cyclic = false, width = 84.dp,
+                label = stringResource(Res.string.app_edit_half), style = words, cyclic = false, width = 84.dp, rowHeight = row,
             )
         }
     }
@@ -78,7 +77,7 @@ fun TimeWheels(draft: Draft, format: TimeFormat, update: ((Draft) -> Draft) -> U
                 onStep = { n -> update { d -> d.copy(hour = ((d.hour + n) % 24 + 24) % 24) } },
                 text = { i -> if (h24) i.toString().padStart(2, '0') else (if (i == 0) 12 else i).toString() },
                 spoken = LarmuText.app_edit_hourValue(n = if (h24) draft.hour else (draft.hour % 12).let { if (it == 0) 12 else it }).resolve(),
-                label = hourUnit, style = digits,
+                label = hourUnit, style = digits, rowHeight = row,
             )
             AppText(":", Modifier.clearAndSetSemantics { }, style = digits.copy(fontWeight = FontWeight(650)))
             Wheel(
@@ -86,7 +85,7 @@ fun TimeWheels(draft: Draft, format: TimeFormat, update: ((Draft) -> Draft) -> U
                 onStep = { n -> update { d -> d.copy(minute = ((d.minute + n) % 60 + 60) % 60) } },
                 text = { it.toString().padStart(2, '0') },
                 spoken = LarmuText.common_min(n = draft.minute).resolve(),
-                label = minuteUnit, style = digits,
+                label = minuteUnit, style = digits, rowHeight = row,
             )
             if (!apFirst) half()
         }

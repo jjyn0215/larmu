@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
@@ -37,6 +38,7 @@ import app.larmu.ui.ProvideResumedLifecycle
 import app.larmu.ui.TestPretendard
 import app.larmu.ui.accessibleName
 import app.larmu.ui.app.LarmuApp
+import app.larmu.ui.components.WHEEL_ROW
 import app.larmu.ui.nav.Navigator
 import app.larmu.ui.nav.Route
 import app.larmu.ui.platform.AlarmItem
@@ -98,8 +100,9 @@ class EditorUiTest {
         rtl: Boolean = false,
         reduceMotion: Boolean = true,
         issues: Set<ReadinessIssue> = emptySet(),
+        width: Float = 720f,
         block: SkikoComposeUiTest.() -> Unit,
-    ) = runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
+    ) = runSkikoComposeUiTest(size = Size(width, height), density = Density(2f, fontScale)) {
         alarms.nextOf = ::planned
         setContent {
             val ports = remember {
@@ -125,6 +128,11 @@ class EditorUiTest {
     /** A time wheel by its TalkBack name (시 · 분 · 오전/오후, Hour · Minute · AM/PM). */
     private fun SkikoComposeUiTest.wheel(label: String) = onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo) and hasContentDescription(label))
     private fun SkikoComposeUiTest.wheelValue(label: String) = wheel(label).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+    /** The row a wheel shows in its middle (its test tag), to hold against its value. */
+    private fun SkikoComposeUiTest.shown(label: String): String? =
+        onAllNodes(SemanticsMatcher("shown $label") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("$WHEEL_ROW$label=") == true }, useUnmergedTree = true)
+            .fetchSemanticsNodes().singleOrNull()?.config?.getOrNull(SemanticsProperties.TestTag)?.substringAfter("=")
+    private fun SkikoComposeUiTest.minuteValue() = wheelValue("분")!!.removeSuffix("분").toInt()
     /** TalkBack's adjust: the wheel steps to [index]. */
     private fun SkikoComposeUiTest.setWheel(label: String, index: Int) {
         wheel(label).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(index.toFloat()) }
@@ -226,6 +234,9 @@ class EditorUiTest {
             wheel("분").performTouchInput { click(Offset(width / 2f, height / 2f + row)) }
             waitForIdle()
             assertEquals("3분", wheelValue("분"), "a tap on the row below brings it to the middle")
+            wheel("분").performTouchInput { down(Offset(width / 2f, height / 2f + row)); moveBy(Offset(row * 1.5f, 0f)); up() }
+            waitForIdle()
+            assertEquals("3분", wheelValue("분"), "a sideways swipe is no tap")
             wheel("분").requestFocus()
             wheel("분").performKeyInput { pressKey(Key.DirectionDown) }
             waitForIdle()
@@ -274,8 +285,15 @@ class EditorUiTest {
                 assertEquals(listOf("12", "AM"), listOf(wheelValue("Hour"), wheelValue("AM/PM")), "11 PM → 12 AM, as a clock goes")
                 setWheel("AM/PM", 1)
                 assertEquals(listOf("12", "PM"), listOf(wheelValue("Hour"), wheelValue("AM/PM")))
-                onNodeWithText("Save").performClick()
+                wheel("Hour").performKeyInput { pressKey(Key.DirectionUp) }
                 waitForIdle()
+                assertEquals(listOf("11", "AM"), listOf(wheelValue("Hour"), wheelValue("AM/PM")), "back past 12: 12 PM → 11 AM")
+                wheel("Hour").performKeyInput { pressKey(Key.DirectionDown) }
+                setWheel("AM/PM", 0)
+                assertEquals(listOf("12", "AM"), listOf(wheelValue("Hour"), wheelValue("AM/PM")))
+                wheel("Hour").performKeyInput { pressKey(Key.DirectionUp) }
+                waitForIdle()
+                assertEquals(listOf("11", "PM"), listOf(wheelValue("Hour"), wheelValue("AM/PM")), "12 AM → 11 PM, the day before's")
             }
         }
         withLocale("ko") {
@@ -284,6 +302,68 @@ class EditorUiTest {
                 assertEquals(listOf("오후", "10시"), listOf(wheelValue("오전/오후"), wheelValue("시")))
                 assertTrue(wheel("오전/오후").fetchSemanticsNode().boundsInRoot.left < wheel("시").fetchSemanticsNode().boundsInRoot.left, "ko: 오전/오후 first")
             }
+        }
+    }
+
+    /** Review: a wheel takes its drag (the editor does not scroll), the face shows only and a drag on it scrolls the editor. */
+    @Test fun aWheelTurnsWithoutScrollingTheEditorAndTheFaceScrollsIt() = withLocale("ko") {
+        editor(PreviewAlarms(listOf(wake)), Navigator.start().apply { push(Route.Edit("a-1")) }, height = 1400f) {
+            fun top() = onNodeWithText("반복").fetchSemanticsNode().boundsInRoot.top
+            val before = top()
+            val row = wheel("분").fetchSemanticsNode().size.height / 5f
+            wheel("분").performTouchInput { down(center); moveBy(Offset(0f, -row * 2.3f)); advanceEventTime(300); up() }
+            waitForIdle()
+            assertEquals("2분", wheelValue("분"))
+            assertEquals(before, top(), "the wheel took the drag: the editor did not scroll")
+            val under = onNodeWithText("후 울려요", substring = true).fetchSemanticsNode().boundsInRoot
+            onRoot().performTouchInput { down(Offset(width / 2f, under.top - 150f)); moveBy(Offset(0f, -300f)); advanceEventTime(300); up() }
+            waitForIdle()
+            assertTrue(top() < before - 100f, "a drag on the face scrolls the editor: ${top()} vs $before")
+            assertEquals("2분", wheelValue("분"), "and changes nothing")
+        }
+    }
+
+    /** Review: a flick cut short by a tap or a new drag leaves the row in the middle and the value the same, and counts on from it. */
+    @Test fun aFlingCutShortKeepsWhatIsShownAndTheValueTogether() = withLocale("ko") {
+        for (cut in listOf("tap", "drag")) {
+            editor(PreviewAlarms(listOf(wake)), Navigator.start().apply { push(Route.Edit("a-1")) }, reduceMotion = false) {
+                val row = wheel("분").fetchSemanticsNode().size.height / 5f
+                mainClock.autoAdvance = false
+                wheel("분").performTouchInput {
+                    down(center)
+                    moveBy(Offset(0f, -row * 1.2f), delayMillis = 8)
+                    moveBy(Offset(0f, -row * 1.2f), delayMillis = 8)
+                    up()
+                }
+                mainClock.advanceTimeBy(64) // still turning
+                if (cut == "tap") wheel("분").performTouchInput { click(center) }
+                else wheel("분").performTouchInput { down(center); moveBy(Offset(0f, -row * 1.3f)); advanceEventTime(300); up() }
+                mainClock.autoAdvance = true
+                waitForIdle()
+                val value = minuteValue()
+                assertEquals(value, shown("분")?.toInt(), "$cut: the middle row is the value")
+                wheel("분").performTouchInput { down(center); moveBy(Offset(0f, -row * 2.3f)); advanceEventTime(300); up() }
+                waitForIdle()
+                assertEquals((value + 2) % 60, minuteValue(), "$cut: two rows on are two minutes on")
+                assertEquals(minuteValue(), shown("분")?.toInt())
+            }
+        }
+    }
+
+    /** Review: on a 320dp screen the seven days do not fit 48dp each in one row: four and three, none smaller, none overlapping. */
+    @Test fun theDaysKeep48dpTargetsOnA320dpScreen() = withLocale("ko") {
+        editor(PreviewAlarms(listOf(wake)), Navigator.start().apply { push(Route.Edit("a-1")) }, width = 640f, height = 3600f) {
+            val min = with(density) { 48.dp.toPx() } - 0.5f
+            val days = listOf("일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일").map { onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
+            days.forEach { assertTrue(it.width >= min && it.height >= min && it.left >= 0f && it.right <= 640f, "a day target $it") }
+            for (i in days.indices) for (j in i + 1 until days.size) {
+                val o = days[i].intersect(days[j])
+                assertTrue(o.width <= 0.5f || o.height <= 0.5f, "days $i and $j overlap: ${days[i]} ${days[j]}")
+            }
+        }
+        editor(PreviewAlarms(listOf(wake)), Navigator.start().apply { push(Route.Edit("a-1")) }, height = 3600f) {
+            val tops = listOf("일요일", "토요일").map { onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot.top }
+            assertEquals(tops[0], tops[1], "360dp: one row")
         }
     }
 
