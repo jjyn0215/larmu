@@ -194,6 +194,11 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(image.status()).toBe(200);
     expect(image.headers()['content-type']).toContain('image/avif');
     expect(image.headers()['cache-control']).toBe('no-cache');
+    // The licences of what the site ships, written by the build (scripts/third-party.mjs) and linked from every public page.
+    const notices = await request.get(BASE + '/third-party-notices.txt');
+    expect(notices.status()).toBe(200);
+    expect(notices.headers()['content-type']).toMatch(/^text\/plain/);
+    expect(await notices.text()).toMatch(/^three \S+ \(MIT\)$[\s\S]*^lenis \S+ \(MIT\)$|^lenis \S+ \(MIT\)$[\s\S]*^three \S+ \(MIT\)$/m);
     const missing = await request.get(BASE + '/site/missing-0000.webp');
     expect(missing.status()).toBe(404);
     expect(await missing.text()).not.toContain('<div id="root">');
@@ -223,7 +228,7 @@ test.describe('deploy Caddyfile on the built app', () => {
     await expect(page).toHaveURL(BASE + '/');
     // Scrolled, the 3D stage (three.js, its textures and canvas-drawn screens) runs under the same CSP.
     await page.mouse.wheel(0, 900);
-    await expect(page.locator('html')).toHaveClass(/\b(gl-ready|static)\b/, { timeout: 20_000 });
+    await expect(page.locator('html')).toHaveClass(/\bgl-ready\b/, { timeout: 20_000 });
     await page.waitForLoadState('networkidle');
     expect(seen.some((p) => /^\/assets\/three-[\w-]+\.js$/.test(p))).toBe(true);
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);

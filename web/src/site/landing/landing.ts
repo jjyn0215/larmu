@@ -1,5 +1,4 @@
-import Lenis from 'lenis';
-import { followSchemeAcrossTabs, saveScheme, shownScheme } from '../../theme/schemeCore';
+import { saveScheme, shownScheme } from '../../theme/schemeCore';
 import { startSite } from '../common';
 
 /*
@@ -7,17 +6,19 @@ import { startSite } from '../common';
  * (site/common.ts): the bar, the moon button, the sky that changes with the sections, titles rising into place, smooth wheel
  * scrolling, and the 3D stage — three.js is its own chunk, loaded once the page is idle or on the first scroll, after the text
  * and the pre-rendered hero still have painted. Without WebGL or with reduced motion none of the motion starts: every section
- * keeps its own sky and shows its still beside the text (`.static`).
+ * keeps its own sky and shows its still beside the text (`.static`); a context lost later goes back to the stills the same way.
  */
 const root = document.documentElement;
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const narrow = matchMedia('(max-aspect-ratio: 11/10)');
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 
+/** Whether WebGL works here; the probe's context is given back at once (browsers allow only a few at a time). */
 function webgl(): boolean {
   try {
-    const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') ?? c.getContext('webgl'));
+    const gl = document.createElement('canvas').getContext('webgl2') ?? document.createElement('canvas').getContext('webgl');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return !!gl;
   } catch {
     return false;
   }
@@ -27,16 +28,15 @@ const moving = !reduce.matches;
 const threeD = moving && webgl();
 root.classList.add(moving ? 'motion' : 'still', threeD ? 'has3d' : 'static');
 
-startSite();
-
-/* The moon button: dark is the app's "always dark" (every section under the night sky), saved like the app's own choice. */
+/* The moon button: dark is the app's "always dark" (every section under the night sky), saved like the app's own choice;
+   another tab's choice comes through the public pages' own listener (site/common.ts). */
 const moon = document.querySelector<HTMLButtonElement>('.lp-moon');
 const syncMoon = () => moon?.setAttribute('aria-pressed', String(shownScheme() === 'dark'));
+startSite({ onSchemeChange: () => { syncMoon(); bar(); } });
 if (moon) {
   moon.hidden = false;
   moon.addEventListener('click', () => { saveScheme(shownScheme() === 'dark' ? 'light' : 'dark'); syncMoon(); bar(); });
 }
-followSchemeAcrossTabs(() => { syncMoon(); bar(); });
 systemDark.addEventListener('change', () => { syncMoon(); bar(); });
 syncMoon();
 
@@ -93,8 +93,9 @@ else {
   titles.forEach((el) => io.observe(el));
 }
 
-/* A little inertia on wheels and trackpads (touch keeps the native scroll), so the scrubbed 3D follows the hand evenly. */
-if (moving) new Lenis({ lerp: 0.11, wheelMultiplier: 0.9, anchors: true, autoRaf: true });
+/* A little inertia on wheels and trackpads (touch keeps the native scroll), so the scrubbed 3D follows the hand evenly. Its
+   own chunk, fetched only with motion. */
+if (moving) void import('lenis').then(({ default: Lenis }) => new Lenis({ lerp: 0.11, wheelMultiplier: 0.9, anchors: true, autoRaf: true }));
 
 if (threeD) {
   let started = false;
@@ -104,10 +105,12 @@ if (threeD) {
     const canvas = document.querySelector<HTMLCanvasElement>('.lp-gl');
     const story = document.querySelector<HTMLElement>('.lp-story');
     if (!canvas || !story) return;
+    // No 3D after all (a failed chunk or capture, a context lost now or later): the stills, as without WebGL.
+    const stills = () => { root.classList.remove('gl-ready'); root.classList.replace('has3d', 'static'); };
     void import('./stage')
-      .then(({ startStage }) => startStage(canvas, story, root.lang === 'en' ? 'en' : 'ko'))
+      .then(({ startStage }) => startStage(canvas, story, root.lang === 'en' ? 'en' : 'ko', { onLost: stills }))
       .then(() => root.classList.add('gl-ready'))
-      .catch(() => root.classList.replace('has3d', 'static')); // no 3D after all (a lost context, a failed chunk): the stills
+      .catch(stills);
   };
   const idle = () => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(start, { timeout: 2500 }) : setTimeout(start, 600));
   if (document.readyState === 'complete') idle();

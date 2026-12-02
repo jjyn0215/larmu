@@ -29,25 +29,26 @@ function skyAt(stage, y) {
   return over(glow, sky);
 }
 
-test('first light is dawn moved toward day by FIRST_LIGHT, the horizon further than overhead', () => {
+test('first light is dawn moved toward day by FIRST_LIGHT, overhead more than the horizon', () => {
   const f = firstLight(tokens);
   const { dawn, day } = tokens.sky.stages;
   for (const k of ['s1', 's2', 's3', 's4', 'glow']) assert.deepEqual(f[k], mix(parse(dawn[k]), parse(day[k]), FIRST_LIGHT[k]));
-  assert.ok(FIRST_LIGHT.s4 > FIRST_LIGHT.s1 && FIRST_LIGHT.glow > FIRST_LIGHT.s1);
+  assert.ok(FIRST_LIGHT.s1 > 0 && FIRST_LIGHT.s1 >= FIRST_LIGHT.s4);
   assert.ok(f.stars < dawn.stars && f.stars > day.stars);
   assert.match(landingSkyCss(tokens), new RegExp(`\\.lp \\[data-sky='first-light'\\] \\{ --s1: ${css(f.s1).replace(/[()/]/g, '\\$&')};`));
 });
 
-test('the chapters’ text is AA where it sits (the top 72 % of the screen) under first light', () => {
+test('the dark theme\u2019s text is AA everywhere on first light: ink and ink-2 down the whole screen, a button\u2019s label on its chip, the horizon under the full glow', () => {
   const f = firstLight(tokens);
   const dark = tokens.theme.themes.dark.colors;
-  for (let y = 0; y <= 0.72; y += 0.01) {
-    const bg = skyAt(f, y);
-    for (const ink of ['ink', 'ink-2']) {
-      const c = contrast(over(parse(dark[ink]), bg), bg);
-      assert.ok(c >= 4.5, `${ink} at ${Math.round(y * 100)} %: ${c.toFixed(2)}`);
-    }
+  const check = (what, fg, bg) => { const c = contrast(fg, bg); assert.ok(c >= 4.5, `${what}: ${c.toFixed(2)}`); };
+  for (let i = 0; i <= 100; i++) {
+    const y = i / 100, bg = skyAt(f, y);
+    for (const ink of ['ink', 'ink-2']) check(`${ink} at ${i} %`, over(parse(dark[ink]), bg), bg);
+    check(`.lp-btn at ${i} %`, parse(dark.ink), over(parse(dark.chip), bg)); // the web chapter's button: ink on --chip
   }
+  const horizon = over(f.glow, f.s4); // the app's own rule (check-tokens): the glow at full strength over s4
+  check('ink-2 on s4 + glow', over(parse(dark['ink-2']), horizon), horizon);
 });
 
 test('dark (pinned, or the system’s with nothing pinned): every section under the night sky in the dark theme', () => {
@@ -58,6 +59,8 @@ test('dark (pinned, or the system’s with nothing pinned): every section under 
     assert.ok(out.includes(`${scope} [data-theme] { color-scheme: dark; --ink: ${tokens.theme.themes.dark.colors.ink};`), scope);
   }
   assert.match(out, /@media \(prefers-color-scheme: dark\) \{ :root:not\(\[data-scheme='light'\]\)/);
+  assert.ok(out.includes(":root[data-scheme='dark'] { color-scheme: dark; }"));
+  assert.ok(out.includes(":root:not([data-scheme='light']) { color-scheme: dark; } }"));
   assert.ok(out.includes(`--lp-root: ${night.s1}; --lp-sun: ${tokens.theme.themes.dark.colors.accent};`));
 });
 

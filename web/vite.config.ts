@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv, type ProxyOptions } from 'vite';
 import { SITE_PAGES, sitePages } from './scripts/site-pages.mjs';
+import { thirdPartyNotices } from './scripts/third-party.mjs';
 
 // The web imports the shared UI contract from outside its root (ui-contract/i18n/strings.json, ui-contract/tokens.json).
 // The dev server may read exactly that folder besides web/ itself; builds bundle the JSON.
@@ -37,7 +38,7 @@ function firebaseAuthProxy(upstream: string | undefined): Record<string, ProxyOp
 
 export default defineConfig(({ mode }) => ({
   appType: 'mpa',
-  plugins: [sitePages()],
+  plugins: [sitePages(), thirdPartyNotices()],
   server: { fs: { allow: [here('.'), here('../ui-contract')] }, proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   preview: { proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   build: {

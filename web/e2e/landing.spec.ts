@@ -136,26 +136,93 @@ test('reduced motion: no smooth scrolling, no 3D; every section keeps its own sk
   await expect(page.getByRole('heading', { level: 2, name: '받을 알람만 켜세요' })).toHaveCSS('opacity', '1');
   await page.mouse.wheel(0, 1200);
   await page.waitForLoadState('networkidle');
-  expect(seen.filter((p) => /three|\/stage\.ts/.test(p))).toEqual([]);
+  expect(seen.filter((p) => /three|\/stage\.ts|lenis/.test(p))).toEqual([]); // neither the 3D nor the smooth scrolling is fetched
   expect(await page.locator('html').getAttribute('class')).not.toMatch(/lenis/);
   await context.close();
 });
 
-test('with motion: the 3D stage starts after the page has painted (or the stills stand in), with no errors', async ({ page }) => {
+test('with motion: the 3D stage starts after the page has painted and takes over from the stills, with no errors', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await expect(page.locator('html')).toHaveClass(/\bmotion\b/);
+  await expect(page.locator('html')).toHaveClass(/\bhas3d\b/);
   await expect(page.locator('#top')).toHaveJSProperty('offsetTop', 0); // the hero under the stage, not below it
   await page.mouse.wheel(0, 600);
-  await expect(page.locator('html')).toHaveClass(/\b(gl-ready|static)\b/, { timeout: 20_000 });
-  if (await page.locator('html.gl-ready').count()) {
-    await expect(page.locator('.lp-gl')).toHaveCSS('opacity', '1');
-    await expect(page.locator('#features .lp-still')).toBeHidden();
-  }
+  await expect(page.locator('html')).toHaveClass(/\bgl-ready\b/, { timeout: 20_000 }); // headless Chrome draws WebGL (SwiftShader)
+  await expect(page.locator('.lp-gl')).toHaveCSS('opacity', '1');
+  await expect(page.locator('.lp-hero-still')).toHaveCSS('opacity', '0');
+  await expect(page.locator('#features .lp-still')).toBeHidden();
   expect(errors).toEqual([]);
+});
+
+test('a WebGL context lost later: the stage gives way to the stills, as without WebGL', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.mouse.wheel(0, 600);
+  await expect(page.locator('html')).toHaveClass(/\bgl-ready\b/, { timeout: 20_000 });
+  await page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>('.lp-gl')!;
+    (c.getContext('webgl2') ?? c.getContext('webgl'))!.getExtension('WEBGL_lose_context')!.loseContext();
+  });
+  await expect(page.locator('html')).toHaveClass(/\bstatic\b/);
+  await expect(page.locator('html')).not.toHaveClass(/\b(gl-ready|has3d)\b/);
+  await expect(page.locator('.lp-stage')).toBeHidden();
+  await page.locator('#features').scrollIntoViewIfNeeded();
+  await expect(page.locator('#features .lp-still')).toBeVisible();
+});
+
+test('no WebGL: no 3D chunk, the stills beside the text from the start', async ({ page }) => {
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+      return /webgl/.test(type) ? null : (get as (...a: unknown[]) => unknown).call(this, type, ...rest);
+    } as typeof get;
+  });
+  const seen: string[] = [];
+  page.on('request', (r) => seen.push(new URL(r.url()).pathname));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveClass(/\bmotion\b/);
+  await expect(page.locator('html')).toHaveClass(/\bstatic\b/);
+  await expect(page.locator('.lp-stage')).toBeHidden();
+  await expect(page.locator('#top')).toHaveJSProperty('offsetTop', 0);
+  await page.locator('#features').scrollIntoViewIfNeeded();
+  await expect(page.locator('#features .lp-still')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(seen.filter((p) => /three|\/stage\.ts/.test(p))).toEqual([]);
+});
+
+test('without script: the stills beside the text, the stage gone, the bar glass over every sky', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
+  await expect(page.locator('.lp-stage')).toBeHidden();
+  await expect(page.locator('#top')).toHaveJSProperty('offsetTop', 0);
+  const start = page.locator('#start');
+  await start.scrollIntoViewIfNeeded();
+  await expect(start.locator('.lp-still')).toBeVisible();
+  expect((await start.evaluate((el) => getComputedStyle(el).gridTemplateColumns)).split(' ')).toHaveLength(2); // text | still
+  // The bar keeps the dark theme over the day sky: its glass is there from the start.
+  expect(await page.locator('.lp-bar-in').evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(page.getByRole('heading', { level: 2, name: '시작은 세 단계' })).toHaveCSS('opacity', '1');
+  await context.close();
+});
+
+test('the skip link shows when focused, in the dark theme’s colours, and moves focus into the page', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('Tab');
+  const skip = page.getByRole('link', { name: '본문으로 건너뛰기' });
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport();
+  await expect(skip).toHaveCSS('background-color', 'rgb(255, 211, 176)'); // --accent
+  await expect(skip).toHaveCSS('color', 'rgb(26, 28, 59)'); // --on-accent
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' })).toBeFocused();
 });
 
 test('policy pages: both languages, linked back to the landing', async ({ page }) => {

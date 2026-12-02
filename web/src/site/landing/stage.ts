@@ -7,6 +7,10 @@
  * own chunk, loaded after the page is idle (landing.ts); the first paint is the pre-rendered poster of the same scene.
  *
  * The keyframes and timings must stay those of the prototype: the posters (posters/*.webp, posters.css) are rendered from it.
+ *
+ * GPU resources are freed when the stage cannot go on: a texture that does not load (the promise rejects, the caller shows the
+ * stills), a lost WebGL context (`onLost`: the caller shows the stills), and the page being unloaded. Frames stop while the
+ * tab is hidden or the page is put in the back-forward cache, and start again when it comes back.
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -142,7 +146,24 @@ class Toggle {
 
 type Screen = 'ring' | 'personal' | 'group' | 'together' | 'members' | 'today';
 
-export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, lang: 'ko' | 'en'): Promise<void> {
+/** Frees everything the scene holds on the GPU (geometries, materials, their textures) and the renderer itself. */
+function disposeScene(scene: THREE.Scene, renderer: THREE.WebGLRenderer, extra: THREE.Texture[]): void {
+  const textures = new Set<THREE.Texture>(extra);
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    mesh.geometry?.dispose();
+    for (const m of ([] as THREE.Material[]).concat(mesh.material ?? [])) {
+      for (const v of Object.values(m)) if (v instanceof THREE.Texture) textures.add(v);
+      m.dispose();
+    }
+  });
+  for (const t of textures) t.dispose();
+  renderer.dispose();
+}
+
+export type StageOptions = { onLost?: () => void };
+
+export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, lang: 'ko' | 'en', opts: StageOptions = {}): Promise<void> {
   const narrowMQ = matchMedia('(max-aspect-ratio: 11/10)');
   const fineMQ = matchMedia('(hover: hover) and (pointer: fine)');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -151,7 +172,12 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
   const scene = new THREE.Scene();
-  const env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+  // The studio light for reflections, prefiltered once; the generator and the room are not needed after that.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const env = pmrem.fromScene(room, 0.04).texture;
+  room.dispose();
+  pmrem.dispose();
   scene.environment = env;
   const key = new THREE.DirectionalLight(0xffffff, 1.4);
   key.position.set(-300, 500, 400);
@@ -165,9 +191,23 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
 
   const loader = new THREE.TextureLoader();
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const load = (url: string) => loader.loadAsync(url).then((tex) => { tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = anisotropy; return tex; });
-  const [ringGroup, ringPersonal, groupImg, together, members, today, sched] =
-    await Promise.all([ringGroupUrl, ringPersonalUrl, groupUrl, togetherUrl, membersUrl, todayUrl, lang === 'en' ? schedEnUrl : schedKoUrl].map(load));
+  const loaded: THREE.Texture[] = [];
+  const load = (url: string) => loader.loadAsync(url).then((tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = anisotropy;
+    loaded.push(tex);
+    return tex;
+  });
+  let ringGroup: THREE.Texture, ringPersonal: THREE.Texture, groupImg: THREE.Texture, together: THREE.Texture, members: THREE.Texture,
+    today: THREE.Texture, sched: THREE.Texture;
+  try {
+    [ringGroup, ringPersonal, groupImg, together, members, today, sched] =
+      await Promise.all([ringGroupUrl, ringPersonalUrl, groupUrl, togetherUrl, membersUrl, todayUrl, lang === 'en' ? schedEnUrl : schedKoUrl].map(load));
+  } catch (e) {
+    // A capture did not load: nothing of the stage is shown, so nothing of it is kept.
+    disposeScene(scene, renderer, [env, ...loaded]);
+    throw e;
+  }
 
   function painted(w: number, h: number) {
     const c = document.createElement('canvas');
@@ -257,7 +297,7 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
   let t = 0, last = 0, clock = 0, raf = 0, visible = true, dirty = true;
   let pointer = { x: 0, y: 0 };
   const tilt = { x: 0, y: 0 };
-  let paintedSwitch = -1, paintedRow = -1;
+  let paintedSwitch = -1, paintedRow = -1, lastAmp = -1;
 
   const resize = () => {
     const r = canvas.getBoundingClientRect();
@@ -283,7 +323,7 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     return Math.max(pulse(0, 0.22), pulse(0.31, 0.53));
   };
 
-  const update = (dt: number): boolean => {
+  const update = (dt: number): { go: boolean; draw: boolean } => {
     const inDismiss = t >= 2.92 && t < 3.9;
     if (inDismiss) { if (dismissSince === null) dismissSince = clock; } else dismissSince = null;
     const dismissed = inDismiss && clock - (dismissSince ?? clock) > 1100;
@@ -311,6 +351,9 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     const amp0 = buzzAmp(clock);
     const shake = Math.sin(clock * 2 * Math.PI * 0.03);
     let buzzing = false;
+    // Between two buzzes the ringing phones are still: frames go on (to start the next buzz on time) but draw nothing new.
+    const still = amp0 === 0 && lastAmp === 0;
+    lastAmp = amp0;
 
     for (const k of ['A', 'B', 'C'] as const) {
       const p = phones[k];
@@ -331,7 +374,8 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     const { pose: wp } = poseAt(layout.W, t, 'W');
     place(panel.group, wp, panel.width);
     panel.group.visible = wp.y < 1.45;
-    return moving || tilting || buzzing || (dismissSince !== null && clock - dismissSince < 1300);
+    const waiting = dismissSince !== null && clock - dismissSince < 1300;
+    return { go: moving || tilting || buzzing || waiting, draw: moving || tilting || (buzzing && !still) };
   };
 
   const progress = () => clamp(-story.getBoundingClientRect().top / (window.innerHeight || 1), 0, LAST);
@@ -344,11 +388,13 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
     clock += dt;
     const nt = progress();
     if (nt !== t) { t = nt; dirty = true; }
-    const active = update(dt);
-    if (dirty || active) { renderer.render(scene, camera); dirty = false; }
-    if (active) schedule(); else last = 0; // idle: wait for scroll, pointer or resize
+    const { go, draw } = update(dt);
+    if (dirty || draw) { renderer.render(scene, camera); dirty = false; }
+    if (go) schedule(); else last = 0; // idle: wait for scroll, pointer or resize
   };
-  const schedule = () => { if (!raf && visible && !document.hidden) raf = requestAnimationFrame(frame); };
+  let stopped = false;
+  const schedule = () => { if (!raf && !stopped && visible && !document.hidden) raf = requestAnimationFrame(frame); };
+  const pause = () => { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; };
   const wakeUp = () => { dirty = true; schedule(); };
 
   resize();
@@ -360,15 +406,33 @@ export async function startStage(canvas: HTMLCanvasElement, story: HTMLElement, 
   update(0);
   renderer.render(scene, camera);
 
-  new ResizeObserver(() => { resize(); wakeUp(); }).observe(canvas);
-  narrowMQ.addEventListener('change', () => { resize(); wakeUp(); });
-  window.addEventListener('scroll', wakeUp, { passive: true });
-  document.addEventListener('visibilitychange', () => { last = 0; if (!document.hidden) wakeUp(); });
-  new IntersectionObserver(([en]) => { visible = en.isIntersecting; if (visible) wakeUp(); }).observe(story);
+  const off = new AbortController();
+  const signal = off.signal;
+  const resizer = new ResizeObserver(() => { resize(); wakeUp(); });
+  resizer.observe(canvas);
+  const seen = new IntersectionObserver(([en]) => { visible = en.isIntersecting; if (visible) wakeUp(); else pause(); });
+  seen.observe(story);
+  /** The end of the stage: no more frames or listeners, the GPU memory given back. */
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    pause();
+    off.abort();
+    resizer.disconnect();
+    seen.disconnect();
+    disposeScene(scene, renderer, [env, ...loaded, group.tex, web.tex]);
+  };
+  narrowMQ.addEventListener('change', () => { resize(); wakeUp(); }, { signal });
+  window.addEventListener('scroll', wakeUp, { passive: true, signal });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else wakeUp(); }, { signal });
+  // The back-forward cache keeps the page as it is (frames stop, start again on return); a page really leaving frees the GPU.
+  window.addEventListener('pagehide', (e) => { if (e.persisted) pause(); else stop(); }, { signal });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) wakeUp(); }, { signal });
+  canvas.addEventListener('webglcontextlost', () => { stop(); opts.onLost?.(); }, { once: true });
   window.addEventListener('pointermove', (e) => {
     if (!fineMQ.matches || e.pointerType !== 'mouse') return;
     pointer = { x: (e.clientX / window.innerWidth) * 2 - 1, y: (e.clientY / window.innerHeight) * 2 - 1 };
     wakeUp();
-  }, { passive: true });
+  }, { passive: true, signal });
   schedule();
 }

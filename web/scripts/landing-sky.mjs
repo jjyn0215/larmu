@@ -2,9 +2,9 @@
 // come from src/generated/tokens.css (`[data-sky]`, `[data-theme]`, gen-tokens-css.mjs). This adds what the landing needs on
 // top, from the same ui-contract/tokens.json, into src/generated/landing-sky.css (written with tokens.css by
 // gen-tokens-css.mjs, so `pnpm dev`, the build and the e2e server all have it):
-// - `first-light`: dawn moved toward day the way the app interpolates its stages, the horizon (s4 and the glow) further than
-//   the sky overhead, as a sunrise brightens from the bottom. The overhead stops stop where the dark theme's ink-2 is still
-//   AA in the band where a section's text sits (scripts/landing-sky.test.mjs).
+// - `first-light`: dawn moved toward day the way the app interpolates its stages — the sky overhead first; the horizon (s4 and
+//   the glow) only a little, since the dark theme's text must stay AA all the way down the screen, buttons included (Gemini
+//   review 2026-12-02; scripts/landing-sky.test.mjs).
 // - Dark (this browser pinned dark, or the system's dark with nothing pinned): every section under the night sky with the
 //   dark theme's colours, like the app's "always dark" — in CSS, so the first frame is already right (public/scheme.js).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 export const TOKENS_PATH = fileURLToPath(new URL('../../ui-contract/tokens.json', import.meta.url));
 export const OUTPUT_PATH = fileURLToPath(new URL('../src/generated/landing-sky.css', import.meta.url));
-export const FIRST_LIGHT = { s1: 0.12, s2: 0.12, s3: 0.12, s4: 0.3, glow: 0.4 };
+export const FIRST_LIGHT = { s1: 0.16, s2: 0.16, s3: 0.16, s4: 0.03, glow: 0.06 };
 
 export function parse(c) {
   c = c.trim();
@@ -49,7 +49,9 @@ export function landingSkyCss(tokens = JSON.parse(readFileSync(TOKENS_PATH, 'utf
     block(".lp [data-sky='first-light']", stage(first)),
     block(`${DARK[0]}`, stage(night)),
     block(`${DARK[1]}`, theme),
-    `@media (prefers-color-scheme: dark) { ${block(":root:not([data-scheme='light']) .lp [data-sky]", stage(night))} ${block(":root:not([data-scheme='light']) .lp [data-theme]", theme)} }`,
+    // The page itself in dark too (scrollbars, overscroll, form controls).
+    block(":root[data-scheme='dark']", [['color-scheme', 'dark']]),
+    `@media (prefers-color-scheme: dark) { ${block(":root:not([data-scheme='light']) .lp [data-sky]", stage(night))} ${block(":root:not([data-scheme='light']) .lp [data-theme]", theme)} ${block(":root:not([data-scheme='light'])", [['color-scheme', 'dark']])} }`,
     // The page behind the sky (overscroll), the brand mark's sun (the peach of the logo, the dark theme's accent) and the tab bar's blur.
     block(':root', [['--lp-root', night.s1], ['--lp-sun', dark.colors.accent], ['--lp-bar-blur', `${tokens.blur[tokens.backdrop.tabbar.blur]}px`], ['--lp-bar-saturate', `${tokens.backdrop.tabbar.saturate}%`]]),
   ].join('\n') + '\n';

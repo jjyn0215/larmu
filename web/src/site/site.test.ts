@@ -28,6 +28,7 @@ describe('public site pages', () => {
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
     expect(html).not.toMatch(/\sstyle=/);
     expect(html).not.toMatch(/main\.tsx|id="root"/);
+    expect(html).toContain('<a href="/third-party-notices.txt" type="text/plain">'); // every page links the licences
   });
 
   it('landing (claude3, user decision 2026-12-02): the hero, five features, steps, scenes, getting Larmu, questions — each section on its sky; links carry the language', () => {
@@ -42,6 +43,7 @@ describe('public site pages', () => {
       for (const id of ['features', 'start', 'download', 'faq']) expect(html).toContain(`<a href="#${id}">`); // the bar's anchors
       expect(html).toMatch(/<footer class="lp-section lp-foot" data-sky="night" data-theme="dark">/);
       for (const page of ['terms', 'privacy', 'support']) expect(html).toContain(`<a href="${pages.find((q) => q.page === page && q.lang === lang)!.path}">`);
+      expect(html).toContain(`<a href="/third-party-notices.txt" type="text/plain">${lang === 'ko' ? '오픈소스 라이선스' : 'Open source licenses'}</a>`);
       expect(html).toContain(lang === 'ko' ? '그룹 알람 시간을 함께 정하세요' : 'Set a shared alarm time');
       expect(html).toContain(lang === 'ko' ? '웹에서 일정 관리' : 'Manage schedules');
       expect(html).toContain(`<title>${lang === 'ko' ? 'Larmu - 그룹 알람' : 'Larmu - Group alarms'}</title>`);
@@ -59,9 +61,15 @@ describe('public site pages', () => {
       expect(html).not.toMatch(/href="#"/);
       expect(html.match(/<a class="lp-play">/g)).toHaveLength(2);
       expect(html.match(/<a class="lp-dl">/g)).toHaveLength(2);
-      expect(html).toContain(`<img src="/src/site/landing/badges/google-play-${lang}.png"`);
+      // Google Play's badge files as published (not cropped): the same size for both languages.
+      expect(html).toContain(`<img src="/src/site/landing/badges/google-play-${lang}.png" width="646" height="250"`);
       expect(html).toContain(lang === 'ko' ? '알람 받는 기기 3대' : '3 devices that receive alarms');
       expect(html).toContain(lang === 'ko' ? '울리는 웹 브라우저 1개' : '1 browser that rings');
+      expect(html).toContain(lang === 'ko' ? '웹 로그인 1곳' : '1 web sign-in');
+      // The free plan's answer names its limits without claiming they are the only ones (the terms list groups too).
+      expect(html).toContain(lang === 'ko' ? '알람 받는 기기, 웹 로그인, 그룹 수 같은 사용량에 한도가 있어요' : 'usage limits, such as on devices that receive alarms, web sign-ins and groups');
+      // The skip link carries the dark theme's colours (it sits outside every section).
+      expect(html).toContain('<a class="skip-link" href="#main" data-theme="dark">');
       expect(html.match(/<details/g)).toHaveLength(5);
       expect(html.match(/<details open>/g)).toHaveLength(1);
       expect(html.match(/<h1[ >]/g)).toHaveLength(1);

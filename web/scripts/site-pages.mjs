@@ -4,6 +4,7 @@
 // dev server and the build. Vite then bundles its stylesheet and script like any page. Everything else is the app (app.html).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { NOTICES_FILE } from './third-party.mjs';
 
 export const SITE_URL = 'https://larmu.app';
 const STRINGS = fileURLToPath(new URL('../../ui-contract/i18n/strings.json', import.meta.url));
@@ -91,8 +92,10 @@ function top(t, lang, page) {
 function footer(t, lang) {
   return `<footer class="site-foot"><div class="site-foot-in"><nav aria-label="${t('web.site.footer.label')}">` +
     `<a href="${pathFor('terms', lang)}">${t('web.site.footer.terms')}</a><a href="${pathFor('privacy', lang)}">${t('web.site.footer.privacy')}</a>` +
-    `<a href="${pathFor('support', lang)}">${t('web.site.footer.support')}</a></nav><p>© Larmu</p></div></footer>`;
+    `<a href="${pathFor('support', lang)}">${t('web.site.footer.support')}</a>${licenses(t)}</nav><p>© Larmu</p></div></footer>`;
 }
+/** The licences of the software and fonts the site ships (scripts/third-party.mjs writes the file at build). */
+const licenses = (t) => `<a href="/${NOTICES_FILE}" type="text/plain">${t('web.site.footer.licenses')}</a>`;
 
 /** The policy pages' frame: light, no sky (design/web-v3 1안). The landing has its own (landing()). */
 const page = (t, lang, name, title, description, main) =>
@@ -107,8 +110,9 @@ const MOON_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="
   '<g class="i-sun"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></g>' +
   '<path class="i-moon" d="M19.5 14.6A7.9 7.9 0 0 1 9.4 4.5a7.9 7.9 0 1 0 10.1 10.1Z"/></svg>';
 const L = '/src/site/landing';
+/** Google Play's badge files as published (their own transparent margin included: not cropped, not redrawn). */
 const play = (t, lang) => download('lp-play', DOWNLOADS.play,
-  `<img src="${L}/badges/google-play-${lang}.png" width="${lang === 'en' ? 564 : 646}" height="${lang === 'en' ? 168 : 192}" alt="${t('web.landing.play')}">`);
+  `<img src="${L}/badges/google-play-${lang}.png" width="646" height="250" alt="${t('web.landing.play')}">`);
 
 /**
  * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02): one screen per chapter on the app's sky, a
@@ -148,17 +152,17 @@ function landing(t, lang) {
     platform('Linux', download('lp-dl', DOWNLOADS.deb, `${DL_ICON}<span>.deb</span>`) + download('lp-dl', DOWNLOADS.appimage, `${DL_ICON}<span>AppImage</span>`), t('web.landing.get.linux')) +
     platform(t('web.landing.get.webName'), `<a class="lp-dl" href="${login}"><span>${t('web.site.start')}</span>${OUT_ICON}</a>`, t('web.landing.get.web')) +
     `</dl><ul class="lp-plan"><li><strong>${t('web.landing.plan.name')}</strong></li><li>${t('web.landing.plan.devices', { n: FREE_ALARM_DEVICES })}</li>` +
-    `<li>${t('web.landing.plan.browsers', { n: FREE_WEB_RINGERS })}</li></ul>`;
+    `<li>${t('web.landing.plan.browsers', { n: FREE_WEB_RINGERS })}</li><li>${t('web.landing.plan.sessions', { n: FREE_WEB_SESSIONS })}</li></ul>`;
   const faq = `<section class="lp-section lp-faq" id="faq" data-sky="night" data-theme="dark" aria-labelledby="faq-title"><div class="lp-copy">` +
     `<h2 id="faq-title" class="lp-rise">${t('web.landing.faq.title')}</h2><div class="lp-qa">` +
     [1, 2, 3, 4, 5].map((n) => `<details${n === 1 ? ' open' : ''}><summary>${t(`web.landing.faq.q${n}`)}</summary><p>${t(`web.landing.faq.a${n}`)}</p></details>`).join('') +
     `</div></div></section>`;
   const foot = `<footer class="lp-section lp-foot" data-sky="night" data-theme="dark"><div class="lp-foot-in"><nav aria-label="${t('web.site.footer.label')}">` +
     `<a href="${pathFor('terms', lang)}">${t('web.site.footer.terms')}</a><a href="${pathFor('privacy', lang)}">${t('web.site.footer.privacy')}</a>` +
-    `<a href="${pathFor('support', lang)}">${t('web.site.footer.support')}</a></nav><p>© Larmu</p><p class="lp-legal">${t('web.landing.legal')}</p></div></footer>`;
+    `<a href="${pathFor('support', lang)}">${t('web.site.footer.support')}</a>${licenses(t)}</nav><p>© Larmu</p><p class="lp-legal">${t('web.landing.legal')}</p></div></footer>`;
 
   return `<!doctype html><html lang="${lang}" data-site="landing"><head>${head_}</head><body class="lp">` +
-    `<a class="skip-link" href="#main">${t('web.skipToMain')}</a>` +
+    `<a class="skip-link" href="#main" data-theme="dark">${t('web.skipToMain')}</a>` +
     `<div class="lp-sky" aria-hidden="true"><div class="lp-sky-a" data-sky="dawn"></div><div class="lp-sky-b" data-sky="dawn"></div></div>` + bar +
     `<main id="main" tabindex="-1"><div class="lp-story"><div class="lp-stage" aria-hidden="true"><canvas class="lp-gl"></canvas></div>` + hero +
     chapter({ id: 'features', h: 'same-title' }, 'dawn', 'dark', t('web.landing.same.title'), `<p>${t('web.landing.same.body')}</p>${sr('web.landing.alt.same')}`, still('ch1')) +

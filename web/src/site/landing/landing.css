@@ -8,18 +8,21 @@
 @import 'lenis/dist/lenis.css';
 @import './posters/posters.css';
 
+:root { --lp-head: 84px; } /* the floating bar and its offset */
 .lp {
   --lp-font: 'PretendardV', 'Pretendard Variable', 'Pretendard', system-ui, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
   --lp-pad: 20px;
   --lp-max: 1280px;
-  --lp-head: 84px; /* the floating bar and its offset */
   --lp-touch: 44px;
   --lp-out: cubic-bezier(.2, .8, .2, 1);
 }
 @media (min-width: 768px) { .lp { --lp-pad: 40px; } }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { background: var(--lp-root); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* A control reached by Tab or scrolled to is never under the floating bar; a chapter itself still starts at the top of the
+   screen (its own padding keeps its text clear of the bar). */
+html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.lp-section { scroll-margin-top: calc(-1 * var(--lp-head)); }
 .lp { margin: 0; color: var(--ink); font-family: var(--lp-font); font-size: 1rem; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere;
   -webkit-font-smoothing: antialiased; }
 .lp a { color: var(--ink); text-underline-offset: 3px; }
@@ -84,7 +87,7 @@ html { background: var(--lp-root); -webkit-text-size-adjust: 100%; text-size-adj
 
 /* The story: a sticky stage (z 1) under the chapter text (z 2); the hero's giant time sits under the stage (z 0). The first
    chapter is pulled up under the stage — also before the script has run, so a first frame painted before it already has the
-   hero in place (the script only ever takes the stage away: \`.static\`). */
+   hero in place (the script only ever takes the stage away: `.static`; without script, see the end of this file). */
 .lp-story { position: relative; }
 .lp-stage { position: sticky; top: 0; height: 100svh; z-index: 1; pointer-events: none; }
 .lp-stage + .lp-section { margin-top: -100svh; }
@@ -122,8 +125,10 @@ html { background: var(--lp-root); -webkit-text-size-adjust: 100%; text-size-adj
 .lp-hero h1 { font-size: clamp(2.5rem, 1.2rem + 2.6vw, 3.75rem); line-height: 1.08; max-width: 9.5em; }
 .lp-lead { margin-top: 20px; color: var(--ink-2); font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem); }
 .lp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-top: 28px; }
-.lp-play { display: inline-block; border-radius: 10px; }
-.lp-play img { height: 52px; width: auto; }
+/* Google Play's badge as published, its transparent margin included; with the gaps around it that is at least a quarter of
+   the badge's height clear on every side (Google's badge guidelines). */
+.lp-play { display: inline-block; }
+.lp-play img { height: 64px; width: auto; }
 .lp-text-link { display: inline-flex; align-items: center; gap: 6px; min-height: var(--lp-touch); color: var(--ink); font-weight: 650; text-decoration: none; }
 .lp-text-link::after { content: '→'; transition: transform .2s var(--lp-out); }
 .lp-text-link:hover::after { transform: translateX(3px); }
@@ -192,12 +197,27 @@ html { background: var(--lp-root); -webkit-text-size-adjust: 100%; text-size-adj
 .lp-foot a:hover { color: var(--ink); }
 .lp-foot .lp-legal { flex-basis: 100%; order: 3; font-size: .8125rem; }
 
-/* Without 3D (no WebGL, reduced motion): each chapter shows its still beside the text. */
-:root:not(.static) .lp-still { display: none; }
+/* Without 3D (no WebGL, reduced motion): each chapter shows its still beside the text. Until the script has decided, the
+   stills wait (the page starts as the 3D one, see the story above). */
+.has3d .lp-still { display: none; }
+@media (scripting: enabled) { :root:not(.static) .lp-still { display: none; } }
 .static .lp-still { width: auto; height: auto; max-width: 100%; max-height: calc(100svh - var(--lp-head) - 120px); justify-self: center; }
 @media (min-aspect-ratio: 11/10) {
   .static .lp-chapter:not(.lp-hero, .lp-scenes) { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: 40px; }
 }
+/* Without script at all: the same page as without 3D, and the bar is glass from the start (nothing can change its theme to
+   the section under it, so it keeps its own dark glass over every sky). */
+@media (scripting: none) {
+  .lp-stage { display: none; }
+  .lp-stage + .lp-section { margin-top: 0; }
+  .lp-still { width: auto; height: auto; max-width: 100%; max-height: calc(100svh - var(--lp-head) - 120px); justify-self: center; }
+  .lp-bar-in { background: var(--bar); border-color: var(--line); -webkit-backdrop-filter: blur(var(--lp-bar-blur)) saturate(var(--lp-bar-saturate));
+    backdrop-filter: blur(var(--lp-bar-blur)) saturate(var(--lp-bar-saturate)); box-shadow: inset 0 1px 0 var(--glass-hi), 0 12px 32px -16px rgba(0, 0, 0, .35); }
+}
+@media (scripting: none) and (min-aspect-ratio: 11/10) {
+  .lp-chapter:not(.lp-hero, .lp-scenes) { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: 40px; }
+}
+@media (scripting: none) and (max-aspect-ratio: 11/10) { .lp-chapter:not(.lp-hero) { gap: 28px; } }
 
 /* Portrait screens: text on top, the phones below it. */
 @media (max-aspect-ratio: 11/10) {
@@ -205,7 +225,7 @@ html { background: var(--lp-root); -webkit-text-size-adjust: 100%; text-size-adj
   .lp-hero { align-content: start; padding-top: calc(var(--lp-head) + 31vw * .8 + 20px); padding-bottom: 0; }
   .lp-giant { font-size: 31vw; top: calc(var(--lp-head) + 4px); left: var(--lp-pad); right: var(--lp-pad); }
   .lp-actions { margin-top: 22px; }
-  .lp-play img { height: 46px; }
+  .lp-play img { height: 58px; }
   .lp-copy { max-width: 560px; }
   .lp-steps { margin-top: 24px; }
   .lp-steps li { padding: 12px 0; }

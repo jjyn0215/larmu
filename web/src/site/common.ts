@@ -1,4 +1,4 @@
-import { startScheme } from '../theme/schemeCore';
+import { type Scheme, startScheme } from '../theme/schemeCore';
 import { startLanding } from './signedIn';
 
 /*
@@ -8,10 +8,10 @@ import { startLanding } from './signedIn';
  * a language link also becomes the app's display language (the `lang` preference, platform/prefs.ts); light or dark is the
  * saved choice again (should /scheme.js not have loaded) and follows other tabs.
  */
-export function startSite(): void {
+export function startSite(opts: { onSchemeChange?: (scheme: Scheme) => void } = {}): void {
   goHomeIfSignedIn();
   rememberLanguage();
-  startScheme();
+  startScheme(opts.onSchemeChange);
 }
 
 function goHomeIfSignedIn(): void {
