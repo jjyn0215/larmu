@@ -962,4 +962,97 @@ class AccountSyncTest {
         assertEquals(10, sent.first().snoozeMinutes)
         assertEquals(0, EngineHost.get(context).withLedger { it!!.logoutWarning(ns).optOuts.toInt() }, "nothing of it left to send")
     }
+
+    // ---------------- DI-10 (2026-12-02): an account that ends here leaves 오늘 at once ----------------
+
+    private val other = "00000000-0000-4000-8000-0000000000bb"
+
+    /** Every way the account ends here answered: the sync, a sign-out's revocation, a deletion, a request whose session was ended elsewhere. */
+    private fun endingServer() = Server { s ->
+        when (s.path) {
+            "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(gymAt(2, inHours(2)), versions = emptyList()))))
+            "/sync" -> json(page(40))
+            "/sessions/revoke" -> respond("", HttpStatusCode.NoContent)
+            "/account/deletion" -> json("""{"jobId":"del-1","status":"ACCEPTED","statusToken":"st","acceptedAt":"2026-10-25T10:00:00Z"}""", 202)
+            "/account/profile" -> json("""{"code":"SESSION_REVOKED","messageKey":"x","requestId":"r","reason":"REMOTE_SIGN_OUT"}""", 401)
+            else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+        }
+    }
+
+    /** The time of day [h] hours from now (both test alarms ring every day: the nearer one is the head, whatever the time now). */
+    private fun inHours(h: Int) = Clock.System.now().plus(kotlin.time.Duration.parse("${h}h")).toLocalDateTime(zone).time.let { LocalTime(it.hour, it.minute) }
+
+    /** The head of 오늘 (A2 `heroOf`): the alarm that rings next. */
+    private fun head(items: List<app.larmu.ui.platform.AlarmItem>) = items.filter { it.next != null }.minByOrNull { it.next!!.at }?.id
+
+    /**
+     * 오늘 as the app shows it once synced: the account's Gym two hours from now (armed here, the head) and one made on this phone
+     * only, four hours from now. The local one's ID.
+     */
+    private suspend fun bothOnToday(net: AndroidNetwork.Graph): String {
+        val local = EngineHost.get(context).call {
+            it.createLocalAlarm(app.larmu.engine.EngineCore.NewAlarm("Local", app.larmu.shared.domain.ScheduleRule(inHours(4),
+                app.larmu.shared.domain.WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date)))
+        }!!
+        fetched(net)
+        assertEquals(setOf(alarm, local), today().map { it.id }.toSet())
+        assertEquals(alarm, head(today()), "the account's alarm rings next")
+        assertTrue(reserved() > 0)
+        return local
+    }
+
+    /** Right after the account ended, with nothing asked of the screen (DI-10: until the app came to the front again). */
+    private fun onlyLocalLeft(local: String, how: String) {
+        assertEquals(listOf(local), today().map { it.id }, "$how: the account's alarm is off 오늘 at once")
+        assertEquals(local, head(today()), "$how: the head is the next ring this phone still has")
+        assertEquals(0, reserved(), "$how: nothing of the account is armed")
+    }
+
+    /** DI-10 (S24+, WayDroid; F6-02): signed out, 오늘 and its head kept the account's alarm until the app came back from home. */
+    @Test fun aSignOutTakesTheAccountsAlarmsOffTodayAtOnce() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        net.account.signOut()
+        assertNull(net.store.session.value)
+        onlyLocalLeft(local, "signed out")
+    }
+
+    /** The same when the session was ended elsewhere (F6-09: a 401 SESSION_REVOKED, signed out from the web). */
+    @Test fun aSessionEndedElsewhereTakesTheAccountsAlarmsOffTodayAtOnce() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        assertTrue(assertIs<app.larmu.client.ApiResult.Failure>(net.api.profile()).revokedSession)
+        assertNull(net.store.session.value)
+        onlyLocalLeft(local, "ended elsewhere")
+    }
+
+    /** And when the account is deleted from this phone (계정 삭제 accepted: the account ends here). */
+    @Test fun aDeletionTakesTheAccountsAlarmsOffTodayAtOnce() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val files = object : app.larmu.ui.platform.FileSavePort { override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = true }
+        val port = app.larmu.ui.AndroidRightsPort(activity, files, app.larmu.ui.AndroidHistoryPort(context), net, pollEvery = kotlin.time.Duration.ZERO)
+        assertEquals(app.larmu.ui.platform.RightsResult.Done, port.requestDeletion(emptyMap()))
+        assertNull(net.store.session.value)
+        onlyLocalLeft(local, "deleted")
+    }
+
+    /** Another account signed in here (A→B): A's alarms leave 오늘 with its namespace, before B's sync brings B's. */
+    @Test fun anotherAccountTakesTheFirstAccountsAlarmsOffTodayAtOnce() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        net.store.save(SessionStore.Session("s-2", other, device, 1, Instant.parse("2027-01-01T00:00:00Z"), "민준"))
+        net.ledger.start(other, net.store.installationId, 1, device)
+        onlyLocalLeft(local, "another account")
+    }
+
+    /** At start, a session ended while the engine did not hear of it (a crash in between) is ended there — and 오늘 says so. */
+    @Test fun anAccountEndedAtStartLeavesToday() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        net.store.clear(false)
+        net.account.align()
+        onlyLocalLeft(local, "aligned at start")
+    }
 }
