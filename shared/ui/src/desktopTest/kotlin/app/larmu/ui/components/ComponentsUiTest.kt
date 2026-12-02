@@ -1,5 +1,11 @@
 package app.larmu.ui.components
 
+import kotlin.test.assertNull
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onRoot
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -295,6 +301,51 @@ class ComponentsUiTest {
             assertTrue(onAllNodes(hasText("Saved")).fetchSemanticsNodes().isNotEmpty(), "plain snackbar still up at 3.0 s")
             mainClock.advanceTimeBy(1_000)
             assertEquals(SnackbarResult.DISMISSED, result, "plain snackbar gone after 3.4 s")
+            scope.cancel()
+        }
+    }
+
+    /**
+     * DI-07 (S24+, 200% text): 실행 취소 stays 10 s. Once it went by itself, a late tap where it was does not reach the alarm switch
+     * under it; a moment later taps reach the screen again. While it shows, a tap on its text stops at it too.
+     */
+    @Test fun anUndoSnackbarStaysLongerAndALateTapDoesNotFallThrough() = withLocale("en") {
+        phone(fontScale = 2f, height = 1600f) {
+            val state = LarmuSnackbarState()
+            var result: SnackbarResult? = null
+            var under = 0
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            setContent {
+                TestScreen {
+                    Box(Modifier.fillMaxSize().clickable { under++ })
+                    LarmuSnackbarHost(state)
+                }
+            }
+            mainClock.autoAdvance = false
+            scope.launch { result = state.show("Deleted", "Undo") }
+            mainClock.advanceTimeBy(400)
+            val at = onNodeWithText("Undo").fetchSemanticsNode().boundsInRoot.center
+            onNodeWithText("Deleted").performClick()
+            mainClock.advanceTimeBy(100)
+            assertEquals(0, under, "a tap on the snackbar stops at it")
+            mainClock.advanceTimeBy(8_900)
+            assertNull(result, "still up at 9.4 s")
+            mainClock.advanceTimeBy(700)
+            assertEquals(SnackbarResult.DISMISSED, result, "gone at 10 s")
+            mainClock.advanceTimeBy(250)
+            assertTrue(onAllNodes(hasText("Undo")).fetchSemanticsNodes().isEmpty(), "faded out")
+            onRoot().performTouchInput { click(at) }
+            mainClock.advanceTimeBy(100)
+            assertEquals(0, under, "a late tap meant for Undo is absorbed")
+            mainClock.advanceTimeBy(LarmuSnackbarState.GHOST_TAP_MILLIS)
+            onRoot().performTouchInput { click(at) }
+            mainClock.advanceTimeBy(100)
+            assertEquals(1, under, "a moment later the screen gets taps there again")
+            scope.launch { result = state.show("Saved", null) }
+            mainClock.advanceTimeBy(3_800)
+            onRoot().performTouchInput { click(at) }
+            mainClock.advanceTimeBy(100)
+            assertEquals(2, under, "a plain one leaves nothing behind")
             scope.cancel()
         }
     }

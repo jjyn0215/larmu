@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -21,12 +22,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -57,7 +61,11 @@ enum class SnackbarResult { DISMISSED, ACTION }
 /** One message on screen; [action] (e.g. 실행 취소) resolves the waiting [LarmuSnackbarState.show] with [SnackbarResult.ACTION]. */
 @Stable
 class SnackbarMessage internal constructor(val text: String, val action: String?, private val continuation: CancellableContinuation<SnackbarResult>) {
-    fun performAction() { if (continuation.isActive) continuation.resume(SnackbarResult.ACTION) }
+    /** Its action was taken: nothing to guard once it goes. */
+    internal var acted = false
+        private set
+
+    fun performAction() { if (continuation.isActive) { acted = true; continuation.resume(SnackbarResult.ACTION) } }
     fun dismiss() { if (continuation.isActive) continuation.resume(SnackbarResult.DISMISSED) }
 }
 
@@ -77,9 +85,17 @@ class LarmuSnackbarState {
     }
 
     companion object {
-        /** With an action 5.2 s, without 3.4 s (design/final 스낵바). */
-        const val ACTION_MILLIS = 5_200L
+        /**
+         * With an action 10 s (M3 SnackbarDuration.Long; DI-07: design/final's 5.2 s went before a late 실행 취소 at 200% text,
+         * part of it spent under the closing editor), without 3.4 s (design/final 스낵바). Accessibility services lengthen both.
+         */
+        const val ACTION_MILLIS = 10_000L
         const val PLAIN_MILLIS = 3_400L
+        /**
+         * After a snackbar with an action goes by itself, taps where it was are absorbed for this long from when it starts to
+         * fade (DI-07): a late tap meant for 실행 취소 must not switch off the alarm card under it.
+         */
+        const val GHOST_TAP_MILLIS = 1_000L
     }
 }
 
@@ -103,31 +119,49 @@ fun LarmuSnackbarHost(state: LarmuSnackbarState, bottomOffset: Dp = 16.dp) {
     if (message != null) shown[0] = message
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = message != null
-    if (!visible.currentState && !visible.targetState) return
+    // DI-07: one with an action that went by itself leaves a tap-absorbing place behind for a moment (ghost taps).
+    var guarded by remember { mutableStateOf(false) }
+    LaunchedEffect(message) {
+        val gone = shown[0]
+        guarded = message == null && gone != null && gone.action != null && !gone.acted
+        if (guarded) {
+            delay(LarmuSnackbarState.GHOST_TAP_MILLIS)
+            guarded = false
+        }
+    }
+    var height by remember { mutableIntStateOf(0) }
+    if (!visible.currentState && !visible.targetState && !guarded) return
     Overlay(OverlayLayer.SNACKBAR, modal = false) {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, bottom = bottomOffset), contentAlignment = Alignment.BottomCenter) {
             val reduce = LocalReduceMotion.current
             val density = LocalDensity.current
+            if (guarded && !visible.currentState && !visible.targetState) {
+                Box(Modifier.fillMaxWidth().height(with(density) { height.toDp() }).absorbTaps())
+            }
             AnimatedVisibility(
                 visible,
                 enter = if (reduce) fadeIn(tween(Motion.REDUCED_FADE_MILLIS)) else fadeIn(tween(Motion.SNACKBAR_IN_MILLIS, easing = Motion.easeOut)) +
                     slideInVertically(tween(Motion.SNACKBAR_IN_MILLIS, easing = Motion.easeOut)) { with(density) { 10.dp.roundToPx() } },
                 exit = fadeOut(tween(Motion.SNACKBAR_OUT_MILLIS)),
             ) {
-                shown[0]?.let { SnackbarCard(it) }
+                shown[0]?.let { SnackbarCard(it, Modifier.onSizeChanged { size -> height = size.height }) }
             }
         }
     }
 }
 
+/** Taps on it stop here instead of reaching what is under it (as M3's Surface does); its own controls still get theirs. */
+private fun Modifier.absorbTaps(): Modifier = pointerInput(Unit) {}
+
 @Composable
-private fun SnackbarCard(message: SnackbarMessage) {
+private fun SnackbarCard(message: SnackbarMessage, modifier: Modifier = Modifier) {
     val c = LocalAppColors.current
     val shape = RoundedCornerShape(Dimens.radiusSnackbar)
     val density = LocalDensity.current.density
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .absorbTaps()
             .heightIn(min = Dimens.touch)
             .glass(Dimens.backdrop.snackbar, shape, fill = rememberColor(c.glassStrong), highlight = null,
                 shadow = LarmuTokens.Shadow(10.dp, 30.dp, Color.Black.copy(alpha = 0.25f)).toShadow(density))
