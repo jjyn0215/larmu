@@ -157,16 +157,17 @@ class AccountLedger(private val context: Context) {
 
     /**
      * Sign-out or a session ended elsewhere: the namespace goes (PRD 6.4 세션); pending revocations and opt-outs stay for the same
-     * account's next login ([LocalLedger.purgeNamespace]). A deleted account ([keepQueued] false): everything goes.
+     * account's next login ([LocalLedger.purgeNamespace]). A deleted account ([keepQueued] false): everything goes. 오늘 shows it
+     * at once ([shown]).
      */
-    fun end(userId: String, keepQueued: Boolean = true) { EngineHost.get(context).call { it.endAccount(ns(userId), keepQueued) } }
+    fun end(userId: String, keepQueued: Boolean = true) { EngineHost.get(context).call { it.endAccount(ns(userId), keepQueued); shown(it) } }
 
     /**
      * I3: the account rings here from now on — its namespace in the engine, with this session's epoch (another account still
-     * there is ended first, A→B). Its alarms come with the sync.
+     * there is ended first, A→B, and leaves 오늘 at once). Its alarms come with the sync.
      */
     fun start(userId: String, installationId: String, sessionEpoch: Long, deviceId: String) {
-        EngineHost.get(context).call { it.signIn(userId, installationId, sessionEpoch, deviceId) }
+        EngineHost.get(context).call { it.signIn(userId, installationId, sessionEpoch, deviceId); shown(it) }
     }
 
     /**
@@ -178,11 +179,22 @@ class AccountLedger(private val context: Context) {
         val engine = EngineHost.get(context)
         val ringing = engine.call { it.accountNamespace() }
         when {
-            session == null -> ringing?.let { ns -> engine.call { it.endAccount(ns, keepQueued = ns != deletedAccount?.let(::ns)) } }
+            session == null -> ringing?.let { ns -> engine.call { it.endAccount(ns, keepQueued = ns != deletedAccount?.let(::ns)); shown(it) } }
             // Started, or brought up to date (a pre-v10 row learns this device's ID); nothing when it is the same session.
-            else -> engine.call { it.signIn(session.userId, installationId, session.epoch, session.deviceId) }
+            else -> engine.call { core ->
+                core.signIn(session.userId, installationId, session.epoch, session.deviceId)
+                if (ringing != ns(session.userId)) shown(core) // another account ended here, or this one started
+            }
         }
     }
+
+    /**
+     * On the engine thread, right after the account's namespace ended or began: 오늘 (the list and its next-ring head) without
+     * the alarms that went, in the same step — not only when the app comes to the front again (DI-10: signed out, the account's
+     * alarms stayed on 오늘 until then, the phone no longer armed for them). Whoever ended it: a sign-out, a session ended
+     * elsewhere, a deletion, another account, the start's [align].
+     */
+    private fun shown(core: app.larmu.engine.EngineCore) { app.larmu.ui.AndroidAlarmsPort.get(context).publish(core) }
 
     /** The outbox of [userId]'s namespace as the client's sender sees it, every call on the engine thread. */
     fun outbox(userId: String): OutboxStore = object : OutboxStore {
