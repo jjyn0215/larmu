@@ -48,6 +48,7 @@ class AndroidAdaptersTest {
         // Robolectric reads STREAM_ALARM as 0; a device's alarm volume is up unless a test turns it down (review M1 rule).
         context.getSystemService(android.media.AudioManager::class.java).setStreamVolume(android.media.AudioManager.STREAM_ALARM, 7, 0)
         RingingRegistry.rings.value.forEach { RingingRegistry.remove(it.request.occurrenceId) }
+        RingScreenPresence.resetForTest() // the ringing screen is not in front here: the loud channel
     }
 
     @After fun tearDown() = EngineHost.resetForTest()

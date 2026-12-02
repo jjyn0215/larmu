@@ -263,9 +263,24 @@ class AlarmActivity : ComponentActivity() {
         }
     }
 
+    /** DI-01: in front, the ringing notification goes quiet (no heads-up over the name and time) — [RingScreenPresence]. */
+    override fun onStart() {
+        super.onStart()
+        RingScreenPresence.started()
+        AlarmRingingService.current?.ringScreenChanged("SCREEN_SHOWN")
+    }
+
     override fun onResume() {
         super.onResume()
         AlarmRingingService.current?.screenVisible() // A5: ask for audio focus again now that the app is in front
+    }
+
+    /** Gone from the front while it still rings (home, screen off): the notification alerts again. Not for a recreation. */
+    override fun onStop() {
+        super.onStop()
+        if (isChangingConfigurations) return
+        RingScreenPresence.stopped()
+        AlarmRingingService.current?.ringScreenChanged("SCREEN_HIDDEN")
     }
 
     private fun minuteNow() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).let { it.hour * 60 + it.minute }
