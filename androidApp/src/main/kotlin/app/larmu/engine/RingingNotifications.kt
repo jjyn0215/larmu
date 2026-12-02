@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.UserManager
 import app.larmu.R
 import app.larmu.shared.domain.ActionType
 import java.text.DateFormat
@@ -21,6 +22,13 @@ import java.util.Date
  */
 object RingingNotifications {
     const val CHANNEL_RINGING = "alarm_ringing_v1"
+    /**
+     * The same ringing notification while the ringing screen is in front (DI-01, S24+ 2026-12-02: the heads-up of
+     * [CHANNEL_RINGING] covered the screen's name and time). Below high importance SystemUI neither peeks nor launches the
+     * full-screen intent, and an update onto it takes a heads-up already showing down (AOSP HeadsUpCoordinator.onEntryUpdated);
+     * it stays in the shade. An app cannot change a channel's importance once made, hence a channel of its own.
+     */
+    const val CHANNEL_RINGING_SHOWN = "alarm_ringing_shown_v1"
     /** Limited mode, sound with vibration (the channel of every limited alarm before 2026-12-02). */
     const val CHANNEL_LIMITED = "alarm_limited_v1"
     /** Limited mode, sound only. */
@@ -50,6 +58,11 @@ object RingingNotifications {
             enableVibration(false)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         })
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_RINGING_SHOWN, context.getString(R.string.channel_ringing_shown), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        })
         // No FGS in limited mode: the one-shot channel alert is the only sound (not a loop), and only where the mode has sound.
         RingingMode.entries.forEach { mode ->
             val name = context.getString(when (mode) {
@@ -68,11 +81,16 @@ object RingingNotifications {
         }
     }
 
-    fun ringing(context: Context, request: RingRequest, activeCount: Int): Notification {
+    /**
+     * The ringing FGS notification. [shown]: the ringing screen is in front, so it goes on [CHANNEL_RINGING_SHOWN] (no heads-up
+     * over the screen); back on [CHANNEL_RINGING] it heads-up again where the system allows (no only-alert-once).
+     */
+    fun ringing(context: Context, request: RingRequest, activeCount: Int, shown: Boolean = false): Notification {
         ensureChannels(context)
         val ui = activityIntent(context, request.occurrenceId)
         val text = context.getString(R.string.ringing_at, time(context, request))
-        val builder = Notification.Builder(context, CHANNEL_RINGING)
+        val channel = if (shown) CHANNEL_RINGING_SHOWN else CHANNEL_RINGING
+        val builder = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_dawn_bell_notification)
             .setContentTitle(request.title ?: context.getString(R.string.alarm_generic))
             .setContentText(if (activeCount > 1) context.getString(R.string.ringing_count, activeCount) else text)
@@ -81,9 +99,9 @@ object RingingNotifications {
             .setContentIntent(ui)
             .setFullScreenIntent(ui, true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(publicVersion(context, CHANNEL_RINGING, text))
+            .setPublicVersion(publicVersion(context, channel, text))
             .addAction(action(context, request, ActionType.DISMISS))
-        if (request.snoozeAllowed) builder.addAction(action(context, request, ActionType.SNOOZE))
+        if (offersSnooze(request, isTest(context, request))) builder.addAction(action(context, request, ActionType.SNOOZE))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return builder.build()
     }
@@ -111,7 +129,7 @@ object RingingNotifications {
             .setPublicVersion(publicVersion(context, channel, text))
             .setTimeoutAfter((request.ringUntil.toEpochMilliseconds() - System.currentTimeMillis()).coerceAtLeast(1_000))
             .addAction(action(context, request, ActionType.DISMISS))
-        if (request.snoozeAllowed) builder.addAction(action(context, request, ActionType.SNOOZE))
+        if (offersSnooze(request, isTest(context, request))) builder.addAction(action(context, request, ActionType.SNOOZE))
         context.getSystemService(NotificationManager::class.java).notify(limitedId(request.occurrenceId), builder.build())
     }
 
@@ -131,6 +149,18 @@ object RingingNotifications {
         Intent(context, AlarmActivity::class.java).setData(Uri.parse("larmu://ring/$occurrenceId")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
+    /**
+     * DI-02 (S24+ 2026-12-02): the notification offers what the ringing screen offers. The engine's [RingRequest.snoozeAllowed]
+     * already counts the snoozes used and the occurrence's end; a test ring has no snooze on the screen (RingItem.canSnooze),
+     * so none here either.
+     */
+    fun offersSnooze(request: RingRequest, test: Boolean): Boolean = request.snoozeAllowed && !test
+
+    /** A 1-minute test ([TestRings], credential-encrypted: before the first unlock none can be read, nor was one set then). */
+    private fun isTest(context: Context, request: RingRequest): Boolean =
+        context.getSystemService(UserManager::class.java).isUserUnlocked && runCatching { request.alarmId in TestRings.ids(context) }.getOrDefault(false)
+
+    /** The buttons say what the ringing screen's do (`app.ring.stop`, `app.ring.again`; engine copies in res/values*). */
     private fun action(context: Context, request: RingRequest, type: ActionType): Notification.Action {
         val intent = Intent(context, AlarmActionReceiver::class.java).setAction(AlarmActionReceiver.ACTION)
             .setData(Uri.parse("larmu://action/${type.name}/${request.occurrenceId}"))

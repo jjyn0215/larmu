@@ -22,6 +22,7 @@ object RingingEntry {
     /** Opens the ringing screen over [activity] (its own task, PRD 6.3.5); [from] says which way in, for the field log. */
     fun open(activity: Activity, from: String, rings: Int) {
         AndroidEngineLog.event("ALARM_UI_ENTRY", mapOf("from" to from, "rings" to rings))
+        RingScreenPresence.opening() // a ring starting now is posted quiet: its screen is on the way (DI-01)
         activity.startActivity(Intent(activity, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
