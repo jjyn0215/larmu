@@ -253,6 +253,21 @@ class RingScreenUiTest {
         }
     }
 
+    /** Re-review: only what was done is a live region (said once); the line whose seconds change is never part of it. */
+    @Test fun onlyWhatWasDoneIsALiveRegion() = withLocale("ko") {
+        val until = clock.now() + kotlin.time.Duration.parse("4s")
+        val held = RingHold(study, app.larmu.shared.domain.ActionType.DISMISS, 5, until, online = true)
+        fun SkikoComposeUiTest.live() = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).fetchSemanticsNodes()
+        ring(listOf(gym), held = held) {
+            assertEquals(listOf("스터디 기상 껐어요"), live().map { it.accessibleName }, "the band: one live node, what was done only")
+            val line = onAllNodes(hasText("4초 뒤 스터디 모임의 동의한 멤버도 꺼져요")).fetchSemanticsNodes().single()
+            assertFalse(SemanticsProperties.LiveRegion in line.config, "the seconds are read on focus only")
+        }
+        ring(emptyList(), held = held) {
+            assertTrue(live().isEmpty(), "the held screen: its pane title is said once, nothing is live")
+        }
+    }
+
     /** Every control named and 48 dp, nothing cut (also the held screen and the band). */
     private fun SkikoComposeUiTest.namedAndWhole(lang: String) {
         val min = with(density) { 48.dp.toPx() } - 0.5f

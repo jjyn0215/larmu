@@ -315,8 +315,9 @@ private fun HeldBand(held: RingHold, locked: Boolean, now: Instant, onJustMe: ()
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Said once when it appears (what was done does not change); the seconds are read on focus only.
-        Column(Modifier.weight(1f).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}) {
+        // Said once when it appears (what was done does not change); the line with the seconds is its own node, read on focus
+        // only — merged with the live one it would be read again every second.
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             AppText(what, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = type.bodyS.copy(fontWeight = FontWeight(600)))
             AppText(heldLine(held, locked, s), style = type.caption, color = LocalLiveColors.current.ink2)
         }
