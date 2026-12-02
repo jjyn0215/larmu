@@ -172,6 +172,8 @@ export function backend(o: BackendOptions = {}) {
       const d = state.devices.find((x) => x.deviceId === vm[1]);
       if (!d) return { status: 404, body: errorBody('NOT_FOUND') };
       if (vm[2]) return d.platform === 'WEB' ? { status: 422, body: errorBody('WEB_CANNOT_RECEIVE_ALARMS') } : { status: 204 };
+      // Removed: signed out there, off the list (the server's DELETE /devices/{id}).
+      if (s.method === 'DELETE') { state.devices = state.devices.filter((x) => x.deviceId !== d.deviceId); return { status: 204 }; }
       const b = s.body as { alarmEnabled?: boolean; displayName?: string };
       if (b.alarmEnabled === true && !d.alarmEnabled && state.devices.filter((x) => x.platform !== 'WEB' && x.alarmEnabled).length >= 5) {
         return { status: 422, body: errorBody('DEVICE_LIMIT_EXCEEDED') };

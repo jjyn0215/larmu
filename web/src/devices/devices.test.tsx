@@ -213,6 +213,52 @@ describe('S1-d ringing browsers on the devices page', () => {
     await waitFor(async () => expect((await screen.findByRole('heading', { name: '알람 받는 기기' })).closest('.sec-head')!.textContent).toBe('알람 받는 기기1/10'));
     expect(screen.queryByText(/무료 플랜/)).toBeNull();
   });
+
+  it('another device can be removed (DELETE, confirmed first); this browser cannot; same names say since when (2026-12-02)', async () => {
+    const old = device('d0000000-0000-4000-8000-0000000000c1', { displayName: 'Galaxy S24', osVersion: 'Android 16', createdAt: '2026-11-03T03:00:00Z' });
+    const { seen } = setup({ deviceList: [...defaultDevices(), old] });
+    const phones = await screen.findByRole('table', { name: '알람 받는 기기' });
+    // Two rows with one name: each says since when; a name of its own says nothing more.
+    await waitFor(() => expect(within(phones).getAllByText(/ 등록$/)).toHaveLength(2));
+    expect(within(phones).getByText('11월 3일 (화) 등록')).toBeTruthy();
+    const browsers = screen.getByRole('table', { name: '웹 브라우저' });
+    expect(within(browsers).queryByRole('button', { name: /지우기$/ })).toBeNull(); // this browser signs out instead
+    expect(within(browsers).queryByText(/ 등록$/)).toBeNull();
+    const removes = within(phones).getAllByRole('button', { name: 'Galaxy S24 지우기' });
+    fireEvent.click(removes[1]!);
+    const dialog = await screen.findByRole('alertdialog', { name: '기기를 지울까요?' });
+    expect(dialog.textContent).toContain('Galaxy S24에서 로그아웃돼요. 다시 쓰려면 그 기기에서 로그인하세요.');
+    fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(writes(seen)).toEqual([]);
+    fireEvent.click(within(phones).getAllByRole('button', { name: 'Galaxy S24 지우기' })[1]!);
+    await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' })); });
+    const sent = writes(seen)[0];
+    expect(sent).toMatchObject({ method: 'DELETE', path: `/devices/${old.deviceId}` });
+    expect(sent.headers['Idempotency-Key']).toBeDefined();
+    expect(await screen.findByText('Galaxy S24에서 로그아웃했어요')).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByRole('table', { name: '알람 받는 기기' })).getAllByRole('row')).toHaveLength(2));
+    expect(screen.queryByText(/ 등록$/)).toBeNull(); // one name left: nothing more to tell apart
+  });
+
+  it('removing offline sends nothing; a device already gone reloads the list', async () => {
+    const other = device('d0000000-0000-4000-8000-0000000000c2', { displayName: 'Pixel 8' });
+    const { seen } = setup({ deviceList: [...defaultDevices(), other],
+      handle: (s) => (s.method === 'DELETE' ? { status: 404, body: errorBody('NOT_FOUND') } : undefined) });
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Pixel 8 지우기' }));
+      await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' })); });
+      expect(await screen.findByText('오프라인에서는 변경할 수 없어요. 연결 후 다시 시도하세요.')).toBeTruthy();
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    }
+    expect(writes(seen)).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Pixel 8 지우기' }));
+    await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '지우기' })); });
+    expect(await screen.findByText('그 기기는 이미 목록에서 빠졌어요. 목록을 다시 불러왔어요.')).toBeTruthy();
+    expect(writes(seen)).toHaveLength(1);
+  });
 });
 
 describe('W5 resend from the schedule peek (design web.js peek devices)', () => {

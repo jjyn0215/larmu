@@ -64,6 +64,8 @@ describe('public site pages', () => {
       const html: string = renderSitePage('privacy', lang);
       expect(html.match(/<h2 id="pv-/g)).toHaveLength(5);
       expect(html).toContain(lang === 'ko' ? 'Google 로그인으로 받는 이름, 이메일 주소, Google 계정 식별자' : 'From Google sign-in: your name, email address and Google account ID');
+      // 2026-12-02 devices cleanup: a reinstall is the same phone — only a hash of the device identifier is kept.
+      expect(html).toContain(lang === 'ko' ? 'Android 기기 식별자의 변환(해시) 값' : 'A hashed form of the Android device identifier');
       expect(html).toContain(lang === 'ko' ? '광고나 판매에는 쓰지 않아요' : 'Never for ads or sale');
       expect(html).toContain(lang === 'ko' ? 'Google(Firebase)' : 'Google (Firebase)');
       expect(html).toContain(lang === 'ko' ? '7일 안에 지우고' : 'erase it within 7 days');

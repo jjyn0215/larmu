@@ -92,10 +92,11 @@ class AccountSignIn {
  * The account path (A6, design `SH.google` → `SH.migrate`): no age question since PRD rev 9 (user decision 2026-11-29: who may
  * use Larmu is in the terms). [signIn] (계정으로 시작, wherever it is) signs in at once — online only — and, when alarms were
  * made before, asks which of them move to the account (all picked; the others stay on this device and are never sent). The
- * design's mock Google picker is the system's Credential Manager here. [onSignedIn]: how many alarms moved.
+ * design's mock Google picker is the system's Credential Manager here. [onSignedIn]: how many alarms moved, and whether this
+ * device receives (not at the plan's limit).
  */
 @Composable
-fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signIn: AccountSignIn, onSignedIn: (Int) -> Unit) {
+fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signIn: AccountSignIn, onSignedIn: (moved: Int, receiving: Boolean) -> Unit) {
     val ports = LocalPlatformPorts.current
     val guard = LocalOnlineGuard.current
     val snackbar = LocalSnackbar.current
@@ -103,6 +104,7 @@ fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signIn: Acco
     val resources = rememberResourceEnvironment()
     val offline = stringResource(Res.string.offline_login)
     var local by remember { mutableStateOf<List<AlarmItem>>(emptyList()) }
+    var receiving by remember { mutableStateOf(true) }
     val say: (UiText) -> Unit = { text -> scope.launch { snackbar.show(text.load(resources)) } }
     val signedIn by rememberUpdatedState(onSignedIn)
     val stepTo by rememberUpdatedState(onStep)
@@ -120,7 +122,7 @@ fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signIn: Acco
             scope.launch {
                 try {
                     when (val r = account.signIn()) {
-                        is SignInResult.Done -> if (r.local.isEmpty()) signedIn(0) else { local = r.local; stepTo(AccountStep.MIGRATE) }
+                        is SignInResult.Done -> { receiving = r.receiving; if (r.local.isEmpty()) signedIn(0, r.receiving) else { local = r.local; stepTo(AccountStep.MIGRATE) } }
                         SignInResult.Cancelled -> Unit
                         SignInResult.NeedsConnection -> tell(UiText.Raw(offlineText))
                         SignInResult.Failed -> tell(UiText.of(Res.string.app_login_failed))
@@ -142,7 +144,7 @@ fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signIn: Acco
             try {
                 val moved = if (ids.isEmpty()) 0 else ports.account.moveToAccount(ids)
                 stepTo(AccountStep.NONE)
-                signedIn(moved)
+                signedIn(moved, receiving)
             } finally {
                 signIn.busy = false
             }

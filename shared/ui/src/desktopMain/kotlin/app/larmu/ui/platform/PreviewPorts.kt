@@ -511,13 +511,15 @@ class PreviewHistory(var device: List<HistoryEntry> = emptyList(), var account: 
 
 /**
  * Devices in memory, as the server would answer (`GET /devices`): [online] false refuses turning one on and queues turning
- * one off; turning one on past [DeviceOverview.limit] is 422. [ringersOff] records browsers turned off from the app.
+ * one off; turning one on past [DeviceOverview.limit] is 422. [ringersOff] records browsers turned off from the app, [removed]
+ * the devices taken off the list.
  */
 class PreviewDevices(initial: DeviceOverview? = DeviceOverview(false, listOf(DeviceRow("this", "Pixel 8", DeviceKind.PHONE, "Android 15", current = true, receiving = true)), 1, 3),
                      var online: Boolean = true) : DevicesPort {
     val state = MutableStateFlow(initial)
     override val devices: StateFlow<DeviceOverview?> = state
     val ringersOff = mutableListOf<String>()
+    val removed = mutableListOf<String>()
     var refreshes = 0
         private set
 
@@ -545,6 +547,16 @@ class PreviewDevices(initial: DeviceOverview? = DeviceOverview(false, listOf(Dev
         if (!online) return DeviceWrite.NeedsConnection
         ringersOff += deviceId
         change(deviceId) { it.copy(ringer = false) }
+        return DeviceWrite.Done
+    }
+
+    override suspend fun remove(deviceId: String): DeviceWrite {
+        if (!online) return DeviceWrite.NeedsConnection
+        val o = state.value ?: return DeviceWrite.Failed
+        if (o.devices.none { it.id == deviceId && !it.current }) return DeviceWrite.Failed
+        removed += deviceId
+        val rows = o.devices.filterNot { it.id == deviceId }
+        state.value = o.copy(devices = rows, active = rows.count { it.kind != DeviceKind.WEB && it.receiving })
         return DeviceWrite.Done
     }
 }
