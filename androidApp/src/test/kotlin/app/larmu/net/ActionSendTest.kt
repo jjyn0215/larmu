@@ -4,11 +4,14 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.os.UserManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
+import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -56,6 +59,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -199,6 +203,51 @@ class ActionSendTest {
         Thread.sleep(300)
         assertTrue(server.seen.isEmpty())
         assertTrue(work().isEmpty(), "no work either")
+    }
+
+    /** A local alarm's dismiss (the 1-minute test's too) stays here while signed in: no work, no request. */
+    @Test fun aLocalAlarmsDismissSchedulesNothing() {
+        val server = Server { json("{}") }
+        signedIn(server)
+        val occurrence = aLocalOccurrence()
+        assertIs<ActionResult.Applied>(dismiss(occurrence))
+        Thread.sleep(300)
+        assertTrue(server.actions().isEmpty())
+        assertTrue(work().isEmpty(), "no work, no expedited quota")
+    }
+
+    /** Before the first unlock the dismiss is kept in DE storage; after USER_UNLOCKED it is merged into the outbox and sent. */
+    @Test fun anActionBeforeTheFirstUnlockGoesRightAfterIt() {
+        val server = Server { json("{}") }
+        signedIn(server)
+        val occurrence = anOccurrence()
+        val users = shadowOf(context.getSystemService(UserManager::class.java))
+        users.setUserUnlocked(false)
+        assertIs<ActionResult.Applied>(dismiss(occurrence), "journaled in DE")
+        Thread.sleep(300)
+        assertTrue(server.actions().isEmpty() && work().isEmpty(), "nothing can be sent before the unlock")
+        users.setUserUnlocked(true)
+        context.sendBroadcast(Intent(Intent.ACTION_USER_UNLOCKED).setPackage(context.packageName))
+        shadowOf(Looper.getMainLooper()).idle()
+        waitFor("the action sent after the unlock") { server.actions().isNotEmpty() }
+        assertTrue(occurrence in server.actions().single().path)
+        waitFor("the row ended") { nextDue() == null }
+        assertEquals(WorkInfo.State.ENQUEUED, work().single().state)
+    }
+
+    private fun expedited(): Boolean = WorkManagerImpl.getInstance(context).workDatabase.workSpecDao().getWorkSpec(work().single().id.toString())!!.expedited
+
+    @Test fun fromAndroidTwelveTheWorkIsExpedited() {
+        ActionSendWorker.enqueue(context)
+        assertTrue(expedited())
+        assertEquals(NetworkType.CONNECTED, work().single().constraints.requiredNetworkType)
+    }
+
+    /** Before Android 12 WorkManager would run an expedited work as a foreground service: an ordinary one instead. */
+    @Test @Config(sdk = [30]) fun beforeAndroidTwelveAnOrdinaryWork() {
+        ActionSendWorker.enqueue(context)
+        assertFalse(expedited())
+        assertEquals(NetworkType.CONNECTED, work().single().constraints.requiredNetworkType)
     }
 
     @Test fun policy() {

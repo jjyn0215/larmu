@@ -18,12 +18,14 @@ import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.protocol.ApiStatus
+import app.larmu.storage.LocalLedger
 import app.larmu.storage.OutboxKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import java.util.concurrent.TimeUnit
@@ -47,13 +49,18 @@ import kotlin.time.TimeSource
 object ActionSend {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** [EngineCore.localAction] on the engine thread, then sent ([queued]) when it was recorded. */
+    /**
+     * [EngineCore.localAction] on the engine thread, then sent ([queued]) when it went to the signed-in account's outbox. A local
+     * alarm's action (the 1-minute test's too) stays on this device: no work, no expedited quota spent, and an account action
+     * waiting out its backoff in [ActionSendWorker] is not replaced by it.
+     */
     fun act(context: Context, core: EngineCore, occurrenceId: String, type: ActionType): ActionResult =
-        core.localAction(occurrenceId, type).also { if (it is ActionResult.Applied) queued(context) }
+        core.localAction(occurrenceId, type).also { if (it is ActionResult.Applied && forTheServer(context, core, occurrenceId)) queued(context) }
 
     /**
-     * An own action was recorded: sent now and left to [ActionSendWorker]. Signed out nothing went to an outbox; before the first
-     * unlock the action is kept in DE storage (no session to send it with) and goes after the unlock ([unlocked]).
+     * Sent now and left to [ActionSendWorker] (a new account action replaces the work: it sends the earlier ones too, at once).
+     * Signed out nothing went to an outbox; before the first unlock the action is kept in DE storage (no session to send it with)
+     * and goes after the unlock ([unlocked]).
      */
     fun queued(context: Context) {
         val app = context.applicationContext
@@ -66,14 +73,24 @@ object ActionSend {
 
     /** On the engine thread after the first unlock: actions taken before it were merged into the outbox just now — sent if any wait. */
     fun unlocked(context: Context, core: EngineCore) {
+        if (!AndroidEnv(context).isUserUnlocked()) return
         val userId = SessionStore.get(context).session.value?.userId ?: return
         if (nextDue(core, userId) != null) queued(context)
     }
 
+    /** Whether an own action of [occurrenceId] waits in the signed-in account's outbox. On the engine thread. */
+    private fun forTheServer(context: Context, core: EngineCore, occurrenceId: String): Boolean {
+        if (!AndroidEnv(context).isUserUnlocked()) return false
+        val userId = SessionStore.get(context).session.value?.userId ?: return false
+        return core.withAccountLedger { ledger -> openActions(ledger, userId).any { it.aggregate_id == occurrenceId } } == true
+    }
+
     /** When the earliest open ACTION row of [userId]'s outbox is due; null when none waits. On the engine thread. */
-    internal fun nextDue(core: EngineCore, userId: String): Instant? = core.withAccountLedger { ledger ->
-        ledger.due(AccountLedger.ns(userId), Instant.DISTANT_FUTURE, SCAN).filter { it.kind == OutboxKind.ACTION.name }.minOfOrNull { it.next_attempt_at_ms }
-    }?.let(Instant::fromEpochMilliseconds)
+    internal fun nextDue(core: EngineCore, userId: String): Instant? =
+        core.withAccountLedger { ledger -> openActions(ledger, userId).minOfOrNull { it.next_attempt_at_ms } }?.let(Instant::fromEpochMilliseconds)
+
+    private fun openActions(ledger: LocalLedger, userId: String) =
+        ledger.due(AccountLedger.ns(userId), Instant.DISTANT_FUTURE, SCAN).filter { it.kind == OutboxKind.ACTION.name }
 
     /** Every open row is read to find the actions among them; more than this many open rows is not expected. */
     private const val SCAN = 500L
@@ -125,7 +142,7 @@ class ActionSendWorker(context: Context, params: WorkerParameters) : CoroutineWo
             val userId = net.store.session.value?.userId ?: return Result.success()
             val report = net.flush() ?: return if (net.store.session.value == null) Result.success() else Result.retry()
             if (report.sent > 0 || report.ended > 0) net.shown()
-            val next = host.call { core -> ActionSend.nextDue(core, userId) }
+            val next = withContext(Dispatchers.IO) { host.call { core -> ActionSend.nextDue(core, userId) } } // waits for the engine thread
             when (val step = ActionSendPolicy.after(next, Clock.System.now(), started.elapsedNow(), report.stopped)) {
                 ActionSendPolicy.Step.Done -> return Result.success()
                 ActionSendPolicy.Step.Later -> return Result.retry()
