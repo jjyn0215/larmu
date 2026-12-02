@@ -1,5 +1,6 @@
 package app.larmu.desktop.linux
 
+import org.freedesktop.dbus.DBusPath
 import org.freedesktop.dbus.annotations.DBusInterfaceName
 import org.freedesktop.dbus.connections.impl.DBusConnection
 import org.freedesktop.dbus.connections.impl.DBusConnectionBuilder
@@ -91,18 +92,66 @@ class RingNotifications(private val onAction: (key: String, action: String) -> U
     }
 }
 
-/**
- * Whether the screen is locked (plan §3: a locked screen shows the generic name only): logind's `LockedHint` of this session on
- * the system bus. Unknown (no logind) counts as locked for the notification text, which is the safe side.
- */
-class SessionLock(private val address: String? = null) : AutoCloseable {
-    private var connection: DBusConnection? = null
+@DBusInterfaceName("org.freedesktop.ScreenSaver")
+interface FdoScreenSaver : DBusInterface { @Suppress("FunctionName") fun GetActive(): Boolean }
 
-    fun locked(): Boolean? = runCatching {
-        val c = connection ?: (if (address != null) DBusConnectionBuilder.forAddress(address) else DBusConnectionBuilder.forSystemBus()).withShared(false).build().also { connection = it }
-        c.getRemoteObject("org.freedesktop.login1", "/org/freedesktop/login1/session/auto", Properties::class.java)
-            .Get<Boolean>("org.freedesktop.login1.Session", "LockedHint")
-    }.getOrNull()
+@DBusInterfaceName("org.gnome.ScreenSaver")
+interface GnomeScreenSaver : DBusInterface { @Suppress("FunctionName") fun GetActive(): Boolean }
+
+/**
+ * Whether the screen is locked (plan §3: a locked screen shows the generic name only): logind's `LockedHint` of this user's
+ * graphical session on the system bus. The session is found by `XDG_SESSION_ID`, else the user's display session (`loginctl
+ * show-user <uid> -p Display` — the app started by a launcher or by autostart as a systemd user service belongs to no session
+ * of its own, where `session/auto` answers NoSessionForPID; review 2-4), else `session/auto`. Without logind, the session
+ * bus's screen saver (`org.freedesktop.ScreenSaver`, `org.gnome.ScreenSaver` `GetActive`) says it. Neither known: null, which
+ * the notification treats as locked (the generic name: the safe side, kept after review — it is rare once the display
+ * session is found).
+ */
+class SessionLock(
+    private val address: String? = null,
+    private val sessionId: () -> String? = { System.getenv("XDG_SESSION_ID")?.takeIf { it.isNotBlank() } },
+    private val displaySession: () -> String? = { displaySessionOfUser() },
+    private val screenSaver: () -> Boolean? = { screenSaverActive() },
+) : AutoCloseable {
+    private var connection: DBusConnection? = null
+    @Volatile private var path: String? = null
+
+    @Synchronized fun locked(): Boolean? = runCatching { lockedHint() }.getOrNull() ?: runCatching { screenSaver() }.getOrNull()
+
+    private fun lockedHint(): Boolean? {
+        val c = connection ?: (if (address != null) DBusConnectionBuilder.forAddress(address) else DBusConnectionBuilder.forSystemBus()).withShared(false).build()
+            .also { connection = it }
+        val p = path ?: sessionPath(c).also { path = it }
+        return runCatching { c.getRemoteObject(LOGIN1, p, Properties::class.java).Get<Boolean>(SESSION_IFACE, "LockedHint") }
+            .getOrElse { path = null; null } // looked up again next time (the session may have ended and another begun)
+    }
+
+    private fun sessionPath(c: DBusConnection): String {
+        val manager = c.getRemoteObject(LOGIN1, "/org/freedesktop/login1", Login1Manager::class.java)
+        for (id in listOfNotNull(runCatching { sessionId() }.getOrNull(), runCatching { displaySession() }.getOrNull())) {
+            runCatching { manager.GetSession(id).path }.getOrNull()?.let { return it }
+        }
+        return "/org/freedesktop/login1/session/auto"
+    }
 
     override fun close() { runCatching { connection?.close() }; connection = null }
+
+    companion object {
+        const val LOGIN1 = "org.freedesktop.login1"
+        const val SESSION_IFACE = "org.freedesktop.login1.Session"
+
+        /** The user's display (graphical) session ID, from logind through `loginctl`. */
+        fun displaySessionOfUser(commands: Commands = Commands.SYSTEM): String? {
+            val uid = runCatching { java.nio.file.Files.getAttribute(java.nio.file.Path.of("/proc/self"), "unix:uid").toString() }.getOrNull() ?: return null
+            return commands.run("loginctl", "show-user", uid, "-p", "Display", "--value")?.trim()?.takeIf { it.isNotEmpty() }
+        }
+
+        /** The session bus's screen saver: active (locked or blanking) or not; null when none answers. */
+        fun screenSaverActive(): Boolean? = runCatching {
+            DBusConnectionBuilder.forSessionBus().withShared(false).build().use { c ->
+                runCatching { c.getRemoteObject("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", FdoScreenSaver::class.java).GetActive() }.getOrNull()
+                    ?: runCatching { c.getRemoteObject("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", GnomeScreenSaver::class.java).GetActive() }.getOrNull()
+            }
+        }.getOrNull()
+    }
 }

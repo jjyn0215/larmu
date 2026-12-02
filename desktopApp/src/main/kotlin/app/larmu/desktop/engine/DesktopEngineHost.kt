@@ -30,8 +30,8 @@ class DesktopEngineHost(
     val env: EngineEnv = DesktopEnv(),
     val clock: Clock = Clock.System,
     val log: EngineLog,
-    /** The signed-in account's namespace (from the session store), whose ledger rows count as signed in. */
-    private val accountNs: () -> String? = { null },
+    /** Whether a ledger namespace is the signed-in account's (from the session store), whose rows count as signed in. */
+    private val signedIn: (ns: String) -> Boolean = { false },
     monotonicNanos: () -> Long = System::nanoTime,
 ) : EngineAccess, AutoCloseable {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "larmu-engine").apply { isDaemon = true } }
@@ -45,7 +45,7 @@ class DesktopEngineHost(
         val url = ledgerFile?.let { "jdbc:sqlite:${it.toAbsolutePath()}" } ?: JdbcSqliteDriver.IN_MEMORY
         val d = JdbcSqliteDriver(url, Properties(), AlarmDatabase.Schema)
         driver = d
-        LocalLedger(AlarmDatabase(d)) { ns -> accountNs() == ns }.also { opened = it }
+        LocalLedger(AlarmDatabase(d)) { ns -> signedIn(ns) }.also { opened = it }
     }
 
     val core = EngineCore(::ledger, MemoryDirectBoot(), alarms, ringing(this), env, clock, { UUID.randomUUID().toString() }, log, NoLegacyOptOuts)

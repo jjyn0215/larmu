@@ -8,10 +8,11 @@ import kotlinx.serialization.json.buildJsonObject
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * Structured, PII-free engine events (the engine only sends IDs, kinds and times) as JSON lines in the state directory, like
- * Android's logcat JSON; the file starts over past [maxBytes]. Also to stderr with `--verbose`.
+ * Android's logcat JSON; the file starts over past [maxBytes]. Owner-only (700 directory, 600 file). Also to stderr with `--verbose`.
  */
 class DesktopEngineLog(private val file: Path?, private val verbose: Boolean = false, private val maxBytes: Long = 1_000_000) : EngineLog {
     override fun event(name: String, fields: Map<String, Any?>) {
@@ -24,9 +25,11 @@ class DesktopEngineLog(private val file: Path?, private val verbose: Boolean = f
         val f = file ?: return
         synchronized(this) {
             runCatching {
-                Files.createDirectories(f.parent)
+                // Owner-only (review 2-10): the directory 700, the file made 600 before anything is in it.
+                if (!Files.isDirectory(f.parent)) app.larmu.desktop.DesktopPaths.privateDir(f.parent)
                 if (Files.exists(f) && Files.size(f) > maxBytes) Files.move(f, f.resolveSibling(f.fileName.toString() + ".1"), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                Files.writeString(f, line + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+                if (!Files.exists(f)) Files.createFile(f, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                Files.writeString(f, line + "\n", StandardOpenOption.APPEND)
             }
         }
     }

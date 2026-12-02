@@ -867,7 +867,7 @@ M3에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 ## M10 Linux 데스크톱(2026-12-01, docs/m10-linux-plan.md)
 
 Compose Desktop 앱, Linux x86_64. **실행 중이고 PC가 깨어 있을 때만 최선 노력으로 울린다**(종료·절전 중에는 울리지 않음, 깨어나면 6.3-9 지연 규칙: 10분 안 한 번 늦게 울림, 그 뒤 누락). 정시 SLI 밖(NFR-002).
-U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결정은 계획서 13절(D1~D9).
+U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결정은 계획서 13절(D1~D22).
 
 - 구조: 엔진·계정·동기화는 `:shared:engine`, 화면 모델과 서버 포트는 `:shared:appcore`로 옮겨 Android와 같은 코드를 쓴다(복제 없음). 데스크톱 고유는 예약(`WallTimer` 30초 UTC 재판정 + 시계 점프 감지 + logind `PrepareForSleep`), 울림(창·소리·D-Bus critical 알림), 인증, 상주.
 - 원장: `$XDG_DATA_HOME/larmu/larmu.db`(SQLDelight JVM, 스키마 v14 `IN_PROCESS` 예약). 설정 `$XDG_CONFIG_HOME/larmu/settings.properties`, 로그 `$XDG_STATE_HOME/larmu/engine.log`(PII 없음).
@@ -878,8 +878,18 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
   개발: `./gradlew :desktopApp:run -PlarmuDevAuth=true -PlarmuApiBaseUrl=http://<dev 서버>/api/v1`(dev 소스셋, 패키지 제외).
 - 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.
 - 상주: 창을 닫아도 실행(설정에서 끔), 트레이(있을 때) 열기/종료, 없으면 첫 닫기 때 안내 1회. 설치본은 첫 시작에 XDG autostart를 켠다(`--background`).
+  숨긴 동안은 창과 그 컴포지션을 없앤다(엔진만 실행, 다시 열면 오늘부터). 다시 실행하거나 트레이에서 열면 가려지거나 최소화된 창도 앞으로 온다.
+  알람이 남아 있을 때 "Larmu 종료"는 "종료하면 알람이 울리지 않아요"를 한 번 묻는다. 오늘 화면 다음 울림 아래에 "PC가 잠자거나 꺼지면 울리지 않아요".
+  잠금, 소리, 연결(리뷰 2, D16~D22):
+  - 잠금 판정: logind 세션을 `XDG_SESSION_ID` → 사용자의 Display 세션(`loginctl`) → `session/auto` 순서로 찾고, 실패하면 화면보호기 D-Bus로 본다. 모르면 알림에 이름 대신 "알람".
+  - 소리 폴백: `pw-play`·`paplay`는 실제로 재생될 때만 성공으로 친다. 실패하면 다음 플레이어로 넘어가고, 모두 실패하면 `RING_SOUND_FAILED`를 남기고 준비 상태 "알람 음량"을 꺼짐으로 보인다. 음량 도구가 없으면 "확인".
+  - 연결 상태: NetworkManager `State`(없으면 네트워크 인터페이스)로 판단하고, 다시 연결되면 바로 동기화한다.
+  - 런타임 디렉터리: `$XDG_RUNTIME_DIR/larmu`(없으면 `/tmp/larmu-<사용자>`)가 내 소유의 실제 디렉터리인지 확인한다. 아니면 시작하지 않는다.
+  - 키링: 키링 세션은 시작 뒤 따로 읽는다. 기본 컬렉션이 없으면 600 파일에 두고, 설정에 "키링 없음, 파일에 저장"을 보인다.
 - 서버(L3): DESKTOP 세션도 `/sync/acks`, 회차 행동 SELF/GROUP 허용, iOS는 계속 403. Flyway 변경 없음.
 - 패키지: `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums`(SHA256SUMS). AppImage는 `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 `:desktopApp:packageAppImageFile`. 설치본 점검 `larmu --self-check`.
+  데스크톱 ID는 하나(`app.larmu`): 메뉴 항목 `/usr/share/applications/app.larmu.desktop`(StartupWMClass, 창 WM_CLASS도 `app.larmu`), hicolor 아이콘 `app.larmu`(PNG 8크기와 SVG), 알림·autostart 같은 이름.
+  메뉴·아이콘 캐시는 dpkg 트리거가 맡아 postinst에서 `xdg-desktop-menu`를 부르지 않는다. 고지 `/usr/share/doc/larmu/copyright`: 번들 OpenJDK(GPL-2.0 + Classpath exception, 원 고지는 `/opt/larmu/lib/runtime/legal`), 앱 라이브러리 전부(그룹별 라이선스, 빠진 그룹이 있으면 빌드 실패), Pretendard(OFL).
 - 크기(2026-12-02 실측): deb 74 MB, 설치 155 MB(jlink 런타임 + Skiko). `--self-check` 통과, Xvfb에서 첫 화면 표시.
 - 한계: Wayland에서는 울림 창이 앞으로 오지 않을 수 있어 소리와 알림이 1차 신호. 순정 GNOME은 트레이 없음. 실기 검증은 `docs/m10-linux-verification.md`(LXC 결과와 분리).
   deb의 `Depends`는 빌드 JDK(Debian 12 OpenJDK, 시스템 libjpeg·libpng 등을 링크)에서 나온다. `packageDeb` 뒤 `fixDebDepends`가 배포판마다 이름이 다른 4개를

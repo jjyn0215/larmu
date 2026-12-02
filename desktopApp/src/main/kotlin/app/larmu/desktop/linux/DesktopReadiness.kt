@@ -23,7 +23,7 @@ fun interface Commands {
 /**
  * The desktop's readiness checks (plan §3 볼륨/방해금지 확인, §7 준비 상태), read in the background and served from the last read so
  * the screens never wait on a command: a notification server answers; the default sink is not muted or at 0 (`wpctl`, else
- * `pactl`; neither: not known, so fine); GNOME banners off or the notification server's `Inhibited` → Do Not Disturb (the
+ * `pactl`; neither: not known, so 확인 — review 2-9) and the last ring with sound found something to play it; GNOME banners off or the notification server's `Inhibited` → Do Not Disturb (the
  * notification may not show, the sound and the window still do); start at login; ring with the window closed; and the PC
  * asleep or off, always a limitation. Nothing here changes a system setting.
  */
@@ -32,6 +32,8 @@ class DesktopReadiness(
     private val autostart: () -> Boolean,
     private val keepRunning: () -> Boolean,
     private val commands: Commands = Commands.SYSTEM,
+    /** The last ring with sound could not play (RING_SOUND_FAILED): 알람 음량 is off until one plays. */
+    private val soundFailed: () -> Boolean = { false },
 ) {
     @Volatile private var last: Map<ReadinessIssue, ReadinessState> = initial()
     @Volatile private var readAt = 0L
@@ -64,7 +66,10 @@ class DesktopReadiness(
         val notify = notifier?.available() == true
         return initial() + own() + mapOf(
             ReadinessIssue.NOTIFICATIONS to if (notify) ReadinessState.OK else ReadinessState.OFF,
-            ReadinessIssue.ALARM_VOLUME to if (silent() == true) ReadinessState.OFF else ReadinessState.OK,
+            ReadinessIssue.ALARM_VOLUME to when {
+                soundFailed() -> ReadinessState.OFF
+                else -> when (silent()) { true -> ReadinessState.OFF; null -> ReadinessState.CHECK; false -> ReadinessState.OK }
+            },
             ReadinessIssue.DO_NOT_DISTURB to if (doNotDisturb(notifier)) ReadinessState.LIMITED else ReadinessState.OK,
         )
     }

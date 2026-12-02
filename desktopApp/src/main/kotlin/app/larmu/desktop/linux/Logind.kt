@@ -7,11 +7,13 @@ import org.freedesktop.dbus.interfaces.DBusInterface
 import org.freedesktop.dbus.interfaces.DBusSigHandler
 import org.freedesktop.dbus.messages.DBusSignal
 
-/** `org.freedesktop.login1.Manager` as far as the desktop app listens to it. */
+/** `org.freedesktop.login1.Manager` as far as the desktop app uses it: the sleep signal, and a session's object (the lock check). */
 @DBusInterfaceName("org.freedesktop.login1.Manager")
 interface Login1Manager : DBusInterface {
     /** [start] true before the system sleeps, false once it has woken. */
     class PrepareForSleep(path: String, val start: Boolean) : DBusSignal(path, start)
+
+    @Suppress("FunctionName") fun GetSession(sessionId: String): org.freedesktop.dbus.DBusPath
 }
 
 /**

@@ -70,12 +70,24 @@ class DesktopRings(
     private val host: DesktopEngineHost,
     private val ringing: () -> DesktopRinging,
     private val tests: DesktopTestRings,
-    private val sound: AlarmSound = TonePlayer(),
+    sound: AlarmSound? = null,
     notificationsAddress: String? = null,
     private val lock: SessionLock? = SessionLock(),
     useNotifications: Boolean = true,
+    /** Where the external players' copy of the tone goes (the app's runtime directory). */
+    toneDir: java.nio.file.Path? = null,
 ) : RingPresenter, AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sound: AlarmSound = sound ?: TonePlayer(toneDir = toneDir, onLost = { soundLost() })
+
+    /** The last ring with sound found nothing to play it (readiness: 알람 음량), until one plays again. */
+    @Volatile var soundFailed: Boolean = false
+        private set
+
+    private fun soundLost() {
+        soundFailed = true
+        host.log.event("RING_SOUND_FAILED", "occurrenceId" to state.value.firstOrNull { it.request.mode.sound }?.request?.occurrenceId)
+    }
     private val state = MutableStateFlow<List<ActiveRing>>(emptyList())
     val rings: StateFlow<List<ActiveRing>> = state.asStateFlow()
 
@@ -92,8 +104,11 @@ class DesktopRings(
         val details = runCatching { host.core.ringDetails(request.occurrenceId) }.getOrNull()
         val ring = ActiveRing(request, details, request.alarmId in tests.ids())
         state.update { list -> list.filter { it.request.occurrenceId != request.occurrenceId } + ring }
-        val played = request.mode.sound && sound.start()
-        if (request.mode.sound && !played) host.log.event("RING_SOUND_FAILED", "occurrenceId" to request.occurrenceId)
+        if (request.mode.sound) {
+            val played = sound.start()
+            soundFailed = !played
+            if (!played) host.log.event("RING_SOUND_FAILED", "occurrenceId" to request.occurrenceId)
+        }
         scope.launch { notificationPosted = notify(ring) }
         return true
     }
@@ -162,31 +177,59 @@ fun ActiveRing.item(locked: Boolean): RingItem {
 }
 
 /**
- * The ring window (plan §3): the shared [RingScreen] in its own always-on-top window in the middle of the screen, not full
- * screen. Closing it does not stop the ring (it says how to: `ring.backBlocked`); only 해제 or 스누즈, recorded by the engine
- * first, do. No key acts by itself — only the focused button (Enter/Space), so a stray key press dismisses nothing.
+ * The ring window's place (review 2-3): up to 440×760, never larger than the usable part ([area]: the screen less panels and
+ * docks) of the screen it opens on, with [MARGIN] round it, centred there.
+ */
+internal fun ringWindowBounds(area: java.awt.Rectangle): Pair<DpSize, WindowPosition> {
+    val w = minOf(RING_WIDTH, area.width - 2 * MARGIN).coerceAtLeast(MIN_SIDE)
+    val h = minOf(RING_HEIGHT, area.height - 2 * MARGIN).coerceAtLeast(MIN_SIDE)
+    return DpSize(w.dp, h.dp) to WindowPosition((area.x + (area.width - w) / 2).dp, (area.y + (area.height - h) / 2).dp)
+}
+
+/** The usable area of the screen the pointer is on (where the person is), else the default screen's; in window units (dp). */
+internal fun workArea(): java.awt.Rectangle = runCatching {
+    val device = java.awt.MouseInfo.getPointerInfo()?.device ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
+    val conf = device.defaultConfiguration
+    val b = conf.bounds
+    val i = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(conf)
+    java.awt.Rectangle(b.x + i.left, b.y + i.top, b.width - i.left - i.right, b.height - i.top - i.bottom)
+}.getOrDefault(java.awt.Rectangle(0, 0, RING_WIDTH + 2 * MARGIN, RING_HEIGHT + 2 * MARGIN))
+
+private const val RING_WIDTH = 440
+private const val RING_HEIGHT = 760
+private const val MARGIN = 16
+private const val MIN_SIDE = 320
+
+/**
+ * The ring window (plan §3): the shared [RingScreen] in its own always-on-top window, centred on the screen the pointer is on
+ * and sized to fit it (a 1366×768 screen at 150 % leaves about 480 dp: the screen keeps its buttons in view), not full screen.
+ * Closing it does not stop the ring (it says how to: `ring.backBlocked`); only 해제 or 스누즈, recorded by the engine first, do.
+ * No key acts by itself — only the focused button (Enter/Space), so a stray key press dismisses nothing. [theme] is the app's
+ * setting as it is now (null: the system's).
  */
 @Composable
-fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: PlatformPorts, online: StateFlow<Boolean>, theme: () -> ThemeMode?) {
+fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: PlatformPorts, online: StateFlow<Boolean>, theme: ThemeMode?) {
     val active by rings.rings.collectAsState()
     if (active.isEmpty()) return
     val raise by rings.raise.collectAsState()
-    val state = rememberWindowState(position = WindowPosition(Alignment.Center), size = DpSize(440.dp, 760.dp))
+    val (size, position) = remember { ringWindowBounds(workArea()) }
+    val state = rememberWindowState(position = position, size = size)
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Window(
         onCloseRequest = { scope.launch { notice = getString(Res.string.ring_backBlocked); delay(4_000); notice = null } },
         state = state,
         title = "Larmu",
+        icon = remember { LarmuMark.painter() },
         alwaysOnTop = true,
-        resizable = false,
+        resizable = true,
     ) {
         LaunchedEffect(raise, active.size) { window.toFront(); window.requestFocus() }
         var minute by remember { mutableStateOf(minuteNow()) }
         LaunchedEffect(Unit) { while (true) { minute = minuteNow(); delay(1_000) } }
         val isOnline by online.collectAsState()
         ProvidePlatformPorts(ports) {
-            val mode = theme() ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
+            val mode = theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
             LarmuTheme(SkyStage.ofMinute(minute), mode, reduceMotion = false) {
                 val items = active.map { it.item(locked = false) }
                 val feedback = items.firstOrNull()?.let { ringFeedback(it, items.size, isOnline, next = items.getOrNull(1)) }

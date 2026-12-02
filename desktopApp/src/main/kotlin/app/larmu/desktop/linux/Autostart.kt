@@ -32,8 +32,9 @@ class Autostart(private val dir: Path, private val launcher: () -> String? = ::i
             |Type=Application
             |Name=Larmu
             |Exec=${quote(exec)} --background
-            |Icon=larmu
+            |Icon=app.larmu
             |Terminal=false
+            |StartupWMClass=app.larmu
             |X-GNOME-Autostart-enabled=true
             |""".trimMargin()
 

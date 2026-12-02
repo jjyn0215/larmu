@@ -122,9 +122,12 @@ class LoopbackOAuth(
          * for another state (not our request) or a broken answer; null for anything else (a favicon request), which waits on.
          */
         fun parseRedirect(rawQuery: String?, expectedState: String): Redirect? {
-            val q = rawQuery.orEmpty().split('&').filter { '=' in it }.associate { p ->
-                URLDecoder.decode(p.substringBefore('='), Charsets.UTF_8) to URLDecoder.decode(p.substringAfter('='), Charsets.UTF_8)
-            }
+            // A malformed escape (`%zz`, a lone `%`) is a broken request, never an exception out of the loopback server (review 2-10).
+            val q = runCatching {
+                rawQuery.orEmpty().split('&').filter { '=' in it }.associate { p ->
+                    URLDecoder.decode(p.substringBefore('='), Charsets.UTF_8) to URLDecoder.decode(p.substringAfter('='), Charsets.UTF_8)
+                }
+            }.getOrElse { return Redirect.Refused("MALFORMED") }
             if (q.isEmpty()) return null
             val state = q["state"] ?: return Redirect.Refused("NO_STATE")
             if (!MessageDigest.isEqual(state.toByteArray(), expectedState.toByteArray())) return Redirect.Refused("STATE_MISMATCH")

@@ -102,7 +102,6 @@ class DesktopSync(
     private val graph: DesktopAccountGraph,
     private val stream: EventStream,
     private val log: (String, Map<String, Any?>) -> Unit = { _, _ -> },
-    private val shown: () -> Unit = {},
     private val backup: Duration = 15.minutes,
     private val limited: Duration = 5.minutes,
 ) {
@@ -123,7 +122,7 @@ class DesktopSync(
 
     fun stop() { jobs.forEach { it.cancel() }; jobs = emptyList() }
 
-    private suspend fun read() {
+    internal suspend fun read() {
         val s = graph.store.session.value ?: return
         // U14: a DESKTOP session is traded for a new one while it still holds (a QR sign-in cannot sign in silently again).
         if (refreshDue(s.expiresAt, kotlinx.datetime.Clock.System.now())) log("SESSION_REFRESH", mapOf("ok" to graph.account.refreshSession()))
@@ -131,7 +130,8 @@ class DesktopSync(
         val r = graph.fetcher.fetch()
         graph.flush()
         log("SYNC_READ", mapOf("result" to r::class.simpleName))
-        shown()
+        // What the read applied reaches the open screens (the alarms list, the history), as every other change does (review 2-1).
+        graph.shown()
     }
 
     private suspend fun live() {

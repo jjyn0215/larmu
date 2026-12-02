@@ -510,6 +510,18 @@ class QrSignInTest {
         }
     }
 
+    /** Review 2-1: a sync read (SSE wake, backup, waking) reaches the open screens — the alarms list and the history. */
+    @Test fun aSyncReadRefreshesTheOpenScreens() = runBlocking {
+        graph(server(mutableListOf()) { _, _ -> null }).use { graph ->
+            graph.network.account.signInWithPairing(login)
+            var shown = 0
+            val account = app.larmu.desktop.net.DesktopAccountGraph(graph.network, graph.memberships) { shown++ }
+            val sync = DesktopSync(graph.network.scope, account, EventStream(graph.network.http, "https://api.test/api/v1", graph.network.account))
+            sync.read()
+            assertEquals(1, shown, "after the read, as after every other change")
+        }
+    }
+
     /** U14: refreshed when fewer than 7 days of 90 remain. */
     @Test fun refreshedWithinSevenDays() {
         val now = Clock.System.now()

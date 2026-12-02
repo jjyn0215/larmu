@@ -13,11 +13,11 @@ import kotlin.test.assertNull
 /** M10 L8: the Secret Service client against a minimal fake service on a private bus (U11: keyring first). */
 class SecretServiceTest {
     /** One unlocked default collection holding items in memory. */
-    private class FakeService(private val conn: DBusConnection) : SecretServiceApi, SecretCollectionApi {
+    private class FakeService(private val conn: DBusConnection, private val withDefault: Boolean = true) : SecretServiceApi, SecretCollectionApi {
         val items = mutableMapOf<String, Pair<Map<String, String>, ByteArray>>()
         private var next = 0
         override fun OpenSession(algorithm: String, input: Variant<*>) = Two<Variant<*>, DBusPath>(Variant(""), DBusPath("/org/freedesktop/secrets/session/s1"))
-        override fun ReadAlias(name: String) = DBusPath(COLLECTION)
+        override fun ReadAlias(name: String) = DBusPath(if (withDefault) COLLECTION else "/")
         override fun SearchItems(attributes: Map<String, String>) =
             Two<List<DBusPath>, List<DBusPath>>(items.filterValues { it.first == attributes }.keys.map(::DBusPath), emptyList())
         override fun Unlock(objects: List<DBusPath>) = Two<List<DBusPath>, DBusPath>(objects, DBusPath("/"))
@@ -61,6 +61,22 @@ class SecretServiceTest {
                     it.delete("session")
                     assertNull(it.get("session"))
                 }
+            }
+        }
+    }
+
+    /** Review 2-8: a service without a default collection is not used (its session collection forgets at logout): the file. */
+    @Test fun noDefaultCollectionMeansTheFile() {
+        if (!PrivateBus.available) return
+        PrivateBus().use { bus ->
+            DBusConnectionBuilder.forAddress(bus.address).withShared(false).build().use { conn ->
+                conn.requestBusName(SecretServiceStore.BUS)
+                conn.exportObject("/org/freedesktop/secrets", FakeService(conn, withDefault = false))
+                assertNull(SecretServiceStore.connect(bus.address))
+                val dir = java.nio.file.Files.createTempDirectory("larmu-secrets")
+                try {
+                    assertEquals(SecretStore.Kind.FILE, SecretStore.open(dir) { SecretServiceStore.connect(bus.address) }.kind)
+                } finally { dir.toFile().deleteRecursively() }
             }
         }
     }

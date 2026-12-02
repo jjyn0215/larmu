@@ -47,7 +47,7 @@ class SingleInstance private constructor(private val channel: FileChannel, priva
 
         /** The first instance (holding the lock), or null after asking the running one to show itself. */
         fun acquire(dir: Path): SingleInstance? {
-            DesktopPaths.privateDir(dir)
+            DesktopPaths.secureDir(dir)
             val lockFile = dir.resolve("larmu.lock")
             val socket = dir.resolve("larmu.sock")
             val channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE)

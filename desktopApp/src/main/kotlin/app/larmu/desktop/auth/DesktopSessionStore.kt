@@ -15,15 +15,33 @@ import java.util.UUID
 /**
  * [SessionStore] on the desktop (plan §5): the session (its token with it) and the Firebase refresh token in the [secrets] store;
  * this installation's ID and the deleted-account mark, which are not secret, in the app's settings file. Clearing the session
- * removes the refresh token too, so a signed-out PC keeps no way back into the account.
+ * removes the refresh token too, so a signed-out PC keeps no way back into the account. The stored session is read by [load], off
+ * the start path (review 2-8: a locked keyring asks for its password and may wait a minute); until then [loaded] is false.
  */
 class DesktopSessionStore(private val secrets: SecretStore, private val prefs: PrefsFile) : SessionStore {
     @Serializable
     private class Stored(val token: String, val userId: String, val deviceId: String, val epoch: Long, val expiresAtMs: Long,
                          val displayName: String, val subject: String? = null, val maskedEmail: String? = null)
 
-    private val state = MutableStateFlow(load())
+    private val state = MutableStateFlow<Session?>(null)
     override val session: StateFlow<Session?> = state.asStateFlow()
+
+    /** Whether the stored session was read (or one was saved or cleared here since). */
+    @Volatile var loaded: Boolean = false
+        private set
+
+    /** Reads the stored session once; one saved or cleared meanwhile stays as it is. */
+    fun load(): Session? {
+        if (loaded) return state.value
+        val stored = read()
+        synchronized(this) {
+            if (!loaded) {
+                loaded = true
+                if (state.value == null) state.value = stored
+            }
+        }
+        return state.value
+    }
 
     override val installationId: String = prefs.get(INSTALLATION) ?: ("desktop-" + UUID.randomUUID()).also { id -> prefs.edit { it[INSTALLATION] = id } }
 
@@ -38,6 +56,7 @@ class DesktopSessionStore(private val secrets: SecretStore, private val prefs: P
         val json = Json.encodeToString(Stored.serializer(), Stored(s.token, s.userId, s.deviceId, s.epoch, s.expiresAt.toEpochMilliseconds(), s.displayName, s.subject, s.maskedEmail))
         check(secrets.put(SESSION, json)) { "the session could not be stored" }
         if (deletedAccount == s.userId) prefs.edit { it[DELETED] = null }
+        loaded = true
         state.value = s
     }
 
@@ -57,10 +76,11 @@ class DesktopSessionStore(private val secrets: SecretStore, private val prefs: P
         secrets.delete(SESSION)
         secrets.delete(REFRESH)
         if (deleted && ended != null) prefs.edit { it[DELETED] = ended.userId }
+        loaded = true
         state.value = null
     }
 
-    private fun load(): Session? = runCatching {
+    private fun read(): Session? = runCatching {
         val s = Json.decodeFromString(Stored.serializer(), secrets.get(SESSION) ?: return null)
         Session(s.token, s.userId, s.deviceId, s.epoch, Instant.fromEpochMilliseconds(s.expiresAtMs), s.displayName, s.subject, s.maskedEmail)
     }.getOrNull()

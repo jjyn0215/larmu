@@ -23,6 +23,7 @@ import app.larmu.desktop.auth.SecretStore
 import app.larmu.desktop.net.DesktopAccountGraph
 import app.larmu.desktop.net.DesktopAccountPort
 import app.larmu.desktop.net.DesktopNetwork
+import app.larmu.desktop.net.DesktopConnectivity
 import app.larmu.desktop.net.DesktopSync
 import app.larmu.desktop.net.FileMemberships
 import app.larmu.desktop.ui.runner
@@ -81,17 +82,17 @@ class DesktopGraph(
     }
     @Volatile private var presenter: RingPresenter = quiet
 
-    @Volatile private var signedInNs: () -> String? = { null }
+    @Volatile private var signedIn: (String) -> Boolean = { false }
 
     val host = DesktopEngineHost(
         ledgerFile = ledger?.also { DesktopPaths.privateDir(it.parent) },
         ringing = { h -> DesktopRinging(h) { presenter }.also { ringing = it } },
         log = DesktopEngineLog(paths.state.resolve("engine.log"), verbose),
-        accountNs = { signedInNs() },
+        signedIn = { ns -> signedIn(ns) },
     )
 
     /** The window, the sound and the notification of each ring (null: not shown, `--self-check` and tests). */
-    val rings: DesktopRings? = if (systemWatchers) DesktopRings(host, { ringing }, tests).also { presenter = it } else null
+    val rings: DesktopRings? = if (systemWatchers) DesktopRings(host, { ringing }, tests, toneDir = paths.runtime).also { presenter = it } else null
 
     val autostart = Autostart(paths.autostart)
 
@@ -104,24 +105,40 @@ class DesktopGraph(
         keepRunningState.value = on
     }
 
-    /** Set by the window layer: ends the app (the tray's and the settings' 종료). */
+    /** Set by the window layer: ends the app (the tray's and the settings' 종료, once confirmed). */
     @Volatile var quit: () -> Unit = {}
 
+    private val quitAskedState = MutableStateFlow(false)
+    /** Review 2-9: 'Larmu 종료' was chosen while an alarm would ring here — the window layer asks first. */
+    val quitAsked: StateFlow<Boolean> = quitAskedState.asStateFlow()
+
+    /** 'Larmu 종료' (tray, settings): at once when nothing would ring here, else asked first (quit, nothing rings). */
+    fun requestQuit() { if (alarmsAhead()) quitAskedState.value = true else quit() }
+
+    fun answerQuit(quitNow: Boolean) {
+        quitAskedState.value = false
+        if (quitNow) quit()
+    }
+
+    /** An alarm is set to ring on this PC (on, with a next ring the engine scheduled). */
+    fun alarmsAhead(): Boolean = alarms.alarms.value.orEmpty().any { it.enabled && it.next?.failed == false }
+
     private val autostartState = MutableStateFlow(autostart.enabled())
-    val desktopSettings = object : DesktopSettings {
+    val desktopSettings: DesktopSettings = object : DesktopSettings {
         override val keepRunning: StateFlow<Boolean> = this@DesktopGraph.keepRunning
         override fun setKeepRunning(on: Boolean) = this@DesktopGraph.setKeepRunning(on)
         override val autostart: StateFlow<Boolean> = autostartState.asStateFlow()
         override val autostartAvailable: Boolean get() = this@DesktopGraph.autostart.available
         override fun setAutostart(on: Boolean): Boolean = this@DesktopGraph.autostart.set(on).also { autostartState.value = this@DesktopGraph.autostart.enabled() }
-        override fun quit() = this@DesktopGraph.quit()
+        override fun quit() = this@DesktopGraph.requestQuit()
+        override val secretsInFile: Boolean get() = network.secrets.kind == app.larmu.desktop.auth.SecretStore.Kind.FILE
     }
     val settings = DesktopAppSettings(appPrefs, DesktopBuildConfig.APP_VERSION, desktopSettings)
 
-    val readiness = DesktopReadiness({ rings?.notifications }, { autostart.enabled() }, { keepRunning.value }, commands)
+    val readiness = DesktopReadiness({ rings?.notifications }, { autostart.enabled() }, { keepRunning.value }, commands, soundFailed = { rings?.soundFailed == true })
 
     /** The account: session, API client, sign-in core (L8), the shared sync and server-backed ports over it (L9). */
-    val network = DesktopNetwork(paths, appPrefs, host, { settings.prefs.value }, http, secrets ?: SecretStore.open(paths.config), baseUrl, tokens, refreshRetries)
+    val network: DesktopNetwork = DesktopNetwork(paths, appPrefs, host, { settings.prefs.value }, http, secrets ?: SecretStore.open(paths.config), baseUrl, tokens, refreshRetries)
     val memberships = FileMemberships(PrefsFile(paths.data.resolve("memberships.properties")))
     val alarms: DesktopAlarmsPort = DesktopAlarmsPort(host, tests, groupNames = ::groupNames, writes = { account.send() })
     val account: DesktopAccountGraph = DesktopAccountGraph(network, memberships) { alarms.refresh(); history.refresh() }
@@ -133,9 +150,13 @@ class DesktopGraph(
 
     private fun groupNames(): Map<String, String> = network.store.session.value?.let { memberships.names(it.userId) }.orEmpty()
 
+    /** Review 2-10: online as NetworkManager (or the interfaces) say; the system watchers off (tests), always online. */
+    val connectivity: DesktopConnectivity? = if (systemWatchers) DesktopConnectivity() else null
+
     val ports: DesktopPlatformPorts = DesktopPlatformPorts(
         host, tests, settings, enginePort, alarms,
         permissions = PermissionPort { check -> fix(check, commands) },
+        connectivity = connectivity ?: app.larmu.desktop.ui.AlwaysOnline,
         account = DesktopAccountPort(network, tests, signIn, onSignedIn = { sync.poke() }, onSent = { account.send() }),
         participation = EngineParticipationPort(host.runner(), alarms, ::groupNames),
         groups = AccountGroupsPort(account),
@@ -155,7 +176,9 @@ class DesktopGraph(
     )
 
     init {
-        signedInNs = { network.store.session.value?.userId?.let(EngineCore::accountNs) }
+        // Until the stored session is read (review 2-8: a locked keyring may take a while) the ledger's own account stays signed
+        // in, so its alarms keep their reservations; then the session store decides.
+        signedIn = { ns -> !network.store.loaded || network.store.session.value?.userId?.let(EngineCore::accountNs) == ns }
         network.onEnded = { userId -> memberships.clear(userId); host.submit { alarms.publish(it) } }
     }
 
@@ -210,8 +233,14 @@ class DesktopGraph(
         if (systemWatchers) host.timer.onPass = { zone.check() }
         host.start()
         // I3: the engine rings the account the session store has now, then its alarms come with the sync.
-        network.scope.launch { runCatching { network.account.align() }; host.submit { alarms.publish(it) } }
+        network.scope.launch {
+            runCatching { network.store.load() }
+            runCatching { network.account.align() }
+            host.submit { alarms.publish(it) }
+        }
         if (systemWatchers) sync.start()
+        // Back online: read the log now rather than at the next backup.
+        connectivity?.let { c -> network.scope.launch { var was = c.online.value; c.online.collect { now -> if (now && !was) sync.poke(); was = now } } }
         if (systemWatchers) {
             // Off the start path: without a system bus dbus-java takes seconds to give up.
             kotlin.concurrent.thread(isDaemon = true, name = "larmu-logind") { if (!sleep.start()) host.log.event("LOGIND_UNAVAILABLE", emptyMap()) }
@@ -220,6 +249,7 @@ class DesktopGraph(
     }
 
     override fun close() {
+        connectivity?.close()
         sync.stop()
         sleep.close()
         rings?.close()

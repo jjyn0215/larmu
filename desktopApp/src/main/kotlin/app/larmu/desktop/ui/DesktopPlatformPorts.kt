@@ -181,7 +181,8 @@ private class AwtFileSave(private val window: () -> Frame?) : FileSavePort {
 
 private object NoHaptics : Haptics { override fun perform(kind: HapticKind) = Unit }
 
-private object AlwaysOnline : ConnectivityPort { override val online: StateFlow<Boolean> = MutableStateFlow(true) }
+/** Online without asking (tests, no system watchers). */
+internal object AlwaysOnline : ConnectivityPort { override val online: StateFlow<Boolean> = MutableStateFlow(true) }
 
 private object NoAuth : AuthPort { override suspend fun signInWithGoogle(): AuthResult = AuthResult.Cancelled }
 

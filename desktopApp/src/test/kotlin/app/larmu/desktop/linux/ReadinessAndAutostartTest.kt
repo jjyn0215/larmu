@@ -45,12 +45,23 @@ class ReadinessAndAutostartTest {
         assertEquals(ReadinessState.OK, fine[ReadinessIssue.DO_NOT_DISTURB])
     }
 
+    /** Review 2-9: no volume tool is 확인, not fine; a ring whose sound found no player is 알람 음량 off until one plays. */
+    @Test fun anUnknownVolumeOrALostSoundIsShown() {
+        assertEquals(ReadinessState.CHECK, readiness(emptyMap()).read()[ReadinessIssue.ALARM_VOLUME])
+        var failed = true
+        val r = DesktopReadiness({ null }, { true }, { true }, Commands { cmd -> if (cmd.first() == "wpctl") "Volume: 0.40" else null }, soundFailed = { failed })
+        assertEquals(ReadinessState.OFF, r.read()[ReadinessIssue.ALARM_VOLUME])
+        failed = false
+        assertEquals(ReadinessState.OK, r.read()[ReadinessIssue.ALARM_VOLUME])
+    }
+
     @Test fun autostartEntryInTheUsersDirectory() {
         val autostart = Autostart(dir.resolve("autostart")) { "/opt/larmu/bin/larmu" }
         assertFalse(autostart.enabled())
         assertTrue(autostart.set(true))
         val text = Files.readString(dir.resolve("autostart/app.larmu.desktop"))
         assertTrue("Exec=/opt/larmu/bin/larmu --background" in text, text)
+        assertTrue("Icon=app.larmu" in text && "StartupWMClass=app.larmu" in text, "one desktop ID and icon name (review 2-5): $text")
         assertTrue(autostart.enabled())
         assertTrue(autostart.set(false))
         assertFalse(autostart.enabled())

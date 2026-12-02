@@ -27,9 +27,43 @@ class DesktopBasicsTest {
         val set = DesktopPaths(env = mapOf("XDG_DATA_HOME" to "/d", "XDG_CONFIG_HOME" to "/c", "XDG_RUNTIME_DIR" to "/run/user/1000")::get, home = home)
         assertEquals(Path.of("/d/larmu"), set.data)
         assertEquals(Path.of("/c/larmu"), set.config)
-        assertEquals(Path.of("/run/user/1000"), set.runtime)
+        assertEquals(Path.of("/run/user/1000/larmu"), set.runtime, "its own directory in the session's (review 2-6)")
         // The spec ignores relative values.
         assertEquals(Path.of("/home/u/.local/share/larmu"), DesktopPaths(env = mapOf("XDG_DATA_HOME" to "rel")::get, home = home).data)
+    }
+
+    /** Review 2-6: the runtime directory is this user's own real directory, owner-only — a link or a file there stops the start. */
+    @Test fun theRuntimeDirectoryIsCheckedBeforeUse() {
+        val made = DesktopPaths.secureDir(dir.resolve("run-1"))
+        assertEquals("rwx------", java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(made)))
+        java.nio.file.Files.setPosixFilePermissions(made, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxrwx"))
+        DesktopPaths.secureDir(made)
+        assertEquals("rwx------", java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(made)), "tightened again")
+        val elsewhere = java.nio.file.Files.createDirectory(dir.resolve("elsewhere"))
+        val link = java.nio.file.Files.createSymbolicLink(dir.resolve("run-link"), elsewhere)
+        kotlin.test.assertFailsWith<IllegalStateException> { DesktopPaths.secureDir(link) }
+        val file = java.nio.file.Files.createFile(dir.resolve("run-file"))
+        kotlin.test.assertFailsWith<IllegalStateException> { DesktopPaths.secureDir(file) }
+        kotlin.test.assertFailsWith<IllegalStateException> { DesktopPaths.secureDir(dir.resolve("run-2"), user = "someone-else") }
+    }
+
+    /** Review 2-6: every later start asks again, also while the window is shown (it comes to the front each time), on the EDT. */
+    @Test fun everyLaterStartRaisesTheWindowOnTheEdt() {
+        val first = assertNotNull(SingleInstance.acquire(dir))
+        val raise = WindowRaise()
+        val onEdt = java.util.concurrent.CopyOnWriteArrayList<Boolean>()
+        val seen = CountDownLatch(2)
+        first.listen { raise.request() }
+        val watcher = Thread { var last = 0; while (seen.count > 0) { val v = raise.requests.value; if (v != last) { last = v; onEdt += raise.lastOnEdt; seen.countDown() }; Thread.sleep(10) } }
+        watcher.isDaemon = true
+        watcher.start()
+        assertNull(SingleInstance.acquire(dir))
+        Thread.sleep(300)
+        assertNull(SingleInstance.acquire(dir))
+        assertTrue(seen.await(5, TimeUnit.SECONDS), "both starts raised the window")
+        assertEquals(2, raise.requests.value)
+        assertTrue(onEdt.all { it }, "counted on the EDT")
+        first.close()
     }
 
     @Test fun aSecondStartAsksTheFirstToShowItself() {

@@ -60,7 +60,8 @@ interface SecretPromptApi : DBusInterface {
  * The freedesktop Secret Service (GNOME Keyring, KWallet's bridge) on the session bus: items in the default collection with the
  * attributes `application=app.larmu` and `name=<name>`. The "plain" session algorithm (the value crosses the local session bus
  * only, as libsecret does without its optional encryption). A locked collection asks the keyring's own unlock prompt once.
- * [connect] returns null when no Secret Service answers; the caller then keeps secrets in a 600 file.
+ * [connect] returns null when no Secret Service answers or it has no default (lasting) collection — never the session collection,
+ * which forgets at logout (review 2-8); the caller then keeps secrets in a 600 file.
  */
 class SecretServiceStore private constructor(private val connection: DBusConnection) : SecretStore, AutoCloseable {
     override val kind = SecretStore.Kind.KEYRING
@@ -104,8 +105,8 @@ class SecretServiceStore private constructor(private val connection: DBusConnect
     }.getOrNull()
 
     @Synchronized override fun put(name: String, value: String): Boolean = runCatching {
-        var collection = service.ReadAlias("default")
-        if (collection.path == "/") collection = DBusPath(SESSION_COLLECTION)
+        val collection = service.ReadAlias("default")
+        if (collection.path == "/") return false
         if (!unlocked(listOf(collection))) return false
         val properties = mapOf<String, Variant<*>>(
             "org.freedesktop.Secret.Item.Label" to Variant("Larmu ($name)"),
@@ -124,18 +125,20 @@ class SecretServiceStore private constructor(private val connection: DBusConnect
         }
     }
 
+    /** A default collection (the login keyring) to keep the secrets in across logins. */
+    private fun hasDefault(): Boolean = runCatching { service.ReadAlias("default").path != "/" }.getOrDefault(false)
+
     override fun close() { runCatching { connection.close() } }
 
     companion object {
         const val BUS = "org.freedesktop.secrets"
         const val PATH = "/org/freedesktop/secrets"
         const val APP = "app.larmu"
-        const val SESSION_COLLECTION = "/org/freedesktop/secrets/aliases/session"
 
         /** The session bus's Secret Service, or null (none running, no bus). [address] replaces the session bus (tests). */
         fun connect(address: String? = null): SecretServiceStore? = runCatching {
             val c = (if (address != null) DBusConnectionBuilder.forAddress(address) else DBusConnectionBuilder.forSessionBus()).withShared(false).build()
-            runCatching { SecretServiceStore(c) }.getOrElse { c.close(); throw it }
+            runCatching { SecretServiceStore(c).takeIf { it.hasDefault() } ?: error("no default collection") }.getOrElse { c.close(); throw it }
         }.getOrNull()
     }
 }
