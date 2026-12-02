@@ -689,6 +689,38 @@ class EngineCoreTest {
         assertEquals(LocalDate(2026, 10, 21), moved.definition.schedule.rule.startDate)
     }
 
+    /**
+     * DI-05 review: missed (the device was off past the late window) it is spent too, and the editor knows (it opens off); a group
+     * one-time alarm is never (its card switch is taking part); one from yesterday switched on moves to today while its time is ahead.
+     */
+    @Test fun aMissedOneTimeAlarmIsSpentAGroupOneNeverAndYesterdaysMovesToToday() {
+        val rule = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))
+        val missed = create(rule)
+        val yesterday = create(rule.copy(startDate = LocalDate(2026, 10, 19)))
+        fun summary(id: String) = rig.core.alarmSummaries()!!.single { it.definition.id == id }
+        assertTrue(summary(yesterday).spent, "its day went by before it was made")
+        assertTrue(rig.core.localAlarm(yesterday)!!.spent, "the editor opens it off")
+        assertTrue(rig.core.setAlarmEnabled(yesterday, true))
+        assertEquals(LocalDate(2026, 10, 20), summary(yesterday).definition.schedule.rule.startDate, "07:00 is still ahead today")
+        assertEquals(kst("2026-10-20T07:00"), summary(yesterday).next!!.at)
+
+        rig.os.reboot()
+        at("2026-10-20T07:11")
+        rig.core.reconcileAll("BOOT_COMPLETED")
+        assertEquals(MemberStatus.MISSED, member(occ(missed, "2026-10-20T07:00"))!!.status(rig.clock.now))
+        assertTrue(summary(missed).spent, "missed")
+        assertTrue(rig.core.localAlarm(missed)!!.spent)
+
+        val s = rig.session()
+        val group = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        val definition = AlarmDefinition(group, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "Study", 1,
+            ScheduleVersion(1, kst("2026-10-01T00:00"), rule.copy(localTime = LocalTime(6, 0))))
+        assertEquals(Outcome.APPLIED, rig.ledger.applyAlarmUpsert(s.ns, "e1", definition))
+        rig.ledger.saveConsent(s.ns, LocalConsent(Participation(group, s.userId, true, 1, 3)))
+        rig.core.reconcileAll("SYNC")
+        assertFalse(summary(group).spent, "a group alarm's switch is taking part: never shown off for this")
+    }
+
     /** A3 editor: one save updates the definition (a new version only for a rule change), the ringing mode and the snooze. */
     @Test fun theEditorSavesTitleRuleModeAndSnoozeLocally() {
         val alarm = create()

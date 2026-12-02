@@ -523,16 +523,25 @@ class EngineCore(
 
     // ------------------------------------------------------------------ the editor (A3)
 
-    /** A personal alarm as the editor edits it: definition, how this device rings it, snooze length, its sound. */
-    data class LocalAlarm(val definition: AlarmDefinition, val mode: RingingMode, val snoozeMinutes: Int, val sound: String = AlarmSound.DEFAULT)
+    /**
+     * A personal alarm as the editor edits it: definition, how this device rings it, snooze length, its sound. [spent]: a one-time
+     * alarm whose one ring is behind it ([AlarmSummary.spent]) — the editor takes it as off, as 오늘 shows it (DI-05 review).
+     */
+    data class LocalAlarm(val definition: AlarmDefinition, val mode: RingingMode, val snoozeMinutes: Int, val sound: String = AlarmSound.DEFAULT, val spent: Boolean = false)
 
     fun localAlarm(alarmId: String): LocalAlarm? {
         val ledger = ledgerAccess() ?: return null
         val s = sessionOf(ledger, alarmId) ?: return null
         val definition = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { !it.isDeleted && it.scope == AlarmScope.PERSONAL } ?: return null
         val minutes = ledger.wantedSnoozeMinutes(s.ns, alarmId, s.userId) ?: Participation.DEFAULT_SNOOZE_MINUTES // the last chosen, on its way or not
-        return LocalAlarm(definition, mode(ledger, s, alarmId), minutes, ledger.wantedSound(s.ns, alarmId, s.userId) ?: AlarmSound.DEFAULT)
+        val open = ledger.openOccurrences(s.ns).any { it.alarm_id == alarmId && it.desired_at_ms != null }
+        return LocalAlarm(definition, mode(ledger, s, alarmId), minutes, ledger.wantedSound(s.ns, alarmId, s.userId) ?: AlarmSound.DEFAULT,
+            spent(definition, open, clock.now()))
     }
+
+    /** DI-05: personal, on in its rule, one-time with its wall time behind [now], and nothing open for it here. */
+    private fun spent(definition: AlarmDefinition, open: Boolean, now: Instant): Boolean =
+        definition.scope == AlarmScope.PERSONAL && !open && definition.schedule.rule.let { it.enabled && it.isPast(now) }
 
     /**
      * Saves the editor's personal alarm on this device: the definition through the shared editor (a new schedule version
@@ -650,7 +659,7 @@ class EngineCore(
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent) || ledger.wantedParticipating(s.ns, id) == true, next,
                 consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), scopeHere(consent, ActionType.DISMISS), scopeHere(consent, ActionType.SNOOZE),
                 (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving, id in conflicted,
-                spent = definition.scope == AlarmScope.PERSONAL && next == null && definition.schedule.rule.let { it.enabled && it.isPast(now) })
+                spent = spent(definition, next != null, now))
         }
     }
 

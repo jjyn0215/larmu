@@ -347,6 +347,29 @@ class EngineSyncTest {
         ScheduleVersion(1, kst("2026-10-01T00:00"), local)), participation = Participation(gym, user, true, 2, null, 5))
     private fun gymArmed() = rig.os.armed.values.filter { it.first.alarmId == gym }.map { it.first.at }.toSet()
 
+    /**
+     * DI-05 review: the account's one-time alarm whose time went by shows off here with its rule untouched (nothing is sent for
+     * that); switched on, it moves ahead and that change goes to the server like any other (writePersonal).
+     */
+    @Test fun theAccountsSpentOneTimeAlarmSwitchedOnMovesAheadAndIsSent() {
+        signedIn()
+        val once = local.copy(weekdays = WeekdaySet.NONE, startDate = LocalDate(2026, 10, 19))
+        apply(AccountChange.AlarmUpserted(ServerAlarm(AlarmDefinition(gym, AlarmScope.PERSONAL, user, null, "Gym", 3,
+            ScheduleVersion(1, kst("2026-10-01T00:00"), once)), participation = Participation(gym, user, true, 2, null, 5))))
+        val due = { rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")) }
+        val before = rig.core.alarmSummaries()!!.single { it.definition.id == gym }
+        assertTrue(before.spent)
+        assertTrue(before.definition.schedule.rule.enabled, "the rule is not rewritten")
+        assertTrue(due().none { it.kind == "ALARM_WRITE" && it.aggregate_id == gym }, "nothing is sent for showing it off")
+        assertTrue(rig.core.setAlarmEnabled(gym, true))
+        val after = rig.core.alarmSummaries()!!.single { it.definition.id == gym }
+        assertFalse(after.spent)
+        assertEquals(LocalDate(2026, 10, 20), after.definition.schedule.rule.startDate)
+        assertEquals(setOf(kst("2026-10-20T07:00")), gymArmed())
+        assertTrue(due().any { it.kind == "ALARM_WRITE" && it.aggregate_id == gym }, "the move goes to the server")
+        assertTrue(after.waiting, "저장 대기 until the server takes it")
+    }
+
     /** FR-015: changed here, it rings so at once and waits for the server (저장 대기); the revision stays the server's. */
     @Test fun aChangeOfTheAccountsPersonalAlarmAppliesHereAndIsQueued() {
         signedIn()
