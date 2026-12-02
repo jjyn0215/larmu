@@ -107,7 +107,7 @@ class AccountDevicesPort(private val thisDevice: DeviceRow, private val network:
     private fun DeviceDto.row(offPending: Boolean) = DeviceRow(
         id = deviceId,
         name = displayName ?: if (current) thisDevice.name else platform.name.lowercase().replaceFirstChar { it.uppercase() },
-        kind = when { platform == Platform.WEB -> DeviceKind.WEB; current -> thisDevice.kind; platform == Platform.DESKTOP -> DeviceKind.DESKTOP; else -> DeviceKind.PHONE },
+        kind = when { platform == Platform.WEB -> DeviceKind.WEB; platform == Platform.DESKTOP -> DeviceKind.DESKTOP; current -> thisDevice.kind; else -> DeviceKind.PHONE },
         os = osVersion,
         lastSeen = lastSeenAt,
         current = current,

@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.larmu.MainActivity
 import app.larmu.engine.EngineHost
 import app.larmu.ui.nav.InviteTokens
+import app.larmu.ui.nav.PairingTokens
 import app.larmu.ui.nav.Route
 import app.larmu.ui.nav.navRouteKeys
 import app.larmu.ui.nav.topNavEntryLifecycleState
@@ -155,6 +156,23 @@ class MainActivityEntryTest {
         idle()
         assertEquals(routes, controller.routes(), "not an invite link: the open screen stays")
         InviteTokens.clear()
+    }
+
+    /**
+     * M10 Q2: a PC's QR read by the system camera (`https://larmu.app/pair#<token>`, App Links) opens PC에서 로그인 with the
+     * token in memory only, like an invite's; the same host's invite path stays the invite's.
+     */
+    @Test fun aPairingLinkOpensPcSignInWithItsTokenInMemoryOnly() {
+        val token = "AbCd_-0123456789abcdefghijklmnopqrstuvwxyzA"
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse("https://larmu.app/pair#$token")).addCategory(Intent.CATEGORY_BROWSABLE)
+        val handlers = context.packageManager.queryIntentActivities(Intent(link).setPackage(context.packageName), 0)
+        assertEquals(listOf(MainActivity::class.java.name), handlers.map { it.activityInfo.name }, "the manifest's App Links filter")
+        val controller = start(Intent(link).setClassName(context.packageName, MainActivity::class.java.name))
+        val routes = controller.routes()
+        assertTrue(routes.last().startsWith("pc-signin/") && routes.none { token in it }, "$routes")
+        assertEquals(token, PairingTokens.token(routes.last().removePrefix("pc-signin/")))
+        assertNull(controller.get().intent.data, "the activity's intent no longer holds the token")
+        PairingTokens.clear()
     }
 
     /** A6 review M3: restored after process death, the activity is handed the link it was opened with — its token goes too. */

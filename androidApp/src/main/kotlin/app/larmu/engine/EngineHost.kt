@@ -32,7 +32,9 @@ class EngineHost private constructor(private val context: Context) : EngineAcces
         }.also { opened = it }
     }
 
-    val core = EngineCore(::ledger, AtomicFileDirectBootStore(context, log), AndroidAlarmPort(context, env), ringing, env, Clock.System,
+    private val de = AtomicFileDirectBootStore(context, log)
+
+    val core = EngineCore(::ledger, de, AndroidAlarmPort(context, env), ringing, env, Clock.System,
         { UUID.randomUUID().toString() }, log, PrefsOptOuts(context))
 
     fun submit(onError: ((Throwable) -> Unit)? = null, done: (() -> Unit)? = null, block: (EngineCore) -> Unit) {
@@ -58,14 +60,16 @@ class EngineHost private constructor(private val context: Context) : EngineAcces
 
     /**
      * Last resort when the engine itself failed during an alarm trigger: an armed alarm must not go silent because of a
-     * storage error (PRD 9.1 장애). Rings once with defaults; the next reconcile records the real outcome.
+     * storage error (PRD 9.1 장애). Rings once — the way this device rings it as the Direct Boot copy knows it (진동만 stays
+     * vibration only, 2026-12-02), with sound when that copy cannot tell; the next reconcile records the real outcome.
      */
     fun failOpen(occurrenceId: String, error: Throwable) {
         val now = Clock.System.now()
-        log.event("RING_FAIL_OPEN", "occurrenceId" to occurrenceId, "error" to error.javaClass.simpleName)
+        val known = runCatching { de.load().entry(occurrenceId) }.getOrNull()
+        log.event("RING_FAIL_OPEN", "occurrenceId" to occurrenceId, "error" to error.javaClass.simpleName, "mode" to known?.mode?.name)
         if (RingingRegistry.get(occurrenceId) != null) return
         ringing.start(RingRequest(occurrenceId, "unknown", UUID.randomUUID().toString(), now, now, now + RingingContract.MAX_RINGING,
-            RingingMode.SOUND, Participation.DEFAULT_SNOOZE_MINUTES, false, false, false, null, false))
+            known?.mode ?: RingingMode.SOUND, known?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES, false, false, false, null, false))
     }
 
     companion object {

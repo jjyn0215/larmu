@@ -33,9 +33,11 @@ firebase-admin = "9.11.0"
 # google-http-client line that firebase-admin 9.11.0 resolves through com.google.cloud:libraries-bom 26.88.1
 google-http-client = "2.2.0"
 # M10 desktop (docs/m10-linux-plan.md): D-Bus (logind sleep signal, notifications, Secret Service) over the JDK 16+ unix socket
-# transport (no JNI), and the QR code of the QR sign-in (Q3).
+# transport (no JNI); zxing below also draws the PC's QR (Q3).
 dbus-java = "5.2.2"
 slf4j = "2.0.17"
+# M10 Q2 PC sign-in scanner (U15): CameraX preview/analysis + zxing-core decoding, no Google Play services
+camerax = "1.7.0"
 zxing = "3.5.4"
 [libraries]
 datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "datetime" }
@@ -68,6 +70,10 @@ flyway-postgres = { module = "org.flywaydb:flyway-database-postgresql", version.
 postgres = { module = "org.postgresql:postgresql", version.ref = "postgres" }
 hikari = { module = "com.zaxxer:HikariCP", version.ref = "hikari" }
 logback = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 # Compose MP ripple (same version as the plugin): the only Material piece :shared:ui uses (P5 리플)
 compose-material-ripple = { module = "org.jetbrains.compose.material:material-ripple", version.ref = "compose" }
@@ -90,7 +96,6 @@ junit = { module = "junit:junit", version.ref = "junit" }
 dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbus-java" }
 dbus-java-unixsocket = { module = "com.github.hypfvieh:dbus-java-transport-native-unixsocket", version.ref = "dbus-java" }
 slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
-zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

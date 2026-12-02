@@ -37,6 +37,9 @@ interface PlatformPorts {
     val settings: AppSettingsPort
     /** I3-5: the 409 comparisons kept on this device; none before sign-in. */
     val conflicts: ConflictPort get() = ConflictPort.None
+    /** M10: approving a PC's QR sign-in from this phone, and the camera that reads the QR; none where no phone approves (U16). */
+    val pairing: PairingPort get() = PairingPort.None
+    val qrScan: QrScanPort get() = QrScanPort.None
 }
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }
@@ -57,6 +60,12 @@ interface EnginePort {
      * away; [withSound] false = vibrate only. Answers once the engine made and scheduled it (A2 review M2).
      */
     suspend fun startTestRing(withSound: Boolean): TestRingStart
+
+    /**
+     * The 1-minute test from the save result (design `res.test`): it rings the way this device rings [alarmId] — its 울림 방식,
+     * vibration only when that is 진동 (2026-12-02, S24+ 보고). Without an engine that knows the alarm it is the test with sound.
+     */
+    suspend fun startTestRing(alarmId: String): TestRingStart = startTestRing(withSound = true)
 
     /** Every readiness check (PRD 5.2) and its state on this device, read now from the system. */
     fun readiness(): Map<ReadinessIssue, ReadinessState>

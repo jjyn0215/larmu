@@ -80,8 +80,8 @@ class StartAndResultUiTest {
     @Test fun theFirstStartOffersAnAlarmRightAwayWithoutTabs() = withLocale("ko") {
         val nav = Navigator.start()
         app(emptyList(), onboarded = false, nav = nav) {
-            assertTrue(has("Larmu"))
-            assertFalse(has("같이 깨우고,\n각자 끄는 알람") || has("함께, 같은 아침") || has("계정은 그룹을 쓸 때만 필요해요."), "copy-diet: the actions, no intro")
+            assertTrue(has("Larmu") && has("같이 깨우고, 각자 끄는 알람"), "the wordmark and its line (design/welcome)")
+            assertFalse(has("함께, 같은 아침") || has("계정은 그룹을 쓸 때만 필요해요."), "copy-diet: no dial subline, no footnote")
             assertTrue(tabs().isEmpty(), "no tab bar on 첫 시작")
             assertFalse(has("오늘"), "no header")
             onNodeWithText("계정으로 시작").performClick()
@@ -172,6 +172,8 @@ class StartAndResultUiTest {
         app(listOf(wake), onboarded = true, nav = nav, engine = engine) {
             onNodeWithText("1분 시험 울림").performClick()
             waitForIdle()
+            // 2026-12-02 (S24+ 보고 "진동인데 소리도 남"): the result's test rings the way this device rings the saved alarm.
+            assertEquals(listOf("a-1"), engine.testRingsLike, "rung like the saved alarm")
             assertEquals(listOf(true), engine.testRings)
             assertTrue(has("22:01 시험 울림 예약"), "22:00:00 + 60 s is already a whole minute")
         }

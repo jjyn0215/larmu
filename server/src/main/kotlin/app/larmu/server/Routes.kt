@@ -1,6 +1,13 @@
 package app.larmu.server
 
 import app.larmu.server.http.badRequest
+import app.larmu.server.http.errorBody
+import app.larmu.server.service.PairingPolicy
+import app.larmu.server.service.Pairings
+import app.larmu.shared.protocol.PairingApprove
+import app.larmu.shared.protocol.PairingCreate
+import app.larmu.shared.protocol.PairingState
+import app.larmu.shared.protocol.PairingToken
 import app.larmu.server.http.decodeStrict
 import app.larmu.server.http.encode
 import app.larmu.server.http.forbidden
@@ -105,6 +112,7 @@ class Api(val app: App, val readiness: () -> Boolean = { true }) {
     val actions = Actions(app)
     val sync = Sync(app)
     val rights = Rights(app, groups)
+    val pairings = Pairings(app, accounts)
     val cookieName = if (app.config.webCookieSecure) "__Host-la_session" else "la_session"
 }
 
@@ -116,10 +124,29 @@ private val UNSAFE = setOf(HttpMethod.Post, HttpMethod.Put, HttpMethod.Patch, Ht
  * overwrites X-Forwarded-For with the peer address) sits in front, so only the LAST entry is trusted — a client-chosen first
  * entry never creates a fresh bucket (review M-1).
  */
-fun ApplicationCall.clientRef(app: App): String {
-    val ip = request.headers.getAll("X-Forwarded-For")?.flatMap { it.split(',') }?.lastOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+fun ApplicationCall.clientRef(app: App): String = Crypto.ref(app.keys.audit, "ip:${clientAddress()}")
+
+private fun ApplicationCall.clientAddress(): String =
+    request.headers.getAll("X-Forwarded-For")?.flatMap { it.split(',') }?.lastOrNull()?.trim()?.takeIf { it.isNotEmpty() }
         ?: request.origin.remoteHost
-    return Crypto.ref(app.keys.audit, "ip:$ip")
+
+/**
+ * M10 QR sign-in "같은 네트워크": a keyed reference of the client's network, comparable between a PC and a phone, never stored as
+ * an address. IPv4 is the (public, NAT) address itself; IPv6 is its /64, since devices on one network each get their own
+ * addresses within it. A PC on IPv4 and a phone on IPv6 of the same home read as different networks (a soft warning only).
+ */
+fun ApplicationCall.clientNetworkRef(app: App): String = Crypto.ref(app.keys.audit, "net:${networkOf(clientAddress())}")
+
+/** IPv4 → the address; IPv6 (also with a zone or IPv4-mapped) → its first 64 bits; anything else (a host name) as it is. */
+fun networkOf(address: String): String {
+    val literal = address.removePrefix("[").removeSuffix("]").substringBefore('%')
+    if (!literal.contains(':') || !literal.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' || it == ':' || it == '.' }) return literal
+    // Only a literal reaches here (hex digits, colons, dots), so this parses and never looks a name up.
+    val parsed = runCatching { java.net.InetAddress.getByName(literal) }.getOrNull() ?: return literal
+    return when (parsed) {
+        is java.net.Inet4Address -> parsed.hostAddress
+        else -> parsed.address.take(8).joinToString(":", postfix = "::/64") { "%02x".format(it) }
+    }
 }
 
 /** Browser requests that set or use the session cookie must come from an allow-listed Origin (review m-1). */
@@ -183,6 +210,7 @@ fun Application.apiRoutes(api: Api) {
             groupRoutes(api)
             alarmRoutes(api)
             syncRoutes(api)
+            pairingRoutes(api)
         }
     }
 }
@@ -288,6 +316,15 @@ private fun Route.deviceRoutes(api: Api) {
     post("/sessions/reauth") {
         val p = call.principal(api); val req = decodeStrict<ReauthRequest>(call.receiveBody())
         call.respondJson(api.accounts.reauth(p, req.idToken, call.requestId))
+    }
+    post("/sessions/refresh") {
+        // U14: a DESKTOP session trades its token for a new one; the handler authenticates itself (a lost answer is replayed for
+        // the old token with the same Idempotency-Key from the old session row, see Accounts.refreshSession — no receipt).
+        call.receiveBody() // no body; read so an oversized one is refused like elsewhere
+        val bearer = call.request.headers[HttpHeaders.Authorization]?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
+        val (answer, replayed) = api.accounts.refreshSession(bearer, call.request.headers["Idempotency-Key"], call.requestId)
+        if (replayed) call.response.header("Idempotency-Replayed", "true")
+        call.respondRaw(answer, HttpStatusCode.OK)
     }
     post("/sessions/revoke") {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<SessionRevokeRequest>(body.ifBlank { "{}" })
@@ -453,6 +490,64 @@ private fun Route.syncRoutes(api: Api) {
         call.respondJson(app.db.tx { with(api.actions) { acks(p, batch) } })
     }
     get("/events") { streamEvents(api) }
+}
+
+/** `Authorization: Pairing <pollSecret>`: the PC's proof of its own pairing (M10 QR sign-in). */
+private fun ApplicationCall.pairingSecret(): String? =
+    request.headers[HttpHeaders.Authorization]?.takeIf { it.startsWith("Pairing ") }?.removePrefix("Pairing ")?.trim()
+
+/**
+ * M10 QR sign-in (docs/m10-linux-plan.md 5.1): the PC's calls carry no session (its poll secret instead), the phone's its native
+ * session. Not cookie routes: no CSRF/Origin for the PC; a web session reaching the phone's routes is refused by the service
+ * (U16), after the usual web CSRF check. Every committed change wakes the PC's long-poll.
+ */
+private fun Route.pairingRoutes(api: Api) {
+    val app = api.app
+    post("/pairings") {
+        val req = decodeStrict<PairingCreate>(call.receiveBody())
+        call.respondJson(api.pairings.create(req, call.clientRef(app), call.clientNetworkRef(app), call.requestId), HttpStatusCode.Created)
+    }
+    get("/pairings/{id}") {
+        val pairingId = id()
+        val q = call.request.queryParameters
+        val wait = q["wait"]?.let { w -> w.toIntOrNull()?.takeIf { it in 0..PairingPolicy.MAX_WAIT_SECONDS } ?: badRequest("INVALID_WAIT") } ?: 0
+        val seen = q["seen"]?.let { v -> PairingState.entries.firstOrNull { it.name == v } ?: badRequest("INVALID_SEEN") } ?: PairingState.PENDING
+        call.respondJson(api.pairings.status(pairingId, call.pairingSecret(), seen, wait.seconds, call.clientNetworkRef(app)))
+    }
+    post("/pairings/preview") {
+        val p = call.principal(api); val req = decodeStrict<PairingToken>(call.receiveBody())
+        val (pairingId, preview) = app.db.tx { with(api.pairings) { preview(p, req.qrToken, call.clientNetworkRef(app), call.requestId) } }
+        app.pairingWaits.wake(pairingId)
+        call.respondJson(preview)
+    }
+    post("/pairings/approve") {
+        val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<PairingApprove>(body)
+        var woken: UUID? = null
+        call.idempotentWrite(api, p, body) {
+            val approval = with(api.pairings) { approve(p, req, call.requestId) }
+            woken = approval.pairingId
+            // A wrong code ends the pairing for good, so the 422 is committed (and replayed for the same key) like an answer.
+            if (approval.codeMismatch) HttpStatusCode.UnprocessableEntity to errorBody(call, "PAIRING_CODE_MISMATCH")
+            else HttpStatusCode.OK to encode(approval.status!!)
+        }
+        woken?.let { app.pairingWaits.wake(it) }
+    }
+    post("/pairings/{id}/complete") {
+        val pairingId = id()
+        call.respondJson(api.pairings.complete(pairingId, call.pairingSecret(), call.clientNetworkRef(app), call.requestId), HttpStatusCode.Created)
+    }
+    post("/pairings/{id}/cancel") {
+        val pairingId = id()
+        val secret = call.pairingSecret()
+        if (secret != null) {
+            api.pairings.cancelByRequester(pairingId, secret, call.clientNetworkRef(app), call.requestId)
+            call.respondText("", status = HttpStatusCode.NoContent)
+        } else {
+            val p = call.principal(api)
+            call.idempotentWrite(api, p, "") { with(api.pairings) { cancelByApprover(p, pairingId, call.requestId) }; HttpStatusCode.NoContent to "" }
+        }
+        app.pairingWaits.wake(pairingId)
+    }
 }
 
 private val SSE_PER_USER = java.util.concurrent.ConcurrentHashMap<UUID, java.util.concurrent.atomic.AtomicInteger>()

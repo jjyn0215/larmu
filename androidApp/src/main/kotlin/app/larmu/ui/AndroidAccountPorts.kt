@@ -7,6 +7,7 @@ import app.larmu.engine.TestRings
 import app.larmu.net.ActivityHost
 import app.larmu.net.AndroidNetwork
 import app.larmu.ui.nav.InviteTokens
+import app.larmu.ui.nav.PairingTokens
 import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.FileSavePort
 import app.larmu.ui.platform.HistoryEntry
@@ -26,7 +27,7 @@ fun AndroidRightsPort(activity: Activity, files: FileSavePort, history: AndroidH
         override fun history(core: EngineCore): List<HistoryEntry>? = history.read(core)
         override fun prefs(): AppPrefs = AndroidPrefs.read(context)
         override fun localDeleted(core: EngineCore) { TestRings.clear(context); AndroidAlarmsPort.get(context).publish(core) }
-        override fun accountDeleted() { android.os.Handler(android.os.Looper.getMainLooper()).post { InviteTokens.clear() } }
+        override fun accountDeleted() { android.os.Handler(android.os.Looper.getMainLooper()).post { InviteTokens.clear(); PairingTokens.clear() } }
     }
     return AccountRightsPort(network, engineRunner(context), files, device, { ActivityHost(activity) }, pollEvery)
 }

@@ -68,6 +68,8 @@ class AndroidAdaptersTest {
         assertFalse(AlarmActivity.opensAppAfter("t1", tests, unlocked = true, keyguardLocked = true), "not over the lock screen")
         assertFalse(AlarmActivity.opensAppAfter("t1", emptySet(), unlocked = false, keyguardLocked = true), "before the first unlock")
         assertFalse(AlarmActivity.opensAppAfter(null, tests, unlocked = true, keyguardLocked = false), "it rang out: nobody pressed anything")
+        assertFalse(AlarmActivity.opensAppAfter("t1", tests, unlocked = true, keyguardLocked = false, vibrateOnly = true),
+            "a test rung vibration only is not asked 들렸나요 (2026-12-02): nothing to open the app for")
     }
 
     @Test fun alarmClockPerOccurrenceWithImmutableIdempotentPendingIntent() {
@@ -128,7 +130,7 @@ class AndroidAdaptersTest {
         assertEquals(RingStart.LIMITED_NOTIFICATION, port.start(request("occ-2")))
         assertNull(shadowOf(context).nextStartedService, "no FGS without the exact permission (M0)")
         val limited = shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.single()
-        assertEquals(RingingNotifications.CHANNEL_LIMITED, limited.channelId)
+        assertEquals(RingingNotifications.CHANNEL_LIMITED_VIBRATE, limited.channelId, "a vibrate-only ring: the limited channel without sound")
         assertNotNull(limited.fullScreenIntent)
         assertTrue(RingingRegistry.get("occ-2")!!.limited)
         port.stop("occ-2", StopReason.DISMISS)
@@ -371,7 +373,7 @@ class AndroidAdaptersTest {
             "startForeground was attempted (and refused) before stopping")
         assertTrue(shadow.isStoppedBySelf)
         assertTrue(RingingRegistry.get("occ-1")!!.limited)
-        assertEquals(RingingNotifications.CHANNEL_LIMITED, shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.single().channelId)
+        assertEquals(RingingNotifications.CHANNEL_LIMITED_VIBRATE, shadowOf(context.getSystemService(NotificationManager::class.java)).allNotifications.single().channelId)
     }
 
     @Test fun reviewDuringACallTheAlarmVibratesAndDefersAudioUntilTheCallEnds() {
@@ -389,4 +391,67 @@ class AndroidAdaptersTest {
         assertNotNull(shadowOf(audio).lastAudioFocusRequest, "audio resumes once the call ended")
     }
 
+    // ---------------- 2026-12-02 S24+ 보고 "울림 방식 진동인데 소리와 진동이 같이 남" ----------------
+
+    /** Limited mode (no FGS) follows the ringing mode: its alert is the channel's, so each mode has a channel of its own. */
+    @Test fun theLimitedAlertFollowsTheRingingMode() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        val port = AndroidRingingPort(context, log)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        RingingMode.entries.forEachIndexed { i, mode ->
+            assertEquals(RingStart.LIMITED_NOTIFICATION, port.start(request("occ-$i", mode)))
+            val posted = shadowOf(manager).allNotifications.last()
+            assertEquals(RingingNotifications.limitedChannel(mode), posted.channelId, mode.name)
+            val channel = manager.getNotificationChannel(posted.channelId)
+            assertEquals(mode.sound, channel.sound != null, "${mode.name}: sound only where the mode has it")
+            assertEquals(mode.vibration, channel.shouldVibrate(), "${mode.name}: vibration only where the mode has it")
+            // Silent or not, the alarm usage: a channel without attributes vibrates as a notification (muted by 알림 진동 끔, alarms-only DND).
+            assertEquals(android.media.AudioAttributes.USAGE_ALARM, channel.audioAttributes?.usage, "${mode.name}: alarm usage")
+            port.stop("occ-$i", StopReason.DISMISS)
+        }
+        assertEquals(3, RingingMode.entries.map(RingingNotifications::limitedChannel).toSet().size)
+        assertEquals(RingingNotifications.CHANNEL_LIMITED, RingingNotifications.limitedChannel(RingingMode.SOUND), "sound with vibration keeps its channel")
+        assertEquals(null, manager.getNotificationChannel(RingingNotifications.CHANNEL_RINGING).sound, "the ringing channel stays silent")
+    }
+
+    /** Vibrate only: the service vibrates and never asks for focus nor plays, however long it rings. */
+    @Test fun vibrateOnlyNeverPlaysSound() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo() }
+        startService(request("occ-1", RingingMode.VIBRATE_ONLY))
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(10))
+        assertTrue(defaultVibrator.isVibrating)
+        assertNull(shadowOf(audioManager).lastAudioFocusRequest, "no focus request")
+        assertTrue(engineLogs().none { "\"AUDIO_STARTED\"" in it || "\"AUDIO_FAILED\"" in it }, "no player")
+        assertTrue(engineLogs().any { "\"RING_OUTPUTS\"" in it && "\"mode\":\"VIBRATE_ONLY\"" in it })
+    }
+
+    /** Sound with vibration joins a vibrate-only ring: sound while it rings, and when it ends the vibrate-only ring is silent again. */
+    @Test fun aSoundRingJoiningAVibrateOnlyOneTakesItsSoundAlongWhenItEnds() {
+        ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo() }
+        val vibrate = request("occ-1", RingingMode.VIBRATE_ONLY)
+        val sound = request("occ-2", RingingMode.SOUND)
+        RingingRegistry.put(RingingRegistry.ActiveRing(sound, limited = false))
+        val service = startService(vibrate)
+        assertNull(shadowOf(audioManager).lastAudioFocusRequest)
+        service.onStartCommand(AlarmRingingService.startIntent(context, sound), 0, 2)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(shadowOf(audioManager).lastAudioFocusRequest, "the sound ring plays")
+        service.stopRing("occ-2", StopReason.DISMISS)
+        assertNotNull(shadowOf(audioManager).lastAbandonedAudioFocusRequest, "its sound goes with it")
+        assertFalse(engineLogs().any { "\"FGS_CLEANUP\"" in it }, "the vibrate-only ring still rings")
+        assertTrue(defaultVibrator.isVibrating, "and vibrates")
+    }
+
+    /** The engine failed at the trigger: the fail-open ring is rung the way the Direct Boot copy says (vibrate only stays so). */
+    @Test fun theFailOpenRingFollowsTheDirectBootCopysMode() {
+        val entry = DeEntry("occ-v", "alarm-v", 1, System.currentTimeMillis(), "2026-12-02", CompactPhase.SCHEDULED, mode = RingingMode.VIBRATE_ONLY, snoozeMinutes = 10)
+        AtomicFileDirectBootStore(context, log).save(DeSnapshot(entries = listOf(entry)))
+        val host = EngineHost.get(context)
+        host.failOpen("occ-v", IllegalStateException("ledger"))
+        val started = RingExtras.get(assertNotNull(shadowOf(context).nextStartedService))!!
+        assertEquals("occ-v" to RingingMode.VIBRATE_ONLY, started.occurrenceId to started.mode)
+        assertEquals(10, started.snoozeMinutes)
+        host.failOpen("occ-unknown", IllegalStateException("ledger"))
+        assertEquals(RingingMode.SOUND, RingExtras.get(shadowOf(context).nextStartedService)!!.mode, "not in the copy: with sound")
+    }
 }

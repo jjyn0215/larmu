@@ -7,6 +7,9 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 
+/** What a ring can show here ([RingingCapabilities.ringScreen]); [NONE] = limited: sound and vibration with no screen. */
+enum class RingScreen { FULL_SCREEN, HEADS_UP, NONE }
+
 /**
  * Readiness inputs for diagnostics and the ringing policy (PRD 5.2). Every API31/34-only call is guarded. Read-only:
  * the app never changes DND, volume or battery settings itself; it explains and links to the system screens.
@@ -22,6 +25,17 @@ data class RingingCapabilities(
     val dndBlocksAlarms: Boolean = false,
     val ignoringBatteryOptimizations: Boolean = false,
 ) {
+    /**
+     * How a ring shows itself here (P0 2026-12-02): over the lock screen ([RingScreen.FULL_SCREEN]), as a heads-up with its
+     * buttons only, or not at all — notifications off or the ringing channel blocked: the system suppresses the ringing
+     * notification and its full-screen intent, so it sounds with no screen until the app is opened ([RingingEntry]).
+     */
+    val ringScreen: RingScreen get() = when {
+        !notifications || !ringingChannelEnabled -> RingScreen.NONE
+        !fullScreenIntent -> RingScreen.HEADS_UP
+        else -> RingScreen.FULL_SCREEN
+    }
+
     companion object {
         fun read(context: Context): RingingCapabilities {
             val sdk = Build.VERSION.SDK_INT

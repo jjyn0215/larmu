@@ -70,6 +70,8 @@ class ReadinessUiTest {
     private fun app(
         engine: PreviewEngine,
         permissions: PreviewPermissions = PreviewPermissions(),
+        alarms: PreviewAlarms = PreviewAlarms(listOf(alarm)),
+        nav: Navigator = Navigator.start(),
         fontScale: Float = 1f,
         height: Float = 3600f,
         rtl: Boolean = false,
@@ -78,17 +80,20 @@ class ReadinessUiTest {
     ) =
         runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
             setContent {
-                val ports = remember { PreviewPorts(engine = engine, permissions = permissions, alarms = PreviewAlarms(listOf(alarm))) }
+                val ports = remember { PreviewPorts(engine = engine, permissions = permissions, alarms = alarms) }
                 val direction = if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
                     ProvideResumedLifecycle {
-                        LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = Navigator.start(), clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                        LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
                     }
                 }
             }
             waitForIdle()
             block()
         }
+
+    /** Only the readiness sheet says this (설정 has a 울림 준비 상태 row too). */
+    private val SHEET_BODY = "제때 울리도록 권한과 음량을 확인하세요."
 
     private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
@@ -103,12 +108,87 @@ class ReadinessUiTest {
             listOf("정확한 알람", "꺼짐", "알림", "허용 필요", "전체 화면 알림", "알람 음량", "배터리 최적화", "확인 필요", "방해 금지", "제한됨").forEach { assertTrue(has(it), it) }
             assertFalse(has("정상"), "no state word for the fine ones")
             val fixes = onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.accessibleName }.filter { it.endsWith("설정 열기") }
-            assertEquals(listOf("정확한 알람 설정 열기", "알림 설정 열기", "배터리 최적화 설정 열기", "방해 금지 설정 열기"), fixes, "design order, only where not fine")
+            assertEquals(listOf("알림 설정 열기", "정확한 알람 설정 열기", "배터리 최적화 설정 열기", "방해 금지 설정 열기"), fixes, "notifications first (P0 2026-12-02), then the design order, only where not fine")
             assertEquals(2, onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("정상"))).fetchSemanticsNodes().size, "✓ for the fine ones")
+            // An alarm rings here and notifications were never asked: Android's prompt came first, by itself (RingReadinessAsk).
+            assertEquals(listOf(ReadinessIssue.NOTIFICATIONS), permissions.opened)
             onNodeWithContentDescription("알림 설정 열기").performClick()
             onNodeWithContentDescription("방해 금지 설정 열기").performClick()
-            assertEquals(listOf(ReadinessIssue.NOTIFICATIONS, ReadinessIssue.DO_NOT_DISTURB), permissions.opened)
+            assertEquals(listOf(ReadinessIssue.NOTIFICATIONS, ReadinessIssue.NOTIFICATIONS, ReadinessIssue.DO_NOT_DISTURB), permissions.opened)
             assertTrue(has("울림 준비 상태"), "the sheet stays open: the state is read again on return")
+        }
+    }
+
+    /**
+     * P0 2026-12-02: notifications never asked and an alarm that rings here — Android's prompt shows by itself, once; with no
+     * alarm here nothing is asked (PRD 5.2: in the context of an alarm). Notifications are marked 필수 with what they are for.
+     */
+    @Test fun notificationsNeverAskedArePromptedOnceAnAlarmRingsHere() = withLocale("ko") {
+        val ask = ReadinessIssue.entries.associateWith { ReadinessState.OK } + (ReadinessIssue.NOTIFICATIONS to ReadinessState.ASK)
+        val permissions = PreviewPermissions()
+        app(PreviewEngine(ask, clock), permissions) {
+            assertEquals(listOf(ReadinessIssue.NOTIFICATIONS), permissions.opened)
+            assertTrue(has("알림이 꺼져 있어 울릴 때 화면이 안 떠요"), "the next ring says it is limited")
+            onNodeWithText("울림 설정 1개 확인").performClick()
+            waitForIdle()
+            assertTrue(has("필수") && has("꺼져 있으면 울릴 때 화면이 뜨지 않아요."))
+            assertEquals(listOf(ReadinessIssue.NOTIFICATIONS), permissions.opened, "asked once")
+        }
+        val none = PreviewPermissions()
+        app(PreviewEngine(ask, clock), none, alarms = PreviewAlarms(listOf(alarm.copy(enabled = false, next = null)))) {
+            assertEquals(emptyList<ReadinessIssue>(), none.opened, "no alarm rings here: not asked")
+        }
+    }
+
+    /**
+     * P0 2026-12-02: an alarm the account brings (sync) while notifications are off opens the readiness sheet, once in the
+     * session; one already there when the app started does not.
+     */
+    @Test fun anAlarmTheAccountBringsOpensTheSheetWhileNotificationsAreOff() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(alarm))
+        val permissions = PreviewPermissions()
+        app(PreviewEngine.withIssues(setOf(ReadinessIssue.NOTIFICATIONS), clock), permissions, alarms) {
+            assertFalse(has("울림 준비 상태"), "nothing new yet")
+            assertEquals(emptyList<ReadinessIssue>(), permissions.opened, "denied before: no prompt")
+            alarms.state.value = listOf(alarm, alarm.copy(id = "b", title = "운동"))
+            waitForIdle()
+            assertTrue(has("울림 준비 상태"), "the sheet opened for the new alarm")
+            onNodeWithText("닫기").performClick()
+            waitForIdle()
+            alarms.state.value = listOf(alarm, alarm.copy(id = "b", title = "운동"), alarm.copy(id = "c", title = "산책"))
+            waitForIdle()
+            assertFalse(has("울림 준비 상태"), "once in the session")
+        }
+    }
+
+    /** Review 2026-12-02 1(c): an alarm the account brings while another screen is open waits for the tab root, then the sheet. */
+    @Test fun anArrivalOnAnotherScreenOpensTheSheetBackAtTheRoot() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(alarm))
+        val nav = Navigator.start()
+        app(PreviewEngine.withIssues(setOf(ReadinessIssue.NOTIFICATIONS), clock), alarms = alarms, nav = nav) {
+            nav.push(app.larmu.ui.nav.Route.Settings)
+            waitForIdle()
+            alarms.state.value = listOf(alarm, alarm.copy(id = "b", title = "운동"))
+            waitForIdle()
+            assertFalse(has(SHEET_BODY), "not over 설정")
+            nav.back()
+            waitForIdle()
+            assertTrue(has(SHEET_BODY), "back at 오늘: the sheet for the alarm that came meanwhile")
+        }
+    }
+
+    /** Review 2026-12-02 2: never over another sheet (들렸나요 here) — it waits until that one closed. */
+    @Test fun theSheetWaitsForAnotherSheetToClose() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(alarm))
+        val engine = PreviewEngine.withIssues(setOf(ReadinessIssue.NOTIFICATIONS), clock).apply { ended = EndedTestRing("t1", timedOut = false) }
+        app(engine, alarms = alarms) {
+            assertTrue(has("실제로 소리가 들렸나요?"))
+            alarms.state.value = listOf(alarm, alarm.copy(id = "b", title = "운동"))
+            waitForIdle()
+            assertFalse(has(SHEET_BODY), "not over 들렸나요")
+            onNodeWithText("들렸어요").performClick()
+            waitForIdle()
+            assertTrue(has(SHEET_BODY), "after it closed")
         }
     }
 
@@ -132,6 +212,7 @@ class ReadinessUiTest {
             onNodeWithText("시험 알람").performClick()
             waitForIdle()
             assertEquals(listOf(true), engine.testRings, "with sound")
+            assertEquals(emptyList(), engine.testRingsLike, "not like any alarm")
             assertFalse(has("울림 준비 상태"), "the sheet closes")
             assertTrue(has("22:02 시험 울림 예약"), "the next whole minute at least 60 s away")
         }

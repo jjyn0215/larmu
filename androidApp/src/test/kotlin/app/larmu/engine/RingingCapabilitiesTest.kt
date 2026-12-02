@@ -34,4 +34,19 @@ class RingingCapabilitiesTest {
         assertEquals(true, blocks(NotificationManager.INTERRUPTION_FILTER_PRIORITY, categories = NotificationManager.Policy.PRIORITY_CATEGORY_CALLS), "priority without alarms")
         assertEquals(true, blocks(NotificationManager.INTERRUPTION_FILTER_NONE), "total silence")
     }
+
+    /**
+     * P0 2026-12-02 (S24+: notifications not allowed on a fresh install): the system suppresses the ringing notification and
+     * its full-screen intent, so a ring has no screen (limited) — logged at the ring (RING_SCREEN) and said on 오늘.
+     */
+    @Test fun withoutNotificationsARingShowsNoScreen() {
+        val all = RingingCapabilities(sdkInt = 37, exactAlarm = true, fullScreenIntent = true, notifications = true, alarmVolume = 5)
+        assertEquals(RingScreen.FULL_SCREEN, all.ringScreen)
+        assertEquals(RingScreen.HEADS_UP, all.copy(fullScreenIntent = false).ringScreen, "unlocked heads-up with its buttons only")
+        assertEquals(RingScreen.NONE, all.copy(notifications = false).ringScreen)
+        assertEquals(RingScreen.NONE, all.copy(ringingChannelEnabled = false).ringScreen, "the ringing channel blocked")
+        assertEquals(RingScreen.NONE, all.copy(notifications = false, fullScreenIntent = false).ringScreen)
+        shadowOf(notifications).setNotificationsEnabled(false)
+        assertEquals(RingScreen.NONE, RingingCapabilities.read(context).ringScreen, "read from the system")
+    }
 }
