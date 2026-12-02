@@ -65,7 +65,8 @@ fun EngineLog.event(name: String, vararg fields: Pair<String, Any?>) = event(nam
 
 /** Result of a user's own dismiss/snooze (PRD 6.4: recorded before ringing stops). */
 sealed interface ActionResult {
-    data class Applied(val type: ActionType, val snoozeUntil: Instant?) : ActionResult
+    /** [heldUntil]: a group action recorded and sounding no more here, its send held until then (PRD 4·6.4 개정 10). */
+    data class Applied(val type: ActionType, val snoozeUntil: Instant?, val heldUntil: Instant? = null) : ActionResult
     data class Rejected(val reason: String) : ActionResult
 }
 

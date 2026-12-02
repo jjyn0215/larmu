@@ -73,7 +73,11 @@ object ServerMemberReducer {
         data class Rejected(val code: String) : Result
     }
 
-    fun acceptOwn(own: OwnState, gate: ActionGate, request: OwnActionRequest, occurrence: PlannedOccurrence, now: Instant, snoozeMinutes: Int): Result {
+    /**
+     * A snooze is accepted when its length (`snoozeUntil − clientActionAt`) is one of [Participation.SNOOZE_STEPS] and it
+     * ends before the occurrence closes (PRD 3.1·7.2, 개정 10: no longer the member's set length).
+     */
+    fun acceptOwn(own: OwnState, gate: ActionGate, request: OwnActionRequest, occurrence: PlannedOccurrence, now: Instant): Result {
         val at = request.clientActionAt
         if (at > now + MemberActionGate.CLOCK_SKEW || now - at > MemberActionGate.OFFLINE_RECORD_WINDOW) return Result.Rejected("CLIENT_TIME_RANGE")
         if (at >= occurrence.expiresAt) return Result.Rejected("OCCURRENCE_CLOSED")
@@ -88,7 +92,7 @@ object ServerMemberReducer {
                 if (own.kind == OwnKind.DISMISSED) return Result.Conflict(own, "TERMINAL")
                 if (request.baseMemberRevision != own.revision) return Result.Conflict(own, "REVISION")
                 if (at < occurrence.plannedAt) return Result.Rejected("NOT_STARTED")
-                if (until - at != snoozeMinutes.minutes || until >= occurrence.expiresAt) return Result.Rejected("INVALID_SNOOZE")
+                if (Participation.SNOOZE_STEPS.none { until - at == it.minutes } || until >= occurrence.expiresAt) return Result.Rejected("INVALID_SNOOZE")
                 if (gate.snoozeCount >= MemberActionGate.MAX_TOTAL_SNOOZES) return Result.Rejected("SNOOZE_LIMIT")
                 val nextGate = MemberActionGate.consumeOwn(gate)
                 Result.Accepted(

@@ -735,7 +735,7 @@ private fun snoozeGate(ctx: Ctx, root: JsonObject) {
             val r = c.obj("request")
             val request = OwnActionRequest(r.str("actionId"), ActionType.valueOf(r.str("type")), ActionScope.SELF_DEVICES, r.long("baseMemberRevision"),
                 r.instant("clientActionAt"), r.optInstant("snoozeUntil"))
-            val result = ServerMemberReducer.acceptOwn(ownState(c.optObj("own")), gate(c.optObj("gate")), request, occurrence, c.instant("now"), c.int("snoozeMinutes"))
+            val result = ServerMemberReducer.acceptOwn(ownState(c.optObj("own")), gate(c.optObj("gate")), request, occurrence, c.instant("now"))
             val e = c.obj("expected")
             val (kind, code, own, g) = when (result) {
                 is ServerMemberReducer.Result.Accepted -> listOf("ACCEPTED", null, result.own, result.gate)

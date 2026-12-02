@@ -120,6 +120,16 @@
    {"event": "localAction", "actionId": "a4", "type": "DISMISS", "at": "2026-10-13T07:13:00Z", "expect": "APPLIED"},
    {"check": {"at": "2026-10-13T07:13:01Z", "status": "DISMISSED"}}
   ]},
+  {"name": "snooze-length-is-a-step", "note": "PRD 3.1 revision 10: one snooze may be 1-5 or 10-30 by 5 minutes, whatever the setting", "membershipEpoch": null, "steps": [
+   {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:00:00Z", "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:00:01Z", "status": "RINGING", "canSnooze": 30}},
+   {"event": "localAction", "actionId": "a1", "type": "SNOOZE", "at": "2026-10-13T07:01:00Z", "snoozeMinutes": 35, "expect": "REJECTED", "reason": "INVALID_SNOOZE"},
+   {"event": "localAction", "actionId": "a2", "type": "SNOOZE", "at": "2026-10-13T07:01:00Z", "snoozeMinutes": 20, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:20:59Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:21:00Z"}},
+   {"event": "ringStarted", "cycleId": "c2", "at": "2026-10-13T07:21:00Z", "expect": "APPLIED"},
+   {"event": "localAction", "actionId": "a3", "type": "SNOOZE", "at": "2026-10-13T07:22:00Z", "snoozeMinutes": 3, "expect": "APPLIED"},
+   {"check": {"at": "2026-10-13T07:24:59Z", "status": "SNOOZED", "nextRingAt": "2026-10-13T07:25:00Z", "totalSnoozeCount": 2}}
+  ]},
   {"name": "snooze-must-end-before-expiry", "note": "snoozeUntil must be before plannedAt+60min; ring cut by EXPIRED at 08:00", "membershipEpoch": null, "steps": [
    {"event": "ringStarted", "cycleId": "c1", "at": "2026-10-13T07:50:00Z", "expect": "APPLIED"},
    {"check": {"at": "2026-10-13T07:50:01Z", "status": "RINGING", "canSnooze": 5}},

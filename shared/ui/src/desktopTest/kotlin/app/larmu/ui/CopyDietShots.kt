@@ -190,8 +190,8 @@ class CopyDietShots {
     private val gym = wake.copy(occurrenceId = "o2", time = LocalTime(7, 5), title = "운동")
     private val studyRing = wake.copy(kind = RingItem.Kind.GROUP, groupName = "스터디 모임", dismissScope = ActionScope.CONSENTED_GROUP, snoozeScope = ActionScope.CONSENTED_GROUP)
 
-    @Composable private fun ring(rings: List<RingItem>, locked: Boolean = false, online: Boolean = true) =
-        RingScreen(rings, locked, online, onDismiss = {}, onSnooze = {}, onDismissHere = {}, onDismissAllHere = {}, clock = clock)
+    @Composable private fun ring(rings: List<RingItem>, locked: Boolean = false, @Suppress("UNUSED_PARAMETER") online: Boolean = true) =
+        RingScreen(rings, locked, onDismiss = {}, onSnooze = { _, _ -> }, clock = clock)
 
     @Test fun ringOne() = shot("01-ring-one") { ring(listOf(wake)) }
     @Test fun ringMulti() = shot("01-ring-multi") { ring(listOf(wake, gym)) }

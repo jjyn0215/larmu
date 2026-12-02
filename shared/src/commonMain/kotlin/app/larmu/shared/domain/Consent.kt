@@ -52,7 +52,13 @@ data class Participation(
 
     companion object {
         const val DEFAULT_SNOOZE_MINUTES = 5
+        /** The alarm's snooze length as set (PRD 3.1): where each snooze starts. */
         val SNOOZE_MINUTES = setOf(5, 10, 15)
+        /**
+         * One snooze's length as chosen on the ringing screen with −/+ (PRD 3.1, 개정 10): by the minute up to 5, then by 5
+         * up to 30. Includes every [SNOOZE_MINUTES], so an app that only sends its setting is always accepted.
+         */
+        val SNOOZE_STEPS = listOf(1, 2, 3, 4, 5, 10, 15, 20, 25, 30)
     }
 }
 
