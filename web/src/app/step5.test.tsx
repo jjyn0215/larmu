@@ -228,7 +228,10 @@ describe('sign-in', () => {
     expect(within(header).getByRole('link', { name: 'Larmu' }).getAttribute('href')).toBe('/');
     expect(screen.queryByRole('note', { name: '이 브라우저의 울림' })).toBeNull(); // no ringing status before signing in
     expect(within(screen.getByRole('contentinfo')).getByRole('link', { name: '지원' }).getAttribute('href')).toBe('/support/');
-    fireEvent.click(within(header).getByRole('button', { name: 'English' }));
+    // Three languages (ko, en, ja): a list of them, each in its own name.
+    const languages = within(header).getByRole('combobox', { name: '언어' });
+    expect(within(languages).getAllByRole('option').map((o) => o.textContent)).toEqual(['한국어', 'English', '日本語']);
+    fireEvent.change(languages, { target: { value: 'en' } });
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Larmu' })).toBeTruthy();
     expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Larmu' }).getAttribute('href')).toBe('/en/');
   });

@@ -309,3 +309,13 @@ S1에서 하지 않은 것(오케스트레이터 S1 범위 밖, S2 첫 언어 �
 - `docs/store/listing.json`(4.2)
 - 웹 잘림 검사(Playwright de·ja)
 
+## 8. S2 진행
+
+- 선행(df5f652): 의사 언어 `en-XA`, 언어별 시트와 잘림 단언(앱 `LanguageSheets` 19화면 × 100·200%, 웹 `i18n-sheets` 8페이지 × 1280 100·200%·390), `docs/store/listing.json`, 웹 투영의 `uiLanguage`.
+  - 웹 잘림 검사는 Playwright로 정했다(2.7의 jsdom 대안은 쓰지 않음).
+  - 시트가 찾은 레이아웃 문제(뒤쪽 컨트롤이 글자를 짜부라뜨림, 하드코딩 쉼표)는 고쳤다.
+- ja(2026-12-02): 번역(4aaa39d, 1,619키)을 마치고 공개했다. 공개 전 draft 상태에서 0 missing, 0 stale였고, en-XA·ja 시트에서 잘림 0, 하드코딩 0이었다.
+  - 교차 검토는 오케스트레이터가 다른 모델에 맡긴다.
+  - 남은 것: 원어민 검토(출시 후 1~2주), Play 스크린숏(시트에서 고름), 실기기 1대에서 ja 울림 화면과 알림 확인.
+- 다음: zh-Hans·zh-Hant(함께 공개), es, de, fr. zh 시트에는 Noto Sans SC/TC 사용자 글꼴이 필요하다.
+

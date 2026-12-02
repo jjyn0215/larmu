@@ -76,7 +76,7 @@ describe('public site pages', () => {
       expect(html).toContain(lang === 'ko' ? '알람 받는 기기, 웹 로그인, 그룹 수 같은 사용량에 한도가 있어요' : 'usage limits, such as on devices that receive alarms, web sign-ins and groups');
       // The skip link carries the dark theme's colours (it sits outside every section).
       expect(html).toContain('<a class="skip-link" href="#main" data-theme="dark">');
-      expect(html.match(/<details/g)).toHaveLength(5);
+      expect(html.match(/<details( open)?>/g)).toHaveLength(5); // the questions (the language menu is a details of its own)
       expect(html.match(/<details open>/g)).toHaveLength(1);
       expect(html.match(/<h1[ >]/g)).toHaveLength(1);
     }

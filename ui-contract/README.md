@@ -50,7 +50,7 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
 
 1. 상태(`languages.json` `status`): `draft`는 저장소에만 있고 어디에도 실리지 않는다(앱 리소스·웹 사전·사이트·언어 목록·locales_config에서 빠짐). 확인은 `-Plarmu.i18n.drafts=true` 빌드와
    `pnpm -C web dev`의 `/login?lang=<id>`로 한다. `shipped`로 바꾸는 커밋 하나가 “언어 공개”다.
-2. 번역 한 줄: `"key": { "t": "訳文", "src": "<sourceHash(en)>" }`. `src`는 번역할 때의 en 문장 해시라 en이 바뀌면 그 키는 낡음(stale)이 되고 en으로 보인다.
+2. 공개된 번역 언어: ja(2026-12-02). 번역 한 줄: `"key": { "t": "訳文", "src": "<sourceHash(en)>" }`. `src`는 번역할 때의 en 문장 해시라 en이 바뀌면 그 키는 낡음(stale)이 되고 en으로 보인다.
    `node ui-contract/scripts/strings.mjs --format`이 정렬·한 줄 형식으로 다시 쓴다.
    **ko 문장의 의미를 바꾸면 en도 함께 고친다.** 번역은 en에서 만들므로 ko만 바뀌면 모든 번역이 그대로 “최신”으로 남는다.
    표현만 다듬은 경우는 en을 두어도 된다. `--check`는 마지막 커밋 대비 ko만 바뀌고 en이 그대로인 키를 경고한다.

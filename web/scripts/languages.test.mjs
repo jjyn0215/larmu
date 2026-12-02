@@ -79,16 +79,18 @@ test('engine strings and the per-app language list follow the shipped languages'
   const res = mkdtempSync(join(tmpdir(), 'larmu-res-'));
   const xml = (names) => `<resources>${names.map((n) => `<string name="${n}">x</string>`).join('')}<string name="app_name" translatable="false">Larmu</string></resources>`;
   try {
-    for (const [d, body] of [['values', xml(['a', 'b'])], ['values-ko', xml(['a'])], ['values-ja', xml(['a', 'b'])]]) {
+    // ko shipped but incomplete; es a draft that already has engine strings (it would show to every Spanish system).
+    for (const [d, body] of [['values', xml(['a', 'b'])], ['values-ko', xml(['a'])], ['values-ja', xml(['a', 'b'])], ['values-es', xml(['a', 'b'])]]) {
       mkdirSync(join(res, d), { recursive: true });
       writeFileSync(join(res, d, 'strings.xml'), body);
     }
     mkdirSync(join(res, 'xml'));
-    writeFileSync(join(res, 'xml/locales_config.xml'), '<locale-config><locale android:name="ko" /><locale android:name="en" /><locale android:name="ja" /></locale-config>');
+    writeFileSync(join(res, 'xml/locales_config.xml'), '<locale-config><locale android:name="ko" /><locale android:name="en" /><locale android:name="es" /></locale-config>');
     const problems = checkAndroid(languages, res + '/');
     assert.ok(problems.some((p) => p.includes('values-ko/strings.xml: names differ') && p.includes('missing b')), problems.join('\n'));
-    assert.ok(problems.some((p) => p.includes('values-ja: ja is draft')), problems.join('\n'));
-    assert.ok(problems.some((p) => p.includes('locales_config.xml: lists en,ja,ko')), problems.join('\n'));
+    assert.ok(problems.some((p) => p.includes('values-es: es is draft')), problems.join('\n'));
+    assert.ok(problems.some((p) => p.includes('locales_config.xml: lists en,es,ko')), problems.join('\n'));
+    assert.ok(!problems.some((p) => p.includes('values-ja')), problems.join('\n'));
     assert.deepEqual(checkAndroid(languages, new URL('../../androidApp/src/main/res/', import.meta.url).pathname), []);
   } finally { rmSync(res, { recursive: true, force: true }); }
 });
@@ -99,10 +101,11 @@ test('a ko-only change is reported: translations made from en stay fresh unless 
   assert.deepEqual(koOnlyChanges(null, after), []);
 });
 
-test('the repository: no problem, drafts only warn (an empty ja.json is 0 shown)', () => {
+test('the repository: no problem, drafts only warn (an empty zh-Hans.json is 0 shown), shipped ja is complete', () => {
   const r = checkLanguages(strings);
   assert.deepEqual(r.problems, []);
-  assert.ok(r.coverage.some((c) => /^ja \(draft\): 0\/\d+ shown/.test(c)), r.coverage.join('\n'));
+  assert.ok(r.coverage.some((c) => /^zh-Hans \(draft\): 0\/\d+ shown/.test(c)), r.coverage.join('\n'));
+  assert.ok(r.coverage.some((c) => /^ja \(shipped\): (\d+)\/\1 shown, 0 missing, 0 stale/.test(c)), r.coverage.join('\n'));
 });
 
 test('a translation: fresh, stale (en changed), missing, malformed', () => {

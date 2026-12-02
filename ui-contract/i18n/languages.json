@@ -1,7 +1,7 @@
 [
   { "id": "ko", "native": "한국어", "status": "shipped", "plural": ["other"], "android": "ko", "compose": ["ko"], "site": "", "og": "ko_KR", "font": "pretendard", "month": "long" },
   { "id": "en", "native": "English", "status": "shipped", "plural": ["one", "other"], "android": "", "compose": [""], "site": "en", "og": "en_US", "font": "pretendard", "month": "short" },
-  { "id": "ja", "native": "日本語", "status": "draft", "plural": ["other"], "android": "ja", "compose": ["ja"], "site": "ja", "og": "ja_JP", "font": "system", "month": "long" },
+  { "id": "ja", "native": "日本語", "status": "shipped", "plural": ["other"], "android": "ja", "compose": ["ja"], "site": "ja", "og": "ja_JP", "font": "system", "month": "long" },
   { "id": "zh-Hans", "native": "简体中文", "status": "draft", "plural": ["other"], "android": "b+zh+Hans", "compose": ["zh-rCN", "zh-rSG"], "site": "zh-Hans", "og": "zh_CN", "font": "system", "month": "long" },
   { "id": "zh-Hant", "native": "繁體中文", "status": "draft", "plural": ["other"], "android": "b+zh+Hant", "compose": ["zh-rTW", "zh-rHK", "zh-rMO"], "site": "zh-Hant", "og": "zh_TW", "font": "system", "month": "long" },
   { "id": "es", "native": "Español", "status": "draft", "plural": ["one", "other"], "android": "es", "compose": ["es"], "site": "es", "og": "es_ES", "font": "pretendard", "month": "short" },

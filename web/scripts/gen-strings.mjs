@@ -34,7 +34,7 @@ export function dictionaries({ drafts = false } = {}) {
 export function checkContract({ release = false } = {}) {
   const strings = JSON.parse(readFileSync(root + 'ui-contract/i18n/strings.json', 'utf8'));
   const { problems, warnings } = checkLanguages(strings, { release });
-  warnings.forEach((w) => console.warn(`gen-strings: warning: ${w}`));
+  if (warnings.length) console.warn(`gen-strings: ${warnings.length} copy-rule note(s) (length, middle dots): node ui-contract/scripts/strings.mjs --check lists them`);
   if (problems.length) throw new Error(`gen-strings: ${problems.length} language problem(s), see node ui-contract/scripts/strings.mjs --check\n${problems.join('\n')}`);
 }
 

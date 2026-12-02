@@ -89,10 +89,13 @@ test('download buttons without an address yet look like the others and go nowher
 
 test('the language link goes to the other language and becomes the app’s language', async ({ page }) => {
   await page.goto('/');
+  // Three languages (ko, en, ja): the bar's language is a menu of them, each in its own name.
+  await page.getByRole('banner').locator('summary').click();
   await page.getByRole('banner').getByRole('link', { name: 'English' }).click();
   await expect(page).toHaveURL(/\/en\/$/);
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   expect(await page.evaluate(() => localStorage.getItem('larmu.lang'))).toBe('en');
+  await page.getByRole('banner').locator('summary').click();
   await page.getByRole('banner').getByRole('link', { name: '한국어' }).click();
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
 });
