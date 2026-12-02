@@ -158,7 +158,8 @@ fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEd
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
     // A deletion while the last one's 실행 취소 still shows (two swipes in a row): one snackbar for both, undoing both — a queued
-    // second one would leave the first one's undo on screen for its whole time.
+    // second one would leave the first one's undo on screen for its whole time. Any other toast here (switches in a row) takes the
+    // place of the one on screen instead of waiting out its 10 s (DI-07 review).
     val open = remember { arrayOfNulls<Pair<Job, TodayViewModel.Undo.Restore>>(1) }
     LaunchedEffect(model, snackbar, resources) {
         model.messages.collect { toast ->
@@ -175,7 +176,7 @@ fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEd
             val action = if (shown != null) getString(resources, Res.string.snack_undo) else null
             val text = message.load(resources)
             val job = scope.launch {
-                if (snackbar.show(text, action) == SnackbarResult.ACTION && shown != null) model.undo(shown)
+                if (snackbar.show(text, action, replace = true) == SnackbarResult.ACTION && shown != null) model.undo(shown)
             }
             open[0] = (shown as? TodayViewModel.Undo.Restore)?.let { job to it }
         }

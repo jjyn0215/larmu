@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -266,6 +267,7 @@ data class WallClock(val now: Instant, val zone: TimeZone) {
 @Composable
 private fun rememberWallClock(clock: Clock, zone: () -> TimeZone, changes: Flow<Unit>): State<WallClock> {
     val state = remember { mutableStateOf(WallClock(clock.now(), zone())) }
+    val zoneNow by rememberUpdatedState(zone) // a new lambda from the host is the one read next
     val again = remember { Channel<Unit>(Channel.CONFLATED) }
     LaunchedEffect(changes) { changes.collect { again.trySend(Unit) } }
     LifecycleResumeEffect(again) {
@@ -275,7 +277,7 @@ private fun rememberWallClock(clock: Clock, zone: () -> TimeZone, changes: Flow<
     LaunchedEffect(clock) {
         while (true) {
             val now = clock.now()
-            state.value = WallClock(now, zone())
+            state.value = WallClock(now, zoneNow())
             val t = now.toLocalDateTime(state.value.zone).time
             withTimeoutOrNull((60_000L - (t.second * 1000L + t.nanosecond / 1_000_000)).coerceAtLeast(1L)) { again.receive() }
         }
@@ -432,7 +434,7 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
                 else say(if (moved > 0) LarmuText.login_moved(n = moved) else UiText.of(Res.string.login_done))
             },
         )
-        LarmuSnackbarHost(snackbar, bottomOffset = if (top.route.isTab) 100.dp else 16.dp)
+        LarmuSnackbarHost(snackbar, bottomOffset = if (top.route.isTab) 100.dp else 16.dp, screen = top.route)
     }
 }
 

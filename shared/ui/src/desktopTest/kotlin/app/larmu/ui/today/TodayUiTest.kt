@@ -17,6 +17,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.ui.ProvideResumedLifecycle
 import app.larmu.ui.TestPretendard
@@ -147,6 +151,43 @@ class TodayUiTest {
             waitForIdle()
             onNodeWithContentDescription("오후 3시").fetchSemanticsNode() // 06:00 UTC is 15:00 in Seoul
             assertTrue(has("기준", substring = true), "now in another zone: its zone and its time here")
+        }
+    }
+
+    /** DI-06: changed while the app was in the background (no broadcast here) — back in front, 오늘 reads the zone again at once. */
+    @Test fun backInFrontTheZoneIsReadAgain() = withLocale("ko") {
+        var here = TimeZone.of("UTC")
+        val owner = object : LifecycleOwner { override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED } }
+        runSkikoComposeUiTest(size = Size(720f, 2400f), density = Density(2f, 1f)) {
+            setContent {
+                val ports = remember { PreviewPorts(alarms = PreviewAlarms(listOf(gym)), localeFormat = PreviewLocaleFormat(h24 = true)) }
+                androidx.compose.runtime.CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, clock = clock, zone = { here }, fontFamily = TestPretendard)
+                }
+            }
+            waitForIdle()
+            onNodeWithContentDescription("오전 6시").fetchSemanticsNode()
+            mainClock.autoAdvance = false
+            runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+            here = TimeZone.of("Asia/Seoul")
+            runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+            onNodeWithContentDescription("오후 3시").fetchSemanticsNode()
+        }
+    }
+
+    /** DI-07 review: switches in a row — each toast takes the place of the one on screen instead of waiting out its 10 s. */
+    @Test fun switchToastsInARowReplaceOneAnother() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(work)) { NextRing(Instant.parse("2026-10-26T07:30:00Z")) }
+        today(alarms) {
+            onNodeWithContentDescription("출근 준비 켜기").performClick()
+            waitForIdle()
+            assertTrue(has("껐어요"))
+            onNodeWithContentDescription("출근 준비 켜기").performClick()
+            waitForIdle()
+            assertTrue(has("2일 9시간 후 울려요"), "the new one at once")
+            assertFalse(has("껐어요"), "not queued behind the first")
         }
     }
 

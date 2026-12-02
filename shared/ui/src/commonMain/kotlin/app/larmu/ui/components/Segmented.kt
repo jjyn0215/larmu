@@ -125,7 +125,8 @@ internal fun keepWords(label: String): String {
     val out = StringBuilder(label.length * 2)
     label.forEachIndexed { i, ch ->
         val before = label.getOrNull(i - 1)
-        if (before != null && !before.isWhitespace() && !ch.isWhitespace() && !ch.isMark() && (before.breaksAnywhere() || ch.breaksAnywhere())) out.append(WORD_JOINER)
+        if (before != null && !before.isWhitespace() && !ch.isWhitespace() && !ch.isMark() && !ch.isJamo() &&
+            (before.breaksAnywhere() || ch.breaksAnywhere())) out.append(WORD_JOINER)
         out.append(ch)
     }
     return out.toString()
@@ -133,10 +134,16 @@ internal fun keepWords(label: String): String {
 
 private const val WORD_JOINER = '\u2060'
 
-/** Hangul (syllables, jamo, compatibility jamo), kana, CJK ideographs and punctuation, fullwidth forms: a line may break around each. */
-private fun Char.breaksAnywhere(): Boolean = this in '\uAC00'..'\uD7AF' || this in '\u1100'..'\u11FF' || this in '\u3130'..'\u318F' ||
+/**
+ * Hangul syllables and compatibility jamo, kana, CJK ideographs and punctuation, fullwidth forms: a line may break around each.
+ * Conjoining jamo (U+1100–11FF) are left out: they compose one syllable, and a joiner between them would take it apart.
+ */
+private fun Char.breaksAnywhere(): Boolean = this in '\uAC00'..'\uD7AF' || this in '\u3130'..'\u318F' ||
     this in '\u3040'..'\u30FF' || this in '\u3400'..'\u4DBF' || this in '\u4E00'..'\u9FFF' || this in '\uF900'..'\uFAFF' ||
     this in '\u3001'..'\u303F' || this in '\uFF01'..'\uFFEF'
+
+/** Conjoining jamo (and their extensions): one attaches to what comes before it in a syllable, so nothing goes before it. */
+private fun Char.isJamo(): Boolean = this in '\u1100'..'\u11FF' || this in '\uA960'..'\uA97F' || this in '\uD7B0'..'\uD7FF'
 
 private fun Char.isMark(): Boolean =
     category == CharCategory.NON_SPACING_MARK || category == CharCategory.COMBINING_SPACING_MARK || category == CharCategory.ENCLOSING_MARK
