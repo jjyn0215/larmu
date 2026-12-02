@@ -8,6 +8,8 @@
 
 이어서(같은 날) 배경을 앱처럼 컬러풀한 하늘로 바꿨다. 구성, 문구, 3D, 상단바는 그대로다. 바꾸기 전 캡처는 비교로 남겼다.
 
+같은 날 사용자 결정으로 운영 랜딩이 됐다(`web/src/site/landing/`, landing-v3 브랜치). 그때 휴대폰 화면을 다시 캡처했다: 울림은 시안 D(`02-group-online`, 개인 알람은 `01-personal`), 오늘, 그룹, 함께, 멤버는 master의 `CopyDietShots`. `ring-offline.webp`는 지웠다(시안 D의 오프라인 화면이 온라인과 같음). 캡처 목록과 바꾸는 순서는 [web/src/site/landing/README.md](../../../../web/src/site/landing/README.md)에 있다. 아래 캡처 그림(contact-sheet 등)은 다시 찍기 전 화면이다.
+
 - 미리보기: http://100.73.169.73:8099/landing-motion/claude3/dist/index.html
 - 캡처: [섹션별 1440px와 390px](contact-sheet.png), [항상 어둡게, 영어, 모션 감소](variants.png), [휴대폰 모델 전후 확대](phone-before-after.png)
 - 배경을 바꾸기 전: [섹션별](contact-sheet-before-sky.png), [변형](variants-before-sky.png)
