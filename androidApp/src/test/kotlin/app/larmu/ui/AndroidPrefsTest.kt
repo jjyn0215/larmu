@@ -1,7 +1,11 @@
 package app.larmu.ui
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.ContentProvider
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.os.LocaleList
 import android.os.Looper
 import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
@@ -14,6 +18,7 @@ import app.larmu.engine.RingingRegistry
 import app.larmu.ui.platform.VolumeKeyAction
 import app.larmu.ui.theme.ThemeMode
 import kotlinx.datetime.Clock
+import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
 import org.junit.After
 import org.junit.Before
@@ -26,8 +31,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import java.util.Locale
 
 /** A8 on Android: 계정·설정 values kept in device-protected storage, and the volume keys on the ringing screen. */
 @RunWith(RobolectricTestRunner::class)
@@ -118,5 +125,68 @@ class AndroidPrefsTest {
         controller.pause().stop().destroy()
         shadowOf(Looper.getMainLooper()).idle()
         context.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.getEmptyLocaleList()
+    }
+
+    /**
+     * lang-flicker (Android 13+): a language change is not a new MainActivity — the recreated one's window showed black
+     * frames before it drew. It takes the change itself (locale with its layout direction and screen layout, as reported),
+     * keeps running, and a per-app language picked in the system's settings meanwhile reaches 계정·설정.
+     */
+    @Test fun aLanguageChangeKeepsMainActivity() {
+        val defaults = LocaleList.getDefault()
+        try { languageChangeKeepsMainActivity() } finally { LocaleList.setDefault(defaults) }
+    }
+
+    private fun languageChangeKeepsMainActivity() {
+        val controller = Robolectric.buildActivity(app.larmu.MainActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        val activity = controller.get()
+        val both = ActivityInfo.CONFIG_LOCALE or ActivityInfo.CONFIG_LAYOUT_DIRECTION
+        // What a per-app language change reports on a device (redroid 15, wm_relaunch_resume_activity: 0x2104).
+        val reported = both or ActivityInfo.CONFIG_SCREEN_LAYOUT
+        val handled = activity.packageManager.getActivityInfo(ComponentName(activity, app.larmu.MainActivity::class.java), 0).configChanges
+        assertEquals(reported, handled and reported, "MainActivity handles a language change")
+        val korean = LocaleList.forLanguageTags("ko")
+        val before = activity.resources.configuration
+        assertEquals(both, before.diff(Configuration(before).apply { setLocales(korean) }) and both, "a locale change flags both")
+        context.getSystemService(android.app.LocaleManager::class.java).applicationLocales = korean
+        controller.configurationChange(Configuration(activity.resources.configuration).apply { setLocales(korean) })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertSame(activity, controller.get(), "the same activity, not a recreated one")
+        assertFalse(activity.isFinishing)
+        assertEquals("ko", activity.resources.configuration.locales[0].language)
+        assertEquals("ko", Locale.getDefault().language, "the process default before the screens compose again")
+        assertEquals("ko", AndroidPrefs.read(context).language, "the system's per-app language shows in 계정·설정")
+        assertEquals("ko", AppLanguage.shown(activity.resources.configuration, AndroidPrefs.read(context).language).language)
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        context.getSystemService(android.app.LocaleManager::class.java).applicationLocales = android.os.LocaleList.getEmptyLocaleList()
+    }
+
+    /**
+     * lang-flicker (before Android 13, no system per-app language): picking one sets the process default before the screens
+     * see it (dates and names read it in the same pass), and the screens show the stored choice over the configuration the
+     * activity was made with; nothing is recreated.
+     */
+    @Config(sdk = [30])
+    @Test fun beforeAndroid13ALanguageChangeSetsTheDefaultFirst() {
+        val default = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.KOREAN)
+            val seen = mutableListOf<String>()
+            val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+                AndroidPrefs.flow(context).collect { seen += "${it.language}/${Locale.getDefault().language}" }
+            }
+            AndroidPrefs.update(context) { it.copy(language = "en") }
+            job.cancel()
+            assertEquals(listOf("null/ko", "en/en"), seen, "the default is English when the new value is seen")
+            val made = Configuration().apply { setLocales(LocaleList.forLanguageTags("ko")) }
+            assertEquals("en", AppLanguage.shown(made, AndroidPrefs.read(context).language).language, "the choice over the activity's configuration")
+            assertEquals("ko", AppLanguage.shown(made, null).language, "none: the configuration's")
+            AndroidPrefs.update(context) { it.copy(language = "ko") }
+            assertEquals("ko", Locale.getDefault().language)
+        } finally {
+            Locale.setDefault(default)
+        }
     }
 }
