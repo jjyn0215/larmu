@@ -44,8 +44,12 @@ class ShellViewModel(private val engine: EnginePort) : ViewModel() {
         viewModelScope.launch { ended.value = engine.endedTestRing() }
     }
 
-    /** Schedules the 1-minute test ring with sound; answers once the engine did (or could not). */
-    suspend fun startTestRing(): TestRingStart = engine.startTestRing(withSound = true)
+    /**
+     * Schedules the 1-minute test ring: with sound (readiness), or the way this device rings [alarmId] (the save result's test);
+     * answers once the engine did (or could not).
+     */
+    suspend fun startTestRing(alarmId: String? = null): TestRingStart =
+        if (alarmId == null) engine.startTestRing(withSound = true) else engine.startTestRing(alarmId)
 
     /** The answer to 들렸나요 ([heard] null: it timed out and the notice was shown). */
     fun answerTestRing(heard: Boolean?) {

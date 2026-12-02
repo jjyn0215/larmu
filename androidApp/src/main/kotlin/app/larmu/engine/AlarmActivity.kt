@@ -127,7 +127,17 @@ class AlarmActivity : ComponentActivity() {
             val glass = rememberAndroidGlassCapability()
             val connectivity = rememberAndroidConnectivity()
             val ports = remember(glass, connectivity) { RingingScreenPorts(this, glass, connectivity) }
-            val rings by RingingRegistry.rings.collectAsState()
+            val registered by RingingRegistry.rings.collectAsState()
+            // Rings past their deadline leave as they do in the app (RingingEntry): a limited one has no service timer.
+            var deadlineSeen by remember { mutableStateOf(Clock.System.now()) }
+            LaunchedEffect(registered) {
+                while (true) {
+                    val next = registered.map { it.request.ringUntil }.filter { it > deadlineSeen }.minOrNull() ?: break
+                    delay((next - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0) + 1)
+                    deadlineSeen = Clock.System.now()
+                }
+            }
+            val rings = RingingEntry.ringing(registered, deadlineSeen)
             var locked by remember { mutableStateOf(keyguard.isKeyguardLocked) }
             var minute by remember { mutableStateOf(minuteNow()) }
             LaunchedEffect(Unit) {
@@ -205,7 +215,8 @@ class AlarmActivity : ComponentActivity() {
 
     /** [last]: nothing else rings here, so the screen closes after it and [said] is the toast; else which one still rings. */
     private fun act(ring: RingItem, said: String?, feedback: RingFeedback?, last: Boolean, action: (EngineCore) -> ActionResult) {
-        session.acted(RingingRegistry.get(ring.occurrenceId)?.request?.alarmId, said, last, feedback?.nextStill)?.let(::show)
+        val request = RingingRegistry.get(ring.occurrenceId)?.request
+        session.acted(request?.alarmId, said, last, feedback?.nextStill, vibrateOnly = request?.mode == RingingMode.VIBRATE_ONLY)?.let(::show)
         EngineHost.get(this).submit { core ->
             val result = action(core)
             if (result is ActionResult.Rejected) AndroidEngineLog.event("ALARM_UI_REJECTED", mapOf("reason" to result.reason))
@@ -217,7 +228,7 @@ class AlarmActivity : ComponentActivity() {
         AndroidEngineLog.event("ALARM_UI_CLOSED", mapOf("acted" to (actedOn != null)))
         val unlocked = getSystemService(UserManager::class.java).isUserUnlocked
         val tests = if (unlocked) TestRings.ids(this) else emptySet()
-        if (opensAppAfter(actedOn, tests, unlocked, getSystemService(KeyguardManager::class.java).isKeyguardLocked)) {
+        if (opensAppAfter(actedOn, tests, unlocked, getSystemService(KeyguardManager::class.java).isKeyguardLocked, session.actedVibrateOnly)) {
             startActivity(AppEntries.intent(this, Route.Today))
         } else {
             session.farewell?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_SHORT).show() }
@@ -229,9 +240,12 @@ class AlarmActivity : ComponentActivity() {
         /** After a volume key acted, presses this soon after do nothing (a quick double press is one). */
         private const val KEY_QUIET_MS = 1_000L
 
-        /** The user ended the 1-minute test here on an unlocked device: back to the app, which asks 들렸나요. */
-        internal fun opensAppAfter(actedOn: String?, testRings: Set<String>, unlocked: Boolean, keyguardLocked: Boolean): Boolean =
-            actedOn != null && unlocked && !keyguardLocked && actedOn in testRings
+        /**
+         * The user ended the 1-minute test here on an unlocked device: back to the app, which asks 들렸나요. A test rung vibration
+         * only ([vibrateOnly], the save result's test of a 진동 alarm) is not asked (nothing to hear): it goes back to what was there.
+         */
+        internal fun opensAppAfter(actedOn: String?, testRings: Set<String>, unlocked: Boolean, keyguardLocked: Boolean, vibrateOnly: Boolean = false): Boolean =
+            actedOn != null && unlocked && !keyguardLocked && actedOn in testRings && !vibrateOnly
     }
 }
 
@@ -245,14 +259,18 @@ internal class RingSession {
     /** The alarm of the ring whose action ended the last ring here. */
     var actedOn: String? = null
         private set
+    /** That ring was vibration only. */
+    var actedVibrateOnly: Boolean = false
+        private set
     /** What to say once nothing rings any more: that action's toast. */
     var farewell: String? = null
         private set
 
     /** Returns the line to show now (another still rings), or null when the screen closes with [said]. */
-    fun acted(alarmId: String?, said: String?, last: Boolean, nextStill: String?): String? {
+    fun acted(alarmId: String?, said: String?, last: Boolean, nextStill: String?, vibrateOnly: Boolean = false): String? {
         if (!last) return nextStill
         actedOn = alarmId
+        actedVibrateOnly = vibrateOnly
         farewell = said
         return null
     }

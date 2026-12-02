@@ -39,6 +39,13 @@ import app.larmu.shared.protocol.JobAccepted
 import app.larmu.shared.protocol.JobStatus
 import app.larmu.shared.protocol.MemberRoleUpdate
 import app.larmu.shared.protocol.OccurrenceActionRequest
+import app.larmu.shared.protocol.PairingApprove
+import app.larmu.shared.protocol.PairingCreate
+import app.larmu.shared.protocol.PairingCreated
+import app.larmu.shared.protocol.PairingPreview
+import app.larmu.shared.protocol.PairingState
+import app.larmu.shared.protocol.PairingStatus
+import app.larmu.shared.protocol.PairingToken
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.PreferencesUpdate
@@ -51,6 +58,7 @@ import app.larmu.shared.protocol.RingPlanResponse
 import app.larmu.shared.protocol.RingerUpdate
 import app.larmu.shared.protocol.SchedulePlanResponse
 import app.larmu.shared.protocol.SelfMembershipUpdate
+import app.larmu.shared.protocol.SessionGrant
 import app.larmu.shared.protocol.SessionRevokeRequest
 import app.larmu.shared.protocol.SharingDto
 import app.larmu.shared.protocol.SharingUpdate
@@ -348,6 +356,62 @@ class LarmuApi(
     /** Android sessions only (Web 403). No receipt on the server: ACKs are idempotent by event ID. */
     suspend fun acks(batch: AckBatch) = call<AckBatchResult>(HttpMethod.Post, "/sync/acks", json(batch))
 
+    // ------------------------------------------------------------------ QR sign-in (M10: the PC asks, a signed-in phone approves)
+
+    /**
+     * PC, no session: a new pairing (201). Keep [PairingCreated.pollSecret] in this process only (never in the QR, never logged);
+     * show the QR of [app.larmu.shared.protocol.PairingLink.url] and [PairingCreated.code]. 429 when this address has too many.
+     */
+    suspend fun createPairing(req: PairingCreate) = call<PairingCreated>(HttpMethod.Post, "/pairings", json(req), authenticated = false)
+
+    /**
+     * PC long-poll: the state once it is not [seen], or after [waitSeconds] (0..25) as it is. The [http] client's request timeout
+     * must exceed the wait (≥ waitSeconds + 10 s). An answer that comes back at once with [seen] (the server is at its wait
+     * limit) → ask again after about 2 s. 410 PAIRING_EXPIRED: closed (expired or used) → new pairing; REJECTED → new pairing.
+     */
+    suspend fun pairingStatus(pairingId: String, pollSecret: String, seen: PairingState = PairingState.PENDING, waitSeconds: Int = 25) =
+        call<PairingStatus>(HttpMethod.Get, "/pairings/${seg(pairingId)}", query = listOf("wait" to waitSeconds.coerceIn(0, 25).toString(), "seen" to seen.name),
+            headers = pairingAuth(pollSecret), authenticated = false)
+
+    /**
+     * PC, after APPROVED: the DESKTOP device session (201, the same answer as [registerDevice]); once. Store the session where
+     * the app keeps it before anything else. 409 PAIRING_NOT_APPROVED: not yet; 410: gone (expired, used, or the phone's session
+     * ended) → new pairing. The device may come back not receiving when the plan filled up since the approval.
+     */
+    suspend fun completePairing(pairingId: String, pollSecret: String) =
+        call<DeviceLoginResponse>(HttpMethod.Post, "/pairings/${seg(pairingId)}/complete", "", headers = pairingAuth(pollSecret), authenticated = false)
+
+    /** PC: gives up its pairing (a new QR, the window closed). 204; 410 when it was already used. */
+    suspend fun cancelPairing(pairingId: String, pollSecret: String) =
+        callNoContent(HttpMethod.Post, "/pairings/${seg(pairingId)}/cancel", "", headers = pairingAuth(pollSecret), authenticated = false)
+
+    /**
+     * Phone (Android session): the scanned token's pairing — PC name, OS, time, whether it asked from another network, the three
+     * codes. The first account to scan binds it (another one 409 PAIRING_IN_USE); 404 PAIRING_NOT_FOUND, 410 PAIRING_EXPIRED.
+     */
+    suspend fun previewPairing(qrToken: String) = call<PairingPreview>(HttpMethod.Post, "/pairings/preview", json(PairingToken(qrToken)))
+
+    /**
+     * Phone: approval with the code the person picked. 422 PAIRING_CODE_MISMATCH ended the pairing (the PC shows a new QR);
+     * 422 DEVICE_LIMIT_EXCEEDED changed nothing — offer signing in without alarms (`alarmEnabled = false`, a new [key]).
+     */
+    suspend fun approvePairing(req: PairingApprove, key: String) = call<PairingStatus>(HttpMethod.Post, "/pairings/approve", json(req), key)
+
+    /** Phone: rejects the pairing it previewed (204). */
+    suspend fun rejectPairing(pairingId: String, key: String) = callNoContent(HttpMethod.Post, "/pairings/${seg(pairingId)}/cancel", "", key)
+
+    /**
+     * U14, DESKTOP sessions: trades [session]'s token for a new one (90 days from now); the old one ends at once. Sent with
+     * [session] as given and never renewed through [SessionAuth] — call it from [SessionAuth.reauthenticate] without recursion.
+     * Store the answer before using it; if the answer is lost, the same call (same [session], same [key]) within two minutes
+     * replays it. 401 UNAUTHENTICATED: sign in again (QR or Google); 401 SESSION_REVOKED ([ApiResult.Failure.revokedSession]):
+     * ended on purpose. Reopen an event stream after a refresh: the old token's stream ends with `session-revoked` (no reason).
+     */
+    suspend fun refreshSession(session: SessionCredentials, key: String) =
+        call<SessionGrant>(HttpMethod.Post, "/sessions/refresh", "", key, headers = mapOf(HttpHeaders.Authorization to "Bearer ${session.token}"), authenticated = false)
+
+    private fun pairingAuth(pollSecret: String) = mapOf(HttpHeaders.Authorization to "Pairing $pollSecret")
+
     // ------------------------------------------------------------------ helpers
 
     private suspend inline fun <reified T> call(
@@ -356,8 +420,9 @@ class LarmuApi(
     ): ApiResult<T> = exchange(method, path, body, key, query, headers, authenticated).read(serializer<T>())
 
     private suspend fun callNoContent(method: HttpMethod, path: String, body: String? = null, key: String? = null,
-                                      query: List<Pair<String, String?>> = emptyList()): ApiResult<Unit> {
-        val ex = exchange(method, path, body, key, query)
+                                      query: List<Pair<String, String?>> = emptyList(), headers: Map<String, String> = emptyMap(),
+                                      authenticated: Boolean = true): ApiResult<Unit> {
+        val ex = exchange(method, path, body, key, query, headers, authenticated)
         return if (ex.kind == ApiStatus.Kind.OK) ApiResult.Ok(Unit, ex.status!!, ex.replayed) else ex.failure()
     }
 

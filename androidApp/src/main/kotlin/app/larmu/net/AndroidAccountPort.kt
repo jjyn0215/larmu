@@ -2,6 +2,7 @@ package app.larmu.net
 
 import android.app.Activity
 import app.larmu.ui.nav.InviteTokens
+import app.larmu.ui.nav.PairingTokens
 import app.larmu.ui.toItem
 import app.larmu.ui.platform.AccountEnd
 import app.larmu.ui.platform.AccountPort
@@ -55,7 +56,7 @@ class AndroidAccountPort(private val activity: Activity, private val network: An
 
     override suspend fun signOut(): Boolean {
         network.account.signOut()
-        withContext(Dispatchers.Main) { InviteTokens.clear() } // a link held for the account that left
+        withContext(Dispatchers.Main) { InviteTokens.clear(); PairingTokens.clear() } // links held for the account that left
         return true
     }
 }

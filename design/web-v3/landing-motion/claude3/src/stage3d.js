@@ -11,6 +11,7 @@ import ringOfflineUrl from './screens/ring-offline.webp';
 import groupUrl from './screens/group.webp';
 import togetherUrl from './screens/together.webp';
 import membersUrl from './screens/members.webp';
+import todayUrl from './screens/today.webp';
 import schedKoUrl from './screens/sched-ko.webp';
 import schedEnUrl from './screens/sched-en.webp';
 
@@ -142,6 +143,10 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
   const key = new THREE.DirectionalLight(0xffffff, 1.4);
   key.position.set(-300, 500, 400);
   scene.add(key);
+  // A cool rim from behind on the right: draws the frame's edge and chamfer against a dark sky.
+  const rim = new THREE.DirectionalLight(0xdfe6ff, 1.1);
+  rim.position.set(500, 260, -420);
+  scene.add(rim);
   // Near plane far from the eye: the screen sits 0.15mm over the glass, which needs the depth precision.
   const camera = new THREE.PerspectiveCamera(FOV, 1, 150, 9000);
 
@@ -151,8 +156,8 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
     tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     resolve(tex);
   }, undefined, reject));
-  const [ringTex, ringOfflineTex, groupImg, togetherTex, membersTex, schedKo, schedEn] =
-    await Promise.all([ringUrl, ringOfflineUrl, groupUrl, togetherUrl, membersUrl, schedKoUrl, schedEnUrl].map(load));
+  const [ringTex, ringOfflineTex, groupImg, togetherTex, membersTex, todayTex, schedKo, schedEn] =
+    await Promise.all([ringUrl, ringOfflineUrl, groupUrl, togetherUrl, membersUrl, todayUrl, schedKoUrl, schedEnUrl].map(load));
 
   function canvasTexture(w, h) {
     const c = document.createElement('canvas');
@@ -191,7 +196,7 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
     }
     web.tex.needsUpdate = true;
   }
-  const TEX = { ring: ringTex, offline: ringOfflineTex, group: group.tex, together: togetherTex, members: membersTex };
+  const TEX = { ring: ringTex, offline: ringOfflineTex, group: group.tex, together: togetherTex, members: membersTex, today: todayTex };
 
   const mats = makeMaterials(env);
   const phones = { A: makePhone(mats), B: makePhone(mats), C: makePhone(mats) };
@@ -201,8 +206,9 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
   scene.add(panel.group);
 
   // Which capture each phone shows at scroll t. A swaps behind its back while it turns for "choose".
-  function screenFor(k, t) {
+  function screenFor(k, t, dismissed) {
     if (k === 'A') {
+      if (dismissed && t >= 2.92 && t < 3.5) return 'today'; // dismissed: back to Today, the next alarm on top
       if (t < 1) return 'ring';
       if (t < 2) return poseAt(layout.A, t, 'A').e >= 0.5 ? 'group' : 'ring';
       if (t < 2.5) return 'group';
@@ -217,8 +223,8 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
   // A screen change: the new capture fades in over the old one (180ms), then becomes the base.
   const screens = {};
   for (const k of ['A', 'B', 'C']) screens[k] = { base: null, next: null, fade: new Toggle(180) };
-  function updateScreen(k, t, instant) {
-    const s = screens[k], p = phones[k], want = screenFor(k, t);
+  function updateScreen(k, t, instant, dismissed) {
+    const s = screens[k], p = phones[k], want = screenFor(k, t, dismissed);
     const swapBehind = k === 'A' && t >= 1 && t < 2; // the turn hides the change
     if (s.base === null || instant || swapBehind) {
       if (s.base !== want) { s.base = want; s.next = null; s.fade.v = 0; s.fade.target = 0; }
@@ -237,7 +243,8 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
   const wake = { A: new Toggle(160), B: new Toggle(160), C: new Toggle(160) };
   const sw = new Toggle(260);
   const row = new Toggle(220);
-  // "Dismiss your own": once the chapter has settled, A is dismissed 1.1s later; B and C keep ringing.
+  // "Dismiss your own": once the chapter has settled, A is dismissed 1.1s later: it stops buzzing and goes back to Today;
+  // B and C keep ringing.
   let dismissSince = null;
 
   let W = 1, H = 1, layout = LAYOUTS.wide, t = 0, last = 0, clock = 0, raf = 0, visible = true, dirty = true;
@@ -276,7 +283,7 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
     if (inDismiss) { if (dismissSince === null) dismissSince = clock; } else dismissSince = null;
     const dismissed = poster ? inDismiss : inDismiss && clock - dismissSince > 1100;
 
-    wake.A.set(t < 0.25 || (t >= 0.9 && !dismissed && !(t >= 3.5 && t < 3.9)) ? 1 : 0);
+    wake.A.set(t < 0.25 || (t >= 0.9 && !(t >= 3.5 && t < 3.9)) ? 1 : 0);
     wake.B.set(t >= 0.9 ? 1 : 0);
     wake.C.set(t >= 0.9 ? 1 : 0);
     sw.set((t >= 1.88 && t < 2.5) || t >= 5.9 ? 1 : 0);
@@ -313,7 +320,7 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
       buzzing = buzzing || ringing(k);
       p.inner.position.x = amp * shake * 0.45;
       p.inner.rotation.z = amp * shake * 0.6 * D2R;
-      updateScreen(k, t, !!poster);
+      updateScreen(k, t, !!poster, dismissed);
       const lit = wake[k].v;
       p.screen.material.color.setScalar(lit);
       p.top.material.color.setScalar(lit);

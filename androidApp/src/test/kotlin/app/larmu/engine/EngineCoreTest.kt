@@ -29,6 +29,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -372,6 +373,31 @@ class EngineCoreTest {
         assertEquals(JournalStatus.PENDING, merged.journal.single().status)
         assertEquals(2, merged.marks.count { it is Mark.Ring })
         assertEquals(1, rig.ledger.outboxCount(rig.session().ns, "PENDING"))
+    }
+
+    /**
+     * 2026-12-02 오늘's 삭제 (a swipe, a selection) and its 실행 취소: the deletion takes the reservations away (the Direct Boot copy
+     * first); undo makes the alarm again from what it was — a new one, armed at the same times and ringing the same way, while the
+     * deleted one keeps its tombstone and its cancelled ring never comes back.
+     */
+    @Test fun aDeletedAlarmMadeAgainByUndoIsANewOneArmedAtTheSameTimes() {
+        val alarm = assertNotNull(rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily, RingingMode.VIBRATE_ONLY, snoozeMinutes = 10)))
+        val today = occ(alarm, "2026-10-20T07:00")
+        val before = assertNotNull(rig.core.localAlarm(alarm))
+        assertTrue(rig.core.deleteLocalAlarm(alarm))
+        assertTrue(rig.os.armed.isEmpty(), "deleted: nothing armed")
+        assertTrue(rig.de.snapshot.isCancelled(today), "the Direct Boot copy knows")
+        assertTrue(rig.core.alarmSummaries()!!.isEmpty())
+        val again = assertNotNull(rig.core.saveLocalAlarm(null, EngineCore.NewAlarm(before.definition.title, before.definition.schedule.rule, before.mode, before.snoozeMinutes)))
+        assertNotEquals(alarm, again, "a new alarm: nothing comes back under a deleted ID")
+        assertEquals(setOf(occ(again, "2026-10-20T07:00"), occ(again, "2026-10-21T07:00")), rig.os.armed.keys, "armed at the same times")
+        val restored = assertNotNull(rig.core.localAlarm(again))
+        assertEquals(RingingMode.VIBRATE_ONLY to 10, restored.mode to restored.snoozeMinutes, "rings the same way")
+        assertTrue(rig.ledger.loadRecord(rig.session().ns, alarm)!!.definition!!.isDeleted, "the deleted one stays a tombstone")
+        assertFalse(rig.core.setAlarmEnabled(alarm, true), "and cannot be switched back on")
+        at("2026-10-20T07:00")
+        fire(today)
+        assertTrue(rig.ringing.started.none { it.occurrenceId == today }, "its cancelled ring does not ring")
     }
 
     @Test fun explicitCancelReachesDeBeforeTheLedgerSoACrashCannotResurrectIt() {

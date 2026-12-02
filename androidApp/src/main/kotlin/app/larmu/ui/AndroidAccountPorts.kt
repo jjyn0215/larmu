@@ -31,6 +31,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import app.larmu.ui.nav.InviteTokens
+import app.larmu.ui.nav.PairingTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -149,11 +150,11 @@ class AndroidRightsPort(
     private suspend fun deletion(userId: String, req: DeletionRequest): RightsResult {
         return when (val r = network.api.requestDeletion(req, newIdempotencyKey())) {
             // Accepted: the server revoked this account's sessions; the account ends on this device too (design `requestDeletion`):
-            // its namespace, its session, an invite held for it.
+            // its namespace, its session, an invite or a PC sign-in link held for it.
             is ApiResult.Ok -> {
                 network.account.endHere(userId, deleted = true) // nothing will be sent for it again (its session may be a renewed one)
                 exportJob = null; exportFor = null; exportUntil = null
-                android.os.Handler(android.os.Looper.getMainLooper()).post { InviteTokens.clear() } // the UI's, on its thread
+                android.os.Handler(android.os.Looper.getMainLooper()).post { InviteTokens.clear(); PairingTokens.clear() } // the UI's, on its thread
                 RightsResult.Done
             }
             is ApiResult.Failure -> r.rights()

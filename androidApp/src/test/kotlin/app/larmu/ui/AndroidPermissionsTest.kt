@@ -1,6 +1,8 @@
 package app.larmu.ui
 
 import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -37,7 +39,7 @@ class AndroidPermissionsTest {
             ReadinessIssue.EXACT_ALARM to Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
             ReadinessIssue.FULL_SCREEN_INTENT to Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
             ReadinessIssue.ALARM_VOLUME to Settings.ACTION_SOUND_SETTINGS,
-            ReadinessIssue.BATTERY_OPTIMIZATION to Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
+            ReadinessIssue.BATTERY_OPTIMIZATION to Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             ReadinessIssue.DO_NOT_DISTURB to Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS,
             ReadinessIssue.NOTIFICATIONS to Settings.ACTION_APP_NOTIFICATION_SETTINGS,
         )
@@ -45,8 +47,83 @@ class AndroidPermissionsTest {
             assertTrue(fixes.openFix(check), "$check")
             val intent = opened()
             assertEquals(action, intent.action, "$check")
-            if (check == ReadinessIssue.EXACT_ALARM || check == ReadinessIssue.FULL_SCREEN_INTENT) assertEquals("package:${activity.packageName}", intent.dataString)
+            if (check in setOf(ReadinessIssue.EXACT_ALARM, ReadinessIssue.FULL_SCREEN_INTENT, ReadinessIssue.BATTERY_OPTIMIZATION)) {
+                assertEquals("package:${activity.packageName}", intent.dataString, "$check: Larmu's own screen")
+            }
+            if (check == ReadinessIssue.NOTIFICATIONS) assertEquals(activity.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
         }
+    }
+
+    @Test fun eachCheckTriesLarmusOwnScreenFirstThenTheAppDetailsThenSettings() {
+        val pkg = "app.larmu"
+        fun plan(check: ReadinessIssue, sdk: Int = 35, channel: String? = null) =
+            AndroidPermissions.fixScreens(check, pkg, sdk, channel).map { it.action to it.dataString }
+        val details = Settings.ACTION_APPLICATION_DETAILS_SETTINGS to "package:$pkg"
+        val settings = Settings.ACTION_SETTINGS to null
+        assertEquals(listOf(details, Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS to null, settings), plan(ReadinessIssue.BATTERY_OPTIMIZATION))
+        assertEquals(listOf(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM to "package:$pkg", details, settings), plan(ReadinessIssue.EXACT_ALARM))
+        assertEquals(listOf(details, settings), plan(ReadinessIssue.EXACT_ALARM, sdk = 30), "no exact-alarm screen before Android 12")
+        assertEquals(listOf(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT to "package:$pkg", details, settings), plan(ReadinessIssue.FULL_SCREEN_INTENT))
+        assertEquals(listOf(details, settings), plan(ReadinessIssue.FULL_SCREEN_INTENT, sdk = 33))
+        assertEquals(listOf(Settings.ACTION_APP_NOTIFICATION_SETTINGS to null, details, settings), plan(ReadinessIssue.NOTIFICATIONS))
+        assertEquals(listOf(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS to null, Settings.ACTION_APP_NOTIFICATION_SETTINGS to null, details, settings),
+            plan(ReadinessIssue.NOTIFICATIONS, channel = "ringing"), "the channel page, then the app's notification settings")
+        val channel = AndroidPermissions.fixScreens(ReadinessIssue.NOTIFICATIONS, pkg, 35, "ringing").first()
+        assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, channel.action, "only the ringing channel is off: that channel")
+        assertEquals("ringing", channel.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        assertEquals(pkg, channel.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+        assertEquals(listOf(Settings.ACTION_SOUND_SETTINGS to null, details, settings), plan(ReadinessIssue.ALARM_VOLUME))
+        assertEquals(listOf(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS to null, details, settings), plan(ReadinessIssue.DO_NOT_DISTURB))
+        // Settings' highlight: Larmu in the battery list, the alarm volume slider in sound.
+        val list = AndroidPermissions.fixScreens(ReadinessIssue.BATTERY_OPTIMIZATION, pkg, 35)[1]
+        assertEquals(pkg, list.getStringExtra(":settings:fragment_args_key"))
+        assertEquals(pkg, list.getBundleExtra(":settings:show_fragment_args")?.getString(":settings:fragment_args_key"))
+        assertEquals("alarm_volume", AndroidPermissions.fixScreens(ReadinessIssue.ALARM_VOLUME, pkg, 35)[0].getStringExtra(":settings:fragment_args_key"))
+    }
+
+    @Test fun onlyTheRingingChannelOffOpensThatChannelElseTheAppNotifications() {
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("ringing", "Ringing", NotificationManager.IMPORTANCE_NONE))
+        val fixes = AndroidPermissions(activity, askNotifications = null, ringingChannel = "ringing")
+        assertTrue(fixes.openFix(ReadinessIssue.NOTIFICATIONS))
+        val channel = opened()
+        assertEquals(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS, channel.action, "notifications on, the ringing channel off: that channel")
+        assertEquals("ringing", channel.getStringExtra(Settings.EXTRA_CHANNEL_ID))
+        assertEquals(activity.packageName, channel.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertTrue(fixes.openFix(ReadinessIssue.NOTIFICATIONS))
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened().action, "the app's notifications off: the app's settings, not the channel")
+
+        shadowOf(manager).setNotificationsEnabled(true)
+        // (A deleted channel comes back with the user's settings, as on Android: another channel that is on.)
+        manager.createNotificationChannel(NotificationChannel("loud", "Ringing", NotificationManager.IMPORTANCE_HIGH))
+        assertTrue(AndroidPermissions(activity, askNotifications = null, ringingChannel = "loud").openFix(ReadinessIssue.NOTIFICATIONS))
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened().action, "the channel on: the app's settings")
+    }
+
+    @Test fun aMakerWithoutTheChannelPageGetsTheAppNotificationSettings() {
+        shadowOf(activity.application).checkActivities(true)
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("ringing", "Ringing", NotificationManager.IMPORTANCE_NONE))
+        val app = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        shadowOf(activity.packageManager).addResolveInfoForIntent(app, ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply { packageName = "com.android.settings"; name = "AppNotifications" }
+        })
+        assertTrue(AndroidPermissions(activity, ringingChannel = "ringing").openFix(ReadinessIssue.NOTIFICATIONS))
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, opened().action)
+    }
+
+    @Test fun batteryFallsBackToTheHighlightedListWhenTheAppDetailsDoNotOpen() {
+        shadowOf(activity.application).checkActivities(true)
+        val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        shadowOf(activity.packageManager).addResolveInfoForIntent(list, ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply { packageName = "com.android.settings"; name = "BatteryList" }
+        })
+        assertTrue(AndroidPermissions(activity).openFix(ReadinessIssue.BATTERY_OPTIMIZATION))
+        val opened = opened()
+        assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, opened.action)
+        assertEquals(activity.packageName, opened.getStringExtra(":settings:fragment_args_key"))
     }
 
     @Test fun notificationsPromptOnceThenTheSettings() {
@@ -85,5 +162,16 @@ class AndroidPermissionsTest {
         assertEquals(EndedTestRing("latest", timedOut = true), ask)
         assertEquals(mapOf("old" to TestRings.Result.SUPERSEDED, "never" to TestRings.Result.NOT_RUNG), closed)
         assertEquals(null to emptyMap(), chooseEndedTest(emptyMap()))
+    }
+
+    /** 2026-12-02: a test rung vibration only (the result's test of a 진동 alarm) had nothing to hear — 소리가 들렸나요 is not asked. */
+    @Test fun aVibrationOnlyTestIsNotAskedWhetherItWasHeard() {
+        fun end(kind: EngineCore.RingEndKind, at: String) = EngineCore.RingEnd(kind, Instant.parse(at))
+        val ends = mapOf("old" to end(EngineCore.RingEndKind.DISMISSED, "2026-10-23T07:00:00Z"), "buzz" to end(EngineCore.RingEndKind.DISMISSED, "2026-10-23T08:00:00Z"))
+        assertEquals(null to mapOf("old" to TestRings.Result.SUPERSEDED, "buzz" to TestRings.Result.NO_ANSWER), chooseEndedTest(ends, vibrateOnly = setOf("buzz")))
+        assertEquals(EndedTestRing("buzz", timedOut = false) to mapOf("old" to TestRings.Result.SUPERSEDED), chooseEndedTest(ends, vibrateOnly = setOf("old")),
+            "only the one asked about matters")
+        val timedOut = mapOf("buzz" to end(EngineCore.RingEndKind.TIMED_OUT, "2026-10-23T08:00:00Z"))
+        assertEquals(EndedTestRing("buzz", timedOut = true) to emptyMap(), chooseEndedTest(timedOut, vibrateOnly = setOf("buzz")), "its 10-minute notice still shows")
     }
 }

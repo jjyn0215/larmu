@@ -3,6 +3,8 @@
     <string name="alarm_generic">Alarm</string>
     <string name="channel_ringing">Ringing alarms</string>
     <string name="channel_limited">Limited alarms</string>
+    <string name="channel_limited_sound">Limited alarms (sound only)</string>
+    <string name="channel_limited_vibrate">Limited alarms (vibration only)</string>
     <string name="ringing_at">%1$s</string>
     <string name="ringing_count">%1$d alarms ringing</string>
     <string name="limited_text">%1$s alarm: allow exact alarms.</string>
