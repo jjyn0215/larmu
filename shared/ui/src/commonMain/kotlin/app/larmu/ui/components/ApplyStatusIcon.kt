@@ -153,13 +153,15 @@ private fun checkPath(origin: Offset, fraction: Float): Path {
 
 /**
  * css `.st-line`: decorative icon + the state's words, so colour is never the only signal; a [detail] follows as its own
- * quieter text in reading order (copy-diet 3 C: no dot between them).
+ * quieter text in reading order (copy-diet 3 C: no dot between them). [cause] instead of the state's words: the icon and one
+ * line that already says what is wrong (기기 화면: “알람 1개를 예약하지 못했어요”, not “실패 실패 1개”).
  */
 @Composable
-fun ApplyStatusLine(status: ApplyStatus, modifier: Modifier = Modifier, detail: String? = null) {
+fun ApplyStatusLine(status: ApplyStatus, modifier: Modifier = Modifier, detail: String? = null, cause: String? = null) {
     Row(modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         ApplyStatusIcon(status, size = 18.dp, label = null)
-        AppText(stringResource(status.label), style = LocalAppTypography.current.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(550)))
+        AppText(cause ?: stringResource(status.label), if (cause != null) Modifier.weight(1f, fill = false) else Modifier,
+            style = LocalAppTypography.current.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(550)))
         detail?.let {
             AppText(it, Modifier.weight(1f, fill = false).padding(start = 4.dp), style = LocalAppTypography.current.caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight(400)),
                 color = LocalLiveColors.current.ink2)

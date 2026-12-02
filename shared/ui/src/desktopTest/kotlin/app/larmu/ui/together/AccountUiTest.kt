@@ -247,6 +247,18 @@ class AccountUiTest {
         }
     }
 
+    /** 2026-12-02: signed in at the plan's limit (not receiving here) is said at once, with the way to tidy up the devices. */
+    @Test fun signedInAtTheDeviceLimitSaysSoAndLeadsToTheDevices() = withLocale("ko") {
+        val account = Account(SignInResult.Done(emptyList(), receiving = false))
+        val nav = Navigator.start(Route.Together)
+        app(account, nav) {
+            tap("계정으로 시작")
+            assertTrue(has("로그인했어요. 알람 받을 기기가 다 차서 이 기기는 아직 알람을 받지 않아요."))
+            click("기기 정리")
+            assertEquals(Route.Devices, nav.backStack.last().route)
+        }
+    }
+
     /**
      * P0 2026-12-02 (S24+): signing in on a device whose notifications were never asked shows Android's prompt at once — the
      * account's alarms come here next, and nothing rang here before to ask in its context.

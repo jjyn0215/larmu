@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -238,12 +239,14 @@ class SettingsUiTest {
         ), active = 4, limit = 3, webRingerLimit = 1, webSessionLimit = 2))
         val nav = Navigator.start().apply { push(Route.Settings); push(Route.Devices) }
         app(rig, nav) {
-            assertTrue(has("4") && has("/ 3") && has("무료 플랜: 수신 기기 3대, 울림 브라우저 1개, 웹 로그인 2개"))
-            assertTrue(has("현재 4대예요. 추가하려면 3대보다 적게 줄이세요."), "already over the limit: kept, told")
-            assertTrue(has("실패 1개", substring = true))
+            assertTrue(has("4") && has("/ 3"))
+            assertFalse(has("무료 플랜", substring = true), "the count says the limit; no plan line (2026-12-02)")
+            assertTrue(has("알람 받을 기기는 3대까지예요") && has("현재 4대예요. 추가하려면 3대보다 적게 줄이세요."), "already over the limit: kept, told")
+            assertTrue(has("알람 1개를 예약하지 못했어요"), "a problem: the icon and its cause, once")
+            assertFalse(has("실패", substring = true) || has("적용됨", substring = true), "no state words beside it, nothing for a device that is fine")
             onNodeWithContentDescription("Galaxy A40 알람 받기").performScrollTo().performClick()
             waitForIdle()
-            assertTrue(has("알람 받을 기기는 3대까지예요"), "422: turn another one off first")
+            assertTrue(has("안 쓰는 기기를 지우거나 다른 기기의 알람 받기를 꺼 주세요."), "422: remove one or turn one off first")
             click("확인")
             onNodeWithContentDescription("Chrome · Windows에서 보조 울림 끄기").performScrollTo().performClick()
             waitForIdle()
@@ -254,10 +257,58 @@ class SettingsUiTest {
             onNodeWithContentDescription("Pixel 8 알람 받기").performScrollTo().performClick()
             waitForIdle()
             assertTrue(has("Pixel 8은 연결될 때까지 울릴 수 있어요."), "off offline: queued, said")
-            assertTrue(has("꺼짐") && has("연결되면 서버에 알려요"), "its line: off, the server told when connected (two texts)")
+            assertTrue(has("연결되면 서버에 알려요"), "its line: the server told when connected")
         }
         app(Rig(signedIn = false), Navigator.start().apply { push(Route.Devices) }) {
             assertTrue(has("Pixel 8 (이 기기)") && has("다른 기기를 보려면 로그인하세요."))
+        }
+    }
+
+    /**
+     * 2026-12-02 devices cleanup (one phone with a debug and a release app and an earlier installation filled the free 3): rows
+     * say when another device was last seen and, for a name on the list more than once, since when; another device is removed
+     * after a confirmation (online), this one never; at the limit the card says to remove one, and once one is gone this device
+     * can receive.
+     */
+    @Test fun samePhoneTwiceIsToldApartAndAnotherDeviceIsRemoved() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        rig.devices = PreviewDevices(DeviceOverview(true, listOf(
+            DeviceRow("this", "Galaxy S24+", DeviceKind.PHONE, "Android 17", lastSeen = now, current = true, receiving = false, addedAt = Instant.parse("2026-10-23T10:00:00Z")),
+            DeviceRow("dbg", "Galaxy S24+", DeviceKind.PHONE, "Android 17", lastSeen = Instant.parse("2026-10-23T21:58:00Z"), receiving = true, addedAt = Instant.parse("2026-10-20T08:00:00Z")),
+            DeviceRow("old", "Galaxy S24+", DeviceKind.PHONE, "Android 17", lastSeen = Instant.parse("2026-10-22T20:00:00Z"), receiving = true, failedAlarms = 1, addedAt = Instant.parse("2026-10-01T08:00:00Z")),
+            DeviceRow("p8", "Pixel 8", DeviceKind.PHONE, "Android 15", lastSeen = Instant.parse("2026-10-23T21:00:00Z"), receiving = true, addedAt = Instant.parse("2026-09-01T08:00:00Z"), tag = "debug"),
+        ), active = 3, limit = 3))
+        app(rig, Navigator.start().apply { push(Route.Settings); push(Route.Devices) }) {
+            assertTrue(has("Galaxy S24+ (이 기기)"))
+            assertTrue(has("Android 17\n오늘 등록"), "this one: since when, not when it was last seen")
+            assertTrue(has("2분 전 접속", substring = true) && has("어제 접속", substring = true), "another device: last seen, said so")
+            assertEquals(3, onAllNodes(hasText("등록", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size, "only the shared name says since when")
+            assertTrue(has("Android 15 (debug)\n1시간 전 접속"), "a platform tag after the system; a name of its own: no date")
+            assertTrue(has("알람 받을 기기는 3대까지예요") && has("안 쓰는 기기를 지우거나 다른 기기의 알람 받기를 꺼 주세요."), "full: remove one or turn one off")
+            assertTrue(onAllNodesWithContentDescription("Galaxy S24+ 지우기").fetchSemanticsNodes().size == 2, "never this device")
+            onAllNodesWithContentDescription("Galaxy S24+ 지우기")[1].performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(has("기기를 지울까요?") && has("Galaxy S24+에서 로그아웃돼요. 다시 쓰려면 그 기기에서 로그인하세요."))
+            click("취소")
+            assertEquals(emptyList(), rig.devices.removed)
+            rig.devices.online = false
+            rig.online.value = false
+            onAllNodesWithContentDescription("Galaxy S24+ 지우기")[1].performScrollTo().performClick()
+            waitForIdle()
+            click("지우기")
+            assertEquals(emptyList(), rig.devices.removed, "offline: nothing sent")
+            mainClock.advanceTimeBy(6_000)
+            rig.devices.online = true
+            rig.online.value = true
+            onAllNodesWithContentDescription("Galaxy S24+ 지우기")[1].performScrollTo().performClick()
+            waitForIdle()
+            click("지우기")
+            assertEquals(listOf("old"), rig.devices.removed)
+            assertTrue(has("Galaxy S24+에서 로그아웃했어요"))
+            assertFalse(has("알람 1개를 예약하지 못했어요"))
+            onNodeWithText("이 기기에서 알람 받기").performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(rig.devices.state.value!!.devices.first { it.current }.receiving, "a place free: this device receives")
         }
     }
 

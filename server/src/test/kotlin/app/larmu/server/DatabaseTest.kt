@@ -18,7 +18,7 @@ class DatabaseTest {
         val name = Pg.freshDatabase()
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), versions)
             val legacy = db.blockingTx { sqlQuery("SELECT to_regclass('public.outbox') IS NULL") { it.getBoolean(1) } }.single()
             assertTrue(legacy, "M0 skeleton queue is replaced")
             DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { listener ->
@@ -88,7 +88,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), versions)
             val updatedBy = db.blockingTx { sqlQuery("SELECT id::text, updated_by::text FROM alarms") { it.getString(1) to it.getString(2) } }.toMap()
             assertEquals(mapOf(personal to u1, fresh to u2, edited to null, orphan to null), updatedBy)
             val groupRow = db.blockingTx {
@@ -143,7 +143,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), versions)
             assertEquals(listOf("FREE"), db.blockingTx { sqlQuery("SELECT plan FROM users") { it.getString(1) } })
             assertEquals(5, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE alarm_enabled AND revoked_at IS NULL") { it.getInt(1) } }.single())
             assertEquals(0, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE ringer_enabled_at IS NOT NULL") { it.getInt(1) } }.single())
@@ -184,7 +184,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(mapOf("h1" to null, "h2" to "REPLACED_BY_NEW_WEB_SESSION"),
                 db.blockingTx { sqlQuery("SELECT token_hash, revoked_reason FROM sessions") { it.getString(1) to it.getString(2) } }.toMap())
@@ -220,7 +220,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf<Any?>(null, null), db.blockingTx { sqlQuery("SELECT opted_in_at FROM participations") { it.getObject(1) } })
         }
@@ -262,7 +262,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf("2026-10"), db.blockingTx { sqlQuery("SELECT age_policy_version FROM users WHERE id = '$u'") { it.getString(1) } })
             db.blockingTx {
@@ -293,7 +293,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf<Any?>(null, null, null), db.blockingTx { sqlQuery("SELECT rotated_to, rotated_key_hash, rotated_grant FROM sessions") {
                 listOf(it.getObject(1), it.getObject(2), it.getObject(3)) }.single() })

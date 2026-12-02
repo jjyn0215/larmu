@@ -264,7 +264,8 @@ data class AccountEnd(val reason: Reason) {
 }
 
 sealed interface SignInResult {
-    data class Done(val local: List<AlarmItem>) : SignInResult
+    /** [receiving] false: signed in at the plan's alarm-device limit, so this device does not receive (FR-004: nothing removed). */
+    data class Done(val local: List<AlarmItem>, val receiving: Boolean = true) : SignInResult
     data object Cancelled : SignInResult
     data object NeedsConnection : SignInResult
     data object Failed : SignInResult

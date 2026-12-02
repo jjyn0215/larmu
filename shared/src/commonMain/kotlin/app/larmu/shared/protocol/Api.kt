@@ -135,6 +135,12 @@ data class DeviceRegistration(
     val pushEnvironment: String? = null,
     /** G3 (S1-b): human-readable device name (model), 1..40 characters. */
     val displayName: String? = null,
+    /**
+     * The same app on the same phone across a reinstall or a data clear (2026-12-02): an opaque hex digest the client derives
+     * from an app-scoped identifier, 16..128 of `[A-Za-z0-9._-]`. A new [installationId] whose key matches a live device of the
+     * account (same platform) takes that device over instead of adding one. Optional; the server stores only a keyed hash.
+     */
+    val installKey: String? = null,
 )
 
 /** PATCH /devices/{id}. Absent fields stay unchanged; [clearPushToken] removes the delivery address. */

@@ -107,5 +107,7 @@ class Keys(master: ByteArray) {
     val pairing: ByteArray = Crypto.hmac(master, "pairing-token-v1")
     /** U14: AES-GCM of a refreshed session's answer, kept 2 minutes on the old session row for a lost-answer replay. */
     val sessionReplay: ByteArray = Crypto.hmac(master, "session-refresh-replay-v1")
+    /** Devices cleanup (V11): HMAC of userId:install key, so the stored value links nothing across accounts. */
+    val installKey: ByteArray = Crypto.hmac(master, "install-key-v1")
     override fun toString() = "Keys(<redacted>)"
 }
