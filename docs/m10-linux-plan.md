@@ -360,4 +360,6 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | D9 | AppImage 도구를 받아 실행 | 받지 않음: `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 준 도구만 해시 확인 후 실행 | 외부 실행 파일 다운로드를 빌드에서 하지 않음 |
 | D10 | Compose Desktop 기본 의존 | `kotlinx-coroutines-swing` 명시 추가, 경계 검사가 패키지에 있는지 확인 | Compose 1.9는 더 이상 가져오지 않아 Xvfb 스모크에서 창 코루틴이 `Dispatchers.Main` 없음으로 실패 |
 | D11 | deb 의존성 | jpackage 자동 계산 그대로(Debian 이름) | 빌드 JDK가 시스템 라이브러리를 링크. Ubuntu 설치는 실기에서 확인 후 JDK 교체 또는 `Depends` 재작성 결정(남은 이슈) |
+| D12 | Q3 화면 위치 | 공통 UI 경로 대신 `:desktopApp`의 로그인 창(`AccountPort.signIn`이 열고 결과를 기다림), 문구는 ui-contract `app.desk.*` | 공통 화면(Android 승인 화면)과 PC 쪽은 흐름이 달라 데스크톱 포트 안에서 끝냄 |
+| D13 | long-poll 대기 | `wait=20`(계획 25) | 데스크톱 HTTP 요청 제한 30초보다 10초 이상 짧아야 함(Q1 클라이언트 주석) |
 

@@ -124,7 +124,9 @@ class DesktopSync(
     fun stop() { jobs.forEach { it.cancel() }; jobs = emptyList() }
 
     private suspend fun read() {
-        if (graph.store.session.value == null) return
+        val s = graph.store.session.value ?: return
+        // U14: a DESKTOP session is traded for a new one while it still holds (a QR sign-in cannot sign in silently again).
+        if (s.expiresAt - kotlinx.datetime.Clock.System.now() < REFRESH_WITHIN) log("SESSION_REFRESH", mapOf("ok" to graph.account.refreshSession()))
         graph.flush(resume = true)
         val r = graph.fetcher.fetch()
         graph.flush()
@@ -162,6 +164,11 @@ class DesktopSync(
     private suspend fun pollFor(time: Duration) {
         val until = kotlin.time.TimeSource.Monotonic.markNow() + time
         while (until.hasNotPassedNow()) { poke(); withTimeoutOrNull(60.seconds) { delay(60.seconds) } }
+    }
+
+    private companion object {
+        /** Refresh the session when fewer days than this remain (of 90). */
+        val REFRESH_WITHIN = kotlin.time.Duration.parse("7d")
     }
 
     /** Doubling up to a minute, with up to a second of jitter so streams do not reconnect in step. */

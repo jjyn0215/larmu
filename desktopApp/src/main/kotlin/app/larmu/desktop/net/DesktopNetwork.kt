@@ -74,7 +74,7 @@ class DesktopNetwork(
     val outbox: (String) -> OutboxSender = { userId -> senders.getOrPut(userId) { OutboxSender(client, ledger.outbox(userId)) } }
 
     val account = AccountCore({ client }, store, this.tokens, ::facts, ledger, outbox,
-        onEnded = { userId -> onEnded(userId) }, onRevoked = { reason -> ended.value = AccountEnd.of(reason) })
+        onEnded = { userId -> onEnded(userId) }, onRevoked = { reason -> ended.value = AccountEnd.of(reason) }, refreshable = true)
 
     init {
         client = LarmuApi(http, baseUrl, account, allowCleartext = baseUrl.startsWith("http://"))

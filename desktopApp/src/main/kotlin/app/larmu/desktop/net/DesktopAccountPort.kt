@@ -14,13 +14,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 /**
- * The account on the desktop, as Android's AndroidAccountPort: who is signed in comes from the stored session; signing in is the
- * shared [app.larmu.net.AccountCore] with the browser; afterwards [onSignedIn] starts the sync (L9). Alarms made before sign-in
+ * The account on the desktop, as Android's AndroidAccountPort: who is signed in comes from the stored session; signing in opens the
+ * sign-in window (the QR a signed-in phone approves, or Google in the browser, both through the shared [app.larmu.net.AccountCore]); afterwards [onSignedIn] starts the sync (L9). Alarms made before sign-in
  * may move to the account (FR-003).
  */
 class DesktopAccountPort(
     private val network: DesktopNetwork,
     private val tests: DesktopTestRings,
+    /** The sign-in window (QR first, Google below); null signs in with the browser directly. */
+    private val window: app.larmu.desktop.auth.DesktopSignIn? = null,
     private val onSignedIn: () -> Unit = {},
     private val onSent: () -> Unit = {},
 ) : AccountPort {
@@ -32,7 +34,7 @@ class DesktopAccountPort(
 
     override fun acknowledgeEnd() { network.ended.value = null }
 
-    override suspend fun signIn(): SignInResult = when (network.account.signIn(null)) {
+    override suspend fun signIn(): SignInResult = when (window?.signIn() ?: network.account.signIn(null)) {
         is SignIn.Done -> SignInResult.Done(localAlarms()).also { onSignedIn() }
         SignIn.Cancelled -> SignInResult.Cancelled
         SignIn.NoConnection -> SignInResult.NeedsConnection

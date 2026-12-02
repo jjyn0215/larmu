@@ -48,7 +48,7 @@ interface ThisDeviceData {
     fun prefs(): AppPrefs
     /** On the engine thread, after this device's data was deleted: its test marks go and the alarm list is published. */
     fun localDeleted(core: EngineCore)
-    /** The account was deleted from here: what the UI held for it goes (an invite). */
+    /** The account was deleted from here: what the UI held for it goes (an invite, a PC sign-in link). */
     fun accountDeleted()
 }
 
@@ -163,7 +163,7 @@ class AccountRightsPort(
             is ApiResult.Ok -> {
                 network.account.endHere(userId, deleted = true) // nothing will be sent for it again (its session may be a renewed one)
                 exportJob = null; exportFor = null; exportUntil = null
-                device.accountDeleted() // an invite held for it (the UI's, on its thread)
+                device.accountDeleted() // an invite or a PC sign-in link held for it (the UI's, on its thread)
                 RightsResult.Done
             }
             is ApiResult.Failure -> r.rights()

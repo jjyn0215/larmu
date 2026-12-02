@@ -21,6 +21,7 @@
 | Xvfb 창 스모크 | 첫 시도에서 `Dispatchers.Main` 없음 발견(coroutines-swing 누락) → 추가, 경계 검사가 패키지에 있는지 확인. 다시 풀어 실행: 첫 시작 화면 표시(`docs/m10-shots/desktop-first-start-xvfb.png`, Xvfb라 GL 없이 소프트웨어 렌더, 창 장식 없음) |
 | Xvfb 울림 창 스모크 | 버린 HOME에 1회 알람을 심고(`tools` 소스셋 `SeedAlarm`, 패키지 미포함) 풀어놓은 패키지 실행: `ARMED`(IN_PROCESS) → 정시 `TRIGGER`(lateMs 0) → `RING_STARTED`, 울림 창이 메인 창 위 가운데에 항상 위로 뜸(`docs/m10-shots/desktop-today-xvfb.png`, `desktop-ring-window-xvfb.png`). 소리는 LXC에 장치가 없어 `RING_SOUND_FAILED`(정상, 실기 21번) |
 | 트레이 없음 안내 | Xvfb에 창 관리자·xdotool이 없어 실제 닫기는 못 보냄 → `WindowCloseTest`(트레이 없을 때 1회만, 꺼짐이면 종료)와 `NotificationsTest`(사설 버스 가짜 알림 서버에 normal 긴급도 알림 1건)로 대체 |
+| QR 로그인(Q3) | `QrSignInTest`(가짜 서버: 스캔→승인→세션, 거절·410·만료 임박 시 새 QR과 이전 것 취소, 창을 내리면 요청 없음, QR 왕복 해석, 페어링 세션 저장과 `/sessions/refresh` 교체), `SignInShotTest`(로그인 창 두 화면을 디스플레이 없이 그려 `docs/m10-shots/desktop-signin-*.png`) |
 | deb `Depends` | 빌드 호스트(Debian 12 OpenJDK)의 패키지 이름으로 생성됨(`libjpeg62-turbo`, `libasound2`, `libglib2.0-0` 등). Ubuntu 24.04(t64 이름)·22.04에서 `apt install`이 막힐 수 있음 → 실기 1번에서 확인, 해결책은 README M10 한계 |
 
 LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 신호, 실제 Secret Service, 트레이, Wayland, Google 로그인(W1/W2 설정 없음), 서버 왕복. 모두 2절 실기 항목.
@@ -34,7 +35,7 @@ LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 �
 | 1 | 설치/제거 | `sudo apt install ./larmu_*.deb`, 메뉴에 Larmu, `sudo apt remove larmu` 뒤 `~/.local/share/larmu`는 남음 | |
 | 2 | `--self-check` | `/opt/larmu/bin/larmu --self-check` 전부 ok | |
 | 3 | 로그인(Google) | 브라우저가 열리고 돌아온 뒤 계정 이름 표시. W1/W2 설정 필요 | |
-| 4 | 로그인(QR, Q3) | Android 앱 "PC에서 로그인"으로 승인(Q1·Q2·Q3 반영 뒤) | |
+| 4 | 로그인(QR, Q3) | PC 로그인 창의 QR을 Android 앱 "PC에서 로그인"으로 스캔, 숫자 고르고 승인 → PC에 계정 이름 표시. 다른 네트워크 경고, 거절 시 새 QR, "내 계정이 아니에요"로 로그아웃. 서버에 L3·Q1 배포(W4) 필요 | |
 | 5 | 알람 기기 등록 | 웹/Android 기기 목록에 PC가 "PC 앱"으로 보임, 알람 받기 켬 | |
 | 6 | 정시 울림 | 2분 뒤 알람: 울림 창(가운데, 항상 위), 소리, critical 알림(해제/스누즈 버튼) | |
 | 7 | 알림에서 해제/스누즈 | 알림 버튼으로 해제·스누즈, 다른 기기 기록 반영 | |

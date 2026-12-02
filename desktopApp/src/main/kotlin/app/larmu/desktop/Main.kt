@@ -27,6 +27,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.window.Tray
+import app.larmu.desktop.auth.SignInWindow
 import app.larmu.desktop.ring.LarmuMark
 import app.larmu.desktop.ring.RingWindows
 import app.larmu.desktop.ring.contractString
@@ -96,6 +97,7 @@ fun main(args: Array<String>) {
             LaunchedEffect(visible) { if (visible) { window.toFront(); graph.sync.poke() } }
             DesktopAppContent(graph)
         }
+        SignInWindow(graph.signIn, graph.ports, if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY)
         graph.rings?.let { rings ->
             RingWindows(rings, { graph.ringing }, graph.ports, graph.ports.connectivity.online) { graph.settings.prefs.value.theme }
         }

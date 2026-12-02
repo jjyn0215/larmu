@@ -85,6 +85,8 @@ class AccountCore(
     private val outbox: (String) -> OutboxSender,
     private val onEnded: (String) -> Unit = {},
     private val onRevoked: (String?) -> Unit = {},
+    /** M10 U14: DESKTOP sessions trade their token (`POST /sessions/refresh`) when no silent sign-in token can renew them. */
+    private val refreshable: Boolean = false,
 ) : SessionAuth {
     private val renewal = Mutex()
     /** One session change at a time. Never held over the network: a request may get 401 SESSION_REVOKED and end the session. */
@@ -114,7 +116,8 @@ class AccountCore(
         if (now.token != rejected.token) return true // renewed by another request meanwhile
         // s1d4: a renewal does not change receiving — left out, the server keeps its value; only an off this device holds is said.
         val alarmEnabled = if (ledger.receiving(now.userId, now.deviceId) == false) false else null
-        val token = tokens.token(null, interactive = false) as? IdToken.Fresh ?: return false
+        // A QR sign-in has no sign-in identity to renew with (M10): the session's own refresh, while its token still holds.
+        val token = tokens.token(null, interactive = false) as? IdToken.Fresh ?: return refreshable && refresh(now)
         if (now.subject != null && token.subject != null && token.subject != now.subject) return false
         return when (val r = register(token.token, alarmEnabled, expectedUser = now.userId)) {
             is ApiResult.Ok -> {
@@ -179,6 +182,61 @@ class AccountCore(
                 SignIn.Done(store.session.value!!, enrolled)
             }
             is ApiResult.Failure -> failure(first)
+        }
+    }
+
+    /**
+     * QR sign-in (M10 Q3): the DESKTOP session a signed-in phone approved (`POST /pairings/{id}/complete`), kept as a sign-in's —
+     * this device's receiving as the answer says, another account here ended first, the account's alarms ring here from now on,
+     * then its name and masked address read with the new session. It carries no sign-in identity ([SessionStore.Session.subject]
+     * null): it is renewed by [refreshSession].
+     */
+    suspend fun signInWithPairing(login: DeviceLoginResponse): SignIn = withContext(Dispatchers.IO) {
+        ledger.serverReceive(login.session.userId, login.device.deviceId, login.device.alarmEnabled)
+        sessionChange.withLock {
+            store.session.value?.takeIf { it.userId != login.session.userId }?.let { ledger.end(it.userId) }
+            store.save(login.toSession("", null))
+            ledger.start(login.session.userId, store.installationId, login.session.sessionEpoch, login.session.deviceId)
+        }
+        (api().profile() as? ApiResult.Ok)?.value?.let { profile ->
+            profile.displayName.takeIf { it != store.session.value?.displayName }?.let(store::rename)
+            store.setEmail(profile.email)
+        }
+        SignIn.Done(store.session.value!!, enrolled = false)
+    }
+
+    /**
+     * U14 (DESKTOP): trades this session's token for a new one (90 days) while it still holds — the old one ends at once. A lost
+     * answer is asked again with the same key (the server replays it for two minutes). False when it could not: offline, or the
+     * session ended (then it ends here too, as a 401 SESSION_REVOKED does).
+     */
+    suspend fun refreshSession(): Boolean = renewal.withLock {
+        withContext(Dispatchers.IO) { store.session.value?.let { refresh(it) } ?: false }
+    }
+
+    private suspend fun refresh(now: SessionStore.Session): Boolean {
+        val credentials = SessionCredentials(now.token, now.userId)
+        val key = newIdempotencyKey()
+        var answer = api().refreshSession(credentials, key)
+        if (answer is ApiResult.Failure && answer.status == null) answer = api().refreshSession(credentials, key)
+        return when (val r = answer) {
+            is ApiResult.Ok -> {
+                val grant = r.value
+                if (grant.userId != now.userId) return false
+                sessionChange.withLock {
+                    (store.session.value?.token == now.token).also { still ->
+                        if (still) {
+                            store.save(SessionStore.Session(grant.sessionToken, grant.userId, grant.deviceId, grant.sessionEpoch, grant.expiresAt,
+                                now.displayName, now.subject, now.maskedEmail))
+                            if (grant.sessionEpoch != now.epoch) ledger.start(grant.userId, store.installationId, grant.sessionEpoch, grant.deviceId)
+                        }
+                    }
+                }
+            }
+            is ApiResult.Failure -> {
+                if (r.revokedSession) revokedHere(now.token, r.revokeReason)
+                false
+            }
         }
     }
 

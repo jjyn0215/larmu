@@ -17,6 +17,8 @@ import app.larmu.desktop.ui.DesktopEnginePort
 import app.larmu.desktop.ui.DesktopPlatformPorts
 import app.larmu.desktop.ui.PermissionPort
 import app.larmu.client.EventStream
+import app.larmu.desktop.auth.DesktopSignIn
+import app.larmu.desktop.auth.QrSignIn
 import app.larmu.desktop.auth.SecretStore
 import app.larmu.desktop.net.DesktopAccountGraph
 import app.larmu.desktop.net.DesktopAccountPort
@@ -123,6 +125,8 @@ class DesktopGraph(
     val alarms: DesktopAlarmsPort = DesktopAlarmsPort(host, tests, groupNames = ::groupNames, writes = { account.send() })
     val account: DesktopAccountGraph = DesktopAccountGraph(network, memberships) { alarms.refresh(); history.refresh() }
     val sync: DesktopSync = DesktopSync(network.scope, account, EventStream(network.http, baseUrl, network.account), log = { name, fields -> host.log.event(name, fields) })
+    /** Q3: the sign-in window — the QR a signed-in phone approves, Google in the browser below it. */
+    val signIn: DesktopSignIn = DesktopSignIn(network, QrSignIn({ network.api }, network::facts, { network.store.installationId }))
     val enginePort: DesktopEnginePort = DesktopEnginePort(host, tests, readiness::states)
     private val history: app.larmu.desktop.ui.DesktopHistoryPort get() = ports.history
 
@@ -131,7 +135,7 @@ class DesktopGraph(
     val ports: DesktopPlatformPorts = DesktopPlatformPorts(
         host, tests, settings, enginePort, alarms,
         permissions = PermissionPort { check -> fix(check, commands) },
-        account = DesktopAccountPort(network, tests, onSignedIn = { sync.poke() }, onSent = { account.send() }),
+        account = DesktopAccountPort(network, tests, signIn, onSignedIn = { sync.poke() }, onSent = { account.send() }),
         participation = EngineParticipationPort(host.runner(), alarms, ::groupNames),
         groups = AccountGroupsPort(account),
         schedules = AccountGroupSchedulePort(account),
@@ -144,7 +148,7 @@ class DesktopGraph(
                 override fun history(core: EngineCore) = p.history.read(core)
                 override fun prefs() = settings.prefs.value
                 override fun localDeleted(core: EngineCore) { tests.clear(); alarms.publish(core) }
-                override fun accountDeleted() = javax.swing.SwingUtilities.invokeLater { app.larmu.ui.nav.InviteTokens.clear() }
+                override fun accountDeleted() = javax.swing.SwingUtilities.invokeLater { app.larmu.ui.nav.InviteTokens.clear(); app.larmu.ui.nav.PairingTokens.clear() }
             }, signInHost = { null })
         },
     )

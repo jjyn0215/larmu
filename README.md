@@ -847,7 +847,8 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 
 - 구조: 엔진·계정·동기화는 `:shared:engine`, 화면 모델과 서버 포트는 `:shared:appcore`로 옮겨 Android와 같은 코드를 쓴다(복제 없음). 데스크톱 고유는 예약(`WallTimer` 30초 UTC 재판정 + 시계 점프 감지 + logind `PrepareForSleep`), 울림(창·소리·D-Bus critical 알림), 인증, 상주.
 - 원장: `$XDG_DATA_HOME/larmu/larmu.db`(SQLDelight JVM, 스키마 v14 `IN_PROCESS` 예약). 설정 `$XDG_CONFIG_HOME/larmu/settings.properties`, 로그 `$XDG_STATE_HOME/larmu/engine.log`(PII 없음).
-- 로그인: Google 브라우저(PKCE S256 + loopback `127.0.0.1:<임의 포트>`) → Identity Toolkit → `POST /devices`(DESKTOP, NATIVE 세션). 갱신은 Firebase refresh token(브라우저 없음). 저장은 Secret Service, 없으면 600 파일. QR 로그인(Q3)은 Q1 병합 뒤.
+- 로그인: Google 브라우저(PKCE S256 + loopback `127.0.0.1:<임의 포트>`) → Identity Toolkit → `POST /devices`(DESKTOP, NATIVE 세션). 갱신은 Firebase refresh token(브라우저 없음). 저장은 Secret Service, 없으면 600 파일.
+  QR 로그인(Q3, 기본): 로그인 창이 QR과 큰 숫자, 남은 시간 막대를 보이고 로그인된 Android가 스캔·승인하면 DESKTOP 세션을 받는다(`/pairings`, 대기 20초 long-poll, 거절·만료·만료 10초 전에는 새 QR, 창을 내리면 대기 중단). 아래 "Google로 로그인". QR 로그인 뒤 계정 이름과 가린 이메일, "내 계정이 아니에요"(즉시 로그아웃). QR 세션은 만료 7일 전부터 `/sessions/refresh`로 교체(U14).
   빌드 설정: `desktopApp/local.properties` 또는 Gradle 속성 `larmuDesktopClientId`, `larmuDesktopClientSecret`, `larmuFirebaseApiKey`, `larmuApiBaseUrl`(W1, W2). 저장소에 넣지 않는다.
   개발: `./gradlew :desktopApp:run -PlarmuDevAuth=true -PlarmuApiBaseUrl=http://<dev 서버>/api/v1`(dev 소스셋, 패키지 제외).
 - 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.

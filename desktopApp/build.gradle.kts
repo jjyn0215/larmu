@@ -86,6 +86,7 @@ sourceSets.test { runtimeClasspath += dev.output; compileClasspath += dev.output
 
 tasks.test {
     maxHeapSize = "1g"
+    systemProperty("larmu.shots", layout.buildDirectory.dir("shots").get().asFile.absolutePath)
     systemProperty("java.awt.headless", "true")
     timeout.set(Duration.ofMinutes(20))
 }
