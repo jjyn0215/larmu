@@ -67,7 +67,7 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
    나오지 않아 두지 않는다. Compose MP는 없는 범주를 `other`로 고른다(UiContractResourcesTest).
 5. 언어 이름: 언어마다 `lang.<id>`(그 언어의 이름, 계정 화면)와 `lang.native.<id>`(언어 목록 한 줄: 자국어 이름 + 괄호 안에 UI 언어로 쓴 이름, 그 언어 자신은 이름만)가 strings.json에 있어야 한다.
    번역 파일에서 자기 언어의 `lang.native.<id>`는 자국어 이름만 쓴다(`日本語`).
-6. 엔진 문자열(`androidApp/src/main/res/values-<android>/strings.xml`, 알림·울림 Activity 26개)은 공개 커밋에서 더한다. draft인데 디렉터리가 있으면 검사가 실패한다(시스템 언어가 그 언어인 사람에게 바로 보이므로).
+6. 엔진 문자열(`androidApp/src/main/res/values-<android>/strings.xml`, 알림·울림 Activity 27개)은 공개 커밋에서 더한다. draft인데 디렉터리가 있으면 검사가 실패한다(시스템 언어가 그 언어인 사람에게 바로 보이므로).
    공개 언어는 `values/`와 같은 이름을 모두 가져야 한다(`app_name`처럼 `translatable="false"`는 제외). `xml/locales_config.xml`은 공개 언어의 적용 태그(`LanguageTags.platformTag(id, "")`, 예: `zh-Hant-TW`)다.
 7. 중국어(원칙: 틀린 문자 체계를 보이느니 en): Compose MP 리소스에 script 한정자가 없다.
    - 디렉터리: zh-Hans는 `values-zh-rCN`·`-rSG`, zh-Hant는 `values-zh-rTW`·`-rHK`·`-rMO`이고, 지역 없는 `values-zh`는 없다.

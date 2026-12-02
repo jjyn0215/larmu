@@ -267,9 +267,11 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
         }
     }
 
+    /** A one-time alarm whose ring is behind it opens off, as 오늘 shows it: editing it does not switch it on (FR-001, DI-05 review). */
     override suspend fun editable(alarmId: String): AlarmEdit? = onEngine { core ->
         core.localAlarm(alarmId)?.let { a ->
-            AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule, a.mode.style(), a.snoozeMinutes, a.sound,
+            val rule = a.definition.schedule.rule.let { if (a.spent) it.copy(enabled = false) else it }
+            AlarmEdit(a.definition.id, a.definition.title, rule, a.mode.style(), a.snoozeMinutes, a.sound,
                 core.deviceSound(alarmId)?.let { DeviceSoundChoice(it.uri, it.title, it.missing) })
         }
     }
@@ -329,7 +331,7 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         time = rule.localTime,
         weekdays = rule.weekdays,
         zoneId = rule.zoneId,
-        enabled = rule.enabled,
+        enabled = rule.enabled && !spent, // a one-time alarm whose one ring is behind it shows off (DI-05)
         group = definition.groupId?.let { AlarmGroupRef(it, "") },
         participating = optedIn,
         dismissScope = dismissScope,

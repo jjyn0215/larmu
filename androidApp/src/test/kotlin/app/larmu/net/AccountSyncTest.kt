@@ -240,7 +240,8 @@ class AccountSyncTest {
 
     private fun gymAt(revision: Long, time: LocalTime, version: Long = 1, title: String = "Gym") = AlarmDefinitionDto(alarm, AlarmScope.PERSONAL, user, null, title, revision,
         ScheduleDto(version, Instant.parse("2026-10-01T00:00:00Z").plus(kotlin.time.Duration.parse("${version}d")), time, 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true))
-    private fun alarmDto(d: AlarmDefinitionDto) = ProtocolJson.strict.encodeToString(app.larmu.shared.protocol.AlarmDto.serializer(), app.larmu.shared.protocol.AlarmDto(d, canEdit = true))
+    private fun alarmDto(d: AlarmDefinitionDto, participation: app.larmu.shared.protocol.ParticipationDto? = null) =
+        ProtocolJson.strict.encodeToString(app.larmu.shared.protocol.AlarmDto.serializer(), app.larmu.shared.protocol.AlarmDto(d, participation, canEdit = true))
     private fun state() = EngineHost.get(context).withLedger { l -> l!!.loadRecord(ns, alarm)!!.let { it.revision to it.definition!!.schedule.rule.localTime } }
     private suspend fun <T> until(what: String = "", read: () -> T?): T {
         val end = System.currentTimeMillis() + 10_000
@@ -316,8 +317,9 @@ class AccountSyncTest {
     // ---------------- I3-5: group schedule drafts and the comparison ----------------
 
     private val studyId = "00000000-0000-4000-8000-0000000a1a44"
-    private fun study(revision: Long, time: LocalTime = LocalTime(7, 0), title: String = "Study") = AlarmDefinitionDto(studyId, AlarmScope.GROUP, null, group, title, revision,
-        ScheduleDto(1, Instant.parse("2026-10-01T00:00:00Z"), time, 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true))
+    /** A later [scheduleVersion] takes effect a day later each (the shared reducer keeps the versions in effectiveAt order). */
+    private fun study(revision: Long, time: LocalTime = LocalTime(7, 0), title: String = "Study", scheduleVersion: Long = 1) = AlarmDefinitionDto(studyId, AlarmScope.GROUP, null, group, title, revision,
+        ScheduleDto(scheduleVersion, Instant.fromEpochMilliseconds(Instant.parse("2026-10-01T00:00:00Z").toEpochMilliseconds() + (scheduleVersion - 1) * 86_400_000), time, 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true))
     private fun content(time: LocalTime, title: String = "Study") = app.larmu.shared.domain.DraftContent(title,
         app.larmu.shared.domain.ScheduleRule(time, app.larmu.shared.domain.WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date))
     private fun ledgerDraft() = EngineHost.get(context).withLedger { it!!.draft(ns, studyId) }
@@ -404,6 +406,199 @@ class AccountSyncTest {
         val again = engine.call { it.comparison(studyId) }!!
         assertEquals(Triple(4L, LocalTime(7, 0), LocalTime(6, 15)), Triple(again.draft.baseRevision, again.draft.base!!.rule.localTime, again.draft.draft.rule.localTime))
         assertEquals(2, server.seen.count { it.method == "PATCH" && it.body.contains(""""baseRevision":"4"""") })
+    }
+
+    // ---------------- 2026-12-02: a group alarm saved here is on 오늘 at once ----------------
+
+    /** The group alarm [d] as the server logs it for this account (it is not pushed to the device that made it: the sync reads it). */
+    private fun upsert(d: AlarmDefinitionDto, seq: Long) = ProtocolCodec.encodeEnvelope(Envelope(ProtocolCodec.SCHEMA_VERSION,
+        "11111111-1111-4111-8111-0000000005%02d".format(seq), MessageType.ALARM_UPSERT.channel, MessageType.ALARM_UPSERT, OccurrenceId.PLAN_ALGORITHM_VERSION,
+        emptyList(), user, device, 3, group, 5, d.alarmId, d.revision, seq, issuedAt = Clock.System.now(), payload = ProtocolCodec.encodePayload(app.larmu.shared.protocol.AlarmUpsert(d))))
+
+    /** 오늘 as the screen has it: the list the alarms port published, once what was queued on the engine thread has run. */
+    private fun today(): List<app.larmu.ui.platform.AlarmItem> {
+        EngineHost.get(context).call { }
+        return app.larmu.ui.AndroidAlarmsPort.get(context).alarms.value.orEmpty()
+    }
+
+    /** A sync as the app runs it ([AndroidNetwork.Graph.sync]): the fetch, then what it changed published to 오늘. */
+    private suspend fun fetched(net: AndroidNetwork.Graph) = net.fetcher.fetch().also { net.shown() }
+
+    /** s1-verification 3.1: what a `POST /sync/acks` says this device applied of [id]. */
+    private fun says(id: String, revision: Long) = """"alarms":[{"alarmId":"$id","appliedRevision":"$revision"}]"""
+    private fun reports(server: Server) = synchronized(server.seen) { server.seen.filter { it.path == "/sync/acks" }.map { it.body } }
+
+    /** Where this phone is armed for the account (local times of the OS reservations). */
+    private fun armedAt() = EngineHost.get(context).withLedger { l -> l!!.reservations(ns).map { Instant.fromEpochMilliseconds(it.trigger_at_ms).toLocalDateTime(zone).time }.toSet() }
+
+    /**
+     * 2026-12-02 (S24+): a new group alarm made here reached 오늘 only when the app was opened again — the server does not push a
+     * change to the device that made it, and its answer was not taken here. Now the answer is taken at once (no sync asked for);
+     * the sync's copy of it and a snapshot later leave one card.
+     */
+    @Test fun aNewGroupAlarmIsOnTodayAtOnceAndOnceAfterTheSync() = runBlocking {
+        var made = false
+        var snapshots = 0
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(if (++snapshots == 1) 40 else 42, if (made) listOf(SnapshotAlarm(study(1), versions = emptyList())) else emptyList()))
+                s.path == "/sync" && !made -> json(page(40))
+                s.path == "/sync" && s.query.startsWith("cursor=40") -> json(page(41, upsert(study(1), 41)))
+                s.path == "/sync" && s.query.startsWith("cursor=41") -> json(page(42, hint(SyncFetchReason.RESYNC, 42)))
+                s.path == "/sync" -> json(page(42))
+                s.method == "POST" && s.path == "/alarms" -> { made = true; json(alarmDto(study(1)), 201) }
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        fetched(net)
+        assertTrue(today().none { it.id == studyId })
+        val asked = synchronized(server.seen) { server.seen.size }
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Saved(studyId, 1), net.schedules.save(null, group, content(LocalTime(7, 0)), 0))
+        val card = today().filter { it.id == studyId }
+        assertEquals(listOf(Triple("Study", LocalTime(7, 0), group)), card.map { Triple(it.title, it.time, it.group?.id) }, "on 오늘 at once, the app not opened again")
+        assertEquals(false, card.single().participating, "its maker has not joined it (edit.groupHint)")
+        net.flush()
+        val after = synchronized(server.seen) { server.seen.drop(asked) }
+        assertEquals(listOf("/alarms", "/sync/acks"), after.map { it.path }, "no sync asked for: the answer is taken here and reported at once (3.1)")
+        assertTrue(after.last().body.contains(says(studyId, 1)), after.last().body)
+        fetched(net)
+        assertEquals(1, today().count { it.id == studyId }, "the sync's copy (the same revision): still one card")
+        assertEquals(42L, assertIs<SyncFetcher.Result.Done>(fetched(net), "the resync: a snapshot again").cursor)
+        assertEquals(2, snapshots)
+        assertEquals(1, today().count { it.id == studyId }, "a snapshot (the app opened again): still one card")
+    }
+
+    /** The same for a change of the group's schedule saved here: 오늘 has the new time at once, not after the next sync. */
+    @Test fun aGroupScheduleChangeSavedHereIsOnTodayAtOnce() = runBlocking {
+        var patched = false
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                s.path == "/sync" && s.query.startsWith("cursor=40") && patched -> json(page(41, upsert(study(5, LocalTime(6, 0), scheduleVersion = 2), 41)))
+                s.path == "/sync" -> json(page(if (patched) 41 else 40))
+                s.method == "PATCH" && s.path == "/alarms/$studyId" -> { patched = true; json(alarmDto(study(5, LocalTime(6, 0), scheduleVersion = 2))) }
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        fetched(net)
+        assertEquals(listOf(LocalTime(7, 0)), today().filter { it.id == studyId }.map { it.time })
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Saved(studyId, 5), net.schedules.save(studyId, group, content(LocalTime(6, 0)), 4, base = content(LocalTime(7, 0))))
+        assertEquals(listOf(LocalTime(6, 0)), today().filter { it.id == studyId }.map { it.time }, "the new time at once")
+        assertEquals(5L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId)!!.revision })
+        net.flush()
+        assertEquals(1, reports(server).count { it.contains(says(studyId, 5)) }, "reported at once (3.1)")
+        fetched(net)
+        assertEquals(listOf(LocalTime(6, 0)), today().filter { it.id == studyId }.map { it.time }, "the sync's copy: one card, the same")
+    }
+
+    /** Joined (it rings here): a change of the schedule saved here is armed at the new time at once, not after the next sync. */
+    @Test fun aJoinedGroupAlarmChangedHereIsArmedAtTheNewTimeAtOnce() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(studyAlarm(true, 1))))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PATCH" && s.path == "/alarms/$studyId" -> json(alarmDto(study(5, LocalTime(6, 0), scheduleVersion = 2), participation(true, 1)))
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        fetched(net)
+        assertEquals(setOf(LocalTime(7, 0)), armedAt(), "joined: armed here")
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Saved(studyId, 5), net.schedules.save(studyId, group, content(LocalTime(6, 0)), 4, base = content(LocalTime(7, 0))))
+        assertEquals(setOf(LocalTime(6, 0)), armedAt(), "the new time armed at once")
+        assertEquals(true, today().single { it.id == studyId }.participating)
+    }
+
+    /** Joined but not ringing on this phone (its binding off): the answer carries no binding — still not armed here. */
+    @Test fun aJoinedAlarmOffOnThisPhoneStaysOffWhenChangedHere() = runBlocking {
+        val off = SnapshotAlarm(study(4), versions = emptyList(), participation = participation(true, 1), binding = app.larmu.shared.protocol.BindingDto(device, studyId, false, 1))
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(off)))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PATCH" && s.path == "/alarms/$studyId" -> json(alarmDto(study(5, LocalTime(6, 0), scheduleVersion = 2), participation(true, 1)))
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        fetched(net)
+        assertTrue(armedAt().isEmpty(), "off on this phone")
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Saved(studyId, 5), net.schedules.save(studyId, group, content(LocalTime(6, 0)), 4, base = content(LocalTime(7, 0))))
+        assertTrue(armedAt().isEmpty(), "still off here")
+        assertEquals(false, EngineHost.get(context).withLedger { it!!.deviceSetting(ns, studyId)?.enabled }, "the binding kept")
+        assertEquals(listOf(LocalTime(6, 0)), today().filter { it.id == studyId }.map { it.time })
+    }
+
+    /** [meanwhile] happens here while the PATCH is on its way (a change elsewhere pushed, a sign-out); then its answer, revision 5, comes. */
+    private fun taken(change: app.larmu.sync.AccountChange) = { EngineHost.get(context).call { it.applyAccountChange(user, "11111111-1111-4111-8111-000000000699", change) }; Unit }
+
+    private suspend fun savedAfter(meanwhile: () -> Unit): Pair<AndroidNetwork.Graph, Server> {
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                s.path == "/sync" -> json(page(40))
+                s.method == "PATCH" && s.path == "/alarms/$studyId" -> {
+                    meanwhile()
+                    json(alarmDto(study(5, LocalTime(6, 0), scheduleVersion = 2)))
+                }
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        fetched(net)
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Saved(studyId, 5), net.schedules.save(studyId, group, content(LocalTime(6, 0)), 4, base = content(LocalTime(7, 0))))
+        net.flush()
+        return net to server
+    }
+
+    /** A newer revision taken while the save was on its way: the answer (older, STALE) does not undo it, nor is it reported. */
+    @Test fun aNewerRevisionTakenMeanwhileStaysAndTheAnswerIsNotReported() = runBlocking {
+        val (_, server) = savedAfter(taken(app.larmu.sync.AccountChange.AlarmUpserted(app.larmu.sync.ServerAlarm(study(6, LocalTime(5, 0), scheduleVersion = 3).toDomain()))))
+        assertEquals(listOf(LocalTime(5, 0)), today().filter { it.id == studyId }.map { it.time }, "the newer one stays")
+        assertEquals(6L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId)!!.revision })
+        assertTrue(reports(server).none { it.contains(""""alarmId":"$studyId","appliedRevision":"5"""") }, "revision 5 is not what this phone holds")
+    }
+
+    /** Deleted elsewhere while the save was on its way: the answer (REJECTED, gone) does not bring it back, nor is it reported. */
+    @Test fun aTombstoneTakenMeanwhileStaysAndTheAnswerIsNotReported() = runBlocking {
+        val (_, server) = savedAfter(taken(app.larmu.sync.AccountChange.AlarmDeleted(studyId, 6, Clock.System.now())))
+        assertTrue(today().none { it.id == studyId }, "gone stays gone")
+        assertTrue(EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId)!!.isTombstoned })
+        assertTrue(reports(server).none { it.contains(""""alarmId":"$studyId","appliedRevision":"5"""") })
+    }
+
+    /**
+     * Signed out and in again while the save was on its way (the session of epoch 3 that sent it is over, epoch 4 here now): the
+     * answer is the server's all the same, but no report goes for it under the new session (3.1: the session that sent it only).
+     */
+    @Test fun anAnswerComingAfterTheSessionChangedIsNotReported() = runBlocking {
+        val (_, server) = savedAfter {
+            val ledger = AccountLedger(context)
+            ledger.end(user)
+            ledger.start(user, SessionStore.get(context).installationId, 4, device)
+        }
+        assertEquals(4L, EngineHost.get(context).withLedger { it!!.session(ns)!!.session_epoch }, "the new session")
+        assertTrue(reports(server).none { it.contains(""""alarmId":"$studyId","appliedRevision":"5"""") }, "nothing reported for the old session's answer")
+    }
+
+    /** An answer this version cannot read as an alarm: saved all the same (the server has it), not shown and not reported. */
+    @Test fun anAnswerNotReadAsAnAlarmIsSavedAndNotReported() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, emptyList()))
+                s.path == "/sync" -> json(page(40))
+                s.method == "POST" && s.path == "/alarms" -> json(alarmDto(study(1)).replace(studyId, "a-1"), 201)
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        fetched(net)
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Saved("a-1", 1), net.schedules.save(null, group, content(LocalTime(7, 0)), 0))
+        assertTrue(today().none { it.title == "Study" }, "not taken here: the next sync brings it")
+        net.flush()
+        assertTrue(reports(server).isEmpty(), "nothing reported")
     }
 
     /** Design `acct`: only the masked address is ever kept (no raw address on disk), and it goes with the session. */
@@ -766,5 +961,98 @@ class AccountSyncTest {
         assertEquals(listOf(true to 1L, false to 2L), sent.map { it.optedIn to it.baseRevision }, "the save, then the leave on its answer")
         assertEquals(10, sent.first().snoozeMinutes)
         assertEquals(0, EngineHost.get(context).withLedger { it!!.logoutWarning(ns).optOuts.toInt() }, "nothing of it left to send")
+    }
+
+    // ---------------- DI-10 (2026-12-02): an account that ends here leaves 오늘 at once ----------------
+
+    private val other = "00000000-0000-4000-8000-0000000000bb"
+
+    /** Every way the account ends here answered: the sync, a sign-out's revocation, a deletion, a request whose session was ended elsewhere. */
+    private fun endingServer() = Server { s ->
+        when (s.path) {
+            "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(gymAt(2, inHours(2)), versions = emptyList()))))
+            "/sync" -> json(page(40))
+            "/sessions/revoke" -> respond("", HttpStatusCode.NoContent)
+            "/account/deletion" -> json("""{"jobId":"del-1","status":"ACCEPTED","statusToken":"st","acceptedAt":"2026-10-25T10:00:00Z"}""", 202)
+            "/account/profile" -> json("""{"code":"SESSION_REVOKED","messageKey":"x","requestId":"r","reason":"REMOTE_SIGN_OUT"}""", 401)
+            else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+        }
+    }
+
+    /** The time of day [h] hours from now (both test alarms ring every day: the nearer one is the head, whatever the time now). */
+    private fun inHours(h: Int) = Clock.System.now().plus(kotlin.time.Duration.parse("${h}h")).toLocalDateTime(zone).time.let { LocalTime(it.hour, it.minute) }
+
+    /** The head of 오늘 (A2 `heroOf`): the alarm that rings next. */
+    private fun head(items: List<app.larmu.ui.platform.AlarmItem>) = items.filter { it.next != null }.minByOrNull { it.next!!.at }?.id
+
+    /**
+     * 오늘 as the app shows it once synced: the account's Gym two hours from now (armed here, the head) and one made on this phone
+     * only, four hours from now. The local one's ID.
+     */
+    private suspend fun bothOnToday(net: AndroidNetwork.Graph): String {
+        val local = EngineHost.get(context).call {
+            it.createLocalAlarm(app.larmu.engine.EngineCore.NewAlarm("Local", app.larmu.shared.domain.ScheduleRule(inHours(4),
+                app.larmu.shared.domain.WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date)))
+        }!!
+        fetched(net)
+        assertEquals(setOf(alarm, local), today().map { it.id }.toSet())
+        assertEquals(alarm, head(today()), "the account's alarm rings next")
+        assertTrue(reserved() > 0)
+        return local
+    }
+
+    /** Right after the account ended, with nothing asked of the screen (DI-10: until the app came to the front again). */
+    private fun onlyLocalLeft(local: String, how: String) {
+        assertEquals(listOf(local), today().map { it.id }, "$how: the account's alarm is off 오늘 at once")
+        assertEquals(local, head(today()), "$how: the head is the next ring this phone still has")
+        assertEquals(0, reserved(), "$how: nothing of the account is armed")
+    }
+
+    /** DI-10 (S24+, WayDroid; F6-02): signed out, 오늘 and its head kept the account's alarm until the app came back from home. */
+    @Test fun aSignOutTakesTheAccountsAlarmsOffTodayAtOnce() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        net.account.signOut()
+        assertNull(net.store.session.value)
+        onlyLocalLeft(local, "signed out")
+    }
+
+    /** The same when the session was ended elsewhere (F6-09: a 401 SESSION_REVOKED, signed out from the web). */
+    @Test fun aSessionEndedElsewhereTakesTheAccountsAlarmsOffTodayAtOnce() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        assertTrue(assertIs<app.larmu.client.ApiResult.Failure>(net.api.profile()).revokedSession)
+        assertNull(net.store.session.value)
+        onlyLocalLeft(local, "ended elsewhere")
+    }
+
+    /** And when the account is deleted from this phone (계정 삭제 accepted: the account ends here). */
+    @Test fun aDeletionTakesTheAccountsAlarmsOffTodayAtOnce() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val files = object : app.larmu.ui.platform.FileSavePort { override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray) = true }
+        val port = app.larmu.ui.AndroidRightsPort(activity, files, app.larmu.ui.AndroidHistoryPort(context), net, pollEvery = kotlin.time.Duration.ZERO)
+        assertEquals(app.larmu.ui.platform.RightsResult.Done, port.requestDeletion(emptyMap()))
+        assertNull(net.store.session.value)
+        onlyLocalLeft(local, "deleted")
+    }
+
+    /** Another account signed in here (A→B): A's alarms leave 오늘 with its namespace, before B's sync brings B's. */
+    @Test fun anotherAccountTakesTheFirstAccountsAlarmsOffTodayAtOnce() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        net.store.save(SessionStore.Session("s-2", other, device, 1, Instant.parse("2027-01-01T00:00:00Z"), "민준"))
+        net.ledger.start(other, net.store.installationId, 1, device)
+        onlyLocalLeft(local, "another account")
+    }
+
+    /** At start, a session ended while the engine did not hear of it (a crash in between) is ended there — and 오늘 says so. */
+    @Test fun anAccountEndedAtStartLeavesToday() = runBlocking {
+        val net = signedIn(endingServer())
+        val local = bothOnToday(net)
+        net.store.clear(false)
+        net.account.align()
+        onlyLocalLeft(local, "aligned at start")
     }
 }

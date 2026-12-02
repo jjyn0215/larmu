@@ -1,8 +1,10 @@
 package app.larmu.engine
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -30,6 +32,10 @@ import app.larmu.shared.domain.AlarmSound
  * the wake lock together. Vibrate-only mode plays no audio at all (no silent loop). Sound-only mode vibrates only while
  * its sound cannot be heard ([AudioPolicy.haptics]: in a call, at alarm volume 0, nothing playing). With several rings at
  * once the outputs are their union: audio while one wants sound, vibration while one wants it.
+ *
+ * The screen going off (power button) does not stop a ring (D1), but the system ends an app's vibration then (DI-09, S24+
+ * Android 17: `cancelled_by_screen_off` while the sound went on): it is started again right after ([restartVibration]).
+ * While the ringing screen is in front its notification stays quiet ([RingScreenPresence], DI-01).
  */
 class AlarmRingingService : Service() {
     private class Active(val request: RingRequest, val timeout: Runnable)
@@ -46,6 +52,10 @@ class AlarmRingingService : Service() {
     /** No sound source played (AUDIO_FAILED); reset when the audio is released. */
     private var audioFailed = false
     private var haptics = AudioPolicy.Haptics.NONE
+    /** The waveform vibrating now (null: none); what [restartVibration] starts again. */
+    private var vibration: LongArray? = null
+    /** Which channel the ringing notification was last posted on ([RingScreenPresence]); null before the first post. */
+    private var postedShown: Boolean? = null
     private var wake: PowerManager.WakeLock? = null
     private var foregroundType = -1
     private val log: EngineLog get() = AndroidEngineLog
@@ -55,6 +65,10 @@ class AlarmRingingService : Service() {
     override fun onCreate() {
         super.onCreate()
         current = this
+        // A system broadcast: delivered with RECEIVER_NOT_EXPORTED too (only other apps are kept out).
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(screenOff, filter, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenOff, filter)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -102,10 +116,10 @@ class AlarmRingingService : Service() {
         val plan = RingingPolicy.fgsPlan(caps.sdkInt, mode, caps.exactAlarm)
         val type = plan?.type ?: RingingPolicy.fgsPlan(caps.sdkInt, mode, exactAlarmAllowed = true)!!.type
         return try {
-            val notification = runCatching { RingingNotifications.ringing(this, request, active.size + 1) }
-                .getOrElse { RingingNotifications.minimal(this) }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notification, type)
-            else startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notification)
+            val notice = notice(request, active.size + 1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notice.notification, type)
+            else startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notice.notification)
+            posted(notice)
             if (type != foregroundType) log.event("FGS_STARTED", "occurrenceId" to request.occurrenceId, "requestedType" to type,
                 "actualType" to (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) foregroundServiceType else null), "sdk" to caps.sdkInt,
                 "policyType" to plan?.type)
@@ -135,7 +149,7 @@ class AlarmRingingService : Service() {
         updateHaptics()
         if (request.mode.sound) startAudio()
         log.event("RING_OUTPUTS", "occurrenceId" to request.occurrenceId, "mode" to request.mode.name, "remainingMs" to remaining,
-            "hasVibrator" to vibrator?.hasVibrator(), "active" to active.size)
+            "hasVibrator" to vibrator?.hasVibrator(), "haptics" to haptics.name, "screenShown" to postedShown, "active" to active.size)
         // PRD 7.3 실행 보고: RINGING now and every 20 s while this ring lasts (the account's occurrences only).
         RingReports.get(this).started(request)
         // MainActivity takes every ring itself (RingingEntry): only the app's other screens (debug ones) are switched from here.
@@ -159,8 +173,46 @@ class AlarmRingingService : Service() {
         val latest = active.values.last().request
         if (active.values.none { it.request.mode.sound }) releaseAudio()
         updateHaptics()
-        getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, RingingNotifications.ringing(this, latest, active.size))
+        val notice = notice(latest, active.size)
+        getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, notice.notification)
+        posted(notice)
     }
+
+    /**
+     * The ringing screen came to the front or left it ([RingScreenPresence], DI-01): the same notification again on the channel
+     * that fits — quiet under the screen (a heads-up showing goes down), loud again once it is gone (heads-up where the system
+     * allows; the full-screen intent only ever fires on the first post). Main thread.
+     */
+    fun ringScreenChanged(reason: String) {
+        if (active.isEmpty()) return
+        val presence = RingScreenPresence.at()
+        if (presence.shown == postedShown) return
+        val latest = active.values.last().request
+        val notice = notice(latest, active.size, presence)
+        getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, notice.notification)
+        posted(notice)
+        log.event("RING_NOTICE", "shown" to notice.shown, "reason" to reason, "occurrenceId" to latest.occurrenceId)
+    }
+
+    /** A ringing notification, the channel it goes on and how long the screen is still awaited ([RingScreenPresence.State]). */
+    private class Notice(val notification: android.app.Notification, val shown: Boolean, val awaitingMs: Long)
+
+    /** The notification for [presence] (one judgment); the minimal one, on the loud channel, when the full one cannot be built. */
+    private fun notice(request: RingRequest, count: Int, presence: RingScreenPresence.State = RingScreenPresence.at()): Notice =
+        runCatching { Notice(RingingNotifications.ringing(this, request, count, presence.shown), presence.shown, presence.awaitingMs) }
+            .getOrElse { Notice(RingingNotifications.minimal(this), shown = false, awaitingMs = 0) }
+
+    /**
+     * Records the channel [notice] went out on — only once it is posted (review 2026-12-02). Quiet only because the screen is
+     * on its way: judged again when that wait is over.
+     */
+    private fun posted(notice: Notice) {
+        postedShown = notice.shown
+        handler.removeCallbacks(openingOver)
+        if (notice.shown && notice.awaitingMs > 0) handler.postDelayed(openingOver, notice.awaitingMs + 1)
+    }
+
+    private val openingOver = Runnable { ringScreenChanged("SCREEN_NOT_OPENED") }
 
     /** Releases every output together and records what was actually held, so cleanup evidence is not hard-coded. */
     private fun finishService() {
@@ -202,15 +254,40 @@ class AlarmRingingService : Service() {
         val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) getSystemService(VibratorManager::class.java).defaultVibrator
             else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
         vibrator = device
+        vibration = pattern
         val effect = VibrationEffect.createWaveform(pattern, 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) device.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
         else @Suppress("DEPRECATION") device.vibrate(effect, ALARM_ATTRIBUTES)
     }
 
     private fun releaseVibration() {
+        handler.removeCallbacks(restartVibration)
         vibrator?.cancel()
         vibrator = null
+        vibration = null
         haptics = AudioPolicy.Haptics.NONE
+    }
+
+    /**
+     * DI-09: when the screen goes off by the user (power button) the vibrator service cancels every vibration of an app
+     * (`cancelled_by_screen_off`), USAGE_ALARM included; only system vibrations of touch-like usages are spared, and no public
+     * attribute or flag changes that (AOSP VibrationSettings.shouldCancelVibrationOnScreenOff; FLAG_BYPASS_INTERRUPTION_POLICY
+     * is about Do Not Disturb). Android 13+ spares a vibration that began after the screen went off (and screen-offs by timeout);
+     * Android 10–12L cancel whatever runs when their own SCREEN_OFF receiver runs. So the same waveform starts again a moment
+     * after the broadcast: after the system's cancel on every version, and later than the screen-off on Android 13+.
+     */
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_SCREEN_OFF || vibration == null) return
+            handler.removeCallbacks(restartVibration)
+            handler.postDelayed(restartVibration, SCREEN_OFF_RESTART_MS)
+        }
+    }
+
+    private val restartVibration = Runnable {
+        val pattern = vibration ?: return@Runnable
+        startVibration(pattern)
+        log.event("VIBRATION_RESTARTED", "reason" to "SCREEN_OFF", "haptics" to haptics.name, "active" to active.size, "sdk" to Build.VERSION.SDK_INT)
     }
 
     private val soundActive get() = active.values.any { it.request.mode.sound }
@@ -354,6 +431,7 @@ class AlarmRingingService : Service() {
     private fun releaseOutputs() {
         handler.removeCallbacksAndMessages(null)
         active.clear()
+        postedShown = null
         releaseVibration()
         releaseAudio()
         wake?.let { if (it.isHeld) it.release() }
@@ -366,6 +444,7 @@ class AlarmRingingService : Service() {
             RingReports.get(this).dropAll() // nothing rings here any more: no beat may say otherwise
         }
         releaseOutputs()
+        runCatching { unregisterReceiver(screenOff) }
         if (current === this) current = null
         super.onDestroy()
     }
@@ -374,6 +453,8 @@ class AlarmRingingService : Service() {
         @Volatile var current: AlarmRingingService? = null
             private set
         private const val WAKE_MARGIN_MS = 5_000L
+        /** After SCREEN_OFF: past the system's own cancel (its receiver, in system_server), a short gap in the 0.8 s / 0.6 s waveform. */
+        const val SCREEN_OFF_RESTART_MS = 400L
         /** Ramp step: about 0.4 dB at a time on a 20 s rise from -30 dB, not heard as steps. */
         private const val RAMP_STEP_MS = 250L
         /** Repeating alarm waveform: 0.8s on / 0.6s off, repeated from index 0. */

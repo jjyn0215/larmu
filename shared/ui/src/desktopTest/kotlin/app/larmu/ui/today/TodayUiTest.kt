@@ -17,6 +17,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.ui.ProvideResumedLifecycle
 import app.larmu.ui.TestPretendard
@@ -35,6 +39,9 @@ import app.larmu.ui.platform.PreviewEngine
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.datetime.Clock
@@ -78,6 +85,8 @@ class TodayUiTest {
         fontScale: Float = 1f,
         height: Float = 2400f,
         rtl: Boolean = false,
+        zone: () -> TimeZone = { TimeZone.of("UTC") },
+        timeChanges: Flow<Unit> = emptyFlow(),
         block: SkikoComposeUiTest.() -> Unit,
     ) = runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
         setContent {
@@ -91,7 +100,7 @@ class TodayUiTest {
             val direction = if (rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
                 ProvideResumedLifecycle {
-                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, navigator = nav, clock = clock, zone = zone, timeChanges = timeChanges, fontFamily = TestPretendard)
                 }
             }
         }
@@ -99,7 +108,8 @@ class TodayUiTest {
         block()
     }
 
-    private fun SkikoComposeUiTest.has(text: String) = onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    private fun SkikoComposeUiTest.has(text: String, substring: Boolean = false) =
+        onAllNodes(hasText(text, substring = substring), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     /** copy-diet 3: no dot separator in any text on the screen. */
     private fun SkikoComposeUiTest.noDots() = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
         .flatMap { it.config[SemanticsProperties.Text] }.forEach { assertFalse("·" in it.text, "dot in “${it.text}”") }
@@ -121,6 +131,63 @@ class TodayUiTest {
             assertFalse(has("꺼짐"), "a personal alarm that is off: the switch says it")
             assertEquals(listOf("Gym 켜기", "출근 준비 켜기", "낮잠 켜기"), switches().map { it.accessibleName })
             assertEquals(listOf(true, true, false), switches().map { it.config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On })
+        }
+    }
+
+    /**
+     * DI-06: the device's zone changes while 오늘 is open — the hero's time and the card's zone line follow at once (one frame),
+     * not at the next minute or a new process.
+     */
+    @Test fun aZoneChangeShowsAtOnce() = withLocale("ko") {
+        var here = TimeZone.of("UTC")
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        today(PreviewAlarms(listOf(gym)), zone = { here }, timeChanges = changes) {
+            onNodeWithContentDescription("오전 6시").fetchSemanticsNode()
+            assertFalse(has("기준", substring = true), "in its own zone: no zone line")
+            mainClock.autoAdvance = false
+            here = TimeZone.of("Asia/Seoul")
+            assertTrue(changes.tryEmit(Unit))
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+            onNodeWithContentDescription("오후 3시").fetchSemanticsNode() // 06:00 UTC is 15:00 in Seoul
+            assertTrue(has("기준", substring = true), "now in another zone: its zone and its time here")
+        }
+    }
+
+    /** DI-06: changed while the app was in the background (no broadcast here) — back in front, 오늘 reads the zone again at once. */
+    @Test fun backInFrontTheZoneIsReadAgain() = withLocale("ko") {
+        var here = TimeZone.of("UTC")
+        val owner = object : LifecycleOwner { override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED } }
+        runSkikoComposeUiTest(size = Size(720f, 2400f), density = Density(2f, 1f)) {
+            setContent {
+                val ports = remember { PreviewPorts(alarms = PreviewAlarms(listOf(gym)), localeFormat = PreviewLocaleFormat(h24 = true)) }
+                androidx.compose.runtime.CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = false, clock = clock, zone = { here }, fontFamily = TestPretendard)
+                }
+            }
+            waitForIdle()
+            onNodeWithContentDescription("오전 6시").fetchSemanticsNode()
+            mainClock.autoAdvance = false
+            runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+            here = TimeZone.of("Asia/Seoul")
+            runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+            onNodeWithContentDescription("오후 3시").fetchSemanticsNode()
+        }
+    }
+
+    /** DI-07 review: switches in a row — each toast takes the place of the one on screen instead of waiting out its 10 s. */
+    @Test fun switchToastsInARowReplaceOneAnother() = withLocale("ko") {
+        val alarms = PreviewAlarms(listOf(work)) { NextRing(Instant.parse("2026-10-26T07:30:00Z")) }
+        today(alarms) {
+            onNodeWithContentDescription("출근 준비 켜기").performClick()
+            waitForIdle()
+            assertTrue(has("껐어요"))
+            onNodeWithContentDescription("출근 준비 켜기").performClick()
+            waitForIdle()
+            assertTrue(has("2일 9시간 후 울려요"), "the new one at once")
+            assertFalse(has("껐어요"), "not queued behind the first")
         }
     }
 
