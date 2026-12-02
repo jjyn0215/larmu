@@ -92,6 +92,7 @@ import app.larmu.ui.resources.sw_on
 import app.larmu.ui.resources.today_filter
 import app.larmu.ui.resources.today_noneOfKind
 import app.larmu.ui.resources.today_now
+import app.larmu.ui.text.joinedList
 import app.larmu.ui.text.load
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
@@ -425,7 +426,7 @@ private fun ReadyStrip(issues: Set<ReadinessIssue>, onClick: () -> Unit) {
     val shape = RoundedCornerShape(28.dp)
     val ordered = READY_ORDER.filter { it in issues }
     val title = LarmuText.ready_stripIssue(n = ordered.size).resolve()
-    val sub = ordered.map { stringResource(it.label) }.joinToString(", ")
+    val sub = joinedList(ordered.map { stringResource(it.label) })
     Row(
         Modifier.padding(top = 22.dp).fillMaxWidth().heightIn(min = 56.dp).glass(Dimens.backdrop.glass, shape).clip(shape)
             .clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),

@@ -69,9 +69,43 @@ abstract class GenerateUiContract : DefaultTask() {
                 res.resolve("values-$dir").apply { mkdirs() }.resolve("strings.xml").writeText(strings.xml(language.id, texts, language.plural))
             }
         }
+        // en-XA, the pseudo-locale (docs/i18n-plan.md 2.7): en stretched 40 % with accents and [brackets], drafts builds only —
+        // a text that shows without brackets is not from the contract, one that is cut does not fit a longer language.
+        if (drafts) {
+            val en = strings.values.getValue("en")
+            res.resolve("values-en-rXA").apply { mkdirs() }.resolve("strings.xml").writeText(strings.xml(Pseudo.ID, en.mapValues { Pseudo.of(it.value) }, listOf("one", "other")))
+        }
         val coverage = translated.joinToString("") { (l, t) -> ", ${l.id} ${t.size}/${strings.names.size}" }
         logger.lifecycle("generateUiContract: ${strings.names.size} keys × ko/en (${strings.plurals.size} plurals)$coverage, ${strings.args.size} formatted, " +
             "languages ${list.filter { it.shipped || drafts }.map { it.id }}, tokens → LarmuTokens.kt")
+    }
+
+    /**
+     * en-XA: every letter accented, 40 % longer (vowels doubled, then short `ẋ` words so lines can still break), in [ ];
+     * `{name}` placeholders untouched. The web makes the same (ui-contract/scripts/pseudo.mjs, same cases in both tests).
+     */
+    object Pseudo {
+        const val ID = "en-XA"
+        private const val FROM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        private const val TO = "áƀçđéƒĝĥíĵķĺɱñóþǫŕšţúṽŵẋýžÁƁÇĐÉƑĜĤÍĴĶĹṀÑÓÞǪŔŠŢÚṼŴẊÝŽ"
+        private val placeholder = Regex("""\{\w+}""")
+        fun of(text: String): String {
+            var budget = Math.ceil(placeholder.replace(text, "").length * 0.4).toInt()
+            val out = StringBuilder("[")
+            var last = 0
+            fun plain(part: String) {
+                for (c in part) {
+                    val i = FROM.indexOf(c)
+                    val m = if (i >= 0) TO[i] else c
+                    out.append(m)
+                    if (budget > 0 && c in "aeiouAEIOU") { out.append(m); budget-- }
+                }
+            }
+            for (match in placeholder.findAll(text)) { plain(text.substring(last, match.range.first)); out.append(match.value); last = match.range.last + 1 }
+            plain(text.substring(last))
+            while (budget > 0) { val n = minOf(budget, 5); out.append(' ').append("ẋ".repeat(n)); budget -= n }
+            return out.append(']').toString()
+        }
     }
 
     /** ui-contract/i18n/languages.json (ui-contract/scripts/languages.mjs validates every field; this reads what generation needs). */
@@ -180,10 +214,12 @@ abstract class GenerateUiContract : DefaultTask() {
                 append(l.compose.joinToString(", ") { q(if (it.isEmpty()) "values" else "values-$it") }).append(")),\n")
             }
             append("    )\n\n")
-            append("    val offered: List<Language> = all.filter { it.shipped || DRAFTS }\n\n")
+            append("    /** en-XA, the pseudo-locale of drafts builds (en stretched and accented, values-en-rXA): debug only. */\n")
+            append("    val PSEUDO: Language = Language(\"en-XA\", \"[Éñĝĺíšĥ]\", false, listOf(\"one\", \"other\"), false, listOf(\"values-en-rXA\"))\n\n")
+            append("    val offered: List<Language> = all.filter { it.shipped || DRAFTS } + listOfNotNull(PSEUDO.takeIf { DRAFTS })\n\n")
             append("    /** [offered]'s IDs: what the app stores, applies and sends as `uiLanguage`. */\n")
             append("    val ids: List<String> = offered.map { it.id }\n\n")
-            append("    fun byId(id: String): Language? = all.firstOrNull { it.id == id }\n")
+            append("    fun byId(id: String): Language? = all.firstOrNull { it.id == id } ?: PSEUDO.takeIf { id == it.id }\n")
             append("}\n")
         }
     }
@@ -213,7 +249,11 @@ abstract class GenerateUiContract : DefaultTask() {
          */
         fun xml(lang: String, texts: Map<String, String>, pluralForms: List<String>): String = buildString {
             append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
-            val from = if (lang == "ko" || lang == "en") "ui-contract/i18n/strings.json ($lang)" else "ui-contract/i18n/l10n/$lang.json ($lang, en where missing)"
+            val from = when (lang) {
+                "ko", "en" -> "ui-contract/i18n/strings.json ($lang)"
+                Pseudo.ID -> "ui-contract/i18n/strings.json (en as the pseudo-locale $lang)"
+                else -> "ui-contract/i18n/l10n/$lang.json ($lang, en where missing)"
+            }
             append("<!-- Generated from $from by generateUiContract. Do not edit. -->\n<resources>\n")
             for ((key, name) in names) {
                 if (key in formKeys) continue

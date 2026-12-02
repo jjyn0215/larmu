@@ -41,6 +41,8 @@ object LanguageTags {
     fun resolve(tag: String?, available: Collection<String> = LarmuLanguages.ids): String? {
         val (language, script, region) = split(tag)
         if (language.isEmpty()) return null
+        // A whole ID the list has (en-XA, the pseudo-locale of drafts builds) before the language rules.
+        listOf(language, script, region).filter { it.isNotEmpty() }.joinToString("-").takeIf { '-' in it && it in available }?.let { return it }
         val id = when {
             language != "zh" -> language
             script == "Hant" || (script.isEmpty() && region in HANT_REGIONS) -> "zh-Hant"

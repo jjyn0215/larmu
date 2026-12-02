@@ -76,6 +76,23 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
    - 판정 불가: 문자 체계를 알 수 없는 `zh`·`zh-US`는 en이다.
 8. 공개 사이트: 공개 언어마다 랜딩과 지원 페이지(`<id>/index.html`, `<id>/support/index.html` 진입 파일을 더한다, `site.test.ts`가 검사). 약관·개인정보처리방침은 번역하지 않고 en으로 연결한다(사용자 결정).
 
+9. 의사 언어 `en-XA`(디버그 전용): en을 악센트로 바꾸고 40% 늘려 `[ ]`로 감싼 언어다(`ui-contract/scripts/pseudo.mjs`, Gradle `Pseudo` 같은 규칙, `i18n/pseudo-cases.json`).
+   - 앱: `-Plarmu.i18n.drafts=true` 빌드에만 `values-en-rXA`로 실리고, 설정 언어 목록에도 보인다.
+   - 웹: `pnpm dev`에서 `/login?lang=en-XA`.
+   - 괄호 없이 보이는 글자는 계약 밖(하드코딩)이고, 잘리면 긴 언어에서도 잘린다.
+10. 언어별 시트와 잘림 검사(공개 전 필수, docs/i18n-plan.md 2.7):
+    - 앱 `LanguageSheets`(desktopTest): 주요 화면 19개 × 100%·200% 글자.
+      - 공개 언어는 늘 돌고, 계약 문구의 말줄임·높이 넘침·상자보다 긴 줄은 실패다.
+      - en-XA는 계약 밖 단어도 실패다.
+      - PNG 출력: `LARMU_SHEETS=<dir> LARMU_SHEET_LANGS=ja,en-XA ./gradlew :shared:ui:desktopTest --tests app.larmu.ui.LanguageSheets -Plarmu.i18n.drafts=true -PenableAndroid=false -PenableDesktop=true`
+        → `<dir>/<lang>/<화면>-<100|200>.png`
+    - 웹 `e2e/i18n-sheets.spec.ts`: 공개 사이트, 로그인, 앱 주요 페이지 × 1280 px 100%·200% 글자, 390 px.
+      - 숨긴 상자에서 넘치는 계약 문구는 실패다(화면 낭독기 전용 1px 글자는 제외).
+      - 실행: `LARMU_SHEETS=<dir> LARMU_SHEET_LANGS=ko,en,ja,en-XA pnpm -C web exec playwright test i18n-sheets`
+    - ja·zh 시트에는 시스템 CJK 글꼴이 필요하다. 이 LXC에는 없어서 Noto Sans JP(OFL)를 사용자 글꼴 `~/.local/share/fonts/larmu-cjk/`에 두었다(시스템 패키지 아님). zh는 Noto Sans SC/TC를 같은 곳에 둔다.
+11. Play 등록 문구 원본은 `docs/store/listing.json`이다. Play 로캘마다 언어, 제목(30자), 짧은 설명(80자), 전체 설명(4000자)을 둔다.
+    공개 언어는 채워져 있어야 한다(`web/scripts/languages.test.mjs`). 같은 용어집과 문구 규칙을 쓰고, 앱 이름은 모든 언어에서 Larmu다.
+
 ### 언어별 문구 규칙
 
 [문구 원칙](../design/copy-diet/README.md)(짧게, 설명문 금지, 알약 배지 금지, 가운데 점 금지)을 모든 언어에 그대로 적용한다. 말투·문장부호·성 중립·핵심 용어는 [`i18n/glossary.json`](i18n/glossary.json).

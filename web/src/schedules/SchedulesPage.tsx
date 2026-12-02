@@ -23,6 +23,7 @@ import type { PeekEdit } from './SchedulePeek';
 import { ScheduleList, ScheduleTable } from './ScheduleTable';
 import { usePeek } from './usePeek';
 import { WeekCalendar } from './WeekCalendar';
+import { apiLanguage } from '../i18n/languages';
 
 /** Loaded the first time a save conflicts (rare), keeping the first load small; then kept for its closing motion. */
 const ConflictDialog = lazy(() => import('./ConflictDialog').then((m) => ({ default: m.ConflictDialog })));
@@ -59,8 +60,8 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   const mobile = useIsMobileBrowser();
   const shell = useShellStatus();
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
-  const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle }),
-    [profile.displayZoneId, profile.formatLocale, profile.hourCycle]);
+  const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle, uiLanguage: apiLanguage(lang) }),
+    [profile.displayZoneId, profile.formatLocale, profile.hourCycle, lang]);
   const data = useScheduleData(api, view);
 
   // A minute tick keeps “today”, “in 50 minutes” and past/next current.

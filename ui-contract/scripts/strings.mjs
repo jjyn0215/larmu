@@ -172,7 +172,8 @@ export function checkTranslation(strings, language, entries) {
     if (placeholderSet(t) !== placeholderSet(base.en)) problems.push(`${where} ${key}: placeholders differ (en {${placeholderSet(base.en)}}, ${id} {${placeholderSet(t)}})`);
     if (countOf(t, DOTS) !== countOf(base.en, DOTS)) warnings.push(`${where} ${key}: ${countOf(t, DOTS)} middle dot(s), en has ${countOf(base.en, DOTS)} (copy rules: no · or ・ separators)`);
     const [mine, theirs, limit] = cjk(id) ? [[...t].length, [...base.ko].length, 1.3] : [t.length, base.en.length, 1.4];
-    if (theirs >= 10 && mine > theirs * limit) warnings.push(`${where} ${key}: ${mine} characters, over ${limit}× the ${cjk(id) ? 'ko' : 'en'} text (${theirs})`);
+    // A text kept in English on purpose (the terms and privacy policy, user decision 2026-12-02) is not a long translation.
+    if (t !== base.en && theirs >= 10 && mine > theirs * limit) warnings.push(`${where} ${key}: ${mine} characters, over ${limit}× the ${cjk(id) ? 'ko' : 'en'} text (${theirs})`);
     if (entry.src !== sourceHash(base.en)) { stale.push(key); continue; }
     ok.add(key);
   }

@@ -6,6 +6,7 @@
 // stale keys fails the build unless languages.json allows it; --release (or LARMU_RELEASE=1, a deploy build) refuses that too.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { PSEUDO, pseudo } from '../../ui-contract/scripts/pseudo.mjs';
 import { checkLanguages, checkTranslation, withFallback } from '../../ui-contract/scripts/strings.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -24,6 +25,8 @@ export function dictionaries({ drafts = false } = {}) {
     if (result.problems.length) throw new Error(`${file}: ${result.problems.length} problem(s), run node ui-contract/scripts/strings.mjs --check\n${result.problems.join('\n')}`);
     out[l.id] = withFallback(strings, result.fresh, entries);
   }
+  // en-XA, the pseudo-locale, with the drafts (the dev server): en stretched and accented, placeholders kept.
+  if (drafts) out[PSEUDO] = Object.fromEntries(Object.keys(strings).sort().map((k) => [k, pseudo(strings[k].en)]));
   return out;
 }
 

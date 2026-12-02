@@ -20,6 +20,7 @@ import { GroupAlarms } from './GroupAlarms';
 import { GroupMembers } from './GroupMembers';
 import { GroupStatus } from './GroupStatus';
 import { Orb } from './Orb';
+import { apiLanguage } from '../i18n/languages';
 
 type Detail = z.infer<typeof schemas.GroupDetail>;
 const TABS = ['status', 'members', 'alarms'] as const;
@@ -41,8 +42,8 @@ export default function GroupsPage({ route }: { route: RouteDef }) {
   const { api } = useSession();
   const profile = useProfile();
   const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
-  const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle }),
-    [profile.displayZoneId, profile.formatLocale, profile.hourCycle]);
+  const view = useMemo(() => ({ displayZoneId: profile.displayZoneId, formatLocale: profile.formatLocale, hourCycle: profile.hourCycle, uiLanguage: apiLanguage(lang) }),
+    [profile.displayZoneId, profile.formatLocale, profile.hourCycle, lang]);
   const part = useParticipationActions(api);
 
   const groups = useLoad(async () => {

@@ -1,5 +1,7 @@
 package app.larmu.ui.together
 
+import androidx.compose.foundation.layout.Box
+import app.larmu.ui.components.AdaptiveTrailing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -115,11 +117,17 @@ internal fun ListRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         leading?.invoke(this)
-        Column(Modifier.weight(1f)) {
-            AppText(title, style = type.body.copy(fontWeight = FontWeight(550)))
-            if (sub != null) AppText(sub, style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+        val texts: @Composable () -> Unit = {
+            Column {
+                AppText(title, style = type.body.copy(fontWeight = FontWeight(550)))
+                if (sub != null) AppText(sub, style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
+            }
         }
-        trailing?.invoke(this)
+        if (trailing == null) Box(Modifier.weight(1f)) { texts() }
+        // A long trailing control (a role, a button) goes under the texts rather than squeezing them (i18n S2).
+        else AdaptiveTrailing(Modifier.weight(1f), gap = 14.dp, content = texts) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) { trailing() }
+        }
         if (onClick != null && trailing == null) Icon(LarmuIcons.chev, contentDescription = null, size = 20.dp)
     }
 }

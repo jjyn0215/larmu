@@ -77,6 +77,12 @@ if (enableDesktop) tasks.named<Test>("desktopTest") {
     val cases = rootProject.file("ui-contract/i18n/resolve-cases.json")
     inputs.file(cases).withPropertyName("resolveCases")
     systemProperty("larmu.resolveCases", cases.absolutePath)
+    val pseudoCases = rootProject.file("ui-contract/i18n/pseudo-cases.json")
+    inputs.file(pseudoCases).withPropertyName("pseudoCases")
+    systemProperty("larmu.pseudoCases", pseudoCases.absolutePath)
+    // Language sheets (LanguageSheets): PNGs for review only when asked; the cut checks run either way.
+    System.getenv("LARMU_SHEETS")?.let { environment("LARMU_SHEETS", it) }
+    System.getenv("LARMU_SHEET_LANGS")?.let { environment("LARMU_SHEET_LANGS", it) }
     systemProperty("java.awt.headless", "true")
     maxHeapSize = "1g"
     // A deadlock must not hold the shared build lock (2026-11-30: 39 minutes). The whole suite takes about 10 minutes;

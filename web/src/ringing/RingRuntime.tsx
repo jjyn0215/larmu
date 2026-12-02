@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionIds, newIdempotencyKey, selfAction, type ApiClient } from '../api';
 import { apiBaseUrl } from '../app/config';
-import { useT } from '../i18n/I18nProvider';
+import { useI18n } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
 import { useIsMobileBrowser } from '../platform/media';
 import { isOnline } from '../platform/online';
@@ -22,6 +22,7 @@ import type { RoundStore } from './roundStore';
 import { openRoundStoreOnce } from './storageOpen';
 import { RingScheduler, type TimerHandle } from './scheduler';
 import { ringDevice, setRingOn, useRingOn } from './settings';
+import { apiLanguage } from '../i18n/languages';
 
 /** Asking the registration again after it could not be read or written: 1 min, doubling, at most 15 min (and when back online). */
 const RETRY_FIRST_MS = 60_000;
@@ -57,11 +58,13 @@ function stopMessage(stopped: StoppedRound[]): 'wr.stoppedPhone' | 'wr.snoozedPh
  * sound on the first click or key press.
  */
 export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient; userId: string; onAccountMismatch(): void }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const toast = useToast();
   // Read when used (review L1): a language change must not restart the scheduler.
   const tRef = useRef(t);
   tRef.current = t;
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const env = useRingingEnv();
@@ -164,7 +167,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     const run = () => {
       if (scheduler || leading === null || !store) return;
       const s = new RingScheduler({
-        api, userId, startTimer: env.startTimer, openEvents: env.openEvents(apiBaseUrl), isOff: (id) => ringOffSet(userId).has(id),
+        api, userId, uiLanguage: () => apiLanguage(langRef.current), startTimer: env.startTimer, openEvents: env.openEvents(apiBaseUrl), isOff: (id) => ringOffSet(userId).has(id),
         // Decided here, shown in every tab of this browser (W9's ring screen follows them; sound and notification stay here).
         onRing: (decisions) => { emitRing(decisions, true); leadership?.share({ type: 'ring', epoch: leading ?? 0, decisions }); },
         onMissed: (missed) => { emitMissed(missed, true); leadership?.share({ type: 'missed', epoch: leading ?? 0, missed }); },

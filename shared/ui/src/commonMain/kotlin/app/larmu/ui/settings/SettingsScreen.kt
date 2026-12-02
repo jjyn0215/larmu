@@ -73,7 +73,8 @@ import app.larmu.ui.resources.common_startAccount
 import app.larmu.ui.resources.data_title
 import app.larmu.ui.resources.dev_this
 import app.larmu.ui.resources.draft_whenOnline
-import app.larmu.ui.resources.lang_native_en
+import app.larmu.ui.contract.LarmuLanguages
+import app.larmu.ui.text.joinedList
 import app.larmu.ui.text.LanguageTags
 import app.larmu.ui.resources.allStringResources
 import app.larmu.ui.resources.logout_confirm
@@ -264,7 +265,7 @@ fun SettingsScreen(
                     allowed.forEachIndexed { i, a ->
                         if (i > 0) Divider()
                         val what = listOfNotNull(dismiss.takeIf { ActionType.DISMISS in a.remoteAllowed }, snooze.takeIf { ActionType.SNOOZE in a.remoteAllowed })
-                        ListRow(a.title, what.joinToString(", "), onClick = { onAlarm(a.id) }, leading = { Icon(LarmuIcons.users, contentDescription = null, size = 22.dp) })
+                        ListRow(a.title, joinedList(what), onClick = { onAlarm(a.id) }, leading = { Icon(LarmuIcons.users, contentDescription = null, size = 22.dp) })
                     }
                 }
                 Hint(stringResource(Res.string.set_revokeNote))
@@ -384,10 +385,13 @@ private fun Hint(text: String) {
 /** The language the screens show: the chosen one, else the system's when the app has it, else English (`lang.note`). */
 private fun shownLanguage(chosen: String?): String = LanguageTags.resolve(chosen ?: Locale.current.toLanguageTag()) ?: "en"
 
-/** `lang.native.<id>`: the native name, then its name in the language shown (languages.json lists them, strings.mjs checks). */
+/**
+ * `lang.native.<id>`: the native name, then its name in the language shown (languages.json lists them, strings.mjs checks).
+ * The pseudo-locale of drafts builds has no such string: its own name.
+ */
 @Composable
 private fun languageName(id: String): String =
-    stringResource(Res.allStringResources["lang_native_" + id.replace('-', '_')] ?: Res.string.lang_native_en)
+    Res.allStringResources["lang_native_" + id.replace('-', '_')]?.let { stringResource(it) } ?: LarmuLanguages.byId(id)?.native ?: id
 
 /** design `SH.lang`: the app's languages (languages.json, shipped), and what happens to others. */
 @Composable

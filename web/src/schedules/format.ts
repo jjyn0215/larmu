@@ -44,7 +44,9 @@ export function dateIn(zone: string, at: number): string {
 /** UI language with the format locale's region (`en` + `ko-KR` → `en-KR`). */
 export function intlLocale(lang: Lang, formatLocale: string): string {
   const region = (() => { try { return new Intl.Locale(formatLocale).region; } catch { return undefined; } })();
-  return region ? `${lang}-${region}` : lang;
+  // The language and script of [lang] (zh-Hant stays zh-Hant; the pseudo-locale en-XA is en), the region of the format.
+  const base = (() => { const l = new Intl.Locale(lang); return l.script ? `${l.language}-${l.script}` : l.language; })();
+  return region ? `${base}-${region}` : base;
 }
 
 /** First day of the week for the format locale (1 Monday … 7 Sunday). */
@@ -142,7 +144,8 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
       if (bits === 127) return t('days.every');
       if (bits === 31) return t('days.weekdays');
       if (bits === 96) return t('days.weekend');
-      return week.filter((d) => hasDay(bits, d)).map((d) => self.weekdayShort(d)).join(', ');
+      // The language's list form (`app.days.join`: ko and en `a, b`, ja `a、b`), as the app joins days.
+      return week.filter((d) => hasDay(bits, d)).map((d) => self.weekdayShort(d)).reduce((a, b) => t('app.days.join', { a, b }));
     },
     zoneCity: (z) => (z.split('/').pop() ?? z).replace(/_/g, ' '),
     utcOffset(z, at = Date.now()) {

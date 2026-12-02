@@ -8,6 +8,9 @@ import test from 'node:test';
 import strings from '../../ui-contract/i18n/strings.json' with { type: 'json' };
 import languages from '../../ui-contract/i18n/languages.json' with { type: 'json' };
 import cases from '../../ui-contract/i18n/resolve-cases.json' with { type: 'json' };
+import pseudoCases from '../../ui-contract/i18n/pseudo-cases.json' with { type: 'json' };
+import listing from '../../docs/store/listing.json' with { type: 'json' };
+import { PSEUDO, pseudo } from '../../ui-contract/scripts/pseudo.mjs';
 import { followSystem, pickLanguage, platformTag, resolveLanguage, resourceQualifiers, serializeLanguages, validateLanguages } from '../../ui-contract/scripts/languages.mjs';
 import { checkAndroid, checkLanguages, checkTranslation, koOnlyChanges, serializeL10n, sourceHash, withFallback } from '../../ui-contract/scripts/strings.mjs';
 import { checkContract, dictionaries } from './gen-strings.mjs';
@@ -148,6 +151,33 @@ test('the web dictionaries: shipped languages only, drafts on request, en everyw
   const shipped = languages.filter((l) => l.status === 'shipped' && l.id !== 'ko' && l.id !== 'en').map((l) => l.id);
   assert.deepEqual(Object.keys(dictionaries()), shipped);
   const drafts = dictionaries({ drafts: true });
-  assert.deepEqual(Object.keys(drafts), languages.filter((l) => l.id !== 'ko' && l.id !== 'en').map((l) => l.id));
+  assert.deepEqual(Object.keys(drafts), [...languages.filter((l) => l.id !== 'ko' && l.id !== 'en').map((l) => l.id), PSEUDO]);
+  assert.equal(drafts[PSEUDO]['web.nav.schedules'], pseudo(strings['web.nav.schedules'].en));
   assert.equal(Object.keys(drafts.ja).length, Object.keys(strings).length);
+});
+
+test('en-XA: accented, 40 % longer, bracketed, placeholders kept — the same cases as the app generator', () => {
+  for (const [en, expected] of pseudoCases.cases) assert.equal(pseudo(en), expected, en);
+  for (const [key, entry] of Object.entries(strings)) {
+    const p = pseudo(entry.en);
+    assert.ok(p.startsWith('[') && p.endsWith(']'), key);
+    assert.deepEqual([...p.matchAll(/\{\w+\}/g)].map((m) => m[0]), [...entry.en.matchAll(/\{\w+\}/g)].map((m) => m[0]), key);
+    assert.ok(p.length - 2 >= entry.en.length + Math.ceil(entry.en.replace(/\{\w+\}/g, '').length * 0.4), `${key}: ${p}`);
+  }
+});
+
+test('docs/store/listing.json: every Play locale names a language, fits Play limits, follows the copy rules; shipped languages are filled', () => {
+  const ids = languages.map((l) => l.id);
+  const shipped = new Set(languages.filter((l) => l.status === 'shipped').map((l) => l.id));
+  for (const [locale, entry] of Object.entries(listing.locales)) {
+    assert.ok(ids.includes(entry.lang), `${locale}: ${entry.lang}`);
+    if (entry.copyOf) { assert.equal(listing.locales[entry.copyOf]?.lang, entry.lang, `${locale} copies ${entry.copyOf}`); continue; }
+    const filled = ['title', 'short', 'full'].filter((f) => typeof entry[f] === 'string');
+    if (shipped.has(entry.lang)) assert.equal(filled.length, 3, `${locale}: ${entry.lang} is shipped, its listing must be written`);
+    for (const f of filled) {
+      assert.ok([...entry[f]].length <= listing.limits[f], `${locale} ${f}: ${[...entry[f]].length} > ${listing.limits[f]}`);
+      assert.ok(!/[·・･]/.test(entry[f]), `${locale} ${f}: middle dot`);
+    }
+    if (entry.title) assert.ok(entry.title.startsWith('Larmu'), `${locale}: the title starts with the app's name`);
+  }
 });
