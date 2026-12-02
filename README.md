@@ -266,6 +266,29 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     - `system`: 전체 태그를 `resolve`한다.
     - `followConfiguration`·`shown`·`wrap`: 시스템 따르기일 때 목록 첫 언어를 `followed`(`followSystem`)로 고친다. 나머지 언어는 두고, 중복은 뺀다.
     - `shown`은 선택을 `applied` 태그로 돌려준다. 그래서 `ProvideAppLanguage`의 태그가 적용된 기본 로캘과 같다.
+- **다국어 S2 일본어 공개(2026-12-02, i18n-ja)**: ja를 shipped로 바꿨다(앱 언어 목록·locales_config·웹 언어 메뉴·공개 사이트 `/ja/`·`/ja/support/`).
+  - 번역은 `ui-contract/i18n/l10n/ja.json`(1,619키 전부, 에이전트 번역 뒤 자체 검토)이고, 엔진 알림 문자열은 `values-ja`다.
+  - Play 등록 문구는 `docs/store/listing.json` ja-JP에 있다.
+  - 약관과 개인정보처리방침은 번역하지 않는다. 해당 키는 en 문장을 그대로 두고, ja 페이지는 en 정책으로 연결한다.
+  - 언어가 셋이 되어 언어 전환은 메뉴다(사이트 `<details>`, 앱 공개 화면 `<select>`).
+  - 교차 검토(다른 모델)는 오케스트레이터가 맡는다. 원어민 검토는 출시 후 1~2주 안(사용자 결정)이다.
+  - 선행 작업:
+    - 의사 언어 `en-XA`(draft 빌드·개발 서버 전용)
+    - 언어별 시트와 잘림 단언(앱 `LanguageSheets`, 웹 `e2e/i18n-sheets.spec.ts`, 100%·200% 글자)
+    - Play 등록 문구 원본
+    - 웹의 투영 `uiLanguage`
+  - 시트가 찾은 것:
+    - 뒤쪽 버튼이 글자를 한 글자씩 짜부라뜨리는 행(울림 준비, 멤버): `AdaptiveTrailing`으로 공간이 모자라면 버튼을 글자 아래로 내린다.
+    - 쉼표 목록 하드코딩: `app.days.join`으로 바꿨다.
+  - 이 LXC에는 CJK 글꼴이 없어 Noto Sans JP를 사용자 글꼴(`~/.local/share/fonts/larmu-cjk`)로 두고 시트를 만들었다.
+  - 교차 검토 반영(2026-12-02):
+    - 가운데 점 `·`를 ko/en 원문까지 모두 없앴다(130키, 시안 스냅숏 i18n.js 128키 포함, 이제 `--check` 오류).
+    - 보관을 アーカイブ로 바꾸는 등 번역 21항목을 고쳤다.
+    - 릴리스는 drafts와 en-XA를 생성 단계에서 거부하고, 번들 검사도 한다.
+    - 사이트 언어 메뉴를 접근 가능하게 했다.
+    - 시트는 고정 화면 클리핑과 결합 문자열까지 본다.
+  - 재검토 후속: 메뉴 이름 이중 이스케이프를 고쳤다. ja 웹은 구 단위로 줄을 바꾼다(`auto-phrase`). 한 글자 줄이 생기던 8키는 줄였다. 시트는 ja와 zh의 100%에서 한 글자 줄을 실패로 본다.
+    - `/ja/`에 Google 공식 ja Play 배지와 ja og 이미지(`e2e/og-image.spec.ts`)를 넣었다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).

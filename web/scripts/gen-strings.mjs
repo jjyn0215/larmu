@@ -6,6 +6,7 @@
 // stale keys fails the build unless languages.json allows it; --release (or LARMU_RELEASE=1, a deploy build) refuses that too.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { PSEUDO, pseudo } from '../../ui-contract/scripts/pseudo.mjs';
 import { checkLanguages, checkTranslation, withFallback } from '../../ui-contract/scripts/strings.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -24,6 +25,8 @@ export function dictionaries({ drafts = false } = {}) {
     if (result.problems.length) throw new Error(`${file}: ${result.problems.length} problem(s), run node ui-contract/scripts/strings.mjs --check\n${result.problems.join('\n')}`);
     out[l.id] = withFallback(strings, result.fresh, entries);
   }
+  // en-XA, the pseudo-locale, with the drafts (the dev server): en stretched and accented, placeholders kept.
+  if (drafts) out[PSEUDO] = Object.fromEntries(Object.keys(strings).sort().map((k) => [k, pseudo(strings[k].en)]));
   return out;
 }
 
@@ -31,11 +34,13 @@ export function dictionaries({ drafts = false } = {}) {
 export function checkContract({ release = false } = {}) {
   const strings = JSON.parse(readFileSync(root + 'ui-contract/i18n/strings.json', 'utf8'));
   const { problems, warnings } = checkLanguages(strings, { release });
-  warnings.forEach((w) => console.warn(`gen-strings: warning: ${w}`));
+  if (warnings.length) console.warn(`gen-strings: ${warnings.length} copy-rule note(s) (length, middle dots): node ui-contract/scripts/strings.mjs --check lists them`);
   if (problems.length) throw new Error(`gen-strings: ${problems.length} language problem(s), see node ui-contract/scripts/strings.mjs --check\n${problems.join('\n')}`);
 }
 
 export function writeDictionaries(options = {}) {
+  // A release (a deploy build) never carries drafts or en-XA, the pseudo-locale (i18n S2 review).
+  if (options.release && options.drafts) throw new Error('gen-strings: --drafts (or LARMU_I18N_DRAFTS) in a release build: drafts and en-XA are for development only');
   checkContract(options);
   rmSync(OUTPUT_DIR, { recursive: true, force: true });
   mkdirSync(OUTPUT_DIR, { recursive: true });

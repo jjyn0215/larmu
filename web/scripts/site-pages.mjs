@@ -55,12 +55,14 @@ function translator(lang) {
   // ko and en from strings.json (a missing string is an error); another language its dictionary, en filled in key by key.
   const dictionary = lang === 'ko' || lang === 'en' ? null : dictionaries({ drafts: true })[lang];
   const one = new Intl.PluralRules(lang);
-  return (key, params = {}) => {
+  /** The text as written, parameters filled in, not escaped: for a parameter of another text (escaped once, by that one). */
+  const text = (key, params = {}) => {
     const plural = typeof params.n === 'number' && strings[`${key}.one`] && (params.n === 1 && lang === 'ko' || one.select(params.n) === 'one') ? `${key}.one` : key;
-    const text = dictionary ? dictionary[plural] : strings[plural]?.[lang];
-    if (typeof text !== 'string') throw new Error(`site: no ${lang} string for ${key}`);
-    return escape(text.replace(/\{app\}/g, 'Larmu').replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`)));
+    const found = dictionary ? dictionary[plural] : strings[plural]?.[lang];
+    if (typeof found !== 'string') throw new Error(`site: no ${lang} string for ${key}`);
+    return found.replace(/\{app\}/g, 'Larmu').replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`));
   };
+  return Object.assign((key, params = {}) => escape(text(key, params)), { text });
 }
 
 /** [page] in [lang]; a page the language does not have (the policies) is en's. */
@@ -76,13 +78,18 @@ const badgeLang = assetLang((l) => `../src/site/landing/badges/google-play-${l}.
  * The language switch of [page] in [lang]: with two languages a link to the other, named in its own language (as before);
  * with more, a menu of every language the page has, each in its own name.
  */
-export function langSwitch(cls, page, lang, langs = pageLangs(page)) {
+export function langSwitch(cls, page, lang, langs = pageLangs(page), t = translator(lang)) {
   const link = (id, extra = '') => `<a${extra} href="${pathFor(page, id)}" hreflang="${id}" lang="${id}" data-lang="${id}">${escape(languageOf(id).native)}</a>`;
   const others = langs.filter((id) => id !== lang);
   if (others.length === 1) return link(others[0], ` class="${cls}"`);
-  return `<details class="${cls} site-langs"><summary lang="${lang}">${escape(languageOf(lang).native)}</summary><ul>` +
+  // A menu (review 2026-12-02): named as the language switch, an arrow that turns when open; Escape and a click elsewhere
+  // close it (site/common.ts).
+  // Escaped once, by the outer text: its parameters go in as written (review 2026-12-02: set.lang was escaped twice).
+  const name = t('app.days.join', { a: t.text('set.lang'), b: languageOf(lang).native });
+  return `<details class="${cls} site-langs"><summary aria-label="${name}"><span lang="${lang}">${escape(languageOf(lang).native)}</span>${CHEVRON}</summary><ul>` +
     langs.map((id) => `<li>${id === lang ? `<span lang="${id}" aria-current="true">${escape(languageOf(id).native)}</span>` : link(id)}</li>`).join('') + `</ul></details>`;
 }
+const CHEVRON = '<svg class="site-langs-arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 9l6 6 6-6"/></svg>';
 
 /**
  * Where the download buttons go (user decision 2026-12-02: the buttons stay as they look while a link does not exist yet).
@@ -118,7 +125,7 @@ function top(t, lang, page) {
   const home = pathFor('landing', lang);
   return `<a class="skip-link" href="#main">${t('web.skipToMain')}</a>` +
     `<header class="site-top"><div class="site-top-in"><a class="site-brand" href="${home}">${logo(28)}<span>Larmu</span></a>` +
-    langSwitch('site-lang', page, lang) +
+    langSwitch('site-lang', page, lang, undefined, t) +
     `<a class="btn btn-secondary btn-sm" href="/login?lang=${lang}">${t('web.site.login')}</a></div></header>`;
 }
 
@@ -168,7 +175,7 @@ function landing(t, lang) {
     `<nav class="lp-nav" aria-label="${t('web.landing.nav.label')}"><a href="#features">${t('web.landing.nav.features')}</a>` +
     `<a href="#start">${t('web.landing.nav.start')}</a><a href="#download">${t('web.landing.nav.download')}</a><a href="#faq">${t('web.landing.nav.faq')}</a></nav>` +
     `<div class="lp-tools"><button class="lp-icon lp-moon" type="button" aria-pressed="false" aria-label="${t('web.landing.dark')}" hidden>${MOON_ICON}</button>` +
-    langSwitch('lp-lang', 'landing', lang) +
+    langSwitch('lp-lang', 'landing', lang, undefined, t) +
     `<a class="lp-login" href="${login}">${t('web.site.login')}</a></div></div></header>`;
   const hero = `<section class="lp-section lp-hero" id="top" data-sky="dawn" data-theme="dark" aria-labelledby="hero-title">` +
     `<div class="lp-frame" aria-hidden="true"><p class="lp-giant"><span>07</span><span>:</span><span>00</span></p>` +

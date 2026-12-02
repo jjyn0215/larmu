@@ -22,6 +22,8 @@ export interface EventsHandle { close(): void }
 export interface SchedulerDeps {
   api: ApiClient;
   userId: string;
+  /** The language the web shows: the ring plan's labels in its words (i18n S2). */
+  uiLanguage?(): string | undefined;
   startTimer(onMessage: (message: TimerOut) => void): TimerHandle;
   openEvents(cursor: string, handlers: EventsHandlers): EventsHandle;
   isOff(alarmId: string): boolean;
@@ -225,7 +227,7 @@ export class RingScheduler {
   private async load(): Promise<void> {
     let sent = this.now();
     let received = sent;
-    const reading = fetchRingPlan(this.deps.api, this.deps.userId, {}, { now: this.now, onFirstPage: (s, r) => { sent = s; received = r; } });
+    const reading = fetchRingPlan(this.deps.api, this.deps.userId, { uiLanguage: this.deps.uiLanguage?.() }, { now: this.now, onFirstPage: (s, r) => { sent = s; received = r; } });
     if (!this.loaded && !(await this.answersBy(reading, FIRST_READ_DEADLINE_MS))) {
       // No answer in time (half-open connection after a sleep, captive portal — review M-a): decide as after a failed read
       // (the cache, or the hold), and take the answer when it comes.

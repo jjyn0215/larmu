@@ -96,6 +96,9 @@ export function splitTag(tag) {
 export function resolveLanguage(tag, available) {
   const { language, script, region } = splitTag(tag);
   if (!language) return null;
+  // A whole ID the list has (en-XA, the pseudo-locale of development builds) before the language rules.
+  const whole = [language, script, region].filter(Boolean).join('-');
+  if (whole.includes('-') && available.includes(whole)) return whole;
   let id = language;
   if (language === 'zh') {
     id = script === 'Hant' || (!script && HANT_REGIONS.includes(region)) ? 'zh-Hant'

@@ -267,5 +267,23 @@ androidComponents {
             }
         }
         tasks.matching { it.name == "assemble$suffix" }.configureEach { finalizedBy(check) }
+        // The bundle Play gets (bundle<Variant>): the same language rule on its base module — the shipped languages' contract
+        // strings, nothing else in a release, no allowStale (i18n S2 review).
+        val bundleFile = variant.artifacts.get(SingleArtifact.BUNDLE)
+        val bundleCheck = tasks.register("check${suffix}BundleLanguages") {
+            inputs.file(bundleFile)
+            doLast {
+                val aab = bundleFile.get().asFile
+                val entries = ZipFile(aab).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+                val res = "base/assets/composeResources/app.larmu.ui.resources/"
+                val dirs = entries.filter { it.startsWith(res) && "strings" in it }.map { it.removePrefix(res).substringBefore('/') }.toSet()
+                check(dirs.containsAll(shippedDirs)) { "${aab.name}: ui-contract strings of shipped languages ($shippedDirs) not all in the bundle: $dirs" }
+                val unshipped = dirs - shippedDirs.toSet()
+                check((debug && draftsBuilt) || unshipped.isEmpty()) { "${aab.name}: strings of unshipped languages in the bundle: $unshipped" }
+                check(debug || staleAllowed.isEmpty()) { "${aab.name}: languages.json allowStale on $staleAllowed in a release" }
+                logger.lifecycle("check${suffix}BundleLanguages ${aab.name}: contract strings $dirs")
+            }
+        }
+        tasks.matching { it.name == "bundle$suffix" }.configureEach { finalizedBy(bundleCheck) }
     }
 }

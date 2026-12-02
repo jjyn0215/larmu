@@ -22,7 +22,7 @@ export const L10N = 'ui-contract/i18n/l10n';
 /** The languages of strings.json itself; every other language is a translation file (languages.json). */
 export const LANGS = ['ko', 'en'];
 export const APP_NAME = 'Larmu';
-/** Middle dots the copy rules keep out of translations unless the en text has as many (ui-contract/README 언어별 문구 규칙). */
+/** Middle dots the copy rules keep out of every text, sources and translations (ui-contract/README 언어별 문구 규칙, review 2026-12-02). */
 const DOTS = /[·・･]/g;
 
 /** Canonical text: sorted keys, `"key": { "ko": …, "en": … }` per line, so a missing language and a merge are both one line. */
@@ -54,6 +54,8 @@ export function validate(strings) {
       if (v.includes('{app}')) problems.push(`${key} ${lang}: write ${APP_NAME} instead of {app}`);
       if (/%\d+\$[ds]/.test(v)) problems.push(`${key} ${lang}: literal %N$s/%N$d would be read as a format argument`);
       if (/[{}]/.test(v.replace(PLACEHOLDER, ''))) problems.push(`${key} ${lang}: stray brace`);
+      if (DOTS.test(v)) problems.push(`${key} ${lang}: a middle dot between texts (copy rules: use a comma, a full stop or a colon)`);
+      DOTS.lastIndex = 0;
       sets[lang] = [...new Set([...v.matchAll(PLACEHOLDER)].map((m) => m[1]))].sort().join(',');
     }
     if (sets.ko !== undefined && sets.en !== undefined && sets.ko !== sets.en) problems.push(`${key}: placeholders differ (ko {${sets.ko}}, en {${sets.en}})`);
@@ -170,9 +172,10 @@ export function checkTranslation(strings, language, entries) {
     if (/%\d+\$[ds]/.test(t)) problems.push(`${where} ${key}: literal %N$s/%N$d would be read as a format argument`);
     if (/[{}]/.test(t.replace(PLACEHOLDER, ''))) problems.push(`${where} ${key}: stray brace`);
     if (placeholderSet(t) !== placeholderSet(base.en)) problems.push(`${where} ${key}: placeholders differ (en {${placeholderSet(base.en)}}, ${id} {${placeholderSet(t)}})`);
-    if (countOf(t, DOTS) !== countOf(base.en, DOTS)) warnings.push(`${where} ${key}: ${countOf(t, DOTS)} middle dot(s), en has ${countOf(base.en, DOTS)} (copy rules: no · or ・ separators)`);
+    if (countOf(t, DOTS)) problems.push(`${where} ${key}: a middle dot between texts (copy rules: no · or ・, in any language)`);
     const [mine, theirs, limit] = cjk(id) ? [[...t].length, [...base.ko].length, 1.3] : [t.length, base.en.length, 1.4];
-    if (theirs >= 10 && mine > theirs * limit) warnings.push(`${where} ${key}: ${mine} characters, over ${limit}× the ${cjk(id) ? 'ko' : 'en'} text (${theirs})`);
+    // A text kept in English on purpose (the terms and privacy policy, user decision 2026-12-02) is not a long translation.
+    if (t !== base.en && theirs >= 10 && mine > theirs * limit) warnings.push(`${where} ${key}: ${mine} characters, over ${limit}× the ${cjk(id) ? 'ko' : 'en'} text (${theirs})`);
     if (entry.src !== sourceHash(base.en)) { stale.push(key); continue; }
     ok.add(key);
   }

@@ -278,4 +278,5 @@ export type EnrollRequest = {
   uiLanguage: string; formatLocale: string; displayZoneId: string; hourCycle: z.infer<typeof HourCycle>;
 };
 export type DeletionRequest = { confirm: boolean; successors?: { groupId: string; userId: string }[] };
-export type ViewQuery = { displayZoneId?: string; formatLocale?: string; hourCycle?: z.infer<typeof HourCycle> };
+/** The viewer's rendering of a projection; `uiLanguage` is the language the web shows (the server labels' words, i18n S2). */
+export type ViewQuery = { displayZoneId?: string; formatLocale?: string; hourCycle?: z.infer<typeof HourCycle>; uiLanguage?: string };

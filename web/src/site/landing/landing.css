@@ -79,7 +79,9 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 /* Three or more languages: the same menu as the site (site.css .site-langs) on the bar's glass. */
 .lp-lang.site-langs { position: relative; display: inline-block; padding: 0; min-width: 0; }
 .lp-lang.site-langs:hover { background: none; }
-.lp-lang.site-langs > summary { display: inline-flex; align-items: center; min-height: var(--lp-touch); padding: 0 10px; border-radius: 999px; cursor: pointer; list-style: none; }
+.lp-lang.site-langs > summary { display: inline-flex; align-items: center; gap: 4px; min-height: var(--lp-touch); padding: 0 10px; border-radius: 999px; cursor: pointer; list-style: none; }
+.lp-lang .site-langs-arrow { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+.lp-lang.site-langs[open] .site-langs-arrow { transform: rotate(180deg); }
 .lp-lang.site-langs > summary::-webkit-details-marker { display: none; }
 .lp-lang.site-langs > summary:hover { color: var(--ink); background: var(--chip); }
 .lp-lang.site-langs ul { position: absolute; z-index: 40; inset-inline-end: 0; top: calc(100% + 6px); min-width: 11rem; margin: 0; padding: 6px; list-style: none;

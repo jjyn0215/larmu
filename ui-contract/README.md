@@ -50,7 +50,7 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
 
 1. 상태(`languages.json` `status`): `draft`는 저장소에만 있고 어디에도 실리지 않는다(앱 리소스·웹 사전·사이트·언어 목록·locales_config에서 빠짐). 확인은 `-Plarmu.i18n.drafts=true` 빌드와
    `pnpm -C web dev`의 `/login?lang=<id>`로 한다. `shipped`로 바꾸는 커밋 하나가 “언어 공개”다.
-2. 번역 한 줄: `"key": { "t": "訳文", "src": "<sourceHash(en)>" }`. `src`는 번역할 때의 en 문장 해시라 en이 바뀌면 그 키는 낡음(stale)이 되고 en으로 보인다.
+2. 공개된 번역 언어: ja(2026-12-02). 번역 한 줄: `"key": { "t": "訳文", "src": "<sourceHash(en)>" }`. `src`는 번역할 때의 en 문장 해시라 en이 바뀌면 그 키는 낡음(stale)이 되고 en으로 보인다.
    `node ui-contract/scripts/strings.mjs --format`이 정렬·한 줄 형식으로 다시 쓴다.
    **ko 문장의 의미를 바꾸면 en도 함께 고친다.** 번역은 en에서 만들므로 ko만 바뀌면 모든 번역이 그대로 “최신”으로 남는다.
    표현만 다듬은 경우는 en을 두어도 된다. `--check`는 마지막 커밋 대비 ko만 바뀌고 en이 그대로인 키를 경고한다.
@@ -76,12 +76,29 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
    - 판정 불가: 문자 체계를 알 수 없는 `zh`·`zh-US`는 en이다.
 8. 공개 사이트: 공개 언어마다 랜딩과 지원 페이지(`<id>/index.html`, `<id>/support/index.html` 진입 파일을 더한다, `site.test.ts`가 검사). 약관·개인정보처리방침은 번역하지 않고 en으로 연결한다(사용자 결정).
 
+9. 의사 언어 `en-XA`(디버그 전용): en을 악센트로 바꾸고 40% 늘려 `[ ]`로 감싼 언어다(`ui-contract/scripts/pseudo.mjs`, Gradle `Pseudo` 같은 규칙, `i18n/pseudo-cases.json`).
+   - 앱: `-Plarmu.i18n.drafts=true` 빌드에만 `values-en-rXA`로 실리고, 설정 언어 목록에도 보인다.
+   - 웹: `pnpm dev`에서 `/login?lang=en-XA`.
+   - 괄호 없이 보이는 글자는 계약 밖(하드코딩)이고, 잘리면 긴 언어에서도 잘린다.
+10. 언어별 시트와 잘림 검사(공개 전 필수, docs/i18n-plan.md 2.7):
+    - 앱 `LanguageSheets`(desktopTest): 주요 화면 19개 × 100%·200% 글자.
+      - 공개 언어는 늘 돌고, 계약 문구의 말줄임·높이 넘침·상자보다 긴 줄은 실패다.
+      - en-XA는 계약 밖 단어도 실패다.
+      - PNG 출력: `LARMU_SHEETS=<dir> LARMU_SHEET_LANGS=ja,en-XA ./gradlew :shared:ui:desktopTest --tests app.larmu.ui.LanguageSheets -Plarmu.i18n.drafts=true -PenableAndroid=false -PenableDesktop=true`
+        → `<dir>/<lang>/<화면>-<100|200>.png`
+    - 웹 `e2e/i18n-sheets.spec.ts`: 공개 사이트, 로그인, 앱 주요 페이지 × 1280 px 100%·200% 글자, 390 px.
+      - 숨긴 상자에서 넘치는 계약 문구는 실패다(화면 낭독기 전용 1px 글자는 제외).
+      - 실행: `LARMU_SHEETS=<dir> LARMU_SHEET_LANGS=ko,en,ja,en-XA pnpm -C web exec playwright test i18n-sheets`
+    - ja·zh 시트에는 시스템 CJK 글꼴이 필요하다. 이 LXC에는 없어서 Noto Sans JP(OFL)를 사용자 글꼴 `~/.local/share/fonts/larmu-cjk/`에 두었다(시스템 패키지 아님). zh는 Noto Sans SC/TC를 같은 곳에 둔다.
+11. Play 등록 문구 원본은 `docs/store/listing.json`이다. Play 로캘마다 언어, 제목(30자), 짧은 설명(80자), 전체 설명(4000자)을 둔다.
+    공개 언어는 채워져 있어야 한다(`web/scripts/languages.test.mjs`). 같은 용어집과 문구 규칙을 쓰고, 앱 이름은 모든 언어에서 Larmu다.
+
 ### 언어별 문구 규칙
 
 [문구 원칙](../design/copy-diet/README.md)(짧게, 설명문 금지, 알약 배지 금지, 가운데 점 금지)을 모든 언어에 그대로 적용한다. 말투·문장부호·성 중립·핵심 용어는 [`i18n/glossary.json`](i18n/glossary.json).
 
 - 짧게: 원문보다 긴 설명을 덧붙이지 않는다. 라틴 문자 언어가 en의 1.4배, ja·zh가 ko 글자 수의 1.3배를 넘으면(원문 10자 이상) `--check`가 경고한다. 버튼·탭·칩은 더 짧은 말을 먼저 찾는다.
-- 가운데 점: `·`(U+00B7)·`・`(U+30FB)·`･`(U+FF65)를 구분자로 쓰지 않는다. en 원문에 같은 수가 있는 키(시안의 메타 줄)만 예외이고, 수가 다르면 경고한다. ja의 외래어 고유명사 사이 `・`만 용어집 예외.
+- 가운데 점: `·`(U+00B7), `・`(U+30FB), `･`(U+FF65)를 어떤 언어에서도 쓰지 않는다. ko/en 원문도 마찬가지다(교차 검토 2026-12-02에 시안 메타 줄 128키를 함께 고침). 상태와 설명 사이는 쉼표나 마침표, 이름과 값 사이는 콜론, 나열은 쉼표나 ‘와/and/と’를 쓴다. `--check`가 오류로 잡는다.
 - 말투(사용자 결정 2026-12-02): ja です・ます(버튼은 짧은 동사·명사), zh 你(您 남용 금지), es tú, de du, fr vous.
 - 문장부호: ja·zh 전각(`、。：（）`), zh-Hant 인용은 「」, fr은 `:` `?` `!` 앞 좁은 공백(U+202F), de 인용은 „“, es ¿¡.
 - 대소문자: 기본 로캘 대소문자 변환에 기대지 않고 번역 문장에 직접 쓴다(de 명사 대문자, fr 악센트 대문자).

@@ -8,8 +8,11 @@ import test from 'node:test';
 import strings from '../../ui-contract/i18n/strings.json' with { type: 'json' };
 import languages from '../../ui-contract/i18n/languages.json' with { type: 'json' };
 import cases from '../../ui-contract/i18n/resolve-cases.json' with { type: 'json' };
+import pseudoCases from '../../ui-contract/i18n/pseudo-cases.json' with { type: 'json' };
+import listing from '../../docs/store/listing.json' with { type: 'json' };
+import { PSEUDO, pseudo } from '../../ui-contract/scripts/pseudo.mjs';
 import { followSystem, pickLanguage, platformTag, resolveLanguage, resourceQualifiers, serializeLanguages, validateLanguages } from '../../ui-contract/scripts/languages.mjs';
-import { checkAndroid, checkLanguages, checkTranslation, koOnlyChanges, serializeL10n, sourceHash, withFallback } from '../../ui-contract/scripts/strings.mjs';
+import { checkAndroid, checkLanguages, checkTranslation, koOnlyChanges, serializeL10n, sourceHash, validate, withFallback } from '../../ui-contract/scripts/strings.mjs';
 import { checkContract, dictionaries } from './gen-strings.mjs';
 
 const fr = languages.find((l) => l.id === 'fr');
@@ -76,16 +79,18 @@ test('engine strings and the per-app language list follow the shipped languages'
   const res = mkdtempSync(join(tmpdir(), 'larmu-res-'));
   const xml = (names) => `<resources>${names.map((n) => `<string name="${n}">x</string>`).join('')}<string name="app_name" translatable="false">Larmu</string></resources>`;
   try {
-    for (const [d, body] of [['values', xml(['a', 'b'])], ['values-ko', xml(['a'])], ['values-ja', xml(['a', 'b'])]]) {
+    // ko shipped but incomplete; es a draft that already has engine strings (it would show to every Spanish system).
+    for (const [d, body] of [['values', xml(['a', 'b'])], ['values-ko', xml(['a'])], ['values-ja', xml(['a', 'b'])], ['values-es', xml(['a', 'b'])]]) {
       mkdirSync(join(res, d), { recursive: true });
       writeFileSync(join(res, d, 'strings.xml'), body);
     }
     mkdirSync(join(res, 'xml'));
-    writeFileSync(join(res, 'xml/locales_config.xml'), '<locale-config><locale android:name="ko" /><locale android:name="en" /><locale android:name="ja" /></locale-config>');
+    writeFileSync(join(res, 'xml/locales_config.xml'), '<locale-config><locale android:name="ko" /><locale android:name="en" /><locale android:name="es" /></locale-config>');
     const problems = checkAndroid(languages, res + '/');
     assert.ok(problems.some((p) => p.includes('values-ko/strings.xml: names differ') && p.includes('missing b')), problems.join('\n'));
-    assert.ok(problems.some((p) => p.includes('values-ja: ja is draft')), problems.join('\n'));
-    assert.ok(problems.some((p) => p.includes('locales_config.xml: lists en,ja,ko')), problems.join('\n'));
+    assert.ok(problems.some((p) => p.includes('values-es: es is draft')), problems.join('\n'));
+    assert.ok(problems.some((p) => p.includes('locales_config.xml: lists en,es,ko')), problems.join('\n'));
+    assert.ok(!problems.some((p) => p.includes('values-ja')), problems.join('\n'));
     assert.deepEqual(checkAndroid(languages, new URL('../../androidApp/src/main/res/', import.meta.url).pathname), []);
   } finally { rmSync(res, { recursive: true, force: true }); }
 });
@@ -96,10 +101,11 @@ test('a ko-only change is reported: translations made from en stay fresh unless 
   assert.deepEqual(koOnlyChanges(null, after), []);
 });
 
-test('the repository: no problem, drafts only warn (an empty ja.json is 0 shown)', () => {
+test('the repository: no problem, drafts only warn (an empty zh-Hans.json is 0 shown), shipped ja is complete', () => {
   const r = checkLanguages(strings);
   assert.deepEqual(r.problems, []);
-  assert.ok(r.coverage.some((c) => /^ja \(draft\): 0\/\d+ shown/.test(c)), r.coverage.join('\n'));
+  assert.ok(r.coverage.some((c) => /^zh-Hans \(draft\): 0\/\d+ shown/.test(c)), r.coverage.join('\n'));
+  assert.ok(r.coverage.some((c) => /^ja \(shipped\): (\d+)\/\1 shown, 0 missing, 0 stale/.test(c)), r.coverage.join('\n'));
 });
 
 test('a translation: fresh, stale (en changed), missing, malformed', () => {
@@ -129,10 +135,12 @@ test('plurals: ja has no .one; fr shows a plural only with both forms', () => {
   assert.equal(shown['web.nav.groups'], strings['web.nav.groups'].en);
 });
 
-test('copy rules warn: a middle dot the en text does not have, a much longer text', () => {
+test('copy rules: a middle dot is an error in any language (sources too); a much longer text is a warning', () => {
   const key = 'web.nav.schedules';
   const r = checkTranslation(strings, fr, { [key]: entry(key, 'Planning · tout') });
-  assert.ok(r.warnings.some((w) => w.includes('middle dot')), r.warnings.join('\n'));
+  assert.ok(r.problems.some((p) => p.includes('middle dot')), r.problems.join('\n'));
+  assert.ok(validate({ ...strings, [key]: { ko: '일정 · 목록', en: 'Schedules' } }).some((p) => p.includes(`${key} ko: a middle dot`)));
+  assert.deepEqual(Object.entries(strings).filter(([, v]) => /[·・･]/.test(v.ko + v.en)).map(([k]) => k), []);
   const long = Object.keys(strings).find((k) => strings[k].en.length >= 20 && !/[{}·]/.test(strings[k].en));
   const w = checkTranslation(strings, fr, { [long]: entry(long, 'x'.repeat(strings[long].en.length * 2)) }).warnings;
   assert.ok(w.some((x) => x.includes('over 1.4×')), w.join('\n'));
@@ -148,6 +156,46 @@ test('the web dictionaries: shipped languages only, drafts on request, en everyw
   const shipped = languages.filter((l) => l.status === 'shipped' && l.id !== 'ko' && l.id !== 'en').map((l) => l.id);
   assert.deepEqual(Object.keys(dictionaries()), shipped);
   const drafts = dictionaries({ drafts: true });
-  assert.deepEqual(Object.keys(drafts), languages.filter((l) => l.id !== 'ko' && l.id !== 'en').map((l) => l.id));
+  assert.deepEqual(Object.keys(drafts), [...languages.filter((l) => l.id !== 'ko' && l.id !== 'en').map((l) => l.id), PSEUDO]);
+  assert.equal(drafts[PSEUDO]['web.nav.schedules'], pseudo(strings['web.nav.schedules'].en));
   assert.equal(Object.keys(drafts.ja).length, Object.keys(strings).length);
+});
+
+test('en-XA: accented, 40 % longer, bracketed, placeholders kept — the same cases as the app generator', () => {
+  for (const [en, expected] of pseudoCases.cases) assert.equal(pseudo(en), expected, en);
+  for (const [key, entry] of Object.entries(strings)) {
+    const p = pseudo(entry.en);
+    assert.ok(p.startsWith('[') && p.endsWith(']'), key);
+    assert.deepEqual([...p.matchAll(/\{\w+\}/g)].map((m) => m[0]), [...entry.en.matchAll(/\{\w+\}/g)].map((m) => m[0]), key);
+    assert.ok(p.length - 2 >= entry.en.length + Math.ceil(entry.en.replace(/\{\w+\}/g, '').length * 0.4), `${key}: ${p}`);
+  }
+});
+
+test('docs/store/listing.json: every Play locale names a language, fits Play limits, follows the copy rules; shipped languages are filled', () => {
+  const ids = languages.map((l) => l.id);
+  const shipped = languages.filter((l) => l.status === 'shipped').map((l) => l.id);
+  const filled = (entry) => ['title', 'short', 'full'].every((f) => typeof entry?.[f] === 'string' && entry[f].trim() !== '');
+  for (const [locale, entry] of Object.entries(listing.locales)) {
+    assert.ok(ids.includes(entry.lang), `${locale}: ${entry.lang}`);
+    if (entry.copyOf) {
+      // A copy points at a written locale of the same language, never at another copy.
+      const target = listing.locales[entry.copyOf];
+      assert.ok(target, `${locale} copies ${entry.copyOf}, which is not listed`);
+      assert.equal(target.lang, entry.lang, `${locale} copies ${entry.copyOf}`);
+      assert.ok(!target.copyOf, `${locale} copies ${entry.copyOf}, itself a copy`);
+      if (shipped.includes(entry.lang)) assert.ok(filled(target), `${locale} copies ${entry.copyOf}, which is not written`);
+      continue;
+    }
+    for (const f of ['title', 'short', 'full']) {
+      const text = entry[f];
+      assert.ok(text === null || (typeof text === 'string' && text.trim() !== ''), `${locale} ${f}: empty (null for not written yet)`);
+      if (typeof text !== 'string') continue;
+      assert.ok([...text].length <= listing.limits[f], `${locale} ${f}: ${[...text].length} > ${listing.limits[f]}`);
+      assert.ok(!/[·・･]/.test(text), `${locale} ${f}: middle dot`);
+    }
+    if (shipped.includes(entry.lang)) assert.ok(filled(entry), `${locale}: ${entry.lang} is shipped, its listing must be written`);
+    if (entry.title) assert.ok(entry.title.startsWith('Larmu'), `${locale}: the title starts with the app's name`);
+  }
+  // Every shipped language has a written Play locale.
+  for (const id of shipped) assert.ok(Object.values(listing.locales).some((e) => e.lang === id && !e.copyOf && filled(e)), `${id}: no written Play locale`);
 });

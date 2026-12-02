@@ -1,0 +1,28 @@
+<resources>
+    <string name="alarm_generic">アラーム</string>
+    <string name="channel_ringing">鳴っているアラーム</string>
+    <string name="channel_ringing_shown">鳴っているアラーム（画面に表示中）</string>
+    <string name="channel_limited">制限付きの通知</string>
+    <string name="channel_limited_sound">制限付きの通知（音のみ）</string>
+    <string name="channel_limited_vibrate">制限付きの通知（振動のみ）</string>
+    <string name="ringing_at">%1$s</string>
+    <string name="ringing_count">アラーム%1$d件が鳴っています</string>
+    <string name="limited_text">%1$sのアラーム：正確なアラームを許可してください。</string>
+    <string name="dismiss">止める</string>
+    <string name="snooze_minutes">%1$d分後にもう一度</string>
+    <string name="test_alarm_title">テストアラーム</string>
+    <string name="test_alarm_sound">1分後にテストアラーム（音）</string>
+    <string name="test_alarm_vibrate">振動のテスト</string>
+    <string name="readiness">端末の準備状況</string>
+    <string name="diag_ready_exact">正確なアラーム</string>
+    <string name="diag_ready_notifications">通知</string>
+    <string name="diag_ready_fsi">全画面のアラーム</string>
+    <string name="diag_ready_volume">アラームの音量</string>
+    <string name="diag_ready_dnd">サイレントモード</string>
+    <string name="diag_ready_battery">バッテリーの最適化</string>
+    <string name="state_ok">OK</string>
+    <string name="state_limited">制限あり</string>
+    <string name="state_unrestricted">制限なし</string>
+    <string name="state_optimized">最適化済み（メーカーの設定を確認）</string>
+    <string name="fix">設定を開く</string>
+</resources>

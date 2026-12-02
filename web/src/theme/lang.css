@@ -22,3 +22,12 @@
   --w-font: system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Noto Sans CJK TC', 'Microsoft JhengHei', sans-serif;
   --lp-font: var(--w-font);
 }
+/* Japanese and Chinese headings break at phrase boundaries (Chrome's BudouX segmentation) and balance their lines, so a heading
+   never ends with one character alone (i18n S2 review: orphan line breaks). Other browsers keep their own breaking. */
+:lang(ja) :is(h1, h2, h3), :lang(zh) :is(h1, h2, h3) { word-break: auto-phrase; text-wrap: balance; }
+/* Japanese text everywhere breaks between phrases too, not inside a word (標準のタイムゾー/ン, i18n S2 review): word-break and
+   --w-word-break (what keep-all is for Korean). A phrase longer than its line still breaks anywhere, as Japanese did before, so
+   no box gets wider (min-content stays one character). Chrome segments Japanese only (zh: its own step); other browsers ignore
+   auto-phrase and keep normal breaking. */
+:root:lang(ja), .lp:lang(ja) { --w-word-break: auto-phrase; word-break: auto-phrase; overflow-wrap: anywhere; }
+

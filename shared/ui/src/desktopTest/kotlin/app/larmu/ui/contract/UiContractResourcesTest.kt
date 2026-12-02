@@ -6,6 +6,7 @@ import app.larmu.ui.resources.allStringResources
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
@@ -23,6 +24,7 @@ import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /** P4 → P10 pipeline: every ui-contract string comes back verbatim from the generated Compose MP resources, per locale. */
 class UiContractResourcesTest {
@@ -97,6 +99,26 @@ class UiContractResourcesTest {
         assertEquals(listOf("values-zh-rCN", "values-zh-rSG"), LarmuLanguages.byId("zh-Hans")?.resourceDirs)
         assertEquals(listOf("values-zh-rTW", "values-zh-rHK", "values-zh-rMO"), LarmuLanguages.byId("zh-Hant")?.resourceDirs)
         assertNotNull(javaClass.classLoader.getResource("composeResources/app.larmu.ui.resources/values-ko/strings.commonMain.cvr"), "values-ko is where this test looks")
+    }
+
+    @Test fun thePseudoLocaleIsEnglishStretchedInDraftsBuildsOnly() = runBlocking {
+        val packaged = javaClass.classLoader.getResource("composeResources/app.larmu.ui.resources/values-en-rXA/strings.commonMain.cvr") != null
+        assertEquals(LarmuLanguages.DRAFTS, packaged, "en-XA is packaged exactly in drafts builds")
+        assertEquals(LarmuLanguages.DRAFTS, LarmuLanguages.PSEUDO in LarmuLanguages.offered)
+        if (!LarmuLanguages.DRAFTS) return@runBlocking
+        // The generator's pseudo rule is the web's (ui-contract/i18n/pseudo-cases.json): the keys whose en is a case.
+        val cases = Json.parseToJsonElement(File(requireNotNull(System.getProperty("larmu.pseudoCases"))).readText()).jsonObject.getValue("cases").jsonArray
+            .associate { it.jsonArray[0].jsonPrimitive.content to it.jsonArray[1].jsonPrimitive.content }
+        val env = environment("en-XA")
+        var n = 0
+        for ((key, en) in strings("en")) {
+            val expected = cases[en] ?: continue
+            val name = key.replace('.', '_').replace('-', '_')
+            val resource = Res.allStringResources[name] ?: continue
+            val args = LarmuStringArgs.order[name].orEmpty().map { "{$it}" }.toTypedArray()
+            assertEquals(expected, getString(env, resource, *args), key); n++
+        }
+        assertTrue(n >= 2, "only $n pseudo cases checked")
     }
 
     @Test fun aMissingPluralCategoryFallsBackToOther() = runBlocking {

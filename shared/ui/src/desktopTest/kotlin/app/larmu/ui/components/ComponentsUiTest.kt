@@ -231,6 +231,8 @@ class ComponentsUiTest {
         assertEquals("소${j}리 켜${j}기", keepWords("소리 켜기"))
         assertEquals("Sound and vibration", keepWords("Sound and vibration"))
         assertEquals("5${j}분", keepWords("5분"))
+        assertEquals("音${j}と${j}振${j}動", keepWords("音と振動"), "a Japanese label is one word: stacked, never broken, when it does not fit")
+        assertEquals("10${j}分", keepWords("10分"))
         assertEquals("か\u3099${j}な", keepWords("か\u3099な"), "a mark stays on its letter")
         assertEquals("\u1112\u1161\u11AB${j}글", keepWords("\u1112\u1161\u11AB글"), "conjoining jamo spell one syllable: nothing inside it")
         assertEquals("가\u11A8", keepWords("가\u11A8"), "nor between a syllable and the jamo that ends it")

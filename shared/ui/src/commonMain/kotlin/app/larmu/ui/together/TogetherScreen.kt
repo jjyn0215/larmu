@@ -1,6 +1,7 @@
 package app.larmu.ui.together
 
 import androidx.compose.foundation.layout.widthIn
+import app.larmu.ui.text.listSeparator
 import app.larmu.ui.resources.tg_inviteLink
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -120,7 +121,7 @@ private fun GroupCard(g: GroupSummary, alarms: List<AlarmItem>, onClick: () -> U
     val role = stringResource(g.role.label)
     val nextLocal = next?.second?.at?.toLocalDateTime(wall.zone)
     var label = LarmuText.tg_cardA11y(name = g.name, n = g.memberCount, on = joined, all = alarms.size).resolve()
-    if (nextLocal != null) label += ", " + LarmuText.tg_cardNext(day = dayText(nextLocal.date, wall.date), time = format.text(nextLocal.time)).resolve()
+    if (nextLocal != null) label += listSeparator() + LarmuText.tg_cardNext(day = dayText(nextLocal.date, wall.date), time = format.text(nextLocal.time)).resolve()
     val shape = RoundedCornerShape(28.dp)
     Column(
         Modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).clip(shape).clickable(role = Role.Button, onClick = onClick)

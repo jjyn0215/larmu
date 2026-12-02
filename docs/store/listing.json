@@ -1,0 +1,70 @@
+{
+  "about": "Google Play store listing source (docs/i18n-plan.md 4.2). Play locale → app language (languages.json id) and the texts: title ≤ 30, short ≤ 80, full ≤ 4000 characters. The app name stays Larmu in every language; only the subtitle is translated. copyOf: the same texts as that locale. A locale opens on Play only after its language is shipped in the app. Same glossary and cross review as the app (ui-contract/i18n/glossary.json); copy rules apply (no middle-dot separators, short). Checked by web scripts/languages.test.mjs.",
+  "limits": {
+    "title": 30,
+    "short": 80,
+    "full": 4000
+  },
+  "locales": {
+    "ko-KR": {
+      "lang": "ko",
+      "title": "Larmu - 함께 맞추는 그룹 알람",
+      "short": "가족, 스터디, 러닝 모임이 같은 시각에 함께 울리는 그룹 알람. 받을 알람은 각자 골라요.",
+      "full": "가족, 스터디, 러닝 모임이 같은 시각에 일어나도록 알람을 함께 맞추는 그룹 알람이에요. 받을 알람은 각자 골라요.\n\n같은 시각에 함께 울려요\n그룹 알람은 참여한 멤버의 휴대폰마다 따로 예약돼서, 정한 시각에 모두 함께 울려요. 시작 시간을 바꾸면 모두의 휴대폰에 새 시각으로 다시 예약돼요.\n\n받을 알람만 켜요\n그룹에 들어가도 알람은 꺼진 채로 시작해요. 알람마다 내가 받을지 직접 골라요.\n\n끄는 건 각자\n해제와 스누즈는 기본으로 내 기기에만 적용돼요. 서로 허락한 멤버끼리만 함께 끌 수 있고, 허락은 언제든 거둘 수 있어요.\n\n인터넷이 끊겨도 울려요\n알람은 휴대폰 안에 예약돼요. 비행기 모드에서도, 휴대폰을 다시 켠 뒤에도 제시간에 울려요. 처음에는 1분 시험 알람으로 소리를 확인해요.\n\n일정은 웹에서도 관리해요\nPC 브라우저에서 알람을 만들고 고치면 멤버 휴대폰에 반영돼요.\n\n내 알람은 로그인 없이 바로 써요. 그룹을 만들거나 들어갈 때만 Google 계정으로 로그인해요.\n\n무료로 써요. 알람 받는 기기, 웹 로그인, 그룹 수 같은 사용량에 한도가 있어요.\n\nAndroid 10 이상에서 쓸 수 있어요. 휴대폰이 꺼져 있거나 앱을 강제로 종료했다면 울릴 수 없어요."
+    },
+    "en-US": {
+      "lang": "en",
+      "title": "Larmu - Group alarms",
+      "short": "Group alarms that ring at one shared time. Everyone picks what rings for them.",
+      "full": "Group alarms that set one wake-up time for your family, study group or running club. Everyone picks what rings for them.\n\nOne time, every phone rings\nA group alarm is scheduled on each member's own phone, so they all ring at the time you set. Move the start time and every phone reschedules to the new one.\n\nTurn on only what you want\nJoining a group turns nothing on. You decide, alarm by alarm, what rings for you.\n\nDismiss your own\nDismiss and snooze reach only your own devices by default. Members can dismiss together only if they allow it, and they can take it back any time.\n\nRings with no connection\nAlarms are scheduled on the phone itself. They ring in airplane mode and after a restart. A one-minute test alarm checks the sound first.\n\nManage schedules on the web too\nCreate and edit alarms in a desktop browser and they reach members' phones.\n\nYour own alarms work without an account. Sign in with Google only to create or join a group.\n\nIt's free. The free plan has usage limits, such as on devices that receive alarms, web sign-ins and groups.\n\nWorks on Android 10 or later. A phone that is off, or an app that was force-stopped, cannot ring."
+    },
+    "ja-JP": {
+      "lang": "ja",
+      "title": "Larmu - 一緒に起きるグループアラーム",
+      "short": "家族、勉強会、ランニングクラブで同じ時刻に鳴るグループアラーム。受け取るアラームはそれぞれが選びます。",
+      "full": "家族、勉強会、ランニングクラブの起きる時刻をひとつにそろえるグループアラームです。受け取るアラームはそれぞれが選びます。\n\n同じ時刻に一緒に鳴ります\nグループアラームは参加したメンバーのスマートフォンごとに設定されるので、決めた時刻にみんな一緒に鳴ります。開始時刻を変えると、みんなのスマートフォンに新しい時刻で設定し直されます。\n\n受け取るアラームだけをオンに\nグループに参加しても、アラームはオフのまま始まります。受け取るかどうかはアラームごとに自分で選びます。\n\n止めるのはそれぞれ\n解除とスヌーズは初期設定で自分の端末にだけ適用されます。お互いに許可したメンバー同士だけが一緒に止められ、許可はいつでも取り消せます。\n\nオフラインでも鳴ります\nアラームはスマートフォンの中に設定されます。機内モードでも、再起動した後でも時間どおりに鳴ります。最初に1分後のテストアラームで音を確かめます。\n\n予定はWebでも管理できます\nPCのブラウザでアラームを作成したり編集したりすると、メンバーのスマートフォンに反映されます。\n\n自分のアラームはログインなしですぐに使えます。グループを作成したり参加したりするときだけ、Googleアカウントでログインします。\n\n無料で使えます。アラームを受け取る端末、Webログイン、グループの数など、利用量には上限があります。\n\nAndroid 10以降で使えます。スマートフォンの電源が切れていたり、アプリを強制停止していたりすると鳴りません。"
+    },
+    "zh-CN": {
+      "lang": "zh-Hans",
+      "title": null,
+      "short": null,
+      "full": null
+    },
+    "zh-TW": {
+      "lang": "zh-Hant",
+      "title": null,
+      "short": null,
+      "full": null
+    },
+    "zh-HK": {
+      "lang": "zh-Hant",
+      "copyOf": "zh-TW"
+    },
+    "es-419": {
+      "lang": "es",
+      "title": null,
+      "short": null,
+      "full": null
+    },
+    "es-ES": {
+      "lang": "es",
+      "copyOf": "es-419"
+    },
+    "de-DE": {
+      "lang": "de",
+      "title": null,
+      "short": null,
+      "full": null
+    },
+    "fr-FR": {
+      "lang": "fr",
+      "title": null,
+      "short": null,
+      "full": null
+    },
+    "fr-CA": {
+      "lang": "fr",
+      "copyOf": "fr-FR"
+    }
+  }
+}

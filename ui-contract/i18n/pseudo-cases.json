@@ -1,0 +1,11 @@
+{
+  "about": "en-XA pseudo-locale cases, run by the Gradle generator's output check (shared/ui UiContractResourcesTest in a drafts build) and ui-contract/scripts/pseudo.mjs (web test:gen): [en text, pseudo text].",
+  "cases": [
+    ["Save", "[Šááṽéé]"],
+    ["Stop", "[Šţóóþ ẋ]"],
+    ["{time} in {here}", "[{time} ííñ {here} ẋ]"],
+    ["Dismissed {n} alarms on this device.", "[Đííšɱííššééđ {n} ááĺááŕɱš óóñ ţĥííš đééṽííçéé. ẋẋẋẋ]"],
+    ["Larmu", "[Ĺááŕɱúú]"],
+    ["7:30", "[7:30 ẋẋ]"]
+  ]
+}

@@ -17,6 +17,10 @@
     {
       "available": ["ko", "en"],
       "cases": [["ko-KR", "ko"], ["en-AU", "en"], ["ja-JP", null], ["zh-TW", null], ["zh", null], ["fr-CA", null]]
+    },
+    {
+      "available": ["ko", "en", "en-XA"],
+      "cases": [["en-XA", "en-XA"], ["en_xa", "en-XA"], ["en-US", "en"], ["en", "en"], ["ko-KR", "ko"]]
     }
   ],
   "pick": [

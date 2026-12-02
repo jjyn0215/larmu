@@ -54,7 +54,8 @@ class LanguageTagsTest {
         assertEquals(list.map { it.getValue("native").jsonPrimitive.content }, LarmuLanguages.all.map { it.native })
         assertEquals(list.map { it.getValue("font").jsonPrimitive.content == "system" }, LarmuLanguages.all.map { it.systemFont })
         val shipped = list.filter { it.getValue("status").jsonPrimitive.content == "shipped" }.map { it.getValue("id").jsonPrimitive.content }
-        assertEquals(if (LarmuLanguages.DRAFTS) LarmuLanguages.all.map { it.id } else shipped, LarmuLanguages.ids)
+        // A drafts build also offers every draft and en-XA, the pseudo-locale.
+        assertEquals(if (LarmuLanguages.DRAFTS) LarmuLanguages.all.map { it.id } + LarmuLanguages.PSEUDO.id else shipped, LarmuLanguages.ids)
         // ko and en first, as the language sheet lists them.
         assertEquals(listOf("ko", "en"), LarmuLanguages.ids.take(2))
     }
@@ -76,6 +77,8 @@ class LanguageTagsTest {
         val ko = typographyFor(pretendard, "ko-KR", all)
         assertEquals(pretendard, ko.fontFamily)
         assertEquals(pretendard, ko.numeralFamily)
-        if (!LarmuLanguages.DRAFTS) assertEquals(pretendard, typographyFor(pretendard, "ja-JP").fontFamily, "ja not offered in this build: en, Pretendard")
+        // With the build's own list: ja (shipped) sets text in the system font; a draft (zh) is not offered, so en and Pretendard.
+        assertEquals(if ("ja" in LarmuLanguages.ids) FontFamily.Default else pretendard, typographyFor(pretendard, "ja-JP").fontFamily)
+        if (!LarmuLanguages.DRAFTS) assertEquals(pretendard, typographyFor(pretendard, "zh-TW").fontFamily, "zh not offered in this build: en, Pretendard")
     }
 }
