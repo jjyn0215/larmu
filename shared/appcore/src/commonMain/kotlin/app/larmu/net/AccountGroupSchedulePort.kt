@@ -8,7 +8,7 @@ import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.protocol.AlarmCreate
 import app.larmu.shared.protocol.AlarmUpdate
 import app.larmu.shared.protocol.ScheduleRuleDto
-import app.larmu.engine.EngineHost
+
 import app.larmu.sync.AccountChange
 import app.larmu.ui.platform.GroupDelete
 import app.larmu.ui.platform.GroupSchedulePort
@@ -115,7 +115,7 @@ class AccountGroupSchedulePort(private val network: AppGraph) : GroupSchedulePor
                 is ApiResult.Ok -> {
                     val d = answer.value.definition
                     val at = d.deletedAt ?: Clock.System.now()
-                    EngineHost.get(network.context).call { it.applyAccountChange(s.userId, "deleted:$key", AccountChange.AlarmDeleted(alarmId, d.revision, at)) }
+                    network.engine.call { it.applyAccountChange(s.userId, "deleted:$key", AccountChange.AlarmDeleted(alarmId, d.revision, at)) }
                     network.ledger.dropDraft(s.userId, alarmId)
                     network.shown()
                     return@withContext GroupDelete.Deleted
