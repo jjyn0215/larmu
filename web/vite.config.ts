@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv, type ProxyOptions } from 'vite';
 import { SITE_PAGES, sitePages } from './scripts/site-pages.mjs';
+import { thirdPartyNotices } from './scripts/third-party.mjs';
 
 // The web imports the shared UI contract from outside its root (ui-contract/i18n/strings.json, ui-contract/tokens.json).
 // The dev server may read exactly that folder besides web/ itself; builds bundle the JSON.
@@ -10,6 +11,9 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const VENDOR: [RegExp, string][] = [
   [/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(?:react|react-dom|scheduler)\//, 'react'],
   [/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?zod\//, 'zod'],
+  // The landing's 3D (loaded after the page is idle) and its smooth scrolling.
+  [/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?three\//, 'three'],
+  [/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?lenis\//, 'lenis'],
 ];
 
 /**
@@ -34,7 +38,7 @@ function firebaseAuthProxy(upstream: string | undefined): Record<string, ProxyOp
 
 export default defineConfig(({ mode }) => ({
   appType: 'mpa',
-  plugins: [sitePages()],
+  plugins: [sitePages(), thirdPartyNotices()],
   server: { fs: { allow: [here('.'), here('../ui-contract')] }, proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   preview: { proxy: firebaseAuthProxy(loadEnv(mode, here('.'), 'VITE_').VITE_FIREBASE_AUTH_UPSTREAM) },
   build: {

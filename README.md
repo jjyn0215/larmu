@@ -264,6 +264,14 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **로그인 한도 문장**: v3 문구는 “한 곳만”이지만 계약의 `.one` 규칙(ko는 기본형과 같아야 함)과 플랜 값 연결을 지키려고 “무료 웹 로그인은 {n}곳만 가능해요.”로 썼다.
   - **스위치와 그룹 카드**: 토글은 상태가 보이는 둥근 트랙을 유지했다. 그룹 고르기 카드는 12px 상자에 선택 색면이다. 일정 보기 전환(목록, 주간)도 그룹 탭처럼 밑줄 탭이다. 토스트는 진한 본문색 바탕이다.
   - **모션**: 메뉴, 피크, 서랍, 대화상자, 토스트만 120~180ms(`--w-dur-in` 180, `--w-dur-out` 120)로 움직이고 화면이 바뀔 때 본문이 페이드인한다. 모션 감소 설정에서는 이동 거리(`--w-move`)가 0이라 페이드만 남는다.
+- **운영 랜딩 = 시제품 3(2026-12-02 사용자 결정, landing-v3 브랜치)**: `/`와 `/en/`을 [claude3](design/web-v3/landing-motion/claude3/README.md)로 바꿨다. 캡처 목록, 다운로드 링크, 시안과 다른 결정은 [web/src/site/landing/README.md](web/src/site/landing/README.md). 위 v3 항목과 다르게 정한 것:
+  - **하늘과 글래스 바**: 랜딩만 앱 하늘(tokens.json의 단계, 새벽과 낮 사이 `first-light`는 `scripts/landing-sky.mjs`가 만든다)과 앱 탭 바 블러를 쓴다. 앱과 정책 페이지는 그대로 밝은 단색이다(`noblur.test.ts`가 `site/landing/`만 뺀다). 어둡게(고정이나 시스템)는 모든 장을 밤 하늘로 그리고, 상단바 달 버튼은 계정 화면과 같은 `larmu.scheme`에 저장한다.
+  - **라이브러리**: three.js 0.187.0(MIT)과 Lenis 1.3.30(MIT)을 같은 출처 번들로 넣었다. three.js(143.9 KB gzip)와 3D 무대는 페이지가 한가해지거나 첫 스크롤 때 받는다. 모션 줄이기나 WebGL이 없으면 받지 않고 장마다 정지 그림을 보인다.
+  - **다운로드 버튼**: 링크가 없는 동안 `href` 없는 `<a>`라 모양은 같고 눌러도 이동하지 않는다. 비활성 표시와 안내 문구는 없다. 주소는 `site-pages.mjs`의 `DOWNLOADS`.
+  - **옛 랜딩 그림**: `public/site/`의 sched, schedm, join 그림은 랜딩이 더 쓰지 않지만 `design/web-v3/landing-motion`의 GPT 시안이 참조해서 남겼다. OG 그림(`og-*.jpg`)은 그대로 쓴다.
+  - **라이선스 고지(Gemini 리뷰)**: 빌드가 출력에 들어간 패키지의 라이선스 원문을 `third-party-notices.txt`로 쓰고(`scripts/third-party.mjs`), 랜딩과 정책 페이지 바닥글이 링크한다. Google Play 배지는 공식 파일을 자르지 않고 그대로 쓴다.
+  - **스크립트 없이**: `@media (scripting: none)`으로 3D 없는 정지 그림 배치와 글래스 상단바를 보인다(CSP 그대로, 따로 받는 파일 없음).
+  - **문구**: 옛 랜딩 전용 키 7개(`web.site.hero.body`, `web.site.hero.webAlt`, `web.site.join.alt`, `web.site.join.s1`, `web.site.join.s2`, `web.site.android.title`, `web.site.android.short`)를 지우고 `web.landing.*`를 더했다. 제목, 로그인, 메타, 바닥글 키는 그대로 쓴다.
 - **웹 로그인·일정(W1·W2, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) W1·W2 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **토큰 저장 0**: Firebase JS SDK(`firebase` 12.19.0 — 2주 된 13.x 대신 안정된 12.x 마지막, 로그인할 때만 받는 별도 청크)는 `inMemoryPersistence`로 쓰고 ID 토큰을 읽은 즉시 로그아웃한다 — 웹이 저장하는 토큰은 0이다(Firebase Auth 사용자·토큰도 남지 않음). 다만 Firebase가 요청 헤더용 heartbeat(날짜·UA, 토큰 아님)를 IndexedDB `firebase-heartbeat-database`에 남길 수 있어 W13에서 로그아웃 때 지운다(리뷰 L1: 처음 적은 “Firebase 상태 없음”은 정확하지 않았다). 세션은 서버 HttpOnly 쿠키, CSRF는 `ApiClient` 메모리. 빌드에는 `VITE_FIREBASE_*` 네 값(공개 웹 설정)만 들어가고, `VITE_API_BASE_URL`은 개발 서버에서만 읽는다(운영 빌드는 항상 `/api/v1`, `.env.local`이 실수로 실리지 않게).
   - **웹 가입**: W1 때는 앱에서 만든 계정만 받았다. 2026-10-23 사용자 결정으로 웹 가입을 허용했다 — 아래 “웹 가입·초대 수락”.

@@ -1,5 +1,6 @@
-/* The public site (landing and policy pages) on the web's own tokens (design/web-v3 1안 밝은 단색): a warm white page, dark
-   type, one peach action, product pictures framed by a thin line. Nothing of the app's sky, glass or theme is loaded here. */
+/* The policy pages (terms, privacy, support) on the web's own tokens (design/web-v3 1안 밝은 단색): a warm white page, dark
+   type, the sign-in button outlined. Nothing of the app's sky, glass or theme is loaded here — the landing has its own
+   stylesheet (site/landing/landing.css). */
 @import '../theme/pretendard.css';
 @import '../theme/web.css';
 
@@ -29,15 +30,12 @@ main:focus { outline: none; }
 .logo-mark .lm-sun { fill: #FFD3B0; }
 .logo-mark .lm-hands { stroke: var(--w-logo-hand); }
 
-/* Buttons: 8px corners, 44px or taller; one peach action per block, the rest outlined. */
+/* Buttons: 8px corners, 44px or taller, outlined. */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--w-touch); padding: 8px 18px;
   border-radius: var(--w-r-control); border: 1px solid transparent; font: inherit; font-weight: 650; line-height: 1.25; text-align: center;
   text-decoration: none; cursor: pointer; transition: background-color var(--w-dur-out) linear, border-color var(--w-dur-out) linear; }
-.btn-primary { background: var(--w-accent); color: var(--w-on-accent); }
-.btn-primary:hover { background: var(--w-accent-hover); }
 .btn-secondary { background: var(--w-surface); color: var(--w-text); border-color: var(--w-control); }
 .btn-secondary:hover { background: var(--w-hover); }
-.btn-lg { min-height: 52px; padding-inline: 24px; font-size: 1.0625rem; }
 .btn-sm { min-height: var(--w-touch); padding-inline: 14px; font-size: .9375rem; }
 
 /* Header: home, the other language, sign in. */
@@ -50,33 +48,6 @@ main:focus { outline: none; }
   font-weight: 550; text-decoration: none; border-radius: var(--w-r-control); }
 .site-lang:hover { color: var(--w-text); background: var(--w-hover); }
 
-/* Hero: the title, one sentence and the one web action beside the screen that action leads to. */
-.site-hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: 48px; padding-block: 72px var(--w-section-gap); }
-.site-hero-text { max-width: var(--w-hero-text); }
-.site-hero h1 { font-size: var(--w-fs-hero); line-height: var(--w-lh-hero); }
-.site-lead { margin: 20px 0 28px; color: var(--w-text-2); font-size: var(--w-fs-lead); }
-
-/* Product pictures: framed by a thin line on the page, 12px corners, no shadow. */
-.shot-d { display: none; }
-.shot-l { display: block; }
-.shot-l, .shot-d { width: 100%; }
-@media (prefers-color-scheme: dark) { :root:not([data-scheme='light']) .shot-l { display: none; } :root:not([data-scheme='light']) .shot-d { display: block; } }
-:root[data-scheme='dark'] .shot-l { display: none; }
-:root[data-scheme='dark'] .shot-d { display: block; }
-.site-shot img { width: 100%; border: 1px solid var(--w-line); border-radius: var(--w-r-box); background: var(--w-surface); }
-.site-shot-phone { justify-self: center; width: min(300px, 100%); }
-
-.site-section { padding-block: var(--w-section-gap); border-top: 1px solid var(--w-line); }
-.site-section h2 { font-size: var(--w-fs-section); line-height: var(--w-lh-section); }
-/* Taking part: the phone on the start side when wide, though the title and the steps are read first. */
-.site-join { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: center; gap: 48px; }
-.site-join-text { grid-column: 2; grid-row: 1; max-width: 520px; }
-.site-join .site-shot { grid-column: 1; grid-row: 1; }
-.site-steps { margin: 24px 0 0; padding-inline-start: 1.4em; display: grid; gap: 12px; font-size: var(--w-fs-lead); }
-.site-steps li::marker { color: var(--w-text-2); font-weight: 650; }
-/* The Android app: its state in one line and the way to support. */
-.site-android { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; }
-.site-android p { margin: 8px 0 0; color: var(--w-text-2); font-size: var(--w-fs-lead); }
 
 .site-doc { padding-block: 56px var(--w-section-gap); }
 .site-doc > * { max-width: 760px; } /* lined up with the header's start edge, a readable measure */
@@ -99,13 +70,6 @@ main:focus { outline: none; }
 .site-foot a:hover { color: var(--w-text); }
 .site-foot p { margin: 0; }
 
-/* Under 768px: text, action, then the picture, in reading order. */
-@media (max-width: 767px) {
-  .site-hero, .site-join { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-  .site-hero { padding-top: 40px; }
-  .site-join-text, .site-join .site-shot { grid-column: 1; grid-row: auto; }
-  .site-shot-phone { width: min(280px, 80vw); }
-}
 /* Short viewports (landscape phones, high zoom): the bar scrolls away with the page. */
 @media (max-height: 560px) { .site-top { position: static; } }
 @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }

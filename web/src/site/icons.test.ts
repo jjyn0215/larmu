@@ -31,7 +31,7 @@ describe('icon addresses carry the icon version', () => {
       const refs = [...html.matchAll(ICON_REF)].map((m) => m[1]);
       expect(refs).toHaveLength(4);
       for (const ref of refs) expect(ref, `${p.page} ${p.lang}`).toMatch(new RegExp(`\\?v=${icon.version}$`));
-      expect(html).toMatch(/<a class="site-brand"[^>]*><svg class="logo-mark"/);
+      expect(html).toMatch(/<a class="(site|lp)-brand"[^>]*><svg class="logo-mark"/); // the landing's bar is lp-
     }
   });
 
