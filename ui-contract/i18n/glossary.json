@@ -1,0 +1,42 @@
+{
+  "about": "Translation glossary (docs/i18n-plan.md S2 step 1, ui-contract/README 번역). Each term: the ko and en wording the contract uses, what it means, and per language the one fixed translation (null until that language's S2 sets it, after the cross review) and translations to avoid. A translator uses these words for these ideas everywhere; a reviewer reports every key that does not. Larmu is never translated.",
+  "tone": {
+    "ko": "해요체 (…해요, …예요). 명령형 대신 권유·서술.",
+    "en": "Plain, second person, sentence case. Contractions are fine.",
+    "ja": "です・ます (user decision 2026-12-02). Buttons are short verbs or nouns (保存, 削除), not です・ます sentences.",
+    "zh-Hans": "你, not 您 (user decision 2026-12-02). Buttons are short verbs (保存, 删除).",
+    "zh-Hant": "你, not 您 (user decision 2026-12-02). Buttons are short verbs (儲存, 刪除).",
+    "es": "tú (user decision 2026-12-02). Buttons in the infinitive (Guardar, Eliminar).",
+    "de": "du, lower case (user decision 2026-12-02). Buttons in the infinitive (Speichern, Löschen).",
+    "fr": "vous (user decision 2026-12-02). Buttons in the infinitive (Enregistrer, Supprimer)."
+  },
+  "punctuation": {
+    "ja": "Full-width 、。：（） in sentences; a half-width space only between Latin and Japanese where the source has one. No ・ between words (see the middle-dot rule) except inside a foreign proper name.",
+    "zh-Hans": "Full-width ，。：（）“” in sentences.",
+    "zh-Hant": "Full-width ，。：（）and 「」 for quotes.",
+    "es": "¿…? and ¡…! open and close. Sentence case.",
+    "de": "„…“ for quotes. Nouns capitalised.",
+    "fr": "A narrow no-break space (U+202F) before : ? ! and inside « ». Sentence case."
+  },
+  "gender": "es, de and fr: a {name} (a person) must not decide an adjective or participle's gender. Write neutral forms: “{name}: dismissed” style labels, a noun instead of a participle (“Dismissal by {name}”), or rephrase. Example (en “{name} dismissed it”): fr « Arrêt par {name} », de „Von {name} beendet“, es «Desactivada por {name}» agrees with the alarm, not the person.",
+  "terms": [
+    { "id": "app", "ko": "Larmu", "en": "Larmu", "meaning": "The app's name. Never translated or transliterated, Latin letters in every language (Play title too).", "ja": "Larmu", "zh-Hans": "Larmu", "zh-Hant": "Larmu", "es": "Larmu", "de": "Larmu", "fr": "Larmu", "avoid": {} },
+    { "id": "alarm", "ko": "알람", "en": "alarm", "meaning": "One scheduled alarm (its time, days, sound) — personal or a group's.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "group", "ko": "그룹", "en": "group", "meaning": "People (and their devices) who share alarms: family, study group, running club. Not a chat group.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "occurrence", "ko": "회차", "en": "alarm (one ring of it); “per alarm” in limits", "meaning": "One planned ring of an alarm at one date and time. en mostly says “alarm” or “this time”; keep it short and do not invent a technical word.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "repeat", "ko": "반복", "en": "Repeat", "meaning": "The days an alarm repeats on.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "dismiss", "ko": "해제", "en": "dismiss", "meaning": "Ending a ringing alarm for good (this time). The policy word, used in settings, scopes and history.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "stop", "ko": "끄기", "en": "Stop", "meaning": "The ringing screen's big button and its short labels (나만 끄기 = Stop just me). Same act as dismiss, the everyday word; keep the two apart as the source does.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "snooze", "ko": "스누즈", "en": "snooze", "meaning": "Ringing again after some minutes. The ringing screen says it as “in N min again” (N분 뒤 다시) and 나만 미루기 = Snooze just me.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "consent", "ko": "동의", "en": "consent", "meaning": "A member's own permission for others to dismiss or snooze their alarm (per alarm, per action). Not a legal “agreement” to terms.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "allow", "ko": "허용", "en": "allow", "meaning": "Turning such a permission on (or allowing a sign-in).", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "revoke", "ko": "철회", "en": "revoke / turn off", "meaning": "Taking a consent or access back. en often says “Turning off”; keep the meaning of withdrawing a permission.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "shareResponses", "ko": "응답 공개", "en": "sharing responses", "meaning": "Whether the group sees what you did with its alarms (dismissed, snoozed). Off by default; turning it off hides past responses too.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "applied", "ko": "적용 상태", "en": "applied / apply status", "meaning": "Whether a device has the latest alarm schedule set (its state per device).", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "alarmDevices", "ko": "알람 받을 기기", "en": "alarm devices", "meaning": "The account's devices that ring its alarms (a limited number on the free plan).", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "ringHere", "ko": "이 브라우저에서 울리기", "en": "ringing in this browser", "meaning": "The web's backup ringing while its tab is open.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "owner", "ko": "소유자", "en": "owner", "meaning": "The group role that owns the group (one per group).", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "admin", "ko": "관리자", "en": "admin", "meaning": "The group role that manages schedules besides the owner.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "member", "ko": "멤버", "en": "member", "meaning": "Anyone in a group; also the role without management rights.", "ja": null, "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} }
+  ]
+}

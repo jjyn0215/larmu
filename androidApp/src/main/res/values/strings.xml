@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Larmu</string>
+    <string name="app_name" translatable="false">Larmu</string>
     <string name="alarm_generic">Alarm</string>
     <string name="channel_ringing">Ringing alarms</string>
     <string name="channel_ringing_shown">Ringing alarms (on screen)</string>

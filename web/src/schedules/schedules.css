@@ -58,7 +58,7 @@
 .sched-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -6px 0 16px; }
 /* Table: time, next ring, apply state and the switch stay on one line each; the name takes the rest and wraps between words. */
 .sched-tbl td.nw, .sched-tbl th.nw { white-space: nowrap; }
-.sched-tbl .nm, .sched-tbl .sub { word-break: keep-all; overflow-wrap: anywhere; }
+.sched-tbl .nm, .sched-tbl .sub { word-break: var(--w-word-break, normal); overflow-wrap: anywhere; }
 .sched-tbl th[scope='row'] { min-width: 10em; }
 /* List (a narrow panel): time, name and group, then the next ring and the apply state; the switch at the end. */
 .sched-list { list-style: none; margin: 0; padding: 0; }
@@ -70,9 +70,9 @@
   border: 0; border-radius: var(--w-r-control); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .si-open:hover { background: var(--w-hover); }
 .si-time { flex: 0 0 4.75rem; display: flex; flex-direction: column; } /* one width for every row, so the names line up */
-.si-time .tm { font-size: var(--w-fs-time); font-weight: var(--w-fw-time); line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.si-time .tm { font-family: var(--w-font-num); font-size: var(--w-fs-time); font-weight: var(--w-fw-time); line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .si-time .sub, .si-text .sub { color: var(--ink-2); font-size: var(--fs-caption); }
-.si-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; word-break: keep-all; overflow-wrap: anywhere; }
+.si-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; word-break: var(--w-word-break, normal); overflow-wrap: anywhere; }
 .si-text .nm { font-weight: 650; font-size: var(--w-fs-row); }
 .si-state { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 2px; font-size: var(--fs-caption); }
 .sched-item > .sw { flex: none; }
@@ -102,7 +102,7 @@
 .wcal-day.today { background: var(--w-selected); }
 .wcal-dh { display: flex; flex-direction: column; align-items: center; margin: 0; padding: 10px 4px; border-bottom: 1px solid var(--w-line); font-weight: inherit; }
 .wcal-dh .w { font-size: var(--fs-micro); color: var(--ink-2); font-weight: 600; letter-spacing: .04em; }
-.wcal-dh .n { font-size: var(--fs-title-s); font-weight: var(--w-fw-time); font-variant-numeric: tabular-nums; }
+.wcal-dh .n { font-family: var(--w-font-num); font-size: var(--fs-title-s); font-weight: var(--w-fw-time); font-variant-numeric: tabular-nums; }
 .wcal-day.today .wcal-dh .n { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--w-accent); color: var(--w-on-accent); font-weight: 700; }
 .wcal-evs { list-style: none; margin: 0; padding: 8px 6px; display: flex; flex-direction: column; gap: 6px; }
 .ev { position: relative; display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: var(--w-touch); padding: 6px 8px; border-radius: 6px; text-align: start;
@@ -111,12 +111,12 @@
 .ev.grp { border-inline-start-color: var(--group); }
 .ev.off { opacity: .6; border-style: dashed; }
 .ev.past { opacity: .72; }
-.ev-t { font-size: var(--fs-body); font-weight: var(--w-fw-time); font-variant-numeric: tabular-nums; }
+.ev-t { font-family: var(--w-font-num); font-size: var(--fs-body); font-weight: var(--w-fw-time); font-variant-numeric: tabular-nums; }
 .ev-n { font-size: var(--fs-micro); font-weight: 600; overflow-wrap: anywhere; }
 .ev-z { font-size: 11px; color: var(--ink-2); }
 .ev-empty { display: block; padding: 10px; color: var(--ink-3); text-align: center; }
 .ev-none { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.ev-n { word-break: keep-all; }
+.ev-n { word-break: var(--w-word-break, normal); }
 /* Seven columns need about 120px each (an alarm in another zone shows its city and time). Narrower: the week as a list of days —
    the day on the start side, its alarms one line each, an empty day in a word. */
 .wcal-box { container-type: inline-size; }
@@ -127,7 +127,7 @@
   .wcal-dh { flex-direction: column; justify-content: flex-start; gap: 0; padding: 10px 6px; border-bottom: 0; border-inline-end: 1px solid var(--line); height: 100%; }
   .wcal-evs { padding: 6px 8px; gap: 4px; }
   .ev { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-height: var(--touch); padding: 6px 10px; }
-  .ev-t { font-size: var(--fs-body); font-weight: var(--w-fw-time); font-variant-numeric: tabular-nums; }
+  .ev-t { font-family: var(--w-font-num); font-size: var(--fs-body); font-weight: var(--w-fw-time); font-variant-numeric: tabular-nums; }
   .ev-n { font-size: var(--fs-label); }
   .ev-empty { display: flex; align-items: center; min-height: var(--touch); padding: 6px 14px; text-align: start; }
   .ev-none { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; white-space: normal; font-size: var(--fs-label); }

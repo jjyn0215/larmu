@@ -97,7 +97,9 @@ import org.jetbrains.exposed.sql.or
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.update
 import java.time.ZoneId
+import java.time.chrono.IsoChronology
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
 import java.time.format.FormatStyle
 import java.util.Locale
 import java.util.UUID
@@ -107,17 +109,50 @@ import kotlin.time.Duration.Companion.minutes
 
 /** Viewer-side rendering only; identity/UTC always come from shared planning (PRD 4 글로벌 형식, 7.1 AlarmPlanProjection). */
 object Labels {
-    fun label(at: Instant, zoneId: String, formatLocale: String, hourCycle: HourCycle): String {
-        val locale = Locale.forLanguageTag(formatLocale)
+    /**
+     * [uiLanguage]'s words (month, weekday, day period) in [formatLocale]'s region and formats — the web's rule
+     * (`intlLocale(lang, formatLocale)`, ko + en-US → ko-US). Without a UI language, or an unusable one, [formatLocale] alone.
+     */
+    fun label(at: Instant, zoneId: String, formatLocale: String, hourCycle: HourCycle, uiLanguage: String? = null): String {
+        val locale = locale(uiLanguage, formatLocale)
         val zoned = at.toJavaInstant().atZone(ZoneId.of(zoneId))
         val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(zoned)
         val weekday = DateTimeFormatter.ofPattern("EEE", locale).format(zoned)
-        val time = DateTimeFormatter.ofPattern(if (hourCycle == HourCycle.H23) "HH:mm" else if (locale.language == "ko") "a h:mm" else "h:mm a", locale).format(zoned)
+        val time = DateTimeFormatter.ofPattern(timePattern(locale, hourCycle), locale).format(zoned)
         return "$date ($weekday) $time"
+    }
+
+    fun locale(uiLanguage: String?, formatLocale: String): Locale {
+        val format = Locale.forLanguageTag(formatLocale)
+        val ui = uiLanguage?.let { Locale.forLanguageTag(it) }?.takeIf { it.language.isNotEmpty() } ?: return format
+        return runCatching { Locale.Builder().setLocale(ui).setRegion(format.country).build() }.getOrDefault(format)
+    }
+
+    /** A locale tag a client may send (2..35 characters, BCP 47 shape, a language): else 400 INVALID_LOCALE. */
+    fun requireLocale(tag: String) {
+        if (tag.length !in 2..35 || !Regex("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*").matches(tag)) badRequest("INVALID_LOCALE")
+        if (Locale.forLanguageTag(tag).language.isEmpty()) badRequest("INVALID_LOCALE")
+    }
+
+    /** Languages whose 12-hour time puts the day period first (CLDR `hm`: ko a h:mm, ja aK:mm, zh ah:mm). */
+    private val PERIOD_FIRST = setOf("ko", "ja", "zh")
+    private val HOUR = Regex("H+|h+|k+|K+")
+
+    /**
+     * The time part (docs/i18n-plan.md 1.2, the server's one display string): H23 is `HH:mm` everywhere. H12 keeps where the
+     * locale's own short time pattern puts the day period (ko `a h:mm`, en `h:mm a`); a locale whose short pattern is 24-hour
+     * (ja, zh-CN, de, fr, en-GB…) gets the period first in [PERIOD_FIRST] languages and after the time elsewhere.
+     */
+    fun timePattern(locale: Locale, hourCycle: HourCycle): String {
+        if (hourCycle == HourCycle.H23) return "HH:mm"
+        val short = DateTimeFormatterBuilder.getLocalizedDateTimePattern(null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)
+        if ('a' in short) return HOUR.replace(short, "h")
+        return if (locale.language in PERIOD_FIRST) "ah:mm" else "h:mm a"
     }
 }
 
-class ViewPrefs(val zoneId: String, val formatLocale: String, val hourCycle: HourCycle)
+/** [uiLanguage]: the account's, for the words of the labels (Labels.label). */
+class ViewPrefs(val zoneId: String, val formatLocale: String, val hourCycle: HourCycle, val uiLanguage: String? = null)
 
 class Alarms(private val app: App) {
     private val clock get() = app.clock
@@ -435,19 +470,21 @@ class Alarms(private val app: App) {
 
     // ------------------------------------------------------------------ projections (Web never computes, PRD 4/6.5)
 
-    fun Transaction.prefs(p: Principal, zone: String?, locale: String?, hourCycle: String?): ViewPrefs {
+    /** The viewer's rendering: query values over the account's ([uiLanguage]: the words of the labels, i18n S1). */
+    fun Transaction.prefs(p: Principal, zone: String?, locale: String?, hourCycle: String?, uiLanguage: String? = null): ViewPrefs {
         val user = Users.selectAll().where { Users.id eq p.userId }.single()
         val z = zone ?: user[Users.displayZoneId]
         Zones.requireIana(z)
         val l = locale ?: user[Users.formatLocale]
-        if (!Regex("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*").matches(l)) badRequest("INVALID_LOCALE")
+        Labels.requireLocale(l)
         val h = hourCycle?.let { runCatching { HourCycle.valueOf(it.uppercase()) }.getOrNull() ?: badRequest("INVALID_HOUR_CYCLE") } ?: HourCycle.valueOf(user[Users.hourCycle])
-        return ViewPrefs(z, l, h)
+        uiLanguage?.let { Labels.requireLocale(it) }
+        return ViewPrefs(z, l, h, uiLanguage ?: user[Users.uiLanguage])
     }
 
     fun occurrenceDto(o: PlannedOccurrence, prefs: ViewPrefs, title: String?, scope: AlarmScope?) = PlanOccurrenceDto(
         o.id, o.alarmId, o.scheduleVersion, o.plannedAt, o.localDate,
-        o.plannedAt.toLocalDateTime(TimeZone.of(prefs.zoneId)).date, Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), title, scope,
+        o.plannedAt.toLocalDateTime(TimeZone.of(prefs.zoneId)).date, Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle, prefs.uiLanguage), title, scope,
     )
 
     fun Transaction.plan(p: Principal, alarmId: UUID, from: Instant?, until: Instant?, prefs: ViewPrefs): AlarmPlanProjection {
@@ -509,7 +546,7 @@ class Alarms(private val app: App) {
             val part = parts[a.id] ?: ownerParticipation(a.id, p.userId)
             val state = own[id]?.toOwnState(0) ?: OwnState()
             RingPlanItem(o.id, o.alarmId, o.scheduleVersion, o.plannedAt, o.expiresAt, o.plannedAt + RingingContract.LATE_RING_WINDOW, a.definition.title,
-                a.scope, a.groupId?.toString(), Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), state.kind, state.snoozeUntil,
+                a.scope, a.groupId?.toString(), Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle, prefs.uiLanguage), state.kind, state.snoozeUntil,
                 gates[id]?.get(Gates.snoozeCount) ?: 0, gates[id]?.get(Gates.remoteSnoozeCount) ?: 0, state.revision, part.snoozeMinutes,
                 part.dismissScope, part.snoozeScope, stops[id], sound = part.sound)
         }
@@ -648,7 +685,7 @@ class Alarms(private val app: App) {
             val view = ResponseVisibility.groupView(p.userId.toString(), rows)
             val shown = view.rows.map { r -> MemberStatusView(r.userId, names[UUID.fromString(r.userId)] ?: "", true, r.status, r.source, r.respondedAt) }
             GroupOccurrenceDto(o.id, o.alarmId, alarm.definition.title, o.plannedAt, o.plannedAt.toLocalDateTime(zone).date,
-                Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), shown, view.hiddenCount, view.publicUpdatedAt)
+                Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle, prefs.uiLanguage), shown, view.hiddenCount, view.publicUpdatedAt)
         }
         return GroupOccurrencesPage(items, if (all.size > cursor + limit) (cursor + limit).toString() else null)
     }

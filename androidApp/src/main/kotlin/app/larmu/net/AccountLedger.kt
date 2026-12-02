@@ -115,6 +115,14 @@ class AccountLedger(private val context: Context) {
         }.all { it }
     } == true
 
+    /**
+     * s1-verification 3.1 자기가 저장한 변경: a write of this device the server answered at once (a group's schedule saved or
+     * deleted online), taken here at [revision] — reported with `POST /sync/acks` `alarms` ([LocalLedger.queueSavedReport]), only
+     * while the session of [sessionEpoch] that sent it is still the account's here. False when nothing was queued.
+     */
+    fun queueSaved(userId: String, sessionEpoch: Long, alarmId: String, revision: Long, deleted: Boolean, key: String): Boolean =
+        onLedger { l -> l.heldBy(userId, sessionEpoch) && l.queueSavedReport(ns(userId), alarmId, revision, deleted, key, Clock.System.now()) } == true
+
     // ---------------- I3-5: group schedule drafts ----------------
 
     /** The draft kept for [alarmId] in the account's namespace (a group's offline change, a comparison), null when none. */

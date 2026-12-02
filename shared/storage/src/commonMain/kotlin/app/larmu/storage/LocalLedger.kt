@@ -43,6 +43,8 @@ import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.SeenEvents
 import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.protocol.AckBatch
+import app.larmu.shared.protocol.AlarmApplyReport
 import app.larmu.shared.protocol.AlarmWrite
 import app.larmu.shared.protocol.ApiStatus
 import app.larmu.shared.protocol.ImportAlarm
@@ -479,9 +481,10 @@ class LocalLedger(
     /**
      * The ALARM_WRITE row [outboxId] got its 2xx: [answer] (the alarm after it) is the confirmed definition now and the row ends,
      * in one transaction. Changed here again while it was on its way: what waited goes next on the revision just taken. False when
-     * the row is not open any more (a repeat), or is not the request [sentKey] answered.
+     * the row is not open any more (a repeat), or is not the request [sentKey] answered. The revision taken is reported at once
+     * ([queueSavedReport]; a group draft's too — FR-015 applies it only now).
      */
-    fun completeAlarmWrite(ns: String, outboxId: Long, answer: AlarmDefinition, sentKey: String? = null): Boolean = db.transactionWithResult {
+    fun completeAlarmWrite(ns: String, outboxId: Long, answer: AlarmDefinition, now: Instant, sentKey: String? = null): Boolean = db.transactionWithResult {
         val (row, sent) = openWrite(ns, outboxId, sentKey) ?: return@transactionWithResult false
         require(sent.op != AlarmWrite.Op.PARTICIPATION && sent.op != AlarmWrite.Op.BINDING && (sent.op == AlarmWrite.Op.CREATE || answer.id == sent.alarmId)) {
             "answer for another write"
@@ -491,6 +494,7 @@ class LocalLedger(
         val state = defs.selectDefinition(ns, answer.id).executeAsOneOrNull()?.sync_state
         val local = loadRecord(ns, answer.id)?.definition
         takeServer(ns, "write:${row.idempotency_key}", answer)
+        queueSavedReport(ns, answer.id, answer.revision, answer.isDeleted, row.idempotency_key, now)
         val answered = answer.takeIf { !it.isDeleted }?.let(::writeContent)
         val group = draft(ns, sent.alarmId)?.takeIf { it.scope == AlarmScope.GROUP }
         if (group != null) {
@@ -1553,6 +1557,23 @@ class LocalLedger(
 
     fun enqueue(ns: String, item: OutboxItem, now: Instant): Boolean =
         sync.insertOutbox(ns, item.idempotencyKey, item.kind.name, item.aggregateId, item.payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+
+    /**
+     * s1-verification 3.1 자기가 저장한 변경 (G1): the server's answer to a write of this device — [alarmId] at [revision], its
+     * definition or its tombstone — said at once with `POST /sync/acks` `alarms` (an ACK row). The server does not push a change
+     * back to the device that made it, so without this report that device stays UNKNOWN until a later ACK. Only while this
+     * device holds it: exactly [revision] — one taken over it meanwhile (newer, or the tombstone) is acknowledged with its own
+     * event, and an answer not taken here is not reported — or, [deleted], the alarm gone here (an alarm has one deletion; a
+     * personal one is gone here before its answer, under the revision it was deleted on). Keyed by the write's idempotency [key]
+     * (`applied:saved:<key>`): once per answer.
+     */
+    fun queueSavedReport(ns: String, alarmId: String, revision: Long, deleted: Boolean, key: String, now: Instant): Boolean {
+        val record = loadRecord(ns, alarmId) ?: return false
+        val held = if (deleted) record.isTombstoned else !record.isTombstoned && record.revision == revision
+        if (!held) return false
+        val body = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(alarms = listOf(AlarmApplyReport(alarmId, revision))))
+        return enqueue(ns, OutboxItem("applied:saved:$key", OutboxKind.ACK, alarmId, body), now)
+    }
 
     /**
      * Queues a device receive-off or sharing-off already applied on this device (design/final 철회 outbox): sent before other

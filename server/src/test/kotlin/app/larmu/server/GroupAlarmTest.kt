@@ -150,7 +150,7 @@ class GroupAlarmTest {
             assertEquals(3, ko.occurrences.size)
             assertEquals(OccurrenceId.of(a, 1, FIRST_PLANNED), ko.occurrences.first().occurrenceId)
             assertTrue(ko.occurrences.first().localLabel.contains("7:00") || ko.occurrences.first().localLabel.contains("07:00"), ko.occurrences.first().localLabel)
-            val la = ann.get("/alarms/$a/plan?from=2026-10-19T00:00:00Z&to=2026-10-22T00:00:00Z&displayZoneId=America/Los_Angeles&formatLocale=en-US&hourCycle=H12")
+            val la = ann.get("/alarms/$a/plan?from=2026-10-19T00:00:00Z&to=2026-10-22T00:00:00Z&displayZoneId=America/Los_Angeles&formatLocale=en-US&hourCycle=H12&uiLanguage=en")
                 .decode<AlarmPlanProjection>()
             // Same UTC instants and IDs; only the viewer-side rendering differs (FR-017).
             assertEquals(ko.occurrences.map { it.occurrenceId to it.plannedAt }, la.occurrences.map { it.occurrenceId to it.plannedAt })

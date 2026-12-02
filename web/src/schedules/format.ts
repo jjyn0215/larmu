@@ -2,6 +2,7 @@ import type { Profile } from '../api';
 import type { Translate } from '../i18n/I18nProvider';
 import type { Lang } from '../i18n/strings';
 import { hasDay } from './content';
+import { language } from '../i18n/languages';
 
 /*
  * Display formatting for server values (PRD 4 글로벌 형식): the UI language picks the words, the account's format locale
@@ -99,10 +100,11 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
   const timeOpts: Intl.DateTimeFormatOptions = h12 ? { hour: 'numeric', minute: '2-digit', hourCycle: 'h12' } : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
   const wallFmt = new Intl.DateTimeFormat(locale, { ...timeOpts, timeZone: 'UTC' });
   const instantFmt = new Intl.DateTimeFormat(locale, { ...timeOpts, timeZone: zone });
-  const dayFmt = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: lang === 'ko' ? 'long' : 'short', day: 'numeric', weekday: 'short' });
+  const dayFmt = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', month: language(lang).month, day: 'numeric', weekday: 'short' });
   const shortDay = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', weekday: 'short' });
   const longDay = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', weekday: 'long' });
   const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+  // en capitalises a relative day it starts a line with; whether es and fr do is decided with their translations (S2).
   const capital = (s: string) => (lang === 'en' ? s.charAt(0).toUpperCase() + s.slice(1) : s);
   const plainDate = (date: string) => { const [y, m, d] = date.split('-').map(Number); return Date.UTC(y, m - 1, d, 12); };
   const monday = Date.UTC(2024, 0, 1, 12); // 2024-01-01 was a Monday
