@@ -35,6 +35,8 @@ import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.resources.Res
 import androidx.compose.foundation.layout.FlowRow
 import app.larmu.ui.components.HelpButton
+import app.larmu.ui.resources.app_ready_required
+import app.larmu.ui.resources.app_ready_whyNotifRequired
 import app.larmu.ui.resources.common_close
 import app.larmu.ui.resources.heard_body
 import app.larmu.ui.resources.heard_no
@@ -49,7 +51,6 @@ import app.larmu.ui.resources.ready_why_battery
 import app.larmu.ui.resources.ready_why_dnd
 import app.larmu.ui.resources.ready_why_exact
 import app.larmu.ui.resources.ready_why_fullscreen
-import app.larmu.ui.resources.ready_why_notif
 import app.larmu.ui.resources.ready_why_volume
 import app.larmu.ui.resources.rstate_ask
 import app.larmu.ui.resources.rstate_check
@@ -90,7 +91,7 @@ fun ReadinessSheet(
         SheetText(stringResource(Res.string.ready_body))
         val line = LocalLiveColors.current.line
         Column(Modifier.fillMaxWidth()) {
-            ReadinessIssue.entries.forEachIndexed { i, check ->
+            ReadinessIssue.entries.sortedBy { it != ReadinessIssue.NOTIFICATIONS }.forEachIndexed { i, check -> // notifications first (P0 2026-12-02)
                 val divider = if (i == 0) Modifier else Modifier.drawBehind { drawLine(line(), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
                 ReadyItem(check, states[check] ?: ReadinessState.OK, divider) { onFix(check) }
             }
@@ -119,6 +120,8 @@ private fun ReadyItem(check: ReadinessIssue, state: ReadinessState, modifier: Mo
             // The name and the state are two texts (copy-diet 3 C); a check that is fine says nothing more than its ✓.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 AppText(name, style = type.bodyS.copy(fontWeight = FontWeight(600)))
+                // Required (P0 2026-12-02): without it a ring shows no screen to stop it.
+                if (!ok && check == ReadinessIssue.NOTIFICATIONS) AppText(stringResource(Res.string.app_ready_required), style = type.caption.copy(fontWeight = FontWeight(700)), color = rememberColor(c.warn))
                 if (!ok) AppText(stringResource(state.label), style = type.caption.copy(fontWeight = FontWeight(600)), color = rememberColor(c.warn))
             }
             if (!ok) AppText(stringResource(check.why), style = type.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
@@ -158,7 +161,7 @@ private val ReadinessIssue.icon: LarmuIcon get() = when (this) {
 
 private val ReadinessIssue.why: StringResource get() = when (this) {
     ReadinessIssue.EXACT_ALARM -> Res.string.ready_why_exact
-    ReadinessIssue.NOTIFICATIONS -> Res.string.ready_why_notif
+    ReadinessIssue.NOTIFICATIONS -> Res.string.app_ready_whyNotifRequired // what is at stake, not the design's ready.why.notif (P0 2026-12-02)
     ReadinessIssue.FULL_SCREEN_INTENT -> Res.string.ready_why_fullscreen
     ReadinessIssue.ALARM_VOLUME -> Res.string.ready_why_volume
     ReadinessIssue.BATTERY_OPTIMIZATION -> Res.string.ready_why_battery

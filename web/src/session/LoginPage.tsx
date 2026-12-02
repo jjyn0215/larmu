@@ -4,6 +4,7 @@ import { useI18n, useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { validDisplayName } from './displayName';
 import { FREE_PLAN } from './plan';
+import { useShownScheme } from '../theme/scheme';
 import { useSession } from './SessionProvider';
 
 /** Messages that report a problem (alert); others are notes (status). */
@@ -33,18 +34,68 @@ export function LoginPage() {
 /** The Google button, with the last notice (sign-in page and the signed-out invite page). */
 export function SignInForm() {
   const t = useT();
-  const { busy, notice, signIn, prepareSignIn } = useSession();
+  const { notice, prepareSignIn, state } = useSession();
   useEffect(() => prepareSignIn(), [prepareSignIn]);
+  // While the cookie session is still being checked (the invite page shows before the answer), nothing starts GIS or One
+  // Tap: the person may well be signed in already (Gemini review).
+  if (state.status !== 'signedOut') return <p className="muted small" role="status">{t('web.checkingSession')}</p>;
   return (
     <>
       {/* Signing in here may sign another browser out (FR-031): said right before the button. A signed-out visitor's plan is
           not known: the free plan's number (the only plan now). A session that ended never comes back here: its dialog says
           why and whether this browser stopped ringing, then the landing. */}
       <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>
+      <GoogleButton />
+      {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
+    </>
+  );
+}
+
+/**
+ * Google Identity Services where it can run (user decision 2026-12-02): Google's own “Sign in with Google” button, in the page
+ * (light or dark as the page, in its language), and One Tap. Otherwise — no client ID, the script blocked or not loading —
+ * Firebase's popup behind our own button, as before.
+ */
+function GoogleButton() {
+  const { t, lang } = useI18n();
+  const { busy, signIn, gis, signInWithGoogle } = useSession();
+  const scheme = useShownScheme();
+  const slot = useRef<HTMLDivElement>(null);
+  /** null: still finding out; then whether Google's button is there. */
+  const [ready, setReady] = useState<boolean | null>(gis ? null : false);
+  const credential = useRef(signInWithGoogle);
+  credential.current = signInWithGoogle;
+  useEffect(() => {
+    if (!gis) return;
+    let live = true;
+    void gis.start((c) => { void credential.current(c); }).then((ok) => {
+      if (!live) return;
+      setReady(ok);
+      if (ok) gis.prompt(); // One Tap on the sign-in page (Google keeps its cool-down after it is closed)
+    });
+    return () => { live = false; gis.cancel(); };
+  }, [gis]);
+  useEffect(() => {
+    if (!gis || !ready || !slot.current) return;
+    let live = true;
+    // A button Google never draws (its origin check refused, the frame blocked): the popup instead.
+    void gis.renderButton(slot.current, { theme: scheme, locale: lang, width: slot.current.clientWidth || 400 })
+      .then((shown) => { if (live && !shown) { gis.cancel(); setReady(false); } });
+    return () => { live = false; };
+  }, [gis, ready, scheme, lang]);
+  if (ready === false) {
+    return (
       <Button variant="primary" size="lg" block disabled={busy} aria-busy={busy || undefined} onClick={() => { void signIn(); }}>
         {t(busy ? 'web.signingIn' : 'web.googleSignIn')}
       </Button>
-      {notice ? <p className={PROBLEMS.has(notice) ? 'notice-line problem' : 'notice-line'} role={PROBLEMS.has(notice) ? 'alert' : 'status'}>{t(notice)}</p> : null}
+    );
+  }
+  // Google draws the button in its frame; while signing in it rests, and one line under it says so (the popup button says
+  // it on itself, so that line is GIS's only).
+  return (
+    <>
+      <div ref={slot} className="gis-button" aria-busy={busy || undefined} data-busy={busy || undefined} />
+      {busy ? <p className="notice-line" role="status">{t('web.signingIn')}</p> : null}
     </>
   );
 }

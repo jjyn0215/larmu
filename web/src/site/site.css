@@ -81,7 +81,16 @@ main:focus { outline: none; }
 .site-doc { padding-block: 56px var(--w-section-gap); }
 .site-doc > * { max-width: 760px; } /* lined up with the header's start edge, a readable measure */
 .site-doc h1 { margin-bottom: 16px; font-size: var(--w-fs-section); line-height: var(--w-lh-section); }
-.site-doc p { color: var(--w-text-2); }
+.site-doc p, .site-doc li { color: var(--w-text-2); }
+.site-doc section { margin-top: 28px; }
+.site-doc h2 { margin: 0 0 8px; font-size: 1.125rem; line-height: 1.35; }
+.site-doc ul { margin: 0; padding-inline-start: 1.25em; display: grid; gap: 6px; }
+.site-doc .site-effective { margin-top: 28px; font-size: .875rem; }
+/* The operator and the contact: a label column and its value. */
+.site-facts { display: grid; gap: 4px; margin: 20px 0; }
+.site-facts > div { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 12px; }
+.site-facts dt { color: var(--w-text-2); }
+.site-facts dd { margin: 0; overflow-wrap: anywhere; }
 
 .site-foot { border-top: 1px solid var(--w-line); color: var(--w-text-2); font-size: .875rem; }
 .site-foot-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding-block: 16px 32px; }

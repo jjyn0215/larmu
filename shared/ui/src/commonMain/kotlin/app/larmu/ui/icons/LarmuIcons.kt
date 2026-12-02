@@ -51,6 +51,8 @@ object LarmuIcons {
     val snooze = LarmuIcon("snooze", listOf("M4.5 5h5l-5 6h5", "M12.5 11h7l-7 8h7"))
     val phone = LarmuIcon("phone", listOf("M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5z", "M11 18.5h2"))
     val tablet = LarmuIcon("tablet", listOf("M5.5 3h13A1.5 1.5 0 0 1 20 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5v-15A1.5 1.5 0 0 1 5.5 3z", "M11 18h2"))
+    /** M10, not in the design snapshot: a PC (monitor on a stand) for DESKTOP devices and PC sign-in, drawn in the same style. */
+    val desktop = LarmuIcon("desktop", listOf("M4 4h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 16H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 4z", "M12 16v4M8.5 20h7"))
     val globe = LarmuIcon("globe", listOf("M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z", "M3 12h18", "M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"))
     val lock = LarmuIcon("lock", listOf("M6 11h12v9.5H6z", "M8.5 11V8a3.5 3.5 0 0 1 7 0v3"))
     val info = LarmuIcon("info", listOf("M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z", "M12 11v5.5M12 7.8v.2"))

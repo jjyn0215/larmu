@@ -1,0 +1,4 @@
+/* Written by scripts/posters.mjs: where the hero still sits, as fractions of the first screen (same place as the
+   3D phone's first frame). */
+.hero-still { --px: 0.3714; --py: 0.1686; --pw: 0.2571; --ph: 0.7997; }
+@media (max-aspect-ratio: 11/10) { .hero-still { --px: 0.2130; --py: 0.5288; --pw: 0.5739; --ph: 0.4712; } }

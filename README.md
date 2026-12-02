@@ -46,7 +46,22 @@ docker build -f deploy/server.Dockerfile -t lets-alarm-server:local .
 Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.md](deploy/README.md), 검증 기록은 [docs/m0-verification.md](docs/m0-verification.md).
 **배포 전제(W13·W6)**: 배포 `.env`에 `LARMU_FIREBASE_AUTH_DOMAIN`(웹 빌드의 `VITE_FIREBASE_AUTH_DOMAIN`과 같은 Firebase auth 도메인)이 있어야 한다 —
 Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compose가 필수값으로 요구한다(`deploy/.env.example`, deploy/README).
+**공개 정책 페이지(2026-12-02)**: `/privacy`, `/terms`(ko/en)의 개인정보처리방침과 이용약관은 법률 검토 전 초안이다(화면에는 표시하지 않음). 운영자는 “Larmu”, 문의는 jjyn0215@gmail.com(사용자가 공개 게시를 지시함, `web/src/operator.json`)이다. 개인정보 보호책임자 실명 표기와 국외 이전 같은 법정 항목은 검토 때 보완한다.
+`LARMU_FIREBASE_AUTH_UPSTREAM`(Firebase Hosting 호스트, `/__/auth` 프록시 대상)도 필수값이다. 웹 빌드의 `VITE_GOOGLE_CLIENT_ID`(Web OAuth 클라이언트 ID)가 있으면 로그인 화면은 Google Identity Services 버튼과 One Tap을 쓰고, 없으면 Firebase 팝업을 쓴다(deploy/README “Google Identity Services”). auth 도메인을 `larmu.app`으로 옮기는 순서는 deploy/README “Google 로그인 도메인”에 있다.
 웹 브라우저 테스트: `larmu-heavy pnpm -C web test:e2e`(시스템 Chrome, mock API; `LARMU_CADDY=<caddy 2.10.0>`이면 배포 Caddyfile 헤더도). `LARMU_E2E_GPU=1`이면 headless Chrome이 SwiftShader 대신 ANGLE/Vulkan으로 GPU를 써서 그린다(선택, 이 LXC의 Radeon 780M에서 오류 0·속도 차이 없어 기본은 꺼짐).
+
+### 릴리스 APK(직접 전달, 2026-12-01 A안)
+
+```bash
+ANDROID_HOME=$HOME/android-sdk larmu-heavy ./gradlew :androidApp:assembleRelease --max-workers=2
+# → androidApp/build/outputs/apk/release/androidApp-release.apk (키가 없으면 androidApp-release-unsigned.apk)
+apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-release.apk   # SHA-256 31:29:69:DD:…:9C:01
+```
+
+- 서명 키는 저장소 밖에 둔다. `-PlarmuKeystore=<경로>`(기본 `~/.larmu-secrets/keystore.properties`, 키 `storeFile`·`storePassword`·`keyAlias`·`keyPassword`, 상대 `storeFile`은 그 파일 기준). 파일이 없으면 경고를 내고 서명 없이 빌드한다. `*.jks`·`*.keystore`·`keystore.properties`는 gitignore.
+- Google 로그인·FCM은 `androidApp/src/release/google-services.json`(gitignore, `app.larmu` 항목)이 있어야 들어간다. 없으면 `larmu: no app.larmu entry in src/release/google-services.json` 경고와 함께 로그인 없는 APK가 된다. 파일을 넣고 다시 빌드한 뒤 이 경고가 사라졌는지 본다.
+- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 3 / 0.1.0.
+- App Links: `web/public/.well-known/assetlinks.json`에 `app.larmu`(릴리스 키)와 `app.larmu.debug`(이 LXC의 debug 키)의 SHA-256을 둔다. 키를 바꾸면 이 파일도 바꾼다. 매니페스트의 자동 확인 경로는 `/invite` 하나다. QR 로그인 `/pair`(M10 계획)는 앱 쪽 처리가 생길 때 더한다. 웹 배포본을 옮길 때 `dist/.well-known`(점 디렉터리)이 빠지지 않게 디렉터리째 tar로 옮긴다.
 
 ## 결정/한계
 
@@ -73,7 +88,8 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
     알람 진동 패턴. 소리가 다시 들리면(통화 종료 뒤 재생, 음량 올림 — 2초마다 다시 봄) 진동을 멈춘다. 첫 포커스 재시도(최대 3초) 동안은 대신하지 않는다. 바뀔 때마다
     `SOUND_ONLY_VIBRATION`으로 기록한다. 편집기에서 소리만을 고른 채 알람 음량이 0이면 "알람 음량이 0이에요. 소리가 들리지 않는 동안 진동으로 알려요."를 붙인다
     (`edit.soundOnlyMuted*`, 앱이 앞에 올 때 다시 읽음). 방해 금지가 알람을 막는 경우는 대신하지 않고 준비 상태(DND)로 안내한다(AOSP `ZenModeHelper`가 막은 용도의 소리와 진동을 함께 제한해 대신할 수 없음, 오케스트레이터 확인 2026-10-24, 실기기 확인은 m4-m5-plan 4.2 D12).
-  - 정확 권한이 없는 제한 모드 알림 채널은 모드와 관계없이 1회성 소리+진동이다(채널 설정은 알림마다 바꿀 수 없음, 기존 동작). 실제 소리·무진동·대신 진동 확인은 실기기 단계에서 한다.
+  - 정확 권한이 없는(또는 FGS가 거부된) 제한 모드 알림은 **울림 방식마다 다른 채널**이다(2026-12-02 S24+ 보고 "울림 방식 진동인데 소리와 진동이 같이 남" 뒤, 이전의 "모드와 관계없이 1회성 소리+진동"을 바꿈): 소리+진동 `alarm_limited_v1`(기존 채널 그대로), 소리만 `alarm_limited_sound_v1`(진동 없음), 진동만 `alarm_limited_vibrate_v1`(소리 없음). 채널의 소리·진동은 알림마다 바꿀 수 없고 만든 뒤에는 앱이 바꾸지 못해 모드마다 채널을 만든다(`RingingNotifications.limitedChannel`). 실제 소리·무진동·대신 진동 확인은 실기기 단계에서 한다.
+  - **저장 결과의 1분 시험 울림은 그 알람의 울림 방식대로 울린다**(같은 보고): 이전에는 결과 화면의 시험도 준비 상태의 시험처럼 늘 소리+진동이어서, 진동으로 저장한 뒤 시험하면 소리가 났다. 이제 `EnginePort.startTestRing(alarmId)`가 이 기기에서 그 알람을 울리는 방식(개인·그룹)으로 시험 알람을 만들고, 준비 상태의 시험은 그대로 소리+진동이다. 진동만 시험은 들을 소리가 없으므로 "실제로 소리가 들렸나요?"를 묻지 않고 답 없음으로 닫으며(10분 무응답 안내는 그대로, 기록에 줄 없음), 울림 화면에서 끝내도 앱을 열지 않고 원래 있던 곳으로 돌아간다(토스트만). 진동만 제한 채널도 소리는 없지만 `USAGE_ALARM` 속성을 둔다 — 속성이 없으면 그 진동이 알림 용도로 취급돼 '알림 진동 끔'·알람만 허용하는 방해 금지에서 억눌린다.
   - **한계(다운그레이드, 리뷰 L2)**: 업그레이드 방향만 안전하다. 이전 앱으로 내려가면 원장 v7→v6은 SQLiteOpenHelper 기본 onDowngrade가 실패하고, DE 사본의 `"SOUND_ONLY"`는
     이전 앱이 스냅숏 전체를 읽지 못하며(SerializationException), 울림 intent의 `valueOf`는 예외를 낸다. 출시 전이라 기록만 하고, 출시 뒤 값을 더할 때는 모르는 값을 `SOUND`로 읽는 대비를 검토한다.
 - API35 백그라운드 알람 직후 오디오 포커스 요청이 일시 실패하므로 진동을 먼저 시작하고 포커스를 짧게 재시도한다(M2 확정).
@@ -344,9 +360,17 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - **목록은 엔진이 만든다**: `AlarmsPort` — 다음 울림(스누즈 포함)·스누즈 횟수·OS 예약 거절(적용 실패)을 엔진 스레드에서 원장으로 읽어 넘기고, 화면은 정렬(울릴 알람 먼저, 가까운 순)과 표시만 한다. OS가 거절한 회차는 어디서도 울림·예약으로 말하지 않는다(리뷰 M1): 히어로는 적용 실패 배지와 “울리지 않을 수 있어요”, 켜기 토스트·결과 화면은 실패 안내와 준비 상태. 1분 시험 울림 알람은 실제 엔진 경로로 울리지만 사용자 알람이 아니라 목록에서 뺀다(`TestRings`, CE 앱 설정, 계정 이전에서도 빼야 함 — I1).
   - **개인 알람 스위치**: 켜기/끄기는 rule의 enabled를 바꾼 새 schedule version(PRD 7.1). 끄면 수신 끄기처럼 현재 울림·스누즈도 닫는다(시안 `toggleAlarm`, 사용자 해제 기록 없음). 지난 한 번 알람을 켜면 그 시각의 오늘(지났으면 내일)로 옮겨 “켜면 울린다”를 지킨다. 그룹 카드 스위치는 참여(A4)라 지금은 상태만 보인다.
   - **형식**: 남은 시간은 시안 `fmt.remain`(분 반올림, 하루 이상이면 분 생략), 오늘/내일/어제·남은 시간 단어는 계약 문구(`app.*`), 날짜는 Android CLDR skeleton(`MMMEd`·`MMMEEEEd`)이라 시안의 ko “10월 25일 일요일” 대신 “10월 25일 (일)”이 된다(kicker는 시안과 같은 “10월 24일 토요일”). TalkBack 시각은 12/24시간 설정과 무관하게 “오전 7시 30분”. 서머타임 배지는 시안처럼 다른 시간대 알람에만(14일 안, 시간 단위 탐색).
-  - **준비 상태**: 방해 금지는 알람을 막을 때만(완전 무음, 또는 우선순위 모드에 알람 없음) “제한됨”. 알림은 Android 13+에서 아직 묻지 않았으면 “허용 필요”, 그 밖은 “꺼짐”. 해결은 결과 콜백 없이(A1 리뷰 L3) 알림 프롬프트(아직 물을 수 있을 때) 또는 그 항목의 시스템 화면(음량 → 소리 설정, 배터리 → 최적화 목록 — 직접 예외 요청 없음 PRD 5.2, 방해 금지 → 우선순위 설정)을 열고, 화면이 없으면 앱 정보 → 설정, 그래도 없으면 안내 스낵바. 돌아오면(resume) 다시 읽는다. 시안의 “(시연)” 토스트·“시안은 바로” 문구는 쓰지 않고 시험 버튼은 `test.name`.
+  - **준비 상태**: 방해 금지는 알람을 막을 때만(완전 무음, 또는 우선순위 모드에 알람 없음) “제한됨”. 알림은 Android 13+에서 아직 묻지 않았으면 “허용 필요”, 그 밖은 “꺼짐”. 해결은 결과 콜백 없이(A1 리뷰 L3) 알림 프롬프트(아직 물을 수 있을 때) 또는 그 항목의 시스템 화면을 열고, 화면이 없으면 앱 정보 → 설정, 그래도 없으면 안내 스낵바. 시스템 화면은 Larmu 전용이 있으면 그것(2026-12-02 사용자 요청 “설정에서 해당 앱으로 바로”): 정확한 알람·전체 화면 알림은 `package:` 화면, 알림은 앱(꺼진 것이 울림 채널뿐이면 그 채널) 알림 설정, **배터리는 Larmu 앱 정보**(삼성 배터리 > 제한 없음, AOSP 12+ 앱 배터리 사용량 > 제한 없음)를 먼저, 열리지 않으면 최적화 목록. 직접 예외 요청(`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`)은 PRD 5.2·`ManifestContractTest`대로 쓰지 않는다(사용자 결정 대기). 음량 → 소리 설정, 방해 금지 → 우선순위 설정은 앱 전용 화면이 없다. 목록과 소리 설정에는 Settings 강조 extra(`:settings:fragment_args_key`, 배터리 목록은 패키지 이름, 소리는 `alarm_volume`)를 붙인다 — 지원하지 않는 기기에서는 무시된다. 순서는 `AndroidPermissions.fixScreens`. 돌아오면(resume) 다시 읽는다. 시안의 “(시연)” 토스트·“시안은 바로” 문구는 쓰지 않고 시험 버튼은 `test.name`.
+  - **알림 없이 울린 알람(P0 2026-12-02, notif-perm-fix 브랜치)**: S24+ 새 설치에서 로그인 직후 계정 동기화로 받은 알람이 알림 권한 없이 울렸다. 시스템이 FGS 알림과 전체 화면 인텐트를 둘 다 막아(`Suppressing notification … by user request`) 소리·진동만 나고 끌 화면이 없었고, 앱을 열어도 울림 화면으로 가지 않았다. 고친 것과 문서와 다르게 정한 것:
+    ① **앱을 열면 울림 화면**: 전에는 울림이 시작되는 순간 앱 화면이 앞에 있을 때만 서비스가 울림 화면으로 넘겼다. 이제 `MainActivity`가 앞에 있는 동안(`repeatOnLifecycle(RESUMED)`) 울리는 회차가 있으면 늘 넘긴다(`RingingEntry`): 앞으로 올 때마다, 그리고 앞에 있는 동안 새 울림(제한 울림 포함)이 생길 때. 마감이 지난 제한 울림은 대사가 닫으므로 제외하고, 울림 화면도 같은 규칙(`RingingEntry.ringing`)으로 닫는다. 화면 전환은 활동마다 한 길이다. MainActivity는 스스로 넘기고, 서비스는 앱의 다른 화면(디버그용)에서만 넘긴다(전에는 둘 다 `startActivity`를 불렀다). 알림 설정과 상관없이 ‘앱 열기’가 늘 끄는 수단이다. 런처와 상태 표시줄의 다음 알람(`setAlarmClock` showIntent)도 이 길로 온다.
+    ② **백그라운드에서 울림 화면을 직접 띄우지 않는다**: 공식 문서상 FGS를 실행 중인 앱도 액티비티 시작에서는 백그라운드다. 알람 브로드캐스트에도 쓸 수 있는 예외가 없고, 남은 예외인 화면 위 표시(SYSTEM_ALERT_WINDOW)는 PRD 5.2에서 쓰지 않기로 했다. PRD 6.3.5(백그라운드 Activity 강제 실행 금지)도 그대로 둔다.
+    ③ **볼륨 키 기본값과 10분 자동 종료는 그대로**: 볼륨 키는 울림 화면 안에서만 받으므로, 화면을 못 띄우는 상황에서는 기본값을 바꿔도 소용이 없다. 자동 종료를 줄이면 깨우는 힘만 준다. 끄는 수단은 ①이 맡는다.
+    ④ **알림 권한을 스스로 묻는다**(`RingReadinessAsk`): Android 13+에서 아직 묻지 않았으면(허용 필요), 이 기기에서 울릴 알람이 생기거나 **로그인한 직후** 다른 시트나 대화상자가 없을 때(로그인 뒤 알람 옮기기 시트 포함) 시스템 프롬프트를 한 번 띄운다. PRD 5.2는 ‘첫 시험/알람 활성화 맥락’에서 묻게 하는데, 로그인하면 계정의 알람이 이 기기로 오므로 로그인도 그 맥락으로 본다(오케스트레이터 결정 2026-12-02). 전에는 준비 상태의 ‘설정 열기’에서만 물었고, 로그인 경로는 그 시트를 권하는 저장 결과 화면을 건너뛴다. 이미 거부해 프롬프트를 더 띄울 수 없으면 설정 화면으로 저절로 보내지 않는다. 대신 알림이나 전체 화면 알림이 꺼진 채 **계정이 새 알람을 가져오면** 준비 상태 시트를 연다. 앱 세션마다 한 번이고, 이번 세션에 프롬프트를 이미 띄웠으면 열지 않는다(그 답이 사용자의 선택이다). 탭 루트에서 다른 시트나 대화상자가 없을 때만 열고, 다른 화면(설정, 초대, 그룹 등)에 있을 때 온 알람은 루트로 돌아올 때까지 미룬다. 도착은 알림이나 전체 화면이 꺼져 있던 때만 세고 그 뒤 고쳐지면 지운다. 편집기·저장 결과·비교 화면이 위에 있을 때 생긴 알람(여기서 저장한 것)과 다시 켠 알람은 세지 않는다.
+    ⑤ **알림은 필수, 맨 앞**: 준비 상태 시트와 오늘의 준비 카드에서 알림을 정확한 알람보다 앞에 둔다(시안 READY_KEYS 순서와 다름). 시트에서는 꺼져 있을 때 ‘필수’(`app.ready.required`)를 붙이고, 이유 문구를 시안 키 `ready.why.notif` 대신 `app.ready.whyNotifRequired`(“꺼져 있으면 울릴 때 화면이 뜨지 않아요.”)로 쓴다. 웹은 그대로다.
+    ⑥ **제한 표시**: 알림이 꺼져 있으면 오늘 머리의 다음 울림 아래에 “알림이 꺼져 있어 울릴 때 화면이 안 떠요”(`app.hero.noScreen`)를 보인다. 엔진은 울림 시작 때 `RING_SCREEN`(FULL_SCREEN·HEADS_UP·NONE, `limited`)을 남긴다(`RingingCapabilities.ringScreen`). 기기 전체의 조건이라 회차별 원장 상태로 저장하지는 않는다(엔진·원장 스키마 변경 없음).
   - **1분 시험 울림**: 60초 이상 남은 다음 정각 분. `startTestRing`은 엔진이 만들고 OS가 예약한 결과를 기다려(리뷰 M2) 예약됐을 때만 “1분 시험 울림 · {time}에 울려요”, 거절이면 실패 문구. 시험 표시는 알람을 만들기 전에 그 ID로 commit하고, 답을 기록한 뒤 시험 알람은 tombstone(리뷰 L1). 끝난 뒤 앱으로 돌아오면 가장 최근 것 하나만 “들렸나요”를 묻고(“네”만 성공, 닫으면 무응답), 10분 응답 없이 멈춘 것은 안내만, 울리지 못한 것·이전 것은 묻지 않고 닫는다. 답은 `TestRings`에 남겨 A7 기록이 읽는다.
   - **첫 시작**: 저장한 적 없고(`AppSettingsPort.onboarded`, A3가 첫 저장에서 켬) 알람도 없을 때 오늘 자리에 머리·탭 바 없이. 계정 버튼은 A6 계정 시트 전까지 자리 문구, 초대 버튼은 링크 붙여넣기 시트(A6). 원장을 처음 읽는 동안은 둘 다 그리지 않는다(깜박임 방지).
+    2026-12-02 사용자 결정으로 첫 시작은 시안 `welcome`(로고+이름, 다이얼, 제목)과 다르다: 화면 폭을 채우는 워드마크 `Larmu.`와 한 줄 대사, 그 아래 같은 버튼 셋. 워드마크와 대사는 한 번 등장한다(0.9초, 첫 프레임부터 보임, 모션 줄이기면 정지) — “화면 안 개별 진입 없음”의 유일한 예외. [design/welcome](design/welcome/README.md).
   - **저장 결과**: `Route.Result`를 오늘 위에(`Navigator.resetTo`, 시안 `stack = [today]`). 위험(정확한 알람·알림·전체 화면·음량·방해 금지, 배터리 제외)은 저장 때가 아니라 지금 준비 상태로 판단한다. 이름 칩은 개인 알람만, 편집기로 연다(A3 이관 1). 그사이 지워진 알람이면 오늘로.
   - **스낵바 문구**: 상태 홀더 메시지(`UiText`)는 컴포지션의 리소스 환경으로 읽는다(`UiText.load(environment)`) — 시스템 환경 조회는 desktop headless에서 실패하고 화면과 언어가 어긋날 수 있다.
 
@@ -544,7 +568,7 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - `cloudflared`는 compose **프로필 `tunnel`**로만 뜬다(`.env` `COMPOSE_PROFILES=tunnel`). 토큰을 넣기 전에 이 compose를 배포해도 실패하며 재시작하는 컨테이너가 생기지 않게 하려는 것이다. 토큰은 `~/letsalarm/cloudflared.token`(600, 토큰만)에만 두고, 읽기 전용 마운트 + `TUNNEL_TOKEN_FILE`로 읽는다. env 파일이 아니라서 `docker inspect`에 나오지 않는다(리뷰 L4). 컨테이너는 파일 주인인 VM 사용자로 돈다.
   - 자원: backup에서 100MiB/0.05 CPU를 떼어 cloudflared(100MiB/0.05, `GOMEMLIMIT=80MiB`)에 줬다. 우리 앱 합계는 그대로이고 기존 서비스·OS 보호 몫은 건드리지 않는다.
   - 클라이언트 주소: Caddy `:8081`에서 `trusted_proxies static private_ranges` + `client_ip_headers CF-Connecting-IP`로 `{client_ip}`를 정한다. 그 값을 `X-Forwarded-For` 한 줄로 덮어쓰고, `CF-Connecting-IP`는 서버로 넘기지 않는다. 서버 코드는 바꾸지 않았다(마지막 항목만 믿는 기존 규칙, `ClientAddressTest`로 고정).
-  - `/.well-known/*`는 정적 파일만 내주고 없으면 404다. Access 우회 경로가 앱 화면이나 API에 닿지 않게 하려는 것이다. `assetlinks.json` 내용(서명 SHA-256)은 별도 작업이다.
+  - `/.well-known/*`는 정적 파일만 내주고 없으면 404다. Access 우회 경로가 앱 화면이나 API에 닿지 않게 하려는 것이다. `assetlinks.json`은 2026-12-01 릴리스 APK 작업에서 넣었다(위 "릴리스 APK").
   - deploy-plan 5.2 표의 경로 대상 `http://caddy:80`은 5.3대로 `http://caddy:8081`로 고쳤다.
   - Access 세션은 1주(웹 세션 7일과 같게)를 권장한다. 만료 뒤 열린 탭의 API·SSE는 Access 로그인 302가 CSP·CORS에 막혀 `NO_ANSWER`로만 보이고, 새로 고침하면 돌아온다(알려진 제약, deploy-plan 3.8 ②).
   - 개발 모드에서 보인 것: 세션 탭 채널을 처음 한 번만 만들어 두었더니 StrictMode의 시험 해제가 그것을 닫아, 개발 서버에서는 탭 사이 로그인·로그아웃 알림이 오가지 않았다(운영 빌드는 해당 없음). 채널을 effect에서 열도록 고쳤다(StrictMode 단위 테스트).
@@ -565,6 +589,19 @@ Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compo
   - **W1·W2 리뷰 R1**: 로그인 교환 중 전역으로 재로그인을 막던 플래그를 없애고, 교환 자신의 프로필 요청에만 `relogin: false`를 준다. 그래서 Google 팝업이 열린 동안 401을 받은 다른 요청은 열린 대화상자에 합류해 로그인 뒤 다시 나간다.
   - **Caddy(배포 파일만, 운영 배포 안 함)**: CSP `default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'` + Google Identity Toolkit·Secure Token, `frame-src https://<Firebase auth domain>`(`LARMU_FIREBASE_AUTH_DOMAIN` — **배포 전 `.env`에 필요**, compose 필수값이라 없으면 `config`·`up`이 멈춤(리뷰 M1)), `worker-src 'self'`, `object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`. `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`. 캐시 `/assets/*` 1년 immutable, `/fonts/*` 30일, 앱 페이지 `no-cache`; `/assets/*`·`/fonts/*`에 없는 파일은 앱 페이지가 아니라 404. zod는 eval 없이(`z.config({ jitless: true })`) — eval 가능 여부를 시험하는 것 자체가 CSP 위반으로 보고돼서. 울림 소리는 파일이 아니라 페이지에서 만든 AudioBuffer라 자체 호스팅할 파일이 없다.
   - **검증 방법**: 이 컨테이너의 `docker`는 호스트의 Docker라 Caddy 컨테이너를 띄우지 않았다. 대신 compose와 같은 Caddy 2.10.0 릴리스를 체크섬(sha512) 확인 뒤 받아 `caddy validate`, 그리고 e2e `caddy.spec.ts`가 그 바이너리를 이 테스트의 프로세스로 띄워 빌드된 앱에 헤더·404·캐시와 CSP 위반 0(로그인 화면, 울림 타이머 Worker)을 확인하고 인라인 스크립트가 막히는지 본다(`LARMU_CADDY` 없으면 건너뜀). CI 워크플로(`web-e2e.yaml`)는 tgz의 sha512를 **워크플로에 상수로 고정**하고, Caddy가 자기 릴리스 워크플로에서 Sigstore keyless로 서명한 checksums 파일을 cosign(v2.6.5, 바이너리 sha256도 상수로 고정)으로 검증한 뒤 그 파일에 고정 해시가 있는지까지 본다(리뷰 M2, 서명 주체 `caddyserver/caddy/.github/workflows/release.yml@refs/tags/v2.10.0`·발급자 GitHub Actions OIDC). 이 단계는 로컬에서 같은 스크립트로 통과, 다른 주체·변조 파일은 거부됨을 확인했다(원격 CI 실행은 안 함). Actions 자체의 커밋 SHA 고정은 이관 후보(m4-m5-plan 5.6 O15). 실제 Google 로그인 팝업과 로그인한 화면 전체를 CSP 아래에서 보는 것은 운영 배포 뒤 수동.
+- **M10 Q1 QR 로그인 서버(브랜치 `m10-qr`, 2026-12-01, 사용자 결정 U12~U16 권장안)**: Flyway V9 `device_pairings`(+ `sessions.rotated_to`), `/api/v1/pairings` 6개(생성, 대기, preview, approve, complete, cancel)와 `POST /sessions/refresh`(U14). 설계와 다르게 정한 것은 [M10 계획](docs/m10-linux-plan.md) 5.1 "구현 메모(Q1)" 표: 생성 본문에서 `alarmEnabled`/push 필드 제외, REJECTED는 200 상태로 알림, 완료 시점 한도 경합은 알람 받지 않고 로그인, 처음 스캔한 계정에 묶임, IPv6는 /64 비교, 갱신의 응답 유실 재생(2분). 운영 DB에 V9 적용은 별도 사용자 승인(W4).
+- **M10 Q2 QR 로그인 Android 승인(브랜치 `m10-qr`, 2026-12-01, U12/U13/U15/U16 권장안)**: 기기 화면 "PC에서 로그인" → 카메라(CameraX 1.7.0 + zxing-core 3.5.4, 기기 안에서만 해석, GMS 불필요) 또는 시스템 카메라의 App Link `https://larmu.app/pair#<token>` → 공통 승인 화면(`:shared:ui` `PcSignInScreen`: PC 이름과 OS, 요청 시각, 다른 네트워크 경고, 숫자 3개 중 고르기, "이 PC에서도 알람 받기", 한도 초과면 "알람 받지 않고 로그인"). `CAMERA` 권한은 스캐너를 열 때만, `camera.any` required=false. 기기 목록에 PC 종류와 아이콘(시안 스냅숏에 없는 앱 추가 아이콘). 세부는 [M10 계획](docs/m10-linux-plan.md) 5.1 Android "구현 메모(Q2)". 실기기 카메라 스캔과 App Links 검증(운영 `assetlinks.json`은 도메인 단위라 변경 불필요)은 남음.
+
+- **오늘에서 알람 지우기(2026-12-02 사용자 결정)**: 편집 화면의 알람 삭제 말고도 오늘 카드를 길게 눌러 여러 개를 고르거나(삼성·구글 시계처럼 위가 선택 바: 개수, 전체 선택/전체 해제, 삭제, ✕) 옆으로 밀어 지운다. 공용 UI(`shared/ui` 오늘)라 Android·Desktop이 같다.
+  - **누가 무엇을**: 개인 알람은 누구나. 그룹 알람은 그 그룹의 소유자·관리자만(편집 화면과 같은 `canEditSchedule`, 보관된 그룹 제외), 모든 멤버에게 적용되므로 확인 대화상자(`da.title`·`da.bodyGroup`)를 거치고 연결돼 있어야 한다(없으면 `offline.groupDelete`, 초안으로 남기지 않음 — 시안 `needsOnlineDelete`). 권한 없는 멤버의 그룹 알람은 밀리지도 선택되지도 않는다(선택 중엔 흐리게, 누를 수 없음). 그 사람에게는 카드 스위치(참여 끄기)가 그대로 길이다 — 밀기를 참여 끄기로 바꾸지 않았다.
+  - **개인·그룹이 섞인 선택**: 그룹 알람이 하나라도 있으면 전체를 한 번 묻고(한 개면 이름, 여러 개면 “N개를 삭제할까요?”) 연결이 필요하며, 실행 취소는 없다. 일부만 되살리는 실행 취소를 두지 않으려는 것. 그룹 알람을 먼저 서버에서 지우고, 그중 하나라도 실패하면(연결 끊김, 권한 강등, 로그아웃) 거기서 멈춰 개인 알람은 지우지 않는다 — 되돌릴 수 없는 반쪽 삭제를 막으려는 것(리뷰 2026-12-02). 남은 것은 다시 보이고 선택에서 왔으면 선택된 채 남는다. 개인 알람만이면 묻지 않고 바로 지우고 스낵바에 실행 취소, 그 스낵바가 떠 있는 동안 또 지우면 하나로 합쳐(“N개를 삭제했어요”) 실행 취소가 모두 되살린다.
+  - **실행 취소는 재생성**: 개인 알람 삭제는 편집 화면과 같은 엔진 경로(`deleteLocalAlarm`: DE 사본 먼저 취소 표시, 예약 해제, 계정 알람이면 outbox `ALARM_WRITE DELETE`)로 바로 하고, 실행 취소는 지우기 직전의 편집 값(`AlarmsPort.editable`: 이름·규칙·켜짐·울림 방식·스누즈 간격)으로 **새 알람**을 만든다(`savePersonal`, 로그인 중이면 새 알람처럼 import로 계정에 옮김). 삭제 전송을 보류하는 방식은 outbox의 “열린 첫 행은 이미 전송 중일 수 있어 바꾸지 않는다” 규칙과 맞지 않고, 지운 ID를 되살리는 것은 tombstone 규칙(NFR-004 부활0)에 어긋나서다. 그래서 되살린 알람은 ID가 새것이고 이 기기 수신 스위치(끔)·지운 알람의 기록 연결은 따라오지 않는다(기록은 지운 알람 이름으로 남음). 그룹 삭제는 서버 tombstone이라 되돌리지 않는다.
+  - **그룹 삭제 경로**: `GroupSchedulePort.delete` 추가 — Android는 `DELETE /alarms/{id}`(이 기기의 확정 revision, 409면 응답의 최신 revision으로 한 번 더: 개인 알람처럼 삭제가 이김), 성공 응답의 tombstone을 엔진에 바로 적용(`AlarmDeleted`, 서버는 요청한 기기에 푸시하지 않음)하고 남은 초안을 지운다. 410은 동기화로 맞춘다. 엔진 `deleteLocalAlarm`은 이제 개인 알람만 받는다(그룹 알람이 들어오면 DE 취소 표시만 남고 예외가 나던 잠재 문제).
+  - **밀기**: 가로 기울기 30° 안쪽(`tan 30°`)이고 터치 슬롭을 넘은 뒤에만 카드가 손가락을 따라온다(그 밖은 목록 스크롤). 손을 뗀 것만 놓기로 본다: 시스템이 터치를 가져가면(알림창, 울림 화면, 시스템 제스처 — Compose가 소비된 up으로 합성) 제자리로 돌아오고 지우지 않는다. 선을 넘겨 놓은 뒤 밀려 나가는 동안의 새 터치는 무시하고 삭제는 반드시 일어난다. 창 좌우 가장자리 24dp(또는 시스템 제스처 영역이 더 넓으면 그 폭)에서 시작한 끌기는 받지 않는다 — 예측형 뒤로가 우선. 카드 폭 40% 이상, 또는 20% 이상에서 같은 방향으로 빠르게(1000dp/s) 놓으면 지운다. 개인은 끝까지 밀려 나가고, 그룹은 제자리로 돌아오며 대화상자가 뜬다. 움직임은 손가락을 따라오는 카드와 체크 표시뿐(새 진입 모션 없음, 줄이기 설정이면 밀려 나가는 150ms도 생략).
+  - **접근성**: 카드에 TalkBack 동작 “삭제”(사용자 지정 동작)와 길게 누르기 동작 “선택”. 선택 중 카드는 체크박스(편집 없는 이름)로 읽힌다. 시스템 뒤로·✕는 선택만 끝낸다(화면의 뒤로 처리기가 호스트보다 나중에 등록돼 먼저 받음, 다른 화면이 위에 오면 선택이 끝남).
+  - **함께 > 그룹 화면**은 카드가 아니라 목록 행이라 이번에 넣지 않았다(같은 카드 구조일 때만이라는 지시).
+  - **알려진 한계(순서)**: 계정 개인 알람을 지우고 실행 취소하면 outbox에 `ALARM_WRITE DELETE`(그 알람)와 `IMPORT`(새 알람)가 생기는데 집합(aggregate)이 달라 순서가 보장되지 않는다. 개인 알람 한도에 닿은 계정에서 DELETE가 백오프(5xx·오프라인 뒤) 중일 때 IMPORT가 먼저 가면 422로 거절될 수 있다. 저장소 outbox 순서 규칙을 바꾸는 일이라 이번에는 기록만 한다.
+  - **문구**: 시안 키 `offline.groupDelete`(가운데점 제거, “연결된 뒤 삭제할 수 있어요”)와 `da.bodyGroup`(한 문장으로)을 줄였고 i18n.js 스냅샷도 같은 커밋에서 고쳤다. 새 앱 키 `app.sel.*`·`app.card.select`·`app.card.a11ySel`·`app.deleted`·`app.da.titleN`·`app.undoFailed`.
 
 ## Larmu rename (2026-10-22, m4-m5-plan P1·P3)
 
@@ -699,8 +736,8 @@ M2에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
   단 **통화 중(`MODE_IN_CALL`/`MODE_IN_COMMUNICATION`)에는 포커스 요청·강제 재생을 하지 않고 진동만** 하다가 통화가 끝나면 소리를 시작하며,
   재생 중 통화가 시작되면 일시정지 후 재개한다(`AudioPolicy`, 리뷰 6).
   소리는 시스템 기본 알람 URI, 실패 시 앱 내장 합성 톤(`res/raw/alarm_tone.wav`, 이 저장소에서 생성).
-- 제한 모드(정확 권한 없음)의 알림 채널은 1회성 알람 소리+진동을 낸다(FGS·루프 없음, 10분 `setTimeoutAfter`).
-- 트리거 처리 중 엔진 예외 시 **fail-open**: 기본값으로 1회 울리고(`RING_FAIL_OPEN`), 다음 대사가 실제 결과를 기록한다.
+- 제한 모드(정확 권한 없음)의 알림 채널은 1회성 알람 소리+진동을 낸다(FGS·루프 없음, 10분 `setTimeoutAfter`). 2026-12-02부터 채널이 울림 방식을 따른다(소리만·진동만 채널, 위 울림 방식 항목).
+- 트리거 처리 중 엔진 예외 시 **fail-open**: 1회 울리고(`RING_FAIL_OPEN`), 다음 대사가 실제 결과를 기록한다. 울림 방식은 DE 사본에 그 회차가 있으면 그 값(진동만은 진동만, 2026-12-02), 없으면 소리+진동.
 - 프로세스가 울림 중 죽으면 `START_STICKY` 재시작 또는 다음 대사(앱 foreground/주기 작업)가 RESUME 즉시 트리거를 걸어 같은 cycle·같은 deadline으로 재개한다.
   null intent 재시작은 대사만 요청하고 `START_NOT_STICKY`로 끝낸다(복원할 상태가 새 프로세스에 없음, 리뷰 4). STICKY는 울림이 활성인 동안만.
 - `startForegroundService` 뒤에는 정책 타입이 없어도(정확 권한이 트리거와 시작 사이에 회수됨) **반드시 `startForeground`를 호출**한다.

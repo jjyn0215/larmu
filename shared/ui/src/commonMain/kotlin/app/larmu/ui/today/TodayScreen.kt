@@ -17,12 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -87,6 +83,7 @@ import app.larmu.ui.resources.empty_cta
 import app.larmu.ui.resources.filter_all
 import app.larmu.ui.resources.filter_group
 import app.larmu.ui.resources.filter_personal
+import app.larmu.ui.resources.app_hero_noScreen
 import app.larmu.ui.resources.hero_next
 import app.larmu.ui.resources.hero_noneSub
 import app.larmu.ui.resources.hero_snoozed
@@ -110,6 +107,7 @@ import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalLiveColors
 import app.larmu.ui.theme.Numeral
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.toLocalDateTime
@@ -118,37 +116,110 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Duration.Companion.days
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.key
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.lifecycle.createSavedStateHandle
+import app.larmu.ui.components.ButtonKind
+import app.larmu.ui.components.ButtonSize
+import app.larmu.ui.components.DialogAction
+import app.larmu.ui.components.DialogText
+import app.larmu.ui.components.LarmuDialog
+import app.larmu.ui.components.SubBar
+import app.larmu.ui.nav.LocalNavEntryOnTop
+import app.larmu.ui.resources.app_card_select
+import app.larmu.ui.resources.app_sel_all
+import app.larmu.ui.resources.app_sel_end
+import app.larmu.ui.resources.app_sel_none
+import app.larmu.ui.resources.common_cancel
+import app.larmu.ui.resources.da_bodyGroup
+import app.larmu.ui.resources.da_confirm
+
+/** The 오늘 screen's model, one per entry: the selection bar over the screen reads the same one. */
+@Composable
+fun rememberTodayModel(): TodayViewModel {
+    val ports = LocalPlatformPorts.current
+    val clock = LocalAppClock.current
+    // The shell re-reads the list on resume.
+    return viewModel { TodayViewModel(ports.alarms, ports.participation, clock, ports.groups, ports.schedules, ports.connectivity, createSavedStateHandle()) }
+}
 
 /**
  * 오늘 (design/final `today`): the next ring on this device in the 24-hour dial with the time left, the readiness strip (only with something to check),
  * the type filter and the alarm cards (on/off switch, tap to edit), or the empty state with 알람 만들기. Lives in the tab
- * root's column under the header. [onReadiness] opens the readiness sheet; [onAdd]·[onEdit] the editor (A3).
+ * root's column under the header. [onReadiness] opens the readiness sheet; [onAdd]·[onEdit] the editor (A3). A card is
+ * deleted by swiping it away, or several by selecting them with a long press (2026-12-02, [TodayViewModel]); back ends selecting.
  */
 @Composable
-fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEdit: (String) -> Unit, onReadiness: () -> Unit) {
+fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEdit: (String) -> Unit, onReadiness: () -> Unit, model: TodayViewModel = rememberTodayModel()) {
     val ports = LocalPlatformPorts.current
-    val clock = LocalAppClock.current
-    val model = viewModel { TodayViewModel(ports.alarms, ports.participation, clock) } // the shell re-reads the list on resume
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val resources = rememberResourceEnvironment()
+    // A deletion while the last one's 실행 취소 still shows (two swipes in a row): one snackbar for both, undoing both — a queued
+    // second one would leave the first one's undo on screen for its whole time.
+    val open = remember { arrayOfNulls<Pair<Job, TodayViewModel.Undo.Restore>>(1) }
     LaunchedEffect(model, snackbar, resources) {
         model.messages.collect { toast ->
-            val undo = toast.undo
-            val action = if (undo != null) getString(resources, Res.string.snack_undo) else null
-            val text = toast.text.load(resources)
-            scope.launch {
-                if (snackbar.show(text, action) == SnackbarResult.ACTION && undo != null) {
-                    if (undo.group) model.setParticipating(undo.alarmId, undo.enabled) else model.setEnabled(undo.alarmId, undo.enabled)
+            var undo = toast.undo
+            var message = toast.text
+            if (undo is TodayViewModel.Undo.Restore) {
+                open[0]?.takeIf { it.first.isActive }?.let { (job, before) ->
+                    job.cancel()
+                    undo = TodayViewModel.Undo.Restore(before.alarms + (undo as TodayViewModel.Undo.Restore).alarms)
+                    message = LarmuText.app_deleted(n = (undo as TodayViewModel.Undo.Restore).alarms.size)
                 }
             }
+            val shown = undo
+            val action = if (shown != null) getString(resources, Res.string.snack_undo) else null
+            val text = message.load(resources)
+            val job = scope.launch {
+                if (snackbar.show(text, action) == SnackbarResult.ACTION && shown != null) model.undo(shown)
+            }
+            open[0] = (shown as? TodayViewModel.Undo.Restore)?.let { job to it }
         }
     }
     val items = model.items.collectAsStateWithLifecycle().value
-    TodayContent(items, issues, onAdd, onEdit, model::setEnabled, onReadiness, model::setParticipating)
+    val selection = model.selection.collectAsStateWithLifecycle().value
+    val filter = model.filter.collectAsStateWithLifecycle().value
+    // What a card may do follows my roles: they may come after the list (the groups are read from the server).
+    val roles = model.roles.collectAsStateWithLifecycle().value
+    // Selecting is this screen's while it is the top one: back ends it (registered after the host's, so it comes first). Another
+    // screen on top ends it, and a deletion asked meanwhile with it.
+    val onTop = LocalNavEntryOnTop.current
+    ports.back.Handler(enabled = selection != null && onTop) { model.endSelection() }
+    LaunchedEffect(onTop) { if (!onTop) { model.endSelection(); model.cancelDelete() } }
+    val actions = remember(model, roles) { CardActions({ deleteKind(it, roles) }, model::startSelection, model::toggle) { id -> model.delete(listOf(id)) } }
+    TodayContent(
+        items, issues, onAdd, onEdit, model::setEnabled, onReadiness, model::setParticipating,
+        filter = filter, onFilter = model::setFilter, selection = selection, actions = actions,
+    )
+    DeleteDialog(model)
 }
 
-/** The screen's content for a given list (null: not read yet, nothing below the header). */
+/** What a card may do besides editing and its switch: how I may delete it, start selecting, toggle it, delete it. */
+class CardActions(
+    val kindOf: (AlarmItem) -> DeleteKind,
+    val select: (String) -> Unit,
+    val toggle: (String) -> Unit,
+    val delete: (String) -> Unit,
+) {
+    companion object {
+        /** Nothing deletable (previews of the list alone). */
+        val None = CardActions({ DeleteKind.NONE }, {}, {}, {})
+    }
+}
+
+/** The screen's content for a given list (null: not read yet, nothing below the header). [selection] non-null: selecting. */
 @Composable
 fun ColumnScope.TodayContent(
     items: List<AlarmItem>?,
@@ -158,32 +229,38 @@ fun ColumnScope.TodayContent(
     onToggle: (String, Boolean) -> Unit,
     onReadiness: () -> Unit,
     onJoin: (String, Boolean) -> Unit = { _, _ -> },
+    filter: AlarmFilter = AlarmFilter.ALL,
+    onFilter: (AlarmFilter) -> Unit = {},
+    selection: Set<String>? = null,
+    actions: CardActions = CardActions.None,
 ) {
     when {
         items == null -> Unit
         items.isEmpty() -> EmptyToday(onAdd)
         else -> {
-            Hero(heroOf(items))
+            Hero(heroOf(items), noScreen = ReadinessIssue.NOTIFICATIONS in issues)
             // Only while something needs checking (2026-11-29 decision): all ready, the header shield is the way in, its test included.
             if (READY_ORDER.any { it in issues }) ReadyStrip(issues, onReadiness)
-            var filter by rememberSaveable { mutableStateOf(AlarmFilter.ALL) }
             val filterLabel = stringResource(Res.string.today_filter)
             LarmuSegmented(
                 listOf(stringResource(Res.string.filter_all), stringResource(Res.string.filter_personal), stringResource(Res.string.filter_group)),
                 filter.ordinal,
-                { filter = AlarmFilter.entries[it] },
+                { onFilter(AlarmFilter.entries[it]) },
                 Modifier.padding(top = Dimens.section).fillMaxWidth().semantics { contentDescription = filterLabel },
             )
             val shown = listed(items, filter)
             Column(Modifier.padding(top = Dimens.sectionSmall).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 shown.forEach { item ->
-                    // A group alarm's switch is my participation; an alarm the group switched off cannot be joined (design `alarmCard`).
-                    val toggle: ((Boolean) -> Unit)? = when {
-                        item.group == null -> { on -> onToggle(item.id, on) }
-                        item.enabled -> { on -> onJoin(item.id, on) }
-                        else -> null
+                    // Keyed: a card's swipe stays with its alarm when another one leaves the list.
+                    key(item.id) {
+                        // A group alarm's switch is my participation; an alarm the group switched off cannot be joined (design `alarmCard`).
+                        val toggle: ((Boolean) -> Unit)? = when {
+                            item.group == null -> { on -> onToggle(item.id, on) }
+                            item.enabled -> { on -> onJoin(item.id, on) }
+                            else -> null
+                        }
+                        AlarmCard(item, { onEdit(item.id) }, toggle, actions.kindOf(item), selection?.let { item.id in it }, actions)
                     }
-                    AlarmCard(item, { onEdit(item.id) }, toggle)
                 }
                 if (shown.isEmpty()) {
                     AppText(stringResource(Res.string.today_noneOfKind), Modifier.fillMaxWidth().padding(16.dp), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
@@ -193,14 +270,62 @@ fun ColumnScope.TodayContent(
     }
 }
 
+/** 삭제 asked first (any group alarm in it, design `deleteAlarm`): one by its name, several by how many; never undone. */
+@Composable
+private fun DeleteDialog(model: TodayViewModel) {
+    val ask = model.asking.collectAsStateWithLifecycle().value
+    // The last one stays while the dialog fades out.
+    val last = remember { arrayOfNulls<TodayViewModel.DeleteAsk>(1) }
+    if (ask != null) last[0] = ask
+    val shown = last[0] ?: return
+    LarmuDialog(
+        visible = ask != null,
+        onDismissRequest = model::cancelDelete,
+        title = shown.name?.let { LarmuText.da_title(name = it).resolve() } ?: LarmuText.app_da_titleN(n = shown.count).resolve(),
+        icon = { Icon(LarmuIcons.trash, contentDescription = null) },
+        text = { DialogText(stringResource(Res.string.da_bodyGroup)) },
+        confirm = DialogAction(stringResource(Res.string.da_confirm), model::confirmDelete, destructive = true),
+        dismiss = DialogAction(stringResource(Res.string.common_cancel), model::cancelDelete),
+    )
+}
+
+/**
+ * The bar over 오늘 while selecting (2026-12-02, the clock apps' way): ✕ ends it, how many are selected, 전체 선택 (전체 해제 once
+ * all are) and 삭제. Pinned over the top of the screen ([app.larmu.ui.app] TabRoot), so it stays while the list scrolls.
+ */
+@Composable
+fun TodaySelectionBar(model: TodayViewModel) {
+    val selected = model.selection.collectAsStateWithLifecycle().value ?: return
+    val all = model.selectable.collectAsStateWithLifecycle().value
+    val everything = all.isNotEmpty() && selected.containsAll(all)
+    Box(Modifier.fillMaxWidth()) {
+        // Taps on the bar's empty parts stay on the bar (the list scrolls under it).
+        Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
+        SubBar(
+            LarmuText.app_sel_count(n = selected.size).resolve(),
+            onBack = model::endSelection,
+            navIcon = LarmuIcons.close,
+            navLabel = stringResource(Res.string.app_sel_end),
+        ) {
+            LarmuButton(stringResource(if (everything) Res.string.app_sel_none else Res.string.app_sel_all), model::toggleAll,
+                kind = ButtonKind.GLASS, size = ButtonSize.SMALL, enabled = all.isNotEmpty())
+            LarmuButton(stringResource(Res.string.da_confirm), model::deleteSelected, kind = ButtonKind.DANGER, size = ButtonSize.SMALL,
+                enabled = selected.isNotEmpty())
+        }
+    }
+}
+
 @Composable
 private fun Caption(text: String, modifier: Modifier = Modifier) {
     AppText(text, modifier, style = LocalAppTypography.current.caption.copy(letterSpacing = 0.04.em), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
 }
 
-/** css `.hero`: at 150% font and more only the time stays in the dial, the day and time left move outside it. */
+/**
+ * css `.hero`: at 150% font and more only the time stays in the dial, the day and time left move outside it. [noScreen]:
+ * notifications are off here, so the next ring will sound with no screen (limited, P0 2026-12-02) — said under its name.
+ */
 @Composable
-private fun Hero(item: AlarmItem?) {
+private fun Hero(item: AlarmItem?, noScreen: Boolean = false) {
     val wall = LocalWallClock.current.value
     val big = LocalDensity.current.fontScale >= 1.5f
     val type = LocalAppTypography.current
@@ -238,6 +363,7 @@ private fun Hero(item: AlarmItem?) {
         if (big) Box(Modifier.padding(top = 10.dp)) { remain() }
         AppText(item.title, Modifier.padding(top = 14.dp, bottom = 6.dp), style = type.titleS, textAlign = TextAlign.Center)
         MetaRow(Modifier.fillMaxWidth(), center = true) { HeroMeta(item, wall, format) }
+        if (noScreen && !next.failed) StateText(stringResource(Res.string.app_hero_noScreen), null, Modifier.padding(top = 6.dp))
     }
 }
 
@@ -334,13 +460,16 @@ private fun ReadyStrip(issues: Set<ReadinessIssue>, onClick: () -> Unit) {
     }
 }
 
-/** css `.acard`: the whole time-and-name area edits (named like the design's card label), the switch turns it on or off. */
+/**
+ * css `.acard`: the whole time-and-name area edits (named like the design's card label), the switch turns it on or off. A long
+ * press starts selecting with it and a swipe deletes it ([kind]: only one I may delete; TalkBack has both as actions). While
+ * selecting ([selected] non-null) a tap selects it and a check takes the switch's place; one I may not delete is dimmed and inert.
+ */
 @Composable
-private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) -> Unit)?) {
+private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) -> Unit)?, kind: DeleteKind, selected: Boolean?, actions: CardActions) {
     val wall = LocalWallClock.current.value
     val format = rememberTimeFormat()
     val type = LocalAppTypography.current
-    val c = LocalAppColors.current
     val armed = item.enabled && (item.group == null || item.participating)
     val days = daysText(item.weekdays)
     // The card's area is one TalkBack node (clearAndSetSemantics), so what its quiet line says is read here too: the group,
@@ -348,34 +477,81 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
     val snoozing = item.next?.takeIf { it.snoozed }?.let { LarmuText.badge_snoozing(time = format.text(it.at.toLocalDateTime(wall.zone).time)).resolve() }
     val zone = zoneWords(item, wall, format)
     val words = listOfNotNull(item.group?.name, snoozing, exceptionOf(item)?.let { stringResource(it.first) }, zone?.zone, zone?.here, zone?.dst)
-    val label = LarmuText.card_a11y(
-        time = spokenTime(item.time), name = item.title, days = days,
-        state = (if (armed) "" else stringResource(Res.string.card_a11yOff)) + words.joinToString("") { ", $it" },
-    ).resolve()
+    val state = (if (armed) "" else stringResource(Res.string.card_a11yOff)) + words.joinToString("") { ", $it" }
+    val spoken = spokenTime(item.time)
+    val label = LarmuText.card_a11y(time = spoken, name = item.title, days = days, state = state).resolve()
+    val selectLabel = LarmuText.app_card_a11ySel(time = spoken, name = item.title, days = days, state = state).resolve()
+    val selectAction = stringResource(Res.string.app_card_select)
+    val deleteAction = stringResource(Res.string.da_confirm)
     val shape = RoundedCornerShape(Dimens.radiusCard)
-    Row(
-        Modifier.fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Column(
-            Modifier.weight(1f).heightIn(min = 88.dp).clip(RoundedCornerShape(22.dp))
-                .clearAndSetSemantics { contentDescription = label; role = Role.Button; onClick { onEdit(); true } }
-                .clickable(onClick = onEdit)
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+    val deletable = kind != DeleteKind.NONE
+    val selecting = selected != null
+    SwipeToDelete(enabled = !selecting && deletable, leaves = kind == DeleteKind.PERSONAL, onSwiped = { actions.delete(item.id) }) {
+        Row(
+            Modifier.fillMaxWidth()
+                .alpha(if (selecting && !deletable) 0.5f else 1f)
+                .glass(Dimens.backdrop.glass, shape)
+                .then(
+                    if (selected == null) Modifier else Modifier.clip(shape)
+                        .clearAndSetSemantics {
+                            contentDescription = selectLabel
+                            role = Role.Checkbox
+                            toggleableState = ToggleableState(selected)
+                            if (deletable) onClick { actions.toggle(item.id); true } else disabled()
+                        }
+                        .toggleable(selected, enabled = deletable, role = Role.Checkbox) { actions.toggle(item.id) },
+                )
+                .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val dim = Modifier.alpha(if (armed) 1f else 0.66f)
-            BigTime(item.time, Numeral.CARD, dim, format)
-            AppText(item.title, dim.padding(top = 6.dp), style = type.bodyS.copy(fontWeight = FontWeight(550)))
-            MetaRow(Modifier.padding(top = 4.dp)) { CardMeta(item, days, wall, format) }
+            Column(
+                Modifier.weight(1f).heightIn(min = 88.dp).clip(RoundedCornerShape(22.dp))
+                    .then(
+                        if (selecting) Modifier else Modifier
+                            .clearAndSetSemantics {
+                                contentDescription = label; role = Role.Button; onClick { onEdit(); true }
+                                if (deletable) {
+                                    onLongClick(selectAction) { actions.select(item.id); true }
+                                    customActions = listOf(CustomAccessibilityAction(deleteAction) { actions.delete(item.id); true })
+                                }
+                            }
+                            .combinedClickable(onLongClick = if (deletable) ({ actions.select(item.id) }) else null, onClick = onEdit),
+                    )
+                    .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            ) {
+                val dim = Modifier.alpha(if (armed) 1f else 0.66f)
+                BigTime(item.time, Numeral.CARD, dim, format)
+                AppText(item.title, dim.padding(top = 6.dp), style = type.bodyS.copy(fontWeight = FontWeight(550)))
+                MetaRow(Modifier.padding(top = 4.dp)) { CardMeta(item, days, wall, format) }
+            }
+            if (selected != null) {
+                CheckMark(selected)
+            } else {
+                val group = item.group != null
+                LarmuSwitch(
+                    checked = if (group) item.participating && item.enabled else item.enabled,
+                    onCheckedChange = onToggle ?: {},
+                    enabled = onToggle != null,
+                    contentDescription = item.title + " " + stringResource(if (group) Res.string.sw_join else Res.string.sw_on),
+                )
+            }
         }
-        val group = item.group != null
-        LarmuSwitch(
-            checked = if (group) item.participating && item.enabled else item.enabled,
-            onCheckedChange = onToggle ?: {},
-            enabled = onToggle != null,
-            contentDescription = item.title + " " + stringResource(if (group) Res.string.sw_join else Res.string.sw_on),
-        )
+    }
+}
+
+/** Where the switch was while selecting (the same room, nothing moves): a ring, filled with a check when selected. */
+@Composable
+private fun CheckMark(checked: Boolean) {
+    val c = LocalAppColors.current
+    Box(Modifier.size(Dimens.switchTouchWidth, Dimens.touch).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(26.dp).clip(CircleShape)
+                .then(if (checked) Modifier.background(c.accent) else Modifier.border(1.5.dp, c.lineStrong, CircleShape)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) Icon(LarmuIcons.check, contentDescription = null, size = 18.dp, tint = rememberColor(c.onAccent))
+        }
     }
 }
 
@@ -395,9 +571,12 @@ private fun EmptyToday(onAdd: () -> Unit) {
     }
 }
 
-/** Design order of the readiness checks (READY_KEYS). */
+/**
+ * Order of the readiness checks: the design's READY_KEYS with notifications first (P0 2026-12-02: without them a ring shows
+ * no screen at all — RingReadinessAsk.REQUIRED).
+ */
 internal val READY_ORDER = listOf(
-    ReadinessIssue.EXACT_ALARM, ReadinessIssue.NOTIFICATIONS, ReadinessIssue.FULL_SCREEN_INTENT,
+    ReadinessIssue.NOTIFICATIONS, ReadinessIssue.EXACT_ALARM, ReadinessIssue.FULL_SCREEN_INTENT,
     ReadinessIssue.ALARM_VOLUME, ReadinessIssue.BATTERY_OPTIMIZATION, ReadinessIssue.DO_NOT_DISTURB,
 )
 

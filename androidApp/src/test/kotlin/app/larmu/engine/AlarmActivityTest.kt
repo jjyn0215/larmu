@@ -97,4 +97,13 @@ class AlarmActivityTest {
         assertEquals("해제했어요", session.farewell)
         assertTrue(AlarmActivity.opensAppAfter(session.actedOn, setOf("test-alarm"), unlocked = true, keyguardLocked = false))
     }
+
+    /** 2026-12-02: the save result's test of a 진동 alarm rings vibration only and is not asked 들렸나요 — ending it does not open the app. */
+    @Test fun endingAVibrationOnlyTestGoesBackToWhatWasThere() {
+        val session = RingSession()
+        assertNull(session.acted("test-alarm", "해제했어요", last = true, nextStill = null, vibrateOnly = true))
+        assertTrue(session.actedVibrateOnly)
+        assertFalse(AlarmActivity.opensAppAfter(session.actedOn, setOf("test-alarm"), unlocked = true, keyguardLocked = false, session.actedVibrateOnly))
+        assertEquals("해제했어요", session.farewell, "its toast instead")
+    }
 }
