@@ -3,9 +3,11 @@ package app.larmu.engine
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.LocalConsent
 import app.larmu.shared.domain.MemberStatus
 import app.larmu.shared.domain.OccurrenceId
 import app.larmu.shared.domain.Outcome
+import app.larmu.shared.domain.Participation
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.WeekdaySet
@@ -99,6 +101,39 @@ class EngineImportTest {
         assertNull(rig.ledger.wantedParticipation(ns, wake), "unchanged since: the import carried it")
         val follow = rig.ledger.wantedParticipation(ns, gym)!!
         assertEquals(Triple(1L, 5, "larmu_steel_drum"), Triple(follow.baseRevision, follow.snoozeMinutes, follow.sound), "on the import's revision")
+    }
+
+    /**
+     * Review 2026-12-02: the server's participation reached here before the import's answer (changed on the web meanwhile, 15
+     * minutes): the move keeps it and queues the choices made here against it — nothing after puts the server's values over them.
+     */
+    @Test fun theServersCopyHereFirstKeepsTheChoicesMadeBeforeSignIn() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily, snoozeMinutes = 10, sound = "larmu_blackbird"))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake))
+        val row = importRow()
+        assertEquals(wake, rig.core.saveLocalAlarm(wake, EngineCore.NewAlarm("Wake", daily, snoozeMinutes = 10, sound = "larmu_steel_drum")))
+        rig.ledger.saveConsent(ns, LocalConsent(Participation(wake, user, true, 2, null, 15, sound = "larmu_blackbird")))
+        assertTrue(rig.core.importAnswered(user, row.id, listOf(wake to (wake to 1L))))
+        assertEquals(10 to "larmu_steel_drum", rig.ledger.wantedSnoozeMinutes(ns, wake, user) to rig.ledger.wantedSound(ns, wake, user), "mine, not the server's")
+        assertEquals(listOf(2L), writes().map { it.baseRevision }, "one write, on the server's copy")
+    }
+
+    /**
+     * Review 2026-12-02: the sync brought the account's alarm before the import's answer (DUPLICATE: moved at the import's
+     * revision); the snooze length and sound changed here since the import was sent still go, as a write on the import's revision.
+     */
+    @Test fun theSyncArrivingFirstTakesTheSnoozeAndSoundChangedMeanwhile() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily, snoozeMinutes = 10))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake))
+        assertEquals(wake, rig.core.saveLocalAlarm(wake, EngineCore.NewAlarm("Wake", daily, snoozeMinutes = 15, sound = "larmu_steel_drum")))
+        val server = AlarmDefinition(wake, AlarmScope.PERSONAL, user, null, "Wake", 1, ScheduleVersion(1, kst("2026-10-20T06:00"), daily))
+        assertEquals(Outcome.DUPLICATE, rig.core.applyAccountChange(user, "11111111-1111-4111-8111-000000000504", AccountChange.AlarmUpserted(ServerAlarm(server))))
+        val follow = rig.ledger.wantedParticipation(ns, wake)!!
+        assertEquals(Triple(1L, 15, "larmu_steel_drum"), Triple(follow.baseRevision, follow.snoozeMinutes, follow.sound))
+        assertTrue(rig.core.importAnswered(user, importRow().id, listOf(wake to (wake to 1L))), "the late answer changes nothing")
+        assertEquals(1, writes().size)
     }
 
     @Test fun whatChangedHereMeanwhileGoesAsAWrite() {

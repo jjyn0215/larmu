@@ -188,12 +188,13 @@ class ComponentsUiTest {
     }
 
     /**
-     * dial review 2026-12-02: at 200% the editor's English "Sound+vibe" / "Vibrate" no longer fit their thirds and broke inside the
-     * word. A word wider than its share stacks the options one per row (words whole); labels that fit (Korean at 100%) stay side
-     * by side. English "Sound+vibe" is wider than a third of a 360dp phone already at 100%, so there it stacks too.
+     * dial review 2026-12-02: at 200% the editor's English labels no longer fit their thirds and broke inside the word. A word
+     * wider than its share stacks the options one per row (words whole); labels that fit stay side by side — Korean and the
+     * shortened English ("Both", was "Sound+vibe", wider than a third of a 360dp phone already at 100%) at 100%.
      */
     @Test fun segmentedStacksInsteadOfBreakingAWord() {
-        val cases = listOf(Triple(listOf("소리+진동", "소리", "진동"), 1f, false), Triple(listOf("Sound+vibe", "Sound", "Vibrate"), 2f, true))
+        val english = listOf("Both", "Sound", "Vibrate")
+        val cases = listOf(Triple(listOf("소리+진동", "소리", "진동"), 1f, false), Triple(english, 1f, false), Triple(english, 2f, true))
         for ((labels, scale, stacked) in cases) phone(fontScale = scale, height = 1200f) {
             setContent { TestScreen { LarmuSegmented(labels, 0, {}, Modifier.fillMaxWidth().padding(horizontal = 20.dp)) } }
             waitForIdle()

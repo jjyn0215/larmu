@@ -366,7 +366,7 @@ class LedgerMigrationTest {
     }
 
     /**
-     * v13→v14 (sound-plan): a participation keeps its sound (existing ones: the default, as the server's V10) and a device setting may
+     * v13→v14 (sound-plan): a participation keeps its sound (existing ones: the default, as the server's V12) and a device setting may
      * hold this phone's own sound; existing settings have none and keep everything else.
      */
     @Test fun migrationFromV13KeepsRowsWithTheDefaultSound() {

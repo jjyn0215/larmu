@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * docs/sound-plan.md: the sound is the member's own participation setting (V10). It defaults to wind chimes, a write without it
+ * docs/sound-plan.md: the sound is the member's own participation setting (V12). It defaults to wind chimes, a write without it
  * keeps it (older clients), an unknown id is refused, it reaches the browser's ring plan, and one member's choice is theirs only.
  */
 class SoundTest {

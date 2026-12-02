@@ -67,6 +67,28 @@ class SoundEngineTest {
         assertEquals("larmu_blackbird", ring.sound)
     }
 
+    /** Review 2026-12-02: an own sound marked missing rings the fallback, unlocked too (as the Direct Boot copy), its URI not tried. */
+    @Test fun anOwnSoundMarkedMissingRingsTheFallback() {
+        val alarm = assertNotNull(rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily, sound = "larmu_blackbird")))
+        rig.ledger.setDeviceSound(rig.session().ns, alarm, "content://media/internal/audio/media/42", "Cesium")
+        rig.core.checkDeviceSounds { null }
+        val ring = ringAt(alarm, "2026-10-20T07:00")
+        assertEquals(AlarmSound.FALLBACK, ring.sound)
+        assertNull(ring.deviceSoundUri)
+    }
+
+    /** Review 2026-12-02: a sound from a newer version is kept on a save that does not change it; choosing an unknown one is refused. */
+    @Test fun aSoundFromANewerVersionIsKeptOnASave() {
+        val alarm = assertNotNull(rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily)))
+        val s = rig.session()
+        val consent = rig.ledger.loadConsent(s.ns, alarm, s.userId)!!
+        rig.ledger.saveConsent(s.ns, consent.copy(confirmed = consent.confirmed.copy(sound = "larmu_rain")))
+        assertEquals(alarm, rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Wake up", daily, sound = "larmu_rain")))
+        assertEquals("Wake up" to "larmu_rain", rig.core.localAlarm(alarm)!!.let { it.definition.title to it.sound })
+        assertNull(rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Wake up", daily, sound = "larmu_thunder")), "not this version's to choose")
+        assertNull(rig.core.saveLocalAlarm(alarm, EngineCore.NewAlarm("Wake up", daily, sound = "Larmu Rain!")), "not an id")
+    }
+
     @Test fun beforeTheFirstUnlockTheCopyRingsTheFallbackForAnAlarmWithItsOwnSound() {
         val plain = assertNotNull(rig.core.createLocalAlarm(EngineCore.NewAlarm("Plain", daily, sound = "larmu_blackbird")))
         val own = assertNotNull(rig.core.createLocalAlarm(EngineCore.NewAlarm("Own", daily.copy(localTime = LocalTime(7, 5)), sound = "larmu_blackbird")))

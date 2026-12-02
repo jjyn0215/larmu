@@ -265,6 +265,24 @@ class AlarmWriteLedgerTest {
         assertEquals("larmu_dawn_birds", ledger.wantedSound(ns, alarm, user))
     }
 
+    /**
+     * Review 2026-12-02: a sound chosen while a write was on its way waits behind it; saving again with only the snooze length
+     * changed (no sound: the caller compares with that waiting choice) keeps the waiting sound instead of dropping it.
+     */
+    @Test fun aSnoozeOnlySaveKeepsTheSoundWaitingBehindTheOpenWrite() {
+        val p = Participation(alarm, user, true, 2, null, 5)
+        ledger.saveConsent(ns, LocalConsent(p))
+        assertTrue(ledger.writePreferences(ns, alarm, user, 5, "larmu_dawn_birds", "sound-key-1", t0))
+        val first = ledger.due(ns, t0 + 1.hours).single()
+        assertTrue(ledger.writePreferences(ns, alarm, user, 5, "larmu_steel_drum", "sound-key-2", t0))
+        val sound = "larmu_steel_drum".takeIf { it != ledger.wantedSound(ns, alarm, user) }
+        assertTrue(ledger.writePreferences(ns, alarm, user, 15, sound, "snooze-key-3", t0))
+        assertEquals("larmu_steel_drum", ledger.wantedSound(ns, alarm, user), "still the last choice")
+        assertTrue(ledger.completeParticipationWrite(ns, first.id, p.copy(revision = 3, sound = "larmu_dawn_birds")))
+        val second = ledger.due(ns, t0 + 1.hours).single()
+        assertEquals(Triple(3L, 15, "larmu_steel_drum"), write(second).participation!!.let { Triple(it.baseRevision, it.snoozeMinutes, it.sound) })
+    }
+
     /** sound-plan 6: this phone's own sound stays with the device setting (mode changes keep it) and never makes a server write. */
     @Test fun thePhonesOwnSoundIsLocalOnly() {
         assertFalse(ledger.setDeviceSound(ns, alarm, "content://media/internal/audio/media/7", "Argon"), "no device setting yet")

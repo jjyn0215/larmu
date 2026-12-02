@@ -399,11 +399,12 @@ class EngineCore(
     private fun adopt(ledger: LocalLedger, local: EngineSession, account: EngineSession, alarmId: String, imported: ImportAlarm, now: Instant) {
         if (ledger.tombstoned(account.ns, alarmId)) return dropDeletedImport(ledger, local, alarmId, now)
         val moved = ledger.inTransaction {
+            val serverCopy = ledger.loadConsent(account.ns, alarmId, account.userId) != null
             if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION, now)) return@inTransaction false
             changedSinceImport(ledger, ledger.loadRecord(account.ns, alarmId)?.definition, imported)?.let { here ->
                 ledger.writePersonal(account.ns, here, newId(), now, baseContent = contentOf(imported), baseVersion = imported.scheduleVersion, baseRevision = IMPORTED_REVISION)
             }
-            preferencesSinceImport(ledger, account, alarmId, imported, now)
+            if (!serverCopy) preferencesSinceImport(ledger, account, alarmId, imported, now)
             true
         }
         if (!moved) return
@@ -428,7 +429,9 @@ class EngineCore(
 
     /**
      * PRD rev 10: the import carried the snooze length and sound chosen here; one changed on this device since it was sent goes on as
-     * a participation write on the import's revision (an older import without them: nothing to compare).
+     * a participation write on the import's revision (an older import without them: nothing to compare). Only when the move took
+     * this install's copy as it is: when the server's copy was here first, the move kept it and already queued the choices made
+     * here against it (LocalLedger.moveAlarm) — comparing that server copy with the import would queue the server's values over them.
      */
     private fun preferencesSinceImport(ledger: LocalLedger, account: EngineSession, alarmId: String, imported: ImportAlarm, now: Instant) {
         val minutes = imported.snoozeMinutes ?: return
@@ -454,9 +457,12 @@ class EngineCore(
         val local = session(ledger)
         val here = ledger.loadRecord(local.ns, alarmId)?.definition ?: return null
         val imported = ledger.importing(account.ns)[alarmId]
+        val serverCopy = ledger.loadConsent(account.ns, alarmId, account.userId) != null
         // At the revision the import made it (1): the server's definition is then taken when newer, as any.
         if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION, now)) return null
         log.event("ALARM_MOVED", "alarmId" to alarmId, "by" to "SYNC")
+        // The snooze length and sound changed here since the import was sent go too: the late answer finds the alarm moved.
+        if (imported != null && !serverCopy) preferencesSinceImport(ledger, account, alarmId, imported, now)
         return changedSinceImport(ledger, here.copy(ownerUserId = account.userId), imported)
     }
 
@@ -545,7 +551,9 @@ class EngineCore(
         val now = clock.now()
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return null
         if (current.scope != AlarmScope.PERSONAL || current.isDeleted) return null
-        if (spec.snoozeMinutes !in Participation.SNOOZE_MINUTES || !AlarmSound.isKnown(spec.sound)) return null
+        if (spec.snoozeMinutes !in Participation.SNOOZE_MINUTES || !AlarmSound.isWellFormed(spec.sound)) return null
+        // A sound chosen here is one this version knows; one kept as it was may be from a newer version (it rings the fallback here).
+        if (!AlarmSound.isKnown(spec.sound) && spec.sound != ledger.wantedSound(s.ns, alarmId, s.userId)) return null
         val edited = if (current.title != spec.title || current.schedule.rule != spec.rule) {
             AlarmEditor.edit(current, current.revision, spec.title, spec.rule, now) as? EditResult.Accepted ?: return null
         } else null
@@ -1121,12 +1129,16 @@ class EngineCore(
     ): RingRequest {
         val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)
         val minutes = consent?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
+        // This phone's own sound marked missing (cannot be opened, or another file behind it now) rings the fallback, as the
+        // Direct Boot copy does (DeEntry.ringSound) — never the chosen sound in its place, and never the URI.
+        val own = ledger.deviceSound(s.ns, o.alarmId)
+        val missing = own?.missing == true
         return RingRequest(
             o.id, o.alarmId, cycle, o.plannedAt, startedAt, until, mode(ledger, s, o.alarmId), minutes,
             member.canSnooze(clock.now(), minutes), scopeOf(consent, ActionType.DISMISS) == ActionScope.CONSENTED_GROUP,
             scopeOf(consent, ActionType.SNOOZE) == ActionScope.CONSENTED_GROUP, ledger.loadRecord(s.ns, o.alarmId)?.definition?.title, resumed,
             // The last sound chosen, on its way or not; CE is readable here, so this phone's own sound may be opened (sound-plan 6).
-            ledger.wantedSound(s.ns, o.alarmId, s.userId) ?: AlarmSound.DEFAULT, ledger.deviceSound(s.ns, o.alarmId)?.uri,
+            if (missing) AlarmSound.FALLBACK else ledger.wantedSound(s.ns, o.alarmId, s.userId) ?: AlarmSound.DEFAULT, own?.uri?.takeIf { !missing },
         )
     }
 

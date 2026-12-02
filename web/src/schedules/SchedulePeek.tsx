@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { z } from 'zod';
 import type { Alarm, ApiClient, Group, schemas, ViewQuery } from '../api';
 import { Button } from '../components/Button';
@@ -271,13 +271,14 @@ export function soundKey(id: string): StringKey {
 
 /**
  * 알람음 (sound-plan 7): the phone's alarm sound and the bundled ones; the phone's plays Larmu's default here and on PC. A choice is
- * saved at once (online only, like the other participation writes); 미리 듣기 plays a few seconds from the click.
+ * saved at once (online only, like the other participation writes); 미리 듣기 plays a few seconds from the click, until it closes.
  */
-function SoundRow({ sound, disabled, onSound }: { sound: string; disabled: boolean; onSound(sound: string): void }) {
+export function SoundRow({ sound, disabled, onSound }: { sound: string; disabled: boolean; onSound(sound: string): void }) {
   const t = useT();
   const id = useId();
   const options = [SYSTEM_DEFAULT, ...BUNDLED_SOUNDS];
   const value = options.includes(sound) ? sound : '';
+  useEffect(() => stopPreview, []); // closing the peek (or another alarm's) stops a preview, one still loading too
   return (
     <PeekProp icon="volume" label={<label htmlFor={id}>{t('tone.title')}</label>}>
       <div className="sound-row">

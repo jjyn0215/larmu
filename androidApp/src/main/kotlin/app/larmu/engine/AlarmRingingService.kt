@@ -294,21 +294,9 @@ class AlarmRingingService : Service() {
      */
     private fun createPlayer(): MediaPlayer? {
         val request = active.values.firstOrNull { it.request.mode.sound }?.request ?: return null
-        val system = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
+        val system = systemAlarmSound(this)
         for (source in SoundSource.chain(request.sound, request.deviceSoundUri, system != null)) {
-            val created = runCatching {
-                MediaPlayer().apply {
-                    setAudioAttributes(ALARM_ATTRIBUTES)
-                    when (source) {
-                        is SoundSource.Source.Device -> setDataSource(this@AlarmRingingService, Uri.parse(source.uri))
-                        SoundSource.Source.System -> setDataSource(this@AlarmRingingService, system!!)
-                        is SoundSource.Source.Bundled -> resources.openRawResourceFd(SoundSource.rawRes(source.id))
-                            .use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
-                    }
-                    isLooping = true
-                    prepare()
-                }
-            }
+            val created = runCatching { preparedPlayer(this, source, system) }
             created.onFailure {
                 log.event(if (source is SoundSource.Source.Device) "DEVICE_SOUND_FAILED" else "AUDIO_SOURCE_FAILED", "source" to source.label,
                     "error" to it.javaClass.simpleName)
@@ -394,6 +382,29 @@ class AlarmRingingService : Service() {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
 
         fun startIntent(context: Context, request: RingRequest): Intent = RingExtras.put(Intent(context, AlarmRingingService::class.java), request)
+
+        /** The phone's alarm sound; null with none, or when the settings cannot be read (some builds throw instead). */
+        fun systemAlarmSound(context: Context): Uri? = runCatching { RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM) }.getOrNull()
+
+        /**
+         * A looping alarm player of [source] ([system]: the phone's alarm sound), prepared. One that cannot be (a URI gone, a
+         * resource that will not open) is released before the failure is passed on — it would hold its native player meanwhile.
+         */
+        fun preparedPlayer(context: Context, source: SoundSource.Source, system: Uri?, create: () -> MediaPlayer = ::MediaPlayer): MediaPlayer {
+            val player = create()
+            return runCatching {
+                player.setAudioAttributes(ALARM_ATTRIBUTES)
+                when (source) {
+                    is SoundSource.Source.Device -> player.setDataSource(context, Uri.parse(source.uri))
+                    SoundSource.Source.System -> player.setDataSource(context, checkNotNull(system) { "no alarm sound on this phone" })
+                    is SoundSource.Source.Bundled -> context.resources.openRawResourceFd(SoundSource.rawRes(source.id))
+                        .use { player.setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+                }
+                player.isLooping = true
+                player.prepare()
+                player
+            }.onFailure { player.runCatching { release() } }.getOrThrow()
+        }
 
     }
 }

@@ -32,7 +32,7 @@ class AndroidSoundPort(
     private val stop = Runnable { stopPreview() }
 
     override val hasSystemAlarmSound: Boolean
-        get() = runCatching { RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM) != null }.getOrDefault(false)
+        get() = AlarmRingingService.systemAlarmSound(context) != null
 
     override val canPickDeviceSound: Boolean
         get() = launchPicker != null && pickerIntent(null).resolveActivity(context.packageManager) != null
@@ -64,20 +64,9 @@ class AndroidSoundPort(
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(AlarmRingingService.ALARM_ATTRIBUTES).build()
         if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
         focus = request
-        player = runCatching {
-            MediaPlayer().apply {
-                setAudioAttributes(AlarmRingingService.ALARM_ATTRIBUTES)
-                when (source) {
-                    is SoundSource.Source.Device -> setDataSource(context, Uri.parse(source.uri))
-                    SoundSource.Source.System -> setDataSource(context, RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_ALARM)!!)
-                    is SoundSource.Source.Bundled -> context.resources.openRawResourceFd(SoundSource.rawRes(source.id))
-                        .use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
-                }
-                isLooping = true
-                prepare()
-                start()
-            }
-        }.getOrNull()
+        // Prepared or released (AlarmRingingService.preparedPlayer); one that will not start is released here too.
+        player = runCatching { AlarmRingingService.preparedPlayer(context, source, AlarmRingingService.systemAlarmSound(context)) }.getOrNull()
+            ?.let { p -> p.takeIf { runCatching { it.start() }.isSuccess } ?: run { p.runCatching { release() }; null } }
         if (player == null) stopPreview() else handler.postDelayed(stop, PREVIEW_MS)
     }
 

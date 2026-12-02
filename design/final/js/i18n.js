@@ -116,7 +116,7 @@
     'edit.next': ['다음 울림', 'Next rings'], 'edit.noDays': ['울릴 날이 없어요.', 'No days selected.'],
     'edit.tzConv': ['{zone} {time} 기준 · 위 시각은 {here}(이 기기 시간대)로 바꾼 값이에요.', 'Set for {time} {zone} time · shown above in {here} (this device).'],
     'edit.how': ['울림 방식', 'Ringing mode'], 'edit.sound': ['소리와 진동', 'Sound & vibration'],
-    'sound.both': ['소리+진동', 'Sound+vibe'], 'sound.sound': ['소리', 'Sound'], 'sound.vibrate': ['진동', 'Vibrate'],
+    'sound.both': ['소리+진동', 'Both'], 'sound.sound': ['소리', 'Sound'], 'sound.vibrate': ['진동', 'Vibrate'],
     'edit.snoozeGap': ['스누즈 간격', 'Snooze length'], 'edit.snoozeRule': ['스누즈는 회차당 최대 3회예요. 10분 동안 응답이 없으면 자동으로 멈춰요.', 'Up to 3 snoozes per alarm. It stops by itself after 10 minutes without a response.'],
     'edit.personalScopeB': ['개인 알람의 해제와 스누즈는 내 기기에만 적용돼요.', 'Personal alarms only affect your devices.'], 'edit.personalScope': ['그룹에는 보이지 않아요.', 'Groups never see them.'],
     'edit.groupMine': ['그룹에서 나의 설정', 'My settings in this group'], 'edit.onlyMe': ['나만 바꿀 수 있어요', 'Only you can change these'],

@@ -37,9 +37,9 @@ import kotlin.math.roundToInt
 /**
  * Segmented control (ANDROID-CONVENTIONS 11, css `.seg`): pill with a sliding thumb, meaning M3 single-choice
  * SegmentedButton — `selectableGroup` + one `Role.RadioButton` per option. Equal widths; long labels wrap between words (200% font).
- * When a single word of a label is wider than its share (English "Sound+vibe" at 200%, and already at 100% on a 360dp phone),
- * the options stack one per row at full width instead, so no word is ever broken in the middle (dial review 2026-12-02). One row
- * keeps the pill: the outline is a 28dp rounding, the half of a one-row control's height.
+ * When a single word of a label is wider than its share (English "Vibrate" at 200% on a 360dp phone), the options stack one per
+ * row at full width instead, so no word is ever broken in the middle (dial review 2026-12-02). One row keeps the pill: the outline
+ * is a 28dp rounding, the half of a one-row control's height.
  */
 @Composable
 fun LarmuSegmented(

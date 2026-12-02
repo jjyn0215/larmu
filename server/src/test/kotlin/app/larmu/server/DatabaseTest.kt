@@ -18,7 +18,7 @@ class DatabaseTest {
         val name = Pg.freshDatabase()
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"), versions)
             val legacy = db.blockingTx { sqlQuery("SELECT to_regclass('public.outbox') IS NULL") { it.getBoolean(1) } }.single()
             assertTrue(legacy, "M0 skeleton queue is replaced")
             DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { listener ->
@@ -88,7 +88,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"), versions)
             val updatedBy = db.blockingTx { sqlQuery("SELECT id::text, updated_by::text FROM alarms") { it.getString(1) to it.getString(2) } }.toMap()
             assertEquals(mapOf(personal to u1, fresh to u2, edited to null, orphan to null), updatedBy)
             val groupRow = db.blockingTx {
@@ -143,7 +143,7 @@ class DatabaseTest {
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
             val versions = db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } }
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"), versions)
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"), versions)
             assertEquals(listOf("FREE"), db.blockingTx { sqlQuery("SELECT plan FROM users") { it.getString(1) } })
             assertEquals(5, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE alarm_enabled AND revoked_at IS NULL") { it.getInt(1) } }.single())
             assertEquals(0, db.blockingTx { sqlQuery("SELECT count(*) FROM devices WHERE ringer_enabled_at IS NOT NULL") { it.getInt(1) } }.single())
@@ -184,7 +184,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(mapOf("h1" to null, "h2" to "REPLACED_BY_NEW_WEB_SESSION"),
                 db.blockingTx { sqlQuery("SELECT token_hash, revoked_reason FROM sessions") { it.getString(1) to it.getString(2) } }.toMap())
@@ -220,16 +220,19 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf<Any?>(null, null), db.blockingTx { sqlQuery("SELECT opted_in_at FROM participations") { it.getObject(1) } })
         }
     }
 
-    /** sound-plan (V10): existing participations ring with the default sound; only known sounds can be stored. */
-    @Test fun v10GivesExistingParticipationsTheDefaultSound() {
+    /**
+     * sound-plan (V12): a database at V11 — as production will be, V9 and V11 going out first — takes it on start (no V10: Flyway
+     * refuses a version below the latest applied); existing participations ring with the default sound; only known sounds.
+     */
+    @Test fun v12OnADatabaseAtV11GivesExistingParticipationsTheDefaultSound() {
         val name = Pg.freshDatabase()
-        Flyway.configure().dataSource(Pg.url(name), Pg.user, Pg.password).target("8").load().migrate()
+        Flyway.configure().dataSource(Pg.url(name), Pg.user, Pg.password).target("11").load().migrate()
         val u = "00000000-0000-4000-8000-000000000001"; val a = "00000000-0000-4000-8000-0000000000a1"
         DriverManager.getConnection(Pg.url(name), Pg.user, Pg.password).use { c ->
             c.createStatement().use { s ->
@@ -262,7 +265,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf("2026-10"), db.blockingTx { sqlQuery("SELECT age_policy_version FROM users WHERE id = '$u'") { it.getString(1) } })
             db.blockingTx {
@@ -293,7 +296,7 @@ class DatabaseTest {
             }
         }
         Db.open(Pg.url(name), Pg.user, Pg.password, poolSize = 2).use { db ->
-            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"),
+            assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "11", "12"),
                 db.blockingTx { sqlQuery("SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank") { it.getString(1) } })
             assertEquals(listOf<Any?>(null, null, null), db.blockingTx { sqlQuery("SELECT rotated_to, rotated_key_hash, rotated_grant FROM sessions") {
                 listOf(it.getObject(1), it.getObject(2), it.getObject(3)) }.single() })

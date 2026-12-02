@@ -1,5 +1,5 @@
 -- v13 -> v14 (docs/sound-plan.md): a participation keeps its sound (consent_state.sound, the server's; existing rows take the
--- default, wind chimes, as the server's V10 does) and a device setting may hold this phone's own sound for the alarm (sound_uri,
+-- default, wind chimes, as the server's V12 does) and a device setting may hold this phone's own sound for the alarm (sound_uri,
 -- sound_title, sound_missing; Android "휴대폰 소리 고르기", never synced). Both tables end in table constraints, where an added
 -- column would not land in the current DDL: renamed, created with the current DDL, copied, the old ones dropped (as 12.sqm).
 -- LedgerMigrationTest proves migrate(13->14) yields exactly the fresh v14 schema.

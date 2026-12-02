@@ -60,12 +60,19 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
   let rampFrom = 0; // context time the ring's sound started (the ramp runs from there, across the stand-in and the file)
   let tone: AudioBuffer | null = null;
   const files = new Map<string, Promise<AudioBuffer | null>>();
-  /** The decoded file of [id] (fetched once per page); null when it cannot be had (offline, decode error). */
+  /**
+   * The decoded file of [id] (fetched once per page); null when it cannot be had (offline, decode error). A failure is not kept:
+   * the next ring asks again (the stand-in rings meanwhile).
+   */
   const fileOf = (c: AudioContext, id: string) => {
     let p = files.get(id);
     if (!p) {
-      p = fetch(soundUrl(id)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
-        .then((bytes) => c.decodeAudioData(bytes)).catch(() => null);
+      const loading: Promise<AudioBuffer | null> = fetch(soundUrl(id)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((bytes) => c.decodeAudioData(bytes)).catch(() => {
+          if (files.get(id) === loading) files.delete(id);
+          return null;
+        });
+      p = loading;
       files.set(id, p);
     }
     return p;
@@ -175,12 +182,14 @@ function rampOf(id: string): { seconds: number; fromDb: number } {
 
 let previewCtx: AudioContext | null = null;
 let previewNode: AudioBufferSourceNode | null = null;
+let previewTurn = 0; // each preview (and each stop) takes a turn: one that loads late does not start over a newer one or a stop
 /**
  * A few seconds of [id] from a click (the peek's preview, sound-plan 7): its own context, started inside the user gesture. False
- * when the page cannot play or the file cannot be had.
+ * when the page cannot play, the file cannot be had, or a newer preview or a stop came while it loaded.
  */
 export async function playPreview(id: string, Context: Ctor | undefined = typeof AudioContext === 'undefined' ? undefined : AudioContext): Promise<boolean> {
   stopPreview();
+  const turn = previewTurn;
   if (!Context) return false;
   try {
     previewCtx ??= new Context();
@@ -189,7 +198,7 @@ export async function playPreview(id: string, Context: Ctor | undefined = typeof
     const res = await fetch(soundUrl(id));
     if (!res.ok) return false;
     const buffer = await c.decodeAudioData(await res.arrayBuffer());
-    stopPreview();
+    if (turn !== previewTurn) return false;
     previewNode = c.createBufferSource();
     previewNode.buffer = buffer;
     previewNode.connect(c.destination);
@@ -201,6 +210,7 @@ export async function playPreview(id: string, Context: Ctor | undefined = typeof
   }
 }
 export function stopPreview() {
+  previewTurn += 1;
   try { previewNode?.stop(); } catch { /* not started */ }
   previewNode?.disconnect();
   previewNode = null;

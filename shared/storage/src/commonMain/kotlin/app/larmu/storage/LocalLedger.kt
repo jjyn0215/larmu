@@ -659,13 +659,19 @@ class LocalLedger(
 
     /**
      * [write] queued for [aggregate]: first, or in the one row waiting behind the open one — that one is never changed, it may be
-     * on its way. False when [idempotencyKey] was used already.
+     * on its way. A participation write without a sound (keep it) that replaces a waiting one keeps the sound that one carried:
+     * never sent, it is still the last choice (callers compare with [wantedSound], which reads it). False when [idempotencyKey]
+     * was used already.
      */
     private fun queueWrite(ns: String, aggregate: String, write: AlarmWrite, idempotencyKey: String, now: Instant): Boolean {
-        val payload = encodeWrite(write)
         val waiting = sync.selectOpenWrites(ns, aggregate).executeAsList().drop(1).lastOrNull()
-        if (waiting != null) return sync.rebaseOutbox(payload, idempotencyKey, waiting.id).value == 1L
-        return sync.insertOutbox(ns, idempotencyKey, OutboxKind.ALARM_WRITE.name, aggregate, payload, now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
+        if (waiting != null) {
+            val kept = write.participation?.takeIf { it.sound == null }?.let { p ->
+                decodeWrite(waiting.payload).participation?.sound?.let { write.copy(participation = p.copy(sound = it)) }
+            } ?: write
+            return sync.rebaseOutbox(encodeWrite(kept), idempotencyKey, waiting.id).value == 1L
+        }
+        return sync.insertOutbox(ns, idempotencyKey, OutboxKind.ALARM_WRITE.name, aggregate, encodeWrite(write), now.toEpochMilliseconds(), now.toEpochMilliseconds()).value == 1L
     }
 
     /** The write that waited behind [answered] (never sent), if any. */

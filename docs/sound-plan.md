@@ -93,8 +93,8 @@ B의 세부:
 
 ## 5. 서버 (Flyway, API)
 
-- 마이그레이션 번호: V9는 M10 QR 작업이 쓴다. 이 작업은 구현 시점의 다음 빈 번호(V10 이후)를 쓰고, 둘이 같은 창이면 QR을 먼저 합친다.
-- `V10__participation_sound.sql`: `ALTER TABLE participations ADD COLUMN sound TEXT NOT NULL DEFAULT 'larmu_wind_chimes' CHECK (sound IN ('system_default', 'larmu_wind_chimes', 'larmu_pendulum_clock', 'larmu_wind_up_clock', 'larmu_electronic_alarm', 'larmu_dawn_birds', 'larmu_blackbird', 'larmu_steel_drum'))`. 기존 행은 풍경(D3).
+- 마이그레이션 번호: V12(2026-12-02 리뷰). V9(QR)와 V11(설치 키)이 이 작업 없이 먼저 운영에 나가고, Flyway는 적용된 최신보다 낮은 번호를 거부한다(outOfOrder 꺼짐). V10은 비운다.
+- `V12__participation_sound.sql`: `ALTER TABLE participations ADD COLUMN sound TEXT NOT NULL DEFAULT 'larmu_wind_chimes' CHECK (sound IN ('system_default', 'larmu_wind_chimes', 'larmu_pendulum_clock', 'larmu_wind_up_clock', 'larmu_electronic_alarm', 'larmu_dawn_birds', 'larmu_blackbird', 'larmu_steel_drum'))`. 기존 행은 풍경(D3).
 - `PUT /api/v1/alarms/{id}/participation`: `sound` 생략은 유지, 값은 shared 검증 함수로 판정. revision CAS와 멱등은 기존 그대로. 소리만 바뀌어도 participation revision이 오르고, 스누즈 분을 바꿀 때와 같은 참여 변경 이벤트가 같은 대상에게 NORMAL로 간다(정의 변경 아님).
 - `POST /api/v1/imports` 항목의 `snoozeMinutes`, `sound`: 허용 값만(`INVALID_SNOOZE_MINUTES`, `INVALID_SOUND`), 생략하면 기본.
 - `GET /api/v1/ring-plan` 항목에 `sound`. 웹 계약 골든(`WebContractTest`)과 `pnpm -C web test:contract` 갱신.
@@ -182,7 +182,6 @@ B의 세부:
 | `tone.larmu_blackbird` | 검은지빠귀 | Blackbird |
 | `tone.larmu_steel_drum` | 스틸드럼 | Steel drum |
 | `tone.default` | 기본 | Default |
-| `tone.rampHint` | 점점 커져요 | Gets louder |
 | `tone.systemElsewhere` | 웹과 PC에서는 Larmu 기본음이 울려요 | Web and PC play Larmu's default |
 | `tone.preview` / `tone.stopPreview` | 미리 듣기 / 그만 듣기 | Preview / Stop |
 | `tone.deviceSection` | 이 휴대폰에서만 | This phone only |
@@ -236,7 +235,7 @@ B의 세부:
 | S0, S0b | 합성 톤과 음원 후보, 미리 듣기, 계획(master에 있음) |
 | C1 | 확정: CC0 7개로 정리(AOSP, 합성 제거), 노이즈 게이트와 고역 기울기, `ui-contract/sound/`, 이 확정본 (커밋 c1f1e98) |
 | C2 | shared: `AlarmSound`, `Participation.sound`, DTO, `ParticipationUpdate.sound?`, `RingPlanItem.sound`, fixture와 conformance, manifest 일치 시험 (bb189a5) |
-| C3 | 서버: Flyway V10, 매핑, PUT 검증(`INVALID_SOUND`), ring-plan, 시험, 웹 계약 골든 (ef3c9d9) |
+| C3 | 서버: Flyway V12(처음 V10, ef3c9d9), 매핑, PUT 검증(`INVALID_SOUND`), ring-plan, 시험, 웹 계약 골든 (ef3c9d9) |
 | C4 | storage `13.sqm`(consent_state.sound, device_alarm_setting 기기 로컬 소리 열), LocalLedger(`wantedSound`, 쓰기, 기기 로컬 소리) (233fc2e) |
 | C5 | Android 엔진과 울림: 소리를 RingRequest, intent, DE 사본에 싣고, 소스 사슬, VolumeShaper 램프, raw 자원 생성, `alarm_tone.wav` 제거 |
 | C6 | shared/ui 알람음 시트(개인, 그룹), `SoundPort`(미리 듣기, 휴대폰 소리 고르기), 문구 |
