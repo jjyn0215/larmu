@@ -23,6 +23,7 @@ import app.larmu.ui.resources.time_am
 import app.larmu.ui.resources.time_pm
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.resolve
+import app.larmu.ui.text.LocalAppLanguage
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
@@ -91,7 +92,7 @@ fun rememberTimeFormat(): TimeFormat {
     val am = stringResource(Res.string.time_am)
     val pm = stringResource(Res.string.time_pm)
     val order = LarmuText.app_time_order(ap = AP_MARK, time = TIME_MARK).resolve()
-    val h24 = remember(format, minute) { format.is24Hour() }
+    val h24 = remember(format, minute, LocalAppLanguage.current) { format.is24Hour() } // the language's default too
     return remember(h24, am, pm, order) { TimeFormat(h24, am, pm, order.indexOf(AP_MARK) < order.indexOf(TIME_MARK)) }
 }
 

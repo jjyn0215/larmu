@@ -21,7 +21,9 @@
     <application android:name=".LarmuApp" android:label="@string/app_name" android:theme="@style/Theme.Larmu" android:allowBackup="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:localeConfig="@xml/locales_config">
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        <!-- configChanges: a language change switches the strings in place; recreating showed black frames (AppLanguage). A
+             per-app language change reports locale, layoutDirection and screenLayout (Android 15: 0x2104). -->
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="locale|layoutDirection|screenLayout"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
             <!-- A6 invite links (O9 App Links): https://larmu.app/invite#<token>; verification needs the site's assetlinks.json (deploy). -->
             <intent-filter android:autoVerify="true"><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="larmu.app" android:path="/invite" /></intent-filter>
