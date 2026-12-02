@@ -1,8 +1,11 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-01 13:29 UTC~):** oracle-test3는 release **`20261201T131853Z`**(master `045ac90`의 웹·Caddyfile, 서버는 그대로 이미지 `letsalarm-server:20261130T143459Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V8**이다. 웹은 v3(밝은 단색·다크 모드·새벽 자명종 로고, 정적 랜딩·정책 페이지, 앱은 `app.html`)다.
-> 웹만 되돌릴 때는 직전 release `20261201T114618Z`의 compose로 `… --no-deps … caddy backup`만 다시 올리고 `current`를 돌린다(`.env` 변경 없음).
+> **현재 상태(2026-12-02 00:33 UTC~):** oracle-test3는 release **`20261202T000752Z`**(master `55b3ef1`의 웹·Caddyfile·compose, 서버는 그대로 이미지 `letsalarm-server:20261130T143459Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V8**이다. 웹은 v3(밝은 단색·다크 모드·새벽 자명종 로고, 정적 랜딩·정책 페이지, 앱은 `app.html`)이고,
+> 로그인은 GIS(Google 버튼·One Tap)다. auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
+> 웹만 되돌릴 때(서버·`.env` 키 목록 영향 없음, 아래 운영 기록 (9)):
+> - 프록시 단계로: `.env.bak-20261202T000752Z-proxy`를 `.env`로 복사(600 유지)하고 release `20261202T000752Z-proxy`의 compose로 `… --no-deps … caddy backup`을 올린 뒤 `current`를 돌린다.
+> - 배포 전으로: `.env.bak-20261202T000752Z`를 복사하고 `20261201T131853Z`의 compose로 같은 명령을 쓴다(auth 도메인이 firebaseapp으로 돌아간다).
 > **HTTPS(I4, deploy-plan 3.8 ①·②)**: `https://larmu.app`은 Cloudflare 엣지 → 터널 `cloudflared`(프로필 `tunnel`, 포트 없음) → `caddy:8081`(HSTS)로 온다.
 > **2026-11-30 사용자가 Access를 해제해 공개 상태다(의도).** `/`(랜딩)·`/schedules`(앱)·`/api/*`가 Access 없이 열려 있다.
 > 웹 세션은 `__Host-la_session`(Secure)이고 `WEB_ORIGINS=https://larmu.app`이다. Tailscale `http://100.89.229.73`은 health·운영 점검과 Android(bearer)용이고, 이 출처의 웹 로그인은 403 `ORIGIN_DENIED`다.
@@ -14,8 +17,81 @@
 > 이력:
 > - 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
 > - 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → 2026-10-29 07:35 HTTPS 켬 → 2026-11-02 13:16 `20261102T131002Z`.
-> - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → **13:29 `20261201T131853Z`**(웹·Caddyfile, 아래 운영 기록 여덟 개).
+> - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → 13:29 `20261201T131853Z`(웹·Caddyfile).
+> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → **00:33 `20261202T000752Z`**(웹 GIS·auth 도메인, 아래 운영 기록 아홉 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-02 (9) — release `20261202T000752Z` (웹·Caddyfile, GIS와 auth 도메인 `larmu.app`, 사용자 승인 2026-12-02)
+
+대상은 master `55b3ef1`(web-authdomain 병합, Gemini 재리뷰 승인)이다. 지금 master `6dcdd50`과 web·deploy·server·shared/src가 같다.
+(8)(`045ac90`) 뒤 server·shared/src 변경은 0이다. Flyway 최신은 V8이다. deploy는 `Caddyfile`(+34줄 차이), `compose.oracle.yaml`(+3줄, caddy에 `LARMU_FIREBASE_AUTH_UPSTREAM`)이 바뀌었다.
+**서버 이미지·server 재생성은 없다.** 위 "운영 전환 순서" 2·3을 두 release로 나눠 했다.
+빌드는 깨끗한 worktree(`git worktree add --detach 55b3ef1`)에서 했다.
+- `web/.env.local`(600)을 넣고, 셸에 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`과 `VITE_GOOGLE_CLIENT_ID`를 줬다.
+- 클라이언트 ID는 Firebase가 만든 Web client다. Android `google-services.json`의 client_type 3 값(하나)과 같다. 공개값이지만 출력하지 않았다.
+- 번들에 auth 도메인 `larmu.app`과 클라이언트 ID가 들어갔다.
+
+VM 기록은 `~/letsalarm/records/20261202T000752Z-*`다. 비밀값은 출력하지 않았다. `.env`는 키 이름과 바꾼 줄만 봤다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 38%, load 0.04. DB: Flyway `1~8`, 사용자 1, 감사 118, 알람 28, 그룹 1, 기기 13, 참여 28, 평문 영수증 0 |
+| 2 백업 | `alarm-20261202T001932-5190.dump`(110,836 B, 600), checksum OK. DB를 바꾸지 않아 복원 리허설은 하지 않았다 |
+| 3 빌드·전송 | 로컬 검증: 웹 `build`, `test`(517), strings·tokens·`test:gen`, `test:e2e` 342개 전부(Caddy 7 포함). e2e 뒤에도 dist 해시 목록이 같았다. `compose config`(`.env.example`로 compose.yaml·compose.oracle.yaml) 통과. tarball sha256 `3cf91467…`이 VM에서 일치했다. VM 비교: `server/`(직전 release에서 `cp -a`)·`backup/`·Dockerfile은 같고, compose 3줄·Caddyfile 34줄 차이는 git diff와 같다 |
+| 4 1단계(프록시) | `.env.bak-20261202T000752Z`(600) 뒤 `LARMU_FIREBASE_AUTH_UPSTREAM=letsalarm-dev.firebaseapp.com` 한 줄을 더했다. release `20261202T000752Z-proxy`는 새 `deploy/`에 기존 웹(`20261201T131853Z`의 dist, `diff -rq` 같음)과 `server/`를 넣었다. 설정 해시는 caddy·backup만 바뀌었고, dry-run 재생성 대상도 caddy·backup뿐이었다. `--no-deps --wait caddy backup` → 17초에 healthy. 확인 결과는 아래 "1단계 확인"에 있다 |
+| 5 2단계(새 웹) | `.env.bak-20261202T000752Z-proxy`(600) 뒤 `LARMU_FIREBASE_AUTH_DOMAIN`을 `larmu.app`으로 바꿨다(한 줄). 배포 전과 비교하면 키 추가는 UPSTREAM 하나, 삭제는 0이다. 해시와 dry-run은 1단계와 같다(caddy·backup). `--no-deps --wait caddy backup` → 16초에 healthy. `current` → `20261202T000752Z`. caddy WARN 6줄은 (8)과 같은 설정 안내다 |
+
+1단계 확인(Tailscale·larmu.app):
+- `/__/auth/handler`·`handler.js`·`iframe`이 200이다. 본문은 Firebase 원본과 바이트 단위로 같다. 우리 CSP는 없고 `nosniff`가 붙는다.
+- `/`의 `Referrer-Policy`는 `strict-origin`이다.
+- `/__/firebase/init.json`은 404인데, 원본(`letsalarm-dev.firebaseapp.com`)도 404다(Hosting 미배포, 전과 같음).
+- 이 단계 동안(00:24) 사용자의 웹 로그인 1건이 기존 팝업으로 성공했다.
+
+6 스모크(Tailscale `:80`과 `https://larmu.app` 같은 결과, (8) 항목도 전부 통과):
+- `/`의 헤더:
+  - CSP `frame-src https://accounts.google.com/gsi/ https://larmu.app`, script·style·connect에 `gsi` 경로가 있다.
+  - `Referrer-Policy: strict-origin`, `nosniff`가 있고, HSTS는 larmu.app에만 붙는다.
+- `/schedules`:
+  - 첫 청크 `app-C-5zSwxu.js`가 로컬 빌드와 같다.
+  - `app.html`의 referrer meta는 `strict-origin`이다.
+  - Tailscale에서 `app.html`·청크·assetlinks·정책 페이지(ko·en)의 바이트가 빌드와 같다.
+- `/.well-known/assetlinks.json`:
+  - 200 `application/json`이다(Cloudflare `DYNAMIC`).
+  - 지문은 `app.larmu`(release `31:29:69…`)와 `app.larmu.debug`(`BF:78:D8…`)다.
+  - Google Digital Asset Links API도 두 문장을 읽는다.
+- `/terms/`·`/privacy`·`/en/terms/`·`/en/privacy`·`/support/` 200.
+  - larmu.app에서는 Cloudflare 이메일 난독화가 연락처 링크를 `/cdn-cgi/l/email-protection`으로 바꾼다. 그래서 바이트가 빌드와 다르다.
+  - 브라우저에서는 `mailto:` 연락처로 복원된다(확인함).
+- `/__/auth/handler` 200(Firebase 핸들러).
+- 실제 Chrome(헤드리스, ko·en)으로 `https://larmu.app/schedules`를 열었다.
+  - `gsi/client`·`gsi/style`·`gsi/status`·`gsi/button`·FedCM 설정이 200이다.
+  - Google 버튼 프레임이 420×44로 그려졌다(“Google 계정으로 로그인”). 5초 대체(팝업 버튼)는 일어나지 않았다.
+  - 계정 없는 브라우저라 One Tap은 “accounts list is empty”다(정상).
+- 콘솔 설정(공개 엔드포인트로 확인):
+  - Web client에 리디렉션 URI `https://larmu.app/__/auth/handler`가 등록돼 있다. 대조로 넣은 미등록 URI는 오류 페이지로 갔다.
+  - Firebase 승인 도메인에 `larmu.app`이 있다.
+  - Google 로그인 화면의 앱 이름은 “Larmu”다.
+
+7 사후 비교:
+- 그대로: esphome·arcane·sikr-postgres·sikr-server·postgres·server·cloudflared의 ID·StartedAt·RestartCount, TCP 소켓·Docker 네트워크·경로·TCP 응답.
+- 바뀐 것: caddy·backup 컨테이너(두 번 재생성)와 그 shim 소켓, sikr-backup-1 재시작 수(14389→14405, 배포 전부터 반복)뿐이다.
+- 로그: server·backup ERROR·WARN 0, 비밀 패턴 0.
+  - postgres ERROR 2건은 사후 점검 쿼리의 셸 따옴표 실수다(`$$`가 PID로 바뀜, 운영 영향 없음).
+- DB: 감사 118→121(스모크 `ORIGIN_DENIED` 2, 사용자 웹 로그인 1), 기기 13→14(그 로그인의 WEB 기기). 나머지 수는 같다.
+- 자원: server 200MiB, caddy 13MiB, backup 1MiB, postgres 110MiB, cloudflared 18MiB.
+
+남은 것:
+- GIS 클라이언트가 넣는 인라인 스타일이 CSP `style-src`에 막혀 콘솔 오류 4건이 난다(`<style id="googleidentityservice_button_styles">`와 style 속성 3곳).
+  - 보이는 버튼은 Google 프레임이라 정상이다(스크린샷 확인). 없애려면 CSP를 바꿔야 하므로 별도로 정한다.
+- Cloudflare가 넣는 Web Analytics 비컨(`static.cloudflareinsights.com`)을 CSP가 막는다(이전부터). 쓰지 않으면 Cloudflare에서 끄고, 쓰려면 CSP에 더한다.
+- Cloudflare 이메일 난독화 때문에 JS 없는 클라이언트에는 정책 페이지 연락처가 `[email protected]`로 보인다.
+- `/__/auth/*` 응답에는 HSTS가 두 개 붙는다(Caddy, Firebase의 `includeSubDomains; preload`). 브라우저는 첫 것을 쓰고, `.app`은 HSTS 프리로드 TLD라 영향이 없다.
+- 실제 로그인은 사용자 몫이다(계정 필요):
+  - GIS 버튼과 One Tap으로 로그인한다.
+  - 로그아웃 뒤 자동 선택이 되지 않는지 본다.
+  - “다시 로그인”과 내보내기·삭제 재확인 팝업의 주소가 `larmu.app/__/auth/handler`인지 본다.
+  - 동의 화면의 로고를 본다.
+- Android 초대 App Links(`autoVerify`)는 이미 설치된 기기에서 다시 검증해야 한다(`adb shell pm verify-app-links --re-verify app.larmu`, 확인은 `pm get-app-links app.larmu`).
 
 ## 운영 기록 2026-12-01 (8) — release `20261201T131853Z` (웹·Caddyfile 재배포, 사용자 승인 2026-12-01)
 
@@ -472,7 +548,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 
 ### 사용자 콘솔 작업 (배포 전에 먼저)
 
-- [ ] (a) Google Cloud 콘솔 → Google Auth Platform → 브랜딩
+- [ ] (a) (2026-12-02: 앱 이름 “Larmu”는 확인, 로고·앱 도메인은 미확인) Google Cloud 콘솔 → Google Auth Platform → 브랜딩
   - 앱 이름: `Larmu`
   - 로고: [firebase/larmu-logo-120.png](firebase/larmu-logo-120.png)(새벽 자명종, 120×120 PNG)
   - 사용자 지원 이메일: 운영 연락처
@@ -482,12 +558,12 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
     - 서비스 약관: `https://larmu.app/terms`
   - 승인된 도메인: `larmu.app`
   - 로고를 바꾸면 Google 확인이 필요할 수 있다. 확인 전에는 로고 없이 이름만 보일 수 있다.
-- [ ] (b) Google Cloud 콘솔 → API 및 서비스 → 사용자 인증 정보 → Firebase가 만든 Web client(“Web client (auto created by Google Service)”)
+- [x] (b) (2026-12-02 확인: 리디렉션 URI 등록됨) Google Cloud 콘솔 → API 및 서비스 → 사용자 인증 정보 → Firebase가 만든 Web client(“Web client (auto created by Google Service)”)
   - 승인된 JavaScript 원본: `https://larmu.app` 추가
   - 승인된 리디렉션 URI: `https://larmu.app/__/auth/handler` 추가
   - 기존 `https://letsalarm-dev.firebaseapp.com/__/auth/handler`는 되돌리기용으로 남긴다.
-- [ ] (c) Firebase 콘솔 → Authentication → 설정 → 승인된 도메인: `larmu.app`이 있는지 확인한다. 없으면 추가한다.
-- [ ] (d) GIS: 같은 Web client의 승인된 JavaScript 원본에 `https://larmu.app`이 있는지 확인한다(사용자가 2026-12-02에 추가함). GIS 버튼과 One Tap(FedCM 포함)에는 리디렉션 URI가 필요 없다. 콘솔에서 FedCM을 따로 켤 것도 없다.
+- [x] (c) (2026-12-02 확인: 승인 도메인에 있음) Firebase 콘솔 → Authentication → 설정 → 승인된 도메인: `larmu.app`이 있는지 확인한다. 없으면 추가한다.
+- [x] (d) (2026-12-02 확인: 운영에서 GIS 버튼이 그려짐) GIS: 같은 Web client의 승인된 JavaScript 원본에 `https://larmu.app`이 있는지 확인한다(사용자가 2026-12-02에 추가함). GIS 버튼과 One Tap(FedCM 포함)에는 리디렉션 URI가 필요 없다. 콘솔에서 FedCM을 따로 켤 것도 없다.
   - 로컬에서 실제 GIS를 시험하려면 그 출처(예: `http://localhost:5173`)를 JavaScript 원본에 더한다. 모의 개발 서버에는 필요 없다.
   - 브랜딩 (a)의 앱 이름과 로고는 One Tap과 버튼의 계정 선택 화면에도 쓰인다.
 
