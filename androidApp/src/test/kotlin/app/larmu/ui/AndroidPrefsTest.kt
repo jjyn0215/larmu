@@ -146,6 +146,9 @@ class AndroidPrefsTest {
         val reported = both or ActivityInfo.CONFIG_SCREEN_LAYOUT
         val handled = activity.packageManager.getActivityInfo(ComponentName(activity, app.larmu.MainActivity::class.java), 0).configChanges
         assertEquals(reported, handled and reported, "MainActivity handles a language change")
+        val others = ActivityInfo.CONFIG_FONT_SCALE or ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_SCREEN_SIZE or
+            ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or ActivityInfo.CONFIG_ORIENTATION
+        assertEquals(0, handled and others, "nothing else: font scale, density, dark mode and size changes still recreate it")
         val korean = LocaleList.forLanguageTags("ko")
         val before = activity.resources.configuration
         assertEquals(both, before.diff(Configuration(before).apply { setLocales(korean) }) and both, "a locale change flags both")
@@ -186,7 +189,50 @@ class AndroidPrefsTest {
             AndroidPrefs.update(context) { it.copy(language = "ko") }
             assertEquals("ko", Locale.getDefault().language)
         } finally {
-            Locale.setDefault(default)
+            LocaleList.setDefault(LocaleList(default))
         }
+    }
+
+    /**
+     * lang-flicker review H1 (before Android 13): with a language chosen here, a new system language reaches MainActivity as a
+     * configuration change it takes itself, and the framework puts the system's language back as the default first — the
+     * choice is set again, so the strings and the dates stay in it; nothing is recreated. Without a choice it follows.
+     */
+    @Config(sdk = [30])
+    @Test fun beforeAndroid13ANewSystemLanguageKeepsTheChoice() {
+        val defaults = LocaleList.getDefault()
+        try {
+            AndroidPrefs.update(context) { it.copy(language = "en") }
+            val controller = Robolectric.buildActivity(app.larmu.MainActivity::class.java).setup()
+            shadowOf(Looper.getMainLooper()).idle()
+            val activity = controller.get()
+            val korean = LocaleList.forLanguageTags("ko-KR")
+            LocaleList.setDefault(korean) // what the framework does with a new system language
+            controller.configurationChange(Configuration(activity.resources.configuration).apply { setLocales(korean) })
+            shadowOf(Looper.getMainLooper()).idle()
+            assertSame(activity, controller.get(), "the same activity, not a recreated one")
+            assertEquals("en", AndroidPrefs.read(context).language, "the choice is kept")
+            assertEquals("en", LocaleList.getDefault()[0].language, "and is the default again")
+            assertEquals("en", AppLanguage.shown(activity.resources.configuration, AndroidPrefs.read(context).language).language)
+
+            AndroidPrefs.update(context) { it.copy(language = null) } // none: the system's
+            LocaleList.setDefault(korean)
+            controller.configurationChange(Configuration(activity.resources.configuration).apply { setLocales(LocaleList.forLanguageTags("en-US")) })
+            shadowOf(Looper.getMainLooper()).idle()
+            assertSame(activity, controller.get())
+            assertEquals("en", LocaleList.getDefault()[0].language, "follows the configuration")
+            controller.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            LocaleList.setDefault(defaults)
+        }
+    }
+
+    /** lang-flicker review L4: an empty configuration locale list falls back to the default; directions follow the script. */
+    @Test fun theShownLanguageHasAFallbackAndADirection() {
+        val empty = Configuration().apply { setLocales(LocaleList.getEmptyLocaleList()) }
+        assertEquals(Locale.getDefault(), AppLanguage.shown(empty, null))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Rtl, AppLanguage.direction(Locale.forLanguageTag("ar")))
+        assertEquals(androidx.compose.ui.unit.LayoutDirection.Ltr, AppLanguage.direction(Locale.KOREAN))
     }
 }

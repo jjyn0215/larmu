@@ -6,6 +6,9 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Build
 import android.os.LocaleList
+import android.text.TextUtils
+import android.view.View
+import androidx.compose.ui.unit.LayoutDirection
 import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.VolumeKeyAction
 import app.larmu.ui.theme.ThemeMode
@@ -105,12 +108,12 @@ object AndroidPrefs {
  * background, so no colour there could cover it.
  */
 object AppLanguage {
-    /** Android 13+: the system's per-app language. Before it: the process default (the system's locale for null). */
+    /** Android 13+: the system's per-app language. Before it: the process default (the system's languages for null). */
     fun set(context: Context, tag: String?) {
         if (Build.VERSION.SDK_INT >= 33) {
             context.getSystemService(LocaleManager::class.java).applicationLocales = if (tag == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)
         } else {
-            Locale.setDefault(tag?.let { Locale.forLanguageTag(it) } ?: Resources.getSystem().configuration.locales[0])
+            LocaleList.setDefault(tag?.let { LocaleList.forLanguageTags(it) } ?: Resources.getSystem().configuration.locales)
         }
     }
 
@@ -118,12 +121,15 @@ object AppLanguage {
         if (Build.VERSION.SDK_INT >= 33) context.getSystemService(LocaleManager::class.java).applicationLocales.takeIf { !it.isEmpty }?.get(0)?.language else null
 
     /**
-     * Android 13+: the process default as [configuration] has it, for what reads the default when the screens compose again
-     * (Compose resources, dates, zone and country names). The system sets it too; this is before the composition, whatever
-     * order the system keeps.
+     * On a configuration change MainActivity takes itself, before its composition reads it: the process default for what
+     * reads it when the screens compose again (Compose resources, dates, zone and country names). Android 13+: as
+     * [configuration] has it (the system sets it too; this is whatever order it keeps). Before 13 the framework puts the
+     * system's languages back as the default on each change (a new system language included): a choice made here is set
+     * again, so the screens and the dates stay in it (lang-flicker review H1).
      */
-    fun followConfiguration(configuration: Configuration) {
-        if (Build.VERSION.SDK_INT >= 33 && !configuration.locales.isEmpty) LocaleList.setDefault(configuration.locales)
+    fun followConfiguration(context: Context, configuration: Configuration) {
+        if (Build.VERSION.SDK_INT < 33) AndroidPrefs.read(context).language?.let { set(context, it); return }
+        if (!configuration.locales.isEmpty) LocaleList.setDefault(configuration.locales)
     }
 
     /**
@@ -131,15 +137,22 @@ object AppLanguage {
      * system puts the per-app language there and MainActivity's composition gets each change. Before 13: the [stored] choice
      * (the activity's configuration keeps the one it was made with), else [configuration]'s.
      */
-    fun shown(configuration: Configuration, stored: String?): Locale =
-        if (Build.VERSION.SDK_INT >= 33 || stored == null) configuration.locales[0] else Locale.forLanguageTag(stored)
+    fun shown(configuration: Configuration, stored: String?): Locale = when {
+        Build.VERSION.SDK_INT < 33 && stored != null -> Locale.forLanguageTag(stored)
+        configuration.locales.isEmpty -> Locale.getDefault()
+        else -> configuration.locales[0]
+    }
+
+    /** [locale]'s text direction, for the composition (the window's may still be the one it was made with before 13). */
+    fun direction(locale: Locale): LayoutDirection =
+        if (TextUtils.getLayoutDirectionFromLocale(locale) == View.LAYOUT_DIRECTION_RTL) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     /** Before Android 13: the activity's resources and the process default in the chosen language. */
     fun wrap(base: Context): Context {
         if (Build.VERSION.SDK_INT >= 33) return base
         val tag = AndroidPrefs.read(base).language ?: return base
         val locale = Locale.forLanguageTag(tag)
-        Locale.setDefault(locale)
+        set(base, tag)
         val config = Configuration(base.resources.configuration).apply { setLocale(locale) }
         return base.createConfigurationContext(config)
     }

@@ -24,6 +24,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.larmu.engine.EngineHost
 import app.larmu.engine.ReconcileScheduler
 import app.larmu.engine.RingingEntry
+import app.larmu.engine.RingingNotifications
 import app.larmu.engine.RingingRegistry
 import app.larmu.engine.TestRings
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -131,7 +132,8 @@ class MainActivity : ComponentActivity() {
             // A language change switches the strings here, in place (AppLanguage: recreating showed black frames); the
             // process default is already the new one (onConfigurationChanged, or AndroidPrefs before Android 13).
             val language = ports.settings.prefs.collectAsState().value.language
-            ProvideAppLanguage(AppLanguage.shown(LocalConfiguration.current, language).toLanguageTag()) {
+            val shown = AppLanguage.shown(LocalConfiguration.current, language)
+            ProvideAppLanguage(shown.toLanguageTag(), AppLanguage.direction(shown)) {
                 LarmuApp(ports, mode, rememberSystemReduceMotion(), entry = entry, onEntry = { id -> if (entry?.id == id) entry = null }) {
                     SystemBarsFollowSky(this, LocalAppColors.current.isLight)
                 }
@@ -145,9 +147,10 @@ class MainActivity : ComponentActivity() {
      * system's per-app settings shows in 계정·설정 too.
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
-        AppLanguage.followConfiguration(newConfig) // before the composition reads the change
+        AppLanguage.followConfiguration(this, newConfig) // before the composition reads the change
         super.onConfigurationChanged(newConfig)
         AndroidPrefs.syncLanguage(this)
+        RingingNotifications.ensureChannels(this) // the channels' names in the language now shown
     }
 
     override fun onNewIntent(intent: Intent) {
