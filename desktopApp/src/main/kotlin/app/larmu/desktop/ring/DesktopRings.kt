@@ -176,29 +176,8 @@ fun ActiveRing.item(locked: Boolean): RingItem {
     )
 }
 
-/**
- * The ring window's place (review 2-3): up to 440×760, never larger than the usable part ([area]: the screen less panels and
- * docks) of the screen it opens on, with [MARGIN] round it, centred there.
- */
-internal fun ringWindowBounds(area: java.awt.Rectangle): Pair<DpSize, WindowPosition> {
-    val w = minOf(RING_WIDTH, area.width - 2 * MARGIN).coerceAtLeast(MIN_SIDE)
-    val h = minOf(RING_HEIGHT, area.height - 2 * MARGIN).coerceAtLeast(MIN_SIDE)
-    return DpSize(w.dp, h.dp) to WindowPosition((area.x + (area.width - w) / 2).dp, (area.y + (area.height - h) / 2).dp)
-}
-
-/** The usable area of the screen the pointer is on (where the person is), else the default screen's; in window units (dp). */
-internal fun workArea(): java.awt.Rectangle = runCatching {
-    val device = java.awt.MouseInfo.getPointerInfo()?.device ?: java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
-    val conf = device.defaultConfiguration
-    val b = conf.bounds
-    val i = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(conf)
-    java.awt.Rectangle(b.x + i.left, b.y + i.top, b.width - i.left - i.right, b.height - i.top - i.bottom)
-}.getOrDefault(java.awt.Rectangle(0, 0, RING_WIDTH + 2 * MARGIN, RING_HEIGHT + 2 * MARGIN))
-
-private const val RING_WIDTH = 440
-private const val RING_HEIGHT = 760
-private const val MARGIN = 16
-private const val MIN_SIDE = 320
+/** The ring window's place (review 2-3): up to 440×760 within the usable area of the screen it opens on, centred there. */
+internal fun ringWindowBounds(area: java.awt.Rectangle): Pair<DpSize, WindowPosition> = app.larmu.desktop.fitWindow(area, 440, 760)
 
 /**
  * The ring window (plan §3): the shared [RingScreen] in its own always-on-top window, centred on the screen the pointer is on
@@ -212,7 +191,7 @@ fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: Platf
     val active by rings.rings.collectAsState()
     if (active.isEmpty()) return
     val raise by rings.raise.collectAsState()
-    val (size, position) = remember { ringWindowBounds(workArea()) }
+    val (size, position) = remember { ringWindowBounds(app.larmu.desktop.workArea()) }
     val state = rememberWindowState(position = position, size = size)
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()

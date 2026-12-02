@@ -151,7 +151,7 @@ class DesktopGraph(
     private fun groupNames(): Map<String, String> = network.store.session.value?.let { memberships.names(it.userId) }.orEmpty()
 
     /** Review 2-10: online as NetworkManager (or the interfaces) say; the system watchers off (tests), always online. */
-    val connectivity: DesktopConnectivity? = if (systemWatchers) DesktopConnectivity() else null
+    val connectivity: DesktopConnectivity? = if (systemWatchers) DesktopConnectivity.system() else null
 
     val ports: DesktopPlatformPorts = DesktopPlatformPorts(
         host, tests, settings, enginePort, alarms,

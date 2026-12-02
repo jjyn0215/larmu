@@ -1,5 +1,6 @@
 package app.larmu.desktop
 
+import androidx.compose.ui.unit.dp
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -30,6 +31,20 @@ class DesktopBasicsTest {
         assertEquals(Path.of("/run/user/1000/larmu"), set.runtime, "its own directory in the session's (review 2-6)")
         // The spec ignores relative values.
         assertEquals(Path.of("/home/u/.local/share/larmu"), DesktopPaths(env = mapOf("XDG_DATA_HOME" to "rel")::get, home = home).data)
+    }
+
+    /** Review 2-3 and its follow-up: the main and ring windows fit the usable area (1366×768 at 150 %: about 911×480 under a panel). */
+    @Test fun windowsFitTheUsableArea() {
+        val wide = java.awt.Rectangle(0, 0, 1920, 1050)
+        val (mainWide, _) = fitWindow(wide, 480, 800)
+        assertEquals(androidx.compose.ui.unit.DpSize(480.dp, 800.dp), mainWide, "room enough: as designed")
+        val small = java.awt.Rectangle(0, 32, 911, 480)
+        val (main, at) = fitWindow(small, 480, 800)
+        assertEquals(androidx.compose.ui.unit.DpSize(480.dp, 448.dp), main)
+        assertEquals(androidx.compose.ui.window.WindowPosition(215.dp, 48.dp), at, "centred under the panel")
+        assertEquals(androidx.compose.ui.unit.DpSize(440.dp, 448.dp), fitWindow(small, 440, 760).first, "the ring window too")
+        assertEquals(java.awt.Dimension(360, 448), mainMinimum(small), "the smallest size fits as well")
+        assertEquals(java.awt.Dimension(360, 480), mainMinimum(wide))
     }
 
     /** Review 2-6: the runtime directory is this user's own real directory, owner-only — a link or a file there stops the start. */

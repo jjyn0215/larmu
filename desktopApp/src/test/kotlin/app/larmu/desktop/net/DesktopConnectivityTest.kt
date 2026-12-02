@@ -22,6 +22,20 @@ class DesktopConnectivityTest {
         assertTrue(c.check(), "an interface up")
     }
 
+    /** Re-review note: nothing is read on the constructing thread; the first read is the background thread's, close lets go of the bus. */
+    @Test fun readOffTheCallersThreadAndClosedWithTheBus() {
+        val caller = Thread.currentThread()
+        val readOn = java.util.concurrent.CopyOnWriteArrayList<Thread>()
+        var released = 0
+        val c = DesktopConnectivity(networkManager = { readOn += Thread.currentThread(); 20 }, interfaces = { true }, everyMillis = 50, release = { released++ })
+        val until = System.currentTimeMillis() + 3_000
+        while (c.online.value && System.currentTimeMillis() < until) Thread.sleep(10)
+        assertFalse(c.online.value, "the background read came")
+        assertTrue(readOn.isNotEmpty() && readOn.none { it === caller })
+        c.close()
+        kotlin.test.assertEquals(1, released)
+    }
+
     @Test fun theInterfacesOfThisMachineAreRead() {
         DesktopConnectivity.anInterfaceUp() // reads without throwing, whatever the answer here
     }

@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
-import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.WindowState
 import app.larmu.desktop.auth.SignInWindow
 import app.larmu.desktop.ring.LarmuMark
 import app.larmu.desktop.ring.RingWindows
@@ -85,7 +85,9 @@ fun main(args: Array<String>) {
             awaitCancellation()
         }
         val tray = trayIcon(onOpen = raise::request, onQuit = graph::requestQuit, log = { name -> graph.host.log.event(name, emptyMap()) })
-        val windowState = rememberWindowState(size = DpSize(480.dp, 800.dp))
+        // Up to 480×800, never larger than the usable area of the screen it opens on (1366×768 at 150 %: about 911×480).
+        val area = remember { workArea() }
+        val windowState = remember { fitWindow(area, 480, 800).let { (size, position) -> WindowState(size = size, position = position) } }
         // Review 2-10: hidden (closed to the tray, started with --background) the window and its composition are gone, so
         // nothing draws or animates while only the engine runs; shown again, the app starts at 오늘.
         if (visible) Window(
@@ -104,7 +106,7 @@ fun main(args: Array<String>) {
                 e.type == KeyEventType.KeyDown && (e.key == Key.Escape || (e.isAltPressed && e.key == Key.DirectionLeft)) && graph.ports.back.back()
             },
         ) {
-            LaunchedEffect(Unit) { window.minimumSize = Dimension(400, 640) }
+            LaunchedEffect(Unit) { window.minimumSize = mainMinimum(area) }
             // Shown, or asked again while shown (behind other windows, minimized): to the front.
             LaunchedEffect(raised) {
                 windowState.isMinimized = false

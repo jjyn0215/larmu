@@ -169,6 +169,11 @@ val libraryLicenses = listOf(
     "org.xerial" to "Apache-2.0", "com.google.zxing" to "Apache-2.0", "org.jspecify" to "Apache-2.0",
     "com.github.hypfvieh" to "MIT", "org.slf4j" to "MIT",
 )
+/** Copyright lines checked at the library's own source, where they are known (otherwise "the <group> authors"). */
+val libraryHolders = mapOf(
+    // JetBrains/JetBrainsRuntimeApi: LICENSE is Apache-2.0, sources "Copyright 2000-2024 JetBrains s.r.o." (checked 2026-12-02).
+    "org.jetbrains.runtime" to "2000-2024 JetBrains s.r.o.",
+)
 val packagedLibraries = provider {
     configurations.runtimeClasspath.get().incoming.artifacts.artifacts.mapNotNull { a ->
         (a.id.componentIdentifier as? org.gradle.api.artifacts.component.ModuleComponentIdentifier)?.let { Triple(it.group, it.module, it.version) }
@@ -184,7 +189,7 @@ fun debCopyright(libraries: List<Triple<String, String, String>>, ofl: String): 
     fun body(text: String) = text.trimEnd().lines().joinToString("\n") { if (it.isBlank()) " ." else " $it" }
     val stanzas = libraries.groupBy { it.first }.entries.joinToString("\n") { (group, libs) ->
         "Files: " + libs.joinToString("\n ") { "opt/larmu/lib/app/${it.second}-${it.third}*" } + "\n" +
-            "Copyright: the $group authors (${libs.joinToString(", ") { "${it.second} ${it.third}" }})\n" +
+            "Copyright: ${libraryHolders[group] ?: "the $group authors"} (${libs.joinToString(", ") { "${it.second} ${it.third}" }})\n" +
             "License: ${license(group)}\n"
     }
     return """

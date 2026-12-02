@@ -369,6 +369,13 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | D18 | 데스크톱 ID(리뷰 2-5·2-7) | `app.larmu` 하나: `/usr/share/applications/app.larmu.desktop`, hicolor `app.larmu`, WM_CLASS(`--add-opens java.desktop/sun.awt.X11` + `awtAppClassName`), postinst/prerm의 `xdg-desktop-menu` 제거(dpkg 트리거) | jpackage의 `larmu-larmu.desktop`(소문자 이름, 아이콘 /opt 경로)과 알림·autostart 이름 불일치, 메뉴 디렉터리 없을 때 설치 실패 |
 | D19 | 키링(리뷰 2-8) | 세션은 시작 뒤 비동기로 읽고(그동안 원장의 계정은 그대로 로그인으로 봄), 기본 컬렉션이 없으면 600 파일, 설정에 "키링 없음, 파일에 저장" | 잠긴 키링 프롬프트가 시작을 최대 60초 막음, session 컬렉션은 로그아웃 때 지워짐 |
 | D20 | 종료 확인(리뷰 2-9) | 이 PC에서 울릴 알람이 있을 때만 "종료하면 알람이 울리지 않아요" 대화상자(종료/취소, Esc·닫기는 취소) | 트레이·설정 종료가 알람을 조용히 끄던 문제 |
-| D21 | 울림 창 크기(리뷰 2-3) | 포인터가 있는 화면의 작업 영역에 맞춰 최대 440×760, 크기 조절 가능, 아이콘. 공용 `RingScreen`은 높이 620dp 미만에서 작은 다이얼, 560dp 미만에서 버튼을 아래에 고정(위쪽만 스크롤) | 1366×768·150%에서 버튼 잘림. Android는 그 높이 미만(가로 화면·분할)에서만 바뀜 |
-| D22 | 연결·고지(리뷰 2-10·2-7) | 연결은 NetworkManager `State`≥50(LAN·tailnet 서버 가능), 없으면 인터페이스. 고지의 Larmu 자체 라이선스는 "All rights reserved"로 적음 | 항상 온라인이던 포트. Larmu 자체 라이선스는 사용자 결정 필요 |
+| D21 | 창 크기(리뷰 2-3, 후속) | 울림 창은 포인터가 있는 화면의 작업 영역에 맞춰 최대 440×760, 크기 조절 가능, 아이콘. 메인 창도 같은 방식으로 최대 480×800, 최소 360×480(작업 영역이 더 작으면 그만큼). 공용 `RingScreen`은 높이 620dp 미만에서 작은 다이얼, 560dp 미만에서 버튼을 아래에 고정(위쪽만 스크롤) | 1366×768·150%에서 버튼 잘림. Android는 그 높이 미만(가로 화면·분할)에서만 바뀜 |
+| D22 | 연결·고지(리뷰 2-10·2-7) | 연결은 NetworkManager `State`≥50(LAN·tailnet 서버 가능), 없으면 인터페이스. 고지의 Larmu 자체 라이선스는 "All rights reserved"로 적음(사용자에게 별도 보고). jbr-api는 원 저장소 JetBrains/JetBrainsRuntimeApi의 LICENSE(Apache-2.0)와 소스 머리말(Copyright 2000-2024 JetBrains s.r.o.)을 확인해 적음 | 항상 온라인이던 포트. Larmu 자체 라이선스는 사용자 결정 필요 |
 
+
+
+### 0.2.0 병합 준비(ring-ux, 2026-12-02 `git merge-tree`로 확인)
+
+- 충돌은 `RingScreen.kt`와 `RingScreenUiTest.kt` 둘. 시안 D 레이아웃을 기준으로 하고, 짧은 높이 적응(620dp 미만 작은 다이얼, 560dp 미만 버튼 아래 고정)과 `aShortWindowKeepsTheButtonsInView`만 다시 얹는다.
+- ring-ux는 androidApp의 `EngineCore.kt`·`Ports.kt`·`DirectBootState.kt`를 바꾼다. 이 파일들은 `:shared:engine`으로 옮겨졌으므로 이름 변경 추적 결과를 확인하고, 안 따라오면 손으로 옮겨 적용한다.
+- `ActionSend.kt`의 `SessionStore.get` → `AndroidSessionStore.get`, 새 테스트의 `IdTokenSource.token(activity, …)` → `token(host: SignInHost?, …)`(이번 master 병합과 같은 수정).
