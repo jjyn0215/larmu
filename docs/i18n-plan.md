@@ -1,7 +1,7 @@
 # 다국어 계획 — ja, zh-Hans, zh-Hant, es, de, fr
 
 작성 2026-12-02. 사용자 결정(2026-12-02): 위 6개 언어를 더한다. 먼저 구조를 바꾸고(S1, 동작은 ko/en 그대로), 번역은 한 언어씩 더한다(S2).
-기준 문서는 PRD-SRS 개정 11(버전 11.0)이다. AGENTS.md는 아직 “개정 8”이라고 적혀 있다. 이 계획은 PRD 개정 12로 반영한다(4절 초안).
+기준 문서는 PRD-SRS 개정 11(버전 11.0)이었다. 이 계획은 PRD 개정 12로 반영했다(4절, i18n-s1 브랜치, AGENTS.md도 개정 12로 고침). 6절의 결정은 사용자가 모두 권장안으로 정했다(2026-12-02). S1 결과는 7절.
 
 ## 1. 현재 구조와 ko/en 가정이 박힌 곳
 
@@ -250,3 +250,37 @@ S1 완료 기준:
 3. 약관과 개인정보처리방침을 번역할지, en으로 연결할지(권장: 검토 전에는 en 연결).
 4. 공개 사이트 hreflang `x-default`(지금 ko). 목록 밖 언어 방문자를 위해 en을 권장한다.
 5. es를 하나(지역 중립)로 할지, es-ES와 es-419로 나눌지(권장: 하나).
+
+결정(사용자, 2026-12-02, 모두 권장안): 1 ja です・ます, zh 你, es tú, de du, fr vous / 2 교차 검토로 공개, 원어민 검토는 출시 후 1~2주 / 3 약관·처리방침은 en 연결 / 4 `x-default` en / 5 es 하나.
+
+## 7. S1 결과(2026-12-02, i18n-s1)
+
+스파이크(2.3의 위험):
+- Compose MP 1.9.3 `components-resources`(바이트코드 확인): 기본 환경은 `Locale.current`의 language와 region만 쓴다. 고르는 순서는 언어+지역 일치 → 지역 없는 언어 → 언어 없는 기본이다.
+  복수형은 `items[범주] ?: items[OTHER]`이다. 그래서 없는 범주는 `other`로 간다(`UiContractResourcesTest.aMissingPluralCategoryFallsBackToOther`로 fr 1,000,000을 확인).
+- 결정: zh-Hans는 `values-zh` 하나로 낸다. 2.1의 `zh-rCN`·`zh-rSG` 복제는 지역 없는 디렉터리로 떨어지므로 필요 없다. zh-Hant는 `values-zh-rTW`·`-rHK`·`-rMO`로 낸다.
+  앱은 중국어를 적용할 때 그 문자 체계의 지역을 붙인다(`LanguageTags.platformTag`).
+  - zh-Hant: 시스템 지역이 TW·HK·MO이면 그 지역을, 아니면 TW를 붙인다.
+  - zh-Hans: 시스템 지역이 그 셋이 아니면 그 지역을, 맞으면 CN을 붙인다. 예를 들어 대만에서 간체를 골라도 `zh-Hans-CN`이 된다.
+  - Compose 환경을 직접 주입하는 방법은 lang-flicker 작업(`ProvideResourceLanguage`)이 하고 있다. 거기에 넘길 값은 `LanguageTags.resourceQualifiers(tag)`다. 이 함수는 시스템 설정을 따를 때 `zh-Hans-HK` 같은 태그도 간체로 맞춘다.
+- 글꼴: ja·zh UI 언어에서 본문은 `FontFamily.Default`이고, `AppTypography.numeralFamily`(시각 숫자, 다이얼 라벨, 워드마크)는 Pretendard로 남긴다. ja·zh가 draft라 화면 시트로는 아직 보지 않았다(S2 ja에서 확인).
+
+계획과 다르게 한 것:
+- `src` 해시는 en 문장만 쓴다(2.2의 “+ko”는 뺐다). ko만 고친 변경이 모든 번역을 낡게 만들지 않게 하려는 것이다.
+- 낡음 허용은 `--allow-stale=<id>` 대신 `languages.json`의 `allowStale: true`로 둔다. 모든 도구가 같은 값을 보고 커밋에 남는다. 릴리스 전에는 `strings.mjs --check --release`가 거부한다.
+- 언어 목록 표시는 “자국어 이름 + 보조 줄” 대신 시안의 `lang.native.<id>` 한 줄 방식을 언어마다 더했다. ko/en 화면이 그대로다. `lang.<id>`는 그 언어의 이름이다(웹 계정 화면).
+- draft는 리소스에도 넣지 않는다. 디버그 빌드에 자동으로 넣으면 시스템 언어가 ja인 사람에게 반쯤 번역된 화면이 보이기 때문이다.
+  - Compose: `-Plarmu.i18n.drafts=true`
+  - 웹: `pnpm dev`(`gen-strings --drafts`)와 `/login?lang=<id>`
+  - 엔진 `values-<android>`: draft에 있으면 검사 실패
+- 웹 언어 전환: 언어가 둘이면 지금 링크와 버튼을 그대로 쓴다. 셋 이상이면 사이트는 `<details>` 메뉴, 앱의 공개 화면은 `<select>`다.
+- 서버 `Labels`: JDK 17에는 skeleton API(`ofLocalizedPattern`, Java 19+)가 없다.
+  - 로캘의 짧은 시각 패턴에 `a`가 있으면 그 위치를 쓴다.
+  - 없으면 ko·ja·zh는 `ah:mm`, 나머지는 `h:mm a`다.
+
+S1에서 하지 않은 것(오케스트레이터 S1 범위 밖, S2 첫 언어 전에 할 것):
+- 의사 언어 `en-XA`
+- 언어별 스크린숏 시트와 잘림 단언(3절 S1-7)
+- `docs/store/listing.json`(4.2)
+- 웹 잘림 검사(Playwright de·ja)
+

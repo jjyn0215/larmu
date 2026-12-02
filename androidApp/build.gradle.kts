@@ -210,7 +210,7 @@ androidComponents {
 // packaged, and no other language's (a draft would show to everyone whose system language it is).
 @Suppress("UNCHECKED_CAST")
 val contractLanguages = JsonSlurper().parse(rootProject.file("ui-contract/i18n/languages.json")) as List<Map<String, Any?>>
-val languageDirs = contractLanguages.associate { l -> l["id"] as String to (l["compose"] as List<String>).map { if (it.isEmpty()) "values" else "values-$it" } }
+val languageDirs = contractLanguages.associate { l -> l["id"] as String to (l["compose"] as List<*>).map { if (it == "") "values" else "values-$it" } }
 val shippedDirs = contractLanguages.filter { it["status"] == "shipped" }.flatMap { languageDirs.getValue(it["id"] as String) }
 val draftsBuilt = providers.gradleProperty("larmu.i18n.drafts").map { it.toBoolean() }.getOrElse(false)
 
