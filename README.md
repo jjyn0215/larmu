@@ -60,7 +60,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 
 - 서명 키는 저장소 밖에 둔다. `-PlarmuKeystore=<경로>`(기본 `~/.larmu-secrets/keystore.properties`, 키 `storeFile`·`storePassword`·`keyAlias`·`keyPassword`, 상대 `storeFile`은 그 파일 기준). 파일이 없으면 경고를 내고 서명 없이 빌드한다. `*.jks`·`*.keystore`·`keystore.properties`는 gitignore.
 - Google 로그인·FCM은 `androidApp/src/release/google-services.json`(gitignore, `app.larmu` 항목)이 있어야 들어간다. 없으면 `larmu: no app.larmu entry in src/release/google-services.json` 경고와 함께 로그인 없는 APK가 된다. 파일을 넣고 다시 빌드한 뒤 이 경고가 사라졌는지 본다.
-- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 4 / 0.2.0(릴리스마다 versionCode를 1씩 올린다. 0.1.0은 3).
+- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 5 / 0.2.1(릴리스마다 versionCode를 1씩 올린다. 0.1.0은 3, 0.2.0은 4).
 - App Links: `web/public/.well-known/assetlinks.json`에 `app.larmu`(릴리스 키)와 `app.larmu.debug`(이 LXC의 debug 키)의 SHA-256을 둔다. 키를 바꾸면 이 파일도 바꾼다. 매니페스트의 자동 확인 경로는 `/invite` 하나다. QR 로그인 `/pair`(M10 계획)는 앱 쪽 처리가 생길 때 더한다. 웹 배포본을 옮길 때 `dist/.well-known`(점 디렉터리)이 빠지지 않게 디렉터리째 tar로 옮긴다.
 
 ## 결정/한계
