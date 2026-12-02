@@ -1,13 +1,15 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-02 04:35 UTC~):** oracle-test3는 release **`20261202T043514Z`**(master `a6a3e44`의 웹·Caddyfile, 서버는 그대로 이미지 `letsalarm-server:20261202T042607Z` = `f2fc8fe`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
-> 서드파티 고지(`/third-party-notices.txt`)다. 로그인은 **리디렉션**이다(“Google로 계속하기” → `larmu.app/__/auth/handler` → Google, GIS 없음).
+> **현재 상태(2026-12-02 06:34 UTC~):** oracle-test3는 release **`20261202T063056Z`**(master `923b729`, sound 병합. 서버 이미지 `letsalarm-server:20261202T063056Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11, V12**다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
+> 서드파티 고지(`/third-party-notices.txt`), Larmu 알람음 7개(`/assets/*.ogg`, Safari는 `.wav`)다. 로그인은 **리디렉션**이다(“Google로 계속하기” → `larmu.app/__/auth/handler` → Google, GIS 없음).
 > 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다. 응답 헤더는 `Referrer-Policy: no-referrer`이고, CSP에 `accounts.google.com/gsi`가 없다.
 > auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 되돌릴 때(아래 운영 기록 (11)·(10)):
-> - 웹만 GIS로(`.env` 변경 없음): release `20261202T042607Z`의 compose로 `… --no-deps … caddy backup`을 올리고 `current`를 돌린다.
-> - 서버까지: (10)의 방법을 쓴다. `.env.bak-20261202T042607Z`를 복사하고 `20261202T000752Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올린다.
+> 되돌릴 때(아래 운영 기록 (12)·(11)·(10)):
+> - sound 이전으로: `.env.bak-20261202T063056Z`를 `.env`로 복사하고 release `20261202T043514Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올리고 `current`를 돌린다.
+>   V12 열(`participations.sound`)은 남겨 둔다. 옛 이미지에는 V12 파일이 없지만 Flyway 기본값(`*:future` 무시)이라 기동 검증을 통과하고, 열은 `NOT NULL DEFAULT`라 옛 코드의 INSERT도 된다.
+> - 웹만 GIS로: release `20261202T042607Z`의 compose로 `… --no-deps … caddy backup`을 올리고 `current`를 돌린다(서버는 그대로 두면 sound 웹만 빠진다).
+> - 서버까지 더 앞으로: (10)의 방법을 쓴다. `.env.bak-20261202T042607Z`를 복사하고 `20261202T000752Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올린다.
 > **HTTPS(I4, deploy-plan 3.8 ①·②)**: `https://larmu.app`은 Cloudflare 엣지 → 터널 `cloudflared`(프로필 `tunnel`, 포트 없음) → `caddy:8081`(HSTS)로 온다.
 > **2026-11-30 사용자가 Access를 해제해 공개 상태다(의도).** `/`(랜딩)·`/schedules`(앱)·`/api/*`가 Access 없이 열려 있다.
 > 웹 세션은 `__Host-la_session`(Secure)이고 `WEB_ORIGINS=https://larmu.app`이다. Tailscale `http://100.89.229.73`은 health·운영 점검과 Android(bearer)용이고, 이 출처의 웹 로그인은 403 `ORIGIN_DENIED`다.
@@ -20,8 +22,43 @@
 > - 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
 > - 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → 2026-10-29 07:35 HTTPS 켬 → 2026-11-02 13:16 `20261102T131002Z`.
 > - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → 13:29 `20261201T131853Z`(웹·Caddyfile).
-> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → **04:35 `20261202T043514Z`**(웹 리디렉션 로그인·Caddyfile, 아래 운영 기록 열한 개).
+> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → 04:35 `20261202T043514Z`(웹 리디렉션 로그인·Caddyfile) → **06:32 `20261202T063056Z`**(서버·웹 sound, Flyway V12, 아래 운영 기록 (12)).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-02 (12) — release `20261202T063056Z` (서버·웹, sound, Flyway V12, 사용자 승인 2026-12-02)
+
+대상은 master `923b729`(sound 병합)이다. (11)(`a6a3e44`)과 비교하면:
+- **서버**: Flyway **V12** `participation_sound` 하나(`participations.sound TEXT NOT NULL DEFAULT 'larmu_wind_chimes'` + 8개 값 CHECK). 추가만이다. 참여 API(`PUT /api/v1/alarms/{id}/participation`)·가입·가져오기가 `sound`를 받는다.
+  새 jar의 마이그레이션은 V12만 더해졌고(기존 파일 해시 같음), `lib` 이름 목록이 같다(Firebase SDK 변경 없음). 새 env 변수 없음.
+- **웹**: 알람음 7개(OGG, Safari용 WAV)가 `/assets/`에 해시 이름으로 들어갔다. 미리듣기는 `fetch`(CSP `connect-src 'self'`)라 Caddyfile 변경이 필요 없다.
+- **deploy**: compose·Caddyfile·`server-runtime.Dockerfile`·`backup/`이 (11)과 같다(`cmp`, `diff -rq`).
+
+빌드는 깨끗한 worktree(`git worktree add --detach`)에서 했다. 웹 빌드는 `web/.env.local`(600)과 셸 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`만 썼다(`VITE_GOOGLE_CLIENT_ID` 없음).
+VM 기록은 `~/letsalarm/records/20261202T063056Z-*`, 스냅숏 스크립트는 `records/snap-20261202c.sh`(b에 `participations.sound` 열 확인을 더함)다. 비밀값은 출력하지 않았다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 38%, load 0.69. DB: Flyway `1~9, 11`, 사용자 1, 감사 215, 알람 40, 그룹 1, 기기 22(살아 있는 3), 세션 33, 참여 39, 평문 영수증 0 |
+| 2 백업·복원 | `alarm-20261202T063138-930.dump`(145,185 B, 600), checksum OK. 임시 DB 복원 → Flyway·사용자·감사·알람·그룹·기기·참여·세션 수가 운영과 같음 → 임시 DB 삭제(남은 것 0) |
+| 3 빌드·전송 | 로컬 검증: `:shared:jvmTest`(43), `:shared:storage:jvmTest`(168), `:server:test`(245) → 바로 `test:contract`(59). 웹 `test`(566, 빌드용 env 없이), strings·tokens·`test:gen`, `build` 통과. e2e landing·caddy·login·finish·manage·plain-http·ringing 62개 통과(Caddy 2.10.0), 앞뒤 dist가 같았다. `compose config`(compose.yaml·compose.oracle.yaml), `docker build -f deploy/server.Dockerfile` 통과. tarball sha256 `4d21c137…`이 VM에서 일치했다. 런타임 이미지는 arm64 `sha256:dc4251bb…`다 |
+| 4 dry-run | `.env.bak-20261202T063056Z`(600) 뒤 **`SERVER_IMAGE` 한 줄만** 바꿨다(키 목록 같음). 설정 해시: postgres·cloudflared 같음, server·caddy·backup 바뀜(caddy·backup은 release 경로). 서비스 지정 dry-run은 각각 server / caddy·backup만 재생성했다. **postgres·cloudflared는 없다** |
+| 5 서버 | `--no-deps server` → 14초에 healthy. `Migrating schema "public" to version "12 - participation sound"`, `Successfully applied 1 migration … now at version v12`(0.086초). Flyway `1~9, 11, 12` 모두 성공. 기존 참여 39행은 모두 `larmu_wind_chimes`. `auth=FIREBASE, push=FCM`, Firebase 초기화, `/api/health` 200·`/ready` ready. 90초 뒤 로그 ERROR·WARN 0, RestartCount 0 |
+| 6 나머지 | `--no-deps caddy backup` → 17초에 healthy. `current` → 새 release. caddy WARN 6줄은 전과 같은 설정 안내다(error 0). backup 시작 백업 완료(`alarm-20261202T063404-7.dump`) |
+
+7 스모크(`https://larmu.app`, Tailscale `:80` health도 200):
+- `/`·`/en/`·`/schedules`·`/login`·`/privacy`·`/terms/`·`/support/`·`/.well-known/assetlinks.json`·`/__/auth/handler`·`/third-party-notices.txt`·`/api/health`·`/ready` 200.
+- 첫 청크 `app-3Cm_kiB8.js`와 소리 URL을 가진 청크 `deviceName-Ll4Xf0Ty.js`가 로컬 빌드와 바이트가 같다.
+- 알람음 OGG 7개 200 `audio/ogg`, WAV 200 `audio/x-wav`, 모두 1년 immutable이고 바이트가 빌드와 같다(웹 미리듣기·울림 자원).
+- 인증 없는 `PUT /api/v1/alarms/{id}/participation`(`{"sound":…}`)은 401이다. 로그인한 상태의 `sound` 수용은 `SoundTest`(로컬)와 0.2.1 앱 설치 뒤 동기화로 본다.
+
+8 사후 비교:
+- 그대로: esphome·arcane·sikr-postgres·sikr-server·postgres·cloudflared의 ID·StartedAt·RestartCount, TCP 22/111/3552/6052/6055·`:80`, TCP 리스닝 소켓·Docker 네트워크·경로.
+- 바뀐 것: server·caddy·backup 컨테이너, 재생성한 veth의 mDNS(5353) UDP 소켓, sikr-backup-1 재시작 수(14760→14763, 배포 전부터 반복, 우리와 무관).
+- 로그: server·backup ERROR·WARN 0, postgres ERROR 0, 비밀 패턴 0(5개 컨테이너). cloudflared ERR 6줄(요청 3건)은 caddy를 다시 만드는 사이(06:33:59~06:34:00) `lookup caddy` 실패다((11)과 같은 몇 초의 끊김).
+- DB: Flyway `1~9, 11, 12`, `participations.sound` 있음. 감사 215→216, 기기 22→23, 세션 33→34(배포 중 들어온 실제 기기 등록), 나머지 수는 같다.
+- 자원: server 154MiB, caddy 13MiB, backup 1MiB, postgres 110MiB, cloudflared 19MiB.
+
+남은 것(사용자 몫): 로그인한 웹에서 알람음 고르기·미리듣기, 수신자의 참여 소리 선택이 서버에 남는지. 앱은 0.2.1(아래 README 릴리스)로 이어진다.
 
 ## 운영 기록 2026-12-02 (11) — release `20261202T043514Z` (웹·Caddyfile, 리디렉션 로그인, 사용자 승인 2026-12-02)
 
