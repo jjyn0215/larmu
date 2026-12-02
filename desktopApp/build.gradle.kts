@@ -140,10 +140,46 @@ afterEvaluate {
         .configureEach { dependsOn(renderIcons) }
 }
 
+// jpackage writes Depends from the build host's packages (Debian 12 OpenJDK links the system libjpeg, libpng, glib, alsa). Ubuntu
+// 22.04 has no libjpeg62-turbo, and Ubuntu 24.04 renamed three libraries in its 64-bit time_t transition (the old names are only
+// virtual there, and libasound2 has two providers apt will not choose between). Each such dependency gets its alternatives, the
+// newer name first; names checked in each distribution's own package index (docs/m10-linux-verification.md). Then the package
+// is rebuilt with root-owned files, as jpackage made it.
+val debDependencyAlternatives = mapOf(
+    "libasound2" to "libasound2t64 | libasound2",
+    "libglib2.0-0" to "libglib2.0-0t64 | libglib2.0-0",
+    "libpng16-16" to "libpng16-16t64 | libpng16-16",
+    "libjpeg62-turbo" to "libjpeg62-turbo | libjpeg62",
+)
+val fixDebDepends by tasks.registering {
+    val dir = layout.buildDirectory.dir("compose/binaries/main/deb")
+    val work = layout.buildDirectory.dir("tmp/debDepends")
+    doLast {
+        fun run(vararg cmd: String) {
+            val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            check(p.waitFor() == 0) { "${cmd.joinToString(" ")} failed: $out" }
+        }
+        val deb = dir.get().asFile.listFiles { f -> f.extension == "deb" }?.singleOrNull() ?: error("no single .deb in ${dir.get().asFile}")
+        val root = work.get().asFile.resolve("root").apply { deleteRecursively(); parentFile.mkdirs() }
+        run("dpkg-deb", "-R", deb.absolutePath, root.absolutePath)
+        val control = root.resolve("DEBIAN/control")
+        val lines = control.readLines().map { line ->
+            if (!line.startsWith("Depends:")) line
+            else "Depends: " + line.removePrefix("Depends:").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                .joinToString(", ") { debDependencyAlternatives[it] ?: it }
+        }
+        control.writeText(lines.joinToString("\n") + "\n")
+        run("dpkg-deb", "--root-owner-group", "--build", root.absolutePath, deb.absolutePath)
+        logger.lifecycle("fixDebDepends ${deb.name}: " + lines.first { it.startsWith("Depends:") })
+    }
+}
+tasks.matching { it.name == "packageDeb" }.configureEach { finalizedBy(fixDebDepends) }
+
 // SHA256SUMS beside the packages (plan §6 서명, U5: the beta's checksum; a GPG signature before release).
 val packageChecksums by tasks.registering {
     val dir = layout.buildDirectory.dir("compose/binaries/main")
-    dependsOn("packageDeb")
+    dependsOn("packageDeb", fixDebDepends)
     doLast {
         val root = dir.get().asFile
         val files = root.walkTopDown().filter { it.isFile && (it.extension == "deb" || it.name.endsWith(".AppImage")) }.sortedBy { it.name }.toList()

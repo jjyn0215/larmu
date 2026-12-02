@@ -857,6 +857,7 @@ U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결
 - 패키지: `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums`(SHA256SUMS). AppImage는 `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 `:desktopApp:packageAppImageFile`. 설치본 점검 `larmu --self-check`.
 - 크기(2026-12-02 실측): deb 74 MB, 설치 155 MB(jlink 런타임 + Skiko). `--self-check` 통과, Xvfb에서 첫 화면 표시.
 - 한계: Wayland에서는 울림 창이 앞으로 오지 않을 수 있어 소리와 알림이 1차 신호. 순정 GNOME은 트레이 없음. 실기 검증은 `docs/m10-linux-verification.md`(LXC 결과와 분리).
-  deb의 `Depends`는 빌드 JDK(Debian 12 OpenJDK, 시스템 libjpeg·libpng 등을 링크)에서 나와 Debian 이름(`libjpeg62-turbo` 등)이 들어간다. Ubuntu에서 설치가 막히면
-  네이티브 라이브러리를 번들한 JDK(예: Temurin)로 빌드하거나 `Depends`를 대체 이름으로 다시 써야 한다(실기 확인 뒤 결정).
+  deb의 `Depends`는 빌드 JDK(Debian 12 OpenJDK, 시스템 libjpeg·libpng 등을 링크)에서 나온다. `packageDeb` 뒤 `fixDebDepends`가 배포판마다 이름이 다른 4개를
+  대체 의존성으로 바꾼다(`libasound2t64 | libasound2`, `libglib2.0-0t64 | libglib2.0-0`, `libpng16-16t64 | libpng16-16`, `libjpeg62-turbo | libjpeg62`, 계획 D11).
+  Debian 12·Ubuntu 22.04·24.04 컨테이너에서 `apt install ./larmu_*.deb`와 `--self-check` 통과(2026-12-02, 검증 기록 1절).
 
