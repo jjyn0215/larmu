@@ -196,21 +196,38 @@ class ComponentsUiTest {
     /**
      * dial review 2026-12-02: at 200% the editor's English labels no longer fit their thirds and broke inside the word. A word
      * wider than its share stacks the options one per row (words whole); labels that fit stay side by side — Korean and the
-     * shortened English ("Both", was "Sound+vibe", wider than a third of a 360dp phone already at 100%) at 100%.
+     * shortened English ("Both", was "Sound+vibe", wider than a third of a 360dp phone already at 100%) at 100%. DI-08 (S24+): a
+     * Korean word (어절) is one word too — "소리+진동" at 200% broke as "소리+진 / 동"; now the options stack, each on one line.
      */
     @Test fun segmentedStacksInsteadOfBreakingAWord() {
         val english = listOf("Both", "Sound", "Vibrate")
-        val cases = listOf(Triple(listOf("소리+진동", "소리", "진동"), 1f, false), Triple(english, 1f, false), Triple(english, 2f, true))
+        val korean = listOf("소리+진동", "소리만", "진동만")
+        val cases = listOf(Triple(listOf("소리+진동", "소리", "진동"), 1f, false), Triple(korean, 1f, false), Triple(english, 1f, false),
+            Triple(english, 2f, true), Triple(korean, 2f, true))
         for ((labels, scale, stacked) in cases) phone(fontScale = scale, height = 1200f) {
             setContent { TestScreen { LarmuSegmented(labels, 0, {}, Modifier.fillMaxWidth().padding(horizontal = 20.dp)) } }
             waitForIdle()
             val bounds = labels.map { onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+            labels.forEach { label ->
+                val lines = onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().textLayout()!!.lineCount
+                assertEquals(1, lines, "“$label” on one line at $scale")
+            }
             if (stacked) {
                 assertTrue(bounds.zipWithNext().all { (a, b) -> b.top >= a.bottom && a.left == b.left }, "one per row at $scale: $bounds")
                 labels.forEach { onNodeWithText(it).assertExists() }
                 assertNothingCut(minTexts = 3)
             } else assertTrue(bounds.zipWithNext().all { (a, b) -> a.top == b.top && b.left > a.left }, "side by side at $scale: $bounds")
         }
+    }
+
+    /** DI-08: word joiners only inside words with Hangul, kana or CJK; Latin, spaces and a combining mark stay as written. */
+    @Test fun keepWordsJoinsOnlyInsideAWordThatWouldBreakAnywhere() {
+        val j = '\u2060'
+        assertEquals("소${j}리${j}+${j}진${j}동", keepWords("소리+진동"))
+        assertEquals("소${j}리 켜${j}기", keepWords("소리 켜기"))
+        assertEquals("Sound and vibration", keepWords("Sound and vibration"))
+        assertEquals("5${j}분", keepWords("5분"))
+        assertEquals("か\u3099${j}な", keepWords("か\u3099な"), "a mark stays on its letter")
     }
 
     @Test fun sheetHasANamedHandleAndMakesTheScreenInert() = withLocale("ko") {
