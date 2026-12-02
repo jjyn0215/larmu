@@ -1,11 +1,12 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-02 00:33 UTC~):** oracle-test3는 release **`20261202T000752Z`**(master `55b3ef1`의 웹·Caddyfile·compose, 서버는 그대로 이미지 `letsalarm-server:20261130T143459Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V8**이다. 웹은 v3(밝은 단색·다크 모드·새벽 자명종 로고, 정적 랜딩·정책 페이지, 앱은 `app.html`)이고,
-> 로그인은 GIS(Google 버튼·One Tap)다. auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 웹만 되돌릴 때(서버·`.env` 키 목록 영향 없음, 아래 운영 기록 (9)):
-> - 프록시 단계로: `.env.bak-20261202T000752Z-proxy`를 `.env`로 복사(600 유지)하고 release `20261202T000752Z-proxy`의 compose로 `… --no-deps … caddy backup`을 올린 뒤 `current`를 돌린다.
-> - 배포 전으로: `.env.bak-20261202T000752Z`를 복사하고 `20261201T131853Z`의 compose로 같은 명령을 쓴다(auth 도메인이 firebaseapp으로 돌아간다).
+> **현재 상태(2026-12-02 04:29 UTC~):** oracle-test3는 release **`20261202T042607Z`**(master `f2fc8fe`의 서버·웹, 이미지 `letsalarm-server:20261202T042607Z`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
+> 서드파티 고지(`/third-party-notices.txt`)이고, 로그인은 GIS(Google 버튼·One Tap)다. 리디렉션 방식(`web-redirect`)은 아직 운영에 없다.
+> auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
+> 서버·웹을 함께 되돌릴 때(아래 운영 기록 (10)): `.env.bak-20261202T042607Z`를 `.env`로 복사(600 유지, `SERVER_IMAGE`만 다름)하고 release `20261202T000752Z`의 compose로
+> `… --no-deps … server`, 이어서 `… caddy backup`을 올린 뒤 `current`를 돌린다. V9·V11은 추가만이라 옛 이미지가 그대로 뜬다(남겨 둔다).
+> 그보다 이전 웹으로 돌릴 때는 운영 기록 (9)의 두 단계를 쓴다.
 > **HTTPS(I4, deploy-plan 3.8 ①·②)**: `https://larmu.app`은 Cloudflare 엣지 → 터널 `cloudflared`(프로필 `tunnel`, 포트 없음) → `caddy:8081`(HSTS)로 온다.
 > **2026-11-30 사용자가 Access를 해제해 공개 상태다(의도).** `/`(랜딩)·`/schedules`(앱)·`/api/*`가 Access 없이 열려 있다.
 > 웹 세션은 `__Host-la_session`(Secure)이고 `WEB_ORIGINS=https://larmu.app`이다. Tailscale `http://100.89.229.73`은 health·운영 점검과 Android(bearer)용이고, 이 출처의 웹 로그인은 403 `ORIGIN_DENIED`다.
@@ -18,8 +19,70 @@
 > - 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
 > - 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → 2026-10-29 07:35 HTTPS 켬 → 2026-11-02 13:16 `20261102T131002Z`.
 > - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → 13:29 `20261201T131853Z`(웹·Caddyfile).
-> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → **00:33 `20261202T000752Z`**(웹 GIS·auth 도메인, 아래 운영 기록 아홉 개).
+> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → **04:29 `20261202T042607Z`**(서버 V9·V11·스누즈 범위, 새 랜딩, 아래 운영 기록 열 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-02 (10) — release `20261202T042607Z` (서버·웹, Flyway V9·V11, 새 랜딩, 사용자 승인 2026-12-02)
+
+대상은 master `f2fc8fe`(ring-ux 병합)이다. 처음 지시는 `d8087c8`이었는데, 빌드하는 동안 ring-ux가 병합돼 대상을 올렸다. 서버가 0.2.0 앱보다 먼저 나가야 해서다.
+web-redirect(`b58cd84`)는 이번에 넣지 않았다. 병합하면서 `schemeCore.shownScheme`이 빠져 웹 `tsc`가 실패했기 때문이다(뒤에 `a6a3e44`로 고침). 그래서 2차(caddy·backup)로 따로 낸다.
+`f2fc8fe`와 `b58cd84` 사이에 server·shared·storage 차이는 0이다. 새로 들어간 것:
+- **서버**:
+  - m10-qr Flyway **V9**: `device_pairings`, `sessions.rotated_*`.
+  - devices-cleanup **V11**: `devices.install_key_hash`, 부분 고유 인덱스.
+  - ring-ux: 스누즈 1~30분 단계. Actions·ActionGate·Member가 바뀌었다.
+  - 모두 추가만이다. 새 env 변수와 Firebase SDK 버전 변경은 없다(`lib` 이름 비교).
+  - **번호 주의**: V10이 없다. Flyway는 outOfOrder를 허용하지 않는다. 그래서 운영에 V11이 있는 지금, V10 파일이 든 이미지는 기동 검증에서 멈춘다. sound는 V12로 올려서 내야 한다(sound 워크트리에서 진행 중).
+- **웹**:
+  - 랜딩 시제품 3: 3D 폰 무대(three.js, Lenis), 밝게·어둡게.
+  - 서드파티 고지 `/third-party-notices.txt`.
+  - 기기 화면의 휴대폰 이름.
+  - 로그인은 그대로 GIS다.
+- **deploy**: compose·Caddyfile·`server-runtime.Dockerfile`·`backup/`이 운영 중인 `20261202T000752Z`와 같다(`cmp`, `diff -rq`).
+
+빌드는 깨끗한 worktree(`git worktree add --detach`)에서 했다. 웹은 셸에 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`과 `VITE_GOOGLE_CLIENT_ID`를 주고 빌드했다(값은 출력하지 않음).
+VM 기록은 `~/letsalarm/records/20261202T042607Z-*`다. 스냅숏 스크립트는 `records/snap-20261202b.sh`, 백업·복원 스크립트는 `records/20261202T042607Z-backup.sh`다. 비밀값은 출력하지 않았다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 38%, load 0.15. DB: Flyway `1~8`, 사용자 1, 감사 122, 알람 28, 그룹 1, 기기 14(살아 있는 5), 세션 19, 참여 28, 평문 영수증 0 |
+| 2 백업·복원 | `alarm-20261202T042652-1868.dump`(111,265 B, 600), checksum OK. 임시 DB 복원 → Flyway·사용자·감사·알람·그룹·기기·참여·세션 수가 운영과 같음 → 임시 DB 삭제(남은 것 0) |
+| 3 빌드·전송 | 로컬 검증: `:shared:jvmTest`(39), `:shared:storage:jvmTest`(161), `:server:test`(240) → 바로 `test:contract`(59). 웹 `build`, `test`(517, 빌드용 env 없이), strings·tokens·`test:gen` 통과. e2e는 login·caddy·landing·manage·plain-http 43개가 통과했고, 앞뒤 dist가 같았다(Caddy 2.10.0). `compose config`(`.env.example`로 compose.yaml·compose.oracle.yaml), `docker build -f deploy/server.Dockerfile` 통과. tarball sha256 `6b03f5ea…`이 VM에서 일치했다. 새 jar의 마이그레이션은 V9·V11만 더해졌다(Flyway 11.8.2 같음). 런타임 이미지는 arm64 `sha256:ed637fe1…`다 |
+| 4 dry-run | `.env.bak-20261202T042607Z`(600) 뒤 **`SERVER_IMAGE` 한 줄만** 바꿨다(키 목록 같음). 설정 해시: postgres·cloudflared 같음, server·caddy·backup 바뀜. 서비스 지정 dry-run은 각각 server / caddy·backup만 재생성했다. **postgres·cloudflared는 없다** |
+| 5 서버 | `--no-deps server` → 14초에 healthy. `Migrating schema "public" to version "9 - device pairings"`·`"11 - device install key"`, `Successfully applied 2 migrations … now at version v11`(0.098초). Flyway `1~9, 11` 모두 성공. `auth=FIREBASE, push=FCM`, Firebase 초기화, `/api/health` 200·`/ready` ready. 90초 뒤 로그 ERROR·WARN 0, RestartCount 0 |
+| 6 나머지 | `--no-deps caddy backup` → 17초에 healthy. `current` → 새 release. caddy WARN 6줄은 전과 같은 설정 안내다(error 0). backup 시작 백업 완료 |
+
+7 스모크(`https://larmu.app`, Tailscale `:80`도 주요 경로 같은 결과):
+- `/` 200 새 랜딩(`lp-hero`). CSP·`Referrer-Policy: strict-origin`·`nosniff`는 (9)와 같다. HSTS는 larmu.app에만 붙는다.
+- `/en/`·`/terms/`·`/privacy`·`/en/privacy`·`/support/`·`/schedules`·`/login`·`/.well-known/assetlinks.json`·`/__/auth/handler` 200.
+- `/third-party-notices.txt` 200 `text/plain`이고 바이트가 빌드와 같다.
+- `/schedules`의 첫 청크 `app-D50i7wa1.js`가 로컬 빌드와 같고, 1년 immutable이다. 3D 청크 `stage-…`·`three-…`도 200이고 바이트가 같다.
+- 실제 Chrome(헤드리스, ko·en):
+  - 랜딩의 WebGL 캔버스가 1280×800이다. 스크롤하면 폰 화면이 장면을 따라 바뀐다(스크린샷 확인).
+  - CSP 위반은 Cloudflare 비컨 1건뿐이다(이전부터).
+  - 콘솔의 401 1건은 랜딩의 로그인 상태 확인(`/api/v1/account/profile`)이다. 로그아웃 상태라 정상이다.
+- 로그인(`/schedules`): GIS 버튼 프레임이 420×44로 그려졌다(“Google 계정으로 로그인”). 콘솔 오류는 (9)의 GIS 인라인 스타일 CSP 3건과 One Tap “accounts list is empty”다(계정 없는 브라우저).
+- API:
+  - `/api/health`·`/ready` 200. 인증 없이 부르면 `/api/v1/devices`(기기 목록)·`/api/v1/events`(SSE)·`/ring-plan`이 401 `UNAUTHENTICATED`다.
+  - `POST /sessions/web`(가짜 토큰): Origin `https://larmu.app`은 401 `INVALID_ID_TOKEN`, `https://evil.example`은 403 `ORIGIN_DENIED`다.
+- 페어링(V9, 인증 없는 PC 쪽):
+  - `POST /api/v1/pairings` 201(`pairingId`·`qrToken`·`pollSecret`·`code`·`expiresAt`).
+  - `GET /pairings/{id}?wait=0` 200 `PENDING`, 틀린 비밀은 401.
+  - `POST …/cancel` 204 뒤 `REJECTED`다. 이 시험 행 1개는 Housekeeping이 24시간 뒤 지운다.
+
+8 사후 비교:
+- 그대로: esphome·arcane·sikr-postgres·sikr-server·postgres·cloudflared의 ID·StartedAt·RestartCount, TCP 22/111/3552/6052/6055·`:80`, TCP 리스닝 소켓·Docker 네트워크·경로.
+- 바뀐 것:
+  - server·caddy·backup 컨테이너, 그 shim 소켓, 재생성한 컨테이너 veth의 mDNS(5353) UDP 소켓.
+  - sikr-backup-1 재시작 수(14635→14640). 배포 전부터 반복 중이고 우리와 무관하다.
+- 로그: server·backup ERROR·WARN 0, postgres ERROR 0, cloudflared ERR·WRN 0(15분), 비밀 패턴 0(5개 컨테이너).
+- DB: Flyway `1~9, 11`. `device_pairings` 있음, `devices.install_key_hash` 있음. 감사 122→125(스모크), 나머지 수는 같다.
+- 자원: server 137MiB, caddy 12MiB, backup 1MiB, postgres 108MiB, cloudflared 19MiB.
+
+남은 것:
+- 2차: web-redirect(고친 master)의 웹과 Caddyfile(GIS 출처 빼기, `no-referrer`). `--no-deps caddy backup`만 다시 만든다. 서버와 `.env`는 바뀌지 않는다.
+- 실제 로그인한 상태의 확인은 사용자 몫이다: 기기 목록의 휴대폰 이름, 같은 폰에 재설치했을 때 행을 이어받는지(V11), PC QR 로그인 전체 흐름, SSE 이벤트, 스누즈 1~30분.
+- 0.2.0 APK는 이 서버를 전제로 한다(서버 먼저 원칙은 지켜짐).
 
 ## 운영 기록 2026-12-02 (9) — release `20261202T000752Z` (웹·Caddyfile, GIS와 auth 도메인 `larmu.app`, 사용자 승인 2026-12-02)
 
