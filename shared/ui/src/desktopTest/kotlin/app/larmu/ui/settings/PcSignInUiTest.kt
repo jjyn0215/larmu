@@ -57,7 +57,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -233,12 +232,12 @@ class PcSignInUiTest {
 
     /** Q2 review 4: at the request's end its offer (sign in without alarms) closes with it. */
     @Test fun theLimitOfferClosesWhenTheRequestRunsOut() = withLocale("ko") {
-        val pairing = FakePairing(PcLookup.Found(request().copy(expiresAt = now + 1.minutes)), mutableListOf(PcApproval.LimitReached))
+        val pairing = FakePairing(PcLookup.Found(request().copy(expiresAt = now + 2.seconds)), mutableListOf(PcApproval.LimitReached))
         app(pairing, FakeCamera(""), devices().apply { push(Route.PcSignIn(PairingTokens.hold(token))) }) {
             code("07"); tap("로그인 허용")
             assertTrue(has("이 PC는 알람 없이 로그인할 수 있어요."))
             mainClock.autoAdvance = false
-            mainClock.advanceTimeBy(61_000)
+            mainClock.advanceTimeBy(3_000) // a short request: each virtual frame is drawn, a minute of them outlasts the timeout
             mainClock.autoAdvance = true
             waitForIdle()
             assertFalse(has("이 PC는 알람 없이 로그인할 수 있어요."), "the offer is gone")
@@ -247,11 +246,11 @@ class PcSignInUiTest {
     }
 
     @Test fun theRequestRunsOutOnScreen() = withLocale("en") {
-        val pairing = FakePairing(PcLookup.Found(request().copy(expiresAt = now + 1.minutes)), mutableListOf())
+        val pairing = FakePairing(PcLookup.Found(request().copy(expiresAt = now + 2.seconds)), mutableListOf())
         app(pairing, FakeCamera(""), devices().apply { push(Route.PcSignIn(PairingTokens.hold(token))) }) {
             assertTrue(has("Sign in on this PC?") && has("Pick the number shown on the PC"))
             mainClock.autoAdvance = false
-            mainClock.advanceTimeBy(61_000)
+            mainClock.advanceTimeBy(3_000) // a short request: each virtual frame is drawn, a minute of them outlasts the timeout
             mainClock.autoAdvance = true
             waitForIdle()
             assertTrue(has("This QR has expired. Start again with a new one on the PC."), "past its two minutes")
