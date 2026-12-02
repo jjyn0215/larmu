@@ -285,10 +285,14 @@ class Alarms(private val app: App) {
             val local = runCatching { UUID.fromString(Uuids.requireCanonical(item.localAlarmId)) }.getOrNull()
             val id = local?.takeIf { loadAlarm(it) == null } ?: UUID.randomUUID()
             if (item.scheduleVersion < 1) badRequest("INVALID_SCHEDULE_VERSION")
+            if (item.snoozeMinutes != null && item.snoozeMinutes !in Participation.SNOOZE_MINUTES) badRequest("INVALID_SNOOZE_MINUTES")
+            if (item.sound != null && !AlarmSound.isKnown(item.sound!!)) badRequest("INVALID_SOUND")
             val schedule = ScheduleVersion(item.scheduleVersion, minOf(item.effectiveAt, now), item.schedule.toRule())
             val def = AlarmDefinition(id.toString(), AlarmScope.PERSONAL, p.userId.toString(), null, item.title, 1, schedule)
             insertAlarm(id, def, p.userId, now)
-            saveParticipation(ownerParticipation(id, p.userId), now, consentChanged = false)
+            // PRD rev 10: the snooze length and sound chosen on the device before sign-in become the owner's participation.
+            val owner = ownerParticipation(id, p.userId)
+            saveParticipation(owner.copy(snoozeMinutes = item.snoozeMinutes ?: owner.snoozeMinutes, sound = item.sound ?: owner.sound), now, consentChanged = false)
             Imports.insert { it[userId] = p.userId; it[Imports.importId] = importId; it[localAlarmId] = item.localAlarmId; it[alarmId] = id; it[createdAt] = now }
             emitAlarmChanged(app, loadAlarm(id)!!, excludeDevice = p.deviceId)
             ImportMapping(item.localAlarmId, id.toString(), 1)

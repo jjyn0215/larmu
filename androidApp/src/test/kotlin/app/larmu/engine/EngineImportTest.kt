@@ -84,6 +84,23 @@ class EngineImportTest {
         assertFalse(rig.core.importAnswered(user, rowId, listOf(wake to (wake to 1L))), "once")
     }
 
+    /** PRD rev 10: the snooze length and sound chosen before sign-in go with the import; one changed after it was sent follows as a write. */
+    @Test fun theSnoozeAndSoundChosenBeforeSignInGoWithTheImport() {
+        val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily, snoozeMinutes = 10, sound = "larmu_blackbird"))!!
+        val gym = rig.core.createLocalAlarm(EngineCore.NewAlarm("Gym", daily.copy(localTime = LocalTime(8, 0)), sound = "larmu_dawn_birds"))!!
+        signedIn()
+        rig.core.moveToAccount(setOf(wake, gym))
+        val row = importRow()
+        val items = imported(row).alarms.associateBy { it.localAlarmId }
+        assertEquals(10 to "larmu_blackbird", items.getValue(wake).let { it.snoozeMinutes to it.sound })
+        assertEquals(5 to "larmu_dawn_birds", items.getValue(gym).let { it.snoozeMinutes to it.sound })
+        assertEquals(gym, rig.core.saveLocalAlarm(gym, EngineCore.NewAlarm("Gym", daily.copy(localTime = LocalTime(8, 0)), sound = "larmu_steel_drum")))
+        assertTrue(rig.core.importAnswered(user, row.id, listOf(wake to (wake to 1L), gym to (gym to 1L))))
+        assertNull(rig.ledger.wantedParticipation(ns, wake), "unchanged since: the import carried it")
+        val follow = rig.ledger.wantedParticipation(ns, gym)!!
+        assertEquals(Triple(1L, 5, "larmu_steel_drum"), Triple(follow.baseRevision, follow.snoozeMinutes, follow.sound), "on the import's revision")
+    }
+
     @Test fun whatChangedHereMeanwhileGoesAsAWrite() {
         val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily))!!
         val gym = rig.core.createLocalAlarm(EngineCore.NewAlarm("Gym", daily.copy(localTime = LocalTime(8, 0))))!!

@@ -65,6 +65,8 @@ data class JoinWish(
     val snoozeScope: ActionScope = ActionScope.SELF_DEVICES,
     val allowRemoteDismiss: Boolean = false,
     val allowRemoteSnooze: Boolean = false,
+    /** PRD rev 10: a sound chosen with the join (null keeps the one the server has). */
+    val sound: String? = null,
 )
 
 enum class SyncState { CONFIRMED, LOCAL_PENDING, CONFLICT }
@@ -390,7 +392,7 @@ class LocalLedger(
         val on = loadConsent(ns, alarmId, userId)?.confirmed ?: Participation(alarmId, userId, false, 0, null)
         check(queueWrite(ns, participationAggregate(alarmId), AlarmWrite(AlarmWrite.Op.PARTICIPATION, alarmId, on.revision, participation = ParticipationUpdate(true,
             wish.snoozeMinutes ?: on.snoozeMinutes, wish.dismissScope, wish.snoozeScope, wish.allowRemoteDismiss, wish.allowRemoteSnooze, on.revision,
-            consentConfirmed = wish.allowRemoteDismiss || wish.allowRemoteSnooze), join = true), idempotencyKey, now)) { "duplicate idempotency key $idempotencyKey" }
+            consentConfirmed = wish.allowRemoteDismiss || wish.allowRemoteSnooze, sound = wish.sound), join = true), idempotencyKey, now)) { "duplicate idempotency key $idempotencyKey" }
         true
     }
 

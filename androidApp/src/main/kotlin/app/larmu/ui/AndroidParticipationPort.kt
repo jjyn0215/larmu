@@ -66,7 +66,8 @@ class AndroidParticipationPort(context: Context, private val alarms: AndroidAlar
             // Back while the leave is certainly unsent, nothing else changed: nothing to send. Otherwise the join carries what was chosen
             // (a consent only after the two-step sheet: the server takes it with the join); no account: none to write to.
             joining -> if (!(wanted.isEmpty() && !serverFields && core.cancelOptOut(alarmId)) && !core.joinGroupAlarm(alarmId, JoinWish(settings.snoozeMinutes,
-                settings.dismissScope, settings.snoozeScope, settings.allows(ActionType.DISMISS), settings.allows(ActionType.SNOOZE)))) return@onEngine ParticipationResult.NeedsConnection
+                settings.dismissScope, settings.snoozeScope, settings.allows(ActionType.DISMISS), settings.allows(ActionType.SNOOZE),
+                settings.sound.takeIf { it != mine.sound }))) return@onEngine ParticipationResult.NeedsConnection
         }
         if (!leaving) {
             // Turned off in the editor: already revoked at the switch (FR-025); again here only if that did not happen.

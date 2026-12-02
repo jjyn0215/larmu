@@ -287,6 +287,15 @@ class AlarmWriteLedgerTest {
     private fun joinRows(a: String = joiningAlarm) = db.syncQueries.selectOpenWrites(ns, "p:$a").executeAsList()
     private fun notJoined(revision: Long = 0) = Participation(joiningAlarm, user, false, revision, null)
 
+    /** PRD rev 10: a sound chosen with the join goes with it; without one the join leaves the server's as it is. */
+    @Test fun aJoinCarriesTheSoundChosenWithIt() {
+        assertTrue(ledger.writeJoin(ns, joiningAlarm, user, "join-key-s", t0, JoinWish(sound = "larmu_dawn_birds")))
+        assertEquals("larmu_dawn_birds", write(joinRows().single()).participation!!.sound)
+        assertEquals("larmu_dawn_birds", ledger.wantedSound(ns, joiningAlarm, user))
+        assertTrue(ledger.writeJoin(ns, "6c9e6679-7425-40de-944b-e07fc1f90ae6", user, "join-key-t", t0))
+        assertNull(write(joinRows("6c9e6679-7425-40de-944b-e07fc1f90ae6").single()).participation!!.sound)
+    }
+
     /**
      * Joining goes to the server as a participation write with the remote consents off, on the revision known (0: no row yet);
      * nothing is confirmed here until its answer, so the alarm does not ring before the server took it.

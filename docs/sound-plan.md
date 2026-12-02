@@ -80,7 +80,7 @@ B의 세부:
 - `ParticipationUpdate.sound: String? = null`. null은 그대로 둠, 값이 있으면 알려진 값만 받음. 서버 400 코드는 기존 검증 오류 형식에 맞춰 `INVALID_SOUND`.
 - `RingPlanItem.sound: String`(웹 보조 울림이 회차별로 고름). 스냅숏과 SSE의 참여 DTO에는 `ParticipationDto`를 통해 자동으로 실림.
 - `shared/fixtures`: `sound/resolve.json`(플랫폼별 해석, 알 수 없는 값 보존과 대신 울림), 참여 PUT의 null 유지 사례. `:shared:conformance` 러너에 판정 하나 추가.
-- 이전(FR-003 Import)은 정의만 올리므로 소리는 이전 뒤 참여 설정 쓰기로 올린다. 로컬에서 고른 스누즈 분이 이전 뒤 올라가는 길과 같게 하며, S4에서 실제 경로를 확인해 맞춘다.
+- PRD 개정 10(2026-12-02 승인): 이전(FR-003 Import)과 그룹 참여 요청이 스누즈 분과 소리를 함께 싣는다(`ImportAlarm.snoozeMinutes/sound`, 생략하면 서버 기본). 이전을 보낸 뒤 이 기기에서 바뀐 값은 참여 설정 쓰기로 이어 보낸다. 전에는 이전이 정의만 올려 로그인 전에 고른 스누즈 분과 소리가 서버 기본값으로 덮였다.
 
 ## 4. 로컬 원장 (shared/storage, SQLDelight)
 
@@ -96,6 +96,7 @@ B의 세부:
 - 마이그레이션 번호: V9는 M10 QR 작업이 쓴다. 이 작업은 구현 시점의 다음 빈 번호(V10 이후)를 쓰고, 둘이 같은 창이면 QR을 먼저 합친다.
 - `V10__participation_sound.sql`: `ALTER TABLE participations ADD COLUMN sound TEXT NOT NULL DEFAULT 'larmu_wind_chimes' CHECK (sound IN ('system_default', 'larmu_wind_chimes', 'larmu_pendulum_clock', 'larmu_wind_up_clock', 'larmu_electronic_alarm', 'larmu_dawn_birds', 'larmu_blackbird', 'larmu_steel_drum'))`. 기존 행은 풍경(D3).
 - `PUT /api/v1/alarms/{id}/participation`: `sound` 생략은 유지, 값은 shared 검증 함수로 판정. revision CAS와 멱등은 기존 그대로. 소리만 바뀌어도 participation revision이 오르고, 스누즈 분을 바꿀 때와 같은 참여 변경 이벤트가 같은 대상에게 NORMAL로 간다(정의 변경 아님).
+- `POST /api/v1/imports` 항목의 `snoozeMinutes`, `sound`: 허용 값만(`INVALID_SNOOZE_MINUTES`, `INVALID_SOUND`), 생략하면 기본.
 - `GET /api/v1/ring-plan` 항목에 `sound`. 웹 계약 골든(`WebContractTest`)과 `pnpm -C web test:contract` 갱신.
 - 개인정보: 소리 선택은 본인 설정이라 그룹 API, 다른 멤버 응답에 내보내지 않는다. JSON 내보내기(FR-019)에는 본인 참여 설정으로 포함.
 - 운영 반영(마이그레이션 실행)은 사용자 승인 후, 서버 먼저 웹은 같은 릴리스.
@@ -242,7 +243,7 @@ B의 세부:
 | C7 | Android 휴대폰 소리 고르기(기기 로컬): C6과 같은 포트라 한 커밋 |
 | C8 | 설정 > 정보 > 오픈소스 라이선스 화면(알람음, 글꼴, 라이브러리). 라이브러리 목록은 AboutLibraries 15.3.0 `:androidApp:exportLibraryDefinitions`(따로 실행, release 의존성 178개)로 만들어 커밋 |
 | C9 | 웹: 참여 설정의 알람음, 미리 듣기, 파일 기반 울림과 램프, 합성 비프 대체, 시험 소리, 알람음 출처 |
-| C10 | 문서: README 결정 기록, PRD 7.1 Participation `sound`(개정 기록) |
+| C10 | 문서: README 결정 기록, PRD 개정 10(7.1 Participation `sound`, 7.2 참여 쓰기와 이전, 7.3 ALARM_UPSERT) |
 | C11 | OGG 압축(`command -v oggenc`가 될 때, 마지막) |
 
 엔진 이동(M10 L1~L2)과 겹치는 C5는 병합 순서를 오케스트레이터가 조율한다.

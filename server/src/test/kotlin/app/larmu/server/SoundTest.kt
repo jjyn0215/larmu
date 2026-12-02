@@ -2,6 +2,7 @@ package app.larmu.server
 
 import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.protocol.AlarmDto
+import app.larmu.shared.protocol.ImportResult
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.RingPlanResponse
 import io.ktor.http.HttpStatusCode.Companion.BadRequest
@@ -40,6 +41,20 @@ class SoundTest {
             ann.put("/alarms/$a/participation", body(kept.revision, "larmu_rain")).expect(BadRequest, "INVALID_SOUND")
             ann.put("/alarms/$a/participation", body(kept.revision, AlarmSound.SYSTEM_DEFAULT)).expect(OK)
             assertEquals(AlarmSound.SYSTEM_DEFAULT, ann.participation(a).sound)
+        }
+    }
+
+    /** PRD rev 10: an import keeps the snooze length and sound chosen on the device before sign-in; only known ones. */
+    @Test fun anImportKeepsTheChoicesMadeBeforeSignIn() = TestEnv().use { env ->
+        env.http {
+            val ann = user("ann")
+            fun body(importId: String, localId: String, sound: String) = """{"importId":"$importId","alarms":[{"localAlarmId":"$localId","title":"Local",""" +
+                """"scheduleVersion":"1","effectiveAt":"2026-10-01T00:00:00Z","schedule":$DAILY_0700,"snoozeMinutes":10,"sound":"$sound"}]}"""
+            val id = ann.post("/imports", body("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "11111111-2222-4333-8444-555555555555", "larmu_blackbird"))
+                .expect(OK).decode<ImportResult>().items.single().alarmId
+            val p = ann.participation(id)
+            assertEquals(Triple(1L, 10, "larmu_blackbird"), Triple(p.revision, p.snoozeMinutes, p.sound))
+            ann.post("/imports", body("bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee", "21111111-2222-4333-8444-555555555555", "larmu_rain")).expect(BadRequest, "INVALID_SOUND")
         }
     }
 

@@ -295,7 +295,9 @@ class EngineCore(
         val alarms = alarmIds.filter { it !in moving }.mapNotNull { id ->
             ledger.loadRecord(local.ns, id)?.definition?.takeIf { it.scope == AlarmScope.PERSONAL && !it.isDeleted }?.let { d ->
                 val r = d.schedule.rule
-                ImportAlarm(id, d.title, d.scheduleVersion, d.schedule.effectiveAt, ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled))
+                // PRD rev 10: the snooze length and sound chosen here go with it and become the account's participation.
+                ImportAlarm(id, d.title, d.scheduleVersion, d.schedule.effectiveAt, ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled),
+                    ledger.wantedSnoozeMinutes(local.ns, id, local.userId), ledger.wantedSound(local.ns, id, local.userId))
             }
         }
         if (alarms.isEmpty()) return 0
@@ -401,6 +403,7 @@ class EngineCore(
             changedSinceImport(ledger, ledger.loadRecord(account.ns, alarmId)?.definition, imported)?.let { here ->
                 ledger.writePersonal(account.ns, here, newId(), now, baseContent = contentOf(imported), baseVersion = imported.scheduleVersion, baseRevision = IMPORTED_REVISION)
             }
+            preferencesSinceImport(ledger, account, alarmId, imported, now)
             true
         }
         if (!moved) return
@@ -421,6 +424,17 @@ class EngineCore(
         ledger.saveDefinition(local.ns, deleted.definition)
         reconcileAndApply(ledger, local, alarmId, now)
         log.event("IMPORT_DELETED_ELSEWHERE", "alarmId" to alarmId)
+    }
+
+    /**
+     * PRD rev 10: the import carried the snooze length and sound chosen here; one changed on this device since it was sent goes on as
+     * a participation write on the import's revision (an older import without them: nothing to compare).
+     */
+    private fun preferencesSinceImport(ledger: LocalLedger, account: EngineSession, alarmId: String, imported: ImportAlarm, now: Instant) {
+        val minutes = imported.snoozeMinutes ?: return
+        val mine = ledger.loadConsent(account.ns, alarmId, account.userId)?.confirmed ?: return
+        val sound = mine.sound.takeIf { it != (imported.sound ?: AlarmSound.DEFAULT) }
+        if (mine.snoozeMinutes != minutes || sound != null) ledger.writePreferences(account.ns, alarmId, account.userId, mine.snoozeMinutes, sound, newId(), now)
     }
 
     /** [here] when it is not what the import sent ([imported]): changed or deleted on this device since. */
