@@ -116,6 +116,24 @@ class MainActivityRingingEntryTest {
         assertTrue(RingScreenPresence.awaitingMs() > 0, "until it comes, or the wait is over")
     }
 
+    /**
+     * DI-03 (S24+ 2026-12-02): the app opened and left for home (stopped) when the ring starts — the app does not open the
+     * ringing screen (the system's heads-up or full-screen does), so ending it goes back to home, not to the app.
+     */
+    @Test fun aRingThatStartsWhileTheAppIsInTheBackgroundIsNotOpenedByIt() {
+        val controller = main()
+        idle()
+        controller.pause().stop()
+        ring("o8")
+        idle()
+        // This activity's own starts only: other test classes leave resumed activities that see the same process-wide ring.
+        assertNull(shadowOf(controller.get()).nextStartedActivity, "not in front: it does not open the ringing screen")
+        controller.restart().start().resume()
+        idle()
+        assertEquals(AlarmActivity::class.java.name, shadowOf(controller.get()).nextStartedActivity?.component?.className,
+            "opened again by the user: now it does (notif-perm-fix rule)")
+    }
+
     /** Review 2026-12-02 6: once the ring ended, coming back to the app stays in the app. */
     @Test fun afterTheRingEndedTheAppIsNotSentBackToTheRingingScreen() {
         ring("o4")

@@ -116,10 +116,10 @@ class AlarmRingingService : Service() {
         val plan = RingingPolicy.fgsPlan(caps.sdkInt, mode, caps.exactAlarm)
         val type = plan?.type ?: RingingPolicy.fgsPlan(caps.sdkInt, mode, exactAlarmAllowed = true)!!.type
         return try {
-            val notification = runCatching { RingingNotifications.ringing(this, request, active.size + 1, noticeShown()) }
-                .getOrElse { RingingNotifications.minimal(this) }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notification, type)
-            else startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notification)
+            val notice = notice(request, active.size + 1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notice.notification, type)
+            else startForeground(RingingNotifications.FGS_NOTIFICATION_ID, notice.notification)
+            posted(notice)
             if (type != foregroundType) log.event("FGS_STARTED", "occurrenceId" to request.occurrenceId, "requestedType" to type,
                 "actualType" to (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) foregroundServiceType else null), "sdk" to caps.sdkInt,
                 "policyType" to plan?.type)
@@ -173,7 +173,9 @@ class AlarmRingingService : Service() {
         val latest = active.values.last().request
         if (active.values.none { it.request.mode.sound }) releaseAudio()
         updateHaptics()
-        getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, RingingNotifications.ringing(this, latest, active.size, noticeShown()))
+        val notice = notice(latest, active.size)
+        getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, notice.notification)
+        posted(notice)
     }
 
     /**
@@ -182,20 +184,32 @@ class AlarmRingingService : Service() {
      * allows; the full-screen intent only ever fires on the first post). Main thread.
      */
     fun ringScreenChanged(reason: String) {
-        if (active.isEmpty() || RingScreenPresence.shown() == postedShown) return
+        if (active.isEmpty()) return
+        val presence = RingScreenPresence.at()
+        if (presence.shown == postedShown) return
         val latest = active.values.last().request
-        val shown = noticeShown()
-        getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, RingingNotifications.ringing(this, latest, active.size, shown))
-        log.event("RING_NOTICE", "shown" to shown, "reason" to reason, "occurrenceId" to latest.occurrenceId)
+        val notice = notice(latest, active.size, presence)
+        getSystemService(android.app.NotificationManager::class.java).notify(RingingNotifications.FGS_NOTIFICATION_ID, notice.notification)
+        posted(notice)
+        log.event("RING_NOTICE", "shown" to notice.shown, "reason" to reason, "occurrenceId" to latest.occurrenceId)
     }
 
-    /** The channel for the post being made now; while the screen is only awaited, it is judged again when that wait is over. */
-    private fun noticeShown(): Boolean {
-        val shown = RingScreenPresence.shown()
+    /** A ringing notification, the channel it goes on and how long the screen is still awaited ([RingScreenPresence.State]). */
+    private class Notice(val notification: android.app.Notification, val shown: Boolean, val awaitingMs: Long)
+
+    /** The notification for [presence] (one judgment); the minimal one, on the loud channel, when the full one cannot be built. */
+    private fun notice(request: RingRequest, count: Int, presence: RingScreenPresence.State = RingScreenPresence.at()): Notice =
+        runCatching { Notice(RingingNotifications.ringing(this, request, count, presence.shown), presence.shown, presence.awaitingMs) }
+            .getOrElse { Notice(RingingNotifications.minimal(this), shown = false, awaitingMs = 0) }
+
+    /**
+     * Records the channel [notice] went out on — only once it is posted (review 2026-12-02). Quiet only because the screen is
+     * on its way: judged again when that wait is over.
+     */
+    private fun posted(notice: Notice) {
+        postedShown = notice.shown
         handler.removeCallbacks(openingOver)
-        RingScreenPresence.awaitingMs().takeIf { it > 0 }?.let { handler.postDelayed(openingOver, it + 1) }
-        postedShown = shown
-        return shown
+        if (notice.shown && notice.awaitingMs > 0) handler.postDelayed(openingOver, notice.awaitingMs + 1)
     }
 
     private val openingOver = Runnable { ringScreenChanged("SCREEN_NOT_OPENED") }

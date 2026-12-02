@@ -24,10 +24,22 @@ object RingScreenPresence {
 
     fun stopped() { started = false; openingUntil = 0L }
 
-    fun shown(nowMs: Long = SystemClock.elapsedRealtime()): Boolean = started || nowMs < openingUntil
+    /**
+     * [shown] and how long the screen is still awaited ([opening]; 0 when it is in front already or not awaited), judged at
+     * one instant from one read of each field (review 2026-12-02: two reads of the clock could say shown with nothing awaited
+     * at the boundary, leaving the notification quiet for good). Shown only by [opening] always means awaited.
+     */
+    class State(val shown: Boolean, val awaitingMs: Long)
 
-    /** How long the screen is still awaited ([opening]); 0 when it is in front already or not awaited. */
-    fun awaitingMs(nowMs: Long = SystemClock.elapsedRealtime()): Long = if (started) 0 else (openingUntil - nowMs).coerceAtLeast(0)
+    fun at(nowMs: Long = SystemClock.elapsedRealtime()): State {
+        if (started) return State(shown = true, awaitingMs = 0)
+        val left = openingUntil - nowMs
+        return if (left > 0) State(shown = true, awaitingMs = left) else State(shown = false, awaitingMs = 0)
+    }
+
+    fun shown(nowMs: Long = SystemClock.elapsedRealtime()): Boolean = at(nowMs).shown
+
+    fun awaitingMs(nowMs: Long = SystemClock.elapsedRealtime()): Long = at(nowMs).awaitingMs
 
     internal fun resetForTest() = stopped()
 }

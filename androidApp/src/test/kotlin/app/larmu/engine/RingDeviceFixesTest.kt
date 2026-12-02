@@ -117,6 +117,68 @@ class RingDeviceFixesTest {
         assertTrue(logs().any { "\"AUDIO_STARTED\"" in it })
     }
 
+    /** Dismissed, snoozed or timed out within the wait after SCREEN_OFF: the vibration does not come back. */
+    @Test fun aRingThatEndsBeforeTheRestartStaysEnded() {
+        for (reason in listOf(StopReason.DISMISS, StopReason.SNOOZE, StopReason.TIMEOUT)) {
+            val id = "occ-${reason.name}"
+            val service = start(request(id = id, mode = RingingMode.VIBRATE_ONLY))
+            assertTrue(vibrator35.isVibrating, reason.name)
+            context.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
+            context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            idleFor(AlarmRingingService.SCREEN_OFF_RESTART_MS / 2)
+            service.stopRing(id, reason)
+            idleFor(AlarmRingingService.SCREEN_OFF_RESTART_MS)
+            assertFalse(vibrator35.isVibrating, reason.name)
+        }
+        assertTrue(logs().none { "\"VIBRATION_RESTARTED\"" in it }, logs().toString())
+    }
+
+    /** Of two rings the vibrating one ends within the wait; the other plays sound only (heard): nothing vibrates again. */
+    @Test fun theVibratingRingEndingBeforeTheRestartLeavesNoVibration() {
+        start(request(id = "occ-sound", mode = RingingMode.SOUND_ONLY))
+        val service = start(request(id = "occ-vibrate", mode = RingingMode.VIBRATE_ONLY))
+        assertTrue(vibrator35.isVibrating)
+        context.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
+        context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        idleFor(AlarmRingingService.SCREEN_OFF_RESTART_MS / 2)
+        service.stopRing("occ-vibrate", StopReason.DISMISS)
+        idleFor(AlarmRingingService.SCREEN_OFF_RESTART_MS)
+        assertFalse(vibrator35.isVibrating)
+        assertTrue(logs().none { "\"VIBRATION_RESTARTED\"" in it })
+    }
+
+    /** Sound only at alarm volume 0 vibrates in its stead (ringmode review M1): that vibration starts again too. */
+    @Test fun soundOnlyStandInVibrationStartsAgainAfterScreenOff() {
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+        audio.setStreamVolume(android.media.AudioManager.STREAM_ALARM, 0, 0)
+        start(request(mode = RingingMode.SOUND_ONLY))
+        assertEquals(AlarmRingingService.VIBRATION_PATTERN.toList(), vibrator35.pattern.toList())
+        context.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
+        context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        idleFor(AlarmRingingService.SCREEN_OFF_RESTART_MS)
+        assertTrue(vibrator35.isVibrating)
+        assertEquals(AlarmRingingService.VIBRATION_PATTERN.toList(), vibrator35.pattern.toList())
+        assertTrue(logs().any { "\"VIBRATION_RESTARTED\"" in it && "\"haptics\":\"ALARM\"" in it }, logs().toString())
+    }
+
+    /** Sound only during a call taps shortly instead (review M1): the same short pattern starts again, not the alarm one. */
+    @Test fun soundOnlyCallPatternStartsAgainAfterScreenOff() {
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+        audio.mode = android.media.AudioManager.MODE_IN_CALL
+        try {
+            start(request(mode = RingingMode.SOUND_ONLY))
+            assertEquals(AlarmRingingService.CALL_VIBRATION_PATTERN.toList(), vibrator35.pattern.toList())
+            context.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
+            context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+            idleFor(AlarmRingingService.SCREEN_OFF_RESTART_MS)
+            assertTrue(vibrator35.isVibrating)
+            assertEquals(AlarmRingingService.CALL_VIBRATION_PATTERN.toList(), vibrator35.pattern.toList())
+            assertTrue(logs().any { "\"VIBRATION_RESTARTED\"" in it && "\"haptics\":\"CALL\"" in it }, logs().toString())
+        } finally {
+            audio.mode = android.media.AudioManager.MODE_NORMAL
+        }
+    }
+
     /** Sound only with its sound heard never vibrates, so a screen-off starts nothing. */
     @Test fun soundOnlyStartsNoVibrationAtScreenOff() {
         start(request(mode = RingingMode.SOUND_ONLY))
@@ -175,6 +237,40 @@ class RingDeviceFixesTest {
         idleFor(RingScreenPresence.OPENING_MS + 10)
         assertEquals(RingingNotifications.CHANNEL_RINGING_SHOWN, posted(service).channelId, "it came: stays quiet")
         assertTrue(logs().none { "\"RING_NOTICE\"" in it })
+    }
+
+    /**
+     * Review 2026-12-02: shown only because the screen is on its way always comes with time left to wait, judged at one
+     * instant — so the wait's end is always looked at again and the notification cannot stay quiet for good.
+     */
+    @Test fun shownByTheOpeningAloneIsAlwaysAwaited() {
+        RingScreenPresence.opening(nowMs = 1_000)
+        val end = 1_000 + RingScreenPresence.OPENING_MS
+        for (now in end - 5..end + 5) {
+            val state = RingScreenPresence.at(now)
+            assertTrue(!state.shown || state.awaitingMs > 0, "at $now")
+            assertEquals(now < end, state.shown, "at $now")
+        }
+        assertEquals(1, RingScreenPresence.at(end - 1).awaitingMs)
+        RingScreenPresence.started()
+        assertTrue(RingScreenPresence.at(end + 5).shown)
+        assertEquals(0, RingScreenPresence.at(end + 5).awaitingMs, "in front: nothing awaited")
+    }
+
+    /** A ring that starts on the last millisecond of the wait is posted quiet and goes loud right after; one after it is loud. */
+    @Test fun aRingStartingAtTheEndOfTheWaitDoesNotStayQuiet() {
+        RingScreenPresence.opening()
+        idleFor(RingScreenPresence.OPENING_MS - 1)
+        val service = start(request(mode = RingingMode.SOUND))
+        assertEquals(RingingNotifications.CHANNEL_RINGING_SHOWN, posted(service).channelId)
+        idleFor(5)
+        assertEquals(RingingNotifications.CHANNEL_RINGING, posted(service).channelId)
+        assertTrue(logs().any { "\"RING_NOTICE\"" in it && "\"SCREEN_NOT_OPENED\"" in it })
+
+        RingScreenPresence.opening()
+        idleFor(RingScreenPresence.OPENING_MS)
+        val later = start(request(id = "occ-2", mode = RingingMode.SOUND))
+        assertEquals(RingingNotifications.CHANNEL_RINGING, shadowOf(later).lastForegroundNotification.channelId, "the wait is over: loud from the start")
     }
 
     /** The screen never came: once the wait is over the notification alerts as usual. */
