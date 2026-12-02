@@ -1,6 +1,6 @@
 # 저장소 규칙
 
-역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 8, 특히6/9/10절을 우선한다.
+역할은 구현 담당. 기준 docs/PRD-SRS.md 개정 12, 특히6/9/10절을 우선한다.
 로컬 커밋은 작업 단위로 알아서 한다(2026-10-22 사용자 지시). 원격 추가·push는 사용자 지시 전까지 금지. 커밋 전 비밀 파일이 gitignore로 빠졌는지 확인한다.
 oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM. 우리 앱(~/letsalarm, Compose 프로젝트 letsalarm)만 배포/변경. 기존 컨테이너·포트·방화벽·호스트 패키지 변경 금지, 전역 prune 금지. sudo·파괴적 작업은 사용자 승인 후에만.
 teamproject1 코드 복사 금지.
@@ -27,7 +27,8 @@ teamproject1 코드 복사 금지.
 서버만: `-PenableAndroid=false -PenableIos=false`. iOS는 Mac에서 `-PenableIos=true`.
 KMP 모듈은 `com.android.kotlin.multiplatform.library`(P11): Android 단위는 `:shared:testAndroidHostTest`, 계측 APK는 `:shared:assembleAndroidDeviceTest`·`:androidApp:assembleDebugAndroidTest`.
 공유 UI·UI 계약(P4·P10): `./gradlew :shared:ui:desktopTest`(Android SDK 없이: `-PenableAndroid=false -PenableDesktop=true`),
-`node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs && pnpm -C web test:gen`. 문구 원본은 `ui-contract/i18n/strings.json`(추가 절차는 ui-contract/README).
+`node ui-contract/scripts/strings.mjs --check && node ui-contract/scripts/check-tokens.mjs && pnpm -C web test:gen`. 문구 원본은 `ui-contract/i18n/strings.json`(ko/en, 추가 절차는 ui-contract/README).
+언어 목록은 `ui-contract/i18n/languages.json`(draft/shipped), 번역은 `ui-contract/i18n/l10n/<id>.json`(키 단위 en 폴백, docs/i18n-plan.md). 키 추가·en 수정은 strings.json에서만, 번역 파일은 그 언어 작업만 쓴다.
 
 API 경로: 제품 API는 `/api/v1/...`, 프로세스 health는 `/api/health`.
 Caddy `handle /api/*`는 prefix를 보존한다. 웹 API base는 `/api/v1`.

@@ -16,7 +16,7 @@
 .wdialog.wring { width: min(520px, calc(100% - 48px)); max-height: calc(100% - 48px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .wring .wr-top { order: -1; display: flex; flex-direction: column; gap: 10px; }
 .wring .wdialog-title { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 1.375rem; }
-.wring .wr-time { font-size: min(3.5rem, 72px); line-height: 1; font-weight: var(--w-fw-time); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.wring .wr-time { font-family: var(--w-font-num); font-size: min(3.5rem, 72px); line-height: 1; font-weight: var(--w-fw-time); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .wring .wdialog-desc { margin-top: -8px; color: var(--ink-2); font-size: var(--fs-label); }
 .wring .wr-late { display: flex; gap: 8px; align-items: center; margin: 0; padding: 10px 14px; border-radius: var(--w-r-control); background: var(--w-nav); color: var(--w-warn); font-weight: 600; }
 .wr-sound { display: flex; gap: 10px; align-items: center; min-height: var(--touch); padding: 10px 14px; border-radius: var(--w-r-control); border: 1px dashed var(--line-strong); background: transparent; color: var(--ink); text-align: start; font: inherit; cursor: pointer; }
@@ -37,6 +37,6 @@
 /* “내 기기 모두” as its own group under the main buttons (web v2 step 6): its scope and the server's snooze count, then its two
    buttons; the main buttons above stay “this browser only”. */
 .wr-all { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--w-r-box); border: 1px solid var(--w-line); }
-.wring .wr-all p { margin: 0; color: var(--ink-2); word-break: keep-all; overflow-wrap: anywhere; }
+.wring .wr-all p { margin: 0; color: var(--ink-2); word-break: var(--w-word-break, normal); overflow-wrap: anywhere; }
 .wr-all b { color: var(--ink); font-weight: 650; }
 .wrp-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; margin-top: 2px; }

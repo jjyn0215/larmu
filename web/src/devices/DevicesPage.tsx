@@ -18,6 +18,7 @@ import { RingPanel } from '../ringing/RingPanel';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { deviceName, validDeviceName } from './deviceName';
 import { useResync } from './useResync';
+import { siteBase } from '../i18n/languages';
 
 /**
  * W5 devices (design web.js devicesPage): my devices with receiving, apply state (G1 summary) and last seen. Browser rows are
@@ -180,7 +181,7 @@ export default function DevicesPage({ route }: { route: RouteDef }) {
         {failedList ?? (phones.length === 0 ? (
           <div className="empty-state">
             <p>{t('web.dev.noPhonesShort')}</p>
-            <a className="btn btn-glass" href={lang === 'en' ? '/en/support/' : '/support/'}>{t('web.site.android.link')}</a>
+            <a className="btn btn-glass" href={`${siteBase(lang)}/support/`}>{t('web.site.android.link')}</a>
           </div>
         ) : (
           <Table caption={t('web.dev.alarmDevices')} rows={phones} rowKey={(d) => d.deviceId} className="dev-tbl" columns={[

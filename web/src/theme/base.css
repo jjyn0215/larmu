@@ -103,9 +103,9 @@ h1[tabindex='-1']:focus, h2[tabindex='-1']:focus, main[tabindex='-1']:focus, [ro
 .note b { color: var(--w-text); font-weight: 650; }
 .muted { color: var(--w-text-2); }
 .small { font-size: var(--fs-label); }
-.num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum'; }
+.num { font-family: var(--w-font-num); font-variant-numeric: tabular-nums; font-feature-settings: 'tnum'; }
 /* Times: tabular, medium weight (the class name stays from the thin dial type). */
-.thin { font-weight: var(--w-fw-time); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.thin { font-family: var(--w-font-num); font-weight: var(--w-fw-time); letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) {
   .sw::after, .sw::before, .btn, .icon-btn { transition-duration: 0s; }

@@ -40,9 +40,11 @@ fun BigTime(
     val parts = format.parts(time)
     val spoken = spokenTime(time)
     val ink2 = LocalAppColors.current.ink2
+    val words = LocalAppTypography.current.fontFamily
     val text = buildAnnotatedString {
         // css `.tm .ap`: .34em, 500, raised .9em, .22em apart from the digits.
-        val ap = SpanStyle(fontSize = 0.34.em, fontWeight = FontWeight(500), letterSpacing = 0.em, color = ink2, baselineShift = BaselineShift(AP_RAISE))
+        // The day period is a word: the language's font (CJK: the system's), the digits stay Pretendard.
+        val ap = SpanStyle(fontFamily = words, fontSize = 0.34.em, fontWeight = FontWeight(500), letterSpacing = 0.em, color = ink2, baselineShift = BaselineShift(AP_RAISE))
         if (parts.ap != null && parts.apFirst) { withStyle(ap) { append(parts.ap) }; append(HAIR_SPACE) }
         append(parts.main)
         if (parts.ap != null && !parts.apFirst) { append(HAIR_SPACE); withStyle(ap) { append(parts.ap) } }

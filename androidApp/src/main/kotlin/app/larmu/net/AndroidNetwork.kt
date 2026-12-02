@@ -8,6 +8,7 @@ import app.larmu.client.OutboxSender
 import app.larmu.storage.AlarmDatabase
 import app.larmu.ui.AndroidPrefs
 import app.larmu.ui.platform.AccountEnd
+import app.larmu.ui.text.LanguageTags
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -143,11 +144,12 @@ object AndroidNetwork {
     /** What this device says about itself and the account's display preferences at enrolment (PRD 4 글로벌 형식). */
     fun facts(context: Context): DeviceFacts {
         val prefs = AndroidPrefs.read(context)
-        val language = prefs.language ?: Locale.getDefault().language
+        // One of the app's language IDs (BCP 47, languages.json): the server keeps it as the account's UI language.
+        val language = LanguageTags.resolve(prefs.language ?: Locale.getDefault().toLanguageTag()) ?: "en"
         return DeviceFacts(
             appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(),
             schemaVersion = AlarmDatabase.Schema.version.toInt(),
-            uiLanguage = if (language == "ko") "ko" else "en",
+            uiLanguage = language,
             formatLocale = Locale.getDefault(Locale.Category.FORMAT).toLanguageTag(),
             zoneId = prefs.defaultZone ?: TimeZone.currentSystemDefault().id,
             h24 = prefs.h24 ?: DateFormat.is24HourFormat(context),

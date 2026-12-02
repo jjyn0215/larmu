@@ -6,6 +6,8 @@
    or dark (this browser's choice: theme/scheme.ts, public/scheme.js). The dark colours are written twice, for the system's
    dark and for the pinned one; webTokens.test.ts holds the two copies equal and every pair of each set to WCAG AA. */
 
+@import './lang.css';
+
 :root {
   color-scheme: light dark;
   /* Colour (contrast in webTokens.test.ts: text 15.9:1, secondary 6.5:1, on accent 12.1:1 on the page). */
