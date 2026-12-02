@@ -71,12 +71,63 @@ describe('sign-in by leaving for Google', () => {
     expect(await screen.findByText('로그인하는 중…')).toBeTruthy();
     expect(screen.queryByText('로그인 상태를 확인하는 중…')).toBeNull();
     expect(sessionStorage.getItem(KEY)).toBeNull(); // taken at once
+    await waitFor(() => expect(source.read).toBe(1));
+    expect(screen.getByText('로그인하는 중…')).toBeTruthy();
     await act(async () => { answer(ACCOUNT); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(sessions(b)).toHaveLength(1);
     expect(sessions(b)[0].body).toMatchObject({ idToken: 'id-token' });
     expect(source.read).toBe(1);
     expect(window.location.pathname).toBe('/schedules');
+  });
+
+  it('back, the first frame while the cookie is still asked about: “로그인하는 중…”, never “checking” (Gemini review)', async () => {
+    leftFrom('/schedules');
+    let answer!: () => void;
+    const gate = new Promise<void>((r) => { answer = r; });
+    cleanup();
+    resetSignInReturn();
+    window.history.replaceState(null, '', '/schedules');
+    const b = backend({ signedIn: false });
+    const slow = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/sessions/csrf')) await gate;
+      return b.fetcher(input, init);
+    }) as typeof fetch;
+    renderApp({ fetcher: slow, tokenSource: google() });
+    expect(screen.getByText('로그인하는 중…')).toBeTruthy();
+    expect(screen.queryByText('로그인 상태를 확인하는 중…')).toBeNull();
+    await act(async () => { answer(); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(sessions(b)).toHaveLength(1);
+  });
+
+  it('another tab signs in while the page comes back: that session, no second one (it would sign the other out)', async () => {
+    leftFrom('/schedules');
+    let answer!: (a: GoogleAccount) => void;
+    const source = google({ back: () => new Promise((r) => { answer = r; }) });
+    const { b } = load('/schedules', { source });
+    await screen.findByText('로그인하는 중…');
+    await waitFor(() => expect(source.read).toBe(1));
+    b.state.signedIn = true; // the other tab's session: this browser's cookie now
+    await act(async () => { answer(ACCOUNT); });
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(sessions(b)).toEqual([]);
+  });
+
+  it('back somewhere else than it left from: the address is put right', async () => {
+    leftFrom('/groups');
+    load('/schedules');
+    await screen.findByRole('navigation', { name: '관리 메뉴' });
+    expect(window.location.pathname).toBe('/groups');
+  });
+
+  it('a way back to another site is not one: the sign-in page as usual, nothing read or sent', async () => {
+    leftFrom('/\\evil.example');
+    const { b, source } = load('/login');
+    expect(await screen.findByRole('button', { name: 'Google로 계속하기' })).toBeTruthy();
+    expect(source.read).toBe(0);
+    expect(sessions(b)).toEqual([]);
+    expect(window.location.pathname).toBe('/login');
   });
 
   it('in StrictMode (development mounts every effect twice) still one read and one session request', async () => {

@@ -130,7 +130,8 @@ export function AppRoutes() {
           {route?.public ? (
             <Suspense fallback={null}><route.Page route={route} /></Suspense>
           ) : session.state.status === 'checking'
-            ? <p className="muted center-note" role="status">{t('web.checkingSession')}</p>
+            // Back from Google's sign-in, the wait is the sign-in itself (not “checking”).
+            ? <p className="muted center-note" role="status">{t(session.arriving ? 'web.signingIn' : 'web.checkingSession')}</p>
             : <LoginPage />}
         </PublicShell>
       </ShellStatusContext.Provider>

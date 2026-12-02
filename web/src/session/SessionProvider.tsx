@@ -131,7 +131,9 @@ const SIGN_IN_CODES: Record<string, StringKey> = {
 export const SESSION_REPLACED = { code: 'SESSION_REVOKED', reason: 'REPLACED_BY_NEW_WEB_SESSION' } as const;
 export const isReplaced = (e: { code?: string; reason?: string | null } | undefined) => e?.code === SESSION_REPLACED.code && e.reason === SESSION_REPLACED.reason;
 
-type Exchanged = { profile: Profile; replaced?: ReplacedBrowsers | null } | { notice: StringKey | null } | { signup: { idToken: string; suggestedName: string } };
+/** `adopted`: this browser was signed in meanwhile (another tab): its session, no new one made here. */
+type Exchanged = { profile: Profile; replaced?: ReplacedBrowsers | null; adopted?: boolean } | { notice: StringKey | null }
+  | { signup: { idToken: string; suggestedName: string } };
 
 /** What the browser says about the person's formats, for a new account (changed later in the app's settings). */
 function browserPreferences(lang: string) {
@@ -355,13 +357,23 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    * [account]: the popup by default, or the account back from Google's page; [notices]: what a failure shows.
    */
   const exchangeOnce = useCallback(async (account: () => Promise<GoogleAccount> = () => source.googleAccount(),
-    notices = FAILURE_NOTICE): Promise<Exchanged> => {
+    notices = FAILURE_NOTICE, recheck = false): Promise<Exchanged> => {
     let idToken: string;
     let googleName: string | null;
     try {
       ({ idToken, displayName: googleName } = await account());
     } catch (error) {
       return { notice: error instanceof SignInError ? notices[error.reason] : 'web.signInFailed' };
+    }
+    if (recheck) {
+      // Signed in meanwhile (another tab, while Google was asked or the page came back): that session, not a new one — a new
+      // one would sign the other out (free plan: one web sign-in). Not for “sign in again”, which means to make one.
+      const current = stateRef.current;
+      if (current.status === 'signedIn') return { profile: current.profile, adopted: true };
+      if (await api.refreshCsrf()) {
+        const profile = await loadOwnProfile();
+        if (profile.ok) return { profile: profile.value, adopted: true };
+      }
     }
     const session = await api.signIn(idToken, sentBrowserName());
     if (!session.ok) {
@@ -370,12 +382,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       return { notice: SIGN_IN_CODES[code] ?? (code === NO_ANSWER && !isOnline() ? 'offline.login' : 'web.signInFailed') };
     }
     return finishSignIn(session.value);
-  }, [api, finishSignIn, source]);
+  }, [api, finishSignIn, loadOwnProfile, source]);
 
   /** The exchange: its own requests do not ask to sign in again (`/sessions/web`, the profile with `relogin: false`). */
-  const exchange = useCallback(async (account?: () => Promise<GoogleAccount>, notices?: typeof FAILURE_NOTICE): Promise<Exchanged> => {
+  const exchange = useCallback(async (account?: () => Promise<GoogleAccount>, notices?: typeof FAILURE_NOTICE, recheck?: boolean): Promise<Exchanged> => {
     if (!isOnline()) return { notice: 'offline.login' };
-    return exchangeOnce(account, notices);
+    return exchangeOnce(account, notices, recheck);
   }, [exchangeOnce]);
 
   /** One sign-in at a time: a key press while busy, the way back while a press is answered (Gemini review). */
@@ -386,12 +398,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     setBusy(true);
     setNotice(null);
     try {
-      const result = await exchange(account, notices);
+      const result = await exchange(account, notices, true);
       if ('profile' in result) {
         setAccountKey(result.profile.userId);
         setReplaced(result.replaced ?? null);
         setState({ status: 'signedIn', profile: result.profile });
-        welcome.current(result.profile.userId, null);
+        if (!result.adopted) welcome.current(result.profile.userId, null); // an adopted session was told by its own tab
         return true;
       }
       if ('signup' in result) {

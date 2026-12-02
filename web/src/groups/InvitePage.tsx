@@ -11,11 +11,9 @@ import { navigate } from '../router/router';
 import { useLoad } from '../schedules/data';
 import { SignInForm, SignupPanel } from '../session/LoginPage';
 import { useSession } from '../session/SessionProvider';
-import { forgetInviteToken, heldInviteToken, holdInviteToken } from './inviteToken';
+import { forgetInviteToken, heldInviteToken, holdInviteToken, INVITE_TOKEN } from './inviteToken';
 import { Orb } from './Orb';
 
-/** The token of `https://larmu.app/invite#<token>`: only in the fragment (never sent in a URL or logged, m4-api-gap 2.3). */
-const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 
 /** Why a preview failed, without the next step (the problem screen says that on its own line). */
 const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFoundWhy', 410: 'web.inv.goneWhy', 429: 'web.inv.tooMany' };
@@ -32,7 +30,7 @@ function takeInviteToken(): string | 'none' | 'bad' {
   const fromHash = window.location.hash.replace(/^#/, '');
   if (fromHash) {
     window.history.replaceState(window.history.state, '', '/invite'); // before anything (Google sign-in) can read the address
-    holdInviteToken(TOKEN.test(fromHash) ? fromHash : null);
+    holdInviteToken(INVITE_TOKEN.test(fromHash) ? fromHash : null);
     return heldInviteToken() ?? 'bad';
   }
   return heldInviteToken() ?? 'none';

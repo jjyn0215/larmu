@@ -1,6 +1,7 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { IconName } from '../components/Icon';
 import type { StringKey } from '../i18n/strings';
+import { sitePath } from '../router/sitePath';
 
 export type RouteId = 'schedules' | 'groups' | 'devices' | 'account' | 'invite' | 'catalog';
 
@@ -54,10 +55,8 @@ export const LOGIN = '/login';
  */
 export function nextAfterLogin(search: string): string {
   const next = new URLSearchParams(search).get('next');
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return HOME;
-  let url: URL;
-  try { url = new URL(next, 'https://larmu.invalid'); } catch { return HOME; }
-  if (url.origin !== 'https://larmu.invalid') return HOME;
+  const url = next ? sitePath(next) : null;
+  if (!url) return HOME;
   const route = matchRoute(url.pathname);
   return route && !route.public ? route.path : HOME;
 }
