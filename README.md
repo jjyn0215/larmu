@@ -789,6 +789,12 @@ redroid API35와 공식 에뮬레이터 API29/31/32/33/34/35에서 통과. Direc
   **현재 oracle-test3 운영 백업은 일일 pg_dump뿐이라 RPO ≤5분(NFR-005)을 충족하지 못한다**(PITR은 OCI 자격증명 후 전환, compose.oracle.yaml 주석).
 - Android: outbox 전송은 `sync/LedgerOutboxStore` + `:shared:client` `OutboxSender`(kind→API 경로·응답 판정, P9), FCM data→shared 디코드/검증→엔진은 `sync/ServerContract.kt`(`PushMessageAdapter`).
   HTTP 전송·FCM 서비스·로그인은 M4.
+  - **울림 행동 즉시 전송(2026-12-02 실기기)**: 울림 화면·볼륨 키·알림 버튼의 해제/스누즈는 기록 직후 보낸다(`net/ActionSend.kt`) — 이 프로세스에서 바로 한 번,
+    그리고 네트워크 조건 WorkManager(`ActionSendWorker`, Android 12+ expedited, 그 아래는 일반 작업이라 FGS 없음)가 열린 ACTION 행이 남는 동안 그 행의 backoff에 맞춰
+    다시(한 실행 90초 안에서 20초 이내면 기다려 보내고, 아니면 WorkManager backoff 30초부터, 최대 10회). 첫 잠금 해제 전 행동은 USER_UNLOCKED 병합 뒤 같은 길로.
+    이전에는 앱이 앞으로 오거나 FCM 콜백이 올 때만 보내서 잠금 화면 해제가 46초 늦게 갔고 같은 계정의 다른 기기가 계속 울렸다.
+    서버는 행동 커밋 시 내 다른 Android 기기에 푸시를 넣는다: 최근 RINGING 실행 보고가 있는 기기에 HIGH STOP, 없으면 NORMAL MEMBER_STATE_CHANGED(`OwnDevicesStopTest`).
+    Android는 아직 실행 보고(PRD 7.3: 시작·상태 변경·울리는 동안 20초)를 보내지 않아 지금은 항상 NORMAL 쪽이다(보고 과제).
 - Firebase 개발 프로젝트 `letsalarm-dev`(Android `app.larmu`·`app.larmu.debug`(debug SHA-1·SHA-256, 2026-10-22 등록), 구 `dev.letsalarm.android`·`.debug`는 D4에 따라 유지, Web 앱). 설정 파일은 `~/.config/letsalarm/firebase/`(600)와
   gitignore된 `androidApp/src/debug/google-services.json`. Google 로그인 공급자는 2026-10-19 CLI(`firebase deploy --only auth`)로 활성화했고 FCM API(`fcm.googleapis.com`)는
   켜져 있다. 설정 파일을 다시 받아 `oauth_client`가 생겼다(m3-verification 4.1). 서비스 계정 키는 확보했다(로컬 `~/.config/letsalarm/firebase-admin-letsalarm-dev.json`, VM `~/letsalarm/firebase.env`, 둘 다 600).
