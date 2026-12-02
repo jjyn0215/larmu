@@ -870,6 +870,60 @@ class EngineCoreTest {
     }
 
     private fun consent() = rig.ledger.loadConsent(rig.session().ns, groupAlarm, rig.session().userId)!!
+
+    private fun sentScope(occurrenceId: String, at: Instant): ActionScope? = rig.ledger.due(rig.session().ns, at).singleOrNull { it.kind == "ACTION" && it.aggregate_id == occurrenceId }
+        ?.let { ProtocolJson.strict.decodeFromString(OccurrenceActionRequest.serializer(), it.payload).requestedScope }
+
+    /**
+     * PRD 4·6.4 개정 10: a group dismiss from the ringing screen stops here and is recorded at once, only its send held; 나만
+     * narrows the same action to SELF before it is due, and once due it goes as set and can no longer be taken back.
+     */
+    @Test fun aGroupActionFromTheScreenIsHeldAndJustMeNarrowsItBeforeItIsSent() {
+        val s = rig.session()
+        rig.ledger.saveConsent(s.ns, LocalConsent(joinedGroup().copy(dismissScope = ActionScope.CONSENTED_GROUP)))
+        val today = occ(groupAlarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        at("2026-10-20T07:01")
+        val tapped = rig.clock.now
+        assertEquals(tapped + EngineCore.GROUP_HOLD, assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.DISMISS, holdGroup = true)).heldUntil)
+        assertFalse(rig.ringing.active.containsKey(today), "quiet here at once")
+        assertEquals(MemberStatus.DISMISSED, member(today)!!.status(rig.clock.now))
+        assertNull(sentScope(today, rig.clock.now), "the send waits")
+        to(tapped + 5.seconds)
+        assertTrue(rig.core.narrowHeld(today))
+        assertEquals(ActionScope.SELF_DEVICES, sentScope(today, tapped + EngineCore.GROUP_HOLD), "the same action, now to my devices only")
+        assertEquals(ActionScope.SELF_DEVICES, member(today)!!.journal.single().scope)
+
+        // Tomorrow nothing is pressed: due after the hold as set, and no longer narrowed.
+        val tomorrow = occ(groupAlarm, "2026-10-21T07:00")
+        at("2026-10-21T07:00")
+        fire(tomorrow, TriggerKind.PLANNED)
+        at("2026-10-21T07:01")
+        val held = assertIs<ActionResult.Applied>(rig.core.localAction(tomorrow, ActionType.DISMISS, holdGroup = true)).heldUntil!!
+        to(held)
+        assertFalse(rig.core.narrowHeld(tomorrow), "due: the sender's now")
+        assertEquals(ActionScope.CONSENTED_GROUP, sentScope(tomorrow, rig.clock.now))
+    }
+
+    /** Not held: a notification button (no screen to take it back on), and anything that does not go to the group. */
+    @Test fun onlyAGroupActionFromTheScreenIsHeld() {
+        val s = rig.session()
+        rig.ledger.saveConsent(s.ns, LocalConsent(joinedGroup().copy(dismissScope = ActionScope.CONSENTED_GROUP)))
+        val today = occ(groupAlarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        at("2026-10-20T07:01")
+        assertNull(assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.DISMISS)).heldUntil, "a notification button")
+        assertEquals(ActionScope.CONSENTED_GROUP, sentScope(today, rig.clock.now), "sent as set at once")
+        val alarm = create()
+        val mine = occ(alarm, "2026-10-21T07:00")
+        at("2026-10-21T07:00")
+        fire(mine, TriggerKind.PLANNED)
+        assertNull(assertIs<ActionResult.Applied>(rig.core.localAction(mine, ActionType.DISMISS, holdGroup = true)).heldUntil, "a personal alarm")
+        assertFalse(rig.core.narrowHeld(mine))
+    }
+
     private fun summary() = rig.core.alarmSummaries()!!.single { it.definition.id == groupAlarm }
 
     /** FR-008: leaving takes effect here at once, offline too — the ring stops, nothing stays armed, both consents go. */

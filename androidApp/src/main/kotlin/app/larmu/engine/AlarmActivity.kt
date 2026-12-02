@@ -37,6 +37,7 @@ import app.larmu.ui.platform.rememberAndroidConnectivity
 import app.larmu.ui.platform.rememberAndroidGlassCapability
 import app.larmu.ui.platform.rememberSystemReduceMotion
 import app.larmu.ui.ring.RingItem
+import app.larmu.ui.ring.RingHold
 import app.larmu.ui.ring.RingScreen
 import app.larmu.ui.ring.RingFeedback
 import app.larmu.ui.ring.ringFeedback
@@ -70,6 +71,10 @@ import kotlinx.datetime.toLocalDateTime
 class AlarmActivity : ComponentActivity() {
     private val session = RingSession()
     private var notice by mutableStateOf<String?>(null)
+    /** A group action just taken here, its send held for 나만 (PRD 4·6.4 개정 10); the screen stays until it ends. */
+    private var held by mutableStateOf<RingHold?>(null)
+    /** `app.ring.notSent`, read while a ring was on screen: the toast once 나만 took the group send back. */
+    private var notSentText: String? = null
     private var noticeId = 0
     private var backNotice: String? = null
     /** What the volume keys do to the ring on top (A8, set in 계정·설정): its snooze (when it may) and its dismiss. */
@@ -151,7 +156,13 @@ class AlarmActivity : ComponentActivity() {
                     delay(1_000)
                 }
             }
-            LaunchedEffect(rings.isEmpty()) { if (rings.isEmpty()) leave() }
+            // A held group action keeps the screen until its seconds are over (or 나만), then it closes as before.
+            LaunchedEffect(rings.isEmpty(), held == null) { if (rings.isEmpty() && held == null) leave() }
+            LaunchedEffect(held) {
+                val h = held ?: return@LaunchedEffect
+                delay((h.until - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0))
+                if (held === h) held = null
+            }
             val details = remember { mutableStateMapOf<String, EngineCore.RingDetails>() }
             // Read again for every new ring cycle (a snooze that rings again counts one more) and once unlocked (the name).
             val keys = rings.map { "${it.request.occurrenceId}/${it.request.cycleId}/$locked" }
@@ -172,6 +183,22 @@ class AlarmActivity : ComponentActivity() {
                     val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked) }
                     val feedback = items.firstOrNull()?.let { ringFeedback(it, online, next = items.getOrNull(1)) }
                     backNotice = feedback?.back
+                    feedback?.notSent?.let { notSentText = it }
+                    /**
+                     * The ring's dismiss or snooze ([minutes] chosen on the screen). One that goes to the group is held: the screen
+                     * shows its seconds and 나만 (the engine records it at once and holds only the send, [EngineCore.localAction]).
+                     */
+                    fun take(ring: RingItem, type: ActionType, minutes: Int?) {
+                        val scope = if (type == ActionType.DISMISS) ring.dismissScope else ring.snoozeScope
+                        val group = ring.kind == RingItem.Kind.GROUP && scope == ActionScope.CONSENTED_GROUP
+                        val said = if (type == ActionType.DISMISS) feedback?.dismissed else feedback?.snoozed?.invoke(minutes ?: ring.snoozeMinutes)
+                        val hold = if (group) RingHold(ring, type, minutes ?: ring.snoozeMinutes, Clock.System.now() + HOLD_SHOWN, online) else null
+                        if (hold != null) held = hold
+                        act(ring, said, feedback, last = items.size == 1, onResult = { result ->
+                            // Not held after all (consent just revoked, before the first unlock, rejected): nothing to take back.
+                            if (hold != null && (result as? ActionResult.Applied)?.heldUntil == null) runOnUiThread { if (held === hold) held = null }
+                        }) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, type, minutes, holdGroup = group) }
+                    }
                     // The P2 direct_boot probe checks this before the first unlock: shared strings read from APK assets (A5).
                     LaunchedEffect(feedback?.back.isNullOrBlank()) {
                         if (feedback != null) AndroidEngineLog.event("ALARM_UI_STRINGS", mapOf("sharedStrings" to feedback.back.isNotBlank(),
@@ -183,22 +210,21 @@ class AlarmActivity : ComponentActivity() {
                             val canSnooze = ring.snoozeAllowed && ring.snoozesUsed < MemberActionGate.MAX_TOTAL_SNOOZES
                             KeyActions(
                                 ring.occurrenceId,
-                                if (canSnooze) ({
-                                    val minutes = chosenMinutes[ring.occurrenceId] ?: ring.snoozeMinutes
-                                    act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, ActionType.SNOOZE, minutes) }
-                                }) else null,
-                                { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, ActionType.DISMISS) } },
+                                if (canSnooze) ({ take(ring, ActionType.SNOOZE, chosenMinutes[ring.occurrenceId] ?: ring.snoozeMinutes) }) else null,
+                                { take(ring, ActionType.DISMISS, null) },
                             )
                         }
                     }
                     LarmuRoot {
                         RingScreen(
                             items, locked,
-                            onDismiss = { act(it, feedback?.dismissed, feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, it.occurrenceId, ActionType.DISMISS) } },
-                            onSnooze = { ring, minutes -> act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, ActionType.SNOOZE, minutes) } },
+                            onDismiss = { take(it, ActionType.DISMISS, null) },
+                            onSnooze = { ring, minutes -> take(ring, ActionType.SNOOZE, minutes) },
                             notice = notice,
                             snoozeSteps = Participation.SNOOZE_STEPS,
                             onSnoozeMinutes = { ring, minutes -> chosenMinutes[ring.occurrenceId] = minutes },
+                            held = held,
+                            onJustMe = ::justMe,
                         )
                     }
                 }
@@ -221,12 +247,29 @@ class AlarmActivity : ComponentActivity() {
     }
 
     /** [last]: nothing else rings here, so the screen closes after it and [said] is the toast; else which one still rings. */
-    private fun act(ring: RingItem, said: String?, feedback: RingFeedback?, last: Boolean, action: (EngineCore) -> ActionResult) {
+    private fun act(ring: RingItem, said: String?, feedback: RingFeedback?, last: Boolean, onResult: (ActionResult) -> Unit = {}, action: (EngineCore) -> ActionResult) {
         val request = RingingRegistry.get(ring.occurrenceId)?.request
         session.acted(request?.alarmId, said, last, feedback?.nextStill, vibrateOnly = request?.mode == RingingMode.VIBRATE_ONLY)?.let(::show)
         EngineHost.get(this).submit { core ->
             val result = action(core)
             if (result is ActionResult.Rejected) AndroidEngineLog.event("ALARM_UI_REJECTED", mapOf("reason" to result.reason))
+            onResult(result)
+        }
+    }
+
+    /**
+     * 나만 on a held group action: the engine narrows it to this user's devices if it was not sent yet (it is the same action,
+     * already recorded). The hold ends once the engine has answered, so the closing toast says what really happened.
+     */
+    private fun justMe() {
+        val h = held ?: return
+        EngineHost.get(this).submit { core ->
+            val narrowed = core.narrowHeld(h.ring.occurrenceId)
+            AndroidEngineLog.event("ALARM_UI_JUST_ME", mapOf("narrowed" to narrowed))
+            runOnUiThread {
+                if (narrowed) session.narrowed(notSentText)
+                if (held === h) held = null
+            }
         }
     }
 
@@ -244,6 +287,9 @@ class AlarmActivity : ComponentActivity() {
     }
 
     companion object {
+        /** The seconds the screen counts for 나만; the engine holds the send a second longer ([EngineCore.GROUP_HOLD]). */
+        private val HOLD_SHOWN = kotlin.time.Duration.parse("5s")
+
         /** After a volume key acted, presses this soon after do nothing (a quick double press is one). */
         private const val KEY_QUIET_MS = 1_000L
 
@@ -272,6 +318,11 @@ internal class RingSession {
     /** What to say once nothing rings any more: that action's toast. */
     var farewell: String? = null
         private set
+
+    /** 나만 took a held group send back: the closing toast says nothing went to the group (when this was the last action). */
+    fun narrowed(said: String?) {
+        if (actedOn != null && said != null) farewell = said
+    }
 
     /** Returns the line to show now (another still rings), or null when the screen closes with [said]. */
     fun acted(alarmId: String?, said: String?, last: Boolean, nextStill: String?, vibrateOnly: Boolean = false): String? {

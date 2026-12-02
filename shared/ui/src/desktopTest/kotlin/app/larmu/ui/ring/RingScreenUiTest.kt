@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runSkikoComposeUiTest
@@ -58,13 +59,14 @@ class RingScreenUiTest {
         fontScale: Float = 1f,
         height: Float = 1600f,
         snoozeSteps: List<Int>? = null,
+        held: RingHold? = null,
         block: SkikoComposeUiTest.(Taps) -> Unit,
     ) = runSkikoComposeUiTest(size = Size(720f, height), density = Density(2f, fontScale)) {
         val taps = Taps()
         setContent {
             TestScreen(reduceMotion = true, ports = remember { PreviewPorts(localeFormat = PreviewLocaleFormat(h24 = h24)) }) {
                 RingScreen(rings, locked, onDismiss = { taps.log += "dismiss:${it.occurrenceId}" }, onSnooze = { r, min -> taps.log += "snooze:${r.occurrenceId}:$min" },
-                    snoozeSteps = snoozeSteps, clock = clock)
+                    snoozeSteps = snoozeSteps, held = held, onJustMe = { taps.log += "justMe" }, clock = clock)
             }
         }
         waitForIdle()
@@ -181,6 +183,33 @@ class RingScreenUiTest {
         }
         ring(listOf(wake.copy(expiresAt = clock.now() + kotlin.time.Duration.parse("30s"))), snoozeSteps = steps) {
             assertTrue(has("더 미룰 수 없어요"), "not even a minute left")
+        }
+    }
+
+    /** PRD 4 개정 10: a group action just taken — quiet here, its seconds, what it reaches and 나만; locked, “as set”. */
+    @Test fun aHeldGroupActionShowsItsSecondsAndJustMe() = withLocale("ko") {
+        val until = clock.now() + kotlin.time.Duration.parse("4s")
+        ring(emptyList(), held = RingHold(study, app.larmu.shared.domain.ActionType.DISMISS, 5, until, online = true)) { taps ->
+            assertTrue(has("07:00") && has("껐어요") && has("4초 뒤 스터디 모임의 동의한 멤버도 꺼져요"))
+            assertTrue(named("4초 뒤 보내요").isNotEmpty(), "the countdown is read as such")
+            assertFalse(has("5분 뒤 다시") || named("끄기").isNotEmpty(), "nothing rings: no stop, no snooze")
+            onNodeWithText("나만 끄기").performClick()
+            waitForIdle()
+            assertEquals(listOf("justMe"), taps.log)
+        }
+        ring(emptyList(), held = RingHold(study, app.larmu.shared.domain.ActionType.SNOOZE, 10, until, online = false)) {
+            assertTrue(has("10분 뒤 다시 울려요") && has("연결되면 동의한 멤버에게도 보내요. 2분이 지나면 보내지 않아요") && has("나만 미루기"))
+        }
+        ring(emptyList(), locked = true, held = RingHold(study.copy(title = null), app.larmu.shared.domain.ActionType.DISMISS, 5, until, online = true)) {
+            assertTrue(has("알람") && has("4초 뒤 설정대로 보내요"))
+            assertFalse(has("스터디 모임") || has("스터디 기상"), "no group before unlock")
+        }
+        // Another still rings: a band over it, with 나만.
+        ring(listOf(gym), held = RingHold(study, app.larmu.shared.domain.ActionType.DISMISS, 5, until, online = true)) { taps ->
+            assertTrue(has("스터디 기상 껐어요") && has("운동") && named("끄기").isNotEmpty())
+            onNodeWithText("나만").performClick()
+            waitForIdle()
+            assertEquals(listOf("justMe"), taps.log)
         }
     }
 

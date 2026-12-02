@@ -143,11 +143,20 @@ class RingUxShots {
         val steps = listOf(1, 2, 3, 4, 5, 10, 15, 20, 25, 30)
         val date = kotlinx.datetime.LocalDate(2026, 10, 24)
         fun real(name: String, rings: List<RingItem>, locked: Boolean = false, stage: SkyStage = SkyStage.DAWN, lang: String = "ko", fontScale: Float = 1f,
-                 h24: Boolean = true, at: Instant = now) =
+                 h24: Boolean = true, at: Instant = now, held: app.larmu.ui.ring.RingHold? = null) =
             shot("impl/$name", lang = lang, fontScale = fontScale, h24 = h24, stage = stage, scrolled = if (fontScale > 1f) "impl/$name-end" else null) {
                 app.larmu.ui.ring.RingScreen(rings.map { it.copy(date = date) }, locked, onDismiss = {}, onSnooze = { _, _ -> }, snoozeSteps = steps,
-                    clock = object : kotlinx.datetime.Clock { override fun now() = at })
+                    held = held?.let { it.copy(ring = it.ring.copy(date = date)) }, clock = object : kotlinx.datetime.Clock { override fun now() = at })
             }
+        fun hold(ring: RingItem, type: ActionType = ActionType.DISMISS, online: Boolean = true) =
+            app.larmu.ui.ring.RingHold(ring, type, ring.snoozeMinutes, now + Duration.parse("4s"), online)
+        real("10-held-group", emptyList(), held = hold(study))
+        real("11-held-offline", emptyList(), held = hold(study, online = false))
+        real("12-held-locked", emptyList(), locked = true, held = hold(study.copy(title = null)))
+        real("13-held-snooze", emptyList(), held = hold(study, ActionType.SNOOZE))
+        real("14-held-band", listOf(gym), held = hold(study))
+        real("15-held-en-200pct", emptyList(), held = hold(study.copy(time = LocalTime(19, 30), title = "Study wake-up", groupName = "Study group")),
+            stage = SkyStage.DUSK, lang = "en", fontScale = 2f, h24 = false)
         real("01-personal", listOf(wake))
         real("02-group", listOf(study))
         real("04-locked-group", listOf(study.copy(title = null)), locked = true)

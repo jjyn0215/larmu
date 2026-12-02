@@ -6,6 +6,7 @@ import app.larmu.shared.domain.ActionScope
 import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_ring_backBlocked
+import app.larmu.ui.resources.app_ring_notSent
 import app.larmu.ui.resources.ring_generic
 import app.larmu.ui.resources.toast_groupOfflineStop
 import app.larmu.ui.resources.toast_groupSending
@@ -17,10 +18,11 @@ import org.jetbrains.compose.resources.stringResource
  * platform shows it as the screen closes. Only what bears on the next step is said (copy-diet 1): a plain dismiss says
  * nothing ([dismissed] null), a group action says where it went or that it waits for a connection. [snoozed] is a function of
  * the minutes chosen on the screen. [back]: back does not close the screen (`app.ring.backBlocked`). [nextStill]: when
- * another still rings, the line to show instead (`ring.nextStill`, A5 review L2); null when this is the last.
+ * another still rings, the line to show instead (`ring.nextStill`, A5 review L2); null when this is the last. [notSent]: the
+ * closing line once 나만 took a held group send back (PRD 4 개정 10).
  */
 @Immutable
-data class RingFeedback(val dismissed: String?, val snoozed: (Int) -> String, val back: String, val nextStill: String? = null)
+data class RingFeedback(val dismissed: String?, val snoozed: (Int) -> String, val back: String, val nextStill: String? = null, val notSent: String? = null)
 
 /** For [ring] on top, [online] for the group variants, [next] the one that takes its place. */
 @Composable
@@ -42,5 +44,5 @@ fun ringFeedback(ring: RingItem, online: Boolean, next: RingItem? = null): RingF
     }
     val nextStill = next?.let { LarmuText.ring_nextStill(name = it.title ?: stringResource(Res.string.ring_generic)).resolve() }
     return RingFeedback(dismissed, { min -> snoozedByMinutes[min] ?: snoozedByMinutes.getValue(ring.snoozeMinutes.coerceIn(1, 30)) },
-        stringResource(Res.string.app_ring_backBlocked), nextStill)
+        stringResource(Res.string.app_ring_backBlocked), nextStill, stringResource(Res.string.app_ring_notSent))
 }

@@ -1,6 +1,16 @@
 package app.larmu.ui.ring
 
 import androidx.compose.foundation.Canvas
+import app.larmu.ui.resources.app_ring_justMeStop
+import app.larmu.ui.resources.app_ring_justMeSnooze
+import app.larmu.ui.resources.app_ring_justMe
+import app.larmu.ui.resources.app_ring_heldStopped
+import app.larmu.ui.resources.app_ring_heldOffline
+import app.larmu.ui.components.LarmuButton
+import app.larmu.ui.components.ButtonKind
+import app.larmu.shared.domain.ActionType
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -129,12 +139,21 @@ data class RingItem(
 }
 
 /**
+ * A group action just taken here (PRD 4·6.4 개정 10): the sound is off, the send waits until [until] for 나만. [type] and
+ * [minutes] say what was done, [online] whether it can go now.
+ */
+@Immutable
+data class RingHold(val ring: RingItem, val type: ActionType, val minutes: Int, val until: Instant, val online: Boolean)
+
+/**
  * 울림 (design/ring-ux D, user decision 2026-12-02): the name small, the time in one heavy line, the date, on this hour's sky
  * softened as if blurred; a round 끄기 two thirds down; at the bottom one pill, N분 뒤 다시 (with −/+ when [snoozeSteps] is
  * given); the snoozes left under it only once one is used, 더 미룰 수 없어요 in its place when none is left. Nothing about
  * scope here: a group send is dealt with after the tap. Several ringing show one at a time with 이어서 {time} {name} on top
  * and the next takes its place. [locked]: the generic name and no group name. 울리는 중 is the window title for TalkBack
- * only, the auto-stop is read on the time (never every second). [notice]: one line over the pill for a moment.
+ * only, the auto-stop is read on the time (never every second). [notice]: one line over the pill for a moment. [held]: a
+ * group action just taken — alone it takes the screen (the circle counts the seconds, the pill is 나만 끄기 / 나만 미루기,
+ * [onJustMe]); with another still ringing it is a band over that one.
  */
 @Composable
 fun RingScreen(
@@ -145,10 +164,10 @@ fun RingScreen(
     notice: String? = null,
     snoozeSteps: List<Int>? = null,
     onSnoozeMinutes: (RingItem, Int) -> Unit = { _, _ -> },
+    held: RingHold? = null,
+    onJustMe: () -> Unit = {},
     clock: Clock = Clock.System,
 ) {
-    val ring = rings.firstOrNull() ?: return
-    val next = rings.getOrNull(1)
     var now by remember { mutableStateOf(clock.now()) }
     LaunchedEffect(clock) {
         while (true) {
@@ -156,6 +175,11 @@ fun RingScreen(
             delay(1_000)
         }
     }
+    val ring = rings.firstOrNull() ?: run {
+        if (held != null) HeldScreen(held, locked, now, onJustMe)
+        return
+    }
+    val next = rings.getOrNull(1)
     // This snooze only (PRD 3.1 개정 10): starts at the alarm's length each cycle, the setting is not changed. Only lengths
     // that end before the occurrence closes are offered; the choice steps down when time runs short.
     val fits = snoozeSteps?.filter { m -> ring.expiresAt == null || now + m.minutes < ring.expiresAt }
@@ -178,8 +202,11 @@ fun RingScreen(
                     .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = bottom + 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (next != null) {
-                    UpNext(next, locked)
+                if (next != null || held != null) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        held?.let { HeldBand(it, locked, now, onJustMe) }
+                        next?.let { UpNext(it, locked) }
+                    }
                     Spacer(Modifier.height(28.dp))
                 } else {
                     Spacer(Modifier.height(56.dp))
@@ -197,6 +224,92 @@ fun RingScreen(
                 }
             }
         }
+    }
+}
+
+/** Whole seconds left of a hold (the screen counts 5). */
+private fun RingHold.secondsLeft(now: Instant): Int = (((until - now).inWholeMilliseconds + 999) / 1000).toInt().coerceIn(0, HOLD_SECONDS)
+
+private const val HOLD_SECONDS = 5
+
+/** What a held action reaches, in one line: the group by name, offline the 2-minute rule; locked or nameless, “as set”. */
+@Composable
+private fun heldLine(held: RingHold, locked: Boolean, s: Int): String = when {
+    locked || held.ring.groupName == null -> LarmuText.app_ring_heldAsSet(s = s).resolve()
+    !held.online -> stringResource(Res.string.app_ring_heldOffline)
+    held.type == ActionType.DISMISS -> LarmuText.app_ring_heldStop(s = s, group = held.ring.groupName).resolve()
+    else -> LarmuText.app_ring_heldSnooze(s = s, group = held.ring.groupName).resolve()
+}
+
+/**
+ * A group action held with nothing else ringing: the same time block, the circle counting the seconds down, what was done and
+ * what it reaches, and the pill as 나만 끄기 / 나만 미루기.
+ */
+@Composable
+private fun HeldScreen(held: RingHold, locked: Boolean, now: Instant, onJustMe: () -> Unit) {
+    val type = LocalAppTypography.current
+    val c = LocalAppColors.current
+    val s = held.secondsLeft(now)
+    val ringing = stringResource(Res.string.ring_ringing)
+    val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
+    Box(Modifier.fillMaxSize().semantics { paneTitle = ringing }) {
+        Spacer(Modifier.fillMaxSize().softSky())
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = bottom + 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(56.dp))
+                TimeBlock(held.ring, locked, now)
+                Spacer(Modifier.weight(1f).heightIn(min = 32.dp))
+                val counting = LarmuText.app_ring_sendsIn(s = s).resolve()
+                Box(Modifier.size(STOP).clearAndSetSemantics { contentDescription = counting }, contentAlignment = Alignment.Center) {
+                    val track = c.dialTrack
+                    val accent = c.accent
+                    Canvas(Modifier.fillMaxSize()) {
+                        val r = size.minDimension / 2f - 2.dp.toPx()
+                        drawCircle(track, r, style = Stroke(1.5.dp.toPx()))
+                        drawArc(accent, -90f, 360f * s / HOLD_SECONDS, false, Offset(center.x - r, center.y - r), Size(r * 2, r * 2),
+                            style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+                    }
+                    AppText("$s", style = type.titleXl.copy(fontSize = with(LocalDensity.current) { 40.dp.toSp() }, fontWeight = FontWeight(600)))
+                }
+                val title = if (held.type == ActionType.DISMISS) stringResource(Res.string.app_ring_heldStopped) else LarmuText.app_ring_heldSnoozed(min = held.minutes).resolve()
+                AppText(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = type.body.copy(fontSize = 19.sp, fontWeight = FontWeight(650)), textAlign = TextAlign.Center)
+                AppText(heldLine(held, locked, s), Modifier.padding(top = 6.dp).widthIn(max = 300.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = type.bodyS.copy(lineHeight = 1.45.em), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
+                Spacer(Modifier.weight(0.5f).heightIn(min = 24.dp))
+                val label = stringResource(if (held.type == ActionType.DISMISS) Res.string.app_ring_justMeStop else Res.string.app_ring_justMeSnooze)
+                Box(
+                    Modifier.widthIn(max = 330.dp).fillMaxWidth().heightIn(min = 64.dp).glass(Dimens.backdrop.snooze, PillShape, fill = rememberColor(c.glassStrong)).clip(PillShape)
+                        .clickable(role = Role.Button, onClick = onJustMe).padding(horizontal = 20.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val size = with(LocalDensity.current) { if (18.sp.toDp() > 24.dp) 24.dp.toSp() else 18.sp }
+                    AppText(label, style = type.body.copy(fontSize = size, fontWeight = FontWeight(650)), textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
+}
+
+/** A group action held while another rings: one band over that ring, what was done and 나만. */
+@Composable
+private fun HeldBand(held: RingHold, locked: Boolean, now: Instant, onJustMe: () -> Unit) {
+    val type = LocalAppTypography.current
+    val s = held.secondsLeft(now)
+    val name = if (locked || held.ring.title == null) stringResource(Res.string.ring_generic) else held.ring.title
+    val what = if (held.type == ActionType.DISMISS) LarmuText.app_ring_heldBannerStop(name = name).resolve() else LarmuText.app_ring_heldBannerSnooze(name = name).resolve()
+    Row(
+        Modifier.widthIn(max = 360.dp).fillMaxWidth().glass(Dimens.backdrop.glass, RoundedCornerShape(22.dp)).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 6.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            AppText(what, style = type.bodyS.copy(fontWeight = FontWeight(600)))
+            AppText(heldLine(held, locked, s), style = type.caption, color = LocalLiveColors.current.ink2)
+        }
+        LarmuButton(stringResource(Res.string.app_ring_justMe), onJustMe, kind = ButtonKind.GLASS)
     }
 }
 

@@ -105,6 +105,13 @@ VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, ?, NULL);
 selectOutboxByKey:
 SELECT * FROM outbox WHERE idempotency_key = ?;
 
+-- An occurrence's own action still held before its first send (PRD 4·6.4 개정 10: a group send waits a moment after the tap).
+selectHeldActions:
+SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ACTION' AND aggregate_id = ? AND status = 'PENDING' AND attempt = 0 AND next_attempt_at_ms > ?;
+
+narrowHeldAction:
+UPDATE outbox SET payload = ? WHERE id = ? AND status = 'PENDING' AND attempt = 0;
+
 selectOutboxById:
 SELECT * FROM outbox WHERE id = ?;
 

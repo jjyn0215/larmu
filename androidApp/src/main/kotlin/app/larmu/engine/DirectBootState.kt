@@ -92,6 +92,8 @@ data class DeEvent(
     val actionType: ActionType? = null,
     val scope: ActionScope? = null,
     val snoozeMinutes: Int? = null,
+    /** A group action's send held until then (PRD 4·6.4 개정 10); kept so a merge after a crash holds it the same. */
+    val sendAtMs: Long? = null,
 ) {
     fun toMemberEvent(): MemberEvent = when (kind) {
         DeEventKind.RING_STARTED -> MemberEvent.RingStarted(cycleId!!, ms(atMs))
@@ -102,12 +104,13 @@ data class DeEvent(
     }
 
     companion object {
-        fun of(occurrenceId: String, event: MemberEvent): DeEvent = when (event) {
+        fun of(occurrenceId: String, event: MemberEvent, sendAt: Instant? = null): DeEvent = when (event) {
             is MemberEvent.RingStarted -> DeEvent("ring:${event.cycleId}", occurrenceId, DeEventKind.RING_STARTED, event.at.toEpochMilliseconds(), cycleId = event.cycleId)
             is MemberEvent.RingTimedOut -> DeEvent("timeout:${event.cycleId}", occurrenceId, DeEventKind.RING_TIMED_OUT, event.at.toEpochMilliseconds(), cycleId = event.cycleId)
             is MemberEvent.RecoveryMissed -> DeEvent("missed:$occurrenceId", occurrenceId, DeEventKind.RECOVERY_MISSED, event.at.toEpochMilliseconds())
             is MemberEvent.LocalAction -> DeEvent("action:${event.actionId}", occurrenceId, DeEventKind.LOCAL_ACTION, event.at.toEpochMilliseconds(),
-                actionId = event.actionId, actionType = event.type, scope = event.scope, snoozeMinutes = event.snoozeMinutes)
+                actionId = event.actionId, actionType = event.type, scope = event.scope, snoozeMinutes = event.snoozeMinutes,
+                sendAtMs = sendAt?.toEpochMilliseconds())
             is MemberEvent.DismissedHere -> DeEvent("here:$occurrenceId", occurrenceId, DeEventKind.DISMISSED_HERE, event.at.toEpochMilliseconds())
             else -> throw IllegalArgumentException("only this device's own execution events are journaled in DE")
         }

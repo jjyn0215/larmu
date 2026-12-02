@@ -904,20 +904,34 @@ class LocalLedger(
 
     /**
      * The user's own dismiss/snooze: journal row and outbox row commit together or not at all, before the
-     * device stops ringing (PRD 6.4 오프라인 행동: DB 원자 기록 후 즉시 실행). A rejected action writes nothing.
+     * device stops ringing (PRD 6.4 오프라인 행동: DB 원자 기록 후 즉시 실행). A rejected action writes nothing. [sendAt]: a
+     * group action is held until then (PRD 4·6.4 개정 10) — recorded now, sent from then, narrowed by [narrowHeldAction] meanwhile.
      */
-    fun recordLocalAction(ns: String, initial: MemberOccurrence, action: MemberEvent.LocalAction, upload: OutboxItem, now: Instant): MemberReducer.Reduced =
+    fun recordLocalAction(ns: String, initial: MemberOccurrence, action: MemberEvent.LocalAction, upload: OutboxItem, now: Instant,
+                          sendAt: Instant = now): MemberReducer.Reduced =
         db.transactionWithResult {
             val current = loadMember(ns, initial.occurrenceId, initial.userId) ?: initial
             val reduced = MemberReducer.reduce(current, action)
             if (reduced.outcome == Outcome.APPLIED) {
                 writeMember(ns, reduced.state)
                 val inserted = sync.insertOutbox(ns, upload.idempotencyKey, upload.kind.name, upload.aggregateId, upload.payload,
-                    now.toEpochMilliseconds(), now.toEpochMilliseconds()).value
+                    maxOf(sendAt, now).toEpochMilliseconds(), now.toEpochMilliseconds()).value
                 check(inserted == 1L) { "duplicate idempotency key ${upload.idempotencyKey}" }
             }
             reduced
         }
+
+    /**
+     * 나만 (PRD 4 개정 10): [occurrenceId]'s own action still held before its first send goes to this user's devices only —
+     * its outbox body rewritten by [narrowed] and its journal row set to SELF_DEVICES together. False when none is held any
+     * more (sent, or due: the sender may already hold it), so a group send is never half taken back. The action ID is returned.
+     */
+    fun narrowHeldAction(ns: String, occurrenceId: String, now: Instant, narrowed: (String) -> String): String? = db.transactionWithResult {
+        val row = sync.selectHeldActions(ns, occurrenceId, now.toEpochMilliseconds()).executeAsList().maxByOrNull { it.id } ?: return@transactionWithResult null
+        sync.narrowHeldAction(narrowed(row.payload), row.id)
+        mem.narrowJournalScope(ns, row.idempotency_key)
+        row.idempotency_key
+    }
 
     // ---------------- occurrences / reconcile ----------------
 
