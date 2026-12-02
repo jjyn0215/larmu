@@ -157,7 +157,7 @@ test('sign out: the landing (a page of its own), not the sign-in page; “로그
   await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
   await page.getByRole('banner').getByRole('link', { name: '로그인' }).click();
   await expect(page).toHaveURL(/\/login\?lang=ko$/);
-  await expect(page.getByRole('button', { name: 'Google로 로그인' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Google로 계속하기' })).toBeVisible();
 });
 
 test('the top bar’s “켜기”: the devices page with the ringing setup already open', async ({ page }) => {

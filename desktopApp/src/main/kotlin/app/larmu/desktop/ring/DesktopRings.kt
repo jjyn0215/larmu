@@ -31,9 +31,10 @@ import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.platform.ProvidePlatformPorts
 import app.larmu.ui.platform.PlatformPorts
 import app.larmu.ui.resources.Res
-import app.larmu.ui.resources.ring_backBlocked
-import app.larmu.ui.resources.ring_dismiss
+import app.larmu.ui.resources.app_ring_backBlocked
+import app.larmu.ui.resources.app_ring_stop
 import app.larmu.ui.resources.ring_generic
+import app.larmu.ui.ring.RingHold
 import app.larmu.ui.ring.RingItem
 import app.larmu.ui.ring.RingScreen
 import app.larmu.ui.ring.ringFeedback
@@ -76,6 +77,12 @@ class DesktopRings(
     useNotifications: Boolean = true,
     /** Where the external players' copy of the tone goes (the app's runtime directory). */
     toneDir: java.nio.file.Path? = null,
+    /** After an own action: send what is due now (action-sync — the other devices stop within seconds). */
+    private val onActed: () -> Unit = {},
+    /** 나만 on a held group action: narrowed between two passes of the account's sender ([EngineCore.narrowHeld]). */
+    private val narrow: suspend (occurrenceId: String) -> Boolean = { false },
+    /** The account's group names (the ring shows its group; never on a locked screen). */
+    private val groupNames: () -> Map<String, String> = { emptyMap() },
 ) : RingPresenter, AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sound: AlarmSound = sound ?: TonePlayer(toneDir = toneDir, onLost = { soundLost() })
@@ -94,6 +101,46 @@ class DesktopRings(
     /** Raised to bring the ring window to the front (a notification's body was clicked). */
     val raise = MutableStateFlow(0)
 
+    /** A group action just taken from the window (ring-ux D): its seconds and 나만, the window stays until it is over. */
+    val held = MutableStateFlow<RingHold?>(null)
+
+    /**
+     * 끄기 or 다시 from the ring window ([minutes]: this snooze's length as chosen there; none for a dismiss). One that goes to the
+     * group is held: the window counts its seconds with 나만, the engine records it at once and holds only its send; when the
+     * hold is over it is sent. The rest is sent at once.
+     */
+    fun take(ring: RingItem, type: ActionType, minutes: Int?, online: Boolean) {
+        val group = (if (type == ActionType.DISMISS) ring.dismissScope else ring.snoozeScope) == ActionScope.CONSENTED_GROUP
+        val hold = if (group) RingHold(ring, type, minutes ?: ring.snoozeMinutes, Clock.System.now() + HOLD_SHOWN, online) else null
+        if (hold != null) held.value = hold
+        scope.launch {
+            val result = ringing().act(ring.occurrenceId, type, minutes, holdGroup = group)
+            val until = (result as? app.larmu.engine.ActionResult.Applied)?.heldUntil
+            // Not held after all (consent just revoked, rejected): nothing to count down.
+            if (hold != null && until == null) held.compareAndSet(hold, null)
+            onActed()
+            if (until != null) {
+                delay((hold!!.until - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0))
+                held.compareAndSet(hold, null)
+                delay((until - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0) + 100)
+                onActed() // the hold is over: it goes as set (or narrowed by 나만)
+            }
+        }
+    }
+
+    /** 나만 on the held action: narrowed to this user's devices if it was not sent yet, then sent at once. */
+    suspend fun justMe(): Boolean {
+        val h = held.value ?: return false
+        val narrowed = runCatching { narrow(h.ring.occurrenceId) }.getOrDefault(false)
+        host.log.event("ALARM_UI_JUST_ME", "narrowed" to narrowed)
+        if (narrowed) onActed()
+        held.compareAndSet(h, null)
+        return narrowed
+    }
+
+    /** The rings as the window shows them, with their groups' names (none when [locked]). */
+    fun items(locked: Boolean): List<RingItem> = state.value.map { it.item(locked, if (locked) emptyMap() else groupNames()) }
+
     val notifications: RingNotifications? = if (useNotifications) RingNotifications(onAction = { key, action -> onNotificationAction(key, action) }, notificationsAddress) else null
 
     /** Whether the last ring could post its notification (readiness and the log). */
@@ -105,7 +152,7 @@ class DesktopRings(
         val ring = ActiveRing(request, details, request.alarmId in tests.ids())
         state.update { list -> list.filter { it.request.occurrenceId != request.occurrenceId } + ring }
         if (request.mode.sound) {
-            val played = sound.start()
+            val played = sound.start(request.sound) // the ring's sound (sound-plan); this PC has no sound of its own to pick
             soundFailed = !played
             if (!played) host.log.event("RING_SOUND_FAILED", "occurrenceId" to request.occurrenceId)
         }
@@ -128,16 +175,16 @@ class DesktopRings(
         val time = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).time.toString().take(5)
         val actions = buildList {
             add("default" to summary)
-            add(DISMISS to getString(Res.string.ring_dismiss))
-            if (r.snoozeAllowed) add(SNOOZE to LarmuText.ring_snooze(min = r.snoozeMinutes).load())
+            add(DISMISS to getString(Res.string.app_ring_stop))
+            if (r.snoozeAllowed) add(SNOOZE to LarmuText.app_ring_again(min = r.snoozeMinutes).load())
         }
         return n.post(r.occurrenceId, summary, time, actions)
     }
 
     private fun onNotificationAction(occurrenceId: String, action: String) {
         when (action) {
-            DISMISS -> scope.launch { ringing().act(occurrenceId, ActionType.DISMISS) }
-            SNOOZE -> scope.launch { ringing().act(occurrenceId, ActionType.SNOOZE) }
+            DISMISS -> scope.launch { ringing().act(occurrenceId, ActionType.DISMISS); onActed() }
+            SNOOZE -> scope.launch { ringing().act(occurrenceId, ActionType.SNOOZE); onActed() }
             else -> raise.value++
         }
     }
@@ -151,21 +198,28 @@ class DesktopRings(
     private companion object {
         const val DISMISS = "dismiss"
         const val SNOOZE = "snooze"
+        /** The seconds the window counts (the engine holds the send a little longer, [EngineCore.GROUP_HOLD]). */
+        val HOLD_SHOWN = kotlin.time.Duration.parse("5s")
     }
 }
 
-/** The engine's ring with what the ledger adds; a locked screen shows no name (PRD 4 울림 화면 원칙). */
-fun ActiveRing.item(locked: Boolean): RingItem {
+/** The engine's ring with what the ledger adds; a locked screen shows no name nor group (PRD 4 울림 화면 원칙). */
+fun ActiveRing.item(locked: Boolean, groupNames: Map<String, String> = emptyMap()): RingItem {
     val r = request
+    val planned = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault())
     return RingItem(
         occurrenceId = r.occurrenceId,
-        time = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).time,
+        time = planned.time,
+        date = planned.date,
+        expiresAt = r.plannedAt + app.larmu.shared.domain.RingingContract.OCCURRENCE_EXPIRY,
         title = if (locked) null else details?.title ?: r.title,
+        // A group scope says it is a group alarm from the first frame (the details come later).
         kind = when {
             test -> RingItem.Kind.TEST
-            details?.group == true -> RingItem.Kind.GROUP
+            details?.group == true || r.dismissScopeGroup || r.snoozeScopeGroup -> RingItem.Kind.GROUP
             else -> RingItem.Kind.PERSONAL
         },
+        groupName = if (locked) null else details?.groupId?.let { groupNames[it] }?.takeIf { it.isNotBlank() },
         snoozeMinutes = r.snoozeMinutes,
         snoozesUsed = details?.snoozesUsed ?: 0,
         snoozeAllowed = r.snoozeAllowed,
@@ -189,14 +243,16 @@ internal fun ringWindowBounds(area: java.awt.Rectangle): Pair<DpSize, WindowPosi
 @Composable
 fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: PlatformPorts, online: StateFlow<Boolean>, theme: ThemeMode?) {
     val active by rings.rings.collectAsState()
-    if (active.isEmpty()) return
+    val held by rings.held.collectAsState()
+    // A held group action keeps the window until its seconds are over (or 나만), then it closes as before.
+    if (active.isEmpty() && held == null) return
     val raise by rings.raise.collectAsState()
     val (size, position) = remember { ringWindowBounds(app.larmu.desktop.workArea()) }
     val state = rememberWindowState(position = position, size = size)
     var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Window(
-        onCloseRequest = { scope.launch { notice = getString(Res.string.ring_backBlocked); delay(4_000); notice = null } },
+        onCloseRequest = { scope.launch { notice = getString(Res.string.app_ring_backBlocked); delay(4_000); notice = null } },
         state = state,
         title = "Larmu",
         icon = remember { LarmuMark.painter() },
@@ -210,22 +266,21 @@ fun RingWindows(rings: DesktopRings, ringing: () -> DesktopRinging, ports: Platf
         ProvidePlatformPorts(ports) {
             val mode = theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
             LarmuTheme(SkyStage.ofMinute(minute), mode, reduceMotion = false) {
-                val items = active.map { it.item(locked = false) }
-                val feedback = items.firstOrNull()?.let { ringFeedback(it, items.size, isOnline, next = items.getOrNull(1)) }
-                fun act(item: RingItem, type: ActionType?) {
-                    scope.launch {
-                        if (type == null) ringing().dismissHere(item.occurrenceId) else ringing().act(item.occurrenceId, type)
-                        if (active.size > 1) feedback?.nextStill?.let { notice = it }
-                    }
+                val items = remember(active) { rings.items(locked = false) }
+                val feedback = items.firstOrNull()?.let { ringFeedback(it, isOnline, next = items.getOrNull(1)) }
+                fun take(item: RingItem, type: ActionType, minutes: Int?) {
+                    rings.take(item, type, minutes, isOnline)
+                    if (items.size > 1) feedback?.nextStill?.let { notice = it }
                 }
                 LarmuRoot {
                     RingScreen(
-                        items, locked = false, online = isOnline,
-                        onDismiss = { act(it, ActionType.DISMISS) },
-                        onSnooze = { act(it, ActionType.SNOOZE) },
-                        onDismissHere = { act(it, null) },
-                        onDismissAllHere = { items.forEach { ring -> act(ring, null) } },
+                        items, locked = false,
+                        onDismiss = { take(it, ActionType.DISMISS, null) },
+                        onSnooze = { ring, minutes -> take(ring, ActionType.SNOOZE, minutes) },
                         notice = notice,
+                        snoozeSteps = app.larmu.shared.domain.Participation.SNOOZE_STEPS,
+                        held = held,
+                        onJustMe = { scope.launch { if (rings.justMe()) feedback?.notSent?.let { notice = it } } },
                     )
                 }
             }

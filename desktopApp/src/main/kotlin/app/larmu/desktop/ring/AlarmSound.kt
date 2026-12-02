@@ -8,20 +8,26 @@ import javax.sound.sampled.AudioInputStream
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.Clip
 import javax.sound.sampled.FloatControl
+import app.larmu.shared.domain.AlarmSound as Sounds
 import kotlin.math.log10
 
-/** Plays the alarm tone while something rings with sound (plan §3). */
+/** Plays the alarm's sound while something rings with sound (plan §3). */
 interface AlarmSound {
-    /** Starts the loop if it is not playing; false when nothing could play it. */
-    fun start(): Boolean
+    /**
+     * Starts the loop of [sound] (an [app.larmu.shared.domain.AlarmSound] id: the ring's) if nothing is playing — a ring that
+     * comes while another plays keeps the one playing; false when nothing could play it.
+     */
+    fun start(sound: String = Sounds.DEFAULT): Boolean
     fun stop()
     val playing: Boolean
 }
 
 /**
- * The tone (`alarm_tone.wav`, Android's raw resource copied at build time) looped through javax.sound's default mixer — ALSA,
- * which PipeWire and PulseAudio serve through their ALSA plugin. Only this app's own gain rises (from [startGainDb] to 0 dB over
- * [rampMillis]); the system volume, mute and Do Not Disturb are never touched.
+ * The ring's sound (sound-plan, L7b): its bundled WAV (`ui-contract/sound/<id>.wav`, copied as `app/larmu/desktop/sounds/` at
+ * build time — the desktop has no system alarm sound, so `system_default` and an id this version does not know play the
+ * fallback, wind chimes) looped through javax.sound's default mixer — ALSA, which PipeWire and PulseAudio serve through their
+ * ALSA plugin. Only this app's own gain rises, as the sound's ramp says ([Sounds.ramp]: linear in dB from its start level to
+ * 0 dB; none for the ones that start at full); the system volume, mute and Do Not Disturb are never touched.
  *
  * When no mixer opens ([mixer] false: never tried), an external player loops one copy of the file ([toneDir], made once per
  * process): `pw-play`, then `paplay`. A player counts only once it plays — one that exits with an error within [probeMillis]
@@ -31,37 +37,39 @@ interface AlarmSound {
  */
 class TonePlayer(
     private val players: List<List<String>> = listOf(listOf("pw-play"), listOf("paplay")),
-    private val startGainDb: Float = -18f,
-    private val rampMillis: Long = 20_000,
     private val mixer: Boolean = true,
     private val toneDir: Path? = null,
     private val probeMillis: Long = 700,
     private val onLost: () -> Unit = {},
+    /** False for the sound sheet's preview: at full level at once (a ring rises as its ramp says). */
+    private val ramped: Boolean = true,
 ) : AlarmSound {
     @Volatile private var clip: Clip? = null
     @Volatile private var external: Thread? = null
     private var process: Process? = null
-    @Volatile private var tone: Path? = null
+    private val tones = java.util.concurrent.ConcurrentHashMap<String, Path>()
     override val playing: Boolean get() = clip?.isRunning == true || external != null
 
-    @Synchronized override fun start(): Boolean {
+    @Synchronized override fun start(sound: String): Boolean {
         if (playing) return true
-        return (mixer && startClip()) || startExternal()
+        val id = playable(sound)
+        return (mixer && startClip(id)) || startExternal(id)
     }
 
-    private fun startClip(): Boolean {
+    private fun startClip(id: String): Boolean {
         var stream: AudioInputStream? = null
         var c: Clip? = null
         return try {
-            stream = AudioSystem.getAudioInputStream(BufferedInputStream(requireNotNull(TonePlayer::class.java.getResourceAsStream(TONE))))
+            stream = AudioSystem.getAudioInputStream(BufferedInputStream(requireNotNull(TonePlayer::class.java.getResourceAsStream(resource(id)))))
             c = AudioSystem.getClip()
             c.open(stream)
+            val rise = if (ramped) Sounds.ramp(id) else Sounds.Ramp.NONE
             val gain = runCatching { c.getControl(FloatControl.Type.MASTER_GAIN) as FloatControl }.getOrNull()
-            gain?.value = startGainDb.coerceAtLeast(gain?.minimum ?: startGainDb)
+            gain?.let { g -> g.value = db(rise.gainAt(0.0)).coerceIn(g.minimum, 0f) }
             c.loop(Clip.LOOP_CONTINUOUSLY)
             clip = c
             val playingClip = c
-            if (gain != null) Thread({ ramp(playingClip, gain) }, "larmu-tone-ramp").apply { isDaemon = true }.start()
+            if (gain != null && rise.seconds > 0) Thread({ ramp(playingClip, gain, rise) }, "larmu-tone-ramp").apply { isDaemon = true }.start()
             true
         } catch (e: Exception) {
             // Nothing half-open stays behind (a mixer line held would keep the next try from opening it).
@@ -72,17 +80,17 @@ class TonePlayer(
         }
     }
 
-    private fun ramp(c: Clip, gain: FloatControl) {
+    /** The sound's own ramp (linear in dB, as ui-contract/sound/manifest.json says), in 40 steps. */
+    private fun ramp(c: Clip, gain: FloatControl, rise: Sounds.Ramp) {
         val steps = 40
         for (i in 1..steps) {
-            Thread.sleep(rampMillis / steps)
+            Thread.sleep(rise.seconds * 1000L / steps)
             if (clip !== c) return
-            // Linear in amplitude, so the rise sounds even.
-            val from = Math.pow(10.0, startGainDb / 20.0)
-            val amp = from + (1.0 - from) * i / steps
-            runCatching { gain.value = (20 * log10(amp)).toFloat().coerceIn(gain.minimum, 0f) }
+            runCatching { gain.value = db(rise.gainAt(rise.seconds * i.toDouble() / steps)).coerceIn(gain.minimum, 0f) }
         }
     }
+
+    private fun db(amplitude: Double): Float = (20 * log10(amplitude.coerceAtLeast(1e-6))).toFloat()
 
     private fun installed(cmd: List<String>): Boolean =
         runCatching { ProcessBuilder("sh", "-c", "command -v \"$1\"", "sh", cmd.first()).start().waitFor() == 0 }.getOrDefault(false)
@@ -105,10 +113,10 @@ class TonePlayer(
         return null
     }
 
-    private fun startExternal(): Boolean {
+    private fun startExternal(id: String): Boolean {
         val available = players.filter(::installed)
         if (available.isEmpty()) return false
-        val file = runCatching { toneFile() }.getOrNull() ?: return false
+        val file = runCatching { toneFile(id) }.getOrNull() ?: return false
         val (first, _) = firstPlaying(available, available.indices.toList(), file, owner = null) ?: run { process = null; return false }
         val t = Thread({ loop(available, first, file) }, "larmu-tone")
         external = t
@@ -152,13 +160,29 @@ class TonePlayer(
         process = null
     }
 
-    /** One copy of the tone for the external players, made once and reused for every ring (removed when the app ends). */
-    private fun toneFile(): Path = tone ?: run {
+    /** One copy of each sound for the external players, made once and reused for every ring (removed when the app ends). */
+    private fun toneFile(id: String): Path = tones.getOrPut(id) {
         val file = if (toneDir != null) Files.createTempFile(toneDir, "larmu-tone", ".wav") else Files.createTempFile("larmu-tone", ".wav")
         file.toFile().deleteOnExit()
-        TonePlayer::class.java.getResourceAsStream(TONE)!!.use { Files.copy(it, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
-        file.also { tone = it }
+        TonePlayer::class.java.getResourceAsStream(resource(id))!!.use { Files.copy(it, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+        file
     }
 
-    companion object { const val TONE = "/app/larmu/desktop/alarm_tone.wav" }
+    companion object {
+        const val SOUNDS = "/app/larmu/desktop/sounds"
+
+        fun resource(id: String) = "$SOUNDS/$id.wav"
+
+        /**
+         * The bundled sound that plays for [sound] here: itself; `system_default` (no system alarm sound on the desktop) and an
+         * id this version does not know, or one whose file is missing, the fallback.
+         */
+        fun playable(sound: String): String {
+            val id = when (val p = Sounds.resolve(sound, hasSystemAlarmSound = false)) {
+                is Sounds.Playable.Bundled -> p.id
+                else -> Sounds.FALLBACK
+            }
+            return if (TonePlayer::class.java.getResource(resource(id)) != null) id else Sounds.FALLBACK
+        }
+    }
 }

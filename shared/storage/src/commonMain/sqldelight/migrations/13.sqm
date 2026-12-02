@@ -1,19 +1,61 @@
--- v13 -> v14 (M10 L4): os_reservation.api also takes 'IN_PROCESS', the desktop app's reservation (its own timer while it runs;
--- no OS alarm, best effort). Android rows keep their values. SQLite cannot change a CHECK in place: the table is renamed,
--- created with the current DDL, every row copied as is, and the old one dropped (as 6.sqm).
--- LedgerMigrationTest proves migrate(13->14) keeps the rows and yields exactly the fresh v14 schema.
-ALTER TABLE os_reservation RENAME TO os_reservation_v13;
+-- v13 -> v14 (docs/sound-plan.md): a participation keeps its sound (consent_state.sound, the server's; existing rows take the
+-- default, wind chimes, as the server's V12 does) and a device setting may hold this phone's own sound for the alarm (sound_uri,
+-- sound_title, sound_missing; Android "휴대폰 소리 고르기", never synced). Both tables end in table constraints, where an added
+-- column would not land in the current DDL: renamed, created with the current DDL, copied, the old ones dropped (as 12.sqm).
+-- LedgerMigrationTest proves migrate(13->14) yields exactly the fresh v14 schema.
+ALTER TABLE consent_state RENAME TO consent_state_v13;
 
-CREATE TABLE os_reservation (
+CREATE TABLE consent_state (
   owner_ns TEXT NOT NULL,
-  occurrence_id TEXT NOT NULL,
-  api TEXT NOT NULL CHECK (api IN ('ALARM_CLOCK', 'ALLOW_WHILE_IDLE', 'IN_PROCESS')),
-  trigger_at_ms INTEGER NOT NULL,
-  registered_at_ms INTEGER NOT NULL,
-  PRIMARY KEY (owner_ns, occurrence_id)
+  alarm_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  opted_in INTEGER NOT NULL CHECK (opted_in IN (0, 1)),
+  revision INTEGER NOT NULL,
+  membership_epoch INTEGER,
+  snooze_minutes INTEGER NOT NULL,
+  dismiss_scope TEXT NOT NULL,
+  snooze_scope TEXT NOT NULL,
+  allow_remote_dismiss INTEGER NOT NULL CHECK (allow_remote_dismiss IN (0, 1)),
+  allow_remote_snooze INTEGER NOT NULL CHECK (allow_remote_snooze IN (0, 1)),
+  dismiss_consent_epoch INTEGER NOT NULL,
+  snooze_consent_epoch INTEGER NOT NULL,
+  pending_grant_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_dismiss IN (0, 1)),
+  pending_grant_snooze INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant_snooze IN (0, 1)),
+  grant_base_revision INTEGER,
+  grant_base_allow_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (grant_base_allow_dismiss IN (0, 1)),
+  grant_base_allow_snooze INTEGER NOT NULL DEFAULT 0 CHECK (grant_base_allow_snooze IN (0, 1)),
+  grant_revoked_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (grant_revoked_dismiss IN (0, 1)),
+  grant_revoked_snooze INTEGER NOT NULL DEFAULT 0 CHECK (grant_revoked_snooze IN (0, 1)),
+  source TEXT NOT NULL DEFAULT 'SNAPSHOT' CHECK (source IN ('SNAPSHOT', 'LOCAL_REVOKE', 'EXPLICIT')),
+  unmet_dismiss INTEGER NOT NULL DEFAULT 0 CHECK (unmet_dismiss IN (0, 1)),
+  unmet_snooze INTEGER NOT NULL DEFAULT 0 CHECK (unmet_snooze IN (0, 1)),
+  opted_in_at_ms INTEGER,
+  sound TEXT NOT NULL DEFAULT 'larmu_wind_chimes',
+  PRIMARY KEY (owner_ns, alarm_id, user_id),
+  CHECK ((pending_grant_dismiss = 0 AND pending_grant_snooze = 0) = (grant_base_revision IS NULL))
 );
 
-INSERT INTO os_reservation (owner_ns, occurrence_id, api, trigger_at_ms, registered_at_ms)
-SELECT owner_ns, occurrence_id, api, trigger_at_ms, registered_at_ms FROM os_reservation_v13;
+INSERT INTO consent_state(owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope, allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_grant_dismiss, pending_grant_snooze, grant_base_revision, grant_base_allow_dismiss, grant_base_allow_snooze, grant_revoked_dismiss, grant_revoked_snooze, source, unmet_dismiss, unmet_snooze, opted_in_at_ms)
+SELECT owner_ns, alarm_id, user_id, opted_in, revision, membership_epoch, snooze_minutes, dismiss_scope, snooze_scope, allow_remote_dismiss, allow_remote_snooze, dismiss_consent_epoch, snooze_consent_epoch, pending_grant_dismiss, pending_grant_snooze, grant_base_revision, grant_base_allow_dismiss, grant_base_allow_snooze, grant_revoked_dismiss, grant_revoked_snooze, source, unmet_dismiss, unmet_snooze, opted_in_at_ms FROM consent_state_v13;
 
-DROP TABLE os_reservation_v13;
+DROP TABLE consent_state_v13;
+
+ALTER TABLE device_alarm_setting RENAME TO device_alarm_setting_v13;
+
+CREATE TABLE device_alarm_setting (
+  owner_ns TEXT NOT NULL,
+  alarm_id TEXT NOT NULL,
+  ringing_mode TEXT NOT NULL CHECK (ringing_mode IN ('SOUND', 'SOUND_ONLY', 'VIBRATE_ONLY')),
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  updated_at_ms INTEGER NOT NULL,
+  binding_revision INTEGER,
+  sound_uri TEXT,
+  sound_title TEXT,
+  sound_missing INTEGER NOT NULL DEFAULT 0 CHECK (sound_missing IN (0, 1)),
+  PRIMARY KEY (owner_ns, alarm_id)
+);
+
+INSERT INTO device_alarm_setting(owner_ns, alarm_id, ringing_mode, enabled, updated_at_ms, binding_revision)
+SELECT owner_ns, alarm_id, ringing_mode, enabled, updated_at_ms, binding_revision FROM device_alarm_setting_v13;
+
+DROP TABLE device_alarm_setting_v13;

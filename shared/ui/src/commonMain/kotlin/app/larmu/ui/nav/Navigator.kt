@@ -53,6 +53,9 @@ sealed interface Route {
     /** 내 데이터 (design `data`, A8). */
     data object Data : Route { override val key = "data" }
 
+    /** 오픈소스 라이선스 (docs/sound-plan.md 1.3): the alarm sounds' makers and the libraries the app ships. */
+    data object Licenses : Route { override val key = "licenses" }
+
     /** 계정 삭제 (design `delete`, A8). */
     data object DeleteAccount : Route { override val key = "delete" }
 
@@ -85,6 +88,7 @@ sealed interface Route {
             key == GroupNew.key -> GroupNew
             key == Devices.key -> Devices
             key == Data.key -> Data
+            key == Licenses.key -> Licenses
             key == DeleteAccount.key -> DeleteAccount
             key.startsWith("group/") -> key.removePrefix("group/").takeIf { it.isNotEmpty() }?.let { Group(it) }
             key.startsWith("group-fresh/") -> key.removePrefix("group-fresh/").takeIf { it.isNotEmpty() }?.let { Group(it, fresh = true) }

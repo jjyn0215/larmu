@@ -134,13 +134,14 @@ class DesktopAlarmsPort(
     }
 
     override suspend fun editable(alarmId: String): AlarmEdit? = host.onEngine { core ->
-        core.localAlarm(alarmId)?.let { a -> AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule, a.mode.style(), a.snoozeMinutes) }
+        // The alarm's sound (sound-plan): kept and changed here as on a phone; a PC has no sound of its own to pick (no deviceSound).
+        core.localAlarm(alarmId)?.let { a -> AlarmEdit(a.definition.id, a.definition.title, a.definition.schedule.rule, a.mode.style(), a.snoozeMinutes, a.sound) }
     }
 
     override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? = savePersonal(edit, reedit = false)
 
     override suspend fun savePersonal(edit: AlarmEdit, reedit: Boolean): AlarmItem? = host.onEngine { core ->
-        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes), reedit)
+        val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes, edit.sound), reedit)
         val list = publish(core)
         id?.let { sendWrites() }
         id?.let { saved -> list?.firstOrNull { it.id == saved } }

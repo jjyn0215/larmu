@@ -223,7 +223,7 @@ describe('sign-in', () => {
     open('/login', { signedIn: false });
     const note = await screen.findByText('무료 웹 로그인은 1곳만 가능해요. 새 브라우저에서 로그인하면 이전 브라우저는 로그아웃돼요.');
     expect(note.closest('section')!.querySelector('details')).toBeNull();
-    expect(note.nextElementSibling?.textContent).toBe('Google로 로그인');
+    expect(note.nextElementSibling?.textContent).toBe('Google로 계속하기');
     const header = screen.getByRole('banner');
     expect(within(header).getByRole('link', { name: 'Larmu' }).getAttribute('href')).toBe('/');
     expect(screen.queryByRole('note', { name: '이 브라우저의 울림' })).toBeNull(); // no ringing status before signing in

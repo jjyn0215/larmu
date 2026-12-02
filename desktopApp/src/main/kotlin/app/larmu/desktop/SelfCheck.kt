@@ -7,7 +7,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * `larmu --self-check` (plan §8 패키지): without a display, proves an installed or unpacked package runs — the bundled runtime
  * starts, the ledger opens and migrates (in a temporary directory, never the user's), the engine reconciles, the timer passes
- * once and the alarm tone is packaged. Prints one line per check; exit 0 when all pass.
+ * once and the alarm sounds are packaged. Prints one line per check; exit 0 when all pass.
  */
 object SelfCheck {
     fun run(@Suppress("UNUSED_PARAMETER") user: DesktopPaths): Int {
@@ -21,7 +21,7 @@ object SelfCheck {
                 check("ledger v${AlarmDatabase.Schema.version}") { graph.host.call { it.status() }.let { true } }
                 check("engine") { graph.host.call { it.localAlarmSummaries() } != null }
                 check("timer") { graph.host.timer.tick() <= 30.seconds }
-                check("alarm tone") { SelfCheck::class.java.getResource("/app/larmu/desktop/alarm_tone.wav") != null }
+                check("alarm sounds") { app.larmu.shared.domain.AlarmSound.BUNDLED.all { SelfCheck::class.java.getResource(app.larmu.desktop.ring.TonePlayer.resource(it)) != null } }
                 check("runtime ${System.getProperty("java.version")}") { true }
             }
         } finally {

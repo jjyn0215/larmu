@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { makeMaterials, makePhone, makeWebPanel, PHONE } from './phone.js';
 import ringUrl from './screens/ring.webp';
-import ringOfflineUrl from './screens/ring-offline.webp';
+import ringPersonalUrl from './screens/ring-personal.webp';
 import groupUrl from './screens/group.webp';
 import togetherUrl from './screens/together.webp';
 import membersUrl from './screens/members.webp';
@@ -156,8 +156,8 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
     tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     resolve(tex);
   }, undefined, reject));
-  const [ringTex, ringOfflineTex, groupImg, togetherTex, membersTex, todayTex, schedKo, schedEn] =
-    await Promise.all([ringUrl, ringOfflineUrl, groupUrl, togetherUrl, membersUrl, todayUrl, schedKoUrl, schedEnUrl].map(load));
+  const [ringTex, ringPersonalTex, groupImg, togetherTex, membersTex, todayTex, schedKo, schedEn] =
+    await Promise.all([ringUrl, ringPersonalUrl, groupUrl, togetherUrl, membersUrl, todayUrl, schedKoUrl, schedEnUrl].map(load));
 
   function canvasTexture(w, h) {
     const c = document.createElement('canvas');
@@ -196,7 +196,7 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
     }
     web.tex.needsUpdate = true;
   }
-  const TEX = { ring: ringTex, offline: ringOfflineTex, group: group.tex, together: togetherTex, members: membersTex, today: todayTex };
+  const TEX = { ring: ringTex, personal: ringPersonalTex, group: group.tex, together: togetherTex, members: membersTex, today: todayTex };
 
   const mats = makeMaterials(env);
   const phones = { A: makePhone(mats), B: makePhone(mats), C: makePhone(mats) };
@@ -212,9 +212,8 @@ export async function createStage({ canvas, story, lang, poster = null, onReady 
       if (t < 1) return 'ring';
       if (t < 2) return poseAt(layout.A, t, 'A').e >= 0.5 ? 'group' : 'ring';
       if (t < 2.5) return 'group';
-      if (t < 3.5) return 'ring';
-      if (t < 4.5) return 'offline';
-      if (t < 5.5) return 'ring';
+      if (t < 4.5) return 'ring';
+      if (t < 5.5) return 'personal'; // the web chapter: the same 07:00 alarm as the selected row
       return 'members';
     }
     if (t < 5) return 'ring';

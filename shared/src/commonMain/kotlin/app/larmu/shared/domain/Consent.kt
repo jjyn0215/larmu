@@ -31,11 +31,14 @@ data class Participation(
      * ([RingingContract.boundOf], [RingingContract.ringable]).
      */
     val optedInAt: Instant? = null,
+    /** The sound I ring this alarm with ([AlarmSound]); an id from a newer version is kept as it is. */
+    val sound: String = AlarmSound.DEFAULT,
 ) {
     init {
         Uuids.requireCanonical(alarmId, "alarmId")
         Uuids.requireCanonical(userId, "userId")
         require(snoozeMinutes in SNOOZE_MINUTES) { "snoozeMinutes must be 5, 10 or 15" }
+        require(AlarmSound.isWellFormed(sound)) { "sound must be a sound id" }
         require(dismissScope == ActionScope.SELF_DEVICES || allowRemoteDismiss) { "GROUP dismiss needs own consent" }
         require(snoozeScope == ActionScope.SELF_DEVICES || allowRemoteSnooze) { "GROUP snooze needs own consent" }
     }
@@ -52,7 +55,13 @@ data class Participation(
 
     companion object {
         const val DEFAULT_SNOOZE_MINUTES = 5
+        /** The alarm's snooze length as set (PRD 3.1): where each snooze starts. */
         val SNOOZE_MINUTES = setOf(5, 10, 15)
+        /**
+         * One snooze's length as chosen on the ringing screen with −/+ (PRD 3.1, 개정 10): by the minute up to 5, then by 5
+         * up to 30. Includes every [SNOOZE_MINUTES], so an app that only sends its setting is always accepted.
+         */
+        val SNOOZE_STEPS = listOf(1, 2, 3, 4, 5, 10, 15, 20, 25, 30)
     }
 }
 

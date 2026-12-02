@@ -33,11 +33,3 @@
 .pub .center-note { margin: 12vh 0; }
 .pub-main a:not(.btn) { color: var(--w-link); }
 @media (max-width: 599px) { .pub-main { padding-block: 32px 48px; } .pub .login-panel.signup { padding: 20px; } }
-/* Google's “Sign in with Google” (GIS) draws itself in this slot (40px tall at its largest); the slot keeps a 44px row while
-   the script loads, so nothing jumps, and rests while signing in. */
-.gis-button { display: flex; justify-content: center; min-height: var(--w-touch); align-items: center; }
-.gis-button[data-busy] { pointer-events: none; opacity: .6; }
-/* The development mock of Google's button (dev/mockGis.ts): shaped like it, so screenshots and browser tests see the same row. */
-.gis-mock { width: min(400px, 100%); min-height: var(--w-touch); border-radius: 4px; font: inherit; font-weight: 550; cursor: pointer;
-  border: 1px solid #DADCE0; background: #FFFFFF; color: #3C4043; }
-.gis-mock-dark { border-color: #202124; background: #202124; color: #E8EAED; }

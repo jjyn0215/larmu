@@ -374,6 +374,13 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 
 
 
+### 0.2.0 뒤 master 병합(2026-12-02, 완료)
+
+- 원장: sound가 같은 번호 `13.sqm`(v13→v14, 0.2.0에 실림)을 먼저 냈으므로 데스크톱의 `IN_PROCESS` 재작성은 `14.sqm`(v14→v15)로 옮김. `LedgerMigrationTest`는 둘 다 시험.
+- 울림 화면: 시안 D를 그대로 쓰고, 높이 560dp 미만에서 위·가운데 여백만 줄여 끄기와 알람 알약이 스크롤 없이 보이게 함(이전의 작은 다이얼·버튼 고정 방식은 D에 맞지 않아 버림).
+- 데스크톱 울림 창: D의 그룹 5초 보류와 "나만"(`DesktopRings.take/justMe`, 나만은 보내는 중이 아닐 때만 좁힘 `betweenPasses`), 자기 행동 바로 전송, 알림 버튼 문구도 끄기·N분 뒤 다시.
+- 소리(L7b 몫): 알람별 WAV 재생과 소리 고르기 미리듣기(`DesktopSoundPort`). 데스크톱은 시스템 소리와 기기 소리 고르기가 없음.
+
 ### 0.2.0 병합 준비(ring-ux, 2026-12-02 `git merge-tree`로 확인)
 
 - 충돌은 `RingScreen.kt`와 `RingScreenUiTest.kt` 둘. 시안 D 레이아웃을 기준으로 하고, 짧은 높이 적응(620dp 미만 작은 다이얼, 560dp 미만 버튼 아래 고정)과 `aShortWindowKeepsTheButtonsInView`만 다시 얹는다.

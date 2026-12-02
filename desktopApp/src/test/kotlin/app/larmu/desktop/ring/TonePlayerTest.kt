@@ -82,11 +82,42 @@ class TonePlayerTest {
         assertTrue(left.isEmpty(), "players left running: $left")
     }
 
+    /** Sound-plan L7b: every bundled sound is packaged; system_default (no system sound here) and unknown ids play the fallback. */
+    @Test fun theBundledSoundsAndTheFallback() {
+        for (id in app.larmu.shared.domain.AlarmSound.BUNDLED) {
+            assertEquals(id, TonePlayer.playable(id))
+            assertTrue(TonePlayer::class.java.getResource(TonePlayer.resource(id)) != null, id)
+        }
+        assertEquals(app.larmu.shared.domain.AlarmSound.FALLBACK, TonePlayer.playable(app.larmu.shared.domain.AlarmSound.SYSTEM_DEFAULT))
+        assertEquals(app.larmu.shared.domain.AlarmSound.FALLBACK, TonePlayer.playable("larmu_from_a_later_version"))
+    }
+
     @Test fun oneCopyOfTheToneServesEveryRing() {
         val pidFile = dir.resolve("copy.pid")
         val tone = player(playing(pidFile))
         repeat(3) { assertTrue(tone.start()); tone.stop() }
+        assertTrue(tone.start("larmu_blackbird")); tone.stop()
         val copies = Files.list(dir).use { files -> files.filter { it.fileName.toString().startsWith("larmu-tone") }.count() }
-        assertEquals(1L, copies)
+        assertEquals(2L, copies, "one copy per sound played")
+    }
+
+    /** Sound-plan L7b: the sound sheet's preview plays the chosen sound, a new one replaces it, stop ends it. */
+    @Test fun thePreviewPlaysTheChosenSound() {
+        val started = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var stops = 0
+        val fake = object : AlarmSound {
+            override var playing = false
+            override fun start(sound: String): Boolean { started += sound; playing = true; return true }
+            override fun stop() { stops++; playing = false }
+        }
+        DesktopSoundPort(fake, seconds = 1).use { port ->
+            port.preview("larmu_blackbird")
+            port.preview("larmu_steel_drum")
+            val until = System.currentTimeMillis() + 2_000
+            while ("larmu_steel_drum" !in started && System.currentTimeMillis() < until) Thread.sleep(10)
+            assertEquals("larmu_steel_drum", started.last(), "the newer preview replaced the first")
+            port.stopPreview()
+            assertFalse(fake.playing)
+        }
     }
 }

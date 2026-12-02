@@ -203,7 +203,7 @@ data class MemberOccurrence(
     }
 
     fun canSnooze(now: Instant, minutes: Int): Boolean =
-        status(now) == MemberStatus.RINGING && minutes in Participation.SNOOZE_MINUTES &&
+        status(now) == MemberStatus.RINGING && minutes in Participation.SNOOZE_STEPS &&
             totalSnoozeCount < MemberActionGate.MAX_TOTAL_SNOOZES && now + minutes.minutes < expiresAt
 }
 
@@ -274,7 +274,7 @@ object MemberReducer {
             ActionType.SNOOZE -> {
                 val minutes = e.snoozeMinutes ?: return rejected(s, "INVALID_SNOOZE")
                 if (status != MemberStatus.RINGING) return rejected(s, "NOT_RINGING")
-                if (minutes !in Participation.SNOOZE_MINUTES) return rejected(s, "INVALID_SNOOZE")
+                if (minutes !in Participation.SNOOZE_STEPS) return rejected(s, "INVALID_SNOOZE")
                 if (s.totalSnoozeCount >= MemberActionGate.MAX_TOTAL_SNOOZES) return rejected(s, "SNOOZE_LIMIT")
                 (e.at + minutes.minutes).also { if (it >= s.expiresAt) return rejected(s, "PAST_EXPIRY") }
             }

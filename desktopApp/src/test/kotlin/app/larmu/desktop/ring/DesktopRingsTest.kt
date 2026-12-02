@@ -21,8 +21,9 @@ import kotlin.time.Duration.Companion.minutes
 class DesktopRingsTest {
     private class FakeSound : AlarmSound {
         var starts = 0
+        val sounds = mutableListOf<String>()
         override var playing = false
-        override fun start(): Boolean { starts++; playing = true; return true }
+        override fun start(sound: String): Boolean { starts++; sounds += sound; playing = true; return true }
         override fun stop() { playing = false }
     }
 
@@ -40,6 +41,12 @@ class DesktopRingsTest {
     private fun request(id: String, mode: RingingMode): RingRequest {
         val now = Clock.System.now()
         return RingRequest(id, "a-$id", "c-$id", now, now, now + 10.minutes, mode, 5, true, false, false, "Wake $id", false)
+    }
+
+    /** Sound-plan L7b: the ring's own sound goes to the player. */
+    @Test fun theRingsSoundIsPlayed() {
+        ringing.start(request("3", RingingMode.SOUND).copy(sound = "larmu_blackbird"))
+        assertEquals(listOf("larmu_blackbird"), sound.sounds)
     }
 
     @Test fun soundOnlyForSoundModesAndUntilTheLastRingStops() {

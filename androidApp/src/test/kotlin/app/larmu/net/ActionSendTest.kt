@@ -126,6 +126,20 @@ class ActionSendTest {
         return host.call { core -> core.status().open.single { it.alarmId == alarm }.occurrenceId }
     }
 
+    /** The account's group alarm tomorrow at 07:00, my dismiss going to the group (consent on, scope CONSENTED_GROUP). */
+    private fun aGroupOccurrence(): String {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val host = EngineHost.get(context)
+        val definition = AlarmDefinition(alarm, AlarmScope.GROUP, null, "99999999-9999-4999-8999-999999999999", "Study", 1,
+            ScheduleVersion(1, Clock.System.now() - 1.days, tomorrow))
+        val mine = Participation(alarm, user, optedIn = true, revision = 1, membershipEpoch = 3, dismissScope = app.larmu.shared.domain.ActionScope.CONSENTED_GROUP,
+            allowRemoteDismiss = true, dismissConsentEpoch = 1)
+        host.call { it.applyAccountChange(user, "11111111-1111-4111-8111-000000000002", AccountChange.AlarmUpserted(ServerAlarm(definition, participation = mine))) }
+        return host.call { core -> core.status().open.single { it.alarmId == alarm }.occurrenceId }
+    }
+
+    private fun scopeOf(sent: Seen) = Json.parseToJsonElement(sent.body).jsonObject["requestedScope"]!!.jsonPrimitive.content
+
     /** Signed out: an alarm of this device only. */
     private fun aLocalOccurrence(): String {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
@@ -194,6 +208,42 @@ class ActionSendTest {
         val result = TestListenableWorkerBuilder<ActionSendWorker>(context).build().doWork()
         assertEquals(ListenableWorker.Result.retry(), result, "WorkManager runs it again after its backoff")
         assertEquals(1, server.actions().size, "nothing sent before it is due")
+    }
+
+    /**
+     * PRD 4·6.4 개정 10: a group action held for 나만 is not brought forward by the send right after it; the work sends it once
+     * after the hold, as set.
+     */
+    @Test fun aHeldGroupActionGoesOnceAfterItsHoldAsSet() = runBlocking {
+        val server = Server { json("{}") }
+        signedIn(server)
+        val occurrence = aGroupOccurrence()
+        val held = assertIs<ActionResult.Applied>(EngineHost.get(context).call { core ->
+            ActionSend.act(context, core, occurrence, ActionType.DISMISS, holdGroup = true) }).heldUntil
+        kotlin.test.assertNotNull(held)
+        Thread.sleep(500)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(server.actions().isEmpty(), "the send right after it leaves the held row alone")
+        assertEquals(held.toEpochMilliseconds(), nextDue()?.toEpochMilliseconds(), "due when the hold is over (the row keeps milliseconds)")
+        val result = TestListenableWorkerBuilder<ActionSendWorker>(context).build().doWork()
+        assertEquals(ListenableWorker.Result.success(), result)
+        assertTrue(Clock.System.now() >= held, "not before the hold is over")
+        assertEquals("CONSENTED_GROUP", scopeOf(server.actions().single()), "once, as set")
+        assertNull(nextDue())
+    }
+
+    /** 나만: the same action, narrowed between the sender's passes, goes at once and once, to my devices only. */
+    @Test fun justMeSendsTheHeldActionOnceToMyDevicesAtOnce() = runBlocking {
+        val server = Server { json("{}") }
+        signedIn(server)
+        val occurrence = aGroupOccurrence()
+        assertIs<ActionResult.Applied>(EngineHost.get(context).call { core -> ActionSend.act(context, core, occurrence, ActionType.DISMISS, holdGroup = true) })
+        assertTrue(ActionSend.narrow(context, occurrence))
+        waitFor("sent without waiting out the hold") { server.actions().isNotEmpty() && nextDue() == null }
+        assertEquals("SELF_DEVICES", scopeOf(server.actions().single()))
+        assertFalse(ActionSend.narrow(context, occurrence), "nothing held any more")
+        assertEquals(ListenableWorker.Result.success(), TestListenableWorkerBuilder<ActionSendWorker>(context).build().doWork())
+        assertEquals(1, server.actions().size, "and only once")
     }
 
     @Test fun signedOutNothingGoesAnywhere() {

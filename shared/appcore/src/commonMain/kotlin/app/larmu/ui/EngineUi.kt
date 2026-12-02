@@ -89,7 +89,7 @@ fun EngineCore.GroupAlarm.toEdit(): GroupAlarmEdit {
         rule = rule,
         revision = definition.revision,
         mine = MySettings(optedIn, scope(ActionType.DISMISS), scope(ActionType.SNOOZE), on(ActionType.DISMISS), on(ActionType.SNOOZE),
-            wish?.snoozeMinutes ?: c.confirmed.snoozeMinutes, mode.style()),
+            wish?.snoozeMinutes ?: c.confirmed.snoozeMinutes, mode.style(), sound, deviceSound?.let { app.larmu.ui.platform.DeviceSoundChoice(it.uri, it.title, it.missing) }),
         consent = states,
         groupId = definition.groupId.orEmpty(),
     )

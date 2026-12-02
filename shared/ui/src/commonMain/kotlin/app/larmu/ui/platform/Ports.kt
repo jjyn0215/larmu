@@ -40,6 +40,8 @@ interface PlatformPorts {
     /** M10: approving a PC's QR sign-in from this phone, and the camera that reads the QR; none where no phone approves (U16). */
     val pairing: PairingPort get() = PairingPort.None
     val qrScan: QrScanPort get() = QrScanPort.None
+    /** Alarm sound previews and this phone's own sound (docs/sound-plan.md); nothing on a platform without them yet. */
+    val sounds: SoundPort get() = SoundPort.None
 }
 
 val LocalPlatformPorts = staticCompositionLocalOf<PlatformPorts> { error("PlatformPorts not provided: wrap the UI in ProvidePlatformPorts") }

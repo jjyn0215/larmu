@@ -11,6 +11,12 @@ CREATE TABLE device_alarm_setting (
   -- v12 (I3-5): the server revision of this device's binding of an account alarm (DeviceAlarmBinding.revision, the base of a
   -- binding write); null when the server has none or it is not known.
   binding_revision INTEGER,
+  -- v14 (sound-plan, Android "휴대폰 소리 고르기"): a sound of this phone picked for this alarm only (a content URI) and its title
+  -- then; never synced, rings before the participation's sound. sound_missing: the last check could not open it (it rings the
+  -- fallback). Null URI: none.
+  sound_uri TEXT,
+  sound_title TEXT,
+  sound_missing INTEGER NOT NULL DEFAULT 0 CHECK (sound_missing IN (0, 1)),
   PRIMARY KEY (owner_ns, alarm_id)
 );
 
@@ -33,6 +39,16 @@ SELECT * FROM device_alarm_setting WHERE owner_ns = ? AND alarm_id = ?;
 
 setBindingRevision:
 UPDATE device_alarm_setting SET binding_revision = ? WHERE owner_ns = ? AND alarm_id = ?;
+
+-- v14: this phone's own sound for the alarm (null URI: none), and whether the last check could open it.
+setDeviceSound:
+UPDATE device_alarm_setting SET sound_uri = ?, sound_title = ?, sound_missing = 0 WHERE owner_ns = ? AND alarm_id = ?;
+
+setDeviceSoundMissing:
+UPDATE device_alarm_setting SET sound_missing = ? WHERE owner_ns = ? AND alarm_id = ? AND sound_uri IS NOT NULL;
+
+selectDeviceSounds:
+SELECT alarm_id, sound_uri, sound_title, sound_missing FROM device_alarm_setting WHERE owner_ns = ? AND sound_uri IS NOT NULL;
 
 upsertReservation:
 INSERT OR REPLACE INTO os_reservation VALUES ?;

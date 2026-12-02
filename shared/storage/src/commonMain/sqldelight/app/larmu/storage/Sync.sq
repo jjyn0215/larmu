@@ -51,6 +51,8 @@ CREATE TABLE consent_state (
   unmet_snooze INTEGER NOT NULL DEFAULT 0 CHECK (unmet_snooze IN (0, 1)),
   -- (v13, S1-d9) when this member took part in the group alarm (the server's): nothing before it is theirs to ring. Null: no bound.
   opted_in_at_ms INTEGER,
+  -- (v14, sound-plan) the sound this member rings the alarm with (AlarmSound id, the server's; an id from a newer version is kept).
+  sound TEXT NOT NULL DEFAULT 'larmu_wind_chimes',
   PRIMARY KEY (owner_ns, alarm_id, user_id),
   CHECK ((pending_grant_dismiss = 0 AND pending_grant_snooze = 0) = (grant_base_revision IS NULL))
 );
@@ -104,6 +106,13 @@ VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, ?, NULL);
 
 selectOutboxByKey:
 SELECT * FROM outbox WHERE idempotency_key = ?;
+
+-- An occurrence's own action still held before its first send (PRD 4·6.4 개정 10: a group send waits a moment after the tap).
+selectHeldActions:
+SELECT * FROM outbox WHERE owner_ns = ? AND kind = 'ACTION' AND aggregate_id = ? AND status = 'PENDING' AND attempt = 0 AND next_attempt_at_ms > ?;
+
+narrowHeldAction:
+UPDATE outbox SET payload = ?, next_attempt_at_ms = ? WHERE id = ? AND status = 'PENDING' AND attempt = 0;
 
 selectOutboxById:
 SELECT * FROM outbox WHERE id = ?;

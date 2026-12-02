@@ -2,6 +2,7 @@ package app.larmu.ui.platform
 
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.ScheduleRule
 
 /**
@@ -47,6 +48,10 @@ data class MySettings(
     val allowSnooze: Boolean = false,
     val snoozeMinutes: Int = 5,
     val style: RingStyle = RingStyle.SOUND_AND_VIBRATION,
+    /** The sound I ring it with (an AlarmSound id; a server write like the snooze length). */
+    val sound: String = AlarmSound.DEFAULT,
+    /** This phone's own sound for it (Android picker, applies here only); null: none. */
+    val deviceSound: DeviceSoundChoice? = null,
 ) {
     fun allows(type: ActionType) = if (type == ActionType.DISMISS) allowDismiss else allowSnooze
     fun scope(type: ActionType) = if (type == ActionType.DISMISS) dismissScope else snoozeScope

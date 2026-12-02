@@ -168,7 +168,7 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
         val read = alarm != null && mine != null
         val editing = read && admin && plan != null
         val listed = remember(item) { item?.asListed() }
-        val draft = if (alarm != null && mine != null) remember(alarm, mine, plan, editing) { if (editing) plan!!.copy(style = mine.style, snoozeMinutes = mine.snoozeMinutes) else alarm.asDraft(mine) } else listed
+        val draft = if (alarm != null && mine != null) remember(alarm, mine, plan, editing) { if (editing) plan!!.copy(style = mine.style, snoozeMinutes = mine.snoozeMinutes, sound = mine.sound, deviceSound = mine.deviceSound) else alarm.asDraft(mine) } else listed
         if (draft != null) {
             val rule = remember(draft, planStart, wall.now, editing, alarm) { if (editing) draft.rule(wall.now, planStart) else alarm?.rule ?: draft.rule(wall.now) }
             val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues(LocalDensity.current).calculateBottomPadding()
@@ -182,7 +182,10 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
                     NameAndZone(draft, rule, model::updateSchedule, locked = !editing) { zones = true }
                     GroupKindSection(alarm)
                     NextSection(draft, rule)
-                    SoundSection(draft) { change -> val d = change(draft); model.update { it.copy(style = d.style, snoozeMinutes = d.snoozeMinutes) } }
+                    SoundSection(draft) { change ->
+                        val d = change(draft)
+                        model.update { it.copy(style = d.style, snoozeMinutes = d.snoozeMinutes, sound = d.sound, deviceSound = d.deviceSound) }
+                    }
                     MySettingsSection(alarm, mine, model::update) { type, on -> if (on) consentFor = type else model.turnOff(type) }
                     DevicesSection(isNew = false, item = item)
                 }
@@ -230,7 +233,7 @@ private fun DraftNotes(alarm: GroupAlarmEdit, kept: ScheduleDraft?, offlineAdmin
 
 /** The shared sections read a [Draft]: the confirmed schedule with my sound and snooze. */
 private fun GroupAlarmEdit.asDraft(mine: MySettings) = Draft(alarmId, title, rule.localTime.hour, rule.localTime.minute, rule.weekdays, rule.zoneId, rule.enabled,
-    rule.startDate, mine.style, mine.snoozeMinutes)
+    rule.startDate, mine.style, mine.snoozeMinutes, mine.sound, mine.deviceSound)
 
 /** 알람 범위: a saved alarm's kind does not change; the group by name (its revision is the conflict screen's, copy-diet 2). */
 @Composable

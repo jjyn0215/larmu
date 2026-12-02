@@ -31,6 +31,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.seconds
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertNull
@@ -119,6 +120,23 @@ class LocalLedgerTest {
         val stored = ledger.loadMember(ns, member().occurrenceId, user)!!
         assertEquals(listOf("a1"), stored.journal.map { it.actionId })
         assertEquals(MemberStatus.SNOOZED, stored.status(now))
+    }
+
+    /** PRD 4·6.4 개정 10: a held group action is recorded now, due later, and narrowed to SELF only while still held. */
+    @Test fun aHeldGroupActionIsNarrowedOnlyBeforeItIsDue() {
+        ledger.reduceMember(ns, member(), MemberEvent.RingStarted("c1", t("2026-10-13T07:00:00Z")))
+        val now = t("2026-10-13T07:01:00Z")
+        val occurrence = member().occurrenceId
+        val held = OutboxItem("a1", OutboxKind.ACTION, occurrence, """{"actionId":"a1","requestedScope":"CONSENTED_GROUP"}""")
+        val dismiss = MemberEvent.LocalAction("a1", ActionType.DISMISS, ActionScope.CONSENTED_GROUP, now, null)
+        assertEquals(Outcome.APPLIED, ledger.recordLocalAction(ns, member(), dismiss, held, now, sendAt = now + 6.seconds).outcome)
+        assertTrue(ledger.due(ns, now + 5.seconds).isEmpty(), "held: not handed to the sender yet")
+        assertEquals(MemberStatus.DISMISSED, ledger.loadMember(ns, occurrence, user)!!.status(now), "dismissed here at once")
+        assertEquals("a1", ledger.narrowHeldAction(ns, occurrence, now + 4.seconds) { it.replace("CONSENTED_GROUP", "SELF_DEVICES") })
+        assertEquals("""{"actionId":"a1","requestedScope":"SELF_DEVICES"}""", ledger.due(ns, now + 6.seconds).single().payload)
+        assertEquals(ActionScope.SELF_DEVICES, ledger.loadMember(ns, occurrence, user)!!.journal.single().scope)
+        // Once due it is the sender's: nothing to narrow, the body stays as it is.
+        assertNull(ledger.narrowHeldAction(ns, occurrence, now + 6.seconds) { error("must not be rewritten") })
     }
 
     @Test fun reconcileStoresDesiredStateAndStickyTombstones() {

@@ -50,6 +50,12 @@ object AndroidNetwork {
             runCatching { if (resume) sender.resume() else sender.flush() }.getOrNull()
         }
 
+        /** [block] between two passes of the signed-in account's sender ([OutboxSender.betweenPasses]); null signed out or after [wait]. */
+        suspend fun <T> betweenPasses(wait: kotlin.time.Duration, block: () -> T): T? {
+            val userId = store.session.value?.userId ?: return null
+            return senders(userId).betweenPasses(wait, block)
+        }
+
         /** [flush] without waiting (after an off was queued, the app came back); what the answers changed is shown. */
         override fun send(resume: Boolean) { scope.launch { flush(resume)?.let { if (it.sent > 0 || it.ended > 0) shown() } } }
 

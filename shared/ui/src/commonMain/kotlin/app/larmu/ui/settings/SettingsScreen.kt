@@ -137,6 +137,7 @@ import app.larmu.ui.together.RadioList
 import app.larmu.ui.together.RadioOption
 import app.larmu.ui.together.SectionTitle
 import app.larmu.ui.together.ShareSheet
+import app.larmu.ui.resources.about_licenses
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalTime
@@ -159,6 +160,7 @@ fun SettingsScreen(
     onReadiness: () -> Unit,
     onData: () -> Unit,
     onAlarm: (String) -> Unit,
+    onLicenses: () -> Unit = {},
     onSignedOut: (UiText) -> Unit,
 ) {
     val ports = LocalPlatformPorts.current
@@ -299,6 +301,8 @@ fun SettingsScreen(
                 ListRow(stringResource(Res.string.set_contact), leading = { Icon(LarmuIcons.send, contentDescription = null, size = 22.dp) })
                 Divider()
                 ListRow(stringResource(Res.string.set_policy), leading = { Icon(LarmuIcons.link, contentDescription = null, size = 22.dp) })
+                Divider()
+                ListRow(stringResource(Res.string.about_licenses), onClick = onLicenses, leading = { Icon(LarmuIcons.link, contentDescription = null, size = 22.dp) })
             }
 
             if (account != null) {

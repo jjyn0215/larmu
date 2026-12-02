@@ -52,7 +52,8 @@ class EngineParticipationPort(
         val leaving = mine.optedIn && !settings.optedIn
         val joining = !mine.optedIn && settings.optedIn
         // Leaving makes scopes and the snooze length moot here (it stops ringing, the scopes shrink with the revokes); a join carries them.
-        val serverFields = settings.snoozeMinutes != mine.snoozeMinutes || settings.dismissScope != mine.dismissScope || settings.snoozeScope != mine.snoozeScope
+        val serverFields = settings.snoozeMinutes != mine.snoozeMinutes || settings.dismissScope != mine.dismissScope || settings.snoozeScope != mine.snoozeScope ||
+            settings.sound != mine.sound
         val wanted = ActionType.entries.filter { settings.allows(it) && !mine.allows(it) }.toSet()
         val onServer = core.writesToServer(alarmId)
         // Decided before anything is written, so a save either applies here as a whole or not at all.
@@ -65,7 +66,8 @@ class EngineParticipationPort(
             // Back while the leave is certainly unsent, nothing else changed: nothing to send. Otherwise the join carries what was chosen
             // (a consent only after the two-step sheet: the server takes it with the join); no account: none to write to.
             joining -> if (!(wanted.isEmpty() && !serverFields && core.cancelOptOut(alarmId)) && !core.joinGroupAlarm(alarmId, JoinWish(settings.snoozeMinutes,
-                settings.dismissScope, settings.snoozeScope, settings.allows(ActionType.DISMISS), settings.allows(ActionType.SNOOZE)))) return@onEngine ParticipationResult.NeedsConnection
+                settings.dismissScope, settings.snoozeScope, settings.allows(ActionType.DISMISS), settings.allows(ActionType.SNOOZE),
+                settings.sound.takeIf { it != mine.sound }))) return@onEngine ParticipationResult.NeedsConnection
         }
         if (!leaving) {
             // Turned off in the editor: already revoked at the switch (FR-025); again here only if that did not happen.
@@ -73,7 +75,11 @@ class EngineParticipationPort(
         }
         val grant = if (leaving || joining) emptySet() else wanted
         if (!core.saveGroupSettings(alarmId, settings.style.mode(), grant)) return@onEngine ParticipationResult.Failed
-        if (!leaving && !joining && !group.joining && onServer) core.writeMySettings(alarmId, settings.snoozeMinutes, settings.dismissScope, settings.snoozeScope)
+        if (!leaving && !joining && !group.joining && onServer) {
+            core.writeMySettings(alarmId, settings.snoozeMinutes, settings.dismissScope, settings.snoozeScope, settings.sound.takeIf { it != mine.sound })
+        }
+        // This phone's own sound applies here only (sound-plan 6), whatever the server writes do.
+        if (!leaving) core.setDeviceSound(alarmId, settings.deviceSound?.uri, settings.deviceSound?.title)
         done(core, alarmId, revoked, onlyLeft = leaving && serverFields).also { alarms.sendWrites() }
     } ?: ParticipationResult.Failed
 

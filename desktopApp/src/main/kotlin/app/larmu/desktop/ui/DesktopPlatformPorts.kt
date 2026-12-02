@@ -90,6 +90,8 @@ class DesktopPlatformPorts(
     override val devices: DevicesPort = SignedOutDevices,
     override val pending: PendingPort = NothingPending,
     override val conflicts: ConflictPort = ConflictPort.None,
+    /** 소리 고르기's preview (sound-plan L7b); none without the system watchers (tests). */
+    override val sounds: app.larmu.ui.platform.SoundPort = app.larmu.ui.platform.SoundPort.None,
     window: () -> Frame? = { null },
     rights: ((DesktopPlatformPorts) -> RightsPort)? = null,
 ) : PlatformPorts {

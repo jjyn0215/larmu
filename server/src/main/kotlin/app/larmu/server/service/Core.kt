@@ -349,6 +349,7 @@ fun ResultRow.toParticipation() = Participation(
     ActionScope.valueOf(this[Participations.snoozeScope]), this[Participations.allowRemoteDismiss], this[Participations.allowRemoteSnooze],
     this[Participations.dismissConsentEpoch], this[Participations.snoozeConsentEpoch],
     optedInAt = if (this[Participations.optedIn]) this[Participations.optedInAt] else null,
+    sound = this[Participations.sound],
 )
 
 fun Transaction.loadParticipation(alarmId: UUID, userId: UUID, forUpdate: Boolean = false): Participation? {
@@ -366,6 +367,7 @@ fun Transaction.saveParticipation(p: Participation, now: Instant, consentChanged
         it[Participations.allowRemoteDismiss] = p.allowRemoteDismiss; it[Participations.allowRemoteSnooze] = p.allowRemoteSnooze
         it[Participations.dismissConsentEpoch] = p.dismissConsentEpoch; it[Participations.snoozeConsentEpoch] = p.snoozeConsentEpoch
         it[Participations.optedInAt] = if (p.optedIn) p.optedInAt else null
+        it[Participations.sound] = p.sound
         it[Participations.updatedAt] = now
         if (consentChanged) it[Participations.consentChangedAt] = now
     }

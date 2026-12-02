@@ -44,10 +44,17 @@ class DesktopRinging(private val host: DesktopEngineHost, private val presenter:
     /** What rings now, oldest first (the ring window shows the first). */
     fun ringing(): List<RingRequest> = active.values.sortedBy { it.startedAt }
 
-    /** 해제 or 스누즈 from the ring window or the notification: on the engine thread, recorded before the ring stops. */
-    suspend fun act(occurrenceId: String, type: ActionType): ActionResult = suspendCancellableCoroutine { cont ->
-        host.submit(onError = { cont.resume(ActionResult.Rejected("ENGINE_ERROR")) }) { core -> cont.resume(core.localAction(occurrenceId, type)) }
-    }
+    /**
+     * 끄기 or 다시 from the ring window or the notification: on the engine thread, recorded before the ring stops. [snoozeMinutes]:
+     * this snooze's length as chosen on the screen (none: the alarm's, fitted by the engine); [holdGroup]: one that goes to the
+     * group is held for 나만 ([EngineCore.localAction], ring-ux D).
+     */
+    suspend fun act(occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null, holdGroup: Boolean = false): ActionResult =
+        suspendCancellableCoroutine { cont ->
+            host.submit(onError = { cont.resume(ActionResult.Rejected("ENGINE_ERROR")) }) { core ->
+                cont.resume(core.localAction(occurrenceId, type, snoozeMinutes, holdGroup))
+            }
+        }
 
     /** 이 기기만 해제 (A5). */
     suspend fun dismissHere(occurrenceId: String): ActionResult = suspendCancellableCoroutine { cont ->

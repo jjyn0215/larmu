@@ -11,26 +11,26 @@ import { navigate } from '../router/router';
 import { useLoad } from '../schedules/data';
 import { SignInForm, SignupPanel } from '../session/LoginPage';
 import { useSession } from '../session/SessionProvider';
-import { forgetInviteToken, heldInviteToken, holdInviteToken } from './inviteToken';
+import { forgetInviteToken, heldInviteToken, holdInviteToken, INVITE_TOKEN } from './inviteToken';
 import { Orb } from './Orb';
 
-/** The token of `https://larmu.app/invite#<token>`: only in the fragment (never sent in a URL or logged, m4-api-gap 2.3). */
-const TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 
 /** Why a preview failed, without the next step (the problem screen says that on its own line). */
 const PREVIEW_ERRORS: Record<number, StringKey> = { 404: 'web.inv.notFoundWhy', 410: 'web.inv.goneWhy', 429: 'web.inv.tooMany' };
 
 /**
- * The invite token, in this page's memory only (review H1, `inviteToken.ts`): Firebase's sign-in popup sends `location.href`
- * to its auth domain as `redirectUrl`, so a token left in the fragment would leave the browser when someone signs in here. The
- * first render moves it out of the address bar (`/invite`, replace); a reload therefore loses it — the page asks to open the
- * link again. 'none': no token (reload, plain /invite); 'bad': not an invite token; else the token.
+ * The invite token, in this page's memory only (review H1, `inviteToken.ts`): Firebase's sign-in sends `location.href` to its
+ * auth domain as `redirectUrl` (leaving for Google and the popup alike), so a token left in the fragment would leave the
+ * browser when someone signs in here. The first render moves it out of the address bar (`/invite`, replace); a reload
+ * therefore loses it — the page asks to open the link again. Signing in here by leaving for Google takes it along in this
+ * tab's sessionStorage and back into memory (`signInReturn.ts`). 'none': no token (reload, plain /invite); 'bad': not an
+ * invite token; else the token.
  */
 function takeInviteToken(): string | 'none' | 'bad' {
   const fromHash = window.location.hash.replace(/^#/, '');
   if (fromHash) {
-    window.history.replaceState(window.history.state, '', '/invite'); // before anything (the Google popup) can read the address
-    holdInviteToken(TOKEN.test(fromHash) ? fromHash : null);
+    window.history.replaceState(window.history.state, '', '/invite'); // before anything (Google sign-in) can read the address
+    holdInviteToken(INVITE_TOKEN.test(fromHash) ? fromHash : null);
     return heldInviteToken() ?? 'bad';
   }
   return heldInviteToken() ?? 'none';

@@ -50,7 +50,7 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
 **배포 전제(W13·W6)**: 배포 `.env`에 `LARMU_FIREBASE_AUTH_DOMAIN`(웹 빌드의 `VITE_FIREBASE_AUTH_DOMAIN`과 같은 Firebase auth 도메인)이 있어야 한다 —
 Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compose가 필수값으로 요구한다(`deploy/.env.example`, deploy/README).
 **공개 정책 페이지(2026-12-02)**: `/privacy`, `/terms`(ko/en)의 개인정보처리방침과 이용약관은 법률 검토 전 초안이다(화면에는 표시하지 않음). 운영자는 “Larmu”, 문의는 jjyn0215@gmail.com(사용자가 공개 게시를 지시함, `web/src/operator.json`)이다. 개인정보 보호책임자 실명 표기와 국외 이전 같은 법정 항목은 검토 때 보완한다.
-`LARMU_FIREBASE_AUTH_UPSTREAM`(Firebase Hosting 호스트, `/__/auth` 프록시 대상)도 필수값이다. 웹 빌드의 `VITE_GOOGLE_CLIENT_ID`(Web OAuth 클라이언트 ID)가 있으면 로그인 화면은 Google Identity Services 버튼과 One Tap을 쓰고, 없으면 Firebase 팝업을 쓴다(deploy/README “Google Identity Services”). auth 도메인을 `larmu.app`으로 옮기는 순서는 deploy/README “Google 로그인 도메인”에 있다.
+`LARMU_FIREBASE_AUTH_UPSTREAM`(Firebase Hosting 호스트, `/__/auth` 프록시 대상)도 필수값이다. 로그인은 “Google로 계속하기”를 누르면 페이지 전체가 Google로 갔다가 돌아오는 리디렉션이다(브랜치 `web-redirect`, 배포 전; 운영은 아직 GIS 버튼·One Tap). auth 도메인이 다른 호스트면 팝업을 쓰고, 다시 로그인·재확인은 팝업이다(deploy/README “로그인 방식”). auth 도메인을 `larmu.app`으로 옮기는 순서는 deploy/README “Google 로그인 도메인”에 있다.
 웹 브라우저 테스트: `larmu-heavy pnpm -C web test:e2e`(시스템 Chrome, mock API; `LARMU_CADDY=<caddy 2.10.0>`이면 배포 Caddyfile 헤더도). `LARMU_E2E_GPU=1`이면 headless Chrome이 SwiftShader 대신 ANGLE/Vulkan으로 GPU를 써서 그린다(선택, 이 LXC의 Radeon 780M에서 오류 0·속도 차이 없어 기본은 꺼짐).
 
 ### 릴리스 APK(직접 전달, 2026-12-01 A안)
@@ -63,7 +63,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 
 - 서명 키는 저장소 밖에 둔다. `-PlarmuKeystore=<경로>`(기본 `~/.larmu-secrets/keystore.properties`, 키 `storeFile`·`storePassword`·`keyAlias`·`keyPassword`, 상대 `storeFile`은 그 파일 기준). 파일이 없으면 경고를 내고 서명 없이 빌드한다. `*.jks`·`*.keystore`·`keystore.properties`는 gitignore.
 - Google 로그인·FCM은 `androidApp/src/release/google-services.json`(gitignore, `app.larmu` 항목)이 있어야 들어간다. 없으면 `larmu: no app.larmu entry in src/release/google-services.json` 경고와 함께 로그인 없는 APK가 된다. 파일을 넣고 다시 빌드한 뒤 이 경고가 사라졌는지 본다.
-- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 3 / 0.1.0.
+- R8(축소·난독화)은 꺼 두었다. Firebase·ktor·kotlinx.serialization·SQLDelight·Compose 리소스의 keep 규칙을 아직 검증하지 않아서다. 시험한 APK와 같은 코드로 나가야 한다. `debuggable=false`, versionCode 4 / 0.2.0(릴리스마다 versionCode를 1씩 올린다. 0.1.0은 3).
 - App Links: `web/public/.well-known/assetlinks.json`에 `app.larmu`(릴리스 키)와 `app.larmu.debug`(이 LXC의 debug 키)의 SHA-256을 둔다. 키를 바꾸면 이 파일도 바꾼다. 매니페스트의 자동 확인 경로는 `/invite` 하나다. QR 로그인 `/pair`(M10 계획)는 앱 쪽 처리가 생길 때 더한다. 웹 배포본을 옮길 때 `dist/.well-known`(점 디렉터리)이 빠지지 않게 디렉터리째 tar로 옮긴다.
 
 ## 결정/한계
@@ -213,6 +213,12 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **웹**: 로그인 화면의 체크박스를 지웠다(초대 페이지의 로그인 포함). 가입 요청에 연령 필드가 없다.
   - **문구 계약**: 16+가 든 공용 키의 문구를 바꿨고 `web.age`는 지웠다. **Android도 연령 시트를 지웠다**(2026-11-30): “계정으로 시작”(첫 시작·함께·편집기·설정·초대)은 바로 Google 로그인으로 가고, 로그인 전 알람이 있으면 옮길 알람을 묻는다. 16세 미만 안내도 없다. `age.*`·`u16.*`는 계약·시안(`sheets.js` `SH.age`·`SH.under16`, i18n)에서 지웠고, 앱은 가입 요청에 연령 필드를 보내지 않으며(`PolicyVersions.AGE` 삭제) 연령 없는 `ProfileDto`를 읽는다.
   - PRD 개정 9가 문서의 기준이다(FR-003·FR-026·5.3·7.1·7.2 등).
+- **울림 화면 D와 이번 스누즈 길이(PRD 개정 10, 사용자 결정 2026-12-02)**: 울림 화면은 [design/ring-ux](design/ring-ux/README.md) 시안 D다(공용 `RingScreen`). 맨 아래 `N분 뒤 다시` 알약의 −/+로 **이번 스누즈만** 1·2·3·4·5·10·15·20·25·30분(`Participation.SNOOZE_STEPS`) 중에서 고른다. 시작값은 알람의 스누즈 설정(5/10/15분)이고 설정은 바뀌지 않으며, 회차 만료(최초+60분) 전에 끝나는 값만 고를 수 있다. 회차당 3회·원격 2회 한도와 원격 스누즈가 받는 사람의 설정을 쓰는 것은 그대로다.
+  - **서버**: 본인 스누즈 수락(`ServerMemberReducer.acceptOwn`, shared·서버 같은 코드)이 “`snoozeUntil − clientActionAt` = 설정 분”에서 “단계 값이면서 회차 만료 전”으로 바뀌었다. 요청·응답 모양은 그대로고 DB 변경도 없다.
+  - **배포 순서: 서버를 앱보다 먼저**. 이전 서버는 설정과 다른 길이를 422 `INVALID_SNOOZE`로 거절한다. 그러면 이 기기에서는 이미 미뤘는데 서버 기록은 거절로 남아 다른 기기·그룹 현황과 어긋난다. 이전 앱은 늘 설정 분(단계 값에 포함)만 보내므로 새 서버와 맞는다. 웹은 설정 분만 보내므로 그대로다.
+- **그룹 범위 행동의 5초 보류와 `나만`(PRD 개정 10, 사용자 결정 2026-12-02)**: 울림 화면에서 그룹 범위(동의한 멤버) 행동을 하면 이 기기 소리는 바로 멈추고 행동도 바로 기록된다(journal + outbox 한 트랜잭션). 서버로 보내는 outbox 행만 `next_attempt_at_ms`로 6초 보류한다(`EngineCore.GROUP_HOLD`, 화면은 5초를 센다). 그동안 화면에 `나만 끄기`/`나만 미루기`가 보인다. 누르면 `EngineCore.narrowHeld`가 같은 행동의 outbox 본문과 journal 범위를 함께 SELF로 바꾼다. 한 번도 보낼 차례가 되지 않은 행만 바꾸므로 그룹 전송이 반쯤 취소되는 일은 없고, 정확히 한 번 나간다. 스키마·마이그레이션 변경은 없고 쿼리 3개만 더했다.
+  - 보류 중 앱이 죽어도 행과 DE journal의 `sendAtMs`가 남는다. 병합해도 같은 시각까지 보류되고, `ActionSendWorker`가 기한에 맞춰 보낸다. 오프라인이면 연결된 뒤 보내고, 120초 판정은 서버가 행동 시각(누른 순간)으로 한다. Direct Boot(첫 잠금 해제 전)의 본인 행동은 SELF라 보류가 없다.
+  - **한계**: 기기는 다른 멤버의 동의를 모른다. 그래서 동의한 멤버가 실제로 없어도 범위가 그룹이면 보류한다(서버가 수를 알려 주려면 API가 필요하다). 알림의 해제·스누즈 버튼은 화면이 없어 보류 없이 설정대로 보낸다. 울림 화면의 `이 기기만 해제`와 `이 기기에서 N개 해제`는 없앴다(`EngineCore.dismissHere`는 남겼다).
 - **가져오기 전 회차는 계정이 울리지 않는다(S1-d9, 2026-11-29, 실사용 버그)**: 로그인 전 07:00에 울려 휴대폰에서 끈 알람(로컬이라 보고 안 됨)을 07:00:49에 가져오면, 회차 ID를 지키려고 기기의 effectiveAt을 그대로 쓰는 서버는 그 07:00 회차를 응답 없는 회차로 알았다. 그래서 새로 로그인한 웹이 지연 울림했고, 휴대폰도 로그아웃 뒤 재로그인(계정 namespace가 비워짐)하자 스냅숏에서 다시 지연 울림했다. 규칙(shared `RingingContract.ringable` 하나): 알람이 서버에 생긴 시각(`ringableFrom`, 가져오기의 서버 시각) 이전에 계획된 **지난** 회차는 기록(기기 로컬 원장, 또는 서버의 본인 상태)이 없으면 울림·지연 울림·놓침 대상이 아니다. 아직 오지 않은 회차(이 기기 시계로)는 시계가 서버보다 늦어도 빼지 않는다(울림을 빠뜨리지 않음). 서버 `/ring-plan`이 그 회차를 빼고, 정의(`AlarmDefinitionDto.ringableFrom`, 선택 필드)로 스냅숏·알람 목록·ALARM_UPSERT에 보낸다. 서버에서 만든 알람은 effectiveAt = 생성 시각이라 보내지 않는다. 회차 계획은 그대로라 기기는 그 회차를 계속 보고할 수 있다. Android 엔진 적용(`ScheduleTimeline.ringableFrom`을 저장·전달하면 `Reconciler`가 적용)은 Android 담당이다. PRD 7.2 `POST /imports` 행에 규칙을 더했다(개정 번호 그대로).
   - **후속(사용자 결정 2026-11-29)**: 하한은 `RingingContract.boundOf`로 겹친다. 하나는 알람의 `ringableFrom`이고, 하나는 그룹 알람 참여 시각 `optedInAt`이다(V7 `participations.opted_in_at`, 켤 때 기록·끄면 없음·새 가입 기간의 첫 참여도 새로, 기존 행은 null = 제한 없음). 마지막은 **웹 세션이면 이 브라우저의 울림 등록 시각**이다. 서버 `/ring-plan`이 이 하한 이전의 지난 회차를 본인 응답(`own_kind` ≠ NONE)이 없으면 **상한(200)을 세기 전에** 뺀다. 그룹 명령 fan-out이 쓰는 NONE 행은 응답이 아니다. FR-030 대조: 지연 울림은 “탭 잠재우기·종료·절전 뒤 복귀”이므로 **울림 등록된 채** 잠들었다 깬 탭이 대상이다. 새 로그인은 기기 행과 등록이 새로 생기고, 등록을 끄면 그동안 울리지 않는다(“등록이 풀리면 탭은 울림과 회차 목록 요청을 멈춘다”). 그래서 다시 켠 시각을 새 하한으로 둔다. 휴대폰이 이미 울리고 꺼졌지만 보고가 늦은 회차를 새 브라우저가 울리는 일도 대부분 사라진다. 등록된 채 같은 등록 요청을 다시 보내면 시각은 그대로다. PRD FR-030·7.1 Participation·7.2 `/ring-plan`에 같은 내용을 더했다.
 - **기기 목록 정리(2026-12-02, devices-cleanup, S24+ 실기기 지적 “같은 폰 하나로 무료 3대가 다 찼다”)**: 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
@@ -267,10 +273,18 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **로그인 한도 문장**: v3 문구는 “한 곳만”이지만 계약의 `.one` 규칙(ko는 기본형과 같아야 함)과 플랜 값 연결을 지키려고 “무료 웹 로그인은 {n}곳만 가능해요.”로 썼다.
   - **스위치와 그룹 카드**: 토글은 상태가 보이는 둥근 트랙을 유지했다. 그룹 고르기 카드는 12px 상자에 선택 색면이다. 일정 보기 전환(목록, 주간)도 그룹 탭처럼 밑줄 탭이다. 토스트는 진한 본문색 바탕이다.
   - **모션**: 메뉴, 피크, 서랍, 대화상자, 토스트만 120~180ms(`--w-dur-in` 180, `--w-dur-out` 120)로 움직이고 화면이 바뀔 때 본문이 페이드인한다. 모션 감소 설정에서는 이동 거리(`--w-move`)가 0이라 페이드만 남는다.
+- **운영 랜딩 = 시제품 3(2026-12-02 사용자 결정, landing-v3 브랜치)**: `/`와 `/en/`을 [claude3](design/web-v3/landing-motion/claude3/README.md)로 바꿨다. 캡처 목록, 다운로드 링크, 시안과 다른 결정은 [web/src/site/landing/README.md](web/src/site/landing/README.md). 위 v3 항목과 다르게 정한 것:
+  - **하늘과 글래스 바**: 랜딩만 앱 하늘(tokens.json의 단계, 새벽과 낮 사이 `first-light`는 `scripts/landing-sky.mjs`가 만든다)과 앱 탭 바 블러를 쓴다. 앱과 정책 페이지는 그대로 밝은 단색이다(`noblur.test.ts`가 `site/landing/`만 뺀다). 어둡게(고정이나 시스템)는 모든 장을 밤 하늘로 그리고, 상단바 달 버튼은 계정 화면과 같은 `larmu.scheme`에 저장한다.
+  - **라이브러리**: three.js 0.187.0(MIT)과 Lenis 1.3.30(MIT)을 같은 출처 번들로 넣었다. three.js(143.9 KB gzip)와 3D 무대는 페이지가 한가해지거나 첫 스크롤 때 받는다. 모션 줄이기나 WebGL이 없으면 받지 않고 장마다 정지 그림을 보인다.
+  - **다운로드 버튼**: 링크가 없는 동안 `href` 없는 `<a>`라 모양은 같고 눌러도 이동하지 않는다. 비활성 표시와 안내 문구는 없다. 주소는 `site-pages.mjs`의 `DOWNLOADS`.
+  - **옛 랜딩 그림**: `public/site/`의 sched, schedm, join 그림은 랜딩이 더 쓰지 않지만 `design/web-v3/landing-motion`의 GPT 시안이 참조해서 남겼다. OG 그림(`og-*.jpg`)은 그대로 쓴다.
+  - **라이선스 고지(Gemini 리뷰)**: 빌드가 출력에 들어간 패키지의 라이선스 원문을 `third-party-notices.txt`로 쓰고(`scripts/third-party.mjs`), 랜딩과 정책 페이지 바닥글이 링크한다. Google Play 배지는 공식 파일을 자르지 않고 그대로 쓴다.
+  - **스크립트 없이**: `@media (scripting: none)`으로 3D 없는 정지 그림 배치와 글래스 상단바를 보인다(CSP 그대로, 따로 받는 파일 없음).
+  - **문구**: 옛 랜딩 전용 키 7개(`web.site.hero.body`, `web.site.hero.webAlt`, `web.site.join.alt`, `web.site.join.s1`, `web.site.join.s2`, `web.site.android.title`, `web.site.android.short`)를 지우고 `web.landing.*`를 더했다. 제목, 로그인, 메타, 바닥글 키는 그대로 쓴다.
 - **웹 로그인·일정(W1·W2, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) W1·W2 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **토큰 저장 0**: Firebase JS SDK(`firebase` 12.19.0 — 2주 된 13.x 대신 안정된 12.x 마지막, 로그인할 때만 받는 별도 청크)는 `inMemoryPersistence`로 쓰고 ID 토큰을 읽은 즉시 로그아웃한다 — 웹이 저장하는 토큰은 0이다(Firebase Auth 사용자·토큰도 남지 않음). 다만 Firebase가 요청 헤더용 heartbeat(날짜·UA, 토큰 아님)를 IndexedDB `firebase-heartbeat-database`에 남길 수 있어 W13에서 로그아웃 때 지운다(리뷰 L1: 처음 적은 “Firebase 상태 없음”은 정확하지 않았다). 세션은 서버 HttpOnly 쿠키, CSRF는 `ApiClient` 메모리. 빌드에는 `VITE_FIREBASE_*` 네 값(공개 웹 설정)만 들어가고, `VITE_API_BASE_URL`은 개발 서버에서만 읽는다(운영 빌드는 항상 `/api/v1`, `.env.local`이 실수로 실리지 않게).
   - **웹 가입**: W1 때는 앱에서 만든 계정만 받았다. 2026-10-23 사용자 결정으로 웹 가입을 허용했다 — 아래 “웹 가입·초대 수락”.
-  - **로그인 버튼**: 시안 키 `web.google`은 “(시안)” 표시라 실제 문구 `web.googleSignIn`(“Google로 로그인”)을 새로 썼다. Google 공식 버튼 모양·G 로고는 상표라 넣지 않았다(출시 전 브랜드 지침 확인, W6/I4).
+  - **로그인 버튼**: 시안 키 `web.google`은 “(시안)” 표시라 실제 문구를 새로 썼다. 처음엔 `web.googleSignIn`(“Google로 로그인”)이었고, 2026-12-02 리디렉션으로 바꾸며 `web.googleContinue`(“Google로 계속하기”)로 바꿨다. Google 공식 버튼 모양·G 로고는 상표라 넣지 않았다(출시 전 브랜드 지침 확인, W6/I4).
   - **401 재인증**: 팝업은 사용자 클릭이 있어야 하므로 자동으로 열지 않고 대화상자(“다시 로그인해 주세요”)로 묻는다. 같은 계정이면 막힌 요청을 같은 Idempotency-Key로 한 번 다시 보내고, 다른 계정이면 보내지 않고 화면을 계정 키로 다시 그려(앞 계정 데이터 폐기) 알린다. “나중에”는 로그아웃 상태로. 다른 탭에 알리는 것은 W13.
   - **일정 데이터**: 표의 “다음 울림”과 주간 캘린더는 `/today`가 아니라 G11 `/plan`을 쓴다(`/today`는 참여 중인 알람의 24시간뿐이라 꺼진·참여 안 한 행과 주간 보기를 채울 수 없음). 둘 다 서버 projection이고 웹은 회차를 계산하지 않는다 — 캘린더는 주의 날짜 7개(지역 형식의 주 시작, `Intl` weekInfo)를 정하고 창을 앞뒤 하루씩 넓혀(UTC 자정, 9일) 받은 뒤 서버 `displayLocalDate`로만 배치한다. 서버가 꺼진 알람은 계획하지 않으므로 “꺼진 일정도 보기”는 참여 안 한 그룹 알람만 더한다.
   - **형식**: 서버가 준 시각·날짜만 `Intl`로 표시한다(말은 UI 언어, 날짜 순서·주 시작은 계정 `formatLocale`의 지역, 시각은 `displayZoneId`·`hourCycle`; 예 `en` + `ko-KR` → `en-KR`). 시간대 짧은 이름은 IANA 도시(`Los Angeles`), 긴 이름은 `Intl` longGeneric(`한국 표준시 (Asia/Seoul) · UTC+9`).
@@ -401,6 +415,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     ⑧ **같은 말 두 번 하지 않기**(편집 화면 점검): 지운 것 — `반복` 오른쪽 요일 요약, 시계판 가운데 `울릴 시각`과 큰 시각(휠이 보임), `다음 울림` 오른쪽 시간대 이름과 아래 `{zone} {time} 기준 · 위 시각은 {here} 기준` 줄(키 `app.edit.tzSet`·`tzShown` 삭제), 평범한 경우의 `다음 울림` 구역 전체(고른 시각·요일 그대로라 — 서머타임으로 밀리거나 겹치는 회차, 14일 안의 시계 변경이 있을 때만 보이고 줄은 알람 시간대 시각), `울릴 기기` 구역(정상·새 알람이면 통째로 숨김, 예약 실패·이 기기 받기 꺼짐일 때만 경고 줄 하나 — 아이콘 + 원인과 할 일 한 문장, 새 키 `app.edit.devFailed`·`devOff`), 저장된 개인 알람의 비활성 `개인 | 그룹` 스위치(종류는 못 바꿈), 그룹 알람 편집의 비활성 `개인 | 그룹` 스위치(그룹 이름 줄만). 남긴 것 — 시계판 안 남은 시간, 시간대 줄의 도시·UTC(다른 시간대면 `UTC 14:00`처럼 이 기기 시각을 그 줄에), 서머타임 줄·안내, 그룹 선택 이유, 소리 구역(소리 작업 중이라 손대지 않음).
     ⑨ **시간대 시트 = 전체 목록**: 길게 펼친 하단 시트(끌기 손잡이 유지, `LarmuBottomSheet(tall = true)`), 검색 칸, `이 기기`(기기 시간대), `최근 사용`(이 알람과 내 다른 알람들이 쓰는 시간대), `전체` — zone.tab의 시간대 중 공유 규칙(`Zones.requireIana`)을 통과하는 것 전부(해·달 좌표 표와 같은 목록, 약 400개 LazyColumn; 기기가 `GMT+09:00` 같은 오프셋 시간대면 `이 기기` 줄을 빼서 저장이 실패할 시간대를 고를 수 없게), 오늘의 UTC 오프셋 순(서→동) 다음 이름순. 행은 도시(Android는 ICU 현지화 이름), 나라(현지화, `LocaleFormat.countryName`), `UTC+9`, 서머타임 여부. 검색은 도시(현지화·ID), 나라(이름·코드), 오프셋(`UTC+9`·`GMT-3`·`+5:30`, `UTC`·`GMT`만 치면 +0). 시안의 다섯 곳 프리셋은 없앴다.
     ⑩ **지금 점**: 편집기는 알람 시간대의 지금이다(전에는 기기 시간대라 다른 시간대 알람에서 지금 점과 호가 어긋났다). 저장 결과는 기기 시간대 시각을 보이므로 해·달도 기기 시간대 시각 자리에 둔다. 시계판 가운데 여백은 판 크기의 20%(200% 글자에서 숫자 3·9 밑으로 글자가 들어가지 않게).
+    ⑪ **세그먼트는 단어를 끊지 않는다**(dial 리뷰, 2026-12-02): 한 단어가 칸 폭보다 넓으면(360dp 휴대폰 영문 200%의 `Vibrate`) 단어 중간 줄바꿈 대신 선택지를 한 줄에 하나씩 세로로 쌓는다(전체 폭, 같은 썸, 48dp 이상). 영문 `소리+진동`은 `Sound+vibe`에서 `Both`로 줄였다(360dp 100%에서도 한 칸을 넘었음, 리뷰 2026-12-02, 시안 스냅숏 `i18n.js`도 같이). 한글과 영문 100%는 한 줄. 말줄임은 쓰지 않았다(선택지 이름이 잘리면 무엇을 고르는지 알 수 없음).
   - **[2026-12-02 전체 목록으로 대체 — 기록용, 위 ⑨]** **시간대 시트**: 검색 전에는 알람 시간대·이 기기 시간대·시안의 다섯 곳(서울·LA·런던·콜카타·애들레이드), 검색은 IANA 지역 ID(Etc/ 등 제외, 공유 검증 통과)와 현지 도시명에서 최대 40개.
   - **충돌 화면**: 시안의 네 줄(시각·반복·이름·시간대)에 시작일·켜짐을 더해 공유 필드마다 한 줄(웹 W2 비교 대화상자와 같음, I3 착수 조건 A3 리뷰 M-a). 시작일이 따로 줄이라 요일만 겹쳐도 내가 바꾼 시작일은 그대로 남고(한쪽만 바꾼 값이 이김), 켜짐도 고를 수 있다(전에는 줄이 없어 기본값으로 저장됐다). 반복 줄은 요일과 종료일을 함께 보인다. 공유 `DefinitionMerge`의 기본 조합이 유효하지 않으면 두 쪽이 다른 줄마다 선택지가 기본 쪽에 놓인 채 나오고, 고른 조합이 규칙이 될 때까지 저장을 막는다(자동 병합 없음, 웹과 같음 — 전에는 그 줄들을 하나씩 직접 골라야 했다). 저장 결과가 최신 그대로면 rev를 올리지 않는다.
 
@@ -756,8 +771,20 @@ M2에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 - 오디오 포커스를 3초(100ms×30) 안에 못 받으면 `AUDIO_FOCUS_DENIED`로 기록하고 **포커스 없이 재생**한다(포커스는 협조 규칙, 알람을 무음으로 두지 않음).
   단 **통화 중(`MODE_IN_CALL`/`MODE_IN_COMMUNICATION`)에는 포커스 요청·강제 재생을 하지 않고 진동만** 하다가 통화가 끝나면 소리를 시작하며,
   재생 중 통화가 시작되면 일시정지 후 재개한다(`AudioPolicy`, 리뷰 6).
-  소리는 시스템 기본 알람 URI, 실패 시 앱 내장 합성 톤(`res/raw/alarm_tone.wav`, 이 저장소에서 생성).
+  소리는 알람마다 고른 소리(아래 "알람음")이고, 합성 톤 `alarm_tone.wav`는 지웠다(2026-12-02).
 - 제한 모드(정확 권한 없음)의 알림 채널은 1회성 알람 소리+진동을 낸다(FGS·루프 없음, 10분 `setTimeoutAfter`). 2026-12-02부터 채널이 울림 방식을 따른다(소리만·진동만 채널, 위 울림 방식 항목).
+- **알람음(2026-12-01 사용자 결정, [docs/sound-plan.md](docs/sound-plan.md))**: CC0 녹음 7개(풍경이 기본이자 대체음)와 Android '휴대폰 기본 알람음'
+  (`system_default`), Android '휴대폰 소리 고르기'(그 기기의 그 알람만, URI). 소리는 **사람×알람 `Participation.sound`**(스누즈 분과 같은 자리,
+  PRD 개정 11 승인 2026-12-02)다. 그룹 알람은 멤버마다 자기 소리, 소리만 바꿔도 그룹 정의 revision과 409가 생기지 않는다. 그룹 참여 요청과
+  로그인 때 가져오기(`ImportAlarm.snoozeMinutes/sound`)도 고른 값을 싣는다. 가져온 뒤 그 사이 바꾼 값은 참여 설정 쓰기로 다시 보낸다(전에는
+  로그인 전에 고른 스누즈 분이 서버 기본값으로 덮였다).
+  서버 Flyway V12(V9 QR·V11 설치 키가 먼저 운영에 나가므로 V10은 비움), 원장 v14(`consent_state.sound`, `device_alarm_setting.sound_uri/title/missing`), `ParticipationUpdate.sound`는
+  생략하면 유지(옛 클라이언트), 모르는 id는 보존하고 울릴 때만 대체음. 울림 순서는 `SoundSource.chain`(기기 소리 → 대체음 → 시스템, 또는
+  고른 소리 → 시스템 → 대체음), 점점 커짐은 소리마다 고정값(`AlarmSound.ramp`, 250 ms마다 플레이어 음량, 시스템 음량은 그대로). 잠금 해제 전
+  (Direct Boot)에는 기기 소리를 열지 않고 대체음, DE 사본에는 URI 없이 표시만. 제한 모드 알림 채널 소리는 알람별로 바뀌지 않는다(채널 고정).
+  자산은 `ui-contract/sound/`(WAV와 OGG Vorbis, `tools/sound/prep.py`, 손실 확인은 design/sound/README), Android는 빌드가 OGG를 `res/raw`로
+  복사, 웹은 Vite 자산(재생 가능하면 OGG, 아니면 WAV), 데스크톱은 WAV.
+  출처는 설정 > 정보 > 오픈소스 라이선스(AboutLibraries 내보내기 + `AlarmSound.credit`).
 - 트리거 처리 중 엔진 예외 시 **fail-open**: 1회 울리고(`RING_FAIL_OPEN`), 다음 대사가 실제 결과를 기록한다. 울림 방식은 DE 사본에 그 회차가 있으면 그 값(진동만은 진동만, 2026-12-02), 없으면 소리+진동.
 - 프로세스가 울림 중 죽으면 `START_STICKY` 재시작 또는 다음 대사(앱 foreground/주기 작업)가 RESUME 즉시 트리거를 걸어 같은 cycle·같은 deadline으로 재개한다.
   null intent 재시작은 대사만 요청하고 `START_NOT_STICKY`로 끝낸다(복원할 상태가 새 프로세스에 없음, 리뷰 4). STICKY는 울림이 활성인 동안만.
@@ -870,12 +897,14 @@ Compose Desktop 앱, Linux x86_64. **실행 중이고 PC가 깨어 있을 때만
 U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결정은 계획서 13절(D1~D22).
 
 - 구조: 엔진·계정·동기화는 `:shared:engine`, 화면 모델과 서버 포트는 `:shared:appcore`로 옮겨 Android와 같은 코드를 쓴다(복제 없음). 데스크톱 고유는 예약(`WallTimer` 30초 UTC 재판정 + 시계 점프 감지 + logind `PrepareForSleep`), 울림(창·소리·D-Bus critical 알림), 인증, 상주.
-- 원장: `$XDG_DATA_HOME/larmu/larmu.db`(SQLDelight JVM, 스키마 v14 `IN_PROCESS` 예약). 설정 `$XDG_CONFIG_HOME/larmu/settings.properties`, 로그 `$XDG_STATE_HOME/larmu/engine.log`(PII 없음).
+- 원장: `$XDG_DATA_HOME/larmu/larmu.db`(SQLDelight JVM, 스키마 v15 `IN_PROCESS` 예약 — sound의 v14 다음, `14.sqm`). 설정 `$XDG_CONFIG_HOME/larmu/settings.properties`, 로그 `$XDG_STATE_HOME/larmu/engine.log`(PII 없음).
 - 로그인: Google 브라우저(PKCE S256 + loopback `127.0.0.1:<임의 포트>`) → Identity Toolkit → `POST /devices`(DESKTOP, NATIVE 세션). 갱신은 Firebase refresh token(브라우저 없음). 저장은 Secret Service, 없으면 600 파일.
   QR 로그인(Q3, 기본): 로그인 창이 QR과 큰 숫자, 남은 시간 막대를 보이고 로그인된 Android가 스캔·승인하면 DESKTOP 세션을 받는다(`/pairings`, 대기 20초 long-poll, 거절·만료·만료 10초 전에는 새 QR, 창을 내리면 대기 중단). 아래 "Google로 로그인". QR 로그인 뒤 계정 이름과 가린 이메일, "내 계정이 아니에요"(즉시 로그아웃). QR 세션은 만료 7일 전부터 `/sessions/refresh`로 교체(U14, 같은 멱등 키로 재시도, 교체된 토큰의 SSE는 `session-revoked` 없이 닫힘).
   QR은 스캔 전일 때만 만료 10초 전 새것으로 바뀌고(스캔된 것은 만료까지 유지), 429·5xx·오프라인은 백오프, 승인 뒤 완료는 응답이 올 때까지 재시도.
   빌드 설정: `desktopApp/local.properties` 또는 Gradle 속성 `larmuDesktopClientId`, `larmuDesktopClientSecret`, `larmuFirebaseApiKey`, `larmuApiBaseUrl`(W1, W2). 저장소에 넣지 않는다.
   개발: `./gradlew :desktopApp:run -PlarmuDevAuth=true -PlarmuApiBaseUrl=http://<dev 서버>/api/v1`(dev 소스셋, 패키지 제외).
+- 울림(0.2.0 뒤 master 병합, 2026-12-02): 공용 울림 화면 시안 D(시간, 둥근 끄기, N분 뒤 다시 알약, −/+ 길이). 그룹으로 가는 행동은 5초 보류와 "나만"(엔진 `holdGroup`, 보류가 끝나면 전송), 나머지 자기 행동은 바로 전송.
+  소리는 알람의 소리(sound-plan): `ui-contract/sound/<id>.wav`를 패키지에 넣어 재생(램프는 소리별 값), `system_default`와 모르는 id는 기본 소리(풍경). 소리 고르기 미리듣기 5초. 이 PC의 소리를 고르는 기능은 없음.
 - 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.
 - 상주: 창을 닫아도 실행(설정에서 끔), 트레이(있을 때) 열기/종료, 없으면 첫 닫기 때 안내 1회. 설치본은 첫 시작에 XDG autostart를 켠다(`--background`).
   메인 창(최대 480×800, 최소 360×480)과 울림 창(최대 440×760)은 포인터가 있는 화면의 작업 영역 안에 맞춘다(1366×768·150%도 화면 안).

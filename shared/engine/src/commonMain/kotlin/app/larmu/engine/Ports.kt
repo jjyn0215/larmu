@@ -1,6 +1,7 @@
 package app.larmu.engine
 
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.storage.ReservationApi
 import kotlinx.datetime.Instant
 
@@ -35,6 +36,10 @@ data class RingRequest(
     val snoozeScopeGroup: Boolean,
     val title: String?,
     val resumed: Boolean,
+    /** The participation's sound ([AlarmSound] id; the fallback when this phone's own sound cannot be used, e.g. before unlock). */
+    val sound: String = AlarmSound.DEFAULT,
+    /** This phone's own sound for the alarm (Android picker, sound-plan 6), only while the user is unlocked; it rings first. */
+    val deviceSoundUri: String? = null,
 )
 
 enum class RingStart { FOREGROUND_SERVICE, LIMITED_NOTIFICATION, FAILED }
@@ -65,7 +70,8 @@ fun EngineLog.event(name: String, vararg fields: Pair<String, Any?>) = event(nam
 
 /** Result of a user's own dismiss/snooze (PRD 6.4: recorded before ringing stops). */
 sealed interface ActionResult {
-    data class Applied(val type: ActionType, val snoozeUntil: Instant?) : ActionResult
+    /** [heldUntil]: a group action recorded and sounding no more here, its send held until then (PRD 4·6.4 개정 10). */
+    data class Applied(val type: ActionType, val snoozeUntil: Instant?, val heldUntil: Instant? = null) : ActionResult
     data class Rejected(val reason: String) : ActionResult
 }
 

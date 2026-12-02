@@ -50,7 +50,8 @@ sourceSets.main { kotlin.srcDir(generateBuildConfig) }
 // app packages copies as classpath resources (§3, §6).
 val alarmTone = layout.buildDirectory.dir("generated/tone")
 val copyAlarmTone by tasks.registering(Sync::class) {
-    from(rootProject.file("androidApp/src/main/res/raw/alarm_tone.wav"))
+    // The bundled alarm sounds (sound-plan, L7b): the WAVs of ui-contract/sound (the desktop plays the WAV, manifest.json).
+    from(rootProject.file("ui-contract/sound")) { include("*.wav"); into("sounds") }
     from(rootProject.file("design/icon/v3-gemini/dawn-bell/favicon.svg")) { rename { "larmu.svg" } }
     into(alarmTone.map { it.dir("app/larmu/desktop") })
 }

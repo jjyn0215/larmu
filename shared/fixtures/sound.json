@@ -1,0 +1,29 @@
+{
+ "description": "Alarm sound ids (docs/sound-plan.md, user decision 2026-12-01). Hand-written: the bundled list and its order, the default and fallback, what a write may set (known) against what a device keeps (well-formed: lower-case letters, digits, '_', 1..64), and what plays for an id on a platform with or without a system alarm sound.",
+ "default": "larmu_wind_chimes",
+ "fallback": "larmu_wind_chimes",
+ "systemDefault": "system_default",
+ "bundled": ["larmu_wind_chimes", "larmu_pendulum_clock", "larmu_wind_up_clock", "larmu_electronic_alarm", "larmu_dawn_birds", "larmu_blackbird", "larmu_steel_drum"],
+ "ids": [
+  {"id": "larmu_wind_chimes", "known": true, "wellFormed": true},
+  {"id": "system_default", "known": true, "wellFormed": true},
+  {"id": "larmu_rain_2027", "known": false, "wellFormed": true},
+  {"id": "", "known": false, "wellFormed": false},
+  {"id": "Larmu_Wind", "known": false, "wellFormed": false},
+  {"id": "larmu-wind", "known": false, "wellFormed": false},
+  {"id": "larmu wind", "known": false, "wellFormed": false},
+  {"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "known": false, "wellFormed": true},
+  {"id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "known": false, "wellFormed": false}
+ ],
+ "resolve": [
+  {"id": "system_default", "hasSystemAlarmSound": true, "plays": "SYSTEM"},
+  {"id": "system_default", "hasSystemAlarmSound": false, "plays": "larmu_wind_chimes"},
+  {"id": "larmu_dawn_birds", "hasSystemAlarmSound": true, "plays": "larmu_dawn_birds"},
+  {"id": "larmu_dawn_birds", "hasSystemAlarmSound": false, "plays": "larmu_dawn_birds"},
+  {"id": "larmu_rain_2027", "hasSystemAlarmSound": true, "plays": "larmu_wind_chimes"},
+  {"id": "larmu_rain_2027", "hasSystemAlarmSound": false, "plays": "larmu_wind_chimes"}
+ ],
+ "resourcePath": [
+  {"id": "larmu_steel_drum", "path": "sounds/larmu_steel_drum.wav"}
+ ]
+}

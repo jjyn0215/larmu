@@ -149,6 +149,18 @@ class ActionFanOutTest {
         }
     }
 
+    /** PRD 3.1·7.2 개정 10: one own snooze may be any step (1–5, 10–30 by 5), not only the member's set length (5 here). */
+    @Test fun ownSnoozeLengthIsAStepNotTheSetLength() = TestEnv().use { env ->
+        env.http {
+            val f = family()
+            val at = env.clock.now()
+            val three = f.bob.act(f.alarm, "SNOOZE", at = at, snoozeMinutes = 3).expect(HttpStatusCode.OK)
+            assertEquals(at + kotlin.time.Duration.parse("3m"), kotlinx.datetime.Instant.parse(three.json["state"]!!.jsonObject["snoozeUntil"]!!.jsonPrimitive.content))
+            f.bob.act(f.alarm, "SNOOZE", base = 1, at = at, snoozeMinutes = 7).expect(HttpStatusCode.UnprocessableEntity, "INVALID_SNOOZE")
+            f.bob.act(f.alarm, "SNOOZE", base = 1, at = at, snoozeMinutes = 30).expect(HttpStatusCode.OK)
+        }
+    }
+
     @Test fun concurrentRemoteSnoozesNeverExceedCaps() = TestEnv().use { env ->
         env.http {
             val f = family()

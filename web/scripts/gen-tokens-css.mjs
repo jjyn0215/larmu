@@ -8,6 +8,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeLandingSkyCss } from './landing-sky.mjs';
 
 export const TOKENS_PATH = fileURLToPath(new URL('../../ui-contract/tokens.json', import.meta.url));
 export const OUTPUT_PATH = fileURLToPath(new URL('../src/generated/tokens.css', import.meta.url));
@@ -90,4 +91,7 @@ export function writeTokensCss(tokensPath = TOKENS_PATH, outputPath = OUTPUT_PAT
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const css = writeTokensCss();
   console.log(`gen-tokens-css: ${css.match(/^\s+--[\w-]+:/gm).length} custom properties → src/generated/tokens.css`);
+  // The landing's sky on top of the app's stages (first light, dark as night): landing-sky.mjs.
+  writeLandingSkyCss();
+  console.log('gen-tokens-css: the landing sky → src/generated/landing-sky.css');
 }

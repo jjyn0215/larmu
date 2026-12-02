@@ -7,12 +7,13 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import app.larmu.shared.domain.AlarmSound
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.datetime.Instant
-import java.lang.ref.WeakReference
 
 /** In-process view of what rings now; the ledger stays the record (process death → reconcile resumes). */
 object RingingRegistry {
@@ -93,7 +94,7 @@ object RingExtras {
         .putExtra("plannedAtMs", r.plannedAt.toEpochMilliseconds()).putExtra("startedAtMs", r.startedAt.toEpochMilliseconds())
         .putExtra("ringUntilMs", r.ringUntil.toEpochMilliseconds()).putExtra("mode", r.mode.name).putExtra("snoozeMinutes", r.snoozeMinutes)
         .putExtra("snoozeAllowed", r.snoozeAllowed).putExtra("dismissGroup", r.dismissScopeGroup).putExtra("snoozeGroup", r.snoozeScopeGroup)
-        .putExtra("title", r.title).putExtra("resumed", r.resumed)
+        .putExtra("title", r.title).putExtra("resumed", r.resumed).putExtra("sound", r.sound).putExtra("deviceSoundUri", r.deviceSoundUri)
 
     fun get(intent: Intent): RingRequest? {
         val occurrenceId = intent.getStringExtra("occurrenceId") ?: return null
@@ -101,6 +102,7 @@ object RingExtras {
         return RingRequest(occurrenceId, intent.getStringExtra("alarmId") ?: return null, intent.getStringExtra("cycleId") ?: return null,
             ms("plannedAtMs"), ms("startedAtMs"), ms("ringUntilMs"), RingingMode.valueOf(intent.getStringExtra("mode") ?: RingingMode.SOUND.name),
             intent.getIntExtra("snoozeMinutes", 5), intent.getBooleanExtra("snoozeAllowed", false), intent.getBooleanExtra("dismissGroup", false),
-            intent.getBooleanExtra("snoozeGroup", false), intent.getStringExtra("title"), intent.getBooleanExtra("resumed", false))
+            intent.getBooleanExtra("snoozeGroup", false), intent.getStringExtra("title"), intent.getBooleanExtra("resumed", false),
+            intent.getStringExtra("sound") ?: AlarmSound.DEFAULT, intent.getStringExtra("deviceSoundUri"))
     }
 }

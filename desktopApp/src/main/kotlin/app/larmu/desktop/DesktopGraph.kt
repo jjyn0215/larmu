@@ -92,7 +92,8 @@ class DesktopGraph(
     )
 
     /** The window, the sound and the notification of each ring (null: not shown, `--self-check` and tests). */
-    val rings: DesktopRings? = if (systemWatchers) DesktopRings(host, { ringing }, tests, toneDir = paths.runtime).also { presenter = it } else null
+    val rings: DesktopRings? = if (systemWatchers) DesktopRings(host, { ringing }, tests, toneDir = paths.runtime,
+        onActed = { account.send() }, narrow = { id -> narrowHeld(id) }, groupNames = { groupNames() }).also { presenter = it } else null
 
     val autostart = Autostart(paths.autostart)
 
@@ -150,6 +151,20 @@ class DesktopGraph(
 
     private fun groupNames(): Map<String, String> = network.store.session.value?.let { memberships.names(it.userId) }.orEmpty()
 
+    /**
+     * 나만 on a held group action (ring-ux D): narrowed between two passes of the signed-in account's sender (never while a pass
+     * may be sending that row), as Android's ActionSend.narrow; false once it was due or sent.
+     */
+    private suspend fun narrowHeld(occurrenceId: String): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val narrow = { host.call { core -> core.narrowHeld(occurrenceId) } }
+        val userId = network.store.session.value?.userId
+        if (userId == null) narrow() else network.outbox(userId).betweenPasses(kotlin.time.Duration.parse("3s"), narrow) ?: false
+    }
+
+    /** 소리 고르기's preview: its own player, so a ring that comes meanwhile keeps its sound. */
+    val soundPreview: app.larmu.desktop.ring.DesktopSoundPort? =
+        if (systemWatchers) app.larmu.desktop.ring.DesktopSoundPort(app.larmu.desktop.ring.TonePlayer(toneDir = paths.runtime, ramped = false)) else null
+
     /** Review 2-10: online as NetworkManager (or the interfaces) say; the system watchers off (tests), always online. */
     val connectivity: DesktopConnectivity? = if (systemWatchers) DesktopConnectivity.system() else null
 
@@ -157,6 +172,7 @@ class DesktopGraph(
         host, tests, settings, enginePort, alarms,
         permissions = PermissionPort { check -> fix(check, commands) },
         connectivity = connectivity ?: app.larmu.desktop.ui.AlwaysOnline,
+        sounds = soundPreview ?: app.larmu.ui.platform.SoundPort.None,
         account = DesktopAccountPort(network, tests, signIn, onSignedIn = { sync.poke() }, onSent = { account.send() }),
         participation = EngineParticipationPort(host.runner(), alarms, ::groupNames),
         groups = AccountGroupsPort(account),
@@ -249,6 +265,7 @@ class DesktopGraph(
     }
 
     override fun close() {
+        soundPreview?.close()
         connectivity?.close()
         sync.stop()
         sleep.close()

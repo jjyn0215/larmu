@@ -1,11 +1,13 @@
 # oracle-test3 배포·운영 런북
 
-> **현재 상태(2026-12-02 00:33 UTC~):** oracle-test3는 release **`20261202T000752Z`**(master `55b3ef1`의 웹·Caddyfile·compose, 서버는 그대로 이미지 `letsalarm-server:20261130T143459Z`)를
-> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V8**이다. 웹은 v3(밝은 단색·다크 모드·새벽 자명종 로고, 정적 랜딩·정책 페이지, 앱은 `app.html`)이고,
-> 로그인은 GIS(Google 버튼·One Tap)다. auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
-> 웹만 되돌릴 때(서버·`.env` 키 목록 영향 없음, 아래 운영 기록 (9)):
-> - 프록시 단계로: `.env.bak-20261202T000752Z-proxy`를 `.env`로 복사(600 유지)하고 release `20261202T000752Z-proxy`의 compose로 `… --no-deps … caddy backup`을 올린 뒤 `current`를 돌린다.
-> - 배포 전으로: `.env.bak-20261202T000752Z`를 복사하고 `20261201T131853Z`의 compose로 같은 명령을 쓴다(auth 도메인이 firebaseapp으로 돌아간다).
+> **현재 상태(2026-12-02 04:35 UTC~):** oracle-test3는 release **`20261202T043514Z`**(master `a6a3e44`의 웹·Caddyfile, 서버는 그대로 이미지 `letsalarm-server:20261202T042607Z` = `f2fc8fe`)를
+> **Firebase 모드(`auth=FIREBASE, push=FCM`)**로 운영 중이다. Flyway는 **V1~V9, V11**이다(V10 없음, 아래 운영 기록 (10)의 번호 주의). 웹은 v3 앱과 랜딩 시제품 3(3D 폰 무대),
+> 서드파티 고지(`/third-party-notices.txt`)다. 로그인은 **리디렉션**이다(“Google로 계속하기” → `larmu.app/__/auth/handler` → Google, GIS 없음).
+> 인앱 브라우저에는 실제 브라우저로 가라는 안내가 나온다. 응답 헤더는 `Referrer-Policy: no-referrer`이고, CSP에 `accounts.google.com/gsi`가 없다.
+> auth 도메인은 `larmu.app`(`/__/auth` 프록시)이다. `/.well-known/assetlinks.json`은 release·debug 지문을 내준다.
+> 되돌릴 때(아래 운영 기록 (11)·(10)):
+> - 웹만 GIS로(`.env` 변경 없음): release `20261202T042607Z`의 compose로 `… --no-deps … caddy backup`을 올리고 `current`를 돌린다.
+> - 서버까지: (10)의 방법을 쓴다. `.env.bak-20261202T042607Z`를 복사하고 `20261202T000752Z`의 compose로 `server`를 올린 다음 `caddy backup`을 올린다.
 > **HTTPS(I4, deploy-plan 3.8 ①·②)**: `https://larmu.app`은 Cloudflare 엣지 → 터널 `cloudflared`(프로필 `tunnel`, 포트 없음) → `caddy:8081`(HSTS)로 온다.
 > **2026-11-30 사용자가 Access를 해제해 공개 상태다(의도).** `/`(랜딩)·`/schedules`(앱)·`/api/*`가 Access 없이 열려 있다.
 > 웹 세션은 `__Host-la_session`(Secure)이고 `WEB_ORIGINS=https://larmu.app`이다. Tailscale `http://100.89.229.73`은 health·운영 점검과 Android(bearer)용이고, 이 출처의 웹 로그인은 403 `ORIGIN_DENIED`다.
@@ -18,8 +20,126 @@
 > - 2026-10-18 `20261018T084254Z` disabled 배포(7절) → 15:32 Firebase 첫 시도 실패·롤백(8절) → 16:04 `20261018T160217Z`(9절) → 22:06 `20261018T220405Z`(10절) → 22:38 `20261018T223644Z`(12절).
 > - 2026-10-25 03:32 `20261025T032454Z` → 04:59 `20261025T045345Z` → 2026-10-28 11:37 `20261028T112947Z` → 2026-10-29 07:35 HTTPS 켬 → 2026-11-02 13:16 `20261102T131002Z`.
 > - 2026-11-30 14:47 `20261130T143459Z` → 2026-12-01 11:56 `20261201T114618Z`(웹만) → 13:29 `20261201T131853Z`(웹·Caddyfile).
-> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → **00:33 `20261202T000752Z`**(웹 GIS·auth 도메인, 아래 운영 기록 아홉 개).
+> - 2026-12-02 00:20 `20261202T000752Z-proxy`(`/__/auth` 프록시만) → 00:33 `20261202T000752Z`(웹 GIS·auth 도메인) → 04:29 `20261202T042607Z`(서버 V9·V11·스누즈 범위, 새 랜딩) → **04:35 `20261202T043514Z`**(웹 리디렉션 로그인·Caddyfile, 아래 운영 기록 열한 개).
 > `dc` 함수는 `firebase.env`를 함께 읽으므로 **되돌리기에는 쓰지 않는다**(deploy-plan 4.2의 새 셸 명령을 쓴다).
+
+## 운영 기록 2026-12-02 (11) — release `20261202T043514Z` (웹·Caddyfile, 리디렉션 로그인, 사용자 승인 2026-12-02)
+
+대상은 master `a6a3e44`이다. web-redirect(`b58cd84`)를 병합하면서 빠진 `shownScheme`을 이 커밋에서 되살렸다. (10)의 2차 배포다.
+(10)(`f2fc8fe`)과 비교하면 server·shared·storage·gradle 차이는 0이다. deploy는 `Caddyfile`만 바뀌었다(25줄).
+- CSP에서 GIS 출처(`accounts.google.com/gsi/` script·style·connect·frame)를 뺐다.
+- `Referrer-Policy`를 `no-referrer`로 되돌렸다.
+
+**서버 이미지·server 재생성·`.env` 변경은 없다.** release의 `server/`는 직전 release에서 `cp -a`로 넣었다(`diff -rq` 같음).
+웹은 셸에 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app` 하나만 주고 빌드했다(`VITE_GOOGLE_CLIENT_ID` 없음).
+번들에 GIS와 클라이언트 ID가 없고, `app.html`의 referrer meta는 `no-referrer`다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | DB: Flyway `1~9, 11`, 사용자 1, 감사 125, 기기 14, 세션 19 |
+| 2 백업 | `alarm-20261202T043532-78.dump`(117,344 B, 600), checksum OK. DB를 바꾸지 않아 복원 리허설은 하지 않았다((10)에서 함). `.env.bak-20261202T043514Z`(600)는 내용 변경 없이 남겼다 |
+| 3 빌드·전송 | 로컬 검증: 웹 `build`, `test`(559), `test:contract`(59), strings·tokens·`test:gen` 통과. e2e login·caddy·landing·finish·manage·plain-http 56개 통과, 앞뒤 dist가 같았다. `compose config` 두 개 통과. tarball sha256 `3b93aa70…`이 VM에서 일치했다. VM 비교: compose·Dockerfile·`backup/`·`server/`는 같고, Caddyfile 차이는 git diff와 같다 |
+| 4 dry-run | 설정 해시: caddy·backup만 바뀌었고 postgres·server·cloudflared는 같다. `--no-deps caddy backup` 재생성 대상은 caddy·backup뿐이다 |
+| 5 올리기 | `--no-deps --wait caddy backup` → 17초에 healthy. `current` → 새 release. caddy WARN 6줄은 전과 같은 설정 안내다(error 0) |
+
+6 스모크(`https://larmu.app`, Tailscale `:80`도 주요 경로 같은 결과):
+- `/`는 200이고 새 랜딩이다. 헤더:
+  - `Referrer-Policy: no-referrer`
+  - CSP `script-src 'self' https://apis.google.com; style-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://larmu.app`
+  - `nosniff`, HSTS(larmu.app에만)
+- 경로:
+  - `/en/`·`/terms/`·`/privacy`·`/support/`·`/schedules`·`/login`·`/.well-known/assetlinks.json` 200
+  - `/__/auth/handler` 200
+  - `/third-party-notices.txt` 200(바이트가 빌드와 같음)
+  - 첫 청크 `app-C8x7UtGn.js`가 로컬 빌드와 같다. 3D 청크도 같다.
+- API는 (10)과 같다(health 200, 기기 목록·SSE 401, Origin 검사). 페어링 생성·취소를 한 번 더 했다(시험 행 1개 추가, 24시간 뒤 삭제).
+- 실제 Chrome(헤드리스):
+  - **랜딩**(ko·en): WebGL 캔버스 1280×800. 달 버튼(`shownScheme`)이 `aria-pressed` false → true로 바뀐다.
+  - **로그인**: “Google로 계속하기” 버튼이 보이고 GIS 프레임은 0이다. 누르면 `larmu.app/__/auth/handler`를 거쳐 `accounts.google.com/v3/signin/identifier`(“로그인 - Google 계정”)로 간다. 로그인 완료는 사용자 몫이다.
+  - **콘솔**: 우리 페이지의 CSP 위반은 Cloudflare가 넣는 Web Analytics 비컨 하나뿐이다(이전부터, 우리 코드 아님). (9)의 GIS 인라인 스타일 위반 4건은 없어졌다.
+    - 그 밖의 오류는 로그아웃 상태의 세션 확인 401(`/api/v1/sessions/csrf`, `/api/v1/account/profile`)이다.
+    - 핸들러 페이지에서는 `/__/firebase/init.json` 404(원본도 404, 전과 같음)와 비컨 연결 거부가 난다.
+  - **카카오톡 UA**(Android 웹뷰, 412×915): `/login`과 `/invite#…`에 “Google 로그인은 이 앱 안에서 안 돼요” 안내가 뜨고 Google 버튼은 0개다.
+    - “브라우저로 열기”는 `kakaotalk://web/openExternal?url=…` 링크다.
+    - 초대에서는 fragment(`%23<토큰>`)가 주소에 남는다.
+
+7 사후 비교:
+- 그대로: esphome·arcane·sikr-postgres·sikr-server·postgres·server·cloudflared의 ID·StartedAt·RestartCount, TCP 응답·네트워크·경로.
+- 바뀐 것: caddy·backup 컨테이너, 그 veth의 mDNS 소켓, sikr-backup-1 재시작 수(배포 전부터 반복)뿐이다.
+- 로그:
+  - server·backup ERROR·WARN 0, postgres ERROR 0, 비밀 패턴 0.
+  - cloudflared ERR 4줄(요청 2건)은 caddy를 다시 만드는 사이(04:35:48~49, 새 caddy 시작 04:35:53)에 들어온 요청이 `lookup caddy` 실패로 끝난 것이다. 웹만 다시 만들 때 생기는 몇 초의 끊김이다.
+- DB: 감사 125→128(스모크), 나머지 수는 같다.
+- 자원: server 141MiB, caddy 13MiB, backup 1MiB, postgres 111MiB, cloudflared 21MiB.
+
+남은 것(사용자 몫):
+- 실제 계정으로 리디렉션 로그인을 끝까지 해 본다. 확인할 것:
+  - 돌아와서 “로그인하는 중…” 뒤 세션이 생기는지, 초대 링크 왕복, 취소했을 때 “로그인을 마치지 않았어요.”
+  - Safari·iOS
+  - 카카오톡 실기기에서 외부 브라우저 열기
+- “다시 로그인”과 내보내기·삭제 재확인은 팝업이다. 팝업이 `larmu.app/__/auth/handler`로 열리는지 본다.
+
+## 운영 기록 2026-12-02 (10) — release `20261202T042607Z` (서버·웹, Flyway V9·V11, 새 랜딩, 사용자 승인 2026-12-02)
+
+대상은 master `f2fc8fe`(ring-ux 병합)이다. 처음 지시는 `d8087c8`이었는데, 빌드하는 동안 ring-ux가 병합돼 대상을 올렸다. 서버가 0.2.0 앱보다 먼저 나가야 해서다.
+web-redirect(`b58cd84`)는 이번에 넣지 않았다. 병합하면서 `schemeCore.shownScheme`이 빠져 웹 `tsc`가 실패했기 때문이다(뒤에 `a6a3e44`로 고침). 그래서 2차(caddy·backup)로 따로 낸다.
+`f2fc8fe`와 `b58cd84` 사이에 server·shared·storage 차이는 0이다. 새로 들어간 것:
+- **서버**:
+  - m10-qr Flyway **V9**: `device_pairings`, `sessions.rotated_*`.
+  - devices-cleanup **V11**: `devices.install_key_hash`, 부분 고유 인덱스.
+  - ring-ux: 스누즈 1~30분 단계. Actions·ActionGate·Member가 바뀌었다.
+  - 모두 추가만이다. 새 env 변수와 Firebase SDK 버전 변경은 없다(`lib` 이름 비교).
+  - **번호 주의**: V10이 없다. Flyway는 outOfOrder를 허용하지 않는다. 그래서 운영에 V11이 있는 지금, V10 파일이 든 이미지는 기동 검증에서 멈춘다. sound는 V12로 올려서 내야 한다(sound 워크트리에서 진행 중).
+- **웹**:
+  - 랜딩 시제품 3: 3D 폰 무대(three.js, Lenis), 밝게·어둡게.
+  - 서드파티 고지 `/third-party-notices.txt`.
+  - 기기 화면의 휴대폰 이름.
+  - 로그인은 그대로 GIS다.
+- **deploy**: compose·Caddyfile·`server-runtime.Dockerfile`·`backup/`이 운영 중인 `20261202T000752Z`와 같다(`cmp`, `diff -rq`).
+
+빌드는 깨끗한 worktree(`git worktree add --detach`)에서 했다. 웹은 셸에 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app`과 `VITE_GOOGLE_CLIENT_ID`를 주고 빌드했다(값은 출력하지 않음).
+VM 기록은 `~/letsalarm/records/20261202T042607Z-*`다. 스냅숏 스크립트는 `records/snap-20261202b.sh`, 백업·복원 스크립트는 `records/20261202T042607Z-backup.sh`다. 비밀값은 출력하지 않았다.
+
+| 단계 | 결과 |
+|---|---|
+| 1 사전 기록 | Mem 가용 10Gi, 디스크 38%, load 0.15. DB: Flyway `1~8`, 사용자 1, 감사 122, 알람 28, 그룹 1, 기기 14(살아 있는 5), 세션 19, 참여 28, 평문 영수증 0 |
+| 2 백업·복원 | `alarm-20261202T042652-1868.dump`(111,265 B, 600), checksum OK. 임시 DB 복원 → Flyway·사용자·감사·알람·그룹·기기·참여·세션 수가 운영과 같음 → 임시 DB 삭제(남은 것 0) |
+| 3 빌드·전송 | 로컬 검증: `:shared:jvmTest`(39), `:shared:storage:jvmTest`(161), `:server:test`(240) → 바로 `test:contract`(59). 웹 `build`, `test`(517, 빌드용 env 없이), strings·tokens·`test:gen` 통과. e2e는 login·caddy·landing·manage·plain-http 43개가 통과했고, 앞뒤 dist가 같았다(Caddy 2.10.0). `compose config`(`.env.example`로 compose.yaml·compose.oracle.yaml), `docker build -f deploy/server.Dockerfile` 통과. tarball sha256 `6b03f5ea…`이 VM에서 일치했다. 새 jar의 마이그레이션은 V9·V11만 더해졌다(Flyway 11.8.2 같음). 런타임 이미지는 arm64 `sha256:ed637fe1…`다 |
+| 4 dry-run | `.env.bak-20261202T042607Z`(600) 뒤 **`SERVER_IMAGE` 한 줄만** 바꿨다(키 목록 같음). 설정 해시: postgres·cloudflared 같음, server·caddy·backup 바뀜. 서비스 지정 dry-run은 각각 server / caddy·backup만 재생성했다. **postgres·cloudflared는 없다** |
+| 5 서버 | `--no-deps server` → 14초에 healthy. `Migrating schema "public" to version "9 - device pairings"`·`"11 - device install key"`, `Successfully applied 2 migrations … now at version v11`(0.098초). Flyway `1~9, 11` 모두 성공. `auth=FIREBASE, push=FCM`, Firebase 초기화, `/api/health` 200·`/ready` ready. 90초 뒤 로그 ERROR·WARN 0, RestartCount 0 |
+| 6 나머지 | `--no-deps caddy backup` → 17초에 healthy. `current` → 새 release. caddy WARN 6줄은 전과 같은 설정 안내다(error 0). backup 시작 백업 완료 |
+
+7 스모크(`https://larmu.app`, Tailscale `:80`도 주요 경로 같은 결과):
+- `/` 200 새 랜딩(`lp-hero`). CSP·`Referrer-Policy: strict-origin`·`nosniff`는 (9)와 같다. HSTS는 larmu.app에만 붙는다.
+- `/en/`·`/terms/`·`/privacy`·`/en/privacy`·`/support/`·`/schedules`·`/login`·`/.well-known/assetlinks.json`·`/__/auth/handler` 200.
+- `/third-party-notices.txt` 200 `text/plain`이고 바이트가 빌드와 같다.
+- `/schedules`의 첫 청크 `app-D50i7wa1.js`가 로컬 빌드와 같고, 1년 immutable이다. 3D 청크 `stage-…`·`three-…`도 200이고 바이트가 같다.
+- 실제 Chrome(헤드리스, ko·en):
+  - 랜딩의 WebGL 캔버스가 1280×800이다. 스크롤하면 폰 화면이 장면을 따라 바뀐다(스크린샷 확인).
+  - CSP 위반은 Cloudflare 비컨 1건뿐이다(이전부터).
+  - 콘솔의 401 1건은 랜딩의 로그인 상태 확인(`/api/v1/account/profile`)이다. 로그아웃 상태라 정상이다.
+- 로그인(`/schedules`): GIS 버튼 프레임이 420×44로 그려졌다(“Google 계정으로 로그인”). 콘솔 오류는 (9)의 GIS 인라인 스타일 CSP 3건과 One Tap “accounts list is empty”다(계정 없는 브라우저).
+- API:
+  - `/api/health`·`/ready` 200. 인증 없이 부르면 `/api/v1/devices`(기기 목록)·`/api/v1/events`(SSE)·`/ring-plan`이 401 `UNAUTHENTICATED`다.
+  - `POST /sessions/web`(가짜 토큰): Origin `https://larmu.app`은 401 `INVALID_ID_TOKEN`, `https://evil.example`은 403 `ORIGIN_DENIED`다.
+- 페어링(V9, 인증 없는 PC 쪽):
+  - `POST /api/v1/pairings` 201(`pairingId`·`qrToken`·`pollSecret`·`code`·`expiresAt`).
+  - `GET /pairings/{id}?wait=0` 200 `PENDING`, 틀린 비밀은 401.
+  - `POST …/cancel` 204 뒤 `REJECTED`다. 이 시험 행 1개는 Housekeeping이 24시간 뒤 지운다.
+
+8 사후 비교:
+- 그대로: esphome·arcane·sikr-postgres·sikr-server·postgres·cloudflared의 ID·StartedAt·RestartCount, TCP 22/111/3552/6052/6055·`:80`, TCP 리스닝 소켓·Docker 네트워크·경로.
+- 바뀐 것:
+  - server·caddy·backup 컨테이너, 그 shim 소켓, 재생성한 컨테이너 veth의 mDNS(5353) UDP 소켓.
+  - sikr-backup-1 재시작 수(14635→14640). 배포 전부터 반복 중이고 우리와 무관하다.
+- 로그: server·backup ERROR·WARN 0, postgres ERROR 0, cloudflared ERR·WRN 0(15분), 비밀 패턴 0(5개 컨테이너).
+- DB: Flyway `1~9, 11`. `device_pairings` 있음, `devices.install_key_hash` 있음. 감사 122→125(스모크), 나머지 수는 같다.
+- 자원: server 137MiB, caddy 12MiB, backup 1MiB, postgres 108MiB, cloudflared 19MiB.
+
+남은 것:
+- 2차: web-redirect(고친 master)의 웹과 Caddyfile(GIS 출처 빼기, `no-referrer`). `--no-deps caddy backup`만 다시 만든다. 서버와 `.env`는 바뀌지 않는다.
+- 실제 로그인한 상태의 확인은 사용자 몫이다: 기기 목록의 휴대폰 이름, 같은 폰에 재설치했을 때 행을 이어받는지(V11), PC QR 로그인 전체 흐름, SSE 이벤트, 스누즈 1~30분.
+- 0.2.0 APK는 이 서버를 전제로 한다(서버 먼저 원칙은 지켜짐).
 
 ## 운영 기록 2026-12-02 (9) — release `20261202T000752Z` (웹·Caddyfile, GIS와 auth 도메인 `larmu.app`, 사용자 승인 2026-12-02)
 
@@ -523,7 +643,113 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build`로 빌드한다. 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
   - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
 
-### Google Identity Services (GIS) — 로그인 버튼과 One Tap (2026-12-02)
+### 로그인 방식 — Google로 갔다가 돌아오기(리디렉션) (2026-12-02, 브랜치 `web-redirect`, 2026-12-02 04:35 UTC 운영 배포 — 운영 기록 (11))
+
+사용자 결정(2026-12-02)으로 GIS 위젯(Google 버튼 iframe·One Tap)을 걷어냈다. 이제 우리 버튼 “Google로 계속하기”를 누르면 페이지 전체가 Google 로그인으로 넘어갔다가 돌아온다(Firebase `signInWithRedirect`). 운영의 GIS는 아래 “이전: Google Identity Services” 절에 남겨 둔다. 이 브랜치를 배포하면 그 절은 지난 기록이 된다.
+
+- **흐름**
+  1. 누르면 이 탭의 sessionStorage(`larmu:signInReturn`)에 돌아올 주소와 초대 토큰을 적는다. 그리고 `larmu.app/__/auth/handler`를 거쳐 Google로 간다.
+  2. Google에서 고른 계정으로 돌아오면 그 기록을 한 번만 꺼내고 바로 지운다. 화면에는 “로그인하는 중…”이 보인다.
+  3. `getRedirectResult`로 Firebase ID 토큰을 읽고 Firebase를 로그아웃한다. 이어서 `POST /sessions/web`을 한 번 보낸다. 계정이 없으면 예전처럼 가입 단계로 간다.
+- **중복 막기**
+  - 돌아온 결과는 페이지당 한 번만 읽는다. 개발 모드의 StrictMode처럼 effect가 두 번 돌아도 같다. 새로 고치면 기록이 이미 없으니 다시 보내지 않는다.
+  - 누를 때 이미 로그인돼 있으면(다른 탭) 떠나지 않는다. 쿠키 세션을 먼저 확인한다.
+  - 돌아왔을 때 이미 로그인돼 있으면 결과는 버리고 아무것도 보내지 않는다.
+  - `POST /sessions/web` 직전에도 한 번 더 확인한다(Gemini 리뷰). Google을 기다리는 사이나 돌아오는 사이에 다른 탭이 로그인했으면 그 세션을 쓴다. 새로 만들면 무료 플랜의 웹 로그인 1개가 그 탭을 로그아웃시키기 때문이다. 팝업 로그인도 같다. “다시 로그인”은 새 세션을 만드는 것이 목적이라 이 확인을 하지 않는다.
+- **돌아올 주소 검사**(Gemini 리뷰): 기록은 저장소에서 읽은 값이라 믿지 않는다. `/login?next=`와 같은 함수(`router/sitePath.ts`)로 확인한다.
+  - `/` 하나로 시작해야 하고, `//`와 `\`는 거부한다(`/\evil`은 브라우저가 `//evil`로 읽는다).
+  - `new URL`로 풀어도 이 사이트여야 한다. 탭이나 줄바꿈이 낀 `/\t/evil`도 여기서 걸린다.
+  - 통과하면 풀린 `pathname`과 `search`만 쓴다.
+  - 걸리면 복귀가 아닌 것으로 보고 평소 로그인 화면을 보여 준다.
+  - 도착한 주소가 기록과 다르면 기록의 주소로 고친다.
+  - 초대 토큰은 `/invite`에서 떠날 때만 기록하고, `/invite`로 돌아올 때만 되살린다. 다른 주소로 돌아오면 쥐고 있는 토큰을 비운다.
+- **복귀 직후 화면**: 쿠키 세션을 확인하는 첫 순간부터 “로그인하는 중…”이 보인다. “로그인 상태를 확인하는 중…”은 보이지 않는다.
+- **취소·실패**
+  - Google에서 뒤로 오거나 동의하지 않으면 원래 화면에 “로그인을 마치지 않았어요.”가 한 줄 나온다.
+  - 브라우저 캐시(bfcache)로 이 페이지가 되살아나도 같다(`pageshow`).
+  - Firebase 오류는 예전과 같은 문구(“로그인하지 못했어요…”, 연결 필요)다.
+  - 15분이 지난 기록은 쓰지 않는다. Google 화면에 둔 탭을 나중에 다시 연 경우다.
+- **초대 링크**
+  - `/invite#<token>`의 토큰은 원래대로 첫 렌더에서 주소창에서 빠져 메모리에만 있다. Firebase가 `location.href`를 핸들러에 `redirectUrl`로 보내기 때문이다.
+  - 왕복하는 동안만 이 탭의 sessionStorage에 둔다. 돌아오면 메모리로 옮기고 지운다. URL·서버 로그·Google에는 가지 않는다.
+- **팝업은 대체로만 남긴다**
+  - auth 도메인이 지금 페이지의 호스트와 다르면 팝업을 쓴다. 예: Tailscale `http://100.89.229.73`, `/__/auth` 프록시 없는 로컬. 이때 돌아오는 길이 다른 사이트 저장소를 읽어야 해서 서드파티 저장소 차단에 막히기 때문이다.
+  - sessionStorage를 쓸 수 없을 때도 팝업이다. 팝업은 누른 그 클릭 안에서 바로 연다.
+- **재인증은 팝업 유지**: “다시 로그인”(401 대화상자)과 내보내기·계정 삭제 전 재확인(`POST /sessions/reauth`)은 페이지 한가운데에서 하는 확인이다.
+  - 401 대화상자는 기다리는 요청을 같은 Idempotency-Key로 다시 보내야 한다. 재확인은 열려 있는 내보내기·삭제 단계를 이어 가야 한다. 리디렉션하면 둘 다 잃는다.
+  - 그래서 둘 다 팝업이다. auth 도메인이 같은 출처라 팝업도 퍼스트파티다.
+  - 규칙은 하나다. 잃을 것이 없는 로그인 화면은 페이지 전체로 가고, 작업 중인 화면은 제자리에서 확인한다.
+- **브라우저별 근거**: Firebase [리디렉션 권장안](https://firebase.google.com/docs/auth/web/redirect-best-practices) 3번(자체 도메인에서 `/__/auth` 프록시)을 따른다.
+  - **Safari(ITP)**: 돌아온 뒤 Firebase는 auth 도메인의 숨은 iframe(`/__/auth/iframe`)으로 결과를 읽는다. auth 도메인이 `larmu.app` 자신이라 이 iframe은 같은 출처(퍼스트파티)다. 그래서 ITP의 서드파티 저장소 분리·차단을 받지 않는다. auth 도메인이 `firebaseapp.com`이던 때는 바로 이 부분이 막힌다.
+  - **Chrome 서드파티 쿠키 차단, Firefox 전체 쿠키 보호**: 같은 이유로 영향이 없다. 우리 세션 쿠키(`__Host-la_session`)도 퍼스트파티다.
+  - **모바일 브라우저**: iOS Safari·Chrome, Android Chrome·삼성 인터넷은 같은 탭에서 이동했다 돌아온다. 팝업 차단과 무관하고, 새 탭이 생기지 않는다. Firebase는 모바일·Safari에서 iframe을 미리 띄운다(`_shouldInitProactively`). 이것도 같은 출처다.
+  - **인앱 브라우저**: 메신저나 SNS 앱 안의 웹뷰다. **Google이 임베디드 웹뷰의 OAuth를 막는다**([`disallowed_useragent`](https://developers.google.com/identity/protocols/oauth2/policies#browsers)). 리디렉션이든 팝업이든 Google 화면에서 거부된다. 그래서 아래 “인앱 브라우저” 절대로 Google 버튼 대신 실제 브라우저로 보낸다.
+    - Android에서 앱이 설치돼 있으면 초대 링크(`/invite`)는 App Links로 앱이 연다.
+    - iOS의 SFSafariViewController나 Chrome Custom Tabs처럼 시스템 브라우저를 쓰는 인앱 보기는 Google이 허용한다. UA도 일반 브라우저와 같아 우리 판별에 걸리지 않는다.
+  - **sessionStorage**: 탭마다 따로라서 같은 탭의 왕복에만 쓰인다. 사생활 보호 모드에서도 탭 안에서는 유지된다. 쓸 수 없으면 팝업이다.
+- **저장되는 것**: 왕복 동안만 이 탭의 sessionStorage에 두 가지가 있고, 돌아오면 둘 다 지워진다.
+  - 우리 기록(주소, 초대 토큰, 시각)
+  - Firebase의 “리디렉션 진행 중” 표시(`firebase:pendingRedirect:…`)
+  - 사용자·토큰은 예전처럼 메모리에만 있고 읽은 즉시 로그아웃한다.
+- **CSP·Referrer**: GIS용으로 더했던 `accounts.google.com/gsi/*`(script·style·connect·frame)를 Caddyfile에서 뺐다. `Referrer-Policy`와 `app.html`의 referrer meta는 `no-referrer`로 되돌렸다. GIS만 referrer로 출처를 확인했고, Firebase는 확인하지 않는다(예전 팝업 운영과 같다). 남은 외부 출처는 예전 팝업과 같다.
+  - `apis.google.com`: Firebase의 gapi
+  - auth 도메인 frame
+  - Identity Toolkit·Secure Token
+  - 이렇게 해서 GIS 인라인 스타일 CSP 콘솔 오류 4건도 없어진다(운영 기록 (9)의 남은 것).
+- **빌드·설정**:
+  - `VITE_GOOGLE_CLIENT_ID`는 더 쓰지 않는다. 운영 빌드는 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app` 하나만 필요하다.
+  - `.env`의 `LARMU_FIREBASE_AUTH_DOMAIN=larmu.app`과 `LARMU_FIREBASE_AUTH_UPSTREAM`은 그대로 쓴다. 콘솔 설정도 그대로다. 리디렉션 URI `https://larmu.app/__/auth/handler`와 Firebase 승인 도메인 `larmu.app`은 2026-12-02에 확인했다.
+  - 콘솔의 JavaScript 원본 `https://larmu.app`은 GIS용이었으니 남겨도 해가 없다.
+- **개발과 e2e**: `?mock=` 개발 서버의 “Google”은 같은 주소를 다시 여는 것이다(`dev/mockApi.ts` `mockGoogle`). 답은 sessionStorage에 둔다.
+  - 그래서 돌아오는 길은 실제처럼 새 페이지에서 돈다. 메모리가 없어진 상태라 초대 토큰 복원도 함께 시험된다.
+  - `?google=cancel`은 계정 없이 돌아오기, `?redirect=off`는 팝업 대체를 흉내 낸다.
+
+### 인앱 브라우저 — 실제 브라우저로 보내기 (2026-12-02, 브랜치 `web-redirect`, 2026-12-02 04:35 UTC 운영 배포)
+
+Google은 앱 안의 웹뷰에서 로그인을 거부한다. 리디렉션과 팝업 모두 해당하며, 오류는 `403 disallowed_useragent`다. 그래서 로그인 화면과 초대 페이지(로그아웃 상태)에서는 웹뷰로 판별되면 Google 버튼 대신 안내를 보여 준다. “Google 로그인은 이 앱 안에서 안 돼요” 한 줄과 실제 브라우저로 가는 길이다. 이때 Firebase는 받지 않는다. 코드는 `web/src/platform/inAppBrowser.ts`와 `web/src/session/InAppNotice.tsx`에 있다.
+
+- **판별**: 사용자 에이전트 문자열로 한다. 각 앱이 UA에 자기 표식을 붙이므로 그 표식을 찾는다. 예시 UA는 `inAppBrowser.test.ts`에 있다.
+
+  | 앱 | UA 표식 | 플랫폼 |
+  |---|---|---|
+  | 카카오톡 | `KAKAOTALK` | Android, iOS |
+  | 네이버 앱 | `NAVER(inapp;` | Android, iOS |
+  | 라인 | `Line/<버전>` | Android, iOS |
+  | 인스타그램 | `Instagram <버전>` | Android, iOS |
+  | 페이스북 | `FBAN/`, `FBAV/`, `FB_IAB/` | Android, iOS |
+  | 밴드 | `BAND/<버전>` | Android, iOS |
+  | 다음 앱 | `DaumApps/` | Android, iOS |
+  | 그 밖의 Android 웹뷰 | `; wv)` | Android |
+
+  - `; wv)`는 Android WebView가 붙이는 표식이다. Google도 이 표식으로 웹뷰를 가린다. 그래서 위 목록에 없는 Android 앱도 잡힌다.
+  - Chrome Custom Tabs, 삼성 인터넷, 웨일 같은 브라우저에는 이 표식이 없다.
+  - iOS의 이름 없는 WKWebView는 판별하지 않는다. 홈 화면에 추가한 웹 앱과 UA가 비슷해 잘못 막을 수 있어서다. 위에 이름이 있는 앱만 판별한다.
+- **브라우저로 여는 방법**:
+  - **카카오톡**(Android, iOS): `kakaotalk://web/openExternal?url=<인코딩한 주소>` 링크를 쓴다. 카카오톡이 기본 브라우저로 연다.
+  - **그 밖의 Android 앱**: Chrome intent 링크를 쓴다.
+    - 형식: `intent://<호스트><경로>?<쿼리>#<fragment>#Intent;scheme=https;package=com.android.chrome;end`
+    - Android `Intent.parseUri`는 마지막 `#`(`#Intent;…;end`) 앞까지를 데이터 주소로 읽는다. 그래서 페이지의 fragment(초대 토큰)가 Chrome이 여는 주소에 남는다.
+    - 링크는 스크립트가 아니라 `<a href>`다. 앱이나 시스템이 받아 처리하고, 이 페이지는 직접 이동하지 않는다.
+  - **실패할 때**: 앱이 intent를 막거나 Chrome이 없을 수 있다. 1.5초 뒤 “브라우저가 열리지 않았다면 링크를 복사해 여세요.”와 “링크 복사” 버튼이 나온다.
+  - **iOS의 다른 앱**: 외부 브라우저를 여는 공용 방법이 없다. 처음부터 “링크를 복사해 Safari에서 여세요.”와 “링크 복사” 버튼을 보여 준다.
+  - **클립보드를 못 쓸 때**: 앱이 막으면 “링크를 복사하지 못했어요…”를 띄우고 주소를 선택된 입력칸에 보여 준다. 손으로 복사할 수 있다.
+- **초대 토큰 보존**:
+  - 토큰은 원래대로 첫 렌더에서 주소창에서 빠져 메모리에만 있다.
+  - 브라우저로 넘길 주소를 만들 때만 fragment에 다시 넣는다(`pageUrlToOpen`). 그래서 실제 브라우저에서도 같은 초대가 열린다. 단위·e2e 테스트가 이 주소를 확인한다.
+- **새지 않는 근거**:
+  - 토큰은 앱 스킴(`kakaotalk://`, `intent://`)의 인자나 클립보드로만 간다. 이건 HTTP 요청이 아니라 Referer도 없다. 페이지의 정책도 `no-referrer`다.
+  - 실제 브라우저가 여는 `https://larmu.app/invite#…`의 fragment는 서버와 Cloudflare로 가지 않는다.
+  - e2e가 이 흐름 동안 페이지의 모든 요청 주소와 Referer에 토큰이 없는지 확인한다.
+  - 카카오톡이나 다른 앱이 이 주소를 볼 수는 있다. 하지만 그 앱은 링크가 공유될 때 이미 전체 주소를 받았다. 새로 늘어나는 노출은 없다.
+- **문구**(ko/en, `web.inApp.*`):
+  - 새로 넣은 것: “Google 로그인은 이 앱 안에서 안 돼요”, “브라우저에서 열면 로그인할 수 있어요.”, “브라우저로 열기”, “브라우저가 열리지 않았다면 링크를 복사해 여세요.”, “링크를 복사해 Safari에서 여세요.”, 입력칸 이름 “이 페이지 링크”
+  - 다시 쓴 것: “링크 복사”, “링크를 복사했어요”, 복사 실패 문구
+- **남은 것**:
+  - 실제 기기에서 확인해야 한다. 카카오톡 스킴과 각 앱의 intent 처리, 그 안에서 fragment가 보존되는지다.
+  - 라인은 주소에 `openExternalBrowser=1`을 붙이면 외부 브라우저로 연다(LINE 공식). 지금은 쓰지 않는다(Android는 intent, iOS는 복사).
+
+### 이전: Google Identity Services (GIS) — 로그인 버튼과 One Tap (2026-12-02, 2026-12-02 04:35 UTC까지 운영, 리디렉션으로 대체)
+
 
 로그인 화면(초대 페이지의 로그인 포함)은 이제 Firebase 팝업 창 대신 Google이 그리는 “Google로 로그인” 버튼과 One Tap을 쓴다.
 
@@ -563,7 +789,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
   - 승인된 리디렉션 URI: `https://larmu.app/__/auth/handler` 추가
   - 기존 `https://letsalarm-dev.firebaseapp.com/__/auth/handler`는 되돌리기용으로 남긴다.
 - [x] (c) (2026-12-02 확인: 승인 도메인에 있음) Firebase 콘솔 → Authentication → 설정 → 승인된 도메인: `larmu.app`이 있는지 확인한다. 없으면 추가한다.
-- [x] (d) (2026-12-02 확인: 운영에서 GIS 버튼이 그려짐) GIS: 같은 Web client의 승인된 JavaScript 원본에 `https://larmu.app`이 있는지 확인한다(사용자가 2026-12-02에 추가함). GIS 버튼과 One Tap(FedCM 포함)에는 리디렉션 URI가 필요 없다. 콘솔에서 FedCM을 따로 켤 것도 없다.
+- [x] (d) (2026-12-02 확인: 운영에서 GIS 버튼이 그려짐. 리디렉션 방식(`web-redirect`)에서는 필요 없음, 남겨도 해가 없다) GIS: 같은 Web client의 승인된 JavaScript 원본에 `https://larmu.app`이 있는지 확인한다(사용자가 2026-12-02에 추가함). GIS 버튼과 One Tap(FedCM 포함)에는 리디렉션 URI가 필요 없다. 콘솔에서 FedCM을 따로 켤 것도 없다.
   - 로컬에서 실제 GIS를 시험하려면 그 출처(예: `http://localhost:5173`)를 JavaScript 원본에 더한다. 모의 개발 서버에는 필요 없다.
   - 브랜딩 (a)의 앱 이름과 로고는 One Tap과 버튼의 계정 선택 화면에도 쓰인다.
 

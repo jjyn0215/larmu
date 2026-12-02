@@ -31,6 +31,9 @@
 | 1366×768 울림 스모크 | 심은 1회 알람이 정시 `TRIGGER`·`RING_STARTED`, 울림 창 440×736이 화면 안에 들어오고 버튼 셋이 보임(`docs/m10-shots/desktop-ring-window-1366x768-xvfb.png`), 오늘 화면에 "PC가 잠자거나 꺼지면 울리지 않아요", 소리 장치 없음 → `RING_SOUND_FAILED`, 준비 상태 알람 음량 확인 필요 |
 | deb 재검사(리뷰 2-5·2-7) | debian:12·ubuntu:24.04에서 메뉴 디렉터리를 만들지 않고 `apt-get install` 성공(postinst에 `xdg-desktop-menu` 없음), `/usr/share/applications/app.larmu.desktop`(Icon·StartupWMClass `app.larmu`), hicolor PNG·SVG, `/usr/share/doc/larmu/copyright`(Files 32), `larmu-larmu.desktop` 없음, `--self-check` 통과, `apt-get remove` 뒤 메뉴 항목 사라짐. 이미지 정리 |
 
+| 메인 창·작은 화면(WIP 62e490d 검증) | `fitWindow`·`mainMinimum` 단위 시험, Xvfb 912×512(1366×768·150% 상당): 메인 창 480×480·울림 창 440×480이 화면 안, 울림 화면 D의 끄기와 다시 알약이 보임(`docs/m10-shots/desktop-today-912x512-xvfb.png`, `desktop-ring-window-912x512-xvfb.png`). 고지의 jbr-api는 `2000-2024 JetBrains s.r.o.`(Apache-2.0, 원 저장소 LICENSE). 연결 감지는 첫 읽기도 백그라운드, 닫을 때 버스 연결 해제(시험) |
+| 0.2.0 뒤 master 병합(2026-12-02) | `:shared:jvmTest` 43, `:shared:storage:jvmTest` 169(v13→v14 sound, v14→v15 `IN_PROCESS`), `:shared:client:jvmTest` 35, `:shared:engine:jvmTest` 130(sound의 엔진 시험을 옮겨 옴), `:shared:ui:desktopTest` 370, `:androidApp:testDebugUnitTest` 218(SoundSource 시험은 Android에 남김), `:desktopApp:test` 77, `:server:test` 250(마이그레이션 목록 1~9·11·12), `pnpm -C web test:contract` 59, `test:gen` 11, 경계(엔진·appcore·UI·데스크톱·APK) 통과, `packageDeb` 성공. 울림 스모크: 알람 소리 WAV(풍경) 재생 시도 → LXC는 장치 없어 `RING_SOUND_FAILED`(정상) |
+
 LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 신호, 실제 Secret Service, 트레이, Wayland, Google 로그인(W1/W2 설정 없음), 서버 왕복. 모두 2절 실기 항목.
 
 ## 2. 사용자 PC에서 확인할 것(실기 체크리스트)
@@ -64,4 +67,6 @@ LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 �
 | 23 | 창 묶음·아이콘 | 독·작업 표시줄에서 Larmu 창이 메뉴 항목(`app.larmu`) 아이콘 아래로 묶임, 알림 아이콘도 같음 | |
 | 24 | 종료 확인 | 알람이 있을 때 트레이·설정의 "Larmu 종료" → "종료하면 알람이 울리지 않아요" 확인, 취소하면 계속 실행 | |
 | 25 | 키링 잠김 시작 | 키링이 잠긴 채 자동 시작: 창이 바로 뜨고 로그인 정보는 잠금 해제 뒤 반영, 그동안 계정 알람 유지. 키링이 없으면 설정에 "키링 없음, 파일에 저장" | |
+| 27 | 알람 소리 | 고른 소리(예: 검은지빠귀)가 PC에서 그 소리로 울림, 소리 고르기에서 미리듣기 5초 | |
+| 28 | 그룹 보류 | 그룹 알람 끄기 → 5초 세는 동안 "나만 끄기", 누르면 그룹에 안 감(휴대폰 쪽 계속 울림) | |
 | 26 | 상주 측정 | 실제 GPU 세션에서 `--background`와 창 표시 RSS·CPU(LXC 소프트웨어 렌더 값과 비교) | |
