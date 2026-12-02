@@ -154,6 +154,10 @@ class Sync(private val app: App) {
     fun Transaction.revokedReason(p: Principal): String? =
         sqlQuery("SELECT revoked_reason FROM sessions WHERE id = ? AND revoked_reason IS NOT NULL", p.sessionId) { it.getString(1) }.singleOrNull()
 
+    /** U14: this session's token was traded for a new one (`/sessions/refresh`), not ended. */
+    fun Transaction.rotated(p: Principal): Boolean =
+        sqlQuery("SELECT 1 FROM sessions WHERE id = ? AND rotated_to IS NOT NULL", p.sessionId) { true }.isNotEmpty()
+
     fun Transaction.sessionStillValid(p: Principal): Boolean = sqlQuery(
         """SELECT 1 FROM sessions s JOIN devices d ON d.id = s.device_id JOIN users u ON u.id = s.user_id
            WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND d.revoked_at IS NULL AND d.session_epoch = s.session_epoch

@@ -126,7 +126,7 @@ class DesktopSync(
     private suspend fun read() {
         val s = graph.store.session.value ?: return
         // U14: a DESKTOP session is traded for a new one while it still holds (a QR sign-in cannot sign in silently again).
-        if (s.expiresAt - kotlinx.datetime.Clock.System.now() < REFRESH_WITHIN) log("SESSION_REFRESH", mapOf("ok" to graph.account.refreshSession()))
+        if (refreshDue(s.expiresAt, kotlinx.datetime.Clock.System.now())) log("SESSION_REFRESH", mapOf("ok" to graph.account.refreshSession()))
         graph.flush(resume = true)
         val r = graph.fetcher.fetch()
         graph.flush()
@@ -141,12 +141,7 @@ class DesktopSync(
             // A snapshot first: the stream starts after the cursor it makes.
             val cursor = graph.ledger.cursor(s.userId) ?: run { read(); graph.ledger.cursor(s.userId) }
             if (cursor == null) { delay(wait); wait = backoff(wait); continue }
-            val end = stream.stream(cursor, onOpen = { wait = 1.seconds; log("SSE_OPEN", emptyMap()) }) { event ->
-                when (event) {
-                    is EventStream.Event.Envelope, is EventStream.Event.Hint -> poke()
-                    is EventStream.Event.Revoked -> graph.revokedHere(s.token, event.reason)
-                }
-            }
+            val end = stream.stream(cursor, onOpen = { wait = 1.seconds; log("SSE_OPEN", emptyMap()) }) { event -> handle(event, s.token) }
             log("SSE_END", mapOf("end" to end.toString()))
             when (end) {
                 is EventStream.End.Refused -> when (end.status) {
@@ -161,14 +156,26 @@ class DesktopSync(
         }
     }
 
+    /** One event of the stream opened with [token]. */
+    internal suspend fun handle(event: EventStream.Event, token: String) {
+        when (event) {
+            is EventStream.Event.Envelope, is EventStream.Event.Hint -> poke()
+            // Only an end with a reason is the account's (signed out, removed, replaced). Without one the token itself stopped
+            // (expired, or traded by a refresh just now — Q3 review 3): the REST read renews it or ends it.
+            is EventStream.Event.Revoked -> if (event.reason != null) graph.revokedHere(token, event.reason) else poke()
+        }
+    }
+
     private suspend fun pollFor(time: Duration) {
         val until = kotlin.time.TimeSource.Monotonic.markNow() + time
         while (until.hasNotPassedNow()) { poke(); withTimeoutOrNull(60.seconds) { delay(60.seconds) } }
     }
 
-    private companion object {
+    internal companion object {
         /** Refresh the session when fewer days than this remain (of 90). */
         val REFRESH_WITHIN = kotlin.time.Duration.parse("7d")
+
+        fun refreshDue(expiresAt: kotlinx.datetime.Instant, now: kotlinx.datetime.Instant) = expiresAt - now < REFRESH_WITHIN
     }
 
     /** Doubling up to a minute, with up to a second of jitter so streams do not reconnect in step. */

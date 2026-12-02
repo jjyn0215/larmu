@@ -23,6 +23,7 @@ import io.ktor.http.encodeURLPathPart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.IO
@@ -87,6 +88,8 @@ class AccountCore(
     private val onRevoked: (String?) -> Unit = {},
     /** M10 U14: DESKTOP sessions trade their token (`POST /sessions/refresh`) when no silent sign-in token can renew them. */
     private val refreshable: Boolean = false,
+    /** Waits before asking a lost refresh again with the same key (all within the server's two-minute replay window). */
+    private val refreshRetries: List<kotlin.time.Duration> = REFRESH_RETRIES,
 ) : SessionAuth {
     private val renewal = Mutex()
     /** One session change at a time. Never held over the network: a request may get 401 SESSION_REVOKED and end the session. */
@@ -179,7 +182,8 @@ class AccountCore(
                     profile.displayName.takeIf { it != store.session.value?.displayName }?.let(store::rename)
                     store.setEmail(profile.email) // masked at once, never kept as it is
                 }
-                SignIn.Done(store.session.value!!, enrolled)
+                // Ended while its name was read (revoked at once elsewhere): not signed in after all.
+                store.session.value?.let { SignIn.Done(it, enrolled) } ?: SignIn.Failed("SESSION_ENDED")
             }
             is ApiResult.Failure -> failure(first)
         }
@@ -202,23 +206,36 @@ class AccountCore(
             profile.displayName.takeIf { it != store.session.value?.displayName }?.let(store::rename)
             store.setEmail(profile.email)
         }
-        SignIn.Done(store.session.value!!, enrolled = false)
+        // A 401 SESSION_REVOKED on that read (the phone's account signed out everywhere meanwhile) ended it again.
+        store.session.value?.let { SignIn.Done(it, enrolled = false) } ?: SignIn.Failed("SESSION_ENDED")
     }
 
     /**
      * U14 (DESKTOP): trades this session's token for a new one (90 days) while it still holds — the old one ends at once. A lost
-     * answer is asked again with the same key (the server replays it for two minutes). False when it could not: offline, or the
-     * session ended (then it ends here too, as a 401 SESSION_REVOKED does).
+     * answer (no connection, 5xx) is asked again with the same key, backing off within the server's two-minute replay window,
+     * and that key is kept with the token it was for ([pendingRefresh]) until an answer settles it: the next refresh of that
+     * token (the next read, a 401) asks with it again, so a trade the server committed is never lost to a new key. False when
+     * it could not: the session stays as it is — or it ended (then it ends here too, as a 401 SESSION_REVOKED does).
      */
     suspend fun refreshSession(): Boolean = renewal.withLock {
         withContext(Dispatchers.IO) { store.session.value?.let { refresh(it) } ?: false }
     }
 
+    /** The token a refresh was asked for and its Idempotency-Key, while no answer settled it. Under [renewal]. */
+    private var pendingRefresh: Pair<String, String>? = null
+
     private suspend fun refresh(now: SessionStore.Session): Boolean {
         val credentials = SessionCredentials(now.token, now.userId)
-        val key = newIdempotencyKey()
+        val key = pendingRefresh?.takeIf { it.first == now.token }?.second ?: newIdempotencyKey()
+        pendingRefresh = now.token to key
         var answer = api().refreshSession(credentials, key)
-        if (answer is ApiResult.Failure && answer.status == null) answer = api().refreshSession(credentials, key)
+        for (wait in refreshRetries) {
+            val failed = answer as? ApiResult.Failure ?: break
+            if (failed.status != null && failed.status!! < 500) break
+            delay(wait)
+            answer = api().refreshSession(credentials, key)
+        }
+        if (answer is ApiResult.Ok || (answer as ApiResult.Failure).status.let { it != null && it < 500 }) pendingRefresh = null
         return when (val r = answer) {
             is ApiResult.Ok -> {
                 val grant = r.value
@@ -362,6 +379,9 @@ class AccountCore(
     companion object {
         /** How long a sign-out waits for the queued offs before it revokes the session anyway (they stay queued). */
         val LOGOUT_FLUSH = 10.seconds
+
+        /** A lost refresh is asked again after these waits (44 s in all), well inside the server's two-minute replay window. */
+        val REFRESH_RETRIES: List<kotlin.time.Duration> = listOf(1.seconds, 3.seconds, 10.seconds, 30.seconds)
 
         /** D3: the account's one name — Google's, else the address's local part, 1–40 characters. */
         fun displayNameOf(token: IdToken.Fresh): String =

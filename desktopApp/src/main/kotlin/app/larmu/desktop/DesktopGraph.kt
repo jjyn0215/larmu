@@ -66,6 +66,7 @@ class DesktopGraph(
     baseUrl: String = DesktopBuildConfig.API_BASE_URL,
     tokens: IdTokenSource? = null,
     secrets: SecretStore? = null,
+    refreshRetries: List<kotlin.time.Duration>? = null,
 ) : AutoCloseable {
     val appPrefs = PrefsFile(paths.config.resolve("settings.properties"))
     val tests = DesktopTestRings(PrefsFile(paths.data.resolve("tests.properties")))
@@ -120,7 +121,7 @@ class DesktopGraph(
     val readiness = DesktopReadiness({ rings?.notifications }, { autostart.enabled() }, { keepRunning.value }, commands)
 
     /** The account: session, API client, sign-in core (L8), the shared sync and server-backed ports over it (L9). */
-    val network = DesktopNetwork(paths, appPrefs, host, { settings.prefs.value }, http, secrets ?: SecretStore.open(paths.config), baseUrl, tokens)
+    val network = DesktopNetwork(paths, appPrefs, host, { settings.prefs.value }, http, secrets ?: SecretStore.open(paths.config), baseUrl, tokens, refreshRetries)
     val memberships = FileMemberships(PrefsFile(paths.data.resolve("memberships.properties")))
     val alarms: DesktopAlarmsPort = DesktopAlarmsPort(host, tests, groupNames = ::groupNames, writes = { account.send() })
     val account: DesktopAccountGraph = DesktopAccountGraph(network, memberships) { alarms.refresh(); history.refresh() }

@@ -61,13 +61,21 @@ class DesktopEnginePort(
 ) : EnginePort {
     override fun requestReschedule() = host.reconcile("UI")
 
-    override suspend fun startTestRing(withSound: Boolean): TestRingStart {
+    override suspend fun startTestRing(withSound: Boolean): TestRingStart =
+        startTest { if (withSound) RingingMode.SOUND else RingingMode.VIBRATE_ONLY }
+
+    /** The save result's test (design `res.test`): rings the way this device rings [alarmId], as on Android. */
+    override suspend fun startTestRing(alarmId: String): TestRingStart =
+        startTest { core -> core.localAlarm(alarmId)?.mode ?: core.groupAlarm(alarmId)?.mode ?: RingingMode.SOUND }
+
+    /** [mode] is read on the engine thread. */
+    private suspend fun startTest(mode: (EngineCore) -> RingingMode): TestRingStart {
         val zone = TimeZone.currentSystemDefault()
         val at = nextWholeMinute(host.clock.now() + 60.seconds).toLocalDateTime(zone)
         val title = runCatching { getString(Res.string.test_name) }.getOrDefault("Larmu")
         val rule = ScheduleRule(LocalTime(at.hour, at.minute), WeekdaySet.NONE, zone.id, at.date)
-        val spec = EngineCore.NewAlarm(title, rule, if (withSound) RingingMode.SOUND else RingingMode.VIBRATE_ONLY)
         return host.onEngine { core ->
+            val spec = EngineCore.NewAlarm(title, rule, mode(core))
             val id = UUID.randomUUID().toString()
             tests.add(id)
             when (val result = core.createTestAlarm(id, spec)) {

@@ -3,6 +3,18 @@ package app.larmu.server
 import app.larmu.server.db.sqlQuery
 import app.larmu.server.service.PairingPolicy
 import app.larmu.server.worker.Housekeeping
+import app.larmu.server.worker.Listener
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.utils.io.readUTF8Line
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import app.larmu.shared.protocol.DeviceList
 import app.larmu.shared.protocol.DeviceLoginResponse
 import app.larmu.shared.protocol.PairingCreated
@@ -451,6 +463,38 @@ class PairingTest {
             renewed.post("/sessions/refresh", "").expect(Unauthorized, "SESSION_REVOKED")
             call(HttpMethod.Post, "/sessions/refresh", "").expect(Unauthorized)
         }
+    }
+
+    /**
+     * Q3 review 3: a stream on a token the refresh traded ends without session-revoked (that would end the account on the PC):
+     * the app reconnects with the new token.
+     */
+    @Test fun aRefreshedTokensStreamEndsWithoutSessionRevoked() = TestEnv().use { env ->
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            Listener(env.config.jdbcUrl, env.config.dbUser, env.config.dbPassword, {}, env.app.hub).start(scope)
+            env.http {
+                delay(500)
+                user("ann")
+                val pc = login("ann", installation = "pc-install-0001", platform = "DESKTOP")
+                val lines = Channel<String>(Channel.UNLIMITED)
+                scope.launch {
+                    client.prepareGet("/api/v1/events") { header("Authorization", "Bearer ${pc.token}") }.execute { r ->
+                        val ch = r.bodyAsChannel()
+                        while (true) { val line = ch.readUTF8Line() ?: break; lines.send(line) }
+                        lines.send("<closed>")
+                    }
+                }
+                withTimeout(5.seconds) { while (lines.receive() != "retry: 15000") Unit }
+                val grant = pc.post("/sessions/refresh", "", idem = newKey()).expect(OK).decode<SessionGrant>()
+                // Something of the account wakes the stream: it checks its session again and ends.
+                Actor(this, "ann", pc.userId, pc.deviceId, token = grant.sessionToken)
+                    .post("/alarms", """{"scope":"PERSONAL","title":"Wake","schedule":$DAILY_0700}""").expect(Created)
+                val seen = mutableListOf<String>()
+                withTimeout(25.seconds) { while (true) { val line = lines.receive(); seen += line; if (line == "<closed>") break } }
+                assertFalse("event: session-revoked" in seen, "$seen")
+            }
+        } finally { scope.cancel() }
     }
 
     /**

@@ -53,6 +53,8 @@ class DesktopNetwork(
     val secrets: SecretStore = SecretStore.open(paths.config),
     baseUrl: String = DesktopBuildConfig.API_BASE_URL,
     tokens: IdTokenSource? = null,
+    /** Waits before a lost session refresh is asked again with the same key (tests: short). */
+    refreshRetries: List<kotlin.time.Duration>? = null,
 ) : AutoCloseable {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val store = DesktopSessionStore(secrets, prefs)
@@ -74,7 +76,8 @@ class DesktopNetwork(
     val outbox: (String) -> OutboxSender = { userId -> senders.getOrPut(userId) { OutboxSender(client, ledger.outbox(userId)) } }
 
     val account = AccountCore({ client }, store, this.tokens, ::facts, ledger, outbox,
-        onEnded = { userId -> onEnded(userId) }, onRevoked = { reason -> ended.value = AccountEnd.of(reason) }, refreshable = true)
+        onEnded = { userId -> onEnded(userId) }, onRevoked = { reason -> ended.value = AccountEnd.of(reason) }, refreshable = true,
+        refreshRetries = refreshRetries ?: AccountCore.REFRESH_RETRIES)
 
     init {
         client = LarmuApi(http, baseUrl, account, allowCleartext = baseUrl.startsWith("http://"))

@@ -591,8 +591,13 @@ private suspend fun RoutingContext.streamEvents(api: Api) {
                     while (true) {
                         val (valid, groups) = app.db.tx(readOnly = true) { with(api.sync) { sessionStillValid(p) to groupsOf(p.userId) } }
                         if (!valid) {
-                            val reason = app.db.tx(readOnly = true) { with(api.sync) { revokedReason(p) } }
-                            write("event: ${SseEvents.SESSION_REVOKED}\ndata: ${reason?.let { "{\"reason\":\"$it\"}" } ?: "{}"}\n\n"); flush(); break
+                            // U14: a token traded by `/sessions/refresh` was not revoked — its successor is the device's session.
+                            // The stream just ends (the app reconnects with the new token), never with session-revoked.
+                            val (reason, rotated) = app.db.tx(readOnly = true) { with(api.sync) { revokedReason(p) to rotated(p) } }
+                            if (!rotated || reason != null) {
+                                write("event: ${SseEvents.SESSION_REVOKED}\ndata: ${reason?.let { "{\"reason\":\"$it\"}" } ?: "{}"}\n\n"); flush()
+                            }
+                            break
                         }
                         val shards = follow(groups)
                         while (true) {

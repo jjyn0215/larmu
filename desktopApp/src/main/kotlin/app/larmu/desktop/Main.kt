@@ -97,7 +97,8 @@ fun main(args: Array<String>) {
             LaunchedEffect(visible) { if (visible) { window.toFront(); graph.sync.poke() } }
             DesktopAppContent(graph)
         }
-        SignInWindow(graph.signIn, graph.ports, if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY)
+        val theme = graph.settings.prefs.collectAsState().value.theme
+        SignInWindow(graph.signIn, graph.ports, theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY)
         graph.rings?.let { rings ->
             RingWindows(rings, { graph.ringing }, graph.ports, graph.ports.connectivity.online) { graph.settings.prefs.value.theme }
         }
