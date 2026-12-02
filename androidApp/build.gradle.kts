@@ -111,6 +111,7 @@ dependencies {
     testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
     testImplementation(libs.sqldelight.sqlite.driver); testImplementation(libs.ktor.client.mock)
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
+    testImplementation(libs.coroutines.test) // RingReporterTest: its 20 s beat on virtual time
     androidTestImplementation(kotlin("test")); androidTestImplementation(kotlin("test-junit"))
     androidTestImplementation(libs.androidx.test.runner); androidTestImplementation(libs.androidx.test.ext.junit)
 }

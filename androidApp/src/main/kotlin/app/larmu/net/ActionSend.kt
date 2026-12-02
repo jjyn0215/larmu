@@ -55,9 +55,10 @@ object ActionSend {
      * alarm's action (the 1-minute test's too) stays on this device: no work, no expedited quota spent, and an account action
      * waiting out its backoff in [ActionSendWorker] is not replaced by it.
      */
-    fun act(context: Context, core: EngineCore, occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null, holdGroup: Boolean = false): ActionResult =
+    fun act(context: Context, core: EngineCore, occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null, holdGroup: Boolean = false,
+            selfOnly: Boolean = false): ActionResult =
         // A held group action (the ringing screen's 나만, PRD 4 개정 10) is due later: the work waits for it (ActionSendPolicy).
-        core.localAction(occurrenceId, type, snoozeMinutes, holdGroup).also { if (it is ActionResult.Applied && forTheServer(context, core, occurrenceId)) queued(context) }
+        core.localAction(occurrenceId, type, snoozeMinutes, holdGroup, selfOnly).also { if (it is ActionResult.Applied && forTheServer(context, core, occurrenceId)) queued(context) }
 
     /**
      * Sent now and left to [ActionSendWorker] (a new account action replaces the work: it sends the earlier ones too, at once).
@@ -187,10 +188,22 @@ class ActionSendWorker(context: Context, params: WorkerParameters) : CoroutineWo
             runCatching { WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request()) }
         }
 
-        internal fun request(): OneTimeWorkRequest = OneTimeWorkRequestBuilder<ActionSendWorker>()
+        internal fun request(expedited: Boolean = true): OneTimeWorkRequest = OneTimeWorkRequestBuilder<ActionSendWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
+            .apply { if (expedited && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
             .build()
+
+        /** The unique work that sends a ring's end report ([RingReporter]) once there is a network. */
+        const val REPORT_UNIQUE = "larmu.report-send"
+
+        /**
+         * A ring's end report was queued (PRD 7.3: a timeout, or a stop from elsewhere, has no own action whose work would send it):
+         * one pass of the account's sender once there is a network — an ordinary job, no expedited quota (nothing waits on it:
+         * the server's RINGING evidence ages out by itself), at most one waiting ([ExistingWorkPolicy.KEEP]). After the first unlock.
+         */
+        @Synchronized fun enqueueReport(context: Context) {
+            runCatching { WorkManager.getInstance(context).enqueueUniqueWork(REPORT_UNIQUE, ExistingWorkPolicy.KEEP, request(expedited = false)) }
+        }
     }
 }
