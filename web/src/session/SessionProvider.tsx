@@ -17,6 +17,7 @@ import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSou
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 import { navigate } from '../router/router';
 import { forgetSignInReturn, rememberSignInReturn, takeSignInReturn } from './signInReturn';
+import { regionTag, siteBase, type Lang } from '../i18n/languages';
 
 /**
  * `leaving`: the session is over and the page is on its way to the landing (web-simple) — after the browser's data for the
@@ -136,9 +137,9 @@ type Exchanged = { profile: Profile; replaced?: ReplacedBrowsers | null; adopted
   | { signup: { idToken: string; suggestedName: string } };
 
 /** What the browser says about the person's formats, for a new account (changed later in the app's settings). */
-function browserPreferences(lang: string) {
+function browserPreferences(lang: Lang) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const tag = typeof navigator !== 'undefined' && /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(navigator.language) ? navigator.language : lang === 'en' ? 'en-US' : 'ko-KR';
+  const tag = typeof navigator !== 'undefined' && /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(navigator.language) ? navigator.language : regionTag(lang);
   const cycle = new Intl.DateTimeFormat(tag, { hour: 'numeric' }).resolvedOptions().hourCycle;
   return { uiLanguage: lang, formatLocale: tag, displayZoneId: zone, hourCycle: cycle === 'h11' || cycle === 'h12' ? 'H12' as const : 'H23' as const };
 }
@@ -195,8 +196,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const langRef = useRef(lang);
   langRef.current = lang;
   const leaveRef = useRef(leave ?? ((url: string) => window.location.assign(url)));
-  /** To the landing in the language shown (`/` or `/en/`). */
-  const toLanding = useRef(() => leaveRef.current(langRef.current === 'en' ? '/en/' : '/'));
+  /** To the landing in the language shown (`/`, `/en/`…). */
+  const toLanding = useRef(() => leaveRef.current(`${siteBase(langRef.current)}/`));
   /**
    * Said once before the landing: why the session ended when someone or something else ended it, and that this browser no
    * longer rings when it was set to (W13) — that one also after signing out here.

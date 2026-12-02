@@ -9,6 +9,8 @@ import operator from '../operator.json';
 import { DeletePanel } from './DeletePanel';
 import { ExportPanel } from './ExportPanel';
 import { useRecentSignIn } from './recentSignIn';
+import { LANGUAGE_IDS, policyBase, resolveLang, siteBase } from '../i18n/languages';
+import type { StringKey } from '../i18n/strings';
 
 /**
  * W5 account & data (design web.js accountPage, PRD FR-019): who I am and my format settings (read-only here), export my
@@ -21,9 +23,11 @@ export default function AccountPage({ route }: { route: RouteDef }) {
   const profile = useProfile();
   const recent = useRecentSignIn();
   const [scheme, setScheme] = useScheme();
-  const lang = profile.uiLanguage === 'en' ? 'lang.en' : 'lang.ko';
-  // The public pages in the language this screen is shown in (as the devices page's link), not the profile's setting.
-  const site = shown === 'en' ? '/en' : '';
+  // The account's UI language by name (`lang.<id>`, every languages.json language has one); an unknown tag reads as en.
+  const lang = `lang.${resolveLang(profile.uiLanguage, LANGUAGE_IDS) ?? 'en'}` as StringKey;
+  // The public pages in the language this screen is shown in (as the devices page's link), not the profile's setting;
+  // the policies are ko and en only.
+  const site = (page: string) => (page === 'support' ? siteBase(shown) : policyBase(shown));
   return (
     <>
       <div className="web-head">
@@ -61,7 +65,7 @@ export default function AccountPage({ route }: { route: RouteDef }) {
           {/* The public pages (step 2): support, privacy policy and terms, each where it is asked about. */}
           <ul className="acct-links">
             {([['support', 'web.site.footer.support'], ['privacy', 'web.site.footer.privacy'], ['terms', 'web.site.footer.terms']] as const).map(([page, key]) => (
-              <li key={page}><a href={`${site}/${page}/`}><Icon name="link" size={18} /><span>{t(key)}</span><Icon name="chev" size={18} /></a></li>
+              <li key={page}><a href={`${site(page)}/${page}/`}><Icon name="link" size={18} /><span>{t(key)}</span><Icon name="chev" size={18} /></a></li>
             ))}
           </ul>
         </section>

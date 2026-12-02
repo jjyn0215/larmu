@@ -398,7 +398,7 @@ private fun Route.groupRoutes(api: Api) {
         val date = call.request.queryParameters["date"]?.let { runCatching { LocalDate.parse(it) }.getOrNull() ?: badRequest("INVALID_DATE") }
         val q = call.request.queryParameters
         call.respondJson(app.db.tx(readOnly = true) {
-            with(api.alarms) { groupOccurrences(p, g, date, call.offsetCursor(), call.limit(), prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) }
+            with(api.alarms) { groupOccurrences(p, g, date, call.offsetCursor(), call.limit(), prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"], q["uiLanguage"])) }
         })
     }
 }
@@ -428,12 +428,12 @@ private fun Route.alarmRoutes(api: Api) {
     get("/alarms/{id}/plan") {
         val p = call.principal(api); val a = id(); val q = call.request.queryParameters
         val from = call.instantParam("from"); val until = call.instantParam("to")
-        call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { plan(p, a, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) } })
+        call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { plan(p, a, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"], q["uiLanguage"])) } })
     }
     get("/plan") {
         val p = call.principal(api); val q = call.request.queryParameters
         val from = call.instantParam("from"); val until = call.instantParam("to")
-        call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { schedulePlan(p, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) } })
+        call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { schedulePlan(p, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"], q["uiLanguage"])) } })
     }
     get("/ring-plan") {
         // One snapshot for cursor and states, so SSE resumed after `cursor` replays every change the plan does not show yet.
@@ -442,12 +442,12 @@ private fun Route.alarmRoutes(api: Api) {
         val from = call.instantParam("from"); val until = call.instantParam("to")
         call.respondJson(app.db.tx(readOnly = true, isolation = java.sql.Connection.TRANSACTION_REPEATABLE_READ) {
             with(api.accounts) { requireRinger(p) }
-            with(api.alarms) { ringPlan(p, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) }
+            with(api.alarms) { ringPlan(p, from, until, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"], q["uiLanguage"])) }
         })
     }
     get("/today") {
         val p = call.principal(api); val q = call.request.queryParameters
-        call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { today(p, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"])) } })
+        call.respondJson(app.db.tx(readOnly = true) { with(api.alarms) { today(p, prefs(p, q["displayZoneId"], q["formatLocale"], q["hourCycle"], q["uiLanguage"])) } })
     }
     put("/alarms/{id}/participation") {
         val p = call.principal(api); val body = call.receiveBody(); val req = decodeStrict<ParticipationUpdate>(body); val a = id()

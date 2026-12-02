@@ -7,6 +7,7 @@ import { InAppNotice } from './InAppNotice';
 import { inAppBrowser } from '../platform/inAppBrowser';
 import { FREE_PLAN } from './plan';
 import { useSession } from './SessionProvider';
+import { policyBase } from '../i18n/languages';
 
 /** Messages that report a problem (alert); others are notes (status). */
 const PROBLEMS = new Set(['web.signInFailed', 'web.popupBlocked', 'web.deletionPending', 'web.signInUnavailable', 'offline.login', 'web.signup.expired']);
@@ -76,7 +77,7 @@ function GoogleButton() {
  */
 export function SignupPanel({ level }: { level: 1 | 2 }) {
   const { t, lang } = useI18n();
-  const site = lang === 'en' ? '/en' : '';
+  const site = policyBase(lang); // the terms and privacy policy: ko and en only
   const { signup, completeSignup, cancelSignup, busy, notice } = useSession();
   const [name, setName] = useState(signup?.suggestedName ?? '');
   const [error, setError] = useState<StringKey | null>(null);

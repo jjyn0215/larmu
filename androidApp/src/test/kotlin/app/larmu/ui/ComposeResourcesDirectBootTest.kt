@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
+import app.larmu.ui.contract.LarmuLanguages
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -31,7 +32,10 @@ class ComposeResourcesDirectBootTest {
 
     @Test fun sharedStringsAreApkAssetsReadableBeforeUnlock() {
         val deviceProtected = context.createDeviceProtectedStorageContext()
-        for (dir in listOf("values", "values-ko")) {
+        // Every offered language's directories (ui-contract/i18n/languages.json); a draft build may have drafts with no keys yet.
+        val dirs = LarmuLanguages.offered.filter { it.shipped }.flatMap { it.resourceDirs }
+        assertTrue("values" in dirs && "values-ko" in dirs, "$dirs")
+        for (dir in dirs) {
             deviceProtected.assets.open("composeResources/app.larmu.ui.resources/$dir/strings.commonMain.cvr").use { assertTrue(it.read() >= 0, dir) }
         }
     }

@@ -13,7 +13,7 @@
 .tbl tr.sel > * { background: var(--w-selected); }
 .tbl tr.dim > * { color: var(--ink-2); }
 .tbl-empty td { color: var(--ink-2); text-align: center; padding: 24px 10px; }
-.tbl .tm { font-size: var(--w-fs-time); font-weight: var(--w-fw-time); line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tbl .tm { font-family: var(--w-font-num); font-size: var(--w-fs-time); font-weight: var(--w-fw-time); line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tbl .nm { font-weight: 650; font-size: var(--w-fs-row); }
 .tbl .sub { color: var(--ink-2); font-size: var(--fs-caption); }
 
@@ -46,7 +46,7 @@
 .peek-save .small { flex: 1 1 160px; color: var(--ink-2); }
 .prop { display: grid; grid-template-columns: minmax(110px, 140px) minmax(0, 1fr); gap: 8px 12px; align-items: center; min-height: 48px; padding: 4px 0; }
 .prop + .prop { border-top: 1px solid var(--line); }
-.prop .pk { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: var(--fs-label); word-break: keep-all; overflow-wrap: anywhere; min-width: 0; }
+.prop .pk { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: var(--fs-label); word-break: var(--w-word-break, normal); overflow-wrap: anywhere; min-width: 0; }
 .prop .pv { min-width: 0; font-size: var(--fs-body-s); }
 @keyframes peekIn { from { opacity: 0; transform: translateX(calc(2 * var(--w-move) * var(--dx, 1))); } }
 
@@ -102,7 +102,7 @@
 .infotip-pop { position: absolute; z-index: 40; top: calc(100% + 2px); width: max-content; max-width: min(300px, calc(100vw - 16px));
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px 4px; border-radius: var(--w-r-control); border: 1px solid var(--w-line);
   background: var(--w-surface); color: var(--w-text); box-shadow: var(--w-lift); font-size: var(--fs-label); font-weight: 500; line-height: 1.45;
-  text-align: start; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+  text-align: start; white-space: normal; word-break: var(--w-word-break, normal); overflow-wrap: anywhere; }
 .infotip-pop:not(:has(.infotip-more)) { padding-bottom: 10px; }
 .infotip-pop[hidden] { display: none; }
 .infotip-pop[data-above] { top: auto; bottom: calc(100% + 2px); }

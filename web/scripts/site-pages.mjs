@@ -2,12 +2,21 @@
 // `/support` (also under `/en/`). Plain HTML and CSS with one small script, no React: each entry file holds only a marker
 // `<!--site:<page>:<lang>-->` and this Vite plugin writes the page from the UI contract's strings (web.site.*), the same in the
 // dev server and the build. Vite then bundles its stylesheet and script like any page. Everything else is the app (app.html).
-import { readFileSync } from 'node:fs';
+// Languages (docs/i18n-plan.md 2.1, user decisions 2026-12-02): every shipped language of ui-contract/i18n/languages.json has
+// its landing and support page under its path (`/ja/`…, ko at the root); the terms and privacy policy stay ko and en, and
+// other languages link to en. hreflang lists every language a page has, x-default is en. A new language needs its entry
+// files (`<id>/index.html`, `<id>/support/index.html`, a test checks them).
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { dictionaries } from './gen-strings.mjs';
 import { NOTICES_FILE } from './third-party.mjs';
 
 export const SITE_URL = 'https://larmu.app';
 const STRINGS = fileURLToPath(new URL('../../ui-contract/i18n/strings.json', import.meta.url));
+/** ui-contract/i18n/languages.json: the site is in the shipped ones. */
+export const LANGUAGES = JSON.parse(readFileSync(fileURLToPath(new URL('../../ui-contract/i18n/languages.json', import.meta.url)), 'utf8'));
+export const SITE_LANGS = LANGUAGES.filter((l) => l.status === 'shipped').map((l) => l.id);
+const languageOf = (id) => LANGUAGES.find((l) => l.id === id);
 /**
  * The icons' version (src/iconVersion.json, also the app's logo and app.html): every icon and logo address carries it, since
  * Cloudflare gives static files a 4-hour browser cache — a new icon under the same address would wait that long.
@@ -27,30 +36,53 @@ export const SCHEME_SCRIPT = '/scheme.js?v=1';
 /** The free plan's web sign-ins (web/src/session/plan.ts FREE_PLAN.webSessions; a unit test keeps them equal). */
 export const FREE_WEB_SESSIONS = 1;
 
+/** The terms and privacy policy: ko (the original) and en only (user decision 2026-12-02: not translated). */
+export const POLICY_PAGES = ['privacy', 'terms'];
+const hasPage = (page, lang) => !POLICY_PAGES.includes(page) || lang === 'ko' || lang === 'en';
+const dir = (lang) => (languageOf(lang).site ? `${languageOf(lang).site}/` : '');
+
 /** Site pages: path → entry file. The app answers every other path. */
 export const SITE_PAGES = [
-  { page: 'landing', lang: 'ko', path: '/', file: 'index.html' },
-  { page: 'landing', lang: 'en', path: '/en/', file: 'en/index.html' },
-  ...['privacy', 'terms', 'support'].flatMap((page) => [
-    { page, lang: 'ko', path: `/${page}/`, file: `${page}/index.html` },
-    { page, lang: 'en', path: `/en/${page}/`, file: `en/${page}/index.html` },
-  ]),
+  ...SITE_LANGS.map((lang) => ({ page: 'landing', lang, path: `/${dir(lang)}`, file: `${dir(lang)}index.html` })),
+  ...['privacy', 'terms', 'support'].flatMap((page) => SITE_LANGS.filter((lang) => hasPage(page, lang))
+    .map((lang) => ({ page, lang, path: `/${dir(lang)}${page}/`, file: `${dir(lang)}${page}/index.html` }))),
 ];
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function translator(lang) {
   const strings = JSON.parse(readFileSync(STRINGS, 'utf8'));
+  // ko and en from strings.json (a missing string is an error); another language its dictionary, en filled in key by key.
+  const dictionary = lang === 'ko' || lang === 'en' ? null : dictionaries({ drafts: true })[lang];
+  const one = new Intl.PluralRules(lang);
   return (key, params = {}) => {
-    const plural = params.n === 1 && strings[`${key}.one`] ? `${key}.one` : key;
-    const entry = strings[plural];
-    if (!entry || typeof entry[lang] !== 'string') throw new Error(`site: no ${lang} string for ${key}`);
-    return escape(entry[lang].replace(/\{app\}/g, 'Larmu').replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`)));
+    const plural = typeof params.n === 'number' && strings[`${key}.one`] && (params.n === 1 && lang === 'ko' || one.select(params.n) === 'one') ? `${key}.one` : key;
+    const text = dictionary ? dictionary[plural] : strings[plural]?.[lang];
+    if (typeof text !== 'string') throw new Error(`site: no ${lang} string for ${key}`);
+    return escape(text.replace(/\{app\}/g, 'Larmu').replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`)));
   };
 }
 
-const other = (lang) => (lang === 'ko' ? 'en' : 'ko');
-const pathFor = (page, lang) => SITE_PAGES.find((p) => p.page === page && p.lang === lang).path;
+/** [page] in [lang]; a page the language does not have (the policies) is en's. */
+const pathFor = (page, lang) => (SITE_PAGES.find((p) => p.page === page && p.lang === lang) ?? SITE_PAGES.find((p) => p.page === page && p.lang === 'en')).path;
+/** The languages [page] exists in. */
+const pageLangs = (page) => SITE_PAGES.filter((p) => p.page === page).map((p) => p.lang);
+/** A picture made per language (Open Graph image, Play badge): [lang]'s when the file exists, else en's. */
+const assetLang = (file) => (lang) => (existsSync(fileURLToPath(new URL(file(lang), import.meta.url))) ? lang : 'en');
+const ogLang = assetLang((l) => `../public/site/og-${l}.jpg`);
+const badgeLang = assetLang((l) => `../src/site/landing/badges/google-play-${l}.png`);
+
+/**
+ * The language switch of [page] in [lang]: with two languages a link to the other, named in its own language (as before);
+ * with more, a menu of every language the page has, each in its own name.
+ */
+export function langSwitch(cls, page, lang, langs = pageLangs(page)) {
+  const link = (id, extra = '') => `<a${extra} href="${pathFor(page, id)}" hreflang="${id}" lang="${id}" data-lang="${id}">${escape(languageOf(id).native)}</a>`;
+  const others = langs.filter((id) => id !== lang);
+  if (others.length === 1) return link(others[0], ` class="${cls}"`);
+  return `<details class="${cls} site-langs"><summary lang="${lang}">${escape(languageOf(lang).native)}</summary><ul>` +
+    langs.map((id) => `<li>${id === lang ? `<span lang="${id}" aria-current="true">${escape(languageOf(id).native)}</span>` : link(id)}</li>`).join('') + `</ul></details>`;
+}
 
 /**
  * Where the download buttons go (user decision 2026-12-02: the buttons stay as they look while a link does not exist yet).
@@ -64,8 +96,9 @@ export const FREE_WEB_RINGERS = 1;
 
 function head(t, lang, page, title, description, assets) {
   const url = SITE_URL + pathFor(page, lang);
-  const alternates = ['ko', 'en'].map((l) => `<link rel="alternate" hreflang="${l}" href="${SITE_URL}${pathFor(page, l)}">`).join('') +
-    `<link rel="alternate" hreflang="x-default" href="${SITE_URL}${pathFor(page, 'ko')}">`;
+  // x-default: en, for a visitor in a language the site does not have (user decision 2026-12-02); ko stays the root.
+  const alternates = pageLangs(page).map((l) => `<link rel="alternate" hreflang="${l}" href="${SITE_URL}${pathFor(page, l)}">`).join('') +
+    `<link rel="alternate" hreflang="x-default" href="${SITE_URL}${pathFor(page, 'en')}">`;
   return `<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><script src="${SCHEME_SCRIPT}"></script>` +
     `<meta name="referrer" content="no-referrer"><title>${title}</title><meta name="description" content="${description}">` +
     `<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=${ICON_VERSION}">` +
@@ -74,8 +107,8 @@ function head(t, lang, page, title, description, assets) {
     `<link rel="canonical" href="${url}">${alternates}` +
     `<meta property="og:type" content="website"><meta property="og:site_name" content="Larmu"><meta property="og:title" content="${title}">` +
     `<meta property="og:description" content="${description}"><meta property="og:url" content="${url}">` +
-    `<meta property="og:image" content="${SITE_URL}/site/og-${lang}.jpg?v=${ICON_VERSION}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">` +
-    `<meta property="og:locale" content="${lang === 'ko' ? 'ko_KR' : 'en_US'}"><meta name="twitter:card" content="summary_large_image">` +
+    `<meta property="og:image" content="${SITE_URL}/site/og-${ogLang(lang)}.jpg?v=${ICON_VERSION}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">` +
+    `<meta property="og:locale" content="${languageOf(lang).og}"><meta name="twitter:card" content="summary_large_image">` +
     `<link rel="stylesheet" href="${assets.css}"><script type="module" src="${assets.js}"></script>`;
 }
 const SITE_ASSETS = { css: '/src/site/site.css', js: '/src/site/site.ts' };
@@ -85,7 +118,7 @@ function top(t, lang, page) {
   const home = pathFor('landing', lang);
   return `<a class="skip-link" href="#main">${t('web.skipToMain')}</a>` +
     `<header class="site-top"><div class="site-top-in"><a class="site-brand" href="${home}">${logo(28)}<span>Larmu</span></a>` +
-    `<a class="site-lang" href="${pathFor(page, other(lang))}" hreflang="${other(lang)}" lang="${other(lang)}" data-lang="${other(lang)}">${t('web.site.langSwitch')}</a>` +
+    langSwitch('site-lang', page, lang) +
     `<a class="btn btn-secondary btn-sm" href="/login?lang=${lang}">${t('web.site.login')}</a></div></header>`;
 }
 
@@ -112,7 +145,7 @@ const MOON_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="
 const L = '/src/site/landing';
 /** Google Play's badge files as published (their own transparent margin included: not cropped, not redrawn). */
 const play = (t, lang) => download('lp-play', DOWNLOADS.play,
-  `<img src="${L}/badges/google-play-${lang}.png" width="646" height="250" alt="${t('web.landing.play')}">`);
+  `<img src="${L}/badges/google-play-${badgeLang(lang)}.png" width="646" height="250" alt="${t('web.landing.play')}">`);
 
 /**
  * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02): one screen per chapter on the app's sky, a
@@ -135,7 +168,7 @@ function landing(t, lang) {
     `<nav class="lp-nav" aria-label="${t('web.landing.nav.label')}"><a href="#features">${t('web.landing.nav.features')}</a>` +
     `<a href="#start">${t('web.landing.nav.start')}</a><a href="#download">${t('web.landing.nav.download')}</a><a href="#faq">${t('web.landing.nav.faq')}</a></nav>` +
     `<div class="lp-tools"><button class="lp-icon lp-moon" type="button" aria-pressed="false" aria-label="${t('web.landing.dark')}" hidden>${MOON_ICON}</button>` +
-    `<a class="lp-lang" href="${pathFor('landing', other(lang))}" hreflang="${other(lang)}" lang="${other(lang)}" data-lang="${other(lang)}">${t('web.site.langSwitch')}</a>` +
+    langSwitch('lp-lang', 'landing', lang) +
     `<a class="lp-login" href="${login}">${t('web.site.login')}</a></div></div></header>`;
   const hero = `<section class="lp-section lp-hero" id="top" data-sky="dawn" data-theme="dark" aria-labelledby="hero-title">` +
     `<div class="lp-frame" aria-hidden="true"><p class="lp-giant"><span>07</span><span>:</span><span>00</span></p>` +
@@ -241,7 +274,7 @@ export function sitePages() {
     transformIndexHtml: {
       order: 'pre',
       handler(html) {
-        const marker = /<!--site:(\w+):(ko|en)-->/.exec(html);
+        const marker = /<!--site:(\w+):([A-Za-z-]+)-->/.exec(html);
         return marker ? renderSitePage(marker[1], marker[2]) : html;
       },
     },

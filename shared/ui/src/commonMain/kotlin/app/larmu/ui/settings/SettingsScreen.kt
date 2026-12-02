@@ -74,7 +74,8 @@ import app.larmu.ui.resources.data_title
 import app.larmu.ui.resources.dev_this
 import app.larmu.ui.resources.draft_whenOnline
 import app.larmu.ui.resources.lang_native_en
-import app.larmu.ui.resources.lang_native_ko
+import app.larmu.ui.text.LanguageTags
+import app.larmu.ui.resources.allStringResources
 import app.larmu.ui.resources.logout_confirm
 import app.larmu.ui.resources.logout_pendingTitle
 import app.larmu.ui.resources.offline_write
@@ -196,7 +197,7 @@ fun SettingsScreen(
 
             SectionTitle(stringResource(Res.string.set_display), modifier = Modifier.padding(top = Dimens.section), help = listOf(stringResource(Res.string.set_langNote)))
             GlassList {
-                ListRow(stringResource(Res.string.set_lang), languageName(prefs.language ?: Locale.current.language), onClick = { sheet = "lang" },
+                ListRow(stringResource(Res.string.set_lang), languageName(shownLanguage(prefs.language)), onClick = { sheet = "lang" },
                     leading = { Icon(LarmuIcons.globe, contentDescription = null, size = 22.dp) })
                 Divider()
                 val first = ports.localeFormat.system.firstDayOfWeek()
@@ -313,7 +314,7 @@ fun SettingsScreen(
         }
     }
 
-    LanguageSheet(sheet == "lang", prefs.language ?: Locale.current.language, { tag -> sheet = null; update { it.copy(language = tag) } }) { sheet = null }
+    LanguageSheet(sheet == "lang", shownLanguage(prefs.language), { tag -> sheet = null; update { it.copy(language = tag) } }) { sheet = null }
     WeekSheet(sheet == "week", prefs.weekStart, { day -> sheet = null; update { it.copy(weekStart = day) } }) { sheet = null }
     TimeZoneSheet(sheet == "tz", prefs.defaultZone ?: wall.zone.id, wall.zone.id, wall.now, { id -> sheet = null; update { it.copy(defaultZone = id.takeIf { z -> z != wall.zone.id }) } }) { sheet = null }
     val sharing = sheet?.removePrefix("share:")?.takeIf { sheet?.startsWith("share:") == true }
@@ -380,17 +381,21 @@ private fun Hint(text: String) {
         color = LocalLiveColors.current.ink2)
 }
 
-/** `lang.native.*`; another system language shows as English (`lang.note`). */
-@Composable
-private fun languageName(tag: String): String = stringResource(if (tag == "ko") Res.string.lang_native_ko else Res.string.lang_native_en)
+/** The language the screens show: the chosen one, else the system's when the app has it, else English (`lang.note`). */
+private fun shownLanguage(chosen: String?): String = LanguageTags.resolve(chosen ?: Locale.current.toLanguageTag()) ?: "en"
 
-/** design `SH.lang`: 한국어 · English (the app's languages), and what happens to others. */
+/** `lang.native.<id>`: the native name, then its name in the language shown (languages.json lists them, strings.mjs checks). */
+@Composable
+private fun languageName(id: String): String =
+    stringResource(Res.allStringResources["lang_native_" + id.replace('-', '_')] ?: Res.string.lang_native_en)
+
+/** design `SH.lang`: the app's languages (languages.json, shipped), and what happens to others. */
 @Composable
 private fun LanguageSheet(visible: Boolean, current: String, onPick: (String) -> Unit, onClose: () -> Unit) {
     val title = stringResource(Res.string.set_lang)
     LarmuBottomSheet(visible, onClose, title) {
         SheetTitle(title)
-        RadioList(AppPrefs.LANGUAGES.map { RadioOption(it, languageName(it), null) }, current.takeIf { it in AppPrefs.LANGUAGES } ?: "en", onPick)
+        RadioList(AppPrefs.LANGUAGES.map { RadioOption(it, languageName(it), null) }, current, onPick)
     }
 }
 

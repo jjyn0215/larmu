@@ -128,6 +128,70 @@ class AndroidPrefsTest {
     }
 
     /**
+     * i18n S1 (docs/i18n-plan.md 2.3): the system's per-app language list is the shipped languages as the app applies them
+     * (Chinese with a region, Compose resources have no script), and a per-app tag with a region reads as the app's ID.
+     */
+    @Test fun perAppLanguagesAreTheShippedOnesAsApplied() {
+        val listed = mutableListOf<String>()
+        context.resources.getXml(app.larmu.R.xml.locales_config).use { p ->
+            while (p.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                if (p.eventType == org.xmlpull.v1.XmlPullParser.START_TAG && p.name == "locale") listed += p.getAttributeValue("http://schemas.android.com/apk/res/android", "name")
+            }
+        }
+        val shipped = app.larmu.ui.contract.LarmuLanguages.all.filter { it.shipped }
+        assertEquals(shipped.map { app.larmu.ui.text.LanguageTags.platformTag(it.id, "") }.sorted(), listed.sorted())
+        val locales = context.getSystemService(android.app.LocaleManager::class.java)
+        locales.applicationLocales = android.os.LocaleList.forLanguageTags("ko-KR")
+        assertEquals("ko", AppLanguage.system(context), "the whole tag, resolved")
+        AppLanguage.set(context, "en")
+        assertEquals("en", locales.applicationLocales.toLanguageTags())
+        locales.applicationLocales = android.os.LocaleList.getEmptyLocaleList()
+        assertEquals(null, AppLanguage.system(context))
+    }
+
+    /**
+     * What an activity applies (review 2026-12-02): a choice before 13 as its platform tag; following the system, Chinese
+     * corrected to its script's directory region once zh ships (S1: zh is a draft, so nothing), everything else untouched.
+     */
+    @Test fun activitiesApplyTheChoiceOrACorrectedSystemChinese() {
+        val tag = { s: String -> java.util.Locale.forLanguageTag(s) }
+        assertEquals("ko", AppLanguage.tagFor("ko", tag("en-US"), sdk = 30))
+        assertEquals(null, AppLanguage.tagFor("ko", tag("en-US"), sdk = 33), "13+: the system applies the per-app language")
+        val shipsZh = "zh-Hans" in app.larmu.ui.contract.LarmuLanguages.ids
+        assertEquals(if (shipsZh) "zh-Hant-HK" else null, AppLanguage.tagFor("zh-Hant", tag("en-US"), sdk = 30, systemRegion = "HK"), "a choice not offered follows the system")
+        for (system in listOf("ko-KR", "en-US", "ja-JP", "zh-Hans-HK", "zh-Hant-US", "zh")) {
+            val expected = if (!shipsZh) null else app.larmu.ui.text.LanguageTags.followSystem(system)
+            assertEquals(expected, AppLanguage.tagFor(null, tag(system), sdk = 30), system)
+            assertEquals(expected, AppLanguage.tagFor(null, tag(system), sdk = 35), system)
+        }
+        assertEquals(null, AppLanguage.tagFor(null, tag("ko-KR")), "ko as the system has it")
+    }
+
+    /**
+     * i18n S1 × lang-flicker: set takes app language IDs only — a blank or unknown tag follows the system instead of giving the
+     * platform an empty list (LocaleList.setDefault throws on one); following the system keeps the list, Chinese corrected.
+     */
+    @Test fun setNormalizesAndFollowingKeepsTheSystemList() {
+        val defaults = LocaleList.getDefault()
+        try {
+            for (bad in listOf("", " ", "xx-YY", "zh")) {
+                AppLanguage.set(context, bad) // 13+ (sdk 35 here): no per-app language
+                assertTrue(context.getSystemService(android.app.LocaleManager::class.java).applicationLocales.isEmpty, "'$bad'")
+            }
+            val list = LocaleList.forLanguageTags("ko-KR,en-US")
+            assertSame(list, AppLanguage.followed(list), "nothing to correct: the same list")
+            val zh = LocaleList.forLanguageTags("zh-Hans-HK,zh-Hans-CN,en-US")
+            val shipsZh = "zh-Hans" in app.larmu.ui.contract.LarmuLanguages.ids
+            assertEquals(if (shipsZh) "zh-Hans-CN,en-US" else "zh-Hans-HK,zh-Hans-CN,en-US", AppLanguage.followed(zh).toLanguageTags(), "no duplicate after the correction")
+            assertEquals(LocaleList.getEmptyLocaleList(), AppLanguage.followed(LocaleList.getEmptyLocaleList()))
+            val config = Configuration().apply { setLocales(LocaleList.forLanguageTags("ko-KR")) }
+            assertEquals(Locale.forLanguageTag("ko-KR"), AppLanguage.shown(config, "xx"), "an unknown stored tag shows the configuration's")
+        } finally {
+            LocaleList.setDefault(defaults)
+        }
+    }
+
+    /**
      * lang-flicker (Android 13+): a language change is not a new MainActivity — the recreated one's window showed black
      * frames before it drew. It takes the change itself (locale with its layout direction and screen layout, as reported),
      * keeps running, and a per-app language picked in the system's settings meanwhile reaches 계정·설정.

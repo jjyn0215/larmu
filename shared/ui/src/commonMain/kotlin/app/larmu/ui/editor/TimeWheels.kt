@@ -44,7 +44,8 @@ fun TimeWheels(draft: Draft, format: TimeFormat, update: ((Draft) -> Draft) -> U
     val type = LocalAppTypography.current
     val c = LocalAppColors.current
     val digits = type.numeral(Numeral.ROW).copy(fontSize = type.numeral(Numeral.ROW).fontSize * 1.1f)
-    val words = digits.copy(fontSize = digits.fontSize * 0.68f, fontFeatureSettings = null)
+    // 오전/오후 are words: the language's font (CJK: the system's), not the numerals' Pretendard.
+    val words = digits.copy(fontSize = digits.fontSize * 0.68f, fontFeatureSettings = null, fontFamily = type.fontFamily)
     val row = wheelRowHeight(digits) // one height for all three, so 오전/오후 lines up with the digits at any font size
     val h24 = format.h24
     val am = stringResource(Res.string.time_am)

@@ -4,6 +4,7 @@
    and the night sky everywhere in dark). Nothing here is a hand-picked colour but the shadows. */
 @import '../../generated/tokens.css';
 @import '../../theme/pretendard.css';
+@import '../../theme/lang.css';
 @import '../../generated/landing-sky.css';
 @import 'lenis/dist/lenis.css';
 @import './posters/posters.css';
@@ -23,7 +24,7 @@
    screen (its own padding keeps its text clear of the bar). */
 html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .lp-section { scroll-margin-top: calc(-1 * var(--lp-head)); }
-.lp { margin: 0; color: var(--ink); font-family: var(--lp-font); font-size: 1rem; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere;
+.lp { margin: 0; color: var(--ink); font-family: var(--lp-font); font-size: 1rem; line-height: 1.55; word-break: var(--w-word-break, normal); overflow-wrap: anywhere;
   -webkit-font-smoothing: antialiased; }
 .lp a { color: var(--ink); text-underline-offset: 3px; }
 .lp img { display: block; max-width: 100%; }
@@ -75,6 +76,18 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-icon, .lp-lang { display: inline-flex; align-items: center; justify-content: center; min-width: var(--lp-touch); min-height: var(--lp-touch);
   padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); font: inherit; font-size: .875rem; font-weight: 600; text-decoration: none; cursor: pointer; }
 .lp-icon:hover, .lp-lang:hover { color: var(--ink); background: var(--chip); }
+/* Three or more languages: the same menu as the site (site.css .site-langs) on the bar's glass. */
+.lp-lang.site-langs { position: relative; display: inline-block; padding: 0; min-width: 0; }
+.lp-lang.site-langs:hover { background: none; }
+.lp-lang.site-langs > summary { display: inline-flex; align-items: center; min-height: var(--lp-touch); padding: 0 10px; border-radius: 999px; cursor: pointer; list-style: none; }
+.lp-lang.site-langs > summary::-webkit-details-marker { display: none; }
+.lp-lang.site-langs > summary:hover { color: var(--ink); background: var(--chip); }
+.lp-lang.site-langs ul { position: absolute; z-index: 40; inset-inline-end: 0; top: calc(100% + 6px); min-width: 11rem; margin: 0; padding: 6px; list-style: none;
+  background: var(--bar); border: 1px solid var(--line); border-radius: 18px; }
+.lp-lang.site-langs li > a, .lp-lang.site-langs li > span { display: flex; align-items: center; min-height: var(--lp-touch); padding: 0 12px; border-radius: 12px;
+  color: var(--ink); text-decoration: none; white-space: nowrap; }
+.lp-lang.site-langs li > a:hover { background: var(--chip); }
+.lp-lang.site-langs li > span[aria-current] { font-weight: 650; }
 .lp-icon svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .lp-moon .i-moon { display: none; }
 .lp-moon[aria-pressed='true'] .i-sun { display: none; }
@@ -116,7 +129,7 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-frame { position: absolute; inset: 0 0 auto; height: 100svh; pointer-events: none; }
 .lp-giant { position: absolute; z-index: 0; top: calc(var(--lp-head) + 1svh);
   left: max(var(--lp-pad), (100% - var(--lp-max)) / 2); right: max(var(--lp-pad), (100% - var(--lp-max)) / 2);
-  display: flex; justify-content: space-between; font-weight: 100; font-size: min(28vw, 54svh); line-height: .8;
+  display: flex; justify-content: space-between; font-family: var(--w-font-num); font-weight: 100; font-size: min(28vw, 54svh); line-height: .8;
   letter-spacing: -.05em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink); user-select: none; }
 .lp-hero-still { position: absolute; z-index: 1; left: calc(var(--px, .32) * 100%); top: calc(var(--py, .17) * 100%); width: calc(var(--pw, .37) * 100%);
   height: calc(var(--ph, .81) * 100%); transition: opacity .3s linear; }
@@ -144,7 +157,7 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-steps { list-style: none; padding: 0; margin-top: 36px; display: grid; counter-reset: step; }
 .lp-steps li { counter-increment: step; display: grid; grid-template-columns: 52px minmax(0, 1fr); column-gap: 14px; padding: 18px 0; border-top: 1px solid var(--line); }
 .lp-steps li:last-child { border-bottom: 1px solid var(--line); }
-.lp-steps li::before { content: counter(step); grid-row: 1 / span 2; font-weight: 100; font-size: 3rem; line-height: .85; font-variant-numeric: tabular-nums; }
+.lp-steps li::before { content: counter(step); grid-row: 1 / span 2; font-family: var(--w-font-num); font-weight: 100; font-size: 3rem; line-height: .85; font-variant-numeric: tabular-nums; }
 .lp-steps strong { font-size: 1.1875rem; font-weight: 650; }
 .lp-steps span { margin-top: 2px; color: var(--ink-2); }
 
@@ -152,7 +165,7 @@ html { background: var(--lp-root); scroll-padding-top: var(--lp-head); -webkit-t
 .lp-scenes .lp-copy { max-width: none; }
 .lp-scene-list { list-style: none; padding: 0; margin-top: 56px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; }
 .lp-scene-list li { border-top: 1px solid var(--line); padding-top: 24px; }
-.lp-time { font-weight: 100; font-size: clamp(4rem, 1.5rem + 6vw, 7.5rem); line-height: .9; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.lp-time { font-family: var(--w-font-num); font-weight: 100; font-size: clamp(4rem, 1.5rem + 6vw, 7.5rem); line-height: .9; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .lp-scene-list h3 { margin-top: 22px; font-size: 1.375rem; font-weight: 650; letter-spacing: -.01em; }
 .lp-when { margin-top: 2px; color: var(--ink-2); font-size: .9375rem; }
 .lp-scene-list li > p:last-child { margin-top: 14px; color: var(--ink-2); font-size: 1.0625rem; max-width: 24em; }

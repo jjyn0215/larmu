@@ -225,6 +225,44 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
   - **목록에서 지우기**: 이 기기가 아닌 행은 앱과 웹 모두에서 확인 뒤 지운다(기존 `DELETE /devices/{id}`: 그 기기 로그아웃, 그 앱에는 SESSION_REVOKED DEVICE_REMOVED). 이 기기는 지우지 않고 설정의 로그아웃을 쓴다. 한도가 찼을 때 카드와 422 대화상자는 “안 쓰는 기기를 지우거나 다른 기기의 알람 받기를 꺼 주세요”(`lim.devRemoveBody`)를 보여 준다. 시안 키 `dev.limitTitle`·`dev.limitBody`·`lim.devBody`는 고치지 않고 앱·웹에서 쓰지 않는다.
   - **같은 이름 구분**: 목록에 같은 이름이 둘 이상이면 그 행들만 등록일(`dev.added` “{date} 등록”, `createdAt`)을 보인다. debug 빌드(`versionNameSuffix "-debug"`)에서만 debug 빌드의 행에 “(debug)”를 붙인다. release 사용자에게는 보이지 않는다. “이전 설치” 추정 표시는 하지 않았다. 같은 모델의 다른 폰일 수 있기 때문이다.
   - **앱 기기 화면 문구**: 정상 상태는 표시하지 않는다. 행 아래 줄은 문제(예약 실패 n개, 보내는 중 n개, 아직 보내지 못한 끄기)일 때만 아이콘과 원인 한 줄로 나온다(`ApplyStatusLine(cause=)`). 무료 플랜 줄(`app.plan.free`, 키 삭제)은 없앴다. 개수 “3 / 3”이 한도를 말한다. 마지막 접속은 다른 기기에만 “{ago} 접속”으로 보인다. 도움말은 이 화면에 나오는 두 상태와 90일 규칙만 남겼다. 웹 기기 표의 적용 상태 열은 그대로다.
+- **다국어 S1 구조(PRD 개정 12, 사용자 결정 2026-12-02, [i18n-plan](docs/i18n-plan.md) 6절 S1 결과)**: 언어 목록은 `ui-contract/i18n/languages.json` 하나(ko·en shipped, ja·zh-Hans·zh-Hant·es·de·fr draft),
+  번역은 `ui-contract/i18n/l10n/<id>.json`(`src`=en 문장 SHA-256 앞 8자, 키 단위 en 폴백). 화면에 보이는 ko/en은 그대로다(문구 생성물 차이는 새 `lang.<id>`·`lang.native.<id>` 12키, `lang.note` 문장, 쓰는 곳이 없어진 웹 키 `web.site.langSwitch` 삭제뿐,
+  공개 사이트는 hreflang `x-default`가 `/en/…`으로 바뀐 것뿐). 계획서와 다르게 정한 것:
+  - Compose MP 1.9.3 리소스는 언어+지역만 본다(script 한정자 없음, 없는 복수형 범주는 `other`). 원칙은 “틀린 문자 체계를 보이느니 en”이다(리뷰 반려 2026-12-02).
+    - 디렉터리: 지역 없는 `values-zh`는 두지 않는다. 간체는 `values-zh-rCN`·`-rSG`, 번체는 `values-zh-rTW`·`-rHK`·`-rMO`다.
+    - zh-Hans와 zh-Hant는 반드시 함께 공개한다(`languages.json` 검사와 Gradle 생성기가 강제).
+    - 판정: 문자 체계를 알 수 없는 중국어(`zh`, `zh-US`)는 en이다. 지역만 있으면 TW·HK·MO는 번체, CN·SG·MY는 간체다.
+    - 앱이 언어를 적용할 때는 그 문자 체계의 디렉터리 지역을 붙인다(`LanguageTags.platformTag`: 번체는 시스템 지역이 TW·HK·MO면 그 지역 아니면 TW, 간체는 SG면 SG 아니면 CN).
+      locales_config.xml도 이 태그(`zh-Hant-TW`)로 적는다.
+    - 시스템을 따를 때(선택 없음)도 Android 모든 버전에서 Activity가 기본 로캘을 정규화한다(`AppLanguage.tagFor` → `LanguageTags.followSystem`, 내부는 `resourceQualifiers`).
+      예: `zh-Hans-HK` → `zh-Hans-CN`, `zh-Hant-US` → `zh-Hant-TW`. Compose 리소스가 기본 로캘을 읽기 때문이다.
+  - 언어 목록 표시는 계획의 “자국어 이름 + 보조 줄” 대신 지금 시안 키 방식(`lang.native.<id>` 한 줄, 예: `日本語 (일본어)`)을 언어마다 더했다. ko/en 화면이 바뀌지 않는다.
+  - `src` 해시는 en 문장만(ko 변경은 낡음으로 보지 않음). ko 의미를 바꾸면 en도 함께 고친다. `strings.mjs --check`가 마지막 커밋 대비 ko만 바뀐 키를 경고한다.
+  - 공개 언어의 낡음 허용은 CLI 플래그 대신 `languages.json`의 `allowStale: true`(커밋에 남음)다. 릴리스에서는 거부한다.
+    - Gradle 생성기: 요청 태스크 이름에 release·bundle이 있을 때
+    - 릴리스 APK 검사
+    - `strings.mjs --check --release`
+    - 웹 `LARMU_RELEASE=1 pnpm -C web build`
+  - 웹 build는 `gen-strings`가 언어 검사(`checkLanguages`)를 돌려, 공개 언어의 누락·낡음이 있으면 실패한다.
+  - draft 언어는 어디에도 실리지 않는다: Compose 리소스는 `-Plarmu.i18n.drafts=true`일 때만, 웹 사전은 `pnpm dev`(`gen-strings --drafts`)에서만, 엔진 `values-<android>`는 draft에 있으면 검사 실패(시스템 언어 사용자에게 바로 보이므로 공개 커밋에서 더한다). APK 검사는 draft 문자열을 `debug && -Plarmu.i18n.drafts=true`일 때만 허용한다.
+  - 웹 언어 청크(ko·en 밖)를 못 불러오면 빈 화면 대신 en을 보이고, 1초부터 최대 1분 간격으로(온라인이 되면 바로) 다시 부른다.
+  - 웹: 두 언어일 때는 지금 링크·버튼 그대로, 셋 이상이면 사이트는 `<details>` 메뉴, 앱 공개 화면은 `<select>`. 약관·개인정보처리방침은 ko·en만 만들고 다른 언어는 en으로 연결한다. 개발 서버만 `/login?lang=<draft>`를 연다.
+  - 서버 `Labels.label`: 단어(월·요일·오전/오후)는 UI 언어로, 형식과 지역은 `formatLocale`로 쓴다. 웹 `intlLocale(lang, formatLocale)`과 같다(ko + en-US → ko-US).
+    - UI 언어는 투영 API의 선택 쿼리 `uiLanguage`, 없으면 계정 값이다. 쿼리 `formatLocale`·`uiLanguage`는 길이 2..35와 언어가 있는 BCP 47만 받는다(400 `INVALID_LOCALE`).
+    - 12시간제: 로캘의 짧은 시각 패턴에 `a`가 있으면 그 위치, 없으면 ko·ja·zh는 앞(`ah:mm`), 나머지는 뒤(`h:mm a`)다(JDK 17이라 skeleton API 없음).
+    - 바뀌는 점: 계정 UI 언어와 형식 로캘의 언어가 다르면 라벨 단어가 UI 언어를 따른다(예: ko 계정 + en-US 형식은 “오후 3:00”).
+      같은 계정은 ko/en 그대로다. 웹은 아직 `uiLanguage`를 보내지 않아 계정 언어로 나온다.
+  - 글꼴: ja·zh는 본문을 시스템 글꼴로 쓴다(Compose `FontFamily.Default`, 웹 `:lang()`별 시스템 글꼴 목록).
+    - 시각 숫자·다이얼·워드마크와 랜딩 큰 숫자만 Pretendard다(`AppTypography.numeralFamily`, 웹 `--w-font-num`, 뒤에 그 언어 글꼴로 폴백).
+    - 오전/오후 글자(BigTime, TimeWheels)는 언어 글꼴이다.
+    - 웹 `keep-all`은 `:lang(ko)`만.
+  - S1에 넣지 않은 계획 항목(오케스트레이터 지시 범위 밖): 의사 언어 `en-XA`, 언어별 스크린숏 시트·잘림 단언, `docs/store/listing.json`.
+  - 병합 때 맞출 것: **데스크톱(m10-desktop)** — 데스크톱 `LocaleFormat`의 ko 분기를 `PreviewLocaleFormat.DATE_PATTERNS` 같은 표로, 언어 적용(`Locale.setDefault`)은 `LanguageTags.platformTag`로, 설정 언어 목록은 `AppPrefs.LANGUAGES`(이미 공용), deb `fonts-noto-cjk` Recommends와 AppImage 지원 문서의 “시스템 글꼴” 문구.
+    **lang-flicker(병합함, master 6dde94c)** — `ProvideAppLanguage(tag, layoutDirection)`는 기본 로캘이 바뀐 뒤 다시 그린다. 그 위의 `AppLanguage`를 `LanguageTags`로 합쳤다.
+    - `set`: 앱 언어 ID만 받아 `applied(id)`로 적용한다. 빈 태그·모르는 태그·공개되지 않은 언어는 시스템 따르기다(`LocaleList.setDefault`가 빈 목록에 예외를 내므로).
+    - `system`: 전체 태그를 `resolve`한다.
+    - `followConfiguration`·`shown`·`wrap`: 시스템 따르기일 때 목록 첫 언어를 `followed`(`followSystem`)로 고친다. 나머지 언어는 두고, 중복은 뺀다.
+    - `shown`은 선택을 `applied` 태그로 돌려준다. 그래서 `ProvideAppLanguage`의 태그가 적용된 기본 로캘과 같다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
