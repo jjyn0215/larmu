@@ -12,19 +12,17 @@
 }
 # Response headers of the web app (W13, m4-m5-plan P6/W3·W4 notes). The bundle has no inline script or style attribute
 # string (styles set through the CSSOM are not affected), its timer Worker is a same-origin module, and the API and its SSE
-# stream are same-origin. Google sign-in:
-# - Google Identity Services (the sign-in button and One Tap, user decision 2026-12-02) needs exactly Google's documented
-#   sources: its script, its stylesheet, its frames and requests under https://accounts.google.com/gsi/.
-# - Firebase's popup, the fallback, needs Google's API script (apis.google.com), the auth domain in a hidden frame and the
-#   Identity Toolkit / Secure Token endpoints. LARMU_FIREBASE_AUTH_DOMAIN (deploy/.env) is that auth domain: larmu.app itself
-#   once its /__/auth proxy (below) is in use — 'self' on larmu.app, but another origin seen from the Tailscale address, so
-#   the variable stays.
+# stream are same-origin. Google sign-in (Firebase: the page leaves for Google and comes back, or its popup where it cannot)
+# needs Google's API script (apis.google.com), the auth domain in a hidden frame and the Identity Toolkit / Secure Token
+# endpoints; nothing of accounts.google.com is loaded into the page. LARMU_FIREBASE_AUTH_DOMAIN (deploy/.env) is that auth
+# domain: larmu.app itself with its /__/auth proxy (below) — 'self' on larmu.app, but another origin seen from the Tailscale
+# address, so the variable stays.
 (web_headers) {
     header {
-        Content-Security-Policy "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' data:; font-src 'self'; connect-src 'self' https://accounts.google.com/gsi/ https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://accounts.google.com/gsi/ https://{$LARMU_FIREBASE_AUTH_DOMAIN}; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-        # The origin only, never a path or query (W3·W4 review L1: invite tokens are in the fragment, never sent at all). Not
-        # no-referrer: Google's sign-in button and One Tap check the page's origin from the referrer and refuse without it.
-        Referrer-Policy "strict-origin"
+        Content-Security-Policy "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src https://{$LARMU_FIREBASE_AUTH_DOMAIN}; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        # Invite links carry their token in the fragment; no page address leaves for another site (W3·W4 review L1). Back to
+        # no-referrer with Google Identity Services gone (it read the page's origin from the referrer); Firebase's sign-in does not.
+        Referrer-Policy "no-referrer"
         X-Content-Type-Options "nosniff"
     }
 }
@@ -32,8 +30,9 @@
 # trusts only the last entry (rate limits, review M-1), and this replaces whatever the client sent.
 (site) {
     # Google sign-in on our own domain (Firebase “redirect best practices”, option 3): the auth handler and its config come
-    # from the project's Firebase Hosting (LARMU_FIREBASE_AUTH_UPSTREAM, e.g. letsalarm-dev.firebaseapp.com), so the sign-in
-    # window shows larmu.app instead of the project's name. Not the web app: none of web_headers (the handler page brings its
+    # from the project's Firebase Hosting (LARMU_FIREBASE_AUTH_UPSTREAM, e.g. letsalarm-dev.firebaseapp.com), so the page's way
+    # to Google and back stays on larmu.app — first-party for Safari ITP and Chrome without third-party cookies — and shows
+    # larmu.app instead of the project's name. Not the web app: none of web_headers (the handler page brings its
     # own scripts and policy) and the upstream's own caching. Nothing of ours goes there: no cookie (the session), no client
     # address headers.
     @firebase_auth path /__/auth/* /__/firebase/*

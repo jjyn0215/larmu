@@ -1,9 +1,12 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /* The Firebase wrapper with the SDK replaced: in-memory persistence, account chooser, signed out right after the token. */
 const calls: string[] = [];
 let popup: () => Promise<{ user: { getIdToken(): Promise<string>; displayName: string | null } }> = async () => ({ user: { getIdToken: async () => 'fresh-token', displayName: 'Ji-min Kim' } });
-let withCredential: () => Promise<{ user: { getIdToken(): Promise<string>; displayName: string | null } }> = async () => ({ user: { getIdToken: async () => 'firebase-token', displayName: 'Ji-min Kim' } });
+type Credential = { user: { getIdToken(): Promise<string>; displayName: string | null } };
+let leave: () => Promise<void> = async () => {};
+let back: () => Promise<Credential | null> = async () => ({ user: { getIdToken: async () => 'back-token', displayName: 'Ji-min Kim' } });
 
 vi.mock('firebase/app', () => ({
   getApps: () => [],
@@ -13,10 +16,6 @@ vi.mock('firebase/auth', () => {
   class GoogleAuthProvider {
     params: Record<string, string> = {};
     setCustomParameters(p: Record<string, string>) { this.params = p; calls.push(`params:${JSON.stringify(p)}`); }
-    static credential(idToken: string | null, accessToken?: string | null) {
-      calls.push(`credential:${idToken}:${accessToken ?? ''}`);
-      return { providerId: 'google.com', idToken };
-    }
   }
   return {
     inMemoryPersistence: 'IN_MEMORY',
@@ -27,10 +26,11 @@ vi.mock('firebase/auth', () => {
       return { auth: true };
     },
     signInWithPopup: async () => { calls.push('signInWithPopup'); return popup(); },
-    signInWithCredential: async (_auth: unknown, credential: { providerId: string; idToken: string }) => {
-      calls.push(`signInWithCredential:${credential.providerId}:${credential.idToken}`);
-      return withCredential();
+    signInWithRedirect: async (_auth: unknown, provider: { params: Record<string, string> }) => {
+      calls.push(`signInWithRedirect:${JSON.stringify(provider.params)}`);
+      return leave();
     },
+    getRedirectResult: async () => { calls.push('getRedirectResult'); return back(); },
     signOut: async () => { calls.push('signOut'); },
   };
 });
@@ -66,29 +66,51 @@ describe('Firebase Google sign-in (W1: no token kept)', () => {
   });
 });
 
-describe('a GIS credential through Firebase (fromGoogle, user decision 2026-12-02)', () => {
-  beforeEach(() => { calls.length = 0; });
+/*
+ * The whole-page sign-in (user decision 2026-12-02): to Google and back through the auth domain on this very host, the result
+ * read once on return, Firebase signed out right after the token as with the popup.
+ */
+describe('Google sign-in by redirect', () => {
+  beforeEach(() => { calls.length = 0; sessionStorage.clear(); });
 
-  it('the Google ID token as Firebase’s Google credential (no access token, no nonce parameter), the Firebase token read, then signed out', async () => {
-    const source = firebaseIdTokenSource(config, null);
-    expect(await source.fromGoogle!('google-id-token')).toEqual({ idToken: 'firebase-token', displayName: 'Ji-min Kim' });
-    expect(calls).toEqual(['initializeApp:larmu', 'initializeAuth:IN_MEMORY:POPUP_RESOLVER', 'credential:google-id-token:',
-      'signInWithCredential:google.com:google-id-token', 'signOut']);
+  it('leaves with the account chooser; nothing else happens on this side', async () => {
+    const source = firebaseIdTokenSource({ ...config, authDomain: location.host });
+    await source.redirect!();
+    expect(calls).toEqual(['initializeApp:larmu', 'initializeAuth:IN_MEMORY:POPUP_RESOLVER', 'params:{"prompt":"select_account"}',
+      'signInWithRedirect:{"prompt":"select_account"}']);
     expect(calls).not.toContain('signInWithPopup');
   });
 
-  it('maps Firebase errors and still signs out', async () => {
-    withCredential = async () => { throw Object.assign(new Error('x'), { code: 'auth/network-request-failed' }); };
-    const source = firebaseIdTokenSource(config, null);
-    await expect(source.fromGoogle!('google-id-token')).rejects.toMatchObject({ reason: 'network' });
+  it('back: the Firebase token and the Google name, then signed out; none when nothing came back', async () => {
+    const source = firebaseIdTokenSource(config);
+    expect(await source.redirectResult!()).toEqual({ idToken: 'back-token', displayName: 'Ji-min Kim' });
+    expect(calls.slice(-2)).toEqual(['getRedirectResult', 'signOut']);
+    back = async () => null;
+    expect(await source.redirectResult!()).toBeNull();
     expect(calls.at(-1)).toBe('signOut');
-    withCredential = async () => { throw Object.assign(new Error('x'), { code: 'auth/invalid-credential' }); };
-    await expect(source.fromGoogle!('google-id-token')).rejects.toMatchObject({ reason: 'failed' });
   });
 
-  it('GIS comes with the Firebase config only: without it, no GIS (nothing to turn its credential into)', () => {
-    const gis = { start: async () => true } as never;
-    expect(firebaseIdTokenSource(config, gis).gis).toBe(gis);
-    expect(firebaseIdTokenSource(null, gis).gis).toBeNull();
+  it('maps Firebase errors on either side (the person cancelling on the way back included) and still signs out', async () => {
+    const source = firebaseIdTokenSource(config);
+    back = async () => { throw Object.assign(new Error('x'), { code: 'auth/redirect-cancelled-by-user' }); };
+    await expect(source.redirectResult!()).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(calls.at(-1)).toBe('signOut');
+    back = async () => { throw Object.assign(new Error('x'), { code: 'auth/network-request-failed' }); };
+    await expect(source.redirectResult!()).rejects.toMatchObject({ reason: 'network' });
+    leave = async () => { throw Object.assign(new Error('x'), { code: 'auth/unauthorized-domain' }); };
+    await expect(source.redirect!()).rejects.toMatchObject({ reason: 'failed' });
+    await expect(firebaseIdTokenSource(null).redirect!()).rejects.toMatchObject({ reason: 'unavailable' });
+  });
+
+  it('only where the auth domain is this host (first-party way back) and sessionStorage works; else the popup', () => {
+    expect(firebaseIdTokenSource({ ...config, authDomain: location.host }).canRedirect!()).toBe(true);
+    expect(firebaseIdTokenSource({ ...config, authDomain: 'letsalarm-dev.firebaseapp.com' }).canRedirect!()).toBe(false);
+    expect(firebaseIdTokenSource(null).canRedirect!()).toBe(false);
+    vi.stubGlobal('sessionStorage', { setItem() { throw new Error('SecurityError'); }, removeItem() {} });
+    try {
+      expect(firebaseIdTokenSource({ ...config, authDomain: location.host }).canRedirect!()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

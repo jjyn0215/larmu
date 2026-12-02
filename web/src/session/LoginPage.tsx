@@ -3,8 +3,9 @@ import { Button } from '../components/Button';
 import { useI18n, useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { validDisplayName } from './displayName';
+import { InAppNotice } from './InAppNotice';
+import { inAppBrowser } from '../platform/inAppBrowser';
 import { FREE_PLAN } from './plan';
-import { useShownScheme } from '../theme/scheme';
 import { useSession } from './SessionProvider';
 
 /** Messages that report a problem (alert); others are notes (status). */
@@ -34,11 +35,14 @@ export function LoginPage() {
 /** The Google button, with the last notice (sign-in page and the signed-out invite page). */
 export function SignInForm() {
   const t = useT();
-  const { notice, prepareSignIn, state } = useSession();
-  useEffect(() => prepareSignIn(), [prepareSignIn]);
-  // While the cookie session is still being checked (the invite page shows before the answer), nothing starts GIS or One
-  // Tap: the person may well be signed in already (Gemini review).
-  if (state.status !== 'signedOut') return <p className="muted small" role="status">{t('web.checkingSession')}</p>;
+  const { notice, prepareSignIn, state, arriving } = useSession();
+  // Google refuses to sign in inside an app's web view: the way to a real browser instead (and Firebase never loads here).
+  const [inApp] = useState(inAppBrowser);
+  useEffect(() => { if (!inApp) prepareSignIn(); }, [inApp, prepareSignIn]);
+  // While the cookie session is still being checked (the invite page shows before the answer) there is no button: the person
+  // may well be signed in already (Gemini review). Back from Google, that wait is the sign-in itself.
+  if (state.status !== 'signedOut') return <p className="muted small" role="status">{t(arriving ? 'web.signingIn' : 'web.checkingSession')}</p>;
+  if (inApp) return <InAppNotice browser={inApp} />;
   return (
     <>
       {/* Signing in here may sign another browser out (FR-031): said right before the button. A signed-out visitor's plan is
@@ -52,51 +56,17 @@ export function SignInForm() {
 }
 
 /**
- * Google Identity Services where it can run (user decision 2026-12-02): Google's own “Sign in with Google” button, in the page
- * (light or dark as the page, in its language), and One Tap. Otherwise — no client ID, the script blocked or not loading —
- * Firebase's popup behind our own button, as before.
+ * Our own button (user decision 2026-12-02): the page goes to Google's sign-in and comes back signed in — or, where that
+ * cannot work, Firebase's popup. While the page is leaving, and on its way back until the session is made, it rests and says so.
  */
 function GoogleButton() {
-  const { t, lang } = useI18n();
-  const { busy, signIn, gis, signInWithGoogle } = useSession();
-  const scheme = useShownScheme();
-  const slot = useRef<HTMLDivElement>(null);
-  /** null: still finding out; then whether Google's button is there. */
-  const [ready, setReady] = useState<boolean | null>(gis ? null : false);
-  const credential = useRef(signInWithGoogle);
-  credential.current = signInWithGoogle;
-  useEffect(() => {
-    if (!gis) return;
-    let live = true;
-    void gis.start((c) => { void credential.current(c); }).then((ok) => {
-      if (!live) return;
-      setReady(ok);
-      if (ok) gis.prompt(); // One Tap on the sign-in page (Google keeps its cool-down after it is closed)
-    });
-    return () => { live = false; gis.cancel(); };
-  }, [gis]);
-  useEffect(() => {
-    if (!gis || !ready || !slot.current) return;
-    let live = true;
-    // A button Google never draws (its origin check refused, the frame blocked): the popup instead.
-    void gis.renderButton(slot.current, { theme: scheme, locale: lang, width: slot.current.clientWidth || 400 })
-      .then((shown) => { if (live && !shown) { gis.cancel(); setReady(false); } });
-    return () => { live = false; };
-  }, [gis, ready, scheme, lang]);
-  if (ready === false) {
-    return (
-      <Button variant="primary" size="lg" block disabled={busy} aria-busy={busy || undefined} onClick={() => { void signIn(); }}>
-        {t(busy ? 'web.signingIn' : 'web.googleSignIn')}
-      </Button>
-    );
-  }
-  // Google draws the button in its frame; while signing in it rests, and one line under it says so (the popup button says
-  // it on itself, so that line is GIS's only).
+  const t = useT();
+  const { busy, arriving, signIn } = useSession();
+  const working = busy || arriving;
   return (
-    <>
-      <div ref={slot} className="gis-button" aria-busy={busy || undefined} data-busy={busy || undefined} />
-      {busy ? <p className="notice-line" role="status">{t('web.signingIn')}</p> : null}
-    </>
+    <Button variant="primary" size="lg" block disabled={working} aria-busy={working || undefined} onClick={() => { void signIn(); }}>
+      {t(working ? 'web.signingIn' : 'web.googleContinue')}
+    </Button>
   );
 }
 

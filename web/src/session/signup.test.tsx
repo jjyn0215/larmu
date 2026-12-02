@@ -9,7 +9,7 @@ import { suggestedDisplayName } from './displayName';
 
 const signIn = async () => {
   await screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
 };
 
 describe('web sign-up (user decision 2026-10-23): Google → enroll → session (no age check, PRD rev 9)', () => {
@@ -73,7 +73,7 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     await signIn();
     const panel = (await screen.findByRole('heading', { name: '계정 만들기' })).closest('section')!;
     fireEvent.click(within(panel).getByRole('button', { name: '취소' }));
-    expect(await screen.findByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Google로 계속하기' })).toBeTruthy();
     expect(b.seen.some((r) => r.path === '/account/enroll')).toBe(false);
   });
 
@@ -85,9 +85,9 @@ describe('web sign-up (user decision 2026-10-23): Google → enroll → session 
     await signIn();
     { const b = await screen.findByRole('button', { name: '계정 만들기' }); await act(async () => { fireEvent.click(b); }); }
     expect((await screen.findByRole('alert')).textContent).toBe('Google 확인이 오래됐어요. 다시 로그인해 주세요.');
-    expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Google로 계속하기' })).toBeTruthy();
     code = 'ACCOUNT_DELETION_PENDING';
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
     { const b = await screen.findByRole('button', { name: '계정 만들기' }); await act(async () => { fireEvent.click(b); }); }
     expect((await screen.findByRole('alert')).textContent).toBe('이 계정은 삭제 중이라 로그인할 수 없어요.');
   });
@@ -130,7 +130,7 @@ describe('FR-031 the signing-in side (PRD revision 8: sign-in limit note, `repla
   async function signInHere() {
     await screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
     expect(screen.getByText(NOTE)).toBeTruthy(); // before signing in
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
   }
 

@@ -87,21 +87,19 @@ test.describe('deploy Caddyfile on the built app', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  test('headers: CSP (worker-src, the auth domain frame), strict-origin referrer, nosniff; the page no-cache, hashed assets immutable; missing files 404', async ({ request }) => {
+  test('headers: CSP (worker-src, the auth domain frame), no-referrer, nosniff; the page no-cache, hashed assets immutable; missing files 404', async ({ request }) => {
     const page = await request.get(BASE + '/');
     const csp = page.headers()['content-security-policy'];
     expect(csp).toContain("default-src 'self'");
-    // Google Identity Services (button, One Tap) at Google's documented paths only; Firebase's popup (the fallback) as before.
-    expect(csp).toContain("script-src 'self' https://accounts.google.com/gsi/client https://apis.google.com;");
-    expect(csp).toContain("style-src 'self' https://accounts.google.com/gsi/style;");
-    expect(csp).toContain("connect-src 'self' https://accounts.google.com/gsi/ https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;");
-    expect(csp).toContain(`frame-src https://accounts.google.com/gsi/ https://${AUTH_DOMAIN};`);
-    expect(csp).not.toMatch(/https:\/\/accounts\.google\.com(?!\/gsi\/)/); // nothing else of accounts.google.com
+    // Firebase's sign-in (to Google and back, or its popup): Google's API script, the auth domain's frame, its two endpoints.
+    expect(csp).toContain("script-src 'self' https://apis.google.com;");
+    expect(csp).toContain("style-src 'self';");
+    expect(csp).toContain("connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;");
+    expect(csp).toContain(`frame-src https://${AUTH_DOMAIN};`);
+    expect(csp).not.toContain('accounts.google.com'); // Google Identity Services is gone (user decision 2026-12-02)
     expect(csp).toContain("worker-src 'self'");
-    expect(csp).toContain(`https://${AUTH_DOMAIN};`); // the auth domain, last in frame-src
     expect(csp).toContain("frame-ancestors 'none'");
-    // The origin only (GIS checks it from the referrer); never a path or query.
-    expect(page.headers()['referrer-policy']).toBe('strict-origin');
+    expect(page.headers()['referrer-policy']).toBe('no-referrer');
     expect(page.headers()['x-content-type-options']).toBe('nosniff');
     expect(page.headers()['cache-control']).toBe('no-cache');
     const route = await request.get(BASE + '/groups?g=x');

@@ -142,7 +142,7 @@ describe('W13 the browser\'s tabs share one session', () => {
     const b = backend({ signedIn: false });
     renderApp({ fetcher: b.fetcher, tokenSource: tokens(), sessionChannel: t.factory });
     await screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
     await screen.findByRole('navigation', { name: '관리 메뉴' });
     expect(t.sent).toEqual([{ type: 'signedIn', userId: USER_ID }]);
     expect(localStorage.getItem('larmu.ring.on.' + OTHER_USER)).toBeNull();

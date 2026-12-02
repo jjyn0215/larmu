@@ -47,7 +47,7 @@ Caddy는 `/api` prefix를 보존한다. 배포/백업/롤백은 [deploy/README.m
 **배포 전제(W13·W6)**: 배포 `.env`에 `LARMU_FIREBASE_AUTH_DOMAIN`(웹 빌드의 `VITE_FIREBASE_AUTH_DOMAIN`과 같은 Firebase auth 도메인)이 있어야 한다 —
 Caddy CSP의 `frame-src`라 없으면 웹 Google 로그인이 막히므로 compose가 필수값으로 요구한다(`deploy/.env.example`, deploy/README).
 **공개 정책 페이지(2026-12-02)**: `/privacy`, `/terms`(ko/en)의 개인정보처리방침과 이용약관은 법률 검토 전 초안이다(화면에는 표시하지 않음). 운영자는 “Larmu”, 문의는 jjyn0215@gmail.com(사용자가 공개 게시를 지시함, `web/src/operator.json`)이다. 개인정보 보호책임자 실명 표기와 국외 이전 같은 법정 항목은 검토 때 보완한다.
-`LARMU_FIREBASE_AUTH_UPSTREAM`(Firebase Hosting 호스트, `/__/auth` 프록시 대상)도 필수값이다. 웹 빌드의 `VITE_GOOGLE_CLIENT_ID`(Web OAuth 클라이언트 ID)가 있으면 로그인 화면은 Google Identity Services 버튼과 One Tap을 쓰고, 없으면 Firebase 팝업을 쓴다(deploy/README “Google Identity Services”). auth 도메인을 `larmu.app`으로 옮기는 순서는 deploy/README “Google 로그인 도메인”에 있다.
+`LARMU_FIREBASE_AUTH_UPSTREAM`(Firebase Hosting 호스트, `/__/auth` 프록시 대상)도 필수값이다. 로그인은 “Google로 계속하기”를 누르면 페이지 전체가 Google로 갔다가 돌아오는 리디렉션이다(브랜치 `web-redirect`, 배포 전; 운영은 아직 GIS 버튼·One Tap). auth 도메인이 다른 호스트면 팝업을 쓰고, 다시 로그인·재확인은 팝업이다(deploy/README “로그인 방식”). auth 도메인을 `larmu.app`으로 옮기는 순서는 deploy/README “Google 로그인 도메인”에 있다.
 웹 브라우저 테스트: `larmu-heavy pnpm -C web test:e2e`(시스템 Chrome, mock API; `LARMU_CADDY=<caddy 2.10.0>`이면 배포 Caddyfile 헤더도). `LARMU_E2E_GPU=1`이면 headless Chrome이 SwiftShader 대신 ANGLE/Vulkan으로 GPU를 써서 그린다(선택, 이 LXC의 Radeon 780M에서 오류 0·속도 차이 없어 기본은 꺼짐).
 
 ### 릴리스 APK(직접 전달, 2026-12-01 A안)
@@ -281,7 +281,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 - **웹 로그인·일정(W1·W2, 2026-10-23)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) W1·W2 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **토큰 저장 0**: Firebase JS SDK(`firebase` 12.19.0 — 2주 된 13.x 대신 안정된 12.x 마지막, 로그인할 때만 받는 별도 청크)는 `inMemoryPersistence`로 쓰고 ID 토큰을 읽은 즉시 로그아웃한다 — 웹이 저장하는 토큰은 0이다(Firebase Auth 사용자·토큰도 남지 않음). 다만 Firebase가 요청 헤더용 heartbeat(날짜·UA, 토큰 아님)를 IndexedDB `firebase-heartbeat-database`에 남길 수 있어 W13에서 로그아웃 때 지운다(리뷰 L1: 처음 적은 “Firebase 상태 없음”은 정확하지 않았다). 세션은 서버 HttpOnly 쿠키, CSRF는 `ApiClient` 메모리. 빌드에는 `VITE_FIREBASE_*` 네 값(공개 웹 설정)만 들어가고, `VITE_API_BASE_URL`은 개발 서버에서만 읽는다(운영 빌드는 항상 `/api/v1`, `.env.local`이 실수로 실리지 않게).
   - **웹 가입**: W1 때는 앱에서 만든 계정만 받았다. 2026-10-23 사용자 결정으로 웹 가입을 허용했다 — 아래 “웹 가입·초대 수락”.
-  - **로그인 버튼**: 시안 키 `web.google`은 “(시안)” 표시라 실제 문구 `web.googleSignIn`(“Google로 로그인”)을 새로 썼다. Google 공식 버튼 모양·G 로고는 상표라 넣지 않았다(출시 전 브랜드 지침 확인, W6/I4).
+  - **로그인 버튼**: 시안 키 `web.google`은 “(시안)” 표시라 실제 문구를 새로 썼다. 처음엔 `web.googleSignIn`(“Google로 로그인”)이었고, 2026-12-02 리디렉션으로 바꾸며 `web.googleContinue`(“Google로 계속하기”)로 바꿨다. Google 공식 버튼 모양·G 로고는 상표라 넣지 않았다(출시 전 브랜드 지침 확인, W6/I4).
   - **401 재인증**: 팝업은 사용자 클릭이 있어야 하므로 자동으로 열지 않고 대화상자(“다시 로그인해 주세요”)로 묻는다. 같은 계정이면 막힌 요청을 같은 Idempotency-Key로 한 번 다시 보내고, 다른 계정이면 보내지 않고 화면을 계정 키로 다시 그려(앞 계정 데이터 폐기) 알린다. “나중에”는 로그아웃 상태로. 다른 탭에 알리는 것은 W13.
   - **일정 데이터**: 표의 “다음 울림”과 주간 캘린더는 `/today`가 아니라 G11 `/plan`을 쓴다(`/today`는 참여 중인 알람의 24시간뿐이라 꺼진·참여 안 한 행과 주간 보기를 채울 수 없음). 둘 다 서버 projection이고 웹은 회차를 계산하지 않는다 — 캘린더는 주의 날짜 7개(지역 형식의 주 시작, `Intl` weekInfo)를 정하고 창을 앞뒤 하루씩 넓혀(UTC 자정, 9일) 받은 뒤 서버 `displayLocalDate`로만 배치한다. 서버가 꺼진 알람은 계획하지 않으므로 “꺼진 일정도 보기”는 참여 안 한 그룹 알람만 더한다.
   - **형식**: 서버가 준 시각·날짜만 `Intl`로 표시한다(말은 UI 언어, 날짜 순서·주 시작은 계정 `formatLocale`의 지역, 시각은 `displayZoneId`·`hourCycle`; 예 `en` + `ko-KR` → `en-KR`). 시간대 짧은 이름은 IANA 도시(`Los Angeles`), 긴 이름은 `Intl` longGeneric(`한국 표준시 (Asia/Seoul) · UTC+9`).

@@ -49,10 +49,3 @@ export function startScheme(onChange?: (scheme: Scheme) => void): () => void {
   applyScheme(readScheme());
   return followSchemeAcrossTabs(onChange);
 }
-
-/** The scheme the page shows now: the pinned one, else the system's. */
-export function shownScheme(root: HTMLElement = document.documentElement): 'light' | 'dark' {
-  const pinned = root.getAttribute('data-scheme');
-  if (pinned === 'light' || pinned === 'dark') return pinned;
-  return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-}

@@ -55,7 +55,7 @@ test('“웹에서 일정 관리” and 로그인 → the sign-in page in the si
   await page.goto('/');
   await page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' }).click();
   await expect(page).toHaveURL(/\/login\?lang=ko$/);
-  await expect(page.getByRole('button', { name: 'Google로 로그인' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Google로 계속하기' })).toBeVisible();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
 
   await page.goto('/');
@@ -66,7 +66,7 @@ test('“웹에서 일정 관리” and 로그인 → the sign-in page in the si
   await expect(page.getByRole('heading', { level: 1, name: 'Set a shared alarm time' })).toBeVisible();
   await page.locator('.lp-hero').getByRole('link', { name: 'Manage schedules' }).click();
   await expect(page).toHaveURL(/\/login\?lang=en$/);
-  await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
 });
 
 test('download buttons without an address yet look like the others and go nowhere: no href, not in the tab order', async ({ page }) => {
