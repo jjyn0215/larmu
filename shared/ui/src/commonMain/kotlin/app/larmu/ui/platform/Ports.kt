@@ -239,6 +239,8 @@ interface DesktopSettings {
     val autostartAvailable: Boolean
     fun setAutostart(on: Boolean): Boolean
     fun quit()
+    /** No keyring (Secret Service) to keep the sign-in in: it is in an owner-only file (review 2-8, said in settings). */
+    val secretsInFile: Boolean get() = false
 }
 
 /** Who is signed in, as the header shows it (avatar initial, settings label). Null = local only, before sign-in. */

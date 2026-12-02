@@ -86,6 +86,18 @@ class RingScreenUiTest {
         }
     }
 
+    /** M10 review 2-3: a short window (the desktop's ring window, 1366×768 at 150 %) keeps every button in view without scrolling. */
+    @Test fun aShortWindowKeepsTheButtonsInView() = withLocale("ko") {
+        ring(listOf(wake), height = 896f) { // 448 dp
+            for (label in listOf("스누즈 5분, 내 기기만, 남은 2회", "해제, 내 기기만")) {
+                val bounds = onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+                assertTrue(bounds.top >= 0f && bounds.bottom <= 896f, "$label at $bounds")
+            }
+            val here = onNodeWithText("이 기기만 해제").fetchSemanticsNode().boundsInRoot
+            assertTrue(here.bottom <= 896f, "이 기기만 해제 at $here")
+        }
+    }
+
     @Test fun onTheLockScreenOnlyTheGenericNameShows() = withLocale("ko") {
         val gym = wake.copy(occurrenceId = "o2", time = LocalTime(7, 5), title = null)
         ring(listOf(wake.copy(title = null), gym), locked = true) {

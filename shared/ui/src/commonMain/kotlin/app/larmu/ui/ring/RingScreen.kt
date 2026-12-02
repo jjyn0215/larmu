@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -158,21 +159,24 @@ fun RingScreen(
     val ringing = stringResource(Res.string.ring_ringing)
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
     BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = ringing }) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).windowInsetsPadding(WindowInsets.statusBars)
-                .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = bottom + 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            RingDial(ring, now, if (big) 184.dp else 292.dp, Modifier.padding(top = if (big) 10.dp else 36.dp), big)
+        // A short window (the desktop's ring window on a 1366×768 screen at 150 %, M10 review 2-3): the smaller dial, and the
+        // buttons stay in view at the bottom while the dial and the name scroll above them if they must.
+        val compact = big || maxHeight < COMPACT_BELOW
+        val pinned = maxHeight < PINNED_BELOW
+        val head: @Composable ColumnScope.() -> Unit = {
+            RingDial(ring, now, if (compact) 184.dp else 292.dp, Modifier.padding(top = if (compact) 10.dp else 36.dp), compact)
             val name = when {
                 ring.kind == RingItem.Kind.TEST -> stringResource(Res.string.test_name)
                 locked || ring.title == null -> stringResource(Res.string.ring_generic)
                 else -> ring.title
             }
-            AppText(name, Modifier.padding(top = 18.dp).semantics { heading() }, style = type.titleM.copy(fontWeight = FontWeight(600)), textAlign = TextAlign.Center)
+            AppText(name, Modifier.padding(top = if (pinned) 10.dp else 18.dp).semantics { heading() }, style = type.titleM.copy(fontWeight = FontWeight(600)),
+                textAlign = TextAlign.Center)
             if (ring.limited) Note(stringResource(Res.string.app_ring_limited), Modifier.padding(top = 12.dp))
-            Spacer(Modifier.weight(1f))
-            Column(Modifier.padding(top = 18.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        }
+        val actions: @Composable ColumnScope.() -> Unit = {
+            Column(Modifier.padding(top = if (pinned) 10.dp else 18.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (pinned) 8.dp else 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
                 notice?.let { Note(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 if (ring.kind != RingItem.Kind.TEST) SnoozeButton(ring, locked, online) { onSnooze(ring) }
                 DismissButton(ring, locked, online) { onDismiss(ring) }
@@ -183,8 +187,31 @@ fun RingScreen(
                 }
             }
         }
+        if (pinned) {
+            Column(
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = bottom + 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, content = head)
+                actions()
+            }
+        } else {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = bottom + 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                head()
+                Spacer(Modifier.weight(1f))
+                actions()
+            }
+        }
     }
 }
+
+/** Below this height the dial is the smaller one; below [PINNED_BELOW] the buttons are pinned to the bottom. */
+private val COMPACT_BELOW = 620.dp
+private val PINNED_BELOW = 560.dp
 
 /**
  * css `.ring-dial`: the day's track, a halo breathing out, and the sun going once round in the ten minutes before the ring

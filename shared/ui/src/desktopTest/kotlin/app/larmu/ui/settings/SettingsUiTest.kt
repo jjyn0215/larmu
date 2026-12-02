@@ -90,8 +90,8 @@ class SettingsUiTest {
     private val me = "00000000-0000-4000-8000-0000000000aa"
     private val familyId = "00000000-0000-4000-8000-00000000f00d"
 
-    private inner class Rig(signedIn: Boolean) {
-        val settings = PreviewSettings()
+    private inner class Rig(signedIn: Boolean, desktop: app.larmu.ui.platform.DesktopSettings? = null) {
+        val settings = PreviewSettings(desktop = desktop)
         val account = MutableStateFlow(if (signedIn) AccountSummary("acct-1", "지윤") else null)
         var signOuts = 0
         val online = MutableStateFlow(true)
@@ -135,6 +135,26 @@ class SettingsUiTest {
     private fun SkikoComposeUiTest.selected(label: String) = onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton) and hasText(label))
         .fetchSemanticsNodes().any { it.config.getOrNull(SemanticsProperties.Selected) == true }
     private fun settings() = Navigator.start().apply { push(Route.Settings) }
+
+    /** M10 review 2-8/2-9: the desktop shows no volume-key choice (a phone's) and says when the sign-in is kept in a file. */
+    @Test fun theDesktopsSettings() = withLocale("ko") {
+        fun desk(file: Boolean) = object : app.larmu.ui.platform.DesktopSettings {
+            override val keepRunning = MutableStateFlow(true)
+            override fun setKeepRunning(on: Boolean) = Unit
+            override val autostart = MutableStateFlow(true)
+            override val autostartAvailable = true
+            override fun setAutostart(on: Boolean) = true
+            override fun quit() = Unit
+            override val secretsInFile = file
+        }
+        app(Rig(signedIn = false, desktop = desk(file = true)), settings()) {
+            assertFalse(has("울릴 때 볼륨 키"), "a PC has no volume keys on the ring")
+            assertTrue(has("키링 없음, 파일에 저장"))
+            assertTrue(has("Larmu 종료"))
+        }
+        app(Rig(signedIn = false, desktop = desk(file = false)), settings()) { assertFalse(has("키링 없음, 파일에 저장")) }
+        app(Rig(signedIn = false), settings()) { assertTrue(has("울릴 때 볼륨 키"), "a phone keeps it") }
+    }
 
     /** css `.row .seg { max-width: 240px }`: the choice takes what it needs, not the row. */
     @Test fun theSegmentsInARowAreNotWiderThanTheDesign() = withLocale("ko") {

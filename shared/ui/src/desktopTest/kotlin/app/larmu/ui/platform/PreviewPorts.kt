@@ -205,7 +205,7 @@ class PreviewPermissions(var available: Boolean = true) : PermissionPort {
 }
 
 /** In memory; [onboarded] true by default (previews show 오늘 itself), false to see 첫 시작. */
-class PreviewSettings(onboarded: Boolean = true) : AppSettingsPort {
+class PreviewSettings(onboarded: Boolean = true, override val desktop: DesktopSettings? = null) : AppSettingsPort {
     override val onboarded = MutableStateFlow(onboarded)
     override fun setOnboarded() { onboarded.value = true }
     val ownerSeen = mutableMapOf<String, Instant>()

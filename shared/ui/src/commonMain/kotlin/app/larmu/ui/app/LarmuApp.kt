@@ -441,11 +441,12 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 val selecting = today.selection.collectAsStateWithLifecycle().value != null
                 TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness, pinned = if (selecting) ({ TodaySelectionBar(today) }) else null) {
                     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
+                    val notices = shell.readiness.collectAsStateWithLifecycle().value.filter { (check, state) -> check.notice && state != ReadinessState.OK }.keys
                     val items = LocalPlatformPorts.current.alarms.alarms.collectAsStateWithLifecycle().value
                     // A change that met a newer one on the server opens its comparison first (I3-5).
                     TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onReadiness = openReadiness, onEdit = { id ->
                         navigator.push(if (items?.firstOrNull { it.id == id }?.sync == AlarmSync.CONFLICT) Route.Conflict(id) else Route.Edit(id))
-                    }, model = today)
+                    }, model = today, notices = notices)
                 }
             }
         }

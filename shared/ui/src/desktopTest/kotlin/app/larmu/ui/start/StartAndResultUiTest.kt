@@ -154,6 +154,15 @@ class StartAndResultUiTest {
         }
     }
 
+    /** M10 review 2-9: 오늘 says under the next ring that a PC asleep or off does not ring; a phone never says it. */
+    @Test fun todaySaysThatASleepingPcDoesNotRing() = withLocale("ko") {
+        val desktop = ReadinessIssue.entries.filter { it !in ReadinessIssue.PHONE }.associateWith { ReadinessState.OK } + (ReadinessIssue.SLEEP to ReadinessState.LIMITED)
+        app(listOf(wake), onboarded = true, engine = PreviewEngine(desktop, clock)) {
+            assertTrue(has("PC가 잠자거나 꺼지면 울리지 않아요"))
+        }
+        app(listOf(wake), onboarded = true) { assertFalse(has("PC가 잠자거나 꺼지면 울리지 않아요")) }
+    }
+
     /** M10 review 1: the desktop's SLEEP notice (always limited, nothing to fix) is never a risk on a save's result; a desktop check off is. */
     @Test fun aNoticeIsNotARiskOnTheResult() = withLocale("ko") {
         val desktop = ReadinessIssue.entries.filter { it !in ReadinessIssue.PHONE }.associateWith { ReadinessState.OK } + (ReadinessIssue.SLEEP to ReadinessState.LIMITED)

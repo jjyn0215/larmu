@@ -76,6 +76,7 @@ import app.larmu.ui.resources.empty_cta
 import app.larmu.ui.resources.filter_all
 import app.larmu.ui.resources.filter_group
 import app.larmu.ui.resources.filter_personal
+import app.larmu.ui.resources.app_desk_sleepNote
 import app.larmu.ui.resources.app_hero_noScreen
 import app.larmu.ui.resources.hero_next
 import app.larmu.ui.resources.hero_noneSub
@@ -155,7 +156,14 @@ fun rememberTodayModel(): TodayViewModel {
  * deleted by swiping it away, or several by selecting them with a long press (2026-12-02, [TodayViewModel]); back ends selecting.
  */
 @Composable
-fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEdit: (String) -> Unit, onReadiness: () -> Unit, model: TodayViewModel = rememberTodayModel()) {
+fun ColumnScope.TodayScreen(
+    issues: Set<ReadinessIssue>,
+    onAdd: () -> Unit,
+    onEdit: (String) -> Unit,
+    onReadiness: () -> Unit,
+    model: TodayViewModel = rememberTodayModel(),
+    notices: Set<ReadinessIssue> = emptySet(),
+) {
     val ports = LocalPlatformPorts.current
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
@@ -196,7 +204,7 @@ fun ColumnScope.TodayScreen(issues: Set<ReadinessIssue>, onAdd: () -> Unit, onEd
     val actions = remember(model, roles) { CardActions({ deleteKind(it, roles) }, model::startSelection, model::toggle) { id -> model.delete(listOf(id)) } }
     TodayContent(
         items, issues, onAdd, onEdit, model::setEnabled, onReadiness, model::setParticipating,
-        filter = filter, onFilter = model::setFilter, selection = selection, actions = actions,
+        filter = filter, onFilter = model::setFilter, selection = selection, actions = actions, notices = notices,
     )
     DeleteDialog(model)
 }
@@ -228,12 +236,14 @@ fun ColumnScope.TodayContent(
     onFilter: (AlarmFilter) -> Unit = {},
     selection: Set<String>? = null,
     actions: CardActions = CardActions.None,
+    /** Limits that are not to fix ([ReadinessIssue.notice]): the desktop's SLEEP is said under the next ring. */
+    notices: Set<ReadinessIssue> = emptySet(),
 ) {
     when {
         items == null -> Unit
         items.isEmpty() -> EmptyToday(onAdd)
         else -> {
-            Hero(heroOf(items), noScreen = ReadinessIssue.NOTIFICATIONS in issues)
+            Hero(heroOf(items), noScreen = ReadinessIssue.NOTIFICATIONS in issues, sleeps = ReadinessIssue.SLEEP in notices)
             // Only while something needs checking (2026-11-29 decision): all ready, the header shield is the way in, its test included.
             if (READY_ORDER.any { it in issues }) ReadyStrip(issues, onReadiness)
             val filterLabel = stringResource(Res.string.today_filter)
@@ -321,7 +331,7 @@ private fun Caption(text: String, modifier: Modifier = Modifier) {
  * [noScreen]: notifications are off here, so the next ring will sound with no screen (limited, P0 2026-12-02) — said under its name.
  */
 @Composable
-private fun Hero(item: AlarmItem?, noScreen: Boolean = false) {
+private fun Hero(item: AlarmItem?, noScreen: Boolean = false, sleeps: Boolean = false) {
     val wall = LocalWallClock.current.value
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
@@ -350,6 +360,9 @@ private fun Hero(item: AlarmItem?, noScreen: Boolean = false) {
         AppText(item.title, Modifier.padding(top = 16.dp, bottom = 6.dp), style = type.titleS, textAlign = TextAlign.Center)
         MetaRow(Modifier.fillMaxWidth(), center = true) { HeroMeta(item, wall, format) }
         if (noScreen && !next.failed) StateText(stringResource(Res.string.app_hero_noScreen), null, Modifier.padding(top = 6.dp))
+        // M10 review 2-9: a PC asleep or off never rings — said here, short, where the next ring is (the readiness sheet says more).
+        if (sleeps && !next.failed) AppText(stringResource(Res.string.app_desk_sleepNote), Modifier.padding(top = 6.dp), style = type.caption, color = live.ink2,
+            textAlign = TextAlign.Center)
     }
 }
 

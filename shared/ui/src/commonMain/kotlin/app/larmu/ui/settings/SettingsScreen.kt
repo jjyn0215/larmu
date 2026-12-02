@@ -113,6 +113,7 @@ import app.larmu.ui.resources.set_volKeys
 import app.larmu.ui.resources.ready_autostart
 import app.larmu.ui.resources.ready_background
 import app.larmu.ui.resources.app_desk_quit
+import app.larmu.ui.resources.app_desk_secretsFile
 import app.larmu.ui.resources.set_volNone
 import app.larmu.ui.resources.set_volSnooze
 import app.larmu.ui.resources.set_week
@@ -226,16 +227,19 @@ fun SettingsScreen(
                 Divider()
                 ListRow(stringResource(Res.string.set_ready), if (readinessIssues > 0) LarmuText.ready_stripIssue(n = readinessIssues).resolve() else null,
                     onClick = onReadiness, leading = { Icon(LarmuIcons.shield, contentDescription = null, size = 22.dp) })
-                Divider()
-                Column(Modifier.padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Icon(LarmuIcons.volume, contentDescription = null, size = 22.dp)
-                        AppText(stringResource(Res.string.set_volKeys), style = type.body.copy(fontWeight = FontWeight(550)))
+                // What the volume keys do while ringing is a phone's (M10 review 2-9: a PC has none to press on the ring).
+                if (ports.settings.desktop == null) {
+                    Divider()
+                    Column(Modifier.padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Icon(LarmuIcons.volume, contentDescription = null, size = 22.dp)
+                            AppText(stringResource(Res.string.set_volKeys), style = type.body.copy(fontWeight = FontWeight(550)))
+                        }
+                        val label = stringResource(Res.string.set_volKeys)
+                        LarmuSegmented(listOf(stringResource(Res.string.set_volNone), stringResource(Res.string.set_volSnooze), stringResource(Res.string.set_volDismiss)),
+                            prefs.volumeKeys.ordinal, { i -> update { it.copy(volumeKeys = VolumeKeyAction.entries[i]) } },
+                            Modifier.padding(top = 10.dp).widthIn(max = 240.dp).fillMaxWidth().semantics { contentDescription = label })
                     }
-                    val label = stringResource(Res.string.set_volKeys)
-                    LarmuSegmented(listOf(stringResource(Res.string.set_volNone), stringResource(Res.string.set_volSnooze), stringResource(Res.string.set_volDismiss)),
-                        prefs.volumeKeys.ordinal, { i -> update { it.copy(volumeKeys = VolumeKeyAction.entries[i]) } },
-                        Modifier.padding(top = 10.dp).widthIn(max = 240.dp).fillMaxWidth().semantics { contentDescription = label })
                 }
             }
 
@@ -435,7 +439,7 @@ private fun issueState(issue: RevocationIssue): String = when {
     else -> LarmuText.rev_retrying(n = issue.attempts.toInt()).resolve()
 }
 
-/** The desktop app's switches (M10 L10): ring with the window closed, start at login, and quit. */
+/** The desktop app's switches (M10 L10): ring with the window closed, start at login, where the sign-in is kept without a keyring, and quit. */
 @Composable
 private fun DesktopSection(desk: app.larmu.ui.platform.DesktopSettings) {
     val keep = desk.keepRunning.collectAsStateWithLifecycle().value
@@ -449,6 +453,10 @@ private fun DesktopSection(desk: app.larmu.ui.platform.DesktopSettings) {
             Divider()
             ListRow(autostart, leading = { Icon(LarmuIcons.sunrise, contentDescription = null, size = 22.dp) },
                 trailing = { LarmuSwitch(auto, { desk.setAutostart(it) }, contentDescription = autostart) })
+        }
+        if (desk.secretsInFile) {
+            Divider()
+            ListRow(stringResource(Res.string.app_desk_secretsFile), leading = { Icon(LarmuIcons.lock, contentDescription = null, size = 22.dp) })
         }
         Divider()
         ListRow(stringResource(Res.string.app_desk_quit), onClick = { desk.quit() }, leading = { Icon(LarmuIcons.logout, contentDescription = null, size = 22.dp) })
