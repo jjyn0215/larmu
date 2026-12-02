@@ -5,9 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.DraftContent
 import app.larmu.ui.contract.LarmuText
 import app.larmu.ui.platform.ConsentState
+import app.larmu.ui.platform.DeviceSoundChoice
 import app.larmu.ui.platform.GroupAlarmEdit
 import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.MySettings
@@ -242,9 +244,16 @@ fun actText(type: ActionType): UiText = UiText.of(if (type == ActionType.DISMISS
 private const val SEP = "|"
 
 internal fun encodeSettings(m: MySettings): String =
-    listOf(m.optedIn, m.dismissScope.name, m.snoozeScope.name, m.allowDismiss, m.allowSnooze, m.snoozeMinutes, m.style.name).joinToString(SEP)
+    listOf(m.optedIn, m.dismissScope.name, m.snoozeScope.name, m.allowDismiss, m.allowSnooze, m.snoozeMinutes, m.style.name, m.sound,
+        m.deviceSound?.uri.orEmpty().escaped(), m.deviceSound?.title.orEmpty().escaped(), m.deviceSound?.missing ?: false).joinToString(SEP)
 
 internal fun decodeSettings(text: String): MySettings? = runCatching {
     val p = text.split(SEP)
-    MySettings(p[0].toBooleanStrict(), ActionScope.valueOf(p[1]), ActionScope.valueOf(p[2]), p[3].toBooleanStrict(), p[4].toBooleanStrict(), p[5].toInt(), RingStyle.valueOf(p[6]))
+    MySettings(p[0].toBooleanStrict(), ActionScope.valueOf(p[1]), ActionScope.valueOf(p[2]), p[3].toBooleanStrict(), p[4].toBooleanStrict(), p[5].toInt(), RingStyle.valueOf(p[6]),
+        p.getOrNull(7) ?: AlarmSound.DEFAULT,
+        p.getOrNull(8)?.unescaped()?.ifEmpty { null }?.let { DeviceSoundChoice(it, p[9].unescaped().ifEmpty { null }, p[10].toBooleanStrict()) })
 }.getOrNull()
+
+/** A device sound's URI or title inside the `|`-joined settings. */
+private fun String.escaped() = replace("%", "%25").replace("|", "%7C")
+private fun String.unescaped() = replace("%7C", "|").replace("%25", "%")

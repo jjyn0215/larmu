@@ -3,6 +3,7 @@ package app.larmu.shared.protocol
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.OwnKind
 import app.larmu.shared.domain.OwnState
@@ -130,12 +131,14 @@ data class ParticipationDto(
     @Serializable(DecimalLongSerializer::class) val snoozeConsentEpoch: Long,
     /** S1-d9: [app.larmu.shared.domain.Participation.optedInAt]; absent from older servers and for rows kept before it (no bound). */
     @Serializable(UtcInstantSerializer::class) val optedInAt: Instant? = null,
+    /** [app.larmu.shared.domain.Participation.sound]; absent from older servers (the default then). */
+    val sound: String = AlarmSound.DEFAULT,
 ) {
     fun toDomain() = Participation(alarmId, userId, optedIn, revision, membershipEpoch, snoozeMinutes, dismissScope, snoozeScope,
-        allowRemoteDismiss, allowRemoteSnooze, dismissConsentEpoch, snoozeConsentEpoch, optedInAt)
+        allowRemoteDismiss, allowRemoteSnooze, dismissConsentEpoch, snoozeConsentEpoch, optedInAt, sound)
     companion object {
         fun from(p: Participation) = ParticipationDto(p.alarmId, p.userId, p.optedIn, p.revision, p.membershipEpoch, p.snoozeMinutes,
-            p.dismissScope, p.snoozeScope, p.allowRemoteDismiss, p.allowRemoteSnooze, p.dismissConsentEpoch, p.snoozeConsentEpoch, p.optedInAt)
+            p.dismissScope, p.snoozeScope, p.allowRemoteDismiss, p.allowRemoteSnooze, p.dismissConsentEpoch, p.snoozeConsentEpoch, p.optedInAt, p.sound)
     }
 }
 

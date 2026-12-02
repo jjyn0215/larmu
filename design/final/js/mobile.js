@@ -400,7 +400,7 @@
     root.append(h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, t('edit.next')), h('span', { class: 'muted' }, fmt.zone(d.tz))), prev));
 
     // 소리·스누즈
-    const snd = h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, t('edit.how')), h('span', { class: 'muted' }, t('edit.mine'))));
+    const snd = h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, t('edit.how'))));
     snd.append(UI.seg(t('edit.sound'), [{ v: 'both', label: t('sound.both') }, { v: 'sound', label: t('sound.sound') }, { v: 'vibrate', label: t('sound.vibrate') }], d.sound, (v) => { d.sound = v; rerender(); }, 'snd'));
     snd.append(h('div', { style: { height: '10px' } }), UI.seg(t('edit.snoozeGap'), [5, 10, 15].map((v) => ({ v, label: t('common.min', { n: v }) })), d.snoozeMin, (v) => { d.snoozeMin = v; rerender(); }, 'snzmin'));
     snd.append(h('p', { class: 'muted small hint' }, t('edit.snoozeRule')));

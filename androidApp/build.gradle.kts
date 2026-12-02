@@ -9,6 +9,7 @@ plugins {
     alias(libs.plugins.compose)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.aboutlibraries)
 }
 android {
     namespace = "app.larmu"
@@ -155,6 +156,51 @@ fun googleServices(json: File, pkg: String): FirebaseConfig {
     @Suppress("UNCHECKED_CAST")
     val appId = (client["client_info"] as Map<String, Any?>)["mobilesdk_app_id"] as? String
     return FirebaseConfig(web ?: "", key ?: "", appId ?: "", project["project_number"]?.toString() ?: "", project["project_id"]?.toString() ?: "")
+}
+
+/**
+ * 설정 > 정보 > 오픈소스 라이선스 (docs/sound-plan.md 1.3): the libraries the release APK ships, exported from its runtime
+ * classpath into shared/ui's resources and committed (`./gradlew :androidApp:exportLibraryDefinitions` after a dependency
+ * change, on its own: it writes into shared/ui resources). Offline: names, versions and licenses from the POMs, no network. The alarm sounds' credits come from
+ * the shared AlarmSound table, not from here.
+ */
+aboutLibraries {
+    offlineMode = true
+    export {
+        outputFile = rootProject.file("shared/ui/src/commonMain/composeResources/files/aboutlibraries.json")
+        variant = "release"
+        excludeFields.addAll("developers", "funding", "description", "organization", "scm")
+        prettyPrint = true
+    }
+}
+
+/**
+ * The bundled alarm sounds (docs/sound-plan.md): ui-contract/sound/<id>.ogg (the Vorbis copy, about 1.4 MB for all; the WAV only
+ * when a sound has no OGG) copied as res/raw/<id> into a generated res directory, so what tools/sound/prep.py writes is the only
+ * copy (no hand-kept duplicate in src/main/res). One file per id: res/raw takes the name without its extension.
+ */
+abstract class CopyLarmuSounds : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val from: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction fun copy() {
+        val raw = outputDir.get().dir("raw").asFile
+        raw.deleteRecursively()
+        raw.mkdirs()
+        val sounds = from.get().asFile.listFiles { f -> f.extension == "wav" || f.extension == "ogg" }.orEmpty()
+            .groupBy { it.nameWithoutExtension }.values.map { same -> same.firstOrNull { it.extension == "ogg" } ?: same.first() }
+        check(sounds.isNotEmpty()) { "no sounds in ${from.get()}" }
+        sounds.forEach { it.copyTo(File(raw, it.name), overwrite = true) }
+    }
+}
+
+val copyLarmuSounds = tasks.register<CopyLarmuSounds>("copyLarmuSounds") {
+    from.set(rootProject.layout.projectDirectory.dir("ui-contract/sound"))
+    outputDir.set(layout.buildDirectory.dir("generated/larmuSound/res"))
+}
+
+androidComponents {
+    onVariants { variant -> variant.sources.res?.addGeneratedSourceDirectory(copyLarmuSounds, CopyLarmuSounds::outputDir) }
 }
 
 // Boundary check on each variant's own APK: the test-only conformance runner must never be packaged, while the shared

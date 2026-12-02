@@ -70,6 +70,43 @@ class MoveAlarmLedgerTest {
             ledger.reduceMember(account, ledger.loadMember(account, first.id, user)!!, MemberEvent.RingStarted("cycle-1", first.plannedAt)).outcome)
     }
 
+    /**
+     * vibrate-fix: this device's binding and the server's participation reached the account before the alarm did (ParticipationChanged
+     * with ringsHere ahead of AlarmUpserted). The move merges instead of failing on the primary keys: one device setting with the
+     * choices made here and the server's binding revision; the server's participation copy stays and the snooze length and sound
+     * chosen here go to the server as a write on its revision.
+     */
+    @Test fun settingsTheAccountGotBeforeTheAlarmAreMergedNotAPrimaryKeyFailure() {
+        ledger.saveDefinition(local, AlarmDefinition(alarm, AlarmScope.PERSONAL, owner, null, "Wake", 2, ScheduleVersion(1, t0 - 24.hours, rule)))
+        ledger.saveConsent(local, LocalConsent(Participation(alarm, owner, true, 1, null, 10, sound = "larmu_blackbird")))
+        ledger.saveDeviceSetting(local, DeviceAlarmSetting(alarm, RingingModeSetting.VIBRATE_ONLY, false), t0)
+        assertTrue(ledger.setDeviceSound(local, alarm, "content://media/internal/audio/media/5", "Argon"))
+        assertTrue(ledger.takeBindingRevision(account, alarm, 3, t0), "the account's default row with the server's binding")
+        ledger.replaceServerConsent(account, Participation(alarm, user, true, 2, null, 5))
+
+        assertTrue(ledger.moveAlarm(local, owner, account, user, alarm, 1, t0))
+        val setting = ledger.deviceSetting(account, alarm)!!
+        assertEquals(RingingModeSetting.VIBRATE_ONLY to false, setting.mode to setting.enabled, "the choices made here")
+        assertEquals(3L, ledger.bindingRevision(account, alarm), "the server's binding revision")
+        assertEquals("content://media/internal/audio/media/5", ledger.deviceSound(account, alarm)?.uri)
+        assertEquals(0L, count("device_alarm_setting", local))
+        val confirmed = ledger.loadConsent(account, alarm, user)!!.confirmed
+        assertEquals(2L to 5, confirmed.revision to confirmed.snoozeMinutes, "the server's copy stays (never moves back)")
+        assertEquals(0L, count("consent_state", local))
+        val write = ledger.wantedParticipation(account, alarm)!!
+        assertEquals(Triple(2L, 10, "larmu_blackbird"), Triple(write.baseRevision, write.snoozeMinutes, write.sound), "what was chosen here goes to the server")
+    }
+
+    /** The same with nothing chosen here that the server lacks: no write; without a time the move writes nothing either. */
+    @Test fun aMergedMoveWritesNothingWhenTheChoicesAreTheServers() {
+        ledger.saveDefinition(local, AlarmDefinition(alarm, AlarmScope.PERSONAL, owner, null, "Wake", 2, ScheduleVersion(1, t0 - 24.hours, rule)))
+        ledger.saveConsent(local, LocalConsent(Participation(alarm, owner, true, 1, null, 5)))
+        ledger.replaceServerConsent(account, Participation(alarm, user, true, 2, null, 5))
+        assertTrue(ledger.moveAlarm(local, owner, account, user, alarm, 1, t0))
+        assertNull(ledger.wantedParticipation(account, alarm))
+        assertEquals(2L, ledger.loadConsent(account, alarm, user)!!.confirmed.revision)
+    }
+
     @Test fun anAlarmTheAccountHoldsAlreadyIsNotMovedTwice() {
         val definition = AlarmDefinition(alarm, AlarmScope.PERSONAL, owner, null, "Wake", 1, ScheduleVersion(1, t0, rule))
         ledger.saveDefinition(local, definition)

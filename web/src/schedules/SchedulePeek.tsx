@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { z } from 'zod';
 import type { Alarm, ApiClient, Group, schemas, ViewQuery } from '../api';
 import { Button } from '../components/Button';
@@ -8,6 +8,7 @@ import { PeekProp, SidePeek } from '../components/SidePeek';
 import { Switch } from '../components/Switch';
 import { Table } from '../components/Table';
 import { useT } from '../i18n/I18nProvider';
+import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
 import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
 import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
@@ -15,6 +16,7 @@ import type { Formats } from './format';
 import { deviceName } from '../devices/deviceName';
 import { useResync } from '../devices/useResync';
 import { participationOf } from '../participation/participation';
+import { BUNDLED_SOUNDS, playPreview, SOUND_DEFAULT, stopPreview, SYSTEM_DEFAULT } from '../ringing/sound';
 import { useRingHere } from './ringPrefs';
 import { armed, isPersonal } from './ScheduleTable';
 import { StatusLine } from './StatusLine';
@@ -47,6 +49,8 @@ export interface SchedulePeekProps {
   /** W4: join or leave a group alarm; turn a remote consent off. */
   onJoin(on: boolean): void;
   onRevoke(type: 'DISMISS' | 'SNOOZE'): void;
+  /** sound-plan 7: the sound I ring it with (a participation write, on all my devices). */
+  onSound(sound: string): void;
   /** A participation write for this alarm is in flight. */
   partBusy: boolean;
   onRingSetup(): void;
@@ -71,7 +75,7 @@ function zones(): string[] {
 
 /** Side peek of one schedule (design web.js peek): edit, on/off, ring here, next rings and devices — all from the server. */
 export function SchedulePeek(props: SchedulePeekProps) {
-  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, partBusy, onRingSetup, onClose, returnFallback } = props;
+  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, onSound, partBusy, onRingSetup, onClose, returnFallback } = props;
   const t = useT();
   const toast = useToast();
   const d = edit.draft;
@@ -160,6 +164,8 @@ export function SchedulePeek(props: SchedulePeekProps) {
                 label={`${alarm.definition.title} ${t('sw.join')}`} onChange={onJoin} />}
         </PeekProp>
       ) : null}
+      {alarm && (isPersonal(alarm) || participationOf(alarm).optedIn)
+        ? <SoundRow sound={participationOf(alarm).sound ?? SOUND_DEFAULT} disabled={!online || partBusy} onSound={onSound} /> : null}
       {alarm && ringHere !== 'hidden' ? <RingHereRow userId={userId} alarm={alarm} on={ringHere === 'on'} onSetup={onRingSetup}
         onChanged={(v) => toast.show(t(v ? 'wrp.alarmOn' : 'web.wrp.alarmOff'))} /> : null}
       {/* Scopes and remote consent behind “advanced” (design/web-v2 일정 피크): read and turned off here, turned on in the app. */}
@@ -256,3 +262,33 @@ function RingHereRow({ userId, alarm, on, onSetup, onChanged }: { userId: string
 }
 
 
+
+/** The strings key of a sound id (ui-contract `tone.*`): `larmu_wind_chimes` → `tone.wind-chimes`; an id this page does not know: `tone.newer`. */
+export function soundKey(id: string): StringKey {
+  if (id === SYSTEM_DEFAULT) return 'tone.system';
+  return BUNDLED_SOUNDS.includes(id) ? `tone.${id.replace(/^larmu_/, '').replace(/_/g, '-')}` as StringKey : 'tone.newer';
+}
+
+/**
+ * 알람음 (sound-plan 7): the phone's alarm sound and the bundled ones; the phone's plays Larmu's default here and on PC. A choice is
+ * saved at once (online only, like the other participation writes); 미리 듣기 plays a few seconds from the click, until it closes.
+ */
+export function SoundRow({ sound, disabled, onSound }: { sound: string; disabled: boolean; onSound(sound: string): void }) {
+  const t = useT();
+  const id = useId();
+  const options = [SYSTEM_DEFAULT, ...BUNDLED_SOUNDS];
+  const value = options.includes(sound) ? sound : '';
+  useEffect(() => stopPreview, []); // closing the peek (or another alarm's) stops a preview, one still loading too
+  return (
+    <PeekProp icon="volume" label={<label htmlFor={id}>{t('tone.title')}</label>}>
+      <div className="sound-row">
+        <select id={id} className="field sm" value={value} disabled={disabled} onChange={(e) => { stopPreview(); onSound(e.target.value); }}>
+          {value === '' ? <option value="" disabled>{t('tone.newer')}</option> : null}
+          {options.map((o) => <option key={o} value={o}>{t(soundKey(o))}</option>)}
+        </select>
+        <Button size="sm" onClick={() => { void playPreview(value || SOUND_DEFAULT); }}>{t('tone.preview')}</Button>
+      </div>
+      {sound === SYSTEM_DEFAULT ? <p className="muted small">{t('tone.systemElsewhere')}</p> : null}
+    </PeekProp>
+  );
+}

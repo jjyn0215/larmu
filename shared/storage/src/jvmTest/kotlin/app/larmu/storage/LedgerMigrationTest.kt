@@ -3,6 +3,7 @@ package app.larmu.storage
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import app.larmu.shared.domain.AlarmSound
 import kotlinx.datetime.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,7 +55,7 @@ class LedgerMigrationTest {
             AlarmDatabase.Schema.migrate(d, 1, AlarmDatabase.Schema.version)
             d.schema()
         }
-        assertEquals(13, AlarmDatabase.Schema.version)
+        assertEquals(14, AlarmDatabase.Schema.version)
         assertEquals(fresh, migrated)
         assertFalse(fresh.any { "reservation_ledger" in it })
         assertTrue(fresh.count { it.startsWith("table|") } >= 13, "expected the M1 ledger + M2 device tables")
@@ -76,7 +77,7 @@ class LedgerMigrationTest {
                 d.strings("SELECT action_id, status FROM action_journal", 2))
             // The new tables are usable through the generated queries.
             val db = AlarmDatabase(d)
-            db.deviceQueries.upsertDeviceSetting(Device_alarm_setting("ns", "a1", "VIBRATE_ONLY", 1, 5, null))
+            db.deviceQueries.upsertDeviceSetting(Device_alarm_setting("ns", "a1", "VIBRATE_ONLY", 1, 5, null, null, null, 0))
             assertEquals("VIBRATE_ONLY", db.deviceQueries.selectDeviceSetting("ns", "a1").executeAsOne().ringing_mode)
         }
     }
@@ -361,6 +362,38 @@ class LedgerMigrationTest {
             val joined = Instant.parse("2026-10-20T01:00:00Z")
             ledger.replaceServerConsent(ns, p.copy(revision = 5, optedInAt = joined))
             assertEquals(joined, ledger.loadConsent(ns, a, u)!!.confirmed.optedInAt)
+        }
+    }
+
+    /**
+     * v13→v14 (sound-plan): a participation keeps its sound (existing ones: the default, as the server's V12) and a device setting may
+     * hold this phone's own sound; existing settings have none and keep everything else.
+     */
+    @Test fun migrationFromV13KeepsRowsWithTheDefaultSound() {
+        val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d -> AlarmDatabase.Schema.create(d); d.schema() }
+        JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { d ->
+            d.execute(null, m0Schema, 0)
+            AlarmDatabase.Schema.migrate(d, 1, 13)
+            val (ns, a, u) = listOf("account:22222222-2222-4222-8222-222222222222", "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                "22222222-2222-4222-8222-222222222222")
+            d.execute(null, "INSERT INTO consent_state VALUES ('$ns', '$a', '$u', 1, 4, 2, 15, 'CONSENTED_GROUP', 'SELF_DEVICES', 1, 0, 5, 6, " +
+                "1, 0, 3, 0, 0, 0, 1, 'EXPLICIT', 1, 0, 7000)", 0)
+            d.execute(null, "INSERT INTO device_alarm_setting VALUES ('$ns', '$a', 'SOUND_ONLY', 0, 9000, 3)", 0)
+            AlarmDatabase.Schema.migrate(d, 13, AlarmDatabase.Schema.version)
+            assertEquals(fresh, d.schema())
+            val ledger = LocalLedger(AlarmDatabase(d))
+
+            val p = ledger.loadConsent(ns, a, u)!!.confirmed
+            assertEquals(listOf("true", "4", "15", "CONSENTED_GROUP", "7000", AlarmSound.DEFAULT),
+                listOf(p.optedIn, p.revision, p.snoozeMinutes, p.dismissScope, p.optedInAt?.toEpochMilliseconds(), p.sound).map { "$it" })
+            assertEquals(listOf("SOUND_ONLY|0|9000|3|null|null|0"),
+                d.strings("SELECT ringing_mode, enabled, updated_at_ms, binding_revision, sound_uri, sound_title, sound_missing FROM device_alarm_setting", 7))
+
+            // The new columns are written and read like the rest.
+            ledger.replaceServerConsent(ns, p.copy(revision = 5, sound = "larmu_blackbird"))
+            assertEquals("larmu_blackbird", ledger.loadConsent(ns, a, u)!!.confirmed.sound)
+            assertTrue(ledger.setDeviceSound(ns, a, "content://media/internal/audio/media/12", "Cesium"))
+            assertEquals(DeviceSound(a, "content://media/internal/audio/media/12", "Cesium", false), ledger.deviceSound(ns, a))
         }
     }
 }

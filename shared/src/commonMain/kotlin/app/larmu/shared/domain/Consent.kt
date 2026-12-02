@@ -31,11 +31,14 @@ data class Participation(
      * ([RingingContract.boundOf], [RingingContract.ringable]).
      */
     val optedInAt: Instant? = null,
+    /** The sound I ring this alarm with ([AlarmSound]); an id from a newer version is kept as it is. */
+    val sound: String = AlarmSound.DEFAULT,
 ) {
     init {
         Uuids.requireCanonical(alarmId, "alarmId")
         Uuids.requireCanonical(userId, "userId")
         require(snoozeMinutes in SNOOZE_MINUTES) { "snoozeMinutes must be 5, 10 or 15" }
+        require(AlarmSound.isWellFormed(sound)) { "sound must be a sound id" }
         require(dismissScope == ActionScope.SELF_DEVICES || allowRemoteDismiss) { "GROUP dismiss needs own consent" }
         require(snoozeScope == ActionScope.SELF_DEVICES || allowRemoteSnooze) { "GROUP snooze needs own consent" }
     }

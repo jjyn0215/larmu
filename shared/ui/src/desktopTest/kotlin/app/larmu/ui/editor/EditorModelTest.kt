@@ -1,11 +1,20 @@
 package app.larmu.ui.editor
 
 import androidx.lifecycle.SavedStateHandle
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import app.larmu.ui.platform.AlarmEdit
+import app.larmu.ui.platform.DeviceSoundChoice
+import app.larmu.ui.platform.MySettings
 import app.larmu.ui.platform.PreviewAlarms
 import app.larmu.ui.platform.RingStyle
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -14,12 +23,6 @@ import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /** A3 editor model: the rule it saves, the DST-aware preview, zone texts, and the draft surviving process death. */
 class EditorModelTest {
@@ -85,6 +88,12 @@ class EditorModelTest {
         assertEquals(d, Draft.decode(d.encode()))
         for (style in RingStyle.entries) assertEquals(d.copy(style = style), Draft.decode(d.copy(style = style).encode()), "every ringing choice (소리만 too)")
         assertEquals(Draft.new("UTC"), Draft.decode(Draft.new("UTC").encode()))
+        // sound-plan 6: the sound and this phone's own one survive the saved state (a title may hold anything).
+        val sounded = d.copy(sound = "larmu_dawn_birds", deviceSound = DeviceSoundChoice("content://media/internal/audio/media/3", "Song | one", missing = true))
+        assertEquals(sounded, Draft.decode(sounded.encode()))
+        val settings = MySettings(true, sound = "larmu_steel_drum", deviceSound = DeviceSoundChoice("content://m/7", "A|B %7C", missing = false))
+        assertEquals(settings, decodeSettings(encodeSettings(settings)))
+        assertEquals(AlarmSound.DEFAULT, decodeSettings("true|SELF_DEVICES|SELF_DEVICES|false|false|5|SOUND_ONLY")!!.sound, "saved before sounds")
         // 2026-12-02: a new alarm starts at this minute in its zone, not at 07:00.
         val seoul = Draft.newAt("Asia/Seoul", kotlinx.datetime.Instant.parse("2026-10-23T22:05:30Z"))
         assertEquals(Draft.new("Asia/Seoul").copy(hour = 7, minute = 5), seoul)

@@ -29,6 +29,7 @@ import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmEditor
 import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.ConsentPolicy
 import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.EffectRecord
@@ -284,10 +285,14 @@ class Alarms(private val app: App) {
             val local = runCatching { UUID.fromString(Uuids.requireCanonical(item.localAlarmId)) }.getOrNull()
             val id = local?.takeIf { loadAlarm(it) == null } ?: UUID.randomUUID()
             if (item.scheduleVersion < 1) badRequest("INVALID_SCHEDULE_VERSION")
+            if (item.snoozeMinutes != null && item.snoozeMinutes !in Participation.SNOOZE_MINUTES) badRequest("INVALID_SNOOZE_MINUTES")
+            if (item.sound != null && !AlarmSound.isKnown(item.sound!!)) badRequest("INVALID_SOUND")
             val schedule = ScheduleVersion(item.scheduleVersion, minOf(item.effectiveAt, now), item.schedule.toRule())
             val def = AlarmDefinition(id.toString(), AlarmScope.PERSONAL, p.userId.toString(), null, item.title, 1, schedule)
             insertAlarm(id, def, p.userId, now)
-            saveParticipation(ownerParticipation(id, p.userId), now, consentChanged = false)
+            // PRD rev 11: the snooze length and sound chosen on the device before sign-in become the owner's participation.
+            val owner = ownerParticipation(id, p.userId)
+            saveParticipation(owner.copy(snoozeMinutes = item.snoozeMinutes ?: owner.snoozeMinutes, sound = item.sound ?: owner.sound), now, consentChanged = false)
             Imports.insert { it[userId] = p.userId; it[Imports.importId] = importId; it[localAlarmId] = item.localAlarmId; it[alarmId] = id; it[createdAt] = now }
             emitAlarmChanged(app, loadAlarm(id)!!, excludeDevice = p.deviceId)
             ImportMapping(item.localAlarmId, id.toString(), 1)
@@ -330,6 +335,8 @@ class Alarms(private val app: App) {
             if (req.allowRemoteDismiss || req.allowRemoteSnooze) policy("PERSONAL_SELF_ONLY")
         }
         if (req.snoozeMinutes !in Participation.SNOOZE_MINUTES) badRequest("INVALID_SNOOZE_MINUTES")
+        // An absent sound (an older client) keeps the one there; a new one must be a sound this server knows (sound-plan 5).
+        if (req.sound != null && !AlarmSound.isKnown(req.sound!!)) badRequest("INVALID_SOUND")
         var next = effective
         if (!req.optedIn) {
             // Opting out is fail-safe: whatever consent/scope the request echoes, both remote consents end (new epochs, SELF).
@@ -344,7 +351,7 @@ class Alarms(private val app: App) {
                 is ConsentPolicy.Result.Rejected -> policy(r.code)
             }
         }
-        next = next.copy(optedIn = req.optedIn, snoozeMinutes = req.snoozeMinutes, revision = base.revision)
+        next = next.copy(optedIn = req.optedIn, snoozeMinutes = req.snoozeMinutes, sound = req.sound ?: base.sound, revision = base.revision)
         if (next == base && loadParticipation(alarm.id, p.userId) != null) return ParticipationDto.from(base)
         val now = clock.now()
         // S1-d9: a group alarm's opt-in time starts at an opt-in (also the first of a new membership period), stays while taking
@@ -362,7 +369,7 @@ class Alarms(private val app: App) {
         revoked.filter { base.allows(it) && !next.allows(it) }.forEach { journal(app, "CONSENT_REVOKED", p.userId, alarm.id.toString(), it.name, next.consentEpoch(it)) }
         // Opt-in/out changes who appears in the group's occurrence view (review m-5).
         if (alarm.groupId != null && next.optedIn != base.optedIn) notifyGroup(alarm.groupId!!)
-        val onlyConsent = next.optedIn == base.optedIn && next.snoozeMinutes == base.snoozeMinutes
+        val onlyConsent = next.optedIn == base.optedIn && next.snoozeMinutes == base.snoozeMinutes && next.sound == base.sound
         val dto = ParticipationDto.from(next)
         emit(app, p.userId, EventSpec(if (onlyConsent) MessageType.CONSENT_CHANGED else MessageType.PARTICIPATION_CHANGED, alarm.id, next.revision,
             if (onlyConsent) ConsentChanged(dto) else ParticipationChanged(dto), groupId = alarm.groupId, membershipEpoch = m?.epoch))
@@ -504,7 +511,7 @@ class Alarms(private val app: App) {
             RingPlanItem(o.id, o.alarmId, o.scheduleVersion, o.plannedAt, o.expiresAt, o.plannedAt + RingingContract.LATE_RING_WINDOW, a.definition.title,
                 a.scope, a.groupId?.toString(), Labels.label(o.plannedAt, prefs.zoneId, prefs.formatLocale, prefs.hourCycle), state.kind, state.snoozeUntil,
                 gates[id]?.get(Gates.snoozeCount) ?: 0, gates[id]?.get(Gates.remoteSnoozeCount) ?: 0, state.revision, part.snoozeMinutes,
-                part.dismissScope, part.snoozeScope, stops[id])
+                part.dismissScope, part.snoozeScope, stops[id], sound = part.sound)
         }
         return RingPlanResponse(p.userId.toString(), now, now, cursor, start, capped.until, capped.truncated, items)
     }

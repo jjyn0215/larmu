@@ -158,7 +158,8 @@ describe('W2 side peek (?peek=id)', () => {
     renderApp({ fetcher: b.fetcher });
     const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
     expect(within(peek).getByText('일정은 그룹 관리자만 바꿀 수 있어요')).toBeTruthy();
-    expect(within(peek).queryByRole('combobox')).toBeNull();
+    // The schedule is the admins'; my own sound for it is mine to choose (sound-plan 7): that is the only choice here.
+    expect(within(peek).queryAllByRole('combobox')).toEqual([within(peek).getByRole('combobox', { name: '알람음' })]);
     expect(within(peek).getAllByRole('button', { pressed: true }).every((d) => (d as HTMLButtonElement).disabled)).toBe(true);
   });
 });

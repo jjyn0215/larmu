@@ -5,6 +5,7 @@ import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmEditor
 import app.larmu.shared.domain.AlarmScope
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.CompactOccurrence
 import app.larmu.shared.domain.CompactPhase
 import app.larmu.shared.domain.DefinitionDraft
@@ -32,19 +33,21 @@ import app.larmu.shared.domain.RemoteEffect
 import app.larmu.shared.domain.RingingContract
 import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.ScheduleVersion
-import app.larmu.shared.protocol.ParticipationUpdate
+import app.larmu.shared.domain.WallTime
 import app.larmu.shared.protocol.AlarmWrite
 import app.larmu.shared.protocol.ImportAlarm
 import app.larmu.shared.protocol.OccurrenceActionRequest
-import app.larmu.shared.protocol.ScheduleRuleDto
+import app.larmu.shared.protocol.ParticipationUpdate
 import app.larmu.shared.protocol.ProtocolJson
+import app.larmu.shared.protocol.ScheduleRuleDto
 import app.larmu.storage.AppliedState
 import app.larmu.storage.DeviceAlarmSetting
+import app.larmu.storage.DeviceSound
 import app.larmu.storage.JoinWish
 import app.larmu.storage.LocalLedger
 import app.larmu.storage.LogoutWarning
-import app.larmu.storage.OutboxItem
 import app.larmu.storage.Occurrence
+import app.larmu.storage.OutboxItem
 import app.larmu.storage.OutboxKind
 import app.larmu.storage.RevocationError
 import app.larmu.storage.RingingModeSetting
@@ -56,7 +59,6 @@ import app.larmu.sync.ServerAlarm
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import app.larmu.shared.domain.WallTime
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.Instant
@@ -95,6 +97,8 @@ class EngineCore(
         val rule: ScheduleRule,
         val mode: RingingMode = RingingMode.SOUND,
         val snoozeMinutes: Int = Participation.DEFAULT_SNOOZE_MINUTES,
+        /** The participation's sound (sound-plan 4): an [AlarmSound] id. */
+        val sound: String = AlarmSound.DEFAULT,
     )
 
     // ------------------------------------------------------------------ session / alarm definitions
@@ -190,7 +194,7 @@ class EngineCore(
         val definition = AlarmDefinition(alarmId, AlarmScope.PERSONAL, s.userId, null, spec.title, 1, ScheduleVersion(1, now, spec.rule))
         ledger.inTransaction {
             ledger.saveDefinition(s.ns, definition)
-            ledger.saveConsent(s.ns, LocalConsent(Participation(alarmId, s.userId, true, 1, null, spec.snoozeMinutes)))
+            ledger.saveConsent(s.ns, LocalConsent(Participation(alarmId, s.userId, true, 1, null, spec.snoozeMinutes, sound = spec.sound)))
             ledger.saveDeviceSetting(s.ns, DeviceAlarmSetting(alarmId, spec.mode.setting(), true), now)
         }
         reconcileAndApply(ledger, s, alarmId, now)
@@ -291,7 +295,9 @@ class EngineCore(
         val alarms = alarmIds.filter { it !in moving }.mapNotNull { id ->
             ledger.loadRecord(local.ns, id)?.definition?.takeIf { it.scope == AlarmScope.PERSONAL && !it.isDeleted }?.let { d ->
                 val r = d.schedule.rule
-                ImportAlarm(id, d.title, d.scheduleVersion, d.schedule.effectiveAt, ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled))
+                // PRD rev 11: the snooze length and sound chosen here go with it and become the account's participation.
+                ImportAlarm(id, d.title, d.scheduleVersion, d.schedule.effectiveAt, ScheduleRuleDto(r.localTime, r.weekdays.bits, r.zoneId, r.startDate, r.endDate, r.enabled),
+                    ledger.wantedSnoozeMinutes(local.ns, id, local.userId), ledger.wantedSound(local.ns, id, local.userId))
             }
         }
         if (alarms.isEmpty()) return 0
@@ -393,10 +399,12 @@ class EngineCore(
     private fun adopt(ledger: LocalLedger, local: EngineSession, account: EngineSession, alarmId: String, imported: ImportAlarm, now: Instant) {
         if (ledger.tombstoned(account.ns, alarmId)) return dropDeletedImport(ledger, local, alarmId, now)
         val moved = ledger.inTransaction {
-            if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION)) return@inTransaction false
+            val serverCopy = ledger.loadConsent(account.ns, alarmId, account.userId) != null
+            if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION, now)) return@inTransaction false
             changedSinceImport(ledger, ledger.loadRecord(account.ns, alarmId)?.definition, imported)?.let { here ->
                 ledger.writePersonal(account.ns, here, newId(), now, baseContent = contentOf(imported), baseVersion = imported.scheduleVersion, baseRevision = IMPORTED_REVISION)
             }
+            if (!serverCopy) preferencesSinceImport(ledger, account, alarmId, imported, now)
             true
         }
         if (!moved) return
@@ -419,6 +427,19 @@ class EngineCore(
         log.event("IMPORT_DELETED_ELSEWHERE", "alarmId" to alarmId)
     }
 
+    /**
+     * PRD rev 11: the import carried the snooze length and sound chosen here; one changed on this device since it was sent goes on as
+     * a participation write on the import's revision (an older import without them: nothing to compare). Only when the move took
+     * this install's copy as it is: when the server's copy was here first, the move kept it and already queued the choices made
+     * here against it (LocalLedger.moveAlarm) — comparing that server copy with the import would queue the server's values over them.
+     */
+    private fun preferencesSinceImport(ledger: LocalLedger, account: EngineSession, alarmId: String, imported: ImportAlarm, now: Instant) {
+        val minutes = imported.snoozeMinutes ?: return
+        val mine = ledger.loadConsent(account.ns, alarmId, account.userId)?.confirmed ?: return
+        val sound = mine.sound.takeIf { it != (imported.sound ?: AlarmSound.DEFAULT) }
+        if (mine.snoozeMinutes != minutes || sound != null) ledger.writePreferences(account.ns, alarmId, account.userId, mine.snoozeMinutes, sound, newId(), now)
+    }
+
     /** [here] when it is not what the import sent ([imported]): changed or deleted on this device since. */
     private fun changedSinceImport(ledger: LocalLedger, here: AlarmDefinition?, imported: ImportAlarm?): AlarmDefinition? =
         here?.takeIf { imported != null && (it.isDeleted || ledger.contentOf(it) != contentOf(imported)) }
@@ -436,9 +457,12 @@ class EngineCore(
         val local = session(ledger)
         val here = ledger.loadRecord(local.ns, alarmId)?.definition ?: return null
         val imported = ledger.importing(account.ns)[alarmId]
+        val serverCopy = ledger.loadConsent(account.ns, alarmId, account.userId) != null
         // At the revision the import made it (1): the server's definition is then taken when newer, as any.
-        if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION)) return null
+        if (!ledger.moveAlarm(local.ns, local.userId, account.ns, account.userId, alarmId, IMPORTED_REVISION, now)) return null
         log.event("ALARM_MOVED", "alarmId" to alarmId, "by" to "SYNC")
+        // The snooze length and sound changed here since the import was sent go too: the late answer finds the alarm moved.
+        if (imported != null && !serverCopy) preferencesSinceImport(ledger, account, alarmId, imported, now)
         return changedSinceImport(ledger, here.copy(ownerUserId = account.userId), imported)
     }
 
@@ -499,15 +523,15 @@ class EngineCore(
 
     // ------------------------------------------------------------------ the editor (A3)
 
-    /** A personal alarm as the editor edits it: definition, how this device rings it, snooze length. */
-    data class LocalAlarm(val definition: AlarmDefinition, val mode: RingingMode, val snoozeMinutes: Int)
+    /** A personal alarm as the editor edits it: definition, how this device rings it, snooze length, its sound. */
+    data class LocalAlarm(val definition: AlarmDefinition, val mode: RingingMode, val snoozeMinutes: Int, val sound: String = AlarmSound.DEFAULT)
 
     fun localAlarm(alarmId: String): LocalAlarm? {
         val ledger = ledgerAccess() ?: return null
         val s = sessionOf(ledger, alarmId) ?: return null
         val definition = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { !it.isDeleted && it.scope == AlarmScope.PERSONAL } ?: return null
         val minutes = ledger.wantedSnoozeMinutes(s.ns, alarmId, s.userId) ?: Participation.DEFAULT_SNOOZE_MINUTES // the last chosen, on its way or not
-        return LocalAlarm(definition, mode(ledger, s, alarmId), minutes)
+        return LocalAlarm(definition, mode(ledger, s, alarmId), minutes, ledger.wantedSound(s.ns, alarmId, s.userId) ?: AlarmSound.DEFAULT)
     }
 
     /**
@@ -527,7 +551,9 @@ class EngineCore(
         val now = clock.now()
         val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return null
         if (current.scope != AlarmScope.PERSONAL || current.isDeleted) return null
-        if (spec.snoozeMinutes !in Participation.SNOOZE_MINUTES) return null
+        if (spec.snoozeMinutes !in Participation.SNOOZE_MINUTES || !AlarmSound.isWellFormed(spec.sound)) return null
+        // A sound chosen here is one this version knows; one kept as it was may be from a newer version (it rings the fallback here).
+        if (!AlarmSound.isKnown(spec.sound) && spec.sound != ledger.wantedSound(s.ns, alarmId, s.userId)) return null
         val edited = if (current.title != spec.title || current.schedule.rule != spec.rule) {
             AlarmEditor.edit(current, current.revision, spec.title, spec.rule, now) as? EditResult.Accepted ?: return null
         } else null
@@ -548,17 +574,20 @@ class EngineCore(
                 when {
                     // The account's: the participation's, a write the server takes (D6); it applies with its answer (I3-5). Compared
                     // with the last one chosen: one on its way may be followed by a choice back to the confirmed length.
-                    isAccount(s) -> if (ledger.wantedSnoozeMinutes(s.ns, alarmId, s.userId) != spec.snoozeMinutes) {
-                        ledger.writeSnoozeMinutes(s.ns, alarmId, s.userId, spec.snoozeMinutes, newId(), now)
+                    isAccount(s) -> {
+                        val soundChanged = ledger.wantedSound(s.ns, alarmId, s.userId) != spec.sound
+                        if (soundChanged || ledger.wantedSnoozeMinutes(s.ns, alarmId, s.userId) != spec.snoozeMinutes) {
+                            ledger.writePreferences(s.ns, alarmId, s.userId, spec.snoozeMinutes, spec.sound.takeIf { soundChanged }, newId(), now)
+                        }
                     }
-                    consent.confirmed.snoozeMinutes == spec.snoozeMinutes -> Unit
-                    else -> ledger.saveConsent(s.ns, consent.copy(confirmed = consent.confirmed.copy(snoozeMinutes = spec.snoozeMinutes)))
+                    consent.confirmed.snoozeMinutes == spec.snoozeMinutes && consent.confirmed.sound == spec.sound -> Unit
+                    else -> ledger.saveConsent(s.ns, consent.copy(confirmed = consent.confirmed.copy(snoozeMinutes = spec.snoozeMinutes, sound = spec.sound)))
                 }
             }
         }
         reconcileAndApply(ledger, s, alarmId, now)
         project(ledger, now)
-        log.event("ALARM_SAVED", "alarmId" to alarmId, "mode" to spec.mode.name, "snooze" to spec.snoozeMinutes)
+        log.event("ALARM_SAVED", "alarmId" to alarmId, "mode" to spec.mode.name, "snooze" to spec.snoozeMinutes, "sound" to spec.sound)
         return alarmId
     }
 
@@ -622,11 +651,57 @@ class EngineCore(
     // ------------------------------------------------------------------ my part in a group alarm (A4)
 
     /** A group alarm as its editor shows it: the confirmed definition, my consent copy, an opt-out from here, how it rings here. */
-    data class GroupAlarm(val definition: AlarmDefinition, val consent: LocalConsent, val optedOutHere: Boolean, val mode: RingingMode, val wanted: ParticipationUpdate? = null) {
+    data class GroupAlarm(
+        val definition: AlarmDefinition, val consent: LocalConsent, val optedOutHere: Boolean, val mode: RingingMode, val wanted: ParticipationUpdate? = null,
+        /** The sound last chosen (sound-plan 4), on its way or not, and this phone's own sound for it (sound-plan 6). */
+        val sound: String = AlarmSound.DEFAULT, val deviceSound: DeviceSound? = null,
+    ) {
         /** Joined as far as this device's choice goes: the last write still open says so ([wanted]), else confirmed opted in and no unsent opt-out. Whether it rings: [joined]. */
         val optedIn: Boolean get() = wanted?.optedIn ?: (consent.confirmed.optedIn && !optedOutHere)
         /** A join not answered yet: taking part as chosen here, not on the server — unlike my settings changed while joined. */
         val joining: Boolean get() = wanted?.optedIn == true && (!consent.confirmed.optedIn || optedOutHere)
+    }
+
+    // ------------------------------------------------------------------ this phone's own sound (sound-plan 6)
+
+    /** This phone's own sound for [alarmId]; null with none, or while CE is locked. */
+    fun deviceSound(alarmId: String): DeviceSound? {
+        val ledger = ledgerAccess() ?: return null
+        val s = sessionOf(ledger, alarmId) ?: return null
+        return ledger.deviceSound(s.ns, alarmId)
+    }
+
+    /**
+     * Sets this phone's own sound for [alarmId] (null [uri]: none any more), already checked to open. Local only, never a server
+     * write; the Direct Boot copy learns that there is one (so the fallback rings before unlock). False when the alarm is not here.
+     */
+    fun setDeviceSound(alarmId: String, uri: String?, title: String?): Boolean {
+        val ledger = ledgerAccess() ?: return false
+        val s = sessionOf(ledger, alarmId) ?: return false
+        val current = ledger.deviceSound(s.ns, alarmId)
+        // The same choice saved again (the editor saves what it read) changes nothing, a missing mark included: the next check decides.
+        if (current?.uri == uri && (uri == null || current?.title == title)) return true
+        if (!ledger.setDeviceSound(s.ns, alarmId, uri, title)) return false
+        project(ledger, clock.now())
+        log.event("DEVICE_SOUND_SET", "alarmId" to alarmId, "set" to (uri != null))
+        return true
+    }
+
+    /**
+     * Checks every alarm's own sound here (on the way to the front and at reconcile): [open] answers its current title, or null when
+     * it cannot be opened. One that cannot, or whose title is not the one picked (another file behind the same media id after a
+     * re-index or a device-to-device move), is marked missing: it rings the fallback, and the editor says so. Nothing is deleted.
+     */
+    fun checkDeviceSounds(open: (String) -> String?) {
+        val ledger = ledgerAccess() ?: return
+        for (s in sessions(ledger)) for (d in ledger.deviceSounds(s.ns)) {
+            val title = open(d.uri)
+            val missing = title == null || (d.title != null && title != d.title)
+            if (missing != d.missing) {
+                ledger.markDeviceSoundMissing(s.ns, d.alarmId, missing)
+                log.event("DEVICE_SOUND_CHECKED", "alarmId" to d.alarmId, "missing" to missing)
+            }
+        }
     }
 
     fun groupAlarm(alarmId: String): GroupAlarm? {
@@ -640,7 +715,8 @@ class EngineCore(
         val definition = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { !it.isDeleted && it.scope == AlarmScope.GROUP } ?: return null
         // No participation from the server yet: not joined, nothing allowed (PRD 7.1 defaults).
         val consent = ledger.loadConsent(s.ns, alarmId, s.userId) ?: LocalConsent(Participation(alarmId, s.userId, false, 0, null))
-        return GroupAlarm(definition, consent, ledger.optOutPending(s.ns, alarmId), mode(ledger, s, alarmId), ledger.wantedParticipation(s.ns, alarmId))
+        return GroupAlarm(definition, consent, ledger.optOutPending(s.ns, alarmId), mode(ledger, s, alarmId), ledger.wantedParticipation(s.ns, alarmId),
+            ledger.wantedSound(s.ns, alarmId, s.userId) ?: AlarmSound.DEFAULT, ledger.deviceSound(s.ns, alarmId))
     }
 
     /**
@@ -766,12 +842,13 @@ class EngineCore(
      * with a new consent from [saveGroupSettings] — offline they wait in the outbox, 저장 대기 — and apply with its answer. False when
      * there was nothing to write.
      */
-    fun writeMySettings(alarmId: String, snoozeMinutes: Int, dismissScope: ActionScope, snoozeScope: ActionScope): Boolean {
+    fun writeMySettings(alarmId: String, snoozeMinutes: Int, dismissScope: ActionScope, snoozeScope: ActionScope, sound: String? = null): Boolean {
         val ledger = ledgerAccess() ?: return false
         val s = sessionOf(ledger, alarmId)?.takeIf { isAccount(it) } ?: return false
         groupAlarm(ledger, s, alarmId) ?: return false
+        if (sound != null && !AlarmSound.isKnown(sound)) return false
         val now = clock.now()
-        if (!ledger.writeMySettings(s.ns, alarmId, s.userId, snoozeMinutes, dismissScope, snoozeScope, newId(), now)) return false
+        if (!ledger.writeMySettings(s.ns, alarmId, s.userId, snoozeMinutes, dismissScope, snoozeScope, newId(), now, sound)) return false
         project(ledger, now)
         log.event("SETTINGS_QUEUED", "alarmId" to alarmId)
         return true
@@ -1053,11 +1130,17 @@ class EngineCore(
         val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)
         // The notification's snooze button and the screen start from it: the set length, shorter when that would end too late.
         val minutes = fittingSnooze(member, clock.now(), consent?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES)
+        // This phone's own sound marked missing (cannot be opened, or another file behind it now) rings the fallback, as the
+        // Direct Boot copy does (DeEntry.ringSound) — never the chosen sound in its place, and never the URI.
+        val own = ledger.deviceSound(s.ns, o.alarmId)
+        val missing = own?.missing == true
         return RingRequest(
             o.id, o.alarmId, cycle, o.plannedAt, startedAt, until, mode(ledger, s, o.alarmId), minutes,
             // Any length the screen can offer (the shortest step) still ends before the occurrence closes (PRD 3.1 개정 10).
             member.canSnooze(clock.now(), Participation.SNOOZE_STEPS.first()), scopeOf(consent, ActionType.DISMISS) == ActionScope.CONSENTED_GROUP,
             scopeOf(consent, ActionType.SNOOZE) == ActionScope.CONSENTED_GROUP, ledger.loadRecord(s.ns, o.alarmId)?.definition?.title, resumed,
+            // The last sound chosen, on its way or not; CE is readable here, so this phone's own sound may be opened (sound-plan 6).
+            if (missing) AlarmSound.FALLBACK else ledger.wantedSound(s.ns, o.alarmId, s.userId) ?: AlarmSound.DEFAULT, own?.uri?.takeIf { !missing },
         )
     }
 
@@ -1475,7 +1558,8 @@ class EngineCore(
             val o = ledger.planned(row)
             val compact = CompactOccurrence.of(o, ledger.loadMember(s.ns, o.id, s.userId), now) ?: return@mapNotNull null
             val minutes = ledger.loadConsent(s.ns, o.alarmId, s.userId)?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
-            DeEntry.of(compact, mode(ledger, s, o.alarmId), minutes)
+            DeEntry.of(compact, mode(ledger, s, o.alarmId), minutes, ledger.wantedSound(s.ns, o.alarmId, s.userId) ?: AlarmSound.DEFAULT,
+                ledger.deviceSound(s.ns, o.alarmId) != null)
         }
         // Only merged events leave the journal. An unmerged one (its occurrence is not in the ledger) waits for a later ledger
         // update, bounded by occurrence expiry + the offline record window (30 days), then it is logged and dropped.
@@ -1563,7 +1647,7 @@ class EngineCore(
             // snoozeAllowed is judged on the ringing state (after RingStarted), exactly as in the CE path.
             fun request(ringing: MemberOccurrence, cycle: String, startedAt: Instant, resumed: Boolean) = RingRequest(entry.occurrenceId, entry.alarmId, cycle,
                 d.occurrence.plannedAt, startedAt, d.ringUntil!!, entry.mode, fittingSnooze(ringing, now, entry.snoozeMinutes),
-                ringing.canSnooze(now, Participation.SNOOZE_STEPS.first()), false, false, null, resumed)
+                ringing.canSnooze(now, Participation.SNOOZE_STEPS.first()), false, false, null, resumed, entry.ringSound())
             when (d.action) {
                 ReconcileAction.REGISTER -> armDirect(d.occurrence, d.at!!, TriggerKind.PLANNED)
                 ReconcileAction.REGISTER_SNOOZE -> armDirect(d.occurrence, d.at!!, TriggerKind.SNOOZE)

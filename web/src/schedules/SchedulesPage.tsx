@@ -339,6 +339,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
           onDraft={(draft) => setEdit((e) => (e ? { ...e, draft } : e))} onReset={() => setEdit((e) => (e ? { ...e, draft: e.base } : e))}
           onSave={savePeek} onToggleEnabled={(on) => peekAlarm && toggle(peekAlarm, on)} onRingSetup={() => navigate('/devices?ring=setup')} onClose={requestClose}
           onJoin={(on) => { if (peekAlarm) void join(peekAlarm, on); }} onRevoke={(type) => { if (peekAlarm) void revokeConsent(peekAlarm, type); }}
+          onSound={(sound) => { if (peekAlarm) void part.setSound(peekAlarm, sound).then((updated) => { if (updated) { upsert(updated); data.plan.reload(); } }); }}
           partBusy={peekAlarm ? part.busy.has(peekAlarm.definition.alarmId) : false} returnFallback={peekReturn} /></Suspense>
       ) : null}
 

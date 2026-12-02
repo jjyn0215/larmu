@@ -3,6 +3,7 @@ package app.larmu.shared.conformance
 import app.larmu.shared.domain.ActionGate
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
+import app.larmu.shared.domain.AlarmSound
 import app.larmu.shared.domain.AlarmAggregateReducer
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmEditor
@@ -97,7 +98,7 @@ import kotlin.time.Duration.Companion.days
 object Conformance {
     val SUITES: List<String> = listOf(
         "consent", "consentMatrix", "draft", "memberReducer", "merge", "occurrenceId", "plan", "protocol", "reconcile", "reconsent", "recovery",
-        "revision", "sha1", "snoozeGate", "stringEscaping", "succession", "sunTimes", "wallTimeToUtc",
+        "revision", "sha1", "snoozeGate", "sound", "stringEscaping", "succession", "sunTimes", "wallTimeToUtc",
     )
 
     data class Report(val suite: String, val cases: Int, val checks: Int, val failures: List<String>) {
@@ -123,6 +124,7 @@ object Conformance {
             "protocol" -> protocol(ctx, root)
             "reconsent" -> reconsent(ctx, root)
             "succession" -> succession(ctx, root)
+            "sound" -> sound(ctx, root)
             "merge" -> merge(ctx, root)
             "draft" -> draft(ctx, root)
             "sunTimes" -> sunTimes(ctx, root)
@@ -667,6 +669,31 @@ private fun reconsent(ctx: Ctx, root: JsonObject) {
                 "${a.participation.allowRemoteDismiss} ${a.participation.dismissConsentEpoch} ${a.participation.dismissScope.name} rev=${a.participation.revision}")
         }
     }
+}
+
+private fun sound(ctx: Ctx, root: JsonObject) {
+    ctx.case("constants") {
+        ctx.eq("default", root.str("default"), AlarmSound.DEFAULT)
+        ctx.eq("fallback", root.str("fallback"), AlarmSound.FALLBACK)
+        ctx.eq("systemDefault", root.str("systemDefault"), AlarmSound.SYSTEM_DEFAULT)
+        ctx.eq("bundled", root.arr("bundled").map { it.jsonPrimitive.content }, AlarmSound.BUNDLED)
+    }
+    root.objs("ids").forEach { c ->
+        ctx.case("id '${c.str("id")}'") {
+            ctx.eq("known", c.bool("known"), AlarmSound.isKnown(c.str("id")))
+            ctx.eq("wellFormed", c.bool("wellFormed"), AlarmSound.isWellFormed(c.str("id")))
+        }
+    }
+    root.objs("resolve").forEach { c ->
+        ctx.case("resolve ${c.str("id")} system=${c.bool("hasSystemAlarmSound")}") {
+            val plays = when (val p = AlarmSound.resolve(c.str("id"), c.bool("hasSystemAlarmSound"))) {
+                AlarmSound.Playable.System -> "SYSTEM"
+                is AlarmSound.Playable.Bundled -> p.id
+            }
+            ctx.eq("plays", c.str("plays"), plays)
+        }
+    }
+    root.objs("resourcePath").forEach { c -> ctx.case("resourcePath ${c.str("id")}") { ctx.eq("path", c.str("path"), AlarmSound.resourcePath(c.str("id"))) } }
 }
 
 private fun succession(ctx: Ctx, root: JsonObject) {

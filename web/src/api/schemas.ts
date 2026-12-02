@@ -54,6 +54,8 @@ export const ParticipationDto = z.object({
   dismissConsentEpoch: decimal, snoozeConsentEpoch: decimal,
   /** S1-d9: when a group alarm was last opted in to; `/ring-plan` already leaves out what was planned before it. */
   optedInAt: opt(instant),
+  /** sound-plan: the sound I ring it with (an AlarmSound id); absent from a server before it (the default then). */
+  sound: opt(z.string()),
 });
 
 export const BindingDto = z.object({ deviceId: z.string(), alarmId: z.string(), enabled: z.boolean(), revision: decimal });
@@ -157,6 +159,8 @@ export const RingPlanItem = z.object({
   title: z.string(), scope: AlarmScope, groupId: opt(z.string()), localLabel: z.string(), ownState: OwnKind, snoozeUntil: opt(instant),
   snoozeCount: int, remoteSnoozeCount: int, memberRevision: decimal, snoozeMinutes: int, dismissScope: ActionScope, snoozeScope: ActionScope,
   remoteStopped: opt(RingPlanRemoteStop),
+  /** sound-plan: my sound for this alarm; one this browser does not have rings as the default. */
+  sound: opt(z.string()),
 });
 
 export const RingPlanResponse = z.object({
@@ -256,6 +260,8 @@ export type ConsentRevokeRequest = { type: 'DISMISS' | 'SNOOZE' | 'BOTH' };
 export type ParticipationUpdate = {
   optedIn: boolean; snoozeMinutes: number; dismissScope: z.infer<typeof ActionScope>; snoozeScope: z.infer<typeof ActionScope>;
   allowRemoteDismiss: boolean; allowRemoteSnooze: boolean; baseRevision: string; consentConfirmed?: boolean;
+  /** sound-plan: a new sound; absent keeps the one there. */
+  sound?: string;
 };
 export type SharingUpdate = { shareResponse: boolean; baseShareRevision: string };
 export type DeviceUpdate = { alarmEnabled?: boolean; displayName?: string };

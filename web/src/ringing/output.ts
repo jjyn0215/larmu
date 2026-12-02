@@ -35,7 +35,8 @@ export function ringOutput(deps: { enabled: boolean; audio: AudioPort; notify: N
     show(view) {
       if (!deps.enabled) return;
       const tags = new Set([...view.ringing.map((r) => `${r.occurrenceId}#${r.cycle}`), ...view.missed.map((m) => `${m.occurrenceId}#missed`)]);
-      if (view.ringing.length && !ringing) deps.audio.startRing();
+      // sound-plan 7: the first ringing alarm's sound (several at once share one sound, not swapped while they ring).
+      if (view.ringing.length && !ringing) deps.audio.startRing(view.ringing[0].item.sound);
       if (!view.ringing.length && ringing) deps.audio.stopRing();
       ringing = view.ringing.length > 0;
       close(tags);

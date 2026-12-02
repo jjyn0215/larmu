@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Larmu 알람음 후보</title>
+<title>Larmu 알람음</title>
 <link rel="icon" href="data:,">
 <style>
   :root {
@@ -60,15 +60,11 @@
 </head>
 <body>
 <main>
-  <h1>Larmu 알람음 후보</h1>
-  <p class="lead">출처와 라이선스가 분명한 음원이에요. 볼륨을 낮춘 뒤 들어 보세요.</p>
+  <h1>Larmu 알람음</h1>
+  <p class="lead">앱에 넣는 소리예요. 볼륨을 낮춘 뒤 들어 보세요.</p>
   <label class="volume">볼륨 <input id="volume" type="range" min="0" max="100" value="50"></label>
   <div id="candidates"></div>
-  <details class="hold">
-    <summary>보류한 합성 톤</summary>
-    <div id="synth"></div>
-  </details>
-  <footer>원본은 candidates/sources, 출처와 표기 문구는 <a href="LICENSES.md">LICENSES.md</a>에 있어요.</footer>
+  <footer>원본은 sources, 출처와 표기 문구는 <a href="LICENSES.md">LICENSES.md</a>에 있어요.</footer>
 </main>
 <template id="tone">
   <section class="tone">
@@ -84,14 +80,13 @@
     <p class="facts"></p>
   </section>
 </template>
-<script src="candidates/manifest.js"></script>
-<script src="synth/manifest.js"></script>
+<script src="manifest.js"></script>
 <script>
 (() => {
   const RAMP_DEMO_S = 20;
   const RAMP_DEMO_FROM_DB = -30;
   const KINDS = [['soft', '부드러운'], ['bell', '벨과 종'], ['classic', '전통 자명종'], ['digital', '디지털'], ['nature', '자연'], ['playful', '경쾌한']];
-  const LICENSE_SHORT = { 'CC0-1.0': 'CC0 1.0', 'Apache-2.0': 'Apache 2.0' };
+  const LICENSE_SHORT = { 'CC0-1.0': 'CC0 1.0' };
   const volume = document.getElementById('volume');
   const master = () => (Number(volume.value) / 100) ** 2; // perceptual slider
   const db = (g) => (g <= 0.00001 ? '-∞' : (20 * Math.log10(g)).toFixed(0)) + ' dB';
@@ -211,43 +206,32 @@
   }
   const link = (href, text) => Object.assign(document.createElement('a'), { href, textContent: text, rel: 'noopener' });
 
-  const cand = window.LARMU_CANDIDATES.candidates;
+  const sounds = window.LARMU_SOUNDS.sounds;
   const root = document.getElementById('candidates');
   for (const [kind, label] of KINDS) {
-    const list = cand.filter((c) => c.kind === kind);
+    const list = sounds.filter((c) => c.kind === kind);
     if (!list.length) continue;
     const h = document.createElement('h2');
     h.className = 'group';
     h.textContent = label;
     root.append(h);
     for (const c of list) {
-      const quiet = c.loudnessLufs < -17.5 ? ' 순간 최대가 커서 다른 후보보다 작게 맞췄어요.' : '';
+      const ramp = c.ramp.seconds > 0 ? `알람에서는 ${c.ramp.seconds}초 동안 ${c.ramp.fromDb} dB부터 커져요.` : '알람에서는 처음부터 같은 크기예요.';
+      const quiet = c.loudnessLufs < -17.5 ? ' 순간 최대가 커서 조금 작게 맞췄어요.' : '';
       root.append(card({
         id: c.id,
-        name: c.name.ko,
-        about: c.about.ko,
-        url: 'candidates/' + c.prepared,
-        waveform: 'candidates/' + c.waveform,
+        name: c.name.ko + (c.default ? ' (기본)' : ''),
+        about: c.name.en,
+        url: 'wav/' + c.file,
+        waveform: 'wave/' + c.id + '.svg',
         loop: c.loopSeconds,
         source: [
-          link(c.licenseUrl, LICENSE_SHORT[c.license] || c.license), `, ${c.author}, `,
-          link(c.url, c.site.split(',')[0]), ', ', link('candidates/' + c.source, '원본'),
+          link(c.credit.licenseUrl, LICENSE_SHORT[c.credit.license] || c.credit.license), `, ${c.credit.author}, `,
+          link(c.credit.url, c.credit.site), ', ', link(c.provenance.source.replace('design/sound/', ''), '원본'),
         ],
-        facts: `한 바퀴 ${c.loopSeconds}초, ${c.loudnessLufs} LUFS, 최대 ${c.truePeakDbtp} dBTP.${quiet}`,
+        facts: `한 바퀴 ${c.loopSeconds}초, ${c.loudnessLufs} LUFS, 최대 ${c.truePeakDbtp} dBTP. ${ramp}${quiet}`,
       }));
     }
-  }
-  const synthRoot = document.getElementById('synth');
-  for (const t of window.LARMU_SOUNDS.tones) {
-    synthRoot.append(card({
-      id: t.id,
-      name: t.name.ko,
-      about: t.about.ko,
-      url: 'synth/' + t.wav,
-      waveform: 'synth/' + t.waveform,
-      loop: t.loopSeconds,
-      facts: `tools/sound/gen.py로 합성. 한 바퀴 ${t.loopSeconds}초, ${t.loudnessLufs} LUFS.`,
-    }));
   }
   volume.addEventListener('input', () => current?.player.setMaster(master()));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') stop(); });

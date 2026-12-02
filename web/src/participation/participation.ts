@@ -37,6 +37,15 @@ export function joinBody(alarm: Alarm, on: boolean): ParticipationUpdate {
   };
 }
 
+/** The PUT body for a new sound (sound-plan): the rest as the server has it, CAS on its revision. */
+export function soundBody(alarm: Alarm, sound: string): ParticipationUpdate {
+  const p = participationOf(alarm);
+  return {
+    optedIn: alarm.definition.scope === 'PERSONAL' ? true : p.optedIn, snoozeMinutes: p.snoozeMinutes, dismissScope: p.dismissScope, snoozeScope: p.snoozeScope,
+    allowRemoteDismiss: p.allowRemoteDismiss, allowRemoteSnooze: p.allowRemoteSnooze, baseRevision: p.revision, sound,
+  };
+}
+
 const withParticipation = (alarm: Alarm, participation: Participation): Alarm => ({ ...alarm, participation });
 
 export interface ParticipationActions {
@@ -44,6 +53,8 @@ export interface ParticipationActions {
   setJoined(alarm: Alarm, on: boolean): Promise<Alarm | null>;
   /** Turn one remote consent off (`consents/revoke`, fail-safe, no revision). */
   revoke(alarm: Alarm, type: 'DISMISS' | 'SNOOZE'): Promise<Alarm | null>;
+  /** Choose the sound I ring it with (sound-plan); resolves with the alarm as the server now has it, or null. */
+  setSound(alarm: Alarm, sound: string): Promise<Alarm | null>;
   /** Alarm IDs with a write in flight (their switches wait). */
   busy: ReadonlySet<string>;
 }
@@ -102,5 +113,24 @@ export function useParticipationActions(api: ApiClient): ParticipationActions {
     }
   }, [api, t, toast]);
 
-  return { setJoined, revoke, busy };
+  const setSound = useCallback(async (alarm: Alarm, sound: string): Promise<Alarm | null> => {
+    if (!isOnline()) { toast.show(t('web.offlineWrite')); return null; }
+    const id = alarm.definition.alarmId;
+    const body = soundBody(alarm, sound);
+    mark(id, true);
+    try {
+      const result = await api.setParticipation(id, body, keyFor(JSON.stringify(['sound', id, body])));
+      if (result.ok) return withParticipation(alarm, result.value);
+      if (result.status === 409 && result.error?.participation) {
+        toast.show(t('web.partConflict'));
+        return withParticipation(alarm, result.error.participation);
+      }
+      if (result.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: result.code }));
+      return null;
+    } finally {
+      mark(id, false);
+    }
+  }, [api, t, toast]);
+
+  return { setJoined, revoke, setSound, busy };
 }
