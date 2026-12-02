@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -35,7 +36,10 @@ import kotlin.math.roundToInt
 
 /**
  * Segmented control (ANDROID-CONVENTIONS 11, css `.seg`): pill with a sliding thumb, meaning M3 single-choice
- * SegmentedButton — `selectableGroup` + one `Role.RadioButton` per option. Equal widths; long labels wrap (200% font).
+ * SegmentedButton — `selectableGroup` + one `Role.RadioButton` per option. Equal widths; long labels wrap between words (200% font).
+ * When a single word of a label is wider than its share (English "Sound+vibe" at 200%, and already at 100% on a 360dp phone),
+ * the options stack one per row at full width instead, so no word is ever broken in the middle (dial review 2026-12-02). One row
+ * keeps the pill: the outline is a 28dp rounding, the half of a one-row control's height.
  */
 @Composable
 fun LarmuSegmented(
@@ -74,16 +78,27 @@ fun LarmuSegmented(
                 }
             }
         },
-        modifier = modifier.glass(Dimens.backdrop.button, PillShape).selectableGroup().padding(gap),
+        modifier = modifier.glass(Dimens.backdrop.button, OUTLINE).selectableGroup().padding(gap),
     ) { measurables, constraints ->
         val n = options.size.coerceAtLeast(1)
         val g = gap.roundToPx()
         val width = constraints.maxWidth.takeIf { it != Constraints.Infinity } ?: constraints.minWidth.coerceAtLeast(n * 96.dp.roundToPx())
         val item = ((width - (n - 1) * g) / n).coerceAtLeast(0)
         val minH = Dimens.touch.roundToPx()
+        val labels = measurables.drop(1)
+        // A label's min intrinsic width is its widest unbreakable word (plus padding): wider than its share, the words would break.
+        if (n > 1 && labels.any { it.minIntrinsicWidth(Constraints.Infinity) > item }) {
+            val row = maxOf(minH, labels.maxOf { it.maxIntrinsicHeight(width) })
+            val stacked = labels.map { it.measure(Constraints.fixed(width, row)) }
+            val thumb = measurables.first().measure(Constraints.fixed(width, row))
+            return@Layout layout(width, n * row + (n - 1) * g) {
+                thumb.placeRelative(0, ((row + g) * thumbAt).roundToInt())
+                stacked.forEachIndexed { i, p -> p.placeRelative(0, i * (row + g)) }
+            }
+        }
         // Every option as tall as the tallest label, so a wrapped one keeps the row even and each target stays ≥ 48dp.
-        val height = maxOf(minH, measurables.drop(1).maxOfOrNull { it.maxIntrinsicHeight(item) } ?: minH)
-        val items = measurables.drop(1).map { it.measure(Constraints.fixed(item, height)) }
+        val height = maxOf(minH, labels.maxOfOrNull { it.maxIntrinsicHeight(item) } ?: minH)
+        val items = labels.map { it.measure(Constraints.fixed(item, height)) }
         val thumb = measurables.first().measure(Constraints.fixed(item, height))
         layout(width, height) {
             thumb.placeRelative(((item + g) * thumbAt).roundToInt(), 0)
@@ -91,3 +106,6 @@ fun LarmuSegmented(
         }
     }
 }
+
+/** A one-row control is 56dp tall (48dp option + 4dp inset each side): 28dp makes it a pill, and a taller one a rounded box. */
+private val OUTLINE = RoundedCornerShape(28.dp)

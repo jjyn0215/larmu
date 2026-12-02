@@ -187,6 +187,25 @@ class ComponentsUiTest {
         }
     }
 
+    /**
+     * dial review 2026-12-02: at 200% the editor's English "Sound+vibe" / "Vibrate" no longer fit their thirds and broke inside the
+     * word. A word wider than its share stacks the options one per row (words whole); labels that fit (Korean at 100%) stay side
+     * by side. English "Sound+vibe" is wider than a third of a 360dp phone already at 100%, so there it stacks too.
+     */
+    @Test fun segmentedStacksInsteadOfBreakingAWord() {
+        val cases = listOf(Triple(listOf("소리+진동", "소리", "진동"), 1f, false), Triple(listOf("Sound+vibe", "Sound", "Vibrate"), 2f, true))
+        for ((labels, scale, stacked) in cases) phone(fontScale = scale, height = 1200f) {
+            setContent { TestScreen { LarmuSegmented(labels, 0, {}, Modifier.fillMaxWidth().padding(horizontal = 20.dp)) } }
+            waitForIdle()
+            val bounds = labels.map { onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+            if (stacked) {
+                assertTrue(bounds.zipWithNext().all { (a, b) -> b.top >= a.bottom && a.left == b.left }, "one per row at $scale: $bounds")
+                labels.forEach { onNodeWithText(it).assertExists() }
+                assertNothingCut(minTexts = 3)
+            } else assertTrue(bounds.zipWithNext().all { (a, b) -> a.top == b.top && b.left > a.left }, "side by side at $scale: $bounds")
+        }
+    }
+
     @Test fun sheetHasANamedHandleAndMakesTheScreenInert() = withLocale("ko") {
         var dismissed = 0
         var progress: ((BackProgress) -> Unit)? = null
