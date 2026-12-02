@@ -7,6 +7,8 @@ import app.larmu.engine.EngineHost
 import app.larmu.ui.AndroidAlarmsPort
 import app.larmu.ui.AndroidHistoryPort
 import app.larmu.ui.AndroidRightsPort
+import app.larmu.ui.nav.InviteTokens
+import app.larmu.ui.nav.PairingTokens
 import app.larmu.ui.platform.DeviceKind
 import app.larmu.ui.platform.DeviceWrite
 import app.larmu.ui.platform.ExportResult
@@ -241,10 +243,15 @@ class AndroidDevicesRightsTest {
         val net = signedIn(server)
         net.ledger.serverReceive("u-1", "d-1", true)
         val port = rights(net, Files())
+        val invite = InviteTokens.hold("invite-tok")
+        val pairing = PairingTokens.hold("pairing-tok")
         assertEquals(RightsResult.Done, port.requestDeletion(mapOf("g-1" to "u-2")))
         assertEquals("""{"confirm":true,"successors":[{"groupId":"g-1","userId":"u-2"}]}""", server.seen.single().body)
         assertNull(net.store.session.value, "accepted: this device is signed out")
         assertNull(net.ledger.receiving("u-1", "d-1"), "the account's namespace is gone here too (I1 review 5)")
+        // Links held for the account that left go too (Q2 review 2: a PC sign-in link as well as an invite).
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertNull(InviteTokens.token(invite)); assertNull(PairingTokens.token(pairing))
     }
 
     private fun <T : Any> waitFor(read: () -> T?): T {

@@ -117,6 +117,7 @@ import app.larmu.ui.nav.EntryOutcome
 import app.larmu.ui.nav.LarmuNavHost
 import app.larmu.ui.nav.NavEntry
 import app.larmu.ui.nav.Navigator
+import app.larmu.ui.nav.PairingTokens
 import app.larmu.ui.nav.Route
 import app.larmu.ui.nav.isTab
 import app.larmu.ui.nav.rememberNavHostState
@@ -155,6 +156,7 @@ import app.larmu.ui.result.DraftResultScreen
 import app.larmu.ui.settings.DataScreen
 import app.larmu.ui.settings.DeleteAccountScreen
 import app.larmu.ui.settings.DevicesScreen
+import app.larmu.ui.settings.PcSignInScreen
 import app.larmu.ui.settings.SettingsScreen
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.load
@@ -558,7 +560,16 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             onAlarm = { navigator.push(Route.Edit(it)) },
             onSignedOut = { text -> navigator.selectTab(Route.Today); actions.say(text) },
         )
-        Route.Devices -> DevicesScreen(onBack = { navigator.back() })
+        Route.Devices -> DevicesScreen(onBack = { navigator.back() }, onPcSignIn = { navigator.push(Route.PcSignIn()) })
+        is Route.PcSignIn -> PcSignInScreen(
+            route.ref,
+            onClose = { navigator.back() },
+            onStartAccount = { actions.startAccount(AccountThen.STAY) },
+            // Only while the camera is the top screen: a frame read as it leaves never replaces what is shown now (Q2 review 1).
+            onScanned = { ref -> if (navigator.top.route == Route.PcSignIn()) navigator.replace(Route.PcSignIn(ref)) else PairingTokens.forget(ref) },
+            onScanAgain = { if (navigator.top.route is Route.PcSignIn) navigator.replace(Route.PcSignIn()) },
+            onDone = { text -> navigator.back(); actions.say(text) },
+        )
         Route.Data -> DataScreen(onBack = { navigator.back() }, onDeleteAccount = { navigator.push(Route.DeleteAccount) })
         Route.DeleteAccount -> DeleteAccountScreen(
             onBack = { navigator.back() },

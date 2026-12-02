@@ -98,6 +98,9 @@ class AndroidPlatformPorts(
     override val rights: RightsPort = AndroidRightsPort(activity, files, historyPort, network)
     override val pending: PendingPort = AndroidPendingPort(activity, network)
     override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
+    /** M10: this phone approves a PC's QR sign-in (U16); the QR is read by the camera here or opened as an App Link. */
+    override val pairing: app.larmu.ui.platform.PairingPort = app.larmu.net.AndroidPairingPort(network)
+    override val qrScan: app.larmu.ui.platform.QrScanPort = AndroidQrScanPort(activity)
 }
 
 /** App settings in the app's credential-encrypted preferences, one instance per process (A2: past the first start). */
