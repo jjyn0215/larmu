@@ -440,7 +440,7 @@ data class ImportAlarm(
     @Serializable(DecimalLongSerializer::class) val scheduleVersion: Long,
     @Serializable(UtcInstantSerializer::class) val effectiveAt: Instant,
     val schedule: ScheduleRuleDto,
-    /** PRD rev 10: what was chosen here before sign-in — the snooze length and the sound — kept as the owner's participation. Absent: defaults. */
+    /** PRD rev 11: what was chosen here before sign-in — the snooze length and the sound — kept as the owner's participation. Absent: defaults. */
     val snoozeMinutes: Int? = null,
     val sound: String? = null,
 )

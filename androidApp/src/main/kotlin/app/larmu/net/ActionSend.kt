@@ -55,8 +55,9 @@ object ActionSend {
      * alarm's action (the 1-minute test's too) stays on this device: no work, no expedited quota spent, and an account action
      * waiting out its backoff in [ActionSendWorker] is not replaced by it.
      */
-    fun act(context: Context, core: EngineCore, occurrenceId: String, type: ActionType): ActionResult =
-        core.localAction(occurrenceId, type).also { if (it is ActionResult.Applied && forTheServer(context, core, occurrenceId)) queued(context) }
+    fun act(context: Context, core: EngineCore, occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null, holdGroup: Boolean = false): ActionResult =
+        // A held group action (the ringing screen's 나만, PRD 4 개정 10) is due later: the work waits for it (ActionSendPolicy).
+        core.localAction(occurrenceId, type, snoozeMinutes, holdGroup).also { if (it is ActionResult.Applied && forTheServer(context, core, occurrenceId)) queued(context) }
 
     /**
      * Sent now and left to [ActionSendWorker] (a new account action replaces the work: it sends the earlier ones too, at once).
@@ -71,6 +72,26 @@ object ActionSend {
         scope.launch { runCatching { AndroidNetwork.get(app).send() } }
         AndroidEngineLog.event("ACTION_SEND", mapOf("via" to "queued"))
     }
+
+    /**
+     * 나만 on a held group action (PRD 4·6.4 개정 10): narrowed to this user's devices between two passes of the account's sender
+     * (never while a pass may be sending that row, whatever the wall clock did) and then sent at once — my other devices stop
+     * without waiting out the hold. False when it was already due or sent (then it went as set), or no pass ended in time.
+     */
+    suspend fun narrow(context: Context, occurrenceId: String): Boolean {
+        val app = context.applicationContext
+        val host = EngineHost.get(app)
+        val narrow = { host.call { core -> core.narrowHeld(occurrenceId) } } // waits for the engine thread
+        val narrowed = withContext(Dispatchers.IO) {
+            if (SessionStore.get(app).session.value == null) narrow() else AndroidNetwork.get(app).betweenPasses(NARROW_WAIT, narrow) ?: false
+        }
+        AndroidEngineLog.event("ACTION_SEND", mapOf("via" to "justMe", "narrowed" to narrowed))
+        if (narrowed) queued(app)
+        return narrowed
+    }
+
+    /** How long 나만 waits for a pass of the sender that is already running (it may be sending this very action). */
+    private val NARROW_WAIT: Duration = 3.seconds
 
     /** On the engine thread after the first unlock: actions taken before it were merged into the outbox just now — sent if any wait. */
     fun unlocked(context: Context, core: EngineCore) {

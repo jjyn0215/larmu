@@ -290,7 +290,7 @@ class Alarms(private val app: App) {
             val schedule = ScheduleVersion(item.scheduleVersion, minOf(item.effectiveAt, now), item.schedule.toRule())
             val def = AlarmDefinition(id.toString(), AlarmScope.PERSONAL, p.userId.toString(), null, item.title, 1, schedule)
             insertAlarm(id, def, p.userId, now)
-            // PRD rev 10: the snooze length and sound chosen on the device before sign-in become the owner's participation.
+            // PRD rev 11: the snooze length and sound chosen on the device before sign-in become the owner's participation.
             val owner = ownerParticipation(id, p.userId)
             saveParticipation(owner.copy(snoozeMinutes = item.snoozeMinutes ?: owner.snoozeMinutes, sound = item.sound ?: owner.sound), now, consentChanged = false)
             Imports.insert { it[userId] = p.userId; it[Imports.importId] = importId; it[localAlarmId] = item.localAlarmId; it[alarmId] = id; it[createdAt] = now }

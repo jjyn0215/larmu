@@ -80,7 +80,7 @@ B의 세부:
 - `ParticipationUpdate.sound: String? = null`. null은 그대로 둠, 값이 있으면 알려진 값만 받음. 서버 400 코드는 기존 검증 오류 형식에 맞춰 `INVALID_SOUND`.
 - `RingPlanItem.sound: String`(웹 보조 울림이 회차별로 고름). 스냅숏과 SSE의 참여 DTO에는 `ParticipationDto`를 통해 자동으로 실림.
 - `shared/fixtures`: `sound/resolve.json`(플랫폼별 해석, 알 수 없는 값 보존과 대신 울림), 참여 PUT의 null 유지 사례. `:shared:conformance` 러너에 판정 하나 추가.
-- PRD 개정 10(2026-12-02 승인): 이전(FR-003 Import)과 그룹 참여 요청이 스누즈 분과 소리를 함께 싣는다(`ImportAlarm.snoozeMinutes/sound`, 생략하면 서버 기본). 이전을 보낸 뒤 이 기기에서 바뀐 값은 참여 설정 쓰기로 이어 보낸다. 전에는 이전이 정의만 올려 로그인 전에 고른 스누즈 분과 소리가 서버 기본값으로 덮였다.
+- PRD 개정 11(2026-12-02 승인, 울림 화면 D가 개정 10): 이전(FR-003 Import)과 그룹 참여 요청이 스누즈 분과 소리를 함께 싣는다(`ImportAlarm.snoozeMinutes/sound`, 생략하면 서버 기본). 이전을 보낸 뒤 이 기기에서 바뀐 값은 참여 설정 쓰기로 이어 보낸다. 전에는 이전이 정의만 올려 로그인 전에 고른 스누즈 분과 소리가 서버 기본값으로 덮였다.
 
 ## 4. 로컬 원장 (shared/storage, SQLDelight)
 
@@ -242,7 +242,7 @@ B의 세부:
 | C7 | Android 휴대폰 소리 고르기(기기 로컬): C6과 같은 포트라 한 커밋 |
 | C8 | 설정 > 정보 > 오픈소스 라이선스 화면(알람음, 글꼴, 라이브러리). 라이브러리 목록은 AboutLibraries 15.3.0 `:androidApp:exportLibraryDefinitions`(따로 실행, release 의존성 178개)로 만들어 커밋 |
 | C9 | 웹: 참여 설정의 알람음, 미리 듣기, 파일 기반 울림과 램프, 합성 비프 대체, 시험 소리, 알람음 출처 |
-| C10 | 문서: README 결정 기록, PRD 개정 10(7.1 Participation `sound`, 7.2 참여 쓰기와 이전, 7.3 ALARM_UPSERT) |
+| C10 | 문서: README 결정 기록, PRD 개정 11(7.1 Participation `sound`, 7.2 참여 쓰기와 이전, 7.3 ALARM_UPSERT) |
 | C11 | OGG 압축: 사용자 범위 venv의 soundfile로 `prep.py`가 함께 생성, Android와 웹은 OGG |
 
 엔진 이동(M10 L1~L2)과 겹치는 C5는 병합 순서를 오케스트레이터가 조율한다.

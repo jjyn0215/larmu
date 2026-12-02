@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 /*
  * PRD rev 9 (user decision 2026-11-29): no age check in the app — the sign-in page and the signed-out invite page go to Google at
@@ -29,27 +29,50 @@ test('sign-up: the terms open in a new tab; this one keeps the Google sign-in an
 });
 
 /*
- * Google Identity Services (user decision 2026-12-02), mocked in development (dev/mockGis.ts: no call to Google): Google's
- * button in the page and One Tap on the sign-in page; Firebase's popup only when GIS cannot run.
+ * Signing in leaves the page for Google and comes back (user decision 2026-12-02), mocked in development (dev/mockApi.ts
+ * mockGoogle: “Google” is a load of the same address, the answer in sessionStorage — no call to Google): a new page on the way
+ * back, which makes the session once.
  */
-test('GIS: Google’s button and One Tap on the sign-in page; the button signs in', async ({ page }) => {
-  await page.goto('/login?mock=out');
-  const google = page.locator('.gis-button').getByRole('button', { name: 'Google로 로그인' });
-  await expect(google).toBeVisible();
-  expect(await page.evaluate(() => (window as unknown as { __larmuGis: { prompts: number } }).__larmuGis.prompts)).toBe(1);
-  await google.click();
+const signIns = (page: Page) => page.evaluate(() => (window as unknown as { __larmuSignIns?: number }).__larmuSignIns ?? 0);
+const marked = (page: Page) => page.evaluate(() => (window as unknown as { __before?: boolean }).__before === true);
+
+test('to Google and back: the page leaves, comes back “signing in”, one session request, signed in where it was', async ({ page }) => {
+  await page.goto('/schedules?mock=out');
+  await page.evaluate(() => { (window as unknown as { __before: boolean }).__before = true; });
+  const google = page.getByRole('button', { name: 'Google로 계속하기' });
+  await expect(google).toBeEnabled();
+  await Promise.all([page.waitForEvent('framenavigated'), google.click()]);
+  await expect(page.getByText('로그인하는 중…')).toBeVisible(); // the way back, before the session is made
   await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();
+  expect(await marked(page)).toBe(false); // a new page: it did leave
+  expect(await signIns(page)).toBe(1);
+  expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/schedules?mock=out');
+  expect(await page.evaluate(() => sessionStorage.getItem('larmu:signInReturn'))).toBeNull();
 });
 
-test('GIS blocked: the popup button instead; a dark page gets the dark button', async ({ browser }) => {
-  const off = await browser.newPage();
-  await off.goto('/login?mock=out&gis=off');
-  await expect(off.locator('.gis-button')).toHaveCount(0);
-  await expect(off.getByRole('button', { name: 'Google로 로그인' })).toBeVisible();
-  await off.close();
-  const context = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR' });
-  const dark = await context.newPage();
-  await dark.goto('/login?mock=out');
-  await expect(dark.locator('.gis-button .gis-mock-dark')).toBeVisible();
-  await context.close();
+test('an invite link: the token is never in the address while Google is asked, and is back for the preview after', async ({ page }) => {
+  await page.goto('/invite?mock=out#e2e-token-0123456789');
+  await expect(page).toHaveURL(/\/invite$/); // the token (and the rest) out of the address at once
+  await Promise.all([page.waitForEvent('framenavigated'), page.getByRole('button', { name: 'Google로 계속하기' }).click()]);
+  await expect(page.getByRole('button', { name: '가입하기' })).toBeVisible();
+  expect(page.url()).not.toContain('e2e-token');
+  expect(await signIns(page)).toBe(1);
+  expect(await page.evaluate(() => sessionStorage.getItem('larmu:signInReturn'))).toBeNull();
+});
+
+test('back without an account: the sign-in page again with one line, no session request', async ({ page }) => {
+  await page.goto('/login?mock=out&google=cancel');
+  await Promise.all([page.waitForEvent('framenavigated'), page.getByRole('button', { name: 'Google로 계속하기' }).click()]);
+  await expect(page.getByText('로그인을 마치지 않았어요.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Google로 계속하기' })).toBeEnabled();
+  expect(await signIns(page)).toBe(0);
+});
+
+test('where the page cannot leave: the popup instead, in this page', async ({ page }) => {
+  await page.goto('/login?mock=out&redirect=off');
+  await page.evaluate(() => { (window as unknown as { __before: boolean }).__before = true; });
+  await page.getByRole('button', { name: 'Google로 계속하기' }).click();
+  await expect(page.getByRole('navigation', { name: '관리 메뉴' })).toBeVisible();
+  expect(await marked(page)).toBe(true); // the same page
+  expect(await signIns(page)).toBe(1);
 });

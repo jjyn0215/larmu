@@ -305,7 +305,7 @@ class AlarmWriteLedgerTest {
     private fun joinRows(a: String = joiningAlarm) = db.syncQueries.selectOpenWrites(ns, "p:$a").executeAsList()
     private fun notJoined(revision: Long = 0) = Participation(joiningAlarm, user, false, revision, null)
 
-    /** PRD rev 10: a sound chosen with the join goes with it; without one the join leaves the server's as it is. */
+    /** PRD rev 11: a sound chosen with the join goes with it; without one the join leaves the server's as it is. */
     @Test fun aJoinCarriesTheSoundChosenWithIt() {
         assertTrue(ledger.writeJoin(ns, joiningAlarm, user, "join-key-s", t0, JoinWish(sound = "larmu_dawn_birds")))
         assertEquals("larmu_dawn_birds", write(joinRows().single()).participation!!.sound)

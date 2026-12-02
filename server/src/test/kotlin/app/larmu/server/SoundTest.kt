@@ -44,7 +44,7 @@ class SoundTest {
         }
     }
 
-    /** PRD rev 10: an import keeps the snooze length and sound chosen on the device before sign-in; only known ones. */
+    /** PRD rev 11: an import keeps the snooze length and sound chosen on the device before sign-in; only known ones. */
     @Test fun anImportKeepsTheChoicesMadeBeforeSignIn() = TestEnv().use { env ->
         env.http {
             val ann = user("ann")

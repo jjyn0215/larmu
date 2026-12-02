@@ -135,3 +135,7 @@ WHERE owner_ns = :from AND scope_id IN (SELECT 'member:' || occurrence_id || ':'
 
 moveAlarmSeen:
 UPDATE seen_event SET owner_ns = :to WHERE owner_ns = :from AND scope_id = 'alarm:' || :alarmId;
+
+-- 나만 (PRD 4 개정 10): a held group action goes to this user's devices only; its journal row follows its outbox row.
+narrowJournalScope:
+UPDATE action_journal SET scope = 'SELF_DEVICES' WHERE owner_ns = ? AND action_id = ? AND status = 'PENDING';

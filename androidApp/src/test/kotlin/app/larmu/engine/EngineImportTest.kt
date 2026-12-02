@@ -86,7 +86,7 @@ class EngineImportTest {
         assertFalse(rig.core.importAnswered(user, rowId, listOf(wake to (wake to 1L))), "once")
     }
 
-    /** PRD rev 10: the snooze length and sound chosen before sign-in go with the import; one changed after it was sent follows as a write. */
+    /** PRD rev 11: the snooze length and sound chosen before sign-in go with the import; one changed after it was sent follows as a write. */
     @Test fun theSnoozeAndSoundChosenBeforeSignInGoWithTheImport() {
         val wake = rig.core.createLocalAlarm(EngineCore.NewAlarm("Wake", daily, snoozeMinutes = 10, sound = "larmu_blackbird"))!!
         val gym = rig.core.createLocalAlarm(EngineCore.NewAlarm("Gym", daily.copy(localTime = LocalTime(8, 0)), sound = "larmu_dawn_birds"))!!

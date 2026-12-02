@@ -187,7 +187,7 @@ describe('review 1: the drawer keeps focus and state right', () => {
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '로그아웃' })); });
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Google로 로그인' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Google로 계속하기' })).toBeNull();
   });
 
   it('Back while the drawer is open: it closes and the new page heading takes focus', async () => {
