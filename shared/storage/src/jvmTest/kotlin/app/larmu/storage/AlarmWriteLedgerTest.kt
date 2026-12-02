@@ -444,6 +444,64 @@ class AlarmWriteLedgerTest {
         assertEquals(LocalTime(6, 0), ledger.loadRecord(ns, study.id)!!.definition!!.schedule.rule.localTime)
     }
 
+    // ---------------- s1-verification 3.1: what this device saved is reported at once ----------------
+
+    /** The `POST /sync/acks` rows queued: key and body. */
+    private fun reports() = ledger.due(ns, t0 + 1.hours).filter { it.kind == "ACK" }.map { it.idempotency_key to it.payload }
+    private fun says(id: String, revision: Long) = """"alarms":[{"alarmId":"$id","appliedRevision":"$revision"}]"""
+
+    /** The server does not push a change to the device that made it: the answer's revision is reported with its row, once. */
+    @Test fun aWritesAnswerIsReportedAtOnceAndOnce() {
+        ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
+        val row = openRow()!!
+        assertTrue(reports().isEmpty(), "nothing before the answer")
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), now = t0))
+        val (key, body) = reports().single()
+        assertEquals("applied:saved:write-key-1", key)
+        assertTrue(body.contains(says(alarm, 4)), body)
+        assertFalse(ledger.completeAlarmWrite(ns, row.id, eightAt(4), now = t0), "a repeat")
+        assertEquals(1, reports().size, "reported once")
+    }
+
+    /** A newer revision taken meanwhile (the sync): the answer is not what this device holds — not reported (that one is ACKed). */
+    @Test fun anAnswerANewerRevisionCameBeforeIsNotReported() {
+        ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
+        val row = openRow()!!
+        assertEquals(app.larmu.shared.domain.Outcome.APPLIED, ledger.applyAlarmUpsert(ns, "e-6", confirmed.copy(revision = 6, title = "Gym (web)")))
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), now = t0))
+        assertEquals(6, ledger.loadRecord(ns, alarm)!!.revision, "the newer one stays")
+        assertTrue(reports().isEmpty())
+    }
+
+    /** A deletion's answer: gone here already (under the revision it was deleted on), the tombstone's revision is reported. */
+    @Test fun aDeletionsAnswerReportsTheTombstone() {
+        ledger.writePersonal(ns, confirmed.copy(revision = 4, deletedAt = t0), "write-key-1", t0)
+        assertTrue(ledger.completeAlarmWrite(ns, openRow()!!.id, confirmed.copy(revision = 4, deletedAt = t0), now = t0))
+        assertTrue(reports().single().second.contains(says(alarm, 4)))
+    }
+
+    /** FR-015: a group's draft is applied here only with its answer — and reported then. */
+    @Test fun aGroupDraftsAnswerIsReported() {
+        ledger.applyAlarmUpsert(ns, "e-study", study)
+        ledger.queueGroupDraft(ns, groupDraft(DraftContent("Study", seven.copy(localTime = LocalTime(6, 0))), "draft-key-1"), t0)
+        assertTrue(ledger.completeAlarmWrite(ns, groupRow()!!.id, study.copy(revision = 8, schedule = ScheduleVersion(2, t0, seven.copy(localTime = LocalTime(6, 0)))), now = t0))
+        assertEquals(listOf("applied:saved:draft-key-1"), reports().map { it.first })
+        assertTrue(reports().single().second.contains(says(study.id, 8)))
+    }
+
+    /** Not held here (stale, gone, never taken): nothing is reported; held, once per key. */
+    @Test fun onlyWhatIsHeldHereIsReported() {
+        assertFalse(ledger.queueSavedReport(ns, alarm, 2, deleted = false, "k-stale", t0), "older than held")
+        assertFalse(ledger.queueSavedReport(ns, alarm, 4, deleted = false, "k-ahead", t0), "not taken here")
+        assertFalse(ledger.queueSavedReport(ns, alarm, 4, deleted = true, "k-not-gone", t0), "not gone here")
+        assertFalse(ledger.queueSavedReport(ns, study.id, 1, deleted = false, "k-unknown", t0), "not here at all")
+        assertTrue(ledger.queueSavedReport(ns, alarm, 3, deleted = false, "k-held", t0))
+        assertFalse(ledger.queueSavedReport(ns, alarm, 3, deleted = false, "k-held", t0), "once per key")
+        ledger.applyAlarmDelete(ns, "e-gone", alarm, 5, t0)
+        assertFalse(ledger.queueSavedReport(ns, alarm, 3, deleted = false, "k-after", t0), "gone since")
+        assertEquals(listOf("applied:saved:k-held"), reports().map { it.first })
+    }
+
     /** A new group alarm's draft is under a placeholder; edited again on its way, that goes next under the server's ID. */
     @Test fun aNewGroupAlarmsDraftEditedOnItsWayGoesNextUnderItsId() {
         val placeholder = "6c9e6679-7425-40de-944b-e07fc1f90ae6"

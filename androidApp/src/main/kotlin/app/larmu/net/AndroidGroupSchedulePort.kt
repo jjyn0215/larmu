@@ -5,6 +5,7 @@ import app.larmu.client.newIdempotencyKey
 import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.DraftContent
 import app.larmu.shared.domain.DraftPolicy
+import app.larmu.shared.domain.Outcome
 import app.larmu.shared.protocol.AlarmCreate
 import app.larmu.shared.protocol.AlarmDto
 import app.larmu.shared.protocol.AlarmUpdate
@@ -47,7 +48,7 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
         when (answer) {
             is ApiResult.Ok -> {
                 alarmId?.let { network.ledger.dropDraft(s.userId, it) } // a draft kept for it is what was just saved
-                taken(s.userId, key, answer.value)
+                taken(s, key, answer.value)
                 ScheduleSave.Saved(answer.value.definition.alarmId, answer.value.definition.revision)
             }
             // Not an Owner or Admin any more: ROLE_REQUIRED (403), no longer in the group (404 — the server hides the group or alarm
@@ -72,18 +73,28 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
     }
 
     /**
-     * The server's answer is the alarm as it is now: taken here at once and shown — the server does not push a change back to
-     * the device that made it (excludeDevice), so without this a new group alarm reached 오늘 only with the next sync (the app
-     * opened again). The sync's own copy of it later is the same revision (DUPLICATE): no second card; a newer one taken
-     * meanwhile stays (newer only). Not taken (CE locked, the account changed meanwhile, an answer not read as an alarm): it was
-     * saved all the same, and the next sync brings it.
+     * The server's answer is the alarm as it is now: taken here at once, reported and shown — the server does not push a change
+     * back to the device that made it (excludeDevice), so without this a new group alarm reached 오늘 only with the next sync (the
+     * app opened again) and this device stayed UNKNOWN for it. The sync's own copy of it later is the same revision (DUPLICATE):
+     * no second card; a newer one taken meanwhile stays (newer only) and is not reported for this answer. Not taken (CE locked, the
+     * account changed meanwhile, an answer not read as an alarm): it was saved all the same, and the next sync brings it.
      */
-    private fun taken(userId: String, key: String, alarm: AlarmDto) {
-        runCatching {
+    private fun taken(s: SessionStore.Session, key: String, alarm: AlarmDto) {
+        val outcome = runCatching {
             val change = AccountChange.AlarmUpserted(ServerAlarm(alarm.definition.toDomain(), participation = alarm.participation?.toDomain(), membershipEpoch = alarm.membershipEpoch))
-            EngineHost.get(network.context).call { it.applyAccountChange(userId, "saved:$key", change) }
-        }
+            EngineHost.get(network.context).call { it.applyAccountChange(s.userId, "saved:$key", change) }
+        }.getOrNull()
+        reported(s, key, alarm.definition.alarmId, alarm.definition.revision, deleted = false, outcome)
         network.shown()
+    }
+
+    /**
+     * s1-verification 3.1 자기가 저장한 변경: [revision] of [alarmId], the answer to the write [key] of the session [s], said to the
+     * server at once — only when it was taken here (applied, or held already); never for an answer not taken (null, stale,
+     * refused) nor for another session's.
+     */
+    private fun reported(s: SessionStore.Session, key: String, alarmId: String, revision: Long, deleted: Boolean, outcome: Outcome?) {
+        if (outcome in TAKEN && network.ledger.queueSaved(s.userId, s.epoch, alarmId, revision, deleted, key)) network.send()
     }
 
     /**
@@ -119,7 +130,8 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
     /**
      * `DELETE /alarms/{id}` on the revision confirmed here; a 409 (changed elsewhere meanwhile) is sent again once on the latest
      * the answer carries — a deletion wins, as the outbox does for a personal alarm. The answer's tombstone is applied here at once
-     * (the server does not push it back to the device that asked) and a draft kept for it goes. No connection: nothing is kept.
+     * (the server does not push it back to the device that asked) and reported, and a draft kept for it goes. No connection:
+     * nothing is kept.
      */
     override suspend fun delete(alarmId: String): GroupDelete = withContext(Dispatchers.IO) {
         val s = network.store.session.value ?: return@withContext GroupDelete.SignedOut
@@ -131,8 +143,9 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
                 is ApiResult.Ok -> {
                     val d = answer.value.definition
                     val at = d.deletedAt ?: Clock.System.now()
-                    EngineHost.get(network.context).call { it.applyAccountChange(s.userId, "deleted:$key", AccountChange.AlarmDeleted(alarmId, d.revision, at)) }
+                    val outcome = EngineHost.get(network.context).call { it.applyAccountChange(s.userId, "deleted:$key", AccountChange.AlarmDeleted(alarmId, d.revision, at)) }
                     network.ledger.dropDraft(s.userId, alarmId)
+                    reported(s, key, alarmId, d.revision, deleted = true, outcome) // the tombstone's revision, as an ALARM_DELETE's ACK says it
                     network.shown()
                     return@withContext GroupDelete.Deleted
                 }
@@ -154,5 +167,6 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
 
     private companion object {
         const val REVISION_CONFLICT = "REVISION_CONFLICT"
+        val TAKEN = setOf(Outcome.APPLIED, Outcome.DUPLICATE)
     }
 }
