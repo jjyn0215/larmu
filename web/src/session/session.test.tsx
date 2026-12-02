@@ -7,7 +7,7 @@ import '../test/dom';
 import { SignInError } from './googleSignIn';
 import { useSession } from './SessionProvider';
 
-const signInButton = () => screen.getByRole('button', { name: 'Google로 로그인' });
+const signInButton = () => screen.getByRole('button', { name: 'Google로 계속하기' });
 
 async function signInPage() {
   return screen.findByRole('heading', { level: 1, name: 'Larmu 로그인' });

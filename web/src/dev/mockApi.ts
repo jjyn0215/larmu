@@ -13,7 +13,6 @@ import { browserChannel, browserLocks, browserStore, browserSupportsRinging, RIN
 import { browserNotify, type Notify } from '../ringing/output';
 import type { AudioPort } from '../ringing/sound';
 import type { IdTokenSource } from '../session/googleSignIn';
-import { mockGis } from './mockGis';
 
 type Json = Record<string, unknown>;
 const USER = '00000000-0000-4000-8000-00000000a11c';
@@ -151,6 +150,8 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     // `?mock=new`: this Google account has no Larmu account until the web sign-up (POST /account/enroll).
     if (path === '/account/enroll' && method === 'POST') { enrolled = true; Object.assign(profile, { displayName: String(body.displayName) }); return json(200, profile); }
     if (path === '/sessions/web' && method === 'POST') {
+      const w = window as unknown as { __larmuSignIns?: number };
+      w.__larmuSignIns = (w.__larmuSignIns ?? 0) + 1; // browser tests: one sign-in, one session request
       if (!enrolled) return error(403, 'ENROLLMENT_REQUIRED');
       signedIn = true; return json(201, { userId: USER, deviceId: 'web-1', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' });
     }
@@ -314,13 +315,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
 
   return {
     fetch: fetcher,
-    tokenSource: {
-      prepare() {},
-      googleAccount: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; },
-      // Google Identity Services, mocked (no call to Google): its button signs in like the popup.
-      gis: mockGis(),
-      fromGoogle: async () => { await new Promise((r) => setTimeout(r, 200)); return { idToken: 'mock-id-token', displayName: '지민' }; },
-    },
+    tokenSource: mockGoogle(),
     // No server here: no SSE stream (the plan is read at start, on visibility/online and every 15 minutes).
     ringingEnv: { registration: serverRingerRegistration, startTimer: workerTimer, openEvents: () => () => ({ close: () => {} }),
       locks: browserLocks, channel: browserChannel, openStore: browserStore, supported: browserSupportsRinging,
@@ -328,6 +323,36 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       output: RING_SOUND_AND_NOTIFICATIONS,
       // Browser tests record what would sound or show (`window.__larmuOutput`) instead of playing it.
       ...(ringAt === null ? { audio: webAudio(), notify: typeof Notification === 'undefined' ? null : browserNotify } : recordingOutput()) },
+  };
+}
+
+/**
+ * Google, mocked (no call to Google). Signing in leaves the page and comes back as the real one does — “Google” is a load of
+ * this same path, the answer waiting in sessionStorage — so the way back runs as after Google: a new page, memory gone. The
+ * load keeps the query the page was opened with (the invite page drops it from the address), so this mock comes back too.
+ * `?google=cancel`: back without an account. `?redirect=off`: the page cannot leave (the popup instead, at once).
+ */
+function mockGoogle(): IdTokenSource {
+  const opened = window.location.search;
+  const query = new URLSearchParams(opened);
+  const ANSWER = 'larmu:mockGoogle';
+  const account = { idToken: 'mock-id-token', displayName: '지민' };
+  const later = () => new Promise((r) => setTimeout(r, 200));
+  return {
+    prepare() {},
+    googleAccount: async () => { await later(); return account; },
+    canRedirect: () => query.get('redirect') !== 'off',
+    async redirect() {
+      sessionStorage.setItem(ANSWER, query.get('google') === 'cancel' ? 'none' : 'account');
+      window.location.assign(window.location.pathname + opened);
+      await new Promise(() => {}); // the page is leaving
+    },
+    async redirectResult() {
+      const answer = sessionStorage.getItem(ANSWER);
+      sessionStorage.removeItem(ANSWER);
+      await later();
+      return answer === 'account' ? account : null;
+    },
   };
 }
 

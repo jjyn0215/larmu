@@ -76,9 +76,9 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
   it('signed out: nothing is sent with the token; sign in on the page, then the preview and join', async () => {
     const b = open({ signedIn: false });
     expect(await screen.findByRole('heading', { level: 1, name: '초대' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Google로 계속하기' })).toBeTruthy();
     expect(b.seen.some(withToken)).toBe(false);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
     { const b = await join(); await act(async () => { fireEvent.click(b); }); }
     expect(b.seen.map((r) => r.path).filter((p) => p.startsWith('/invites') || p === '/sessions/web')).toEqual(['/sessions/web', '/invites/preview', '/invites/accept']);
   });
@@ -92,7 +92,7 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
     renderApp({ fetcher: b.fetcher, tokenSource: source });
     await screen.findByRole('heading', { level: 1, name: '초대' });
     expect(window.location.pathname + window.location.search + window.location.hash).toBe('/invite');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
     expect(hrefs).toHaveLength(1);
     expect(hrefs[0]).not.toContain('#');
     expect(hrefs[0]).not.toContain(TOKEN);
@@ -109,8 +109,8 @@ describe('web invite acceptance (user decision 2026-10-23): preview → join; si
 
   it('signed out and new: sign in → create the account → preview → join', async () => {
     const b = open({ signedIn: false, enrolled: false });
-    await screen.findByRole('button', { name: 'Google로 로그인' });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 로그인' })); });
+    await screen.findByRole('button', { name: 'Google로 계속하기' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Google로 계속하기' })); });
     { const b = await screen.findByRole('button', { name: '계정 만들기' }); await act(async () => { fireEvent.click(b); }); }
     { const b = await join(); await act(async () => { fireEvent.click(b); }); }
     expect(b.seen.map((r) => r.path).filter((p) => /^\/(invites|sessions\/web|account\/enroll)/.test(p)))

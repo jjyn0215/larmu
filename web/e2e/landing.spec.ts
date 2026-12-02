@@ -31,14 +31,14 @@ test('“웹에서 일정 관리” → the sign-in page in the site’s languag
   await page.goto('/');
   await page.getByRole('link', { name: '웹에서 일정 관리' }).click();
   await expect(page).toHaveURL(/\/login\?lang=ko$/);
-  await expect(page.getByRole('button', { name: 'Google로 로그인' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Google로 계속하기' })).toBeVisible();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
 
   await page.goto('/en/');
   await expect(page.getByRole('heading', { level: 1, name: 'Set a shared alarm time' })).toBeVisible();
   await page.getByRole('link', { name: 'Manage schedules' }).click();
   await expect(page).toHaveURL(/\/login\?lang=en$/);
-  await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
 });
 
 test('the language link goes to the other language and becomes the app’s language', async ({ page }) => {

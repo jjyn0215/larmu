@@ -13,9 +13,10 @@ import { ringOn } from '../ringing/settings';
 import { forgetAccount, welcomeAccount, type SessionEnding } from './forgetAccount';
 import { isOnline } from '../platform/online';
 import { suggestedDisplayName, validDisplayName } from './displayName';
-import type { GisPort } from './gis';
 import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSource } from './googleSignIn';
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
+import { navigate } from '../router/router';
+import { forgetSignInReturn, rememberSignInReturn, takeSignInReturn } from './signInReturn';
 
 /**
  * `leaving`: the session is over and the page is on its way to the landing (web-simple) — after the browser's data for the
@@ -33,17 +34,19 @@ export interface SessionValue {
   api: ApiClient;
   /** Changes when the signed-in account changes: pages keyed on it drop everything they loaded for the old account. */
   accountKey: string;
-  /** Sign-in in progress (popup open or session request running). */
+  /** Sign-in in progress (on the way to Google, the popup open, or the session request running). */
   busy: boolean;
+  /** This page load is the way back from Google's sign-in: the session is being made (“signing in”, not “checking”). */
+  arriving: boolean;
   /** Why the last sign-in did not finish (shown on the login page), or a note such as “signed out”. */
   notice: StringKey | null;
   prepareSignIn(): void;
-  /** Firebase's popup (GIS's fallback). */
+  /**
+   * Sign in with Google (user decision 2026-12-02): the page leaves for Google's sign-in and comes back (redirect), or —
+   * where that cannot work (the auth domain is another host, no sessionStorage) — Firebase's popup. Nothing happens when
+   * this browser is signed in already. False: not signed in (yet: the page is leaving), see [notice].
+   */
   signIn(): Promise<boolean>;
-  /** Google Identity Services for the sign-in pages (button and One Tap); null: the popup button only. */
-  gis: GisPort | null;
-  /** A credential from GIS: this page's nonce, then the same exchange as the popup's. */
-  signInWithGoogle(credential: string): Promise<boolean>;
   signOut(): Promise<void>;
   /** After a preferences change (zone, format) or to pick up a new display name. */
   reloadProfile(): Promise<void>;
@@ -145,6 +148,8 @@ const FAILURE_NOTICE: Record<SignInError['reason'], StringKey | null> = {
   unavailable: 'web.signInUnavailable',
   failed: 'web.signInFailed',
 };
+/** Back from Google without an account (the person went back or said no): the page says so in one line. */
+const RETURN_NOTICE: Record<SignInError['reason'], StringKey | null> = { ...FAILURE_NOTICE, cancelled: 'web.signInCancelled' };
 
 export interface SessionProviderProps {
   children: ReactNode;
@@ -177,8 +182,11 @@ const browserSessionChannel = (): ChannelLike | null =>
 /**
  * W1 web session: Google (Firebase JS) → fresh ID token → `POST /sessions/web` → HttpOnly cookie set by the server, CSRF
  * token kept in the client's memory. The web stores no token. On start the cookie session is probed with
- * `GET /sessions/csrf` + `GET /account/profile`. A 401 later asks the user to sign in again in a dialog (a popup needs their
- * click); the request is repeated once with the same Idempotency-Key only if the same account comes back.
+ * `GET /sessions/csrf` + `GET /account/profile`.
+ * Signing in leaves the page for Google's own sign-in and comes back (user decision 2026-12-02; the popup where it cannot,
+ * googleSignIn.ts). The checks made in the middle of a signed-in page keep the popup, so that the page keeps what it holds: a
+ * 401 later asks the user to sign in again in a dialog (a popup needs their click) and repeats the waiting requests once with
+ * the same Idempotency-Key only if the same account comes back; the recent sign-in before export or deletion keeps its step.
  */
 export function SessionProvider({ children, fetch: givenFetch, tokenSource: givenSource, sessionChannel, leave }: SessionProviderProps) {
   const { t, lang } = useI18n();
@@ -240,6 +248,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const deletionOpen = useRef(false);
 
   const source = useMemo(() => givenSource ?? firebaseIdTokenSource(), [givenSource]);
+  /** This page load comes back from Google's sign-in (signInReturn.ts; taken before any page renders: the invite token). */
+  const [returned] = useState(() => { const r = takeSignInReturn(); return r && source.redirectResult ? r : null; });
+  const [arriving, setArriving] = useState(returned !== null);
   // 401 while signed in: one dialog for every request waiting on it; while checking or signed out a 401 is just the answer.
   const relogin = useCallback((error: { code?: string; reason?: string | null } | undefined): Promise<boolean> => {
     if (stateRef.current.status === 'signedIn' && isReplaced(error) && !deleted.current) {
@@ -267,7 +278,6 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    * at once when the person ended it here, after one dialog saying [why] when it ended elsewhere.
    */
   const endHere = useRef((why: StringKey | null, ending: SessionEnding) => {
-    source.gis?.disableAutoSelect(); // Google must not sign this browser straight back in
     const current = stateRef.current;
     const userId = current.status === 'signedIn' ? current.profile.userId : null;
     api.clearSession();
@@ -320,12 +330,18 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       if (profile.ok) {
         setAccountKey(profile.value.userId);
         setState({ status: 'signedIn', profile: profile.value });
+        if (returned) {
+          // Back from Google, but this browser is signed in already (another tab meanwhile): nothing is sent; Firebase's
+          // result is read only to be dropped.
+          void source.redirectResult?.().catch(() => null);
+          setArriving(false);
+        }
       } else {
         setState({ status: 'signedOut' });
       }
     })();
     return () => { live = false; };
-  }, [api, loadProfile]);
+  }, [api, loadProfile, returned, source]);
 
   /** After the session answer: the profile must be the same account. */
   const finishSignIn = useCallback(async (session: WebSession): Promise<Exchanged> => {
@@ -336,15 +352,16 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   /**
    * Google → session → profile once. Returns the profile, the sign-up step (no Larmu account yet), or the notice to show.
-   * [account]: the popup by default, or a GIS credential already turned into a Firebase ID token.
+   * [account]: the popup by default, or the account back from Google's page; [notices]: what a failure shows.
    */
-  const exchangeOnce = useCallback(async (account: () => Promise<GoogleAccount> = () => source.googleAccount()): Promise<Exchanged> => {
+  const exchangeOnce = useCallback(async (account: () => Promise<GoogleAccount> = () => source.googleAccount(),
+    notices = FAILURE_NOTICE): Promise<Exchanged> => {
     let idToken: string;
     let googleName: string | null;
     try {
       ({ idToken, displayName: googleName } = await account());
     } catch (error) {
-      return { notice: error instanceof SignInError ? FAILURE_NOTICE[error.reason] : 'web.signInFailed' };
+      return { notice: error instanceof SignInError ? notices[error.reason] : 'web.signInFailed' };
     }
     const session = await api.signIn(idToken, sentBrowserName());
     if (!session.ok) {
@@ -356,20 +373,20 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [api, finishSignIn, source]);
 
   /** The exchange: its own requests do not ask to sign in again (`/sessions/web`, the profile with `relogin: false`). */
-  const exchange = useCallback(async (account?: () => Promise<GoogleAccount>): Promise<Exchanged> => {
+  const exchange = useCallback(async (account?: () => Promise<GoogleAccount>, notices?: typeof FAILURE_NOTICE): Promise<Exchanged> => {
     if (!isOnline()) return { notice: 'offline.login' };
-    return exchangeOnce(account);
+    return exchangeOnce(account, notices);
   }, [exchangeOnce]);
 
-  /** One sign-in at a time: a key press while busy, One Tap and the button at once (Gemini review). */
+  /** One sign-in at a time: a key press while busy, the way back while a press is answered (Gemini review). */
   const signingIn = useRef(false);
-  const signInWith = useCallback(async (account?: () => Promise<GoogleAccount>) => {
+  const signInWith = useCallback(async (account?: () => Promise<GoogleAccount>, notices?: typeof FAILURE_NOTICE) => {
     if (signingIn.current) return false;
     signingIn.current = true;
     setBusy(true);
     setNotice(null);
     try {
-      const result = await exchange(account);
+      const result = await exchange(account, notices);
       if ('profile' in result) {
         setAccountKey(result.profile.userId);
         setReplaced(result.replaced ?? null);
@@ -389,16 +406,73 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setBusy(false);
     }
   }, [exchange]);
-  const signIn = useCallback(() => signInWith(), [signInWith]);
-  const gis = source.gis ?? null;
-  const signInWithGoogle = useCallback(async (credential: string) => {
-    // A second credential while one is being used (One Tap and the button, a double press) is dropped quietly: one
-    // POST /sessions/web. Otherwise only a credential made for this page (its nonce, once) signs in (gis.ts).
+  /** On the way to Google (whole page): the browser's back button may bring this very page back from its cache. */
+  const leavingForGoogle = useRef(false);
+  const signIn = useCallback(async () => {
+    if (stateRef.current.status === 'signedIn') return true;
+    // The popup where the page cannot leave and come back (it opens inside this click: nothing is awaited before it).
+    if (!source.redirect || !source.canRedirect?.()) return signInWith();
     if (signingIn.current) return false;
-    const fromGoogle = source.fromGoogle;
-    if (!gis || !fromGoogle || !(await gis.takeNonce(credential))) { setNotice('web.signInFailed'); return false; }
-    return signInWith(() => fromGoogle(credential));
-  }, [gis, signInWith, source]);
+    if (!isOnline()) { setNotice('offline.login'); return false; }
+    signingIn.current = true;
+    setBusy(true);
+    setNotice(null);
+    const stay = (why: StringKey | null) => {
+      leavingForGoogle.current = false;
+      forgetSignInReturn();
+      signingIn.current = false;
+      setBusy(false);
+      setNotice(why);
+    };
+    // Signed in meanwhile (another tab or window of this browser): nowhere to go.
+    if (await api.refreshCsrf()) {
+      const profile = await loadOwnProfile();
+      if (profile.ok) {
+        stay(null);
+        setAccountKey(profile.value.userId);
+        setState({ status: 'signedIn', profile: profile.value });
+        return true;
+      }
+    }
+    if (!rememberSignInReturn()) { stay('web.signInFailed'); return false; }
+    leavingForGoogle.current = true;
+    try {
+      await source.redirect(); // the page is leaving; this returns only when it could not
+      return false;
+    } catch (error) {
+      stay(error instanceof SignInError ? FAILURE_NOTICE[error.reason] : 'web.signInFailed');
+      return false;
+    }
+  }, [api, loadOwnProfile, signInWith, source]);
+  useEffect(() => {
+    const shown = (event: PageTransitionEvent) => {
+      if (!event.persisted || !leavingForGoogle.current) return;
+      // Back from Google's page by the back button, this page restored as it was: not on the way any more.
+      leavingForGoogle.current = false;
+      forgetSignInReturn();
+      signingIn.current = false;
+      setBusy(false);
+      setNotice('web.signInCancelled');
+    };
+    window.addEventListener('pageshow', shown);
+    return () => window.removeEventListener('pageshow', shown);
+  }, []);
+  /**
+   * The way back from Google (once per page load, StrictMode's second effect run included): the page's address, then
+   * Firebase's result → `POST /sessions/web` once, as a press would. Nothing back: the sign-in page again, with one line.
+   */
+  const handledReturn = useRef(false);
+  useEffect(() => {
+    const back = source.redirectResult;
+    if (!returned || !back || handledReturn.current || state.status !== 'signedOut') return;
+    handledReturn.current = true;
+    if (window.location.pathname + window.location.search !== returned.path) navigate(returned.path, { replace: true });
+    void signInWith(async () => {
+      const account = await back();
+      if (!account) throw new SignInError('cancelled');
+      return account;
+    }, RETURN_NOTICE).finally(() => setArriving(false));
+  }, [returned, signInWith, source, state.status]);
 
   const sessionEnded = useCallback((reason: string | undefined) => {
     if (stateRef.current.status !== 'signedIn' || deleted.current) return;
@@ -585,10 +659,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const dismissReplaced = useCallback(() => setReplaced(null), []);
 
-  const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, gis, signInWithGoogle, signOut, reloadProfile, confirmIdentity,
+  const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
     signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced,
     dismissReplaced, accessExpired }),
-  [state, api, accountKey, busy, notice, prepareSignIn, signIn, gis, signInWithGoogle, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
+  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
     deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced, accessExpired]);
 
   return (

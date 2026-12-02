@@ -523,7 +523,60 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - **웹 빌드**: release worktree에서 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app pnpm -C web build`로 빌드한다. 셸 환경변수가 `web/.env.local` 값보다 우선한다. 로컬 개발의 `.env.local`은 그대로 둔다.
   - 로컬에서 auth 도메인을 `localhost:<port>`로 시험하려면 `VITE_FIREBASE_AUTH_UPSTREAM`을 함께 준다. 그러면 dev 서버와 preview도 같은 경로를 프록시한다(`web/vite.config.ts`). 그 출처의 `/__/auth/handler`는 승인된 리디렉션 URI에 있어야 한다.
 
-### Google Identity Services (GIS) — 로그인 버튼과 One Tap (2026-12-02)
+### 로그인 방식 — Google로 갔다가 돌아오기(리디렉션) (2026-12-02, 브랜치 `web-redirect`, 배포 전)
+
+사용자 결정(2026-12-02)으로 GIS 위젯(Google 버튼 iframe·One Tap)을 걷어냈다. 이제 우리 버튼 “Google로 계속하기”를 누르면 페이지 전체가 Google 로그인으로 넘어갔다가 돌아온다(Firebase `signInWithRedirect`). 운영의 GIS는 아래 “이전: Google Identity Services” 절에 남겨 둔다. 이 브랜치를 배포하면 그 절은 지난 기록이 된다.
+
+- **흐름**
+  1. 누르면 이 탭의 sessionStorage(`larmu:signInReturn`)에 돌아올 주소와 초대 토큰을 적는다. 그리고 `larmu.app/__/auth/handler`를 거쳐 Google로 간다.
+  2. Google에서 고른 계정으로 돌아오면 그 기록을 한 번만 꺼내고 바로 지운다. 화면에는 “로그인하는 중…”이 보인다.
+  3. `getRedirectResult`로 Firebase ID 토큰을 읽고 Firebase를 로그아웃한다. 이어서 `POST /sessions/web`을 한 번 보낸다. 계정이 없으면 예전처럼 가입 단계로 간다.
+- **중복 막기**
+  - 돌아온 결과는 페이지당 한 번만 읽는다. 개발 모드의 StrictMode처럼 effect가 두 번 돌아도 같다. 새로 고치면 기록이 이미 없으니 다시 보내지 않는다.
+  - 누를 때 이미 로그인돼 있으면(다른 탭) 떠나지 않는다. 쿠키 세션을 먼저 확인한다.
+  - 돌아왔을 때 이미 로그인돼 있으면 결과는 버리고 아무것도 보내지 않는다.
+- **취소·실패**
+  - Google에서 뒤로 오거나 동의하지 않으면 원래 화면에 “로그인을 마치지 않았어요.”가 한 줄 나온다.
+  - 브라우저 캐시(bfcache)로 이 페이지가 되살아나도 같다(`pageshow`).
+  - Firebase 오류는 예전과 같은 문구(“로그인하지 못했어요…”, 연결 필요)다.
+  - 15분이 지난 기록은 쓰지 않는다. Google 화면에 둔 탭을 나중에 다시 연 경우다.
+- **초대 링크**
+  - `/invite#<token>`의 토큰은 원래대로 첫 렌더에서 주소창에서 빠져 메모리에만 있다. Firebase가 `location.href`를 핸들러에 `redirectUrl`로 보내기 때문이다.
+  - 왕복하는 동안만 이 탭의 sessionStorage에 둔다. 돌아오면 메모리로 옮기고 지운다. URL·서버 로그·Google에는 가지 않는다.
+- **팝업은 대체로만 남긴다**
+  - auth 도메인이 지금 페이지의 호스트와 다르면 팝업을 쓴다. 예: Tailscale `http://100.89.229.73`, `/__/auth` 프록시 없는 로컬. 이때 돌아오는 길이 다른 사이트 저장소를 읽어야 해서 서드파티 저장소 차단에 막히기 때문이다.
+  - sessionStorage를 쓸 수 없을 때도 팝업이다. 팝업은 누른 그 클릭 안에서 바로 연다.
+- **재인증은 팝업 유지**: “다시 로그인”(401 대화상자)과 내보내기·계정 삭제 전 재확인(`POST /sessions/reauth`)은 페이지 한가운데에서 하는 확인이다.
+  - 401 대화상자는 기다리는 요청을 같은 Idempotency-Key로 다시 보내야 한다. 재확인은 열려 있는 내보내기·삭제 단계를 이어 가야 한다. 리디렉션하면 둘 다 잃는다.
+  - 그래서 둘 다 팝업이다. auth 도메인이 같은 출처라 팝업도 퍼스트파티다.
+  - 규칙은 하나다. 잃을 것이 없는 로그인 화면은 페이지 전체로 가고, 작업 중인 화면은 제자리에서 확인한다.
+- **브라우저별 근거**: Firebase [리디렉션 권장안](https://firebase.google.com/docs/auth/web/redirect-best-practices) 3번(자체 도메인에서 `/__/auth` 프록시)을 따른다.
+  - **Safari(ITP)**: 돌아온 뒤 Firebase는 auth 도메인의 숨은 iframe(`/__/auth/iframe`)으로 결과를 읽는다. auth 도메인이 `larmu.app` 자신이라 이 iframe은 같은 출처(퍼스트파티)다. 그래서 ITP의 서드파티 저장소 분리·차단을 받지 않는다. auth 도메인이 `firebaseapp.com`이던 때는 바로 이 부분이 막힌다.
+  - **Chrome 서드파티 쿠키 차단, Firefox 전체 쿠키 보호**: 같은 이유로 영향이 없다. 우리 세션 쿠키(`__Host-la_session`)도 퍼스트파티다.
+  - **모바일 브라우저**: iOS Safari·Chrome, Android Chrome·삼성 인터넷은 같은 탭에서 이동했다 돌아온다. 팝업 차단과 무관하고, 새 탭이 생기지 않는다. Firebase는 모바일·Safari에서 iframe을 미리 띄운다(`_shouldInitProactively`). 이것도 같은 출처다.
+  - **인앱 브라우저**: 카카오톡·인스타그램·페이스북·라인·네이버 앱 등의 웹뷰가 여기에 해당한다. **Google이 임베디드 웹뷰의 OAuth를 막는다**([`disallowed_useragent`](https://developers.google.com/identity/protocols/oauth2/policies#browsers)). 리디렉션이든 팝업이든 Google 화면에서 거부된다. 우리 쪽에서 고칠 수 없으니 외부 브라우저에서 열도록 안내해야 한다(남은 일).
+    - Android에서 앱이 설치돼 있으면 초대 링크(`/invite`)는 App Links로 앱이 연다.
+    - iOS의 SFSafariViewController나 Chrome Custom Tabs처럼 시스템 브라우저를 쓰는 인앱 보기는 Google이 허용한다.
+  - **sessionStorage**: 탭마다 따로라서 같은 탭의 왕복에만 쓰인다. 사생활 보호 모드에서도 탭 안에서는 유지된다. 쓸 수 없으면 팝업이다.
+- **저장되는 것**: 왕복 동안만 이 탭의 sessionStorage에 두 가지가 있고, 돌아오면 둘 다 지워진다.
+  - 우리 기록(주소, 초대 토큰, 시각)
+  - Firebase의 “리디렉션 진행 중” 표시(`firebase:pendingRedirect:…`)
+  - 사용자·토큰은 예전처럼 메모리에만 있고 읽은 즉시 로그아웃한다.
+- **CSP·Referrer**: GIS용으로 더했던 `accounts.google.com/gsi/*`(script·style·connect·frame)를 Caddyfile에서 뺐다. `Referrer-Policy`와 `app.html`의 referrer meta는 `no-referrer`로 되돌렸다. GIS만 referrer로 출처를 확인했고, Firebase는 확인하지 않는다(예전 팝업 운영과 같다). 남은 외부 출처는 예전 팝업과 같다.
+  - `apis.google.com`: Firebase의 gapi
+  - auth 도메인 frame
+  - Identity Toolkit·Secure Token
+  - 이렇게 해서 GIS 인라인 스타일 CSP 콘솔 오류 4건도 없어진다(운영 기록 (9)의 남은 것).
+- **빌드·설정**:
+  - `VITE_GOOGLE_CLIENT_ID`는 더 쓰지 않는다. 운영 빌드는 `VITE_FIREBASE_AUTH_DOMAIN=larmu.app` 하나만 필요하다.
+  - `.env`의 `LARMU_FIREBASE_AUTH_DOMAIN=larmu.app`과 `LARMU_FIREBASE_AUTH_UPSTREAM`은 그대로 쓴다. 콘솔 설정도 그대로다. 리디렉션 URI `https://larmu.app/__/auth/handler`와 Firebase 승인 도메인 `larmu.app`은 2026-12-02에 확인했다.
+  - 콘솔의 JavaScript 원본 `https://larmu.app`은 GIS용이었으니 남겨도 해가 없다.
+- **개발과 e2e**: `?mock=` 개발 서버의 “Google”은 같은 주소를 다시 여는 것이다(`dev/mockApi.ts` `mockGoogle`). 답은 sessionStorage에 둔다.
+  - 그래서 돌아오는 길은 실제처럼 새 페이지에서 돈다. 메모리가 없어진 상태라 초대 토큰 복원도 함께 시험된다.
+  - `?google=cancel`은 계정 없이 돌아오기, `?redirect=off`는 팝업 대체를 흉내 낸다.
+
+### 이전: Google Identity Services (GIS) — 로그인 버튼과 One Tap (2026-12-02, 운영 중)
+
 
 로그인 화면(초대 페이지의 로그인 포함)은 이제 Firebase 팝업 창 대신 Google이 그리는 “Google로 로그인” 버튼과 One Tap을 쓴다.
 
@@ -563,7 +616,7 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
   - 승인된 리디렉션 URI: `https://larmu.app/__/auth/handler` 추가
   - 기존 `https://letsalarm-dev.firebaseapp.com/__/auth/handler`는 되돌리기용으로 남긴다.
 - [x] (c) (2026-12-02 확인: 승인 도메인에 있음) Firebase 콘솔 → Authentication → 설정 → 승인된 도메인: `larmu.app`이 있는지 확인한다. 없으면 추가한다.
-- [x] (d) (2026-12-02 확인: 운영에서 GIS 버튼이 그려짐) GIS: 같은 Web client의 승인된 JavaScript 원본에 `https://larmu.app`이 있는지 확인한다(사용자가 2026-12-02에 추가함). GIS 버튼과 One Tap(FedCM 포함)에는 리디렉션 URI가 필요 없다. 콘솔에서 FedCM을 따로 켤 것도 없다.
+- [x] (d) (2026-12-02 확인: 운영에서 GIS 버튼이 그려짐. 리디렉션 방식(`web-redirect`)에서는 필요 없음, 남겨도 해가 없다) GIS: 같은 Web client의 승인된 JavaScript 원본에 `https://larmu.app`이 있는지 확인한다(사용자가 2026-12-02에 추가함). GIS 버튼과 One Tap(FedCM 포함)에는 리디렉션 URI가 필요 없다. 콘솔에서 FedCM을 따로 켤 것도 없다.
   - 로컬에서 실제 GIS를 시험하려면 그 출처(예: `http://localhost:5173`)를 JavaScript 원본에 더한다. 모의 개발 서버에는 필요 없다.
   - 브랜딩 (a)의 앱 이름과 로고는 One Tap과 버튼의 계정 선택 화면에도 쓰인다.
 

@@ -22,7 +22,7 @@ describe('/login', () => {
   it('signed out: the Google sign-in page at its own address', async () => {
     window.history.replaceState(null, '', '/login');
     renderApp({ fetcher: backend({ signedIn: false }).fetcher });
-    expect(await screen.findByRole('button', { name: 'Google로 로그인' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Google로 계속하기' })).toBeTruthy();
     expect(window.location.pathname).toBe('/login');
     expect(document.title).toBe('Larmu 로그인');
   });
@@ -47,7 +47,7 @@ describe('/login', () => {
   it('signing in from it goes to the schedules', async () => {
     window.history.replaceState(null, '', '/login');
     renderApp({ fetcher: backend({ signedIn: false }).fetcher });
-    const google = await screen.findByRole('button', { name: 'Google로 로그인' });
+    const google = await screen.findByRole('button', { name: 'Google로 계속하기' });
     await act(async () => { fireEvent.click(google); });
     await waitFor(() => expect(window.location.pathname).toBe('/schedules'));
   });
