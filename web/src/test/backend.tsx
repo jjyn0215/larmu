@@ -27,13 +27,13 @@ export const profile = (userId = USER_ID, name = '지민') => ({
 
 export const errorBody = (code: string, extra: Record<string, unknown> = {}) => ({ code, messageKey: `error.${code}`, requestId: 'r-1', ...extra });
 
-export function alarm(id: string, o: { title?: string; time?: string; days?: number; zone?: string; enabled?: boolean; groupId?: string; optedIn?: boolean; rev?: string; canEdit?: boolean; by?: string;
+export function alarm(id: string, o: { title?: string; time?: string; days?: number; zone?: string; enabled?: boolean; groupId?: string; optedIn?: boolean; rev?: string; canEdit?: boolean; by?: string; startDate?: string;
   allowRemoteDismiss?: boolean; allowRemoteSnooze?: boolean; dismissScope?: string } = {}) {
   return {
     definition: {
       alarmId: id, scope: o.groupId ? 'GROUP' : 'PERSONAL', ownerUserId: o.groupId ? undefined : USER_ID, groupId: o.groupId, title: o.title ?? 'Wake', revision: o.rev ?? '12',
       schedule: { scheduleVersion: '1', effectiveAt: '2026-10-01T00:00:00Z', localTime: o.time ?? '07:00', weekdays: o.days ?? 31, zoneId: o.zone ?? 'Asia/Seoul',
-        startDate: '2026-10-01', enabled: o.enabled ?? true },
+        startDate: o.startDate ?? '2026-10-01', enabled: o.enabled ?? true },
       updatedAt: '2026-10-20T00:00:00Z', ...(o.by ? { updatedByDisplayName: o.by } : {}),
     },
     participation: { alarmId: id, userId: USER_ID, optedIn: o.optedIn ?? true, revision: '1', snoozeMinutes: 5, dismissScope: o.dismissScope ?? 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES',

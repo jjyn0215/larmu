@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { alarm, backend, errorBody, group, GROUP_ID, planItem, renderApp, type BackendOptions } from '../test/backend';
 import '../test/dom';
 
@@ -74,6 +74,31 @@ describe('W2 schedules table (server projection only)', () => {
     expect(patch.headers['Idempotency-Key']).toMatch(/^[A-Za-z0-9._:-]{8,128}$/);
     expect(await screen.findByText('껐어요')).toBeTruthy();
     expect(screen.getByRole('switch', { name: '출근 준비 켜기' }).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('DI-05: a one-time alarm whose time went by shows off; switched on, it moves to tomorrow in its zone (its 07:00 passed today)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T09:00:00Z')); // 18:00 on 2 December in Seoul
+    try {
+      const once = alarm(A1, { title: '한 번 알람', days: 0, startDate: '2026-12-01' });
+      const b = backend({
+        alarms: [once, alarm(A3, { title: '내일 한 번', days: 0, startDate: '2026-12-03' })], groups: [group('OWNER')], plan: () => [], devices: () => [],
+        handle: (s) => (s.method === 'PATCH' ? { body: alarm(A1, { title: '한 번 알람', days: 0, startDate: '2026-12-03', rev: '13' }) } : undefined),
+      });
+      window.history.replaceState(null, '', '/schedules');
+      renderApp({ fetcher: b.fetcher });
+      await screen.findByRole('table');
+      expect(screen.getByRole('switch', { name: '한 번 알람 켜기' }).getAttribute('aria-checked')).toBe('false');
+      expect(row('한 번 알람').textContent).toContain('꺼짐');
+      expect(row('한 번 알람').className).toContain('dim');
+      expect(screen.getByRole('switch', { name: '내일 한 번 켜기' }).getAttribute('aria-checked')).toBe('true');
+      await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '한 번 알람 켜기' })); });
+      const patch = await waitFor(() => { const p = b.seen.find((r) => r.method === 'PATCH'); expect(p).toBeDefined(); return p!; });
+      expect(patch.body).toEqual({ title: '한 번 알람', schedule: { localTime: '07:00', weekdays: 0, zoneId: 'Asia/Seoul', startDate: '2026-12-03', enabled: true }, baseRevision: '12' });
+      await waitFor(() => expect(screen.getByRole('switch', { name: '한 번 알람 켜기' }).getAttribute('aria-checked')).toBe('true'));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offline: no write is sent, the user is told', async () => {

@@ -11,6 +11,7 @@ import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
 import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
+import { shownOn } from './once';
 import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
 import type { Formats } from './format';
 import { deviceName } from '../devices/deviceName';
@@ -159,7 +160,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
       {alarm ? (
         <PeekProp icon="users" label={t(isPersonal(alarm) ? 'sw.on' : 'sw.join')}>
           {isPersonal(alarm)
-            ? <Switch checked={alarm.definition.schedule.enabled} disabled={!canEdit || !online} label={`${alarm.definition.title} ${t('sw.on')}`} onChange={onToggleEnabled} />
+            ? <Switch checked={shownOn(alarm, Date.now())} disabled={!canEdit || !online} label={`${alarm.definition.title} ${t('sw.on')}`} onChange={onToggleEnabled} />
             : <Switch checked={participationOf(alarm).optedIn} disabled={!online || partBusy} aria-busy={partBusy || undefined}
                 label={`${alarm.definition.title} ${t('sw.join')}`} onChange={onJoin} />}
         </PeekProp>

@@ -17,6 +17,7 @@ import { useParticipationActions } from '../participation/participation';
 import { useProfile, useSession } from '../session/SessionProvider';
 import type { Conflict } from './ConflictDialog';
 import { blankContent, contentOf, ruleOf, sameContent, type Content } from './content';
+import { onAgain } from './once';
 import { nextByAlarm, useAlarmDevices, useLoad, useScheduleData } from './data';
 import { addDays, isoDayOf, makeFormats } from './format';
 import type { PeekEdit } from './SchedulePeek';
@@ -218,9 +219,10 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
     if (updated) upsert(updated);
   };
 
+  // On: a one-time alarm whose time went by (shown off, DI-05) moves to today or tomorrow, so on means it rings.
   const toggle = (alarm: Alarm, on: boolean) => {
     const base = contentOf(alarm);
-    void write(alarm, base, alarm.definition.revision, { ...base, enabled: on }, on);
+    void write(alarm, base, alarm.definition.revision, on ? onAgain(base, Date.now()) : { ...base, enabled: false }, on);
   };
 
   const savePeek = () => {
@@ -297,7 +299,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   const empty = alarms !== null && alarms.length === 0;
   const rowsProps = {
     alarms: alarms ?? [], groups, next, planStatus: data.plan.status, devices: deviceState.devices, f, selected: peek, onOpen: openPeek,
-    onToggle: toggle, onJoin: (a: Alarm, on: boolean) => { void join(a, on); }, busy: part.busy,
+    onToggle: toggle, onJoin: (a: Alarm, on: boolean) => { void join(a, on); }, busy: part.busy, now,
   };
 
   return (
