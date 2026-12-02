@@ -185,17 +185,17 @@ class AlarmActivity : ComponentActivity() {
                                 ring.occurrenceId,
                                 if (canSnooze) ({
                                     val minutes = chosenMinutes[ring.occurrenceId] ?: ring.snoozeMinutes
-                                    act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE, minutes) }
+                                    act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, ActionType.SNOOZE, minutes) }
                                 }) else null,
-                                { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.DISMISS) } },
+                                { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, ActionType.DISMISS) } },
                             )
                         }
                     }
                     LarmuRoot {
                         RingScreen(
                             items, locked,
-                            onDismiss = { act(it, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.DISMISS) } },
-                            onSnooze = { ring, minutes -> act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE, minutes) } },
+                            onDismiss = { act(it, feedback?.dismissed, feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, it.occurrenceId, ActionType.DISMISS) } },
+                            onSnooze = { ring, minutes -> act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, ActionType.SNOOZE, minutes) } },
                             notice = notice,
                             snoozeSteps = Participation.SNOOZE_STEPS,
                             onSnoozeMinutes = { ring, minutes -> chosenMinutes[ring.occurrenceId] = minutes },

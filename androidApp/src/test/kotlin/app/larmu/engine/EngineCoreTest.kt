@@ -303,6 +303,27 @@ class EngineCoreTest {
         assertIs<ActionResult.Rejected>(rig.core.dismissHere(today), "once")
     }
 
+    /**
+     * Dismissed on another of my devices (2026-12-02 on a phone): the server's MEMBER_STATE_CHANGED — NORMAL, as no execution
+     * report says this phone rings — is applied at once and the ring here ends, closed: not this device's own dismissal, so
+     * nothing is queued to send from here.
+     */
+    @Test fun aDismissOnAnotherOfMyDevicesStopsTheRingHere() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today)
+        assertTrue(today in rig.ringing.active)
+        at("2026-10-20T07:00:06")
+        val dismissed = OwnState(OwnKind.DISMISSED, null, 0, 0, 1, kst("2026-10-20T07:00:06"), "other-device")
+        assertEquals(Outcome.APPLIED, rig.core.applyServerEvent(today, MemberEvent.ServerState("e1", null, dismissed, rig.clock.now))!!.outcome)
+        assertTrue(rig.ringing.active.isEmpty(), "it stops here")
+        assertEquals(today to StopReason.CLOSED, rig.ringing.stopped.last())
+        assertEquals(MemberStatus.DISMISSED, member(today)!!.status(rig.clock.now))
+        assertEquals(0, rig.ledger.outboxCount(rig.session().ns, "PENDING"), "nothing to send from here")
+        assertTrue(today !in rig.os.armed.keys)
+    }
+
     @Test fun dismissingHereBeforeTheFirstUnlockMergesWithoutAnUpload() {
         val alarm = create()
         val today = occ(alarm, "2026-10-20T07:00")

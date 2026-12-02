@@ -97,12 +97,9 @@ import app.larmu.ui.resources.draft_rejected
 import app.larmu.ui.resources.edit_groupMine
 import app.larmu.ui.resources.edit_join
 import app.larmu.ui.resources.edit_joinSub
-import app.larmu.ui.resources.edit_kind
 import app.larmu.ui.resources.edit_optOutRevokes
 import app.larmu.ui.resources.edit_title
 import app.larmu.ui.resources.edit_who
-import app.larmu.ui.resources.filter_group
-import app.larmu.ui.resources.filter_personal
 import app.larmu.ui.resources.scope_desc
 import app.larmu.ui.resources.scope_dismiss
 import app.larmu.ui.resources.scope_groupMeans
@@ -174,16 +171,15 @@ fun GroupEditorScreen(alarmId: String, item: AlarmItem?, onClose: () -> Unit, on
         val draft = if (alarm != null && mine != null) remember(alarm, mine, plan, editing) { if (editing) plan!!.copy(style = mine.style, snoozeMinutes = mine.snoozeMinutes) else alarm.asDraft(mine) } else listed
         if (draft != null) {
             val rule = remember(draft, planStart, wall.now, editing, alarm) { if (editing) draft.rule(wall.now, planStart) else alarm?.rule ?: draft.rule(wall.now) }
-            SkyFollows(draft.minuteOfDay)
             val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues(LocalDensity.current).calculateBottomPadding()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = Dimens.gutter, end = Dimens.gutter, bottom = bottom + 32.dp)) {
                 if (alarm != null && mine != null) DraftNotes(alarm, kept, offlineAdmin = admin && !online, onDrop = model::dropDraft)
-                // The dial's kind by the role alone (an Admin's turns, a member's only shows): it must not change as the alarm comes
-                // in, or the time would be swapped for another node mid-change. Changes wait for the schedule (updateSchedule needs it).
+                // The time's kind by the role alone (an Admin's has wheels, a member's face only shows it): it must not change as the
+                // alarm comes in, or the time would be swapped for another node mid-change. Changes wait for the schedule (updateSchedule needs it).
                 TimeSection(draft, rule, model::updateSchedule, locked = !admin)
                 if (alarm != null && mine != null) {
                     DaysSection(draft, model::updateSchedule, locked = !editing)
-                    NameAndZone(draft, model::updateSchedule, locked = !editing) { zones = true }
+                    NameAndZone(draft, rule, model::updateSchedule, locked = !editing) { zones = true }
                     GroupKindSection(alarm)
                     NextSection(draft, rule)
                     SoundSection(draft) { change -> val d = change(draft); model.update { it.copy(style = d.style, snoozeMinutes = d.snoozeMinutes) } }
@@ -240,11 +236,9 @@ private fun GroupAlarmEdit.asDraft(mine: MySettings) = Draft(alarmId, title, rul
 @Composable
 private fun GroupKindSection(alarm: GroupAlarmEdit) {
     Column(Modifier.padding(top = Dimens.section)) {
+        // The group by name; no disabled 개인 | 그룹 switch repeating that it is a group's (2026-12-02).
         SectionHeader(stringResource(Res.string.edit_who))
-        val kind = stringResource(Res.string.edit_kind)
-        LarmuSegmented(listOf(stringResource(Res.string.filter_personal), stringResource(Res.string.filter_group)), 1, {},
-            Modifier.fillMaxWidth().semantics { contentDescription = kind }, enabled = { false })
-        alarm.groupName.takeIf { it.isNotBlank() }?.let { MetaText(it, Modifier.padding(start = 4.dp, top = 10.dp), icon = LarmuIcons.users) }
+        alarm.groupName.takeIf { it.isNotBlank() }?.let { MetaText(it, Modifier.padding(start = 4.dp), icon = LarmuIcons.users) }
     }
 }
 

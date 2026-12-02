@@ -135,9 +135,10 @@ class GroupScheduleUiTest {
         onNode(hasSetTextAction() and hasContentDescription("이름")).performScrollTo().performTextReplacement(text)
         waitForIdle()
     }
+    /** The radio buttons that choose a kind or a group (not the repeat's quick picks). */
     private fun SkikoComposeUiTest.radios() =
         onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton), useUnmergedTree = false).fetchSemanticsNodes()
-            .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() }
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.Text)?.joinToString() } - setOf("한 번", "매일", "평일", "주말")
     private fun SkikoComposeUiTest.editable() = onAllNodes(hasSetTextAction() and hasContentDescription("이름")).fetchSemanticsNodes().isNotEmpty()
     private fun SkikoComposeUiTest.nameEnabled() =
         onNode(hasSetTextAction() and hasContentDescription("이름")).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) == null
@@ -157,7 +158,8 @@ class GroupScheduleUiTest {
             assertFalse(has("울림 방식") || has("울릴 기기"), "nobody joined it yet: nothing rings here")
             name("가족 기상")
             save()
-            assertEquals(listOf(Triple<String?, String, DraftContent>(null, familyId, DraftContent("가족 기상", ScheduleRule(LocalTime(7, 0), WEEKDAYS, "UTC", LocalDate(2026, 10, 23))))),
+            // A new alarm starts at now (22:00 here), not 07:00 (2026-12-02).
+            assertEquals(listOf(Triple<String?, String, DraftContent>(null, familyId, DraftContent("가족 기상", ScheduleRule(LocalTime(22, 0), WEEKDAYS, "UTC", LocalDate(2026, 10, 23))))),
                 rig.schedules.saved.toList())
             assertEquals(listOf(Route.Today), nav.backStack.map { it.route })
             assertTrue(has("우리 가족에 저장했어요. 울리려면 참여를 켜세요."))
