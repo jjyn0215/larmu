@@ -72,6 +72,20 @@ describe('the way to a real browser keeps the whole address, fragment included',
     expect(openInBrowserUrl({ app: 'webview', os: 'android' }, 'http://127.0.0.1:5173/login')).toBe('intent://127.0.0.1:5173/login#Intent;scheme=http;package=com.android.chrome;end');
   });
 
+  it('only http(s); a fragment only on the invite page and only a real token — nothing a looser intent parser could read', () => {
+    const android = { app: 'line', os: 'android' } as const;
+    const kakao = { app: 'kakaotalk', os: 'android' } as const;
+    for (const bad of ['javascript:alert(1)', 'intent://x#Intent;end', 'file:///etc/passwd', 'not a url']) {
+      expect(openInBrowserUrl(android, bad), bad).toBeNull();
+      expect(openInBrowserUrl(kakao, bad), bad).toBeNull();
+    }
+    expect(openInBrowserUrl(android, 'https://larmu.app/invite#x;component=evil/.A#Intent;S.a=b'))
+      .toBe('intent://larmu.app/invite#Intent;scheme=https;package=com.android.chrome;end');
+    expect(openInBrowserUrl(android, 'https://larmu.app/login#tok_ABCDEFGHIJKLMNOPQRSTUV'))
+      .toBe('intent://larmu.app/login#Intent;scheme=https;package=com.android.chrome;end');
+    expect(openInBrowserUrl(kakao, 'https://larmu.app/login#anything')).toBe(`kakaotalk://web/openExternal?url=${encodeURIComponent('https://larmu.app/login')}`);
+  });
+
   it('iOS outside KakaoTalk (and anything else): none — the person copies the link', () => {
     expect(openInBrowserUrl({ app: 'line', os: 'ios' }, url)).toBeNull();
     expect(openInBrowserUrl({ app: 'instagram', os: 'ios' }, url)).toBeNull();

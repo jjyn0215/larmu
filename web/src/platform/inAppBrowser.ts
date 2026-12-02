@@ -1,3 +1,5 @@
+import { INVITE_TOKEN } from '../groups/inviteToken';
+
 /**
  * In-app browsers (the web views of messengers and social apps): Google refuses its sign-in there (OAuth `disallowed_useragent`,
  * “Use secure browsers”), by redirect and popup alike, so the sign-in and invite pages send the person to a real browser
@@ -40,15 +42,25 @@ export function inAppBrowser(nav: NavigatorLike | undefined = typeof navigator =
 }
 
 /**
- * The address that hands [url] — fragment included — to a real browser, or null where there is none (iOS outside KakaoTalk:
- * the person copies the link).
+ * The address that hands [url] to a real browser, or null where there is none (iOS outside KakaoTalk: the person copies the
+ * link; an address that is not http(s)).
  * - KakaoTalk (Android and iOS): its own `kakaotalk://web/openExternal?url=`.
  * - Other Android web views: an intent for Chrome. Android reads an intent URI's data up to its last `#` (`#Intent;…;end`), so
  *   the page's own fragment (an invite token) stays in the address Chrome opens.
+ * Only an invite page's fragment goes along, and only a real invite token (no `#` or `;` for a looser intent parser to read
+ * as its own); any other fragment is dropped.
  */
 export function openInBrowserUrl(browser: InAppBrowser, url: string): string | null {
-  if (browser.app === 'kakaotalk') return `kakaotalk://web/openExternal?url=${encodeURIComponent(url)}`;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const token = u.hash.slice(1);
+  u.hash = u.pathname === '/invite' && INVITE_TOKEN.test(token) ? token : '';
+  if (browser.app === 'kakaotalk') return `kakaotalk://web/openExternal?url=${encodeURIComponent(u.href)}`;
   if (browser.os !== 'android') return null;
-  const u = new URL(url);
   return `intent://${u.host}${u.pathname}${u.search}${u.hash}#Intent;scheme=${u.protocol.replace(/:$/, '')};package=com.android.chrome;end`;
 }

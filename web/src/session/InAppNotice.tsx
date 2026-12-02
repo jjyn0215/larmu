@@ -44,7 +44,9 @@ export function InAppNotice({ browser }: { browser: InAppBrowser }) {
   const copy = async () => {
     try {
       // Some web views never answer (no focus after the app was asked to open a browser): then as if it failed.
-      await Promise.race([navigator.clipboard.writeText(url), new Promise((_, reject) => { setTimeout(() => reject(new Error('no answer')), COPY_WAIT_MS); })]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('no answer')), COPY_WAIT_MS); });
+      await Promise.race([navigator.clipboard.writeText(url), late]).finally(() => clearTimeout(timer));
       toast.show(t('il.copied'));
     } catch {
       setCopyFailed(true);
