@@ -1176,9 +1176,11 @@ class EngineCore(
      * snooze's length as chosen on the ringing screen (one of [Participation.SNOOZE_STEPS], PRD 3.1 개정 10); null, the
      * alarm's set length. [holdGroup]: the ringing screen can take it back — an action that goes to the group is recorded and
      * stops ringing here now, but its send waits [GROUP_HOLD] for 나만 ([narrowHeld], PRD 4·6.4 개정 10). A personal or
-     * own-devices action, and every action before the first unlock (group control deferred), is never held.
+     * own-devices action, and every action before the first unlock (group control deferred), is never held. [selfOnly]: the
+     * screen knows from the server that a group action would reach no one ([app.larmu.shared.domain.GroupReach]) — this user's
+     * devices only, sent at once; it only ever narrows.
      */
-    fun localAction(occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null, holdGroup: Boolean = false): ActionResult {
+    fun localAction(occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null, holdGroup: Boolean = false, selfOnly: Boolean = false): ActionResult {
         val elapsed = env.elapsedRealtimeMs()
         val ledger = ledgerAccess() ?: return directBootAction(occurrenceId, type, elapsed, snoozeMinutes)
         val now = clock.now()
@@ -1191,7 +1193,8 @@ class EngineCore(
         val o = ledger.planned(row)
         val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)
         val minutes = snoozeMinutes ?: fittingSnooze(initialMember(ledger, s, o), now, consent?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES)
-        val action = MemberEvent.LocalAction(newId(), type, scopeOf(consent, type), now, if (type == ActionType.SNOOZE) minutes else null)
+        val scope = if (selfOnly) ActionScope.SELF_DEVICES else scopeOf(consent, type)
+        val action = MemberEvent.LocalAction(newId(), type, scope, now, if (type == ActionType.SNOOZE) minutes else null)
         val dryRun = MemberReducer.reduce(initialMember(ledger, s, o), action)
         if (dryRun.outcome != Outcome.APPLIED) return rejected(occurrenceId, type, dryRun)
         val heldUntil = if (holdGroup && action.scope == ActionScope.CONSENTED_GROUP) now + GROUP_HOLD else null
@@ -1202,7 +1205,7 @@ class EngineCore(
         project(ledger, now)
         val until = reduced.state.journal.last { it.actionId == action.actionId }.snoozeUntil
         log.event("ACTION", "occurrenceId" to occurrenceId, "type" to type.name, "scope" to action.scope.name, "storage" to "CE",
-            "snoozeUntilMs" to until?.toEpochMilliseconds(), "held" to (heldUntil != null))
+            "snoozeUntilMs" to until?.toEpochMilliseconds(), "held" to (heldUntil != null), "selfOnly" to selfOnly)
         return ActionResult.Applied(type, until, heldUntil)
     }
 
@@ -1711,6 +1714,19 @@ class EngineCore(
         log.event("ACTION", "occurrenceId" to occurrenceId, "type" to type.name, "scope" to action.scope.name, "storage" to "DE",
             "snoozeUntilMs" to until?.toEpochMilliseconds())
         return ActionResult.Applied(type, until)
+    }
+
+    /**
+     * PRD 7.3 실행 보고: [occurrenceId] as the server verifies a report of it — an occurrence of the signed-in account's alarms only
+     * (a local alarm, the 1-minute test's too, is this device's alone) and only once the ledger is readable (before the first
+     * unlock there is no session to report with). Null otherwise.
+     */
+    fun executionTarget(occurrenceId: String): ExecutionTarget? {
+        val ledger = ledgerAccess() ?: return null
+        val (s, row) = occurrenceOf(ledger, occurrenceId) ?: return null
+        if (!isAccount(s)) return null
+        val o = ledger.planned(row)
+        return ExecutionTarget(s.userId, o.alarmId, o.scheduleVersion, o.plannedAt)
     }
 
     /** What the ringing screen shows beyond the ring request (A5): the alarm's name, group or not (and which), snoozes so far. */

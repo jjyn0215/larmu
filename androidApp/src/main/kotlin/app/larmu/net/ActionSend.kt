@@ -55,9 +55,10 @@ object ActionSend {
      * alarm's action (the 1-minute test's too) stays on this device: no work, no expedited quota spent, and an account action
      * waiting out its backoff in [ActionSendWorker] is not replaced by it.
      */
-    fun act(context: Context, core: EngineCore, occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null, holdGroup: Boolean = false): ActionResult =
+    fun act(context: Context, core: EngineCore, occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null, holdGroup: Boolean = false,
+            selfOnly: Boolean = false): ActionResult =
         // A held group action (the ringing screen's 나만, PRD 4 개정 10) is due later: the work waits for it (ActionSendPolicy).
-        core.localAction(occurrenceId, type, snoozeMinutes, holdGroup).also { if (it is ActionResult.Applied && forTheServer(context, core, occurrenceId)) queued(context) }
+        core.localAction(occurrenceId, type, snoozeMinutes, holdGroup, selfOnly).also { if (it is ActionResult.Applied && forTheServer(context, core, occurrenceId)) queued(context) }
 
     /**
      * Sent now and left to [ActionSendWorker] (a new account action replaces the work: it sends the earlier ones too, at once).

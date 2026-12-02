@@ -928,6 +928,25 @@ class EngineCoreTest {
         assertEquals(ActionScope.CONSENTED_GROUP, sentScope(tomorrow, rig.clock.now))
     }
 
+    /**
+     * 개정 10 보류 정확도: the screen knows from the server that no one else would get it (GroupReach) — the same tap goes to my
+     * devices only and at once, with nothing held; a ring of this device's own namespace is never reported (PRD 7.3).
+     */
+    @Test fun aGroupActionThatWouldReachNoOneGoesToMyDevicesAtOnce() {
+        val s = rig.session()
+        rig.ledger.saveConsent(s.ns, LocalConsent(joinedGroup().copy(dismissScope = ActionScope.CONSENTED_GROUP)))
+        val today = occ(groupAlarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        at("2026-10-20T07:01")
+        assertNull(rig.core.executionTarget(today), "not an account's: nothing to report")
+        assertNull(assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.DISMISS, holdGroup = true, selfOnly = true)).heldUntil)
+        assertFalse(rig.ringing.active.containsKey(today))
+        assertEquals(ActionScope.SELF_DEVICES, sentScope(today, rig.clock.now), "due now, to my devices")
+        assertEquals(ActionScope.SELF_DEVICES, member(today)!!.journal.single().scope)
+        assertFalse(rig.core.narrowHeld(today), "nothing held to take back")
+    }
+
     /** Not held: a notification button (no screen to take it back on), and anything that does not go to the group. */
     @Test fun onlyAGroupActionFromTheScreenIsHeld() {
         val s = rig.session()

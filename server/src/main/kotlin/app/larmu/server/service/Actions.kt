@@ -41,9 +41,11 @@ import app.larmu.shared.protocol.ActionResponse
 import app.larmu.shared.protocol.EffectDto
 import app.larmu.shared.protocol.EffectSource
 import app.larmu.shared.protocol.ExecutionReport
+import app.larmu.shared.protocol.ExecutionStatus
 import app.larmu.shared.protocol.FanOutSummary
 import app.larmu.shared.protocol.MemberStateChanged
 import app.larmu.shared.protocol.MessageType
+import app.larmu.shared.protocol.OccurrenceReach
 import app.larmu.shared.protocol.OccurrenceActionRequest
 import app.larmu.shared.protocol.OwnStateDto
 import app.larmu.shared.protocol.Platform
@@ -359,8 +361,12 @@ class Actions(private val app: App) {
             acked++
         }
         var executions = 0
+        val reach = mutableListOf<OccurrenceReach>()
         for (report in batch.executions) {
-            if (recordExecution(p, report, now)) executions++ else ignored++
+            val recorded = recordExecution(p, report, now)
+            if (recorded == null) { ignored++; continue }
+            executions++
+            if (report.status == ExecutionStatus.RINGING) groupReach(p, recorded.first, recorded.second)?.let { reach += it }
         }
         // Apply reports (after a snapshot there is no event to ACK): readable alarms and revisions that exist only.
         var reported = 0
@@ -371,16 +377,38 @@ class Actions(private val app: App) {
             reported++
         }
         if (definitionAcked || reported > 0) notifyUserDevices(p.userId)
-        return AckBatchResult(acked, executions, ignored, reported)
+        return AckBatchResult(acked, executions, ignored, reported, reach.ifEmpty { null })
     }
 
-    /** Execution report: identity verified by shared planning, reportedAt = server time, older executionSeq discarded. */
-    private fun Transaction.recordExecution(p: Principal, report: ExecutionReport, now: Instant): Boolean {
-        val alarmId = runCatching { UUID.fromString(Uuids.requireCanonical(report.alarmId)) }.getOrNull() ?: return false
-        val alarm = loadAlarm(alarmId) ?: return false
-        if (!accessible(alarm, p.userId)) return false
-        val o = OccurrencePlanner.verify(alarm.timeline, report.scheduleVersion, report.plannedAt) ?: return false
-        if (o.id != report.occurrenceId || now >= o.expiresAt + 1.days) return false
+    /**
+     * 개정 10 보류 정확도: whether a group dismiss / snooze of [p] on this occurrence would reach anyone else now, for the ringing
+     * screen to hold a group action only when it may ([FanOutPlanner.reaches]: the actor's own standing first, so someone who may
+     * not send it learns nothing; then the other members' participation, consent and state, never who or how many). Null for a
+     * personal alarm and for a member who does not take part (nothing to say).
+     */
+    private fun Transaction.groupReach(p: Principal, alarm: AlarmRecord, o: PlannedOccurrence): OccurrenceReach? {
+        val groupId = alarm.groupId ?: return null
+        val membership = activeMembership(groupId, p.userId) ?: return null
+        val participation = loadParticipation(alarm.id, p.userId)?.takeIf { it.optedIn } ?: return null
+        val occurrence = UUID.fromString(o.id)
+        val actor = FanOutPlanner.Actor(p.userId.toString(), participation.copy(membershipEpoch = membership.epoch), membership.active, membership.shareResponse)
+        val candidates = fanOutCandidates(alarm, p.userId).map { (part, member) ->
+            FanOutPlanner.Candidate(part, member.active, member.epoch, loadOwnState(occurrence, UUID.fromString(part.userId)), ActionGate(), null)
+        }
+        return OccurrenceReach(o.id, FanOutPlanner.reaches(actor, alarm.scope, ActionType.DISMISS, candidates),
+            FanOutPlanner.reaches(actor, alarm.scope, ActionType.SNOOZE, candidates))
+    }
+
+    /**
+     * Execution report: identity verified by shared planning, reportedAt = server time, older executionSeq discarded. The alarm
+     * and occurrence it is about, null when it was ignored.
+     */
+    private fun Transaction.recordExecution(p: Principal, report: ExecutionReport, now: Instant): Pair<AlarmRecord, PlannedOccurrence>? {
+        val alarmId = runCatching { UUID.fromString(Uuids.requireCanonical(report.alarmId)) }.getOrNull() ?: return null
+        val alarm = loadAlarm(alarmId) ?: return null
+        if (!accessible(alarm, p.userId)) return null
+        val o = OccurrencePlanner.verify(alarm.timeline, report.scheduleVersion, report.plannedAt) ?: return null
+        if (o.id != report.occurrenceId || now >= o.expiresAt + 1.days) return null
         materialize(alarm, o)
         val occurrence = UUID.fromString(o.id)
         sqlUpdate(
@@ -394,7 +422,7 @@ class Actions(private val app: App) {
             p.deviceId, occurrence, p.userId, report.status.name, report.startedAt, report.stoppedAt, report.reason?.take(64), report.appliedRevision,
             report.executionSeq, report.ringingCycleId?.take(64), now,
         )
-        return true
+        return alarm to o
     }
 }
 
