@@ -131,7 +131,6 @@ import app.larmu.ui.resources.edit_groupNoAdmin
 import app.larmu.ui.resources.edit_how
 import app.larmu.ui.resources.edit_kind
 import app.larmu.ui.resources.edit_lockedB
-import app.larmu.ui.resources.edit_mine
 import app.larmu.ui.resources.edit_name
 import app.larmu.ui.resources.edit_namePh
 import app.larmu.ui.resources.edit_next
@@ -158,7 +157,6 @@ import app.larmu.ui.resources.sound_vibrate
 import app.larmu.ui.resources.st_applied
 import app.larmu.ui.resources.st_failedWhy
 import app.larmu.ui.resources.st_off
-import app.larmu.ui.resources.tone_vibrateOnlyHere
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.Dimens
@@ -540,7 +538,7 @@ internal fun NextSection(draft: Draft, rule: ScheduleRule) {
 @Composable
 internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
     Column(Modifier.padding(top = Dimens.section)) {
-        SectionHeader(stringResource(Res.string.edit_how), stringResource(Res.string.edit_mine), help = listOf(stringResource(Res.string.edit_snoozeRule)))
+        SectionHeader(stringResource(Res.string.edit_how), help = listOf(stringResource(Res.string.edit_snoozeRule)))
         val sound = stringResource(Res.string.edit_sound)
         LarmuSegmented(listOf(stringResource(Res.string.sound_both), stringResource(Res.string.sound_sound), stringResource(Res.string.sound_vibrate)), draft.style.ordinal,
             { i -> update { it.copy(style = RingStyle.entries[i]) } }, Modifier.fillMaxWidth().semantics { contentDescription = sound })
@@ -551,10 +549,6 @@ internal fun SoundSection(draft: Draft, update: ((Draft) -> Draft) -> Unit) {
         var picking by rememberSaveable { mutableStateOf(false) }
         Spacer(Modifier.height(10.dp))
         SoundRow(draft) { picking = true }
-        if (draft.style == RingStyle.VIBRATION) {
-            AppText(stringResource(Res.string.tone_vibrateOnlyHere), Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
-                style = LocalAppTypography.current.caption.copy(fontWeight = FontWeight(400)), color = LocalLiveColors.current.ink2)
-        }
         SoundSheet(picking, draft.sound, draft.deviceSound, { sound, device -> update { it.copy(sound = sound, deviceSound = device) } }, { picking = false })
         Spacer(Modifier.height(10.dp))
         val gap = stringResource(Res.string.edit_snoozeGap)

@@ -106,7 +106,7 @@ B의 세부:
 
 - 알람 편집의 '울림 방식' 행 아래에 '알람음' 행. 누르면 시트: 휴대폰 기본 알람음, 채택한 Larmu 소리들(기본음에 '기본'), 그 아래 '이 휴대폰에서만' 구역의 '휴대폰 소리 고르기'. 라디오 의미(TalkBack "선택됨"), 행 48dp 이상.
 - 행을 누르면 고르면서 바로 미리 듣기(약 3초, 점점 커짐 없이). 다시 누르거나 시트를 닫거나 앱이 뒤로 가면 멈춤. 공통 화면은 포트 `SoundPort`(`preview`, `previewDevice`, `stopPreview`, `pickDeviceSound`)만 부르고, Android 구현은 `AndroidSoundPort`(`MediaPlayer`, USAGE_ALARM, 알람 음량, 4초). 데스크톱은 기본 구현(아무것도 안 함)이라 목록만 보이고 미리 듣기는 L7b에서.
-- 이 기기가 '진동만'이면 행 보조 문구로 알림(값은 그대로 고를 수 있음, 다른 기기에 쓰임). 알람 음량 0이면 기존 `edit.soundOnlyMuted*` 안내를 같이 보임.
+- '진동만'이어도 알람음은 그대로 고를 수 있다(다른 기기에 쓰임). 고른 울림 방식을 글자로 되풀이하는 안내는 두지 않는다(2026-12-02 사용자 지시, 섹션 제목 옆 '내 설정' 꼬리표도 제거). 알람 음량 0이면 기존 `edit.soundOnlyMuted*` 안내를 보인다.
 - 그룹 알람 편집에서도 같은 행(본인 참여 설정). 관리자도 남의 소리는 바꾸지 못함.
 
 ### 울림 (AlarmRingingService)
@@ -183,7 +183,6 @@ B의 세부:
 | `tone.default` | 기본 | Default |
 | `tone.rampHint` | 점점 커져요 | Gets louder |
 | `tone.systemElsewhere` | 웹과 PC에서는 Larmu 기본음이 울려요 | Web and PC play Larmu's default |
-| `tone.vibrateOnlyHere` | 이 기기는 진동만 울려요 | This device only vibrates |
 | `tone.preview` / `tone.stopPreview` | 미리 듣기 / 그만 듣기 | Preview / Stop |
 | `tone.deviceSection` | 이 휴대폰에서만 | This phone only |
 | `tone.pickDevice` | 휴대폰 소리 고르기 | Choose a phone sound |
