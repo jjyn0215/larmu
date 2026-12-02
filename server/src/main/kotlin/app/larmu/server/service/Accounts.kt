@@ -248,7 +248,7 @@ class Accounts(private val app: App) {
      * A new installation with an install key (V11) that a live device of the account and platform holds is that device again —
      * the same app reinstalled on the same phone, whose earlier installation no longer exists: it takes the row over (its
      * installationId, a new epoch, receiving as it was) instead of filling one more of the plan's devices. Removed rows are not
-     * taken over. The key is kept as HMAC(userId:key) only, and on one row of the account at a time.
+     * taken over. The key is kept as HMAC(userId:key) only, and on one live row of the account and platform at a time.
      */
     suspend fun registerDevice(req: DeviceRegistration, ip: String, requestId: String): DeviceLoginResponse {
         limitIp(ip, "login")
@@ -280,6 +280,11 @@ class Accounts(private val app: App) {
             }
             val deviceId = existing?.get(Devices.id) ?: UUID.randomUUID()
             val epoch = (existing?.get(Devices.sessionEpoch) ?: 0) + 1
+            // One live row per key and platform (V11 unique index): a key that moved leaves the account's other rows of this
+            // platform first (a removed row, an older one); another platform's rows keep theirs.
+            if (keyHash != null) Devices.update({
+                (Devices.userId eq userId) and (Devices.platform eq req.platform.name) and (Devices.installKeyHash eq keyHash) and (Devices.id neq deviceId)
+            }) { it[installKeyHash] = null }
             if (existing == null) {
                 Devices.insert {
                     it[id] = deviceId; it[Devices.userId] = userId; it[installationId] = req.installationId; it[platform] = req.platform.name
@@ -302,8 +307,6 @@ class Accounts(private val app: App) {
                     it[revokedAt] = null; it[lastSeenAt] = now; it[updatedAt] = now
                 }
             }
-            // One row per key: a key that moved (an older row of the account that still had it) leaves the other rows.
-            if (keyHash != null) Devices.update({ (Devices.userId eq userId) and (Devices.installKeyHash eq keyHash) and (Devices.id neq deviceId) }) { it[installKeyHash] = null }
             if (req.pushToken != null) assignPushToken(deviceId, req.pushToken, req.pushEnvironment)
             else if (previous != null) assignPushToken(deviceId, null, null) // the earlier installation's address died with it
             val (_, token) = newSession(userId, deviceId, SessionKind.NATIVE, epoch, user[Users.accountEpoch], now)

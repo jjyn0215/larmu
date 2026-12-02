@@ -30,6 +30,7 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -91,6 +92,8 @@ class AccountServiceTest {
     }
 
     @Test fun aNewGoogleAccountIsEnrolledThenSignedInWithTheSameToken() = runBlocking {
+        // This app's SSAID on this phone (Robolectric has none unless set): the sign-in sends its digest, never the value.
+        android.provider.Settings.Secure.putString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID, "5f3c2a19e0d4b781")
         var registered = 0
         val server = Server { s ->
             when (s.path) {
@@ -114,7 +117,11 @@ class AccountServiceTest {
         assertEquals(net.store.installationId, device["installationId"]!!.jsonPrimitive.content)
         assertTrue(device["alarmEnabled"]!!.jsonPrimitive.boolean, "this device asks to receive")
         assertEquals(DeviceIdentity.name(context), device["displayName"]!!.jsonPrimitive.content, "a sign-in names this phone")
-        assertEquals(DeviceIdentity.installKey(context), device["installKey"]?.jsonPrimitive?.content, "and says which app on which phone, as a digest")
+        val key = DeviceIdentity.keyOf(context.packageName, "5f3c2a19e0d4b781")
+        assertNotNull(key)
+        assertEquals(key, DeviceIdentity.installKey(context))
+        assertEquals(key, device["installKey"]!!.jsonPrimitive.content, "and says which app on which phone, as a digest")
+        assertFalse("5f3c2a19e0d4b781" in server.seen[2].body, "the SSAID itself never leaves the phone")
         assertEquals("Bearer s-1", server.seen.single { it.path == "/account/profile" }.auth, "I1 review 2: the profile is read with the new session")
         assertEquals("u-1" to "윤지", net.store.session.value!!.let { it.userId to it.displayName }, "the account's name as the server has it (D3)")
         assertEquals(listOf(true), tokens.asked, "the picker once")

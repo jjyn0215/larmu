@@ -4,4 +4,5 @@
 -- row of the same account and platform takes that row over instead of adding one more device (the old installation is gone:
 -- one install of a package per Android user). NULL for rows registered before and for clients that do not send it.
 ALTER TABLE devices ADD COLUMN install_key_hash TEXT;
-CREATE INDEX devices_user_install_key ON devices (user_id, install_key_hash) WHERE install_key_hash IS NOT NULL;
+-- One live row per account, platform and key: the server clears the key from the other rows before it sets it on one.
+CREATE UNIQUE INDEX devices_user_install_key ON devices (user_id, platform, install_key_hash) WHERE install_key_hash IS NOT NULL AND revoked_at IS NULL;

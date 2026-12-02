@@ -13,6 +13,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
@@ -126,8 +128,16 @@ class AccountDeviceTest {
             val list = Actor(this, "ann", again.session.userId, again.device.deviceId, token = again.session.sessionToken).get("/devices").expect(HttpStatusCode.OK).decode<DeviceList>()
             assertEquals(3, list.devices.size); assertEquals(3, list.activeAlarmDevices)
             Actor(this, "ann", first.session.userId, first.device.deviceId, token = oldToken).get("/devices").expect(HttpStatusCode.Unauthorized)
+            // Another platform with the same key: its own device, and neither takes the other's key away — the phone's next
+            // reinstall still finds the phone's row, the other platform's next one its own.
+            val ios = device("ann", installation = "install-ann-ios", platform = "IOS", installKey = key, alarmEnabled = false).signedIn()
+            assertNotEquals(first.device.deviceId, ios.device.deviceId)
+            assertEquals(first.device.deviceId, device("ann", installation = "install-ann-1d", installKey = key).signedIn().device.deviceId)
+            assertEquals(ios.device.deviceId, device("ann", installation = "install-ann-ios-b", platform = "IOS", installKey = key, alarmEnabled = false).signedIn().device.deviceId)
+            fun keyOf(id: String): String? = env.db.blockingTx { sqlQuery("SELECT install_key_hash FROM devices WHERE id = ?", java.util.UUID.fromString(id)) { it.getString(1) }.single() }
+            assertNotNull(keyOf(first.device.deviceId)); assertEquals(keyOf(first.device.deviceId), keyOf(ios.device.deviceId), "each platform's row keeps the key")
             // Its own installation later: the same device, as before.
-            val later = device("ann", installation = "install-ann-1b", installKey = key).signedIn()
+            val later = device("ann", installation = "install-ann-1d", installKey = key).signedIn()
             assertEquals(first.device.deviceId, later.device.deviceId)
             val ann = Actor(this, "ann", later.session.userId, later.device.deviceId, token = later.session.sessionToken)
             // Another key, or none: a new installation as before (the plan is full, so it signs in without receiving).
@@ -137,12 +147,14 @@ class AccountDeviceTest {
             enroll("bob")
             val bob = device("bob", installation = "install-bob-1", installKey = key).signedIn()
             assertNotEquals(first.device.deviceId, bob.device.deviceId)
-            assertEquals(4, ann.get("/devices").decode<DeviceList>().devices.size)
+            assertEquals(5, ann.get("/devices").decode<DeviceList>().devices.size)
             // A removed device is not taken over: the reinstall after it is a new device.
             val tablet = login("ann", installation = "install-ann-2")
             tablet.delete("/devices/${first.device.deviceId}").expect(HttpStatusCode.NoContent)
             val fresh = device("ann", installation = "install-ann-1c", installKey = key).signedIn()
             assertNotEquals(first.device.deviceId, fresh.device.deviceId)
+            // The removed row gave its key up (one live row per key and platform); the other platform kept its own.
+            assertNull(keyOf(first.device.deviceId)); assertEquals(keyOf(fresh.device.deviceId), keyOf(ios.device.deviceId))
             // Malformed keys are refused like a malformed installation; only the keyed hash is stored.
             device("ann", installation = "install-ann-5", installKey = "short").expect(HttpStatusCode.BadRequest, "INVALID_INSTALL_KEY")
             val stored = env.db.blockingTx { sqlQuery("SELECT install_key_hash FROM devices WHERE id = ?", java.util.UUID.fromString(fresh.device.deviceId)) { it.getString(1) }.single() }

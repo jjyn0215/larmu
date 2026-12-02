@@ -28,13 +28,20 @@ class DeviceNameSync(context: Context, private val network: AndroidNetwork.Graph
             ?: return false
         if (network.store.session.value?.userId != s.userId) return false
         val mine = list.devices.firstOrNull { it.current && it.deviceId == s.deviceId } ?: return false
-        if (mine.displayName != name && automatic(mine.displayName)) {
-            val r = network.api.updateDevice(mine.deviceId, DeviceUpdate(displayName = name), newIdempotencyKey()) { d ->
-                network.ledger.serverReceive(s.userId, d.deviceId, d.alarmEnabled)
+        // The name is this phone's own when the server already has it or takes it now; a name chosen elsewhere is left, and is
+        // never recorded as one sent from here.
+        val own = when {
+            mine.displayName == name -> true
+            automatic(mine.displayName) -> {
+                val r = network.api.updateDevice(mine.deviceId, DeviceUpdate(displayName = name), newIdempotencyKey()) { d ->
+                    network.ledger.serverReceive(s.userId, d.deviceId, d.alarmEnabled)
+                }
+                if (r !is ApiResult.Ok) return false
+                true
             }
-            if (r !is ApiResult.Ok) return false
+            else -> false
         }
-        prefs.edit().putString(AUTO, name).putString(DONE, mark).commit()
+        prefs.edit().apply { if (own) putString(AUTO, name) }.putString(DONE, mark).commit()
         true
     }
 
