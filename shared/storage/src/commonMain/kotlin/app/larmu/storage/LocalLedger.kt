@@ -484,7 +484,7 @@ class LocalLedger(
      * the row is not open any more (a repeat), or is not the request [sentKey] answered. The revision taken is reported at once
      * ([queueSavedReport]; a group draft's too — FR-015 applies it only now).
      */
-    fun completeAlarmWrite(ns: String, outboxId: Long, answer: AlarmDefinition, sentKey: String? = null, now: Instant = kotlinx.datetime.Clock.System.now()): Boolean = db.transactionWithResult {
+    fun completeAlarmWrite(ns: String, outboxId: Long, answer: AlarmDefinition, now: Instant, sentKey: String? = null): Boolean = db.transactionWithResult {
         val (row, sent) = openWrite(ns, outboxId, sentKey) ?: return@transactionWithResult false
         require(sent.op != AlarmWrite.Op.PARTICIPATION && sent.op != AlarmWrite.Op.BINDING && (sent.op == AlarmWrite.Op.CREATE || answer.id == sent.alarmId)) {
             "answer for another write"

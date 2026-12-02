@@ -81,13 +81,15 @@ class AlarmWriteLedgerTest {
         val head = openRow()!!
         assertEquals("write-key-1" to LocalTime(8, 0), head.idempotency_key to write(head).content!!.schedule.localTime, "what is on its way is not changed")
         assertEquals(listOf(onItsWay.id), ledger.due(ns, t0 + 1.hours).map { it.id }, "the change waits for its answer")
-        assertTrue(ledger.completeAlarmWrite(ns, onItsWay.id, eightAt(4)))
+        assertTrue(ledger.completeAlarmWrite(ns, onItsWay.id, eightAt(4), t0))
         assertEquals(SyncState.LOCAL_PENDING.name to 4L, state(), "09:00 is not taken for sent")
         assertEquals(LocalTime(9, 0), ledger.loadRecord(ns, alarm)!!.definition!!.schedule.rule.localTime)
-        val next = ledger.due(ns, t0 + 1.hours).single()
+        val due = ledger.due(ns, t0 + 1.hours)
+        assertEquals(listOf("ALARM_WRITE", "ACK"), due.map { it.kind }, "what waited goes next, before the answer's report (3.1)")
+        val next = due.first()
         assertEquals(4L to LocalTime(9, 0), write(next).baseRevision to write(next).content!!.schedule.localTime, "on the revision just taken")
         assertEquals(LocalTime(8, 0), write(next).base!!.schedule.localTime)
-        assertTrue(ledger.completeAlarmWrite(ns, next.id, edited(LocalTime(9, 0), version = 4).copy(revision = 5)))
+        assertTrue(ledger.completeAlarmWrite(ns, next.id, edited(LocalTime(9, 0), version = 4).copy(revision = 5), t0))
         assertEquals(SyncState.CONFIRMED.name to null, state())
         assertFalse(ledger.writePending(ns, alarm))
     }
@@ -96,10 +98,10 @@ class AlarmWriteLedgerTest {
     @Test fun anAnswerForAnotherKeyIsNotTheRows() {
         ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
         val row = openRow()!!
-        assertFalse(ledger.completeAlarmWrite(ns, row.id, eightAt(4), sentKey = "write-key-0"))
+        assertFalse(ledger.completeAlarmWrite(ns, row.id, eightAt(4), t0, sentKey = "write-key-0"))
         assertFalse(ledger.refuseAlarmWrite(ns, row.id, DraftPolicy.Outcome.Conflict, null, null, t0, sentKey = "write-key-0"))
         assertEquals("PENDING", db.syncQueries.selectOutboxById(row.id).executeAsOne().status)
-        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), sentKey = "write-key-1"))
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), t0, sentKey = "write-key-1"))
     }
 
     /** Edited, then deleted while the edit was on its way, and the edit met a newer one: the deletion still wins, on the latest. */
@@ -121,8 +123,8 @@ class AlarmWriteLedgerTest {
         val onItsWay = ledger.due(ns, t0 + 1.hours).single()
         ledger.writePersonal(ns, edited(LocalTime(9, 0), version = 4), "write-key-2", t0)
         ledger.writePersonal(ns, edited(LocalTime(8, 0), version = 5), "write-key-3", t0)
-        assertTrue(ledger.completeAlarmWrite(ns, onItsWay.id, eightAt(4)))
-        assertTrue(ledger.due(ns, t0 + 1.hours).isEmpty())
+        assertTrue(ledger.completeAlarmWrite(ns, onItsWay.id, eightAt(4), t0))
+        assertEquals(listOf("ACK"), ledger.due(ns, t0 + 1.hours).map { it.kind }, "no write left: the answer's report only (3.1)")
         assertEquals(SyncState.CONFIRMED.name to null, state())
         assertFalse(ledger.writePending(ns, alarm))
     }
@@ -133,18 +135,18 @@ class AlarmWriteLedgerTest {
         ledger.fail(row.id, null, "offline", t0) // tried: it may have reached the server
         ledger.writePersonal(ns, edited(LocalTime(9, 0), version = 4), "write-key-2", t0) // changed again meanwhile (a new version, as the editor makes)
         assertEquals("write-key-1", openRow()!!.idempotency_key, "the row on its way stays as it is")
-        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4)))
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), t0))
         val next = openRow()!!
         assertEquals("write-key-2", next.idempotency_key, "the change that waited, never sent: its own key")
         assertEquals(4L to LocalTime(8, 0), write(next).baseRevision to write(next).base!!.schedule.localTime, "on the revision just taken")
         assertEquals(LocalTime(9, 0), write(next).content!!.schedule.localTime)
         assertEquals(SyncState.LOCAL_PENDING.name to 4L, state())
         assertEquals(LocalTime(9, 0), ledger.loadRecord(ns, alarm)!!.definition!!.schedule.rule.localTime, "the latest change still rings here")
-        assertTrue(ledger.completeAlarmWrite(ns, next.id, edited(LocalTime(9, 0), version = 4).copy(revision = 5)))
+        assertTrue(ledger.completeAlarmWrite(ns, next.id, edited(LocalTime(9, 0), version = 4).copy(revision = 5), t0))
         assertEquals(SyncState.CONFIRMED.name to null, state())
         assertEquals(5, ledger.loadRecord(ns, alarm)!!.revision)
         assertFalse(ledger.writePending(ns, alarm))
-        assertFalse(ledger.completeAlarmWrite(ns, next.id, edited(LocalTime(9, 0), version = 4).copy(revision = 5)), "a repeat changes nothing")
+        assertFalse(ledger.completeAlarmWrite(ns, next.id, edited(LocalTime(9, 0), version = 4).copy(revision = 5), t0), "a repeat changes nothing")
     }
 
     /** A change made elsewhere reaches here first: taken (its versions are the alarm's), and this one goes on to meet it as a 409. */
@@ -181,7 +183,7 @@ class AlarmWriteLedgerTest {
         assertTrue(ledger.refuseAlarmWrite(ns, openRow()!!.id, DraftPolicy.Outcome.Conflict, latest, null, t0))
         val again = openRow()!!
         assertEquals(6L to "write-key-1:r6", write(again).baseRevision to again.idempotency_key, "sent again on the latest revision")
-        assertTrue(ledger.completeAlarmWrite(ns, again.id, latest.copy(revision = 7, deletedAt = t0)))
+        assertTrue(ledger.completeAlarmWrite(ns, again.id, latest.copy(revision = 7, deletedAt = t0), t0))
         assertEquals(SyncState.CONFIRMED.name, state().first)
         assertTrue(ledger.loadRecord(ns, alarm)!!.isTombstoned)
     }
@@ -439,7 +441,7 @@ class AlarmWriteLedgerTest {
         assertEquals(LocalTime(7, 0), ledger.loadRecord(ns, study.id)!!.definition!!.schedule.rule.localTime, "the confirmed schedule keeps ringing")
         val sent = write(groupRow()!!)
         assertEquals(AlarmWrite.Op.UPDATE to 7L, sent.op to sent.baseRevision)
-        assertTrue(ledger.completeAlarmWrite(ns, groupRow()!!.id, study.copy(revision = 8, schedule = ScheduleVersion(2, t0, seven.copy(localTime = LocalTime(6, 0))))))
+        assertTrue(ledger.completeAlarmWrite(ns, groupRow()!!.id, study.copy(revision = 8, schedule = ScheduleVersion(2, t0, seven.copy(localTime = LocalTime(6, 0)))), t0))
         assertNull(ledger.draft(ns, study.id), "taken: the draft goes")
         assertEquals(LocalTime(6, 0), ledger.loadRecord(ns, study.id)!!.definition!!.schedule.rule.localTime)
     }
@@ -455,11 +457,11 @@ class AlarmWriteLedgerTest {
         ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
         val row = openRow()!!
         assertTrue(reports().isEmpty(), "nothing before the answer")
-        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), now = t0))
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), t0))
         val (key, body) = reports().single()
         assertEquals("applied:saved:write-key-1", key)
         assertTrue(body.contains(says(alarm, 4)), body)
-        assertFalse(ledger.completeAlarmWrite(ns, row.id, eightAt(4), now = t0), "a repeat")
+        assertFalse(ledger.completeAlarmWrite(ns, row.id, eightAt(4), t0), "a repeat")
         assertEquals(1, reports().size, "reported once")
     }
 
@@ -468,7 +470,7 @@ class AlarmWriteLedgerTest {
         ledger.writePersonal(ns, edited(LocalTime(8, 0)), "write-key-1", t0)
         val row = openRow()!!
         assertEquals(app.larmu.shared.domain.Outcome.APPLIED, ledger.applyAlarmUpsert(ns, "e-6", confirmed.copy(revision = 6, title = "Gym (web)")))
-        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), now = t0))
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, eightAt(4), t0))
         assertEquals(6, ledger.loadRecord(ns, alarm)!!.revision, "the newer one stays")
         assertTrue(reports().isEmpty())
     }
@@ -476,7 +478,7 @@ class AlarmWriteLedgerTest {
     /** A deletion's answer: gone here already (under the revision it was deleted on), the tombstone's revision is reported. */
     @Test fun aDeletionsAnswerReportsTheTombstone() {
         ledger.writePersonal(ns, confirmed.copy(revision = 4, deletedAt = t0), "write-key-1", t0)
-        assertTrue(ledger.completeAlarmWrite(ns, openRow()!!.id, confirmed.copy(revision = 4, deletedAt = t0), now = t0))
+        assertTrue(ledger.completeAlarmWrite(ns, openRow()!!.id, confirmed.copy(revision = 4, deletedAt = t0), t0))
         assertTrue(reports().single().second.contains(says(alarm, 4)))
     }
 
@@ -484,7 +486,7 @@ class AlarmWriteLedgerTest {
     @Test fun aGroupDraftsAnswerIsReported() {
         ledger.applyAlarmUpsert(ns, "e-study", study)
         ledger.queueGroupDraft(ns, groupDraft(DraftContent("Study", seven.copy(localTime = LocalTime(6, 0))), "draft-key-1"), t0)
-        assertTrue(ledger.completeAlarmWrite(ns, groupRow()!!.id, study.copy(revision = 8, schedule = ScheduleVersion(2, t0, seven.copy(localTime = LocalTime(6, 0)))), now = t0))
+        assertTrue(ledger.completeAlarmWrite(ns, groupRow()!!.id, study.copy(revision = 8, schedule = ScheduleVersion(2, t0, seven.copy(localTime = LocalTime(6, 0)))), t0))
         assertEquals(listOf("applied:saved:draft-key-1"), reports().map { it.first })
         assertTrue(reports().single().second.contains(says(study.id, 8)))
     }
@@ -512,7 +514,7 @@ class AlarmWriteLedgerTest {
         ledger.fail(row.id, null, "offline", t0)
         ledger.queueGroupDraft(ns, DraftPolicy.reedit(first, DraftContent("Run early", seven), "draft-key-2", t0), t0)
         val created = AlarmDefinition("7c9e6679-7425-40de-944b-e07fc1f90aa7", AlarmScope.GROUP, null, group, "Run", 1, ScheduleVersion(1, t0, seven))
-        assertTrue(ledger.completeAlarmWrite(ns, row.id, created))
+        assertTrue(ledger.completeAlarmWrite(ns, row.id, created, t0))
         assertNull(ledger.draft(ns, placeholder))
         val next = ledger.draft(ns, created.id)!!
         assertEquals(1L to "Run early", next.baseRevision to next.draft.title)

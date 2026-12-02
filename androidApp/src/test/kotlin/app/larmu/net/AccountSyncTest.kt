@@ -531,14 +531,16 @@ class AccountSyncTest {
         assertEquals(listOf(LocalTime(6, 0)), today().filter { it.id == studyId }.map { it.time })
     }
 
-    /** [meanwhile] is taken here while the PATCH is on its way (a change elsewhere, pushed); then its answer, revision 5, comes. */
-    private suspend fun savedAfter(meanwhile: app.larmu.sync.AccountChange): Pair<AndroidNetwork.Graph, Server> {
+    /** [meanwhile] happens here while the PATCH is on its way (a change elsewhere pushed, a sign-out); then its answer, revision 5, comes. */
+    private fun taken(change: app.larmu.sync.AccountChange) = { EngineHost.get(context).call { it.applyAccountChange(user, "11111111-1111-4111-8111-000000000699", change) }; Unit }
+
+    private suspend fun savedAfter(meanwhile: () -> Unit): Pair<AndroidNetwork.Graph, Server> {
         val server = Server { s ->
             when {
                 s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
                 s.path == "/sync" -> json(page(40))
                 s.method == "PATCH" && s.path == "/alarms/$studyId" -> {
-                    EngineHost.get(context).call { it.applyAccountChange(user, "11111111-1111-4111-8111-000000000699", meanwhile) }
+                    meanwhile()
                     json(alarmDto(study(5, LocalTime(6, 0), scheduleVersion = 2)))
                 }
                 else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
@@ -553,7 +555,7 @@ class AccountSyncTest {
 
     /** A newer revision taken while the save was on its way: the answer (older, STALE) does not undo it, nor is it reported. */
     @Test fun aNewerRevisionTakenMeanwhileStaysAndTheAnswerIsNotReported() = runBlocking {
-        val (_, server) = savedAfter(app.larmu.sync.AccountChange.AlarmUpserted(app.larmu.sync.ServerAlarm(study(6, LocalTime(5, 0), scheduleVersion = 3).toDomain())))
+        val (_, server) = savedAfter(taken(app.larmu.sync.AccountChange.AlarmUpserted(app.larmu.sync.ServerAlarm(study(6, LocalTime(5, 0), scheduleVersion = 3).toDomain()))))
         assertEquals(listOf(LocalTime(5, 0)), today().filter { it.id == studyId }.map { it.time }, "the newer one stays")
         assertEquals(6L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId)!!.revision })
         assertTrue(reports(server).none { it.contains(""""alarmId":"$studyId","appliedRevision":"5"""") }, "revision 5 is not what this phone holds")
@@ -561,10 +563,24 @@ class AccountSyncTest {
 
     /** Deleted elsewhere while the save was on its way: the answer (REJECTED, gone) does not bring it back, nor is it reported. */
     @Test fun aTombstoneTakenMeanwhileStaysAndTheAnswerIsNotReported() = runBlocking {
-        val (_, server) = savedAfter(app.larmu.sync.AccountChange.AlarmDeleted(studyId, 6, Clock.System.now()))
+        val (_, server) = savedAfter(taken(app.larmu.sync.AccountChange.AlarmDeleted(studyId, 6, Clock.System.now())))
         assertTrue(today().none { it.id == studyId }, "gone stays gone")
         assertTrue(EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId)!!.isTombstoned })
         assertTrue(reports(server).none { it.contains(""""alarmId":"$studyId","appliedRevision":"5"""") })
+    }
+
+    /**
+     * Signed out and in again while the save was on its way (the session of epoch 3 that sent it is over, epoch 4 here now): the
+     * answer is the server's all the same, but no report goes for it under the new session (3.1: the session that sent it only).
+     */
+    @Test fun anAnswerComingAfterTheSessionChangedIsNotReported() = runBlocking {
+        val (_, server) = savedAfter {
+            val ledger = AccountLedger(context)
+            ledger.end(user)
+            ledger.start(user, SessionStore.get(context).installationId, 4, device)
+        }
+        assertEquals(4L, EngineHost.get(context).withLedger { it!!.session(ns)!!.session_epoch }, "the new session")
+        assertTrue(reports(server).none { it.contains(""""alarmId":"$studyId","appliedRevision":"5"""") }, "nothing reported for the old session's answer")
     }
 
     /** An answer this version cannot read as an alarm: saved all the same (the server has it), not shown and not reported. */
