@@ -11,7 +11,6 @@ import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.impl.WorkManagerImpl
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -19,6 +18,8 @@ import app.larmu.engine.ActionResult
 import app.larmu.engine.AlarmActionReceiver
 import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
+import app.larmu.engine.ReconcileScheduler
+import app.larmu.engine.RecoveryReceiver
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
 import app.larmu.shared.domain.AlarmScope
@@ -221,13 +222,16 @@ class ActionSendTest {
         val server = Server { json("{}") }
         signedIn(server)
         val occurrence = anOccurrence()
+        // The periodic check exists already (as after any earlier unlock): the test WorkManager would otherwise run it at once on
+        // the engine thread inside the receiver, where its own engine call waits for that thread.
+        ReconcileScheduler.ensure(context)
         val users = shadowOf(context.getSystemService(UserManager::class.java))
         users.setUserUnlocked(false)
         assertIs<ActionResult.Applied>(dismiss(occurrence), "journaled in DE")
         Thread.sleep(300)
         assertTrue(server.actions().isEmpty() && work().isEmpty(), "nothing can be sent before the unlock")
         users.setUserUnlocked(true)
-        context.sendBroadcast(Intent(Intent.ACTION_USER_UNLOCKED).setPackage(context.packageName))
+        context.sendBroadcast(Intent(context, RecoveryReceiver::class.java).setAction(Intent.ACTION_USER_UNLOCKED))
         shadowOf(Looper.getMainLooper()).idle()
         waitFor("the action sent after the unlock") { server.actions().isNotEmpty() }
         assertTrue(occurrence in server.actions().single().path)
@@ -235,18 +239,17 @@ class ActionSendTest {
         assertEquals(WorkInfo.State.ENQUEUED, work().single().state)
     }
 
-    private fun expedited(): Boolean = WorkManagerImpl.getInstance(context).workDatabase.workSpecDao().getWorkSpec(work().single().id.toString())!!.expedited
-
     @Test fun fromAndroidTwelveTheWorkIsExpedited() {
+        assertTrue(ActionSendWorker.request().workSpec.expedited)
         ActionSendWorker.enqueue(context)
-        assertTrue(expedited())
         assertEquals(NetworkType.CONNECTED, work().single().constraints.requiredNetworkType)
     }
 
     /** Before Android 12 WorkManager would run an expedited work as a foreground service: an ordinary one instead. */
     @Test @Config(sdk = [30]) fun beforeAndroidTwelveAnOrdinaryWork() {
+        assertFalse(ActionSendWorker.request().workSpec.expedited)
         ActionSendWorker.enqueue(context)
-        assertFalse(expedited())
+        assertEquals(WorkInfo.State.ENQUEUED, work().single().state)
         assertEquals(NetworkType.CONNECTED, work().single().constraints.requiredNetworkType)
     }
 
