@@ -170,10 +170,7 @@ object FanOutPlanner {
         fun none(reason: String) = Plan(reason, emptyList(), emptyMap(), emptyMap())
         val type = request.type
         if (request.requestedScope == ActionScope.SELF_DEVICES) return none("SELF_SCOPE")
-        if (alarmScope == AlarmScope.PERSONAL) return none("PERSONAL_ALARM")
-        if (!actor.membershipActive || !actor.participation.optedIn) return none("ACTOR_NOT_PARTICIPATING")
-        if (!actor.participation.allows(type)) return none("ACTOR_CONSENT_OFF")
-        if (actor.participation.scope(type) != ActionScope.CONSENTED_GROUP) return none("ACTOR_SCOPE_SELF")
+        actorRefusal(actor, alarmScope, type)?.let { return none(it) }
         if (serverReceivedAt - request.clientActionAt > MemberActionGate.GROUP_FANOUT_WINDOW) return none("TOO_LATE")
         if (serverReceivedAt < occurrence.plannedAt) return none("NOT_STARTED")
         if (serverReceivedAt >= occurrence.expiresAt) return none("OCCURRENCE_CLOSED")
@@ -185,12 +182,7 @@ object FanOutPlanner {
         for (c in candidates.sortedBy { it.participation.userId }) {
             val p = c.participation
             if (p.userId == actor.userId) continue
-            val skip: SkipReason? = when {
-                !c.membershipActive || !p.optedIn || Epochs.check(c.currentMembershipEpoch, p.membershipEpoch) != Epochs.Check.MATCH -> SkipReason.NOT_PARTICIPATING
-                !p.allows(type) -> SkipReason.CONSENT_OFF
-                c.own.kind == OwnKind.DISMISSED -> SkipReason.TERMINAL
-                else -> null
-            }
+            val skip = standingSkip(c, type)
             if (skip != null) { skipped[p.userId] = skip; continue }
             val effectId = EffectId.of(request.actionId, p.userId, type)
             val visibleActor = if (actor.shareResponse) actor.userId else null
@@ -218,4 +210,32 @@ object FanOutPlanner {
         }
         return Plan(null, effects, skipped, gates)
     }
+
+    /** Why [actor] may not send a group [type] of this alarm at all; null when they may. */
+    private fun actorRefusal(actor: Actor, alarmScope: AlarmScope, type: ActionType): String? = when {
+        alarmScope == AlarmScope.PERSONAL -> "PERSONAL_ALARM"
+        !actor.membershipActive || !actor.participation.optedIn -> "ACTOR_NOT_PARTICIPATING"
+        !actor.participation.allows(type) -> "ACTOR_CONSENT_OFF"
+        actor.participation.scope(type) != ActionScope.CONSENTED_GROUP -> "ACTOR_SCOPE_SELF"
+        else -> null
+    }
+
+    /** The checks of a target that do not depend on the moment the action comes (ringing evidence, counts, expiry do). */
+    private fun standingSkip(c: Candidate, type: ActionType): SkipReason? {
+        val p = c.participation
+        return when {
+            !c.membershipActive || !p.optedIn || Epochs.check(c.currentMembershipEpoch, p.membershipEpoch) != Epochs.Check.MATCH -> SkipReason.NOT_PARTICIPATING
+            !p.allows(type) -> SkipReason.CONSENT_OFF
+            c.own.kind == OwnKind.DISMISSED -> SkipReason.TERMINAL
+            else -> null
+        }
+    }
+
+    /**
+     * [GroupReach]: whether a group [type] of [actor] on this occurrence would reach anyone else now — [plan]'s checks of the actor
+     * and the targets that do not depend on the moment of the action. A snooze reaches a target only if it rings then (judged when
+     * it comes), so true says "maybe"; false says no one, whatever the moment. An actor who may not send it learns only false.
+     */
+    fun reaches(actor: Actor, alarmScope: AlarmScope, type: ActionType, candidates: List<Candidate>): Boolean =
+        actorRefusal(actor, alarmScope, type) == null && candidates.any { it.participation.userId != actor.userId && standingSkip(it, type) == null }
 }

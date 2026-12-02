@@ -829,6 +829,36 @@ redroid API35와 공식 에뮬레이터 API29/31/32/33/34/35에서 통과. Direc
     이전에는 앱이 앞으로 오거나 FCM 콜백이 올 때만 보내서 잠금 화면 해제가 46초 늦게 갔고 같은 계정의 다른 기기가 계속 울렸다.
     서버는 행동 커밋 시 내 다른 Android 기기에 푸시를 넣는다: 최근 RINGING 실행 보고가 있는 기기에 HIGH STOP, 없으면 NORMAL MEMBER_STATE_CHANGED(`OwnDevicesStopTest`).
     Android는 아직 실행 보고(PRD 7.3: 시작·상태 변경·울리는 동안 20초)를 보내지 않아 지금은 항상 NORMAL 쪽이다(보고 과제).
+  - **울림 실행 보고(ringing-report, 2026-12-02, PRD 7.3)**: 울림 FGS가 계정 알람 회차를 울리는 동안 `net/RingReports.kt`(`RingReporter`)가
+    `POST /sync/acks` `executions`를 보낸다. 시작 즉시 RINGING, 울리는 동안 20초마다(shared `ExecutionReporting.HEARTBEAT`) 같은 RINGING을 다시 보내고,
+    끝나면 STOPPED(해제·닫힘)/SNOOZED/TIMED_OUT을 보낸다. 서버의 30초 신선도 덕분에 다른 기기·그룹의 해제·스누즈가 이 폰에 HIGH STOP/SNOOZE로 오고,
+    그룹 원격 스누즈의 ‘울림 증거’가 생긴다(서버 경로는 `RingingReportTest`).
+    - RINGING은 바로 보내고 저장하지 않는다. 늦게 도착하면 울리지 않는 폰을 울린다고 말하게 되기 때문이다. 실패한 박동은 다음 박동이 대신한다.
+      종료 보고는 계정 outbox(ACK 행)에 넣고 바로 한 번 보낸다. 오프라인이면 네트워크 조건 일반 작업(`ActionSendWorker.enqueueReport`,
+      고유 `larmu.report-send`·KEEP·expedited 아님)이 연결되면 한 번 보낸다. 시간 초과·다른 곳의 정지는 본인 행동이 없어 행동 전송 작업이 따로 생기지 않기 때문이다.
+      늦게 가도 `executionSeq`(벽시계 ms, 프로세스 안에서 단조 증가)가 더 크므로 그 뒤에 도착한 이전 박동이 덮지 못한다(서버는 낮은 seq를 버린다).
+      박동과 종료의 seq 발급·‘보고함’ 기록·현재 울림 확인은 한 락 안에서 원자적으로 한다(리뷰 반영).
+    - 박동은 서비스가 그 회차를 실제로 울리는 동안만 돈다(`RingingRegistry`의 FGS 울림, 서비스 종료 시 `dropAll`). WorkManager를 쓰지 않고 자체 wake lock도 없다.
+      울림 서비스의 wake lock(최대 10분) 안에서 끝나며, 한 울림에 요청은 최대 약 30회다.
+    - 로컬 알람(1분 시험 포함)과 첫 잠금 해제 전(Direct Boot, 세션이 없음)에는 보고하지 않는다. 잠금 해제 뒤에도 울리고 있으면 다음 박동부터 보고한다.
+      제한 모드(정확 알람 권한 없음, FGS 없음)는 PRD대로 ‘활성 FGS’가 아니라서 보고하지 않는다.
+    - 시계를 뒤로 돌린 뒤 새 프로세스에서 재개된 울림의 박동은 이전 seq보다 작아 서버가 버린다. 이때는 증거가 30초 뒤 만료되어 NORMAL로 돌아갈 뿐이다(보수적).
+  - **그룹 5초 보류 정확도(개정 10 보완)**: 서버가 그룹 회차의 RINGING 보고 응답(`AckBatchResult.reach`)에 회차별
+    `{occurrenceId, dismiss, snooze}` boolean을 싣는다. 값은 ‘이 멤버의 그룹 행동이 지금 다른 누군가에게 닿을 수 있는가’다(shared `FanOutPlanner.reaches`:
+    fan-out과 같은 기준에서 시점 무관 조건만 본다. 발신자 본인의 참여·동의·GROUP 범위, 다른 멤버의 현재 멤버십·참여 epoch·그 행동 동의·이미 해제 아님).
+    울림 화면은 신선한(45초 이내) 답이 ‘아무도 없음’이면 그 행동을 보류 없이 SELF로 즉시 보낸다(`GroupReach.scope`, 엔진 `localAction(selfOnly)`).
+    기기는 마지막 답만 두고 박동이 응답 없이 끝나면(15초) 바로 지운다. 45초는 박동이 실패 없이 멈춘 경우의 상한이다. 화면은 표시·토스트·탭 전송을 한 판정으로 하고,
+    가장 오래된 답이 45초를 넘는 순간 다시 판정한다.
+    서버는 회차 개방 창(계획 시각−5분~만료) 밖, 현재 멤버십과 다른 참여 epoch, 사용자당 분당 20회(`REACH_PER_MINUTE`) 초과면 답하지 않는다.
+    계획 시각−5분 전의 실행 보고는 아예 받지 않는다(리뷰 반영: 미래·지난 회차로 상대 동의를 상시 떠보는 것을 막음).
+    답이 없거나 오래됐거나(오프라인·Direct Boot·구버전 서버) 박동이 실패하면 지금처럼 보류한다. 울림 화면의 볼륨 키도 같은 길이다. 알림 버튼은 바뀌지 않는다(원래 보류 없이 설정 범위로 즉시 전송).
+    - **오케스트레이터 지시와 다른 결정**: 지시는 ring-plan/동기화 정보로 주라고 했지만 실행 보고 응답에 실었다. ring-plan은 웹 전용이고 웹은 GROUP 행동을 못 한다.
+      동기화(상태 이벤트)로 주려면 다른 멤버의 동의·참여·탈퇴마다 모든 참여자에게 새 이벤트를 fan-out하고 로컬 원장 스키마를 바꿔야 한다. 그러면서도 FCM 지연 동안
+      ‘아무도 없음’이 낡을 수 있다. 보고 응답은 울리는 동안 20초마다 새로 계산되고 DB·저장소 마이그레이션이 없으며 메모리에만 둔다(`GroupReaches`).
+    - 개인정보: 사람·수·동의 여부를 개별로 주지 않고 boolean 둘만 준다. 그 행동을 보낼 자격이 없는 발신자(동의 끔·SELF 범위·미참여)는 항상 false 또는 응답 없음이라
+      남의 동의를 떠볼 수 없다. 2인 그룹에서는 true가 곧 ‘상대가 동의함’을 뜻하지만, 행동 뒤 응답(`FanOutSummary.targeted`)도 이미 같은 수준을 알려 준다.
+    - **배포 순서**: 서버 먼저(응답 필드 추가만, DB 변경 없음). 이전 앱은 `executions`를 보내지 않으니 응답에 `reach`가 생기지 않는다.
+      새 앱이 이전 서버를 만나면 `reach`가 없으므로 보류를 유지하고, 실행 보고는 이전 서버도 이미 받는다.
 - Firebase 개발 프로젝트 `letsalarm-dev`(Android `app.larmu`·`app.larmu.debug`(debug SHA-1·SHA-256, 2026-10-22 등록), 구 `dev.letsalarm.android`·`.debug`는 D4에 따라 유지, Web 앱). 설정 파일은 `~/.config/letsalarm/firebase/`(600)와
   gitignore된 `androidApp/src/debug/google-services.json`. Google 로그인 공급자는 2026-10-19 CLI(`firebase deploy --only auth`)로 활성화했고 FCM API(`fcm.googleapis.com`)는
   켜져 있다. 설정 파일을 다시 받아 `oauth_client`가 생겼다(m3-verification 4.1). 서비스 계정 키는 확보했다(로컬 `~/.config/letsalarm/firebase-admin-letsalarm-dev.json`, VM `~/letsalarm/firebase.env`, 둘 다 600).

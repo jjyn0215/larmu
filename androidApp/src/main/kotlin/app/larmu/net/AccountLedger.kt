@@ -10,6 +10,7 @@ import app.larmu.shared.protocol.AckBatch
 import app.larmu.shared.protocol.AckRequest
 import app.larmu.shared.protocol.AlarmApplyReport
 import app.larmu.shared.protocol.DeviceDto
+import app.larmu.shared.protocol.ExecutionReport
 import app.larmu.shared.protocol.ParticipationDto
 import app.larmu.shared.protocol.ProtocolJson
 import app.larmu.shared.protocol.SharingDto
@@ -73,6 +74,17 @@ class AccountLedger(private val context: Context) {
         val key = "ack:${first.eventId}:${first.status.name}" + if (acks.size > 1) ":${acks.size}" else ""
         return OutboxItem(key, OutboxKind.ACK, first.eventId, ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(acks = acks)))
     }
+
+    /**
+     * PRD 7.3 실행 보고: how a ring of the account's occurrence ended ([RingReporter]), kept until the server has it and sent with
+     * the account's other rows (a later report with a higher seq wins there; a RINGING report is never queued — late, it would say
+     * the phone rings when it does not). Keyed by the report itself, so it is queued once. False when the account is not here.
+     */
+    fun queueExecution(userId: String, report: ExecutionReport): Boolean = onLedger { l ->
+        val body = ProtocolJson.strict.encodeToString(AckBatch.serializer(), AckBatch(executions = listOf(report)))
+        l.session(ns(userId)) != null &&
+            l.enqueue(ns(userId), OutboxItem("exec:${report.occurrenceId}:${report.executionSeq}", OutboxKind.ACK, report.occurrenceId, body), Clock.System.now())
+    } == true
 
     /** Whether the account's namespace here is still the session of [sessionEpoch]'s (not ended and begun again since). */
     private fun LocalLedger.heldBy(userId: String, sessionEpoch: Long) = session(ns(userId))?.session_epoch == sessionEpoch
