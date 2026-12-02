@@ -157,7 +157,8 @@ describe('public site languages (docs/i18n-plan.md 2.1, ui-contract/i18n/languag
     expect(langSwitch('site-lang', 'landing', 'ko', ['ko', 'en'])).toBe('<a class="site-lang" href="/en/" hreflang="en" lang="en" data-lang="en">English</a>');
     expect(langSwitch('site-lang', 'support', 'en', ['ko', 'en'])).toBe('<a class="site-lang" href="/support/" hreflang="ko" lang="ko" data-lang="ko">한국어</a>');
     const menu: string = langSwitch('lp-lang', 'landing', 'ko', ['ko', 'en', 'ja']);
-    expect(menu.startsWith('<details class="lp-lang site-langs"><summary lang="ko">한국어</summary><ul>')).toBe(true);
+    // Named as the language switch (the page's language), with an arrow; Escape and a click elsewhere close it (common.ts).
+    expect(menu.startsWith('<details class="lp-lang site-langs"><summary aria-label="언어, 한국어"><span lang="ko">한국어</span><svg class="site-langs-arrow"')).toBe(true);
     expect(menu).toContain('<span lang="ko" aria-current="true">한국어</span>');
     expect(menu).toContain('hreflang="ja" lang="ja" data-lang="ja">日本語</a>');
   });

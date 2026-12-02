@@ -88,7 +88,7 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const set = (patch: Partial<Content>) => onDraft({ ...d, ...patch });
 
   const plan = useLoad<z.infer<typeof schemas.AlarmPlanProjection> | null>(async () => (alarm ? api.alarmPlan(alarm.definition.alarmId, view) : { ok: true as const, status: 200, replayed: false, value: null }),
-    [alarm?.definition.alarmId, alarm?.definition.revision, view.displayZoneId, view.formatLocale, view.hourCycle]);
+    [alarm?.definition.alarmId, alarm?.definition.revision, view.displayZoneId, view.formatLocale, view.hourCycle, view.uiLanguage]);
   const devices = useLoad<AlarmDeviceList | null>(async () => (alarm ? api.alarmDevices(alarm.definition.alarmId) : { ok: true as const, status: 200, replayed: false, value: null }),
     [alarm?.definition.alarmId, alarm?.definition.revision]);
   const { resync, busy: resyncing } = useResync(api);

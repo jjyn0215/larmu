@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.larmu.ui.text.listSeparator
 import app.larmu.ui.app.LocalAppClock
 import app.larmu.ui.app.LocalSnackbar
 import app.larmu.ui.app.LocalWallClock
@@ -461,7 +462,8 @@ private fun AlarmCard(item: AlarmItem, onEdit: () -> Unit, onToggle: ((Boolean) 
     val snoozing = item.next?.takeIf { it.snoozed }?.let { LarmuText.badge_snoozing(time = format.text(it.at.toLocalDateTime(wall.zone).time)).resolve() }
     val zone = zoneWords(item, wall, format)
     val words = listOfNotNull(item.group?.name, snoozing, exceptionOf(item)?.let { stringResource(it.first) }, zone?.zone, zone?.here, zone?.dst)
-    val state = (if (armed) "" else stringResource(Res.string.card_a11yOff)) + words.joinToString("") { ", $it" }
+    val separator = listSeparator() // the language's list form, as card.a11yOff starts with (ko/en “, ”, ja “、”)
+    val state = (if (armed) "" else stringResource(Res.string.card_a11yOff)) + words.joinToString("") { separator + it }
     val spoken = spokenTime(item.time)
     val label = LarmuText.card_a11y(time = spoken, name = item.title, days = days, state = state).resolve()
     val selectLabel = LarmuText.app_card_a11ySel(time = spoken, name = item.title, days = days, state = state).resolve()

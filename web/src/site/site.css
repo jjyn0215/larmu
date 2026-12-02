@@ -50,7 +50,9 @@ main:focus { outline: none; }
 /* Three or more languages (site-pages.mjs langSwitch): the current one opens a list of the page's languages, each in its own
    name. Two languages stay one link to the other. */
 .site-langs { position: relative; display: inline-block; padding: 0; }
-.site-langs > summary { display: inline-flex; align-items: center; min-height: var(--w-touch); padding: 0 10px; border-radius: var(--w-r-control); cursor: pointer; list-style: none; }
+.site-langs > summary { display: inline-flex; align-items: center; gap: 4px; min-height: var(--w-touch); padding: 0 10px; border-radius: var(--w-r-control); cursor: pointer; list-style: none; }
+.site-langs-arrow { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--w-dur-in, .15s); }
+.site-langs[open] .site-langs-arrow { transform: rotate(180deg); }
 .site-langs > summary::-webkit-details-marker { display: none; }
 .site-langs > summary:hover { color: var(--w-text); background: var(--w-hover); }
 .site-langs ul { position: absolute; z-index: 20; inset-inline-end: 0; top: calc(100% + 4px); min-width: 11rem; margin: 0; padding: 6px; list-style: none;

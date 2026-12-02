@@ -39,6 +39,8 @@ export function checkContract({ release = false } = {}) {
 }
 
 export function writeDictionaries(options = {}) {
+  // A release (a deploy build) never carries drafts or en-XA, the pseudo-locale (i18n S2 review).
+  if (options.release && options.drafts) throw new Error('gen-strings: --drafts (or LARMU_I18N_DRAFTS) in a release build: drafts and en-XA are for development only');
   checkContract(options);
   rmSync(OUTPUT_DIR, { recursive: true, force: true });
   mkdirSync(OUTPUT_DIR, { recursive: true });

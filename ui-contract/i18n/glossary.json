@@ -10,6 +10,7 @@
     "de": "du, lower case (user decision 2026-12-02). Buttons in the infinitive (Speichern, Löschen).",
     "fr": "vous (user decision 2026-12-02). Buttons in the infinitive (Enregistrer, Supprimer)."
   },
+  "separators": "No middle dot (·, ・, ･) between texts in any language, the sources included (review 2026-12-02): a comma or a full stop between a state and its detail, a colon between a label and its value, and (と, und, et, y) inside a list.",
   "punctuation": {
     "ja": "Full-width 、。：（） in sentences; a half-width space only between Latin and Japanese where the source has one. No ・ between words (see the middle-dot rule) except inside a foreign proper name.",
     "zh-Hans": "Full-width ，。：（）“” in sentences.",
@@ -35,6 +36,8 @@
     { "id": "applied", "ko": "적용 상태", "en": "applied / apply status", "meaning": "Whether a device has the latest alarm schedule set (its state per device).", "ja": "反映（反映状況）", "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {"ja": ["適用済み"]} },
     { "id": "alarmDevices", "ko": "알람 받을 기기", "en": "alarm devices", "meaning": "The account's devices that ring its alarms (a limited number on the free plan).", "ja": "アラームを受け取る端末", "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {"ja": ["デバイス"]} },
     { "id": "ringHere", "ko": "이 브라우저에서 울리기", "en": "ringing in this browser", "meaning": "The web's backup ringing while its tab is open.", "ja": "このブラウザで鳴らす", "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
+    { "id": "archive", "ko": "보관", "en": "archive", "meaning": "A group with no owner left, kept read-only with its upcoming alarms cancelled. Not a draft that is kept (ko 초안 보관, ja 下書きを保管).", "ja": "アーカイブ", "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {"ja": ["保管"]} },
+    { "id": "transfer", "ko": "소유권 넘기기", "en": "hand over ownership", "meaning": "Ownership moving to another member. The owner hands it (ja 渡す); the ownership moves (ja 移る, not 渡る).", "ja": "渡す（権限が移る）", "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {"ja": ["渡る"]} },
     { "id": "owner", "ko": "소유자", "en": "owner", "meaning": "The group role that owns the group (one per group).", "ja": "オーナー", "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {"ja": ["所有者"]} },
     { "id": "admin", "ko": "관리자", "en": "admin", "meaning": "The group role that manages schedules besides the owner.", "ja": "管理者", "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} },
     { "id": "member", "ko": "멤버", "en": "member", "meaning": "Anyone in a group; also the role without management rights.", "ja": "メンバー", "zh-Hans": null, "zh-Hant": null, "es": null, "de": null, "fr": null, "avoid": {} }

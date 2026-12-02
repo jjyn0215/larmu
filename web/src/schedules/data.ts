@@ -112,7 +112,8 @@ export interface ScheduleData {
 }
 
 export function useScheduleData(api: ApiClient, view: ViewQuery): ScheduleData {
-  const viewKey = `${view.displayZoneId}|${view.formatLocale}|${view.hourCycle}`;
+  // The language too: the server writes the labels in it (i18n S2), so a language change reads the plan again.
+  const viewKey = `${view.displayZoneId}|${view.formatLocale}|${view.hourCycle}|${view.uiLanguage}`;
   const alarms = useLoad(() => loadAlarms(api), [api]);
   const groups = useLoad(async () => {
     const result = await api.groups();

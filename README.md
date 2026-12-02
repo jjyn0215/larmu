@@ -278,6 +278,13 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     - 뒤쪽 버튼이 글자를 한 글자씩 짜부라뜨리는 행(울림 준비, 멤버): `AdaptiveTrailing`으로 공간이 모자라면 버튼을 글자 아래로 내린다.
     - 쉼표 목록 하드코딩: `app.days.join`으로 바꿨다.
   - 이 LXC에는 CJK 글꼴이 없어 Noto Sans JP를 사용자 글꼴(`~/.local/share/fonts/larmu-cjk`)로 두고 시트를 만들었다.
+  - 교차 검토 반영(2026-12-02):
+    - 가운데 점 `·`를 ko/en 원문까지 모두 없앴다(130키, 시안 스냅숏 i18n.js 128키 포함, 이제 `--check` 오류).
+    - 보관을 アーカイブ로 바꾸는 등 번역 21항목을 고쳤다.
+    - 릴리스는 drafts와 en-XA를 생성 단계에서 거부하고, 번들 검사도 한다.
+    - 사이트 언어 메뉴를 접근 가능하게 했다.
+    - 시트는 고정 화면 클리핑과 결합 문자열까지 본다.
+    - `/ja/`에 Google 공식 ja Play 배지와 ja og 이미지(`e2e/og-image.spec.ts`)를 넣었다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).

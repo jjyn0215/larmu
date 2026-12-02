@@ -79,15 +79,19 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Language sheets and cut checks (docs/i18n-plan.md 2.7, S2): the main screens in each language at 100 % and 200 % text.
+ * Language sheets and cut checks (docs/i18n-plan.md 2.7, S2): the main screens in each language at 100 % and 200 % text, each
+ * rendered twice — on a fixed phone screen (360 × 800 dp, the same at 200 %: what a phone shows) and at the screen's whole length
+ * (every text laid out).
  *
- * - Always: every shipped language. No contract text is cut — no ellipsis, no height overflow, no line wider than its node.
+ * - Always: every shipped language. No contract text is cut — no ellipsis, no height overflow, no line wider than its node;
+ *   on the phone screen also none clipped by a box that does not scroll (a fixed screen, a button, a sheet).
  *   Only texts the contract makes are judged (data such as alarm names may be cut by design).
- * - `LARMU_SHEETS=<dir>`: also writes `<dir>/<lang>/<screen>-<100|200>.png` for review, for the languages in
+ * - `LARMU_SHEETS=<dir>`: also writes `<dir>/<lang>/<screen>-<100|200>.png` (the phone screen) and `…-<100|200>-full.png` (the
+ *   whole length) for review, for the languages in
  *   `LARMU_SHEET_LANGS` (comma separated, default: every offered one — in a `-Plarmu.i18n.drafts=true` build the drafts and
  *   en-XA too).
  * - en-XA (the pseudo-locale, 40 % longer): besides the cut checks, no text outside the contract — a word that is not
- *   bracketed, data, a date name or a number is hard-coded.
+ *   bracketed, data, a date name or a number is hard-coded, and so is punctuation that joins two contract texts outside them.
  */
 @OptIn(ExperimentalTestApi::class)
 class LanguageSheets {
@@ -173,7 +177,7 @@ class LanguageSheets {
 
     // ------------------------------------------------------------------ rendering and checks
 
-    private fun shot(name: String, height: Float = 1600f, h24: Boolean = true, content: @Composable () -> Unit) = each(name, height) { lang, scale, h ->
+    private fun shot(name: String, height: Float = 1600f, h24: Boolean = true, content: @Composable () -> Unit) = each(name, height) { lang, scale, h, full ->
         var found = emptyList<String>()
         runSkikoComposeUiTest(size = Size(720f, h), density = Density(2f, scale)) {
             var env: ResourceEnvironment? = null
@@ -182,14 +186,14 @@ class LanguageSheets {
                 TestScreen(stage = SkyStage.DAWN, reduceMotion = true, ports = remember { PreviewPorts(localeFormat = PreviewLocaleFormat(h24 = h24)) }, content = content)
             }
             waitForIdle()
-            found = finish(name, lang, scale, requireNotNull(env))
+            found = finish(name, lang, scale, requireNotNull(env), full)
         }
         found
     }
 
     private fun app(name: String, alarms: List<AlarmItem>, issues: Set<ReadinessIssue> = emptySet(), nav: () -> Navigator = { Navigator.start() }, height: Float = 2400f,
                     groupAlarms: List<app.larmu.ui.platform.GroupAlarmEdit> = emptyList(), groups: List<GroupView>? = null, history: PreviewHistory? = null) =
-        each(name, height) { lang, scale, h ->
+        each(name, height) { lang, scale, h, full ->
             var found = emptyList<String>()
             Dispatchers.setMain(Dispatchers.Unconfined)
             try {
@@ -210,7 +214,7 @@ class LanguageSheets {
                         }
                     }
                     waitForIdle()
-                    found = finish(name, lang, scale, requireNotNull(env))
+                    found = finish(name, lang, scale, requireNotNull(env), full)
                 }
             } finally {
                 Dispatchers.resetMain()
@@ -218,21 +222,31 @@ class LanguageSheets {
             found
         }
 
-    private fun each(name: String, height: Float, render: (lang: String, scale: Float, height: Float) -> List<String>) {
+    /** The phone screen every language is checked on: 360 × 800 dp at 2×, the same height at 200 % text. */
+    private val phone = 1600f
+
+    private fun each(name: String, height: Float, render: (lang: String, scale: Float, height: Float, full: Boolean) -> List<String>) {
         val problems = mutableListOf<String>()
         for (lang in languages) for (scale in scales) {
-            withLocale(LanguageTags.platformTag(lang, "")) { problems += render(lang, scale, height * scale).map { "$lang ${(scale * 100).toInt()}% $name: $it" } }
+            withLocale(LanguageTags.platformTag(lang, "")) {
+                problems += render(lang, scale, phone, false).map { "$lang ${(scale * 100).toInt()}% $name (phone screen): $it" }
+                problems += render(lang, scale, maxOf(height * scale, phone), true).map { "$lang ${(scale * 100).toInt()}% $name (whole length): $it" }
+            }
         }
-        assertTrue(problems.isEmpty(), problems.joinToString("\n"))
+        assertTrue(problems.isEmpty(), problems.distinct().joinToString("\n"))
     }
 
-    private fun SkikoComposeUiTest.finish(name: String, lang: String, scale: Float, env: ResourceEnvironment): List<String> {
-        dir?.let { ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(it, "$lang/$name-${(scale * 100).toInt()}.png").also { f -> f.parentFile.mkdirs() }) }
-        return problems(lang, env)
+    private fun SkikoComposeUiTest.finish(name: String, lang: String, scale: Float, env: ResourceEnvironment, full: Boolean): List<String> {
+        val file = "$lang/$name-${(scale * 100).toInt()}${if (full) "-full" else ""}.png"
+        dir?.let { ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(it, file).also { f -> f.parentFile.mkdirs() }) }
+        return problems(lang, env, clipping = !full)
     }
 
-    /** Cut contract texts (and, in en-XA, words from outside the contract) on the screen. */
-    private fun SkikoComposeUiTest.problems(lang: String, env: ResourceEnvironment): List<String> {
+    /**
+     * Cut contract texts (and, in en-XA, words from outside the contract) on the screen; with [clipping] also a contract text
+     * a box clips that does not scroll (inside a scrolling list it is only further down).
+     */
+    private fun SkikoComposeUiTest.problems(lang: String, env: ResourceEnvironment, clipping: Boolean): List<String> {
         val contract = contract(lang, env)
         val out = mutableListOf<String>()
         val nodes = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
@@ -249,8 +263,25 @@ class LanguageSheets {
                 val width = layout.getLineRight(i) - layout.getLineLeft(i)
                 if (width > n.size.width + 1f) out += "line wider than its box (${width.toInt()} > ${n.size.width}): “$text”"
             }
+            if (clipping && !n.scrolls()) {
+                val shown = n.boundsInRoot
+                if (shown.height < n.size.height - 1f || shown.width < n.size.width - 1f) {
+                    out += "clipped by a box that does not scroll (${shown.width.toInt()}×${shown.height.toInt()} of ${n.size.width}×${n.size.height}): “$text”"
+                }
+            }
         }
         return out.distinct()
+    }
+
+    /** Whether the node sits in something that scrolls (a list, a scrolling column or row): clipping there is only scrolling. */
+    private fun androidx.compose.ui.semantics.SemanticsNode.scrolls(): Boolean {
+        var p = parent
+        while (p != null) {
+            val c = p.config
+            if (c.contains(SemanticsProperties.VerticalScrollAxisRange) || c.contains(SemanticsProperties.HorizontalScrollAxisRange) || c.contains(SemanticsActions.ScrollBy)) return true
+            p = p.parent
+        }
+        return false
     }
 
     private val contracts = mutableMapOf<String, List<Regex>>()
@@ -274,10 +305,20 @@ class LanguageSheets {
         (s.months + s.shortMonths + s.weekdays + s.shortWeekdays + s.amPmStrings).filter { it.isNotEmpty() }.map { it.lowercase() }.toSet()
     }
 
-    /** In en-XA every contract text is [bracketed]: a Latin or Hangul word outside brackets that is not data or a date name. */
+    /**
+     * In en-XA every contract text is [bracketed] (a contract text made of others brackets them inside its own): a Latin or
+     * Hangul word outside brackets that is not data or a date name, or punctuation joining two bracketed texts outside them
+     * (a separator written in code, not in the contract), is hard-coded.
+     */
     private fun hardCoded(text: String): String? {
-        val outside = text.replace(Regex("""\[[^\[\]]*]"""), " ")
+        var outside = text
+        while (true) {
+            val next = outside.replace(Regex("""\[[^\[\]]*]"""), "\u0000")
+            if (next == outside) break
+            outside = next
+        }
         if (Regex("[가-힣]").containsMatchIn(outside)) return "Hangul"
-        return Regex("[A-Za-z]{2,}").findAll(outside).map { it.value }.firstOrNull { it !in data && it.lowercase() !in dateWords }
+        Regex("""\u0000[^\u0000\p{L}\p{N}]*?[\p{P}\p{S}][^\u0000\p{L}\p{N}]*?\u0000""").find(outside)?.let { return "joined outside the contract: “${it.value.replace("\u0000", "[…]")}”" }
+        return Regex("[A-Za-z]{2,}").findAll(outside.replace("\u0000", " ")).map { it.value }.firstOrNull { it !in data && it.lowercase() !in dateWords }
     }
 }

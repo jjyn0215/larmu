@@ -38,7 +38,7 @@ describe('W3 status tab (read-only, public responses only)', () => {
     expect(panel.textContent).toContain('해제');
     expect(panel.textContent).not.toContain('태오');
     expect(panel.textContent).toContain('1명은 현황을 공개하지 않아요');
-    expect(panel.textContent).not.toContain('웹에서는 그룹 해제·스누즈를 보낼 수 없어요.'); // in the help
+    expect(panel.textContent).not.toContain('웹에서는 그룹 해제와 스누즈를 보낼 수 없어요.'); // in the help
   });
 
   it('no public response yet → “no public updates” (private activity never moves the time)', async () => {

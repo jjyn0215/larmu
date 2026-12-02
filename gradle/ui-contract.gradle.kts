@@ -43,6 +43,8 @@ abstract class GenerateUiContract : DefaultTask() {
         val languagesSource = languages.get().asFile.readText()
         val drafts = includeDrafts.get()
         val list = Languages.load(languagesSource)
+        // A release never carries drafts or en-XA, the pseudo-locale (i18n S2 review): refused here, not only in the APK check.
+        if (release.get() && drafts) throw GradleException("-Plarmu.i18n.drafts=true in a release build: drafts and en-XA are for development builds only")
         if (release.get()) list.filter { it.allowStale }.takeIf { it.isNotEmpty() }?.let { stale ->
             throw GradleException("ui-contract/i18n/languages.json: allowStale on ${stale.map { it.id }} — a release needs them fully translated (remove allowStale)")
         }

@@ -13,7 +13,8 @@ const languages: { id: string; status: string }[] = json('../../ui-contract/i18n
  * contract text is cut — an element showing one whose content is wider than its box while it hides the rest (overflow hidden
  * or clip, or an ellipsis). Data such as alarm names may be cut by design and is not judged.
  * `LARMU_SHEETS=1` also writes test-results/i18n-sheets/<lang>/<page>-<view>.png for review; `LARMU_SHEET_LANGS` picks the
- * languages (default: the shipped ones; the dev server also has the drafts and en-XA).
+ * languages (default: the shipped ones; the dev server also has the drafts and en-XA). Besides a box that hides its own
+ * overflow, an ancestor that clips without scrolling counts too (review 2026-12-02).
  */
 type Lang = string;
 const SHIPPED: Lang[] = languages.filter((l) => l.status === 'shipped').map((l) => l.id);
@@ -49,18 +50,37 @@ const PAGES: { name: string; url(lang: Lang): string | null; ready(page: Page): 
   { name: 'account', url: () => '/account?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor() },
 ];
 
-/** Elements whose text overflows a box that hides it: [text, how]. */
+/**
+ * Elements whose text a box hides: [text, how]. Its own box (overflow hidden or clip, an ellipsis, a fixed height that clamps
+ * it) or an ancestor that clips without scrolling — inside something that scrolls, being out of view is only scrolling.
+ */
 const cut = (page: Page) => page.evaluate(() => {
   const out: [string, string][] = [];
+  const hides = (v: string) => v === 'hidden' || v === 'clip';
+  const scrolls = (v: string) => v === 'auto' || v === 'scroll';
+  const clippedBy = (el: HTMLElement): string | null => {
+    const r = el.getBoundingClientRect();
+    for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if (scrolls(s.overflowX) || scrolls(s.overflowY)) return null;
+      if (!hides(s.overflowX) && !hides(s.overflowY)) continue;
+      const ar = a.getBoundingClientRect();
+      if (ar.width <= 2 || ar.height <= 2) return null; // a screen-reader-only box
+      const x = hides(s.overflowX) && (r.left < ar.left - 1 || r.right > ar.right + 1);
+      const y = hides(s.overflowY) && (r.top < ar.top - 1 || r.bottom > ar.bottom + 1);
+      if (x || y) return `${a.tagName.toLowerCase()}${a.className ? '.' + String(a.className).split(' ')[0] : ''} clips it`;
+    }
+    return null;
+  };
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('body *'))) {
     if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') continue;
     const text = (el.innerText ?? '').trim();
     // Screen-reader-only text (a 1 px box by design) is not shown, so it cannot look cut.
     if (!text || el.children.length > 3 || el.clientWidth <= 2 || el.clientHeight <= 2) continue;
     const s = getComputedStyle(el);
-    const hides = ['hidden', 'clip'].includes(s.overflowX) || s.textOverflow === 'ellipsis';
-    if (hides && el.scrollWidth > el.clientWidth + 1) out.push([text, `${el.tagName.toLowerCase()} ${el.scrollWidth} > ${el.clientWidth}`]);
-    if (['hidden', 'clip'].includes(s.overflowY) && s.webkitLineClamp !== 'none' && el.scrollHeight > el.clientHeight + 1) out.push([text, `clamped ${el.scrollHeight} > ${el.clientHeight}`]);
+    if ((hides(s.overflowX) || s.textOverflow === 'ellipsis') && el.scrollWidth > el.clientWidth + 1) out.push([text, `${el.tagName.toLowerCase()} ${el.scrollWidth} > ${el.clientWidth}`]);
+    if (hides(s.overflowY) && el.scrollHeight > el.clientHeight + 1) out.push([text, `${el.tagName.toLowerCase()} height ${el.scrollHeight} > ${el.clientHeight}`]);
+    if (el.children.length === 0) { const by = clippedBy(el); if (by) out.push([text, by]); }
   }
   return out;
 });

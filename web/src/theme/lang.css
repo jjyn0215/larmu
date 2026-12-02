@@ -22,3 +22,7 @@
   --w-font: system-ui, -apple-system, 'PingFang TC', 'Noto Sans TC', 'Noto Sans CJK TC', 'Microsoft JhengHei', sans-serif;
   --lp-font: var(--w-font);
 }
+/* Japanese and Chinese headings break at phrase boundaries (Chrome's BudouX segmentation) and balance their lines, so a heading
+   never ends with one character alone (i18n S2 review: orphan line breaks). Other browsers keep their own breaking. */
+:lang(ja) :is(h1, h2, h3), :lang(zh) :is(h1, h2, h3) { word-break: auto-phrase; text-wrap: balance; }
+
