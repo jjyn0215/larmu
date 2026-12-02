@@ -28,6 +28,7 @@ import app.larmu.ui.platform.PreviewEngine
 import app.larmu.ui.platform.PreviewPorts
 import app.larmu.ui.platform.PreviewSettings
 import app.larmu.ui.platform.ReadinessIssue
+import app.larmu.ui.platform.ReadinessState
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +151,20 @@ class StartAndResultUiTest {
             waitForIdle()
             assertEquals(listOf(Route.Today), risky.backStack.map { it.route })
             assertFalse(has("제때 울리도록 권한과 음량을 확인하세요."), "later: no readiness sheet")
+        }
+    }
+
+    /** M10 review 1: the desktop's SLEEP notice (always limited, nothing to fix) is never a risk on a save's result; a desktop check off is. */
+    @Test fun aNoticeIsNotARiskOnTheResult() = withLocale("ko") {
+        val desktop = ReadinessIssue.entries.filter { it !in ReadinessIssue.PHONE }.associateWith { ReadinessState.OK } + (ReadinessIssue.SLEEP to ReadinessState.LIMITED)
+        val nav = Navigator.start().apply { resetTo(Route.Result("a-1", first = true)) }
+        app(listOf(wake), onboarded = true, nav = nav, engine = PreviewEngine(desktop, clock)) {
+            assertTrue(has("매일 07:00 예약됨"))
+            assertFalse(has("제때 울리도록 울림 준비를 확인하세요."), "SLEEP alone is not a risk")
+        }
+        val off = Navigator.start().apply { resetTo(Route.Result("a-1", first = true)) }
+        app(listOf(wake), onboarded = true, nav = off, engine = PreviewEngine(desktop + (ReadinessIssue.AUTOSTART to ReadinessState.OFF), clock)) {
+            assertTrue(has("제때 울리도록 울림 준비를 확인하세요."), "autostart off is")
         }
     }
 

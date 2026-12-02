@@ -119,8 +119,9 @@ fun ResultScreen(
     val c = LocalAppColors.current
     val wall = LocalWallClock.current.value
     val format = rememberTimeFormat()
-    // design `completeSave` risk: exact, notifications, full screen, volume, DND (battery optimization is a recommendation).
-    val risk = readiness.any { (check, state) -> check != ReadinessIssue.BATTERY_OPTIMIZATION && state != ReadinessState.OK }
+    // design `completeSave` risk: exact, notifications, full screen, volume, DND (battery optimization is a recommendation). A
+    // notice (the desktop's SLEEP: nothing to fix) is never a risk, as after an edit (LarmuApp.afterEdit).
+    val risk = readiness.any { (check, state) -> check != ReadinessIssue.BATTERY_OPTIMIZATION && !check.notice && state != ReadinessState.OK }
     // A2 review M1: the OS refused the reservation — saved, but not scheduled; never “예약했어요”.
     val failed = item.next?.failed == true || item.sync == AlarmSync.FAILED
     val next = item.next?.takeUnless { failed }

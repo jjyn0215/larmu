@@ -186,6 +186,11 @@ androidComponents {
                     // Shared UI (P10): common ports and generated contract code are packaged, desktop-only code and Skia are not.
                     check("Lapp/larmu/ui/platform/PlatformPorts;" in dex && "Lapp/larmu/ui/contract/LarmuTokens;" in dex) { "${apk.name}: shared UI missing" }
                     check("Lapp/larmu/ui/platform/PreviewPorts;" !in dex) { "${apk.name}: desktop-only preview ports packaged" }
+                    // M10 review 1: the shared UI's desktopMain (desktop locale, glass, back) stays out; the app layer both apps
+                    // share (:shared:appcore: engine → screen models, server ports) is packaged.
+                    val desktopOnly = listOf("DesktopLocaleFormat", "DesktopGlassCapability", "DesktopBackPort").filter { "Lapp/larmu/ui/platform/$it;" in dex }
+                    check(desktopOnly.isEmpty()) { "${apk.name}: shared UI desktopMain code packaged: $desktopOnly" }
+                    check("Lapp/larmu/net/AccountDevicesPort;" in dex && "Lapp/larmu/ui/EngineParticipationPort;" in dex) { "${apk.name}: app layer (:shared:appcore) missing" }
                     check("Lorg/jetbrains/skiko/" !in dex) { "${apk.name}: desktop Skia runtime packaged" }
                     val catalog = "Lapp/larmu/catalog/ComponentCatalogActivity;" in dex
                     val diagnostics = "Lapp/larmu/diagnostics/EngineDiagnosticsActivity;" in dex
@@ -204,7 +209,7 @@ androidComponents {
                     check(font == ZipEntry.STORED) { "${apk.name}: Pretendard is compressed (method $font), it must be stored so it can be mapped" }
                     val javaCopies = entries.filter { it.startsWith("composeResources/") }
                     check(javaCopies.isEmpty()) { "${apk.name}: Compose resources also packaged as Java resources: ${javaCopies.take(5)}" }
-                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain, engine, API client and UI present, conformance and desktop code absent, " +
+                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain, engine, app layer, API client and UI present, conformance and desktop code absent, " +
                         "${strings.size} contract string tables, font (stored) + OFL as assets only, debug tools ${if (debug) "present" else "absent"}")
                 }
             }

@@ -27,10 +27,11 @@ kotlin {
 tasks.matching { it.name == "jvmTest" }.configureEach { (this as Test).maxHeapSize = "1g" }
 
 // AGENTS.md boundary for shared/engine: project dependencies only :shared, :shared:storage, :shared:client; no android.*,
-// androidx.*, Compose, shared UI or server imports outside Android source sets. Runs before every compilation and with check.
+// androidx.*, Compose, shared UI or server code in any source set — the engine uses no Android SDK at all (its Android side is
+// androidApp's adapters behind the engine ports; M10 review 1). Runs before every compilation and with check.
 val checkEngineBoundary by tasks.registering {
-    val sources = fileTree("src") { include("**/*.kt"); exclude("android*/**") }
-    inputs.files(sources).withPropertyName("nonAndroidSources")
+    val sources = fileTree("src") { include("**/*.kt") }
+    inputs.files(sources).withPropertyName("sources")
     val projectDependencies = provider { configurations.flatMap { c -> c.dependencies.withType<ProjectDependency>().map { it.path } }.toSortedSet().toList() }
     inputs.property("projectDependencies", projectDependencies)
     val moduleDir = projectDir
@@ -47,7 +48,7 @@ val checkEngineBoundary by tasks.registering {
             }.map { (i, _) -> "${file.relativeTo(moduleDir)}:${i + 1}" }
         }
         check(offenders.isEmpty()) { "Android, UI or server code in :shared:engine: $offenders" }
-        logger.lifecycle("checkEngineBoundary: project deps ${projectDependencies.get()}, ${sources.files.size} non-Android sources clean")
+        logger.lifecycle("checkEngineBoundary: project deps ${projectDependencies.get()}, ${sources.files.size} sources clean")
     }
 }
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach { dependsOn(checkEngineBoundary) }
