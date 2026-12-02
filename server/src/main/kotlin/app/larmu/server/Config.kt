@@ -35,6 +35,8 @@ class ServerConfig(
     val workerEnabled: Boolean = true,
     val pollInterval: Duration = 20.seconds,
     val maxSseConnections: Int = 200,
+    /** M10 QR sign-in: long-polls waiting at a time across the server (separate from SSE); past it a poll answers at once. */
+    val maxPairingWaits: Int = 100,
     val dbPoolSize: Int = 16,
     /** D1 "장기 미접속" for automatic ownership succession (SUCCESSION_INACTIVE_DAYS, default 30). */
     val successionInactiveAfter: Duration = OwnershipSuccession.INACTIVE_AFTER,
@@ -101,6 +103,11 @@ class Keys(master: ByteArray) {
     val audit: ByteArray = Crypto.hmac(master, "audit-ref-v1")
     val csrf: ByteArray = Crypto.hmac(master, "csrf-v1")
     val receipt: ByteArray = Crypto.hmac(master, "receipt-aes-v1")
+    /** M10 QR sign-in: lookup HMAC of pairing QR tokens (like [invite]). */
+    val pairing: ByteArray = Crypto.hmac(master, "pairing-token-v1")
+    /** U14: AES-GCM of a refreshed session's answer, kept 2 minutes on the old session row for a lost-answer replay. */
+    val sessionReplay: ByteArray = Crypto.hmac(master, "session-refresh-replay-v1")
+    /** Devices cleanup (V11): HMAC of userId:install key, so the stored value links nothing across accounts. */
     val installKey: ByteArray = Crypto.hmac(master, "install-key-v1")
     override fun toString() = "Keys(<redacted>)"
 }

@@ -17,6 +17,7 @@ import app.larmu.shared.domain.EditResult
 import app.larmu.shared.domain.EffectId
 import app.larmu.shared.domain.Epochs
 import app.larmu.shared.domain.FanOutPlanner
+import app.larmu.shared.domain.GeoPoint
 import app.larmu.shared.domain.LedgerEntry
 import app.larmu.shared.domain.LocalConsent
 import app.larmu.shared.domain.MemberActionGate
@@ -47,9 +48,12 @@ import app.larmu.shared.domain.ScheduleTimeline
 import app.larmu.shared.domain.ScheduleVersion
 import app.larmu.shared.domain.ServerMemberReducer
 import app.larmu.shared.domain.Sha1
+import app.larmu.shared.domain.SunDay
+import app.larmu.shared.domain.SunTimes
 import app.larmu.shared.domain.Uuids
 import app.larmu.shared.domain.WallTime
 import app.larmu.shared.domain.WeekdaySet
+import app.larmu.shared.domain.ZoneCoordinates
 import app.larmu.shared.protocol.AlarmDefinitionDto
 import app.larmu.shared.protocol.AlarmUpsert
 import app.larmu.shared.protocol.DecimalLongSerializer
@@ -93,7 +97,7 @@ import kotlin.time.Duration.Companion.days
 object Conformance {
     val SUITES: List<String> = listOf(
         "consent", "consentMatrix", "draft", "memberReducer", "merge", "occurrenceId", "plan", "protocol", "reconcile", "reconsent", "recovery",
-        "revision", "sha1", "snoozeGate", "stringEscaping", "succession", "wallTimeToUtc",
+        "revision", "sha1", "snoozeGate", "stringEscaping", "succession", "sunTimes", "wallTimeToUtc",
     )
 
     data class Report(val suite: String, val cases: Int, val checks: Int, val failures: List<String>) {
@@ -121,6 +125,7 @@ object Conformance {
             "succession" -> succession(ctx, root)
             "merge" -> merge(ctx, root)
             "draft" -> draft(ctx, root)
+            "sunTimes" -> sunTimes(ctx, root)
             else -> throw IllegalArgumentException("no conformance runner for fixture '$suite'")
         }
         return Report(suite, ctx.cases, ctx.checks, ctx.failures)
@@ -183,6 +188,39 @@ private fun JsonObject.epoch(k: String, default: Long?) = if (has(k)) optLong(k)
 private fun wallTime(ctx: Ctx, root: JsonObject) = root.objs("cases").forEach { c ->
     ctx.case(c.str("name")) {
         ctx.eq("utc", c.instant("utc"), WallTime.toInstant(LocalDateTime.parse(c.str("local")), TimeZone.of(c.str("zone"))))
+    }
+}
+
+private fun sunTimes(ctx: Ctx, root: JsonObject) {
+    val tolerance = root.int("toleranceMinutes")
+    root.objs("cases").forEach { c ->
+        ctx.case(c.str("name")) {
+            val zone = TimeZone.of(c.str("zone"))
+            val date = LocalDate.parse(c.str("date"))
+            val place = if (c.has("lat")) GeoPoint(c.str("lat").toDouble(), c.str("lon").toDouble()) else null
+            val day = if (place != null) SunTimes.of(date, zone, place) else SunTimes.ofZone(date, c.str("zone"))
+            when (c.optStr("polar")) {
+                "day" -> ctx.eq("polar", SunDay.PolarDay, day)
+                "night" -> ctx.eq("polar", SunDay.PolarNight, day)
+                else -> {
+                    val rises = day as? SunDay.Rises
+                    ctx.eq("rises", true, rises != null)
+                    if (rises != null) {
+                        for ((key, at) in listOf("sunrise" to rises.sunrise, "sunset" to rises.sunset)) {
+                            val expected = LocalDateTime.parse(c.str(key)).let { WallTime.toInstant(it, zone) }
+                            val off = (at - expected).inWholeSeconds
+                            ctx.eq("$key within ${tolerance}m (${at.toLocalDateTime(zone)})", true, kotlin.math.abs(off) <= tolerance * 60L)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    root.objs("places").forEach { p ->
+        ctx.case("place ${p.str("zone")}") {
+            ctx.eq("position", p.optStr("position")?.let { ZoneCoordinates.iso6709(it) }, ZoneCoordinates.of(p.str("zone")))
+            ctx.eq("country", p.optStr("country"), ZoneCoordinates.country(p.str("zone")))
+        }
     }
 }
 

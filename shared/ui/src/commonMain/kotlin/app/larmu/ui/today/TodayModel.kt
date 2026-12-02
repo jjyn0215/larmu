@@ -1,6 +1,7 @@
 package app.larmu.ui.today
 
 import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.GroupSummary
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.offsetAt
@@ -33,4 +34,35 @@ internal fun dstChange(zoneId: String, now: Instant, days: Int = 14): DstChange?
         at += 1.hours
     }
     return null
+}
+
+/**
+ * What deleting an alarm from 오늘 is (2026-12-02 decision, the editor's rules): a personal one is deleted here at once and can be
+ * undone; a group one only by its Owners and Admins ([app.larmu.ui.platform.GroupSummary.canEditSchedule], not archived), for every
+ * member, online, after a confirmation and with no undo (design `deleteAlarm`, `offline.groupDelete`); a member who may not delete
+ * it cannot select or swipe it — leaving stays the card's switch.
+ */
+enum class DeleteKind { PERSONAL, GROUP, NONE }
+
+internal fun deleteKind(item: AlarmItem, groups: List<GroupSummary>?): DeleteKind = when {
+    item.group == null -> DeleteKind.PERSONAL
+    groups.orEmpty().any { it.id == item.group.id && it.canEditSchedule } -> DeleteKind.GROUP
+    else -> DeleteKind.NONE
+}
+
+/**
+ * Deleting [ids] at once (a selection, one swipe): the ones that cannot be deleted are left out. Personal and group alarms
+ * together (2026-12-02): any group alarm makes the whole deletion ask first and go online, and then none of it is undone — one
+ * dialog for all, never an undo that would bring back only part of what was deleted.
+ */
+internal class DeletePlan(val personal: List<String>, val group: List<String>) {
+    val isEmpty: Boolean get() = personal.isEmpty() && group.isEmpty()
+    val asks: Boolean get() = group.isNotEmpty()
+    val size: Int get() = personal.size + group.size
+}
+
+internal fun deletePlan(ids: Collection<String>, items: List<AlarmItem>, groups: List<GroupSummary>?): DeletePlan {
+    val byId = items.associateBy { it.id }
+    val kinds = ids.distinct().mapNotNull { id -> byId[id]?.let { id to deleteKind(it, groups) } }
+    return DeletePlan(kinds.filter { it.second == DeleteKind.PERSONAL }.map { it.first }, kinds.filter { it.second == DeleteKind.GROUP }.map { it.first })
 }

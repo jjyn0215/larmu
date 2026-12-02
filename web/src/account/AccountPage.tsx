@@ -5,6 +5,7 @@ import { Segmented } from '../components/Segmented';
 import { useI18n } from '../i18n/I18nProvider';
 import { useProfile, useSession } from '../session/SessionProvider';
 import { useScheme, type Scheme } from '../theme/scheme';
+import operator from '../operator.json';
 import { DeletePanel } from './DeletePanel';
 import { ExportPanel } from './ExportPanel';
 import { useRecentSignIn } from './recentSignIn';
@@ -54,8 +55,9 @@ export default function AccountPage({ route }: { route: RouteDef }) {
         <ExportPanel api={api} recent={recent} locked={deletion !== null} />
         <section className="panel glass" aria-labelledby="sup-h">
           <h2 id="sup-h">{t('web.acc.help')}</h2>
-          <Prop icon="user" label={t('set.operator')}>{t('web.set.operatorVal')}</Prop>
-          <Prop icon="send" label={t('set.contact')}>{t('set.tbd')}</Prop>
+          {/* Published on purpose (user decision 2026-12-01), as on the support and policy pages (src/operator.json). */}
+          <Prop icon="user" label={t('set.operator')}>{operator.name}</Prop>
+          <Prop icon="send" label={t('set.contact')}><a className="acct-mail" href={`mailto:${operator.email}`}>{operator.email}</a></Prop>
           {/* The public pages (step 2): support, privacy policy and terms, each where it is asked about. */}
           <ul className="acct-links">
             {([['support', 'web.site.footer.support'], ['privacy', 'web.site.footer.privacy'], ['terms', 'web.site.footer.terms']] as const).map(([page, key]) => (

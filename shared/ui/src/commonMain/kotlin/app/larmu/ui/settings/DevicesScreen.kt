@@ -53,6 +53,8 @@ import app.larmu.ui.platform.DeviceRow
 import app.larmu.ui.platform.DeviceWrite
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_pc_entry
+import app.larmu.ui.platform.PairingPort
 import app.larmu.ui.resources.app_st_d_failed
 import app.larmu.ui.resources.app_st_d_queued
 import app.larmu.ui.resources.a11y_back
@@ -101,9 +103,10 @@ import org.jetbrains.compose.resources.stringResource
  * scheduled or still on their way, an off not sent yet — nothing when all is well. Same-named phones (one phone with an
  * earlier installation, or two apps) also say since when each is on the account; browsers are assistants, not alarm devices —
  * their ringer can be turned off.
+ * M10: PC에서 로그인 ([onPcSignIn]) where this device approves a PC's QR sign-in.
  */
 @Composable
-fun DevicesScreen(onBack: () -> Unit) {
+fun DevicesScreen(onBack: () -> Unit, onPcSignIn: () -> Unit = {}) {
     val ports = LocalPlatformPorts.current
     val overview = ports.devices.devices.collectAsStateWithLifecycle().value
     LifecycleResumeEffect(ports.devices) {
@@ -200,6 +203,12 @@ fun DevicesScreen(onBack: () -> Unit) {
                     })
                 }
             }
+            // M10: a PC signs in with this phone's QR approval (PC에서 로그인); only a phone that can approve shows it (U16).
+            if (ports.pairing !== PairingPort.None) {
+                GlassList(Modifier.padding(top = Dimens.section)) {
+                    ListRow(stringResource(Res.string.app_pc_entry), onClick = onPcSignIn, leading = { Icon(LarmuIcons.desktop, contentDescription = null, size = 22.dp) })
+                }
+            }
         }
     }
     LarmuDialog(
@@ -268,6 +277,7 @@ private fun DeviceLine(d: DeviceRow, max: Int, sameName: Boolean, onReceive: (Bo
 private fun KindIcon(kind: DeviceKind) = Icon(when (kind) {
     DeviceKind.PHONE -> LarmuIcons.phone
     DeviceKind.TABLET -> LarmuIcons.tablet
+    DeviceKind.DESKTOP -> LarmuIcons.desktop
     DeviceKind.WEB -> LarmuIcons.globe
 }, contentDescription = null, size = 22.dp)
 

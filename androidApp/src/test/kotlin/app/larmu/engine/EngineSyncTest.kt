@@ -90,6 +90,25 @@ class EngineSyncTest {
         assertTrue(groupArmed().isEmpty())
     }
 
+    /**
+     * 2026-12-02: a group alarm is the server's to delete (its Owners and Admins, `GroupSchedulePort.delete`); the engine refuses it
+     * before cancelling anything, and the answer's tombstone is what takes its rings away here.
+     */
+    @Test fun aGroupAlarmIsNotDeletedHereButByTheTombstoneTheServerAnswers() {
+        signedIn()
+        upsert(2)
+        val armed = groupArmed()
+        assertEquals(2, armed.size)
+        assertFalse(rig.core.deleteLocalAlarm(alarm))
+        assertEquals(armed, groupArmed(), "nothing cancelled")
+        assertTrue(armed.none { rig.de.snapshot.isCancelled(it) }, "the Direct Boot copy never hears of a deletion that did not happen")
+        assertTrue(rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).none { it.kind == "ALARM_WRITE" }, "nothing queued")
+        assertEquals(Outcome.APPLIED, rig.core.applyAccountChange(user, "deleted:answer-key", AccountChange.AlarmDeleted(alarm, 3, rig.clock.now)))
+        assertTrue(groupArmed().isEmpty(), "deleted on the server: gone here at once")
+        assertTrue(rig.core.alarmSummaries()!!.none { it.definition.id == alarm })
+        assertEquals(Outcome.DUPLICATE, apply(AccountChange.AlarmDeleted(alarm, 3, rig.clock.now)), "the sync's own event later changes nothing")
+    }
+
     @Test fun leavingAndJoiningElsewhereFollowsHere() {
         signedIn()
         upsert(2)
@@ -346,6 +365,25 @@ class EngineSyncTest {
         val edit = rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).first { it.kind == "ALARM_WRITE" && it.aggregate_id == gym }
         rig.core.withAccountAlarm(gym) { it.completeAlarmWrite(ns, edit.id, personal(4).definition.copy(schedule = ScheduleVersion(2, rig.clock.now, local.copy(localTime = LocalTime(6, 30))))) }
         assertTrue(rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")).any { it.kind == "ALARM_WRITE" && it.payload.contains("\"op\":\"DELETE\"") && it.payload.contains("\"baseRevision\":\"4\"") })
+    }
+
+    /**
+     * 2026-12-02 오늘's 삭제 of the account's personal alarm and its 실행 취소: deleted here at once and queued for the server; undo
+     * makes it again as a new alarm here that moves to the account by an import (as any new alarm signed in), armed at once.
+     */
+    @Test fun theAccountsPersonalAlarmDeletedAndMadeAgainIsADeletionAndAnImport() {
+        signedIn()
+        apply(AccountChange.AlarmUpserted(personal()))
+        assertTrue(rig.core.deleteLocalAlarm(gym))
+        assertTrue(gymArmed().isEmpty())
+        val due = { rig.ledger.due(ns, rig.clock.now + kotlin.time.Duration.parse("1h")) }
+        assertTrue(due().any { it.kind == "ALARM_WRITE" && it.aggregate_id == gym && it.payload.contains("\"op\":\"DELETE\"") }, "the deletion goes to the server")
+        val again = assertNotNull(rig.core.saveLocalAlarm(null, EngineCore.NewAlarm("Gym", local)))
+        assertFalse(again == gym)
+        assertEquals(2, rig.os.armed.values.count { it.first.alarmId == again }, "rings again at once")
+        assertEquals(setOf(again), rig.ledger.importing(ns).keys, "on its way to the account")
+        assertTrue(due().any { it.kind == "IMPORT" })
+        assertTrue(rig.core.alarmSummaries()!!.single { it.definition.id == again }.waiting, "저장 대기 until the import is answered")
     }
 
     /** The write's answer is settled with the alarm re-judged: a 409 leaves a draft to compare and the latest rings meanwhile. */

@@ -273,17 +273,18 @@ describe('W5 account deletion (D1 successors, FR-019)', () => {
 });
 
 describe('W5 account page', () => {
-  it('operator and contact are placeholders until launch (D7); profile is read-only', async () => {
+  it('operator and contact as published (user decision 2026-12-01); profile is read-only', async () => {
     setup();
     // Web v2 step 4: help and policies — the operator and contact rows, and links to the public support and policy pages.
     const support = (await screen.findByRole('heading', { name: '도움말과 정책' })).closest('section')!;
-    expect(support.textContent).toContain('개인 개발자');
-    expect(within(support).getAllByText('출시 전 입력')).toHaveLength(1);
+    expect(support.textContent).toContain('Larmu');
+    expect(within(support).getByRole('link', { name: 'jjyn0215@gmail.com' }).getAttribute('href')).toBe('mailto:jjyn0215@gmail.com');
+    expect(within(support).queryByText('출시 전 입력')).toBeNull();
     expect(within(support).getByRole('link', { name: '지원' }).getAttribute('href')).toBe('/support/');
     expect(within(support).getByRole('link', { name: '개인정보처리방침' }).getAttribute('href')).toBe('/privacy/');
     expect(within(support).getByRole('link', { name: '이용약관' }).getAttribute('href')).toBe('/terms/');
     expect(screen.queryByText('읽기 전용')).toBeNull(); // copy-diet §2: no badge says it twice; the values are plain rows
-    expect(support.textContent).not.toMatch(/@/);
+    expect(support.textContent!.match(/[\w.]+@[\w.]+/g)).toEqual(['jjyn0215@gmail.com']); // only the published contact, never the signed-in account's
     expect(screen.getByText('jimin@example.com')).toBeTruthy();
     expect(maskEmail('jimin@example.com')).toBe('ji•••@example.com');
     expect(maskEmail('김@example.com')).toBe('김•••@example.com');

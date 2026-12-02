@@ -165,7 +165,8 @@ class SettingsUiTest {
         val rig = Rig(signedIn = false)
         app(rig, settings()) {
             assertTrue(has("계정으로 시작") && !has("로그인하지 않아도 이 기기의 알람은 그대로 울려요.", substring = true), "copy-diet: the action alone")
-            assertTrue(selected("아무 동작 안 함"), "the volume keys do nothing by default")
+            assertTrue(selected("없음"), "the volume keys do nothing by default")
+            assertFalse(has("주머니 속에서 눌려도", substring = true), "no volume-key note, not even in a help")
             option("스누즈")
             assertEquals(VolumeKeyAction.SNOOZE, rig.settings.prefs.value.volumeKeys)
             assertTrue(has("19:30"), "24-hour here by default, one example")

@@ -4,6 +4,7 @@
  * localStorage/IndexedDB; the server session is the HttpOnly cookie. Firebase is loaded on demand (its own chunk).
  */
 import type { FirebaseOptions } from 'firebase/app';
+import { googleIdentityServices, type GisPort } from './gis';
 
 export type SignInFailure = 'cancelled' | 'popupBlocked' | 'network' | 'unavailable' | 'failed';
 
@@ -23,8 +24,12 @@ export interface GoogleAccount {
 export interface IdTokenSource {
   /** Loads what the popup needs ahead of the click, so the popup opens inside the user's gesture. */
   prepare(): void;
-  /** Opens Google's account chooser; resolves with a fresh ID token (and the name) or throws [SignInError]. */
+  /** Opens Google's account chooser in Firebase's popup (GIS's fallback); resolves with a fresh ID token (and the name) or throws [SignInError]. */
   googleAccount(): Promise<GoogleAccount>;
+  /** A Google ID token from GIS (button or One Tap) → the same Firebase ID token and name, or throws [SignInError]. */
+  fromGoogle?(googleIdToken: string): Promise<GoogleAccount>;
+  /** Google Identity Services on the sign-in pages; absent or null: the popup button only. */
+  gis?: GisPort | null;
 }
 
 /** Only the four values sign-in needs, read one by one so the build inlines just these (not every `VITE_*`). */
@@ -54,7 +59,7 @@ export function signInFailureOf(error: unknown): SignInFailure {
   return FAILURES[code] ?? 'failed';
 }
 
-export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseConfigFromEnv()): IdTokenSource {
+export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseConfigFromEnv(), gis: GisPort | null = googleIdentityServices()): IdTokenSource {
   type Loaded = { auth: import('firebase/auth').Auth; mod: typeof import('firebase/auth') };
   let loading: Promise<Loaded> | null = null;
   const load = () => {
@@ -69,8 +74,21 @@ export function firebaseIdTokenSource(config: FirebaseOptions | null = firebaseC
     return loading;
   };
   return {
+    gis: config ? gis : null,
     prepare() {
       load().catch(() => {});
+    },
+    async fromGoogle(googleIdToken) {
+      const { auth, mod } = await load();
+      try {
+        // Firebase's Google credential takes the GIS token as it is (no nonce parameter: gis.ts checks the nonce).
+        const credential = await mod.signInWithCredential(auth, mod.GoogleAuthProvider.credential(googleIdToken));
+        return { idToken: await credential.user.getIdToken(), displayName: credential.user.displayName };
+      } catch (error) {
+        throw error instanceof SignInError ? error : new SignInError(signInFailureOf(error), error);
+      } finally {
+        await mod.signOut(auth).catch(() => {});
+      }
     },
     async googleAccount() {
       const { auth, mod } = await load();

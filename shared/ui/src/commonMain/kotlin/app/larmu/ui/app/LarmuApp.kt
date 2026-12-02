@@ -60,14 +60,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +101,7 @@ import app.larmu.ui.components.DialogAction
 import app.larmu.ui.components.LarmuDialog
 import app.larmu.ui.components.LarmuSnackbarHost
 import app.larmu.ui.components.LarmuSnackbarState
+import app.larmu.ui.components.LocalOverlayHost
 import app.larmu.ui.components.Overlay
 import app.larmu.ui.components.OverlayLayer
 import app.larmu.ui.components.SubBar
@@ -110,6 +111,7 @@ import app.larmu.ui.format.longDateText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.readiness.HeardSheet
 import app.larmu.ui.readiness.ReadinessSheet
+import app.larmu.ui.readiness.RingReadinessAskEffect
 import app.larmu.ui.glass.glass
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.nav.AppEntry
@@ -117,6 +119,7 @@ import app.larmu.ui.nav.EntryOutcome
 import app.larmu.ui.nav.LarmuNavHost
 import app.larmu.ui.nav.NavEntry
 import app.larmu.ui.nav.Navigator
+import app.larmu.ui.nav.PairingTokens
 import app.larmu.ui.nav.Route
 import app.larmu.ui.nav.isTab
 import app.larmu.ui.nav.rememberNavHostState
@@ -155,6 +158,7 @@ import app.larmu.ui.result.DraftResultScreen
 import app.larmu.ui.settings.DataScreen
 import app.larmu.ui.settings.DeleteAccountScreen
 import app.larmu.ui.settings.DevicesScreen
+import app.larmu.ui.settings.PcSignInScreen
 import app.larmu.ui.settings.SettingsScreen
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.load
@@ -190,6 +194,10 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
+import app.larmu.ui.today.TodaySelectionBar
+import app.larmu.ui.today.rememberTodayModel
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 
 /**
  * The app (m4-m5-plan A1): platform ports → the sky of the current hour → theme → root, then the screen host, the
@@ -217,10 +225,10 @@ fun LarmuApp(
         ProvideViewModelOwner {
             val wall = rememberWallClock(clock, zone)
             val minute = remember(wall) { derivedStateOf { wall.value.minuteOfDay } }
-            val preview = remember { SkyPreview() }
-            LarmuTheme(preview.stage ?: SkyStage.ofMinute(minute.value), prefs.theme ?: mode, reduceMotion, direction = preview.direction, fontFamily = fontFamily) {
+            // Every screen, the editors too, has now's sky (2026-12-02: the editor no longer shows the edited hour's).
+            LarmuTheme(SkyStage.ofMinute(minute.value), prefs.theme ?: mode, reduceMotion, fontFamily = fontFamily) {
                 inTheme()
-                CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock, LocalSkyPreview provides preview) {
+                CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock) {
                     LarmuRoot { Shell(navigator, entry, onEntry) }
                 }
             }
@@ -233,18 +241,6 @@ val LocalMinuteOfDay = staticCompositionLocalOf<State<Int>> { error("LocalMinute
 
 /** Now and the device zone, ticking on the minute: dates, remaining times and the dial's now dot follow it. */
 val LocalWallClock = staticCompositionLocalOf<State<WallClock>> { mutableStateOf(WallClock(Clock.System.now(), TimeZone.currentSystemDefault())) } // previews: not ticking
-
-/**
- * A screen showing another hour's sky (the editor follows the edited time, design `setSky`): [stage] replaces the
- * clock's while set, [direction] is the way the dial turned (the sky moves along it). Cleared when the screen leaves.
- */
-@Stable
-class SkyPreview {
-    var stage by mutableStateOf<SkyStage?>(null)
-    var direction by mutableStateOf(0)
-}
-
-val LocalSkyPreview = staticCompositionLocalOf { SkyPreview() }
 
 /** The app's clock for state holders that stamp an event (a snackbar's remaining time). */
 val LocalAppClock = staticCompositionLocalOf<Clock> { Clock.System }
@@ -322,6 +318,8 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
     // The account path (A6): which sheet shows, and where it goes once signed in.
     var accountStep by rememberSaveable { mutableStateOf(AccountStep.NONE) }
     var accountThen by rememberSaveable { mutableStateOf(AccountThen.STAY) }
+    // Signed in during this session: Android's notification prompt follows (RingReadinessAsk, P0 2026-12-02).
+    var signedInNow by rememberSaveable { mutableStateOf(false) }
     val resources = rememberResourceEnvironment()
     val wall = LocalWallClock.current
     val format = rememberTimeFormat()
@@ -331,12 +329,13 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
             if (snackbar.show(text.load(resources), action.load(resources)) == SnackbarResult.ACTION) onAction()
         }
     }
-    val startTest: () -> Unit = {
+    // [alarmId]: the save result's test, rung the way this device rings that alarm; null: the readiness test, with sound.
+    val startTest: (String?) -> Unit = { alarmId ->
         readiness = ReadinessSheetMode.CLOSED
         scope.launch {
             // A2 review M2: only a scheduled test says when it rings.
             say(
-                when (val result = shell.startTestRing()) {
+                when (val result = shell.startTestRing(alarmId)) {
                     is TestRingStart.Scheduled -> LarmuText.app_test_scheduled(time = format.text(result.at.toLocalDateTime(wall.value.zone).time))
                     TestRingStart.Refused -> UiText.of(Res.string.app_test_failed)
                     TestRingStart.Locked -> UiText.of(Res.string.app_test_locked)
@@ -386,9 +385,25 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
             }
         }
         ReadinessAndTest(shell, readiness, { readiness = it }, startTest, say)
+        // P0 2026-12-02: the notification prompt once alarms ring here or right after sign-in; the readiness sheet when the
+        // account brings one while notifications or full-screen alerts are off (a ring would show no screen). Neither over
+        // another sheet or dialog (들렸나요, the account path, an invite, an ended account…).
+        val idle = LocalOverlayHost.current?.modalOpen != true && readiness == ReadinessSheetMode.CLOSED && accountStep == AccountStep.NONE
+        val onTop = navigator.top.route
+        RingReadinessAskEffect(
+            readiness = shell.readiness.collectAsStateWithLifecycle().value,
+            items = ports.alarms.alarms.collectAsStateWithLifecycle().value,
+            signedIn = signedInNow,
+            saving = onTop is Route.Edit || onTop is Route.Result || onTop is Route.DraftResult || onTop is Route.Conflict,
+            idle = idle,
+            atRoot = idle && onTop.isTab,
+            onPrompt = { ports.permissions.openFix(ReadinessIssue.NOTIFICATIONS) },
+            onSheet = { readiness = ReadinessSheetMode.OPEN },
+        )
         AccountEndedDialog()
         AccountSheets(accountStep, { accountStep = it }, signIn,
             onSignedIn = { moved, receiving ->
+                signedInNow = true
                 ports.settings.setOnboarded() // design `finishLogin`: signed in is past the first start
                 when (accountThen) {
                     AccountThen.TODAY -> navigator.enter(Route.Today)
@@ -421,13 +436,16 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 val wall = LocalWallClock.current.value
                 // design `todayKicker` without the sky's name (copy-diet 3 A): 10월 24일 토요일
                 val kicker = longDateText(wall.date)
-                TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness) {
+                val today = rememberTodayModel()
+                // Selecting (2026-12-02): its bar takes the header's place, pinned while the list scrolls.
+                val selecting = today.selection.collectAsStateWithLifecycle().value != null
+                TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness, pinned = if (selecting) ({ TodaySelectionBar(today) }) else null) {
                     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
                     val items = LocalPlatformPorts.current.alarms.alarms.collectAsStateWithLifecycle().value
                     // A change that met a newer one on the server opens its comparison first (I3-5).
                     TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onReadiness = openReadiness, onEdit = { id ->
                         navigator.push(if (items?.firstOrNull { it.id == id }?.sync == AlarmSync.CONFLICT) Route.Conflict(id) else Route.Edit(id))
-                    })
+                    }, model = today)
                 }
             }
         }
@@ -444,7 +462,7 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 onCheckReadiness = { navigator.selectTab(Route.Today); actions.openReadiness(ReadinessSheetMode.FIRST) },
                 onDone = { navigator.selectTab(Route.Today) },
                 onEditName = { navigator.push(Route.Edit(route.alarmId)) },
-                onTest = actions.startTest,
+                onTest = { actions.startTest(route.alarmId) },
                 onGone = { navigator.selectTab(Route.Today) },
             )
         }
@@ -534,7 +552,16 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
             onAlarm = { navigator.push(Route.Edit(it)) },
             onSignedOut = { text -> navigator.selectTab(Route.Today); actions.say(text) },
         )
-        Route.Devices -> DevicesScreen(onBack = { navigator.back() })
+        Route.Devices -> DevicesScreen(onBack = { navigator.back() }, onPcSignIn = { navigator.push(Route.PcSignIn()) })
+        is Route.PcSignIn -> PcSignInScreen(
+            route.ref,
+            onClose = { navigator.back() },
+            onStartAccount = { actions.startAccount(AccountThen.STAY) },
+            // Only while the camera is the top screen: a frame read as it leaves never replaces what is shown now (Q2 review 1).
+            onScanned = { ref -> if (navigator.top.route == Route.PcSignIn()) navigator.replace(Route.PcSignIn(ref)) else PairingTokens.forget(ref) },
+            onScanAgain = { if (navigator.top.route is Route.PcSignIn) navigator.replace(Route.PcSignIn()) },
+            onDone = { text -> navigator.back(); actions.say(text) },
+        )
         Route.Data -> DataScreen(onBack = { navigator.back() }, onDeleteAccount = { navigator.push(Route.DeleteAccount) })
         Route.DeleteAccount -> DeleteAccountScreen(
             onBack = { navigator.back() },
@@ -567,7 +594,10 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
     }
 }
 
-/** css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom; the shield opens the readiness sheet. */
+/**
+ * css `.scr.tabbed`: under the status bar, gutters, room for the tab bar at the bottom; the shield opens the readiness sheet.
+ * [pinned] (오늘's selection bar): drawn over the top instead of the header, which keeps its room unseen so the list does not jump.
+ */
 @Composable
 private fun TabRoot(
     kicker: String,
@@ -575,22 +605,27 @@ private fun TabRoot(
     navigator: Navigator,
     shell: ShellViewModel,
     openReadiness: () -> Unit,
+    pinned: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit = { PlaceholderNote(Modifier.padding(top = Dimens.section)) },
 ) {
     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
     val account = LocalPlatformPorts.current.account.account.collectAsStateWithLifecycle().value
     val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = Dimens.gutter, end = Dimens.gutter, top = 12.dp, bottom = bottom + 118.dp),
-    ) {
-        AppHead(kicker, title) {
-            val readiness = if (issues.isEmpty()) stringResource(Res.string.ready_a11yOk) else LarmuText.ready_a11yIssues(n = issues.size).resolve()
-            GlassIconButton(LarmuIcons.shield, readiness, openReadiness, pip = issues.isNotEmpty())
-            val me = if (account == null) stringResource(Res.string.head_meOut) else LarmuText.head_meIn(name = UiText.Raw(account.displayName)).resolve()
-            Avatar(account, me, { navigator.push(Route.Settings) })
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.statusBars)
+                .padding(start = Dimens.gutter, end = Dimens.gutter, top = 12.dp, bottom = bottom + 118.dp),
+        ) {
+            if (pinned != null) AppHead(kicker, title, Modifier.alpha(0f).clearAndSetSemantics { })
+            else AppHead(kicker, title) {
+                val readiness = if (issues.isEmpty()) stringResource(Res.string.ready_a11yOk) else LarmuText.ready_a11yIssues(n = issues.size).resolve()
+                GlassIconButton(LarmuIcons.shield, readiness, openReadiness, pip = issues.isNotEmpty())
+                val me = if (account == null) stringResource(Res.string.head_meOut) else LarmuText.head_meIn(name = UiText.Raw(account.displayName)).resolve()
+                Avatar(account, me, { navigator.push(Route.Settings) })
+            }
+            content()
         }
-        content()
+        pinned?.invoke()
     }
 }
 
@@ -764,7 +799,7 @@ private class ShellActions(
     val shell: ShellViewModel,
     val start: StartMode,
     val openReadiness: (ReadinessSheetMode) -> Unit,
-    val startTest: () -> Unit,
+    val startTest: (String?) -> Unit,
     val say: (UiText) -> Unit,
     /** A snackbar with one action (실행 취소); the action runs in the shell's scope, after the screen may be gone. */
     val snack: (UiText, UiText, suspend () -> Unit) -> Unit,
@@ -798,14 +833,14 @@ private fun startMode(ports: PlatformPorts): StartMode {
  * once (a test that rang out unanswered only gets the 10-minute notice).
  */
 @Composable
-private fun ReadinessAndTest(shell: ShellViewModel, mode: ReadinessSheetMode, onMode: (ReadinessSheetMode) -> Unit, startTest: () -> Unit, say: (UiText) -> Unit) {
+private fun ReadinessAndTest(shell: ShellViewModel, mode: ReadinessSheetMode, onMode: (ReadinessSheetMode) -> Unit, startTest: (String?) -> Unit, say: (UiText) -> Unit) {
     val ports = LocalPlatformPorts.current
     ReadinessSheet(
         visible = mode != ReadinessSheetMode.CLOSED,
         first = mode == ReadinessSheetMode.FIRST,
         states = shell.readiness.collectAsStateWithLifecycle().value,
         onFix = { check -> if (!ports.permissions.openFix(check)) say(UiText.of(Res.string.app_ready_noScreen)) },
-        onTest = startTest,
+        onTest = { startTest(null) },
         onClose = { onMode(ReadinessSheetMode.CLOSED) },
     )
     val ended = shell.endedTestRing.collectAsStateWithLifecycle().value
