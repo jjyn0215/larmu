@@ -203,8 +203,10 @@ class AccountSyncTest {
         net.sync()
         val until = System.currentTimeMillis() + 10_000
         while (synchronized(server.seen) { server.seen.count { it.path == "/sync/acks" } } < 2 && System.currentTimeMillis() < until) Thread.sleep(20)
-        assertEquals(listOf("/sync/acks", "/sync/snapshot", "/sync", "/sync/acks"), synchronized(server.seen) { server.seen.map { it.path } })
-        assertTrue(server.seen.last().body.contains(""""appliedRevision":"2""""), "the revisions held, sent at once")
+        // The phone's own name (DeviceNameSync, GET /devices) follows the sync on its own schedule: not part of this order.
+        val synced = synchronized(server.seen) { server.seen.filter { it.path != "/devices" } }
+        assertEquals(listOf("/sync/acks", "/sync/snapshot", "/sync", "/sync/acks"), synced.map { it.path })
+        assertTrue(synced.last().body.contains(""""appliedRevision":"2""""), "the revisions held, sent at once")
         online = false
         net.ledger.resetCursor(user)
         net.sync()
