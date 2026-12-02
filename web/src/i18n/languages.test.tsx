@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, render, screen } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import resolveCases from '../../../ui-contract/i18n/resolve-cases.json';
 import { platformTag, resourceQualifiers } from '../../../ui-contract/scripts/languages.mjs';
@@ -66,7 +67,28 @@ describe('languages (ui-contract/i18n/languages.json)', () => {
     expect(view.container.textContent).toBe(''); // not English first
     await act(async () => { await loadLang('de'); });
     // Whatever this build has for de (a draft has no dictionary unless the dev server made one): its text, en where missing.
-    expect(await screen.findByText(translate('de', 'web.nav.schedules'))).toBeTruthy();
+    await waitFor(() => expect(view.container.textContent).toBe(translate('de', 'web.nav.schedules')));
     expect(document.documentElement.lang).toBe('de');
+    view.unmount();
+  });
+
+  it('a switch to a language not loaded yet keeps the shown one (no English flash, no remount) until it is here', async () => {
+    let mounts = 0;
+    let switchTo: (l: Lang) => void = () => {};
+    function Probe() {
+      const { t, lang, setLang } = useI18n();
+      switchTo = setLang;
+      useEffect(() => { mounts++; }, []);
+      return <p data-lang={lang}>{t('web.nav.schedules')}</p>;
+    }
+    const view = render(<I18nProvider lang="ko"><Probe /></I18nProvider>);
+    expect(view.container.textContent).toBe('일정');
+    act(() => switchTo('es'));
+    expect(view.container.textContent).toBe('일정'); // es is still on its way
+    await act(async () => { await loadLang('es'); });
+    await waitFor(() => expect(view.container.textContent).toBe(translate('es', 'web.nav.schedules')));
+    expect(mounts).toBe(1);
+    view.unmount();
+    expect(document.documentElement.lang).toBe('es');
   });
 });

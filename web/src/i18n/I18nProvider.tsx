@@ -31,29 +31,29 @@ export function I18nProvider({ lang: fixed, children }: { lang?: Lang; children:
   useEffect(() => {
     if (fixed) setLangState(fixed);
   }, [fixed]);
+  // A language other than ko and en is a chunk of its own (docs/i18n-plan.md 2.4). Until it is here the page keeps the
+  // language it shows (a switch never flashes English or remounts the screens); on the very first load it shows nothing.
+  const [shown, setShown] = useState<Lang | null>(() => (isLoaded(lang) ? lang : null));
+  const current = isLoaded(lang) ? lang : shown;
   useEffect(() => {
-    // Screen readers pick pronunciation from <html lang>; both languages are left-to-right.
-    document.documentElement.lang = lang;
-    document.documentElement.dir = 'ltr';
+    if (isLoaded(lang)) { setShown(lang); return; }
+    let live = true;
+    void loadLang(lang).then(() => { if (live) setShown(lang); });
+    return () => { live = false; };
   }, [lang]);
+  useEffect(() => {
+    if (!current) return;
+    // Screen readers pick pronunciation from <html lang> (and CJK glyph forms follow it); every language is left-to-right.
+    document.documentElement.lang = current;
+    document.documentElement.dir = 'ltr';
+  }, [current]);
   const setLang = useCallback((next: Lang) => {
     writePref(LANG_PREF, next);
     setLangState(next);
   }, []);
-  // A language other than ko and en is a chunk of its own (docs/i18n-plan.md 2.4): nothing shows until it is here, so the
-  // page never flashes in English first (lang-flicker).
-  const [loaded, setLoaded] = useState(() => isLoaded(lang));
-  useEffect(() => {
-    if (isLoaded(lang)) { setLoaded(true); return; }
-    let live = true;
-    setLoaded(false);
-    void loadLang(lang).then(() => { if (live) setLoaded(true); });
-    return () => { live = false; };
-  }, [lang]);
-  // `loaded` is a dependency on purpose: the same language gives a new t once its strings are here.
-  const t = useCallback<Translate>((key, params) => translate(lang, key, params), [lang, loaded]);
-  const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t]);
-  if (!isLoaded(lang)) return null;
+  const t = useCallback<Translate>((key, params) => translate(current ?? lang, key, params), [current, lang]);
+  const value = useMemo(() => ({ lang: current ?? lang, setLang, t }), [current, lang, setLang, t]);
+  if (!current) return null;
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 
