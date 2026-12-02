@@ -406,6 +406,80 @@ class AccountSyncTest {
         assertEquals(2, server.seen.count { it.method == "PATCH" && it.body.contains(""""baseRevision":"4"""") })
     }
 
+    // ---------------- 2026-12-02: a group alarm saved here is on 오늘 at once ----------------
+
+    /** The group alarm [d] as the server logs it for this account (it is not pushed to the device that made it: the sync reads it). */
+    private fun upsert(d: AlarmDefinitionDto, seq: Long) = ProtocolCodec.encodeEnvelope(Envelope(ProtocolCodec.SCHEMA_VERSION,
+        "11111111-1111-4111-8111-0000000005%02d".format(seq), MessageType.ALARM_UPSERT.channel, MessageType.ALARM_UPSERT, OccurrenceId.PLAN_ALGORITHM_VERSION,
+        emptyList(), user, device, 3, group, 5, d.alarmId, d.revision, seq, issuedAt = Clock.System.now(), payload = ProtocolCodec.encodePayload(app.larmu.shared.protocol.AlarmUpsert(d))))
+
+    /** 오늘 as the screen has it: the list the alarms port published, once what was queued on the engine thread has run. */
+    private fun today(): List<app.larmu.ui.platform.AlarmItem> {
+        EngineHost.get(context).call { }
+        return app.larmu.ui.AndroidAlarmsPort.get(context).alarms.value.orEmpty()
+    }
+
+    /** A sync as the app runs it ([AndroidNetwork.Graph.sync]): the fetch, then what it changed published to 오늘. */
+    private suspend fun fetched(net: AndroidNetwork.Graph) = net.fetcher.fetch().also { net.shown() }
+
+    /**
+     * 2026-12-02 (S24+): a new group alarm made here reached 오늘 only when the app was opened again — the server does not push a
+     * change to the device that made it, and its answer was not taken here. Now the answer is taken at once (no sync asked for);
+     * the sync's copy of it and a snapshot later leave one card.
+     */
+    @Test fun aNewGroupAlarmIsOnTodayAtOnceAndOnceAfterTheSync() = runBlocking {
+        var made = false
+        var snapshots = 0
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(if (++snapshots == 1) 40 else 42, if (made) listOf(SnapshotAlarm(study(1), versions = emptyList())) else emptyList()))
+                s.path == "/sync" && !made -> json(page(40))
+                s.path == "/sync" && s.query.startsWith("cursor=40") -> json(page(41, upsert(study(1), 41)))
+                s.path == "/sync" && s.query.startsWith("cursor=41") -> json(page(42, hint(SyncFetchReason.RESYNC, 42)))
+                s.path == "/sync" -> json(page(42))
+                s.method == "POST" && s.path == "/alarms" -> { made = true; json(alarmDto(study(1)), 201) }
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        fetched(net)
+        assertTrue(today().none { it.id == studyId })
+        val asked = synchronized(server.seen) { server.seen.size }
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Saved(studyId, 1), net.schedules.save(null, group, content(LocalTime(7, 0)), 0))
+        val card = today().filter { it.id == studyId }
+        assertEquals(listOf(Triple("Study", LocalTime(7, 0), group)), card.map { Triple(it.title, it.time, it.group?.id) }, "on 오늘 at once, the app not opened again")
+        assertEquals(false, card.single().participating, "its maker has not joined it (edit.groupHint)")
+        assertEquals(listOf("/alarms"), synchronized(server.seen) { server.seen.drop(asked).map { it.path } }, "the answer is enough: no sync asked for")
+        fetched(net)
+        assertEquals(1, today().count { it.id == studyId }, "the sync's copy (the same revision): still one card")
+        assertIs<SyncFetcher.Result.Failed>(fetched(net), "the resync asked for a snapshot")
+        assertEquals(SyncFetcher.Result.Done(0, 42), fetched(net))
+        assertEquals(2, snapshots)
+        assertEquals(1, today().count { it.id == studyId }, "a snapshot (the app opened again): still one card")
+    }
+
+    /** The same for a change of the group's schedule saved here: 오늘 has the new time at once, not after the next sync. */
+    @Test fun aGroupScheduleChangeSavedHereIsOnTodayAtOnce() = runBlocking {
+        var patched = false
+        val server = Server { s ->
+            when {
+                s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
+                s.path == "/sync" && s.query.startsWith("cursor=40") && patched -> json(page(41, upsert(study(5, LocalTime(6, 0)), 41)))
+                s.path == "/sync" -> json(page(if (patched) 41 else 40))
+                s.method == "PATCH" && s.path == "/alarms/$studyId" -> { patched = true; json(alarmDto(study(5, LocalTime(6, 0)))) }
+                else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
+            }
+        }
+        val net = signedIn(server)
+        fetched(net)
+        assertEquals(listOf(LocalTime(7, 0)), today().filter { it.id == studyId }.map { it.time })
+        assertEquals(app.larmu.ui.platform.ScheduleSave.Saved(studyId, 5), net.schedules.save(studyId, group, content(LocalTime(6, 0)), 4, base = content(LocalTime(7, 0))))
+        assertEquals(listOf(LocalTime(6, 0)), today().filter { it.id == studyId }.map { it.time }, "the new time at once")
+        assertEquals(5L, EngineHost.get(context).withLedger { it!!.loadRecord(ns, studyId)!!.revision })
+        fetched(net)
+        assertEquals(listOf(LocalTime(6, 0)), today().filter { it.id == studyId }.map { it.time }, "the sync's copy: one card, the same")
+    }
+
     /** Design `acct`: only the masked address is ever kept (no raw address on disk), and it goes with the session. */
     @Test fun onlyTheMaskedAddressIsKept() {
         val store = SessionStore.get(context)

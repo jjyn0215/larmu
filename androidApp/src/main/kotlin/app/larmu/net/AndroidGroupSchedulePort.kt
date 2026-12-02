@@ -6,10 +6,12 @@ import app.larmu.shared.domain.AlarmScope
 import app.larmu.shared.domain.DraftContent
 import app.larmu.shared.domain.DraftPolicy
 import app.larmu.shared.protocol.AlarmCreate
+import app.larmu.shared.protocol.AlarmDto
 import app.larmu.shared.protocol.AlarmUpdate
 import app.larmu.shared.protocol.ScheduleRuleDto
 import app.larmu.engine.EngineHost
 import app.larmu.sync.AccountChange
+import app.larmu.sync.ServerAlarm
 import app.larmu.ui.platform.GroupDelete
 import app.larmu.ui.platform.GroupSchedulePort
 import app.larmu.ui.platform.ScheduleDraft
@@ -45,6 +47,7 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
         when (answer) {
             is ApiResult.Ok -> {
                 alarmId?.let { network.ledger.dropDraft(s.userId, it) } // a draft kept for it is what was just saved
+                taken(s.userId, key, answer.value)
                 ScheduleSave.Saved(answer.value.definition.alarmId, answer.value.definition.revision)
             }
             // Not an Owner or Admin any more: ROLE_REQUIRED (403), no longer in the group (404 — the server hides the group or alarm
@@ -66,6 +69,18 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
                 else -> ScheduleSave.Failed
             }
         }
+    }
+
+    /**
+     * The server's answer is the alarm as it is now: taken here at once and shown — the server does not push a change back to
+     * the device that made it (excludeDevice), so without this a new group alarm reached 오늘 only with the next sync (the app
+     * opened again). The sync's own copy of it later is the same revision (DUPLICATE): no second card. Not taken (CE locked, the
+     * account changed meanwhile): the sync brings it.
+     */
+    private fun taken(userId: String, key: String, alarm: AlarmDto) {
+        val change = AccountChange.AlarmUpserted(ServerAlarm(alarm.definition.toDomain(), participation = alarm.participation?.toDomain(), membershipEpoch = alarm.membershipEpoch))
+        val applied = runCatching { EngineHost.get(network.context).call { it.applyAccountChange(userId, "saved:$key", change) } }.getOrNull()
+        if (applied == null) network.sync() else network.shown()
     }
 
     /**
