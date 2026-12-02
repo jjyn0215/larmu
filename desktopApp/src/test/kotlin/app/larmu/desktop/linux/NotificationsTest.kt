@@ -53,6 +53,25 @@ class NotificationsTest {
         }
     }
 
+    @Test fun theClosedWindowNoticeIsAPlainNotification() {
+        if (!PrivateBus.available) return
+        PrivateBus().use { bus ->
+            val fake = FakeServer()
+            DBusConnectionBuilder.forAddress(bus.address).withShared(false).build().use { server ->
+                server.requestBusName(RingNotifications.BUS)
+                server.exportObject(RingNotifications.PATH, fake)
+                RingNotifications(onAction = { _, _ -> }, address = bus.address).use { n ->
+                    assertTrue(n.notice("창을 닫아도 알람은 울려요."))
+                    val (summary, actions, hints) = fake.posted.single()
+                    assertEquals("창을 닫아도 알람은 울려요.", summary)
+                    assertTrue(actions.isEmpty(), "nothing to press")
+                    assertEquals(1.toByte(), hints["urgency"]!!.value, "normal, not critical")
+                    assertTrue("resident" !in hints)
+                }
+            }
+        }
+    }
+
     @Test fun withoutAServerItSaysSo() {
         if (!PrivateBus.available) return
         PrivateBus().use { bus ->

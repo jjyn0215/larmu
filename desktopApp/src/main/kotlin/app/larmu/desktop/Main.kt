@@ -79,14 +79,10 @@ fun main(args: Array<String>) {
             // U1: the process stays so alarms ring; without "ring with the window closed" closing quits. Where there is no tray to
             // show the app is still there, it says so once.
             onCloseRequest = {
-                if (!graph.keepRunning.value) exitApplication()
-                else {
-                    visible = false
-                    if (!tray && !graph.closedNoticeShown) {
-                        graph.closedNoticeShown = true
-                        graph.rings?.notifications?.notice(contractString { getString(Res.string.app_desk_closedNotice) })
-                    }
+                val stays = graph.windowClosed(tray) {
+                    graph.rings?.notifications?.notice(contractString { getString(Res.string.app_desk_closedNotice) }) == true
                 }
+                if (stays) visible = false else exitApplication()
             },
             visible = visible,
             title = "Larmu",

@@ -92,7 +92,8 @@ tasks.test {
 
 // Icons (plan §6): the dawn-bell SVG rendered to PNGs with Skia by a build-time tool (its own source set, never packaged).
 val tools by sourceSets.creating {
-    compileClasspath += configurations.compileClasspath.get()
+    // Build and smoke tools (icons; a seeded alarm for the Xvfb ring-window capture): the app's classes, never packaged.
+    compileClasspath += sourceSets.main.get().output + configurations.compileClasspath.get()
     // The runtime classpath brings Skiko's native library (skiko-awt-runtime-linux-x64), which the compile classpath lacks.
     runtimeClasspath += output + compileClasspath + configurations.runtimeClasspath.get()
 }

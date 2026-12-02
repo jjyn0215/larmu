@@ -19,6 +19,8 @@
 | `packageDeb` | `larmu_0.1.0-1_amd64.deb` 74 MB, 설치 크기 155 MB, `SHA256SUMS` 생성 |
 | 풀어서 `--self-check` | ledger v14, engine, timer, alarm tone, runtime 17.0.19 전부 ok |
 | Xvfb 창 스모크 | 첫 시도에서 `Dispatchers.Main` 없음 발견(coroutines-swing 누락) → 추가, 경계 검사가 패키지에 있는지 확인. 다시 풀어 실행: 첫 시작 화면 표시(`docs/m10-shots/desktop-first-start-xvfb.png`, Xvfb라 GL 없이 소프트웨어 렌더, 창 장식 없음) |
+| Xvfb 울림 창 스모크 | 버린 HOME에 1회 알람을 심고(`tools` 소스셋 `SeedAlarm`, 패키지 미포함) 풀어놓은 패키지 실행: `ARMED`(IN_PROCESS) → 정시 `TRIGGER`(lateMs 0) → `RING_STARTED`, 울림 창이 메인 창 위 가운데에 항상 위로 뜸(`docs/m10-shots/desktop-today-xvfb.png`, `desktop-ring-window-xvfb.png`). 소리는 LXC에 장치가 없어 `RING_SOUND_FAILED`(정상, 실기 21번) |
+| 트레이 없음 안내 | Xvfb에 창 관리자·xdotool이 없어 실제 닫기는 못 보냄 → `WindowCloseTest`(트레이 없을 때 1회만, 꺼짐이면 종료)와 `NotificationsTest`(사설 버스 가짜 알림 서버에 normal 긴급도 알림 1건)로 대체 |
 | deb `Depends` | 빌드 호스트(Debian 12 OpenJDK)의 패키지 이름으로 생성됨(`libjpeg62-turbo`, `libasound2`, `libglib2.0-0` 등). Ubuntu 24.04(t64 이름)·22.04에서 `apt install`이 막힐 수 있음 → 실기 1번에서 확인, 해결책은 README M10 한계 |
 
 LXC에서 확인하지 못한 것: 실제 소리 출력, 실제 logind 절전 신호, 실제 Secret Service, 트레이, Wayland, Google 로그인(W1/W2 설정 없음), 서버 왕복. 모두 2절 실기 항목.

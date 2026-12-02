@@ -186,6 +186,19 @@ class DesktopGraph(
         get() = appPrefs.get(CLOSED_NOTICE) != null
         set(v) { appPrefs.edit { it[CLOSED_NOTICE] = if (v) "true" else null } }
 
+    /**
+     * The window's close button (U1): false = quit (ring with the window closed is off); true = only the window goes. Without a tray
+     * the first such close says once that alarms still ring ([notice] posts it, false when no notification server took it).
+     */
+    fun windowClosed(trayAvailable: Boolean, notice: () -> Boolean): Boolean {
+        if (!keepRunning.value) return false
+        if (!trayAvailable && !closedNoticeShown) {
+            closedNoticeShown = true
+            host.log.event("CLOSED_NOTICE", mapOf("posted" to notice()))
+        }
+        return true
+    }
+
     fun start() {
         if (systemWatchers) firstStart()
         host.submit { tests.deleteAnswered(it) }
