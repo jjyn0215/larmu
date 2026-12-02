@@ -159,7 +159,7 @@ const operatorFacts = (t) => `<dl class="site-facts"><div><dt>${t('web.site.op.l
  */
 function privacy(t) {
   const section = (key, body) => `<section aria-labelledby="pv-${key}"><h2 id="pv-${key}">${t(`web.site.privacy.${key}T`)}</h2>${body}</section>`;
-  return section('collect', `<ul><li>${t('web.site.privacy.collect1')}</li><li>${t('web.site.privacy.collect2')}</li></ul>`) +
+  return section('collect', `<ul><li>${t('web.site.privacy.collect1')}</li><li>${t('web.site.privacy.collect2')}</li><li>${t('web.site.privacy.deviceId')}</li></ul>`) +
     section('use', `<p>${t('web.site.privacy.use')}</p>`) + section('keep', `<p>${t('web.site.privacy.keep')}</p><p>${t('web.site.privacy.rights')}</p>`) +
     section('share', `<p>${t('web.site.privacy.share')}</p>`) +
     section('officer', `<p>${t('web.site.privacy.officer')}, ${mailto}</p>`) +

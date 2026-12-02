@@ -30,6 +30,7 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -91,6 +92,8 @@ class AccountServiceTest {
     }
 
     @Test fun aNewGoogleAccountIsEnrolledThenSignedInWithTheSameToken() = runBlocking {
+        // This app's SSAID on this phone (Robolectric has none unless set): the sign-in sends its digest, never the value.
+        android.provider.Settings.Secure.putString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID, "5f3c2a19e0d4b781")
         var registered = 0
         val server = Server { s ->
             when (s.path) {
@@ -113,6 +116,12 @@ class AccountServiceTest {
         val device = Json.parseToJsonElement(server.seen[2].body).jsonObject
         assertEquals(net.store.installationId, device["installationId"]!!.jsonPrimitive.content)
         assertTrue(device["alarmEnabled"]!!.jsonPrimitive.boolean, "this device asks to receive")
+        assertEquals(DeviceIdentity.name(context), device["displayName"]!!.jsonPrimitive.content, "a sign-in names this phone")
+        val key = DeviceIdentity.keyOf(context.packageName, "5f3c2a19e0d4b781")
+        assertNotNull(key)
+        assertEquals(key, DeviceIdentity.installKey(context))
+        assertEquals(key, device["installKey"]!!.jsonPrimitive.content, "and says which app on which phone, as a digest")
+        assertFalse("5f3c2a19e0d4b781" in server.seen[2].body, "the SSAID itself never leaves the phone")
         assertEquals("Bearer s-1", server.seen.single { it.path == "/account/profile" }.auth, "I1 review 2: the profile is read with the new session")
         assertEquals("u-1" to "윤지", net.store.session.value!!.let { it.userId to it.displayName }, "the account's name as the server has it (D3)")
         assertEquals(listOf(true), tokens.asked, "the picker once")
@@ -128,7 +137,8 @@ class AccountServiceTest {
             }
         }
         val net = AndroidNetwork.installForTest(context, server.http, Tokens())
-        assertIs<SignIn.Done>(net.account.signIn(null))
+        val done = assertIs<SignIn.Done>(net.account.signIn(null))
+        assertFalse(done.receiving, "said to the screen that signed in (it leads to the devices)")
         assertEquals(2, server.seen.count { it.path == "/devices" }, "asked to receive, then signed in without (FR-004: nothing removed)")
         assertEquals("u-1", net.store.session.value?.userId)
     }
@@ -227,10 +237,12 @@ class AccountServiceTest {
         var logins = 0
         var stored: Boolean? = null // the server's value for this installation
         val sent = mutableListOf<kotlinx.serialization.json.JsonElement?>()
+        val names = mutableListOf<kotlinx.serialization.json.JsonElement?>()
         val server = Server { s ->
             when (s.path) {
                 "/devices" -> {
                     val asked = Json.parseToJsonElement(s.body).jsonObject["alarmEnabled"]
+                    names += Json.parseToJsonElement(s.body).jsonObject["displayName"]
                     sent += asked
                     val on = (asked as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull ?: stored ?: false
                     stored = on
@@ -248,6 +260,7 @@ class AccountServiceTest {
         renewNext = true
         net.api.profile()
         assertTrue(sent[1] == null || sent[1] is kotlinx.serialization.json.JsonNull, "left out: the server keeps it")
+        assertTrue(names[0] != null && names[1] == null, "a renewal keeps the row's name (one chosen on the web stays)")
         assertEquals(true, net.ledger.receiving("u-1", "d-1"), "the answer's value is the value here")
         // Turned off since (the devices screen, or the server's answer): the renewal says off.
         net.ledger.serverReceive("u-1", "d-1", false)

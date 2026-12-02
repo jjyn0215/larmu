@@ -31,7 +31,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /** How a sign-in ended (I1). */
 sealed interface SignIn {
-    data class Done(val session: SessionStore.Session, val enrolled: Boolean) : SignIn
+    /** [receiving] false: signed in at the plan's limit without receiving (FR-004), the devices screen says what to do. */
+    data class Done(val session: SessionStore.Session, val enrolled: Boolean, val receiving: Boolean = true) : SignIn
     data object Cancelled : SignIn
     data object NoConnection : SignIn
     /** The account is being deleted (`ACCOUNT_DELETION_PENDING`): it cannot sign in, on the web either. */
@@ -47,8 +48,11 @@ data class DeviceFacts(
     val formatLocale: String,
     val zoneId: String,
     val h24: Boolean,
-    val model: String = Build.MODEL,
+    /** How this phone is named on the account's lists ([DeviceIdentity.name], already within the G3 rule). */
+    val name: String? = Build.MODEL?.trim()?.takeIf { it.isNotEmpty() },
     val osVersion: String = "Android ${Build.VERSION.RELEASE}",
+    /** The same app on this phone across a reinstall ([DeviceIdentity.installKey]). */
+    val installKey: String? = null,
 )
 
 /**
@@ -111,7 +115,8 @@ class AccountService(
         val alarmEnabled = if (ledger.receiving(now.userId, now.deviceId) == false) false else null
         val token = tokens.token(null, interactive = false) as? IdToken.Fresh ?: return false
         if (now.subject != null && token.subject != null && token.subject != now.subject) return false
-        return when (val r = register(token.token, alarmEnabled, expectedUser = now.userId)) {
+        // Without a name: a renewal keeps the one the server has (a name chosen on the web stays; DeviceNameSync updates its own).
+        return when (val r = register(token.token, alarmEnabled, expectedUser = now.userId, named = false)) {
             is ApiResult.Ok -> {
                 val issued = r.value.session
                 if (issued.userId != now.userId) {
@@ -171,7 +176,7 @@ class AccountService(
                     profile.displayName.takeIf { it != store.session.value?.displayName }?.let(store::rename)
                     store.setEmail(profile.email) // masked at once, never kept as it is
                 }
-                SignIn.Done(store.session.value!!, enrolled)
+                SignIn.Done(store.session.value!!, enrolled, receiving = login.device.alarmEnabled)
             }
             is ApiResult.Failure -> failure(first)
         }
@@ -253,12 +258,12 @@ class AccountService(
      * at the plan's limit, signed in without receiving (FR-004). The answer's receiving is this device's value now, stored under the
      * client's receive fence — for [expectedUser] only, when given.
      */
-    private suspend fun register(idToken: String, alarmEnabled: Boolean?, expectedUser: String? = null): ApiResult<DeviceLoginResponse> {
+    private suspend fun register(idToken: String, alarmEnabled: Boolean?, expectedUser: String? = null, named: Boolean = true): ApiResult<DeviceLoginResponse> {
         val keep: (DeviceLoginResponse) -> Unit = { answer ->
             if (expectedUser == null || answer.session.userId == expectedUser) ledger.serverReceive(answer.session.userId, answer.device.deviceId, answer.device.alarmEnabled)
         }
-        val first = api().registerDevice(registration(idToken, alarmEnabled), keep)
-        if (alarmEnabled == true && first is ApiResult.Failure && first.code == "DEVICE_LIMIT_EXCEEDED") return api().registerDevice(registration(idToken, alarmEnabled = false), keep)
+        val first = api().registerDevice(registration(idToken, alarmEnabled, named), keep)
+        if (alarmEnabled == true && first is ApiResult.Failure && first.code == "DEVICE_LIMIT_EXCEEDED") return api().registerDevice(registration(idToken, alarmEnabled = false, named), keep)
         return first
     }
 
@@ -280,11 +285,12 @@ class AccountService(
         }
     }
 
-    private fun registration(idToken: String, alarmEnabled: Boolean?): DeviceRegistration {
+    /** [named]: with this phone's name (a sign-in); without it the server keeps the row's name (a renewal). */
+    private fun registration(idToken: String, alarmEnabled: Boolean?, named: Boolean = true): DeviceRegistration {
         val f = facts()
         return DeviceRegistration(idToken = idToken, installationId = store.installationId, platform = Platform.ANDROID, alarmEnabled = alarmEnabled,
             planAlgorithmVersion = OccurrenceId.PLAN_ALGORITHM_VERSION, schemaVersion = f.schemaVersion, appVersion = f.appVersion?.take(64),
-            osVersion = f.osVersion.take(64), displayName = f.model.trim().take(40).ifEmpty { null })
+            osVersion = f.osVersion.take(64), displayName = if (named) f.name?.takeIf { it.isNotBlank() } else null, installKey = f.installKey)
     }
 
     private fun failure(f: ApiResult.Failure): SignIn = when {

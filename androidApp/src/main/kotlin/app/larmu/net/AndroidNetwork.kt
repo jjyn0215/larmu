@@ -62,6 +62,7 @@ object AndroidNetwork {
                 if (store.session.value == null) return@launch
                 if (fetched is SyncFetcher.Result.Failed) AccountSyncWorker.enqueue(context, fetch = true) else flush()
                 shown()
+                runCatching { names.sync() } // this phone's own name on the account's lists (best effort, next sync again)
             }
         }
 
@@ -71,6 +72,7 @@ object AndroidNetwork {
         /** I2: membership epochs for message validation, the FCM address, incoming messages and the REST fetch. */
         val memberships = MembershipEpochs(context)
         val push = PushRegistration(context, this, channel)
+        val names = DeviceNameSync(context, this)
         val receiver: PushReceiver by lazy { PushReceiver(context, this) }
         val fetcher: SyncFetcher by lazy { SyncFetcher(this) }
 
@@ -143,6 +145,8 @@ object AndroidNetwork {
             formatLocale = Locale.getDefault(Locale.Category.FORMAT).toLanguageTag(),
             zoneId = prefs.defaultZone ?: TimeZone.currentSystemDefault().id,
             h24 = prefs.h24 ?: DateFormat.is24HourFormat(context),
+            name = DeviceIdentity.name(context),
+            installKey = DeviceIdentity.installKey(context),
         )
     }
 

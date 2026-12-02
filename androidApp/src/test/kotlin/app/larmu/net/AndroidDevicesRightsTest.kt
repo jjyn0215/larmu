@@ -172,6 +172,68 @@ class AndroidDevicesRightsTest {
         assertFalse(port.devices.value!!.freePlan)
     }
 
+    /**
+     * 2026-12-02 devices cleanup: another device is removed with `DELETE /devices/{id}` (online; one already gone reads as done),
+     * this one never; rows carry since when the account has them and, in a debug build, which are debug builds.
+     */
+    @Test fun anotherDeviceIsRemovedButNeverThisOne() = runBlocking {
+        val server = Server { s ->
+            when {
+                s.path == "/devices" -> json("""{"devices":[${device("d-1", "ANDROID", true, current = true, name = "Galaxy S24+")},""" +
+                    """${device("p-2", "ANDROID", true, name = "Galaxy S24+").replace("\"current\"", "\"appVersion\":\"0.1.0-debug\",\"current\"")},""" +
+                    """${device("p-3", "ANDROID", true, name = "Pixel 8")}],"activeAlarmDevices":3,"alarmDeviceLimit":3,"webRingerLimit":1,"webSessionLimit":1}""")
+                s.method == "DELETE" && s.path == "/devices/p-2" -> respond("", HttpStatusCode.NoContent)
+                else -> json(error("NOT_FOUND"), 404)
+            }
+        }
+        val port = signedIn(server).devices
+        port.refresh()
+        val o = waitFor { port.devices.value?.takeIf { it.signedIn } }
+        assertEquals(Instant.parse("2026-10-01T00:00:00Z"), o.devices.first().addedAt)
+        assertEquals(if (app.larmu.BuildConfig.DEBUG) "debug" else null, o.devices.first { it.id == "p-2" }.tag)
+        assertNull(o.devices.first { it.id == "p-3" }.tag)
+        assertEquals(DeviceWrite.Failed, port.remove("d-1"), "this device signs out instead")
+        assertTrue(server.seen.none { it.method == "DELETE" })
+        assertEquals(DeviceWrite.Done, port.remove("p-2"))
+        assertEquals(1, server.seen.count { it.method == "DELETE" && it.path == "/devices/p-2" })
+        assertEquals(DeviceWrite.Done, port.remove("p-3"), "already gone (404): done, the list read again")
+        server.online = false
+        assertEquals(DeviceWrite.NeedsConnection, port.remove("p-3"))
+    }
+
+    /**
+     * This phone's row follows its own name with the sync: a name it gave itself (none, the model code of earlier versions) is
+     * replaced once; a name chosen on the web stays; the list is not read again for the same account, device and name.
+     */
+    @Test fun thisPhonesRowFollowsItsOwnNameButKeepsOneChosenElsewhere() = runBlocking {
+        android.provider.Settings.Global.putString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME, "Galaxy S24+")
+        var stored = DeviceIdentity.modelName()!!
+        val server = Server { s ->
+            when {
+                s.path == "/devices" && s.method == "GET" -> json("""{"devices":[${device("d-1", "ANDROID", true, current = true, name = stored)}],""" +
+                    """"activeAlarmDevices":1,"alarmDeviceLimit":3,"webRingerLimit":1,"webSessionLimit":1}""")
+                s.path == "/devices/d-1" -> {
+                    stored = Json.parseToJsonElement(s.body).jsonObject["displayName"]!!.jsonPrimitive.content
+                    json(device("d-1", "ANDROID", true, current = true, name = stored))
+                }
+                else -> json(error("NOT_FOUND"), 404)
+            }
+        }
+        val net = signedIn(server)
+        fun sent() = synchronized(server.seen) { server.seen.filter { it.path.startsWith("/devices") }.map { it.method } }
+        assertTrue(net.names.sync())
+        assertEquals("Galaxy S24+", stored)
+        assertEquals(listOf("GET", "PATCH"), sent())
+        assertTrue(net.names.sync())
+        assertEquals(listOf("GET", "PATCH"), sent(), "the same name: nothing read again")
+        // Renamed on the web, then the phone's own name changes: the chosen name stays.
+        stored = "내 폰"
+        android.provider.Settings.Global.putString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME, "지윤의 S24+")
+        assertTrue(net.names.sync())
+        assertEquals("내 폰", stored)
+        assertEquals(listOf("GET", "PATCH", "GET"), sent())
+    }
+
     private class Files : FileSavePort {
         val saved = mutableListOf<Pair<String, String>>()
         override suspend fun save(suggestedName: String, mimeType: String, bytes: ByteArray): Boolean { saved += suggestedName to bytes.decodeToString(); return true }
