@@ -1,11 +1,5 @@
 package app.larmu.ui.ring
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -41,8 +36,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -50,7 +50,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -63,24 +65,21 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.MemberActionGate
-import app.larmu.ui.components.ButtonKind
-import app.larmu.ui.components.LarmuButton
+import app.larmu.ui.components.PillShape
 import app.larmu.ui.contract.LarmuText
+import app.larmu.ui.format.longDateText
 import app.larmu.ui.format.rememberTimeFormat
 import app.larmu.ui.format.spokenTime
 import app.larmu.ui.glass.glass
 import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_ring_limited
-import app.larmu.ui.resources.app_ring_scopeGroup
-import app.larmu.ui.resources.app_ring_snoozeLimit
-import app.larmu.ui.resources.ring_deviceOnly
-import app.larmu.ui.resources.ring_dismiss
+import app.larmu.ui.resources.app_ring_longer
+import app.larmu.ui.resources.app_ring_noMore
+import app.larmu.ui.resources.app_ring_shorter
+import app.larmu.ui.resources.app_ring_stop
 import app.larmu.ui.resources.ring_generic
 import app.larmu.ui.resources.ring_ringing
-import app.larmu.ui.resources.ring_snoozeSpent
-import app.larmu.ui.resources.ring_whenOnline
-import app.larmu.ui.resources.scope_self
 import app.larmu.ui.resources.test_name
 import app.larmu.ui.text.resolve
 import app.larmu.ui.theme.AppText
@@ -88,18 +87,14 @@ import app.larmu.ui.theme.Dimens
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalLiveColors
-import app.larmu.ui.theme.LocalReduceMotion
-import app.larmu.ui.theme.Numeral
 import kotlinx.coroutines.delay
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import org.jetbrains.compose.resources.stringResource
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
-/** One alarm ringing on this device as the ringing screen shows it (A5, design/final `ring`). */
+/** One alarm ringing on this device as the ringing screen shows it (design/ring-ux D). */
 @Immutable
 data class RingItem(
     val occurrenceId: String,
@@ -109,45 +104,47 @@ data class RingItem(
     val title: String?,
     val kind: Kind,
     val groupName: String? = null,
+    /** This alarm's snooze length as set (5, 10 or 15): where the snooze starts. */
     val snoozeMinutes: Int,
     /** Own and remote snoozes so far (of [MemberActionGate.MAX_TOTAL_SNOOZES]). */
     val snoozesUsed: Int,
     val snoozeAllowed: Boolean,
     val dismissScope: ActionScope,
     val snoozeScope: ActionScope,
-    /** This ring cycle's start: the orbit and the auto-stop countdown run from it. */
+    /** This ring cycle's start and when it stops by itself (read by TalkBack on the time). */
     val startedAt: Instant,
     val ringUntil: Instant,
     /** No exact-alarm permission: the notification is all there is (limited mode). */
     val limited: Boolean = false,
+    /** The planned date here, under the time; none, no date line. */
+    val date: LocalDate? = null,
 ) {
     enum class Kind { PERSONAL, GROUP, TEST }
+
+    val snoozesLeft: Int get() = (MemberActionGate.MAX_TOTAL_SNOOZES - snoozesUsed).coerceAtLeast(0)
+    val canSnooze: Boolean get() = kind != Kind.TEST && snoozeAllowed && snoozesLeft > 0
 }
 
 /**
- * 울림 (design/final `ring`·`ring-multi`, PRD 4 울림 화면 원칙, design/copy-diet 1): the time, the name, the snooze (glass) and
- * the large dismiss (cream) each with one quiet line under its label for the scope as set — never changed here — and always
- * the way out: 이 기기만 해제. When several ring, the others' times and names follow the controls with 이 기기에서 {n}개 해제.
- * The first of [rings] is acted on; the others take its place one by one. [locked]: the generic name and no scope. [online]
- * false: a group scope adds “sends when connected” under it. 울리는 중 is the window title for TalkBack only, and the auto-stop
- * is the orbit (read on focus, never every second). [notice]: one line over the buttons for a moment.
+ * 울림 (design/ring-ux D, user decision 2026-12-02): the name small, the time in one heavy line, the date, on this hour's sky
+ * softened as if blurred; a round 끄기 two thirds down; at the bottom one pill, N분 뒤 다시 (with −/+ when [snoozeSteps] is
+ * given); the snoozes left under it only once one is used, 더 미룰 수 없어요 in its place when none is left. Nothing about
+ * scope here: a group send is dealt with after the tap. Several ringing show one at a time with 이어서 {time} {name} on top
+ * and the next takes its place. [locked]: the generic name and no group name. 울리는 중 is the window title for TalkBack
+ * only, the auto-stop is read on the time (never every second). [notice]: one line over the pill for a moment.
  */
 @Composable
 fun RingScreen(
     rings: List<RingItem>,
     locked: Boolean,
-    online: Boolean,
     onDismiss: (RingItem) -> Unit,
-    onSnooze: (RingItem) -> Unit,
-    onDismissHere: (RingItem) -> Unit,
-    onDismissAllHere: () -> Unit,
+    onSnooze: (RingItem, Int) -> Unit,
     notice: String? = null,
+    snoozeSteps: List<Int>? = null,
     clock: Clock = Clock.System,
 ) {
     val ring = rings.firstOrNull() ?: return
-    val others = rings.drop(1)
-    val type = LocalAppTypography.current
-    val big = LocalDensity.current.fontScale >= 1.5f
+    val next = rings.getOrNull(1)
     var now by remember { mutableStateOf(clock.now()) }
     LaunchedEffect(clock) {
         while (true) {
@@ -155,31 +152,35 @@ fun RingScreen(
             delay(1_000)
         }
     }
+    // This snooze only (D2): starts at the alarm's length each cycle, the setting is not changed.
+    var minutes by remember(ring.occurrenceId, ring.startedAt) { mutableStateOf(ring.snoozeMinutes) }
     val ringing = stringResource(Res.string.ring_ringing)
-    val bottom = WindowInsets.navigationBars.asPaddingValues(LocalDensity.current).calculateBottomPadding()
-    BoxWithConstraints(Modifier.fillMaxSize().semantics { paneTitle = ringing }) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).windowInsetsPadding(WindowInsets.statusBars)
-                .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = bottom + 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            RingDial(ring, now, if (big) 184.dp else 292.dp, Modifier.padding(top = if (big) 10.dp else 36.dp), big)
-            val name = when {
-                ring.kind == RingItem.Kind.TEST -> stringResource(Res.string.test_name)
-                locked || ring.title == null -> stringResource(Res.string.ring_generic)
-                else -> ring.title
-            }
-            AppText(name, Modifier.padding(top = 18.dp).semantics { heading() }, style = type.titleM.copy(fontWeight = FontWeight(600)), textAlign = TextAlign.Center)
-            if (ring.limited) Note(stringResource(Res.string.app_ring_limited), Modifier.padding(top = 12.dp))
-            Spacer(Modifier.weight(1f))
-            Column(Modifier.padding(top = 18.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                notice?.let { Note(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-                if (ring.kind != RingItem.Kind.TEST) SnoozeButton(ring, locked, online) { onSnooze(ring) }
-                DismissButton(ring, locked, online) { onDismiss(ring) }
-                if (ring.kind != RingItem.Kind.TEST) LarmuButton(stringResource(Res.string.ring_deviceOnly), { onDismissHere(ring) }, kind = ButtonKind.TEXT)
-                if (others.isNotEmpty()) {
-                    Others(others, locked)
-                    DismissAllButton(1 + others.size, onDismissAllHere)
+    val density = LocalDensity.current
+    val bottom = WindowInsets.navigationBars.asPaddingValues(density).calculateBottomPadding()
+    Box(Modifier.fillMaxSize().semantics { paneTitle = ringing }) {
+        Spacer(Modifier.fillMaxSize().softSky())
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = bottom + 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (next != null) {
+                    UpNext(next, locked)
+                    Spacer(Modifier.height(28.dp))
+                } else {
+                    Spacer(Modifier.height(56.dp))
+                }
+                TimeBlock(ring, locked, now)
+                Spacer(Modifier.weight(1f).heightIn(min = 32.dp))
+                StopCircle { onDismiss(ring) }
+                Spacer(Modifier.weight(0.5f).heightIn(min = 24.dp))
+                notice?.let { Note(it) }
+                when {
+                    ring.kind == RingItem.Kind.TEST -> Spacer(Modifier.height(64.dp))
+                    ring.canSnooze -> SnoozePill(ring, minutes, snoozeSteps, onChange = { minutes = it }) { onSnooze(ring, minutes) }
+                    else -> AppText(stringResource(Res.string.app_ring_noMore), Modifier.heightIn(min = 64.dp).padding(top = 20.dp),
+                        style = LocalAppTypography.current.body.copy(fontWeight = FontWeight(500)), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -187,149 +188,169 @@ fun RingScreen(
 }
 
 /**
- * css `.ring-dial`: the day's track, a halo breathing out, and the sun going once round in the ten minutes before the ring
- * stops by itself (the orbit is that progress, so it never jumps when the screen is reopened); the time stacked inside.
- * TalkBack reads the time and, as its state, the whole minutes left before the auto-stop (on focus only).
+ * This hour's sky (tokens s1–s4 and glow) as if blurred: the same vertical gradient with three wide, soft colour pools and no
+ * stars, so the time and the buttons sit on a calm field. Gradients only: the same on devices without blur.
  */
 @Composable
-private fun RingDial(ring: RingItem, now: Instant, size: Dp, modifier: Modifier, big: Boolean) {
-    val c = LocalAppColors.current
+private fun Modifier.softSky(): Modifier {
     val live = LocalLiveColors.current
-    val reduce = LocalReduceMotion.current
-    val total = (ring.ringUntil - ring.startedAt).inWholeMilliseconds.coerceAtLeast(1)
-    val progress = ((now - ring.startedAt).inWholeMilliseconds.toFloat() / total).coerceIn(0f, 1f)
-    val halo = if (reduce) null else rememberInfiniteTransition(label = "halo").animateFloat(0f, 1f, infiniteRepeatable(tween(3_200, easing = LinearEasing), RepeatMode.Restart), label = "halo")
-    val format = rememberTimeFormat()
-    val parts = format.parts(ring.time)
-    val spoken = spokenTime(ring.time)
-    val minutesLeft = ((ring.ringUntil - now).inWholeSeconds.coerceAtLeast(0) + 59) / 60
-    val autoStop = LarmuText.ring_autoStop(time = LarmuText.common_min(n = minutesLeft.toInt())).resolve()
-    Box(modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val r = this.size.minDimension / 2f * (140f / 146f)
-            drawCircle(c.dialTrack, r, style = Stroke(1.dp.toPx()))
-            halo?.value?.let { t -> drawCircle(c.arcB.copy(alpha = 0.29f * (1f - t)), r * (1f + 0.18f * t) - 6.dp.toPx(), style = Stroke(1.dp.toPx())) }
-            val angle = 2 * PI * progress - PI / 2
-            val sun = Offset(center.x + r * cos(angle).toFloat(), center.y + r * sin(angle).toFloat())
-            drawCircle(c.arcB.copy(alpha = 0.35f), 9.dp.toPx(), sun)
-            drawCircle(live.sky.ink, 5.dp.toPx(), sun)
+    return drawBehind {
+        val c = live.sky
+        drawRect(Brush.verticalGradient(0f to c.s1, 0.38f to c.s2, 0.72f to c.s3, 1f to c.s4))
+        pool(c.s3, Offset(size.width * 0.92f, size.height * 0.40f), size.width * 0.85f, 0.85f)
+        pool(mix(c.s4, c.glow), Offset(size.width * 0.05f, size.height * 0.74f), size.width * 0.95f, 0.9f)
+        pool(c.glow.copy(alpha = (c.glow.alpha * 3f).coerceAtMost(1f)), Offset(size.width * 0.5f, size.height * 1.04f), size.width * 1.1f, 1f)
+    }
+}
+
+private fun DrawScope.pool(color: Color, center: Offset, radius: Float, alpha: Float) {
+    drawCircle(Brush.radialGradient(0f to color.copy(alpha = color.alpha * alpha), 1f to color.copy(alpha = 0f), center = center, radius = radius), radius, center)
+}
+
+/** [a] tinted towards [b] by [b]'s alpha, opaque. */
+private fun mix(a: Color, b: Color): Color {
+    val t = b.alpha
+    return Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t, 1f)
+}
+
+/** The next one that rings once this one is off: its time and name (the generic name when locked). */
+@Composable
+private fun UpNext(next: RingItem, locked: Boolean) {
+    val name = if (locked || next.title == null) stringResource(Res.string.ring_generic) else next.title
+    AppText(LarmuText.app_ring_upNext(time = rememberTimeFormat().text(next.time), name = name).resolve(), Modifier.widthIn(max = 330.dp),
+        style = LocalAppTypography.current.bodyS.copy(fontWeight = FontWeight(600)), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
+}
+
+/**
+ * The name small (the group's name under it when unlocked), the time in one heavy line in its own size in dp (200 % text
+ * does not push it off: the words around it grow), the date, and the limited-mode line. TalkBack reads the time and, as its
+ * state, the whole minutes before the ring stops by itself.
+ */
+@Composable
+private fun TimeBlock(ring: RingItem, locked: Boolean, now: Instant) {
+    val type = LocalAppTypography.current
+    val live = LocalLiveColors.current
+    val density = LocalDensity.current
+    val name = when {
+        ring.kind == RingItem.Kind.TEST -> stringResource(Res.string.test_name)
+        locked || ring.title == null -> stringResource(Res.string.ring_generic)
+        else -> ring.title
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        AppText(name, Modifier.widthIn(max = 330.dp).semantics { heading() }, style = type.body.copy(fontSize = 17.sp, fontWeight = FontWeight(600)), textAlign = TextAlign.Center)
+        if (!locked && ring.kind == RingItem.Kind.GROUP) ring.groupName?.let {
+            AppText(it, Modifier.widthIn(max = 330.dp), style = type.bodyS.copy(fontWeight = FontWeight(500)), color = live.ink2, textAlign = TextAlign.Center)
         }
-        // RTL keeps hour above minute (css `[dir=rtl] .ring-time { direction: ltr }`).
-        Column(Modifier.clearAndSetSemantics { contentDescription = spoken; stateDescription = autoStop }, horizontalAlignment = Alignment.CenterHorizontally) {
-            val style = LocalAppTypography.current.numeral(Numeral.RING).let { if (big) it.copy(fontSize = 68.sp) else it }.copy(lineHeight = 0.98.em)
-            parts.ap?.let { AppText(it, Modifier.padding(bottom = 2.dp), style = LocalAppTypography.current.label.copy(fontWeight = FontWeight(600), letterSpacing = 0.06.em), color = live.ink2) }
-            val (h, m) = parts.main.split(':').let { it.first() to it.last() }
-            AppText(h.padStart(2, '0'), style = style)
-            AppText(m, style = style, color = live.ink2)
+        val parts = rememberTimeFormat().parts(ring.time)
+        val spoken = spokenTime(ring.time)
+        val minutesLeft = ((ring.ringUntil - now).inWholeSeconds.coerceAtLeast(0) + 59) / 60
+        val autoStop = LarmuText.ring_autoStop(time = LarmuText.common_min(n = minutesLeft.toInt())).resolve()
+        val big = with(density) { 96.dp.toSp() }
+        val small = with(density) { 26.dp.toSp() }
+        Row(Modifier.padding(top = 2.dp).clearAndSetSemantics { contentDescription = spoken; stateDescription = autoStop }, verticalAlignment = Alignment.Bottom) {
+            val ap: @Composable () -> Unit = {
+                parts.ap?.let { AppText(it, Modifier.padding(start = 6.dp, end = 6.dp, bottom = 19.dp), style = type.titleS.copy(fontSize = small, fontWeight = FontWeight(650))) }
+            }
+            if (parts.apFirst) ap()
+            AppText(parts.main, style = type.titleXl.copy(fontSize = big, fontWeight = FontWeight(700), letterSpacing = (-0.035).em, lineHeight = 1.05.em), maxLines = 1)
+            if (!parts.apFirst) ap()
+        }
+        ring.date?.let { AppText(longDateText(it), style = type.body.copy(fontSize = 17.sp, fontWeight = FontWeight(500)), textAlign = TextAlign.Center) }
+        if (ring.limited) {
+            AppText(stringResource(Res.string.app_ring_limited), Modifier.padding(top = 10.dp).widthIn(max = 320.dp), style = type.bodyS, color = live.ink2, textAlign = TextAlign.Center)
         }
     }
 }
 
-/** css `.ring-others`: the other alarms ringing now, time and name (the generic name when locked). */
+/** The round 끄기: accent fill and a soft glow of the same colour (faint on a light sky), the word under it. A tap stops it. */
 @Composable
-private fun Others(others: List<RingItem>, locked: Boolean) {
-    val type = LocalAppTypography.current
-    val format = rememberTimeFormat()
-    val shape = RoundedCornerShape(20.dp)
-    Column(Modifier.padding(top = 4.dp).widthIn(max = 340.dp).fillMaxWidth().glass(Dimens.backdrop.glass, shape).padding(horizontal = 14.dp, vertical = 10.dp)) {
-        AppText(LarmuText.ring_alsoRinging(n = others.size).resolve(), style = type.caption.copy(fontWeight = FontWeight(600)), color = LocalLiveColors.current.ink2)
-        val generic = stringResource(Res.string.ring_generic)
-        others.forEach { o ->
-            Row(Modifier.padding(top = 4.dp).semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                AppText(format.text(o.time), style = type.titleS.copy(fontWeight = FontWeight(300)))
-                AppText(if (locked || o.title == null) generic else o.title, style = type.bodyS)
+private fun StopCircle(onClick: () -> Unit) {
+    val c = LocalAppColors.current
+    val label = stringResource(Res.string.app_ring_stop)
+    val glow = if (c.accent.luminance() < 0.5f) 0.26f else 0.55f
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(STOP).drawBehind {
+                val r = size.minDimension / 2f * 2.1f
+                drawCircle(Brush.radialGradient(0f to c.accent.copy(alpha = glow), 0.5f to c.accent.copy(alpha = glow * 0.3f), 1f to c.accent.copy(alpha = 0f),
+                    center = center, radius = r), r, center)
+            }.clip(CircleShape).background(c.accent).clickable(role = Role.Button, onClick = onClick)
+                .clearAndSetSemantics { contentDescription = label; role = Role.Button; onClick(label) { onClick(); true } },
+            contentAlignment = Alignment.Center,
+        ) {
+            val ink = c.onAccent
+            Canvas(Modifier.size(30.dp)) {
+                val w = size.width
+                val stroke = 3.5.dp.toPx()
+                drawLine(ink, Offset(0f, 0f), Offset(w, w), stroke, StrokeCap.Round)
+                drawLine(ink, Offset(w, 0f), Offset(0f, w), stroke, StrokeCap.Round)
             }
         }
+        AppText(label, Modifier.padding(top = 14.dp).semantics { hideFromAccessibility() }, style = LocalAppTypography.current.body.copy(fontSize = 17.sp, fontWeight = FontWeight(650)))
     }
 }
 
-/** css `.ring-note`: limited mode, or a notice over the buttons. */
+/**
+ * The bottom pill: N분 뒤 다시, between − and + when [steps] are given (this snooze only), the snoozes left under it once
+ * one is used. Its words keep to 24 dp so 200 % text stays on one line between the steppers.
+ */
 @Composable
-private fun Note(text: String, modifier: Modifier) {
-    AppText(text, modifier.widthIn(max = 340.dp).glass(Dimens.backdrop.glass, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+private fun SnoozePill(ring: RingItem, minutes: Int, steps: List<Int>?, onChange: (Int) -> Unit, onClick: () -> Unit) {
+    val c = LocalAppColors.current
+    val type = LocalAppTypography.current
+    val density = LocalDensity.current
+    val label = LarmuText.app_ring_again(min = minutes).resolve()
+    val left = ring.snoozesLeft
+    val used = left < MemberActionGate.MAX_TOTAL_SNOOZES
+    val a11y = if (used) LarmuText.app_ring_againA11y(min = minutes, n = left).resolve() else label
+    val size = with(density) { if (18.sp.toDp() > 24.dp) 24.dp.toSp() else 18.sp }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier.widthIn(max = 330.dp).fillMaxWidth().heightIn(min = 64.dp).glass(Dimens.backdrop.snooze, PillShape, fill = rememberColor(c.glassStrong)).padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val i = steps?.indexOf(minutes) ?: -1
+            if (steps != null) Step(plus = false, enabled = i > 0, now = label) { onChange(steps[i - 1]) }
+            Box(
+                Modifier.weight(1f).heightIn(min = 52.dp).clip(PillShape).clickable(role = Role.Button, onClick = onClick)
+                    .clearAndSetSemantics { contentDescription = a11y; role = Role.Button; onClick(label) { onClick(); true } }.padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppText(label, style = type.body.copy(fontSize = size, fontWeight = FontWeight(650)), textAlign = TextAlign.Center)
+            }
+            if (steps != null) Step(plus = true, enabled = i in 0 until steps.lastIndex, now = label) { onChange(steps[i + 1]) }
+        }
+        if (used) AppText(LarmuText.app_ring_left(n = left).resolve(), Modifier.padding(top = 8.dp).semantics { hideFromAccessibility() }, style = type.caption, color = LocalLiveColors.current.ink2)
+    }
+}
+
+/** − or + beside the snooze words: a faint disc of the ink colour; at either end disabled. */
+@Composable
+private fun Step(plus: Boolean, enabled: Boolean, now: String, onClick: () -> Unit) {
+    val ink = LocalLiveColors.current.sky.ink
+    val label = stringResource(if (plus) Res.string.app_ring_longer else Res.string.app_ring_shorter)
+    Box(
+        Modifier.size(52.dp).clip(CircleShape).background(ink.copy(alpha = 0.10f)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics {
+                contentDescription = label; stateDescription = now; role = Role.Button
+                if (enabled) onClick(label) { onClick(); true } else disabled()
+            }.alpha(if (enabled) 1f else 0.35f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(18.dp)) {
+            val w = size.width
+            drawLine(ink, Offset(0f, w / 2), Offset(w, w / 2), 2.dp.toPx(), StrokeCap.Round)
+            if (plus) drawLine(ink, Offset(w / 2, 0f), Offset(w / 2, w), 2.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
+/** A notice over the pill for a moment (back blocked, which one still rings). */
+@Composable
+private fun Note(text: String) {
+    AppText(text, Modifier.padding(bottom = 12.dp).widthIn(max = 330.dp).glass(Dimens.backdrop.glass, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp)
+        .semantics { liveRegion = LiveRegionMode.Polite },
         style = LocalAppTypography.current.caption.copy(lineHeight = 1.5.em), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
 }
 
-/**
- * The quiet lines under a button's label (copy-diet 1, no badge, no dot): who the action reaches and, for a group scope while
- * offline, that it is sent once connected. Empty when locked (nothing about the alarm before unlock) or for the test.
- */
-@Composable
-private fun scopeLines(scope: ActionScope, online: Boolean): List<String> =
-    if (scope == ActionScope.CONSENTED_GROUP) {
-        listOfNotNull(stringResource(Res.string.app_ring_scopeGroup), if (online) null else stringResource(Res.string.ring_whenOnline))
-    } else {
-        listOf(stringResource(Res.string.scope_self))
-    }
-
-/** css `.rbtn-snooze`: glass, 스누즈 {min}분, its scope under it and a dot per snooze (the count is in the label); spent = disabled. */
-@Composable
-private fun SnoozeButton(ring: RingItem, locked: Boolean, online: Boolean, onClick: () -> Unit) {
-    val c = LocalAppColors.current
-    val type = LocalAppTypography.current
-    val left = (MemberActionGate.MAX_TOTAL_SNOOZES - ring.snoozesUsed).coerceAtLeast(0)
-    val can = ring.snoozeAllowed && left > 0
-    val lines = if (locked) emptyList() else scopeLines(ring.snoozeScope, online)
-    val label = when {
-        left == 0 -> stringResource(Res.string.ring_snoozeSpent)
-        lines.isEmpty() -> LarmuText.ring_snoozeA11yLocked(min = ring.snoozeMinutes, n = left).resolve() // A5 review L1: no ", ,"
-        else -> LarmuText.ring_snoozeA11y(min = ring.snoozeMinutes, scope = lines.joinToString(", "), n = left).resolve()
-    }
-    val shape = RoundedCornerShape(40.dp)
-    Column(
-        Modifier.fillMaxWidth().heightIn(min = 76.dp).glass(Dimens.backdrop.snooze, shape, fill = rememberColor(c.glassStrong)).clip(shape)
-            .clickable(enabled = can, role = Role.Button, onClick = onClick)
-            .clearAndSetSemantics { contentDescription = label; role = Role.Button; if (!can) disabled() }
-            .alpha(if (can) 1f else 0.5f)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        AppText(if (left > 0) LarmuText.ring_snooze(min = ring.snoozeMinutes).resolve() else stringResource(Res.string.app_ring_snoozeLimit),
-            style = type.body.copy(fontSize = 20.sp, fontWeight = FontWeight(650), letterSpacing = (-0.01).em), textAlign = TextAlign.Center)
-        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            lines.firstOrNull()?.let { AppText(it, Modifier.padding(end = 6.dp), style = type.caption.copy(fontWeight = FontWeight(500)), color = LocalLiveColors.current.ink2) }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                repeat(MemberActionGate.MAX_TOTAL_SNOOZES) { i ->
-                    Box(Modifier.size(6.dp).background(c.ink2.copy(alpha = if (i < ring.snoozesUsed) 0.28f else 0.9f), CircleShape))
-                }
-            }
-        }
-        lines.drop(1).forEach { AppText(it, style = type.caption.copy(fontWeight = FontWeight(500)), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center) }
-    }
-}
-
-/** css `.rbtn-dismiss`: the large cream button, 해제 and its scope under it (none for the test, which is this device only). */
-@Composable
-private fun DismissButton(ring: RingItem, locked: Boolean, online: Boolean, onClick: () -> Unit) {
-    val c = LocalAppColors.current
-    val type = LocalAppTypography.current
-    val lines = if (locked || ring.kind == RingItem.Kind.TEST) emptyList() else scopeLines(ring.dismissScope, online)
-    val dismiss = stringResource(Res.string.ring_dismiss)
-    val shape = RoundedCornerShape(40.dp)
-    Column(
-        Modifier.fillMaxWidth().heightIn(min = 100.dp).clip(shape).background(c.dismiss).clickable(role = Role.Button, onClick = onClick)
-            .clearAndSetSemantics { contentDescription = (listOf(dismiss) + lines).joinToString(", "); role = Role.Button }
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        val l1 = with(LocalDensity.current) { if (26.sp.toDp() > 40.dp) 40.dp.toSp() else 26.sp }
-        AppText(dismiss, style = type.body.copy(fontSize = l1, fontWeight = FontWeight(650), letterSpacing = (-0.01).em), color = rememberColor(c.onDismiss))
-        lines.forEach { AppText(it, style = type.caption.copy(fontWeight = FontWeight(500)), color = rememberColor(c.onDismiss2), textAlign = TextAlign.Center) }
-    }
-}
-
-/** css `.ring-all`: every ring here ends on this device only — the label says so, nothing goes to a group. */
-@Composable
-private fun DismissAllButton(n: Int, onClick: () -> Unit) {
-    val type = LocalAppTypography.current
-    val shape = RoundedCornerShape(28.dp)
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).glass(Dimens.backdrop.button, shape).clip(shape).clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) {}.padding(horizontal = 16.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        AppText(LarmuText.ring_dismissAll(n = n).resolve(), style = type.bodyS.copy(fontWeight = FontWeight(600)), textAlign = TextAlign.Center)
-    }
-}
+private val STOP: Dp = 108.dp

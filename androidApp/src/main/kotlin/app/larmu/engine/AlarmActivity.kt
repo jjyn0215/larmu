@@ -55,11 +55,11 @@ import kotlinx.datetime.toLocalDateTime
  * Back arrives only as a predictive back callback (no onBackPressed/KEYCODE_BACK), which the always-enabled
  * OnBackPressedCallback receives through androidx (manifest opt-in makes API33~35 the same).
  *
- * The screen is the shared [RingScreen] (design/final `ring`, A5) under this hour's sky, with [RingingScreenPorts] only: it
+ * The screen is the shared [RingScreen] (design/ring-ux D, user decision 2026-12-02) under this hour's sky, with [RingingScreenPorts] only: it
  * also runs before the first unlock, where only the DE copy is readable (no name — PRD 4). Each ring's name
  * and snooze count come from the engine ([EngineCore.ringDetails]); the lock state is read again every second, so details
  * appear once the user unlocks over it. After the last ring ends here a short system toast says what was done when it matters
- * (a group action, this device only, several at once — not a plain dismiss).
+ * (a group action or a snooze — not a plain dismiss).
  *
  * Into the app (O9): when the user ends the 1-minute test ring here and the device is unlocked, the app opens on 오늘,
  * where 들렸나요 is asked (design: dismissing the test ring returns to the app with the heard sheet). Other rings return to
@@ -166,7 +166,7 @@ class AlarmActivity : ComponentActivity() {
                 LarmuTheme(SkyStage.ofMinute(minute), mode, rememberSystemReduceMotion()) {
                     SystemBarsFollowSky(this, LocalAppColors.current.isLight)
                     val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked) }
-                    val feedback = items.firstOrNull()?.let { ringFeedback(it, items.size, online, next = items.getOrNull(1)) }
+                    val feedback = items.firstOrNull()?.let { ringFeedback(it, online, next = items.getOrNull(1)) }
                     backNotice = feedback?.back
                     // The P2 direct_boot probe checks this before the first unlock: shared strings read from APK assets (A5).
                     LaunchedEffect(feedback?.back.isNullOrBlank()) {
@@ -179,18 +179,16 @@ class AlarmActivity : ComponentActivity() {
                             val canSnooze = ring.snoozeAllowed && ring.snoozesUsed < MemberActionGate.MAX_TOTAL_SNOOZES
                             KeyActions(
                                 ring.occurrenceId,
-                                if (canSnooze) ({ act(ring, feedback?.snoozed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE) } }) else null,
+                                if (canSnooze) ({ act(ring, feedback?.snoozed?.invoke(ring.snoozeMinutes), feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE) } }) else null,
                                 { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.DISMISS) } },
                             )
                         }
                     }
                     LarmuRoot {
                         RingScreen(
-                            items, locked, online,
+                            items, locked,
                             onDismiss = { act(it, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.DISMISS) } },
-                            onSnooze = { act(it, feedback?.snoozed, feedback, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.SNOOZE) } },
-                            onDismissHere = { act(it, feedback?.here, feedback, last = items.size == 1) { core -> core.dismissHere(it.occurrenceId) } },
-                            onDismissAllHere = { items.forEach { ring -> act(ring, feedback?.all, feedback, last = true) { core -> core.dismissHere(ring.occurrenceId) } } },
+                            onSnooze = { ring, minutes -> act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE) } },
                             notice = notice,
                         )
                     }
@@ -282,6 +280,7 @@ private fun RingingRegistry.ActiveRing.item(details: EngineCore.RingDetails?, te
     return RingItem(
         occurrenceId = r.occurrenceId,
         time = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).time,
+        date = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).date,
         title = if (locked) null else details?.title ?: r.title,
         kind = when {
             test -> RingItem.Kind.TEST

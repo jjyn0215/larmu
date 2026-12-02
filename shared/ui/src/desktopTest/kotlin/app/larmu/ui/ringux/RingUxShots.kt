@@ -137,4 +137,32 @@ class RingUxShots {
             DraftRingScreen(d, listOf(wake.copy(time = LocalTime(23, 30), title = "약 먹기", snoozesUsed = 0, startedAt = night, ringUntil = night + Duration.parse("10m"))), false, true, night + Duration.parse("60s"))
         }
     }
+
+    /** The implemented screen (app.larmu.ui.ring.RingScreen, D1) over the same cases, into shots/impl. */
+    @Test fun implemented() {
+        val steps = listOf(1, 2, 3, 4, 5, 10, 15, 20, 25, 30)
+        val date = kotlinx.datetime.LocalDate(2026, 10, 24)
+        fun real(name: String, rings: List<RingItem>, locked: Boolean = false, stage: SkyStage = SkyStage.DAWN, lang: String = "ko", fontScale: Float = 1f,
+                 h24: Boolean = true, at: Instant = now) =
+            shot("impl/$name", lang = lang, fontScale = fontScale, h24 = h24, stage = stage, scrolled = if (fontScale > 1f) "impl/$name-end" else null) {
+                app.larmu.ui.ring.RingScreen(rings.map { it.copy(date = date) }, locked, onDismiss = {}, onSnooze = { _, _ -> }, snoozeSteps = steps,
+                    clock = object : kotlinx.datetime.Clock { override fun now() = at })
+            }
+        real("01-personal", listOf(wake))
+        real("02-group", listOf(study))
+        real("04-locked-group", listOf(study.copy(title = null)), locked = true)
+        real("05-two-ringing", listOf(study, gym))
+        real("06-snooze-spent", listOf(wake.copy(snoozesUsed = 3, snoozeAllowed = false)))
+        real("07-test", listOf(wake.copy(kind = RingItem.Kind.TEST, title = null)))
+        real("08-limited", listOf(wake.copy(limited = true)))
+        real("09-en-12h-200pct", listOf(study.copy(time = LocalTime(19, 30), title = "Study wake-up", groupName = "Study group"), gym.copy(time = LocalTime(19, 35), title = "Gym")),
+            stage = SkyStage.DUSK, lang = "en", fontScale = 2f, h24 = false)
+        real("16-first-ring-10min", listOf(wake.copy(snoozesUsed = 0, snoozeMinutes = 10)))
+        val day = Instant.parse("2026-10-24T10:00:00Z")
+        real("17-day-10h", listOf(wake.copy(time = LocalTime(10, 0), title = "회의 준비", snoozesUsed = 0, startedAt = day, ringUntil = day + Duration.parse("10m"))),
+            stage = SkyStage.DAY, at = day + Duration.parse("60s"))
+        val night = Instant.parse("2026-10-24T23:30:00Z")
+        real("18-night-23h", listOf(wake.copy(time = LocalTime(23, 30), title = "약 먹기", snoozesUsed = 0, startedAt = night, ringUntil = night + Duration.parse("10m"))),
+            stage = SkyStage.NIGHT, at = night + Duration.parse("60s"))
+    }
 }
