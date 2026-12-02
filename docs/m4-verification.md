@@ -34,7 +34,7 @@ S24+ 중간 변경과 복원: 자동 시간(F4-02)·시간대 LA(F10-06)·글자
 
 ### 1.2 판정 — S24+ (블록 A, 로그인 전 단독)
 
-요약(블록 A 끝, 18:00 KST): P0 72개 중 41개 판정 — 합격 38, 부분 1(F5-05 미리보기), 제한 1(F10-03, 기대값), 실패 1(F10-06, DI-06). 크래시(`FATAL EXCEPTION`) 0.
+요약(블록 A 끝, 18:05 KST): P0 72개 중 42개 판정 — 합격 38, 부분 1(F5-05 미리보기), 제한 1(F10-03, 기대값), 실패 2(F10-06·DI-06, F3-11·DI-09 — F3-11의 소리 체감은 U1에서 따로). 크래시(`FATAL EXCEPTION`) 0.
 
 | ID | P | S24+ | 캡처(`~/device-runs/20261202-s24/`) | 로그 발췌 | 이슈 |
 |---|---|---|---|---|---|
@@ -61,6 +61,7 @@ S24+ 중간 변경과 복원: 자동 시간(F4-02)·시간대 LA(F10-06)·글자
 | F3-04 | P0 | 합격 | F3-04a.xml, F3-04b.png | 오늘 머리 "스누즈 후 다시 오후 5시 1분 후", 1분 뒤 `TRIGGER(kind=SNOOZE)`. `SNOOZE_ARMED` 이벤트 이름은 로그에 없음(ACTION의 snoozeUntilMs로 판정) | — |
 | F3-05 | P0 | 합격 | F3-05.png, F3-05-hist.png | `RING_STARTED`→`RING_TIMEOUT` 600.04초, `RING_STOPPED(reason=TIMEOUT)`, 기록 "자동 종료 · 10분 동안 응답 없음" | DI-04(종료 뒤 준비 상태 시트가 열려 있었음, 원인 미확인) |
 | F3-06 | P0 | 합격 | F3-06.png/xml | 뒤로 키·왼쪽 가장자리 제스처 뒤 화면 유지, "끄거나 미루세요." 안내, `RING_STOPPED` 없음 | — |
+| F3-11 | P0 | 실패 | pwr/a-ringing.png, pwr/b-after-power.png, pwr/*-vibrator-full.txt, pwr/systemui-headsup-larmu.txt | 사용자 관찰(17:07:29 전원 버튼) + 18:02 재현: 소리+진동 울림 중 전원 버튼 → 진동 `cancelled_by_screen_off`(usage ALARM, uid 10255, 17:02:36~17:07:29.920 / 18:02:00~18:02:07.850, 전원 버튼 18:02:07.309, `mLastSleepReason=power_button`). 소리(MediaPlayer USAGE_ALARM `state:started`)는 계속, 엔진은 모름(`RING_STOPPED` 없음, 진동 재시작 없음). 약 3초 뒤 화면이 다시 켜져 잠금 위 울림 화면 | DI-09, DI-01 |
 | F3-16 | P0 | 합격 | F3-01.png, F3-04b.xml | 이름 작게·시각·날짜·둥근 끄기·`5분 뒤 다시` −/+, 첫 울림엔 남은 횟수 없음 | DI-01, DI-02(알림 버튼 문구 해제/5분 스누즈) |
 | F3-17 | P0 | 합격 | F3-17-max.png, F3-17-none.png | 단계 1·2·3·4·5·10·15·20·25·30, `ACTION(SNOOZE, snoozeUntilMs=누른 시각+60.0초)`, 재울림 `TRIGGER(SNOOZE)` 17:00:00.655, 다음 울림 기본 5분으로 복귀 + "2번 남음"→"1번 남음"→"더 미룰 수 없어요" | — |
 | F4-01 | P0 | 합격 | F4-01-recents.png | 최근 앱 스와이프 뒤 재실행 `RECONCILE(FOREGROUND)`, 기준 회차 657a3994 `TRIGGER`·`RING_STARTED` 각 1(원래 것만). 이 스와이프에서는 프로세스가 남아 있었음 | — |
@@ -101,7 +102,7 @@ WayDroid는 알림 권한을 묻지 않은 채 첫 화면에서 멈춰 두었다
 
 | ID | 흐름·기기 | 재현 | 기대 / 실제 | 증거 |
 |---|---|---|---|---|
-| DI-01 | F3-01·02·16, S24+ | ① 앱을 앞에 두거나 홈 화면에서 정시를 맞는다 ② 울림 화면이 뜬다 | 울림 화면의 이름·큰 시각이 보임 / 시스템 헤드업 알림(“알람 · 오후 4:57 · 해제 · 5분 스누즈”)이 화면 위쪽에 계속 남아 이름과 큰 시각을 가린다(10초 뒤에도 그대로, 시험 울림·글자 200%도 같음) | F3-01.png, F3-01b.png, F3-02a.png, F11-03-ring.png |
+| DI-01 | F3-01·02·16, S24+ | ① 앱을 앞에 두거나 홈 화면에서 정시를 맞는다 ② 울림 화면이 뜬다 | 울림 화면이 보이는 동안은 헤드업 없이 알림 창에만 / 울림 화면(`ALARM_UI` 18:02:00.316)과 같은 순간 SystemUI가 헤드업을 띄워(`HeadsUpManager … pinned: PinnedBySystem`, `HEADS_UP_APPEAR` 18:02:00.539) 위쪽에 계속 남고 이름·큰 시각을 가린다(시험 울림·글자 200%도 같음). 헤드업은 전원 버튼(화면 꺼짐) 때 `CentralSurfacesImpl (keysToRemove) => remove entry`(18:02:07.669, 사용자 관찰 회차 17:07:29.719)로 내려가고, 알림 레코드(id 1001, ONGOING·FOREGROUND_SERVICE, 중요도 4, 전체 화면 인텐트 있음)는 전·후·깨운 뒤 모두 남아 있다 — 사용자가 본 ‘알림 사라짐’은 헤드업 해제 | F3-01.png, F3-01b.png, F3-02a.png, F11-03-ring.png, pwr/a-ringing.png, pwr/*-notification.txt, pwr/systemui-headsup-larmu.txt |
 | DI-02 | F3-16, S24+ | 울림 중 알림을 본다 | 화면과 같은 말 / 알림 버튼은 “해제”·“5분 스누즈”, 화면은 “끄기”·“N분 뒤 다시”. 시험 울림 화면엔 스누즈가 없는데 알림엔 “5분 스누즈”가 있다 | F3-01.png, F11-03-ring.png |
 | DI-03 | F3-02·03, S24+ | ① Larmu를 열었다가 홈으로 ② 정시에 헤드업 없이 울림 화면이 바로 뜸(`ALARM_UI_ENTRY(from=MAIN)`) ③ 끄기 | 원래 있던 홈으로 / Larmu 오늘 화면이 남음(작업이 살아 있을 때만, 작업이 없으면 헤드업→끄기 뒤 홈으로 정상) | F3-02a.png, dumpsys topResumedActivity |
 | DI-04 | F3-05, S24+ | ① 한 번 알람을 1분 스누즈 3회로 소진 ② 10분 자동 종료 | 원래 화면 / 종료 뒤 오늘 위에 “울림 준비 상태” 시트가 열려 있었다. 그 사이(17:01:13) 오늘 화면 빈 곳을 4번 누른 적이 있어 원인 미확인, 재현 시도 필요 | F3-05.png |
@@ -109,5 +110,6 @@ WayDroid는 알림 권한을 묻지 않은 채 첫 화면에서 멈춰 두었다
 | DI-06 | F10-06, S24+ | ① 앱을 띄운 채(또는 백그라운드) 기기 시간대를 LA로 ② 홈→앱 다시 열기 ③ 서울로 되돌린 뒤 새 알람 | 현지 표시가 바뀜 / 오늘 머리·카드가 계속 서울 시각(“오후 5시 32분”, 시간대 줄 없음), 프로세스를 다시 띄워야 “오전 12시 32분 · 서울 기준”. 서울로 되돌린 뒤에도 그 프로세스의 새 알람 기본 시각이 LA 시각(오전 12:39). 예약(atMs)은 맞음 | F10-06b.png, F10-06d.png, DI-06-editor-stale-zone.png |
 | DI-07 | F2-03·10·11, S24+ | ① 알람 저장·삭제 ② 스낵바 `실행 취소`를 3~4초 뒤 누름 | 실행 취소 / 스낵바가 약 4초 만에 사라지고, 같은 자리를 누른 탭이 아래 카드의 켜기 스위치를 눌러 23:05 평일 알람이 꺼졌다(`ALARM_SWITCH(enabled=false)`) | e2.xml, 로그 17:42:56 |
 | DI-08 | F11-03, S24+ | 글자 크기 200% → 새 알람 → 울림 방식 | 단어를 끊지 않음(README dial ⑪) / “소리+진동”이 “소리+진 / 동”으로 줄바꿈 | F11-03-edit2.png |
+| DI-09 | F3-11, S24+(A17) | ① 소리+진동 알람이 울리는 중 ② 전원 버튼 1번 | 해제·스누즈 전까지 소리·진동 계속(D1) / 시스템이 진동을 `cancelled_by_screen_off`로 끊고 소리만 계속. 앱은 진동을 다시 걸지 않고 엔진 기록에 흔적이 없다. 진동은 `VibrationAttributes.USAGE_ALARM`으로 요청한다(`AlarmRingingService.startVibration`) — ‘USAGE_ALARM이 아니어서’ 가설은 아님. 이전 설치에서도 같은 끊김 기록(02:56, uid 10151). 화면은 약 3초 뒤 다시 켜져 잠금 위 울림 화면 | pwr/*-vibrator-full.txt(Recent vibrations ALARM), pwr/*-audio.txt, engine.log |
 
 점검표 기대 로그 갱신 필요(실패 아님): `FOREGROUND_UI_DISPATCH`(notif-perm-fix 뒤 MainActivity가 직접 넘김, `ALARM_UI_ENTRY(from=MAIN)`), `DISMISSED_HERE`, `SNOOZE_ARMED`(대신 `ACTION`의 `snoozeUntilMs`), `ALARM_EDITED`(대신 `ALARM_SAVED`)는 0.2.1에서 나오지 않는다. 해제는 `RING_STOPPED`가 `ACTION`보다 약 50ms 먼저 찍힌다.
