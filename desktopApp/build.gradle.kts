@@ -112,7 +112,8 @@ val renderIcons by tasks.registering(JavaExec::class) {
 compose.desktop {
     application {
         mainClass = "app.larmu.desktop.MainKt"
-        jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dawt.useSystemAAFontSettings=on")
+        // The X11 toolkit's WM_CLASS is set to the desktop ID (app.larmu) at start: its field is opened for that (review 2-5).
+        jvmArgs += listOf("-Xmx384m", "-XX:+UseSerialGC", "-Dawt.useSystemAAFontSettings=on", "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
             packageName = "larmu"
@@ -140,20 +141,126 @@ afterEvaluate {
         .configureEach { dependsOn(renderIcons) }
 }
 
-// jpackage writes Depends from the build host's packages (Debian 12 OpenJDK links the system libjpeg, libpng, glib, alsa). Ubuntu
-// 22.04 has no libjpeg62-turbo, and Ubuntu 24.04 renamed three libraries in its 64-bit time_t transition (the old names are only
-// virtual there, and libasound2 has two providers apt will not choose between). Each such dependency gets its alternatives, the
-// newer name first; names checked in each distribution's own package index (docs/m10-linux-verification.md). Then the package
-// is rebuilt with root-owned files, as jpackage made it.
+// The .deb as jpackage leaves it, finished (D11, review 2-5/2-7):
+// - Depends: jpackage writes them from the build host's packages (Debian 12 OpenJDK links the system libjpeg, libpng, glib, alsa).
+//   Ubuntu 22.04 has no libjpeg62-turbo, and Ubuntu 24.04 renamed three libraries in its 64-bit time_t transition (the old names
+//   are only virtual there, and libasound2 has two providers apt will not choose between). Each such dependency gets its
+//   alternatives, the newer name first; names checked in each distribution's own package index (docs/m10-linux-verification.md).
+// - One desktop ID (app.larmu): the menu entry goes to /usr/share/applications/app.larmu.desktop (packaging/, Icon=app.larmu,
+//   StartupWMClass=app.larmu, as the autostart entry and the notifications say) and the icon into hicolor (PNG sizes and the
+//   SVG); dpkg owns them and the desktop and icon caches follow by their triggers, so the maintainer scripts no longer run
+//   xdg-desktop-menu (it failed where /usr/share/applications was missing). jpackage's larmu-larmu.desktop goes.
+// - /usr/share/doc/larmu/copyright: Larmu, the bundled OpenJDK runtime (GPL-2.0 with the Classpath exception; its own notices
+//   stay in /opt/larmu/lib/runtime/legal), every library in /opt/larmu/lib/app by its license, and the Pretendard font (OFL) —
+//   a library whose group has no license below fails the build.
+// Then the package is rebuilt with root-owned files, as jpackage made it.
 val debDependencyAlternatives = mapOf(
     "libasound2" to "libasound2t64 | libasound2",
     "libglib2.0-0" to "libglib2.0-0t64 | libglib2.0-0",
     "libpng16-16" to "libpng16-16t64 | libpng16-16",
     "libjpeg62-turbo" to "libjpeg62-turbo | libjpeg62",
 )
+/** Group (prefix) → SPDX license of the libraries packaged in /opt/larmu/lib/app (each checked at its project). */
+val libraryLicenses = listOf(
+    "org.jetbrains.compose" to "Apache-2.0", "org.jetbrains.skiko" to "Apache-2.0", "org.jetbrains.androidx" to "Apache-2.0",
+    "androidx" to "Apache-2.0", "org.jetbrains.kotlin" to "Apache-2.0", "org.jetbrains.kotlinx" to "Apache-2.0",
+    "org.jetbrains.runtime" to "Apache-2.0", "org.jetbrains" to "Apache-2.0", "io.ktor" to "Apache-2.0",
+    "com.squareup.okhttp3" to "Apache-2.0", "com.squareup.okio" to "Apache-2.0", "app.cash.sqldelight" to "Apache-2.0",
+    "org.xerial" to "Apache-2.0", "com.google.zxing" to "Apache-2.0", "org.jspecify" to "Apache-2.0",
+    "com.github.hypfvieh" to "MIT", "org.slf4j" to "MIT",
+)
+val packagedLibraries = provider {
+    configurations.runtimeClasspath.get().incoming.artifacts.artifacts.mapNotNull { a ->
+        (a.id.componentIdentifier as? org.gradle.api.artifacts.component.ModuleComponentIdentifier)?.let { Triple(it.group, it.module, it.version) }
+    }.distinct().sortedWith(compareBy({ it.first }, { it.second }))
+}
+val pretendardLicense = rootProject.file("shared/ui/src/commonMain/composeResources/files/licenses/Pretendard-OFL.txt")
+val desktopEntry = file("packaging/app.larmu.desktop")
+
+fun debCopyright(libraries: List<Triple<String, String, String>>, ofl: String): String {
+    val unlicensed = libraries.filter { (g, _, _) -> libraryLicenses.none { (prefix, _) -> g == prefix || g.startsWith("$prefix.") } }
+    check(unlicensed.isEmpty()) { "packaged libraries without a license in libraryLicenses: $unlicensed" }
+    fun license(group: String) = libraryLicenses.first { (prefix, _) -> group == prefix || group.startsWith("$prefix.") }.second
+    fun body(text: String) = text.trimEnd().lines().joinToString("\n") { if (it.isBlank()) " ." else " $it" }
+    val stanzas = libraries.groupBy { it.first }.entries.joinToString("\n") { (group, libs) ->
+        "Files: " + libs.joinToString("\n ") { "opt/larmu/lib/app/${it.second}-${it.third}*" } + "\n" +
+            "Copyright: the $group authors (${libs.joinToString(", ") { "${it.second} ${it.third}" }})\n" +
+            "License: ${license(group)}\n"
+    }
+    return """
+        |Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+        |Upstream-Name: Larmu
+        |Upstream-Contact: noreply@larmu.app
+        |Source: https://larmu.app
+        |
+        |Files: *
+        |Copyright: 2026 Larmu
+        |License: LicenseRef-Larmu
+        | Larmu's own code and resources. All rights reserved.
+        |
+        |Files: opt/larmu/lib/runtime/*
+        |Copyright: Oracle and/or its affiliates, and the OpenJDK contributors
+        |License: GPL-2.0-with-classpath-exception
+        |Comment: The Java runtime made by jlink from OpenJDK 17. Its own notices, including those of the libraries it carries, are
+        | in /opt/larmu/lib/runtime/legal.
+        |
+        |Files: opt/larmu/lib/app/ui-desktop-*
+        |Copyright: 2021 Kil Hyung-jin, with Reserved Font Name Pretendard
+        |License: OFL-1.1
+        |Comment: The Pretendard font (composeResources/font/PretendardVariable.ttf) in Larmu's shared UI; Compose's own
+        | ui-desktop library is listed with the other libraries below.
+        |
+        |""".trimMargin() + stanzas + """
+        |
+        |License: Apache-2.0
+        | Licensed under the Apache License, Version 2.0. On Debian systems, the complete text of the Apache License, Version 2.0
+        | can be found in "/usr/share/common-licenses/Apache-2.0".
+        |
+        |License: MIT
+        | Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+        | documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+        | rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+        | persons to whom the Software is furnished to do so, subject to the following conditions:
+        | .
+        | The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+        | Software.
+        | .
+        | THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+        | WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+        | COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+        | OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+        |
+        |License: GPL-2.0-with-classpath-exception
+        | This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public
+        | License version 2 as published by the Free Software Foundation. On Debian systems, the complete text of the GNU General
+        | Public License version 2 can be found in "/usr/share/common-licenses/GPL-2".
+        | .
+        | "CLASSPATH" EXCEPTION TO THE GPL
+        | .
+        | Linking this library statically or dynamically with other modules is making a combined work based on this library.
+        | Thus, the terms and conditions of the GNU General Public License cover the whole combination.
+        | .
+        | As a special exception, the copyright holders of this library give you permission to link this library with
+        | independent modules to produce an executable, regardless of the license terms of these independent modules, and to copy
+        | and distribute the resulting executable under terms of your choice, provided that you also meet, for each linked
+        | independent module, the terms and conditions of the license of that module. An independent module is a module which is
+        | not derived from or based on this library. If you modify this library, you may extend this exception to your version of
+        | the library, but you are not obligated to do so. If you do not wish to do so, delete this exception statement from your
+        | version.
+        |
+        |License: OFL-1.1
+        |""".trimMargin() + body(ofl) + "\n"
+}
+
 val fixDebDepends by tasks.registering {
     val dir = layout.buildDirectory.dir("compose/binaries/main/deb")
     val work = layout.buildDirectory.dir("tmp/debDepends")
+    val icons = iconDir
+    val svg = rootProject.file("design/icon/v3-gemini/dawn-bell/favicon.svg")
+    inputs.file(desktopEntry)
+    inputs.file(pretendardLicense)
+    inputs.property("libraries", packagedLibraries.map { it.toString() })
+    mustRunAfter("packageDeb")
     doLast {
         fun run(vararg cmd: String) {
             val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
@@ -170,8 +277,26 @@ val fixDebDepends by tasks.registering {
                 .joinToString(", ") { debDependencyAlternatives[it] ?: it }
         }
         control.writeText(lines.joinToString("\n") + "\n")
+        // The menu entry and the icons where the desktop looks for them, owned by the package.
+        root.resolve("opt/larmu/lib/larmu-larmu.desktop").delete()
+        desktopEntry.copyTo(root.resolve("usr/share/applications/app.larmu.desktop"), overwrite = true)
+        icons.get().asFile.listFiles { f -> f.name.matches(Regex("larmu-\\d+\\.png")) }!!.forEach { png ->
+            val size = png.name.removePrefix("larmu-").removeSuffix(".png")
+            png.copyTo(root.resolve("usr/share/icons/hicolor/${size}x$size/apps/app.larmu.png"), overwrite = true)
+        }
+        svg.copyTo(root.resolve("usr/share/icons/hicolor/scalable/apps/app.larmu.svg"), overwrite = true)
+        for (script in listOf("postinst", "prerm")) {
+            val f = root.resolve("DEBIAN/$script")
+            if (f.exists()) f.writeText(f.readLines().filterNot { "xdg-desktop-menu" in it }.joinToString("\n") + "\n")
+        }
+        val copyright = debCopyright(packagedLibraries.get(), pretendardLicense.readText())
+        root.resolve("usr/share/doc/larmu").mkdirs()
+        root.resolve("usr/share/doc/larmu/copyright").writeText(copyright)
+        root.resolve("opt/larmu/share/doc/copyright").takeIf { it.exists() }?.writeText(copyright)
+        root.walkTopDown().filter { it.isDirectory }.forEach { it.setReadable(true, false); it.setExecutable(true, false) }
+        root.walkTopDown().filter { it.isFile && !it.path.contains("/DEBIAN/") }.forEach { it.setReadable(true, false) }
         run("dpkg-deb", "--root-owner-group", "--build", root.absolutePath, deb.absolutePath)
-        logger.lifecycle("fixDebDepends ${deb.name}: " + lines.first { it.startsWith("Depends:") })
+        logger.lifecycle("fixDebDepends ${deb.name}: " + lines.first { it.startsWith("Depends:") } + "; app.larmu.desktop, hicolor icons, copyright (${packagedLibraries.get().size} libraries)")
     }
 }
 tasks.matching { it.name == "packageDeb" }.configureEach { finalizedBy(fixDebDepends) }
