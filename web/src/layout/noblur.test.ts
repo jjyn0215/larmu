@@ -5,16 +5,19 @@ import { describe, expect, it } from 'vitest';
 
 /*
  * Web v3 (design/web-v3 1안 밝은 단색): every surface is a flat colour with a thin line — nothing blurs what is behind it, no
- * sky is painted, and only menus, the peek and dialogs cast a shadow (--w-lift).
+ * sky is painted, and only menus, the peek and dialogs cast a shadow (--w-lift). The landing is the exception (user decision
+ * 2026-12-02, design/web-v3/landing-motion/claude3): it is drawn on the app's sky under the app's glass bar (site/landing/).
  */
 const src = fileURLToPath(new URL('..', import.meta.url));
+const LANDING = join(src, 'site', 'landing');
 const sheets = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-  e.isDirectory() ? (e.name === 'generated' ? [] : sheets(join(dir, e.name))) : e.name.endsWith('.css') ? [join(dir, e.name)] : []);
+  e.isDirectory() ? (e.name === 'generated' || join(dir, e.name) === LANDING ? [] : sheets(join(dir, e.name))) : e.name.endsWith('.css') ? [join(dir, e.name)] : []);
 
 describe('flat surfaces', () => {
   it('no stylesheet blurs, paints the sky or reads the theme switch', () => {
     const files = sheets(src);
     expect(files.length).toBeGreaterThan(5);
+    expect(files.some((f) => f.endsWith(join('site', 'site.css')))).toBe(true); // the policy pages stay flat
     for (const f of files) {
       const css = readFileSync(f, 'utf8');
       expect(css, f).not.toMatch(/backdrop-filter:\s*blur|\.sky\b|data-noblur|data-theme|data-sky|var\(--s[1-4]\)/);

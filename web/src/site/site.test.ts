@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
-import { FREE_WEB_SESSIONS, ICON_VERSION, renderSitePage, SITE_PAGES, SITE_URL } from '../../scripts/site-pages.mjs';
+import { DOWNLOADS, FREE_ALARM_DEVICES, FREE_WEB_RINGERS, FREE_WEB_SESSIONS, ICON_VERSION, renderSitePage, SITE_PAGES, SITE_URL } from '../../scripts/site-pages.mjs';
 import { FREE_PLAN } from '../session/plan';
 
 /* Web v2 step 2: the public site's pages as the build writes them (scripts/site-pages.mjs). */
@@ -30,32 +30,41 @@ describe('public site pages', () => {
     expect(html).not.toMatch(/main\.tsx|id="root"/);
   });
 
-  it('landing (web v3): three blocks — hero with one web action, taking part, the Android app — no sky; light or dark as this browser says; links carry the language', () => {
+  it('landing (claude3, user decision 2026-12-02): the hero, five features, steps, scenes, getting Larmu, questions — each section on its sky; links carry the language', () => {
     for (const lang of ['ko', 'en'] as const) {
       const html: string = renderSitePage('landing', lang);
       expect(html.match(/href="\/login\?lang=(\w+)"/g)?.every((m) => m.endsWith(`lang=${lang}"`))).toBe(true);
-      expect(html.match(/<section /g)).toHaveLength(3);
-      for (const id of ['join', 'android']) expect(html).toContain(`id="${id}"`);
-      expect(html.match(/class="btn btn-primary[^"]*"/g)).toHaveLength(1); // one peach action on the page
+      expect(html.match(/href="\/login\?lang=/g)!.length).toBeGreaterThanOrEqual(3); // the bar, the hero, the web chapter
+      // One screen per chapter, each naming its stage of the app's sky and its text theme; the story runs from dawn to night.
+      const sections = [...html.matchAll(/<section class="lp-section[^"]*"(?: id="(\w+)")? data-sky="([\w-]+)" data-theme="(dark|light)"/g)];
+      expect(sections.map((m) => m[2])).toEqual(['dawn', 'dawn', 'first-light', 'first-light', 'first-light', 'first-light', 'day', 'day', 'night', 'night']);
+      expect(sections.map((m) => m[1]).filter(Boolean)).toEqual(['top', 'features', 'start', 'download', 'faq']);
+      for (const id of ['features', 'start', 'download', 'faq']) expect(html).toContain(`<a href="#${id}">`); // the bar's anchors
+      expect(html).toMatch(/<footer class="lp-section lp-foot" data-sky="night" data-theme="dark">/);
+      for (const page of ['terms', 'privacy', 'support']) expect(html).toContain(`<a href="${pages.find((q) => q.page === page && q.lang === lang)!.path}">`);
       expect(html).toContain(lang === 'ko' ? '그룹 알람 시간을 함께 정하세요' : 'Set a shared alarm time');
       expect(html).toContain(lang === 'ko' ? '웹에서 일정 관리' : 'Manage schedules');
-      expect(html).toContain(lang === 'ko' ? '비공개 테스트 중' : 'closed testing');
       expect(html).toContain(`<title>${lang === 'ko' ? 'Larmu - 그룹 알람' : 'Larmu - Group alarms'}</title>`);
-      expect(html).not.toMatch(/data-sky|data-theme|class="sky|site-faq|site-feature|·/);
+      expect(html).not.toMatch(/·|비공개 테스트|closed testing|Coming soon|준비 중/);
       expect(html).toContain('<meta name="color-scheme" content="light dark"><script src="/scheme.js?v=1"></script>'); // this browser's choice before paint
-      expect(html).toContain(`/site/sched-${lang}-640.avif 1x, /site/sched-${lang}-1280.avif 2x`);
-      expect(html).toContain(`/site/join-${lang}-300.webp 1x, /site/join-${lang}-600.webp 2x`);
-      // Gemini review: a phone gets the list as a phone shows it (time, name, switch), not the six-column table shrunk.
-      expect(html).toMatch(new RegExp(`<source media="\\(max-width: 767px\\)" width="390" height="\\d+" type="image/avif" srcset="/site/schedm-${lang}-390.avif 1x, /site/schedm-${lang}-780.avif 2x">`));
-      expect(html.indexOf(`schedm-${lang}-390.avif`)).toBeLessThan(html.indexOf(`sched-${lang}-640.avif`)); // the narrow source first
-      expect(html.match(/fetchpriority="high"/g)).toHaveLength(1); // the hero, at once — one picture, its dark sources inside
-      expect(html.match(/loading="lazy"/g)).toHaveLength(2); // the picture below it (light and dark), later and only the shown one
-      expect(html).toContain(`<source data-dark media="(prefers-color-scheme: dark) and (max-width: 767px)" width="390" height="${lang === 'ko' ? 474 : 512}" type="image/avif" srcset="/site/schedm-dark-${lang}-390.avif 1x`);
-      expect(html).toContain(`<source data-dark media="(prefers-color-scheme: dark)" width="640" height="284" type="image/avif" srcset="/site/sched-dark-${lang}-640.avif 1x`);
-      // Below the fold, light and dark side by side; site.css shows the one the page is in (the system's or the pinned scheme).
-      expect(html).toMatch(/<span class="shot-l"><picture>.*?join-.*?<\/picture><\/span><span class="shot-d"><picture>.*?join-dark-/);
-      // Narrow, each block reads text and action before its picture: the picture comes last in the markup.
-      for (const block of html.split('<section ').slice(1, 3)) expect(block.indexOf('<figure')).toBeGreaterThan(block.indexOf('<h'));
+      expect(html).toContain('<link rel="stylesheet" href="/src/site/landing/landing.css"><script type="module" src="/src/site/landing/landing.ts"></script>');
+      // The hero's still is the one picture fetched at once; the chapters' stills (shown without 3D) wait.
+      expect(html.match(/fetchpriority="high"/g)).toHaveLength(1);
+      expect(html).toMatch(/<source media="\(max-aspect-ratio: 11\/10\)" srcset="\/src\/site\/landing\/posters\/hero-narrow\.webp"><img src="\/src\/site\/landing\/posters\/hero-wide\.webp" alt="" fetchpriority="high"/);
+      expect(html.match(/<img class="lp-still" src="[^"]+" alt="" loading="lazy"/g)).toHaveLength(7);
+      // The 3D stage and the stills are decoration; what they show is said in text.
+      expect(html).toContain('<div class="lp-stage" aria-hidden="true"><canvas class="lp-gl"></canvas></div>');
+      expect(html.match(/<p class="lp-sr">/g)).toHaveLength(8);
+      // Download buttons without an address yet are HTML's placeholder links: they look the same and go nowhere (no '#').
+      expect(html).not.toMatch(/href="#"/);
+      expect(html.match(/<a class="lp-play">/g)).toHaveLength(2);
+      expect(html.match(/<a class="lp-dl">/g)).toHaveLength(2);
+      expect(html).toContain(`<img src="/src/site/landing/badges/google-play-${lang}.png"`);
+      expect(html).toContain(lang === 'ko' ? '알람 받는 기기 3대' : '3 devices that receive alarms');
+      expect(html).toContain(lang === 'ko' ? '울리는 웹 브라우저 1개' : '1 browser that rings');
+      expect(html.match(/<details/g)).toHaveLength(5);
+      expect(html.match(/<details open>/g)).toHaveLength(1);
+      expect(html.match(/<h1[ >]/g)).toHaveLength(1);
     }
   });
 
@@ -98,7 +107,22 @@ describe('public site pages', () => {
     }
   });
 
-  it('the sign-in limit in the answers is the free plan’s', () => {
+  it('the limits on the public pages are the free plan’s', () => {
     expect(FREE_WEB_SESSIONS).toBe(FREE_PLAN.webSessions);
+    expect(FREE_ALARM_DEVICES).toBe(FREE_PLAN.alarmDevices);
+    expect(FREE_WEB_RINGERS).toBe(FREE_PLAN.webRingers);
+  });
+
+  it('a download with an address is a plain link to it', async () => {
+    const saved = { ...DOWNLOADS };
+    try {
+      Object.assign(DOWNLOADS, { play: 'https://play.google.com/store/apps/details?id=app.larmu', deb: 'https://larmu.app/dl/larmu.deb' });
+      const html: string = renderSitePage('landing', 'en');
+      expect(html.match(/<a class="lp-play" href="https:\/\/play\.google\.com\/store\/apps\/details\?id=app\.larmu">/g)).toHaveLength(2);
+      expect(html).toContain('<a class="lp-dl" href="https://larmu.app/dl/larmu.deb">');
+      expect(html.match(/<a class="lp-dl">/g)).toHaveLength(1); // the AppImage still waits
+    } finally {
+      Object.assign(DOWNLOADS, saved);
+    }
   });
 });

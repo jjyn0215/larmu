@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 /*
  * Web v3 review (Gemini, 2026-12-01): what the light pages must keep doing in a real browser — invite rows with their state at
  * the row's end, a short policy page with its footer at the bottom, the peek's name and time zone in one column, a nav link
- * that shows hover on the nav colour, and a phone getting the list picture rather than the shrunken table.
+ * that shows hover on the nav colour, and the landing's hero still drawn for the screen's shape.
  */
 test('invite links: the made/expires text takes the row, the state sits at its end', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -58,22 +58,29 @@ test('a nav link shows hover against the nav colour', async ({ page }) => {
   await expect.poll(() => link.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(navBg);
 });
 
-test('the landing on a phone shows the schedule list as a phone shows it, not the wide table shrunk', async ({ page }) => {
+test('the landing’s hero still is drawn for the screen’s shape: the narrow one on a phone, the wide one on a wide screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  const hero = page.getByRole('img', { name: '그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록' });
-  await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/site\/schedm-ko-(390|780)\.(avif|webp)$/);
+  const hero = page.locator('.lp-hero-still img');
+  await expect.poll(() => hero.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/\/hero-narrow(-[\w-]+)?\.webp$/);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/site\/sched-ko-(640|1280)\.(avif|webp)$/);
+  await expect.poll(() => hero.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/\/hero-wide(-[\w-]+)?\.webp$/);
 });
 
 test('icon addresses carry the icon version in the page as served; the logo is drawn inline and follows the theme', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/privacy/');
   const ink = (sel: string) => page.locator(`${sel} svg.logo-mark .lm-ink`).first().evaluate((el) => getComputedStyle(el).fill);
   expect(await ink('.site-brand')).toBe('rgb(33, 29, 25)');
   await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute('href', '/favicon.svg?v=dawnbell2');
   await page.emulateMedia({ colorScheme: 'dark' });
   expect(await ink('.site-brand')).toBe('rgb(245, 242, 238)'); // light ink on the dark page
+  await page.emulateMedia({ colorScheme: 'light' });
+  // The landing's bar is over the dawn sky: the app's dark-theme ink, light or dark.
+  await page.goto('/');
+  await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute('href', '/favicon.svg?v=dawnbell2');
+  expect(await ink('.lp-brand')).toBe(LANDING_INK);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  expect(await ink('.lp-brand')).toBe(LANDING_INK);
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/schedules?mock=1');
   expect(await ink('.web-nav')).toBe('rgb(33, 29, 25)');
@@ -89,18 +96,24 @@ test('icon addresses carry the icon version in the page as served; the logo is d
 const bg = (page: import('@playwright/test').Page) => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
 const DARK_PAGE = 'rgb(20, 23, 30)';
 const LIGHT_PAGE = 'rgb(251, 249, 246)';
+/** The landing is on the app's sky: dark is every section under the night sky (`--s1` overhead, the app's sky tokens). */
+const skyTop = (page: import('@playwright/test').Page) => page.locator('#start').evaluate((el) => getComputedStyle(el).getPropertyValue('--s1').trim());
+const NIGHT_TOP = 'rgb(6, 10, 30)';
+/** The dark theme's ink (ui-contract tokens), the landing bar's over the sky. */
+const LANDING_INK = 'rgb(246, 244, 255)';
+const DAY_TOP = 'rgb(168, 199, 236)';
 
-test('the system’s dark: the landing, sign-in and the app follow it; the dark captures show', async ({ browser }) => {
+test('the system’s dark: the landing, sign-in and the app follow it', async ({ browser }) => {
   const context = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR' });
   const page = await context.newPage();
-  for (const path of ['/', '/privacy/', '/login?mock=out', '/schedules?mock=1']) {
+  for (const path of ['/privacy/', '/login?mock=out', '/schedules?mock=1']) {
     await page.goto(path);
     await page.getByRole('heading', { level: 1 }).first().waitFor();
     expect(await bg(page), path).toBe(DARK_PAGE);
   }
-  await page.goto('/');
-  const hero = page.getByRole('img', { name: '그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록' });
-  await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.currentSrc)).toMatch(/\/site\/sched-dark-ko-/);
+  await page.goto('/?mock=out');
+  await page.getByRole('heading', { level: 1 }).waitFor();
+  expect(await skyTop(page)).toBe(NIGHT_TOP);
   await context.close();
 });
 
@@ -118,7 +131,7 @@ test('pinned in the account: dark on a light system, kept after a reload and on 
   // The landing reads the same choice before it paints (its first frame is already dark).
   await page.goto('/?mock=out');
   expect(await page.evaluate(() => document.documentElement.getAttribute('data-scheme'))).toBe('dark');
-  expect(await bg(page)).toBe(DARK_PAGE);
+  expect(await skyTop(page)).toBe(NIGHT_TOP);
   await page.goto('/account?mock=1');
   await theme.getByRole('radio', { name: '시스템' }).click();
   expect(await bg(page)).toBe(LIGHT_PAGE);
@@ -129,11 +142,14 @@ test('pinned light on a dark system stays light', async ({ browser }) => {
   const context = await browser.newContext({ colorScheme: 'dark', locale: 'ko-KR' });
   await context.addInitScript(() => localStorage.setItem('larmu.scheme', 'light'));
   const page = await context.newPage();
-  for (const path of ['/', '/schedules?mock=1']) {
+  for (const path of ['/privacy/', '/schedules?mock=1']) {
     await page.goto(path);
     await page.getByRole('heading', { level: 1 }).first().waitFor();
     expect(await bg(page), path).toBe(LIGHT_PAGE);
   }
+  await page.goto('/?mock=out');
+  await page.getByRole('heading', { level: 1 }).waitFor();
+  expect(await skyTop(page)).toBe(DAY_TOP);
   await context.close();
 });
 
@@ -164,27 +180,22 @@ test('dark contrast as rendered: page text, secondary text, links and the accent
   await context.close();
 });
 
-test('the landing fetches one hero picture: the system’s light or dark, or the one pinned in this browser', async ({ browser }) => {
-  const heroes = async (scheme: 'light' | 'dark', pinned?: 'light' | 'dark') => {
-    const context = await browser.newContext({ colorScheme: scheme, locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
-    if (pinned) await context.addInitScript((v) => localStorage.setItem('larmu.scheme', v), pinned);
+test('the landing fetches one hero still, the one for the screen’s shape, light or dark; the chapters’ stills only without 3D', async ({ browser }) => {
+  const posters = async (viewport: { width: number; height: number }, scheme: 'light' | 'dark', reducedMotion: 'reduce' | 'no-preference' = 'no-preference') => {
+    const context = await browser.newContext({ colorScheme: scheme, locale: 'ko-KR', viewport, reducedMotion });
     const page = await context.newPage();
     const asked: string[] = [];
-    page.on('request', (r) => { const p = new URL(r.url()).pathname; if (/^\/site\/schedm?-/.test(p)) asked.push(p); });
-    await page.goto('/');
-    const hero = page.getByRole('img', { name: '그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록' });
+    page.on('request', (r) => { const m = /\/(hero-wide|hero-narrow|ch\d)[-.]/.exec(new URL(r.url()).pathname); if (m) asked.push(m[1]); });
+    await page.goto('/?mock=out');
+    const hero = page.locator('.lp-hero-still img');
     await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-    const shown = await hero.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname);
+    await page.waitForLoadState('networkidle');
     await context.close();
-    return { asked, shown };
+    return asked;
   };
-  const light = await heroes('light');
-  expect(light.asked).toEqual([light.shown]);
-  expect(light.shown).toMatch(/^\/site\/sched-ko-/);
-  const dark = await heroes('dark');
-  expect(dark.asked).toEqual([dark.shown]);
-  expect(dark.shown).toMatch(/^\/site\/sched-dark-ko-/);
-  // Pinned against the system: the page starts on the system's picture and swaps once (the only case with two).
-  expect((await heroes('light', 'dark')).shown).toMatch(/^\/site\/sched-dark-ko-/);
-  expect((await heroes('dark', 'light')).shown).toMatch(/^\/site\/sched-ko-/);
+  expect(await posters({ width: 1440, height: 900 }, 'light')).toEqual(['hero-wide']);
+  expect(await posters({ width: 1440, height: 900 }, 'dark')).toEqual(['hero-wide']); // one still: the night sky is CSS
+  expect(await posters({ width: 390, height: 844 }, 'light')).toEqual(['hero-narrow']);
+  // Without 3D the first chapter's still is near enough to load with the hero.
+  expect((await posters({ width: 1440, height: 900 }, 'light', 'reduce'))[0]).toBe('hero-wide');
 });

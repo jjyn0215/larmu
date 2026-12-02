@@ -214,11 +214,19 @@ test.describe('deploy Caddyfile on the built app', () => {
     expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
     const scripts = seen.filter((p) => p.endsWith('.js'));
     expect(scripts.length).toBeGreaterThan(0);
-    // The site's own bundle; the light/dark module it shares with the app (schemeCore: no React, a few hundred bytes); and
+    // The landing's own bundle (landing, the start it shares with the policy pages, Lenis; the 3D stage and three.js once idle,
+    // all from this origin); the light/dark module it shares with the app (schemeCore: no React, a few hundred bytes); and
     // /scheme.js (this browser's choice before the first paint; not inline, for the CSP).
-    expect(scripts.filter((p) => !/^\/assets\/(site|schemeCore|modulepreload-polyfill)-[\w-]+\.js$|^\/scheme\.js$/.test(p))).toEqual([]);
+    expect(scripts.filter((p) => !/^\/assets\/(landing|common|lenis|stage|three|preload-helper|schemeCore|modulepreload-polyfill)-[\w-]+\.js$|^\/scheme\.js$/.test(p))).toEqual([]);
+    expect(scripts.some((p) => /^\/assets\/landing-/.test(p))).toBe(true);
     expect(seen.some((p) => p.startsWith('/api/'))).toBe(true); // the signed-in check (the stub answers 502: it stays)
     await expect(page).toHaveURL(BASE + '/');
+    // Scrolled, the 3D stage (three.js, its textures and canvas-drawn screens) runs under the same CSP.
+    await page.mouse.wheel(0, 900);
+    await expect(page.locator('html')).toHaveClass(/\b(gl-ready|static)\b/, { timeout: 20_000 });
+    await page.waitForLoadState('networkidle');
+    expect(seen.some((p) => /^\/assets\/three-[\w-]+\.js$/.test(p))).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
   });
 
   test('I4: the tunnel site is the same app with HSTS; the Tailscale HTTP site has none; well-known files are never the app page', async ({ request }) => {

@@ -10,6 +10,9 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const VENDOR: [RegExp, string][] = [
   [/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(?:react|react-dom|scheduler)\//, 'react'],
   [/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?zod\//, 'zod'],
+  // The landing's 3D (loaded after the page is idle) and its smooth scrolling.
+  [/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?three\//, 'three'],
+  [/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?lenis\//, 'lenis'],
 ];
 
 /**

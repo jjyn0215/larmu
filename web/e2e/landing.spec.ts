@@ -1,44 +1,90 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 /*
- * Web v2 step 2 (design/web-v2 공개 홈과 로그인 경로) in the dev server: the landing in both languages, its anchors, questions
- * and sample screens, the way to sign in with the site's language, the policy pages, someone signed in going to their
- * schedules, and none of the app on the landing (its own script only).
+ * The landing (design/web-v3/landing-motion/claude3, user decision 2026-12-02) in the dev server: the chapters in both
+ * languages on the app's sky, the bar and its anchors, the way to sign in with the site's language, the download buttons that
+ * wait for their addresses, light or dark, reduced motion, the policy pages, someone signed in going to their schedules, and
+ * none of the app on the landing (its own script only).
  */
-test('ko landing (web v3): hero with one web action, taking part, the Android app, footer; light, the sample loads', async ({ page }) => {
+const tokens = JSON.parse(readFileSync(new URL('../../ui-contract/tokens.json', import.meta.url), 'utf8'));
+/** A token colour as the browser computes a registered `<color>` property. */
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+const NIGHT_S1 = rgb(tokens.sky.stages.night.s1);
+const DAY_S1 = rgb(tokens.sky.stages.day.s1);
+/** A section's sky colour overhead (`--s1`, from the app's sky tokens). */
+const s1 = (page: Page, sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).getPropertyValue('--s1').trim());
+
+test('ko landing: the hero, five features, steps, scenes, getting Larmu, questions, footer; the hero still loads', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
   await expect(page).toHaveTitle('Larmu - 그룹 알람');
-  await expect(page.locator('main > section')).toHaveCount(3);
-  await expect(page.getByRole('heading', { level: 2, name: '받을 알람만 켜세요' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 2, name: 'Android에서 알람 받기' })).toBeVisible();
-  await expect(page.getByText('비공개 테스트 중이에요.')).toBeVisible();
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe('rgb(251, 249, 246)'); // the web's page colour
-  await expect(page.locator('.sky')).toHaveCount(0);
-  const hero = page.getByRole('img', { name: '그룹 알람의 이름, 시각, 다음 울림을 보여 주는 웹 일정 목록' });
+  await expect(page.locator('main section')).toHaveCount(10);
+  for (const name of ['같은 시각에 함께 울려요', '받을 알람만 켜세요', '끄는 건 각자', '인터넷이 끊겨도 울려요', '일정은 웹에서 관리해요',
+    '시작은 세 단계', '이런 아침에 써요', 'Larmu 받기', '자주 묻는 질문']) {
+    const h = page.getByRole('heading', { level: 2, name });
+    await h.scrollIntoViewIfNeeded();
+    await expect(h).toBeVisible();
+    await expect(h).toHaveCSS('opacity', '1'); // risen into place once seen
+  }
+  await expect(page.getByText('비공개 테스트')).toHaveCount(0);
+  const hero = page.locator('.lp-hero-still img');
   await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  const join = page.getByRole('img', { name: '가족 아침 식사 알람과 참여 스위치가 있는 그룹 화면' });
-  await join.scrollIntoViewIfNeeded();
-  await expect.poll(() => join.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-
   const footer = page.getByRole('navigation', { name: '사이트 안내' });
   for (const [name, href] of [['이용약관', '/terms/'], ['개인정보처리방침', '/privacy/'], ['지원', '/support/']]) {
     await expect(footer.getByRole('link', { name })).toHaveAttribute('href', href);
   }
 });
 
-test('“웹에서 일정 관리” → the sign-in page in the site’s language; English the same', async ({ page }) => {
+test('the bar: its anchors go to their chapters; clear over the top, the glass tab bar once the page moves, in the theme under it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await page.getByRole('link', { name: '웹에서 일정 관리' }).click();
+  const bar = page.locator('.lp-bar');
+  await expect(bar).not.toHaveAttribute('data-scrolled', '');
+  await page.getByRole('navigation', { name: '페이지 안내' }).getByRole('link', { name: '시작하기' }).click();
+  await expect.poll(() => page.locator('#start').evaluate((el) => Math.abs(el.getBoundingClientRect().top) <= 1)).toBe(true);
+  await expect(bar).toHaveAttribute('data-scrolled', '');
+  await expect(bar).toHaveAttribute('data-theme', 'light'); // the day sky's dark ink
+  expect(await page.locator('.lp-bar-in').evaluate((el) => getComputedStyle(el).backdropFilter)).toMatch(/blur/);
+  await page.getByRole('navigation', { name: '페이지 안내' }).getByRole('link', { name: '다운로드' }).click();
+  await expect.poll(() => page.locator('#download').evaluate((el) => Math.abs(el.getBoundingClientRect().top) <= 1)).toBe(true);
+  await expect(bar).toHaveAttribute('data-theme', 'dark');
+});
+
+test('“웹에서 일정 관리” and 로그인 → the sign-in page in the site’s language; English the same', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.lp-hero').getByRole('link', { name: '웹에서 일정 관리' }).click();
   await expect(page).toHaveURL(/\/login\?lang=ko$/);
   await expect(page.getByRole('button', { name: 'Google로 로그인' })).toBeVisible();
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
 
+  await page.goto('/');
+  await page.getByRole('banner').getByRole('link', { name: '로그인' }).click();
+  await expect(page).toHaveURL(/\/login\?lang=ko$/);
+
   await page.goto('/en/');
   await expect(page.getByRole('heading', { level: 1, name: 'Set a shared alarm time' })).toBeVisible();
-  await page.getByRole('link', { name: 'Manage schedules' }).click();
+  await page.locator('.lp-hero').getByRole('link', { name: 'Manage schedules' }).click();
   await expect(page).toHaveURL(/\/login\?lang=en$/);
   await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
+});
+
+test('download buttons without an address yet look like the others and go nowhere: no href, not in the tab order', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/#download');
+  const play = page.locator('#download .lp-play');
+  await expect(play.getByRole('img', { name: 'Google Play에서 다운로드' })).toBeVisible();
+  for (const el of [play, ...(await page.locator('#download .lp-dl:not([href])').all())]) {
+    await expect(el).not.toHaveAttribute('href', /.*/);
+    await expect(el).toBeVisible();
+  }
+  await expect(page.locator('#download .lp-dl:not([href])')).toHaveCount(2);
+  await play.click();
+  await expect(page).toHaveURL(/\/#download$/);
+  // Back from the web's link: the waiting buttons are skipped, focus goes to the web chapter's button.
+  await page.locator('#download .lp-dl[href]').focus();
+  await page.keyboard.press('Shift+Tab');
+  expect(await page.evaluate(() => document.activeElement?.className)).toBe('lp-btn');
 });
 
 test('the language link goes to the other language and becomes the app’s language', async ({ page }) => {
@@ -51,7 +97,68 @@ test('the language link goes to the other language and becomes the app’s langu
   await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
 });
 
-test('policy pages: placeholders in both languages, linked back to the landing', async ({ page }) => {
+test('the moon button: dark is every section under the night sky, saved as this browser’s choice like the app’s; again gives light', async ({ browser }) => {
+  const context = await browser.newContext({ colorScheme: 'light', locale: 'ko-KR' });
+  const page = await context.newPage();
+  await page.goto('/?mock=out');
+  expect(await s1(page, '#start')).toBe(DAY_S1);
+  const moon = page.getByRole('button', { name: '어두운 화면' });
+  await expect(moon).toHaveAttribute('aria-pressed', 'false');
+  await moon.click();
+  await expect(moon).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
+  expect(await page.evaluate(() => localStorage.getItem('larmu.scheme'))).toBe('dark');
+  await expect.poll(() => s1(page, '#start')).toBe(NIGHT_S1);
+  await expect.poll(() => s1(page, '.lp-sky-a')).toBe(NIGHT_S1);
+  await page.reload();
+  expect(await s1(page, '#start')).toBe(NIGHT_S1); // before the script: /scheme.js and the CSS
+  await moon.click();
+  await expect(moon).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => localStorage.getItem('larmu.scheme'))).toBe('light');
+  await expect.poll(() => s1(page, '#start')).toBe(DAY_S1);
+  await context.close();
+});
+
+test('reduced motion: no smooth scrolling, no 3D; every section keeps its own sky and shows its still beside the text', async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: 'reduce', locale: 'ko-KR', viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const seen: string[] = [];
+  page.on('request', (r) => seen.push(new URL(r.url()).pathname));
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveClass(/\bstill\b/);
+  await expect(page.locator('html')).toHaveClass(/\bstatic\b/);
+  await expect(page.locator('.lp-stage')).toBeHidden();
+  await expect(page.locator('.lp-sky')).toBeHidden();
+  const still = page.locator('#features .lp-still');
+  await still.scrollIntoViewIfNeeded();
+  await expect.poll(() => still.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  expect(await page.locator('#features').evaluate((el) => getComputedStyle(el).backgroundImage)).toMatch(/gradient/);
+  await expect(page.getByRole('heading', { level: 2, name: '받을 알람만 켜세요' })).toHaveCSS('opacity', '1');
+  await page.mouse.wheel(0, 1200);
+  await page.waitForLoadState('networkidle');
+  expect(seen.filter((p) => /three|\/stage\.ts/.test(p))).toEqual([]);
+  expect(await page.locator('html').getAttribute('class')).not.toMatch(/lenis/);
+  await context.close();
+});
+
+test('with motion: the 3D stage starts after the page has painted (or the stills stand in), with no errors', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveClass(/\bmotion\b/);
+  await expect(page.locator('#top')).toHaveJSProperty('offsetTop', 0); // the hero under the stage, not below it
+  await page.mouse.wheel(0, 600);
+  await expect(page.locator('html')).toHaveClass(/\b(gl-ready|static)\b/, { timeout: 20_000 });
+  if (await page.locator('html.gl-ready').count()) {
+    await expect(page.locator('.lp-gl')).toHaveCSS('opacity', '1');
+    await expect(page.locator('#features .lp-still')).toBeHidden();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('policy pages: both languages, linked back to the landing', async ({ page }) => {
   for (const [path, title] of [['/privacy', '개인정보처리방침'], ['/terms', '이용약관'], ['/support', '지원'], ['/en/privacy', 'Privacy Policy'],
     ['/en/terms', 'Terms of Service'], ['/en/support', 'Support']]) {
     await page.goto(path);
@@ -78,18 +185,19 @@ test('the landing loads its own script only: no app entry, React, Firebase or ri
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await page.waitForLoadState('networkidle');
-  expect(seen.some((p) => p === '/src/site/site.ts')).toBe(true);
+  expect(seen.some((p) => p === '/src/site/landing/landing.ts')).toBe(true);
   expect(seen.filter((p) => /main\.tsx|\/src\/app\/|react|firebase|ringTimer|\/src\/i18n\//.test(p))).toEqual([]);
 });
 
-test('review 1: the sticking bar has its own background over the page (not see-through text)', async ({ page }) => {
+test('on a phone the bar keeps the brand, the moon, the language and sign-in inside the window', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/#android');
-  await page.getByRole('heading', { level: 2, name: 'Android에서 알람 받기' }).waitFor();
-  const bar = page.locator('.site-top');
-  expect(await bar.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
-  const bg = await bar.evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(bg).not.toBe('rgba(0, 0, 0, 0)');
-  expect((await bar.boundingBox())!.width).toBe(390); // the whole width
+  await page.goto('/');
+  const bar = page.locator('.lp-bar-in');
+  const box = (await bar.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await expect(page.locator('.lp-nav')).toBeHidden();
+  for (const el of [page.locator('.lp-brand'), page.getByRole('button', { name: '어두운 화면' }), page.locator('.lp-lang'), page.locator('.lp-login')]) {
+    await expect(el).toBeInViewport();
+  }
 });
-
