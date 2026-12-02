@@ -30,7 +30,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.Clock
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * PRD 7.3 실행 보고 from this phone: while the ringing service rings an occurrence of the signed-in account, the server hears
@@ -40,10 +39,11 @@ import kotlin.time.Duration.Companion.seconds
  *
  * - RINGING goes straight to `POST /sync/acks` and is never kept: a report that arrives late would say the phone rings when it
  *   does not. One that fails is simply the next beat's to make; the server's evidence then ages out by itself (30 s).
- * - How it ended (STOPPED, SNOOZED, TIMED_OUT) is queued in the account's outbox and sent at once: it may go late, its higher
- *   executionSeq keeps an earlier beat that arrives after it from counting.
- * - Only while the ringing service really rings it ([stillRinging]) — no beat outlives the ring — and no WorkManager, no wake lock
- *   of its own: the service's wake lock covers the ≤10 minutes of a ring.
+ * - How it ended (STOPPED, SNOOZED, TIMED_OUT) is queued in the account's outbox and sent at once, and by an ordinary
+ *   network-constrained work if offline ([ActionSendWorker.enqueueReport]): it may go late, its higher executionSeq keeps an
+ *   earlier beat that arrives after it from counting.
+ * - Only while the ringing service really rings it ([stillRinging]) — no beat outlives the ring — with no WorkManager and no wake
+ *   lock of its own for the beats: the service's wake lock covers the ≤10 minutes of a ring.
  * - Nothing for a local alarm (the 1-minute test included) or before the first unlock (no session to send with; a ring that is
  *   still on after the unlock starts reporting with its next beat).
  * - The answer to a group occurrence's RINGING report says whether a group action of mine would reach anyone else ([GroupReach]),
@@ -58,19 +58,21 @@ class RingReporter(
     private val queue: suspend (ExecutionTarget, ExecutionReport) -> Boolean,
     private val reach: (occurrenceId: String, GroupReach?) -> Unit,
     private val log: EngineLog,
-    private val sendTimeout: Duration = SEND_TIMEOUT,
+    private val sendTimeout: Duration = ExecutionReporting.ANSWER_TIMEOUT,
 ) {
     private class Ring(val request: RingRequest) {
         lateinit var job: Job
         @Volatile var target: ExecutionTarget? = null
-        /** A RINGING report went (or was tried): its end is reported too. */
-        @Volatile var reported = false
+        /** A RINGING report went (or was tried): its end is reported too. Under [rings]. */
+        var reported = false
     }
 
+    /** The rings on now; its lock also orders every report's seq with the ring's state (a beat and the end never interleave). */
     private val rings = HashMap<String, Ring>()
+    /** Under [rings]. */
     private var lastSeq = 0L
 
-    @Synchronized private fun nextSeq(): Long = ExecutionReporting.nextSeq(lastSeq, clock.now()).also { lastSeq = it }
+    private fun nextSeqLocked(): Long = ExecutionReporting.nextSeq(lastSeq, clock.now()).also { lastSeq = it }
 
     private fun current(ring: Ring) = synchronized(rings) { rings[ring.request.occurrenceId] === ring }
 
@@ -90,8 +92,13 @@ class RingReporter(
 
     private suspend fun ringing(ring: Ring, t: ExecutionTarget) {
         val r = ring.request
-        val report = ExecutionReport(r.occurrenceId, t.alarmId, t.scheduleVersion, t.plannedAt, ExecutionStatus.RINGING, nextSeq(), r.cycleId, startedAt = r.startedAt)
-        ring.reported = true
+        // Still on, its seq and "reported" in one step: an end taken after it gets a higher seq and sees it; one taken before
+        // leaves nothing to send.
+        val report = synchronized(rings) {
+            if (rings[r.occurrenceId] !== ring) return
+            ring.reported = true
+            ExecutionReport(r.occurrenceId, t.alarmId, t.scheduleVersion, t.plannedAt, ExecutionStatus.RINGING, nextSeqLocked(), r.cycleId, startedAt = r.startedAt)
+        }
         val answer = withTimeoutOrNull(sendTimeout) { send(t, report) }
         if (!current(ring)) return
         // Answered with this occurrence's reach: kept. Unanswered, or an answer without it (an older server): the hold again.
@@ -102,14 +109,19 @@ class RingReporter(
 
     /** The ringing service stopped [request] for [reason]: no more beats, and the end is queued if RINGING was reported. */
     fun stopped(request: RingRequest, reason: StopReason) {
+        // Removed, "reported" read and the end's seq taken in one step (see [ringing]).
+        var ended: Pair<ExecutionTarget, ExecutionReport>? = null
         val ring = synchronized(rings) {
-            rings[request.occurrenceId]?.takeIf { it.request.cycleId == request.cycleId }?.also { rings.remove(request.occurrenceId) }
-        } ?: return
+            val ring = rings[request.occurrenceId]?.takeIf { it.request.cycleId == request.cycleId } ?: return
+            rings.remove(request.occurrenceId)
+            val t = ring.target
+            if (ring.reported && t != null) ended = t to ExecutionReport(request.occurrenceId, t.alarmId, t.scheduleVersion, t.plannedAt, status(reason),
+                nextSeqLocked(), request.cycleId, startedAt = request.startedAt, stoppedAt = clock.now(), reason = reason.name)
+            ring
+        }
         ring.job.cancel()
         reach(request.occurrenceId, null)
-        val t = ring.target?.takeIf { ring.reported } ?: return
-        val report = ExecutionReport(request.occurrenceId, t.alarmId, t.scheduleVersion, t.plannedAt, status(reason), nextSeq(), request.cycleId,
-            startedAt = request.startedAt, stoppedAt = clock.now(), reason = reason.name)
+        val (t, report) = ended ?: return
         scope.launch {
             val queued = runCatching { queue(t, report) }.getOrDefault(false)
             log.event("RING_REPORT_END", "occurrenceId" to request.occurrenceId, "status" to report.status.name, "queued" to queued)
@@ -123,9 +135,6 @@ class RingReporter(
     }
 
     companion object {
-        /** A beat that is not answered by then counts as unanswered (the next one comes 20 s after the last began). */
-        val SEND_TIMEOUT: Duration = 15.seconds
-
         fun status(reason: StopReason): ExecutionStatus = when (reason) {
             StopReason.SNOOZE -> ExecutionStatus.SNOOZED
             StopReason.TIMEOUT -> ExecutionStatus.TIMED_OUT
@@ -154,7 +163,10 @@ object RingReports {
         send = { t, report -> sendNow(app, t, report) },
         queue = { t, report ->
             if (!AndroidEnv(app).isUserUnlocked() || SessionStore.get(app).session.value?.userId != t.userId) false
-            else AndroidNetwork.get(app).let { net -> net.ledger.queueExecution(t.userId, report).also { if (it) net.send() } }
+            else AndroidNetwork.get(app).let { net ->
+                // Sent now, and once the network is back should it be down (a timeout or a stop from elsewhere has no action's work).
+                net.ledger.queueExecution(t.userId, report).also { if (it) { net.send(); ActionSendWorker.enqueueReport(app) } }
+            }
         },
         reach = { occurrenceId, reach -> if (reach == null) GroupReaches.remove(occurrenceId) else GroupReaches.put(occurrenceId, reach) },
         log = AndroidEngineLog,

@@ -188,10 +188,22 @@ class ActionSendWorker(context: Context, params: WorkerParameters) : CoroutineWo
             runCatching { WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request()) }
         }
 
-        internal fun request(): OneTimeWorkRequest = OneTimeWorkRequestBuilder<ActionSendWorker>()
+        internal fun request(expedited: Boolean = true): OneTimeWorkRequest = OneTimeWorkRequestBuilder<ActionSendWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
+            .apply { if (expedited && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
             .build()
+
+        /** The unique work that sends a ring's end report ([RingReporter]) once there is a network. */
+        const val REPORT_UNIQUE = "larmu.report-send"
+
+        /**
+         * A ring's end report was queued (PRD 7.3: a timeout, or a stop from elsewhere, has no own action whose work would send it):
+         * one pass of the account's sender once there is a network — an ordinary job, no expedited quota (nothing waits on it:
+         * the server's RINGING evidence ages out by itself), at most one waiting ([ExistingWorkPolicy.KEEP]). After the first unlock.
+         */
+        @Synchronized fun enqueueReport(context: Context) {
+            runCatching { WorkManager.getInstance(context).enqueueUniqueWork(REPORT_UNIQUE, ExistingWorkPolicy.KEEP, request(expedited = false)) }
+        }
     }
 }

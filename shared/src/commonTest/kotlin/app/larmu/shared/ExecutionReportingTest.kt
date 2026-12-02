@@ -32,7 +32,9 @@ class ExecutionReportingTest {
 
     @Test fun theHeartbeatKeepsTheServersEvidenceFresh() {
         assertTrue(ExecutionReporting.HEARTBEAT < MemberActionGate.RINGING_EVIDENCE_MAX_AGE)
-        assertTrue(GroupReach.MAX_AGE > ExecutionReporting.HEARTBEAT * 2, "one lost beat does not drop the answer")
+        assertTrue(ExecutionReporting.ANSWER_TIMEOUT < ExecutionReporting.HEARTBEAT, "a beat's answer is settled before the next beat")
+        assertTrue(GroupReach.MAX_AGE >= ExecutionReporting.HEARTBEAT + ExecutionReporting.ANSWER_TIMEOUT,
+            "an answered beat is replaced before the last answer ages out (an unanswered one drops it at once)")
     }
 
     @Test fun reportsOfOneProcessAlwaysGoUpAndANewProcessContinuesAbove() {

@@ -15,6 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.datetime.Instant
 
@@ -160,6 +161,90 @@ class RingingReportTest {
             assertEquals(1, personal.executions)
             assertNull(personal.reach)
             assertTrue(owner.post("/sync/acks", """{"acks":[]}""", idem = null).expect(OK).body.let { "reach" !in it }, "an older app's answer is as before")
+        }
+    }
+
+    private suspend fun Http.consentingPair(): Triple<Actor, Actor, String> {
+        val owner = user("own"); val bob = user("bob")
+        val g = owner.createGroup(); bob.join(owner.invite(g))
+        val alarm = owner.groupAlarm(g)
+        owner.participate(alarm).expect(OK); bob.participate(alarm).expect(OK)
+        return Triple(owner, bob, alarm)
+    }
+
+    /** A group snooze reaches a member only on fresh RINGING evidence: the app's heartbeat is that evidence, its cycle the effect's. */
+    @Test fun aGroupSnoozeTakesTheHeartbeatAsItsEvidence() = TestEnv().use { env ->
+        env.http {
+            val (owner, bob, alarm) = consentingPair()
+            val occurrence = occurrenceId(alarm)
+            env.clock.current = FIRST_PLANNED + 2.seconds
+            bob.report(alarm, ExecutionStatus.RINGING, seq = 1_000, cycle = "cycle-bob-a")
+            env.clock.current = FIRST_PLANNED + 22.seconds
+            bob.report(alarm, ExecutionStatus.RINGING, seq = 2_000, cycle = "cycle-bob-a")
+            env.clock.current = FIRST_PLANNED + 45.seconds
+            val r = owner.act(alarm, "SNOOZE", "CONSENTED_GROUP", at = env.clock.now()).expect(OK).decode<ActionResponse>()
+            assertEquals(1, r.fanOut.targeted)
+            assertEquals(listOf("SNOOZE_OCCURRENCE" to "HIGH"), env.outbox(bob.deviceId, occurrence))
+            val cycle = env.db.blockingTx { sqlQuery("SELECT ringing_cycle_id FROM remote_effects WHERE target_user_id = ?", UUID.fromString(bob.userId)) { it.getString(1) } }
+            assertEquals(listOf("cycle-bob-a"), cycle, "the effect is for the ring the heartbeat named")
+        }
+    }
+
+    @Test fun withoutTheHeartbeatAGroupSnoozeFindsNoRing() = TestEnv().use { env ->
+        env.http {
+            val (owner, bob, alarm) = consentingPair()
+            env.clock.current = FIRST_PLANNED + 2.seconds
+            bob.report(alarm, ExecutionStatus.RINGING, seq = 1_000)
+            env.clock.current = FIRST_PLANNED + 45.seconds
+            val r = owner.act(alarm, "SNOOZE", "CONSENTED_GROUP", at = env.clock.now()).expect(OK).decode<ActionResponse>()
+            assertEquals(0, r.fanOut.targeted)
+            assertEquals(1, r.fanOut.skipped)
+        }
+    }
+
+    /**
+     * Review: no asking about the others outside the occurrence — a report ahead of its time (beyond the clock skew) is not taken at
+     * all, and nothing is answered after the occurrence closed (a late report is still recorded).
+     */
+    @Test fun noReachOutsideTheOccurrencesOpenWindow() = TestEnv().use { env ->
+        env.http {
+            val (owner, _, alarm) = consentingPair()
+            val occurrence = occurrenceId(alarm)
+            env.clock.current = FIRST_PLANNED - 6.minutes
+            val early = owner.report(alarm, ExecutionStatus.RINGING, 1_000)
+            assertEquals(0, early.executions)
+            assertNull(early.reach)
+            env.clock.current = FIRST_PLANNED - 4.minutes // a clock up to 5 minutes ahead may ring this early
+            assertEquals(listOf(OccurrenceReach(occurrence, dismiss = true, snooze = true)), owner.report(alarm, ExecutionStatus.RINGING, 2_000).reach)
+            env.clock.current = FIRST_PLANNED + 60.minutes
+            val late = owner.report(alarm, ExecutionStatus.RINGING, 3_000)
+            assertEquals(1, late.executions)
+            assertNull(late.reach)
+        }
+    }
+
+    /** A member back in the group without taking part again is asked about nothing: the participation is of an earlier membership. */
+    @Test fun noReachForAParticipationOfAnEarlierMembership() = TestEnv().use { env ->
+        env.http {
+            val (owner, bob, alarm) = consentingPair()
+            val g = env.db.blockingTx { sqlQuery("SELECT group_id FROM alarms WHERE id = ?", UUID.fromString(alarm)) { it.getObject(1, UUID::class.java) }.single() }
+            bob.delete("/groups/$g/members/me").expect(io.ktor.http.HttpStatusCode.NoContent)
+            bob.join(owner.invite(g.toString())).expect(OK)
+            env.clock.current = FIRST_PLANNED + 2.seconds
+            assertNull(bob.report(alarm, ExecutionStatus.RINGING, 1_000).reach)
+        }
+    }
+
+    /** At most [app.larmu.server.service.REACH_PER_MINUTE] answers a minute: asking faster gets none (the phone holds as before). */
+    @Test fun reachAnswersAreLimitedPerMinute() = TestEnv().use { env ->
+        env.http {
+            val (owner, _, alarm) = consentingPair()
+            env.clock.current = FIRST_PLANNED + 2.seconds
+            val answers = (1..app.larmu.server.service.REACH_PER_MINUTE + 1).map { owner.report(alarm, ExecutionStatus.RINGING, it * 1_000L).reach }
+            assertTrue(answers.dropLast(1).all { it != null })
+            assertNull(answers.last())
+            env.clock.current = FIRST_PLANNED + 63.seconds
+            assertTrue(owner.report(alarm, ExecutionStatus.RINGING, 100_000).reach != null, "a minute later again")
         }
     }
 }

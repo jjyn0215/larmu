@@ -10,8 +10,11 @@ import kotlin.time.Duration.Companion.seconds
  * [MemberActionGate.RINGING_EVIDENCE_MAX_AGE] as "rings now": HIGH STOP/SNOOZE to that device, a group snooze's evidence.
  */
 object ExecutionReporting {
-    /** The RINGING report again this often while the ring lasts: one lost beat still leaves fresh evidence most of the time. */
+    /** The RINGING report again this often while the ring lasts, under the server's 30 s evidence age. */
     val HEARTBEAT: Duration = 20.seconds
+
+    /** A beat not answered by then counts as unanswered: its group reach is dropped (held again), and the next beat still comes on time. */
+    val ANSWER_TIMEOUT: Duration = 15.seconds
 
     /**
      * The report's `executionSeq` (the server keeps the highest per device and occurrence): its wall-clock milliseconds, never at or
@@ -29,7 +32,11 @@ data class GroupReach(val dismiss: Boolean, val snooze: Boolean, val at: Instant
     fun reaches(type: ActionType): Boolean = if (type == ActionType.DISMISS) dismiss else snooze
 
     companion object {
-        /** An answer older than this is not used: two heartbeats and a little. */
+        /**
+         * An answer older than this is not used. The client keeps only the latest answer and drops it at once when a beat goes
+         * unanswered ([ExecutionReporting.ANSWER_TIMEOUT]); while beats are answered the next answer comes within a heartbeat and
+         * its timeout. This bounds an answer that nothing replaced or dropped (the beats stopped without a failure).
+         */
         val MAX_AGE: Duration = 45.seconds
 
         /**

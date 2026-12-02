@@ -5,12 +5,20 @@ import app.larmu.engine.ExecutionTarget
 import app.larmu.engine.RingRequest
 import app.larmu.engine.RingingMode
 import app.larmu.engine.StopReason
+import app.larmu.shared.domain.ExecutionReporting
 import app.larmu.shared.domain.GroupReach
 import app.larmu.shared.protocol.AckBatchResult
 import app.larmu.shared.protocol.ExecutionReport
 import app.larmu.shared.protocol.ExecutionStatus
 import app.larmu.shared.protocol.OccurrenceReach
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -165,9 +173,9 @@ class RingReporterTest {
         rig.answer = { never.await() }
         rig.reporter.started(request)
         runCurrent()
-        advanceTimeBy(RingReporter.SEND_TIMEOUT + 1.seconds); runCurrent()
+        advanceTimeBy(ExecutionReporting.ANSWER_TIMEOUT + 1.seconds); runCurrent()
         assertEquals(occurrence to null, rig.reaches.single())
-        advanceTimeBy(20.seconds - RingReporter.SEND_TIMEOUT - 1.seconds); runCurrent()
+        advanceTimeBy(20.seconds - ExecutionReporting.ANSWER_TIMEOUT - 1.seconds); runCurrent()
         assertEquals(2, rig.sent.size)
     }
 
@@ -182,5 +190,35 @@ class RingReporterTest {
         runCurrent()
         assertNull(rig.reaches.last().second)
         assertEquals(1, rig.queued.size)
+    }
+
+    /**
+     * Review: a beat (IO) and the end (main thread) on real threads never cross — whenever a RINGING report went, its end is queued
+     * once with a higher seq; an end taken first leaves the beat unsent.
+     */
+    @Test fun aBeatAndTheEndNeverCrossOnRealThreads() = runBlocking {
+        val sent = ConcurrentLinkedQueue<ExecutionReport>()
+        val queued = ConcurrentLinkedQueue<ExecutionReport>()
+        val parent = SupervisorJob()
+        val reporter = RingReporter(CoroutineScope(parent + Dispatchers.Default), Clock.System, target = { target }, stillRinging = { true },
+            send = { _, report -> sent += report; null }, queue = { _, report -> queued += report; true }, reach = { _, _ -> },
+            log = EngineLog { _, _ -> })
+        repeat(400) { i ->
+            val ring = request.copy(cycleId = "cycle-$i")
+            reporter.started(ring)
+            if (i % 2 == 0) Thread.sleep(0, 50_000)
+            withContext(Dispatchers.IO) { reporter.stopped(ring, StopReason.DISMISS) }
+        }
+        parent.children.toList().joinAll()
+        for (i in 0 until 400) {
+            val beats = sent.filter { it.ringingCycleId == "cycle-$i" }
+            val ends = queued.filter { it.ringingCycleId == "cycle-$i" }
+            assertTrue(ends.size <= 1, "cycle $i: $ends")
+            if (beats.isNotEmpty()) {
+                assertEquals(1, ends.size, "cycle $i rang on the server, so its end goes too")
+                assertTrue(ends.single().executionSeq > beats.maxOf { it.executionSeq }, "cycle $i: the end above every beat")
+            }
+        }
+        parent.cancel()
     }
 }

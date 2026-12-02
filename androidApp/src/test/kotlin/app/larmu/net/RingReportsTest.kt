@@ -6,7 +6,17 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
+import android.view.KeyEvent
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import app.larmu.engine.ActionResult
+import app.larmu.engine.AlarmActivity
+import app.larmu.engine.AlarmRingingService
+import app.larmu.engine.AndroidEngineLog
+import app.larmu.ui.AndroidPrefs
+import app.larmu.ui.platform.VolumeKeyAction
+import org.robolectric.Robolectric
+import org.robolectric.shadows.ShadowLog
 import app.larmu.engine.EngineCore
 import app.larmu.engine.EngineHost
 import app.larmu.engine.GroupReaches
@@ -79,6 +89,8 @@ class RingReportsTest {
     }
 
     @After fun reset() {
+        AndroidPrefs.update(context) { it.copy(volumeKeys = VolumeKeyAction.NONE) }
+        android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         RingReports.resetForTest()
         rung.forEach { RingingRegistry.remove(it); GroupReaches.remove(it) }
         AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest()
@@ -122,9 +134,10 @@ class RingReportsTest {
     }
 
     /** The ringing service has [o] on (as AndroidRingingPort puts it before the service starts). */
-    private fun ringing(o: EngineCore.OccurrenceStatus, alarmId: String = o.alarmId, cycle: String = "cycle-1"): RingRequest {
+    private fun ringing(o: EngineCore.OccurrenceStatus, alarmId: String = o.alarmId, cycle: String = "cycle-1", group: Boolean = false,
+                        mode: RingingMode = RingingMode.SOUND): RingRequest {
         val now = Clock.System.now()
-        val request = RingRequest(o.occurrenceId, alarmId, cycle, o.plannedAt, now, now + 10.minutes, RingingMode.SOUND, 5, true, false, false, null, false)
+        val request = RingRequest(o.occurrenceId, alarmId, cycle, o.plannedAt, now, now + 10.minutes, mode, 5, true, group, false, null, false)
         RingingRegistry.put(RingingRegistry.ActiveRing(request, limited = false))
         rung += o.occurrenceId
         return request
@@ -203,5 +216,56 @@ class RingReportsTest {
         assertEquals("SELF_DEVICES", Json.parseToJsonElement(server.actions().single().body).jsonObject["requestedScope"]!!.jsonPrimitive.content)
         RingReports.get(context).stopped(request, StopReason.DISMISS)
         assertNull(GroupReaches.get(occurrence), "gone with the ring")
+    }
+
+    /**
+     * The service path: the ringing FGS itself reports when it begins a ring, and a ring that times out is reported as such, sent at
+     * once and left to a network-constrained work should it not get through (no own action's work would send it).
+     */
+    @Test fun theRingingServiceReportsItsRingAndItsTimeout() {
+        val server = Server { """{"acks":0,"executions":1,"ignored":0}""" }
+        signedIn(server)
+        val o = anAccountOccurrence()
+        val request = ringing(o, mode = RingingMode.VIBRATE_ONLY)
+        val controller = Robolectric.buildService(AlarmRingingService::class.java, AlarmRingingService.startIntent(context, request)).create().startCommand(0, 1)
+        val service = controller.get()
+        waitFor("the service's RINGING report") { server.reports().isNotEmpty() }
+        assertEquals(ExecutionStatus.RINGING, server.reports().single().executions.single().status)
+        service.stopRing(o.occurrenceId, StopReason.TIMEOUT)
+        waitFor("the timeout's report") { server.reports().size == 2 }
+        assertEquals(ExecutionStatus.TIMED_OUT, server.reports().last().executions.single().status)
+        // And once the network is back, should it be down.
+        waitFor("the report's work") {
+            WorkManager.getInstance(context).getWorkInfosForUniqueWork(ActionSendWorker.REPORT_UNIQUE).get().singleOrNull()?.state == WorkInfo.State.ENQUEUED
+        }
+        controller.destroy()
+    }
+
+    /**
+     * The ringing screen's path: a group ring whose server answer says no one else would get it — a volume key (the screen's own
+     * take, like its buttons) sends the dismiss to my devices at once, nothing held, through the same engine and client.
+     */
+    @Test fun theRingingScreensTapGoesToMyDevicesWhenTheServerSaysNoOneElse() {
+        android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        @Suppress("UNCHECKED_CAST")
+        val provider = Class.forName("org.jetbrains.compose.resources.AndroidContextProvider") as Class<android.content.ContentProvider>
+        Robolectric.setupContentProvider(provider, "${context.packageName}.resources.AndroidContextProvider")
+        val server = Server { "{}" }
+        signedIn(server)
+        val o = anAccountOccurrence(group = true)
+        ringing(o, group = true)
+        GroupReaches.put(o.occurrenceId, app.larmu.shared.domain.GroupReach(dismiss = false, snooze = false, at = Clock.System.now()))
+        AndroidPrefs.update(context) { it.copy(volumeKeys = VolumeKeyAction.DISMISS) }
+        val controller = Robolectric.buildActivity(AlarmActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        controller.get().onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN))
+        waitFor("the dismiss sent") { server.actions().isNotEmpty() }
+        assertEquals("SELF_DEVICES", Json.parseToJsonElement(server.actions().single().body).jsonObject["requestedScope"]!!.jsonPrimitive.content)
+        val logs = ShadowLog.getLogsForTag(AndroidEngineLog.TAG).map { it.msg }
+        assertTrue(logs.any { "\"ACTION\"" in it && "\"held\":false" in it && "\"selfOnly\":true" in it }, "nothing held: $logs")
+        RingingRegistry.remove(o.occurrenceId)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }

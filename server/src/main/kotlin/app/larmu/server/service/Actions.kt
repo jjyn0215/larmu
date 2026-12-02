@@ -85,6 +85,12 @@ fun requireActionScope(p: Principal, scope: ActionScope) {
     if (p.kind == SessionKind.WEB && scope != ActionScope.SELF_DEVICES) forbidden("WEB_ACTION_NOT_SUPPORTED")
 }
 
+/**
+ * Group reach answers ([AckBatchResult.reach]) a user gets per minute: a phone reports a ringing occurrence every 20 s, three phones
+ * and two group rings at once stay under it; asking faster gets no answer (the client holds as before).
+ */
+const val REACH_PER_MINUTE = 20
+
 /** Web SELF actions are online only: the client clock may be off by this much at most (no 30-day offline window). */
 val WEB_ACTION_CLOCK_WINDOW = 5.minutes
 
@@ -366,7 +372,7 @@ class Actions(private val app: App) {
             val recorded = recordExecution(p, report, now)
             if (recorded == null) { ignored++; continue }
             executions++
-            if (report.status == ExecutionStatus.RINGING) groupReach(p, recorded.first, recorded.second)?.let { reach += it }
+            if (report.status == ExecutionStatus.RINGING) groupReach(p, recorded.first, recorded.second, now)?.let { reach += it }
         }
         // Apply reports (after a snapshot there is no event to ACK): readable alarms and revisions that exist only.
         var reported = 0
@@ -384,14 +390,18 @@ class Actions(private val app: App) {
      * 개정 10 보류 정확도: whether a group dismiss / snooze of [p] on this occurrence would reach anyone else now, for the ringing
      * screen to hold a group action only when it may ([FanOutPlanner.reaches]: the actor's own standing first, so someone who may
      * not send it learns nothing; then the other members' participation, consent and state, never who or how many). Null for a
-     * personal alarm and for a member who does not take part (nothing to say).
+     * personal alarm, a member who does not take part in this membership, an occurrence that is not open (a ring is only between
+     * its planned time, less the clock skew, and its expiry — no asking about other members ahead of time or afterwards), and past
+     * [REACH_PER_MINUTE] answers of the user (a client without one holds as before).
      */
-    private fun Transaction.groupReach(p: Principal, alarm: AlarmRecord, o: PlannedOccurrence): OccurrenceReach? {
+    private fun Transaction.groupReach(p: Principal, alarm: AlarmRecord, o: PlannedOccurrence, now: Instant): OccurrenceReach? {
         val groupId = alarm.groupId ?: return null
+        if (now < o.plannedAt - MemberActionGate.CLOCK_SKEW || now >= o.expiresAt) return null
         val membership = activeMembership(groupId, p.userId) ?: return null
-        val participation = loadParticipation(alarm.id, p.userId)?.takeIf { it.optedIn } ?: return null
+        val participation = loadParticipation(alarm.id, p.userId)?.takeIf { it.optedIn && it.membershipEpoch == membership.epoch } ?: return null
+        if (!app.limiter.tryHit("reach:${p.userId}", REACH_PER_MINUTE, 1.minutes)) return null
         val occurrence = UUID.fromString(o.id)
-        val actor = FanOutPlanner.Actor(p.userId.toString(), participation.copy(membershipEpoch = membership.epoch), membership.active, membership.shareResponse)
+        val actor = FanOutPlanner.Actor(p.userId.toString(), participation, membership.active, membership.shareResponse)
         val candidates = fanOutCandidates(alarm, p.userId).map { (part, member) ->
             FanOutPlanner.Candidate(part, member.active, member.epoch, loadOwnState(occurrence, UUID.fromString(part.userId)), ActionGate(), null)
         }
@@ -400,15 +410,16 @@ class Actions(private val app: App) {
     }
 
     /**
-     * Execution report: identity verified by shared planning, reportedAt = server time, older executionSeq discarded. The alarm
-     * and occurrence it is about, null when it was ignored.
+     * Execution report: identity verified by shared planning, reportedAt = server time, older executionSeq discarded. Nothing rings
+     * before the planned time (less the clock skew): such a report is ignored. The alarm and occurrence it is about, null when it
+     * was ignored.
      */
     private fun Transaction.recordExecution(p: Principal, report: ExecutionReport, now: Instant): Pair<AlarmRecord, PlannedOccurrence>? {
         val alarmId = runCatching { UUID.fromString(Uuids.requireCanonical(report.alarmId)) }.getOrNull() ?: return null
         val alarm = loadAlarm(alarmId) ?: return null
         if (!accessible(alarm, p.userId)) return null
         val o = OccurrencePlanner.verify(alarm.timeline, report.scheduleVersion, report.plannedAt) ?: return null
-        if (o.id != report.occurrenceId || now >= o.expiresAt + 1.days) return null
+        if (o.id != report.occurrenceId || now < o.plannedAt - MemberActionGate.CLOCK_SKEW || now >= o.expiresAt + 1.days) return null
         materialize(alarm, o)
         val occurrence = UUID.fromString(o.id)
         sqlUpdate(
