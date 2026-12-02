@@ -516,7 +516,7 @@ class EngineCore(
     private fun nextOneTimeDate(rule: ScheduleRule, now: Instant): LocalDate {
         val zone = rule.zone
         fun at(date: LocalDate) = WallTime.toInstant(date.atTime(rule.localTime), zone)
-        if (at(rule.startDate) > now) return rule.startDate
+        if (!rule.isPast(now)) return rule.startDate
         val today = now.toLocalDateTime(zone).date
         return if (at(today) > now) today else today.plus(1, DateTimeUnit.DAY)
     }
@@ -615,6 +615,12 @@ class EngineCore(
         val waiting: Boolean = false,
         /** A change made here met a newer one on the server: the latest rings, the comparison waits (I3-5: 비교 필요). */
         val conflict: Boolean = false,
+        /**
+         * A personal one-time alarm whose one ring is behind it (dismissed, ended by itself, missed or closed): on in its rule but
+         * nothing left to ring here, so 오늘 shows it off (DI-05) and its switch moves it ahead ([setAlarmEnabled]). The rule is not
+         * rewritten: every device of an account alarm would send that change at once.
+         */
+        val spent: Boolean = false,
     )
 
     /** [failed]: the OS refused this reservation (적용 실패); [snoozeCount]: own + remote so far. */
@@ -627,6 +633,7 @@ class EngineCore(
     }
 
     private fun summaries(ledger: LocalLedger, s: EngineSession, hidden: Set<String>): List<AlarmSummary> {
+        val now = clock.now()
         val open = ledger.openOccurrences(s.ns).filter { it.desired_at_ms != null }.groupBy { it.alarm_id }
         // This install's alarms on their way to the account wait for the server too (I3-5).
         val moving = if (isAccount(s)) emptySet() else accountSession(ledger)?.let { ledger.importing(it.ns).keys }.orEmpty()
@@ -642,7 +649,8 @@ class EngineCore(
             val allowed = consent?.let { c -> ActionType.entries.filter { t -> (c.confirmed.allows(t) && t !in c.pendingRevoke) || t in c.pendingGrant?.types.orEmpty() }.toSet() }
             AlarmSummary(definition, ledger.deviceSetting(s.ns, id)?.enabled != false && receives(ledger, s), joined(ledger, s, definition, consent) || ledger.wantedParticipating(s.ns, id) == true, next,
                 consent?.unmet?.isNotEmpty() == true, consent?.pendingGrant != null, allowed.orEmpty(), scopeHere(consent, ActionType.DISMISS), scopeHere(consent, ActionType.SNOOZE),
-                (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving, id in conflicted)
+                (isAccount(s) && ledger.writePending(s.ns, id)) || id in moving, id in conflicted,
+                spent = definition.scope == AlarmScope.PERSONAL && next == null && definition.schedule.rule.let { it.enabled && it.isPast(now) })
         }
     }
 

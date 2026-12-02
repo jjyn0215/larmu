@@ -329,7 +329,7 @@ fun EngineCore.AlarmSummary.toItem(): AlarmItem {
         time = rule.localTime,
         weekdays = rule.weekdays,
         zoneId = rule.zoneId,
-        enabled = rule.enabled,
+        enabled = rule.enabled && !spent, // a one-time alarm whose one ring is behind it shows off (DI-05)
         group = definition.groupId?.let { AlarmGroupRef(it, "") },
         participating = optedIn,
         dismissScope = dismissScope,

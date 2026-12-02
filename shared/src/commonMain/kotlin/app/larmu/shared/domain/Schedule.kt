@@ -5,6 +5,7 @@ import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atTime
 import kotlinx.datetime.isoDayNumber
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -61,6 +62,12 @@ data class ScheduleRule(
     val zone: TimeZone get() = TimeZone.of(zoneId)
     fun matches(date: LocalDate): Boolean = date >= startDate && (endDate == null || date <= endDate) &&
         if (isOneTime) date == startDate else date.dayOfWeek in weekdays
+
+    /**
+     * A one-time rule whose one wall time is not after [now]: its occurrence is behind it (rang, missed or closed). With no
+     * open occurrence left it rings nothing more, so it shows as off; switching it on moves it to today or tomorrow (DI-05).
+     */
+    fun isPast(now: Instant): Boolean = isOneTime && WallTime.toInstant(startDate.atTime(localTime), zone) <= now
 }
 
 /**

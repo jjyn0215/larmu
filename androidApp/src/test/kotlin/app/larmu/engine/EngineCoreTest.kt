@@ -1,5 +1,6 @@
 package app.larmu.engine
 
+import app.larmu.ui.toItem
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.AlarmDefinition
@@ -643,6 +644,49 @@ class EngineCoreTest {
         val moved = rig.core.alarmSummaries()!!.single { it.definition.id == once }
         assertEquals(LocalDate(2026, 10, 21), moved.definition.schedule.rule.startDate, "06:30 has passed today: tomorrow")
         assertEquals(kst("2026-10-21T06:30"), moved.next!!.at)
+    }
+
+    /**
+     * DI-05: a one-time alarm whose one ring is behind it — dismissed, rung out — shows off on 오늘 (nothing is armed for it), its
+     * rule untouched (an account alarm's devices would all send that change); its switch moves it ahead. Ringing or snoozed it is on.
+     */
+    @Test fun aOneTimeAlarmWhoseRingIsBehindItShowsOffAndItsSwitchMovesIt() {
+        val rule = ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, "Asia/Seoul", LocalDate(2026, 10, 20))
+        val dismissed = create(rule)
+        val timedOut = create(rule.copy(localTime = LocalTime(7, 30)))
+        fun summary(id: String) = rig.core.alarmSummaries()!!.single { it.definition.id == id }
+        assertFalse(summary(dismissed).spent, "still ahead")
+        val ring = occ(dismissed, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(ring)
+        at("2026-10-20T07:01")
+        assertIs<ActionResult.Applied>(rig.core.localAction(ring, ActionType.SNOOZE))
+        assertFalse(summary(dismissed).spent, "snoozed: on, the switch closes it")
+        at("2026-10-20T07:06")
+        fire(ring, TriggerKind.SNOOZE)
+        at("2026-10-20T07:07")
+        assertIs<ActionResult.Applied>(rig.core.localAction(ring, ActionType.DISMISS))
+        val done = summary(dismissed)
+        assertNull(done.next)
+        assertTrue(done.spent)
+        assertTrue(done.definition.schedule.rule.enabled, "the rule is not rewritten")
+        assertFalse(done.toItem().enabled, "오늘 shows it off")
+        assertTrue(rig.os.armed.keys.none { it == ring }, "and nothing is armed for it")
+
+        at("2026-10-20T07:30")
+        val second = occ(timedOut, "2026-10-20T07:30")
+        fire(second)
+        assertFalse(summary(timedOut).spent, "ringing: on")
+        at("2026-10-20T07:40")
+        rig.core.onRingDeadline(second, rig.ringing.started.last().cycleId)
+        assertTrue(summary(timedOut).spent, "rung out by itself")
+
+        assertTrue(rig.core.setAlarmEnabled(dismissed, true))
+        val moved = summary(dismissed)
+        assertFalse(moved.spent)
+        assertTrue(moved.toItem().enabled)
+        assertEquals(kst("2026-10-21T07:00"), moved.next!!.at, "07:00 has passed today: tomorrow")
+        assertEquals(LocalDate(2026, 10, 21), moved.definition.schedule.rule.startDate)
     }
 
     /** A3 editor: one save updates the definition (a new version only for a rule change), the ringing mode and the snooze. */
