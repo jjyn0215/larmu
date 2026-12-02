@@ -54,6 +54,9 @@ import app.larmu.ui.platform.RingStyle
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -101,6 +104,8 @@ class EditorUiTest {
         reduceMotion: Boolean = true,
         issues: Set<ReadinessIssue> = emptySet(),
         width: Float = 720f,
+        zone: () -> TimeZone = { TimeZone.of("UTC") },
+        timeChanges: Flow<Unit> = emptyFlow(),
         block: SkikoComposeUiTest.() -> Unit,
     ) = runSkikoComposeUiTest(size = Size(width, height), density = Density(2f, fontScale)) {
         alarms.nextOf = ::planned
@@ -116,7 +121,7 @@ class EditorUiTest {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides direction) {
                 ProvideResumedLifecycle {
                     // Reduced motion keeps the sky change and ripples to a few frames (a tall editor is slow to draw per frame).
-                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = nav, clock = clock, zone = { TimeZone.of("UTC") }, fontFamily = TestPretendard)
+                    LarmuApp(ports, ThemeMode.FOLLOW_SKY, reduceMotion = reduceMotion, navigator = nav, clock = clock, zone = zone, timeChanges = timeChanges, fontFamily = TestPretendard)
                 }
             }
         }
@@ -429,6 +434,32 @@ class EditorUiTest {
             assertEquals(LocalDate(2026, 10, 24), saved.rule.startDate, "07:00 in LA is still ahead: 24 Oct there")
             assertEquals(RingStyle.VIBRATION, saved.style)
             assertEquals(10, saved.snoozeMinutes)
+        }
+    }
+
+    /**
+     * DI-06 (S24+ F10-06): the device's zone changes while the app is open — a new alarm starts in the zone it is in now (it was
+     * the old one until a new process), and the zone sheet's 이 기기 is that zone.
+     */
+    @Test fun afterAZoneChangeANewAlarmStartsThereAndTheSheetsThisDeviceIsIt() = withLocale("ko") {
+        var here = TimeZone.of("UTC")
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val nav = Navigator.start()
+        val alarms = PreviewAlarms(emptyList())
+        editor(alarms, nav, zone = { here }, timeChanges = changes) {
+            here = TimeZone.of("Asia/Seoul")
+            assertTrue(changes.tryEmit(Unit))
+            waitForIdle()
+            runOnIdle { nav.push(Route.Edit()) }
+            waitForIdle()
+            tap("시간대")
+            waitForIdle()
+            assertTrue(has("이 기기") && has("Seoul"), "이 기기 is the zone the device is in now")
+            onNodeWithContentDescription("시트 닫기").performClick() // closed without picking one
+            waitForIdle()
+            onNodeWithText("저장").performClick()
+            waitForIdle()
+            assertEquals("Asia/Seoul", alarms.saved.single().rule.zoneId, "a new alarm starts in the zone the device is in now")
         }
     }
 

@@ -12,6 +12,8 @@ import app.larmu.shared.domain.ScheduleRule
 import app.larmu.shared.domain.WeekdaySet
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.Clock
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.minus
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -136,5 +138,32 @@ class AndroidAlarmsPortTest {
         assertTrue(runBlocking { port.delete(id) })
         assertTrue(port.alarms.value!!.isEmpty())
         assertNull(runBlocking { port.editable(id) })
+    }
+
+    /**
+     * DI-05 review (FR-001): a one-time alarm whose ring is behind it shows off on 오늘 and opens off in the editor, so saving an
+     * edit of it does not switch it on; the switch does, moving it ahead.
+     */
+    @Test fun aOneTimeAlarmWhoseRingIsBehindItOpensOffAndAnEditDoesNotSwitchItOn() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        val zone = TimeZone.currentSystemDefault()
+        val today = Clock.System.now().toLocalDateTime(zone).date
+        val yesterday = today.minus(1, DateTimeUnit.DAY)
+        val id = assertNotNull(EngineHost.get(context).call {
+            it.createLocalAlarm(EngineCore.NewAlarm("Once", ScheduleRule(LocalTime(7, 0), WeekdaySet.NONE, zone.id, yesterday), RingingMode.SOUND))
+        })
+        val port = AndroidAlarmsPort.get(context)
+        port.refresh()
+        drain()
+        val item = port.alarms.value!!.single()
+        assertFalse(item.enabled, "shown off")
+        assertNull(item.next)
+        val edit = assertNotNull(runBlocking { port.editable(id) })
+        assertFalse(edit.rule.enabled, "opens off, as shown")
+        val saved = assertNotNull(runBlocking { port.savePersonal(edit.copy(title = "Later", rule = edit.rule.copy(localTime = LocalTime(23, 59), startDate = today))) })
+        assertFalse(saved.enabled, "an edit does not switch it on")
+        assertNull(saved.next)
+        val on = assertNotNull(runBlocking { port.setEnabled(id, true) })
+        assertTrue(on.enabled && on.next != null, "the switch does")
     }
 }

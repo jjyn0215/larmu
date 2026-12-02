@@ -1,15 +1,18 @@
 package app.larmu.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +23,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -33,15 +38,19 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.TestScreen
@@ -68,6 +77,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -190,21 +200,40 @@ class ComponentsUiTest {
     /**
      * dial review 2026-12-02: at 200% the editor's English labels no longer fit their thirds and broke inside the word. A word
      * wider than its share stacks the options one per row (words whole); labels that fit stay side by side — Korean and the
-     * shortened English ("Both", was "Sound+vibe", wider than a third of a 360dp phone already at 100%) at 100%.
+     * shortened English ("Both", was "Sound+vibe", wider than a third of a 360dp phone already at 100%) at 100%. DI-08 (S24+): a
+     * Korean word (어절) is one word too — "소리+진동" at 200% broke as "소리+진 / 동"; now the options stack, each on one line.
      */
     @Test fun segmentedStacksInsteadOfBreakingAWord() {
         val english = listOf("Both", "Sound", "Vibrate")
-        val cases = listOf(Triple(listOf("소리+진동", "소리", "진동"), 1f, false), Triple(english, 1f, false), Triple(english, 2f, true))
+        val korean = listOf("소리+진동", "소리만", "진동만")
+        val cases = listOf(Triple(listOf("소리+진동", "소리", "진동"), 1f, false), Triple(korean, 1f, false), Triple(english, 1f, false),
+            Triple(english, 2f, true), Triple(korean, 2f, true))
         for ((labels, scale, stacked) in cases) phone(fontScale = scale, height = 1200f) {
             setContent { TestScreen { LarmuSegmented(labels, 0, {}, Modifier.fillMaxWidth().padding(horizontal = 20.dp)) } }
             waitForIdle()
             val bounds = labels.map { onNodeWithText(it).fetchSemanticsNode().boundsInRoot }
+            labels.forEach { label ->
+                val lines = onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().textLayout()!!.lineCount
+                assertEquals(1, lines, "“$label” on one line at $scale")
+            }
             if (stacked) {
                 assertTrue(bounds.zipWithNext().all { (a, b) -> b.top >= a.bottom && a.left == b.left }, "one per row at $scale: $bounds")
                 labels.forEach { onNodeWithText(it).assertExists() }
                 assertNothingCut(minTexts = 3)
             } else assertTrue(bounds.zipWithNext().all { (a, b) -> a.top == b.top && b.left > a.left }, "side by side at $scale: $bounds")
         }
+    }
+
+    /** DI-08: word joiners only inside words with Hangul, kana or CJK; Latin, spaces and a combining mark stay as written. */
+    @Test fun keepWordsJoinsOnlyInsideAWordThatWouldBreakAnywhere() {
+        val j = '\u2060'
+        assertEquals("소${j}리${j}+${j}진${j}동", keepWords("소리+진동"))
+        assertEquals("소${j}리 켜${j}기", keepWords("소리 켜기"))
+        assertEquals("Sound and vibration", keepWords("Sound and vibration"))
+        assertEquals("5${j}분", keepWords("5분"))
+        assertEquals("か\u3099${j}な", keepWords("か\u3099な"), "a mark stays on its letter")
+        assertEquals("\u1112\u1161\u11AB${j}글", keepWords("\u1112\u1161\u11AB글"), "conjoining jamo spell one syllable: nothing inside it")
+        assertEquals("가\u11A8", keepWords("가\u11A8"), "nor between a syllable and the jamo that ends it")
     }
 
     @Test fun sheetHasANamedHandleAndMakesTheScreenInert() = withLocale("ko") {
@@ -295,6 +324,149 @@ class ComponentsUiTest {
             assertTrue(onAllNodes(hasText("Saved")).fetchSemanticsNodes().isNotEmpty(), "plain snackbar still up at 3.0 s")
             mainClock.advanceTimeBy(1_000)
             assertEquals(SnackbarResult.DISMISSED, result, "plain snackbar gone after 3.4 s")
+            scope.cancel()
+        }
+    }
+
+    /**
+     * DI-07 (S24+, 200% text): 실행 취소 stays 10 s. Once it went by itself, a late tap where it was does not reach the alarm switch
+     * under it; a moment later taps reach the screen again. While it shows, a tap on its text stops at it too.
+     */
+    @Test fun anUndoSnackbarStaysLongerAndALateTapDoesNotFallThrough() = withLocale("en") {
+        phone(fontScale = 2f, height = 1600f) {
+            val state = LarmuSnackbarState()
+            var result: SnackbarResult? = null
+            var under = 0
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            setContent {
+                TestScreen {
+                    Box(Modifier.fillMaxSize().clickable { under++ })
+                    LarmuSnackbarHost(state)
+                }
+            }
+            mainClock.autoAdvance = false
+            scope.launch { result = state.show("Deleted", "Undo") }
+            mainClock.advanceTimeBy(400)
+            val at = onNodeWithText("Undo").fetchSemanticsNode().boundsInRoot.center
+            onNodeWithText("Deleted").performClick()
+            mainClock.advanceTimeBy(100)
+            assertEquals(0, under, "a tap on the snackbar stops at it")
+            mainClock.advanceTimeBy(8_900)
+            assertNull(result, "still up at 9.4 s")
+            mainClock.advanceTimeBy(700)
+            assertEquals(SnackbarResult.DISMISSED, result, "gone at 10 s")
+            mainClock.advanceTimeBy(250)
+            assertTrue(onAllNodes(hasText("Undo")).fetchSemanticsNodes().isEmpty(), "faded out")
+            onRoot().performTouchInput { click(at) }
+            mainClock.advanceTimeBy(100)
+            assertEquals(0, under, "a late tap meant for Undo is absorbed")
+            mainClock.advanceTimeBy(LarmuSnackbarState.GHOST_TAP_MILLIS)
+            onRoot().performTouchInput { click(at) }
+            mainClock.advanceTimeBy(100)
+            assertEquals(1, under, "a moment later the screen gets taps there again")
+            scope.launch { result = state.show("Saved", null) }
+            mainClock.advanceTimeBy(3_800)
+            onRoot().performTouchInput { click(at) }
+            mainClock.advanceTimeBy(100)
+            assertEquals(2, under, "a plain one leaves nothing behind")
+            scope.cancel()
+        }
+    }
+
+    /**
+     * DI-07 review: the ghost-tap guard follows a timeout only — not one acted on, cancelled, swiped away or replaced — and only on
+     * the same screen at the same place: another screen or offset lets go at once. A sideways swipe dismisses it, `replace` takes
+     * the place of the one on screen. (A short accessibility time keeps the virtual clock short; the rule does not depend on it.)
+     */
+    @Test fun theGhostTapGuardFollowsOnlyATimeoutOnTheSameScreen() = withLocale("en") {
+        phone(fontScale = 1f, height = 1600f) {
+            val state = LarmuSnackbarState()
+            var under = 0
+            var screen by mutableStateOf<Any?>("today")
+            var offset by mutableStateOf(100.dp)
+            val quick = object : AccessibilityManager {
+                override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = 1_000L
+            }
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            setContent {
+                TestScreen {
+                    Box(Modifier.fillMaxSize().clickable { under++ })
+                    CompositionLocalProvider(LocalAccessibilityManager provides quick) { LarmuSnackbarHost(state, offset, screen) }
+                }
+            }
+            mainClock.autoAdvance = false
+            fun shows(text: String) = onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+            var result: SnackbarResult? = null
+            scope.launch { result = state.show("Deleted", "Undo") }
+            mainClock.advanceTimeBy(400)
+            val at = onNodeWithText("Undo").fetchSemanticsNode().boundsInRoot.center
+            fun tapThere(): Int { onRoot().performTouchInput { click(at) }; mainClock.advanceTimeBy(100); return under }
+
+            onNodeWithText("Undo").performClick()
+            mainClock.advanceTimeBy(300)
+            assertEquals(SnackbarResult.ACTION, result)
+            assertEquals(1, tapThere(), "acted on: nothing left behind")
+
+            val job = scope.launch { state.show("Deleted", "Undo") }
+            mainClock.advanceTimeBy(400)
+            job.cancel()
+            mainClock.advanceTimeBy(300)
+            assertEquals(2, tapThere(), "cancelled (its screen went): nothing left behind")
+
+            scope.launch { result = state.show("Deleted", "Undo") }
+            mainClock.advanceTimeBy(400)
+            onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).performTouchInput { swipeLeft() }
+            mainClock.advanceTimeBy(300)
+            assertEquals(SnackbarResult.DISMISSED, result, "a sideways swipe dismisses it")
+            assertEquals(3, tapThere(), "swiped away: nothing left behind")
+
+            scope.launch { result = state.show("First", "Undo") }
+            mainClock.advanceTimeBy(400)
+            var second: SnackbarResult? = null
+            scope.launch { second = state.show("Second", "Undo", replace = true) }
+            mainClock.advanceTimeBy(400)
+            assertEquals(SnackbarResult.DISMISSED, result, "the one on screen gave way at once")
+            assertTrue(shows("Second") && !shows("First"))
+
+            mainClock.advanceTimeBy(1_000)
+            assertEquals(SnackbarResult.DISMISSED, second, "timed out")
+            mainClock.advanceTimeBy(200)
+            assertEquals(3, tapThere(), "timed out: the late tap is absorbed")
+            screen = "settings"
+            mainClock.advanceTimeBy(50)
+            assertEquals(4, tapThere(), "another screen: let go at once")
+
+            scope.launch { state.show("Deleted", "Undo") }
+            mainClock.advanceTimeBy(1_600)
+            assertEquals(4, tapThere(), "timed out again: absorbed")
+            offset = 16.dp
+            mainClock.advanceTimeBy(50)
+            assertEquals(5, tapThere(), "another place: let go at once")
+            scope.cancel()
+        }
+    }
+
+    /** DI-07 review: an accessibility service's longer time for a snackbar with an action is kept (TalkBack, time to take action). */
+    @Test fun anAccessibilityServicesLongerTimeIsKept() = withLocale("en") {
+        phone(fontScale = 1f, height = 1600f) {
+            val state = LarmuSnackbarState()
+            var asked: Pair<Long, Boolean>? = null
+            val longer = object : AccessibilityManager {
+                override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean): Long {
+                    asked = originalTimeoutMillis to containsControls
+                    return originalTimeoutMillis + 2_000L
+                }
+            }
+            var result: SnackbarResult? = null
+            val scope = CoroutineScope(Dispatchers.Unconfined)
+            setContent { TestScreen { CompositionLocalProvider(LocalAccessibilityManager provides longer) { LarmuSnackbarHost(state) } } }
+            mainClock.autoAdvance = false
+            scope.launch { result = state.show("Deleted", "Undo") }
+            mainClock.advanceTimeBy(10_500)
+            assertEquals(LarmuSnackbarState.ACTION_MILLIS to true, asked, "asked with the 10 s and its control")
+            assertNull(result, "still up past 10 s")
+            mainClock.advanceTimeBy(1_700)
+            assertEquals(SnackbarResult.DISMISSED, result, "gone at 12 s")
             scope.cancel()
         }
     }

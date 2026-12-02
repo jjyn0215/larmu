@@ -11,6 +11,7 @@ import { useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { useToast } from '../layout/Toaster';
 import { dayBit, hasDay, sameContent, validContent, type Content } from './content';
+import { shownOn } from './once';
 import { APPLY_KIND, useLoad, type AlarmDeviceList } from './data';
 import type { Formats } from './format';
 import { deviceName } from '../devices/deviceName';
@@ -21,12 +22,17 @@ import { useRingHere } from './ringPrefs';
 import { armed, isPersonal } from './ScheduleTable';
 import { StatusLine } from './StatusLine';
 
-/** The peek's working copy: [base] is what it was opened (or last saved/rebased) from, compared on 409. */
+/**
+ * The peek's working copy: [base] is what it was opened (or last saved/rebased) from, compared on 409 — the server's own
+ * values. [start] is what the editor opened with: [base], but off for a one-time alarm whose time went by (shown off, DI-05);
+ * unsaved changes are measured from it and 취소 goes back to it.
+ */
 export interface PeekEdit {
   alarmId: string | null;
   base: Content;
   baseRevision: string | null;
   draft: Content;
+  start: Content;
 }
 
 export interface SchedulePeekProps {
@@ -55,6 +61,8 @@ export interface SchedulePeekProps {
   partBusy: boolean;
   onRingSetup(): void;
   onClose(): void;
+  /** The page's minute clock (a one-time alarm whose time went by shows off from then). */
+  now: number;
   /** Where focus goes on close when the row that opened the peek is gone (SidePeek returnFallback). */
   returnFallback?: () => HTMLElement | null;
 }
@@ -75,12 +83,12 @@ function zones(): string[] {
 
 /** Side peek of one schedule (design web.js peek): edit, on/off, ring here, next rings and devices — all from the server. */
 export function SchedulePeek(props: SchedulePeekProps) {
-  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, onSound, partBusy, onRingSetup, onClose, returnFallback } = props;
+  const { api, userId, alarm, group, edit, f, view, online, saving, ringHere, onDraft, onReset, onSave, onToggleEnabled, onJoin, onRevoke, onSound, partBusy, onRingSetup, onClose, returnFallback, now } = props;
   const t = useT();
   const toast = useToast();
   const d = edit.draft;
   const canEdit = alarm ? alarm.canEdit : true;
-  const dirty = !sameContent(d, edit.base);
+  const dirty = !sameContent(d, edit.start);
   const valid = validContent({ ...d, title: d.title.trim() || t('alarm.default') });
   const nameId = useId();
   const [hour, minute] = d.localTime.split(':').map(Number);
@@ -159,14 +167,14 @@ export function SchedulePeek(props: SchedulePeekProps) {
       {alarm ? (
         <PeekProp icon="users" label={t(isPersonal(alarm) ? 'sw.on' : 'sw.join')}>
           {isPersonal(alarm)
-            ? <Switch checked={alarm.definition.schedule.enabled} disabled={!canEdit || !online} label={`${alarm.definition.title} ${t('sw.on')}`} onChange={onToggleEnabled} />
+            ? <Switch checked={shownOn(alarm, now)} disabled={!canEdit || !online} label={`${alarm.definition.title} ${t('sw.on')}`} onChange={onToggleEnabled} />
             : <Switch checked={participationOf(alarm).optedIn} disabled={!online || partBusy} aria-busy={partBusy || undefined}
                 label={`${alarm.definition.title} ${t('sw.join')}`} onChange={onJoin} />}
         </PeekProp>
       ) : null}
       {alarm && (isPersonal(alarm) || participationOf(alarm).optedIn)
         ? <SoundRow sound={participationOf(alarm).sound ?? SOUND_DEFAULT} disabled={!online || partBusy} onSound={onSound} /> : null}
-      {alarm && ringHere !== 'hidden' ? <RingHereRow userId={userId} alarm={alarm} on={ringHere === 'on'} onSetup={onRingSetup}
+      {alarm && ringHere !== 'hidden' ? <RingHereRow userId={userId} alarm={alarm} on={ringHere === 'on'} now={now} onSetup={onRingSetup}
         onChanged={(v) => toast.show(t(v ? 'wrp.alarmOn' : 'web.wrp.alarmOff'))} /> : null}
       {/* Scopes and remote consent behind “advanced” (design/web-v2 일정 피크): read and turned off here, turned on in the app. */}
       {alarm && !isPersonal(alarm) ? (
@@ -247,13 +255,13 @@ function ConsentRows({ alarm, online, busy, onRevoke }: { alarm: Alarm; online: 
 }
 
 /** Browser-local “ring in this browser” for one alarm (design webring.js peekRingRow). */
-function RingHereRow({ userId, alarm, on, onSetup, onChanged }: { userId: string; alarm: Alarm; on: boolean; onSetup(): void; onChanged(v: boolean): void }) {
+function RingHereRow({ userId, alarm, on, now, onSetup, onChanged }: { userId: string; alarm: Alarm; on: boolean; now: number; onSetup(): void; onChanged(v: boolean): void }) {
   const t = useT();
   const [here, setHere] = useRingHere(userId, alarm.definition.alarmId);
   let value;
   if (!on) {
     value = <span className="pv-row"><span>{t('wrp.peekOff')}</span><Button size="sm" onClick={onSetup}>{t('web.ringTurnOn')}</Button></span>;
-  } else if (!armed(alarm)) {
+  } else if (!armed(alarm, now)) {
     value = <span>{t('wrp.peekNotArmed')}</span>;
   } else {
     value = <Switch checked={here} label={`${alarm.definition.title} ${t('wrp.peekLabel')}`} onChange={(v) => { setHere(v); onChanged(v); }} />;
