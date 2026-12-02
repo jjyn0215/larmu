@@ -213,6 +213,7 @@ val contractLanguages = JsonSlurper().parse(rootProject.file("ui-contract/i18n/l
 val languageDirs = contractLanguages.associate { l -> l["id"] as String to (l["compose"] as List<*>).map { if (it == "") "values" else "values-$it" } }
 val shippedDirs = contractLanguages.filter { it["status"] == "shipped" }.flatMap { languageDirs.getValue(it["id"] as String) }
 val draftsBuilt = providers.gradleProperty("larmu.i18n.drafts").map { it.toBoolean() }.getOrElse(false)
+val staleAllowed = contractLanguages.filter { it["allowStale"] == true }.map { it["id"] as String }
 
 androidComponents {
     onVariants { variant ->
@@ -251,7 +252,9 @@ androidComponents {
                     val packagedDirs = strings.map { it.removePrefix(res).substringBefore('/') }.toSet()
                     check(packagedDirs.containsAll(shippedDirs)) { "${apk.name}: ui-contract strings of shipped languages ($shippedDirs) not all packaged: $strings" }
                     val unshipped = packagedDirs - shippedDirs.toSet()
-                    check(draftsBuilt || unshipped.isEmpty()) { "${apk.name}: strings of unshipped languages packaged: $unshipped" }
+                    // Drafts only in a debug APK built with -Plarmu.i18n.drafts=true; a release never has them, nor allowStale.
+                    check((debug && draftsBuilt) || unshipped.isEmpty()) { "${apk.name}: strings of unshipped languages packaged: $unshipped" }
+                    check(debug || staleAllowed.isEmpty()) { "${apk.name}: languages.json allowStale on $staleAllowed in a release" }
                     check("${res}font/PretendardVariable.ttf" in entries && "${res}files/licenses/Pretendard-OFL.txt" in entries) { "${apk.name}: Pretendard font or its OFL notice missing" }
                     val font = ZipFile(apk).use { zip -> zip.getEntry("${res}font/PretendardVariable.ttf").method }
                     check(font == ZipEntry.STORED) { "${apk.name}: Pretendard is compressed (method $font), it must be stored so it can be mapped" }

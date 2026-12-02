@@ -8,12 +8,16 @@ import app.larmu.ui.contract.LarmuLanguages
  * ui-contract/scripts/languages.mjs; both run ui-contract/i18n/resolve-cases.json.
  *
  * Compose MP resources (1.9.3) pick a directory by the locale's language and region only — there is no script qualifier,
- * and a missing plural category falls back to `other`. So Simplified Chinese is generated as `values-zh` and Traditional as
- * `values-zh-rTW`/`-rHK`/`-rMO`, and the app applies Chinese with a region of its script ([platformTag]).
+ * and a missing plural category falls back to `other`. So Chinese has region directories only (Simplified `values-zh-rCN`/
+ * `-rSG`, Traditional `values-zh-rTW`/`-rHK`/`-rMO`, no region-less `values-zh`), the app applies Chinese with a region of
+ * its script ([platformTag]), and following the system it corrects a tag whose region is the other script's ([followSystem]).
+ * A Chinese tag whose script cannot be told (zh, zh-US) matches no directory and reads en: better English than the wrong
+ * script (review 2026-12-02). zh-Hans and zh-Hant ship together (languages.json check).
  */
 object LanguageTags {
-    /** Chinese regions written in Traditional characters; any other region (or none) reads Simplified. */
+    /** Chinese by region when the tag has no script: Traditional in these, Simplified in [HANS_REGIONS], else unknown. */
     val HANT_REGIONS = setOf("TW", "HK", "MO")
+    val HANS_REGIONS = setOf("CN", "SG", "MY")
 
     data class Tag(val language: String, val script: String, val region: String)
 
@@ -31,14 +35,18 @@ object LanguageTags {
     }
 
     /**
-     * The language ID for a system tag if [available] has it: Chinese by script, else by region (TW, HK, MO Traditional,
-     * anything else Simplified); every other language by its primary subtag (es-419 → es). Null otherwise.
+     * The language ID for a system tag if [available] has it: Chinese by script, else by region ([HANT_REGIONS],
+     * [HANS_REGIONS]; another region or none is unknown); every other language by its primary subtag (es-419 → es).
      */
     fun resolve(tag: String?, available: Collection<String> = LarmuLanguages.ids): String? {
         val (language, script, region) = split(tag)
         if (language.isEmpty()) return null
-        val id = if (language != "zh") language
-        else if (script == "Hant" || (script != "Hans" && region in HANT_REGIONS)) "zh-Hant" else "zh-Hans"
+        val id = when {
+            language != "zh" -> language
+            script == "Hant" || (script.isEmpty() && region in HANT_REGIONS) -> "zh-Hant"
+            script == "Hans" || (script.isEmpty() && region in HANS_REGIONS) -> "zh-Hans"
+            else -> return null
+        }
         return id.takeIf { it in available }
     }
 
@@ -48,14 +56,14 @@ object LanguageTags {
 
     /**
      * The tag the app applies for [id] (Android per-app language, desktop default locale, locales_config.xml with no region).
-     * Chinese carries a region of its script — the system's when it is one, else TW / CN — so Compose resources find the
-     * right directory (a Simplified choice in Taiwan must not read values-zh-rTW). Other languages stay without a region.
+     * Chinese carries one of its script's directory regions — the system's when it is one, else TW / CN — so Compose
+     * resources find it (a Simplified choice in Taiwan must not read values-zh-rTW). Other languages stay without a region.
      */
     fun platformTag(id: String, systemRegion: String?): String {
         val region = systemRegion.orEmpty().uppercase()
         return when (id) {
             "zh-Hant" -> "zh-Hant-" + (region.takeIf { it in HANT_REGIONS } ?: "TW")
-            "zh-Hans" -> "zh-Hans-" + (region.takeIf { it.isNotEmpty() && it !in HANT_REGIONS } ?: "CN")
+            "zh-Hans" -> "zh-Hans-" + (if (region == "SG") "SG" else "CN")
             else -> id
         }
     }
@@ -70,6 +78,19 @@ object LanguageTags {
         return applied.language to (if (id.startsWith("zh-")) applied.region else "")
     }
 
+    /**
+     * Following the system language: the tag to apply instead of [systemTag] so Compose resources (which read the platform's
+     * default locale) find its script's directory — zh-Hans-HK → zh-Hans-CN, zh-Hant-US → zh-Hant-TW — or null when
+     * [systemTag] already finds it: every other language, and a Chinese tag that cannot be told (zh, zh-US: no directory, en).
+     */
+    fun followSystem(systemTag: String?, available: Collection<String> = LarmuLanguages.ids): String? {
+        val id = resolve(systemTag, available)?.takeIf { it.startsWith("zh-") } ?: return null
+        val system = split(systemTag)
+        val qualifiers = resourceQualifiers(systemTag, available)
+        return if (qualifiers == system.language to system.region) null else platformTag(id, system.region)
+    }
+
     /** Whether [tag]'s language sets body text in the system font (CJK, languages.json `font`); time digits stay Pretendard. */
-    fun systemFont(tag: String?): Boolean = resolve(tag)?.let { LarmuLanguages.byId(it)?.systemFont } == true
+    fun systemFont(tag: String?, available: Collection<String> = LarmuLanguages.ids): Boolean =
+        resolve(tag, available)?.let { LarmuLanguages.byId(it)?.systemFont } == true
 }

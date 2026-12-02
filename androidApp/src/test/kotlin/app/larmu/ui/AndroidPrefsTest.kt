@@ -141,4 +141,22 @@ class AndroidPrefsTest {
         locales.applicationLocales = android.os.LocaleList.getEmptyLocaleList()
         assertEquals(null, AppLanguage.system(context))
     }
+
+    /**
+     * What an activity applies (review 2026-12-02): a choice before 13 as its platform tag; following the system, Chinese
+     * corrected to its script's directory region once zh ships (S1: zh is a draft, so nothing), everything else untouched.
+     */
+    @Test fun activitiesApplyTheChoiceOrACorrectedSystemChinese() {
+        val tag = { s: String -> java.util.Locale.forLanguageTag(s) }
+        assertEquals("ko", AppLanguage.tagFor("ko", tag("en-US"), sdk = 30))
+        assertEquals(null, AppLanguage.tagFor("ko", tag("en-US"), sdk = 33), "13+: the system applies the per-app language")
+        assertEquals("zh-Hant-HK", AppLanguage.tagFor("zh-Hant", tag("en-US"), sdk = 30, systemRegion = "HK"))
+        for (system in listOf("ko-KR", "en-US", "ja-JP", "zh-Hans-HK", "zh-Hant-US", "zh")) {
+            val shipsZh = "zh-Hans" in app.larmu.ui.contract.LarmuLanguages.ids
+            val expected = if (!shipsZh) null else app.larmu.ui.text.LanguageTags.followSystem(system)
+            assertEquals(expected, AppLanguage.tagFor(null, tag(system), sdk = 30), system)
+            assertEquals(expected, AppLanguage.tagFor(null, tag(system), sdk = 35), system)
+        }
+        assertEquals(null, AppLanguage.tagFor(null, tag("ko-KR")), "ko as the system has it")
+    }
 }

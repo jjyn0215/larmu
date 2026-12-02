@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error — a plain ES module of the build (scripts/), typed by use here
 import { DOWNLOADS, FREE_ALARM_DEVICES, FREE_WEB_RINGERS, FREE_WEB_SESSIONS, ICON_VERSION, langSwitch, POLICY_PAGES, renderSitePage, SITE_LANGS, SITE_PAGES, SITE_URL } from '../../scripts/site-pages.mjs';
 import { readFileSync } from 'node:fs';
-import { LANGS, language } from '../i18n/languages';
+import { existsSync } from 'node:fs';
+import { LANGS, language, type Lang } from '../i18n/languages';
 import { FREE_PLAN } from '../session/plan';
 
 /* Web v2 step 2: the public site's pages as the build writes them (scripts/site-pages.mjs). */
-type Page = { page: string; lang: 'ko' | 'en'; path: string; file: string };
+type Page = { page: string; lang: Lang; path: string; file: string };
 const pages = SITE_PAGES as Page[];
 const meta = (html: string, attr: string, name: string) => new RegExp(`<meta ${attr}="${name}" content="([^"]*)"`).exec(html)?.[1];
 
@@ -24,7 +25,9 @@ describe('public site pages', () => {
     expect(html).toContain(`hreflang="x-default" href="${SITE_URL}${pages.find((q) => q.page === p.page && q.lang === 'en')!.path}"`);
     expect(meta(html, 'property', 'og:locale')).toBe(language(p.lang).og);
     expect(meta(html, 'property', 'og:url')).toBe(SITE_URL + p.path);
-    expect(meta(html, 'property', 'og:image')).toBe(`${SITE_URL}/site/og-${p.lang}.jpg?v=${ICON_VERSION}`);
+    // The language's own picture when the file exists (ko, en today), else en's.
+    const og = existsSync(new URL(`../../public/site/og-${p.lang}.jpg`, import.meta.url)) ? p.lang : 'en';
+    expect(meta(html, 'property', 'og:image')).toBe(`${SITE_URL}/site/og-${og}.jpg?v=${ICON_VERSION}`);
     expect(html).not.toContain('noindex');
     // Every string filled, nothing inline that the CSP would refuse, nothing of the app.
     expect(html).not.toMatch(/\{\w+\}|\{\{/);

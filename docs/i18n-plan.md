@@ -258,23 +258,45 @@ S1 완료 기준:
 스파이크(2.3의 위험):
 - Compose MP 1.9.3 `components-resources`(바이트코드 확인): 기본 환경은 `Locale.current`의 language와 region만 쓴다. 고르는 순서는 언어+지역 일치 → 지역 없는 언어 → 언어 없는 기본이다.
   복수형은 `items[범주] ?: items[OTHER]`이다. 그래서 없는 범주는 `other`로 간다(`UiContractResourcesTest.aMissingPluralCategoryFallsBackToOther`로 fr 1,000,000을 확인).
-- 결정: zh-Hans는 `values-zh` 하나로 낸다. 2.1의 `zh-rCN`·`zh-rSG` 복제는 지역 없는 디렉터리로 떨어지므로 필요 없다. zh-Hant는 `values-zh-rTW`·`-rHK`·`-rMO`로 낸다.
-  앱은 중국어를 적용할 때 그 문자 체계의 지역을 붙인다(`LanguageTags.platformTag`).
-  - zh-Hant: 시스템 지역이 TW·HK·MO이면 그 지역을, 아니면 TW를 붙인다.
-  - zh-Hans: 시스템 지역이 그 셋이 아니면 그 지역을, 맞으면 CN을 붙인다. 예를 들어 대만에서 간체를 골라도 `zh-Hans-CN`이 된다.
-  - Compose 환경을 직접 주입하는 방법은 lang-flicker 작업(`ProvideResourceLanguage`)이 하고 있다. 거기에 넘길 값은 `LanguageTags.resourceQualifiers(tag)`다. 이 함수는 시스템 설정을 따를 때 `zh-Hans-HK` 같은 태그도 간체로 맞춘다.
+- 결정(리뷰 반려 2026-12-02로 고침, 원칙 “틀린 문자 체계를 보이느니 en”):
+  - 지역 없는 `values-zh`는 두지 않는다. 간체는 `values-zh-rCN`·`-rSG`, 번체는 `values-zh-rTW`·`-rHK`·`-rMO`다.
+    처음 S1에서는 간체를 `values-zh`로 냈었다. 그러면 `zh-US`나 번체 사용자가 지역 일치에 실패했을 때 간체가 보일 수 있었다.
+  - zh-Hans와 zh-Hant는 반드시 함께 shipped다(languages.json 검사, Gradle 생성기).
+  - 해석: script가 있으면 그대로 따른다. 없으면 TW·HK·MO는 번체, CN·SG·MY는 간체, 그 밖(`zh`, `zh-US`)은 판정 불가로 en이다.
+  - 적용 태그(`LanguageTags.platformTag`):
+    - zh-Hant: 시스템 지역이 TW·HK·MO이면 그 지역, 아니면 TW
+    - zh-Hans: SG이면 SG, 아니면 CN(대만에서 간체를 골라도 `zh-Hans-CN`)
+  - 시스템 따르기: lang-flicker는 Compose 환경을 주입하지 않는다(`LocalComposeEnvironment`는 internal). Compose 리소스는 기본 로캘을 읽는다.
+    그래서 Android Activity(`AppLanguage.wrap`, 모든 버전)가 선택이 없을 때 시스템 로캘을 `LanguageTags.followSystem`(내부 `resourceQualifiers`)으로 정규화해 기본 로캘에 적용한다.
+    - `zh-Hans-HK` → `zh-Hans-CN`, `zh-Hant-US` → `zh-Hant-TW`
+    - `zh`, `zh-US`는 그대로 두어 맞는 디렉터리가 없으니 en이다.
+  - lang-flicker 브랜치의 API는 `ProvideAppLanguage(tag, layoutDirection)`(staticCompositionLocalOf, 호출자가 기본 로캘을 먼저 바꾼다)다.
+    병합은 lang-flicker가 master에 먼저 들어간 뒤 이 브랜치가 master를 병합하면서 `AppLanguage.set/shown/system`을 `applied`·`resolve`·`tagFor`로 합친다.
 - 글꼴: ja·zh UI 언어에서 본문은 `FontFamily.Default`이고, `AppTypography.numeralFamily`(시각 숫자, 다이얼 라벨, 워드마크)는 Pretendard로 남긴다. ja·zh가 draft라 화면 시트로는 아직 보지 않았다(S2 ja에서 확인).
 
 계획과 다르게 한 것:
 - `src` 해시는 en 문장만 쓴다(2.2의 “+ko”는 뺐다). ko만 고친 변경이 모든 번역을 낡게 만들지 않게 하려는 것이다.
+  그래서 ko 의미를 바꾸면 en도 함께 고쳐야 번역이 낡음으로 잡힌다. `strings.mjs --check`가 마지막 커밋 대비 ko만 바뀐 키를 경고한다.
 - 낡음 허용은 `--allow-stale=<id>` 대신 `languages.json`의 `allowStale: true`로 둔다. 모든 도구가 같은 값을 보고 커밋에 남는다. 릴리스 전에는 `strings.mjs --check --release`가 거부한다.
 - 언어 목록 표시는 “자국어 이름 + 보조 줄” 대신 시안의 `lang.native.<id>` 한 줄 방식을 언어마다 더했다. ko/en 화면이 그대로다. `lang.<id>`는 그 언어의 이름이다(웹 계정 화면).
 - draft는 리소스에도 넣지 않는다. 디버그 빌드에 자동으로 넣으면 시스템 언어가 ja인 사람에게 반쯤 번역된 화면이 보이기 때문이다.
   - Compose: `-Plarmu.i18n.drafts=true`
   - 웹: `pnpm dev`(`gen-strings --drafts`)와 `/login?lang=<id>`
   - 엔진 `values-<android>`: draft에 있으면 검사 실패
-- 웹 언어 전환: 언어가 둘이면 지금 링크와 버튼을 그대로 쓴다. 셋 이상이면 사이트는 `<details>` 메뉴, 앱의 공개 화면은 `<select>`다.
-- 서버 `Labels`: JDK 17에는 skeleton API(`ofLocalizedPattern`, Java 19+)가 없다.
+- 웹 언어 전환: 언어가 둘이면 지금 링크와 버튼을 그대로 쓴다. 셋 이상이면 사이트는 `<details>` 메뉴(`.site-langs`), 앱의 공개 화면은 `<select>`다.
+- 웹 번들(2.4와 다름): 2.4는 en만 기본 번들에 넣고 나머지를 `import()`로 부르는 구조였다. S1은 ko와 en을 `strings.json` 그대로 번들에 둔다(지금과 같아 ko 첫 화면이 그대로다).
+  - 나머지 언어만 `src/generated/strings/<id>.json`으로 만들어 그 언어를 보일 때 `import()`한다.
+  - 언어를 바꾸는 동안에는 이전 언어를 보인다(다시 마운트하지 않음). 첫 로드만 빈 화면이다.
+  - 청크 로드에 실패하면 en을 보이고 다시 시도한다.
+  - ko+en 원문 약 190KB는 그대로다. 언어마다 사전 하나(약 120~190KB, gzip 전)가 따로 붙는다.
+- 릴리스: 공개 언어의 `allowStale`은 릴리스에서 거부한다.
+  - Gradle 생성기: 요청 태스크에 release·bundle이 있을 때
+  - 릴리스 APK 검사
+  - `strings.mjs --check --release`
+  - 웹 `LARMU_RELEASE=1 pnpm -C web build`
+  - 웹 build는 공개 언어의 누락·낡음이 있으면 실패한다(`gen-strings`가 `checkLanguages`를 돌림).
+- 서버 `Labels`: 단어는 UI 언어(투영 쿼리 `uiLanguage`, 없으면 계정 값), 형식·지역은 `formatLocale`이다(웹 `intlLocale`과 같은 규칙).
+  JDK 17에는 skeleton API(`ofLocalizedPattern`, Java 19+)가 없다.
   - 로캘의 짧은 시각 패턴에 `a`가 있으면 그 위치를 쓴다.
   - 없으면 ko·ja·zh는 `ah:mm`, 나머지는 `h:mm a`다.
 

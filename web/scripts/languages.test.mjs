@@ -1,14 +1,16 @@
 // Translation files and the language list (docs/i18n-plan.md 2.1–2.2): ui-contract/scripts/strings.mjs rules, the resolution
 // table shared with Kotlin (resolve-cases.json) and the web's generated dictionaries.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import strings from '../../ui-contract/i18n/strings.json' with { type: 'json' };
 import languages from '../../ui-contract/i18n/languages.json' with { type: 'json' };
 import cases from '../../ui-contract/i18n/resolve-cases.json' with { type: 'json' };
-import { pickLanguage, platformTag, resolveLanguage, resourceQualifiers, serializeLanguages, validateLanguages } from '../../ui-contract/scripts/languages.mjs';
-import { checkLanguages, checkTranslation, serializeL10n, sourceHash, withFallback } from '../../ui-contract/scripts/strings.mjs';
-import { dictionaries } from './gen-strings.mjs';
+import { followSystem, pickLanguage, platformTag, resolveLanguage, resourceQualifiers, serializeLanguages, validateLanguages } from '../../ui-contract/scripts/languages.mjs';
+import { checkAndroid, checkLanguages, checkTranslation, koOnlyChanges, serializeL10n, sourceHash, withFallback } from '../../ui-contract/scripts/strings.mjs';
+import { checkContract, dictionaries } from './gen-strings.mjs';
 
 const fr = languages.find((l) => l.id === 'fr');
 const ja = languages.find((l) => l.id === 'ja');
@@ -31,6 +33,67 @@ test('resolve-cases.json: the same answers as shared/ui LanguageTags', () => {
   for (const g of cases.pick) for (const [preferred, id] of g.cases) assert.equal(pickLanguage(preferred, g.available), id, preferred.join());
   for (const [id, region, tag] of cases.platform) assert.equal(platformTag(id, region), tag, `${id} ${region}`);
   for (const g of cases.qualifiers) for (const [tag, language, region] of g.cases) assert.deepEqual(resourceQualifiers(tag, g.available), { language, region }, tag);
+  for (const g of cases.followSystem) for (const [tag, applied] of g.cases) assert.equal(followSystem(tag, g.available), applied, tag);
+});
+
+test('Chinese: region directories only, and both scripts ship together', () => {
+  const broken = structuredClone(languages);
+  broken.find((l) => l.id === 'zh-Hans').status = 'shipped';
+  assert.ok(validateLanguages(broken).some((p) => p.includes('zh-Hans and zh-Hant must have the same status')));
+  broken.find((l) => l.id === 'zh-Hant').status = 'shipped';
+  assert.ok(!validateLanguages(broken).some((p) => p.includes('same status')));
+  broken.find((l) => l.id === 'zh-Hans').compose = ['zh'];
+  assert.ok(validateLanguages(broken).some((p) => p.includes('carry a region')));
+});
+
+/** A copy of the repository's contract (and a res directory) to change in a test. */
+function scratch(change) {
+  const dir = mkdtempSync(join(tmpdir(), 'larmu-i18n-'));
+  cpSync(new URL('../../ui-contract/i18n', import.meta.url), join(dir, 'ui-contract/i18n'), { recursive: true });
+  const list = structuredClone(languages);
+  change(list, dir);
+  writeFileSync(join(dir, 'ui-contract/i18n/languages.json'), serializeLanguages(list));
+  return { dir, base: dir + '/', done: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('a shipped language with gaps fails; allowStale lets it through as a warning, never in a release', () => {
+  const s = scratch((list) => { list.find((l) => l.id === 'fr').status = 'shipped'; });
+  try {
+    const plain = checkLanguages(strings, { base: s.base });
+    assert.ok(plain.problems.some((p) => p.includes('fr.json: shipped with')), plain.problems.join('\n'));
+  } finally { s.done(); }
+  const allowed = scratch((list) => Object.assign(list.find((l) => l.id === 'fr'), { status: 'shipped', allowStale: true }));
+  try {
+    const dev = checkLanguages(strings, { base: allowed.base });
+    assert.ok(!dev.problems.some((p) => p.includes('fr')), dev.problems.join('\n'));
+    assert.ok(dev.warnings.some((w) => w.includes('allowed by languages.json allowStale')));
+    const release = checkLanguages(strings, { base: allowed.base, release: true });
+    assert.ok(release.problems.some((p) => p.includes('allowStale must be gone before a release')), release.problems.join('\n'));
+  } finally { allowed.done(); }
+});
+
+test('engine strings and the per-app language list follow the shipped languages', () => {
+  const res = mkdtempSync(join(tmpdir(), 'larmu-res-'));
+  const xml = (names) => `<resources>${names.map((n) => `<string name="${n}">x</string>`).join('')}<string name="app_name" translatable="false">Larmu</string></resources>`;
+  try {
+    for (const [d, body] of [['values', xml(['a', 'b'])], ['values-ko', xml(['a'])], ['values-ja', xml(['a', 'b'])]]) {
+      mkdirSync(join(res, d), { recursive: true });
+      writeFileSync(join(res, d, 'strings.xml'), body);
+    }
+    mkdirSync(join(res, 'xml'));
+    writeFileSync(join(res, 'xml/locales_config.xml'), '<locale-config><locale android:name="ko" /><locale android:name="en" /><locale android:name="ja" /></locale-config>');
+    const problems = checkAndroid(languages, res + '/');
+    assert.ok(problems.some((p) => p.includes('values-ko/strings.xml: names differ') && p.includes('missing b')), problems.join('\n'));
+    assert.ok(problems.some((p) => p.includes('values-ja: ja is draft')), problems.join('\n'));
+    assert.ok(problems.some((p) => p.includes('locales_config.xml: lists en,ja,ko')), problems.join('\n'));
+    assert.deepEqual(checkAndroid(languages, new URL('../../androidApp/src/main/res/', import.meta.url).pathname), []);
+  } finally { rmSync(res, { recursive: true, force: true }); }
+});
+
+test('a ko-only change is reported: translations made from en stay fresh unless en changes too', () => {
+  const after = { ...strings, 'set.lang': { ko: '표시 언어', en: strings['set.lang'].en }, 'set.week': { ko: strings['set.week'].ko, en: 'Week' } };
+  assert.deepEqual(koOnlyChanges(strings, after), ['set.lang']);
+  assert.deepEqual(koOnlyChanges(null, after), []);
 });
 
 test('the repository: no problem, drafts only warn (an empty ja.json is 0 shown)', () => {
@@ -74,6 +137,11 @@ test('copy rules warn: a middle dot the en text does not have, a much longer tex
   const w = checkTranslation(strings, fr, { [long]: entry(long, 'x'.repeat(strings[long].en.length * 2)) }).warnings;
   assert.ok(w.some((x) => x.includes('over 1.4×')), w.join('\n'));
   assert.equal(serializeL10n({ b: { t: 'B', src: 'abcdef01' }, a: { t: 'A', src: '01234567' } }), '{\n  "a": { "t": "A", "src": "01234567" },\n  "b": { "t": "B", "src": "abcdef01" }\n}\n');
+});
+
+test('the web build runs the language checks: it passes here, and a release refuses allowStale', () => {
+  checkContract();
+  checkContract({ release: true });
 });
 
 test('the web dictionaries: shipped languages only, drafts on request, en everywhere a draft has nothing', () => {

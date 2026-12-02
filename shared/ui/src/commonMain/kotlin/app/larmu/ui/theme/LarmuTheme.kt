@@ -82,9 +82,8 @@ fun LarmuTheme(
     val live = remember(skyColors) { LiveColors(skyColors) }
     val colors = remember(theme, blur) { appColors(theme, blur) }
     val glass = remember(blur, capability) { GlassState(blur, capability) }
-    // CJK UI languages (languages.json font "system"): text in the system font, which has their characters; numerals stay.
-    val systemFont = LanguageTags.systemFont(Locale.current.toLanguageTag())
-    val typography = remember(fontFamily, systemFont) { AppTypography(if (systemFont) FontFamily.Default else fontFamily, numeralFamily = fontFamily) }
+    val tag = Locale.current.toLanguageTag()
+    val typography = remember(fontFamily, tag) { typographyFor(fontFamily, tag) }
     val selection = remember(colors.accent) { TextSelectionColors(handleColor = colors.accent, backgroundColor = colors.accent.copy(alpha = 0.4f)) }
     CompositionLocalProvider(
         LocalAppColors provides colors,
@@ -98,6 +97,13 @@ fun LarmuTheme(
         content = content,
     )
 }
+
+/**
+ * The type for the UI language [tag]: CJK languages (languages.json font "system") set text in the system font, which has
+ * their characters and glyph forms; numerals, dial labels and the wordmark stay [fontFamily] (Pretendard).
+ */
+fun typographyFor(fontFamily: FontFamily, tag: String?, available: Collection<String> = app.larmu.ui.contract.LarmuLanguages.ids): AppTypography =
+    AppTypography(if (LanguageTags.systemFont(tag, available)) FontFamily.Default else fontFamily, numeralFamily = fontFamily)
 
 /** The animated sky as state (not read here, so the theme itself does not recompose per frame). */
 @Composable

@@ -65,15 +65,26 @@ const dictionaries = new Map<Lang, Record<string, string>>();
 /** Whether [lang]'s strings are here: ko and en always, another language once [loadLang] has brought it. */
 export const isLoaded = (lang: Lang): boolean => lang === 'ko' || lang === 'en' || dictionaries.has(lang);
 
-/** Brings [lang]'s dictionary (a language without one — not generated in this build — shows in English). */
+/**
+ * Brings [lang]'s dictionary (a language without one — not generated in this build — shows in English). A chunk that fails to
+ * load (offline, a deploy replaced it) rejects and is not remembered, so a later call tries again.
+ */
 export async function loadLang(lang: Lang): Promise<void> {
   if (isLoaded(lang)) return;
-  const load = loaders[`../generated/strings/${lang}.json`];
+  const load = loaderFor(lang);
   dictionaries.set(lang, load ? (await load()).default : {});
 }
+
+type Loader = () => Promise<{ default: Record<string, string> }>;
+let loaderFor = (lang: Lang): Loader | undefined => loaders[`../generated/strings/${lang}.json`];
 
 /** Tests: a dictionary as the generator would write it. */
 export const setDictionaryForTest = (lang: Lang, dictionary: Record<string, string> | null) => {
   if (dictionary) dictionaries.set(lang, dictionary);
   else dictionaries.delete(lang);
+};
+
+/** Tests: how a language's chunk loads (null: the generated ones). */
+export const setLoaderForTest = (load: ((lang: Lang) => Loader | undefined) | null) => {
+  loaderFor = load ?? ((lang: Lang): Loader | undefined => loaders[`../generated/strings/${lang}.json`]);
 };

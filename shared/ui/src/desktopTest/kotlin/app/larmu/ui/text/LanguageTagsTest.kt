@@ -1,6 +1,8 @@
 package app.larmu.ui.text
 
+import androidx.compose.ui.text.font.FontFamily
 import app.larmu.ui.contract.LarmuLanguages
+import app.larmu.ui.theme.typographyFor
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -38,7 +40,12 @@ class LanguageTagsTest {
             val (tag, language, region) = case.jsonArray.map { it.jsonPrimitive.content }
             assertEquals(language to region, LanguageTags.resourceQualifiers(tag, group.available()), "qualifiers $tag"); n++
         }
-        assertTrue(n > 60, "only $n cases ran")
+        for (group in groups("followSystem")) for (case in group.getValue("cases").jsonArray) {
+            val tag = case.jsonArray[0].jsonPrimitive.content
+            val expected = case.jsonArray[1].takeUnless { it is JsonNull }?.jsonPrimitive?.content
+            assertEquals(expected, LanguageTags.followSystem(tag, group.available()), "followSystem $tag"); n++
+        }
+        assertTrue(n > 90, "only $n cases ran")
     }
 
     @Test fun generatedListFollowsLanguagesJson() {
@@ -52,10 +59,23 @@ class LanguageTagsTest {
         assertEquals(listOf("ko", "en"), LarmuLanguages.ids.take(2))
     }
 
-    @Test fun onlyChineseTakesARegionAndTheSystemFont() {
+    @Test fun onlyChineseTakesARegionAndCjkTheSystemFont() {
         assertEquals(false, LanguageTags.systemFont("ko-KR"))
         assertEquals(false, LanguageTags.systemFont("en-US"))
         assertEquals(false, LanguageTags.systemFont("pt-BR"))
         for (l in LarmuLanguages.all) if (!l.id.startsWith("zh-")) assertEquals(l.id, LanguageTags.platformTag(l.id, "US"))
+        // The system-font path (ja and zh are drafts here, so the list is given): text in the system font, numerals Pretendard.
+        val all = LarmuLanguages.all.map { it.id }
+        for (tag in listOf("ja-JP", "zh-TW", "zh-Hans-CN")) assertEquals(true, LanguageTags.systemFont(tag, all), tag)
+        assertEquals(false, LanguageTags.systemFont("zh", all)) // cannot be told: en, Pretendard
+        val pretendard = FontFamily.SansSerif // stands for the app's Pretendard family
+        val ja = typographyFor(pretendard, "ja-JP", all)
+        assertEquals(FontFamily.Default, ja.fontFamily)
+        assertEquals(FontFamily.Default, ja.body.fontFamily)
+        assertEquals(pretendard, ja.numeralFamily)
+        val ko = typographyFor(pretendard, "ko-KR", all)
+        assertEquals(pretendard, ko.fontFamily)
+        assertEquals(pretendard, ko.numeralFamily)
+        if (!LarmuLanguages.DRAFTS) assertEquals(pretendard, typographyFor(pretendard, "ja-JP").fontFamily, "ja not offered in this build: en, Pretendard")
     }
 }

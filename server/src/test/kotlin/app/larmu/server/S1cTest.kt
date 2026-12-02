@@ -137,7 +137,7 @@ class S1cTest {
                 "startDate":"2026-10-30"}}""").expect(Created).json["definition"]!!.jsonObject["alarmId"]!!.jsonPrimitive.content
             val web = ringingWeb("ann")
             // America/New_York leaves DST on 2026-11-01: 07:00 is 11:00Z before and 12:00Z after (hand-computed).
-            val plan = web.ringPlan("?from=2026-10-31T00:00:00Z&to=2026-11-03T00:00:00Z&displayZoneId=America/New_York&formatLocale=en-US&hourCycle=H12")
+            val plan = web.ringPlan("?from=2026-10-31T00:00:00Z&to=2026-11-03T00:00:00Z&displayZoneId=America/New_York&formatLocale=en-US&hourCycle=H12&uiLanguage=en")
             assertEquals(listOf("2026-10-31T11:00:00Z", "2026-11-01T12:00:00Z", "2026-11-02T12:00:00Z").map(Instant::parse), plan.items.map { it.plannedAt })
             assertTrue(plan.items.all { it.alarmId == ny && "7:00 AM" in it.localLabel }, plan.items.map { it.localLabel }.toString())
             // At most 7 days, never backwards, well-formed instants.

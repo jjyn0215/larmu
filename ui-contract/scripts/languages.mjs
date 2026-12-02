@@ -9,8 +9,12 @@ export const STATUSES = ['draft', 'shipped'];
 export const CLDR_PLURALS = ['zero', 'one', 'two', 'few', 'many', 'other'];
 export const FONTS = ['pretendard', 'system'];
 export const MONTHS = ['long', 'short'];
-/** Chinese regions written in Traditional characters; any other region (or none) reads Simplified. */
+/**
+ * Chinese by region when the tag has no script: Traditional in TW, HK, MO; Simplified in CN, SG, MY. Any other Chinese tag
+ * (zh, zh-US) cannot be told and reads en — better English than the wrong script (review 2026-12-02).
+ */
 export const HANT_REGIONS = ['TW', 'HK', 'MO'];
+export const HANS_REGIONS = ['CN', 'SG', 'MY'];
 const FIELDS = ['id', 'native', 'status', 'plural', 'android', 'compose', 'site', 'og', 'font', 'month'];
 
 /** Canonical text: one language per line in list order, fields in [FIELDS] order. */
@@ -42,6 +46,8 @@ export function validateLanguages(list) {
     if (typeof l.og !== 'string' || !/^[a-z]{2}_[A-Z]{2}$/.test(l.og)) problems.push(`${where}: og must look like ko_KR`);
     if (l.allowStale !== undefined && (l.allowStale !== true || l.status !== 'shipped')) problems.push(`${where}: allowStale is only true on a shipped language`);
     if (!Array.isArray(l.compose) || !l.compose.length) problems.push(`${where}: compose directories missing`);
+    // Compose MP has no script qualifier: a region-less values-zh would show one script to the other script's readers.
+    if (String(id).includes('-') && (l.compose ?? []).some((d) => !d.includes('-r'))) problems.push(`${where}: a script language's Compose directories carry a region (values-zh-rTW…)`);
     for (const d of l.compose ?? []) {
       if (d !== '' && !/^[a-z]{2,3}(-r[A-Z]{2})?$/.test(d)) problems.push(`${where}: compose directory values-${d} is not a Compose MP language(-region) qualifier`);
       if (compose.has(d)) problems.push(`${where}: compose directory values${d && '-' + d} also used by ${compose.get(d)}`);
@@ -57,6 +63,13 @@ export function validateLanguages(list) {
   for (const base of ['ko', 'en']) {
     const l = list.find((x) => x?.id === base);
     if (!l || l.status !== 'shipped') problems.push(`${LANGUAGES}: ${base} must be listed and shipped (strings.json holds ko/en)`);
+  }
+  // Languages of one primary language (zh-Hans, zh-Hant) ship together: one shipped alone would show its script to the
+  // other's readers wherever the region does not tell them apart.
+  const byPrimary = new Map();
+  for (const l of list) byPrimary.set(String(l?.id).split('-')[0], [...(byPrimary.get(String(l?.id).split('-')[0]) ?? []), l]);
+  for (const [primary, group] of byPrimary) {
+    if (group.length > 1 && new Set(group.map((l) => l.status)).size > 1) problems.push(`${LANGUAGES}: ${group.map((l) => l.id).join(' and ')} must have the same status (${primary} ships as one)`);
   }
   const en = list.find((x) => x?.id === 'en');
   if (en && (en.android !== '' || !en.compose?.includes(''))) problems.push(`${LANGUAGES}: en is the default resources (android "", compose "")`);
@@ -84,8 +97,11 @@ export function resolveLanguage(tag, available) {
   const { language, script, region } = splitTag(tag);
   if (!language) return null;
   let id = language;
-  if (language === 'zh') id = script === 'Hant' || (script !== 'Hans' && HANT_REGIONS.includes(region)) ? 'zh-Hant' : 'zh-Hans';
-  return available.includes(id) ? id : null;
+  if (language === 'zh') {
+    id = script === 'Hant' || (!script && HANT_REGIONS.includes(region)) ? 'zh-Hant'
+      : script === 'Hans' || (!script && HANS_REGIONS.includes(region)) ? 'zh-Hans' : null;
+  }
+  return id && available.includes(id) ? id : null;
 }
 
 /** The first preference [available] has, else en (the default resources). */
@@ -99,13 +115,14 @@ export function pickLanguage(preferred, available) {
 
 /**
  * The tag the app applies for [id] (Android per-app language, desktop default locale). Compose MP resources pick by language
- * and region only (no script), so Chinese carries a region of its script: the system's when it is one, else TW / CN.
+ * and region only (no script), and Chinese has only region directories (Simplified values-zh-rCN/-rSG, Traditional
+ * values-zh-rTW/-rHK/-rMO), so Chinese carries one of its script's regions: the system's when it is one, else CN / TW.
  * Other languages stay without a region, as before.
  */
 export function platformTag(id, systemRegion) {
   const region = String(systemRegion ?? '').toUpperCase();
   if (id === 'zh-Hant') return `zh-Hant-${HANT_REGIONS.includes(region) ? region : 'TW'}`;
-  if (id === 'zh-Hans') return `zh-Hans-${region && !HANT_REGIONS.includes(region) ? region : 'CN'}`;
+  if (id === 'zh-Hans') return `zh-Hans-${region === 'SG' ? 'SG' : 'CN'}`;
   return id;
 }
 
@@ -115,4 +132,17 @@ export function resourceQualifiers(tag, available) {
   const id = resolveLanguage(tag, available) ?? 'en';
   const applied = splitTag(platformTag(id, region));
   return { language: applied.language, region: id.startsWith('zh-') ? applied.region : '' };
+}
+
+/**
+ * Following the system language: the tag to apply instead of [systemTag] so Compose resources find its script's directory
+ * (zh-Hans-HK → zh-Hans-CN, zh-Hant-US → zh-Hant-TW), or null when [systemTag] already finds it — every other language, and a
+ * Chinese tag that cannot be told (zh, zh-US), which matches no directory and reads en.
+ */
+export function followSystem(systemTag, available) {
+  const id = resolveLanguage(systemTag, available);
+  if (!id || !id.startsWith('zh-')) return null;
+  const system = splitTag(systemTag);
+  const { language, region } = resourceQualifiers(systemTag, available);
+  return language === system.language && region === system.region ? null : platformTag(id, system.region);
 }

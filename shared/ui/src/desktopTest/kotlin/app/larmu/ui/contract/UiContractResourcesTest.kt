@@ -66,11 +66,15 @@ class UiContractResourcesTest {
         return en.mapValues { (k, v) -> fresh[k] ?: v }
     }
 
-    @Test fun everyOfferedLanguageResolvesItsStringsOrEnglish() = runBlocking {
+    @Test fun everyLanguageResolvesItsStringsOrEnglish() = runBlocking {
         val en = strings("en")
-        for (language in LarmuLanguages.offered.filter { it.id != "ko" && it.id != "en" }) {
+        // Every translated language: an offered one shows its fresh translations and en for the rest; one not packaged
+        // (a draft) shows en throughout — the platform falls back to values/.
+        val translated = LarmuLanguages.all.filter { it.id != "ko" && it.id != "en" }
+        assertEquals(6, translated.size)
+        for (language in translated) {
             val env = environment(LanguageTags.platformTag(language.id, ""))
-            val expected = shown(language)
+            val expected = if (language in LarmuLanguages.offered) shown(language) else en
             for ((key, value) in expected) {
                 if (key.endsWith(".one")) continue
                 val name = key.replace('.', '_').replace('-', '_')
@@ -85,11 +89,13 @@ class UiContractResourcesTest {
 
     @Test fun draftLanguagesAreNotPackaged() {
         // A packaged draft would show to everyone whose system language it is (docs/i18n-plan.md 2.1 status).
-        val dirs = mapOf("ja" to listOf("ja"), "zh-Hans" to listOf("zh"), "zh-Hant" to listOf("zh-rTW", "zh-rHK", "zh-rMO"), "es" to listOf("es"), "de" to listOf("de"), "fr" to listOf("fr"))
-        for (language in LarmuLanguages.all.filter { it.id in dirs && it !in LarmuLanguages.offered }) for (dir in dirs.getValue(language.id)) {
-            val packaged = javaClass.classLoader.getResource("composeResources/app.larmu.ui.resources/values-$dir/strings.commonMain.cvr")
-            assertEquals(null, packaged, "draft ${language.id} packaged as values-$dir")
+        for (language in LarmuLanguages.all.filter { it !in LarmuLanguages.offered }) for (dir in language.resourceDirs) {
+            val packaged = javaClass.classLoader.getResource("composeResources/app.larmu.ui.resources/$dir/strings.commonMain.cvr")
+            assertEquals(null, packaged, "draft ${language.id} packaged as $dir")
         }
+        // Chinese has region directories only: a region-less values-zh would show one script to the other's readers.
+        assertEquals(listOf("values-zh-rCN", "values-zh-rSG"), LarmuLanguages.byId("zh-Hans")?.resourceDirs)
+        assertEquals(listOf("values-zh-rTW", "values-zh-rHK", "values-zh-rMO"), LarmuLanguages.byId("zh-Hant")?.resourceDirs)
         assertNotNull(javaClass.classLoader.getResource("composeResources/app.larmu.ui.resources/values-ko/strings.commonMain.cvr"), "values-ko is where this test looks")
     }
 

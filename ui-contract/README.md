@@ -52,16 +52,28 @@ ko/en은 위 절차 그대로 `strings.json`에서만 쓴다(키 추가·en 문�
    `pnpm -C web dev`의 `/login?lang=<id>`로 한다. `shipped`로 바꾸는 커밋 하나가 “언어 공개”다.
 2. 번역 한 줄: `"key": { "t": "訳文", "src": "<sourceHash(en)>" }`. `src`는 번역할 때의 en 문장 해시라 en이 바뀌면 그 키는 낡음(stale)이 되고 en으로 보인다.
    `node ui-contract/scripts/strings.mjs --format`이 정렬·한 줄 형식으로 다시 쓴다.
+   **ko 문장의 의미를 바꾸면 en도 함께 고친다.** 번역은 en에서 만들므로 ko만 바뀌면 모든 번역이 그대로 “최신”으로 남는다.
+   표현만 다듬은 경우는 en을 두어도 된다. `--check`는 마지막 커밋 대비 ko만 바뀌고 en이 그대로인 키를 경고한다.
 3. 검사(`strings.mjs --check`, Gradle 생성기 공통): 알 수 없는 키, 형식, 자리표시자 이름 집합(en 기준), `{app}`, 짝 없는 중괄호, 리터럴 `%N$s`, 그 언어에 없는 복수형(ja·zh에 `.one`)은 언제나 실패.
    draft는 누락·낡음을 개수로만 알린다(`ja (draft): 0/1620 shown`). shipped는 누락·낡음이 하나라도 있으면 실패한다. en 문장을 고치면서 공개 언어를 바로 다시 번역할 수 없으면
-   그 언어에 `"allowStale": true`를 두고(그동안 그 키는 en), 릴리스 전에 지운다(`strings.mjs --check --release`가 거부).
+   그 언어에 `"allowStale": true`를 두고(그동안 그 키는 en), 릴리스 전에 지운다. 릴리스에서는 아래가 모두 거부한다.
+   - `strings.mjs --check --release`
+   - Gradle 생성기(요청 태스크에 release·bundle이 있을 때)
+   - 릴리스 APK 검사
+   - 웹 `LARMU_RELEASE=1 pnpm -C web build`
+
+   웹 build는 `gen-strings`가 같은 검사를 돌린다. 공개 언어의 누락·낡음이 있으면 실패한다.
 4. 복수형: 그 언어의 범주(`plural`)가 다 있을 때만 보인다(fr의 `tg.kicker`는 `tg.kicker`와 `tg.kicker.one`이 둘 다 최신일 때만, 아니면 둘 다 en). `many`(fr·es 백만 단위)는 우리 수량에
    나오지 않아 두지 않는다. Compose MP는 없는 범주를 `other`로 고른다(UiContractResourcesTest).
 5. 언어 이름: 언어마다 `lang.<id>`(그 언어의 이름, 계정 화면)와 `lang.native.<id>`(언어 목록 한 줄: 자국어 이름 + 괄호 안에 UI 언어로 쓴 이름, 그 언어 자신은 이름만)가 strings.json에 있어야 한다.
    번역 파일에서 자기 언어의 `lang.native.<id>`는 자국어 이름만 쓴다(`日本語`).
 6. 엔진 문자열(`androidApp/src/main/res/values-<android>/strings.xml`, 알림·울림 Activity 26개)은 공개 커밋에서 더한다. draft인데 디렉터리가 있으면 검사가 실패한다(시스템 언어가 그 언어인 사람에게 바로 보이므로).
    공개 언어는 `values/`와 같은 이름을 모두 가져야 한다(`app_name`처럼 `translatable="false"`는 제외). `xml/locales_config.xml`은 공개 언어의 적용 태그(`LanguageTags.platformTag(id, "")`, 예: `zh-Hant-TW`)다.
-7. 중국어: Compose MP 리소스에 script 한정자가 없어 zh-Hans는 `values-zh`, zh-Hant는 `values-zh-rTW`·`-rHK`·`-rMO`로 나간다. 앱은 중국어를 그 문자 체계의 지역을 붙여 적용한다.
+7. 중국어(원칙: 틀린 문자 체계를 보이느니 en): Compose MP 리소스에 script 한정자가 없다.
+   - 디렉터리: zh-Hans는 `values-zh-rCN`·`-rSG`, zh-Hant는 `values-zh-rTW`·`-rHK`·`-rMO`이고, 지역 없는 `values-zh`는 없다.
+   - 두 언어는 반드시 함께 공개한다(검사가 강제).
+   - 앱 적용: 앱은 중국어를 그 문자 체계의 지역을 붙여 적용한다(`platformTag`). 시스템을 따를 때도 다른 문자 체계의 지역을 고친다(`followSystem`: `zh-Hans-HK` → `zh-Hans-CN`).
+   - 판정 불가: 문자 체계를 알 수 없는 `zh`·`zh-US`는 en이다.
 8. 공개 사이트: 공개 언어마다 랜딩과 지원 페이지(`<id>/index.html`, `<id>/support/index.html` 진입 파일을 더한다, `site.test.ts`가 검사). 약관·개인정보처리방침은 번역하지 않고 en으로 연결한다(사용자 결정).
 
 ### 언어별 문구 규칙

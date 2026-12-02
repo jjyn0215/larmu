@@ -81,7 +81,7 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
       const list = cur && cur.from === loadedAlarms ? cur.list : loadedAlarms;
       return { from: loadedAlarms, list: [...list.filter((x) => x.definition.alarmId !== a.definition.alarmId), a].sort(order) };
     });
-  }, [loadedAlarms]);
+  }, [loadedAlarms, order]);
   const groups = useMemo(() => new Map((data.groups.status === 'ok' ? data.groups.value : []).map((g) => [g.groupId, g])), [data.groups]);
   const next = useMemo(() => nextByAlarm(data.plan.status === 'ok' ? data.plan.value : undefined, now), [data.plan, now]);
   const ids = useMemo(() => (alarms ?? []).map((a) => a.definition.alarmId), [alarms]);

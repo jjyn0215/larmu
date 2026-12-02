@@ -108,11 +108,23 @@ object AppLanguage {
      */
     fun applied(id: String): String = LanguageTags.platformTag(id, Resources.getSystem().configuration.locales[0].country)
 
-    /** Before Android 13: the activity's resources and the process default in the chosen language. */
+    /**
+     * The tag an activity applies over [current] (its configuration's locale), or null to keep it. A choice before Android 13:
+     * that language as [applied] (13+ the system applies the per-app language, already a platform tag). Following the system
+     * (no choice), every version: Chinese whose region is the other script's or none becomes its script's region
+     * ([LanguageTags.followSystem]: zh-Hans-HK → zh-Hans-CN), since Compose resources read the default locale's language and
+     * region only. Anything else stays as the system has it.
+     */
+    fun tagFor(chosen: String?, current: Locale, sdk: Int = Build.VERSION.SDK_INT, systemRegion: String = current.country): String? = when {
+        chosen != null -> if (sdk >= 33) null else LanguageTags.platformTag(chosen, systemRegion)
+        else -> LanguageTags.followSystem(current.toLanguageTag())
+    }
+
+    /** The activity's resources and the process default (what Compose resources read) in [tagFor]'s language, if any. */
     fun wrap(base: Context): Context {
-        if (Build.VERSION.SDK_INT >= 33) return base
-        val tag = AndroidPrefs.read(base).language ?: return base
-        val locale = Locale.forLanguageTag(applied(tag))
+        val current = base.resources.configuration.locales[0]
+        val tag = tagFor(AndroidPrefs.read(base).language, current, systemRegion = Resources.getSystem().configuration.locales[0].country) ?: return base
+        val locale = Locale.forLanguageTag(tag)
         Locale.setDefault(locale)
         val config = Configuration(base.resources.configuration).apply { setLocale(locale) }
         return base.createConfigurationContext(config)

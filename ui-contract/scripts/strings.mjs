@@ -8,6 +8,7 @@
 //                                                   + languages.json + translation files (coverage per language)
 //   node ui-contract/scripts/strings.mjs --check --release   also fails when a shipped language allows stale keys
 //   node ui-contract/scripts/strings.mjs --format   rewrite in the canonical layout (sorted, one line per key), then check
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -191,6 +192,23 @@ export function withFallback(strings, fresh, entries) {
   return Object.fromEntries(Object.keys(strings).sort().map((k) => [k, fresh.has(k) ? entries[k].t : strings[k].en]));
 }
 
+/**
+ * Keys whose ko text changed while en did not, [before] → [after]. Translations are made from en (`src` is its hash), so such
+ * a change leaves every translation “fresh”: when the meaning changed, en must change too (ui-contract/README 번역 2).
+ */
+export function koOnlyChanges(before, after) {
+  return Object.keys(after).filter((k) => before?.[k] && before[k].ko !== after[k].ko && before[k].en === after[k].en);
+}
+
+/** strings.json as last committed (git HEAD), or null outside a repository. */
+function committedStrings() {
+  try {
+    return JSON.parse(execFileSync('git', ['show', `HEAD:${STRINGS}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 << 20 }));
+  } catch {
+    return null;
+  }
+}
+
 /** Each language's `lang.<id>` (its name in the UI language) and `lang.native.<id>` (native name, then that name) exist. */
 export function checkLanguageNames(strings, languages) {
   const problems = [];
@@ -212,7 +230,8 @@ const engineNames = (xml) => [...xml.matchAll(/<(?:string|plurals|string-array)\
  * every shipped language has the engine strings and is listed; a draft has neither — a values directory would already show
  * to everyone whose system language it is.
  */
-export function checkAndroid(languages) {
+export function checkAndroid(languages, resDir = res) {
+  const res = resDir;
   if (!existsSync(res)) return [];
   const problems = [];
   const base = existsSync(`${res}values/strings.xml`) ? engineNames(readFileSync(`${res}values/strings.xml`, 'utf8')) : [];
@@ -238,7 +257,8 @@ export function checkAndroid(languages) {
 }
 
 /** Reads languages.json and every translation file; returns problems, warnings and one coverage line per translated language. */
-export function checkLanguages(strings, { release = false, format = false } = {}) {
+export function checkLanguages(strings, { release = false, format = false, base = root } = {}) {
+  const root = base; // tests point it at a copy of the repository's ui-contract and androidApp res
   const problems = [], warnings = [], coverage = [];
   const text = readFileSync(root + LANGUAGES, 'utf8');
   const languages = JSON.parse(text);
@@ -272,7 +292,7 @@ export function checkLanguages(strings, { release = false, format = false } = {}
     }
     if (l.allowStale && release) problems.push(`${LANGUAGES} ${l.id}: allowStale must be gone before a release`);
   }
-  problems.push(...checkAndroid(languages));
+  problems.push(...checkAndroid(languages, `${root}androidApp/src/main/res/`));
   return { problems, warnings, coverage, languages };
 }
 
@@ -297,6 +317,11 @@ function main() {
   const languages = checkLanguages(strings, { release: args.includes('--release'), format: mode === '--format' });
   problems.push(...languages.problems);
   languages.warnings.forEach((w) => console.warn(`warning: ${w}`));
+  // Against the last commit: a ko-only change keeps every translation fresh (made from en), so ask whether en changes too.
+  const translated = languages.languages.some((l) => !LANGS.includes(l.id));
+  if (translated) for (const k of koOnlyChanges(committedStrings(), strings)) {
+    console.warn(`warning: ${k}: ko changed, en did not — translations stay as they were; if the meaning changed, change en too so they go stale`);
+  }
   if (problems.length) {
     problems.forEach((p) => console.error(p));
     console.error(`${problems.length} problem(s) in ${STRINGS}, ${LANGUAGES} or ${L10N}/`);

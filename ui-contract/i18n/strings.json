@@ -1448,7 +1448,6 @@
   "web.site.footer.terms": { "ko": "이용약관", "en": "Terms" },
   "web.site.hero.title": { "ko": "그룹 알람 시간을 함께 정하세요", "en": "Set a shared alarm time" },
   "web.site.join.title": { "ko": "받을 알람만 켜세요", "en": "Choose which alarms to receive" },
-  "web.site.langSwitch": { "ko": "English", "en": "한국어" },
   "web.site.login": { "ko": "로그인", "en": "Sign in" },
   "web.site.meta.description": { "ko": "가족, 스터디, 러닝 모임의 알람 시간을 한곳에서 맞추는 그룹 알람이에요. 받을 알람은 각자 골라요.", "en": "Group alarms that set one wake-up time for your family, study group or running club. Everyone picks what rings for them." },
   "web.site.meta.title": { "ko": "Larmu - 그룹 알람", "en": "Larmu - Group alarms" },

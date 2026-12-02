@@ -22,6 +22,11 @@ abstract class GenerateUiContract : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val translations: ConfigurableFileCollection
     /** -Plarmu.i18n.drafts=true: draft languages are generated and offered too (development builds only). */
     @get:Input abstract val includeDrafts: Property<Boolean>
+    /**
+     * A release build (a requested task names Release or bundle): languages.json `allowStale` is refused — a shipped language
+     * goes out only fully translated from the current en text (ui-contract/README 번역 3).
+     */
+    @get:Input abstract val release: Property<Boolean>
     /** androidApp res/values(-ko)/strings.xml: engine notification and ringing Activity strings keep living there. */
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val engineStrings: ConfigurableFileCollection
     @get:OutputDirectory abstract val kotlinDir: DirectoryProperty
@@ -38,6 +43,9 @@ abstract class GenerateUiContract : DefaultTask() {
         val languagesSource = languages.get().asFile.readText()
         val drafts = includeDrafts.get()
         val list = Languages.load(languagesSource)
+        if (release.get()) list.filter { it.allowStale }.takeIf { it.isNotEmpty() }?.let { stale ->
+            throw GradleException("ui-contract/i18n/languages.json: allowStale on ${stale.map { it.id }} — a release needs them fully translated (remove allowStale)")
+        }
         val translationFiles = translations.files.associateBy { it.name.removeSuffix(".json") }
         val translated = Languages.translations(list, translationFiles, strings, drafts)
         val snapshot = sourceSnapshot.get().asFile.apply { deleteRecursively() }.apply { mkdirs() }
@@ -85,6 +93,11 @@ abstract class GenerateUiContract : DefaultTask() {
             if (list.first { it.id == "en" }.compose != listOf("")) problems += "en is the default resources (compose [\"\"])"
             if (list.first { it.id == "ko" }.compose != listOf("ko")) problems += "ko is values-ko (compose [\"ko\"])"
             list.forEach { l -> if (l.plural.any { it != "one" && it != "other" } || "other" !in l.plural) problems += "${l.id}: plural must be one/other" }
+            // Compose MP has no script qualifier: a script language (zh-Hans) only has region directories, and the languages of
+            // one primary language ship together — else a reader of the other script would see this one (review 2026-12-02).
+            list.filter { '-' in it.id && it.compose.any { d -> "-r" !in d } }.forEach { problems += "${it.id}: Compose directories need a region (values-zh-rTW…)" }
+            list.groupBy { it.id.substringBefore('-') }.values.filter { g -> g.map { it.shipped }.toSet().size > 1 }
+                .forEach { g -> problems += "${g.map { it.id }} must have the same status" }
             if (problems.isNotEmpty()) throw GradleException("ui-contract/i18n/languages.json: ${problems.joinToString("; ")}")
             return list
         }
@@ -468,6 +481,8 @@ tasks.register<GenerateUiContract>("generateUiContract") {
     languages.set(contract.file("i18n/languages.json"))
     translations.from(contract.dir("i18n/l10n").asFileTree.matching { include("*.json") })
     includeDrafts.set(providers.gradleProperty("larmu.i18n.drafts").map { it.toBoolean() }.orElse(false))
+    val requested = gradle.startParameter.taskNames
+    release.set(requested.any { it.contains("release", ignoreCase = true) || it.contains("bundle", ignoreCase = true) })
     engineStrings.from(rootProject.fileTree("androidApp/src/main/res") { include("values*/strings.xml") })
     kotlinDir.set(layout.buildDirectory.dir("generated/ui-contract/kotlin"))
     resourcesDir.set(layout.buildDirectory.dir("generated/ui-contract/composeResources"))

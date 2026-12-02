@@ -1,5 +1,5 @@
 {
-  "about": "Language resolution shared by Kotlin (shared/ui LanguageResolution, desktopTest) and TypeScript (web src/i18n/languages.ts, vitest). resolve: [tag, expected id or null] against `available`. pick: [preference list, expected] with en as the fallback. platform: [id, system region, tag the app applies]. qualifiers: [tag, Compose resource language, region] among `available`.",
+  "about": "Language resolution shared by Kotlin (shared/ui LanguageTags, desktopTest) and JavaScript (ui-contract/scripts/languages.mjs: web vitest and test:gen). resolve: [tag, expected id or null] against `available` (a Chinese tag whose script cannot be told is null: en rather than the wrong script). pick: [preference list, expected] with en as the fallback. platform: [id, system region, tag the app applies]. qualifiers: [tag, Compose resource language, region] among `available`. followSystem: [system tag, tag the app applies instead or null] among `available`.",
   "resolve": [
     {
       "available": ["ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "de", "fr"],
@@ -7,8 +7,8 @@
         ["ko", "ko"], ["ko-KR", "ko"], ["ko_KR", "ko"], ["KO", "ko"],
         ["en", "en"], ["en-GB", "en"], ["en-US", "en"], ["en-KR", "en"],
         ["ja", "ja"], ["ja-JP", "ja"],
-        ["zh", "zh-Hans"], ["zh-CN", "zh-Hans"], ["zh-SG", "zh-Hans"], ["zh-MY", "zh-Hans"], ["zh-Hans", "zh-Hans"], ["zh-Hans-CN", "zh-Hans"], ["zh-Hans-HK", "zh-Hans"],
-        ["zh-TW", "zh-Hant"], ["zh-HK", "zh-Hant"], ["zh-MO", "zh-Hant"], ["zh_TW", "zh-Hant"], ["zh-Hant", "zh-Hant"], ["zh-Hant-TW", "zh-Hant"], ["zh-hant-tw", "zh-Hant"], ["zh-Hant-CN", "zh-Hant"],
+        ["zh", null], ["zh-US", null], ["zh-CN", "zh-Hans"], ["zh-SG", "zh-Hans"], ["zh-MY", "zh-Hans"], ["zh-Hans", "zh-Hans"], ["zh-Hans-CN", "zh-Hans"], ["zh-Hans-HK", "zh-Hans"], ["zh-Hans-US", "zh-Hans"],
+        ["zh-TW", "zh-Hant"], ["zh-HK", "zh-Hant"], ["zh-MO", "zh-Hant"], ["zh_TW", "zh-Hant"], ["zh-Hant", "zh-Hant"], ["zh-Hant-TW", "zh-Hant"], ["zh-hant-tw", "zh-Hant"], ["zh-Hant-CN", "zh-Hant"], ["zh-Hant-US", "zh-Hant"],
         ["es", "es"], ["es-ES", "es"], ["es-419", "es"], ["es-MX", "es"],
         ["de", "de"], ["de-AT", "de"], ["fr", "fr"], ["fr-CA", "fr"],
         ["pt-BR", null], ["it", null], ["", null], ["und", null], ["zz", null]
@@ -26,16 +26,27 @@
   "platform": [
     ["ko", "KR", "ko"], ["ko", "", "ko"], ["en", "KR", "en"], ["ja", "JP", "ja"], ["es", "MX", "es"], ["fr", "CA", "fr"],
     ["zh-Hant", "TW", "zh-Hant-TW"], ["zh-Hant", "HK", "zh-Hant-HK"], ["zh-Hant", "MO", "zh-Hant-MO"], ["zh-Hant", "US", "zh-Hant-TW"], ["zh-Hant", "", "zh-Hant-TW"],
-    ["zh-Hans", "CN", "zh-Hans-CN"], ["zh-Hans", "SG", "zh-Hans-SG"], ["zh-Hans", "TW", "zh-Hans-CN"], ["zh-Hans", "HK", "zh-Hans-CN"], ["zh-Hans", "", "zh-Hans-CN"]
+    ["zh-Hans", "CN", "zh-Hans-CN"], ["zh-Hans", "SG", "zh-Hans-SG"], ["zh-Hans", "MY", "zh-Hans-CN"], ["zh-Hans", "US", "zh-Hans-CN"], ["zh-Hans", "TW", "zh-Hans-CN"], ["zh-Hans", "HK", "zh-Hans-CN"], ["zh-Hans", "", "zh-Hans-CN"]
   ],
   "qualifiers": [
     {
       "available": ["ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "de", "fr"],
       "cases": [
         ["ko-KR", "ko", ""], ["en-US", "en", ""], ["pt-BR", "en", ""], ["ja-JP", "ja", ""], ["de-AT", "de", ""],
-        ["zh-TW", "zh", "TW"], ["zh-HK", "zh", "HK"], ["zh-Hant", "zh", "TW"], ["zh-Hans-HK", "zh", "CN"], ["zh-CN", "zh", "CN"], ["zh", "zh", "CN"]
+        ["zh-TW", "zh", "TW"], ["zh-HK", "zh", "HK"], ["zh-Hant", "zh", "TW"], ["zh-Hant-US", "zh", "TW"], ["zh-Hans-HK", "zh", "CN"], ["zh-CN", "zh", "CN"], ["zh-SG", "zh", "SG"], ["zh", "en", ""], ["zh-US", "en", ""]
       ]
     },
     { "available": ["ko", "en"], "cases": [["ko-KR", "ko", ""], ["zh-TW", "en", ""], ["ja", "en", ""]] }
+  ],
+  "followSystem": [
+    {
+      "available": ["ko", "en", "ja", "zh-Hans", "zh-Hant", "es", "de", "fr"],
+      "cases": [
+        ["zh-Hans-HK", "zh-Hans-CN"], ["zh-Hans-TW", "zh-Hans-CN"], ["zh-Hans", "zh-Hans-CN"], ["zh-MY", "zh-Hans-CN"], ["zh-Hans-SG", null], ["zh-CN", null], ["zh-SG", null],
+        ["zh-Hant-US", "zh-Hant-TW"], ["zh-Hant", "zh-Hant-TW"], ["zh-Hant-CN", "zh-Hant-TW"], ["zh-TW", null], ["zh-HK", null], ["zh-Hant-MO", null],
+        ["zh", null], ["zh-US", null], ["ko-KR", null], ["en-US", null], ["ja-JP", null], ["pt-BR", null]
+      ]
+    },
+    { "available": ["ko", "en"], "cases": [["zh-Hans-HK", null], ["zh-Hant-US", null], ["ko-KR", null]] }
   ]
 }

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { act, render, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import resolveCases from '../../../ui-contract/i18n/resolve-cases.json';
 import { platformTag, resourceQualifiers } from '../../../ui-contract/scripts/languages.mjs';
 import { I18nProvider, useI18n } from './I18nProvider';
 import { LANGS, LANGUAGE_IDS, LANGUAGES, language, pickLang, policyBase, regionTag, resolveLang, siteBase, type Lang } from './languages';
-import { isLoaded, loadLang, setDictionaryForTest, translate } from './strings';
+import { isLoaded, loadLang, setDictionaryForTest, setLoaderForTest, translate } from './strings';
 
 /** docs/i18n-plan.md 2.1–2.4: one language list, one resolution table with the Android app, en key by key. */
 const cases = resolveCases as unknown as {
@@ -17,7 +17,7 @@ const cases = resolveCases as unknown as {
 };
 
 describe('languages (ui-contract/i18n/languages.json)', () => {
-  afterEach(() => { setDictionaryForTest('ja', null); setDictionaryForTest('fr', null); });
+  afterEach(() => { setDictionaryForTest('ja', null); setDictionaryForTest('fr', null); setDictionaryForTest('de', null); setLoaderForTest(null); vi.useRealTimers(); });
 
   it('the web knows every language of the list, offers the shipped ones: ko and en first', () => {
     expect(LANGUAGES.map((l) => l.id)).toEqual([...LANGUAGE_IDS]);
@@ -90,5 +90,24 @@ describe('languages (ui-contract/i18n/languages.json)', () => {
     expect(mounts).toBe(1);
     view.unmount();
     expect(document.documentElement.lang).toBe('es');
+  });
+
+  it('a chunk that fails to load shows English, not a blank page, and is tried again until it comes', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    setLoaderForTest(() => () => (++calls < 3 ? Promise.reject(new Error('offline')) : Promise.resolve({ default: { 'web.nav.schedules': 'Zeitpläne' } })));
+    function Probe() {
+      const { t } = useI18n();
+      return <p>{t('web.nav.schedules')}</p>;
+    }
+    const view = render(<I18nProvider lang="de"><Probe /></I18nProvider>);
+    await act(async () => { await Promise.resolve(); });
+    expect(view.container.textContent).toBe('Schedules'); // English while it fails
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); // second try fails too
+    expect(calls).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); }); // third comes
+    expect(calls).toBe(3);
+    expect(view.container.textContent).toBe('Zeitpläne');
+    view.unmount();
   });
 });
