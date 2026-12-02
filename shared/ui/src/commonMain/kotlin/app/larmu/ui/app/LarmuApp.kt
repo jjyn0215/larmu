@@ -185,8 +185,11 @@ import app.larmu.ui.together.OpenInviteSheet
 import app.larmu.ui.together.TogetherScreen
 import app.larmu.ui.settings.LicensesScreen
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
@@ -206,6 +209,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
  * runs inside the theme (Android: bar icon colours follow the sky). Screens of A2–A8 replace the placeholders.
  * [entry] is an outside way in (O9), applied once over the restored stack; [onEntry] gets its id once it is done.
  * [mode] is the host's starting theme; 계정·설정's choices (A8: theme, 12/24, week start) are applied over it here.
+ * [timeChanges] fires when the device's zone or clock changed (Android: TIMEZONE_CHANGED, TIME_SET): now and [zone] are read
+ * again at once, as on each return to the app, not at the next minute (DI-06).
  */
 @Composable
 fun LarmuApp(
@@ -215,6 +220,7 @@ fun LarmuApp(
     navigator: Navigator = rememberNavigator(),
     clock: Clock = Clock.System,
     zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
+    timeChanges: Flow<Unit> = emptyFlow(),
     fontFamily: FontFamily = pretendardFamily(),
     entry: AppEntry? = null,
     onEntry: (String) -> Unit = {},
@@ -224,7 +230,7 @@ fun LarmuApp(
     val preferred = remember(ports, prefs.h24, prefs.weekStart) { ports.preferring(prefs) }
     ProvidePlatformPorts(preferred) {
         ProvideViewModelOwner {
-            val wall = rememberWallClock(clock, zone)
+            val wall = rememberWallClock(clock, zone, timeChanges)
             val minute = remember(wall) { derivedStateOf { wall.value.minuteOfDay } }
             // Every screen, the editors too, has now's sky (2026-12-02: the editor no longer shows the edited hour's).
             LarmuTheme(SkyStage.ofMinute(minute.value), prefs.theme ?: mode, reduceMotion, fontFamily = fontFamily) {
@@ -253,15 +259,25 @@ data class WallClock(val now: Instant, val zone: TimeZone) {
     val minuteOfDay: Int get() = local.hour * 60 + local.minute
 }
 
+/**
+ * Read on the minute, and at once when [changes] fires or the app comes back to the front (DI-06: a zone changed meanwhile
+ * showed the old zone's times until the next minute, and a new alarm started in it).
+ */
 @Composable
-private fun rememberWallClock(clock: Clock, zone: () -> TimeZone): State<WallClock> {
+private fun rememberWallClock(clock: Clock, zone: () -> TimeZone, changes: Flow<Unit>): State<WallClock> {
     val state = remember { mutableStateOf(WallClock(clock.now(), zone())) }
+    val again = remember { Channel<Unit>(Channel.CONFLATED) }
+    LaunchedEffect(changes) { changes.collect { again.trySend(Unit) } }
+    LifecycleResumeEffect(again) {
+        again.trySend(Unit)
+        onPauseOrDispose {}
+    }
     LaunchedEffect(clock) {
         while (true) {
             val now = clock.now()
             state.value = WallClock(now, zone())
             val t = now.toLocalDateTime(state.value.zone).time
-            delay((60_000L - (t.second * 1000L + t.nanosecond / 1_000_000)).coerceAtLeast(1L))
+            withTimeoutOrNull((60_000L - (t.second * 1000L + t.nanosecond / 1_000_000)).coerceAtLeast(1L)) { again.receive() }
         }
     }
     return state

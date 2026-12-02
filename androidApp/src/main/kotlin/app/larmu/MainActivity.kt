@@ -134,7 +134,9 @@ class MainActivity : ComponentActivity() {
             val language = ports.settings.prefs.collectAsState().value.language
             val shown = AppLanguage.shown(LocalConfiguration.current, language)
             ProvideAppLanguage(shown.toLanguageTag(), AppLanguage.direction(shown)) {
-                LarmuApp(ports, mode, rememberSystemReduceMotion(), entry = entry, onEntry = { id -> if (entry?.id == id) entry = null }) {
+                // A zone or clock change shows at once (DI-06), not at the next minute.
+                val timeChanges = remember { app.larmu.ui.TimeChanges.flow(this) }
+                LarmuApp(ports, mode, rememberSystemReduceMotion(), timeChanges = timeChanges, entry = entry, onEntry = { id -> if (entry?.id == id) entry = null }) {
                     SystemBarsFollowSky(this, LocalAppColors.current.isLight)
                 }
             }
