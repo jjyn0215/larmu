@@ -1,5 +1,5 @@
 import type { Alarm } from '../api';
-import type { Content } from './content';
+import { contentOf, type Content } from './content';
 import { addDays, dateIn } from './format';
 
 /** The zone's offset from UTC at [at], in ms (`GMT+09:00` → 9 h). */
@@ -30,6 +30,15 @@ export function wallInstant(date: string, time: string, zone: string): number {
 export function isSpent(a: Alarm, now: number): boolean {
   const s = a.definition.schedule;
   return a.definition.scope === 'PERSONAL' && s.enabled && s.weekdays === 0 && wallInstant(s.startDate, s.localTime, s.zoneId) <= now;
+}
+
+/**
+ * What the peek opens with: the alarm's content, off when it is spent — as its switch shows it — so an edit saved from there
+ * does not switch it on (FR-001; Android opens its editor the same way).
+ */
+export function openedContent(a: Alarm, now: number): Content {
+  const c = contentOf(a);
+  return isSpent(a, now) ? { ...c, enabled: false } : c;
 }
 
 /** On as the switch shows it: on in the rule and not spent. */

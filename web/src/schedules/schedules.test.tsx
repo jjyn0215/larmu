@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { alarm, backend, errorBody, group, GROUP_ID, planItem, renderApp, type BackendOptions } from '../test/backend';
 import '../test/dom';
@@ -238,6 +238,80 @@ describe('W2 409 comparison (same rules as the app)', () => {
     expect(await screen.findByText('최신 일정을 그대로 두었어요')).toBeTruthy();
     expect((within(screen.getByRole('region', { name: '일정 사이드 피크' })).getByRole('textbox', { name: '이름' }) as HTMLInputElement).value).toBe('출근');
     expect(seen.filter((r) => r.method === 'PATCH')).toHaveLength(1);
+  });
+});
+
+/**
+ * DI-05 review (FR-001): a one-time alarm whose time went by shows off and its peek opens off — an edit saved from there does
+ * not switch it on. On a 409 the base stays the server's: a change elsewhere does not switch it back on, but one that switched
+ * it on there (moved ahead) stands.
+ */
+describe('W2 peek of a one-time alarm whose time went by', () => {
+  const ONCE = alarm(A1, { title: '한 번 알람', days: 0, startDate: '2026-12-01' });
+  const at18 = () => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-02T09:00:00Z')); }; // 18:00 in Seoul
+  async function open(handle: BackendOptions['handle']) {
+    const b = backend({ alarms: [ONCE], groups: [group('OWNER')], plan: () => [], devices: () => [], handle });
+    window.history.replaceState(null, '', '/schedules');
+    renderApp({ fetcher: b.fetcher });
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: '한 번 알람 사이드 피크로 열기' }));
+    const peek = await screen.findByRole('region', { name: '일정 사이드 피크' });
+    return { b, peek };
+  }
+  const patches = (b: ReturnType<typeof backend>) => b.seen.filter((r) => r.method === 'PATCH').map((r) => r.body as { schedule: Record<string, unknown> });
+
+  it('opens off and unchanged; a new time is saved off', async () => {
+    at18();
+    try {
+      const { b, peek } = await open((s) => (s.method === 'PATCH' ? { body: alarm(A1, { title: '한 번 알람', days: 0, startDate: '2026-12-01', enabled: false, rev: '13' }) } : undefined));
+      expect(within(peek).getByRole('switch', { name: '한 번 알람 켜기' }).getAttribute('aria-checked')).toBe('false');
+      expect(within(peek).queryByRole('button', { name: '저장' }), 'opened as shown: nothing to save').toBeNull();
+      fireEvent.change(within(peek).getByRole('combobox', { name: '시' }), { target: { value: '8' } });
+      await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+      await waitFor(() => expect(patches(b)).toHaveLength(1));
+      expect(patches(b)[0].schedule).toMatchObject({ localTime: '08:00', weekdays: 0, startDate: '2026-12-01', enabled: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an added day is saved off too', async () => {
+    at18();
+    try {
+      const { b, peek } = await open((s) => (s.method === 'PATCH' ? { body: alarm(A1, { title: '한 번 알람', days: 32, enabled: false, rev: '13' }) } : undefined));
+      fireEvent.click(within(peek).getByRole('button', { name: '토요일' }));
+      await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+      await waitFor(() => expect(patches(b)).toHaveLength(1));
+      expect(patches(b)[0].schedule).toMatchObject({ weekdays: 32, enabled: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('409: a change elsewhere does not switch it back on; switched on there, the latest’s on stands', async () => {
+    at18();
+    try {
+      for (const [latest, enabled, startDate] of [
+        [alarm(A1, { title: '한 번', days: 0, startDate: '2026-12-01', rev: '13' }), false, '2026-12-01'],
+        [alarm(A1, { title: '한 번', days: 0, startDate: '2026-12-03', rev: '13' }), true, '2026-12-03'],
+      ] as const) {
+        let n = 0;
+        const { b, peek } = await open((s) => {
+          if (s.method !== 'PATCH') return undefined;
+          n++;
+          return n === 1 ? { status: 409, body: errorBody('REVISION_CONFLICT', { currentRevision: '13', latestAlarm: latest }) } : { body: latest };
+        });
+        fireEvent.change(within(peek).getByRole('combobox', { name: '시' }), { target: { value: '8' } });
+        await act(async () => { fireEvent.click(within(peek).getByRole('button', { name: '저장' })); });
+        const dialog = await screen.findByRole('alertdialog');
+        await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '고른 대로 저장' })); });
+        await waitFor(() => expect(patches(b)).toHaveLength(2));
+        expect(patches(b)[1].schedule, `latest starting ${startDate}`).toMatchObject({ localTime: '08:00', startDate, enabled });
+        cleanup();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
