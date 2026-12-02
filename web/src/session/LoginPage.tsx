@@ -3,6 +3,8 @@ import { Button } from '../components/Button';
 import { useI18n, useT } from '../i18n/I18nProvider';
 import type { StringKey } from '../i18n/strings';
 import { validDisplayName } from './displayName';
+import { InAppNotice } from './InAppNotice';
+import { inAppBrowser } from '../platform/inAppBrowser';
 import { FREE_PLAN } from './plan';
 import { useSession } from './SessionProvider';
 
@@ -34,10 +36,13 @@ export function LoginPage() {
 export function SignInForm() {
   const t = useT();
   const { notice, prepareSignIn, state, arriving } = useSession();
-  useEffect(() => prepareSignIn(), [prepareSignIn]);
+  // Google refuses to sign in inside an app's web view: the way to a real browser instead (and Firebase never loads here).
+  const [inApp] = useState(inAppBrowser);
+  useEffect(() => { if (!inApp) prepareSignIn(); }, [inApp, prepareSignIn]);
   // While the cookie session is still being checked (the invite page shows before the answer) there is no button: the person
   // may well be signed in already (Gemini review). Back from Google, that wait is the sign-in itself.
   if (state.status !== 'signedOut') return <p className="muted small" role="status">{t(arriving ? 'web.signingIn' : 'web.checkingSession')}</p>;
+  if (inApp) return <InAppNotice browser={inApp} />;
   return (
     <>
       {/* Signing in here may sign another browser out (FR-031): said right before the button. A signed-out visitor's plan is

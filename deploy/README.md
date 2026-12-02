@@ -554,9 +554,9 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
   - **Safari(ITP)**: 돌아온 뒤 Firebase는 auth 도메인의 숨은 iframe(`/__/auth/iframe`)으로 결과를 읽는다. auth 도메인이 `larmu.app` 자신이라 이 iframe은 같은 출처(퍼스트파티)다. 그래서 ITP의 서드파티 저장소 분리·차단을 받지 않는다. auth 도메인이 `firebaseapp.com`이던 때는 바로 이 부분이 막힌다.
   - **Chrome 서드파티 쿠키 차단, Firefox 전체 쿠키 보호**: 같은 이유로 영향이 없다. 우리 세션 쿠키(`__Host-la_session`)도 퍼스트파티다.
   - **모바일 브라우저**: iOS Safari·Chrome, Android Chrome·삼성 인터넷은 같은 탭에서 이동했다 돌아온다. 팝업 차단과 무관하고, 새 탭이 생기지 않는다. Firebase는 모바일·Safari에서 iframe을 미리 띄운다(`_shouldInitProactively`). 이것도 같은 출처다.
-  - **인앱 브라우저**: 카카오톡·인스타그램·페이스북·라인·네이버 앱 등의 웹뷰가 여기에 해당한다. **Google이 임베디드 웹뷰의 OAuth를 막는다**([`disallowed_useragent`](https://developers.google.com/identity/protocols/oauth2/policies#browsers)). 리디렉션이든 팝업이든 Google 화면에서 거부된다. 우리 쪽에서 고칠 수 없으니 외부 브라우저에서 열도록 안내해야 한다(남은 일).
+  - **인앱 브라우저**: 메신저나 SNS 앱 안의 웹뷰다. **Google이 임베디드 웹뷰의 OAuth를 막는다**([`disallowed_useragent`](https://developers.google.com/identity/protocols/oauth2/policies#browsers)). 리디렉션이든 팝업이든 Google 화면에서 거부된다. 그래서 아래 “인앱 브라우저” 절대로 Google 버튼 대신 실제 브라우저로 보낸다.
     - Android에서 앱이 설치돼 있으면 초대 링크(`/invite`)는 App Links로 앱이 연다.
-    - iOS의 SFSafariViewController나 Chrome Custom Tabs처럼 시스템 브라우저를 쓰는 인앱 보기는 Google이 허용한다.
+    - iOS의 SFSafariViewController나 Chrome Custom Tabs처럼 시스템 브라우저를 쓰는 인앱 보기는 Google이 허용한다. UA도 일반 브라우저와 같아 우리 판별에 걸리지 않는다.
   - **sessionStorage**: 탭마다 따로라서 같은 탭의 왕복에만 쓰인다. 사생활 보호 모드에서도 탭 안에서는 유지된다. 쓸 수 없으면 팝업이다.
 - **저장되는 것**: 왕복 동안만 이 탭의 sessionStorage에 두 가지가 있고, 돌아오면 둘 다 지워진다.
   - 우리 기록(주소, 초대 토큰, 시각)
@@ -574,6 +574,50 @@ V2에서 **M0(V1)로** 롤백할 때는 이미지만 되돌리면 안 된다. M0
 - **개발과 e2e**: `?mock=` 개발 서버의 “Google”은 같은 주소를 다시 여는 것이다(`dev/mockApi.ts` `mockGoogle`). 답은 sessionStorage에 둔다.
   - 그래서 돌아오는 길은 실제처럼 새 페이지에서 돈다. 메모리가 없어진 상태라 초대 토큰 복원도 함께 시험된다.
   - `?google=cancel`은 계정 없이 돌아오기, `?redirect=off`는 팝업 대체를 흉내 낸다.
+
+### 인앱 브라우저 — 실제 브라우저로 보내기 (2026-12-02, 브랜치 `web-redirect`, 배포 전)
+
+Google은 앱 안의 웹뷰에서 로그인을 거부한다. 리디렉션과 팝업 모두 해당하며, 오류는 `403 disallowed_useragent`다. 그래서 로그인 화면과 초대 페이지(로그아웃 상태)에서는 웹뷰로 판별되면 Google 버튼 대신 안내를 보여 준다. “Google 로그인은 이 앱 안에서 안 돼요” 한 줄과 실제 브라우저로 가는 길이다. 이때 Firebase는 받지 않는다. 코드는 `web/src/platform/inAppBrowser.ts`와 `web/src/session/InAppNotice.tsx`에 있다.
+
+- **판별**: 사용자 에이전트 문자열로 한다. 각 앱이 UA에 자기 표식을 붙이므로 그 표식을 찾는다. 예시 UA는 `inAppBrowser.test.ts`에 있다.
+
+  | 앱 | UA 표식 | 플랫폼 |
+  |---|---|---|
+  | 카카오톡 | `KAKAOTALK` | Android, iOS |
+  | 네이버 앱 | `NAVER(inapp;` | Android, iOS |
+  | 라인 | `Line/<버전>` | Android, iOS |
+  | 인스타그램 | `Instagram <버전>` | Android, iOS |
+  | 페이스북 | `FBAN/`, `FBAV/`, `FB_IAB/` | Android, iOS |
+  | 밴드 | `BAND/<버전>` | Android, iOS |
+  | 다음 앱 | `DaumApps/` | Android, iOS |
+  | 그 밖의 Android 웹뷰 | `; wv)` | Android |
+
+  - `; wv)`는 Android WebView가 붙이는 표식이다. Google도 이 표식으로 웹뷰를 가린다. 그래서 위 목록에 없는 Android 앱도 잡힌다.
+  - Chrome Custom Tabs, 삼성 인터넷, 웨일 같은 브라우저에는 이 표식이 없다.
+  - iOS의 이름 없는 WKWebView는 판별하지 않는다. 홈 화면에 추가한 웹 앱과 UA가 비슷해 잘못 막을 수 있어서다. 위에 이름이 있는 앱만 판별한다.
+- **브라우저로 여는 방법**:
+  - **카카오톡**(Android, iOS): `kakaotalk://web/openExternal?url=<인코딩한 주소>` 링크를 쓴다. 카카오톡이 기본 브라우저로 연다.
+  - **그 밖의 Android 앱**: Chrome intent 링크를 쓴다.
+    - 형식: `intent://<호스트><경로>?<쿼리>#<fragment>#Intent;scheme=https;package=com.android.chrome;end`
+    - Android `Intent.parseUri`는 마지막 `#`(`#Intent;…;end`) 앞까지를 데이터 주소로 읽는다. 그래서 페이지의 fragment(초대 토큰)가 Chrome이 여는 주소에 남는다.
+    - 링크는 스크립트가 아니라 `<a href>`다. 앱이나 시스템이 받아 처리하고, 이 페이지는 직접 이동하지 않는다.
+  - **실패할 때**: 앱이 intent를 막거나 Chrome이 없을 수 있다. 1.5초 뒤 “브라우저가 열리지 않았다면 링크를 복사해 여세요.”와 “링크 복사” 버튼이 나온다.
+  - **iOS의 다른 앱**: 외부 브라우저를 여는 공용 방법이 없다. 처음부터 “링크를 복사해 Safari에서 여세요.”와 “링크 복사” 버튼을 보여 준다.
+  - **클립보드를 못 쓸 때**: 앱이 막으면 “링크를 복사하지 못했어요…”를 띄우고 주소를 선택된 입력칸에 보여 준다. 손으로 복사할 수 있다.
+- **초대 토큰 보존**:
+  - 토큰은 원래대로 첫 렌더에서 주소창에서 빠져 메모리에만 있다.
+  - 브라우저로 넘길 주소를 만들 때만 fragment에 다시 넣는다(`pageUrlToOpen`). 그래서 실제 브라우저에서도 같은 초대가 열린다. 단위·e2e 테스트가 이 주소를 확인한다.
+- **새지 않는 근거**:
+  - 토큰은 앱 스킴(`kakaotalk://`, `intent://`)의 인자나 클립보드로만 간다. 이건 HTTP 요청이 아니라 Referer도 없다. 페이지의 정책도 `no-referrer`다.
+  - 실제 브라우저가 여는 `https://larmu.app/invite#…`의 fragment는 서버와 Cloudflare로 가지 않는다.
+  - e2e가 이 흐름 동안 페이지의 모든 요청 주소와 Referer에 토큰이 없는지 확인한다.
+  - 카카오톡이나 다른 앱이 이 주소를 볼 수는 있다. 하지만 그 앱은 링크가 공유될 때 이미 전체 주소를 받았다. 새로 늘어나는 노출은 없다.
+- **문구**(ko/en, `web.inApp.*`):
+  - 새로 넣은 것: “Google 로그인은 이 앱 안에서 안 돼요”, “브라우저에서 열면 로그인할 수 있어요.”, “브라우저로 열기”, “브라우저가 열리지 않았다면 링크를 복사해 여세요.”, “링크를 복사해 Safari에서 여세요.”, 입력칸 이름 “이 페이지 링크”
+  - 다시 쓴 것: “링크 복사”, “링크를 복사했어요”, 복사 실패 문구
+- **남은 것**:
+  - 실제 기기에서 확인해야 한다. 카카오톡 스킴과 각 앱의 intent 처리, 그 안에서 fragment가 보존되는지다.
+  - 라인은 주소에 `openExternalBrowser=1`을 붙이면 외부 브라우저로 연다(LINE 공식). 지금은 쓰지 않는다(Android는 intent, iOS는 복사).
 
 ### 이전: Google Identity Services (GIS) — 로그인 버튼과 One Tap (2026-12-02, 운영 중)
 
