@@ -48,7 +48,7 @@ class LedgerOutboxStore(private val ledger: LocalLedger, private val ns: String,
             AlarmWrite.Op.BINDING -> runCatching { read.decodeFromString(app.larmu.shared.protocol.BindingDto.serializer(), body) }.getOrNull()
                 ?.takeIf { it.alarmId == write.alarmId && it.deviceId == write.deviceId }?.let { ledger.completeBindingWrite(ns, entry.id, it.revision, Clock.System.now(), entry.idempotencyKey) } ?: false
             else -> runCatching { read.decodeFromString(AlarmDto.serializer(), body) }.getOrNull()
-                ?.takeIf { write.op == AlarmWrite.Op.CREATE || it.definition.alarmId == write.alarmId }?.let { ledger.completeAlarmWrite(ns, entry.id, it.definition.toDomain(), entry.idempotencyKey) } ?: false
+                ?.takeIf { write.op == AlarmWrite.Op.CREATE || it.definition.alarmId == write.alarmId }?.let { ledger.completeAlarmWrite(ns, entry.id, it.definition.toDomain(), Clock.System.now(), entry.idempotencyKey) } ?: false
         }
         val error = runCatching { read.decodeFromString(ApiError.serializer(), body) }.getOrNull()
         val latest = error?.latestAlarm?.definition?.takeIf { it.alarmId == write.alarmId }?.toDomain()

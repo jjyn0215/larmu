@@ -31,8 +31,9 @@ const ConflictDialog = lazy(() => import('./ConflictDialog').then((m) => ({ defa
 const SchedulePeek = lazy(() => import('./SchedulePeek').then((m) => ({ default: m.SchedulePeek })));
 
 
-const byTime = (a: Alarm, b: Alarm) =>
-  a.definition.schedule.localTime.localeCompare(b.definition.schedule.localTime) || a.definition.title.localeCompare(b.definition.title);
+/** By wall time, then by title in the language shown (docs/i18n-plan.md 2.5: the collation of the UI language, not the browser's). */
+const byTime = (collator: Intl.Collator) => (a: Alarm, b: Alarm) =>
+  a.definition.schedule.localTime.localeCompare(b.definition.schedule.localTime) || collator.compare(a.definition.title, b.definition.title);
 
 const fresh = (a: Alarm): PeekEdit => ({ alarmId: a.definition.alarmId, base: contentOf(a), baseRevision: a.definition.revision, draft: contentOf(a) });
 
@@ -51,6 +52,7 @@ export const SCHEDULE_LIST = '(max-width: 719px)';
  */
 export default function SchedulesPage({ route }: { route: RouteDef }) {
   const { t, lang } = useI18n();
+  const order = useMemo(() => byTime(new Intl.Collator(lang)), [lang]);
   const { api } = useSession();
   const profile = useProfile();
   const toast = useToast();
@@ -72,15 +74,15 @@ export default function SchedulesPage({ route }: { route: RouteDef }) {
   // The loaded list, with the answers of this page's own writes applied on top until the next full load.
   const loadedAlarms = data.alarms.status === 'ok' ? data.alarms.value : null;
   const [local, setAlarms] = useState<{ from: Alarm[]; list: Alarm[] } | null>(null);
-  const alarms = useMemo(() => (local && local.from === loadedAlarms ? local.list : loadedAlarms ? [...loadedAlarms].sort(byTime) : null), [local, loadedAlarms]);
+  const alarms = useMemo(() => (local && local.from === loadedAlarms ? local.list : loadedAlarms ? [...loadedAlarms].sort(order) : null), [local, loadedAlarms, order]);
   const alarmsById = useMemo(() => new Map((alarms ?? []).map((a) => [a.definition.alarmId, a])), [alarms]);
   const upsert = useCallback((a: Alarm) => {
     if (!loadedAlarms) return;
     setAlarms((cur) => {
       const list = cur && cur.from === loadedAlarms ? cur.list : loadedAlarms;
-      return { from: loadedAlarms, list: [...list.filter((x) => x.definition.alarmId !== a.definition.alarmId), a].sort(byTime) };
+      return { from: loadedAlarms, list: [...list.filter((x) => x.definition.alarmId !== a.definition.alarmId), a].sort(order) };
     });
-  }, [loadedAlarms]);
+  }, [loadedAlarms, order]);
   const groups = useMemo(() => new Map((data.groups.status === 'ok' ? data.groups.value : []).map((g) => [g.groupId, g])), [data.groups]);
   const next = useMemo(() => nextByAlarm(data.plan.status === 'ok' ? data.plan.value : undefined, now), [data.plan, now]);
   const ids = useMemo(() => (alarms ?? []).map((a) => a.definition.alarmId), [alarms]);

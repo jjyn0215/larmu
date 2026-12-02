@@ -1,5 +1,6 @@
 package app.larmu.ui.platform
 
+import app.larmu.ui.contract.LarmuLanguages
 import app.larmu.ui.theme.ThemeMode
 import kotlinx.datetime.DayOfWeek
 
@@ -18,8 +19,11 @@ data class AppPrefs(
     val volumeKeys: VolumeKeyAction = VolumeKeyAction.NONE,
 ) {
     companion object {
-        /** The app's languages (`lang.native.*`); anything else shows in English (`lang.note`). */
-        val LANGUAGES = listOf("ko", "en")
+        /**
+         * The app's languages (ui-contract/i18n/languages.json, shipped ones — drafts only in a -Plarmu.i18n.drafts build);
+         * anything else shows in English (`lang.note`). [language] holds one of these IDs, or null.
+         */
+        val LANGUAGES: List<String> get() = LarmuLanguages.ids
     }
 }
 
