@@ -137,6 +137,9 @@ class PreviewLocaleFormat(private val h24: Boolean = true, private val firstDay:
     override fun weekdayLong(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.FULL, Locale.getDefault())
 
     override fun zoneName(zoneId: String): String = zoneId.substringAfterLast('/').replace('_', ' ')
+
+    override fun countryName(code: String): String =
+        runCatching { Locale.Builder().setRegion(code).build().getDisplayCountry(Locale.getDefault()) }.getOrNull()?.ifBlank { null } ?: code
 }
 
 /**
