@@ -19,16 +19,14 @@ object LanguageTags {
 
     /** [tag] as language (lower case), script (Title case), region (upper case); `_` reads as `-`. */
     fun split(tag: String?): Tag {
-        val parts = tag.orEmpty().trim().replace('_', '-').split('-').filter { it.isNotEmpty() }.toMutableList()
-        val language = parts.removeFirstOrNull()?.lowercase().orEmpty()
-        var script = ""
-        var region = ""
-        if (parts.firstOrNull()?.let { it.length == 4 && it.all(Char::isLetter) } == true) {
-            script = parts.removeFirst().lowercase().replaceFirstChar { it.uppercaseChar() }
-        }
-        if (parts.firstOrNull()?.let { (it.length == 2 && it.all(Char::isLetter)) || (it.length == 3 && it.all(Char::isDigit)) } == true) {
-            region = parts.removeFirst().uppercase()
-        }
+        // Index-based on purpose: MutableList.removeFirst() resolves to Java 21's List.removeFirst on Android (API 35+ only).
+        val parts = tag.orEmpty().trim().replace('_', '-').split('-').filter { it.isNotEmpty() }
+        val language = parts.getOrNull(0)?.lowercase().orEmpty()
+        var next = 1
+        val script = parts.getOrNull(next)?.takeIf { it.length == 4 && it.all(Char::isLetter) }
+            ?.also { next++ }?.lowercase()?.replaceFirstChar { it.uppercaseChar() }.orEmpty()
+        val region = parts.getOrNull(next)?.takeIf { (it.length == 2 && it.all(Char::isLetter)) || (it.length == 3 && it.all(Char::isDigit)) }
+            ?.uppercase().orEmpty()
         return Tag(language, script, region)
     }
 
