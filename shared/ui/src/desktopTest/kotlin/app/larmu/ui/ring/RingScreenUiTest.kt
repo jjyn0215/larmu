@@ -169,6 +169,21 @@ class RingScreenUiTest {
         }
     }
 
+    /** A snooze must end before the occurrence closes: only lengths that fit are offered, the set one steps down. */
+    @Test fun onlyLengthsThatEndBeforeTheOccurrenceClosesAreOffered() = withLocale("ko") {
+        val closesSoon = wake.copy(snoozeMinutes = 15, expiresAt = clock.now() + kotlin.time.Duration.parse("12m"))
+        ring(listOf(closesSoon), snoozeSteps = steps) { taps ->
+            assertTrue(has("10분 뒤 다시"), "15 would end after the occurrence: 10 is offered")
+            assertTrue(SemanticsProperties.Disabled in named("더 길게").single().config)
+            onNodeWithContentDescription("10분 뒤 다시, 2번 남음").performClick()
+            waitForIdle()
+            assertEquals(listOf("snooze:o1:10"), taps.log)
+        }
+        ring(listOf(wake.copy(expiresAt = clock.now() + kotlin.time.Duration.parse("30s"))), snoozeSteps = steps) {
+            assertTrue(has("더 미룰 수 없어요"), "not even a minute left")
+        }
+    }
+
     @Test fun twelveHourTimeIsOneLineWithItsMark() = withLocale("en") {
         ring(listOf(wake.copy(time = LocalTime(19, 30))), h24 = false) {
             assertTrue(has("PM") && has("7:30") && has("Saturday, Oct 24"))

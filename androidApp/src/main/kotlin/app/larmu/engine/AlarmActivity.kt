@@ -22,6 +22,8 @@ import androidx.compose.runtime.setValue
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
 import app.larmu.shared.domain.MemberActionGate
+import app.larmu.shared.domain.RingingContract
+import app.larmu.shared.domain.Participation
 import app.larmu.ui.AndroidPrefs
 import app.larmu.ui.AppEntries
 import app.larmu.ui.RingingScreenPorts
@@ -73,6 +75,8 @@ class AlarmActivity : ComponentActivity() {
     /** What the volume keys do to the ring on top (A8, set in 계정·설정): its snooze (when it may) and its dismiss. */
     private class KeyActions(val occurrenceId: String, val snooze: (() -> Unit)?, val dismiss: () -> Unit)
     private var keyActions: KeyActions? = null
+    /** This snooze's length as last set with − / + on the screen, per ring (the volume key snoozes by it too). */
+    private val chosenMinutes = mutableMapOf<String, Int>()
     /** The ring a volume key last acted on, and when (A8 review M2: quick presses act once, not on the next ring too). */
     private var keyActedOn: String? = null
     private var keyActedAt = Long.MIN_VALUE / 2 // nothing yet: the first press always acts
@@ -179,7 +183,10 @@ class AlarmActivity : ComponentActivity() {
                             val canSnooze = ring.snoozeAllowed && ring.snoozesUsed < MemberActionGate.MAX_TOTAL_SNOOZES
                             KeyActions(
                                 ring.occurrenceId,
-                                if (canSnooze) ({ act(ring, feedback?.snoozed?.invoke(ring.snoozeMinutes), feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE) } }) else null,
+                                if (canSnooze) ({
+                                    val minutes = chosenMinutes[ring.occurrenceId] ?: ring.snoozeMinutes
+                                    act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE, minutes) }
+                                }) else null,
                                 { act(ring, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.DISMISS) } },
                             )
                         }
@@ -188,8 +195,10 @@ class AlarmActivity : ComponentActivity() {
                         RingScreen(
                             items, locked,
                             onDismiss = { act(it, feedback?.dismissed, feedback, last = items.size == 1) { core -> core.localAction(it.occurrenceId, ActionType.DISMISS) } },
-                            onSnooze = { ring, minutes -> act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE) } },
+                            onSnooze = { ring, minutes -> act(ring, feedback?.snoozed?.invoke(minutes), feedback, last = items.size == 1) { core -> core.localAction(ring.occurrenceId, ActionType.SNOOZE, minutes) } },
                             notice = notice,
+                            snoozeSteps = Participation.SNOOZE_STEPS,
+                            onSnoozeMinutes = { ring, minutes -> chosenMinutes[ring.occurrenceId] = minutes },
                         )
                     }
                 }
@@ -281,6 +290,7 @@ private fun RingingRegistry.ActiveRing.item(details: EngineCore.RingDetails?, te
         occurrenceId = r.occurrenceId,
         time = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).time,
         date = r.plannedAt.toLocalDateTime(TimeZone.currentSystemDefault()).date,
+        expiresAt = r.plannedAt + RingingContract.OCCURRENCE_EXPIRY,
         title = if (locked) null else details?.title ?: r.title,
         kind = when {
             test -> RingItem.Kind.TEST

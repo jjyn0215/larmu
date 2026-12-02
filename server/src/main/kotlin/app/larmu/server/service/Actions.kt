@@ -213,8 +213,8 @@ class Actions(private val app: App) {
             return ActionResponse(o.id, alarm.id.toString(), true, OwnStateDto.from(o.id, own), FanOutSummary("NONE", "SELF_SCOPE"))
         }
         val domainReq = OwnActionRequest(req.actionId, req.type, req.requestedScope, req.baseMemberRevision, req.clientActionAt, req.snoozeUntil)
-        val snoozeMinutes = participation?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
-        return when (val result = ServerMemberReducer.acceptOwn(own, gate, domainReq, o, now, snoozeMinutes)) {
+        // The snooze length is one of the steps (PRD 3.1, 개정 10), not necessarily the member's set length.
+        return when (val result = ServerMemberReducer.acceptOwn(own, gate, domainReq, o, now)) {
             is ServerMemberReducer.Result.Rejected -> policy(result.code)
             is ServerMemberReducer.Result.Conflict -> conflict(if (result.code == "TERMINAL") "OCCURRENCE_DISMISSED" else "MEMBER_REVISION_CONFLICT",
                 result.own.revision, OwnStateDto.from(o.id, result.own))

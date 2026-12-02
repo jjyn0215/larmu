@@ -325,6 +325,29 @@ class EngineCoreTest {
         assertTrue(rig.de.snapshot.journal.isEmpty())
     }
 
+    /** PRD 3.1 개정 10: one snooze may be any step the screen offers (not only the set 5 min), before and after unlock. */
+    @Test fun aSnoozeTakesTheLengthChosenOnTheScreen() {
+        val alarm = create()
+        val today = occ(alarm, "2026-10-20T07:00")
+        at("2026-10-20T07:00")
+        fire(today, TriggerKind.PLANNED)
+        at("2026-10-20T07:01")
+        assertEquals(kst("2026-10-20T07:04"), assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE, 3)).snoozeUntil)
+        assertEquals(TriggerKind.SNOOZE to kst("2026-10-20T07:04"), rig.os.trigger(today).let { it.kind to it.at })
+        at("2026-10-20T07:04")
+        fire(today, TriggerKind.SNOOZE)
+        at("2026-10-20T07:05")
+        assertIs<ActionResult.Rejected>(rig.core.localAction(today, ActionType.SNOOZE, 7), "7 min is not a step")
+        assertEquals(kst("2026-10-20T07:35"), assertIs<ActionResult.Applied>(rig.core.localAction(today, ActionType.SNOOZE, 30)).snoozeUntil)
+        // Before the first unlock the DE copy takes the chosen length too.
+        val tomorrow = occ(alarm, "2026-10-21T07:00")
+        rig.env.unlocked = false
+        at("2026-10-21T07:00")
+        fire(tomorrow, TriggerKind.PLANNED)
+        at("2026-10-21T07:01")
+        assertEquals(kst("2026-10-21T07:21"), assertIs<ActionResult.Applied>(rig.core.localAction(tomorrow, ActionType.SNOOZE, 20)).snoozeUntil)
+    }
+
     @Test fun directBootSnoozeAndTimeoutMergeIntoTheLedger() {
         val alarm = create()
         val today = occ(alarm, "2026-10-20T07:00")

@@ -93,6 +93,7 @@ import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import org.jetbrains.compose.resources.stringResource
+import kotlin.time.Duration.Companion.minutes
 
 /** One alarm ringing on this device as the ringing screen shows it (design/ring-ux D). */
 @Immutable
@@ -118,6 +119,8 @@ data class RingItem(
     val limited: Boolean = false,
     /** The planned date here, under the time; none, no date line. */
     val date: LocalDate? = null,
+    /** When the occurrence closes (planned + 60 min): a snooze must end before it. None, no limit known. */
+    val expiresAt: Instant? = null,
 ) {
     enum class Kind { PERSONAL, GROUP, TEST }
 
@@ -141,6 +144,7 @@ fun RingScreen(
     onSnooze: (RingItem, Int) -> Unit,
     notice: String? = null,
     snoozeSteps: List<Int>? = null,
+    onSnoozeMinutes: (RingItem, Int) -> Unit = { _, _ -> },
     clock: Clock = Clock.System,
 ) {
     val ring = rings.firstOrNull() ?: return
@@ -152,8 +156,17 @@ fun RingScreen(
             delay(1_000)
         }
     }
-    // This snooze only (D2): starts at the alarm's length each cycle, the setting is not changed.
-    var minutes by remember(ring.occurrenceId, ring.startedAt) { mutableStateOf(ring.snoozeMinutes) }
+    // This snooze only (PRD 3.1 개정 10): starts at the alarm's length each cycle, the setting is not changed. Only lengths
+    // that end before the occurrence closes are offered; the choice steps down when time runs short.
+    val fits = snoozeSteps?.filter { m -> ring.expiresAt == null || now + m.minutes < ring.expiresAt }
+    var chosen by remember(ring.occurrenceId, ring.startedAt) { mutableStateOf(ring.snoozeMinutes) }
+    val minutes = when {
+        fits == null -> chosen
+        chosen in fits -> chosen
+        else -> fits.lastOrNull { it <= chosen } ?: fits.firstOrNull() ?: chosen
+    }
+    val canSnooze = ring.canSnooze && fits?.isEmpty() != true
+    LaunchedEffect(ring.occurrenceId, minutes) { onSnoozeMinutes(ring, minutes) }
     val ringing = stringResource(Res.string.ring_ringing)
     val density = LocalDensity.current
     val bottom = WindowInsets.navigationBars.asPaddingValues(density).calculateBottomPadding()
@@ -178,7 +191,7 @@ fun RingScreen(
                 notice?.let { Note(it) }
                 when {
                     ring.kind == RingItem.Kind.TEST -> Spacer(Modifier.height(64.dp))
-                    ring.canSnooze -> SnoozePill(ring, minutes, snoozeSteps, onChange = { minutes = it }) { onSnooze(ring, minutes) }
+                    canSnooze -> SnoozePill(ring, minutes, fits, onChange = { chosen = it }) { onSnooze(ring, minutes) }
                     else -> AppText(stringResource(Res.string.app_ring_noMore), Modifier.heightIn(min = 64.dp).padding(top = 20.dp),
                         style = LocalAppTypography.current.body.copy(fontWeight = FontWeight(500)), color = LocalLiveColors.current.ink2, textAlign = TextAlign.Center)
                 }

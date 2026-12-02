@@ -1054,7 +1054,8 @@ class EngineCore(
         val minutes = consent?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
         return RingRequest(
             o.id, o.alarmId, cycle, o.plannedAt, startedAt, until, mode(ledger, s, o.alarmId), minutes,
-            member.canSnooze(clock.now(), minutes), scopeOf(consent, ActionType.DISMISS) == ActionScope.CONSENTED_GROUP,
+            // Any length the screen can offer (the shortest step) still ends before the occurrence closes (PRD 3.1 개정 10).
+            member.canSnooze(clock.now(), Participation.SNOOZE_STEPS.first()), scopeOf(consent, ActionType.DISMISS) == ActionScope.CONSENTED_GROUP,
             scopeOf(consent, ActionType.SNOOZE) == ActionScope.CONSENTED_GROUP, ledger.loadRecord(s.ns, o.alarmId)?.definition?.title, resumed,
         )
     }
@@ -1086,10 +1087,14 @@ class EngineCore(
 
     // ------------------------------------------------------------------ the user's own actions (PRD 6.4 오프라인 행동)
 
-    /** Dismiss/snooze on this device: recorded atomically (journal + outbox) before ringing stops. */
-    fun localAction(occurrenceId: String, type: ActionType): ActionResult {
+    /**
+     * Dismiss/snooze on this device: recorded atomically (journal + outbox) before ringing stops. [snoozeMinutes]: this
+     * snooze's length as chosen on the ringing screen (one of [Participation.SNOOZE_STEPS], PRD 3.1 개정 10); null, the
+     * alarm's set length.
+     */
+    fun localAction(occurrenceId: String, type: ActionType, snoozeMinutes: Int? = null): ActionResult {
         val elapsed = env.elapsedRealtimeMs()
-        val ledger = ledgerAccess() ?: return directBootAction(occurrenceId, type, elapsed)
+        val ledger = ledgerAccess() ?: return directBootAction(occurrenceId, type, elapsed, snoozeMinutes)
         val now = clock.now()
         mergeDirectBoot(ledger, now)
         val (s, row) = occurrenceOf(ledger, occurrenceId) ?: run {
@@ -1099,7 +1104,7 @@ class EngineCore(
         }
         val o = ledger.planned(row)
         val consent = ledger.loadConsent(s.ns, o.alarmId, s.userId)
-        val minutes = consent?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
+        val minutes = snoozeMinutes ?: consent?.confirmed?.snoozeMinutes ?: Participation.DEFAULT_SNOOZE_MINUTES
         val action = MemberEvent.LocalAction(newId(), type, scopeOf(consent, type), now, if (type == ActionType.SNOOZE) minutes else null)
         val dryRun = MemberReducer.reduce(initialMember(ledger, s, o), action)
         if (dryRun.outcome != Outcome.APPLIED) return rejected(occurrenceId, type, dryRun)
@@ -1528,7 +1533,7 @@ class EngineCore(
             val trigger = d.occurrence.id == triggered
             // snoozeAllowed is judged on the ringing state (after RingStarted), exactly as in the CE path.
             fun request(ringing: MemberOccurrence, cycle: String, startedAt: Instant, resumed: Boolean) = RingRequest(entry.occurrenceId, entry.alarmId, cycle,
-                d.occurrence.plannedAt, startedAt, d.ringUntil!!, entry.mode, entry.snoozeMinutes, ringing.canSnooze(now, entry.snoozeMinutes), false, false, null, resumed)
+                d.occurrence.plannedAt, startedAt, d.ringUntil!!, entry.mode, entry.snoozeMinutes, ringing.canSnooze(now, Participation.SNOOZE_STEPS.first()), false, false, null, resumed)
             when (d.action) {
                 ReconcileAction.REGISTER -> armDirect(d.occurrence, d.at!!, TriggerKind.PLANNED)
                 ReconcileAction.REGISTER_SNOOZE -> armDirect(d.occurrence, d.at!!, TriggerKind.SNOOZE)
@@ -1574,13 +1579,13 @@ class EngineCore(
             "atMs" to at.toEpochMilliseconds(), "storage" to "DE")
     }
 
-    private fun directBootAction(occurrenceId: String, type: ActionType, elapsed: Long?): ActionResult {
+    private fun directBootAction(occurrenceId: String, type: ActionType, elapsed: Long?, snoozeMinutes: Int?): ActionResult {
         val now = clock.now()
         val snapshot = de.load()
         val entry = snapshot.entry(occurrenceId)?.takeUnless { snapshot.isCancelled(occurrenceId) }
             ?: return ActionResult.Rejected("UNKNOWN_OCCURRENCE")
         // Group scope needs the CE consent copy: before unlock every own action is SELF (group control deferred).
-        val action = MemberEvent.LocalAction(newId(), type, ActionScope.SELF_DEVICES, now, if (type == ActionType.SNOOZE) entry.snoozeMinutes else null)
+        val action = MemberEvent.LocalAction(newId(), type, ActionScope.SELF_DEVICES, now, if (type == ActionType.SNOOZE) snoozeMinutes ?: entry.snoozeMinutes else null)
         val reduced = MemberReducer.reduce(replay(entry, snapshot), action)
         if (reduced.outcome != Outcome.APPLIED) return rejected(occurrenceId, type, reduced)
         de.save(withSnoozeClock(snapshot, occurrenceId, action, elapsed).let { it.copy(journal = it.journal + DeEvent.of(occurrenceId, action)) })
