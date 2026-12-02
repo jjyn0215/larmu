@@ -55,12 +55,14 @@ function translator(lang) {
   // ko and en from strings.json (a missing string is an error); another language its dictionary, en filled in key by key.
   const dictionary = lang === 'ko' || lang === 'en' ? null : dictionaries({ drafts: true })[lang];
   const one = new Intl.PluralRules(lang);
-  return (key, params = {}) => {
+  /** The text as written, parameters filled in, not escaped: for a parameter of another text (escaped once, by that one). */
+  const text = (key, params = {}) => {
     const plural = typeof params.n === 'number' && strings[`${key}.one`] && (params.n === 1 && lang === 'ko' || one.select(params.n) === 'one') ? `${key}.one` : key;
-    const text = dictionary ? dictionary[plural] : strings[plural]?.[lang];
-    if (typeof text !== 'string') throw new Error(`site: no ${lang} string for ${key}`);
-    return escape(text.replace(/\{app\}/g, 'Larmu').replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`)));
+    const found = dictionary ? dictionary[plural] : strings[plural]?.[lang];
+    if (typeof found !== 'string') throw new Error(`site: no ${lang} string for ${key}`);
+    return found.replace(/\{app\}/g, 'Larmu').replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`));
   };
+  return Object.assign((key, params = {}) => escape(text(key, params)), { text });
 }
 
 /** [page] in [lang]; a page the language does not have (the policies) is en's. */
@@ -82,7 +84,8 @@ export function langSwitch(cls, page, lang, langs = pageLangs(page), t = transla
   if (others.length === 1) return link(others[0], ` class="${cls}"`);
   // A menu (review 2026-12-02): named as the language switch, an arrow that turns when open; Escape and a click elsewhere
   // close it (site/common.ts).
-  const name = t('app.days.join', { a: t('set.lang'), b: languageOf(lang).native }); // escaped by the translator
+  // Escaped once, by the outer text: its parameters go in as written (review 2026-12-02: set.lang was escaped twice).
+  const name = t('app.days.join', { a: t.text('set.lang'), b: languageOf(lang).native });
   return `<details class="${cls} site-langs"><summary aria-label="${name}"><span lang="${lang}">${escape(languageOf(lang).native)}</span>${CHEVRON}</summary><ul>` +
     langs.map((id) => `<li>${id === lang ? `<span lang="${id}" aria-current="true">${escape(languageOf(id).native)}</span>` : link(id)}</li>`).join('') + `</ul></details>`;
 }

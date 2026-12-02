@@ -239,14 +239,16 @@ class LanguageSheets {
     private fun SkikoComposeUiTest.finish(name: String, lang: String, scale: Float, env: ResourceEnvironment, full: Boolean): List<String> {
         val file = "$lang/$name-${(scale * 100).toInt()}${if (full) "-full" else ""}.png"
         dir?.let { ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(it, file).also { f -> f.parentFile.mkdirs() }) }
-        return problems(lang, env, clipping = !full)
+        // One character alone on a line: judged at 100 % text, where a phrase fits a line (at 200 % a column may hold less).
+        return problems(lang, env, clipping = !full, orphans = (lang == "ja" || lang.startsWith("zh")) && scale == 1f)
     }
 
     /**
      * Cut contract texts (and, in en-XA, words from outside the contract) on the screen; with [clipping] also a contract text
-     * a box clips that does not scroll (inside a scrolling list it is only further down).
+     * a box clips that does not scroll (inside a scrolling list it is only further down); with [orphans] (a language without
+     * spaces) a contract text whose paragraph ends with one character alone on its line (役割の管/理, i18n S2 review).
      */
-    private fun SkikoComposeUiTest.problems(lang: String, env: ResourceEnvironment, clipping: Boolean): List<String> {
+    private fun SkikoComposeUiTest.problems(lang: String, env: ResourceEnvironment, clipping: Boolean, orphans: Boolean): List<String> {
         val contract = contract(lang, env)
         val out = mutableListOf<String>()
         val nodes = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
@@ -262,6 +264,16 @@ class LanguageSheets {
                 if (layout.isLineEllipsized(i)) out += "ellipsized: “$text”"
                 val width = layout.getLineRight(i) - layout.getLineLeft(i)
                 if (width > n.size.width + 1f) out += "line wider than its box (${width.toInt()} > ${n.size.width}): “$text”"
+            }
+            if (orphans) {
+                val laid = layout.layoutInput.text.text
+                for (i in 1 until layout.lineCount) {
+                    val end = layout.getLineEnd(i)
+                    val line = laid.substring(layout.getLineStart(i), end)
+                    val wrapped = !laid.substring(layout.getLineStart(i - 1), layout.getLineEnd(i - 1)).endsWith('\n') && !line.startsWith('\n')
+                    val endsParagraph = end >= laid.length || line.endsWith('\n') || laid[end] == '\n'
+                    if (wrapped && endsParagraph && line.count { it.isLetterOrDigit() } == 1) out += "one character alone on its last line (“${line.trim()}”): “$text”"
+                }
             }
             if (clipping && !n.scrolls()) {
                 val shown = n.boundsInRoot

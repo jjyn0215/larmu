@@ -284,6 +284,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     - 릴리스는 drafts와 en-XA를 생성 단계에서 거부하고, 번들 검사도 한다.
     - 사이트 언어 메뉴를 접근 가능하게 했다.
     - 시트는 고정 화면 클리핑과 결합 문자열까지 본다.
+  - 재검토 후속: 메뉴 이름 이중 이스케이프를 고쳤다. ja 웹은 구 단위로 줄을 바꾼다(`auto-phrase`). 한 글자 줄이 생기던 8키는 줄였다. 시트는 ja와 zh의 100%에서 한 글자 줄을 실패로 본다.
     - `/ja/`에 Google 공식 ja Play 배지와 ja og 이미지(`e2e/og-image.spec.ts`)를 넣었다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
