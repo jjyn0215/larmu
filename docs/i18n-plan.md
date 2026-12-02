@@ -10,7 +10,7 @@
 `ui-contract/i18n/strings.json`(1,631키, 키마다 `{ko, en}` 한 줄, 약 190KB)이 원본이다.
 - Compose: `gradle/ui-contract.gradle.kts`가 `values/`(en, 기본)와 `values-ko/`(복수형은 `<plurals>`), `LarmuText.kt`, `LarmuStringArgs.kt`를 만든다.
 - 웹: `web/src/i18n/strings.ts`가 JSON을 통째로 import한다(생성물 없음). 공개 사이트 HTML은 `web/scripts/site-pages.mjs`가 빌드할 때 만든다.
-- Android 엔진: 알림과 울림 Activity 문자열 26개는 `androidApp/src/main/res/values{,-ko}/strings.xml`에 따로 있다.
+- Android 엔진: 알림과 울림 Activity 문자열 27개는 `androidApp/src/main/res/values{,-ko}/strings.xml`에 따로 있다.
 
 번역 분량은 en 기준 약 9,300단어, 52,000자다. 자리표시자가 있는 키는 312개, 복수형 `.one`은 23개, 120자가 넘는 키는 31개다. 웹 전용(`web.*`·`wr*.*`) 키는 571개이고, 그중 공개 사이트(약관, 개인정보, 지원, 랜딩)가 117키 약 960단어다.
 
@@ -26,7 +26,7 @@
 | 문구 `lang.native.ko`·`lang.native.en`·`lang.ko`·`lang.en`·`lang.note`(“추가 언어는 출시 후예요…”) | 두 언어, 문구 자체가 범위 | 언어 이름(자국어 표기)은 `languages.json`으로 옮기고, `lang.note`는 새 문구로 바꾼다 |
 | `androidApp/.../ui/AndroidPrefs.kt` `AppLanguage.system()`이 `.language`만 반환, `wrap()`은 `Locale.forLanguageTag(tag)` | script를 버린다(zh-Hant → zh) | `toLanguageTag()` 전체를 쓰고, 적용할 때 플랫폼 태그로 매핑한다(2.3) |
 | `androidApp/src/main/res/xml/locales_config.xml` ko, en | 시스템 앱별 언어 목록 | `shipped` 언어로 생성하거나 검사한다 |
-| `androidApp/src/main/res/values{,-ko}/strings.xml`(엔진 26개) | 두 디렉터리 | `values-ja`, `values-b+zh+Hans`, `values-b+zh+Hant`, `values-es`, `values-de`, `values-fr`를 더한다. 계약 키가 아니므로 번역 검사에 넣는다 |
+| `androidApp/src/main/res/values{,-ko}/strings.xml`(엔진 27개) | 두 디렉터리 | `values-ja`, `values-b+zh+Hans`, `values-b+zh+Hant`, `values-es`, `values-de`, `values-fr`를 더한다. 계약 키가 아니므로 번역 검사에 넣는다 |
 | `androidApp/build.gradle.kts:243` APK 검사 `/values/`·`/values-ko/` | 두 디렉터리 | `shipped` 언어 전부를 검사한다 |
 | `androidApp/src/test/.../ComposeResourcesDirectBootTest.kt` `listOf("values","values-ko")` | 두 디렉터리 | 같은 목록을 쓴다 |
 | `androidApp/.../net/AndroidNetwork.kt` `facts()` `uiLanguage = if (language=="ko") "ko" else "en"` | 서버 프로필을 ko/en으로 강제 | 언어 ID(BCP 47)를 그대로 보낸다. 서버 `validLocale`은 `zh-Hant`를 이미 받는다. DB 변경은 없다 |
@@ -182,7 +182,7 @@ S1 완료 기준:
    - 가운데 점 금지: 번역에 `·`(U+00B7)와 `・`(U+30FB), `･`(U+FF65)를 쓰지 않는다. 예외는 ko·en 원문에 같은 구분점이 있는 키(시안의 메타 줄, 현재 130키)뿐이고, 그 경우 개수가 같아야 한다. ja의 외래어 고유명사 사이 `・`는 용어집 예외로만 허용한다. 자동 검사는 경고로 둔다.
    - 알약 배지와 긴 설명은 레이아웃 규칙이라 번역과 무관하다.
    - 구두점: ja·zh는 전각 `、。：（）`, zh-Hant는 「」, fr는 `:` `?` `!` 앞에 좁은 공백(U+202F), de는 „“, es는 ¿¡.
-5. 엔진 strings.xml(26개)과 공개 사이트(랜딩, 지원) 번역. 약관과 개인정보처리방침은 번역본에 “ko 원문이 우선한다”는 한 줄을 넣고, 원어민이나 법률 검토 전까지는 en 페이지로 연결하는 것을 권장한다(사용자 결정).
+5. 엔진 strings.xml(27개)과 공개 사이트(랜딩, 지원) 번역. 약관과 개인정보처리방침은 번역본에 “ko 원문이 우선한다”는 한 줄을 넣고, 원어민이나 법률 검토 전까지는 en 페이지로 연결하는 것을 권장한다(사용자 결정).
 6. 검증: `strings.mjs --check`(그 언어 커버리지 100%, 낡음 0), 스크린숏 시트(1.0·2.0배, 밝음·어둠 하나씩), 잘림 단언, 울림 화면과 알림을 실기기 1대(redroid 또는 S24+)에서 그 언어로 확인. ja·zh는 글꼴 혼용과 한자 자형도 본다.
 7. `status: shipped`로 바꾸는 커밋(위 6 통과 후). 앱과 웹 릴리스는 기존 배포 절차를 따른다.
 
