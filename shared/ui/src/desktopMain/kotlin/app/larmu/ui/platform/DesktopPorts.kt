@@ -54,6 +54,9 @@ class DesktopLocaleFormat(private val locale: () -> Locale = { Locale.getDefault
 
     /** The city of the IANA ID (JDK 17 has no exemplar city names): `Asia/Seoul` → Seoul. */
     override fun zoneName(zoneId: String): String = zoneId.substringAfterLast('/').replace('_', ' ')
+
+    override fun countryName(code: String): String =
+        runCatching { Locale.Builder().setRegion(code).build().getDisplayCountry(locale()) }.getOrNull()?.ifBlank { null } ?: code
 }
 
 /**

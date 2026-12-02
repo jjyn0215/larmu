@@ -291,7 +291,8 @@ data class AccountEnd(val reason: Reason) {
 }
 
 sealed interface SignInResult {
-    data class Done(val local: List<AlarmItem>) : SignInResult
+    /** [receiving] false: signed in at the plan's alarm-device limit, so this device does not receive (FR-004: nothing removed). */
+    data class Done(val local: List<AlarmItem>, val receiving: Boolean = true) : SignInResult
     data object Cancelled : SignInResult
     data object NeedsConnection : SignInResult
     data object Failed : SignInResult
@@ -325,6 +326,9 @@ interface LocaleFormat {
 
     /** A place name for an IANA zone (서울 · Los Angeles) in badges; the ID itself when the platform has none. */
     fun zoneName(zoneId: String): String
+
+    /** A country's name for its ISO 3166 code (대한민국 · South Korea), for the time zone sheet; the code when unknown. */
+    fun countryName(code: String): String = code
 }
 
 /** Date patterns the screens use (skeletons resolved per locale, so order and punctuation follow the region). */

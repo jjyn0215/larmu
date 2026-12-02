@@ -151,9 +151,9 @@ class Http(val client: HttpClient, val env: TestEnv) {
 
     /** [alarmEnabled] null leaves the field out (S1-d4: keep the stored value). */
     suspend fun device(subject: String, installation: String = "install-$subject-1", platform: String = "ANDROID", alarmEnabled: Boolean? = true,
-                       pushToken: String? = "fcm-token-$subject-$installation-0123456789"): Res = call(HttpMethod.Post, "/devices",
+                       pushToken: String? = "fcm-token-$subject-$installation-0123456789", installKey: String? = null): Res = call(HttpMethod.Post, "/devices",
         """{"idToken":"dev:$subject","installationId":"$installation","platform":"$platform",${alarmEnabled?.let { "\"alarmEnabled\":$it," } ?: ""}"planAlgorithmVersion":1,
-           "schemaVersion":1${pushToken?.let { ",\"pushToken\":\"$it\"" } ?: ""}}""")
+           "schemaVersion":1${pushToken?.let { ",\"pushToken\":\"$it\"" } ?: ""}${installKey?.let { ",\"installKey\":\"$it\"" } ?: ""}}""")
 
     /** Enrolled user + Android device session. */
     suspend fun user(subject: String, installation: String = "install-$subject-1", alarmEnabled: Boolean = true, pushToken: Boolean = true): Actor {

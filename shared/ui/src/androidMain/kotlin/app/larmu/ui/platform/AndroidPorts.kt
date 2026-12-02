@@ -106,6 +106,9 @@ class AndroidLocaleFormat(private val context: Context) : LocaleFormat {
 
     override fun zoneName(zoneId: String): String =
         runCatching { TimeZoneNames.getInstance(ULocale.getDefault()).getExemplarLocationName(zoneId) }.getOrNull() ?: zoneId.substringAfterLast('/').replace('_', ' ')
+
+    override fun countryName(code: String): String =
+        runCatching { java.util.Locale.Builder().setRegion(code).build().getDisplayCountry(java.util.Locale.getDefault()) }.getOrNull()?.ifBlank { null } ?: code
 }
 
 /** Haptics through the window's view (ANDROID-CONVENTIONS 하지 않은 것: confirm on ring buttons, tick on the dial). */

@@ -84,6 +84,8 @@ import org.jetbrains.compose.resources.stringResource
  * fades. [title] names the pane for TalkBack; the screen behind is inert, focus starts on the handle and goes back to
  * [returnFocusTo] when it closes. [insets] lift the content above the keyboard and the navigation bar (edge-to-edge:
  * the window does not shrink for the IME), outside the scrolling area so a focused field scrolls into the visible part.
+ * [tall]: the sheet takes the whole height it may and does not scroll its content, which brings its own lazy list (the
+ * time zone sheet's full list).
  */
 @Composable
 fun LarmuBottomSheet(
@@ -93,6 +95,7 @@ fun LarmuBottomSheet(
     modifier: Modifier = Modifier,
     returnFocusTo: FocusRequester? = null,
     insets: WindowInsets = WindowInsets.ime.union(WindowInsets.navigationBars),
+    tall: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     ReturnFocusOnClose(visible, returnFocusTo)
@@ -156,7 +159,7 @@ fun LarmuBottomSheet(
                                 transformOrigin = TransformOrigin(0.5f, 1f)
                             }
                             .fillMaxWidth()
-                            .heightIn(max = maxHeight - top - 24.dp)
+                            .then(if (tall) Modifier.height(maxHeight - top - 24.dp) else Modifier.heightIn(max = maxHeight - top - 24.dp))
                             .glass(Dimens.backdrop.sheet, shape, fill = rememberColor(c.sheet), shadow = c.shadowSheet.toShadow(density.density))
                             .semantics { paneTitle = title },
                     ) {
@@ -188,7 +191,9 @@ fun LarmuBottomSheet(
                             )
                         }
                         Column(
-                            Modifier.weight(1f, fill = false).padding(bottom = bottom).verticalScroll(rememberScrollState())
+                            // [tall]: as high as it may be and not scrolled itself — the content holds its own lazy list.
+                            if (tall) Modifier.weight(1f).padding(bottom = bottom).padding(start = 22.dp, end = 22.dp)
+                            else Modifier.weight(1f, fill = false).padding(bottom = bottom).verticalScroll(rememberScrollState())
                                 .padding(start = 22.dp, end = 22.dp, bottom = 18.dp),
                             content = content,
                         )

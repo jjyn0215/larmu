@@ -94,7 +94,7 @@ class DesktopNetwork(
             formatLocale = Locale.getDefault(Locale.Category.FORMAT).toLanguageTag(),
             zoneId = prefs.defaultZone ?: TimeZone.currentSystemDefault().id,
             h24 = prefs.h24 ?: DesktopLocaleFormat().is24Hour(),
-            model = hostName(),
+            name = hostName(),
             osVersion = osName(),
             platform = Platform.DESKTOP,
         )

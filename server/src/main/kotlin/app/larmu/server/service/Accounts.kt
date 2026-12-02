@@ -90,6 +90,7 @@ object SessionPolicy {
 }
 
 private val INSTALLATION = Regex("[A-Za-z0-9._-]{8,128}")
+private val INSTALL_KEY = Regex("[A-Za-z0-9._-]{16,128}")
 private val VERSION = Regex("[A-Za-z0-9._+-]{1,32}")
 
 fun ResultRow.toProfile() = ProfileDto(
@@ -124,24 +125,27 @@ fun deviceNameOrNull(name: String): String? {
 
 /**
  * One native sign-in's device fields, validated ([of]): installation ID shape, plan algorithm and schema version, capabilities,
- * the bounded version strings and the G3 name.
+ * the bounded version strings, the G3 name and the install key's shape.
  */
 class DeviceLogin private constructor(
     val installationId: String, val platform: Platform, val capabilitiesJson: String, val engineVersion: String?, val planAlgorithmVersion: Int,
     val tzdbVersion: String?, val schemaVersion: Int, val appVersion: String?, val osVersion: String?, val displayName: String?,
     val alarmEnabled: Boolean?, val pushToken: String?, val pushEnvironment: String?,
+    /** The app's install key (V11, `POST /devices` only; a PC's pairing has none). */
+    val installKey: String? = null,
 ) {
     companion object {
         fun of(installationId: String, platform: Platform, capabilities: List<String>, engineVersion: String?, planAlgorithmVersion: Int,
                tzdbVersion: String?, schemaVersion: Int, appVersion: String?, osVersion: String?, displayName: String?, strictName: Boolean,
-               alarmEnabled: Boolean?, pushToken: String?, pushEnvironment: String?): DeviceLogin {
+               alarmEnabled: Boolean?, pushToken: String?, pushEnvironment: String?, installKey: String? = null): DeviceLogin {
             if (!INSTALLATION.matches(installationId)) badRequest("INVALID_INSTALLATION_ID")
+            if (installKey != null && !INSTALL_KEY.matches(installKey)) badRequest("INVALID_INSTALL_KEY")
             if (planAlgorithmVersion != OccurrenceId.PLAN_ALGORITHM_VERSION) policy("PLAN_ALGORITHM_UNSUPPORTED")
             if (schemaVersion < 1) policy("SCHEMA_UNSUPPORTED")
             // G3: `POST /devices` refuses a name it cannot store (400); a PC's pairing request goes on without it (S1-d3 rule).
             val name = displayName?.let { deviceNameOrNull(it) ?: if (strictName) badRequest("INVALID_DEVICE_NAME") else null }
             return DeviceLogin(installationId, platform, capabilitiesJson(capabilities), engineVersion?.take(64), planAlgorithmVersion, tzdbVersion?.take(32),
-                schemaVersion, appVersion?.take(64), osVersion?.take(64), name, alarmEnabled, pushToken, pushEnvironment)
+                schemaVersion, appVersion?.take(64), osVersion?.take(64), name, alarmEnabled, pushToken, pushEnvironment, installKey)
         }
     }
 }
@@ -275,7 +279,7 @@ class Accounts(private val app: App) {
 
     /**
      * POST /devices: installation login with a Google identity. The device rules are [loginDevice]'s, shared with the QR sign-in
-     * of a PC ([Pairings.complete]).
+     * of a PC ([Pairings.complete]); this one may carry the app's install key (V11).
      */
     suspend fun registerDevice(req: DeviceRegistration, ip: String, requestId: String): DeviceLoginResponse {
         limitIp(ip, "login")
@@ -283,7 +287,7 @@ class Accounts(private val app: App) {
         requireGoogle(identity)
         if (req.platform == Platform.WEB) badRequest("USE_WEB_SESSION")
         val login = DeviceLogin.of(req.installationId, req.platform, req.capabilities, req.engineVersion, req.planAlgorithmVersion, req.tzdbVersion,
-            req.schemaVersion, req.appVersion, req.osVersion, req.displayName, strictName = true, req.alarmEnabled, req.pushToken, req.pushEnvironment)
+            req.schemaVersion, req.appVersion, req.osVersion, req.displayName, strictName = true, req.alarmEnabled, req.pushToken, req.pushEnvironment, req.installKey)
         return app.db.tx { loginDevice(activeUserBySubject(identity.subject), login, requestId) }
     }
 
@@ -295,11 +299,22 @@ class Accounts(private val app: App) {
      * even when the account is above a lowered limit (S1-d). An absent alarmEnabled keeps the stored value, off for a new or
      * removed installation (S1-d4); only switching on counts against the plan. [overLimitSignsInOff]: instead of 422, sign in
      * without receiving (the QR completion, whose approval already passed the check: a race must not throw the approval away).
+     *
+     * A new installation with an install key (V11) that a live device of the account and platform holds is that device again —
+     * the same app reinstalled on the same phone, whose earlier installation no longer exists: it takes the row over (its
+     * installationId, a new epoch, receiving as it was) instead of filling one more of the plan's devices. Removed rows are not
+     * taken over. The key is kept as HMAC(userId:key) only, and on one live row of the account and platform at a time.
      */
     fun Transaction.loginDevice(user: ResultRow, login: DeviceLogin, requestId: String, overLimitSignsInOff: Boolean = false): DeviceLoginResponse {
         val now = clock.now()
         val userId = user[Users.id]
-        val existing = Devices.selectAll().where { (Devices.userId eq userId) and (Devices.installationId eq login.installationId) }.forUpdate().singleOrNull()
+        val keyHash = login.installKey?.let { Crypto.hmacHex(app.keys.installKey, "$userId:$it") }
+        val same = Devices.selectAll().where { (Devices.userId eq userId) and (Devices.installationId eq login.installationId) }.forUpdate().singleOrNull()
+        // The same app reinstalled on this phone: its earlier row, if the account still has it (never a removed one).
+        val previous = if (same != null || keyHash == null) null else Devices.selectAll().where {
+            (Devices.userId eq userId) and (Devices.platform eq login.platform.name) and (Devices.installKeyHash eq keyHash) and Devices.revokedAt.isNull()
+        }.forUpdate().singleOrNull()
+        val existing = same ?: previous
         if (existing != null && existing[Devices.platform] != login.platform.name) conflict("PLATFORM_MISMATCH")
         val wasAlarm = existing != null && existing[Devices.alarmEnabled] && existing[Devices.revokedAt] == null
         var alarm = login.alarmEnabled ?: wasAlarm
@@ -308,6 +323,11 @@ class Accounts(private val app: App) {
         }
         val deviceId = existing?.get(Devices.id) ?: UUID.randomUUID()
         val epoch = (existing?.get(Devices.sessionEpoch) ?: 0) + 1
+        // One live row per key and platform (V11 unique index): a key that moved leaves the account's other rows of this
+        // platform first (a removed row, an older one); another platform's rows keep theirs.
+        if (keyHash != null) Devices.update({
+            (Devices.userId eq userId) and (Devices.platform eq login.platform.name) and (Devices.installKeyHash eq keyHash) and (Devices.id neq deviceId)
+        }) { it[installKeyHash] = null }
         if (existing == null) {
             Devices.insert {
                 it[id] = deviceId; it[Devices.userId] = userId; it[installationId] = login.installationId; it[platform] = login.platform.name
@@ -315,6 +335,7 @@ class Accounts(private val app: App) {
                 it[planAlgorithmVersion] = login.planAlgorithmVersion; it[tzdbVersion] = login.tzdbVersion; it[schemaVersion] = login.schemaVersion
                 it[appVersion] = login.appVersion; it[osVersion] = login.osVersion; it[sessionEpoch] = epoch
                 it[displayName] = login.displayName; it[lastSeenAt] = now; it[createdAt] = now; it[updatedAt] = now
+                it[installKeyHash] = keyHash
             }
         } else {
             Sessions.update({ (Sessions.deviceId eq deviceId) and Sessions.revokedAt.isNull() }) { it[revokedAt] = now }
@@ -324,13 +345,16 @@ class Accounts(private val app: App) {
                 it[appVersion] = login.appVersion; it[osVersion] = login.osVersion; it[sessionEpoch] = epoch
                 // A re-login without a name keeps the stored one (G3).
                 if (login.displayName != null) it[displayName] = login.displayName
+                if (previous != null) it[installationId] = login.installationId
+                if (keyHash != null) it[installKeyHash] = keyHash
                 it[revokedAt] = null; it[lastSeenAt] = now; it[updatedAt] = now
             }
         }
         if (login.pushToken != null) assignPushToken(deviceId, login.pushToken, login.pushEnvironment)
+        else if (previous != null) assignPushToken(deviceId, null, null) // the earlier installation's address died with it
         val (_, token) = newSession(userId, deviceId, SessionKind.NATIVE, epoch, user[Users.accountEpoch], now)
         notifyUserDevices(userId)
-        audit(app, requestId, "DEVICE_LOGIN", userId, "device", deviceId.toString(), if (existing == null) "CREATED" else "REUSED")
+        audit(app, requestId, "DEVICE_LOGIN", userId, "device", deviceId.toString(), when { existing == null -> "CREATED"; previous != null -> "REINSTALLED"; else -> "REUSED" })
         val device = Devices.selectAll().where { Devices.id eq deviceId }.single().toDeviceDto(deviceId)
         return DeviceLoginResponse(device, SessionGrant(userId.toString(), deviceId.toString(), token, epoch, now + SessionPolicy.NATIVE_TTL))
     }

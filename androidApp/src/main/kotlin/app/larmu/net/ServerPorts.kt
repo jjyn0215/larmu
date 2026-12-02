@@ -12,11 +12,12 @@ typealias AndroidGroupSchedulePort = AccountGroupSchedulePort
 typealias AndroidDevicesPort = AccountDevicesPort
 
 /** 기기 with this phone or tablet as its own row. */
-fun AndroidDevicesPort(context: Context, network: AppGraph): AccountDevicesPort = AccountDevicesPort(androidThisDevice(context.applicationContext), network)
+fun AndroidDevicesPort(context: Context, network: AppGraph): AccountDevicesPort =
+    AccountDevicesPort(androidThisDevice(context.applicationContext), network, debugBuild = app.larmu.BuildConfig.DEBUG)
 
 /** This installation as the devices screen shows it before the server's list: the model, phone or tablet, the Android version. */
 fun androidThisDevice(context: Context): DeviceRow {
     val c = context.resources.configuration
     val tablet = c.smallestScreenWidthDp >= 600 || c.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK >= Configuration.SCREENLAYOUT_SIZE_LARGE
-    return DeviceRow("this", Build.MODEL, if (tablet) DeviceKind.TABLET else DeviceKind.PHONE, "Android ${Build.VERSION.RELEASE}", current = true, receiving = true)
+    return DeviceRow("this", DeviceIdentity.name(context) ?: Build.MODEL, if (tablet) DeviceKind.TABLET else DeviceKind.PHONE, "Android ${Build.VERSION.RELEASE}", current = true, receiving = true)
 }

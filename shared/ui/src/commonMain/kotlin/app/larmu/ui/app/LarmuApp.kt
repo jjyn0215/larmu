@@ -32,6 +32,8 @@ import app.larmu.ui.resources.app_toast_unjoinedRevokedOnly
 import app.larmu.ui.resources.common_view
 import app.larmu.ui.resources.da_toast
 import app.larmu.ui.resources.login_done
+import app.larmu.ui.resources.app_login_devices
+import app.larmu.ui.resources.app_login_notReceiving
 import app.larmu.ui.resources.res_snackOff
 import app.larmu.ui.resources.res_undoStale
 import app.larmu.ui.resources.res_undone
@@ -58,14 +60,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -223,10 +225,10 @@ fun LarmuApp(
         ProvideViewModelOwner {
             val wall = rememberWallClock(clock, zone)
             val minute = remember(wall) { derivedStateOf { wall.value.minuteOfDay } }
-            val preview = remember { SkyPreview() }
-            LarmuTheme(preview.stage ?: SkyStage.ofMinute(minute.value), prefs.theme ?: mode, reduceMotion, direction = preview.direction, fontFamily = fontFamily) {
+            // Every screen, the editors too, has now's sky (2026-12-02: the editor no longer shows the edited hour's).
+            LarmuTheme(SkyStage.ofMinute(minute.value), prefs.theme ?: mode, reduceMotion, fontFamily = fontFamily) {
                 inTheme()
-                CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock, LocalSkyPreview provides preview) {
+                CompositionLocalProvider(LocalMinuteOfDay provides minute, LocalWallClock provides wall, LocalAppClock provides clock) {
                     LarmuRoot { Shell(navigator, entry, onEntry) }
                 }
             }
@@ -239,18 +241,6 @@ val LocalMinuteOfDay = staticCompositionLocalOf<State<Int>> { error("LocalMinute
 
 /** Now and the device zone, ticking on the minute: dates, remaining times and the dial's now dot follow it. */
 val LocalWallClock = staticCompositionLocalOf<State<WallClock>> { mutableStateOf(WallClock(Clock.System.now(), TimeZone.currentSystemDefault())) } // previews: not ticking
-
-/**
- * A screen showing another hour's sky (the editor follows the edited time, design `setSky`): [stage] replaces the
- * clock's while set, [direction] is the way the dial turned (the sky moves along it). Cleared when the screen leaves.
- */
-@Stable
-class SkyPreview {
-    var stage by mutableStateOf<SkyStage?>(null)
-    var direction by mutableStateOf(0)
-}
-
-val LocalSkyPreview = staticCompositionLocalOf { SkyPreview() }
 
 /** The app's clock for state holders that stamp an event (a snackbar's remaining time). */
 val LocalAppClock = staticCompositionLocalOf<Clock> { Clock.System }
@@ -412,7 +402,7 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
         )
         AccountEndedDialog()
         AccountSheets(accountStep, { accountStep = it }, signIn,
-            onSignedIn = { moved ->
+            onSignedIn = { moved, receiving ->
                 signedInNow = true
                 ports.settings.setOnboarded() // design `finishLogin`: signed in is past the first start
                 when (accountThen) {
@@ -420,7 +410,9 @@ private fun Shell(navigator: Navigator, entry: AppEntry?, onEntry: (String) -> U
                     AccountThen.TOGETHER -> navigator.enter(Route.Together)
                     AccountThen.STAY -> Unit
                 }
-                say(if (moved > 0) LarmuText.login_moved(n = moved) else UiText.of(Res.string.login_done))
+                // At the plan's limit this device signed in without receiving: said now, with the way to the devices to tidy up.
+                if (!receiving) snack(UiText.of(Res.string.app_login_notReceiving), UiText.of(Res.string.app_login_devices)) { navigator.push(Route.Devices) }
+                else say(if (moved > 0) LarmuText.login_moved(n = moved) else UiText.of(Res.string.login_done))
             },
         )
         LarmuSnackbarHost(snackbar, bottomOffset = if (top.route.isTab) 100.dp else 16.dp)

@@ -19,6 +19,12 @@ interface DevicesPort {
 
     /** A browser's 이 브라우저에서 울리기, off from this app (online). */
     suspend fun ringerOff(deviceId: String): DeviceWrite
+
+    /**
+     * Another device of the account taken off the list (`DELETE /devices/{id}`, online): signed out there, not receiving, no
+     * longer counted. This device itself is never removed here — it signs out instead.
+     */
+    suspend fun remove(deviceId: String): DeviceWrite
 }
 
 data class DeviceOverview(
@@ -38,7 +44,8 @@ enum class DeviceKind { PHONE, TABLET, DESKTOP, WEB }
 
 /**
  * One device. [offPending]: turned off here, the server not told yet. [pendingAlarms]/[failedAlarms]: alarms not applied
- * there yet / that it could not schedule (G1).
+ * there yet / that it could not schedule (G1). [addedAt]: when the account first had it (tells same-named phones apart).
+ * [tag]: a short platform note on the row (a debug build's own rows in a debug build), none for the person using a release.
  */
 data class DeviceRow(
     val id: String,
@@ -52,6 +59,8 @@ data class DeviceRow(
     val offPending: Boolean = false,
     val pendingAlarms: Int = 0,
     val failedAlarms: Int = 0,
+    val addedAt: Instant? = null,
+    val tag: String? = null,
 )
 
 sealed interface DeviceWrite {

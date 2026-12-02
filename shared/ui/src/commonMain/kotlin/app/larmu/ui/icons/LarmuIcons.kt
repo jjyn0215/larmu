@@ -72,8 +72,6 @@ object LarmuIcons {
     val send = LarmuIcon("send", listOf("M4 12l16-8-6 16-2.5-6.5z", "M11.5 13.5L20 4"), mirrored = true)
     val signal = LarmuIcon("signal", listOf("M4 20h2v-3H4zM9 20h2v-7H9zM14 20h2V9h-2zM19 20h2V4h-2z"))
     val wifi = LarmuIcon("wifi", listOf("M2 9a15 15 0 0 1 20 0", "M5 12.6a10 10 0 0 1 14 0", "M8.5 16.2a5 5 0 0 1 7 0", "M12 20h.01"))
-    val keyboard = LarmuIcon("keyboard", listOf("M3 6.5h18v11H3z", "M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"))
-    val dialMode = LarmuIcon("dialMode", listOf("M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z", "M12 12l4-4", "M12 5.5v1M18.5 12h-1M12 18.5v-1M5.5 12h1"))
     val download = LarmuIcon("download", listOf("M12 4v11", "M7 10.5l5 5 5-5", "M5 20h14"))
     val eye = LarmuIcon("eye", listOf("M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z", "M12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6z"))
     val crown = LarmuIcon("crown", listOf("M4 18h16", "M4 15l1.5-8 4.5 4 2-6 2 6 4.5-4L20 15z"))

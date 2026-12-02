@@ -222,6 +222,7 @@ private object SignedOutDevices : DevicesPort {
     override fun refresh() = Unit
     override suspend fun setReceiving(deviceId: String, on: Boolean): DeviceWrite = DeviceWrite.Failed
     override suspend fun ringerOff(deviceId: String): DeviceWrite = DeviceWrite.Failed
+    override suspend fun remove(deviceId: String): DeviceWrite = DeviceWrite.Failed
 }
 
 private object NothingPending : PendingPort {

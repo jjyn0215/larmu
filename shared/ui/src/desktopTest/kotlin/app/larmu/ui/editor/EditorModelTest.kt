@@ -74,8 +74,10 @@ class EditorModelTest {
         assertEquals("UTC+10:30", utcOffsetText("Australia/Adelaide", now))
         assertTrue(observesDst("Europe/London", now))
         assertFalse(observesDst("Asia/Seoul", now))
-        assertTrue("Asia/Seoul" in alarmZoneIds && "America/Los_Angeles" in alarmZoneIds)
-        assertTrue(alarmZoneIds.none { it.startsWith("Etc/") || '/' !in it }, "region IDs only")
+        assertEquals(-5 * 3600, offsetQuery("utc-5"))
+        assertEquals(19_800, offsetQuery("+5:30"))
+        assertEquals(0, offsetQuery("gmt"))
+        assertEquals(null, offsetQuery("seoul"))
     }
 
     @Test fun theDraftEncodesWhateverTheNameHolds() {
@@ -83,6 +85,9 @@ class EditorModelTest {
         assertEquals(d, Draft.decode(d.encode()))
         for (style in RingStyle.entries) assertEquals(d.copy(style = style), Draft.decode(d.copy(style = style).encode()), "every ringing choice (소리만 too)")
         assertEquals(Draft.new("UTC"), Draft.decode(Draft.new("UTC").encode()))
+        // 2026-12-02: a new alarm starts at this minute in its zone, not at 07:00.
+        val seoul = Draft.newAt("Asia/Seoul", kotlinx.datetime.Instant.parse("2026-10-23T22:05:30Z"))
+        assertEquals(Draft.new("Asia/Seoul").copy(hour = 7, minute = 5), seoul)
     }
 
     /** Saving a rename hands the engine the saved rule unchanged (A3 review L2). */

@@ -33,7 +33,7 @@ class AndroidAccountPort(private val activity: Activity, private val network: An
     override suspend fun signIn(): SignInResult = when (val r = network.account.signIn(ActivityHost(activity))) {
         // What this account left queued at its last logout goes first (design/final 재로그인: offs before anything else), then its
         // snapshot (I3-4: its alarms ring here from then on).
-        is SignIn.Done -> SignInResult.Done(localAlarms()).also { network.sync(); network.push.start() } // I2: FCM from now on
+        is SignIn.Done -> SignInResult.Done(localAlarms(), receiving = r.receiving).also { network.sync(); network.push.start() } // I2: FCM from now on
         SignIn.Cancelled -> SignInResult.Cancelled
         SignIn.NoConnection -> SignInResult.NeedsConnection
         SignIn.DeletionPending, is SignIn.Failed -> SignInResult.Failed

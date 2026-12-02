@@ -139,7 +139,7 @@ class QrSignIn(
         val req = PairingCreate(
             installationId = installationId(), capabilities = listOf("bestEffort"), planAlgorithmVersion = OccurrenceId.PLAN_ALGORITHM_VERSION,
             schemaVersion = f.schemaVersion, appVersion = f.appVersion?.take(64), osVersion = f.osVersion.take(64),
-            displayName = f.model.trim().take(40).ifEmpty { null },
+            displayName = f.name?.trim()?.take(40)?.ifEmpty { null },
         )
         return when (val r = api().createPairing(req)) {
             is ApiResult.Ok -> {

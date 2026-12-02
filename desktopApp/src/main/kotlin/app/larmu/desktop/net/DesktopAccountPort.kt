@@ -34,8 +34,8 @@ class DesktopAccountPort(
 
     override fun acknowledgeEnd() { network.ended.value = null }
 
-    override suspend fun signIn(): SignInResult = when (window?.signIn() ?: network.account.signIn(null)) {
-        is SignIn.Done -> SignInResult.Done(localAlarms()).also { onSignedIn() }
+    override suspend fun signIn(): SignInResult = when (val r = window?.signIn() ?: network.account.signIn(null)) {
+        is SignIn.Done -> SignInResult.Done(localAlarms(), receiving = r.receiving).also { onSignedIn() }
         SignIn.Cancelled -> SignInResult.Cancelled
         SignIn.NoConnection -> SignInResult.NeedsConnection
         SignIn.DeletionPending, is SignIn.Failed -> SignInResult.Failed
