@@ -57,6 +57,7 @@ import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalLiveColors
+import app.larmu.ui.text.LocalAppLanguage
 import kotlinx.datetime.Instant
 import kotlinx.datetime.offsetAt
 import org.jetbrains.compose.resources.stringResource
@@ -84,7 +85,7 @@ fun TimeZoneSheet(visible: Boolean, selected: String, deviceZone: String, now: I
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
         val format = ports.localeFormat
         val hour = now.epochSeconds / 3600
-        val all = remember(format, hour) { zoneEntries(format, now) }
+        val all = remember(format, hour, LocalAppLanguage.current) { zoneEntries(format, now) } // names in the language shown
         val recent = remember(alarms, selected, deviceZone) {
             (listOf(selected) + alarms.orEmpty().map { it.zoneId }).distinct().filter { it != deviceZone }
         }

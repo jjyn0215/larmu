@@ -19,6 +19,7 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import app.larmu.net.RingReports
 import app.larmu.shared.domain.AlarmSound
 
 /**
@@ -135,6 +136,8 @@ class AlarmRingingService : Service() {
         if (request.mode.sound) startAudio()
         log.event("RING_OUTPUTS", "occurrenceId" to request.occurrenceId, "mode" to request.mode.name, "remainingMs" to remaining,
             "hasVibrator" to vibrator?.hasVibrator(), "active" to active.size)
+        // PRD 7.3 실행 보고: RINGING now and every 20 s while this ring lasts (the account's occurrences only).
+        RingReports.get(this).started(request)
         // MainActivity takes every ring itself (RingingEntry): only the app's other screens (debug ones) are switched from here.
         ForegroundTracker.resumedActivity()?.takeUnless { it is AlarmActivity || it is app.larmu.MainActivity }?.let { activity ->
             log.event("FOREGROUND_UI_DISPATCH", "occurrenceId" to request.occurrenceId)
@@ -146,6 +149,7 @@ class AlarmRingingService : Service() {
     fun stopRing(occurrenceId: String, reason: StopReason) {
         val removed = active.remove(occurrenceId) ?: return
         handler.removeCallbacks(removed.timeout)
+        RingReports.get(this).stopped(removed.request, reason)
         log.event("RING_STOPPED", "occurrenceId" to occurrenceId, "reason" to reason.name,
             "ringingMs" to (System.currentTimeMillis() - removed.request.startedAt.toEpochMilliseconds()), "remaining" to active.size)
         if (active.isEmpty()) finishService() else refreshForeground()
@@ -357,7 +361,10 @@ class AlarmRingingService : Service() {
     }
 
     override fun onDestroy() {
-        if (active.isNotEmpty()) log.event("RINGING_SERVICE_DESTROYED", "active" to active.size)
+        if (active.isNotEmpty()) {
+            log.event("RINGING_SERVICE_DESTROYED", "active" to active.size)
+            RingReports.get(this).dropAll() // nothing rings here any more: no beat may say otherwise
+        }
         releaseOutputs()
         if (current === this) current = null
         super.onDestroy()

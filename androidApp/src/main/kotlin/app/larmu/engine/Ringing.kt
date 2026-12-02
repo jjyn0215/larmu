@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import app.larmu.shared.domain.AlarmSound
+import app.larmu.shared.domain.GroupReach
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,20 @@ object RingingRegistry {
     fun remove(occurrenceId: String) = state.update { list -> list.filterNot { it.request.occurrenceId == occurrenceId } }
     fun get(occurrenceId: String): ActiveRing? = state.value.firstOrNull { it.request.occurrenceId == occurrenceId }
     fun isActive(occurrenceId: String, cycleId: String) = state.value.any { it.request.occurrenceId == occurrenceId && it.request.cycleId == cycleId }
+}
+
+/**
+ * What the server last answered to this device's RINGING reports about a group action's reach, per occurrence (개정 10 보류
+ * 정확도, [GroupReach], app.larmu.net.RingReporter). In memory only: none after a restart, and dropped when a report goes
+ * unanswered or the ring stops — a group action is then held as before.
+ */
+object GroupReaches {
+    private val state = MutableStateFlow<Map<String, GroupReach>>(emptyMap())
+    val all: StateFlow<Map<String, GroupReach>> = state.asStateFlow()
+
+    fun put(occurrenceId: String, reach: GroupReach) = state.update { it + (occurrenceId to reach) }
+    fun remove(occurrenceId: String) = state.update { it - occurrenceId }
+    fun get(occurrenceId: String): GroupReach? = state.value[occurrenceId]
 }
 
 /**

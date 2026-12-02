@@ -258,12 +258,11 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     - 웹 `keep-all`은 `:lang(ko)`만.
   - S1에 넣지 않은 계획 항목(오케스트레이터 지시 범위 밖): 의사 언어 `en-XA`, 언어별 스크린숏 시트·잘림 단언, `docs/store/listing.json`.
   - 병합 때 맞출 것: **데스크톱(m10-desktop)** — 데스크톱 `LocaleFormat`의 ko 분기를 `PreviewLocaleFormat.DATE_PATTERNS` 같은 표로, 언어 적용(`Locale.setDefault`)은 `LanguageTags.platformTag`로, 설정 언어 목록은 `AppPrefs.LANGUAGES`(이미 공용), deb `fonts-noto-cjk` Recommends와 AppImage 지원 문서의 “시스템 글꼴” 문구.
-    **lang-flicker** — 그 브랜치는 `ProvideAppLanguage(tag, layoutDirection)`(staticCompositionLocalOf, 기본 로캘을 먼저 바꾸고 다시 그림)다.
-    병합 순서: lang-flicker가 먼저 master에 들어간 뒤 이 브랜치가 master를 병합한다. 그때 아래를 합친다.
-    - `AppLanguage.set`: `applied(tag)`
-    - `system`: `LanguageTags.resolve`
-    - `shown`과 13+ `onConfigurationChanged`의 기본 로캘: `tagFor`(선택 없음이면 `followSystem`)
-    충돌은 `AndroidPrefs.kt`의 `AppLanguage` 한 곳이다.
+    **lang-flicker(병합함, master 6dde94c)** — `ProvideAppLanguage(tag, layoutDirection)`는 기본 로캘이 바뀐 뒤 다시 그린다. 그 위의 `AppLanguage`를 `LanguageTags`로 합쳤다.
+    - `set`: 앱 언어 ID만 받아 `applied(id)`로 적용한다. 빈 태그·모르는 태그·공개되지 않은 언어는 시스템 따르기다(`LocaleList.setDefault`가 빈 목록에 예외를 내므로).
+    - `system`: 전체 태그를 `resolve`한다.
+    - `followConfiguration`·`shown`·`wrap`: 시스템 따르기일 때 목록 첫 언어를 `followed`(`followSystem`)로 고친다. 나머지 언어는 두고, 중복은 뺀다.
+    - `shown`은 선택을 `applied` 태그로 돌려준다. 그래서 `ProvideAppLanguage`의 태그가 적용된 기본 로캘과 같다.
 - **Android 빌드 상향(P2, 2026-10-23)**: Android 빌드는 API 37 때문에 AGP 9.1.1·Gradle 9.3.1로 올렸고, 임시로 `android.builtInKotlin=false`·`android.newDsl=false`를 둔다.
   KGP 2.2.20은 공식 호환 범위 밖이며 P11에서 정리한다(근거·검증 [m4-sdk-changes](docs/m4-sdk-changes.md), 순서는 [m4-m5-plan](docs/m4-m5-plan.md) P11 — P10 전 권장, 늦어도 M4 종료 전).
   P2는 부분 완료: 로컬 검증은 통과, 에뮬레이터 API 35/36/37 회귀는 실험 VM 디스크·redroid 문제로 대기(통과 시 완료).
@@ -516,7 +515,9 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
 
 - **계정·설정·기기·내 데이터(A8, 2026-10-25)**: 구성·검증은 [m4-m5-plan](docs/m4-m5-plan.md) A8 상태. 문서와 다르거나 문서가 정하지 않아 정한 것:
   - **표시 설정은 앱 전체에 바로**: 12/24·주 시작은 셸이 플랫폼 형식 위에 씌워 모든 화면이 같은 값을 읽고(알람 시각·회차는 그대로), 테마는 시스템 어두운 테마가 기본값을 정하고(ANDROID-CONVENTIONS 16) 설정이 그 위에 선다. 기본 시간대는 새 알람의 시간대(기존 알람은 그대로). **지역 형식 줄은 두지 않았다** — 시안 `set.langNote`대로 날짜·주 시작의 지역 기본값은 시스템 설정을 따르고, 주 시작만 따로 고른다(시안의 지역 형식 시트는 웹·데모 몫).
-  - **언어**(ANDROID-CONVENTIONS 17): Android 13+는 시스템 앱별 언어(`LocaleManager`, `locales_config.xml` — 시스템 설정에서도 보임, 거기서 바꾸면 앱이 돌아올 때 다시 읽음 — A8 리뷰 L3), 그 아래는 앱이 각 Activity 컨텍스트와 프로세스 기본값에 씌우고 다시 만든다(AppCompat 없이). 울림 화면도 같은 언어(DE 저장소라 잠금 해제 전에도).
+  - **언어**(ANDROID-CONVENTIONS 17): Android 13+는 시스템 앱별 언어(`LocaleManager`, `locales_config.xml` — 시스템 설정에서도 보임, 거기서 바꾸면 앱이 돌아올 때 다시 읽음 — A8 리뷰 L3), 그 아래는 앱이 Activity를 만들 때 컨텍스트에, 바꿀 때 프로세스 기본값에 씌운다(AppCompat 없이). 울림 화면도 같은 언어(DE 저장소라 잠금 해제 전에도).
+    - **바꿀 때 Activity를 다시 만들지 않는다**(lang-flicker, 2026-12-02 — A8의 “다시 만든다”를 바꿈): 다시 만든 창이 첫 프레임을 그리기 전 검은 화면이 몇 프레임 보였다(S24+ 사용자 보고. WayDroid 13 0.2.0 약 80 ms, J2 Pro 11 0.2.1 0.5~0.8초, redroid 15는 재실행 동안 약 150 ms 멈춤. 창 배경색보다 앞이라 색으로 못 가림). MainActivity가 `configChanges="locale|layoutDirection|screenLayout"`로 변경을 직접 받고(13+ 앱별 언어 변경은 세 비트를 같이 올린다 — redroid 15 `wm_relaunch_resume_activity` 0x2104, 둘만 두면 여전히 재생성), 프로세스 기본 로캘을 먼저 맞춘 뒤(13+는 `onConfigurationChanged`, 그 아래는 `AndroidPrefs.update`) 공통 `ProvideAppLanguage`(shared/ui `text/`)의 정적 CompositionLocal 값(언어 태그)을 바꿔 아래 전체를 상태를 유지한 채 다시 구성한다(열린 화면·스크롤·내비게이션 그대로, 지연 목록·팝업 포함) — Compose 리소스는 문자열을 구성할 때 기본 로캘을 읽어서, 기본값만 바꾸면 건너뛰는(skip) 컴포저블은 옛 언어로 남는다. 리소스 환경을 직접 공급하는 API(`LocalComposeEnvironment`)는 라이브러리 internal이라 쓰지 않았다. 언어는 13+는 구성(`LocalConfiguration`)의 것, 그 아래는 저장된 선택. 시스템 설정에서 바꾼 앱별 언어는 `onConfigurationChanged`에서 다시 읽는다. 수정 뒤 검정 0·재실행 0(J2 Pro 11 양방향, redroid 15, 시스템 `cmd locale` 경로 포함); 울림 화면(AlarmActivity)은 그대로 재생성한다(울리는 중에는 언어를 바꿀 화면이 없다).
+      - 리뷰 반영(2026-12-02): 13 미만에서 앱 언어를 고른 채 시스템 언어가 바뀌면 프레임워크가 기본 로캘을 시스템 것으로 되돌리므로 `onConfigurationChanged`에서 고른 언어를 다시 씌운다(고르지 않았으면 새 구성을 따름). `ProvideAppLanguage`는 보이는 언어의 텍스트 방향으로 `LocalLayoutDirection`도 준다(13 미만은 창 구성이 만들 때 방향 그대로라서). 다시 구성해도 안 바뀌는 플랫폼 언어 캐시(시간대 시트의 도시·국가 이름, 12/24 기본값)는 `LocalAppLanguage`를 `remember` 키에 넣는다. 알림 채널 이름도 구성 변경 때 다시 등록한다. 빈 로캘 목록은 기본 로캘로.
   - **볼륨 키**(사용자 결정 2026-10-24 이행): 설정 하나 “아무 동작 안 함 / 스누즈 / 해제”, 기본 아무 동작 안 함. 울림 화면이 맨 위 울림에 그 버튼과 같은 동작을 한 번(누르고 있어도 한 번), 스누즈를 다 썼거나 허용 안 되면 아무것도 안 함. 빠르게 여러 번 눌러도 한 번(A8 리뷰 M2: 같은 울림에는 다시 하지 않고, 동작 뒤 1초는 다음 울림에도 하지 않음 — 동시 울림에서 연타가 다음 울림까지 끄지 않게), 동작하는 동안은 키를 떼는 것도 받아 시스템 음량 패널이 뜨지 않는다. 아무 동작 안 함이면 시스템 음량 조절 그대로. 설정은 DE 저장소(`larmu.prefs`)라 잠금 해제 전에도 읽힌다.
   - **기기 한도는 서버 값**(`GET /devices`의 `alarmDeviceLimit`, 무료 3): 이미 넘은 계정은 그대로 두고 `dev.overBody`로 말하며 새 활성화만 막는다(422 → 다른 기기를 직접 끄라는 대화상자, 자동 축출 없음). 수신 스위치는 기기 화면에(A2 리뷰 L4): 켜기는 온라인·한도 안에서, 끄기는 바로(오프라인이면 철회처럼 대기·안내). 브라우저 행은 알람 기기가 아니고 보조 울림만 여기서 끈다(`PUT /devices/{id}/ringer`, `LarmuApi.setRinger`). 로그인 전에는 이 설치만(`dev.localOnly`), 로그인하면 서버 목록·스위치(I1 `AndroidDevicesPort`).
   - **보내지 못한 끄기**(`revocationErrors`, s1-verification 10 4번): 계정·설정에 따로 둔다. 응답이 없었던 것(오프라인·타임아웃)은 오류가 아니라 “연결되면 보내요”, 서버가 거절한 것은 오류와 앱 업데이트·문의 안내, 그 밖(5xx·429)은 “다시 보내는 중 · n번”. 이 기기에서는 이미 꺼져 있다는 것도 함께.
@@ -868,6 +869,36 @@ redroid API35와 공식 에뮬레이터 API29/31/32/33/34/35에서 통과. Direc
     이전에는 앱이 앞으로 오거나 FCM 콜백이 올 때만 보내서 잠금 화면 해제가 46초 늦게 갔고 같은 계정의 다른 기기가 계속 울렸다.
     서버는 행동 커밋 시 내 다른 Android 기기에 푸시를 넣는다: 최근 RINGING 실행 보고가 있는 기기에 HIGH STOP, 없으면 NORMAL MEMBER_STATE_CHANGED(`OwnDevicesStopTest`).
     Android는 아직 실행 보고(PRD 7.3: 시작·상태 변경·울리는 동안 20초)를 보내지 않아 지금은 항상 NORMAL 쪽이다(보고 과제).
+  - **울림 실행 보고(ringing-report, 2026-12-02, PRD 7.3)**: 울림 FGS가 계정 알람 회차를 울리는 동안 `net/RingReports.kt`(`RingReporter`)가
+    `POST /sync/acks` `executions`를 보낸다. 시작 즉시 RINGING, 울리는 동안 20초마다(shared `ExecutionReporting.HEARTBEAT`) 같은 RINGING을 다시 보내고,
+    끝나면 STOPPED(해제·닫힘)/SNOOZED/TIMED_OUT을 보낸다. 서버의 30초 신선도 덕분에 다른 기기·그룹의 해제·스누즈가 이 폰에 HIGH STOP/SNOOZE로 오고,
+    그룹 원격 스누즈의 ‘울림 증거’가 생긴다(서버 경로는 `RingingReportTest`).
+    - RINGING은 바로 보내고 저장하지 않는다. 늦게 도착하면 울리지 않는 폰을 울린다고 말하게 되기 때문이다. 실패한 박동은 다음 박동이 대신한다.
+      종료 보고는 계정 outbox(ACK 행)에 넣고 바로 한 번 보낸다. 오프라인이면 네트워크 조건 일반 작업(`ActionSendWorker.enqueueReport`,
+      고유 `larmu.report-send`·KEEP·expedited 아님)이 연결되면 한 번 보낸다. 시간 초과·다른 곳의 정지는 본인 행동이 없어 행동 전송 작업이 따로 생기지 않기 때문이다.
+      늦게 가도 `executionSeq`(벽시계 ms, 프로세스 안에서 단조 증가)가 더 크므로 그 뒤에 도착한 이전 박동이 덮지 못한다(서버는 낮은 seq를 버린다).
+      박동과 종료의 seq 발급·‘보고함’ 기록·현재 울림 확인은 한 락 안에서 원자적으로 한다(리뷰 반영).
+    - 박동은 서비스가 그 회차를 실제로 울리는 동안만 돈다(`RingingRegistry`의 FGS 울림, 서비스 종료 시 `dropAll`). WorkManager를 쓰지 않고 자체 wake lock도 없다.
+      울림 서비스의 wake lock(최대 10분) 안에서 끝나며, 한 울림에 요청은 최대 약 30회다.
+    - 로컬 알람(1분 시험 포함)과 첫 잠금 해제 전(Direct Boot, 세션이 없음)에는 보고하지 않는다. 잠금 해제 뒤에도 울리고 있으면 다음 박동부터 보고한다.
+      제한 모드(정확 알람 권한 없음, FGS 없음)는 PRD대로 ‘활성 FGS’가 아니라서 보고하지 않는다.
+    - 시계를 뒤로 돌린 뒤 새 프로세스에서 재개된 울림의 박동은 이전 seq보다 작아 서버가 버린다. 이때는 증거가 30초 뒤 만료되어 NORMAL로 돌아갈 뿐이다(보수적).
+  - **그룹 5초 보류 정확도(개정 10 보완)**: 서버가 그룹 회차의 RINGING 보고 응답(`AckBatchResult.reach`)에 회차별
+    `{occurrenceId, dismiss, snooze}` boolean을 싣는다. 값은 ‘이 멤버의 그룹 행동이 지금 다른 누군가에게 닿을 수 있는가’다(shared `FanOutPlanner.reaches`:
+    fan-out과 같은 기준에서 시점 무관 조건만 본다. 발신자 본인의 참여·동의·GROUP 범위, 다른 멤버의 현재 멤버십·참여 epoch·그 행동 동의·이미 해제 아님).
+    울림 화면은 신선한(45초 이내) 답이 ‘아무도 없음’이면 그 행동을 보류 없이 SELF로 즉시 보낸다(`GroupReach.scope`, 엔진 `localAction(selfOnly)`).
+    기기는 마지막 답만 두고 박동이 응답 없이 끝나면(15초) 바로 지운다. 45초는 박동이 실패 없이 멈춘 경우의 상한이다. 화면은 표시·토스트·탭 전송을 한 판정으로 하고,
+    가장 오래된 답이 45초를 넘는 순간 다시 판정한다.
+    서버는 회차 개방 창(계획 시각−5분~만료) 밖, 현재 멤버십과 다른 참여 epoch, 사용자당 분당 20회(`REACH_PER_MINUTE`) 초과면 답하지 않는다.
+    계획 시각−5분 전의 실행 보고는 아예 받지 않는다(리뷰 반영: 미래·지난 회차로 상대 동의를 상시 떠보는 것을 막음).
+    답이 없거나 오래됐거나(오프라인·Direct Boot·구버전 서버) 박동이 실패하면 지금처럼 보류한다. 울림 화면의 볼륨 키도 같은 길이다. 알림 버튼은 바뀌지 않는다(원래 보류 없이 설정 범위로 즉시 전송).
+    - **오케스트레이터 지시와 다른 결정**: 지시는 ring-plan/동기화 정보로 주라고 했지만 실행 보고 응답에 실었다. ring-plan은 웹 전용이고 웹은 GROUP 행동을 못 한다.
+      동기화(상태 이벤트)로 주려면 다른 멤버의 동의·참여·탈퇴마다 모든 참여자에게 새 이벤트를 fan-out하고 로컬 원장 스키마를 바꿔야 한다. 그러면서도 FCM 지연 동안
+      ‘아무도 없음’이 낡을 수 있다. 보고 응답은 울리는 동안 20초마다 새로 계산되고 DB·저장소 마이그레이션이 없으며 메모리에만 둔다(`GroupReaches`).
+    - 개인정보: 사람·수·동의 여부를 개별로 주지 않고 boolean 둘만 준다. 그 행동을 보낼 자격이 없는 발신자(동의 끔·SELF 범위·미참여)는 항상 false 또는 응답 없음이라
+      남의 동의를 떠볼 수 없다. 2인 그룹에서는 true가 곧 ‘상대가 동의함’을 뜻하지만, 행동 뒤 응답(`FanOutSummary.targeted`)도 이미 같은 수준을 알려 준다.
+    - **배포 순서**: 서버 먼저(응답 필드 추가만, DB 변경 없음). 이전 앱은 `executions`를 보내지 않으니 응답에 `reach`가 생기지 않는다.
+      새 앱이 이전 서버를 만나면 `reach`가 없으므로 보류를 유지하고, 실행 보고는 이전 서버도 이미 받는다.
 - Firebase 개발 프로젝트 `letsalarm-dev`(Android `app.larmu`·`app.larmu.debug`(debug SHA-1·SHA-256, 2026-10-22 등록), 구 `dev.letsalarm.android`·`.debug`는 D4에 따라 유지, Web 앱). 설정 파일은 `~/.config/letsalarm/firebase/`(600)와
   gitignore된 `androidApp/src/debug/google-services.json`. Google 로그인 공급자는 2026-10-19 CLI(`firebase deploy --only auth`)로 활성화했고 FCM API(`fcm.googleapis.com`)는
   켜져 있다. 설정 파일을 다시 받아 `oauth_client`가 생겼다(m3-verification 4.1). 서비스 계정 키는 확보했다(로컬 `~/.config/letsalarm/firebase-admin-letsalarm-dev.json`, VM `~/letsalarm/firebase.env`, 둘 다 600).

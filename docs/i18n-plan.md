@@ -270,8 +270,11 @@ S1 완료 기준:
     그래서 Android Activity(`AppLanguage.wrap`, 모든 버전)가 선택이 없을 때 시스템 로캘을 `LanguageTags.followSystem`(내부 `resourceQualifiers`)으로 정규화해 기본 로캘에 적용한다.
     - `zh-Hans-HK` → `zh-Hans-CN`, `zh-Hant-US` → `zh-Hant-TW`
     - `zh`, `zh-US`는 그대로 두어 맞는 디렉터리가 없으니 en이다.
-  - lang-flicker 브랜치의 API는 `ProvideAppLanguage(tag, layoutDirection)`(staticCompositionLocalOf, 호출자가 기본 로캘을 먼저 바꾼다)다.
-    병합은 lang-flicker가 master에 먼저 들어간 뒤 이 브랜치가 master를 병합하면서 `AppLanguage.set/shown/system`을 `applied`·`resolve`·`tagFor`로 합친다.
+  - lang-flicker(master 6dde94c)의 API는 `ProvideAppLanguage(tag, layoutDirection)`(staticCompositionLocalOf, 호출자가 기본 로캘을 먼저 바꾼다)다.
+    master를 이 브랜치에 병합하면서 `AppLanguage`를 합쳤다.
+    - `set`: 정규화된 ID만 적용하고, 나머지는 시스템 따르기다.
+    - `system`: `resolve`
+    - `followConfiguration`·`shown`·`wrap`: 시스템 따르기일 때 `followed`(`followSystem`)를 쓴다.
 - 글꼴: ja·zh UI 언어에서 본문은 `FontFamily.Default`이고, `AppTypography.numeralFamily`(시각 숫자, 다이얼 라벨, 워드마크)는 Pretendard로 남긴다. ja·zh가 draft라 화면 시트로는 아직 보지 않았다(S2 ja에서 확인).
 
 계획과 다르게 한 것:

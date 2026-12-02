@@ -764,7 +764,15 @@ data class AckBatch(
 /** "This device (current session) has applied [appliedRevision] of [alarmId]." Ignored for unreadable alarms or future revisions. */
 @Serializable data class AlarmApplyReport(val alarmId: String, @Serializable(DecimalLongSerializer::class) val appliedRevision: Long)
 
-@Serializable data class AckBatchResult(val acks: Int, val executions: Int, val ignored: Int, val alarms: Int = 0)
+/**
+ * [reach] (개정 10 보류 정확도): for each RINGING report of a group occurrence this member may act on, whether a group action of
+ * theirs would reach anyone else now ([app.larmu.shared.domain.FanOutPlanner.reaches]). Absent from older servers and for
+ * anything else; a client without it holds a group action as before.
+ */
+@Serializable data class AckBatchResult(val acks: Int, val executions: Int, val ignored: Int, val alarms: Int = 0, val reach: List<OccurrenceReach>? = null)
+
+/** One occurrence's [AckBatchResult.reach]: booleans only, no member or count. */
+@Serializable data class OccurrenceReach(val occurrenceId: String, val dismiss: Boolean, val snooze: Boolean)
 
 // ------------------------------------------------------------------ rights
 
