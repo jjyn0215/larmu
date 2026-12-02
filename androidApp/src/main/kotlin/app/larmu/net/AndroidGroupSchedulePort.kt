@@ -74,13 +74,16 @@ class AndroidGroupSchedulePort(private val network: AndroidNetwork.Graph) : Grou
     /**
      * The server's answer is the alarm as it is now: taken here at once and shown — the server does not push a change back to
      * the device that made it (excludeDevice), so without this a new group alarm reached 오늘 only with the next sync (the app
-     * opened again). The sync's own copy of it later is the same revision (DUPLICATE): no second card. Not taken (CE locked, the
-     * account changed meanwhile): the sync brings it.
+     * opened again). The sync's own copy of it later is the same revision (DUPLICATE): no second card; a newer one taken
+     * meanwhile stays (newer only). Not taken (CE locked, the account changed meanwhile, an answer not read as an alarm): it was
+     * saved all the same, and the next sync brings it.
      */
     private fun taken(userId: String, key: String, alarm: AlarmDto) {
-        val change = AccountChange.AlarmUpserted(ServerAlarm(alarm.definition.toDomain(), participation = alarm.participation?.toDomain(), membershipEpoch = alarm.membershipEpoch))
-        val applied = runCatching { EngineHost.get(network.context).call { it.applyAccountChange(userId, "saved:$key", change) } }.getOrNull()
-        if (applied == null) network.sync() else network.shown()
+        runCatching {
+            val change = AccountChange.AlarmUpserted(ServerAlarm(alarm.definition.toDomain(), participation = alarm.participation?.toDomain(), membershipEpoch = alarm.membershipEpoch))
+            EngineHost.get(network.context).call { it.applyAccountChange(userId, "saved:$key", change) }
+        }
+        network.shown()
     }
 
     /**

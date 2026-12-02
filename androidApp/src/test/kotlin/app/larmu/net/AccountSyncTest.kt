@@ -316,8 +316,9 @@ class AccountSyncTest {
     // ---------------- I3-5: group schedule drafts and the comparison ----------------
 
     private val studyId = "00000000-0000-4000-8000-0000000a1a44"
-    private fun study(revision: Long, time: LocalTime = LocalTime(7, 0), title: String = "Study") = AlarmDefinitionDto(studyId, AlarmScope.GROUP, null, group, title, revision,
-        ScheduleDto(1, Instant.parse("2026-10-01T00:00:00Z"), time, 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true))
+    /** A later [scheduleVersion] takes effect a day later each (the shared reducer keeps the versions in effectiveAt order). */
+    private fun study(revision: Long, time: LocalTime = LocalTime(7, 0), title: String = "Study", scheduleVersion: Long = 1) = AlarmDefinitionDto(studyId, AlarmScope.GROUP, null, group, title, revision,
+        ScheduleDto(scheduleVersion, Instant.fromEpochMilliseconds(Instant.parse("2026-10-01T00:00:00Z").toEpochMilliseconds() + (scheduleVersion - 1) * 86_400_000), time, 127, zone.id, Clock.System.now().toLocalDateTime(zone).date, enabled = true))
     private fun content(time: LocalTime, title: String = "Study") = app.larmu.shared.domain.DraftContent(title,
         app.larmu.shared.domain.ScheduleRule(time, app.larmu.shared.domain.WeekdaySet.EVERY_DAY, zone.id, Clock.System.now().toLocalDateTime(zone).date))
     private fun ledgerDraft() = EngineHost.get(context).withLedger { it!!.draft(ns, studyId) }
@@ -452,8 +453,7 @@ class AccountSyncTest {
         assertEquals(listOf("/alarms"), synchronized(server.seen) { server.seen.drop(asked).map { it.path } }, "the answer is enough: no sync asked for")
         fetched(net)
         assertEquals(1, today().count { it.id == studyId }, "the sync's copy (the same revision): still one card")
-        assertIs<SyncFetcher.Result.Failed>(fetched(net), "the resync asked for a snapshot")
-        assertEquals(SyncFetcher.Result.Done(0, 42), fetched(net))
+        assertEquals(42L, assertIs<SyncFetcher.Result.Done>(fetched(net), "the resync: a snapshot again").cursor)
         assertEquals(2, snapshots)
         assertEquals(1, today().count { it.id == studyId }, "a snapshot (the app opened again): still one card")
     }
@@ -464,9 +464,9 @@ class AccountSyncTest {
         val server = Server { s ->
             when {
                 s.path == "/sync/snapshot" -> json(snapshot(40, listOf(SnapshotAlarm(study(4), versions = emptyList()))))
-                s.path == "/sync" && s.query.startsWith("cursor=40") && patched -> json(page(41, upsert(study(5, LocalTime(6, 0)), 41)))
+                s.path == "/sync" && s.query.startsWith("cursor=40") && patched -> json(page(41, upsert(study(5, LocalTime(6, 0), scheduleVersion = 2), 41)))
                 s.path == "/sync" -> json(page(if (patched) 41 else 40))
-                s.method == "PATCH" && s.path == "/alarms/$studyId" -> { patched = true; json(alarmDto(study(5, LocalTime(6, 0)))) }
+                s.method == "PATCH" && s.path == "/alarms/$studyId" -> { patched = true; json(alarmDto(study(5, LocalTime(6, 0), scheduleVersion = 2))) }
                 else -> json("""{"acks":0,"executions":0,"ignored":0,"alarms":1}""")
             }
         }
