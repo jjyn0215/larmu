@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -29,11 +27,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,6 +76,7 @@ import app.larmu.ui.resources.empty_cta
 import app.larmu.ui.resources.filter_all
 import app.larmu.ui.resources.filter_group
 import app.larmu.ui.resources.filter_personal
+import app.larmu.ui.resources.app_hero_noScreen
 import app.larmu.ui.resources.hero_next
 import app.larmu.ui.resources.hero_noneSub
 import app.larmu.ui.resources.hero_snoozed
@@ -234,7 +230,7 @@ fun ColumnScope.TodayContent(
         items == null -> Unit
         items.isEmpty() -> EmptyToday(onAdd)
         else -> {
-            Hero(heroOf(items))
+            Hero(heroOf(items), noScreen = ReadinessIssue.NOTIFICATIONS in issues)
             // Only while something needs checking (2026-11-29 decision): all ready, the header shield is the way in, its test included.
             if (READY_ORDER.any { it in issues }) ReadyStrip(issues, onReadiness)
             val filterLabel = stringResource(Res.string.today_filter)
@@ -319,9 +315,10 @@ private fun Caption(text: String, modifier: Modifier = Modifier) {
 /**
  * css `.hero` without a dial (2026-12-02: the 24-hour ring did not read like a clock): what day over the next ring's time in
  * the big thin numerals, the time left under it, then its name and quiet line. Nothing to ring: the caption and 켜진 알람 없음.
+ * [noScreen]: notifications are off here, so the next ring will sound with no screen (limited, P0 2026-12-02) — said under its name.
  */
 @Composable
-private fun Hero(item: AlarmItem?) {
+private fun Hero(item: AlarmItem?, noScreen: Boolean = false) {
     val wall = LocalWallClock.current.value
     val type = LocalAppTypography.current
     val live = LocalLiveColors.current
@@ -349,6 +346,7 @@ private fun Hero(item: AlarmItem?) {
         else AppText(remainText(next.at, wall.now).resolve(), style = type.body, color = live.ink2, textAlign = TextAlign.Center)
         AppText(item.title, Modifier.padding(top = 16.dp, bottom = 6.dp), style = type.titleS, textAlign = TextAlign.Center)
         MetaRow(Modifier.fillMaxWidth(), center = true) { HeroMeta(item, wall, format) }
+        if (noScreen && !next.failed) StateText(stringResource(Res.string.app_hero_noScreen), null, Modifier.padding(top = 6.dp))
     }
 }
 
@@ -552,9 +550,12 @@ private fun EmptyToday(onAdd: () -> Unit) {
     }
 }
 
-/** Design order of the readiness checks (READY_KEYS). */
+/**
+ * Order of the readiness checks: the design's READY_KEYS with notifications first (P0 2026-12-02: without them a ring shows
+ * no screen at all — RingReadinessAsk.REQUIRED).
+ */
 internal val READY_ORDER = listOf(
-    ReadinessIssue.EXACT_ALARM, ReadinessIssue.NOTIFICATIONS, ReadinessIssue.FULL_SCREEN_INTENT,
+    ReadinessIssue.NOTIFICATIONS, ReadinessIssue.EXACT_ALARM, ReadinessIssue.FULL_SCREEN_INTENT,
     ReadinessIssue.ALARM_VOLUME, ReadinessIssue.BATTERY_OPTIMIZATION, ReadinessIssue.DO_NOT_DISTURB,
 )
 

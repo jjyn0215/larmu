@@ -130,7 +130,8 @@ class AlarmRingingService : Service() {
         if (request.mode.sound) startAudio()
         log.event("RING_OUTPUTS", "occurrenceId" to request.occurrenceId, "mode" to request.mode.name, "remainingMs" to remaining,
             "hasVibrator" to vibrator?.hasVibrator(), "active" to active.size)
-        ForegroundTracker.resumedActivity()?.takeUnless { it is AlarmActivity }?.let { activity ->
+        // MainActivity takes every ring itself (RingingEntry): only the app's other screens (debug ones) are switched from here.
+        ForegroundTracker.resumedActivity()?.takeUnless { it is AlarmActivity || it is app.larmu.MainActivity }?.let { activity ->
             log.event("FOREGROUND_UI_DISPATCH", "occurrenceId" to request.occurrenceId)
             activity.startActivity(Intent(activity, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }

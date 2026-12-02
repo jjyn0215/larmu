@@ -85,11 +85,12 @@ class AccountUiTest {
     }
 
     private fun app(account: Account, nav: Navigator, alarms: List<AlarmItem> = listOf(wake, gym), onboarded: Boolean = true, online: Boolean = true,
+                    engine: PreviewEngine = PreviewEngine.withIssues(emptySet(), clock), permissions: app.larmu.ui.platform.PreviewPermissions = app.larmu.ui.platform.PreviewPermissions(),
                     block: SkikoComposeUiTest.() -> Unit) =
         runSkikoComposeUiTest(size = Size(720f, 2200f), density = Density(2f)) {
             setContent {
                 val ports = remember {
-                    PreviewPorts(engine = PreviewEngine.withIssues(emptySet(), clock), alarms = PreviewAlarms(alarms), account = account,
+                    PreviewPorts(engine = engine, alarms = PreviewAlarms(alarms), account = account, permissions = permissions,
                         settings = PreviewSettings(onboarded), connectivity = object : ConnectivityPort { override val online = MutableStateFlow(online) })
                 }
                 ProvideResumedLifecycle {
@@ -243,6 +244,22 @@ class AccountUiTest {
         app(account, Navigator.start(Route.Together)) {
             tap("계정으로 시작")
             assertTrue(has("로그인했어요") && !has("이 기기의 알람을 계정으로 옮길까요?"))
+        }
+    }
+
+    /**
+     * P0 2026-12-02 (S24+): signing in on a device whose notifications were never asked shows Android's prompt at once — the
+     * account's alarms come here next, and nothing rang here before to ask in its context.
+     */
+    @Test fun signingInAsksForNotificationsWhenNeverAsked() = withLocale("ko") {
+        val ask = app.larmu.ui.platform.ReadinessIssue.entries.associateWith { app.larmu.ui.platform.ReadinessState.OK } +
+            (app.larmu.ui.platform.ReadinessIssue.NOTIFICATIONS to app.larmu.ui.platform.ReadinessState.ASK)
+        val permissions = app.larmu.ui.platform.PreviewPermissions()
+        app(Account(SignInResult.Done(emptyList())), Navigator.start(Route.Together), engine = PreviewEngine(ask, clock), permissions = permissions) {
+            assertEquals(emptyList<app.larmu.ui.platform.ReadinessIssue>(), permissions.opened, "nothing rings here and not signed in: not asked yet")
+            tap("계정으로 시작")
+            assertTrue(has("로그인했어요"))
+            assertEquals(listOf(app.larmu.ui.platform.ReadinessIssue.NOTIFICATIONS), permissions.opened, "asked right after sign-in, once")
         }
     }
 
