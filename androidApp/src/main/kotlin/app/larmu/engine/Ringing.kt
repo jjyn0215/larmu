@@ -38,6 +38,9 @@ class AndroidRingingPort(private val context: Context, private val log: EngineLo
 
     override fun start(request: RingRequest): RingStart {
         val caps = RingingCapabilities.read(context)
+        // Limited (P0 2026-12-02): without notifications it rings with no screen; only opening the app leads to one (RingingEntry).
+        log.event("RING_SCREEN", "occurrenceId" to request.occurrenceId, "screen" to caps.ringScreen.name, "limited" to (caps.ringScreen == RingScreen.NONE),
+            "notifications" to caps.notifications, "channel" to caps.ringingChannelEnabled, "fullScreen" to caps.fullScreenIntent)
         val plan = RingingPolicy.fgsPlan(caps.sdkInt, request.mode, caps.exactAlarm)
         if (plan == null) return limited(request, "NO_EXACT_ALARM")
         RingingRegistry.put(RingingRegistry.ActiveRing(request, limited = false))

@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import groovy.json.JsonSlurper
+import java.util.Properties
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -14,7 +15,7 @@ android {
     namespace = "app.larmu"
     compileSdk = 37
     defaultConfig {
-        applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 2; versionName = "0.0.2"
+        applicationId = "app.larmu"; minSdk = 29; targetSdk = 37; versionCode = 3; versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true; resValues = true }
@@ -28,7 +29,21 @@ android {
         buildConfigField("boolean", "DEV_AUTH", "false")
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    // Release signing (A안 2026-12-01: release APKs handed out directly). The key stays outside the repository: a properties
+    // file (storeFile, storePassword, keyAlias, keyPassword) at -PlarmuKeystore, default ~/.larmu-secrets/keystore.properties.
+    // Without it the release APK is built unsigned, as before; with it, apksigner shows the release certificate (README).
+    val releaseKey = releaseKeystore(providers.gradleProperty("larmuKeystore").getOrElse("~/.larmu-secrets/keystore.properties"))
+    if (releaseKey != null) signingConfigs.create("release") {
+        storeFile = releaseKey.storeFile; storePassword = releaseKey.storePassword
+        keyAlias = releaseKey.keyAlias; keyPassword = releaseKey.keyPassword
+    }
     buildTypes {
+        release {
+            // R8 stays off for now: no keep rules yet for Firebase, ktor, kotlinx.serialization, SQLDelight and Compose MP
+            // resources, and the APK handed out must behave like the one tested. Shrinking is a later step with its own checks.
+            isMinifyEnabled = false; isShrinkResources = false; isDebuggable = false
+            signingConfig = signingConfigs.findByName("release")
+        }
         debug {
             applicationIdSuffix = ".debug"
             buildConfigField("String", "API_BASE_URL", "\"${providers.gradleProperty("larmuApiBaseUrl").getOrElse("http://10.0.2.2:8080/api/v1")}\"")
@@ -42,6 +57,9 @@ android {
     buildTypes.forEach { type ->
         val firebase = if (withFirebase || type.name != "debug") googleServices(file("src/${type.name}/google-services.json"), "app.larmu" + (type.applicationIdSuffix ?: ""))
             else FirebaseConfig()
+        if (type.name == "release" && firebase.webClientId.isEmpty()) {
+            logger.warn("larmu: no app.larmu entry in src/release/google-services.json, the release APK has no Google sign-in and no FCM")
+        }
         type.buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"${firebase.webClientId}\"")
         type.buildConfigField("String", "FIREBASE_API_KEY", "\"${firebase.apiKey}\"")
         // I2: the resources the google-services plugin would make, so FirebaseInitProvider sets up FCM (no plugin, no Analytics).
@@ -79,11 +97,37 @@ dependencies {
     implementation(libs.androidx.credentials); implementation(libs.androidx.credentials.play); implementation(libs.googleid)
     implementation(libs.androidx.fragment) // over the 1.2.5 play-services-auth brings (ActivityResult API, lintVitalRelease)
     implementation(libs.firebase.messaging) // I2: FCM only (FID registration); no Analytics, no google-services plugin
+    // M10 Q2 PC sign-in (U15): the camera and on-device QR decoding, no Google Play services (J2 Pro has none).
+    implementation(libs.androidx.camera.camera2); implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view) {
+        // PreviewView only: CameraController's video API (camera-video) and the full Guava it brings are never loaded (~3,600 classes;
+        // release has no R8 yet). camera-core's ListenableFuture comes from com.google.guava:listenablefuture as before.
+        exclude(group = "androidx.camera", module = "camera-video")
+        exclude(group = "com.google.guava", module = "guava")
+    }
+    implementation(libs.zxing.core)
     testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
     testImplementation(libs.sqldelight.sqlite.driver); testImplementation(libs.ktor.client.mock)
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
     androidTestImplementation(kotlin("test")); androidTestImplementation(kotlin("test-junit"))
     androidTestImplementation(libs.androidx.test.runner); androidTestImplementation(libs.androidx.test.ext.junit)
+}
+
+/** The release key read from a keystore.properties outside the repository; its values are never logged. */
+class ReleaseKey(val storeFile: File, val storePassword: String, val keyAlias: String, val keyPassword: String)
+
+fun releaseKeystore(path: String): ReleaseKey? {
+    val file = File(if (path.startsWith("~/")) System.getProperty("user.home") + path.substring(1) else path)
+    if (!file.isFile) {
+        logger.warn("larmu: no release keystore properties at $file, the release APK is unsigned")
+        return null
+    }
+    val props = Properties().apply { file.inputStream().use { load(it) } }
+    val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword").filter { props.getProperty(it).isNullOrEmpty() }
+    check(missing.isEmpty()) { "$file: missing $missing" }
+    val store = File(props.getProperty("storeFile")).let { if (it.isAbsolute) it else File(file.parentFile, it.path) }
+    check(store.isFile) { "$file: storeFile does not exist" }
+    return ReleaseKey(store, props.getProperty("storePassword"), props.getProperty("keyAlias"), props.getProperty("keyPassword"))
 }
 
 /**

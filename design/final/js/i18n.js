@@ -30,7 +30,7 @@
     'res.risk': ['제때 울리도록 울림 준비를 확인하세요.', 'Check Ring readiness so it rings on time.'],
     'res.lagging': ['{names}에는 아직 적용되지 않았어요. 연결되면 적용돼요.', 'Not applied on {names} yet. It applies once connected.'],
     'offline.write': ['연결 후 다시 시도하세요.', 'Reconnect and try again.'],
-    'offline.groupDelete': ['연결된 뒤 삭제할 수 있어요 · 그룹 알람 삭제는 모든 멤버에게 적용돼요', 'Delete once connected · deleting a group alarm applies to all members'],
+    'offline.groupDelete': ['연결된 뒤 삭제할 수 있어요', 'Delete once connected'],
     'offline.login': ['로그인하려면 연결이 필요해요', 'Signing in needs a connection'],
     'dev.offQueuedThis': ['이 기기는 바로 꺼져요. 서버에는 연결 후 알려요.', 'Off here. The server updates when connected.'],
     'dev.offQueuedOther': ['{name}은 연결될 때까지 울릴 수 있어요.', '{name} may still ring until it reconnects.'],
@@ -390,7 +390,7 @@
     'heard.title': ['실제로 소리가 들렸나요?', 'Did you actually hear it?'], 'heard.body': ['들렸다고 답하면 시험 성공으로 기록해요.', 'A yes records a successful test.'],
     'heard.yes': ['들렸어요', 'Yes'], 'heard.no': ['안 들렸어요', 'No'], 'heard.okToast': ['들린 것을 기록했어요.', 'Recorded that you heard it.'], 'heard.noToast': ['알람 음량과 방해 금지를 확인하세요.', 'Check alarm volume and Do Not Disturb.'],
     'da.title': ['‘{name}’을 삭제할까요?', 'Delete “{name}”?'], 'da.body': ['앞으로 울릴 알람을 취소해요. 기록은 남아요.', 'Cancels future alarms. History is kept.'],
-    'da.bodyGroup': ['그룹 알람을 삭제하면 모든 멤버의 다음 회차부터 사라져요. 지금 울리는 알람은 각자 직접 멈춰요.', 'Deleting a group alarm removes it for every member from the next ring. Alarms ringing now are stopped by each person.'],
+    'da.bodyGroup': ['그룹 알람은 모든 멤버에게서 사라져요.', 'Group alarms go for every member.'],
     'da.confirm': ['삭제', 'Delete'], 'da.toast': ['삭제했어요', 'Deleted'],
     'dc.title': ['변경 사항을 버릴까요?', 'Discard changes?'], 'dc.body': ['저장하지 않은 변경은 사라져요.', 'Unsaved changes will be lost.'], 'dc.keep': ['계속 편집', 'Keep editing'], 'dc.discard': ['버리기', 'Discard'],
 

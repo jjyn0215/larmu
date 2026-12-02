@@ -111,7 +111,6 @@ import app.larmu.ui.resources.set_unsentNote
 import app.larmu.ui.resources.set_volDismiss
 import app.larmu.ui.resources.set_volKeys
 import app.larmu.ui.resources.set_volNone
-import app.larmu.ui.resources.set_volNote
 import app.larmu.ui.resources.set_volSnooze
 import app.larmu.ui.resources.set_week
 import app.larmu.ui.resources.tg_notSharing
@@ -219,7 +218,7 @@ fun SettingsScreen(
                 }
             }
 
-            SectionTitle(stringResource(Res.string.set_devRing), modifier = Modifier.padding(top = Dimens.section), help = listOf(stringResource(Res.string.set_volNote)))
+            SectionTitle(stringResource(Res.string.set_devRing), modifier = Modifier.padding(top = Dimens.section))
             GlassList {
                 val sub = if (devices?.signedIn == true) LarmuText.dev_count(n = devices.active, max = devices.limit).resolve() else stringResource(Res.string.dev_this)
                 ListRow(stringResource(Res.string.set_devices), sub, onClick = onDevices, leading = { Icon(LarmuIcons.phone, contentDescription = null, size = 22.dp) })

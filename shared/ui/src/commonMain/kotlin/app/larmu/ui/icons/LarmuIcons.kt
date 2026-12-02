@@ -51,6 +51,8 @@ object LarmuIcons {
     val snooze = LarmuIcon("snooze", listOf("M4.5 5h5l-5 6h5", "M12.5 11h7l-7 8h7"))
     val phone = LarmuIcon("phone", listOf("M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5z", "M11 18.5h2"))
     val tablet = LarmuIcon("tablet", listOf("M5.5 3h13A1.5 1.5 0 0 1 20 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5v-15A1.5 1.5 0 0 1 5.5 3z", "M11 18h2"))
+    /** M10, not in the design snapshot: a PC (monitor on a stand) for DESKTOP devices and PC sign-in, drawn in the same style. */
+    val desktop = LarmuIcon("desktop", listOf("M4 4h16a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 16H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 4z", "M12 16v4M8.5 20h7"))
     val globe = LarmuIcon("globe", listOf("M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z", "M3 12h18", "M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"))
     val lock = LarmuIcon("lock", listOf("M6 11h12v9.5H6z", "M8.5 11V8a3.5 3.5 0 0 1 7 0v3"))
     val info = LarmuIcon("info", listOf("M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z", "M12 11v5.5M12 7.8v.2"))
@@ -70,8 +72,6 @@ object LarmuIcons {
     val send = LarmuIcon("send", listOf("M4 12l16-8-6 16-2.5-6.5z", "M11.5 13.5L20 4"), mirrored = true)
     val signal = LarmuIcon("signal", listOf("M4 20h2v-3H4zM9 20h2v-7H9zM14 20h2V9h-2zM19 20h2V4h-2z"))
     val wifi = LarmuIcon("wifi", listOf("M2 9a15 15 0 0 1 20 0", "M5 12.6a10 10 0 0 1 14 0", "M8.5 16.2a5 5 0 0 1 7 0", "M12 20h.01"))
-    val keyboard = LarmuIcon("keyboard", listOf("M3 6.5h18v11H3z", "M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"))
-    val dialMode = LarmuIcon("dialMode", listOf("M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z", "M12 12l4-4", "M12 5.5v1M18.5 12h-1M12 18.5v-1M5.5 12h1"))
     val download = LarmuIcon("download", listOf("M12 4v11", "M7 10.5l5 5 5-5", "M5 20h14"))
     val eye = LarmuIcon("eye", listOf("M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z", "M12 9.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6z"))
     val crown = LarmuIcon("crown", listOf("M4 18h16", "M4 15l1.5-8 4.5 4 2-6 2 6 4.5-4L20 15z"))

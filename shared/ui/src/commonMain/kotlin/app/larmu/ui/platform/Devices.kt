@@ -33,7 +33,8 @@ data class DeviceOverview(
     val webSessionLimit: Int? = null,
 )
 
-enum class DeviceKind { PHONE, TABLET, WEB }
+/** [DESKTOP]: the PC app (M10), an alarm device like a phone. */
+enum class DeviceKind { PHONE, TABLET, DESKTOP, WEB }
 
 /**
  * One device. [offPending]: turned off here, the server not told yet. [pendingAlarms]/[failedAlarms]: alarms not applied

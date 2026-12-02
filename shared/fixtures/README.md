@@ -23,6 +23,7 @@ Gradle `generateFixtures`가 JSON 원문 UTF-8 바이트를 hex 청크로 common
 | succession.json | 소유권 자동 승계: Admin → Member, 가입 순, 삭제 진행 중·30일 이상 미접속 제외(경계 포함), 없으면 보관 (D1) | 손계산 |
 | sound.json | 알람음 id: 묶음 목록과 순서, 기본음과 대체음, 쓰기 허용(known)과 보존(형식), 플랫폼별 재생 해석, 데스크톱 자원 경로 (sound-plan) | 손계산 |
 | protocol.json | 봉투/본문 wire 바이트·FCM data·3,500B 경계·hint 강등·decimal-string·수신 검증·우선순위·targetUserIds 거부·미지 필드 전방 호환 (7.3, FR-028) | reference.py(명시 필드 순서로 직렬화) |
+| sunTimes.json | 편집 다이얼의 해·달 위치: 서울·뉴욕 DST 시작/종료·레이캬비크(자정 넘어 일몰)·트롬쇠 백야/극야/춘분·롱이어비엔·오클랜드(UTC+13) 일출·일몰 현지 시각(±2분), zone.tab 대표 위치 (2026-12-02 다이얼 결정) | sunrise-sunset.org API(초→분 반올림), timeanddate.com과 1분 이내 교차 확인 |
 
 `python3 -I shared/fixtures/tools/reference.py`는 생성 대상 파일을 다시 쓰고 wallTimeToUtc를 검사한다. 결과 diff가 없어야 한다.
 Android unit test는 호스트 JVM tzdb로 실행되므로 단말 tzdb 동일성은 별도 계측 시험(M2)이 필요하다. 웹에는 계획 로직을 복제하지 않는다.

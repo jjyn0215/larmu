@@ -2,6 +2,8 @@
     <string name="alarm_generic">알람</string>
     <string name="channel_ringing">울리는 알람</string>
     <string name="channel_limited">제한 알림</string>
+    <string name="channel_limited_sound">제한 알림(소리만)</string>
+    <string name="channel_limited_vibrate">제한 알림(진동만)</string>
     <string name="ringing_at">%1$s</string>
     <string name="ringing_count">알람 %1$d개 울리는 중</string>
     <string name="limited_text">%1$s 알람: 정확한 알람을 허용하세요.</string>

@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- M10 PC에서 로그인: asked only when the scanner opens; frames are decoded on the device. A phone without a camera still
+         installs (the system camera link, or another phone, does the scan). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- Predictive back on API33~35 too (default from targetSdk 36): Back reaches OnBackPressedCallback via OnBackInvokedCallback, never onBackPressed. -->
     <!-- sound-plan 6: the system sound picker (휴대폰 소리 고르기) must be visible to resolveActivity on Android 11+. -->
     <queries><intent><action android:name="android.intent.action.RINGTONE_PICKER" /></intent></queries>
@@ -20,7 +24,10 @@
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
             <!-- A6 invite links (O9 App Links): https://larmu.app/invite#<token>; verification needs the site's assetlinks.json (deploy). -->
             <intent-filter android:autoVerify="true"><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="larmu.app" android:path="/invite" /></intent-filter></activity>
+                <data android:scheme="https" android:host="larmu.app" android:path="/invite" /></intent-filter>
+            <!-- M10 QR sign-in of a PC read by the system camera: https://larmu.app/pair#<token>; the same host's assetlinks.json. -->
+            <intent-filter android:autoVerify="true"><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="larmu.app" android:path="/pair" /></intent-filter></activity>
         <activity android:name=".engine.AlarmActivity" android:theme="@style/Theme.Larmu.Ringing" android:exported="false" android:directBootAware="true"
             android:taskAffinity="app.larmu.ringing" android:excludeFromRecents="true" android:launchMode="singleTask" android:showWhenLocked="true" android:turnScreenOn="true" />
         <receiver android:name=".engine.AlarmReceiver" android:exported="false" android:directBootAware="true" />

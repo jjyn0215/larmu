@@ -145,7 +145,8 @@ class TodayUiTest {
             assertTrue(has("스누즈 후 다시") && has("9분 후"))
             assertFalse(has("스누즈 1/3회 사용 · 22:09에 다시 울려요"), "copy-diet: no snooze-count line under the hero")
             assertTrue(has("22:09에 다시 울림"), "the card: when it rings again, as plain words")
-            assertTrue(has("울림 설정 2개 확인") && has("정확한 알람, 알림"), "design order: exact, notif")
+            assertTrue(has("울림 설정 2개 확인") && has("알림, 정확한 알람"), "notifications first (P0 2026-12-02), then the design order")
+            assertTrue(has("알림이 꺼져 있어 울릴 때 화면이 안 떠요"), "the next ring says it shows no screen (limited)")
             assertTrue(has("적용 실패"))
             assertTrue(has("Los Angeles 기준") && has("UTC 16:00"), "the other zone's alarm in device time, two pieces")
             // The card is one TalkBack node: what its quiet line says is in its name (the exception, another zone, a snooze).

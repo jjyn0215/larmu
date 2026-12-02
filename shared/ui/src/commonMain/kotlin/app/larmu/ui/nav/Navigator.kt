@@ -68,6 +68,12 @@ sealed interface Route {
      */
     data class Invite(val ref: String) : Route { override val key = "invite/$ref" }
 
+    /**
+     * M10 PC에서 로그인: the camera ([ref] null) or a scanned or opened QR held as [ref] in [PairingTokens] (the token never goes
+     * into a route key either).
+     */
+    data class PcSignIn(val ref: String? = null) : Route { override val key = if (ref == null) "pc-signin" else "pc-signin/$ref" }
+
     companion object {
         /** Tab bar order: 오늘 · 함께 · 기록. */
         val tabs: List<Route> = listOf(Today, Together, History)
@@ -89,6 +95,8 @@ sealed interface Route {
             key.startsWith("members/") -> key.removePrefix("members/").takeIf { it.isNotEmpty() }?.let(::Members)
             key.startsWith("draft/") -> key.removePrefix("draft/").split('/', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() }?.let { (k, id) -> DraftResult(id, k == "n") }
             key.startsWith("invite/") -> key.removePrefix("invite/").takeIf { it.isNotEmpty() }?.let(::Invite)
+            key == "pc-signin" -> PcSignIn()
+            key.startsWith("pc-signin/") -> key.removePrefix("pc-signin/").takeIf { it.isNotEmpty() }?.let { PcSignIn(it) }
             key.startsWith("result/") -> key.removePrefix("result/").split('/', limit = 2).takeIf { it.size == 2 && it[1].isNotEmpty() }?.let { (flags, id) ->
                 Result(id, updated = flags.startsWith("u"), first = flags.endsWith("f"))
             }

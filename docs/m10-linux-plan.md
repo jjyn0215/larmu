@@ -139,6 +139,27 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | CSRF/Origin | 쿠키를 쓰지 않는 기기 API라 CSRF, `requireWebOrigin` 대상 아님. 웹 승인을 열 때만 웹 세션 규칙 적용 |
 | 계약 | 공용 DTO는 `:shared` protocol(`PairingCreate`, `PairingStatus`, `PairingPreview`, `PairingApprove`), `LarmuApi`에 메서드 추가, `WebContractTest` 골든 갱신 여부 확인 |
 
+### 구현 메모(Q1, 2026-12-01, 브랜치 `m10-qr`)
+
+위 설계를 구현하며 정하거나 바꾼 것. 코드는 `server/.../service/Pairings.kt`, `Accounts.loginDevice`/`refreshSession`, `shared/.../protocol/Pairing.kt`, `LarmuApi`.
+
+| 항목 | 구현 |
+|---|---|
+| 생성 본문 | `PairingCreate` = `DeviceRegistration`에서 `idToken`과 함께 `alarmEnabled`, `pushToken`, `pushEnvironment`도 뺌(받기는 휴대폰이 정하고, PC는 FCM 없음). `platform` 기본 DESKTOP, 다른 값 400 `PAIRING_PLATFORM_UNSUPPORTED`. G3에 어긋난 이름은 400이 아니라 버림 |
+| 대기 | `GET /pairings/{id}?wait=0..25&seen=<상태>`(기본 0초, PENDING). 상태가 `seen`과 다르거나 끝난 상태면 기다리지 않고 즉시 응답. REJECTED는 200으로 알리고, EXPIRED와 CONSUMED는 410 `PAIRING_EXPIRED`. 서버 전체 대기 상한(`maxPairingWaits` 100)이나 페어링당 동시 대기 2개를 넘으면 기다리지 않고 바로 응답(PC는 약 2초 뒤 다시, 리뷰 2). 깨우기는 같은 JVM 안 신호 + 5초마다 재확인 |
+| 스캔 묶기 | 처음 preview한 계정에 묶임(SCANNED). 다른 계정의 preview, approve는 409 `PAIRING_IN_USE`, 같은 계정은 몇 번이든 같은 코드 3개. preview 없이 approve는 409 `PAIRING_NOT_SCANNED` |
+| 코드 불일치 | 422 `PAIRING_CODE_MISMATCH`이지만 REJECTED 전이는 커밋(같은 멱등 키로 같은 422 재생) |
+| 완료 | 계정 행을 잠근 뒤 승인한 휴대폰 세션이 아직 유효한지 확인(로그아웃, 기기 삭제, 계정 전체 로그아웃이면 410). 승인 때 같은 설치 ID의 다른 플랫폼 기기는 알람 받기와 관계없이 409 `PLATFORM_MISMATCH`(리뷰 6). 승인 뒤 다른 기기가 자리를 채웠으면 422 대신 **알람 받지 않고 로그인**(승인 때 이미 검사했으므로 경합으로 승인을 버리지 않음). 두 번째 완료는 410 |
+| 취소 | PC(`Authorization: Pairing`) 또는 스캔한 계정(Bearer, 멱등 키). 끝난 페어링은 204 그대로, 이미 쓴 것은 410 |
+| 같은 네트워크 | IPv4는 주소 자체, IPv6는 /64를 HMAC 참조로 비교. PC는 IPv4, 휴대폰은 IPv6인 같은 집은 "다른 네트워크"로 보임(경고일 뿐) |
+| 한도 | 요청자 네트워크(IPv4 주소, IPv6 /64, 주소 회전으로 우회 불가, 리뷰 4) 기준: 생성 10회/10분, 열린 페어링 3개(advisory lock으로 경합 없음), 세션 없는 PC 호출(대기, 완료, 취소) 300회/10분을 DB 조회 전에. 승인자 계정당 preview, approve, 거절 합계 10회/10분, 페어링당 상태 조회 120회. 한도 키는 창이 지나면 Housekeeping이 정리(리뷰 5) |
+| 감사 결과값 | CREATE=IP HMAC 참조, PREVIEW=`SAME_NETWORK`/`OTHER_NETWORK`, APPROVE=`ALARM_ON`/`ALARM_OFF`, REJECT=`CODE_MISMATCH`/`BY_APPROVER`/`BY_REQUESTER`, COMPLETE=`ALARM_ON`/`ALARM_OFF`(+ `DEVICE_LOGIN`), EXPIRE=만료 직전 상태(Housekeeping) |
+| 알림 | 완료 때 `notifyUserDevices`(기기 화면 갱신 힌트)만. 영속 이벤트 "새 PC가 로그인했어요"는 만들지 않음(승인한 휴대폰은 자기 화면에서 결과를 보임) |
+| 저장 | QR 토큰은 HMAC(`keys.pairing`), pollSecret은 SHA-256만. 계정 삭제 때 승인자 기준으로 행 삭제 |
+| U14 갱신 | `POST /sessions/refresh`(Bearer, 멱등 키 필수, DESKTOP만, 기기당 10회/시간). 같은 기기, 같은 epoch, 새 90일, `reauth_at` 유지. 이전 토큰은 즉시 401 `UNAUTHENTICATED`(재로그인 가능 신호, `SESSION_REVOKED` 아님). 응답을 잃었을 때 **그 이전 토큰 + 같은 멱등 키**로 2분 안이면 같은 응답 재생. 재생용 응답은 `action_receipts`(30일)가 아니라 이전 세션 행에만 봉인(AES-GCM, 행 ID와 키 해시에 묶음, `keys.sessionReplay`)해 두고 2분 뒤 Housekeeping이 지움(리뷰 1, 3: 다른 세션이나 이전 회전의 키로 재생 불가, 유효 토큰은 지난 키를 다시 써도 새로 회전, `unseal-receipts` 대상 아님). V9에 `sessions.rotated_to`, `rotated_key_hash`, `rotated_grant` 추가. 갱신 체인에 상한은 없음: 토큰을 훔친 쪽이 갱신하면 원래 PC가 로그아웃되어 드러나고, 기기 삭제로 끊김 |
+| QR 링크 | `PairingLink.url` = `https://larmu.app/pair#<qrToken>`, `tokenOf`는 다른 호스트의 `/pair#…`도 읽음(개발 서버). 토큰은 로그인된 서버로만 감 |
+| 웹 계약 | 웹이 쓰는 경로 변화 없음(골든 변화 없음) |
+
 ### 보안
 
 | 위협 | 대응 |
@@ -160,6 +181,22 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | 화면 | 공통 UI(`:shared:ui`)에 승인 화면, 스캐너는 `QrScanPort` 포트(Android 구현만). 문구는 짧게: 제목 "이 PC에 로그인할까요?", PC 이름과 OS, 시각, 경고 한 줄, 코드 3개, "이 PC에서도 알람 받기" 토글, 승인/거절 |
 | 결과 | 승인 뒤 "PC에 로그인했어요", 한도 초과면 "알람 받지 않고 로그인" 선택지. 비로그인 앱은 "먼저 로그인하세요" |
 | 시험 기기 | J2 Pro는 GMS 없이 Google 로그인이 안 되므로 debug dev 인증으로 스캐너, 승인만 확인 |
+
+구현 메모(Q2, 2026-12-01, 브랜치 `m10-qr`):
+
+| 항목 | 구현 |
+|---|---|
+| 공통 UI | `:shared:ui` `PcSignInScreen`(경로 `Route.PcSignIn(ref)`, 키 `pc-signin`/`pc-signin/<ref>`), 포트 `PairingPort`(preview, approve, decline)와 `QrScanPort`(`@Composable Scanner`, 권한 거부 시 화면이 준 문구 슬롯). 둘 다 `PlatformPorts` 기본값 `None`이라 데스크톱과 미리보기는 그대로 |
+| 토큰 | 초대 토큰과 같은 메모리 보관(`HeldTokens`, `PairingTokens`), 경로 키와 저장 상태, 인텐트에 남기지 않음. 화면을 떠나면 잊고, 로그아웃과 계정 삭제 접수 때 초대 토큰과 함께 지움 |
+| 화면 순서 | 기기 화면 맨 아래 "PC에서 로그인"(휴대폰이 승인할 수 있을 때만) → 카메라 → 읽은 QR이 페어링 링크면 승인 화면으로 교체(뒤로 가면 기기 화면). 다른 QR은 "Larmu 로그인 QR이 아니에요" 후 카메라 유지 |
+| 승인 화면 | (2분이 지나면 한도 대화상자도 닫고 만료 안내로) PC 아이콘, "이 PC에 로그인할까요?", PC 이름(없으면 "이름 없는 PC")과 OS, "{시각}에 요청", 다른 네트워크면 경고 한 줄, "PC에 보이는 숫자를 고르세요" + 숫자 칸 3개(라디오, 알약 아님), "이 PC에서도 알람 받기"(기본 켬), "로그인 허용"(숫자를 골라야 켜짐)과 "거절". 만료 시각이 지나면 화면이 스스로 만료 안내로 바뀜 |
+| 한도 | 422 `DEVICE_LIMIT_EXCEEDED` → "알람 받을 기기는 n대까지예요" 대화상자, "알람 받지 않고 로그인"(새 멱등 키로 같은 승인, 받기 끔) |
+| 거절 | 네트워크를 기다리지 않고 닫음(앱 네트워크 범위에서 보냄). 이 계정에 묶여 다른 계정은 승인할 수 없고 2분이면 끝나므로 |
+| 스캐너 | `AndroidQrScanPort`: CameraX 1.7.0(Preview + ImageAnalysis, 최신 프레임만) + zxing-core 3.5.4 `QRCodeReader`(Y 평면, 행 stride 채움, 거울상도 읽음). 뒤 카메라, 없으면 앞 카메라. 권한은 스캐너가 처음 보일 때 묻고, 돌아올 때마다 다시 읽음(설정에서 회수하면 거부와 같은 안내). 카메라를 열 수 없거나 연결에 실패해도 같은 안내("시스템 카메라로 찍어도 돼요"). 화면이 떠난 뒤 분석 스레드가 읽은 프레임은 버리고, 셸도 카메라가 맨 위일 때만 승인 화면으로 바꿈(리뷰 1). 프레임 버퍼 재사용. GMS 불필요 |
+| 크기 | `camera-view`가 끌어오는 `camera-video`와 Guava 전체는 쓰지 않아(PreviewView만) 의존성에서 제외. 디버그 APK 압축 기준 약 +2.2MB(제외 전 dex +10MB). 릴리스에 R8이 아직 없어 그대로 반영됨 |
+| 매니페스트 | `CAMERA` 권한, `android.hardware.camera.any` required=false, App Links `https://larmu.app/pair`(초대와 같은 호스트, 별도 intent-filter). `assetlinks.json`은 도메인 단위라 경로 추가로 바뀔 것 없음 |
+| 기기 목록 | `DeviceKind.DESKTOP`과 PC 아이콘(시안 스냅숏에 없는 앱 추가 아이콘, 같은 선 굵기) |
+| 미검증 | 실기기 카메라 스캔(S24+, A40, K11, J2 Pro), 시스템 카메라 앱에서 링크 열기(App Links 검증은 운영 assetlinks 필요). Play 데이터 보안 양식의 카메라 항목 갱신은 출시 작업 |
 
 ### 데스크톱 변경
 

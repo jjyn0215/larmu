@@ -29,3 +29,5 @@
 .del-steps > li > * { grid-column: 2; }
 .del-steps h3 { margin: 2px 0 4px; font-size: var(--fs-body-s); font-weight: 650; }
 .del-steps p { margin: 0 0 4px; }
+/* The published contact: a 44px target like the other rows' controls; a long address wraps instead of widening the row. */
+.acct-mail { display: inline-flex; align-items: center; min-height: var(--w-touch); color: var(--w-link); overflow-wrap: anywhere; }

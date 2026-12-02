@@ -12,27 +12,40 @@ import kotlin.random.Random
 @Immutable
 data class AppEntry(val id: String, val route: Route?) {
     companion object {
-        /** What an outside entry may open: tab roots, settings, the editor and an invite link (A6). Results and others come from the app's own flows. */
-        fun allowed(route: Route): Boolean = route.isTab || route == Route.Settings || route is Route.Edit || route is Route.Invite
+        /**
+         * What an outside entry may open: tab roots, settings, the editor, an invite link (A6) and a PC sign-in link (M10). Results
+         * and others come from the app's own flows.
+         */
+        fun allowed(route: Route): Boolean =
+            route.isTab || route == Route.Settings || route is Route.Edit || route is Route.Invite || route is Route.PcSignIn
     }
 }
 
 /**
- * Invite tokens held in memory only (as the web's): a link's token never goes into a route key, the saved state or a log.
- * [hold] gives the reference a [Route.Invite] carries; [forget] after joining or declining; [clear] on sign-out (I1).
+ * Link tokens held in memory only (as the web's): a link's token never goes into a route key, the saved state or a log.
+ * [hold] gives the reference a route carries; [forget] once used or left; [clear] on sign-out (I1).
  */
-object InviteTokens {
+open class HeldTokens(private val tag: String) {
     private val held = mutableMapOf<String, String>()
     private var next = 0
     /** Per process: a reference restored after process death never finds a link held since. */
     private val process = Random.nextLong().toULong().toString(36)
 
     /** Main thread only (the UI's). */
-    fun hold(token: String): String = held.entries.firstOrNull { it.value == token }?.key ?: "i$process-${++next}".also { held[it] = token }
+    fun hold(token: String): String = held.entries.firstOrNull { it.value == token }?.key ?: "$tag$process-${++next}".also { held[it] = token }
 
     fun token(ref: String): String? = held[ref]
 
     fun forget(ref: String) { held.remove(ref) }
 
     fun clear() = held.clear()
+
+    /** How many links are held now. */
+    val count: Int get() = held.size
 }
+
+/** Invite tokens ([Route.Invite], A6). */
+object InviteTokens : HeldTokens("i")
+
+/** M10 PC sign-in tokens ([Route.PcSignIn]): a QR read by the camera or a `https://larmu.app/pair#<token>` link. */
+object PairingTokens : HeldTokens("p")

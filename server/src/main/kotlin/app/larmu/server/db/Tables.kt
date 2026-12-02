@@ -2,7 +2,7 @@ package app.larmu.server.db
 
 import org.jetbrains.exposed.sql.Table
 
-/** Exposed mirrors of the Flyway schema (V2 core, V3 apply evidence, V4 S1-b columns, V5 S1-d plans, V6 revoke reasons); these objects never create tables. */
+/** Exposed mirrors of the Flyway schema (V2 core, V3 apply evidence, V4 S1-b columns, V5 S1-d plans, V6 revoke reasons, V9 pairings); these objects never create tables. */
 object Users : Table("users") {
     val id = uuid("id")
     val authSubject = text("auth_subject").nullable()
@@ -71,6 +71,41 @@ object Sessions : Table("sessions") {
     val revokedAt = instant("revoked_at").nullable()
     /** V5/V6: why the session was ended on purpose (401 SESSION_REVOKED + reason); null for expiry and the same installation's newer login. */
     val revokedReason = text("revoked_reason").nullable()
+    /** V9 (U14): the session that replaced this one through `POST /sessions/refresh`; set together with [revokedAt]. */
+    val rotatedTo = uuid("rotated_to").nullable()
+    /** V9 (U14): SHA-256 of that refresh's Idempotency-Key, and its answer sealed for a lost-answer replay (cleared after 2 minutes). */
+    val rotatedKeyHash = text("rotated_key_hash").nullable()
+    val rotatedGrant = binary("rotated_grant").nullable()
+    override val primaryKey = PrimaryKey(id)
+}
+
+/** V9 (M10 Q1): a PC's QR sign-in request, 2 minutes, used once ([app.larmu.server.service.Pairings]). */
+object DevicePairings : Table("device_pairings") {
+    val id = uuid("id")
+    val qrTokenHash = text("qr_token_hash")
+    val pollSecretHash = text("poll_secret_hash")
+    val code = text("code")
+    val codeChoices = text("code_choices")
+    val status = text("status")
+    val platform = text("platform")
+    val installationId = text("installation_id")
+    val displayName = text("display_name").nullable()
+    val osVersion = text("os_version").nullable()
+    val appVersion = text("app_version").nullable()
+    val registration = text("registration")
+    val requesterIpRef = text("requester_ip_ref")
+    val requesterNetRef = text("requester_net_ref")
+    val approverUserId = uuid("approver_user_id").nullable()
+    val approverDeviceId = uuid("approver_device_id").nullable()
+    val approverSessionId = uuid("approver_session_id").nullable()
+    val alarmEnabled = bool("alarm_enabled").nullable()
+    val deviceId = uuid("device_id").nullable()
+    val closedReason = text("closed_reason").nullable()
+    val createdAt = instant("created_at")
+    val expiresAt = instant("expires_at")
+    val scannedAt = instant("scanned_at").nullable()
+    val approvedAt = instant("approved_at").nullable()
+    val closedAt = instant("closed_at").nullable()
     override val primaryKey = PrimaryKey(id)
 }
 

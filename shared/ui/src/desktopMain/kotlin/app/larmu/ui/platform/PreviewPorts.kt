@@ -27,7 +27,7 @@ class PreviewPorts(
     override val alarms: AlarmsPort = PreviewAlarms(),
     override val participation: ParticipationPort = PreviewParticipation(alarms as? PreviewAlarms),
     override val groups: GroupsPort = PreviewGroups(),
-    override val schedules: GroupSchedulePort = PreviewSchedules(),
+    override val schedules: GroupSchedulePort = PreviewSchedules(alarms = alarms as? PreviewAlarms),
     override val history: HistoryPort = PreviewHistory(),
     override val devices: DevicesPort = PreviewDevices(),
     override val rights: RightsPort = PreviewRights(),
@@ -137,6 +137,9 @@ class PreviewLocaleFormat(private val h24: Boolean = true, private val firstDay:
     override fun weekdayLong(day: DayOfWeek): String = java.time.DayOfWeek.of(day.isoDayNumber).getDisplayName(TextStyle.FULL, Locale.getDefault())
 
     override fun zoneName(zoneId: String): String = zoneId.substringAfterLast('/').replace('_', ' ')
+
+    override fun countryName(code: String): String =
+        runCatching { Locale.Builder().setRegion(code).build().getDisplayCountry(Locale.getDefault()) }.getOrNull()?.ifBlank { null } ?: code
 }
 
 /**
@@ -160,6 +163,14 @@ class PreviewEngine(
         testRings += withSound
         val now = clock.now()
         return testResult(Instant.fromEpochSeconds((now.epochSeconds + 60 + 59) / 60 * 60))
+    }
+
+    /** The alarms a test was asked to ring like (the save result's test), in order. */
+    val testRingsLike = mutableListOf<String>()
+
+    override suspend fun startTestRing(alarmId: String): TestRingStart {
+        testRingsLike += alarmId
+        return startTestRing(withSound = true)
     }
 
     override fun readiness(): Map<ReadinessIssue, ReadinessState> = states
@@ -442,9 +453,10 @@ class PreviewGroups(
 
 /**
  * Group schedules in memory, for previews and tests: [online] saves go to “the server” ([saved], the revision moves on),
- * offline ones are kept as drafts ([drafts]); [forbidden] groups refuse (no admin role).
+ * offline ones are kept as drafts ([drafts]); [forbidden] groups refuse (no admin role). A deletion ([deleted]) takes the
+ * alarm out of [alarms] as the device would once the server took it.
  */
-class PreviewSchedules(var online: Boolean = true, var signedIn: Boolean = true) : GroupSchedulePort {
+class PreviewSchedules(var online: Boolean = true, var signedIn: Boolean = true, private val alarms: PreviewAlarms? = null) : GroupSchedulePort {
     val drafts = mutableMapOf<String, ScheduleDraft>()
     val saved = mutableListOf<Triple<String?, String, DraftContent>>()
     val forbidden = mutableSetOf<String>()
@@ -469,6 +481,19 @@ class PreviewSchedules(var online: Boolean = true, var signedIn: Boolean = true)
     }
 
     override suspend fun dropDraft(alarmId: String) = drafts.remove(alarmId) != null
+
+    val deleted = mutableListOf<String>()
+
+    override suspend fun delete(alarmId: String): GroupDelete {
+        if (!signedIn) return GroupDelete.SignedOut
+        if (!online) return GroupDelete.NeedsConnection
+        val item = alarms?.state?.value?.firstOrNull { it.id == alarmId }
+        if (item?.group?.id in forbidden) return GroupDelete.Forbidden
+        deleted += alarmId
+        drafts.remove(alarmId)
+        alarms?.let { a -> a.state.value = a.state.value?.filterNot { it.id == alarmId } }
+        return GroupDelete.Deleted
+    }
 }
 
 /** History in memory: [device] and [account] lines merged as the app does (one line per action). [refreshes] counts reads. */

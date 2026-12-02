@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -162,9 +163,9 @@ class ScreenMotionUiTest {
     private fun editorParts(time: String?) = listOfNotNull(
         Part("저장", hasText("저장")),
         Part("닫기", desc("닫기")),
-        Part("다이얼", desc("울릴 시각", substring = true)),
+        Part("시 바퀴", desc("시")),
         Part("반복", hasText("반복")),
-        time?.let { Part("시각 $it", desc(it)) },
+        time?.let { Part("분 $it", hasStateDescription(it)) },
     )
 
     /**
@@ -178,7 +179,7 @@ class ScreenMotionUiTest {
             rest(today)
             runOnUiThread { nav.push(Route.Edit(wake.id)) }
             settle()
-            val editor = editorParts("오전 7시 30분")
+            val editor = editorParts("30분")
             rest(editor)
             runOnUiThread { nav.back() }
             settle()
@@ -205,7 +206,7 @@ class ScreenMotionUiTest {
             settle()
             runOnUiThread { nav.push(Route.Edit(study.id)) }
             settle()
-            val editor = listOf(Part("저장", hasText("저장")), Part("닫기", desc("닫기")), Part("시각", desc("오전 6시", substring = true)))
+            val editor = listOf(Part("저장", hasText("저장")), Part("닫기", desc("닫기")), Part("시각", desc("오전 6시", substring = true) or hasStateDescription("6시")))
             rest(editor)
             runOnUiThread { nav.back() }
             settle()
@@ -257,27 +258,21 @@ class ScreenMotionUiTest {
     }
 
     /**
-     * redroid 2026-11-30: the edited hour's sky is the editor's while it is the top screen; closed or saved, the sky turns back
-     * with that change — not once the editor has gone (결과·기록 came up under the edited hour's sky first).
+     * 2026-12-02 user decision: the editor keeps now's sky and theme — the picked time shows on the face and the wheels only,
+     * the background never jumps to that hour's (it used to, from the first frame: 07:00 for a new alarm).
      */
-    @Test fun theEditedHoursSkyLastsOnlyWhileTheEditorIsOnTop() = withLocale("ko") {
-        val edited = SkyStage.ofMinute(7 * 60 + 30)
+    @Test fun theEditorKeepsNowsSky() = withLocale("ko") {
         val now = SkyStage.ofMinute(22 * 60)
-        assertTrue(edited != now, "the test needs two skies")
-        for (leave in listOf("닫기", "저장")) {
+        assertTrue(SkyStage.ofMinute(7 * 60 + 30) != now, "the test needs the alarm's hour to have another sky")
+        for (route in listOf(Route.Edit(wake.id), Route.Edit())) {
             val nav = Navigator.start()
-            var stage: SkyStage? = null
-            app(nav, inTheme = { stage = LocalSky.current.stage }) {
-                assertEquals(now, stage)
-                runOnUiThread { nav.push(Route.Edit(wake.id)) }
+            val stages = mutableListOf<SkyStage>()
+            app(nav, inTheme = { stages += LocalSky.current.stage }) {
+                runOnUiThread { nav.push(route) }
                 settle()
-                assertEquals(edited, stage, "$leave: the editor shows its hour's sky")
-                mainClock.autoAdvance = false
-                if (leave == "닫기") onNodeWithContentDescription("닫기").performClick() else onNodeWithText("저장").performClick()
-                mainClock.advanceTimeBy(48)
-                assertEquals(now, stage, "$leave: the sky turns back with the change, while the editor is still leaving")
+                onNodeWithText("저장").performClick()
                 settle()
-                assertEquals(Route.Today, nav.top.route)
+                assertEquals(setOf(now), stages.toSet(), "$route: now's sky all along")
             }
         }
     }

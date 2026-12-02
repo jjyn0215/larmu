@@ -218,12 +218,16 @@ class EngineCore(
         return true
     }
 
-    /** Deletion closes future occurrences only; a ringing/snoozed one is finished by the user (PRD 6.3). */
+    /**
+     * Deletion closes future occurrences only; a ringing/snoozed one is finished by the user (PRD 6.3). Personal alarms only: a
+     * group alarm is deleted on the server by its Owners and Admins (`GroupSchedulePort.delete`) and arrives here as a tombstone —
+     * refused before anything is cancelled, so the Direct Boot copy never hears of a deletion that did not happen.
+     */
     fun deleteLocalAlarm(alarmId: String): Boolean {
         val ledger = ledgerAccess() ?: return false
         val s = sessionOf(ledger, alarmId) ?: return false
         val now = clock.now()
-        val current = ledger.loadRecord(s.ns, alarmId)?.definition ?: return false
+        val current = ledger.loadRecord(s.ns, alarmId)?.definition?.takeIf { it.scope == AlarmScope.PERSONAL } ?: return false
         val result = AlarmEditor.delete(current, current.revision, now) as? EditResult.Accepted ?: return false
         markCancelled(ledger, s, alarmId, now, includeStarted = false)
         saveEdit(ledger, s, result.definition, now)

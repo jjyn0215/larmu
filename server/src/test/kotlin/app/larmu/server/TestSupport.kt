@@ -57,6 +57,11 @@ object Pg {
         DriverManager.getConnection(container.jdbcUrl, user, password).use { it.createStatement().use { s -> s.execute("CREATE DATABASE $name") } }
         return name
     }
+
+    /** Drops a test's database (its open connections too): the suite's ~230 databases in the one container filled the disk. */
+    fun drop(name: String) {
+        DriverManager.getConnection(container.jdbcUrl, user, password).use { it.createStatement().use { s -> s.execute("DROP DATABASE IF EXISTS $name WITH (FORCE)") } }
+    }
 }
 
 class TestClock(var current: Instant) : Clock {
@@ -104,7 +109,7 @@ class TestEnv(start: Instant = Instant.parse("2026-10-19T21:50:00Z"), verifier: 
         Http(client, this@TestEnv).block()
     }
 
-    override fun close() { db.close(); journalDir.deleteRecursively() }
+    override fun close() { db.close(); journalDir.deleteRecursively(); runCatching { Pg.drop(dbName) } }
 }
 
 class Res(val status: HttpStatusCode, val body: String, val headers: Headers) {

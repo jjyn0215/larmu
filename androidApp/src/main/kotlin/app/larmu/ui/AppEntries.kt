@@ -5,14 +5,16 @@ import android.content.Intent
 import android.net.Uri
 import app.larmu.MainActivity
 import app.larmu.ui.nav.AppEntry
+import app.larmu.shared.protocol.PairingLink
 import app.larmu.ui.nav.InviteTokens
+import app.larmu.ui.nav.PairingTokens
 import app.larmu.ui.nav.Route
 import app.larmu.ui.platform.InviteRules
 import java.util.UUID
 
 /**
- * Intents into [MainActivity] as an [AppEntry] (m4-m5-plan O9): `larmu://app/<route key>` on an explicit intent, and an
- * invite link (A6). A plain launch (no data) is not an entry; any other data is one that could not be read (오늘 with a note).
+ * Intents into [MainActivity] as an [AppEntry] (m4-m5-plan O9): `larmu://app/<route key>` on an explicit intent, an invite
+ * link (A6) and a PC sign-in link (M10, `https://larmu.app/pair#<token>`: PC에서 로그인 with the token held like an invite's). A plain launch (no data) is not an entry; any other data is one that could not be read (오늘 with a note).
  */
 object AppEntries {
     private const val SCHEME = "larmu"
@@ -39,6 +41,10 @@ object AppEntries {
                 forgetLink(intent)
                 InviteRules.token(data.toString())?.let { Route.Invite(InviteTokens.hold(it)) }
             }
+            isPairingLink(data) -> {
+                forgetLink(intent)
+                PairingLink.tokenOf(data.toString())?.let { Route.PcSignIn(PairingTokens.hold(it)) }
+            }
             else -> null
         }
         return AppEntry(UUID.randomUUID().toString(), route)
@@ -49,10 +55,13 @@ object AppEntries {
      * (A6 review M3), and that one was applied before (O9) — its token has nothing more to do here.
      */
     fun forgetLink(intent: Intent?) {
-        if (intent?.data?.let(::isInviteLink) == true) intent.data = null
+        if (intent?.data?.let { isInviteLink(it) || isPairingLink(it) } == true) intent.data = null
     }
 
-    private fun isInviteLink(data: Uri) = data.scheme == "https" && data.host == INVITE_HOST
+    private fun isInviteLink(data: Uri) = data.scheme == "https" && data.host == INVITE_HOST && data.path != PairingLink.PATH
+
+    /** M10: a PC's QR read by the system camera (`https://larmu.app/pair#<token>`), the same App Link host as invites. */
+    private fun isPairingLink(data: Uri) = data.scheme == "https" && data.host == PairingLink.HOST && data.path == PairingLink.PATH
 
     private val INVITE_HOST = InviteRules.ORIGIN.removePrefix("https://")
 }

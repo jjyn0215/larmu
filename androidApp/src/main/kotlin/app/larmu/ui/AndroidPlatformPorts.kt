@@ -102,6 +102,9 @@ class AndroidPlatformPorts(
     override val rights: RightsPort = AndroidRightsPort(activity, files, historyPort, network)
     override val pending: PendingPort = AndroidPendingPort(activity, network)
     override val settings: AppSettingsPort = AndroidAppSettings.get(activity)
+    /** M10: this phone approves a PC's QR sign-in (U16); the QR is read by the camera here or opened as an App Link. */
+    override val pairing: app.larmu.ui.platform.PairingPort = app.larmu.net.AndroidPairingPort(network)
+    override val qrScan: app.larmu.ui.platform.QrScanPort = AndroidQrScanPort(activity)
 }
 
 /** App settings in the app's credential-encrypted preferences, one instance per process (A2: past the first start). */
@@ -149,18 +152,25 @@ class AndroidEnginePort(context: Context) : EnginePort {
     private val context = context.applicationContext // app lifetime: ViewModels may keep this port
     override fun requestReschedule() = EngineHost.get(context).submit { it.reconcileAll("UI") }
 
+    override suspend fun startTestRing(withSound: Boolean): TestRingStart =
+        startTest { if (withSound) RingingMode.SOUND else RingingMode.VIBRATE_ONLY }
+
+    /** Rung the way this device rings [alarmId] (personal or group, 진동 = vibration only); one it does not know rings with sound. */
+    override suspend fun startTestRing(alarmId: String): TestRingStart =
+        startTest { core -> core.localAlarm(alarmId)?.mode ?: core.groupAlarm(alarmId)?.mode ?: RingingMode.SOUND }
+
     /**
      * One-time alarm at the next whole minute at least 60 s ahead, in the device zone (FR-002 test ring), marked as a test
-     * before it is made; answers what the engine and the OS did (A2 review M2).
+     * before it is made; answers what the engine and the OS did (A2 review M2). [mode] is read on the engine thread.
      */
-    override suspend fun startTestRing(withSound: Boolean): TestRingStart {
+    private suspend fun startTest(mode: (EngineCore) -> RingingMode): TestRingStart {
         val zone = TimeZone.currentSystemDefault()
         val at = nextWholeMinute(Clock.System.now() + 60.seconds).toLocalDateTime(zone)
         val title = context.getString(R.string.test_alarm_title)
         val rule = ScheduleRule(LocalTime(at.hour, at.minute), WeekdaySet.NONE, zone.id, at.date)
-        val spec = EngineCore.NewAlarm(title, rule, if (withSound) RingingMode.SOUND else RingingMode.VIBRATE_ONLY)
         return suspendCancellableCoroutine { cont ->
             EngineHost.get(context).submit(onError = { cont.resume(TestRingStart.Refused) }) { core ->
+                val spec = EngineCore.NewAlarm(title, rule, mode(core))
                 val id = UUID.randomUUID().toString()
                 TestRings.add(context, id)
                 cont.resume(when (val result = core.createTestAlarm(id, spec)) {
@@ -175,11 +185,12 @@ class AndroidEnginePort(context: Context) : EnginePort {
     override fun readiness(): Map<ReadinessIssue, ReadinessState> =
         RingingCapabilities.read(context).states(notificationsNeverAsked = AndroidPermissions.notificationsNeverAsked(context))
 
-    /** On the engine thread: how each unanswered test ended, then [chooseEndedTest]; closed ones are tombstoned. */
+    /** On the engine thread: how each unanswered test ended (and which rang vibration only), then [chooseEndedTest]; closed ones are tombstoned. */
     override suspend fun endedTestRing(): EndedTestRing? = suspendCancellableCoroutine { cont ->
         EngineHost.get(context).submit(onError = { cont.resume(null) }) { core ->
             val ends = TestRings.unanswered(context).mapNotNull { id -> core.lastRingEnd(id)?.let { id to it } }.toMap()
-            val (ask, closed) = chooseEndedTest(ends)
+            val vibrateOnly = ends.keys.filterTo(mutableSetOf()) { core.localAlarm(it)?.mode == RingingMode.VIBRATE_ONLY }
+            val (ask, closed) = chooseEndedTest(ends, vibrateOnly)
             closed.forEach { (id, result) -> TestRings.record(context, id, result); core.deleteLocalAlarm(id) }
             cont.resume(ask)
         }
@@ -219,14 +230,17 @@ fun RingingCapabilities.states(notificationsNeverAsked: Boolean): Map<ReadinessI
 
 /**
  * Which ended test ring to ask 들렸나요 about: the latest one that rang (a timed-out one only gets the notice); tests that
- * never rang and earlier finished ones are closed without asking (returned results).
+ * never rang and earlier finished ones are closed without asking (returned results). One rung vibration only ([vibrateOnly]:
+ * the save result's test of a 진동 alarm, 2026-12-02) had nothing to hear: it is not asked either, it closes without an answer
+ * — its 10-minute notice still shows.
  */
-fun chooseEndedTest(ends: Map<String, EngineCore.RingEnd>): Pair<EndedTestRing?, Map<String, TestRings.Result>> {
+fun chooseEndedTest(ends: Map<String, EngineCore.RingEnd>, vibrateOnly: Set<String> = emptySet()): Pair<EndedTestRing?, Map<String, TestRings.Result>> {
     val rang = ends.filterValues { it.kind != EngineCore.RingEndKind.NOT_RUNG }.toList().sortedBy { it.second.at }
     val closed = ends.filterValues { it.kind == EngineCore.RingEndKind.NOT_RUNG }.mapValues { TestRings.Result.NOT_RUNG } +
         rang.dropLast(1).associate { it.first to TestRings.Result.SUPERSEDED }
-    val ask = rang.lastOrNull()?.let { (id, end) -> EndedTestRing(id, timedOut = end.kind == EngineCore.RingEndKind.TIMED_OUT) }
-    return ask to closed
+    val latest = rang.lastOrNull()?.let { (id, end) -> EndedTestRing(id, timedOut = end.kind == EngineCore.RingEndKind.TIMED_OUT) }
+    val silent = latest?.takeIf { !it.timedOut && it.id in vibrateOnly }
+    return latest.takeIf { silent == null } to (closed + listOfNotNull(silent?.let { it.id to TestRings.Result.NO_ANSWER }))
 }
 
 /**

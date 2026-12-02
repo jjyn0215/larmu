@@ -13,7 +13,8 @@ import { ringOn } from '../ringing/settings';
 import { forgetAccount, welcomeAccount, type SessionEnding } from './forgetAccount';
 import { isOnline } from '../platform/online';
 import { suggestedDisplayName, validDisplayName } from './displayName';
-import { firebaseIdTokenSource, SignInError, type IdTokenSource } from './googleSignIn';
+import type { GisPort } from './gis';
+import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSource } from './googleSignIn';
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
 
 /**
@@ -37,7 +38,12 @@ export interface SessionValue {
   /** Why the last sign-in did not finish (shown on the login page), or a note such as “signed out”. */
   notice: StringKey | null;
   prepareSignIn(): void;
+  /** Firebase's popup (GIS's fallback). */
   signIn(): Promise<boolean>;
+  /** Google Identity Services for the sign-in pages (button and One Tap); null: the popup button only. */
+  gis: GisPort | null;
+  /** A credential from GIS: this page's nonce, then the same exchange as the popup's. */
+  signInWithGoogle(credential: string): Promise<boolean>;
   signOut(): Promise<void>;
   /** After a preferences change (zone, format) or to pick up a new display name. */
   reloadProfile(): Promise<void>;
@@ -261,6 +267,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    * at once when the person ended it here, after one dialog saying [why] when it ended elsewhere.
    */
   const endHere = useRef((why: StringKey | null, ending: SessionEnding) => {
+    source.gis?.disableAutoSelect(); // Google must not sign this browser straight back in
     const current = stateRef.current;
     const userId = current.status === 'signedIn' ? current.profile.userId : null;
     api.clearSession();
@@ -327,12 +334,15 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     return { profile: profile.value, replaced: replacedOf(session) };
   }, [loadOwnProfile]);
 
-  /** Google → session → profile once. Returns the profile, the sign-up step (no Larmu account yet), or the notice to show. */
-  const exchangeOnce = useCallback(async (): Promise<Exchanged> => {
+  /**
+   * Google → session → profile once. Returns the profile, the sign-up step (no Larmu account yet), or the notice to show.
+   * [account]: the popup by default, or a GIS credential already turned into a Firebase ID token.
+   */
+  const exchangeOnce = useCallback(async (account: () => Promise<GoogleAccount> = () => source.googleAccount()): Promise<Exchanged> => {
     let idToken: string;
     let googleName: string | null;
     try {
-      ({ idToken, displayName: googleName } = await source.googleAccount());
+      ({ idToken, displayName: googleName } = await account());
     } catch (error) {
       return { notice: error instanceof SignInError ? FAILURE_NOTICE[error.reason] : 'web.signInFailed' };
     }
@@ -346,16 +356,20 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   }, [api, finishSignIn, source]);
 
   /** The exchange: its own requests do not ask to sign in again (`/sessions/web`, the profile with `relogin: false`). */
-  const exchange = useCallback(async (): Promise<Exchanged> => {
+  const exchange = useCallback(async (account?: () => Promise<GoogleAccount>): Promise<Exchanged> => {
     if (!isOnline()) return { notice: 'offline.login' };
-    return exchangeOnce();
+    return exchangeOnce(account);
   }, [exchangeOnce]);
 
-  const signIn = useCallback(async () => {
+  /** One sign-in at a time: a key press while busy, One Tap and the button at once (Gemini review). */
+  const signingIn = useRef(false);
+  const signInWith = useCallback(async (account?: () => Promise<GoogleAccount>) => {
+    if (signingIn.current) return false;
+    signingIn.current = true;
     setBusy(true);
     setNotice(null);
     try {
-      const result = await exchange();
+      const result = await exchange(account);
       if ('profile' in result) {
         setAccountKey(result.profile.userId);
         setReplaced(result.replaced ?? null);
@@ -371,9 +385,20 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       setNotice(result.notice);
       return false;
     } finally {
+      signingIn.current = false;
       setBusy(false);
     }
   }, [exchange]);
+  const signIn = useCallback(() => signInWith(), [signInWith]);
+  const gis = source.gis ?? null;
+  const signInWithGoogle = useCallback(async (credential: string) => {
+    // A second credential while one is being used (One Tap and the button, a double press) is dropped quietly: one
+    // POST /sessions/web. Otherwise only a credential made for this page (its nonce, once) signs in (gis.ts).
+    if (signingIn.current) return false;
+    const fromGoogle = source.fromGoogle;
+    if (!gis || !fromGoogle || !(await gis.takeNonce(credential))) { setNotice('web.signInFailed'); return false; }
+    return signInWith(() => fromGoogle(credential));
+  }, [gis, signInWith, source]);
 
   const sessionEnded = useCallback((reason: string | undefined) => {
     if (stateRef.current.status !== 'signedIn' || deleted.current) return;
@@ -560,10 +585,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const dismissReplaced = useCallback(() => setReplaced(null), []);
 
-  const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
+  const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, notice, prepareSignIn, signIn, gis, signInWithGoogle, signOut, reloadProfile, confirmIdentity,
     signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced,
     dismissReplaced, accessExpired }),
-  [state, api, accountKey, busy, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
+  [state, api, accountKey, busy, notice, prepareSignIn, signIn, gis, signInWithGoogle, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
     deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced, accessExpired]);
 
   return (
