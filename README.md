@@ -757,7 +757,8 @@ M2에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
   생략하면 유지(옛 클라이언트), 모르는 id는 보존하고 울릴 때만 대체음. 울림 순서는 `SoundSource.chain`(기기 소리 → 대체음 → 시스템, 또는
   고른 소리 → 시스템 → 대체음), 점점 커짐은 소리마다 고정값(`AlarmSound.ramp`, 250 ms마다 플레이어 음량, 시스템 음량은 그대로). 잠금 해제 전
   (Direct Boot)에는 기기 소리를 열지 않고 대체음, DE 사본에는 URI 없이 표시만. 제한 모드 알림 채널 소리는 알람별로 바뀌지 않는다(채널 고정).
-  자산은 `ui-contract/sound/`(WAV, `tools/sound/prep.py`), Android는 빌드가 `res/raw`로 복사, 웹은 Vite 자산. OGG 압축은 인코더 설치 뒤.
+  자산은 `ui-contract/sound/`(WAV와 OGG Vorbis, `tools/sound/prep.py`, 손실 확인은 design/sound/README), Android는 빌드가 OGG를 `res/raw`로
+  복사, 웹은 Vite 자산(재생 가능하면 OGG, 아니면 WAV), 데스크톱은 WAV.
   출처는 설정 > 정보 > 오픈소스 라이선스(AboutLibraries 내보내기 + `AlarmSound.credit`).
 - 트리거 처리 중 엔진 예외 시 **fail-open**: 1회 울리고(`RING_FAIL_OPEN`), 다음 대사가 실제 결과를 기록한다. 울림 방식은 DE 사본에 그 회차가 있으면 그 값(진동만은 진동만, 2026-12-02), 없으면 소리+진동.
 - 프로세스가 울림 중 죽으면 `START_STICKY` 재시작 또는 다음 대사(앱 foreground/주기 작업)가 RESUME 즉시 트리거를 걸어 같은 cycle·같은 deadline으로 재개한다.

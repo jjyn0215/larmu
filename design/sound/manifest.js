@@ -8,6 +8,7 @@ window.LARMU_SOUNDS = {
   "channels": 1,
   "loudness": "ITU-R BS.1770-4 integrated, mono, measured on the loop; target -16.0 LUFS, true peak <= -1.0 dBTP, limiter at most 3.0 dB",
   "ramp": "applied by the player, linear in dB from fromDb to 0 dB over seconds; 0 seconds = none",
+  "ogg": "Ogg Vorbis copies (libsndfile, compression 0.3): Android and the web; the desktop plays the WAV",
   "default": "larmu_wind_chimes",
   "fallback": "larmu_wind_chimes",
   "sites": {
@@ -32,6 +33,7 @@ window.LARMU_SOUNDS = {
       },
       "default": true,
       "file": "larmu_wind_chimes.wav",
+      "ogg": "larmu_wind_chimes.ogg",
       "loopSeconds": 16.0,
       "ramp": {
         "seconds": 20,
@@ -77,6 +79,7 @@ window.LARMU_SOUNDS = {
       },
       "default": false,
       "file": "larmu_pendulum_clock.wav",
+      "ogg": "larmu_pendulum_clock.ogg",
       "loopSeconds": 16.5,
       "ramp": {
         "seconds": 20,
@@ -123,6 +126,7 @@ window.LARMU_SOUNDS = {
       },
       "default": false,
       "file": "larmu_wind_up_clock.wav",
+      "ogg": "larmu_wind_up_clock.ogg",
       "loopSeconds": 16.008,
       "ramp": {
         "seconds": 0,
@@ -168,6 +172,7 @@ window.LARMU_SOUNDS = {
       },
       "default": false,
       "file": "larmu_electronic_alarm.wav",
+      "ogg": "larmu_electronic_alarm.ogg",
       "loopSeconds": 21.901,
       "ramp": {
         "seconds": 0,
@@ -209,6 +214,7 @@ window.LARMU_SOUNDS = {
       },
       "default": false,
       "file": "larmu_dawn_birds.wav",
+      "ogg": "larmu_dawn_birds.ogg",
       "loopSeconds": 20.0,
       "ramp": {
         "seconds": 10,
@@ -254,6 +260,7 @@ window.LARMU_SOUNDS = {
       },
       "default": false,
       "file": "larmu_blackbird.wav",
+      "ogg": "larmu_blackbird.ogg",
       "loopSeconds": 5.02,
       "ramp": {
         "seconds": 10,
@@ -295,6 +302,7 @@ window.LARMU_SOUNDS = {
       },
       "default": false,
       "file": "larmu_steel_drum.wav",
+      "ogg": "larmu_steel_drum.ogg",
       "loopSeconds": 2.27,
       "ramp": {
         "seconds": 20,

@@ -20,6 +20,8 @@
 
 정확한 해시는 `ui-contract/sound/manifest.json`의 `provenance.sourceSha256`, `fullSha256`.
 
+`ui-contract/sound/<id>.ogg`는 같은 가공본을 Ogg Vorbis로 인코딩한 사본이다(라이선스와 표기는 WAV와 같음, 손실 확인은 README).
+
 공통 가공: 직류 성분 제거, 길이 정리와 루프(소절 뒤 무음, 또는 구간 끝을 처음에 동일 전력 교차 페이드), 3 ms 가장자리 페이드, 라우드니스 정규화(-16 LUFS 목표, 트루 피크 -1 dBTP 이하, 리미터 최대 3 dB). 리미터 한도로 풍경은 -17.8, 새벽 새소리는 -16.8 LUFS에 머문다.
 
 추가 가공(2026-12-01 지시 "가능한 만큼 다듬고 기록"):

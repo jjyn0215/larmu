@@ -19,7 +19,10 @@ describe('alarm sounds in the browser', () => {
     expect(resolveSound(SYSTEM_DEFAULT)).toBe(SOUND_FALLBACK);
     expect(resolveSound('larmu_rain_2027')).toBe(SOUND_FALLBACK);
     expect(resolveSound(null)).toBe(SOUND_FALLBACK);
-    for (const id of BUNDLED_SOUNDS) expect(soundUrl(id)).toContain(`${id}.wav`);
+    for (const id of BUNDLED_SOUNDS) {
+      expect(soundUrl(id, false)).toContain(`${id}.wav`);
+      expect(soundUrl(id, true)).toContain(`${id}.ogg`);
+    }
   });
 
   it('every sound has its name in both languages', () => {

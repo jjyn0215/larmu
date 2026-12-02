@@ -149,21 +149,24 @@ export function webAudio(Context: Ctor | undefined = typeof AudioContext === 'un
 }
 
 /** The bundled sounds (sound-plan 1.1): ids in sheet order, the default (also the fallback), each one's ramp and file. */
-type ManifestSound = { id: string; file: string; ramp: { seconds: number; fromDb: number } };
+type ManifestSound = { id: string; file: string; ogg?: string; ramp: { seconds: number; fromDb: number } };
 const SOUNDS = manifest.sounds as ManifestSound[];
 export const SOUND_DEFAULT: string = manifest.default;
 export const SOUND_FALLBACK: string = manifest.fallback;
 export const SYSTEM_DEFAULT = 'system_default';
 export const BUNDLED_SOUNDS: readonly string[] = SOUNDS.map((s) => s.id);
 const TEST_SECONDS = 2.5;
-const URLS = import.meta.glob('../../../ui-contract/sound/*.wav', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
+const URLS = import.meta.glob('../../../ui-contract/sound/*.{wav,ogg}', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
+/** Ogg Vorbis where the browser plays it (about a sixth of the WAV), the WAV elsewhere (Safari). */
+const OGG_OK = typeof Audio !== 'undefined' && new Audio().canPlayType('audio/ogg; codecs="vorbis"') !== '';
 
 /** What this browser rings for [id]: a bundled sound as it is; the phone's own sound, an unknown or no id: the fallback. */
 export function resolveSound(id?: string | null): string {
   return id && BUNDLED_SOUNDS.includes(id) ? id : SOUND_FALLBACK;
 }
-export function soundUrl(id: string): string {
-  const file = SOUNDS.find((s) => s.id === resolveSound(id))!.file;
+export function soundUrl(id: string, ogg: boolean = OGG_OK): string {
+  const s = SOUNDS.find((x) => x.id === resolveSound(id))!;
+  const file = ogg && s.ogg ? s.ogg : s.file;
   return URLS[`../../../ui-contract/sound/${file}`];
 }
 function rampOf(id: string): { seconds: number; fromDb: number } {

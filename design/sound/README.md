@@ -37,6 +37,8 @@ python3 -E -P tools/sound/prep.py --check   # 커밋된 파일과 바이트 단�
 - 가공은 길이 정리, 루프 이음새, 라우드니스 정규화(-16 LUFS 목표, 트루 피크 -1 dBTP 이하, 리미터 최대 3 dB)가 기본이고, 명세가 요구하면 부드러운 노이즈 게이트(전자 알람)와 고역 기울기(태엽 자명종)를 더한다. 리미터 한도로 풍경은 -17.8, 새벽 새소리는 -16.8 LUFS다.
 - 받은 파일은 실행하지 않는다. 스크립트는 `tools/sound/`에 두고 경로 인자로 넘기며, Python은 `-E -P`로 돌려 현재 디렉터리와 환경 변수가 import 경로에 끼지 않게 한다.
 
-## 압축본
+## 압축본 (OGG Vorbis)
 
-이 컨테이너에는 오디오 인코더(oggenc, ffmpeg)가 없어 지금은 WAV다. `vorbis-tools`가 설치되면 OGG(Android, 웹)를 마지막 단계로 만든다(계획 14절 D6).
+`prep.py`가 WAV와 같은 소리를 `ui-contract/sound/<id>.ogg`로도 쓴다(libsndfile Vorbis, 압축 0.3 = 품질 약 7, 7개 합계 약 1.4 MB, WAV는 9.3 MB). Android(`res/raw`)와 웹(재생 가능한 브라우저)은 OGG, 데스크톱은 WAV를 쓴다. 인코더는 사용자 범위 venv의 `soundfile`(`python3 -m venv --system-site-packages ~/.local/share/larmu-sound-venv`, `pip install soundfile`)이고, 이 venv의 python으로 `prep.py`를 돌린다. 인코더가 넣는 무작위 Ogg 일련번호를 고정값으로 바꾸고 CRC를 다시 계산해 결과가 매번 같다(`--check`).
+
+손실 확인(생성 때마다 검사, 어기면 실패): 디코드 길이가 원본과 샘플 단위로 같음(루프 이음새 유지), 라우드니스 변화 ±0.3 LU 이내(실측 -0.17~+0.06), 트루 피크 -1 dBTP 이하(실측 최대 -1.01), 250 Hz~8 kHz 옥타브 대역 변화(실측 최대 0.31 dB).

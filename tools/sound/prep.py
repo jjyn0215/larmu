@@ -32,6 +32,11 @@ from pathlib import Path
 
 import numpy as np
 
+try:  # optional: Vorbis copies for Android and the web (a user-scope venv has it, docs/sound-plan.md 1.2)
+    import soundfile
+except ImportError:  # pragma: no cover - without it the committed OGG files are left as they are
+    soundfile = None
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import dsp  # noqa: E402
@@ -150,6 +155,64 @@ def changes(prep: dict) -> str:
     return "; ".join([steps] + extra + ["loudness normalized"])
 
 
+OGG_COMPRESSION = 0.3  # libsndfile level: Vorbis quality 0.7 (about q7); 7 sounds about 1.4 MB against 9.3 MB of WAV
+OGG_SERIAL = 0x4C41524D  # "LARM": the encoder picks a random stream serial, fixed here so a rebuild gives the same bytes
+
+
+def _ogg_crc_table() -> list[int]:
+    table = []
+    for i in range(256):
+        r = i << 24
+        for _ in range(8):
+            r = ((r << 1) ^ 0x04C11DB7) if r & 0x80000000 else (r << 1)
+        table.append(r & 0xFFFFFFFF)
+    return table
+
+
+_OGG_CRC = _ogg_crc_table()
+
+
+def fixed_serial(data: bytes) -> bytes:
+    """Every Ogg page gets [OGG_SERIAL] and its CRC again (RFC 3533: polynomial 0x04C11DB7, over the page with the CRC zeroed)."""
+    out = bytearray(data)
+    i = 0
+    while i < len(out):
+        if out[i:i + 4] != b"OggS":
+            raise SystemExit("not an Ogg page")
+        segments = out[i + 26]
+        size = 27 + segments + sum(out[i + 27:i + 27 + segments])
+        out[i + 14:i + 18] = OGG_SERIAL.to_bytes(4, "little")
+        out[i + 22:i + 26] = b"\0\0\0\0"
+        crc = 0
+        for b in out[i:i + size]:
+            crc = ((crc << 8) & 0xFFFFFFFF) ^ _OGG_CRC[((crc >> 24) ^ b) & 0xFF]
+        out[i + 22:i + 26] = crc.to_bytes(4, "little")
+        i += size
+    return bytes(out)
+
+
+def ogg_of(pcm: np.ndarray, tmp: Path, name: str) -> tuple[bytes, str]:
+    """The Vorbis copy of [pcm] and a line on what it lost: decoded length (must equal: the loop stays seamless), loudness and
+    true peak after decoding, and the largest octave-band level change from 250 Hz to 8 kHz."""
+    path = tmp / f"{name}.ogg"
+    x = pcm.astype(float) / 32768.0
+    soundfile.write(str(path), x, SR, format="OGG", subtype="VORBIS", compression_level=OGG_COMPRESSION)
+    data = fixed_serial(path.read_bytes())
+    path.write_bytes(data)
+    y, _ = soundfile.read(str(path), dtype="float64")
+    if len(y) != len(x):
+        raise SystemExit(f"{name}.ogg decodes to {len(y)} samples, not {len(x)}: the loop would not be seamless")
+    d_lufs, tp = dsp.lufs(y) - dsp.lufs(x), dsp.true_peak_db(y)
+    if abs(d_lufs) > 0.3 or tp > dsp.TRUE_PEAK_MAX_DB + 0.05:
+        raise SystemExit(f"{name}.ogg: loudness moved {d_lufs:+.2f} LU or true peak {tp:.2f} dBTP")
+    f = dsp.freqs(len(x))
+    sx, sy = np.abs(np.fft.rfft(x)) ** 2, np.abs(np.fft.rfft(y)) ** 2
+    bands = [(lo, lo * 2) for lo in (250, 500, 1000, 2000, 4000)]
+    worst = max((abs(10 * math.log10(max(sy[(f >= lo) & (f < hi)].sum(), 1e-30) / max(sx[(f >= lo) & (f < hi)].sum(), 1e-30))), lo)
+                for lo, hi in bands if sx[(f >= lo) & (f < hi)].sum() > sx.sum() * 1e-4)
+    return data, f"ogg {len(data) // 1024} KiB, {d_lufs:+.2f} LU, TP {tp:.2f}, band {worst[0]:.2f} dB at {worst[1]} Hz"
+
+
 def build() -> tuple[dict[Path, bytes], list[str]]:
     spec = json.loads(SPEC.read_text())
     defaults = [s["id"] for s in spec["sounds"] if s.get("default")]
@@ -177,6 +240,10 @@ def build() -> tuple[dict[Path, bytes], list[str]]:
             assert tp <= dsp.TRUE_PEAK_MAX_DB + 1e-9, (s["id"], tp)
             wav = dsp.wav_bytes(pcm)
             files[CONTRACT / f"{s['id']}.wav"] = wav
+            if soundfile is not None:
+                ogg, note_ogg = ogg_of(pcm, Path(tmp), s["id"])
+                files[CONTRACT / f"{s['id']}.ogg"] = ogg
+                note += f"  {note_ogg}"
             files[DESIGN / "wav" / f"{s['id']}.wav"] = wav
             files[DESIGN / "wave" / f"{s['id']}.svg"] = dsp.svg_wave(pcm)
             lic, site = spec["licenses"][s["license"]], spec["sites"][s["site"]]
@@ -186,6 +253,7 @@ def build() -> tuple[dict[Path, bytes], list[str]]:
                 "name": s["name"],
                 "default": bool(s.get("default")),
                 "file": f"{s['id']}.wav",
+                "ogg": f"{s['id']}.ogg",
                 "loopSeconds": round(len(pcm) / SR, 3),
                 "ramp": s["ramp"],
                 "loudnessLufs": round(loud, 1),
@@ -225,6 +293,7 @@ def build() -> tuple[dict[Path, bytes], list[str]]:
         "loudness": f"ITU-R BS.1770-4 integrated, mono, measured on the loop; target {spec['targetLufs']} LUFS, "
                     f"true peak <= {dsp.TRUE_PEAK_MAX_DB} dBTP, limiter at most {spec['maxLimiterDb']} dB",
         "ramp": "applied by the player, linear in dB from fromDb to 0 dB over seconds; 0 seconds = none",
+        "ogg": f"Ogg Vorbis copies (libsndfile, compression {OGG_COMPRESSION}): Android and the web; the desktop plays the WAV",
         "default": defaults[0],
         "fallback": defaults[0],
         "sites": {k: {"name": v["name"], "url": v["url"], "licenseEvidence": v["licenseEvidence"]} for k, v in spec["sites"].items()},
@@ -243,6 +312,8 @@ def main() -> int:
     files, report = build()
     print("\n".join(report))
     if args.check:
+        if soundfile is None:
+            print("ogg: soundfile not installed, the OGG copies are not checked", file=sys.stderr)
         stale = [str(p.relative_to(ROOT)) for p, v in files.items() if not p.is_file() or p.read_bytes() != v]
         if stale:
             print("stale or missing: " + ", ".join(sorted(stale)), file=sys.stderr)

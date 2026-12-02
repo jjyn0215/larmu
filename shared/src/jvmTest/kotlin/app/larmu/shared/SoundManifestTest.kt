@@ -49,6 +49,8 @@ class SoundManifestTest {
             val id = "id".field(s)
             val wav = File(dir, "file".field(s))
             assertTrue(wav.isFile && wav.readBytes().copyOfRange(8, 12).decodeToString() == "WAVE", "$id: missing WAV")
+            val ogg = File(dir, "ogg".field(s))
+            assertTrue(ogg.isFile && ogg.readBytes().copyOfRange(0, 4).decodeToString() == "OggS", "$id: missing OGG")
             val credit = s.getValue("credit").jsonObject
             listOf("author", "site", "url", "license", "licenseUrl", "title", "changes").forEach {
                 assertTrue(it.field(credit).isNotBlank(), "$id: credit.$it")

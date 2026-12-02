@@ -173,8 +173,9 @@ aboutLibraries {
 }
 
 /**
- * The bundled alarm sounds (docs/sound-plan.md): ui-contract/sound/<id>.(wav|ogg) copied as res/raw/<id> into a generated res
- * directory, so the WAVs tools/sound/prep.py writes are the only copy (no hand-kept duplicate in src/main/res).
+ * The bundled alarm sounds (docs/sound-plan.md): ui-contract/sound/<id>.ogg (the Vorbis copy, about 1.4 MB for all; the WAV only
+ * when a sound has no OGG) copied as res/raw/<id> into a generated res directory, so what tools/sound/prep.py writes is the only
+ * copy (no hand-kept duplicate in src/main/res). One file per id: res/raw takes the name without its extension.
  */
 abstract class CopyLarmuSounds : DefaultTask() {
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val from: DirectoryProperty
@@ -185,6 +186,7 @@ abstract class CopyLarmuSounds : DefaultTask() {
         raw.deleteRecursively()
         raw.mkdirs()
         val sounds = from.get().asFile.listFiles { f -> f.extension == "wav" || f.extension == "ogg" }.orEmpty()
+            .groupBy { it.nameWithoutExtension }.values.map { same -> same.firstOrNull { it.extension == "ogg" } ?: same.first() }
         check(sounds.isNotEmpty()) { "no sounds in ${from.get()}" }
         sounds.forEach { it.copyTo(File(raw, it.name), overwrite = true) }
     }
