@@ -158,7 +158,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       // `&replaced=1` (or `=ringing`): this sign-in signed another browser out (FR-031 `replaced[]`), as the band shows it.
       const replaced = new URLSearchParams(window.location.search).get('replaced');
       signedIn = true; return json(201, { userId: USER, deviceId: 'web-1', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z',
-        ...(replaced ? { replaced: [{ deviceName: 'Chrome · Windows', lastSeenAt: new Date(Date.now() - 3_600_000).toISOString(), wasRinging: replaced === 'ringing' }] } : {}) });
+        ...(replaced ? { replaced: [{ deviceName: 'Chrome (Windows)', lastSeenAt: new Date(Date.now() - 3_600_000).toISOString(), wasRinging: replaced === 'ringing' }] } : {}) });
     }
     if (path === '/account/deletion/del-1') return json(200, { jobId: 'del-1', status: 'PENDING', requestedAt: new Date().toISOString(), steps: ['REVOKED'] });
     if (!signedIn) return error(401, 'UNAUTHENTICATED');

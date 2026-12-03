@@ -45,16 +45,19 @@ const SHOTS: Shot[] = [
   { name: 'a11-conflict-mine', url: () => `/schedules?mock=conflict-mine&peek=${ME}`, act: (p) => conflict(p) },
   { name: 'a12-ring-setup', url: () => '/devices?mock=1&ring=setup', act: (p) => p.getByRole('alertdialog').waitFor() },
   { name: 'p04-login', url: () => '/schedules?mock=out' },
-  // After only: several bands at once (offline and a missed alarm), folded and opened; the folded nav's brand under the pointer.
+  // After only: several bands at once (a missed alarm, offline and the page's sound when it is locked), as they stack and
+  // opened: the missed alarm is required and always open, offline the first of the others, the rest behind “{n}개 더 보기”.
+  // The folded nav's brand under the pointer.
   { name: 'a13-bands-stack', ring: true, url: () => `/groups?mock=e2e&ringAt=${Date.now() - 20 * 60_000}`, act: async (p) => {
     await p.locator('.wband').first().waitFor({ timeout: 10_000 });
     await p.context().setOffline(true);
-    await p.locator('.bands-more').waitFor({ timeout: 10_000 });
+    await p.locator('.band-slot[data-band="offline"]:not([hidden])').waitFor({ timeout: 10_000 });
   } },
   { name: 'a14-bands-open', ring: true, url: () => `/groups?mock=e2e&ringAt=${Date.now() - 20 * 60_000}`, act: async (p) => {
     await p.locator('.wband').first().waitFor({ timeout: 10_000 });
     await p.context().setOffline(true);
-    await p.locator('.bands-more').click();
+    await p.locator('.band-slot[data-band="offline"]:not([hidden])').waitFor({ timeout: 10_000 });
+    if (await p.locator('.bands-more').count()) await p.locator('.bands-more').click();
   } },
   { name: 'a15-rail-hover', widths: [1024], url: () => '/schedules?mock=1', act: (p) => p.locator('.rail-toggle').hover() },
 ];

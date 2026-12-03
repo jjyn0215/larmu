@@ -5,8 +5,7 @@ import { translate } from '../i18n/strings';
 import { navigate } from '../router/router';
 import { backend, renderApp } from '../test/backend';
 import { media, renderUi } from '../test/dom';
-import { StrictMode } from 'react';
-import { BAND_RANK, Band, BandsProvider, BandStack } from './Bands';
+import { Band, BandsProvider, BandStack } from './Bands';
 import { RingStatus } from './RingStatus';
 import { bannerState, type ShellStatus } from './shellStatus';
 
@@ -35,7 +34,7 @@ describe('this browser’s ringing (PRD 개정 7: “탭이 열려 있을 때만
       <BandsProvider>
         <RingStatus state="on" onFix={() => {}} />
         <BandStack />
-        <Band rank={BAND_RANK.offline}><div className="note glass wband" role="status"><b>offline</b></div></Band>
+        <Band kind="offline"><div className="note glass wband" role="status"><b>offline</b></div></Band>
       </BandsProvider>,
     );
     await waitFor(() => expect(document.querySelector('.band-slot:not([hidden])')?.textContent).toBe('offline'));
@@ -67,62 +66,7 @@ describe('this browser’s ringing (PRD 개정 7: “탭이 열려 있을 때만
   });
 });
 
-describe('bands at the top of the page: one at a time (web polish 2026-12-03)', () => {
-  const band = (text: string) => <div className="note glass wband" role="status"><b>{text}</b></div>;
-  const shown = () => Array.from(document.querySelectorAll<HTMLElement>('.band-slot:not([hidden])')).map((s) => s.textContent);
-  it('the most important shows; the others fold behind “{n}개 더 보기”', async () => {
-    const { rerender } = renderUi(
-      <BandsProvider>
-        <BandStack />
-        <Band rank={BAND_RANK.replaced}>{band('replaced')}</Band>
-        <Band rank={BAND_RANK.snoozed}>{band('snoozed')}</Band>
-        <Band rank={BAND_RANK.offline}>{band('offline')}</Band>
-      </BandsProvider>,
-    );
-    await waitFor(() => expect(shown()).toEqual(['offline']));
-    const more = screen.getByRole('button', { name: '2개 더 보기' });
-    expect(more.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(more);
-    expect(shown()).toEqual(['offline', 'snoozed', 'replaced']);
-    fireEvent.click(screen.getByRole('button', { name: '접기' }));
-    expect(shown()).toEqual(['offline']);
-
-    rerender(<BandsProvider><BandStack /></BandsProvider>);
-    await waitFor(() => expect(document.querySelector('.bands')).toBeNull());
-    expect(screen.queryByRole('button', { name: /더 보기/ })).toBeNull();
-  });
-
-  it('[Codex fix2 H1] missed alarms show at once (PRD 11: 놓친 알람 즉시 표시), above offline, blocked notifications and the access check', async () => {
-    renderUi(
-      <BandsProvider>
-        <BandStack />
-        <RingStatus state="denied" onFix={() => {}} />
-        <Band rank={BAND_RANK.offline}>{band('offline')}</Band>
-        <Band rank={BAND_RANK.access}>{band('access')}</Band>
-        <Band rank={BAND_RANK.missed}>{band('missed')}</Band>
-      </BandsProvider>,
-    );
-    await waitFor(() => expect(shown()).toEqual(['missed']));
-    fireEvent.click(screen.getByRole('button', { name: '3개 더 보기' }));
-    expect(shown()[1]).toBe('access');
-    expect(shown()[2]).toBe('offline');
-    expect(shown()[3]).toContain('알림이 차단돼 울리지 않아요');
-    expect(Object.entries(BAND_RANK).sort((a, b) => a[1] - b[1])[0][0]).toBe('missed');
-  });
-
-  it('[StrictMode] React’s development double call of refs and effects settles (it once rendered for ever)', async () => {
-    renderUi(
-      <StrictMode>
-        <BandsProvider>
-          <BandStack />
-          <Band rank={BAND_RANK.offline}>{band('offline')}</Band>
-          <Band rank={BAND_RANK.missed}>{band('missed')}</Band>
-        </BandsProvider>
-      </StrictMode>,
-    );
-    await waitFor(() => expect(shown()).toEqual(['missed']));
-  });
-});
+// The bands above the page (which open, which fold): bands.test.tsx.
 
 async function renderShell(shell: Partial<ShellStatus> = {}, lang: 'ko' | 'en' = 'ko') {
   const { fetcher } = backend();

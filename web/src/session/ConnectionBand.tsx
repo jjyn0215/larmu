@@ -1,13 +1,13 @@
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { useT } from '../i18n/I18nProvider';
-import { Band, BAND_RANK } from '../layout/Bands';
+import { Band } from '../layout/Bands';
 import { useOnline } from '../platform/online';
 import { useSession } from './SessionProvider';
 
 /**
  * What the connection asks of the person, above the page (design/web-v2 관리 레이아웃: offline and the like in the band at the top
- * of the page; one band at a time, BandStack): Cloudflare Access's login expired (a request met its redirect) — reload; offline — loading and saving wait for
+ * of the page; of the bands that may fold one at a time, layout/Bands BANDS): Cloudflare Access's login expired (a request met its redirect) — reload; offline — loading and saving wait for
  * the connection. A failed list says it in its own place too (LoadProblem); a session that ended asks in its own dialog.
  */
 export function ConnectionBand() {
@@ -16,7 +16,7 @@ export function ConnectionBand() {
   const { accessExpired } = useSession();
   if (accessExpired) {
     return (
-      <Band rank={BAND_RANK.access}>
+      <Band kind="access">
         <div className="note glass wband warn" role="alert">
           <Icon name="alert" size={20} />
           <div className="grow"><b>{t('web.conn.accessB')}</b></div>
@@ -27,7 +27,7 @@ export function ConnectionBand() {
   }
   if (!online) {
     return (
-      <Band rank={BAND_RANK.offline}>
+      <Band kind="offline">
         <div className="note glass wband" role="status">
           <Icon name="wifiOff" size={20} />
           <div className="grow"><b>{t('web.conn.offlineB')}</b></div>
