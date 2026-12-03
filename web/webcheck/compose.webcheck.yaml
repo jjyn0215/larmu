@@ -1,0 +1,14 @@
+# Web check stack (README): deploy/compose.yaml + this file, project `larmu-webcheck`, Caddy on 127.0.0.1:${CADDY_PORT}.
+# Postgres without WAL archiving (no pgbackrest service), the server from the runtime image of a local installDist, and the
+# site from assemble.sh instead of web/dist. Nothing else in deploy/ changes.
+services:
+  caddy:
+    volumes:
+      - ${WEBCHECK_SITE:?WEBCHECK_SITE required}:/srv:ro
+  server:
+    cpus: 2
+    environment:
+      JAVA_OPTS: -Xmx768m -XX:MaxDirectMemorySize=128m
+  postgres:
+    mem_limit: 1g
+    command: [postgres, -c, shared_buffers=128MB, -c, work_mem=4MB, -c, max_connections=32]
