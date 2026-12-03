@@ -154,6 +154,72 @@ test('review · 1440px wide: the fold button\'s name is beside it past the nav, 
   await expect(fold).toBeFocused();
 });
 
+/** In the window and on top where its middle is: a click there reaches it. */
+const reachable = (el: Element) => {
+  const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  return r.height > 0 && y >= 0 && y <= innerHeight && x >= 0 && x <= innerWidth && el.contains(document.elementFromPoint(x, y));
+};
+
+// Review of 527a337: letting the wide nav's fold name out (overflow: visible) stopped the nav scrolling, and a low window
+// left the help and the account below its bottom. 1440×480 (under 560px nothing sticks: the page scrolls) and 1440×600 with
+// a nav taller than the window (the nav sticks and scrolls itself; more pages or larger text, stood in by a gap under the
+// pages — the four pages fit 600px as they are).
+for (const { height, tall } of [{ height: 480, tall: false }, { height: 600, tall: true }]) {
+  test(`review · 1440×${height}${tall ? ' with a nav taller than the window' : ''} wide: the help and the account menu are reachable, the fold button's name still past the nav`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height });
+    await page.goto('/schedules?mock=1');
+    await page.getByRole('heading', { level: 1 }).waitFor();
+    if (tall) await page.addStyleTag({ content: '.web-nav .nav-list { margin-bottom: 360px; }' });
+    expect(await shellMode(page)).toBe('wide');
+    const nav = page.getByRole('navigation', { name: '관리 메뉴' });
+    if (tall) {
+      expect(await nav.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
+      expect(await nav.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto');
+      expect(await nav.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true); // taller than the window: it scrolls
+    }
+    const help = nav.getByRole('button', { name: '도움말' });
+    const me = nav.getByRole('button', { name: '지민 계정 메뉴' });
+    await help.scrollIntoViewIfNeeded();
+    expect(await help.evaluate(reachable)).toBe(true);
+    await me.scrollIntoViewIfNeeded();
+    expect(await me.evaluate(reachable)).toBe(true);
+    if (tall) expect(await nav.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await me.click();
+    const out = nav.getByRole('menuitem', { name: '로그아웃' });
+    await expect(out).toBeVisible();
+    expect(await out.evaluate(reachable)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(me).toBeFocused();
+
+    // Back at the top, the fold button's name shows past the nav's edge, beside the button, and takes the pointer.
+    await nav.evaluate((el) => { el.scrollTop = 0; });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const fold = nav.getByRole('button', { name: '사이드바 접기' });
+    const tip = nav.locator('.tip-host', { has: page.getByRole('button', { name: '사이드바 접기' }) }).locator('.nav-tip');
+    await fold.hover();
+    await expect(tip).toHaveCSS('opacity', '1');
+    const t = (await tip.boundingBox())!;
+    const n = (await nav.boundingBox())!;
+    const b = (await fold.boundingBox())!;
+    expect(t.x).toBeGreaterThanOrEqual(n.x + n.width);
+    expect(Math.abs(t.y + t.height / 2 - (b.y + b.height / 2))).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.nav-tip'), [t.x + t.width / 2, t.y + t.height / 2])).toBe(true);
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2); // onto the name: it stays (hoverable)
+    await expect(tip).toHaveCSS('opacity', '1');
+    if (tall) {
+      // Scrolled, it moves with the button.
+      await nav.evaluate((el) => { el.scrollTop = 20; });
+      await fold.focus();
+      await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+      await expect(fold).toBeFocused();
+      const b2 = (await fold.boundingBox())!;
+      const t2 = (await tip.boundingBox())!;
+      expect(Math.abs(t2.y + t2.height / 2 - (b2.y + b2.height / 2))).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
 test('Codex M3 · 1440px folded: the pointer can move onto a name (hoverable); Esc with focus in the page hides it (dismissible)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/schedules?mock=1');

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { IconButton } from '../components/Button';
 import { Icon, type IconName } from '../components/Icon';
 import { Logo } from '../components/Logo';
@@ -72,6 +72,29 @@ export function SideNav({ id, items, current, mode, footer, onToggle, onClose, o
       document.removeEventListener('pointerdown', onPointer, true);
     };
   }, [tips]);
+  // Wide, the nav scrolls (a low window: the help and the account stay reachable), so the fold button's name cannot hang out
+  // of it as the folded names do: it is fixed to the window, beside the button (its edge as CSS --tip-x/--tip-y), placed again
+  // when the pointer or focus comes to it and on any scroll or resize. It stays inside its item, so hovering it keeps it.
+  const foldTip = useRef<HTMLSpanElement>(null);
+  const placeFoldTip = useCallback(() => {
+    const el = foldTip.current;
+    const b = toggleButton.current;
+    if (!el || !b) return;
+    const r = b.getBoundingClientRect();
+    const rtl = getComputedStyle(b).direction === 'rtl';
+    el.style.setProperty('--tip-x', `${rtl ? document.documentElement.clientWidth - r.left : r.right}px`);
+    el.style.setProperty('--tip-y', `${r.top + r.height / 2}px`);
+  }, []);
+  useLayoutEffect(() => {
+    if (mode !== 'wide') return undefined;
+    placeFoldTip();
+    document.addEventListener('scroll', placeFoldTip, { capture: true, passive: true });
+    window.addEventListener('resize', placeFoldTip);
+    return () => {
+      document.removeEventListener('scroll', placeFoldTip, { capture: true });
+      window.removeEventListener('resize', placeFoldTip);
+    };
+  }, [mode, placeFoldTip]);
   // The item under the pointer: after Esc a name comes back only when the pointer moves on to another item (moving onto the
   // name itself, which is inside the item, does not bring it back), or leaves the nav and comes back.
   const hovered = useRef<Element | null>(null);
@@ -100,9 +123,9 @@ export function SideNav({ id, items, current, mode, footer, onToggle, onClose, o
             {mode === 'drawer' ? (
               <IconButton icon="close" label={t('web.nav.close')} onClick={onClose} />
             ) : (
-              <span className="tip-host">
+              <span className="tip-host" onPointerEnter={placeFoldTip} onFocus={placeFoldTip}>
                 <IconButton ref={toggleButton} icon="sidebar" label={t('web.nav.collapse')} aria-controls={id} aria-expanded onClick={fold} />
-                <span className="nav-tip tip-fold" aria-hidden="true">{t('web.nav.collapse')}</span>
+                <span ref={foldTip} className="nav-tip tip-fold" aria-hidden="true">{t('web.nav.collapse')}</span>
               </span>
             )}
           </>

@@ -324,6 +324,9 @@ describe('review 1: names shown beside the folded icons', () => {
     const tip = within(nav).getByRole('button', { name: '사이드바 접기' }).parentElement!.querySelector<HTMLElement>('.nav-tip');
     expect(tip?.textContent).toBe('사이드바 접기');
     expect(tip?.classList.contains('tip-fold')).toBe(true);
+    // The wide nav scrolls (review of 527a337): the name is fixed to the window where the button is, placed on mount.
+    expect(tip?.style.getPropertyValue('--tip-x')).toMatch(/px$/);
+    expect(tip?.style.getPropertyValue('--tip-y')).toMatch(/px$/);
     const h1 = screen.getByRole('heading', { level: 1 });
     act(() => h1.focus());
     fireEvent.keyDown(h1, { key: 'Escape' });
