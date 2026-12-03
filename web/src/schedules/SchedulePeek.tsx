@@ -22,6 +22,7 @@ import { useRingHere } from './ringPrefs';
 import { armed, isPersonal } from './ScheduleTable';
 import { StatusLine } from './StatusLine';
 import { TimeFields } from './TimeFields';
+import { useZonePlaces } from './zoneNames';
 
 /**
  * The peek's working copy: [base] is what it was opened (or last saved/rebased) from, compared on 409 — the server's own
@@ -103,7 +104,8 @@ export function SchedulePeek(props: SchedulePeekProps) {
   const dirty = !sameContent(d, edit.start);
   const valid = validContent({ ...d, title: d.title.trim() || t('alarm.default') });
   const nameId = useId();
-  const zoneOptions = useMemo(() => zoneOptionsOf(d.zoneId, f), [d.zoneId, f]);
+  const places = useZonePlaces(f.lang);
+  const zoneOptions = useMemo(() => zoneOptionsOf(d.zoneId, f), [d.zoneId, f, places]);
   const set = (patch: Partial<Content>) => onDraft({ ...d, ...patch });
 
   const plan = useLoad<z.infer<typeof schemas.AlarmPlanProjection> | null>(async () => (alarm ? api.alarmPlan(alarm.definition.alarmId, view) : { ok: true as const, status: 200, replayed: false, value: null }),

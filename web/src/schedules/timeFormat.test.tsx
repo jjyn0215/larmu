@@ -5,7 +5,9 @@ import { translate, type Lang } from '../i18n/strings';
 import { renderUi } from '../test/dom';
 import { makeFormats } from './format';
 import { TimeFields } from './TimeFields';
-import { zonePlace } from './zoneNames';
+import { loadZonePlaces, zonePlace } from './zoneNames';
+import ko from './zone-places/ko.json';
+import ja from './zone-places/ja.json';
 
 /* Web polish 2026-12-03: one way to name a time zone, in the UI language; the time picker follows the account's 12/24 hours. */
 const formats = (lang: Lang, hourCycle: 'H12' | 'H23' = 'H23') =>
@@ -32,6 +34,21 @@ describe('time zone names', () => {
       expect(names.every((n) => n.trim() !== '' && !/^(GMT|UTC)[+−-]/.test(n)), lang).toBe(true);
       expect(new Set(names).size, lang).toBe(zones.length);
     }
+  });
+
+  it('the cities Chrome names only in English come from the tables made with full ICU data (scripts/gen-zone-places.mjs)', async () => {
+    const zones = new Set(Intl.supportedValuesOf('timeZone'));
+    for (const table of [ko, ja] as Record<string, string>[]) {
+      expect(Object.keys(table).length).toBeGreaterThan(150);
+      for (const [zone, place] of Object.entries(table)) {
+        expect(zones.has(zone), zone).toBe(true);
+        expect(place.trim(), zone).not.toBe('');
+      }
+    }
+    expect((ko as Record<string, string>)['America/New_York']).toBe('뉴욕');
+    expect((ja as Record<string, string>)['America/Los_Angeles']).toBe('ロサンゼルス');
+    await loadZonePlaces('ja');
+    expect(zonePlace('ja', 'America/Los_Angeles')).toBe('ロサンゼルス');
   });
 
   it('one form everywhere: the place with today’s offset', () => {

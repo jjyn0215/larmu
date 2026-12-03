@@ -7,6 +7,7 @@ import type { StringKey } from '../i18n/strings';
 import { contentOf, sameContent, type Content } from './content';
 import type { Formats } from './format';
 import { threeWay, type Field, type Side } from './merge';
+import { useZonePlaces } from './zoneNames';
 
 /** A save answered 409 REVISION_CONFLICT with the latest alarm (G2). [base] is what the edit started from. */
 export interface Conflict {
@@ -61,6 +62,7 @@ export function ConflictDialog({ conflict, f, online, saving, onApply, onKeepLat
 
 function ConflictBody({ conflict, f, online, saving, onApply, onKeepLatest, onReedit }: ConflictDialogProps & { conflict: Conflict }) {
   const t = useT();
+  useZonePlaces(f.lang);
   const latest = useMemo(() => contentOf(conflict.latest), [conflict]);
   const merge = useMemo(() => threeWay(conflict.base, conflict.mine, latest), [conflict, latest]);
   const [choices, setChoices] = useState<Partial<Record<Field, Side>>>({});

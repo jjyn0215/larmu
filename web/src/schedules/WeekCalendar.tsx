@@ -2,6 +2,7 @@ import { useId } from 'react';
 import type { Alarm, Group } from '../api';
 import { LoadProblem } from '../components/LoadProblem';
 import { useT } from '../i18n/I18nProvider';
+import { useZonePlaces } from './zoneNames';
 import type { Loadable, PlanItem } from './data';
 import { isoDayOf, type Formats } from './format';
 import type { SchedulePlan } from '../api';
@@ -30,6 +31,7 @@ export interface WeekCalendarProps {
  */
 export function WeekCalendar({ week, today, plan, alarms, groups, f, showOff, onShowOff, onOpen, onRetry, now }: WeekCalendarProps) {
   const t = useT();
+  useZonePlaces(f.lang);
   const offId = useId();
   const items = plan.status === 'ok' ? plan.value.items : [];
   const byDay = new Map<string, PlanItem[]>(week.map((d) => [d, []]));

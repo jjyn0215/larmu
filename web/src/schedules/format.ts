@@ -63,6 +63,8 @@ export function firstDayOf(formatLocale: string): number {
 }
 
 export interface Formats {
+  /** The UI language (zone places are per language: useZonePlaces). */
+  lang: Lang;
   locale: string;
   zone: string;
   h12: boolean;
@@ -135,7 +137,7 @@ export function makeFormats(t: Translate, lang: Lang, profile: Pick<Profile, 'fo
   };
 
   const self: Formats = {
-    locale, zone, h12, week, dayPeriods, periodFirst,
+    lang, locale, zone, h12, week, dayPeriods, periodFirst,
     wallTime(hhmm) {
       const [h, m] = hhmm.split(':').map(Number);
       return wallFmt.format(Date.UTC(2024, 0, 1, h, m));

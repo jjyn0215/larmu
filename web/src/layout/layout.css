@@ -46,7 +46,7 @@
 .me-text { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .me-n { font-weight: 600; overflow-wrap: anywhere; }
 .me-e { font-size: var(--fs-micro); overflow-wrap: anywhere; }
-.me-menu { top: auto; bottom: calc(100% + 6px); width: 100%; min-width: 200px; }
+.role-menu.me-menu { top: auto; bottom: calc(100% + 6px); width: 100%; min-width: 200px; }
 .me-item { min-height: var(--w-touch); justify-content: center; }
 
 /* Folded to icons: names stay for screen readers and show past the rail on hover and keyboard focus (the nav does not clip
@@ -58,7 +58,7 @@
 .web-nav[data-mode='rail'] :is(a, .nav-btn) { justify-content: center; padding: 4px; }
 .web-nav[data-mode='rail'] .me-menu-btn { justify-content: center; padding: 4px; }
 .web-nav[data-mode='rail'] .me-text { display: none; }
-.web-nav[data-mode='rail'] .me-menu { bottom: 0; inset-inline-start: calc(100% + 10px); }
+.web-nav[data-mode='rail'] .role-menu.me-menu { bottom: 0; inset-inline-start: calc(100% + 10px); width: 200px; }
 .rail-toggle { display: grid; place-items: center; width: var(--w-touch); height: var(--w-touch); padding: 0; border: 0; border-radius: var(--w-r-control);
   background: transparent; color: var(--w-text-2); cursor: pointer; }
 .rail-toggle > * { grid-area: 1 / 1; }

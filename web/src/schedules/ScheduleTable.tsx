@@ -9,6 +9,7 @@ import { applySummary, type AlarmDeviceList, type PlanItem } from './data';
 import { shownOn } from './once';
 import type { Formats } from './format';
 import { StatusLine } from './StatusLine';
+import { useZonePlaces } from './zoneNames';
 
 export interface ScheduleRowsProps {
   alarms: readonly Alarm[];
@@ -48,6 +49,7 @@ export function groupLabel(t: ReturnType<typeof useT>, a: Alarm, group: Group | 
  */
 export function ScheduleTable({ alarms, groups, next, planStatus, devices, f, selected, onOpen, onToggle, onJoin, busy, now }: ScheduleRowsProps) {
   const t = useT();
+  useZonePlaces(f.lang);
   const columns: Column<Alarm>[] = [
     {
       key: 'time', header: t('web.col.time'), className: 'nw',
@@ -126,6 +128,7 @@ function OnSwitch({ a, onToggle, onJoin, busy, now }: Pick<ScheduleRowsProps, 'o
  */
 export function ScheduleList({ alarms, groups, next, planStatus, devices, f, selected, onOpen, onToggle, onJoin, busy, now }: ScheduleRowsProps) {
   const t = useT();
+  useZonePlaces(f.lang);
   const base = useId();
   return (
     <ul className="sched-list" aria-label={t('web.sched')}>
