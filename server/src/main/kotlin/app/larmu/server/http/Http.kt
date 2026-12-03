@@ -86,6 +86,11 @@ fun Application.installErrors(onDenied: suspend (ApplicationCall, ApiException) 
         exception<SerializationException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
         exception<BadRequestException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
         exception<IllegalArgumentException> { call, _ -> call.respondText(errorBody(call, "INVALID_REQUEST"), ContentType.Application.Json, HttpStatusCode.BadRequest) }
+        // The client went away while its answer was being written (a tab closed on the event stream, the network gone, the
+        // proxy's idle cut): the ordinary end of a connection, not a server fault — debug, and nothing can be answered on it
+        // (web-check 2026-12-03: every SSE disconnect was an ERROR “unhandled” ChannelWriteException).
+        exception<io.ktor.util.cio.ChannelIOException> { call, e -> log.debug("client gone requestId={} type={}", call.requestId, e::class.qualifiedName) }
+        exception<io.ktor.utils.io.ClosedByteChannelException> { call, e -> log.debug("client gone requestId={} type={}", call.requestId, e::class.qualifiedName) }
         exception<Throwable> { call, e ->
             log.error("unhandled requestId={} type={}", call.requestId, e::class.qualifiedName, e)
             call.respondText(errorBody(call, "INTERNAL"), ContentType.Application.Json, HttpStatusCode.InternalServerError)
