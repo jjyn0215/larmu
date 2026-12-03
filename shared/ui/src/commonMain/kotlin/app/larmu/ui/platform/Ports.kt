@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.RenderEffect
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
@@ -144,16 +146,20 @@ sealed interface AuthResult {
 }
 
 /**
- * Opens an address outside the app: a page on the web (`https:`, the system's browser) or a new mail (`mailto:`, the mail app).
- * False when nothing could open it (no browser or mail app, a headless desktop). Suspends until that is known (the desktop
- * waits for `xdg-open` and then AWT off the UI thread), so a failure that comes late still reaches the caller.
+ * Opens an address outside the app ([CheckedLink]): a page in the system's browser, or a new mail in the mail app.
+ *
+ * The opening starts at once and goes on to its end in the port's own time, whatever becomes of the caller: the person asked for
+ * it, and what has started cannot be taken back (Android's is done before it returns; the desktop's `xdg-open` opens the page
+ * whatever the screen does), so a screen left meanwhile does not stop the rest either (the desktop's AWT after a failed
+ * `xdg-open`). Only the answer is the caller's: false when nothing could open it (no browser or mail app, a headless desktop),
+ * known when the desktop has heard from `xdg-open` and then AWT. A caller that is gone stops waiting for it and shows nothing.
  */
 interface LinkPort {
-    suspend fun open(url: String): Boolean
+    fun open(link: CheckedLink): Deferred<Boolean>
 
     companion object {
         val None: LinkPort = object : LinkPort {
-            override suspend fun open(url: String) = false
+            override fun open(link: CheckedLink): Deferred<Boolean> = CompletableDeferred(false)
         }
     }
 }

@@ -1,71 +1,75 @@
 package app.larmu.ui.platform
 
 import java.awt.Desktop
+import java.io.File
 import java.net.URI
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 
 /**
- * Opening a page or a mail on the desktop: `xdg-open` on Linux, else AWT (`Desktop.browse`/`mail`, which needs GNOME's
- * libraries and so often fails elsewhere). `xdg-open` is left to run on its own (some keep running while the browser starts,
- * review 2-10); an answer within [SETTLE_SECONDS] that it failed tries AWT. Shared by [DesktopLinkPort] and the desktop's
- * sign-in browser.
- */
-object DesktopOpen {
-    const val SETTLE_SECONDS = 5L
-
-    /** `xdg-open [url]` started, or null where there is none (not Linux, not installed). */
-    fun startXdgOpen(url: String): Process? {
-        if (!System.getProperty("os.name").orEmpty().startsWith("Linux")) return null
-        return runCatching {
-            ProcessBuilder("xdg-open", url).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-        }.getOrNull()
-    }
-
-    /** False only when [p] answered within [seconds] that it failed. */
-    fun settled(p: Process, seconds: Long = SETTLE_SECONDS): Boolean =
-        runCatching { !p.waitFor(seconds, TimeUnit.SECONDS) || p.exitValue() == 0 }.getOrDefault(false)
-
-    /** AWT's mail app for `mailto:`, its browser otherwise; false where the desktop has neither (headless, no handler). */
-    fun awt(uri: URI): Boolean = runCatching {
-        if (!Desktop.isDesktopSupported()) return false
-        val desktop = Desktop.getDesktop()
-        when {
-            uri.scheme == "mailto" && desktop.isSupported(Desktop.Action.MAIL) -> desktop.mail(uri)
-            uri.scheme != "mailto" && desktop.isSupported(Desktop.Action.BROWSE) -> desktop.browse(uri)
-            else -> return false
-        }
-        true
-    }.getOrDefault(false)
-
-    /** Waits for `xdg-open` (up to [SETTLE_SECONDS]), so off the UI thread: the sign-in's browser. */
-    fun openBlocking(url: String): Boolean =
-        startXdgOpen(url)?.let(::settled) == true || runCatching { awt(URI(url)) }.getOrDefault(false)
-}
-
-/**
- * The policies and the contact mail (`https:` and `mailto:` only, as [AndroidLinkPort]). Waits off the UI thread ([io]): `xdg-open`
- * that fails within [settleSeconds] (or is not there) is followed by AWT, and the answer is the last one's, so a link that nothing
- * opens reports false to the caller (its snackbar). `xdg-open` still running after [settleSeconds] counts as opened (some keep
- * running while the browser starts), so a late success does not open AWT's browser too.
+ * Pages and mails on the desktop (the policies, the contact, the sign-in's browser): `xdg-open` on Linux, then AWT
+ * (`Desktop.browse`/`mail`, which needs GNOME's libraries and so often fails elsewhere) when `xdg-open` is not there or answers
+ * that it failed. The answer is the last one's, so a link nothing opens reaches the caller (its snackbar) as false.
+ *
+ * Each opening runs in [scope], the app's (on Dispatchers.IO: `xdg-open`'s wait and AWT block), to its end ([LinkPort]): a
+ * screen left while `xdg-open` is still answering only stops waiting, and AWT still follows a failure, as a working `xdg-open`
+ * would have opened the page all the same (review of legal-followup, M: intended, and held by DesktopLinkPortTest). Never
+ * fails: the answer is true or false.
  */
 class DesktopLinkPort(
-    private val launch: (String) -> Process? = DesktopOpen::startXdgOpen,
-    private val awt: (URI) -> Boolean = DesktopOpen::awt,
-    private val settleSeconds: Long = DesktopOpen.SETTLE_SECONDS,
-    private val io: CoroutineContext = Dispatchers.IO,
+    private val xdgOpen: suspend (String) -> Boolean? = { url -> DesktopOpen.xdgOpen(url) },
+    private val awt: (CheckedLink) -> Boolean = DesktopOpen::awt,
+    private val scope: CoroutineScope = DesktopOpen.scope,
 ) : LinkPort {
-    override suspend fun open(url: String): Boolean {
-        val uri = allowed(url) ?: return false
-        return withContext(io) {
-            launch(uri.toString())?.let { DesktopOpen.settled(it, settleSeconds) } == true || runCatching { awt(uri) }.getOrDefault(false)
+    override fun open(link: CheckedLink): Deferred<Boolean> = scope.async {
+        if (xdgOpen(link.url) == true) return@async true
+        ensureActive() // only the app's scope ending stops an opening: then AWT is not asked
+        runCatching { awt(link) }.getOrDefault(false)
+    }
+}
+
+/** How the desktop opens a [CheckedLink] ([DesktopLinkPort]). */
+internal object DesktopOpen {
+    /** The app's: openings outlive the screen that asked ([LinkPort]). */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("links"))
+
+    /** How long `xdg-open` has to say it failed. */
+    val SETTLE: Duration = 5.seconds
+
+    /**
+     * `xdg-open [url]`: true when it opened it (exit 0, or still running after [settle]: some keep running while the browser
+     * starts, review 2-10, so a late success does not open AWT's browser too), false when it failed within [settle], null where
+     * there is none (not Linux, not installed). It reads /dev/null and writes nowhere, so it holds no pipe of the app's. The wait
+     * is interrupted at once when cancelled; `xdg-open` itself is never stopped (it may be the browser's own launcher) and the
+     * JDK reaps it when it ends. [command] is `xdg-open`'s place for tests.
+     */
+    suspend fun xdgOpen(url: String, settle: Duration = SETTLE, command: List<String> = listOf("xdg-open")): Boolean? {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Linux")) return null
+        val process = try {
+            ProcessBuilder(command + url).redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectErrorStream(true).start()
+        } catch (_: Exception) {
+            return null
         }
+        val exited = runInterruptible(Dispatchers.IO) { process.waitFor(settle.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
+        return !exited || process.exitValue() == 0
     }
 
-    companion object {
-        /** [LarmuLinks.openable] as a [URI]; null for anything else. */
-        fun allowed(url: String): URI? = if (LarmuLinks.openable(url)) runCatching { URI(url) }.getOrNull() else null
-    }
+    /** AWT's mail app for a mail, its browser for a page; false where the desktop has neither (headless, no handler). */
+    fun awt(link: CheckedLink): Boolean = runCatching {
+        if (!Desktop.isDesktopSupported()) return false
+        val desktop = Desktop.getDesktop()
+        if (!desktop.isSupported(if (link.isMail) Desktop.Action.MAIL else Desktop.Action.BROWSE)) return false
+        if (link.isMail) desktop.mail(URI(link.url)) else desktop.browse(URI(link.url))
+        true
+    }.getOrDefault(false)
 }

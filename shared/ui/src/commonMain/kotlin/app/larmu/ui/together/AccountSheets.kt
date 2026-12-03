@@ -180,14 +180,23 @@ fun SignInPolicyLinks(modifier: Modifier = Modifier) {
     }
 }
 
-/** Opens an address through [app.larmu.ui.platform.LinkPort]; when nothing could open it, says so (also when that is known late). */
+/**
+ * Opens an address through [app.larmu.ui.platform.LinkPort]; when nothing could open it, says so (also when that is known late).
+ * The opening is the port's from the tap on and goes on if this screen is left; only the answer is this screen's, so a
+ * screen that is gone shows nothing (its scope ends the wait).
+ */
 @Composable
 fun rememberLinkOpener(): (String) -> Unit {
     val links = LocalPlatformPorts.current.links
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
     val failed = stringResource(Res.string.app_entry_unknown)
-    return remember(links, snackbar, scope, failed) { { url -> scope.launch { if (!links.open(url)) snackbar.show(failed) } } }
+    return remember(links, snackbar, scope, failed) {
+        { url ->
+            val answer = LarmuLinks.check(url)?.let(links::open)
+            scope.launch { if (answer?.await() != true) snackbar.show(failed) }
+        }
+    }
 }
 
 /** The language shown ([LocalAppLanguage]; the system's outside it), for the policies' pages. */

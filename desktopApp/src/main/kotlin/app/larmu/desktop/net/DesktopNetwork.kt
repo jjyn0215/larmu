@@ -20,7 +20,8 @@ import app.larmu.storage.AlarmDatabase
 import app.larmu.ui.platform.AccountEnd
 import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.DesktopLocaleFormat
-import app.larmu.ui.platform.DesktopOpen
+import app.larmu.ui.platform.DesktopLinkPort
+import app.larmu.ui.platform.LarmuLinks
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_desk_browserDone
 import io.ktor.client.HttpClient
@@ -123,9 +124,12 @@ class DesktopNetwork(
             }.getOrNull()
         }
 
-        /** The system browser ([DesktopOpen]: `xdg-open`, else AWT); when none opens, the address goes to the clipboard to paste into one. */
-        fun openBrowser(url: String): Boolean {
-            val opened = DesktopOpen.openBlocking(url)
+        /**
+         * The system browser, the way the policies open ([DesktopLinkPort]: `xdg-open`, else AWT, off the UI thread); when none
+         * opens, the address goes to the clipboard to paste into one.
+         */
+        suspend fun openBrowser(url: String): Boolean {
+            val opened = LarmuLinks.check(url)?.let { DesktopLinkPort().open(it).await() } == true
             if (!opened) runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(url), null) }
             return opened
         }
