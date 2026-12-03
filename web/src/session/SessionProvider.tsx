@@ -132,6 +132,24 @@ const SIGN_IN_CODES: Record<string, StringKey> = {
 export const SESSION_REPLACED = { code: 'SESSION_REVOKED', reason: 'REPLACED_BY_NEW_WEB_SESSION' } as const;
 export const isReplaced = (e: { code?: string; reason?: string | null } | undefined) => e?.code === SESSION_REPLACED.code && e.reason === SESSION_REPLACED.reason;
 
+/**
+ * 401 SESSION_REVOKED reasons (shared `SessionRevokeReason`) that end this browser's session for good, with what the dialog
+ * says (web-check bug 9: removed from the phone, it used to ask to sign in again without a word on why, the page behind
+ * waiting). An unknown reason, or a plain 401, keeps the “sign in again” dialog.
+ */
+const ENDED_BY: Record<string, StringKey> = {
+  REPLACED_BY_NEW_WEB_SESSION: 'web.sessionReplaced',
+  DEVICE_REMOVED: 'web.end.removed',
+  REMOTE_SIGN_OUT: 'web.end.remoteSignOut',
+  ACCOUNT_DELETED: 'web.end.deleted',
+};
+export const endedWhy = (e: { code?: string; reason?: string | null } | undefined): StringKey | null =>
+  (e?.code === 'SESSION_REVOKED' && e.reason ? ENDED_BY[e.reason] ?? null : null);
+
+/** A signed-in tab looks at its session when it comes back into view and while shown (an idle tab learns it ended elsewhere). */
+const SESSION_CHECK_MS = 60_000;
+const SESSION_CHECK_MIN_GAP_MS = 15_000;
+
 /** `adopted`: this browser was signed in meanwhile (another tab): its session, no new one made here. */
 type Exchanged = { profile: Profile; replaced?: ReplacedBrowsers | null; adopted?: boolean } | { notice: StringKey | null }
   | { signup: { idToken: string; suggestedName: string } };
@@ -172,6 +190,9 @@ export interface SessionProviderProps {
 const ENDED_TITLE: Partial<Record<StringKey, StringKey>> = {
   'web.sessionReplaced': 'web.end.replaced',
   'web.delDone': 'web.end.deleted',
+  'web.end.removed': 'web.end.removed',
+  'web.end.remoteSignOut': 'web.end.remoteSignOut',
+  'web.end.deleted': 'web.end.deleted',
 };
 
 /** What one tab tells the others about the browser's (shared, cookie) session (W13). */
@@ -256,9 +277,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [arriving, setArriving] = useState(returned !== null);
   // 401 while signed in: one dialog for every request waiting on it; while checking or signed out a 401 is just the answer.
   const relogin = useCallback((error: { code?: string; reason?: string | null } | undefined): Promise<boolean> => {
-    if (stateRef.current.status === 'signedIn' && isReplaced(error) && !deleted.current) {
-      // Replaced by a sign-in in another browser: say so; signing in here again would sign that browser out (S1-d 14.7).
-      endSession.current('web.sessionReplaced');
+    const why = endedWhy(error);
+    if (stateRef.current.status === 'signedIn' && why && !deleted.current) {
+      // Ended on purpose elsewhere (another browser's sign-in, removed or signed out from the phone, the account deleted): say
+      // why and go to the landing — signing in here again after a replacement would sign that browser out (S1-d 14.7).
+      reauthRef.current?.resolve(false);
+      endSession.current(why);
       return Promise.resolve(false);
     }
     if (stateRef.current.status === 'signedIn' && deletionOpen.current && !deleted.current) setMaybeDeleted(true);
@@ -489,9 +513,28 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const sessionEnded = useCallback((reason: string | undefined) => {
     if (stateRef.current.status !== 'signedIn' || deleted.current) return;
-    if (isReplaced({ code: SESSION_REPLACED.code, reason })) endSession.current('web.sessionReplaced');
+    const why = endedWhy({ code: 'SESSION_REVOKED', reason });
+    if (why) endSession.current(why);
     else void loadProfile(); // its 401 opens the usual “sign in again”
   }, [loadProfile]);
+
+  // An idle tab learns that its session ended elsewhere when it is looked at again, and within a minute while shown (web-check
+  // bug 9): the profile's 401 says why (above). A success changes nothing here.
+  const signedIn = state.status === 'signedIn';
+  useEffect(() => {
+    if (!signedIn) return;
+    let last = Date.now();
+    const check = () => {
+      if (document.visibilityState === 'hidden' || Date.now() - last < SESSION_CHECK_MIN_GAP_MS || !isOnline()) return;
+      if (deleted.current || deletionOpen.current || pendingReauth.current) return;
+      last = Date.now();
+      void api.profile();
+    };
+    const timer = setInterval(check, SESSION_CHECK_MS);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check); window.removeEventListener('focus', check); };
+  }, [signedIn, api]);
 
   const cancelSignup = useCallback(() => {
     pendingSignup.current = null;

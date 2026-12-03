@@ -1136,6 +1136,8 @@
   "web.empty.alarms": { "t": "まだ予定がありません", "src": "3264b63e" },
   "web.end.deleted": { "t": "アカウントの削除を始めました", "src": "54d2f556" },
   "web.end.generic": { "t": "ログアウトしました", "src": "7f2602cb" },
+  "web.end.remoteSignOut": { "t": "すべての端末でログアウトされました", "src": "abf40039" },
+  "web.end.removed": { "t": "ほかの端末からこのブラウザをログアウトしました", "src": "57544942" },
   "web.end.replaced": { "t": "別のブラウザでログインしたため、ログアウトしました", "src": "0e345409" },
   "web.err.access": { "t": "アクセスの確認が期限切れになりました。再読み込みしてもう一度確認してください。", "src": "f6c33872" },
   "web.err.forbidden": { "t": "閲覧する権限がありません。", "src": "d33816de" },

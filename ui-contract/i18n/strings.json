@@ -1151,6 +1151,8 @@
   "web.empty.alarms": { "ko": "아직 일정이 없어요", "en": "No alarms yet" },
   "web.end.deleted": { "ko": "계정 삭제를 시작했어요", "en": "Account deletion started" },
   "web.end.generic": { "ko": "로그아웃됐어요", "en": "You’ve been signed out" },
+  "web.end.remoteSignOut": { "ko": "모든 기기에서 로그아웃됐어요", "en": "Signed out on all devices" },
+  "web.end.removed": { "ko": "다른 기기에서 이 브라우저를 로그아웃했어요", "en": "Signed out from another device" },
   "web.end.replaced": { "ko": "다른 브라우저에서 로그인해 로그아웃됐어요", "en": "Signed out: you signed in on another browser" },
   "web.err.access": { "ko": "접속 확인이 만료됐어요. 새로 고쳐 다시 확인해 주세요.", "en": "Your access check expired. Reload to check again." },
   "web.err.forbidden": { "ko": "볼 수 있는 권한이 없어요.", "en": "You don’t have access to this." },
