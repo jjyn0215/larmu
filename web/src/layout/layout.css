@@ -73,13 +73,13 @@
 /* WCAG 1.4.13 hoverable: a name shown on hover takes the pointer (it is inside its item, so the item stays hovered), and a
    bridge over the gap keeps it while the pointer crosses from the icon. Hidden names, and names shown for focus, take nothing. */
 .nav-tip::before { content: ''; position: absolute; inset-block: -8px; inset-inline-end: 100%; width: 24px; }
-/* The fold button of the wide nav (an icon among words): its name under it. */
-.nav-tip.tip-below { inset-inline-start: auto; inset-inline-end: 0; top: calc(100% + 6px); transform: none; }
-.nav-tip.tip-below::before { inset-block: auto; bottom: 100%; inset-inline: 0; width: auto; height: 8px; }
+/* The fold button of the wide nav (an icon among words): its name past the nav's edge, beside it like the folded names
+   (review: under it, it covered the first page link). The wide nav lets it out, as the rail does: it needs no scrolling. */
+.web-nav[data-mode='wide'] { z-index: 5; overflow: visible; }
 .tip-host:hover > .nav-tip, .tip-host:has(> :focus-visible) > .nav-tip { opacity: 1; }
 .tip-host:hover > .nav-tip { pointer-events: auto; }
-.web-nav[data-tips='hidden'] .tip-host > .nav-tip, .tip-host:has(> [aria-expanded='true']) > .nav-tip:not(.tip-below) { opacity: 0; pointer-events: none; }
-.web-nav:not([data-mode='rail']) .nav-tip:not(.tip-below) { display: none; }
+.web-nav[data-tips='hidden'] .tip-host > .nav-tip, .tip-host:has(> [aria-expanded='true']) > .nav-tip:not(.tip-fold) { opacity: 0; pointer-events: none; }
+.web-nav:not([data-mode='rail']) .nav-tip:not(.tip-fold) { display: none; }
 
 /* Up to 1023px the nav opens as a modal drawer from the start edge (the top bar's menu button): an opaque panel slides in
    whole (web polish 2026-12-03: a fading one showed the page's text through it) and slides back out (leaveGhost). Reduced

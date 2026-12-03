@@ -316,6 +316,22 @@ describe('review 1: names shown beside the folded icons', () => {
     expect(nav.dataset.tips).toBeUndefined();
   });
 
+  it('review: wide, the fold button has its name too, and Esc anywhere in the page hides it', async () => {
+    media.set(NAV_WIDE, true);
+    await renderShell();
+    const nav = sideNav();
+    expect(nav.dataset.mode).toBe('wide');
+    const tip = within(nav).getByRole('button', { name: '사이드바 접기' }).parentElement!.querySelector<HTMLElement>('.nav-tip');
+    expect(tip?.textContent).toBe('사이드바 접기');
+    expect(tip?.classList.contains('tip-fold')).toBe(true);
+    const h1 = screen.getByRole('heading', { level: 1 });
+    act(() => h1.focus());
+    fireEvent.keyDown(h1, { key: 'Escape' });
+    expect(nav.dataset.tips).toBe('hidden');
+    fireEvent.pointerOver(within(nav).getByRole('button', { name: '사이드바 접기' }));
+    expect(nav.dataset.tips).toBeUndefined();
+  });
+
   it('sign-out is one step further, in the account menu: Esc closes it back to its button (web polish 2026-12-03)', async () => {
     media.set(NAV_WIDE, true);
     await renderShell();

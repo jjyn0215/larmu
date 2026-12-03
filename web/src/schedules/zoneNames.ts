@@ -104,6 +104,14 @@ function countryCode(name: string): string | null {
   return countries.get(name) ?? null;
 }
 
+/**
+ * Middle dots (the user's rule: none in the UI). CLDR writes some places with one (ブラン・サブロン, 迪蒙·迪维尔, ボスニア・
+ * ヘルツェゴビナ): the tables leave those out (scripts/gen-zone-places.mjs, the same set) and a browser with the full data does
+ * not use them either, so such a place is named as for a city with no name in the language (the country, or English).
+ */
+export const MIDDLE_DOT = /[\u00B7\u0387\u16EB\u2022\u2027\u2219\u22C5\u2E31\u30FB\u318D\uA78F\uFF65]/u;
+const noDot = (s: string | null) => (s && !MIDDLE_DOT.test(s) ? s : null);
+
 const ianaCity = (zone: string) => (zone.split('/').pop() ?? zone).replace(/_/g, ' ');
 
 /** The place of [zone] in [lang] (a BCP 47 language: `ko`, `ja`, `en`, `zh-Hant`). */
@@ -115,11 +123,11 @@ export function zonePlace(lang: string, zone: string): string {
   const city = tables.get(lang)?.[zone];
   if (city) { names.set(zone, city); return city; }
   const locale = lang === 'en' || lang.startsWith('en-') ? ENGLISH : lang;
-  let place = placeIn(locale, zone);
+  let place = noDot(placeIn(locale, zone));
   if (place === null) {
     const english = placeIn(ENGLISH, zone);
     const code = english ? countryCode(english) : null;
-    place = (code ? regionName(locale, code) : null) ?? english ?? ianaCity(zone);
+    place = (code ? noDot(regionName(locale, code)) : null) ?? english ?? ianaCity(zone);
   }
   names.set(zone, place);
   return place;

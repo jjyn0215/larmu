@@ -55,9 +55,11 @@ export function SideNav({ id, items, current, mode, footer, onToggle, onClose, o
   // capture phase so a handler that stops it (a menu closing) still lets it through. Nothing else is done with the key.
   // Focus that Esc itself moves (the account menu or the help closing gives it back to its button) does not bring a name
   // back: only focus after another key (Tab) or the pointer does.
+  // Wide, the fold button has a name too (review: its Esc was only heard folded); the drawer shows none.
   const escaped = useRef(false);
+  const tips = mode !== 'drawer';
   useEffect(() => {
-    if (!rail) return undefined;
+    if (!tips) return undefined;
     const onKey = (e: KeyboardEvent) => {
       escaped.current = e.key === 'Escape';
       if (escaped.current) setTipsHidden(true);
@@ -69,7 +71,7 @@ export function SideNav({ id, items, current, mode, footer, onToggle, onClose, o
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('pointerdown', onPointer, true);
     };
-  }, [rail]);
+  }, [tips]);
   // The item under the pointer: after Esc a name comes back only when the pointer moves on to another item (moving onto the
   // name itself, which is inside the item, does not bring it back), or leaves the nav and comes back.
   const hovered = useRef<Element | null>(null);
@@ -100,7 +102,7 @@ export function SideNav({ id, items, current, mode, footer, onToggle, onClose, o
             ) : (
               <span className="tip-host">
                 <IconButton ref={toggleButton} icon="sidebar" label={t('web.nav.collapse')} aria-controls={id} aria-expanded onClick={fold} />
-                <span className="nav-tip tip-below" aria-hidden="true">{t('web.nav.collapse')}</span>
+                <span className="nav-tip tip-fold" aria-hidden="true">{t('web.nav.collapse')}</span>
               </span>
             )}
           </>

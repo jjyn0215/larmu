@@ -122,6 +122,38 @@ test('review 1 · 1440px folded: Esc hides the name beside a focused icon; sign-
   await expect(nav.locator('.tip-host', { has: page.getByRole('button', { name: '도움말' }) }).locator('.nav-tip')).toHaveCSS('opacity', '1');
 });
 
+test('review · 1440px wide: the fold button\'s name is beside it past the nav, over no page link, and Esc hides it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/schedules?mock=1');
+  const nav = page.getByRole('navigation', { name: '관리 메뉴' });
+  const fold = nav.getByRole('button', { name: '사이드바 접기' });
+  const tip = nav.locator('.tip-host', { has: page.getByRole('button', { name: '사이드바 접기' }) }).locator('.nav-tip');
+  await page.getByRole('heading', { level: 1 }).focus();
+  await fold.hover();
+  await expect(tip).toHaveCSS('opacity', '1');
+  await expect(tip).toHaveText('사이드바 접기');
+  const t = (await tip.boundingBox())!;
+  const n = (await nav.boundingBox())!;
+  expect(t.x).toBeGreaterThanOrEqual(n.x + n.width); // past the nav's edge, not clipped by it
+  for (const name of ['일정', '그룹', '기기']) {
+    const l = (await nav.getByRole('link', { name }).boundingBox())!;
+    const apart = t.x >= l.x + l.width || t.x + t.width <= l.x || t.y >= l.y + l.height || t.y + t.height <= l.y;
+    expect(apart).toBe(true);
+  }
+  expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.nav-tip'), [t.x + t.width / 2, t.y + t.height / 2])).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCSS('opacity', '0');
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  // From the keyboard: Tab onto it shows it, Esc hides it and leaves focus on it.
+  await nav.getByRole('link', { name: '일정' }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(fold).toBeFocused();
+  await expect(tip).toHaveCSS('opacity', '1');
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCSS('opacity', '0');
+  await expect(fold).toBeFocused();
+});
+
 test('Codex M3 · 1440px folded: the pointer can move onto a name (hoverable); Esc with focus in the page hides it (dismissible)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/schedules?mock=1');

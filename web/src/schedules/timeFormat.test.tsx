@@ -5,7 +5,7 @@ import { translate, type Lang } from '../i18n/strings';
 import { renderUi } from '../test/dom';
 import { makeFormats } from './format';
 import { TimeFields } from './TimeFields';
-import { loadZonePlaces, zonePlace } from './zoneNames';
+import { loadZonePlaces, MIDDLE_DOT, zonePlace } from './zoneNames';
 import ko from './zone-places/ko.json';
 import ja from './zone-places/ja.json';
 
@@ -25,6 +25,24 @@ describe('time zone names', () => {
   it('where the language has a short name instead (JST, ET) it still says the place', () => {
     expect(zonePlace('ja', 'Asia/Tokyo')).toBe('日本');
     expect(zonePlace('en', 'America/Los_Angeles')).toBe('Los Angeles');
+  });
+
+  it('review: no middle dot in any generated table nor in any name shown; such a place falls back (country or English)', async () => {
+    const tables = import.meta.glob<Record<string, string>>('./zone-places/*.json', { eager: true, import: 'default' });
+    expect(Object.keys(tables).length).toBeGreaterThan(0);
+    for (const [file, table] of Object.entries(tables)) {
+      const dotted = Object.entries(table).filter(([, name]) => MIDDLE_DOT.test(name));
+      expect(dotted, file).toEqual([]);
+    }
+    const langs = Object.keys(tables).map((f) => f.replace(/^.*\/(.+)\.json$/, '$1'));
+    for (const lang of langs) await loadZonePlaces(lang);
+    const zones = Intl.supportedValuesOf('timeZone');
+    for (const lang of langs) {
+      const dotted = zones.map((z) => [z, zonePlace(lang, z)]).filter(([, n]) => MIDDLE_DOT.test(n));
+      expect(dotted, lang).toEqual([]);
+    }
+    expect(zonePlace('ja', 'America/Blanc-Sablon')).toBe('Blanc-Sablon');
+    expect(zonePlace('zh-Hans', 'Antarctica/DumontDUrville')).not.toMatch(MIDDLE_DOT);
   });
 
   it('every zone has its own name in ko, ja and en', () => {

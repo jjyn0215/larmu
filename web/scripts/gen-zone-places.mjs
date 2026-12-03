@@ -22,6 +22,11 @@ if (regionName('ja', 'US') === null || !/ニューヨーク/.test(shortGeneric('
   throw new Error('This Node has no full ICU data (localized city names): use an official Node build');
 }
 
+// Middle dots (the user's rule: none in the UI; CLDR writes ブラン・サブロン, 迪蒙·迪维尔): such a city is left out, not
+// respelled, so the app shows what it shows for a city it has no name for (the country, or the English city).
+// Same set as MIDDLE_DOT in src/schedules/zoneNames.ts.
+const MIDDLE_DOT = /[\u00B7\u0387\u16EB\u2022\u2027\u2219\u22C5\u2E31\u30FB\u318D\uA78F\uFF65]/u;
+
 const zones = Intl.supportedValuesOf('timeZone');
 for (const { id } of languages) {
   if (id === 'en') continue;
@@ -42,6 +47,7 @@ for (const { id } of languages) {
     if (!name.startsWith(before) || !name.endsWith(after) || name.length <= before.length + after.length) continue;
     const place = name.slice(before.length, name.length - after.length).trim();
     if (!place || /^(GMT|UTC)/.test(place) || countries.has(place)) continue; // offsets; countries: the browser names those
+    if (MIDDLE_DOT.test(place)) continue;
     places[zone] = place;
   }
   writeFileSync(new URL(`${id}.json`, out), `${JSON.stringify(places, Object.keys(places).sort(), 1)}\n`);
