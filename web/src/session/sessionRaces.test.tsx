@@ -390,6 +390,21 @@ describe('a 401 is about the session its request went out in — and nothing is 
     expect(writes(b).map((w) => w.headers['X-CSRF-Token'])).toEqual(['csrf-1', 'csrf-2']);
   });
 
+  it('a refused CSRF token and the cookie cannot be asked: not sent again (nothing says it is still the same session), and nothing ends', async () => {
+    const done: Done = {};
+    let down = false;
+    const b = withWrites({ handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline' : down && s.path === WRITE ? { status: 403, body: errorBody('CSRF_REQUIRED') } : undefined) });
+    renderApp({ fetcher: b.fetcher, children: <Page done={done} /> });
+    await admin();
+    down = true;
+    await pressWrite();
+    await waitFor(() => expect(done.ok).toBe(false));
+    await settle();
+    expect([done.code, writes(b).length]).toEqual(['CSRF_REQUIRED', 1]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+  });
+
   it('“replaced by another browser”, said of a session this browser no longer uses: no dialog, no landing, nothing forgotten, no tab told', async () => {
     localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
     const done: Done = {};
