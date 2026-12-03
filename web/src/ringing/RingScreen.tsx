@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ApiClient } from '../api';
-import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
+import { Segmented } from '../components/Segmented';
 import { useI18n } from '../i18n/I18nProvider';
 import { useToast } from '../layout/Toaster';
-import { useOnline } from '../platform/online';
+import { isOnline } from '../platform/online';
 import { useLoad } from '../schedules/data';
+import { makeFormats, type Formats } from '../schedules/format';
+import { useProfile } from '../session/SessionProvider';
 import type { CommandOutcome, RingCommand } from './commands';
-import type { RingingRound } from './ledger';
+import { LOCAL_SNOOZES, type RingingRound } from './ledger';
 import type { AudioPort } from './sound';
 import { useSoundState } from './sound';
 
@@ -18,6 +20,19 @@ const NOTHING = { ok: true as const, value: null, status: 200, replayed: false }
 
 /** The server counts at most this many snoozes per occurrence (“내 기기 모두”, PRD snooze rule). */
 const SERVER_SNOOZES = 3;
+
+/** This snooze's lengths (shared `Participation.SNOOZE_STEPS`, PRD 3.1 개정 10): −/+ on the ring screen, the setting unchanged. */
+export const SNOOZE_STEPS: readonly number[] = [1, 2, 3, 4, 5, 10, 15, 20, 25, 30];
+
+/**
+ * The lengths that end before the occurrence closes at [now], and the one shown: [chosen] when it fits, else the longest that
+ * fits below it, else the shortest (shared/ui RingScreen: the choice steps down when time runs short). Empty: no snooze fits.
+ */
+export function snoozeFit(chosen: number, expiresAt: number, now: number): { steps: number[]; minutes: number } {
+  const steps = SNOOZE_STEPS.filter((m) => now + m * 60_000 < expiresAt);
+  const minutes = steps.includes(chosen) ? chosen : [...steps].reverse().find((m) => m <= chosen) ?? steps[0] ?? chosen;
+  return { steps, minutes };
+}
 
 /** Whether the alarm is applied on an Android device of mine (then “휴대폰은 따로 울려요”, else the hedged wording). */
 export function usePhoneApplied(api: ApiClient, alarmId: string | null): boolean {
@@ -34,12 +49,27 @@ export function outcomeProblem(outcome: CommandOutcome, t: ReturnType<typeof use
   return t('web.ring.actFailed', { code: outcome.code ?? 'NO_ANSWER' });
 }
 
+/** The planned time as the big line: the digits, and 오전/PM apart (smaller, on whichever side the language puts it). */
+function timeParts(f: Formats, at: number): { main: string; ap: string | null; apFirst: boolean } {
+  const parts = new Intl.DateTimeFormat(f.locale, f.h12
+    ? { hour: 'numeric', minute: '2-digit', hourCycle: 'h12', timeZone: f.zone }
+    : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: f.zone }).formatToParts(at);
+  const apAt = parts.findIndex((p) => p.type === 'dayPeriod');
+  const main = parts.filter((p) => p.type !== 'dayPeriod').map((p) => p.value).join('').trim();
+  return { main, ap: apAt >= 0 ? parts[apAt].value : null, apFirst: apAt >= 0 && apAt < parts.findIndex((p) => p.type === 'hour') };
+}
+
+type Scope = 'here' | 'all';
+
 /**
- * The web ring screen (design webring.js ringDialog, W9): an `alertdialog` only its buttons end (no Esc, no scrim); the first
- * focus is the title, so Enter dismisses only from a focused button. Big “스누즈” and “해제”, each over “이 브라우저만” (this browser's own count,
- * apart from the server's, read out with the button); “내 기기 모두” as smaller buttons (SELF on the server, online only); no
- * group command on the web. Says whether the phone rings separately, when it stops by itself, and — with sound on — whether the
- * page's sound is locked. Every tab of the browser shows it; the leader tab carries out the presses.
+ * The web ring screen, after the app's 울림 화면 D (user decision 2026-12-03; design/ring-ux, PRD 4 울림 화면 원칙): the name
+ * small, the planned time in one big line (web-check bug 1: never the server's whole `localLabel` with its date), the date
+ * under it, a round 끄기, and N분 뒤 다시 with −/+ (this snooze only, 1–30 minutes before the occurrence closes); the snoozes
+ * left under it once one is used, 더 미룰 수 없어요 in its place when none is. Where it acts is one line: 이 브라우저만 (the
+ * default, PRD: the web's) or 내 기기 모두 (SELF on the server, online only). The web never sends a group action (FR-030,
+ * server 403), so nothing reaches the group and nothing is held: the app's 나만 hold is for actions that go to the group only.
+ * Several ringing: one at a time with 이어서 {time} {name} on top (no dismiss-all, as the app). An `alertdialog` only its
+ * buttons end (no Esc, no scrim), focus first on the title. Every tab of the browser shows it; the leader carries out presses.
  */
 export function RingScreen({ api, rounds, audio, soundOutput, run }: {
   api: ApiClient;
@@ -49,87 +79,110 @@ export function RingScreen({ api, rounds, audio, soundOutput, run }: {
   soundOutput: boolean;
   run(command: RingCommand): Promise<CommandOutcome>;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const toast = useToast();
-  const online = useOnline();
+  const profile = useProfile();
+  const f = useMemo(() => makeFormats(t, lang, profile), [t, lang, profile]);
   const sound = useSoundState(audio);
   const [busy, setBusy] = useState(false);
   const main = rounds[0];
-  const others = rounds.slice(1);
+  const next = rounds[1];
   const phone = usePhoneApplied(api, main?.alarmId ?? null);
+  const groupId = main?.item.scope === 'GROUP' ? main.item.groupId ?? null : null;
+  const groups = useLoad<Answer<'groups'> | null>(async () => (groupId ? api.groups() : NOTHING), [api, groupId]);
+  const groupName = groupId && groups.status === 'ok' && groups.value ? groups.value.groups.find((g) => g.groupId === groupId)?.name ?? null : null;
   const name = (r: RingingRound) => r.item.title.trim() || t('ring.generic');
-  const serverSnoozesLeft = main ? SERVER_SNOOZES - main.item.snoozeCount : 0;
 
-  const press = async (commands: RingCommand[], done: string) => {
+  // Per round (a new cycle starts again from the alarm's length and this browser's scope): the scope and this snooze's length.
+  const roundKey = main ? `${main.occurrenceId}#${main.cycle}` : '';
+  const [choice, setChoice] = useState<{ key: string; scope: Scope; minutes: number | null }>({ key: roundKey, scope: 'here', minutes: null });
+  const current = choice.key === roundKey ? choice : { key: roundKey, scope: 'here' as Scope, minutes: null };
+  // The lengths that still fit shrink as the occurrence nears its close: looked at again every 15 s.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  if (!main) return null;
+  const fit = snoozeFit(current.minutes ?? main.item.snoozeMinutes, Date.parse(main.item.expiresAt), now);
+  const minutes = fit.minutes;
+  const scope = current.scope;
+  const left = scope === 'here' ? main.snoozesLeft : Math.max(0, SERVER_SNOOZES - main.item.snoozeCount);
+  const max = scope === 'here' ? LOCAL_SNOOZES : SERVER_SNOOZES;
+  const canSnooze = left > 0 && fit.steps.length > 0;
+  const set = (patch: Partial<typeof current>) => setChoice({ ...current, ...patch });
+
+  const press = async (command: RingCommand, done: string) => {
+    if (command.kind === 'all' && !isOnline()) { toast.show(t('web.wr.needOnline')); return; }
     setBusy(true);
     try {
-      for (const command of commands) {
-        const outcome = await run(command);
-        const problem = outcomeProblem(outcome, t);
-        if (problem) { toast.show(problem); return; }
-        if (!outcome.ok) return; // gone: the screen follows the ledger
-      }
-      toast.show(done);
+      const outcome = await run(command);
+      const problem = outcomeProblem(outcome, t);
+      if (problem) { toast.show(problem); return; }
+      if (outcome.ok) toast.show(done);
     } finally {
       setBusy(false);
     }
   };
-  const all = (type: 'DISMISS' | 'SNOOZE') => {
-    if (!online) { toast.show(t('web.wr.needOnline')); return; }
-    void press([{ kind: 'all', type, occurrenceId: main.occurrenceId, cycle: main.cycle }],
-      type === 'SNOOZE' ? t('wr.snoozedAll', { min: main.item.snoozeMinutes }) : t('web.wr.dismissedAllDevices'));
+  const stop = () => {
+    const round = { occurrenceId: main.occurrenceId, cycle: main.cycle };
+    void (scope === 'here'
+      ? press({ kind: 'dismissHere', ...round }, t(phone ? 'web.wr.dismissedHere' : 'web.wr.dismissedHereMaybe'))
+      : press({ kind: 'all', type: 'DISMISS', ...round }, t('web.wr.dismissedAllDevices')));
+  };
+  const snooze = () => {
+    const round = { occurrenceId: main.occurrenceId, cycle: main.cycle, minutes };
+    void (scope === 'here'
+      ? press({ kind: 'snoozeHere', ...round }, t('wr.snoozedHere', { min: minutes }))
+      : press({ kind: 'all', type: 'SNOOZE', ...round }, t('wr.snoozedAll', { min: minutes })));
   };
 
-  if (!main) return null;
-  const dismissedHere = t(phone ? 'web.wr.dismissedHere' : 'web.wr.dismissedHereMaybe');
+  const at = Date.parse(main.item.plannedAt);
+  const time = timeParts(f, at);
+  const ap = time.ap ? <span className="wr-ap">{time.ap}</span> : null;
+  const date = new Intl.DateTimeFormat(f.locale, { timeZone: f.zone, month: 'long', day: 'numeric', weekday: 'long' }).format(at);
+  const i = fit.steps.indexOf(minutes);
+  const again = t('app.ring.again', { min: minutes });
+  const used = left < max;
+
   return (
     <Dialog open role="alertdialog" dismissible={false} initialFocus="title" className="wring"
-      title={<><span className="wr-time thin num">{main.item.localLabel}</span><span className="wr-name">{name(main)}</span></>}
->
-      <div className="wr-top">
-        {main.lateMinutes > 0 ? <p className="wr-late"><Icon name="clock" size={18} />{t('web.wr.lateShort', { n: main.lateMinutes })}</p> : null}
-        {main.resumed ? <p className="wr-late"><Icon name="sync" size={18} />{t('wr.resumed')}</p> : null}
-      </div>
+      title={<>
+        <span className="wr-name">{name(main)}</span>
+        {groupName ? <span className="wr-group">{groupName}</span> : null}
+        <span className="wr-time num">{time.apFirst ? ap : null}<span className="wr-hm">{time.main}</span>{time.apFirst ? null : ap}</span>
+        <span className="wr-date">{date}</span>
+      </>}>
+      {next ? <p className="wr-next">{t('app.ring.upNext', { time: f.instantTime(next.item.plannedAt), name: name(next) })}</p> : null}
+      {main.lateMinutes > 0 ? <p className="wr-late"><Icon name="clock" size={18} />{t('web.wr.lateShort', { n: main.lateMinutes })}</p> : null}
+      {main.resumed ? <p className="wr-late"><Icon name="sync" size={18} />{t('wr.resumed')}</p> : null}
       {soundOutput && sound === 'locked' ? (
         <button type="button" className="wr-sound" onClick={() => { void audio.unlock(); }}>
           <Icon name="volume" size={18} /><span><b>{t('wr.soundOn')}</b></span>
         </button>
       ) : null}
-      {others.length ? (
-        <div className="wr-others">
-          <div className="small muted">{t('ring.alsoRinging', { n: others.length })}</div>
-          {others.map((o) => <div key={o.occurrenceId} className="ro-row"><span className="thin num">{o.item.localLabel}</span><span>{name(o)}</span></div>)}
+      <button type="button" className="wr-stop" disabled={busy} onClick={stop}>
+        <span className="wr-stop-disc" aria-hidden="true"><Icon name="close" size={30} /></span>
+        <span className="wr-stop-label">{t('app.ring.stop')}</span>
+      </button>
+      {canSnooze ? (
+        <div className="wr-again">
+          <div className="wr-pill">
+            <button type="button" className="wr-step" disabled={busy || i <= 0} aria-label={t('app.ring.shorter')}
+              onClick={() => set({ minutes: fit.steps[i - 1] })}><Icon name="minus" size={18} /></button>
+            <button type="button" className="wr-snooze" disabled={busy} onClick={snooze}
+              aria-label={used ? t('app.ring.againA11y', { min: minutes, n: left }) : again}>{again}</button>
+            <button type="button" className="wr-step" disabled={busy || i < 0 || i >= fit.steps.length - 1} aria-label={t('app.ring.longer')}
+              onClick={() => set({ minutes: fit.steps[i + 1] })}><Icon name="plus" size={18} /></button>
+          </div>
+          {used ? <p className="wr-left" aria-hidden="true">{t('app.ring.left', { n: left })}</p> : null}
         </div>
-      ) : null}
-      <div className="wr-acts">
-        <button type="button" className="rbtn rbtn-snooze" disabled={busy || main.snoozesLeft <= 0}
-          aria-label={main.snoozesLeft > 0 ? t('wr.snoozeA11y', { min: main.item.snoozeMinutes, n: main.snoozesLeft }) : t('ring.snoozeSpent')}
-          onClick={() => { void press([{ kind: 'snoozeHere', occurrenceId: main.occurrenceId, cycle: main.cycle }], t('wr.snoozedHere', { min: main.item.snoozeMinutes })); }}>
-          <span className="l1">{main.snoozesLeft > 0 ? t('ring.snooze', { min: main.item.snoozeMinutes }) : t('ring.snoozeSpentShort')}</span>
-          <span className="l2">{t('wr.scopeHere')}</span>
-        </button>
-        <button type="button" className="rbtn rbtn-dismiss" disabled={busy} aria-label={`${t('ring.dismiss')}, ${t('wr.scopeHere')}`}
-          onClick={() => { void press([{ kind: 'dismissHere', occurrenceId: main.occurrenceId, cycle: main.cycle }], dismissedHere); }}>
-          <span className="l1">{t('ring.dismiss')}</span>
-          <span className="l2">{t('wr.scopeHere')}</span>
-        </button>
-      </div>
-      {others.length ? (
-        <div className="wr-more">
-          <Button size="sm" disabled={busy} onClick={() => {
-            void press(rounds.map((r) => ({ kind: 'dismissHere' as const, occurrenceId: r.occurrenceId, cycle: r.cycle })), t('web.wr.dismissedAll', { n: rounds.length }));
-          }}>{t('web.wr.dismissAllHere', { n: rounds.length })}</Button>
-        </div>
-      ) : null}
-      {/* The other scope on its own: all my devices (the phone too), online only; the server's snooze count only disables. */}
-      <div className="wr-all" role="group" aria-labelledby="wr-all-h">
-        <p id="wr-all-h" className="small muted">{t('web.wr.allH')}</p>
-        <div className="wr-more">
-          <Button size="sm" disabled={busy || serverSnoozesLeft <= 0} onClick={() => all('SNOOZE')}>{t('web.wr.snoozeAll', { min: main.item.snoozeMinutes })}</Button>
-          <Button size="sm" disabled={busy} onClick={() => all('DISMISS')}>{t('wr.dismissAll')}</Button>
-        </div>
+      ) : <p className="wr-nomore">{t('app.ring.noMore')}</p>}
+      <div className="wr-scope">
+        <Segmented label={t('web.wr.scope')} value={scope} onChange={(v) => set({ scope: v })}
+          options={[{ value: 'here', label: t('wr.scopeHere') }, { value: 'all', label: t('web.wr.scopeAll') }]} />
       </div>
     </Dialog>
   );
 }
-

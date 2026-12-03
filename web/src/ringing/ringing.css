@@ -12,31 +12,47 @@
 .ring-others .grow { flex: 1 1 180px; min-width: 0; }
 .ring-others .grow > span { display: block; } /* the name, then when it was last seen (copy-diet §3 B) */
 
-/* W9 ring screen (design web.css .wring/.wr-*, app.css .rbtn): big snooze and dismiss, the scope on each, notes above the title. */
-.wdialog.wring { width: min(520px, calc(100% - 48px)); max-height: calc(100% - 48px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
-.wring .wr-top { order: -1; display: flex; flex-direction: column; gap: 10px; }
-.wring .wdialog-title { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: 1.375rem; }
-.wring .wr-time { font-family: var(--w-font-num); font-size: min(3.5rem, 72px); line-height: 1; font-weight: var(--w-fw-time); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.wring .wdialog-desc { margin-top: -8px; color: var(--ink-2); font-size: var(--fs-label); }
-.wring .wr-late { display: flex; gap: 8px; align-items: center; margin: 0; padding: 10px 14px; border-radius: var(--w-r-control); background: var(--w-nav); color: var(--w-warn); font-weight: 600; }
+/* W9 ring screen after the app's 울림 화면 D (user decision 2026-12-03, design/ring-ux): one centred column — the name, the time in
+   one big line with 오전/PM small, the date; notes; a round 끄기; the N분 뒤 다시 pill with −/+; the scope in one line. Still a
+   dialog on the page (the web keeps its own look); no motion of its own beyond the dialog's. */
+.wdialog.wring { width: min(440px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow-y: auto; display: flex; flex-direction: column;
+  align-items: center; gap: 16px; padding: 28px 24px 20px; text-align: center; }
+.wring .wdialog-title { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; font-size: 1.0625rem; font-weight: 600; }
+.wring .wr-name { max-width: 100%; overflow-wrap: anywhere; }
+.wring .wr-group { color: var(--ink-2); font-size: var(--fs-body-s); font-weight: 500; }
+/* The time keeps its own size in px (200 % text grows the words around it, never pushes the digits apart). */
+.wring .wr-time { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin-top: 6px; font-family: var(--w-font-num); font-size: 80px;
+  line-height: 1.05; font-weight: 700; letter-spacing: -.035em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wring .wr-ap { font-size: 24px; font-weight: 650; letter-spacing: 0; }
+.wring .wr-date { font-size: 1.0625rem; font-weight: 500; }
+.wring .wr-next { margin: 0; color: var(--ink-2); font-size: var(--fs-body-s); font-weight: 600; order: -1; }
+.wring .wr-late { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--w-warn); font-size: var(--fs-body-s); font-weight: 600; }
 .wr-sound { display: flex; gap: 10px; align-items: center; min-height: var(--touch); padding: 10px 14px; border-radius: var(--w-r-control); border: 1px dashed var(--line-strong); background: transparent; color: var(--ink); text-align: start; font: inherit; cursor: pointer; }
 .wr-sound b { font-weight: 650; }
-.wr-others { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; border-radius: var(--w-r-control); background: var(--w-nav); }
-.wr-others .ro-row { display: flex; gap: 12px; align-items: baseline; }
-.wr-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.rbtn { position: relative; overflow: hidden; width: 100%; border-radius: var(--w-r-box); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 10px 20px; border: 1px solid transparent; font: inherit; cursor: pointer; }
-.rbtn .l1 { font-size: 1.25rem; font-weight: 650; letter-spacing: -.01em; }
-.rbtn .l2 { font-size: var(--fs-caption); font-weight: 500; }
-.rbtn-snooze { min-height: 76px; background: var(--w-surface); color: var(--w-text); border-color: var(--w-control); }
-.rbtn-snooze .l2 { color: var(--ink-2); }
-.rbtn[disabled] { opacity: .5; cursor: not-allowed; }
-.rbtn-dismiss { min-height: 88px; background: var(--w-accent); color: var(--w-on-accent); }
-.rbtn:focus-visible { outline: 3px solid var(--focus, var(--accent-ink)); outline-offset: 3px; }
-.wring .wr-note { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--ink-2); font-size: var(--fs-label); }
-.wr-more { display: flex; flex-wrap: wrap; gap: 8px; }
-/* “내 기기 모두” as its own group under the main buttons (web v2 step 6): its scope and the server's snooze count, then its two
-   buttons; the main buttons above stay “this browser only”. */
-.wr-all { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--w-r-box); border: 1px solid var(--w-line); }
-.wring .wr-all p { margin: 0; color: var(--ink-2); word-break: var(--w-word-break, normal); overflow-wrap: anywhere; }
-.wr-all b { color: var(--ink); font-weight: 650; }
+/* 끄기: the accent disc with a soft glow of its own colour and the word under it; the whole column is the button. */
+.wr-stop { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 12px 0 4px; padding: 4px 12px; border: 0; background: none; color: var(--ink);
+  font: inherit; cursor: pointer; border-radius: var(--w-r-box); }
+.wr-stop-disc { display: grid; place-items: center; width: 108px; height: 108px; border-radius: 50%; background: var(--w-accent); color: var(--w-on-accent);
+  box-shadow: 0 0 0 10px color-mix(in srgb, var(--w-accent) 22%, transparent), 0 0 48px 14px color-mix(in srgb, var(--w-accent) 34%, transparent); }
+.wr-stop:hover:not([disabled]) .wr-stop-disc { background: var(--w-accent-hover); }
+.wr-stop-label { font-size: 1.0625rem; font-weight: 650; }
+.wr-stop[disabled] { opacity: .5; cursor: not-allowed; }
+.wr-stop:focus-visible { outline: 3px solid var(--focus, var(--accent-ink)); outline-offset: 4px; }
+/* N분 뒤 다시: one pill, − and + on faint discs at its ends; the snoozes left under it once one is used. */
+.wr-again { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
+.wr-pill { display: flex; align-items: center; gap: 4px; width: min(330px, 100%); min-height: 64px; padding: 6px; border-radius: 999px; background: var(--w-surface);
+  border: 1px solid var(--w-control); }
+.wr-step { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--w-text) 9%, transparent);
+  color: var(--w-text); cursor: pointer; }
+.wr-step[disabled] { opacity: .35; cursor: not-allowed; }
+.wr-snooze { flex: 1 1 auto; min-width: 0; min-height: 52px; padding: 0 6px; border: 0; border-radius: 999px; background: none; color: var(--w-text);
+  font: inherit; font-size: 1.125rem; font-weight: 650; cursor: pointer; }
+.wr-snooze:hover:not([disabled]), .wr-step:hover:not([disabled]) { background: color-mix(in srgb, var(--w-text) 14%, transparent); }
+.wr-snooze[disabled] { opacity: .5; cursor: not-allowed; }
+.wr-step:focus-visible, .wr-snooze:focus-visible { outline: 3px solid var(--focus, var(--accent-ink)); outline-offset: 2px; }
+.wring .wr-left { margin: 0; color: var(--ink-2); font-size: var(--fs-caption); }
+.wring .wr-nomore { margin: 8px 0; color: var(--ink-2); font-weight: 500; min-height: 48px; display: grid; place-items: center; }
+/* Where it acts, in one line (이 브라우저만 by default). */
+.wr-scope { display: flex; justify-content: center; width: 100%; }
+.wr-scope .seg { justify-content: center; }
 .wrp-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; margin-top: 2px; }

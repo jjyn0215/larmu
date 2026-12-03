@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../i18n/strings';
-import { backend, PHONE, renderApp, USER_ID } from '../test/backend';
+import { backend, group, GROUP_ID, PHONE, renderApp, USER_ID } from '../test/backend';
 import '../test/dom';
 import { clearRingPrefs, setRingHere } from '../schedules/ringPrefs';
 import { installNotification, ME, testEnv } from '../test/ringing';
@@ -19,7 +19,7 @@ function due(extra: Record<string, unknown> = {}) {
   const now = Date.now();
   return {
     occurrenceId: OCC, alarmId: ALARM_ID, scheduleVersion: '1', plannedAt: iso(now - 30_000), expiresAt: iso(now + 59 * 60_000), lateRingUntil: iso(now + 9 * 60_000),
-    title: '출근', scope: 'PERSONAL', localLabel: '07:00', ownState: 'NONE', snoozeCount: 0, remoteSnoozeCount: 0, memberRevision: '4', snoozeMinutes: 9,
+    title: '출근', scope: 'PERSONAL', localLabel: '07:00', ownState: 'NONE', snoozeCount: 0, remoteSnoozeCount: 0, memberRevision: '4', snoozeMinutes: 10,
     dismissScope: 'SELF_DEVICES', snoozeScope: 'SELF_DEVICES', ...extra,
   };
 }
@@ -59,7 +59,11 @@ function setup(o: { item?: () => Record<string, unknown>; env?: ReturnType<typeo
   renderApp({ fetcher: b.fetcher, ringingEnv: t.env });
   return { ...t, ...b, acted, setItem: (next: () => Record<string, unknown>) => { item = next; } };
 }
-const ringScreen = () => screen.findByRole('alertdialog', { name: /07:00\s*출근/ });
+const ringScreen = () => screen.findByRole('alertdialog', { name: /^출근/ });
+/** 끄기 and N분 뒤 다시 (the app's D words), and the scope line's choice. */
+const stop = (dlg: HTMLElement) => within(dlg).getByRole('button', { name: T('app.ring.stop') });
+const again = (dlg: HTMLElement, min = 10) => within(dlg).getByRole('button', { name: T('app.ring.again', { min }) });
+const allMine = (dlg: HTMLElement) => fireEvent.click(within(dlg).getByRole('radio', { name: T('web.wr.scopeAll') }));
 /** The server changed (an SSE event): the leader reads the plan again. */
 const serverChanged = (t: ReturnType<typeof setup>) => act(async () => { t.calls.handlers.at(-1)!.onEnvelope(); await new Promise((r) => setTimeout(r, 1_100)); });
 
@@ -72,33 +76,82 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     const dlg = await ringScreen();
     await waitFor(() => expect(document.activeElement).toBe(within(dlg).getByRole('heading')));
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-    expect(screen.getByRole('alertdialog', { name: /07:00\s*출근/ })).toBeTruthy();
-    expect(within(dlg).getByRole('button', { name: T('wr.snoozeA11y', { min: 9, n: 3 }) })).toBeTruthy();
-    expect(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })).toBeTruthy();
+    expect(screen.getByRole('alertdialog', { name: /^출근/ })).toBeTruthy();
+    expect(again(dlg)).toBeTruthy();
+    expect(stop(dlg)).toBeTruthy();
+    // Where it acts, in one line: this browser by default (PRD 4: the web's default scope).
+    const scope = within(dlg).getByRole('radiogroup', { name: T('web.wr.scope') });
+    expect(within(scope).getByRole('radio', { name: T('wr.scopeHere') }).getAttribute('aria-checked')).toBe('true');
+
     expect(dlg.textContent).not.toContain(T('wr.assist')); // no badges on top (copy-diet §2)
     expect(dlg.querySelector('.badge')).toBeNull();
     // web-simple: the time, the name, the buttons with their scopes — no sentences (the phone, when it stops, the scopes' fine print).
     expect(dlg.textContent).not.toContain(T('wr.phoneMaybe'));
     expect(dlg.getAttribute('aria-describedby')).toBeNull();
-    const all = within(dlg).getByRole('group', { name: T('web.wr.allH') });
-    expect(within(all).getAllByRole('button').map((b) => b.textContent)).toEqual([T('web.wr.snoozeAll', { min: 9 }), T('wr.dismissAll')]);
+    expect(dlg.textContent).not.toContain(T('app.ring.left', { n: 3 })); // the count shows once one is used
     expect(dlg.textContent).not.toContain(T('wr.autoStopIn', { n: 10 }));
     expect(dlg.querySelector('details')).toBeNull();
     expect(t.audio.ringing).toBe(false);
     expect(t.notes).toEqual([]);
   });
 
+  it('[web-check bug 1] the big line is the planned time alone, the date under it — never the server’s whole label', async () => {
+    const planned = Date.parse('2026-12-03T07:53:00Z'); // 16:53 in Seoul
+    setup({ item: () => due({ localLabel: '2026. 12. 3. (목) 16:53', plannedAt: iso(planned) }) });
+    const dlg = await ringScreen();
+    expect(dlg.querySelector('.wr-time')!.textContent).toBe('16:53');
+    expect(dlg.querySelector('.wr-date')!.textContent).toBe('12월 3일 목요일');
+    expect(dlg.textContent).not.toContain('2026. 12. 3.');
+    expect(within(dlg).getByRole('heading').textContent).toContain('출근');
+  });
+
+  it('N분 뒤 다시 starts at the alarm’s length; −/+ step through 1–30 for this snooze only, the server told that length', async () => {
+    const t = setup();
+    const dlg = await ringScreen();
+    fireEvent.click(within(dlg).getByRole('button', { name: T('app.ring.longer') }));
+    expect(again(dlg, 15)).toBeTruthy();
+    for (let i = 0; i < 4; i++) fireEvent.click(within(dlg).getByRole('button', { name: T('app.ring.shorter') }));
+    expect(again(dlg, 3)).toBeTruthy();
+    allMine(dlg);
+    await act(async () => { fireEvent.click(again(dlg, 3)); });
+    await waitFor(() => expect(t.acted).toHaveLength(1));
+    const body = t.acted[0].body as { clientActionAt: string; snoozeUntil: string };
+    expect(Date.parse(body.snoozeUntil) - Date.parse(body.clientActionAt)).toBe(3 * 60_000);
+  });
+
+  it('only lengths that end before the occurrence closes are offered; none left: 더 미룰 수 없어요', async () => {
+    setup({ item: () => due({ expiresAt: iso(Date.now() + 4 * 60_000) }) });
+    let dlg = await ringScreen();
+    expect(again(dlg, 3), 'the alarm’s 10 does not fit: the longest below it').toBeTruthy();
+    expect((within(dlg).getByRole('button', { name: T('app.ring.longer') }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    setup({ item: () => due({ expiresAt: iso(Date.now() + 30_000) }) });
+    dlg = await ringScreen();
+    expect(within(dlg).queryByRole('button', { name: /뒤 다시/ })).toBeNull();
+    expect(dlg.textContent).toContain(T('app.ring.noMore'));
+  });
+
+  it('a group alarm shows its group under the name; nothing is held (the web never sends to the group)', async () => {
+    const t = setup({ item: () => due({ scope: 'GROUP', groupId: GROUP_ID }), groups: [group('MEMBER', '산악회')] });
+    const dlg = await ringScreen();
+    await waitFor(() => expect(dlg.querySelector('.wr-group')?.textContent).toBe('산악회'));
+    await act(async () => { fireEvent.click(stop(dlg)); });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(t.acted).toEqual([]);
+    expect(document.body.textContent).not.toContain(T('app.ring.justMeStop'));
+  });
+
   it('“휴대폰은 따로 울려요” after dismissing here, only when an Android device has the alarm applied (the toast, web-simple)', async () => {
     setup({ phoneApplied: true });
     const dlg = await ringScreen();
-    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })); });
+    await act(async () => { fireEvent.click(stop(dlg)); });
     expect(await screen.findByText(T('web.wr.dismissedHere'))).toBeTruthy();
   });
 
   it('dismiss — this browser only: nothing sent, the screen closes and the round does not ring again here', async () => {
     const t = setup();
     const dlg = await ringScreen();
-    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })); });
+    await act(async () => { fireEvent.click(stop(dlg)); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(await screen.findByText(T('web.wr.dismissedHereMaybe'))).toBeTruthy();
     expect(t.acted).toEqual([]);
@@ -109,9 +162,9 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
   it('snooze — this browser only: the band counts down to the next round; “스누즈 끝내기” ends it here', async () => {
     const t = setup();
     const dlg = await ringScreen();
-    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.snoozeA11y', { min: 9, n: 3 }) })); });
+    await act(async () => { fireEvent.click(again(dlg)); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(await screen.findByText(T('wr.snoozedHere', { min: 9 }))).toBeTruthy();
+    expect(await screen.findByText(T('wr.snoozedHere', { min: 10 }))).toBeTruthy();
     const band = (await screen.findByText(/에 다시 울려요$/)).closest('[role="status"]') as HTMLElement;
     expect(band.textContent).not.toContain(T('wr.snzByHere').trim()); // web-simple: the toast said it; the band is when
     expect(t.acted).toEqual([]);
@@ -122,7 +175,8 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
   it('“내 기기 모두 해제”: SELF on the server with its action ID; the plan then says dismissed and the screen closes (not “the phone”)', async () => {
     const t = setup();
     const dlg = await ringScreen();
-    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.dismissAll') })); });
+    allMine(dlg);
+    await act(async () => { fireEvent.click(stop(dlg)); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(t.acted).toHaveLength(1);
     expect(t.acted[0].path).toBe(`/occurrences/${OCC}/actions`);
@@ -135,12 +189,13 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
   it('“내 기기 모두 스누즈”: the band says it was all my devices (sent from here), not the phone', async () => {
     const t = setup();
     const dlg = await ringScreen();
-    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('web.wr.snoozeAll', { min: 9 }) })); });
+    allMine(dlg);
+    await act(async () => { fireEvent.click(again(dlg)); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(t.acted[0].body).toMatchObject({ type: 'SNOOZE', requestedScope: 'SELF_DEVICES' });
     const band = (await screen.findByText(/에 다시 울려요$/)).closest('[role="status"]') as HTMLElement;
     expect(band.textContent).not.toContain(T('wr.snzByPhone').trim());
-    expect(await screen.findByText(T('wr.snoozedAll', { min: 9 }))).toBeTruthy(); // said once, by the toast
+    expect(await screen.findByText(T('wr.snoozedAll', { min: 10 }))).toBeTruthy(); // said once, by the toast
   });
 
   it('offline: “내 기기 모두” is not sent; “이 브라우저만” still works', async () => {
@@ -149,7 +204,8 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
     try {
       act(() => { window.dispatchEvent(new Event('offline')); });
-      fireEvent.click(within(dlg).getByRole('button', { name: T('web.wr.snoozeAll', { min: 9 }) }));
+      allMine(dlg);
+      fireEvent.click(again(dlg));
       expect(await screen.findByText(T('web.wr.needOnline'))).toBeTruthy();
       expect(t.acted).toEqual([]);
     } finally {
@@ -183,7 +239,7 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     await act(async () => { await t.audio.unlock(); });
     expect(t.audio.ringing).toBe(true);
     expect(t.notes).toEqual([expect.objectContaining({ title: '출근', tag: `${OCC}#0`, body: T('web.wn.ringBody', { time: '07:00' }), requireInteraction: true, closed: false })]);
-    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` })); });
+    await act(async () => { fireEvent.click(stop(dlg)); });
     await waitFor(() => expect(t.audio.ringing).toBe(false));
     expect(t.notes[0].closed).toBe(true);
   });
@@ -251,7 +307,8 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     const t = setup({ env: testEnv({ output: true }), readFailsAfterAct: true });
     const dlg = await ringScreen();
     await act(async () => { await t.audio.unlock(); });
-    await act(async () => { fireEvent.click(within(dlg).getByRole('button', { name: T('wr.dismissAll') })); });
+    allMine(dlg);
+    await act(async () => { fireEvent.click(stop(dlg)); });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(t.audio.ringing).toBe(false);
     expect(t.notes[0].closed).toBe(true);
@@ -289,7 +346,7 @@ describe('W9 across tabs (W11 channel)', () => {
     const dlg = await ringScreen();
     expect(env.audio.ringing).toBe(false); // a tab that follows never plays
     expect(env.notes).toEqual([]);
-    fireEvent.click(within(dlg).getByRole('button', { name: `${T('ring.dismiss')}, ${T('wr.scopeHere')}` }));
+    fireEvent.click(stop(dlg));
     const ask = await waitFor(() => { const m = ch.sent.find((x) => (x as { type: string }).type === 'ask') as { id: string; command: unknown }; expect(m).toBeTruthy(); return m; });
     expect(ask.command).toEqual({ kind: 'dismissHere', occurrenceId: OCC, cycle: 0 });
     await act(async () => {
@@ -311,7 +368,8 @@ describe('W9 across tabs (W11 channel)', () => {
       const round = { occurrenceId: OCC, alarmId: ALARM_ID, cycle: 0, item: due(), startedAt: now, endsAt: now + 600_000, lateMinutes: 0, resumed: false, snoozesLeft: 3 };
       act(() => { ch.onmessage?.({ data: { type: 'view', epoch: 1, view: { ringing: [round], snoozed: [], missed: [] } } } as MessageEvent); });
       const dlg = await ringScreen();
-      fireEvent.click(within(dlg).getByRole('button', { name: T('wr.dismissAll') }));
+      allMine(dlg);
+      fireEvent.click(stop(dlg));
       const ask = await waitFor(() => { const m = ch.sent.find((x) => (x as { type: string }).type === 'ask') as { id: string }; expect(m).toBeTruthy(); return m; });
       act(() => { ch.onmessage?.({ data: { type: 'ack', id: ask.id } } as MessageEvent); });
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });

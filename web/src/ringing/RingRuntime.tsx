@@ -128,12 +128,15 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
     const execute = async (command: RingCommand): Promise<CommandOutcome> => {
       const s = scheduler;
       if (!s) return { ok: false, reason: 'noLeader' };
-      if (command.kind !== 'all') return (await s.act(command.kind, command.occurrenceId, command.cycle)) ? { ok: true } : { ok: false, reason: 'gone' };
+      if (command.kind !== 'all') {
+        const minutes = command.kind === 'snoozeHere' ? command.minutes : undefined;
+        return (await s.act(command.kind, command.occurrenceId, command.cycle, minutes)) ? { ok: true } : { ok: false, reason: 'gone' };
+      }
       const round = lastView.ringing.find((r) => r.occurrenceId === command.occurrenceId && r.cycle === command.cycle);
       if (!round) return { ok: false, reason: 'gone' };
       if (!isOnline()) return { ok: false, reason: 'offline' };
       // One action ID per (occurrence, round, action): a press again — here or in another tab — is the same action on the server.
-      const body = selfAction(round.item, command.type, command.cycle, new Date(s.serverNow()), ids);
+      const body = selfAction(round.item, command.type, command.cycle, new Date(s.serverNow()), ids, command.type === 'SNOOZE' ? command.minutes : undefined);
       const had = sent.has(command.occurrenceId);
       sent.add(command.occurrenceId); // before the answer: a refresh racing it must not call it the phone's
       const r = await api.act(command.occurrenceId, body);

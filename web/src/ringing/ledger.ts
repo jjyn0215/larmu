@@ -217,14 +217,15 @@ export function dismissHere(ledger: Ledger, occurrenceId: string, cycle: number)
 
 /**
  * “이 브라우저만” 스누즈 (W9): the ringing round stops and the next cycle — always a new one, waiting (W11 review M2: a cycle
- * starts once) — is due [snoozeMinutes] (the member's setting) from now; at most [LOCAL_SNOOZES] per occurrence in this browser.
+ * starts once) — is due [minutes] (chosen on the ring screen) or [snoozeMinutes] (the member's setting) from now; at most [LOCAL_SNOOZES] per occurrence in this browser.
  * A later server snooze or dismiss still wins (2.4 ④).
  */
-export function snoozeHere(ledger: Ledger, occurrenceId: string, cycle: number, now: number): Map<string, Occ> | null {
+export function snoozeHere(ledger: Ledger, occurrenceId: string, cycle: number, now: number, minutes?: number): Map<string, Occ> | null {
   const occ = ledger.get(occurrenceId);
   if (!occ || occ.cycle !== cycle || occ.status !== 'ringing' || (occ.localSnoozes ?? 0) >= LOCAL_SNOOZES) return null;
   const width = occ.lateUntil - occ.dueAt;
-  const dueAt = now + occ.item.snoozeMinutes * 60_000;
+  // [minutes]: this snooze only, from the ring screen's −/+ (PRD 3.1 개정 10); the setting is not changed.
+  const dueAt = now + (minutes ?? occ.item.snoozeMinutes) * 60_000;
   const next = new Map(ledger);
   next.set(occurrenceId, {
     occurrenceId, alarmId: occ.alarmId, cycle: occ.cycle + 1, dueAt, lateUntil: dueAt + width, expiresAt: occ.expiresAt, status: 'waiting',

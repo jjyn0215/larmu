@@ -1498,6 +1498,8 @@
   "web.wr.dismissedHereMaybe": { "t": "このブラウザで解除しました。スマートフォンが鳴ったら、そちらで止めてください。", "src": "c2063c21" },
   "web.wr.lateShort": { "t": "{n}分遅れて鳴っています", "src": "6a3c64bb" },
   "web.wr.needOnline": { "t": "「自分のすべての端末」は接続してから送れます", "src": "bd47a54f" },
+  "web.wr.scope": { "t": "範囲", "src": "b073f6c6" },
+  "web.wr.scopeAll": { "t": "自分のすべての端末", "src": "fe5c58d7" },
   "web.wr.snoozeAll": { "t": "自分のすべての端末を{min}分スヌーズ", "src": "8f3bbe91" },
   "web.wr.snzAt": { "t": "{time}にもう一度鳴ります", "src": "46dfba92" },
   "web.wrl.seen": { "t": "最終接続 {when}", "src": "9078e2db" },

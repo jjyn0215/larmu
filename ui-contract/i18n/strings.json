@@ -1521,6 +1521,8 @@
   "web.wr.dismissedHereMaybe": { "ko": "이 브라우저에서 해제했어요. 휴대폰이 울리면 따로 꺼 주세요.", "en": "Dismissed in this browser. If your phone rings, stop it there." },
   "web.wr.lateShort": { "ko": "{n}분 늦게 울려요", "en": "Ringing {n} min late" },
   "web.wr.needOnline": { "ko": "‘내 기기 모두’는 연결된 뒤에 보낼 수 있어요", "en": "Reconnect to send “All my devices”" },
+  "web.wr.scope": { "ko": "범위", "en": "Scope" },
+  "web.wr.scopeAll": { "ko": "내 기기 모두", "en": "All my devices" },
   "web.wr.snoozeAll": { "ko": "내 기기 모두 스누즈 {min}분", "en": "Snooze all my devices for {min} min" },
   "web.wr.snzAt": { "ko": "{time}에 다시 울려요", "en": "Rings again at {time}" },
   "web.wrl.seen": { "ko": "마지막 접속 {when}", "en": "Last seen {when}" },

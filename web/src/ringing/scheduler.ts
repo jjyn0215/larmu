@@ -193,11 +193,12 @@ export class RingScheduler {
    * [cycle] of the occurrence only (any round for `ackMissed`) — a
    * round that changed meanwhile (another tab, the server) is left alone and the answer is false. Fenced like every write.
    */
+  /** [until]: the server's snooze end for `allSnoozed`; this snooze's minutes for `snoozeHere`. */
   act(kind: LedgerChange, occurrenceId: string, cycle: number, until?: number): Promise<boolean> {
     let done = false;
     return this.run(async () => {
       const next = kind === 'dismissHere' ? dismissHere(this.ledger, occurrenceId, cycle)
-        : kind === 'snoozeHere' ? snoozeHere(this.ledger, occurrenceId, cycle, this.serverNow())
+        : kind === 'snoozeHere' ? snoozeHere(this.ledger, occurrenceId, cycle, this.serverNow(), until)
         : kind === 'ackMissed' ? ackMissed(this.ledger, occurrenceId)
         : kind === 'missedNotified' ? markMissedNotified(this.ledger, occurrenceId)
         : settledByAll(this.ledger, occurrenceId, cycle, kind === 'allDismissed' ? 'DISMISS' : 'SNOOZE', until);
