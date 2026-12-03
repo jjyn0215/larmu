@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Translate } from '../i18n/I18nProvider';
 import { useT } from '../i18n/I18nProvider';
+import { leaveGhost } from './exitGhost';
 import { Icon } from './Icon';
 
 export interface MenuOption<V extends string> {
@@ -35,7 +36,12 @@ export function RadioMenu<V extends string>({ buttonLabel, children, menuLabel, 
   const [start, setStart] = useState<'checked' | 'last'>('checked');
   const anchor = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement | null>(null);
+  /** The menu fades out as it faded in (leaveGhost) when it closes. */
+  const menuRef = useCallback((el: HTMLDivElement | null) => {
+    if (el) menu.current = el;
+    else { leaveGhost(menu.current); menu.current = null; }
+  }, []);
   const menuId = useId();
   const baseId = useId();
 
@@ -99,7 +105,7 @@ export function RadioMenu<V extends string>({ buttonLabel, children, menuLabel, 
         <Icon name="chevDown" size={16} />
       </button>
       {open ? (
-        <div ref={menu} id={menuId} className="role-menu glass" role="menu" aria-label={menuLabel} onKeyDown={onMenuKeyDown}>
+        <div ref={menuRef} id={menuId} className="role-menu glass" role="menu" aria-label={menuLabel} onKeyDown={onMenuKeyDown}>
           {options.map((o, i) => (
             <button key={o.value} type="button" role="menuitemradio" tabIndex={-1} className="rm-item" aria-checked={o.value === value}
               aria-disabled={o.disabled || undefined} aria-describedby={o.description ? `${baseId}-${i}` : undefined}

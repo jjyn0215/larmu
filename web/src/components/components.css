@@ -49,15 +49,31 @@
 .prop .pk { display: flex; gap: 8px; align-items: center; color: var(--ink-2); font-size: var(--fs-label); word-break: var(--w-word-break, normal); overflow-wrap: anywhere; min-width: 0; }
 .prop .pv { min-width: 0; font-size: var(--fs-body-s); }
 @keyframes peekIn { from { opacity: 0; transform: translateX(calc(2 * var(--w-move) * var(--dx, 1))); } }
+@keyframes peekOut { to { opacity: 0; transform: translateX(calc(2 * var(--w-move) * var(--dx, 1))); } }
+/* Closing (leaveGhost: a still copy plays it): the column fades back out the way it came in. */
+.peek-layer[data-state='closing'] > .peek { animation: peekOut var(--w-dur-out) var(--w-ease-out) forwards; }
+.peek-layer[data-state='closing'] > .scrim { animation: fadeOut var(--w-dur-out) linear forwards; }
 
 .peek-layer:is([data-mode='drawer'], [data-mode='sheet']) { display: block; position: fixed; inset: 0; z-index: 40; }
 .peek-layer > .scrim { position: absolute; inset: 0; background: var(--w-scrim); animation: fadeIn var(--w-dur-in) linear; }
 /* align-self/justify-self: stretch, or the absolutely placed panel sizes to its content (abspos alignment). */
 .peek:is([data-mode='drawer'], [data-mode='sheet']) { position: absolute; top: 0; bottom: 0; height: auto; align-self: stretch; justify-self: stretch; }
-.peek[data-mode='drawer'] { inset-inline-end: 0; width: min(480px, 100%); background: var(--w-surface); box-shadow: var(--w-lift); }
+/* Over the page the drawer and the sheet are opaque panels that slide in whole from their edge and back out (web polish
+   2026-12-03: a panel fading in over the list showed both texts at once). Reduced motion: they appear and go at once. */
+.peek[data-mode='drawer'] { inset-inline-end: 0; width: min(480px, 100%); background: var(--w-surface); box-shadow: var(--w-lift); animation: drawerFromEnd var(--w-dur-in) var(--w-ease-in); }
 /* A phone's sheet keeps the page's 16px gutter, so seven day buttons still get 44px each at 360px. */
 .peek[data-mode='sheet'] { --peek-pad: 16px; inset-inline: 0; width: auto; border: 0; background: var(--w-surface); animation: sheetIn var(--w-dur-in) var(--w-ease-in); }
-@keyframes sheetIn { from { transform: translateY(calc(2 * var(--w-move))); opacity: 0; } }
+.peek-layer[data-state='closing'] > .peek[data-mode='drawer'] { animation: drawerToEnd var(--w-dur-out) var(--w-ease-out) forwards; }
+.peek-layer[data-state='closing'] > .peek[data-mode='sheet'] { animation: sheetOut var(--w-dur-out) var(--w-ease-out) forwards; }
+@keyframes drawerFromEnd { from { transform: translateX(calc(100% * var(--dx, 1))); } }
+@keyframes drawerToEnd { to { transform: translateX(calc(100% * var(--dx, 1))); } }
+@keyframes sheetIn { from { transform: translateY(100%); } }
+@keyframes sheetOut { to { transform: translateY(100%); } }
+:dir(rtl) .peek { --dx: -1; }
+@media (prefers-reduced-motion: reduce) {
+  .peek:is([data-mode='drawer'], [data-mode='sheet']), .peek-layer[data-state='closing'] > .peek:is([data-mode='drawer'], [data-mode='sheet']) { animation: none; }
+  .peek-layer[data-state='closing'] > .peek:is([data-mode='drawer'], [data-mode='sheet']) { visibility: hidden; }
+}
 
 /* ───────── Dialog ───────── */
 .dlg-layer { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; padding: 24px 16px; overflow-y: auto; overscroll-behavior: contain; }
@@ -90,6 +106,10 @@
 .rm-d { font-size: var(--fs-caption); color: var(--ink-2); }
 .rm-note { margin: 6px 8px 4px; font-size: var(--fs-micro); color: var(--ink-2); line-height: 1.45; }
 @keyframes menuIn { from { opacity: 0; transform: translateY(calc(-1 * var(--w-move) / 2)); } }
+@keyframes menuOut { to { opacity: 0; transform: translateY(calc(-1 * var(--w-move) / 2)); } }
+.role-menu[data-state='closing'] { animation: menuOut var(--w-dur-out) var(--w-ease-out) forwards; }
+/* A copy playing a layer's exit (leaveGhost) takes no clicks. */
+.exit-ghost, .exit-ghost * { pointer-events: none !important; }
 
 /* Reduced motion: --w-move is 0 there, so the same animations are fades without travel. */
 
