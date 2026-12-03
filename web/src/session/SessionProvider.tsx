@@ -57,11 +57,14 @@ export interface SessionValue {
   /** Make the account with [displayName] (16+ was confirmed before Google), then the session. False: see [notice]. */
   completeSignup(displayName: string): Promise<boolean>;
   cancelSignup(): void;
+  /** The session's generation now (sessionCore.ts): what the event stream notes as it opens, for [sessionEnded]. */
+  sessionGeneration(): number;
   /**
-   * The session ended as an event told (SSE `session-revoked`, S1-d): with the replaced reason the sign-in page says why and that
-   * signing in here signs the other browser out; otherwise the next request's 401 asks to sign in again as usual.
+   * The event stream said its session ended (SSE `session-revoked`, S1-d). [opened]: the session's generation as that stream was
+   * opened — said of an older one, it is not about the session this tab is in. Otherwise the cookie is asked anew, and its own
+   * answer is followed: no session — why, in the cookie's own word; a session, or no answer — nothing ends.
    */
-  sessionEnded(reason: string | undefined): void;
+  sessionEnded(opened: number): void;
   /**
    * The account deletion was accepted (W5): its sessions are gone, so no re-login prompts from here on; the job (and its
    * one-time status token) stays in memory for the status view until [signOutAfterDeletion].
@@ -144,8 +147,6 @@ const SESSION_CHECK_MS = 60_000;
 const SESSION_CHECK_MIN_GAP_MS = 15_000;
 /** How long the landing waits for the clean-up of what the browser keeps, and for the cookie when the end had it asked again. */
 const LEAVE_WAIT_MS = 3000;
-/** How long another tab's “signed out” waits for the cookie's word before it is followed anyway (the answer does not come). */
-const FOLLOW_WAIT_MS = 3000;
 
 /**
  * `adopted`: the session is not one this exchange made — this browser was signed in meanwhile (another tab), or by the time the
@@ -211,11 +212,13 @@ const browserSessionChannel = (): ChannelLike | null =>
  * token kept in the client's memory. The web stores no token. Whether this browser is signed in, and as whom, is what the cookie
  * says when asked (`GET /sessions/csrf` + `GET /account/profile`) — one question, whose newest answer is the state
  * (sessionCore.ts, Codex H2): at start, before leaving for Google and before making a session, after a session answer, when
- * another tab signed in, when a request got 401, and while a signed-in tab is shown.
+ * another tab signed in or out, when a request got 401 or the event stream said “revoked”, and while a signed-in tab is shown.
+ * Only the cookie's own “no session” ends a signed-in page; a question that gets no answer changes nothing.
  * Signing in leaves the page for Google's own sign-in and comes back (user decision 2026-12-02; the popup where it cannot,
  * googleSignIn.ts). The checks made in the middle of a signed-in page keep the popup, so that the page keeps what it holds: a
- * 401 later asks the user to sign in again in a dialog (a popup needs their click) and repeats the waiting requests once with
- * the same Idempotency-Key only if the same account comes back; the recent sign-in before export or deletion keeps its step.
+ * session that ran out asks the user to sign in again in a dialog (a popup needs their click). No request is sent again after a
+ * 401 (5th round: what was asked of one session is not done in another) — the person makes it again; the recent sign-in before
+ * export or deletion keeps its step.
  */
 export function SessionProvider({ children, fetch: givenFetch, tokenSource: givenSource, sessionChannel, leave }: SessionProviderProps) {
   const { t, lang } = useI18n();
@@ -235,7 +238,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<StringKey | null>(null);
   const [accountKey, setAccountKey] = useState('none');
-  const [reauth, setReauth] = useState<{ resolve(ok: boolean): void } | null>(null);
+  /** The open “sign in again” dialog (null: none). */
+  const [reauth, setReauth] = useState<{ close(): void } | null>(null);
   const [reauthBusy, setReauthBusy] = useState(false);
   const [reauthNotice, setReauthNotice] = useState<StringKey | null>(null);
   const [deletion, setDeletion] = useState<DeletionJob | null>(null);
@@ -266,9 +270,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
    */
   const leaving = useRef(false);
   const leaveNow = useRef(() => { if (leaving.current) toLanding.current(); });
-  const pendingReauth = useRef<Promise<boolean> | null>(null);
-  /** The open “sign in again” dialog's answer (another tab's sign-in can settle it, W13). */
-  const reauthRef = useRef<{ resolve(ok: boolean): void } | null>(null);
+  /** The open “sign in again” dialog, as the callbacks made once see it (another tab's sign-in closes it, W13). */
+  const reauthRef = useRef<{ close(): void } | null>(null);
   /** The account is (or may be) being deleted: its sessions are revoked, so a 401 is expected and never asks to sign in again. */
   const deleted = useRef(false);
   const deletionOpen = useRef(false);
@@ -278,16 +281,27 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const [returned] = useState(() => { const r = takeSignInReturn(); return r && source.redirectResult ? r : null; });
   const [arriving, setArriving] = useState(returned !== null);
   const [accessExpired, setAccessExpired] = useState(false);
-  /** What a request's 401 does ([relogin] below: it needs the session, which needs the client). */
-  const reloginRef = useRef<(error: Ended, sent: number) => Promise<boolean>>(() => Promise.resolve(false));
+  /** What a request's 401 does ([unauthorized] below: it needs the session, which needs the client). */
+  const unauthorizedRef = useRef<(error: Ended, sent: number) => Promise<boolean>>(() => Promise.resolve(true));
   /**
    * The client, and the session: the cookie asked through this client, one question at a time in one order (sessionCore.ts).
-   * Every request notes that order as it goes out, so that its 401 can be told from news.
+   * Every request goes out in the session's generation of then, with that generation's CSRF token — so what its answer says
+   * about the session (401, a refused token) can be told from news about the one this tab is in now.
    */
   const [{ api, core }] = useState(() => {
     const made: { core: SessionCore | null } = { core: null };
-    const client = new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, reauthenticate: (error, sent) => reloginRef.current(error, sent),
-      sessionClock: () => made.core?.turn ?? 0, onAccessLogin: () => setAccessExpired(true) });
+    const client = new ApiClient({ baseUrl: apiBaseUrl, fetch: givenFetch, onAccessLogin: () => setAccessExpired(true), session: {
+      now: () => ({ generation: made.core?.generation ?? 0, csrf: made.core?.csrf ?? null }),
+      unauthorized: (error, sent) => unauthorizedRef.current(error, sent),
+      // A refused token: the cookie is asked anew — and the write goes once more only if this is still the session it went out
+      // in (the same account under the same token). Another session's token is never fetched for it.
+      refused: async (sent) => {
+        const session = made.core;
+        if (!session || sent !== session.generation) return false;
+        await session.fresh();
+        return sent === session.generation && session.state.status === 'signedIn' && session.said?.session === 'in';
+      },
+    } });
     made.core = new SessionCore(() => askCookie(client));
     return { api: client, core: made.core };
   });
@@ -318,13 +332,13 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   const endHere = useRef((why: StringKey | null, ending: SessionEnding, askedAt?: number) => {
     const current = core.state;
     const userId = current.status === 'signedIn' ? current.profile.userId : null;
-    api.clearSession();
     setReplaced(null);
     setAccountKey('none');
     setNotice(null);
     leaving.current = true;
-    // The newest thing known about the session; `out` as the hint, which the tab that ended it wrote already when this one only
-    // follows. A sign-in learned since [askedAt], or a question still out, has the cookie asked again (sessionCore.ts).
+    // The newest thing known about the session — its generation is over, and its CSRF token goes with it; `out` as the hint,
+    // which the tab that ended it wrote already when this one only follows. A sign-in learned since [askedAt], or a question
+    // still out, has the cookie asked again (sessionCore.ts).
     core.end({ told: ending === 'followed', askedAt });
     // Read before forgetAccount clears the intent.
     const ringing = userId !== null && ringOn(userId);
@@ -341,76 +355,77 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   /** Signed out here with a reason on the sign-in page (no server call: the session already ended). */
   const endSession = useRef((why: StringKey) => endHere.current(why, 'signedOut'));
   /**
-   * The cookie has no session while this page is signed in. Ended on purpose elsewhere (another browser's sign-in, removed or
-   * signed out from the phone, the account deleted): say why and go to the landing — signing in here again after a replacement
-   * would sign that browser out (S1-d 14.7). Otherwise one “sign in again” dialog for every request waiting on it: true once the
-   * same account is back.
+   * The cookie has no session while this page is signed in — its own answer, [error] its word for why. Ended on purpose
+   * elsewhere (another browser's sign-in, removed or signed out from the phone, the account deleted): say why and go to the
+   * landing — signing in here again after a replacement would sign that browser out (S1-d 14.7). Otherwise one “sign in again”
+   * dialog, which stays until the person signs in or says “later” (or another tab signs in). Nothing waits on it: no request is
+   * sent again afterwards.
    */
-  const over = useRef((error: Ended): Promise<boolean> => {
+  const over = useRef((error: Ended): void => {
     const why = endedWhy(error);
     if (why && !deleted.current) {
-      reauthRef.current?.resolve(false);
+      reauthRef.current?.close();
       endSession.current(why);
-      return Promise.resolve(false);
+      return;
     }
     if (deletionOpen.current && !deleted.current) setMaybeDeleted(true);
-    if (deleted.current || deletionOpen.current) return Promise.resolve(false);
-    pendingReauth.current ??= new Promise<boolean>((resolve) => {
-      setReauthNotice(null);
-      const answer = { resolve: (ok: boolean) => { pendingReauth.current = null; reauthRef.current = null; setReauth(null); resolve(ok); } };
-      reauthRef.current = answer;
-      setReauth(answer);
-    });
-    return pendingReauth.current;
+    if (deleted.current || deletionOpen.current || reauthRef.current) return;
+    setReauthNotice(null);
+    const dialog = { close: () => { reauthRef.current = null; setReauth(null); } };
+    reauthRef.current = dialog;
+    setReauth(dialog);
   }).current;
   /**
-   * A request's 401 while signed in. It is about the session that request carried, and the browser's may be another by the time
-   * it arrives (another tab signed in again): the cookie decides — asked after the request went out, one question for every 401
-   * waiting (Codex H2: a late 401 used to end a session newer than its request). A session, the same account's: old news, the
-   * request repeats there. None: [over]. While checking or signed out a 401 is just the answer; an account being deleted expects
-   * it. Requests made by the question itself pass `relogin: false` (R1).
+   * A request's 401 (5th round). It is about the session the request went out in ([sent]: that generation):
+   * - an older generation's — this tab has signed out, in again or as someone else since: old news. Nothing about the session
+   *   this tab is in now (Codex H: such a 401 used to be taken for the new session's, and its write sent again there);
+   * - this generation's: the cookie is asked anew — a question sent after the 401 arrived, never an answer from before it — and
+   *   that answer is followed (the listener below): no session — [over], with the cookie's word for why; a session (the 401 was
+   *   older than a sign-in elsewhere), or no answer — nothing ends.
+   * The request itself is never sent again. True: the page says what became of the session (over, or no longer the account's
+   * that asked) — false: nothing was said, the failure is the caller's to show. While checking or signed out a 401 is just the
+   * answer; an account being deleted expects it. Requests made by the question itself pass `relogin: false` (R1).
    */
-  reloginRef.current = async (error, sent) => {
+  unauthorizedRef.current = async (_error, sent) => {
     const before = core.state;
-    if (before.status !== 'signedIn' || deleted.current) return false;
+    if (before.status !== 'signedIn' || deleted.current) return true;
     const account = before.profile.userId;
-    const now = await core.since(sent);
-    if (now.status !== 'signedIn' || now.profile.userId !== account || deleted.current) return false;
-    const said = core.said;
-    if (said?.session === 'in') return true;
-    // No session — or the cookie could not be asked, and the 401 stands as it came.
-    return over(said?.session === 'out' ? said.error ?? error : error);
+    // Old news: the page that asked is still here only when the account is the same (its pages are keyed on it).
+    if (sent !== core.generation) return core.accountOf(sent) !== account;
+    const now = await core.fresh();
+    if (now.status !== 'signedIn' || now.profile.userId !== account || deleted.current) return true;
+    return core.said?.session === 'out'; // [over] has said so
   };
   const [signup, setSignup] = useState<{ suggestedName: string } | null>(null);
   /** The Google ID token waiting for the sign-up step (memory only, dropped when it is used or cancelled). */
   const pendingSignup = useRef<string | null>(null);
   /**
    * Another tab said it ended this account's session (W13), and the cookie is being asked about it ([fromOtherTab]): followed
-   * with what that tab said once the cookie agrees. Null again as soon as a question asked after it is answered.
+   * with what that tab said once the cookie agrees. Kept until the cookie tells — no session (followed), or a session (the
+   * message was older than a sign-in: dropped); an answer that does not come leaves it for the next question.
    */
   const told = useRef<{ userId: string; notice: StringKey | null } | null>(null);
-  const toldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (toldTimer.current) clearTimeout(toldTimer.current);
-    told.current = null;
-  }, []);
+  useEffect(() => () => { told.current = null; }, []);
 
   // What the page does about each change of the session: the one place its state is set (sessionCore.ts).
   useEffect(() => core.listen(({ state: next, before, answer }: SessionChange) => {
     setSessionState(next);
     if (!answer) return; // ended here: [endHere] does the rest
+    // Nothing that tells (no answer in time, offline, a proxy's page): nothing changes — the page and what the tab holds stay,
+    // and the connection band says what it can (5th round: a question without an answer used to end the session after 3 s).
+    if (answer.session === 'unknown') return;
     const followed = told.current;
     told.current = null;
     if (answer.session === 'in') {
       const was = before.status === 'signedIn' ? before.profile.userId : null;
       const userId = answer.profile.userId;
       if (was === userId) {
-        reauthRef.current?.resolve(true); // a “sign in again” dialog here closes; its requests repeat in the session the cookie has now
+        reauthRef.current?.close(); // the cookie has a session of this account again: a “sign in again” dialog here closes
         return;
       }
       // Signed in here now, or as another account (another tab's sign-in, W13): nothing loaded for the account before may be
       // shown or written again (pages are keyed on the account), and a sign-in half made here is over.
-      reauthRef.current?.resolve(false);
+      reauthRef.current?.close();
       pendingSignup.current = null;
       setSignup(null);
       setNotice(null);
@@ -424,12 +439,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     }
     if (before.status !== 'signedIn') return;
     if (followed && followed.userId === before.profile.userId) {
-      // No session (or the cookie cannot be asked), as another tab said: this one follows, with that tab's word for why. The
-      // tab that ended it cleaned up what the browser keeps.
-      reauthRef.current?.resolve(false);
+      // No session, as another tab said: this one follows, with that tab's word for why. The tab that ended it cleaned up what
+      // the browser keeps.
+      reauthRef.current?.close();
       endHere.current(followed.notice, 'followed');
-    } else if (answer.session === 'out') {
-      void over(answer.error);
+    } else {
+      over(answer.error);
     }
   }), [core, over]);
 
@@ -594,19 +609,13 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     }, RETURN_NOTICE).finally(() => setArriving(false));
   }, [returned, signInWith, source, state.status]);
 
-  const sessionEnded = useCallback((reason: string | undefined) => {
-    const before = core.state;
-    if (before.status !== 'signedIn' || deleted.current) return;
-    const account = before.profile.userId;
-    // The stream was opened with the session of then, and the browser's may be a newer one (another tab signed in again): the
-    // cookie is asked, and its own 401 says why ([over]). Only when it cannot be asked does what the stream said stand.
-    void core.ask().then((now) => {
-      if (core.said?.session !== 'unknown' || now.status !== 'signedIn' || now.profile.userId !== account || deleted.current) return;
-      const why = endedWhy({ code: 'SESSION_REVOKED', reason });
-      if (!why) return;
-      reauthRef.current?.resolve(false);
-      endSession.current(why);
-    });
+  const sessionGeneration = useCallback(() => core.generation, [core]);
+  // The stream's “revoked” is about the session it was opened in — as a request's 401 is about the one it went out in
+  // ([unauthorized]): an older generation's is old news; this one's has the cookie asked anew, and the cookie's own 401 says why
+  // ([over], the listener above). What the stream said is never taken for the answer.
+  const sessionEnded = useCallback((opened: number) => {
+    if (core.state.status !== 'signedIn' || deleted.current || opened !== core.generation) return;
+    void core.fresh();
   }, [core]);
 
   const signedIn = state.status === 'signedIn';
@@ -620,7 +629,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     let last = Date.now();
     const check = () => {
       if (document.visibilityState === 'hidden' || Date.now() - last < SESSION_CHECK_MIN_GAP_MS || !isOnline()) return;
-      if (deleted.current || deletionOpen.current || pendingReauth.current) return;
+      if (deleted.current || deletionOpen.current || reauthRef.current) return;
       last = Date.now();
       void core.ask();
     };
@@ -676,8 +685,9 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       if (!('profile' in result)) { setReauthNotice(result.notice); return; }
       // Signing in again is a web sign-in too: it may have signed another browser out.
       if (!result.adopted) setReplaced(result.replaced ?? null);
-      // The cookie said who (the listener above). The same account: this dialog closed and its requests repeat. Another: nothing
-      // loaded for the old one is shown or written again — here (keyed pages) and in every tab — and the page says so.
+      // The cookie said who (the listener above). The same account: this dialog closed, and the page is as it was — nothing is
+      // sent again for it. Another: nothing loaded for the old one is shown or written again — here (keyed pages) and in every
+      // tab — and the page says so.
       if (result.profile.userId !== current.profile.userId) toast.show(t('web.otherAccount'));
     } finally {
       setReauthBusy(false);
@@ -686,7 +696,7 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const giveUpReauth = useCallback(() => {
     if (!reauth) return;
-    reauth.resolve(false);
+    reauth.close();
     // The session ran out and the person chose “later”: signed out, the ringing settings kept for the next sign-in.
     endHere.current(null, 'expired');
   }, [reauth]);
@@ -709,9 +719,10 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
   /**
    * Another tab of this browser signed in or out (W13): this one follows — what the cookie says, as with every other sign
    * that it changed. Signed in there: whose session it is now, the cookie says (and the CSRF token is the new session's).
-   * Signed out there: the cookie is asked whether there is still none (a newer sign-in may have crossed the message — then this
-   * page stays); none, or it cannot be asked: followed, with that tab's word for why — after [FOLLOW_WAIT_MS] at the latest,
-   * so that a sign-out is never kept from the other tabs by an answer that does not come.
+   * Signed out there: the message only asks — is there still no session? None: followed, with that tab's word for why. A
+   * session (a newer sign-in crossed the message): this page stays. No answer (offline, a hung request): nothing changes — the
+   * page, and what the tab holds (an invite on its way), are not given up for a message alone (5th round: after 3 s they
+   * were); the next question that is answered settles it.
    */
   const fromOtherTab = useCallback((message: SessionMessage) => {
     if (!message || deleted.current) return;
@@ -719,19 +730,8 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     if (message.type !== 'signedOut') return;
     const current = core.state;
     if (current.status !== 'signedIn' || current.profile.userId !== message.userId) return;
-    const heard = { userId: message.userId, notice: message.notice };
-    told.current = heard;
+    told.current = { userId: message.userId, notice: message.notice };
     void core.ask();
-    if (toldTimer.current) clearTimeout(toldTimer.current);
-    toldTimer.current = setTimeout(() => {
-      toldTimer.current = null;
-      if (told.current !== heard) return; // answered meanwhile
-      told.current = null;
-      const now = core.state;
-      if (now.status !== 'signedIn' || now.profile.userId !== heard.userId || deleted.current) return;
-      reauthRef.current?.resolve(false);
-      endHere.current(heard.notice, 'followed');
-    }, FOLLOW_WAIT_MS);
   }, [core]);
   useEffect(() => {
     if (!channel) return;
@@ -757,7 +757,6 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
 
   const accountDeletionAccepted = useCallback((job: DeletionJob) => {
     deleted.current = true;
-    api.clearSession();
     setDeletion(job);
     // Every session of the account ended: the other tabs sign out, and this browser forgets the account (ringing stops here too).
     const current = core.state;
@@ -767,13 +766,12 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
       const userId = current.profile.userId;
       cleaned.current = Promise.race([forgetAccount(userId, 'deleted').catch(() => undefined), new Promise((r) => setTimeout(r, LEAVE_WAIT_MS))]);
     }
-  }, [api, core, tell]);
+  }, [core, tell]);
   const deletionUnanswered = useCallback((open: boolean) => { deletionOpen.current = open; }, []);
   const signOutAfterDeletion = useCallback((after: StringKey = 'web.delDone') => {
     // The server already ended every session of the account (and cleared nothing in this browser it needs): sign out here,
     // then the landing (web-simple). [after] was the sign-in page's note; the person has just read the status or the dialog.
     void after;
-    api.clearSession();
     setReplaced(null);
     setAccountKey('none');
     setNotice(null);
@@ -784,15 +782,16 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
     deleted.current = false;
     deletionOpen.current = false;
     leaveWhenDone();
-  }, [api, core, leaveWhenDone]);
+  }, [core, leaveWhenDone]);
 
   const dismissReplaced = useCallback(() => setReplaced(null), []);
 
   const value = useMemo<SessionValue>(() => ({ state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity,
-    signup, completeSignup, cancelSignup, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced,
-    dismissReplaced, accessExpired }),
-  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup, sessionEnded,
-    deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced, accessExpired]);
+    signup, completeSignup, cancelSignup, sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped,
+    replaced, dismissReplaced, accessExpired }),
+  [state, api, accountKey, busy, arriving, notice, prepareSignIn, signIn, signOut, reloadProfile, confirmIdentity, signup, completeSignup, cancelSignup,
+    sessionGeneration, sessionEnded, deletion, accountDeletionAccepted, deletionUnanswered, signOutAfterDeletion, ringingStopped, replaced, dismissReplaced,
+    accessExpired]);
 
   return (
     <SessionContext.Provider value={value}>

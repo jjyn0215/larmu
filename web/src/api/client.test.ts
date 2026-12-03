@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ACCESS_LOGIN, ACCOUNT_MISMATCH, ApiClient, EXPORT_TIMEOUT_MS, NO_ANSWER, REQUEST_TIMEOUT_MS, UNREADABLE_ANSWER, newIdempotencyKey } from './client';
+import { ACCESS_LOGIN, ACCOUNT_MISMATCH, ApiClient, EXPORT_TIMEOUT_MS, NO_ANSWER, REQUEST_TIMEOUT_MS, UNREADABLE_ANSWER, UNSAID_401, newIdempotencyKey, type SessionPort } from './client';
 import { classifyStatus } from './status';
 import { ALARM, USER, error, fakeFetch } from './testing';
 
@@ -61,6 +61,21 @@ describe('W6 every request has a deadline (release blocker, W9·W10 review)', ()
   });
 });
 
+/**
+ * The page's session as the client sees it ([SessionPort]): the generation and token the test sets, what the client told it,
+ * and what it answers — [over]: a 401 means the page says the session ended; [same]: a refused token is still that session's.
+ */
+function pageSession(o: { generation?: number; csrf?: string | null; over?: boolean; same?: boolean } = {}) {
+  const at = { generation: o.generation ?? 1, csrf: o.csrf === undefined ? 'c' : o.csrf, over: o.over ?? true, same: o.same ?? false };
+  const told = { unauthorized: [] as { code: string | undefined; reason?: string | null; generation: number }[], refused: [] as number[] };
+  const session: SessionPort = {
+    now: () => ({ generation: at.generation, csrf: at.csrf }),
+    unauthorized: async (e, generation) => { told.unauthorized.push({ code: e?.code, reason: e?.reason, generation }); return at.over; },
+    refused: async (generation) => { told.refused.push(generation); return at.same; },
+  };
+  return { at, told, session };
+}
+
 describe('ApiClient', () => {
   it('sends the cookie session, the CSRF token from memory and the caller’s key on writes', async () => {
     const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'csrf-1' } } : { body: participation }));
@@ -93,7 +108,7 @@ describe('ApiClient', () => {
     expect(seen[1].headers['X-CSRF-Token']).toBe('csrf-signin');
   });
 
-  it('repeats once with the same key after a CSRF refresh or a re-login', async () => {
+  it('on its own (no page session) repeats once with the same key after a CSRF refresh; a 401 is REAUTH and nothing is sent again', async () => {
     let csrf = 'stale';
     const { fetcher, seen } = fakeFetch((r) => {
       if (r.path === '/sessions/csrf') return { body: { csrfToken: (csrf = 'fresh') } };
@@ -105,16 +120,75 @@ describe('ApiClient', () => {
     expect(seen.filter((r) => r.method === 'POST').map((r) => [r.headers['X-CSRF-Token'], r.headers['Idempotency-Key']]))
       .toEqual([['stale', 'revoke-key-4'], ['fresh', 'revoke-key-4']]);
 
-    let signedIn = false;
-    const relogin = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } } : signedIn ? { body: participation } : { status: 401, body: error('SESSION_EXPIRED') }));
-    const reauthed = new ApiClient({ fetch: relogin.fetcher, reauthenticate: async () => (signedIn = true) });
-    expect((await reauthed.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-5')).ok).toBe(true);
-    expect(relogin.seen.filter((r) => r.method === 'POST').map((r) => r.headers['Idempotency-Key'])).toEqual(['revoke-key-5', 'revoke-key-5']);
-    const noReauth = new ApiClient({ fetch: fakeFetch(() => ({ status: 401, body: error('SESSION_EXPIRED') })).fetcher });
-    expect(await noReauth.profile()).toMatchObject({ ok: false, kind: 'REAUTH', code: 'SESSION_EXPIRED', status: 401 });
+    const expired = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } } : { status: 401, body: error('SESSION_EXPIRED') }));
+    const noSession = new ApiClient({ fetch: expired.fetcher });
+    expect(await noSession.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-5')).toMatchObject({ ok: false, kind: 'REAUTH', code: 'SESSION_EXPIRED', status: 401 });
+    expect(expired.seen.filter((r) => r.method === 'POST')).toHaveLength(1);
   });
 
-  it('[Codex H1] names the account a write is for on the request and on every repeat; another account’s session is 409', async () => {
+  it('[5th round] a 401 is never followed by sending the request again: the session is told, with the generation the request went out in', async () => {
+    const page = pageSession({ generation: 4, csrf: 't4' });
+    let signedIn = false;
+    const { fetcher, seen } = fakeFetch((r) => {
+      if (r.method !== 'POST') return { body: participation };
+      page.at.generation = 5; // the tab moves on to another session while the answer is on its way
+      page.at.csrf = 't5';
+      return signedIn ? { body: participation } : { status: 401, body: error('SESSION_EXPIRED') };
+    });
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
+    // The page says what became of the session (true): the failure needs no words of its own — REAUTH, as the pages read it.
+    expect(await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-6')).toMatchObject({ ok: false, status: 401, kind: 'REAUTH', code: 'SESSION_EXPIRED' });
+    expect(page.told.unauthorized).toEqual([{ code: 'SESSION_EXPIRED', reason: undefined, generation: 4 }]);
+    signedIn = true; // signed in again since: what was asked of the old session is still not done in the new one
+    const posts = seen.filter((r) => r.method === 'POST');
+    expect(posts.map((r) => [r.headers['Idempotency-Key'], r.headers['X-CSRF-Token']])).toEqual([['revoke-key-6', 't4']]);
+    // Nothing said by the page (false: the cookie did not say the session is over): the failure is the caller's to show.
+    signedIn = false;
+    page.at.over = false;
+    expect(await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-6')).toMatchObject({ ok: false, status: 401, kind: UNSAID_401, code: 'SESSION_EXPIRED' });
+    expect(UNSAID_401).not.toBe('REAUTH');
+    expect(seen.filter((r) => r.method === 'POST')).toHaveLength(2);
+    // Reads too.
+    const reads = fakeFetch(() => ({ status: 401, body: error('UNAUTHENTICATED') }));
+    expect(await new ApiClient({ fetch: reads.fetcher, session: page.session }).profile()).toMatchObject({ ok: false, status: 401 });
+    expect(reads.seen).toHaveLength(1);
+  });
+
+  it('[5th round] a refused CSRF token: once more only while the session is still the one the write went out in — another session\'s token is never fetched for it', async () => {
+    const page = pageSession({ generation: 2, csrf: 't-a', same: false });
+    const { fetcher, seen } = fakeFetch((r) => (r.headers['X-CSRF-Token'] === 't-b' ? { body: participation } : { status: 403, body: error('CSRF_REQUIRED') }));
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
+    // The cookie's session is another one now (the server refuses this one's token), and the session says so: not sent again.
+    expect(await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-7')).toMatchObject({ ok: false, status: 403, kind: 'TERMINAL', code: 'CSRF_REQUIRED' });
+    expect(page.told.refused).toEqual([2]);
+    expect(seen.map((r) => `${r.method} ${r.path}`), 'no token fetched by the client itself').toEqual([`POST /alarms/${ALARM}/consents/revoke`]);
+    // Still that session: once more, the same key, with the token the session has for it by then — and only once.
+    page.at.same = true;
+    expect(await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-8')).toMatchObject({ ok: false, status: 403 });
+    expect(seen.slice(1).map((r) => [r.headers['Idempotency-Key'], r.headers['X-CSRF-Token']])).toEqual([['revoke-key-8', 't-a'], ['revoke-key-8', 't-a']]);
+    expect(page.told.refused).toEqual([2, 2]);
+  });
+
+  it('[5th round] with a page session the token is that session\'s: read with the generation as each write goes out, never the sign-in answer\'s', async () => {
+    const page = pageSession({ generation: 1, csrf: 't1' });
+    const signedIn = { userId: USER, deviceId: 'web-1', csrfToken: 'csrf-signin', sessionEpoch: '1', expiresAt: '2026-10-27T00:00:00Z' };
+    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/web' ? { status: 201, body: signedIn } : { body: participation }));
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
+    await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-9');
+    // A sign-in made here: until the session has asked the cookie whose it is, a write still carries the old session's token
+    // (the server refuses it) — never the new session's under the old account's page.
+    expect((await api.signIn('id-token')).ok).toBe(true);
+    await api.revokeConsent(ALARM, { type: 'SNOOZE' }, 'revoke-key-10');
+    page.at.generation = 2;
+    page.at.csrf = 't2';
+    await api.revokeConsent(ALARM, { type: 'BOTH' }, 'revoke-key-11');
+    page.at.csrf = null; // no session: no token
+    await api.revokeConsent(ALARM, { type: 'BOTH' }, 'revoke-key-12');
+    expect(seen.filter((r) => r.path.endsWith('/consents/revoke')).map((r) => r.headers['X-CSRF-Token'])).toEqual(['t1', 't1', 't2', undefined]);
+    expect(seen.some((r) => r.path === '/sessions/csrf')).toBe(false);
+  });
+
+  it('[Codex H1] names the account a write is for on the request and on its repeat; another account’s session is 409 (a client on its own)', async () => {
     // The browser's cookie becomes another account's after the page asked: the old CSRF token is refused, the renewed one is the
     // other account's — the repeat still names the first, and the server (faked) makes nothing.
     let who = 'ann';
@@ -133,21 +207,6 @@ describe('ApiClient', () => {
     // Without it the request is as before (no header).
     await api.createAlarm(body, 'new-key-1');
     expect(seen.at(-1)?.headers['X-Expected-User']).toBeUndefined();
-  });
-
-  it('after a re-login fetches the new session’s CSRF token before repeating (review alt2 5)', async () => {
-    // The server: the old session expired; after the re-login only the new session's token is accepted.
-    let session = 'old';
-    const { fetcher, seen } = fakeFetch((r) => {
-      if (r.path === '/sessions/csrf') return { body: { csrfToken: `csrf-${session}` } };
-      if (session === 'old') return { status: 401, body: error('SESSION_EXPIRED') };
-      return r.headers['X-CSRF-Token'] === 'csrf-new' ? { body: participation } : { status: 403, body: error('CSRF_REQUIRED') };
-    });
-    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { session = 'new'; return true; } });
-    expect(await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'revoke-key-7')).toMatchObject({ ok: true });
-    const posts = seen.filter((r) => r.method === 'POST');
-    expect(posts.map((r) => r.headers['Idempotency-Key'])).toEqual(['revoke-key-7', 'revoke-key-7']);
-    expect(posts.at(-1)?.headers['X-CSRF-Token']).toBe('csrf-new');
   });
 
   it('sets participation with PUT, the whole body, CSRF and the key; a 409 brings the server’s participation (W4, D6)', async () => {
@@ -206,15 +265,14 @@ describe('ApiClient', () => {
     expect(seen.at(-1)).toMatchObject({ method: 'DELETE', path: '/groups/g-1/members/me', query: { archive: 'true' } });
   });
 
-  it('W5: a rights 401 (REAUTH_REQUIRED, REAUTH_STALE) is answered by a recent sign-in, never by signing in again', async () => {
-    let relogins = 0;
-    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } }
-      : r.path === '/sessions/reauth' ? { status: 401, body: error('REAUTH_STALE') } : { status: 401, body: error('REAUTH_REQUIRED') }));
-    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
+  it('W5: a rights 401 (REAUTH_REQUIRED, REAUTH_STALE) is answered by a recent sign-in, never news of the session', async () => {
+    const page = pageSession();
+    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/reauth' ? { status: 401, body: error('REAUTH_STALE') } : { status: 401, body: error('REAUTH_REQUIRED') }));
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
     expect(await api.requestExport('export-key-1')).toMatchObject({ ok: false, status: 401, kind: 'REAUTH', code: 'REAUTH_REQUIRED' });
     expect(await api.reauth('id-token')).toMatchObject({ ok: false, status: 401, code: 'REAUTH_STALE' });
     expect(await api.requestDeletion({ confirm: true }, 'delete-key-1')).toMatchObject({ ok: false, code: 'REAUTH_REQUIRED' });
-    expect(relogins).toBe(0);
+    expect(page.told.unauthorized).toEqual([]);
     expect(seen.filter((r) => r.method === 'POST').map((r) => r.path)).toEqual(['/account/export', '/sessions/reauth', '/account/deletion']);
   });
 
@@ -239,58 +297,56 @@ describe('ApiClient', () => {
   });
 
   it('W5: deletion status carries the one-time status token, and a 401/404 there is the answer', async () => {
-    let relogins = 0;
+    const page = pageSession();
     const { fetcher, seen } = fakeFetch((r) => (r.headers['X-Deletion-Token'] === 'st-1'
       ? { body: { jobId: 'j-9', status: 'PENDING', requestedAt: '2026-10-20T00:00:00Z', steps: ['REVOKED'] } } : { status: 404, body: error('NOT_FOUND') }));
-    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
     expect(await api.deletionStatus('j-9', 'st-1')).toMatchObject({ ok: true, value: { steps: ['REVOKED'] } });
     expect(await api.deletionStatus('j-9', 'wrong')).toMatchObject({ ok: false, status: 404 });
     expect(seen.map((r) => r.path)).toEqual(['/account/deletion/j-9', '/account/deletion/j-9']);
-    expect(relogins).toBe(0);
+    expect(page.told.unauthorized).toEqual([]);
   });
 
-  it('W5 review L2: /sessions/reauth answered 401 UNAUTHENTICATED (the session ended) goes to the session re-login; REAUTH_STALE does not', async () => {
-    let relogins = 0;
+  it('W5 review L2: /sessions/reauth answered 401 UNAUTHENTICATED (the session ended) goes to the session; REAUTH_STALE does not', async () => {
+    const page = pageSession();
     let code = 'UNAUTHENTICATED';
-    const { fetcher, seen } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } }
-      : relogins > 0 && code === 'UNAUTHENTICATED' ? { body: { validUntil: '2026-10-20T00:10:00Z' } } : { status: 401, body: error(code) }));
-    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
-    expect(await api.reauth('id-token')).toMatchObject({ ok: true });
-    expect(relogins).toBe(1);
-    expect(seen.filter((r) => r.path === '/sessions/reauth')).toHaveLength(2);
+    const { fetcher, seen } = fakeFetch(() => ({ status: 401, body: error(code) }));
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
+    expect(await api.reauth('id-token')).toMatchObject({ ok: false, status: 401, code: 'UNAUTHENTICATED' });
+    expect(page.told.unauthorized).toHaveLength(1);
+    expect(seen.filter((r) => r.path === '/sessions/reauth'), 'not sent again').toHaveLength(1);
     code = 'REAUTH_STALE';
     expect(await api.reauth('id-token')).toMatchObject({ ok: false, code: 'REAUTH_STALE' });
-    expect(relogins).toBe(1);
+    expect(page.told.unauthorized).toHaveLength(1);
   });
 
-  it('web sign-up: enroll without CSRF (no session yet); its 401 is the answer, never a re-login (Kotlin LarmuApi.enroll)', async () => {
-    let relogins = 0;
+  it('web sign-up: enroll without CSRF (no session yet); its 401 is the answer, never news of a session (Kotlin LarmuApi.enroll)', async () => {
+    const page = pageSession();
     const { fetcher, seen } = fakeFetch((r) => (r.path === '/account/enroll' ? { status: 401, body: error('INVALID_ID_TOKEN') } : { body: { csrfToken: 'c' } }));
-    const api = new ApiClient({ fetch: fetcher, reauthenticate: async () => { relogins++; return true; } });
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
     const body = { idToken: 't', termsVersion: 'draft-2026-10', privacyVersion: 'draft-2026-10',
       displayName: '지민', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23' as const };
     expect(await api.enroll(body)).toMatchObject({ ok: false, status: 401, code: 'INVALID_ID_TOKEN' });
     expect(seen.map((r) => `${r.method} ${r.path}`)).toEqual(['POST /account/enroll']);
     expect(seen[0].body).toEqual(body);
     expect(seen[0].headers['X-CSRF-Token']).toBeUndefined();
-    expect(relogins).toBe(0);
+    expect(page.told.unauthorized).toEqual([]);
   });
 
-  it('a 401 hands its body to the re-login hook (S1-d: SESSION_REVOKED with a reason is not signed in again by the session)', async () => {
-    const bodies: unknown[] = [];
+  it('a 401 hands its body to the session (S1-d: SESSION_REVOKED with its reason)', async () => {
+    const page = pageSession({ generation: 3 });
     const { fetcher } = fakeFetch(() => ({ status: 401, body: { ...error('SESSION_REVOKED'), reason: 'REPLACED_BY_NEW_WEB_SESSION' } }));
-    const api = new ApiClient({ fetch: fetcher, reauthenticate: async (e) => { bodies.push(e); return false; } });
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
     await api.profile();
-    expect(bodies).toEqual([expect.objectContaining({ code: 'SESSION_REVOKED', reason: 'REPLACED_BY_NEW_WEB_SESSION' })]);
+    expect(page.told.unauthorized).toEqual([{ code: 'SESSION_REVOKED', reason: 'REPLACED_BY_NEW_WEB_SESSION', generation: 3 }]);
   });
 
-  it('S1-d: /sessions/reauth answered 401 SESSION_REVOKED (the session was replaced) goes to the session hook too', async () => {
-    const bodies: unknown[] = [];
-    const { fetcher } = fakeFetch((r) => (r.path === '/sessions/csrf' ? { body: { csrfToken: 'c' } }
-      : { status: 401, body: { ...error('SESSION_REVOKED'), reason: 'REPLACED_BY_NEW_WEB_SESSION' } }));
-    const api = new ApiClient({ fetch: fetcher, reauthenticate: async (e) => { bodies.push(e); return false; } });
+  it('S1-d: /sessions/reauth answered 401 SESSION_REVOKED (the session was replaced) goes to the session too', async () => {
+    const page = pageSession();
+    const { fetcher } = fakeFetch(() => ({ status: 401, body: { ...error('SESSION_REVOKED'), reason: 'REPLACED_BY_NEW_WEB_SESSION' } }));
+    const api = new ApiClient({ fetch: fetcher, session: page.session });
     await api.reauth('id-token');
-    expect(bodies).toHaveLength(1);
+    expect(page.told.unauthorized).toHaveLength(1);
   });
 });
 
@@ -329,42 +385,15 @@ describe('Access login redirect when checking the session (step 6 review)', () =
   });
 });
 
-describe('the session\'s order on requests (Codex H2, 4th round)', () => {
-  it('a 401 reaches the re-login hook with what the session clock said as its request went out — after a CSRF token it had to fetch first', async () => {
-    let turn = 5;
-    const sents: number[] = [];
-    let signedIn = false;
-    const { fetcher, seen } = fakeFetch((r) => {
-      if (r.path === '/sessions/csrf') { turn = 7; return { body: { csrfToken: 'c' } }; } // something asked the cookie meanwhile
-      return signedIn ? { body: participation } : { status: 401, body: error('UNAUTHENTICATED') };
-    });
-    const api = new ApiClient({ fetch: fetcher, sessionClock: () => turn, reauthenticate: async (_error, sent) => { sents.push(sent); turn = 9; signedIn = true; return true; } });
-    expect((await api.revokeConsent(ALARM, { type: 'DISMISS' }, 'clock-key-1')).ok).toBe(true);
-    expect(sents, 'read when the write itself went out, not before its token was fetched').toEqual([7]);
-    expect(seen.filter((r) => r.method === 'POST')).toHaveLength(2);
-    // A read: no token to fetch. Its repeat is a request of its own (told 401 again, it is not signed in again a second time).
-    signedIn = false;
-    turn = 11;
-    const again: number[] = [];
-    const reads = new ApiClient({ fetch: fetcher, sessionClock: () => turn, reauthenticate: async (_error, sent) => { again.push(sent); turn = 12; return true; } });
-    expect(await reads.profile()).toMatchObject({ ok: false, status: 401 });
-    expect(again).toEqual([11]);
-  });
-
-  it('without a session clock the hook is told 0, and works as before', async () => {
-    const sents: number[] = [];
-    const { fetcher } = fakeFetch(() => ({ status: 401, body: error('UNAUTHENTICATED') }));
-    const api = new ApiClient({ fetch: fetcher, reauthenticate: async (_error, sent) => { sents.push(sent); return false; } });
-    await api.profile();
-    expect(sents).toEqual([0]);
-  });
-
-  it('csrfAnswer: the token kept and `in`; the API\'s own 401 with its body (why); nothing that tells otherwise — csrfSession is its word', async () => {
+describe('asking the cookie (Codex H2, 4th round)', () => {
+  it('csrfAnswer: `in` with the token, handed over and not kept; the API\'s own 401 with its body (why); nothing that tells otherwise — csrfSession is its word', async () => {
     let answer: Parameters<typeof fakeFetch>[0] = () => ({ body: { csrfToken: 'c-1' } });
     const { fetcher } = fakeFetch((r) => answer(r));
     const api = new ApiClient({ fetch: fetcher });
-    expect(await api.csrfAnswer()).toEqual({ session: 'in' });
-    expect((api as unknown as { csrfToken: string }).csrfToken).toBe('c-1');
+    expect(await api.csrfAnswer()).toEqual({ session: 'in', csrf: 'c-1' });
+    expect((api as unknown as { csrfToken: string | null }).csrfToken, 'a late answer cannot put an older session\'s token over a newer one\'s').toBeNull();
+    expect(await api.refreshCsrf(), 'a client on its own keeps the one it fetches').toBe(true);
+    expect((api as unknown as { csrfToken: string | null }).csrfToken).toBe('c-1');
     answer = () => ({ status: 401, body: { ...error('SESSION_REVOKED'), reason: 'DEVICE_REMOVED' } });
     expect(await api.csrfAnswer()).toEqual({ session: 'out', error: expect.objectContaining({ code: 'SESSION_REVOKED', reason: 'DEVICE_REMOVED' }) });
     expect(await api.csrfSession()).toBe('out');

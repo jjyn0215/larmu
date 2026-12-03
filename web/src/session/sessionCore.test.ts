@@ -12,7 +12,8 @@ import { sessionHint, sessionHintRecord, setSessionHint } from './sessionHint';
  */
 const A = profileOf(USER_ID, '지민') as Profile;
 const B = profileOf(OTHER_USER, '태오') as Profile;
-const IN = (profile: Profile): SessionAnswer => ({ session: 'in', profile });
+/** A session of [profile]'s account; [csrf]: which one (the server's token for it). */
+const IN = (profile: Profile, csrf = `csrf-${profile.userId}`): SessionAnswer => ({ session: 'in', profile, csrf });
 const OUT: SessionAnswer = { session: 'out', error: { code: 'UNAUTHENTICATED', messageKey: 'error.UNAUTHENTICATED', requestId: 'r' } as ApiErrorBody };
 const UNKNOWN: SessionAnswer = { session: 'unknown' };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -238,66 +239,114 @@ describe('SessionCore: “no session” against a sign-in learned after the ques
   });
 });
 
-describe('SessionCore.since: an answer whose request went out at a known place in the order (a 401)', () => {
-  it('nothing asked since: the cookie is asked, once for every such answer', async () => {
+describe('SessionCore.fresh: a sign that just arrived (a 401, a refused token, “revoked”) asks the cookie anew', () => {
+  it('the question goes out after the call, and every sign that arrived before it goes shares it', async () => {
     const c = cookie();
     void c.core.ask();
     await c.answer(0, IN(A));
-    const sent = c.core.turn; // two requests go out…
-    const first = c.core.since(sent); // …and both are told 401
-    const second = c.core.since(sent);
-    expect(c.questions).toHaveLength(2);
+    const first = c.core.fresh(); // two requests are told 401…
+    const second = c.core.fresh();
+    expect(c.questions, 'not sent yet').toHaveLength(1);
+    await tick();
+    expect(c.questions, '…and share one question').toHaveLength(2);
     await c.answer(1, OUT);
     expect(await first).toBe(await second);
     expect(c.core.said).toBe(OUT);
   });
 
-  it('asked and answered since: no question — what the cookie said then stands (a session: the 401 is old news)', async () => {
+  it('[5th round] an answer from before the sign is never taken for news of it — answered just before: asked again', async () => {
     const c = cookie();
     void c.core.ask();
     await c.answer(0, IN(A));
-    const sent = c.core.turn;
-    void c.core.ask(); // another tab's sign-in was heard after the request went out
+    void c.core.ask(); // the tab was looked at: a session, a moment before it ran out…
     await c.answer(1, IN(A));
-    expect((await c.core.since(sent)).status).toBe('signedIn');
-    expect(c.core.said?.session).toBe('in');
-    expect(c.questions).toHaveLength(2);
-  });
-
-  it('a question asked since is still out: its answer is waited for', async () => {
-    const c = cookie();
-    void c.core.ask();
-    await c.answer(0, IN(A));
-    const sent = c.core.turn;
-    void c.core.ask();
-    const waiting = c.core.since(sent);
-    expect(c.questions).toHaveLength(2);
-    await c.answer(1, IN(B));
-    expect(await waiting).toEqual({ status: 'signedIn', profile: B });
-  });
-
-  it('a question out that was asked BEFORE the request went: not enough — asked again', async () => {
-    const c = cookie();
-    void c.core.ask();
-    await c.answer(0, IN(A));
-    void c.core.ask(); // out…
-    const sent = c.core.turn; // …when the request goes
-    const waiting = c.core.since(sent);
-    expect(c.questions).toHaveLength(3);
-    await c.answer(1, IN(A)); // dropped: a newer question is out
+    const waiting = c.core.fresh(); // …and a request is told 401
+    await tick();
+    expect(c.questions, 'what was said before the 401 does not answer it').toHaveLength(3);
     await c.answer(2, OUT);
     await waiting;
     expect(c.core.said).toBe(OUT);
   });
 
-  it('ended since: nothing asked', async () => {
+  it('[5th round] a question already out when the sign arrives is not enough either: asked again, and that answer is the one followed', async () => {
     const c = cookie();
     void c.core.ask();
     await c.answer(0, IN(A));
-    const sent = c.core.turn;
+    void c.core.ask(); // out…
+    const waiting = c.core.fresh(); // …when the 401 arrives
+    await tick();
+    expect(c.questions).toHaveLength(3);
+    await c.answer(1, IN(A)); // dropped: a newer question is out
+    expect(c.core.asking).toBe(true);
+    await c.answer(2, OUT);
+    await waiting;
+    expect(c.core.said).toBe(OUT);
+  });
+
+  it('a sign that arrives after the question went out asks once more', async () => {
+    const c = cookie();
+    void c.core.ask();
+    await c.answer(0, IN(A));
+    void c.core.fresh();
+    await tick();
+    void c.core.fresh();
+    await tick();
+    expect(c.questions).toHaveLength(3);
+  });
+});
+
+describe('SessionCore: the session\'s generations', () => {
+  it('a new one for each session this tab has not known: the first, the same account\'s under another token, another account\'s — and at an end', async () => {
+    const c = cookie();
+    expect([c.core.generation, c.core.csrf, c.core.accountOf(0)]).toEqual([0, null, null]);
+    void c.core.ask();
+    await c.answer(0, IN(A, 't1'));
+    expect([c.core.generation, c.core.csrf]).toEqual([1, 't1']);
+    const state = c.core.state;
+    void c.core.ask();
+    await c.answer(1, IN(A, 't1')); // the same session: nothing new
+    expect([c.core.generation, c.core.csrf]).toEqual([1, 't1']);
+    void c.core.ask();
+    await c.answer(2, IN(A, 't2')); // signed in again elsewhere as the same account: another session
+    expect([c.core.generation, c.core.csrf]).toEqual([2, 't2']);
+    expect(c.core.state, 'the same account: the pages keep what they made of it').toBe(state);
+    void c.core.ask();
+    await c.answer(3, IN(B, 't3'));
+    expect([c.core.generation, c.core.csrf]).toEqual([3, 't3']);
     c.core.end({ told: true });
-    expect((await c.core.since(sent)).status).toBe('leaving');
-    expect(c.questions).toHaveLength(1);
+    expect([c.core.generation, c.core.csrf]).toEqual([4, null]);
+    expect([0, 1, 2, 3, 4, 5].map((g) => c.core.accountOf(g))).toEqual([null, USER_ID, USER_ID, OTHER_USER, null, undefined]);
+  });
+
+  it('“no session”, or nothing that tells, while signed in: the generation and its token stay — the page decides, and ends it', async () => {
+    const c = cookie();
+    void c.core.ask();
+    await c.answer(0, IN(A, 't1'));
+    void c.core.ask();
+    await c.answer(1, OUT);
+    expect([c.core.generation, c.core.csrf, c.core.state.status]).toEqual([1, 't1', 'signedIn']);
+    void c.core.ask();
+    await c.answer(2, UNKNOWN);
+    expect([c.core.generation, c.core.csrf, c.core.state.status]).toEqual([1, 't1', 'signedIn']);
+  });
+
+  it('an answer that is dropped (asked again since) begins nothing: its token is never the session\'s', async () => {
+    const c = cookie();
+    void c.core.ask();
+    void c.core.ask();
+    await c.answer(1, IN(B, 'tb'));
+    await c.answer(0, IN(A, 'ta')); // the older question's, late
+    expect([c.core.generation, c.core.csrf, c.core.accountOf(1)]).toEqual([1, 'tb', OTHER_USER]);
+  });
+
+  it('signed in again after an end: a generation of its own, with the new session\'s token', async () => {
+    const c = cookie();
+    void c.core.ask();
+    await c.answer(0, IN(A, 't1'));
+    c.core.end({ told: true });
+    void c.core.ask();
+    await c.answer(1, IN(A, 't1b'));
+    expect([c.core.generation, c.core.csrf]).toEqual([3, 't1b']);
   });
 });
 
@@ -334,8 +383,8 @@ describe('askCookie: the one question', () => {
   const error = (code: string, reason?: string) => ({ code, messageKey: `error.${code}`, requestId: 'r', ...(reason ? { reason } : {}) }) as ApiErrorBody;
 
   it('the token, then whose: a session', async () => {
-    const r = reads({ session: 'in' }, { ok: true, value: A, status: 200, replayed: false });
-    expect(await askCookie(r)).toEqual({ session: 'in', profile: A });
+    const r = reads({ session: 'in', csrf: 't1' }, { ok: true, value: A, status: 200, replayed: false });
+    expect(await askCookie(r), 'the token is the one read before the profile').toEqual({ session: 'in', profile: A, csrf: 't1' });
     expect(r.asked).toEqual(['csrf', 'profile relogin=false']);
   });
 
@@ -348,10 +397,10 @@ describe('askCookie: the one question', () => {
 
   it('the profile\'s own 401 is “no session” too (it ended in between); anything else there says nothing', async () => {
     const gone = error('SESSION_REVOKED', 'DEVICE_REMOVED');
-    expect(await askCookie(reads({ session: 'in' }, { ok: false, status: 401, kind: 'REAUTH', code: 'SESSION_REVOKED', error: gone })))
+    expect(await askCookie(reads({ session: 'in', csrf: 't1' }, { ok: false, status: 401, kind: 'REAUTH', code: 'SESSION_REVOKED', error: gone })))
       .toEqual({ session: 'out', error: gone });
-    expect(await askCookie(reads({ session: 'in' }, { ok: false, status: 401, kind: 'REAUTH', code: 'HTTP_401' }))).toEqual({ session: 'unknown' });
-    expect(await askCookie(reads({ session: 'in' }, { ok: false, status: null, kind: 'BACKOFF', code: 'NO_ANSWER' }))).toEqual({ session: 'unknown' });
-    expect(await askCookie(reads({ session: 'in' }, { ok: false, status: 503, kind: 'BACKOFF', code: 'UNAVAILABLE', error: error('UNAVAILABLE') }))).toEqual({ session: 'unknown' });
+    expect(await askCookie(reads({ session: 'in', csrf: 't1' }, { ok: false, status: 401, kind: 'REAUTH', code: 'HTTP_401' }))).toEqual({ session: 'unknown' });
+    expect(await askCookie(reads({ session: 'in', csrf: 't1' }, { ok: false, status: null, kind: 'BACKOFF', code: 'NO_ANSWER' }))).toEqual({ session: 'unknown' });
+    expect(await askCookie(reads({ session: 'in', csrf: 't1' }, { ok: false, status: 503, kind: 'BACKOFF', code: 'UNAVAILABLE', error: error('UNAVAILABLE') }))).toEqual({ session: 'unknown' });
   });
 });

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { useRef } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { newIdempotencyKey, REQUEST_TIMEOUT_MS } from '../api';
+import { newIdempotencyKey, REQUEST_TIMEOUT_MS, UNSAID_401 } from '../api';
+import { heldInviteToken, holdInviteToken } from '../groups/inviteToken';
 import { translate } from '../i18n/strings';
 import type { ChannelLike } from '../ringing/leader';
 import { backend, errorBody, leftTo, OTHER_USER, pressSignOut, renderApp, tokens, USER_ID } from '../test/backend';
@@ -16,6 +18,10 @@ import { useSession, type SessionMessage } from './SessionProvider';
  * what the server said when it was ASKED), lets something newer happen, then lets the old answer through.
  * The first two groups are the orders the third review still found; the rest pin the earlier rounds' and what the one order
  * (sessionCore.ts) rules out besides. The landing's own orders are in site/signedIn.test.ts.
+ *
+ * 5th round (the fourth review's H, M, M — each marked below): a request is about the session it went out in (its generation),
+ * nothing is sent again after a 401, only the cookie's own “no session” — asked after the sign arrived — ends a signed-in page,
+ * and a question without an answer changes nothing.
  */
 const T = (key: Parameters<typeof translate>[1]) => translate('ko', key);
 const admin = () => screen.findByRole('navigation', { name: '관리 메뉴' });
@@ -27,19 +33,21 @@ const settle = () => act(async () => { await tick(); });
 
 /**
  * The fake server behind a gate: a request [hold] picks is answered as the server stands when it is asked, and delivered when
- * the test lets it go ([n]: which request to that path this is, from 1).
+ * the test lets it go ([n]: which request to that path this is, from 1). [slow]: the request itself is slow — it reaches the
+ * server only when the test lets it go, and is answered as the server stands then.
  */
-function gated(b: ReturnType<typeof backend>, hold: (path: string, n: number, method: string) => boolean) {
+function gated(b: ReturnType<typeof backend>, hold: (path: string, n: number, method: string) => boolean, o: { slow?: boolean } = {}) {
   const held: { path: string; go(): Promise<void> }[] = [];
   const counts = new Map<string, number>();
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), 'https://larmu.test').pathname.replace(/^\/api\/v1/, '');
     const n = (counts.get(path) ?? 0) + 1;
     counts.set(path, n);
+    const wait = () => new Promise<void>((open) => { held.push({ path, go: () => act(async () => { open(); await tick(); }) }); });
+    const picked = hold(path, n, init?.method ?? 'GET');
+    if (picked && o.slow) await wait();
     const answer = b.fetcher(input, init);
-    if (hold(path, n, init?.method ?? 'GET')) {
-      await new Promise<void>((open) => { held.push({ path, go: () => act(async () => { open(); await tick(); }) }); });
-    }
+    if (picked && !o.slow) await wait();
     return answer;
   }) as typeof fetch;
   return { fetcher, held };
@@ -74,25 +82,39 @@ const participation = {
   snoozeScope: 'SELF_DEVICES', allowRemoteDismiss: false, allowRemoteSnooze: false, dismissConsentEpoch: '2', snoozeConsentEpoch: '1',
 };
 const WRITE = '/alarms/7c9e6679-7425-40de-944b-e07fc1f90ae7/consents/revoke';
-function Page({ done }: { done: { ok?: boolean; code?: string } }) {
-  const { api, state, sessionEnded } = useSession();
+type Done = { ok?: boolean; code?: string; kind?: string };
+/**
+ * A page of the signed-in account: one write, and an event stream — opened in the session's generation of when the page first
+ * showed, as the ring scheduler's is (scheduler.ts `listen`) — that the test has say “revoked”.
+ */
+function Page({ done }: { done: Done }) {
+  const { api, state, sessionEnded, sessionGeneration } = useSession();
+  const opened = useRef<number | null>(null);
   if (state.status !== 'signedIn') return null;
+  opened.current ??= sessionGeneration();
   return (
     <>
       <button type="button" onClick={async () => {
         const r = await api.revokeConsent('7c9e6679-7425-40de-944b-e07fc1f90ae7', { type: 'DISMISS' }, writeKey);
         done.ok = r.ok;
         done.code = r.ok ? undefined : r.code;
+        done.kind = r.ok ? undefined : r.kind;
       }}>write</button>
-      <button type="button" onClick={() => sessionEnded('REPLACED_BY_NEW_WEB_SESSION')}>stream says replaced</button>
+      <button type="button" onClick={() => sessionEnded(opened.current!)}>stream says revoked</button>
     </>
   );
 }
-/** The write is answered while signed in; everything is 401 (the cookie's answer too) while not. */
+/**
+ * The write is answered while signed in — with the session's own CSRF token only, as the server does (403 CSRF_REQUIRED for
+ * another's); everything is 401 (the cookie's answer too) while not.
+ */
 const withWrites = (o: Parameters<typeof backend>[0] = {}) => {
-  const b = backend({ ...o, handle: (s) => o.handle?.(s) ?? (s.path === WRITE && b.state.signedIn ? { body: participation } : undefined) });
+  const b = backend({ ...o, handle: (s) => o.handle?.(s) ?? (s.path !== WRITE || !b.state.signedIn ? undefined
+    : s.headers['X-CSRF-Token'] === `csrf-${b.state.session}` ? { body: participation } : { status: 403, body: errorBody('CSRF_REQUIRED') }) });
   return b;
 };
+const writes = (b: ReturnType<typeof backend>) => b.seen.filter((r) => r.path === WRITE);
+const pressWrite = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); await tick(); });
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -257,33 +279,120 @@ describe('[earlier rounds] the orders fixed before stay fixed', () => {
 
 });
 
-describe('a 401 is about the session its request carried', () => {
+describe('a 401 is about the session its request went out in — and nothing is sent again after it', () => {
   it.each([
-    ['this tab already followed the sign-in', true],
-    ['this tab has not heard of it yet', false],
-  ])('a request\'s 401 older than another tab\'s new sign-in (%s): no “sign in again”, it repeats once in the session the browser has now', async (_name, heard) => {
-    const done: { ok?: boolean; code?: string } = {};
+    ['this tab already followed the sign-in: old news, the cookie is not even asked', true],
+    ['this tab has not heard of it yet: the cookie, asked anew, has a session', false],
+  ])('a request\'s 401 older than another tab\'s new sign-in (%s) — no “sign in again”, nothing ends, and the write is not done in the new session', async (_name, heard) => {
+    const done: Done = {};
     const b = withWrites();
     const g = gated(b, (path, n) => path === WRITE && n === 1);
     const t = tabs();
     renderApp({ fetcher: g.fetcher, sessionChannel: t.factory, children: <Page done={done} /> });
     await admin();
     b.state.signedIn = false; // the session ran out
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); await tick(); });
+    await pressWrite();
     expect(g.held).toHaveLength(1); // 401, on its way
-    b.state.signedIn = true; // another tab signed in again
+    b.state.signedIn = true; // another tab signed in again: a new session
     if (heard) await t.say({ type: 'signedIn', userId: USER_ID });
+    const before = asked(b, '/sessions/csrf');
     await g.held[0].go();
-    await waitFor(() => expect(done.ok).toBe(true));
+    await waitFor(() => expect(done.ok).toBe(false));
+    await settle();
     expect(screen.queryByRole('dialog')).toBeNull();
-    const writes = b.seen.filter((r) => r.path === WRITE);
-    expect(writes.map((w) => w.headers['Idempotency-Key'])).toEqual([writeKey, writeKey]);
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
     expect(leftTo).toEqual([]);
+    expect(asked(b, '/sessions/csrf') - before).toBe(heard ? 0 : 1);
+    expect(writes(b), 'not sent again').toHaveLength(1);
+    // Nobody else says so: the failure is the page's to show (not REAUTH, which the pages leave to the session's dialog).
+    expect([done.code, done.kind]).toEqual(['UNAUTHENTICATED', UNSAID_401]);
+    // Pressed again, it is made in the session the browser has now.
+    await pressWrite();
+    await waitFor(() => expect(done.ok).toBe(true));
+    expect(writes(b).map((w) => [w.headers['Idempotency-Key'], w.headers['X-CSRF-Token']])).toEqual([[writeKey, 'csrf-1'], [writeKey, 'csrf-2']]);
+  });
+
+  // [4th review H] The write of account A, told 401 after the tab took up another tab's sign-in as B: the 401 used to be read as
+  // B's (the account was looked up when it arrived), the cookie “had a session of the same account”, and A's write went out again
+  // with B's CSRF token.
+  it.each([
+    ['the tab follows B before the 401 arrives', true],
+    ['the 401 arrives first: the cookie, asked anew, is B\'s', false],
+  ])('[H] account A\'s write told 401 late, the browser now B\'s (%s): never sent again — not as B — and B\'s session is not touched', async (_name, followed) => {
+    const done: Done = {};
+    const b = withWrites();
+    const g = gated(b, (path, n) => path === WRITE && n === 1);
+    const t = tabs();
+    renderApp({ fetcher: g.fetcher, sessionChannel: t.factory, children: <Page done={done} /> });
+    await screen.findByText('지민');
+    b.state.signedIn = false; // A's session ended…
+    await pressWrite();
+    expect(g.held).toHaveLength(1); // …and its write is told so, slowly
+    b.state.userId = OTHER_USER; // meanwhile another tab signs in as B
+    b.state.signedIn = true;
+    if (followed) {
+      await t.say({ type: 'signedIn', userId: OTHER_USER });
+      expect(await screen.findByText('태오')).toBeTruthy();
+    }
+    const before = asked(b, '/sessions/csrf');
+    await g.held[0].go();
+    await waitFor(() => expect(done.ok).toBe(false));
+    expect(await screen.findByText('태오')).toBeTruthy();
+    await settle();
+    expect(writes(b), 'A\'s write is not made in B\'s session').toHaveLength(1);
+    expect(writes(b)[0].headers['X-CSRF-Token']).toBe('csrf-1');
+    expect(asked(b, '/sessions/csrf') - before, followed ? 'old news: not even asked' : 'asked once').toBe(followed ? 0 : 1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(leftTo).toEqual([]);
+    expect(sessionHint()).toBe('in');
+    expect(done.kind, 'the page that asked is A\'s and gone: nothing to say').toBe('REAUTH');
+  });
+
+  it('[H] account A\'s write refused for its CSRF token — the cookie is B\'s by then: B\'s token is never fetched for it, and it is not sent again', async () => {
+    const done: Done = {};
+    const b = withWrites();
+    renderApp({ fetcher: b.fetcher, children: <Page done={done} /> });
+    await screen.findByText('지민');
+    b.state.userId = OTHER_USER; // another tab signed in as B, and this one has not heard
+    await pressWrite();
+    await waitFor(() => expect(done.ok).toBe(false));
+    expect(done.code).toBe('CSRF_REQUIRED');
+    expect(await screen.findByText('태오'), 'the cookie was asked: the tab is B\'s now').toBeTruthy();
+    await settle();
+    expect(writes(b).map((w) => w.headers['X-CSRF-Token']), 'once, with A\'s token — which B\'s session refuses').toEqual(['csrf-1']);
+  });
+
+  it('a refused CSRF token while the cookie still holds the same session: once more, the same key (the one repeat there is)', async () => {
+    const done: Done = {};
+    let refuse = true;
+    const b = withWrites({ handle: (s) => (s.path === WRITE && refuse ? ((refuse = false), { status: 403, body: errorBody('CSRF_REQUIRED') }) : undefined) });
+    renderApp({ fetcher: b.fetcher, children: <Page done={done} /> });
+    await admin();
+    await pressWrite();
+    await waitFor(() => expect(done.ok).toBe(true));
+    expect(writes(b).map((w) => [w.headers['Idempotency-Key'], w.headers['X-CSRF-Token']])).toEqual([[writeKey, 'csrf-1'], [writeKey, 'csrf-1']]);
+  });
+
+  it('a refused CSRF token and the same account signed in again elsewhere (another session): not sent again there — the next press is', async () => {
+    const done: Done = {};
+    const b = withWrites();
+    renderApp({ fetcher: b.fetcher, children: <Page done={done} /> });
+    await admin();
+    b.state.signedIn = false;
+    b.state.signedIn = true; // the same account, a new session — and this tab has not heard
+    await pressWrite();
+    await waitFor(() => expect(done.ok).toBe(false));
+    expect([done.code, writes(b).length]).toEqual(['CSRF_REQUIRED', 1]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await pressWrite(); // the cookie was asked: this tab works in the new session now
+    await waitFor(() => expect(done.ok).toBe(true));
+    expect(writes(b).map((w) => w.headers['X-CSRF-Token'])).toEqual(['csrf-1', 'csrf-2']);
   });
 
   it('“replaced by another browser”, said of a session this browser no longer uses: no dialog, no landing, nothing forgotten, no tab told', async () => {
     localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
-    const done: { ok?: boolean; code?: string } = {};
+    const done: Done = {};
     let replaced = false;
     const b = withWrites({ handle: (s) => (replaced && s.path === WRITE ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
     const g = gated(b, (path, n) => path === WRITE && n === 1);
@@ -291,11 +400,14 @@ describe('a 401 is about the session its request carried', () => {
     renderApp({ fetcher: g.fetcher, sessionChannel: t.factory, children: <Page done={done} /> });
     await admin();
     replaced = true; // the old session's answer to a write already on its way…
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); await tick(); });
+    await pressWrite();
     replaced = false; // …while the cookie is the new session's (this browser's own new sign-in, another tab)
     await g.held[0].go();
-    await waitFor(() => expect(done.ok).toBe(true));
+    await waitFor(() => expect(done.ok).toBe(false));
+    await settle();
+    expect(writes(b), 'not sent again').toHaveLength(1);
     expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(leftTo).toEqual([]);
     expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBe('row-1');
     expect(t.sent).toEqual([]);
@@ -303,7 +415,7 @@ describe('a 401 is about the session its request carried', () => {
   });
 
   it('the cookie has no session either: the 401 is news — why, in one dialog (the cookie\'s own word), as before', async () => {
-    const done: { ok?: boolean; code?: string } = {};
+    const done: Done = {};
     let replaced = false;
     const b = withWrites({ handle: () => (replaced ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
     renderApp({ fetcher: b.fetcher, children: <Page done={done} /> });
@@ -312,21 +424,52 @@ describe('a 401 is about the session its request carried', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     expect(await screen.findByRole('alertdialog', { name: T('web.end.replaced') })).toBeTruthy();
     await waitFor(() => expect(done.ok).toBe(false));
-    expect(b.seen.filter((r) => r.path === WRITE), 'not repeated').toHaveLength(1);
+    expect(done.kind, 'the dialog says it').toBe('REAUTH');
+    expect(writes(b), 'not repeated').toHaveLength(1);
     expect(sessionHint()).toBe('out');
   });
 
-  it('the cookie cannot be asked (no answer): the 401 stands as it came', async () => {
-    const done: { ok?: boolean; code?: string } = {};
+  // [4th review M] A check that found the session a moment before it ran out used to answer the 401 that came after it (it was
+  // “asked since the request went out”): no dialog — and the request, sent again, was told 401 once more and given up quietly.
+  it('[M] the session runs out right after a check found it, a slow request is told 401: asked anew, “sign in again” at once — and nothing sent twice', async () => {
+    const done: Done = {};
+    const b = withWrites();
+    const g = gated(b, (path, n) => path === WRITE && n === 1, { slow: true });
+    const t = tabs();
+    renderApp({ fetcher: g.fetcher, sessionChannel: t.factory, children: <Page done={done} /> });
+    await admin();
+    await pressWrite();
+    expect(g.held).toHaveLength(1); // on its way to the server
+    await t.say({ type: 'signedIn', userId: USER_ID }); // the cookie is asked meanwhile: a session, still
+    const before = asked(b, '/sessions/csrf');
+    b.state.signedIn = false; // it runs out…
+    await g.held[0].go(); // …and the write arrives: 401
+    expect(await screen.findByRole('dialog', { name: '다시 로그인해 주세요' })).toBeTruthy();
+    await waitFor(() => expect(done.ok).toBe(false));
+    expect(asked(b, '/sessions/csrf') - before, 'the answer from before the 401 is not taken for news of it').toBe(1);
+    expect(writes(b)).toHaveLength(1);
+    expect(sessionHint()).toBe('out');
+  });
+
+  it('the cookie cannot be asked (no answer): nothing ends — the write is the page\'s failure; the next 401 asks again, and then it ends', async () => {
+    const done: Done = {};
     let down = false;
     const b = withWrites({ handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline' : undefined) });
     renderApp({ fetcher: b.fetcher, children: <Page done={done} /> });
     await admin();
     b.state.signedIn = false;
     down = true;
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
-    expect(await screen.findByRole('dialog', { name: '다시 로그인해 주세요' })).toBeTruthy();
+    await pressWrite();
+    await waitFor(() => expect(done.ok).toBe(false));
+    await settle();
+    expect(screen.queryByRole('dialog'), 'a 401 the cookie did not confirm ends nothing').toBeNull();
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+    expect(done.kind, 'said by nobody else: the page shows it').toBe(UNSAID_401);
     expect(sessionHint(), 'nothing learned about the session').toBe('in');
+    down = false;
+    await pressWrite();
+    expect(await screen.findByRole('dialog', { name: '다시 로그인해 주세요' })).toBeTruthy();
+    expect(writes(b), 'each press once').toHaveLength(2);
   });
 
   it('every 401 of requests sent before it shares one question to the cookie', async () => {
@@ -340,33 +483,65 @@ describe('a 401 is about the session its request carried', () => {
     fireEvent.click(screen.getByRole('link', { name: '기기' }));
     await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     await settle();
-    expect(b.seen.filter((r) => r.path !== '/sessions/csrf' && r.path !== '/account/profile').length).toBeGreaterThan(1);
+    const told = b.seen.filter((r) => r.path !== '/sessions/csrf' && r.path !== '/account/profile');
+    expect(told.length).toBeGreaterThan(1);
+    expect(new Set(told.map((r) => `${r.method} ${r.path}`)).size, 'each once').toBe(told.length);
     expect(asked(b, '/sessions/csrf') - before).toBe(1);
   });
+});
 
-  it('the event stream\'s “revoked” is about the session it was opened with: with a session in the cookie nothing ends; without, the cookie says why', async () => {
-    const done: { ok?: boolean; code?: string } = {};
+describe('the event stream\'s “revoked” is about the session the stream was opened in', () => {
+  it('with a session in the cookie nothing ends; without, the cookie says why', async () => {
+    const done: Done = {};
     let replaced = false;
     const b = withWrites({ handle: () => (replaced ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
     renderApp({ fetcher: b.fetcher, children: <Page done={done} /> });
     await admin();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says replaced' })); await tick(); });
+    const before = asked(b, '/sessions/csrf');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says revoked' })); await tick(); });
     await settle();
+    expect(asked(b, '/sessions/csrf') - before, 'the cookie is asked anew').toBe(1);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
     replaced = true;
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says replaced' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says revoked' })); });
     expect(await screen.findByRole('alertdialog', { name: T('web.end.replaced') })).toBeTruthy();
   });
 
-  it('the stream said why and the cookie cannot be asked: what the stream said stands', async () => {
-    const done: { ok?: boolean; code?: string } = {};
+  it('said by a stream opened in an older generation (the tab is in a newer session since): old news — the cookie is not asked', async () => {
+    const done: Done = {};
+    const b = withWrites();
+    const t = tabs();
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Page done={done} /> });
+    await admin();
+    b.state.signedIn = false;
+    b.state.signedIn = true; // signed in again in another tab: a new session, which this tab takes up
+    await t.say({ type: 'signedIn', userId: USER_ID });
+    const before = asked(b, '/sessions/csrf');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says revoked' })); await tick(); });
+    await settle();
+    expect(asked(b, '/sessions/csrf') - before).toBe(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+  });
+
+  it('the cookie cannot be asked: what the stream said is not the answer — nothing ends until the cookie says so itself', async () => {
+    const done: Done = {};
     let down = false;
-    const b = withWrites({ handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline' : undefined) });
+    let replaced = false;
+    const b = withWrites({ handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline'
+      : replaced ? { status: 401, body: errorBody('SESSION_REVOKED', { reason: 'REPLACED_BY_NEW_WEB_SESSION' }) } : undefined) });
     renderApp({ fetcher: b.fetcher, children: <Page done={done} /> });
     await admin();
     down = true;
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says replaced' })); });
+    replaced = true;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'stream says revoked' })); await tick(); });
+    await settle();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+    expect(leftTo).toEqual([]);
+    down = false; // asked again (the next 401): the cookie's own word
+    await pressWrite();
     expect(await screen.findByRole('alertdialog', { name: T('web.end.replaced') })).toBeTruthy();
   });
 });
@@ -427,19 +602,50 @@ describe('an end and a sign-in that cross', () => {
     expect(sessionHint()).toBe('in');
   });
 
-  it('another tab\'s “signed out” and the cookie cannot be asked: followed, with that tab\'s word', async () => {
+  // [4th review M] Another tab's “signed out” used to be followed after 3 s whatever the cookie said — also when it could not be
+  // asked: a signed-in page closed, and what the tab held (an invite on its way) given up, for a message alone.
+  it('[M] another tab\'s “signed out” and the cookie cannot be asked (offline): nothing changes — the page and what the tab holds stay, the band says offline; once the cookie says “no session”, followed with that tab\'s word', async () => {
+    localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
+    const done: Done = {};
     let down = false;
-    const b = backend({ handle: (s) => (down && s.path === '/sessions/csrf' ? 'offline' : undefined) });
+    const b = withWrites({ handle: (s) => (down ? 'offline' : undefined) });
     const t = tabs();
-    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory });
+    renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Page done={done} /> });
     await admin();
+    holdInviteToken('tok_ABCDEFGHIJKLMNOPQRSTUV');
     down = true;
-    await t.say({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' });
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    try {
+      await act(async () => { window.dispatchEvent(new Event('offline')); });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        await act(async () => { t.post({ type: 'signedOut', userId: USER_ID, notice: 'web.sessionReplaced' }); await vi.advanceTimersByTimeAsync(5_000); });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(leftTo).toEqual([]);
+      expect(heldInviteToken(), 'the tab keeps what it held').toBe('tok_ABCDEFGHIJKLMNOPQRSTUV');
+      expect(localStorage.getItem('larmu.ring.on.' + USER_ID)).toBe('row-1');
+      // The connection band, as for any request offline — in the stack of bands (layout/Bands BANDS `offline`), shown.
+      const band = document.querySelector<HTMLElement>('.band-slot[data-band="offline"]');
+      expect([band?.hidden, band?.textContent]).toEqual([false, T('web.conn.offlineB')]);
+      expect(t.sent).toEqual([]);
+    } finally {
+      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    }
+    // Back online, and the session did end: the next thing asked of the server is told so, the cookie agrees — followed.
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    down = false;
+    b.state.signedIn = false;
+    await pressWrite();
     expect(await screen.findByRole('alertdialog', { name: T('web.end.replaced') })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: '다시 로그인해 주세요' }), 'that tab\'s word, not “sign in again”').toBeNull();
     expect(t.sent, 'it does not echo').toEqual([]);
   });
 
-  it('another tab\'s “signed out” and the cookie\'s answer does not come: followed after 3 s, not kept signed in by a hung request', async () => {
+  it('[M] another tab\'s “signed out” and the cookie\'s answer does not come (a hung request): the page stays past 3 s and past the request\'s deadline — only an answer ends it', async () => {
     let hangs = false;
     const b = backend();
     const fetcher = ((input: RequestInfo | URL, init?: RequestInit) => (hangs && String(input).endsWith('/sessions/csrf')
@@ -448,15 +654,24 @@ describe('an end and a sign-in that cross', () => {
     const t = tabs();
     renderApp({ fetcher, sessionChannel: t.factory });
     await admin();
+    holdInviteToken('tok_ABCDEFGHIJKLMNOPQRSTUV');
     hangs = true;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      await act(async () => { t.post({ type: 'signedOut', userId: USER_ID, notice: null }); await vi.advanceTimersByTimeAsync(2_900); });
+      await act(async () => { t.post({ type: 'signedOut', userId: USER_ID, notice: null }); await vi.advanceTimersByTimeAsync(3_500); });
+      expect(screen.getByRole('navigation', { name: '관리 메뉴' }), 'no 3 s fallback').toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS); }); // the question gives up: nothing that tells
       expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
-      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(heldInviteToken()).toBe('tok_ABCDEFGHIJKLMNOPQRSTUV');
+      expect(leftTo).toEqual([]);
+      // The session did end, and the cookie can be asked again (another tab's message has it asked): followed — to the landing.
+      hangs = false;
+      b.state.signedIn = false;
+      await act(async () => { t.post({ type: 'signedOut', userId: USER_ID, notice: null }); await vi.advanceTimersByTimeAsync(0); });
       expect(screen.queryByRole('navigation', { name: '관리 메뉴' })).toBeNull();
-      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); }); // the landing waits as long again for the question the end asked again
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
       expect(leftTo).toEqual(['/']);
+      expect(heldInviteToken()).toBeNull();
     } finally {
       vi.useRealTimers();
     }

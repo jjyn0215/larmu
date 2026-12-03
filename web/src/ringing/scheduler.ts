@@ -42,8 +42,13 @@ export interface SchedulerDeps {
   /** S1-d: `/ring-plan` 403 RINGER_NOT_ENABLED — this browser's row does not ring: turned off elsewhere, or a new row after signing
    * in again (review M1; the caller tells them apart). The scheduler has stopped. */
   onRingerDisabled?(): void;
-  /** The SSE stream says the session ended, with the server's reason (S1-d `REPLACED_BY_NEW_WEB_SESSION`). */
-  onSessionRevoked?(reason: string | undefined): void;
+  /** The session's generation now (session/sessionCore.ts): noted as the event stream opens, for [onSessionRevoked]. */
+  sessionGeneration?(): number;
+  /**
+   * The SSE stream says its session ended (S1-d). [opened]: the session's generation as that stream was opened — the session
+   * asks the cookie only when that is still the tab's, and the cookie's own answer says why (the stream's reason is not used).
+   */
+  onSessionRevoked?(opened: number): void;
   /** The server's event stream said something changed (debounced, before the plan is read again): the pages may read too. */
   onServerChange?(): void;
   now?(): number;
@@ -295,14 +300,15 @@ export class RingScheduler {
   }
 
   private listen(cursor: string): void {
+    const opened = this.deps.sessionGeneration?.() ?? 0; // the stream is the session's of now
     this.events = this.deps.openEvents(cursor, {
       onEnvelope: () => {
         if (this.debounce) clearTimeout(this.debounce);
         this.debounce = setTimeout(() => { this.debounce = null; this.deps.onServerChange?.(); void this.refresh(); }, EVENTS_DEBOUNCE_MS);
       },
-      onRevoked: (reason) => {
+      onRevoked: () => {
         this.events = null;
-        if (this.deps.onSessionRevoked) this.deps.onSessionRevoked(reason);
+        if (this.deps.onSessionRevoked) this.deps.onSessionRevoked(opened);
         else void this.refresh(); // the read gets 401 and the session decides (W13)
       },
       onClosed: () => {

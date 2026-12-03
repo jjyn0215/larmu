@@ -102,21 +102,25 @@ describe('W13 the browser\'s tabs share one session', () => {
     expect(t.sent).toEqual([]); // it does not echo
   });
 
-  it('another tab signed in again as the same account: this tab\'s “sign in again” dialog closes and the write repeats in the new session', async () => {
+  it('another tab signed in again as the same account: this tab\'s “sign in again” dialog closes; the write is not sent again — the next press goes out in the new session', async () => {
     const done: { ok?: boolean } = {};
     const t = tabs();
     // Signed out on the server, everything is 401 (the cookie too); signed in, the write is answered.
     const b = backend({ handle: (s) => (s.path.endsWith('/consents/revoke') && b.state.signedIn ? { body: participation } : undefined) });
+    const writes = () => b.seen.filter((r) => r.path.endsWith('/consents/revoke'));
     renderApp({ fetcher: b.fetcher, sessionChannel: t.factory, children: <Writer onDone={(ok) => { done.ok = ok; }} /> });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     b.state.signedIn = false; // the session ran out
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
+    await waitFor(() => expect(done.ok, 'answered at once: not done').toBe(false));
     b.state.signedIn = true; // the other tab's sign-in made a new session (cookie)
     await t.fromOther({ type: 'signedIn', userId: USER_ID });
-    await waitFor(() => expect(done.ok).toBe(true));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(b.seen.filter((r) => r.path === '/sessions/csrf').length).toBeGreaterThanOrEqual(2); // the new session's CSRF token
+    expect(writes(), 'not sent again in the new session').toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    await waitFor(() => expect(done.ok).toBe(true));
+    expect(writes().map((w) => w.headers['X-CSRF-Token']), 'each in its own session, with that session\'s token').toEqual(['csrf-1', 'csrf-2']);
   });
 
   it('another tab signed in as another account: this tab follows it (the old account\'s pages go)', async () => {
@@ -187,8 +191,8 @@ describe('W13 a plan about another account', () => {
   });
 });
 
-describe('W1·W2 review R1 — only the sign-in\'s own requests skip “sign in again”', () => {
-  it('a read that gets 401 while the Google popup is open joins the dialog and succeeds after signing in', async () => {
+describe('W1·W2 review R1 — only the sign-in\'s own requests are not news of the session', () => {
+  it('a request that gets 401 while the Google popup is open is looked into like any other: its own failure, one dialog, the sign-in goes on — and nothing is sent again', async () => {
     let googleDone: (() => void) | null = null;
     const done: { first?: boolean; second?: boolean } = {};
     const source = { calls: 0, prepare() {}, async googleAccount() { source.calls++; await new Promise<void>((r) => { googleDone = r; }); return { idToken: 'id-token', displayName: '지민' }; } };
@@ -210,11 +214,19 @@ describe('W1·W2 review R1 — only the sign-in\'s own requests skip “sign in 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'first' })); });
     const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
+    const writes = () => b.seen.filter((r) => r.path.endsWith('/consents/revoke'));
+    expect(done.first, 'not done, and nothing waits on the dialog').toBe(false);
     // The popup is open; meanwhile another request of the old session gets 401 too.
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'second' })); await new Promise((r) => setTimeout(r, 0)); });
-    expect(done.second).toBeUndefined(); // waiting for the sign-in, not failed
+    await waitFor(() => expect(done.second).toBe(false));
+    expect(screen.getAllByRole('dialog'), 'the one dialog').toHaveLength(1);
     await act(async () => { googleDone?.(); await new Promise((r) => setTimeout(r, 0)); });
-    await waitFor(() => expect(done.first).toBe(true));
-    await waitFor(() => expect(done.second).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes(), 'neither is sent again in the new session').toHaveLength(2);
+    // Pressed again, each is done there.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'first' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'second' })); });
+    await waitFor(() => expect([done.first, done.second]).toEqual([true, true]));
+    expect(writes().map((w) => w.headers['X-CSRF-Token'])).toEqual(['csrf-1', 'csrf-1', 'csrf-2', 'csrf-2']);
   });
 });

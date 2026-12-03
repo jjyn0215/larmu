@@ -596,10 +596,11 @@ describe('web-check 2026-12-03 fixes', () => {
     expect(b.seen.find((r) => r.method === 'POST' && r.path === '/alarms')).toBeUndefined();
   });
 
-  it('[Codex H1] the cookie another account’s by the time 실행 취소 is sent, a renewed CSRF token too — nothing is made there', async () => {
+  it('[Codex H1] the cookie another account’s by the time 실행 취소 is sent — nothing is made there, and no token of that account’s is fetched for it', async () => {
     // The server's checks, faked: the session is the cookie's ([who]), its CSRF token is bound to it, X-Expected-User is compared
-    // with it. CSRF first here (the worse order: the real server answers 409 before it), so the client renews the token for the
-    // cookie now there and sends again — still naming the account that deleted.
+    // with it. CSRF first here (the worse order: the real server answers 409 before it). The refused token has the cookie asked
+    // anew: it is another account's session, so the write is not sent again (5th round) — it went once, naming the account that
+    // deleted, with that account's token.
     let who = USER_ID;
     const made: string[] = [];
     const A9 = 'a9999999-9999-4999-8999-999999999999';
@@ -631,8 +632,8 @@ describe('web-check 2026-12-03 fixes', () => {
     await act(async () => { fireEvent.click(undo); });
     expect(await screen.findByText('되돌리지 못했어요')).toBeTruthy();
     const posts = b.seen.filter((r) => r.method === 'POST' && r.path === '/alarms');
-    expect(posts.map((r) => [r.headers['X-CSRF-Token'], r.headers['X-Expected-User']]), 'sent, renewed for the cookie there, sent again')
-      .toEqual([[`csrf-${USER_ID}`, USER_ID], [`csrf-${OTHER_USER}`, USER_ID]]);
+    expect(posts.map((r) => [r.headers['X-CSRF-Token'], r.headers['X-Expected-User']]), 'sent once: not again with the other account’s token')
+      .toEqual([[`csrf-${USER_ID}`, USER_ID]]);
     expect(made).toEqual([]);
     expect(b.seen.filter((r) => r.method === 'PUT')).toEqual([]);
   });

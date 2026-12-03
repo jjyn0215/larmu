@@ -205,19 +205,22 @@ describe('W1 401 → sign in again', () => {
     return { ...b, done };
   }
 
-  it('asks in a dialog; the same account repeats the write once with the same key', async () => {
+  it('asks in a dialog; the write is not sent again — signed in again as the same account, the next press goes out in the new session', async () => {
     const { seen, done } = setup();
+    const writes = () => seen.filter((r) => r.path.endsWith('/consents/revoke'));
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
     const dialog = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
+    // The write has its answer already (nothing waits on the dialog): not done, and the dialog says why.
+    await waitFor(() => expect(done).toEqual({ ok: false, code: 'UNAUTHENTICATED' }));
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Google로 다시 로그인' })); });
-    await waitFor(() => expect(done.ok).toBe(true));
-    const writes = seen.filter((r) => r.path.endsWith('/consents/revoke'));
-    expect(writes).toHaveLength(2);
-    expect(writes.map((w) => w.headers['Idempotency-Key'])).toEqual([writeKey, writeKey]);
-    // The repeat carries the new session's CSRF token, not the old one.
-    expect(writes[1].headers['X-CSRF-Token']).toBe('csrf-1');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'write' }), 'the page is as it was').toBeTruthy();
+    expect(writes(), 'what was asked of the session that ran out is not done in the new one').toHaveLength(1);
+    // The person presses again: the same write (the same key), in the new session — with its CSRF token, not the old one's.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'write' })); });
+    await waitFor(() => expect(done.ok).toBe(true));
+    expect(writes().map((w) => [w.headers['Idempotency-Key'], w.headers['X-CSRF-Token']])).toEqual([[writeKey, 'csrf-1'], [writeKey, 'csrf-2']]);
   });
 
   it('another account: the write is not repeated and the page starts over for that account', async () => {

@@ -69,7 +69,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const env = useRingingEnv();
-  const { sessionEnded } = useSession();
+  const { sessionEnded, sessionGeneration } = useSession();
   const mobile = useIsMobileBrowser();
   const [on, setOn] = useRingOn(userId);
   const permission = useNotificationPermission();
@@ -176,7 +176,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
         onView: showView, onStopped: (stopped) => { tellStops(stopped); leadership?.share({ type: 'stops', epoch: leading ?? 0, stopped }); },
         sentHere: (id) => sent.has(id),
         onAccountMismatch, onRingerDisabled: () => { halt(); void check(); },
-        onSessionRevoked: sessionEnded, onServerChange: announceServerChange, store, epoch: leading, onFenced: verify, doc: document, win: window, wakeFirst: stolen,
+        sessionGeneration, onSessionRevoked: sessionEnded, onServerChange: announceServerChange, store, epoch: leading, onFenced: verify, doc: document, win: window, wakeFirst: stolen,
       });
       scheduler = s;
       const offPrefs = subscribeRingPrefs(() => s.reevaluate());
@@ -305,7 +305,7 @@ export function RingRuntime({ api, userId, onAccountMismatch }: { api: ApiClient
       channel?.close();
       store?.close();
     };
-  }, [active, api, userId, env, registration, onAccountMismatch, sessionEnded]);
+  }, [active, api, userId, env, registration, onAccountMismatch, sessionEnded, sessionGeneration]);
 
   // W12: the first time a ringing tab goes to the background, say once (per browser) what still stops it — on return, since a
   // toast shown while hidden is never seen.
