@@ -57,6 +57,24 @@ class RetentionTest {
         }
     }
 
+    /** L4: only a day's regular file goes; a link (or its target) and a directory under a journal name stay. */
+    @Test fun pruningLeavesLinksAndDirectoriesAlone() = TestEnv().use { env ->
+        val dir = java.nio.file.Files.createTempDirectory("larmu-journal").toFile()
+        val outside = java.nio.file.Files.createTempDirectory("larmu-outside").toFile()
+        try {
+            val old = File(dir, "revocations-2020-01-01.jsonl").apply { writeText("{}\n") }
+            val target = File(outside, "revocations-2020-01-02.jsonl").apply { writeText("kept") }
+            val link = java.nio.file.Files.createSymbolicLink(File(dir, "revocations-2020-01-02.jsonl").toPath(), target.toPath())
+            val folder = File(dir, "revocations-2020-01-03.jsonl").apply { mkdir() }
+            assertEquals(1, env.api.rights.pruneJournal(dir, kotlinx.datetime.Instant.parse("2021-01-01T00:00:00Z")))
+            assertFalse(old.exists())
+            assertTrue(java.nio.file.Files.isSymbolicLink(link) && target.readText() == "kept", "the link and its target stay")
+            assertTrue(folder.isDirectory)
+        } finally {
+            dir.deleteRecursively(); outside.deleteRecursively()
+        }
+    }
+
     /**
      * M2: a browser's rows go 30 days after its sign-in ended — also a sign-in left to lapse (never retired) and one ended by a
      * sign-out everywhere; a sign-out and a later sign-in that retires the row keep working as before.

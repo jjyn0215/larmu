@@ -155,6 +155,8 @@ class LanguageSheets {
     @Test fun devices() = app("devices", emptyList(), nav = pushed(Route.Devices))
     @Test fun data() = app("data", emptyList(), nav = pushed(Route.Data), height = 3000f)
     @Test fun welcome() = shot("welcome") { app.larmu.ui.start.WelcomeScreen({}, {}, {}) }
+    /** Legal review L3: the terms and policy buttons wrap at 360 dp and 200 % rather than being cut. */
+    @Test fun policyLinks() = shot("policy-links", height = 400f) { app.larmu.ui.together.SignInPolicyLinks() }
     @Test fun readiness() = shot("readiness-sheet", height = 2400f) {
         app.larmu.ui.readiness.ReadinessSheet(true, false, mapOf(ReadinessIssue.EXACT_ALARM to app.larmu.ui.platform.ReadinessState.OFF,
             ReadinessIssue.NOTIFICATIONS to app.larmu.ui.platform.ReadinessState.ASK, ReadinessIssue.BATTERY_OPTIMIZATION to app.larmu.ui.platform.ReadinessState.CHECK), {}, {}, {})

@@ -21,5 +21,14 @@ object LarmuLinks {
     /** The terms of service for [language]. */
     fun terms(language: String): String = SITE + base(language) + "/terms/"
 
+    /**
+     * What a [LinkPort] opens: a web page over https with a host, or a mail address. Nothing else (http:, file:, intent:,
+     * custom schemes), on every platform alike (legal review L5).
+     */
+    fun openable(url: String): Boolean = HTTPS.matches(url) || MAILTO.matches(url)
+
+    private val HTTPS = Regex("""(?i)https://[a-z0-9.-]+(:[0-9]{1,5})?([/?#]\S*)?""")
+    private val MAILTO = Regex("""(?i)mailto:[^\s/?@]+@[^\s/?@]+(\?\S*)?""")
+
     private fun base(language: String): String = if (LanguageTags.resolve(language) == "ko") "" else "/en"
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -171,7 +172,8 @@ fun SignInPolicyLinks(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         AppText(stringResource(Res.string.app_legal_agree), style = LocalAppTypography.current.bodyS, color = LocalLiveColors.current.ink2,
             textAlign = TextAlign.Center)
-        Row(horizontalArrangement = Arrangement.Center) {
+        // Two text buttons that wrap (legal review L3): at 200 % text or in a long language they go on two lines, centred.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
             LarmuButton(stringResource(Res.string.app_legal_terms), { open(LarmuLinks.terms(language)) }, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
             LarmuButton(stringResource(Res.string.set_policy), { open(LarmuLinks.privacy(language)) }, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
         }

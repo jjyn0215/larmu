@@ -70,4 +70,11 @@ class LocalAlarmsTest {
             assertTrue(on.enabled && on.next != null, "the switch does")
         }
     }
+
+    /** Legal review M1: the desktop's ports open the policies and the contact (they were [app.larmu.ui.platform.LinkPort.None]). */
+    @Test fun theDesktopPortsOpenLinks() {
+        DesktopGraph(paths, systemWatchers = false).use { graph ->
+            kotlin.test.assertIs<app.larmu.ui.platform.DesktopLinkPort>(graph.ports.links)
+        }
+    }
 }

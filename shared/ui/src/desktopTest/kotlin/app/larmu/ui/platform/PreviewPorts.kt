@@ -61,8 +61,8 @@ class PreviewPorts(
     },
     override val settings: AppSettingsPort = PreviewSettings(),
     override val conflicts: ConflictPort = ConflictPort.None,
-    /** The desktop's own browser and mail app (DesktopLinkPort); tests pass one that records. */
-    override val links: LinkPort = DesktopLinkPort(),
+    /** The desktop's AWT browser and mail app (DesktopLinkPort without xdg-open, so a test never starts one); tests pass one that records. */
+    override val links: LinkPort = DesktopLinkPort(launch = { null }),
 ) : PlatformPorts
 
 /**

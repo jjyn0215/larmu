@@ -9,6 +9,7 @@ import app.larmu.server.db.instant
 import app.larmu.server.db.sqlQuery
 import app.larmu.server.db.sqlUpdate
 import app.larmu.server.db.uuid
+import app.larmu.server.http.redacted
 import app.larmu.server.push.PushMessage
 import app.larmu.server.push.PushResult
 import app.larmu.server.service.App
@@ -108,7 +109,7 @@ class DeliveryWorker(
             withTimeoutOrNull(pollInterval) { signal.receive() }
             try { drain() } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                log.warn("delivery pass failed: {}", e::class.simpleName)
+                log.warn("delivery pass failed: {}", e.redacted())
                 delay(1.seconds)
             }
         }

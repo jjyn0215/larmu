@@ -20,6 +20,7 @@ import app.larmu.storage.AlarmDatabase
 import app.larmu.ui.platform.AccountEnd
 import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.DesktopLocaleFormat
+import app.larmu.ui.platform.DesktopOpen
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_desk_browserDone
 import io.ktor.client.HttpClient
@@ -122,17 +123,9 @@ class DesktopNetwork(
             }.getOrNull()
         }
 
-        /** The system browser (`xdg-open`, else AWT); when none opens, the link goes to the clipboard to paste into one. */
-        /**
-         * `xdg-open` (left to run on its own: some keep running while the browser starts, review 2-10 — an answer within 5 s
-         * that it failed tries the next way), else AWT's browse; neither: the address goes to the clipboard.
-         */
+        /** The system browser ([DesktopOpen]: `xdg-open`, else AWT); when none opens, the address goes to the clipboard to paste into one. */
         fun openBrowser(url: String): Boolean {
-            val opened = runCatching {
-                val p = ProcessBuilder("xdg-open", url).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-                !p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() == 0
-            }.getOrDefault(false) ||
-                runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)); true }.getOrDefault(false)
+            val opened = DesktopOpen.openBlocking(url)
             if (!opened) runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(url), null) }
             return opened
         }
