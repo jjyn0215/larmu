@@ -6,6 +6,7 @@ import { useT } from '../i18n/I18nProvider';
 import { useMediaQuery } from '../platform/media';
 import { useWidthAtLeast } from '../platform/useWidth';
 import { IconButton } from './Button';
+import { leaveGhost } from './exitGhost';
 import { Icon, type IconName } from './Icon';
 
 /** Where the shell wants peeks: next to <main>, outside it (AppShell provides it). Without one the peek renders in place. */
@@ -88,6 +89,9 @@ export function SidePeek({ label, title, meta, onClose, children, footer, focusK
   useLayoutEffect(() => {
     const active = document.activeElement;
     if (opener.current === null && active instanceof HTMLElement && active !== document.body) opener.current = active;
+    // Closed: it leaves as it came (web polish 2026-12-03) — the column slides out, the drawer and the sheet go back to their edge.
+    const el = layer.current;
+    return () => leaveGhost(el);
   }, []);
 
   useEffect(() => () => {

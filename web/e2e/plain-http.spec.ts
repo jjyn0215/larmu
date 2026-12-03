@@ -23,7 +23,8 @@ test('plain HTTP: writes go out (keys without crypto.randomUUID); ringing here i
     await expect(page.getByText('이 주소는 HTTPS가 아니어서')).toHaveCount(0); // web-simple: the one line, no fine print
     await expect(page.getByRole('switch', { name: /이 브라우저에서 울리기/ })).toHaveCount(0);
     // A write: signing out (POST /sessions/revoke, made with a new Idempotency-Key) goes through; then the landing (web-simple).
-    await page.getByRole('button', { name: '로그아웃' }).click();
+    await page.getByRole('button', { name: '지민 계정 메뉴' }).click();
+    await page.getByRole('menuitem', { name: '로그아웃' }).click();
     await expect(page).toHaveURL('http://larmu.test:5199/');
     await expect(page.getByRole('heading', { level: 1, name: '그룹 알람 시간을 함께 정하세요' })).toBeVisible();
     expect(errors).toEqual([]);

@@ -1,10 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useModal, type InitialFocus } from '../a11y/useModal';
-import { usePresence } from '../a11y/usePresence';
-
-/** Close animation length (README 모션 스펙: 대화상자 닫기 150ms). */
-export const DIALOG_EXIT_MS = 120; // theme/web.css --w-dur-out: the closing animation's length
+import { leaveGhost } from './exitGhost';
 
 export interface DialogProps {
   open: boolean;
@@ -30,10 +27,12 @@ export interface DialogProps {
 
 /**
  * Modal dialog on the page sky (web.css `.wdialog`): rendered in its own layer at the end of <body>, the rest of the page
- * inert, focus contained, Esc = close unless not dismissible, focus back to the opener (README 접근성).
+ * inert, focus contained, Esc = close unless not dismissible, focus back to the opener (README 접근성). Closing — `open`
+ * false or the dialog unmounted by its parent — plays the exit on a still copy of its last frame (leaveGhost), so what it
+ * said does not empty out while it fades.
  */
 export function Dialog(props: DialogProps) {
-  const { mounted, closing } = usePresence(props.open, DIALOG_EXIT_MS);
+  const mounted = props.open;
   const [host, setHost] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!mounted) return;
@@ -47,11 +46,11 @@ export function Dialog(props: DialogProps) {
     };
   }, [mounted]);
   if (!mounted || !host) return null;
-  return createPortal(<DialogLayer {...props} closing={closing} />, host);
+  return createPortal(<DialogLayer {...props} />, host);
 }
 
 function DialogLayer({ open, onClose, title, description, children, actions, role = 'dialog', dismissible = true, initialFocus = 'first',
-  size = 'md', className, fallbackFocus, closing }: DialogProps & { closing: boolean }) {
+  size = 'md', className, fallbackFocus }: DialogProps) {
   const layer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -63,8 +62,13 @@ function DialogLayer({ open, onClose, title, description, children, actions, rol
     fallbackFocus,
     layer,
   });
+  // Its host goes with it: the copy lives at the end of <body>.
+  useLayoutEffect(() => {
+    const el = layer.current;
+    return () => leaveGhost(el, el?.ownerDocument.body);
+  }, []);
   return (
-    <div ref={layer} className="dlg-layer" data-state={closing ? 'closing' : 'open'} {...(closing ? { inert: true } : {})}>
+    <div ref={layer} className="dlg-layer" data-state="open">
       <div className="scrim" aria-hidden="true" onClick={dismissible ? onClose : undefined} />
       <div ref={panel} role={role} aria-modal="true" aria-labelledby={titleId} aria-describedby={description ? descId : undefined} tabIndex={-1}
         className={['wdialog', 'glass', size === 'lg' && 'wdialog-lg', className].filter(Boolean).join(' ')}>

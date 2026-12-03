@@ -37,6 +37,12 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     fireEvent.click(within(p).getByRole('switch'));
     expect(dialog().textContent).toContain('1/3');
     expect(screen.getByRole('alertdialog', { name: '보조 알람이에요' })).toBeTruthy();
+    // PRD 11 (웹 보조 울림 과신): tab, browser (tab sleeping) and PC in the one line; how to keep the tab awake folded.
+    expect(dialog().querySelector('.wdialog-desc')!.textContent).toContain('브라우저가 탭을 잠재우거나');
+    const more = dialog().querySelector('details')!;
+    expect(more.open).toBe(false);
+    expect(more.querySelector('summary')!.textContent).toBe('자세히 보기');
+    expect(more.textContent).toContain('larmu.app');
     fireEvent.click(within(dialog()).getByRole('button', { name: '다음' }));
     expect(screen.getByRole('alertdialog', { name: '알림 허용' }).textContent).toContain('2/3');
     fireEvent.click(within(dialog()).getByRole('button', { name: '알림 허용하기' }));
@@ -55,7 +61,7 @@ describe('W7 “이 브라우저에서 울리기” onboarding', () => {
     expect(p.textContent).toContain('소리 허용됨(이 페이지)');
     expect(p.textContent).toContain('울릴 알람 1개');
     expect(screen.getByRole('note').dataset.state).toBe('on'); // the top bar follows
-    expect(screen.getByRole('note').textContent).toBe('탭이 열려 있을 때만 울려요');
+    expect(screen.getByRole('note').textContent).toBe('보조 알람이라 탭, 브라우저, PC가 깨어 있어야 울려요');
     // web-simple: how to keep the tab awake is in the help (top bar), not a button here.
     expect(within(p).queryByRole('button', { name: '탭이 잠들지 않게 하는 법' })).toBeNull();
     // The scheduler starts: /ring-plan, then SSE from its cursor.

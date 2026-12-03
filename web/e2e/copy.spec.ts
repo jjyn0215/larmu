@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 /*
- * Web v2 step 5 in a real browser (design/web-v2 문구를 줄이는 위치): the top bar's short ringing state at every width without
+ * Web v2 step 5 in a real browser (design/web-v2 문구를 줄이는 위치; web polish 2026-12-03): the frame at every width without
  * covering the page, “ⓘ” that opens on hover, keyboard focus and a tap, stays on screen and inside the box it is in, and
  * closes on Esc (WCAG 1.4.13) before anything else does; one help dialog.
  */
@@ -18,16 +18,26 @@ async function inView(page: Page, el: Locator, box?: Locator) {
 }
 
 for (const width of [1440, 900, 390]) {
-  test(`${width}px: the top bar says the ringing state in a few words and has “도움말”; the page heading is not under it`, async ({ page }) => {
+  test(`${width}px: off (the default) is not shown; the nav reaches the top from 1024px, a bar with the menu below; nothing covers the heading`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/schedules?mock=1');
-    const bar = page.getByRole('banner');
-    const ring = bar.getByRole('note', { name: '이 브라우저의 울림' });
-    await expect(ring).toContainText('보조 울림 꺼짐');
-    await expect(bar.getByRole('button', { name: '도움말' })).toBeVisible();
-    const [b, h] = [(await bar.boundingBox())!, (await page.getByRole('heading', { level: 1 }).boundingBox())!];
-    expect(h.y).toBeGreaterThanOrEqual(b.y + b.height);
-    expect(b.height).toBeLessThanOrEqual(width <= 599 ? 124 : 64); // up to 599px: two lines, the ringing on the second
+    const heading = page.getByRole('heading', { level: 1 });
+    await expect(heading).toBeVisible();
+    await expect(page.getByRole('note', { name: '이 브라우저의 울림' })).toHaveCount(0);
+    await expect(page.getByText('보조 울림 꺼짐')).toHaveCount(0);
+    const h = (await heading.boundingBox())!;
+    if (width >= 1024) {
+      await expect(page.getByRole('banner')).toHaveCount(0);
+      const nav = (await page.getByRole('navigation', { name: '관리 메뉴' }).boundingBox())!;
+      expect(nav.y).toBe(0);
+      await expect(page.getByRole('navigation', { name: '관리 메뉴' }).getByRole('button', { name: '도움말' })).toBeVisible();
+    } else {
+      const bar = page.getByRole('banner');
+      const b = (await bar.boundingBox())!;
+      expect(h.y).toBeGreaterThanOrEqual(b.y + b.height);
+      expect(b.height).toBeLessThanOrEqual(64);
+      await expect(bar.getByRole('button')).toHaveCount(1); // the menu
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   });
 }
@@ -92,11 +102,13 @@ test('900px touch: a tap opens the table header’s ⓘ inside the window and ke
   await context.close();
 });
 
-test('390px: “도움말” opens one dialog with the three parts; Esc closes it and focus is back on the button', async ({ page }) => {
+test('390px: “도움말” in the menu opens one dialog with the three parts; Esc closes it and focus is back on the menu button', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/devices?mock=1');
-  const button = page.getByRole('banner').getByRole('button', { name: '도움말' });
+  const button = page.getByRole('banner').getByRole('button', { name: '메뉴 열기' });
   await button.click();
+  await page.getByRole('dialog', { name: '관리 메뉴' }).getByRole('button', { name: '도움말' }).click();
+  await expect(page.getByRole('dialog', { name: '관리 메뉴' })).toHaveCount(0);
   await expect(page.getByRole('dialog', { name: '도움말' })).toBeVisible();
   const help = page.getByRole('dialog', { name: '도움말' });
   await expect(help.getByRole('heading', { level: 3 })).toHaveText(['웹 울림 안내', '적용 상태 읽는 법', '웹과 앱에서 하는 일']);

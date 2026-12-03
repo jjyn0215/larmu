@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { translate } from '../i18n/strings';
 import type { ChannelLike } from '../ringing/leader';
-import { backend, errorBody, leftTo, renderApp, USER_ID } from '../test/backend';
+import { backend, errorBody, leftTo, pressSignOut, renderApp, USER_ID } from '../test/backend';
 import '../test/dom';
 import type { SessionMessage } from './SessionProvider';
 
@@ -33,7 +33,7 @@ describe('a session that ends never shows the sign-in page', () => {
     localStorage.setItem('larmu.ring.on.' + USER_ID, 'row-1');
     renderApp({ fetcher: backend().fetcher });
     await admin();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     const said = await screen.findByRole('alertdialog', { name: T('web.end.generic') });
     expect(said.textContent).toContain(T('web.ring.signedOutNoRing'));
     expect(loginShown()).toBe(false);
@@ -47,7 +47,7 @@ describe('a session that ends never shows the sign-in page', () => {
   it('signing out without ringing: straight to the landing, the sign-in page never in between', async () => {
     renderApp({ fetcher: backend().fetcher });
     await admin();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     expect(loginShown()).toBe(false);
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(loginShown()).toBe(false);
@@ -96,7 +96,7 @@ describe('a sign-out the server did not take', () => {
     const b = backend({ handle: (s) => (s.path === '/sessions/revoke' ? { status: 500, body: errorBody('INTERNAL') } : undefined) });
     renderApp({ fetcher: b.fetcher });
     await admin();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     expect(await screen.findByText(T('web.signOutFailed'))).toBeTruthy();
     expect(screen.getByRole('navigation', { name: '관리 메뉴' })).toBeTruthy();
     expect(leftTo).toEqual([]);
@@ -106,7 +106,7 @@ describe('a sign-out the server did not take', () => {
     const b = backend({ handle: (s) => (s.path === '/sessions/revoke' ? { status: 401, body: errorBody('UNAUTHENTICATED') } : undefined) });
     renderApp({ fetcher: b.fetcher });
     await admin();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '로그아웃' })); });
+    await pressSignOut();
     await waitFor(() => expect(leftTo).toEqual(['/']));
     expect(screen.queryByText(T('web.signOutFailed'))).toBeNull();
   });

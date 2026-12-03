@@ -70,7 +70,12 @@ const PAGES: {
     },
   },
   { name: 'help', widths: FINAL_WIDTHS, url: '/schedules?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
-    open: (p) => p.getByRole('banner').getByRole('button', { name: '도움말' }).click() },
+    // In the nav (web polish 2026-12-03); up to 1023px the nav is in the menu.
+    open: async (p) => {
+      const menu = p.getByRole('banner').getByRole('button', { name: '메뉴 열기' });
+      if (await menu.count()) await menu.click();
+      await p.getByRole('navigation', { name: '관리 메뉴' }).getByRole('button', { name: '도움말' }).click();
+    } },
   { name: 'server down', widths: FINAL_WIDTHS, url: '/schedules?mock=down', ready: (p) => p.getByText('서버에 문제가 있어 불러오지 못했어요.').waitFor() },
   { name: 'offline', widths: FINAL_WIDTHS, url: '/groups?mock=1', ready: (p) => p.getByRole('heading', { level: 1 }).waitFor(),
     open: async (p) => { await p.context().setOffline(true); await p.getByText('오프라인이에요.').waitFor(); } },
@@ -173,14 +178,14 @@ const asReal = (real: Real) => (o: Real) => {
 };
 
 for (const { device, real, want } of BANNERS) {
-  test(`${device}: the ${want === 'mobile' ? 'phone' : 'tablet'} banner, no ringing setting`, async ({ browser }) => {
+  test(`${device}: a ${want === 'mobile' ? 'phone' : 'tablet'} — no ringing setting, and no line about it on every page (web polish)`, async ({ browser }) => {
     const { defaultBrowserType: _engine, ...descriptor } = devices[device];
     const context = await browser.newContext({ ...descriptor, locale: 'ko-KR' });
     await context.addInitScript(asReal(real), real);
     const page = await context.newPage();
     await page.goto('/devices?mock=1');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    await expect(page.getByRole('note')).toHaveAttribute('data-state', want);
+    await expect(page.getByRole('note', { name: '이 브라우저의 울림' })).toHaveCount(0);
     await expect(page.getByRole('switch', { name: /이 브라우저에서 울리기/ })).toHaveCount(0);
     await context.close();
   });
@@ -193,17 +198,18 @@ test('a touch-screen PC whose primary pointer is a mouse keeps the ringing setti
   const page = await context.newPage();
   await page.goto('/devices?mock=1');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.getByRole('note')).not.toHaveAttribute('data-state', /mobile|tablet/);
   await expect(page.getByRole('switch', { name: /이 브라우저에서 울리기/ })).toHaveCount(1); // what the phones above lack
   await context.close();
 });
 
 for (const size of [{ width: 640, height: 360 }, { width: 1280, height: 560 }]) {
-  test(`${size.width}×${size.height} (200% zoom, or short): the top bar and the nav scroll with the page; nothing wider than the window`, async ({ page }) => {
+  test(`${size.width}×${size.height} (200% zoom, or short): the top bar (up to 1023px) and the nav scroll with the page; nothing wider than the window`, async ({ page }) => {
     await page.setViewportSize(size);
     await page.goto('/schedules?mock=1');
     await page.getByRole('heading', { level: 1 }).waitFor();
-    expect(await page.locator('.web-top').evaluate((el) => getComputedStyle(el).position)).toBe('static');
+    const top = page.locator('.web-top'); // from 1024px the nav reaches the top and there is no bar (web polish 2026-12-03)
+    expect(await top.count()).toBe(size.width <= 1023 ? 1 : 0);
+    if (await top.count()) expect(await top.evaluate((el) => getComputedStyle(el).position)).toBe('static');
     const nav = page.locator('nav.web-nav');
     if (await nav.count()) expect(await nav.evaluate((el) => getComputedStyle(el).position)).toBe('static');
     expect(await problems(page)).toEqual([]);

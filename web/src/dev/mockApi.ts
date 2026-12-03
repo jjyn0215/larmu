@@ -1,7 +1,7 @@
 /**
  * Development-only stand-in for `/api/v1` and Google sign-in (`?mock` in a dev build; never in production). Sample data in
  * the shape of the server DTOs so the web can be run, tried and screenshotted without a server or a Google account.
- * `?mock=out` starts signed out, `?mock=new` signs in as a Google account without a Larmu account (web sign-up), `?mock=conflict` answers the first save of “가족 아침 식사” with 409, `?mock=nodel` refuses the
+ * `?mock=out` starts signed out, `?mock=new` signs in as a Google account without a Larmu account (web sign-up), `?mock=conflict` answers the first save of “가족 아침 식사” with 409 (`conflict-mine`: of my own “출근 준비”, as from another tab of mine), `?mock=nodel` refuses the
  * account deletion (503) so its failure state can be seen, `?mock=nogroups` belongs to no group (the empty groups page), `?mock=down`
  * answers the lists 503 (the server's trouble) and `?mock=gone` an invite preview 410 (expired, revoked or used up). The occurrence
  * planning below is a crude stand-in for the server's (whole days, offset at noon) — the product web never plans.
@@ -129,11 +129,13 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     // The server knows this browser rings (a real server keeps that across pages; each page has its own mock).
     ownDevices.filter((d) => d.platform === 'WEB' && d.current).forEach((d) => { d.ringerEnabled = true; });
   }
-  let conflictOnce = mode === 'conflict';
+  let conflictOnce = mode === 'conflict' || mode === 'conflict-mine';
   let reauthUntil = 0;
   let enrolled = mode !== 'new';
   let exportReadyAt = 0;
-  const profile = { userId: USER, displayName: '지민', email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23',
+  // `&h12=1`: the account shows 12-hour times (captures of the 12-hour pickers).
+  const h12 = new URLSearchParams(window.location.search).get('h12') === '1';
+  const profile = { userId: USER, displayName: '지민', email: 'jimin@example.com', uiLanguage: 'ko', formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: h12 ? 'H12' : 'H23',
     termsVersion: '1', privacyVersion: '1', profileRevision: '1' };
   const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const error = (status: number, code: string, extra: Json = {}) => json(status, { code, messageKey: `error.${code}`, requestId: 'mock', ...extra });
@@ -153,7 +155,10 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       const w = window as unknown as { __larmuSignIns?: number };
       w.__larmuSignIns = (w.__larmuSignIns ?? 0) + 1; // browser tests: one sign-in, one session request
       if (!enrolled) return error(403, 'ENROLLMENT_REQUIRED');
-      signedIn = true; return json(201, { userId: USER, deviceId: 'web-1', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z' });
+      // `&replaced=1` (or `=ringing`): this sign-in signed another browser out (FR-031 `replaced[]`), as the band shows it.
+      const replaced = new URLSearchParams(window.location.search).get('replaced');
+      signedIn = true; return json(201, { userId: USER, deviceId: 'web-1', csrfToken: 'mock-csrf', sessionEpoch: '1', expiresAt: '2026-12-01T00:00:00Z',
+        ...(replaced ? { replaced: [{ deviceName: 'Chrome (Windows)', lastSeenAt: new Date(Date.now() - 3_600_000).toISOString(), wasRinging: replaced === 'ringing' }] } : {}) });
     }
     if (path === '/account/deletion/del-1') return json(200, { jobId: 'del-1', status: 'PENDING', requestedAt: new Date().toISOString(), steps: ['REVOKED'] });
     if (!signedIn) return error(401, 'UNAUTHENTICATED');
@@ -272,7 +277,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
       const from = url.searchParams.get('from') ? Date.parse(url.searchParams.get('from')!) : Date.now();
       const to = url.searchParams.get('to') ? Date.parse(url.searchParams.get('to')!) : from + 7 * 86_400_000;
       const items = alarms.flatMap((a) => occurrences(a, from, to, profile.displayZoneId)).sort((x, y) => Date.parse(String(x.plannedAt)) - Date.parse(String(y.plannedAt)));
-      return json(200, { displayZoneId: profile.displayZoneId, formatLocale: 'ko-KR', hourCycle: 'H23', from: new Date(from).toISOString(), to: new Date(to).toISOString(), items, generatedAt: new Date().toISOString(), truncated: false });
+      return json(200, { displayZoneId: profile.displayZoneId, formatLocale: 'ko-KR', hourCycle: profile.hourCycle, from: new Date(from).toISOString(), to: new Date(to).toISOString(), items, generatedAt: new Date().toISOString(), truncated: false });
     }
     const pm = /^\/alarms\/([^/]+)\/(participation|consents\/revoke)$/.exec(path);
     const pa = pm && alarms.find((x) => x.id === decodeURIComponent(pm[1]));
@@ -290,7 +295,7 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
     const a = m && alarms.find((x) => x.id === decodeURIComponent(m[1]));
     if (m && !a) return error(404, 'NOT_FOUND');
     if (a && m?.[2] === '/plan') {
-      return json(200, { alarmId: a.id, scheduleVersion: '1', planAlgorithmVersion: 1, displayZoneId: profile.displayZoneId, formatLocale: 'ko-KR', hourCycle: 'H23',
+      return json(200, { alarmId: a.id, scheduleVersion: '1', planAlgorithmVersion: 1, displayZoneId: profile.displayZoneId, formatLocale: 'ko-KR', hourCycle: profile.hourCycle,
         occurrences: occurrences(a, Date.now(), Date.now() + 7 * 86_400_000, profile.displayZoneId), generatedAt: new Date().toISOString() });
     }
     if (a && m?.[2] === '/devices') {
@@ -300,9 +305,11 @@ export function mockApi(mode: string): { fetch: typeof fetch; tokenSource: IdTok
         appliedRevision: states[i] === 'APPLIED' ? String(a.rev) : undefined })) });
     }
     if (a && method === 'PATCH') {
-      if (conflictOnce && a.rev === 42) {
+      if (conflictOnce && a.rev === (mode === 'conflict-mine' ? 12 : 42)) {
+        // `conflict-mine`: my own personal alarm, saved first in another tab of mine.
         conflictOnce = false;
-        a.time = '07:40'; a.title = '가족 아침'; a.rev += 1; a.by = '민아';
+        if (mode === 'conflict-mine') { a.time = '06:40'; a.rev += 1; a.by = '지민'; }
+        else { a.time = '07:40'; a.title = '가족 아침'; a.rev += 1; a.by = '민아'; }
         return error(409, 'REVISION_CONFLICT', { currentRevision: String(a.rev), latestAlarm: dto(a) });
       }
       if (String(a.rev) !== String(body.baseRevision)) return error(409, 'REVISION_CONFLICT', { currentRevision: String(a.rev), latestAlarm: dto(a) });

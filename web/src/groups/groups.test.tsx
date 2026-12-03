@@ -147,6 +147,26 @@ describe('W3 members & roles', () => {
   });
 });
 
+describe('Codex L4: who made an invite link is not told by a name', () => {
+  it('a link by a member with my name says that name; the one I just made says so and no name', async () => {
+    let made = false;
+    const inv1 = { inviteId: 'inv-1', createdAt: '2030-01-01T00:00:00Z', expiresAt: '2030-01-08T00:00:00Z', maxUses: 5, usedCount: 0, revoked: false, creatorDisplayName: '지민' };
+    const invNew = { inviteId: 'inv-new', createdAt: '2030-01-01T00:00:00Z', expiresAt: '2030-01-08T00:00:00Z', maxUses: 1, usedCount: 0, revoked: false, creatorDisplayName: '지민' };
+    setup({ handle: (r) => {
+      if (r.method === 'POST' && r.path.endsWith('/invites')) made = true;
+      if (r.method === 'GET' && r.path.endsWith('/invites')) return { body: { invites: made ? [invNew, inv1] : [inv1] } };
+      return undefined;
+    } }, '/groups?tab=members');
+    // Another 지민 (same display name, another member): named, not taken for me.
+    expect(await screen.findByText('지민님이 만듦')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '초대 링크 만들기' })); });
+    expect(await screen.findByText('방금 만든 링크')).toBeTruthy();
+    const fresh = screen.getByText('방금 만든 링크').closest('.inv-row')!;
+    expect(fresh.textContent).not.toContain('만듦');
+    expect(screen.getAllByText('지민님이 만듦')).toHaveLength(1); // inv-1 still named
+  });
+});
+
 describe('W3 alarms tab & sharing', () => {
   it('sharing on goes through the explanation; off is immediate', async () => {
     const { seen } = setup({}, '/groups?tab=alarms');

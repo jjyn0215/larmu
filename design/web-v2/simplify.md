@@ -109,7 +109,7 @@
 | 초대 오류 | 이유 + 다음 행동 두 줄 | 제목 + 다음 행동 한 줄(만료·없음: ‘초대한 사람에게 새 링크를 요청해 주세요.’) | — |
 | 기기 | 부제(개수·웹 제외), ‘90일…’, 플랜 줄, 빈 상태 두 문장, 이름 도움말 | 묶음 제목 줄의 개수만, 빈 상태 `web.dev.noPhonesShort` ‘알람 받는 기기가 없어요’ + 링크, 이름 칸은 틀렸을 때만 오류 | 도움말 |
 | 울림 패널 | `web.ring.sub`+ⓘ, 꺼짐 목록 없음(5단계), 켜짐 `wrp.perAlarm`·‘탭이 잠들지 않게 하는 법’, 차단 두 문장, HTTP·휴대폰·미지원 두 문장 | `web.ring.subShort` ‘탭이 열려 있을 때만 울려요’, 차단은 굵은 한 줄 + 고치는 법, 그 밖은 `web.ring.*Short` 한 줄 | 도움말 ‘웹 울림 안내’ |
-| 울림 켜기 1~3단계 | 한계 4줄+잠재우기 예외, 권한 두 문장, 소리 한 문장, 차단 문단 | 1단계 `web.setup.limits` 한 문장, 2·3단계는 제목·버튼, 차단은 브라우저별 방법 목록만 | 도움말 |
+| 울림 켜기 1~3단계 | 한계 4줄+잠재우기 예외, 권한 두 문장, 소리 한 문장, 차단 문단 | 1단계 `wrs.limit2` 한 문장(탭 잠재우기 포함, PRD 11 웹 보조 울림 과신) + 접힌 ‘자세히 보기’에 `wrs.sleepTip`, 2·3단계는 제목·버튼, 차단은 브라우저별 방법 목록만 | 도움말 |
 | 계정 | 부제 `web.accountSub`, 내보내기 포함·제외 목록 | (없음) | — |
 | 계정 삭제 | `web.del.lead`, `del.noBlock`, `web.delBody` | 단계 ②의 ‘되돌릴 수 없어요’ 한 문장 | — |
 | 삭제 진행 | `del.split`, `web.delSession`, `web.delStatusHere` | `web.del.continues` ‘이 화면을 닫아도 삭제는 계속돼요.’ | — |
@@ -120,7 +120,7 @@
 | 띠 | 소리 잠김 설명, 스누즈 띠의 누가 스누즈했는지, 놓친 목록의 원인 문장, 오프라인·접속 만료 둘째 문장 | 굵은 한 줄(+버튼) | 스누즈 원인은 그때의 토스트 |
 | 랜딩 | 히어로 노트·캡션, 기능 설명 4개, ‘이렇게 써요’ 노트·예시 2장, Android 두 문장, FAQ 4개, 상단 앵커 | 히어로 제목+한 줄+버튼, 기능 제목 4개, 단계 제목 3개, Android `web.site.android.short` 한 줄+링크 | — |
 
-새 `web.*` 키: `web.end.replaced`·`web.end.deleted`·`web.end.generic`, `web.empty.alarms`, `web.offlineShort`, `web.dev.noPhonesShort`, `web.share.risk`, `web.inv.freshShort`, `web.inv.sharedLine`, `web.ring.subShort`·`mobileShort`·`unsupportedShort`, `web.setup.limits`, `web.del.continues`, `web.login.limit`(+`.one`), `web.wr.lateShort`, `web.own.transferShort`, `web.site.android.short`.
+새 `web.*` 키: `web.end.replaced`·`web.end.deleted`·`web.end.generic`, `web.empty.alarms`, `web.offlineShort`, `web.dev.noPhonesShort`, `web.share.risk`, `web.inv.freshShort`, `web.inv.sharedLine`, `web.ring.subShort`·`mobileShort`·`unsupportedShort`, `web.del.continues`, `web.login.limit`(+`.one`), `web.wr.lateShort`, `web.own.transferShort`, `web.site.android.short`.
 
 ### 문장 전수 목록
 

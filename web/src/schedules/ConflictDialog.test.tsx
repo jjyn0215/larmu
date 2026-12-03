@@ -34,11 +34,41 @@ describe('[H1] 409 dialog with an invalid default combination (merge.json invali
     expect(within(dialog).getByRole('alert').textContent).toBe('이 조합으로는 저장할 수 없어요. 다르게 골라 주세요.');
     const apply = within(dialog).getAllByRole('button').find((b) => b.textContent?.startsWith('고른 대로 저장'))!;
     expect((apply as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(within(start).getByRole('radio', { name: /님 변경|최신 변경/ }));
+    fireEvent.click(within(start).getByRole('radio', { name: /님 변경|최신 변경|다른 곳의 변경/ }));
     expect(within(dialog).queryByRole('alert')).toBeNull();
     fireEvent.click(apply);
     expect(onApply).toHaveBeenCalledWith({ ...base, endDate: c.latest.endDate });
     fireEvent.click(within(dialog).getByRole('button', { name: '다시 편집' }));
     expect(onReedit).toHaveBeenCalledWith();
+  });
+});
+
+describe('who saved first (web polish 2026-12-03)', () => {
+  const f = makeFormats((k, p) => translate('ko', k, p), 'ko', { formatLocale: 'ko-KR', displayZoneId: 'Asia/Seoul', hourCycle: 'H23' });
+  const base: Content = { ...DEFAULTS, title: '출근' };
+  const conflictOf = (o: { groupId?: string; by?: string }) => {
+    const latest = alarm(A, { title: '출근', time: '06:40', rev: '43', ...o }) as unknown as Conflict['latest'];
+    return { alarmId: A, base, baseRevision: '42', mine: { ...base, localTime: '07:10' }, latest } satisfies Conflict;
+  };
+  const text = (conflict: Conflict) => {
+    renderUi(<ConflictDialog conflict={conflict} f={f} online saving={false} onApply={() => {}} onKeepLatest={() => {}} onReedit={() => {}} />);
+    return screen.getByRole('alertdialog').textContent ?? '';
+  };
+
+  it('my personal alarm: another tab or device of mine, never my own name', () => {
+    const shown = text(conflictOf({ by: '지민' }));
+    expect(shown).toContain('다른 탭이나 기기에서');
+    expect(shown).toContain('다른 곳의 변경');
+    expect(shown).not.toContain('지민님');
+  });
+
+  it('a group alarm: who saved it by name, or only when without one (D5)', () => {
+    expect(text(conflictOf({ groupId: 'g1', by: '민아' }))).toContain('민아님이');
+  });
+
+  it('a group alarm without the editor’s name says only when (D5)', () => {
+    const shown = text(conflictOf({ groupId: 'g1' }));
+    expect(shown).toContain('다른 변경이');
+    expect(shown).not.toContain('님이');
   });
 });

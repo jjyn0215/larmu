@@ -106,6 +106,8 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
     return r.ok ? { ...r, value: r.value.invites } : r;
   }, [api, group.groupId]);
   const [fresh, setFresh] = useState<string | null>(null);
+  /** The link just made, so its row says so (rows made in the same minute looked alike, web polish 2026-12-03). */
+  const [freshId, setFreshId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const seats = Math.max(0, MEMBERS_PER_GROUP - memberCount);
   const [uses, setUses] = useState(INVITE_DEFAULT_USES);
@@ -122,7 +124,7 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
     setBusy(true);
     try {
       const r = await api.createInvite(group.groupId, body, attempt.current.key);
-      if (r.ok) { attempt.current = null; setFresh(inviteLink(r.value.token)); list.reload(); return; }
+      if (r.ok) { attempt.current = null; setFresh(inviteLink(r.value.token)); setFreshId(r.value.inviteId); list.reload(); return; }
       if (r.kind !== 'BACKOFF') attempt.current = null; // a definite answer: a new press is a new write
       if (r.kind !== 'REAUTH') toast.show(t('web.saveFailed', { code: r.code }));
     } finally {
@@ -183,10 +185,13 @@ function Invites({ api, group, memberCount, f }: { api: ApiClient; group: Group;
               const created = when(inv.createdAt);
               return (
                 <li key={inv.inviteId} className="inv-row">
-                  {/* When it was made, then its end; the state on its own (copy-diet §2: a plain status column, no badge). */}
+                  {/* When it was made (the one just made says so), then its end and who made it; the state on its own (copy-diet §2:
+                      a plain status column, no badge). Mine only by the id just made here: a name is not who (two members may share
+                      one, Codex L4), so other links say the name the server gave, mine included. */}
                   <span className="grow small inv-info">
-                    <span>{t('web.inv.made', { created })}</span>
+                    <span className={inv.inviteId === freshId ? 'inv-fresh' : undefined}>{inv.inviteId === freshId ? t('web.inv.fresh') : t('web.inv.made', { created })}</span>
                     <span className="muted">{t('web.inv.expires', { expires: when(inv.expiresAt) })}</span>
+                    {inv.creatorDisplayName && inv.inviteId !== freshId ? <span className="muted">{t('web.inv.by', { name: inv.creatorDisplayName })}</span> : null}
                   </span>
                   <span className="small inv-state">
                     {inv.revoked ? t('web.inv.revokedTag') : expired ? t('web.inv.expiredTag') : t('web.inv.usedOf', { used: inv.usedCount, max: inv.maxUses })}

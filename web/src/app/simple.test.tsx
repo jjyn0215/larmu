@@ -2,7 +2,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NAV_WIDE, resetNavChoiceForTests } from '../layout/navLayout';
-import { alarm, backend, errorBody, leftTo, renderApp, tokens, USER_ID } from '../test/backend';
+import { alarm, backend, errorBody, leftTo, pressSignOut, renderApp, tokens, USER_ID } from '../test/backend';
 import { media } from '../test/dom';
 import { installNotification, ME, testEnv } from '../test/ringing';
 
@@ -21,23 +21,25 @@ function open(path: string, ring = testEnv()) {
 }
 
 describe('the ways to the ringing setting open it', () => {
-  it('top bar “켜기” (off): the devices page with the setup’s first step already open; the address forgets how it got there', async () => {
+  it('“켜기” where ringing is off (the peek’s, which opens /devices?ring=setup): the setup’s first step already open; the address forgets how it got there', async () => {
     installNotification('default', () => 'granted');
     media.set(NAV_WIDE, true);
-    open('/schedules');
-    fireEvent.click(within(await screen.findByRole('note', { name: '이 브라우저의 울림' })).getByRole('button', { name: '켜기' }));
+    open('/devices?ring=setup');
     expect(await screen.findByRole('alertdialog', { name: '보조 알람이에요' })).toBeTruthy();
     expect(window.location.pathname).toBe('/devices');
     expect(window.location.search).toBe('');
   });
 
-  it('top bar “고치는 법” (on, notifications blocked): how to allow them, at once', async () => {
+  it('“고치는 법” on the band at the top (on, notifications blocked): how to allow them, at once', async () => {
     installNotification('denied', () => 'denied');
     localStorage.setItem('larmu.ring.on.' + USER_ID, ME);
     media.set(NAV_WIDE, true);
     open('/groups');
-    const note = await screen.findByRole('note', { name: '이 브라우저의 울림' });
-    await waitFor(() => expect(note.dataset.state).toBe('denied'));
+    const note = await waitFor(() => {
+      const found = screen.getByRole('note', { name: '이 브라우저의 울림' });
+      expect(found.dataset.state).toBe('denied');
+      return found;
+    });
     fireEvent.click(within(note).getByRole('button', { name: '고치는 법' }));
     expect(await screen.findByRole('alertdialog', { name: '알림이 차단돼 있어요' })).toBeTruthy();
   });
@@ -63,7 +65,7 @@ describe('a session that ends goes to the landing', () => {
     window.history.replaceState(null, '', '/groups');
     renderApp({ fetcher: b.fetcher, tokenSource: tokens(), lang: 'en' });
     await screen.findByRole('navigation', { name: /^(관리 메뉴|Admin menu)$/ });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign out' })); });
+    await pressSignOut();
     await waitFor(() => expect(leftTo).toEqual(['/en/']));
   });
 });

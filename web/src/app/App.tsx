@@ -12,7 +12,7 @@ import { RingingEnvContext } from '../ringing/envContext';
 import { useNotificationPermission } from '../ringing/permission';
 import { useRingOn } from '../ringing/settings';
 import { navigate, useLocation } from '../router/router';
-import { AccountFooter } from '../session/AccountFooter';
+import { AccountMenu } from '../session/AccountMenu';
 import type { IdTokenSource } from '../session/googleSignIn';
 import { LoginPage } from '../session/LoginPage';
 import { ConnectionBand } from '../session/ConnectionBand';
@@ -140,7 +140,7 @@ export function AppRoutes() {
   if (!route) return null;
   return (
     <ShellStatusContext.Provider value={status}>
-      <AppShell nav={NAV} current={route.path} navFooter={<AccountFooter />}>
+      <AppShell nav={NAV} current={route.path} navFooter={<AccountMenu />}>
         {userId && ringEnabled ? (
           <Suspense fallback={null}><RingRuntime key={userId} api={session.api} userId={userId} onAccountMismatch={accountMismatch} /></Suspense>
         ) : null}
