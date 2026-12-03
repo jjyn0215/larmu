@@ -55,4 +55,6 @@
 /* Where it acts, in one line (이 브라우저만 by default). */
 .wr-scope { display: flex; justify-content: center; width: 100%; }
 .wr-scope .seg { justify-content: center; }
+/* A backup alarm (PRD 11): one small line under everything. */
+.wring .wr-backup { margin: 0; color: var(--ink-2); font-size: var(--fs-caption); }
 .wrp-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; margin-top: 2px; }

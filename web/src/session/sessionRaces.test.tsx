@@ -459,7 +459,9 @@ describe('a 401 is about the session its request went out in — and nothing is 
     const before = asked(b, '/sessions/csrf');
     b.state.signedIn = false; // it runs out…
     await g.held[0].go(); // …and the write arrives: 401
-    expect(await screen.findByRole('dialog', { name: '다시 로그인해 주세요' })).toBeTruthy();
+    const again = await screen.findByRole('dialog', { name: '다시 로그인해 주세요' });
+    // Signing in again is a web sign-in too (FR-031): the limit is said before the button, as on the sign-in page.
+    expect(again.textContent).toContain(translate('ko', 'web.login.limit', { n: 1 }));
     await waitFor(() => expect(done.ok).toBe(false));
     expect(asked(b, '/sessions/csrf') - before, 'the answer from before the 401 is not taken for news of it').toBe(1);
     expect(writes(b)).toHaveLength(1);

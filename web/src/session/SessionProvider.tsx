@@ -15,6 +15,7 @@ import { isOnline } from '../platform/online';
 import { suggestedDisplayName, validDisplayName } from './displayName';
 import { firebaseIdTokenSource, SignInError, type GoogleAccount, type IdTokenSource } from './googleSignIn';
 import { PRIVACY_VERSION, TERMS_VERSION } from './policy';
+import { FREE_PLAN } from './plan';
 import { navigate } from '../router/router';
 import { forgetSignInReturn, rememberSignInReturn, takeSignInReturn } from './signInReturn';
 import { parseSessionHint, SESSION_HINT_KEY, setSessionHint } from './sessionHint';
@@ -205,6 +206,16 @@ const ENDED_TITLE: Partial<Record<StringKey, StringKey>> = {
   'web.end.remoteSignOut': 'web.end.remoteSignOut',
   'web.end.deleted': 'web.end.deleted',
 };
+
+/**
+ * Under the ended dialog's title: for a browser replaced by a sign-in elsewhere, that signing in here again signs that browser
+ * out (FR-031, the revoked side); and whether this browser stopped ringing.
+ */
+function endedDescription(ended: { why: StringKey | null; ringing: boolean } | null, t: (key: StringKey) => string): string | undefined {
+  if (!ended) return undefined;
+  const lines = [ended.why === 'web.sessionReplaced' ? t('web.end.replacedAgain') : null, ended.ringing ? t('web.ring.signedOutNoRing') : null];
+  return lines.filter(Boolean).join(' ') || undefined;
+}
 
 /** What one tab tells the others about the browser's (shared, cookie) session (W13). */
 export type SessionMessage =
@@ -845,12 +856,15 @@ export function SessionProvider({ children, fetch: givenFetch, tokenSource: give
             {t(reauthBusy ? 'web.signingIn' : 'web.signInAgain')}
           </Button>
         </>}>
+        {/* Signing in again is a web sign-in too (FR-031): said before the button, as on the sign-in page. */}
+        <p className="muted small">{t('web.login.limit', { n: FREE_PLAN.webSessions })}</p>
         {reauthNotice ? <p className="notice-line" role="alert">{t(reauthNotice)}</p> : null}
       </Dialog>
-      {/* The session ended: why, in one line, and whether this browser stopped ringing; then the landing. */}
+      {/* The session ended: why, in one line, and whether this browser stopped ringing; then the landing. Replaced by a sign-in
+          elsewhere: also that signing in here again signs that browser out (FR-031). */}
       <Dialog open={ended !== null} role="alertdialog" dismissible={false}
         title={ended ? t((ended.why && ENDED_TITLE[ended.why]) || 'web.end.generic') : ''}
-        description={ended?.ringing ? t('web.ring.signedOutNoRing') : undefined}
+        description={endedDescription(ended, t)}
         actions={<Button variant="primary" onClick={leaveWhenDone}>{t('common.ok')}</Button>} />
       <Dialog open={maybeDeleted} role="alertdialog" onClose={() => setMaybeDeleted(false)} title={t('web.delMaybeTitle')} description={t('web.delMaybe')}
         actions={<Button variant="primary" onClick={() => signOutAfterDeletion('web.delMaybeCheck')}>{t('set.logout')}</Button>} />

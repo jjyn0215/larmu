@@ -87,7 +87,7 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     const scope = within(dlg).getByRole('radiogroup', { name: T('web.wr.scope') });
     expect(within(scope).getByRole('radio', { name: T('wr.scopeHere') }).getAttribute('aria-checked')).toBe('true');
 
-    expect(dlg.textContent).not.toContain(T('wr.assist')); // no badges on top (copy-diet §2)
+    expect(within(dlg).getByRole('heading').textContent).not.toContain(T('wr.assist')); // no badges on top (copy-diet §2)
     expect(dlg.querySelector('.badge')).toBeNull();
     // web-simple: the time, the name, the buttons with their scopes — no sentences (the phone, when it stops, the scopes' fine print).
     expect(dlg.textContent).not.toContain(T('wr.phoneMaybe'));
@@ -95,6 +95,10 @@ describe('W9 ring screen (sound and notifications off by default)', () => {
     expect(dlg.textContent).not.toContain(T('app.ring.left', { n: 3 })); // the count shows once one is used
     expect(dlg.textContent).not.toContain(T('wr.autoStopIn', { n: 10 }));
     expect(dlg.querySelector('details')).toBeNull();
+    // PRD 11 (웹 보조 울림 과신): a backup alarm, in the status bar's words — one small line, last.
+    const backup = dlg.querySelector('.wr-backup')!;
+    expect(backup.textContent).toBe(T('web.top.on'));
+    expect([...dlg.querySelectorAll('p')].at(-1)).toBe(backup);
     expect(t.audio.ringing).toBe(false);
     expect(t.notes).toEqual([]);
   });

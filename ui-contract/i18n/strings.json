@@ -1182,6 +1182,7 @@
   "web.end.remoteSignOut": { "ko": "모든 기기에서 로그아웃됐어요", "en": "Signed out on all devices" },
   "web.end.removed": { "ko": "다른 기기에서 이 브라우저를 로그아웃했어요", "en": "Signed out from another device" },
   "web.end.replaced": { "ko": "다른 브라우저에서 로그인해 로그아웃됐어요", "en": "Signed out: you signed in on another browser" },
+  "web.end.replacedAgain": { "ko": "여기서 다시 로그인하면 그 브라우저가 로그아웃돼요.", "en": "Signing in here again signs that browser out." },
   "web.err.access": { "ko": "접속 확인이 만료됐어요. 새로 고쳐 다시 확인해 주세요.", "en": "Your access check expired. Reload to check again." },
   "web.err.forbidden": { "ko": "볼 수 있는 권한이 없어요.", "en": "You don’t have access to this." },
   "web.err.gone": { "ko": "찾을 수 없어요. 지워졌거나 더 이상 볼 수 없어요.", "en": "Not found. It was deleted or you can no longer see it." },
@@ -1634,7 +1635,7 @@
   "wrs.yes": { "ko": "들렸어요, 켜기", "en": "Yes, turn on" },
   "wso.body": { "ko": "지금 플랜은 웹 로그인이 {n}개예요. 새 브라우저에서 로그인하면 이전 브라우저는 로그아웃되고, 그 브라우저의 보조 울림도 꺼져요.", "en": "Your plan limits web sign-ins to {n}. Signing in on a new browser signs out the previous one and turns off its backup ringing." },
   "wso.loginNote": { "ko": "무료 플랜은 웹 로그인이 {n}곳까지예요. 넘으면 먼저 로그인한 다른 브라우저가 로그아웃돼요.", "en": "Free plan web sign-ins: {n}. Beyond that, the browser that signed in first is signed out." },
-  "wso.replaced": { "ko": "이전 브라우저({name})에서 로그아웃됐어요.", "en": "Your previous browser ({name}) was signed out." },
+  "wso.replaced": { "ko": "이전 브라우저 {name}에서 로그아웃됐어요.", "en": "Your previous browser, {name}, was signed out." },
   "wso.replacedAnon": { "ko": "다른 브라우저에서 로그아웃됐어요.", "en": "Another browser was signed out." },
   "wso.replacedRinger": { "ko": "그 브라우저의 보조 울림도 꺼졌어요.", "en": "Its backup ringing is off too." }
 }

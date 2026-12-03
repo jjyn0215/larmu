@@ -61,6 +61,7 @@ type Scope = 'here' | 'all';
  * server 403), so nothing reaches the group and nothing is held: the app's 나만 hold is for actions that go to the group only.
  * Several ringing: one at a time with 이어서 {time} {name} on top (no dismiss-all, as the app). An `alertdialog` only its
  * buttons end (no Esc, no scrim), focus first on the title. Every tab of the browser shows it; the leader carries out presses.
+ * Last, small: a backup alarm that rings only while the tab, browser and PC are awake (PRD 11, the status bar's `web.top.on`).
  */
 export function RingScreen({ api, rounds, clockOffsetMs = 0, audio, soundOutput, run }: {
   api: ApiClient;
@@ -188,6 +189,8 @@ export function RingScreen({ api, rounds, clockOffsetMs = 0, audio, soundOutput,
         <Segmented label={t('web.wr.scope')} value={scope} onChange={(v) => set({ scope: v })}
           options={[{ value: 'here', label: t('wr.scopeHere') }, { value: 'all', label: t('web.wr.scopeAll') }]} />
       </div>
+      {/* PRD 11 웹 보조 울림 과신: the ring screen says it too, in the status bar's words, one small line. */}
+      <p className="wr-backup">{t('web.top.on')}</p>
     </Dialog>
   );
 }
