@@ -44,7 +44,7 @@ import kotlin.test.assertTrue
 class AccountServiceTest {
     private val context: Application = ApplicationProvider.getApplicationContext()
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); app.larmu.engine.EngineHost.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); app.larmu.engine.EngineHost.resetForTest() }
 
     private class Seen(val method: String, val path: String, val body: String, val auth: String?)
 
@@ -88,7 +88,7 @@ class AccountServiceTest {
     private class Tokens : IdTokenSource {
         val asked = mutableListOf<Boolean>()
         var answer: IdToken = IdToken.Fresh("id-token-1", "지윤", "jiyun@example.com", "sub-1")
-        override suspend fun token(activity: android.app.Activity?, interactive: Boolean): IdToken { synchronized(asked) { asked += interactive }; return answer }
+        override suspend fun token(host: SignInHost?, interactive: Boolean): IdToken { synchronized(asked) { asked += interactive }; return answer }
     }
 
     @Test fun aNewGoogleAccountIsEnrolledThenSignedInWithTheSameToken() = runBlocking {
@@ -309,20 +309,20 @@ class AccountServiceTest {
 
     @Test fun aGoogleTokenBecomesAFirebaseTokenWithoutTheSdk() = runBlocking {
         val server = Server { s -> json("""{"idToken":"firebase-token","displayName":"지윤","email":"jiyun@example.com"}""") }
-        val t = GoogleIdTokens.firebaseToken(server.http, "api-key", "google token&x", null, null)
+        val t = FirebaseIdTokens.firebaseToken(server.http, "api-key", "google token&x", null, null)
         assertIs<IdToken.Fresh>(t)
         assertEquals("firebase-token", t.token)
         val body = Json.parseToJsonElement(server.seen.single().body).jsonObject
         assertEquals("id_token=google%20token%26x&providerId=google.com", body["postBody"]!!.jsonPrimitive.content)
         assertTrue(body["returnSecureToken"]!!.jsonPrimitive.boolean)
         assertFalse("firebase-token" in t.toString())
-        val refused = GoogleIdTokens.firebaseToken(Server { json("{}", 400) }.http, "k", "g", null, null)
+        val refused = FirebaseIdTokens.firebaseToken(Server { json("{}", 400) }.http, "k", "g", null, null)
         assertEquals(IdToken.Failed("FIREBASE_400"), refused)
     }
 
     @Test fun theDisplayNameIsGooglesOrTheAddressesWithinTheRule() {
-        assertEquals("지윤", AccountService.displayNameOf(IdToken.Fresh("t", " 지윤 ", null)))
-        assertEquals("jiyun", AccountService.displayNameOf(IdToken.Fresh("t", null, "jiyun@example.com")))
-        assertEquals(40, AccountService.displayNameOf(IdToken.Fresh("t", "가".repeat(50), null)).length)
+        assertEquals("지윤", AccountCore.displayNameOf(IdToken.Fresh("t", " 지윤 ", null)))
+        assertEquals("jiyun", AccountCore.displayNameOf(IdToken.Fresh("t", null, "jiyun@example.com")))
+        assertEquals(40, AccountCore.displayNameOf(IdToken.Fresh("t", "가".repeat(50), null)).length)
     }
 }

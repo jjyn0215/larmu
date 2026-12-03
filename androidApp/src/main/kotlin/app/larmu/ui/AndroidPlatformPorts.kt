@@ -247,7 +247,7 @@ fun chooseEndedTest(ends: Map<String, EngineCore.RingEnd>, vibrateOnly: Set<Stri
  * The ledger's alarms for the screens (A2 오늘): read and switched on the engine thread, published as one state for the
  * whole process (a recreated activity sees the same list at once). Test-ring alarms are left out.
  */
-class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
+class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort, AlarmsPublisher {
     private val context = context.applicationContext
     private val state = MutableStateFlow<List<AlarmItem>?>(null)
     override val alarms: StateFlow<List<AlarmItem>?> = state.asStateFlow()
@@ -270,8 +270,7 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     /** A one-time alarm whose ring is behind it opens off, as 오늘 shows it: editing it does not switch it on (FR-001, DI-05 review). */
     override suspend fun editable(alarmId: String): AlarmEdit? = onEngine { core ->
         core.localAlarm(alarmId)?.let { a ->
-            val rule = a.definition.schedule.rule.let { if (a.spent) it.copy(enabled = false) else it }
-            AlarmEdit(a.definition.id, a.definition.title, rule, a.mode.style(), a.snoozeMinutes, a.sound,
+            AlarmEdit(a.definition.id, a.definition.title, a.editorRule(), a.mode.style(), a.snoozeMinutes, a.sound,
                 core.deviceSound(alarmId)?.let { DeviceSoundChoice(it.uri, it.title, it.missing) })
         }
     }
@@ -279,7 +278,7 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     override suspend fun savePersonal(edit: AlarmEdit): AlarmItem? = savePersonal(edit, reedit = false)
 
     /** [reedit]: 다시 편집 from the alarm's 409 comparison ([EngineCore.saveLocalAlarm]; [AndroidConflictPort.reedit]). */
-    suspend fun savePersonal(edit: AlarmEdit, reedit: Boolean): AlarmItem? = onEngine { core ->
+    override suspend fun savePersonal(edit: AlarmEdit, reedit: Boolean): AlarmItem? = onEngine { core ->
         val id = core.saveLocalAlarm(edit.alarmId, EngineCore.NewAlarm(edit.title, edit.rule, edit.style.mode(), edit.snoozeMinutes, edit.sound), reedit)
         id?.let { core.setDeviceSound(it, edit.deviceSound?.uri, edit.deviceSound?.title) }
         val list = publish(core)
@@ -292,8 +291,8 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     } ?: false
 
     /** A change of the account's alarm goes to the server now when it can (I3-5); offline it waits in the outbox. */
-    internal fun sendWrites() {
-        if (app.larmu.net.SessionStore.get(context).session.value != null) app.larmu.net.AndroidNetwork.get(context).send()
+    override fun sendWrites() {
+        if (app.larmu.net.AndroidSessionStore.get(context).session.value != null) app.larmu.net.AndroidNetwork.get(context).send()
     }
 
     /** Runs [block] on the engine thread; null when it failed (logged by the host). */
@@ -302,8 +301,8 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     }
 
     /** On the engine thread: the list as the ledger has it now, published — group alarms with their group's name (I3-5). */
-    internal fun publish(core: EngineCore): List<AlarmItem>? {
-        val names = app.larmu.net.SessionStore.get(context).session.value?.let { app.larmu.net.MembershipEpochs(context).names(it.userId) }.orEmpty()
+    override fun publish(core: EngineCore): List<AlarmItem>? {
+        val names = app.larmu.net.AndroidSessionStore.get(context).session.value?.let { app.larmu.net.MembershipEpochs(context).names(it.userId) }.orEmpty()
         return core.alarmSummaries(TestRings.ids(context))?.map { s -> s.toItem().let { item -> item.group?.let { g -> item.copy(group = g.copy(name = names[g.id].orEmpty())) } ?: item } }
             ?.also { state.value = it }
     }
@@ -322,43 +321,24 @@ class AndroidAlarmsPort private constructor(context: Context) : AlarmsPort {
     }
 }
 
-/** Ledger summary → what the card shows. Group names come from the server's group list (I1–I3); not known before. */
-fun EngineCore.AlarmSummary.toItem(): AlarmItem {
-    val rule = definition.schedule.rule
-    return AlarmItem(
-        id = definition.id,
-        title = definition.title,
-        time = rule.localTime,
-        weekdays = rule.weekdays,
-        zoneId = rule.zoneId,
-        enabled = rule.enabled && !spent, // a one-time alarm whose one ring is behind it shows off (DI-05)
-        group = definition.groupId?.let { AlarmGroupRef(it, "") },
-        participating = optedIn,
-        dismissScope = dismissScope,
-        snoozeScope = snoozeScope,
-        next = next?.let { NextRing(it.at, it.snoozed, it.snoozeCount, it.failed) },
-        sync = when {
-            next?.failed == true -> AlarmSync.FAILED
-            conflict -> AlarmSync.CONFLICT // a change that met a newer one on the server: the comparison waits (I3-5)
-            waiting -> AlarmSync.WAITING // a change of the account's alarm not on the server yet (I3-5)
-            else -> AlarmSync.NONE
-        },
-        receiving = receiving,
-        consentRejected = consentRejected,
-        consentProvisional = consentProvisional,
-        remoteAllowed = remoteAllowed,
-    )
+/** The engine thread for a screen: [EngineHost.submit], null when the block failed (M10 L9: the shared ports' [EngineRunner]). */
+fun engineRunner(context: Context): EngineRunner {
+    val appContext = context.applicationContext
+    return object : EngineRunner {
+        override suspend fun <T> onEngine(block: (EngineCore) -> T): T? = suspendCancellableCoroutine { cont ->
+            EngineHost.get(appContext).submit(onError = { cont.resume(null) }) { core -> cont.resume(block(core)) }
+        }
+    }
 }
 
-/** The editor's ringing choice (design `sound`: both · sound · vibrate) ↔ the engine's mode, one to one. */
-fun RingingMode.style(): RingStyle = when (this) {
-    RingingMode.SOUND -> RingStyle.SOUND_AND_VIBRATION
-    RingingMode.SOUND_ONLY -> RingStyle.SOUND_ONLY
-    RingingMode.VIBRATE_ONLY -> RingStyle.VIBRATION
+/** My part in a group alarm (A4), the shared port with Android's engine and group names. */
+fun AndroidParticipationPort(context: Context, alarms: AndroidAlarmsPort): app.larmu.ui.platform.ParticipationPort {
+    val appContext = context.applicationContext
+    return EngineParticipationPort(engineRunner(appContext), alarms) {
+        app.larmu.net.AndroidSessionStore.get(appContext).session.value?.userId?.let { app.larmu.net.MembershipEpochs(appContext).names(it) }.orEmpty()
+    }
 }
 
-fun RingStyle.mode(): RingingMode = when (this) {
-    RingStyle.SOUND_AND_VIBRATION -> RingingMode.SOUND
-    RingStyle.SOUND_ONLY -> RingingMode.SOUND_ONLY
-    RingStyle.VIBRATION -> RingingMode.VIBRATE_ONLY
-}
+/** The 409 comparisons (I3-5), the shared port with Android's engine. */
+fun AndroidConflictPort(context: Context, alarms: AndroidAlarmsPort, network: app.larmu.net.AndroidNetwork.Graph): app.larmu.ui.platform.ConflictPort =
+    EngineConflictPort(engineRunner(context), alarms) { network.send() }

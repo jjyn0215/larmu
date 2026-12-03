@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.larmu.shared.domain.ActionScope
 import app.larmu.shared.domain.ActionType
-import app.larmu.shared.domain.GroupReach
 import app.larmu.shared.domain.MemberActionGate
 import app.larmu.shared.domain.RingingContract
 import app.larmu.shared.domain.Participation
@@ -41,6 +40,10 @@ import app.larmu.ui.platform.rememberAndroidConnectivity
 import app.larmu.ui.platform.rememberAndroidGlassCapability
 import app.larmu.ui.platform.rememberSystemReduceMotion
 import app.larmu.ui.ring.RingItem
+import app.larmu.ui.ring.reaching
+import app.larmu.ui.ring.rememberReachJudgedAt
+import app.larmu.ui.ring.scope
+import app.larmu.ui.ring.selfOnly
 import app.larmu.ui.ring.RingHold
 import app.larmu.ui.ring.RingScreen
 import app.larmu.ui.ring.RingFeedback
@@ -183,18 +186,13 @@ class AlarmActivity : ComponentActivity() {
             // The groups' names as the last group list had them (CE storage, after the first unlock; none on the lock screen).
             val groupNames = remember(locked, keys) {
                 if (locked || !getSystemService(UserManager::class.java).isUserUnlocked) emptyMap()
-                else app.larmu.net.SessionStore.get(this).session.value?.userId?.let { app.larmu.net.MembershipEpochs(this).names(it) }.orEmpty()
+                else app.larmu.net.AndroidSessionStore.get(this).session.value?.userId?.let { app.larmu.net.MembershipEpochs(this).names(it) }.orEmpty()
             }
             val online = connectivity.online.collectAsState().value
             // What the server answered to this phone's RINGING reports: a group action that would reach no one is not held.
             val reaches by GroupReaches.all.collectAsState()
             // Judged again when the oldest answer would age out, so what the screen shows is what a tap does.
-            var reachJudged by remember { mutableStateOf(Clock.System.now()) }
-            LaunchedEffect(reaches, reachJudged) {
-                val next = reaches.values.map { it.at + GroupReach.MAX_AGE }.filter { it >= reachJudged }.minOrNull() ?: return@LaunchedEffect
-                delay((next - Clock.System.now()).inWholeMilliseconds.coerceAtLeast(0) + 1)
-                reachJudged = Clock.System.now()
-            }
+            val reachAt = rememberReachJudgedAt(reaches)
             ProvidePlatformPorts(ports) {
                 // ANDROID-CONVENTIONS 16, like the app: a dark system theme rings under the dark sky.
                 val mode = AndroidPrefs.read(this@AlarmActivity).theme ?: if (isSystemInDarkTheme()) ThemeMode.ALWAYS_DARK else ThemeMode.FOLLOW_SKY
@@ -203,7 +201,7 @@ class AlarmActivity : ComponentActivity() {
                     // As set (the ring request); [shown] with the scope it would go with now — one judgment for the screen, its toasts
                     // and what a tap sends ([take]).
                     val items = rings.map { it.item(details[it.request.occurrenceId], it.request.alarmId in tests, locked, groupNames) }
-                    val shown = maxOf(Clock.System.now(), reachJudged).let { now -> items.map { it.reaching(reaches[it.occurrenceId], now) } }
+                    val shown = items.map { it.reaching(reaches[it.occurrenceId], reachAt) }
                     val feedback = shown.firstOrNull()?.let { ringFeedback(it, online, next = shown.getOrNull(1)) }
                     backNotice = feedback?.back
                     feedback?.notSent?.let { notSentText = it }
@@ -216,16 +214,15 @@ class AlarmActivity : ComponentActivity() {
                         // scope is ever CONSENTED_GROUP, and the engine holds only what really goes to the group.
                         // [ring] is as shown: the same judgment as the toast below. 개정 10 보류 정확도: the server said no one else
                         // would get it — my devices only, at once, nothing held (the engine only ever narrows, never widens).
-                        val set = (items.firstOrNull { it.occurrenceId == ring.occurrenceId } ?: ring).scope(type)
                         val group = ring.scope(type) == ActionScope.CONSENTED_GROUP
-                        val selfOnly = set == ActionScope.CONSENTED_GROUP && !group
+                        val toMine = selfOnly(items.firstOrNull { it.occurrenceId == ring.occurrenceId } ?: ring, ring, type)
                         val said = if (type == ActionType.DISMISS) feedback?.dismissed else feedback?.snoozed?.invoke(minutes ?: ring.snoozeMinutes)
                         val hold = if (group) RingHold(ring, type, minutes ?: ring.snoozeMinutes, Clock.System.now() + HOLD_SHOWN, online) else null
                         if (hold != null) held = hold
                         act(ring, said, feedback, last = items.size == 1, onResult = { result ->
                             // Not held after all (consent just revoked, before the first unlock, rejected): nothing to take back.
                             if (hold != null && (result as? ActionResult.Applied)?.heldUntil == null) runOnUiThread { if (held === hold) held = null }
-                        }) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, type, minutes, holdGroup = true, selfOnly = selfOnly) }
+                        }) { core -> app.larmu.net.ActionSend.act(applicationContext, core, ring.occurrenceId, type, minutes, holdGroup = true, selfOnly = toMine) }
                     }
                     // The P2 direct_boot probe checks this before the first unlock: shared strings read from APK assets (A5).
                     LaunchedEffect(feedback?.back.isNullOrBlank()) {
@@ -384,12 +381,6 @@ internal class RingSession {
         return null
     }
 }
-
-private fun RingItem.scope(type: ActionType) = if (type == ActionType.DISMISS) dismissScope else snoozeScope
-
-/** This ring with the scopes its actions would go with at [now] ([GroupReach.scope]: narrowed only, never widened). */
-private fun RingItem.reaching(reach: GroupReach?, now: kotlinx.datetime.Instant): RingItem =
-    copy(dismissScope = GroupReach.scope(dismissScope, ActionType.DISMISS, reach, now), snoozeScope = GroupReach.scope(snoozeScope, ActionType.SNOOZE, reach, now))
 
 /** The engine's ring request with what the ledger adds when it is readable; [locked] (or before unlock): no name, no days. */
 private fun RingingRegistry.ActiveRing.item(details: EngineCore.RingDetails?, test: Boolean, locked: Boolean, groupNames: Map<String, String>): RingItem {

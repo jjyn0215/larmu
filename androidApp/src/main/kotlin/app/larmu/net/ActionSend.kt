@@ -68,7 +68,7 @@ object ActionSend {
     fun queued(context: Context) {
         val app = context.applicationContext
         if (!AndroidEnv(app).isUserUnlocked()) return
-        if (SessionStore.get(app).session.value == null) return
+        if (AndroidSessionStore.get(app).session.value == null) return
         ActionSendWorker.enqueue(app)
         scope.launch { runCatching { AndroidNetwork.get(app).send() } }
         AndroidEngineLog.event("ACTION_SEND", mapOf("via" to "queued"))
@@ -84,7 +84,7 @@ object ActionSend {
         val host = EngineHost.get(app)
         val narrow = { host.call { core -> core.narrowHeld(occurrenceId) } } // waits for the engine thread
         val narrowed = withContext(Dispatchers.IO) {
-            if (SessionStore.get(app).session.value == null) narrow() else AndroidNetwork.get(app).betweenPasses(NARROW_WAIT, narrow) ?: false
+            if (AndroidSessionStore.get(app).session.value == null) narrow() else AndroidNetwork.get(app).betweenPasses(NARROW_WAIT, narrow) ?: false
         }
         AndroidEngineLog.event("ACTION_SEND", mapOf("via" to "justMe", "narrowed" to narrowed))
         if (narrowed) queued(app)
@@ -97,14 +97,14 @@ object ActionSend {
     /** On the engine thread after the first unlock: actions taken before it were merged into the outbox just now — sent if any wait. */
     fun unlocked(context: Context, core: EngineCore) {
         if (!AndroidEnv(context).isUserUnlocked()) return
-        val userId = SessionStore.get(context).session.value?.userId ?: return
+        val userId = AndroidSessionStore.get(context).session.value?.userId ?: return
         if (nextDue(core, userId) != null) queued(context)
     }
 
     /** Whether an own action of [occurrenceId] waits in the signed-in account's outbox. On the engine thread. */
     private fun forTheServer(context: Context, core: EngineCore, occurrenceId: String): Boolean {
         if (!AndroidEnv(context).isUserUnlocked()) return false
-        val userId = SessionStore.get(context).session.value?.userId ?: return false
+        val userId = AndroidSessionStore.get(context).session.value?.userId ?: return false
         return core.withAccountLedger { ledger -> openActions(ledger, userId).any { it.aggregate_id == occurrenceId } } == true
     }
 

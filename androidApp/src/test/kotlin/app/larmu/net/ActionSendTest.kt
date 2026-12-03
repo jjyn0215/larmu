@@ -85,7 +85,7 @@ class ActionSendTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
     }
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest() }
 
     private class Seen(val method: String, val path: String, val body: String, val key: String?)
 
@@ -102,7 +102,7 @@ class ActionSendTest {
         else headersOf(HttpHeaders.ContentType to listOf("application/json"), HttpHeaders.RetryAfter to listOf(retryAfter)))
 
     private fun install(server: Server): AndroidNetwork.Graph = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
-        override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+        override suspend fun token(host: SignInHost?, interactive: Boolean) = IdToken.NeedsUser
     })
 
     private fun signedIn(server: Server): AndroidNetwork.Graph = install(server).also { net ->

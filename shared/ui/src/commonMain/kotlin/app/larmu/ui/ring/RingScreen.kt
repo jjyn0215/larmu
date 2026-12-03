@@ -198,9 +198,12 @@ fun RingScreen(
     Box(Modifier.fillMaxSize().semantics { paneTitle = ringing }) {
         Spacer(Modifier.fillMaxSize().softSky())
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            // A short window (the desktop's ring window on 1366×768 at 150 %, M10 review 2-3): the gaps shrink so 끄기 and the
+            // pill stay in view without scrolling.
+            val short = maxHeight < SHORT_BELOW
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = bottom + 28.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = if (short) 8.dp else 20.dp, bottom = bottom + if (short) 12.dp else 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (next != null || held != null) {
@@ -208,14 +211,14 @@ fun RingScreen(
                         held?.let { HeldBand(it, locked, now, onJustMe) }
                         next?.let { UpNext(it, locked) }
                     }
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(if (short) 12.dp else 28.dp))
                 } else {
-                    Spacer(Modifier.height(56.dp))
+                    Spacer(Modifier.height(if (short) 12.dp else 56.dp))
                 }
                 TimeBlock(ring, locked, now)
-                Spacer(Modifier.weight(1f).heightIn(min = 32.dp))
+                Spacer(Modifier.weight(1f).heightIn(min = if (short) 12.dp else 32.dp))
                 StopCircle { onDismiss(ring) }
-                Spacer(Modifier.weight(0.5f).heightIn(min = 24.dp))
+                Spacer(Modifier.weight(0.5f).heightIn(min = if (short) 8.dp else 24.dp))
                 notice?.let { Note(it) }
                 when {
                     ring.kind == RingItem.Kind.TEST -> Spacer(Modifier.height(64.dp))
@@ -265,14 +268,15 @@ private fun HeldScreen(held: RingHold, locked: Boolean, now: Instant, onJustMe: 
     Box(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         Spacer(Modifier.fillMaxSize().softSky())
         BoxWithConstraints(Modifier.fillMaxSize()) {
+            val short = maxHeight < SHORT_BELOW
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = bottom + 28.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = if (short) 8.dp else 20.dp, bottom = bottom + if (short) 12.dp else 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Spacer(Modifier.height(56.dp))
+                Spacer(Modifier.height(if (short) 12.dp else 56.dp))
                 TimeBlock(held.ring, locked, now, autoStop = false)
-                Spacer(Modifier.weight(1f).heightIn(min = 32.dp))
+                Spacer(Modifier.weight(1f).heightIn(min = if (short) 12.dp else 32.dp))
                 val counting = LarmuText.app_ring_sendsIn(s = s).resolve()
                 Box(Modifier.size(STOP).clearAndSetSemantics { contentDescription = counting }, contentAlignment = Alignment.Center) {
                     val track = c.dialTrack
@@ -493,3 +497,6 @@ private fun Note(text: String) {
 }
 
 private val STOP: Dp = 108.dp
+
+/** Below this height the ringing screen's gaps shrink (the desktop's ring window on a small screen). */
+private val SHORT_BELOW: Dp = 560.dp

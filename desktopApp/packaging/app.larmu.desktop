@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Larmu
+GenericName=Alarm clock
+GenericName[ko]=알람
+Comment=Alarms that ring on time, with your group
+Comment[ko]=그룹과 함께 제때 울리는 알람
+Exec=/opt/larmu/bin/larmu
+Icon=app.larmu
+Terminal=false
+Categories=Utility;Clock;
+Keywords=alarm;clock;wake;
+Keywords[ko]=알람;시계;기상;
+StartupWMClass=app.larmu
+StartupNotify=true

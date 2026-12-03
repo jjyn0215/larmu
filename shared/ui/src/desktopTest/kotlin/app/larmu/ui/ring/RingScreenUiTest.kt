@@ -101,6 +101,16 @@ class RingScreenUiTest {
         }
     }
 
+    /** M10 review 2-3: a short window (the desktop's ring window, 1366×768 at 150 %) keeps 끄기 and the pill in view without scrolling. */
+    @Test fun aShortWindowKeepsTheButtonsInView() = withLocale("ko") {
+        ring(listOf(wake), height = 896f) { // 448 dp
+            for (label in listOf("끄기", "5분 뒤 다시, 2번 남음")) {
+                val bounds = onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+                assertTrue(bounds.top >= 0f && bounds.bottom <= 896f, "$label at $bounds")
+            }
+        }
+    }
+
     @Test fun theFirstRingSaysNothingAboutTheCount() = withLocale("ko") {
         ring(listOf(wake.copy(snoozesUsed = 0, snoozeMinutes = 10))) {
             assertTrue(named("10분 뒤 다시").isNotEmpty())

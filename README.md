@@ -20,6 +20,9 @@ oracle-test3(100.89.229.73)는 기존 서비스와 공용 VM이며 우리 앱(`~
 - server: M3 단일 Ktor JVM — `/api/v1` 제품 API·인가/동의·원자 스누즈 카운트·SSE, outbox 전달 워커(NOTIFY+SKIP LOCKED/lease→FCM),
   housekeeping(보존·권리 작업·철회 원장), Exposed/Flyway(V2), Firebase Admin(인증/FCM, 키 있을 때만), Testcontainers 통합 테스트
 - web: React/TypeScript/Vite 관리 페이지 — 테마·i18n·라우터·레이아웃·공용 컴포넌트(P6), API 클라이언트 `src/api`(P9), 화면은 W 작업에서(API base `/api/v1`). PRD 개정 7로 M5에서 탭이 열려 있을 때만 울리는 보조 알람과 본인 SELF 해제·스누즈를 더한다(그룹 제어 없음)
+- shared/engine(M10): 울림 엔진·서버 계약·계정 핵심·메시지 처리와 동기화(Android·Desktop 공용, 아래 M10 절)
+- shared/appcore(M10): 엔진 상태 → 공통 화면 모델, 서버·엔진 기반 포트(Android·Desktop 공용)
+- desktopApp(M10): Linux Compose Desktop 앱(최선 노력 울림, Deb/AppImage)
 - deploy: 로컬 Compose, oracle-test3 런타임 Compose, Caddy, Dockerfile, 백업/런북
 - docs/spikes: redroid 스파이크 체크리스트·증거·프로브 스크립트
 
@@ -477,7 +480,7 @@ apksigner verify --print-certs androidApp/build/outputs/apk/release/androidApp-r
     ⑨ **시간대 시트 = 전체 목록**: 길게 펼친 하단 시트(끌기 손잡이 유지, `LarmuBottomSheet(tall = true)`), 검색 칸, `이 기기`(기기 시간대), `최근 사용`(이 알람과 내 다른 알람들이 쓰는 시간대), `전체` — zone.tab의 시간대 중 공유 규칙(`Zones.requireIana`)을 통과하는 것 전부(해·달 좌표 표와 같은 목록, 약 400개 LazyColumn; 기기가 `GMT+09:00` 같은 오프셋 시간대면 `이 기기` 줄을 빼서 저장이 실패할 시간대를 고를 수 없게), 오늘의 UTC 오프셋 순(서→동) 다음 이름순. 행은 도시(Android는 ICU 현지화 이름), 나라(현지화, `LocaleFormat.countryName`), `UTC+9`, 서머타임 여부. 검색은 도시(현지화·ID), 나라(이름·코드), 오프셋(`UTC+9`·`GMT-3`·`+5:30`, `UTC`·`GMT`만 치면 +0). 시안의 다섯 곳 프리셋은 없앴다.
     ⑩ **지금 점**: 편집기는 알람 시간대의 지금이다(전에는 기기 시간대라 다른 시간대 알람에서 지금 점과 호가 어긋났다). 저장 결과는 기기 시간대 시각을 보이므로 해·달도 기기 시간대 시각 자리에 둔다. 시계판 가운데 여백은 판 크기의 20%(200% 글자에서 숫자 3·9 밑으로 글자가 들어가지 않게).
     ⑪ **세그먼트는 단어를 끊지 않는다**(dial 리뷰, 2026-12-02): 한 단어가 칸 폭보다 넓으면(360dp 휴대폰 영문 200%의 `Vibrate`) 단어 중간 줄바꿈 대신 선택지를 한 줄에 하나씩 세로로 쌓는다(전체 폭, 같은 썸, 48dp 이상). 영문 `소리+진동`은 `Sound+vibe`에서 `Both`로 줄였다(360dp 100%에서도 한 칸을 넘었음, 리뷰 2026-12-02, 시안 스냅숏 `i18n.js`도 같이). 한글과 영문 100%는 한 줄. 말줄임은 쓰지 않았다(선택지 이름이 잘리면 무엇을 고르는지 알 수 없음). **한글 어절도 한 단어**(DI-08, 2026-12-02 S24+): 한글·가나·한자는 글자 사이마다 줄을 바꿀 수 있어 `소리+진동`이 200%에서 `소리+진 / 동`으로 끊겼다(가장 좁은 폭이 한 글자라 쌓기 판정도 안 됨). 표시 문자열만 어절 안에 단어 결합자(U+2060)를 넣어 띄어쓰기에서만 줄을 바꾸고, 읽기·검색 문구는 원래 그대로. 중국어·일본어 선택지는 띄어쓰기가 없어 한 덩어리로 판단한다.
-    ⑫ **기기 시간대가 바뀌면 바로**(DI-06, 2026-12-02 S24+ F10-06): 화면의 지금·기기 시간대(`LocalWallClock`)는 분 경계에서만 다시 읽어, 바꾼 뒤 최대 1분 동안 오늘이 옛 시간대 시각이고 새 알람이 옛 시간대로 시작했다. 이제 `TIMEZONE_CHANGED`·`TIME_SET`(앱이 떠 있는 동안 등록한 리시버, `TimeChanges`)과 앱 복귀(resume)마다 즉시 다시 읽는다. 데스크톱 JVM은 기본 시간대를 프로세스 시작 때 한 번 정하므로 OS 시간대 변경은 다시 시작해야 반영된다(이관).
+    ⑫ **기기 시간대가 바뀌면 바로**(DI-06, 2026-12-02 S24+ F10-06): 화면의 지금·기기 시간대(`LocalWallClock`)는 분 경계에서만 다시 읽어, 바꾼 뒤 최대 1분 동안 오늘이 옛 시간대 시각이고 새 알람이 옛 시간대로 시작했다. 이제 `TIMEZONE_CHANGED`·`TIME_SET`(앱이 떠 있는 동안 등록한 리시버, `TimeChanges`)과 앱 복귀(resume)마다 즉시 다시 읽는다. 데스크톱은 `ZoneWatcher`가 `/etc/localtime` 변경을 보고 JVM 기본 시간대를 다시 읽은 뒤 같은 `timeChanges`로 알린다(m10 병합 2026-12-03).
   - **[2026-12-02 전체 목록으로 대체 — 기록용, 위 ⑨]** **시간대 시트**: 검색 전에는 알람 시간대·이 기기 시간대·시안의 다섯 곳(서울·LA·런던·콜카타·애들레이드), 검색은 IANA 지역 ID(Etc/ 등 제외, 공유 검증 통과)와 현지 도시명에서 최대 40개.
   - **충돌 화면**: 시안의 네 줄(시각·반복·이름·시간대)에 시작일·켜짐을 더해 공유 필드마다 한 줄(웹 W2 비교 대화상자와 같음, I3 착수 조건 A3 리뷰 M-a). 시작일이 따로 줄이라 요일만 겹쳐도 내가 바꾼 시작일은 그대로 남고(한쪽만 바꾼 값이 이김), 켜짐도 고를 수 있다(전에는 줄이 없어 기본값으로 저장됐다). 반복 줄은 요일과 종료일을 함께 보인다. 공유 `DefinitionMerge`의 기본 조합이 유효하지 않으면 두 쪽이 다른 줄마다 선택지가 기본 쪽에 놓인 채 나오고, 고른 조합이 규칙이 될 때까지 저장을 막는다(자동 병합 없음, 웹과 같음 — 전에는 그 줄들을 하나씩 직접 골라야 했다). 저장 결과가 최신 그대로면 rev를 올리지 않는다.
 
@@ -984,3 +987,52 @@ M3에서 문서와 다르게(또는 문서가 정하지 않아) 정한 것:
 - PRD 7.2 목록에 없는 Admin의 타 멤버 강제 제거(kick)는 구현하지 않았다. 서버는 schema 1만 보낸다(구버전 분기는 schema 2 도입 시).
 - 저장소 루트에 `firebase.json`을 두지 않았다. auth 배포 설정에는 지원 이메일(개인정보)이 들어가고, 루트에 두면 플레이스홀더 값 그대로 실수로 배포될 수 있다.
   저장소에는 `deploy/firebase/firebase.auth.example.json`(이메일 자리 `<SUPPORT_EMAIL>`)만 두고, 실제 파일은 저장소 밖 임시 디렉터리에서 만들어 배포한 뒤 지운다.
+
+## M10 Linux 데스크톱(2026-12-01, docs/m10-linux-plan.md)
+
+Compose Desktop 앱, Linux x86_64. **실행 중이고 PC가 깨어 있을 때만 최선 노력으로 울린다**(종료·절전 중에는 울리지 않음, 깨어나면 6.3-9 지연 규칙: 10분 안 한 번 늦게 울림, 그 뒤 누락). 정시 SLI 밖(NFR-002).
+U1~U16은 전부 권장안으로 확정(2026-12-01). 계획과 다른 구현 결정은 계획서 13절(D1~D22).
+
+- 구조: 엔진·계정·동기화는 `:shared:engine`, 화면 모델과 서버 포트는 `:shared:appcore`로 옮겨 Android와 같은 코드를 쓴다(복제 없음). 데스크톱 고유는 예약(`WallTimer` 30초 UTC 재판정 + 시계 점프 감지 + logind `PrepareForSleep`), 울림(창·소리·D-Bus critical 알림), 인증, 상주.
+- 원장: `$XDG_DATA_HOME/larmu/larmu.db`(SQLDelight JVM, 스키마 v15 `IN_PROCESS` 예약 — sound의 v14 다음, `14.sqm`). 설정 `$XDG_CONFIG_HOME/larmu/settings.properties`, 로그 `$XDG_STATE_HOME/larmu/engine.log`(PII 없음).
+- 로그인: Google 브라우저(PKCE S256 + loopback `127.0.0.1:<임의 포트>`) → Identity Toolkit → `POST /devices`(DESKTOP, NATIVE 세션). 갱신은 Firebase refresh token(브라우저 없음). 저장은 Secret Service, 없으면 600 파일.
+  QR 로그인(Q3, 기본): 로그인 창이 QR과 큰 숫자, 남은 시간 막대를 보이고 로그인된 Android가 스캔·승인하면 DESKTOP 세션을 받는다(`/pairings`, 대기 20초 long-poll, 거절·만료·만료 10초 전에는 새 QR, 창을 내리면 대기 중단). 아래 "Google로 로그인". QR 로그인 뒤 계정 이름과 가린 이메일, "내 계정이 아니에요"(즉시 로그아웃). QR 세션은 만료 7일 전부터 `/sessions/refresh`로 교체(U14, 같은 멱등 키로 재시도, 교체된 토큰의 SSE는 `session-revoked` 없이 닫힘).
+  QR은 스캔 전일 때만 만료 10초 전 새것으로 바뀌고(스캔된 것은 만료까지 유지), 429·5xx·오프라인은 백오프, 승인 뒤 완료는 응답이 올 때까지 재시도.
+  빌드 설정: `desktopApp/local.properties` 또는 Gradle 속성 `larmuDesktopClientId`, `larmuDesktopClientSecret`, `larmuFirebaseApiKey`, `larmuApiBaseUrl`(W1, W2). 저장소에 넣지 않는다.
+  개발: `./gradlew :desktopApp:run -PlarmuDevAuth=true -PlarmuApiBaseUrl=http://<dev 서버>/api/v1`(dev 소스셋, 패키지 제외).
+- 울림(0.2.0 뒤 master 병합, 2026-12-02): 공용 울림 화면 시안 D(시간, 둥근 끄기, N분 뒤 다시 알약, −/+ 길이). 그룹으로 가는 행동은 5초 보류와 "나만"(엔진 `holdGroup`, 보류가 끝나면 전송), 나머지 자기 행동은 바로 전송.
+  소리는 알람의 소리(sound-plan): `ui-contract/sound/<id>.wav`를 패키지에 넣어 재생(램프는 소리별 값), `system_default`와 모르는 id는 기본 소리(풍경). 소리 고르기 미리듣기 5초. 이 PC의 소리를 고르는 기능은 없음.
+- 0.2.2와 일본어 공개 뒤 master 병합(2026-12-03, a61383c):
+  - 울리는 중 보고(ringing-report)는 **데스크톱도 한다**(결정). PC는 자기 회차를 혼자 울리는 기기다. 보고가 없으면 서버에 "지금 울림" 증거가 없어 그룹 스누즈가 이 PC를 건너뛰고(계속 울림), 다른 기기의 보류 판정(reach)도 이 PC를 모른다.
+    공용 `RingReporter`를 `:shared:engine`으로 옮겨 Android(`RingReports`)와 데스크톱(`DesktopRingReports`)이 같이 쓴다. 울림 창에 보인 울림만 시작과 20초마다 RINGING, 끝은 계정 아웃박스로 보낸다(오프라인이면 송신기의 다음 차례, 데스크톱은 예약 작업이 없음). 종료할 때 박동은 멈춘다.
+    서버 답의 reach로 울림 창도 아무에게도 가지 않는 그룹 행동은 보류 없이 내 기기만 보낸다(`selfOnly`). 화면 판정(`reaching`, `selfOnly`, `rememberReachJudgedAt`)은 `:shared:ui` `ring/RingReach.kt` 하나이고 Android `AlarmActivity`도 이것을 쓴다.
+  - 계정 종료나 시작 직후 오늘 발행(logout-list): 공용 `AccountLedger(engine, publish)`의 `publish`가 같은 엔진 단계에서 목록을 발행한다(Android `AndroidAlarmsPort`, 데스크톱 `DesktopAlarmsPort`).
+  - 그룹 저장 응답의 원장 반영과 자기 저장 ACK(group-list): 공용 `AccountGroupSchedulePort`에 옮겨 데스크톱도 같다.
+  - 울림이 지난 1회 알람은 꺼짐(today-fixes DI-05): 오늘 카드(`toItem`)와 편집기(`editorRule`) 둘 다 공용.
+  - 시간대나 시계 변경(DI-06): 데스크톱은 `ZoneWatcher`와 절전 복귀가 `DesktopGraph.timeChanges`를 보내고, 창이 앞으로 오면 lifecycle resume으로 다시 읽는다.
+  - 언어: `ProvideAppLanguage`라 언어를 바꿔도 열린 화면과 스크롤이 남는다(전에는 `key(language)`로 오늘부터 다시 그림). 적용 태그는 `LanguageTags.platformTag`, 선택 없음이나 제공하지 않는 언어는 시스템(`followSystem`). 기기 정보 `uiLanguage`는 앱 언어 ID.
+    날짜는 `DesktopLocaleFormat.DATE_PATTERNS`(언어별 표, 미리보기도 같은 표). deb는 `Recommends: fonts-noto-cjk`(일본어와 중국어 본문은 시스템 글꼴, AppImage 안내는 계획 6절).
+  - ja가 공개라 데스크톱 전용 키 20개(`app.desk.*`, 준비 상태 `ready.autostart`·`background`·`sleep`과 이유)를 `l10n/ja.json`에 번역했다. 다른 모델 교차 검토가 필요하다.
+  - 알림의 다시 버튼은 1분 테스트에 없다(ring-fixes DI-02, 창과 같게). DI-01 헤즈업과 DI-09 진동 재시작은 Android 전용이다.
+  - 버전: 데스크톱 패키지는 0.1.0 그대로다(아직 배포 전, Android 0.2.2와 따로).
+- 동기화: `GET /events`(SSE)는 깨우는 신호, 적용은 공용 `SyncFetcher`(REST, 커서·ACK 규칙 동일). 15분 백업, 절전 복귀·창 열기 때 즉시. 410은 스냅숏, 429는 5분 폴링.
+- 상주: 창을 닫아도 실행(설정에서 끔), 트레이(있을 때) 열기/종료, 없으면 첫 닫기 때 안내 1회. 설치본은 첫 시작에 XDG autostart를 켠다(`--background`).
+  메인 창(최대 480×800, 최소 360×480)과 울림 창(최대 440×760)은 포인터가 있는 화면의 작업 영역 안에 맞춘다(1366×768·150%도 화면 안).
+  숨긴 동안은 창과 그 컴포지션을 없앤다(엔진만 실행, 다시 열면 오늘부터). 다시 실행하거나 트레이에서 열면 가려지거나 최소화된 창도 앞으로 온다.
+  알람이 남아 있을 때 "Larmu 종료"는 "종료하면 알람이 울리지 않아요"를 한 번 묻는다. 오늘 화면 다음 울림 아래에 "PC가 잠자거나 꺼지면 울리지 않아요".
+  잠금, 소리, 연결(리뷰 2, D16~D22):
+  - 잠금 판정: logind 세션을 `XDG_SESSION_ID` → 사용자의 Display 세션(`loginctl`) → `session/auto` 순서로 찾고, 실패하면 화면보호기 D-Bus로 본다. 모르면 알림에 이름 대신 "알람".
+  - 소리 폴백: `pw-play`·`paplay`는 실제로 재생될 때만 성공으로 친다. 실패하면 다음 플레이어로 넘어가고, 모두 실패하면 `RING_SOUND_FAILED`를 남기고 준비 상태 "알람 음량"을 꺼짐으로 보인다. 음량 도구가 없으면 "확인".
+  - 연결 상태: NetworkManager `State`(없으면 네트워크 인터페이스)로 판단하고, 다시 연결되면 바로 동기화한다.
+  - 런타임 디렉터리: `$XDG_RUNTIME_DIR/larmu`(없으면 `/tmp/larmu-<사용자>`)가 내 소유의 실제 디렉터리인지 확인한다. 아니면 시작하지 않는다.
+  - 키링: 키링 세션은 시작 뒤 따로 읽는다. 기본 컬렉션이 없으면 600 파일에 두고, 설정에 "키링 없음, 파일에 저장"을 보인다.
+- 서버(L3): DESKTOP 세션도 `/sync/acks`, 회차 행동 SELF/GROUP 허용, iOS는 계속 403. Flyway 변경 없음.
+- 패키지: `./gradlew :desktopApp:packageDeb :desktopApp:packageChecksums`(SHA256SUMS). AppImage는 `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 `:desktopApp:packageAppImageFile`. 설치본 점검 `larmu --self-check`.
+  데스크톱 ID는 하나(`app.larmu`): 메뉴 항목 `/usr/share/applications/app.larmu.desktop`(StartupWMClass, 창 WM_CLASS도 `app.larmu`), hicolor 아이콘 `app.larmu`(PNG 8크기와 SVG), 알림·autostart 같은 이름.
+  메뉴·아이콘 캐시는 dpkg 트리거가 맡아 postinst에서 `xdg-desktop-menu`를 부르지 않는다. 고지 `/usr/share/doc/larmu/copyright`: 번들 OpenJDK(GPL-2.0 + Classpath exception, 원 고지는 `/opt/larmu/lib/runtime/legal`), 앱 라이브러리 전부(그룹별 라이선스, 빠진 그룹이 있으면 빌드 실패), Pretendard(OFL).
+- 크기(2026-12-02 실측): deb 74 MB, 설치 155 MB(jlink 런타임 + Skiko). 알람 소리 WAV(8.7 MB)가 들어간 뒤 deb 82 MB(2026-12-03). `--self-check` 통과, Xvfb에서 첫 화면 표시.
+- 한계: Wayland에서는 울림 창이 앞으로 오지 않을 수 있어 소리와 알림이 1차 신호. 순정 GNOME은 트레이 없음. 실기 검증은 `docs/m10-linux-verification.md`(LXC 결과와 분리).
+  deb의 `Depends`는 빌드 JDK(Debian 12 OpenJDK, 시스템 libjpeg·libpng 등을 링크)에서 나온다. `packageDeb` 뒤 `fixDebDepends`가 배포판마다 이름이 다른 4개를
+  대체 의존성으로 바꾼다(`libasound2t64 | libasound2`, `libglib2.0-0t64 | libglib2.0-0`, `libpng16-16t64 | libpng16-16`, `libjpeg62-turbo | libjpeg62`, 계획 D11).
+  Debian 12·Ubuntu 22.04·24.04 컨테이너에서 `apt install ./larmu_*.deb`와 `--self-check` 통과(2026-12-02, 검증 기록 1절).
+

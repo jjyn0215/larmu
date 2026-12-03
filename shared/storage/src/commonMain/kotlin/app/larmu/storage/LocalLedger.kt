@@ -147,8 +147,11 @@ data class LogoutWarning(val drafts: Long, val revocations: Long, val optOuts: L
  */
 enum class RingingModeSetting { SOUND, SOUND_ONLY, VIBRATE_ONLY }
 
-/** OS API used for a reservation: the exact alarm clock or the inexact fallback outside the 5s KPI (PRD 6.3.3). */
-enum class ReservationApi { ALARM_CLOCK, ALLOW_WHILE_IDLE }
+/**
+ * OS API used for a reservation: the exact alarm clock or the inexact fallback outside the 5s KPI (PRD 6.3.3), or [IN_PROCESS],
+ * the desktop app's own timer (v14, M10 L4: rings only while it runs and the PC is awake, outside the KPI, NFR-002).
+ */
+enum class ReservationApi { ALARM_CLOCK, ALLOW_WHILE_IDLE, IN_PROCESS }
 
 data class DeviceAlarmSetting(val alarmId: String, val mode: RingingModeSetting, val enabled: Boolean)
 

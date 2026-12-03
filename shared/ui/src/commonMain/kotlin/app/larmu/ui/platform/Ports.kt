@@ -72,8 +72,8 @@ interface EnginePort {
     /** Every readiness check (PRD 5.2) and its state on this device, read now from the system. */
     fun readiness(): Map<ReadinessIssue, ReadinessState>
 
-    /** What can keep an alarm from ringing on time; empty = ready. */
-    fun readinessIssues(): Set<ReadinessIssue> = readiness().filterValues { it != ReadinessState.OK }.keys
+    /** What can keep an alarm from ringing on time; empty = ready. A [ReadinessIssue.notice] is never one (nothing to fix). */
+    fun readinessIssues(): Set<ReadinessIssue> = readiness().filter { (check, state) -> state != ReadinessState.OK && !check.notice }.keys
 
     /**
      * The latest test ring that has ended and whose 들렸나요 is not answered (null: none). Older unanswered ones are
@@ -85,8 +85,20 @@ interface EnginePort {
     fun answerTestRing(id: String, heard: Boolean?)
 }
 
-/** The readiness checks, in the design's order (READY_KEYS: exact, notif, fullscreen, volume, battery, dnd). */
-enum class ReadinessIssue { EXACT_ALARM, NOTIFICATIONS, FULL_SCREEN_INTENT, ALARM_VOLUME, BATTERY_OPTIMIZATION, DO_NOT_DISTURB }
+/**
+ * The readiness checks, in the design's order (READY_KEYS: exact, notif, fullscreen, volume, battery, dnd), then the desktop's
+ * (M10 L7a, plan §7): starting at login, ringing with the window closed, and [SLEEP] — the PC asleep or off never rings, a
+ * [notice] that is always [ReadinessState.LIMITED] and never counted as something to fix. A platform reports only its checks.
+ */
+enum class ReadinessIssue(val notice: Boolean = false) {
+    EXACT_ALARM, NOTIFICATIONS, FULL_SCREEN_INTENT, ALARM_VOLUME, BATTERY_OPTIMIZATION, DO_NOT_DISTURB,
+    AUTOSTART, BACKGROUND, SLEEP(notice = true);
+
+    companion object {
+        /** Android's six (the sheet's rows while the platform has not answered yet). */
+        val PHONE = listOf(EXACT_ALARM, NOTIFICATIONS, FULL_SCREEN_INTENT, ALARM_VOLUME, BATTERY_OPTIMIZATION, DO_NOT_DISTURB)
+    }
+}
 
 /**
  * design `rstate`: [OK] 정상; [ASK] 허용 필요 (Android can still show its prompt); [OFF] 꺼짐 (denied or switched off);
@@ -212,6 +224,25 @@ interface AppSettingsPort {
 
     /** This build's version for the settings foot (empty in previews). */
     val appVersion: String get() = ""
+
+    /** The desktop app's own switches and its quit (M10 L10); null on Android. */
+    val desktop: DesktopSettings? get() = null
+}
+
+/**
+ * What only the desktop app has (M10, plan §2/§7): whether closing the window keeps it running so alarms ring (U1, on by
+ * default), starting at login (U2, an XDG autostart entry; [autostartAvailable] false when the app was not installed), and
+ * quitting — the tray's menu does it too, but stock GNOME has no tray.
+ */
+interface DesktopSettings {
+    val keepRunning: StateFlow<Boolean>
+    fun setKeepRunning(on: Boolean)
+    val autostart: StateFlow<Boolean>
+    val autostartAvailable: Boolean
+    fun setAutostart(on: Boolean): Boolean
+    fun quit()
+    /** No keyring (Secret Service) to keep the sign-in in: it is in an owner-only file (review 2-8, said in settings). */
+    val secretsInFile: Boolean get() = false
 }
 
 /** Who is signed in, as the header shows it (avatar initial, settings label). Null = local only, before sign-in. */

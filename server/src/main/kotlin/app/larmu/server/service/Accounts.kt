@@ -574,7 +574,11 @@ class Accounts(private val app: App) {
             if (removeDevice) { it[revokedAt] = now; it[alarmEnabled] = false }
         }
         if (notifyDevice && device[Devices.platform] == Platform.ANDROID.name) emitSessionRevoked(app, userId, deviceId, oldEpoch, reason)
-        else assignPushToken(deviceId, null, null)
+        else {
+            // M10 L3: a desktop has no FCM token; it learns of the end from the durable event (`GET /sync`) and its SSE stream.
+            if (notifyDevice && device[Devices.platform] == Platform.DESKTOP.name) emitSessionRevoked(app, userId, deviceId, oldEpoch, reason)
+            assignPushToken(deviceId, null, null)
+        }
         notifyUser(userId) // open SSE streams re-check their session now (review M-5)
         notifyUserDevices(userId)
         journal(app, if (removeDevice) "DEVICE_REVOKED" else "SESSION_REVOKED", userId, deviceId.toString(), null, oldEpoch + 1)

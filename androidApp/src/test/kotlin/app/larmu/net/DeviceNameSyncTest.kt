@@ -37,7 +37,7 @@ class DeviceNameSyncTest {
     private val user = "00000000-0000-4000-8000-0000000000aa"
     private val device = "00000000-0000-4000-8000-0000000000d1"
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest() }
 
     /** The server's copy of this phone's row name; PATCH bodies it got. */
     private inner class Server(var stored: String?) {
@@ -67,7 +67,7 @@ class DeviceNameSyncTest {
     /** Signed in against [server]; each call of the answer is one sync (a fresh instance: what it remembers is on disk). */
     private fun signedIn(server: Server): () -> Boolean {
         val net = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
-            override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+            override suspend fun token(host: SignInHost?, interactive: Boolean) = IdToken.NeedsUser
         })
         net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
         net.ledger.start(user, net.store.installationId, 3, device)

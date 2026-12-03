@@ -72,7 +72,7 @@ class SessionEndTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
     }
 
-    @After fun reset() { AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest() }
+    @After fun reset() { AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest() }
 
     private class Seen(val method: String, val path: String, val auth: String?)
 
@@ -91,7 +91,7 @@ class SessionEndTest {
     private val asked = mutableListOf<Boolean>()
     private fun signedIn(server: Server, channel: PushChannel = AndroidNetwork.NoPush): AndroidNetwork.Graph {
         val net = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
-            override suspend fun token(activity: android.app.Activity?, interactive: Boolean): IdToken { asked += interactive; return IdToken.Fresh("id", "지윤", null, "sub-1") }
+            override suspend fun token(host: SignInHost?, interactive: Boolean): IdToken { asked += interactive; return IdToken.Fresh("id", "지윤", null, "sub-1") }
         }, channel = channel)
         net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤", "sub-1"))
         return net

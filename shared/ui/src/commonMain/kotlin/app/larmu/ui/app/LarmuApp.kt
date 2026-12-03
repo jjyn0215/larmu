@@ -460,11 +460,12 @@ private fun Screen(entry: NavEntry, actions: ShellActions) {
                 val selecting = today.selection.collectAsStateWithLifecycle().value != null
                 TabRoot(kicker, stringResource(Res.string.today_title), navigator, shell, openReadiness, pinned = if (selecting) ({ TodaySelectionBar(today) }) else null) {
                     val issues = shell.readinessIssues.collectAsStateWithLifecycle().value
+                    val notices = shell.readiness.collectAsStateWithLifecycle().value.filter { (check, state) -> check.notice && state != ReadinessState.OK }.keys
                     val items = LocalPlatformPorts.current.alarms.alarms.collectAsStateWithLifecycle().value
                     // A change that met a newer one on the server opens its comparison first (I3-5).
                     TodayScreen(issues, onAdd = { navigator.push(Route.Edit()) }, onReadiness = openReadiness, onEdit = { id ->
                         navigator.push(if (items?.firstOrNull { it.id == id }?.sync == AlarmSync.CONFLICT) Route.Conflict(id) else Route.Edit(id))
-                    }, model = today)
+                    }, model = today, notices = notices)
                 }
             }
         }
@@ -683,7 +684,7 @@ private fun afterEdit(
         is EditorViewModel.Outcome.Saved -> {
             val first = !ports.settings.onboarded.value
             ports.settings.setOnboarded()
-            val risk = readiness.any { (check, state) -> check != ReadinessIssue.BATTERY_OPTIMIZATION && state != ReadinessState.OK }
+            val risk = readiness.any { (check, state) -> check != ReadinessIssue.BATTERY_OPTIMIZATION && !check.notice && state != ReadinessState.OK }
             val refused = outcome.item.next?.failed == true || outcome.item.sync == AlarmSync.FAILED
             if (first || risk || refused) {
                 navigator.resetTo(Route.Result(outcome.item.id, updated = outcome.updated, first = first))

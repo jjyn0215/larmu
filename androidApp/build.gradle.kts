@@ -91,6 +91,8 @@ android {
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":shared")); implementation(project(":shared:storage")); implementation(project(":shared:client")); implementation(project(":shared:ui"))
+    implementation(project(":shared:engine")) // M10 L1: EngineCore, engine ports and the server contract, shared with the desktop app
+    implementation(project(":shared:appcore")) // M10 L5: the engine state as the shared screens show it, shared with the desktop app
     implementation(compose.material3); implementation(libs.activity.compose)
     implementation(libs.sqldelight.android.driver)
     implementation(libs.work.runtime)
@@ -111,7 +113,6 @@ dependencies {
     testImplementation(kotlin("test")); testImplementation(kotlin("test-junit")); testImplementation(libs.junit)
     testImplementation(libs.sqldelight.sqlite.driver); testImplementation(libs.ktor.client.mock)
     testImplementation(libs.robolectric); testImplementation(libs.androidx.test.core); testImplementation(libs.work.testing)
-    testImplementation(libs.coroutines.test) // RingReporterTest: its 20 s beat on virtual time
     androidTestImplementation(kotlin("test")); androidTestImplementation(kotlin("test-junit"))
     androidTestImplementation(libs.androidx.test.runner); androidTestImplementation(libs.androidx.test.ext.junit)
 }
@@ -235,9 +236,16 @@ androidComponents {
                     check("Lapp/larmu/shared/domain/OccurrenceId;" in dex) { "${apk.name}: shared domain missing, scan is not reading dex" }
                     check("Lapp/larmu/shared/conformance/" !in dex) { "${apk.name}: test-only conformance runner packaged" }
                     check("Lapp/larmu/client/OutboxSender;" in dex) { "${apk.name}: API client (:shared:client) missing" }
+                    // M10 L1: the engine is :shared:engine's, packaged with the app.
+                    check("Lapp/larmu/engine/EngineCore;" in dex) { "${apk.name}: ringing engine (:shared:engine) missing" }
                     // Shared UI (P10): common ports and generated contract code are packaged, desktop-only code and Skia are not.
                     check("Lapp/larmu/ui/platform/PlatformPorts;" in dex && "Lapp/larmu/ui/contract/LarmuTokens;" in dex) { "${apk.name}: shared UI missing" }
                     check("Lapp/larmu/ui/platform/PreviewPorts;" !in dex) { "${apk.name}: desktop-only preview ports packaged" }
+                    // M10 review 1: the shared UI's desktopMain (desktop locale, glass, back) stays out; the app layer both apps
+                    // share (:shared:appcore: engine → screen models, server ports) is packaged.
+                    val desktopOnly = listOf("DesktopLocaleFormat", "DesktopGlassCapability", "DesktopBackPort").filter { "Lapp/larmu/ui/platform/$it;" in dex }
+                    check(desktopOnly.isEmpty()) { "${apk.name}: shared UI desktopMain code packaged: $desktopOnly" }
+                    check("Lapp/larmu/net/AccountDevicesPort;" in dex && "Lapp/larmu/ui/EngineParticipationPort;" in dex) { "${apk.name}: app layer (:shared:appcore) missing" }
                     check("Lorg/jetbrains/skiko/" !in dex) { "${apk.name}: desktop Skia runtime packaged" }
                     val catalog = "Lapp/larmu/catalog/ComponentCatalogActivity;" in dex
                     val diagnostics = "Lapp/larmu/diagnostics/EngineDiagnosticsActivity;" in dex
@@ -261,7 +269,7 @@ androidComponents {
                     check(font == ZipEntry.STORED) { "${apk.name}: Pretendard is compressed (method $font), it must be stored so it can be mapped" }
                     val javaCopies = entries.filter { it.startsWith("composeResources/") }
                     check(javaCopies.isEmpty()) { "${apk.name}: Compose resources also packaged as Java resources: ${javaCopies.take(5)}" }
-                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain, API client and UI present, conformance and desktop code absent, " +
+                    logger.lifecycle("check${suffix}ApkBoundary ${apk.name}: shared domain, engine, app layer, API client and UI present, conformance and desktop code absent, " +
                         "${strings.size} contract string tables, font (stored) + OFL as assets only, debug tools ${if (debug) "present" else "absent"}")
                 }
             }

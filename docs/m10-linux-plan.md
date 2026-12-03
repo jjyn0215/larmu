@@ -243,6 +243,7 @@ POST /pairings/{id}/complete ──▶ 기기 행 생성/재사용, NATIVE 세�
 | 배포 채널 | 베타는 파일 직접 전달. `larmu.app` 다운로드 페이지는 서버(Caddy) 변경이라 출시 전 별도 결정 |
 | 빌드 장소 | 이 LXC(amd64)에서 linux-x64만. jpackage는 교차 빌드 불가 → arm64는 arm64 Linux 빌더 필요(공용 VM `oracle-test3`에서 빌드 금지) → 범위 밖 |
 | 최소 지원(권장) | x86_64, glibc 2.35+: Ubuntu 22.04+, Debian 12+, Fedora 40+(AppImage). GNOME/KDE, Wayland(XWayland 경유)와 X11 |
+| 글꼴(i18n, 2026-12-03 병합) | 시간 숫자만 번들 Pretendard. 일본어·중국어 본문은 **시스템 글꼴**이라 CJK 글꼴이 있어야 한다(없으면 네모). deb는 `Recommends: fonts-noto-cjk`(apt 기본 설치, 끌 수 있음). AppImage는 의존성을 못 적으므로 지원 안내에 "일본어·중국어로 쓰려면 Noto Sans CJK 같은 CJK 글꼴 설치"를 적는다(Fedora `google-noto-sans-cjk-fonts`) |
 
 ## 7. UI
 
@@ -314,9 +315,9 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | 패키지 크기, LXC 메모리 | 빌드 실패, 공유 자원 압박 | 순차 실행, desktopTest 30분 제한 유지, 크기 실측 기록 |
 | JVM 기본 시간대 캐시 | 표시 시각 오래됨(울림 시각은 불변) | 시간대 변경 감지 후 재설정 |
 
-## 11. 사용자 결정 필요(권장안)
+## 11. 사용자 결정(확정(2026-12-01): U1~U16 전부 권장안)
 
-| # | 질문 | 권장안 | 대안 |
+| # | 질문 | 권장안, 확정(2026-12-01) | 대안(기각) |
 |---|---|---|---|
 | U1 | 앱 창을 닫아도 울릴지 | 기본 상주(창만 숨김), 설정에서 끌 수 있음 | 닫으면 완전 종료 |
 | U2 | 로그인 시 자동 시작 | XDG autostart, 첫 실행 때 묻고 기본 선택 켬 | systemd --user, 자동 시작 없음 |
@@ -343,4 +344,46 @@ Gradle은 한 번에 하나, `--max-workers=2`. 각 단계 끝에 표의 검증 
 | W2 | Firebase 웹 API 키의 제한 확인(Android 앱 제한이면 Identity Toolkit API 허용 키 추가). Firebase Authentication Google 제공자가 같은 프로젝트 클라이언트를 받는지 첫 로그인으로 확인 | L8 |
 | W3 | 실기 Linux PC: 최소 Ubuntu 24.04 GNOME(Wayland) 1대, 가능하면 KDE 또는 X11 1대. 절전 복귀 시험 가능해야 함 | L9 이후 |
 | W4 | L3와 Q1 서버 변경의 oracle-test3 배포 승인(`--no-deps`, letsalarm만, **Flyway V9 운영 DB 실행 포함**) | Q3 실기 왕복 전 |
-| W5 | U1~U16 결정 | L5 착수 전(U3은 L3 전, U12~U16은 Q1 전) |
+| W5 | U1~U16 결정 | 완료: 확정(2026-12-01), 전부 권장안 |
+
+## 13. 구현 중 결정(2026-12-01, 구현 에이전트, 문서와 다른 점)
+
+| # | 계획 | 구현 | 이유 |
+|---|---|---|---|
+| D1 | 모듈 3개(`:shared:engine`, `:desktopApp`, androidApp) | `:shared:appcore` 추가: 엔진 상태 → 공통 화면 모델(`toItem` 등)과 서버·엔진 기반 포트(그룹, 일정, 기기, 참여, 충돌) | `:shared:ui`는 엔진을, 엔진은 UI를 볼 수 없어 둘 다 보는 층이 필요. 데스크톱에 Android 포트를 복제하지 않기 위해 옮김(Android는 typealias·팩토리로 이름 유지) |
+| D2 | L2 계정 핵심만 이동 | `AccountLedger` 전체와 메시지 처리(`MessageHandler`, Android `PushReceiver.handle`), `SyncFetcher`도 `:shared:engine`으로 | 데스크톱 동기화가 같은 검증·reducer·커서·ACK 규칙을 써야 함. 플랫폼 차이는 `EngineAccess`, `Memberships`, `AccountGraph` 포트 |
+| D3 | SSE `envelope`을 바로 적용 | SSE는 깨우는 신호만, 적용은 REST `SyncFetcher`(원장 커서부터) | 커서 전진과 ACK를 한 단계로 하는 기존 규칙을 그대로 재사용. 지연은 REST 1회 왕복 |
+| D4 | `DirectBootStore` no-op | 메모리 보관 | 같은 프로세스 안 스누즈 단조 시계를 잃지 않음. 재시작은 원장 기준 |
+| D5 | `BackPort.drawsBackArrow=true` | 기본값 false 유지 | 포트 정의상 false가 "앱이 자기 뒤로 화살표를 그림"이라 데스크톱에 맞음 |
+| D6 | 첫 실행 때 자동 시작 질문(기본 켬) | 설치본 첫 시작에 자동 시작을 켜고(U2 기본값), 설정·준비 상태에서 끔 | 질문 화면 없이 같은 기본값. 끄는 경로는 설정 "로그인할 때 시작" |
+| D7 | `ReadinessIssue`에 데스크톱 항목 | `AUTOSTART`, `BACKGROUND`, `SLEEP(notice)` 추가. `SLEEP`은 항상 제한됨이지만 문제 수와 저장 뒤 위험 표시에서 제외 | 고칠 수 없는 항목이 늘 경고로 남지 않게 |
+| D8 | 데스크톱 기기 표시 | `DeviceKind.DESKTOP`(키보드 아이콘) 추가 | 휴대폰으로 보이던 PC 기기 |
+| D9 | AppImage 도구를 받아 실행 | 받지 않음: `-Pappimagetool=<경로> -Pappimagetool.sha256=<hex>`로 준 도구만 해시 확인 후 실행 | 외부 실행 파일 다운로드를 빌드에서 하지 않음 |
+| D10 | Compose Desktop 기본 의존 | `kotlinx-coroutines-swing` 명시 추가, 경계 검사가 패키지에 있는지 확인 | Compose 1.9는 더 이상 가져오지 않아 Xvfb 스모크에서 창 코루틴이 `Dispatchers.Main` 없음으로 실패 |
+| D11 | deb 의존성 | jpackage 자동 계산 뒤 `fixDebDepends`가 4개를 대체 의존성으로 재작성(해결 2026-12-02): `libasound2t64 \| libasound2`, `libglib2.0-0t64 \| libglib2.0-0`, `libpng16-16t64 \| libpng16-16`, `libjpeg62-turbo \| libjpeg62` | 빌드 JDK(Debian 12 OpenJDK)가 시스템 라이브러리를 링크해 Debian 이름이 들어감. Ubuntu 24.04는 t64 전환으로 옛 이름이 가상 패키지(libasound2는 공급자 2개라 apt가 못 고름), Ubuntu 22.04는 `libjpeg62-turbo` 없음(`libjpeg62`가 같은 `libjpeg.so.62`). 세 배포판 설치는 컨테이너에서 확인(검증 기록 1절) |
+| D12 | Q3 화면 위치 | 공통 UI 경로 대신 `:desktopApp`의 로그인 창(`AccountPort.signIn`이 열고 결과를 기다림), 문구는 ui-contract `app.desk.*` | 공통 화면(Android 승인 화면)과 PC 쪽은 흐름이 달라 데스크톱 포트 안에서 끝냄 |
+| D13 | long-poll 대기 | `wait=20`(계획 25) | 데스크톱 HTTP 요청 제한 30초보다 10초 이상 짧아야 함(Q1 클라이언트 주석) |
+| D14 | QR 교체·폴링(Q3 리뷰 1·2·4·5, 2026-12-02) | 스캔 전 QR만 만료 10초 전 교체하고 교체 전 상태를 한 번 더 봄(스캔·승인된 것은 취소 안 함, 스캔된 QR은 만료까지 유지). 1초 미만 대기는 보내지 않고, 바로 돌아온 같은 답 뒤에는 2초 이상 쉼. 429·5xx·오프라인은 2초부터 1분까지 두 배 백오프(Retry-After가 더 길면 그것), 승인 뒤 완료 요청은 서버가 답할 때까지 재시도. 창을 내리면 진행 중 롱폴도 끊음, 끝나면 QR 상태를 지우고 취소 요청은 3초까지만 | 서버 폴링 한도(페어링당 120, 네트워크당 10분 300)와 승인 폐기 경합 |
+| D15 | 세션 교체(U14)와 SSE(Q3 리뷰 3) | 교체 멱등 키를 토큰과 함께 보관해 답을 받을 때까지 같은 키로 재사용(1·3·10·30초 재시도, 서버 재생 창 2분 안). SSE `session-revoked`는 사유가 있을 때만 계정 종료, 서버는 교체된 토큰의 스트림을 이 이벤트 없이 닫음 | 교체 커밋 직후 끊기거나 SSE가 먼저 오면 PC가 로그아웃되던 경합. 웹 세션은 교체가 없고 Android는 SSE를 쓰지 않아 영향 없음 |
+| D16 | 잠금 판정(리뷰 2-4) | logind 세션을 `XDG_SESSION_ID` → 사용자 Display 세션(`loginctl show-user <uid> -p Display`) → `session/auto` 순서로 찾고, 없으면 세션 버스 화면보호기 `GetActive`. 모두 모르면 계속 "잠김"(일반 이름) | autostart·런처는 systemd 사용자 서비스라 자기 세션이 없어 `session/auto`가 실패. 모름 기본값은 사생활 쪽으로 유지 |
+| D17 | 숨김 상태(리뷰 2-10) | 창을 숨기면 Window를 컴포지션에서 빼고, application이 effect 없이 끝나지 않게 대기 effect 하나 유지. 다시 열면 오늘부터. 트레이는 AWT `TrayIcon`(추가 실패는 로그만) | 상주 메모리·CPU 절감(측정값은 검증 기록), Compose `Tray`는 실패 시 예외 |
+| D18 | 데스크톱 ID(리뷰 2-5·2-7) | `app.larmu` 하나: `/usr/share/applications/app.larmu.desktop`, hicolor `app.larmu`, WM_CLASS(`--add-opens java.desktop/sun.awt.X11` + `awtAppClassName`), postinst/prerm의 `xdg-desktop-menu` 제거(dpkg 트리거) | jpackage의 `larmu-larmu.desktop`(소문자 이름, 아이콘 /opt 경로)과 알림·autostart 이름 불일치, 메뉴 디렉터리 없을 때 설치 실패 |
+| D19 | 키링(리뷰 2-8) | 세션은 시작 뒤 비동기로 읽고(그동안 원장의 계정은 그대로 로그인으로 봄), 기본 컬렉션이 없으면 600 파일, 설정에 "키링 없음, 파일에 저장" | 잠긴 키링 프롬프트가 시작을 최대 60초 막음, session 컬렉션은 로그아웃 때 지워짐 |
+| D20 | 종료 확인(리뷰 2-9) | 이 PC에서 울릴 알람이 있을 때만 "종료하면 알람이 울리지 않아요" 대화상자(종료/취소, Esc·닫기는 취소) | 트레이·설정 종료가 알람을 조용히 끄던 문제 |
+| D21 | 창 크기(리뷰 2-3, 후속) | 울림 창은 포인터가 있는 화면의 작업 영역에 맞춰 최대 440×760, 크기 조절 가능, 아이콘. 메인 창도 같은 방식으로 최대 480×800, 최소 360×480(작업 영역이 더 작으면 그만큼). 공용 `RingScreen`은 높이 620dp 미만에서 작은 다이얼, 560dp 미만에서 버튼을 아래에 고정(위쪽만 스크롤) | 1366×768·150%에서 버튼 잘림. Android는 그 높이 미만(가로 화면·분할)에서만 바뀜 |
+| D22 | 연결·고지(리뷰 2-10·2-7) | 연결은 NetworkManager `State`≥50(LAN·tailnet 서버 가능), 없으면 인터페이스. 고지의 Larmu 자체 라이선스는 "All rights reserved"로 적음(사용자에게 별도 보고). jbr-api는 원 저장소 JetBrains/JetBrainsRuntimeApi의 LICENSE(Apache-2.0)와 소스 머리말(Copyright 2000-2024 JetBrains s.r.o.)을 확인해 적음 | 항상 온라인이던 포트. Larmu 자체 라이선스는 사용자 결정 필요 |
+
+
+
+### 0.2.0 뒤 master 병합(2026-12-02, 완료)
+
+- 원장: sound가 같은 번호 `13.sqm`(v13→v14, 0.2.0에 실림)을 먼저 냈으므로 데스크톱의 `IN_PROCESS` 재작성은 `14.sqm`(v14→v15)로 옮김. `LedgerMigrationTest`는 둘 다 시험.
+- 울림 화면: 시안 D를 그대로 쓰고, 높이 560dp 미만에서 위·가운데 여백만 줄여 끄기와 알람 알약이 스크롤 없이 보이게 함(이전의 작은 다이얼·버튼 고정 방식은 D에 맞지 않아 버림).
+- 데스크톱 울림 창: D의 그룹 5초 보류와 "나만"(`DesktopRings.take/justMe`, 나만은 보내는 중이 아닐 때만 좁힘 `betweenPasses`), 자기 행동 바로 전송, 알림 버튼 문구도 끄기·N분 뒤 다시.
+- 소리(L7b 몫): 알람별 WAV 재생과 소리 고르기 미리듣기(`DesktopSoundPort`). 데스크톱은 시스템 소리와 기기 소리 고르기가 없음.
+
+### 0.2.0 병합 준비(ring-ux, 2026-12-02 `git merge-tree`로 확인)
+
+- 충돌은 `RingScreen.kt`와 `RingScreenUiTest.kt` 둘. 시안 D 레이아웃을 기준으로 하고, 짧은 높이 적응(620dp 미만 작은 다이얼, 560dp 미만 버튼 아래 고정)과 `aShortWindowKeepsTheButtonsInView`만 다시 얹는다.
+- ring-ux는 androidApp의 `EngineCore.kt`·`Ports.kt`·`DirectBootState.kt`를 바꾼다. 이 파일들은 `:shared:engine`으로 옮겨졌으므로 이름 변경 추적 결과를 확인하고, 안 따라오면 손으로 옮겨 적용한다.
+- `ActionSend.kt`의 `SessionStore.get` → `AndroidSessionStore.get`, 새 테스트의 `IdTokenSource.token(activity, …)` → `token(host: SignInHost?, …)`(이번 master 병합과 같은 수정).

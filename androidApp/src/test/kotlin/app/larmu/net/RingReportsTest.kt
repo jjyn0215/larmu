@@ -93,7 +93,7 @@ class RingReportsTest {
         android.provider.Settings.Global.putFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         RingReports.resetForTest()
         rung.forEach { RingingRegistry.remove(it); GroupReaches.remove(it) }
-        AndroidNetwork.resetForTest(); SessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest()
+        AndroidNetwork.resetForTest(); AndroidSessionStore.resetForTest(); EngineHost.resetForTest(); app.larmu.ui.AndroidAlarmsPort.resetForTest()
     }
 
     private class Seen(val path: String, val body: String)
@@ -111,7 +111,7 @@ class RingReportsTest {
     }
 
     private fun signedIn(server: Server) = AndroidNetwork.installForTest(context, server.http, object : IdTokenSource {
-        override suspend fun token(activity: android.app.Activity?, interactive: Boolean) = IdToken.NeedsUser
+        override suspend fun token(host: SignInHost?, interactive: Boolean) = IdToken.NeedsUser
     }).also { net ->
         net.store.save(SessionStore.Session("s-1", user, device, 3, Instant.parse("2027-01-01T00:00:00Z"), "지윤"))
         net.ledger.start(user, net.store.installationId, 3, device)
