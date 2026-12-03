@@ -409,7 +409,9 @@ class Rights(private val app: App, private val groups: Groups) {
         val files = dir.listFiles() ?: return 0
         return files.count { f ->
             val day = JOURNAL_FILE.matchEntire(f.name)?.let { runCatching { LocalDate.parse(it.groupValues[1]) }.getOrNull() } ?: return@count false
-            day.plus(1, DateTimeUnit.DAY).atStartOfDayIn(TimeZone.UTC) <= before && f.delete()
+            // A day's file only: a link or a directory under that name is left alone (legal review L4).
+            day.plus(1, DateTimeUnit.DAY).atStartOfDayIn(TimeZone.UTC) <= before &&
+                java.nio.file.Files.isRegularFile(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && f.delete()
         }
     }
 

@@ -35,7 +35,9 @@ import app.larmu.ui.platform.AccountPort
 import app.larmu.ui.platform.AccountSummary
 import app.larmu.ui.platform.AlarmGroupRef
 import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.CheckedLink
 import app.larmu.ui.platform.ConnectivityPort
+import app.larmu.ui.platform.DesktopLinkPort
 import app.larmu.ui.platform.DeviceKind
 import app.larmu.ui.platform.DeviceOverview
 import app.larmu.ui.platform.DeviceRow
@@ -58,6 +60,9 @@ import app.larmu.ui.platform.RevocationIssue
 import app.larmu.ui.platform.VolumeKeyAction
 import app.larmu.ui.theme.ThemeMode
 import app.larmu.ui.withLocale
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.resetMain
@@ -103,8 +108,13 @@ class SettingsUiTest {
         var rights = PreviewRights(signedIn = signedIn, clock = clock)
         var groups = PreviewGroups(signedIn = signedIn)
         var alarms = PreviewAlarms(emptyList())
-        val opened = mutableListOf<String>()
+        /** What the screens asked the port to open, whatever its answer. */
+        val asked = mutableListOf<String>()
         var linksOpen = true
+        /** Set, the port answers only when the test completes it (the desktop's answer comes after `xdg-open` and AWT). */
+        var linksAnswer: CompletableDeferred<Boolean>? = null
+        /** Set, this port instead (the desktop's with its steps faked). */
+        var linkPort: LinkPort? = null
     }
 
     private fun app(rig: Rig, nav: Navigator, block: SkikoComposeUiTest.() -> Unit) =
@@ -119,8 +129,11 @@ class SettingsUiTest {
                             override suspend fun signOut(): Boolean { rig.signOuts++; rig.account.value = null; return true }
                         },
                         connectivity = object : ConnectivityPort { override val online = rig.online },
-                        links = object : LinkPort {
-                            override fun open(url: String): Boolean = rig.linksOpen.also { if (it) rig.opened += url }
+                        links = rig.linkPort ?: object : LinkPort {
+                            override fun open(link: CheckedLink): Deferred<Boolean> {
+                                rig.asked += link.url
+                                return rig.linksAnswer ?: CompletableDeferred(rig.linksOpen)
+                            }
                         },
                     )
                 }
@@ -189,10 +202,87 @@ class SettingsUiTest {
             tap("이용약관")
             tap("개인정보 처리방침")
             tap("문의 이메일")
-            assertEquals(listOf("https://larmu.app/terms/", "https://larmu.app/privacy/", "mailto:${LarmuLinks.CONTACT_EMAIL}"), rig.opened)
+            assertEquals(listOf("https://larmu.app/terms/", "https://larmu.app/privacy/", "mailto:${LarmuLinks.CONTACT_EMAIL}"), rig.asked)
+            assertFalse(has("링크를 열 수 없어요."))
             rig.linksOpen = false
             tap("이용약관")
             assertTrue(has("링크를 열 수 없어요."))
+        }
+    }
+
+    /** Review (legal-followup): a failure known only later (xdg-open, then AWT, both failing) still says so. */
+    @Test fun aLateFailureStillSaysTheLinkDidNotOpen() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        val answer = CompletableDeferred<Boolean>()
+        rig.linksAnswer = answer
+        app(rig, settings()) {
+            tap("개인정보 처리방침")
+            assertFalse(has("링크를 열 수 없어요."), "not before the answer")
+            answer.complete(false)
+            waitForIdle()
+            assertTrue(has("링크를 열 수 없어요."))
+            assertEquals(listOf("https://larmu.app/privacy/"), rig.asked)
+        }
+    }
+
+    /** The desktop's port with both its steps failing: xdg-open, then AWT, were asked, and 설정 says the link did not open. */
+    @Test fun whenXdgOpenAndAwtBothFailTheScreenSaysSo() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        val steps = mutableListOf<String>()
+        // Unconfined: the steps run on the tap, so the answer is there for the next frame (DesktopLinkPortTest runs them on IO).
+        rig.linkPort = DesktopLinkPort(xdgOpen = { steps += "xdg-open $it"; false }, awt = { steps += "awt ${it.url}"; false },
+            scope = CoroutineScope(Dispatchers.Unconfined))
+        app(rig, settings()) {
+            tap("문의 이메일")
+            assertEquals(listOf("xdg-open ${LarmuLinks.CONTACT}", "awt ${LarmuLinks.CONTACT}"), steps)
+            assertTrue(has("링크를 열 수 없어요."))
+        }
+    }
+
+    /**
+     * Review (legal-followup) M, decided: the opening is the port's from the tap on, the answer the screen's. 설정 left before a
+     * late "nothing opened" shows no snackbar over the screen that came after (the port goes on: DesktopLinkPortTest).
+     */
+    @Test fun aScreenLeftBeforeTheAnswerShowsNothing() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        val answer = CompletableDeferred<Boolean>()
+        rig.linksAnswer = answer
+        val nav = settings()
+        app(rig, nav) {
+            tap("개인정보 처리방침")
+            assertEquals(listOf("https://larmu.app/privacy/"), rig.asked, "asked on the tap")
+            nav.back()
+            waitForIdle()
+            assertFalse(has("개인정보 처리방침"), "설정 is gone")
+            answer.complete(false)
+            waitForIdle()
+            assertFalse(has("링크를 열 수 없어요."))
+        }
+    }
+
+    /**
+     * Review (legal-followup) M1: back is decided at once, but 설정 is still drawn while it slides out. A failure known in that
+     * moment is not 설정's to say any more: no snackbar over 오늘 coming in, nor after (the screen navigated to decides).
+     */
+    @Test fun aFailureWhileTheScreenSlidesOutShowsNothing() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        val answer = CompletableDeferred<Boolean>()
+        rig.linksAnswer = answer
+        val nav = settings()
+        app(rig, nav) {
+            tap("개인정보 처리방침")
+            mainClock.autoAdvance = false
+            nav.back()
+            repeat(3) { mainClock.advanceTimeByFrame() }
+            assertTrue(has("개인정보 처리방침"), "설정 is still drawn, on its way out")
+            answer.complete(false)
+            repeat(3) { mainClock.advanceTimeByFrame() }
+            assertTrue(has("개인정보 처리방침"), "still in the transition")
+            assertFalse(has("링크를 열 수 없어요."), "not over the screen coming in")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertFalse(has("개인정보 처리방침"))
+            assertFalse(has("링크를 열 수 없어요."))
         }
     }
 
@@ -203,7 +293,7 @@ class SettingsUiTest {
             assertTrue(has("Starting with an account means you agree to these."))
             onAllNodesWithText("Terms of Service")[0].performScrollTo().performClick(); waitForIdle()
             onAllNodesWithText("Privacy policy")[0].performScrollTo().performClick(); waitForIdle()
-            assertEquals(listOf("https://larmu.app/en/terms/", "https://larmu.app/en/privacy/"), rig.opened)
+            assertEquals(listOf("https://larmu.app/en/terms/", "https://larmu.app/en/privacy/"), rig.asked)
         }
     }
 

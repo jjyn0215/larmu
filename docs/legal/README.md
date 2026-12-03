@@ -20,7 +20,7 @@
 - 검사(`web/src/site/legal.test.ts`, `site.test.ts`): ko와 en의 절 id, 표 모양, 목록 길이, 자리표시자, 링크가 같다. 가운데 점 없음. 각주 정의와 사용이 맞다. 약관의 무료 한도 표가 서버 `Entitlements.kt` `PlanTable.FREE`와 웹 `FREE_PLAN`과 같다.
 - 고칠 때: ko를 먼저 고치고 en을 같은 구조로 고친다. 의미가 바뀌면 `effective.json`의 시행일과 `## 15`/`부칙`의 이전 버전 줄, 앱과 웹의 정책 버전(`PolicyVersions`, `web/src/session/policy.ts`)을 함께 본다.
 - 방침 4절의 보유 기간은 서버 `Housekeeping.kt`가 실제로 지우는 기간이다(테스트 `RetentionTest`). 한쪽을 바꾸면 다른 쪽도 바꾼다.
-- 앱 링크: 공용 UI `LarmuLinks`(ko는 `/privacy/`, `/terms/`, 그 밖은 `/en/…`, 문의는 `mailto:`)를 플랫폼 `LinkPort`(Android 브라우저와 메일 앱, 데스크톱 AWT)로 연다. 설정의 문의, 이용약관, 개인정보 처리방침 행과 계정으로 시작 버튼 아래(시작, 설정, 함께, 초대, PC 로그인 화면)에 있다. 문의 주소는 `operator.json`과 같아야 한다(desktopTest).
+- 앱 링크: 공용 UI `LarmuLinks`(ko는 `/privacy/`, `/terms/`, 그 밖은 `/en/…`, 문의는 `mailto:`)를 플랫폼 `LinkPort`(Android 브라우저와 메일 앱, 데스크톱 `xdg-open` 뒤 AWT)로 연다. 공통 검사(`LarmuLinks.check`)가 https와 mailto만 통과시키고 스킴을 소문자로 바꾼다. 누른 뒤 화면을 떠나도 열기는 끝까지 하고(데스크톱 `xdg-open` 실패 뒤 AWT 포함), 못 열었다는 스낵바는 화면이 남아 있을 때만 뜬다. 설정의 문의, 이용약관, 개인정보 처리방침 행과 계정으로 시작 버튼 아래(시작, 설정, 함께, 초대, PC 로그인 화면)에 있다. 문의 주소는 `operator.json`과 같아야 한다(desktopTest).
 
 ## 사용자 결정 목록
 

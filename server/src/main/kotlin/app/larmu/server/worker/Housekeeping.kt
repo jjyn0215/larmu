@@ -3,6 +3,7 @@ package app.larmu.server.worker
 import app.larmu.server.db.jdbc
 import app.larmu.server.db.sqlQuery
 import app.larmu.server.db.sqlUpdate
+import app.larmu.server.http.redacted
 import app.larmu.server.service.App
 import app.larmu.server.service.Rights
 import app.larmu.server.service.SessionPolicy
@@ -42,7 +43,7 @@ class Housekeeping(
             delay(interval)
             try { runOnce() } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                log.warn("housekeeping failed: {}", e::class.simpleName)
+                log.warn("housekeeping failed: {}", e.redacted())
             }
         }
     }

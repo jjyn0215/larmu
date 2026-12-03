@@ -55,7 +55,7 @@ class LoopbackOAuth(
     private val clientId: String,
     private val clientSecret: String,
     private val http: HttpClient,
-    private val open: (String) -> Boolean,
+    private val open: suspend (String) -> Boolean,
     private val done: () -> String = { "Larmu" },
     private val timeout: Duration = 5.minutes,
     private val authEndpoint: String = AUTH,

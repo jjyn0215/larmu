@@ -51,7 +51,7 @@
 | 2.4 | **로컬 리허설**(배포 전) — **완료 2026-10-24, 8절** | 에이전트 | 별도 Compose 프로젝트(로컬 LXC, `pitr-rehearsal.sh`처럼 임시 비밀). ① 첫 커밋 `6099b94`의 서버(V1·V2, 운영 release와 가장 가까운 코드)로 DB를 만들고 합성 데이터를 넣는다. ② HEAD 이미지로 올려 V3~V5를 적용하고 스모크한다. 초대를 만들어 봉인을 확인하고 웹 울림을 등록한다. ③ 4.2 롤백(unseal → ringer 정리 → 옛 이미지)과 옛 코드 스모크. ④ 4.4 재상향. 운영 데이터는 쓰지 않는다. 운영 release 바이너리 자체로 하는 확인은 VM에서만 가능하다. 공용 VM에 두 번째 프로젝트를 띄우지 않으므로 이 부분은 남는 위험으로 둔다 |
 | 2.5 | **배포 순서: 서버 먼저, 웹은 그 뒤** | 에이전트 | 새 웹은 로그인에 `deviceName`을 보내는데 이전 서버는 이를 400으로 거부한다(14.9). 3.5에서 서버만 먼저 바꿔 확인한 뒤 Caddy(새 `web/dist`)를 올린다. 한 번에 `up`해도 caddy가 `server: service_healthy`에 의존하므로 순서는 지켜지지만, 서버만 먼저 확인하는 쪽이 판단이 쉽다. 되돌릴 때는 **웹도 함께** 옛 release로 돌린다 |
 | 2.6 | 자원 여유 | 에이전트 | `free -h`(MemAvailable 2GB 이상), `df -h /`(80% 미만), 기존 서비스 지연·OOM 없음. 하나라도 어긋나면 보류(deploy/README) |
-| 2.7 | 로컬 검증 통과 | 에이전트 | 배포 커밋을 **깨끗한 worktree**로 빌드한다(다른 작업의 미커밋 변경 제외). `:shared:jvmTest :server:test`, `:shared:storage:jvmTest`, `pnpm -C web test`·`build`·`test:e2e`(Caddy 포함)·`test:contract`, `compose config` |
+| 2.7 | 로컬 검증 통과 | 에이전트 | 배포 커밋을 **깨끗한 worktree**로 빌드한다(다른 작업의 미커밋 변경 제외). `:shared:jvmTest :server:test`, `:shared:storage:jvmTest`, `pnpm -C web test`·`build:release`(자리표시자·미완성 번역이 남으면 실패)·`test:e2e`(Caddy 포함)·`test:contract`, `compose config` |
 
 ## 3. 단계별 명령
 
