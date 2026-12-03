@@ -20,7 +20,7 @@ import app.larmu.storage.AlarmDatabase
 import app.larmu.ui.platform.AccountEnd
 import app.larmu.ui.platform.AppPrefs
 import app.larmu.ui.platform.DesktopLocaleFormat
-import app.larmu.ui.platform.DesktopLinkPort
+import app.larmu.ui.platform.LinkPort
 import app.larmu.ui.platform.LarmuLinks
 import app.larmu.ui.resources.Res
 import app.larmu.ui.resources.app_desk_browserDone
@@ -57,6 +57,8 @@ class DesktopNetwork(
     tokens: IdTokenSource? = null,
     /** Waits before a lost session refresh is asked again with the same key (tests: short). */
     refreshRetries: List<kotlin.time.Duration>? = null,
+    /** The pages it opens (the sign-in's browser): the graph's links, which end with the app. */
+    private val links: LinkPort,
 ) : AutoCloseable {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val store = DesktopSessionStore(secrets, prefs)
@@ -69,7 +71,7 @@ class DesktopNetwork(
     @Volatile var onEnded: (String) -> Unit = {}
 
     val tokens: IdTokenSource = tokens ?: devTokens { store.installationId } ?: DesktopIdTokens(
-        LoopbackOAuth(DesktopBuildConfig.GOOGLE_CLIENT_ID, DesktopBuildConfig.GOOGLE_CLIENT_SECRET, http, open = ::openBrowser,
+        LoopbackOAuth(DesktopBuildConfig.GOOGLE_CLIENT_ID, DesktopBuildConfig.GOOGLE_CLIENT_SECRET, http, open = { openBrowser(it, links) },
             done = { contractString { getString(Res.string.app_desk_browserDone) } }),
         http, DesktopBuildConfig.FIREBASE_API_KEY, store::refreshToken, store::keepRefreshToken,
     )
@@ -125,11 +127,11 @@ class DesktopNetwork(
         }
 
         /**
-         * The system browser, the way the policies open ([DesktopLinkPort]: `xdg-open`, else AWT, off the UI thread); when none
+         * The system browser, the way the policies open ([links]: on the desktop `xdg-open`, else AWT, off the UI thread); when none
          * opens, the address goes to the clipboard to paste into one.
          */
-        suspend fun openBrowser(url: String): Boolean {
-            val opened = LarmuLinks.check(url)?.let { DesktopLinkPort().open(it).await() } == true
+        suspend fun openBrowser(url: String, links: LinkPort): Boolean {
+            val opened = LarmuLinks.check(url)?.let { links.open(it).await() } == true
             if (!opened) runCatching { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(url), null) }
             return opened
         }

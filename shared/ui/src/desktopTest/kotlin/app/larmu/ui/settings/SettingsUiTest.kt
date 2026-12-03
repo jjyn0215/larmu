@@ -260,6 +260,32 @@ class SettingsUiTest {
         }
     }
 
+    /**
+     * Review (legal-followup) M1: back is decided at once, but 설정 is still drawn while it slides out. A failure known in that
+     * moment is not 설정's to say any more: no snackbar over 오늘 coming in, nor after (the screen navigated to decides).
+     */
+    @Test fun aFailureWhileTheScreenSlidesOutShowsNothing() = withLocale("ko") {
+        val rig = Rig(signedIn = true)
+        val answer = CompletableDeferred<Boolean>()
+        rig.linksAnswer = answer
+        val nav = settings()
+        app(rig, nav) {
+            tap("개인정보 처리방침")
+            mainClock.autoAdvance = false
+            nav.back()
+            repeat(3) { mainClock.advanceTimeByFrame() }
+            assertTrue(has("개인정보 처리방침"), "설정 is still drawn, on its way out")
+            answer.complete(false)
+            repeat(3) { mainClock.advanceTimeByFrame() }
+            assertTrue(has("개인정보 처리방침"), "still in the transition")
+            assertFalse(has("링크를 열 수 없어요."), "not over the screen coming in")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            assertFalse(has("개인정보 처리방침"))
+            assertFalse(has("링크를 열 수 없어요."))
+        }
+    }
+
     /** Terms art. 3(1): under 계정으로 시작, what starting agrees to and both documents, in English for every language but ko. */
     @Test fun signedOutTheStartSaysWhatItAgreesTo() = withLocale("en") {
         val rig = Rig(signedIn = false)

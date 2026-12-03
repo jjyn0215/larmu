@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -72,6 +73,9 @@ import app.larmu.ui.theme.AppText
 import app.larmu.ui.theme.LocalAppColors
 import app.larmu.ui.theme.LocalAppTypography
 import app.larmu.ui.theme.LocalLiveColors
+import app.larmu.ui.nav.LocalNavEntryShown
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import org.jetbrains.compose.resources.stringResource
@@ -182,19 +186,29 @@ fun SignInPolicyLinks(modifier: Modifier = Modifier) {
 
 /**
  * Opens an address through [app.larmu.ui.platform.LinkPort]; when nothing could open it, says so (also when that is known late).
- * The opening is the port's from the tap on and goes on if this screen is left; only the answer is this screen's, so a
- * screen that is gone shows nothing (its scope ends the wait).
+ * The opening is the port's from the tap on and goes on if this screen is left; only the answer is this screen's, and only
+ * while it is the screen navigated to ([LocalNavEntryShown]): one being left — still drawn during its transition — shows
+ * nothing, and the message it shows goes when it is left, so the shared snackbar never speaks over the next screen.
  */
 @Composable
 fun rememberLinkOpener(): (String) -> Unit {
     val links = LocalPlatformPorts.current.links
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
+    val shown by rememberUpdatedState(LocalNavEntryShown.current)
     val failed = stringResource(Res.string.app_entry_unknown)
     return remember(links, snackbar, scope, failed) {
         { url ->
             val answer = LarmuLinks.check(url)?.let(links::open)
-            scope.launch { if (answer?.await() != true) snackbar.show(failed) }
+            scope.launch {
+                if (answer?.await() == true || !shown()) return@launch
+                coroutineScope {
+                    val message = launch { snackbar.show(failed) }
+                    val leaving = launch { snapshotFlow { shown() }.first { !it }; message.cancel() }
+                    message.join()
+                    leaving.cancel()
+                }
+            }
         }
     }
 }

@@ -42,6 +42,10 @@ import app.larmu.ui.EngineParticipationPort
 import app.larmu.ui.platform.DeviceKind
 import app.larmu.ui.platform.DeviceRow
 import io.ktor.client.HttpClient
+import app.larmu.ui.platform.DesktopLinkPort
+import app.larmu.ui.platform.LinkPort
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import app.larmu.engine.StopReason
 import app.larmu.engine.event
@@ -69,7 +73,16 @@ class DesktopGraph(
     tokens: IdTokenSource? = null,
     secrets: SecretStore? = null,
     refreshRetries: List<kotlin.time.Duration>? = null,
+    /** How pages and mails open, in the scope given (tests: steps faked); the desktop's `xdg-open`, else AWT. */
+    linkPort: (CoroutineScope) -> LinkPort = { DesktopLinkPort(it) },
 ) : AutoCloseable {
+    /**
+     * The openings' scope (the policies, the contact, the sign-in's browser): the app's, so they outlive the screen that asked
+     * ([LinkPort]), and ended first in [close], so none goes on to AWT while the app shuts down (review of legal-followup, M2).
+     */
+    private val linkScope: CoroutineScope = DesktopLinkPort.newScope()
+    val links: LinkPort = linkPort(linkScope)
+
     val appPrefs = PrefsFile(paths.config.resolve("settings.properties"))
     val tests = DesktopTestRings(PrefsFile(paths.data.resolve("tests.properties")))
 
@@ -143,7 +156,8 @@ class DesktopGraph(
     val readiness = DesktopReadiness({ rings?.notifications }, { autostart.enabled() }, { keepRunning.value }, commands, soundFailed = { rings?.soundFailed == true })
 
     /** The account: session, API client, sign-in core (L8), the shared sync and server-backed ports over it (L9). */
-    val network: DesktopNetwork = DesktopNetwork(paths, appPrefs, host, { settings.prefs.value }, http, secrets ?: SecretStore.open(paths.config), baseUrl, tokens, refreshRetries)
+    val network: DesktopNetwork = DesktopNetwork(paths, appPrefs, host, { settings.prefs.value }, http, secrets ?: SecretStore.open(paths.config), baseUrl, tokens, refreshRetries,
+        links = links)
     val memberships = FileMemberships(PrefsFile(paths.data.resolve("memberships.properties")))
     val alarms: DesktopAlarmsPort = DesktopAlarmsPort(host, tests, groupNames = ::groupNames, writes = { account.send() })
     val account: DesktopAccountGraph = DesktopAccountGraph(network, memberships) { alarms.refresh(); history.refresh() }
@@ -180,6 +194,7 @@ class DesktopGraph(
         permissions = PermissionPort { check -> fix(check, commands) },
         connectivity = connectivity ?: app.larmu.desktop.ui.AlwaysOnline,
         sounds = soundPreview ?: app.larmu.ui.platform.SoundPort.None,
+        links = links,
         account = DesktopAccountPort(network, tests, signIn, onSignedIn = { sync.poke() }, onSent = { account.send() }),
         participation = EngineParticipationPort(host.runner(), alarms, ::groupNames),
         groups = AccountGroupsPort(account),
@@ -282,6 +297,7 @@ class DesktopGraph(
     }
 
     override fun close() {
+        linkScope.cancel()
         soundPreview?.close()
         connectivity?.close()
         sync.stop()

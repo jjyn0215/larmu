@@ -70,8 +70,8 @@ class LarmuLinksTest {
 
     @Test fun aHeadlessDesktopOpensNothing() = kotlinx.coroutines.runBlocking {
         // The desktop tests run headless (build.gradle.kts): without xdg-open, AWT has nothing to open a page or a mail with.
-        assertEquals(false, DesktopLinkPort(xdgOpen = { null }).open(LarmuLinks.check("https://larmu.app/privacy/")!!).await())
-        assertEquals(false, DesktopLinkPort(xdgOpen = { null }).open(LarmuLinks.check(LarmuLinks.CONTACT)!!).await())
+        assertEquals(false, DesktopLinkPort(DesktopLinkPort.newScope(), xdgOpen = { null }).open(LarmuLinks.check("https://larmu.app/privacy/")!!).await())
+        assertEquals(false, DesktopLinkPort(DesktopLinkPort.newScope(), xdgOpen = { null }).open(LarmuLinks.check(LarmuLinks.CONTACT)!!).await())
         assertEquals(false, LinkPort.None.open(LarmuLinks.check(LarmuLinks.CONTACT)!!).await())
     }
 }
