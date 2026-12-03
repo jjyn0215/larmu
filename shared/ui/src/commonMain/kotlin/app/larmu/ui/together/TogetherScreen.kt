@@ -106,6 +106,7 @@ private fun ColumnScope.SignedOut(onStartAccount: () -> Unit) {
             Orb(LarmuTokens.Orb.palette[1], 72.dp, Modifier.offset(x = (-16).dp))
         }
         LarmuButton(stringResource(Res.string.common_startAccount), onStartAccount, Modifier.padding(top = 24.dp).fillMaxWidth(), size = ButtonSize.LARGE)
+        SignInPolicyLinks(Modifier.padding(top = 12.dp))
     }
 }
 

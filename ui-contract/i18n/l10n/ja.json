@@ -90,6 +90,8 @@
   "app.inv.shared1": { "t": "アカウントの表示名", "src": "dcb49383" },
   "app.inv.shared3": { "t": "解除とスヌーズの状況は、公開したときだけ見えます。", "src": "02e5efaa" },
   "app.inv.shared4": { "t": "ほかのメンバーからの操作は、アラームごとに許可します。", "src": "dbf0a838" },
+  "app.legal.agree": { "t": "アカウントで始めると、以下の内容に同意したことになります。", "src": "01001219" },
+  "app.legal.terms": { "t": "利用規約", "src": "4afa55bf" },
   "app.login.devices": { "t": "端末を整理", "src": "4ba5121d" },
   "app.login.failed": { "t": "ログインできませんでした。もう一度お試しください。", "src": "57b7106b" },
   "app.login.notReceiving": { "t": "ログインしました。アラームを受け取る端末が上限に達しているため、この端末はまだアラームを受け取りません。", "src": "da628bd0" },

@@ -28,6 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.larmu.ui.app.LocalOnlineGuard
 import app.larmu.ui.app.LocalSnackbar
@@ -45,9 +47,13 @@ import app.larmu.ui.glass.rememberColor
 import app.larmu.ui.icons.Icon
 import app.larmu.ui.icons.LarmuIcons
 import app.larmu.ui.platform.AlarmItem
+import app.larmu.ui.platform.LarmuLinks
 import app.larmu.ui.platform.LocalPlatformPorts
 import app.larmu.ui.platform.SignInResult
 import app.larmu.ui.resources.Res
+import app.larmu.ui.resources.app_entry_unknown
+import app.larmu.ui.resources.app_legal_agree
+import app.larmu.ui.resources.app_legal_terms
 import app.larmu.ui.resources.app_login_failed
 import app.larmu.ui.resources.app_placeholder
 import app.larmu.ui.resources.mig_body
@@ -56,6 +62,8 @@ import app.larmu.ui.resources.mig_note
 import app.larmu.ui.resources.mig_skip
 import app.larmu.ui.resources.mig_title
 import app.larmu.ui.resources.offline_login
+import app.larmu.ui.resources.set_policy
+import app.larmu.ui.text.LocalAppLanguage
 import app.larmu.ui.text.UiText
 import app.larmu.ui.text.load
 import app.larmu.ui.text.resolve
@@ -151,6 +159,38 @@ fun AccountSheets(step: AccountStep, onStep: (AccountStep) -> Unit, signIn: Acco
         }
     }
 }
+
+/**
+ * Under each 계정으로 시작 (terms art. 3(1): the sign-in links the terms and the privacy policy): starting an account agrees to
+ * both, each one tap away on the web in the language shown (Korean pages for ko, English otherwise).
+ */
+@Composable
+fun SignInPolicyLinks(modifier: Modifier = Modifier) {
+    val open = rememberLinkOpener()
+    val language = shownLanguageTag()
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        AppText(stringResource(Res.string.app_legal_agree), style = LocalAppTypography.current.bodyS, color = LocalLiveColors.current.ink2,
+            textAlign = TextAlign.Center)
+        Row(horizontalArrangement = Arrangement.Center) {
+            LarmuButton(stringResource(Res.string.app_legal_terms), { open(LarmuLinks.terms(language)) }, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
+            LarmuButton(stringResource(Res.string.set_policy), { open(LarmuLinks.privacy(language)) }, kind = ButtonKind.TEXT, size = ButtonSize.SMALL)
+        }
+    }
+}
+
+/** Opens an address through [app.larmu.ui.platform.LinkPort]; when nothing could open it, says so. */
+@Composable
+fun rememberLinkOpener(): (String) -> Unit {
+    val links = LocalPlatformPorts.current.links
+    val snackbar = LocalSnackbar.current
+    val scope = rememberCoroutineScope()
+    val failed = stringResource(Res.string.app_entry_unknown)
+    return remember(links, snackbar, scope, failed) { { url -> if (!links.open(url)) scope.launch { snackbar.show(failed) } } }
+}
+
+/** The language shown ([LocalAppLanguage]; the system's outside it), for the policies' pages. */
+@Composable
+fun shownLanguageTag(): String = LocalAppLanguage.current.ifEmpty { Locale.current.toLanguageTag() }
 
 /** design `SH.migrate`: the alarms made before sign-in, all picked; moving some, or keeping all on this device. */
 @Composable

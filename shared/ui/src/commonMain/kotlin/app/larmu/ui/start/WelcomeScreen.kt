@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import app.larmu.ui.together.SignInPolicyLinks
 import app.larmu.ui.components.ButtonKind
 import app.larmu.ui.components.ButtonSize
 import app.larmu.ui.components.LarmuButton
@@ -124,6 +125,7 @@ fun WelcomeScreen(onStart: () -> Unit, onAccount: () -> Unit, onInvite: () -> Un
                 LarmuButton(stringResource(Res.string.wl_start), onStart, Modifier.fillMaxWidth(), size = ButtonSize.LARGE)
                 LarmuButton(stringResource(Res.string.wl_account), onAccount, Modifier.fillMaxWidth(), kind = ButtonKind.GLASS, size = ButtonSize.LARGE)
                 LarmuButton(stringResource(Res.string.wl_invite), onInvite, kind = ButtonKind.TEXT)
+                SignInPolicyLinks()
             }
         }
     }
